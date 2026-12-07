@@ -23,6 +23,7 @@ function fakeEngine(): BoardEngine {
     stats: {
       mode: 'squares',
       drawnSquares: 3,
+      drawnTexts: 2,
       totalSquares: 3,
       loadedChunks: 1,
       totalChunks: 1,
@@ -123,9 +124,9 @@ describe('BoardPage (criterion 9)', () => {
 
     render(<BoardPage dependencies={dependencies()} showStats />);
 
-    expect(await screen.findByText('Carrés du tableau')).toBeDefined();
+    expect(await screen.findByText('Briques du tableau')).toBeDefined();
     expect(screen.getByText('10, 20')).toBeDefined();
-    expect(screen.getByText('carrés')).toBeDefined();
+    expect(screen.getByText('briques')).toBeDefined();
     expect(screen.getByText('1 / 1')).toBeDefined();
     expect(screen.getByText('2.0 Mo')).toBeDefined();
   });

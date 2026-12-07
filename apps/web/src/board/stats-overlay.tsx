@@ -11,7 +11,7 @@ const REFRESH_MS = 250;
 const MS_PER_SECOND = 1000;
 const BYTES_PER_MB = 1024 * 1024;
 
-const MODES = { tiles: 'aperçu', squares: 'carrés' } as const;
+const MODES = { tiles: 'aperçu', squares: 'briques' } as const;
 
 /**
  * StatsOverlay
@@ -66,11 +66,15 @@ export function StatsOverlay({ engine }: { engine: BoardEngine }): ReactElement 
       <dd data-stat="mode" data-value={stats.mode}>
         {MODES[stats.mode]}
       </dd>
-      <dt>Carrés dessinés</dt>
+      <dt>Briques dessinées</dt>
       <dd data-stat="drawn" data-value={stats.drawnSquares}>
         {stats.drawnSquares.toLocaleString('fr-FR')}
       </dd>
-      <dt>Carrés du tableau</dt>
+      <dt>Textes dessinés</dt>
+      <dd data-stat="texts" data-value={stats.drawnTexts}>
+        {stats.drawnTexts.toLocaleString('fr-FR')}
+      </dd>
+      <dt>Briques du tableau</dt>
       <dd data-stat="total" data-value={stats.totalSquares}>
         {stats.totalSquares.toLocaleString('fr-FR')}
       </dd>

@@ -1,4 +1,4 @@
-// The board as a Nest module: its route, reading the squares through the pool of DatabaseModule.
+// The board as a Nest module: its route, reading the board through the pool of DatabaseModule.
 import { Module } from '@nestjs/common';
 import { BoardController } from './board.controller.js';
 

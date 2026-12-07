@@ -1,14 +1,17 @@
-// The benchmark (criteria 11 to 16 of docs/specs/engine-optimisation.md), in Edge, headed: the
+// The benchmark (criteria 11 to 16 of docs/specs/engine-optimisation.md, on bricks: criteria 8 and
+// 9 of docs/specs/brick.md), in Edge, headed: the
 // opening timed by the marks the renderer leaves (board:preview, board:squares) from the
 // navigation's start, cold (HTTP cache emptied) and warm; the frames while the chunks stream in
 // and once loaded, at the full view and zoomed, with scripted moves and zooms played in the page;
-// the bytes transferred, the GPU and JavaScript memory, the size of the JavaScript loaded first.
+// moves around zoom 100 %, the texts drawn (brick.md, 9); the bytes transferred, the GPU and
+// JavaScript memory, the size of the JavaScript loaded first.
 // Each opening is measured SAMPLES times, its median held to the threshold. Its figures are
 // appended to docs/bench/<date>.md. Each board has its own stand (servers.ts), seeded only when
 // its database holds another one.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
+import { CHUNK_VERSION } from '@applied/contracts/chunk';
 import { expect, test, type Page, type Request, type TestInfo } from '@playwright/test';
 import { BENCH_10K, BENCH_1M, seedBoard, type Stand } from '../servers.js';
 
@@ -31,11 +34,12 @@ const DROPPED_MAX_SHARE = 0.01;
 
 // The opening (criteria 11 and 12), in ms from the navigation's start
 const SMALL_SQUARES_MAX_MS = 200;
-const PREVIEW_MAX_MS = 200;
+// The preview: 300 ms for bricks (docs/specs/brick.md, criterion 8), its atlas 4 096 px a side
+const PREVIEW_MAX_MS = 300;
 const COLD_SQUARES_MAX_MS = 1_000;
 const WARM_SQUARES_MAX_MS = 500;
 
-// The JavaScript heap once a million squares are loaded (criterion 15)
+// The JavaScript heap once a million bricks are loaded (criterion 15)
 const HEAP_MAX_BYTES = 64 * 1024 * 1024;
 
 // How much the scripted zoom moves in one direction, as wheel pixels per frame, and for how many
@@ -47,11 +51,14 @@ const ZOOM_TURN_FRAMES = 30;
 const PAN_RADIUS_PX = 100;
 
 // The wheel pixels that zoom in ten times from the full view (e^(0.002 × 1151) ≈ 10): about 1 %
-// of the board's area on screen, about 10 000 of a million squares (criterion 14)
+// of the board's area on screen, about 10 000 of a million bricks (criterion 14)
 const ZOOM_TEN_TIMES_PX = 1_151;
 
-// The bytes of one square on the GPU
-const INSTANCE_BYTES = 16;
+// The wheel's zoom: e^(0.002 × px) (apps/web/src/board/board-controls.ts)
+const WHEEL_ZOOM_PER_PIXEL = 0.002;
+
+// The bytes of one brick on the GPU (apps/web/src/board/gpu-layout.ts)
+const INSTANCE_BYTES = 20;
 
 const BYTES_PER_KB = 1024;
 const BYTES_PER_MB = 1024 * 1024;
@@ -77,17 +84,43 @@ interface Frames {
  * ensureBoard
  *
  * Args:    on: a bench stand; count: the squares it is for
- * Returns: once its database holds a board of `count` squares the API describes: kept as it is
- * when it does, seeded (a new version) when it does not
+ * Returns: once its database holds a board of `count` bricks the API describes, its chunks in
+ * this format: kept as it is when it does, seeded (a new version) when it does not
  */
 async function ensureBoard(on: Stand, count: number): Promise<void> {
   const response = await fetch(`${on.apiUrl}/v1/board`);
   // A board the API cannot describe (baked by an older seed) is seeded again too
-  const board = response.ok ? ((await response.json()) as { count?: number }) : {};
+  const board = response.ok
+    ? ((await response.json()) as {
+        version?: number;
+        count?: number;
+        chunks?: { cx: number; cy: number }[];
+      })
+    : {};
 
-  if (board.count !== count) {
+  if (board.count !== count || !(await currentFormat(on, board))) {
     seedBoard(count, on);
   }
+}
+
+// Whether the board's first chunk is in the format the front reads (its version, after the
+// four bytes of the magic)
+async function currentFormat(
+  on: Stand,
+  board: { version?: number; chunks?: { cx: number; cy: number }[] },
+): Promise<boolean> {
+  const first = board.chunks?.[0];
+
+  if (board.version === undefined || !first) {
+    return false;
+  }
+
+  const response = await fetch(
+    `${on.apiUrl}/v1/board/${String(board.version)}/chunks/${String(first.cx)}/${String(first.cy)}`,
+  );
+  const bytes = new DataView(await response.arrayBuffer());
+
+  return response.ok && bytes.byteLength >= 8 && bytes.getUint32(4, true) === CHUNK_VERSION;
 }
 
 /**
@@ -403,24 +436,24 @@ function expectSmooth(frames: Frames): void {
 
 const megabytes = (bytes: number): string => `${(bytes / BYTES_PER_MB).toFixed(1)} MB`;
 
-test('criterion 11: 10 000 squares, cold', async ({ page }, testInfo) => {
+test('criterion 11: 10 000 bricks, cold', async ({ page }, testInfo) => {
   await ensureBoard(BENCH_10K, 10_000);
   await warmUp(page, BENCH_10K);
   const { squares } = await sampleOpenings(page, BENCH_10K);
 
-  record(testInfo, '11. 10 000, cold: every square', describeTimes(squares));
+  record(testInfo, '11. 10 000, cold: every brick', describeTimes(squares));
   expect.soft(median(squares)).toBeLessThanOrEqual(SMALL_SQUARES_MAX_MS);
 });
 
-test('criteria 12 to 15: 1 000 000 squares', async ({ page }, testInfo) => {
+test('criteria 12 to 15, and 9 of brick.md: 1 000 000 bricks', async ({ page }, testInfo) => {
   await ensureBoard(BENCH_1M, 1_000_000);
   await warmUp(page, BENCH_1M);
 
   // 12, cold then warm
   const { preview, squares, warm } = await sampleOpenings(page, BENCH_1M);
   record(testInfo, '12. 1 000 000, cold: preview', describeTimes(preview));
-  record(testInfo, '12. 1 000 000, cold: every square', describeTimes(squares));
-  record(testInfo, '12. 1 000 000, warm: every square', describeTimes(warm));
+  record(testInfo, '12. 1 000 000, cold: every brick', describeTimes(squares));
+  record(testInfo, '12. 1 000 000, warm: every brick', describeTimes(warm));
   expect.soft(median(preview)).toBeLessThanOrEqual(PREVIEW_MAX_MS);
   expect.soft(median(squares)).toBeLessThanOrEqual(COLD_SQUARES_MAX_MS);
   expect.soft(median(warm)).toBeLessThanOrEqual(WARM_SQUARES_MAX_MS);
@@ -442,12 +475,27 @@ test('criteria 12 to 15: 1 000 000 squares', async ({ page }, testInfo) => {
   record(testInfo, '14. 1 000 000 loaded, about 10 000 on screen', describeFrames(zoomed));
   expectSmooth(zoomed);
 
+  // brick.md 9: around zoom 100 %, the texts drawn (from the zoom reached, back to the full view
+  // first)
+  await openCold(page, BENCH_1M);
+  await markTime(page, SQUARES_MARK);
+  const fit = Number(await page.locator('[data-stat="scale"]').getAttribute('data-scale'));
+  const close = await play(page, Math.round(Math.log(fit) / WHEEL_ZOOM_PER_PIXEL));
+  const texts = Number(await page.locator('[data-stat="texts"]').getAttribute('data-value'));
+  record(
+    testInfo,
+    'brick.md 9. 1 000 000 loaded, around zoom 100 %',
+    `${describeFrames(close)}, ${String(texts)} texts drawn at the end`,
+  );
+  expectSmooth(close);
+  expect.soft(texts).toBeGreaterThan(0);
+
   // 15, the memory and the bytes
   const gpu = Number(await page.locator('[data-stat="gpu"]').getAttribute('data-value'));
   const heap = await heapUsed(page);
   record(
     testInfo,
-    '15. 1 000 000 loaded: transferred, GPU (squares, all), JS heap',
+    '15. 1 000 000 loaded: transferred, GPU (bricks, all), JS heap',
     [megabytes(bytes), megabytes(1_000_000 * INSTANCE_BYTES), megabytes(gpu), megabytes(heap)].join(
       ', ',
     ),

@@ -1,17 +1,17 @@
-// The board in PostgreSQL (docs/specs/engine-optimisation.md): its squares (public.square, one row
-// a square), written by the seed with what it bakes (public.board_chunk, public.board_preview)
+// The board in PostgreSQL (docs/specs/engine-optimisation.md, docs/specs/brick.md): its bricks
+// (public.brick, one row a brick), written by the seed with what it bakes (public.board_chunk, public.board_preview)
 // and the board's description (public.board) last; read back by the routes, a chunk or the
 // preview only for the board's current version.
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import type { Squares } from '@applied/contracts/board';
+import type { Bricks } from '@applied/contracts/brick';
 import type { PoolClient } from 'pg';
 import { from as copyFrom } from 'pg-copy-streams';
 import type { DataSource } from 'typeorm';
 import { z } from 'zod';
 import { bakeBoard } from './board.bake.js';
 
-// How many squares one piece of COPY's text holds
+// How many bricks one piece of COPY's text holds
 const COPY_BATCH = 50_000;
 
 // The answers of the reads, checked rather than trusted
@@ -35,7 +35,7 @@ const boardRows = z
 
 const chunkListRows = z.array(z.object({ cx: z.number(), cy: z.number(), count: z.number() }));
 
-// The preview of a board of squares: there is one, exactly
+// The preview of a board of bricks: there is one, exactly
 const previewRows = z.tuple([
   z.object({ cx: z.number(), cy: z.number(), columns: z.number(), rows: z.number() }),
 ]);
@@ -47,7 +47,7 @@ const assetRows = z.array(z.object({ bytes: z.instanceof(Buffer).nullable() })).
 /**
  * BoardDescription
  *
- * Usage:  the body of GET /v1/board for a board with squares: what the page needs first.
+ * Usage:  the body of GET /v1/board for a board with bricks: what the page needs first.
  * Fields: version, count, bounds; chunks: the non-empty chunks, row by row, with their counts;
  * preview: the atlas's place, the chunk at its top-left and its size in chunks
  */
@@ -146,7 +146,7 @@ async function readVersion(dataSource: DataSource): Promise<number | null> {
  *         the current version's assets kept in memory once read: their routes then cost one
  *         query (the version, so an old one still answers 404) rather than reading the bytes
  *         again. An asset never changes within a version; the cache holds the current version's
- *         only (about 9 MB for a million squares: 8 of chunks, under 1 of atlas), emptied when a
+ *         only (some megabytes for a million bricks: the chunks and the atlas), emptied when a
  *         seed writes a new one. An asset that does not exist is not kept: asking for any chunk
  *         place costs nothing in memory.
  */
@@ -256,7 +256,7 @@ async function readAsset(
 /**
  * Bounds
  *
- * Usage:  the squares' extents, in board units (a square spans x to x + size).
+ * Usage:  the bricks' extents, in board units (a brick spans x to x + width, y to y + height).
  */
 export interface Bounds {
   minX: number;
@@ -283,29 +283,29 @@ export interface BoardSummary {
 /**
  * SeedReport
  *
- * Usage:  what replaceSquares tells while it works: a step done and its time, in ms.
+ * Usage:  what replaceBricks tells while it works: a step done and its time, in ms.
  */
 export interface SeedReport {
   step?: (name: string, ms: number) => void;
 }
 
 /**
- * replaceSquares
+ * replaceBricks
  *
  * Args:
  *   - dataSource: the open pool
- *   - squares:    the new board, in id order (1 000 000 squares at most: 16 MB)
+ *   - bricks:     the new board, in id order (1 000 000 bricks at most)
  *   - report:     optional, told the time of each step
  *
  * Returns: the new board's summary, or null for an empty board (no `board` row)
  * Purpose: `pnpm seed`, in one transaction, so a failure leaves the previous board untouched:
- * the squares, chunks, preview and board emptied, the cell index dropped, the squares streamed in
+ * the bricks, chunks, preview and board emptied, the cell index dropped, the bricks streamed in
  * by COPY (ids in their order from 1), the index rebuilt, the board baked (chunks and preview
  * atlas), then the `board` row written last
  */
-export async function replaceSquares(
+export async function replaceBricks(
   dataSource: DataSource,
-  squares: Squares,
+  bricks: Bricks,
   report: SeedReport = {},
 ): Promise<BoardSummary | null> {
   const runner = dataSource.createQueryRunner();
@@ -320,29 +320,33 @@ export async function replaceSquares(
   try {
     await client.query('BEGIN');
     await client.query(
-      'TRUNCATE public.square, public.board_chunk, public.board_preview, public.board RESTART IDENTITY',
+      'TRUNCATE public.brick, public.board_chunk, public.board_preview, public.board RESTART IDENTITY',
     );
     // Rebuilt once at the end rather than updated row by row
-    await client.query('DROP INDEX public.square_cell_idx');
+    await client.query('DROP INDEX public.brick_cell_idx');
     step('emptied');
     await pipeline(
-      Readable.from(copyRows(squares)),
-      client.query(copyFrom('COPY public.square (x, y, size, color) FROM STDIN')),
+      Readable.from(copyRows(bricks)),
+      client.query(
+        copyFrom(
+          'COPY public.brick (x, y, width, height, fill, border, dashed, text, text_size) FROM STDIN',
+        ),
+      ),
     );
-    step('squares copied');
-    // As the migration 20261207150000_create_board_tiles.sql defines it
-    await client.query('CREATE INDEX square_cell_idx ON public.square (cell_y, cell_x, id)');
+    step('bricks copied');
+    // As the migration 20261207200000_create_brick.sql defines it
+    await client.query('CREATE INDEX brick_cell_idx ON public.brick (cell_y, cell_x, id)');
     step('cell index built');
 
-    if (squares.x.length === 0) {
+    if (bricks.x.length === 0) {
       await client.query('COMMIT');
       return null;
     }
 
-    const { chunks, preview } = bakeBoard(squares);
+    const { chunks, preview } = bakeBoard(bricks);
 
     if (!preview) {
-      throw new Error('A board of squares baked no preview.');
+      throw new Error('A board of bricks baked no preview.');
     }
 
     step('baked');
@@ -359,14 +363,14 @@ export async function replaceSquares(
       [preview.cx, preview.cy, preview.columns, preview.rows, preview.png],
     );
 
-    const bounds = boundsOf(squares);
-    const version = await writeBoard(client, squares.x.length, bounds);
+    const bounds = boundsOf(bricks);
+    const version = await writeBoard(client, bricks.x.length, bounds);
     await client.query('COMMIT');
     step('stored');
 
     return {
       version,
-      count: squares.x.length,
+      count: bricks.x.length,
       bounds,
       chunks: chunks.length,
       chunkBytes: chunks.reduce((sum, chunk) => sum + chunk.bytes.length, 0),
@@ -381,15 +385,25 @@ export async function replaceSquares(
   }
 }
 
-// The rows of COPY's text format, COPY_BATCH squares a chunk of text
-function* copyRows(squares: Squares): Generator<string> {
-  for (let start = 0; start < squares.x.length; start += COPY_BATCH) {
+// The rows of COPY's text format, COPY_BATCH bricks a chunk of text
+function* copyRows(bricks: Bricks): Generator<string> {
+  for (let start = 0; start < bricks.x.length; start += COPY_BATCH) {
     const lines: string[] = [];
 
-    for (let i = start; i < Math.min(start + COPY_BATCH, squares.x.length); i++) {
+    for (let i = start; i < Math.min(start + COPY_BATCH, bricks.x.length); i++) {
       // A float32 printed as its shortest double reads back as the same real
       lines.push(
-        `${String(squares.x[i])}\t${String(squares.y[i])}\t${String(squares.size[i])}\t${String(squares.color[i])}\n`,
+        `${[
+          bricks.x[i],
+          bricks.y[i],
+          bricks.width[i],
+          bricks.height[i],
+          bricks.fill[i],
+          bricks.border[i],
+          bricks.dashed[i] ? 't' : 'f',
+          copyText(bricks.text[i] ?? ''),
+          bricks.textSize[i],
+        ].join('\t')}\n`,
       );
     }
 
@@ -397,17 +411,35 @@ function* copyRows(squares: Squares): Generator<string> {
   }
 }
 
-// The squares' extents
-function boundsOf(squares: Squares): Bounds {
+// The escapes of COPY's text format
+const COPY_ESCAPES: Record<string, string> = {
+  '\\': '\\\\',
+  '\t': '\\t',
+  '\n': '\\n',
+  '\r': '\\r',
+};
+
+/**
+ * copyText
+ *
+ * Args:    text: a brick's text
+ * Returns: it as a field of COPY's text format: the backslash, tab, newline and carriage return
+ * escaped, so a text holding them reads back as it was
+ */
+export function copyText(text: string): string {
+  return text.replace(/[\\\t\n\r]/gu, (character) => COPY_ESCAPES[character] ?? character);
+}
+
+// The bricks' extents
+function boundsOf(bricks: Bricks): Bounds {
   const bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
 
-  squares.x.forEach((x, i) => {
-    const y = squares.y[i] ?? 0;
-    const size = squares.size[i] ?? 0;
+  bricks.x.forEach((x, i) => {
+    const y = bricks.y[i] ?? 0;
     bounds.minX = Math.min(bounds.minX, x);
     bounds.minY = Math.min(bounds.minY, y);
-    bounds.maxX = Math.max(bounds.maxX, x + size);
-    bounds.maxY = Math.max(bounds.maxY, y + size);
+    bounds.maxX = Math.max(bounds.maxX, x + (bricks.width[i] ?? 0));
+    bounds.maxY = Math.max(bounds.maxY, y + (bricks.height[i] ?? 0));
   });
 
   return bounds;

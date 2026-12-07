@@ -1,18 +1,21 @@
-// The squares as the GPU reads them (docs/specs/engine-optimisation.md, Front): one instance a
-// square, 16 bytes interleaved, x, y (float32, board units from the chunk's origin), size
-// (float32, board units) then red, green, blue, alpha (uint8, normalised by the shader). Positions
-// are kept relative to their chunk, as a game keeps them near a floating origin: small numbers
-// keep float32's precision at the largest zoom, where absolute ones would jitter. One buffer a
-// chunk, uploaded once when it arrives.
+// The bricks as the GPU reads them (docs/specs/brick.md, Front): one instance a brick, 20 bytes
+// interleaved: x, y (float32, board units from the chunk's origin), width, height (float32, board
+// units), then the fill's red, green, blue and the style (uint8, normalised by the shader; the
+// style's bits as the chunk's: border, dashed, text size). Positions are kept relative to their
+// chunk, as a game keeps them near a floating origin: small numbers keep float32's precision at
+// the largest zoom, where absolute ones would jitter. One buffer a chunk, uploaded once when it
+// arrives.
+import { BRICK_FILLS } from '@applied/contracts/brick';
 import { CELL_SIZE, CHUNK_CELLS, CHUNK_STEP, type Chunk } from '@applied/contracts/chunk';
 
 /** The bytes of one instance. */
-export const INSTANCE_BYTES = 16;
+export const INSTANCE_BYTES = 20;
 
-// The float32 an instance holds before its colour, and where its colour starts
+/** Where an instance's fill and style start, after its four float32. */
+export const FILL_OFFSET = 16;
+
+// The float32 an instance takes
 const FLOATS_PER_INSTANCE = INSTANCE_BYTES / 4;
-const COLOR_OFFSET = 12;
-const OPAQUE = 255;
 
 /**
  * chunkKey
@@ -38,14 +41,16 @@ export function toGpuLayout(chunk: Chunk): ArrayBuffer {
 
   chunk.cell.forEach((cell, i) => {
     const at = i * FLOATS_PER_INSTANCE;
-    const color = i * INSTANCE_BYTES + COLOR_OFFSET;
+    const fill = i * INSTANCE_BYTES + FILL_OFFSET;
+    const color = fillOf(value(chunk.fill, i));
     floats[at] = (cell % CHUNK_CELLS) * CELL_SIZE + value(chunk.x, i) * CHUNK_STEP;
     floats[at + 1] = Math.floor(cell / CHUNK_CELLS) * CELL_SIZE + value(chunk.y, i) * CHUNK_STEP;
-    floats[at + 2] = value(chunk.size, i) * CHUNK_STEP;
-    bytes[color] = value(chunk.red, i);
-    bytes[color + 1] = value(chunk.green, i);
-    bytes[color + 2] = value(chunk.blue, i);
-    bytes[color + 3] = OPAQUE;
+    floats[at + 2] = value(chunk.width, i) * CHUNK_STEP;
+    floats[at + 3] = value(chunk.height, i) * CHUNK_STEP;
+    bytes[fill] = (color >>> 16) & 0xff;
+    bytes[fill + 1] = (color >>> 8) & 0xff;
+    bytes[fill + 2] = color & 0xff;
+    bytes[fill + 3] = value(chunk.style, i);
   });
 
   return buffer;
@@ -56,4 +61,11 @@ export function toGpuLayout(chunk: Chunk): ArrayBuffer {
 function value(column: ArrayLike<number>, i: number): number {
   /* v8 ignore next */
   return column[i] ?? 0;
+}
+
+// A fill's colour, 0xRRGGBB: the codec refuses an index outside BRICK_FILLS, so the fallback is
+// never taken, hence left out of the coverage
+function fillOf(index: number): number {
+  /* v8 ignore next */
+  return BRICK_FILLS[index] ?? 0;
 }

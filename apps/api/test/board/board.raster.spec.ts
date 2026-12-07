@@ -1,25 +1,12 @@
-// The raster tiles' pixels (criterion 5 of docs/specs/board-tiles.md): a square fills its rounded
-// pixels, at least one, later ids over earlier ones, the rest transparent; a parent pixel is the
-// mean of its four, weighted by their opacity.
-import { allocate, type Squares } from '@applied/contracts/board';
+// The raster tiles' pixels (criterion 5 of docs/specs/board-tiles.md, on bricks since
+// docs/specs/brick.md): a brick's fill covers its rounded pixels, at least one, later ids over
+// earlier ones, the rest transparent; a parent pixel is the mean of its four, weighted by their
+// opacity.
 import { paintTile, reduceTiles, TILE_PX, type TilePixels } from '../../src/board/board.raster.js';
+import { bricksOf, fillRgb } from './bricks.harness.js';
 
 // A level-0 pixel covers 8 board units
 const UNIT = 8;
-
-// Squares from [x, y, size, color] rows
-function squaresOf(rows: [number, number, number, number][]): Squares {
-  const { squares } = allocate(rows.length);
-
-  rows.forEach(([x, y, size, color], i) => {
-    squares.x[i] = x;
-    squares.y[i] = y;
-    squares.size[i] = size;
-    squares.color[i] = color;
-  });
-
-  return squares;
-}
 
 // The RGBA of a pixel
 function pixel(tile: TilePixels | null, x: number, y: number): number[] {
@@ -55,43 +42,50 @@ function filled(red: number, green: number, blue: number, alpha: number): TilePi
 }
 
 describe('paintTile', () => {
-  it('fills the pixels between the rounded edges of a square, opaque, in its colour', () => {
+  it('fills the pixels between the rounded edges of a brick, opaque, in its fill', () => {
     // From 2.5 px to 5 px across (rounded 3 to 5), 1 px to 3.5 px down (1 to 4)
-    const tile = paintTile(squaresOf([[20, 8, 20, 0x123456]]), 0, 0);
+    const tile = paintTile(bricksOf([[20, 8, 20, 20, 2]]), 0, 0);
 
     expect(paintedPixels(tile)).toEqual(['3,1', '4,1', '3,2', '4,2', '3,3', '4,3']);
-    expect(pixel(tile, 3, 1)).toEqual([0x12, 0x34, 0x56, 255]);
+    expect(pixel(tile, 3, 1)).toEqual([...fillRgb(2), 255]);
   });
 
-  it('gives a square smaller than a pixel one pixel', () => {
-    const tile = paintTile(squaresOf([[10 * UNIT + 1, 7 * UNIT + 1, 2, 0xffffff]]), 0, 0);
+  it('covers a rectangle, its width and its height apart', () => {
+    // 5 px across, 1 px down
+    const tile = paintTile(bricksOf([[0, 0, 5 * UNIT, UNIT, 4]]), 0, 0);
+
+    expect(paintedPixels(tile)).toEqual(['0,0', '1,0', '2,0', '3,0', '4,0']);
+  });
+
+  it('gives a brick smaller than a pixel one pixel', () => {
+    const tile = paintTile(bricksOf([[10 * UNIT + 1, 7 * UNIT + 1, 2, 2]]), 0, 0);
 
     expect(paintedPixels(tile)).toEqual(['10,7']);
   });
 
-  it('paints a later square over an earlier one', () => {
+  it('paints a later brick over an earlier one', () => {
     const tile = paintTile(
-      squaresOf([
-        [0, 0, 4 * UNIT, 0xff0000],
-        [2 * UNIT, 2 * UNIT, 4 * UNIT, 0x0000ff],
+      bricksOf([
+        [0, 0, 4 * UNIT, 4 * UNIT, 6],
+        [2 * UNIT, 2 * UNIT, 4 * UNIT, 4 * UNIT, 2],
       ]),
       0,
       0,
     );
 
-    expect(pixel(tile, 1, 1)).toEqual([255, 0, 0, 255]);
-    expect(pixel(tile, 3, 3)).toEqual([0, 0, 255, 255]);
+    expect(pixel(tile, 1, 1)).toEqual([...fillRgb(6), 255]);
+    expect(pixel(tile, 3, 3)).toEqual([...fillRgb(2), 255]);
   });
 
-  it('places the squares from the tile origin and clips those overhanging it', () => {
+  it('places the bricks from the tile origin and clips those overhanging it', () => {
     const originX = 2048;
     const originY = -2048;
     const tile = paintTile(
-      squaresOf([
-        // 4 px square overhanging the left edge by 2 px: columns 0 and 1, rows 10 to 13
-        [originX - 2 * UNIT, originY + 10 * UNIT, 4 * UNIT, 0x00ff00],
+      bricksOf([
+        // 4 px brick overhanging the left edge by 2 px: columns 0 and 1, rows 10 to 13
+        [originX - 2 * UNIT, originY + 10 * UNIT, 4 * UNIT, 4 * UNIT, 3],
         // Overhangs the bottom-right corner
-        [originX + 255 * UNIT, originY + 255 * UNIT, 4 * UNIT, 0x00ff00],
+        [originX + 255 * UNIT, originY + 255 * UNIT, 4 * UNIT, 4 * UNIT, 3],
       ]),
       originX,
       originY,
@@ -110,12 +104,10 @@ describe('paintTile', () => {
     ]);
   });
 
-  it('leaves everything else transparent, and gives null when no square touches the tile', () => {
-    expect(pixel(paintTile(squaresOf([[0, 0, 10, 0xffffff]]), 0, 0), 100, 100)).toEqual([
-      0, 0, 0, 0,
-    ]);
-    expect(paintTile(squaresOf([[5000, 0, 40, 0xffffff]]), 0, 0)).toBeNull();
-    expect(paintTile(squaresOf([]), 0, 0)).toBeNull();
+  it('leaves everything else transparent, and gives null when no brick touches the tile', () => {
+    expect(pixel(paintTile(bricksOf([[0, 0, 10, 10]]), 0, 0), 100, 100)).toEqual([0, 0, 0, 0]);
+    expect(paintTile(bricksOf([[5000, 0, 40, 40]]), 0, 0)).toBeNull();
+    expect(paintTile(bricksOf([]), 0, 0)).toBeNull();
   });
 });
 

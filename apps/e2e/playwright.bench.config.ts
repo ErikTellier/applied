@@ -5,8 +5,8 @@
 import { defineConfig, devices } from '@playwright/test';
 import { BENCH_10K, BENCH_1M, serversOf } from './servers.js';
 
-// A test seeds up to a million squares, loads them, then plays 10 s
-const TEST_TIMEOUT_MS = 120_000;
+// A test seeds up to a million bricks with their texts, loads them, then plays 10 s, four times
+const TEST_TIMEOUT_MS = 600_000;
 
 // The window measured, the same in every browser
 const VIEWPORT = { width: 1280, height: 800 };

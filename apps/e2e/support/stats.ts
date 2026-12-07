@@ -8,7 +8,8 @@ import type { Page } from '@playwright/test';
  * Usage:  the overlay's figures at one moment.
  * Fields:
  *   - mode:                    'tiles' (the preview) or 'squares'
- *   - drawn, total:            the squares drawn, and on the board
+ *   - drawn, total:            the bricks drawn, and on the board
+ *   - texts:                   the texts drawn
  *   - loadedChunks, chunks:    the chunks on the GPU, and of the board
  *   - centerX, centerY, scale: the view (board point at the screen's centre, px per unit)
  */
@@ -16,6 +17,7 @@ export interface BoardStats {
   mode: string;
   drawn: number;
   total: number;
+  texts: number;
   loadedChunks: number;
   chunks: number;
   centerX: number;
@@ -37,6 +39,7 @@ export async function readStats(page: Page): Promise<BoardStats> {
     mode: (await page.locator('[data-stat="mode"]').getAttribute('data-value')) ?? '',
     drawn: await attribute('drawn', 'data-value'),
     total: await attribute('total', 'data-value'),
+    texts: await attribute('texts', 'data-value'),
     loadedChunks: await attribute('chunks', 'data-value'),
     chunks: await attribute('chunks', 'data-total'),
     centerX: await attribute('center', 'data-x'),

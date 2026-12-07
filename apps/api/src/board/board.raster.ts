@@ -1,7 +1,7 @@
 // The raster tiles' pixels (docs/specs/board-tiles.md, Geometry): a tile of level 0 painted from
-// squares, a tile of level z + 1 reduced from its four children. A tile is 256 × 256 RGBA pixels,
+// bricks (docs/specs/brick.md: their fills), a tile of level z + 1 reduced from its four children. A tile is 256 × 256 RGBA pixels,
 // row after row, not premultiplied; null stands for a tile with nothing on it.
-import type { Squares } from '@applied/contracts/board';
+import { BRICK_FILLS, type Bricks } from '@applied/contracts/brick';
 import { CELL_SIZE } from '@applied/contracts/chunk';
 
 /** The side of a tile, in pixels. */
@@ -20,25 +20,27 @@ export type TilePixels = Uint8ClampedArray<ArrayBuffer>;
  * paintTile
  *
  * Args:
- *   - squares: the squares to paint, in drawing order (id order); those off the tile are clipped
+ *   - bricks: the bricks to paint, in drawing order (id order); those off the tile are clipped
  *   - originX, originY: the board point at the tile's top-left corner
  *
- * Returns: the tile of level 0 there, or null when no square touches it
- * Purpose: each square fills the whole pixels between its rounded edges, at least one, opaque,
- * a later square over an earlier one; the rest stays transparent
+ * Returns: the tile of level 0 there, or null when no brick touches it
+ * Purpose: each brick's fill covers the whole pixels between its rounded edges, at least one,
+ * opaque, a later brick over an earlier one; the rest stays transparent. Borders and texts are
+ * left out: below a pixel at the levels the preview is drawn
  */
-export function paintTile(squares: Squares, originX: number, originY: number): TilePixels | null {
+export function paintTile(bricks: Bricks, originX: number, originY: number): TilePixels | null {
   const pixels: TilePixels = new Uint8ClampedArray(TILE_PX * TILE_PX * CHANNELS);
   let painted = false;
 
-  for (let i = 0; i < squares.x.length; i++) {
-    const x = ((squares.x[i] ?? 0) - originX) / UNITS_PER_PX;
-    const y = ((squares.y[i] ?? 0) - originY) / UNITS_PER_PX;
-    const size = (squares.size[i] ?? 0) / UNITS_PER_PX;
+  for (let i = 0; i < bricks.x.length; i++) {
+    const x = ((bricks.x[i] ?? 0) - originX) / UNITS_PER_PX;
+    const y = ((bricks.y[i] ?? 0) - originY) / UNITS_PER_PX;
+    const width = (bricks.width[i] ?? 0) / UNITS_PER_PX;
+    const height = (bricks.height[i] ?? 0) / UNITS_PER_PX;
     const left = Math.round(x);
     const top = Math.round(y);
-    const right = Math.max(Math.round(x + size), left + 1);
-    const bottom = Math.max(Math.round(y + size), top + 1);
+    const right = Math.max(Math.round(x + width), left + 1);
+    const bottom = Math.max(Math.round(y + height), top + 1);
     const x0 = Math.max(left, 0);
     const y0 = Math.max(top, 0);
     const x1 = Math.min(right, TILE_PX);
@@ -48,7 +50,7 @@ export function paintTile(squares: Squares, originX: number, originY: number): T
       continue;
     }
 
-    const color = squares.color[i] ?? 0;
+    const color = BRICK_FILLS[bricks.fill[i] ?? 0] ?? BRICK_FILLS[0];
     const red = (color >>> 16) & 0xff;
     const green = (color >>> 8) & 0xff;
     const blue = color & 0xff;

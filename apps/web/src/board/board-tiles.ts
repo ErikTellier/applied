@@ -1,13 +1,14 @@
 // The preview atlas (docs/specs/engine-optimisation.md, Front): every chunk's preview tile in one
-// image, 256 × 256 px a chunk, as a game packs its sprites in one sheet: one request, one texture,
+// image, 512 × 512 px a chunk (PREVIEW_TILE_PX), as a game packs its sprites in one sheet: one request, one texture,
 // cut into a sprite a chunk that all draw in one batch. Decoded off the main thread
 // (createImageBitmap, by index.html's bootstrap as soon as it arrives) and given mipmaps, a
 // game's texture filtering, so zooming out never shimmers.
+import { PREVIEW_TILE_PX } from '@applied/contracts/chunk';
 import { ImageSource, Rectangle, Texture } from 'pixi.js';
 import { fetchPreview, type PreviewPlace } from '../api/client.js';
 
 /** A preview tile's side, in pixels: a chunk's. */
-export const TILE_PX = 256;
+export const TILE_PX = PREVIEW_TILE_PX;
 
 /**
  * loadPreview

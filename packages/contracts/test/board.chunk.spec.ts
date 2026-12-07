@@ -1,37 +1,49 @@
-// A chunk's binary format (criterion 1 of docs/specs/engine-optimisation.md): each value comes
-// back within half its step (1/32 unit), the colour exact, 10 bytes a square; a buffer that is
-// not a chunk of this version is refused, and so is a square outside its chunk.
-import { allocate, type Squares } from '../src/board.codec.js';
+// A chunk's binary format (criterion 1 of docs/specs/brick.md): each value comes back within half
+// its step (1/32 unit), fill, style and text exact, 15 bytes a brick and its text; a buffer that
+// is not a chunk of this version is refused, and so is a brick outside its chunk or its limits.
+import { allocateBricks, type Bricks } from '../src/board.brick.js';
 import {
   CELL_SIZE,
+  CHUNK_BRICK_BYTES,
+  CHUNK_CELLS,
   CHUNK_HEADER_BYTES,
   CHUNK_SIZE,
-  CHUNK_SQUARE_BYTES,
   CHUNK_STEP,
   CHUNK_VERSION,
+  chunkBricks,
   chunkOf,
-  chunkSquares,
+  chunkTexts,
   decodeChunk,
   encodeChunk,
+  styleOf,
+  styleParts,
 } from '../src/board.chunk.js';
 
-// Squares from [x, y, size, color] rows
-function squaresOf(rows: [number, number, number, number][]): Squares {
-  const { squares } = allocate(rows.length);
+// A brick: [x, y, width, height, fill, border, dashed, textSize, text]
+type Row = [number, number, number, number, number, number, number, number, string];
 
-  rows.forEach(([x, y, size, color], i) => {
-    squares.x[i] = x;
-    squares.y[i] = y;
-    squares.size[i] = size;
-    squares.color[i] = color;
+// Bricks from rows
+function bricksOf(rows: Row[]): Bricks {
+  const bricks = allocateBricks(rows.length);
+
+  rows.forEach(([x, y, width, height, fill, border, dashed, textSize, text], i) => {
+    bricks.x[i] = x;
+    bricks.y[i] = y;
+    bricks.width[i] = width;
+    bricks.height[i] = height;
+    bricks.fill[i] = fill;
+    bricks.border[i] = border;
+    bricks.dashed[i] = dashed;
+    bricks.textSize[i] = textSize;
+    bricks.text[i] = text;
   });
 
-  return squares;
+  return bricks;
 }
 
-// Squares spread over chunk (cx, cy) from a seeded sequence, sizes 10 to 40
-function spread(cx: number, cy: number, count: number): Squares {
-  const { squares } = allocate(count);
+// Bricks spread over chunk (cx, cy) from a seeded sequence, every style and some texts
+function spread(cx: number, cy: number, count: number): Bricks {
+  const bricks = allocateBricks(count);
   let state = 7;
   const next = (): number => {
     state = (state * 1_103_515_245 + 12_345) >>> 0;
@@ -39,13 +51,18 @@ function spread(cx: number, cy: number, count: number): Squares {
   };
 
   for (let i = 0; i < count; i++) {
-    squares.x[i] = cx * CHUNK_SIZE + next() * CHUNK_SIZE;
-    squares.y[i] = cy * CHUNK_SIZE + next() * CHUNK_SIZE;
-    squares.size[i] = 10 + next() * 30;
-    squares.color[i] = Math.floor(next() * 0x1000000);
+    bricks.x[i] = cx * CHUNK_SIZE + next() * CHUNK_SIZE;
+    bricks.y[i] = cy * CHUNK_SIZE + next() * CHUNK_SIZE;
+    bricks.width[i] = 40 + next() * 2_000;
+    bricks.height[i] = 40 + next() * 2_000;
+    bricks.fill[i] = i % 8;
+    bricks.border[i] = i % 3;
+    bricks.dashed[i] = i % 2;
+    bricks.textSize[i] = i % 4;
+    bricks.text[i] = i % 5 === 0 ? '' : `Brique ${String(i)} — été`;
   }
 
-  return squares;
+  return bricks;
 }
 
 // The largest gap between two columns
@@ -53,82 +70,120 @@ function largestGap(a: Float32Array, b: Float32Array): number {
   return a.reduce((largest, value, i) => Math.max(largest, Math.abs(value - (b[i] ?? 0))), 0);
 }
 
+const ONE: Row = [1, 2, 40, 40, 0, 0, 0, 0, 'ab'];
+
 // A valid chunk whose header is then changed by `change`
 function corrupted(change: (header: DataView) => void): ArrayBuffer {
-  const buffer = encodeChunk(0, 0, squaresOf([[1, 2, 10, 0]]));
+  const buffer = encodeChunk(0, 0, bricksOf([ONE]));
   change(new DataView(buffer));
   return buffer;
 }
 
 describe('chunk codec', () => {
-  it('gives back each square within half a step, the colour exact', () => {
-    const squares = spread(-3, 2, 5_000);
+  it('gives back each brick within half a step, fill, style and text exact', () => {
+    const bricks = spread(-3, 2, 5_000);
 
-    const decoded = chunkSquares(decodeChunk(encodeChunk(-3, 2, squares)));
+    const chunk = decodeChunk(encodeChunk(-3, 2, bricks));
+    const decoded = chunkBricks(chunk);
 
-    expect(largestGap(decoded.x, squares.x)).toBeLessThanOrEqual(CHUNK_STEP / 2 + 1e-9);
-    expect(largestGap(decoded.y, squares.y)).toBeLessThanOrEqual(CHUNK_STEP / 2 + 1e-9);
-    expect(largestGap(decoded.size, squares.size)).toBeLessThanOrEqual(CHUNK_STEP / 2 + 1e-9);
-    expect(decoded.color).toEqual(squares.color);
+    for (const column of ['x', 'y', 'width', 'height'] as const) {
+      expect(largestGap(decoded[column], bricks[column])).toBeLessThanOrEqual(
+        CHUNK_STEP / 2 + 1e-9,
+      );
+    }
+
+    expect(decoded.fill).toEqual(bricks.fill);
+    expect(decoded.border).toEqual(bricks.border);
+    expect(decoded.dashed).toEqual(bricks.dashed);
+    expect(decoded.textSize).toEqual(bricks.textSize);
+    expect(decoded.text).toEqual(bricks.text);
+    expect(chunkTexts(chunk)).toEqual(bricks.text);
   });
 
   it('gives back exactly the values on the 1/32 grid, in their order', () => {
-    const squares = squaresOf([
-      [0, 0, CHUNK_STEP, 0x000000],
-      [CELL_SIZE * 3 + 12.5, CELL_SIZE * 7 + 0.03125, 40, 0xff8800],
-      [CHUNK_SIZE - CHUNK_STEP, 100.25, 2047.96875, 0xffffff],
+    const bricks = bricksOf([
+      [0, 0, 40, 40, 0, 0, 0, 0, ''],
+      [CELL_SIZE * 3 + 12.5, CELL_SIZE * 7 + 0.03125, 176, 72, 2, 1, 0, 1, 'API passerelle'],
+      [CHUNK_SIZE - CHUNK_STEP, 100.25, 2047, 2046.96875, 7, 2, 1, 3, 'Ça marche ✓'],
     ]);
 
-    const decoded = chunkSquares(decodeChunk(encodeChunk(0, 0, squares)));
+    const decoded = chunkBricks(decodeChunk(encodeChunk(0, 0, bricks)));
 
-    expect(decoded).toEqual(squares);
+    expect(decoded).toEqual(bricks);
   });
 
-  it('names the cell of each square in the chunk, y × 8 + x', () => {
+  it('names the cell of each brick in the chunk, y × 16 + x', () => {
     const chunk = decodeChunk(
       encodeChunk(
         1,
         0,
-        squaresOf([
-          [CHUNK_SIZE, 0, 10, 0],
-          [CHUNK_SIZE + CELL_SIZE * 2, CELL_SIZE * 5, 10, 0],
-          [CHUNK_SIZE * 2 - 1, CHUNK_SIZE - 1, 10, 0],
+        bricksOf([
+          [CHUNK_SIZE, 0, 40, 40, 0, 0, 0, 0, ''],
+          [CHUNK_SIZE + CELL_SIZE * 2, CELL_SIZE * 5, 40, 40, 0, 0, 0, 0, ''],
+          [CHUNK_SIZE * 2 - 1, CHUNK_SIZE - 1, 40, 40, 0, 0, 0, 0, ''],
         ]),
       ),
     );
 
-    expect(Array.from(chunk.cell)).toEqual([0, 5 * 8 + 2, 63]);
+    expect(Array.from(chunk.cell)).toEqual([0, 5 * CHUNK_CELLS + 2, 255]);
   });
 
-  it('keeps a square rounding onto the far edge on the last step', () => {
-    const decoded = chunkSquares(
-      decodeChunk(encodeChunk(0, 0, squaresOf([[CHUNK_SIZE - 0.001, 0, 10, 0]]))),
+  it('keeps a brick rounding onto the far edge on the last step', () => {
+    const decoded = chunkBricks(
+      decodeChunk(encodeChunk(0, 0, bricksOf([[CHUNK_SIZE - 0.001, 0, 40, 40, 0, 0, 0, 0, '']]))),
     );
 
     expect(decoded.x[0]).toBe(CHUNK_SIZE - CHUNK_STEP);
   });
 
-  it('weighs 10 bytes a square after a 20-byte header, and says where it lies', () => {
-    const buffer = encodeChunk(4, -1, spread(4, -1, 1_000));
+  it('weighs 15 bytes a brick and its text after a 20-byte header, and says where it lies', () => {
+    const bricks = bricksOf([ONE, [3, 4, 50, 60, 1, 1, 1, 1, 'été']]);
+    bricks.x.forEach((x, i) => {
+      bricks.x[i] = x + 4 * CHUNK_SIZE;
+      bricks.y[i] = (bricks.y[i] ?? 0) - CHUNK_SIZE;
+    });
+    const buffer = encodeChunk(4, -1, bricks);
     const chunk = decodeChunk(buffer);
 
-    expect(buffer.byteLength).toBe(CHUNK_HEADER_BYTES + 1_000 * CHUNK_SQUARE_BYTES);
-    expect([chunk.cx, chunk.cy, chunk.count]).toEqual([4, -1, 1_000]);
+    // 'ab' is 2 bytes, 'été' 5; the offsets hold one more than the bricks
+    expect(buffer.byteLength).toBe(CHUNK_HEADER_BYTES + 2 * CHUNK_BRICK_BYTES + 4 + 7);
+    expect([chunk.cx, chunk.cy, chunk.count]).toEqual([4, -1, 2]);
+    expect(Array.from(chunk.textOffsets)).toEqual([0, 2, 7]);
   });
 
   it('encodes an empty chunk', () => {
-    const chunk = decodeChunk(encodeChunk(0, 0, allocate(0).squares));
+    const chunk = decodeChunk(encodeChunk(0, 0, allocateBricks(0)));
 
     expect(chunk.count).toBe(0);
   });
 
-  it('refuses a square outside its chunk, or of a size it cannot hold', () => {
-    expect(() => encodeChunk(0, 0, squaresOf([[-1, 0, 10, 0]]))).toThrow(/outside its chunk/);
-    expect(() => encodeChunk(0, 0, squaresOf([[0, CHUNK_SIZE, 10, 0]]))).toThrow(
+  it('refuses a brick outside its chunk', () => {
+    expect(() => encodeChunk(0, 0, bricksOf([[-1, 0, 40, 40, 0, 0, 0, 0, '']]))).toThrow(
       /outside its chunk/,
     );
-    expect(() => encodeChunk(0, 0, squaresOf([[0, 0, 0, 0]]))).toThrow(/size/);
-    expect(() => encodeChunk(0, 0, squaresOf([[0, 0, 2048, 0]]))).toThrow(/size/);
+    expect(() => encodeChunk(0, 0, bricksOf([[0, CHUNK_SIZE, 40, 40, 0, 0, 0, 0, '']]))).toThrow(
+      /outside its chunk/,
+    );
+  });
+
+  it("refuses a brick beyond a brick's limits", () => {
+    const refused: [Row, RegExp][] = [
+      [[0, 0, 39, 40, 0, 0, 0, 0, ''], /side/],
+      [[0, 0, 40, 2048, 0, 0, 0, 0, ''], /side/],
+      [[0, 0, 40, 40, 8, 0, 0, 0, ''], /fill/],
+      [[0, 0, 40, 40, 0, 3, 0, 0, ''], /border/],
+      [[0, 0, 40, 40, 0, 0, 2, 0, ''], /dash/],
+      [[0, 0, 40, 40, 0, 0, 0, 4, ''], /text size/],
+      [[0, 0, 40, 40, 0, 0, 0, 0, 'é'.repeat(501)], /longer/],
+    ];
+
+    for (const [row, message] of refused) {
+      expect(() => encodeChunk(0, 0, bricksOf([row]))).toThrow(message);
+    }
+
+    expect(() =>
+      encodeChunk(0, 0, bricksOf([[0, 0, 40, 40, 0, 0, 0, 0, '✓'.repeat(500)]])),
+    ).not.toThrow();
   });
 
   it('refuses a buffer too short, of another magic, version or length', () => {
@@ -153,7 +208,29 @@ describe('chunk codec', () => {
           header.setUint32(8, 2, true);
         }),
       ),
-    ).toThrow(/holds/);
+    ).toThrow(/holds at least/);
+    expect(() =>
+      decodeChunk(
+        corrupted((header) => {
+          // The last offset, the texts' length: one byte more than there is
+          header.setUint32(CHUNK_HEADER_BYTES + 8 + 4, 3, true);
+        }),
+      ),
+    ).toThrow(/holds 42 bytes/);
+  });
+});
+
+describe('style', () => {
+  it('packs the border, the dash and the text size in one byte, and back', () => {
+    for (const parts of [
+      { border: 0, dashed: 0, textSize: 0 },
+      { border: 2, dashed: 1, textSize: 3 },
+      { border: 1, dashed: 0, textSize: 2 },
+    ]) {
+      expect(styleParts(styleOf(parts.border, parts.dashed, parts.textSize))).toEqual(parts);
+    }
+
+    expect(styleOf(2, 1, 3)).toBe(0b11110);
   });
 });
 

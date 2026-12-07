@@ -1,0 +1,154 @@
+// The texts drawn by instancing (docs/specs/brick.md, Front): a cell's glyphs, one quad each,
+// drawn once a glyph by the GPU in one draw call. The atlas holds each glyph's signed distance
+// field (brick-font.ts): the shader finds the outline where the field crosses SDF_EDGE and
+// smooths it over one screen pixel, so a text is sharp at any zoom and clean when small. Each
+// glyph sits just in front of its brick in the depth buffer and is tested against it
+// (depth.ts): it shows where its brick is on top, and is hidden where a later brick covers it.
+// The text's colour is a uniform.
+import { BRICK_TEXT_COLOR } from '@applied/contracts/brick';
+import {
+  Buffer,
+  BufferUsage,
+  Geometry,
+  GlProgram,
+  Mesh,
+  Shader,
+  State,
+  type TextureSource,
+  UniformGroup,
+} from 'pixi.js';
+import { DEPTH_GLSL } from './depth.js';
+import { GLYPH_FLOATS } from './text-glyphs.js';
+
+// The quad's corners (a unit square) and its two triangles
+const QUAD_CORNERS = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
+const QUAD_TRIANGLES = Uint16Array.of(0, 1, 2, 0, 2, 3);
+
+const GLYPH_BYTES = GLYPH_FLOATS * 4;
+
+const VERTEX = /* glsl */ `#version 300 es
+in vec2 aPosition;
+in vec4 aGlyph;
+in vec4 aUv;
+in float aRank;
+
+uniform mat3 uProjectionMatrix;
+uniform mat3 uWorldTransformMatrix;
+uniform mat3 uTransformMatrix;
+
+${DEPTH_GLSL}
+
+out vec2 vUv;
+
+void main() {
+  mat3 model = uWorldTransformMatrix * uTransformMatrix;
+  vec2 corner = aGlyph.xy + aPosition * aGlyph.zw;
+  gl_Position = vec4(
+    (uProjectionMatrix * model * vec3(corner, 1.0)).xy,
+    textDepth(aRank),
+    1.0
+  );
+  vUv = mix(aUv.xy, aUv.zw, aPosition);
+}
+`;
+
+// The field's value on the outline: 1 - SDF_CUTOFF (brick-font.ts)
+const FRAGMENT = /* glsl */ `#version 300 es
+precision highp float;
+
+in vec2 vUv;
+
+uniform sampler2D uAtlas;
+uniform vec3 uColor;
+
+out vec4 finalColor;
+
+const float SDF_EDGE = 0.75;
+
+void main() {
+  float distance = texture(uAtlas, vUv).r;
+  // Half a screen pixel of the field, either side of the outline
+  float smoothing = max(fwidth(distance) * 0.5, 1e-4);
+  float coverage = smoothstep(SDF_EDGE - smoothing, SDF_EDGE + smoothing, distance);
+
+  if (coverage <= 0.0) {
+    discard;
+  }
+
+  finalColor = vec4(uColor * coverage, coverage);
+}
+`;
+
+/**
+ * GlyphsKit
+ *
+ * Usage:  what every glyph mesh shares: the program, the quad's buffers, the text's colour.
+ */
+export interface GlyphsKit {
+  program: GlProgram;
+  corners: Buffer;
+  triangles: Buffer;
+  colour: UniformGroup;
+}
+
+/**
+ * createGlyphsKit
+ *
+ * Returns: the program and the quad, built once for the whole board
+ */
+export function createGlyphsKit(): GlyphsKit {
+  const colour = [
+    ((BRICK_TEXT_COLOR >>> 16) & 0xff) / 255,
+    ((BRICK_TEXT_COLOR >>> 8) & 0xff) / 255,
+    (BRICK_TEXT_COLOR & 0xff) / 255,
+  ];
+
+  return {
+    program: GlProgram.from({ vertex: VERTEX, fragment: FRAGMENT }),
+    corners: new Buffer({ data: QUAD_CORNERS, usage: BufferUsage.VERTEX }),
+    triangles: new Buffer({ data: QUAD_TRIANGLES, usage: BufferUsage.INDEX }),
+    colour: new UniformGroup({ uColor: { value: new Float32Array(colour), type: 'vec3<f32>' } }),
+  };
+}
+
+/**
+ * createGlyphMesh
+ *
+ * Args:    kit: the shared program and quad; atlas: the font's distance fields; glyphs: the instances,
+ *          GLYPH_FLOATS floats each (text-glyphs.ts)
+ * Returns: one instanced draw of the glyphs, in the chunk's coordinates, depth-tested, not
+ * writing depth
+ */
+export function createGlyphMesh(
+  kit: GlyphsKit,
+  atlas: TextureSource,
+  glyphs: Float32Array<ArrayBuffer>,
+): Mesh<Geometry, Shader> {
+  const buffer = new Buffer({ data: glyphs, usage: BufferUsage.VERTEX | BufferUsage.STATIC });
+  const instance = (format: 'float32x4' | 'float32', offset: number) => ({
+    buffer,
+    format,
+    stride: GLYPH_BYTES,
+    offset,
+    instance: true,
+  });
+  const geometry = new Geometry({
+    attributes: {
+      aPosition: { buffer: kit.corners, format: 'float32x2' },
+      aGlyph: instance('float32x4', 0),
+      aUv: instance('float32x4', 16),
+      aRank: instance('float32', 32),
+    },
+    indexBuffer: kit.triangles,
+    instanceCount: glyphs.length / GLYPH_FLOATS,
+  });
+  const shader = new Shader({
+    glProgram: kit.program,
+    resources: { uAtlas: atlas, uSampler: atlas.style, text: kit.colour },
+  });
+  const state = State.for2d();
+  state.depthTest = true;
+  state.depthMask = false;
+
+  return new Mesh({ geometry, shader, state });
+}

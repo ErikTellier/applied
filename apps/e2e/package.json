@@ -12,6 +12,7 @@
   },
   "devDependencies": {
     "@applied/api": "workspace:*",
+    "@applied/contracts": "workspace:*",
     "@applied/eslint-config": "workspace:*",
     "@applied/typescript-config": "workspace:*",
     "@applied/web": "workspace:*",

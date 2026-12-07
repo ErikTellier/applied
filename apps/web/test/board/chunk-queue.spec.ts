@@ -1,4 +1,4 @@
-// The chunk queue (criterion 5 of docs/specs/engine-optimisation.md): at most 4 in flight, those on
+// The chunk queue (criterion 5 of docs/specs/engine-optimisation.md): at most MAX_IN_FLIGHT in flight, those on
 // screen first, nearest the view's centre first, re-ranked when the view moves.
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { chunkBounds, MAX_IN_FLIGHT, nextChunks } from '../../src/board/chunk-queue.js';
@@ -17,22 +17,22 @@ const places = (chunks: { cx: number; cy: number }[]): string[] =>
   chunks.map(({ cx, cy }) => `${String(cx)},${String(cy)}`);
 
 describe('nextChunks', () => {
-  it('asks for 4 at most, the nearest to the centre first', () => {
+  it('asks for MAX_IN_FLIGHT at most, the nearest to the centre first', () => {
     const view = viewAround(2 * CHUNK_SIZE, 2 * CHUNK_SIZE, 8);
 
     const next = nextChunks(BOARD, 0, view);
 
     expect(next).toHaveLength(MAX_IN_FLIGHT);
-    // The centre of the board: the four chunks around it
-    expect(places(next).sort()).toEqual(['1,1', '1,2', '2,1', '2,2']);
+    // The centre of the board: the four chunks around it first
+    expect(places(next.slice(0, 4)).sort()).toEqual(['1,1', '1,2', '2,1', '2,2']);
   });
 
   it('only fills the room left by those in flight', () => {
     const view = viewAround(0, 0, 8);
 
-    expect(nextChunks(BOARD, 3, view)).toHaveLength(1);
-    expect(nextChunks(BOARD, 4, view)).toEqual([]);
-    expect(nextChunks(BOARD, 6, view)).toEqual([]);
+    expect(nextChunks(BOARD, MAX_IN_FLIGHT - 1, view)).toHaveLength(1);
+    expect(nextChunks(BOARD, MAX_IN_FLIGHT, view)).toEqual([]);
+    expect(nextChunks(BOARD, MAX_IN_FLIGHT + 2, view)).toEqual([]);
   });
 
   it('puts the chunks on screen first, even farther from the centre', () => {
@@ -40,14 +40,22 @@ describe('nextChunks', () => {
     const view = { minX: 0, minY: 0, maxX: 4 * CHUNK_SIZE, maxY: 10 };
     const pending = BOARD.filter(({ cx, cy }) => !(cy === 0 && cx > 1));
 
-    const next = nextChunks(pending, 2, view);
+    const next = nextChunks(pending, MAX_IN_FLIGHT - 2, view);
 
     expect(places(next)).toEqual(['1,0', '0,0']);
   });
 
   it('ranks again when the view moves', () => {
-    const corner = nextChunks(BOARD, 3, viewAround(0.5 * CHUNK_SIZE, 0.5 * CHUNK_SIZE, 1));
-    const opposite = nextChunks(BOARD, 3, viewAround(3.5 * CHUNK_SIZE, 3.5 * CHUNK_SIZE, 1));
+    const corner = nextChunks(
+      BOARD,
+      MAX_IN_FLIGHT - 1,
+      viewAround(0.5 * CHUNK_SIZE, 0.5 * CHUNK_SIZE, 1),
+    );
+    const opposite = nextChunks(
+      BOARD,
+      MAX_IN_FLIGHT - 1,
+      viewAround(3.5 * CHUNK_SIZE, 3.5 * CHUNK_SIZE, 1),
+    );
 
     expect(places(corner)).toEqual(['0,0']);
     expect(places(opposite)).toEqual(['3,3']);
@@ -59,7 +67,7 @@ describe('nextChunks', () => {
 });
 
 describe('chunkBounds', () => {
-  it('covers 16 384 units a side from the chunk origin', () => {
+  it('covers CHUNK_SIZE units a side from the chunk origin', () => {
     expect(chunkBounds(-1, 2)).toEqual({
       minX: -CHUNK_SIZE,
       minY: 2 * CHUNK_SIZE,

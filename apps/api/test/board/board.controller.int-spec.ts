@@ -2,7 +2,7 @@
 // test database: the description, then a chunk and the preview atlas as stored, gzip and immutable
 // for the current version, 404 for an old one.
 import { gunzipSync } from 'node:zlib';
-import { chunkSquares, decodeChunk } from '@applied/contracts/chunk';
+import { chunkBricks, decodeChunk } from '@applied/contracts/chunk';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { PNG } from 'pngjs';
@@ -11,8 +11,8 @@ import { z } from 'zod';
 import { sortIntoChunks } from '../../src/board/board.bake.js';
 import { IMMUTABLE } from '../../src/board/board.controller.js';
 import { BoardModule } from '../../src/board/board.module.js';
-import { generateSquares } from '../../src/board/board.seed.js';
-import { replaceSquares, type BoardSummary } from '../../src/board/board.store.js';
+import { generateBricks } from '../../src/board/board.seed.js';
+import { replaceBricks, type BoardSummary } from '../../src/board/board.store.js';
 import { connect, testSettings } from '../database/test-database.harness.js';
 
 const description = z.object({
@@ -23,8 +23,8 @@ const description = z.object({
   preview: z.object({ cx: z.number(), cy: z.number(), columns: z.number(), rows: z.number() }),
 });
 
-// 100 000 squares, 18 974 units a side: chunks (0..1, 0..1)
-const SQUARES = generateSquares(100_000, 3);
+// 20 000 bricks, 33 941 units a side: chunks (0..1, 0..1)
+const BRICKS = generateBricks(20_000, 3);
 
 let dataSource: DataSource;
 let app: INestApplication;
@@ -43,7 +43,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  board = await replaceSquares(dataSource, SQUARES);
+  board = await replaceBricks(dataSource, BRICKS);
 });
 
 afterAll(async () => {
@@ -64,20 +64,20 @@ describe('GET /v1/board', () => {
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(body.version).toBe(board?.version);
-    expect(body.count).toBe(100_000);
+    expect(body.count).toBe(20_000);
     // Stored as real (float32): within its precision at 19 000 units
     for (const side of ['minX', 'minY', 'maxX', 'maxY'] as const) {
       expect(body.bounds[side]).toBeCloseTo(board?.bounds[side] ?? Number.NaN, 1);
     }
     expect(body.chunks).toEqual(
-      sortIntoChunks(SQUARES).map(({ cx, cy, indices }) => ({ cx, cy, count: indices.length })),
+      sortIntoChunks(BRICKS).map(({ cx, cy, indices }) => ({ cx, cy, count: indices.length })),
     );
-    expect(body.preview).toEqual({ cx: 0, cy: 0, columns: 3, rows: 3 });
+    expect(body.preview).toEqual({ cx: 0, cy: 0, columns: 2, rows: 2 });
   });
 
   it('describes the new version once a seed replaced the board', async () => {
     await fetch(base);
-    const seeded = await replaceSquares(dataSource, generateSquares(2_000, 4));
+    const seeded = await replaceBricks(dataSource, generateBricks(2_000, 4));
 
     const body = description.parse(await (await fetch(base)).json());
 
@@ -86,7 +86,7 @@ describe('GET /v1/board', () => {
   });
 
   it('answers a count of 0 for an empty board', async () => {
-    await replaceSquares(dataSource, generateSquares(0, 1));
+    await replaceBricks(dataSource, generateBricks(0, 1));
 
     const response = await fetch(base);
 
@@ -102,15 +102,15 @@ describe('GET /v1/board/:version/chunks/:cx/:cy', () => {
     });
     // fetch ungzips the body itself; the stored chunk is read back to compare
     const chunk = decodeChunk(await response.arrayBuffer());
-    const expected = sortIntoChunks(SQUARES).find(({ cx, cy }) => cx === 1 && cy === 0);
+    const expected = sortIntoChunks(BRICKS).find(({ cx, cy }) => cx === 1 && cy === 0);
 
     expect(response.status).toBe(200);
     expect(response.headers.get('content-encoding')).toBe('gzip');
     expect(response.headers.get('content-type')).toBe('application/octet-stream');
     expect(response.headers.get('cache-control')).toBe(IMMUTABLE);
     expect([chunk.cx, chunk.cy, chunk.count]).toEqual([1, 0, expected?.indices.length]);
-    expect(chunkSquares(chunk).color).toEqual(
-      Uint32Array.from(expected?.indices ?? [], (i) => SQUARES.color[i] ?? 0),
+    expect(chunkBricks(chunk).text).toEqual(
+      Array.from(expected?.indices ?? [], (i) => BRICKS.text[i]),
     );
   });
 
@@ -154,7 +154,7 @@ describe('GET /v1/board/:version/preview.png', () => {
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toBe('image/png');
     expect(response.headers.get('cache-control')).toBe(IMMUTABLE);
-    expect(PNG.sync.read(Buffer.from(await response.arrayBuffer())).width).toBe(3 * 256);
+    expect(PNG.sync.read(Buffer.from(await response.arrayBuffer())).width).toBe(2 * 512);
   });
 
   it('answers 404 for an old version', async () => {

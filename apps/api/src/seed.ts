@@ -1,12 +1,12 @@
-// `pnpm seed --count <n> [--seed <s>]`: replaces the board with n generated squares, the same for
-// the same n and s, and bakes its chunks and preview atlas (docs/specs/engine-optimisation.md).
+// `pnpm seed --count <n> [--seed <s>]`: replaces the board with n generated bricks, the same for
+// the same n and s, and bakes its chunks and preview atlas (docs/specs/brick.md).
 // Migrates the database first, so it works on a new one without starting
 // the API.
 import { parseArgs } from 'node:util';
 import { Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { generateSquares } from './board/board.seed.js';
-import { replaceSquares } from './board/board.store.js';
+import { generateBricks } from './board/board.seed.js';
+import { replaceBricks } from './board/board.store.js';
 import { loadEnv } from './config/env.js';
 import { dataSourceOptions, databaseSettings } from './database/database.config.js';
 import { migrate } from './database/database.migrate.js';
@@ -61,14 +61,14 @@ await dataSource.initialize();
 try {
   await migrate(dataSource);
   const started = Date.now();
-  const board = await replaceSquares(dataSource, generateSquares(count, seed), {
+  const board = await replaceBricks(dataSource, generateBricks(count, seed), {
     step: (name, ms) => {
       logger.log(`${name} in ${ms.toFixed(0)} ms`);
     },
   });
   logger.log(
     board
-      ? `board v${String(board.version)}: ${String(board.count)} squares (seed ${String(seed)}), ` +
+      ? `board v${String(board.version)}: ${String(board.count)} bricks (seed ${String(seed)}), ` +
           `${String(board.chunks)} chunks (${kilobytes(board.chunkBytes)}), ` +
           `a preview of ${String(board.preview.columns)} × ${String(board.preview.rows)} tiles (${kilobytes(board.previewBytes)}), ` +
           `in ${String(Date.now() - started)} ms`

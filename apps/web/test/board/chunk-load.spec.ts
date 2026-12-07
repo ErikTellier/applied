@@ -1,22 +1,28 @@
 // Loading a chunk: fetched, decoded and turned into the GPU layout; the loader matching each
 // answer of its worker to its request, errors and a destroyed loader rejecting.
-import { allocate } from '@applied/contracts/board';
+import { allocateBricks } from '@applied/contracts/brick';
 import { encodeChunk } from '@applied/contracts/chunk';
 import {
   ChunkLoader,
   loadChunk,
+  textAt,
+  transfers,
   type ChunkAnswer,
   type ChunkRequest,
   type WorkerPort,
 } from '../../src/board/chunk-load.js';
 import { INSTANCE_BYTES } from '../../src/board/gpu-layout.js';
 
-// A chunk of `count` squares at its origin
+// A chunk of `count` bricks at its origin, brick i saying "Brique i"
 function chunkBytes(count: number): ArrayBuffer {
-  const { squares } = allocate(count);
-  squares.size.fill(10);
+  const bricks = allocateBricks(count);
+  bricks.width.fill(40);
+  bricks.height.fill(40);
+  bricks.text.forEach((_, i) => {
+    bricks.text[i] = `Brique ${String(i)}`;
+  });
 
-  return encodeChunk(0, 0, squares);
+  return encodeChunk(0, 0, bricks);
 }
 
 // A fetch answering `body` with `status`
@@ -36,8 +42,8 @@ class FakeWorker implements WorkerPort {
   postMessage(request: ChunkRequest): void {
     this.requests.push(request);
     void loadChunk(request.url, this.load(request.url)).then(
-      (instances) => {
-        this.answer({ id: request.id, instances });
+      (chunk) => {
+        this.answer({ id: request.id, chunk });
       },
       (error: unknown) => {
         this.answer({ id: request.id, error: String(error) });
@@ -53,16 +59,29 @@ class FakeWorker implements WorkerPort {
     this.terminated = true;
   }
 
+  answerFor(data: ChunkAnswer): void {
+    this.answer(data);
+  }
+
   private answer(data: ChunkAnswer): void {
     this.listener?.(new MessageEvent('message', { data }));
   }
 }
 
 describe('loadChunk', () => {
-  it('gives the chunk in the GPU layout, 16 bytes a square', async () => {
-    const instances = await loadChunk('/c', answering(chunkBytes(3)));
+  it('gives the chunk in the GPU layout, 20 bytes a brick, and its texts in its order', async () => {
+    const { instances, texts } = await loadChunk('/c', answering(chunkBytes(3)));
 
     expect(instances.byteLength).toBe(3 * INSTANCE_BYTES);
+    expect([0, 1, 2].map((i) => textAt(texts, i))).toEqual(['Brique 0', 'Brique 1', 'Brique 2']);
+  });
+
+  it('gives three buffers of its own to transfer, without the response', async () => {
+    const chunk = await loadChunk('/c', answering(chunkBytes(3)));
+    const buffers = transfers(chunk);
+
+    expect(new Set(buffers).size).toBe(3);
+    expect(chunk.texts.bytes.byteLength).toBe(chunk.texts.bytes.buffer.byteLength);
   });
 
   it('throws on an error status, or on a body that is not a chunk', async () => {
@@ -74,12 +93,12 @@ describe('loadChunk', () => {
 describe('ChunkLoader', () => {
   it("resolves each load with its own chunk's instances", async () => {
     const worker = new FakeWorker((url) => answering(chunkBytes(url === '/a' ? 2 : 5)));
-    const loader = new ChunkLoader(worker);
+    const loader = new ChunkLoader([worker]);
 
     const [a, b] = await Promise.all([loader.load('/a'), loader.load('/b')]);
 
-    expect(a.byteLength).toBe(2 * INSTANCE_BYTES);
-    expect(b.byteLength).toBe(5 * INSTANCE_BYTES);
+    expect(a.instances.byteLength).toBe(2 * INSTANCE_BYTES);
+    expect(b.texts.offsets).toHaveLength(6);
     expect(worker.requests).toEqual([
       { id: 0, url: '/a' },
       { id: 1, url: '/b' },
@@ -87,19 +106,51 @@ describe('ChunkLoader', () => {
   });
 
   it("rejects a load with the worker's error", async () => {
-    const loader = new ChunkLoader(new FakeWorker(() => answering(null, 500)));
+    const loader = new ChunkLoader([new FakeWorker(() => answering(null, 500))]);
 
     await expect(loader.load('/a')).rejects.toThrow('answered 500');
   });
 
   it('stops the worker when destroyed, rejecting the loads still pending', async () => {
-    const worker = new FakeWorker(() => () => new Promise<Response>(() => undefined));
-    const loader = new ChunkLoader(worker);
+    const workers = [0, 1].map(
+      () => new FakeWorker(() => () => new Promise<Response>(() => undefined)),
+    );
+    const loader = new ChunkLoader(workers);
     const pending = loader.load('/a');
 
     loader.destroy();
 
     await expect(pending).rejects.toThrow('destroyed');
-    expect(worker.terminated).toBe(true);
+    expect(workers.map((worker) => worker.terminated)).toEqual([true, true]);
+  });
+
+  it('gives each load to the least busy worker', async () => {
+    // /slow never answers; the others answer at once
+    const workers = [0, 1].map(
+      () =>
+        new FakeWorker((url) =>
+          url === '/slow' ? () => new Promise<Response>(() => undefined) : answering(chunkBytes(1)),
+        ),
+    );
+    const loader = new ChunkLoader(workers);
+
+    void loader.load('/slow');
+    await loader.load('/b');
+    await loader.load('/c');
+
+    // /slow keeps the first busy: /b, then /c once /b is done, go to the second
+    expect(workers.map((worker) => worker.requests.map(({ url }) => url))).toEqual([
+      ['/slow'],
+      ['/b', '/c'],
+    ]);
+  });
+
+  it('ignores an answer to no load', () => {
+    const worker = new FakeWorker(() => answering(null));
+    new ChunkLoader([worker]);
+
+    expect(() => {
+      worker.answerFor({ id: 99, error: 'stray' });
+    }).not.toThrow();
   });
 });

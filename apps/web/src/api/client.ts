@@ -15,7 +15,7 @@ declare global {
  * ChunkPlace
  *
  * Usage:  a non-empty chunk of the board, as the description lists it.
- * Fields: cx, cy: its place (16 384 units a side); count: its squares
+ * Fields: cx, cy: its place (32 768 units a side); count: its squares
  */
 export interface ChunkPlace {
   cx: number;

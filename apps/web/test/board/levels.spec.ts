@@ -1,17 +1,18 @@
 // The frame's work by zoom (criterion 4 of docs/specs/engine-optimisation.md): below 1/64 px per
-// unit the tiles alone; above, the visible loaded chunks' squares, and the tiles of the visible
+// unit the tiles alone; above, the visible loaded chunks' bricks, and the tiles of the visible
 // chunks not loaded yet underneath.
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { chunkKey } from '../../src/board/gpu-layout.js';
 import { frameWork, OVERHANG, SQUARES_MIN_SCALE, type Place } from '../../src/board/levels.js';
 
-// A board of 3 × 2 chunks, all non-empty, its squares reaching 30 units past the last ones
+// A board of 3 × 2 chunks, all non-empty, its bricks reaching 30 units past the last ones
 const CHUNKS: Place[] = Array.from({ length: 6 }, (_, i) => ({ cx: i % 3, cy: Math.floor(i / 3) }));
 const BOARD = { minX: 0, minY: 0, maxX: 3 * CHUNK_SIZE + 30, maxY: 2 * CHUNK_SIZE + 30 };
 
 // The whole board in view, and a view inside chunk (1, 0)
 const ALL = { minX: -100, minY: -100, maxX: 4 * CHUNK_SIZE, maxY: 3 * CHUNK_SIZE };
-const INSIDE = { minX: CHUNK_SIZE + 100, minY: 100, maxX: CHUNK_SIZE + 500, maxY: 500 };
+// past the overhang of chunk (0, 0)'s bricks
+const INSIDE = { minX: CHUNK_SIZE + 3_000, minY: 100, maxX: CHUNK_SIZE + 3_500, maxY: 500 };
 
 const keys = (places: Place[]): string[] => places.map(({ cx, cy }) => chunkKey(cx, cy));
 const loadedOf = (...places: [number, number][]): Set<string> =>
@@ -75,7 +76,7 @@ describe('frameWork', () => {
   it('draws only the chunks the view touches, their overhang included', () => {
     expect(keys(frameWork(INSIDE, 1, BOARD, CHUNKS, EVERY).squares)).toEqual(['1,0']);
 
-    // Inside chunk (1, 0): within the overhang of chunk (0, 0)'s squares, then past it
+    // Inside chunk (1, 0): within the overhang of chunk (0, 0)'s bricks, then past it
     const edge = (x: number) => ({ minX: x, minY: 10, maxX: x + 1, maxY: 20 });
     expect(
       keys(frameWork(edge(CHUNK_SIZE + OVERHANG - 1), 1, BOARD, CHUNKS, EVERY).squares),

@@ -4,8 +4,8 @@
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { intersects, type Rect } from './rect.js';
 
-/** The chunks loading at once, at most. */
-export const MAX_IN_FLIGHT = 4;
+/** The chunks loading at once, at most: two a worker, one fetched while the other decodes. */
+export const MAX_IN_FLIGHT = 8;
 
 /**
  * nextChunks
