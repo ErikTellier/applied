@@ -8,11 +8,38 @@
 // initialised, the network working while it does. PixiJS's WebGL renderer is built directly, in
 // the page's first script: no Application, whose renderer, events, accessibility and DOM
 // extensions are each fetched on demand, a cascade of requests the board needs none of; the
-// renderer draws the stage itself, as a game's loop does.
+// renderer draws the stage itself, as a game's loop does. The live layer (docs/specs/live-layer.md)
+// draws the bricks changed since the last bake over the chunks, their baked copies hidden; every
+// 2 s while the page is visible the description is asked again, bringing the other pages'
+// changes and the chunks baked again, swapped in as they arrive.
 import { BOARD_BACKGROUND, CHUNK_SIZE } from '@applied/contracts/chunk';
-import { Container, Sprite, Texture, WebGLRenderer } from 'pixi.js';
-import { chunkUrl, type BoardDescription } from '../api/client.js';
-import { createBricksKit, createChunkMesh, type BricksKit } from './board-bricks.js';
+import {
+  Container,
+  Sprite,
+  Texture,
+  WebGLRenderer,
+  type Geometry,
+  type Mesh,
+  type Shader,
+} from 'pixi.js';
+import {
+  chunkUrl,
+  ChangesRefused,
+  fetchDescriptionSince,
+  postChanges,
+  type BoardDescription,
+  type ChunkPlace,
+} from '../api/client.js';
+import {
+  createBricksKit,
+  createChunkMesh,
+  createLiveMesh,
+  setLiveInstances,
+  setOrderBase,
+  updateChunkInstances,
+  type BricksKit,
+} from './board-bricks.js';
+import { BoardEditor } from './board-editor.js';
 import { BoardTexts } from './board-texts.js';
 import { cutPreview, loadPreview, TILE_PX } from './board-tiles.js';
 import { installBrickFont } from './brick-font.js';
@@ -22,6 +49,10 @@ import { createChunkLoader, type ChunkLoader, type LoadedChunk } from './chunk-l
 import { nextChunks } from './chunk-queue.js';
 import { chunkKey, INSTANCE_BYTES } from './gpu-layout.js';
 import { frameWork, SQUARES_MIN_SCALE, type Place } from './levels.js';
+import { LiveLayer } from './live-layer.js';
+
+/** How often an open page asks for the board's description again, in ms. */
+export const SYNC_EVERY_MS = 2_000;
 
 /**
  * The User Timing marks the renderer leaves, once each, for the benchmark: at the frame where every
@@ -49,6 +80,8 @@ const TILE_GPU_BYTES = (TILE_PX * TILE_PX * 4 * 4) / 3;
  *   - drawCalls:                    the draw calls of the frame: a chunk each, one for the
  *                                   tiles (one atlas, one batch)
  *   - gpuBytes:                     the GPU memory of the squares and the tiles
+ *   - liveBricks, pendingChanges:   the bricks of the live layer, and those whose change is not
+ *                                   saved yet
  */
 export interface RenderStats {
   mode: 'tiles' | 'squares';
@@ -60,6 +93,8 @@ export interface RenderStats {
   drawnTiles: number;
   drawCalls: number;
   gpuBytes: number;
+  liveBricks: number;
+  pendingChanges: number;
 }
 
 /**
@@ -83,14 +118,29 @@ export class BoardRenderer {
   private readonly abort = new AbortController();
   private readonly kit: BricksKit;
   // The rank of each chunk's first brick in the drawing order, by chunk key (depth.ts)
-  private readonly orderBases: Map<string, number>;
+  private orderBases: Map<string, number>;
   private readonly loader: ChunkLoader;
-  // The chunks: waiting to be asked for, loading, arrived (to upload), and on the GPU
-  private pending: BoardDescription['chunks'];
+  // The chunks: waiting to be asked for, loading, arrived (to upload), and on the GPU with their
+  // revisions
+  private pending: ChunkPlace[];
   private inFlight = 0;
-  private readonly arrived: { key: string; place: Place; chunk: LoadedChunk }[] = [];
+  private readonly arrived: { key: string; place: ChunkPlace; chunk: LoadedChunk }[] = [];
   private readonly loaded = new Set<string>();
-  private readonly meshes = new Map<string, { place: Place; mesh: Container; count: number }>();
+  private readonly loadedRevs = new Map<string, number>();
+  // The chunks loading or arrived, not yet on the GPU
+  private readonly loading = new Set<string>();
+  private readonly meshes = new Map<
+    string,
+    { place: Place; mesh: Mesh<Geometry, Shader>; count: number; bytes: number }
+  >();
+  // The live layer, its mesh, and the editing API over it
+  private readonly live: LiveLayer;
+  private liveMesh: Mesh<Geometry, Shader> | undefined;
+  readonly editor: BoardEditor;
+  // The description's poll: its timer, and whether a request is out
+  private syncTimer: number | undefined;
+  private syncing = false;
+  private previewRev: number;
   // The preview tiles, cut from the atlas once it arrives; whether it came, or failed
   private readonly tiles = new Map<string, Sprite>();
   private previewSettled = false;
@@ -102,13 +152,29 @@ export class BoardRenderer {
   private constructor(
     private readonly gl: WebGLRenderer,
     private readonly host: HTMLElement,
-    private readonly board: BoardDescription,
+    private board: BoardDescription,
     private readonly onResize: (viewport: Viewport) => void,
   ) {
     this.kit = createBricksKit();
     this.orderBases = orderBases(board.chunks, chunkKey);
     this.loader = createChunkLoader();
     this.pending = [...board.chunks];
+    this.previewRev = board.preview.rev;
+    this.live = new LiveLayer(board.count);
+    this.editor = new BoardEditor(this.live, (changes) =>
+      postChanges(this.board.version, changes).catch((error: unknown) => {
+        // The board was seeded again: the page starts over with the new one
+        if (error instanceof ChangesRefused && error.status === 409) {
+          window.location.reload();
+        }
+
+        throw error;
+      }),
+    );
+    this.editor.onChange = () => {
+      this.requestFrame();
+    };
+    this.editor.sync(board);
     // The view the engine will set first: the whole board in the host
     this.view = fitView(board.bounds, this.viewport);
     this.stats = {
@@ -121,6 +187,8 @@ export class BoardRenderer {
       drawnTiles: 0,
       drawCalls: 0,
       gpuBytes: 0,
+      liveBricks: 0,
+      pendingChanges: 0,
     };
     this.askPreview();
     this.askChunks();
@@ -204,6 +272,8 @@ export class BoardRenderer {
    */
   destroy(): void {
     this.stopLoads();
+    this.editor.stop();
+    window.clearInterval(this.syncTimer);
     this.observer?.disconnect();
 
     if (this.frame !== undefined) {
@@ -219,6 +289,9 @@ export class BoardRenderer {
     this.warmShaders();
     this.host.appendChild(this.gl.canvas);
     this.squareLayer.sortableChildren = true;
+    this.liveMesh = createLiveMesh(this.kit, this.live.instances, 0);
+    this.liveMesh.zIndex = Number.MAX_SAFE_INTEGER;
+    this.squareLayer.addChild(this.liveMesh);
     this.stage.addChild(this.tileLayer, this.squareLayer, this.texts.layer);
     // The depth test passes when nearer or equal: each brick over those before it, each text over
     // its own brick (depth.ts); PixiJS never sets the function itself
@@ -229,7 +302,126 @@ export class BoardRenderer {
     });
     this.observer.observe(this.host);
     this.ready = true;
+    this.syncTimer = window.setInterval(() => {
+      void this.syncBoard();
+    }, SYNC_EVERY_MS);
     this.requestFrame();
+  }
+
+  // The description asked again, when the page is visible and saves nothing (a description read
+  // while a batch is in flight could miss it); applied when it changed
+  private async syncBoard(): Promise<void> {
+    if (this.syncing || document.hidden || this.editor.busy) {
+      return;
+    }
+
+    this.syncing = true;
+
+    try {
+      const board = await fetchDescriptionSince(this.board, this.abort.signal);
+
+      if (board && !this.abort.signal.aborted) {
+        this.applyBoard(board);
+      }
+    } catch {
+      // Asked again at the next tick
+    } finally {
+      this.syncing = false;
+    }
+  }
+
+  // A new description: the chunks baked again asked for (swapped once they arrive), those
+  // emptied gone, the ranks set again, the new preview asked for, the other pages' changes drawn
+  private applyBoard(board: BoardDescription): void {
+    if (board.version !== this.board.version) {
+      window.location.reload();
+      return;
+    }
+
+    this.board = board;
+    this.stats.totalSquares = board.count;
+    this.stats.totalChunks = board.chunks.length;
+    const listed = new Map(board.chunks.map((chunk) => [chunkKey(chunk.cx, chunk.cy), chunk]));
+
+    for (const key of [...this.meshes.keys()]) {
+      if (!listed.has(key)) {
+        this.dropChunk(key);
+      }
+    }
+
+    this.pending = [
+      ...this.pending.flatMap((chunk) => {
+        const now = listed.get(chunkKey(chunk.cx, chunk.cy));
+        return now ? [now] : [];
+      }),
+      ...board.chunks.filter((chunk) => {
+        const key = chunkKey(chunk.cx, chunk.cy);
+        const rev = this.loadedRevs.get(key);
+        return rev !== undefined && rev !== chunk.rev && !this.isPending(chunk);
+      }),
+      // A chunk new to the board
+      ...board.chunks.filter(
+        (chunk) =>
+          !this.loadedRevs.has(chunkKey(chunk.cx, chunk.cy)) &&
+          !this.isPending(chunk) &&
+          !this.isLoading(chunk),
+      ),
+    ];
+    this.orderBases = orderBases(board.chunks, chunkKey);
+
+    for (const [key, chunk] of this.meshes) {
+      const base = this.orderBases.get(key) ?? 0;
+      setOrderBase(chunk.mesh, base);
+      chunk.mesh.zIndex = base;
+      this.texts.setOrderBase(key, base);
+      this.live.setOrderBase(key, base);
+    }
+
+    if (board.preview.rev !== this.previewRev) {
+      this.previewRev = board.preview.rev;
+      this.askPreview();
+    }
+
+    this.editor.sync(board);
+    this.settle();
+    this.requestFrame();
+  }
+
+  // Whether a chunk is waiting to be asked for
+  private isPending(chunk: ChunkPlace): boolean {
+    return this.pending.some((other) => other.cx === chunk.cx && other.cy === chunk.cy);
+  }
+
+  private isLoading(chunk: ChunkPlace): boolean {
+    return this.loading.has(chunkKey(chunk.cx, chunk.cy));
+  }
+
+  // A chunk gone from the GPU: its mesh, its texts, the live bricks hidden in it
+  private dropChunk(key: string): void {
+    const chunk = this.meshes.get(key);
+
+    if (!chunk) {
+      return;
+    }
+
+    this.meshes.delete(key);
+    this.loaded.delete(key);
+    this.loadedRevs.delete(key);
+    this.texts.remove(key);
+    this.live.removeChunk(key);
+    chunk.mesh.geometry.getBuffer('aRect').destroy();
+    chunk.mesh.destroy();
+    this.stats.gpuBytes -= chunk.bytes;
+    this.stats.loadedChunks = this.loaded.size;
+  }
+
+  // The live bricks whose change is baked leave the live layer, once every chunk is on the GPU
+  // at the revision the description gives it
+  private settle(): void {
+    const swapped = this.board.chunks.every(
+      (chunk) => this.loadedRevs.get(chunkKey(chunk.cx, chunk.cy)) === chunk.rev,
+    );
+    this.editor.settle(this.board.baked, swapped);
   }
 
   // Compiles the two shaders the board draws with, a sprite's and the bricks', by drawing
@@ -324,6 +516,8 @@ export class BoardRenderer {
       }
     }
 
+    const liveShown = this.drawLive(viewport);
+
     if (!this.fontAsked && this.texts.wanted(this.view.scale)) {
       this.fontAsked = true;
       this.askFont();
@@ -336,8 +530,14 @@ export class BoardRenderer {
     this.stats.mode = this.view.scale < SQUARES_MIN_SCALE ? 'tiles' : 'squares';
     this.stats.drawnTiles = drawnTiles;
     this.stats.drawnSquares = drawnSquares;
-    this.stats.drawnTexts = texts.drawn;
-    this.stats.drawCalls = (drawnTiles > 0 ? 1 : 0) + work.squares.length;
+    const liveTexts = this.texts.updateLive(this.live, this.view.scale, (container, x, y) => {
+      this.placeAt(container, x, y, viewport, 1);
+    });
+
+    this.stats.drawnTexts = texts.drawn + liveTexts;
+    this.stats.drawCalls = (drawnTiles > 0 ? 1 : 0) + work.squares.length + (liveShown ? 1 : 0);
+    this.stats.liveBricks = this.editor.live;
+    this.stats.pendingChanges = this.editor.pending;
     this.askChunks();
     this.gl.render(this.stage);
     this.markProgress();
@@ -345,6 +545,37 @@ export class BoardRenderer {
     if (this.arrived.length > 0 || texts.pending) {
       this.requestFrame();
     }
+  }
+
+  // The live layer: its origin at the view's centre's chunk, the chunks it hid or showed a brick
+  // in sent to the GPU again (their texts built again), its buffer sent when it changed, its
+  // mesh placed; whether it draws a brick
+  private drawLive(viewport: Viewport): boolean {
+    this.live.setOrigin(this.view.centerX, this.view.centerY);
+
+    for (const key of this.live.takeChangedChunks()) {
+      const chunk = this.meshes.get(key);
+
+      if (chunk) {
+        updateChunkInstances(chunk.mesh);
+      }
+
+      this.texts.invalidate(key);
+    }
+
+    if (!this.liveMesh) {
+      return false;
+    }
+
+    if (this.live.dirty) {
+      this.live.dirty = false;
+      setLiveInstances(this.liveMesh, this.live.instances, this.live.count);
+    }
+
+    this.placeAt(this.liveMesh, this.live.origin.x, this.live.origin.y, viewport, 1);
+    this.live.markSent();
+
+    return this.live.count > 0;
   }
 
   // Leaves each mark at the first frame drawn with all it waits for
@@ -362,20 +593,30 @@ export class BoardRenderer {
 
   // Shows a tile or a chunk: its origin moved and scaled by the view, in doubles
   private place(item: Container, cx: number, cy: number, viewport: Viewport, unit: number): void {
+    this.placeAt(item, cx * CHUNK_SIZE, cy * CHUNK_SIZE, viewport, unit);
+  }
+
+  // Shows an item whose origin is the board point (x, y)
+  private placeAt(item: Container, x: number, y: number, viewport: Viewport, unit: number): void {
     const { centerX, centerY, scale } = this.view;
     item.visible = true;
     item.position.set(
-      (cx * CHUNK_SIZE - centerX) * scale + viewport.width / 2,
-      (cy * CHUNK_SIZE - centerY) * scale + viewport.height / 2,
+      (x - centerX) * scale + viewport.width / 2,
+      (y - centerY) * scale + viewport.height / 2,
     );
     item.scale.set(scale * unit);
   }
 
-  // Asks for the preview atlas, one request for the whole board
+  // Asks for the preview atlas, one request for the whole board; a newer one replaces it
   private askPreview(): void {
-    void loadPreview(this.board.version, this.abort.signal).then(
+    const rev = this.previewRev;
+    void loadPreview(this.board.version, rev, this.abort.signal).then(
       (atlas) => {
-        this.addPreview(atlas);
+        if (rev === this.previewRev) {
+          this.addPreview(atlas);
+        } else {
+          atlas.destroy(true);
+        }
       },
       () => {
         // A preview that fails leaves the places empty: the squares come in its stead
@@ -389,6 +630,16 @@ export class BoardRenderer {
   private addPreview(atlas: Texture): void {
     if (this.abort.signal.aborted) {
       return;
+    }
+
+    // The previous atlas's tiles, if any, and the texture they share
+    const old = [...this.tiles.values()];
+    this.stats.gpuBytes -= old.length * TILE_GPU_BYTES;
+    this.tiles.clear();
+    old[0]?.texture.source.destroy();
+
+    for (const sprite of old) {
+      sprite.destroy();
     }
 
     for (const { cx, cy, texture } of cutPreview(atlas, this.board.preview)) {
@@ -416,18 +667,28 @@ export class BoardRenderer {
     for (const chunk of next) {
       this.inFlight += 1;
       const key = chunkKey(chunk.cx, chunk.cy);
-      void this.loader.load(chunkUrl(this.board.version, chunk.cx, chunk.cy)).then(
+      this.loading.add(key);
+      void this.loader.load(chunkUrl(this.board.version, chunk.cx, chunk.cy, chunk.rev)).then(
         (loaded) => {
           this.inFlight -= 1;
           this.arrived.push({ key, place: chunk, chunk: loaded });
           this.requestFrame();
         },
         () => {
-          // A chunk that fails is asked for again later: its tile shows meanwhile
+          // A chunk that fails (or a revision baked over meanwhile) is asked for again later, at
+          // the revision the board gives it then: its tile, or its older bytes, show meanwhile
           this.inFlight -= 1;
+          this.loading.delete(key);
 
           if (!this.abort.signal.aborted) {
-            this.pending.push(chunk);
+            const now = this.board.chunks.find(
+              (other) => other.cx === chunk.cx && other.cy === chunk.cy,
+            );
+
+            if (now && !this.isPending(now) && this.loadedRevs.get(key) !== now.rev) {
+              this.pending.push(now);
+            }
+
             this.requestFrame();
           }
         },
@@ -447,7 +708,23 @@ export class BoardRenderer {
         return;
       }
 
-      const { instances, texts } = next.chunk;
+      this.loading.delete(next.key);
+      const current = this.board.chunks.find(
+        (chunk) => chunk.cx === next.place.cx && chunk.cy === next.place.cy,
+      );
+
+      // Baked over, or emptied, while it loaded: its newer revision asked for, if any
+      if (current?.rev !== next.place.rev) {
+        if (current && !this.isPending(current)) {
+          this.pending.push(current);
+        }
+
+        continue;
+      }
+
+      // A chunk baked again replaces its older bytes
+      this.dropChunk(next.key);
+      const { instances, ids, texts } = next.chunk;
       const orderBase = this.orderBases.get(next.key) ?? 0;
       const mesh = createChunkMesh(this.kit, instances, orderBase);
       // The chunks drawn in the board's order, whatever their arrival's
@@ -459,11 +736,24 @@ export class BoardRenderer {
         place: next.place,
         mesh,
         count: instances.byteLength / INSTANCE_BYTES,
+        bytes: instances.byteLength,
       });
       this.texts.add(next.place, instances, texts, orderBase);
+      // The live bricks it holds hidden in it, before its first frame
+      this.live.addChunk({
+        key: next.key,
+        cx: next.place.cx,
+        cy: next.place.cy,
+        instances,
+        ids,
+        texts,
+        orderBase,
+      });
       this.loaded.add(next.key);
+      this.loadedRevs.set(next.key, next.place.rev);
       this.stats.loadedChunks = this.loaded.size;
       this.stats.gpuBytes += instances.byteLength;
+      this.settle();
     } while (performance.now() - start < UPLOAD_BUDGET_MS);
   }
 

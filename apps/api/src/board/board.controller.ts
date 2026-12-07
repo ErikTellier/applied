@@ -1,23 +1,36 @@
-// The board over HTTP (docs/specs/engine-optimisation.md, API): its description first, then its
-// baked chunks and preview atlas, sent as stored. Chunks and the preview never change for a version, so
-// the browser keeps them for good; a version that is no longer the board's answers 404, and the
-// page reads the description again.
+// The board over HTTP (docs/specs/engine-optimisation.md, API; docs/specs/live-layer.md): its
+// description first, then its baked chunks and preview atlas, sent as stored, and the changes the
+// pages save. A chunk or the preview never changes for a revision, so the browser keeps them for
+// good; a version or revision that is no longer the board's answers 404, and the page reads the
+// description again. Every batch saved asks the baker to bake the chunks it touched.
 import { promisify } from 'node:util';
 import { gunzip } from 'node:zlib';
+import { ChangeError, parseChanges } from '@applied/contracts/change';
 import {
+  BadRequestException,
+  Body,
+  ConflictException,
   Controller,
   Get,
-  Header,
   Headers,
+  HttpCode,
   NotFoundException,
   Param,
   ParseIntPipe,
+  Post,
   Res,
   StreamableFile,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { DataSource } from 'typeorm';
-import { AssetCache, readBoardSince, type BoardDescription } from './board.store.js';
+import { BoardBaker } from './board.baker.js';
+import { BatchError, saveChanges, type SavedBatch } from './board.changes.js';
+import {
+  AssetCache,
+  readBoardSince,
+  type BoardDescription,
+  type KnownBoard,
+} from './board.store.js';
 
 const gunzipAsync = promisify(gunzip);
 
@@ -33,51 +46,109 @@ export const IMMUTABLE = 'public, max-age=31536000, immutable';
  */
 @Controller('v1/board')
 export class BoardController {
-  // The description last read, sent again while its version is the board's
-  private described: BoardDescription | null = null;
+  // The description last read, sent again while the board's state is the same
+  private described: KnownBoard | null = null;
   // The current version's chunks and preview, once read
   private readonly assets: AssetCache;
 
-  constructor(private readonly dataSource: DataSource) {
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly baker: BoardBaker,
+  ) {
     this.assets = new AssetCache(dataSource);
   }
 
   /**
    * describe
    *
-   * Returns: 200 with the board's description (version, count, bounds, chunks), or
-   * `{ count: 0 }` for an empty board; never cached by the browser, the version may change at
-   * any seed (the API checks it at every request, and keeps the rest)
+   * Args:    ifNoneMatch: the request's If-None-Match; response: for the status and headers
+   * Returns: 200 with the board's description (version, changes, count, bounds, chunks, preview,
+   * live changes), or `{ count: 0 }` for an empty board; 304 when If-None-Match names its state
+   * (ETag "version.seq.baked.preview"); never kept by the browser without asking, the state may
+   * change at any change, bake or seed (the API checks it at every request, and keeps the rest)
    */
   @Get()
-  @Header('Cache-Control', 'no-store')
-  async describe(): Promise<BoardDescription | { count: 0 }> {
+  async describe(
+    @Headers('if-none-match') ifNoneMatch: string | undefined,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<BoardDescription | { count: 0 } | undefined> {
     this.described = await readBoardSince(this.dataSource, this.described);
+    response.setHeader('Cache-Control', 'no-cache');
 
-    return this.described ?? { count: 0 };
+    if (!this.described) {
+      return { count: 0 };
+    }
+
+    const etag = `"${this.described.state.tag}"`;
+    response.setHeader('ETag', etag);
+
+    if (ifNoneMatch === etag) {
+      response.status(304);
+      return undefined;
+    }
+
+    return this.described.description;
+  }
+
+  /**
+   * change
+   *
+   * Args:    version: the board's version the page changed; body: `{ changes: [...] }`
+   * Returns: 200 with the batch's last change number and the created bricks' ids; 400 for a
+   * change out of the brick's limits, 404 for a brick that no longer exists, 409 when the board
+   * was seeded again: nothing written then
+   */
+  @Post(':version/changes')
+  @HttpCode(200)
+  async change(
+    @Param('version', ParseIntPipe) version: number,
+    @Body() body: unknown,
+  ): Promise<SavedBatch> {
+    let saved: SavedBatch;
+
+    try {
+      saved = await saveChanges(this.dataSource, version, parseChanges(body));
+    } catch (error) {
+      if (error instanceof ChangeError) {
+        throw new BadRequestException(error.message);
+      }
+
+      if (error instanceof BatchError) {
+        throw error.status === 404
+          ? new NotFoundException(error.message)
+          : new ConflictException(error.message);
+      }
+
+      throw error;
+    }
+
+    this.baker.changed();
+
+    return saved;
   }
 
   /**
    * chunk
    *
    * Args:
-   *   - version, cx, cy: the board's version and the chunk
+   *   - version, cx, cy, rev: the board's version, the chunk and its revision
    *   - acceptEncoding:  the request's Accept-Encoding header
    *   - response:        the response, for its headers (Nest still sends the body)
    *
    * Returns: 200 with the chunk's stored bytes as they are (kept in memory once read), gzip
    * (ungzipped only for a client that refuses gzip); 404 when the version is not the current one
-   * or has no such chunk
+   * or the chunk has no such revision
    */
-  @Get(':version/chunks/:cx/:cy')
+  @Get(':version/chunks/:cx/:cy/:rev')
   async chunk(
     @Param('version', ParseIntPipe) version: number,
     @Param('cx', ParseIntPipe) cx: number,
     @Param('cy', ParseIntPipe) cy: number,
+    @Param('rev', ParseIntPipe) rev: number,
     @Headers('accept-encoding') acceptEncoding: string | undefined,
     @Res({ passthrough: true }) response: Response,
   ): Promise<StreamableFile> {
-    const bytes = await this.assets.chunk(version, cx, cy);
+    const bytes = await this.assets.chunk(version, cx, cy, rev);
 
     if (!bytes) {
       throw new NotFoundException(
@@ -100,19 +171,20 @@ export class BoardController {
   /**
    * preview
    *
-   * Args:    version: the board's version; response: sent here
+   * Args:    version, rev: the board's version and the preview's revision; response: sent here
    * Returns: 200 with the preview atlas's PNG (kept in memory once read); 404 when the version is
-   * not the current one
+   * not the current one or the preview has another revision
    */
-  @Get(':version/preview.png')
+  @Get(':version/preview/:rev.png')
   async preview(
     @Param('version', ParseIntPipe) version: number,
+    @Param('rev', ParseIntPipe) rev: number,
     @Res() response: Response,
   ): Promise<void> {
-    const png = await this.assets.preview(version);
+    const png = await this.assets.preview(version, rev);
 
     if (!png) {
-      throw new NotFoundException('Not the board’s current version.');
+      throw new NotFoundException('Not the board’s current preview.');
     }
 
     response.setHeader('Cache-Control', IMMUTABLE);

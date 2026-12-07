@@ -1,0 +1,135 @@
+// The live layer (docs/specs/live-layer.md, criterion 5): a brick changed is drawn live, at its
+// new place, with its baked copy's rank, while that copy is hidden (size zero) in its chunk;
+// undone, both are back as they were. A created brick ranks after every baked one.
+import type { BrickFields } from '@applied/contracts/change';
+import { CHUNK_SIZE } from '@applied/contracts/chunk';
+import { LIVE_INSTANCE_BYTES } from '../../src/board/board-bricks.js';
+import { INSTANCE_BYTES } from '../../src/board/gpu-layout.js';
+import { keyOf, LiveLayer, type BakedChunk } from '../../src/board/live-layer.js';
+
+const LIVE = LIVE_INSTANCE_BYTES / 4;
+const CHUNK = INSTANCE_BYTES / 4;
+
+// A loaded chunk (1, 0) of three bricks, ids 4, 9 and 12, the second at (100, 200) from its
+// origin, 120 × 60
+function chunk(): BakedChunk {
+  const instances = new ArrayBuffer(3 * INSTANCE_BYTES);
+  const floats = new Float32Array(instances);
+  floats.set([10, 20, 40, 40], 0);
+  floats.set([100, 200, 120, 60], CHUNK);
+  floats.set([300, 400, 50, 50], 2 * CHUNK);
+
+  const texts = { offsets: Uint32Array.of(0, 0, 2, 2), bytes: new TextEncoder().encode('ab') };
+
+  return {
+    key: '1,0',
+    cx: 1,
+    cy: 0,
+    instances,
+    ids: Uint32Array.of(4, 9, 12),
+    texts,
+    orderBase: 1_000,
+  };
+}
+
+const fields = (x: number, y: number): BrickFields => ({
+  x,
+  y,
+  width: 120,
+  height: 60,
+  fill: 2,
+  border: 1,
+  dashed: false,
+  text: 'Déplacée',
+  textSize: 1,
+});
+
+// Instance i of a buffer of floats, `size` floats each
+const instance = (floats: Float32Array, i: number, size: number): number[] =>
+  Array.from(floats.subarray(i * size, (i + 1) * size));
+
+describe('LiveLayer', () => {
+  it('hides a moved brick’s baked copy and draws it live at its new place, with its rank', () => {
+    const baked = chunk();
+    const before = instance(new Float32Array(baked.instances), 1, CHUNK);
+    const layer = new LiveLayer(5_000);
+    layer.addChunk(baked);
+
+    layer.put(keyOf(9), 9, fields(CHUNK_SIZE + 500, 700), 0);
+
+    expect(instance(new Float32Array(baked.instances), 1, CHUNK)).toEqual([100, 200, 0, 0, 0]);
+    expect(layer.takeChangedChunks()).toEqual(['1,0']);
+    expect(layer.count).toBe(1);
+    const live = instance(layer.instances, 0, LIVE);
+    expect(live.slice(0, 4)).toEqual([CHUNK_SIZE + 500, 700, 120, 60]);
+    // The rank of its baked copy: the chunk's first, plus its index
+    expect(live[LIVE - 1]).toBe(1_001);
+
+    // Undone: the live brick leaves, its baked copy is back
+    layer.remove(keyOf(9));
+
+    expect(layer.count).toBe(0);
+    expect(instance(new Float32Array(baked.instances), 1, CHUNK)).toEqual(before);
+    expect(layer.takeChangedChunks()).toEqual(['1,0']);
+  });
+
+  it('tells when every edit is sent, those after the last sending apart', () => {
+    const layer = new LiveLayer(5_000);
+    layer.addChunk(chunk());
+    layer.markSent();
+    expect(layer.sent).toBe(true);
+
+    layer.put(keyOf(9), 9, fields(500, 700), 0);
+    const applied = layer.edits;
+    expect(layer.sent).toBe(false);
+
+    // The frame sends it; an edit after it is not sent yet, the one before is
+    layer.markSent();
+    layer.put(keyOf(9), 9, fields(600, 700), 0);
+
+    expect(layer.sent).toBe(false);
+    expect(layer.sentEdits).toBeGreaterThanOrEqual(applied);
+  });
+
+  it('ranks a created brick after every baked one, and hides a deleted one without drawing it', () => {
+    const baked = chunk();
+    const layer = new LiveLayer(5_000);
+    layer.addChunk(baked);
+
+    layer.put('new-1', undefined, fields(0, 0), 0);
+    layer.put(keyOf(12), 12, null, 3);
+
+    expect(layer.count).toBe(1);
+    expect(instance(layer.instances, 0, LIVE)[LIVE - 1]).toBe(5_000);
+    expect(instance(new Float32Array(baked.instances), 2, CHUNK).slice(2, 4)).toEqual([0, 0]);
+    expect(layer.get(keyOf(12))?.seq).toBe(3);
+  });
+
+  it('hides a live brick in its chunk once that chunk arrives, and takes its rank', () => {
+    const layer = new LiveLayer(5_000);
+    layer.put(keyOf(4), 4, fields(10, 10), 0);
+
+    expect(instance(layer.instances, 0, LIVE)[LIVE - 1]).toBe(5_000);
+
+    const baked = chunk();
+    layer.addChunk(baked);
+
+    expect(instance(new Float32Array(baked.instances), 0, CHUNK).slice(2, 4)).toEqual([0, 0]);
+    expect(instance(layer.instances, 0, LIVE)[LIVE - 1]).toBe(1_000);
+  });
+
+  it('writes its bricks from the chunk of the view’s centre, and moves a slot when one leaves', () => {
+    const layer = new LiveLayer(0);
+    layer.put('a', undefined, fields(CHUNK_SIZE + 10, 20), 0);
+    layer.put('b', undefined, fields(CHUNK_SIZE + 30, 40), 0);
+
+    layer.setOrigin(CHUNK_SIZE + 1, 5);
+
+    expect(instance(layer.instances, 0, LIVE).slice(0, 2)).toEqual([10, 20]);
+
+    layer.remove('a');
+
+    expect(layer.count).toBe(1);
+    expect(instance(layer.instances, 0, LIVE).slice(0, 2)).toEqual([30, 40]);
+  });
+});

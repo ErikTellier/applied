@@ -126,11 +126,12 @@ describe('board', () => {
     expect(second?.version).toBeGreaterThan(first?.version ?? Infinity);
   });
 
-  it('refuses an empty board, written as no row instead', async () => {
+  // An empty seed writes no row; a board whose bricks were all deleted counts 0
+  it('refuses a negative count', async () => {
     await expect(
       dataSource.query(
         `INSERT INTO public.board (count, min_x, min_y, max_x, max_y)
-         VALUES (0, 0, 0, 0, 0)`,
+         VALUES (-1, 0, 0, 0, 0)`,
       ),
     ).rejects.toThrow(/board_count_check/);
   });

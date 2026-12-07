@@ -19,7 +19,7 @@
             return undefined;
           }
 
-          var path = '/v1/board/' + board.version + '/preview.png';
+          var path = '/v1/board/' + board.version + '/preview/' + board.preview.rev + '.png';
 
           return fetch(path)
             .then(function (response) {

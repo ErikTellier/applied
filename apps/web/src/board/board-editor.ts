@@ -1,0 +1,281 @@
+// The engine's editing API (docs/specs/live-layer.md, Front): the changes the page makes, drawn at
+// the next frame in the live layer and saved by the queue; those other pages made, read from the
+// board's description; and the bricks that go back into their chunks once baked. The selection
+// and the editing steps call it; the tests and the bench call it through `window.__board`.
+import { parseFields, type BrickFields } from '@applied/contracts/change';
+import type { BoardDescription } from '../api/client.js';
+import { ChangeQueue, type Send, type Timers } from './change-queue.js';
+import { keyOf, type LiveLayer } from './live-layer.js';
+
+/**
+ * EditChange
+ *
+ * Usage:  a change the page makes: a create names its brick by a reference of the page's own
+ * (unique); an update or a delete names a brick by its id, or by that reference while it has no
+ * id yet. An update carries the fields it changes only.
+ */
+export type EditChange =
+  | { op: 'create'; ref: string; brick: BrickFields }
+  | { op: 'update'; id: number | string; fields: Partial<BrickFields> }
+  | { op: 'delete'; id: number | string };
+
+// A change resolved: the brick's key, id, and whole state after it (null once deleted)
+interface Resolved {
+  key: string;
+  id: number | undefined;
+  fields: BrickFields | null;
+}
+
+// A brick's state before its first change not saved yet: its baked copy (no live brick then),
+// nothing (a brick created), or its live state
+type Base = { kind: 'baked' } | { kind: 'none' } | { kind: 'live'; fields: BrickFields | null };
+
+/**
+ * BoardEditor
+ *
+ * Usage:  apply() the page's changes; sync() each new description; settle() once the chunks it
+ *         names are all on the GPU. `pending` counts the bricks whose change is not saved yet.
+ */
+export class BoardEditor {
+  private readonly queue: ChangeQueue;
+  private readonly bases = new Map<string, Base>();
+  // Called when the live layer changed, for a frame to be drawn
+  onChange: () => void = () => undefined;
+
+  constructor(
+    private readonly layer: LiveLayer,
+    send: Send,
+    timers?: Timers,
+  ) {
+    this.queue = new ChangeQueue(
+      send,
+      {
+        stateOf: (key) => {
+          const brick = this.layer.get(key);
+          return brick ? { id: brick.id, fields: brick.fields } : undefined;
+        },
+        saved: (keys, seq, ids) => {
+          this.saved(keys, seq, ids);
+        },
+        failed: (keys) => {
+          this.undo(keys);
+        },
+      },
+      timers,
+    );
+  }
+
+  /** The bricks whose last change is not saved yet. */
+  get pending(): number {
+    return this.queue.pending;
+  }
+
+  /** The bricks of the live layer. */
+  get live(): number {
+    return this.layer.size;
+  }
+
+  /** Whether the frame drawn last holds every change applied so far. */
+  get drawn(): boolean {
+    return this.layer.sent;
+  }
+
+  /**
+   * The live layer's edits so far, and those the frames drawn hold: a change applied is drawn
+   * once `drawnEdits` reaches the `edits` read just after it (the bench checks it at the next
+   * frame), whatever came after it.
+   */
+  get edits(): number {
+    return this.layer.edits;
+  }
+
+  get drawnEdits(): number {
+    return this.layer.sentEdits;
+  }
+
+  /** Whether a request is in flight: a description read meanwhile may miss its changes. */
+  get busy(): boolean {
+    return this.queue.busy;
+  }
+
+  /**
+   * apply
+   *
+   * Args:    changes: the page's, in order
+   * Purpose: each drawn at the next frame and queued to be saved; throws, applying none, for a
+   * field out of the brick's limits, a brick the page does not know (its chunk not loaded), or a
+   * reference used twice
+   */
+  apply(changes: EditChange[]): void {
+    // Resolved in order, each seeing those before it, before any is applied
+    const staged = new Map<string, Resolved>();
+    const next = changes.map((change, i) => {
+      const resolved = this.resolve(change, String(i), staged);
+      staged.set(resolved.key, resolved);
+      return resolved;
+    });
+
+    for (const { key, id, fields } of next) {
+      // Created and deleted before it was ever sent: nothing to save
+      if (id === undefined && fields === null && !this.queue.sends(key)) {
+        this.layer.remove(key);
+        this.bases.delete(key);
+        continue;
+      }
+
+      if (!this.bases.has(key)) {
+        const brick = this.layer.get(key);
+        this.bases.set(
+          key,
+          brick
+            ? { kind: 'live', fields: brick.fields }
+            : { kind: id === undefined ? 'none' : 'baked' },
+        );
+      }
+
+      this.layer.put(key, id, fields, 0);
+      this.queue.mark(key);
+    }
+
+    this.onChange();
+  }
+
+  /**
+   * sync
+   *
+   * Args:    board: a description just read
+   * Purpose: the changes other pages saved drawn live; the page's own, and those it already
+   * has, left as they are
+   */
+  sync(board: BoardDescription): void {
+    for (const change of board.live) {
+      const brick = this.layer.byIdOf(change.id);
+
+      if (brick && (this.queue.has(brick.key) || brick.seq >= change.seq)) {
+        continue;
+      }
+
+      this.layer.put(brick?.key ?? keyOf(change.id), change.id, change.brick, change.seq);
+    }
+
+    this.onChange();
+  }
+
+  /**
+   * settle
+   *
+   * Args:    baked: the last change in the chunks; swapped: whether every chunk the description
+   *          names is on the GPU at its revision
+   * Purpose: the live bricks whose last change is baked, saved and on the GPU leave the live
+   * layer, their baked copies shown; none while a chunk is still to swap
+   */
+  settle(baked: number, swapped: boolean): void {
+    if (!swapped) {
+      return;
+    }
+
+    let left = false;
+
+    for (const brick of [...this.layer.all]) {
+      if (brick.seq > 0 && brick.seq <= baked && !this.queue.has(brick.key)) {
+        this.layer.remove(brick.key);
+        this.bases.delete(brick.key);
+        left = true;
+      }
+    }
+
+    if (left) {
+      this.onChange();
+    }
+  }
+
+  /** Sends nothing more (the page goes). */
+  stop(): void {
+    this.queue.stop();
+  }
+
+  // A change as the live layer takes it: the brick's key, id and whole state after it, the
+  // changes before it in its batch (staged) seen
+  private resolve(change: EditChange, path: string, staged: Map<string, Resolved>): Resolved {
+    if (change.op === 'create') {
+      if (this.layer.get(change.ref) || staged.has(change.ref)) {
+        throw new Error(`${path}: the reference ${change.ref} is taken.`);
+      }
+
+      return { key: change.ref, id: undefined, fields: parseFields(change.brick, path, true) };
+    }
+
+    const brick =
+      typeof change.id === 'number' ? this.layer.byIdOf(change.id) : this.layer.get(change.id);
+    const id = typeof change.id === 'number' ? change.id : brick?.id;
+    const key = brick?.key ?? (typeof change.id === 'number' ? keyOf(change.id) : change.id);
+
+    if (change.op === 'delete') {
+      return { key, id, fields: null };
+    }
+
+    const before = staged.get(key);
+    const current = before
+      ? before.fields
+      : brick
+        ? brick.fields
+        : id === undefined
+          ? null
+          : this.layer.bakedFields(id);
+
+    if (!current) {
+      throw new Error(`${path}: no brick ${String(change.id)} on the page.`);
+    }
+
+    return {
+      key,
+      id: id ?? before?.id,
+      fields: { ...current, ...parseFields(change.fields, path, false) },
+    };
+  }
+
+  // Saved: each brick's change number, the created bricks' ids; their base forgotten once
+  // nothing of theirs is left to save
+  private saved(keys: string[], seq: number, ids: Record<string, number>): void {
+    for (const key of keys) {
+      const created = ids[key];
+
+      if (created !== undefined) {
+        this.layer.identify(key, created);
+      }
+
+      const brick = this.layer.get(key);
+
+      if (brick) {
+        this.layer.put(key, brick.id, brick.fields, seq);
+      }
+
+      if (!this.queue.has(key)) {
+        this.bases.delete(key);
+      }
+    }
+
+    this.onChange();
+  }
+
+  // Refused or lost: each brick back to its state before its changes
+  private undo(keys: string[]): void {
+    for (const key of keys) {
+      const base = this.bases.get(key);
+      const brick = this.layer.get(key);
+      this.bases.delete(key);
+
+      if (!base || !brick) {
+        continue;
+      }
+
+      if (base.kind === 'live') {
+        this.layer.put(key, brick.id, base.fields, 0);
+      } else {
+        this.layer.remove(key);
+      }
+    }
+
+    this.onChange();
+  }
+}

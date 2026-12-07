@@ -1,13 +1,18 @@
 // @vitest-environment jsdom
 // The client of the API: the board's description read and checked, an error status refused, and
 // the preview atlas taken from the bootstrap or fetched and decoded, the URLs of its chunks and
-// atlas.
+// atlas; the description asked again with its ETag, and the batches of changes posted.
 import {
+  ChangesRefused,
   chunkUrl,
+  etagOf,
   fetchDescription,
+  fetchDescriptionSince,
   fetchPreview,
   parseDescription,
+  postChanges,
   previewUrl,
+  type BoardDescription,
 } from '../../src/api/client.js';
 
 afterEach(() => {
@@ -17,13 +22,33 @@ afterEach(() => {
 describe('fetchDescription', () => {
   const DESCRIPTION = {
     version: 4,
+    seq: 9,
+    baked: 7,
     count: 12,
     bounds: { minX: 0, minY: 1, maxX: 50, maxY: 60 },
     chunks: [
-      { cx: 0, cy: 0, count: 5 },
-      { cx: 1, cy: 0, count: 7 },
+      { cx: 0, cy: 0, count: 5, rev: 0 },
+      { cx: 1, cy: 0, count: 7, rev: 7 },
     ],
-    preview: { cx: 0, cy: 0, columns: 3, rows: 2 },
+    preview: { cx: 0, cy: 0, columns: 3, rows: 2, rev: 7 },
+    live: [
+      { id: 3, seq: 8, brick: null },
+      {
+        id: 5,
+        seq: 9,
+        brick: {
+          x: 1,
+          y: 2,
+          width: 40,
+          height: 40,
+          fill: 1,
+          border: 0,
+          dashed: true,
+          text: 'a',
+          textSize: 3,
+        },
+      },
+    ],
   };
 
   it('reads the description of GET /v1/board, with the signal that aborts it', async () => {
@@ -66,7 +91,11 @@ describe('fetchDescription', () => {
     ['a chunk without count', { ...DESCRIPTION, chunks: [{ cx: 0, cy: 0 }] }],
     ['a chunk not an object', { ...DESCRIPTION, chunks: [3] }],
     ['no preview', { ...DESCRIPTION, preview: undefined }],
-    ['a preview without rows', { ...DESCRIPTION, preview: { cx: 0, cy: 0, columns: 3 } }],
+    ['a preview without rows', { ...DESCRIPTION, preview: { cx: 0, cy: 0, columns: 3, rev: 0 } }],
+    ['a chunk without revision', { ...DESCRIPTION, chunks: [{ cx: 0, cy: 0, count: 1 }] }],
+    ['no last change', { ...DESCRIPTION, seq: undefined }],
+    ['no live list', { ...DESCRIPTION, live: undefined }],
+    ['a live brick out of limits', { ...DESCRIPTION, live: [{ id: 1, seq: 1, brick: { x: 0 } }] }],
   ])('refuses a body with %s', (_, body) => {
     expect(() => parseDescription(body)).toThrow('another shape');
   });
@@ -85,13 +114,13 @@ describe('fetchPreview', () => {
 
   it("takes the bootstrap's image of the same version once, then asks again", async () => {
     const early = image('early');
-    window.boardPreview = Promise.resolve({ path: '/v1/board/3/preview.png', image: early });
+    window.boardPreview = Promise.resolve({ path: '/v1/board/3/preview/5.png', image: early });
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('again'));
 
-    expect(await fetchPreview(3, new AbortController().signal)).toBe(early);
+    expect(await fetchPreview(3, 5, new AbortController().signal)).toBe(early);
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect(await fetchPreview(3, new AbortController().signal)).toMatchObject({ name: 'again' });
-    expect(fetchSpy).toHaveBeenCalledWith('/v1/board/3/preview.png', expect.anything());
+    expect(await fetchPreview(3, 5, new AbortController().signal)).toMatchObject({ name: 'again' });
+    expect(fetchSpy).toHaveBeenCalledWith('/v1/board/3/preview/5.png', expect.anything());
   });
 
   it("asks again when the bootstrap's image is of another version, closing it, or failed", async () => {
@@ -101,24 +130,72 @@ describe('fetchPreview', () => {
     const close = vi.fn();
     const other = image('other', close);
 
-    window.boardPreview = Promise.resolve({ path: '/v1/board/2/preview.png', image: other });
-    expect(await fetchPreview(3, new AbortController().signal)).toMatchObject({ name: 'mine' });
+    window.boardPreview = Promise.resolve({ path: '/v1/board/2/preview/5.png', image: other });
+    expect(await fetchPreview(3, 5, new AbortController().signal)).toMatchObject({ name: 'mine' });
     expect(close).toHaveBeenCalled();
     window.boardPreview = Promise.reject(new Error('offline'));
-    expect(await fetchPreview(3, new AbortController().signal)).toMatchObject({ name: 'mine' });
+    expect(await fetchPreview(3, 5, new AbortController().signal)).toMatchObject({ name: 'mine' });
     expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 
   it('throws on an error status', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 404 }));
 
-    await expect(fetchPreview(3, new AbortController().signal)).rejects.toThrow('answered 404');
+    await expect(fetchPreview(3, 5, new AbortController().signal)).rejects.toThrow('answered 404');
   });
 });
 
 describe('chunkUrl and previewUrl', () => {
-  it("name a chunk and the preview atlas under the board's version", () => {
-    expect(chunkUrl(3, -1, 2)).toBe('/v1/board/3/chunks/-1/2');
-    expect(previewUrl(3)).toBe('/v1/board/3/preview.png');
+  it("name a chunk and the preview atlas under the board's version, by revision", () => {
+    expect(chunkUrl(3, -1, 2, 7)).toBe('/v1/board/3/chunks/-1/2/7');
+    expect(previewUrl(3, 7)).toBe('/v1/board/3/preview/7.png');
+  });
+});
+
+describe('fetchDescriptionSince', () => {
+  const KNOWN = { version: 4, seq: 9, baked: 7, preview: { rev: 7 } } as BoardDescription;
+
+  it('asks with the ETag of the description it has, and gives undefined for a 304', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(null, { status: 304 }));
+
+    expect(await fetchDescriptionSince(KNOWN, new AbortController().signal)).toBeUndefined();
+    expect(fetchSpy).toHaveBeenCalledWith(
+      '/v1/board',
+      expect.objectContaining({ headers: { 'If-None-Match': '"4.9.7.7"' } }),
+    );
+    expect(etagOf(KNOWN)).toBe('"4.9.7.7"');
+  });
+
+  it('gives the new description when it changed', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ count: 0 }));
+
+    expect(await fetchDescriptionSince(KNOWN, new AbortController().signal)).toBeNull();
+  });
+});
+
+describe('postChanges', () => {
+  it('posts the batch to the version and gives its last change and ids', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(Response.json({ seq: 12, ids: { a: 40 } }));
+
+    expect(await postChanges(4, [{ op: 'delete', id: 3 }])).toEqual({ seq: 12, ids: { a: 40 } });
+    expect(fetchSpy).toHaveBeenCalledWith(
+      '/v1/board/4/changes',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ changes: [{ op: 'delete', id: 3 }] }),
+      }),
+    );
+  });
+
+  it('throws a ChangesRefused on a 4xx, another error on a 5xx', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 404 }));
+    await expect(postChanges(4, [{ op: 'delete', id: 3 }])).rejects.toBeInstanceOf(ChangesRefused);
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 500 }));
+    await expect(postChanges(4, [{ op: 'delete', id: 3 }])).rejects.toThrow('answered 500');
   });
 });

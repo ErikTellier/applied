@@ -1,0 +1,78 @@
+// A batch of changes (docs/specs/live-layer.md, criterion 1): a create or update within the
+// brick's limits passes, rounded to the chunks' step; one out of them fails, naming the field.
+import { ChangeError, MAX_BATCH, parseChanges } from '../src/board.change.js';
+
+const brick = {
+  x: 100.01,
+  y: -50,
+  width: 120,
+  height: 60,
+  fill: 2,
+  border: 1,
+  dashed: false,
+  text: 'Requête',
+  textSize: 0,
+};
+
+// The path of the error a batch throws, or undefined when it passes
+const refused = (changes: unknown): string | undefined => {
+  try {
+    parseChanges({ changes });
+    return undefined;
+  } catch (error) {
+    if (error instanceof ChangeError) {
+      return error.path;
+    }
+
+    throw error;
+  }
+};
+
+describe('parseChanges', () => {
+  it('passes creates, updates and deletes within the limits, rounded to 1/32 unit', () => {
+    const changes = parseChanges({
+      changes: [
+        { op: 'create', ref: 'a', brick },
+        { op: 'update', id: 7, fields: { width: 2047, text: '' } },
+        { op: 'delete', id: 8 },
+      ],
+    });
+
+    expect(changes).toEqual([
+      { op: 'create', ref: 'a', brick: { ...brick, x: 100 } },
+      { op: 'update', id: 7, fields: { width: 2047, text: '' } },
+      { op: 'delete', id: 8 },
+    ]);
+  });
+
+  it('refuses a value out of the limits, naming it', () => {
+    expect(refused([{ op: 'update', id: 1, fields: { width: 39 } }])).toBe('0.fields.width');
+    expect(refused([{ op: 'update', id: 1, fields: { height: 2048 } }])).toBe('0.fields.height');
+    expect(refused([{ op: 'update', id: 1, fields: { fill: 8 } }])).toBe('0.fields.fill');
+    expect(refused([{ op: 'update', id: 1, fields: { border: 1.5 } }])).toBe('0.fields.border');
+    expect(refused([{ op: 'update', id: 1, fields: { x: 2 ** 18 } }])).toBe('0.fields.x');
+    expect(refused([{ op: 'update', id: 1, fields: { text: 'a'.repeat(501) } }])).toBe(
+      '0.fields.text',
+    );
+    expect(refused([{ op: 'update', id: 1, fields: { text: 'é'.repeat(500) } }])).toBeUndefined();
+  });
+
+  it('refuses an unknown field or operation, a missing field, a bad id', () => {
+    expect(refused([{ op: 'update', id: 1, fields: { colour: 1 } }])).toBe('0.fields.colour');
+    expect(refused([{ op: 'update', id: 1, fields: {} }])).toBe('0.fields');
+    expect(refused([{ op: 'move', id: 1 }])).toBe('0.op');
+    expect(refused([{ op: 'create', ref: 'a', brick: { ...brick, text: undefined } }])).toBe(
+      '0.brick.text',
+    );
+    expect(refused([{ op: 'delete', id: 0 }])).toBe('0.id');
+    expect(refused([{ op: 'delete', id: 1, extra: true }])).toBe('0.extra');
+  });
+
+  it('refuses a batch empty or too long', () => {
+    expect(refused([])).toBe('changes');
+    expect(refused(Array.from({ length: MAX_BATCH + 1 }, () => ({ op: 'delete', id: 1 })))).toBe(
+      'changes',
+    );
+    expect(() => parseChanges(null)).toThrow(ChangeError);
+  });
+});

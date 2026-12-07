@@ -11,6 +11,15 @@ import {
 } from '@applied/contracts/chunk';
 import { FILL_OFFSET, INSTANCE_BYTES, toGpuLayout } from '../../src/board/gpu-layout.js';
 
+// A chunk encoded with ids 1, 2, 3… in its order
+const encode = (cx: number, cy: number, bricks: Bricks): ArrayBuffer =>
+  encodeChunk(
+    cx,
+    cy,
+    bricks,
+    Array.from(bricks.x, (_, i) => i + 1),
+  );
+
 // A brick: [x, y, width, height, fill, border, dashed, textSize]
 type Row = [number, number, number, number, number, number, number, number];
 
@@ -67,7 +76,7 @@ describe('toGpuLayout', () => {
       ],
       [cx * CHUNK_SIZE, cy * CHUNK_SIZE, 40.03125, 2047, 7, 2, 1, 3],
     ]);
-    const chunk = decodeChunk(encodeChunk(cx, cy, bricks));
+    const chunk = decodeChunk(encode(cx, cy, bricks));
 
     const layout = toGpuLayout(chunk);
 
@@ -92,7 +101,7 @@ describe('toGpuLayout', () => {
       bricks.textSize[i] = i % 4;
     }
 
-    const chunk = decodeChunk(encodeChunk(1, 2, bricks));
+    const chunk = decodeChunk(encode(1, 2, bricks));
     const decoded = chunkBricks(chunk);
 
     expect(instances(toGpuLayout(chunk))).toEqual(
@@ -108,6 +117,6 @@ describe('toGpuLayout', () => {
   });
 
   it('gives an empty layout for an empty chunk', () => {
-    expect(toGpuLayout(decodeChunk(encodeChunk(0, 0, allocateBricks(0)))).byteLength).toBe(0);
+    expect(toGpuLayout(decodeChunk(encode(0, 0, allocateBricks(0)))).byteLength).toBe(0);
   });
 });

@@ -13,11 +13,15 @@ export const TILE_PX = PREVIEW_TILE_PX;
 /**
  * loadPreview
  *
- * Args:    version: the board's; signal: aborts it when the page goes
+ * Args:    version, rev: the board's and the preview's; signal: aborts it when the page goes
  * Returns: its texture, with mipmaps; throws when the API answers an error
  */
-export async function loadPreview(version: number, signal: AbortSignal): Promise<Texture> {
-  const bitmap = await fetchPreview(version, signal);
+export async function loadPreview(
+  version: number,
+  rev: number,
+  signal: AbortSignal,
+): Promise<Texture> {
+  const bitmap = await fetchPreview(version, rev, signal);
 
   return new Texture({
     source: new ImageSource({

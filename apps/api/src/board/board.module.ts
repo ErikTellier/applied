@@ -1,5 +1,7 @@
-// The board as a Nest module: its route, reading the board through the pool of DatabaseModule.
+// The board as a Nest module: its routes, reading and changing the board through the pool of
+// DatabaseModule, and its baker.
 import { Module } from '@nestjs/common';
+import { BoardBaker } from './board.baker.js';
 import { BoardController } from './board.controller.js';
 
 /**
@@ -10,5 +12,6 @@ import { BoardController } from './board.controller.js';
  */
 @Module({
   controllers: [BoardController],
+  providers: [BoardBaker],
 })
 export class BoardModule {}

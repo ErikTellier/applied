@@ -1,0 +1,334 @@
+// The live layer as drawn (criteria 8 and 9 of docs/specs/live-layer.md): on the board of
+// E2E_SQUARES bricks, at zoom 100 %, a brick moved, restyled and retexted through
+// `window.__board` is drawn at the next frame at its new place, its old place showing the board;
+// it is still there after a reload, and a second page shows it within 3 s. A brick moved under
+// another drawn later has its text hidden by it, as a baked brick's. Each test puts its brick
+// back as it was, for the tests after it.
+import { BRICK_BORDER_COLOR, BRICK_FILLS, BRICK_TEXT_COLOR } from '@applied/contracts/brick';
+import { BOARD_BACKGROUND } from '@applied/contracts/chunk';
+import { expect, test, type Page } from '@playwright/test';
+import { E2E } from '../servers.js';
+import {
+  applyChanges,
+  distance,
+  pixelsOf,
+  query,
+  rgb,
+  savedChanges,
+  TOLERANCE,
+  viewAt,
+} from '../support/board-view.js';
+import type { BoardStats } from '../support/stats.js';
+
+// The space kept free around the brick, in units, and the margin of the picture around it
+const CLEARANCE = 40;
+const MARGIN_PX = 12;
+
+// The most the two places of the moved brick may span together, in units, to show at once
+const SPAN_WIDTH = 1_100;
+const SPAN_HEIGHT = 560;
+
+// The band along a brick's top edge, within its padding: below its border, above its own text
+const TOP_BAND = 12;
+const BAND_TOP = 5;
+const BAND_BOTTOM = 11;
+
+// How soon a second page shows a change, in ms
+const OTHER_PAGE_MS = 3_000;
+
+// The text the moved brick takes
+const NEW_TEXT = 'Déplacée';
+
+interface Brick {
+  id: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  fill: number;
+  text: string;
+}
+
+interface Place {
+  x: number;
+  y: number;
+}
+
+interface Screen {
+  view: BoardStats;
+  size: { width: number; height: number };
+}
+
+// The first brick with a thick solid border, a fill and a text of size M or more, CLEARANCE
+// units clear of every other, and the nearest place where it is clear of every other and of
+// itself, both within one screen at zoom 100 %
+async function brickToMove(): Promise<{ brick: Brick; to: Place }> {
+  const [found] = await query<Brick & { to_x: number; to_y: number }>(
+    `WITH b AS (SELECT id::integer AS id, x::float8 AS x, y::float8 AS y,
+                       width::float8 AS width, height::float8 AS height, fill, text,
+                       border, dashed, text_size FROM public.brick),
+          alone AS (
+            SELECT b.* FROM b
+             WHERE b.border = 2 AND NOT b.dashed AND b.text_size >= 1 AND b.width >= 160
+               AND b.text <> ''
+               AND NOT EXISTS (
+                 SELECT 1 FROM b o
+                  WHERE o.id <> b.id
+                    AND o.x < b.x + b.width + $1 AND o.x + o.width > b.x - $1
+                    AND o.y < b.y + b.height + $1 AND o.y + o.height > b.y - $1)),
+          place AS (
+            SELECT a.*, a.x + dx AS to_x, a.y + dy AS to_y, abs(dx) + abs(dy) AS far
+              FROM alone a, generate_series(-1000, 1000, 40) dx, generate_series(-480, 480, 40) dy
+             WHERE greatest(a.x + dx, a.x) + a.width - least(a.x + dx, a.x) <= $2
+               AND greatest(a.y + dy, a.y) + a.height - least(a.y + dy, a.y) <= $3)
+     SELECT p.id, p.x, p.y, p.width, p.height, p.fill, p.text, p.to_x, p.to_y FROM place p
+      WHERE NOT (p.to_x < p.x + p.width + $1 AND p.to_x + p.width > p.x - $1
+                 AND p.to_y < p.y + p.height + $1 AND p.to_y + p.height > p.y - $1)
+        AND NOT EXISTS (
+          SELECT 1 FROM b o
+           WHERE o.id <> p.id
+             AND o.x < p.to_x + p.width + $1 AND o.x + o.width > p.to_x - $1
+             AND o.y < p.to_y + p.height + $1 AND o.y + o.height > p.to_y - $1)
+      ORDER BY p.id, p.far
+      LIMIT 1`,
+    [CLEARANCE, SPAN_WIDTH, SPAN_HEIGHT],
+  );
+
+  if (!found) {
+    throw new Error('No brick stands alone with a free place near it');
+  }
+
+  const { to_x: x, to_y: y, ...brick } = found;
+  return { brick, to: { x, y } };
+}
+
+// The first brick drawn over the line of another's text near its top edge once that other is
+// moved under it: a large text, an earlier id (its rank is lower: the board fits in one chunk),
+// no brick drawn later than the covering one over its band
+async function brickToHide(): Promise<{ hidden: Brick; over: Brick }> {
+  const [found] = await query<{ hidden: Brick; over: Brick }>(
+    `WITH b AS (SELECT id::integer AS id, x::float8 AS x, y::float8 AS y,
+                       width::float8 AS width, height::float8 AS height, fill, text,
+                       text_size FROM public.brick)
+     SELECT json_build_object('id', a.id, 'x', a.x, 'y', a.y, 'width', a.width,
+              'height', a.height, 'fill', a.fill, 'text', a.text) AS hidden,
+            json_build_object('id', o.id, 'x', o.x, 'y', o.y, 'width', o.width,
+              'height', o.height, 'fill', o.fill, 'text', o.text) AS over
+       FROM b a JOIN b o ON o.id > a.id
+      WHERE a.text <> '' AND a.text_size >= 2 AND o.width >= 120
+        AND NOT EXISTS (
+          SELECT 1 FROM b t
+           WHERE t.id > o.id
+             AND t.x < o.x + o.width AND t.x + t.width > o.x
+             AND t.y < o.y + $1 AND t.y + t.height > o.y)
+      ORDER BY o.id, a.id
+      LIMIT 1`,
+    [TOP_BAND],
+  );
+
+  if (!found) {
+    throw new Error('No brick may be moved under another');
+  }
+
+  return found;
+}
+
+// The screen point of a board point
+function onScreen(screen: Screen, x: number, y: number): Place {
+  return {
+    x: screen.size.width / 2 + (x - screen.view.centerX) * screen.view.scale,
+    y: screen.size.height / 2 + (y - screen.view.centerY) * screen.view.scale,
+  };
+}
+
+// What the screen shows where a brick of this size lies at this place: whether it shows a brick
+// of this fill, with the thick border and an inked text, or only the board
+async function lookAt(
+  page: Page,
+  screen: Screen,
+  place: Place,
+  brick: Brick,
+  fill: number,
+): Promise<{ brick: boolean; board: boolean }> {
+  const corner = onScreen(screen, place.x, place.y);
+  const width = brick.width * screen.view.scale;
+  const height = brick.height * screen.view.scale;
+  const clip = {
+    x: Math.round(corner.x) - MARGIN_PX,
+    y: Math.round(corner.y) - MARGIN_PX,
+    width: Math.round(width) + 2 * MARGIN_PX,
+    height: Math.round(height) + 2 * MARGIN_PX,
+  };
+  const pixel = await pixelsOf(page, clip);
+  const [left, top] = [MARGIN_PX, MARGIN_PX];
+  const [right, bottom] = [MARGIN_PX + width, MARGIN_PX + height];
+  const [middleX, middleY] = [(left + right) / 2, (top + bottom) / 2];
+  const near = (x: number, y: number, color: number): boolean =>
+    distance(pixel(x, y), rgb(color)) <= TOLERANCE;
+
+  let inked = 0;
+  let board = true;
+
+  for (let y = top + 2; y < bottom - 2; y++) {
+    for (let x = left + 2; x < right - 2; x++) {
+      inked += distance(pixel(x, y), rgb(BRICK_TEXT_COLOR)) <= 2 * TOLERANCE ? 1 : 0;
+      board &&= near(x, y, BOARD_BACKGROUND);
+    }
+  }
+
+  return {
+    brick:
+      near(left + 1.5, middleY, BRICK_BORDER_COLOR) &&
+      near(middleX, top + 1.5, BRICK_BORDER_COLOR) &&
+      near(left + 8, middleY, BRICK_FILLS[fill] ?? 0) &&
+      near(middleX, top + 6, BRICK_FILLS[fill] ?? 0) &&
+      inked > 20,
+    board,
+  };
+}
+
+// From now, notes when a change reaches the page: at the first frame a brick is in its live
+// layer, or when a chunk baked again arrives (the bake may come before the page reads the change;
+// the chunks are fetched by the page's worker, which its context sees). Returns when it did, in
+// ms since the epoch (Infinity while it has not)
+async function watchArrival(page: Page): Promise<() => Promise<number>> {
+  let chunkAt = Infinity;
+  page.context().on('requestfinished', (request) => {
+    if (/\/chunks\/-?\d+\/-?\d+\/[1-9]\d*$/.test(request.url())) {
+      chunkAt = Math.min(chunkAt, Date.now());
+    }
+  });
+  await page.evaluate(() => {
+    const watched = window as unknown as { __board?: { live: number }; __liveAt?: number };
+    const frame = (): void => {
+      if ((watched.__board?.live ?? 0) > 0 && watched.__liveAt === undefined) {
+        watched.__liveAt = Date.now();
+      }
+
+      requestAnimationFrame(frame);
+    };
+    frame();
+  });
+
+  return async () => {
+    const liveAt = await page.evaluate(
+      () => (window as unknown as { __liveAt?: number }).__liveAt ?? Infinity,
+    );
+    return Math.min(liveAt, chunkAt);
+  };
+}
+
+test('draws a brick moved, restyled and retexted at the next frame, on every page', async ({
+  page,
+  browser,
+}) => {
+  const { brick, to } = await brickToMove();
+  // A fill far from the board's and from the brick's own
+  const fill = brick.fill === 4 ? 2 : 4;
+  const middle = {
+    x: (Math.min(brick.x, to.x) + Math.max(brick.x, to.x) + brick.width) / 2,
+    y: (Math.min(brick.y, to.y) + Math.max(brick.y, to.y) + brick.height) / 2,
+  };
+  test.info().annotations.push({ type: 'brick', description: JSON.stringify({ brick, to }) });
+
+  // A second page on the board, in its own context, showing the same place
+  const context = await browser.newContext({
+    baseURL: E2E.baseUrl,
+    viewport: page.viewportSize(),
+  });
+  const other = await context.newPage();
+  const otherScreen = await viewAt(other, middle.x, middle.y);
+  const screen = await viewAt(page, middle.x, middle.y);
+  expect(await lookAt(page, screen, brick, brick, brick.fill)).toEqual({
+    brick: true,
+    board: false,
+  });
+
+  try {
+    const arrivedAt = await watchArrival(other);
+    const changedAt = Date.now();
+    const live = await applyChanges(page, [
+      { op: 'update', id: brick.id, fields: { x: to.x, y: to.y, fill, text: NEW_TEXT } },
+    ]);
+
+    // The next frame: the brick drawn live at its new place, its old place the board's
+    expect(live).toBe(1);
+    expect(await lookAt(page, screen, to, brick, fill)).toEqual({ brick: true, board: false });
+    expect(await lookAt(page, screen, brick, brick, fill)).toEqual({ brick: false, board: true });
+
+    // The second page: drawn there, within 3 s of the change
+    await expect
+      .poll(async () => {
+        const [at, from] = [
+          await lookAt(other, otherScreen, to, brick, fill),
+          await lookAt(other, otherScreen, brick, brick, fill),
+        ];
+        return at.brick && from.board;
+      })
+      .toBe(true);
+    expect((await arrivedAt()) - changedAt).toBeLessThanOrEqual(OTHER_PAGE_MS);
+
+    // Saved: still there after a reload
+    await savedChanges(page);
+    const reloaded = await viewAt(page, middle.x, middle.y);
+    expect(await lookAt(page, reloaded, to, brick, fill)).toEqual({ brick: true, board: false });
+    expect(await lookAt(page, reloaded, brick, brick, fill)).toEqual({
+      brick: false,
+      board: true,
+    });
+  } finally {
+    await applyChanges(page, [
+      {
+        op: 'update',
+        id: brick.id,
+        fields: { x: brick.x, y: brick.y, fill: brick.fill, text: brick.text },
+      },
+    ]);
+    await savedChanges(page);
+    await context.close();
+  }
+});
+
+test('hides the text of a live brick under a brick drawn over it', async ({ page }) => {
+  const { hidden, over } = await brickToHide();
+  // The hidden brick's text centred on the band along the covering brick's top edge
+  const to = {
+    x: over.x + over.width / 2 - hidden.width / 2,
+    y: over.y + (BAND_TOP + BAND_BOTTOM) / 2 - hidden.height / 2,
+  };
+  test.info().annotations.push({ type: 'bricks', description: JSON.stringify({ hidden, over }) });
+  const screen = await viewAt(page, over.x + over.width / 2, over.y);
+
+  try {
+    const live = await applyChanges(page, [
+      { op: 'update', id: hidden.id, fields: { x: to.x, y: to.y } },
+    ]);
+    expect(live).toBe(1);
+
+    // The band within the covering brick's padding, along its top edge, the corners left out:
+    // only its fill, though the live brick's text runs under it
+    const corner = onScreen(screen, over.x + 16, over.y + BAND_TOP);
+    const clip = {
+      x: Math.round(corner.x),
+      y: Math.round(corner.y),
+      width: Math.round((over.width - 32) * screen.view.scale),
+      height: Math.round((BAND_BOTTOM - BAND_TOP) * screen.view.scale),
+    };
+    const pixel = await pixelsOf(page, clip);
+    const fill = rgb(BRICK_FILLS[over.fill] ?? 0);
+    let foreign = 0;
+
+    for (let y = 0; y < clip.height; y++) {
+      for (let x = 0; x < clip.width; x++) {
+        foreign += distance(pixel(x, y), fill) > TOLERANCE ? 1 : 0;
+      }
+    }
+
+    expect(foreign).toBe(0);
+  } finally {
+    await applyChanges(page, [
+      { op: 'update', id: hidden.id, fields: { x: hidden.x, y: hidden.y } },
+    ]);
+    await savedChanges(page);
+  }
+});

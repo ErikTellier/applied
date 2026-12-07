@@ -5,6 +5,7 @@
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { Bricks } from '@applied/contracts/brick';
+import type { BrickFields } from '@applied/contracts/change';
 import type { PoolClient } from 'pg';
 import { from as copyFrom } from 'pg-copy-streams';
 import type { DataSource } from 'typeorm';
@@ -17,13 +18,24 @@ const COPY_BATCH = 50_000;
 // The answers of the reads, checked rather than trusted
 const versionRows = z.array(z.object({ version: z.coerce.number() })).length(1);
 
-// The board's version: none for an empty board
-const currentVersionRows = z.array(z.object({ version: z.coerce.number() })).max(1);
+// The board's state: none for an empty board
+const stateRows = z
+  .array(
+    z.object({
+      version: z.coerce.number(),
+      baked: z.coerce.number(),
+      seq: z.coerce.number(),
+      preview_rev: z.coerce.number(),
+    }),
+  )
+  .max(1);
 
 const boardRows = z
   .array(
     z.object({
       version: z.coerce.number(),
+      baked: z.coerce.number(),
+      seq: z.coerce.number(),
       count: z.number(),
       min_x: z.number(),
       min_y: z.number(),
@@ -33,12 +45,38 @@ const boardRows = z
   )
   .max(1);
 
-const chunkListRows = z.array(z.object({ cx: z.number(), cy: z.number(), count: z.number() }));
+const chunkListRows = z.array(
+  z.object({ cx: z.number(), cy: z.number(), count: z.number(), rev: z.coerce.number() }),
+);
 
 // The preview of a board of bricks: there is one, exactly
 const previewRows = z.tuple([
-  z.object({ cx: z.number(), cy: z.number(), columns: z.number(), rows: z.number() }),
+  z.object({
+    cx: z.number(),
+    cy: z.number(),
+    columns: z.number(),
+    rows: z.number(),
+    rev: z.coerce.number(),
+  }),
 ]);
+
+// The changes after the last bake, each brick's last
+const liveRows = z.array(
+  z.object({
+    brick_id: z.coerce.number(),
+    seq: z.coerce.number(),
+    op: z.number(),
+    x: z.number().nullable(),
+    y: z.number().nullable(),
+    width: z.number().nullable(),
+    height: z.number().nullable(),
+    fill: z.number().nullable(),
+    border: z.number().nullable(),
+    dashed: z.boolean().nullable(),
+    text: z.string().nullable(),
+    text_size: z.number().nullable(),
+  }),
+);
 
 // A stored asset of the version asked: no row when the version is not the current one, a row
 // whose bytes are null when the version is current but the asset does not exist
@@ -48,15 +86,32 @@ const assetRows = z.array(z.object({ bytes: z.instanceof(Buffer).nullable() })).
  * BoardDescription
  *
  * Usage:  the body of GET /v1/board for a board with bricks: what the page needs first.
- * Fields: version, count, bounds; chunks: the non-empty chunks, row by row, with their counts;
- * preview: the atlas's place, the chunk at its top-left and its size in chunks
+ * Fields: version; seq: the last change saved; baked: the last change in the chunks; count,
+ * bounds (as of the last bake); chunks: the non-empty chunks, row by row, with their counts and
+ * the last change baked into each; preview: the atlas's place, the chunk at its top-left, its
+ * size in chunks and its last change; live: the changes after `baked`, each brick's last
  */
 export interface BoardDescription {
   version: number;
+  seq: number;
+  baked: number;
   count: number;
   bounds: Bounds;
-  chunks: { cx: number; cy: number; count: number }[];
-  preview: PreviewPlace;
+  chunks: { cx: number; cy: number; count: number; rev: number }[];
+  preview: PreviewPlace & { rev: number };
+  live: LiveChange[];
+}
+
+/**
+ * LiveChange
+ *
+ * Usage:  a brick changed after the last bake: its id, the number of its last change, and its
+ * state since (null once deleted).
+ */
+export interface LiveChange {
+  id: number;
+  seq: number;
+  brick: BrickFields | null;
 }
 
 /**
@@ -73,6 +128,27 @@ export interface PreviewPlace {
 }
 
 /**
+ * BoardState
+ *
+ * Usage:  what changes the description: the version, the last change saved, the last baked and
+ * the preview's; `tag` names them together (the description's ETag).
+ */
+export interface BoardState {
+  version: number;
+  seq: number;
+  baked: number;
+  previewRev: number;
+  tag: string;
+}
+
+// The board's state, its changes counted from the log: the last saved, or the last baked once
+// the log is emptied
+const STATE_SQL = `SELECT board.version, board.baked,
+    GREATEST(board.baked, (SELECT max(seq) FROM public.brick_change)) AS seq,
+    (SELECT rev FROM public.board_preview) AS preview_rev
+  FROM public.board`;
+
+/**
  * readBoard
  *
  * Args:    dataSource: the open pool
@@ -83,7 +159,11 @@ export interface PreviewPlace {
 export async function readBoard(dataSource: DataSource): Promise<BoardDescription | null> {
   return dataSource.transaction('REPEATABLE READ', async (manager) => {
     const [board] = boardRows.parse(
-      await manager.query('SELECT version, count, min_x, min_y, max_x, max_y FROM public.board'),
+      await manager.query(
+        `SELECT version, baked, GREATEST(baked, (SELECT max(seq) FROM public.brick_change)) AS seq,
+           count, min_x, min_y, max_x, max_y
+         FROM public.board`,
+      ),
     );
 
     if (!board) {
@@ -91,88 +171,167 @@ export async function readBoard(dataSource: DataSource): Promise<BoardDescriptio
     }
 
     const chunks = chunkListRows.parse(
-      await manager.query('SELECT cx, cy, count FROM public.board_chunk ORDER BY cy, cx'),
+      await manager.query('SELECT cx, cy, count, rev FROM public.board_chunk ORDER BY cy, cx'),
     );
     const [preview] = previewRows.parse(
-      await manager.query('SELECT cx, cy, columns, rows FROM public.board_preview'),
+      await manager.query('SELECT cx, cy, columns, rows, rev FROM public.board_preview'),
+    );
+    const live = liveRows.parse(
+      await manager.query(
+        `SELECT DISTINCT ON (brick_id) brick_id, seq, op, x, y, width, height, fill, border,
+           dashed, text, text_size
+         FROM public.brick_change WHERE seq > $1 ORDER BY brick_id, seq DESC`,
+        [board.baked],
+      ),
     );
 
     return {
       version: board.version,
+      seq: board.seq,
+      baked: board.baked,
       count: board.count,
       bounds: { minX: board.min_x, minY: board.min_y, maxX: board.max_x, maxY: board.max_y },
       chunks,
       preview,
+      live: live.map(liveChange),
     };
   });
+}
+
+// A row of the log as a live change
+function liveChange(row: z.infer<typeof liveRows>[number]): LiveChange {
+  const { brick_id: id, seq, op, x, y, width, height, fill, border, dashed, text } = row;
+
+  if (
+    op === 1 ||
+    x === null ||
+    y === null ||
+    width === null ||
+    height === null ||
+    fill === null ||
+    border === null ||
+    dashed === null ||
+    text === null ||
+    row.text_size === null
+  ) {
+    return { id, seq, brick: null };
+  }
+
+  return {
+    id,
+    seq,
+    brick: { x, y, width, height, fill, border, dashed, text, textSize: row.text_size },
+  };
+}
+
+/**
+ * KnownBoard
+ *
+ * Usage:  a description and the state it was read at.
+ */
+export interface KnownBoard {
+  state: BoardState;
+  description: BoardDescription;
 }
 
 /**
  * readBoardSince
  *
  * Args:    dataSource: the open pool; known: the description last read, if any
- * Returns: the board's description, or null when the board is empty: `known` itself while it is
- * still the board's version
- * Purpose: GET /v1/board, on the critical path of the page: one query for the version (a
- * sequence's, so a version never names two boards) rather than readBoard's transaction, which
- * is read only when a seed wrote a new version
+ * Returns: the board's description and state, or null when the board is empty: `known` itself
+ * while the state is unchanged
+ * Purpose: GET /v1/board, on the critical path of the page and asked every 2 s by every open
+ * page: one query for the state (the version a sequence's, so it never names two boards, and the
+ * changes numbered in commit order) rather than readBoard's transaction, read only when it changed
  */
 export async function readBoardSince(
   dataSource: DataSource,
-  known: BoardDescription | null,
-): Promise<BoardDescription | null> {
-  const version = await readVersion(dataSource);
+  known: KnownBoard | null,
+): Promise<KnownBoard | null> {
+  const state = await readState(dataSource);
 
-  if (version === null) {
+  if (state === null) {
     return null;
   }
 
-  return version === known?.version ? known : readBoard(dataSource);
-}
+  if (state.tag === known?.state.tag) {
+    return known;
+  }
 
-// The board's version, null for an empty board: one query
-async function readVersion(dataSource: DataSource): Promise<number | null> {
-  const [board] = currentVersionRows.parse(
-    await dataSource.query('SELECT version FROM public.board'),
+  const description = await readBoard(dataSource);
+
+  if (!description) {
+    return null;
+  }
+
+  // The state of the description read, which may be newer than the one asked
+  const read = stateOf(
+    description.version,
+    description.seq,
+    description.baked,
+    description.preview.rev,
   );
 
-  return board ? board.version : null;
+  return { state: read, description };
+}
+
+/**
+ * readState
+ *
+ * Args:    dataSource: the open pool
+ * Returns: the board's state, null for an empty board: one query
+ */
+export async function readState(dataSource: DataSource): Promise<BoardState | null> {
+  const [board] = stateRows.parse(await dataSource.query(STATE_SQL));
+
+  return board ? stateOf(board.version, board.seq, board.baked, board.preview_rev) : null;
+}
+
+function stateOf(version: number, seq: number, baked: number, previewRev: number): BoardState {
+  return {
+    version,
+    seq,
+    baked,
+    previewRev,
+    tag: [version, seq, baked, previewRev].map(String).join('.'),
+  };
 }
 
 /**
  * AssetCache
  *
- * Usage:  `chunk(version, cx, cy)` and `preview(version)` answer as readChunk and readPreview do,
- *         the current version's assets kept in memory once read: their routes then cost one
- *         query (the version, so an old one still answers 404) rather than reading the bytes
- *         again. An asset never changes within a version; the cache holds the current version's
- *         only (some megabytes for a million bricks: the chunks and the atlas), emptied when a
- *         seed writes a new one. An asset that does not exist is not kept: asking for any chunk
- *         place costs nothing in memory.
+ * Usage:  `chunk(version, cx, cy, rev)` and `preview(version, rev)` answer as readChunk and
+ *         readPreview do, the current assets kept in memory once read: their routes then cost
+ *         one query (the state, so an old version or revision still answers 404) rather than
+ *         reading the bytes again. An asset never changes within a revision; the cache holds
+ *         each chunk's and the preview's current revision only (some megabytes for a million
+ *         bricks), emptied when a seed writes a new version. An asset that does not exist is
+ *         not kept: asking for any chunk place costs nothing in memory.
  */
 export class AssetCache {
   private version: number | null = null;
-  private readonly assets = new Map<string, Buffer>();
+  private readonly assets = new Map<string, { rev: number; bytes: Buffer }>();
 
   constructor(private readonly dataSource: DataSource) {}
 
-  chunk(version: number, cx: number, cy: number): Promise<Buffer | null | undefined> {
-    return this.read(version, `chunk ${String(cx)},${String(cy)}`, () =>
-      readChunk(this.dataSource, version, cx, cy),
+  chunk(version: number, cx: number, cy: number, rev: number): Promise<Buffer | null | undefined> {
+    return this.read(version, `chunk ${String(cx)},${String(cy)}`, rev, () =>
+      readChunk(this.dataSource, version, cx, cy, rev),
     );
   }
 
-  preview(version: number): Promise<Buffer | null | undefined> {
-    return this.read(version, 'preview', () => readPreview(this.dataSource, version));
+  preview(version: number, rev: number): Promise<Buffer | null | undefined> {
+    return this.read(version, 'preview', rev, () => readPreview(this.dataSource, version, rev));
   }
 
-  // The asset under key, of the version asked: kept, or read by load and kept
+  // The asset under key, of the version and revision asked: kept, or read by load and kept
   private async read(
     version: number,
     key: string,
+    rev: number,
     load: () => Promise<Buffer | null | undefined>,
   ): Promise<Buffer | null | undefined> {
-    const current = await readVersion(this.dataSource);
+    const current = (await readState(this.dataSource))?.version ?? null;
 
     if (current !== version) {
       return undefined;
@@ -185,15 +344,16 @@ export class AssetCache {
 
     const kept = this.assets.get(key);
 
-    if (kept) {
-      return kept;
+    if (kept?.rev === rev) {
+      return kept.bytes;
     }
 
     const bytes = await load();
 
-    // Not kept when a seed came in between: the cache may hold a newer version's by now
-    if (bytes && this.version === version) {
-      this.assets.set(key, bytes);
+    // Not kept when a seed came in between (the cache may hold a newer version's by now), nor
+    // over a newer revision
+    if (bytes && this.version === version && (kept === undefined || kept.rev < rev)) {
+      this.assets.set(key, { rev, bytes });
     }
 
     return bytes;
@@ -203,42 +363,45 @@ export class AssetCache {
 /**
  * readChunk
  *
- * Args:    dataSource: the open pool; version: the board's version asked; cx, cy: the chunk
- * Returns: its stored bytes (gzipped), null when the version is current but has no such chunk,
- * undefined when the version is not the current one
+ * Args:    dataSource: the open pool; version: the board's version asked; cx, cy: the chunk;
+ *          rev: its revision asked
+ * Returns: its stored bytes (gzipped), null when the version is current but the chunk has no such
+ * revision, undefined when the version is not the current one
  */
 async function readChunk(
   dataSource: DataSource,
   version: number,
   cx: number,
   cy: number,
+  rev: number,
 ): Promise<Buffer | null | undefined> {
   return readAsset(
     dataSource,
     `SELECT chunk.bytes FROM public.board
-     LEFT JOIN public.board_chunk AS chunk ON chunk.cx = $2 AND chunk.cy = $3
+     LEFT JOIN public.board_chunk AS chunk ON chunk.cx = $2 AND chunk.cy = $3 AND chunk.rev = $4
      WHERE board.version = $1`,
-    [version, cx, cy],
+    [version, cx, cy, rev],
   );
 }
 
 /**
  * readPreview
  *
- * Args:    dataSource: the open pool; version: the board's version asked
- * Returns: its preview atlas as PNG, undefined when the version is not the current one (null only
- * if a board row stood without its preview, which the seed never leaves)
+ * Args:    dataSource: the open pool; version: the board's version asked; rev: its revision
+ * Returns: its preview atlas as PNG, null when the version is current but the preview has
+ * another revision, undefined when the version is not the current one
  */
 async function readPreview(
   dataSource: DataSource,
   version: number,
+  rev: number,
 ): Promise<Buffer | null | undefined> {
   return readAsset(
     dataSource,
     `SELECT preview.png AS bytes FROM public.board
-     LEFT JOIN public.board_preview AS preview ON true
+     LEFT JOIN public.board_preview AS preview ON preview.rev = $2
      WHERE board.version = $1`,
-    [version],
+    [version, rev],
   );
 }
 
@@ -320,7 +483,7 @@ export async function replaceBricks(
   try {
     await client.query('BEGIN');
     await client.query(
-      'TRUNCATE public.brick, public.board_chunk, public.board_preview, public.board RESTART IDENTITY',
+      'TRUNCATE public.brick, public.brick_change, public.board_chunk, public.board_preview, public.board_preview_dirty, public.board RESTART IDENTITY',
     );
     // Rebuilt once at the end rather than updated row by row
     await client.query('DROP INDEX public.brick_cell_idx');

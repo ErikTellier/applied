@@ -1,0 +1,201 @@
+// Saving the page's changes (docs/specs/live-layer.md, Front): each changed brick's last state,
+// gathered for SEND_EVERY_MS then sent, one request every SEND_EVERY_MS at most, one in flight at a time, MAX_BATCH changes a request
+// at most: a brick moved every frame sends ten states a second, not sixty. A batch the API
+// refuses is undone; one that cannot reach it is tried again after 1, 2 then 4 s, then undone.
+import { MAX_BATCH, type BrickChange, type BrickFields } from '@applied/contracts/change';
+import { ChangesRefused } from '../api/client.js';
+
+/** The time between two requests at least, in ms. */
+export const SEND_EVERY_MS = 100;
+
+/** The waits before each new try of a batch that could not be sent, in ms. */
+export const RETRY_DELAYS_MS = [1_000, 2_000, 4_000];
+
+/**
+ * QueueHost
+ *
+ * Usage:  what the queue reads and tells: a brick's state now by key (its id, undefined while
+ * created and not saved; its fields, null once deleted; undefined when the brick is no longer
+ * changed), the bricks saved with the number of their batch's last change and the ids of those
+ * created, and the bricks whose changes were refused or lost, to undo.
+ */
+export interface QueueHost {
+  stateOf(key: string): { id: number | undefined; fields: BrickFields | null } | undefined;
+  saved(keys: string[], seq: number, ids: Record<string, number>): void;
+  failed(keys: string[]): void;
+}
+
+/**
+ * Send
+ *
+ * Usage:  sends a batch: the number of its last change and the created bricks' ids; throws a
+ * ChangesRefused when the API refuses it.
+ */
+export type Send = (
+  changes: BrickChange[],
+) => Promise<{ seq: number; ids: Record<string, number> }>;
+
+/**
+ * Timers
+ *
+ * Usage:  the clock and timers the queue uses, fakes in the tests.
+ */
+export interface Timers {
+  now: () => number;
+  setTimeout: (run: () => void, ms: number) => unknown;
+}
+
+const browserTimers: Timers = {
+  now: () => performance.now(),
+  setTimeout: (run, ms) => setTimeout(run, ms),
+};
+
+/**
+ * ChangeQueue
+ *
+ * Usage:  `mark(key)` whenever a brick changes; the queue sends on its own. `pending` counts the
+ *         bricks whose last change is not saved yet; `busy` whether a request is in flight.
+ */
+export class ChangeQueue {
+  // The bricks changed since their last request, in the order they changed
+  private readonly waiting = new Set<string>();
+  // The bricks of the request in flight
+  private sending: string[] = [];
+  private lastSent = -Infinity;
+  private scheduled = false;
+  private attempt = 0;
+  private stopped = false;
+
+  constructor(
+    private readonly send: Send,
+    private readonly host: QueueHost,
+    private readonly timers: Timers = browserTimers,
+  ) {}
+
+  /** The bricks whose last change is not saved yet. */
+  get pending(): number {
+    return new Set([...this.waiting, ...this.sending]).size;
+  }
+
+  /** Whether a request is in flight. */
+  get busy(): boolean {
+    return this.sending.length > 0;
+  }
+
+  /** Whether this brick is in the request in flight. */
+  sends(key: string): boolean {
+    return this.sending.includes(key);
+  }
+
+  /** Whether this brick has a change not saved yet. */
+  has(key: string): boolean {
+    return this.waiting.has(key) || this.sending.includes(key);
+  }
+
+  /** A brick changed: its state now is sent with the next request, SEND_EVERY_MS from now at
+   * most, the changes of that time gathered in it. */
+  mark(key: string): void {
+    this.waiting.add(key);
+    this.schedule(SEND_EVERY_MS);
+  }
+
+  /** Sends nothing more (the page goes). */
+  stop(): void {
+    this.stopped = true;
+  }
+
+  // The next request, no sooner than SEND_EVERY_MS after the last, and `delay` from now
+  private schedule(delay: number): void {
+    if (this.scheduled || this.busy || this.stopped || this.waiting.size === 0) {
+      return;
+    }
+
+    this.scheduled = true;
+    const wait = Math.max(delay, this.lastSent + SEND_EVERY_MS - this.timers.now());
+    this.timers.setTimeout(() => {
+      this.scheduled = false;
+      void this.flush();
+    }, wait);
+  }
+
+  // One request: the waiting bricks' states now, MAX_BATCH at most
+  private async flush(): Promise<void> {
+    if (this.busy || this.stopped) {
+      return;
+    }
+
+    const changes: BrickChange[] = [];
+    const keys: string[] = [];
+
+    for (const key of this.waiting) {
+      if (changes.length >= MAX_BATCH) {
+        break;
+      }
+
+      const change = this.changeOf(key);
+      this.waiting.delete(key);
+
+      if (change) {
+        changes.push(change);
+        keys.push(key);
+      }
+    }
+
+    if (changes.length === 0) {
+      return;
+    }
+
+    this.sending = keys;
+    this.lastSent = this.timers.now();
+
+    try {
+      const { seq, ids } = await this.send(changes);
+      this.attempt = 0;
+      this.done();
+      this.host.saved(keys, seq, ids);
+    } catch (error) {
+      this.done();
+
+      if (!(error instanceof ChangesRefused) && this.attempt < RETRY_DELAYS_MS.length) {
+        const delay = RETRY_DELAYS_MS[this.attempt] ?? 0;
+        this.attempt += 1;
+
+        for (const key of keys) {
+          this.waiting.add(key);
+        }
+
+        this.schedule(delay);
+        return;
+      }
+
+      this.attempt = 0;
+      this.host.failed(keys.filter((key) => !this.waiting.has(key)));
+    }
+
+    this.schedule(0);
+  }
+
+  // The request over: its bricks no longer in flight
+  private done(): void {
+    this.sending = [];
+  }
+
+  // The change to send for a brick now (a created brick's id is known once its request is over:
+  // one request at a time); null when there is nothing to send (created and deleted before it
+  // was saved)
+  private changeOf(key: string): BrickChange | null {
+    const state = this.host.stateOf(key);
+
+    if (!state) {
+      return null;
+    }
+
+    const { id, fields } = state;
+
+    if (id === undefined) {
+      return fields ? { op: 'create', ref: key, brick: fields } : null;
+    }
+
+    return fields ? { op: 'update', id, fields } : { op: 'delete', id };
+  }
+}

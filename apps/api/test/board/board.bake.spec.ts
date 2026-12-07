@@ -16,7 +16,9 @@ import { gunzipSync } from 'node:zlib';
 import { PNG } from 'pngjs';
 import {
   bakeBoard,
+  bakePreview,
   MAX_ATLAS_PX,
+  patchPreview,
   sortIntoChunks,
   type BakedPreview,
 } from '../../src/board/board.bake.js';
@@ -221,5 +223,73 @@ describe('bakeBoard', () => {
 
   it('bakes nothing for an empty board', () => {
     expect(bakeBoard(allocateBricks(0))).toEqual({ chunks: [], preview: null });
+  });
+});
+
+describe('patchPreview', () => {
+  // A brick in each of chunks (0, 0), (1, 0), (0, 1) and (1, 1), the first overhanging (1, 0)
+  const rows: [number, number, number, number, number][] = [
+    [CHUNK_SIZE - 8, 4_000, 40, 40, 6],
+    [CHUNK_SIZE + 3_000, 9_000, 900, 300, 3],
+    [5_000, CHUNK_SIZE + 7_000, 600, 600, 2],
+    [CHUNK_SIZE + 12_000, CHUNK_SIZE + 2_000, 2_000, 400, 4],
+  ];
+  const all = [
+    { cx: 0, cy: 0 },
+    { cx: 1, cy: 0 },
+    { cx: 0, cy: 1 },
+    { cx: 1, cy: 1 },
+  ];
+
+  // Whether two atlases show the same pixels, their palettes and compression aside
+  const samePixels = (a: BakedPreview | null, b: BakedPreview | null): boolean => {
+    const [left, right] = [
+      PNG.sync.read(a?.png ?? Buffer.alloc(0)),
+      PNG.sync.read(b?.png ?? Buffer.alloc(0)),
+    ];
+    return (
+      left.width === right.width && left.height === right.height && left.data.equals(right.data)
+    );
+  };
+
+  it('paints the tiles given again, as a whole bake of the bricks now', () => {
+    const before = bakePreview(bricksOf(rows));
+    // The first brick moved within its chunk, the second given another fill
+    const now = bricksOf([
+      [CHUNK_SIZE - 3_000, 6_000, 40, 40, 6],
+      [CHUNK_SIZE + 3_000, 9_000, 900, 300, 7],
+      ...rows.slice(2),
+    ]);
+
+    const patched = before && patchPreview(before, now, all);
+
+    expect(patched).not.toBeNull();
+    expect(samePixels(patched, bakePreview(now))).toBe(true);
+  });
+
+  it('paints a tile left empty with the background', () => {
+    const before = bakePreview(bricksOf(rows));
+    const now = bricksOf([rows[0], rows[2], rows[3]].filter((row) => row !== undefined));
+
+    const patched = before && patchPreview(before, now, [{ cx: 1, cy: 0 }]);
+
+    // The overhang of the first brick stays: only the second brick's pixels go
+    expect(samePixels(patched, bakePreview(now))).toBe(true);
+    expect(tileOf(patched, 1, 0)).not.toEqual(tileOf(before, 1, 0));
+  });
+
+  it('gives null when a tile with something on it falls outside the atlas', () => {
+    const before = bakePreview(bricksOf(rows));
+    const now = bricksOf([...rows, [2 * CHUNK_SIZE + 100, 100, 200, 200, 5]]);
+
+    expect(before && patchPreview(before, now, [{ cx: 2, cy: 0 }])).toBeNull();
+  });
+
+  it('leaves out an empty tile outside the atlas', () => {
+    const before = bakePreview(bricksOf(rows));
+
+    const patched = before && patchPreview(before, bricksOf(rows), [{ cx: 5, cy: 5 }]);
+
+    expect(samePixels(patched, before)).toBe(true);
   });
 });

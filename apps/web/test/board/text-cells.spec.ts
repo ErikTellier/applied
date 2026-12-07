@@ -1,10 +1,19 @@
 // A chunk's texts by cell: each brick with a text in the cell of its top-left corner, in the
 // chunk's order; a cell in view as long as one of its bricks may be.
-import { allocateBricks, MAX_BRICK_SIDE } from '@applied/contracts/brick';
+import { allocateBricks, MAX_BRICK_SIDE, type Bricks } from '@applied/contracts/brick';
 import { CELL_SIZE, CHUNK_CELLS, decodeChunk, encodeChunk } from '@applied/contracts/chunk';
 import type { TextBlock } from '../../src/board/chunk-load.js';
 import { toGpuLayout } from '../../src/board/gpu-layout.js';
 import { cellInView, textCells } from '../../src/board/text-cells.js';
+
+// A chunk encoded with ids 1, 2, 3… in its order
+const encode = (cx: number, cy: number, bricks: Bricks): ArrayBuffer =>
+  encodeChunk(
+    cx,
+    cy,
+    bricks,
+    Array.from(bricks.x, (_, i) => i + 1),
+  );
 
 // A chunk at (0, 0) of bricks [x, y, text], 40 units square: its GPU layout and its texts
 function chunkOf(rows: [number, number, string][]): [ArrayBuffer, TextBlock] {
@@ -18,7 +27,7 @@ function chunkOf(rows: [number, number, string][]): [ArrayBuffer, TextBlock] {
     bricks.text[i] = text;
   });
 
-  const chunk = decodeChunk(encodeChunk(0, 0, bricks));
+  const chunk = decodeChunk(encode(0, 0, bricks));
 
   return [toGpuLayout(chunk), { offsets: chunk.textOffsets, bytes: chunk.textBytes }];
 }

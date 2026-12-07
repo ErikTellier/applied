@@ -1,5 +1,5 @@
 // A chunk's binary format (criterion 1 of docs/specs/brick.md): each value comes back within half
-// its step (1/32 unit), fill, style and text exact, 15 bytes a brick and its text; a buffer that
+// its step (1/32 unit), fill, style, text and id exact, 19 bytes a brick and its text; a buffer that
 // is not a chunk of this version is refused, and so is a brick outside its chunk or its limits.
 import { allocateBricks, type Bricks } from '../src/board.brick.js';
 import {
@@ -18,6 +18,15 @@ import {
   styleOf,
   styleParts,
 } from '../src/board.chunk.js';
+
+// A chunk encoded with ids 1, 2, 3… in its order
+const encode = (cx: number, cy: number, bricks: Bricks): ArrayBuffer =>
+  encodeChunk(
+    cx,
+    cy,
+    bricks,
+    Array.from(bricks.x, (_, i) => i + 1),
+  );
 
 // A brick: [x, y, width, height, fill, border, dashed, textSize, text]
 type Row = [number, number, number, number, number, number, number, number, string];
@@ -74,7 +83,7 @@ const ONE: Row = [1, 2, 40, 40, 0, 0, 0, 0, 'ab'];
 
 // A valid chunk whose header is then changed by `change`
 function corrupted(change: (header: DataView) => void): ArrayBuffer {
-  const buffer = encodeChunk(0, 0, bricksOf([ONE]));
+  const buffer = encode(0, 0, bricksOf([ONE]));
   change(new DataView(buffer));
   return buffer;
 }
@@ -83,7 +92,7 @@ describe('chunk codec', () => {
   it('gives back each brick within half a step, fill, style and text exact', () => {
     const bricks = spread(-3, 2, 5_000);
 
-    const chunk = decodeChunk(encodeChunk(-3, 2, bricks));
+    const chunk = decodeChunk(encode(-3, 2, bricks));
     const decoded = chunkBricks(chunk);
 
     for (const column of ['x', 'y', 'width', 'height'] as const) {
@@ -107,14 +116,14 @@ describe('chunk codec', () => {
       [CHUNK_SIZE - CHUNK_STEP, 100.25, 2047, 2046.96875, 7, 2, 1, 3, 'Ça marche ✓'],
     ]);
 
-    const decoded = chunkBricks(decodeChunk(encodeChunk(0, 0, bricks)));
+    const decoded = chunkBricks(decodeChunk(encode(0, 0, bricks)));
 
     expect(decoded).toEqual(bricks);
   });
 
   it('names the cell of each brick in the chunk, y × 16 + x', () => {
     const chunk = decodeChunk(
-      encodeChunk(
+      encode(
         1,
         0,
         bricksOf([
@@ -130,19 +139,28 @@ describe('chunk codec', () => {
 
   it('keeps a brick rounding onto the far edge on the last step', () => {
     const decoded = chunkBricks(
-      decodeChunk(encodeChunk(0, 0, bricksOf([[CHUNK_SIZE - 0.001, 0, 40, 40, 0, 0, 0, 0, '']]))),
+      decodeChunk(encode(0, 0, bricksOf([[CHUNK_SIZE - 0.001, 0, 40, 40, 0, 0, 0, 0, '']]))),
     );
 
     expect(decoded.x[0]).toBe(CHUNK_SIZE - CHUNK_STEP);
   });
 
-  it('weighs 15 bytes a brick and its text after a 20-byte header, and says where it lies', () => {
+  it('gives back the ids, which must increase', () => {
+    const bricks = bricksOf([ONE, ONE, ONE]);
+
+    expect(Array.from(decodeChunk(encodeChunk(0, 0, bricks, [3, 70, 71])).id)).toEqual([3, 70, 71]);
+    expect(() => encodeChunk(0, 0, bricks, [3, 3, 4])).toThrow(/id 3/);
+    expect(() => encodeChunk(0, 0, bricks, [0, 1, 2])).toThrow(/id 0/);
+    expect(() => encodeChunk(0, 0, bricks, [1, 2])).toThrow(/2 ids for 3 bricks/);
+  });
+
+  it('weighs 19 bytes a brick and its text after a 20-byte header, and says where it lies', () => {
     const bricks = bricksOf([ONE, [3, 4, 50, 60, 1, 1, 1, 1, 'été']]);
     bricks.x.forEach((x, i) => {
       bricks.x[i] = x + 4 * CHUNK_SIZE;
       bricks.y[i] = (bricks.y[i] ?? 0) - CHUNK_SIZE;
     });
-    const buffer = encodeChunk(4, -1, bricks);
+    const buffer = encode(4, -1, bricks);
     const chunk = decodeChunk(buffer);
 
     // 'ab' is 2 bytes, 'été' 5; the offsets hold one more than the bricks
@@ -152,16 +170,16 @@ describe('chunk codec', () => {
   });
 
   it('encodes an empty chunk', () => {
-    const chunk = decodeChunk(encodeChunk(0, 0, allocateBricks(0)));
+    const chunk = decodeChunk(encode(0, 0, allocateBricks(0)));
 
     expect(chunk.count).toBe(0);
   });
 
   it('refuses a brick outside its chunk', () => {
-    expect(() => encodeChunk(0, 0, bricksOf([[-1, 0, 40, 40, 0, 0, 0, 0, '']]))).toThrow(
+    expect(() => encode(0, 0, bricksOf([[-1, 0, 40, 40, 0, 0, 0, 0, '']]))).toThrow(
       /outside its chunk/,
     );
-    expect(() => encodeChunk(0, 0, bricksOf([[0, CHUNK_SIZE, 40, 40, 0, 0, 0, 0, '']]))).toThrow(
+    expect(() => encode(0, 0, bricksOf([[0, CHUNK_SIZE, 40, 40, 0, 0, 0, 0, '']]))).toThrow(
       /outside its chunk/,
     );
   });
@@ -178,11 +196,11 @@ describe('chunk codec', () => {
     ];
 
     for (const [row, message] of refused) {
-      expect(() => encodeChunk(0, 0, bricksOf([row]))).toThrow(message);
+      expect(() => encode(0, 0, bricksOf([row]))).toThrow(message);
     }
 
     expect(() =>
-      encodeChunk(0, 0, bricksOf([[0, 0, 40, 40, 0, 0, 0, 0, '✓'.repeat(500)]])),
+      encode(0, 0, bricksOf([[0, 0, 40, 40, 0, 0, 0, 0, '✓'.repeat(500)]])),
     ).not.toThrow();
   });
 
@@ -213,10 +231,10 @@ describe('chunk codec', () => {
       decodeChunk(
         corrupted((header) => {
           // The last offset, the texts' length: one byte more than there is
-          header.setUint32(CHUNK_HEADER_BYTES + 8 + 4, 3, true);
+          header.setUint32(CHUNK_HEADER_BYTES + 12 + 4, 3, true);
         }),
       ),
-    ).toThrow(/holds 42 bytes/);
+    ).toThrow(/holds 46 bytes/);
   });
 });
 

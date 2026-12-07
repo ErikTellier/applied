@@ -5,16 +5,8 @@
 // And a brick drawn over another's text hides it: no glyph of the text beneath shows on it.
 import { BRICK_BORDER_COLOR, BRICK_FILLS, BRICK_TEXT_COLOR } from '@applied/contracts/brick';
 import { BOARD_BACKGROUND } from '@applied/contracts/chunk';
-import { expect, test, type Page } from '@playwright/test';
-import pg from 'pg';
-import { E2E, E2E_SQUARES } from '../servers.js';
-import { readStats, type BoardStats } from '../support/stats.js';
-
-// The wheel's zoom: e^(0.002 × px), as board-controls.ts
-const WHEEL_ZOOM_PER_PIXEL = 0.002;
-
-// How far a colour may be from the one expected, per channel, out of 255
-const TOLERANCE = 24;
+import { expect, test } from '@playwright/test';
+import { distance, pixelsOf, query, rgb, TOLERANCE, viewAt } from '../support/board-view.js';
 
 // The space kept free around the brick, in units, and the margin of the picture around it
 const CLEARANCE = 40;
@@ -32,24 +24,6 @@ interface Brick {
   height: number;
   fill: number;
   text: string;
-}
-
-// The rows of a query on the end-to-end board's database
-async function query<T extends pg.QueryResultRow>(sql: string, params: unknown[]): Promise<T[]> {
-  const client = new pg.Client({
-    host: process.env['POSTGRES_HOST'],
-    port: Number(process.env['POSTGRES_PORT']),
-    user: process.env['POSTGRES_USER'],
-    password: process.env['POSTGRES_PASSWORD'],
-    database: E2E.database,
-  });
-  await client.connect();
-
-  try {
-    return (await client.query<T>(sql, params)).rows;
-  } finally {
-    await client.end();
-  }
 }
 
 // The first brick with a thick solid border, a coloured fill and a text of size M or more,
@@ -105,97 +79,6 @@ async function coveringBrick(): Promise<Brick> {
   }
 
   return brick;
-}
-
-// The page at zoom 100 %, the board point (x, y) at its centre, the chunks loaded and the texts
-// drawn; returns the view and the window's size
-async function viewAt(
-  page: Page,
-  x: number,
-  y: number,
-): Promise<{ view: BoardStats; size: { width: number; height: number } }> {
-  await page.goto('/?stats');
-  await expect.poll(async () => (await readStats(page)).drawn).toBe(E2E_SQUARES);
-  const size = page.viewportSize() ?? { width: 0, height: 0 };
-
-  // To zoom 100 %, around the centre
-  const fit = await readStats(page);
-  await page.mouse.move(size.width / 2, size.height / 2);
-  await page.mouse.wheel(0, Math.round(Math.log(fit.scale) / WHEEL_ZOOM_PER_PIXEL));
-  const zoomed = await settledStats(page, fit);
-
-  // The point dragged to the screen's centre
-  await page.mouse.down();
-  await page.mouse.move(
-    size.width / 2 + (zoomed.centerX - x) * zoomed.scale,
-    size.height / 2 + (zoomed.centerY - y) * zoomed.scale,
-    { steps: 10 },
-  );
-  await page.mouse.up();
-  const view = await settledStats(page, zoomed);
-  expect(view.scale).toBeCloseTo(1, 1);
-  await expect.poll(async () => (await readStats(page)).texts).toBeGreaterThan(0);
-
-  return { view, size };
-}
-
-// The overlay's figures once a move has settled: the same on two reads past one refresh
-async function settledStats(page: Page, before: BoardStats): Promise<BoardStats> {
-  let last = before;
-
-  await expect
-    .poll(
-      async () => {
-        const now = await readStats(page);
-        const settled = JSON.stringify(now) === JSON.stringify(last);
-        last = now;
-        return settled && JSON.stringify(now) !== JSON.stringify(before);
-      },
-      { intervals: [300] },
-    )
-    .toBe(true);
-
-  return last;
-}
-
-// The pixels of a screen rectangle, as RGBA rows, decoded by the browser itself
-async function pixelsOf(
-  page: Page,
-  clip: { x: number; y: number; width: number; height: number },
-): Promise<(x: number, y: number) => number[]> {
-  const png = await page.screenshot({ clip });
-  const data = await page.evaluate(
-    async ({ base64, width, height }) => {
-      const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
-      const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
-      const canvas = new OffscreenCanvas(width, height);
-      const context = canvas.getContext('2d');
-
-      if (!context) {
-        throw new Error('No 2D context');
-      }
-
-      context.drawImage(bitmap, 0, 0, width, height);
-
-      return Array.from(context.getImageData(0, 0, width, height).data);
-    },
-    { base64: png.toString('base64'), width: clip.width, height: clip.height },
-  );
-
-  return (x, y) => {
-    const at = (Math.round(y) * clip.width + Math.round(x)) * 4;
-    return data.slice(at, at + 3);
-  };
-}
-
-// A colour 0xRRGGBB as [red, green, blue]
-function rgb(color: number): number[] {
-  return [(color >>> 16) & 0xff, (color >>> 8) & 0xff, color & 0xff];
-}
-
-// The largest difference between two colours, per channel
-function distance(a: number[], b: number[]): number {
-  return Math.max(...a.map((value, i) => Math.abs(value - (b[i] ?? 0))));
 }
 
 test('draws a brick at zoom 100 %: its fill, border, rounded corners and text', async ({

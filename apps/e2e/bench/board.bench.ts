@@ -1,19 +1,21 @@
 // The benchmark (criteria 11 to 16 of docs/specs/engine-optimisation.md, on bricks: criteria 8 and
-// 9 of docs/specs/brick.md), in Edge, headed: the
+// 9 of docs/specs/brick.md; and criteria 10 and 11 of docs/specs/live-layer.md), in Edge, headed: the
 // opening timed by the marks the renderer leaves (board:preview, board:squares) from the
 // navigation's start, cold (HTTP cache emptied) and warm; the frames while the chunks stream in
 // and once loaded, at the full view and zoomed, with scripted moves and zooms played in the page;
 // moves around zoom 100 %, the texts drawn (brick.md, 9); the bytes transferred, the GPU and
-// JavaScript memory, the size of the JavaScript loaded first.
+// JavaScript memory, the size of the JavaScript loaded first; bricks changed through
+// `window.__board` while the frames are measured, and the time their bake takes.
 // Each opening is measured SAMPLES times, its median held to the threshold. Its figures are
 // appended to docs/bench/<date>.md. Each board has its own stand (servers.ts), seeded only when
 // its database holds another one.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
-import { CHUNK_VERSION } from '@applied/contracts/chunk';
+import { CHUNK_SIZE, CHUNK_VERSION } from '@applied/contracts/chunk';
 import { expect, test, type Page, type Request, type TestInfo } from '@playwright/test';
 import { BENCH_10K, BENCH_1M, seedBoard, type Stand } from '../servers.js';
+import { query } from '../support/board-view.js';
 
 // The renderer's marks (apps/web/src/board/board-renderer.ts)
 const PREVIEW_MARK = 'board:preview';
@@ -41,6 +43,20 @@ const WARM_SQUARES_MAX_MS = 500;
 
 // The JavaScript heap once a million bricks are loaded (criterion 15)
 const HEAP_MAX_BYTES = 64 * 1024 * 1024;
+
+// docs/specs/live-layer.md: the bricks changed at once (criterion 10); how far the brick moved
+// every frame swings, in units; the bake's limits, in ms (criterion 11)
+const LIVE_BATCH = 1_000;
+const LIVE_SWING = 200;
+const CHUNK_BAKE_MAX_MS = 500;
+const PREVIEW_BAKE_MAX_MS = 2_000;
+const SWAPPED_MAX_MS = 5_000;
+
+// The wait between a batch and its bake, and between two bakes of the preview
+// (apps/api/src/board/board.baker.ts), and how often the bench reads the board's description
+const BAKE_AFTER_BATCH_MS = 1_000;
+const BETWEEN_PREVIEWS_MS = 10_000;
+const DESCRIBE_EVERY_MS = 20;
 
 // How much the scripted zoom moves in one direction, as wheel pixels per frame, and for how many
 // frames before it turns back: e^(0.002 × 8 × 30) ≈ 1.6 each way
@@ -94,7 +110,7 @@ async function ensureBoard(on: Stand, count: number): Promise<void> {
     ? ((await response.json()) as {
         version?: number;
         count?: number;
-        chunks?: { cx: number; cy: number }[];
+        chunks?: { cx: number; cy: number; rev: number }[];
       })
     : {};
 
@@ -107,7 +123,7 @@ async function ensureBoard(on: Stand, count: number): Promise<void> {
 // four bytes of the magic)
 async function currentFormat(
   on: Stand,
-  board: { version?: number; chunks?: { cx: number; cy: number }[] },
+  board: { version?: number; chunks?: { cx: number; cy: number; rev: number }[] },
 ): Promise<boolean> {
   const first = board.chunks?.[0];
 
@@ -116,7 +132,7 @@ async function currentFormat(
   }
 
   const response = await fetch(
-    `${on.apiUrl}/v1/board/${String(board.version)}/chunks/${String(first.cx)}/${String(first.cy)}`,
+    `${on.apiUrl}/v1/board/${String(board.version)}/chunks/${String(first.cx)}/${String(first.cy)}/${String(first.rev)}`,
   );
   const bytes = new DataView(await response.arrayBuffer());
 
@@ -514,4 +530,353 @@ test('criterion 16: the JavaScript loaded first', ({}, testInfo) => {
     `${(bytes / BYTES_PER_KB).toFixed(0)} KB`,
   );
   expect(bytes).toBeGreaterThan(0);
+});
+
+/**
+ * Placed
+ *
+ * Usage:  a brick of the bench's board as the database holds it: its id, its place.
+ */
+interface Placed {
+  id: number;
+  x: number;
+  y: number;
+}
+
+/**
+ * Edited
+ *
+ * Usage:  what editFrames measured: the frames while one brick moved every frame, those while
+ * the view moved after LIVE_BATCH bricks changed at once, and the changes not drawn at the frame
+ * after them.
+ */
+interface Edited {
+  moving: number[];
+  batch: number[];
+  missed: number;
+  changes: number;
+}
+
+// The part of `window.__board` the bench uses (apps/web/src/board/board-editor.ts)
+interface Editor {
+  apply(changes: { op: 'update'; id: number; fields: { x?: number; y?: number } }[]): void;
+  live: number;
+  pending: number;
+  drawn: boolean;
+  edits: number;
+  drawnEdits: number;
+}
+
+/**
+ * nearestBricks
+ *
+ * Args:    on: the stand; x, y: a board point; count: how many
+ * Returns: the bricks whose top-left corner is nearest that point, nearest first
+ */
+async function nearestBricks(on: Stand, x: number, y: number, count: number): Promise<Placed[]> {
+  return query<Placed>(
+    `SELECT id::integer AS id, x::float8 AS x, y::float8 AS y FROM public.brick
+      ORDER BY (x - $1) ^ 2 + (y - $2) ^ 2 LIMIT $3`,
+    [x, y, count],
+    on.database,
+  );
+}
+
+/**
+ * describeBoard
+ *
+ * Args:    on: the stand
+ * Returns: the API's description of its board: the last change saved, the last baked, the
+ * preview's revision
+ */
+async function describeBoard(
+  on: Stand,
+): Promise<{ seq: number; baked: number; preview: { rev: number } }> {
+  const response = await fetch(`${on.apiUrl}/v1/board`);
+  return (await response.json()) as { seq: number; baked: number; preview: { rev: number } };
+}
+
+/**
+ * waitDescribed
+ *
+ * Args:    on: the stand; holds: what the description must show
+ * Returns: once it shows it, the time then (ms since the epoch), read every DESCRIBE_EVERY_MS
+ */
+async function waitDescribed(
+  on: Stand,
+  holds: (board: Awaited<ReturnType<typeof describeBoard>>) => boolean,
+): Promise<number> {
+  for (;;) {
+    if (holds(await describeBoard(on))) {
+      return Date.now();
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, DESCRIBE_EVERY_MS));
+  }
+}
+
+/**
+ * changeBricks
+ *
+ * Args:    page: a page opened with ?stats; bricks: each brick's new place
+ * Returns: once they are applied through `window.__board`
+ */
+async function changeBricks(page: Page, bricks: Placed[]): Promise<void> {
+  await page.evaluate((placed) => {
+    const editor = (window as unknown as { __board: Editor }).__board;
+    editor.apply(placed.map(({ id, x, y }) => ({ op: 'update', id, fields: { x, y } })));
+  }, bricks);
+}
+
+/**
+ * bakeTimes
+ *
+ * Args:    page: a page opened with ?stats on the stand; on: the stand; brick: a brick, moved by
+ *          100 units within its chunk
+ * Returns: the time the chunk's bake took (from the batch's answer, the bake's wait left out),
+ * the preview's after it, and the time from the change to the page drawing the chunk baked again
+ * in place of the live brick, in ms; each an upper bound, the description read every
+ * DESCRIBE_EVERY_MS
+ */
+async function bakeTimes(
+  page: Page,
+  on: Stand,
+  brick: Placed,
+): Promise<{ chunk: number; preview: number; swapped: number }> {
+  // Towards the middle of its chunk: one chunk baked
+  const inChunk = brick.x - Math.floor(brick.x / CHUNK_SIZE) * CHUNK_SIZE;
+  const x = brick.x + (inChunk < CHUNK_SIZE / 2 ? 100 : -100);
+  const answered = page.waitForResponse(
+    (response) => response.url().endsWith('/changes') && response.ok(),
+  );
+  const changedAt = Date.now();
+  await changeBricks(page, [{ ...brick, x }]);
+  const answer = await answered;
+  const answeredAt = Date.now();
+  const { seq } = (await answer.json()) as { seq: number };
+
+  const bakedAt = await waitDescribed(on, (board) => board.baked >= seq);
+  const previewAt = await waitDescribed(on, (board) => board.preview.rev >= seq);
+  const swappedAt = await page.evaluate(async () => {
+    const editor = (window as unknown as { __board: Editor }).__board;
+
+    for (;;) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+
+      if (editor.live === 0 && editor.drawn) {
+        return Date.now();
+      }
+    }
+  });
+
+  return {
+    chunk: bakedAt - answeredAt - BAKE_AFTER_BATCH_MS,
+    preview: previewAt - bakedAt,
+    swapped: swappedAt - changedAt,
+  };
+}
+
+/**
+ * editFrames
+ *
+ * Args:    page: a page opened with ?stats, every chunk loaded; moved: the brick moved every
+ *          frame; batch: the bricks changed at once
+ * Returns: the frames of PLAY_MS while `moved` swings LIVE_SWING units around its place, one
+ * change a frame; then of PLAY_MS while the pointer drags the view along a circle, the batch
+ * moved 50 units at its first frame; and whether each change was on the GPU at the frame after it
+ */
+async function editFrames(page: Page, moved: Placed, batch: Placed[]): Promise<Edited> {
+  return page.evaluate(
+    async (options) => {
+      const editor = (window as unknown as { __board: Editor }).__board;
+      const canvas = document.querySelector('canvas');
+
+      if (!canvas) {
+        throw new Error('No canvas');
+      }
+
+      const rect = canvas.getBoundingClientRect();
+      const centre = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      const pointer = (type: string, x: number, y: number): void => {
+        canvas.dispatchEvent(
+          new PointerEvent(type, {
+            pointerId: 1,
+            button: 0,
+            clientX: x,
+            clientY: y,
+            bubbles: true,
+          }),
+        );
+      };
+      let missed = 0;
+      let changes = 0;
+      // The live layer's edits just after the last change applied, until checked
+      let expected: number | undefined;
+
+      // A change's frame is drawn before the next animation frame's callbacks: the renderer asked
+      // for it when the change was applied, before this callback asked for its next one. What
+      // came after the change (another page's, a chunk swapped back) is not counted
+      const check = (): void => {
+        if (expected !== undefined && editor.drawnEdits < expected) {
+          missed += 1;
+        }
+
+        expected = undefined;
+      };
+      const applied = (): void => {
+        changes += 1;
+        expected = editor.edits;
+      };
+      const frames = (each: (frame: number) => void): Promise<number[]> =>
+        new Promise((resolve) => {
+          const recorded: number[] = [];
+          requestAnimationFrame((first) => {
+            let last = first;
+            let frame = 0;
+            const tick = (now: number): void => {
+              recorded.push(now - last);
+              last = now;
+              each(frame);
+              frame += 1;
+
+              if (now - first >= options.duration) {
+                resolve(recorded);
+              } else {
+                requestAnimationFrame(tick);
+              }
+            };
+            requestAnimationFrame(tick);
+          });
+        });
+
+      const moving = await frames((frame) => {
+        check();
+        const angle = frame * 0.05;
+        editor.apply([
+          {
+            op: 'update',
+            id: options.moved.id,
+            fields: {
+              x: options.moved.x + Math.sin(angle) * options.swing,
+              y: options.moved.y + Math.cos(angle) * options.swing,
+            },
+          },
+        ]);
+        applied();
+      });
+
+      pointer('pointerdown', centre.x + options.radius, centre.y);
+      const batch = await frames((frame) => {
+        check();
+
+        if (frame === 0) {
+          editor.apply(
+            options.batch.map(({ id, x, y }) => ({
+              op: 'update' as const,
+              id,
+              fields: { x: x + 50, y },
+            })),
+          );
+          applied();
+        }
+
+        const angle = frame * 0.05;
+        pointer(
+          'pointermove',
+          centre.x + Math.cos(angle) * options.radius,
+          centre.y + Math.sin(angle) * options.radius,
+        );
+      });
+      pointer('pointerup', centre.x, centre.y);
+
+      return { moving, batch, missed, changes };
+    },
+    { moved, batch, swing: LIVE_SWING, radius: PAN_RADIUS_PX, duration: PLAY_MS },
+  );
+}
+
+/**
+ * putBack
+ *
+ * Args:    page: the page that changed them; on: the stand; bricks: their places before
+ * Returns: once they are back there, saved and baked: the board as the openings measure it
+ */
+async function putBack(page: Page, on: Stand, bricks: Placed[]): Promise<void> {
+  await changeBricks(page, bricks);
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __board: Editor }).__board.pending), {
+      timeout: 30_000,
+    })
+    .toBe(0);
+  await expect
+    .poll(
+      async () => {
+        const board = await describeBoard(on);
+        return board.baked === board.seq;
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(true);
+}
+
+test('live-layer.md 10 and 11: bricks changed on 1 000 000', async ({ page }, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+
+  // Zoomed ten times on the centre, about 10 000 bricks on screen: the bricks changed are those
+  // nearest the centre, in view
+  const center = page.locator('[data-stat="center"]');
+  const [x, y] = [
+    Number(await center.getAttribute('data-x')),
+    Number(await center.getAttribute('data-y')),
+  ];
+  const [moved, ...batch] = await nearestBricks(BENCH_1M, x, y, 1 + LIVE_BATCH);
+
+  if (!moved) {
+    throw new Error('No brick on the board');
+  }
+
+  await page.mouse.move(640, 400);
+  await page.mouse.wheel(0, -ZOOM_TEN_TIMES_PX);
+
+  try {
+    // 11 first, the board at rest: every change baked, the preview too (the stand's API catches
+    // up at its start with what the last run left), and no bake of the preview for its spacing,
+    // so the bake measured waits for none
+    await waitDescribed(
+      BENCH_1M,
+      (board) => board.baked === board.seq && board.preview.rev === board.baked,
+    );
+    await new Promise((resolve) => setTimeout(resolve, BETWEEN_PREVIEWS_MS));
+    const bake = await bakeTimes(page, BENCH_1M, moved);
+    record(
+      testInfo,
+      'live-layer 11. 1 000 000: one chunk baked, the preview, swapped back on the page',
+      `${bake.chunk.toFixed(0)} ms, ${bake.preview.toFixed(0)} ms, ${bake.swapped.toFixed(0)} ms`,
+    );
+    expect.soft(bake.chunk).toBeLessThanOrEqual(CHUNK_BAKE_MAX_MS);
+    expect.soft(bake.preview).toBeLessThanOrEqual(PREVIEW_BAKE_MAX_MS);
+    expect.soft(bake.swapped).toBeLessThanOrEqual(SWAPPED_MAX_MS);
+
+    // 10
+    const edited = await editFrames(page, moved, batch);
+    const moving = summarize(edited.moving);
+    const changed = summarize(edited.batch);
+    record(
+      testInfo,
+      'live-layer 10. 1 000 000: one brick moved every frame',
+      describeFrames(moving),
+    );
+    record(
+      testInfo,
+      `live-layer 10. 1 000 000: ${String(LIVE_BATCH)} changed at once, the view moved`,
+      `${describeFrames(changed)}, ${String(edited.missed)} of ${String(edited.changes)} changes not drawn at the next frame`,
+    );
+    expectSmooth(moving);
+    expectSmooth(changed);
+    expect.soft(edited.missed).toBe(0);
+  } finally {
+    await putBack(page, BENCH_1M, [moved, ...batch]);
+  }
 });

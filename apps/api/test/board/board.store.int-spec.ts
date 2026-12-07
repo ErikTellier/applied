@@ -282,11 +282,11 @@ describe('replaceBricks, the baked board', () => {
 });
 
 describe('readBoardSince', () => {
-  it('keeps the description it was given while the version is the board’s', async () => {
+  it('keeps the description it was given while the board’s state is the same', async () => {
     await replaceBricks(dataSource, generateBricks(1_000, 2));
     const known = await readBoardSince(dataSource, null);
 
-    expect(known?.count).toBe(1_000);
+    expect(known?.description.count).toBe(1_000);
     expect(await readBoardSince(dataSource, known)).toBe(known);
   });
 
@@ -297,8 +297,8 @@ describe('readBoardSince', () => {
 
     const read = await readBoardSince(dataSource, known);
 
-    expect(read?.version).toBe(summary?.version);
-    expect(read?.count).toBe(2_000);
+    expect(read?.description.version).toBe(summary?.version);
+    expect(read?.description.count).toBe(2_000);
 
     await replaceBricks(dataSource, generateBricks(0, 2));
 
@@ -331,14 +331,14 @@ describe('AssetCache', () => {
     const cache = new AssetCache(dataSource);
     const query = vi.spyOn(dataSource, 'query');
 
-    const first = await cache.chunk(version, 1, 0);
-    // The version, then the bytes
+    const first = await cache.chunk(version, 1, 0, 0);
+    // The state, then the bytes
     expect(query).toHaveBeenCalledTimes(2);
-    const again = await cache.chunk(version, 1, 0);
+    const again = await cache.chunk(version, 1, 0, 0);
 
     expect(first).toEqual(stored);
     expect(again).toBe(first);
-    // The version only
+    // The state only
     expect(query).toHaveBeenCalledTimes(3);
     query.mockRestore();
   });
@@ -348,18 +348,18 @@ describe('AssetCache', () => {
     const version = board?.version ?? 0;
     const cache = new AssetCache(dataSource);
 
-    expect(await cache.chunk(version - 1, 0, 0)).toBeUndefined();
-    expect(await cache.chunk(version, 50, 50)).toBeNull();
+    expect(await cache.chunk(version - 1, 0, 0, 0)).toBeUndefined();
+    expect(await cache.chunk(version, 50, 50, 0)).toBeNull();
   });
 
   it('answers the new version’s chunks once a seed replaced the board, the old one’s no more', async () => {
     const before = await replaceBricks(dataSource, BRICKS);
     const cache = new AssetCache(dataSource);
-    await cache.chunk(before?.version ?? 0, 0, 0);
+    await cache.chunk(before?.version ?? 0, 0, 0, 0);
     const after = await replaceBricks(dataSource, generateBricks(20_000, 7));
 
-    expect(await cache.chunk(before?.version ?? 0, 0, 0)).toBeUndefined();
-    expect(await cache.chunk(after?.version ?? 0, 0, 0)).toEqual(await storedChunk(0, 0));
+    expect(await cache.chunk(before?.version ?? 0, 0, 0, 0)).toBeUndefined();
+    expect(await cache.chunk(after?.version ?? 0, 0, 0, 0)).toEqual(await storedChunk(0, 0));
   });
 
   it('keeps the preview atlas as well, apart from the chunks', async () => {
@@ -369,17 +369,17 @@ describe('AssetCache', () => {
       .array(z.object({ png: z.instanceof(Buffer) }))
       .parse(await dataSource.query('SELECT png FROM public.board_preview'));
     const cache = new AssetCache(dataSource);
-    await cache.chunk(version, 0, 0);
+    await cache.chunk(version, 0, 0, 0);
     const query = vi.spyOn(dataSource, 'query');
 
-    const first = await cache.preview(version);
-    const again = await cache.preview(version);
+    const first = await cache.preview(version, 0);
+    const again = await cache.preview(version, 0);
 
     expect(first).toEqual(stored?.png);
     expect(again).toBe(first);
-    // The version and the atlas, then the version only
+    // The state and the atlas, then the state only
     expect(query).toHaveBeenCalledTimes(3);
-    expect(await cache.preview(version - 1)).toBeUndefined();
+    expect(await cache.preview(version - 1, 0)).toBeUndefined();
     query.mockRestore();
   });
 });

@@ -5,17 +5,21 @@
 // fit in BUILD_BUDGET_MS of a frame, one at least, the rest the next frames. Each cell keeps its
 // texts in four layers, one a size, shown only while that size is readable (text-layout.ts): a
 // zoom changes which layers show, not one text. The cells out of view are freed when more than
-// KEPT_CELLS are built.
+// KEPT_CELLS are built. A baked brick hidden by the live layer (its size zero) has no text here;
+// the live layer's texts are laid out apart, a brick's glyphs kept while its text, size and
+// width do not change, so a brick dragged costs a copy of its glyphs a frame, not a layout
+// (docs/specs/live-layer.md).
 import { CHUNK_SIZE, styleParts } from '@applied/contracts/chunk';
 import { Container, type Geometry, type Mesh, type Shader } from 'pixi.js';
-import { createGlyphMesh, createGlyphsKit, type GlyphsKit } from './board-glyphs.js';
+import { createGlyphMesh, createGlyphsKit, setGlyphs, type GlyphsKit } from './board-glyphs.js';
 import type { BrickFont } from './brick-font.js';
 import { textAt, type TextBlock } from './chunk-load.js';
 import { chunkKey, FILL_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
 import type { Place } from './levels.js';
 import type { Rect } from './rect.js';
 import { cellInView, textCells } from './text-cells.js';
-import { writeGlyphs } from './text-glyphs.js';
+import type { LiveLayer } from './live-layer.js';
+import { GLYPH_FLOATS, writeGlyphs } from './text-glyphs.js';
 import { layoutText, readable } from './text-layout.js';
 
 // The time a frame may spend building texts, as it may uploading chunks
@@ -72,6 +76,21 @@ export class BoardTexts {
   private readonly chunks = new Map<string, ChunkTexts>();
   private builtCells = 0;
   private frame = 0;
+  // The live layer's texts: a layer a size, its mesh once it has glyphs, and each brick's glyphs
+  // around its centre, by what they depend on
+  private readonly live = new Container();
+  private readonly liveSizes = SIZES.map(() => ({
+    layer: new Container(),
+    mesh: undefined as Mesh<Geometry, Shader> | undefined,
+    count: 0,
+  }));
+  private liveGlyphs = new Map<string, { size: number; glyphs: Float32Array }>();
+  private liveBuilt = false;
+
+  constructor() {
+    this.live.addChild(...this.liveSizes.map(({ layer }) => layer));
+    this.layer.addChild(this.live);
+  }
   /** Whether a text may be read at this scale: the font is needed from then on. */
   wanted(scale: number): boolean {
     return readable(LARGEST, scale);
@@ -91,6 +110,7 @@ export class BoardTexts {
    * Purpose: keeps the chunk's texts, to build when they come into view
    */
   add(place: Place, instances: ArrayBuffer, texts: TextBlock, orderBase: number): void {
+    this.remove(chunkKey(place.cx, place.cy));
     const container = new Container();
     container.visible = false;
     this.layer.addChild(container);
@@ -102,6 +122,95 @@ export class BoardTexts {
       cells: undefined,
       built: new Map(),
     });
+  }
+
+  /**
+   * remove
+   *
+   * Args:    key: a chunk leaving the GPU
+   * Purpose: its texts freed
+   */
+  remove(key: string): void {
+    const chunk = this.chunks.get(key);
+
+    if (!chunk) {
+      return;
+    }
+
+    this.freeChunkCells(chunk);
+    chunk.container.destroy({ children: true });
+    this.chunks.delete(key);
+  }
+
+  /**
+   * invalidate
+   *
+   * Args:    key: a chunk whose bricks changed (one hidden or shown again by the live layer)
+   * Purpose: its built cells freed, built again when next in view
+   */
+  invalidate(key: string): void {
+    const chunk = this.chunks.get(key);
+
+    if (chunk) {
+      this.freeChunkCells(chunk);
+    }
+  }
+
+  /**
+   * setOrderBase
+   *
+   * Args:    key: a chunk; orderBase: the rank of its first brick now
+   * Purpose: its texts built again with their new ranks, when it changed
+   */
+  setOrderBase(key: string, orderBase: number): void {
+    const chunk = this.chunks.get(key);
+
+    if (chunk && chunk.orderBase !== orderBase) {
+      chunk.orderBase = orderBase;
+      this.freeChunkCells(chunk);
+    }
+  }
+
+  /**
+   * updateLive
+   *
+   * Args:
+   *   - layer: the live layer
+   *   - scale: screen pixels per board unit
+   *   - place: shows the live texts' container at the live layer's origin
+   *
+   * Returns: the live texts shown
+   * Purpose: the live layer's glyphs written again when its bricks changed, each brick's laid
+   * out again only when its text, size or width changed
+   */
+  updateLive(
+    layer: LiveLayer,
+    scale: number,
+    place: (container: Container, x: number, y: number) => void,
+  ): number {
+    const { font, kit } = this;
+
+    if (!font || !kit || !readable(LARGEST, scale) || layer.count === 0) {
+      this.live.visible = false;
+      return 0;
+    }
+
+    place(this.live, layer.origin.x, layer.origin.y);
+
+    if (layer.textsDirty || !this.liveBuilt) {
+      layer.textsDirty = false;
+      this.liveBuilt = true;
+      this.buildLive(layer, font, kit);
+    }
+
+    let shown = 0;
+
+    this.liveSizes.forEach(({ layer: sizeLayer, count }, size) => {
+      sizeLayer.visible = readable(size, scale);
+      shown += sizeLayer.visible ? count : 0;
+    });
+
+    return shown;
   }
 
   /**
@@ -202,6 +311,11 @@ export class BoardTexts {
     for (const i of bricks) {
       const at = (i * INSTANCE_BYTES) / 4;
       const [x = 0, y = 0, width = 0, height = 0] = floats.subarray(at, at + 4);
+      // Hidden by the live layer: drawn there
+      if (width === 0) {
+        continue;
+      }
+
       const { textSize } = styleParts(bytes[i * INSTANCE_BYTES + FILL_OFFSET + 3] ?? 0);
       const layout = layoutText(textAt(chunk.texts, i), textSize, width, height, font.measure);
       const out = glyphs[textSize];
@@ -250,6 +364,91 @@ export class BoardTexts {
     return shown;
   }
 
+  // The live layer's glyphs: each brick's around its centre, kept by what they depend on, moved
+  // to its centre and given its rank, one array a size
+  private buildLive(layer: LiveLayer, font: BrickFont, kit: GlyphsKit): void {
+    const lists = SIZES.map((): number[] => []);
+    const counts = SIZES.map(() => 0);
+    const kept = new Map<string, { size: number; glyphs: Float32Array }>();
+
+    for (const brick of layer.all) {
+      const fields = brick.fields;
+
+      if (!fields || fields.text === '') {
+        continue;
+      }
+
+      const key = `${String(fields.textSize)}|${String(fields.width)}|${String(fields.height)}|${fields.text}`;
+      let glyphs = this.liveGlyphs.get(key) ?? kept.get(key);
+
+      if (!glyphs) {
+        const out: number[] = [];
+        const layout = layoutText(
+          fields.text,
+          fields.textSize,
+          fields.width,
+          fields.height,
+          font.measure,
+        );
+        writeGlyphs(out, layout, 0, 0, 0, font);
+        glyphs = { size: fields.textSize, glyphs: Float32Array.from(out) };
+      }
+
+      kept.set(key, glyphs);
+      const list = lists[glyphs.size];
+
+      if (!list || glyphs.glyphs.length === 0) {
+        continue;
+      }
+
+      const centreX = fields.x - layer.origin.x + fields.width / 2;
+      const centreY = fields.y - layer.origin.y + fields.height / 2;
+
+      for (let at = 0; at < glyphs.glyphs.length; at += GLYPH_FLOATS) {
+        list.push(
+          (glyphs.glyphs[at] ?? 0) + centreX,
+          (glyphs.glyphs[at + 1] ?? 0) + centreY,
+          ...glyphs.glyphs.subarray(at + 2, at + GLYPH_FLOATS - 1),
+          brick.rank,
+        );
+      }
+
+      counts[glyphs.size] = (counts[glyphs.size] ?? 0) + 1;
+    }
+
+    this.liveGlyphs = kept;
+    this.liveSizes.forEach((size, index) => {
+      const list = lists[index] ?? [];
+      size.count = counts[index] ?? 0;
+
+      if (!size.mesh && list.length > 0) {
+        size.mesh = createGlyphMesh(kit, font.atlas, Float32Array.from(list));
+        size.layer.addChild(size.mesh);
+      } else if (size.mesh) {
+        setGlyphs(size.mesh, Float32Array.from(list));
+        size.mesh.renderable = list.length > 0;
+      }
+    });
+  }
+
+  // A chunk's built cells freed
+  private freeChunkCells(chunk: ChunkTexts): void {
+    for (const [index, cell] of chunk.built) {
+      this.freeCell(cell);
+      chunk.built.delete(index);
+    }
+  }
+
+  // A built cell freed
+  private freeCell(cell: BuiltCell): void {
+    for (const mesh of cell.meshes) {
+      mesh.geometry.getBuffer('aGlyph').destroy();
+    }
+
+    cell.container.destroy({ children: true });
+    this.builtCells -= 1;
+  }
+
   // Frees the cells out of view, while more than KEPT_CELLS are built
   private freeCells(): void {
     for (const chunk of this.chunks.values()) {
@@ -259,13 +458,8 @@ export class BoardTexts {
         }
 
         if (cell.seen !== this.frame) {
-          for (const mesh of cell.meshes) {
-            mesh.geometry.getBuffer('aGlyph').destroy();
-          }
-
-          cell.container.destroy({ children: true });
+          this.freeCell(cell);
           chunk.built.delete(index);
-          this.builtCells -= 1;
         }
       }
     }

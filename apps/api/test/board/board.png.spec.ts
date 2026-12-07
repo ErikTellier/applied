@@ -2,7 +2,7 @@
 // pixel its palette colour back, opaque.
 import { PNG } from 'pngjs';
 import type { PaletteImage } from '../../src/board/board.palette.js';
-import { encodePng } from '../../src/board/board.png.js';
+import { decodePng, encodePng, FAST } from '../../src/board/board.png.js';
 import { TILE_PX } from '../../src/board/board.raster.js';
 
 // An image of `colors` colours, its pixels' indices from a seeded sequence
@@ -71,5 +71,22 @@ describe('encodePng', () => {
     ],
   ])('refuses %s', (_, image, width, height) => {
     expect(() => encodePng(image, width, height)).toThrow(RangeError);
+  });
+});
+
+describe('decodePng', () => {
+  it('reads back what encodePng wrote, at any level', () => {
+    const image = noise(300, 7, 40);
+
+    for (const png of [encodePng(image, 300, 7), encodePng(image, 300, 7, FAST)]) {
+      expect(decodePng(png)).toEqual({ image, width: 300, height: 7 });
+    }
+  });
+
+  it('refuses a PNG of another kind', () => {
+    const rgba = new PNG({ width: 2, height: 2 });
+
+    expect(() => decodePng(PNG.sync.write(rgba))).toThrow(RangeError);
+    expect(() => decodePng(Buffer.from('not a png'))).toThrow(RangeError);
   });
 });

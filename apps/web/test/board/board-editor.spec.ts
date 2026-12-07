@@ -1,0 +1,137 @@
+// The editing API (docs/specs/live-layer.md, criterion 7 and Key functionality 2): a change drawn
+// at once, saved, the brick leaving the live layer only once every chunk is swapped and its
+// change baked; a refused change undone; the other pages' changes drawn, the page's own kept.
+import type { BrickFields } from '@applied/contracts/change';
+import type { BoardDescription } from '../../src/api/client.js';
+import { ChangesRefused } from '../../src/api/client.js';
+import { BoardEditor } from '../../src/board/board-editor.js';
+import { SEND_EVERY_MS } from '../../src/board/change-queue.js';
+import { INSTANCE_BYTES } from '../../src/board/gpu-layout.js';
+import { keyOf, LiveLayer, type BakedChunk } from '../../src/board/live-layer.js';
+
+const timers = {
+  now: () => Date.now(),
+  setTimeout: (run: () => void, ms: number) => setTimeout(run, ms),
+};
+
+// A loaded chunk (0, 0) of one brick, id 3, at (10, 20), 120 × 60, white, thin border, size M
+function chunk(): BakedChunk {
+  const instances = new ArrayBuffer(INSTANCE_BYTES);
+  new Float32Array(instances).set([10, 20, 120, 60]);
+  new Uint8Array(instances).set([0xff, 0xff, 0xff, 0b01001], 16);
+
+  return {
+    key: '0,0',
+    cx: 0,
+    cy: 0,
+    instances,
+    ids: Uint32Array.of(3),
+    texts: { offsets: Uint32Array.of(0, 2), bytes: new TextEncoder().encode('ab') },
+    orderBase: 0,
+  };
+}
+
+const BAKED: BrickFields = {
+  x: 10,
+  y: 20,
+  width: 120,
+  height: 60,
+  fill: 0,
+  border: 1,
+  dashed: false,
+  text: 'ab',
+  textSize: 1,
+};
+
+// A description whose only interest is its live changes
+const described = (live: BoardDescription['live']): BoardDescription =>
+  ({ live }) as unknown as BoardDescription;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('BoardEditor', () => {
+  it('moves a baked brick at once, then lets it leave only once saved, baked and swapped', async () => {
+    const layer = new LiveLayer(1);
+    layer.addChunk(chunk());
+    const send = vi.fn(() => Promise.resolve({ seq: 8, ids: {} }));
+    const editor = new BoardEditor(layer, send, timers);
+
+    editor.apply([{ op: 'update', id: 3, fields: { x: 500 } }]);
+
+    expect(layer.get(keyOf(3))?.fields).toEqual({ ...BAKED, x: 500 });
+    expect(editor.pending).toBe(1);
+
+    // Not saved yet: it stays whatever the chunks
+    editor.settle(10, true);
+    expect(editor.live).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+
+    expect(send).toHaveBeenCalledWith([{ op: 'update', id: 3, fields: { ...BAKED, x: 500 } }]);
+    expect(editor.pending).toBe(0);
+
+    // Saved as change 8: kept while it is not baked, or a chunk is still to swap
+    editor.settle(7, true);
+    expect(editor.live).toBe(1);
+    editor.settle(8, false);
+    expect(editor.live).toBe(1);
+    editor.settle(8, true);
+    expect(editor.live).toBe(0);
+  });
+
+  it('undoes a change the API refuses', async () => {
+    const layer = new LiveLayer(1);
+    const baked = chunk();
+    layer.addChunk(baked);
+    const editor = new BoardEditor(layer, () => Promise.reject(new ChangesRefused(404)), timers);
+
+    editor.apply([{ op: 'delete', id: 3 }]);
+
+    expect(new Float32Array(baked.instances)[2]).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+
+    expect(editor.live).toBe(0);
+    expect(new Float32Array(baked.instances)[2]).toBe(120);
+  });
+
+  it('draws the other pages’ changes, and keeps its own not saved yet', () => {
+    const layer = new LiveLayer(1);
+    layer.addChunk(chunk());
+    const editor = new BoardEditor(layer, () => new Promise(() => undefined), timers);
+    editor.apply([{ op: 'create', ref: 'mine', brick: BAKED }]);
+
+    editor.sync(
+      described([
+        { id: 3, seq: 4, brick: { ...BAKED, fill: 5 } },
+        { id: 9, seq: 5, brick: null },
+      ]),
+    );
+
+    expect(layer.get(keyOf(3))?.fields?.fill).toBe(5);
+    expect(layer.get(keyOf(9))?.fields).toBeNull();
+    expect(layer.get('mine')?.fields).toEqual(BAKED);
+  });
+
+  it('refuses a change out of limits, or to a brick it does not know, applying none', () => {
+    const layer = new LiveLayer(1);
+    const editor = new BoardEditor(layer, () => new Promise(() => undefined), timers);
+
+    expect(() => {
+      editor.apply([
+        { op: 'create', ref: 'a', brick: BAKED },
+        { op: 'update', id: 'a', fields: { width: 10 } },
+      ]);
+    }).toThrow(/width/);
+    expect(() => {
+      editor.apply([{ op: 'update', id: 77, fields: { x: 1 } }]);
+    }).toThrow(/no brick 77/);
+    expect(editor.live).toBe(0);
+  });
+});

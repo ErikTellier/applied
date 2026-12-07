@@ -1,0 +1,198 @@
+// What the tests that look at the bricks share: the end-to-end board's database, the page brought
+// to zoom 100 % on a board point, the pixels of a screen rectangle, colours compared, and the
+// engine's editing API (`window.__board`, set while the stats overlay shows).
+import type { BrickFields } from '@applied/contracts/change';
+import { expect, type Page } from '@playwright/test';
+import pg from 'pg';
+import { E2E, E2E_SQUARES } from '../servers.js';
+import { readStats, type BoardStats } from './stats.js';
+
+// The wheel's zoom: e^(0.002 × px), as board-controls.ts
+const WHEEL_ZOOM_PER_PIXEL = 0.002;
+
+/** How far a colour may be from the one expected, per channel, out of 255. */
+export const TOLERANCE = 24;
+
+/**
+ * query
+ *
+ * Args:    sql, params: a query; database: the end-to-end board's by default
+ * Returns: its rows
+ */
+export async function query<T extends pg.QueryResultRow>(
+  sql: string,
+  params: unknown[],
+  database: string = E2E.database,
+): Promise<T[]> {
+  const client = new pg.Client({
+    host: process.env['POSTGRES_HOST'],
+    port: Number(process.env['POSTGRES_PORT']),
+    user: process.env['POSTGRES_USER'],
+    password: process.env['POSTGRES_PASSWORD'],
+    database,
+  });
+  await client.connect();
+
+  try {
+    return (await client.query<T>(sql, params)).rows;
+  } finally {
+    await client.end();
+  }
+}
+
+/**
+ * viewAt
+ *
+ * Args:    page; x, y: a board point
+ * Returns: the view and the window's size, once the page shows the board at zoom 100 %, that
+ * point at its centre, its chunks loaded and its texts drawn
+ */
+export async function viewAt(
+  page: Page,
+  x: number,
+  y: number,
+): Promise<{ view: BoardStats; size: { width: number; height: number } }> {
+  await page.goto('/?stats');
+  await expect.poll(async () => (await readStats(page)).drawn).toBe(E2E_SQUARES);
+  const size = page.viewportSize() ?? { width: 0, height: 0 };
+
+  // To zoom 100 %, around the centre
+  const fit = await readStats(page);
+  await page.mouse.move(size.width / 2, size.height / 2);
+  await page.mouse.wheel(0, Math.round(Math.log(fit.scale) / WHEEL_ZOOM_PER_PIXEL));
+  const zoomed = await settledStats(page, fit);
+
+  // The point dragged to the screen's centre
+  await page.mouse.down();
+  await page.mouse.move(
+    size.width / 2 + (zoomed.centerX - x) * zoomed.scale,
+    size.height / 2 + (zoomed.centerY - y) * zoomed.scale,
+    { steps: 10 },
+  );
+  await page.mouse.up();
+  const view = await settledStats(page, zoomed);
+  expect(view.scale).toBeCloseTo(1, 1);
+  await expect.poll(async () => (await readStats(page)).texts).toBeGreaterThan(0);
+
+  return { view, size };
+}
+
+// The overlay's figures once a move has settled: the same on two reads past one refresh
+async function settledStats(page: Page, before: BoardStats): Promise<BoardStats> {
+  let last = before;
+
+  await expect
+    .poll(
+      async () => {
+        const now = await readStats(page);
+        const settled = JSON.stringify(now) === JSON.stringify(last);
+        last = now;
+        return settled && JSON.stringify(now) !== JSON.stringify(before);
+      },
+      { intervals: [300] },
+    )
+    .toBe(true);
+
+  return last;
+}
+
+/**
+ * pixelsOf
+ *
+ * Args:    page; clip: a screen rectangle
+ * Returns: its pixels, read as [red, green, blue] at (x, y) from its top-left corner, decoded by
+ * the browser itself
+ */
+export async function pixelsOf(
+  page: Page,
+  clip: { x: number; y: number; width: number; height: number },
+): Promise<(x: number, y: number) => number[]> {
+  const png = await page.screenshot({ clip });
+  const data = await page.evaluate(
+    async ({ base64, width, height }) => {
+      const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+      const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+      const canvas = new OffscreenCanvas(width, height);
+      const context = canvas.getContext('2d');
+
+      if (!context) {
+        throw new Error('No 2D context');
+      }
+
+      context.drawImage(bitmap, 0, 0, width, height);
+
+      return Array.from(context.getImageData(0, 0, width, height).data);
+    },
+    { base64: png.toString('base64'), width: clip.width, height: clip.height },
+  );
+
+  return (x, y) => {
+    const at = (Math.round(y) * clip.width + Math.round(x)) * 4;
+    return data.slice(at, at + 3);
+  };
+}
+
+/** A colour 0xRRGGBB as [red, green, blue]. */
+export function rgb(color: number): number[] {
+  return [(color >>> 16) & 0xff, (color >>> 8) & 0xff, color & 0xff];
+}
+
+/** The largest difference between two colours, per channel. */
+export function distance(a: number[], b: number[]): number {
+  return Math.max(...a.map((value, i) => Math.abs(value - (b[i] ?? 0))));
+}
+
+/**
+ * BrickUpdate
+ *
+ * Usage:  a change of the engine's editing API that the tests make: a brick's fields, by id.
+ */
+export interface BrickUpdate {
+  op: 'update';
+  id: number;
+  fields: Partial<BrickFields>;
+}
+
+// The part of `window.__board` the tests use (apps/web/src/board/board-editor.ts)
+interface Editor {
+  apply(changes: BrickUpdate[]): void;
+  live: number;
+  pending: number;
+}
+
+/**
+ * applyChanges
+ *
+ * Args:    page: a page opened with ?stats; changes: brick updates
+ * Returns: once the frame after them is drawn: the bricks of the live layer then
+ * Purpose: the changes made through the engine's editing API, as the editing steps make them
+ */
+export async function applyChanges(page: Page, changes: BrickUpdate[]): Promise<number> {
+  return page.evaluate(async (made) => {
+    const editor = (window as unknown as { __board?: Editor }).__board;
+
+    if (!editor) {
+      throw new Error('No window.__board: the page was not opened with ?stats');
+    }
+
+    editor.apply(made);
+    // The frame drawn after the change, then one more for it to be on the screen
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
+    return editor.live;
+  }, changes);
+}
+
+/**
+ * savedChanges
+ *
+ * Args:    page: a page opened with ?stats
+ * Returns: once every change the page made is saved
+ */
+export async function savedChanges(page: Page): Promise<void> {
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as unknown as { __board?: Editor }).__board?.pending ?? -1),
+    )
+    .toBe(0);
+}

@@ -5,16 +5,21 @@
 // then the board shown, its stats with ?stats, stopped when the page goes.
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { BoardDescription } from '../../src/api/client.js';
+import { BoardEditor } from '../../src/board/board-editor.js';
 import type { BoardEngine } from '../../src/board/board-engine.js';
+import { LiveLayer } from '../../src/board/live-layer.js';
 import { BoardPage, type BoardPageDependencies } from '../../src/board/board-page.js';
 
 // A board of 3 squares in one chunk
 const BOARD: BoardDescription = {
   version: 1,
+  seq: 0,
+  baked: 0,
   count: 3,
   bounds: { minX: 0, minY: 0, maxX: 100, maxY: 100 },
-  chunks: [{ cx: 0, cy: 0, count: 3 }],
-  preview: { cx: 0, cy: 0, columns: 2, rows: 2 },
+  chunks: [{ cx: 0, cy: 0, count: 3, rev: 0 }],
+  preview: { cx: 0, cy: 0, columns: 2, rows: 2, rev: 0 },
+  live: [],
 };
 
 function fakeEngine(): BoardEngine {
@@ -30,7 +35,10 @@ function fakeEngine(): BoardEngine {
       drawnTiles: 0,
       drawCalls: 1,
       gpuBytes: 2 * 1024 * 1024,
+      liveBricks: 0,
+      pendingChanges: 0,
     },
+    editor: new BoardEditor(new LiveLayer(3), () => new Promise(() => undefined)),
     stop: vi.fn(),
   };
 }

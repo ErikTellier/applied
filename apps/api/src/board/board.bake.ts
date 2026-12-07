@@ -16,8 +16,8 @@ import {
   PREVIEW_TILE_PX,
 } from '@applied/contracts/chunk';
 import { gzipSync } from 'node:zlib';
-import { toPaletteImage } from './board.palette.js';
-import { encodePng } from './board.png.js';
+import { toGivenPalette, toPaletteImage } from './board.palette.js';
+import { decodePng, encodePng, FAST } from './board.png.js';
 import { paintTile, reduceTiles, TILE_PX, type TilePixels } from './board.raster.js';
 
 // Smallest rather than fastest: a chunk is compressed once, then sent many times
@@ -98,16 +98,106 @@ export function bakeBoard(bricks: Bricks): {
   const cells = cellsInDrawingOrder(bricks, chunks);
 
   return {
-    chunks: chunks.map(({ cx, cy, indices }) => ({
-      cx,
-      cy,
-      count: indices.length,
-      bytes: gzipSync(Buffer.from(encodeChunk(cx, cy, subset(bricks, indices))), {
-        level: GZIP_LEVEL,
-      }),
-    })),
+    // The seed writes the bricks with ids 1, 2, 3… in their order
+    chunks: chunks.map(({ cx, cy, indices }) =>
+      bakeChunk(
+        cx,
+        cy,
+        subset(bricks, indices),
+        indices.map((i) => i + 1),
+      ),
+    ),
     preview: previewAtlas(bricks, cells, previewChunks(bricks)),
   };
+}
+
+/**
+ * bakeChunk
+ *
+ * Args:    cx, cy: a chunk; bricks: its bricks, in id order (one at least); ids: theirs
+ * Returns: the chunk encoded and gzipped, as the seed bakes it
+ * Purpose: the seed's bake and the bakes of the changes (board.rebake.ts) give the same bytes
+ */
+export function bakeChunk(
+  cx: number,
+  cy: number,
+  bricks: Bricks,
+  ids: ArrayLike<number>,
+): BakedChunk {
+  return {
+    cx,
+    cy,
+    count: bricks.x.length,
+    bytes: gzipSync(Buffer.from(encodeChunk(cx, cy, bricks, ids)), { level: GZIP_LEVEL }),
+  };
+}
+
+/**
+ * bakePreview
+ *
+ * Args:    bricks: the board, in id order (only their places, sizes and fills are read)
+ * Returns: its preview atlas, as bakeBoard's; null for an empty board
+ */
+export function bakePreview(bricks: Bricks): BakedPreview | null {
+  return previewAtlas(
+    bricks,
+    cellsInDrawingOrder(bricks, sortIntoChunks(bricks)),
+    previewChunks(bricks),
+  );
+}
+
+/**
+ * patchPreview
+ *
+ * Args:
+ *   - preview: the atlas as baked last
+ *   - bricks:  in id order, every brick of the chunks given and of those left of, above, and
+ *              above-left of them (only their places, sizes and fills are read)
+ *   - places:  the chunks whose tile to paint again
+ *
+ * Returns: the atlas with those tiles painted again, as bakePreview paints them, its other tiles
+ * as they were, the colours it lacks added to its palette while there is room (then the nearest
+ * stands for them); null when a tile with something on it falls outside the atlas (the board
+ * grew: the whole preview is baked again)
+ * Purpose: a bake of the preview after a few changes, in a fraction of a second on a million
+ * bricks
+ */
+export function patchPreview(
+  preview: BakedPreview,
+  bricks: Bricks,
+  places: { cx: number; cy: number }[],
+): BakedPreview | null {
+  const cells = cellsInDrawingOrder(bricks, sortIntoChunks(bricks));
+  const { image, width, height } = decodePng(preview.png);
+  let palette = image.palette;
+  const { indices } = image;
+  const empty = new Uint8ClampedArray(PREVIEW_TILE_PX * PREVIEW_TILE_PX * CHANNELS);
+
+  for (const place of places) {
+    const tile = previewTile(bricks, cells, place.cx, place.cy);
+    const column = place.cx - preview.cx;
+    const row = place.cy - preview.cy;
+
+    if (column < 0 || column >= preview.columns || row < 0 || row >= preview.rows) {
+      if (tile) {
+        return null;
+      }
+
+      continue;
+    }
+
+    const painted = toGivenPalette(tile ?? empty, BOARD_BACKGROUND, palette);
+    palette = painted.palette;
+
+    for (let y = 0; y < PREVIEW_TILE_PX; y++) {
+      indices.set(
+        painted.indices.subarray(y * PREVIEW_TILE_PX, (y + 1) * PREVIEW_TILE_PX),
+        (row * PREVIEW_TILE_PX + y) * width + column * PREVIEW_TILE_PX,
+      );
+    }
+  }
+
+  return { ...preview, png: encodePng({ palette, indices }, width, height, FAST) };
 }
 
 /**

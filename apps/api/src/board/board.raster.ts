@@ -108,7 +108,8 @@ export function reduceTiles(
   return parent;
 }
 
-// One parent pixel from the 2 × 2 child pixels whose top-left one is (x, y)
+// One parent pixel from the 2 × 2 child pixels whose top-left one is (x, y): unrolled, the
+// million bricks' preview reduces some fifty million of them
 function reducePixel(
   child: TilePixels,
   x: number,
@@ -117,31 +118,28 @@ function reducePixel(
   parentX: number,
   parentY: number,
 ): void {
-  let alpha = 0;
-  let red = 0;
-  let green = 0;
-  let blue = 0;
-
-  for (const at of [
-    (y * TILE_PX + x) * CHANNELS,
-    (y * TILE_PX + x + 1) * CHANNELS,
-    ((y + 1) * TILE_PX + x) * CHANNELS,
-    ((y + 1) * TILE_PX + x + 1) * CHANNELS,
-  ]) {
-    const a = child[at + 3] ?? 0;
-    alpha += a;
-    red += (child[at] ?? 0) * a;
-    green += (child[at + 1] ?? 0) * a;
-    blue += (child[at + 2] ?? 0) * a;
-  }
+  const topLeft = (y * TILE_PX + x) * CHANNELS;
+  const bottomLeft = topLeft + TILE_PX * CHANNELS;
+  const a0 = child[topLeft + 3] ?? 0;
+  const a1 = child[topLeft + CHANNELS + 3] ?? 0;
+  const a2 = child[bottomLeft + 3] ?? 0;
+  const a3 = child[bottomLeft + CHANNELS + 3] ?? 0;
+  const alpha = a0 + a1 + a2 + a3;
 
   if (alpha === 0) {
     return;
   }
 
   const target = (parentY * TILE_PX + parentX) * CHANNELS;
-  parent[target] = Math.round(red / alpha);
-  parent[target + 1] = Math.round(green / alpha);
-  parent[target + 2] = Math.round(blue / alpha);
+
+  for (let c = 0; c < 3; c++) {
+    const sum =
+      (child[topLeft + c] ?? 0) * a0 +
+      (child[topLeft + CHANNELS + c] ?? 0) * a1 +
+      (child[bottomLeft + c] ?? 0) * a2 +
+      (child[bottomLeft + CHANNELS + c] ?? 0) * a3;
+    parent[target + c] = Math.round(sum / alpha);
+  }
+
   parent[target + 3] = Math.round(alpha / 4);
 }

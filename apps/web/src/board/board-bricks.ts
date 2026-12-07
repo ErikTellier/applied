@@ -7,6 +7,8 @@
 // least, as transparent as the share of it it covers, so the board keeps the look of its preview
 // tiles when it switches. Each brick writes its rank in the drawing order to the depth buffer
 // (depth.ts), so the texts drawn after all the bricks show only where no later brick covers them.
+// The live layer (docs/specs/live-layer.md) draws its bricks with the same shader, each with its
+// own rank (LIVE_INSTANCE_BYTES), from a buffer rewritten when they change.
 import {
   Buffer,
   BufferUsage,
@@ -29,7 +31,7 @@ const QUAD_TRIANGLES = Uint16Array.of(0, 1, 2, 0, 2, 3);
 // relative to that origin. The quad is the brick widened by a pixel all round, so its smoothed
 // edge is drawn whole; a tiny brick's quad is its size, one pixel at least. GLSL ES 3.00 (WebGL 2,
 // which the engine requires), for the flat varyings and the integer operations
-const VERTEX = /* glsl */ `#version 300 es
+const vertex = (rank: 'chunk' | 'live'): string => /* glsl */ `#version 300 es
 in vec2 aPosition;
 in vec4 aRect;
 in vec4 aFill;
@@ -37,8 +39,15 @@ in vec4 aFill;
 uniform mat3 uProjectionMatrix;
 uniform mat3 uWorldTransformMatrix;
 uniform mat3 uTransformMatrix;
-// The rank of the chunk's first brick in the board's drawing order
+${
+  rank === 'chunk'
+    ? `// The rank of the chunk's first brick in the board's drawing order
 uniform float uOrderBase;
+#define RANK (uOrderBase + float(gl_InstanceID))`
+    : `// Each live brick's own rank
+in float aRank;
+#define RANK aRank`
+}
 
 ${DEPTH_GLSL}
 
@@ -61,7 +70,7 @@ void main() {
   vec2 corner = centre + (aPosition - 0.5) * quad;
   gl_Position = vec4(
     (uProjectionMatrix * model * vec3(corner, 1.0)).xy,
-    brickDepth(uOrderBase + float(gl_InstanceID)),
+    brickDepth(RANK),
     1.0
   );
 
@@ -142,9 +151,13 @@ void main() {
  */
 export interface BricksKit {
   program: GlProgram;
+  liveProgram: GlProgram;
   corners: Buffer;
   triangles: Buffer;
 }
+
+/** The bytes of a live brick: a chunk's instance, then its rank (float32). */
+export const LIVE_INSTANCE_BYTES = INSTANCE_BYTES + 4;
 
 /**
  * createBricksKit
@@ -153,7 +166,8 @@ export interface BricksKit {
  */
 export function createBricksKit(): BricksKit {
   return {
-    program: GlProgram.from({ vertex: VERTEX, fragment: FRAGMENT }),
+    program: GlProgram.from({ vertex: vertex('chunk'), fragment: FRAGMENT }),
+    liveProgram: GlProgram.from({ vertex: vertex('live'), fragment: FRAGMENT }),
     corners: new Buffer({ data: QUAD_CORNERS, usage: BufferUsage.VERTEX }),
     triangles: new Buffer({ data: QUAD_TRIANGLES, usage: BufferUsage.INDEX }),
   };
@@ -214,4 +228,93 @@ export function createChunkMesh(
   state.depthMask = true;
 
   return new Mesh({ geometry, shader, state });
+}
+
+/**
+ * createLiveMesh
+ *
+ * Args:    kit: the shared programs and quad; instances: the live bricks, LIVE_INSTANCE_BYTES
+ *          each (positions from the live layer's origin), room for more after `count`
+ * Returns: the live layer's mesh, drawing `count` bricks; its buffer is written again, and its
+ * count set, when the live bricks change (setLiveInstances)
+ */
+export function createLiveMesh(
+  kit: BricksKit,
+  instances: Float32Array<ArrayBuffer>,
+  count: number,
+): Mesh<Geometry, Shader> {
+  const buffer = new Buffer({
+    data: instances,
+    usage: BufferUsage.VERTEX | BufferUsage.COPY_DST,
+  });
+  const instanced = (format: 'float32x4' | 'unorm8x4' | 'float32', offset: number) => ({
+    buffer,
+    format,
+    stride: LIVE_INSTANCE_BYTES,
+    offset,
+    instance: true,
+  });
+  const geometry = new Geometry({
+    attributes: {
+      aPosition: { buffer: kit.corners, format: 'float32x2' },
+      aRect: instanced('float32x4', 0),
+      aFill: instanced('unorm8x4', FILL_OFFSET),
+      aRank: instanced('float32', INSTANCE_BYTES),
+    },
+    indexBuffer: kit.triangles,
+    instanceCount: count,
+  });
+  const state = State.for2d();
+  state.depthTest = true;
+  state.depthMask = true;
+
+  return new Mesh({ geometry, shader: new Shader({ glProgram: kit.liveProgram }), state });
+}
+
+/**
+ * setLiveInstances
+ *
+ * Args:    mesh: the live layer's; instances: its bricks (the same array, or a larger one once
+ *          grown); count: how many are drawn
+ * Purpose: the buffer sent to the GPU again at the next render, a few kilobytes for hundreds of
+ * bricks; the mesh hidden when it draws none
+ */
+export function setLiveInstances(
+  mesh: Mesh<Geometry, Shader>,
+  instances: Float32Array<ArrayBuffer>,
+  count: number,
+): void {
+  const buffer = mesh.geometry.getBuffer('aRect');
+
+  if (buffer.data !== instances) {
+    buffer.data = instances;
+  } else {
+    buffer.update();
+  }
+
+  mesh.geometry.instanceCount = count;
+  mesh.renderable = count > 0;
+}
+
+/**
+ * setOrderBase
+ *
+ * Args:    mesh: a chunk's; orderBase: the rank of its first brick, once the chunks before it
+ *          changed their counts
+ */
+export function setOrderBase(mesh: Mesh<Geometry, Shader>, orderBase: number): void {
+  const group = mesh.shader?.resources['chunk'] as UniformGroup<{
+    uOrderBase: { value: number; type: 'f32' };
+  }>;
+  group.uniforms.uOrderBase = orderBase;
+}
+
+/**
+ * updateChunkInstances
+ *
+ * Args:    mesh: a chunk's, whose instances were changed in place (a brick hidden or shown again)
+ * Purpose: its buffer sent to the GPU again at the next render
+ */
+export function updateChunkInstances(mesh: Mesh<Geometry, Shader>): void {
+  mesh.geometry.getBuffer('aRect').update();
 }

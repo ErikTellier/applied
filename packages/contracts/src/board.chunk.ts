@@ -1,9 +1,11 @@
 // A chunk of the board, as the seed bakes it and GET /v1/board/:version/chunks/:cx/:cy sends it
 // (docs/specs/brick.md, Baked assets): the bricks whose top-left corner lies in one chunk of
-// 16 × 16 cells (32 768 board units a side), in drawing order, 15 bytes a brick and its text.
+// 16 × 16 cells (32 768 board units a side), in drawing order, 19 bytes a brick and its text.
 //
 // A header of 20 bytes (the magic "BRK1", the version, the count as uint32, the chunk's cx and cy
-// as int32, all little-endian), then the columns of `count` values: x, y, width, height (uint16),
+// as int32, all little-endian), then the columns of `count` values: the ids (uint32, each the
+// difference from the one before, the first from 0: the bricks are in id order, so the
+// differences are small and gzip well; docs/specs/live-layer.md), x, y, width, height (uint16),
 // the texts' offsets (uint32, count + 1 of them: text i is the bytes from offset i to offset
 // i + 1), cell, fill, style (uint8), then the texts, one block of UTF-8. A brick's corner is
 // quantised to 1/32 unit from the chunk's origin, 20 bits a side: its 4 high bits name the cell
@@ -25,13 +27,13 @@ import {
 export const CHUNK_MAGIC = 'BRK1';
 
 /** The version of the format this codec reads and writes. */
-export const CHUNK_VERSION = 2;
+export const CHUNK_VERSION = 3;
 
 /** The size of a chunk's header. */
 export const CHUNK_HEADER_BYTES = 20;
 
 /** The size of one brick across the columns, its text aside. */
-export const CHUNK_BRICK_BYTES = 15;
+export const CHUNK_BRICK_BYTES = 19;
 
 /** The side of a cell, in board units. */
 export const CELL_SIZE = 2048;
@@ -80,7 +82,8 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 /**
  * Chunk
  *
- * Usage:  a decoded chunk: its place and its columns, views on the encoded buffer. Brick i lies
+ * Usage:  a decoded chunk: its place and its columns, views on the encoded buffer but `id`, the
+ * bricks' ids added up from their differences (in increasing order). Brick i lies
  * at chunk origin + cell origin + (x[i], y[i]) × CHUNK_STEP, of size (width[i], height[i]) ×
  * CHUNK_STEP; its text is textBytes from textOffsets[i] to textOffsets[i + 1].
  */
@@ -88,6 +91,7 @@ export interface Chunk {
   readonly cx: number;
   readonly cy: number;
   readonly count: number;
+  readonly id: Uint32Array<ArrayBuffer>;
   readonly x: Uint16Array<ArrayBuffer>;
   readonly y: Uint16Array<ArrayBuffer>;
   readonly width: Uint16Array<ArrayBuffer>;
@@ -136,13 +140,24 @@ export function styleParts(style: number): { border: number; dashed: number; tex
  * Args:
  *   - cx, cy: the chunk
  *   - bricks: its bricks, in drawing order, each with its top-left corner in the chunk
+ *   - ids:    their ids, in increasing order
  *
  * Returns: the chunk in its binary format, positions and sizes rounded to the nearest 1/32 unit
- * Purpose: the seed's baking; throws when a brick lies outside the chunk or breaks a brick's
- * limits (size, fill, border, text size, text length)
+ * Purpose: the bakes; throws when a brick lies outside the chunk or breaks a brick's limits
+ * (size, fill, border, text size, text length), or when the ids do not increase
  */
-export function encodeChunk(cx: number, cy: number, bricks: Bricks): ArrayBuffer {
+export function encodeChunk(
+  cx: number,
+  cy: number,
+  bricks: Bricks,
+  ids: ArrayLike<number>,
+): ArrayBuffer {
   const count = bricks.x.length;
+
+  if (ids.length !== count) {
+    throw new RangeError(`${String(ids.length)} ids for ${String(count)} bricks.`);
+  }
+
   const texts = bricks.text.map((text, i) => {
     // Code points, as PostgreSQL's char_length counts them
     // eslint-disable-next-line @typescript-eslint/no-misused-spread -- code points are what is counted
@@ -166,11 +181,23 @@ export function encodeChunk(cx: number, cy: number, bricks: Bricks): ArrayBuffer
   header.setInt32(CY_OFFSET, cy, true);
 
   const chunk = columns(buffer, cx, cy, count, textLength);
+  const idSteps = new Uint32Array(buffer, CHUNK_HEADER_BYTES, count);
   const originX = cx * CHUNK_SIZE;
   const originY = cy * CHUNK_SIZE;
   let offset = 0;
+  let lastId = 0;
 
   for (let i = 0; i < count; i++) {
+    const id = at(ids, i);
+
+    if (!Number.isInteger(id) || id <= lastId || id > 0xffffffff) {
+      throw new RangeError(
+        `Brick ${String(i)}: id ${String(id)} does not follow ${String(lastId)}.`,
+      );
+    }
+
+    idSteps[i] = id - lastId;
+    lastId = id;
     const x = steps(at(bricks.x, i), originX, i);
     const y = steps(at(bricks.y, i), originY, i);
     const fill = at(bricks.fill, i);
@@ -335,13 +362,14 @@ function side(value: number, index: number): number {
   return Math.round(value / CHUNK_STEP);
 }
 
-// Where the texts' offsets start: after the header and the four uint16 columns, 4-aligned
+// Where the texts' offsets start: after the header, the ids and the four uint16 columns,
+// 4-aligned
 function textOffsetsAt(count: number): number {
-  return CHUNK_HEADER_BYTES + count * 8;
+  return CHUNK_HEADER_BYTES + count * 12;
 }
 
-// The columns, as views on the buffer after the header: the uint16 ones first, then the uint32
-// offsets, both aligned, then the uint8 ones and the texts
+// The columns, as views on the buffer after the header: the ids' differences, then the uint16
+// ones, then the uint32 offsets, all aligned, then the uint8 ones and the texts; the ids added up
 function columns(
   buffer: ArrayBuffer,
   cx: number,
@@ -349,7 +377,16 @@ function columns(
   count: number,
   textLength: number,
 ): Chunk {
-  const wide = (index: number): number => CHUNK_HEADER_BYTES + index * count * 2;
+  const id = new Uint32Array(count);
+  const idSteps = new Uint32Array(buffer, CHUNK_HEADER_BYTES, count);
+  let sum = 0;
+
+  for (let i = 0; i < count; i++) {
+    sum += at(idSteps, i);
+    id[i] = sum;
+  }
+
+  const wide = (index: number): number => CHUNK_HEADER_BYTES + count * 4 + index * count * 2;
   const offsets = textOffsetsAt(count);
   const narrow = (index: number): number => offsets + (count + 1) * 4 + index * count;
 
@@ -357,6 +394,7 @@ function columns(
     cx,
     cy,
     count,
+    id,
     x: new Uint16Array(buffer, wide(0), count),
     y: new Uint16Array(buffer, wide(1), count),
     width: new Uint16Array(buffer, wide(2), count),

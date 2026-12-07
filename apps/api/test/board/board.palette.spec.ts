@@ -1,6 +1,11 @@
 // A preview tile reduced to a palette: painted on the background, its own colours kept when they
 // are 256 or fewer, else reduced to 256 with every 32-pixel block's mean colour within one level.
-import { MAX_COLORS, toPaletteImage, type PaletteImage } from '../../src/board/board.palette.js';
+import {
+  MAX_COLORS,
+  toGivenPalette,
+  toPaletteImage,
+  type PaletteImage,
+} from '../../src/board/board.palette.js';
 
 const BACKGROUND = 0x102030;
 const SIDE = 256;
@@ -88,5 +93,35 @@ describe('toPaletteImage', () => {
     const pixels = image((i) => [(i * 7) % 251, (i * 13) % 241, (i * 17) % 239]);
 
     expect(toPaletteImage(pixels, BACKGROUND)).toEqual(toPaletteImage(pixels, BACKGROUND));
+  });
+});
+
+describe('toGivenPalette', () => {
+  // Opaque RGBA pixels of the colours given (0xRRGGBB)
+  const opaque = (colors: number[]): Uint8ClampedArray =>
+    Uint8ClampedArray.from(
+      colors.flatMap((c) => [(c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff, 255]),
+    );
+
+  it('gives each pixel its colour in the palette, adding those it lacks while there is room', () => {
+    const palette = Uint8Array.of(0x10, 0x20, 0x30, 0xff, 0xff, 0xff);
+
+    const image = toGivenPalette(opaque([0xffffff, 0x102030, 0xabcdef]), 0x000000, palette);
+
+    expect(Array.from(image.indices)).toEqual([1, 0, 2]);
+    expect(Array.from(image.palette)).toEqual([
+      0x10, 0x20, 0x30, 0xff, 0xff, 0xff, 0xab, 0xcd, 0xef,
+    ]);
+  });
+
+  it('gives a colour a full palette lacks the nearest of its colours', () => {
+    const palette = Uint8Array.from({ length: MAX_COLORS * 3 }, (_, i) =>
+      Math.floor(i / 3) === 7 ? 200 : 0,
+    );
+
+    const image = toGivenPalette(opaque([0xc8c8c9]), 0x000000, palette);
+
+    expect(Array.from(image.indices)).toEqual([7]);
+    expect(image.palette).toHaveLength(MAX_COLORS * 3);
   });
 });

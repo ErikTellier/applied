@@ -1,5 +1,6 @@
 // Loading a chunk: fetched, decoded and turned into the GPU layout; the loader matching each
 // answer of its worker to its request, errors and a destroyed loader rejecting.
+import type { Bricks } from '@applied/contracts/brick';
 import { allocateBricks } from '@applied/contracts/brick';
 import { encodeChunk } from '@applied/contracts/chunk';
 import {
@@ -13,6 +14,15 @@ import {
 } from '../../src/board/chunk-load.js';
 import { INSTANCE_BYTES } from '../../src/board/gpu-layout.js';
 
+// A chunk encoded with ids 1, 2, 3… in its order
+const encode = (cx: number, cy: number, bricks: Bricks): ArrayBuffer =>
+  encodeChunk(
+    cx,
+    cy,
+    bricks,
+    Array.from(bricks.x, (_, i) => i + 1),
+  );
+
 // A chunk of `count` bricks at its origin, brick i saying "Brique i"
 function chunkBytes(count: number): ArrayBuffer {
   const bricks = allocateBricks(count);
@@ -22,7 +32,7 @@ function chunkBytes(count: number): ArrayBuffer {
     bricks.text[i] = `Brique ${String(i)}`;
   });
 
-  return encodeChunk(0, 0, bricks);
+  return encode(0, 0, bricks);
 }
 
 // A fetch answering `body` with `status`
@@ -76,11 +86,12 @@ describe('loadChunk', () => {
     expect([0, 1, 2].map((i) => textAt(texts, i))).toEqual(['Brique 0', 'Brique 1', 'Brique 2']);
   });
 
-  it('gives three buffers of its own to transfer, without the response', async () => {
+  it('gives four buffers of its own to transfer, without the response: its ids among them', async () => {
     const chunk = await loadChunk('/c', answering(chunkBytes(3)));
     const buffers = transfers(chunk);
 
-    expect(new Set(buffers).size).toBe(3);
+    expect(new Set(buffers).size).toBe(4);
+    expect(Array.from(chunk.ids)).toEqual([1, 2, 3]);
     expect(chunk.texts.bytes.byteLength).toBe(chunk.texts.bytes.buffer.byteLength);
   });
 

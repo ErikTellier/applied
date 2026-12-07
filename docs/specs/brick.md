@@ -62,7 +62,9 @@ performance: a board of 10 000 bricks opens at once, one of a million stays flui
   (uint16, 1/32 unit), the texts' offsets (uint32), `cell`, `fill`, `style` (uint8: border 2
   bits, dashed 1 bit, text size 2 bits): **15 bytes a brick**; then the texts, one UTF-8 block.
   Values exact to 1/64 unit, as now. The brick's columns and limits are `board.brick.ts`
-  (`@applied/contracts/brick`), which replaces the squares' whole-board format.
+  (`@applied/contracts/brick`), which replaces the squares' whole-board format. Since the live
+  layer (`docs/specs/live-layer.md`), format version 3 puts the bricks' ids first, as uint32
+  deltas: **19 bytes a brick**.
 - **Chunks of 16 × 16 cells** (32 768 units a side, format version 2), rather than 8 × 8: the
   bricks being far sparser than the squares, a million fill 64 chunks rather than 225, four
   times fewer requests to open the board (bench, 2026-12-07: 225 chunks opened in 2.1 s cold,

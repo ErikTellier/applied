@@ -152,3 +152,15 @@ export function createGlyphMesh(
 
   return new Mesh({ geometry, shader, state });
 }
+
+/**
+ * setGlyphs
+ *
+ * Args:    mesh: a glyph mesh; glyphs: its new instances, GLYPH_FLOATS floats each
+ * Purpose: the mesh's glyphs replaced, sent to the GPU at the next render (the live layer's,
+ * written again when its bricks change)
+ */
+export function setGlyphs(mesh: Mesh<Geometry, Shader>, glyphs: Float32Array<ArrayBuffer>): void {
+  mesh.geometry.getBuffer('aGlyph').data = glyphs;
+  mesh.geometry.instanceCount = glyphs.length / GLYPH_FLOATS;
+}

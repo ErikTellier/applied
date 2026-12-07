@@ -42,6 +42,58 @@ export function toPaletteImage(pixels: Uint8ClampedArray, background: number): P
   return exact ?? reducedPalette(colors);
 }
 
+/**
+ * toGivenPalette
+ *
+ * Args:    pixels: RGBA pixels, not premultiplied; background: the colour under them (0xRRGGBB);
+ *          palette: the colours of the image they are painted into
+ * Returns: the same pixels painted on the background, as indices into that palette, and the
+ * palette, which a colour it lacks joins while it holds fewer than 256 (the colours then stay
+ * exact), the nearest standing for it once full
+ * Purpose: a preview tile painted again into the atlas, its other tiles left as they are
+ */
+export function toGivenPalette(
+  pixels: Uint8ClampedArray,
+  background: number,
+  palette: Uint8Array,
+): PaletteImage {
+  const colors = onBackground(pixels, background);
+  const count = colors.length / RGB;
+  const indices = new Uint8Array(count);
+  const known = new Map<number, number>();
+  let grown = Array.from(palette);
+
+  for (let k = 0; k < palette.length / RGB; k++) {
+    const key =
+      (at(palette, k * RGB) << 16) | (at(palette, k * RGB + 1) << 8) | at(palette, k * RGB + 2);
+
+    if (!known.has(key)) {
+      known.set(key, k);
+    }
+  }
+
+  for (let i = 0; i < count; i++) {
+    const key =
+      (at(colors, i * RGB) << 16) | (at(colors, i * RGB + 1) << 8) | at(colors, i * RGB + 2);
+    let index = known.get(key);
+
+    if (index === undefined) {
+      if (grown.length / RGB < MAX_COLORS) {
+        index = grown.length / RGB;
+        grown = [...grown, (key >> 16) & 0xff, (key >> 8) & 0xff, key & 0xff];
+      } else {
+        index = nearest(grown, colors, i);
+      }
+
+      known.set(key, index);
+    }
+
+    indices[i] = index;
+  }
+
+  return { palette: Uint8Array.from(grown), indices };
+}
+
 // RGB pixels: each RGBA pixel blended over the background by its alpha
 function onBackground(pixels: Uint8ClampedArray, background: number): Uint8Array {
   const under = [(background >> 16) & 0xff, (background >> 8) & 0xff, background & 0xff];

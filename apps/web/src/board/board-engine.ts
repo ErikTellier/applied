@@ -1,6 +1,7 @@
 // The engine assembled: the board drawn in a host element, the view held and changed by the
 // controls within the zoom limits, kept on its centre when the host is resized.
 import { attachControls } from './board-controls.js';
+import type { BoardEditor } from './board-editor.js';
 import { BoardRenderer, type RenderStats } from './board-renderer.js';
 import { fitView, pan, zoomAt, zoomLimits, type View, type Viewport } from './camera.js';
 import type { BoardDescription } from '../api/client.js';
@@ -11,12 +12,14 @@ import type { BoardDescription } from '../api/client.js';
  * Usage:  what startBoard gives back while the board is shown.
  * Fields:
  *   - view:  the view now
- *   - stats: what the last frame drew
- *   - stop:  removes the controls and the canvas, frees the GPU
+ *   - stats:  what the last frame drew
+ *   - editor: the editing API (docs/specs/live-layer.md)
+ *   - stop:   removes the controls and the canvas, frees the GPU
  */
 export interface BoardEngine {
   readonly view: View;
   readonly stats: RenderStats;
+  readonly editor: BoardEditor;
   stop: () => void;
 }
 
@@ -61,6 +64,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return view;
     },
     stats: renderer.stats,
+    editor: renderer.editor,
     stop: () => {
       detach();
       renderer.destroy();

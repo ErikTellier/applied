@@ -1,6 +1,6 @@
 // Loading a chunk, off the main thread (docs/specs/engine-optimisation.md, Front): the worker
 // (chunk.worker.ts) fetches it, the browser ungzips it, it is decoded and turned into the GPU
-// layout there, its texts' bytes copied apart, and both handed back without a copy: the texts are
+// layout there, its ids and texts' bytes copied apart, and all handed back without a copy: the texts are
 // decoded on the main thread one at a time, when their cell is built, never a chunk's worth at
 // once. ChunkLoader is the main thread's side.
 import { decodeChunk } from '@applied/contracts/chunk';
@@ -10,7 +10,7 @@ import { toGpuLayout } from './gpu-layout.js';
  * loadChunk
  *
  * Args:    url: the chunk's; load: fetch, or a fake in the tests
- * Returns: the chunk's instances in the GPU layout and its texts; throws when the API answers an
+ * Returns: the chunk's instances in the GPU layout, its ids and its texts; throws when the API answers an
  * error or a body that is not a chunk
  */
 export async function loadChunk(url: string, load: typeof fetch = fetch): Promise<LoadedChunk> {
@@ -24,6 +24,7 @@ export async function loadChunk(url: string, load: typeof fetch = fetch): Promis
 
   return {
     instances: toGpuLayout(chunk),
+    ids: chunk.id,
     texts: { offsets: chunk.textOffsets.slice(), bytes: chunk.textBytes.slice() },
   };
 }
@@ -42,11 +43,12 @@ export interface TextBlock {
 /**
  * LoadedChunk
  *
- * Usage:  a chunk ready to draw: its instances in the GPU layout, and its bricks' texts in the
- * same order.
+ * Usage:  a chunk ready to draw: its instances in the GPU layout, and its bricks' ids (in
+ * increasing order) and texts in the same order.
  */
 export interface LoadedChunk {
   instances: ArrayBuffer;
+  ids: Uint32Array<ArrayBuffer>;
   texts: TextBlock;
 }
 
@@ -73,7 +75,7 @@ export function textAt(texts: TextBlock, i: number): string {
  * Returns: its buffers, to hand to the main thread without a copy
  */
 export function transfers(chunk: LoadedChunk): ArrayBuffer[] {
-  return [chunk.instances, chunk.texts.offsets.buffer, chunk.texts.bytes.buffer];
+  return [chunk.instances, chunk.ids.buffer, chunk.texts.offsets.buffer, chunk.texts.bytes.buffer];
 }
 
 /**

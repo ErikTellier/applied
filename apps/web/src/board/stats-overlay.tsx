@@ -1,9 +1,19 @@
 // The stats overlay (docs/specs/whiteboard-engine.md, functionality 6, and engine-optimisation.md),
 // shown with `?stats`: the frame rate and the frame interval, the level of detail, the squares
 // drawn and on the board, the chunks loaded, the draw calls, the GPU memory, the view. The frame
-// interval is the time between two animation frames, as the benchmark measures it.
+// interval is the time between two animation frames, as the benchmark measures it. The live
+// bricks and the changes not saved yet (docs/specs/live-layer.md); while it shows, the editing
+// API is `window.__board`, for the tests, the bench and the console.
 import { useEffect, useState, type ReactElement } from 'react';
+import type { BoardEditor } from './board-editor.js';
 import type { BoardEngine } from './board-engine.js';
+
+declare global {
+  interface Window {
+    /** The editing API, while the stats overlay shows. */
+    __board?: BoardEditor | undefined;
+  }
+}
 
 // How often the overlay refreshes its figures
 const REFRESH_MS = 250;
@@ -53,6 +63,14 @@ export function StatsOverlay({ engine }: { engine: BoardEngine }): ReactElement 
     };
   }, []);
 
+  useEffect(() => {
+    window.__board = engine.editor;
+
+    return () => {
+      window.__board = undefined;
+    };
+  }, [engine]);
+
   const { view, stats } = engine;
   const fps = interval > 0 ? MS_PER_SECOND / interval : 0;
 
@@ -81,6 +99,14 @@ export function StatsOverlay({ engine }: { engine: BoardEngine }): ReactElement 
       <dt>Blocs chargés</dt>
       <dd data-stat="chunks" data-value={stats.loadedChunks} data-total={stats.totalChunks}>
         {stats.loadedChunks} / {stats.totalChunks}
+      </dd>
+      <dt>Briques vivantes</dt>
+      <dd data-stat="live" data-value={stats.liveBricks}>
+        {stats.liveBricks.toLocaleString('fr-FR')}
+      </dd>
+      <dt>Modifications en attente</dt>
+      <dd data-stat="pending" data-value={stats.pendingChanges}>
+        {stats.pendingChanges.toLocaleString('fr-FR')}
       </dd>
       <dt>Appels de dessin</dt>
       <dd data-stat="draw-calls" data-value={stats.drawCalls}>

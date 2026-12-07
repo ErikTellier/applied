@@ -1,0 +1,484 @@
+// The live layer's bricks (docs/specs/live-layer.md, Front): the bricks changed since the chunks
+// were baked, drawn over them from their own buffer, while their baked copies are hidden in their
+// chunks (their size set to zero in the chunk's instances, their bytes kept to put back). A live
+// brick keeps the rank its baked copy has; a created one, or one whose chunk is not loaded yet,
+// ranks after every baked brick, in the order it came in. This is the layer's bookkeeping, on the
+// CPU: the renderer sends its buffer and the chunks it touched to the GPU (board-renderer.ts).
+import type { BrickFields } from '@applied/contracts/change';
+import { BRICK_FILLS } from '@applied/contracts/brick';
+import { CHUNK_SIZE, styleOf, styleParts } from '@applied/contracts/chunk';
+import { LIVE_INSTANCE_BYTES } from './board-bricks.js';
+import { textAt, type TextBlock } from './chunk-load.js';
+import { FILL_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
+
+// The floats of a live instance, and those of a chunk's
+const LIVE_FLOATS = LIVE_INSTANCE_BYTES / 4;
+const CHUNK_FLOATS = INSTANCE_BYTES / 4;
+
+// The live bricks the buffer holds at first; it doubles when full
+const FIRST_CAPACITY = 64;
+
+/**
+ * BakedChunk
+ *
+ * Usage:  a chunk on the GPU, as the live layer sees it: its instances (changed in place to hide
+ * a brick), its bricks' ids in increasing order, their texts, and the rank of its first brick.
+ */
+export interface BakedChunk {
+  key: string;
+  cx: number;
+  cy: number;
+  instances: ArrayBuffer;
+  ids: Uint32Array;
+  texts: TextBlock;
+  orderBase: number;
+}
+
+/**
+ * LiveBrick
+ *
+ * Usage:  a brick of the live layer: its key (`#id` for a saved brick, the page's reference for
+ * one created and not saved yet), its id once known, its state (null once deleted), the number
+ * of its last change saved (0 while none is), its rank, and where its baked copy is hidden.
+ */
+export interface LiveBrick {
+  key: string;
+  id: number | undefined;
+  fields: BrickFields | null;
+  seq: number;
+  rank: number;
+  slot: number;
+  hidden: Hidden | undefined;
+}
+
+// A baked copy hidden: its chunk, its index there, its width and height to put back
+interface Hidden {
+  chunk: BakedChunk;
+  index: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * LiveLayer
+ *
+ * Usage:  addChunk() and removeChunk() as chunks reach and leave the GPU; put() and remove() as
+ *         bricks change and go back into their chunks; then, before a frame, `instances` and
+ *         `count` (positions from `origin`) and the chunks changed since takeChangedChunks().
+ */
+export class LiveLayer {
+  /** The live bricks, LIVE_INSTANCE_BYTES each, the first `count` drawn. */
+  instances = new Float32Array(FIRST_CAPACITY * LIVE_FLOATS);
+  count = 0;
+  /** Whether `instances` changed since the last frame. */
+  dirty = false;
+  /** Whether the bricks' texts changed since the last frame (a text, a size, a place). */
+  textsDirty = false;
+  /** The live layer's origin, a chunk's corner: its positions are from there. */
+  origin = { x: 0, y: 0 };
+
+  private readonly bricks = new Map<string, LiveBrick>();
+  private readonly byId = new Map<number, LiveBrick>();
+  // The brick in each slot, in slot order
+  private slots: LiveBrick[] = [];
+  private readonly chunks = new Map<string, BakedChunk>();
+  private readonly changedChunks = new Set<string>();
+  // The next rank for a brick not in a loaded chunk: after every baked one
+  private nextRank: number;
+
+  constructor(bakedCount: number) {
+    this.nextRank = bakedCount;
+  }
+
+  /**
+   * The edits made to the layer so far (an instance or a chunk's to send), and those on the GPU:
+   * the renderer calls markSent() once it sent them.
+   */
+  edits = 0;
+  sentEdits = 0;
+
+  /** Whether every edit so far is on the GPU. */
+  get sent(): boolean {
+    return this.sentEdits === this.edits;
+  }
+
+  /** The instances and the chunks changed are on the GPU, up to the last edit. */
+  markSent(): void {
+    this.sentEdits = this.edits;
+  }
+
+  /** The live bricks. */
+  get all(): IterableIterator<LiveBrick> {
+    return this.bricks.values();
+  }
+
+  /** The number of live bricks, deleted ones included. */
+  get size(): number {
+    return this.bricks.size;
+  }
+
+  /** A live brick, by key. */
+  get(key: string): LiveBrick | undefined {
+    return this.bricks.get(key);
+  }
+
+  /** A live brick, by id. */
+  byIdOf(id: number): LiveBrick | undefined {
+    return this.byId.get(id);
+  }
+
+  /**
+   * bakedFields
+   *
+   * Args:    id: a brick's
+   * Returns: its state as its loaded chunk holds it (as baked, even while hidden), undefined when
+   *          no loaded chunk holds it
+   */
+  bakedFields(id: number): BrickFields | undefined {
+    for (const chunk of this.chunks.values()) {
+      const index = indexOf(chunk.ids, id);
+
+      if (index < 0) {
+        continue;
+      }
+
+      const floats = new Float32Array(chunk.instances);
+      const bytes = new Uint8Array(chunk.instances);
+      const at = index * CHUNK_FLOATS;
+      const hidden = this.byId.get(id)?.hidden;
+      const color =
+        ((bytes[at * 4 + FILL_OFFSET] ?? 0) << 16) |
+        ((bytes[at * 4 + FILL_OFFSET + 1] ?? 0) << 8) |
+        (bytes[at * 4 + FILL_OFFSET + 2] ?? 0);
+      const { border, dashed, textSize } = styleParts(bytes[at * 4 + FILL_OFFSET + 3] ?? 0);
+
+      return {
+        x: chunk.cx * CHUNK_SIZE + (floats[at] ?? 0),
+        y: chunk.cy * CHUNK_SIZE + (floats[at + 1] ?? 0),
+        width: hidden?.chunk === chunk ? hidden.width : (floats[at + 2] ?? 0),
+        height: hidden?.chunk === chunk ? hidden.height : (floats[at + 3] ?? 0),
+        fill: Math.max(0, BRICK_FILLS.indexOf(color as (typeof BRICK_FILLS)[number])),
+        border,
+        dashed: dashed === 1,
+        text: textAt(chunk.texts, index),
+        textSize,
+      };
+    }
+
+    return undefined;
+  }
+
+  /**
+   * put
+   *
+   * Args:
+   *   - key:    the brick's key (keyOf(id), or the page's reference for a brick created)
+   *   - id:     its id, if it has one
+   *   - fields: its state now, null once deleted
+   *   - seq:    the number of its last change saved, 0 if none is yet
+   *
+   * Purpose: the brick drawn as it is now, its baked copy hidden (when its chunk is loaded)
+   */
+  put(key: string, id: number | undefined, fields: BrickFields | null, seq: number): void {
+    let brick = this.bricks.get(key);
+
+    if (!brick) {
+      brick = { key, id, fields: null, seq, rank: -1, slot: -1, hidden: undefined };
+      this.bricks.set(key, brick);
+
+      if (id !== undefined) {
+        this.byId.set(id, brick);
+        this.locate(brick);
+      }
+
+      if (brick.rank < 0) {
+        brick.rank = this.nextRank;
+        this.nextRank += 1;
+      }
+    }
+
+    brick.seq = Math.max(brick.seq, seq);
+    brick.fields = fields;
+    this.textsDirty = true;
+
+    if (fields === null) {
+      this.freeSlot(brick);
+      return;
+    }
+
+    if (brick.slot < 0) {
+      brick.slot = this.slots.length;
+      this.slots.push(brick);
+      this.grow(this.slots.length);
+      this.count = this.slots.length;
+    }
+
+    this.writeSlot(brick);
+  }
+
+  /**
+   * identify
+   *
+   * Args:    key: a brick created, by its reference; id: the id the API gave it
+   * Purpose: the brick known by its id from now on (its key stays)
+   */
+  identify(key: string, id: number): void {
+    const brick = this.bricks.get(key);
+
+    if (brick) {
+      brick.id = id;
+      this.byId.set(id, brick);
+    }
+  }
+
+  /**
+   * remove
+   *
+   * Args:    key: a live brick's
+   * Purpose: the brick leaves the live layer: its baked copy shown again, if hidden
+   */
+  remove(key: string): void {
+    const brick = this.bricks.get(key);
+
+    if (!brick) {
+      return;
+    }
+
+    this.freeSlot(brick);
+    this.show(brick);
+    this.bricks.delete(key);
+    this.textsDirty = true;
+
+    if (brick.id !== undefined) {
+      this.byId.delete(brick.id);
+    }
+  }
+
+  /**
+   * addChunk
+   *
+   * Args:    chunk: a chunk just on the GPU
+   * Purpose: the live bricks it holds hidden in it, and ranked as their baked copies
+   */
+  addChunk(chunk: BakedChunk): void {
+    this.chunks.set(chunk.key, chunk);
+
+    for (const brick of this.bricks.values()) {
+      if (brick.id !== undefined && !brick.hidden) {
+        this.hideIn(brick, chunk);
+      }
+    }
+  }
+
+  /**
+   * removeChunk
+   *
+   * Args:    key: a chunk leaving the GPU (replaced by a newer bake, or emptied)
+   * Purpose: the live bricks hidden in it no longer are (its instances go with it)
+   */
+  removeChunk(key: string): void {
+    this.chunks.delete(key);
+    this.changedChunks.delete(key);
+
+    for (const brick of this.bricks.values()) {
+      if (brick.hidden?.chunk.key === key) {
+        brick.hidden = undefined;
+      }
+    }
+  }
+
+  /**
+   * setOrderBase
+   *
+   * Args:    key: a chunk's; orderBase: the rank of its first brick now
+   * Purpose: the live bricks hidden in it ranked again
+   */
+  setOrderBase(key: string, orderBase: number): void {
+    const chunk = this.chunks.get(key);
+
+    if (!chunk || chunk.orderBase === orderBase) {
+      return;
+    }
+
+    chunk.orderBase = orderBase;
+
+    for (const brick of this.bricks.values()) {
+      if (brick.hidden?.chunk === chunk) {
+        brick.rank = orderBase + brick.hidden.index;
+        this.writeSlot(brick);
+        this.textsDirty = true;
+      }
+    }
+  }
+
+  /**
+   * setOrigin
+   *
+   * Args:    x, y: a board point (the view's centre)
+   * Purpose: the origin moved to its chunk's corner, every live brick written again from there,
+   * so float32 keeps their places exact near the view; nothing when it is the same chunk
+   */
+  setOrigin(x: number, y: number): void {
+    const origin = {
+      x: Math.floor(x / CHUNK_SIZE) * CHUNK_SIZE,
+      y: Math.floor(y / CHUNK_SIZE) * CHUNK_SIZE,
+    };
+
+    if (origin.x === this.origin.x && origin.y === this.origin.y) {
+      return;
+    }
+
+    this.origin = origin;
+    this.slots.forEach((brick) => {
+      this.writeSlot(brick);
+    });
+    this.textsDirty = true;
+  }
+
+  /**
+   * takeChangedChunks
+   *
+   * Returns: the keys of the chunks whose instances changed since the last call (a brick hidden
+   * or shown again), to send to the GPU and to build their texts again
+   */
+  takeChangedChunks(): string[] {
+    const keys = [...this.changedChunks];
+    this.changedChunks.clear();
+    return keys;
+  }
+
+  // The brick's baked copy found in a loaded chunk, hidden, its rank taken
+  private locate(brick: LiveBrick): void {
+    for (const chunk of this.chunks.values()) {
+      if (this.hideIn(brick, chunk)) {
+        return;
+      }
+    }
+  }
+
+  // The brick hidden in this chunk if it holds it; whether it does
+  private hideIn(brick: LiveBrick, chunk: BakedChunk): boolean {
+    const index = brick.id === undefined ? -1 : indexOf(chunk.ids, brick.id);
+
+    if (index < 0) {
+      return false;
+    }
+
+    const floats = new Float32Array(chunk.instances);
+    const at = index * CHUNK_FLOATS;
+    brick.hidden = { chunk, index, width: floats[at + 2] ?? 0, height: floats[at + 3] ?? 0 };
+    floats[at + 2] = 0;
+    floats[at + 3] = 0;
+    brick.rank = chunk.orderBase + index;
+    this.changedChunks.add(chunk.key);
+    this.edits += 1;
+    this.writeSlot(brick);
+    this.textsDirty = true;
+
+    return true;
+  }
+
+  // The brick's baked copy shown again
+  private show(brick: LiveBrick): void {
+    const hidden = brick.hidden;
+
+    if (!hidden || !this.chunks.has(hidden.chunk.key)) {
+      return;
+    }
+
+    const floats = new Float32Array(hidden.chunk.instances);
+    floats[hidden.index * CHUNK_FLOATS + 2] = hidden.width;
+    floats[hidden.index * CHUNK_FLOATS + 3] = hidden.height;
+    brick.hidden = undefined;
+    this.changedChunks.add(hidden.chunk.key);
+    this.edits += 1;
+  }
+
+  // The brick's slot given up: the last slot's brick moved into it
+  private freeSlot(brick: LiveBrick): void {
+    if (brick.slot < 0) {
+      return;
+    }
+
+    const last = this.slots.pop();
+
+    if (last && last !== brick) {
+      last.slot = brick.slot;
+      this.slots[brick.slot] = last;
+      this.writeSlot(last);
+    }
+
+    brick.slot = -1;
+    this.count = this.slots.length;
+    this.dirty = true;
+    this.edits += 1;
+  }
+
+  // Room for this many bricks
+  private grow(needed: number): void {
+    if (needed * LIVE_FLOATS <= this.instances.length) {
+      return;
+    }
+
+    const grown = new Float32Array(this.instances.length * 2);
+    grown.set(this.instances);
+    this.instances = grown;
+  }
+
+  // A brick's slot written: its place from the origin, size, fill, style and rank
+  private writeSlot(brick: LiveBrick): void {
+    const fields = brick.fields;
+
+    if (brick.slot < 0 || !fields) {
+      return;
+    }
+
+    const at = brick.slot * LIVE_FLOATS;
+    this.instances[at] = fields.x - this.origin.x;
+    this.instances[at + 1] = fields.y - this.origin.y;
+    this.instances[at + 2] = fields.width;
+    this.instances[at + 3] = fields.height;
+    const bytes = new Uint8Array(this.instances.buffer, at * 4 + FILL_OFFSET, 4);
+    const color = BRICK_FILLS[fields.fill] ?? 0;
+    bytes[0] = (color >>> 16) & 0xff;
+    bytes[1] = (color >>> 8) & 0xff;
+    bytes[2] = color & 0xff;
+    bytes[3] = styleOf(fields.border, fields.dashed ? 1 : 0, fields.textSize);
+    this.instances[at + CHUNK_FLOATS] = brick.rank;
+    this.dirty = true;
+    this.edits += 1;
+  }
+}
+
+/**
+ * keyOf
+ *
+ * Args:    id: a brick's
+ * Returns: its key in the live layer
+ */
+export function keyOf(id: number): string {
+  return `#${String(id)}`;
+}
+
+// The index of an id in increasing ids, -1 when absent
+function indexOf(ids: Uint32Array, id: number): number {
+  let low = 0;
+  let high = ids.length - 1;
+
+  while (low <= high) {
+    const middle = (low + high) >>> 1;
+    const value = ids[middle] ?? 0;
+
+    if (value === id) {
+      return middle;
+    }
+
+    if (value < id) {
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+
+  return -1;
+}

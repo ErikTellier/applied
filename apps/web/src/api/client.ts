@@ -1,4 +1,5 @@
 // The client of the API: the only place of the front that calls it, or names its URLs.
+import { parseFields, type BrickChange, type BrickFields } from '@applied/contracts/change';
 import type { Rect } from '../board/rect.js';
 
 declare global {
@@ -15,12 +16,14 @@ declare global {
  * ChunkPlace
  *
  * Usage:  a non-empty chunk of the board, as the description lists it.
- * Fields: cx, cy: its place (32 768 units a side); count: its squares
+ * Fields: cx, cy: its place (32 768 units a side); count: its bricks; rev: the last change baked
+ * into it (its bytes' name)
  */
 export interface ChunkPlace {
   cx: number;
   cy: number;
   count: number;
+  rev: number;
 }
 
 /**
@@ -37,18 +40,36 @@ export interface PreviewPlace {
 }
 
 /**
+ * LiveChange
+ *
+ * Usage:  a brick changed after the last bake (docs/specs/live-layer.md): its id, the number of
+ * its last change, its state since (null once deleted).
+ */
+export interface LiveChange {
+  id: number;
+  seq: number;
+  brick: BrickFields | null;
+}
+
+/**
  * BoardDescription
  *
- * Usage:  the body of GET /v1/board for a board with squares (docs/specs/engine-optimisation.md).
- * Fields: version (names its chunks and preview), count, bounds (the squares' extents), chunks
- * (row by row, the drawing order), preview (the atlas's place)
+ * Usage:  the body of GET /v1/board for a board with bricks (docs/specs/brick.md,
+ * docs/specs/live-layer.md).
+ * Fields: version (names its chunks and preview), seq (the last change saved), baked (the last
+ * change in the chunks), count, bounds (the bricks' extents, as of the last bake), chunks (row
+ * by row, the drawing order, each with its revision), preview (the atlas's place and revision),
+ * live (the changes after `baked`, each brick's last)
  */
 export interface BoardDescription {
   version: number;
+  seq: number;
+  baked: number;
   count: number;
   bounds: Rect;
   chunks: ChunkPlace[];
-  preview: PreviewPlace;
+  preview: PreviewPlace & { rev: number };
+  live: LiveChange[];
 }
 
 /**
@@ -73,32 +94,123 @@ export async function fetchDescription(signal: AbortSignal): Promise<BoardDescri
 }
 
 /**
- * chunkUrl, previewUrl
+ * fetchDescriptionSince
  *
- * Args:    version: the board's; cx, cy: the chunk
- * Returns: where the chunk's squares, or the board's preview atlas, are read
+ * Args:    known: the description the page has; signal: aborts the request when the page goes
+ * Returns: the board's description when it changed since `known` (null for an empty board),
+ * undefined when it did not (304); throws as fetchDescription
+ * Purpose: the poll of every open page (docs/specs/live-layer.md): one query on the API's side
+ * and no body when nothing changed
  */
-export function chunkUrl(version: number, cx: number, cy: number): string {
-  return `/v1/board/${String(version)}/chunks/${String(cx)}/${String(cy)}`;
+export async function fetchDescriptionSince(
+  known: BoardDescription,
+  signal: AbortSignal,
+): Promise<BoardDescription | null | undefined> {
+  const response = await fetch('/v1/board', {
+    signal,
+    headers: { 'If-None-Match': etagOf(known) },
+  });
+
+  if (response.status === 304) {
+    return undefined;
+  }
+
+  if (!response.ok) {
+    throw new Error(`GET /v1/board answered ${String(response.status)}`);
+  }
+
+  return parseDescription(await response.json());
 }
 
-export function previewUrl(version: number): string {
-  return `/v1/board/${String(version)}/preview.png`;
+/**
+ * etagOf
+ *
+ * Args:    board: a description
+ * Returns: the ETag the API gives it: its version, last change, last bake and preview's revision
+ */
+export function etagOf(board: BoardDescription): string {
+  return `"${[board.version, board.seq, board.baked, board.preview.rev].map(String).join('.')}"`;
+}
+
+/**
+ * ChangesRefused
+ *
+ * Usage:  thrown by postChanges when the API refused the batch, `status` saying why: 400 a change
+ * out of limits, 404 a brick that no longer exists, 409 a board seeded again. Nothing was saved.
+ */
+export class ChangesRefused extends Error {
+  constructor(readonly status: number) {
+    super(`POST changes answered ${String(status)}`);
+    this.name = 'ChangesRefused';
+  }
+}
+
+/**
+ * postChanges
+ *
+ * Args:    version: the board's the page changed; changes: the batch
+ * Returns: the batch's last change number and the created bricks' ids by reference; throws a
+ * ChangesRefused when the API refuses it, another error when it cannot be reached
+ */
+export async function postChanges(
+  version: number,
+  changes: BrickChange[],
+): Promise<{ seq: number; ids: Record<string, number> }> {
+  const response = await fetch(`/v1/board/${String(version)}/changes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ changes }),
+  });
+
+  if (response.status >= 400 && response.status < 500) {
+    throw new ChangesRefused(response.status);
+  }
+
+  if (!response.ok) {
+    throw new Error(`POST changes answered ${String(response.status)}`);
+  }
+
+  const body: unknown = await response.json();
+
+  if (!isRecord(body) || !isInteger(body['seq']) || !isRecord(body['ids'])) {
+    throw new Error('POST changes answered a body of another shape.');
+  }
+
+  return body as { seq: number; ids: Record<string, number> };
+}
+
+/**
+ * chunkUrl, previewUrl
+ *
+ * Args:    version: the board's; cx, cy: the chunk; rev: its revision, or the preview's
+ * Returns: where the chunk's bricks, or the board's preview atlas, are read
+ */
+export function chunkUrl(version: number, cx: number, cy: number, rev: number): string {
+  return `/v1/board/${String(version)}/chunks/${String(cx)}/${String(cy)}/${String(rev)}`;
+}
+
+export function previewUrl(version: number, rev: number): string {
+  return `/v1/board/${String(version)}/preview/${String(rev)}.png`;
 }
 
 /**
  * fetchPreview
  *
- * Args:    version: the board's; signal: aborts the request when the page goes
- * Returns: the version's preview atlas, decoded (off the main thread); throws when the API is
- * unreachable or answers an error
+ * Args:    version, rev: the board's and the preview's; signal: aborts the request when the page
+ *          goes
+ * Returns: the preview atlas, decoded (off the main thread); throws when the API is unreachable
+ * or answers an error
  * Purpose: the first call takes the image index.html's bootstrap already fetched and decoded,
- * when it is of this version; otherwise, or later, asks again
+ * when it is of this revision; otherwise, or later, asks again
  */
-export async function fetchPreview(version: number, signal: AbortSignal): Promise<ImageBitmap> {
+export async function fetchPreview(
+  version: number,
+  rev: number,
+  signal: AbortSignal,
+): Promise<ImageBitmap> {
   const bootstrapped = window.boardPreview;
   window.boardPreview = undefined;
-  const url = previewUrl(version);
+  const url = previewUrl(version, rev);
   const early = await bootstrapped?.catch(() => undefined);
 
   if (early?.path === url) {
@@ -130,10 +242,12 @@ export function parseDescription(body: unknown): BoardDescription | null {
     return null;
   }
 
-  const { version, count, bounds, chunks, preview } = body;
+  const { version, seq, baked, count, bounds, chunks, preview, live } = body;
 
   if (
     !isInteger(version) ||
+    !isInteger(seq) ||
+    !isInteger(baked) ||
     !isInteger(count) ||
     !isRecord(bounds) ||
     !['minX', 'minY', 'maxX', 'maxY'].every((side) => Number.isFinite(bounds[side])) ||
@@ -143,15 +257,34 @@ export function parseDescription(body: unknown): BoardDescription | null {
         isRecord(chunk) &&
         isInteger(chunk['cx']) &&
         isInteger(chunk['cy']) &&
-        isInteger(chunk['count']),
+        isInteger(chunk['count']) &&
+        isInteger(chunk['rev']),
     ) ||
     !isRecord(preview) ||
-    !['cx', 'cy', 'columns', 'rows'].every((field) => isInteger(preview[field]))
+    !['cx', 'cy', 'columns', 'rows', 'rev'].every((field) => isInteger(preview[field])) ||
+    !Array.isArray(live) ||
+    !live.every(
+      (change) =>
+        isRecord(change) &&
+        isInteger(change['id']) &&
+        isInteger(change['seq']) &&
+        (change['brick'] === null || isBrick(change['brick'])),
+    )
   ) {
     throw new Error('GET /v1/board answered a body of another shape.');
   }
 
   return body as unknown as BoardDescription;
+}
+
+// Whether a value is a brick's every field within its limits
+function isBrick(value: unknown): boolean {
+  try {
+    parseFields(value, 'brick', true);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
