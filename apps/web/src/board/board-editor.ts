@@ -93,6 +93,23 @@ export class BoardEditor {
     return this.layer.sentEdits;
   }
 
+  /**
+   * fieldsOf
+   *
+   * Args:    key: a brick's key in the live layer (keyOf(id) for a saved brick)
+   * Returns: its state now: its live state, or its baked copy's from its loaded chunk; undefined
+   * once deleted, or when the page does not hold it
+   */
+  fieldsOf(key: string): BrickFields | undefined {
+    const brick = this.layer.get(key);
+
+    if (brick) {
+      return brick.fields ?? undefined;
+    }
+
+    return key.startsWith('#') ? this.layer.bakedFields(Number(key.slice(1))) : undefined;
+  }
+
   /** Whether a request is in flight: a description read meanwhile may miss its changes. */
   get busy(): boolean {
     return this.queue.busy;

@@ -85,6 +85,21 @@ describe('BoardEditor', () => {
     expect(editor.live).toBe(0);
   });
 
+  it('gives a brick’s state now: live, baked, or none once deleted', () => {
+    const layer = new LiveLayer(1);
+    layer.addChunk(chunk());
+    const editor = new BoardEditor(layer, () => new Promise(() => undefined), timers);
+
+    expect(editor.fieldsOf(keyOf(3))).toEqual(BAKED);
+    expect(editor.fieldsOf(keyOf(4))).toBeUndefined();
+
+    editor.apply([{ op: 'update', id: 3, fields: { y: 90 } }]);
+    expect(editor.fieldsOf(keyOf(3))).toEqual({ ...BAKED, y: 90 });
+
+    editor.apply([{ op: 'delete', id: 3 }]);
+    expect(editor.fieldsOf(keyOf(3))).toBeUndefined();
+  });
+
   it('undoes a change the API refuses', async () => {
     const layer = new LiveLayer(1);
     const baked = chunk();

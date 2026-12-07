@@ -1,117 +1,248 @@
-// The board's mouse and trackpad controls (docs/specs/whiteboard-engine.md, functionality 3 and
-// 4): dragging with the left or middle button moves the view, the wheel and a trackpad pinch
-// zoom toward the pointer. They only report what the person did; the owner of the view applies
-// it.
+// The board's mouse, trackpad and keyboard controls (docs/specs/selection.md, Key functionality 8
+// to 10, replacing docs/specs/whiteboard-engine.md, functionality 3 and 4): the wheel and the
+// trackpad's two fingers scroll the view, Ctrl and the wheel or a pinch zoom toward the pointer,
+// Space and a left drag or a middle drag drag it; the left button alone, and the keys, go to the
+// selection. They only report what the person did; the engine applies it.
 import type { Point } from './camera.js';
 
-// How much one pixel of wheel scrolls zooms: 100 px of wheel, a factor of e^0.2 ≈ 1.22
+// How much one pixel of wheel zooms (with Ctrl): 100 px of wheel, a factor of e^0.2 ≈ 1.22
 const WHEEL_ZOOM_PER_PIXEL = 0.002;
 
 // A trackpad pinch arrives as a wheel with ctrlKey and small deltas: it zooms faster per pixel
 const PINCH_ZOOM_PER_PIXEL = 0.01;
 
+// A wheel with ctrlKey and a delta this large at least is a mouse's notch with Ctrl, not a pinch
+const NOTCH_PX = 50;
+
 // What one line and one page of wheel are worth in pixels (Firefox reports lines)
 const PIXELS_PER_LINE = 16;
 const PIXELS_PER_PAGE = 800;
 
-// The buttons that drag: left and middle
-const DRAG_BUTTONS = new Set([0, 1]);
+const LEFT = 0;
+const MIDDLE = 1;
 
 /**
  * ControlHandlers
  *
- * Usage:  what the controls report.
+ * Usage:  what the controls report, points in canvas pixels.
  * Fields:
- *   - pan:  the pointer dragged the board by (dx, dy) screen pixels
- *   - zoom: zoom by `factor` (above 1 zooms in) toward `point`, in canvas pixels
+ *   - pan:     drag the board by (dx, dy) screen pixels
+ *   - zoom:    zoom by `factor` (above 1 zooms in) toward `point`
+ *   - press:   the left button pressed (no Space held), with Shift or not
+ *   - move:    the pointer moved over the board, or while the left button is held
+ *   - release: the left button released
+ *   - leave:   the pointer left the board, no button held
+ *   - key:     a key pressed on the board; whether it was taken
+ *   - cursor:  the cursor to show when the view is not being dragged
  */
 export interface ControlHandlers {
   pan: (dx: number, dy: number) => void;
   zoom: (point: Point, factor: number) => void;
+  press: (point: Point, shift: boolean) => void;
+  move: (point: Point, shift: boolean) => void;
+  release: (point: Point, shift: boolean) => void;
+  leave: () => void;
+  key: (key: string, shift: boolean) => boolean;
+  cursor: () => string;
 }
 
 /**
  * attachControls
  *
  * Args:    canvas: the board's canvas; handlers: what to call
- * Returns: the function that removes the controls
+ * Returns: the function that removes the controls. The canvas takes the keyboard at once, and
+ * again whenever it is pressed.
  */
 export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandlers): () => void {
+  // The view being dragged (Space and the left button, or the middle one), or the left button
+  // held for the selection
   let dragging: { id: number; x: number; y: number } | undefined;
+  let selecting: number | undefined;
+  let space = false;
 
-  const onPointerDown = (event: PointerEvent): void => {
-    if (!DRAG_BUTTONS.has(event.button) || dragging) {
-      return;
-    }
+  const pointOf = (event: MouseEvent): Point => {
+    const rect = canvas.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  };
 
-    // The middle button would start the browser's autoscroll
-    event.preventDefault();
-    dragging = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  const showCursor = (): void => {
+    canvas.style.cursor = dragging ? 'grabbing' : space ? 'grab' : handlers.cursor();
+  };
 
+  const capture = (id: number): void => {
     try {
       // The drag goes on when the pointer leaves the canvas
-      canvas.setPointerCapture(event.pointerId);
+      canvas.setPointerCapture(id);
     } catch {
       // A pointer the browser does not know (a synthetic one, the benchmark's) cannot be
       // captured: the drag still works while it stays over the canvas
     }
   };
 
-  const onPointerMove = (event: PointerEvent): void => {
-    if (dragging?.id !== event.pointerId) {
+  const onPointerDown = (event: PointerEvent): void => {
+    if (dragging || selecting !== undefined) {
       return;
     }
 
-    handlers.pan(event.clientX - dragging.x, event.clientY - dragging.y);
-    dragging = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    canvas.focus({ preventScroll: true });
+
+    if (event.button === MIDDLE || (event.button === LEFT && space)) {
+      // The middle button would start the browser's autoscroll
+      event.preventDefault();
+      dragging = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      capture(event.pointerId);
+    } else if (event.button === LEFT) {
+      selecting = event.pointerId;
+      capture(event.pointerId);
+      handlers.press(pointOf(event), event.shiftKey);
+    }
+
+    showCursor();
+  };
+
+  const onPointerMove = (event: PointerEvent): void => {
+    if (dragging) {
+      if (dragging.id === event.pointerId) {
+        handlers.pan(event.clientX - dragging.x, event.clientY - dragging.y);
+        dragging = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      }
+
+      return;
+    }
+
+    if (selecting === undefined || selecting === event.pointerId) {
+      handlers.move(pointOf(event), event.shiftKey);
+      showCursor();
+    }
   };
 
   const onPointerUp = (event: PointerEvent): void => {
     if (dragging?.id === event.pointerId) {
       dragging = undefined;
+    } else if (selecting === event.pointerId) {
+      selecting = undefined;
+      handlers.release(pointOf(event), event.shiftKey);
+    }
+
+    showCursor();
+  };
+
+  const onPointerLeave = (): void => {
+    if (!dragging && selecting === undefined) {
+      handlers.leave();
     }
   };
 
   const onWheel = (event: WheelEvent): void => {
     // The page never scrolls nor zooms itself over the board
     event.preventDefault();
-    const rect = canvas.getBoundingClientRect();
-    handlers.zoom(
-      { x: event.clientX - rect.left, y: event.clientY - rect.top },
-      wheelFactor(event),
-    );
+
+    if (event.ctrlKey) {
+      handlers.zoom(pointOf(event), wheelFactor(event));
+      return;
+    }
+
+    const { dx, dy } = wheelScroll(event);
+    handlers.pan(-dx, -dy);
   };
 
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === ' ') {
+      // Space would scroll the page
+      event.preventDefault();
+      space = true;
+      showCursor();
+      return;
+    }
+
+    if (handlers.key(event.key, event.shiftKey)) {
+      event.preventDefault();
+      showCursor();
+    }
+  };
+
+  const onKeyUp = (event: KeyboardEvent): void => {
+    if (event.key === ' ') {
+      space = false;
+      showCursor();
+    }
+  };
+
+  const onBlur = (): void => {
+    space = false;
+    showCursor();
+  };
+
+  // The canvas takes the keyboard; it draws no outline of its own
+  canvas.tabIndex = 0;
+  canvas.style.outline = 'none';
+  canvas.focus({ preventScroll: true });
   canvas.addEventListener('pointerdown', onPointerDown);
   canvas.addEventListener('pointermove', onPointerMove);
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointercancel', onPointerUp);
+  canvas.addEventListener('pointerleave', onPointerLeave);
   canvas.addEventListener('wheel', onWheel, { passive: false });
+  canvas.addEventListener('keydown', onKeyDown);
+  canvas.addEventListener('keyup', onKeyUp);
+  canvas.addEventListener('blur', onBlur);
 
   return () => {
     canvas.removeEventListener('pointerdown', onPointerDown);
     canvas.removeEventListener('pointermove', onPointerMove);
     canvas.removeEventListener('pointerup', onPointerUp);
     canvas.removeEventListener('pointercancel', onPointerUp);
+    canvas.removeEventListener('pointerleave', onPointerLeave);
     canvas.removeEventListener('wheel', onWheel);
+    canvas.removeEventListener('keydown', onKeyDown);
+    canvas.removeEventListener('keyup', onKeyUp);
+    canvas.removeEventListener('blur', onBlur);
   };
+}
+
+// A wheel's deltas in pixels, whatever unit the browser reports them in
+function pixelsPer(event: Pick<WheelEvent, 'deltaMode'>): number {
+  return event.deltaMode === WheelEvent.DOM_DELTA_LINE
+    ? PIXELS_PER_LINE
+    : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+      ? PIXELS_PER_PAGE
+      : 1;
 }
 
 /**
  * wheelFactor
  *
- * Args:    event: a wheel event (its deltaY, deltaMode and ctrlKey)
+ * Args:    event: a wheel event with Ctrl, or a pinch (its deltaY, deltaMode and ctrlKey)
  * Returns: the zoom factor it asks for: above 1 when the wheel goes up (toward the screen), the
- * same for the same distance whatever unit the browser reports it in
+ * same for the same distance whatever unit the browser reports it in; a pinch's small deltas
+ * zoom faster per pixel than a mouse's notches
  */
 export function wheelFactor(event: Pick<WheelEvent, 'deltaY' | 'deltaMode' | 'ctrlKey'>): number {
-  const unit =
-    event.deltaMode === WheelEvent.DOM_DELTA_LINE
-      ? PIXELS_PER_LINE
-      : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-        ? PIXELS_PER_PAGE
-        : 1;
-  const perPixel = event.ctrlKey ? PINCH_ZOOM_PER_PIXEL : WHEEL_ZOOM_PER_PIXEL;
+  const unit = pixelsPer(event);
+  const pinch =
+    event.ctrlKey &&
+    event.deltaMode === WheelEvent.DOM_DELTA_PIXEL &&
+    Math.abs(event.deltaY) < NOTCH_PX;
+  const perPixel = pinch ? PINCH_ZOOM_PER_PIXEL : WHEEL_ZOOM_PER_PIXEL;
 
   return Math.exp(-event.deltaY * unit * perPixel);
+}
+
+/**
+ * wheelScroll
+ *
+ * Args:    event: a wheel event without Ctrl (its deltas, deltaMode and shiftKey)
+ * Returns: how far it scrolls, in screen pixels: down and right positive; with Shift, a vertical
+ * wheel scrolls sideways
+ */
+export function wheelScroll(
+  event: Pick<WheelEvent, 'deltaX' | 'deltaY' | 'deltaMode' | 'shiftKey'>,
+): { dx: number; dy: number } {
+  const unit = pixelsPer(event);
+
+  if (event.shiftKey && event.deltaX === 0) {
+    return { dx: event.deltaY * unit, dy: 0 };
+  }
+
+  return { dx: event.deltaX * unit, dy: event.deltaY * unit };
 }

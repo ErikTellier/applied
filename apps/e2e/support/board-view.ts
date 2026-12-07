@@ -7,8 +7,39 @@ import pg from 'pg';
 import { E2E, E2E_SQUARES } from '../servers.js';
 import { readStats, type BoardStats } from './stats.js';
 
-// The wheel's zoom: e^(0.002 × px), as board-controls.ts
+// The zoom of a wheel with Ctrl: e^(0.002 × px), as board-controls.ts
 const WHEEL_ZOOM_PER_PIXEL = 0.002;
+
+/**
+ * zoomWheel
+ *
+ * Args:    page; px: wheel pixels, at least 50 either way (less is a pinch), negative zooms in
+ * Purpose: the wheel turned with Ctrl held, where the pointer is: a zoom (docs/specs/selection.md,
+ * Key functionality 8)
+ */
+export async function zoomWheel(page: Page, px: number): Promise<void> {
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, px);
+  await page.keyboard.up('Control');
+}
+
+/**
+ * dragView
+ *
+ * Args:    page; from, to: screen points; steps: the moves between them
+ * Purpose: the board dragged with the middle button
+ */
+export async function dragView(
+  page: Page,
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  steps = 10,
+): Promise<void> {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(to.x, to.y, { steps });
+  await page.mouse.up({ button: 'middle' });
+}
 
 /** How far a colour may be from the one expected, per channel, out of 255. */
 export const TOLERANCE = 24;
@@ -53,23 +84,30 @@ export async function viewAt(
   y: number,
 ): Promise<{ view: BoardStats; size: { width: number; height: number } }> {
   await page.goto('/?stats');
-  await expect.poll(async () => (await readStats(page)).drawn).toBe(E2E_SQUARES);
+  // Every chunk on the GPU (the board may hold a test's own bricks besides its E2E_SQUARES)
+  await expect
+    .poll(async () => {
+      const stats = await readStats(page);
+      return stats.chunks > 0 && stats.loadedChunks === stats.chunks && stats.drawn >= E2E_SQUARES;
+    })
+    .toBe(true);
   const size = page.viewportSize() ?? { width: 0, height: 0 };
 
   // To zoom 100 %, around the centre
   const fit = await readStats(page);
   await page.mouse.move(size.width / 2, size.height / 2);
-  await page.mouse.wheel(0, Math.round(Math.log(fit.scale) / WHEEL_ZOOM_PER_PIXEL));
+  await zoomWheel(page, Math.round(Math.log(fit.scale) / WHEEL_ZOOM_PER_PIXEL));
   const zoomed = await settledStats(page, fit);
 
   // The point dragged to the screen's centre
-  await page.mouse.down();
-  await page.mouse.move(
-    size.width / 2 + (zoomed.centerX - x) * zoomed.scale,
-    size.height / 2 + (zoomed.centerY - y) * zoomed.scale,
-    { steps: 10 },
+  await dragView(
+    page,
+    { x: size.width / 2, y: size.height / 2 },
+    {
+      x: size.width / 2 + (zoomed.centerX - x) * zoomed.scale,
+      y: size.height / 2 + (zoomed.centerY - y) * zoomed.scale,
+    },
   );
-  await page.mouse.up();
   const view = await settledStats(page, zoomed);
   expect(view.scale).toBeCloseTo(1, 1);
   await expect.poll(async () => (await readStats(page)).texts).toBeGreaterThan(0);

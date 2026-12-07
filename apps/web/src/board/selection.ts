@@ -1,0 +1,582 @@
+// The selection (docs/specs/selection.md, Key functionality 1 to 7): the bricks selected, the
+// one hovered, and the gesture under way: a click, a rectangle dragged over the empty board, a
+// move of the selection, a resize of a brick selected alone by one of its eight handles. Pure
+// logic: it reads the bricks through hit testing and the editing API, changes them through
+// `apply` only, and says when the overlay is to be drawn again; the controls feed it the
+// pointer's and the keyboard's events.
+import { MAX_BRICK_SIDE, MIN_BRICK_SIDE } from '@applied/contracts/brick';
+import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
+import type { EditChange } from './board-editor.js';
+import type { Point } from './camera.js';
+import { brickAt, bricksWithin, MAX_SELECTED, type HitSource } from './hit-test.js';
+import { SQUARES_MIN_SCALE } from './levels.js';
+import type { Rect } from './rect.js';
+
+/** How far the pointer moves, in screen pixels, before a press becomes a drag. */
+export const DRAG_THRESHOLD_PX = 3;
+
+/** How far from a handle's centre, in screen pixels, the handle reacts. */
+export const HANDLE_REACH_PX = 4;
+
+/** How far outside its brick a selection's frame is drawn, in screen pixels. */
+export const FRAME_OFFSET_PX = 4;
+
+/** The units an arrow key moves the selection, and with Shift. */
+export const ARROW_STEP = 1;
+export const ARROW_STEP_SHIFT = 10;
+
+// The farthest a brick's corner may lie (the change's limits)
+const MIN_CORNER = -BOARD_EXTENT;
+const MAX_CORNER = BOARD_EXTENT - MAX_BRICK_SIDE;
+
+/**
+ * Handle
+ *
+ * Usage:  one of the eight handles of a brick selected alone, by the sides it moves: n, s, e, w
+ * and the corners between them.
+ */
+export type Handle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
+
+export const HANDLES: readonly Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+
+/**
+ * PointerInput
+ *
+ * Usage:  a pointer's event as the selection reads it.
+ * Fields:
+ *   - screen: where, on the screen (CSS pixels)
+ *   - board:  where, on the board
+ *   - scale:  the view's zoom, screen pixels per board unit
+ *   - shift:  whether Shift is held
+ */
+export interface PointerInput {
+  screen: Point;
+  board: Point;
+  scale: number;
+  shift: boolean;
+}
+
+/**
+ * SelectionEditor
+ *
+ * Usage:  the editing API as the selection uses it (BoardEditor implements it).
+ */
+export interface SelectionEditor {
+  apply: (changes: EditChange[]) => void;
+  fieldsOf: (key: string) => BrickFields | undefined;
+}
+
+// The gesture under way, from its press (on the screen) on
+type Gesture =
+  | { kind: 'none' }
+  | {
+      kind: 'move';
+      press: Point;
+      moved: boolean;
+      // What a release without moving does: the brick pressed selected alone, or taken out
+      click: { key: string; then: 'alone' | 'out' } | undefined;
+      starts: Map<string, { x: number; y: number }>;
+    }
+  | { kind: 'rect'; press: Point; moved: boolean; from: Point; to: Point; shift: boolean }
+  | { kind: 'resize'; press: Point; moved: boolean; key: string; handle: Handle; start: Rect };
+
+/**
+ * Selection
+ *
+ * Usage:  press(), move() and release() as the pointer does; key() as the keyboard does; prune()
+ *         when bricks changed. Read `selected`, `hovered`, `rect`, `cursor` and `version` (which
+ *         grows on every change the overlay draws) to draw it.
+ */
+export class Selection {
+  /** The keys of the bricks selected, in the order they were added. */
+  readonly selected = new Set<string>();
+  /** The brick hovered, unless selected, a gesture under way or below the bricks' level. */
+  hovered: string | undefined;
+  /** What the overlay draws changed this many times. */
+  version = 0;
+  /** The version the last frame drew (the renderer sets it): drawn once it reaches `version`. */
+  drawnVersion = 0;
+  /** The cursor the pointer shows over the board. */
+  cursor = 'default';
+  /** Called when the overlay is to be drawn again. */
+  onChange: () => void = () => undefined;
+
+  private gesture: Gesture = { kind: 'none' };
+
+  constructor(
+    private readonly source: HitSource,
+    private readonly editor: SelectionEditor,
+  ) {}
+
+  /** Whether a press is under way (the hover then waits). */
+  get busy(): boolean {
+    return this.gesture.kind !== 'none';
+  }
+
+  /** Whether the selection is being moved by a drag. */
+  get moving(): boolean {
+    return this.gesture.kind === 'move' && this.gesture.moved;
+  }
+
+  /** The selection rectangle being dragged, in board units, if any. */
+  get rect(): Rect | undefined {
+    const gesture = this.gesture;
+
+    return gesture.kind === 'rect' && gesture.moved ? rectOf(gesture.from, gesture.to) : undefined;
+  }
+
+  /** The brick selected alone, whose handles are drawn, if any. */
+  get alone(): string | undefined {
+    return this.selected.size === 1 ? this.selected.values().next().value : undefined;
+  }
+
+  /**
+   * press
+   *
+   * Args:    input: the left button pressed
+   * Purpose: a handle of the brick selected alone starts a resize; a brick, a move (selecting it
+   * first when it is not); the empty board, a rectangle. Nothing below the bricks' level.
+   */
+  press(input: PointerInput): void {
+    if (input.scale < SQUARES_MIN_SCALE) {
+      return;
+    }
+
+    const handle = this.handleAt(input);
+
+    if (handle) {
+      this.gesture = { kind: 'resize', press: input.screen, moved: false, ...handle };
+      this.setHovered(undefined);
+      return;
+    }
+
+    const hit = brickAt(this.source, input.board.x, input.board.y);
+
+    if (!hit) {
+      this.gesture = {
+        kind: 'rect',
+        press: input.screen,
+        moved: false,
+        from: input.board,
+        to: input.board,
+        shift: input.shift,
+      };
+      this.setHovered(undefined);
+      return;
+    }
+
+    let click: { key: string; then: 'alone' | 'out' } | undefined;
+
+    if (this.selected.has(hit.key)) {
+      click = { key: hit.key, then: input.shift ? 'out' : 'alone' };
+    } else {
+      if (!input.shift) {
+        this.selected.clear();
+      }
+
+      this.add([hit.key]);
+    }
+
+    const starts = new Map<string, { x: number; y: number }>();
+
+    for (const key of this.selected) {
+      const fields = this.editor.fieldsOf(key);
+
+      if (fields) {
+        starts.set(key, { x: fields.x, y: fields.y });
+      }
+    }
+
+    this.gesture = { kind: 'move', press: input.screen, moved: false, click, starts };
+    this.setHovered(undefined);
+    this.changed();
+  }
+
+  /**
+   * move
+   *
+   * Args:    input: the pointer moved, a button held or not
+   * Purpose: the gesture under way followed once past DRAG_THRESHOLD_PX: the selection moved
+   * from its press, the brick resized, the rectangle drawn; with none, the hover and the cursor
+   */
+  move(input: PointerInput): void {
+    const gesture = this.gesture;
+
+    if (gesture.kind === 'none') {
+      this.hover(input);
+      return;
+    }
+
+    if (!gesture.moved) {
+      const dx = input.screen.x - gesture.press.x;
+      const dy = input.screen.y - gesture.press.y;
+
+      if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) {
+        return;
+      }
+
+      gesture.moved = true;
+    }
+
+    const dx = (input.screen.x - gesture.press.x) / input.scale;
+    const dy = (input.screen.y - gesture.press.y) / input.scale;
+
+    if (gesture.kind === 'move') {
+      this.cursor = 'move';
+      this.moveFrom(gesture.starts, dx, dy);
+    } else if (gesture.kind === 'resize') {
+      this.resizeFrom(gesture.key, gesture.handle, gesture.start, dx, dy, input.shift);
+    } else {
+      gesture.to = input.board;
+      this.changed();
+    }
+  }
+
+  /**
+   * release
+   *
+   * Args:    input: the left button released
+   * Purpose: the gesture ended: a rectangle selects the bricks wholly within it (added with
+   * Shift); a click on a brick selected selects it alone (Shift: takes it out); a click on the
+   * empty board empties the selection
+   */
+  release(input: PointerInput): void {
+    const gesture = this.gesture;
+    this.gesture = { kind: 'none' };
+
+    if (gesture.kind === 'rect') {
+      if (gesture.moved) {
+        if (!gesture.shift) {
+          this.selected.clear();
+        }
+
+        const within = bricksWithin(this.source, rectOf(gesture.from, input.board));
+        this.add(within.map((hit) => hit.key));
+      } else if (!gesture.shift) {
+        this.selected.clear();
+      }
+    } else if (gesture.kind === 'move' && !gesture.moved && gesture.click) {
+      if (gesture.click.then === 'out') {
+        this.selected.delete(gesture.click.key);
+      } else {
+        this.selected.clear();
+        this.selected.add(gesture.click.key);
+      }
+    }
+
+    this.changed();
+    this.hover(input);
+  }
+
+  /**
+   * key
+   *
+   * Args:    key: KeyboardEvent.key; shift: whether Shift is held
+   * Returns: whether the selection took it: Escape empties it, an arrow moves it by ARROW_STEP
+   * (ARROW_STEP_SHIFT with Shift), Delete or Backspace deletes its bricks
+   */
+  key(key: string, shift: boolean): boolean {
+    if (key === 'Escape') {
+      if (this.selected.size === 0) {
+        return false;
+      }
+
+      this.selected.clear();
+      this.changed();
+      return true;
+    }
+
+    if (this.selected.size === 0 || this.gesture.kind !== 'none') {
+      return false;
+    }
+
+    if (key === 'Delete' || key === 'Backspace') {
+      this.prune();
+      this.editor.apply(
+        [...this.selected].map((selected) => ({ op: 'delete', id: target(selected) })),
+      );
+      this.selected.clear();
+      this.changed();
+      return true;
+    }
+
+    const step = shift ? ARROW_STEP_SHIFT : ARROW_STEP;
+    const arrows: Record<string, [number, number]> = {
+      ArrowLeft: [-step, 0],
+      ArrowRight: [step, 0],
+      ArrowUp: [0, -step],
+      ArrowDown: [0, step],
+    };
+    const delta = arrows[key];
+
+    if (!delta) {
+      return false;
+    }
+
+    const starts = new Map<string, { x: number; y: number }>();
+
+    for (const selected of this.selected) {
+      const fields = this.editor.fieldsOf(selected);
+
+      if (fields) {
+        starts.set(selected, { x: fields.x, y: fields.y });
+      }
+    }
+
+    this.moveFrom(starts, delta[0], delta[1]);
+    return true;
+  }
+
+  /** The pointer left the board: nothing hovered. */
+  leave(): void {
+    this.setHovered(undefined);
+    this.cursor = 'default';
+  }
+
+  /**
+   * prune
+   *
+   * Purpose: the bricks the page no longer holds (deleted, by this page or another) leave the
+   * selection, and the hover
+   */
+  prune(): void {
+    let left = false;
+
+    for (const key of this.selected) {
+      if (!this.editor.fieldsOf(key)) {
+        this.selected.delete(key);
+        left = true;
+      }
+    }
+
+    if (this.hovered !== undefined && !this.editor.fieldsOf(this.hovered)) {
+      this.hovered = undefined;
+      left = true;
+    }
+
+    if (left) {
+      this.changed();
+    }
+  }
+
+  /**
+   * handleAt
+   *
+   * Args:    input: a pointer's place
+   * Returns: the handle of the brick selected alone within HANDLE_REACH_PX of it, with the brick's
+   * key and rectangle, if any (none below the bricks' level)
+   */
+  handleAt(input: PointerInput): { key: string; handle: Handle; start: Rect } | undefined {
+    const key = this.alone;
+    const fields = key === undefined ? undefined : this.editor.fieldsOf(key);
+
+    if (key === undefined || !fields || input.scale < SQUARES_MIN_SCALE) {
+      return undefined;
+    }
+
+    // The frame's edges on the screen, from the pointer
+    const toScreenX = (x: number): number => input.screen.x + (x - input.board.x) * input.scale;
+    const toScreenY = (y: number): number => input.screen.y + (y - input.board.y) * input.scale;
+    const left = toScreenX(fields.x) - FRAME_OFFSET_PX;
+    const right = toScreenX(fields.x + fields.width) + FRAME_OFFSET_PX;
+    const top = toScreenY(fields.y) - FRAME_OFFSET_PX;
+    const bottom = toScreenY(fields.y + fields.height) + FRAME_OFFSET_PX;
+
+    for (const handle of HANDLES) {
+      const hx = handle.includes('w') ? left : handle.includes('e') ? right : (left + right) / 2;
+      const hy = handle.includes('n') ? top : handle.includes('s') ? bottom : (top + bottom) / 2;
+
+      if (
+        Math.abs(input.screen.x - hx) <= HANDLE_REACH_PX &&
+        Math.abs(input.screen.y - hy) <= HANDLE_REACH_PX
+      ) {
+        return {
+          key,
+          handle,
+          start: {
+            minX: fields.x,
+            minY: fields.y,
+            maxX: fields.x + fields.width,
+            maxY: fields.y + fields.height,
+          },
+        };
+      }
+    }
+
+    return undefined;
+  }
+
+  // The hover and the cursor where the pointer is, no gesture under way
+  private hover(input: PointerInput): void {
+    if (input.scale < SQUARES_MIN_SCALE) {
+      this.setHovered(undefined);
+      this.setCursor('default');
+      return;
+    }
+
+    const handle = this.handleAt(input);
+
+    if (handle) {
+      this.setHovered(undefined);
+      this.setCursor(`${handle.handle}-resize`);
+      return;
+    }
+
+    const hit = brickAt(this.source, input.board.x, input.board.y);
+    this.setHovered(hit && !this.selected.has(hit.key) ? hit.key : undefined);
+    this.setCursor('default');
+  }
+
+  // Each brick moved by (dx, dy) from where it started, the move stopped at the board's extent
+  private moveFrom(starts: Map<string, { x: number; y: number }>, dx: number, dy: number): void {
+    let minDx = -Infinity;
+    let maxDx = Infinity;
+    let minDy = -Infinity;
+    let maxDy = Infinity;
+    const bricks = [...starts].filter(([key]) => this.editor.fieldsOf(key));
+
+    for (const [, start] of bricks) {
+      minDx = Math.max(minDx, MIN_CORNER - start.x);
+      maxDx = Math.min(maxDx, MAX_CORNER - start.x);
+      minDy = Math.max(minDy, MIN_CORNER - start.y);
+      maxDy = Math.min(maxDy, MAX_CORNER - start.y);
+    }
+
+    const mx = clamp(dx, minDx, maxDx);
+    const my = clamp(dy, minDy, maxDy);
+
+    if (bricks.length === 0) {
+      return;
+    }
+
+    this.editor.apply(
+      bricks.map(([key, start]) => ({
+        op: 'update',
+        id: target(key),
+        fields: { x: start.x + mx, y: start.y + my },
+      })),
+    );
+    this.changed();
+  }
+
+  // The brick resized by a handle moved by (dx, dy) from the press: its opposite side or corner
+  // in place, each side within the brick's limits; Shift on a corner keeps its ratio
+  private resizeFrom(
+    key: string,
+    handle: Handle,
+    start: Rect,
+    dx: number,
+    dy: number,
+    keepRatio: boolean,
+  ): void {
+    if (!this.editor.fieldsOf(key)) {
+      this.gesture = { kind: 'none' };
+      return;
+    }
+
+    const next = resized(start, handle, dx, dy, keepRatio);
+    this.cursor = `${handle}-resize`;
+    this.editor.apply([{ op: 'update', id: target(key), fields: next }]);
+    this.changed();
+  }
+
+  private add(keys: string[]): void {
+    for (const key of keys) {
+      if (this.selected.size >= MAX_SELECTED) {
+        return;
+      }
+
+      this.selected.add(key);
+    }
+  }
+
+  private setHovered(key: string | undefined): void {
+    if (this.hovered !== key) {
+      this.hovered = key;
+      this.changed();
+    }
+  }
+
+  private setCursor(cursor: string): void {
+    this.cursor = cursor;
+  }
+
+  private changed(): void {
+    this.version += 1;
+    this.onChange();
+  }
+}
+
+/**
+ * resized
+ *
+ * Args:
+ *   - start:     the brick's rectangle at the press
+ *   - handle:    the handle dragged
+ *   - dx, dy:    the pointer's move since the press, in board units
+ *   - keepRatio: whether the width to height ratio is kept (a corner only)
+ *
+ * Returns: the brick's corner and size: the sides the handle moves follow the pointer, the
+ * opposite ones stay, each side within MIN_BRICK_SIDE and MAX_BRICK_SIDE (and the corner within
+ * the board's extent), never flipped
+ */
+export function resized(
+  start: Rect,
+  handle: Handle,
+  dx: number,
+  dy: number,
+  keepRatio: boolean,
+): Pick<BrickFields, 'x' | 'y' | 'width' | 'height'> {
+  const west = handle.includes('w');
+  const east = handle.includes('e');
+  const north = handle.includes('n');
+  const south = handle.includes('s');
+  const width0 = start.maxX - start.minX;
+  const height0 = start.maxY - start.minY;
+  // The most each side may be: a west or north side stops at the board's extent
+  const maxWidth = Math.min(MAX_BRICK_SIDE, west ? start.maxX - MIN_CORNER : MAX_BRICK_SIDE);
+  const maxHeight = Math.min(MAX_BRICK_SIDE, north ? start.maxY - MIN_CORNER : MAX_BRICK_SIDE);
+  let width = west ? width0 - dx : east ? width0 + dx : width0;
+  let height = north ? height0 - dy : south ? height0 + dy : height0;
+
+  if (keepRatio && (west || east) && (north || south)) {
+    // The side moved the most leads; the other follows; both within their limits
+    const wanted = Math.max(width / width0, height / height0);
+    const least = Math.max(MIN_BRICK_SIDE / width0, MIN_BRICK_SIDE / height0);
+    const most = Math.min(maxWidth / width0, maxHeight / height0);
+    const factor = clamp(wanted, least, most);
+    width = width0 * factor;
+    height = height0 * factor;
+  } else {
+    width = clamp(width, MIN_BRICK_SIDE, maxWidth);
+    height = clamp(height, MIN_BRICK_SIDE, maxHeight);
+  }
+
+  return {
+    x: west ? start.maxX - width : start.minX,
+    y: north ? start.maxY - height : start.minY,
+    width,
+    height,
+  };
+}
+
+/**
+ * target
+ *
+ * Args:    key: a brick's key in the live layer
+ * Returns: how a change names it: its id for a saved brick (`#id`), its reference otherwise
+ */
+export function target(key: string): number | string {
+  return key.startsWith('#') ? Number(key.slice(1)) : key;
+}
+
+const clamp = (value: number, min: number, max: number): number =>
+  Math.min(Math.max(value, min), max);
+
+// The rectangle two corners span
+const rectOf = (a: Point, b: Point): Rect => ({
+  minX: Math.min(a.x, b.x),
+  minY: Math.min(a.y, b.y),
+  maxX: Math.max(a.x, b.x),
+  maxY: Math.max(a.y, b.y),
+});

@@ -3,15 +3,19 @@
 // drawn and on the board, the chunks loaded, the draw calls, the GPU memory, the view. The frame
 // interval is the time between two animation frames, as the benchmark measures it. The live
 // bricks and the changes not saved yet (docs/specs/live-layer.md); while it shows, the editing
-// API is `window.__board`, for the tests, the bench and the console.
+// API is `window.__board` and the selection `window.__selection` (docs/specs/selection.md), for
+// the tests, the bench and the console.
 import { useEffect, useState, type ReactElement } from 'react';
 import type { BoardEditor } from './board-editor.js';
 import type { BoardEngine } from './board-engine.js';
+import type { Selection } from './selection.js';
 
 declare global {
   interface Window {
     /** The editing API, while the stats overlay shows. */
     __board?: BoardEditor | undefined;
+    /** The selection, while the stats overlay shows. */
+    __selection?: Selection | undefined;
   }
 }
 
@@ -65,9 +69,11 @@ export function StatsOverlay({ engine }: { engine: BoardEngine }): ReactElement 
 
   useEffect(() => {
     window.__board = engine.editor;
+    window.__selection = engine.selection;
 
     return () => {
       window.__board = undefined;
+      window.__selection = undefined;
     };
   }, [engine]);
 

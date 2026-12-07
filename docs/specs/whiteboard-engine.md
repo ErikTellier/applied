@@ -32,9 +32,10 @@ this engine.
 2. **Opening.** While the board loads, a progress indicator shows the share received. Once
    loaded, the view fits the whole board.
 3. **Moving.** Dragging with the left or middle mouse button moves the view, the board following
-   the pointer exactly.
+   the pointer exactly. _Replaced by `docs/specs/selection.md` (functionality 8): the middle
+   button, or Space and the left one, drag the view; the wheel scrolls it._
 4. **Zooming.** The mouse wheel, and a trackpad pinch, zoom toward the pointer: the point under it
-   stays under it. Zoom stops at half the full view (zoomed out) and at 100 screen pixels per
+   stays under it. _Since `selection.md`: Ctrl and the wheel, or a pinch._ Zoom stops at half the full view (zoomed out) and at 100 screen pixels per
    board unit (zoomed in).
 5. **Resizing.** When the window is resized, the board fills it again and the centre of the view
    stays put.

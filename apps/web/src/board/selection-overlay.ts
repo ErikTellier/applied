@@ -1,0 +1,242 @@
+// The selection drawn (docs/specs/selection.md, Key functionality 1 and 3, the design's "États"):
+// the hovered brick's halo, each selected brick's frame, the eight handles and the size of a
+// brick selected alone, the common frame of several, the selection rectangle. In screen pixels
+// over the board, the same at any zoom: one PixiJS Graphics, built again only when the
+// selection, the bricks or the view changed; the size label a Text in Inter.
+import { Container, Graphics, Text } from 'pixi.js';
+import type { BrickFields } from '@applied/contracts/change';
+import { boardToScreen, type View, type Viewport } from './camera.js';
+import { SQUARES_MIN_SCALE } from './levels.js';
+import { FRAME_OFFSET_PX, HANDLES, type Selection } from './selection.js';
+
+// The design's colours
+const SELECTED = 0x2563eb;
+const HALO = 0xbfd3fb;
+const WHITE = 0xffffff;
+
+// The halo's width; the frame's line; its corners at zoom 100 %
+const HALO_PX = 3;
+const FRAME_LINE_PX = 1.5;
+const FRAME_RADIUS_PX = 10;
+
+// A brick's corners, in board units (the shader's RADIUS)
+const BRICK_RADIUS = 8;
+
+// The handles: their side, line and corners
+const HANDLE_PX = 8;
+const HANDLE_RADIUS_PX = 2;
+
+// The size label: its least size, corners, its gap under the brick, its font
+const LABEL_WIDTH_PX = 72;
+const LABEL_HEIGHT_PX = 20;
+const LABEL_RADIUS_PX = 4;
+const LABEL_GAP_PX = 20;
+const LABEL_PADDING_PX = 8;
+const LABEL_FONT_PX = 11;
+
+// The selection rectangle's fill opacity
+const RECT_ALPHA = 0.08;
+
+/**
+ * OverlayBricks
+ *
+ * Usage:  how the overlay reads the bricks (BoardEditor implements it), and a count that grows
+ * whenever one changes.
+ */
+export interface OverlayBricks {
+  fieldsOf: (key: string) => BrickFields | undefined;
+  readonly edits: number;
+}
+
+/**
+ * SelectionOverlay
+ *
+ * Usage:  add `layer` over the board; update() before each frame.
+ */
+export class SelectionOverlay {
+  readonly layer = new Container();
+  private readonly graphics = new Graphics();
+  private readonly label = new Container();
+  private readonly labelBack = new Graphics();
+  private readonly labelText = new Text({
+    text: '',
+    style: { fontFamily: 'Inter', fontSize: LABEL_FONT_PX, fill: WHITE },
+  });
+  private drawn = '';
+
+  constructor(onFont: () => void) {
+    this.label.addChild(this.labelBack, this.labelText);
+    this.layer.addChild(this.graphics, this.label);
+    this.label.visible = false;
+    // The label in Inter once loaded (the bricks load it too)
+    void document.fonts.load(`${String(LABEL_FONT_PX)}px Inter`).then(() => {
+      this.drawn = '';
+      this.labelText.text = '';
+      onFont();
+    });
+  }
+
+  /**
+   * update
+   *
+   * Args:    selection, bricks: what to draw; view, viewport: where
+   * Returns: whether it drew anything; built again only when one of them changed
+   */
+  update(selection: Selection, bricks: OverlayBricks, view: View, viewport: Viewport): boolean {
+    const state = [
+      selection.version,
+      bricks.edits,
+      view.centerX,
+      view.centerY,
+      view.scale,
+      viewport.width,
+      viewport.height,
+    ].join(' ');
+
+    if (state === this.drawn) {
+      return this.layer.visible;
+    }
+
+    this.drawn = state;
+    const g = this.graphics.clear();
+    this.label.visible = false;
+    const detailed = view.scale >= SQUARES_MIN_SCALE;
+    const screenRect = (fields: BrickFields): ScreenRect => {
+      const topLeft = boardToScreen(view, viewport, fields);
+      return {
+        x: topLeft.x,
+        y: topLeft.y,
+        width: fields.width * view.scale,
+        height: fields.height * view.scale,
+      };
+    };
+    const brickRadius = (rect: ScreenRect): number =>
+      Math.min(BRICK_RADIUS * view.scale, rect.width / 2, rect.height / 2);
+    const frameRadius = FRAME_RADIUS_PX * Math.min(1, view.scale);
+    let any = false;
+
+    // The halo: 3 px around the brick's rounded rectangle, its line centred 1.5 px out
+    const hovered =
+      selection.hovered === undefined ? undefined : bricks.fieldsOf(selection.hovered);
+
+    if (hovered && detailed && !selection.busy) {
+      const rect = screenRect(hovered);
+      const out = HALO_PX / 2;
+      g.roundRect(
+        rect.x - out,
+        rect.y - out,
+        rect.width + 2 * out,
+        rect.height + 2 * out,
+        brickRadius(rect) + out,
+      ).stroke({ width: HALO_PX, color: HALO });
+      any = true;
+    }
+
+    // Each brick's frame, and the rectangle holding them all
+    const frames: ScreenRect[] = [];
+
+    for (const key of selection.selected) {
+      const fields = bricks.fieldsOf(key);
+
+      if (fields) {
+        frames.push(screenRect(fields));
+      }
+    }
+
+    for (const rect of frames) {
+      frame(g, rect, frameRadius);
+    }
+
+    if (frames.length > 1) {
+      const minX = Math.min(...frames.map((rect) => rect.x));
+      const minY = Math.min(...frames.map((rect) => rect.y));
+      const maxX = Math.max(...frames.map((rect) => rect.x + rect.width));
+      const maxY = Math.max(...frames.map((rect) => rect.y + rect.height));
+      frame(g, { x: minX, y: minY, width: maxX - minX, height: maxY - minY }, frameRadius);
+    }
+
+    const alone = selection.alone === undefined ? undefined : bricks.fieldsOf(selection.alone);
+
+    if (alone && frames.length === 1 && detailed) {
+      const rect = frames[0] ?? screenRect(alone);
+      this.handles(g, rect);
+      this.sizeLabel(alone, rect);
+    }
+
+    any ||= frames.length > 0;
+
+    // The selection rectangle
+    const dragged = selection.rect;
+
+    if (dragged) {
+      const topLeft = boardToScreen(view, viewport, { x: dragged.minX, y: dragged.minY });
+      const width = (dragged.maxX - dragged.minX) * view.scale;
+      const height = (dragged.maxY - dragged.minY) * view.scale;
+      g.rect(topLeft.x, topLeft.y, width, height)
+        .fill({ color: SELECTED, alpha: RECT_ALPHA })
+        .stroke({ width: 1, color: SELECTED, alignment: 1 });
+      any = true;
+    }
+
+    this.layer.visible = any;
+    return any;
+  }
+
+  // The eight handles, centred on the frame's line, its corners and the middles of its sides
+  private handles(g: Graphics, rect: ScreenRect): void {
+    const out = FRAME_OFFSET_PX + FRAME_LINE_PX / 2;
+    const left = rect.x - out;
+    const right = rect.x + rect.width + out;
+    const top = rect.y - out;
+    const bottom = rect.y + rect.height + out;
+    const half = HANDLE_PX / 2;
+
+    for (const handle of HANDLES) {
+      const hx = handle.includes('w') ? left : handle.includes('e') ? right : (left + right) / 2;
+      const hy = handle.includes('n') ? top : handle.includes('s') ? bottom : (top + bottom) / 2;
+      g.roundRect(hx - half, hy - half, HANDLE_PX, HANDLE_PX, HANDLE_RADIUS_PX)
+        .fill(WHITE)
+        .stroke({ width: FRAME_LINE_PX, color: SELECTED, alignment: 1 });
+    }
+  }
+
+  // "160 × 64" in a label under the brick, centred
+  private sizeLabel(fields: BrickFields, rect: ScreenRect): void {
+    const text = `${String(Math.round(fields.width))} × ${String(Math.round(fields.height))}`;
+
+    if (this.labelText.text !== text) {
+      this.labelText.text = text;
+    }
+
+    const width = Math.max(LABEL_WIDTH_PX, Math.ceil(this.labelText.width) + 2 * LABEL_PADDING_PX);
+    this.labelBack.clear().roundRect(0, 0, width, LABEL_HEIGHT_PX, LABEL_RADIUS_PX).fill(SELECTED);
+    this.labelText.position.set(
+      Math.round((width - this.labelText.width) / 2),
+      Math.round((LABEL_HEIGHT_PX - this.labelText.height) / 2),
+    );
+    this.label.position.set(
+      Math.round(rect.x + rect.width / 2 - width / 2),
+      Math.round(rect.y + rect.height + LABEL_GAP_PX),
+    );
+    this.label.visible = true;
+  }
+}
+
+interface ScreenRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+// A frame 4 px outside the rectangle, its 1.5 px line from there outward
+function frame(g: Graphics, rect: ScreenRect, radius: number): void {
+  const out = FRAME_OFFSET_PX + FRAME_LINE_PX / 2;
+  g.roundRect(
+    rect.x - out,
+    rect.y - out,
+    rect.width + 2 * out,
+    rect.height + 2 * out,
+    radius + FRAME_LINE_PX / 2,
+  ).stroke({ width: FRAME_LINE_PX, color: SELECTED });
+}

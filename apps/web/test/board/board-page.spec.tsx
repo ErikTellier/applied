@@ -8,6 +8,7 @@ import type { BoardDescription } from '../../src/api/client.js';
 import { BoardEditor } from '../../src/board/board-editor.js';
 import type { BoardEngine } from '../../src/board/board-engine.js';
 import { LiveLayer } from '../../src/board/live-layer.js';
+import { Selection } from '../../src/board/selection.js';
 import { BoardPage, type BoardPageDependencies } from '../../src/board/board-page.js';
 
 // A board of 3 squares in one chunk
@@ -23,6 +24,9 @@ const BOARD: BoardDescription = {
 };
 
 function fakeEngine(): BoardEngine {
+  const layer = new LiveLayer(3);
+  const editor = new BoardEditor(layer, () => new Promise(() => undefined));
+
   return {
     view: { centerX: 10, centerY: 20, scale: 0.5 },
     stats: {
@@ -38,7 +42,8 @@ function fakeEngine(): BoardEngine {
       liveBricks: 0,
       pendingChanges: 0,
     },
-    editor: new BoardEditor(new LiveLayer(3), () => new Promise(() => undefined)),
+    editor,
+    selection: new Selection(layer, editor),
     stop: vi.fn(),
   };
 }

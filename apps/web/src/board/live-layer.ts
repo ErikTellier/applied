@@ -9,7 +9,7 @@ import { BRICK_FILLS } from '@applied/contracts/brick';
 import { CHUNK_SIZE, styleOf, styleParts } from '@applied/contracts/chunk';
 import { LIVE_INSTANCE_BYTES } from './board-bricks.js';
 import { textAt, type TextBlock } from './chunk-load.js';
-import { FILL_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
+import { chunkKey, FILL_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
 
 // The floats of a live instance, and those of a chunk's
 const LIVE_FLOATS = LIVE_INSTANCE_BYTES / 4;
@@ -115,6 +115,16 @@ export class LiveLayer {
   /** The number of live bricks, deleted ones included. */
   get size(): number {
     return this.bricks.size;
+  }
+
+  /** The loaded chunks. */
+  get loadedChunks(): IterableIterator<BakedChunk> {
+    return this.chunks.values();
+  }
+
+  /** The loaded chunk at (cx, cy), if any. */
+  chunkAt(cx: number, cy: number): BakedChunk | undefined {
+    return this.chunks.get(chunkKey(cx, cy));
   }
 
   /** A live brick, by key. */

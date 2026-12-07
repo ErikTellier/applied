@@ -5,7 +5,8 @@
 // and once loaded, at the full view and zoomed, with scripted moves and zooms played in the page;
 // moves around zoom 100 %, the texts drawn (brick.md, 9); the bytes transferred, the GPU and
 // JavaScript memory, the size of the JavaScript loaded first; bricks changed through
-// `window.__board` while the frames are measured, and the time their bake takes.
+// `window.__board` while the frames are measured, and the time their bake takes; the pointer
+// hovering the bricks, then dragging a thousand selected (criterion 10 of docs/specs/selection.md).
 // Each opening is measured SAMPLES times, its median held to the threshold. Its figures are
 // appended to docs/bench/<date>.md. Each board has its own stand (servers.ts), seeded only when
 // its database holds another one.
@@ -58,9 +59,10 @@ const BAKE_AFTER_BATCH_MS = 1_000;
 const BETWEEN_PREVIEWS_MS = 10_000;
 const DESCRIBE_EVERY_MS = 20;
 
-// How much the scripted zoom moves in one direction, as wheel pixels per frame, and for how many
-// frames before it turns back: e^(0.002 × 8 × 30) ≈ 1.6 each way
-const ZOOM_WHEEL_PX = 8;
+// How much the scripted zoom moves in one direction, as a pinch's wheel pixels per frame (a wheel
+// with Ctrl under a notch), and for how many frames before it turns back: e^(0.01 × 1.6 × 30)
+// ≈ 1.6 each way
+const ZOOM_WHEEL_PX = 1.6;
 const ZOOM_TURN_FRAMES = 30;
 
 // The radius of the circle the dragging pointer follows, in pixels
@@ -260,7 +262,7 @@ async function play(page: Page, zoomFirst: number, untilLoaded = false): Promise
         canvas.dispatchEvent(
           new PointerEvent(type, {
             pointerId: 1,
-            button: 0,
+            button: 1,
             clientX: x,
             clientY: y,
             bubbles: true,
@@ -271,6 +273,7 @@ async function play(page: Page, zoomFirst: number, untilLoaded = false): Promise
         canvas.dispatchEvent(
           new WheelEvent('wheel', {
             deltaY,
+            ctrlKey: true,
             clientX: centre.x,
             clientY: centre.y,
             bubbles: true,
@@ -701,7 +704,7 @@ async function editFrames(page: Page, moved: Placed, batch: Placed[]): Promise<E
         canvas.dispatchEvent(
           new PointerEvent(type, {
             pointerId: 1,
-            button: 0,
+            button: 1,
             clientX: x,
             clientY: y,
             bubbles: true,
@@ -838,7 +841,9 @@ test('live-layer.md 10 and 11: bricks changed on 1 000 000', async ({ page }, te
   }
 
   await page.mouse.move(640, 400);
+  await page.keyboard.down('Control');
   await page.mouse.wheel(0, -ZOOM_TEN_TIMES_PX);
+  await page.keyboard.up('Control');
 
   try {
     // 11 first, the board at rest: every change baked, the preview too (the stand's API catches
@@ -878,5 +883,244 @@ test('live-layer.md 10 and 11: bricks changed on 1 000 000', async ({ page }, te
     expect.soft(edited.missed).toBe(0);
   } finally {
     await putBack(page, BENCH_1M, [moved, ...batch]);
+  }
+});
+
+/**
+ * Selected
+ *
+ * Usage:  what selectionFrames measured: the frames while the pointer swept the board, the
+ * bricks it hovered, and the hovers not drawn at the frame after them; the bricks selected; the
+ * frames while they were dragged, and the moves not drawn at the frame after them; the bricks'
+ * places before.
+ */
+interface Selected {
+  hover: number[];
+  hovered: number;
+  hoverMissed: number;
+  selected: number;
+  drag: number[];
+  dragMissed: number;
+  places: Placed[];
+}
+
+// The part of `window.__selection` the bench uses (apps/web/src/board/selection.ts)
+interface SelectionHook {
+  selected: Set<string>;
+  hovered: string | undefined;
+  version: number;
+  drawnVersion: number;
+}
+
+/**
+ * selectionFrames
+ *
+ * Args:    page: a page opened with ?stats, every chunk loaded, the view still
+ * Returns: the frames of PLAY_MS while the pointer sweeps the screen, a hover a frame; then, the
+ * bricks of the screen selected by a rectangle (MAX_SELECTED of them), the frames of PLAY_MS while
+ * one of them is dragged along a circle, all moving; whether each hover and each move was drawn
+ * at the frame after it
+ */
+async function selectionFrames(page: Page): Promise<Selected> {
+  return page.evaluate(
+    async (options) => {
+      const hooks = window as unknown as {
+        __board: Editor & {
+          fieldsOf: (key: string) => (Placed & { width: number; height: number }) | undefined;
+        };
+        __selection: SelectionHook;
+      };
+      const editor = hooks.__board;
+      const selection = hooks.__selection;
+      const canvas = document.querySelector('canvas');
+
+      if (!canvas) {
+        throw new Error('No canvas');
+      }
+
+      const rect = canvas.getBoundingClientRect();
+      const centre = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      const pointer = (type: string, x: number, y: number): void => {
+        canvas.dispatchEvent(
+          new PointerEvent(type, {
+            pointerId: 1,
+            button: 0,
+            clientX: x,
+            clientY: y,
+            bubbles: true,
+          }),
+        );
+      };
+      const frames = (each: (frame: number) => void): Promise<number[]> =>
+        new Promise((resolve) => {
+          const recorded: number[] = [];
+          requestAnimationFrame((first) => {
+            let last = first;
+            let frame = 0;
+            const tick = (now: number): void => {
+              recorded.push(now - last);
+              last = now;
+              each(frame);
+              frame += 1;
+
+              if (now - first >= options.duration) {
+                resolve(recorded);
+              } else {
+                requestAnimationFrame(tick);
+              }
+            };
+            requestAnimationFrame(tick);
+          });
+        });
+
+      // The hover: a sweep over the screen, a move a frame; its halo drawn at the next frame
+      let hoverMissed = 0;
+      let hovered = 0;
+      let expected: number | undefined;
+      const hover = await frames((frame) => {
+        if (expected !== undefined && selection.drawnVersion < expected) {
+          hoverMissed += 1;
+        }
+
+        pointer(
+          'pointermove',
+          centre.x + Math.cos(frame * 0.031) * rect.width * 0.45,
+          centre.y + Math.sin(frame * 0.047) * rect.height * 0.45,
+        );
+        hovered += selection.hovered === undefined ? 0 : 1;
+        expected = selection.version;
+      });
+
+      // The view, once the overlay shows it
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const stat = (name: string, attribute: string): number =>
+        Number(document.querySelector(`[data-stat="${name}"]`)?.getAttribute(attribute));
+      const view = {
+        x: stat('center', 'data-x'),
+        y: stat('center', 'data-y'),
+        scale: stat('scale', 'data-scale'),
+      };
+      const toScreen = (x: number, y: number): { x: number; y: number } => ({
+        x: centre.x + (x - view.x) * view.scale,
+        y: centre.y + (y - view.y) * view.scale,
+      });
+
+      // A rectangle from a point of the empty board (nothing hovered there) to the far corner
+      let from: { x: number; y: number } | undefined;
+
+      for (let step = 0; step < 400 && !from; step++) {
+        const point = {
+          x: rect.left + 10 + ((step * 37) % 20) * ((rect.width - 20) / 20),
+          y: rect.top + 10 + Math.floor(step / 20) * ((rect.height - 20) / 20),
+        };
+        pointer('pointermove', point.x, point.y);
+
+        if (selection.hovered === undefined) {
+          from = point;
+        }
+      }
+
+      if (!from) {
+        throw new Error('No empty point on the screen');
+      }
+
+      const to = {
+        x: from.x < centre.x ? rect.right - 2 : rect.left + 2,
+        y: from.y < centre.y ? rect.bottom - 2 : rect.top + 2,
+      };
+      pointer('pointerdown', from.x, from.y);
+      pointer('pointermove', (from.x + to.x) / 2, (from.y + to.y) / 2);
+      pointer('pointermove', to.x, to.y);
+      pointer('pointerup', to.x, to.y);
+      const keys = [...selection.selected];
+      const places = keys.flatMap((key) => {
+        const fields = editor.fieldsOf(key);
+        return fields ? [{ id: Number(key.slice(1)), x: fields.x, y: fields.y }] : [];
+      });
+
+      // A selected brick on top at its centre (nothing hovered there), pressed and dragged
+      let start: { x: number; y: number } | undefined;
+
+      for (const key of keys) {
+        const fields = editor.fieldsOf(key);
+
+        if (fields) {
+          const point = toScreen(fields.x + fields.width / 2, fields.y + fields.height / 2);
+          pointer('pointermove', point.x, point.y);
+
+          if (selection.hovered === undefined) {
+            start = point;
+            break;
+          }
+        }
+      }
+
+      if (!start) {
+        throw new Error('No selected brick on top');
+      }
+
+      const pressed = start;
+      let dragMissed = 0;
+      let moved: number | undefined;
+      pointer('pointerdown', pressed.x, pressed.y);
+      const drag = await frames((frame) => {
+        if (moved !== undefined && editor.drawnEdits < moved) {
+          dragMissed += 1;
+        }
+
+        const angle = frame * 0.05;
+        pointer(
+          'pointermove',
+          pressed.x + Math.sin(angle) * options.radius,
+          pressed.y + (1 - Math.cos(angle)) * options.radius,
+        );
+        moved = editor.edits;
+      });
+      pointer('pointerup', pressed.x, pressed.y);
+
+      return { hover, hovered, hoverMissed, selected: keys.length, drag, dragMissed, places };
+    },
+    { radius: PAN_RADIUS_PX, duration: PLAY_MS },
+  );
+}
+
+test('selection.md 10: hovering and dragging 1 000 selected on 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+
+  // Zoomed ten times on the centre, about 10 000 bricks on screen
+  await page.mouse.move(640, 400);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -ZOOM_TEN_TIMES_PX);
+  await page.keyboard.up('Control');
+  // The pointer off the canvas: the sweep is the page's own
+  await page.mouse.move(0, 0);
+
+  const measured = await selectionFrames(page);
+
+  try {
+    const hover = summarize(measured.hover);
+    const drag = summarize(measured.drag);
+    record(
+      testInfo,
+      'selection 10. 1 000 000: the pointer sweeping, a hover a frame',
+      `${describeFrames(hover)}, ${String(measured.hovered)} frames over a brick, ${String(measured.hoverMissed)} hovers not drawn at the next frame`,
+    );
+    record(
+      testInfo,
+      `selection 10. 1 000 000: ${String(measured.selected)} selected, dragged`,
+      `${describeFrames(drag)}, ${String(measured.dragMissed)} moves not drawn at the next frame`,
+    );
+    expectSmooth(hover);
+    expectSmooth(drag);
+    expect.soft(measured.hovered).toBeGreaterThan(0);
+    expect.soft(measured.selected).toBe(LIVE_BATCH);
+    expect.soft(measured.hoverMissed).toBe(0);
+    expect.soft(measured.dragMissed).toBe(0);
+  } finally {
+    await putBack(page, BENCH_1M, measured.places);
   }
 });

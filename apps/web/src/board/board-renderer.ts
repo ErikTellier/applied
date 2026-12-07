@@ -50,6 +50,8 @@ import { nextChunks } from './chunk-queue.js';
 import { chunkKey, INSTANCE_BYTES } from './gpu-layout.js';
 import { frameWork, SQUARES_MIN_SCALE, type Place } from './levels.js';
 import { LiveLayer } from './live-layer.js';
+import { Selection } from './selection.js';
+import { SelectionOverlay } from './selection-overlay.js';
 
 /** How often an open page asks for the board's description again, in ms. */
 export const SYNC_EVERY_MS = 2_000;
@@ -137,6 +139,9 @@ export class BoardRenderer {
   private readonly live: LiveLayer;
   private liveMesh: Mesh<Geometry, Shader> | undefined;
   readonly editor: BoardEditor;
+  /** The bricks selected and hovered, and the gesture under way (docs/specs/selection.md). */
+  readonly selection: Selection;
+  private readonly overlay: SelectionOverlay;
   // The description's poll: its timer, and whether a request is out
   private syncTimer: number | undefined;
   private syncing = false;
@@ -171,7 +176,16 @@ export class BoardRenderer {
         throw error;
       }),
     );
+    this.selection = new Selection(this.live, this.editor);
+    this.selection.onChange = () => {
+      this.requestFrame();
+    };
+    this.overlay = new SelectionOverlay(() => {
+      this.requestFrame();
+    });
     this.editor.onChange = () => {
+      // A brick deleted, here or by another page, leaves the selection
+      this.selection.prune();
       this.requestFrame();
     };
     this.editor.sync(board);
@@ -292,7 +306,7 @@ export class BoardRenderer {
     this.liveMesh = createLiveMesh(this.kit, this.live.instances, 0);
     this.liveMesh.zIndex = Number.MAX_SAFE_INTEGER;
     this.squareLayer.addChild(this.liveMesh);
-    this.stage.addChild(this.tileLayer, this.squareLayer, this.texts.layer);
+    this.stage.addChild(this.tileLayer, this.squareLayer, this.texts.layer, this.overlay.layer);
     // The depth test passes when nearer or equal: each brick over those before it, each text over
     // its own brick (depth.ts); PixiJS never sets the function itself
     const context = this.gl.gl;
@@ -539,6 +553,8 @@ export class BoardRenderer {
     this.stats.liveBricks = this.editor.live;
     this.stats.pendingChanges = this.editor.pending;
     this.askChunks();
+    this.overlay.update(this.selection, this.editor, this.view, viewport);
+    this.selection.drawnVersion = this.selection.version;
     this.gl.render(this.stage);
     this.markProgress();
 

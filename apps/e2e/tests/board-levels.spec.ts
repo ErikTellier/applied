@@ -3,6 +3,7 @@
 // preview tiles) and just above (the squares) are the same, within a small tolerance.
 import { expect, test, type Page } from '@playwright/test';
 import { E2E_SQUARES, seedBoard } from '../servers.js';
+import { zoomWheel } from '../support/board-view.js';
 import { readStats } from '../support/stats.js';
 
 const SQUARES = 100_000;
@@ -12,6 +13,10 @@ const SQUARES = 100_000;
 const SWITCH_SCALE = 1 / 64;
 const WHEEL_ZOOM_PER_PIXEL = 0.002;
 const SIDE_PX = 10;
+
+// The least wheel a mouse's notch gives; under it, a wheel with Ctrl is a pinch
+// (apps/web/src/board/board-controls.ts)
+const NOTCH_PX = 50;
 
 // The region compared, around the centre, and the blocks its colours are averaged over: the two
 // pictures are 4 % apart in zoom, so a square moves a few pixels at most between them
@@ -72,12 +77,21 @@ async function blockMeans(page: Page): Promise<number[]> {
   );
 }
 
-// Zooms around the centre by `px` of wheel (positive zooms out), once the overlay shows the change
+// Zooms around the centre by `px` of wheel with Ctrl (positive zooms out), once the overlay shows
+// the change; a move under a notch (50 px, less is a pinch) played as a notch and its way back
 async function wheel(page: Page, px: number): Promise<void> {
   const before = await readStats(page);
   const size = page.viewportSize() ?? { width: 0, height: 0 };
   await page.mouse.move(size.width / 2, size.height / 2);
-  await page.mouse.wheel(0, px);
+
+  if (Math.abs(px) < NOTCH_PX) {
+    const sign = px < 0 ? -1 : 1;
+    await zoomWheel(page, px + sign * NOTCH_PX);
+    await zoomWheel(page, -sign * NOTCH_PX);
+  } else {
+    await zoomWheel(page, px);
+  }
+
   await expect.poll(async () => (await readStats(page)).scale).not.toBe(before.scale);
 }
 

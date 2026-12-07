@@ -1,9 +1,20 @@
 // The engine assembled: the board drawn in a host element, the view held and changed by the
-// controls within the zoom limits, kept on its centre when the host is resized.
+// controls within the zoom limits, kept on its centre when the host is resized; the pointer and
+// the keys given to the selection (docs/specs/selection.md).
 import { attachControls } from './board-controls.js';
 import type { BoardEditor } from './board-editor.js';
 import { BoardRenderer, type RenderStats } from './board-renderer.js';
-import { fitView, pan, zoomAt, zoomLimits, type View, type Viewport } from './camera.js';
+import {
+  fitView,
+  pan,
+  screenToBoard,
+  zoomAt,
+  zoomLimits,
+  type Point,
+  type View,
+  type Viewport,
+} from './camera.js';
+import type { PointerInput, Selection } from './selection.js';
 import type { BoardDescription } from '../api/client.js';
 
 /**
@@ -14,12 +25,14 @@ import type { BoardDescription } from '../api/client.js';
  *   - view:  the view now
  *   - stats:  what the last frame drew
  *   - editor: the editing API (docs/specs/live-layer.md)
+ *   - selection: the bricks selected and hovered (docs/specs/selection.md)
  *   - stop:   removes the controls and the canvas, frees the GPU
  */
 export interface BoardEngine {
   readonly view: View;
   readonly stats: RenderStats;
   readonly editor: BoardEditor;
+  readonly selection: Selection;
   stop: () => void;
 }
 
@@ -50,13 +63,47 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   limits = zoomLimits(board.bounds, renderer.viewport);
   setView(fitView(board.bounds, renderer.viewport));
 
+  const selection = renderer.selection;
+  // A pointer's place, as the selection reads it
+  const input = (point: Point, shift: boolean): PointerInput => ({
+    screen: point,
+    board: screenToBoard(view, renderer.viewport, point),
+    scale: view.scale,
+    shift,
+  });
+  // The last place the pointer was seen over the board: the hover follows a scroll or a zoom
+  let pointer: { point: Point; shift: boolean } | undefined;
+  const moved = (): void => {
+    if (pointer && !selection.busy) {
+      selection.move(input(pointer.point, pointer.shift));
+    }
+  };
+
   const detach = attachControls(renderer.canvas, {
     pan: (dx, dy) => {
       setView(pan(view, dx, dy));
+      moved();
     },
     zoom: (point, factor) => {
       setView(zoomAt(view, renderer.viewport, point, factor, limits));
+      moved();
     },
+    press: (point, shift) => {
+      selection.press(input(point, shift));
+    },
+    move: (point, shift) => {
+      pointer = { point, shift };
+      selection.move(input(point, shift));
+    },
+    release: (point, shift) => {
+      selection.release(input(point, shift));
+    },
+    leave: () => {
+      pointer = undefined;
+      selection.leave();
+    },
+    key: (key, shift) => selection.key(key, shift),
+    cursor: () => selection.cursor,
   });
 
   return {
@@ -65,6 +112,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
     stats: renderer.stats,
     editor: renderer.editor,
+    selection,
     stop: () => {
       detach();
       renderer.destroy();

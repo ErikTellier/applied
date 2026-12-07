@@ -1,0 +1,368 @@
+// The selection's gestures (docs/specs/selection.md, criteria 2 to 5): a click, Shift and a
+// click, a rectangle, a move from its press, a resize at each handle within the limits, the
+// keys, the others' changes; through a real editor and live layer, nothing sent.
+import { MAX_BRICK_SIDE, MIN_BRICK_SIDE } from '@applied/contracts/brick';
+import { BOARD_EXTENT } from '@applied/contracts/change';
+import { BoardEditor } from '../../src/board/board-editor.js';
+import { INSTANCE_BYTES } from '../../src/board/gpu-layout.js';
+import { keyOf, LiveLayer, type BakedChunk } from '../../src/board/live-layer.js';
+import {
+  HANDLES,
+  resized,
+  Selection,
+  type Handle,
+  type PointerInput,
+} from '../../src/board/selection.js';
+
+// Chunk (0, 0): brick 1 at (100, 100) 200 × 100, brick 2 at (400, 100) 100 × 100, brick 3 at
+// (100, 400) 100 × 100
+function chunk(): BakedChunk {
+  const instances = new ArrayBuffer(3 * INSTANCE_BYTES);
+  const floats = new Float32Array(instances);
+  floats.set([100, 100, 200, 100], 0);
+  floats.set([400, 100, 100, 100], 5);
+  floats.set([100, 400, 100, 100], 10);
+
+  return {
+    key: '0,0',
+    cx: 0,
+    cy: 0,
+    instances,
+    ids: Uint32Array.of(1, 2, 3),
+    texts: { offsets: new Uint32Array(4), bytes: new Uint8Array(0) },
+    orderBase: 0,
+  };
+}
+
+const timers = { now: () => 0, setTimeout: () => 0 };
+
+// The board at zoom `scale`, its origin at the screen's
+function setup(scale = 1) {
+  const layer = new LiveLayer(3);
+  layer.addChunk(chunk());
+  const editor = new BoardEditor(layer, () => new Promise(() => undefined), timers);
+  const apply = vi.spyOn(editor, 'apply');
+  const selection = new Selection(layer, editor);
+  const at = (x: number, y: number, shift = false): PointerInput => ({
+    screen: { x: x * scale, y: y * scale },
+    board: { x, y },
+    scale,
+    shift,
+  });
+  // A press, moves through the points given, a release at the last
+  const drag = (points: [number, number][], shift = false): void => {
+    const [first] = points;
+    selection.press(at(first?.[0] ?? 0, first?.[1] ?? 0, shift));
+    points.slice(1).forEach(([x, y]) => {
+      selection.move(at(x, y, shift));
+    });
+    const last = points.at(-1) ?? [0, 0];
+    selection.release(at(last[0], last[1], shift));
+  };
+  const click = (x: number, y: number, shift = false): void => {
+    drag([[x, y]], shift);
+  };
+
+  return { layer, editor, apply, selection, at, drag, click };
+}
+
+const selected = (selection: Selection): string[] => [...selection.selected];
+
+describe('Selection: selecting', () => {
+  it('selects a brick alone with a click, toggles it with Shift, empties on the empty board', () => {
+    const { selection, click } = setup();
+
+    click(150, 150);
+    expect(selected(selection)).toEqual([keyOf(1)]);
+
+    click(450, 150);
+    expect(selected(selection)).toEqual([keyOf(2)]);
+
+    click(150, 150, true);
+    expect(selected(selection)).toEqual([keyOf(2), keyOf(1)]);
+
+    click(450, 150, true);
+    expect(selected(selection)).toEqual([keyOf(1)]);
+
+    click(800, 800);
+    expect(selected(selection)).toEqual([]);
+  });
+
+  it('keeps the selection on a press on one of its bricks, and selects it alone on release', () => {
+    const { selection, click, at } = setup();
+    click(150, 150);
+    click(450, 150, true);
+
+    selection.press(at(150, 150));
+    expect(selected(selection)).toEqual([keyOf(1), keyOf(2)]);
+
+    selection.release(at(151, 150));
+    expect(selected(selection)).toEqual([keyOf(1)]);
+  });
+
+  it('selects the bricks wholly within a rectangle, added with Shift (criterion 2)', () => {
+    const { selection, drag, click } = setup();
+
+    // Bricks 1 and 3 within; 2 crosses the edge
+    drag([
+      [50, 50],
+      [350, 300],
+      [350, 550],
+    ]);
+    expect(selected(selection)).toEqual([keyOf(1), keyOf(3)]);
+    expect(selection.rect).toBeUndefined();
+
+    click(800, 800);
+    click(450, 150);
+    drag(
+      [
+        [50, 350],
+        [250, 550],
+      ],
+      true,
+    );
+    expect(selected(selection)).toEqual([keyOf(2), keyOf(3)]);
+  });
+
+  it('shows the rectangle while it is dragged, and hovers the topmost brick not selected', () => {
+    const { selection, at } = setup();
+
+    selection.move(at(150, 150));
+    expect(selection.hovered).toBe(keyOf(1));
+
+    selection.press(at(50, 50));
+    expect(selection.hovered).toBeUndefined();
+    selection.move(at(60, 70));
+    expect(selection.rect).toEqual({ minX: 50, minY: 50, maxX: 60, maxY: 70 });
+    selection.release(at(60, 70));
+
+    selection.move(at(450, 150));
+    expect(selection.hovered).toBe(keyOf(2));
+
+    selection.press(at(450, 150));
+    selection.release(at(450, 150));
+    expect(selection.hovered).toBeUndefined();
+  });
+
+  it('neither hovers nor selects below the bricks’ level, and keeps a selection made before', () => {
+    const { selection, click, at } = setup();
+    click(150, 150);
+
+    selection.move({ ...at(450, 150), scale: 1 / 100 });
+    selection.press({ ...at(450, 150), scale: 1 / 100 });
+    selection.release({ ...at(450, 150), scale: 1 / 100 });
+
+    expect(selection.hovered).toBeUndefined();
+    expect(selected(selection)).toEqual([keyOf(1)]);
+  });
+});
+
+describe('Selection: moving (criterion 3)', () => {
+  it('moves every brick by the pointer’s move over the zoom, from the press, one apply a move', () => {
+    const { selection, editor, apply, click, drag } = setup(2);
+    click(150, 150);
+    click(450, 150, true);
+    apply.mockClear();
+
+    // Screen moves of (20, 10), then (60, -40): board units at zoom 2, from the press
+    drag([
+      [150, 150],
+      [160, 155],
+      [180, 130],
+    ]);
+
+    expect(apply).toHaveBeenCalledTimes(2);
+    expect(editor.fieldsOf(keyOf(1))).toMatchObject({ x: 130, y: 80 });
+    expect(editor.fieldsOf(keyOf(2))).toMatchObject({ x: 430, y: 80 });
+    expect(selected(selection)).toEqual([keyOf(1), keyOf(2)]);
+  });
+
+  it('moves nothing for a press released within 3 px', () => {
+    const { apply, drag } = setup();
+
+    drag([
+      [150, 150],
+      [151, 152],
+    ]);
+
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it('drags a brick not selected at once, alone', () => {
+    const { selection, editor, click, drag } = setup();
+    click(150, 150);
+
+    drag([
+      [450, 150],
+      [460, 150],
+    ]);
+
+    expect(selected(selection)).toEqual([keyOf(2)]);
+    expect(editor.fieldsOf(keyOf(2))).toMatchObject({ x: 410, y: 100 });
+    expect(editor.fieldsOf(keyOf(1))).toMatchObject({ x: 100 });
+  });
+
+  it('stops the move at the board’s extent', () => {
+    const { editor, drag } = setup(1 / 32);
+
+    drag([
+      [150, 150],
+      [-10 * BOARD_EXTENT, 150],
+    ]);
+
+    expect(editor.fieldsOf(keyOf(1))).toMatchObject({ x: -BOARD_EXTENT, y: 100 });
+  });
+});
+
+describe('Selection: resizing (criterion 4)', () => {
+  // Brick 1 spans (100, 100) to (300, 200); each handle's place on the board at zoom 1, the frame
+  // 4 px outside
+  const place: Record<Handle, [number, number]> = {
+    nw: [96, 96],
+    n: [200, 96],
+    ne: [304, 96],
+    e: [304, 150],
+    se: [304, 204],
+    s: [200, 204],
+    sw: [96, 204],
+    w: [96, 150],
+  };
+
+  it.each(HANDLES)('resizes by the %s handle, its opposite side or corner in place', (handle) => {
+    const { selection, editor, click, drag } = setup();
+    click(150, 150);
+    const [hx, hy] = place[handle];
+    expect(
+      selection.handleAt({
+        screen: { x: hx, y: hy },
+        board: { x: hx, y: hy },
+        scale: 1,
+        shift: false,
+      })?.handle,
+    ).toBe(handle);
+
+    // Every handle dragged 50 outward (and inward along the axes it does not move)
+    const dx = handle.includes('w') ? -50 : 50;
+    const dy = handle.includes('n') ? -50 : 50;
+    drag([
+      [hx, hy],
+      [hx + dx, hy + dy],
+    ]);
+
+    const after = editor.fieldsOf(keyOf(1));
+    const moves = {
+      w: handle.includes('w'),
+      e: handle.includes('e'),
+      n: handle.includes('n'),
+      s: handle.includes('s'),
+    };
+    expect(after).toMatchObject({
+      x: moves.w ? 50 : 100,
+      y: moves.n ? 50 : 100,
+      width: moves.w || moves.e ? 250 : 200,
+      height: moves.n || moves.s ? 150 : 100,
+    });
+    expect(selected(selection)).toEqual([keyOf(1)]);
+  });
+
+  it('keeps each side within the brick’s limits, never flipping it', () => {
+    const start = { minX: 100, minY: 100, maxX: 300, maxY: 200 };
+
+    expect(resized(start, 'w', 1_000, 0, false)).toEqual({
+      x: 300 - MIN_BRICK_SIDE,
+      y: 100,
+      width: MIN_BRICK_SIDE,
+      height: 100,
+    });
+    expect(resized(start, 'se', 5_000, -500, false)).toEqual({
+      x: 100,
+      y: 100,
+      width: MAX_BRICK_SIDE,
+      height: MIN_BRICK_SIDE,
+    });
+  });
+
+  it('keeps the ratio with Shift on a corner, within the limits', () => {
+    const start = { minX: 100, minY: 100, maxX: 300, maxY: 200 };
+
+    expect(resized(start, 'se', 200, 10, true)).toEqual({
+      x: 100,
+      y: 100,
+      width: 400,
+      height: 200,
+    });
+    expect(resized(start, 'nw', -10, -100, true)).toEqual({
+      x: -100,
+      y: 0,
+      width: 400,
+      height: 200,
+    });
+    // Shrunk: the short side stops at the least
+    expect(resized(start, 'se', -1_000, -1_000, true)).toMatchObject({
+      width: 2 * MIN_BRICK_SIDE,
+      height: MIN_BRICK_SIDE,
+    });
+    // A side's middle ignores it
+    expect(resized(start, 'e', 100, 0, true)).toMatchObject({ width: 300, height: 100 });
+  });
+
+  it('shows no handle for several bricks', () => {
+    const { selection, click } = setup();
+    click(150, 150);
+    click(450, 150, true);
+
+    expect(
+      selection.handleAt({
+        screen: { x: 96, y: 96 },
+        board: { x: 96, y: 96 },
+        scale: 1,
+        shift: false,
+      }),
+    ).toBeUndefined();
+  });
+});
+
+describe('Selection: keys (criterion 5) and the others’ changes', () => {
+  it('moves by 1 with an arrow, 10 with Shift, empties with Escape', () => {
+    const { selection, editor, click } = setup();
+    click(150, 150);
+
+    expect(selection.key('ArrowRight', false)).toBe(true);
+    expect(selection.key('ArrowDown', true)).toBe(true);
+    expect(editor.fieldsOf(keyOf(1))).toMatchObject({ x: 101, y: 110 });
+
+    selection.key('ArrowLeft', true);
+    selection.key('ArrowUp', false);
+    expect(editor.fieldsOf(keyOf(1))).toMatchObject({ x: 91, y: 109 });
+
+    expect(selection.key('Escape', false)).toBe(true);
+    expect(selected(selection)).toEqual([]);
+    expect(selection.key('ArrowRight', false)).toBe(false);
+  });
+
+  it('deletes the selection with Delete or Backspace', () => {
+    const { selection, editor, click } = setup();
+    click(150, 150);
+    click(450, 150, true);
+
+    expect(selection.key('Delete', false)).toBe(true);
+    expect(editor.fieldsOf(keyOf(1))).toBeUndefined();
+    expect(editor.fieldsOf(keyOf(2))).toBeUndefined();
+    expect(selected(selection)).toEqual([]);
+
+    click(150, 450);
+    selection.key('Backspace', false);
+    expect(editor.fieldsOf(keyOf(3))).toBeUndefined();
+  });
+
+  it('lets a brick another page deletes leave the selection', () => {
+    const { selection, layer, click } = setup();
+    click(150, 150);
+    click(450, 150, true);
+
+    layer.put(keyOf(2), 2, null, 9);
+    selection.prune();
+
+    expect(selected(selection)).toEqual([keyOf(1)]);
+  });
+});
