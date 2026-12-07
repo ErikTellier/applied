@@ -1,0 +1,27 @@
+# Local applied: a PostgreSQL database for development, `pnpm infra` to start it.
+# Credentials come from the root .env and are required: compose fails if one is missing.
+
+name: applied
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+    ports:
+      # This machine only: the database is not reachable from the network.
+      - '127.0.0.1:${POSTGRES_PORT:?POSTGRES_PORT is required}:5432'
+    volumes:
+      # Postgres 18+ stores its data under a versioned folder inside /var/lib/postgresql.
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres-data:

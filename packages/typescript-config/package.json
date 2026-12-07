@@ -1,0 +1,11 @@
+{
+  "name": "@applied/typescript-config",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The TypeScript settings every package of applied extends.",
+  "files": [
+    "base.json",
+    "nest.json",
+    "react.json"
+  ]
+}

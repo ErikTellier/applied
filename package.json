@@ -1,0 +1,26 @@
+{
+  "name": "applied",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "test": "turbo run test",
+    "test:cov": "turbo run test:cov",
+    "test:int": "turbo run test:int",
+    "test:e2e": "turbo run test:e2e",
+    "bench": "turbo run bench",
+    "format": "prettier --cache --write .",
+    "format:check": "prettier --cache --check .",
+    "infra": "docker compose up -d --wait",
+    "infra:down": "docker compose down",
+    "seed": "turbo run build --filter=@applied/api && pnpm --filter @applied/api seed"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.1",
+    "turbo": "^2.11.11"
+  },
+  "packageManager": "pnpm@12.21.0"
+}

@@ -1,0 +1,79 @@
+/* The page of the board: the board fills the window, messages in its middle, the stats in its
+   top-left corner. */
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  font-family: system-ui, sans-serif;
+  color: #212529;
+  background: #f8f9fa;
+}
+
+.board-page,
+.board-host {
+  position: fixed;
+  inset: 0;
+}
+
+/* The canvas gets every mouse and wheel event, never the page */
+.board-host {
+  overflow: hidden;
+  touch-action: none;
+}
+
+.board-host canvas {
+  display: block;
+}
+
+.board-message {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  max-width: 28rem;
+  padding: 1.5rem 2rem;
+  border-radius: 0.5rem;
+  background: #fff;
+  box-shadow: 0 0.25rem 1rem rgb(0 0 0 / 12%);
+  text-align: center;
+}
+
+.board-message-title {
+  margin-top: 0;
+  font-weight: 600;
+}
+
+.board-message button {
+  display: block;
+  margin: 1rem auto 0;
+  padding: 0.4rem 1rem;
+}
+
+.board-message progress {
+  width: 16rem;
+}
+
+.stats-overlay {
+  position: absolute;
+  top: 0.5rem;
+  left: 0.5rem;
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 0.1rem 0.75rem;
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.25rem;
+  background: rgb(33 37 41 / 85%);
+  color: #fff;
+  font:
+    12px ui-monospace,
+    monospace;
+  pointer-events: none;
+}
+
+.stats-overlay dd {
+  margin: 0;
+  text-align: right;
+}

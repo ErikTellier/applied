@@ -1,0 +1,121 @@
+// The switch between the levels of detail (criterion 10 of docs/specs/engine-optimisation.md): on
+// a board of 100 000 squares, the pixels around the centre just below 1/64 px per unit (the
+// preview tiles) and just above (the squares) are the same, within a small tolerance.
+import { expect, test, type Page } from '@playwright/test';
+import { E2E_SQUARES, seedBoard } from '../servers.js';
+import { readStats } from '../support/stats.js';
+
+const SQUARES = 100_000;
+
+// The scale the levels switch at, and how far each side of it the two pictures are taken: the
+// wheel's factor is e^(0.002 × px), so 10 px is 2 % each way
+const SWITCH_SCALE = 1 / 64;
+const WHEEL_ZOOM_PER_PIXEL = 0.002;
+const SIDE_PX = 10;
+
+// The region compared, around the centre, and the blocks its colours are averaged over: the two
+// pictures are 4 % apart in zoom, so a square moves a few pixels at most between them
+const REGION_PX = 256;
+const BLOCK_PX = 32;
+
+// The largest difference allowed between two blocks' mean, per channel, out of 255
+const TOLERANCE = 4;
+
+// The mean colour of each block of the region around the page's centre, in a screenshot: decoded
+// by the browser itself, so no image library is needed
+async function blockMeans(page: Page): Promise<number[]> {
+  const size = page.viewportSize() ?? { width: 0, height: 0 };
+  const png = await page.screenshot({
+    clip: {
+      x: size.width / 2 - REGION_PX / 2,
+      y: size.height / 2 - REGION_PX / 2,
+      width: REGION_PX,
+      height: REGION_PX,
+    },
+  });
+
+  return page.evaluate(
+    async ({ base64, region, block }) => {
+      const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+      const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+      const canvas = new OffscreenCanvas(region, region);
+      const context = canvas.getContext('2d');
+
+      if (!context) {
+        throw new Error('No 2D context');
+      }
+
+      context.drawImage(bitmap, 0, 0, region, region);
+      const { data } = context.getImageData(0, 0, region, region);
+      const means: number[] = [];
+
+      for (let by = 0; by < region; by += block) {
+        for (let bx = 0; bx < region; bx += block) {
+          const sums = [0, 0, 0];
+
+          for (let y = by; y < by + block; y++) {
+            for (let x = bx; x < bx + block; x++) {
+              const at = (y * region + x) * 4;
+              sums[0] = (sums[0] ?? 0) + (data[at] ?? 0);
+              sums[1] = (sums[1] ?? 0) + (data[at + 1] ?? 0);
+              sums[2] = (sums[2] ?? 0) + (data[at + 2] ?? 0);
+            }
+          }
+
+          means.push(...sums.map((sum) => sum / (block * block)));
+        }
+      }
+
+      return means;
+    },
+    { base64: png.toString('base64'), region: REGION_PX, block: BLOCK_PX },
+  );
+}
+
+// Zooms around the centre by `px` of wheel (positive zooms out), once the overlay shows the change
+async function wheel(page: Page, px: number): Promise<void> {
+  const before = await readStats(page);
+  const size = page.viewportSize() ?? { width: 0, height: 0 };
+  await page.mouse.move(size.width / 2, size.height / 2);
+  await page.mouse.wheel(0, px);
+  await expect.poll(async () => (await readStats(page)).scale).not.toBe(before.scale);
+}
+
+// A window small enough that the zoom may go out past 1/64 px per unit: it stops at half the zoom
+// fitting the board, 1/80 px per unit at 450 px for this board's 19 000 units
+test.use({ viewport: { width: 800, height: 450 } });
+
+test.beforeAll(() => {
+  seedBoard(SQUARES);
+});
+
+test.afterAll(() => {
+  seedBoard(E2E_SQUARES);
+});
+
+test('shows the same picture on both sides of the switch to the squares', async ({ page }) => {
+  await page.goto('/?stats');
+  await expect.poll(async () => (await readStats(page)).total).toBe(SQUARES);
+  await expect
+    .poll(async () => {
+      const stats = await readStats(page);
+      return stats.loadedChunks === stats.chunks;
+    })
+    .toBe(true);
+
+  // Just above the switch: the squares
+  const fit = await readStats(page);
+  const above = SWITCH_SCALE * Math.exp(SIDE_PX * WHEEL_ZOOM_PER_PIXEL);
+  await wheel(page, Math.round(Math.log(fit.scale / above) / WHEEL_ZOOM_PER_PIXEL));
+  expect((await readStats(page)).mode).toBe('squares');
+  const squares = await blockMeans(page);
+
+  // Just below: the preview tiles
+  await wheel(page, 2 * SIDE_PX);
+  expect((await readStats(page)).mode).toBe('tiles');
+  const tiles = await blockMeans(page);
+
+  const worst = Math.max(...squares.map((mean, i) => Math.abs(mean - (tiles[i] ?? 0))));
+  test.info().annotations.push({ type: 'largest block difference', description: worst.toFixed(2) });
+  expect(worst).toBeLessThanOrEqual(TOLERANCE);
+});

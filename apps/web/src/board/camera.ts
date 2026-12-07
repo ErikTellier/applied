@@ -1,0 +1,187 @@
+// The view on the board, as pure functions: where it is centred and how much it is zoomed, the
+// passage between screen pixels and board units, moving, zooming toward a point within the
+// limits, fitting the whole board (docs/specs/whiteboard-engine.md, functionality 2 to 5).
+import type { Rect } from './rect.js';
+
+/** The largest zoom: 100 screen pixels per board unit. */
+export const MAX_SCALE = 100;
+
+// The smallest zoom, as a share of the zoom that fits the whole board
+const MIN_SCALE_OF_FIT = 0.5;
+
+// The zoom of a view when there is nothing to fit
+const DEFAULT_SCALE = 1;
+
+/**
+ * View
+ *
+ * Usage:  what the screen shows of the board. A board point (x, y) is drawn at
+ * ((x - centerX) * scale + width / 2, (y - centerY) * scale + height / 2) of the viewport.
+ * Fields:
+ *   - centerX, centerY: the board point at the centre of the screen
+ *   - scale:            screen pixels per board unit
+ */
+export interface View {
+  centerX: number;
+  centerY: number;
+  scale: number;
+}
+
+/**
+ * Viewport
+ *
+ * Usage:  the size of the drawing surface, in CSS pixels.
+ * Fields: width, height
+ */
+export interface Viewport {
+  width: number;
+  height: number;
+}
+
+/**
+ * Point
+ *
+ * Usage:  a point, on the screen (CSS pixels from the top-left corner) or on the board.
+ * Fields: x, y
+ */
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/**
+ * ZoomLimits
+ *
+ * Usage:  the range a view's scale is kept in.
+ * Fields: minScale, maxScale: screen pixels per board unit
+ */
+export interface ZoomLimits {
+  minScale: number;
+  maxScale: number;
+}
+
+/**
+ * screenToBoard
+ *
+ * Args:    view, viewport: the view; point: a screen point
+ * Returns: the board point drawn there
+ */
+export function screenToBoard(view: View, viewport: Viewport, point: Point): Point {
+  return {
+    x: view.centerX + (point.x - viewport.width / 2) / view.scale,
+    y: view.centerY + (point.y - viewport.height / 2) / view.scale,
+  };
+}
+
+/**
+ * boardToScreen
+ *
+ * Args:    view, viewport: the view; point: a board point
+ * Returns: the screen point it is drawn at
+ */
+export function boardToScreen(view: View, viewport: Viewport, point: Point): Point {
+  return {
+    x: (point.x - view.centerX) * view.scale + viewport.width / 2,
+    y: (point.y - view.centerY) * view.scale + viewport.height / 2,
+  };
+}
+
+/**
+ * visibleRect
+ *
+ * Args:    view, viewport: the view
+ * Returns: the board rectangle the screen shows
+ */
+export function visibleRect(view: View, viewport: Viewport): Rect {
+  const topLeft = screenToBoard(view, viewport, { x: 0, y: 0 });
+  const bottomRight = screenToBoard(view, viewport, { x: viewport.width, y: viewport.height });
+
+  return { minX: topLeft.x, minY: topLeft.y, maxX: bottomRight.x, maxY: bottomRight.y };
+}
+
+/**
+ * fitView
+ *
+ * Args:    bounds: the board's bounds, undefined for an empty board; viewport: the screen
+ * Returns: the view showing the whole board, centred, as large as the screen allows (never
+ * beyond MAX_SCALE); for an empty board, the board's origin at DEFAULT_SCALE
+ */
+export function fitView(bounds: Rect | undefined, viewport: Viewport): View {
+  if (!bounds) {
+    return { centerX: 0, centerY: 0, scale: DEFAULT_SCALE };
+  }
+
+  return {
+    centerX: (bounds.minX + bounds.maxX) / 2,
+    centerY: (bounds.minY + bounds.maxY) / 2,
+    scale: Math.min(fitScale(bounds, viewport), MAX_SCALE),
+  };
+}
+
+/**
+ * zoomLimits
+ *
+ * Args:    bounds: the board's bounds, undefined for an empty board; viewport: the screen
+ * Returns: from half the zoom that fits the whole board, to MAX_SCALE
+ */
+export function zoomLimits(bounds: Rect | undefined, viewport: Viewport): ZoomLimits {
+  const fit = bounds ? fitScale(bounds, viewport) : DEFAULT_SCALE;
+
+  return { minScale: Math.min(fit * MIN_SCALE_OF_FIT, MAX_SCALE), maxScale: MAX_SCALE };
+}
+
+/**
+ * zoomAt
+ *
+ * Args:
+ *   - view, viewport: the view
+ *   - point:          the screen point to zoom toward (the pointer)
+ *   - factor:         how much to multiply the scale by (above 1 zooms in)
+ *   - limits:         the range the scale is kept in
+ *
+ * Returns: the zoomed view, the board point under `point` still under it
+ */
+export function zoomAt(
+  view: View,
+  viewport: Viewport,
+  point: Point,
+  factor: number,
+  limits: ZoomLimits,
+): View {
+  const scale = Math.min(Math.max(view.scale * factor, limits.minScale), limits.maxScale);
+  const anchor = screenToBoard(view, viewport, point);
+
+  return {
+    centerX: anchor.x - (point.x - viewport.width / 2) / scale,
+    centerY: anchor.y - (point.y - viewport.height / 2) / scale,
+    scale,
+  };
+}
+
+/**
+ * pan
+ *
+ * Args:    view: the view; dx, dy: how far the pointer moved, in screen pixels
+ * Returns: the view moved so the board follows the pointer exactly
+ */
+export function pan(view: View, dx: number, dy: number): View {
+  return {
+    centerX: view.centerX - dx / view.scale,
+    centerY: view.centerY - dy / view.scale,
+    scale: view.scale,
+  };
+}
+
+/**
+ * fitScale
+ *
+ * Args:    bounds: a board rectangle; viewport: the screen
+ * Returns: the scale at which the rectangle just fits the screen
+ */
+function fitScale(bounds: Rect, viewport: Viewport): number {
+  // A board of one point (a single square has a size, but guard a zero side all the same)
+  const width = Math.max(bounds.maxX - bounds.minX, Number.EPSILON);
+  const height = Math.max(bounds.maxY - bounds.minY, Number.EPSILON);
+
+  return Math.min(viewport.width / width, viewport.height / height);
+}

@@ -1,0 +1,39 @@
+{
+  "name": "@applied/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "description": "What the API and the front exchange: the board's binary formats (the whole board, a chunk) and their codecs.",
+  "type": "module",
+  "exports": {
+    "./board": {
+      "@applied/source": "./src/board.codec.ts",
+      "types": "./dist/board.codec.d.ts",
+      "default": "./dist/board.codec.js"
+    },
+    "./chunk": {
+      "@applied/source": "./src/board.chunk.ts",
+      "types": "./dist/board.chunk.d.ts",
+      "default": "./dist/board.chunk.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsc -p tsconfig.build.json --watch --preserveWatchOutput",
+    "lint": "eslint . --max-warnings=0",
+    "test": "vitest run",
+    "test:cov": "vitest run --coverage",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@applied/eslint-config": "workspace:*",
+    "@applied/typescript-config": "workspace:*",
+    "@vitest/coverage-v8": "^5.1.0",
+    "eslint": "^10.15.0",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.0"
+  }
+}

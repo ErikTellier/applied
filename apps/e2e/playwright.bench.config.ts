@@ -1,0 +1,32 @@
+// Playwright for the benchmark (docs/specs/engine-optimisation.md, criteria 11 to 16): the scripted
+// explorations played headed, on this machine's GPU, in Edge alone: Chrome is not installed and
+// Playwright's headed Chromium does not start here; Firefox was left out (spec, Out of scope).
+// The window must stay visible: a hidden page gets fewer animation frames.
+import { defineConfig, devices } from '@playwright/test';
+import { BENCH_10K, BENCH_1M, serversOf } from './servers.js';
+
+// A test seeds up to a million squares, loads them, then plays 10 s
+const TEST_TIMEOUT_MS = 120_000;
+
+// The window measured, the same in every browser
+const VIEWPORT = { width: 1280, height: 800 };
+
+export default defineConfig({
+  testDir: './bench',
+  testMatch: '**/*.bench.ts',
+  fullyParallel: false,
+  workers: 1,
+  forbidOnly: true,
+  retries: 0,
+  timeout: TEST_TIMEOUT_MS,
+  reporter: [['list']],
+  use: {
+    headless: false,
+    viewport: VIEWPORT,
+  },
+  projects: [
+    { name: 'edge', use: { ...devices['Desktop Edge'], channel: 'msedge', viewport: VIEWPORT } },
+  ],
+  // A stand a board, each kept: its board seeded by the bench only when missing
+  webServer: [...serversOf(BENCH_10K), ...serversOf(BENCH_1M)],
+});

@@ -1,0 +1,9 @@
+# The workspace: the apps (apps/*) and what they share (packages/*), and pnpm's settings.
+packages:
+  - 'apps/*'
+  - 'packages/*'
+
+# The supply chain: a version is taken one day after it is published, and an install script runs
+# only when allowed below by name, any other fails the install
+minimumReleaseAge: 1440
+strictDepBuilds: true

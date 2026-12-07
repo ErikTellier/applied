@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Applied</title>
+    <!-- The bootstrap, as a game's loader: the board's description asked for while the page's
+         JavaScript downloads, then its preview atlas as soon as the description names its
+         version, decoded off the main thread at once (the page finds it ready, instead of
+         decoding it once WebGL is up); each taken once by the client (src/api/client.ts) -->
+    <script>
+      window.boardDescription = fetch('/v1/board');
+      window.boardPreview = window.boardDescription
+        .then(function (response) {
+          return response.ok ? response.clone().json() : {};
+        })
+        .then(function (board) {
+          if (!board.version) {
+            return undefined;
+          }
+
+          var path = '/v1/board/' + board.version + '/preview.png';
+
+          return fetch(path)
+            .then(function (response) {
+              return response.ok ? response.blob() : Promise.reject(new Error(path));
+            })
+            .then(function (blob) {
+              return createImageBitmap(blob);
+            })
+            .then(function (image) {
+              return { path: path, image: image };
+            });
+        });
+      window.boardDescription.catch(function () {});
+      window.boardPreview.catch(function () {});
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
