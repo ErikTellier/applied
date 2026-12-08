@@ -44,7 +44,9 @@ export interface KeyInput {
  *   - zoom:    zoom by `factor` (above 1 zooms in) toward `point`
  *   - leftPans: whether the left button drags the view (the Hand tool)
  *   - press:   the left button pressed (no Space held, no Hand tool), with Shift or not
- *   - move:    the pointer moved over the board, or while the left button is held
+ *   - move:    the pointer moved over the board, or while the left button is held, with Shift
+ *              and Alt or not; again at the last place when Alt is pressed or released while
+ *              the left button is held (docs/specs/snap-guides.md)
  *   - release: the left button released
  *   - doubleClick: the left button clicked twice (the browser's double click)
  *   - leave:   the pointer left the board, no button held
@@ -60,7 +62,7 @@ export interface ControlHandlers {
   zoom: (point: Point, factor: number) => void;
   leftPans: () => boolean;
   press: (point: Point, shift: boolean) => void;
-  move: (point: Point, shift: boolean) => void;
+  move: (point: Point, shift: boolean, alt: boolean) => void;
   release: (point: Point, shift: boolean) => void;
   doubleClick: (point: Point) => void;
   leave: () => void;
@@ -84,6 +86,8 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
   let dragging: { id: number; x: number; y: number } | undefined;
   let selecting: number | undefined;
   let space = false;
+  // The pointer's last place over the board, for a gesture moved again by Alt
+  let last: Point | undefined;
 
   const pointOf = (event: MouseEvent): Point => {
     const rect = canvas.getBoundingClientRect();
@@ -122,6 +126,7 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
       capture(event.pointerId);
     } else if (event.button === LEFT) {
       selecting = event.pointerId;
+      last = pointOf(event);
       capture(event.pointerId);
       handlers.press(pointOf(event), event.shiftKey);
     }
@@ -140,7 +145,8 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
     }
 
     if (selecting === undefined || selecting === event.pointerId) {
-      handlers.move(pointOf(event), event.shiftKey);
+      last = pointOf(event);
+      handlers.move(last, event.shiftKey, event.altKey);
       showCursor();
     }
   };
@@ -182,7 +188,24 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
     handlers.pan(-dx, -dy);
   };
 
+  // Alt pressed or released during a press: the gesture moved again, snapping or not; the
+  // browser's own use of Alt (its menu) prevented
+  const onAlt = (event: KeyboardEvent): boolean => {
+    if (event.key !== 'Alt' || selecting === undefined || !last) {
+      return false;
+    }
+
+    event.preventDefault();
+    handlers.move(last, event.shiftKey, event.type === 'keydown');
+    showCursor();
+    return true;
+  };
+
   const onKeyDown = (event: KeyboardEvent): void => {
+    if (onAlt(event)) {
+      return;
+    }
+
     if (event.key === ' ') {
       // Space would scroll the page
       event.preventDefault();
@@ -205,6 +228,10 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
   };
 
   const onKeyUp = (event: KeyboardEvent): void => {
+    if (onAlt(event)) {
+      return;
+    }
+
     if (event.key === ' ') {
       space = false;
       showCursor();

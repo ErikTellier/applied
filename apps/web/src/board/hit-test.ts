@@ -178,12 +178,13 @@ export interface Met extends Hit {
 /**
  * bricksMeeting
  *
- * Args:    source: the bricks; rect: a board rectangle
+ * Args:    source: the bricks; rect: a board rectangle; limit: past this many, the reading stops
+ *          (a chunk at a time) and what was found so far is returned, more than `limit`
  * Returns: the bricks whose rectangles meet it (an edge shared included), in no given order: the
  * chunks it meets and those left of and above them (a brick overhangs its chunk), every one of
  * their bricks read, then the live ones; a hidden baked copy left out (docs/specs/html-texts.md)
  */
-export function bricksMeeting(source: HitSource, rect: Rect): Met[] {
+export function bricksMeeting(source: HitSource, rect: Rect, limit = Infinity): Met[] {
   const found: Met[] = [];
   const minCx = Math.floor(rect.minX / CHUNK_SIZE) - 1;
   const maxCx = Math.floor(rect.maxX / CHUNK_SIZE);
@@ -196,6 +197,10 @@ export function bricksMeeting(source: HitSource, rect: Rect): Met[] {
 
       if (chunk) {
         meetingInChunk(chunk, rect, found);
+
+        if (found.length > limit) {
+          return found;
+        }
       }
     }
   }

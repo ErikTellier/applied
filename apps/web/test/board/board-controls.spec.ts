@@ -4,7 +4,8 @@
 // drag the view, a left drag goes to the selection, the keys too; with the Hand tool, a left drag
 // drags the view (interface-shell.md); the wheel's zoom is the same for the same distance whatever
 // its unit. The browser's copy, cut and paste on the board go to the engine
-// (docs/specs/copy-paste.md).
+// (docs/specs/copy-paste.md). Alt pressed or released during a drag moves it again
+// (docs/specs/snap-guides.md).
 import {
   attachControls,
   wheelFactor,
@@ -94,9 +95,29 @@ describe('attachControls', () => {
     pointer('pointerup', 30, 40, { button: 0 });
 
     expect(handlers.press).toHaveBeenCalledWith({ x: 10, y: 20 }, true);
-    expect(handlers.move).toHaveBeenCalledWith({ x: 30, y: 40 }, false);
+    expect(handlers.move).toHaveBeenCalledWith({ x: 30, y: 40 }, false, false);
     expect(handlers.release).toHaveBeenCalledWith({ x: 30, y: 40 }, false);
     expect(handlers.pan).not.toHaveBeenCalled();
+  });
+
+  it('moves a drag again at its last place when Alt is pressed or released, not otherwise', () => {
+    const { handlers, pointer, key } = setup();
+
+    // No drag: Alt is the browser's
+    expect(key('keydown', 'Alt', { altKey: true }).defaultPrevented).toBe(false);
+    expect(handlers.move).not.toHaveBeenCalled();
+
+    pointer('pointerdown', 10, 20, { button: 0 });
+    pointer('pointermove', 30, 40, { buttons: 1, altKey: true });
+    expect(handlers.move).toHaveBeenLastCalledWith({ x: 30, y: 40 }, false, true);
+
+    expect(key('keyup', 'Alt').defaultPrevented).toBe(true);
+    expect(handlers.move).toHaveBeenLastCalledWith({ x: 30, y: 40 }, false, false);
+    expect(key('keydown', 'Alt', { altKey: true }).defaultPrevented).toBe(true);
+    expect(handlers.move).toHaveBeenLastCalledWith({ x: 30, y: 40 }, false, true);
+    // Only the first Alt, outside the drag, went to the keys
+    expect(handlers.key).toHaveBeenCalledTimes(1);
+    pointer('pointerup', 30, 40, { button: 0 });
   });
 
   it('passes a double click of the left button on, where it was', () => {

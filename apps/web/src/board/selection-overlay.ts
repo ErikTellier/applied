@@ -7,13 +7,16 @@
 // selection, the bricks or the view changed; the size label a Text in Inter. The selected
 // bricks' frames have their own Graphics, which a drag or a pan only moves: PixiJS lays a
 // stroke's triangles out again whenever its Graphics changes, and the thousand frames of a drag
-// cost 7 ms a frame laid out again (docs/specs/selection.md, As built).
+// cost 7 ms a frame laid out again (docs/specs/selection.md, As built). Under them, the guides
+// of a move or a resize snapped (docs/specs/snap-guides.md): their own Graphics, drawn again
+// with the gesture.
 import { Container, Graphics, Text } from 'pixi.js';
 import { BORDER_WIDTHS, BRICK_BORDER_COLOR, BRICK_FILLS } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
-import { boardToScreen, type View, type Viewport } from './camera.js';
+import { boardToScreen, type Point, type View, type Viewport } from './camera.js';
 import { SQUARES_MIN_SCALE } from './levels.js';
 import { FRAME_OFFSET_PX, HANDLES, type Selection } from './selection.js';
+import { GUIDE_COLOR, type Guide } from './snap.js';
 
 // The design's colours
 const SELECTED = 0x2563eb;
@@ -43,6 +46,9 @@ const LABEL_FONT_PX = 11;
 // The selection rectangle's fill opacity
 const RECT_ALPHA = 0.08;
 
+// The size of a guide's crosses, in pixels
+const GUIDE_MARK_PX = 5;
+
 // Two places closer than this, in pixels, are the same: a frame moved with the others
 const SAME_PX = 1e-6;
 
@@ -65,6 +71,7 @@ export interface OverlayBricks {
 export class SelectionOverlay {
   readonly layer = new Container();
   private readonly graphics = new Graphics();
+  private readonly guides = new Graphics();
   // The frames, and the rectangles and corners they were built with (x, y, width, height each)
   private readonly frames = new Graphics();
   private framesBuilt = new Float64Array(0);
@@ -79,7 +86,7 @@ export class SelectionOverlay {
 
   constructor(onFont: () => void) {
     this.label.addChild(this.labelBack, this.labelText);
-    this.layer.addChild(this.frames, this.graphics, this.label);
+    this.layer.addChild(this.guides, this.frames, this.graphics, this.label);
     this.label.visible = false;
     // The label in Inter once loaded (the bricks load it too)
     void document.fonts.load(`${String(LABEL_FONT_PX)}px Inter`).then(() => {
@@ -168,6 +175,8 @@ export class SelectionOverlay {
       any = true;
     }
 
+    any = this.drawGuides(selection.guides, view, viewport) || any;
+
     // Each brick's frame, and the rectangle holding them all
     const frames: ScreenRect[] = [];
 
@@ -253,6 +262,47 @@ export class SelectionOverlay {
     if (frames.length > 1) {
       frame(g, { x: minX, y: minY, width: maxX - minX, height: maxY - minY }, radius);
     }
+  }
+
+  // Each guide: a line of 1 pixel along the line shared, a cross at each end of every brick on it
+  private drawGuides(guides: readonly Guide[], view: View, viewport: Viewport): boolean {
+    const g = this.guides.clear();
+
+    for (const guide of guides) {
+      // The line on the middle of a pixel, sharp; the ends along it
+      const point = (along: number): Point =>
+        boardToScreen(
+          view,
+          viewport,
+          guide.axis === 'x' ? { x: guide.at, y: along } : { x: along, y: guide.at },
+        );
+      const from = point(guide.from);
+      const to = point(guide.to);
+      const across = Math.round(guide.axis === 'x' ? from.x : from.y) + 0.5;
+
+      if (guide.axis === 'x') {
+        g.moveTo(across, from.y).lineTo(across, to.y);
+      } else {
+        g.moveTo(from.x, across).lineTo(to.x, across);
+      }
+
+      for (const mark of guide.marks) {
+        const at = point(mark);
+        const x = guide.axis === 'x' ? across : at.x;
+        const y = guide.axis === 'x' ? at.y : across;
+        const half = GUIDE_MARK_PX / 2;
+        g.moveTo(x - half, y - half)
+          .lineTo(x + half, y + half)
+          .moveTo(x - half, y + half)
+          .lineTo(x + half, y - half);
+      }
+    }
+
+    if (guides.length > 0) {
+      g.stroke({ width: 1, color: GUIDE_COLOR });
+    }
+
+    return guides.length > 0;
   }
 
   // The eight handles, centred on the frame's line, its corners and the middles of its sides

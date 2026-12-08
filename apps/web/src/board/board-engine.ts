@@ -189,12 +189,23 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   renderer.onShell();
 
   // A pointer's place, as the tools read it
-  const input = (point: Point, shift: boolean): PointerInput => ({
-    screen: point,
-    board: screenToBoard(view, renderer.viewport, point),
-    scale: view.scale,
-    shift,
-  });
+  // (the board's rectangle on the screen given: a move or a resize snaps to the bricks there)
+  const input = (point: Point, shift: boolean, alt = false): PointerInput => {
+    const topLeft = screenToBoard(view, renderer.viewport, { x: 0, y: 0 });
+    const bottomRight = screenToBoard(view, renderer.viewport, {
+      x: renderer.viewport.width,
+      y: renderer.viewport.height,
+    });
+
+    return {
+      screen: point,
+      board: screenToBoard(view, renderer.viewport, point),
+      scale: view.scale,
+      shift,
+      alt,
+      view: { minX: topLeft.x, minY: topLeft.y, maxX: bottomRight.x, maxY: bottomRight.y },
+    };
+  };
   // The last place the pointer was seen over the board: the hover follows a scroll or a zoom
   let pointer: { point: Point; shift: boolean } | undefined;
   const moved = (): void => {
@@ -455,13 +466,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         selection.press(input(point, shift));
       }
     },
-    move: (point, shift) => {
+    move: (point, shift, alt) => {
       pointer = { point, shift };
 
       if (shell.get().tool === 'rectangle') {
         creation.move(input(point, shift));
       } else {
-        selection.move(input(point, shift));
+        selection.move(input(point, shift, alt));
       }
     },
     release: (point, shift) => {

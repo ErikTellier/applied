@@ -21,6 +21,9 @@ import { expect, test, type Page, type Request, type TestInfo } from '@playwrigh
 import { BENCH_10K, BENCH_1M, seedBoard, type Stand } from '../servers.js';
 import { query } from '../support/board-view.js';
 
+// The bricks nearest the centre left out of the drag of snap-guides.md 7, to snap to
+const SNAP_NEIGHBOURS_LEFT = 200;
+
 // The renderer's marks (apps/web/src/board/board-renderer.ts)
 const PREVIEW_MARK = 'board:preview';
 const SQUARES_MARK = 'board:squares';
@@ -925,6 +928,8 @@ interface Selected {
 interface SelectionHook {
   selected: Set<string>;
   hovered: string | undefined;
+  // The alignment guides of the gesture under way (docs/specs/snap-guides.md)
+  guides: readonly unknown[];
   version: number;
   drawnVersion: number;
 }
@@ -1638,6 +1643,7 @@ async function htmlDragFrames(
   selected: number;
   htmlTexts: number;
   drawMean: number;
+  guided: number;
 }> {
   return page.evaluate(
     async (options) => {
@@ -1715,6 +1721,7 @@ async function htmlDragFrames(
 
       const pressed = start;
       let missed = 0;
+      let guided = 0;
       let moved: number | undefined;
       pointer('pointerdown', pressed.x, pressed.y);
       const frames = await new Promise<number[]>((resolve) => {
@@ -1737,6 +1744,7 @@ async function htmlDragFrames(
               pressed.y + (1 - Math.cos(angle)) * options.radius,
             );
             moved = editor.edits;
+            guided += selection.guides.length > 0 ? 1 : 0;
             frame += 1;
 
             if (now - first >= options.duration) {
@@ -1757,6 +1765,7 @@ async function htmlDragFrames(
         selected: selection.selected.size,
         htmlTexts: stat('htmlTexts', 'data-value'),
         drawMean: stat('draw-ms', 'data-mean'),
+        guided,
       };
     },
     { keys, radius: PAN_RADIUS_PX, duration: PLAY_MS },
@@ -1977,5 +1986,55 @@ test('copy-paste.md 8: 1 000 copied and pasted on 1 000 000', async ({ page }, t
       ).__selection.deleteSelected();
     });
     await putBack(page, BENCH_1M, []);
+  }
+});
+
+test('snap-guides.md 7: 1 000 selected dragged at zoom 100 %, snapping, on 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+  const stat = async (name: string, attribute: string): Promise<number> =>
+    Number(await page.locator(`[data-stat="${name}"]`).getAttribute(attribute));
+
+  // Zoom 100 % on the board's centre
+  await page.mouse.move(640, 400);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(
+    0,
+    Math.round(Math.log(await stat('scale', 'data-scale')) / WHEEL_ZOOM_PER_PIXEL),
+  );
+  await page.keyboard.up('Control');
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(500);
+
+  // The brick at the centre and 999 beyond the 200 nearest: the screen's other bricks are the
+  // neighbours the drag snaps to
+  const near = await nearestBricks(
+    BENCH_1M,
+    await stat('center', 'data-x'),
+    await stat('center', 'data-y'),
+    LIVE_BATCH + SNAP_NEIGHBOURS_LEFT,
+  );
+  const dragged = [...near.slice(0, 1), ...near.slice(SNAP_NEIGHBOURS_LEFT + 1)];
+  const measured = await htmlDragFrames(
+    page,
+    dragged.map((placed) => `#${String(placed.id)}`),
+  );
+
+  try {
+    const frames = summarize(measured.frames);
+    record(
+      testInfo,
+      `snap-guides 7. 1 000 000 at 100 %: ${String(measured.selected)} selected, dragged, snapping`,
+      `${describeFrames(frames)}, ${String(measured.missed)} moves not drawn at the next frame, guides shown on ${String(measured.guided)} of ${String(frames.count)} frames`,
+    );
+    expectSmooth(frames);
+    expect.soft(measured.selected).toBe(LIVE_BATCH);
+    expect.soft(measured.missed).toBe(0);
+    expect.soft(measured.guided).toBeGreaterThan(0);
+  } finally {
+    await putBack(page, BENCH_1M, dragged);
   }
 });

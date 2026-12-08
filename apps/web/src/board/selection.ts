@@ -5,14 +5,25 @@
 // text changed as typed, the brick growing to hold it, closed by Escape or a press elsewhere. Pure
 // logic: it reads the bricks through hit testing and the editing API, changes them through
 // `apply` only, and says when the overlay is to be drawn again; the controls feed it the
-// pointer's and the keyboard's events.
+// pointer's and the keyboard's events. A move or a resize snaps to the bricks around it on the
+// screen, guides showing each alignment (docs/specs/snap-guides.md).
 import { MAX_BRICK_SIDE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
 import type { EditChange } from './board-editor.js';
 import type { Point } from './camera.js';
-import { brickAt, bricksWithin, MAX_SELECTED, type HitSource } from './hit-test.js';
+import { brickAt, bricksMeeting, bricksWithin, MAX_SELECTED, type HitSource } from './hit-test.js';
 import { SQUARES_MIN_SCALE } from './levels.js';
 import type { Rect } from './rect.js';
+import {
+  MAX_SNAP_NEIGHBOURS,
+  NO_LINES,
+  SNAP_PX,
+  snapLines,
+  snapMove,
+  snapResize,
+  type Guide,
+  type SnapLines,
+} from './snap.js';
 import { textHeight, type Measure } from './text-layout.js';
 
 /** How far the pointer moves, in screen pixels, before a press becomes a drag. */
@@ -51,12 +62,17 @@ export const HANDLES: readonly Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw'
  *   - board:  where, on the board
  *   - scale:  the view's zoom, screen pixels per board unit
  *   - shift:  whether Shift is held
+ *   - alt:    whether Alt is held: a move or a resize then snaps to nothing
+ *   - view:   the board's rectangle the screen shows: the neighbours a gesture snaps to are
+ *             there (none without it)
  */
 export interface PointerInput {
   screen: Point;
   board: Point;
   scale: number;
   shift: boolean;
+  alt?: boolean;
+  view?: Rect;
 }
 
 /**
@@ -86,9 +102,23 @@ type Gesture =
       // What a release without moving does: the brick pressed selected alone, or taken out
       click: { key: string; then: 'alone' | 'out' } | undefined;
       starts: Map<string, { x: number; y: number }>;
+      // The common frame of the bricks moved at the press, and the lines they snap to, read at
+      // the first move past the threshold
+      box?: Rect | undefined;
+      lines?: SnapLines;
+      guides: Guide[];
     }
   | { kind: 'rect'; press: Point; moved: boolean; from: Point; to: Point; shift: boolean }
-  | { kind: 'resize'; press: Point; moved: boolean; key: string; handle: Handle; start: Rect };
+  | {
+      kind: 'resize';
+      press: Point;
+      moved: boolean;
+      key: string;
+      handle: Handle;
+      start: Rect;
+      lines?: SnapLines;
+      guides: Guide[];
+    };
 
 /**
  * Selection
@@ -142,6 +172,12 @@ export class Selection {
     return gesture.kind === 'rect' && gesture.moved ? rectOf(gesture.from, gesture.to) : undefined;
   }
 
+  /** The guides of the move or the resize under way, in board units. */
+  get guides(): readonly Guide[] {
+    const gesture = this.gesture;
+    return gesture.kind === 'move' || gesture.kind === 'resize' ? gesture.guides : [];
+  }
+
   /** The brick selected alone, whose handles are drawn, if any. */
   get alone(): string | undefined {
     return this.selected.size === 1 ? this.selected.values().next().value : undefined;
@@ -171,7 +207,7 @@ export class Selection {
     const handle = this.handleAt(input);
 
     if (handle) {
-      this.gesture = { kind: 'resize', press: input.screen, moved: false, ...handle };
+      this.gesture = { kind: 'resize', press: input.screen, moved: false, ...handle, guides: [] };
       this.editor.begin?.();
       this.setHovered(undefined);
       return;
@@ -214,7 +250,7 @@ export class Selection {
       }
     }
 
-    this.gesture = { kind: 'move', press: input.screen, moved: false, click, starts };
+    this.gesture = { kind: 'move', press: input.screen, moved: false, click, starts, guides: [] };
     this.editor.begin?.();
     this.setHovered(undefined);
     this.changed();
@@ -244,16 +280,34 @@ export class Selection {
       }
 
       gesture.moved = true;
+
+      if (gesture.kind === 'move') {
+        gesture.box = this.boxOf([...gesture.starts.keys()]);
+        gesture.lines = this.neighbours(input.view, gesture.starts);
+      } else if (gesture.kind === 'resize') {
+        gesture.lines = this.neighbours(input.view, new Set([gesture.key]));
+      }
     }
 
     const dx = (input.screen.x - gesture.press.x) / input.scale;
     const dy = (input.screen.y - gesture.press.y) / input.scale;
+    // The reach in board units; none with Alt held
+    const reach = input.alt ? -1 : SNAP_PX / input.scale;
 
     if (gesture.kind === 'move') {
       this.cursor = 'move';
-      this.moveFrom(gesture.starts, dx, dy);
+      gesture.guides = this.moveFrom(gesture.starts, dx, dy, gesture.box, gesture.lines, reach);
     } else if (gesture.kind === 'resize') {
-      this.resizeFrom(gesture.key, gesture.handle, gesture.start, dx, dy, input.shift);
+      gesture.guides = this.resizeFrom(
+        gesture.key,
+        gesture.handle,
+        gesture.start,
+        dx,
+        dy,
+        input.shift,
+        gesture.lines,
+        reach,
+      );
     } else {
       gesture.to = input.board;
       this.changed();
@@ -639,7 +693,16 @@ export class Selection {
   }
 
   // Each brick moved by (dx, dy) from where it started, the move stopped at the board's extent
-  private moveFrom(starts: Map<string, { x: number; y: number }>, dx: number, dy: number): void {
+  // The selection moved by (dx, dy) from its press, within the board's extent; snapped, when lines
+  // are given, by its common frame at the press (box); the guides of that snap
+  private moveFrom(
+    starts: Map<string, { x: number; y: number }>,
+    dx: number,
+    dy: number,
+    box?: Rect,
+    lines?: SnapLines,
+    reach = -1,
+  ): Guide[] {
     let minDx = -Infinity;
     let maxDx = Infinity;
     let minDy = -Infinity;
@@ -653,11 +716,19 @@ export class Selection {
       maxDy = Math.min(maxDy, MAX_CORNER - start.y);
     }
 
-    const mx = clamp(dx, minDx, maxDx);
-    const my = clamp(dy, minDy, maxDy);
+    const snap =
+      box && lines && reach >= 0
+        ? snapMove(
+            { minX: box.minX + dx, minY: box.minY + dy, maxX: box.maxX + dx, maxY: box.maxY + dy },
+            lines,
+            reach,
+          )
+        : undefined;
+    const mx = clamp(dx + (snap?.dx ?? 0), minDx, maxDx);
+    const my = clamp(dy + (snap?.dy ?? 0), minDy, maxDy);
 
     if (bricks.length === 0) {
-      return;
+      return [];
     }
 
     this.editor.apply(
@@ -668,10 +739,12 @@ export class Selection {
       })),
     );
     this.changed();
+    return snap?.guides ?? [];
   }
 
   // The brick resized by a handle moved by (dx, dy) from the press: its opposite side or corner
-  // in place, each side within the brick's limits; Shift on a corner keeps its ratio
+  // in place, each side within the brick's limits; Shift on a corner keeps its ratio, and then
+  // snaps to nothing; otherwise the sides moved snap to the lines given; the guides of that snap
   private resizeFrom(
     key: string,
     handle: Handle,
@@ -679,16 +752,84 @@ export class Selection {
     dx: number,
     dy: number,
     keepRatio: boolean,
-  ): void {
+    lines?: SnapLines,
+    reach = -1,
+  ): Guide[] {
     if (!this.editor.fieldsOf(key)) {
       this.gesture = { kind: 'none' };
-      return;
+      return [];
     }
 
-    const next = resized(start, handle, dx, dy, keepRatio);
+    let next = resized(start, handle, dx, dy, keepRatio);
+    const corner = handle.length === 2;
+    let guides: Guide[] = [];
+
+    if (lines && reach >= 0 && !(keepRatio && corner)) {
+      const snapped = snapResize(
+        {
+          minX: next.x,
+          minY: next.y,
+          maxX: next.x + next.width,
+          maxY: next.y + next.height,
+        },
+        handle,
+        lines,
+        reach,
+      );
+      const r = snapped.rect;
+      next = { x: r.minX, y: r.minY, width: r.maxX - r.minX, height: r.maxY - r.minY };
+      guides = snapped.guides;
+    }
+
     this.cursor = `${handle}-resize`;
     this.editor.apply([{ op: 'update', id: target(key), fields: next }]);
     this.changed();
+    return guides;
+  }
+
+  // The common frame of these bricks, as they are now
+  private boxOf(keys: string[]): Rect | undefined {
+    let box: Rect | undefined;
+
+    for (const key of keys) {
+      const f = this.editor.fieldsOf(key);
+
+      if (f) {
+        box = {
+          minX: Math.min(box?.minX ?? Infinity, f.x),
+          minY: Math.min(box?.minY ?? Infinity, f.y),
+          maxX: Math.max(box?.maxX ?? -Infinity, f.x + f.width),
+          maxY: Math.max(box?.maxY ?? -Infinity, f.y + f.height),
+        };
+      }
+    }
+
+    return box;
+  }
+
+  // The lines of the bricks on the screen, those of the gesture left out; none without the
+  // screen's rectangle, or with more than MAX_SNAP_NEIGHBOURS there
+  private neighbours(view: Rect | undefined, moved: { has: (key: string) => boolean }): SnapLines {
+    if (!view) {
+      return NO_LINES;
+    }
+
+    const met = bricksMeeting(this.source, view, MAX_SNAP_NEIGHBOURS + MAX_SELECTED);
+
+    if (met.length > MAX_SNAP_NEIGHBOURS + MAX_SELECTED) {
+      return NO_LINES;
+    }
+
+    const rects = met
+      .filter((brick) => !moved.has(brick.key))
+      .map((brick) => ({
+        minX: brick.x,
+        minY: brick.y,
+        maxX: brick.x + brick.width,
+        maxY: brick.y + brick.height,
+      }));
+
+    return rects.length > MAX_SNAP_NEIGHBOURS ? NO_LINES : snapLines(rects);
   }
 
   private add(keys: string[]): void {
