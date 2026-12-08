@@ -9,6 +9,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type { BoardDescription } from '../../src/api/client.js';
 import { BoardEditor } from '../../src/board/board-editor.js';
 import type { BoardEngine } from '../../src/board/board-engine.js';
+import { History } from '../../src/board/history.js';
 import { InspectorStore } from '../../src/board/inspector-state.js';
 import { LiveLayer } from '../../src/board/live-layer.js';
 import { Selection } from '../../src/board/selection.js';
@@ -65,6 +66,7 @@ function fakeEngine(): BoardEngine {
       title: 'Architecture du paiement',
     }),
     inspector: new InspectorStore(),
+    history: new History(editor),
     pointer: undefined,
     viewport: { width: 1280, height: 800 },
     description: BOARD,
@@ -78,6 +80,8 @@ function fakeEngine(): BoardEngine {
     edit: vi.fn(),
     duplicate: vi.fn(),
     removeSelected: vi.fn(),
+    undo: vi.fn(),
+    redo: vi.fn(),
     focus: vi.fn(),
     stop: vi.fn(),
   };

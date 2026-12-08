@@ -52,6 +52,7 @@ function sectionsOf(
     retry: editor.retry,
     lastSyncAt: engine.lastSyncAt,
     pollFailing: engine.pollFailing,
+    history: { undo: engine.history.undoCount, redo: engine.history.redoCount },
     board: { version: description.version, seq: description.seq, baked: description.baked },
     tool: shell.tool,
     selected: selection.selected.size,

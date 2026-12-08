@@ -70,6 +70,10 @@ export interface SelectionEditor {
   hold: (key: string) => boolean;
   release: (key: string) => void;
   renamed?: (key: string) => string | undefined;
+  /** A step of the history opened and closed (docs/specs/undo-redo.md): the changes between
+   * are undone as one. */
+  begin?: () => void;
+  end?: () => void;
 }
 
 // The gesture under way, from its press (on the screen) on
@@ -168,6 +172,7 @@ export class Selection {
 
     if (handle) {
       this.gesture = { kind: 'resize', press: input.screen, moved: false, ...handle };
+      this.editor.begin?.();
       this.setHovered(undefined);
       return;
     }
@@ -210,6 +215,7 @@ export class Selection {
     }
 
     this.gesture = { kind: 'move', press: input.screen, moved: false, click, starts };
+    this.editor.begin?.();
     this.setHovered(undefined);
     this.changed();
   }
@@ -265,6 +271,11 @@ export class Selection {
   release(input: PointerInput): void {
     const gesture = this.gesture;
     this.gesture = { kind: 'none' };
+
+    // A drag or a resize: one step of the history, from its press
+    if (gesture.kind === 'move' || gesture.kind === 'resize') {
+      this.editor.end?.();
+    }
 
     if (gesture.kind === 'rect') {
       if (gesture.moved) {
@@ -333,6 +344,11 @@ export class Selection {
    */
   selectOnly(keys: string[]): void {
     this.close();
+
+    if (this.gesture.kind === 'move' || this.gesture.kind === 'resize') {
+      this.editor.end?.();
+    }
+
     this.gesture = { kind: 'none' };
     this.selected.clear();
     this.add(keys);
@@ -378,6 +394,8 @@ export class Selection {
 
     this.gesture = { kind: 'none' };
     this.editing = key;
+    // The text, from its opening to its closing: one step of the history
+    this.editor.begin?.();
     this.setHovered(undefined);
     this.changed();
     return true;
@@ -426,6 +444,7 @@ export class Selection {
     }
 
     this.editing = undefined;
+    this.editor.end?.();
     this.editor.release(key);
     this.changed();
   }

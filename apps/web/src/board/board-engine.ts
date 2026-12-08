@@ -3,7 +3,7 @@
 // the keys given to the active tool: the selection (docs/specs/selection.md), the hand, the
 // creation of a brick (docs/specs/interface-shell.md); the view zoomed by the shell's buttons; and
 // what the shell shows, kept in its store; the inspector's state, presses, duplicates and deletion
-// (docs/specs/inspector.md).
+// (docs/specs/inspector.md); undo and redo of the page's own changes (docs/specs/undo-redo.md).
 import { attachControls, type KeyInput } from './board-controls.js';
 import type { BoardEditor } from './board-editor.js';
 import { BoardRenderer, boundsOf, type RenderStats } from './board-renderer.js';
@@ -23,6 +23,7 @@ import {
   type InspectorProperty,
   type Picked,
 } from './inspector-edits.js';
+import type { History } from './history.js';
 import { InspectorStore, inspectorStateOf } from './inspector-state.js';
 import type { PointerInput, Selection } from './selection.js';
 import { saveStateOf, ShellStore, zoomPercent, type Tool } from './shell-store.js';
@@ -45,6 +46,7 @@ const TOOL_KEYS: Record<string, Tool> = { v: 'select', h: 'hand', r: 'rectangle'
  *   - selection: the bricks selected and hovered (docs/specs/selection.md)
  *   - shell:     what the shell shows (docs/specs/interface-shell.md)
  *   - inspector: what the inspector shows, undefined while hidden (docs/specs/inspector.md)
+ *   - history:   the page's own changes, in steps (docs/specs/undo-redo.md)
  *   - pointer:   the board point under the pointer, undefined off the board
  *   - viewport:  the board's size on the screen, in CSS pixels
  *   - description, lastSyncAt, pollFailing: the board's description last read, when, and
@@ -55,6 +57,7 @@ const TOOL_KEYS: Record<string, Tool> = { v: 'select', h: 'hand', r: 'rectangle'
  *   - rename:    the board's title saved; rejects, the title given back, when it is refused
  *   - edit:      sets a property of the bricks selected, one change per brick that differs
  *   - duplicate: copies the bricks selected, the copies selected; removeSelected: deletes them
+ *   - undo, redo: the last step undone, or redone; its bricks selected
  *   - focus:     gives the keyboard back to the board
  *   - stop:      removes the controls and the canvas, frees the GPU
  */
@@ -65,6 +68,7 @@ export interface BoardEngine {
   readonly selection: Selection;
   readonly shell: ShellStore;
   readonly inspector: InspectorStore;
+  readonly history: History;
   readonly pointer: Point | undefined;
   readonly viewport: Viewport;
   readonly description: BoardDescription;
@@ -78,6 +82,8 @@ export interface BoardEngine {
   edit: (property: InspectorProperty, value: number | boolean) => void;
   duplicate: () => void;
   removeSelected: () => void;
+  undo: () => void;
+  redo: () => void;
   focus: () => void;
   stop: () => void;
 }
@@ -106,6 +112,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   const selection = renderer.selection;
   const creation = renderer.creation;
   const editor = renderer.editor;
+  const history = renderer.history;
   const shell = new ShellStore({
     tool: 'select',
     zoom: 100,
@@ -210,7 +217,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const changes = inspectorEdits(picked(), property, value, renderer.measure);
 
     if (changes.length > 0) {
-      editor.apply(changes);
+      history.apply(changes);
     }
   };
 
@@ -220,6 +227,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return;
     }
 
+    // The open text closed first: its step ends, the copies make their own
+    selection.close();
     const copies = duplicates(picked(), nextRef);
 
     if (copies.length === 0) {
@@ -227,7 +236,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     try {
-      editor.apply(copies);
+      history.apply(copies);
     } catch {
       // Out of the board's extent: nothing copied
       return;
@@ -256,7 +265,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const ref = nextRef();
 
     try {
-      editor.apply([{ op: 'create', ref, brick }]);
+      history.apply([{ op: 'create', ref, brick }]);
     } catch {
       // Out of the board's extent: nothing created
       return;
@@ -266,6 +275,31 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     selection.openNew(ref);
   };
 
+  // The last step undone or redone, in one change, its bricks then selected; nothing during a
+  // gesture or with a text open (its field has its own undo)
+  const revert = (way: 'undo' | 'redo'): void => {
+    if (creation.busy || selection.busy || selection.editing !== undefined) {
+      return;
+    }
+
+    const reverted = way === 'undo' ? history.undo(nextRef) : history.redo(nextRef);
+
+    if (!reverted) {
+      return;
+    }
+
+    try {
+      if (reverted.changes.length > 0) {
+        editor.apply(reverted.changes);
+      }
+    } catch {
+      // Refused (out of the board's extent): nothing changed
+      return;
+    }
+
+    selection.selectOnly(reverted.keys.filter((key) => editor.fieldsOf(key)));
+  };
+
   const key = (pressed: KeyInput): boolean => {
     const tool = shell.get().tool;
     const letter = pressed.key.toLowerCase();
@@ -273,6 +307,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     if (pressed.ctrl) {
       if (letter === 'd' && !pressed.shift) {
         duplicate();
+        return true;
+      }
+
+      if (letter === 'z' || letter === 'y') {
+        revert(letter === 'z' && !pressed.shift ? 'undo' : 'redo');
         return true;
       }
 
@@ -380,6 +419,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     selection,
     shell,
     inspector,
+    history,
     get pointer() {
       return pointer ? screenToBoard(view, renderer.viewport, pointer.point) : undefined;
     },
@@ -418,6 +458,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     duplicate,
     removeSelected: () => {
       selection.deleteSelected();
+    },
+    undo: () => {
+      revert('undo');
+    },
+    redo: () => {
+      revert('redo');
     },
     focus: () => {
       renderer.canvas.focus({ preventScroll: true });

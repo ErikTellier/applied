@@ -123,6 +123,7 @@ export interface StatsInput {
   retry: { attempt: number; of: number; at: number } | undefined;
   lastSyncAt: number | undefined;
   pollFailing: boolean;
+  history: { undo: number; redo: number };
   board: { version: number | undefined; seq: number; baked: number };
   tool: Tool;
   selected: number;
@@ -324,6 +325,12 @@ export function statSections(input: StatsInput): StatSection[] {
               : `il y a ${seconds(input.now - input.lastSyncAt)}`) +
             (input.pollFailing ? ' · en échec' : ''),
           stat: 'poll',
+        },
+        {
+          name: 'Historique (annuler / rétablir)',
+          text: `${String(input.history.undo)} / ${String(input.history.redo)}`,
+          stat: 'history',
+          data: { undo: input.history.undo, redo: input.history.redo },
         },
         {
           name: 'Version / seq / cuit',

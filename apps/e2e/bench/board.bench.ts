@@ -1416,111 +1416,146 @@ interface Restyled {
  * inspectorFrames
  *
  * Args:    page: a page opened with ?stats, every chunk loaded, the view still
+ *          undoing: press a fill once, then alternate Ctrl+Z and Ctrl+Maj+Z (undo-redo.md 9)
  * Returns: the bricks of the screen selected by a rectangle (MAX_SELECTED of them), then the
  * frames of PLAY_MS while the inspector's swatches are pressed by their own click(), one a frame,
- * alternating two fills; whether each press was drawn at the frame after it
+ * alternating two fills (or, undoing, the fill undone and redone a frame each, by keys sent to
+ * the canvas); whether each press was drawn at the frame after it
  */
-async function inspectorFrames(page: Page): Promise<Restyled> {
-  return page.evaluate(async (duration) => {
-    const hooks = window as unknown as {
-      __board: Editor & { fieldsOf: (key: string) => { fill: number } | undefined };
-      __selection: SelectionHook;
-    };
-    const editor = hooks.__board;
-    const selection = hooks.__selection;
-    const canvas = document.querySelector('canvas');
-
-    if (!canvas) {
-      throw new Error('No canvas');
-    }
-
-    const rect = canvas.getBoundingClientRect();
-    const centre = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-    const pointer = (type: string, x: number, y: number): void => {
-      canvas.dispatchEvent(
-        new PointerEvent(type, { pointerId: 1, button: 0, clientX: x, clientY: y, bubbles: true }),
-      );
-    };
-
-    // A rectangle from a point of the empty board to the far corner
-    let from: { x: number; y: number } | undefined;
-
-    for (let step = 0; step < 400 && !from; step++) {
-      const point = {
-        x: rect.left + 10 + ((step * 37) % 20) * ((rect.width - 20) / 20),
-        y: rect.top + 10 + Math.floor(step / 20) * ((rect.height - 20) / 20),
+async function inspectorFrames(page: Page, undoing = false): Promise<Restyled> {
+  return page.evaluate(
+    async ([duration, undoing]) => {
+      const hooks = window as unknown as {
+        __board: Editor & { fieldsOf: (key: string) => { fill: number } | undefined };
+        __selection: SelectionHook;
       };
-      pointer('pointermove', point.x, point.y);
+      const editor = hooks.__board;
+      const selection = hooks.__selection;
+      const canvas = document.querySelector('canvas');
 
-      if (selection.hovered === undefined) {
-        from = point;
+      if (!canvas) {
+        throw new Error('No canvas');
       }
-    }
 
-    if (!from) {
-      throw new Error('No empty point on the screen');
-    }
+      const rect = canvas.getBoundingClientRect();
+      const centre = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      const pointer = (type: string, x: number, y: number): void => {
+        canvas.dispatchEvent(
+          new PointerEvent(type, {
+            pointerId: 1,
+            button: 0,
+            clientX: x,
+            clientY: y,
+            bubbles: true,
+          }),
+        );
+      };
 
-    const to = {
-      x: from.x < centre.x ? rect.right - 2 : rect.left + 2,
-      y: from.y < centre.y ? rect.bottom - 2 : rect.top + 2,
-    };
-    pointer('pointerdown', from.x, from.y);
-    pointer('pointermove', (from.x + to.x) / 2, (from.y + to.y) / 2);
-    pointer('pointermove', to.x, to.y);
-    pointer('pointerup', to.x, to.y);
-    pointer('pointerleave', to.x, to.y);
-    const fills = [...selection.selected].flatMap((key) => {
-      const fields = editor.fieldsOf(key);
-      return fields ? [{ id: Number(key.slice(1)), fill: fields.fill }] : [];
-    });
+      // A rectangle from a point of the empty board to the far corner
+      let from: { x: number; y: number } | undefined;
 
-    // The card shown
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    const swatches = ['Remplissage bleu', 'Remplissage vert'].map((name) =>
-      document.querySelector<HTMLButtonElement>(`.inspector [aria-label="${name}"]`),
-    );
-
-    if (swatches.some((swatch) => !swatch)) {
-      throw new Error('No inspector');
-    }
-
-    let missed = 0;
-    let presses = 0;
-    let pressed: number | undefined;
-    const frames = await new Promise<number[]>((resolve) => {
-      const recorded: number[] = [];
-      requestAnimationFrame((first) => {
-        let last = first;
-        const tick = (now: number): void => {
-          recorded.push(now - last);
-          last = now;
-
-          if (pressed !== undefined && editor.drawnEdits < pressed) {
-            missed += 1;
-          }
-
-          swatches[presses % 2]?.click();
-          presses += 1;
-          pressed = editor.edits;
-
-          if (now - first >= duration) {
-            resolve(recorded);
-          } else {
-            requestAnimationFrame(tick);
-          }
+      for (let step = 0; step < 400 && !from; step++) {
+        const point = {
+          x: rect.left + 10 + ((step * 37) % 20) * ((rect.width - 20) / 20),
+          y: rect.top + 10 + Math.floor(step / 20) * ((rect.height - 20) / 20),
         };
-        requestAnimationFrame(tick);
-      });
-    });
+        pointer('pointermove', point.x, point.y);
 
-    return { frames, presses, missed, fills };
-  }, PLAY_MS);
+        if (selection.hovered === undefined) {
+          from = point;
+        }
+      }
+
+      if (!from) {
+        throw new Error('No empty point on the screen');
+      }
+
+      const to = {
+        x: from.x < centre.x ? rect.right - 2 : rect.left + 2,
+        y: from.y < centre.y ? rect.bottom - 2 : rect.top + 2,
+      };
+      pointer('pointerdown', from.x, from.y);
+      pointer('pointermove', (from.x + to.x) / 2, (from.y + to.y) / 2);
+      pointer('pointermove', to.x, to.y);
+      pointer('pointerup', to.x, to.y);
+      pointer('pointerleave', to.x, to.y);
+      const fills = [...selection.selected].flatMap((key) => {
+        const fields = editor.fieldsOf(key);
+        return fields ? [{ id: Number(key.slice(1)), fill: fields.fill }] : [];
+      });
+
+      // The card shown
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const swatches = ['Remplissage bleu', 'Remplissage vert'].map((name) =>
+        document.querySelector<HTMLButtonElement>(`.inspector [aria-label="${name}"]`),
+      );
+
+      if (swatches.some((swatch) => !swatch)) {
+        throw new Error('No inspector');
+      }
+
+      const undoKey = (shift: boolean): void => {
+        canvas.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: shift ? 'Z' : 'z',
+            code: 'KeyZ',
+            ctrlKey: true,
+            shiftKey: shift,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      };
+
+      if (undoing) {
+        // One step to undo and redo: a fill pressed, drawn
+        swatches[0]?.click();
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        canvas.focus();
+      }
+
+      let missed = 0;
+      let presses = 0;
+      let pressed: number | undefined;
+      const frames = await new Promise<number[]>((resolve) => {
+        const recorded: number[] = [];
+        requestAnimationFrame((first) => {
+          let last = first;
+          const tick = (now: number): void => {
+            recorded.push(now - last);
+            last = now;
+
+            if (pressed !== undefined && editor.drawnEdits < pressed) {
+              missed += 1;
+            }
+
+            if (undoing) {
+              undoKey(presses % 2 === 1);
+            } else {
+              swatches[presses % 2]?.click();
+            }
+
+            presses += 1;
+            pressed = editor.edits;
+
+            if (now - first >= duration) {
+              resolve(recorded);
+            } else {
+              requestAnimationFrame(tick);
+            }
+          };
+          requestAnimationFrame(tick);
+        });
+      });
+
+      return { frames, presses, missed, fills };
+    },
+    [PLAY_MS, undoing] as const,
+  );
 }
 
-test('inspector.md 10: a fill pressed every frame on 1 000 selected of 1 000 000', async ({
-  page,
-}, testInfo) => {
+// The inspector's fill, or its undo and redo, every frame on 1 000 selected of 1 000 000
+async function restyleBench(page: Page, testInfo: TestInfo, undoing: boolean): Promise<void> {
   await ensureBoard(BENCH_1M, 1_000_000);
   await page.goto(`${BENCH_1M.baseUrl}/?stats`);
   await markTime(page, SQUARES_MARK);
@@ -1532,14 +1567,16 @@ test('inspector.md 10: a fill pressed every frame on 1 000 selected of 1 000 000
   await page.keyboard.up('Control');
   await page.mouse.move(0, 0);
 
-  const measured = await inspectorFrames(page);
+  const measured = await inspectorFrames(page, undoing);
 
   try {
     const frames = summarize(measured.frames);
     record(
       testInfo,
-      `inspector 10. 1 000 000: ${String(measured.fills.length)} selected, a fill pressed every frame`,
-      `${describeFrames(frames)}, ${String(measured.presses)} presses, ${String(measured.missed)} not drawn at the next frame`,
+      undoing
+        ? `undo-redo 9. 1 000 000: ${String(measured.fills.length)} selected and filled, undone and redone every frame`
+        : `inspector 10. 1 000 000: ${String(measured.fills.length)} selected, a fill pressed every frame`,
+      `${describeFrames(frames)}, ${String(measured.presses)} ${undoing ? 'undos and redos' : 'presses'}, ${String(measured.missed)} not drawn at the next frame`,
     );
     expectSmooth(frames);
     expect.soft(measured.fills.length).toBe(LIVE_BATCH);
@@ -1556,4 +1593,16 @@ test('inspector.md 10: a fill pressed every frame on 1 000 selected of 1 000 000
     }, measured.fills);
     await putBack(page, BENCH_1M, []);
   }
+}
+
+test('inspector.md 10: a fill pressed every frame on 1 000 selected of 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await restyleBench(page, testInfo, false);
+});
+
+test('undo-redo.md 9: undo and redo every frame on 1 000 selected of 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await restyleBench(page, testInfo, true);
 });

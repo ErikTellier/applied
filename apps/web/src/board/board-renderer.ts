@@ -55,6 +55,7 @@ import type { Rect } from './rect.js';
 import { Creation } from './creation.js';
 import { Selection } from './selection.js';
 import { SelectionOverlay } from './selection-overlay.js';
+import { History } from './history.js';
 import { TextEditor } from './text-editor.js';
 import type { Measure } from './text-layout.js';
 
@@ -157,6 +158,9 @@ export class BoardRenderer {
   private readonly live: LiveLayer;
   private liveMesh: Mesh<Geometry, Shader> | undefined;
   readonly editor: BoardEditor;
+  /** The page's own changes, in steps (docs/specs/undo-redo.md): the selection's and the
+   * engine's go through it. */
+  readonly history: History;
   /** The bricks selected and hovered, and the gesture under way (docs/specs/selection.md). */
   readonly selection: Selection;
   /** The brick being drawn with the Rectangle tool (docs/specs/interface-shell.md). */
@@ -210,7 +214,8 @@ export class BoardRenderer {
         throw error;
       }),
     );
-    this.selection = new Selection(this.live, this.editor);
+    this.history = new History(this.editor);
+    this.selection = new Selection(this.live, this.history);
     this.selection.onChange = () => {
       // A text opened takes the keyboard at once, not at the next frame: the keys typed between
       // would go to the board

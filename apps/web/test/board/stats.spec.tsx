@@ -57,6 +57,7 @@ const INPUT: StatsInput = {
   retry: { attempt: 1, of: 3, at: 11_500 },
   lastSyncAt: 8_800,
   pollFailing: false,
+  history: { undo: 3, redo: 1 },
   board: { version: 3, seq: 40, baked: 38 },
   tool: 'select',
   selected: 2,
@@ -153,6 +154,7 @@ describe('statSections', () => {
     expect(text).toContain('Chargement: Mémoire GPU 4.0 Mo (briques 3.0 Mo)');
     expect(text).toContain('Vue: Étendue visible 2560 × 1600 unités');
     expect(text).toContain('Sélection: Survolée #4');
+    expect(text).toContain('Édition et réseau: Historique (annuler / rétablir) 3 / 1');
   });
 });
 
