@@ -9,6 +9,7 @@
 // screen, guides showing each alignment (docs/specs/snap-guides.md).
 import { MAX_BRICK_SIDE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
+import { arrowTarget, isArrowKey, type PageArrow } from './arrows.js';
 import type { EditChange } from './board-editor.js';
 import type { Point } from './camera.js';
 import { brickAt, bricksMeeting, bricksWithin, MAX_SELECTED, type HitSource } from './hit-test.js';
@@ -31,6 +32,9 @@ export const DRAG_THRESHOLD_PX = 3;
 
 /** How far from a handle's centre, or a side's line, in screen pixels, it reacts. */
 export const HANDLE_REACH_PX = 4;
+
+/** How far from an arrow's line a click selects it, in CSS pixels (docs/specs/arrows.md). */
+export const ARROW_REACH_PX = 6;
 
 /** How far outside its brick a selection's frame is drawn, in screen pixels. */
 export const FRAME_OFFSET_PX = 4;
@@ -86,6 +90,12 @@ export interface SelectionEditor {
   hold: (key: string) => boolean;
   release: (key: string) => void;
   renamed?: (key: string) => string | undefined;
+  /** The arrows (docs/specs/arrows.md): one by key, the one whose line is within `reach` of a
+   * point, those a rectangle holds whole, and a batch with the arrows its deletes free. */
+  arrowOf?: (key: string) => PageArrow | undefined;
+  arrowAt?: (x: number, y: number, reach: number) => string | undefined;
+  arrowsWithin?: (rect: Rect) => string[];
+  expand?: (changes: EditChange[]) => EditChange[];
   /** A step of the history opened and closed (docs/specs/undo-redo.md): the changes between
    * are undone as one. */
   begin?: () => void;
@@ -213,9 +223,12 @@ export class Selection {
       return;
     }
 
-    const hit = brickAt(this.source, input.board.x, input.board.y);
+    // An arrow's line first, then the brick under it
+    const hit =
+      this.editor.arrowAt?.(input.board.x, input.board.y, ARROW_REACH_PX / input.scale) ??
+      brickAt(this.source, input.board.x, input.board.y)?.key;
 
-    if (!hit) {
+    if (hit === undefined) {
       this.gesture = {
         kind: 'rect',
         press: input.screen,
@@ -230,14 +243,14 @@ export class Selection {
 
     let click: { key: string; then: 'alone' | 'out' } | undefined;
 
-    if (this.selected.has(hit.key)) {
-      click = { key: hit.key, then: input.shift ? 'out' : 'alone' };
+    if (this.selected.has(hit)) {
+      click = { key: hit, then: input.shift ? 'out' : 'alone' };
     } else {
       if (!input.shift) {
         this.selected.clear();
       }
 
-      this.add([hit.key]);
+      this.add([hit]);
     }
 
     const starts = new Map<string, { x: number; y: number }>();
@@ -337,8 +350,10 @@ export class Selection {
           this.selected.clear();
         }
 
-        const within = bricksWithin(this.source, rectOf(gesture.from, input.board));
+        const rect = rectOf(gesture.from, input.board);
+        const within = bricksWithin(this.source, rect);
         this.add(within.map((hit) => hit.key));
+        this.add(this.editor.arrowsWithin?.(rect) ?? []);
       } else if (!gesture.shift) {
         this.selected.clear();
       }
@@ -423,7 +438,11 @@ export class Selection {
     }
 
     this.editor.apply(
-      [...this.selected].map((selected) => ({ op: 'delete', id: target(selected) })),
+      [...this.selected].map((selected): EditChange =>
+        isArrowKey(selected)
+          ? { op: 'delete', kind: 'arrow', id: arrowTarget(selected) }
+          : { op: 'delete', id: target(selected) },
+      ),
     );
     this.selected.clear();
     this.changed();
@@ -596,6 +615,15 @@ export class Selection {
     }
 
     for (const key of [...this.selected]) {
+      if (isArrowKey(key)) {
+        if (!this.editor.arrowOf?.(key)) {
+          this.selected.delete(key);
+          left = true;
+        }
+
+        continue;
+      }
+
       if (!this.editor.fieldsOf(key)) {
         // A brick created here, baked: selected still, by its id
         const now = this.editor.renamed?.(key);

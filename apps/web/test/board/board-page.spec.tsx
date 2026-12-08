@@ -28,6 +28,8 @@ const BOARD: BoardDescription = {
   chunks: [{ cx: 0, cy: 0, count: 3, rev: 0 }],
   preview: { cx: 0, cy: 0, columns: 2, rows: 2, rev: 0 },
   live: [],
+  arrows: { rev: 0, count: 0 },
+  liveArrows: [],
 };
 
 function fakeEngine(): BoardEngine {

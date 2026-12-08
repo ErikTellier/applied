@@ -45,7 +45,7 @@ const BAKED: BrickFields = {
 
 // A description whose only interest is its live changes
 const described = (live: BoardDescription['live']): BoardDescription =>
-  ({ live }) as unknown as BoardDescription;
+  ({ live, liveArrows: [] }) as unknown as BoardDescription;
 
 beforeEach(() => {
   vi.useFakeTimers();

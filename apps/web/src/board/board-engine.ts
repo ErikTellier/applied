@@ -4,7 +4,9 @@
 // creation of a brick (docs/specs/interface-shell.md); the view zoomed by the shell's buttons; and
 // what the shell shows, kept in its store; the inspector's state, presses, duplicates and deletion
 // (docs/specs/inspector.md); undo and redo of the page's own changes (docs/specs/undo-redo.md);
-// the zoom menu's commands: zoom on the selection, the interface hidden (docs/specs/zoom-menu.md).
+// the zoom menu's commands: zoom on the selection, the interface hidden (docs/specs/zoom-menu.md);
+// the arrows and lines drawn with the A and L tools (docs/specs/arrows.md).
+import { HEAD_END } from '@applied/contracts/arrow';
 import { attachControls, type KeyInput } from './board-controls.js';
 import type { BoardEditor } from './board-editor.js';
 import { BoardRenderer, boundsOf, type RenderStats } from './board-renderer.js';
@@ -42,7 +44,16 @@ const SELECTION_MARGIN_PX = 48;
 const SELECTION_MAX_SCALE = 4;
 
 // The tools' shortcuts (letters, any case, without Ctrl)
-const TOOL_KEYS: Record<string, Tool> = { v: 'select', h: 'hand', r: 'rectangle' };
+const TOOL_KEYS: Record<string, Tool> = {
+  v: 'select',
+  h: 'hand',
+  r: 'rectangle',
+  a: 'arrow',
+  l: 'line',
+};
+
+// Whether a tool draws an arrow or a line
+const drawsArrows = (tool: Tool): boolean => tool === 'arrow' || tool === 'line';
 
 /**
  * BoardEngine
@@ -130,6 +141,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   const renderer = await BoardRenderer.create(host, board, onResize);
   const selection = renderer.selection;
   const creation = renderer.creation;
+  const arrowCreation = renderer.arrowCreation;
   const editor = renderer.editor;
   const history = renderer.history;
   const shell = new ShellStore({
@@ -236,6 +248,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     creation.cancel();
+    arrowCreation.cancel();
+    arrowCreation.heads = tool === 'line' ? 0 : HEAD_END;
     selection.leave();
     shell.set({ tool });
     renderer.canvas.style.cursor = cursorOf(tool, selection.cursor);
@@ -310,10 +324,32 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     selection.openNew(ref);
   };
 
+  // An arrow or a line drawn with the A or L tool: created, selected alone, the tool back to
+  // Sélection
+  const createArrow = (released: PointerInput): void => {
+    const arrow = arrowCreation.release(released);
+
+    if (!arrow) {
+      return;
+    }
+
+    const ref = `a:${nextRef()}`;
+
+    try {
+      history.apply([{ op: 'create', kind: 'arrow', ref, arrow }]);
+    } catch {
+      // Out of the board's extent: nothing created
+      return;
+    }
+
+    setTool('select');
+    selection.selectOnly([ref]);
+  };
+
   // The last step undone or redone, in one change, its bricks then selected; nothing during a
   // gesture or with a text open (its field has its own undo)
   const revert = (way: 'undo' | 'redo'): void => {
-    if (creation.busy || selection.busy || selection.editing !== undefined) {
+    if (creation.busy || arrowCreation.busy || selection.busy || selection.editing !== undefined) {
       return;
     }
 
@@ -332,7 +368,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return;
     }
 
-    selection.selectOnly(reverted.keys.filter((key) => editor.fieldsOf(key)));
+    selection.selectOnly(
+      reverted.keys.filter((key) => editor.fieldsOf(key) ?? editor.arrowOf(key)),
+    );
   };
 
   // The bricks selected as the clipboard's text; nothing during a gesture or with none selected
@@ -456,7 +494,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     const chosen = pressed.shift ? undefined : TOOL_KEYS[letter];
 
-    if (chosen && !creation.busy && !selection.busy) {
+    if (chosen && !creation.busy && !arrowCreation.busy && !selection.busy) {
       setTool(chosen);
       return true;
     }
@@ -534,6 +572,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     press: (point, shift) => {
       if (shell.get().tool === 'rectangle') {
         creation.press(input(point, shift));
+      } else if (drawsArrows(shell.get().tool)) {
+        arrowCreation.press(input(point, shift));
       } else {
         selection.press(input(point, shift));
       }
@@ -543,6 +583,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
       if (shell.get().tool === 'rectangle') {
         creation.move(input(point, shift));
+      } else if (drawsArrows(shell.get().tool)) {
+        arrowCreation.move(input(point, shift));
       } else {
         selection.move(input(point, shift, alt));
       }
@@ -550,6 +592,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     release: (point, shift) => {
       if (shell.get().tool === 'rectangle') {
         create(input(point, shift));
+      } else if (drawsArrows(shell.get().tool)) {
+        createArrow(input(point, shift));
       } else {
         selection.release(input(point, shift));
       }
@@ -560,6 +604,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     leave: () => {
       pointer = undefined;
       selection.leave();
+
+      if (!arrowCreation.busy) {
+        arrowCreation.cancel();
+      }
     },
     key,
     cursor: () => cursorOf(shell.get().tool, selection.cursor),
@@ -642,8 +690,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
  * cursorOf
  *
  * Args:    tool: the active one; selecting: the selection's cursor
- * Returns: the cursor over the board: the selection's, a hand, or a crosshair to draw a brick
+ * Returns: the cursor over the board: the selection's, a hand, or a crosshair to draw a brick,
+ * an arrow or a line
  */
 export function cursorOf(tool: Tool, selecting: string): string {
-  return tool === 'hand' ? 'grab' : tool === 'rectangle' ? 'crosshair' : selecting;
+  return tool === 'hand' ? 'grab' : tool === 'select' ? selecting : 'crosshair';
 }

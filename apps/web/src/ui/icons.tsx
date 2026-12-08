@@ -62,9 +62,10 @@ export const ElbowArrowIcon = (): ReactElement => (
   </Icon>
 );
 
+// An elbow without a head (docs/specs/arrows.md, Key functionality 2)
 export const LineIcon = (): ReactElement => (
   <Icon>
-    <path d="M4 16L16 4" />
+    <path d="M3 5h6v10h8" />
   </Icon>
 );
 

@@ -1,12 +1,19 @@
-// Saving the changes to the bricks (docs/specs/live-layer.md, API): a batch written in one
-// transaction, each brick in public.brick and each change in the log public.brick_change, or
-// nothing when one of them cannot be. Batches take a lock in turn, so their changes are numbered
+// Saving the changes to the bricks and arrows (docs/specs/live-layer.md, API; docs/specs/
+// arrows.md): a batch written in one transaction, each brick in public.brick and each change in
+// the log public.brick_change (an arrow's in public.arrow and public.arrow_change, numbered from
+// the same sequence), or nothing when one of them cannot be. Batches take a lock in turn, so their changes are numbered
 // in the order they commit: a page that saw change n has seen every change before it.
-import type { BrickChange, BrickFields } from '@applied/contracts/change';
+import {
+  isArrowChange,
+  type BoardChange,
+  type BrickChange,
+  type BrickFields,
+} from '@applied/contracts/change';
 import { chunkOf } from '@applied/contracts/chunk';
 import type { PoolClient } from 'pg';
 import type { DataSource } from 'typeorm';
 import { z } from 'zod';
+import { ArrowRefError, saveArrowChange } from './board.arrows.js';
 
 // The advisory lock the batches take in turn (any number of the API's own; "brk" + 1)
 const BATCH_LOCK = 0x62726b01;
@@ -51,11 +58,12 @@ const seqRows = z.array(z.object({ seq: z.coerce.number() })).length(1);
  * BatchError
  *
  * Usage:  thrown by saveChanges when nothing was written: `status` 404 when a change names a
- * brick that no longer exists, 409 when the board is not the version the page has.
+ * brick or an arrow that no longer exists, 400 when an arrow's end names a reference the batch
+ * did not create, 409 when the board is not the version the page has.
  */
 export class BatchError extends Error {
   constructor(
-    readonly status: 404 | 409,
+    readonly status: 400 | 404 | 409,
     message: string,
   ) {
     super(message);
@@ -89,7 +97,7 @@ export interface SavedBatch {
 export async function saveChanges(
   dataSource: DataSource,
   version: number,
-  changes: BrickChange[],
+  changes: BoardChange[],
 ): Promise<SavedBatch> {
   const runner = dataSource.createQueryRunner();
   const client = (await runner.connect()) as PoolClient;
@@ -109,7 +117,13 @@ export async function saveChanges(
     let seq = 0;
 
     for (const change of changes) {
-      seq = await saveChange(client, change, ids);
+      seq = isArrowChange(change)
+        ? await saveArrowChange(client, change, ids).catch((error: unknown) => {
+            throw error instanceof ArrowRefError
+              ? new BatchError(error.status, error.message)
+              : error;
+          })
+        : await saveChange(client, change, ids);
     }
 
     await client.query('COMMIT');

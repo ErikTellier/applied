@@ -31,6 +31,10 @@ class FakeEditor implements SelectionEditor {
     this.applied.push(changes);
 
     for (const change of changes) {
+      if ('kind' in change) {
+        continue;
+      }
+
       if (change.op === 'create') {
         this.bricks.set(change.ref, change.brick);
         continue;

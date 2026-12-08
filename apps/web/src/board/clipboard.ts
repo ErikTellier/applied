@@ -6,7 +6,7 @@
 import { MAX_BRICK_SIDE, MAX_TEXT_LENGTH } from '@applied/contracts/brick';
 import { BOARD_EXTENT, parseFields, type BrickFields } from '@applied/contracts/change';
 import type { Point } from './camera.js';
-import type { EditChange } from './board-editor.js';
+import type { BrickEdit } from './board-editor.js';
 import { newBrick } from './creation.js';
 import { drawingOrder, type Picked } from './inspector-edits.js';
 import { textHeight, type Measure } from './text-layout.js';
@@ -17,7 +17,7 @@ export const CLIPBOARD_TYPE = 'applied/bricks';
 /** The version of that document. */
 export const CLIPBOARD_VERSION = 1;
 
-type Created = EditChange & { op: 'create' };
+type Created = BrickEdit & { op: 'create' };
 
 /**
  * toClipboard

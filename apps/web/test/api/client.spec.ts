@@ -53,6 +53,22 @@ describe('fetchDescription', () => {
         },
       },
     ],
+    arrows: { rev: 6, count: 2 },
+    liveArrows: [
+      { id: 4, seq: 9, arrow: null },
+      {
+        id: 6,
+        seq: 8,
+        arrow: {
+          start: { brick: 5, side: 1, at: 0.5, x: 41, y: 22 },
+          end: { brick: null, side: 0, at: 0.5, x: 200, y: 90 },
+          width: 1,
+          dashed: false,
+          heads: 2,
+          offsets: [null, null, null],
+        },
+      },
+    ],
   };
 
   it('reads the description of GET /v1/board, with the signal that aborts it', async () => {
@@ -100,6 +116,19 @@ describe('fetchDescription', () => {
     await expect(fetchDescription(new AbortController().signal)).rejects.toThrow('answered 500');
   });
 
+  it('reads an API older than the arrows as a board without any', async () => {
+    const older: Record<string, unknown> = { ...DESCRIPTION };
+    delete older['arrows'];
+    delete older['liveArrows'];
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(older));
+
+    expect(await fetchDescription(new AbortController().signal)).toEqual({
+      ...older,
+      arrows: { rev: 0, count: 0 },
+      liveArrows: [],
+    });
+  });
+
   it.each([
     ['not an object', 'board'],
     ['no version', { ...DESCRIPTION, version: undefined }],
@@ -108,6 +137,27 @@ describe('fetchDescription', () => {
     ['a side missing', { ...DESCRIPTION, bounds: { minX: 0, minY: 0, maxX: 1 } }],
     ['no chunk list', { ...DESCRIPTION, chunks: {} }],
     ['a chunk without count', { ...DESCRIPTION, chunks: [{ cx: 0, cy: 0 }] }],
+    ['arrows without a revision', { ...DESCRIPTION, arrows: { count: 1 } }],
+    [
+      'a live arrow by a reference',
+      {
+        ...DESCRIPTION,
+        liveArrows: [
+          {
+            id: 1,
+            seq: 1,
+            arrow: {
+              start: { brick: 'n1', side: 1, at: 0.5, x: 0, y: 0 },
+              end: { brick: null, side: 0, at: 0.5, x: 1, y: 1 },
+              width: 1,
+              dashed: false,
+              heads: 0,
+              offsets: [null, null, null],
+            },
+          },
+        ],
+      },
+    ],
     ['a chunk not an object', { ...DESCRIPTION, chunks: [3] }],
     ['no preview', { ...DESCRIPTION, preview: undefined }],
     ['a preview without rows', { ...DESCRIPTION, preview: { cx: 0, cy: 0, columns: 3, rev: 0 } }],

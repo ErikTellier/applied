@@ -62,13 +62,21 @@ describe('ToolBar', () => {
       null,
       'false',
       'true',
-      ...Array<null>(8).fill(null),
+      null,
+      'false',
+      'false',
+      ...Array<null>(5).fill(null),
     ]);
     expect(
       buttons
         .filter((button) => button.getAttribute('aria-disabled') === 'true')
         .map((button) => button.getAttribute('aria-label')),
-    ).toEqual(NAMES.filter((name) => name !== 'Sélection (V)' && name !== 'Rectangle (R)'));
+    ).toEqual(
+      NAMES.filter(
+        (name) =>
+          !['Sélection (V)', 'Rectangle (R)', 'Flèche coudée (A)', 'Ligne (L)'].includes(name),
+      ),
+    );
     expect(screen.getByRole('button', { name: 'Cadre (F)' }).title).toBe(SOON);
   });
 

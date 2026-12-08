@@ -2,7 +2,7 @@
 // second sends ten requests at most, one in flight at a time, each with its last state; a
 // created brick is sent as such, then by its id; a refused batch is undone, a lost one tried
 // again then undone.
-import type { BrickChange, BrickFields } from '@applied/contracts/change';
+import type { BoardChange, BrickFields } from '@applied/contracts/change';
 import { ChangesRefused } from '../../src/api/client.js';
 import {
   ChangeQueue,
@@ -75,9 +75,9 @@ describe('ChangeQueue', () => {
     page.states.set('#7', { id: 7, fields: brick(0) });
     let inFlight = 0;
     let most = 0;
-    const sent: BrickChange[][] = [];
+    const sent: BoardChange[][] = [];
     // Each request answered after 30 ms
-    const send = vi.fn(async (changes: BrickChange[]) => {
+    const send = vi.fn(async (changes: BoardChange[]) => {
       inFlight += 1;
       most = Math.max(most, inFlight);
       sent.push(changes);
@@ -104,8 +104,8 @@ describe('ChangeQueue', () => {
   it('creates a brick, then sends its next change by the id it was given', async () => {
     const page = host();
     page.states.set('new-1', { id: undefined, fields: brick(5) });
-    const sent: BrickChange[][] = [];
-    const send = vi.fn((changes: BrickChange[]) => {
+    const sent: BoardChange[][] = [];
+    const send = vi.fn((changes: BoardChange[]) => {
       sent.push(changes);
       return Promise.resolve({ seq: sent.length, ids: sent.length === 1 ? { 'new-1': 40 } : {} });
     });

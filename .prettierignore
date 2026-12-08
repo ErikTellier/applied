@@ -2,3 +2,6 @@ pnpm-lock.yaml
 
 # Written by pnpm bench, one row appended at a time
 docs/bench
+
+# The side sessions' worktrees (Claude Code), each checked in its own tree
+.claude/worktrees

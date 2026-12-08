@@ -273,3 +273,55 @@ export async function savedChanges(page: Page): Promise<void> {
     )
     .toBe(0);
 }
+
+/**
+ * zoomTo
+ *
+ * Args:    page; percent: the zoom wanted
+ * Returns: the view once set through the zoom menu's field, read back from the stats
+ */
+export async function zoomTo(
+  page: Page,
+  percent: number,
+): Promise<{ view: BoardStats; size: { width: number; height: number } }> {
+  await page.getByRole('button', { name: /^Zoom \d+ %, menu$/ }).click();
+  const field = page.getByRole('textbox', { name: 'Zoom en pourcentage' });
+  await field.fill(String(percent));
+  await field.press('Enter');
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => Math.round((await readStats(page)).scale * 100)).toBe(percent);
+  // The stats refresh every 250 ms: the view read once settled
+  await page.waitForTimeout(300);
+  const size = page.viewportSize() ?? { width: 0, height: 0 };
+  return { view: await readStats(page), size };
+}
+
+/**
+ * centreOn
+ *
+ * Args:    page; x, y: a board point
+ * Returns: the view once the page is opened on that point at zoom 100 %, through the zoom menu
+ * and a drag of the view (a wheel turned with Ctrl does not zoom the page at every device pixel
+ * ratio)
+ */
+export async function centreOn(
+  page: Page,
+  x: number,
+  y: number,
+): Promise<{ view: BoardStats; size: { width: number; height: number } }> {
+  await page.goto('/?stats');
+  await expect
+    .poll(async () => {
+      const stats = await readStats(page);
+      return stats.chunks > 0 && stats.loadedChunks === stats.chunks && stats.drawn >= E2E_SQUARES;
+    })
+    .toBe(true);
+  const { view, size } = await zoomTo(page, 100);
+  const middle = { x: size.width / 2, y: size.height / 2 };
+  await dragView(page, middle, {
+    x: middle.x + (view.centerX - x) * view.scale,
+    y: middle.y + (view.centerY - y) * view.scale,
+  });
+  await page.waitForTimeout(300);
+  return { view: await readStats(page), size };
+}

@@ -11,6 +11,12 @@ import type { PoolClient } from 'pg';
 import { from as copyFrom } from 'pg-copy-streams';
 import type { DataSource } from 'typeorm';
 import { z } from 'zod';
+import {
+  ARROWS_SNAPSHOT_SQL,
+  readArrows,
+  type ArrowsPlace,
+  type LiveArrow,
+} from './board.arrows.js';
 import { bakeBoard } from './board.bake.js';
 
 // How many bricks one piece of COPY's text holds
@@ -96,7 +102,9 @@ const assetRows = z.array(z.object({ bytes: z.instanceof(Buffer).nullable() })).
  * Fields: version; title, titleRev: the title and its revision; seq: the last change saved; baked: the last change in the chunks; count,
  * bounds (as of the last bake); chunks: the non-empty chunks, row by row, with their counts and
  * the last change baked into each; preview: the atlas's place, the chunk at its top-left, its
- * size in chunks and its last change; live: the changes after `baked`, each brick's last
+ * size in chunks and its last change; live: the changes after `baked`, each brick's last;
+ * arrows: the arrows snapshot's revision and count; liveArrows: the arrows' changes after
+ * `baked`, each arrow's last (docs/specs/arrows.md)
  */
 export interface BoardDescription {
   version: number;
@@ -109,6 +117,8 @@ export interface BoardDescription {
   chunks: { cx: number; cy: number; count: number; rev: number }[];
   preview: PreviewPlace & { rev: number };
   live: LiveChange[];
+  arrows: ArrowsPlace;
+  liveArrows: LiveArrow[];
 }
 
 /**
@@ -154,7 +164,7 @@ export interface BoardState {
 // The board's state, its changes counted from the log: the last saved, or the last baked once
 // the log is emptied
 const STATE_SQL = `SELECT board.version, board.baked,
-    GREATEST(board.baked, (SELECT max(seq) FROM public.brick_change)) AS seq,
+    GREATEST(board.baked, (SELECT max(seq) FROM public.brick_change), (SELECT max(seq) FROM public.arrow_change)) AS seq,
     (SELECT rev FROM public.board_preview) AS preview_rev, board.title_rev
   FROM public.board`;
 
@@ -170,7 +180,7 @@ export async function readBoard(dataSource: DataSource): Promise<BoardDescriptio
   return dataSource.transaction('REPEATABLE READ', async (manager) => {
     const [board] = boardRows.parse(
       await manager.query(
-        `SELECT version, baked, GREATEST(baked, (SELECT max(seq) FROM public.brick_change)) AS seq,
+        `SELECT version, baked, GREATEST(board.baked, (SELECT max(seq) FROM public.brick_change), (SELECT max(seq) FROM public.arrow_change)) AS seq,
            count, min_x, min_y, max_x, max_y, title, title_rev
          FROM public.board`,
       ),
@@ -195,6 +205,11 @@ export async function readBoard(dataSource: DataSource): Promise<BoardDescriptio
       ),
     );
 
+    const arrows = await readArrows(
+      (sql, parameters) => manager.query(sql, parameters),
+      board.baked,
+    );
+
     return {
       version: board.version,
       title: board.title,
@@ -206,6 +221,7 @@ export async function readBoard(dataSource: DataSource): Promise<BoardDescriptio
       chunks,
       preview,
       live: live.map(liveChange),
+      ...arrows,
     };
   });
 }
@@ -380,6 +396,12 @@ export class AssetCache {
     return this.read(version, 'preview', rev, () => readPreview(this.dataSource, version, rev));
   }
 
+  arrows(version: number, rev: number): Promise<Buffer | null | undefined> {
+    return this.read(version, 'arrows', rev, () =>
+      readAsset(this.dataSource, ARROWS_SNAPSHOT_SQL, [version, rev]),
+    );
+  }
+
   // The asset under key, of the version and revision asked: kept, or read by load and kept
   private async read(
     version: number,
@@ -543,7 +565,7 @@ export async function replaceBricks(
       (await client.query('SELECT title FROM public.board FOR UPDATE')).rows,
     );
     await client.query(
-      'TRUNCATE public.brick, public.brick_change, public.board_chunk, public.board_preview, public.board_preview_dirty, public.board RESTART IDENTITY',
+      'TRUNCATE public.brick, public.brick_change, public.arrow, public.arrow_change, public.board_arrows, public.board_chunk, public.board_preview, public.board_preview_dirty, public.board RESTART IDENTITY',
     );
     // Rebuilt once at the end rather than updated row by row
     await client.query('DROP INDEX public.brick_cell_idx');

@@ -119,7 +119,9 @@ export class BoardController {
       if (error instanceof BatchError) {
         throw error.status === 404
           ? new NotFoundException(error.message)
-          : new ConflictException(error.message);
+          : error.status === 400
+            ? new BadRequestException(error.message)
+            : new ConflictException(error.message);
       }
 
       throw error;
@@ -186,6 +188,44 @@ export class BoardController {
     if (!bytes) {
       throw new NotFoundException(
         bytes === undefined ? 'Not the board’s current version.' : 'No such chunk.',
+      );
+    }
+
+    response.setHeader('Cache-Control', IMMUTABLE);
+    response.setHeader('Vary', 'Accept-Encoding');
+
+    if (!acceptsGzip(acceptEncoding)) {
+      return new StreamableFile(await gunzipAsync(bytes), { type: 'application/octet-stream' });
+    }
+
+    response.setHeader('Content-Encoding', 'gzip');
+
+    return new StreamableFile(bytes, { type: 'application/octet-stream' });
+  }
+
+  /**
+   * arrows
+   *
+   * Args:
+   *   - version, rev:   the board's version and the arrows snapshot's revision
+   *   - acceptEncoding: the request's Accept-Encoding header
+   *   - response:       the response, for its headers
+   *
+   * Returns: 200 with the snapshot of every arrow (docs/specs/arrows.md), gzip as the chunks;
+   * 404 when the version is not the current one or the snapshot has no such revision
+   */
+  @Get(':version/arrows/:rev')
+  async arrows(
+    @Param('version', ParseIntPipe) version: number,
+    @Param('rev', ParseIntPipe) rev: number,
+    @Headers('accept-encoding') acceptEncoding: string | undefined,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<StreamableFile> {
+    const bytes = await this.assets.arrows(version, rev);
+
+    if (!bytes) {
+      throw new NotFoundException(
+        bytes === undefined ? 'Not the board’s current version.' : 'No such arrows snapshot.',
       );
     }
 

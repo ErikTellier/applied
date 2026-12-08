@@ -2,8 +2,14 @@
 // gathered for SEND_EVERY_MS then sent, one request every SEND_EVERY_MS at most, one in flight at a time, MAX_BATCH changes a request
 // at most: a brick moved every frame sends ten states a second, not sixty. A batch the API
 // refuses is undone; one that cannot reach it is tried again after 1, 2 then 4 s, then undone.
-import { MAX_BATCH, type BrickChange, type BrickFields } from '@applied/contracts/change';
+import {
+  MAX_BATCH,
+  type ArrowChange,
+  type BoardChange,
+  type BrickFields,
+} from '@applied/contracts/change';
 import { ChangesRefused } from '../api/client.js';
+import { isArrowKey } from './arrows.js';
 
 /** The time between two requests at least, in ms. */
 export const SEND_EVERY_MS = 100;
@@ -18,10 +24,12 @@ export const RETRY_DELAYS_MS = [1_000, 2_000, 4_000];
  * created and not saved; its fields, null once deleted; undefined when the brick is no longer
  * changed), the bricks saved with the number of their batch's last change and the ids of those
  * created, and the bricks whose changes were refused or lost, to undo; and that what it sends
- * changed (a request out, answered, to be tried again), for the saving's state.
+ * changed (a request out, answered, to be tried again), for the saving's state. An arrow's key
+ * (arrows.ts) is asked for its change whole: null when there is nothing to send.
  */
 export interface QueueHost {
   stateOf(key: string): { id: number | undefined; fields: BrickFields | null } | undefined;
+  arrowChangeOf?(key: string): ArrowChange | null;
   saved(keys: string[], seq: number, ids: Record<string, number>): void;
   failed(keys: string[]): void;
   sending?(): void;
@@ -34,7 +42,7 @@ export interface QueueHost {
  * ChangesRefused when the API refuses it.
  */
 export type Send = (
-  changes: BrickChange[],
+  changes: BoardChange[],
 ) => Promise<{ seq: number; ids: Record<string, number> }>;
 
 /**
@@ -144,10 +152,12 @@ export class ChangeQueue {
       return;
     }
 
-    const changes: BrickChange[] = [];
+    const changes: BoardChange[] = [];
     const keys: string[] = [];
+    // The bricks first: an arrow's end may name a brick created in the same batch
+    const ordered = [...this.waiting].sort((a, b) => Number(isArrowKey(a)) - Number(isArrowKey(b)));
 
-    for (const key of this.waiting) {
+    for (const key of ordered) {
       if (changes.length >= MAX_BATCH) {
         break;
       }
@@ -206,7 +216,11 @@ export class ChangeQueue {
   // The change to send for a brick now (a created brick's id is known once its request is over:
   // one request at a time); null when there is nothing to send (created and deleted before it
   // was saved)
-  private changeOf(key: string): BrickChange | null {
+  private changeOf(key: string): BoardChange | null {
+    if (isArrowKey(key)) {
+      return this.host.arrowChangeOf?.(key) ?? null;
+    }
+
     const state = this.host.stateOf(key);
 
     if (!state) {

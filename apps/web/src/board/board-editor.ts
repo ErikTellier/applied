@@ -1,11 +1,23 @@
 // The engine's editing API (docs/specs/live-layer.md, Front): the changes the page makes, drawn at
 // the next frame in the live layer and saved by the queue; those other pages made, read from the
-// board's description; and the bricks that go back into their chunks once baked. The selection
-// and the editing steps call it; the tests and the bench call it through `window.__board`.
-import { parseFields, type BrickFields } from '@applied/contracts/change';
+// board's description; and the bricks that go back into their chunks once baked. The arrows
+// (docs/specs/arrows.md) go the same way, held in their own store: their changes are applied,
+// saved and undone with the bricks', in the same batches; a brick deleted frees the ends anchored
+// to it, where they are. The selection and the editing steps call it; the tests and the bench
+// call it through `window.__board`.
+import type { Arrows } from '@applied/contracts/arrow';
+import {
+  parseArrowFields,
+  parseFields,
+  type ArrowChange,
+  type BrickFields,
+  type ChangedArrow,
+} from '@applied/contracts/change';
 import type { BoardDescription } from '../api/client.js';
+import { ArrowStore, arrowKeyOf, pageArrowOf, type BrickBox, type PageArrow } from './arrows.js';
 import { ChangeQueue, type Send, type Timers } from './change-queue.js';
 import { keyOf, type LiveLayer } from './live-layer.js';
+import type { Rect } from './rect.js';
 
 /**
  * EditChange
@@ -14,16 +26,49 @@ import { keyOf, type LiveLayer } from './live-layer.js';
  * (unique); an update or a delete names a brick by its id, or by that reference while it has no
  * id yet. An update carries the fields it changes only.
  */
-export type EditChange =
+export type BrickEdit =
   | { op: 'create'; ref: string; brick: BrickFields }
   | { op: 'update'; id: number | string; fields: Partial<BrickFields> }
   | { op: 'delete'; id: number | string };
 
+/**
+ * ArrowEdit
+ *
+ * Usage:  a change of an arrow the page makes (docs/specs/arrows.md): a create names it by a
+ * reference of the page's own, `a:…`; an update or a delete by its id, or that reference. Its
+ * ends name their bricks by their keys on the page.
+ */
+export type ArrowEdit =
+  | { op: 'create'; kind: 'arrow'; ref: string; arrow: PageArrow }
+  | { op: 'update'; kind: 'arrow'; id: number | string; fields: Partial<PageArrow> }
+  | { op: 'delete'; kind: 'arrow'; id: number | string };
+
+export type EditChange = BrickEdit | ArrowEdit;
+
+/**
+ * isArrowEdit
+ *
+ * Args:    change: a change of the page
+ * Returns: whether it changes an arrow
+ */
+export function isArrowEdit(change: EditChange): change is ArrowEdit {
+  return 'kind' in change;
+}
+
 // A change resolved: the brick's key, id, and whole state after it (null once deleted)
 interface Resolved {
+  kind: 'brick';
   key: string;
   id: number | undefined;
   fields: BrickFields | null;
+}
+
+// An arrow's change resolved, the same way
+interface ResolvedArrow {
+  kind: 'arrow';
+  key: string;
+  id: number | undefined;
+  fields: PageArrow | null;
 }
 
 // A brick's state before its first change not saved yet: its baked copy (no live brick then),
@@ -45,6 +90,10 @@ export class BoardEditor {
   private readonly pinned = new Set<string>();
   // The ids the API gave the bricks created here, by their references
   private readonly identified = new Map<string, number>();
+  // The arrows' states before their first change not saved yet (none: created here)
+  private readonly arrowBases = new Map<string, PageArrow | null | 'none'>();
+  /** The arrows the page holds, routed (docs/specs/arrows.md). */
+  readonly arrows = new ArrowStore((key) => this.boxOf(key));
   // Called when the live layer changed, for a frame to be drawn
   onChange: () => void = () => undefined;
   /** Called when the saving's state may have changed (docs/specs/interface-shell.md). */
@@ -64,6 +113,7 @@ export class BoardEditor {
           const brick = this.layer.get(key);
           return brick ? { id: brick.id, fields: brick.fields } : undefined;
         },
+        arrowChangeOf: (key) => this.arrowChangeOf(key),
         saved: (keys, seq, ids) => {
           this.lost = false;
           this.saved(keys, seq, ids);
@@ -148,6 +198,141 @@ export class BoardEditor {
   }
 
   /**
+   * arrowOf
+   *
+   * Args:    key: an arrow's key
+   * Returns: its fields now; undefined once deleted, or when the page does not hold it
+   */
+  arrowOf(key: string): PageArrow | undefined {
+    const entry =
+      this.arrows.get(key) ??
+      (key.startsWith('a#') ? this.arrows.byIdOf(Number(key.slice(2))) : undefined);
+    return entry?.fields ?? undefined;
+  }
+
+  /**
+   * arrowRoute
+   *
+   * Args:    key: an arrow's
+   * Returns: its route now (`count` points, x then y) and its fields; undefined once deleted
+   */
+  arrowRoute(key: string): { route: Float64Array; count: number; fields: PageArrow } | undefined {
+    const entry = this.arrows.get(key);
+    return entry?.fields
+      ? { route: entry.route, count: entry.count, fields: entry.fields }
+      : undefined;
+  }
+
+  /** Grows whenever an arrow is drawn again. */
+  get arrowEdits(): number {
+    return this.arrows.edits;
+  }
+
+  /**
+   * arrowAt, arrowsWithin
+   *
+   * Args:    x, y, reach: a board point and how far from a line it may be; rect: a rectangle
+   * Returns: the arrow whose line is nearest within reach; the arrows the rectangle holds whole
+   */
+  arrowAt(x: number, y: number, reach: number): string | undefined {
+    this.arrows.update();
+    return this.arrows.arrowAt(x, y, reach);
+  }
+
+  arrowsWithin(rect: Rect): string[] {
+    this.arrows.update();
+    return this.arrows.arrowsWithin(rect);
+  }
+
+  /**
+   * arrowsAnchoredTo
+   *
+   * Args:    key: a brick's key
+   * Returns: the keys of the arrows with an end anchored to it, by any of its keys
+   */
+  arrowsAnchoredTo(key: string): string[] {
+    return [...new Set(this.brickKeys(key).flatMap((one) => this.arrows.anchoredTo(one)))];
+  }
+
+  /**
+   * expand
+   *
+   * Args:    changes: the page's
+   * Returns: the same, followed by the arrows' ends anchored to a brick they delete freed where
+   * they are (docs/specs/arrows.md, Key functionality 8); apply() expands its changes itself,
+   * the history reads this to record those arrows in the same step
+   */
+  expand(changes: EditChange[]): EditChange[] {
+    const deleted = new Set<string>();
+    const touched = new Set<string>();
+
+    for (const change of changes) {
+      if (isArrowEdit(change)) {
+        touched.add(
+          change.op === 'create'
+            ? change.ref
+            : typeof change.id === 'number'
+              ? arrowKeyOf(change.id)
+              : change.id,
+        );
+      } else if (change.op === 'delete') {
+        for (const key of this.brickKeys(
+          typeof change.id === 'number' ? keyOf(change.id) : change.id,
+        )) {
+          deleted.add(key);
+        }
+      }
+    }
+
+    if (deleted.size === 0) {
+      return changes;
+    }
+
+    const freed: EditChange[] = [];
+
+    for (const brick of deleted) {
+      for (const key of this.arrows.anchoredTo(brick)) {
+        const fields = this.arrowOf(key);
+
+        if (!fields || touched.has(key)) {
+          continue;
+        }
+
+        touched.add(key);
+        const free = (which: 'start' | 'end') =>
+          fields[which].brick !== null && deleted.has(fields[which].brick)
+            ? { ...fields[which], brick: null, ...this.arrows.endPlace(fields, which) }
+            : fields[which];
+        // By its key, as the selection and the history know it
+        freed.push({
+          op: 'update',
+          kind: 'arrow',
+          id: key,
+          fields: { start: free('start'), end: free('end') },
+        });
+      }
+    }
+
+    return freed.length > 0 ? [...changes, ...freed] : changes;
+  }
+
+  /**
+   * loadArrows
+   *
+   * Args:    snapshot: the arrows baked; rev: the last change it holds
+   * Purpose: the arrows held as the snapshot has them, the page's changes not saved yet and
+   * those read since kept
+   */
+  loadArrows(snapshot: Arrows, rev: number): void {
+    this.arrows.loadSnapshot(
+      snapshot,
+      rev,
+      (key) => this.queue.has(key) || this.arrowBases.has(key),
+    );
+    this.onChange();
+  }
+
+  /**
    * hold
    *
    * Args:    key: a brick's key in the live layer
@@ -218,13 +403,27 @@ export class BoardEditor {
   apply(changes: EditChange[]): void {
     // Resolved in order, each seeing those before it, before any is applied
     const staged = new Map<string, Resolved>();
-    const next = changes.map((change, i) => {
+    const stagedArrows = new Map<string, ResolvedArrow>();
+    const next = this.expand(changes).map((change, i): Resolved | ResolvedArrow => {
+      if (isArrowEdit(change)) {
+        const resolved = this.resolveArrow(change, String(i), stagedArrows, staged);
+        stagedArrows.set(resolved.key, resolved);
+        return resolved;
+      }
+
       const resolved = this.resolve(change, String(i), staged);
       staged.set(resolved.key, resolved);
       return resolved;
     });
 
-    for (const { key, id, fields } of next) {
+    for (const resolved of next) {
+      if (resolved.kind === 'arrow') {
+        this.applyArrow(resolved);
+        continue;
+      }
+
+      const { key, id, fields } = resolved;
+
       // Created and deleted before it was ever sent: nothing to save
       if (id === undefined && fields === null && !this.queue.sends(key)) {
         this.layer.remove(key);
@@ -243,6 +442,7 @@ export class BoardEditor {
       }
 
       this.layer.put(key, id, fields, 0);
+      this.touch(key);
       this.queue.mark(key);
     }
 
@@ -265,6 +465,22 @@ export class BoardEditor {
       }
 
       this.layer.put(brick?.key ?? keyOf(change.id), change.id, change.brick, change.seq);
+      this.touch(keyOf(change.id));
+    }
+
+    for (const change of board.liveArrows) {
+      const entry = this.arrows.byIdOf(change.id);
+
+      if (entry && (this.queue.has(entry.key) || entry.seq >= change.seq)) {
+        continue;
+      }
+
+      this.arrows.put(
+        entry?.key ?? arrowKeyOf(change.id),
+        change.id,
+        change.arrow ? pageArrowOf(change.arrow) : null,
+        change.seq,
+      );
     }
 
     this.onChange();
@@ -321,15 +537,174 @@ export class BoardEditor {
     this.queue.stop();
   }
 
+  // A brick's rectangle now, by any of its keys: null once deleted, undefined when the page does
+  // not hold it
+  private boxOf(key: string): BrickBox | null | undefined {
+    const id = key.startsWith('#') ? Number(key.slice(1)) : this.identified.get(key);
+    const brick = (id === undefined ? undefined : this.layer.byIdOf(id)) ?? this.layer.get(key);
+
+    if (brick) {
+      return brick.fields;
+    }
+
+    return id === undefined ? undefined : this.layer.bakedFields(id);
+  }
+
+  // The keys a brick may go by: the one given, its key in the live layer, `#id` once it has one
+  private brickKeys(key: string): string[] {
+    const brick = key.startsWith('#')
+      ? this.layer.byIdOf(Number(key.slice(1)))
+      : this.layer.get(key);
+    const keys = new Set([key]);
+
+    if (brick) {
+      keys.add(brick.key);
+
+      if (brick.id !== undefined) {
+        keys.add(keyOf(brick.id));
+      }
+    }
+
+    return [...keys];
+  }
+
+  // The arrows anchored to a brick routed again at the next frame
+  private touch(key: string): void {
+    for (const one of this.brickKeys(key)) {
+      this.arrows.touchBrick(one);
+    }
+  }
+
+  // An arrow's change as the store takes it: its key, id and whole state after it, the changes
+  // before it in its batch seen; an end naming a brick the page does not hold left free
+  private resolveArrow(
+    change: ArrowEdit,
+    path: string,
+    staged: Map<string, ResolvedArrow>,
+    bricks: Map<string, Resolved>,
+  ): ResolvedArrow {
+    if (change.op === 'create') {
+      if (this.arrows.get(change.ref) || staged.has(change.ref)) {
+        throw new Error(`${path}: the reference ${change.ref} is taken.`);
+      }
+
+      return {
+        kind: 'arrow',
+        key: change.ref,
+        id: undefined,
+        fields: this.heldArrow(parseArrowFields(change.arrow, path, true), bricks),
+      };
+    }
+
+    const entry =
+      typeof change.id === 'number' ? this.arrows.byIdOf(change.id) : this.arrows.get(change.id);
+    const key = entry?.key ?? (typeof change.id === 'number' ? arrowKeyOf(change.id) : change.id);
+    const id = typeof change.id === 'number' ? change.id : entry?.id;
+
+    if (change.op === 'delete') {
+      return { kind: 'arrow', key, id, fields: null };
+    }
+
+    const before = staged.get(key);
+    const current = before ? before.fields : (entry?.fields ?? null);
+
+    if (!current) {
+      throw new Error(`${path}: no arrow ${String(change.id)} on the page.`);
+    }
+
+    return {
+      kind: 'arrow',
+      key,
+      id: id ?? before?.id,
+      fields: this.heldArrow(
+        { ...current, ...parseArrowFields(change.fields, path, false) },
+        bricks,
+      ),
+    };
+  }
+
+  // An arrow's fields as the page holds them: its ends' bricks by key, an end whose brick the
+  // page does not hold (nor creates in the batch) free at its place
+  private heldArrow(fields: ChangedArrow, bricks: Map<string, Resolved>): PageArrow {
+    const end = (which: 'start' | 'end'): PageArrow['start'] => {
+      const value = fields[which];
+      const brick = typeof value.brick === 'number' ? keyOf(value.brick) : value.brick;
+      const box =
+        brick === null ? null : bricks.has(brick) ? bricks.get(brick)?.fields : this.boxOf(brick);
+      const known = box !== null && box !== undefined;
+
+      return { ...value, brick: known ? brick : null };
+    };
+
+    return { ...fields, start: end('start'), end: end('end'), offsets: [...fields.offsets] };
+  }
+
+  // An arrow's change resolved, held and queued to be saved
+  private applyArrow({ key, id, fields }: ResolvedArrow): void {
+    // Created and deleted before it was ever sent: nothing to save
+    if (id === undefined && fields === null && !this.queue.sends(key)) {
+      this.arrows.remove(key);
+      this.arrowBases.delete(key);
+      return;
+    }
+
+    if (!this.arrowBases.has(key)) {
+      const entry = this.arrows.get(key);
+      this.arrowBases.set(key, entry ? entry.fields : 'none');
+    }
+
+    this.arrows.put(key, id, fields, 0);
+    this.queue.mark(key);
+  }
+
+  // The change to save for an arrow now: its ends' bricks by id (or by the reference of a brick
+  // created in the same batch), their places where they are; null when there is nothing to save
+  private arrowChangeOf(key: string): ArrowChange | null {
+    const entry = this.arrows.get(key);
+
+    if (!entry) {
+      return null;
+    }
+
+    const { id, fields } = entry;
+
+    if (!fields) {
+      return id === undefined ? null : { op: 'delete', kind: 'arrow', id };
+    }
+
+    const end = (which: 'start' | 'end'): ChangedArrow['start'] => {
+      const brick = fields[which].brick;
+      const place = this.arrows.endPlace(fields, which);
+      const saved =
+        brick === null
+          ? null
+          : brick.startsWith('#')
+            ? Number(brick.slice(1))
+            : (this.identified.get(brick) ?? this.layer.get(brick)?.id ?? brick);
+
+      return { ...fields[which], brick: saved, x: place.x, y: place.y };
+    };
+    const arrow: ChangedArrow = { ...fields, start: end('start'), end: end('end') };
+
+    return id === undefined
+      ? { op: 'create', kind: 'arrow', ref: key, arrow }
+      : { op: 'update', kind: 'arrow', id, fields: arrow };
+  }
+
   // A change as the live layer takes it: the brick's key, id and whole state after it, the
   // changes before it in its batch (staged) seen
-  private resolve(change: EditChange, path: string, staged: Map<string, Resolved>): Resolved {
+  private resolve(change: BrickEdit, path: string, staged: Map<string, Resolved>): Resolved {
     if (change.op === 'create') {
       if (this.layer.get(change.ref) || staged.has(change.ref)) {
         throw new Error(`${path}: the reference ${change.ref} is taken.`);
       }
 
-      return { key: change.ref, id: undefined, fields: parseFields(change.brick, path, true) };
+      return {
+        kind: 'brick',
+        key: change.ref,
+        id: undefined,
+        fields: parseFields(change.brick, path, true),
+      };
     }
 
     const brick =
@@ -338,7 +713,7 @@ export class BoardEditor {
     const key = brick?.key ?? (typeof change.id === 'number' ? keyOf(change.id) : change.id);
 
     if (change.op === 'delete') {
-      return { key, id, fields: null };
+      return { kind: 'brick', key, id, fields: null };
     }
 
     const before = staged.get(key);
@@ -355,6 +730,7 @@ export class BoardEditor {
     }
 
     return {
+      kind: 'brick',
       key,
       id: id ?? before?.id,
       fields: { ...current, ...parseFields(change.fields, path, false) },
@@ -366,10 +742,27 @@ export class BoardEditor {
   private saved(keys: string[], seq: number, ids: Record<string, number>): void {
     for (const key of keys) {
       const created = ids[key];
+      const arrow = this.arrows.get(key);
+
+      if (arrow) {
+        if (created !== undefined) {
+          this.arrows.identify(key, created);
+        }
+
+        arrow.seq = Math.max(arrow.seq, seq);
+
+        if (!this.queue.has(key)) {
+          this.arrowBases.delete(key);
+        }
+
+        continue;
+      }
 
       if (created !== undefined) {
         this.layer.identify(key, created);
         this.identified.set(key, created);
+        // The arrows anchored to it name it by its id from now on
+        this.arrows.renameBrick(key, keyOf(created));
       }
 
       const brick = this.layer.get(key);
@@ -389,9 +782,25 @@ export class BoardEditor {
   // Refused or lost: each brick back to its state before its changes
   private undo(keys: string[]): void {
     for (const key of keys) {
+      const arrowBase = this.arrowBases.get(key);
+
+      if (arrowBase !== undefined) {
+        this.arrowBases.delete(key);
+        const entry = this.arrows.get(key);
+
+        if (arrowBase === 'none') {
+          this.arrows.remove(key);
+        } else if (entry) {
+          this.arrows.put(key, entry.id, arrowBase, 0);
+        }
+
+        continue;
+      }
+
       const base = this.bases.get(key);
       const brick = this.layer.get(key);
       this.bases.delete(key);
+      this.touch(key);
 
       if (!base || !brick) {
         continue;

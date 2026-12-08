@@ -161,7 +161,13 @@ export type SectionId = (typeof SECTION_IDS)[number];
 export const OPEN_FIRST: readonly SectionId[] = ['images', 'rendu'];
 
 const NONE = '—';
-const TOOLS: Record<Tool, string> = { select: 'Sélection', hand: 'Main', rectangle: 'Rectangle' };
+const TOOLS: Record<Tool, string> = {
+  select: 'Sélection',
+  hand: 'Main',
+  rectangle: 'Rectangle',
+  arrow: 'Flèche coudée',
+  line: 'Ligne',
+};
 const MODES = { tiles: 'aperçu', squares: 'briques' } as const;
 
 // One formatter for every count: `toLocaleString` builds one a call

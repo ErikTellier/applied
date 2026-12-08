@@ -4,7 +4,7 @@
 // in drawing order, within the board's extent. Pure functions: the engine applies what they give.
 import { MAX_BRICK_SIDE } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
-import type { EditChange } from './board-editor.js';
+import type { BrickEdit } from './board-editor.js';
 import { target } from './selection.js';
 import { textHeight, type Measure } from './text-layout.js';
 
@@ -35,8 +35,8 @@ export function inspectorEdits(
   property: InspectorProperty,
   value: number | boolean,
   measure: Measure | undefined,
-): EditChange[] {
-  const changes: EditChange[] = [];
+): BrickEdit[] {
+  const changes: BrickEdit[] = [];
 
   for (const { key, fields } of bricks) {
     if (fields[property] === value) {
@@ -97,7 +97,7 @@ export function drawingOrder(a: Picked, b: Picked): number {
 export function duplicates(
   bricks: readonly Picked[],
   ref: () => string,
-): (EditChange & { op: 'create' })[] {
+): (BrickEdit & { op: 'create' })[] {
   const last = BOARD_EXTENT - MAX_BRICK_SIDE;
 
   return [...bricks]

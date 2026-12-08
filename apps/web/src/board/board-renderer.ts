@@ -25,6 +25,7 @@ import {
 import {
   chunkUrl,
   ChangesRefused,
+  fetchArrows,
   fetchDescriptionSince,
   postChanges,
   type BoardDescription,
@@ -39,6 +40,9 @@ import {
   updateChunkInstances,
   type BricksKit,
 } from './board-bricks.js';
+import { ArrowCreation, type BricksNear } from './arrow-creation.js';
+import { createArrowsMesh, setArrowInstances } from './board-arrows.js';
+import { ARROW_INSTANCE_FLOATS, KIND_NONE } from './arrows.js';
 import { BoardEditor } from './board-editor.js';
 import { BoardGrid } from './board-grid.js';
 import { BoardTexts } from './board-texts.js';
@@ -50,6 +54,7 @@ import { createChunkLoader, type ChunkLoader, type LoadedChunk } from './chunk-l
 import { nextChunks } from './chunk-queue.js';
 import { chunkKey, INSTANCE_BYTES } from './gpu-layout.js';
 import { frameWork, SQUARES_MIN_SCALE, type Place } from './levels.js';
+import { brickAt, bricksMeeting } from './hit-test.js';
 import { LiveLayer } from './live-layer.js';
 import type { Rect } from './rect.js';
 import { Creation } from './creation.js';
@@ -170,6 +175,12 @@ export class BoardRenderer {
   readonly selection: Selection;
   /** The brick being drawn with the Rectangle tool (docs/specs/interface-shell.md). */
   readonly creation = new Creation();
+  /** The arrow or line being drawn with the A or L tool (docs/specs/arrows.md). */
+  readonly arrowCreation: ArrowCreation;
+  // Every arrow's mesh (docs/specs/arrows.md), and the snapshot of the arrows asked for last
+  private arrowsMesh: Mesh<Geometry, Shader> | undefined;
+  private arrowsRev = 0;
+  private arrowsSelection = -1;
   /** Whether the last poll of the description failed: the API does not answer. */
   pollFailing = false;
   /** When the description was last read (performance.now()), undefined before. */
@@ -238,6 +249,10 @@ export class BoardRenderer {
     this.creation.onChange = () => {
       this.requestFrame();
     };
+    this.arrowCreation = new ArrowCreation(this.editor.arrows, this.bricksNear);
+    this.arrowCreation.onChange = () => {
+      this.requestFrame();
+    };
     this.editor.onChange = () => {
       // A brick deleted, here or by another page, leaves the selection
       this.selection.prune();
@@ -274,6 +289,7 @@ export class BoardRenderer {
     };
     this.askPreview();
     this.askChunks();
+    this.askArrows();
   }
 
   /**
@@ -392,6 +408,7 @@ export class BoardRenderer {
       this.tileLayer,
       this.squareLayer,
       this.texts.layer,
+      (this.arrowsMesh = createArrowsMesh(this.editor.arrows.instances, 0)),
       this.overlay.layer,
     );
     // Over the canvas, under the text field and the cards
@@ -505,10 +522,71 @@ export class BoardRenderer {
     }
 
     this.editor.sync(board);
+    this.askArrows();
     this.settle();
     this.requestFrame();
     this.onShell();
   }
+
+  // The arrows' snapshot the description names asked for, when newer than the one asked last;
+  // asked again at the next description when it cannot be read
+  private askArrows(): void {
+    const { rev } = this.board.arrows;
+
+    if (rev <= this.arrowsRev) {
+      return;
+    }
+
+    this.arrowsRev = rev;
+    void fetchArrows(this.board.version, rev, this.abort.signal).then(
+      (snapshot) => {
+        this.editor.loadArrows(snapshot, rev);
+        this.requestFrame();
+      },
+      () => {
+        if (this.arrowsRev === rev) {
+          this.arrowsRev = 0;
+        }
+      },
+    );
+  }
+
+  // The brick under a board point, or the one nearest within `reach` (the A and L tools)
+  private readonly bricksNear: BricksNear = (x, y, reach, except) => {
+    const top = brickAt(this.live, x, y);
+
+    if (top && top.key !== except) {
+      return { key: top.key, box: top };
+    }
+
+    if (reach <= 0) {
+      return undefined;
+    }
+
+    let found: ReturnType<BricksNear>;
+    let nearest = reach;
+
+    for (const met of bricksMeeting(
+      this.live,
+      { minX: x - reach, minY: y - reach, maxX: x + reach, maxY: y + reach },
+      200,
+    )) {
+      if (met.key === except) {
+        continue;
+      }
+
+      const dx = Math.max(met.x - x, 0, x - met.x - met.width);
+      const dy = Math.max(met.y - y, 0, y - met.y - met.height);
+      const distance = Math.hypot(dx, dy);
+
+      if (distance <= nearest) {
+        nearest = distance;
+        found = { key: met.key, box: met };
+      }
+    }
+
+    return found;
+  };
 
   // Whether a chunk is waiting to be asked for
   private isPending(chunk: ChunkPlace): boolean {
@@ -646,6 +724,7 @@ export class BoardRenderer {
 
     const gridShown = this.grid?.update(this.view, viewport) ?? false;
     const liveShown = this.drawLive(viewport);
+    const arrowsShown = this.drawArrows(viewport);
 
     if (!this.fontAsked && (this.texts.wanted(this.view.scale) || this.selection.editing)) {
       this.fontAsked = true;
@@ -684,13 +763,24 @@ export class BoardRenderer {
     this.stats.htmlTexts = this.htmlTexts?.count ?? 0;
     this.stats.drawnTexts = texts.drawn + liveTexts;
     this.stats.drawCalls =
-      (gridShown ? 1 : 0) + (drawnTiles > 0 ? 1 : 0) + work.squares.length + (liveShown ? 1 : 0);
+      (gridShown ? 1 : 0) +
+      (drawnTiles > 0 ? 1 : 0) +
+      work.squares.length +
+      (liveShown ? 1 : 0) +
+      (arrowsShown ? 1 : 0);
     this.stats.liveBricks = this.editor.live;
     this.stats.pendingChanges = this.editor.pending;
     this.stats.gridAlpha = this.grid?.alpha ?? 0;
     this.askChunks();
     this.stats.waitingChunks = this.pending.length + this.inFlight + this.arrived.length;
-    this.overlay.update(this.selection, this.editor, this.view, viewport, this.creation.drawing);
+    this.overlay.update(
+      this.selection,
+      this.editor,
+      this.view,
+      viewport,
+      this.creation.drawing,
+      this.arrowCreation.target,
+    );
     this.selection.drawnVersion = this.selection.version;
     this.textEditor?.update(this.view, viewport);
     this.gl.render(this.stage);
@@ -735,6 +825,37 @@ export class BoardRenderer {
     return this.live.count > 0;
   }
 
+  // The arrows: routed again where their ends moved, their buffer sent when it changed, their
+  // mesh placed at their origin; drawn from the bricks' level up; whether it draws any
+  private drawArrows(viewport: Viewport): boolean {
+    const mesh = this.arrowsMesh;
+    const arrows = this.editor.arrows;
+
+    if (!mesh) {
+      return false;
+    }
+
+    arrows.setOrigin(this.view.centerX, this.view.centerY);
+    // Their colour follows the selection, read again only when it changed
+    if (this.selection.version !== this.arrowsSelection) {
+      this.arrowsSelection = this.selection.version;
+      arrows.select(this.selection.selected);
+    }
+
+    arrows.update();
+
+    if (arrows.dirty) {
+      arrows.dirty = false;
+      setArrowInstances(mesh, arrows.instances, arrows.used);
+    }
+
+    const shown = this.view.scale >= SQUARES_MIN_SCALE && arrows.used > 0;
+    this.placeAt(mesh, arrows.origin.x, arrows.origin.y, viewport, 1);
+    mesh.visible = shown;
+
+    return shown;
+  }
+
   // Leaves each mark at the first frame drawn with all it waits for
   private markProgress(): void {
     if (!this.previewMarked && this.previewSettled) {
@@ -745,7 +866,29 @@ export class BoardRenderer {
     if (!this.squaresMarked && this.loaded.size === this.board.chunks.length) {
       this.squaresMarked = true;
       this.stats.squaresAt = performance.mark(SQUARES_MARK).startTime;
+      // The arrows' shader compiled once the board is open, when the page is idle: off the
+      // opening's path, before the first arrow is drawn (a board with arrows draws it at once)
+      requestIdleCallback(
+        () => {
+          this.warmArrows();
+        },
+        { timeout: 2_000 },
+      );
     }
+  }
+
+  // Compiles the arrows' shader by drawing one instance that draws nothing
+  private warmArrows(): void {
+    if (this.abort.signal.aborted) {
+      return;
+    }
+
+    const nothing = new Float32Array(ARROW_INSTANCE_FLOATS);
+    nothing[8] = KIND_NONE;
+    const arrows = createArrowsMesh(nothing, 1);
+    this.gl.render(arrows);
+    arrows.geometry.getBuffer('aEnds').destroy();
+    arrows.destroy();
   }
 
   // Shows a tile or a chunk: its origin moved and scaled by the view, in doubles
@@ -909,6 +1052,8 @@ export class BoardRenderer {
         texts,
         orderBase,
       });
+      // The arrows anchored to its bricks routed from them
+      this.editor.arrows.retryUnresolved();
       this.loaded.add(next.key);
       this.loadedRevs.set(next.key, next.place.rev);
       this.stats.loadedChunks = this.loaded.size;

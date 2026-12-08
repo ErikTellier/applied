@@ -3,7 +3,9 @@
 // brick selected alone, the common frame of several, the selection rectangle; the border of a
 // brick whose text is open (docs/specs/text-editing.md); the brick being drawn with the Rectangle
 // tool, as it will be (docs/specs/interface-shell.md); under them, the guides of a move or a
-// resize snapped (docs/specs/snap-guides.md). In screen pixels over the board, the same at any
+// resize snapped (docs/specs/snap-guides.md); a disc at each end of the arrows selected (filled
+// when anchored; the arrow itself drawn in blue by its mesh), and the anchors the A and L tools show on the brick under
+// the pointer (docs/specs/arrows.md). In screen pixels over the board, the same at any
 // zoom, drawn by the overlay's shader (docs/specs/overlay-lines.md): smooth, each line a whole
 // number of device pixels on the pixel grid, the frame square cornered (selection-frame.md). Three
 // instanced meshes (the guides, the frames, the rest over them), written again only when the
@@ -11,6 +13,10 @@
 import { Container, Text } from 'pixi.js';
 import { BORDER_WIDTHS, BRICK_BORDER_COLOR, BRICK_FILLS } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
+import { SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '@applied/contracts/arrow';
+import type { ToolTarget } from './arrow-creation.js';
+import { anchorEnd, routeEnd } from './arrow-route.js';
+import type { PageArrow } from './arrows.js';
 import { boardToScreen, type View, type Viewport } from './camera.js';
 import { SQUARES_MIN_SCALE } from './levels.js';
 import {
@@ -57,7 +63,14 @@ const LABEL_FONT_PX = 11;
 export interface OverlayBricks {
   fieldsOf: (key: string) => BrickFields | undefined;
   readonly edits: number;
+  arrowRoute?: (
+    key: string,
+  ) => { route: Float64Array; count: number; fields: PageArrow } | undefined;
+  readonly arrowEdits?: number;
 }
+
+// An anchor's disc, and an arrow's end's, in CSS pixels
+const ANCHOR_PX = 8;
 
 /**
  * SelectionOverlay
@@ -112,11 +125,16 @@ export class SelectionOverlay {
     view: View,
     viewport: Viewport,
     drawing?: BrickFields,
+    target?: ToolTarget,
   ): boolean {
     const state = [
       drawing ? [drawing.x, drawing.y, drawing.width, drawing.height].join(',') : '',
+      target
+        ? [target.brick.key, target.anchor.side, target.anchor.at, target.ending].join(',')
+        : '',
       selection.version,
       bricks.edits,
+      bricks.arrowEdits ?? 0,
       view.centerX,
       view.centerY,
       view.scale,
@@ -227,6 +245,23 @@ export class SelectionOverlay {
       );
     }
 
+    // The arrows selected (drawn in blue by their own mesh): a disc at each end
+    if (detailed && bricks.arrowRoute) {
+      for (const key of selection.selected) {
+        const arrow = bricks.arrowRoute(key);
+
+        if (arrow) {
+          this.drawArrow(arrow.route, arrow.count, arrow.fields, view, viewport);
+        }
+      }
+    }
+
+    // The A and L tools: the brick's side middles, the anchor under the pointer, the halo of the
+    // brick an end being drawn snaps to
+    if (target && detailed) {
+      this.drawAnchors(target, view, viewport, screenRect);
+    }
+
     // The selection rectangle: a thin line on the pixel grid, a faint fill
     const dragged = selection.rect;
 
@@ -293,6 +328,64 @@ export class SelectionOverlay {
     }
 
     g.end();
+  }
+
+  // An arrow selected: a disc at each end, filled when anchored, white when free
+  private drawArrow(
+    route: Float64Array,
+    count: number,
+    fields: PageArrow,
+    view: View,
+    viewport: Viewport,
+  ): void {
+    const at = (i: number) =>
+      boardToScreen(view, viewport, { x: route[i * 2] ?? 0, y: route[i * 2 + 1] ?? 0 });
+
+    if (count >= 2) {
+      this.disc(at(0), fields.start.brick !== null);
+      this.disc(at(count - 1), fields.end.brick !== null);
+    }
+  }
+
+  // The anchors of the brick the tool meets
+  private drawAnchors(
+    target: ToolTarget,
+    view: View,
+    viewport: Viewport,
+    screenRect: (fields: BrickFields) => CssRect,
+  ): void {
+    const { x, y, width, height } = target.brick.box;
+
+    if (target.ending) {
+      const rect = screenRect({ ...target.brick.box } as BrickFields);
+      const halo = haloOutline(rect, brickRadius(rect, view.scale), this.ratio);
+      this.shapes.rounded(halo.box, halo.radius, halo.line, HALO, NONE);
+    }
+
+    const end = routeEnd();
+
+    for (const side of [SIDE_N, SIDE_E, SIDE_S, SIDE_W]) {
+      anchorEnd(end, x, y, width, height, side, 0.5);
+      this.disc(boardToScreen(view, viewport, end), false);
+    }
+
+    anchorEnd(end, x, y, width, height, target.anchor.side, target.anchor.at);
+    this.disc(boardToScreen(view, viewport, end), true);
+  }
+
+  // A disc of ANCHOR_PX centred on a screen point, ringed in blue: filled blue or white
+  private disc(point: { x: number; y: number }, filled: boolean): void {
+    const ratio = this.ratio;
+    const half = (ANCHOR_PX * ratio) / 2;
+    const cx = Math.round(point.x * ratio);
+    const cy = Math.round(point.y * ratio);
+    this.shapes.rounded(
+      { x0: cx - half, y0: cy - half, x1: cx + half, y1: cy + half },
+      half,
+      lineWidth(FRAME_LINE_PX, ratio),
+      SELECTED,
+      filled ? SELECTED : { color: WHITE, alpha: 1 },
+    );
   }
 
   // The four handles, discs centred on the frame's corners, over it

@@ -3,20 +3,28 @@
 // bricks back, applied straight to the editor (not recorded). A step keeps each brick's state
 // before its first change and after its last; an undo sets back only the fields the step
 // changed, deletes what it created and re-creates what it deleted, the bricks' keys followed
-// through re-creations and bakes.
+// through re-creations and bakes. An arrow is recorded as a brick is (docs/specs/arrows.md, Key
+// functionality 11), its ends' bricks followed the same way; a brick deleted and the arrows it
+// freed are one step.
 import type { BrickFields } from '@applied/contracts/change';
-import type { EditChange } from './board-editor.js';
+import { arrowKeyOf, arrowTarget, isArrowKey, sameArrow, type PageArrow } from './arrows.js';
+import { isArrowEdit, type ArrowEdit, type EditChange } from './board-editor.js';
 import { keyOf } from './live-layer.js';
+import type { Rect } from './rect.js';
 import type { SelectionEditor } from './selection.js';
 
 /** The steps the history keeps. */
 export const HISTORY_DEPTH = 100;
 
-// A brick of a step: its key when recorded, its states before and after (null: not there)
+// A brick's or an arrow's state
+type State = BrickFields | PageArrow;
+
+// A brick or an arrow of a step: its key when recorded, its states before and after (null: not
+// there)
 interface Entry {
   key: string;
-  before: BrickFields | null;
-  after: BrickFields | null;
+  before: State | null;
+  after: State | null;
 }
 
 type Step = Entry[];
@@ -32,7 +40,9 @@ const keyOfChange = (change: EditChange): string =>
   change.op === 'create'
     ? change.ref
     : typeof change.id === 'number'
-      ? keyOf(change.id)
+      ? isArrowEdit(change)
+        ? arrowKeyOf(change.id)
+        : keyOf(change.id)
       : change.id;
 
 // A key as the editor takes it: an id for `#id`, the reference otherwise
@@ -51,8 +61,25 @@ const FIELDS: readonly (keyof BrickFields)[] = [
   'textSize',
 ];
 
-const sameState = (a: BrickFields | null, b: BrickFields | null): boolean =>
-  a === null || b === null ? a === b : FIELDS.every((field) => a[field] === b[field]);
+const ARROW_FIELDS: readonly (keyof PageArrow)[] = [
+  'start',
+  'end',
+  'width',
+  'dashed',
+  'heads',
+  'offsets',
+];
+
+const isArrow = (state: State): state is PageArrow => 'start' in state;
+
+const sameState = (a: State | null, b: State | null): boolean =>
+  a === null || b === null
+    ? a === b
+    : isArrow(a) || isArrow(b)
+      ? sameArrow(a as PageArrow, b as PageArrow)
+      : FIELDS.every((field) => a[field] === b[field]);
+
+const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * History
@@ -65,7 +92,7 @@ export class History implements SelectionEditor {
   private readonly undoable: Step[] = [];
   private readonly redoable: Step[] = [];
   // The step open: each brick's state before its first change in it, by key
-  private open: Map<string, BrickFields | null> | undefined;
+  private open: Map<string, State | null> | undefined;
   // The keys of bricks re-created by an undo or a redo: the reference they have now
   private readonly aliases = new Map<string, string>();
 
@@ -98,6 +125,22 @@ export class History implements SelectionEditor {
     this.editor.release(key);
   }
 
+  arrowOf(key: string): PageArrow | undefined {
+    return this.editor.arrowOf?.(key);
+  }
+
+  arrowAt(x: number, y: number, reach: number): string | undefined {
+    return this.editor.arrowAt?.(x, y, reach);
+  }
+
+  arrowsWithin(rect: Rect): string[] {
+    return this.editor.arrowsWithin?.(rect) ?? [];
+  }
+
+  expand(changes: EditChange[]): EditChange[] {
+    return this.editor.expand?.(changes) ?? changes;
+  }
+
   renamed(key: string): string | undefined {
     return this.editor.renamed?.(key);
   }
@@ -119,7 +162,7 @@ export class History implements SelectionEditor {
     const step: Step = [];
 
     for (const [key, before] of open) {
-      const after = this.editor.fieldsOf(this.resolve(key)) ?? null;
+      const after = this.stateOf(this.resolve(key)) ?? null;
 
       if (!sameState(before, after)) {
         step.push({ key, before, after });
@@ -146,20 +189,22 @@ export class History implements SelectionEditor {
   apply(changes: EditChange[]): void {
     const alone = this.open === undefined;
     this.begin();
-    const open = this.open ?? new Map<string, BrickFields | null>();
+    const open = this.open ?? new Map<string, State | null>();
     const added: string[] = [];
+    // With the arrows a brick deleted frees, recorded in the same step
+    const all = this.editor.expand?.(changes) ?? changes;
 
-    for (const change of changes) {
+    for (const change of all) {
       const key = keyOfChange(change);
 
       if (!open.has(key)) {
-        open.set(key, change.op === 'create' ? null : (this.editor.fieldsOf(key) ?? null));
+        open.set(key, change.op === 'create' ? null : (this.stateOf(key) ?? null));
         added.push(key);
       }
     }
 
     try {
-      this.editor.apply(changes);
+      this.editor.apply(all);
     } catch (error) {
       for (const key of added) {
         open.delete(key);
@@ -224,11 +269,18 @@ export class History implements SelectionEditor {
 
     to.push(step);
     const changes: EditChange[] = [];
+    // The arrows' after the bricks': an arrow's end may name a brick made again here
+    const arrows: ArrowEdit[] = [];
     const keys: string[] = [];
 
     for (const entry of step) {
-      const goal = entry[towards];
-      const left = towards === 'before' ? entry.after : entry.before;
+      if (isArrowKey(entry.key)) {
+        this.revertArrow(entry, towards, ref, arrows, keys);
+        continue;
+      }
+
+      const goal = entry[towards] as BrickFields | null;
+      const left = (towards === 'before' ? entry.after : entry.before) as BrickFields | null;
       const key = this.resolve(entry.key);
       const now = this.editor.fieldsOf(key);
 
@@ -263,6 +315,69 @@ export class History implements SelectionEditor {
       }
     }
 
-    return { changes, keys };
+    return { changes: [...changes, ...arrows], keys };
+  }
+
+  // An arrow of a step put back: deleted, made again or its fields set back, its ends naming
+  // their bricks as they are known now
+  private revertArrow(
+    entry: Entry,
+    towards: 'before' | 'after',
+    ref: () => string,
+    changes: ArrowEdit[],
+    keys: string[],
+  ): void {
+    const goal = entry[towards] as PageArrow | null;
+    const left = (towards === 'before' ? entry.after : entry.before) as PageArrow | null;
+    const key = this.resolve(entry.key);
+    const now = this.editor.arrowOf?.(key);
+
+    if (goal === null) {
+      if (now) {
+        changes.push({ op: 'delete', kind: 'arrow', id: arrowTarget(key) });
+      }
+
+      return;
+    }
+
+    const end = (value: PageArrow['start']): PageArrow['start'] => ({
+      ...value,
+      brick: value.brick === null ? null : this.resolve(value.brick),
+    });
+    const wanted: PageArrow = { ...goal, start: end(goal.start), end: end(goal.end) };
+
+    if (left === null) {
+      if (!now) {
+        const made = `a:${ref()}`;
+        this.aliases.set(key, made);
+        changes.push({ op: 'create', kind: 'arrow', ref: made, arrow: wanted });
+        keys.push(made);
+      }
+
+      return;
+    }
+
+    if (!now) {
+      return;
+    }
+
+    const fields: Partial<PageArrow> = {};
+
+    for (const field of ARROW_FIELDS) {
+      if (!sameValue(left[field], goal[field]) && !sameValue(now[field], wanted[field])) {
+        Object.assign(fields, { [field]: wanted[field] });
+      }
+    }
+
+    if (Object.keys(fields).length > 0) {
+      changes.push({ op: 'update', kind: 'arrow', id: arrowTarget(key), fields });
+    }
+
+    keys.push(key);
+  }
+
+  // A brick's or an arrow's state now
+  private stateOf(key: string): State | undefined {
+    return isArrowKey(key) ? this.editor.arrowOf?.(key) : this.editor.fieldsOf(key);
   }
 }

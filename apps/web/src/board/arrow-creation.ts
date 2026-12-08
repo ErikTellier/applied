@@ -1,0 +1,221 @@
+// An arrow or a line drawn with the Flèche coudée (A) or Ligne (L) tool (docs/specs/arrows.md, Key
+// functionality 2 to 5): over a brick, the tool shows its anchors and the one under the pointer; a
+// press starts from it (or from a free point on the empty board); while dragging, the arrow is the
+// arrows' store's draft, routed and drawn by the same mesh as every arrow, its end anchored to the
+// brick within END_REACH_PX of the pointer or free; released, it is created. A release within the
+// drag threshold makes nothing.
+import { ARROW_THIN, HEAD_END } from '@applied/contracts/arrow';
+import { anchorEnd, nearestAnchor, routeEnd, type Anchor } from './arrow-route.js';
+import { DRAFT_KEY, type ArrowStore, type BrickBox, type PageArrow } from './arrows.js';
+import type { Point } from './camera.js';
+import { DRAG_THRESHOLD_PX, type PointerInput } from './selection.js';
+
+/** How near a side's middle an anchor snaps to it, in CSS pixels. */
+export const ANCHOR_SNAP_PX = 8;
+
+/** How near a brick the end being drawn is anchored to it, in CSS pixels. */
+export const END_REACH_PX = 24;
+
+/**
+ * ToolBrick
+ *
+ * Usage:  a brick the tool meets: its key and rectangle.
+ */
+export interface ToolBrick {
+  key: string;
+  box: BrickBox;
+}
+
+/**
+ * BricksNear
+ *
+ * Usage:  the brick under a board point, or the nearest within `reach` board units of it (one
+ * under it first), leaving out `except`; undefined when none is.
+ */
+export type BricksNear = (
+  x: number,
+  y: number,
+  reach: number,
+  except: string | undefined,
+) => ToolBrick | undefined;
+
+/**
+ * ToolTarget
+ *
+ * Usage:  what the overlay shows for the tool: the brick met, its anchor under the pointer, and
+ * whether it is the end's brick of an arrow being drawn (its halo shown).
+ */
+export interface ToolTarget {
+  brick: ToolBrick;
+  anchor: Anchor;
+  ending: boolean;
+}
+
+/**
+ * ArrowCreation
+ *
+ * Usage:  set `heads` for the tool (an arrow, a line); press(), move(), release() the left
+ *         button; move() alone shows the anchors of the brick under the pointer. `target` and
+ *         `start` are what the overlay draws; `onChange` is called when they or the draft change.
+ */
+export class ArrowCreation {
+  /** The brick met and the anchor under the pointer, if any. */
+  target: ToolTarget | undefined;
+  /** The heads of what the tool draws: an arrow's, or none for a line. */
+  heads = HEAD_END;
+  /** Called when the target or the arrow drawn changed, for a frame to be drawn. */
+  onChange: () => void = () => undefined;
+
+  private gesture:
+    | { start: PageArrow['start']; brick: string | undefined; screen: Point; dragged: boolean }
+    | undefined;
+
+  constructor(
+    private readonly store: ArrowStore,
+    private readonly near: BricksNear,
+  ) {}
+
+  /** Whether a press is under way. */
+  get busy(): boolean {
+    return this.gesture !== undefined;
+  }
+
+  /** Whether the tool draws lines (no head). */
+  get lines(): boolean {
+    return this.heads === 0;
+  }
+
+  press(input: PointerInput): void {
+    const met = this.near(input.board.x, input.board.y, 0, undefined);
+    this.gesture = {
+      start: this.endAt(met, input),
+      brick: met?.key,
+      screen: input.screen,
+      dragged: false,
+    };
+  }
+
+  move(input: PointerInput): void {
+    const gesture = this.gesture;
+
+    if (!gesture) {
+      // No press: the anchors of the brick under the pointer
+      const met = this.near(input.board.x, input.board.y, 0, undefined);
+      this.setTarget(
+        met ? { brick: met, anchor: this.anchorOf(met, input), ending: false } : undefined,
+      );
+      return;
+    }
+
+    gesture.dragged ||= beyond(gesture.screen, input.screen);
+
+    if (!gesture.dragged) {
+      return;
+    }
+
+    this.store.put(DRAFT_KEY, undefined, this.arrowTo(input), 0);
+    this.onChange();
+  }
+
+  /**
+   * release
+   *
+   * Args:    input: the left button released
+   * Returns: the arrow to create, undefined when no press was under way or it did not move past
+   * the drag threshold
+   */
+  release(input: PointerInput): PageArrow | undefined {
+    const gesture = this.gesture;
+
+    if (!gesture) {
+      return undefined;
+    }
+
+    const dragged = gesture.dragged || beyond(gesture.screen, input.screen);
+    const arrow = dragged ? this.arrowTo(input) : undefined;
+    this.cancel();
+
+    return arrow;
+  }
+
+  /** The arrow being drawn dropped (Escape, another tool), the anchors hidden. */
+  cancel(): void {
+    const drawing = this.gesture?.dragged === true;
+    this.gesture = undefined;
+
+    if (drawing) {
+      this.store.remove(DRAFT_KEY);
+    }
+
+    if (drawing || this.target) {
+      this.target = undefined;
+      this.onChange();
+    }
+  }
+
+  // The arrow from the press to the pointer: its end on the brick near the pointer, or free
+  private arrowTo(input: PointerInput): PageArrow {
+    const gesture = this.gesture;
+    const met = this.near(input.board.x, input.board.y, END_REACH_PX / input.scale, gesture?.brick);
+    this.setTarget(
+      met ? { brick: met, anchor: this.anchorOf(met, input), ending: true } : undefined,
+    );
+
+    return {
+      start: gesture?.start ?? this.endAt(undefined, input),
+      end: this.endAt(met, input),
+      width: ARROW_THIN,
+      dashed: false,
+      heads: this.heads,
+      offsets: [null, null, null],
+    };
+  }
+
+  // An end at the pointer: on the brick's anchor nearest it, or free there
+  private endAt(met: ToolBrick | undefined, input: PointerInput): PageArrow['start'] {
+    if (!met) {
+      return { brick: null, side: 0, at: 0.5, x: input.board.x, y: input.board.y };
+    }
+
+    const anchor = this.anchorOf(met, input);
+    const { x, y, width, height } = met.box;
+    const place = anchorEnd(routeEnd(), x, y, width, height, anchor.side, anchor.at);
+
+    return { brick: met.key, side: anchor.side, at: anchor.at, x: place.x, y: place.y };
+  }
+
+  private anchorOf(met: ToolBrick, input: PointerInput): Anchor {
+    const { x, y, width, height } = met.box;
+
+    return nearestAnchor(
+      { side: 0, at: 0.5 },
+      x,
+      y,
+      width,
+      height,
+      input.board.x,
+      input.board.y,
+      ANCHOR_SNAP_PX / input.scale,
+    );
+  }
+
+  private setTarget(target: ToolTarget | undefined): void {
+    const same =
+      target?.brick.key === this.target?.brick.key &&
+      target?.anchor.side === this.target?.anchor.side &&
+      target?.anchor.at === this.target?.anchor.at &&
+      target?.ending === this.target?.ending &&
+      target?.brick.box.x === this.target?.brick.box.x &&
+      target?.brick.box.y === this.target?.brick.box.y;
+
+    if (!same) {
+      this.target = target;
+      this.onChange();
+    }
+  }
+}
+
+// Whether the pointer went beyond the drag threshold from the press, on the screen
+function beyond(from: Point, to: Point): boolean {
+  return Math.hypot(to.x - from.x, to.y - from.y) > DRAG_THRESHOLD_PX;
+}

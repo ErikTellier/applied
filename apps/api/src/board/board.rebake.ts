@@ -12,6 +12,7 @@ import { CHUNK_CELLS, CHUNK_SIZE } from '@applied/contracts/chunk';
 import type { PoolClient } from 'pg';
 import type { DataSource } from 'typeorm';
 import { z } from 'zod';
+import { bakeArrows } from './board.arrows.js';
 import { bakeChunk, type BakedPreview } from './board.bake.js';
 import { bakeOffThread, type PreviewBricks } from './board.preview.job.js';
 
@@ -151,6 +152,8 @@ export async function bakeChanges(dataSource: DataSource): Promise<ChunksBaked |
       [state.seq, counted.count, counted.min_x, counted.min_y, counted.max_x, counted.max_y],
     );
     await client.query('DELETE FROM public.brick_change WHERE seq <= $1', [state.seq]);
+    // The arrows' snapshot, when an arrow changed (docs/specs/arrows.md)
+    await bakeArrows(client, state.baked, state.seq);
 
     return { baked: state.seq, chunks: places.length };
   });
@@ -284,7 +287,8 @@ async function baking<T>(
       (
         await client.query(
           `SELECT version, baked,
-             GREATEST(baked, (SELECT max(seq) FROM public.brick_change)) AS seq,
+             GREATEST(baked, (SELECT max(seq) FROM public.brick_change),
+               (SELECT max(seq) FROM public.arrow_change)) AS seq,
              (SELECT rev FROM public.board_preview) AS preview_rev
            FROM public.board`,
         )

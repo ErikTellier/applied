@@ -1,5 +1,11 @@
 // The client of the API: the only place of the front that calls it, or names its URLs.
-import { parseFields, type BrickChange, type BrickFields } from '@applied/contracts/change';
+import { decodeArrows, type ArrowFields, type Arrows } from '@applied/contracts/arrow';
+import {
+  parseArrowFields,
+  parseFields,
+  type BoardChange,
+  type BrickFields,
+} from '@applied/contracts/change';
 import type { Rect } from '../board/rect.js';
 
 declare global {
@@ -52,6 +58,18 @@ export interface LiveChange {
 }
 
 /**
+ * LiveArrowChange
+ *
+ * Usage:  an arrow changed after the last bake (docs/specs/arrows.md): its id, the number of its
+ * last change, its fields since (null once deleted), its ends' bricks by id.
+ */
+export interface LiveArrowChange {
+  id: number;
+  seq: number;
+  arrow: ArrowFields | null;
+}
+
+/**
  * BoardDescription
  *
  * Usage:  the body of GET /v1/board (docs/specs/brick.md, docs/specs/live-layer.md,
@@ -59,7 +77,8 @@ export interface LiveChange {
  * Fields: version (names its chunks and preview), title and titleRev (its revision), seq (the last change saved), baked (the last
  * change in the chunks), count, bounds (the bricks' extents, as of the last bake), chunks (row
  * by row, the drawing order, each with its revision), preview (the atlas's place and revision),
- * live (the changes after `baked`, each brick's last)
+ * live (the changes after `baked`, each brick's last), arrows (the arrows' snapshot: the last
+ * change it holds, its count) and liveArrows (the arrows changed after `baked`, each its last)
  */
 export interface BoardDescription {
   version: number;
@@ -72,6 +91,8 @@ export interface BoardDescription {
   chunks: ChunkPlace[];
   preview: PreviewPlace & { rev: number };
   live: LiveChange[];
+  arrows: { rev: number; count: number };
+  liveArrows: LiveArrowChange[];
 }
 
 /**
@@ -200,7 +221,7 @@ export class ChangesRefused extends Error {
  */
 export async function postChanges(
   version: number,
-  changes: BrickChange[],
+  changes: BoardChange[],
 ): Promise<{ seq: number; ids: Record<string, number> }> {
   const response = await fetch(`/v1/board/${String(version)}/changes`, {
     method: 'POST',
@@ -226,13 +247,39 @@ export async function postChanges(
 }
 
 /**
- * chunkUrl, previewUrl
+ * chunkUrl, arrowsUrl, previewUrl
  *
- * Args:    version: the board's; cx, cy: the chunk; rev: its revision, or the preview's
- * Returns: where the chunk's bricks, or the board's preview atlas, are read
+ * Args:    version: the board's; cx, cy: the chunk; rev: its revision, the arrows' or the preview's
+ * Returns: where the chunk's bricks, the arrows' snapshot or the preview atlas are read
  */
 export function chunkUrl(version: number, cx: number, cy: number, rev: number): string {
   return `/v1/board/${String(version)}/chunks/${String(cx)}/${String(cy)}/${String(rev)}`;
+}
+
+export function arrowsUrl(version: number, rev: number): string {
+  return `/v1/board/${String(version)}/arrows/${String(rev)}`;
+}
+
+/**
+ * fetchArrows
+ *
+ * Args:    version, rev: the board's and the arrows' snapshot's; signal: aborts the request
+ * Returns: the arrows of the snapshot; throws when the API is unreachable, answers an error or
+ * bytes of another format
+ */
+export async function fetchArrows(
+  version: number,
+  rev: number,
+  signal: AbortSignal,
+): Promise<Arrows> {
+  const url = arrowsUrl(version, rev);
+  const response = await fetch(url, { signal });
+
+  if (!response.ok) {
+    throw new Error(`GET ${url} answered ${String(response.status)}`);
+  }
+
+  return decodeArrows(new Uint8Array(await response.arrayBuffer()));
 }
 
 export function previewUrl(version: number, rev: number): string {
@@ -290,6 +337,9 @@ export function parseDescription(body: unknown): BoardDescription | null {
   }
 
   const { version, title, titleRev, seq, baked, count, bounds, chunks, preview, live } = body;
+  // An API older than the arrows sends none
+  const arrows = body['arrows'] ?? { rev: 0, count: 0 };
+  const liveArrows = body['liveArrows'] ?? [];
 
   if (
     !isInteger(version) ||
@@ -318,12 +368,23 @@ export function parseDescription(body: unknown): BoardDescription | null {
         isInteger(change['id']) &&
         isInteger(change['seq']) &&
         (change['brick'] === null || isBrick(change['brick'])),
+    ) ||
+    !isRecord(arrows) ||
+    !isInteger(arrows['rev']) ||
+    !isInteger(arrows['count']) ||
+    !Array.isArray(liveArrows) ||
+    !liveArrows.every(
+      (change) =>
+        isRecord(change) &&
+        isInteger(change['id']) &&
+        isInteger(change['seq']) &&
+        (change['arrow'] === null || isArrow(change['arrow'])),
     )
   ) {
     throw new Error('GET /v1/board answered a body of another shape.');
   }
 
-  return body as unknown as BoardDescription;
+  return { ...body, arrows, liveArrows } as unknown as BoardDescription;
 }
 
 // Whether a value is a brick's every field within its limits
@@ -331,6 +392,18 @@ function isBrick(value: unknown): boolean {
   try {
     parseFields(value, 'brick', true);
     return true;
+  } catch {
+    return false;
+  }
+}
+
+// Whether a value is an arrow's every field within its limits, its ends' bricks by id
+function isArrow(value: unknown): boolean {
+  try {
+    const arrow = parseArrowFields(value, 'arrow', true);
+    return [arrow.start.brick, arrow.end.brick].every(
+      (brick) => brick === null || typeof brick === 'number',
+    );
   } catch {
     return false;
   }

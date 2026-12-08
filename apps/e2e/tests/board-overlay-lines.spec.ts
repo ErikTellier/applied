@@ -8,17 +8,9 @@
 //   the thin line (1 device pixel at a ratio of 1, 2 at 1.5).
 // Each test works left of the board, where it is empty, and deletes the bricks it made.
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { E2E, E2E_SQUARES } from '../servers.js';
-import { distance, dragView, isBoard, rgb, TOLERANCE } from '../support/board-view.js';
-import {
-  brick,
-  create,
-  emptyCorner,
-  onScreen,
-  remove,
-  type Screen,
-} from '../support/test-bricks.js';
-import { readStats } from '../support/stats.js';
+import { E2E } from '../servers.js';
+import { centreOn, distance, isBoard, rgb, TOLERANCE, zoomTo } from '../support/board-view.js';
+import { brick, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';
 
 // The selection's colour, the guides' (apps/web/src/board/selection-overlay.ts, snap.ts)
 const SELECTED = rgb(0x2563eb);
@@ -98,40 +90,6 @@ function runsOf(line: number[][], colour: number[]): [number, number][] {
   }
 
   return runs;
-}
-
-// The zoom set through the zoom menu's field, the view read back from the stats
-async function zoomTo(page: Page, percent: number): Promise<Screen> {
-  await page.getByRole('button', { name: /^Zoom \d+ %, menu$/ }).click();
-  const field = page.getByRole('textbox', { name: 'Zoom en pourcentage' });
-  await field.fill(String(percent));
-  await field.press('Enter');
-  await page.keyboard.press('Escape');
-  await expect.poll(async () => Math.round((await readStats(page)).scale * 100)).toBe(percent);
-  // The stats refresh every 250 ms: the view read once settled
-  await page.waitForTimeout(300);
-  const size = page.viewportSize() ?? { width: 0, height: 0 };
-  return { view: await readStats(page), size };
-}
-
-// The page opened on a board point at zoom 100 %, through the zoom menu and a drag of the view
-// (a wheel turned with Ctrl does not zoom the page at every device pixel ratio)
-async function centreOn(page: Page, x: number, y: number): Promise<Screen> {
-  await page.goto('/?stats');
-  await expect
-    .poll(async () => {
-      const stats = await readStats(page);
-      return stats.chunks > 0 && stats.loadedChunks === stats.chunks && stats.drawn >= E2E_SQUARES;
-    })
-    .toBe(true);
-  const { view, size } = await zoomTo(page, 100);
-  const middle = { x: size.width / 2, y: size.height / 2 };
-  await dragView(page, middle, {
-    x: middle.x + (view.centerX - x) * view.scale,
-    y: middle.y + (view.centerY - y) * view.scale,
-  });
-  await page.waitForTimeout(300);
-  return { view: await readStats(page), size };
 }
 
 for (const ratio of [1, 1.5] as const) {

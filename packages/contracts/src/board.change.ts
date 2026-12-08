@@ -1,5 +1,5 @@
-// The changes to a board's bricks (docs/specs/live-layer.md, Key functionality 1): a brick
-// created, updated or deleted, sent by the page in batches (POST /v1/board/changes) and checked
+// The changes to a board's bricks and arrows (docs/specs/live-layer.md, Key functionality 1;
+// docs/specs/arrows.md): a brick or an arrow created, updated or deleted, sent by the page in batches (POST /v1/board/changes) and checked
 // the same way on both sides, here rather than with a schema library, so the page loads nothing
 // more. Positions and sizes are rounded to the chunks' step, so a brick baked again lies exactly
 // where it was drawn live.
@@ -12,6 +12,16 @@ import {
   TEXT_SIZES,
 } from './board.brick.js';
 import { CHUNK_STEP } from './board.chunk.js';
+import {
+  ARROW_OFFSETS,
+  ARROW_THICK,
+  ARROW_THIN,
+  HEAD_END,
+  HEAD_START,
+  SIDE_W,
+  type ArrowEnd,
+  type ArrowFields,
+} from './board.arrow.js';
 
 /** The farthest a brick's corner may lie from the board's origin, in board units: float32 keeps
  * 1/64 unit up to there. */
@@ -52,6 +62,42 @@ export type BrickChange =
   | { op: 'create'; ref: string; brick: BrickFields }
   | { op: 'update'; id: number; fields: Partial<BrickFields> }
   | { op: 'delete'; id: number };
+
+/**
+ * ChangedArrow
+ *
+ * Usage:  an arrow's fields as a change carries them: an end's brick is an id, the reference of a
+ * brick created earlier in the same batch, or null.
+ */
+export type ChangedArrow = ArrowFields<number | string | null>;
+
+/**
+ * ArrowChange
+ *
+ * Usage:  a change of an arrow, in the same batches as the bricks' (`kind: 'arrow'`): a create
+ * names it by `ref`; an update carries the fields it changes only, an end whole.
+ */
+export type ArrowChange =
+  | { op: 'create'; kind: 'arrow'; ref: string; arrow: ChangedArrow }
+  | { op: 'update'; kind: 'arrow'; id: number; fields: Partial<ChangedArrow> }
+  | { op: 'delete'; kind: 'arrow'; id: number };
+
+/**
+ * BoardChange
+ *
+ * Usage:  one change of a batch: a brick's (no `kind`) or an arrow's.
+ */
+export type BoardChange = BrickChange | ArrowChange;
+
+/**
+ * isArrowChange
+ *
+ * Args:    change: a change of a batch
+ * Returns: whether it is an arrow's
+ */
+export function isArrowChange(change: BoardChange): change is ArrowChange {
+  return 'kind' in change;
+}
 
 /**
  * ChangeError
@@ -110,7 +156,7 @@ const FIELD_NAMES = Object.keys(FIELDS) as (keyof BrickFields)[];
  * an unknown operation or field, a value of the wrong type or out of the brick's limits, an id
  * that is not a positive integer
  */
-export function parseChanges(body: unknown): BrickChange[] {
+export function parseChanges(body: unknown): BoardChange[] {
   const changes = isRecord(body) ? body.changes : undefined;
 
   if (!Array.isArray(changes)) {
@@ -168,22 +214,26 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
 }
 
 // One change of a batch, checked
-function parseChange(change: unknown, path: string): BrickChange {
+function parseChange(change: unknown, path: string): BoardChange {
   if (!isRecord(change)) {
     throw new ChangeError(path, 'not an object');
+  }
+
+  if (change.kind !== undefined) {
+    if (change.kind !== 'arrow') {
+      throw new ChangeError(`${path}.kind`, 'not arrow');
+    }
+
+    return parseArrowChange(change, path);
   }
 
   switch (change.op) {
     case 'create': {
       only(change, path, ['op', 'ref', 'brick']);
 
-      if (typeof change.ref !== 'string' || change.ref.length === 0 || change.ref.length > 64) {
-        throw new ChangeError(`${path}.ref`, 'not a reference of 1 to 64 characters');
-      }
-
       return {
         op: 'create',
-        ref: change.ref,
+        ref: reference(change.ref, `${path}.ref`),
         brick: parseFields(change.brick, `${path}.brick`, true),
       };
     }
@@ -202,6 +252,152 @@ function parseChange(change: unknown, path: string): BrickChange {
     default:
       throw new ChangeError(`${path}.op`, 'not create, update or delete');
   }
+}
+
+// One change of an arrow, checked
+function parseArrowChange(change: Received, path: string): ArrowChange {
+  switch (change.op) {
+    case 'create':
+      only(change, path, ['op', 'kind', 'ref', 'arrow']);
+
+      return {
+        op: 'create',
+        kind: 'arrow',
+        ref: reference(change.ref, `${path}.ref`),
+        arrow: parseArrowFields(change.arrow, `${path}.arrow`, true),
+      };
+    case 'update':
+      only(change, path, ['op', 'kind', 'id', 'fields']);
+
+      return {
+        op: 'update',
+        kind: 'arrow',
+        id: brickId(change.id, `${path}.id`),
+        fields: parseArrowFields(change.fields, `${path}.fields`, false),
+      };
+    case 'delete':
+      only(change, path, ['op', 'kind', 'id']);
+
+      return { op: 'delete', kind: 'arrow', id: brickId(change.id, `${path}.id`) };
+    default:
+      throw new ChangeError(`${path}.op`, 'not create, update or delete');
+  }
+}
+
+const ARROW_FIELDS = ['start', 'end', 'width', 'dashed', 'heads', 'offsets'] as const;
+
+/**
+ * parseArrowFields
+ *
+ * Args:
+ *   - value: an arrow's fields as received
+ *   - path:  where they lie, for the errors
+ *   - all:   whether every field is required (a create) or any (an update, one at least)
+ * Returns: the fields, checked, places rounded to BRICK_STEP
+ */
+export function parseArrowFields(value: unknown, path: string, all: true): ChangedArrow;
+export function parseArrowFields(value: unknown, path: string, all: false): Partial<ChangedArrow>;
+export function parseArrowFields(
+  value: unknown,
+  path: string,
+  all: boolean,
+): Partial<ChangedArrow> {
+  if (!isRecord(value)) {
+    throw new ChangeError(path, 'not an object');
+  }
+
+  only(value, path, [...ARROW_FIELDS]);
+  const fields: Partial<ChangedArrow> = {};
+
+  for (const name of ARROW_FIELDS) {
+    const received = value[name];
+    const at = `${path}.${name}`;
+
+    if (received === undefined) {
+      if (all) {
+        throw new ChangeError(at, 'missing');
+      }
+
+      continue;
+    }
+
+    switch (name) {
+      case 'start':
+      case 'end':
+        fields[name] = parseEnd(received, at);
+        break;
+      case 'width':
+        if (received !== ARROW_THIN && received !== ARROW_THICK) {
+          throw new ChangeError(at, `not ${String(ARROW_THIN)} or ${String(ARROW_THICK)}`);
+        }
+
+        fields.width = received;
+        break;
+      case 'dashed':
+        if (typeof received !== 'boolean') {
+          throw new ChangeError(at, 'not a boolean');
+        }
+
+        fields.dashed = received;
+        break;
+      case 'heads':
+        fields.heads = integer(received, at, HEAD_START | HEAD_END);
+        break;
+      case 'offsets':
+        if (!Array.isArray(received) || received.length !== ARROW_OFFSETS) {
+          throw new ChangeError(at, `not a list of ${String(ARROW_OFFSETS)}`);
+        }
+
+        fields.offsets = received.map((offset: unknown, k) =>
+          offset === null
+            ? null
+            : rounded(offset, `${at}.${String(k)}`, -BOARD_EXTENT, BOARD_EXTENT),
+        );
+        break;
+    }
+  }
+
+  if (Object.keys(fields).length === 0) {
+    throw new ChangeError(path, 'no field');
+  }
+
+  return fields;
+}
+
+// An arrow's end, checked
+function parseEnd(value: unknown, path: string): ArrowEnd<number | string | null> {
+  if (!isRecord(value)) {
+    throw new ChangeError(path, 'not an object');
+  }
+
+  only(value, path, ['brick', 'side', 'at', 'x', 'y']);
+  const brick = value.brick;
+  const at = value.at;
+
+  if (typeof at !== 'number' || !Number.isFinite(at) || at < 0 || at > 1) {
+    throw new ChangeError(`${path}.at`, 'not a number from 0 to 1');
+  }
+
+  return {
+    brick:
+      brick === null
+        ? null
+        : typeof brick === 'string'
+          ? reference(brick, `${path}.brick`)
+          : brickId(brick, `${path}.brick`),
+    side: integer(value.side, `${path}.side`, SIDE_W),
+    at,
+    x: rounded(value.x, `${path}.x`, -BOARD_EXTENT, BOARD_EXTENT),
+    y: rounded(value.y, `${path}.y`, -BOARD_EXTENT, BOARD_EXTENT),
+  };
+}
+
+function reference(value: unknown, path: string): string {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 64) {
+    throw new ChangeError(path, 'not a reference of 1 to 64 characters');
+  }
+
+  return value;
 }
 
 // Refuses any key but those listed
@@ -249,6 +445,12 @@ interface Received extends Record<string, unknown> {
   op?: unknown;
   ref?: unknown;
   brick?: unknown;
+  arrow?: unknown;
+  kind?: unknown;
+  side?: unknown;
+  at?: unknown;
+  x?: unknown;
+  y?: unknown;
   id?: unknown;
   fields?: unknown;
 }
