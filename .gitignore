@@ -34,3 +34,6 @@ coverage
 # Playwright
 playwright-report
 test-results
+
+# The benchmark's latest run (apps/e2e/bench/baseline.ts)
+bench-results

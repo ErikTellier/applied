@@ -33,7 +33,10 @@ is up.
 | E2E, only specs touched by uncommitted changes | `pnpm test:e2e:changed`                              | less               |
 | E2E, one file                                  | `pnpm test:e2e -- tests/board-text.spec.ts`          |                    |
 | Fill the dev board                             | `pnpm seed --count 100000 [--seed 2]`                |                    |
-| Benchmark (Edge, headed, window visible)       | `pnpm bench`                                         | minutes            |
+| Benchmark (Edge, headed, window visible)       | `pnpm bench`                                         | ~4 min             |
+| Benchmark, shorter plays                       | `pnpm bench:quick`                                   | ~2 min             |
+| Benchmark, some scenarios                      | `pnpm bench -- -g selection`                         |                    |
+| Keep the last bench run as the baseline        | `pnpm bench:baseline`                                | <1 s               |
 | Format                                         | `pnpm format`                                        |                    |
 
 - Docker Desktop must be running. If it is not, bootstrap says so; ask the user to start it.
@@ -43,17 +46,32 @@ is up.
   worker's stand. Tests run against the **built** API and front (`vite preview`), and turbo
   builds them first.
 - The benchmark uses its own stands (ports 4330–4333, databases `applied_bench_10k` and
-  `applied_bench_1m`), seeded once and kept between runs.
+  `applied_bench_1m`), seeded once and kept between runs. It opens an Edge window that must
+  stay visible, because a hidden page gets fewer animation frames. Tell the user before
+  running it.
+- **Bench guard:** every scenario is held to the spec's absolute thresholds and to
+  `docs/bench/baseline.json`, the figures this machine last reached. A figure worse than its
+  baseline by more than its kind's tolerance fails the bench (`apps/e2e/bench/baseline.ts`:
+  times +25 % + 25 ms, frame intervals +1.5 ms, dropped share +0.5 pt + 2 frames, bytes +5 %,
+  heap +25 %). The baseline is only compared on the machine that measured it. Once a change's
+  figures are accepted (better, or worse on purpose), run `pnpm bench:baseline` and commit the
+  baseline with the change. The run prints the figures that are clearly better.
 - The front's stats overlay: add `?stats` to the URL (frame time, bricks on screen, and so on).
 
 ## Verifying a change
 
 1. After each edit, run `pnpm check`.
-2. For an engine, UI or API change, look at it in the running app: open it in the Browser pane
-   with preview_start `dev` and drive it (draw with `r` and a drag, select, and so on).
+2. For an engine, UI or API change, look at it in the running app. The project skill `run`
+   (`.claude/skills/run/SKILL.md`) says how to start it, drive it and read its stats.
 3. Before committing, run `pnpm check:full`. For a change on a hot path (rendering, selection,
-   loading, saving), also run the relevant bench scenarios. Bench figures are a 16.7 ms median
-   frame and under about 1 % dropped frames at 1 000 000 bricks.
+   loading, saving), also run `pnpm bench:quick`, or the relevant scenarios with `-g`. Bench
+   figures are a 16.7 ms median frame and under about 1 % dropped frames at 1 000 000 bricks.
+
+## Claude Code setup
+
+`.claude/settings.json` allows the project's commands without prompts (pnpm scripts, prettier,
+playwright, turbo, docker compose up/ps/logs, read-only git). Its PostToolUse hook formats every
+file written with Prettier (`scripts/claude-format.mjs`), so formatting never fails `pnpm check`.
 
 ## Conventions
 
@@ -77,5 +95,8 @@ is up.
 
 - The baker sometimes logs `could not serialize access due to concurrent update` (in the API's
   unit tests and in e2e). The tests pass anyway. It has not been investigated.
+- The bench counts a frame as dropped past a fixed 33 ms (`DROPPED_MS`). That is 2 frames at
+  60 Hz but 6 at 180 Hz, the display's rate when the baseline was taken. On a fast display,
+  "dropped" is more lenient than the spec meant.
 - `board-history.spec.ts` (~48 s) sets the e2e suite's duration. Splitting it would shorten the
   run.

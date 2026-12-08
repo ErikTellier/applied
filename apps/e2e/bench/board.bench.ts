@@ -11,8 +11,10 @@
 // the zoom pressed every frame through its buttons, the dots fading (criterion 13 of
 // docs/specs/interface-shell.md).
 // Each opening is measured SAMPLES times, its median held to the threshold. Its figures are
-// appended to docs/bench/<date>.md. Each board has its own stand (servers.ts), seeded only when
-// its database holds another one.
+// appended to docs/bench/<date>.md, and held to the baseline (baseline.ts): a scenario fails when
+// it is clearly worse than the engine was, even within the spec. Each board has its own stand
+// (servers.ts), seeded only when its database holds another one. The project edge-quick
+// (`pnpm bench:quick`) plays every scenario shorter and samples the openings fewer times.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
@@ -20,6 +22,14 @@ import { CHUNK_SIZE, CHUNK_VERSION } from '@applied/contracts/chunk';
 import { expect, test, type Page, type Request, type TestInfo } from '@playwright/test';
 import { BENCH_10K, BENCH_1M, seedBoard, type Stand } from '../servers.js';
 import { query } from '../support/board-view.js';
+import {
+  BASELINE_FILE,
+  compare,
+  comparable,
+  readBenchFile,
+  recordLatest,
+  type Metrics,
+} from './baseline.js';
 
 // The bricks nearest the centre left out of the drag of snap-guides.md 7, to snap to
 const SNAP_NEIGHBOURS_LEFT = 200;
@@ -28,11 +38,22 @@ const SNAP_NEIGHBOURS_LEFT = 200;
 const PREVIEW_MARK = 'board:preview';
 const SQUARES_MARK = 'board:squares';
 
-// The openings measured, cold and warm, their median kept
-const SAMPLES = 5;
+// The openings measured, cold and warm, their median kept; how long a scenario plays. Fewer and
+// shorter in the project edge-quick (its metadata's `quick`), set before every test.
+const FULL_SAMPLES = 5;
+const QUICK_SAMPLES = 3;
+const FULL_PLAY_MS = 10_000;
+const QUICK_PLAY_MS = 3_000;
+let SAMPLES = FULL_SAMPLES;
+let PLAY_MS = FULL_PLAY_MS;
 
-// How long a scenario plays
-const PLAY_MS = 10_000;
+// Playwright needs the fixtures' destructuring, even empty
+// eslint-disable-next-line no-empty-pattern
+test.beforeEach(({}, testInfo) => {
+  const quick = testInfo.project.metadata['quick'] === true;
+  SAMPLES = quick ? QUICK_SAMPLES : FULL_SAMPLES;
+  PLAY_MS = quick ? QUICK_PLAY_MS : FULL_PLAY_MS;
+});
 
 // A frame is dropped when the interval between two animation frames exceeds this
 const DROPPED_MS = 33;
@@ -425,13 +446,97 @@ function firstScriptBytes(): number {
   return sources.reduce((sum, source) => sum + gzipSync(readFileSync(WEB_DIST + source)).length, 0);
 }
 
+// The baseline, read once per worker
+const BASELINE = readBenchFile(BASELINE_FILE);
+
+// The display's refresh rate, measured before the tests: frame intervals follow it, so the
+// baseline is compared only at the rate it was measured at
+let REFRESH_HZ = 0;
+
+// The frames sampled, and the step the rate is rounded to (59.9 and 60.1 Hz are one rate)
+const REFRESH_FRAMES = 60;
+const REFRESH_STEP_HZ = 5;
+
+test.beforeAll(async ({ browser }) => {
+  const page = await browser.newPage();
+  const interval = await page.evaluate(
+    (frames) =>
+      new Promise<number>((resolve) => {
+        const times: number[] = [];
+        const tick = (time: number): void => {
+          times.push(time);
+
+          if (times.length <= frames) {
+            requestAnimationFrame(tick);
+            return;
+          }
+
+          const gaps = times.slice(1).map((at, index) => at - (times[index] ?? at));
+          resolve(gaps.sort((a, b) => a - b)[Math.floor(gaps.length / 2)] ?? 0);
+        };
+
+        requestAnimationFrame(tick);
+      }),
+    REFRESH_FRAMES,
+  );
+  await page.close();
+  REFRESH_HZ = Math.round(1000 / interval / REFRESH_STEP_HZ) * REFRESH_STEP_HZ;
+
+  if (BASELINE !== null && !comparable(BASELINE, REFRESH_HZ)) {
+    process.stdout.write(
+      `bench: the baseline was measured elsewhere or at ${String(BASELINE.refreshHz)} Hz ` +
+        `(now ${String(REFRESH_HZ)} Hz): not compared; \`pnpm bench:baseline\` starts one here\n`,
+    );
+  }
+});
+
+/**
+ * Measured
+ *
+ * Usage:  the figures of a scenario, for the baseline.
+ * Fields: key (the scenario's name in the baseline: stable, whatever the counts in its title);
+ * metrics
+ */
+interface Measured {
+  key: string;
+  metrics: Metrics;
+}
+
 /**
  * record
+ *
+ * Args:    testInfo: the test, for its browser; scenario: what was measured; figures: the
+ *          results; measured: the same as numbers, for the baseline
+ * Returns: nothing; one row appended to docs/bench/<date>.md (a header first when new), the
+ * numbers written to the latest run's file and held, softly, to the baseline's
+ */
+function record(testInfo: TestInfo, scenario: string, figures: string, measured: Measured): void {
+  recordLatest(measured.key, measured.metrics, REFRESH_HZ);
+
+  if (BASELINE !== null && comparable(BASELINE, REFRESH_HZ)) {
+    for (const verdict of compare(BASELINE.figures[measured.key], measured.metrics)) {
+      const shown = `${measured.key} ${verdict.name}: ${verdict.value.toFixed(3)}, baseline ${verdict.base.toFixed(3)}`;
+
+      expect
+        .soft(verdict.value, `${shown}, worse than ${verdict.limit.toFixed(3)}`)
+        .toBeLessThanOrEqual(verdict.limit);
+
+      if (verdict.better) {
+        process.stdout.write(`bench: ${shown}: better, \`pnpm bench:baseline\` keeps it\n`);
+      }
+    }
+  }
+
+  appendRow(testInfo, scenario, figures);
+}
+
+/**
+ * appendRow
  *
  * Args:    testInfo: the test, for its browser; scenario: what was measured; figures: the results
  * Returns: nothing; one row appended to docs/bench/<date>.md (a header first when new)
  */
-function record(testInfo: TestInfo, scenario: string, figures: string): void {
+function appendRow(testInfo: TestInfo, scenario: string, figures: string): void {
   const file = `${BENCH_FOLDER}${new Date().toISOString().slice(0, 10)}.md`;
   mkdirSync(BENCH_FOLDER, { recursive: true });
 
@@ -463,6 +568,33 @@ function describeFrames(frames: Frames): string {
   ].join(', ');
 }
 
+/**
+ * framesOf
+ *
+ * Args:    key: the scenario's name in the baseline; frames: what it measured
+ * Returns: its figures for the baseline: the median and p95 intervals, the share dropped
+ */
+function framesOf(key: string, frames: Frames): Measured {
+  return {
+    key,
+    metrics: {
+      median: { value: frames.median, kind: 'frame' },
+      p95: { value: frames.p95, kind: 'frame' },
+      dropped: { value: frames.droppedShare, kind: 'share', frames: frames.count },
+    },
+  };
+}
+
+/**
+ * timesOf
+ *
+ * Args:    key: the scenario's name in the baseline; values: the times of the openings, in ms
+ * Returns: its figure for the baseline: their median
+ */
+function timesOf(key: string, values: number[]): Measured {
+  return { key, metrics: { median: { value: median(values), kind: 'time' } } };
+}
+
 function expectSmooth(frames: Frames): void {
   expect.soft(frames.median).toBeLessThanOrEqual(MEDIAN_MAX_MS);
   expect.soft(frames.droppedShare).toBeLessThanOrEqual(DROPPED_MAX_SHARE);
@@ -475,7 +607,12 @@ test('criterion 11: 10 000 bricks, cold', async ({ page }, testInfo) => {
   await warmUp(page, BENCH_10K);
   const { squares } = await sampleOpenings(page, BENCH_10K);
 
-  record(testInfo, '11. 10 000, cold: every brick', describeTimes(squares));
+  record(
+    testInfo,
+    '11. 10 000, cold: every brick',
+    describeTimes(squares),
+    timesOf('open-10k-cold', squares),
+  );
   expect.soft(median(squares)).toBeLessThanOrEqual(SMALL_SQUARES_MAX_MS);
 });
 
@@ -485,9 +622,24 @@ test('criteria 12 to 15, and 9 of brick.md: 1 000 000 bricks', async ({ page }, 
 
   // 12, cold then warm
   const { preview, squares, warm } = await sampleOpenings(page, BENCH_1M);
-  record(testInfo, '12. 1 000 000, cold: preview', describeTimes(preview));
-  record(testInfo, '12. 1 000 000, cold: every brick', describeTimes(squares));
-  record(testInfo, '12. 1 000 000, warm: every brick', describeTimes(warm));
+  record(
+    testInfo,
+    '12. 1 000 000, cold: preview',
+    describeTimes(preview),
+    timesOf('open-1m-cold-preview', preview),
+  );
+  record(
+    testInfo,
+    '12. 1 000 000, cold: every brick',
+    describeTimes(squares),
+    timesOf('open-1m-cold', squares),
+  );
+  record(
+    testInfo,
+    '12. 1 000 000, warm: every brick',
+    describeTimes(warm),
+    timesOf('open-1m-warm', warm),
+  );
   expect.soft(median(preview)).toBeLessThanOrEqual(PREVIEW_MAX_MS);
   expect.soft(median(squares)).toBeLessThanOrEqual(COLD_SQUARES_MAX_MS);
   expect.soft(median(warm)).toBeLessThanOrEqual(WARM_SQUARES_MAX_MS);
@@ -498,15 +650,30 @@ test('criteria 12 to 15, and 9 of brick.md: 1 000 000 bricks', async ({ page }, 
   const loading = await play(page, 0, true);
   await markTime(page, PREVIEW_MARK);
   const bytes = await bytesSoFar();
-  record(testInfo, '13. 1 000 000, moving while loading', describeFrames(loading));
+  record(
+    testInfo,
+    '13. 1 000 000, moving while loading',
+    describeFrames(loading),
+    framesOf('1m-moving-while-loading', loading),
+  );
   expectSmooth(loading);
 
   // 14, loaded: the full view, then zoomed ten times
   const fullView = await play(page, 0);
-  record(testInfo, '14. 1 000 000 loaded, full view', describeFrames(fullView));
+  record(
+    testInfo,
+    '14. 1 000 000 loaded, full view',
+    describeFrames(fullView),
+    framesOf('1m-full-view', fullView),
+  );
   expectSmooth(fullView);
   const zoomed = await play(page, -ZOOM_TEN_TIMES_PX);
-  record(testInfo, '14. 1 000 000 loaded, about 10 000 on screen', describeFrames(zoomed));
+  record(
+    testInfo,
+    '14. 1 000 000 loaded, about 10 000 on screen',
+    describeFrames(zoomed),
+    framesOf('1m-zoomed-10k-on-screen', zoomed),
+  );
   expectSmooth(zoomed);
 
   // brick.md 9: around zoom 100 %, the texts drawn (from the zoom reached, back to the full view
@@ -525,6 +692,7 @@ test('criteria 12 to 15, and 9 of brick.md: 1 000 000 bricks', async ({ page }, 
     testInfo,
     'brick.md 9. 1 000 000 loaded, around zoom 100 %',
     `${describeFrames(close)}, ${String(texts)} texts drawn at the end (${String(htmlTexts)} in HTML)`,
+    framesOf('1m-around-100', close),
   );
   expectSmooth(close);
   expect.soft(texts).toBeGreaterThan(0);
@@ -538,6 +706,14 @@ test('criteria 12 to 15, and 9 of brick.md: 1 000 000 bricks', async ({ page }, 
     [megabytes(bytes), megabytes(1_000_000 * INSTANCE_BYTES), megabytes(gpu), megabytes(heap)].join(
       ', ',
     ),
+    {
+      key: '1m-memory',
+      metrics: {
+        transferred: { value: bytes, kind: 'bytes' },
+        gpu: { value: gpu, kind: 'bytes' },
+        heap: { value: heap, kind: 'memory' },
+      },
+    },
   );
   expect.soft(heap).toBeLessThan(HEAP_MAX_BYTES);
 });
@@ -551,6 +727,7 @@ test('criterion 16: the JavaScript loaded first', ({}, testInfo) => {
     testInfo,
     '16. JavaScript loaded first, gzipped',
     `${(bytes / BYTES_PER_KB).toFixed(0)} KB`,
+    { key: 'first-js', metrics: { gzipped: { value: bytes, kind: 'bytes' } } },
   );
   expect(bytes).toBeGreaterThan(0);
 });
@@ -879,6 +1056,14 @@ test('live-layer.md 10 and 11: bricks changed on 1 000 000', async ({ page }, te
       testInfo,
       'live-layer 11. 1 000 000: one chunk baked, the preview, swapped back on the page',
       `${bake.chunk.toFixed(0)} ms, ${bake.preview.toFixed(0)} ms, ${bake.swapped.toFixed(0)} ms`,
+      {
+        key: 'live-bake',
+        metrics: {
+          chunk: { value: bake.chunk, kind: 'time' },
+          preview: { value: bake.preview, kind: 'time' },
+          swapped: { value: bake.swapped, kind: 'time' },
+        },
+      },
     );
     expect.soft(bake.chunk).toBeLessThanOrEqual(CHUNK_BAKE_MAX_MS);
     expect.soft(bake.preview).toBeLessThanOrEqual(PREVIEW_BAKE_MAX_MS);
@@ -892,11 +1077,13 @@ test('live-layer.md 10 and 11: bricks changed on 1 000 000', async ({ page }, te
       testInfo,
       'live-layer 10. 1 000 000: one brick moved every frame',
       describeFrames(moving),
+      framesOf('live-one-moved', moving),
     );
     record(
       testInfo,
       `live-layer 10. 1 000 000: ${String(LIVE_BATCH)} changed at once, the view moved`,
       `${describeFrames(changed)}, ${String(edited.missed)} of ${String(edited.changes)} changes not drawn at the next frame`,
+      framesOf('live-batch-changed', changed),
     );
     expectSmooth(moving);
     expectSmooth(changed);
@@ -1130,11 +1317,13 @@ test('selection.md 10: hovering and dragging 1 000 selected on 1 000 000', async
       testInfo,
       'selection 10. 1 000 000: the pointer sweeping, a hover a frame',
       `${describeFrames(hover)}, ${String(measured.hovered)} frames over a brick, ${String(measured.hoverMissed)} hovers not drawn at the next frame`,
+      framesOf('selection-hover', hover),
     );
     record(
       testInfo,
       `selection 10. 1 000 000: ${String(measured.selected)} selected, dragged`,
       `${describeFrames(drag)}, ${String(measured.dragMissed)} moves not drawn at the next frame`,
+      framesOf('selection-drag', drag),
     );
     expectSmooth(hover);
     expectSmooth(drag);
@@ -1302,6 +1491,7 @@ test('text-editing.md 8: typing a character a frame on 1 000 000', async ({ page
       testInfo,
       'text-editing 8. 1 000 000: a character typed every frame, the brick growing',
       `${describeFrames(frames)}, ${String(typed.missed)} of ${String(typed.changes)} changes not drawn at the next frame, height ${String(typed.height)} → ${String(typed.grown)}`,
+      framesOf('text-typing', frames),
     );
     expectSmooth(frames);
     expect.soft(typed.missed).toBe(0);
@@ -1413,6 +1603,7 @@ test('interface-shell.md 13: zooming by the buttons on 1 000 000', async ({ page
     testInfo,
     'interface-shell 13. 1 000 000: − or + pressed every frame, the dots fading in and out',
     `${describeFrames(frames)}, percent shown ${zoomed.shown} (view ${zoomed.expected})`,
+    framesOf('shell-zoom-buttons', frames),
   );
   expectSmooth(frames);
   expect.soft(zoomed.shown).toBe(zoomed.expected);
@@ -1596,6 +1787,7 @@ async function restyleBench(page: Page, testInfo: TestInfo, undoing: boolean): P
         ? `undo-redo 9. 1 000 000: ${String(measured.fills.length)} selected and filled, undone and redone every frame`
         : `inspector 10. 1 000 000: ${String(measured.fills.length)} selected, a fill pressed every frame`,
       `${describeFrames(frames)}, ${String(measured.presses)} ${undoing ? 'undos and redos' : 'presses'}, ${String(measured.missed)} not drawn at the next frame`,
+      framesOf(undoing ? 'undo-redo' : 'inspector-fill', frames),
     );
     expectSmooth(frames);
     expect.soft(measured.fills.length).toBe(LIVE_BATCH);
@@ -1801,10 +1993,16 @@ test('html-texts.md 8: the texts in HTML at zoom 100 % on 1 000 000', async ({
     testInfo,
     `html-texts 8. 1 000 000 at 100 %: panned, ${String(shown)} texts in HTML`,
     describeFrames(panned),
+    framesOf('html-panned', panned),
   );
   expectSmooth(panned);
   const zoomed = await play(page, 0);
-  record(testInfo, 'html-texts 8. 1 000 000 at 100 %: panned and zoomed', describeFrames(zoomed));
+  record(
+    testInfo,
+    'html-texts 8. 1 000 000 at 100 %: panned and zoomed',
+    describeFrames(zoomed),
+    framesOf('html-panned-zoomed', zoomed),
+  );
   expectSmooth(zoomed);
   expect.soft(shown).toBeGreaterThan(0);
 
@@ -1827,6 +2025,7 @@ test('html-texts.md 8: the texts in HTML at zoom 100 % on 1 000 000', async ({
       testInfo,
       `html-texts 8. 1 000 000 at 100 %: ${String(measured.selected)} selected, dragged`,
       `${describeFrames(frames)}, ${String(measured.missed)} moves not drawn at the next frame, ${String(measured.htmlTexts)} texts in HTML, draw ${measured.drawMean.toFixed(1)} ms a frame`,
+      framesOf('html-drag', frames),
     );
     expectSmooth(frames);
     expect.soft(measured.selected).toBe(LIVE_BATCH);
@@ -1973,6 +2172,13 @@ test('copy-paste.md 8: 1 000 copied and pasted on 1 000 000', async ({ page }, t
       testInfo,
       `copy-paste 8. 1 000 000: ${String(measured.copied)} copied, then pasted`,
       `${describeFrames(frames)}, paste ${measured.pasteMs.toFixed(1)} ms in its event, the frame after it ${measured.nextFrameMs.toFixed(1)} ms, ${String(measured.pasted)} copies ${measured.drawnNext ? '' : 'not '}drawn at the next frame`,
+      {
+        key: 'copy-paste',
+        metrics: {
+          ...framesOf('copy-paste', frames).metrics,
+          paste: { value: measured.pasteMs, kind: 'time' },
+        },
+      },
     );
     expectSmooth(frames);
     expect.soft(measured.copied).toBe(LIVE_BATCH);
@@ -2029,6 +2235,7 @@ test('snap-guides.md 7: 1 000 selected dragged at zoom 100 %, snapping, on 1 000
       testInfo,
       `snap-guides 7. 1 000 000 at 100 %: ${String(measured.selected)} selected, dragged, snapping`,
       `${describeFrames(frames)}, ${String(measured.missed)} moves not drawn at the next frame, guides shown on ${String(measured.guided)} of ${String(frames.count)} frames`,
+      framesOf('snap-drag', frames),
     );
     expectSmooth(frames);
     expect.soft(measured.selected).toBe(LIVE_BATCH);

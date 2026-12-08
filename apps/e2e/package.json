@@ -5,7 +5,8 @@
   "description": "The end-to-end tests and the benchmark of the whiteboard: Playwright driving the front and the API.",
   "type": "module",
   "scripts": {
-    "bench": "playwright test --config playwright.bench.config.ts",
+    "bench": "playwright test --config playwright.bench.config.ts --project=edge",
+    "bench:quick": "playwright test --config playwright.bench.config.ts --project=edge-quick",
     "lint": "eslint . --max-warnings=0",
     "test:e2e": "playwright test",
     "typecheck": "tsc --noEmit"

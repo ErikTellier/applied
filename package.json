@@ -16,6 +16,8 @@
     "test:e2e": "node scripts/bootstrap.mjs && turbo run test:e2e",
     "test:e2e:changed": "node scripts/bootstrap.mjs && turbo run test:e2e -- --only-changed",
     "bench": "node scripts/bootstrap.mjs && turbo run bench",
+    "bench:quick": "node scripts/bootstrap.mjs && turbo run bench:quick",
+    "bench:baseline": "node apps/e2e/scripts/bench-baseline.mjs",
     "format": "prettier --cache --write .",
     "format:check": "prettier --cache --check .",
     "infra": "docker compose up -d --wait",

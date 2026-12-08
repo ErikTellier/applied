@@ -1,0 +1,118 @@
+{
+  "machine": "890b9315dcaf",
+  "refreshHz": 180,
+  "written": "2026-12-08T17:37:07.732Z",
+  "figures": {
+    "1m-around-100": {
+      "median": 5.599999999999454,
+      "p95": 5.600000000000364,
+      "dropped": 0
+    },
+    "1m-full-view": {
+      "median": 5.599999999999454,
+      "p95": 5.600000000000364,
+      "dropped": 0
+    },
+    "1m-memory": {
+      "transferred": 24333934,
+      "gpu": 109478485.33333333,
+      "heap": 6516976
+    },
+    "1m-moving-while-loading": {
+      "median": 5.599999999999994,
+      "p95": 5.600000000000023,
+      "dropped": 0
+    },
+    "1m-zoomed-10k-on-screen": {
+      "median": 5.599999999998545,
+      "p95": 5.600000000002183,
+      "dropped": 0
+    },
+    "copy-paste": {
+      "median": 5.599999999999454,
+      "p95": 5.600000000000364,
+      "dropped": 0,
+      "paste": 6.399999976158142
+    },
+    "first-js": {
+      "gzipped": 226828
+    },
+    "html-drag": {
+      "median": 5.599999999998545,
+      "p95": 5.600000000002183,
+      "dropped": 0
+    },
+    "html-panned": {
+      "median": 5.599999999999454,
+      "p95": 5.600000000000364,
+      "dropped": 0
+    },
+    "html-panned-zoomed": {
+      "median": 5.599999999998545,
+      "p95": 5.600000000002183,
+      "dropped": 0
+    },
+    "inspector-fill": {
+      "median": 5.599999999999454,
+      "p95": 5.600000000000364,
+      "dropped": 0
+    },
+    "live-bake": {
+      "chunk": 321,
+      "preview": 548,
+      "swapped": 2000
+    },
+    "live-batch-changed": {
+      "median": 5.599999999998545,
+      "p95": 5.600000000002183,
+      "dropped": 0
+    },
+    "live-one-moved": {
+      "median": 5.599999999998545,
+      "p95": 5.600000000002183,
+      "dropped": 0
+    },
+    "open-10k-cold": {
+      "median": 68.79999995231628
+    },
+    "open-1m-cold": {
+      "median": 259.6999999284744
+    },
+    "open-1m-cold-preview": {
+      "median": 115.69999992847443
+    },
+    "open-1m-warm": {
+      "median": 218.30000007152557
+    },
+    "selection-drag": {
+      "median": 5.599999999998545,
+      "p95": 5.600000000002183,
+      "dropped": 0.0011179429849077697
+    },
+    "selection-hover": {
+      "median": 5.599999999999454,
+      "p95": 5.699999999999818,
+      "dropped": 0
+    },
+    "shell-zoom-buttons": {
+      "median": 5.599999999999454,
+      "p95": 5.600000000000364,
+      "dropped": 0
+    },
+    "snap-drag": {
+      "median": 5.599999999999454,
+      "p95": 5.600000000000364,
+      "dropped": 0
+    },
+    "text-typing": {
+      "median": 5.599999999999454,
+      "p95": 5.600000000000364,
+      "dropped": 0.0005586592178770949
+    },
+    "undo-redo": {
+      "median": 5.599999999999454,
+      "p95": 5.600000000000364,
+      "dropped": 0
+    }
+  }
+}

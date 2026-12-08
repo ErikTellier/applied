@@ -24,8 +24,15 @@ export default defineConfig({
     headless: false,
     viewport: VIEWPORT,
   },
+  // edge: the full measure (`pnpm bench`); edge-quick: shorter plays and fewer openings, for
+  // iterating (`pnpm bench:quick`), held to the same baseline. The scripts pick one.
   projects: [
     { name: 'edge', use: { ...devices['Desktop Edge'], channel: 'msedge', viewport: VIEWPORT } },
+    {
+      name: 'edge-quick',
+      metadata: { quick: true },
+      use: { ...devices['Desktop Edge'], channel: 'msedge', viewport: VIEWPORT },
+    },
   ],
   // A stand a board, each kept: its board seeded by the bench only when missing
   webServer: [...serversOf(BENCH_10K), ...serversOf(BENCH_1M)],

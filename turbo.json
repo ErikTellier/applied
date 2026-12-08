@@ -31,6 +31,11 @@
       "dependsOn": ["^build"],
       "cache": false,
       "passThroughEnv": ["POSTGRES_*", "LOCALAPPDATA", "PROGRAMFILES*"]
+    },
+    "bench:quick": {
+      "dependsOn": ["^build"],
+      "cache": false,
+      "passThroughEnv": ["POSTGRES_*", "LOCALAPPDATA", "PROGRAMFILES*"]
     }
   },
   "globalDependencies": [".env"]
