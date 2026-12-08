@@ -5,13 +5,20 @@
 import type { DataSource } from 'typeorm';
 import { z } from 'zod';
 import { MAX_BRICK_SIDE, MIN_BRICK_SIDE } from '@applied/contracts/brick';
+import { DEFAULT_TITLE } from '@applied/contracts/title';
 import { generateBricks, MAX_HEIGHT } from '../../src/board/board.seed.js';
 import { gunzipSync } from 'node:zlib';
 import { chunkBricks, decodeChunk } from '@applied/contracts/chunk';
 import { PNG } from 'pngjs';
 import { sortIntoChunks } from '../../src/board/board.bake.js';
 import { boardSide } from '../../src/board/board.seed.js';
-import { AssetCache, readBoardSince, replaceBricks } from '../../src/board/board.store.js';
+import {
+  AssetCache,
+  ensureBoard,
+  readBoardSince,
+  replaceBricks,
+  writeTitle,
+} from '../../src/board/board.store.js';
 import { connect, testSettings } from '../database/test-database.harness.js';
 
 const brickRows = z.array(
@@ -131,7 +138,7 @@ describe('replaceBricks', () => {
     expect(await readBoard()).toEqual(first);
   });
 
-  it('empties the board for a count of 0', async () => {
+  it('writes no brick for a count of 0', async () => {
     await replaceBricks(dataSource, generateBricks(0, 1));
 
     expect(await readBoard()).toHaveLength(0);
@@ -156,26 +163,42 @@ describe('replaceBricks, the board row', () => {
     expect(row?.min_x).toBeCloseTo(minX, 2);
     expect(row?.max_x).toBeCloseTo(maxX, 2);
     expect(row?.max_y).toBeLessThanOrEqual(boardSide(3_000) + MAX_HEIGHT);
-    expect(summary?.version).toBe(row?.version);
-    expect(summary?.count).toBe(3_000);
-    expect(summary?.bounds.minX).toBe(minX);
-    expect(summary?.bounds.maxX).toBe(maxX);
+    expect(summary.version).toBe(row?.version);
+    expect(summary.count).toBe(3_000);
+    expect(summary.bounds.minX).toBe(minX);
+    expect(summary.bounds.maxX).toBe(maxX);
   });
 
   it('gives each seed a new version', async () => {
     const first = await replaceBricks(dataSource, generateBricks(10, 1));
     const second = await replaceBricks(dataSource, generateBricks(10, 1));
 
-    expect(second?.version).toBeGreaterThan(first?.version ?? Infinity);
+    expect(second.version).toBeGreaterThan(first.version);
   });
 
-  it('writes no row for an empty board, and empties the chunks and the preview', async () => {
+  it('writes an empty board: count 0, bounds 0, no chunk, a preview of the background', async () => {
     await replaceBricks(dataSource, generateBricks(10, 1));
 
-    expect(await replaceBricks(dataSource, generateBricks(0, 1))).toBeNull();
-    expect(await readBoardRow()).toEqual([]);
-    expect(await countOf('SELECT count(*)::integer AS count FROM public.board_preview')).toBe(0);
+    const summary = await replaceBricks(dataSource, generateBricks(0, 1));
+    const [row] = await readBoardRow();
+
+    expect(summary).toMatchObject({ count: 0, chunks: 0 });
+    expect(summary.preview).toEqual({ cx: 0, cy: 0, columns: 1, rows: 1 });
+    expect(row).toMatchObject({ count: 0, min_x: 0, min_y: 0, max_x: 0, max_y: 0 });
+    expect(await countOf('SELECT count(*)::integer AS count FROM public.board_preview')).toBe(1);
     expect(await countOf('SELECT count(*)::integer AS count FROM public.board_chunk')).toBe(0);
+  });
+
+  it('keeps the title of the board it replaces, the default for the first', async () => {
+    await dataSource.query('TRUNCATE public.board');
+    await replaceBricks(dataSource, generateBricks(10, 1));
+
+    expect(await titleOf()).toBe(DEFAULT_TITLE);
+
+    await writeTitle(dataSource, 'Architecture du paiement');
+    await replaceBricks(dataSource, generateBricks(20, 1));
+
+    expect(await titleOf()).toBe('Architecture du paiement');
   });
 
   it('rebuilds the cell index', async () => {
@@ -241,7 +264,7 @@ describe('replaceBricks, the baked board', () => {
       [1, 1],
     ]);
     expect(chunks.reduce((sum, chunk) => sum + chunk.count, 0)).toBe(20_000);
-    expect(summary?.chunks).toBe(4);
+    expect(summary.chunks).toBe(4);
 
     for (const { cx, cy, count, bytes } of chunks) {
       const chunk = decodeChunk(new Uint8Array(gunzipSync(bytes)).buffer);
@@ -265,8 +288,8 @@ describe('replaceBricks, the baked board', () => {
     // Chunks (0..1, 0..1) and the neighbours right and below their bricks may overhang
     expect(preview).toMatchObject({ cx: 0, cy: 0, columns: 2, rows: 2 });
     expect([image.width, image.height]).toEqual([2 * 512, 2 * 512]);
-    expect(summary?.preview).toEqual({ cx: 0, cy: 0, columns: 2, rows: 2 });
-    expect(summary?.previewBytes).toBe(preview?.png.length);
+    expect(summary.preview).toEqual({ cx: 0, cy: 0, columns: 2, rows: 2 });
+    expect(summary.previewBytes).toBe(preview?.png.length);
   });
 
   it('bakes identical chunks and preview for the same count and seed (criterion 7)', async () => {
@@ -297,14 +320,52 @@ describe('readBoardSince', () => {
 
     const read = await readBoardSince(dataSource, known);
 
-    expect(read?.description.version).toBe(summary?.version);
+    expect(read?.description.version).toBe(summary.version);
     expect(read?.description.count).toBe(2_000);
 
-    await replaceBricks(dataSource, generateBricks(0, 2));
+    const emptied = await replaceBricks(dataSource, generateBricks(0, 2));
+    const empty = await readBoardSince(dataSource, read);
 
-    expect(await readBoardSince(dataSource, read)).toBeNull();
+    expect(empty?.description).toMatchObject({ version: emptied.version, count: 0 });
+  });
+
+  it('reads the description again once the title changed, its tag too', async () => {
+    await replaceBricks(dataSource, generateBricks(10, 2));
+    const known = await readBoardSince(dataSource, null);
+
+    expect(await writeTitle(dataSource, 'Flux de commande')).toBe('Flux de commande');
+    const read = await readBoardSince(dataSource, known);
+
+    expect(read?.description.title).toBe('Flux de commande');
+    expect(read?.state.tag).not.toBe(known?.state.tag);
+    expect(read?.state.titleRev).toBe((known?.state.titleRev ?? 0) + 1);
+  });
+
+  it('reads null while there is no board; ensureBoard writes an empty one, once', async () => {
+    await dataSource.query('TRUNCATE public.board');
+
+    expect(await readBoardSince(dataSource, null)).toBeNull();
+    expect(await writeTitle(dataSource, 'Sans tableau')).toBeNull();
+
+    await ensureBoard(dataSource);
+    const first = await readBoardSince(dataSource, null);
+    await ensureBoard(dataSource);
+
+    expect(first?.description).toMatchObject({ count: 0, title: DEFAULT_TITLE });
+    expect((await readBoardSince(dataSource, null))?.description.version).toBe(
+      first?.description.version,
+    );
   });
 });
+
+// The board's title, as stored
+async function titleOf(): Promise<string | undefined> {
+  const [row] = z
+    .array(z.object({ title: z.string() }))
+    .parse(await dataSource.query('SELECT title FROM public.board'));
+
+  return row?.title;
+}
 
 describe('AssetCache', () => {
   // 20 000 bricks: chunks (0..1, 0..1)
@@ -326,7 +387,7 @@ describe('AssetCache', () => {
 
   it('answers the stored chunk, then the same bytes from memory with one query', async () => {
     const board = await replaceBricks(dataSource, BRICKS);
-    const version = board?.version ?? 0;
+    const version = board.version;
     const stored = await storedChunk(1, 0);
     const cache = new AssetCache(dataSource);
     const query = vi.spyOn(dataSource, 'query');
@@ -345,7 +406,7 @@ describe('AssetCache', () => {
 
   it('answers undefined for another version, null for a chunk that does not exist', async () => {
     const board = await replaceBricks(dataSource, BRICKS);
-    const version = board?.version ?? 0;
+    const version = board.version;
     const cache = new AssetCache(dataSource);
 
     expect(await cache.chunk(version - 1, 0, 0, 0)).toBeUndefined();
@@ -355,16 +416,16 @@ describe('AssetCache', () => {
   it('answers the new version’s chunks once a seed replaced the board, the old one’s no more', async () => {
     const before = await replaceBricks(dataSource, BRICKS);
     const cache = new AssetCache(dataSource);
-    await cache.chunk(before?.version ?? 0, 0, 0, 0);
+    await cache.chunk(before.version, 0, 0, 0);
     const after = await replaceBricks(dataSource, generateBricks(20_000, 7));
 
-    expect(await cache.chunk(before?.version ?? 0, 0, 0, 0)).toBeUndefined();
-    expect(await cache.chunk(after?.version ?? 0, 0, 0, 0)).toEqual(await storedChunk(0, 0));
+    expect(await cache.chunk(before.version, 0, 0, 0)).toBeUndefined();
+    expect(await cache.chunk(after.version, 0, 0, 0)).toEqual(await storedChunk(0, 0));
   });
 
   it('keeps the preview atlas as well, apart from the chunks', async () => {
     const board = await replaceBricks(dataSource, BRICKS);
-    const version = board?.version ?? 0;
+    const version = board.version;
     const [stored] = z
       .array(z.object({ png: z.instanceof(Buffer) }))
       .parse(await dataSource.query('SELECT png FROM public.board_preview'));

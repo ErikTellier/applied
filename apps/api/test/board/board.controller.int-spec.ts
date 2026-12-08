@@ -22,6 +22,8 @@ import { connect, testSettings } from '../database/test-database.harness.js';
 
 const description = z.object({
   version: z.number(),
+  title: z.string(),
+  titleRev: z.number(),
   count: z.number(),
   bounds: z.object({ minX: z.number(), minY: z.number(), maxX: z.number(), maxY: z.number() }),
   seq: z.number(),
@@ -68,6 +70,8 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   board = await replaceBricks(dataSource, BRICKS);
+  // The seed keeps the title: each test starts from the default
+  await dataSource.query('UPDATE public.board SET title = DEFAULT');
 });
 
 afterAll(async () => {
@@ -111,17 +115,58 @@ describe('GET /v1/board', () => {
 
     const body = description.parse(await (await fetch(base)).json());
 
-    expect(body.version).toBe(seeded?.version);
+    expect(body.version).toBe(seeded.version);
     expect(body.count).toBe(2_000);
   });
 
-  it('answers a count of 0 for an empty board', async () => {
-    await replaceBricks(dataSource, generateBricks(0, 1));
+  it('describes an empty board: no chunk, bounds 0, a preview of the background', async () => {
+    const emptied = await replaceBricks(dataSource, generateBricks(0, 1));
 
     const response = await fetch(base);
+    const body = description.parse(await response.json());
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ count: 0 });
+    expect(body).toMatchObject({
+      version: emptied.version,
+      count: 0,
+      bounds: { minX: 0, minY: 0, maxX: 0, maxY: 0 },
+      chunks: [],
+      preview: { cx: 0, cy: 0, columns: 1, rows: 1 },
+    });
+    expect(
+      (await fetch(`${base}/${String(body.version)}/preview/${String(body.preview.rev)}.png`))
+        .status,
+    ).toBe(200);
+  });
+});
+
+describe('PUT /v1/board/title (interface-shell.md, criterion 6)', () => {
+  const put = (body: unknown): Promise<Response> =>
+    fetch(`${base}/title`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+  it('saves the title trimmed; the description and its ETag change', async () => {
+    const before = await fetch(base);
+    const response = await put({ title: '  Architecture du paiement  ' });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ title: 'Architecture du paiement' });
+
+    const after = await fetch(base);
+
+    expect(description.parse(await after.json()).title).toBe('Architecture du paiement');
+    expect(after.headers.get('etag')).not.toBe(before.headers.get('etag'));
+  });
+
+  it('refuses an empty title, a longer one, or none, changing nothing', async () => {
+    for (const body of [{ title: '   ' }, { title: 'a'.repeat(101) }, {}, { title: 4 }]) {
+      expect((await put(body)).status).toBe(400);
+    }
+
+    expect(description.parse(await (await fetch(base)).json()).title).toBe('Tableau sans titre');
   });
 });
 

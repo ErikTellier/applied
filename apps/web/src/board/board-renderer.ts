@@ -40,6 +40,7 @@ import {
   type BricksKit,
 } from './board-bricks.js';
 import { BoardEditor } from './board-editor.js';
+import { BoardGrid } from './board-grid.js';
 import { BoardTexts } from './board-texts.js';
 import { cutPreview, loadPreview, TILE_PX } from './board-tiles.js';
 import { installBrickFont, type BrickFont } from './brick-font.js';
@@ -50,6 +51,8 @@ import { nextChunks } from './chunk-queue.js';
 import { chunkKey, INSTANCE_BYTES } from './gpu-layout.js';
 import { frameWork, SQUARES_MIN_SCALE, type Place } from './levels.js';
 import { LiveLayer } from './live-layer.js';
+import type { Rect } from './rect.js';
+import { Creation } from './creation.js';
 import { Selection } from './selection.js';
 import { SelectionOverlay } from './selection-overlay.js';
 import { TextEditor } from './text-editor.js';
@@ -142,10 +145,18 @@ export class BoardRenderer {
   readonly editor: BoardEditor;
   /** The bricks selected and hovered, and the gesture under way (docs/specs/selection.md). */
   readonly selection: Selection;
+  /** The brick being drawn with the Rectangle tool (docs/specs/interface-shell.md). */
+  readonly creation = new Creation();
+  /** Whether the last poll of the description failed: the API does not answer. */
+  pollFailing = false;
+  /** Called when what the shell shows may have changed: the description, the saving's state. */
+  onShell: () => void = () => undefined;
   private readonly overlay: SelectionOverlay;
   // The field a brick's text is written in (docs/specs/text-editing.md), once the canvas is in
   // the page; the font that measures the texts, once loaded
   private textEditor: TextEditor | undefined;
+  // The dots under the board (docs/specs/interface-shell.md), made once PixiJS is initialised
+  private grid: BoardGrid | undefined;
   private brickFont: BrickFont | undefined;
   // The description's poll: its timer, and whether a request is out
   private syncTimer: number | undefined;
@@ -183,19 +194,29 @@ export class BoardRenderer {
     );
     this.selection = new Selection(this.live, this.editor);
     this.selection.onChange = () => {
+      // A text opened takes the keyboard at once, not at the next frame: the keys typed between
+      // would go to the board
+      this.textEditor?.update(this.view, this.viewport);
       this.requestFrame();
     };
     this.overlay = new SelectionOverlay(() => {
       this.requestFrame();
     });
+    this.creation.onChange = () => {
+      this.requestFrame();
+    };
     this.editor.onChange = () => {
       // A brick deleted, here or by another page, leaves the selection
       this.selection.prune();
       this.requestFrame();
+      this.onShell();
+    };
+    this.editor.onSaveState = () => {
+      this.onShell();
     };
     this.editor.sync(board);
     // The view the engine will set first: the whole board in the host
-    this.view = fitView(board.bounds, this.viewport);
+    this.view = fitView(boundsOf(board), this.viewport);
     this.stats = {
       mode: 'tiles',
       drawnSquares: 0,
@@ -260,6 +281,11 @@ export class BoardRenderer {
     return renderer;
   }
 
+  /** The board's description, the last read. */
+  get description(): BoardDescription {
+    return this.board;
+  }
+
   /** The canvas, for the controls to listen to. */
   get canvas(): HTMLCanvasElement {
     return this.gl.canvas;
@@ -312,7 +338,14 @@ export class BoardRenderer {
     this.liveMesh = createLiveMesh(this.kit, this.live.instances, 0);
     this.liveMesh.zIndex = Number.MAX_SAFE_INTEGER;
     this.squareLayer.addChild(this.liveMesh);
-    this.stage.addChild(this.tileLayer, this.squareLayer, this.texts.layer, this.overlay.layer);
+    this.grid = new BoardGrid(this.gl.resolution);
+    this.stage.addChild(
+      this.grid.mesh,
+      this.tileLayer,
+      this.squareLayer,
+      this.texts.layer,
+      this.overlay.layer,
+    );
     this.textEditor = new TextEditor(
       this.host,
       this.gl.canvas,
@@ -346,14 +379,23 @@ export class BoardRenderer {
 
     try {
       const board = await fetchDescriptionSince(this.board, this.abort.signal);
+      this.setPollFailing(false);
 
       if (board && !this.abort.signal.aborted) {
         this.applyBoard(board);
       }
     } catch {
       // Asked again at the next tick
+      this.setPollFailing(!this.abort.signal.aborted);
     } finally {
       this.syncing = false;
+    }
+  }
+
+  private setPollFailing(failing: boolean): void {
+    if (failing !== this.pollFailing) {
+      this.pollFailing = failing;
+      this.onShell();
     }
   }
 
@@ -412,6 +454,7 @@ export class BoardRenderer {
     this.editor.sync(board);
     this.settle();
     this.requestFrame();
+    this.onShell();
   }
 
   // Whether a chunk is waiting to be asked for
@@ -546,6 +589,7 @@ export class BoardRenderer {
       }
     }
 
+    const gridShown = this.grid?.update(this.view, viewport) ?? false;
     const liveShown = this.drawLive(viewport);
 
     if (!this.fontAsked && (this.texts.wanted(this.view.scale) || this.selection.editing)) {
@@ -565,11 +609,12 @@ export class BoardRenderer {
     });
 
     this.stats.drawnTexts = texts.drawn + liveTexts;
-    this.stats.drawCalls = (drawnTiles > 0 ? 1 : 0) + work.squares.length + (liveShown ? 1 : 0);
+    this.stats.drawCalls =
+      (gridShown ? 1 : 0) + (drawnTiles > 0 ? 1 : 0) + work.squares.length + (liveShown ? 1 : 0);
     this.stats.liveBricks = this.editor.live;
     this.stats.pendingChanges = this.editor.pending;
     this.askChunks();
-    this.overlay.update(this.selection, this.editor, this.view, viewport);
+    this.overlay.update(this.selection, this.editor, this.view, viewport, this.creation.drawing);
     this.selection.drawnVersion = this.selection.version;
     this.textEditor?.update(this.view, viewport);
     this.gl.render(this.stage);
@@ -796,4 +841,15 @@ export class BoardRenderer {
     this.onResize(this.viewport);
     this.requestFrame();
   }
+}
+
+/**
+ * boundsOf
+ *
+ * Args:    board: a description
+ * Returns: its bricks' bounds, undefined for a board without a brick baked (the view then shows
+ * the origin at 100 %, docs/specs/interface-shell.md)
+ */
+export function boundsOf(board: BoardDescription): Rect | undefined {
+  return board.count > 0 ? board.bounds : undefined;
 }

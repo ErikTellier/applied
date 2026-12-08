@@ -129,6 +129,67 @@ describe('BoardEditor', () => {
     expect(editor.live).toBe(0);
   });
 
+  it('keeps a brick whose text is open live once baked, until released (interface-shell.md)', async () => {
+    const layer = new LiveLayer(1);
+    layer.addChunk(chunk());
+    const send = vi.fn(() => Promise.resolve({ seq: 4, ids: {} }));
+    const editor = new BoardEditor(layer, send, timers);
+
+    editor.hold(keyOf(3));
+    editor.apply([{ op: 'update', id: 3, fields: { text: 'Nouveau' } }]);
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+    editor.settle(4, true);
+    expect(editor.live).toBe(1);
+
+    editor.release(keyOf(3));
+    editor.settle(4, true);
+    expect(editor.live).toBe(0);
+  });
+
+  it('knows a brick created here by its id once it left the live layer', async () => {
+    const layer = new LiveLayer(1);
+    const send = vi.fn(() => Promise.resolve({ seq: 5, ids: { n1: 40 } }));
+    const editor = new BoardEditor(layer, send, timers);
+
+    editor.apply([{ op: 'create', ref: 'n1', brick: BAKED }]);
+    // Its text open as it is made: held until released
+    expect(editor.hold('n1')).toBe(true);
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+
+    expect(editor.renamed('n1')).toBeUndefined();
+    editor.settle(5, true);
+    expect(editor.fieldsOf('n1')).toEqual(BAKED);
+
+    editor.release('n1');
+    editor.settle(5, true);
+
+    expect(editor.fieldsOf('n1')).toBeUndefined();
+    expect(editor.renamed('n1')).toBe(keyOf(40));
+    expect(editor.renamed('n2')).toBeUndefined();
+  });
+
+  it('says when a request is tried again, and when changes were given up (interface-shell.md, 4)', async () => {
+    const layer = new LiveLayer(1);
+    layer.addChunk(chunk());
+    const send = vi.fn(() => Promise.reject(new ChangesRefused(400)));
+    const editor = new BoardEditor(layer, send, timers);
+    const onSaveState = vi.fn();
+    editor.onSaveState = onSaveState;
+
+    editor.apply([{ op: 'update', id: 3, fields: { x: 1 } }]);
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+
+    expect(editor.givenUp).toBe(true);
+    expect(editor.retrying).toBe(false);
+    expect(onSaveState).toHaveBeenCalledTimes(2);
+
+    send.mockImplementation(() => Promise.resolve({ seq: 9, ids: {} }) as never);
+    editor.apply([{ op: 'update', id: 3, fields: { x: 2 } }]);
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+
+    expect(editor.givenUp).toBe(false);
+  });
+
   it('undoes a change the API refuses', async () => {
     const layer = new LiveLayer(1);
     const baked = chunk();

@@ -1,9 +1,11 @@
 // The engine assembled: the board drawn in a host element, the view held and changed by the
 // controls within the zoom limits, kept on its centre when the host is resized; the pointer and
-// the keys given to the selection (docs/specs/selection.md).
-import { attachControls } from './board-controls.js';
+// the keys given to the active tool: the selection (docs/specs/selection.md), the hand, the
+// creation of a brick (docs/specs/interface-shell.md); the view zoomed by the shell's buttons; and
+// what the shell shows, kept in its store.
+import { attachControls, type KeyInput } from './board-controls.js';
 import type { BoardEditor } from './board-editor.js';
-import { BoardRenderer, type RenderStats } from './board-renderer.js';
+import { BoardRenderer, boundsOf, type RenderStats } from './board-renderer.js';
 import {
   fitView,
   pan,
@@ -15,24 +17,44 @@ import {
   type Viewport,
 } from './camera.js';
 import type { PointerInput, Selection } from './selection.js';
-import type { BoardDescription } from '../api/client.js';
+import { saveStateOf, ShellStore, zoomPercent, type Tool } from './shell-store.js';
+import { saveTitle, type BoardDescription } from '../api/client.js';
+
+/** How much − and + zoom, a press. */
+export const ZOOM_STEP = 1.25;
+
+// The tools' shortcuts (letters, any case, without Ctrl)
+const TOOL_KEYS: Record<string, Tool> = { v: 'select', h: 'hand', r: 'rectangle' };
 
 /**
  * BoardEngine
  *
  * Usage:  what startBoard gives back while the board is shown.
  * Fields:
- *   - view:  the view now
- *   - stats:  what the last frame drew
- *   - editor: the editing API (docs/specs/live-layer.md)
+ *   - view:      the view now
+ *   - stats:     what the last frame drew
+ *   - editor:    the editing API (docs/specs/live-layer.md)
  *   - selection: the bricks selected and hovered (docs/specs/selection.md)
- *   - stop:   removes the controls and the canvas, frees the GPU
+ *   - shell:     what the shell shows (docs/specs/interface-shell.md)
+ *   - setTool:   makes a tool the active one
+ *   - zoomBy, zoomTo, fitAll: the view zoomed around the screen's centre by a factor, to a
+ *                scale, or fitted to the board
+ *   - rename:    the board's title saved; rejects, the title given back, when it is refused
+ *   - focus:     gives the keyboard back to the board
+ *   - stop:      removes the controls and the canvas, frees the GPU
  */
 export interface BoardEngine {
   readonly view: View;
   readonly stats: RenderStats;
   readonly editor: BoardEditor;
   readonly selection: Selection;
+  readonly shell: ShellStore;
+  setTool: (tool: Tool) => void;
+  zoomBy: (factor: number) => void;
+  zoomTo: (scale: number) => void;
+  fitAll: () => void;
+  rename: (title: string) => Promise<void>;
+  focus: () => void;
   stop: () => void;
 }
 
@@ -40,31 +62,67 @@ export interface BoardEngine {
  * startBoard
  *
  * Args:    host: the element the board fills; board: the board's description
- * Returns: the running engine, the whole board in view; rejects when the browser cannot draw it
- * (no WebGL)
+ * Returns: the running engine, the whole board in view (an empty board's origin at 100 %);
+ * rejects when the browser cannot draw it (no WebGL)
  */
 export async function startBoard(host: HTMLElement, board: BoardDescription): Promise<BoardEngine> {
-  let limits = zoomLimits(board.bounds, { width: 1, height: 1 });
+  let limits = zoomLimits(boundsOf(board), { width: 1, height: 1 });
   let view: View = { centerX: 0, centerY: 0, scale: 1 };
+  // The page's own references for the bricks it creates: unique within the page
+  const prefix = `n${Math.random().toString(36).slice(2, 8)}-`;
+  let created = 0;
 
   const onResize = (viewport: Viewport): void => {
     // The view keeps its centre and its zoom, within the limits of the new size
-    limits = zoomLimits(board.bounds, viewport);
+    limits = zoomLimits(boundsOf(renderer.description), viewport);
     setView({ ...view, scale: Math.min(Math.max(view.scale, limits.minScale), limits.maxScale) });
   };
 
   const renderer = await BoardRenderer.create(host, board, onResize);
+  const selection = renderer.selection;
+  const creation = renderer.creation;
+  const editor = renderer.editor;
+  const shell = new ShellStore({
+    tool: 'select',
+    zoom: 100,
+    save: 'saved',
+    empty: board.count === 0,
+    title: board.title,
+  });
+  // The title's revision last shown from the description, the title the API last gave, and
+  // whether one is being saved (the description's title then waits for its new revision)
+  let titleRev = board.titleRev;
+  let savedTitle = board.title;
+  let renaming = false;
 
   const setView = (next: View): void => {
     view = next;
     renderer.setView(view);
+    shell.set({ zoom: zoomPercent(view.scale) });
   };
 
-  limits = zoomLimits(board.bounds, renderer.viewport);
-  setView(fitView(board.bounds, renderer.viewport));
+  limits = zoomLimits(boundsOf(board), renderer.viewport);
+  setView(fitView(boundsOf(board), renderer.viewport));
 
-  const selection = renderer.selection;
-  // A pointer's place, as the selection reads it
+  // What the shell shows, read again from the description, the editor and the poll
+  renderer.onShell = () => {
+    const description = renderer.description;
+
+    if (!renaming && description.titleRev !== titleRev) {
+      titleRev = description.titleRev;
+      savedTitle = description.title;
+      shell.set({ title: savedTitle });
+    }
+
+    limits = zoomLimits(boundsOf(description), renderer.viewport);
+    shell.set({
+      empty: description.count === 0 && editor.live === 0,
+      save: saveStateOf(editor.pending, editor.retrying, renderer.pollFailing, editor.givenUp),
+    });
+  };
+  renderer.onShell();
+
+  // A pointer's place, as the tools read it
   const input = (point: Point, shift: boolean): PointerInput => ({
     screen: point,
     board: screenToBoard(view, renderer.viewport, point),
@@ -74,9 +132,107 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // The last place the pointer was seen over the board: the hover follows a scroll or a zoom
   let pointer: { point: Point; shift: boolean } | undefined;
   const moved = (): void => {
-    if (pointer && !selection.busy) {
+    if (pointer && shell.get().tool === 'select' && !selection.busy) {
       selection.move(input(pointer.point, pointer.shift));
     }
+  };
+
+  const setTool = (tool: Tool): void => {
+    if (tool === shell.get().tool) {
+      return;
+    }
+
+    creation.cancel();
+    selection.leave();
+    shell.set({ tool });
+    renderer.canvas.style.cursor = cursorOf(tool, selection.cursor);
+  };
+
+  // The view zoomed around the screen's centre
+  const zoomCentred = (factor: number): void => {
+    const viewport = renderer.viewport;
+    setView(
+      zoomAt(view, viewport, { x: viewport.width / 2, y: viewport.height / 2 }, factor, limits),
+    );
+    moved();
+  };
+
+  // A brick drawn with the Rectangle tool: created, selected alone, its text open
+  const create = (released: PointerInput): void => {
+    const brick = creation.release(released);
+
+    if (!brick) {
+      return;
+    }
+
+    created += 1;
+    const ref = `${prefix}${String(created)}`;
+
+    try {
+      editor.apply([{ op: 'create', ref, brick }]);
+    } catch {
+      // Out of the board's extent: nothing created
+      return;
+    }
+
+    setTool('select');
+    selection.openNew(ref);
+  };
+
+  const key = (pressed: KeyInput): boolean => {
+    const tool = shell.get().tool;
+    const letter = pressed.key.toLowerCase();
+
+    if (pressed.ctrl) {
+      if (pressed.key === '+' || pressed.key === '=') {
+        zoomCentred(ZOOM_STEP);
+        return true;
+      }
+
+      if (pressed.key === '-') {
+        zoomCentred(1 / ZOOM_STEP);
+        return true;
+      }
+
+      return tool === 'select' && selection.key(pressed.key, pressed.shift);
+    }
+
+    if (pressed.shift && pressed.code === 'Digit0') {
+      zoomTo(1);
+      return true;
+    }
+
+    if (pressed.shift && pressed.code === 'Digit1') {
+      fitAll();
+      return true;
+    }
+
+    const chosen = pressed.shift ? undefined : TOOL_KEYS[letter];
+
+    if (chosen && !creation.busy && !selection.busy) {
+      setTool(chosen);
+      return true;
+    }
+
+    if (tool !== 'select') {
+      if (pressed.key === 'Escape') {
+        setTool('select');
+        return true;
+      }
+
+      return false;
+    }
+
+    return selection.key(pressed.key, pressed.shift);
+  };
+
+  const zoomTo = (scale: number): void => {
+    zoomCentred(scale / view.scale);
+  };
+
+  const fitAll = (): void => {
+    setView(fitView(boundsOf(renderer.description), renderer.viewport));
+    moved();
   };
 
   const detach = attachControls(renderer.canvas, {
@@ -88,15 +244,29 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       setView(zoomAt(view, renderer.viewport, point, factor, limits));
       moved();
     },
+    leftPans: () => shell.get().tool === 'hand',
     press: (point, shift) => {
-      selection.press(input(point, shift));
+      if (shell.get().tool === 'rectangle') {
+        creation.press(input(point, shift));
+      } else {
+        selection.press(input(point, shift));
+      }
     },
     move: (point, shift) => {
       pointer = { point, shift };
-      selection.move(input(point, shift));
+
+      if (shell.get().tool === 'rectangle') {
+        creation.move(input(point, shift));
+      } else {
+        selection.move(input(point, shift));
+      }
     },
     release: (point, shift) => {
-      selection.release(input(point, shift));
+      if (shell.get().tool === 'rectangle') {
+        create(input(point, shift));
+      } else {
+        selection.release(input(point, shift));
+      }
     },
     doubleClick: (point) => {
       selection.doubleClick(input(point, false));
@@ -105,8 +275,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       pointer = undefined;
       selection.leave();
     },
-    key: (key, shift) => selection.key(key, shift),
-    cursor: () => selection.cursor,
+    key,
+    cursor: () => cursorOf(shell.get().tool, selection.cursor),
   });
 
   return {
@@ -114,11 +284,44 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return view;
     },
     stats: renderer.stats,
-    editor: renderer.editor,
+    editor,
     selection,
+    shell,
+    setTool,
+    zoomBy: zoomCentred,
+    zoomTo,
+    fitAll,
+    rename: async (title) => {
+      const before = savedTitle;
+      renaming = true;
+      shell.set({ title: title.trim() });
+
+      try {
+        savedTitle = await saveTitle(title);
+        shell.set({ title: savedTitle });
+      } catch (error) {
+        shell.set({ title: before });
+        throw error;
+      } finally {
+        renaming = false;
+      }
+    },
+    focus: () => {
+      renderer.canvas.focus({ preventScroll: true });
+    },
     stop: () => {
       detach();
       renderer.destroy();
     },
   };
+}
+
+/**
+ * cursorOf
+ *
+ * Args:    tool: the active one; selecting: the selection's cursor
+ * Returns: the cursor over the board: the selection's, a hand, or a crosshair to draw a brick
+ */
+export function cursorOf(tool: Tool, selecting: string): string {
+  return tool === 'hand' ? 'grab' : tool === 'rectangle' ? 'crosshair' : selecting;
 }

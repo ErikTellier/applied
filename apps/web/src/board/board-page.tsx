@@ -1,10 +1,22 @@
 // The app's only page (docs/specs/whiteboard-engine.md, functionality 1, 6 and 7, and
-// engine-optimisation.md, functionality 1): the board filling the window, drawn as soon as its
-// description is read (the engine streams the rest), and the states where it cannot be shown:
-// empty, the API failing, a browser without WebGL 2. With `?stats`, the stats overlay.
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
+// engine-optimisation.md, functionality 1; docs/specs/interface-shell.md): the board filling the
+// window, drawn as soon as its description is read (the engine streams the rest), the title card,
+// the tool bar and the zoom controls floating over it; and the states where it cannot be shown:
+// no board, the API failing, a browser without WebGL 2. With `?stats`, the stats overlay.
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import { fetchDescription, type BoardDescription } from '../api/client.js';
-import { startBoard, type BoardEngine } from './board-engine.js';
+import { ToolBar } from '../ui/tool-bar.js';
+import { TitleCard } from '../ui/title-card.js';
+import { ZoomControls } from '../ui/zoom-controls.js';
+import { startBoard, ZOOM_STEP, type BoardEngine } from './board-engine.js';
+import type { ShellState } from './shell-store.js';
 import { StatsOverlay } from './stats-overlay.js';
 
 /**
@@ -107,10 +119,15 @@ export function BoardPage({
   return (
     <main className="board-page">
       <div ref={host} className="board-host" data-testid="board-host" />
+      {state.kind === 'ready' ? (
+        <ShellOverBoard engine={state.engine} />
+      ) : (
+        <TitleCard title="" onRename={() => Promise.resolve()} save="saved" ready={false} />
+      )}
       {state.kind === 'empty' && (
-        <Message title="Le tableau est vide">
-          Remplissez-le, par exemple avec <code>pnpm seed --count 100000</code>, puis rechargez la
-          page.
+        <Message title="Aucun tableau">
+          L&apos;API n&apos;en décrit aucun : relancez-la, elle en crée un vide, ou remplissez-le
+          avec <code>pnpm seed --count 100000</code>, puis rechargez la page.
         </Message>
       )}
       {state.kind === 'failed' && (
@@ -133,6 +150,56 @@ export function BoardPage({
       )}
       {showStats && state.kind === 'ready' && <StatsOverlay engine={state.engine} />}
     </main>
+  );
+}
+
+// What the shell shows, from the engine's store
+function useShell(engine: BoardEngine): ShellState {
+  return useSyncExternalStore(engine.shell.subscribe, engine.shell.get);
+}
+
+// Over the board: the title card, the tool bar, the zoom controls, the hint of an empty board.
+// The page's title follows the board's. A control pressed gives the keyboard back to the board
+function ShellOverBoard({ engine }: { engine: BoardEngine }): ReactElement {
+  const shell = useShell(engine);
+
+  useEffect(() => {
+    document.title = shell.title;
+  }, [shell.title]);
+
+  const then = (act: () => void) => () => {
+    act();
+    engine.focus();
+  };
+
+  return (
+    <>
+      <TitleCard title={shell.title} onRename={engine.rename} save={shell.save} ready />
+      <ToolBar
+        tool={shell.tool}
+        onTool={(tool) => {
+          engine.setTool(tool);
+          engine.focus();
+        }}
+      />
+      <ZoomControls
+        zoom={shell.zoom}
+        onOut={then(() => {
+          engine.zoomBy(1 / ZOOM_STEP);
+        })}
+        onIn={then(() => {
+          engine.zoomBy(ZOOM_STEP);
+        })}
+        onFitAll={then(() => {
+          engine.fitAll();
+        })}
+      />
+      {shell.empty && (
+        <p className="empty-hint">
+          Le tableau est vide. Choisissez Rectangle (R) pour dessiner une première brique.
+        </p>
+      )}
+    </>
   );
 }
 

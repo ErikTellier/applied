@@ -1,11 +1,12 @@
 // The board over HTTP (docs/specs/engine-optimisation.md, API; docs/specs/live-layer.md): its
-// description first, then its baked chunks and preview atlas, sent as stored, and the changes the
-// pages save. A chunk or the preview never changes for a revision, so the browser keeps them for
+// description first, then its baked chunks and preview atlas, sent as stored, the changes the
+// pages save, and its title (docs/specs/interface-shell.md). A chunk or the preview never changes for a revision, so the browser keeps them for
 // good; a version or revision that is no longer the board's answers 404, and the page reads the
 // description again. Every batch saved asks the baker to bake the chunks it touched.
 import { promisify } from 'node:util';
 import { gunzip } from 'node:zlib';
 import { ChangeError, parseChanges } from '@applied/contracts/change';
+import { parseTitle, TitleError } from '@applied/contracts/title';
 import {
   BadRequestException,
   Body,
@@ -18,6 +19,7 @@ import {
   Param,
   ParseIntPipe,
   Post,
+  Put,
   Res,
   StreamableFile,
 } from '@nestjs/common';
@@ -28,6 +30,7 @@ import { BatchError, saveChanges, type SavedBatch } from './board.changes.js';
 import {
   AssetCache,
   readBoardSince,
+  writeTitle,
   type BoardDescription,
   type KnownBoard,
 } from './board.store.js';
@@ -63,8 +66,8 @@ export class BoardController {
    *
    * Args:    ifNoneMatch: the request's If-None-Match; response: for the status and headers
    * Returns: 200 with the board's description (version, changes, count, bounds, chunks, preview,
-   * live changes), or `{ count: 0 }` for an empty board; 304 when If-None-Match names its state
-   * (ETag "version.seq.baked.preview"); never kept by the browser without asking, the state may
+   * live changes, title), or `{ count: 0 }` when there is no board; 304 when If-None-Match names
+   * its state (ETag "version.seq.baked.preview.title"); never kept by the browser without asking, the state may
    * change at any change, bake or seed (the API checks it at every request, and keeps the rest)
    */
   @Get()
@@ -125,6 +128,36 @@ export class BoardController {
     this.baker.changed();
 
     return saved;
+  }
+
+  /**
+   * title
+   *
+   * Args:    body: `{ title }`
+   * Returns: 200 with the title saved, trimmed; 400 for an empty title or one longer than
+   * MAX_TITLE_LENGTH characters; 404 when there is no board
+   */
+  @Put('title')
+  async title(@Body() body: unknown): Promise<{ title: string }> {
+    let title: string;
+
+    try {
+      title = parseTitle(body);
+    } catch (error) {
+      if (error instanceof TitleError) {
+        throw new BadRequestException(error.message);
+      }
+
+      throw error;
+    }
+
+    const saved = await writeTitle(this.dataSource, title);
+
+    if (saved === null) {
+      throw new NotFoundException('No board.');
+    }
+
+    return { title: saved };
   }
 
   /**

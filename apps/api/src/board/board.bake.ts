@@ -83,12 +83,16 @@ export function sortIntoChunks(bricks: Bricks): ChunkOfBricks[] {
     .map(({ cx, cy, indices }) => ({ cx, cy, indices: Uint32Array.from(indices) }));
 }
 
+// The place of an empty board's preview
+const EMPTY_PLACE = { cx: 0, cy: 0 };
+
 /**
  * bakeBoard
  *
  * Args:    bricks: the board, in id order
- * Returns: its chunks, encoded and gzipped, and its preview atlas as PNG (null for an empty
- * board); throws when the atlas would exceed MAX_ATLAS_PX a side
+ * Returns: its chunks, encoded and gzipped, and its preview atlas as PNG (for an empty board,
+ * chunk (0, 0)'s tile, the background alone); throws when the atlas would exceed MAX_ATLAS_PX a
+ * side
  */
 export function bakeBoard(bricks: Bricks): {
   chunks: BakedChunk[];
@@ -107,7 +111,12 @@ export function bakeBoard(bricks: Bricks): {
         indices.map((i) => i + 1),
       ),
     ),
-    preview: previewAtlas(bricks, cells, previewChunks(bricks)),
+    // An empty board's preview: chunk (0, 0)'s tile, the background alone
+    preview: previewAtlas(
+      bricks,
+      cells,
+      bricks.x.length > 0 ? previewChunks(bricks) : [EMPTY_PLACE],
+    ),
   };
 }
 

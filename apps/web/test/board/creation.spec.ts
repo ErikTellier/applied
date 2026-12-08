@@ -1,0 +1,94 @@
+// A brick drawn with the Rectangle tool (docs/specs/interface-shell.md, criterion 2): a click
+// gives 176 × 72 centred on the point; a drag spans from the press to the pointer, in any
+// direction, its sides from 40 to 2 047; white, thin, an empty text of size M.
+import { BORDER_THIN, MAX_BRICK_SIDE, MIN_BRICK_SIDE } from '@applied/contracts/brick';
+import { Creation, newBrick } from '../../src/board/creation.js';
+
+const STYLE = { fill: 0, border: BORDER_THIN, dashed: false, text: '', textSize: 1 };
+
+// The pointer at a board point, the screen at the same place (zoom 100 %)
+const at = (x: number, y: number) => ({
+  screen: { x, y },
+  board: { x, y },
+  scale: 1,
+  shift: false,
+});
+
+describe('newBrick', () => {
+  it('centres a brick of 176 × 72 on a click', () => {
+    expect(newBrick({ x: 100, y: 50 }, { x: 101, y: 51 }, false)).toEqual({
+      x: 12,
+      y: 14,
+      width: 176,
+      height: 72,
+      ...STYLE,
+    });
+  });
+
+  it('spans a drag in any direction', () => {
+    expect(newBrick({ x: 100, y: 100 }, { x: 300, y: 180 }, true)).toMatchObject({
+      x: 100,
+      y: 100,
+      width: 200,
+      height: 80,
+    });
+    expect(newBrick({ x: 100, y: 100 }, { x: -100, y: 20 }, true)).toMatchObject({
+      x: -100,
+      y: 20,
+      width: 200,
+      height: 80,
+    });
+  });
+
+  it('keeps the sides from 40 to 2 047, grown away from the press', () => {
+    expect(newBrick({ x: 0, y: 0 }, { x: -10, y: 5 }, true)).toMatchObject({
+      x: -MIN_BRICK_SIDE,
+      y: 0,
+      width: MIN_BRICK_SIDE,
+      height: MIN_BRICK_SIDE,
+    });
+    expect(newBrick({ x: 0, y: 0 }, { x: 9_000, y: 9_000 }, true)).toMatchObject({
+      width: MAX_BRICK_SIDE,
+      height: MAX_BRICK_SIDE,
+    });
+  });
+});
+
+describe('Creation', () => {
+  it('gives a click’s brick for a release within 3 px, shown nothing meanwhile', () => {
+    const creation = new Creation();
+
+    creation.press(at(100, 100));
+    creation.move(at(102, 101));
+
+    expect(creation.drawing).toBeUndefined();
+    expect(creation.release(at(102, 101))).toMatchObject({ x: 12, y: 64, width: 176 });
+    expect(creation.busy).toBe(false);
+  });
+
+  it('shows the brick dragged, then gives it at the release', () => {
+    const creation = new Creation();
+    const onChange = vi.fn();
+    creation.onChange = onChange;
+
+    creation.press(at(0, 0));
+    creation.move(at(150, 90));
+
+    expect(creation.drawing).toMatchObject({ x: 0, y: 0, width: 150, height: 90 });
+    expect(creation.release(at(200, 100))).toMatchObject({ width: 200, height: 100 });
+    expect(creation.drawing).toBeUndefined();
+    expect(onChange).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives nothing without a press, and drops a drag cancelled', () => {
+    const creation = new Creation();
+
+    expect(creation.release(at(0, 0))).toBeUndefined();
+    creation.press(at(0, 0));
+    creation.move(at(80, 80));
+    creation.cancel();
+
+    expect(creation.drawing).toBeUndefined();
+    expect(creation.release(at(90, 90))).toBeUndefined();
+  });
+});

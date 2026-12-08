@@ -1,9 +1,11 @@
 // The connection to PostgreSQL as a Nest module: TypeORM's pool, opened at startup with the
-// POSTGRES_* variables of the environment, then the migrations applied.
+// POSTGRES_* variables of the environment, then the migrations applied and an empty board written
+// when there is none.
 import { Module, type OnModuleInit } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { dataSourceOptions, databaseSettings } from './database.config.js';
+import { ensureBoard } from '../board/board.store.js';
 import { migrate } from './database.migrate.js';
 
 // How many times the startup retries a refused connection, and how long it waits in between
@@ -38,10 +40,11 @@ export class DatabaseModule implements OnModuleInit {
    * onModuleInit
    *
    * Args:    none
-   * Returns: once the database is up to date; throws what migrate throws, which stops the
-   * startup
+   * Returns: once the database is up to date and holds a board (an empty one when none was
+   * seeded); throws what migrate throws, which stops the startup
    */
   async onModuleInit(): Promise<void> {
     await migrate(this.dataSource);
+    await ensureBoard(this.dataSource);
   }
 }

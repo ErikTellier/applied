@@ -67,12 +67,10 @@ try {
     },
   });
   logger.log(
-    board
-      ? `board v${String(board.version)}: ${String(board.count)} bricks (seed ${String(seed)}), ` +
-          `${String(board.chunks)} chunks (${kilobytes(board.chunkBytes)}), ` +
-          `a preview of ${String(board.preview.columns)} × ${String(board.preview.rows)} tiles (${kilobytes(board.previewBytes)}), ` +
-          `in ${String(Date.now() - started)} ms`
-      : `board emptied in ${String(Date.now() - started)} ms`,
+    `board v${String(board.version)}: ${String(board.count)} bricks (seed ${String(seed)}), ` +
+      `${String(board.chunks)} chunks (${kilobytes(board.chunkBytes)}), ` +
+      `a preview of ${String(board.preview.columns)} × ${String(board.preview.rows)} tiles (${kilobytes(board.previewBytes)}), ` +
+      `in ${String(Date.now() - started)} ms`,
   );
 } finally {
   await dataSource.destroy();

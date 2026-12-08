@@ -2,7 +2,7 @@
   "name": "@applied/contracts",
   "version": "0.0.0",
   "private": true,
-  "description": "What the API and the front exchange: the brick, its changes, the chunk's binary format and its codec.",
+  "description": "What the API and the front exchange: the brick, its changes, the chunk's binary format and its codec, the board's title.",
   "type": "module",
   "exports": {
     "./brick": {
@@ -19,6 +19,11 @@
       "@applied/source": "./src/board.chunk.ts",
       "types": "./dist/board.chunk.d.ts",
       "default": "./dist/board.chunk.js"
+    },
+    "./title": {
+      "@applied/source": "./src/board.title.ts",
+      "types": "./dist/board.title.d.ts",
+      "default": "./dist/board.title.js"
     }
   },
   "files": [

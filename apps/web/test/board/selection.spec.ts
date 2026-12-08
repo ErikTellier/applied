@@ -2,7 +2,7 @@
 // click, a rectangle, a move from its press, a resize at each handle within the limits, the
 // keys, the others' changes; through a real editor and live layer, nothing sent.
 import { MAX_BRICK_SIDE, MIN_BRICK_SIDE } from '@applied/contracts/brick';
-import { BOARD_EXTENT } from '@applied/contracts/change';
+import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
 import { BoardEditor } from '../../src/board/board-editor.js';
 import { INSTANCE_BYTES } from '../../src/board/gpu-layout.js';
 import { keyOf, LiveLayer, type BakedChunk } from '../../src/board/live-layer.js';
@@ -364,6 +364,28 @@ describe('Selection: keys (criterion 5) and the others’ changes', () => {
     selection.prune();
 
     expect(selected(selection)).toEqual([keyOf(1)]);
+  });
+
+  it('opens a brick just created, selected alone; keeps it selected by its id once baked', () => {
+    const { selection, editor, click } = setup();
+    click(150, 150);
+    const brick = { ...editor.fieldsOf(keyOf(1)), x: 900, y: 900 } as BrickFields;
+    editor.apply([{ op: 'create', ref: 'n1', brick }]);
+
+    selection.openNew('n1');
+
+    expect(selected(selection)).toEqual(['n1']);
+    expect(selection.editing).toBe('n1');
+
+    // Baked: the page knows it by its id now
+    selection.close();
+    vi.spyOn(editor, 'fieldsOf').mockImplementation((key) =>
+      key === keyOf(40) ? brick : undefined,
+    );
+    vi.spyOn(editor, 'renamed').mockImplementation((key) => (key === 'n1' ? keyOf(40) : undefined));
+    selection.prune();
+
+    expect(selected(selection)).toEqual([keyOf(40)]);
   });
 });
 

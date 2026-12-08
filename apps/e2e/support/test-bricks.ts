@@ -1,11 +1,10 @@
 // The bricks an end-to-end test makes for itself (docs/specs/selection.md and text-editing.md):
 // created left of the board, where it is empty, through the page's editing API, deleted at the
 // test's end; their state as a page holds them, their screen places and the colours drawn there.
-import { BOARD_BACKGROUND } from '@applied/contracts/chunk';
 import { BRICK_FILLS } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { expect, type Page } from '@playwright/test';
-import { distance, pixelsOf, query, rgb, savedChanges, TOLERANCE } from './board-view.js';
+import { distance, isBoard, pixelsOf, query, rgb, savedChanges, TOLERANCE } from './board-view.js';
 import { readStats, type BoardStats } from './stats.js';
 
 /** The fill of the bricks the tests create, its index in BRICK_FILLS. */
@@ -152,5 +151,5 @@ export async function filled(page: Page, screen: Screen, fields: BrickFields): P
 
 export async function empty(page: Page, screen: Screen, fields: BrickFields): Promise<boolean> {
   const centre = onScreen(screen, fields.x + fields.width / 2, fields.y + fields.height / 2);
-  return distance(await colourAt(page, centre), rgb(BOARD_BACKGROUND)) <= TOLERANCE;
+  return isBoard(await colourAt(page, centre));
 }

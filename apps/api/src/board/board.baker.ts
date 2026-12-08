@@ -2,7 +2,8 @@
 // most every 2 s while batches keep coming, the chunks; the preview at most every 10 s. Off the
 // request path: a batch's answer never waits for a bake. A batch saved while the chunks bake gets
 // a bake of its own after; a bake another API process holds is tried again a second later; a
-// failed one is logged and tried again at the next batch. The preview follows every bake of the
+// failed one (a title saved at the same moment: docs/specs/interface-shell.md) is logged and
+// tried again betweenBakes later. The preview follows every bake of the
 // chunks, and the one at the start: one behind them is baked again.
 import {
   Injectable,
@@ -85,7 +86,10 @@ export class BoardBaker implements OnApplicationBootstrap, OnModuleDestroy {
       }
     } catch (error) {
       this.chunkTimer = undefined;
+      this.lastBake = performance.now();
       this.logger.error(`Baking the changes failed: ${String(error)}`);
+      // Its changes wait in the live layer: tried again, not left until the next batch
+      this.scheduleChunks(BAKE_DELAYS.afterBatch);
     } finally {
       this.baking = false;
     }

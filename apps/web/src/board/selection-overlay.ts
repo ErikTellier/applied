@@ -1,11 +1,12 @@
 // The selection drawn (docs/specs/selection.md, Key functionality 1 and 3, the design's "États"):
 // the hovered brick's halo, each selected brick's frame, the eight handles and the size of a
 // brick selected alone, the common frame of several, the selection rectangle; the border of a
-// brick whose text is open (docs/specs/text-editing.md). In screen pixels
+// brick whose text is open (docs/specs/text-editing.md); the brick being drawn with the Rectangle
+// tool, as it will be (docs/specs/interface-shell.md). In screen pixels
 // over the board, the same at any zoom: one PixiJS Graphics, built again only when the
 // selection, the bricks or the view changed; the size label a Text in Inter.
 import { Container, Graphics, Text } from 'pixi.js';
-import { BORDER_WIDTHS } from '@applied/contracts/brick';
+import { BORDER_WIDTHS, BRICK_BORDER_COLOR, BRICK_FILLS } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { boardToScreen, type View, type Viewport } from './camera.js';
 import { SQUARES_MIN_SCALE } from './levels.js';
@@ -81,11 +82,19 @@ export class SelectionOverlay {
   /**
    * update
    *
-   * Args:    selection, bricks: what to draw; view, viewport: where
+   * Args:    selection, bricks: what to draw; view, viewport: where; drawing: the brick being
+   *          drawn with the Rectangle tool, if any
    * Returns: whether it drew anything; built again only when one of them changed
    */
-  update(selection: Selection, bricks: OverlayBricks, view: View, viewport: Viewport): boolean {
+  update(
+    selection: Selection,
+    bricks: OverlayBricks,
+    view: View,
+    viewport: Viewport,
+    drawing?: BrickFields,
+  ): boolean {
     const state = [
+      drawing ? [drawing.x, drawing.y, drawing.width, drawing.height].join(',') : '',
       selection.version,
       bricks.edits,
       view.centerX,
@@ -181,6 +190,19 @@ export class SelectionOverlay {
     }
 
     any ||= frames.length > 0;
+
+    // The brick being drawn, as it will be: its fill, its border, its corners
+    if (drawing) {
+      const rect = screenRect(drawing);
+      g.roundRect(rect.x, rect.y, rect.width, rect.height, brickRadius(rect))
+        .fill({ color: BRICK_FILLS[drawing.fill] ?? WHITE })
+        .stroke({
+          width: (BORDER_WIDTHS[drawing.border] ?? 0) * view.scale,
+          color: BRICK_BORDER_COLOR,
+          alignment: 1,
+        });
+      any = true;
+    }
 
     // The selection rectangle
     const dragged = selection.rect;

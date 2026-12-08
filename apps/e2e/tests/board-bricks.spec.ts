@@ -4,9 +4,16 @@
 // border, a coloured fill and a text, standing alone, so no other brick covers what is checked.
 // And a brick drawn over another's text hides it: no glyph of the text beneath shows on it.
 import { BRICK_BORDER_COLOR, BRICK_FILLS, BRICK_TEXT_COLOR } from '@applied/contracts/brick';
-import { BOARD_BACKGROUND } from '@applied/contracts/chunk';
 import { expect, test } from '@playwright/test';
-import { distance, pixelsOf, query, rgb, TOLERANCE, viewAt } from '../support/board-view.js';
+import {
+  distance,
+  isBoard,
+  pixelsOf,
+  query,
+  rgb,
+  TOLERANCE,
+  viewAt,
+} from '../support/board-view.js';
 
 // The space kept free around the brick, in units, and the margin of the picture around it
 const CLEARANCE = 40;
@@ -101,13 +108,12 @@ test('draws a brick at zoom 100 %: its fill, border, rounded corners and text', 
   const [right, bottom] = [MARGIN_PX + width, MARGIN_PX + height];
   const middleY = (top + bottom) / 2;
   const middleX = (left + right) / 2;
-  const background = rgb(BOARD_BACKGROUND);
 
   // Around it, the board
-  expect(distance(pixel(left - 6, middleY), background)).toBeLessThanOrEqual(TOLERANCE);
-  expect(distance(pixel(right + 6, middleY), background)).toBeLessThanOrEqual(TOLERANCE);
+  expect(isBoard(pixel(left - 6, middleY))).toBe(true);
+  expect(isBoard(pixel(right + 6, middleY))).toBe(true);
   // Its corners rounded: the very corner is the board's
-  expect(distance(pixel(left + 1, top + 1), background)).toBeLessThanOrEqual(TOLERANCE);
+  expect(isBoard(pixel(left + 1, top + 1))).toBe(true);
   // The thick border (3 units), on each side
   const border = rgb(BRICK_BORDER_COLOR);
   expect(distance(pixel(left + 1.5, middleY), border)).toBeLessThanOrEqual(TOLERANCE);

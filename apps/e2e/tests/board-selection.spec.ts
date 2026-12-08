@@ -5,13 +5,13 @@
 // deleted are drawn so at once, still so after a reload, and on a second page within 3 s; the
 // wheel scrolls and, with Ctrl, zooms. Each test works on bricks of its own, created left of the
 // board where it is empty, and deletes those left at its end.
-import { BOARD_BACKGROUND } from '@applied/contracts/chunk';
 import { BRICK_FILLS } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { expect, test } from '@playwright/test';
 import { E2E } from '../servers.js';
 import {
   distance,
+  isBoard,
   query,
   rgb,
   savedChanges,
@@ -88,24 +88,16 @@ test('draws the halo of a brick hovered, then the frame, handles and size of it 
     await page.mouse.down();
     await page.mouse.up();
     await expect
-      .poll(async () =>
-        distance(
-          await colourAt(page, { x: topLeft.x - HALO_MIDDLE_PX, y: sideY }),
-          rgb(BOARD_BACKGROUND),
-        ),
-      )
-      .toBeLessThanOrEqual(TOLERANCE);
+      .poll(async () => isBoard(await colourAt(page, { x: topLeft.x - HALO_MIDDLE_PX, y: sideY })))
+      .toBe(true);
     const row = await rowAt(page, topLeft.x - FRAME_TO_PX - 2, sideY, 6);
     const nearest = Math.min(...row.map((colour) => distance(colour, rgb(SELECTED))));
     test.info().annotations.push({ type: 'frame row', description: JSON.stringify(row) });
     expect(nearest).toBeLessThanOrEqual(2 * TOLERANCE);
     // Nothing of the frame inside its 4 px
-    expect(
-      distance(
-        await colourAt(page, { x: topLeft.x - FRAME_FROM_PX + 2, y: sideY }),
-        rgb(BOARD_BACKGROUND),
-      ),
-    ).toBeLessThanOrEqual(TOLERANCE);
+    expect(isBoard(await colourAt(page, { x: topLeft.x - FRAME_FROM_PX + 2, y: sideY }))).toBe(
+      true,
+    );
 
     // The eight handles: white, their centres on the frame's corners and the middles of its sides
     for (const hx of [topLeft.x - HANDLE_PX, middleX, bottomRight.x + HANDLE_PX]) {
@@ -131,9 +123,7 @@ test('draws the halo of a brick hovered, then the frame, handles and size of it 
     expect(distance(label[0] ?? [], rgb(SELECTED))).toBeLessThanOrEqual(TOLERANCE);
     expect(distance(label.at(-1) ?? [], rgb(SELECTED))).toBeLessThanOrEqual(TOLERANCE);
     expect(label.some((colour) => distance(colour, rgb(WHITE)) <= 2 * TOLERANCE)).toBe(true);
-    expect(
-      distance(await colourAt(page, { x: middleX, y: labelTop - 3 }), rgb(BOARD_BACKGROUND)),
-    ).toBeLessThanOrEqual(TOLERANCE);
+    expect(isBoard(await colourAt(page, { x: middleX, y: labelTop - 3 }))).toBe(true);
   } finally {
     await remove(page, [id]);
   }

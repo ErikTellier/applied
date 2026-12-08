@@ -41,8 +41,16 @@ export class BoardEditor {
   private readonly bases = new Map<string, Base>();
   // The bricks put in the live layer by hold(), with no change of theirs yet
   private readonly held = new Set<string>();
+  // The bricks held, whose text is open: they stay in the live layer, even once baked
+  private readonly pinned = new Set<string>();
+  // The ids the API gave the bricks created here, by their references
+  private readonly identified = new Map<string, number>();
   // Called when the live layer changed, for a frame to be drawn
   onChange: () => void = () => undefined;
+  /** Called when the saving's state may have changed (docs/specs/interface-shell.md). */
+  onSaveState: () => void = () => undefined;
+  // Whether changes were given up since the last change saved
+  private lost = false;
 
   constructor(
     private readonly layer: LiveLayer,
@@ -57,14 +65,31 @@ export class BoardEditor {
           return brick ? { id: brick.id, fields: brick.fields } : undefined;
         },
         saved: (keys, seq, ids) => {
+          this.lost = false;
           this.saved(keys, seq, ids);
+          this.onSaveState();
         },
         failed: (keys) => {
+          this.lost = true;
           this.undo(keys);
+          this.onSaveState();
+        },
+        sending: () => {
+          this.onSaveState();
         },
       },
       timers,
     );
+  }
+
+  /** Whether a request failed for the network or the API and will be tried again. */
+  get retrying(): boolean {
+    return this.queue.retrying;
+  }
+
+  /** Whether changes were given up (refused, or lost after the last try) since the last saved. */
+  get givenUp(): boolean {
+    return this.lost;
   }
 
   /** The bricks whose last change is not saved yet. */
@@ -118,11 +143,18 @@ export class BoardEditor {
    * Args:    key: a brick's key in the live layer
    * Returns: whether the page holds the brick
    * Purpose: the brick drawn from the live layer (its baked copy hidden) without a change to
-   * save, so its drawn text may be left out while it is edited (docs/specs/text-editing.md)
+   * save, so its drawn text may be left out while it is edited (docs/specs/text-editing.md); it
+   * stays there until released, even once its changes are baked
    */
   hold(key: string): boolean {
     if (this.layer.get(key)) {
-      return this.fieldsOf(key) !== undefined;
+      const held = this.fieldsOf(key) !== undefined;
+
+      if (held) {
+        this.pinned.add(key);
+      }
+
+      return held;
     }
 
     const fields = this.fieldsOf(key);
@@ -133,6 +165,7 @@ export class BoardEditor {
 
     this.layer.put(key, Number(key.slice(1)), fields, 0);
     this.held.add(key);
+    this.pinned.add(key);
     this.onChange();
     return true;
   }
@@ -145,6 +178,8 @@ export class BoardEditor {
    * changed one stays until its change is baked, as any
    */
   release(key: string): void {
+    this.pinned.delete(key);
+
     if (!this.held.delete(key)) {
       return;
     }
@@ -241,7 +276,12 @@ export class BoardEditor {
     let left = false;
 
     for (const brick of [...this.layer.all]) {
-      if (brick.seq > 0 && brick.seq <= baked && !this.queue.has(brick.key)) {
+      if (
+        brick.seq > 0 &&
+        brick.seq <= baked &&
+        !this.queue.has(brick.key) &&
+        !this.pinned.has(brick.key)
+      ) {
         this.layer.remove(brick.key);
         this.bases.delete(brick.key);
         left = true;
@@ -251,6 +291,19 @@ export class BoardEditor {
     if (left) {
       this.onChange();
     }
+  }
+
+  /**
+   * renamed
+   *
+   * Args:    key: a brick's key
+   * Returns: for a brick created here and gone from the live layer (baked), the key it is known
+   * by now, `#id`; undefined otherwise
+   */
+  renamed(key: string): string | undefined {
+    const id = this.identified.get(key);
+
+    return id === undefined || this.layer.get(key) ? undefined : keyOf(id);
   }
 
   /** Sends nothing more (the page goes). */
@@ -306,6 +359,7 @@ export class BoardEditor {
 
       if (created !== undefined) {
         this.layer.identify(key, created);
+        this.identified.set(key, created);
       }
 
       const brick = this.layer.get(key);

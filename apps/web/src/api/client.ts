@@ -54,15 +54,17 @@ export interface LiveChange {
 /**
  * BoardDescription
  *
- * Usage:  the body of GET /v1/board for a board with bricks (docs/specs/brick.md,
- * docs/specs/live-layer.md).
- * Fields: version (names its chunks and preview), seq (the last change saved), baked (the last
+ * Usage:  the body of GET /v1/board (docs/specs/brick.md, docs/specs/live-layer.md,
+ * docs/specs/interface-shell.md): an empty board's too, count 0, bounds 0, no chunk.
+ * Fields: version (names its chunks and preview), title and titleRev (its revision), seq (the last change saved), baked (the last
  * change in the chunks), count, bounds (the bricks' extents, as of the last bake), chunks (row
  * by row, the drawing order, each with its revision), preview (the atlas's place and revision),
  * live (the changes after `baked`, each brick's last)
  */
 export interface BoardDescription {
   version: number;
+  title: string;
+  titleRev: number;
   seq: number;
   baked: number;
   count: number;
@@ -76,7 +78,7 @@ export interface BoardDescription {
  * fetchDescription
  *
  * Args:    signal: aborts the request when the page goes
- * Returns: the board's description, or null for an empty board; throws when the API is
+ * Returns: the board's description, or null when there is no board; throws when the API is
  * unreachable, answers an error or a body of another shape
  * Purpose: the first call takes the request index.html's bootstrap already made; a later one
  * (a retry) asks again
@@ -97,7 +99,7 @@ export async function fetchDescription(signal: AbortSignal): Promise<BoardDescri
  * fetchDescriptionSince
  *
  * Args:    known: the description the page has; signal: aborts the request when the page goes
- * Returns: the board's description when it changed since `known` (null for an empty board),
+ * Returns: the board's description when it changed since `known` (null for no board),
  * undefined when it did not (304); throws as fetchDescription
  * Purpose: the poll of every open page (docs/specs/live-layer.md): one query on the API's side
  * and no body when nothing changed
@@ -126,10 +128,54 @@ export async function fetchDescriptionSince(
  * etagOf
  *
  * Args:    board: a description
- * Returns: the ETag the API gives it: its version, last change, last bake and preview's revision
+ * Returns: the ETag the API gives it: its version, last change, last bake, preview's revision
+ * and title's revision
  */
 export function etagOf(board: BoardDescription): string {
-  return `"${[board.version, board.seq, board.baked, board.preview.rev].map(String).join('.')}"`;
+  return `"${[board.version, board.seq, board.baked, board.preview.rev, board.titleRev].map(String).join('.')}"`;
+}
+
+/**
+ * TitleRefused
+ *
+ * Usage:  thrown by saveTitle when the API refused the title (400: empty or too long).
+ */
+export class TitleRefused extends Error {
+  constructor(readonly status: number) {
+    super(`PUT title answered ${String(status)}`);
+    this.name = 'TitleRefused';
+  }
+}
+
+/**
+ * saveTitle
+ *
+ * Args:    title: the board's new title
+ * Returns: the title saved (trimmed by the API); throws a TitleRefused when the API refuses it,
+ * another error when it cannot be reached
+ */
+export async function saveTitle(title: string): Promise<string> {
+  const response = await fetch('/v1/board/title', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title }),
+  });
+
+  if (response.status >= 400 && response.status < 500) {
+    throw new TitleRefused(response.status);
+  }
+
+  if (!response.ok) {
+    throw new Error(`PUT title answered ${String(response.status)}`);
+  }
+
+  const body: unknown = await response.json();
+
+  if (!isRecord(body) || typeof body['title'] !== 'string') {
+    throw new Error('PUT title answered a body of another shape.');
+  }
+
+  return body['title'];
 }
 
 /**
@@ -231,21 +277,24 @@ export async function fetchPreview(
  * parseDescription
  *
  * Args:    body: the JSON of GET /v1/board
- * Returns: the description, null for `{ count: 0 }`; throws for any other shape
+ * Returns: the description, an empty board's too (count 0, its version given); null for
+ * `{ count: 0 }` alone (no board); throws for any other shape
  */
 export function parseDescription(body: unknown): BoardDescription | null {
   if (!isRecord(body)) {
     throw new Error('GET /v1/board answered a body of another shape.');
   }
 
-  if (body['count'] === 0) {
+  if (body['count'] === 0 && body['version'] === undefined) {
     return null;
   }
 
-  const { version, seq, baked, count, bounds, chunks, preview, live } = body;
+  const { version, title, titleRev, seq, baked, count, bounds, chunks, preview, live } = body;
 
   if (
     !isInteger(version) ||
+    typeof title !== 'string' ||
+    !isInteger(titleRev) ||
     !isInteger(seq) ||
     !isInteger(baked) ||
     !isInteger(count) ||

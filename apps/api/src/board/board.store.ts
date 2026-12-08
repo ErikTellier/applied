@@ -4,8 +4,9 @@
 // preview only for the board's current version.
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import type { Bricks } from '@applied/contracts/brick';
+import { allocateBricks, type Bricks } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
+import { DEFAULT_TITLE } from '@applied/contracts/title';
 import type { PoolClient } from 'pg';
 import { from as copyFrom } from 'pg-copy-streams';
 import type { DataSource } from 'typeorm';
@@ -26,6 +27,7 @@ const stateRows = z
       baked: z.coerce.number(),
       seq: z.coerce.number(),
       preview_rev: z.coerce.number(),
+      title_rev: z.number(),
     }),
   )
   .max(1);
@@ -41,9 +43,14 @@ const boardRows = z
       min_y: z.number(),
       max_x: z.number(),
       max_y: z.number(),
+      title: z.string(),
+      title_rev: z.number(),
     }),
   )
   .max(1);
+
+// The title of the board a seed replaces
+const titleRows = z.array(z.object({ title: z.string() })).max(1);
 
 const chunkListRows = z.array(
   z.object({ cx: z.number(), cy: z.number(), count: z.number(), rev: z.coerce.number() }),
@@ -85,14 +92,16 @@ const assetRows = z.array(z.object({ bytes: z.instanceof(Buffer).nullable() })).
 /**
  * BoardDescription
  *
- * Usage:  the body of GET /v1/board for a board with bricks: what the page needs first.
- * Fields: version; seq: the last change saved; baked: the last change in the chunks; count,
+ * Usage:  the body of GET /v1/board: what the page needs first.
+ * Fields: version; title, titleRev: the title and its revision; seq: the last change saved; baked: the last change in the chunks; count,
  * bounds (as of the last bake); chunks: the non-empty chunks, row by row, with their counts and
  * the last change baked into each; preview: the atlas's place, the chunk at its top-left, its
  * size in chunks and its last change; live: the changes after `baked`, each brick's last
  */
 export interface BoardDescription {
   version: number;
+  title: string;
+  titleRev: number;
   seq: number;
   baked: number;
   count: number;
@@ -131,13 +140,14 @@ export interface PreviewPlace {
  * BoardState
  *
  * Usage:  what changes the description: the version, the last change saved, the last baked and
- * the preview's; `tag` names them together (the description's ETag).
+ * the preview's, the title's revision; `tag` names them together (the description's ETag).
  */
 export interface BoardState {
   version: number;
   seq: number;
   baked: number;
   previewRev: number;
+  titleRev: number;
   tag: string;
 }
 
@@ -145,14 +155,14 @@ export interface BoardState {
 // the log is emptied
 const STATE_SQL = `SELECT board.version, board.baked,
     GREATEST(board.baked, (SELECT max(seq) FROM public.brick_change)) AS seq,
-    (SELECT rev FROM public.board_preview) AS preview_rev
+    (SELECT rev FROM public.board_preview) AS preview_rev, board.title_rev
   FROM public.board`;
 
 /**
  * readBoard
  *
  * Args:    dataSource: the open pool
- * Returns: the board's description, or null when the board is empty
+ * Returns: the board's description, or null when there is no board
  * Purpose: GET /v1/board; one REPEATABLE READ transaction, so the chunks are those of the version
  * even while a seed replaces the board
  */
@@ -161,7 +171,7 @@ export async function readBoard(dataSource: DataSource): Promise<BoardDescriptio
     const [board] = boardRows.parse(
       await manager.query(
         `SELECT version, baked, GREATEST(baked, (SELECT max(seq) FROM public.brick_change)) AS seq,
-           count, min_x, min_y, max_x, max_y
+           count, min_x, min_y, max_x, max_y, title, title_rev
          FROM public.board`,
       ),
     );
@@ -187,6 +197,8 @@ export async function readBoard(dataSource: DataSource): Promise<BoardDescriptio
 
     return {
       version: board.version,
+      title: board.title,
+      titleRev: board.title_rev,
       seq: board.seq,
       baked: board.baked,
       count: board.count,
@@ -265,14 +277,15 @@ export async function readBoardSince(
   }
 
   // The state of the description read, which may be newer than the one asked
-  const read = stateOf(
+  const stateRead = stateOf(
     description.version,
     description.seq,
     description.baked,
     description.preview.rev,
+    description.titleRev,
   );
 
-  return { state: read, description };
+  return { state: stateRead, description };
 }
 
 /**
@@ -284,17 +297,60 @@ export async function readBoardSince(
 export async function readState(dataSource: DataSource): Promise<BoardState | null> {
   const [board] = stateRows.parse(await dataSource.query(STATE_SQL));
 
-  return board ? stateOf(board.version, board.seq, board.baked, board.preview_rev) : null;
+  return board
+    ? stateOf(board.version, board.seq, board.baked, board.preview_rev, board.title_rev)
+    : null;
 }
 
-function stateOf(version: number, seq: number, baked: number, previewRev: number): BoardState {
+function stateOf(
+  version: number,
+  seq: number,
+  baked: number,
+  previewRev: number,
+  titleRev: number,
+): BoardState {
   return {
     version,
     seq,
     baked,
     previewRev,
-    tag: [version, seq, baked, previewRev].map(String).join('.'),
+    titleRev,
+    tag: [version, seq, baked, previewRev, titleRev].map(String).join('.'),
   };
+}
+
+/**
+ * writeTitle
+ *
+ * Args:    dataSource: the open pool; title: the title, checked (parseTitle)
+ * Returns: the title written, its revision counted; null when there is no board
+ */
+export async function writeTitle(dataSource: DataSource, title: string): Promise<string | null> {
+  const rows = titleRows.parse(
+    await dataSource.query(
+      // A SELECT around it: TypeORM answers an UPDATE with its count beside its rows
+      `WITH written AS (
+         UPDATE public.board SET title = $1, title_rev = title_rev + 1 RETURNING title
+       )
+       SELECT title FROM written`,
+      [title],
+    ),
+  );
+
+  return rows[0]?.title ?? null;
+}
+
+/**
+ * ensureBoard
+ *
+ * Args:    dataSource: the open pool, migrated
+ * Returns: once the database holds a board: an empty one written when it held none
+ * Purpose: the API always has a board (docs/specs/interface-shell.md, Key functionality 8)
+ */
+export async function ensureBoard(dataSource: DataSource): Promise<void> {
+  if ((await readState(dataSource)) === null) {
+    await replaceBricks(dataSource, allocateBricks(0));
+  }
 }
 
 /**
@@ -460,9 +516,10 @@ export interface SeedReport {
  *   - bricks:     the new board, in id order (1 000 000 bricks at most)
  *   - report:     optional, told the time of each step
  *
- * Returns: the new board's summary, or null for an empty board (no `board` row)
+ * Returns: the new board's summary (for no brick, an empty board: no chunk, bounds 0, a preview
+ * of the background)
  * Purpose: `pnpm seed`, in one transaction, so a failure leaves the previous board untouched:
- * the bricks, chunks, preview and board emptied, the cell index dropped, the bricks streamed in
+ * the title kept, the bricks, chunks, preview and board emptied, the cell index dropped, the bricks streamed in
  * by COPY (ids in their order from 1), the index rebuilt, the board baked (chunks and preview
  * atlas), then the `board` row written last
  */
@@ -470,7 +527,7 @@ export async function replaceBricks(
   dataSource: DataSource,
   bricks: Bricks,
   report: SeedReport = {},
-): Promise<BoardSummary | null> {
+): Promise<BoardSummary> {
   const runner = dataSource.createQueryRunner();
   const client = (await runner.connect()) as PoolClient;
   let started = performance.now();
@@ -482,6 +539,9 @@ export async function replaceBricks(
 
   try {
     await client.query('BEGIN');
+    const [kept] = titleRows.parse(
+      (await client.query('SELECT title FROM public.board FOR UPDATE')).rows,
+    );
     await client.query(
       'TRUNCATE public.brick, public.brick_change, public.board_chunk, public.board_preview, public.board_preview_dirty, public.board RESTART IDENTITY',
     );
@@ -500,16 +560,10 @@ export async function replaceBricks(
     // As the migration 20261207200000_create_brick.sql defines it
     await client.query('CREATE INDEX brick_cell_idx ON public.brick (cell_y, cell_x, id)');
     step('cell index built');
-
-    if (bricks.x.length === 0) {
-      await client.query('COMMIT');
-      return null;
-    }
-
     const { chunks, preview } = bakeBoard(bricks);
 
     if (!preview) {
-      throw new Error('A board of bricks baked no preview.');
+      throw new Error('The bake gave no preview.');
     }
 
     step('baked');
@@ -527,7 +581,7 @@ export async function replaceBricks(
     );
 
     const bounds = boundsOf(bricks);
-    const version = await writeBoard(client, bricks.x.length, bounds);
+    const version = await writeBoard(client, bricks.x.length, bounds, kept?.title);
     await client.query('COMMIT');
     step('stored');
 
@@ -593,8 +647,12 @@ export function copyText(text: string): string {
   return text.replace(/[\\\t\n\r]/gu, (character) => COPY_ESCAPES[character] ?? character);
 }
 
-// The bricks' extents
+// The bricks' extents; all 0 for no brick
 function boundsOf(bricks: Bricks): Bounds {
+  if (bricks.x.length === 0) {
+    return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+  }
+
   const bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
 
   bricks.x.forEach((x, i) => {
@@ -611,14 +669,20 @@ function boundsOf(bricks: Bricks): Bounds {
 /**
  * writeBoard
  *
- * Args:    client: in the seed's transaction; count, bounds: the board
+ * Args:    client: in the seed's transaction; count, bounds: the board; title: the board's, the
+ *          default when none
  * Returns: the version of the `board` row written, given by the sequence
  */
-async function writeBoard(client: PoolClient, count: number, bounds: Bounds): Promise<number> {
+async function writeBoard(
+  client: PoolClient,
+  count: number,
+  bounds: Bounds,
+  title = DEFAULT_TITLE,
+): Promise<number> {
   const { rows } = await client.query(
-    `INSERT INTO public.board (count, min_x, min_y, max_x, max_y)
-     VALUES ($1, $2, $3, $4, $5) RETURNING version`,
-    [count, bounds.minX, bounds.minY, bounds.maxX, bounds.maxY],
+    `INSERT INTO public.board (count, min_x, min_y, max_x, max_y, title)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING version`,
+    [count, bounds.minX, bounds.minY, bounds.maxX, bounds.maxY, title],
   );
   const [row] = versionRows.parse(rows);
 

@@ -221,8 +221,12 @@ describe('bakeBoard', () => {
     expect(green).toBeGreaterThan(red);
   });
 
-  it('bakes nothing for an empty board', () => {
-    expect(bakeBoard(allocateBricks(0))).toEqual({ chunks: [], preview: null });
+  it('bakes no chunk for an empty board, and a preview of the background at chunk (0, 0)', () => {
+    const { chunks, preview } = bakeBoard(allocateBricks(0));
+
+    expect(chunks).toEqual([]);
+    expect(preview).toMatchObject({ cx: 0, cy: 0, columns: 1, rows: 1 });
+    expect(PNG.sync.read(Buffer.from(preview?.png ?? [])).width).toBe(PREVIEW_TILE_PX);
   });
 });
 

@@ -1,6 +1,7 @@
 // What the tests that look at the bricks share: the end-to-end board's database, the page brought
 // to zoom 100 % on a board point, the pixels of a screen rectangle, colours compared, and the
 // engine's editing API (`window.__board`, set while the stats overlay shows).
+import { BOARD_BACKGROUND } from '@applied/contracts/chunk';
 import type { BrickFields } from '@applied/contracts/change';
 import { expect, type Page } from '@playwright/test';
 import pg from 'pg';
@@ -74,14 +75,16 @@ export async function query<T extends pg.QueryResultRow>(
 /**
  * viewAt
  *
- * Args:    page; x, y: a board point
+ * Args:    page; x, y: a board point; texts: whether some text is drawn there, to wait for (an
+ *          empty place has none)
  * Returns: the view and the window's size, once the page shows the board at zoom 100 %, that
- * point at its centre, its chunks loaded and its texts drawn
+ * point at its centre, its chunks loaded and, unless told otherwise, its texts drawn
  */
 export async function viewAt(
   page: Page,
   x: number,
   y: number,
+  { texts = true }: { texts?: boolean } = {},
 ): Promise<{ view: BoardStats; size: { width: number; height: number } }> {
   await page.goto('/?stats');
   // Every chunk on the GPU (the board may hold a test's own bricks besides its E2E_SQUARES)
@@ -110,7 +113,10 @@ export async function viewAt(
   );
   const view = await settledStats(page, zoomed);
   expect(view.scale).toBeCloseTo(1, 1);
-  await expect.poll(async () => (await readStats(page)).texts).toBeGreaterThan(0);
+
+  if (texts) {
+    await expect.poll(async () => (await readStats(page)).texts).toBeGreaterThan(0);
+  }
 
   return { view, size };
 }
@@ -178,6 +184,33 @@ export function rgb(color: number): number[] {
 /** The largest difference between two colours, per channel. */
 export function distance(a: number[], b: number[]): number {
   return Math.max(...a.map((value, i) => Math.abs(value - (b[i] ?? 0))));
+}
+
+/** The board's dots (apps/web/src/board/board-grid.ts, GRID_DOT_COLOR). */
+export const DOT_COLOR = 0xd5d9df;
+
+/**
+ * isBoard
+ *
+ * Args:    colour: [red, green, blue]
+ * Returns: whether it is the board's: its background, a dot of its grid, or a dot's smoothed
+ * edge between the two (within TOLERANCE of the line from one colour to the other)
+ */
+export function isBoard(colour: number[]): boolean {
+  const background = rgb(BOARD_BACKGROUND);
+  const dot = rgb(DOT_COLOR);
+  const step = dot.map((value, i) => value - (background[i] ?? 0));
+  const along =
+    step.reduce((sum, value, i) => sum + value * ((colour[i] ?? 0) - (background[i] ?? 0)), 0) /
+    step.reduce((sum, value) => sum + value * value, 0);
+  const t = Math.min(Math.max(along, 0), 1);
+
+  return (
+    distance(
+      colour,
+      background.map((value, i) => value + t * (step[i] ?? 0)),
+    ) <= TOLERANCE
+  );
 }
 
 /**

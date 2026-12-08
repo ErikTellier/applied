@@ -1,8 +1,9 @@
 // The board's mouse, trackpad and keyboard controls (docs/specs/selection.md, Key functionality 8
 // to 10, replacing docs/specs/whiteboard-engine.md, functionality 3 and 4): the wheel and the
 // trackpad's two fingers scroll the view, Ctrl and the wheel or a pinch zoom toward the pointer,
-// Space and a left drag or a middle drag drag it; the left button alone, and the keys, go to the
-// selection. They only report what the person did; the engine applies it.
+// Space and a left drag or a middle drag drag it, the left button alone too with the Hand tool
+// (docs/specs/interface-shell.md); otherwise the left button, and the keys, go to the active
+// tool. They only report what the person did; the engine applies it.
 import type { Point } from './camera.js';
 
 // How much one pixel of wheel zooms (with Ctrl): 100 px of wheel, a factor of e^0.2 ≈ 1.22
@@ -22,29 +23,45 @@ const LEFT = 0;
 const MIDDLE = 1;
 
 /**
+ * KeyInput
+ *
+ * Usage:  a key pressed on the board: its value (`event.key`), its place on the keyboard
+ * (`event.code`, the same whatever the layout), and its modifiers (ctrl: Ctrl or ⌘).
+ */
+export interface KeyInput {
+  key: string;
+  code: string;
+  shift: boolean;
+  ctrl: boolean;
+}
+
+/**
  * ControlHandlers
  *
  * Usage:  what the controls report, points in canvas pixels.
  * Fields:
  *   - pan:     drag the board by (dx, dy) screen pixels
  *   - zoom:    zoom by `factor` (above 1 zooms in) toward `point`
- *   - press:   the left button pressed (no Space held), with Shift or not
+ *   - leftPans: whether the left button drags the view (the Hand tool)
+ *   - press:   the left button pressed (no Space held, no Hand tool), with Shift or not
  *   - move:    the pointer moved over the board, or while the left button is held
  *   - release: the left button released
  *   - doubleClick: the left button clicked twice (the browser's double click)
  *   - leave:   the pointer left the board, no button held
- *   - key:     a key pressed on the board; whether it was taken
+ *   - key:     a key pressed on the board; whether it was taken (the browser's own action then
+ *              prevented)
  *   - cursor:  the cursor to show when the view is not being dragged
  */
 export interface ControlHandlers {
   pan: (dx: number, dy: number) => void;
   zoom: (point: Point, factor: number) => void;
+  leftPans: () => boolean;
   press: (point: Point, shift: boolean) => void;
   move: (point: Point, shift: boolean) => void;
   release: (point: Point, shift: boolean) => void;
   doubleClick: (point: Point) => void;
   leave: () => void;
-  key: (key: string, shift: boolean) => boolean;
+  key: (input: KeyInput) => boolean;
   cursor: () => string;
 }
 
@@ -68,7 +85,11 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
   };
 
   const showCursor = (): void => {
-    canvas.style.cursor = dragging ? 'grabbing' : space ? 'grab' : handlers.cursor();
+    canvas.style.cursor = dragging
+      ? 'grabbing'
+      : space || handlers.leftPans()
+        ? 'grab'
+        : handlers.cursor();
   };
 
   const capture = (id: number): void => {
@@ -88,7 +109,7 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
 
     canvas.focus({ preventScroll: true });
 
-    if (event.button === MIDDLE || (event.button === LEFT && space)) {
+    if (event.button === MIDDLE || (event.button === LEFT && (space || handlers.leftPans()))) {
       // The middle button would start the browser's autoscroll
       event.preventDefault();
       dragging = { id: event.pointerId, x: event.clientX, y: event.clientY };
@@ -130,7 +151,7 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
   };
 
   const onDoubleClick = (event: MouseEvent): void => {
-    if (event.button === LEFT && !space) {
+    if (event.button === LEFT && !space && !handlers.leftPans()) {
       handlers.doubleClick(pointOf(event));
       showCursor();
     }
@@ -164,7 +185,14 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
       return;
     }
 
-    if (handlers.key(event.key, event.shiftKey)) {
+    const input = {
+      key: event.key,
+      code: event.code,
+      shift: event.shiftKey,
+      ctrl: event.ctrlKey || event.metaKey,
+    };
+
+    if (handlers.key(input)) {
       event.preventDefault();
       showCursor();
     }

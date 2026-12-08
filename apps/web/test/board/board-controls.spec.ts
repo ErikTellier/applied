@@ -1,31 +1,34 @@
 // @vitest-environment jsdom
 // The controls (docs/specs/selection.md, criterion 6): the wheel scrolls (sideways with Shift),
 // Ctrl and the wheel or a pinch zoom toward the pointer, Space and a left drag or a middle drag
-// drag the view, a left drag goes to the selection, the keys too; the wheel's zoom is the same
-// for the same distance whatever its unit.
+// drag the view, a left drag goes to the selection, the keys too; with the Hand tool, a left drag
+// drags the view (interface-shell.md); the wheel's zoom is the same for the same distance whatever
+// its unit.
 import {
   attachControls,
   wheelFactor,
   wheelScroll,
   type ControlHandlers,
+  type KeyInput,
 } from '../../src/board/board-controls.js';
 
 const PIXEL = 0;
 const LINE = 1;
 const PAGE = 2;
 
-function setup() {
+function setup(hand = false) {
   const canvas = document.createElement('canvas');
   document.body.appendChild(canvas);
   const handlers = {
     pan: vi.fn(),
     zoom: vi.fn(),
+    leftPans: vi.fn(() => hand),
     press: vi.fn(),
     move: vi.fn(),
     release: vi.fn(),
     doubleClick: vi.fn(),
     leave: vi.fn(),
-    key: vi.fn((key: string) => key === 'Escape'),
+    key: vi.fn((input: KeyInput) => input.key === 'Escape'),
     cursor: vi.fn(() => 'default'),
   } satisfies ControlHandlers;
   const detach = attachControls(canvas, handlers);
@@ -34,8 +37,13 @@ function setup() {
       new PointerEvent(type, { clientX: x, clientY: y, pointerId: 1, bubbles: true, ...init }),
     );
   };
-  const key = (type: string, value: string): KeyboardEvent => {
-    const event = new KeyboardEvent(type, { key: value, bubbles: true, cancelable: true });
+  const key = (type: string, value: string, init: KeyboardEventInit = {}): KeyboardEvent => {
+    const event = new KeyboardEvent(type, {
+      key: value,
+      bubbles: true,
+      cancelable: true,
+      ...init,
+    });
     canvas.dispatchEvent(event);
     return event;
   };
@@ -116,6 +124,43 @@ describe('attachControls', () => {
     expect(handlers.pan).toHaveBeenLastCalledWith(2, 20);
     expect(handlers.press).not.toHaveBeenCalled();
     expect(canvas.style.cursor).toBe('default');
+  });
+
+  it('drags the view with the left button with the Hand tool, its cursor grab', () => {
+    const { canvas, handlers, pointer } = setup(true);
+
+    pointer('pointermove', 10, 10);
+    expect(canvas.style.cursor).toBe('grab');
+    pointer('pointerdown', 10, 10, { button: 0 });
+    expect(canvas.style.cursor).toBe('grabbing');
+    pointer('pointermove', 30, 15);
+    pointer('pointerup', 30, 15, { button: 0 });
+    canvas.dispatchEvent(new MouseEvent('dblclick', { button: 0, bubbles: true }));
+
+    expect(handlers.pan).toHaveBeenLastCalledWith(20, 5);
+    expect(handlers.press).not.toHaveBeenCalled();
+    expect(handlers.doubleClick).not.toHaveBeenCalled();
+    expect(canvas.style.cursor).toBe('grab');
+  });
+
+  it('passes a key with its place on the keyboard and Ctrl or ⌘', () => {
+    const { handlers, key } = setup();
+
+    key('keydown', ')', { code: 'Digit0', shiftKey: true });
+    key('keydown', '+', { code: 'Equal', metaKey: true });
+
+    expect(handlers.key).toHaveBeenNthCalledWith(1, {
+      key: ')',
+      code: 'Digit0',
+      shift: true,
+      ctrl: false,
+    });
+    expect(handlers.key).toHaveBeenNthCalledWith(2, {
+      key: '+',
+      code: 'Equal',
+      shift: false,
+      ctrl: true,
+    });
   });
 
   it('passes the keys to the selection, the page keeping those it does not take', () => {

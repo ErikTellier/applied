@@ -12,6 +12,8 @@ import {
   parseDescription,
   postChanges,
   previewUrl,
+  saveTitle,
+  TitleRefused,
   type BoardDescription,
 } from '../../src/api/client.js';
 
@@ -22,6 +24,8 @@ afterEach(() => {
 describe('fetchDescription', () => {
   const DESCRIPTION = {
     version: 4,
+    title: 'Architecture du paiement',
+    titleRev: 2,
     seq: 9,
     baked: 7,
     count: 12,
@@ -69,10 +73,25 @@ describe('fetchDescription', () => {
     expect(fetchSpy).toHaveBeenCalledOnce();
   });
 
-  it('gives null for an empty board', async () => {
+  it('gives null when there is no board', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ count: 0 }));
 
     expect(await fetchDescription(new AbortController().signal)).toBeNull();
+  });
+
+  it('describes an empty board, as the API writes it at its start', async () => {
+    // docs/specs/interface-shell.md, Key functionality 9: no brick, its background's preview
+    const empty = {
+      ...DESCRIPTION,
+      count: 0,
+      bounds: { minX: 0, minY: 0, maxX: 0, maxY: 0 },
+      chunks: [],
+      preview: { cx: 0, cy: 0, columns: 1, rows: 1, rev: 1 },
+      live: [],
+    };
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(empty));
+
+    expect(await fetchDescription(new AbortController().signal)).toEqual(empty);
   });
 
   it('throws on an error status', async () => {
@@ -153,7 +172,13 @@ describe('chunkUrl and previewUrl', () => {
 });
 
 describe('fetchDescriptionSince', () => {
-  const KNOWN = { version: 4, seq: 9, baked: 7, preview: { rev: 7 } } as BoardDescription;
+  const KNOWN = {
+    version: 4,
+    titleRev: 2,
+    seq: 9,
+    baked: 7,
+    preview: { rev: 7 },
+  } as BoardDescription;
 
   it('asks with the ETag of the description it has, and gives undefined for a 304', async () => {
     const fetchSpy = vi
@@ -163,15 +188,43 @@ describe('fetchDescriptionSince', () => {
     expect(await fetchDescriptionSince(KNOWN, new AbortController().signal)).toBeUndefined();
     expect(fetchSpy).toHaveBeenCalledWith(
       '/v1/board',
-      expect.objectContaining({ headers: { 'If-None-Match': '"4.9.7.7"' } }),
+      expect.objectContaining({ headers: { 'If-None-Match': '"4.9.7.7.2"' } }),
     );
-    expect(etagOf(KNOWN)).toBe('"4.9.7.7"');
+    expect(etagOf(KNOWN)).toBe('"4.9.7.7.2"');
   });
 
   it('gives the new description when it changed', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ count: 0 }));
 
     expect(await fetchDescriptionSince(KNOWN, new AbortController().signal)).toBeNull();
+  });
+});
+
+describe('saveTitle', () => {
+  it('puts the title and gives the one saved', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(Response.json({ title: 'Flux de commande' }));
+
+    expect(await saveTitle(' Flux de commande ')).toBe('Flux de commande');
+    expect(fetchSpy).toHaveBeenCalledWith(
+      '/v1/board/title',
+      expect.objectContaining({
+        method: 'PUT',
+        body: JSON.stringify({ title: ' Flux de commande ' }),
+      }),
+    );
+  });
+
+  it('throws a TitleRefused on a 4xx, another error on a 5xx or another body', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 400 }));
+    await expect(saveTitle('')).rejects.toBeInstanceOf(TitleRefused);
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 503 }));
+    await expect(saveTitle('a')).rejects.toThrow('answered 503');
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ name: 'a' }));
+    await expect(saveTitle('a')).rejects.toThrow('another shape');
   });
 });
 

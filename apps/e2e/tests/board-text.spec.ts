@@ -4,11 +4,10 @@
 // a text of several lines typed grows the brick, drawn so once closed, after a reload, and on a
 // second page within 3 s; the board's keys edit the text while it is open. Each test works on a
 // brick of its own, created left of the board, deleted at its end.
-import { BOARD_BACKGROUND } from '@applied/contracts/chunk';
 import { BRICK_FILLS } from '@applied/contracts/brick';
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
-import { distance, rgb, savedChanges, TOLERANCE, viewAt } from '../support/board-view.js';
+import { distance, isBoard, rgb, savedChanges, TOLERANCE, viewAt } from '../support/board-view.js';
 import {
   brick,
   colourAt,
@@ -83,9 +82,7 @@ test('shows the text of a brick double clicked in a field, all selected, its bor
       { x: topLeft.x - FRAME_MIDDLE_PX, y: topLeft.y - FRAME_MIDDLE_PX },
       { x: middle.x, y: bottomRight.y + FRAME_MIDDLE_PX },
     ]) {
-      expect(distance(await colourAt(page, point), rgb(BOARD_BACKGROUND))).toBeLessThanOrEqual(
-        TOLERANCE,
-      );
+      expect(isBoard(await colourAt(page, point))).toBe(true);
     }
 
     // The text selected, on the selection's colour

@@ -7,7 +7,9 @@
 // JavaScript memory, the size of the JavaScript loaded first; bricks changed through
 // `window.__board` while the frames are measured, and the time their bake takes; the pointer
 // hovering the bricks, then dragging a thousand selected (criterion 10 of docs/specs/selection.md);
-// a character typed every frame into a brick, growing it (criterion 8 of docs/specs/text-editing.md).
+// a character typed every frame into a brick, growing it (criterion 8 of docs/specs/text-editing.md);
+// the zoom pressed every frame through its buttons, the dots fading (criterion 13 of
+// docs/specs/interface-shell.md).
 // Each opening is measured SAMPLES times, its median held to the threshold. Its figures are
 // appended to docs/bench/<date>.md. Each board has its own stand (servers.ts), seeded only when
 // its database holds another one.
@@ -1303,4 +1305,96 @@ test('text-editing.md 8: typing a character a frame on 1 000 000', async ({ page
     );
     await putBack(page, BENCH_1M, [nearest]);
   }
+});
+
+// The zoom by the buttons (criterion 13 of docs/specs/interface-shell.md): a press a frame, out
+// for ZOOM_BUTTON_TURN frames from 100 % (1.25^-10, some 11 %: the dots fading out at 50 % and
+// gone at 25 %), then in as many, and so on
+const ZOOM_BUTTON_TURN = 10;
+
+/**
+ * zoomButtonFrames
+ *
+ * Args:    page: a page opened with ?stats at zoom 100 %
+ * Returns: the frames of PLAY_MS while − or + is pressed every frame, as a person's click does
+ * (the button's own handler: the engine's zoom, the store, the percent shown); the percents shown
+ * at the end, and the view's
+ */
+async function zoomButtonFrames(
+  page: Page,
+): Promise<{ frames: number[]; shown: string; expected: string }> {
+  return page.evaluate(
+    async (options) => {
+      const button = (name: string): HTMLButtonElement => {
+        const found = document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
+
+        if (!found) {
+          throw new Error(`No button ${name}`);
+        }
+
+        return found;
+      };
+      const out = button('Dézoomer');
+      const into = button('Zoomer');
+
+      const frames = await new Promise<number[]>((resolve) => {
+        const recorded: number[] = [];
+        requestAnimationFrame((first) => {
+          let last = first;
+          let frame = 0;
+          const tick = (now: number): void => {
+            recorded.push(now - last);
+            last = now;
+            (Math.floor(frame / options.turn) % 2 === 0 ? out : into).click();
+            frame += 1;
+
+            if (now - first >= options.duration) {
+              resolve(recorded);
+            } else {
+              requestAnimationFrame(tick);
+            }
+          };
+          requestAnimationFrame(tick);
+        });
+      });
+
+      // The percent shown once React has rendered the last press, and the stats overlay (it
+      // refreshes every 250 ms) the view after it
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      const scale = Number(
+        document.querySelector('[data-stat="scale"]')?.getAttribute('data-scale') ?? 0,
+      );
+
+      return {
+        frames,
+        shown: document.querySelector('.zoom-percent')?.textContent ?? '',
+        expected: `${String(Math.round(scale * 100))} %`,
+      };
+    },
+    { turn: ZOOM_BUTTON_TURN, duration: PLAY_MS },
+  );
+}
+
+test('interface-shell.md 13: zooming by the buttons on 1 000 000', async ({ page }, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+
+  // Zoom 100 % (Shift+0), the board given the keyboard by a click on the tool already active
+  await page.getByRole('button', { name: 'Sélection (V)' }).click();
+  await page.keyboard.press('Shift+Digit0');
+  await expect
+    .poll(async () => Number(await page.locator('[data-stat="scale"]').getAttribute('data-scale')))
+    .toBeCloseTo(1, 2);
+  await page.mouse.move(0, 0);
+
+  const zoomed = await zoomButtonFrames(page);
+  const frames = summarize(zoomed.frames);
+  record(
+    testInfo,
+    'interface-shell 13. 1 000 000: − or + pressed every frame, the dots fading in and out',
+    `${describeFrames(frames)}, percent shown ${zoomed.shown} (view ${zoomed.expected})`,
+  );
+  expectSmooth(frames);
+  expect.soft(zoomed.shown).toBe(zoomed.expected);
 });

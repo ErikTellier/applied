@@ -1,0 +1,47 @@
+/* The design's values (.design/project/P1-Epuree.dc.html), named once: colours, radii, shadows, sizes.
+   The interface's components and the page's styles use them, never the raw values. */
+
+:root {
+  /* Text and lines */
+  --color-text: #1d2128;
+  --color-muted: #5b6270;
+  --color-line: #e3e5e8;
+  --color-line-strong: #d5d9df;
+
+  /* The board's dots (drawn by the engine, board-grid.ts, with the same value) */
+  --color-dot: #d5d9df;
+
+  /* Surfaces */
+  --color-surface: #ffffff;
+  --color-board: #f8f9fa;
+  --color-segment: #f1f3f5;
+
+  /* The accent: the selection, the active tool, the focus */
+  --color-accent: #2563eb;
+  --color-accent-soft: #e8effe;
+
+  /* A warning */
+  --color-danger: #b42318;
+
+  /* Shadows: a small card, the tool bar */
+  --shadow-card: 0 2px 8px rgb(29 33 40 / 8%);
+  --shadow-bar: 0 4px 16px rgb(29 33 40 / 12%);
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-2xl: 14px;
+
+  /* Type */
+  --font-ui: inter, system-ui, sans-serif;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 15px;
+
+  /* The floating cards' distance from the window's sides and bottom */
+  --float-side: 16px;
+  --float-bottom: 20px;
+}

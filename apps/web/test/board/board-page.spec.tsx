@@ -1,18 +1,23 @@
 // @vitest-environment jsdom
 // The page's states (criterion 9 of docs/specs/whiteboard-engine.md, criterion 8 of
 // engine-optimisation.md), the API and the engine faked: nothing over the board while its
-// description loads, the API failing and its retry, an empty board, a browser without WebGL 2,
-// then the board shown, its stats with ?stats, stopped when the page goes.
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+// description loads, the API failing and its retry, no board, a browser without WebGL 2, then
+// the board shown, its stats with ?stats, stopped when the page goes; the shell over it
+// (interface-shell.md): the title and the saving's state, the tools and the zoom driving the
+// engine, an empty board's hint.
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { BoardDescription } from '../../src/api/client.js';
 import { BoardEditor } from '../../src/board/board-editor.js';
 import type { BoardEngine } from '../../src/board/board-engine.js';
 import { LiveLayer } from '../../src/board/live-layer.js';
 import { Selection } from '../../src/board/selection.js';
+import { ShellStore } from '../../src/board/shell-store.js';
 import { BoardPage, type BoardPageDependencies } from '../../src/board/board-page.js';
 
 // A board of 3 squares in one chunk
 const BOARD: BoardDescription = {
+  title: 'Tableau sans titre',
+  titleRev: 0,
   version: 1,
   seq: 0,
   baked: 0,
@@ -44,6 +49,19 @@ function fakeEngine(): BoardEngine {
     },
     editor,
     selection: new Selection(layer, editor),
+    shell: new ShellStore({
+      tool: 'select',
+      zoom: 50,
+      save: 'saved',
+      empty: false,
+      title: 'Architecture du paiement',
+    }),
+    setTool: vi.fn(),
+    zoomBy: vi.fn(),
+    zoomTo: vi.fn(),
+    fitAll: vi.fn(),
+    rename: vi.fn(() => Promise.resolve()),
+    focus: vi.fn(),
     stop: vi.fn(),
   };
 }
@@ -94,12 +112,12 @@ describe('BoardPage (criterion 9)', () => {
     expect(screen.queryByText("Le tableau n'a pas pu être chargé")).toBeNull();
   });
 
-  it('shows the empty state for a board of no square, without starting the engine', async () => {
+  it('shows a message when the API describes no board, without starting the engine', async () => {
     const empty = dependencies({ loadBoard: () => Promise.resolve(null) });
 
     render(<BoardPage dependencies={empty} />);
 
-    expect(await screen.findByText('Le tableau est vide')).toBeDefined();
+    expect(await screen.findByText('Aucun tableau')).toBeDefined();
     expect(screen.getByText('pnpm seed --count 100000')).toBeDefined();
     expect(empty.startBoard).not.toHaveBeenCalled();
   });
@@ -155,5 +173,74 @@ describe('BoardPage (criterion 9)', () => {
     unmount();
 
     expect(engine.stop).toHaveBeenCalledOnce();
+  });
+});
+
+describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
+  // The page shown on a fake engine, once ready
+  async function shown(engine = fakeEngine()) {
+    render(
+      <BoardPage dependencies={dependencies({ startBoard: () => Promise.resolve(engine) })} />,
+    );
+    await screen.findByRole('navigation', { name: 'Outils' });
+    return engine;
+  }
+
+  it('shows the title, as the page’s too, and the saving’s state as it changes', async () => {
+    const engine = await shown();
+
+    expect(screen.getByRole('button', { name: 'Architecture du paiement' })).toBeDefined();
+    expect(document.title).toBe('Architecture du paiement');
+    expect(screen.getByText('Enregistré')).toBeDefined();
+
+    act(() => {
+      engine.shell.set({ save: 'offline', title: 'Flux' });
+    });
+
+    expect(screen.getByText('Hors ligne')).toBeDefined();
+    expect(document.title).toBe('Flux');
+  });
+
+  it('chooses a tool through the engine, giving the keyboard back to the board', async () => {
+    const engine = await shown();
+
+    expect(screen.getByRole('button', { name: 'Sélection (V)' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Rectangle (R)' }));
+
+    expect(engine.setTool).toHaveBeenCalledWith('rectangle');
+    expect(engine.focus).toHaveBeenCalled();
+  });
+
+  it('zooms through the engine, the percent shown following', async () => {
+    const engine = await shown();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Zoomer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dézoomer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tout voir (zoom actuel 50 %)' }));
+
+    expect(engine.zoomBy).toHaveBeenNthCalledWith(1, 1.25);
+    expect(engine.zoomBy).toHaveBeenNthCalledWith(2, 0.8);
+    expect(engine.fitAll).toHaveBeenCalled();
+    expect(engine.zoomTo).not.toHaveBeenCalled();
+    expect(screen.getByText('50 %')).toBeDefined();
+
+    act(() => {
+      engine.shell.set({ zoom: 125 });
+    });
+
+    expect(screen.getByText('125 %')).toBeDefined();
+  });
+
+  it('shows the hint of an empty board until a brick exists', async () => {
+    const engine = await shown();
+
+    expect(screen.queryByText(/Le tableau est vide/)).toBeNull();
+    act(() => {
+      engine.shell.set({ empty: true });
+    });
+
+    expect(screen.getByText(/Choisissez Rectangle \(R\)/)).toBeDefined();
   });
 });

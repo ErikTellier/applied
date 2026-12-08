@@ -143,4 +143,24 @@ describe('ChangeQueue', () => {
     expect(lost).toHaveBeenCalledTimes(RETRY_DELAYS_MS.length + 1);
     expect(page.failedKeys).toEqual([['#1'], ['#1']]);
   });
+
+  it('says when a request is to be tried again, and tells each request out (interface-shell.md, 4)', async () => {
+    const page = { ...host(), sending: vi.fn() };
+    page.states.set('#1', { id: 1, fields: brick(4) });
+    let answer: () => Promise<{ seq: number; ids: Record<string, number> }> = () =>
+      Promise.reject(new Error('offline'));
+    const queue = new ChangeQueue(() => answer(), page, timers);
+
+    queue.mark('#1');
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+
+    expect(queue.retrying).toBe(true);
+    expect(page.sending).toHaveBeenCalledTimes(2);
+
+    answer = () => Promise.resolve({ seq: 3, ids: {} });
+    await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[0] ?? 0);
+
+    expect(queue.retrying).toBe(false);
+    expect(page.savedKeys).toEqual([['#1']]);
+  });
 });

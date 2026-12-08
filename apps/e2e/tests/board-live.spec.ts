@@ -5,12 +5,12 @@
 // another drawn later has its text hidden by it, as a baked brick's. Each test puts its brick
 // back as it was, for the tests after it.
 import { BRICK_BORDER_COLOR, BRICK_FILLS, BRICK_TEXT_COLOR } from '@applied/contracts/brick';
-import { BOARD_BACKGROUND } from '@applied/contracts/chunk';
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
 import {
   applyChanges,
   distance,
+  isBoard,
   pixelsOf,
   query,
   rgb,
@@ -172,7 +172,7 @@ async function lookAt(
   for (let y = top + 2; y < bottom - 2; y++) {
     for (let x = left + 2; x < right - 2; x++) {
       inked += distance(pixel(x, y), rgb(BRICK_TEXT_COLOR)) <= 2 * TOLERANCE ? 1 : 0;
-      board &&= near(x, y, BOARD_BACKGROUND);
+      board &&= isBoard(pixel(x, y));
     }
   }
 

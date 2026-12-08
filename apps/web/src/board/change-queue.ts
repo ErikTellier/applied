@@ -17,12 +17,14 @@ export const RETRY_DELAYS_MS = [1_000, 2_000, 4_000];
  * Usage:  what the queue reads and tells: a brick's state now by key (its id, undefined while
  * created and not saved; its fields, null once deleted; undefined when the brick is no longer
  * changed), the bricks saved with the number of their batch's last change and the ids of those
- * created, and the bricks whose changes were refused or lost, to undo.
+ * created, and the bricks whose changes were refused or lost, to undo; and that what it sends
+ * changed (a request out, answered, to be tried again), for the saving's state.
  */
 export interface QueueHost {
   stateOf(key: string): { id: number | undefined; fields: BrickFields | null } | undefined;
   saved(keys: string[], seq: number, ids: Record<string, number>): void;
   failed(keys: string[]): void;
+  sending?(): void;
 }
 
 /**
@@ -80,6 +82,11 @@ export class ChangeQueue {
   /** Whether a request is in flight. */
   get busy(): boolean {
     return this.sending.length > 0;
+  }
+
+  /** Whether a request failed for the network or the API and will be tried again. */
+  get retrying(): boolean {
+    return this.attempt > 0;
   }
 
   /** Whether this brick is in the request in flight. */
@@ -147,6 +154,7 @@ export class ChangeQueue {
 
     this.sending = keys;
     this.lastSent = this.timers.now();
+    this.host.sending?.();
 
     try {
       const { seq, ids } = await this.send(changes);
@@ -164,6 +172,7 @@ export class ChangeQueue {
           this.waiting.add(key);
         }
 
+        this.host.sending?.();
         this.schedule(delay);
         return;
       }

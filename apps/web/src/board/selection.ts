@@ -69,6 +69,7 @@ export interface SelectionEditor {
   fieldsOf: (key: string) => BrickFields | undefined;
   hold: (key: string) => boolean;
   release: (key: string) => void;
+  renamed?: (key: string) => string | undefined;
 }
 
 // The gesture under way, from its press (on the screen) on
@@ -308,6 +309,18 @@ export class Selection {
   }
 
   /**
+   * openNew
+   *
+   * Args:    key: a brick just created (docs/specs/interface-shell.md, Key functionality 4)
+   * Purpose: the brick selected alone and its text opened
+   */
+  openNew(key: string): void {
+    this.selected.clear();
+    this.selected.add(key);
+    this.open(key);
+  }
+
+  /**
    * open
    *
    * Args:    key: a brick's
@@ -475,9 +488,16 @@ export class Selection {
       this.close();
     }
 
-    for (const key of this.selected) {
+    for (const key of [...this.selected]) {
       if (!this.editor.fieldsOf(key)) {
+        // A brick created here, baked: selected still, by its id
+        const now = this.editor.renamed?.(key);
         this.selected.delete(key);
+
+        if (now !== undefined && this.editor.fieldsOf(now)) {
+          this.selected.add(now);
+        }
+
         left = true;
       }
     }

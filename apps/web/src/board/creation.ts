@@ -1,0 +1,128 @@
+// A brick drawn with the Rectangle tool (docs/specs/interface-shell.md, Key functionality 4): a
+// press and a release within 3 px make a brick of 176 × 72 units centred on the point; a drag
+// beyond 3 px draws it from the press to the pointer, in any direction, its sides from 40 to
+// 2 047 units. White, a thin solid border, an empty text of size M. Shown while dragging as the
+// brick it will be; created at the release.
+import { BORDER_THIN, MAX_BRICK_SIDE, MIN_BRICK_SIDE } from '@applied/contracts/brick';
+import type { BrickFields } from '@applied/contracts/change';
+import type { Point } from './camera.js';
+import { DRAG_THRESHOLD_PX, type PointerInput } from './selection.js';
+
+/** A brick made by a click: its width and height, in board units (the design's). */
+export const CLICK_WIDTH = 176;
+export const CLICK_HEIGHT = 72;
+
+/** A new brick's fill (white), border and text size (M). */
+const NEW_FILL = 0;
+const NEW_TEXT_SIZE = 1;
+
+/**
+ * newBrick
+ *
+ * Args:    from: the press, on the board; to: the pointer, on the board; dragged: whether it
+ *          went beyond the drag threshold
+ * Returns: the brick to create: centred on `from` at the click's size, or spanning from `from`
+ * to `to` (its sides kept from 40 to 2 047 units, grown away from the press)
+ */
+export function newBrick(from: Point, to: Point, dragged: boolean): BrickFields {
+  const style = {
+    fill: NEW_FILL,
+    border: BORDER_THIN,
+    dashed: false,
+    text: '',
+    textSize: NEW_TEXT_SIZE,
+  };
+
+  if (!dragged) {
+    return {
+      x: from.x - CLICK_WIDTH / 2,
+      y: from.y - CLICK_HEIGHT / 2,
+      width: CLICK_WIDTH,
+      height: CLICK_HEIGHT,
+      ...style,
+    };
+  }
+
+  const side = (start: number, end: number): { at: number; size: number } => {
+    const size = Math.min(Math.max(Math.abs(end - start), MIN_BRICK_SIDE), MAX_BRICK_SIDE);
+
+    return { at: end < start ? start - size : start, size };
+  };
+  const across = side(from.x, to.x);
+  const down = side(from.y, to.y);
+
+  return { x: across.at, y: down.at, width: across.size, height: down.size, ...style };
+}
+
+/**
+ * Creation
+ *
+ * Usage:  press(), move(), release() the left button with the Rectangle tool; `drawing` is the
+ *         brick shown while dragging; `onChange` is called whenever it changes.
+ */
+export class Creation {
+  /** The brick being drawn, while dragging. */
+  drawing: BrickFields | undefined;
+  /** Called when the brick drawn changed, for a frame to be drawn. */
+  onChange: () => void = () => undefined;
+
+  private gesture: { from: Point; screen: Point; dragged: boolean } | undefined;
+
+  /** Whether a press is under way. */
+  get busy(): boolean {
+    return this.gesture !== undefined;
+  }
+
+  press(input: PointerInput): void {
+    this.gesture = { from: input.board, screen: input.screen, dragged: false };
+  }
+
+  move(input: PointerInput): void {
+    const gesture = this.gesture;
+
+    if (!gesture) {
+      return;
+    }
+
+    gesture.dragged ||= beyond(gesture.screen, input.screen);
+
+    if (gesture.dragged) {
+      this.drawing = newBrick(gesture.from, input.board, true);
+      this.onChange();
+    }
+  }
+
+  /**
+   * release
+   *
+   * Args:    input: the left button released
+   * Returns: the brick to create, undefined when no press was under way
+   */
+  release(input: PointerInput): BrickFields | undefined {
+    const gesture = this.gesture;
+
+    if (!gesture) {
+      return undefined;
+    }
+
+    const dragged = gesture.dragged || beyond(gesture.screen, input.screen);
+    this.cancel();
+
+    return newBrick(gesture.from, input.board, dragged);
+  }
+
+  /** The brick being drawn dropped (Escape, another tool). */
+  cancel(): void {
+    this.gesture = undefined;
+
+    if (this.drawing) {
+      this.drawing = undefined;
+      this.onChange();
+    }
+  }
+}
+
+// Whether the pointer went beyond the drag threshold from the press, on the screen
+function beyond(from: Point, to: Point): boolean {
+  return Math.hypot(to.x - from.x, to.y - from.y) > DRAG_THRESHOLD_PX;
+}
