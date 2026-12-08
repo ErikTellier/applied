@@ -42,9 +42,14 @@ test('opens the menu from the pill: − and + keep it open, a percent typed sets
   await expect(menu).toBeVisible();
 
   const field = page.getByRole('textbox', { name: 'Zoom en pourcentage' });
-  await field.click();
-  await field.fill('250');
-  await field.press('Enter');
+  // Reached by the keyboard (the menu's focus on "Main", Up twice: +, then the field), all its
+  // text selected, so what is typed replaces the percent
+  await page.getByRole('menuitemcheckbox', { name: /Main/ }).focus();
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await expect(field).toBeFocused();
+  await page.keyboard.type('250');
+  await page.keyboard.press('Enter');
   await expect.poll(() => percent(page)).toBe(250);
   await expect(field).toHaveValue('250 %');
   await expect(menu).toBeVisible();

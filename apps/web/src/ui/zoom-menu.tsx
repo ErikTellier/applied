@@ -177,7 +177,9 @@ export function ZoomMenu(props: ZoomMenuProps): ReactElement {
               data-zoom-focus
               value={draft ?? `${String(props.zoom)} %`}
               onFocus={(event) => {
-                setDraft(String(props.zoom));
+                // Its text kept as shown ("100 %", which the parse reads) and all selected: a
+                // text changed on focus would drop the selection, and what is typed would be
+                // added to the old percent ("100137")
                 event.currentTarget.select();
               }}
               onBlur={() => {
