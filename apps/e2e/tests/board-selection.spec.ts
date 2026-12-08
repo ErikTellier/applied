@@ -1,7 +1,7 @@
 // The selection as a person uses it (criteria 7 to 9 of docs/specs/selection.md), with the real
 // mouse and keyboard, on the board of E2E_SQUARES bricks at zoom 100 %: a brick hovered then
 // clicked shows its halo, then its frame, handles and size label, at the design's places and
-// colours; a brick dragged, another resized by a corner, two selected with a rectangle and
+// colours; a brick dragged, another resized by a corner, one by a side grabbed along it, two selected with a rectangle and
 // deleted are drawn so at once, still so after a reload, and on a second page within 3 s; the
 // wheel scrolls and, with Ctrl, zooms. Each test works on bricks of its own, created left of the
 // board where it is empty, and deletes those left at its end.
@@ -99,16 +99,21 @@ test('draws the halo of a brick hovered, then the frame, handles and size of it 
       true,
     );
 
-    // The eight handles: white, their centres on the frame's corners and the middles of its sides
+    // The four handles: white, their centres on the frame's corners (selection-frame.md); none at
+    // the middles of its sides, where the frame's line is alone
     for (const hx of [topLeft.x - HANDLE_PX, middleX, bottomRight.x + HANDLE_PX]) {
       for (const hy of [topLeft.y - HANDLE_PX, middleY, bottomRight.y + HANDLE_PX]) {
         if (hx === middleX && hy === middleY) {
           continue;
         }
 
-        expect(distance(await colourAt(page, { x: hx, y: hy }), rgb(WHITE))).toBeLessThanOrEqual(
-          TOLERANCE,
-        );
+        const white = distance(await colourAt(page, { x: hx, y: hy }), rgb(WHITE));
+
+        if (hx !== middleX && hy !== middleY) {
+          expect(white).toBeLessThanOrEqual(TOLERANCE);
+        } else {
+          expect(white).toBeGreaterThan(TOLERANCE);
+        }
       }
     }
 
@@ -227,6 +232,38 @@ test('moves, resizes and deletes bricks at once, kept after a reload, seen by a 
   } finally {
     await context.close();
     await remove(page, [...ids.values()]);
+  }
+});
+
+test('resizes a brick by a side grabbed a quarter along it, along that side’s axis only', async ({
+  page,
+}) => {
+  // selection-frame.md, criterion 3
+  const corner = await emptyCorner();
+  const widened = brick(corner.x, corner.y, 160, 80, 'Élargie par le côté');
+  const ids = await create(page, [widened]);
+  const id = ids.get(widened.text) ?? 0;
+
+  try {
+    const screen = await viewAt(page, corner.x + 80, corner.y + 40);
+    const scale = screen.view.scale;
+    const inside = onScreen(screen, widened.x + 20, widened.y + 20);
+    await page.mouse.click(inside.x, inside.y);
+
+    // The right side's line, a quarter down, dragged 60 px right and 30 down
+    const side = onScreen(screen, widened.x + widened.width, widened.y + widened.height / 4);
+    await page.mouse.move(side.x + HANDLE_PX, side.y);
+    await page.mouse.down();
+    await page.mouse.move(side.x + HANDLE_PX + 60, side.y + 30, { steps: 8 });
+    await page.mouse.up();
+
+    const after = await fieldsOn(page, id);
+    expect(after?.x).toBeCloseTo(widened.x, 1);
+    expect(after?.y).toBeCloseTo(widened.y, 1);
+    expect(after?.width).toBeCloseTo(widened.width + 60 / scale, 1);
+    expect(after?.height).toBeCloseTo(widened.height, 1);
+  } finally {
+    await remove(page, [id]);
   }
 });
 

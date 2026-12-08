@@ -29,7 +29,7 @@ import { textHeight, type Measure } from './text-layout.js';
 /** How far the pointer moves, in screen pixels, before a press becomes a drag. */
 export const DRAG_THRESHOLD_PX = 3;
 
-/** How far from a handle's centre, in screen pixels, the handle reacts. */
+/** How far from a handle's centre, or a side's line, in screen pixels, it reacts. */
 export const HANDLE_REACH_PX = 4;
 
 /** How far outside its brick a selection's frame is drawn, in screen pixels. */
@@ -46,8 +46,8 @@ const MAX_CORNER = BOARD_EXTENT - MAX_BRICK_SIDE;
 /**
  * Handle
  *
- * Usage:  one of the eight handles of a brick selected alone, by the sides it moves: n, s, e, w
- * and the corners between them.
+ * Usage:  what resizes a brick selected alone, by the sides it moves: n, s, e, w (a side of its
+ *         frame, grabbed along its length) and the corners between them (a corner's handle).
  */
 export type Handle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
@@ -623,8 +623,9 @@ export class Selection {
    * handleAt
    *
    * Args:    input: a pointer's place
-   * Returns: the handle of the brick selected alone within HANDLE_REACH_PX of it, with the brick's
-   * key and rectangle, if any (none below the bricks' level)
+   * Returns: the corner handle or the side of the brick selected alone's frame within
+   * HANDLE_REACH_PX of the pointer (a corner first), with the brick's key and rectangle, if any
+   * (none below the bricks' level)
    */
   handleAt(input: PointerInput): { key: string; handle: Handle; start: Rect } | undefined {
     const key = this.alone;
@@ -647,25 +648,36 @@ export class Selection {
     const top = toScreenY(fields.y) - FRAME_OFFSET_PX;
     const bottom = toScreenY(fields.y + fields.height) + FRAME_OFFSET_PX;
 
-    for (const handle of HANDLES) {
-      const hx = handle.includes('w') ? left : handle.includes('e') ? right : (left + right) / 2;
-      const hy = handle.includes('n') ? top : handle.includes('s') ? bottom : (top + bottom) / 2;
+    const x = input.screen.x;
+    const y = input.screen.y;
+    const nearX = (at: number): boolean => Math.abs(x - at) <= HANDLE_REACH_PX;
+    const nearY = (at: number): boolean => Math.abs(y - at) <= HANDLE_REACH_PX;
+    const alongX = x > left && x < right;
+    const alongY = y > top && y < bottom;
+    // A corner where both of its sides are in reach (selection-frame.md, Key functionality 3);
+    // otherwise a side anywhere between its corners
+    const vertical = nearY(top) ? 'n' : nearY(bottom) ? 's' : '';
+    const horizontal = nearX(left) ? 'w' : nearX(right) ? 'e' : '';
+    const handle: Handle | undefined =
+      vertical && horizontal
+        ? (`${vertical}${horizontal}` as Handle)
+        : vertical && alongX
+          ? vertical
+          : horizontal && alongY
+            ? horizontal
+            : undefined;
 
-      if (
-        Math.abs(input.screen.x - hx) <= HANDLE_REACH_PX &&
-        Math.abs(input.screen.y - hy) <= HANDLE_REACH_PX
-      ) {
-        return {
-          key,
-          handle,
-          start: {
-            minX: fields.x,
-            minY: fields.y,
-            maxX: fields.x + fields.width,
-            maxY: fields.y + fields.height,
-          },
-        };
-      }
+    if (handle) {
+      return {
+        key,
+        handle,
+        start: {
+          minX: fields.x,
+          minY: fields.y,
+          maxX: fields.x + fields.width,
+          maxY: fields.y + fields.height,
+        },
+      };
     }
 
     return undefined;

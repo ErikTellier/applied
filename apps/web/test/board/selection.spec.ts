@@ -228,6 +228,41 @@ describe('Selection: resizing (criterion 4)', () => {
     w: [96, 150],
   };
 
+  it.each([
+    ['n', 140, 96],
+    ['s', 280, 204],
+    ['e', 304, 110],
+    ['w', 96, 190],
+  ] as const)('finds the %s side anywhere along it (%d, %d), between its corners', (side, x, y) => {
+    const { selection, click } = setup();
+    click(150, 150);
+    const at = (px: number, py: number) =>
+      selection.handleAt({
+        screen: { x: px, y: py },
+        board: { x: px, y: py },
+        scale: 1,
+        shift: false,
+      })?.handle;
+
+    expect(at(x, y)).toBe(side);
+    // Out of reach: 5 px off the side's line, outward
+    const [ox, oy] = ({ n: [0, -5], s: [0, 5], e: [5, 0], w: [-5, 0] } as const)[side];
+    expect(at(x + ox, y + oy)).toBeUndefined();
+  });
+
+  it('prefers a corner where a corner and a side are both in reach', () => {
+    const { selection, click } = setup();
+    click(150, 150);
+    expect(
+      selection.handleAt({
+        screen: { x: 302, y: 99 },
+        board: { x: 302, y: 99 },
+        scale: 1,
+        shift: false,
+      })?.handle,
+    ).toBe('ne');
+  });
+
   it.each(HANDLES)('resizes by the %s handle, its opposite side or corner in place', (handle) => {
     const { selection, editor, click, drag } = setup();
     click(150, 150);

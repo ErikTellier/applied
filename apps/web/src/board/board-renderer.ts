@@ -231,9 +231,10 @@ export class BoardRenderer {
       this.requestFrame();
       this.onSelection();
     };
+    // At the renderer's resolution, the device's ratio (gl.init below)
     this.overlay = new SelectionOverlay(() => {
       this.requestFrame();
-    });
+    }, window.devicePixelRatio);
     this.creation.onChange = () => {
       this.requestFrame();
     };
