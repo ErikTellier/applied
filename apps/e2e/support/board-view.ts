@@ -115,7 +115,13 @@ export async function viewAt(
   expect(view.scale).toBeCloseTo(1, 1);
 
   if (texts) {
-    await expect.poll(async () => (await readStats(page)).texts).toBeGreaterThan(0);
+    // Drawn by the GPU, or by the browser (docs/specs/html-texts.md)
+    await expect
+      .poll(async () => {
+        const stats = await readStats(page);
+        return stats.texts + stats.htmlTexts;
+      })
+      .toBeGreaterThan(0);
   }
 
   return { view, size };

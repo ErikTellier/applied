@@ -163,6 +163,102 @@ export function bricksWithin(source: HitSource, rect: Rect): Hit[] {
   return found.length > MAX_SELECTED ? found.slice(found.length - MAX_SELECTED) : found;
 }
 
+/**
+ * Met
+ *
+ * Usage:  a brick meeting a rectangle (bricksMeeting): its key, rank and rectangle, and where its
+ * text is: its chunk and index for a baked brick, its fields for a live one.
+ */
+export interface Met extends Hit {
+  chunk: BakedChunk | undefined;
+  index: number;
+  fields: BrickFields | undefined;
+}
+
+/**
+ * bricksMeeting
+ *
+ * Args:    source: the bricks; rect: a board rectangle
+ * Returns: the bricks whose rectangles meet it (an edge shared included), in no given order: the
+ * chunks it meets and those left of and above them (a brick overhangs its chunk), every one of
+ * their bricks read, then the live ones; a hidden baked copy left out (docs/specs/html-texts.md)
+ */
+export function bricksMeeting(source: HitSource, rect: Rect): Met[] {
+  const found: Met[] = [];
+  const minCx = Math.floor(rect.minX / CHUNK_SIZE) - 1;
+  const maxCx = Math.floor(rect.maxX / CHUNK_SIZE);
+  const minCy = Math.floor(rect.minY / CHUNK_SIZE) - 1;
+  const maxCy = Math.floor(rect.maxY / CHUNK_SIZE);
+
+  for (let cy = minCy; cy <= maxCy; cy += 1) {
+    for (let cx = minCx; cx <= maxCx; cx += 1) {
+      const chunk = source.chunkAt(cx, cy);
+
+      if (chunk) {
+        meetingInChunk(chunk, rect, found);
+      }
+    }
+  }
+
+  for (const brick of source.all) {
+    const fields = brick.fields;
+
+    if (
+      fields &&
+      fields.x <= rect.maxX &&
+      fields.y <= rect.maxY &&
+      fields.x + fields.width >= rect.minX &&
+      fields.y + fields.height >= rect.minY
+    ) {
+      found.push({
+        key: brick.key,
+        rank: brick.rank,
+        ...rectOf(fields),
+        chunk: undefined,
+        index: -1,
+        fields,
+      });
+    }
+  }
+
+  return found;
+}
+
+// The bricks of a chunk meeting a rectangle, appended to `found`
+function meetingInChunk(chunk: BakedChunk, rect: Rect, found: Met[]): void {
+  const floats = new Float32Array(chunk.instances);
+  const ox = chunk.cx * CHUNK_SIZE;
+  const oy = chunk.cy * CHUNK_SIZE;
+  const count = chunk.instances.byteLength / INSTANCE_BYTES;
+
+  for (let i = 0; i < count; i += 1) {
+    const at = i * FLOATS;
+    const width = floats[at + 2] ?? 0;
+
+    if (width === 0) {
+      continue;
+    }
+
+    const x = ox + (floats[at] ?? 0);
+    const y = oy + (floats[at + 1] ?? 0);
+    const height = floats[at + 3] ?? 0;
+
+    if (x <= rect.maxX && y <= rect.maxY && x + width >= rect.minX && y + height >= rect.minY) {
+      found.push({
+        key: keyOf(chunk.ids[i] ?? 0),
+        rank: chunk.orderBase + i,
+        x,
+        y,
+        width,
+        height,
+        chunk,
+        index: i,
+        fields: undefined,
+      });
+    }
+  }
+}
+
 // The topmost brick of a chunk holding the point (x, y) from the chunk's origin: the last drawn,
 // so the chunk is scanned from its end
 function topInChunk(chunk: BakedChunk, x: number, y: number): Hit | undefined {

@@ -1,0 +1,406 @@
+// The bricks' texts drawn by the browser while they can be read (docs/specs/html-texts.md): at a
+// zoom where size S stands HTML_TEXT_MIN_PX high on the screen, with MAX_HTML_TEXTS texts on the
+// screen at most, each text on the screen is an element with the lines the GPU would draw
+// (layoutText), in Inter at the brick's size; further out the GPU draws them (board-texts.ts).
+// The elements lie in one layer placed in board units, from an origin near the view's centre:
+// a pan or a zoom writes the layer's transform alone, and the browser draws the texts again at
+// the new scale. A text a later brick covers is clipped to what the bricks over it leave.
+import { BRICK_TEXT_COLOR, TEXT_SIZES } from '@applied/contracts/brick';
+import { CHUNK_SIZE, styleParts } from '@applied/contracts/chunk';
+import { visibleRect, type View, type Viewport } from './camera.js';
+import { hasText, textAt } from './chunk-load.js';
+import { FILL_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
+import { bricksMeeting, type HitSource, type Met } from './hit-test.js';
+import type { Rect } from './rect.js';
+import { layoutText, type Measure } from './text-layout.js';
+
+/** From this height of size S on the screen, in pixels, the texts are HTML (about zoom 67 %). */
+export const HTML_TEXT_MIN_PX = 8;
+
+/** Below this height of size S, HTML texts go back to the GPU. */
+export const HTML_TEXT_OFF_PX = 7;
+
+/** The most texts on the screen for HTML texts to start. */
+export const MAX_HTML_TEXTS = 800;
+
+/** Past this many texts on the screen, HTML texts go back to the GPU. */
+export const HTML_TEXTS_OFF = 1_000;
+
+/** Who draws the texts. */
+export type TextsMode = 'html' | 'gpu';
+
+// The side of the buckets the bricks on the screen are sorted in, to find those over a text
+const BUCKET = 512;
+
+/**
+ * htmlMode
+ *
+ * Args:    scale: screen pixels per board unit; onScreen: the texts on the screen; was: the mode
+ *          until now
+ * Returns: HTML from HTML_TEXT_MIN_PX and up to MAX_HTML_TEXTS texts, the GPU below
+ * HTML_TEXT_OFF_PX or above HTML_TEXTS_OFF, the mode kept in between
+ */
+export function htmlMode(scale: number, onScreen: number, was: TextsMode): TextsMode {
+  const pixels = TEXT_SIZES[0] * scale;
+
+  if (was === 'html') {
+    return pixels >= HTML_TEXT_OFF_PX && onScreen <= HTML_TEXTS_OFF ? 'html' : 'gpu';
+  }
+
+  return pixels >= HTML_TEXT_MIN_PX && onScreen <= MAX_HTML_TEXTS ? 'html' : 'gpu';
+}
+
+/**
+ * visibleParts
+ *
+ * Args:    box: a rectangle; covers: rectangles over it
+ * Returns: the box minus the covers, as disjoint rectangles (none when it is wholly covered); a
+ * cover that only touches the box takes nothing
+ */
+export function visibleParts(box: Rect, covers: readonly Rect[]): Rect[] {
+  let parts = [box];
+
+  for (const cover of covers) {
+    const next: Rect[] = [];
+
+    for (const part of parts) {
+      if (
+        cover.minX >= part.maxX ||
+        cover.maxX <= part.minX ||
+        cover.minY >= part.maxY ||
+        cover.maxY <= part.minY
+      ) {
+        next.push(part);
+        continue;
+      }
+
+      // Above, below, then left and right of the cover within its rows
+      const top = Math.max(part.minY, cover.minY);
+      const bottom = Math.min(part.maxY, cover.maxY);
+
+      if (cover.minY > part.minY) {
+        next.push({ ...part, maxY: cover.minY });
+      }
+
+      if (cover.maxY < part.maxY) {
+        next.push({ ...part, minY: cover.maxY });
+      }
+
+      if (cover.minX > part.minX) {
+        next.push({ minX: part.minX, minY: top, maxX: cover.minX, maxY: bottom });
+      }
+
+      if (cover.maxX < part.maxX) {
+        next.push({ minX: cover.maxX, minY: top, maxX: part.maxX, maxY: bottom });
+      }
+    }
+
+    parts = next;
+  }
+
+  return parts;
+}
+
+/**
+ * TextsFrame
+ *
+ * Usage:  what HtmlTexts.update needs of a frame.
+ * Fields:
+ *   - view, viewport: the view now
+ *   - source:         the bricks the page holds (the live layer)
+ *   - edited:         the brick whose text is open, the field showing it
+ *   - measure:        the font's widths, once it is loaded
+ *   - version:        changes whenever a brick or a chunk of the page changes
+ */
+export interface TextsFrame {
+  view: View;
+  viewport: Viewport;
+  source: HitSource;
+  edited: string | undefined;
+  measure: Measure | undefined;
+  version: string;
+}
+
+// A text shown: its element, and what it was last written from
+interface Shown {
+  element: HTMLDivElement;
+  content: string;
+  place: string;
+  clip: string;
+  seen: number;
+}
+
+/**
+ * HtmlTexts
+ *
+ * Usage:  `new HtmlTexts(host, before)` puts the layer in `host` before `before`; update() once a
+ *         frame, giving the mode; destroy() when the board goes.
+ */
+export class HtmlTexts {
+  /** The layer of the texts. */
+  readonly layer: HTMLDivElement;
+  /** Who draws the texts now. */
+  mode: TextsMode = 'gpu';
+  /** The HTML texts shown. */
+  count = 0;
+  private readonly shown = new Map<string, Shown>();
+  private signature = '';
+  private frame = 0;
+
+  constructor(host: HTMLElement, before: Node | null) {
+    this.layer = document.createElement('div');
+    this.layer.className = 'brick-texts';
+    this.layer.style.color = `#${BRICK_TEXT_COLOR.toString(16).padStart(6, '0')}`;
+    host.insertBefore(this.layer, before);
+  }
+
+  /**
+   * update
+   *
+   * Args:    frame: the view, the bricks and the font now
+   * Returns: the mode; in HTML mode, an element for each text on the screen but the one open,
+   * written again only where it changed. Nothing done when nothing changed since the last frame.
+   */
+  update(frame: TextsFrame): TextsMode {
+    const { view, viewport, source, edited, measure, version } = frame;
+    const signature = [
+      view.centerX,
+      view.centerY,
+      view.scale,
+      viewport.width,
+      viewport.height,
+      edited ?? '',
+      measure ? 1 : 0,
+      version,
+    ].join('|');
+
+    if (signature === this.signature) {
+      return this.mode;
+    }
+
+    this.signature = signature;
+
+    if (!measure || TEXT_SIZES[0] * view.scale < HTML_TEXT_OFF_PX) {
+      return this.leave();
+    }
+
+    const met = bricksMeeting(source, visibleRect(view, viewport));
+    const texts = met.flatMap((brick) => {
+      const text = brick.key === edited ? '' : textOf(brick);
+      return text === '' ? [] : [{ brick, text }];
+    });
+    this.mode = htmlMode(view.scale, texts.length, this.mode);
+
+    if (this.mode === 'gpu') {
+      return this.leave();
+    }
+
+    // The layer: board units from the origin, the corner of the view's centre's chunk
+    const originX = Math.floor(view.centerX / CHUNK_SIZE) * CHUNK_SIZE;
+    const originY = Math.floor(view.centerY / CHUNK_SIZE) * CHUNK_SIZE;
+    const s = view.scale;
+    this.layer.style.transform = `matrix(${String(s)}, 0, 0, ${String(s)}, ${String(
+      (originX - view.centerX) * s + viewport.width / 2,
+    )}, ${String((originY - view.centerY) * s + viewport.height / 2)})`;
+    this.layer.hidden = false;
+
+    const buckets = bucketsOf(met);
+    this.frame += 1;
+    this.count = 0;
+
+    for (const { brick, text } of texts) {
+      const parts = visibleParts(rectOf(brick), coversOf(brick, buckets));
+
+      if (parts.length === 0) {
+        continue;
+      }
+
+      this.write(brick, text, parts, originX, originY, measure);
+      this.count += 1;
+    }
+
+    for (const [key, shown] of this.shown) {
+      if (shown.seen !== this.frame) {
+        shown.element.remove();
+        this.shown.delete(key);
+      }
+    }
+
+    return this.mode;
+  }
+
+  /** The layer removed. */
+  destroy(): void {
+    this.layer.remove();
+    this.shown.clear();
+  }
+
+  // GPU mode: every element removed, the layer hidden
+  private leave(): TextsMode {
+    this.mode = 'gpu';
+    this.count = 0;
+    this.layer.hidden = true;
+
+    for (const shown of this.shown.values()) {
+      shown.element.remove();
+    }
+
+    this.shown.clear();
+
+    return this.mode;
+  }
+
+  // A text's element made or kept, its lines, place and clip written where they changed
+  private write(
+    brick: Met,
+    text: string,
+    parts: Rect[],
+    originX: number,
+    originY: number,
+    measure: Measure,
+  ): void {
+    const textSize = textSizeOfBrick(brick);
+    const content = `${String(textSize)}|${String(brick.width)}|${String(brick.height)}|${text}`;
+    const place = `translate(${String(brick.x - originX)}px, ${String(brick.y - originY)}px)`;
+    const whole =
+      parts.length === 1 &&
+      parts[0]?.minX === brick.x &&
+      parts[0].minY === brick.y &&
+      parts[0].maxX === brick.x + brick.width &&
+      parts[0].maxY === brick.y + brick.height;
+    const clip = whole
+      ? ''
+      : `path('${parts
+          .map(
+            (part) =>
+              `M ${String(part.minX - brick.x)} ${String(part.minY - brick.y)} H ${String(
+                part.maxX - brick.x,
+              )} V ${String(part.maxY - brick.y)} H ${String(part.minX - brick.x)} Z`,
+          )
+          .join(' ')}')`;
+    let shown = this.shown.get(brick.key);
+
+    if (!shown) {
+      const element = document.createElement('div');
+      element.className = 'brick-text';
+      // Its brick, for the tests
+      element.dataset['key'] = brick.key;
+      this.layer.appendChild(element);
+      shown = { element, content: '', place: '', clip: '', seen: 0 };
+      this.shown.set(brick.key, shown);
+    }
+
+    shown.seen = this.frame;
+    const { element } = shown;
+
+    if (shown.content !== content) {
+      shown.content = content;
+      const layout = layoutText(text, textSize, brick.width, brick.height, measure);
+      element.style.width = `${String(brick.width)}px`;
+      element.style.height = `${String(brick.height)}px`;
+      element.style.fontSize = `${String(layout.fontSize)}px`;
+      element.style.lineHeight = `${String(layout.lineHeight)}px`;
+      element.replaceChildren(
+        ...layout.lines.map((line) => {
+          const row = document.createElement('div');
+          // An empty line keeps its height
+          row.textContent = line === '' ? 'Â ' : line;
+          return row;
+        }),
+      );
+    }
+
+    if (shown.place !== place) {
+      shown.place = place;
+      element.style.transform = place;
+    }
+
+    if (shown.clip !== clip) {
+      shown.clip = clip;
+      element.style.clipPath = clip;
+    }
+  }
+}
+
+// A brick's text: from its chunk, or its live fields
+function textOf(brick: Met): string {
+  if (brick.fields) {
+    return brick.fields.text.trim() === '' ? '' : brick.fields.text;
+  }
+
+  if (!brick.chunk || !hasText(brick.chunk.texts, brick.index)) {
+    return '';
+  }
+
+  const text = textAt(brick.chunk.texts, brick.index);
+  return text.trim() === '' ? '' : text;
+}
+
+// A brick's text size: from its chunk's style byte, or its live fields
+function textSizeOfBrick(brick: Met): number {
+  if (brick.fields) {
+    return brick.fields.textSize;
+  }
+
+  const bytes = new Uint8Array(brick.chunk?.instances ?? new ArrayBuffer(0));
+  return styleParts(bytes[brick.index * INSTANCE_BYTES + FILL_OFFSET + 3] ?? 0).textSize;
+}
+
+const rectOf = (brick: Met): Rect => ({
+  minX: brick.x,
+  minY: brick.y,
+  maxX: brick.x + brick.width,
+  maxY: brick.y + brick.height,
+});
+
+// The bricks sorted into square buckets by the board's grid, a brick in each bucket it meets
+function bucketsOf(bricks: readonly Met[]): Map<string, Met[]> {
+  const buckets = new Map<string, Met[]>();
+
+  for (const brick of bricks) {
+    forBuckets(rectOf(brick), (key) => {
+      const list = buckets.get(key);
+
+      if (list) {
+        list.push(brick);
+      } else {
+        buckets.set(key, [brick]);
+      }
+    });
+  }
+
+  return buckets;
+}
+
+// The rectangles of the bricks drawn after a brick and overlapping it
+function coversOf(brick: Met, buckets: Map<string, Met[]>): Rect[] {
+  const box = rectOf(brick);
+  const covers = new Map<string, Rect>();
+
+  forBuckets(box, (key) => {
+    for (const other of buckets.get(key) ?? []) {
+      if (other.rank > brick.rank && !covers.has(other.key)) {
+        const rect = rectOf(other);
+
+        if (
+          rect.minX < box.maxX &&
+          rect.maxX > box.minX &&
+          rect.minY < box.maxY &&
+          rect.maxY > box.minY
+        ) {
+          covers.set(other.key, rect);
+        }
+      }
+    }
+  });
+
+  return [...covers.values()];
+}
+
+function forBuckets(rect: Rect, visit: (key: string) => void): void {
+  for (let by = Math.floor(rect.minY / BUCKET); by <= Math.floor(rect.maxY / BUCKET); by += 1) {
+    for (let bx = Math.floor(rect.minX / BUCKET); bx <= Math.floor(rect.maxX / BUCKET); bx += 1) {
+      visit(`${String(bx)},${String(by)}`);
+    }
+  }
+}

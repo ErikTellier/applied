@@ -245,11 +245,17 @@ async function markTime(page: Page, name: string): Promise<number> {
  *   - page
  *   - zoomFirst:   wheel pixels played once before (negative zooms in)
  *   - untilLoaded: stop once every chunk is on the GPU, rather than after PLAY_MS
+ *   - wheelPx:     the wheel pixels a frame; 0 pans only
  *
  * Returns: the frames of moves and zooms played in the page at every animation frame: the
  * pointer dragging along a circle, the wheel zooming out then in, around the start
  */
-async function play(page: Page, zoomFirst: number, untilLoaded = false): Promise<Frames> {
+async function play(
+  page: Page,
+  zoomFirst: number,
+  untilLoaded = false,
+  wheelPx = ZOOM_WHEEL_PX,
+): Promise<Frames> {
   await page.locator('canvas').waitFor();
   const intervals = await page.evaluate(
     async (options) => {
@@ -310,7 +316,10 @@ async function play(page: Page, zoomFirst: number, untilLoaded = false): Promise
             centre.y + Math.sin(angle) * options.radius,
           );
           // Out first, then in: the zoom never passes its starting point inward
-          wheel(Math.floor(frame / options.turn) % 2 === 0 ? options.wheel : -options.wheel);
+          if (options.wheel !== 0) {
+            wheel(Math.floor(frame / options.turn) % 2 === 0 ? options.wheel : -options.wheel);
+          }
+
           frame += 1;
 
           if (done(now, start)) {
@@ -333,7 +342,7 @@ async function play(page: Page, zoomFirst: number, untilLoaded = false): Promise
       untilLoaded,
       mark: SQUARES_MARK,
       radius: PAN_RADIUS_PX,
-      wheel: ZOOM_WHEEL_PX,
+      wheel: wheelPx,
       turn: ZOOM_TURN_FRAMES,
       duration: PLAY_MS,
     },
@@ -503,11 +512,16 @@ test('criteria 12 to 15, and 9 of brick.md: 1 000 000 bricks', async ({ page }, 
   await markTime(page, SQUARES_MARK);
   const fit = Number(await page.locator('[data-stat="scale"]').getAttribute('data-scale'));
   const close = await play(page, Math.round(Math.log(fit) / WHEEL_ZOOM_PER_PIXEL));
-  const texts = Number(await page.locator('[data-stat="texts"]').getAttribute('data-value'));
+  // By the GPU, or by the browser (docs/specs/html-texts.md)
+  const gpuTexts = Number(await page.locator('[data-stat="texts"]').getAttribute('data-value'));
+  const htmlTexts = Number(
+    await page.locator('[data-stat="htmlTexts"]').getAttribute('data-value'),
+  );
+  const texts = gpuTexts + htmlTexts;
   record(
     testInfo,
     'brick.md 9. 1 000 000 loaded, around zoom 100 %',
-    `${describeFrames(close)}, ${String(texts)} texts drawn at the end`,
+    `${describeFrames(close)}, ${String(texts)} texts drawn at the end (${String(htmlTexts)} in HTML)`,
   );
   expectSmooth(close);
   expect.soft(texts).toBeGreaterThan(0);
@@ -1605,4 +1619,211 @@ test('undo-redo.md 9: undo and redo every frame on 1 000 selected of 1 000 000',
   page,
 }, testInfo) => {
   await restyleBench(page, testInfo, true);
+});
+
+/**
+ * htmlDragFrames
+ *
+ * Args:    page: a page opened with ?stats at zoom 100 %, the view still; keys: the bricks to select
+ * Returns: the frames of PLAY_MS while they are selected and one of them on the screen is dragged
+ * along a circle, all moving; the moves not drawn at the frame after them; the HTML texts shown
+ * at the end (docs/specs/html-texts.md, criterion 8)
+ */
+async function htmlDragFrames(
+  page: Page,
+  keys: string[],
+): Promise<{
+  frames: number[];
+  missed: number;
+  selected: number;
+  htmlTexts: number;
+  drawMean: number;
+}> {
+  return page.evaluate(
+    async (options) => {
+      const hooks = window as unknown as {
+        __board: Editor & {
+          fieldsOf: (key: string) => (Placed & { width: number; height: number }) | undefined;
+        };
+        __selection: SelectionHook & { selectOnly: (keys: string[]) => void };
+      };
+      const editor = hooks.__board;
+      const selection = hooks.__selection;
+      const canvas = document.querySelector('canvas');
+
+      if (!canvas) {
+        throw new Error('No canvas');
+      }
+
+      const rect = canvas.getBoundingClientRect();
+      const centre = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      const pointer = (type: string, x: number, y: number): void => {
+        canvas.dispatchEvent(
+          new PointerEvent(type, {
+            pointerId: 1,
+            button: 0,
+            clientX: x,
+            clientY: y,
+            bubbles: true,
+          }),
+        );
+      };
+      const stat = (name: string, attribute: string): number =>
+        Number(document.querySelector(`[data-stat="${name}"]`)?.getAttribute(attribute));
+      const view = {
+        x: stat('center', 'data-x'),
+        y: stat('center', 'data-y'),
+        scale: stat('scale', 'data-scale'),
+      };
+      selection.selectOnly(options.keys);
+
+      // A selected brick on the screen, on top at its centre (nothing hovered there)
+      let start: { x: number; y: number } | undefined;
+
+      for (const key of options.keys) {
+        const fields = editor.fieldsOf(key);
+
+        if (!fields) {
+          continue;
+        }
+
+        const point = {
+          x: centre.x + (fields.x + fields.width / 2 - view.x) * view.scale,
+          y: centre.y + (fields.y + fields.height / 2 - view.y) * view.scale,
+        };
+
+        if (
+          point.x < rect.left + 150 ||
+          point.x > rect.right - 150 ||
+          point.y < rect.top + 150 ||
+          point.y > rect.bottom - 250
+        ) {
+          continue;
+        }
+
+        pointer('pointermove', point.x, point.y);
+
+        if (selection.hovered === undefined) {
+          start = point;
+          break;
+        }
+      }
+
+      if (!start) {
+        throw new Error('No selected brick on the screen');
+      }
+
+      const pressed = start;
+      let missed = 0;
+      let moved: number | undefined;
+      pointer('pointerdown', pressed.x, pressed.y);
+      const frames = await new Promise<number[]>((resolve) => {
+        const recorded: number[] = [];
+        requestAnimationFrame((first) => {
+          let last = first;
+          let frame = 0;
+          const tick = (now: number): void => {
+            recorded.push(now - last);
+            last = now;
+
+            if (moved !== undefined && editor.drawnEdits < moved) {
+              missed += 1;
+            }
+
+            const angle = frame * 0.05;
+            pointer(
+              'pointermove',
+              pressed.x + Math.sin(angle) * options.radius,
+              pressed.y + (1 - Math.cos(angle)) * options.radius,
+            );
+            moved = editor.edits;
+            frame += 1;
+
+            if (now - first >= options.duration) {
+              resolve(recorded);
+            } else {
+              requestAnimationFrame(tick);
+            }
+          };
+          requestAnimationFrame(tick);
+        });
+      });
+      pointer('pointerup', pressed.x, pressed.y);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+
+      return {
+        frames,
+        missed,
+        selected: selection.selected.size,
+        htmlTexts: stat('htmlTexts', 'data-value'),
+        drawMean: stat('draw-ms', 'data-mean'),
+      };
+    },
+    { keys, radius: PAN_RADIUS_PX, duration: PLAY_MS },
+  );
+}
+
+test('html-texts.md 8: the texts in HTML at zoom 100 % on 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+  const stat = async (name: string, attribute = 'data-value'): Promise<number> =>
+    Number(await page.locator(`[data-stat="${name}"]`).getAttribute(attribute));
+
+  // Zoom 100 % on the board's centre
+  await page.mouse.move(640, 400);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(
+    0,
+    Math.round(Math.log(await stat('scale', 'data-scale')) / WHEEL_ZOOM_PER_PIXEL),
+  );
+  await page.keyboard.up('Control');
+  await page.mouse.move(0, 0);
+  await expect
+    .soft(page.locator('[data-stat="htmlTexts"]'))
+    .toHaveAttribute('data-mode', 'html', { timeout: 5_000 });
+  const shown = await stat('htmlTexts');
+
+  // Panned every frame, then panned and zoomed every frame
+  const panned = await play(page, 0, false, 0);
+  record(
+    testInfo,
+    `html-texts 8. 1 000 000 at 100 %: panned, ${String(shown)} texts in HTML`,
+    describeFrames(panned),
+  );
+  expectSmooth(panned);
+  const zoomed = await play(page, 0);
+  record(testInfo, 'html-texts 8. 1 000 000 at 100 %: panned and zoomed', describeFrames(zoomed));
+  expectSmooth(zoomed);
+  expect.soft(shown).toBeGreaterThan(0);
+
+  // 1 000 selected around the centre, one on the screen dragged
+  await page.waitForTimeout(500);
+  const near = await nearestBricks(
+    BENCH_1M,
+    await stat('center', 'data-x'),
+    await stat('center', 'data-y'),
+    LIVE_BATCH,
+  );
+  const measured = await htmlDragFrames(
+    page,
+    near.map((placed) => `#${String(placed.id)}`),
+  );
+
+  try {
+    const frames = summarize(measured.frames);
+    record(
+      testInfo,
+      `html-texts 8. 1 000 000 at 100 %: ${String(measured.selected)} selected, dragged`,
+      `${describeFrames(frames)}, ${String(measured.missed)} moves not drawn at the next frame, ${String(measured.htmlTexts)} texts in HTML, draw ${measured.drawMean.toFixed(1)} ms a frame`,
+    );
+    expectSmooth(frames);
+    expect.soft(measured.selected).toBe(LIVE_BATCH);
+    expect.soft(measured.missed).toBe(0);
+    expect.soft(measured.htmlTexts).toBeGreaterThan(0);
+  } finally {
+    await putBack(page, BENCH_1M, near);
+  }
 });

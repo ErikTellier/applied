@@ -1,0 +1,268 @@
+// @vitest-environment jsdom
+// The texts drawn by the browser (docs/specs/html-texts.md, criteria 1 to 4): the mode and its
+// margin; a text box minus the bricks over it; the bricks meeting a rectangle; the layer's
+// elements, one a text on the screen with the layout's lines, none for the text open, clipped
+// where a later brick covers them, the layer's transform the view's.
+import type { BrickFields } from '@applied/contracts/change';
+import { CHUNK_SIZE, styleOf } from '@applied/contracts/chunk';
+import { INSTANCE_BYTES, FILL_OFFSET } from '../../src/board/gpu-layout.js';
+import { bricksMeeting } from '../../src/board/hit-test.js';
+import {
+  HTML_TEXTS_OFF,
+  htmlMode,
+  HtmlTexts,
+  MAX_HTML_TEXTS,
+  visibleParts,
+  type TextsFrame,
+} from '../../src/board/html-texts.js';
+import { keyOf, LiveLayer, type BakedChunk } from '../../src/board/live-layer.js';
+import type { Rect } from '../../src/board/rect.js';
+import { layoutText, type Measure } from '../../src/board/text-layout.js';
+
+// A brick of a chunk: [id, x, y, width, height, text, textSize]
+type Row = [number, number, number, number, number, string, number?];
+
+function chunk(cx: number, cy: number, orderBase: number, bricks: Row[]): BakedChunk {
+  const instances = new ArrayBuffer(bricks.length * INSTANCE_BYTES);
+  const floats = new Float32Array(instances);
+  const bytes = new Uint8Array(instances);
+  const encoder = new TextEncoder();
+  const encoded = bricks.map(([, , , , , text]) => encoder.encode(text));
+  const offsets = new Uint32Array(bricks.length + 1);
+
+  bricks.forEach(([, x, y, w, h, , textSize = 1], i) => {
+    floats.set([x, y, w, h], (i * INSTANCE_BYTES) / 4);
+    bytes[i * INSTANCE_BYTES + FILL_OFFSET + 3] = styleOf(1, 0, textSize);
+    offsets[i + 1] = (offsets[i] ?? 0) + (encoded[i]?.length ?? 0);
+  });
+
+  const text = new Uint8Array(offsets[bricks.length] ?? 0);
+  encoded.forEach((part, i) => {
+    text.set(part, offsets[i] ?? 0);
+  });
+
+  return {
+    key: `${String(cx)},${String(cy)}`,
+    cx,
+    cy,
+    instances,
+    ids: Uint32Array.from(bricks.map(([id]) => id)),
+    texts: { offsets, bytes: text },
+    orderBase,
+  };
+}
+
+const fields = (x: number, y: number, text = '', width = 200, height = 100): BrickFields => ({
+  x,
+  y,
+  width,
+  height,
+  fill: 0,
+  border: 1,
+  dashed: false,
+  text,
+  textSize: 1,
+});
+
+// Every character half a font size wide
+const measure: Measure = (text) => Array.from(text).length * 0.5;
+
+const area = (rects: readonly Rect[]): number =>
+  rects.reduce((sum, r) => sum + (r.maxX - r.minX) * (r.maxY - r.minY), 0);
+
+const disjoint = (rects: readonly Rect[]): boolean =>
+  rects.every((a, i) =>
+    rects.every(
+      (b, j) =>
+        i === j || a.minX >= b.maxX || b.minX >= a.maxX || a.minY >= b.maxY || b.minY >= a.maxY,
+    ),
+  );
+
+describe('htmlMode', () => {
+  it('starts from 8 px and up to 800 texts, ends below 7 px or above 1 000, keeps between', () => {
+    // Size S, 12 units: 8 px at a scale of 2/3
+    expect(htmlMode(0.67, 0, 'gpu')).toBe('html');
+    expect(htmlMode(0.66, 0, 'gpu')).toBe('gpu');
+    expect(htmlMode(1, MAX_HTML_TEXTS, 'gpu')).toBe('html');
+    expect(htmlMode(1, MAX_HTML_TEXTS + 1, 'gpu')).toBe('gpu');
+
+    // Kept between the two thresholds
+    expect(htmlMode(0.6, 0, 'html')).toBe('html');
+    expect(htmlMode(1, 900, 'html')).toBe('html');
+    expect(htmlMode(1, HTML_TEXTS_OFF, 'html')).toBe('html');
+    expect(htmlMode(0.58, 0, 'html')).toBe('gpu');
+    expect(htmlMode(1, HTML_TEXTS_OFF + 1, 'html')).toBe('gpu');
+  });
+});
+
+describe('visibleParts', () => {
+  const box = { minX: 0, minY: 0, maxX: 100, maxY: 50 };
+
+  it('keeps a box not covered, or only touched', () => {
+    expect(visibleParts(box, [])).toEqual([box]);
+    expect(visibleParts(box, [{ minX: 100, minY: 0, maxX: 200, maxY: 50 }])).toEqual([box]);
+  });
+
+  it('cuts a side, a corner, the middle, two overlapping covers, the whole', () => {
+    const side = visibleParts(box, [{ minX: 60, minY: -10, maxX: 150, maxY: 60 }]);
+    expect(side).toEqual([{ minX: 0, minY: 0, maxX: 60, maxY: 50 }]);
+
+    const corner = visibleParts(box, [{ minX: 50, minY: 25, maxX: 150, maxY: 80 }]);
+    expect(area(corner)).toBe(5_000 - 50 * 25);
+    expect(disjoint(corner)).toBe(true);
+
+    const middle = visibleParts(box, [{ minX: 40, minY: 10, maxX: 60, maxY: 40 }]);
+    expect(middle).toHaveLength(4);
+    expect(area(middle)).toBe(5_000 - 20 * 30);
+    expect(disjoint(middle)).toBe(true);
+
+    const two = visibleParts(box, [
+      { minX: 20, minY: 10, maxX: 60, maxY: 40 },
+      { minX: 40, minY: 20, maxX: 80, maxY: 60 },
+    ]);
+    // 5 000 less 40 × 30 and 40 × 30 (the part below the box left out), overlapping 20 × 20
+    expect(area(two)).toBe(5_000 - 1_200 - 40 * 30 + 20 * 20);
+    expect(disjoint(two)).toBe(true);
+
+    expect(visibleParts(box, [{ minX: -1, minY: -1, maxX: 101, maxY: 51 }])).toEqual([]);
+  });
+});
+
+describe('bricksMeeting', () => {
+  it('finds the bricks meeting a rectangle, overhanging ones and live ones, no hidden copy', () => {
+    const layer = new LiveLayer(100);
+    layer.addChunk(
+      chunk(0, 0, 0, [
+        [1, 100, 100, 100, 100, 'a'],
+        [2, 1_000, 1_000, 100, 100, 'b'],
+        // Overhangs into chunk (1, 0)
+        [3, CHUNK_SIZE - 50, 100, 100, 100, 'c'],
+        [4, 150, 150, 100, 100, 'd'],
+      ]),
+    );
+    layer.addChunk(chunk(1, 0, 4, [[5, 10, 10, 50, 50, 'e']]));
+    // Brick 4 moved away: its baked copy hidden, its live one far off
+    layer.put(keyOf(4), 4, fields(5_000, 5_000), 0);
+    layer.put('n-1', undefined, fields(CHUNK_SIZE + 20, 120), 0);
+
+    const met = bricksMeeting(layer, {
+      minX: CHUNK_SIZE - 10,
+      minY: 0,
+      maxX: CHUNK_SIZE + 500,
+      maxY: 500,
+    });
+    expect(met.map((brick) => brick.key).sort()).toEqual([keyOf(3), keyOf(5), 'n-1'].sort());
+    expect(met.find((brick) => brick.key === keyOf(5))).toMatchObject({ rank: 4, index: 0 });
+
+    const left = bricksMeeting(layer, { minX: 0, minY: 0, maxX: 300, maxY: 300 });
+    expect(left.map((brick) => brick.key)).toEqual([keyOf(1)]);
+  });
+});
+
+describe('HtmlTexts', () => {
+  // The view: centred on (400, 300) at scale 1, 800 × 600, so the board from (0, 0) to (800, 600)
+  function setUp(bricks: Row[]) {
+    const host = document.createElement('div');
+    const canvas = document.createElement('canvas');
+    host.appendChild(canvas);
+    const layer = new LiveLayer(100);
+    layer.addChunk(chunk(0, 0, 0, bricks));
+    const texts = new HtmlTexts(host, canvas.nextSibling);
+    const frame: TextsFrame = {
+      view: { centerX: 400, centerY: 300, scale: 1 },
+      viewport: { width: 800, height: 600 },
+      source: layer,
+      edited: undefined,
+      measure,
+      version: '0',
+    };
+    const element = (key: string): HTMLDivElement | null =>
+      texts.layer.querySelector(`[data-key="${key}"]`);
+    return { host, layer, texts, frame, element };
+  }
+
+  it('shows each text on the screen with the layout’s lines, under the field', () => {
+    const { host, texts, frame, element } = setUp([
+      [1, 100, 100, 200, 100, 'Un texte assez long pour deux lignes', 2],
+      [2, 400, 100, 200, 100, 'Deux'],
+      [3, 3_000, 100, 200, 100, 'Loin'],
+      [4, 100, 400, 200, 100, ''],
+    ]);
+
+    expect(texts.update(frame)).toBe('html');
+    expect(texts.count).toBe(2);
+    expect(host.children[1]).toBe(texts.layer);
+
+    const one = element(keyOf(1));
+    const lines = layoutText('Un texte assez long pour deux lignes', 2, 200, 100, measure).lines;
+    expect(lines.length).toBeGreaterThan(1);
+    expect([...(one?.children ?? [])].map((row) => row.textContent)).toEqual(lines);
+    expect(one?.style.transform).toBe('translate(100px, 100px)');
+    expect(one?.style.fontSize).toBe('18px');
+    expect(one?.style.clipPath).toBe('');
+    expect(element(keyOf(3))).toBeNull();
+    expect(texts.layer.style.transform).toBe('matrix(1, 0, 0, 1, 0, 0)');
+  });
+
+  it('leaves out the text open, and clips a text a later brick covers', () => {
+    const { texts, frame, element } = setUp([
+      [1, 100, 100, 200, 100, 'Dessous'],
+      [2, 200, 100, 200, 100, 'Dessus'],
+      [3, 500, 300, 100, 100, 'Ouvert'],
+    ]);
+
+    texts.update({ ...frame, edited: keyOf(3) });
+    expect(element(keyOf(3))).toBeNull();
+    expect(element(keyOf(1))?.style.clipPath).toContain('M 0 0 H 100 V 100 H 0 Z');
+    expect(element(keyOf(2))?.style.clipPath).toBe('');
+
+    // Closed: shown
+    texts.update(frame);
+    expect(element(keyOf(3))).not.toBeNull();
+  });
+
+  it('follows the view, removes what leaves the screen, and goes back to the GPU', () => {
+    const { texts, frame, element } = setUp([[1, 100, 100, 200, 100, 'Un']]);
+
+    texts.update(frame);
+    const shown = element(keyOf(1));
+
+    // Panned 600 units right: the brick off the screen
+    texts.update({ ...frame, view: { centerX: 1_000, centerY: 300, scale: 1 } });
+    expect(element(keyOf(1))).toBeNull();
+
+    // Back and zoomed in twice: the layer scaled, the element made again
+    texts.update({ ...frame, view: { centerX: 400, centerY: 300, scale: 2 } });
+    expect(texts.layer.style.transform).toBe('matrix(2, 0, 0, 2, -400, -300)');
+    expect(element(keyOf(1))).not.toBe(shown);
+
+    // Zoomed out below 7 px for size S: the GPU, no element, the layer hidden
+    expect(texts.update({ ...frame, view: { centerX: 400, centerY: 300, scale: 0.5 } })).toBe(
+      'gpu',
+    );
+    expect(texts.layer.children).toHaveLength(0);
+    expect(texts.layer.hidden).toBe(true);
+  });
+
+  it('writes nothing again while nothing changed, and an element again when its text did', () => {
+    const { layer, texts, frame, element } = setUp([[1, 100, 100, 200, 100, 'Avant']]);
+
+    texts.update(frame);
+    const shown = element(keyOf(1));
+    const row = shown?.firstElementChild;
+    texts.update(frame);
+    expect(shown?.firstElementChild).toBe(row);
+
+    layer.put(keyOf(1), 1, fields(100, 100, 'Après'), 0);
+    texts.update({ ...frame, version: '1' });
+    expect(element(keyOf(1))?.textContent).toBe('Après');
+  });
+
+  it('waits for the font, and is removed with the board', () => {
+    const { host, texts, frame } = setUp([[1, 100, 100, 200, 100, 'Un']]);
+
+    expect(texts.update({ ...frame, measure: undefined })).toBe('gpu');
+    texts.destroy();
+    expect(host.contains(texts.layer)).toBe(false);
+  });
+});

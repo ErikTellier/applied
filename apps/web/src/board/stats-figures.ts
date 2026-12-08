@@ -221,6 +221,12 @@ export function statSections(input: StatsInput): StatSection[] {
           data: { value: stats.totalSquares },
         },
         {
+          name: 'Textes (navigateur)',
+          text: stats.textsMode === 'html' ? count(stats.htmlTexts) : 'GPU',
+          stat: 'htmlTexts',
+          data: { mode: stats.textsMode, value: stats.htmlTexts },
+        },
+        {
           name: 'Textes dessinés',
           text: count(stats.drawnTexts),
           stat: 'texts',

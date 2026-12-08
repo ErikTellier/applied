@@ -9,7 +9,9 @@ import type { Page } from '@playwright/test';
  * Fields:
  *   - mode:                    'tiles' (the preview) or 'squares'
  *   - drawn, total:            the bricks drawn, and on the board
- *   - texts:                   the texts drawn
+ *   - texts:                   the texts drawn by the GPU
+ *   - textsMode, htmlTexts:    who draws the texts, and those the browser draws
+ *                              (docs/specs/html-texts.md)
  *   - loadedChunks, chunks:    the chunks on the GPU, and of the board
  *   - centerX, centerY, scale: the view (board point at the screen's centre, px per unit)
  */
@@ -18,6 +20,8 @@ export interface BoardStats {
   drawn: number;
   total: number;
   texts: number;
+  textsMode: string;
+  htmlTexts: number;
   loadedChunks: number;
   chunks: number;
   centerX: number;
@@ -40,6 +44,8 @@ export async function readStats(page: Page): Promise<BoardStats> {
     drawn: await attribute('drawn', 'data-value'),
     total: await attribute('total', 'data-value'),
     texts: await attribute('texts', 'data-value'),
+    textsMode: (await page.locator('[data-stat="htmlTexts"]').getAttribute('data-mode')) ?? '',
+    htmlTexts: await attribute('htmlTexts', 'data-value'),
     loadedChunks: await attribute('chunks', 'data-value'),
     chunks: await attribute('chunks', 'data-total'),
     centerX: await attribute('center', 'data-x'),

@@ -242,6 +242,33 @@ body {
   display: block;
 }
 
+/* The bricks' texts drawn by the browser (docs/specs/html-texts.md): one layer in board units,
+   over the canvas and under the text field, letting the pointer through; each text its lines,
+   centred as the board centres them, with the widths the layout measured */
+.brick-texts {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+
+.brick-text {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  contain: layout style;
+  font-family: Inter, sans-serif;
+  font-kerning: none;
+  font-variant-ligatures: none;
+  font-feature-settings: 'calt' 0;
+  text-align: center;
+  white-space: pre;
+}
+
 /* A brick's text being written (docs/specs/text-editing.md): over the brick, nothing of its own
    but the text, the caret and the selection, in the design's colours */
 .brick-text-field {

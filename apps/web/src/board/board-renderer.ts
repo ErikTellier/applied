@@ -56,6 +56,7 @@ import { Creation } from './creation.js';
 import { Selection } from './selection.js';
 import { SelectionOverlay } from './selection-overlay.js';
 import { History } from './history.js';
+import { HtmlTexts, type TextsMode } from './html-texts.js';
 import { TextEditor } from './text-editor.js';
 import type { Measure } from './text-layout.js';
 
@@ -83,6 +84,8 @@ const TILE_GPU_BYTES = (TILE_PX * TILE_PX * 4 * 4) / 3;
  *   - mode:                         'tiles' below 1/64 px per unit, else 'squares'
  *   - drawnSquares, totalSquares:   the squares of the chunks drawn, and of the board
  *   - drawnTexts:                   the texts drawn
+ *   - textsMode, htmlTexts:         who draws the texts (docs/specs/html-texts.md), and the
+ *                                   texts the browser draws
  *   - loadedChunks, totalChunks:    the chunks on the GPU, and of the board
  *   - drawnTiles:                   the preview tiles drawn
  *   - drawCalls:                    the draw calls of the frame: a chunk each, one for the
@@ -102,6 +105,8 @@ export interface RenderStats {
   drawnSquares: number;
   totalSquares: number;
   drawnTexts: number;
+  textsMode: TextsMode;
+  htmlTexts: number;
   loadedChunks: number;
   totalChunks: number;
   drawnTiles: number;
@@ -177,6 +182,9 @@ export class BoardRenderer {
   // The field a brick's text is written in (docs/specs/text-editing.md), once the canvas is in
   // the page; the font that measures the texts, once loaded
   private textEditor: TextEditor | undefined;
+  // The texts the browser draws while they can be read, and a count of the chunks' changes
+  private htmlTexts: HtmlTexts | undefined;
+  private chunksVersion = 0;
   // The dots under the board (docs/specs/interface-shell.md), made once PixiJS is initialised
   private grid: BoardGrid | undefined;
   private brickFont: BrickFont | undefined;
@@ -246,6 +254,8 @@ export class BoardRenderer {
       drawnSquares: 0,
       totalSquares: board.count,
       drawnTexts: 0,
+      textsMode: 'gpu',
+      htmlTexts: 0,
       loadedChunks: 0,
       totalChunks: board.chunks.length,
       drawnTiles: 0,
@@ -353,6 +363,7 @@ export class BoardRenderer {
    */
   destroy(): void {
     this.textEditor?.destroy();
+    this.htmlTexts?.destroy();
     this.stopLoads();
     this.editor.stop();
     window.clearInterval(this.syncTimer);
@@ -382,6 +393,8 @@ export class BoardRenderer {
       this.texts.layer,
       this.overlay.layer,
     );
+    // Over the canvas, under the text field and the cards
+    this.htmlTexts = new HtmlTexts(this.host, this.gl.canvas.nextSibling);
     this.textEditor = new TextEditor(
       this.host,
       this.gl.canvas,
@@ -483,6 +496,8 @@ export class BoardRenderer {
       this.live.setOrderBase(key, base);
     }
 
+    this.chunksVersion += 1;
+
     if (board.preview.rev !== this.previewRev) {
       this.previewRev = board.preview.rev;
       this.askPreview();
@@ -515,6 +530,7 @@ export class BoardRenderer {
     this.loaded.delete(key);
     this.loadedRevs.delete(key);
     this.texts.remove(key);
+    this.chunksVersion += 1;
     this.live.removeChunk(key);
     chunk.mesh.geometry.getBuffer('aRect').destroy();
     chunk.mesh.destroy();
@@ -635,17 +651,36 @@ export class BoardRenderer {
       this.askFont();
     }
 
-    const texts = this.texts.update(work.squares, rect, this.view.scale, (container, cx, cy) => {
-      this.place(container, cx, cy, viewport, 1);
-    });
+    // The browser draws the texts while they can be read (docs/specs/html-texts.md); the GPU's
+    // are then neither built nor shown, a drag of 1 000 bricks laying none out
+    const textsMode =
+      this.htmlTexts?.update({
+        view: this.view,
+        viewport,
+        source: this.live,
+        edited: this.selection.editing,
+        measure: this.brickFont?.measure,
+        version: `${String(this.live.edits)}|${String(this.chunksVersion)}`,
+      }) ?? 'gpu';
+    const gpuTexts = textsMode === 'gpu';
+    this.texts.layer.visible = gpuTexts;
+    const texts = gpuTexts
+      ? this.texts.update(work.squares, rect, this.view.scale, (container, cx, cy) => {
+          this.place(container, cx, cy, viewport, 1);
+        })
+      : { drawn: 0, pending: false };
 
     this.stats.mode = this.view.scale < SQUARES_MIN_SCALE ? 'tiles' : 'squares';
     this.stats.drawnTiles = drawnTiles;
     this.stats.drawnSquares = drawnSquares;
-    const liveTexts = this.texts.updateLive(this.live, this.view.scale, (container, x, y) => {
-      this.placeAt(container, x, y, viewport, 1);
-    });
+    const liveTexts = gpuTexts
+      ? this.texts.updateLive(this.live, this.view.scale, (container, x, y) => {
+          this.placeAt(container, x, y, viewport, 1);
+        })
+      : 0;
 
+    this.stats.textsMode = textsMode;
+    this.stats.htmlTexts = this.htmlTexts?.count ?? 0;
     this.stats.drawnTexts = texts.drawn + liveTexts;
     this.stats.drawCalls =
       (gridShown ? 1 : 0) + (drawnTiles > 0 ? 1 : 0) + work.squares.length + (liveShown ? 1 : 0);
@@ -681,6 +716,7 @@ export class BoardRenderer {
       }
 
       this.texts.invalidate(key);
+      this.chunksVersion += 1;
     }
 
     if (!this.liveMesh) {
@@ -861,6 +897,7 @@ export class BoardRenderer {
         bytes: instances.byteLength,
       });
       this.texts.add(next.place, instances, texts, orderBase);
+      this.chunksVersion += 1;
       // The live bricks it holds hidden in it, before its first frame
       this.live.addChunk({
         key: next.key,

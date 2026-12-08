@@ -40,6 +40,8 @@ function fakeEngine(): BoardEngine {
       mode: 'squares',
       drawnSquares: 3,
       drawnTexts: 2,
+      textsMode: 'gpu',
+      htmlTexts: 0,
       totalSquares: 3,
       loadedChunks: 1,
       totalChunks: 1,

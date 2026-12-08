@@ -27,6 +27,8 @@ const STATS: RenderStats = {
   drawnSquares: 1200,
   totalSquares: 1_000_000,
   drawnTexts: 40,
+  textsMode: 'html',
+  htmlTexts: 312,
   loadedChunks: 3,
   totalChunks: 10,
   drawnTiles: 0,
