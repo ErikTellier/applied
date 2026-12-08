@@ -1,5 +1,5 @@
 /* The page of the board (docs/specs/interface-shell.md, the design's P1-Epuree.dc.html): the
-   board filling the window, the title card, the tool bar and the zoom controls floating over it,
+   board filling the window, the title card, the tool bar and the zoom menu floating over it,
    messages in its middle, the stats in its top-right corner. The design's values are
    tokens.css's. */
 @import url('./ui/tokens.css');
@@ -27,7 +27,7 @@ body {
 /* The buttons: the design's font, a visible focus ring, the work to come shown and inert */
 .title-card button,
 .tool-bar button,
-.zoom-controls button {
+.zoom-menu button {
   font-family: inherit;
   color: var(--color-text);
   cursor: pointer;
@@ -35,7 +35,7 @@ body {
 
 .title-card :focus-visible,
 .tool-bar :focus-visible,
-.zoom-controls :focus-visible,
+.zoom-menu :focus-visible,
 .inspector :focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
@@ -183,39 +183,131 @@ body {
   background: var(--color-line);
 }
 
-/* The zoom controls, at the window's bottom right */
-.zoom-controls {
+/* The zoom menu, at the window's bottom right (docs/specs/zoom-menu.md): the pill showing the
+   percent, the menu above it */
+.zoom-menu {
   position: absolute;
   right: var(--float-side);
   bottom: var(--float-bottom);
+}
+
+.zoom-percent {
   display: flex;
+  gap: 6px;
   align-items: center;
-  padding: 2px;
+  box-sizing: border-box;
+  height: 44px;
+  padding: 0 12px 0 14px;
   border: 1px solid var(--color-line);
   border-radius: var(--radius-xl);
   background: var(--color-surface);
   box-shadow: var(--shadow-card);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
-.zoom-controls button {
-  height: 40px;
+.zoom-percent[aria-expanded='true'] {
+  background: var(--color-segment);
+}
+
+.zoom-menu-card {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 252px;
+  padding: 6px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-bar);
+}
+
+.zoom-menu-steps {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--radius-lg);
+  background: var(--color-segment);
+}
+
+.zoom-menu-step {
+  width: 36px;
+  height: 32px;
   padding: 0;
   border: 0;
+  border-radius: var(--radius-md);
   background: transparent;
-}
-
-.zoom-controls .zoom-step {
-  width: 40px;
-  border-radius: var(--radius-lg);
   font-size: 18px;
 }
 
-.zoom-percent {
-  min-width: 52px;
-  padding: 0 6px !important;
-  border-radius: var(--radius-sm);
+.zoom-menu-step:hover {
+  background: var(--color-line);
+}
+
+.zoom-menu-field {
+  flex-grow: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 32px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: 0 1px 2px rgb(29 33 40 / 12%);
+  font-family: inherit;
   font-size: var(--text-sm);
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
+  color: var(--color-text);
+  text-align: center;
+}
+
+.zoom-menu-separator {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--color-line);
+}
+
+.zoom-menu-item {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  font-size: var(--text-sm);
+  text-align: left;
+}
+
+.zoom-menu-item:hover,
+.zoom-menu-item:focus-visible {
+  background: var(--color-segment);
+}
+
+.zoom-menu-item[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.zoom-menu-item[aria-disabled='true']:hover {
+  background: transparent;
+}
+
+.zoom-menu-label {
+  flex-grow: 1;
+}
+
+.zoom-menu-key {
+  font-family: inherit;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
 }
 
 /* An empty board's hint, in the board's middle */

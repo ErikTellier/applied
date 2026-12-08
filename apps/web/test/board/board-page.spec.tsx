@@ -66,6 +66,8 @@ function fakeEngine(): BoardEngine {
       save: 'saved',
       empty: false,
       title: 'Architecture du paiement',
+      uiHidden: false,
+      hasSelection: false,
     }),
     inspector: new InspectorStore(),
     history: new History(editor),
@@ -78,6 +80,8 @@ function fakeEngine(): BoardEngine {
     zoomBy: vi.fn(),
     zoomTo: vi.fn(),
     fitAll: vi.fn(),
+    zoomToSelection: vi.fn(),
+    setUiHidden: vi.fn(),
     rename: vi.fn(() => Promise.resolve()),
     edit: vi.fn(),
     duplicate: vi.fn(),
@@ -240,24 +244,83 @@ describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
     expect(engine.focus).toHaveBeenCalled();
   });
 
-  it('zooms through the engine, the percent shown following', async () => {
+  it('zooms through the menu, the percent shown following (zoom-menu.md)', async () => {
     const engine = await shown();
+    const pill = screen.getByRole('button', { name: 'Zoom 50 %, menu' });
 
+    expect(screen.queryByRole('menu')).toBeNull();
+    fireEvent.click(pill);
+    expect(pill.getAttribute('aria-expanded')).toBe('true');
+
+    // − and + keep the menu open
     fireEvent.click(screen.getByRole('button', { name: 'Zoomer' }));
     fireEvent.click(screen.getByRole('button', { name: 'Dézoomer' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Tout voir (zoom actuel 50 %)' }));
-
     expect(engine.zoomBy).toHaveBeenNthCalledWith(1, 1.25);
     expect(engine.zoomBy).toHaveBeenNthCalledWith(2, 0.8);
+    expect(screen.getByRole('menu')).toBeDefined();
+
+    // The field: a percent typed and Enter
+    const field = screen.getByRole('textbox', { name: 'Zoom en pourcentage' });
+    fireEvent.focus(field);
+    fireEvent.change(field, { target: { value: '250 %' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(engine.zoomTo).toHaveBeenCalledWith(2.5);
+
+    // An item chosen closes the menu, the keyboard back to the board
+    fireEvent.click(screen.getByRole('menuitem', { name: /Tout voir/ }));
     expect(engine.fitAll).toHaveBeenCalled();
-    expect(engine.zoomTo).not.toHaveBeenCalled();
-    expect(screen.getByText('50 %')).toBeDefined();
+    expect(engine.focus).toHaveBeenCalled();
+    expect(screen.queryByRole('menu')).toBeNull();
 
     act(() => {
       engine.shell.set({ zoom: 125 });
     });
 
-    expect(await screen.findByText('125 %')).toBeDefined();
+    expect(await screen.findByRole('button', { name: 'Zoom 125 %, menu' })).toBeDefined();
+  });
+
+  it("gives the menu's other items to the engine, the selection's inert without one", async () => {
+    const engine = await shown();
+    const open = (): void => {
+      fireEvent.click(screen.getByRole('button', { name: /^Zoom \d+ %, menu$/ }));
+    };
+
+    open();
+    const onSelection = screen.getByRole('menuitem', { name: /Zoom sur la sélection/ });
+    expect(onSelection.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(onSelection);
+    expect(engine.zoomToSelection).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('menuitem', { name: /Zoom à 100 %/ }));
+    expect(engine.zoomTo).toHaveBeenCalledWith(1);
+
+    open();
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /Main/ }));
+    expect(engine.setTool).toHaveBeenCalledWith('hand');
+
+    open();
+    fireEvent.click(screen.getByRole('menuitem', { name: /Masquer l'interface/ }));
+    expect(engine.setUiHidden).toHaveBeenCalledWith(true);
+
+    act(() => {
+      engine.shell.set({ hasSelection: true });
+    });
+    open();
+    fireEvent.click(screen.getByRole('menuitem', { name: /Zoom sur la sélection/ }));
+    expect(engine.zoomToSelection).toHaveBeenCalled();
+  });
+
+  it('hides the title, the tools and the inspector while the interface is hidden', async () => {
+    const engine = await shown();
+
+    expect(screen.getByRole('button', { name: 'Rectangle (R)' })).toBeDefined();
+    act(() => {
+      engine.shell.set({ uiHidden: true });
+    });
+
+    expect(screen.queryByRole('button', { name: 'Rectangle (R)' })).toBeNull();
+    expect(screen.queryByText('Architecture du paiement')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Zoom 50 %, menu' })).toBeDefined();
   });
 
   it('shows the hint of an empty board until a brick exists', async () => {

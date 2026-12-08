@@ -1,7 +1,12 @@
 // What the shell shows (docs/specs/interface-shell.md, criteria 3 and 4): the store notifies
 // once a value changed, never for the same; the zoom rounded to the percent; the saving's state
 // from the queue's signals.
-import { saveStateOf, ShellStore, zoomPercent } from '../../src/board/shell-store.js';
+import {
+  parseZoomPercent,
+  saveStateOf,
+  ShellStore,
+  zoomPercent,
+} from '../../src/board/shell-store.js';
 
 const initial = {
   tool: 'select' as const,
@@ -9,6 +14,8 @@ const initial = {
   save: 'saved' as const,
   empty: false,
   title: 'Tableau sans titre',
+  uiHidden: false,
+  hasSelection: false,
 };
 
 describe('ShellStore', () => {
@@ -52,5 +59,21 @@ describe('saveStateOf', () => {
     expect(saveStateOf(3, true, false, false)).toBe('offline');
     expect(saveStateOf(0, false, true, false)).toBe('offline');
     expect(saveStateOf(0, true, true, true)).toBe('failed');
+  });
+});
+
+describe('parseZoomPercent (zoom-menu.md, functionality 2)', () => {
+  it('reads a percent, with or without its sign, a comma or a point', () => {
+    expect(parseZoomPercent('250')).toBe(2.5);
+    expect(parseZoomPercent(' 250 % ')).toBe(2.5);
+    expect(parseZoomPercent('62,5%')).toBe(0.625);
+    expect(parseZoomPercent('12.5')).toBe(0.125);
+  });
+
+  it('refuses what is not a positive number', () => {
+    expect(parseZoomPercent('abc')).toBeUndefined();
+    expect(parseZoomPercent('')).toBeUndefined();
+    expect(parseZoomPercent('0')).toBeUndefined();
+    expect(parseZoomPercent('-50')).toBeUndefined();
   });
 });

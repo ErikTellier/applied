@@ -30,7 +30,9 @@ this engine.
    square has a position, a size and a colour; squares may overlap, drawn in the order they were
    created.
 2. **Opening.** While the board loads, a progress indicator shows the share received. Once
-   loaded, the view fits the whole board.
+   loaded, the view fits the whole board. _Amended 2026-12-08: never beyond 100 %, so a board
+   smaller than the window opens at 100 %, centred on it; the smallest zoom is half that opening
+   zoom ("Tout voir" still fills the window)._
 3. **Moving.** Dragging with the left or middle mouse button moves the view, the board following
    the pointer exactly. _Replaced by `docs/specs/selection.md` (functionality 8): the middle
    button, or Space and the left one, drag the view; the wheel scrolls it._

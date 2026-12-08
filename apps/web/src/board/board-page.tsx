@@ -15,7 +15,7 @@ import { fetchDescription, type BoardDescription } from '../api/client.js';
 import { Inspector } from '../ui/inspector.js';
 import { ToolBar } from '../ui/tool-bar.js';
 import { TitleCard } from '../ui/title-card.js';
-import { ZoomControls } from '../ui/zoom-controls.js';
+import { ZoomMenu } from '../ui/zoom-menu.js';
 import { startBoard, ZOOM_STEP, type BoardEngine } from './board-engine.js';
 import type { ShellState } from './shell-store.js';
 import { StatsOverlay } from './stats-overlay.js';
@@ -160,7 +160,8 @@ function useShell(engine: BoardEngine): ShellState {
 }
 
 // Over the board: the title card, the tool bar, the inspector while bricks are selected, the zoom
-// controls, the hint of an empty board.
+// menu, the hint of an empty board. The interface hidden (docs/specs/zoom-menu.md) leaves the zoom
+// menu alone.
 // The page's title follows the board's. A control pressed gives the keyboard back to the board
 function ShellOverBoard({ engine }: { engine: BoardEngine }): ReactElement {
   const shell = useShell(engine);
@@ -177,22 +178,21 @@ function ShellOverBoard({ engine }: { engine: BoardEngine }): ReactElement {
     }
   };
 
-  const then = (act: () => void) => () => {
-    act();
-    engine.focus();
-  };
-
   return (
     <>
-      <TitleCard title={shell.title} onRename={engine.rename} save={shell.save} ready />
-      <ToolBar
-        tool={shell.tool}
-        onTool={(tool) => {
-          engine.setTool(tool);
-          engine.focus();
-        }}
-      />
-      {inspector && (
+      {!shell.uiHidden && (
+        <>
+          <TitleCard title={shell.title} onRename={engine.rename} save={shell.save} ready />
+          <ToolBar
+            tool={shell.tool}
+            onTool={(tool) => {
+              engine.setTool(tool);
+              engine.focus();
+            }}
+          />
+        </>
+      )}
+      {inspector && !shell.uiHidden && (
         <Inspector
           state={inspector}
           onEdit={(property, value) => {
@@ -210,19 +210,26 @@ function ShellOverBoard({ engine }: { engine: BoardEngine }): ReactElement {
           onDone={engine.focus}
         />
       )}
-      <ZoomControls
+      <ZoomMenu
         zoom={shell.zoom}
-        onOut={then(() => {
-          engine.zoomBy(1 / ZOOM_STEP);
-        })}
-        onIn={then(() => {
-          engine.zoomBy(ZOOM_STEP);
-        })}
-        onFitAll={then(() => {
-          engine.fitAll();
-        })}
+        hand={shell.tool === 'hand'}
+        hasSelection={shell.hasSelection}
+        uiHidden={shell.uiHidden}
+        onStep={(direction) => {
+          engine.zoomBy(direction > 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
+        }}
+        onZoomTo={engine.zoomTo}
+        onHand={() => {
+          engine.setTool(shell.tool === 'hand' ? 'select' : 'hand');
+        }}
+        onFitAll={engine.fitAll}
+        onFitSelection={engine.zoomToSelection}
+        onToggleUi={() => {
+          engine.setUiHidden(!shell.uiHidden);
+        }}
+        onDone={engine.focus}
       />
-      {shell.empty && (
+      {shell.empty && !shell.uiHidden && (
         <p className="empty-hint">
           Le tableau est vide. Choisissez Rectangle (R) pour dessiner une première brique.
         </p>

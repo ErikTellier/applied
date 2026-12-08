@@ -115,13 +115,12 @@ test('shows the title card, the tools and the zoom where the design puts them, o
     'true',
   );
 
-  // The zoom controls 16 px from the right, 20 px from the bottom
-  const zoom = await page.getByRole('group', { name: 'Zoom' }).boundingBox();
+  // The zoom menu's pill 16 px from the right, 20 px from the bottom (docs/specs/zoom-menu.md)
+  const pill = page.getByRole('button', { name: 'Zoom 100 %, menu' });
+  const zoom = await pill.boundingBox();
   expect((zoom?.x ?? 0) + (zoom?.width ?? 0)).toBeCloseTo(size.width - 16, 0);
   expect((zoom?.y ?? 0) + (zoom?.height ?? 0)).toBeCloseTo(size.height - 20, 0);
-  await expect(page.getByRole('button', { name: /^Tout voir \(zoom actuel 100 %\)$/ })).toHaveText(
-    '100 %',
-  );
+  await expect(pill).toHaveText('100 %');
 
   // At 100 %, a dot on the grid's point, the board's background half a step away
   const onDot = onScreen(screen, dot.x, dot.y);

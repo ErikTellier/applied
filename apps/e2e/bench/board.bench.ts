@@ -1597,6 +1597,10 @@ test('interface-shell.md 13: zooming by the buttons on 1 000 000', async ({ page
     .toBeCloseTo(1, 2);
   await page.mouse.move(0, 0);
 
+  // − and + are in the zoom menu (docs/specs/zoom-menu.md): opened by its pill
+  await page.getByRole('button', { name: 'Zoom 100 %, menu' }).click();
+  await page.mouse.move(0, 0);
+
   const zoomed = await zoomButtonFrames(page);
   const frames = summarize(zoomed.frames);
   record(

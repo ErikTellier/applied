@@ -3,12 +3,15 @@
 // the keys given to the active tool: the selection (docs/specs/selection.md), the hand, the
 // creation of a brick (docs/specs/interface-shell.md); the view zoomed by the shell's buttons; and
 // what the shell shows, kept in its store; the inspector's state, presses, duplicates and deletion
-// (docs/specs/inspector.md); undo and redo of the page's own changes (docs/specs/undo-redo.md).
+// (docs/specs/inspector.md); undo and redo of the page's own changes (docs/specs/undo-redo.md);
+// the zoom menu's commands: zoom on the selection, the interface hidden (docs/specs/zoom-menu.md).
 import { attachControls, type KeyInput } from './board-controls.js';
 import type { BoardEditor } from './board-editor.js';
 import { BoardRenderer, boundsOf, type RenderStats } from './board-renderer.js';
 import {
+  fitRect,
   fitView,
+  openingView,
   pan,
   screenToBoard,
   zoomAt,
@@ -34,6 +37,10 @@ import { saveTitle, type BoardDescription } from '../api/client.js';
 /** How much − and + zoom, a press. */
 export const ZOOM_STEP = 1.25;
 
+// "Zoom sur la sélection": the screen pixels kept around the selection, and the largest zoom
+const SELECTION_MARGIN_PX = 48;
+const SELECTION_MAX_SCALE = 4;
+
 // The tools' shortcuts (letters, any case, without Ctrl)
 const TOOL_KEYS: Record<string, Tool> = { v: 'select', h: 'hand', r: 'rectangle' };
 
@@ -56,6 +63,8 @@ const TOOL_KEYS: Record<string, Tool> = { v: 'select', h: 'hand', r: 'rectangle'
  *   - setTool:   makes a tool the active one
  *   - zoomBy, zoomTo, fitAll: the view zoomed around the screen's centre by a factor, to a
  *                scale, or fitted to the board
+ *   - zoomToSelection: the selected bricks centred, as large as they fit (at most 400 %)
+ *   - setUiHidden: the title, the tools and the inspector hidden or shown again
  *   - rename:    the board's title saved; rejects, the title given back, when it is refused
  *   - edit:      sets a property of the bricks selected, one change per brick that differs
  *   - duplicate: copies the bricks selected, the copies selected; removeSelected: deletes them
@@ -83,6 +92,8 @@ export interface BoardEngine {
   zoomBy: (factor: number) => void;
   zoomTo: (scale: number) => void;
   fitAll: () => void;
+  zoomToSelection: () => void;
+  setUiHidden: (hidden: boolean) => void;
   rename: (title: string) => Promise<void>;
   edit: (property: InspectorProperty, value: number | boolean) => void;
   duplicate: () => void;
@@ -127,6 +138,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     save: 'saved',
     empty: board.count === 0,
     title: board.title,
+    uiHidden: false,
+    hasSelection: false,
   });
   // The title's revision last shown from the description, the title the API last gave, and
   // whether one is being saved (the description's title then waits for its new revision)
@@ -166,7 +179,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   limits = zoomLimits(boundsOf(board), renderer.viewport);
-  setView(fitView(boundsOf(board), renderer.viewport));
+  setView(openingView(boundsOf(board), renderer.viewport));
 
   // What the shell shows, read again from the description, the editor and the poll
   renderer.onShell = () => {
@@ -185,7 +198,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     });
     refreshInspector();
   };
-  renderer.onSelection = refreshInspector;
+  renderer.onSelection = () => {
+    shell.set({ hasSelection: selection.selected.size > 0 });
+    refreshInspector();
+  };
   renderer.onShell();
 
   // A pointer's place, as the tools read it
@@ -393,6 +409,18 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return false;
       }
 
+      // Ctrl+0: 100 % (the browser's zoom reset prevented); Ctrl+\ : the interface hidden or
+      // shown. The key's code too, for keyboards where the character differs (0 is à on AZERTY)
+      if (pressed.code === 'Digit0' || pressed.key === '0') {
+        zoomTo(1);
+        return true;
+      }
+
+      if (pressed.key === '\\' || pressed.code === 'Backslash') {
+        setUiHidden(!shell.get().uiHidden);
+        return true;
+      }
+
       if (letter === 'z' || letter === 'y') {
         revert(letter === 'z' && !pressed.shift ? 'undo' : 'redo');
         return true;
@@ -418,6 +446,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     if (pressed.shift && pressed.code === 'Digit1') {
       fitAll();
+      return true;
+    }
+
+    if (pressed.shift && pressed.code === 'Digit2') {
+      zoomToSelection();
       return true;
     }
 
@@ -447,6 +480,45 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   const fitAll = (): void => {
     setView(fitView(boundsOf(renderer.description), renderer.viewport));
     moved();
+  };
+
+  const zoomToSelection = (): void => {
+    let frame: { minX: number; minY: number; maxX: number; maxY: number } | undefined;
+
+    // At most MAX_SELECTED bricks, read once when asked
+    for (const key of selection.selected) {
+      const fields = editor.fieldsOf(key);
+
+      if (!fields) {
+        continue;
+      }
+
+      const maxX = fields.x + fields.width;
+      const maxY = fields.y + fields.height;
+      frame = frame
+        ? {
+            minX: Math.min(frame.minX, fields.x),
+            minY: Math.min(frame.minY, fields.y),
+            maxX: Math.max(frame.maxX, maxX),
+            maxY: Math.max(frame.maxY, maxY),
+          }
+        : { minX: fields.x, minY: fields.y, maxX, maxY };
+    }
+
+    if (!frame) {
+      return;
+    }
+
+    const fitted = fitRect(frame, renderer.viewport, SELECTION_MARGIN_PX, SELECTION_MAX_SCALE);
+    setView({
+      ...fitted,
+      scale: Math.min(Math.max(fitted.scale, limits.minScale), limits.maxScale),
+    });
+    moved();
+  };
+
+  const setUiHidden = (hidden: boolean): void => {
+    shell.set({ uiHidden: hidden });
   };
 
   const detach = attachControls(renderer.canvas, {
@@ -525,6 +597,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     zoomBy: zoomCentred,
     zoomTo,
     fitAll,
+    zoomToSelection,
+    setUiHidden,
     rename: async (title) => {
       const before = savedTitle;
       renaming = true;

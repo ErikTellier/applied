@@ -137,7 +137,9 @@ The shell is built as the interface's base:
      - the text field opens at once, so a key typed straight after the release goes into it;
      - the tool is Selection again.
    - It is drawn on top of the board: the live layer draws it after the chunks.
-5. **The zoom controls.**
+5. **The zoom controls.** _Replaced by `docs/specs/zoom-menu.md`: one pill opens a menu with − the
+   percent +, the Hand, "Tout voir", "Zoom sur la sélection", "Zoom à 100 %" (Ctrl+0) and
+   "Masquer l'interface"._
    - The percent shown is the view's scale × 100, rounded. It follows the view as it zooms by
      the wheel, a pinch or the buttons.
    - − and + zoom by a factor of 1.25 around the board's centre on the screen, within the zoom's

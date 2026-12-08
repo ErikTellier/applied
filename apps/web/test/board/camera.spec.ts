@@ -3,8 +3,10 @@
 // board, centred; moving follows the pointer; resizing keeps the centre.
 import {
   boardToScreen,
+  fitRect,
   fitView,
   MAX_SCALE,
+  openingView,
   pan,
   screenToBoard,
   visibleRect,
@@ -97,10 +99,10 @@ describe('zoom limits (criterion 2)', () => {
     expect(after.y).toBeCloseTo(before.y, 9);
   });
 
-  it('never let the smallest zoom pass the largest, on a tiny board', () => {
+  it('allow from half of 100 % on a board smaller than the screen, so it can open at 100 %', () => {
     const tiny: Rect = { minX: 0, minY: 0, maxX: 1, maxY: 1 };
 
-    expect(zoomLimits(tiny, viewport)).toEqual({ minScale: MAX_SCALE, maxScale: MAX_SCALE });
+    expect(zoomLimits(tiny, viewport)).toEqual({ minScale: 0.5, maxScale: MAX_SCALE });
   });
 
   it('allow from half the default zoom on an empty board', () => {
@@ -155,5 +157,51 @@ describe('a resized window (functionality 5)', () => {
     const smaller: Viewport = { width: 800, height: 600 };
 
     expect(screenToBoard(view, smaller, { x: 400, y: 300 })).toEqual({ x: 321, y: 654 });
+  });
+});
+
+describe('openingView', () => {
+  it('fits a board larger than the window, as fitView does', () => {
+    expect(openingView(bounds, viewport)).toEqual(fitView(bounds, viewport));
+  });
+
+  it('opens a small board at 100 %, centred on it, not blown up to fill the window', () => {
+    expect(openingView({ minX: 100, minY: 100, maxX: 300, maxY: 200 }, viewport)).toEqual({
+      centerX: 200,
+      centerY: 150,
+      scale: 1,
+    });
+  });
+
+  it('shows the origin at 100 % on an empty board', () => {
+    expect(openingView(undefined, viewport)).toEqual({ centerX: 0, centerY: 0, scale: 1 });
+  });
+});
+
+describe('fitRect (zoom-menu.md, "Zoom sur la sélection")', () => {
+  it('centres the rectangle, as large as it fits within the margin', () => {
+    const rect = { minX: 100, minY: 200, maxX: 300, maxY: 300 };
+    const view = fitRect(rect, viewport, 50, MAX_SCALE);
+
+    expect(view.centerX).toBe(200);
+    expect(view.centerY).toBe(250);
+    // The limiting side keeps exactly its margin
+    const shown = boardToScreen(view, viewport, { x: rect.minX, y: rect.minY });
+    const far = boardToScreen(view, viewport, { x: rect.maxX, y: rect.maxY });
+    expect(Math.min(shown.x, shown.y, viewport.width - far.x, viewport.height - far.y)).toBeCloseTo(
+      50,
+      6,
+    );
+  });
+
+  it('never zooms past its largest scale', () => {
+    expect(fitRect({ minX: 0, minY: 0, maxX: 10, maxY: 10 }, viewport, 48, 4).scale).toBe(4);
+  });
+
+  it('keeps a rectangle of no size at the largest scale, a window smaller than its margins too', () => {
+    expect(fitRect({ minX: 5, minY: 5, maxX: 5, maxY: 5 }, viewport, 48, 4).scale).toBe(4);
+    expect(
+      fitRect({ minX: 0, minY: 0, maxX: 100, maxY: 100 }, { width: 50, height: 50 }, 48, 4).scale,
+    ).toBeCloseTo(0.01, 9);
   });
 });

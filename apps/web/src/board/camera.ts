@@ -119,15 +119,60 @@ export function fitView(bounds: Rect | undefined, viewport: Viewport): View {
 }
 
 /**
+ * fitRect
+ *
+ * Args:
+ *   - rect:     the board rectangle to show
+ *   - viewport: the screen
+ *   - margin:   the screen pixels kept free around it on every side
+ *   - maxScale: the largest scale it may be shown at
+ *
+ * Returns: the view centring the rectangle, as large as it fits within the margin, at most
+ * maxScale (docs/specs/zoom-menu.md, "Zoom sur la sélection")
+ */
+export function fitRect(rect: Rect, viewport: Viewport, margin: number, maxScale: number): View {
+  const room = {
+    // A window narrower than its margins still shows the rectangle, at a pixel's room
+    width: Math.max(viewport.width - 2 * margin, 1),
+    height: Math.max(viewport.height - 2 * margin, 1),
+  };
+
+  return {
+    centerX: (rect.minX + rect.maxX) / 2,
+    centerY: (rect.minY + rect.maxY) / 2,
+    scale: Math.min(fitScale(rect, room), maxScale),
+  };
+}
+
+/**
+ * openingView
+ *
+ * Args:    bounds: the board's bounds, undefined for an empty board; viewport: the screen
+ * Returns: the view a page opens on: the whole board, centred, but never zoomed beyond 100 %.
+ * Purpose: a board of a few bricks would otherwise open blown up to fill the window (up to
+ * 10 000 %), its texts and borders huge; fitted at 100 % it opens as it was drawn. A board
+ * larger than the window is still fitted whole.
+ */
+export function openingView(bounds: Rect | undefined, viewport: Viewport): View {
+  const view = fitView(bounds, viewport);
+
+  return { ...view, scale: Math.min(view.scale, DEFAULT_SCALE) };
+}
+
+/**
  * zoomLimits
  *
  * Args:    bounds: the board's bounds, undefined for an empty board; viewport: the screen
- * Returns: from half the zoom that fits the whole board, to MAX_SCALE
+ * Returns: from half the opening zoom (the zoom that fits the whole board, 100 % at most), to
+ * MAX_SCALE
+ * Purpose: the floor follows the opening view, not the fit alone: on a board of a few bricks the
+ * fit is far above 100 %, and half of it would forbid the opening 100 % (and clamp the view back
+ * up to it at the first resize).
  */
 export function zoomLimits(bounds: Rect | undefined, viewport: Viewport): ZoomLimits {
   const fit = bounds ? fitScale(bounds, viewport) : DEFAULT_SCALE;
 
-  return { minScale: Math.min(fit * MIN_SCALE_OF_FIT, MAX_SCALE), maxScale: MAX_SCALE };
+  return { minScale: Math.min(fit, DEFAULT_SCALE) * MIN_SCALE_OF_FIT, maxScale: MAX_SCALE };
 }
 
 /**

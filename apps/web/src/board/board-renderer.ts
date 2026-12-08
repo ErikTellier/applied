@@ -45,7 +45,7 @@ import { BoardTexts } from './board-texts.js';
 import { cutPreview, loadPreview, TILE_PX } from './board-tiles.js';
 import { installBrickFont, type BrickFont } from './brick-font.js';
 import { orderBases } from './depth.js';
-import { fitView, visibleRect, type View, type Viewport } from './camera.js';
+import { openingView, visibleRect, type View, type Viewport } from './camera.js';
 import { createChunkLoader, type ChunkLoader, type LoadedChunk } from './chunk-load.js';
 import { nextChunks } from './chunk-queue.js';
 import { chunkKey, INSTANCE_BYTES } from './gpu-layout.js';
@@ -247,8 +247,8 @@ export class BoardRenderer {
       this.onShell();
     };
     this.editor.sync(board);
-    // The view the engine will set first: the whole board in the host
-    this.view = fitView(boundsOf(board), this.viewport);
+    // The view the engine will set first: the whole board in the host, at 100 % at most
+    this.view = openingView(boundsOf(board), this.viewport);
     this.stats = {
       mode: 'tiles',
       drawnSquares: 0,

@@ -23,7 +23,8 @@ export type SaveState = 'saved' | 'saving' | 'offline' | 'failed';
  * ShellState
  *
  * Usage:  what the shell shows. Fields: tool; zoom: the view's scale × 100, rounded; save; empty:
- * the board holds no brick; title: the board's.
+ * the board holds no brick; title: the board's; uiHidden: the title, the tools and the inspector
+ * hidden (docs/specs/zoom-menu.md); hasSelection: some bricks selected.
  */
 export interface ShellState {
   tool: Tool;
@@ -31,6 +32,8 @@ export interface ShellState {
   save: SaveState;
   empty: boolean;
   title: string;
+  uiHidden: boolean;
+  hasSelection: boolean;
 }
 
 /**
@@ -89,6 +92,27 @@ export class ShellStore {
  */
 export function zoomPercent(scale: number): number {
   return Math.round(scale * 100);
+}
+
+/**
+ * parseZoomPercent
+ *
+ * Args:    text: what the zoom menu's field holds
+ * Returns: the scale it asks for ("250", "250 %", "62,5%" give 2.5 and 0.625), undefined when it
+ * holds no positive number (docs/specs/zoom-menu.md, functionality 2)
+ */
+export function parseZoomPercent(text: string): number | undefined {
+  const match = /^\s*(\d+(?:[.,]\d+)?)\s*%?\s*$/.exec(text);
+
+  const digits = match?.[1];
+
+  if (digits === undefined) {
+    return undefined;
+  }
+
+  const percent = Number(digits.replace(',', '.'));
+
+  return percent > 0 ? percent / 100 : undefined;
 }
 
 /**

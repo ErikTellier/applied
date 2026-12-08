@@ -140,3 +140,55 @@ export const DeleteIcon = (): ReactElement => (
     <path d="M3 5h12M7 5V3.5h4V5M5 5l.8 9.5a1 1 0 0 0 1 .9h4.4a1 1 0 0 0 1-.9L13 5" />
   </Icon>
 );
+
+// The zoom menu's icons (docs/specs/zoom-menu.md, the design's canvas "Menu de zoom")
+export const ChevronIcon = ({ up = false }: { up?: boolean }): ReactElement => (
+  <Icon size={14} view={16} width={1.6}>
+    <path d={up ? 'M4 10l4-4 4 4' : 'M4 6l4 4 4-4'} />
+  </Icon>
+);
+
+export const HandIcon = (): ReactElement => (
+  <Icon size={16} view={16} width={1.4}>
+    <path d="M5.5 8V3.2a1 1 0 0 1 2 0V7M7.5 7V2.5a1 1 0 0 1 2 0V7M9.5 7V3.5a1 1 0 0 1 2 0V8.5M11.5 6a1 1 0 0 1 2 0v3a5 5 0 0 1-5 5h-.6a4 4 0 0 1-3.2-1.6L2.6 9.6a1 1 0 0 1 1.5-1.3L5.5 10" />
+  </Icon>
+);
+
+export const FitIcon = (): ReactElement => (
+  <Icon size={16} view={16} width={1.4}>
+    <path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" />
+  </Icon>
+);
+
+export const FitSelectionIcon = (): ReactElement => (
+  <Icon size={16} view={16} width={1.4}>
+    <rect x="4.5" y="4.5" width="7" height="7" rx="1" strokeDasharray="2 1.6" />
+    <path d="M2 5V2h3M11 2h3v3M14 11v3h-3M5 14H2v-3" />
+  </Icon>
+);
+
+export const ZoomActualIcon = (): ReactElement => (
+  <Icon size={16} view={16} width={1.4}>
+    <circle cx="7" cy="7" r="4.5" />
+    <path d="M10.5 10.5L14 14M5.5 7h3M7 5.5v3" />
+  </Icon>
+);
+
+export const HideIcon = (): ReactElement => (
+  <Icon size={16} view={16} width={1.4}>
+    <path d="M2 2l12 12M6.6 3.7A6.5 6.5 0 0 1 8 3.5c3.5 0 6 4.5 6 4.5a11 11 0 0 1-1.9 2.3M10.3 11.8A5.6 5.6 0 0 1 8 12.5C4.5 12.5 2 8 2 8a11 11 0 0 1 2.6-3" />
+  </Icon>
+);
+
+export const ShowIcon = (): ReactElement => (
+  <Icon size={16} view={16} width={1.4}>
+    <path d="M2 8s2.5-4.5 6-4.5S14 8 14 8s-2.5 4.5-6 4.5S2 8 2 8z" />
+    <circle cx="8" cy="8" r="1.8" />
+  </Icon>
+);
+
+export const CheckIcon = (): ReactElement => (
+  <Icon size={14} view={16} width={1.6}>
+    <path d="M3.5 8.5l3 3 6-7" />
+  </Icon>
+);
