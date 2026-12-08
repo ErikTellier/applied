@@ -51,6 +51,9 @@ export interface KeyInput {
  *   - key:     a key pressed on the board; whether it was taken (the browser's own action then
  *              prevented)
  *   - cursor:  the cursor to show when the view is not being dragged
+ *   - copy, cut: the browser's copy or cut on the board: the clipboard's text, or undefined when
+ *              there is nothing to copy (docs/specs/copy-paste.md)
+ *   - paste:   the browser's paste on the board, with the clipboard's text; whether it was taken
  */
 export interface ControlHandlers {
   pan: (dx: number, dy: number) => void;
@@ -63,6 +66,9 @@ export interface ControlHandlers {
   leave: () => void;
   key: (input: KeyInput) => boolean;
   cursor: () => string;
+  copy: () => string | undefined;
+  cut: () => string | undefined;
+  paste: (text: string) => boolean;
 }
 
 /**
@@ -205,6 +211,22 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
     }
   };
 
+  // The clipboard's events, sent to the canvas while it has the keyboard (a text open has its own)
+  const onCopy = (event: ClipboardEvent): void => {
+    const text = (event.type === 'cut' ? handlers.cut : handlers.copy)();
+
+    if (text !== undefined && event.clipboardData) {
+      event.clipboardData.setData('text/plain', text);
+      event.preventDefault();
+    }
+  };
+
+  const onPaste = (event: ClipboardEvent): void => {
+    if (handlers.paste(event.clipboardData?.getData('text/plain') ?? '')) {
+      event.preventDefault();
+    }
+  };
+
   const onBlur = (): void => {
     space = false;
     showCursor();
@@ -224,6 +246,9 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
   canvas.addEventListener('keydown', onKeyDown);
   canvas.addEventListener('keyup', onKeyUp);
   canvas.addEventListener('blur', onBlur);
+  canvas.addEventListener('copy', onCopy);
+  canvas.addEventListener('cut', onCopy);
+  canvas.addEventListener('paste', onPaste);
 
   return () => {
     canvas.removeEventListener('pointerdown', onPointerDown);
@@ -236,6 +261,9 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
     canvas.removeEventListener('keydown', onKeyDown);
     canvas.removeEventListener('keyup', onKeyUp);
     canvas.removeEventListener('blur', onBlur);
+    canvas.removeEventListener('copy', onCopy);
+    canvas.removeEventListener('cut', onCopy);
+    canvas.removeEventListener('paste', onPaste);
   };
 }
 

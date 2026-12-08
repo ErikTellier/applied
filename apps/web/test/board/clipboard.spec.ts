@@ -1,0 +1,134 @@
+// Bricks through the clipboard (docs/specs/copy-paste.md, criteria 1 to 3): written then read
+// back the same, in drawing order; a text not marked, of another version, broken or whose bricks
+// are all refused gives none; a paste keeps the layout, centred on the point, within the board's
+// extent; a text from elsewhere pasted as one brick holding it, grown to it, cut at 500.
+import { MAX_BRICK_SIDE, MAX_TEXT_LENGTH } from '@applied/contracts/brick';
+import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
+import {
+  CLIPBOARD_TYPE,
+  fromClipboard,
+  pasted,
+  pastedText,
+  toClipboard,
+} from '../../src/board/clipboard.js';
+import { CLICK_HEIGHT, CLICK_WIDTH } from '../../src/board/creation.js';
+import type { Measure } from '../../src/board/text-layout.js';
+
+const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
+  x: 0,
+  y: 0,
+  width: 100,
+  height: 50,
+  fill: 2,
+  border: 1,
+  dashed: true,
+  text: 'Un',
+  textSize: 2,
+  ...changes,
+});
+
+// Every character half a font size wide
+const measure: Measure = (text) => Array.from(text).length * 0.5;
+
+const refs = () => {
+  let n = 0;
+  return () => `p-${String((n += 1))}`;
+};
+
+describe('toClipboard and fromClipboard', () => {
+  it('write the bricks in drawing order and read them back the same', () => {
+    const one = brick({ x: 100, text: 'Un' });
+    const two = brick({ x: 300, y: 40, text: 'Deux' });
+    const three = brick({ x: 500, text: 'Trois' });
+    const text = toClipboard([
+      { key: 'n-1', fields: three },
+      { key: '#9', fields: two },
+      { key: '#2', fields: one },
+    ]);
+
+    expect(JSON.parse(text)).toMatchObject({ type: CLIPBOARD_TYPE, version: 1 });
+    expect(fromClipboard(text)).toEqual([one, two, three]);
+  });
+
+  it('give none for a text not marked, another version, broken JSON or bricks all refused', () => {
+    expect(fromClipboard('Bonjour')).toBeUndefined();
+    expect(fromClipboard('{"bricks": []')).toBeUndefined();
+    expect(fromClipboard(JSON.stringify({ bricks: [brick()] }))).toBeUndefined();
+    expect(
+      fromClipboard(JSON.stringify({ type: CLIPBOARD_TYPE, version: 2, bricks: [brick()] })),
+    ).toBeUndefined();
+    expect(
+      fromClipboard(
+        JSON.stringify({ type: CLIPBOARD_TYPE, version: 1, bricks: [{ x: 1 }, 'brique'] }),
+      ),
+    ).toBeUndefined();
+
+    // A brick refused left out, the others kept
+    expect(
+      fromClipboard(
+        JSON.stringify({
+          type: CLIPBOARD_TYPE,
+          version: 1,
+          bricks: [brick({ fill: 99 }), brick({ text: 'Gardée' })],
+        }),
+      ),
+    ).toEqual([brick({ text: 'Gardée' })]);
+  });
+});
+
+describe('pasted', () => {
+  it('keeps the layout and the order, the centre of the group at the point', () => {
+    const bricks = [brick({ x: 0, y: 0 }), brick({ x: 200, y: 100, width: 100, height: 100 })];
+    // The group: (0, 0) to (300, 200), its centre (150, 100)
+    const made = pasted(bricks, { x: 1_150, y: 2_100 }, refs());
+
+    expect(made).toEqual([
+      { op: 'create', ref: 'p-1', brick: { ...bricks[0], x: 1_000, y: 2_000 } },
+      { op: 'create', ref: 'p-2', brick: { ...bricks[1], x: 1_200, y: 2_100 } },
+    ]);
+    expect(pasted([], { x: 0, y: 0 }, refs())).toEqual([]);
+  });
+
+  it('shifts the group within the board’s extent near its edges', () => {
+    const bricks = [brick({ x: 0, y: 0 }), brick({ x: 400, y: 0 })];
+    const last = BOARD_EXTENT - MAX_BRICK_SIDE;
+
+    const right = pasted(bricks, { x: BOARD_EXTENT, y: 0 }, refs());
+    expect(right.map((made) => made.brick.x)).toEqual([last - 400, last]);
+
+    const left = pasted(bricks, { x: -BOARD_EXTENT, y: -BOARD_EXTENT }, refs());
+    expect(left.map((made) => [made.brick.x, made.brick.y])).toEqual([
+      [-BOARD_EXTENT, -BOARD_EXTENT],
+      [-BOARD_EXTENT + 400, -BOARD_EXTENT],
+    ]);
+  });
+});
+
+describe('pastedText', () => {
+  it('makes one brick as a click draws it, holding the text, centred, grown to its lines', () => {
+    const short = pastedText('Bonjour', { x: 500, y: 300 }, refs(), measure);
+    expect(short).toMatchObject({
+      op: 'create',
+      ref: 'p-1',
+      brick: {
+        x: 500 - CLICK_WIDTH / 2,
+        y: 300 - CLICK_HEIGHT / 2,
+        width: CLICK_WIDTH,
+        height: CLICK_HEIGHT,
+        text: 'Bonjour',
+      },
+    });
+
+    const long = pastedText('mot '.repeat(60), { x: 0, y: 0 }, refs(), measure);
+    const height = long?.brick.height ?? 0;
+    expect(height).toBeGreaterThan(CLICK_HEIGHT);
+    expect(long?.brick.y).toBe(-height / 2);
+  });
+
+  it('cuts a text at 500 code points, keeps its line breaks, and pastes no spaces alone', () => {
+    const made = pastedText('é'.repeat(600), { x: 0, y: 0 }, refs(), measure);
+    expect(Array.from(made?.brick.text ?? '')).toHaveLength(MAX_TEXT_LENGTH);
+    expect(pastedText('a\r\nb', { x: 0, y: 0 }, refs(), measure)?.brick.text).toBe('a\nb');
+    expect(pastedText('  \n ', { x: 0, y: 0 }, refs(), measure)).toBeUndefined();
+  });
+});

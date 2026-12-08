@@ -3,7 +3,8 @@
 // Ctrl and the wheel or a pinch zoom toward the pointer, Space and a left drag or a middle drag
 // drag the view, a left drag goes to the selection, the keys too; with the Hand tool, a left drag
 // drags the view (interface-shell.md); the wheel's zoom is the same for the same distance whatever
-// its unit.
+// its unit. The browser's copy, cut and paste on the board go to the engine
+// (docs/specs/copy-paste.md).
 import {
   attachControls,
   wheelFactor,
@@ -30,6 +31,9 @@ function setup(hand = false) {
     leave: vi.fn(),
     key: vi.fn((input: KeyInput) => input.key === 'Escape'),
     cursor: vi.fn(() => 'default'),
+    copy: vi.fn((): string | undefined => 'copié'),
+    cut: vi.fn((): string | undefined => undefined),
+    paste: vi.fn((text: string) => text !== ''),
   } satisfies ControlHandlers;
   const detach = attachControls(canvas, handlers);
   const pointer = (type: string, x: number, y: number, init: PointerEventInit = {}): void => {
@@ -223,5 +227,37 @@ describe('wheelScroll', () => {
       dx: 40,
       dy: 0,
     });
+  });
+
+  it('gives the clipboard’s copy, cut and paste to the engine, the default prevented when taken', () => {
+    const { canvas, handlers } = setup();
+    // A clipboard event with its data, as the browser sends it (jsdom has none)
+    const clipboard = (type: string, text = ''): { event: Event; data: Map<string, string> } => {
+      const data = new Map([['text/plain', text]]);
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'clipboardData', {
+        value: {
+          setData: (format: string, value: string) => data.set(format, value),
+          getData: (format: string) => data.get(format) ?? '',
+        },
+      });
+      canvas.dispatchEvent(event);
+      return { event, data };
+    };
+
+    const copied = clipboard('copy');
+    expect(handlers.copy).toHaveBeenCalledTimes(1);
+    expect(copied.data.get('text/plain')).toBe('copié');
+    expect(copied.event.defaultPrevented).toBe(true);
+
+    // Nothing to cut: the browser's own
+    const cut = clipboard('cut');
+    expect(handlers.cut).toHaveBeenCalledTimes(1);
+    expect(cut.event.defaultPrevented).toBe(false);
+
+    const pasted = clipboard('paste', 'Bonjour');
+    expect(handlers.paste).toHaveBeenCalledWith('Bonjour');
+    expect(pasted.event.defaultPrevented).toBe(true);
+    expect(clipboard('paste').event.defaultPrevented).toBe(false);
   });
 });

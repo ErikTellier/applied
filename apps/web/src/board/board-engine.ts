@@ -23,6 +23,8 @@ import {
   type InspectorProperty,
   type Picked,
 } from './inspector-edits.js';
+import { fromClipboard, pasted, pastedText, toClipboard } from './clipboard.js';
+import { MAX_SELECTED } from './hit-test.js';
 import type { History } from './history.js';
 import { InspectorStore, inspectorStateOf } from './inspector-state.js';
 import type { PointerInput, Selection } from './selection.js';
@@ -58,6 +60,9 @@ const TOOL_KEYS: Record<string, Tool> = { v: 'select', h: 'hand', r: 'rectangle'
  *   - edit:      sets a property of the bricks selected, one change per brick that differs
  *   - duplicate: copies the bricks selected, the copies selected; removeSelected: deletes them
  *   - undo, redo: the last step undone, or redone; its bricks selected
+ *   - copy, cut, paste: the clipboard's text of the bricks selected (cut: then deleted), or the
+ *                bricks (or a text) of a clipboard's text pasted under the pointer
+ *                (docs/specs/copy-paste.md)
  *   - focus:     gives the keyboard back to the board
  *   - stop:      removes the controls and the canvas, frees the GPU
  */
@@ -84,6 +89,9 @@ export interface BoardEngine {
   removeSelected: () => void;
   undo: () => void;
   redo: () => void;
+  copy: () => string | undefined;
+  cut: () => string | undefined;
+  paste: (text: string) => boolean;
   focus: () => void;
   stop: () => void;
 }
@@ -300,6 +308,65 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     selection.selectOnly(reverted.keys.filter((key) => editor.fieldsOf(key)));
   };
 
+  // The bricks selected as the clipboard's text; nothing during a gesture or with none selected
+  const copy = (): string | undefined => {
+    const bricks = picked();
+
+    if (creation.busy || selection.busy || bricks.length === 0) {
+      return undefined;
+    }
+
+    return toClipboard(bricks);
+  };
+
+  // A copy, then the bricks deleted, one step
+  const cut = (): string | undefined => {
+    const text = copy();
+
+    if (text !== undefined) {
+      selection.deleteSelected();
+    }
+
+    return text;
+  };
+
+  // The bricks of the clipboard (or a text from elsewhere, as one brick) created under the
+  // pointer, or at the view's centre; selected alone, one step
+  const paste = (text: string): boolean => {
+    if (creation.busy || selection.busy) {
+      return false;
+    }
+
+    const at = pointer
+      ? screenToBoard(view, renderer.viewport, pointer.point)
+      : { x: view.centerX, y: view.centerY };
+    const bricks = fromClipboard(text);
+    const changes = bricks
+      ? pasted(bricks.slice(0, MAX_SELECTED), at, nextRef)
+      : [pastedText(text, at, nextRef, renderer.measure)].flatMap((made) => (made ? [made] : []));
+
+    if (changes.length === 0) {
+      return false;
+    }
+
+    // An open text closed first: its step ends, the paste makes its own
+    selection.close();
+
+    try {
+      history.apply(changes);
+    } catch {
+      // Refused: nothing pasted
+      return false;
+    }
+
+    if (shell.get().tool === 'rectangle') {
+      setTool('select');
+    }
+
+    selection.selectOnly(changes.map((change) => change.ref));
+    return true;
+  };
+
   const key = (pressed: KeyInput): boolean => {
     const tool = shell.get().tool;
     const letter = pressed.key.toLowerCase();
@@ -308,6 +375,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       if (letter === 'd' && !pressed.shift) {
         duplicate();
         return true;
+      }
+
+      // The browser's copy, cut and paste: their events follow (onCopy, onPaste)
+      if (letter === 'c' || letter === 'x' || letter === 'v') {
+        return false;
       }
 
       if (letter === 'z' || letter === 'y') {
@@ -408,6 +480,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
     key,
     cursor: () => cursorOf(shell.get().tool, selection.cursor),
+    copy,
+    cut,
+    paste,
   });
 
   return {
@@ -465,6 +540,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     redo: () => {
       revert('redo');
     },
+    copy,
+    cut,
+    paste,
     focus: () => {
       renderer.canvas.focus({ preventScroll: true });
     },

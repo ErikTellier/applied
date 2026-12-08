@@ -69,7 +69,7 @@ export function inspectorEdits(
 
 // A brick's place in the drawing order: the baked by id (their chunks' order aside), then those
 // of this page, by their reference
-function drawingOrder(a: Picked, b: Picked): number {
+export function drawingOrder(a: Picked, b: Picked): number {
   const [idA, idB] = [target(a.key), target(b.key)];
 
   if (typeof idA === 'number' && typeof idB === 'number') {

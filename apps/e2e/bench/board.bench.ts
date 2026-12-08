@@ -1827,3 +1827,155 @@ test('html-texts.md 8: the texts in HTML at zoom 100 % on 1 000 000', async ({
     await putBack(page, BENCH_1M, near);
   }
 });
+
+/**
+ * pasteFrames
+ *
+ * Args:    page: a page opened with ?stats, every chunk loaded, the view still; keys: the bricks
+ *          to copy
+ * Returns: the frames of PLAY_MS while they are selected, copied through the browser's copy
+ * event, then pasted through its paste event halfway, under the pointer at the screen's centre
+ * (docs/specs/copy-paste.md, criterion 8); the bricks copied and pasted, the paste's time in the
+ * event, the frame after it, and whether the copies were drawn at that frame
+ */
+async function pasteFrames(
+  page: Page,
+  keys: string[],
+): Promise<{
+  frames: number[];
+  copied: number;
+  pasted: number;
+  pasteMs: number;
+  nextFrameMs: number;
+  drawnNext: boolean;
+}> {
+  return page.evaluate(
+    async ([duration, keys]) => {
+      const hooks = window as unknown as {
+        __board: Editor;
+        __selection: SelectionHook & { selectOnly: (keys: string[]) => void };
+      };
+      const editor = hooks.__board;
+      const selection = hooks.__selection;
+      const canvas = document.querySelector('canvas');
+
+      if (!canvas) {
+        throw new Error('No canvas');
+      }
+
+      const rect = canvas.getBoundingClientRect();
+      canvas.dispatchEvent(
+        new PointerEvent('pointermove', {
+          pointerId: 1,
+          clientX: rect.left + rect.width / 2,
+          clientY: rect.top + rect.height / 2,
+          bubbles: true,
+        }),
+      );
+      canvas.focus();
+      selection.selectOnly(keys);
+      const clipboard = (type: string, data: DataTransfer): void => {
+        canvas.dispatchEvent(
+          new ClipboardEvent(type, { clipboardData: data, bubbles: true, cancelable: true }),
+        );
+      };
+      const copied = new DataTransfer();
+      clipboard('copy', copied);
+      const text = copied.getData('text/plain');
+      const copiedCount = text ? (JSON.parse(text) as { bricks: unknown[] }).bricks.length : 0;
+
+      let pasteMs = 0;
+      let nextFrameMs = 0;
+      let drawnNext = false;
+      let pastedAt: { edits: number; frame: number } | undefined;
+      const frames = await new Promise<number[]>((resolve) => {
+        const recorded: number[] = [];
+        requestAnimationFrame((first) => {
+          let last = first;
+          const tick = (now: number): void => {
+            recorded.push(now - last);
+            last = now;
+
+            if (pastedAt && recorded.length === pastedAt.frame + 2) {
+              nextFrameMs = recorded[recorded.length - 1] ?? 0;
+              drawnNext = editor.drawnEdits >= pastedAt.edits;
+            }
+
+            if (!pastedAt && now - first >= duration / 2) {
+              const data = new DataTransfer();
+              data.setData('text/plain', text);
+              const start = performance.now();
+              clipboard('paste', data);
+              pasteMs = performance.now() - start;
+              pastedAt = { edits: editor.edits, frame: recorded.length - 1 };
+            }
+
+            if (now - first >= duration) {
+              resolve(recorded);
+            } else {
+              requestAnimationFrame(tick);
+            }
+          };
+          requestAnimationFrame(tick);
+        });
+      });
+
+      return {
+        frames,
+        copied: copiedCount,
+        pasted: selection.selected.size,
+        pasteMs,
+        nextFrameMs,
+        drawnNext,
+      };
+    },
+    [PLAY_MS, keys] as const,
+  );
+}
+
+test('copy-paste.md 8: 1 000 copied and pasted on 1 000 000', async ({ page }, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+  const stat = async (name: string, attribute: string): Promise<number> =>
+    Number(await page.locator(`[data-stat="${name}"]`).getAttribute(attribute));
+
+  // Zoomed ten times on the centre, about 10 000 bricks on screen
+  await page.mouse.move(640, 400);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -ZOOM_TEN_TIMES_PX);
+  await page.keyboard.up('Control');
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(500);
+  const near = await nearestBricks(
+    BENCH_1M,
+    await stat('center', 'data-x'),
+    await stat('center', 'data-y'),
+    LIVE_BATCH,
+  );
+  const measured = await pasteFrames(
+    page,
+    near.map((placed) => `#${String(placed.id)}`),
+  );
+
+  try {
+    const frames = summarize(measured.frames);
+    record(
+      testInfo,
+      `copy-paste 8. 1 000 000: ${String(measured.copied)} copied, then pasted`,
+      `${describeFrames(frames)}, paste ${measured.pasteMs.toFixed(1)} ms in its event, the frame after it ${measured.nextFrameMs.toFixed(1)} ms, ${String(measured.pasted)} copies ${measured.drawnNext ? '' : 'not '}drawn at the next frame`,
+    );
+    expectSmooth(frames);
+    expect.soft(measured.copied).toBe(LIVE_BATCH);
+    expect.soft(measured.pasted).toBe(LIVE_BATCH);
+    expect.soft(measured.drawnNext).toBe(true);
+  } finally {
+    // The copies deleted, saved and baked
+    await page.evaluate(() => {
+      (
+        window as unknown as { __selection: { deleteSelected: () => void } }
+      ).__selection.deleteSelected();
+    });
+    await putBack(page, BENCH_1M, []);
+  }
+});
