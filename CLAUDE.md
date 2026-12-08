@@ -1,0 +1,81 @@
+# applied
+
+A whiteboard that must stay fluid with a million objects ("bricks"). The engine comes first;
+editing, then collaboration, are built on it. Strategy: push the engine as far as wanted, then
+refactor.
+
+## Layout
+
+- `apps/api`: NestJS API on PostgreSQL (TypeORM, raw SQL). The board domain is `src/board/`:
+  the store, the change log, the baking of chunks and of the preview. Migrations are in
+  `migrations/` and run at startup.
+- `apps/web`: React + Vite front. The engine is `src/board/` (PixiJS v8, WebGL 2). Its logic is
+  kept apart from PixiJS so it can be unit tested without a GPU. UI components are in `src/ui/`.
+- `packages/contracts`: binary formats and codecs shared by the API and the front. The front
+  reads its sources directly, so it needs no build.
+- `apps/e2e`: Playwright end-to-end tests (`tests/`) and the benchmark (`bench/`).
+- `docs/specs/`: one spec per feature. `docs/bench/<date>.md`: the benchmark's results.
+
+## Commands
+
+All commands run from the root. Every command that needs the database runs `pnpm bootstrap`
+first. Bootstrap creates `.env` from `.env.example` if it is missing, then starts PostgreSQL
+with Docker Compose unless it already answers. It is idempotent and takes about 0.5 s when all
+is up.
+
+| Need                                           | Command                                              | Time               |
+| ---------------------------------------------- | ---------------------------------------------------- | ------------------ |
+| Run the app                                    | `pnpm dev` (front http://localhost:4311, API :4310)  | ~15 s              |
+| Fast feedback after a change                   | `pnpm check` (prettier, typecheck, lint, unit tests) | ~15 s, <1 s cached |
+| Everything before a commit                     | `pnpm check:full` (check + integration + e2e)        | ~75 s              |
+| Integration tests (API + PostgreSQL)           | `pnpm test:int`                                      | ~30 s              |
+| E2E, all                                       | `pnpm test:e2e`                                      | ~70 s              |
+| E2E, only specs touched by uncommitted changes | `pnpm test:e2e:changed`                              | less               |
+| E2E, one file                                  | `pnpm test:e2e -- tests/board-text.spec.ts`          |                    |
+| Fill the dev board                             | `pnpm seed --count 100000 [--seed 2]`                |                    |
+| Benchmark (Edge, headed, window visible)       | `pnpm bench`                                         | minutes            |
+| Format                                         | `pnpm format`                                        |                    |
+
+- Docker Desktop must be running. If it is not, bootstrap says so; ask the user to start it.
+- The e2e suite runs on `E2E_WORKERS` workers (default 6). Each worker has its own stand: an API
+  on port 4340 + 2i, a front on 4341 + 2i and a database `applied_e2e_<i>`. A file's tests run in
+  turn on their worker's board. Specs import `E2E` from `servers.ts`, which is the current
+  worker's stand. Tests run against the **built** API and front (`vite preview`), and turbo
+  builds them first.
+- The benchmark uses its own stands (ports 4330–4333, databases `applied_bench_10k` and
+  `applied_bench_1m`), seeded once and kept between runs.
+- The front's stats overlay: add `?stats` to the URL (frame time, bricks on screen, and so on).
+
+## Verifying a change
+
+1. After each edit, run `pnpm check`.
+2. For an engine, UI or API change, look at it in the running app: open it in the Browser pane
+   with preview_start `dev` and drive it (draw with `r` and a drag, select, and so on).
+3. Before committing, run `pnpm check:full`. For a change on a hot path (rendering, selection,
+   loading, saving), also run the relevant bench scenarios. Bench figures are a 16.7 ms median
+   frame and under about 1 % dropped frames at 1 000 000 bricks.
+
+## Conventions
+
+- **Language:** code, comments, specs and commits are in English. The UI's texts are in French
+  ("Tableau sans titre", "Réessayer").
+- **Specs first:** a feature starts as `docs/specs/<name>.md`, with Status, Depends on,
+  Objective, Use cases, Key functionality, Technical requirements and design, Acceptance
+  criteria, Out of scope, Open questions and Validation. It is approved by the user before it is
+  built. An "As built" section records the differences once it is done.
+- **Comments:** every file opens with a comment saying what it is and why. Exported functions
+  carry a block with `Args:`, `Returns:` and `Purpose:` (see existing files). Comments say why,
+  in full sentences.
+- **Performance is a feature:** no per-frame allocation on hot paths, data in typed arrays
+  (columns) rather than objects, and nothing uploaded to the GPU when nothing changed. Measure
+  before and after with the bench, and record the figures in the commit message.
+- **Commits:** a title `Feature: what it does, in words` (for example "Copy, cut and paste:
+  bricks through the system clipboard"), a list of what was built and why, the figures measured,
+  then `Spec: docs/specs/<name>.md`.
+
+## Known issues
+
+- The baker sometimes logs `could not serialize access due to concurrent update` (in the API's
+  unit tests and in e2e). The tests pass anyway. It has not been investigated.
+- `board-history.spec.ts` (~48 s) sets the e2e suite's duration. Splitting it would shorten the
+  run.

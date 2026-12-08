@@ -1,7 +1,7 @@
 // What the end-to-end tests and the benchmark run against: their own APIs and fronts, on their own
-// ports, each on its own database (<POSTGRES_DB>_e2e, and one a board for the benchmark, next to
-// the development one, never touching its board), reached with the root .env. Shared by both
-// Playwright configs.
+// ports, each on its own database (<POSTGRES_DB>_e2e_<i>, one a worker, and one a board for the
+// benchmark, next to the development one, never touching its board), reached with the root .env.
+// Shared by both Playwright configs.
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -42,8 +42,37 @@ function stand(database: string, apiPort: string, webPort: string): Stand {
   };
 }
 
-/** The end-to-end tests' stand: its board seeded afresh at every run. */
-export const E2E = stand(`${DEVELOPMENT_DATABASE}_e2e`, '4320', '4321');
+/**
+ * How many workers run the end-to-end files at once, each on its own stand: E2E_WORKERS, else
+ * 6 (past that the run is as long as its longest file). One file's tests still run in turn, on
+ * their worker's board.
+ */
+export const E2E_WORKERS = Math.max(1, Number(process.env['E2E_WORKERS'] ?? 6) || 6);
+
+// The first stand's ports: worker i takes API 4340 + 2i and front 4341 + 2i (the benchmark's
+// stands are on 4330 to 4333)
+const E2E_FIRST_PORT = 4340;
+
+/**
+ * e2eStand
+ *
+ * Args:    index: the worker's parallel index, 0 to E2E_WORKERS - 1
+ * Returns: that worker's stand: <POSTGRES_DB>_e2e_<index> and its own two ports
+ */
+function e2eStand(index: number): Stand {
+  const api = E2E_FIRST_PORT + 2 * index;
+
+  return stand(`${DEVELOPMENT_DATABASE}_e2e_${String(index)}`, String(api), String(api + 1));
+}
+
+/** Every worker's stand, started by the config before the tests: each board seeded afresh. */
+export const E2E_STANDS = Array.from({ length: E2E_WORKERS }, (_, index) => e2eStand(index));
+
+/**
+ * The stand of the worker this code runs in (Playwright sets TEST_PARALLEL_INDEX in each worker,
+ * before the config and the tests are loaded there); the first one outside a worker.
+ */
+export const E2E = e2eStand(Number(process.env['TEST_PARALLEL_INDEX'] ?? 0));
 
 /** The board the end-to-end path runs on (criterion 10). */
 export const E2E_SQUARES = 1_000;
