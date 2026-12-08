@@ -3,8 +3,11 @@
 // brick selected alone, the common frame of several, the selection rectangle; the border of a
 // brick whose text is open (docs/specs/text-editing.md); the brick being drawn with the Rectangle
 // tool, as it will be (docs/specs/interface-shell.md). In screen pixels
-// over the board, the same at any zoom: one PixiJS Graphics, built again only when the
-// selection, the bricks or the view changed; the size label a Text in Inter.
+// over the board, the same at any zoom: two PixiJS Graphics, built again only when the
+// selection, the bricks or the view changed; the size label a Text in Inter. The selected
+// bricks' frames have their own Graphics, which a drag or a pan only moves: PixiJS lays a
+// stroke's triangles out again whenever its Graphics changes, and the thousand frames of a drag
+// cost 7 ms a frame laid out again (docs/specs/selection.md, As built).
 import { Container, Graphics, Text } from 'pixi.js';
 import { BORDER_WIDTHS, BRICK_BORDER_COLOR, BRICK_FILLS } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
@@ -40,6 +43,9 @@ const LABEL_FONT_PX = 11;
 // The selection rectangle's fill opacity
 const RECT_ALPHA = 0.08;
 
+// Two places closer than this, in pixels, are the same: a frame moved with the others
+const SAME_PX = 1e-6;
+
 /**
  * OverlayBricks
  *
@@ -59,6 +65,10 @@ export interface OverlayBricks {
 export class SelectionOverlay {
   readonly layer = new Container();
   private readonly graphics = new Graphics();
+  // The frames, and the rectangles and corners they were built with (x, y, width, height each)
+  private readonly frames = new Graphics();
+  private framesBuilt = new Float64Array(0);
+  private framesRadius = Number.NaN;
   private readonly label = new Container();
   private readonly labelBack = new Graphics();
   private readonly labelText = new Text({
@@ -69,7 +79,7 @@ export class SelectionOverlay {
 
   constructor(onFont: () => void) {
     this.label.addChild(this.labelBack, this.labelText);
-    this.layer.addChild(this.graphics, this.label);
+    this.layer.addChild(this.frames, this.graphics, this.label);
     this.label.visible = false;
     // The label in Inter once loaded (the bricks load it too)
     void document.fonts.load(`${String(LABEL_FONT_PX)}px Inter`).then(() => {
@@ -169,17 +179,7 @@ export class SelectionOverlay {
       }
     }
 
-    for (const rect of frames) {
-      frame(g, rect, frameRadius);
-    }
-
-    if (frames.length > 1) {
-      const minX = Math.min(...frames.map((rect) => rect.x));
-      const minY = Math.min(...frames.map((rect) => rect.y));
-      const maxX = Math.max(...frames.map((rect) => rect.x + rect.width));
-      const maxY = Math.max(...frames.map((rect) => rect.y + rect.height));
-      frame(g, { x: minX, y: minY, width: maxX - minX, height: maxY - minY }, frameRadius);
-    }
+    this.drawFrames(frames, frameRadius);
 
     const alone = selection.alone === undefined ? undefined : bricks.fieldsOf(selection.alone);
 
@@ -219,6 +219,40 @@ export class SelectionOverlay {
 
     this.layer.visible = any;
     return any;
+  }
+
+  // Each frame, and the common frame of several: the Graphics moved when every frame moved by the
+  // same offset since it was built, its size and corners the same (a drag, a pan); built again
+  // otherwise
+  private drawFrames(frames: ScreenRect[], radius: number): void {
+    const moved = radius === this.framesRadius ? framesMoved(this.framesBuilt, frames) : undefined;
+
+    if (moved) {
+      this.frames.position.set(moved.x, moved.y);
+      return;
+    }
+
+    const g = this.frames.clear();
+    this.frames.position.set(0, 0);
+    this.framesRadius = radius;
+    this.framesBuilt = new Float64Array(frames.length * 4);
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+
+    frames.forEach((rect, i) => {
+      this.framesBuilt.set([rect.x, rect.y, rect.width, rect.height], i * 4);
+      frame(g, rect, radius);
+      minX = Math.min(minX, rect.x);
+      minY = Math.min(minY, rect.y);
+      maxX = Math.max(maxX, rect.x + rect.width);
+      maxY = Math.max(maxY, rect.y + rect.height);
+    });
+
+    if (frames.length > 1) {
+      frame(g, { x: minX, y: minY, width: maxX - minX, height: maxY - minY }, radius);
+    }
   }
 
   // The eight handles, centred on the frame's line, its corners and the middles of its sides
@@ -261,7 +295,41 @@ export class SelectionOverlay {
   }
 }
 
-interface ScreenRect {
+/**
+ * framesMoved
+ *
+ * Args:    built: the frames' rectangles a Graphics was built with (x, y, width, height each, in
+ *          pixels); frames: the rectangles now, in the same order
+ * Returns: the offset that moves every built rectangle onto the one now, their sizes the same;
+ *          undefined when there is none (a frame resized, added, removed) or no frame
+ */
+export function framesMoved(
+  built: Float64Array,
+  frames: readonly ScreenRect[],
+): { x: number; y: number } | undefined {
+  const first = frames[0];
+
+  if (!first || frames.length * 4 !== built.length) {
+    return undefined;
+  }
+
+  const dx = first.x - (built[0] ?? 0);
+  const dy = first.y - (built[1] ?? 0);
+  const same = frames.every((rect, i) => {
+    const at = i * 4;
+    return (
+      Math.abs(rect.x - (built[at] ?? 0) - dx) < SAME_PX &&
+      Math.abs(rect.y - (built[at + 1] ?? 0) - dy) < SAME_PX &&
+      Math.abs(rect.width - (built[at + 2] ?? 0)) < SAME_PX &&
+      Math.abs(rect.height - (built[at + 3] ?? 0)) < SAME_PX
+    );
+  });
+
+  return same ? { x: dx, y: dy } : undefined;
+}
+
+/** A rectangle on the screen, in CSS pixels. */
+export interface ScreenRect {
   x: number;
   y: number;
   width: number;

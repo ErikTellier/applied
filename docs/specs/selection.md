@@ -166,6 +166,21 @@ Where the build departs from the design above, the departures in short:
   frames while loading) drops 2 frames in some runs, before A3 as after (docs/bench/2026-12-07.md).
 - The end-to-end helper `viewAt` waits for every chunk loaded rather than for E2E_SQUARES drawn:
   the tests' own bricks are on the board too.
+- **The frames have a Graphics of their own, moved rather than built again** (2026-12-08). A
+  thousand rounded rectangles cost under 1 ms to describe, but PixiJS lays their strokes out in
+  triangles at the render (`buildLine`, `buildContextBatches`, then the batch's attributes packed),
+  whenever the Graphics changed: dragging 1 000 selected bricks at 100 % on 1 000 000, a CPU
+  profile of 10 s gave 5.8 s to `gl.render`, 4.3 s of it laying out the overlay and 1.25 s
+  packing it, the frame's `draw()` 25.7 ms a frame under the profiler; 0.5 to 7.9 % of the frames
+  dropped (html-texts.md, criterion 8). At a tenth of the zoom (criterion 10) the corners are a
+  tenth as round, far fewer triangles: 0.2 % dropped. Now each frame and the common frame are in
+  their own Graphics, the halo, the open text's border, the handles, the brick drawn and the
+  selection rectangle in the other; when every frame moved by the same offset since it was built,
+  their sizes and corners the same (a drag, a pan: `framesMoved`), the Graphics is only moved.
+  A zoom, a resize, or a brick added to or removed from the selection builds it again. The same
+  drag then: `gl.render` 0.36 s in 10 s, `draw()` 1.6 to 1.9 ms a frame, 0.2 to 0.3 % dropped.
+  The chunks' buffers sent again and the live mesh's upload, also suspected, are not the cost:
+  every `bufferSubData` together is 0.03 s in those 10 s once the frames are moved.
 
 ## Acceptance criteria
 
