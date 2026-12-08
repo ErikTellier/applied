@@ -6,7 +6,8 @@
 // moves around zoom 100 %, the texts drawn (brick.md, 9); the bytes transferred, the GPU and
 // JavaScript memory, the size of the JavaScript loaded first; bricks changed through
 // `window.__board` while the frames are measured, and the time their bake takes; the pointer
-// hovering the bricks, then dragging a thousand selected (criterion 10 of docs/specs/selection.md).
+// hovering the bricks, then dragging a thousand selected (criterion 10 of docs/specs/selection.md);
+// a character typed every frame into a brick, growing it (criterion 8 of docs/specs/text-editing.md).
 // Each opening is measured SAMPLES times, its median held to the threshold. Its figures are
 // appended to docs/bench/<date>.md. Each board has its own stand (servers.ts), seeded only when
 // its database holds another one.
@@ -1122,5 +1123,184 @@ test('selection.md 10: hovering and dragging 1 000 selected on 1 000 000', async
     expect.soft(measured.dragMissed).toBe(0);
   } finally {
     await putBack(page, BENCH_1M, measured.places);
+  }
+});
+
+/**
+ * Typed
+ *
+ * Usage:  what typingFrames measured: the frames while a character was typed every frame, the
+ * changes not drawn at the frame after them, the brick's height before and after.
+ */
+interface Typed {
+  frames: number[];
+  changes: number;
+  missed: number;
+  height: number;
+  grown: number;
+}
+
+// The text typed into the brick, a character a frame; cut back to its first TYPED_KEEP characters
+// once TYPED_MOST long, the brick's text holding MAX_TEXT_LENGTH (500) at most
+const TYPED = 'Service de paiement en ligne ';
+const TYPED_MOST = 480;
+const TYPED_KEEP = 400;
+
+/**
+ * typingFrames
+ *
+ * Args:    page: a page opened with ?stats, a brick's text open in its field
+ * Returns: the frames of PLAY_MS while a character is typed into the field every frame (an
+ * input event, as the browser sends for a key), the brick growing; whether each change was drawn
+ * at the frame after it
+ */
+async function typingFrames(page: Page, key: string): Promise<Typed> {
+  return page.evaluate(
+    async (options) => {
+      const editor = (
+        window as unknown as {
+          __board: Editor & { fieldsOf: (key: string) => { height: number } | undefined };
+        }
+      ).__board;
+      const field = document.querySelector('textarea');
+
+      if (!field) {
+        throw new Error('No text open');
+      }
+
+      const height = editor.fieldsOf(options.key)?.height ?? 0;
+      let missed = 0;
+      let changes = 0;
+      let expected: number | undefined;
+      let typed = 0;
+      field.value = '';
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+
+      const frames = await new Promise<number[]>((resolve) => {
+        const recorded: number[] = [];
+        requestAnimationFrame((first) => {
+          let last = first;
+          const tick = (now: number): void => {
+            recorded.push(now - last);
+            last = now;
+
+            if (expected !== undefined && editor.drawnEdits < expected) {
+              missed += 1;
+            }
+
+            const text =
+              field.value.length >= options.most ? field.value.slice(0, options.keep) : field.value;
+            field.value = text + options.typed.charAt(typed % options.typed.length);
+            typed += 1;
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+            changes += 1;
+            expected = editor.edits;
+
+            if (now - first >= options.duration) {
+              resolve(recorded);
+            } else {
+              requestAnimationFrame(tick);
+            }
+          };
+          requestAnimationFrame(tick);
+        });
+      });
+
+      return { frames, changes, missed, height, grown: editor.fieldsOf(options.key)?.height ?? 0 };
+    },
+    { key, typed: TYPED, most: TYPED_MOST, keep: TYPED_KEEP, duration: PLAY_MS },
+  );
+}
+
+test('text-editing.md 8: typing a character a frame on 1 000 000', async ({ page }, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+
+  // Zoom 100 %, around the screen's centre
+  const fit = Number(await page.locator('[data-stat="scale"]').getAttribute('data-scale'));
+  await page.mouse.move(640, 400);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, Math.round(Math.log(fit) / WHEEL_ZOOM_PER_PIXEL));
+  await page.keyboard.up('Control');
+  await page.mouse.move(0, 0);
+  await expect
+    .poll(async () => Number(await page.locator('[data-stat="scale"]').getAttribute('data-scale')))
+    .toBeCloseTo(1, 1);
+
+  // The brick nearest the view's centre, double clicked at its centre
+  const stat = async (attribute: string): Promise<number> =>
+    Number(
+      await page
+        .locator(`[data-stat="${attribute === 'data-scale' ? 'scale' : 'center'}"]`)
+        .getAttribute(attribute),
+    );
+  const view = {
+    x: await stat('data-x'),
+    y: await stat('data-y'),
+    scale: await stat('data-scale'),
+  };
+  const [nearest] = await nearestBricks(BENCH_1M, view.x, view.y, 1);
+
+  if (!nearest) {
+    throw new Error('No brick on the board');
+  }
+
+  const key = `#${String(nearest.id)}`;
+  const before = await page.evaluate(
+    (asked) =>
+      (
+        window as unknown as {
+          __board: {
+            fieldsOf: (key: string) => { width: number; height: number; text: string } | undefined;
+          };
+        }
+      ).__board.fieldsOf(asked),
+    key,
+  );
+
+  if (!before) {
+    throw new Error(`No brick ${key} on the page`);
+  }
+
+  const box = await page.locator('canvas').boundingBox();
+  const centre = {
+    x: (box?.x ?? 0) + (box?.width ?? 0) / 2,
+    y: (box?.y ?? 0) + (box?.height ?? 0) / 2,
+  };
+  await page.mouse.dblclick(
+    centre.x + (nearest.x + before.width / 2 - view.x) * view.scale,
+    centre.y + (nearest.y + before.height / 2 - view.y) * view.scale,
+  );
+  await expect(page.locator('textarea')).toBeFocused();
+
+  try {
+    const typed = await typingFrames(page, key);
+    const frames = summarize(typed.frames);
+    record(
+      testInfo,
+      'text-editing 8. 1 000 000: a character typed every frame, the brick growing',
+      `${describeFrames(frames)}, ${String(typed.missed)} of ${String(typed.changes)} changes not drawn at the next frame, height ${String(typed.height)} → ${String(typed.grown)}`,
+    );
+    expectSmooth(frames);
+    expect.soft(typed.missed).toBe(0);
+    expect.soft(typed.grown).toBeGreaterThan(typed.height);
+  } finally {
+    await page.keyboard.press('Escape');
+    await page.evaluate(
+      (put) => {
+        (
+          window as unknown as {
+            __board: {
+              apply: (changes: unknown[]) => void;
+            };
+          }
+        ).__board.apply([
+          { op: 'update', id: put.id, fields: { text: put.text, height: put.height } },
+        ]);
+      },
+      { id: nearest.id, text: before.text, height: before.height },
+    );
+    await putBack(page, BENCH_1M, [nearest]);
   }
 });

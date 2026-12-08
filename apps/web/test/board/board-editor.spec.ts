@@ -100,6 +100,35 @@ describe('BoardEditor', () => {
     expect(editor.fieldsOf(keyOf(3))).toBeUndefined();
   });
 
+  it('holds a brick live without a change to send, and lets it go unchanged (text-editing.md, 3)', async () => {
+    const layer = new LiveLayer(1);
+    const baked = chunk();
+    layer.addChunk(baked);
+    const send = vi.fn(() => Promise.resolve({ seq: 4, ids: {} }));
+    const editor = new BoardEditor(layer, send, timers);
+
+    expect(editor.hold(keyOf(3))).toBe(true);
+    expect(editor.live).toBe(1);
+    expect(new Float32Array(baked.instances)[2]).toBe(0);
+    expect(editor.hold(keyOf(8))).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+    expect(send).not.toHaveBeenCalled();
+
+    editor.release(keyOf(3));
+    expect(editor.live).toBe(0);
+    expect(new Float32Array(baked.instances)[2]).toBe(120);
+
+    // Changed while held: it stays live until its change is baked
+    editor.hold(keyOf(3));
+    editor.apply([{ op: 'update', id: 3, fields: { text: 'Nouveau' } }]);
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+    editor.release(keyOf(3));
+    expect(editor.live).toBe(1);
+    editor.settle(4, true);
+    expect(editor.live).toBe(0);
+  });
+
   it('undoes a change the API refuses', async () => {
     const layer = new LiveLayer(1);
     const baked = chunk();

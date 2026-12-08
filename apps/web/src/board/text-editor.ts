@@ -1,0 +1,182 @@
+// The field a brick's text is written in (docs/specs/text-editing.md, Front): one <textarea> over
+// the canvas while a text is open, on the brick's text box at the view's zoom, in Inter at the
+// brick's size, centred as the board centres a text; the browser does the caret, the selection,
+// the clipboard and the input methods. Each change of its text goes to the selection, which
+// applies it; Escape, Ctrl+Enter or leaving the field close it. It follows the brick and the view
+// at every frame, its styles written only when they change.
+import { BRICK_TEXT_COLOR } from '@applied/contracts/brick';
+import { boardToScreen, type View, type Viewport } from './camera.js';
+import type { Selection, SelectionEditor } from './selection.js';
+import { LINE_HEIGHT_RATIO, TEXT_PADDING, textSizeOf, type Measure } from './text-layout.js';
+
+/**
+ * TextEditor
+ *
+ * Usage:  `new TextEditor(host, canvas, selection, fieldsOf, measure)`; update() before each
+ *         frame; destroy() when the board goes.
+ */
+export class TextEditor {
+  /** The field, while a text is open. */
+  field: HTMLTextAreaElement | undefined;
+  private key: string | undefined;
+  private placed = '';
+
+  constructor(
+    private readonly host: HTMLElement,
+    private readonly canvas: HTMLCanvasElement,
+    private readonly selection: Selection,
+    private readonly bricks: Pick<SelectionEditor, 'fieldsOf'>,
+    private readonly measure: () => Measure | undefined,
+  ) {}
+
+  /**
+   * update
+   *
+   * Args:    view, viewport: the view now
+   * Purpose: the field opened or closed as the selection's open text, and set on its brick
+   */
+  update(view: View, viewport: Viewport): void {
+    const key = this.selection.editing;
+
+    if (key !== this.key) {
+      this.close();
+
+      if (key !== undefined) {
+        this.open(key);
+      }
+    }
+
+    const field = this.field;
+    const fields = key === undefined ? undefined : this.bricks.fieldsOf(key);
+
+    if (!field || !fields) {
+      return;
+    }
+
+    const fontSize = textSizeOf(fields.textSize) * view.scale;
+    const lineHeight = fontSize * LINE_HEIGHT_RATIO;
+    const corner = boardToScreen(view, viewport, fields);
+    const padding = TEXT_PADDING * view.scale;
+    const box = {
+      x: corner.x + padding,
+      y: corner.y + padding,
+      width: Math.max(fields.width * view.scale - 2 * padding, 0),
+      height: Math.max(fields.height * view.scale - 2 * padding, 0),
+    };
+    const state = [box.x, box.y, box.width, box.height, fontSize, field.value].join(' ');
+
+    if (state === this.placed) {
+      return;
+    }
+
+    this.placed = state;
+    field.style.font = `${String(fontSize)}px / ${String(lineHeight)}px Inter, sans-serif`;
+    field.style.left = `${String(box.x)}px`;
+    field.style.width = `${String(box.width)}px`;
+    // Its lines' height, centred in the box as the board centres a text
+    field.style.height = '0px';
+    const height = Math.min(Math.max(field.scrollHeight, lineHeight), box.height);
+    field.style.height = `${String(height)}px`;
+    field.style.top = `${String(box.y + (box.height - height) / 2)}px`;
+  }
+
+  /** The field removed, and the canvas given the keyboard back. */
+  destroy(): void {
+    this.close();
+  }
+
+  // The field on the brick, its whole text selected
+  private open(key: string): void {
+    const fields = this.bricks.fieldsOf(key);
+
+    if (!fields) {
+      return;
+    }
+
+    const field = document.createElement('textarea');
+    field.className = 'brick-text-field';
+    field.spellcheck = false;
+    field.value = fields.text;
+    field.style.color = `#${BRICK_TEXT_COLOR.toString(16).padStart(6, '0')}`;
+    field.addEventListener('input', this.onInput);
+    field.addEventListener('keydown', this.onKeyDown);
+    field.addEventListener('blur', this.onBlur);
+    field.addEventListener('wheel', this.onWheel, { passive: false });
+    this.host.appendChild(field);
+    this.field = field;
+    this.key = key;
+    this.placed = '';
+    field.focus({ preventScroll: true });
+    field.select();
+  }
+
+  private close(): void {
+    const field = this.field;
+
+    if (!field) {
+      this.key = undefined;
+      return;
+    }
+
+    this.field = undefined;
+    this.key = undefined;
+    field.removeEventListener('input', this.onInput);
+    field.removeEventListener('keydown', this.onKeyDown);
+    field.removeEventListener('blur', this.onBlur);
+    field.removeEventListener('wheel', this.onWheel);
+    const focused = document.activeElement === field;
+    field.remove();
+
+    if (focused) {
+      this.canvas.focus({ preventScroll: true });
+    }
+  }
+
+  private readonly onInput = (): void => {
+    const field = this.field;
+
+    if (!field) {
+      return;
+    }
+
+    const kept = this.selection.write(field.value, this.measure());
+
+    if (kept !== field.value) {
+      field.value = kept;
+    }
+  };
+
+  private readonly onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape' || (event.key === 'Enter' && (event.ctrlKey || event.metaKey))) {
+      event.preventDefault();
+      this.canvas.focus({ preventScroll: true });
+      this.selection.close();
+    }
+  };
+
+  // The window or the page took the keyboard: the text is closed
+  private readonly onBlur = (): void => {
+    if (this.field) {
+      this.selection.close();
+    }
+  };
+
+  // The wheel over the field moves the view, as over the board
+  private readonly onWheel = (event: WheelEvent): void => {
+    event.preventDefault();
+    this.canvas.dispatchEvent(
+      new WheelEvent('wheel', {
+        deltaX: event.deltaX,
+        deltaY: event.deltaY,
+        deltaMode: event.deltaMode,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        ctrlKey: event.ctrlKey,
+        shiftKey: event.shiftKey,
+        metaKey: event.metaKey,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  };
+}

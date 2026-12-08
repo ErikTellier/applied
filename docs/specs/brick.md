@@ -34,7 +34,8 @@ performance: a board of 10 000 bricks opens at once, one of a million stays flui
    - **corners** rounded by 8 units;
    - a **text** of 0 to 500 characters, in Inter, `#1D2128`, of size S, M, L or XL (12, 14, 18,
      24 units, line height 20/14 of the size), centred both ways within 12 units of padding,
-     wrapped at word boundaries; lines that do not fit are cut, the last one ending in "…".
+     wrapped at word boundaries; lines that do not fit are cut, the last one ending in "…". A
+     line break starts a line, an empty line kept as a gap (`docs/specs/text-editing.md`).
 2. **Drawing order** stays that of the engine (chunk after chunk, `id` order within one); the
    order a person chooses comes with editing.
 3. **Levels of detail.** As now, below 1/64 px per unit the preview is drawn, above the bricks'
@@ -126,7 +127,8 @@ Unchanged: the description (its `count` counts bricks), the chunks and the previ
    position, size, fill and style are those encoded, in the chunk's order. — _unit (web)_
 3. **Given** a text, a size and a brick's width and height, **when** it is laid out, **then** its
    lines wrap at words within the padding, are centred, and the lines that do not fit are cut,
-   the last ending in "…". — _unit (web)_
+   the last ending in "…"; a line break starts a line (criterion 1 of
+   `docs/specs/text-editing.md`). — _unit (web)_
 4. **Given** a view, **when** the frame's work is asked, **then** below 1/64 px per unit only
    tiles; above, the visible chunks' shapes, and their texts only where the text is at least
    3 px high. — _unit (web, levels)_

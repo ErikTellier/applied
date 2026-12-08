@@ -8,11 +8,10 @@
 import { BOARD_BACKGROUND } from '@applied/contracts/chunk';
 import { BRICK_FILLS } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { E2E } from '../servers.js';
 import {
   distance,
-  pixelsOf,
   query,
   rgb,
   savedChanges,
@@ -20,7 +19,21 @@ import {
   viewAt,
   zoomWheel,
 } from '../support/board-view.js';
-import { readStats, type BoardStats } from '../support/stats.js';
+import { readStats } from '../support/stats.js';
+import {
+  brick,
+  colourAt,
+  create,
+  empty,
+  emptyCorner,
+  fieldsOn,
+  filled,
+  FILL,
+  onScreen,
+  remove,
+  rowAt,
+  type Hooks,
+} from '../support/test-bricks.js';
 
 // The design's colours (apps/web/src/board/selection-overlay.ts)
 const SELECTED = 0x2563eb;
@@ -37,152 +50,11 @@ const LABEL_GAP_PX = 20;
 const LABEL_HEIGHT_PX = 20;
 const LABEL_WIDTH_PX = 72;
 
-// The fill of the bricks the tests create, its index in BRICK_FILLS
-const FILL = 4;
-
 // How soon a second page shows a change, in ms
 const OTHER_PAGE_MS = 3_000;
 
 // The wheel's pixels for a scroll
 const SCROLL_PX = 120;
-
-interface Screen {
-  view: BoardStats;
-  size: { width: number; height: number };
-}
-
-interface Place {
-  x: number;
-  y: number;
-}
-
-// The part of the page's hooks the tests use (apps/web/src/board/board-editor.ts, selection.ts)
-interface Hooks {
-  __board?: {
-    apply: (changes: unknown[]) => void;
-    fieldsOf: (key: string) => BrickFields | undefined;
-  };
-  __selection?: { selected: Set<string> };
-}
-
-// A brick to create: its corner and size, a text naming it
-const brick = (x: number, y: number, width: number, height: number, text: string): BrickFields => ({
-  x,
-  y,
-  width,
-  height,
-  fill: FILL,
-  border: 2,
-  dashed: false,
-  text,
-  textSize: 1,
-});
-
-// A corner left of the board, as far from it as the board is wide at most, where nothing lies
-async function emptyCorner(): Promise<Place> {
-  const [bounds] = await query<{ x: number; y: number }>(
-    'SELECT min(x)::float8 AS x, min(y)::float8 AS y FROM public.brick',
-    [],
-  );
-
-  return { x: Math.round((bounds?.x ?? 0) - 3_000), y: Math.round(bounds?.y ?? 0) };
-}
-
-// The bricks created and saved through the page's editing API; their ids, by text
-async function create(page: Page, bricks: BrickFields[]): Promise<Map<string, number>> {
-  await page.goto('/?stats');
-  await page.waitForFunction(() => (window as unknown as Hooks).__board !== undefined);
-  await page.evaluate((made) => {
-    (window as unknown as Hooks).__board?.apply(
-      made.map((fields, i) => ({ op: 'create', ref: `test-${String(i)}`, brick: fields })),
-    );
-  }, bricks);
-  await savedChanges(page);
-  const rows = await query<{ id: number; text: string }>(
-    'SELECT id::integer AS id, text FROM public.brick WHERE text = ANY($1)',
-    [bricks.map((made) => made.text)],
-  );
-
-  return new Map(rows.map((row) => [row.text, row.id]));
-}
-
-// The bricks of these ids deleted, if any is left
-async function remove(page: Page, ids: number[]): Promise<void> {
-  const left = await query<{ id: number }>(
-    'SELECT id::integer AS id FROM public.brick WHERE id = ANY($1)',
-    [ids],
-  );
-
-  if (left.length === 0) {
-    return;
-  }
-
-  await page.goto('/?stats');
-  await page.waitForFunction(() => (window as unknown as Hooks).__board !== undefined);
-  // Its chunk loaded, for the page to know the bricks
-  await expect
-    .poll(async () => {
-      const stats = await readStats(page);
-      return stats.chunks > 0 && stats.loadedChunks === stats.chunks;
-    })
-    .toBe(true);
-  await page.evaluate(
-    (gone) => {
-      (window as unknown as Hooks).__board?.apply(gone.map((id) => ({ op: 'delete', id })));
-    },
-    left.map((row) => row.id),
-  );
-  await savedChanges(page);
-}
-
-// A brick's state as a page holds it, undefined once deleted
-function fieldsOn(page: Page, id: number): Promise<BrickFields | undefined> {
-  return page.evaluate(
-    (key) => (window as unknown as Hooks).__board?.fieldsOf(key),
-    `#${String(id)}`,
-  );
-}
-
-// The screen point of a board point
-function onScreen(screen: Screen, x: number, y: number): Place {
-  return {
-    x: screen.size.width / 2 + (x - screen.view.centerX) * screen.view.scale,
-    y: screen.size.height / 2 + (y - screen.view.centerY) * screen.view.scale,
-  };
-}
-
-// The colour at the screen point
-async function colourAt(page: Page, point: Place): Promise<number[]> {
-  const pixel = await pixelsOf(page, {
-    x: Math.floor(point.x),
-    y: Math.floor(point.y),
-    width: 1,
-    height: 1,
-  });
-  return pixel(0, 0);
-}
-
-// The colours along a horizontal line of the screen, from x to x + width
-async function rowAt(page: Page, x: number, y: number, width: number): Promise<number[][]> {
-  const pixel = await pixelsOf(page, {
-    x: Math.floor(x),
-    y: Math.floor(y),
-    width,
-    height: 1,
-  });
-  return Array.from({ length: width }, (_, i) => pixel(i, 0));
-}
-
-// The brick's fill at its centre, or the board's
-async function filled(page: Page, screen: Screen, fields: BrickFields): Promise<boolean> {
-  const centre = onScreen(screen, fields.x + fields.width / 2, fields.y + fields.height / 2);
-  return distance(await colourAt(page, centre), rgb(BRICK_FILLS[FILL])) <= TOLERANCE;
-}
-
-async function empty(page: Page, screen: Screen, fields: BrickFields): Promise<boolean> {
-  const centre = onScreen(screen, fields.x + fields.width / 2, fields.y + fields.height / 2);
-  return distance(await colourAt(page, centre), rgb(BOARD_BACKGROUND)) <= TOLERANCE;
-}
 
 test('draws the halo of a brick hovered, then the frame, handles and size of it clicked', async ({
   page,

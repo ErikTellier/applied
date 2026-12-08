@@ -77,6 +77,20 @@ export class LiveLayer {
   /** The live layer's origin, a chunk's corner: its positions are from there. */
   origin = { x: 0, y: 0 };
 
+  private editedKey: string | undefined;
+
+  /** The brick whose text is being edited: its drawn text left out (the text field shows it). */
+  get edited(): string | undefined {
+    return this.editedKey;
+  }
+
+  set edited(key: string | undefined) {
+    if (key !== this.editedKey) {
+      this.editedKey = key;
+      this.textsDirty = true;
+    }
+  }
+
   private readonly bricks = new Map<string, LiveBrick>();
   private readonly byId = new Map<number, LiveBrick>();
   // The brick in each slot, in slot order

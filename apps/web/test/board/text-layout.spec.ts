@@ -1,6 +1,7 @@
 // A brick's text in its box (criterion 3 of docs/specs/brick.md): wrapped at words within the
 // padding, the lines that do not fit cut, the last ending in "…"; drawn only when readable.
-import { layoutText, readable, TEXT_PADDING } from '../../src/board/text-layout.js';
+import { MAX_BRICK_SIDE, MIN_BRICK_SIDE } from '@applied/contracts/brick';
+import { layoutText, readable, TEXT_PADDING, textHeight } from '../../src/board/text-layout.js';
 
 // A monospaced font: every character half the font size wide
 const measure = (text: string): number => Array.from(text).length * 0.5;
@@ -60,6 +61,41 @@ describe('layoutText', () => {
     ]);
     // An unknown size is drawn at M
     expect(layoutText('a', 9, 400, 400, measure).fontSize).toBe(14);
+  });
+});
+
+describe('layoutText with line breaks (text-editing.md, criterion 1)', () => {
+  it('starts a line at each line break, an empty line kept as a gap', () => {
+    expect(
+      layoutText('Titre\n\nService de paiement', M, width(12), height(6), measure).lines,
+    ).toEqual(['Titre', '', 'Service de', 'paiement']);
+    // A break at the end is a last, empty line, as a text field shows it
+    expect(layoutText('a\n', M, width(12), height(6), measure).lines).toEqual(['a', '']);
+  });
+
+  it('cuts the lines past the brick’s height, the last shown ending in an ellipsis', () => {
+    expect(layoutText('un\ndeux\ntrois', M, width(12), height(2), measure).lines).toEqual([
+      'un',
+      'deux…',
+    ]);
+    expect(layoutText('un\n\ntrois', M, width(12), height(2), measure).lines).toEqual(['un', '…']);
+  });
+
+  it('gives no line for line breaks and spaces alone', () => {
+    expect(layoutText(' \n \n', M, width(10), height(4), measure).lines).toEqual([]);
+  });
+});
+
+describe('textHeight (text-editing.md, criterion 2)', () => {
+  it('is the lines times the line height plus the padding', () => {
+    expect(textHeight('Service de paiement en ligne', M, width(12), measure)).toBe(height(3));
+    expect(textHeight('a\nb\n\nc', M, width(12), measure)).toBe(height(4));
+  });
+
+  it('stays within the brick’s least and largest side', () => {
+    expect(textHeight('', M, width(12), measure)).toBe(MIN_BRICK_SIDE);
+    expect(textHeight('a', M, width(12), measure)).toBe(Math.max(height(1), MIN_BRICK_SIDE));
+    expect(textHeight('a\n'.repeat(200), M, width(12), measure)).toBe(MAX_BRICK_SIDE);
   });
 });
 

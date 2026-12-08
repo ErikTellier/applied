@@ -1,16 +1,19 @@
 // The selection (docs/specs/selection.md, Key functionality 1 to 7): the bricks selected, the
 // one hovered, and the gesture under way: a click, a rectangle dragged over the empty board, a
-// move of the selection, a resize of a brick selected alone by one of its eight handles. Pure
+// move of the selection, a resize of a brick selected alone by one of its eight handles; and the
+// brick whose text is open (docs/specs/text-editing.md): opened by a double click or Enter, its
+// text changed as typed, the brick growing to hold it, closed by Escape or a press elsewhere. Pure
 // logic: it reads the bricks through hit testing and the editing API, changes them through
 // `apply` only, and says when the overlay is to be drawn again; the controls feed it the
 // pointer's and the keyboard's events.
-import { MAX_BRICK_SIDE, MIN_BRICK_SIDE } from '@applied/contracts/brick';
+import { MAX_BRICK_SIDE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
 import type { EditChange } from './board-editor.js';
 import type { Point } from './camera.js';
 import { brickAt, bricksWithin, MAX_SELECTED, type HitSource } from './hit-test.js';
 import { SQUARES_MIN_SCALE } from './levels.js';
 import type { Rect } from './rect.js';
+import { textHeight, type Measure } from './text-layout.js';
 
 /** How far the pointer moves, in screen pixels, before a press becomes a drag. */
 export const DRAG_THRESHOLD_PX = 3;
@@ -64,6 +67,8 @@ export interface PointerInput {
 export interface SelectionEditor {
   apply: (changes: EditChange[]) => void;
   fieldsOf: (key: string) => BrickFields | undefined;
+  hold: (key: string) => boolean;
+  release: (key: string) => void;
 }
 
 // The gesture under way, from its press (on the screen) on
@@ -100,6 +105,8 @@ export class Selection {
   cursor = 'default';
   /** Called when the overlay is to be drawn again. */
   onChange: () => void = () => undefined;
+  /** The brick whose text is open, if any. */
+  editing: string | undefined;
 
   private gesture: Gesture = { kind: 'none' };
 
@@ -135,11 +142,20 @@ export class Selection {
    *
    * Args:    input: the left button pressed
    * Purpose: a handle of the brick selected alone starts a resize; a brick, a move (selecting it
-   * first when it is not); the empty board, a rectangle. Nothing below the bricks' level.
+   * first when it is not); the empty board, a rectangle. Nothing below the bricks' level. A press
+   * on the brick whose text is open does nothing; elsewhere, it closes the text first.
    */
   press(input: PointerInput): void {
     if (input.scale < SQUARES_MIN_SCALE) {
       return;
+    }
+
+    if (this.editing !== undefined) {
+      if (brickAt(this.source, input.board.x, input.board.y)?.key === this.editing) {
+        return;
+      }
+
+      this.close();
     }
 
     const handle = this.handleAt(input);
@@ -269,13 +285,126 @@ export class Selection {
   }
 
   /**
+   * doubleClick
+   *
+   * Args:    input: where the board was double clicked
+   * Purpose: the brick there selected alone and its text opened (nothing on the empty board, or
+   * below the bricks' level)
+   */
+  doubleClick(input: PointerInput): void {
+    if (input.scale < SQUARES_MIN_SCALE) {
+      return;
+    }
+
+    const hit = brickAt(this.source, input.board.x, input.board.y);
+
+    if (!hit || hit.key === this.editing) {
+      return;
+    }
+
+    this.selected.clear();
+    this.selected.add(hit.key);
+    this.open(hit.key);
+  }
+
+  /**
+   * open
+   *
+   * Args:    key: a brick's
+   * Returns: whether it opened (the page holds the brick)
+   * Purpose: its text opened: the brick held in the live layer, the overlay drawing it edited
+   */
+  open(key: string): boolean {
+    if (this.editing !== undefined) {
+      this.close();
+    }
+
+    if (!this.editor.hold(key)) {
+      return false;
+    }
+
+    this.gesture = { kind: 'none' };
+    this.editing = key;
+    this.setHovered(undefined);
+    this.changed();
+    return true;
+  }
+
+  /**
+   * write
+   *
+   * Args:    text: the open text as typed; measure: the font's widths, once loaded
+   * Returns: the text kept: cut at MAX_TEXT_LENGTH code points
+   * Purpose: the text applied, with the height that shows every line when it needs more (never
+   * less than the brick has)
+   */
+  write(text: string, measure: Measure | undefined): string {
+    const key = this.editing;
+    const fields = key === undefined ? undefined : this.editor.fieldsOf(key);
+
+    if (key === undefined || !fields) {
+      return text;
+    }
+
+    const characters = Array.from(text);
+    const kept =
+      characters.length > MAX_TEXT_LENGTH ? characters.slice(0, MAX_TEXT_LENGTH).join('') : text;
+    const needed = measure ? textHeight(kept, fields.textSize, fields.width, measure) : 0;
+    const change: Partial<BrickFields> = { text: kept };
+
+    if (needed > fields.height) {
+      change.height = needed;
+    }
+
+    if (kept !== fields.text || change.height !== undefined) {
+      this.editor.apply([{ op: 'update', id: target(key), fields: change }]);
+      this.changed();
+    }
+
+    return kept;
+  }
+
+  /** The open text closed: the brick stays selected. */
+  close(): void {
+    const key = this.editing;
+
+    if (key === undefined) {
+      return;
+    }
+
+    this.editing = undefined;
+    this.editor.release(key);
+    this.changed();
+  }
+
+  /**
    * key
    *
    * Args:    key: KeyboardEvent.key; shift: whether Shift is held
-   * Returns: whether the selection took it: Escape empties it, an arrow moves it by ARROW_STEP
+   * Returns: whether the selection took it: Escape closes the open text or empties the selection,
+   * Enter opens the text of a brick selected alone, an arrow moves the selection by ARROW_STEP
    * (ARROW_STEP_SHIFT with Shift), Delete or Backspace deletes its bricks
    */
   key(key: string, shift: boolean): boolean {
+    if (this.editing !== undefined) {
+      if (key === 'Escape') {
+        this.close();
+        return true;
+      }
+
+      return false;
+    }
+
+    if (key === 'Enter') {
+      const alone = this.alone;
+
+      if (alone === undefined || this.gesture.kind !== 'none') {
+        return false;
+      }
+
+      return this.open(alone);
+    }
+
     if (key === 'Escape') {
       if (this.selected.size === 0) {
         return false;
@@ -342,6 +471,10 @@ export class Selection {
   prune(): void {
     let left = false;
 
+    if (this.editing !== undefined && !this.editor.fieldsOf(this.editing)) {
+      this.close();
+    }
+
     for (const key of this.selected) {
       if (!this.editor.fieldsOf(key)) {
         this.selected.delete(key);
@@ -370,7 +503,12 @@ export class Selection {
     const key = this.alone;
     const fields = key === undefined ? undefined : this.editor.fieldsOf(key);
 
-    if (key === undefined || !fields || input.scale < SQUARES_MIN_SCALE) {
+    if (
+      key === undefined ||
+      !fields ||
+      input.scale < SQUARES_MIN_SCALE ||
+      this.editing !== undefined
+    ) {
       return undefined;
     }
 

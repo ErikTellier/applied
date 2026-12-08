@@ -42,7 +42,7 @@ import {
 import { BoardEditor } from './board-editor.js';
 import { BoardTexts } from './board-texts.js';
 import { cutPreview, loadPreview, TILE_PX } from './board-tiles.js';
-import { installBrickFont } from './brick-font.js';
+import { installBrickFont, type BrickFont } from './brick-font.js';
 import { orderBases } from './depth.js';
 import { fitView, visibleRect, type View, type Viewport } from './camera.js';
 import { createChunkLoader, type ChunkLoader, type LoadedChunk } from './chunk-load.js';
@@ -52,6 +52,7 @@ import { frameWork, SQUARES_MIN_SCALE, type Place } from './levels.js';
 import { LiveLayer } from './live-layer.js';
 import { Selection } from './selection.js';
 import { SelectionOverlay } from './selection-overlay.js';
+import { TextEditor } from './text-editor.js';
 
 /** How often an open page asks for the board's description again, in ms. */
 export const SYNC_EVERY_MS = 2_000;
@@ -142,6 +143,10 @@ export class BoardRenderer {
   /** The bricks selected and hovered, and the gesture under way (docs/specs/selection.md). */
   readonly selection: Selection;
   private readonly overlay: SelectionOverlay;
+  // The field a brick's text is written in (docs/specs/text-editing.md), once the canvas is in
+  // the page; the font that measures the texts, once loaded
+  private textEditor: TextEditor | undefined;
+  private brickFont: BrickFont | undefined;
   // The description's poll: its timer, and whether a request is out
   private syncTimer: number | undefined;
   private syncing = false;
@@ -285,6 +290,7 @@ export class BoardRenderer {
    * Purpose: stops the loads and the worker, removes the canvas, frees the GPU's resources
    */
   destroy(): void {
+    this.textEditor?.destroy();
     this.stopLoads();
     this.editor.stop();
     window.clearInterval(this.syncTimer);
@@ -307,6 +313,13 @@ export class BoardRenderer {
     this.liveMesh.zIndex = Number.MAX_SAFE_INTEGER;
     this.squareLayer.addChild(this.liveMesh);
     this.stage.addChild(this.tileLayer, this.squareLayer, this.texts.layer, this.overlay.layer);
+    this.textEditor = new TextEditor(
+      this.host,
+      this.gl.canvas,
+      this.selection,
+      this.editor,
+      () => this.brickFont?.measure,
+    );
     // The depth test passes when nearer or equal: each brick over those before it, each text over
     // its own brick (depth.ts); PixiJS never sets the function itself
     const context = this.gl.gl;
@@ -460,6 +473,7 @@ export class BoardRenderer {
     void installBrickFont().then(
       (font) => {
         if (!this.abort.signal.aborted) {
+          this.brickFont = font;
           this.texts.setFont(font);
           this.requestFrame();
         }
@@ -492,6 +506,8 @@ export class BoardRenderer {
     const viewport = this.viewport;
     const rect = visibleRect(this.view, viewport);
     this.uploadArrived();
+    // The text being written is the field's, not drawn
+    this.live.edited = this.selection.editing;
     const work = frameWork(
       rect,
       this.view.scale,
@@ -532,7 +548,7 @@ export class BoardRenderer {
 
     const liveShown = this.drawLive(viewport);
 
-    if (!this.fontAsked && this.texts.wanted(this.view.scale)) {
+    if (!this.fontAsked && (this.texts.wanted(this.view.scale) || this.selection.editing)) {
       this.fontAsked = true;
       this.askFont();
     }
@@ -555,6 +571,7 @@ export class BoardRenderer {
     this.askChunks();
     this.overlay.update(this.selection, this.editor, this.view, viewport);
     this.selection.drawnVersion = this.selection.version;
+    this.textEditor?.update(this.view, viewport);
     this.gl.render(this.stage);
     this.markProgress();
 

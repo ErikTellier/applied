@@ -27,6 +27,28 @@ body {
   display: block;
 }
 
+/* A brick's text being written (docs/specs/text-editing.md): over the brick, nothing of its own
+   but the text, the caret and the selection, in the design's colours */
+.brick-text-field {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  text-align: center;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  caret-color: #2563eb;
+}
+
+.brick-text-field::selection {
+  background: #cfddfb;
+}
+
 .board-message {
   position: absolute;
   top: 50%;

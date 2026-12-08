@@ -98,6 +98,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     release: (point, shift) => {
       selection.release(input(point, shift));
     },
+    doubleClick: (point) => {
+      selection.doubleClick(input(point, false));
+    },
     leave: () => {
       pointer = undefined;
       selection.leave();

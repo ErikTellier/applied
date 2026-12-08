@@ -1,7 +1,9 @@
-// A brick's text laid out in its box (docs/specs/brick.md, Key functionality 1): wrapped at word
-// boundaries within the padding, the lines that do not fit cut, the last one ending in "…". The
-// lines are centred by whoever draws them; this says which lines, and how tall they stand.
-import { TEXT_SIZES } from '@applied/contracts/brick';
+// A brick's text laid out in its box (docs/specs/brick.md, Key functionality 1): a line break
+// starts a line (docs/specs/text-editing.md, Key functionality 4), each line wrapped at word
+// boundaries within the padding, the lines that do not fit cut, the last one ending in "…"; and
+// the height a text needs to show every line. The lines are centred by whoever draws them; this
+// says which lines, and how tall they stand.
+import { MAX_BRICK_SIDE, MIN_BRICK_SIDE, TEXT_SIZES } from '@applied/contracts/brick';
 
 /** The space between a brick's edge and its text, in board units. */
 export const TEXT_PADDING = 12;
@@ -13,6 +15,9 @@ export const LINE_HEIGHT_RATIO = 20 / 14;
 export const TEXT_MIN_PIXELS = 3;
 
 const ELLIPSIS = '…';
+
+// A line break, as a text field writes it (Enter)
+const LINE_BREAK = '\n';
 
 /**
  * Measure
@@ -62,8 +67,8 @@ export function readable(textSize: number, scale: number): boolean {
  *   - measure:       the font's widths
  *
  * Returns: the lines that fit within the padding, one at least, each no wider than the room (a
- * word wider than the room cut too); when some do not fit, the last line shown ends in "…".
- * An empty text gives no line.
+ * word wider than the room cut too); a line break starts a line, an empty line kept as a gap;
+ * when some do not fit, the last line shown ends in "…". A text of spaces alone gives no line.
  */
 export function layoutText(
   text: string,
@@ -76,32 +81,7 @@ export function layoutText(
   const lineHeight = fontSize * LINE_HEIGHT_RATIO;
   const room = Math.max(width - 2 * TEXT_PADDING, 0) / fontSize;
   const most = Math.max(Math.floor((height - 2 * TEXT_PADDING) / lineHeight), 1);
-  const words = text.split(/\s+/u).filter((word) => word.length > 0);
-  const lines: string[] = [];
-  let line = '';
-
-  for (const word of words) {
-    const joined = line ? `${line} ${word}` : word;
-
-    if (measure(joined) <= room) {
-      line = joined;
-      continue;
-    }
-
-    if (line) {
-      lines.push(line);
-    }
-
-    line = measure(word) <= room ? word : fit(word, room, measure, ELLIPSIS);
-
-    if (lines.length > most) {
-      break;
-    }
-  }
-
-  if (line) {
-    lines.push(line);
-  }
+  const lines = wrap(text, room, measure, most + 1);
 
   if (lines.length <= most) {
     return { lines, fontSize, lineHeight };
@@ -114,6 +94,73 @@ export function layoutText(
   shown[most - 1] = fit(last, room, measure, ELLIPSIS);
 
   return { lines: shown, fontSize, lineHeight };
+}
+
+/**
+ * textHeight
+ *
+ * Args:    text, textSize: the brick's text and its size; width: the brick's width, in board
+ *          units; measure: the font's widths
+ * Returns: the height that shows every line of the text, in board units: its lines times the line
+ * height plus the padding, within MIN_BRICK_SIDE and MAX_BRICK_SIDE
+ */
+export function textHeight(
+  text: string,
+  textSize: number,
+  width: number,
+  measure: Measure,
+): number {
+  const fontSize = textSizeOf(textSize);
+  const lineHeight = fontSize * LINE_HEIGHT_RATIO;
+  const room = Math.max(width - 2 * TEXT_PADDING, 0) / fontSize;
+  // No more lines than the largest brick holds, and one past
+  const limit = Math.ceil(MAX_BRICK_SIDE / lineHeight) + 1;
+  const needed = wrap(text, room, measure, limit).length * lineHeight + 2 * TEXT_PADDING;
+
+  return Math.min(Math.max(Math.ceil(needed), MIN_BRICK_SIDE), MAX_BRICK_SIDE);
+}
+
+// The text's lines in `room` (in font sizes): each paragraph wrapped at words, a word wider than
+// the room cut with an ellipsis, an empty paragraph an empty line; `limit` lines at most. None
+// for a text of spaces alone
+function wrap(text: string, room: number, measure: Measure, limit: number): string[] {
+  const lines: string[] = [];
+
+  if (text.trim() === '') {
+    return lines;
+  }
+
+  for (const paragraph of text.split(LINE_BREAK)) {
+    const words = paragraph.split(/\s+/u).filter((word) => word.length > 0);
+    let line = '';
+
+    for (const word of words) {
+      const joined = line ? `${line} ${word}` : word;
+
+      if (measure(joined) <= room) {
+        line = joined;
+        continue;
+      }
+
+      if (line) {
+        lines.push(line);
+      }
+
+      line = measure(word) <= room ? word : fit(word, room, measure, ELLIPSIS);
+
+      if (lines.length >= limit) {
+        return lines;
+      }
+    }
+
+    lines.push(line);
+
+    if (lines.length >= limit) {
+      return lines;
+    }
+  }
+
+  return lines;
 }
 
 // `text` and `end`, the text shortened (one character kept at least) until they fit in `room`

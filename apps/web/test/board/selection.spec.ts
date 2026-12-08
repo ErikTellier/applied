@@ -366,3 +366,115 @@ describe('Selection: keys (criterion 5) and the others’ changes', () => {
     expect(selected(selection)).toEqual([keyOf(1)]);
   });
 });
+
+describe('Selection: the text (text-editing.md, criteria 3 and 4)', () => {
+  // A monospaced font: every character half the font size wide
+  const measure = (text: string): number => Array.from(text).length * 0.5;
+
+  it('opens the text of a brick double clicked, selected alone, held live without a change', () => {
+    const { selection, editor, apply, click, at } = setup();
+    click(450, 150);
+    apply.mockClear();
+
+    selection.doubleClick(at(150, 150));
+
+    expect(selection.editing).toBe(keyOf(1));
+    expect(selected(selection)).toEqual([keyOf(1)]);
+    expect(editor.live).toBe(1);
+    expect(editor.pending).toBe(0);
+    expect(apply).not.toHaveBeenCalled();
+    // No handle while the text is open
+    expect(
+      selection.handleAt({
+        screen: { x: 96, y: 96 },
+        board: { x: 96, y: 96 },
+        scale: 1,
+        shift: false,
+      }),
+    ).toBeUndefined();
+
+    // Nothing on the empty board
+    selection.close();
+    selection.doubleClick(at(800, 800));
+    expect(selection.editing).toBeUndefined();
+  });
+
+  it('opens with Enter on a brick selected alone only, closes with Escape, the brick kept selected', () => {
+    const { selection, editor, click } = setup();
+    click(150, 150);
+    click(450, 150, true);
+
+    expect(selection.key('Enter', false)).toBe(false);
+    expect(selection.editing).toBeUndefined();
+
+    click(150, 150);
+    expect(selection.key('Enter', false)).toBe(true);
+    expect(selection.editing).toBe(keyOf(1));
+
+    // The board's keys are the text's while it is open
+    expect(selection.key('Delete', false)).toBe(false);
+    expect(editor.fieldsOf(keyOf(1))).toBeDefined();
+
+    expect(selection.key('Escape', false)).toBe(true);
+    expect(selection.editing).toBeUndefined();
+    expect(selected(selection)).toEqual([keyOf(1)]);
+    // Unchanged: back in its chunk
+    expect(editor.live).toBe(0);
+  });
+
+  it('closes on a press elsewhere, and stays open on a press on its brick', () => {
+    const { selection, click } = setup();
+    click(150, 150);
+    selection.key('Enter', false);
+
+    click(160, 160);
+    expect(selection.editing).toBe(keyOf(1));
+
+    click(450, 150);
+    expect(selection.editing).toBeUndefined();
+    expect(selected(selection)).toEqual([keyOf(2)]);
+  });
+
+  it('applies each change of the text, growing the brick when it needs, never shrinking it', () => {
+    const FIVE_LINES = Math.ceil((5 * 12 * 20) / 14 + 24);
+    const { selection, editor, apply, click } = setup();
+    // Brick 1: 200 × 100, size S (12 units, lines 12 × 20 / 14 high): 4 lines within the
+    // padding
+    click(150, 150);
+    selection.key('Enter', false);
+    apply.mockClear();
+
+    expect(selection.write('Un\nDeux', measure)).toBe('Un\nDeux');
+    expect(editor.fieldsOf(keyOf(1))).toMatchObject({ text: 'Un\nDeux', height: 100 });
+
+    selection.write('1\n2\n3\n4\n5', measure);
+    expect(editor.fieldsOf(keyOf(1))).toMatchObject({ height: FIVE_LINES });
+
+    // A line deleted leaves the room
+    selection.write('1', measure);
+    expect(editor.fieldsOf(keyOf(1))).toMatchObject({ text: '1', height: FIVE_LINES });
+    expect(apply).toHaveBeenCalledTimes(3);
+  });
+
+  it('cuts the text at 500 code points', () => {
+    const { selection, editor, click } = setup();
+    click(150, 150);
+    selection.key('Enter', false);
+
+    const kept = selection.write(`${'é'.repeat(499)}😀😀`, undefined);
+
+    expect(Array.from(kept)).toHaveLength(500);
+    expect(editor.fieldsOf(keyOf(1))?.text).toBe(kept);
+  });
+
+  it('closes the text of a brick another page deletes', () => {
+    const { selection, layer, click } = setup();
+    click(150, 150);
+    selection.key('Enter', false);
+
+    layer.put(keyOf(1), 1, null, 9);
+    selection.prune();
+
+    expect(selection.editing).toBeUndefined();
+  });
+});

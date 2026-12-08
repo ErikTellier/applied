@@ -118,6 +118,19 @@ describe('LiveLayer', () => {
     expect(instance(layer.instances, 0, LIVE)[LIVE - 1]).toBe(1_000);
   });
 
+  it('names the brick whose text is edited, its texts to build again', () => {
+    const layer = new LiveLayer(0);
+    layer.textsDirty = false;
+
+    layer.edited = keyOf(9);
+    expect(layer.edited).toBe(keyOf(9));
+    expect(layer.textsDirty).toBe(true);
+
+    layer.textsDirty = false;
+    layer.edited = keyOf(9);
+    expect(layer.textsDirty).toBe(false);
+  });
+
   it('writes its bricks from the chunk of the view’s centre, and moves a slot when one leaves', () => {
     const layer = new LiveLayer(0);
     layer.put('a', undefined, fields(CHUNK_SIZE + 10, 20), 0);

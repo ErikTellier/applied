@@ -39,6 +39,8 @@ type Base = { kind: 'baked' } | { kind: 'none' } | { kind: 'live'; fields: Brick
 export class BoardEditor {
   private readonly queue: ChangeQueue;
   private readonly bases = new Map<string, Base>();
+  // The bricks put in the live layer by hold(), with no change of theirs yet
+  private readonly held = new Set<string>();
   // Called when the live layer changed, for a frame to be drawn
   onChange: () => void = () => undefined;
 
@@ -108,6 +110,51 @@ export class BoardEditor {
     }
 
     return key.startsWith('#') ? this.layer.bakedFields(Number(key.slice(1))) : undefined;
+  }
+
+  /**
+   * hold
+   *
+   * Args:    key: a brick's key in the live layer
+   * Returns: whether the page holds the brick
+   * Purpose: the brick drawn from the live layer (its baked copy hidden) without a change to
+   * save, so its drawn text may be left out while it is edited (docs/specs/text-editing.md)
+   */
+  hold(key: string): boolean {
+    if (this.layer.get(key)) {
+      return this.fieldsOf(key) !== undefined;
+    }
+
+    const fields = this.fieldsOf(key);
+
+    if (!fields) {
+      return false;
+    }
+
+    this.layer.put(key, Number(key.slice(1)), fields, 0);
+    this.held.add(key);
+    this.onChange();
+    return true;
+  }
+
+  /**
+   * release
+   *
+   * Args:    key: a brick held
+   * Purpose: a brick held and never changed leaves the live layer, its baked copy shown again; a
+   * changed one stays until its change is baked, as any
+   */
+  release(key: string): void {
+    if (!this.held.delete(key)) {
+      return;
+    }
+
+    const brick = this.layer.get(key);
+
+    if (brick?.seq === 0 && !this.bases.has(key) && !this.queue.has(key)) {
+      this.layer.remove(key);
+      this.onChange();
+    }
   }
 
   /** Whether a request is in flight: a description read meanwhile may miss its changes. */

@@ -23,6 +23,7 @@ function setup() {
     press: vi.fn(),
     move: vi.fn(),
     release: vi.fn(),
+    doubleClick: vi.fn(),
     leave: vi.fn(),
     key: vi.fn((key: string) => key === 'Escape'),
     cursor: vi.fn(() => 'default'),
@@ -84,6 +85,16 @@ describe('attachControls', () => {
     expect(handlers.move).toHaveBeenCalledWith({ x: 30, y: 40 }, false);
     expect(handlers.release).toHaveBeenCalledWith({ x: 30, y: 40 }, false);
     expect(handlers.pan).not.toHaveBeenCalled();
+  });
+
+  it('passes a double click of the left button on, where it was', () => {
+    const { canvas, handlers } = setup();
+
+    canvas.dispatchEvent(
+      new MouseEvent('dblclick', { button: 0, clientX: 12, clientY: 34, bubbles: true }),
+    );
+
+    expect(handlers.doubleClick).toHaveBeenCalledWith({ x: 12, y: 34 });
   });
 
   it('drags the view with the middle button, and with Space and the left one', () => {

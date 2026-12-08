@@ -31,6 +31,7 @@ const MIDDLE = 1;
  *   - press:   the left button pressed (no Space held), with Shift or not
  *   - move:    the pointer moved over the board, or while the left button is held
  *   - release: the left button released
+ *   - doubleClick: the left button clicked twice (the browser's double click)
  *   - leave:   the pointer left the board, no button held
  *   - key:     a key pressed on the board; whether it was taken
  *   - cursor:  the cursor to show when the view is not being dragged
@@ -41,6 +42,7 @@ export interface ControlHandlers {
   press: (point: Point, shift: boolean) => void;
   move: (point: Point, shift: boolean) => void;
   release: (point: Point, shift: boolean) => void;
+  doubleClick: (point: Point) => void;
   leave: () => void;
   key: (key: string, shift: boolean) => boolean;
   cursor: () => string;
@@ -127,6 +129,13 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
     showCursor();
   };
 
+  const onDoubleClick = (event: MouseEvent): void => {
+    if (event.button === LEFT && !space) {
+      handlers.doubleClick(pointOf(event));
+      showCursor();
+    }
+  };
+
   const onPointerLeave = (): void => {
     if (!dragging && selecting === undefined) {
       handlers.leave();
@@ -182,6 +191,7 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointercancel', onPointerUp);
   canvas.addEventListener('pointerleave', onPointerLeave);
+  canvas.addEventListener('dblclick', onDoubleClick);
   canvas.addEventListener('wheel', onWheel, { passive: false });
   canvas.addEventListener('keydown', onKeyDown);
   canvas.addEventListener('keyup', onKeyUp);
@@ -193,6 +203,7 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
     canvas.removeEventListener('pointerup', onPointerUp);
     canvas.removeEventListener('pointercancel', onPointerUp);
     canvas.removeEventListener('pointerleave', onPointerLeave);
+    canvas.removeEventListener('dblclick', onDoubleClick);
     canvas.removeEventListener('wheel', onWheel);
     canvas.removeEventListener('keydown', onKeyDown);
     canvas.removeEventListener('keyup', onKeyUp);

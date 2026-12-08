@@ -374,7 +374,7 @@ export class BoardTexts {
     for (const brick of layer.all) {
       const fields = brick.fields;
 
-      if (!fields || fields.text === '') {
+      if (!fields || fields.text === '' || brick.key === layer.edited) {
         continue;
       }
 
