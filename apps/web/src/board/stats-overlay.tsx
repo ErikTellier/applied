@@ -1,14 +1,16 @@
-// The stats overlay (docs/specs/whiteboard-engine.md, functionality 6, and engine-optimisation.md),
-// shown with `?stats`: the frame rate and the frame interval, the level of detail, the squares
-// drawn and on the board, the chunks loaded, the draw calls, the GPU memory, the view. The frame
-// interval is the time between two animation frames, as the benchmark measures it. The live
-// bricks and the changes not saved yet (docs/specs/live-layer.md); while it shows, the editing
-// API is `window.__board` and the selection `window.__selection` (docs/specs/selection.md), for
-// the tests, the bench and the console.
+// The stats overlay (docs/specs/whiteboard-engine.md, functionality 6, engine-optimisation.md and
+// inspector.md, Key functionality 11), shown with `?stats` at the window's bottom left: the
+// frames and the time spent drawing them, what the frame draws, what is loaded, the saving and
+// the poll, the view and the pointer, the selection, in sections that open and close. The frame
+// interval is the time between two animation frames, as the benchmark measures it. While it
+// shows, the editing API is `window.__board` and the selection `window.__selection`
+// (docs/specs/selection.md), for the tests, the bench and the console.
 import { useEffect, useState, type ReactElement } from 'react';
 import type { BoardEditor } from './board-editor.js';
 import type { BoardEngine } from './board-engine.js';
 import type { Selection } from './selection.js';
+import { frameFigures, statSections, TimedRing, type StatSection } from './stats-figures.js';
+import { StatsPanel } from './stats-sections.js';
 
 declare global {
   interface Window {
@@ -22,38 +24,72 @@ declare global {
 // How often the overlay refreshes its figures
 const REFRESH_MS = 250;
 
-const MS_PER_SECOND = 1000;
-const BYTES_PER_MB = 1024 * 1024;
+// The JavaScript heap, where the browser gives it (Chromium's `performance.memory`)
+const heapBytes = (): number | undefined =>
+  (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize;
 
-const MODES = { tiles: 'aperçu', squares: 'briques' } as const;
+// The figures now, read from the engine
+function sectionsOf(
+  engine: BoardEngine,
+  intervals: TimedRing,
+  draws: TimedRing,
+  now: number,
+): StatSection[] {
+  const shell = engine.shell.get();
+  const { description, editor, selection } = engine;
+
+  return statSections({
+    now,
+    frames: frameFigures(intervals, draws, now),
+    stats: engine.stats,
+    view: engine.view,
+    viewport: engine.viewport,
+    zoom: shell.zoom,
+    pointer: engine.pointer,
+    heapBytes: heapBytes(),
+    save: shell.save,
+    sending: editor.sending,
+    retry: editor.retry,
+    lastSyncAt: engine.lastSyncAt,
+    pollFailing: engine.pollFailing,
+    board: { version: description.version, seq: description.seq, baked: description.baked },
+    tool: shell.tool,
+    selected: selection.selected.size,
+    hovered: selection.hovered,
+    editing: selection.editing,
+  });
+}
 
 /**
  * StatsOverlay
  *
  * Args:    engine: the running engine
- * Returns: the overlay, in the top-left corner
+ * Returns: the overlay, at the bottom left
  */
 export function StatsOverlay({ engine }: { engine: BoardEngine }): ReactElement {
-  const [interval, setFrameInterval] = useState(0);
-  const [, setRefresh] = useState(0);
+  const [sections, setSections] = useState(() =>
+    sectionsOf(engine, new TimedRing(), new TimedRing(), performance.now()),
+  );
 
   useEffect(() => {
+    const intervals = new TimedRing();
+    const draws = new TimedRing();
     let frame = 0;
     let last = performance.now();
-    let sum = 0;
-    let count = 0;
     let lastShown = last;
+    let lastDraw = engine.stats.drawAt;
 
     const tick = (now: number): void => {
-      sum += now - last;
-      count += 1;
+      intervals.push(now, now - last);
       last = now;
 
+      if (engine.stats.drawAt !== lastDraw) {
+        lastDraw = engine.stats.drawAt;
+        draws.push(now, engine.stats.drawMs);
+      }
+
       if (now - lastShown >= REFRESH_MS) {
-        setFrameInterval(sum / count);
-        setRefresh((value) => value + 1);
-        sum = 0;
-        count = 0;
+        setSections(sectionsOf(engine, intervals, draws, now));
         lastShown = now;
       }
 
@@ -65,7 +101,7 @@ export function StatsOverlay({ engine }: { engine: BoardEngine }): ReactElement 
     return () => {
       cancelAnimationFrame(frame);
     };
-  }, []);
+  }, [engine]);
 
   useEffect(() => {
     window.__board = engine.editor;
@@ -77,59 +113,5 @@ export function StatsOverlay({ engine }: { engine: BoardEngine }): ReactElement 
     };
   }, [engine]);
 
-  const { view, stats } = engine;
-  const fps = interval > 0 ? MS_PER_SECOND / interval : 0;
-
-  return (
-    <dl className="stats-overlay" data-testid="stats">
-      <dt>Images/s</dt>
-      <dd data-stat="fps">{fps.toFixed(0)}</dd>
-      <dt>Intervalle</dt>
-      <dd data-stat="interval">{interval.toFixed(1)} ms</dd>
-      <dt>Mode</dt>
-      <dd data-stat="mode" data-value={stats.mode}>
-        {MODES[stats.mode]}
-      </dd>
-      <dt>Briques dessinées</dt>
-      <dd data-stat="drawn" data-value={stats.drawnSquares}>
-        {stats.drawnSquares.toLocaleString('fr-FR')}
-      </dd>
-      <dt>Textes dessinés</dt>
-      <dd data-stat="texts" data-value={stats.drawnTexts}>
-        {stats.drawnTexts.toLocaleString('fr-FR')}
-      </dd>
-      <dt>Briques du tableau</dt>
-      <dd data-stat="total" data-value={stats.totalSquares}>
-        {stats.totalSquares.toLocaleString('fr-FR')}
-      </dd>
-      <dt>Blocs chargés</dt>
-      <dd data-stat="chunks" data-value={stats.loadedChunks} data-total={stats.totalChunks}>
-        {stats.loadedChunks} / {stats.totalChunks}
-      </dd>
-      <dt>Briques vivantes</dt>
-      <dd data-stat="live" data-value={stats.liveBricks}>
-        {stats.liveBricks.toLocaleString('fr-FR')}
-      </dd>
-      <dt>Modifications en attente</dt>
-      <dd data-stat="pending" data-value={stats.pendingChanges}>
-        {stats.pendingChanges.toLocaleString('fr-FR')}
-      </dd>
-      <dt>Appels de dessin</dt>
-      <dd data-stat="draw-calls" data-value={stats.drawCalls}>
-        {stats.drawCalls}
-      </dd>
-      <dt>Mémoire GPU</dt>
-      <dd data-stat="gpu" data-value={stats.gpuBytes}>
-        {(stats.gpuBytes / BYTES_PER_MB).toFixed(1)} Mo
-      </dd>
-      <dt>Centre</dt>
-      <dd data-stat="center" data-x={view.centerX} data-y={view.centerY}>
-        {view.centerX.toFixed(0)}, {view.centerY.toFixed(0)}
-      </dd>
-      <dt>Zoom</dt>
-      <dd data-stat="scale" data-scale={view.scale}>
-        {view.scale.toPrecision(3)} px/unité
-      </dd>
-    </dl>
-  );
+  return <StatsPanel sections={sections} />;
 }

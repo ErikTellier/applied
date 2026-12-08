@@ -56,6 +56,7 @@ import { Creation } from './creation.js';
 import { Selection } from './selection.js';
 import { SelectionOverlay } from './selection-overlay.js';
 import { TextEditor } from './text-editor.js';
+import type { Measure } from './text-layout.js';
 
 /** How often an open page asks for the board's description again, in ms. */
 export const SYNC_EVERY_MS = 2_000;
@@ -86,6 +87,12 @@ const TILE_GPU_BYTES = (TILE_PX * TILE_PX * 4 * 4) / 3;
  *   - drawCalls:                    the draw calls of the frame: a chunk each, one for the
  *                                   tiles (one atlas, one batch)
  *   - gpuBytes:                     the GPU memory of the squares and the tiles
+ *   - tileBytes:                    the tiles' part of it
+ *   - waitingChunks:                the chunks asked for or to ask for, not yet on the GPU
+ *   - gridAlpha:                    the dots' opacity, 0 when hidden
+ *   - drawMs, drawAt:               the time the last draw() took, and when it ended
+ *                                   (performance.now())
+ *   - previewAt, squaresAt:         the times of the two marks since the navigation, once left
  *   - liveBricks, pendingChanges:   the bricks of the live layer, and those whose change is not
  *                                   saved yet
  */
@@ -101,6 +108,13 @@ export interface RenderStats {
   gpuBytes: number;
   liveBricks: number;
   pendingChanges: number;
+  tileBytes: number;
+  waitingChunks: number;
+  gridAlpha: number;
+  drawMs: number;
+  drawAt: number;
+  previewAt: number | undefined;
+  squaresAt: number | undefined;
 }
 
 /**
@@ -149,8 +163,12 @@ export class BoardRenderer {
   readonly creation = new Creation();
   /** Whether the last poll of the description failed: the API does not answer. */
   pollFailing = false;
+  /** When the description was last read (performance.now()), undefined before. */
+  lastSyncAt: number | undefined;
   /** Called when what the shell shows may have changed: the description, the saving's state. */
   onShell: () => void = () => undefined;
+  /** Called when the selection changes (the inspector follows it). */
+  onSelection: () => void = () => undefined;
   private readonly overlay: SelectionOverlay;
   // The field a brick's text is written in (docs/specs/text-editing.md), once the canvas is in
   // the page; the font that measures the texts, once loaded
@@ -198,6 +216,7 @@ export class BoardRenderer {
       // would go to the board
       this.textEditor?.update(this.view, this.viewport);
       this.requestFrame();
+      this.onSelection();
     };
     this.overlay = new SelectionOverlay(() => {
       this.requestFrame();
@@ -229,6 +248,13 @@ export class BoardRenderer {
       gpuBytes: 0,
       liveBricks: 0,
       pendingChanges: 0,
+      tileBytes: 0,
+      waitingChunks: board.chunks.length,
+      gridAlpha: 0,
+      drawMs: 0,
+      drawAt: 0,
+      previewAt: undefined,
+      squaresAt: undefined,
     };
     this.askPreview();
     this.askChunks();
@@ -284,6 +310,11 @@ export class BoardRenderer {
   /** The board's description, the last read. */
   get description(): BoardDescription {
     return this.board;
+  }
+
+  /** The font's widths, once loaded: a larger text size grows its brick (the inspector). */
+  get measure(): Measure | undefined {
+    return this.brickFont?.measure;
   }
 
   /** The canvas, for the controls to listen to. */
@@ -380,6 +411,7 @@ export class BoardRenderer {
     try {
       const board = await fetchDescriptionSince(this.board, this.abort.signal);
       this.setPollFailing(false);
+      this.lastSyncAt = performance.now();
 
       if (board && !this.abort.signal.aborted) {
         this.applyBoard(board);
@@ -546,6 +578,7 @@ export class BoardRenderer {
   // Uploads the arrived chunks the budget allows, places and shows what the level of detail asks for, asks
   // for more chunks, renders
   private draw(): void {
+    const start = performance.now();
     const viewport = this.viewport;
     const rect = visibleRect(this.view, viewport);
     this.uploadArrived();
@@ -613,12 +646,16 @@ export class BoardRenderer {
       (gridShown ? 1 : 0) + (drawnTiles > 0 ? 1 : 0) + work.squares.length + (liveShown ? 1 : 0);
     this.stats.liveBricks = this.editor.live;
     this.stats.pendingChanges = this.editor.pending;
+    this.stats.gridAlpha = this.grid?.alpha ?? 0;
     this.askChunks();
+    this.stats.waitingChunks = this.pending.length + this.inFlight + this.arrived.length;
     this.overlay.update(this.selection, this.editor, this.view, viewport, this.creation.drawing);
     this.selection.drawnVersion = this.selection.version;
     this.textEditor?.update(this.view, viewport);
     this.gl.render(this.stage);
     this.markProgress();
+    this.stats.drawAt = performance.now();
+    this.stats.drawMs = this.stats.drawAt - start;
 
     if (this.arrived.length > 0 || texts.pending) {
       this.requestFrame();
@@ -660,12 +697,12 @@ export class BoardRenderer {
   private markProgress(): void {
     if (!this.previewMarked && this.previewSettled) {
       this.previewMarked = true;
-      performance.mark(PREVIEW_MARK);
+      this.stats.previewAt = performance.mark(PREVIEW_MARK).startTime;
     }
 
     if (!this.squaresMarked && this.loaded.size === this.board.chunks.length) {
       this.squaresMarked = true;
-      performance.mark(SQUARES_MARK);
+      this.stats.squaresAt = performance.mark(SQUARES_MARK).startTime;
     }
   }
 
@@ -713,6 +750,7 @@ export class BoardRenderer {
     // The previous atlas's tiles, if any, and the texture they share
     const old = [...this.tiles.values()];
     this.stats.gpuBytes -= old.length * TILE_GPU_BYTES;
+    this.stats.tileBytes = 0;
     this.tiles.clear();
     old[0]?.texture.source.destroy();
 
@@ -728,6 +766,7 @@ export class BoardRenderer {
     }
 
     this.stats.gpuBytes += this.tiles.size * TILE_GPU_BYTES;
+    this.stats.tileBytes = this.tiles.size * TILE_GPU_BYTES;
     this.previewSettled = true;
     this.requestFrame();
   }

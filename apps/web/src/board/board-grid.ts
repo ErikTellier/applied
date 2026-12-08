@@ -128,6 +128,8 @@ void main() {
  */
 export class BoardGrid {
   readonly mesh: Mesh<Geometry, Shader>;
+  /** The dots' opacity at the last update, 0 when hidden. */
+  alpha = 0;
   private readonly uniforms: UniformGroup<{
     uSize: { value: Float32Array; type: 'vec2<f32>' };
     uGap: { value: number; type: 'f32' };
@@ -176,6 +178,7 @@ export class BoardGrid {
   update(view: View, viewport: Viewport): boolean {
     const look = gridOf(view, viewport);
     const shown = look.alpha > 0;
+    this.alpha = look.alpha;
     this.mesh.visible = shown;
 
     if (shown) {

@@ -67,6 +67,7 @@ export class ChangeQueue {
   private scheduled = false;
   private attempt = 0;
   private stopped = false;
+  private nextTry: number | undefined;
 
   constructor(
     private readonly send: Send,
@@ -87,6 +88,18 @@ export class ChangeQueue {
   /** Whether a request failed for the network or the API and will be tried again. */
   get retrying(): boolean {
     return this.attempt > 0;
+  }
+
+  /** The bricks of the request in flight. */
+  get sendingCount(): number {
+    return this.sending.length;
+  }
+
+  /** The retry under way: its attempt (1 to RETRY_DELAYS_MS.length) and when it sends. */
+  get retry(): { attempt: number; of: number; at: number } | undefined {
+    return this.attempt > 0 && this.nextTry !== undefined
+      ? { attempt: this.attempt, of: RETRY_DELAYS_MS.length, at: this.nextTry }
+      : undefined;
   }
 
   /** Whether this brick is in the request in flight. */
@@ -167,6 +180,7 @@ export class ChangeQueue {
       if (!(error instanceof ChangesRefused) && this.attempt < RETRY_DELAYS_MS.length) {
         const delay = RETRY_DELAYS_MS[this.attempt] ?? 0;
         this.attempt += 1;
+        this.nextTry = this.timers.now() + delay;
 
         for (const key of keys) {
           this.waiting.add(key);

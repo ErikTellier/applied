@@ -4,11 +4,12 @@
 // description loads, the API failing and its retry, no board, a browser without WebGL 2, then
 // the board shown, its stats with ?stats, stopped when the page goes; the shell over it
 // (interface-shell.md): the title and the saving's state, the tools and the zoom driving the
-// engine, an empty board's hint.
+// engine, an empty board's hint; the inspector (inspector.md) shown from the engine's store.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { BoardDescription } from '../../src/api/client.js';
 import { BoardEditor } from '../../src/board/board-editor.js';
 import type { BoardEngine } from '../../src/board/board-engine.js';
+import { InspectorStore } from '../../src/board/inspector-state.js';
 import { LiveLayer } from '../../src/board/live-layer.js';
 import { Selection } from '../../src/board/selection.js';
 import { ShellStore } from '../../src/board/shell-store.js';
@@ -46,6 +47,13 @@ function fakeEngine(): BoardEngine {
       gpuBytes: 2 * 1024 * 1024,
       liveBricks: 0,
       pendingChanges: 0,
+      tileBytes: 0,
+      waitingChunks: 0,
+      gridAlpha: 1,
+      drawMs: 0.5,
+      drawAt: 0,
+      previewAt: 120,
+      squaresAt: undefined,
     },
     editor,
     selection: new Selection(layer, editor),
@@ -56,11 +64,20 @@ function fakeEngine(): BoardEngine {
       empty: false,
       title: 'Architecture du paiement',
     }),
+    inspector: new InspectorStore(),
+    pointer: undefined,
+    viewport: { width: 1280, height: 800 },
+    description: BOARD,
+    lastSyncAt: undefined,
+    pollFailing: false,
     setTool: vi.fn(),
     zoomBy: vi.fn(),
     zoomTo: vi.fn(),
     fitAll: vi.fn(),
     rename: vi.fn(() => Promise.resolve()),
+    edit: vi.fn(),
+    duplicate: vi.fn(),
+    removeSelected: vi.fn(),
     focus: vi.fn(),
     stop: vi.fn(),
   };
@@ -159,7 +176,7 @@ describe('BoardPage (criterion 9)', () => {
     expect(screen.getByText('10, 20')).toBeDefined();
     expect(screen.getByText('briques')).toBeDefined();
     expect(screen.getByText('1 / 1')).toBeDefined();
-    expect(screen.getByText('2.0 Mo')).toBeDefined();
+    expect(screen.getByText('2.0 Mo (briques 2.0 Mo)')).toBeDefined();
   });
 
   it('stops the engine when the page goes', async () => {
@@ -177,7 +194,8 @@ describe('BoardPage (criterion 9)', () => {
 });
 
 describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
-  // The page shown on a fake engine, once ready
+  // The page shown on a fake engine, once ready. Its stores' changes are awaited (findBy): under
+  // load, a change may come before React has subscribed to the store
   async function shown(engine = fakeEngine()) {
     render(
       <BoardPage dependencies={dependencies({ startBoard: () => Promise.resolve(engine) })} />,
@@ -197,7 +215,7 @@ describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
       engine.shell.set({ save: 'offline', title: 'Flux' });
     });
 
-    expect(screen.getByText('Hors ligne')).toBeDefined();
+    expect(await screen.findByText('Hors ligne')).toBeDefined();
     expect(document.title).toBe('Flux');
   });
 
@@ -230,7 +248,7 @@ describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
       engine.shell.set({ zoom: 125 });
     });
 
-    expect(screen.getByText('125 %')).toBeDefined();
+    expect(await screen.findByText('125 %')).toBeDefined();
   });
 
   it('shows the hint of an empty board until a brick exists', async () => {
@@ -241,6 +259,41 @@ describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
       engine.shell.set({ empty: true });
     });
 
-    expect(screen.getByText(/Choisissez Rectangle \(R\)/)).toBeDefined();
+    expect(await screen.findByText(/Choisissez Rectangle \(R\)/)).toBeDefined();
+  });
+
+  it('shows the inspector while the engine has one, its presses through the engine', async () => {
+    const engine = await shown();
+
+    expect(screen.queryByRole('complementary', { name: 'Inspecteur' })).toBeNull();
+    act(() => {
+      engine.inspector.set({
+        count: 2,
+        name: undefined,
+        fill: 0,
+        border: 1,
+        dashed: false,
+        textSize: 1,
+        bordered: true,
+      });
+    });
+
+    expect(await screen.findByRole('heading', { name: '2 briques' })).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Remplissage jaune' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dupliquer (Ctrl+D)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Supprimer (Suppr)' }));
+
+    expect(engine.edit).toHaveBeenCalledWith('fill', 4);
+    expect(engine.duplicate).toHaveBeenCalledOnce();
+    expect(engine.removeSelected).toHaveBeenCalledOnce();
+    expect(engine.focus).toHaveBeenCalledTimes(3);
+
+    act(() => {
+      engine.inspector.set(undefined);
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('complementary', { name: 'Inspecteur' })).toBeNull();
+    });
   });
 });

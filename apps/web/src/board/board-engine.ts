@@ -2,7 +2,8 @@
 // controls within the zoom limits, kept on its centre when the host is resized; the pointer and
 // the keys given to the active tool: the selection (docs/specs/selection.md), the hand, the
 // creation of a brick (docs/specs/interface-shell.md); the view zoomed by the shell's buttons; and
-// what the shell shows, kept in its store.
+// what the shell shows, kept in its store; the inspector's state, presses, duplicates and deletion
+// (docs/specs/inspector.md).
 import { attachControls, type KeyInput } from './board-controls.js';
 import type { BoardEditor } from './board-editor.js';
 import { BoardRenderer, boundsOf, type RenderStats } from './board-renderer.js';
@@ -16,6 +17,13 @@ import {
   type View,
   type Viewport,
 } from './camera.js';
+import {
+  duplicates,
+  inspectorEdits,
+  type InspectorProperty,
+  type Picked,
+} from './inspector-edits.js';
+import { InspectorStore, inspectorStateOf } from './inspector-state.js';
 import type { PointerInput, Selection } from './selection.js';
 import { saveStateOf, ShellStore, zoomPercent, type Tool } from './shell-store.js';
 import { saveTitle, type BoardDescription } from '../api/client.js';
@@ -36,10 +44,17 @@ const TOOL_KEYS: Record<string, Tool> = { v: 'select', h: 'hand', r: 'rectangle'
  *   - editor:    the editing API (docs/specs/live-layer.md)
  *   - selection: the bricks selected and hovered (docs/specs/selection.md)
  *   - shell:     what the shell shows (docs/specs/interface-shell.md)
+ *   - inspector: what the inspector shows, undefined while hidden (docs/specs/inspector.md)
+ *   - pointer:   the board point under the pointer, undefined off the board
+ *   - viewport:  the board's size on the screen, in CSS pixels
+ *   - description, lastSyncAt, pollFailing: the board's description last read, when, and
+ *                whether reading it fails (for the stats)
  *   - setTool:   makes a tool the active one
  *   - zoomBy, zoomTo, fitAll: the view zoomed around the screen's centre by a factor, to a
  *                scale, or fitted to the board
  *   - rename:    the board's title saved; rejects, the title given back, when it is refused
+ *   - edit:      sets a property of the bricks selected, one change per brick that differs
+ *   - duplicate: copies the bricks selected, the copies selected; removeSelected: deletes them
  *   - focus:     gives the keyboard back to the board
  *   - stop:      removes the controls and the canvas, frees the GPU
  */
@@ -49,11 +64,20 @@ export interface BoardEngine {
   readonly editor: BoardEditor;
   readonly selection: Selection;
   readonly shell: ShellStore;
+  readonly inspector: InspectorStore;
+  readonly pointer: Point | undefined;
+  readonly viewport: Viewport;
+  readonly description: BoardDescription;
+  readonly lastSyncAt: number | undefined;
+  readonly pollFailing: boolean;
   setTool: (tool: Tool) => void;
   zoomBy: (factor: number) => void;
   zoomTo: (scale: number) => void;
   fitAll: () => void;
   rename: (title: string) => Promise<void>;
+  edit: (property: InspectorProperty, value: number | boolean) => void;
+  duplicate: () => void;
+  removeSelected: () => void;
   focus: () => void;
   stop: () => void;
 }
@@ -94,6 +118,31 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   let titleRev = board.titleRev;
   let savedTitle = board.title;
   let renaming = false;
+  const inspector = new InspectorStore();
+
+  // The bricks selected, with their fields
+  const picked = (): Picked[] => {
+    const bricks: Picked[] = [];
+
+    for (const key of selection.selected) {
+      const fields = editor.fieldsOf(key);
+
+      if (fields) {
+        bricks.push({ key, fields });
+      }
+    }
+
+    return bricks;
+  };
+
+  // The inspector shown for the bricks selected with the Selection tool, hidden while they move
+  const refreshInspector = (): void => {
+    inspector.set(
+      shell.get().tool === 'select' && !selection.dragging
+        ? inspectorStateOf(picked().map((brick) => brick.fields))
+        : undefined,
+    );
+  };
 
   const setView = (next: View): void => {
     view = next;
@@ -119,7 +168,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       empty: description.count === 0 && editor.live === 0,
       save: saveStateOf(editor.pending, editor.retrying, renderer.pollFailing, editor.givenUp),
     });
+    refreshInspector();
   };
+  renderer.onSelection = refreshInspector;
   renderer.onShell();
 
   // A pointer's place, as the tools read it
@@ -146,6 +197,43 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     selection.leave();
     shell.set({ tool });
     renderer.canvas.style.cursor = cursorOf(tool, selection.cursor);
+    refreshInspector();
+  };
+
+  // A reference of the page for a brick it creates
+  const nextRef = (): string => {
+    created += 1;
+    return `${prefix}${String(created)}`;
+  };
+
+  const edit = (property: InspectorProperty, value: number | boolean): void => {
+    const changes = inspectorEdits(picked(), property, value, renderer.measure);
+
+    if (changes.length > 0) {
+      editor.apply(changes);
+    }
+  };
+
+  // The bricks selected copied, right and down; the copies selected
+  const duplicate = (): void => {
+    if (shell.get().tool !== 'select' || selection.busy) {
+      return;
+    }
+
+    const copies = duplicates(picked(), nextRef);
+
+    if (copies.length === 0) {
+      return;
+    }
+
+    try {
+      editor.apply(copies);
+    } catch {
+      // Out of the board's extent: nothing copied
+      return;
+    }
+
+    selection.selectOnly(copies.map((copy) => copy.ref));
   };
 
   // The view zoomed around the screen's centre
@@ -165,8 +253,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return;
     }
 
-    created += 1;
-    const ref = `${prefix}${String(created)}`;
+    const ref = nextRef();
 
     try {
       editor.apply([{ op: 'create', ref, brick }]);
@@ -184,6 +271,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const letter = pressed.key.toLowerCase();
 
     if (pressed.ctrl) {
+      if (letter === 'd' && !pressed.shift) {
+        duplicate();
+        return true;
+      }
+
       if (pressed.key === '+' || pressed.key === '=') {
         zoomCentred(ZOOM_STEP);
         return true;
@@ -287,6 +379,22 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     editor,
     selection,
     shell,
+    inspector,
+    get pointer() {
+      return pointer ? screenToBoard(view, renderer.viewport, pointer.point) : undefined;
+    },
+    get viewport() {
+      return renderer.viewport;
+    },
+    get description() {
+      return renderer.description;
+    },
+    get lastSyncAt() {
+      return renderer.lastSyncAt;
+    },
+    get pollFailing() {
+      return renderer.pollFailing;
+    },
     setTool,
     zoomBy: zoomCentred,
     zoomTo,
@@ -305,6 +413,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       } finally {
         renaming = false;
       }
+    },
+    edit,
+    duplicate,
+    removeSelected: () => {
+      selection.deleteSelected();
     },
     focus: () => {
       renderer.canvas.focus({ preventScroll: true });

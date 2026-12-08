@@ -109,3 +109,34 @@ export const LogoIcon = (): ReactElement => (
     <path d="M7 4.5h2.5v4.5" />
   </Icon>
 );
+
+// The inspector's icons, 18 px (the design's `aside` "Inspecteur")
+
+export const MoreIcon = (): ReactElement => (
+  <Icon size={18} view={18}>
+    <circle cx="4" cy="9" r="1.2" />
+    <circle cx="9" cy="9" r="1.2" />
+    <circle cx="14" cy="9" r="1.2" />
+  </Icon>
+);
+
+export const DuplicateIcon = (): ReactElement => (
+  <Icon size={18} view={18}>
+    <rect x="6" y="6" width="9" height="9" rx="2" />
+    <path d="M12 3.5H5A1.5 1.5 0 0 0 3.5 5v7" />
+  </Icon>
+);
+
+export const OrderIcon = (): ReactElement => (
+  <Icon size={18} view={18}>
+    <path d="M9 2.5l6.5 3.5L9 9.5 2.5 6z" />
+    <path d="M2.5 9.5L9 13l6.5-3.5" />
+    <path d="M2.5 12.5L9 16l6.5-3.5" />
+  </Icon>
+);
+
+export const DeleteIcon = (): ReactElement => (
+  <Icon size={18} view={18}>
+    <path d="M3 5h12M7 5V3.5h4V5M5 5l.8 9.5a1 1 0 0 0 1 .9h4.4a1 1 0 0 0 1-.9L13 5" />
+  </Icon>
+);

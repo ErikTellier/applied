@@ -12,6 +12,7 @@ import {
   type ReactNode,
 } from 'react';
 import { fetchDescription, type BoardDescription } from '../api/client.js';
+import { Inspector } from '../ui/inspector.js';
 import { ToolBar } from '../ui/tool-bar.js';
 import { TitleCard } from '../ui/title-card.js';
 import { ZoomControls } from '../ui/zoom-controls.js';
@@ -158,7 +159,8 @@ function useShell(engine: BoardEngine): ShellState {
   return useSyncExternalStore(engine.shell.subscribe, engine.shell.get);
 }
 
-// Over the board: the title card, the tool bar, the zoom controls, the hint of an empty board.
+// Over the board: the title card, the tool bar, the inspector while bricks are selected, the zoom
+// controls, the hint of an empty board.
 // The page's title follows the board's. A control pressed gives the keyboard back to the board
 function ShellOverBoard({ engine }: { engine: BoardEngine }): ReactElement {
   const shell = useShell(engine);
@@ -166,6 +168,14 @@ function ShellOverBoard({ engine }: { engine: BoardEngine }): ReactElement {
   useEffect(() => {
     document.title = shell.title;
   }, [shell.title]);
+
+  const inspector = useSyncExternalStore(engine.inspector.subscribe, engine.inspector.get);
+  // An inspector's press gives the keyboard back to the board, unless a text is open: it keeps it
+  const keyboardBack = (): void => {
+    if (engine.selection.editing === undefined) {
+      engine.focus();
+    }
+  };
 
   const then = (act: () => void) => () => {
     act();
@@ -182,6 +192,24 @@ function ShellOverBoard({ engine }: { engine: BoardEngine }): ReactElement {
           engine.focus();
         }}
       />
+      {inspector && (
+        <Inspector
+          state={inspector}
+          onEdit={(property, value) => {
+            engine.edit(property, value);
+            keyboardBack();
+          }}
+          onDuplicate={() => {
+            engine.duplicate();
+            keyboardBack();
+          }}
+          onDelete={() => {
+            engine.removeSelected();
+            keyboardBack();
+          }}
+          onDone={engine.focus}
+        />
+      )}
       <ZoomControls
         zoom={shell.zoom}
         onOut={then(() => {

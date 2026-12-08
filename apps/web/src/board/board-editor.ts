@@ -87,6 +87,16 @@ export class BoardEditor {
     return this.queue.retrying;
   }
 
+  /** The bricks of the request in flight. */
+  get sending(): number {
+    return this.queue.sendingCount;
+  }
+
+  /** The retry under way, if any (ChangeQueue.retry). */
+  get retry(): { attempt: number; of: number; at: number } | undefined {
+    return this.queue.retry;
+  }
+
   /** Whether changes were given up (refused, or lost after the last try) since the last saved. */
   get givenUp(): boolean {
     return this.lost;

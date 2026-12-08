@@ -126,6 +126,11 @@ export class Selection {
     return this.gesture.kind === 'move' && this.gesture.moved;
   }
 
+  /** Whether a press has moved past the threshold: a drag, a resize or a rectangle under way. */
+  get dragging(): boolean {
+    return this.gesture.kind !== 'none' && this.gesture.moved;
+  }
+
   /** The selection rectangle being dragged, in board units, if any. */
   get rect(): Rect | undefined {
     const gesture = this.gesture;
@@ -321,6 +326,41 @@ export class Selection {
   }
 
   /**
+   * selectOnly
+   *
+   * Args:    keys: bricks, those of a duplicate (docs/specs/inspector.md, Key functionality 6)
+   * Purpose: they become the selection, alone; the open text closed
+   */
+  selectOnly(keys: string[]): void {
+    this.close();
+    this.gesture = { kind: 'none' };
+    this.selected.clear();
+    this.add(keys);
+    this.changed();
+  }
+
+  /**
+   * deleteSelected
+   *
+   * Returns: whether some were: the bricks selected deleted, the open text closed first
+   */
+  deleteSelected(): boolean {
+    this.close();
+    this.prune();
+
+    if (this.selected.size === 0) {
+      return false;
+    }
+
+    this.editor.apply(
+      [...this.selected].map((selected) => ({ op: 'delete', id: target(selected) })),
+    );
+    this.selected.clear();
+    this.changed();
+    return true;
+  }
+
+  /**
    * open
    *
    * Args:    key: a brick's
@@ -433,13 +473,7 @@ export class Selection {
     }
 
     if (key === 'Delete' || key === 'Backspace') {
-      this.prune();
-      this.editor.apply(
-        [...this.selected].map((selected) => ({ op: 'delete', id: target(selected) })),
-      );
-      this.selected.clear();
-      this.changed();
-      return true;
+      return this.deleteSelected();
     }
 
     const step = shift ? ARROW_STEP_SHIFT : ARROW_STEP;
