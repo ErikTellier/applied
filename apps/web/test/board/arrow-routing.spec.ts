@@ -289,4 +289,29 @@ describe('ArrowStore around the bricks', () => {
     expect(pointsOf(store)).toBe(2);
     expect(store.working).toBe(false);
   });
+
+  it('routes an arrow whose ends move past the budget plainly, around once they stop', () => {
+    const { store, move } = setup();
+    store.setArea(view);
+    store.update();
+
+    // Its end's brick moved, the budget spent at once: today's route, through the brick
+    let clock = 0;
+    const spy = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 1_000));
+
+    try {
+      move('#2', 510, 0);
+      store.touchBrick('#2');
+      store.update();
+      expect(pointsOf(store)).toBe(2);
+      expect(store.working).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+
+    // Its ends still: around the brick in its way
+    store.update();
+    expect(pointsOf(store)).toBeGreaterThan(2);
+    expect(store.working).toBe(false);
+  });
 });

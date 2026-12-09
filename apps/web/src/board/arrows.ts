@@ -282,6 +282,11 @@ const windowScratch = new Float64Array(4);
  * (docs/specs/routing-around-bricks.md, The store). */
 export const ROUTING_BUDGET_MS = 1.5;
 
+/** The budget while arrows' ends move (a drag), in ms: a frame of a drag on a display at 180 Hz
+ * has little to spare, and the bench's drag of 1 000 bricks with their arrows missed one frame
+ * in ten with the full budget; the arrows left go around the bricks once the drag stops. */
+export const MOVING_BUDGET_MS = 0.5;
+
 // The side of the cells the arrows routed around the bricks are listed in, by their windows, and
 // the most cells an arrow is listed in (beyond, it is in the short list read whole)
 const GRID_CELL = CHUNK_SIZE / 16;
@@ -970,14 +975,18 @@ export class ArrowStore {
     }
 
     const written = this.edits;
-    this.deadline = now() + ROUTING_BUDGET_MS;
+    this.deadline = now() + (this.stale.size > 0 ? MOVING_BUDGET_MS : ROUTING_BUDGET_MS);
 
-    // The arrows whose ends moved, whatever it costs: they follow their bricks at this frame
+    // The arrows whose ends moved, whatever it costs: they follow their bricks at this frame.
+    // Around the bricks by the cheap candidates only, and within the budget: past it, today's
+    // route. An arrow that needs the search, or past the budget, is queued and goes around the
+    // bricks once its ends stay still (a drag stopped), so a drag of many arrows costs at most
+    // the budget more than before
     for (const slot of this.stale) {
       this.queued.delete(slot);
 
       if (this.states[slot] !== FREE) {
-        this.reroute(slot);
+        this.reroute(slot, now() > this.deadline, false);
         this.write(slot);
       }
     }
@@ -988,9 +997,9 @@ export class ArrowStore {
       }
     }
 
-    this.stale.clear();
     this.rewrite.clear();
     this.routeAround();
+    this.stale.clear();
 
     if (this.unused > PACK_AFTER && this.unused * 2 > this.used) {
       this.pack();
@@ -1011,6 +1020,11 @@ export class ArrowStore {
     for (const slot of this.queued) {
       if (now() > this.deadline) {
         return;
+      }
+
+      // Routed at this frame already, its ends moving: left queued until they stop
+      if (this.stale.has(slot)) {
+        continue;
       }
 
       this.queued.delete(slot);
@@ -1674,8 +1688,10 @@ export class ArrowStore {
 
   // The route of a slot's arrow computed from its ends now; none (not drawn) while the page does
   // not hold a brick it is anchored to: routed once from them when their chunks arrive, never
-  // drawn first in a shape it will lose
-  private reroute(slot: number): void {
+  // drawn first in a shape it will lose. Plainly: today's route, not around the bricks, the
+  // arrow queued to go around them later (its ends moved past the budget); without the search:
+  // the cheap candidates only, the arrow queued when they are not clear
+  private reroute(slot: number, plainly = false, search = true): void {
     if (
       this.states[slot] !== HELD ||
       !this.endOf(slot, 0, startEnd) ||
@@ -1693,8 +1709,13 @@ export class ArrowStore {
     routeWindow(windowScratch, startEnd, endEnd, bends, bendCount);
     this.windows.set(windowScratch, slot * 4);
     // Around the bricks when an elbow near the view (docs/specs/routing-around-bricks.md)
-    const obstacles = route === ROUTE_ELBOW && this.meetsArea(slot) ? this.obstacles : undefined;
+    const around = route === ROUTE_ELBOW && this.meetsArea(slot);
+    const obstacles = around && !plainly ? this.obstacles : undefined;
     let obstacleCount = 0;
+
+    if (around && plainly) {
+      this.queued.add(slot);
+    }
 
     if (obstacles) {
       obstacleCount = obstacles.query(
@@ -1721,7 +1742,7 @@ export class ArrowStore {
       route,
       obstacles?.boxes,
       obstacleCount,
-      now() <= this.deadline,
+      search && now() <= this.deadline,
     );
 
     // A search left for a later update: today's route drawn meanwhile

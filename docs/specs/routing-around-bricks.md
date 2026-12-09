@@ -296,7 +296,16 @@ a clearance of 16 units.
   the view changes). Noted as a limit, not seen in use.
 - **The view's own arrows first:** not built. The routing area is read in slot order within the
   budget; at the sizes tried (the gallery, the e2e boards) it ends in the first update.
-- **Bench:** not run here (the coordinating session runs it on `main`); no scenario added.
+- **Bench:** not run in the session. On `main`, after the merge, the drag of 1 000 bricks with
+  their arrows among 100 000 (`arrows-selection-drag`) went from a 5.6 ms median to 16.6 ms (p95
+  22.3 ms): the 154 arrows anchored to the bricks dragged were routed around the bricks at every
+  frame whatever it cost, the search included, and routed a second time from the queue in the
+  same frame. Fixed on `main`: an arrow whose ends move takes the cheap candidates only (no
+  search), within the budget, and today's route past it; it is queued and goes around the bricks
+  once its ends stop, and the queue skips the arrows routed at this frame. The budget is 0.5 ms
+  while arrows move (`MOVING_BUDGET_MS`), 1.5 ms otherwise: with 1.5 ms the drag still missed one
+  frame in ten at 180 Hz (p95 11.1 ms). Then: median 5.6 ms, p95 5.7 ms, 3 dropped of 1 747. So
+  during a drag, the arrows past the budget may cross a brick until it stops.
 - **Looked at:** the gallery in the app at 54 %, as a user: unchanged at load; a rectangle drawn
   on the dashed arrow of the checkout flow, the arrow went around it 16 units clear, dragged away
   the arrow went straight, back around again; console without errors.
