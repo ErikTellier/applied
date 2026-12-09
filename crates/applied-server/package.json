@@ -5,7 +5,7 @@
   "description": "The board's server in Rust, on SQLite (docs/specs/tauri-rust-sqlite.md): built, linted and tested through cargo, for the end-to-end stands, the bench and the desktop app.",
   "scripts": {
     "build": "cargo build --release -p applied-server",
-    "dev": "cargo run --profile dev-server -p applied-server -- serve --db ../../boards/dev.db",
+    "dev": "node ../../scripts/dev-server.mjs",
     "lint": "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings",
     "seed": "cargo run --profile dev-server -p applied-server -- seed --db ../../boards/dev.db",
     "test": "cargo test --workspace"

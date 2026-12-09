@@ -8,6 +8,7 @@ pub mod baker;
 pub mod changes;
 pub mod db;
 pub mod diagrams;
+pub mod gallery;
 pub mod http;
 pub mod palette;
 pub mod png;

@@ -45,6 +45,11 @@ database server, no Docker. The development board is `boards/dev.db`.
 | Format                                         | `pnpm format`                                        |                    |
 | Desktop app's installer (NSIS)                 | `pnpm desktop:build`                                 | ~2 min             |
 
+- `pnpm dev` runs the server through `scripts/dev-server.mjs`: built again at each change to the
+  Rust code, a migration or a Cargo file (a failed build leaves the last one running), and the
+  dev board seeded again with the diagram gallery when it shows the gallery and the gallery's
+  code changed (`applied-server gallery`, `src/gallery.rs`). The page reloads on the new board, so
+  the gallery shown is always the latest; edits made on it last until its code changes.
 - The server's integration tests are `cargo test` (`crates/applied-server/tests/`), each on a
   temporary SQLite file: `pnpm check` runs them.
 - The e2e suite runs on `E2E_WORKERS` workers (default 6). Each worker has its own stand: the

@@ -63,7 +63,9 @@ page afterwards.
 flowchart, an architecture, a state machine, an organisation chart, a mind map, a data model, a
 sprint board, a legend of every shape and link), titled "Diagram gallery". It is the board to look
 at a feature on; when a feature adds a shape or a look, the panels that want it take it. Same
-warning: it erases the dev board.
+warning: it erases the dev board. Once the dev board is the gallery, `pnpm dev` keeps it current: each change
+to the Rust code rebuilds the server, and a change to the gallery's code seeds it again (edits
+made on the gallery are lost then); the page reloads by itself.
 
 ## Don't
 

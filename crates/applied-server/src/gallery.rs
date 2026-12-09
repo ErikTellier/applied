@@ -1,0 +1,105 @@
+// The diagram gallery kept current on a board that shows it (`applied-server gallery`, which
+// `pnpm dev` runs each time it starts the server): the gallery the code draws (diagrams.rs) is
+// fingerprinted, the fingerprint kept in the board's meta when the gallery is seeded, and the
+// board seeded again when the code draws a different gallery, so the development board always
+// shows the latest one. A board that is not the gallery is left alone; edits made on the gallery
+// last until its code changes.
+
+use rusqlite::{Connection, OptionalExtension};
+
+use crate::db::DbError;
+use crate::diagrams::{DIAGRAMS_TITLE, Diagrams, diagram_board};
+use crate::store::{BoardSummary, replace_bricks, write_title};
+
+/// The meta key holding the fingerprint of the gallery a board was seeded with.
+pub const GALLERY_KEY: &str = "gallery";
+
+// FNV-1a, 64 bits: a stable hash, the same in every build of the same gallery
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+/// fingerprint
+///
+/// Args:    diagrams: a gallery
+/// Returns: a hash of all its bricks and arrows, as SQLite stores an integer
+/// Purpose: telling the gallery a board holds from the one the code draws now
+pub fn fingerprint(diagrams: &Diagrams) -> i64 {
+    let drawn = format!("{:?}{:?}", diagrams.bricks, diagrams.arrows);
+    let hash = drawn.bytes().fold(FNV_OFFSET, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME)
+    });
+
+    i64::from_ne_bytes(hash.to_ne_bytes())
+}
+
+/// seed_gallery
+///
+/// Args:    connection: migrated; step: told each step of the seed and its time, in ms
+/// Returns: the board written: the gallery, titled, its fingerprint kept
+pub fn seed_gallery(
+    connection: &mut Connection,
+    step: &mut dyn FnMut(&str, f64),
+) -> Result<BoardSummary, DbError> {
+    let diagrams = diagram_board();
+    let summary = replace_bricks(connection, &diagrams.bricks, &diagrams.arrows, step)?;
+    write_title(connection, DIAGRAMS_TITLE)?;
+    connection.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2)
+           ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        (GALLERY_KEY, fingerprint(&diagrams)),
+    )?;
+
+    Ok(summary)
+}
+
+/// forget_gallery
+///
+/// Args:    connection: migrated
+/// Returns: once the board no longer counts as the gallery (another board was seeded over it)
+pub fn forget_gallery(connection: &Connection) -> Result<(), DbError> {
+    connection.execute("DELETE FROM meta WHERE key = ?1", [GALLERY_KEY])?;
+
+    Ok(())
+}
+
+/// Gallery
+///
+/// Usage:  what keep_gallery_current found: not the gallery, the latest gallery already, or a
+/// gallery seeded again, with what was written.
+pub enum Gallery {
+    NotGallery,
+    Current,
+    Refreshed(BoardSummary),
+}
+
+/// keep_gallery_current
+///
+/// Args:    connection: migrated; step: told each step of a seed and its time, in ms
+/// Returns: the board seeded again with the gallery when it holds an older one; a board is the
+/// gallery when it was seeded as one, or, seeded before the fingerprint was kept, when it bears
+/// the gallery's title
+pub fn keep_gallery_current(
+    connection: &mut Connection,
+    step: &mut dyn FnMut(&str, f64),
+) -> Result<Gallery, DbError> {
+    let kept: Option<i64> = connection
+        .query_row(
+            "SELECT value FROM meta WHERE key = ?1",
+            [GALLERY_KEY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let title: Option<String> = connection
+        .query_row("SELECT title FROM board", [], |row| row.get(0))
+        .optional()?;
+
+    if kept.is_none() && title.as_deref() != Some(DIAGRAMS_TITLE) {
+        return Ok(Gallery::NotGallery);
+    }
+
+    if kept == Some(fingerprint(&diagram_board())) {
+        return Ok(Gallery::Current);
+    }
+
+    Ok(Gallery::Refreshed(seed_gallery(connection, step)?))
+}

@@ -2,12 +2,14 @@
 //   applied-server serve --db <file> [--port <n>] [--static <dir>]
 //   applied-server seed --db <file> --count <n> [--arrows <n>] [--seed <n>]
 //   applied-server seed --db <file> --kind diagrams
+//   applied-server gallery --db <file>
 // `serve` answers the board's API on 127.0.0.1, on API_PORT when no port is given (from the
 // environment, else the nearest .env, as the front's proxy reads it), and the built front in
 // <dir> at every other path when given; `seed` replaces the board
 // with a generated one, as `pnpm seed` did on PostgreSQL, with one arrow or line for ten bricks
 // unless `--arrows` says how many, or with the diagrams' gallery (diagrams.rs) when `--kind
-// diagrams` is given.
+// diagrams` is given; `gallery` seeds the gallery again on a board that holds an older one
+// (gallery.rs), and leaves any other board alone: `pnpm dev` runs it before each start.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -16,10 +18,10 @@ use std::process::ExitCode;
 use applied_contracts::arrow::ArrowFields;
 use applied_contracts::brick::Bricks;
 use applied_server::db::{DbError, migrate, open};
-use applied_server::diagrams::{DIAGRAMS_TITLE, diagram_board};
+use applied_server::gallery::{Gallery, forget_gallery, keep_gallery_current, seed_gallery};
 use applied_server::seed::{generate_arrows, generate_bricks};
 use applied_server::site::{ServerOptions, start};
-use applied_server::store::{replace_bricks, write_title};
+use applied_server::store::{BoardSummary, replace_bricks};
 use rusqlite::Connection;
 
 fn main() -> ExitCode {
@@ -27,7 +29,8 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("serve") => options(&args[1..]).and_then(serve),
         Some("seed") => options(&args[1..]).and_then(seed),
-        _ => Err("Usage: applied-server serve --db <file> [--port <n>] [--static <dir>] | seed --db <file> (--count <n> [--arrows <n>] [--seed <n>] | --kind diagrams)".into()),
+        Some("gallery") => options(&args[1..]).and_then(gallery),
+        _ => Err("Usage: applied-server serve --db <file> [--port <n>] [--static <dir>] | seed --db <file> (--count <n> [--arrows <n>] [--seed <n>] | --kind diagrams) | gallery --db <file>".into()),
     };
 
     match result {
@@ -140,21 +143,43 @@ const ARROWS_PER_BRICKS: usize = 10;
 fn seed(options: HashMap<String, String>) -> Result<(), DbError> {
     let path = PathBuf::from(required(&options, "db")?);
     let kind = options.get("kind").map_or("random", String::as_str);
-    let (bricks, arrows) = match kind {
-        "random" => random_board(&options)?,
-        "diagrams" => {
-            let diagrams = diagram_board();
-            (diagrams.bricks, diagrams.arrows)
-        }
-        _ => return Err(format!("--kind must be random or diagrams: {kind}").into()),
-    };
+
+    if kind != "random" && kind != "diagrams" {
+        return Err(format!("--kind must be random or diagrams: {kind}").into());
+    }
+
     let mut connection = open(&path)?;
     migrate(&mut connection)?;
-    write_board(&mut connection, &bricks, &arrows)?;
 
-    // The gallery named, the random board keeping the title it had
+    // The gallery named and fingerprinted; the random board keeping the title it had, and no
+    // longer the gallery
     if kind == "diagrams" {
-        write_title(&connection, DIAGRAMS_TITLE)?;
+        let summary = seed_gallery(&mut connection, &mut print_step)?;
+        print_summary(&summary);
+    } else {
+        let (bricks, arrows) = random_board(&options)?;
+        let summary = replace_bricks(&mut connection, &bricks, &arrows, &mut print_step)?;
+        forget_gallery(&connection)?;
+        print_summary(&summary);
+    }
+
+    checkpoint(&connection)
+}
+
+// The gallery seeded again on a board that holds an older one, said either way
+fn gallery(options: HashMap<String, String>) -> Result<(), DbError> {
+    let path = PathBuf::from(required(&options, "db")?);
+    let mut connection = open(&path)?;
+    migrate(&mut connection)?;
+
+    match keep_gallery_current(&mut connection, &mut |_, _| {})? {
+        Gallery::NotGallery => println!("gallery: the board is not the gallery, left as it is"),
+        Gallery::Current => println!("gallery: the board shows the latest gallery"),
+        Gallery::Refreshed(summary) => {
+            print!("gallery: seeded again with the latest gallery, ");
+            print_summary(&summary);
+            checkpoint(&connection)?;
+        }
     }
 
     Ok(())
@@ -182,29 +207,29 @@ fn random_board(options: &HashMap<String, String>) -> Result<(Bricks, Vec<ArrowF
     Ok((bricks, arrows))
 }
 
-// The board written over the file's, in one transaction
-fn write_board(
-    connection: &mut Connection,
-    bricks: &Bricks,
-    arrows: &[ArrowFields],
-) -> Result<(), DbError> {
-    let summary = replace_bricks(connection, bricks, arrows, &mut |step, ms| {
-        println!("{step} in {ms:.0} ms")
-    })?;
+// A step of a seed said, with its time
+fn print_step(step: &str, ms: f64) {
+    println!("{step} in {ms:.0} ms");
+}
+
+// What a seed wrote
+fn print_summary(summary: &BoardSummary) {
     println!(
-        "board version {}: {} bricks, {} arrows, {} chunks ({} KB), preview {}×{} tiles ({} KB)",
+        "board version {}: {} bricks, {} chunks ({} KB), preview {}×{} tiles ({} KB)",
         summary.version,
         summary.count,
-        arrows.len(),
         summary.chunks,
         summary.chunk_bytes / 1024,
         summary.columns,
         summary.rows,
         summary.preview_bytes / 1024,
     );
-    // The board's pages copied from the write-ahead log into the file and the log emptied: the
-    // seed writes the whole board in one transaction, and a log as large as the board, left for
-    // the server, slows its first reads (a cold open measured just after a seed)
+}
+
+// The board's pages copied from the write-ahead log into the file and the log emptied: a seed
+// writes the whole board in one transaction, and a log as large as the board, left for the
+// server, slows its first reads (a cold open measured just after a seed)
+fn checkpoint(connection: &Connection) -> Result<(), DbError> {
     connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?;
 
     Ok(())
