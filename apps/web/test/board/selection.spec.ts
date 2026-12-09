@@ -296,6 +296,8 @@ describe('Selection: resizing (criterion 4)', () => {
       y: moves.n ? 50 : 100,
       width: moves.w || moves.e ? 250 : 200,
       height: moves.n || moves.s ? 150 : 100,
+      // Sized by hand from now on (docs/specs/note.md)
+      handSized: true,
     });
     expect(selected(selection)).toEqual([keyOf(1)]);
   });
@@ -511,6 +513,36 @@ describe('Selection: the text (text-editing.md, criteria 3 and 4)', () => {
     selection.write('1', measure);
     expect(editor.fieldsOf(keyOf(1))).toMatchObject({ text: '1', height: FIVE_LINES });
     expect(apply).toHaveBeenCalledTimes(3);
+  });
+
+  it('widens a brick that follows its text to its longest line, and leaves one sized by hand', () => {
+    const { selection, editor, click, drag } = setup();
+    // Brick 1: 200 × 100, size S (12 units: 6 units a character)
+    click(150, 150);
+    selection.key('Enter', false);
+    const line = 'Une ligne bien plus large que la brique';
+    selection.write(line, measure);
+    expect(editor.fieldsOf(keyOf(1))).toMatchObject({
+      x: 100,
+      y: 100,
+      width: Math.ceil(line.length * 6 + 24 + 0.01),
+      height: 100,
+    });
+    selection.close();
+
+    // Resized by its east handle, then written: its size stays
+    drag([
+      [300 + (line.length * 6 + 25 - 200), 150],
+      [260, 150],
+    ]);
+    const resized = editor.fieldsOf(keyOf(1));
+    expect(resized?.handSized).toBe(true);
+    selection.key('Enter', false);
+    selection.write(`${line} ${line}`, measure);
+    expect(editor.fieldsOf(keyOf(1))).toMatchObject({
+      width: resized?.width,
+      height: resized?.height,
+    });
   });
 
   it('cuts the text at 500 code points', () => {

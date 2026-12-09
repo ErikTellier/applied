@@ -2,14 +2,15 @@
 // apps/api's board.schema.int-spec.ts to SQLite: a brick's cell follows its top-left corner (the
 // server writes it, where PostgreSQL generated it), a cell's bricks are read through the index in
 // id order, a brick keeps within its limits, the board holds one row at most, its versions never
-// repeat, and the preview atlas is one row at most. Then the server's start: a new file migrated
+// repeat, and the preview atlas is one row at most. The note's migration rebuilds the brick table
+// keeping its rows, its index and its ids (docs/specs/note.md). Then the server's start: a new file migrated
 // and given an empty board, a file opened again kept as it was.
 
 mod common;
 
 use applied_contracts::change::parse_changes;
 use applied_server::changes::save_changes;
-use applied_server::db::{MIGRATIONS, board_version};
+use applied_server::db::{MIGRATIONS, board_version, migrate, migrate_with};
 use applied_server::http::App;
 use applied_server::seed::generate_bricks;
 use applied_server::store::{ensure_board, replace_bricks};
@@ -131,7 +132,8 @@ fn keeps_within_a_bricks_limits() {
             ("dashed", "1"),
             ("text", "(SELECT replace(printf('%.500c', 'x'), 'x', 'é'))"),
             ("text_size", "3"),
-            ("shape", "1"),
+            ("shape", "2"),
+            ("hand_sized", "1"),
             ("cell_x", "0"),
             ("cell_y", "0"),
         ];
@@ -166,7 +168,8 @@ fn keeps_within_a_bricks_limits() {
         ("dashed", "2", "dashed IN (0, 1)"),
         ("text", "printf('%.501c', 'a')", "length(text) <= 500"),
         ("text_size", "-1", "text_size BETWEEN 0 AND 3"),
-        ("shape", "2", "shape IN (0, 1)"),
+        ("shape", "3", "shape IN (0, 1, 2)"),
+        ("hand_sized", "2", "hand_sized IN (0, 1)"),
     ] {
         let message = refused(&connection, &insert(column, value));
         assert!(message.contains(check), "{column}: {message}");
@@ -295,4 +298,60 @@ fn refuses_to_start_on_a_file_whose_applied_migration_was_edited() {
 
     let message = opened.expect_err("refused").to_string();
     assert!(message.contains("was edited"), "{message}");
+}
+
+#[test]
+fn rebuilds_the_brick_table_for_the_note_keeping_its_rows_index_and_ids() {
+    let board = TempBoard::new();
+    let mut connection = board.connect();
+    // The board as it was before the note: three bricks, the last deleted
+    let before = &MIGRATIONS[..MIGRATIONS.len() - 1];
+    migrate_with(&mut connection, before).expect("migrated before the note");
+    for (x, shape) in [(0, 0), (100, 1), (200, 0)] {
+        connection
+            .execute(
+                "INSERT INTO brick (x, y, width, height, fill, border, dashed, text, text_size, shape, cell_x, cell_y)
+                 VALUES (?1, 0, 40, 40, 0, 1, 0, 'Avant', 1, ?2, 0, 0)",
+                [x, shape],
+            )
+            .expect("a brick");
+    }
+    connection
+        .execute("DELETE FROM brick WHERE id = 3", [])
+        .expect("deleted");
+
+    migrate(&mut connection).expect("migrated");
+
+    let rows: Vec<(i64, i64, i64, String)> = connection
+        .prepare("SELECT id, shape, hand_sized, text FROM brick ORDER BY id")
+        .expect("prepare")
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .expect("query")
+        .collect::<Result<_, _>>()
+        .expect("rows");
+    assert_eq!(
+        rows,
+        [(1, 0, 0, "Avant".to_owned()), (2, 1, 0, "Avant".to_owned())]
+    );
+    let index: i64 = connection
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'brick_cell_idx' AND tbl_name = 'brick'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("index");
+    assert_eq!(index, 1);
+
+    // A note is accepted, and the deleted brick's id is not given again
+    let id: i64 = connection
+        .query_row(
+            "INSERT INTO brick (x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, cell_x, cell_y)
+             VALUES (0, 0, 200, 200, 4, 0, 0, '', 2, 2, 1, 0, 0) RETURNING id",
+            [],
+            |row| row.get(0),
+        )
+        .expect("a note");
+    assert_eq!(id, 4);
 }

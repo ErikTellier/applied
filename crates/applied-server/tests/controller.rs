@@ -576,6 +576,7 @@ fn writes_the_bricks_and_the_log_in_one_batch_the_created_ids_by_reference() {
                         "fill": BRICKS.fill[i], "border": BRICKS.border[i],
                         "dashed": BRICKS.dashed[i] == 1, "text": "Déplacé",
                         "textSize": BRICKS.text_size[i], "shape": BRICKS.shape[i],
+                        "handSized": BRICKS.hand_sized[i] == 1,
                     },
                 },
                 { "id": deleted, "seq": 4, "brick": null },
@@ -809,7 +810,73 @@ fn keeps_an_ellipse_live_and_baked_and_changes_its_shape() {
         let refused = post_changes(
             &app,
             &version.to_string(),
-            json!([{ "op": "update", "id": made, "fields": { "shape": 2 } }]),
+            json!([{ "op": "update", "id": made, "fields": { "shape": 3 } }]),
+        )
+        .await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    });
+}
+
+#[test]
+fn keeps_a_note_and_a_brick_sized_by_hand_live_and_baked() {
+    with_board(async |app, version, board| {
+        // A note created at the origin's chunk, then a brick of the seed resized by hand
+        let mut note = plain(100, 200);
+        note["shape"] = json!(2);
+        let resized = id_in(0, 0);
+        let answer = post_changes(
+            &app,
+            &version.to_string(),
+            json!([
+                { "op": "create", "ref": "n", "brick": note },
+                { "op": "update", "id": resized, "fields": { "width": 300, "handSized": true } },
+            ]),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::OK);
+        let created = answer.json()["ids"]["n"].as_i64().expect("an id");
+
+        // Described live with their shape and flag
+        let live = describe(&app).await;
+        let described = |id: i64| {
+            live["live"]
+                .as_array()
+                .expect("live")
+                .iter()
+                .find(|change| change["id"] == json!(id))
+                .map(|change| {
+                    (
+                        change["brick"]["shape"].clone(),
+                        change["brick"]["handSized"].clone(),
+                    )
+                })
+        };
+        assert_eq!(described(created), Some((json!(2), json!(false))));
+        assert_eq!(described(resized).map(|(_, flag)| flag), Some(json!(true)));
+
+        // Baked into their chunk with them; a flag that is not a boolean refused
+        let mut alone = Alone::new(&app, board);
+        alone.bake();
+        drop(alone);
+        let connection = board.connect();
+        let chunk = decode_chunk(&gunzip(
+            &stored_chunk(&connection, 0, 0).expect("the chunk"),
+        ))
+        .expect("a chunk");
+        let at = |id: i64| {
+            chunk
+                .ids
+                .iter()
+                .position(|&brick| brick == id as u64)
+                .expect("baked")
+        };
+        assert_eq!(chunk.bricks.shape[at(created)], 2);
+        assert_eq!(chunk.bricks.hand_sized[at(created)], 0);
+        assert_eq!(chunk.bricks.hand_sized[at(resized)], 1);
+        let refused = post_changes(
+            &app,
+            &version.to_string(),
+            json!([{ "op": "update", "id": resized, "fields": { "handSized": 1 } }]),
         )
         .await;
         assert_eq!(refused.status, StatusCode::BAD_REQUEST);

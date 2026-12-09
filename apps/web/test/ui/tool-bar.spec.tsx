@@ -65,7 +65,8 @@ describe('ToolBar', () => {
       'false',
       'false',
       'false',
-      ...Array<null>(5).fill(null),
+      ...Array<null>(4).fill(null),
+      'false',
     ]);
     expect(
       buttons
@@ -74,9 +75,14 @@ describe('ToolBar', () => {
     ).toEqual(
       NAMES.filter(
         (name) =>
-          !['Select (V)', 'Rectangle (R)', 'Ellipse (O)', 'Elbow arrow (A)', 'Line (L)'].includes(
-            name,
-          ),
+          ![
+            'Select (V)',
+            'Rectangle (R)',
+            'Ellipse (O)',
+            'Elbow arrow (A)',
+            'Line (L)',
+            'Note (N)',
+          ].includes(name),
       ),
     );
     expect(screen.getByRole('button', { name: 'Frame (F)' }).title).toBe(SOON);

@@ -45,7 +45,8 @@ function chunkCase(name, cx, cy, count, seed) {
     border: Math.floor(next() * 3),
     dashed: next() < 0.3 ? 1 : 0,
     textSize: Math.floor(next() * 4),
-    shape: next() < 0.3 ? 1 : 0,
+    shape: Math.floor(next() * 3),
+    handSized: next() < 0.3 ? 1 : 0,
     text: TEXTS[i % TEXTS.length],
   }));
   const bricks = allocateBricks(count);
@@ -61,6 +62,7 @@ function chunkCase(name, cx, cy, count, seed) {
       'dashed',
       'textSize',
       'shape',
+      'handSized',
     ]) {
       bricks[key][i] = row[key];
     }
@@ -131,6 +133,8 @@ const bodies = [
       { op: 'create', ref: 'e', brick: { ...brick, shape: 1 } },
       { op: 'update', id: 7, fields: { width: 2047, text: '' } },
       { op: 'update', id: 9, fields: { shape: 1 } },
+      { op: 'create', ref: 'n', brick: { ...brick, shape: 2, handSized: true } },
+      { op: 'update', id: 10, fields: { handSized: true, width: 300 } },
       { op: 'delete', id: 8 },
       { op: 'create', kind: 'arrow', ref: 'r', arrow },
       { op: 'update', kind: 'arrow', id: 3, fields: { bends: [], heads: 3 } },
@@ -152,7 +156,8 @@ const bodies = [
   update({}),
   update({ dashed: 1 }),
   update({ textSize: 4 }),
-  update({ shape: 2 }),
+  update({ shape: 3 }),
+  update({ handSized: 1 }),
   update({ shape: true }),
   { changes: [{ op: 'move', id: 1 }] },
   { changes: [{ op: 'create', ref: 'a', brick: { ...brick, text: undefined } }] },

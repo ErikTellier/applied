@@ -112,7 +112,8 @@ test('draws an ellipse with O by a click and by a drag, kept after a reload and 
   browser,
 }) => {
   const corner = await emptyCorner();
-  const texts = ['Ellipse cliquée', 'Ellipse glissée'];
+  // The clicked one's text short enough to fit it, so it keeps the click's size (note.md)
+  const texts = ['Cliquée', 'Ellipse glissée'];
   const screen = await viewAt(page, corner.x, corner.y, { texts: false });
   const at = (x: number, y: number) => onScreen(screen, x, y);
   const context = await browser.newContext({ baseURL: E2E.baseUrl, viewport: screen.size });

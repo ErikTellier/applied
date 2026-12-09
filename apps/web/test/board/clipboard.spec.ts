@@ -32,6 +32,7 @@ const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
   text: 'Un',
   textSize: 2,
   shape: 0,
+  handSized: false,
   ...changes,
 });
 

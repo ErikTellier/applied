@@ -20,7 +20,7 @@ import type { Point } from './camera.js';
 import type { ArrowEdit, BrickEdit } from './board-editor.js';
 import { newBrick } from './creation.js';
 import { drawingOrder, type Picked } from './inspector-edits.js';
-import { textHeight, type Measure } from './text-layout.js';
+import { fitBox, type Measure } from './text-layout.js';
 
 /** The mark of a clipboard document holding bricks. */
 export const CLIPBOARD_TYPE = 'applied/bricks';
@@ -236,8 +236,8 @@ export function pastedWith(
  * Args:    text: a text from elsewhere; at: the board point under the pointer; ref: gives a
  *          reference of the page; measure: the font's widths, once loaded
  * Returns: the create of a brick as a click with Rectangle draws it, centred at `at`, holding the
- * text cut at MAX_TEXT_LENGTH code points, its height grown to show it; undefined for a text of
- * spaces alone
+ * text cut at MAX_TEXT_LENGTH code points, its box grown to fit it (docs/specs/note.md); undefined
+ * for a text of spaces alone
  */
 export function pastedText(
   text: string,
@@ -251,13 +251,13 @@ export function pastedText(
 
   const kept = Array.from(text.replace(/\r\n?/gu, '\n')).slice(0, MAX_TEXT_LENGTH).join('');
   const brick = newBrick(at, at, false);
-  const height = measure
-    ? Math.max(brick.height, textHeight(kept, brick.textSize, brick.width, measure, brick.shape))
-    : brick.height;
+  const { width, height } = measure
+    ? fitBox(kept, brick.textSize, brick.width, brick.height, measure, brick.shape)
+    : brick;
 
   return {
     op: 'create',
     ref: ref(),
-    brick: { ...brick, text: kept, height, y: at.y - height / 2 },
+    brick: { ...brick, text: kept, width, height, x: at.x - width / 2, y: at.y - height / 2 },
   };
 }

@@ -36,7 +36,7 @@ import {
   type Guide,
   type SnapLines,
 } from './snap.js';
-import { textHeight, type Measure } from './text-layout.js';
+import { fitBox, type Measure } from './text-layout.js';
 
 /** How far the pointer moves, in screen pixels, before a press becomes a drag. */
 export const DRAG_THRESHOLD_PX = 3;
@@ -644,8 +644,8 @@ export class Selection {
    *
    * Args:    text: the open text as typed; measure: the font's widths, once loaded
    * Returns: the text kept: cut at MAX_TEXT_LENGTH code points
-   * Purpose: the text applied, with the height that shows every line when it needs more (never
-   * less than the brick has)
+   * Purpose: the text applied; a brick that follows its text grows to fit it, wider then taller
+   * (never smaller than it is; docs/specs/note.md), one sized by hand keeps its size
    */
   write(text: string, measure: Measure | undefined): string {
     const key = this.editing;
@@ -658,16 +658,21 @@ export class Selection {
     const characters = Array.from(text);
     const kept =
       characters.length > MAX_TEXT_LENGTH ? characters.slice(0, MAX_TEXT_LENGTH).join('') : text;
-    const needed = measure
-      ? textHeight(kept, fields.textSize, fields.width, measure, fields.shape)
-      : 0;
     const change: Partial<BrickFields> = { text: kept };
 
-    if (needed > fields.height) {
-      change.height = needed;
+    if (measure && !fields.handSized) {
+      const box = fitBox(kept, fields.textSize, fields.width, fields.height, measure, fields.shape);
+
+      if (box.width > fields.width) {
+        change.width = box.width;
+      }
+
+      if (box.height > fields.height) {
+        change.height = box.height;
+      }
     }
 
-    if (kept !== fields.text || change.height !== undefined) {
+    if (kept !== fields.text || change.width !== undefined || change.height !== undefined) {
       this.editor.apply([{ op: 'update', id: target(key), fields: change }]);
       this.changed();
     }
@@ -1106,7 +1111,8 @@ export class Selection {
     }
 
     this.cursor = `${handle}-resize`;
-    this.editor.apply([{ op: 'update', id: target(key), fields: next }]);
+    // Sized by hand from now on: its box no longer fits its text (docs/specs/note.md)
+    this.editor.apply([{ op: 'update', id: target(key), fields: { ...next, handSized: true } }]);
     this.changed();
     return guides;
   }

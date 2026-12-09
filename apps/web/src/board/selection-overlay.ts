@@ -192,7 +192,7 @@ export class SelectionOverlay {
       const width = Math.max(FRAME_LINE_PX, (BORDER_WIDTHS[edited.border] ?? 0) * view.scale);
       shapes.rounded(
         exactBox(rect, ratio),
-        brickRadius(rect, view.scale) * ratio,
+        brickRadius(rect, view.scale, edited.shape) * ratio,
         width * ratio,
         SELECTED,
         NONE,
@@ -239,7 +239,7 @@ export class SelectionOverlay {
 
     if (hovered && detailed && !selection.busy) {
       const rect = screenRect(hovered);
-      const halo = haloOutline(rect, brickRadius(rect, view.scale), ratio);
+      const halo = haloOutline(rect, brickRadius(rect, view.scale, hovered.shape), ratio);
       haloShape(shapes, halo, hovered.shape);
     }
 
@@ -256,7 +256,7 @@ export class SelectionOverlay {
       const rect = screenRect(drawing);
       shapes.rounded(
         exactBox(rect, ratio),
-        brickRadius(rect, view.scale) * ratio,
+        brickRadius(rect, view.scale, drawing.shape) * ratio,
         (BORDER_WIDTHS[drawing.border] ?? 0) * view.scale * ratio,
         { color: BRICK_BORDER_COLOR, alpha: 1 },
         { color: BRICK_FILLS[drawing.fill] ?? WHITE, alpha: 1 },
@@ -407,7 +407,7 @@ export class SelectionOverlay {
 
     if (target.ending) {
       const rect = screenRect({ ...target.brick.box } as BrickFields);
-      const halo = haloOutline(rect, brickRadius(rect, view.scale), this.ratio);
+      const halo = haloOutline(rect, brickRadius(rect, view.scale, shape), this.ratio);
       haloShape(this.shapes, halo, shape ?? 0);
     }
 

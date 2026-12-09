@@ -1,14 +1,17 @@
-// A brick drawn with the Rectangle tool (docs/specs/interface-shell.md, Key functionality 4) or the
-// Ellipse tool (docs/specs/ellipse.md): a press and a release within 3 px make a brick of 176 × 72
-// units (an ellipse 160 × 100, so its inscribed text holds a line or two) centred on the point; a drag
-// beyond 3 px draws it from the press to the pointer, in any direction, its sides from 40 to
-// 2 047 units. White, a thin solid border, an empty text of size M. Shown while dragging as the
-// brick it will be; created at the release.
+// A brick drawn with the Rectangle tool (docs/specs/interface-shell.md, Key functionality 4), the
+// Ellipse tool (docs/specs/ellipse.md) or the Note tool (docs/specs/note.md): a press and a release
+// within 3 px make a brick of 176 × 72 units (an ellipse 160 × 100, so its inscribed text holds a
+// line or two; a note 200 × 200) centred on the point; a drag beyond 3 px draws it from the press
+// to the pointer, in any direction, its sides from 40 to 2 047 units. White, a thin solid border,
+// an empty text of size M (a note yellow, borderless, its text of size L). Shown while dragging as
+// the brick it will be; created at the release, following its text.
 import {
+  BORDER_NONE,
   BORDER_THIN,
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
   SHAPE_ELLIPSE,
+  SHAPE_NOTE,
   SHAPE_RECTANGLE,
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
@@ -23,9 +26,16 @@ export const CLICK_HEIGHT = 72;
 export const ELLIPSE_CLICK_WIDTH = 160;
 export const ELLIPSE_CLICK_HEIGHT = 100;
 
+/** A note made by a click: its side, in board units (docs/specs/note.md). */
+export const NOTE_CLICK_SIDE = 200;
+
 /** A new brick's fill (white), border and text size (M). */
 const NEW_FILL = 0;
 const NEW_TEXT_SIZE = 1;
+
+/** A new note's fill (yellow, BRICK_FILLS[4]) and text size (L); it has no border. */
+export const NOTE_FILL = 4;
+const NOTE_TEXT_SIZE = 2;
 
 /**
  * newBrick
@@ -34,7 +44,7 @@ const NEW_TEXT_SIZE = 1;
  *   - from:    the press, on the board
  *   - to:      the pointer, on the board
  *   - dragged: whether it went beyond the drag threshold
- *   - shape:   SHAPE_RECTANGLE or SHAPE_ELLIPSE
+ *   - shape:   SHAPE_RECTANGLE, SHAPE_ELLIPSE or SHAPE_NOTE
  * Returns: the brick to create: centred on `from` at the click's size, or spanning from `from`
  * to `to` (its sides kept from 40 to 2 047 units, grown away from the press)
  */
@@ -44,19 +54,21 @@ export function newBrick(
   dragged: boolean,
   shape = SHAPE_RECTANGLE,
 ): BrickFields {
+  const note = shape === SHAPE_NOTE;
   const style = {
-    fill: NEW_FILL,
-    border: BORDER_THIN,
+    fill: note ? NOTE_FILL : NEW_FILL,
+    border: note ? BORDER_NONE : BORDER_THIN,
     dashed: false,
     text: '',
-    textSize: NEW_TEXT_SIZE,
+    textSize: note ? NOTE_TEXT_SIZE : NEW_TEXT_SIZE,
     shape,
+    handSized: false,
   };
 
   if (!dragged) {
     const ellipse = shape === SHAPE_ELLIPSE;
-    const width = ellipse ? ELLIPSE_CLICK_WIDTH : CLICK_WIDTH;
-    const height = ellipse ? ELLIPSE_CLICK_HEIGHT : CLICK_HEIGHT;
+    const width = ellipse ? ELLIPSE_CLICK_WIDTH : note ? NOTE_CLICK_SIDE : CLICK_WIDTH;
+    const height = ellipse ? ELLIPSE_CLICK_HEIGHT : note ? NOTE_CLICK_SIDE : CLICK_HEIGHT;
 
     return { x: from.x - width / 2, y: from.y - height / 2, width, height, ...style };
   }

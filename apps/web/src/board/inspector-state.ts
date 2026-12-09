@@ -16,7 +16,7 @@ export type Common<T> = T | 'mixed';
  *   - count:     the bricks selected
  *   - name:      the first line of the text of the one brick, "" for none; undefined for several
  *   - fill, border, dashed, textSize: each property's common value, or 'mixed'
- *   - shape:     their common shape (SHAPE_RECTANGLE, SHAPE_ELLIPSE), or 'mixed' (docs/specs/ellipse.md)
+ *   - shape:     their common shape (SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_NOTE), or 'mixed' (docs/specs/ellipse.md)
  *   - bordered:  whether some brick has a border (the style then applies)
  */
 export interface InspectorState {

@@ -9,7 +9,16 @@ import { decodeChunk, encodeChunk } from '../src/board.chunk.js';
 import { parseTitle } from '../src/board.title.js';
 
 type Row = Record<
-  'x' | 'y' | 'width' | 'height' | 'fill' | 'border' | 'dashed' | 'textSize' | 'shape',
+  | 'x'
+  | 'y'
+  | 'width'
+  | 'height'
+  | 'fill'
+  | 'border'
+  | 'dashed'
+  | 'textSize'
+  | 'shape'
+  | 'handSized',
   number
 > & {
   text: string;
@@ -53,6 +62,7 @@ describe('the shared fixtures', () => {
           'dashed',
           'textSize',
           'shape',
+          'handSized',
         ] as const) {
           bricks[key][i] = row[key];
         }

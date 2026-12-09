@@ -9,7 +9,7 @@ import { arrowCopies, copiedArrows, type PickedArrow } from './arrow-copies.js';
 import { arrowTarget, type PageArrow } from './arrows.js';
 import type { ArrowEdit, BrickEdit } from './board-editor.js';
 import { target } from './selection.js';
-import { textHeight, type Measure } from './text-layout.js';
+import { fitBox, type Measure } from './text-layout.js';
 
 /** How far a copy lies from its brick, right and down, in board units: a step of the dots. */
 export const DUPLICATE_OFFSET = 20;
@@ -98,7 +98,8 @@ export function duplicateArrows(
  * Args:
  *   - bricks:   the bricks selected
  *   - property: what the press sets; value: to what
- *   - measure:  the font's widths, once loaded (a larger text size grows the height only then)
+ *   - measure:  the font's widths, once loaded (a larger text size fits the box of a brick that
+ *               follows its text only then, docs/specs/note.md)
  *
  * Returns: the changes, [] when every brick has the value already
  */
@@ -121,15 +122,17 @@ export function inspectorEdits(
       property === 'textSize' &&
       typeof value === 'number' &&
       value > fields.textSize &&
+      !fields.handSized &&
       measure
     ) {
-      const needed = Math.min(
-        textHeight(fields.text, value, fields.width, measure, fields.shape),
-        MAX_BRICK_SIDE,
-      );
+      const box = fitBox(fields.text, value, fields.width, fields.height, measure, fields.shape);
 
-      if (needed > fields.height) {
-        change.height = needed;
+      if (box.width > fields.width) {
+        change.width = box.width;
+      }
+
+      if (box.height > fields.height) {
+        change.height = box.height;
       }
     }
 

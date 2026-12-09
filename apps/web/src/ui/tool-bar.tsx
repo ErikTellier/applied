@@ -1,6 +1,6 @@
 // The tool bar (docs/specs/interface-shell.md, Key functionality 1 to 3 and 10): centred at the
 // bottom, three cards: Ajouter; Selection, a separator, Rectangle and the shapes to come; the
-// icons, the frame and the note to come. Each button shows its shortcut's letter. One `nav`
+// icons and the frame to come, and the note (docs/specs/note.md). Each button shows its shortcut's letter. One `nav`
 // labelled "Outils"; one of its buttons in the Tab order, the arrows moving between all of them
 // across the cards (a roving tab index); the active tool pressed.
 import { Fragment, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
@@ -47,7 +47,7 @@ export const TOOL_GROUPS: ToolButtonSpec[][] = [
   [
     { label: 'Icon library (I)', icon: IconsIcon, letter: 'I' },
     { label: 'Frame (F)', icon: FrameIcon, letter: 'F' },
-    { label: 'Note (N)', icon: NoteIcon, letter: 'N' },
+    { label: 'Note (N)', icon: NoteIcon, letter: 'N', tool: 'note' },
   ],
 ];
 

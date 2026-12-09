@@ -4,6 +4,7 @@
 // a line is a whole number of device pixels; the edges of a sharp shape lie on the device's
 // pixel grid; the frame is square cornered (docs/specs/selection-frame.md); a handle is a disc
 // centred on the frame's corner.
+import { SHAPE_NOTE, SHAPE_RECTANGLE } from '@applied/contracts/brick';
 
 /** The frame's line, the guides' and the selection rectangle's, in CSS pixels (the design's). */
 export const FRAME_LINE_PX = 1.5;
@@ -21,8 +22,9 @@ export const HALO_PX = 3;
 /** A guide's cross, in CSS pixels. */
 export const GUIDE_MARK_PX = 5;
 
-/** A brick's corners, in board units (the bricks' shader's RADIUS). */
+/** A brick's corners, in board units (the bricks' shader's RADIUS), and a note's (NOTE_RADIUS). */
 export const BRICK_RADIUS = 8;
+export const NOTE_CORNER_RADIUS = 2;
 
 /**
  * DeviceBox
@@ -74,12 +76,15 @@ export function lineWidth(css: number, ratio: number): number {
 /**
  * brickRadius
  *
- * Args:    rect: a brick on the screen, in CSS pixels; scale: screen pixels per board unit
- * Returns: its corners' radius on the screen, in CSS pixels: 8 units, at most half its smaller
- * side (as the bricks' shader draws them)
+ * Args:    rect: a brick on the screen, in CSS pixels; scale: screen pixels per board unit; shape:
+ *          its shape
+ * Returns: its corners' radius on the screen, in CSS pixels: 8 units (2 for a note), at most half
+ * its smaller side (as the bricks' shader draws them)
  */
-export function brickRadius(rect: CssRect, scale: number): number {
-  return Math.min(BRICK_RADIUS * scale, rect.width / 2, rect.height / 2);
+export function brickRadius(rect: CssRect, scale: number, shape = SHAPE_RECTANGLE): number {
+  const radius = shape === SHAPE_NOTE ? NOTE_CORNER_RADIUS : BRICK_RADIUS;
+
+  return Math.min(radius * scale, rect.width / 2, rect.height / 2);
 }
 
 /**

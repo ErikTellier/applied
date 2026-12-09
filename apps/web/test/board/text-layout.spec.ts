@@ -1,7 +1,19 @@
 // A brick's text in its box (criterion 3 of docs/specs/brick.md): wrapped at words within the
 // padding, the lines that do not fit cut, the last ending in "…"; drawn only when readable.
-import { MAX_BRICK_SIDE, MIN_BRICK_SIDE, SHAPE_ELLIPSE } from '@applied/contracts/brick';
-import { layoutText, readable, TEXT_PADDING, textHeight } from '../../src/board/text-layout.js';
+import {
+  MAX_BRICK_SIDE,
+  MIN_BRICK_SIDE,
+  SHAPE_ELLIPSE,
+  SHAPE_NOTE,
+} from '@applied/contracts/brick';
+import {
+  FIT_MAX_WIDTH,
+  fitBox,
+  layoutText,
+  readable,
+  TEXT_PADDING,
+  textHeight,
+} from '../../src/board/text-layout.js';
 
 // A monospaced font: every character half the font size wide
 const measure = (text: string): number => Array.from(text).length * 0.5;
@@ -135,5 +147,62 @@ describe('readable', () => {
     expect(readable(0, 0.24)).toBe(false);
     // Size XL, 24 units: from zoom 12.5 %
     expect(readable(3, 0.125)).toBe(true);
+  });
+});
+
+describe('fitBox (docs/specs/note.md)', () => {
+  // Size M, 14 units: 7 units a character
+  it('leaves a box its text fits in, and never shrinks one', () => {
+    expect(fitBox('Payment', 1, 176, 72, measure)).toEqual({ width: 176, height: 72 });
+    expect(fitBox('', 1, 176, 72, measure)).toEqual({ width: 176, height: 72 });
+    expect(fitBox('Un', 1, 600, 300, measure)).toEqual({ width: 600, height: 300 });
+  });
+
+  it('widens a box to its longest line, its height kept when one line fits', () => {
+    const line = 'Payment gateway for the EU shops';
+    const box = fitBox(line, 1, 176, 72, measure);
+
+    expect(box).toEqual({ width: Math.ceil(32 * 7 + 2 * TEXT_PADDING + 0.01), height: 72 });
+    // The line measured again fits the width given
+    expect(layoutText(line, 1, box.width, box.height, measure).lines).toEqual([line]);
+  });
+
+  it('wraps past FIT_MAX_WIDTH and grows downward', () => {
+    const text = 'mot '.repeat(30);
+    const box = fitBox(text, 1, 176, 72, measure);
+
+    expect(box.width).toBe(FIT_MAX_WIDTH);
+    expect(box.height).toBe(textHeight(text, 1, FIT_MAX_WIDTH, measure));
+    expect(box.height).toBeGreaterThan(72);
+    // A box wider already keeps its width
+    expect(fitBox(text, 1, 600, 72, measure).width).toBe(600);
+  });
+
+  it('fits an ellipse by its inscribed box', () => {
+    const box = fitBox('Payment gateway', 1, 160, 100, measure, SHAPE_ELLIPSE);
+
+    expect(box.width).toBe(Math.ceil((15 * 7 + 2 * TEXT_PADDING) * Math.SQRT2 + 0.01));
+    expect(
+      layoutText('Payment gateway', 1, box.width, box.height, measure, SHAPE_ELLIPSE).lines,
+    ).toEqual(['Payment gateway']);
+  });
+
+  it('keeps a note’s width, but for a word wider than it, and grows it downward', () => {
+    const sentence = 'Call the client back on Tuesday about the refunds';
+    const box = fitBox(sentence, 2, 200, 200, measure, SHAPE_NOTE);
+
+    expect(box.width).toBe(200);
+    expect(box.height).toBe(Math.max(200, textHeight(sentence, 2, 200, measure, SHAPE_NOTE)));
+    // 25 characters at size L, 9 units each
+    expect(fitBox('Anticonstitutionnellement', 2, 200, 200, measure, SHAPE_NOTE).width).toBe(
+      Math.ceil(25 * 9 + 2 * TEXT_PADDING + 0.01),
+    );
+  });
+
+  it('keeps within MAX_BRICK_SIDE', () => {
+    const box = fitBox('mot '.repeat(125), 3, 40, 40, measure);
+
+    expect(box.width).toBe(FIT_MAX_WIDTH);
+    expect(box.height).toBeLessThanOrEqual(MAX_BRICK_SIDE);
   });
 });

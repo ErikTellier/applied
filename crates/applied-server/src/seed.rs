@@ -9,7 +9,9 @@ use applied_contracts::arrow::{
     ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_END, HEAD_START, SIDE_E, SIDE_N, SIDE_S,
     SIDE_W,
 };
-use applied_contracts::brick::{BORDER_WIDTHS, BRICK_FILLS, Bricks, TEXT_SIZES};
+use applied_contracts::brick::{
+    BORDER_WIDTHS, BRICK_FILLS, Bricks, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_RECTANGLE, TEXT_SIZES,
+};
 
 /// The range of a generated brick's width and height, in board units.
 pub const MIN_WIDTH: f64 = 80.0;
@@ -20,9 +22,10 @@ pub const MAX_HEIGHT: f64 = 120.0;
 const SPACING: f64 = 240.0;
 const DASHED_SHARE: f64 = 0.2;
 
-// The share of the bricks drawn as ellipses (docs/specs/ellipse.md), so the bench measures both
-// shapes
+// The share of the bricks drawn as ellipses (docs/specs/ellipse.md) and as notes
+// (docs/specs/note.md), so the bench measures every shape
 const ELLIPSE_SHARE: f64 = 0.2;
+const NOTE_SHARE: f64 = 0.1;
 const MAX_WORDS: usize = 4;
 const NEIGHBOUR_CELL: f64 = 1.5 * SPACING;
 const NEIGHBOUR_TRIES: usize = 8;
@@ -120,7 +123,17 @@ pub fn generate_bricks(count: usize, seed: i64) -> Bricks {
         bricks.border.push(random.pick(BORDER_WIDTHS.len()) as u8);
         bricks.dashed.push(u8::from(random.draw() < DASHED_SHARE));
         bricks.text_size.push(random.pick(TEXT_SIZES.len()) as u8);
-        bricks.shape.push(u8::from(random.draw() < ELLIPSE_SHARE));
+        // One draw for the shape, as before the notes, so a seed gives the same board but some
+        // rectangles made notes
+        let shape = random.draw();
+        bricks.shape.push(if shape < ELLIPSE_SHARE {
+            SHAPE_ELLIPSE
+        } else if shape < ELLIPSE_SHARE + NOTE_SHARE {
+            SHAPE_NOTE
+        } else {
+            SHAPE_RECTANGLE
+        });
+        bricks.hand_sized.push(0);
         let length = 1 + random.pick(MAX_WORDS);
         let text = (0..length)
             .map(|_| words[random.pick(words.len())])
@@ -324,6 +337,11 @@ mod tests {
                 .iter()
                 .all(|text| text.chars().next().is_some_and(char::is_uppercase))
         );
+        // Every shape is drawn, and every brick follows its text
+        for shape in [SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_NOTE] {
+            assert!(bricks.shape.contains(&shape));
+        }
+        assert!(bricks.hand_sized.iter().all(|&flag| flag == 0));
         let arrows = generate_arrows(&bricks, 500, 1);
         assert_eq!(arrows.len(), 500);
         assert!(arrows.iter().any(|arrow| !arrow.bends.is_empty()));

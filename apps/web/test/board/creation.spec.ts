@@ -1,15 +1,27 @@
-// A brick drawn with the Rectangle tool (docs/specs/interface-shell.md, criterion 2) or the Ellipse
-// tool (docs/specs/ellipse.md): a click gives 176 × 72 centred on the point, 160 × 100 for an ellipse; a drag spans from the press to the pointer, in any
-// direction, its sides from 40 to 2 047; white, thin, an empty text of size M.
+// A brick drawn with the Rectangle tool (docs/specs/interface-shell.md, criterion 2), the Ellipse
+// tool (docs/specs/ellipse.md) or the Note tool (docs/specs/note.md): a click gives 176 × 72
+// centred on the point, 160 × 100 for an ellipse, 200 × 200 for a note; a drag spans from the
+// press to the pointer, in any direction, its sides from 40 to 2 047; white, thin, an empty text of
+// size M, a note yellow, borderless, of size L; each follows its text.
 import {
+  BORDER_NONE,
   BORDER_THIN,
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
   SHAPE_ELLIPSE,
+  SHAPE_NOTE,
 } from '@applied/contracts/brick';
 import { Creation, newBrick } from '../../src/board/creation.js';
 
-const STYLE = { fill: 0, border: BORDER_THIN, dashed: false, text: '', textSize: 1, shape: 0 };
+const STYLE = {
+  fill: 0,
+  border: BORDER_THIN,
+  dashed: false,
+  text: '',
+  textSize: 1,
+  shape: 0,
+  handSized: false,
+};
 
 // The pointer at a board point, the screen at the same place (zoom 100 %)
 const at = (x: number, y: number) => ({
@@ -38,6 +50,20 @@ describe('newBrick', () => {
       height: 100,
       ...STYLE,
       shape: SHAPE_ELLIPSE,
+    });
+  });
+
+  it('centres a yellow, borderless note of 200 × 200 on a click, its text of size L', () => {
+    expect(newBrick({ x: 100, y: 50 }, { x: 101, y: 51 }, false, SHAPE_NOTE)).toEqual({
+      x: 0,
+      y: -50,
+      width: 200,
+      height: 200,
+      ...STYLE,
+      fill: 4,
+      border: BORDER_NONE,
+      textSize: 2,
+      shape: SHAPE_NOTE,
     });
   });
 

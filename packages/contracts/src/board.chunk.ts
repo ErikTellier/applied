@@ -11,7 +11,8 @@
 // quantised to 1/32 unit from the chunk's origin, 20 bits a side: its 4 high bits name the cell
 // (`cell` = cellY × 16 + cellX), its 16 low bits are `x` or `y`. The size is in 1/32 unit too.
 // `style` holds the border (bits 0–1), dashed (bit 2), the text's size (bits 3–4) and the shape
-// (bits 5–6, docs/specs/ellipse.md). The wider
+// (bits 5–6, docs/specs/ellipse.md), and whether the brick was sized by hand (bit 7,
+// docs/specs/note.md). The wider
 // columns come first, so each stays aligned; the columns are views on the buffer, never copied.
 import {
   allocateBricks,
@@ -29,11 +30,17 @@ import {
 export const CHUNK_MAGIC = 'BRK1';
 
 /** The version of the format this codec reads and writes. */
-export const CHUNK_VERSION = 4;
+export const CHUNK_VERSION = 5;
+
+/**
+ * The version before the bricks sized by hand (docs/specs/note.md): the same layout, its bit 7
+ * always 0, so it is read as version 5 of bricks that follow their text.
+ */
+export const CHUNK_VERSION_BEFORE_HAND_SIZED = 4;
 
 /**
  * The version before the shapes (docs/specs/ellipse.md): the same layout, its shape bits always 0,
- * so it is read as version 4 of rectangles alone. The chunks baked before are read so until baked
+ * so it is read as version 5 of rectangles alone. The chunks baked before are read so until baked
  * again, with no conversion.
  */
 export const CHUNK_VERSION_BEFORE_SHAPES = 3;
@@ -80,6 +87,7 @@ const TEXT_SIZE_SHIFT = 3;
 const TEXT_SIZE_MASK = 0b11;
 const SHAPE_SHIFT = 5;
 const SHAPE_MASK = 0b11;
+const HAND_SIZED_BIT = 7;
 
 // The byte offsets of the header's fields
 const VERSION_OFFSET = 4;
@@ -127,14 +135,22 @@ export function chunkOf(x: number, y: number): { cx: number; cy: number } {
 /**
  * styleOf, styleParts
  *
- * Usage:  a brick's border, dashed, text size and shape packed in one byte, and back.
+ * Usage:  a brick's border, dashed, text size, shape and hand-sized flag packed in one byte, and
+ * back.
  */
-export function styleOf(border: number, dashed: number, textSize: number, shape = 0): number {
+export function styleOf(
+  border: number,
+  dashed: number,
+  textSize: number,
+  shape = 0,
+  handSized = 0,
+): number {
   return (
     (border & BORDER_MASK) |
     ((dashed & 1) << DASHED_BIT) |
     ((textSize & TEXT_SIZE_MASK) << TEXT_SIZE_SHIFT) |
-    ((shape & SHAPE_MASK) << SHAPE_SHIFT)
+    ((shape & SHAPE_MASK) << SHAPE_SHIFT) |
+    ((handSized & 1) << HAND_SIZED_BIT)
   );
 }
 
@@ -143,12 +159,14 @@ export function styleParts(style: number): {
   dashed: number;
   textSize: number;
   shape: number;
+  handSized: number;
 } {
   return {
     border: style & BORDER_MASK,
     dashed: (style >>> DASHED_BIT) & 1,
     textSize: (style >>> TEXT_SIZE_SHIFT) & TEXT_SIZE_MASK,
     shape: (style >>> SHAPE_SHIFT) & SHAPE_MASK,
+    handSized: (style >>> HAND_SIZED_BIT) & 1,
   };
 }
 
@@ -223,6 +241,7 @@ export function encodeChunk(
     const dashed = at(bricks.dashed, i);
     const textSize = at(bricks.textSize, i);
     const shape = at(bricks.shape, i);
+    const handSized = at(bricks.handSized, i);
 
     if (fill >= BRICK_FILLS.length || border >= BORDER_WIDTHS.length || dashed > 1) {
       throw new RangeError(`Brick ${String(i)}: no such fill, border or dash.`);
@@ -232,8 +251,8 @@ export function encodeChunk(
       throw new RangeError(`Brick ${String(i)}: no such text size.`);
     }
 
-    if (shape > MAX_SHAPE) {
-      throw new RangeError(`Brick ${String(i)}: no such shape.`);
+    if (shape > MAX_SHAPE || handSized > 1) {
+      throw new RangeError(`Brick ${String(i)}: no such shape or hand-sized flag.`);
     }
 
     chunk.x[i] = x & CELL_MASK;
@@ -242,7 +261,7 @@ export function encodeChunk(
     chunk.width[i] = side(at(bricks.width, i), i);
     chunk.height[i] = side(at(bricks.height, i), i);
     chunk.fill[i] = fill;
-    chunk.style[i] = styleOf(border, dashed, textSize, shape);
+    chunk.style[i] = styleOf(border, dashed, textSize, shape, handSized);
     chunk.textOffsets[i] = offset;
     // i is within the texts (the loop's bound): the fallback is never taken
     /* v8 ignore next */
@@ -279,7 +298,11 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
   const version = header.getUint32(VERSION_OFFSET, true);
 
-  if (version !== CHUNK_VERSION && version !== CHUNK_VERSION_BEFORE_SHAPES) {
+  if (
+    version !== CHUNK_VERSION &&
+    version !== CHUNK_VERSION_BEFORE_HAND_SIZED &&
+    version !== CHUNK_VERSION_BEFORE_SHAPES
+  ) {
     throw new RangeError(`Unknown chunk version: ${String(version)}.`);
   }
 
@@ -324,7 +347,7 @@ export function chunkBricks(chunk: Chunk): Bricks {
 
   for (let i = 0; i < chunk.count; i++) {
     const cell = at(chunk.cell, i);
-    const { border, dashed, textSize, shape } = styleParts(at(chunk.style, i));
+    const { border, dashed, textSize, shape, handSized } = styleParts(at(chunk.style, i));
     bricks.x[i] = originX + (cell % CHUNK_CELLS) * CELL_SIZE + at(chunk.x, i) * CHUNK_STEP;
     bricks.y[i] =
       originY + Math.floor(cell / CHUNK_CELLS) * CELL_SIZE + at(chunk.y, i) * CHUNK_STEP;
@@ -335,6 +358,7 @@ export function chunkBricks(chunk: Chunk): Bricks {
     bricks.dashed[i] = dashed;
     bricks.textSize[i] = textSize;
     bricks.shape[i] = shape;
+    bricks.handSized[i] = handSized;
   }
 
   chunkTexts(chunk).forEach((text, i) => {

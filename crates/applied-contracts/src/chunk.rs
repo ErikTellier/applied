@@ -14,10 +14,14 @@ use crate::numbers::js_round;
 pub const CHUNK_MAGIC: &[u8; 4] = b"BRK1";
 
 /// The version of the format.
-pub const CHUNK_VERSION: u32 = 4;
+pub const CHUNK_VERSION: u32 = 5;
+
+/// The version before the bricks sized by hand (docs/specs/note.md): the same layout, its bit 7
+/// always 0, read as version 5 of bricks that follow their text.
+pub const CHUNK_VERSION_BEFORE_HAND_SIZED: u32 = 4;
 
 /// The version before the shapes (docs/specs/ellipse.md): the same layout, its shape bits always 0,
-/// read as version 4 of rectangles alone, until the chunk is baked again.
+/// read as version 5 of rectangles alone, until the chunk is baked again.
 pub const CHUNK_VERSION_BEFORE_SHAPES: u32 = 3;
 
 /// The size of a chunk's header, and of one brick across the columns, its text aside.
@@ -78,10 +82,14 @@ pub fn cell_of(v: f64) -> i64 {
 
 /// style_of
 ///
-/// Args:    border, dashed, text_size, shape: a brick's
-/// Returns: them packed in one byte
-pub fn style_of(border: u8, dashed: u8, text_size: u8, shape: u8) -> u8 {
-    (border & 0b11) | ((dashed & 1) << 2) | ((text_size & 0b11) << 3) | ((shape & 0b11) << 5)
+/// Args:    border, dashed, text_size, shape, hand_sized: a brick's
+/// Returns: them packed in one byte (hand_sized in bit 7, docs/specs/note.md)
+pub fn style_of(border: u8, dashed: u8, text_size: u8, shape: u8, hand_sized: u8) -> u8 {
+    (border & 0b11)
+        | ((dashed & 1) << 2)
+        | ((text_size & 0b11) << 3)
+        | ((shape & 0b11) << 5)
+        | ((hand_sized & 1) << 7)
 }
 
 /// encode_chunk
@@ -142,6 +150,7 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         let dashed = bricks.dashed[i];
         let text_size = bricks.text_size[i];
         let shape = bricks.shape[i];
+        let hand_sized = bricks.hand_sized[i];
 
         if usize::from(fill) >= BRICK_FILLS.len()
             || usize::from(border) >= BORDER_WIDTHS.len()
@@ -156,8 +165,10 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
             return Err(ChunkError(format!("Brick {i}: no such text size.")));
         }
 
-        if shape > MAX_SHAPE {
-            return Err(ChunkError(format!("Brick {i}: no such shape.")));
+        if shape > MAX_SHAPE || hand_sized > 1 {
+            return Err(ChunkError(format!(
+                "Brick {i}: no such shape or hand-sized flag."
+            )));
         }
 
         put_u16(&mut out, wide(0) + i * 2, (x & CELL_MASK) as u16);
@@ -174,7 +185,7 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         );
         out[narrow(0) + i] = ((y >> CELL_BITS) * CHUNK_CELLS as u32 + (x >> CELL_BITS)) as u8;
         out[narrow(1) + i] = fill;
-        out[narrow(2) + i] = style_of(border, dashed, text_size, shape);
+        out[narrow(2) + i] = style_of(border, dashed, text_size, shape, hand_sized);
         put_u32(&mut out, offsets_at + i * 4, offset as u32);
         let text = bricks.text[i].as_bytes();
         let texts_at = narrow(3);
@@ -209,7 +220,10 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
 
     let version = get_u32(bytes, 4);
 
-    if version != CHUNK_VERSION && version != CHUNK_VERSION_BEFORE_SHAPES {
+    if version != CHUNK_VERSION
+        && version != CHUNK_VERSION_BEFORE_HAND_SIZED
+        && version != CHUNK_VERSION_BEFORE_SHAPES
+    {
         return Err(ChunkError("Unknown chunk version.".into()));
     }
 
@@ -263,6 +277,7 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         bricks.dashed.push((style >> 2) & 1);
         bricks.text_size.push((style >> 3) & 0b11);
         bricks.shape.push((style >> 5) & 0b11);
+        bricks.hand_sized.push(style >> 7);
         let from = get_u32(bytes, offsets_at + i * 4) as usize;
         let to = get_u32(bytes, offsets_at + (i + 1) * 4) as usize;
         let texts = &bytes[narrow(3)..];
@@ -338,6 +353,7 @@ mod tests {
             dashed: 1,
             text_size: 3,
             shape: 1,
+            hand_sized: 1,
             text: "Échéance".into(),
         });
         bricks.push(&Brick {
@@ -349,7 +365,8 @@ mod tests {
             border: 0,
             dashed: 0,
             text_size: 0,
-            shape: 0,
+            shape: 2,
+            hand_sized: 0,
             text: String::new(),
         });
         bricks

@@ -174,7 +174,9 @@ export class LiveLayer {
         ((bytes[at * 4 + FILL_OFFSET] ?? 0) << 16) |
         ((bytes[at * 4 + FILL_OFFSET + 1] ?? 0) << 8) |
         (bytes[at * 4 + FILL_OFFSET + 2] ?? 0);
-      const { border, dashed, textSize, shape } = styleParts(bytes[at * 4 + FILL_OFFSET + 3] ?? 0);
+      const { border, dashed, textSize, shape, handSized } = styleParts(
+        bytes[at * 4 + FILL_OFFSET + 3] ?? 0,
+      );
 
       return {
         x: chunk.cx * CHUNK_SIZE + (floats[at] ?? 0),
@@ -187,6 +189,7 @@ export class LiveLayer {
         text: textAt(chunk.texts, index),
         textSize,
         shape,
+        handSized: handSized === 1,
       };
     }
 
@@ -479,7 +482,13 @@ export class LiveLayer {
     bytes[0] = (color >>> 16) & 0xff;
     bytes[1] = (color >>> 8) & 0xff;
     bytes[2] = color & 0xff;
-    bytes[3] = styleOf(fields.border, fields.dashed ? 1 : 0, fields.textSize, fields.shape);
+    bytes[3] = styleOf(
+      fields.border,
+      fields.dashed ? 1 : 0,
+      fields.textSize,
+      fields.shape,
+      fields.handSized ? 1 : 0,
+    );
     this.instances[at + CHUNK_FLOATS] = brick.rank;
     this.dirty = true;
     this.edits += 1;

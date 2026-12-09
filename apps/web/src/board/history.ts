@@ -66,6 +66,8 @@ const FIELDS: readonly (keyof BrickFields)[] = [
   'dashed',
   'text',
   'textSize',
+  'shape',
+  'handSized',
 ];
 
 const ARROW_FIELDS: readonly (keyof PageArrow)[] = [

@@ -21,7 +21,7 @@ import {
   inspectorStateOf,
   sameInspectorState,
 } from '../../src/board/inspector-state.js';
-import { textHeight } from '../../src/board/text-layout.js';
+import { FIT_MAX_WIDTH, textHeight } from '../../src/board/text-layout.js';
 
 // Every character half a font size wide
 const measure = (text: string): number => Array.from(text).length * 0.5;
@@ -37,6 +37,7 @@ const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
   text: 'API passerelle\nen HTTPS',
   textSize: 1,
   shape: 0,
+  handSized: false,
   ...changes,
 });
 
@@ -122,6 +123,15 @@ describe('inspectorEdits', () => {
     expect(needed).toBeGreaterThan(72);
     expect(larger).toEqual({ op: 'update', id: 7, fields: { textSize: 3, height: needed } });
 
+    // A line too wide at the larger size widens the brick; one sized by hand keeps its size
+    const wide = { key: '#6', fields: brick({ text: 'une ligne assez longue', textSize: 0 }) };
+    const [wider] = inspectorEdits([wide], 'textSize', 3, measure);
+    expect(wider?.op === 'update' && wider.fields.width).toBe(Math.ceil((11 * 24 + 24) / 1 + 0.01));
+    const byHand = { key: '#5', fields: brick({ ...wide.fields, handSized: true }) };
+    expect(inspectorEdits([byHand], 'textSize', 3, measure)).toEqual([
+      { op: 'update', id: 5, fields: { textSize: 3 } },
+    ]);
+
     const tall = { key: '#8', fields: brick({ height: 400, textSize: 3 }) };
     expect(inspectorEdits([tall], 'textSize', 0, measure)).toEqual([
       { op: 'update', id: 8, fields: { textSize: 0 } },
@@ -129,7 +139,10 @@ describe('inspectorEdits', () => {
   });
 
   it('keeps the height within MAX_BRICK_SIDE, and leaves it without the font', () => {
-    const long = { key: '#9', fields: brick({ text: 'mot '.repeat(400), textSize: 0 }) };
+    const long = {
+      key: '#9',
+      fields: brick({ text: 'mot '.repeat(600), textSize: 0, width: FIT_MAX_WIDTH }),
+    };
 
     expect(inspectorEdits([long], 'textSize', 3, measure)).toEqual([
       { op: 'update', id: 9, fields: { textSize: 3, height: MAX_BRICK_SIDE } },

@@ -29,9 +29,11 @@ export const BORDER_WIDTHS = [0, 1.5, 3] as const;
  */
 export const SHAPE_RECTANGLE = 0;
 export const SHAPE_ELLIPSE = 1;
+/** A note: a square-cornered slip with a shadow below it (docs/specs/note.md). */
+export const SHAPE_NOTE = 2;
 
 /** The highest shape a brick may have. */
-export const MAX_SHAPE = SHAPE_ELLIPSE;
+export const MAX_SHAPE = SHAPE_NOTE;
 
 /** The text sizes, by value: S, M, L, XL; their font sizes, in board units. */
 export const TEXT_SIZES = [12, 14, 18, 24] as const;
@@ -54,7 +56,8 @@ export const MAX_TEXT_LENGTH = 500;
  *   - border:        BORDER_NONE, BORDER_THIN or BORDER_THICK
  *   - dashed:        1 for a dashed border, 0 for a solid one
  *   - textSize:      the index of the text's size in TEXT_SIZES
- *   - shape:         SHAPE_RECTANGLE or SHAPE_ELLIPSE
+ *   - shape:         SHAPE_RECTANGLE, SHAPE_ELLIPSE or SHAPE_NOTE
+ *   - handSized:     1 for a brick resized by hand, which no longer fits its text; 0 otherwise
  *   - text:          the text, MAX_TEXT_LENGTH characters at most
  */
 export interface Bricks {
@@ -67,6 +70,7 @@ export interface Bricks {
   readonly dashed: Uint8Array<ArrayBuffer>;
   readonly textSize: Uint8Array<ArrayBuffer>;
   readonly shape: Uint8Array<ArrayBuffer>;
+  readonly handSized: Uint8Array<ArrayBuffer>;
   readonly text: string[];
 }
 
@@ -92,6 +96,7 @@ export function allocateBricks(count: number): Bricks {
     dashed: new Uint8Array(count),
     textSize: new Uint8Array(count),
     shape: new Uint8Array(count),
+    handSized: new Uint8Array(count),
     text: Array.from({ length: count }, () => ''),
   };
 }

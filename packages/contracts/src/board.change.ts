@@ -41,7 +41,9 @@ export const BRICK_STEP = CHUNK_STEP;
  * Usage:  a brick's values, as the API stores them and a change carries them: its top-left corner
  * and size in board units, its fill (index in BRICK_FILLS), border (BORDER_NONE to BORDER_THICK),
  * whether the border is dashed, its text, its text's size (index in TEXT_SIZES) and its shape
- * (SHAPE_RECTANGLE or SHAPE_ELLIPSE; a create without one makes a rectangle).
+ * (SHAPE_RECTANGLE, SHAPE_ELLIPSE or SHAPE_NOTE; a create without one makes a rectangle), and
+ * whether it was sized by hand, so it no longer fits its text (docs/specs/note.md; a create
+ * without it follows its text).
  */
 export interface BrickFields {
   x: number;
@@ -54,6 +56,7 @@ export interface BrickFields {
   text: string;
   textSize: number;
   shape: number;
+  handSized: boolean;
 }
 
 /**
@@ -148,6 +151,13 @@ const FIELDS: { [K in keyof BrickFields]: (value: unknown, path: string) => Bric
   },
   textSize: (value, path) => integer(value, path, TEXT_SIZES.length - 1),
   shape: (value, path) => integer(value, path, MAX_SHAPE),
+  handSized: (value, path) => {
+    if (typeof value !== 'boolean') {
+      throw new ChangeError(path, 'not a boolean');
+    }
+
+    return value;
+  },
 };
 
 const FIELD_NAMES = Object.keys(FIELDS) as (keyof BrickFields)[];
@@ -204,6 +214,12 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
       // A create without a shape makes a rectangle, as every brick was before ellipses
       if (all && name === 'shape') {
         fields.shape = SHAPE_RECTANGLE;
+        continue;
+      }
+
+      // A create without the flag follows its text, as every brick did before (note.md)
+      if (all && name === 'handSized') {
+        fields.handSized = false;
         continue;
       }
 

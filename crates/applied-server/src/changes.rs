@@ -110,13 +110,14 @@ fn as_batch(error: DbError) -> DbError {
 // The chunks a brick covers: its top-left corner's, and its bottom-right corner's
 type Span = (i64, i64, i64, i64);
 
-const COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size, shape";
+const COLUMNS: &str =
+    "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized";
 
 fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i64), DbError> {
     let x = f32_stored(brick.x);
     let y = f32_stored(brick.y);
     let id: i64 = connection.query_row(
-        &format!("INSERT INTO brick ({COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) RETURNING id"),
+        &format!("INSERT INTO brick ({COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) RETURNING id"),
         params![
             x,
             y,
@@ -128,6 +129,7 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
             brick.text,
             brick.text_size,
             brick.shape,
+            brick.hand_sized,
             cell_of(x),
             cell_of(y),
         ],
@@ -188,6 +190,10 @@ fn update_brick(connection: &Connection, id: u64, fields: &BrickPatch) -> Result
 
     if let Some(shape) = fields.shape {
         set("shape", i64::from(shape).into());
+    }
+
+    if let Some(hand_sized) = fields.hand_sized {
+        set("hand_sized", i64::from(hand_sized).into());
     }
 
     connection.execute(
@@ -252,6 +258,7 @@ fn read_brick(connection: &Connection, id: i64) -> Result<Option<BrickFields>, D
                     text: row.get(7)?,
                     text_size: row.get(8)?,
                     shape: row.get(9)?,
+                    hand_sized: row.get::<_, i64>(10)? != 0,
                 })
             },
         )
@@ -270,7 +277,7 @@ fn log_change(
     connection.execute(
         &format!(
             "INSERT INTO brick_change (seq, brick_id, op, from_cx, from_cy, from_cx2, from_cy2, {COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"
         ),
         params![
             seq,
@@ -290,6 +297,7 @@ fn log_change(
             brick.map(|b| b.text.clone()),
             brick.map(|b| b.text_size),
             brick.map(|b| b.shape),
+            brick.map(|b| b.hand_sized),
         ],
     )?;
 

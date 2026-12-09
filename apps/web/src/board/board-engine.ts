@@ -7,7 +7,7 @@
 // the zoom menu's commands: zoom on the selection, the interface hidden (docs/specs/zoom-menu.md);
 // the arrows and lines drawn with the A and L tools (docs/specs/arrows.md).
 import { HEAD_END } from '@applied/contracts/arrow';
-import { SHAPE_ELLIPSE, SHAPE_RECTANGLE } from '@applied/contracts/brick';
+import { SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_RECTANGLE } from '@applied/contracts/brick';
 import { attachControls, type KeyInput } from './board-controls.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
 import { BoardRenderer, boundsOf, type RenderStats } from './board-renderer.js';
@@ -54,13 +54,16 @@ const TOOL_KEYS: Record<string, Tool> = {
   h: 'hand',
   r: 'rectangle',
   o: 'ellipse',
+  n: 'note',
   a: 'arrow',
   l: 'line',
 };
 
-// Whether a tool draws a brick (a rectangle or an ellipse), and which shape
-const drawsBricks = (tool: Tool): boolean => tool === 'rectangle' || tool === 'ellipse';
-const shapeOf = (tool: Tool): number => (tool === 'ellipse' ? SHAPE_ELLIPSE : SHAPE_RECTANGLE);
+// Whether a tool draws a brick (a rectangle, an ellipse or a note), and which shape
+const drawsBricks = (tool: Tool): boolean =>
+  tool === 'rectangle' || tool === 'ellipse' || tool === 'note';
+const shapeOf = (tool: Tool): number =>
+  tool === 'ellipse' ? SHAPE_ELLIPSE : tool === 'note' ? SHAPE_NOTE : SHAPE_RECTANGLE;
 
 // Whether a tool draws an arrow or a line
 const drawsArrows = (tool: Tool): boolean => tool === 'arrow' || tool === 'line';
@@ -346,7 +349,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     moved();
   };
 
-  // A brick drawn with the Rectangle or the Ellipse tool: created, selected alone, its text open
+  // A brick drawn with the Rectangle, Ellipse or Note tool: created, selected alone, its text open
   const create = (released: PointerInput): void => {
     const brick = creation.release(released);
 

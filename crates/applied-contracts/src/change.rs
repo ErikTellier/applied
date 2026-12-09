@@ -35,6 +35,7 @@ pub struct BrickFields {
     pub text: String,
     pub text_size: u8,
     pub shape: u8,
+    pub hand_sized: bool,
 }
 
 /// BrickPatch
@@ -52,6 +53,7 @@ pub struct BrickPatch {
     pub text: Option<String>,
     pub text_size: Option<u8>,
     pub shape: Option<u8>,
+    pub hand_sized: Option<bool>,
 }
 
 /// BrickRef
@@ -190,8 +192,18 @@ fn parse_change(change: &Value, path: &str) -> Checked<BoardChange> {
     }
 }
 
-const BRICK_FIELDS: [&str; 10] = [
-    "x", "y", "width", "height", "fill", "border", "dashed", "text", "textSize", "shape",
+const BRICK_FIELDS: [&str; 11] = [
+    "x",
+    "y",
+    "width",
+    "height",
+    "fill",
+    "border",
+    "dashed",
+    "text",
+    "textSize",
+    "shape",
+    "handSized",
 ];
 
 // The brick fields present, checked in their order, after the keys are checked; `all` when every
@@ -213,8 +225,9 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
 
     for name in BRICK_FIELDS {
         let Some(field) = record.get(name) else {
-            // A create without a shape makes a rectangle, as every brick was before ellipses
-            if all && name != "shape" {
+            // A create without a shape makes a rectangle, as every brick was before ellipses; one
+            // without the hand-sized flag follows its text (docs/specs/note.md)
+            if all && name != "shape" && name != "handSized" {
                 return refuse(&format!("{path}.{name}"), "missing");
             }
 
@@ -245,7 +258,8 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             "textSize" => {
                 patch.text_size = Some(integer(field, &at, TEXT_SIZES.len() as u8 - 1)?);
             }
-            _ => patch.shape = Some(integer(field, &at, MAX_SHAPE)?),
+            "shape" => patch.shape = Some(integer(field, &at, MAX_SHAPE)?),
+            _ => patch.hand_sized = Some(boolean(field, &at)?),
         }
     }
 
@@ -270,6 +284,7 @@ fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
         text: patch.text.unwrap_or_default(),
         text_size: patch.text_size.unwrap_or_default(),
         shape: patch.shape.unwrap_or(SHAPE_RECTANGLE),
+        hand_sized: patch.hand_sized.unwrap_or_default(),
     })
 }
 

@@ -68,6 +68,7 @@ const brick = (x: number, y: number): BrickFields => ({
   text: '',
   textSize: 1,
   shape: 0,
+  handSized: false,
 });
 
 // The kinds of the instances an arrow uses

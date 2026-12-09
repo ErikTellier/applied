@@ -3,11 +3,13 @@
 // boundaries within the padding, the lines that do not fit cut, the last one ending in "…"; and
 // the height a text needs to show every line. The lines are centred by whoever draws them; this
 // says which lines, and how tall they stand. An ellipse's text (docs/specs/ellipse.md) lies in the
-// rectangle inscribed in it, of the same centre, its box's sides divided by √2.
+// rectangle inscribed in it, of the same centre, its box's sides divided by √2. And the box a
+// brick that follows its text grows to, so the text never overflows it (docs/specs/note.md).
 import {
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
   SHAPE_ELLIPSE,
+  SHAPE_NOTE,
   TEXT_SIZES,
 } from '@applied/contracts/brick';
 
@@ -16,6 +18,12 @@ export const TEXT_PADDING = 12;
 
 /** A line's height, as a share of the text's size (20 units for size M, 14). */
 export const LINE_HEIGHT_RATIO = 20 / 14;
+
+/**
+ * The widest a brick grows to fit its text's lines, in board units; past it the text wraps and the
+ * brick grows downward (docs/specs/note.md). A brick already wider keeps its width.
+ */
+export const FIT_MAX_WIDTH = 400;
 
 /** Below this height on the screen, in pixels, a text is not drawn: a smudge, not a text. */
 export const TEXT_MIN_PIXELS = 3;
@@ -141,6 +149,53 @@ export function textHeight(
   const needed = (wrap(text, room, measure, limit).length * lineHeight + 2 * TEXT_PADDING) / box;
 
   return Math.min(Math.max(Math.ceil(needed), MIN_BRICK_SIDE), MAX_BRICK_SIDE);
+}
+
+/**
+ * fitBox
+ *
+ * Args:
+ *   - text, textSize: the brick's text and its size
+ *   - width, height:  the brick's size, in board units
+ *   - measure:        the font's widths
+ *   - shape:          the brick's (a rectangle when left out)
+ *
+ * Returns: the size of a brick that follows its text, never smaller than it is: as wide as the
+ * text's longest line (its longest word for a note, which keeps its width), at most FIT_MAX_WIDTH
+ * or the width it has, then as tall as the lines wrapped at that width; within MAX_BRICK_SIDE
+ * Purpose: a text change, not a frame: each line is measured once
+ */
+export function fitBox(
+  text: string,
+  textSize: number,
+  width: number,
+  height: number,
+  measure: Measure,
+  shape = 0,
+): { width: number; height: number } {
+  const fontSize = textSizeOf(textSize);
+  const box = textBoxScale(shape);
+  const note = shape === SHAPE_NOTE;
+  let longest = 0;
+
+  for (const paragraph of text.split(LINE_BREAK)) {
+    const words = paragraph.split(/\s+/u).filter((word) => word.length > 0);
+    const pieces = note ? words : [words.join(' ')];
+
+    for (const piece of pieces) {
+      longest = Math.max(longest, measure(piece) * fontSize);
+    }
+  }
+
+  // A hundredth of a unit over, so the line measured again fits the room it gave
+  const wanted = longest > 0 ? Math.ceil((longest + 2 * TEXT_PADDING) / box + 0.01) : 0;
+  const widest = Math.min(Math.max(FIT_MAX_WIDTH, width), MAX_BRICK_SIDE);
+  const fitted = Math.max(width, Math.min(wanted, widest));
+
+  return {
+    width: fitted,
+    height: Math.max(height, textHeight(text, textSize, fitted, measure, shape)),
+  };
 }
 
 // The text's lines in `room` (in font sizes): each paragraph wrapped at words, a word wider than

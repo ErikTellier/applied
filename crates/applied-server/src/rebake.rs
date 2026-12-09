@@ -225,7 +225,7 @@ fn bricks_in_chunk(
     cy: i64,
 ) -> Result<(Vec<u64>, Bricks), DbError> {
     let mut statement = connection.prepare_cached(
-        "SELECT id, x, y, width, height, fill, border, dashed, text, text_size, shape FROM brick
+        "SELECT id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized FROM brick
          WHERE cell_y BETWEEN ?2 AND ?2 + ?3 - 1 AND cell_x BETWEEN ?1 AND ?1 + ?3 - 1 ORDER BY id",
     )?;
     let mut rows = statement.query(params![cx * CHUNK_CELLS, cy * CHUNK_CELLS, CHUNK_CELLS])?;
@@ -244,6 +244,7 @@ fn bricks_in_chunk(
         bricks.text.push(row.get(8)?);
         bricks.text_size.push(row.get(9)?);
         bricks.shape.push(row.get(10)?);
+        bricks.hand_sized.push(row.get(11)?);
     }
 
     Ok((ids, bricks))
@@ -403,5 +404,6 @@ fn push_shape(bricks: &mut Bricks, place: (f64, f64, f64, f64), fill: u8, shape:
     bricks.dashed.push(0);
     bricks.text_size.push(0);
     bricks.shape.push(shape);
+    bricks.hand_sized.push(0);
     bricks.text.push(String::new());
 }

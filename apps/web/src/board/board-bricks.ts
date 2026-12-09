@@ -4,7 +4,9 @@
 // ever. The fragment shader draws the shape from the distance to the brick's edge, its rounded box
 // or, for an ellipse (docs/specs/ellipse.md), the ellipse inscribed in that box: the fill, the
 // border (none, thin or thick, solid or dashed) and, for a rectangle, the rounded corners, each
-// edge smoothed over one pixel. A brick smaller than two pixels is drawn as its fill on one pixel at
+// edge smoothed over one pixel. A note (docs/specs/note.md) is a box with square corners (2 units)
+// and a soft shadow below it, two blurred copies of its box drawn in its quad's margin, widened by
+// SHADOW_REACH for notes alone; the shadow is paint only, outside the brick's box. A brick smaller than two pixels is drawn as its fill on one pixel at
 // least, as transparent as the share of it it covers, so the board keeps the look of its preview
 // tiles when it switches. Each brick writes its rank in the drawing order to the depth buffer
 // (depth.ts), so the texts drawn after all the bricks show only where no later brick covers them.
@@ -58,8 +60,11 @@ flat out float vScale;
 flat out vec3 vFill;
 flat out float vBorder;
 flat out float vDashed;
-flat out float vEllipse;
+flat out float vShape;
 flat out float vCoverage;
+
+// How far a note's shadow reaches past its box, in board units (the deeper layer's offset and blur)
+const float SHADOW_REACH = 20.0;
 
 void main() {
   mat3 model = uWorldTransformMatrix * uTransformMatrix;
@@ -68,7 +73,11 @@ void main() {
   vec2 sizePixels = aRect.zw * scale;
   vec2 centre = aRect.xy + aRect.zw * 0.5;
   bool tiny = min(sizePixels.x, sizePixels.y) < 2.0;
-  vec2 quad = tiny ? max(sizePixels, 1.0) / scale : aRect.zw + 2.0 / scale;
+  int style = int(aFill.a * 255.0 + 0.5);
+  int shape = (style >> 5) & 3;
+  // A note's quad holds its shadow too
+  float margin = 2.0 / scale + (shape == 2 ? 2.0 * SHADOW_REACH : 0.0);
+  vec2 quad = tiny ? max(sizePixels, 1.0) / scale : aRect.zw + margin;
   vec2 corner = centre + (aPosition - 0.5) * quad;
   gl_Position = vec4(
     (uProjectionMatrix * model * vec3(corner, 1.0)).xy,
@@ -76,7 +85,6 @@ void main() {
     1.0
   );
 
-  int style = int(aFill.a * 255.0 + 0.5);
   int border = style & 3;
   vLocal = corner - centre;
   vHalf = aRect.zw * 0.5;
@@ -84,7 +92,7 @@ void main() {
   vFill = aFill.rgb;
   vBorder = border == 2 ? 3.0 : (border == 1 ? 1.5 : 0.0);
   vDashed = float((style >> 2) & 1);
-  vEllipse = float((style >> 5) & 3);
+  vShape = float(shape);
   // The share of the pixel a tiny brick covers; -1 for a brick drawn with its shape
   vCoverage = tiny ? min(sizePixels.x, 1.0) * min(sizePixels.y, 1.0) : -1.0;
 }
@@ -98,15 +106,16 @@ flat in float vScale;
 flat in vec3 vFill;
 flat in float vBorder;
 flat in float vDashed;
-flat in float vEllipse;
+flat in float vShape;
 flat in float vCoverage;
 
 out vec4 finalColor;
 
 // The border's colour, #3B4250 (BRICK_BORDER_COLOR)
 const vec3 BORDER = vec3(59.0, 66.0, 80.0) / 255.0;
-// The corners' radius, a dash and a dash with its gap, in board units
+// The corners' radius, a note's, a dash and a dash with its gap, in board units
 const float RADIUS = 8.0;
+const float NOTE_RADIUS = 2.0;
 const float DASH = 8.0;
 const float PERIOD = 14.0;
 
@@ -143,22 +152,43 @@ float ellipse(vec2 p, vec2 h) {
   return k0 < 1e-4 ? -min(h.x, h.y) : k0 * (k0 - 1.0) / k1;
 }
 
+// A note's shadow: the text's colour, #1D2128 (BRICK_TEXT_COLOR), and its two layers, each the
+// note's box moved down by an offset and blurred over a width, of an opacity (as CSS draws
+// "0 1px 2px" and "0 6px 14px" at 10 %)
+const vec3 SHADOW = vec3(29.0, 33.0, 40.0) / 255.0;
+
+float shadowLayer(vec2 p, vec2 h, float offset, float blur, float opacity) {
+  float d = roundedBox(p - vec2(0.0, offset), h, NOTE_RADIUS);
+  return opacity * (1.0 - smoothstep(-blur, blur, d));
+}
+
 void main() {
   if (vCoverage >= 0.0) {
     finalColor = vec4(vFill * vCoverage, vCoverage);
     return;
   }
 
-  float d = vEllipse > 0.5
+  bool ellipseShape = abs(vShape - 1.0) < 0.5;
+  bool note = vShape > 1.5;
+  float d = ellipseShape
     ? ellipse(vLocal, vHalf)
-    : roundedBox(vLocal, vHalf, min(RADIUS, min(vHalf.x, vHalf.y)));
+    : roundedBox(vLocal, vHalf, min(note ? NOTE_RADIUS : RADIUS, min(vHalf.x, vHalf.y)));
   // The share of the pixel inside the brick, and inside its border's inner edge
   float outer = clamp(0.5 - d * vScale, 0.0, 1.0);
   float inner = clamp(0.5 - (d + vBorder) * vScale, 0.0, 1.0);
-  // Outside the brick, nothing drawn and no depth written: the quad's margin and the rounded
-  // corners hide no text
+  // Under a note, its shadow; elsewhere none
+  float shade = note
+    ? shadowLayer(vLocal, vHalf, 1.0, 2.0, 0.1) + shadowLayer(vLocal, vHalf, 6.0, 14.0, 0.1)
+    : 0.0;
+  // Outside the brick and its shadow, nothing drawn and no depth written: the quad's margin and
+  // the rounded corners hide no text
   if (outer <= 0.0) {
-    discard;
+    if (shade * (1.0 - outer) < 1.0 / 255.0) {
+      discard;
+    }
+
+    finalColor = vec4(SHADOW * shade, shade);
+    return;
   }
 
   float ring = outer - inner;
@@ -168,7 +198,7 @@ void main() {
   if (vDashed > 0.5 && ring > 0.0) {
     float dash;
 
-    if (vEllipse > 0.5) {
+    if (ellipseShape) {
       // Along the outline, by its length from its right point: as many whole periods as the
       // perimeter holds, so the dashes close up, each as long wherever it lies
       float quarter = arc(vHalf, HALF_PI);
@@ -191,7 +221,9 @@ void main() {
     on = mix(DASH / PERIOD, dash, clamp(DASH * vScale * 0.5 - 0.5, 0.0, 1.0));
   }
 
-  finalColor = vec4(vFill * (inner + ring * (1.0 - on)) + BORDER * ring * on, outer);
+  // The brick over its shadow, along its smoothed edge
+  vec4 brick = vec4(vFill * (inner + ring * (1.0 - on)) + BORDER * ring * on, outer);
+  finalColor = brick + vec4(SHADOW * shade, shade) * (1.0 - outer);
 }
 `;
 
