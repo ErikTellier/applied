@@ -2490,3 +2490,273 @@ test('snap-guides.md 7: 1 000 selected dragged at zoom 100 %, snapping, on 1 000
     await putBack(page, BENCH_1M, dragged);
   }
 });
+
+// A frame of the frame scenario (docs/specs/frames.md): its side, the scale it is dragged at
+// (the whole frame and its title on the screen), the grid its bricks are laid in, and how far its
+// place may be looked for around the view's centre
+const FRAME_SIDE = 2_000;
+const FRAME_SCALE = 0.3;
+const FRAME_GRID = { columns: 32, pitch: 50, margin: 20 };
+const FRAME_SEARCH = { reach: 200, step: 20 };
+// The strip above a frame its title takes (units): left clear of every brick, so a press finds it
+const FRAME_TITLE_STRIP = { width: 300, height: 45 };
+const FRAME_REF = 'bench-frame';
+
+/**
+ * frameDragFrames
+ *
+ * Args:    page: a page opened with ?stats at FRAME_SCALE, the view still; frame: the frame's
+ *          top-left corner, the frame created with that reference and its bricks inside it
+ * Returns: the frames of PLAY_MS while the frame is dragged by its title along a circle, its
+ * contents carried; the moves not drawn at the frame after them; how many bricks it carried
+ */
+async function frameDragFrames(
+  page: Page,
+  frame: { x: number; y: number },
+): Promise<{ frames: number[]; missed: number; carried: number }> {
+  return page.evaluate(
+    async (options) => {
+      const hooks = window as unknown as {
+        __board: Editor & { fieldsOf: (key: string) => { shape: number } | undefined };
+        __selection: SelectionHook & {
+          contentsOf: (keys: string[]) => { bricks: string[]; arrows: string[] };
+        };
+      };
+      const editor = hooks.__board;
+      const selection = hooks.__selection;
+      const canvas = document.querySelector('canvas');
+
+      if (!canvas) {
+        throw new Error('No canvas');
+      }
+
+      const rect = canvas.getBoundingClientRect();
+      const stat = (name: string, attribute: string): number =>
+        Number(document.querySelector(`[data-stat="${name}"]`)?.getAttribute(attribute));
+      const view = {
+        x: stat('center', 'data-x'),
+        y: stat('center', 'data-y'),
+        scale: stat('scale', 'data-scale'),
+      };
+      const pointer = (type: string, x: number, y: number): void => {
+        canvas.dispatchEvent(
+          new PointerEvent(type, {
+            pointerId: 1,
+            button: 0,
+            clientX: x,
+            clientY: y,
+            bubbles: true,
+          }),
+        );
+      };
+      // The title's line, a little in from the frame's left edge
+      const pressed = {
+        x: rect.left + rect.width / 2 + (options.frame.x + 20 - view.x) * view.scale,
+        y: rect.top + rect.height / 2 + (options.frame.y - 16 - view.y) * view.scale,
+      };
+      let missed = 0;
+      let moved: number | undefined;
+      pointer('pointermove', pressed.x, pressed.y);
+      pointer('pointerdown', pressed.x, pressed.y);
+      // The frame, by its reference or, once saved, by its id
+      const keys = [...selection.selected];
+
+      if (keys.length !== 1 || editor.fieldsOf(keys[0] ?? '')?.shape !== 5) {
+        pointer('pointerup', pressed.x, pressed.y);
+        throw new Error('The press missed the frame’s title');
+      }
+
+      const carried = selection.contentsOf(keys).bricks.length;
+
+      const frames = await new Promise<number[]>((resolve) => {
+        const recorded: number[] = [];
+        requestAnimationFrame((first) => {
+          let last = first;
+          let step = 0;
+          const tick = (now: number): void => {
+            recorded.push(now - last);
+            last = now;
+
+            if (moved !== undefined && editor.drawnEdits < moved) {
+              missed += 1;
+            }
+
+            const angle = step * 0.05;
+            pointer(
+              'pointermove',
+              pressed.x + Math.sin(angle) * options.radius,
+              pressed.y + (1 - Math.cos(angle)) * options.radius,
+            );
+            moved = editor.edits;
+            step += 1;
+
+            if (now - first >= options.duration) {
+              resolve(recorded);
+            } else {
+              requestAnimationFrame(tick);
+            }
+          };
+          requestAnimationFrame(tick);
+        });
+      });
+      pointer('pointerup', pressed.x, pressed.y);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+
+      return { frames, missed, carried };
+    },
+    { frame, radius: PAN_RADIUS_PX, duration: PLAY_MS },
+  );
+}
+
+test('frames.md: a frame with 1 000 bricks dragged by its title on 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  // A frame left by a run that failed, deleted first
+  const left = await query<{ id: number }>(
+    'SELECT id FROM brick WHERE shape = 5',
+    [],
+    BENCH_1M.database,
+  );
+  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+
+  if (left.length > 0) {
+    await page.evaluate((ids) => {
+      (window as unknown as { __board: { apply: (changes: unknown[]) => void } }).__board.apply(
+        ids.map(({ id }) => ({ op: 'delete', id })),
+      );
+    }, left);
+    await putBack(page, BENCH_1M, []);
+  }
+
+  const stat = async (name: string, attribute: string): Promise<number> =>
+    Number(await page.locator(`[data-stat="${name}"]`).getAttribute(attribute));
+
+  // Zoomed on the centre to FRAME_SCALE
+  await page.mouse.move(640, 400);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(
+    0,
+    Math.round(Math.log((await stat('scale', 'data-scale')) / FRAME_SCALE) / WHEEL_ZOOM_PER_PIXEL),
+  );
+  await page.keyboard.up('Control');
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(500);
+  const centre = { x: await stat('center', 'data-x'), y: await stat('center', 'data-y') };
+  const near = await nearestBricks(BENCH_1M, centre.x, centre.y, LIVE_BATCH);
+
+  // The frame's place: centred on the view but for a step, where no brick but the ones moved
+  // into it lies over its title's strip
+  const [place] = await query<{ x: number; y: number }>(
+    `WITH RECURSIVE ds(d) AS (SELECT -?3 UNION ALL SELECT d + ?4 FROM ds WHERE d < ?3),
+          near AS (SELECT id FROM brick
+                    ORDER BY (x - ?1) * (x - ?1) + (y - ?2) * (y - ?2) LIMIT ?5),
+          spots AS (SELECT ?1 - ?6 / 2 + dx.d AS x, ?2 - ?6 / 2 + dy.d AS y,
+                           abs(dx.d) + abs(dy.d) AS far FROM ds dx, ds dy)
+     SELECT s.x, s.y FROM spots s
+      WHERE NOT EXISTS (
+        SELECT 1 FROM brick b
+         WHERE b.id NOT IN (SELECT id FROM near)
+           AND b.x < s.x + ?7 AND b.x + b.width > s.x - 5
+           AND b.y < s.y AND b.y + b.height > s.y - ?8)
+      ORDER BY s.far LIMIT 1`,
+    [
+      centre.x,
+      centre.y,
+      FRAME_SEARCH.reach,
+      FRAME_SEARCH.step,
+      LIVE_BATCH,
+      FRAME_SIDE,
+      FRAME_TITLE_STRIP.width,
+      FRAME_TITLE_STRIP.height,
+    ],
+    BENCH_1M.database,
+  );
+
+  if (!place) {
+    throw new Error('No place for the frame with its title clear');
+  }
+
+  // The 1 000 bricks laid in a grid inside it, then the frame created behind them
+  await page.evaluate(
+    ({ ids, place, side, grid, ref }) => {
+      const editor = (window as unknown as { __board: { apply: (changes: unknown[]) => void } })
+        .__board;
+      editor.apply(
+        ids.map((id, i) => ({
+          op: 'update',
+          id,
+          fields: {
+            x: place.x + grid.margin + (i % grid.columns) * grid.pitch,
+            y: place.y + grid.margin + Math.floor(i / grid.columns) * grid.pitch,
+          },
+        })),
+      );
+      editor.apply([
+        {
+          op: 'create',
+          ref,
+          brick: {
+            x: place.x,
+            y: place.y,
+            width: side,
+            height: side,
+            fill: 0,
+            color: 1,
+            border: 1,
+            dashed: false,
+            text: 'Bench frame',
+            textSize: 1,
+            align: 1,
+            shape: 5,
+            handSized: false,
+          },
+        },
+      ]);
+    },
+    { ids: near.map(({ id }) => id), place, side: FRAME_SIDE, grid: FRAME_GRID, ref: FRAME_REF },
+  );
+  await page.waitForTimeout(500);
+
+  // The other bricks wholly inside it go with it too: their places kept to put them back
+  const others = await query<Placed>(
+    `SELECT id, x, y FROM brick
+      WHERE x >= ?1 AND y >= ?2 AND x + width <= ?1 + ?3 AND y + height <= ?2 + ?3 AND shape <> 5`,
+    [place.x, place.y, FRAME_SIDE],
+    BENCH_1M.database,
+  );
+  const nearIds = new Set(near.map(({ id }) => id));
+  const moved = [...near, ...others.filter(({ id }) => !nearIds.has(id))];
+  const measured = await frameDragFrames(page, place);
+
+  try {
+    const frames = summarize(measured.frames);
+    record(
+      testInfo,
+      `frames: 1 000 000, a frame carrying ${String(measured.carried)} bricks dragged by its title`,
+      `${describeFrames(frames)}, ${String(measured.missed)} moves not drawn at the next frame`,
+      framesOf('frame-drag', frames),
+    );
+    expectSmooth(frames);
+    expect.soft(measured.carried).toBeGreaterThanOrEqual(LIVE_BATCH);
+    expect.soft(measured.missed).toBe(0);
+  } finally {
+    // The frame deleted alone (by its id: a delete of the selection would take its contents),
+    // the bricks put back where they were
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { __board: Editor }).__board.pending))
+      .toBe(0);
+    const frames = await query<{ id: number }>(
+      'SELECT id FROM brick WHERE shape = 5',
+      [],
+      BENCH_1M.database,
+    );
+    await page.evaluate((ids) => {
+      (window as unknown as { __board: { apply: (changes: unknown[]) => void } }).__board.apply(
+        ids.map(({ id }) => ({ op: 'delete', id })),
+      );
+    }, frames);
+    await putBack(page, BENCH_1M, moved);
+  }
+});

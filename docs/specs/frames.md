@@ -227,8 +227,11 @@ Approved by the user on 2026-12-09, with the five choices of the open questions 
   titled by their names. Every panel's grey ground became an untitled frame as well (`panel()`):
   as a plain brick drawn over every frame, it would have hidden them. A press on a panel's ground
   now starts a marquee, and the ground is taken by its border.
-- **Bench:** the scenario of a frame with 1 000 bricks dragged on 1 000 000 is not added and the
-  bench was not run in this change; criterion 9's bench half stays open.
+- **Bench:** added on `main` after the merge (`frames.md: a frame with 1 000 bricks dragged by its
+title on 1 000 000`, key `frame-drag`): 1 000 bricks moved into a 2 000-unit frame placed where
+  no brick covers its title, the frame dragged by its title for the play, then deleted alone and
+  the bricks put back. First run, at 0.3 of zoom: median 5.6 ms, p95 11.1 ms, no frame dropped,
+  every move drawn at the next frame, 1 000 bricks carried. Every other scenario held its baseline.
 - **E2E:** `board-frames.spec.ts` covers F and a drag (saved as shape 5, drawn behind the boxes in
   its pixels), a drag by the title (the boxes wholly inside moved, one half out left, read again
   after a reload), a marquee inside (the boxes, not the frame), copy and paste (the contents
