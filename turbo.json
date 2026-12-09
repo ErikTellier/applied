@@ -11,31 +11,27 @@
     "dev": {
       "cache": false,
       "persistent": true,
-      "passThroughEnv": ["API_PORT", "WEB_PORT", "POSTGRES_*"]
+      "passThroughEnv": ["API_PORT", "WEB_PORT"]
     },
     "test": {},
     "test:cov": {
       "outputs": ["coverage/**"]
     },
-    "test:int": {
-      "cache": false,
-      "passThroughEnv": ["POSTGRES_*"]
-    },
     "test:e2e": {
       "dependsOn": ["^build"],
       "cache": false,
       "outputs": ["playwright-report/**", "test-results/**"],
-      "passThroughEnv": ["POSTGRES_*", "LOCALAPPDATA", "PROGRAMFILES*"]
+      "passThroughEnv": ["LOCALAPPDATA", "PROGRAMFILES*"]
     },
     "bench": {
       "dependsOn": ["^build"],
       "cache": false,
-      "passThroughEnv": ["POSTGRES_*", "LOCALAPPDATA", "PROGRAMFILES*"]
+      "passThroughEnv": ["LOCALAPPDATA", "PROGRAMFILES*"]
     },
     "bench:quick": {
       "dependsOn": ["^build"],
       "cache": false,
-      "passThroughEnv": ["POSTGRES_*", "LOCALAPPDATA", "PROGRAMFILES*"]
+      "passThroughEnv": ["LOCALAPPDATA", "PROGRAMFILES*"]
     }
   },
   "globalDependencies": [".env"]

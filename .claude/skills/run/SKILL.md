@@ -1,6 +1,6 @@
 ---
 name: run
-description: Launch the applied whiteboard (API + front on PostgreSQL) and drive it in the Browser pane to see a change working; fill the board with up to a million bricks, read the stats overlay, edit bricks through the page's own API. Use when asked to run, start, show or screenshot the app, or to check a change in the real app.
+description: Launch the applied whiteboard (the Rust server on SQLite + the Vite front), or its desktop app, and drive it in the Browser pane to see a change working; fill the board with up to a million bricks, read the stats overlay, edit bricks through the page's own API. Use when asked to run, start, show or screenshot the app, or to check a change in the real app.
 ---
 
 # Running applied
@@ -8,18 +8,29 @@ description: Launch the applied whiteboard (API + front on PostgreSQL) and drive
 ## Start it
 
 1. Open the Browser pane with `preview_start` and `{name: "dev"}` (`.claude/launch.json`). It runs
-   `pnpm dev`, which runs `pnpm bootstrap` first: the `.env` is created if it is missing and
-   PostgreSQL is started through Docker if it does not answer. If bootstrap says Docker is not
-   running, ask the user to start Docker Desktop. Do not work around it.
-2. The front (http://localhost:4311) is ready a few seconds before the API (:4310, Nest
-   compiles first). A first page that says **"Le tableau n'a pas pu être chargé"** usually means
-   the API was not up yet. Wait for it, then reload:
+   `pnpm dev`: the `.env` is created if it is missing, then Vite serves the front
+   (http://localhost:4311, hot reload) and proxies `/v1` to the Rust server (:4310), which runs
+   on the development board `boards/dev.db`. No database server or Docker is needed.
+2. The front is ready a few seconds before the server (cargo builds it first, about a minute
+   the first time). A first page that says **"Le tableau n'a pas pu être chargé"** usually means
+   the server was not up yet. Wait for it, then reload:
 
    ```bash
-   for i in $(seq 1 60); do [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:4310/v1/board)" = 200 ] && break; sleep 1; done
+   for i in $(seq 1 120); do [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:4310/v1/board)" = 200 ] && break; sleep 1; done
    ```
 
-   If it still fails, read `preview_logs` with the search `api:dev`.
+   If it still fails, read `preview_logs` with the search `server:dev`.
+
+## The desktop app
+
+`pnpm desktop:build` builds the installer (`target/release/bundle/nsis/`) and
+`target/release/applied.exe`. The app keeps the user's board in `%APPDATA%ppliedoard.sqlite`:
+never run it on that board for a test. Run it on a board of your own instead, with
+`APPLIED_BOARD=<file>` (it then keeps no window state and runs beside the user's app), and drive
+its window with Playwright's `chromium.connectOverCDP` after setting
+`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<port>` and
+`WEBVIEW2_USER_DATA_FOLDER=<a folder of your own>`. The bench's `openDesktop`
+(`apps/e2e/bench/board.bench.ts`) does exactly this.
 
 ## Drive it
 
@@ -48,7 +59,7 @@ page afterwards.
 
 ## Don't
 
-- Don't use the e2e or bench databases (`applied_e2e_*`, `applied_bench_*`) for manual runs.
-  The tests own them.
+- Don't use the e2e or bench board files (`apps/e2e/boards/`) for manual runs. The tests own
+  them.
 - Don't leave test bricks on the user's dev board. Delete what you drew, or say that you left
   it.

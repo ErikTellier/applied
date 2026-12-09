@@ -5,7 +5,6 @@
   "description": "The TypeScript settings every package of applied extends.",
   "files": [
     "base.json",
-    "nest.json",
     "react.json"
   ]
 }

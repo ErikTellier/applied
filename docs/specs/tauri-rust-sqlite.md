@@ -1,6 +1,6 @@
 # Desktop app: Tauri, a Rust back end and SQLite
 
-**Status:** approved; deliveries (a) and (b) built, (c) to come (2026-12-09)
+**Status:** built, deliveries (a), (b) and (c) (2026-12-09)
 
 **Depends on:** every built spec. The HTTP contract they describe (brick.md, live-layer.md,
 engine-optimisation.md, interface-shell.md, arrows.md, arrow-shaping.md) is kept as it is.
@@ -231,3 +231,25 @@ Approved by the user on 2026-12-09, delivery (a) to be built first.
   within its baseline. The desktop window plays the full view of 1 000 000 bricks at a 5.6 ms
   median frame, p95 5.6 ms, with 0 of 1 799 frames dropped, the same as Edge (5.6 ms). Opening
   1 000 000 bricks cold showed its preview in 104 ms (baseline 138).
+
+### Delivery (c): the clean-up (2026-12-09)
+
+- **Removed:** `apps/api` (NestJS, TypeORM, its unit and integration tests, its migrations),
+  `compose.yml`, `packages/typescript-config/nest.json`, the root scripts `infra`, `infra:down`
+  and `test:int`, and turbo's `test:int` task and `POSTGRES_*` variables. `pg`, `typeorm` and
+  NestJS left the lockfile.
+- **Bootstrap** only creates `.env` from `.env.example`, which now holds `API_PORT` and
+  `WEB_PORT` alone. `pnpm dev` runs Vite and the Rust server on `boards/dev.db`.
+- **CLAUDE.md and the `run` skill** describe the Rust server, the SQLite board files and the
+  desktop app. The skill says how to run the app on a board of one's own and drive it over CDP.
+  The known issue "could not serialize access" is gone with PostgreSQL.
+- **Comments** that pointed at `apps/api` as a live source (the e2e configs, the contracts'
+  text-length comments) now point at the Rust server. The Rust files' headers still say which
+  NestJS file each was ported from, as history.
+- **Left to the user:**
+  - the PostgreSQL dev board in its Docker volume, not moved (Out of scope);
+  - the Docker permissions in `.claude/settings.json`, now unused;
+  - the dev server that was still running NestJS from `apps/api/dist` when the folder was
+    removed, which needs a restart of `pnpm dev`.
+- **Figures.** `pnpm check:full` passes in 65 s with no Docker and no database server. All 55
+  e2e tests pass. The bench passes all 15 scenarios within its baseline.

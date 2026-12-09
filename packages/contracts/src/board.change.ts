@@ -135,7 +135,7 @@ const FIELDS: { [K in keyof BrickFields]: (value: unknown, path: string) => Bric
       throw new ChangeError(path, 'not a string');
     }
 
-    // In code points, as PostgreSQL's char_length counts
+    // In code points, as the server counts (a Rust char)
     if (Array.from(value).length > MAX_TEXT_LENGTH) {
       throw new ChangeError(path, `longer than ${String(MAX_TEXT_LENGTH)} characters`);
     }

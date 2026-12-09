@@ -97,7 +97,7 @@ const PREVIEW_BAKE_MAX_MS = 2_000;
 const SWAPPED_MAX_MS = 5_000;
 
 // The wait between a batch and its bake, and between two bakes of the preview
-// (apps/api/src/board/board.baker.ts), and how often the bench reads the board's description
+// (crates/applied-server/src/baker.rs), and how often the bench reads the board's description
 const BAKE_AFTER_BATCH_MS = 1_000;
 const BETWEEN_PREVIEWS_MS = 10_000;
 const DESCRIBE_EVERY_MS = 20;

@@ -159,7 +159,7 @@ export function encodeChunk(
   }
 
   const texts = bricks.text.map((text, i) => {
-    // Code points, as PostgreSQL's char_length counts them
+    // Code points, as the server counts them (a Rust char)
     // eslint-disable-next-line @typescript-eslint/no-misused-spread -- code points are what is counted
     if ([...text].length > MAX_TEXT_LENGTH) {
       throw new RangeError(`Brick ${String(i)}: a text longer than ${String(MAX_TEXT_LENGTH)}.`);

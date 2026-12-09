@@ -1,7 +1,7 @@
 // Playwright for the end-to-end path (docs/specs/whiteboard-engine.md, criterion 10): the board
-// of E2E_SQUARES squares opened, dragged, zoomed and resized in Chromium, against the API and the
-// front of servers.ts. The infra must be up (`pnpm bootstrap`). The files are shared out among
-// E2E_WORKERS workers, each on its own stand (API, front and database): a worker's tests never see
+// of E2E_SQUARES squares opened, dragged, zoomed and resized in Chromium, against the stands of
+// servers.ts. The files are shared out among E2E_WORKERS workers, each on its own stand (the Rust
+// server serving the API and the built front, on its board file): a worker's tests never see
 // another's board.
 import { defineConfig, devices } from '@playwright/test';
 import { E2E, E2E_SQUARES, E2E_STANDS, E2E_WORKERS, serversOf } from './servers.js';

@@ -1,6 +1,6 @@
 // The ESLint base of every package of applied: TypeScript strict and type-checked, the
 // coding rules every package follows, and Prettier's switch-off of the style rules (to put
-// last). Each package adds its own layer on top (apps/api, apps/web).
+// last). Each package adds its own layer on top (apps/web, apps/e2e).
 import js from '@eslint/js';
 import prettierConfig from 'eslint-config-prettier/flat';
 import { defineConfig, globalIgnores } from 'eslint/config';

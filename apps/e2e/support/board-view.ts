@@ -74,8 +74,8 @@ export function query<T = Record<string, unknown>>(
   }
 }
 
-// A row's columns as the PostgreSQL driver gave them: a boolean for `dashed`, the float32 pairs
-// of `bends` as numbers
+// A row's columns as the tests compare them: a boolean for `dashed` (an integer in SQLite), the
+// float32 pairs of `bends` as numbers (a blob in SQLite)
 function readRow(row: Record<string, SQLOutputValue>): Record<string, unknown> {
   const read: Record<string, unknown> = { ...row };
 
