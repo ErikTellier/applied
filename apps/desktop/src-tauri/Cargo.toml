@@ -1,0 +1,23 @@
+# The desktop app (docs/specs/tauri-rust-sqlite.md, Key functionality 7): a Tauri 2 window on the
+# board, the Rust server started inside on 127.0.0.1, its SQLite file in the user's data folder.
+[package]
+name = "applied-desktop"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "applied"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+applied-server = { path = "../../../crates/applied-server" }
+tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-window-state = "2"
+
+[lints]
+workspace = true

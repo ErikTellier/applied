@@ -13,4 +13,5 @@ pub mod png;
 pub mod raster;
 pub mod rebake;
 pub mod seed;
+pub mod site;
 pub mod store;

@@ -14,6 +14,9 @@ refactor.
 - `packages/contracts`: binary formats and codecs shared by the API and the front. The front
   reads its sources directly, so it needs no build.
 - `apps/e2e`: Playwright end-to-end tests (`tests/`) and the benchmark (`bench/`).
+- `crates/applied-server`: the board's server in Rust on SQLite (the API at parity with NestJS),
+  which serves the e2e and bench stands. `crates/applied-contracts`: its side of the formats.
+- `apps/desktop`: the desktop app, Tauri 2, carrying the Rust server and the built front.
 - `docs/specs/`: one spec per feature. `docs/bench/<date>.md`: the benchmark's results.
 
 ## Commands
@@ -38,15 +41,18 @@ is up.
 | Benchmark, some scenarios                      | `pnpm bench -- -g selection`                         |                    |
 | Keep the last bench run as the baseline        | `pnpm bench:baseline`                                | <1 s               |
 | Format                                         | `pnpm format`                                        |                    |
+| Desktop app's installer (NSIS)                 | `pnpm desktop:build`                                 | ~2 min             |
 
 - Docker Desktop must be running. If it is not, bootstrap says so; ask the user to start it.
-- The e2e suite runs on `E2E_WORKERS` workers (default 6). Each worker has its own stand: an API
-  on port 4340 + 2i, a front on 4341 + 2i and a database `applied_e2e_<i>`. A file's tests run in
-  turn on their worker's board. Specs import `E2E` from `servers.ts`, which is the current
-  worker's stand. Tests run against the **built** API and front (`vite preview`), and turbo
-  builds them first.
-- The benchmark uses its own stands (ports 4330–4333, databases `applied_bench_10k` and
-  `applied_bench_1m`), seeded once and kept between runs. It opens an Edge window that must
+- The e2e suite runs on `E2E_WORKERS` workers (default 6). Each worker has its own stand: the
+  Rust server (`crates/applied-server`) on port 4340 + i, serving the built front and the API,
+  on its SQLite file `apps/e2e/boards/e2e-<i>.db`. A file's tests run in turn on their worker's
+  board. Specs import `E2E` from `servers.ts`, which is the current worker's stand. Turbo builds
+  the server and the front first.
+- The benchmark uses its own stands (ports 4330–4332, SQLite files in `apps/e2e/boards/`),
+  seeded once and kept between runs. Its desktop scenario drives `target/release/applied.exe`
+  (built by `pnpm desktop:build`) over WebView2's debugging port 4339, and is skipped when the app
+  is not built. It opens an Edge window that must
   stay visible, because a hidden page gets fewer animation frames. Tell the user before
   running it.
 - **Bench guard:** every scenario is held to the spec's absolute thresholds and to

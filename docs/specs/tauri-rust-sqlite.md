@@ -1,6 +1,6 @@
 # Desktop app: Tauri, a Rust back end and SQLite
 
-**Status:** approved, delivery (a) in progress (2026-12-09)
+**Status:** approved; deliveries (a) and (b) built, (c) to come (2026-12-09)
 
 **Depends on:** every built spec. The HTTP contract they describe (brick.md, live-layer.md,
 engine-optimisation.md, interface-shell.md, arrows.md, arrow-shaping.md) is kept as it is.
@@ -182,3 +182,52 @@ Approved by the user on 2026-12-09, delivery (a) to be built first.
   within its baseline, several clearly better: opening 1 000 000 bricks cold 271 ms (was 389),
   warm 219 ms (was 286), 10 000 cold 70 ms (was 100), the live bake's preview 298 ms (was 698)
   and its swap 1 688 ms (was 2 159), a paste of 1 000 bricks 8.7 ms (was 11.0).
+
+### Delivery (b): the desktop app (2026-12-09)
+
+- **The server serves the front** (`crates/applied-server/src/site.rs`). `site::start` opens the
+  board, binds `127.0.0.1` on the port given (0: a free one) and serves the API at `/v1` and,
+  given a folder, the built front everywhere else: `/assets/` immutable (a missing asset is a
+  404, not the page), any other path `index.html` without cache, for the front's own routes.
+  `applied-server serve --static <dir>` does the same without a token.
+- **The token is a cookie, not a header.** Open question 2 said a header (`x-applied-token`). The
+  front's API client was not to change, and a page cannot set a header on its own loads (the
+  `index.html`, its scripts, the worker, the preview image). So the window first opens
+  `/open?token=<token>`, which sets an `HttpOnly`, `SameSite=Strict` cookie and redirects to `/`.
+  Every later request needs that cookie or the header; any other answers 403. The Host must also
+  be `127.0.0.1:<port>`, so a page elsewhere cannot reach the server by a DNS name pointed at
+  127.0.0.1. The token is 32 random bytes, new at each launch, and compared in constant time.
+- **The app** (`apps/desktop`, the crate `applied-desktop` in the Cargo workspace, the binary
+  `applied.exe`). Tauri 2. It starts the server in Tauri's runtime on the board
+  `%APPDATA%\applied\board.sqlite` (the folder created when missing), with the front from the
+  installer's resources (`web/`), or from `apps/web/dist` for a build run in place. It creates the
+  one window in code on the token's address, with no Tauri command open to it (its capability
+  grants nothing). The window's title follows the page's (`on_document_title_changed`), which is
+  the board's title. Closing the window stops the server gracefully. `tauri-plugin-window-state`
+  keeps the window's size and place. `tauri-plugin-single-instance` makes a second launch bring
+  the first window forward, so a board file has only one server. The icon is the title card's
+  logo, white on dark (`apps/desktop/icon.svg`, its sizes written by
+  `pnpm --filter @applied/desktop icons`).
+- **`APPLIED_BOARD`** names another board file, for the bench. The app then neither keeps its
+  window's state nor checks for a single instance, so it never touches what the user's app keeps.
+- **The installer.** `pnpm desktop:build` builds the front, then the app in release, then an NSIS
+  installer (`target/release/bundle/nsis/applied_0.1.0_x64-setup.exe`, 3.9 MB), installed for the
+  current user without admin rights, in French. The first build downloads NSIS (Tauri does it).
+  WebView2 comes with Windows 11. NSIS was chosen over MSI because it needs no admin and no WiX.
+- **The stands are one server each.** The e2e and bench stands are the server binary with
+  `--static apps/web/dist`, one port each (e2e: 4340 + worker; bench: 4330, 4331, 4332), with no
+  `vite preview`.
+- **The bench's check of the window.** The scenario "the desktop window, 1 000 000 loaded, full
+  view" launches `target/release/applied.exe` on the bench's 1 000 000-brick file, with WebView2's
+  debugging port (4339) and a profile of its own (`apps/e2e/boards/desktop-webview`). Playwright
+  drives it over CDP and plays the full view as Edge does. It is skipped when the app is not
+  built.
+- **Verified by hand.** The installer installs silently. The installed app opens an empty board.
+  A brick was drawn ("Installée"), then the app closed and opened again, and the brick was there
+  (criterion 5). A window moved to (140, 90) at 1100 × 700 opened there again. Renaming the board
+  renamed the window. A second launch left one process. Requests without the cookie, or with
+  another Host, answered 403.
+- **Figures.** All 55 e2e tests pass on single-server stands. The bench passes all 15 scenarios
+  within its baseline. The desktop window plays the full view of 1 000 000 bricks at a 5.6 ms
+  median frame, p95 5.6 ms, with 0 of 1 799 frames dropped, the same as Edge (5.6 ms). Opening
+  1 000 000 bricks cold showed its preview in 104 ms (baseline 138).

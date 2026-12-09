@@ -1,7 +1,7 @@
 {
   "machine": "890b9315dcaf",
   "refreshHz": 180,
-  "written": "2026-12-09T10:51:39.657Z",
+  "written": "2026-12-09T11:22:18.421Z",
   "figures": {
     "1m-around-100": {
       "median": 5.599999999999454,
@@ -14,13 +14,13 @@
       "dropped": 0
     },
     "1m-memory": {
-      "transferred": 22864196,
+      "transferred": 23609685,
       "gpu": 109478485.33333333,
-      "heap": 6630692
+      "heap": 6634376
     },
     "1m-moving-while-loading": {
-      "median": 5.5,
-      "p95": 5.699999999999989,
+      "median": 5.599999999999994,
+      "p95": 5.6000000000000085,
       "dropped": 0
     },
     "1m-zoomed-10k-on-screen": {
@@ -30,7 +30,7 @@
     },
     "arrows-around-100": {
       "median": 5.599999999999454,
-      "p95": 5.600000000000364,
+      "p95": 5.699999999998909,
       "dropped": 0
     },
     "arrows-full-view": {
@@ -39,10 +39,10 @@
       "dropped": 0
     },
     "arrows-memory": {
-      "heap": 18622264
+      "heap": 18603748
     },
     "arrows-open-cold": {
-      "median": 554.3999999761581
+      "median": 512
     },
     "arrows-selection-drag": {
       "median": 5.599999999998545,
@@ -58,7 +58,12 @@
       "median": 5.599999999999454,
       "p95": 5.699999999999818,
       "dropped": 0,
-      "paste": 8.699999928474426
+      "paste": 8.200000047683716
+    },
+    "desktop-1m-full-view": {
+      "median": 5.599999999999454,
+      "p95": 5.600000000000364,
+      "dropped": 0
     },
     "first-js": {
       "gzipped": 243266
@@ -75,7 +80,7 @@
     },
     "html-panned-zoomed": {
       "median": 5.599999999998545,
-      "p95": 5.600000000002183,
+      "p95": 5.69999999999709,
       "dropped": 0
     },
     "inspector-fill": {
@@ -84,9 +89,9 @@
       "dropped": 0
     },
     "live-bake": {
-      "chunk": 276,
-      "preview": 298,
-      "swapped": 1688
+      "chunk": 270,
+      "preview": 332,
+      "swapped": 1729
     },
     "live-batch-changed": {
       "median": 5.599999999998545,
@@ -99,16 +104,16 @@
       "dropped": 0
     },
     "open-10k-cold": {
-      "median": 70.30000007152557
+      "median": 63.5
     },
     "open-1m-cold": {
-      "median": 270.60000002384186
+      "median": 244.30000007152557
     },
     "open-1m-cold-preview": {
-      "median": 138
+      "median": 104.20000004768372
     },
     "open-1m-warm": {
-      "median": 219.19999992847443
+      "median": 207.69999992847443
     },
     "selection-drag": {
       "median": 5.599999999998545,
@@ -133,7 +138,7 @@
     "text-typing": {
       "median": 5.599999999999454,
       "p95": 5.600000000000364,
-      "dropped": 0.0005586592178770949
+      "dropped": 0.0005589714924538849
     },
     "undo-redo": {
       "median": 5.599999999999454,

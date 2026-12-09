@@ -15,12 +15,21 @@
 // it is clearly worse than the engine was, even within the spec. Each board has its own stand
 // (servers.ts), seeded only when its database holds another one. The project edge-quick
 // (`pnpm bench:quick`) plays every scenario shorter and samples the openings fewer times.
+import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { ARROWS_VERSION } from '@applied/contracts/arrow';
 import { CHUNK_SIZE, CHUNK_VERSION } from '@applied/contracts/chunk';
-import { expect, test, type Page, type Request, type TestInfo } from '@playwright/test';
+import {
+  chromium,
+  expect,
+  test,
+  type Browser,
+  type Page,
+  type Request,
+  type TestInfo,
+} from '@playwright/test';
 import { BENCH_10K, BENCH_1M, BENCH_ARROWS, seedBoard, type Stand } from '../servers.js';
 import { query } from '../support/board-view.js';
 import {
@@ -117,6 +126,13 @@ const BYTES_PER_MB = 1024 * 1024;
 
 const BENCH_FOLDER = fileURLToPath(new URL('../../../docs/bench/', import.meta.url));
 const WEB_DIST = fileURLToPath(new URL('../../web/dist/', import.meta.url));
+
+// The desktop app as `pnpm desktop:build` leaves it, its WebView2's profile for the bench, and
+// the port that WebView2 is driven on (docs/specs/tauri-rust-sqlite.md)
+const DESKTOP_APP = fileURLToPath(new URL('../../../target/release/applied.exe', import.meta.url));
+const DESKTOP_PROFILE = fileURLToPath(new URL('../boards/desktop-webview', import.meta.url));
+const DESKTOP_DEBUG_PORT = 4339;
+const DESKTOP_START_MS = 30_000;
 
 /**
  * Frames
@@ -860,6 +876,81 @@ test('arrows.md 8: dragging 1 000 selected with their arrows, among 100 000', as
     expect.soft(measured.dragMissed).toBe(0);
   } finally {
     await putBack(page, BENCH_ARROWS, measured.places);
+  }
+});
+
+/**
+ * openDesktop
+ *
+ * Args:    on: the stand whose board the app opens
+ * Returns: the app's window as Playwright drives it, through WebView2's debugging port, once the
+ * page has left the token's address; and a close that ends the app
+ * Purpose: the window the user has, measured as the browser is (docs/specs/tauri-rust-sqlite.md)
+ */
+async function openDesktop(on: Stand): Promise<{ page: Page; close: () => Promise<void> }> {
+  const app = spawn(DESKTOP_APP, [], {
+    env: {
+      ...process.env,
+      APPLIED_BOARD: on.database,
+      WEBVIEW2_USER_DATA_FOLDER: DESKTOP_PROFILE,
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${String(DESKTOP_DEBUG_PORT)}`,
+    },
+    stdio: 'ignore',
+  });
+  const close = async (browser?: Browser): Promise<void> => {
+    await browser?.close();
+    app.kill();
+  };
+  const until = Date.now() + DESKTOP_START_MS;
+
+  // WebView2 opens its port a moment after the window
+  for (;;) {
+    try {
+      const browser = await chromium.connectOverCDP(
+        `http://127.0.0.1:${String(DESKTOP_DEBUG_PORT)}`,
+      );
+      const page = browser.contexts()[0]?.pages()[0];
+
+      if (page !== undefined) {
+        await page.waitForURL((url) => url.pathname === '/');
+
+        return { page, close: () => close(browser) };
+      }
+
+      await browser.close();
+    } catch (error) {
+      if (Date.now() > until) {
+        await close();
+        throw error;
+      }
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
+// Playwright needs the fixtures' destructuring, even empty: the page measured is the app's
+// eslint-disable-next-line no-empty-pattern
+test('tauri-rust-sqlite.md: the desktop window, 1 000 000 loaded, full view', async ({}, testInfo) => {
+  test.skip(!existsSync(DESKTOP_APP), 'No desktop app: `pnpm desktop:build` first');
+  await ensureBoard(BENCH_1M, 1_000_000);
+  const desktop = await openDesktop(BENCH_1M);
+
+  try {
+    const origin = new URL(desktop.page.url()).origin;
+    const on: Stand = { ...BENCH_1M, baseUrl: origin, apiUrl: origin };
+    await openCold(desktop.page, on);
+    await markTime(desktop.page, SQUARES_MARK);
+    const fullView = await play(desktop.page, 0);
+    record(
+      testInfo,
+      'tauri-rust-sqlite.md. the desktop window, 1 000 000 loaded, full view',
+      describeFrames(fullView),
+      framesOf('desktop-1m-full-view', fullView),
+    );
+    expectSmooth(fullView);
+  } finally {
+    await desktop.close();
   }
 });
 

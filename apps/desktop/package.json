@@ -1,0 +1,16 @@
+{
+  "name": "@applied/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The desktop app (docs/specs/tauri-rust-sqlite.md): a Tauri 2 window on the board, its Rust server and its SQLite file inside, packaged as a Windows installer.",
+  "type": "module",
+  "scripts": {
+    "desktop:build": "tauri build",
+    "desktop:dev": "tauri dev",
+    "icons": "tauri icon icon.svg -o src-tauri/icons"
+  },
+  "devDependencies": {
+    "@applied/web": "workspace:*",
+    "@tauri-apps/cli": "^2.13.0"
+  }
+}

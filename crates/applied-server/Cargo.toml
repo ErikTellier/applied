@@ -18,10 +18,12 @@ path = "src/main.rs"
 applied-contracts = { path = "../applied-contracts" }
 axum = "0.8"
 crc32fast = "1"
+getrandom = "0.3"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
+tower-http = { version = "0.6", features = ["fs"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal"] }
 
 [dev-dependencies]

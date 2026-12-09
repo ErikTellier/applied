@@ -1,0 +1,255 @@
+// The whole site a server answers (docs/specs/tauri-rust-sqlite.md, Key functionality 1 and 3):
+// the API under /v1 and, when given its folder, the built front at every other path (one origin,
+// as `vite preview` and its proxy gave it). In the desktop app, a guard too: the server listens
+// on 127.0.0.1, so any program of the machine could reach it, and any web page could make the
+// browser try. It answers only the window, which opens /open?token=… once and gets the token as
+// a cookie the browser sends with every request and never sends from another site
+// (SameSite=Strict); and only requests named for 127.0.0.1 and its port (a page of another site
+// reaching it under a name of its own, by DNS rebinding, is refused).
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use axum::Router;
+use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::http::{HeaderValue, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Redirect, Response};
+use tower_http::services::{ServeDir, ServeFile};
+
+use crate::db::DbError;
+use crate::http::{App, BODY_LIMIT, HttpError, api_routes, not_found};
+
+/// The cookie that carries the app's token.
+pub const TOKEN_COOKIE: &str = "applied_token";
+
+/// The header that may carry it instead (a client other than the window).
+pub const TOKEN_HEADER: &str = "x-applied-token";
+
+/// The path the window opens first, its token in the query.
+pub const OPEN_PATH: &str = "/open";
+
+/// ServerOptions
+///
+/// Usage:  how a server runs: its board's file, its port (0 for a free one), the built front's
+/// folder to serve (None for the API alone), and the token it requires (None: no guard).
+pub struct ServerOptions {
+    pub db: PathBuf,
+    pub port: u16,
+    pub front: Option<PathBuf>,
+    pub token: Option<String>,
+}
+
+/// Server
+///
+/// Usage:  a server started: the address it listens on; dropped or `stop`ped, it stops.
+pub struct Server {
+    pub address: SocketAddr,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Server {
+    /// stop
+    ///
+    /// Returns: once the server has stopped listening and its requests in flight are answered
+    pub async fn stop(mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+
+        if let Some(task) = self.task.take() {
+            let _ = task.await;
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+    }
+}
+
+/// start
+///
+/// Args:    options: as ServerOptions says
+/// Returns: the server, listening on 127.0.0.1; must run inside tokio
+pub async fn start(options: ServerOptions) -> Result<Server, DbError> {
+    let app = App::open(&options.db)?;
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", options.port)).await?;
+    let address = listener.local_addr()?;
+    let site = site(
+        app,
+        options.front.as_deref(),
+        options.token.map(|token| Guard::new(token, address)),
+    );
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let task = tokio::spawn(async move {
+        let served = axum::serve(listener, site)
+            .with_graceful_shutdown(async {
+                let _ = stopped.await;
+            })
+            .await;
+
+        if let Err(error) = served {
+            eprintln!("applied-server: {error}");
+        }
+    });
+
+    Ok(Server {
+        address,
+        stop: Some(stop),
+        task: Some(task),
+    })
+}
+
+/// new_token
+///
+/// Returns: a random token, 32 bytes as hex, from the system's generator
+pub fn new_token() -> Result<String, DbError> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|error| error.to_string())?;
+
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// site
+///
+/// Args:    app; front: the built front's folder, if served; guard: the app's, if any
+/// Returns: the API, the front at every other path (its index for a path it lacks, the page
+/// routing in the browser), the guard before both
+pub fn site(app: Arc<App>, front: Option<&Path>, guard: Option<Guard>) -> Router {
+    let routes = api_routes();
+    let routes = match front {
+        Some(folder) => {
+            // A file of assets/ missing is a 404, never the page in its place
+            let files = Router::new()
+                .nest_service("/assets", ServeDir::new(folder.join("assets")))
+                .fallback_service(
+                    ServeDir::new(folder).fallback(ServeFile::new(folder.join("index.html"))),
+                )
+                .layer(middleware::map_response(cache_front));
+            routes.fallback_service(files)
+        }
+        None => routes.fallback(not_found),
+    };
+    let routes = routes
+        .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .with_state(app);
+
+    match guard {
+        Some(guard) => routes.layer(middleware::from_fn_with_state(Arc::new(guard), guarded)),
+        None => routes,
+    }
+}
+
+// The front's files: those named by their content's hash (Vite's assets/) kept for good, the rest
+// (the page) asked again each time
+async fn cache_front(request_path: axum::extract::OriginalUri, mut response: Response) -> Response {
+    let immutable = request_path.path().starts_with("/assets/");
+    let value = if immutable {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static(value));
+
+    response
+}
+
+/// Guard
+///
+/// Usage:  the token the app's server requires, and the Host its requests must name.
+pub struct Guard {
+    token: String,
+    host: String,
+}
+
+impl Guard {
+    /// new
+    ///
+    /// Args:    token: the window's; address: the server's
+    /// Returns: the guard of that server
+    pub fn new(token: String, address: SocketAddr) -> Self {
+        Self {
+            token,
+            host: format!("127.0.0.1:{}", address.port()),
+        }
+    }
+
+    fn holds(&self, request: &Request) -> bool {
+        let header = request
+            .headers()
+            .get(TOKEN_HEADER)
+            .and_then(|v| v.to_str().ok());
+        let cookie = request
+            .headers()
+            .get_all(header::COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(';'))
+            .find_map(|pair| pair.trim().strip_prefix(TOKEN_COOKIE)?.strip_prefix('='));
+
+        [header, cookie]
+            .into_iter()
+            .flatten()
+            .any(|given| same(given, &self.token))
+    }
+}
+
+async fn guarded(State(guard): State<Arc<Guard>>, request: Request, next: Next) -> Response {
+    let host = request
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok());
+
+    if host != Some(guard.host.as_str()) {
+        return HttpError::new(403, "Not this server’s address.").into_response();
+    }
+
+    if request.uri().path() == OPEN_PATH {
+        let given = request
+            .uri()
+            .query()
+            .unwrap_or("")
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("token="));
+
+        if !given.is_some_and(|given| same(given, &guard.token)) {
+            return HttpError::new(403, "Not the app’s token.").into_response();
+        }
+
+        let mut response = Redirect::to("/").into_response();
+        let cookie = format!(
+            "{TOKEN_COOKIE}={}; Path=/; HttpOnly; SameSite=Strict",
+            guard.token
+        );
+
+        if let Ok(cookie) = HeaderValue::from_str(&cookie) {
+            response.headers_mut().insert(header::SET_COOKIE, cookie);
+        }
+
+        return response;
+    }
+
+    if !guard.holds(&request) {
+        return HttpError::new(403, "Not the app’s token.").into_response();
+    }
+
+    next.run(request).await
+}
+
+// Two tokens compared in a time that does not tell how much of them agrees
+fn same(given: &str, token: &str) -> bool {
+    given.len() == token.len()
+        && given
+            .bytes()
+            .zip(token.bytes())
+            .fold(0u8, |diff, (a, b)| diff | (a ^ b))
+            == 0
+}

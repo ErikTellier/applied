@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The window reaches the board through HTTP only: no command of the app is open to it.",
+  "windows": ["main"],
+  "permissions": []
+}

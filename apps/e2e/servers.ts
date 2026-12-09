@@ -22,26 +22,22 @@ mkdirSync(BOARDS, { recursive: true });
 /**
  * Stand
  *
- * Usage:  an API and a front under test, on their own ports and board file.
- * Fields: database: the board's SQLite file; apiUrl (the API, for a test to ask it directly); baseUrl (the front the
- * browser opens, its proxy reaching that API); apiPort, webPort
+ * Usage:  a server under test, serving the built front and the API on one port, on its board
+ * file.
+ * Fields: database: the board's SQLite file; port; baseUrl: the front the browser opens; apiUrl:
+ * the same origin, for a test to ask the API directly
  */
 export interface Stand {
   database: string;
-  apiPort: string;
-  webPort: string;
+  port: string;
   apiUrl: string;
   baseUrl: string;
 }
 
-function stand(name: string, apiPort: string, webPort: string): Stand {
-  return {
-    database: `${BOARDS}${name}.db`,
-    apiPort,
-    webPort,
-    apiUrl: `http://localhost:${apiPort}`,
-    baseUrl: `http://localhost:${webPort}`,
-  };
+function stand(name: string, port: string): Stand {
+  const url = `http://127.0.0.1:${port}`;
+
+  return { database: `${BOARDS}${name}.db`, port, apiUrl: url, baseUrl: url };
 }
 
 /**
@@ -51,20 +47,17 @@ function stand(name: string, apiPort: string, webPort: string): Stand {
  */
 export const E2E_WORKERS = Math.max(1, Number(process.env['E2E_WORKERS'] ?? 6) || 6);
 
-// The first stand's ports: worker i takes API 4340 + 2i and front 4341 + 2i (the benchmark's
-// stands are on 4330 to 4333)
+// The first stand's port: worker i takes 4340 + i (the benchmark's stands are on 4330 to 4332)
 const E2E_FIRST_PORT = 4340;
 
 /**
  * e2eStand
  *
  * Args:    index: the worker's parallel index, 0 to E2E_WORKERS - 1
- * Returns: that worker's stand: boards/e2e-<index>.db and its own two ports
+ * Returns: that worker's stand: boards/e2e-<index>.db and its own port
  */
 function e2eStand(index: number): Stand {
-  const api = E2E_FIRST_PORT + 2 * index;
-
-  return stand(`e2e-${String(index)}`, String(api), String(api + 1));
+  return stand(`e2e-${String(index)}`, String(E2E_FIRST_PORT + index));
 }
 
 /** Every worker's stand, started by the config before the tests: each board seeded afresh. */
@@ -84,18 +77,21 @@ export const E2E_SQUARES = 1_000;
  * and kept from one run to the next, so no seed runs, nor its database's aftermath, while
  * measuring.
  */
-export const BENCH_10K = stand('bench-10k', '4330', '4331');
-export const BENCH_1M = stand('bench-1m', '4332', '4333');
+export const BENCH_10K = stand('bench-10k', '4330');
+export const BENCH_1M = stand('bench-1m', '4331');
 /** The million bricks again, with 100 000 arrows between neighbours (docs/specs/arrows.md). */
-export const BENCH_ARROWS = stand('bench-arrows', '4334', '4335');
+export const BENCH_ARROWS = stand('bench-arrows', '4332');
 
-// The server's binary (turbo builds it before: @applied/server is a dependency)
+// The server's binary and the built front it serves (turbo builds both before: @applied/server and
+// @applied/web are dependencies)
 const SERVER = fileURLToPath(
   new URL(
     `../../target/release/applied-server${process.platform === 'win32' ? '.exe' : ''}`,
     import.meta.url,
   ),
 );
+// No trailing separator: a backslash before the closing quote would escape it on Windows
+const FRONT = fileURLToPath(new URL('../web/dist', import.meta.url));
 
 // How long a server may take to start
 const START_TIMEOUT_MS = 120_000;
@@ -124,29 +120,19 @@ function seedArgs(on: Stand, count: number, arrows = 0): string[] {
  *   - on:   the stand, its board file created if missing
  *   - seed: the squares to fill it with first; undefined keeps its board
  *
- * Returns: the servers a config starts for it: the built server on its file, then the built
- * front served by vite preview (it proxies /v1 to that API as the dev server does; a second dev
- * server would be refused by Vite's lock)
+ * Returns: the server a config starts for it: the built server on its file, serving the built
+ * front too (one origin, as the desktop app's)
  */
 export function serversOf(on: Stand, seed?: number): WebServer[] {
   const run = (args: string[]): string => [SERVER, ...args].map((arg) => `"${arg}"`).join(' ');
   const steps = seed === undefined ? [] : [run(seedArgs(on, seed))];
-  steps.push(run(['serve', '--db', on.database, '--port', on.apiPort]));
+  steps.push(run(['serve', '--db', on.database, '--port', on.port, '--static', FRONT]));
 
   return [
     {
       command: steps.join(' && '),
-      // 200 once the API listens
+      // 200 once the server listens
       url: `${on.apiUrl}/v1/board`,
-      reuseExistingServer: false,
-      timeout: START_TIMEOUT_MS,
-    },
-    {
-      // The benchmark runs two of them, on the same build, read only: Vite's lock against a second
-      // preview of the project is lifted
-      command: 'pnpm --dir ../web exec vite preview --bypass-lock',
-      env: { API_PORT: on.apiPort, WEB_PORT: on.webPort },
-      url: on.baseUrl,
       reuseExistingServer: false,
       timeout: START_TIMEOUT_MS,
     },

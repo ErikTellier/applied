@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- The app's icon: the logo of the title card (apps/web/src/ui/icons.tsx, LogoIcon), white on
+       the dark tile it sits on there -->
+  <rect width="1024" height="1024" rx="224" fill="#1d2128"/>
+  <g transform="translate(192 192) scale(40)" fill="none" stroke="#ffffff" stroke-width="1.6"
+     stroke-linecap="round" stroke-linejoin="round">
+    <rect x="2" y="2" width="5" height="5" rx="1"/>
+    <rect x="9" y="9" width="5" height="5" rx="1"/>
+    <path d="M7 4.5h2.5v4.5"/>
+  </g>
+</svg>

@@ -1,8 +1,9 @@
 // The server's command line (docs/specs/tauri-rust-sqlite.md):
-//   applied-server serve --db <file> [--port <n>]
+//   applied-server serve --db <file> [--port <n>] [--static <dir>]
 //   applied-server seed --db <file> --count <n> [--arrows <n>] [--seed <n>]
 // `serve` answers the board's API on 127.0.0.1, on API_PORT when no port is given (from the
-// environment, else the nearest .env, as the front's proxy reads it); `seed` replaces the board
+// environment, else the nearest .env, as the front's proxy reads it), and the built front in
+// <dir> at every other path when given; `seed` replaces the board
 // with a generated one, as `pnpm seed` did on PostgreSQL.
 
 use std::collections::HashMap;
@@ -10,8 +11,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use applied_server::db::{DbError, migrate, open};
-use applied_server::http::{App, router};
 use applied_server::seed::{generate_arrows, generate_bricks};
+use applied_server::site::{ServerOptions, start};
 use applied_server::store::replace_bricks;
 
 fn main() -> ExitCode {
@@ -19,7 +20,7 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("serve") => options(&args[1..]).and_then(serve),
         Some("seed") => options(&args[1..]).and_then(seed),
-        _ => Err("Usage: applied-server serve --db <file> --port <n> | seed --db <file> --count <n> [--arrows <n>] [--seed <n>]".into()),
+        _ => Err("Usage: applied-server serve --db <file> [--port <n>] [--static <dir>] | seed --db <file> --count <n> [--arrows <n>] [--seed <n>]".into()),
     };
 
     match result {
@@ -78,18 +79,23 @@ fn serve(options: HashMap<String, String>) -> Result<(), DbError> {
         .enable_all()
         .build()?;
 
+    let front = options.get("static").map(PathBuf::from);
+
     runtime.block_on(async move {
-        let app = App::open(&path)?;
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+        let server = start(ServerOptions {
+            db: path.clone(),
+            port,
+            front,
+            token: None,
+        })
+        .await?;
         println!(
-            "applied-server: listening on http://127.0.0.1:{port}, board {}",
+            "applied-server: listening on http://{}, board {}",
+            server.address,
             path.display()
         );
-        axum::serve(listener, router(app))
-            .with_graceful_shutdown(async {
-                let _ = tokio::signal::ctrl_c().await;
-            })
-            .await?;
+        let _ = tokio::signal::ctrl_c().await;
+        server.stop().await;
 
         Ok(())
     })

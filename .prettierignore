@@ -5,3 +5,4 @@ docs/bench
 
 # The side sessions' worktrees (Claude Code), each checked in its own tree
 .claude/worktrees
+apps/desktop/src-tauri/gen

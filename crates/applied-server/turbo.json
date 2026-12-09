@@ -9,6 +9,9 @@
     "lint": {
       "inputs": [
         "$TURBO_ROOT$/crates/**",
+        "$TURBO_ROOT$/apps/desktop/src-tauri/src/**",
+        "$TURBO_ROOT$/apps/desktop/src-tauri/Cargo.toml",
+        "$TURBO_ROOT$/apps/desktop/src-tauri/build.rs",
         "$TURBO_ROOT$/Cargo.toml",
         "$TURBO_ROOT$/Cargo.lock",
         "$TURBO_ROOT$/packages/contracts/fixtures/**"

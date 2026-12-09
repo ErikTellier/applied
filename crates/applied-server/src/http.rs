@@ -70,6 +70,20 @@ impl App {
 /// Args:    app: the server's state
 /// Returns: the API's routes, under /v1/board
 pub fn router(app: Arc<App>) -> Router {
+    api_routes()
+        .fallback(not_found)
+        // A route's path asked with another method is no route at all, as Express answered it
+        // (404 "Cannot DELETE /v1/board"), not axum's 405
+        .method_not_allowed_fallback(not_found)
+        .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .with_state(app)
+}
+
+/// api_routes
+///
+/// Returns: the API's routes alone, under /v1 (anything else under /v1 answered 404 as Express
+/// did), for `router` and for the site that serves the front too (site.rs)
+pub fn api_routes() -> Router<Arc<App>> {
     Router::new()
         .route("/v1/board", get(describe))
         .route("/v1/board/title", put(title))
@@ -77,12 +91,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/board/{version}/chunks/{cx}/{cy}/{rev}", get(chunk))
         .route("/v1/board/{version}/arrows/{rev}", get(arrows))
         .route("/v1/board/{version}/preview/{file}", get(preview))
-        .fallback(not_found)
-        // A route's path asked with another method is no route at all, as Express answered it
-        // (404 "Cannot DELETE /v1/board"), not axum's 405
+        .route("/v1", axum::routing::any(not_found))
+        .route("/v1/{*rest}", axum::routing::any(not_found))
         .method_not_allowed_fallback(not_found)
-        .layer(DefaultBodyLimit::max(BODY_LIMIT))
-        .with_state(app)
 }
 
 /// HttpError
@@ -94,7 +105,7 @@ pub struct HttpError {
 }
 
 impl HttpError {
-    fn new(status: u16, message: impl Into<String>) -> Self {
+    pub(crate) fn new(status: u16, message: impl Into<String>) -> Self {
         Self {
             status: StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
             message: message.into(),
@@ -425,7 +436,7 @@ pub fn accepts_gzip(header: Option<&str>) -> bool {
     })
 }
 
-async fn not_found(method: Method, uri: Uri) -> HttpError {
+pub(crate) async fn not_found(method: Method, uri: Uri) -> HttpError {
     HttpError::new(404, format!("Cannot {method} {}", uri.path()))
 }
 
