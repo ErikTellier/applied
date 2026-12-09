@@ -2,7 +2,7 @@
 // selected, their count and name, and for each property the value they all have, or `mixed`. A
 // pure function, compared by value: a move or a resize of the bricks changes nothing of it.
 import { HEAD_END, HEAD_START } from '@applied/contracts/arrow';
-import { SHAPE_NOTE, SHAPE_TEXT } from '@applied/contracts/brick';
+import { SHAPE_FRAME, SHAPE_NOTE, SHAPE_TEXT } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import type { PageArrow } from './arrows.js';
 
@@ -23,6 +23,8 @@ export type Common<T> = T | 'mixed';
  *   - notes:     whether some brick is a note, which keeps its shape (the Shape row then hidden)
  *   - texts:     whether every brick is a free text, which has no fill, border nor shape
  *                (docs/specs/free-text.md: those sections then hidden)
+ *   - frames:    whether every brick is a frame, which keeps its shape and its title on the left
+ *                (docs/specs/frames.md: the Shape and Align rows then hidden)
  *   - bordered:  whether some brick has a border (the style then applies)
  */
 export interface InspectorState {
@@ -37,6 +39,7 @@ export interface InspectorState {
   shape: Common<number>;
   notes: boolean;
   texts: boolean;
+  frames: boolean;
   bordered: boolean;
 }
 
@@ -73,6 +76,7 @@ export function inspectorStateOf(
     shape: common(bricks.map((brick) => brick.shape)),
     notes: bricks.some((brick) => brick.shape === SHAPE_NOTE),
     texts: bricks.every((brick) => brick.shape === SHAPE_TEXT),
+    frames: bricks.every((brick) => brick.shape === SHAPE_FRAME),
     bordered: bricks.some((brick) => brick.border > 0),
   };
 }

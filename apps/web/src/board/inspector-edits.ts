@@ -4,7 +4,7 @@
 // border and shape left as they are (docs/specs/free-text.md); a duplicate 20 units right and down, one `create` per brick,
 // in drawing order, within the board's extent. Pure functions: the engine applies what they give.
 import { HEAD_END, HEAD_START } from '@applied/contracts/arrow';
-import { MAX_BRICK_SIDE, SHAPE_NOTE, SHAPE_TEXT } from '@applied/contracts/brick';
+import { MAX_BRICK_SIDE, SHAPE_FRAME, SHAPE_NOTE, SHAPE_TEXT } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
 import { arrowCopies, copiedArrows, type PickedArrow } from './arrow-copies.js';
 import { arrowTarget, type PageArrow } from './arrows.js';
@@ -129,11 +129,13 @@ export function inspectorEdits(
 
   for (const { key, fields } of bricks) {
     const free = fields.shape === SHAPE_TEXT;
+    const frame = fields.shape === SHAPE_FRAME;
 
     if (
       fields[property] === value ||
       (property === 'shape' && (fields.shape === SHAPE_NOTE || value === SHAPE_NOTE)) ||
-      (property === 'shape' && value === SHAPE_TEXT) ||
+      (property === 'shape' && (value === SHAPE_TEXT || value === SHAPE_FRAME || frame)) ||
+      (property === 'align' && frame) ||
       (free && NOT_FOR_FREE_TEXT.includes(property))
     ) {
       continue;
@@ -154,7 +156,8 @@ export function inspectorEdits(
       (property === 'textSize' && typeof value === 'number' && value > fields.textSize) ||
       property === 'shape';
 
-    if (grows && typeof value === 'number' && !fields.handSized && measure) {
+    // A frame's box is its own: its title lies above it (docs/specs/frames.md)
+    if (grows && typeof value === 'number' && !fields.handSized && measure && !frame) {
       const box = fitBox(
         fields.text,
         property === 'textSize' ? value : fields.textSize,

@@ -6,7 +6,8 @@
 // or, for an ellipse (docs/specs/ellipse.md) or a diamond, the shape inscribed in that box: the
 // fill, the border in the brick's colour (none, thin or thick, solid or dashed) and, for a
 // rectangle or a diamond, the rounded corners, each edge smoothed over one pixel. A note (docs/specs/note.md) is a box with square corners (2 units)
-// and a soft shadow below it, two blurred copies of its box drawn in its quad's margin, widened by
+// and a soft shadow below it; a frame (docs/specs/frames.md) a box with square corners, drawn behind
+// the other bricks by its depth (depth.ts); two blurred copies of its box drawn in its quad's margin, widened by
 // SHADOW_REACH for notes alone; the shadow is paint only, outside the brick's box. A brick smaller than two pixels is drawn as its fill on one pixel at
 // least, as transparent as the share of it it covers, so the board keeps the look of its preview
 // tiles when it switches. Each brick writes its rank in the drawing order to the depth buffer
@@ -79,20 +80,24 @@ void main() {
   vec2 centre = aRect.xy + aRect.zw * 0.5;
   bool tiny = min(sizePixels.x, sizePixels.y) < 2.0;
   int style = int(aFill.a * 255.0 + 0.5);
-  int shape = (style >> 5) & 3;
+  int lettering = int(aFill.b * 255.0 + 0.5);
+  // A frame (docs/specs/frames.md, its lettering's bit 6) is a box of square corners, drawn in the
+  // frames' band behind every other brick
+  bool frame = (lettering & 64) != 0;
+  int shape = frame ? 4 : (style >> 5) & 3;
   // A note's quad holds its shadow too
   float margin = 2.0 / scale + (shape == 2 ? 2.0 * SHADOW_REACH : 0.0);
   vec2 quad = tiny ? max(sizePixels, 1.0) / scale : aRect.zw + margin;
   vec2 corner = centre + (aPosition - 0.5) * quad;
   gl_Position = vec4(
     (uProjectionMatrix * model * vec3(corner, 1.0)).xy,
-    brickDepth(RANK),
+    brickDepth(depthRank(RANK, frame)),
     1.0
   );
 
   // A free text (docs/specs/free-text.md, its lettering's bit 5) has no body: its quad is put out
   // of the clip space, so no fragment is drawn and no branch is added per pixel
-  if ((int(aFill.b * 255.0 + 0.5) & 32) != 0) {
+  if ((lettering & 32) != 0) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   }
 
@@ -199,13 +204,15 @@ void main() {
 
   bool ellipseShape = abs(vShape - 1.0) < 0.5;
   bool note = abs(vShape - 2.0) < 0.5;
-  bool diamondShape = vShape > 2.5;
+  bool diamondShape = abs(vShape - 3.0) < 0.5;
+  // A frame's corners are square (4, as the vertex shader gives it)
+  float radius = vShape > 3.5 ? 0.0 : note ? NOTE_RADIUS : RADIUS;
   // A diamond's corners rounded as a rectangle's, but a small one's by a quarter of its side
   float d = ellipseShape
     ? ellipse(vLocal, vHalf)
     : diamondShape
     ? roundedDiamond(vLocal, vHalf, min(RADIUS, 0.25 * min(vHalf.x, vHalf.y)))
-    : roundedBox(vLocal, vHalf, min(note ? NOTE_RADIUS : RADIUS, min(vHalf.x, vHalf.y)));
+    : roundedBox(vLocal, vHalf, min(radius, min(vHalf.x, vHalf.y)));
   // The share of the pixel inside the brick, and inside its border's inner edge
   float outer = clamp(0.5 - d * vScale, 0.0, 1.0);
   float inner = clamp(0.5 - (d + vBorder) * vScale, 0.0, 1.0);

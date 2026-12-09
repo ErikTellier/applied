@@ -4,6 +4,7 @@ import { allocateBricks, MAX_BRICK_SIDE, type Bricks } from '@applied/contracts/
 import { CELL_SIZE, CHUNK_CELLS, decodeChunk, encodeChunk } from '@applied/contracts/chunk';
 import type { TextBlock } from '../../src/board/chunk-load.js';
 import { toGpuLayout } from '../../src/board/gpu-layout.js';
+import { TITLE_REACH } from '../../src/board/text-layout.js';
 import { cellInView, textCells } from '../../src/board/text-cells.js';
 
 // A chunk encoded with ids 1, 2, 3… in its order
@@ -105,6 +106,12 @@ describe('cellInView', () => {
 
   it('is out of view left of it or above it', () => {
     expect(cellInView(cell, view(0, CELL_SIZE, 2 * CELL_SIZE - 1, CELL_SIZE + 10))).toBe(false);
-    expect(cellInView(cell, view(2 * CELL_SIZE, 0, 2 * CELL_SIZE + 10, CELL_SIZE - 1))).toBe(false);
+    expect(
+      cellInView(cell, view(2 * CELL_SIZE, 0, 2 * CELL_SIZE + 10, CELL_SIZE - TITLE_REACH - 1)),
+    ).toBe(false);
+  });
+
+  it("is in view just above it, where a frame's title reaches (docs/specs/frames.md)", () => {
+    expect(cellInView(cell, view(2 * CELL_SIZE, 0, 2 * CELL_SIZE + 10, CELL_SIZE - 1))).toBe(true);
   });
 });

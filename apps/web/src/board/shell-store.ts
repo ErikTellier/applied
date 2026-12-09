@@ -10,7 +10,16 @@
  * Usage:  the tool the left button uses on the board.
  */
 export type Tool =
-  'select' | 'hand' | 'rectangle' | 'ellipse' | 'diamond' | 'note' | 'text' | 'arrow' | 'line';
+  | 'select'
+  | 'hand'
+  | 'rectangle'
+  | 'ellipse'
+  | 'diamond'
+  | 'note'
+  | 'text'
+  | 'frame'
+  | 'arrow'
+  | 'line';
 
 /**
  * SaveState

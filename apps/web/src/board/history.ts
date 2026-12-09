@@ -157,6 +157,10 @@ export class History implements SelectionEditor {
     return this.editor.arrowsWithin?.(rect) ?? [];
   }
 
+  arrowsAnchoredTo(key: string): string[] {
+    return this.editor.arrowsAnchoredTo?.(key) ?? [];
+  }
+
   labelOf(key: string): Label | undefined {
     return this.editor.labelOf?.(key);
   }

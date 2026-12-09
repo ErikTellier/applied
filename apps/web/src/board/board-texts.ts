@@ -10,11 +10,14 @@
 // KEPT_CELLS are built. A baked brick hidden by the live layer (its size zero) has no text here;
 // the live layer's texts are laid out apart, a brick's glyphs kept while its text, size and
 // width do not change, so a brick dragged costs a copy of its glyphs a frame, not a layout
-// (docs/specs/live-layer.md).
+// (docs/specs/live-layer.md). A frame's title is written in the frames' depth band (depth.ts),
+// above its frame (docs/specs/frames.md).
+import { SHAPE_FRAME } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { Container, type Geometry, type Mesh, type Shader } from 'pixi.js';
 import { createGlyphMesh, createGlyphsKit, setGlyphs, type GlyphsKit } from './board-glyphs.js';
 import type { BrickFont } from './brick-font.js';
+import { depthRank } from './depth.js';
 import { hasText, textAt, type TextBlock } from './chunk-load.js';
 import {
   chunkKey,
@@ -422,7 +425,9 @@ export class BoardTexts {
         continue;
       }
 
-      const rank = chunk.orderBase + i;
+      // A frame's title in the frames' band, just in front of its frame (depth.ts)
+      const shape = shapeAt(bytes, i);
+      const rank = depthRank(chunk.orderBase + i, shape === SHAPE_FRAME);
 
       if (
         writeGlyphs(out, layout, x + width / 2, y + height / 2, rank, font, colorAt(bytes, i)) > 0
@@ -514,7 +519,7 @@ export class BoardTexts {
           glyphs.glyphs[at + 3] ?? 0,
           (glyphs.glyphs[at + GLYPH_U0] ?? 0) + shade,
           ...glyphs.glyphs.subarray(at + GLYPH_U0 + 1, at + GLYPH_FLOATS - 1),
-          brick.rank,
+          depthRank(brick.rank, fields.shape === SHAPE_FRAME),
         );
       }
 

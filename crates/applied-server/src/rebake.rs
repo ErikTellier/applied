@@ -341,7 +341,8 @@ fn preview_bricks_around(
     places: &[(i64, i64)],
 ) -> Result<Bricks, DbError> {
     let mut statement = connection.prepare_cached(
-        "SELECT id, x, y, width, height, fill, shape, color FROM brick
+        "SELECT id, x, y, width, height, fill, shape, color, text_size,
+         CASE WHEN shape = 5 THEN text ELSE '' END FROM brick
          WHERE cell_y BETWEEN ?2 * ?3 - 1 AND ?2 * ?3 + ?3 - 1 AND cell_x BETWEEN ?1 * ?3 - 1 AND ?1 * ?3 + ?3 - 1",
     )?;
     let mut found: HashMap<i64, PreviewRow> = HashMap::new();
@@ -360,6 +361,8 @@ fn preview_bricks_around(
                     row.get(5)?,
                     row.get(6)?,
                     row.get(7)?,
+                    row.get(8)?,
+                    row.get(9)?,
                 ),
             );
         }
@@ -370,18 +373,25 @@ fn preview_bricks_around(
     let mut bricks = Bricks::with_capacity(ids.len());
 
     for id in ids {
-        let (x, y, width, height, fill, shape, color) = found[id];
-        push_shape(&mut bricks, (x, y, width, height), (fill, shape, color));
+        let (x, y, width, height, fill, shape, color, text_size, title) = found[id].clone();
+        push_shape(
+            &mut bricks,
+            (x, y, width, height),
+            (fill, shape, color),
+            (text_size, title),
+        );
     }
 
     Ok(bricks)
 }
 
-// Every brick's place, size, fill, shape and colour (a free text's bar is painted in it), in id
-// order
+// Every brick's place, size, fill, shape and colour (a free text's bar is painted in it), and a
+// frame's title and its size (its bar is painted above it), in id order
 fn all_preview_bricks(connection: &Connection) -> Result<Bricks, DbError> {
-    let mut statement = connection
-        .prepare("SELECT x, y, width, height, fill, shape, color FROM brick ORDER BY id")?;
+    let mut statement = connection.prepare(
+        "SELECT x, y, width, height, fill, shape, color, text_size,
+         CASE WHEN shape = 5 THEN text ELSE '' END FROM brick ORDER BY id",
+    )?;
     let mut rows = statement.query([])?;
     let mut bricks = Bricks::default();
 
@@ -390,18 +400,26 @@ fn all_preview_bricks(connection: &Connection) -> Result<Bricks, DbError> {
             &mut bricks,
             (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?),
             (row.get(4)?, row.get(5)?, row.get(6)?),
+            (row.get(7)?, row.get(8)?),
         );
     }
 
     Ok(bricks)
 }
 
-// A brick read for the preview: its place, size, fill, shape and colour
-type PreviewRow = (f64, f64, f64, f64, u8, u8, u8);
+// A brick read for the preview: its place, size, fill, shape and colour, its text's size and a
+// frame's title (empty for another brick)
+type PreviewRow = (f64, f64, f64, f64, u8, u8, u8, u8, String);
 
-fn push_shape(bricks: &mut Bricks, place: (f64, f64, f64, f64), look: (u8, u8, u8)) {
+fn push_shape(
+    bricks: &mut Bricks,
+    place: (f64, f64, f64, f64),
+    look: (u8, u8, u8),
+    title: (u8, String),
+) {
     let (x, y, width, height) = place;
     let (fill, shape, color) = look;
+    let (text_size, title) = title;
     bricks.x.push(x as f32);
     bricks.y.push(y as f32);
     bricks.width.push(width as f32);
@@ -409,10 +427,10 @@ fn push_shape(bricks: &mut Bricks, place: (f64, f64, f64, f64), look: (u8, u8, u
     bricks.fill.push(fill);
     bricks.border.push(0);
     bricks.dashed.push(0);
-    bricks.text_size.push(0);
+    bricks.text_size.push(text_size);
     bricks.align.push(0);
     bricks.shape.push(shape);
     bricks.hand_sized.push(0);
     bricks.color.push(color);
-    bricks.text.push(String::new());
+    bricks.text.push(title);
 }

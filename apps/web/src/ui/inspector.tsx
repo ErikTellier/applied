@@ -2,7 +2,8 @@
 // window's top right, while bricks are selected. Its head names them; its sections set their
 // colour (with the arrows selected with them, docs/specs/diamond-and-colours.md), shape, fill,
 // border, text size and alignment (docs/specs/free-text.md: eight sizes in two rows; a free text
-// alone shows no shape, fill nor border), a value pressed only when every brick has it; its actions duplicate and
+// alone shows no shape, fill nor border; a frame no shape nor alignment, docs/specs/frames.md), a
+// value pressed only when every brick has it; its actions duplicate and
 // delete them. The controls the bricks cannot store yet are shown disabled. Each group of
 // buttons is one Tab stop, the arrows moving within it (a roving tab index); Escape gives the
 // keyboard back to the board.
@@ -20,6 +21,7 @@ import {
   SHAPE_ELLIPSE,
   SHAPE_NOTE,
   SHAPE_RECTANGLE,
+  SHAPE_FRAME,
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
 import type { InspectorProperty } from '../board/inspector-edits.js';
@@ -410,15 +412,17 @@ function BrickSections({ state, set }: { state: InspectorState; set: Setter }): 
             ? 'Note'
             : state.shape === SHAPE_TEXT
               ? 'Text'
-              : 'Rectangle';
+              : state.shape === SHAPE_FRAME
+                ? 'Frame'
+                : 'Rectangle';
 
   return (
     <>
       <Head name={name} kind={kind} untitled={state.name === ''} />
 
-      {/* Turns rectangles, ellipses and diamonds into one another; a note and a free text keep
-          their shape */}
-      {!state.notes && !state.texts && (
+      {/* Turns rectangles, ellipses and diamonds into one another; a note, a free text and a
+          frame keep their shape */}
+      {!state.notes && !state.texts && !state.frames && (
         <ButtonGroup
           label={named('Shape', state.shape)}
           kind="segments"
@@ -435,7 +439,8 @@ function BrickSections({ state, set }: { state: InspectorState; set: Setter }): 
 
       {!state.texts && <BoxSections state={state} set={set} />}
 
-      <Section title="Text">
+      {/* A frame's text is its title, always on the left (docs/specs/frames.md) */}
+      <Section title={state.frames ? 'Title' : 'Text'}>
         <ButtonGroup
           label={named('Text size', state.textSize)}
           kind="segments"
@@ -456,16 +461,18 @@ function BrickSections({ state, set }: { state: InspectorState; set: Setter }): 
             press: set('textSize', BODY_SIZES.length + index),
           }))}
         />
-        <ButtonGroup
-          label={named('Text alignment', state.align)}
-          kind="segments"
-          buttons={ALIGNS.map((align) => ({
-            label: align.name,
-            icon: <align.icon />,
-            pressed: state.align === align.value,
-            press: set('align', align.value),
-          }))}
-        />
+        {!state.frames && (
+          <ButtonGroup
+            label={named('Text alignment', state.align)}
+            kind="segments"
+            buttons={ALIGNS.map((align) => ({
+              label: align.name,
+              icon: <align.icon />,
+              pressed: state.align === align.value,
+              press: set('align', align.value),
+            }))}
+          />
+        )}
       </Section>
     </>
   );

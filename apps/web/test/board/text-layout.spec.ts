@@ -1,15 +1,18 @@
 // A brick's text in its box (criterion 3 of docs/specs/brick.md): wrapped at words within the
 // padding, the lines that do not fit cut, the last ending in "…"; drawn only when readable. Its
-// lines aligned, its eight sizes, and a free text's box (docs/specs/free-text.md).
+// lines aligned, its eight sizes, and a free text's box (docs/specs/free-text.md); a frame's title
+// (docs/specs/frames.md).
 import {
   ALIGN_CENTER,
   ALIGN_LEFT,
   ALIGN_RIGHT,
+  FRAME_TITLE_GAP,
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
   MIN_TEXT_SIDE,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
+  SHAPE_FRAME,
   SHAPE_NOTE,
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
@@ -23,6 +26,7 @@ import {
   readable,
   TEXT_PADDING,
   textHeight,
+  titleBox,
 } from '../../src/board/text-layout.js';
 
 // A monospaced font: every character half the font size wide
@@ -43,6 +47,7 @@ describe('layoutText', () => {
       lineHeight: 20,
       align: ALIGN_CENTER,
       room: 140,
+      offsetY: 0,
     });
   });
 
@@ -257,6 +262,40 @@ describe('alignment and sizes (docs/specs/free-text.md)', () => {
 
     expect(free.room).toBe(100 - 2 * FREE_TEXT_PADDING);
     expect(free.lines).toEqual(['ab']);
+  });
+});
+
+describe("a frame's title (docs/specs/frames.md)", () => {
+  it('lies above the frame, one line, left-aligned, never wrapped', () => {
+    const title = layoutText('Services de paiement', M, 800, 600, measure, SHAPE_FRAME);
+
+    expect(title.lines).toEqual(['Services de paiement']);
+    expect(title.align).toBe(ALIGN_LEFT);
+    expect(title.room).toBe(800);
+    // Its centre half a line and the gap above the frame's top side
+    expect(title.offsetY).toBe(-(300 + FRAME_TITLE_GAP + 10));
+    expect(titleBox(100, 200, 800, M)).toEqual({
+      x: 100,
+      y: 200 - FRAME_TITLE_GAP - 20,
+      width: 800,
+      height: 20,
+    });
+  });
+
+  it('is cut with an ellipsis at the frame’s width, a line break read as a space', () => {
+    // 10 characters of 7 units at M fit in 70
+    expect(layoutText('abcdefghijklmno', M, 70, 600, measure, SHAPE_FRAME).lines).toEqual([
+      'abcdefghi…',
+    ]);
+    expect(layoutText('To\ndo', M, 800, 600, measure, SHAPE_FRAME).lines).toEqual(['To do']);
+    expect(layoutText('  ', M, 800, 600, measure, SHAPE_FRAME).lines).toEqual([]);
+  });
+
+  it('takes any of the eight sizes', () => {
+    expect(layoutText('Lanes', 6, 800, 600, measure, SHAPE_FRAME)).toMatchObject({
+      fontSize: 64,
+      lines: ['Lanes'],
+    });
   });
 });
 

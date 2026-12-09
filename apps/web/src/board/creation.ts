@@ -8,7 +8,10 @@
 // the brick it will be; created at the release, following its text. The Text tool
 // (docs/specs/free-text.md) makes a free text: a click puts its first line's top-left corner at the
 // point, one line high and as wide as a short word, left-aligned, no fill and no border; a drag
-// sets its width, as a resize by hand would, and it stays one line high until it is written.
+// sets its width, as a resize by hand would, and it stays one line high until it is written. The
+// Frame tool (docs/specs/frames.md) makes a frame: a click puts its top-left corner at the point,
+// 800 × 600 units; a drag draws it as a box; white, a thin solid border in Grey, its title (its
+// text) of size M, empty until written.
 import {
   ALIGN_CENTER,
   ALIGN_LEFT,
@@ -20,6 +23,7 @@ import {
   MIN_TEXT_SIDE,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
+  SHAPE_FRAME,
   SHAPE_NOTE,
   SHAPE_RECTANGLE,
   SHAPE_TEXT,
@@ -44,6 +48,13 @@ export const DIAMOND_CLICK_HEIGHT = 120;
 /** A note made by a click: its side, in board units (docs/specs/note.md). */
 export const NOTE_CLICK_SIDE = 200;
 
+/** A frame made by a click: its width and height, in board units (docs/specs/frames.md). */
+export const FRAME_CLICK_WIDTH = 800;
+export const FRAME_CLICK_HEIGHT = 600;
+
+/** A new frame's border colour: Grey (BRICK_COLORS[1]). */
+export const FRAME_COLOR = 1;
+
 /** A new brick's fill (white), border and text size (M). */
 const NEW_FILL = 0;
 const NEW_TEXT_SIZE = 1;
@@ -59,10 +70,10 @@ const NOTE_TEXT_SIZE = 2;
  *   - from:    the press, on the board
  *   - to:      the pointer, on the board
  *   - dragged: whether it went beyond the drag threshold
- *   - shape:   SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_DIAMOND or SHAPE_TEXT
+ *   - shape:   SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_DIAMOND, SHAPE_TEXT or SHAPE_FRAME
  * Returns: the brick to create: centred on `from` at the click's size, or spanning from `from`
  * to `to` (its sides kept from 40 to 2 047 units, grown away from the press); a free text from
- * `from`, one line high
+ * `from`, one line high; a frame clicked from its top-left corner at `from`
  */
 export function newBrick(
   from: Point,
@@ -75,17 +86,22 @@ export function newBrick(
   }
 
   const note = shape === SHAPE_NOTE;
+  const frame = shape === SHAPE_FRAME;
   const style = {
     fill: note ? NOTE_FILL : NEW_FILL,
-    color: COLOR_INK,
+    color: frame ? FRAME_COLOR : COLOR_INK,
     border: note ? BORDER_NONE : BORDER_THIN,
     dashed: false,
     text: '',
     textSize: note ? NOTE_TEXT_SIZE : NEW_TEXT_SIZE,
-    align: ALIGN_CENTER,
+    align: frame ? ALIGN_LEFT : ALIGN_CENTER,
     shape,
     handSized: false,
   };
+
+  if (!dragged && frame) {
+    return { x: from.x, y: from.y, width: FRAME_CLICK_WIDTH, height: FRAME_CLICK_HEIGHT, ...style };
+  }
 
   if (!dragged) {
     const [width, height] =

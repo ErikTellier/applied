@@ -3,18 +3,20 @@
 // units), then the fill's index in BRICK_FILLS, the colour's index in BRICK_COLORS
 // (docs/specs/diamond-and-colours.md), the lettering and the style (uint8, normalised by the
 // shader, which holds both palettes; their bits as the chunk's: the text's size, alignment and
-// free text, docs/specs/free-text.md; border, dashed, shape, hand-sized). Positions are kept
+// free text, docs/specs/free-text.md, and frame, docs/specs/frames.md; border, dashed, shape,
+// hand-sized). Positions are kept
 // relative to their
 // chunk, as a game keeps them near a floating origin: small numbers keep float32's precision at
 // the largest zoom, where absolute ones would jitter. One buffer a chunk, uploaded once when it
 // arrives.
-import { SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_TEXT } from '@applied/contracts/brick';
+import { SHAPE_DIAMOND, SHAPE_ELLIPSE } from '@applied/contracts/brick';
 import {
   CELL_SIZE,
   CHUNK_CELLS,
   CHUNK_STEP,
   LETTERING_SIZE_MASK,
   letteringParts,
+  letteringShape,
   paintParts,
   type Chunk,
 } from '@applied/contracts/chunk';
@@ -34,8 +36,8 @@ export const LETTERING_OFFSET = FILL_OFFSET + 2;
 /** Where an instance's style lies, its last byte. */
 export const STYLE_OFFSET = FILL_OFFSET + 3;
 
-// The free-text flag's bit in the lettering
-const FREE_TEXT_BIT = 0b100000;
+// The frame flag's bit in the lettering (docs/specs/frames.md)
+const FRAME_BIT = 0b1000000;
 
 // The float32 an instance takes
 const FLOATS_PER_INSTANCE = INSTANCE_BYTES / 4;
@@ -44,15 +46,24 @@ const FLOATS_PER_INSTANCE = INSTANCE_BYTES / 4;
  * shapeAt
  *
  * Args:    bytes: a chunk's instances, as bytes; i: a brick of it
- * Returns: its shape (SHAPE_RECTANGLE to SHAPE_TEXT): SHAPE_TEXT when its lettering says it is a
- * free text, else read from its style's bits 5–6
+ * Returns: its shape (SHAPE_RECTANGLE to SHAPE_FRAME): SHAPE_TEXT or SHAPE_FRAME when its
+ * lettering says so, else read from its style's bits 5–6
  */
 export function shapeAt(bytes: Uint8Array, i: number): number {
-  if (((bytes[i * INSTANCE_BYTES + LETTERING_OFFSET] ?? 0) & FREE_TEXT_BIT) !== 0) {
-    return SHAPE_TEXT;
-  }
+  return letteringShape(
+    bytes[i * INSTANCE_BYTES + LETTERING_OFFSET] ?? 0,
+    bytes[i * INSTANCE_BYTES + STYLE_OFFSET] ?? 0,
+  );
+}
 
-  return ((bytes[i * INSTANCE_BYTES + STYLE_OFFSET] ?? 0) >>> 5) & 3;
+/**
+ * frameAt
+ *
+ * Args:    bytes: a chunk's instances, as bytes; i: a brick of it
+ * Returns: whether it is a frame (docs/specs/frames.md): shapeAt without the style, for a scan
+ */
+export function frameAt(bytes: Uint8Array, i: number): boolean {
+  return ((bytes[i * INSTANCE_BYTES + LETTERING_OFFSET] ?? 0) & FRAME_BIT) !== 0;
 }
 
 /**
@@ -91,7 +102,9 @@ export function colorAt(bytes: Uint8Array, i: number): number {
  *
  * Args:    x, y: a board point; left, top, width, height: a brick's box; shape: its shape
  * Returns: whether the brick holds the point: its box, edges included, or for an ellipse or a
- * diamond the shape inscribed in it, its outline (and so its border, drawn inside) included
+ * diamond the shape inscribed in it, its outline (and so its border, drawn inside) included. A
+ * frame holds its whole box here; the hit test finds it only on its title or its border
+ * (frameHolds, hit-test.ts)
  */
 export function holds(
   x: number,

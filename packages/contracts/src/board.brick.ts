@@ -1,6 +1,7 @@
 // The brick (docs/specs/brick.md): a rectangle, an ellipse (docs/specs/ellipse.md), a note
-// (docs/specs/note.md), a diamond (docs/specs/diamond-and-colours.md) or a free text
-// (docs/specs/free-text.md) with a fill, a colour, a border and an aligned text, the unit of a board. The bricks of a board are held as columns of the same length, brick i being the i-th
+// (docs/specs/note.md), a diamond (docs/specs/diamond-and-colours.md), a free text
+// (docs/specs/free-text.md) or a frame (docs/specs/frames.md) with a fill, a colour, a border and
+// an aligned text, the unit of a board. The bricks of a board are held as columns of the same length, brick i being the i-th
 // value of each, in drawing order: the seed generates them so, the bake and the chunks read them
 // so, and a million of them fit in a few typed arrays.
 
@@ -55,8 +56,20 @@ export const SHAPE_DIAMOND = 3;
 /** A free text: no fill, no border, only its text (docs/specs/free-text.md). */
 export const SHAPE_TEXT = 4;
 
+/**
+ * A frame: a titled rectangle drawn behind the other bricks, its text its title above it, that
+ * carries what lies inside it (docs/specs/frames.md).
+ */
+export const SHAPE_FRAME = 5;
+
+/**
+ * The room between a frame's title and its top side, in board units: the title's line ends this
+ * far above the frame (docs/specs/frames.md).
+ */
+export const FRAME_TITLE_GAP = 6;
+
 /** The highest shape a brick may have. */
-export const MAX_SHAPE = SHAPE_TEXT;
+export const MAX_SHAPE = SHAPE_FRAME;
 
 /**
  * The text sizes, by value: S, M, L, XL, then H3, H2, H1 and Display for titles
@@ -101,7 +114,8 @@ export const MAX_TEXT_LENGTH = 500;
  *   - dashed:        1 for a dashed border, 0 for a solid one
  *   - textSize:      the index of the text's size in TEXT_SIZES
  *   - align:         ALIGN_CENTER, ALIGN_LEFT or ALIGN_RIGHT
- *   - shape:         SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_DIAMOND or SHAPE_TEXT
+ *   - shape:         SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_DIAMOND, SHAPE_TEXT or
+ *                    SHAPE_FRAME
  *   - handSized:     1 for a brick resized by hand, which no longer fits its text; 0 otherwise
  *   - text:          the text, MAX_TEXT_LENGTH characters at most
  */

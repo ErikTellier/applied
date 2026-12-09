@@ -7,16 +7,19 @@
 // the new scale. A text a later brick covers is clipped to what the bricks over it leave. The
 // arrows' labels (docs/specs/arrow-text.md) lie in the same layer after the bricks' texts, never
 // clipped (arrows are over every brick), in the line's colour or the selection's. A brick's text
-// takes its colour's text shade (docs/specs/diamond-and-colours.md).
-import { BRICK_COLORS, BRICK_TEXT_COLORS, TEXT_SIZES } from '@applied/contracts/brick';
+// takes its colour's text shade (docs/specs/diamond-and-colours.md). A frame's title
+// (docs/specs/frames.md) lies in its line above the frame, clipped by every brick drawn over it:
+// those that are not frames, and the frames after it.
+import { BRICK_COLORS, BRICK_TEXT_COLORS, SHAPE_FRAME, TEXT_SIZES } from '@applied/contracts/brick';
 import type { ArrowStore, ShownLabel } from './arrows.js';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { visibleRect, type View, type Viewport } from './camera.js';
 import { hasText, textAt } from './chunk-load.js';
+import { depthRank } from './depth.js';
 import { colorAt, letteringAt } from './gpu-layout.js';
 import { bricksMeeting, type HitSource, type Met } from './hit-test.js';
 import type { Rect } from './rect.js';
-import { layoutText, type Measure } from './text-layout.js';
+import { layoutText, TITLE_REACH, titleBox, type Measure } from './text-layout.js';
 
 // A colour of a palette, as CSS
 const css = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
@@ -202,7 +205,8 @@ export class HtmlTexts {
     }
 
     const visible = visibleRect(view, viewport);
-    const met = bricksMeeting(source, visible);
+    // The frames just below the view too: their titles reach up into it
+    const met = bricksMeeting(source, { ...visible, maxY: visible.maxY + TITLE_REACH });
     const texts = met.flatMap((brick) => {
       const text = brick.key === edited ? '' : textOf(brick);
       return text === '' ? [] : [{ brick, text }];
@@ -227,7 +231,7 @@ export class HtmlTexts {
     this.count = 0;
 
     for (const { brick, text } of texts) {
-      const parts = visibleParts(rectOf(brick), coversOf(brick, buckets));
+      const parts = visibleParts(textRectOf(brick), coversOf(brick, buckets));
 
       if (parts.length === 0) {
         continue;
@@ -337,21 +341,23 @@ export class HtmlTexts {
     const { textSize, align } = letteringOfBrick(brick);
     const color = colorOfBrick(brick);
     const content = `${String(textSize)}|${String(align)}|${String(brick.shape)}|${String(color)}|${String(brick.width)}|${String(brick.height)}|${text}`;
-    const place = `translate(${String(brick.x - originX)}px, ${String(brick.y - originY)}px)`;
+    // The box the text lies in: its brick's, or a frame's title line above it
+    const box = textRectOf(brick);
+    const place = `translate(${String(box.minX - originX)}px, ${String(box.minY - originY)}px)`;
     const whole =
       parts.length === 1 &&
-      parts[0]?.minX === brick.x &&
-      parts[0].minY === brick.y &&
-      parts[0].maxX === brick.x + brick.width &&
-      parts[0].maxY === brick.y + brick.height;
+      parts[0]?.minX === box.minX &&
+      parts[0].minY === box.minY &&
+      parts[0].maxX === box.maxX &&
+      parts[0].maxY === box.maxY;
     const clip = whole
       ? ''
       : `path('${parts
           .map(
             (part) =>
-              `M ${String(part.minX - brick.x)} ${String(part.minY - brick.y)} H ${String(
-                part.maxX - brick.x,
-              )} V ${String(part.maxY - brick.y)} H ${String(part.minX - brick.x)} Z`,
+              `M ${String(part.minX - box.minX)} ${String(part.minY - box.minY)} H ${String(
+                part.maxX - box.minX,
+              )} V ${String(part.maxY - box.minY)} H ${String(part.minX - box.minX)} Z`,
           )
           .join(' ')}')`;
     let shown = this.shown.get(brick.key);
@@ -380,11 +386,11 @@ export class HtmlTexts {
         brick.shape,
         align,
       );
-      element.style.width = `${String(brick.width)}px`;
-      element.style.height = `${String(brick.height)}px`;
+      element.style.width = `${String(box.maxX - box.minX)}px`;
+      element.style.height = `${String(box.maxY - box.minY)}px`;
       // Its lines aligned in the room the layout gave, as the board aligns them
-      element.style.paddingInline = `${String((brick.width - layout.room) / 2)}px`;
-      element.style.textAlign = CSS_ALIGN[align] ?? 'center';
+      element.style.paddingInline = `${String((box.maxX - box.minX - layout.room) / 2)}px`;
+      element.style.textAlign = CSS_ALIGN[layout.align] ?? 'center';
       element.style.fontSize = `${String(layout.fontSize)}px`;
       element.style.lineHeight = `${String(layout.lineHeight)}px`;
       element.style.color = TEXT_CSS[color] ?? '';
@@ -472,14 +478,34 @@ function bucketsOf(bricks: readonly Met[]): Map<string, Met[]> {
   return buckets;
 }
 
-// The rectangles of the bricks drawn after a brick and overlapping it
+// The box a brick's text lies in: the brick's, or for a frame its title's line above it
+function textRectOf(brick: Met): Rect {
+  if (brick.shape !== SHAPE_FRAME) {
+    return rectOf(brick);
+  }
+
+  const title = titleBox(brick.x, brick.y, brick.width, letteringOfBrick(brick).textSize);
+
+  return {
+    minX: title.x,
+    minY: title.y,
+    maxX: title.x + title.width,
+    maxY: title.y + title.height,
+  };
+}
+
+// The order a brick is seen in: a frame behind every other brick (depth.ts)
+const seenRank = (brick: Met): number => depthRank(brick.rank, brick.shape === SHAPE_FRAME);
+
+// The rectangles of the bricks seen over a brick's text and overlapping it
 function coversOf(brick: Met, buckets: Map<string, Met[]>): Rect[] {
-  const box = rectOf(brick);
+  const box = textRectOf(brick);
+  const seen = seenRank(brick);
   const covers = new Map<string, Rect>();
 
   forBuckets(box, (key) => {
     for (const other of buckets.get(key) ?? []) {
-      if (other.rank > brick.rank && !covers.has(other.key)) {
+      if (seenRank(other) > seen && !covers.has(other.key)) {
         const rect = rectOf(other);
 
         if (

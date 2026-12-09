@@ -17,6 +17,7 @@ import {
   MIN_BRICK_SIDE,
   MIN_TEXT_SIDE,
   SHAPE_RECTANGLE,
+  SHAPE_FRAME,
   SHAPE_TEXT,
   TEXT_SIZES,
 } from './board.brick.js';
@@ -80,16 +81,28 @@ export interface BrickFields {
  *   - was:   its shape before the update, none for a create
  * Returns: why it breaks a rule no field alone can say (docs/specs/free-text.md), or undefined: a
  * free text has no fill and no border; a box is MIN_BRICK_SIDE a side at least, only a free text
- * goes down to MIN_TEXT_SIDE; a free text never becomes a shape, nor a shape a free text
+ * goes down to MIN_TEXT_SIDE; a free text never becomes a shape, nor a shape a free text; a
+ * frame's title is one line, and a frame never becomes another shape, nor another shape a frame
+ * (docs/specs/frames.md). The text is checked only when given (an update may leave it).
  */
 export function brickRule(
-  brick: Pick<BrickFields, 'width' | 'height' | 'fill' | 'border' | 'shape'>,
+  brick: Pick<BrickFields, 'width' | 'height' | 'fill' | 'border' | 'shape'> &
+    Partial<Pick<BrickFields, 'text'>>,
   was?: number,
 ): string | undefined {
   const free = brick.shape === SHAPE_TEXT;
+  const frame = brick.shape === SHAPE_FRAME;
 
   if (was !== undefined && (was === SHAPE_TEXT) !== free) {
     return 'a free text cannot become a shape, nor a shape a free text';
+  }
+
+  if (was !== undefined && (was === SHAPE_FRAME) !== frame) {
+    return 'a frame cannot become another shape, nor another shape a frame';
+  }
+
+  if (frame && brick.text?.includes(String.fromCharCode(10)) === true) {
+    return "a frame's title is one line";
   }
 
   if (free && (brick.fill !== 0 || brick.border !== 0)) {

@@ -5,16 +5,92 @@
 // chunk: the brick under a point lies in the point's chunk or in those left of, above or
 // above-left of it, four chunks scanned at most, as they are, without an index. A point meets an
 // ellipse (docs/specs/ellipse.md) inside its outline; a rectangle of the marquee holds one by its box.
+// A frame (docs/specs/frames.md) lies behind every brick that is not one, whatever their ranks
+// (depthRank), and is met only on its title, above it, or within a band along its border: its
+// inside stays the board's. Its title may reach into the chunk above its own, so the chunks below
+// the point are scanned too when it lies near their top.
+import { SHAPE_FRAME, TEXT_SIZES } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import type { BrickFields } from '@applied/contracts/change';
-import { holds, INSTANCE_BYTES, shapeAt } from './gpu-layout.js';
+import { textAt } from './chunk-load.js';
+import { depthRank } from './depth.js';
+import { holds, INSTANCE_BYTES, letteringAt, shapeAt } from './gpu-layout.js';
 import { keyOf, type BakedChunk } from './live-layer.js';
 import type { Rect } from './rect.js';
+import { TITLE_REACH, titleBox, type Measure } from './text-layout.js';
 
 /** The most bricks a selection holds (docs/specs/selection.md, Open questions 1). */
 export const MAX_SELECTED = 1_000;
 
 const FLOATS = INSTANCE_BYTES / 4;
+
+/** How near a frame's border the pointer meets it, in screen pixels (docs/specs/frames.md). */
+export const FRAME_REACH_PX = 8;
+
+/**
+ * FrameReach
+ *
+ * Usage:  how a frame is met: within `band` board units of its border (FRAME_REACH_PX at the
+ * zoom), or on its title, as wide as `measure` finds it (the frame's width while the font is not
+ * loaded).
+ */
+export interface FrameReach {
+  band: number;
+  measure?: Measure | undefined;
+}
+
+// No band: a frame met on its title or its very border alone
+const NO_REACH: FrameReach = { band: 0 };
+
+/**
+ * frameHolds
+ *
+ * Args:
+ *   - x, y:                       a board point
+ *   - left, top, width, height:   a frame's box
+ *   - textSize, title:            its title's size and text
+ *   - reach:                      the border's band and the font's widths
+ *
+ * Returns: whether the point is within the band along the frame's border (either side of it), or
+ * on its title's line, as wide as the title
+ */
+export function frameHolds(
+  x: number,
+  y: number,
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+  textSize: number,
+  title: string,
+  reach: FrameReach,
+): boolean {
+  const band = reach.band;
+  const near =
+    x >= left - band && x <= left + width + band && y >= top - band && y <= top + height + band;
+  const inside =
+    x > left + band && x < left + width - band && y > top + band && y < top + height - band;
+
+  if (near && !inside) {
+    return true;
+  }
+
+  const line = title.trim();
+
+  if (line === '') {
+    return false;
+  }
+
+  const box = titleBox(left, top, width, textSize);
+  const wide = reach.measure
+    ? Math.min(width, reach.measure(line) * (TEXT_SIZES[textSize] ?? TEXT_SIZES[1]))
+    : width;
+
+  return x >= box.x && x <= box.x + wide && y >= box.y && y <= box.y + box.height;
+}
+
+// The order a brick is seen in: a frame behind every other brick
+const seen = (hit: Hit): number => depthRank(hit.rank, hit.shape === SHAPE_FRAME);
 
 /**
  * HitSource
@@ -50,13 +126,21 @@ export interface Hit {
 /**
  * brickAt
  *
- * Args:    source: the bricks; x, y: a board point
- * Returns: the brick drawn on top there (its rectangle holds the point, edges included, or its
- * ellipse), or undefined
+ * Args:    source: the bricks; x, y: a board point; reach: how a frame is met (on its title or
+ *          its very border when left out)
+ * Returns: the brick seen on top there (its rectangle holds the point, edges included, or its
+ * ellipse; a frame by its border's band or its title, behind every other brick), or undefined
  */
-export function brickAt(source: HitSource, x: number, y: number): Hit | undefined {
+export function brickAt(
+  source: HitSource,
+  x: number,
+  y: number,
+  reach: FrameReach = NO_REACH,
+): Hit | undefined {
   const cx = Math.floor(x / CHUNK_SIZE);
   const cy = Math.floor(y / CHUNK_SIZE);
+  // A frame's title reaches up into this chunk from the one below when the point is near its end
+  const below = y - cy * CHUNK_SIZE > CHUNK_SIZE - TITLE_REACH;
   let top: Hit | undefined;
 
   for (const [ax, ay] of [
@@ -64,16 +148,22 @@ export function brickAt(source: HitSource, x: number, y: number): Hit | undefine
     [cx - 1, cy],
     [cx, cy - 1],
     [cx - 1, cy - 1],
+    [cx, cy + 1],
+    [cx - 1, cy + 1],
   ] as const) {
-    const chunk = source.chunkAt(ax, ay);
-
-    if (!chunk || (top && top.rank >= chunk.orderBase + chunk.ids.length)) {
+    if (ay > cy && !below) {
       continue;
     }
 
-    const hit = topInChunk(chunk, x - ax * CHUNK_SIZE, y - ay * CHUNK_SIZE);
+    const chunk = source.chunkAt(ax, ay);
 
-    if (hit && (!top || hit.rank > top.rank)) {
+    if (!chunk || (top && seen(top) >= depthRank(chunk.orderBase + chunk.ids.length, false))) {
+      continue;
+    }
+
+    const hit = topInChunk(chunk, x - ax * CHUNK_SIZE, y - ay * CHUNK_SIZE, reach);
+
+    if (hit && (!top || seen(hit) > seen(top))) {
       top = hit;
     }
   }
@@ -81,11 +171,26 @@ export function brickAt(source: HitSource, x: number, y: number): Hit | undefine
   for (const brick of source.all) {
     const fields = brick.fields;
 
-    if (
-      fields &&
-      (!top || brick.rank > top.rank) &&
-      holds(x, y, fields.x, fields.y, fields.width, fields.height, fields.shape)
-    ) {
+    if (!fields || (top && depthRank(brick.rank, fields.shape === SHAPE_FRAME) <= seen(top))) {
+      continue;
+    }
+
+    const met =
+      fields.shape === SHAPE_FRAME
+        ? frameHolds(
+            x,
+            y,
+            fields.x,
+            fields.y,
+            fields.width,
+            fields.height,
+            fields.textSize,
+            fields.text,
+            reach,
+          )
+        : holds(x, y, fields.x, fields.y, fields.width, fields.height, fields.shape);
+
+    if (met) {
       top = { key: brick.key, rank: brick.rank, ...rectOf(fields) };
     }
   }
@@ -267,11 +372,13 @@ function meetingInChunk(chunk: BakedChunk, rect: Rect, found: Met[]): void {
   }
 }
 
-// The topmost brick of a chunk holding the point (x, y) from the chunk's origin: the last drawn,
-// so the chunk is scanned from its end
-function topInChunk(chunk: BakedChunk, x: number, y: number): Hit | undefined {
+// The topmost brick of a chunk holding the point (x, y) from the chunk's origin: the last drawn
+// that is not a frame, so the chunk is scanned from its end; else the last frame met
+function topInChunk(chunk: BakedChunk, x: number, y: number, reach: FrameReach): Hit | undefined {
   const floats = new Float32Array(chunk.instances);
   const bytes = new Uint8Array(chunk.instances);
+  const band = reach.band;
+  let frame: Hit | undefined;
 
   for (let i = chunk.instances.byteLength / INSTANCE_BYTES - 1; i >= 0; i -= 1) {
     const at = i * FLOATS;
@@ -280,26 +387,55 @@ function topInChunk(chunk: BakedChunk, x: number, y: number): Hit | undefined {
     const width = floats[at + 2] ?? 0;
     const height = floats[at + 3] ?? 0;
 
-    if (width > 0 && x >= bx && x <= bx + width && y >= by && y <= by + height) {
-      const shape = shapeAt(bytes, i);
+    // A frame's title and band lie around its box: it is looked at from further
+    if (
+      width === 0 ||
+      x < bx - band ||
+      x > bx + width + band ||
+      y < by - TITLE_REACH ||
+      y > by + height + band
+    ) {
+      continue;
+    }
 
-      if (!holds(x, y, bx, by, width, height, shape)) {
-        continue;
+    const shape = shapeAt(bytes, i);
+    const hit = (): Hit => ({
+      key: keyOf(chunk.ids[i] ?? 0),
+      rank: chunk.orderBase + i,
+      x: chunk.cx * CHUNK_SIZE + bx,
+      y: chunk.cy * CHUNK_SIZE + by,
+      width,
+      height,
+      shape,
+    });
+
+    if (shape === SHAPE_FRAME) {
+      if (
+        !frame &&
+        frameHolds(
+          x,
+          y,
+          bx,
+          by,
+          width,
+          height,
+          letteringAt(bytes, i).textSize,
+          textAt(chunk.texts, i),
+          reach,
+        )
+      ) {
+        frame = hit();
       }
 
-      return {
-        key: keyOf(chunk.ids[i] ?? 0),
-        rank: chunk.orderBase + i,
-        x: chunk.cx * CHUNK_SIZE + bx,
-        y: chunk.cy * CHUNK_SIZE + by,
-        width,
-        height,
-        shape,
-      };
+      continue;
+    }
+
+    if (holds(x, y, bx, by, width, height, shape)) {
+      return hit();
     }
   }
 
-  return undefined;
+  return frame;
 }
 
 const rectOf = (fields: BrickFields): Omit<Hit, 'key' | 'rank'> => ({

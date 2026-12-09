@@ -14,8 +14,9 @@
 // `style` holds the border (bits 0–1), dashed (bit 2), the text's size (bits 3–4) and the shape
 // (bits 5–6, docs/specs/ellipse.md), and whether the brick was sized by hand (bit 7,
 // docs/specs/note.md). `lettering` holds the text's size (bits 0–2), its alignment (bits 3–4) and
-// whether the brick is a free text (bit 5), whose style then holds a rectangle
-// (docs/specs/free-text.md); versions 3 to 6 had no lettering, the size in style's bits 3–4. The
+// whether the brick is a free text (bit 5) or a frame (bit 6, docs/specs/frames.md), whose style
+// then holds a rectangle (docs/specs/free-text.md); versions 3 to 6 had no lettering, the size in
+// style's bits 3–4, and version 7 no frame. The
 // wider columns come first, so each stays aligned; the columns are views on the buffer, never copied.
 import {
   ALIGN_CENTER,
@@ -29,6 +30,7 @@ import {
   MAX_SHAPE,
   MAX_TEXT_LENGTH,
   MIN_TEXT_SIDE,
+  SHAPE_FRAME,
   SHAPE_TEXT,
   TEXT_SIZES,
 } from './board.brick.js';
@@ -37,7 +39,13 @@ import {
 export const CHUNK_MAGIC = 'BRK1';
 
 /** The version of the format this codec reads and writes. */
-export const CHUNK_VERSION = 7;
+export const CHUNK_VERSION = 8;
+
+/**
+ * The version before the frames (docs/specs/frames.md): the same layout, its lettering bit 6
+ * always 0, so it is read as version 8 of no frame.
+ */
+export const CHUNK_VERSION_BEFORE_FRAMES = 7;
 
 /**
  * The version before the lettering column (docs/specs/free-text.md): 19 bytes a brick, the text's
@@ -121,6 +129,7 @@ export const LETTERING_SIZE_MASK = 0b111;
 const ALIGN_SHIFT = 3;
 const ALIGN_MASK = 0b11;
 const FREE_TEXT_BIT = 5;
+const FRAME_BIT = 6;
 
 // The byte offsets of the header's fields
 const VERSION_OFFSET = 4;
@@ -221,14 +230,15 @@ export function styleParts(style: number): {
 /**
  * letteringOf, letteringParts
  *
- * Usage:  a brick's text size, alignment and free-text flag packed in one byte, the chunk's
- * `lettering` column (and the GPU instance's spare byte), and back.
+ * Usage:  a brick's text size, alignment, free-text flag and frame flag (docs/specs/frames.md)
+ * packed in one byte, the chunk's `lettering` column (and the GPU instance's spare byte), and back.
  */
-export function letteringOf(textSize: number, align: number, free: number): number {
+export function letteringOf(textSize: number, align: number, free: number, frame = 0): number {
   return (
     (textSize & LETTERING_SIZE_MASK) |
     ((align & ALIGN_MASK) << ALIGN_SHIFT) |
-    ((free & 1) << FREE_TEXT_BIT)
+    ((free & 1) << FREE_TEXT_BIT) |
+    ((frame & 1) << FRAME_BIT)
   );
 }
 
@@ -236,12 +246,32 @@ export function letteringParts(lettering: number): {
   textSize: number;
   align: number;
   free: number;
+  frame: number;
 } {
   return {
     textSize: lettering & LETTERING_SIZE_MASK,
     align: (lettering >>> ALIGN_SHIFT) & ALIGN_MASK,
     free: (lettering >>> FREE_TEXT_BIT) & 1,
+    frame: (lettering >>> FRAME_BIT) & 1,
   };
+}
+
+/**
+ * letteringShape
+ *
+ * Args:    lettering, style: a brick's two bytes, as a chunk or the GPU instance holds them
+ * Returns: its shape: SHAPE_TEXT or SHAPE_FRAME when its lettering says so, else the style's
+ */
+export function letteringShape(lettering: number, style: number): number {
+  if (((lettering >>> FREE_TEXT_BIT) & 1) !== 0) {
+    return SHAPE_TEXT;
+  }
+
+  if (((lettering >>> FRAME_BIT) & 1) !== 0) {
+    return SHAPE_FRAME;
+  }
+
+  return (style >>> SHAPE_SHIFT) & SHAPE_MASK;
 }
 
 /**
@@ -342,11 +372,12 @@ export function encodeChunk(
     chunk.width[i] = side(at(bricks.width, i), i);
     chunk.height[i] = side(at(bricks.height, i), i);
     chunk.fill[i] = paintOf(fill, color);
-    // A free text's style holds a rectangle (the shape's two bits are full): its lettering says
-    // it is one
+    // A free text's or a frame's style holds a rectangle (the shape's two bits are full): its
+    // lettering says what it is
     const free = shape === SHAPE_TEXT ? 1 : 0;
-    chunk.style[i] = styleOf(border, dashed, 0, free ? 0 : shape, handSized);
-    chunk.lettering[i] = letteringOf(textSize, align, free);
+    const frame = shape === SHAPE_FRAME ? 1 : 0;
+    chunk.style[i] = styleOf(border, dashed, 0, free || frame ? 0 : shape, handSized);
+    chunk.lettering[i] = letteringOf(textSize, align, free, frame);
     chunk.textOffsets[i] = offset;
     // i is within the texts (the loop's bound): the fallback is never taken
     /* v8 ignore next */
@@ -383,7 +414,7 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
   const version = header.getUint32(VERSION_OFFSET, true);
 
-  const lettered = version === CHUNK_VERSION;
+  const lettered = version === CHUNK_VERSION || version === CHUNK_VERSION_BEFORE_FRAMES;
 
   if (
     !lettered &&
@@ -438,8 +469,8 @@ export function chunkBricks(chunk: Chunk): Bricks {
 
   for (let i = 0; i < chunk.count; i++) {
     const cell = at(chunk.cell, i);
-    const { border, dashed, shape, handSized } = styleParts(at(chunk.style, i));
-    const { textSize, align, free } = letteringParts(at(chunk.lettering, i));
+    const { border, dashed, handSized } = styleParts(at(chunk.style, i));
+    const { textSize, align } = letteringParts(at(chunk.lettering, i));
     bricks.x[i] = originX + (cell % CHUNK_CELLS) * CELL_SIZE + at(chunk.x, i) * CHUNK_STEP;
     bricks.y[i] =
       originY + Math.floor(cell / CHUNK_CELLS) * CELL_SIZE + at(chunk.y, i) * CHUNK_STEP;
@@ -452,7 +483,7 @@ export function chunkBricks(chunk: Chunk): Bricks {
     bricks.dashed[i] = dashed;
     bricks.textSize[i] = textSize;
     bricks.align[i] = align;
-    bricks.shape[i] = free ? SHAPE_TEXT : shape;
+    bricks.shape[i] = letteringShape(at(chunk.lettering, i), at(chunk.style, i));
     bricks.handSized[i] = handSized;
   }
 

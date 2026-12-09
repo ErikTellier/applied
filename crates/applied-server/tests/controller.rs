@@ -927,6 +927,93 @@ fn keeps_a_free_text_baked_and_refuses_what_breaks_its_rules() {
 }
 
 #[test]
+fn keeps_a_frame_baked_and_refuses_what_breaks_its_rules() {
+    with_board(async |app, version, board| {
+        // A frame in Green, titled in H1, and a box inside it
+        let mut frame = plain(100, 200);
+        for (key, value) in [
+            ("shape", json!(5)),
+            ("fill", json!(3)),
+            ("width", json!(800)),
+            ("height", json!(600)),
+            ("textSize", json!(6)),
+            ("text", json!("Services")),
+        ] {
+            frame[key] = value;
+        }
+        let at = version.to_string();
+        let answer = post_changes(
+            &app,
+            &at,
+            json!([
+                { "op": "create", "ref": "f", "brick": frame },
+                { "op": "create", "ref": "b", "brick": plain(300, 400) },
+            ]),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::OK);
+        let framed = answer.json()["ids"]["f"].as_i64().expect("an id");
+        let boxed = answer.json()["ids"]["b"].as_i64().expect("an id");
+
+        // A title of two lines, or a change of kind either way: refused, nothing written
+        for (id, fields, reason) in [
+            (
+                framed,
+                json!({ "text": "Two\nlines" }),
+                "a frame's title is one line",
+            ),
+            (
+                framed,
+                json!({ "shape": 0 }),
+                "a frame cannot become another shape, nor another shape a frame",
+            ),
+            (
+                boxed,
+                json!({ "shape": 5 }),
+                "a frame cannot become another shape, nor another shape a frame",
+            ),
+        ] {
+            assert_error(
+                &post_changes(
+                    &app,
+                    &at,
+                    json!([{ "op": "update", "id": id, "fields": fields }]),
+                )
+                .await,
+                400,
+                &format!("Brick {id}: {reason}."),
+                "Bad Request",
+            );
+        }
+        assert_eq!(counts(&board.connect()), (20_002, 2));
+
+        // Baked into its chunk as a frame, its title and size kept
+        let mut alone = Alone::new(&app, board);
+        alone.bake();
+        drop(alone);
+        let connection = board.connect();
+        let chunk = decode_chunk(&gunzip(
+            &stored_chunk(&connection, 0, 0).expect("the chunk"),
+        ))
+        .expect("a chunk");
+        let i = chunk
+            .ids
+            .iter()
+            .position(|&brick| brick == framed as u64)
+            .expect("baked");
+        assert_eq!(
+            (
+                chunk.bricks.shape[i],
+                chunk.bricks.fill[i],
+                chunk.bricks.text_size[i],
+                chunk.bricks.text[i].as_str(),
+            ),
+            (5, 3, 6, "Services")
+        );
+    });
+}
+
+#[test]
 // The writer is held across the description's await on purpose: the baker waits meanwhile
 #[allow(clippy::await_holding_lock)]
 fn keeps_a_note_and_a_brick_sized_by_hand_live_and_baked() {

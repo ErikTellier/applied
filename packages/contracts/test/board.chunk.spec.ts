@@ -1,7 +1,7 @@
 // A chunk's binary format (criterion 1 of docs/specs/brick.md): each value comes back within half
 // its step (1/32 unit), fill, style, text and id exact, 19 bytes a brick and its text; a buffer that
 // is not a chunk of this version is refused, and so is a brick outside its chunk or its limits.
-import { allocateBricks, type Bricks } from '../src/board.brick.js';
+import { allocateBricks, type Bricks, SHAPE_FRAME, SHAPE_TEXT } from '../src/board.brick.js';
 import {
   CELL_SIZE,
   CHUNK_BRICK_BYTES,
@@ -17,6 +17,7 @@ import {
   encodeChunk,
   letteringOf,
   letteringParts,
+  letteringShape,
   paintOf,
   styleOf,
   styleParts,
@@ -242,16 +243,60 @@ describe('chunk codec', () => {
 });
 
 describe('lettering', () => {
-  it('packs the text size, the alignment and the free-text flag in one byte', () => {
+  it('packs the text size, the alignment, the free-text and the frame flags in one byte', () => {
     for (const parts of [
-      { textSize: 0, align: 0, free: 0 },
-      { textSize: 7, align: 2, free: 1 },
-      { textSize: 4, align: 1, free: 0 },
+      { textSize: 0, align: 0, free: 0, frame: 0 },
+      { textSize: 7, align: 2, free: 1, frame: 0 },
+      { textSize: 4, align: 1, free: 0, frame: 1 },
     ]) {
-      expect(letteringParts(letteringOf(parts.textSize, parts.align, parts.free))).toEqual(parts);
+      expect(
+        letteringParts(letteringOf(parts.textSize, parts.align, parts.free, parts.frame)),
+      ).toEqual(parts);
     }
 
     expect(letteringOf(7, 2, 1)).toBe(0b110111);
+    expect(letteringOf(1, 1, 0, 1)).toBe(0b1001001);
+    expect(letteringShape(letteringOf(1, 0, 0, 1), styleOf(1, 0, 0))).toBe(SHAPE_FRAME);
+    expect(letteringShape(letteringOf(1, 0, 1), styleOf(0, 0, 0))).toBe(SHAPE_TEXT);
+    expect(letteringShape(letteringOf(1, 0, 0), styleOf(0, 0, 0, 3))).toBe(3);
+  });
+
+  it('keeps a frame through a chunk, its style a rectangle', () => {
+    const bricks = allocateBricks(2);
+    bricks.width.set([800, 120]);
+    bricks.height.set([600, 60]);
+    bricks.shape.set([SHAPE_FRAME, 1]);
+    bricks.fill.set([3, 0]);
+    bricks.textSize.set([6, 1]);
+    bricks.border.set([1, 1]);
+    bricks.text[0] = 'Services';
+    const chunk = decodeChunk(encodeChunk(0, 0, bricks, [1, 2]));
+    const back = chunkBricks(chunk);
+
+    expect(Array.from(back.shape)).toEqual([SHAPE_FRAME, 1]);
+    expect(Array.from(back.fill)).toEqual([3, 0]);
+    expect(Array.from(back.textSize)).toEqual([6, 1]);
+    expect(back.text).toEqual(['Services', '']);
+    expect(styleParts(chunk.style[0] ?? 0).shape).toBe(0);
+  });
+
+  it('reads a chunk of version 7 as it was, with no frame', () => {
+    const bricks = allocateBricks(1);
+    bricks.width[0] = 160;
+    bricks.height[0] = 25;
+    bricks.shape[0] = SHAPE_TEXT;
+    bricks.textSize[0] = 6;
+    bricks.align[0] = 1;
+    bricks.text[0] = 'Hi';
+    const buffer = encodeChunk(0, 0, bricks, [1]);
+    new DataView(buffer).setUint32(4, 7, true);
+    const back = chunkBricks(decodeChunk(buffer));
+
+    expect(CHUNK_VERSION).toBe(8);
+    expect(Array.from(back.shape)).toEqual([SHAPE_TEXT]);
+    expect(Array.from(back.textSize)).toEqual([6]);
+    expect(Array.from(back.align)).toEqual([1]);
+    expect(back.text).toEqual(['Hi']);
   });
 
   it('keeps a free text, the large sizes and the alignments through a chunk', () => {

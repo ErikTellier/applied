@@ -8,16 +8,20 @@
 // brick that follows its text grows to, so the text never overflows it (docs/specs/note.md). And an
 // arrow's label (docs/specs/arrow-text.md): its lines wrapped at LABEL_MAX_WIDTH, its box as wide
 // as its longest line. And a free text's box: as wide as its longest line unless sized by hand,
-// as tall as its lines, a smaller padding so its text sits where it was clicked.
+// as tall as its lines, a smaller padding so its text sits where it was clicked. And a frame's
+// title (docs/specs/frames.md): one line above the frame's top-left corner, left-aligned, never
+// wrapped, cut with "…" at the frame's width.
 import {
   ALIGN_CENTER,
   ALIGN_LEFT,
   ALIGN_RIGHT,
+  FRAME_TITLE_GAP,
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
   MIN_TEXT_SIDE,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
+  SHAPE_FRAME,
   SHAPE_NOTE,
   SHAPE_TEXT,
   TEXT_SIZES,
@@ -64,7 +68,8 @@ export type Measure = (text: string) => number;
  *
  * Usage:  a text ready to draw: its lines, its font size and line height, in board units; its
  * alignment and the room's width its lines are aligned in (0 for an arrow's label, centred on its
- * point).
+ * point); how far below the box's centre the lines' centre lies (0 but for a frame's title, above
+ * the frame).
  */
 export interface TextLayout {
   lines: string[];
@@ -72,6 +77,33 @@ export interface TextLayout {
   lineHeight: number;
   align: number;
   room: number;
+  offsetY: number;
+}
+
+/**
+ * The highest a frame's title reaches above it, in board units: a line of the largest size and
+ * its gap, a unit over (docs/specs/frames.md).
+ */
+export const TITLE_REACH =
+  Math.ceil(Math.max(...TEXT_SIZES) * LINE_HEIGHT_RATIO + FRAME_TITLE_GAP) + 1;
+
+/**
+ * titleBox
+ *
+ * Args:    x, y, width: a frame's top-left corner and width; textSize: its title's size, an index
+ *          in TEXT_SIZES
+ * Returns: the box its title's line lies in, in board units: as wide as the frame, one line high,
+ * ending FRAME_TITLE_GAP above it (docs/specs/frames.md)
+ */
+export function titleBox(
+  x: number,
+  y: number,
+  width: number,
+  textSize: number,
+): { x: number; y: number; width: number; height: number } {
+  const height = textSizeOf(textSize) * LINE_HEIGHT_RATIO;
+
+  return { x, y: y - FRAME_TITLE_GAP - height, width, height };
 }
 
 /**
@@ -161,6 +193,11 @@ export function layoutText(
 ): TextLayout {
   const fontSize = textSizeOf(textSize);
   const lineHeight = fontSize * LINE_HEIGHT_RATIO;
+
+  if (shape === SHAPE_FRAME) {
+    return layoutTitle(text, fontSize, width, height, measure);
+  }
+
   const box = textBoxScale(shape);
   const padding = paddingOf(shape);
   const roomWidth = Math.max(width * box - 2 * padding, 0);
@@ -169,7 +206,7 @@ export function layoutText(
   const lines = wrap(text, room, measure, most + 1);
 
   if (lines.length <= most) {
-    return { lines, fontSize, lineHeight, align, room: roomWidth };
+    return { lines, fontSize, lineHeight, align, room: roomWidth, offsetY: 0 };
   }
 
   const shown = lines.slice(0, most);
@@ -178,7 +215,33 @@ export function layoutText(
   const last = shown[most - 1] ?? '';
   shown[most - 1] = fit(last, room, measure, ELLIPSIS);
 
-  return { lines: shown, fontSize, lineHeight, align, room: roomWidth };
+  return { lines: shown, fontSize, lineHeight, align, room: roomWidth, offsetY: 0 };
+}
+
+// A frame's title: one line (a line break read as a space), left-aligned in the frame's width,
+// cut with "…" where it is wider, its centre half a line and FRAME_TITLE_GAP above the frame; no
+// line for a title of spaces alone
+function layoutTitle(
+  text: string,
+  fontSize: number,
+  width: number,
+  height: number,
+  measure: Measure,
+): TextLayout {
+  const lineHeight = fontSize * LINE_HEIGHT_RATIO;
+  const line = text.split(LINE_BREAK).join(' ').trim();
+  const room = width / fontSize;
+  const lines =
+    line === '' ? [] : [measure(line) <= room ? line : fit(line, room, measure, ELLIPSIS)];
+
+  return {
+    lines,
+    fontSize,
+    lineHeight,
+    align: ALIGN_LEFT,
+    room: width,
+    offsetY: -(height / 2 + FRAME_TITLE_GAP + lineHeight / 2),
+  };
 }
 
 /**
@@ -331,6 +394,7 @@ export function layoutLabel(text: string, textSize: number, measure: Measure): L
     lineHeight,
     align: ALIGN_CENTER,
     room: 0,
+    offsetY: 0,
     width,
     height: lines.length * lineHeight,
   };

@@ -12,6 +12,7 @@ import {
   SHAPE_ELLIPSE,
   SHAPE_NOTE,
   SHAPE_RECTANGLE,
+  SHAPE_FRAME,
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
 import { attachControls, type KeyInput } from './board-controls.js';
@@ -63,23 +64,26 @@ const TOOL_KEYS: Record<string, Tool> = {
   d: 'diamond',
   n: 'note',
   t: 'text',
+  f: 'frame',
   a: 'arrow',
   l: 'line',
 };
 
-// Whether a tool draws a brick (a rectangle, an ellipse, a diamond, a note or a free text), and
-// which shape
+// Whether a tool draws a brick (a rectangle, an ellipse, a diamond, a note, a free text or a
+// frame), and which shape
 const drawsBricks = (tool: Tool): boolean =>
   tool === 'rectangle' ||
   tool === 'ellipse' ||
   tool === 'diamond' ||
   tool === 'note' ||
-  tool === 'text';
+  tool === 'text' ||
+  tool === 'frame';
 const TOOL_SHAPES: Partial<Record<Tool, number>> = {
   ellipse: SHAPE_ELLIPSE,
   diamond: SHAPE_DIAMOND,
   note: SHAPE_NOTE,
   text: SHAPE_TEXT,
+  frame: SHAPE_FRAME,
 };
 const shapeOf = (tool: Tool): number => TOOL_SHAPES[tool] ?? SHAPE_RECTANGLE;
 
@@ -193,10 +197,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   const inspector = new InspectorStore();
 
   // The bricks selected, with their fields
-  const picked = (): Picked[] => {
+  const picked = (keys: Iterable<string> = selection.selected): Picked[] => {
     const bricks: Picked[] = [];
 
-    for (const key of selection.selected) {
+    for (const key of keys) {
       const fields = editor.fieldsOf(key);
 
       if (fields) {
@@ -208,10 +212,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   // The arrows selected, with their fields and the direction of their middle segments
-  const pickedArrows = (): PickedArrow[] => {
+  const pickedArrows = (keys: Iterable<string> = selection.selected): PickedArrow[] => {
     const arrows: PickedArrow[] = [];
 
-    for (const key of selection.selected) {
+    for (const key of keys) {
       const drawn = isArrowKey(key) ? editor.arrowRoute(key) : undefined;
 
       if (drawn) {
@@ -220,6 +224,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     return arrows;
+  };
+
+  // The bricks and arrows selected, and those inside a frame selected (docs/specs/frames.md, Key
+  // functionality 6): what a copy, a cut or a duplicate takes
+  const carried = (): string[] => {
+    const contents = selection.contentsOf(selection.selected);
+    return [...selection.selected, ...contents.bricks, ...contents.arrows];
   };
 
   // The inspector shown for the bricks selected with the Selection tool (for the arrows when no
@@ -350,11 +361,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     // The open text closed first: its step ends, the copies make their own
     selection.close();
-    const pairs = duplicatePairs(picked(), nextRef);
+    const keys = carried();
+    const pairs = duplicatePairs(picked(keys), nextRef);
     const copies = pairs.map((pair) => pair.copy);
     // The arrows with them: an end on a brick copied goes to its copy
     const copied = new Map(pairs.map((pair) => [pair.key, pair.copy.ref]));
-    const arrows = duplicateArrows(pickedArrows(), copied, nextRef);
+    const arrows = duplicateArrows(pickedArrows(keys), copied, nextRef);
 
     if (copies.length + arrows.length === 0) {
       return;
@@ -459,10 +471,15 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // The bricks and arrows selected as the clipboard's text; nothing during a gesture or with none
   // selected
   const copy = (): string | undefined => {
-    const bricks = picked();
-    const arrows = pickedArrows();
+    if (creation.busy || selection.busy) {
+      return undefined;
+    }
 
-    if (creation.busy || selection.busy || bricks.length + arrows.length === 0) {
+    const keys = carried();
+    const bricks = picked(keys);
+    const arrows = pickedArrows(keys);
+
+    if (bricks.length + arrows.length === 0) {
       return undefined;
     }
 

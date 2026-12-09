@@ -1,12 +1,14 @@
 // A chunk's texts by cell (docs/specs/brick.md, Front): the texts are drawn a cell at a time
 // (2,048 units, some seventy bricks), built when the cell first comes into view close enough to
 // read, so a frame never walks a chunk's bricks one by one. A brick belongs to the cell of its
-// top-left corner; it reaches MAX_BRICK_SIDE beyond, right and down.
+// top-left corner; it reaches MAX_BRICK_SIDE beyond, right and down, and a frame's title
+// TITLE_REACH up (docs/specs/frames.md).
 import { MAX_BRICK_SIDE } from '@applied/contracts/brick';
 import { CELL_SIZE, CHUNK_CELLS } from '@applied/contracts/chunk';
 import { hasText, type TextBlock } from './chunk-load.js';
 import { INSTANCE_BYTES, textSizeAt } from './gpu-layout.js';
 import type { Rect } from './rect.js';
+import { TITLE_REACH } from './text-layout.js';
 
 // The floats of an instance: x, y, width, height, then the fill and style's four bytes
 const INSTANCE_FLOATS = INSTANCE_BYTES / 4;
@@ -54,7 +56,7 @@ export function textCells(
  *
  * Args:    cell: a cell's index; view: the part of the board in view, from the chunk's origin
  * Returns: whether some brick of the cell may be in view: the cell, widened by the largest brick
- * right and down, meets the view
+ * right and down and by a frame's title up, meets the view
  */
 export function cellInView(cell: number, view: Rect): boolean {
   const minX = (cell % CHUNK_CELLS) * CELL_SIZE;
@@ -62,7 +64,10 @@ export function cellInView(cell: number, view: Rect): boolean {
   const reach = CELL_SIZE + MAX_BRICK_SIDE;
 
   return (
-    minX <= view.maxX && minX + reach >= view.minX && minY <= view.maxY && minY + reach >= view.minY
+    minX <= view.maxX &&
+    minX + reach >= view.minX &&
+    minY - TITLE_REACH <= view.maxY &&
+    minY + reach >= view.minY
   );
 }
 

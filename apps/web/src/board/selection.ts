@@ -6,12 +6,16 @@
 // logic: it reads the bricks through hit testing and the editing API, changes them through
 // `apply` only, and says when the overlay is to be drawn again; the controls feed it the
 // pointer's and the keyboard's events. A move or a resize snaps to the bricks around it on the
-// screen, guides showing each alignment (docs/specs/snap-guides.md).
+// screen, guides showing each alignment (docs/specs/snap-guides.md). A frame (docs/specs/frames.md)
+// is met on its title or near its border; moved, deleted, copied or cut, it takes what lies inside
+// it (its contents, found when it is pressed: frame-contents.ts), a drag's contents moved with it
+// as a selection of all of them would be, in the same step, without being selected.
 import {
   MAX_BRICK_SIDE,
   MAX_TEXT_LENGTH,
   MIN_BRICK_SIDE,
   MIN_TEXT_SIDE,
+  SHAPE_FRAME,
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
@@ -39,7 +43,16 @@ import {
 } from './arrows.js';
 import type { EditChange } from './board-editor.js';
 import type { Point } from './camera.js';
-import { brickAt, bricksMeeting, bricksWithin, MAX_SELECTED, type HitSource } from './hit-test.js';
+import { frameContents, type FrameArrow } from './frame-contents.js';
+import {
+  brickAt,
+  bricksMeeting,
+  bricksWithin,
+  FRAME_REACH_PX,
+  MAX_SELECTED,
+  type FrameReach,
+  type HitSource,
+} from './hit-test.js';
 import { SQUARES_MIN_SCALE } from './levels.js';
 import type { Rect } from './rect.js';
 import {
@@ -186,6 +199,8 @@ export interface SelectionEditor {
   arrowRoute?: (key: string) => ArrowRoute | undefined;
   arrowAt?: (x: number, y: number, reach: number) => string | undefined;
   arrowsWithin?: (rect: Rect) => string[];
+  /** The arrows with an end anchored to a brick (a frame's contents, docs/specs/frames.md). */
+  arrowsAnchoredTo?: (key: string) => string[];
   /** An arrow's label as drawn now, and the place along its route nearest a point
    * (docs/specs/arrow-text.md). */
   labelOf?: (key: string) => Label | undefined;
@@ -368,7 +383,7 @@ export class Selection {
     // An arrow's line first, then the brick under it
     const hit =
       this.editor.arrowAt?.(input.board.x, input.board.y, ARROW_REACH_PX / input.scale) ??
-      brickAt(this.source, input.board.x, input.board.y)?.key;
+      brickAt(this.source, input.board.x, input.board.y, this.reachOf(input))?.key;
 
     // The label of an arrow selected: slid along its route
     if (hit !== undefined && this.selected.has(hit) && this.onLabel(hit, input)) {
@@ -403,15 +418,7 @@ export class Selection {
       this.add([hit]);
     }
 
-    const starts = new Map<string, { x: number; y: number }>();
-
-    for (const key of this.selected) {
-      const fields = this.editor.fieldsOf(key);
-
-      if (fields) {
-        starts.set(key, { x: fields.x, y: fields.y });
-      }
-    }
+    const { starts, arrows } = this.moveStarts();
 
     this.gesture = {
       kind: 'move',
@@ -419,7 +426,7 @@ export class Selection {
       moved: false,
       click,
       starts,
-      arrows: this.arrowStarts(),
+      arrows,
       guides: [],
     };
     this.editor.begin?.();
@@ -594,7 +601,7 @@ export class Selection {
     // An arrow's line or label first, as a press does
     const key =
       this.editor.arrowAt?.(input.board.x, input.board.y, ARROW_REACH_PX / input.scale) ??
-      brickAt(this.source, input.board.x, input.board.y)?.key;
+      brickAt(this.source, input.board.x, input.board.y, this.reachOf(input))?.key;
 
     if (key === undefined || key === this.editing) {
       return;
@@ -649,8 +656,11 @@ export class Selection {
       return false;
     }
 
+    // A frame deleted deletes what lies inside it (docs/specs/frames.md, Key functionality 6)
+    const contents = this.contentsOf(this.selected);
+
     this.editor.apply(
-      [...this.selected].map((selected): EditChange =>
+      [...this.selected, ...contents.bricks, ...contents.arrows].map((selected): EditChange =>
         isArrowKey(selected)
           ? { op: 'delete', kind: 'arrow', id: arrowTarget(selected) }
           : { op: 'delete', id: target(selected) },
@@ -718,6 +728,18 @@ export class Selection {
       return text;
     }
 
+    // A frame's title is one line, its box its own (docs/specs/frames.md): a line break is a space
+    if (fields.shape === SHAPE_FRAME) {
+      const title = kept.split(String.fromCharCode(10)).join(' ');
+
+      if (title !== fields.text) {
+        this.editor.apply([{ op: 'update', id: target(key), fields: { text: title } }]);
+        this.changed();
+      }
+
+      return title;
+    }
+
     const change: Partial<BrickFields> = { text: kept };
 
     // A free text hugs its text, smaller as well as larger: its width follows its longest line
@@ -778,6 +800,69 @@ export class Selection {
   }
 
   /**
+   * contentsOf
+   *
+   * Args:    keys: bricks and arrows, a selection
+   * Returns: what lies inside the frames among them (docs/specs/frames.md, Key functionality 4),
+   * found now: their bricks (frames nested in them included) and their arrows, those given left
+   * out
+   */
+  contentsOf(keys: Iterable<string>): { bricks: string[]; arrows: string[] } {
+    const given = new Set(keys);
+    const bricks = new Set<string>();
+    const arrows = new Set<string>();
+
+    for (const key of given) {
+      const fields = isArrowKey(key) ? undefined : this.editor.fieldsOf(key);
+
+      if (fields?.shape !== SHAPE_FRAME) {
+        continue;
+      }
+
+      const rect = {
+        minX: fields.x,
+        minY: fields.y,
+        maxX: fields.x + fields.width,
+        maxY: fields.y + fields.height,
+      };
+      const met = bricksMeeting(this.source, rect);
+      const frame = met.find((brick) => brick.key === key) ?? {
+        key,
+        rank: Infinity,
+        ...fields,
+      };
+      const inside = frameContents(frame, met, []).bricks;
+      // The arrows that may lie inside: anchored to the frame or a brick inside, or within it
+      const candidates = new Set(this.editor.arrowsWithin?.(rect) ?? []);
+
+      for (const brick of [key, ...inside]) {
+        for (const arrow of this.editor.arrowsAnchoredTo?.(brick) ?? []) {
+          candidates.add(arrow);
+        }
+      }
+
+      const ends: FrameArrow[] = [];
+
+      for (const arrow of candidates) {
+        const fields = this.editor.arrowOf?.(arrow);
+
+        if (fields) {
+          ends.push({ key: arrow, start: fields.start, end: fields.end });
+        }
+      }
+
+      const contents = frameContents(frame, met, ends);
+      contents.bricks.forEach((brick) => bricks.add(brick));
+      contents.arrows.forEach((arrow) => arrows.add(arrow));
+    }
+
+    return {
+      bricks: [...bricks].filter((brick) => !given.has(brick)),
+      arrows: [...arrows].filter((arrow) => !given.has(arrow)),
+    };
+  }
+
+  /**
    * key
    *
    * Args:    key: KeyboardEvent.key; shift: whether Shift is held
@@ -824,29 +909,20 @@ export class Selection {
     }
 
     const step = shift ? ARROW_STEP_SHIFT : ARROW_STEP;
-    const arrows: Record<string, [number, number]> = {
+    const steps: Record<string, [number, number]> = {
       ArrowLeft: [-step, 0],
       ArrowRight: [step, 0],
       ArrowUp: [0, -step],
       ArrowDown: [0, step],
     };
-    const delta = arrows[key];
+    const delta = steps[key];
 
     if (!delta) {
       return false;
     }
 
-    const starts = new Map<string, { x: number; y: number }>();
-
-    for (const selected of this.selected) {
-      const fields = this.editor.fieldsOf(selected);
-
-      if (fields) {
-        starts.set(selected, { x: fields.x, y: fields.y });
-      }
-    }
-
-    this.moveFrom(starts, delta[0], delta[1], undefined, undefined, -1, this.arrowStarts());
+    const { starts, arrows } = this.moveStarts();
+    this.moveFrom(starts, delta[0], delta[1], undefined, undefined, -1, arrows);
     return true;
   }
 
@@ -998,7 +1074,7 @@ export class Selection {
       return;
     }
 
-    const hit = brickAt(this.source, input.board.x, input.board.y);
+    const hit = brickAt(this.source, input.board.x, input.board.y, this.reachOf(input));
     this.setHovered(hit && !this.selected.has(hit.key) ? hit.key : undefined);
     this.setCursor('default');
   }
@@ -1140,11 +1216,11 @@ export class Selection {
     }
   }
 
-  // The arrows selected as they are now
-  private arrowStarts(): Map<string, ArrowStart> {
+  // The arrows selected, and those inside a frame selected, as they are now
+  private arrowStarts(contents: readonly string[] = []): Map<string, ArrowStart> {
     const arrows = new Map<string, ArrowStart>();
 
-    for (const key of this.selected) {
+    for (const key of [...this.selected, ...contents]) {
       const arrow = isArrowKey(key) ? this.editor.arrowRoute?.(key) : undefined;
 
       if (arrow) {
@@ -1153,6 +1229,31 @@ export class Selection {
     }
 
     return arrows;
+  }
+
+  // Where a move starts from: the bricks selected and those inside a frame selected, as they are
+  // now, and the arrows selected or inside
+  private moveStarts(): {
+    starts: Map<string, { x: number; y: number }>;
+    arrows: Map<string, ArrowStart>;
+  } {
+    const contents = this.contentsOf(this.selected);
+    const starts = new Map<string, { x: number; y: number }>();
+
+    for (const key of [...this.selected, ...contents.bricks]) {
+      const fields = this.editor.fieldsOf(key);
+
+      if (fields) {
+        starts.set(key, { x: fields.x, y: fields.y });
+      }
+    }
+
+    return { starts, arrows: this.arrowStarts(contents.arrows) };
+  }
+
+  // How a frame is met at this zoom: near its border, or on its title as wide as it is drawn
+  private reachOf(input: PointerInput): FrameReach {
+    return { band: FRAME_REACH_PX / input.scale, measure: this.measure() };
   }
 
   // Whether a press is on what is being written: the brick, or the arrow's label (or its line)
@@ -1164,7 +1265,9 @@ export class Selection {
     }
 
     if (!isArrowKey(editing)) {
-      return brickAt(this.source, input.board.x, input.board.y)?.key === editing;
+      return (
+        brickAt(this.source, input.board.x, input.board.y, this.reachOf(input))?.key === editing
+      );
     }
 
     return (

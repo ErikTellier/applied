@@ -3,13 +3,14 @@
 // the count, cx, cy), the ids' differences (u32), x, y, width, height (u16, 1/32 unit), the texts'
 // offsets (u32, count + 1), cell, paint (the fill in bits 0–2, the colour in bits 3–5,
 // docs/specs/diamond-and-colours.md), style (u8), lettering (the text's size in bits 0–2, its
-// alignment in bits 3–4, free text in bit 5, docs/specs/free-text.md), then the texts in UTF-8.
-// Versions 3 to 6 had no lettering column (19 bytes a brick), their size in style's bits 3–4;
-// they are still read, centred. Decoded too, for the tests.
+// alignment in bits 3–4, free text in bit 5, docs/specs/free-text.md, a frame in bit 6,
+// docs/specs/frames.md), then the texts in UTF-8. Versions 3 to 6 had no lettering column (19
+// bytes a brick), their size in style's bits 3–4; they are still read, centred; version 7 had no
+// frame. Decoded too, for the tests.
 
 use crate::brick::{
     BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks, MAX_ALIGN, MAX_BRICK_SIDE, MAX_SHAPE,
-    MAX_TEXT_LENGTH, MIN_TEXT_SIDE, SHAPE_TEXT, TEXT_SIZES,
+    MAX_TEXT_LENGTH, MIN_TEXT_SIDE, SHAPE_FRAME, SHAPE_TEXT, TEXT_SIZES,
 };
 use crate::numbers::js_round;
 
@@ -17,7 +18,11 @@ use crate::numbers::js_round;
 pub const CHUNK_MAGIC: &[u8; 4] = b"BRK1";
 
 /// The version of the format.
-pub const CHUNK_VERSION: u32 = 7;
+pub const CHUNK_VERSION: u32 = 8;
+
+/// The version before the frames (docs/specs/frames.md): the same layout, its lettering bit 6
+/// always 0, read as version 8 of no frame.
+pub const CHUNK_VERSION_BEFORE_FRAMES: u32 = 7;
 
 /// The version before the lettering column (docs/specs/free-text.md): 19 bytes a brick, the text's
 /// size in style's bits 3–4, read as version 7 of centred texts and no free text.
@@ -116,11 +121,12 @@ pub fn style_of(border: u8, dashed: u8, text_size: u8, shape: u8, hand_sized: u8
 
 /// lettering_of
 ///
-/// Args:    text_size, align: a brick's; free: whether it is a free text
+/// Args:    text_size, align: a brick's; free: whether it is a free text; frame: whether it is a
+///          frame (docs/specs/frames.md)
 /// Returns: them packed in the chunk's lettering byte: the size in bits 0–2, the alignment in
-/// bits 3–4, free text in bit 5
-pub fn lettering_of(text_size: u8, align: u8, free: bool) -> u8 {
-    (text_size & 0b111) | ((align & 0b11) << 3) | (u8::from(free) << 5)
+/// bits 3–4, free text in bit 5, a frame in bit 6
+pub fn lettering_of(text_size: u8, align: u8, free: bool, frame: bool) -> u8 {
+    (text_size & 0b111) | ((align & 0b11) << 3) | (u8::from(free) << 5) | (u8::from(frame) << 6)
 }
 
 /// encode_chunk
@@ -221,11 +227,13 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         );
         out[narrow(0) + i] = ((y >> CELL_BITS) * CHUNK_CELLS as u32 + (x >> CELL_BITS)) as u8;
         out[narrow(1) + i] = paint_of(fill, color);
-        // A free text's style holds a rectangle (the shape's two bits are full): its lettering
-        // byte says it is one
+        // A free text's or a frame's style holds a rectangle (the shape's two bits are full): its
+        // lettering byte says what it is
         let free = shape == SHAPE_TEXT;
-        out[narrow(2) + i] = style_of(border, dashed, 0, if free { 0 } else { shape }, hand_sized);
-        out[narrow(3) + i] = lettering_of(text_size, align, free);
+        let frame = shape == SHAPE_FRAME;
+        let styled = if free || frame { 0 } else { shape };
+        out[narrow(2) + i] = style_of(border, dashed, 0, styled, hand_sized);
+        out[narrow(3) + i] = lettering_of(text_size, align, free, frame);
         put_u32(&mut out, offsets_at + i * 4, offset as u32);
         let text = bricks.text[i].as_bytes();
         let texts_at = narrow(4);
@@ -260,7 +268,7 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
 
     let version = get_u32(bytes, 4);
 
-    let lettered = version == CHUNK_VERSION;
+    let lettered = version == CHUNK_VERSION || version == CHUNK_VERSION_BEFORE_FRAMES;
 
     if !lettered
         && version != CHUNK_VERSION_BEFORE_LETTERING
@@ -332,6 +340,8 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
             bricks.align.push((lettering >> 3) & 0b11);
             bricks.shape.push(if lettering & 0b10_0000 != 0 {
                 SHAPE_TEXT
+            } else if lettering & 0b100_0000 != 0 {
+                SHAPE_FRAME
             } else {
                 (style >> 5) & 0b11
             });

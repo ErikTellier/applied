@@ -72,9 +72,13 @@ export function writeGlyphs(
   color = 0,
 ): number {
   const { lines, fontSize, lineHeight } = layout;
-  // The baseline of the first line: its capitals centred in its height
+  // The baseline of the first line: its capitals centred in its height (a frame's title moved
+  // above its frame)
   let baseline =
-    centreY - (lines.length * lineHeight) / 2 + (lineHeight + font.capHeight * fontSize) / 2;
+    centreY +
+    layout.offsetY -
+    (lines.length * lineHeight) / 2 +
+    (lineHeight + font.capHeight * fontSize) / 2;
   let written = 0;
 
   for (const line of lines) {

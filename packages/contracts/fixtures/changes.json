@@ -124,6 +124,30 @@
           }
         },
         {
+          "op": "create",
+          "ref": "f",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 800,
+            "height": 600,
+            "fill": 1,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 6,
+            "shape": 5
+          }
+        },
+        {
+          "op": "update",
+          "id": 13,
+          "fields": {
+            "text": "Services",
+            "fill": 3
+          }
+        },
+        {
           "op": "delete",
           "id": 8
         },
@@ -386,6 +410,33 @@
           "height": 16,
           "textSize": 7,
           "align": 2
+        }
+      },
+      {
+        "op": "create",
+        "ref": "f",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 800,
+          "height": 600,
+          "fill": 1,
+          "border": 1,
+          "dashed": false,
+          "text": "Requête",
+          "textSize": 6,
+          "align": 0,
+          "shape": 5,
+          "color": 0,
+          "handSized": false
+        }
+      },
+      {
+        "op": "update",
+        "id": 13,
+        "fields": {
+          "fill": 3,
+          "text": "Services"
         }
       },
       {
@@ -660,6 +711,29 @@
     "body": {
       "changes": [
         {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Two\nlines",
+            "textSize": 0,
+            "shape": 5
+          }
+        }
+      ]
+    },
+    "error": "0.brick: a frame's title is one line"
+  },
+  {
+    "body": {
+      "changes": [
+        {
           "op": "update",
           "id": 1,
           "fields": {
@@ -867,12 +941,12 @@
           "op": "update",
           "id": 1,
           "fields": {
-            "shape": 5
+            "shape": 6
           }
         }
       ]
     },
-    "error": "0.fields.shape: not an integer from 0 to 4"
+    "error": "0.fields.shape: not an integer from 0 to 5"
   },
   {
     "body": {
@@ -928,7 +1002,7 @@
         }
       ]
     },
-    "error": "0.fields.shape: not an integer from 0 to 4"
+    "error": "0.fields.shape: not an integer from 0 to 5"
   },
   {
     "body": {

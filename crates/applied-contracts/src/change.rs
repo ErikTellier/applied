@@ -10,8 +10,8 @@ use crate::arrow::{
 };
 use crate::brick::{
     BORDER_THICK, BRICK_COLORS, BRICK_FILLS, MAX_ALIGN, MAX_BRICK_SIDE, MAX_LABEL_TEXT_SIZE,
-    MAX_SHAPE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE, MIN_TEXT_SIDE, SHAPE_RECTANGLE, SHAPE_TEXT,
-    TEXT_SIZES,
+    MAX_SHAPE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE, MIN_TEXT_SIDE, SHAPE_FRAME, SHAPE_RECTANGLE,
+    SHAPE_TEXT, TEXT_SIZES,
 };
 use crate::chunk::CHUNK_STEP;
 use crate::numbers::js_round;
@@ -48,12 +48,23 @@ pub struct BrickFields {
 ///          update, none for a create
 /// Returns: why it breaks a rule no field alone can say (docs/specs/free-text.md), or none: a
 /// free text has no fill and no border; a box is MIN_BRICK_SIDE a side at least, only a free text
-/// goes down to MIN_TEXT_SIDE; a free text never becomes a shape, nor a shape a free text
+/// goes down to MIN_TEXT_SIDE; a free text never becomes a shape, nor a shape a free text; a
+/// frame's title is one line, and a frame never becomes another shape, nor another shape a frame
+/// (docs/specs/frames.md)
 pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> {
     let free = brick.shape == SHAPE_TEXT;
+    let frame = brick.shape == SHAPE_FRAME;
 
     if was.is_some_and(|was| (was == SHAPE_TEXT) != free) {
         return Some("a free text cannot become a shape, nor a shape a free text");
+    }
+
+    if was.is_some_and(|was| (was == SHAPE_FRAME) != frame) {
+        return Some("a frame cannot become another shape, nor another shape a frame");
+    }
+
+    if frame && brick.text.contains(char::from(10)) {
+        return Some("a frame's title is one line");
     }
 
     if free && (brick.fill != 0 || brick.border != 0) {

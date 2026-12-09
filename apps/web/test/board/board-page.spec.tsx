@@ -368,6 +368,7 @@ describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
         color: 0,
         notes: false,
         texts: false,
+        frames: false,
         bordered: true,
       });
     });

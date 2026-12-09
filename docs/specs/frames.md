@@ -1,6 +1,6 @@
 # Frames: a titled area that carries what is inside it
 
-- **Status:** Approved on 2026-12-09
+- **Status:** Built
 - **Depends on:**
   - the brick, its text and its shapes (`docs/specs/brick.md`, `docs/specs/free-text.md`, done):
     a frame is a brick of a new shape, its title the brick's text;
@@ -197,3 +197,39 @@ that is not touched.
 ## Validation
 
 Approved by the user on 2026-12-09, with the five choices of the open questions as proposed.
+
+## As built
+
+- **No `FrameCreation` class:** the Frame tool (F) goes through the existing `Creation`
+  (`creation.ts`), which gives a frame the Grey colour, the left alignment and, for a click, a box
+  of 800 by 600 from its top-left corner at the point (`FRAME_CLICK_WIDTH`,
+  `FRAME_CLICK_HEIGHT`). Its title editor opens as for any brick made; Enter closes it.
+- **The depth band** is `FRAME_BAND` = half the ranks (2^21), in `depth.ts` (`depthRank`, and its
+  GLSL twin): a frame keeps its rank, every other brick and every glyph is moved past the band.
+  The bricks' shader reads the frame from the lettering byte's bit 6 and draws it with square
+  corners.
+- **The title's layout** carries a vertical offset (`TextLayout.offsetY`): a frame's line lies
+  `FRAME_TITLE_GAP` (6 units, in both contracts) above its box; a newline typed is read as a
+  space. The cells, `bricksMeeting` and the hit test reach `TITLE_REACH` above a chunk or a cell,
+  so a title over a chunk's edge is drawn and found.
+- **The hit test** scans the chunks below the point as well when the point lies near a chunk's
+  bottom, for the titles reaching up into it. A title is found over its measured width once the
+  font is loaded, over the frame's width before.
+- **Contents** are computed at the press (drag and the arrow keys), at delete, copy, cut and
+  duplicate (`Selection.contentsOf`, `BoardEngine.carried`). The arrows are those within the
+  frame's box and those anchored to the frame or to a brick inside, kept when both ends are inside.
+  A paste selects every copy, the contents included.
+- **The preview tiles** (`raster.rs`) paint the frames first, then the other bricks, and a frame's
+  title as a grey bar above it, its width estimated at 0.55 of the text's size per character,
+  capped at the frame's width: the tiles draw no glyph. The preview's rows carry a frame's text
+  only.
+- **The gallery:** the architecture's four groups and the sprint board's three columns are frames
+  titled by their names. Every panel's grey ground became an untitled frame as well (`panel()`):
+  as a plain brick drawn over every frame, it would have hidden them. A press on a panel's ground
+  now starts a marquee, and the ground is taken by its border.
+- **Bench:** the scenario of a frame with 1 000 bricks dragged on 1 000 000 is not added and the
+  bench was not run in this change; criterion 9's bench half stays open.
+- **E2E:** `board-frames.spec.ts` covers F and a drag (saved as shape 5, drawn behind the boxes in
+  its pixels), a drag by the title (the boxes wholly inside moved, one half out left, read again
+  after a reload), a marquee inside (the boxes, not the frame), copy and paste (the contents
+  shifted as the frame) and a delete by the border band with its undo.

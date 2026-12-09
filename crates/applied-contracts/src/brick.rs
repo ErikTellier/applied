@@ -1,6 +1,6 @@
 // The brick (docs/specs/brick.md), as packages/contracts/src/board.brick.ts defines it: its fills,
 // colours, borders, text sizes and alignments, shapes (docs/specs/ellipse.md, docs/specs/note.md,
-// docs/specs/diamond-and-colours.md, docs/specs/free-text.md) and limits, and the bricks of a board held as columns of the same length.
+// docs/specs/diamond-and-colours.md, docs/specs/free-text.md, docs/specs/frames.md) and limits, and the bricks of a board held as columns of the same length.
 
 /// The fills a brick may have, 0xRRGGBB, by index.
 pub const BRICK_FILLS: [u32; 8] = [
@@ -49,8 +49,16 @@ pub const SHAPE_DIAMOND: u8 = 3;
 /// A free text (docs/specs/free-text.md): no fill, no border, only its text.
 pub const SHAPE_TEXT: u8 = 4;
 
+/// A frame (docs/specs/frames.md): a titled rectangle drawn behind the other bricks, its text its
+/// title above it, that carries what lies inside it.
+pub const SHAPE_FRAME: u8 = 5;
+
+/// The room between a frame's title and its top side, in board units: the title's line ends this
+/// far above the frame (docs/specs/frames.md).
+pub const FRAME_TITLE_GAP: f64 = 6.0;
+
 /// The highest shape a brick may have.
-pub const MAX_SHAPE: u8 = SHAPE_TEXT;
+pub const MAX_SHAPE: u8 = SHAPE_FRAME;
 
 /// The smallest and the largest side of a brick, in board units.
 pub const MIN_BRICK_SIDE: f64 = 40.0;
@@ -145,8 +153,8 @@ impl Bricks {
     /// subset_shapes
     ///
     /// Args:    indices: bricks of these columns, in the order wanted
-    /// Returns: those bricks' places, sizes and fills, in that order, their texts left empty (what
-    /// the preview paints, without copying a text)
+    /// Returns: those bricks' places, sizes and fills, in that order, their texts left empty but a
+    /// frame's title, whose bar the preview paints (what the preview paints, copying no other text)
     pub fn subset_shapes(&self, indices: &[u32]) -> Bricks {
         let mut picked = Bricks::with_capacity(indices.len());
 
@@ -164,7 +172,11 @@ impl Bricks {
             picked.align.push(self.align[i]);
             picked.shape.push(self.shape[i]);
             picked.hand_sized.push(self.hand_sized[i]);
-            picked.text.push(String::new());
+            picked.text.push(if self.shape[i] == SHAPE_FRAME {
+                self.text[i].clone()
+            } else {
+                String::new()
+            });
         }
 
         picked

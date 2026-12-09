@@ -43,7 +43,7 @@ describe('writeGlyphs', () => {
     // Size 10, lines 20 high: "aa" 10 wide, "a" 5 wide; the block 40 high centred on (100, 50)
     const written = writeGlyphs(
       out,
-      { lines: ['aa', 'a'], fontSize: 10, lineHeight: 20, align: 0, room: 0 },
+      { lines: ['aa', 'a'], fontSize: 10, lineHeight: 20, align: 0, room: 0, offsetY: 0 },
       100,
       50,
       7,
@@ -64,7 +64,7 @@ describe('writeGlyphs', () => {
 
     const written = writeGlyphs(
       out,
-      { lines: ['a a?'], fontSize: 10, lineHeight: 10, align: 0, room: 0 },
+      { lines: ['a a?'], fontSize: 10, lineHeight: 10, align: 0, room: 0, offsetY: 0 },
       0,
       0,
       1,

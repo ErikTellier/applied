@@ -145,7 +145,7 @@ fn keeps_within_a_bricks_limits() {
             ("dashed", "1"),
             ("text", "(SELECT replace(printf('%.500c', 'x'), 'x', 'é'))"),
             ("text_size", "7"),
-            ("shape", "4"),
+            ("shape", "5"),
             ("hand_sized", "1"),
             ("color", "7"),
             ("align", "2"),
@@ -183,7 +183,7 @@ fn keeps_within_a_bricks_limits() {
         ("dashed", "2", "dashed IN (0, 1)"),
         ("text", "printf('%.501c', 'a')", "length(text) <= 500"),
         ("text_size", "8", "text_size BETWEEN 0 AND 7"),
-        ("shape", "5", "shape BETWEEN 0 AND 4"),
+        ("shape", "6", "shape BETWEEN 0 AND 5"),
         ("hand_sized", "2", "hand_sized IN (0, 1)"),
         ("color", "8", "color BETWEEN 0 AND 7"),
         ("align", "3", "align BETWEEN 0 AND 2"),
@@ -571,5 +571,65 @@ fn rebuilds_the_brick_table_for_the_free_text_every_brick_there_centred() {
             |row| row.get(0),
         )
         .expect("a free text");
+    assert_eq!(id, 3);
+}
+
+#[test]
+fn rebuilds_the_brick_table_for_the_frames_every_brick_kept() {
+    let board = TempBoard::new();
+    let mut connection = board.connect();
+    // The board as it was before the frames: a free text aligned right, a box deleted
+    let before = migrations_before("20261217000000_frames.sql");
+    migrate_with(&mut connection, before).expect("migrated before the frames");
+    for (x, shape, align) in [(0, 4, 2), (100, 0, 0)] {
+        connection
+            .execute(
+                "INSERT INTO brick (x, y, width, height, fill, border, dashed, text, text_size, shape, align, color, cell_x, cell_y)
+                 VALUES (?1, 0, 200, 40, 0, 0, 0, 'Avant', 6, ?2, ?3, 5, 0, 0)",
+                [x, shape, align],
+            )
+            .expect("a brick");
+    }
+    connection
+        .execute("DELETE FROM brick WHERE id = 2", [])
+        .expect("deleted");
+
+    migrate(&mut connection).expect("migrated");
+
+    let rows: Vec<(i64, i64, i64, i64, i64, String)> = connection
+        .prepare("SELECT id, shape, align, color, text_size, text FROM brick ORDER BY id")
+        .expect("prepare")
+        .query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ))
+        })
+        .expect("query")
+        .collect::<Result<_, _>>()
+        .expect("rows");
+    assert_eq!(rows, [(1, 4, 2, 5, 6, "Avant".to_string())]);
+    let index: i64 = connection
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'brick_cell_idx' AND tbl_name = 'brick'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("index");
+    assert_eq!(index, 1);
+
+    // A frame is accepted, and the deleted brick's id is not given again
+    let id: i64 = connection
+        .query_row(
+            "INSERT INTO brick (x, y, width, height, fill, border, dashed, text, text_size, shape, cell_x, cell_y)
+             VALUES (0, 0, 800, 600, 0, 1, 0, 'Services', 1, 5, 0, 0) RETURNING id",
+            [],
+            |row| row.get(0),
+        )
+        .expect("a frame");
     assert_eq!(id, 3);
 }

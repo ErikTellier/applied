@@ -71,6 +71,7 @@ describe('inspectorStateOf', () => {
       color: 0,
       notes: false,
       texts: false,
+      frames: false,
       bordered: true,
     });
     expect(inspectorStateOf([brick({ text: '' })])?.name).toBe('');
@@ -94,6 +95,7 @@ describe('inspectorStateOf', () => {
       color: 0,
       notes: false,
       texts: false,
+      frames: false,
       bordered: true,
     });
     expect(inspectorStateOf([brick({ border: BORDER_NONE })])?.bordered).toBe(false);

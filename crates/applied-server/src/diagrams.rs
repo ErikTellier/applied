@@ -12,8 +12,8 @@ use applied_contracts::arrow::{
     LABEL_MIDDLE, SIDE_E, SIDE_N, SIDE_S, SIDE_W,
 };
 use applied_contracts::brick::{
-    ALIGN_CENTER, ALIGN_LEFT, Bricks, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_RECTANGLE,
-    SHAPE_TEXT, TEXT_SIZES,
+    ALIGN_CENTER, ALIGN_LEFT, Bricks, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_NOTE,
+    SHAPE_RECTANGLE, SHAPE_TEXT, TEXT_SIZES,
 };
 
 // The fills, by their index in BRICK_FILLS
@@ -191,6 +191,15 @@ impl Look {
 
     const fn color(self, color: u8) -> Self {
         Self { color, ..self }
+    }
+
+    // A frame: drawn behind every other brick, its text the title above it, on one line.
+    const fn frame(self) -> Self {
+        Self {
+            shape: SHAPE_FRAME,
+            align: ALIGN_LEFT,
+            ..self
+        }
     }
 
     const fn left(self) -> Self {
@@ -379,7 +388,8 @@ impl Sheet {
 
     // The panel's ground and its title
     fn panel(&mut self, title: &str) {
-        let look = BOX.fill(GREY).border(NO_BORDER);
+        // A frame without a title, so that the frames a panel holds are drawn over its ground.
+        let look = BOX.frame().fill(GREY).border(NO_BORDER);
         self.container(0.0, 0.0, PANEL_WIDTH, PANEL_HEIGHT, "", look);
         self.title(40.0, 32.0, title, H3);
     }
@@ -538,20 +548,16 @@ fn checkout_flow(sheet: &mut Sheet) {
     );
 }
 
-// Clients through a gateway to the services, each on its stores, events on a bus; the groups'
-// borders in grey, the external systems in violet.
-// Later: the groups as frames.
+// Clients through a gateway to the services, each on its stores, events on a bus; the groups
+// frames (docs/specs/frames.md) bordered in grey, their titles above them, the external systems
+// in violet.
 fn architecture(sheet: &mut Sheet) {
-    let group = BOX.dashed().color(colour::GREY);
+    let group = BOX.frame().color(colour::GREY).size(L);
     let external = BOX.dashed().color(colour::VIOLET);
-    sheet.container(60.0, 170.0, 340.0, 1060.0, "", group);
-    sheet.title(80.0, 186.0, "Clients", L);
-    sheet.container(440.0, 170.0, 320.0, 1060.0, "", group);
-    sheet.title(460.0, 186.0, "Edge", L);
-    sheet.container(800.0, 170.0, 380.0, 1060.0, "", group);
-    sheet.title(820.0, 186.0, "Services", L);
-    sheet.container(1220.0, 170.0, 320.0, 1060.0, "", group);
-    sheet.title(1240.0, 186.0, "Data", L);
+    sheet.container(60.0, 200.0, 340.0, 1030.0, "Clients", group);
+    sheet.container(440.0, 200.0, 320.0, 1030.0, "Edge", group);
+    sheet.container(800.0, 200.0, 380.0, 1030.0, "Services", group);
+    sheet.container(1220.0, 200.0, 320.0, 1030.0, "Data", group);
 
     let client = BOX.fill(BLUE);
     let web = sheet.add(110.0, 440.0, 240.0, 72.0, "Web app", client);
@@ -840,9 +846,11 @@ fn data_model(sheet: &mut Sheet) {
     sheet.link(s(product), n(category), line().label("filed in 1"));
 }
 
-// A sprint's tickets in three columns, one blocking another, its link in red.
+// A sprint's tickets in three columns, frames filled in grey (docs/specs/frames.md) titled above
+// them, one ticket blocking another, its link in red.
 // Later: the notes tagged by their kind.
 fn sprint_board(sheet: &mut Sheet) {
+    let column = BOX.frame().fill(GREY).color(colour::GREY).size(XL);
     let columns: [(&str, &[&str]); 3] = [
         (
             "To do",
@@ -881,8 +889,7 @@ fn sprint_board(sheet: &mut Sheet) {
 
     for (i, (title, notes)) in columns.into_iter().enumerate() {
         let x = 80.0 + i as f64 * 500.0;
-        sheet.container(x, 170.0, 440.0, 1160.0, "", BOX.border(NO_BORDER));
-        sheet.title(x + 20.0, 186.0, title, XL);
+        sheet.container(x, 210.0, 440.0, 1120.0, title, column);
         let look = if i == 2 {
             BOX.note().fill(GREEN)
         } else {

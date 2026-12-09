@@ -70,7 +70,7 @@ describe('ToolBar', () => {
       null,
       'false',
       null,
-      null,
+      'false',
       'false',
     ]);
     expect(
@@ -88,11 +88,12 @@ describe('ToolBar', () => {
             'Elbow arrow (A)',
             'Line (L)',
             'Text (T)',
+            'Frame (F)',
             'Note (N)',
           ].includes(name),
       ),
     );
-    expect(screen.getByRole('button', { name: 'Frame (F)' }).title).toBe(SOON);
+    expect(screen.getByRole('button', { name: 'Icon library (I)' }).title).toBe(SOON);
   });
 
   it('presses no button while the Hand, which has none, is active', () => {

@@ -3,9 +3,13 @@
 // children. 256 × 256 RGBA pixels, not premultiplied; None for a tile with nothing on it. An
 // ellipse (docs/specs/ellipse.md) paints the pixels whose centre lies inside it, and so does a
 // diamond (docs/specs/diamond-and-colours.md). A free text (docs/specs/free-text.md) has no fill:
-// it paints its box in the Grey fill, the bar a far text is, whatever its colour.
+// it paints its box in the Grey fill, the bar a far text is, whatever its colour. A frame
+// (docs/specs/frames.md) is painted under every other brick, its title a Grey bar above it.
 
-use applied_contracts::brick::{BRICK_FILLS, Bricks, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_TEXT};
+use applied_contracts::brick::{
+    BRICK_FILLS, Bricks, FRAME_TITLE_GAP, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_TEXT,
+    TEXT_SIZES,
+};
 use applied_contracts::chunk::CELL_SIZE;
 use applied_contracts::numbers::js_round;
 
@@ -17,6 +21,9 @@ const UNITS_PER_PX: f64 = CELL_SIZE / TILE_PX as f64;
 
 const CHANNELS: usize = 4;
 
+// A character's width, roughly, in font sizes: a title's bar is as wide as its text about is
+const CHARACTER_WIDTH: f64 = 0.55;
+
 // A free text's bar: the Grey fill, already in every preview's palette, so a tile patched later
 // finds it there
 const TEXT_BAR: u32 = BRICK_FILLS[1];
@@ -26,73 +33,124 @@ pub type TilePixels = Vec<u8>;
 
 /// paint_tile
 ///
-/// Args:    bricks: in drawing order, those off the tile clipped; origin_x, origin_y: the board
-///          point at the tile's top-left corner
+/// Args:    bricks: in drawing order, those off the tile clipped (a frame's text kept, the others'
+///          left empty); origin_x, origin_y: the board point at the tile's top-left corner
 /// Returns: the tile of level 0 there, or None when no brick touches it: each brick's fill over
 /// the whole pixels between its rounded edges, one at least, opaque, a later brick over an earlier;
 /// for an ellipse or a diamond, those of them whose centre lies in the shape inscribed in these
-/// edges
+/// edges. The frames are painted first, under every other brick, each with its title's bar above
+/// it (docs/specs/frames.md)
 pub fn paint_tile(bricks: &Bricks, origin_x: f64, origin_y: f64) -> Option<TilePixels> {
     let mut pixels: Option<TilePixels> = None;
-    let tile = TILE_PX as f64;
 
-    for i in 0..bricks.len() {
-        let x = (f64::from(bricks.x[i]) - origin_x) / UNITS_PER_PX;
-        let y = (f64::from(bricks.y[i]) - origin_y) / UNITS_PER_PX;
-        let width = f64::from(bricks.width[i]) / UNITS_PER_PX;
-        let height = f64::from(bricks.height[i]) / UNITS_PER_PX;
-        let left = js_round(x);
-        let top = js_round(y);
-        let right = js_round(x + width).max(left + 1.0);
-        let bottom = js_round(y + height).max(top + 1.0);
-        let x0 = left.max(0.0);
-        let y0 = top.max(0.0);
-        let x1 = right.min(tile);
-        let y1 = bottom.min(tile);
+    for frames in [true, false] {
+        for i in 0..bricks.len() {
+            let shape = bricks.shape.get(i).copied().unwrap_or(0);
 
-        if x0 >= x1 || y0 >= y1 {
-            continue;
-        }
+            if (shape == SHAPE_FRAME) != frames {
+                continue;
+            }
 
-        let color = if bricks.shape.get(i) == Some(&SHAPE_TEXT) {
-            TEXT_BAR
-        } else {
-            BRICK_FILLS
-                .get(usize::from(bricks.fill[i]))
-                .copied()
-                .unwrap_or(BRICK_FILLS[0])
-        };
-        let rgba = [(color >> 16) as u8, (color >> 8) as u8, color as u8, 255];
-        let pixels = pixels.get_or_insert_with(|| vec![0; TILE_PX * TILE_PX * CHANNELS]);
-        let ellipse = bricks.shape.get(i) == Some(&SHAPE_ELLIPSE);
-        let diamond = bricks.shape.get(i) == Some(&SHAPE_DIAMOND);
-        // The shape's centre and half axes, in pixels; its centre pixel is always inside
-        let (center_x, center_y) = ((left + right) / 2.0, (top + bottom) / 2.0);
-        let (half_x, half_y) = ((right - left) / 2.0, (bottom - top) / 2.0);
+            let x = (f64::from(bricks.x[i]) - origin_x) / UNITS_PER_PX;
+            let y = (f64::from(bricks.y[i]) - origin_y) / UNITS_PER_PX;
+            let width = f64::from(bricks.width[i]) / UNITS_PER_PX;
+            let height = f64::from(bricks.height[i]) / UNITS_PER_PX;
+            let color = if shape == SHAPE_TEXT {
+                TEXT_BAR
+            } else {
+                BRICK_FILLS
+                    .get(usize::from(bricks.fill[i]))
+                    .copied()
+                    .unwrap_or(BRICK_FILLS[0])
+            };
+            paint_shape(&mut pixels, (x, y, width, height), color, shape);
 
-        for row in y0 as usize..y1 as usize {
-            for column in x0 as usize..x1 as usize {
-                if ellipse || diamond {
-                    let dx = (column as f64 + 0.5 - center_x) / half_x;
-                    let dy = (row as f64 + 0.5 - center_y) / half_y;
-                    let outside = if diamond {
-                        dx.abs() + dy.abs() > 1.0
-                    } else {
-                        dx * dx + dy * dy > 1.0
-                    };
-
-                    if outside {
-                        continue;
-                    }
-                }
-
-                let at = (row * TILE_PX + column) * CHANNELS;
-                pixels[at..at + CHANNELS].copy_from_slice(&rgba);
+            if let Some((dx, dy, bar_width, bar_height)) =
+                frames.then(|| title_bar(bricks, i)).flatten()
+            {
+                let place = (
+                    x + dx / UNITS_PER_PX,
+                    y + dy / UNITS_PER_PX,
+                    bar_width / UNITS_PER_PX,
+                    bar_height / UNITS_PER_PX,
+                );
+                paint_shape(&mut pixels, place, TEXT_BAR, SHAPE_FRAME);
             }
         }
     }
 
     pixels
+}
+
+// The bar a frame's title paints above it, from the frame's top-left corner, in board units: as
+// high as a line of its size, ending FRAME_TITLE_GAP above the frame, as wide as its characters
+// roughly are and no wider than the frame; none for an empty title
+fn title_bar(bricks: &Bricks, i: usize) -> Option<(f64, f64, f64, f64)> {
+    let characters = bricks.text.get(i).map_or(0, |text| text.chars().count());
+
+    if characters == 0 {
+        return None;
+    }
+
+    let size = TEXT_SIZES[usize::from(bricks.text_size[i]).min(TEXT_SIZES.len() - 1)];
+    let line = size * 20.0 / 14.0;
+    let width = (characters as f64 * size * CHARACTER_WIDTH).min(f64::from(bricks.width[i]));
+
+    Some((0.0, -FRAME_TITLE_GAP - line, width, line))
+}
+
+// One shape's pixels, in tile pixels (place: x, y, width, height), in the colour given: the whole
+// pixels between its rounded edges, one at least; for an ellipse or a diamond, those whose centre
+// lies in the shape inscribed in these edges
+fn paint_shape(
+    pixels: &mut Option<TilePixels>,
+    place: (f64, f64, f64, f64),
+    color: u32,
+    shape: u8,
+) {
+    let tile = TILE_PX as f64;
+    let (x, y, width, height) = place;
+    let left = js_round(x);
+    let top = js_round(y);
+    let right = js_round(x + width).max(left + 1.0);
+    let bottom = js_round(y + height).max(top + 1.0);
+    let x0 = left.max(0.0);
+    let y0 = top.max(0.0);
+    let x1 = right.min(tile);
+    let y1 = bottom.min(tile);
+
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+
+    let rgba = [(color >> 16) as u8, (color >> 8) as u8, color as u8, 255];
+    let pixels = pixels.get_or_insert_with(|| vec![0; TILE_PX * TILE_PX * CHANNELS]);
+    let ellipse = shape == SHAPE_ELLIPSE;
+    let diamond = shape == SHAPE_DIAMOND;
+    // The shape's centre and half axes, in pixels; its centre pixel is always inside
+    let (center_x, center_y) = ((left + right) / 2.0, (top + bottom) / 2.0);
+    let (half_x, half_y) = ((right - left) / 2.0, (bottom - top) / 2.0);
+
+    for row in y0 as usize..y1 as usize {
+        for column in x0 as usize..x1 as usize {
+            if ellipse || diamond {
+                let dx = (column as f64 + 0.5 - center_x) / half_x;
+                let dy = (row as f64 + 0.5 - center_y) / half_y;
+                let outside = if diamond {
+                    dx.abs() + dy.abs() > 1.0
+                } else {
+                    dx * dx + dy * dy > 1.0
+                };
+
+                if outside {
+                    continue;
+                }
+            }
+
+            let at = (row * TILE_PX + column) * CHANNELS;
+            pixels[at..at + CHANNELS].copy_from_slice(&rgba);
+        }
+    }
 }
 
 /// reduce_tiles
@@ -231,5 +289,37 @@ mod tests {
         assert_eq!(tile[(5 * TILE_PX + 10) * 4 + 3], 255);
         assert_eq!(tile[3], 0);
         assert_eq!(tile[(TILE_PX + 3) * 4 + 3], 0);
+    }
+
+    #[test]
+    fn paints_a_frame_under_a_brick_of_a_lower_rank_with_its_title_above() {
+        let mut bricks = Bricks::default();
+        // A box first, then the frame around it: the box stays on top
+        bricks.push(&Brick {
+            x: 80.0,
+            y: 160.0,
+            width: 80.0,
+            height: 80.0,
+            fill: 2,
+            ..Brick::default()
+        });
+        bricks.push(&Brick {
+            x: 0.0,
+            y: 80.0,
+            width: 800.0,
+            height: 400.0,
+            fill: 3,
+            shape: SHAPE_FRAME,
+            text: "Services".into(),
+            text_size: 3,
+            ..Brick::default()
+        });
+        let tile = paint_tile(&bricks, 0.0, 0.0).unwrap();
+        // The box (10..20 × 20..30 pixels) in Blue, the frame around it in Green
+        assert_eq!(&tile[(25 * TILE_PX + 15) * 4..][..3], &[0xdc, 0xe8, 0xff]);
+        assert_eq!(&tile[(40 * TILE_PX + 50) * 4..][..3], &[0xdd, 0xf3, 0xe4]);
+        // The title's bar above it, in Grey: 34 units high, 6 above the frame
+        assert_eq!(&tile[(6 * TILE_PX + 2) * 4..][..3], &[0xec, 0xee, 0xf1]);
+        assert_eq!(tile[(6 * TILE_PX + 90) * 4 + 3], 0);
     }
 }

@@ -27,6 +27,7 @@ const ONE: InspectorState = {
   color: 0,
   notes: false,
   texts: false,
+  frames: false,
   bordered: true,
 };
 

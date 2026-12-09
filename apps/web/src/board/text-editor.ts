@@ -5,8 +5,14 @@
 // applies it; Escape, Ctrl+Enter or leaving the field close it. It follows the brick and the view
 // at every frame, its styles written only when they change. On an arrow (docs/specs/arrow-text.md)
 // it is the label's box, centred on its place on the route, as wide as the label's lines and the
-// caret, in the line's ink.
-import { BRICK_COLORS, BRICK_TEXT_COLOR, BRICK_TEXT_COLORS } from '@applied/contracts/brick';
+// caret, in the line's ink. On a frame (docs/specs/frames.md) it is the title's line above the
+// frame, left-aligned, one line: Enter closes it as Escape does.
+import {
+  BRICK_COLORS,
+  BRICK_TEXT_COLOR,
+  BRICK_TEXT_COLORS,
+  SHAPE_FRAME,
+} from '@applied/contracts/brick';
 import { isArrowKey, type ArrowStore } from './arrows.js';
 import { boardToScreen, type View, type Viewport } from './camera.js';
 import type { Selection, SelectionEditor } from './selection.js';
@@ -15,6 +21,7 @@ import {
   paddingOf,
   textBoxScale,
   textSizeOf,
+  titleBox,
   type Measure,
 } from './text-layout.js';
 
@@ -74,6 +81,12 @@ export class TextEditor {
 
     const fontSize = textSizeOf(fields.textSize) * view.scale;
     const lineHeight = fontSize * LINE_HEIGHT_RATIO;
+
+    if (fields.shape === SHAPE_FRAME) {
+      this.placeTitle(field, fields, view, viewport, fontSize, lineHeight);
+      return;
+    }
+
     const corner = boardToScreen(view, viewport, fields);
     const padding = paddingOf(fields.shape) * view.scale;
     // The text's box, the same centre as the brick's: the brick for a rectangle, the rectangle
@@ -143,6 +156,34 @@ export class TextEditor {
     const height = Math.max(field.scrollHeight, lineHeight);
     field.style.height = `${String(height)}px`;
     field.style.top = `${String(screen.y - height / 2)}px`;
+  }
+
+  // The field on a frame's title: its line above the frame, as wide as the frame, left-aligned
+  private placeTitle(
+    field: HTMLTextAreaElement,
+    fields: { x: number; y: number; width: number; textSize: number },
+    view: View,
+    viewport: Viewport,
+    fontSize: number,
+    lineHeight: number,
+  ): void {
+    const title = titleBox(fields.x, fields.y, fields.width, fields.textSize);
+    const corner = boardToScreen(view, viewport, title);
+    const width = title.width * view.scale;
+    const state = [corner.x, corner.y, width, fontSize, 'title', field.value].join(' ');
+
+    if (state === this.placed) {
+      return;
+    }
+
+    this.placed = state;
+    field.style.textAlign = 'left';
+    field.style.whiteSpace = 'pre';
+    field.style.font = `${String(fontSize)}px / ${String(lineHeight)}px Inter, sans-serif`;
+    field.style.left = `${String(corner.x)}px`;
+    field.style.top = `${String(corner.y)}px`;
+    field.style.width = `${String(width)}px`;
+    field.style.height = `${String(lineHeight)}px`;
   }
 
   /** The field removed, and the canvas given the keyboard back. */
@@ -216,7 +257,18 @@ export class TextEditor {
   };
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape' || (event.key === 'Enter' && (event.ctrlKey || event.metaKey))) {
+    // A frame's title is one line: Enter closes it
+    const title =
+      event.key === 'Enter' &&
+      this.key !== undefined &&
+      !isArrowKey(this.key) &&
+      this.bricks.fieldsOf(this.key)?.shape === SHAPE_FRAME;
+
+    if (
+      title ||
+      event.key === 'Escape' ||
+      (event.key === 'Enter' && (event.ctrlKey || event.metaKey))
+    ) {
       event.preventDefault();
       this.canvas.focus({ preventScroll: true });
       this.selection.close();

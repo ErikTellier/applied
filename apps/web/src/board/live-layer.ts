@@ -4,7 +4,7 @@
 // brick keeps the rank its baked copy has; a created one, or one whose chunk is not loaded yet,
 // ranks after every baked brick, in the order it came in. This is the layer's bookkeeping, on the
 // CPU: the renderer sends its buffer and the chunks it touched to the GPU (board-renderer.ts).
-import { SHAPE_TEXT } from '@applied/contracts/brick';
+import { SHAPE_FRAME, SHAPE_TEXT } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { CHUNK_SIZE, letteringOf, styleOf, styleParts } from '@applied/contracts/chunk';
 import { LIVE_INSTANCE_BYTES } from './board-bricks.js';
@@ -478,14 +478,16 @@ export class LiveLayer {
     const bytes = new Uint8Array(this.instances.buffer, at * 4 + FILL_OFFSET, 4);
     bytes[0] = fields.fill;
     bytes[1] = fields.color;
-    // A free text's style holds a rectangle, its lettering says it is one, as in a chunk
+    // A free text's or a frame's style holds a rectangle, its lettering says what it is, as in a
+    // chunk
     const free = fields.shape === SHAPE_TEXT ? 1 : 0;
-    bytes[2] = letteringOf(fields.textSize, fields.align, free);
+    const frame = fields.shape === SHAPE_FRAME ? 1 : 0;
+    bytes[2] = letteringOf(fields.textSize, fields.align, free, frame);
     bytes[3] = styleOf(
       fields.border,
       fields.dashed ? 1 : 0,
       0,
-      free ? 0 : fields.shape,
+      free || frame ? 0 : fields.shape,
       fields.handSized ? 1 : 0,
     );
     this.instances[at + CHUNK_FLOATS] = brick.rank;

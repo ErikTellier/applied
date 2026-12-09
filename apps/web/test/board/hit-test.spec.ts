@@ -1,8 +1,9 @@
 // Hit testing (docs/specs/selection.md, criteria 1 and 2): the brick drawn on top at a point, a
 // hidden baked copy never, one overhanging from a neighbouring chunk included; the bricks wholly
-// within a rectangle, in their order, the MAX_SELECTED drawn last when there are more.
+// within a rectangle, in their order, the MAX_SELECTED drawn last when there are more. A frame met
+// on its title or its border's band alone, behind every other brick (docs/specs/frames.md).
 import type { BrickFields } from '@applied/contracts/change';
-import { SHAPE_ELLIPSE, SHAPE_TEXT } from '@applied/contracts/brick';
+import { FRAME_TITLE_GAP, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_TEXT } from '@applied/contracts/brick';
 import { CHUNK_SIZE, letteringOf, styleOf } from '@applied/contracts/chunk';
 import { brickAt, bricksWithin, MAX_SELECTED } from '../../src/board/hit-test.js';
 import { FILL_OFFSET, INSTANCE_BYTES } from '../../src/board/gpu-layout.js';
@@ -169,5 +170,82 @@ describe('bricksWithin', () => {
     expect(found).toHaveLength(MAX_SELECTED);
     expect(found[0]?.key).toBe(keyOf(6));
     expect(found.at(-1)?.key).toBe(keyOf(MAX_SELECTED + 5));
+  });
+});
+
+describe('brickAt, frames (docs/specs/frames.md)', () => {
+  // A frame of 800 by 600 at (100, 1000), titled "Services" at M, ranked after a box inside it
+  function framed(): LiveLayer {
+    const layer = new LiveLayer(100);
+    const base = chunk(0, 0, 0, [
+      [1, 300, 1200, 100, 50],
+      [2, 100, 1000, 800, 600],
+    ]);
+    const bytes = new Uint8Array(base.instances);
+    bytes[INSTANCE_BYTES + FILL_OFFSET + 2] = letteringOf(1, 0, 0, 1);
+    bytes[INSTANCE_BYTES + FILL_OFFSET + 3] = styleOf(1, 0, 0);
+    const title = new TextEncoder().encode('Services');
+    layer.addChunk({
+      ...base,
+      texts: { offsets: Uint32Array.of(0, 0, title.length), bytes: title },
+    });
+
+    return layer;
+  }
+
+  const reach = { band: 8 };
+  // Every character 7 units at M
+  const measure = (text: string): number => Array.from(text).length * 0.5;
+
+  it('finds the box over the frame whatever their ranks, and nothing in its empty inside', () => {
+    const layer = framed();
+
+    expect(brickAt(layer, 320, 1220, reach)?.key).toBe(keyOf(1));
+    expect(brickAt(layer, 600, 1400, reach)).toBeUndefined();
+  });
+
+  it('finds the frame within the band along its border, either side of it', () => {
+    const layer = framed();
+
+    expect(brickAt(layer, 105, 1300, reach)).toMatchObject({ key: keyOf(2), shape: SHAPE_FRAME });
+    expect(brickAt(layer, 94, 1300, reach)?.key).toBe(keyOf(2));
+    expect(brickAt(layer, 500, 1606, reach)?.key).toBe(keyOf(2));
+    expect(brickAt(layer, 120, 1300, reach)).toBeUndefined();
+    // With no band, its very border alone
+    expect(brickAt(layer, 105, 1300)).toBeUndefined();
+    expect(brickAt(layer, 100, 1300)?.key).toBe(keyOf(2));
+  });
+
+  it('finds the frame on its title, as wide as the title once measured', () => {
+    const layer = framed();
+    const titleY = 1000 - FRAME_TITLE_GAP - 10;
+
+    expect(brickAt(layer, 130, titleY, reach)?.key).toBe(keyOf(2));
+    // "Services" is 56 units wide: past it, nothing once the font is there
+    expect(brickAt(layer, 300, titleY, { band: 8, measure })).toBeUndefined();
+    expect(brickAt(layer, 150, titleY, { band: 8, measure })?.key).toBe(keyOf(2));
+    expect(brickAt(layer, 300, titleY, reach)?.key).toBe(keyOf(2));
+  });
+
+  it('finds a title reaching into the chunk above its frame', () => {
+    const layer = new LiveLayer(100);
+    const base = chunk(0, 1, 0, [[3, 100, 10, 800, 600]]);
+    const bytes = new Uint8Array(base.instances);
+    bytes[FILL_OFFSET + 2] = letteringOf(1, 0, 0, 1);
+    const title = new TextEncoder().encode('Lanes');
+    layer.addChunk({ ...base, texts: { offsets: Uint32Array.of(0, title.length), bytes: title } });
+
+    expect(brickAt(layer, 120, CHUNK_SIZE - 10, reach)?.key).toBe(keyOf(3));
+  });
+
+  it('finds a live frame as a baked one, behind a live box', () => {
+    const layer = new LiveLayer(0);
+    layer.put('f', undefined, { ...fields(0, 0, 800, 600), shape: SHAPE_FRAME, text: 'Lanes' }, 1);
+    layer.put('b', undefined, fields(100, 100), 2);
+
+    expect(brickAt(layer, 120, 120, reach)?.key).toBe('b');
+    expect(brickAt(layer, 400, 400, reach)).toBeUndefined();
+    expect(brickAt(layer, 4, 300, reach)?.key).toBe('f');
+    expect(brickAt(layer, 20, -16, reach)?.key).toBe('f');
   });
 });
