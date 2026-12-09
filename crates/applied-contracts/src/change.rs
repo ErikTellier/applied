@@ -5,8 +5,8 @@
 use serde_json::{Map, Value};
 
 use crate::arrow::{
-    ARROW_TEXT_SIZE, ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_END, HEAD_START,
-    LABEL_MIDDLE, MAX_BENDS, SIDE_W,
+    ARROW_TEXT_SIZE, ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_ARROW, HEAD_KINDS,
+    HEAD_NONE, LABEL_MIDDLE, MAX_BENDS, ROUTE_ELBOW, ROUTES, SIDE_W,
 };
 use crate::brick::{
     BORDER_THICK, BRICK_COLORS, BRICK_FILLS, MAX_ALIGN, MAX_BRICK_SIDE, MAX_LABEL_TEXT_SIZE,
@@ -118,7 +118,9 @@ pub struct ArrowPatch {
     pub end: Option<ArrowEnd<BrickRef>>,
     pub width: Option<u8>,
     pub dashed: Option<bool>,
-    pub heads: Option<u8>,
+    pub start_head: Option<u8>,
+    pub end_head: Option<u8>,
+    pub route: Option<u8>,
     pub bends: Option<Vec<f64>>,
     pub text: Option<String>,
     pub text_size: Option<u8>,
@@ -359,12 +361,11 @@ fn parse_arrow_change(change: &Map<String, Value>, path: &str) -> Checked<BoardC
             only(change, path, &["op", "kind", "ref", "arrow"])?;
             let reference = reference(change.get("ref"), &format!("{path}.ref"))?;
             let patch = arrow_values(change.get("arrow"), &format!("{path}.arrow"), true)?;
-            let (Some(start), Some(end), Some(width), Some(dashed), Some(heads), Some(bends)) = (
+            let (Some(start), Some(end), Some(width), Some(dashed), Some(bends)) = (
                 patch.start,
                 patch.end,
                 patch.width,
                 patch.dashed,
-                patch.heads,
                 patch.bends,
             ) else {
                 return refuse(path, "missing");
@@ -377,7 +378,11 @@ fn parse_arrow_change(change: &Map<String, Value>, path: &str) -> Checked<BoardC
                     end,
                     width,
                     dashed,
-                    heads,
+                    // A create without heads or a route has none and is an elbow
+                    // (docs/specs/arrow-heads-and-curves.md)
+                    start_head: patch.start_head.unwrap_or(HEAD_NONE),
+                    end_head: patch.end_head.unwrap_or(HEAD_NONE),
+                    route: patch.route.unwrap_or(ROUTE_ELBOW),
                     bends,
                     // A create without a label has none, at the middle (docs/specs/arrow-text.md)
                     text: patch.text.unwrap_or_default(),
@@ -406,12 +411,34 @@ fn parse_arrow_change(change: &Map<String, Value>, path: &str) -> Checked<BoardC
     }
 }
 
-const ARROW_FIELDS: [&str; 10] = [
-    "start", "end", "width", "dashed", "heads", "bends", "text", "textSize", "labelAt", "color",
+const ARROW_FIELDS: [&str; 13] = [
+    "start",
+    "end",
+    "width",
+    "dashed",
+    "heads",
+    "startHead",
+    "endHead",
+    "route",
+    "bends",
+    "text",
+    "textSize",
+    "labelAt",
+    "color",
 ];
 
-// The fields an arrow's create may leave out
-const ARROW_OPTIONAL: [&str; 4] = ["text", "textSize", "labelAt", "color"];
+// The fields an arrow's create may leave out; "heads", a head's bit at each end, is what a page
+// opened before the heads' kinds still sends
+const ARROW_OPTIONAL: [&str; 8] = [
+    "heads",
+    "startHead",
+    "endHead",
+    "route",
+    "text",
+    "textSize",
+    "labelAt",
+    "color",
+];
 
 fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPatch> {
     let Some(record) = value.and_then(Value::as_object) else {
@@ -446,7 +473,22 @@ fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPa
                 patch.width = width.map(|w| w as u8);
             }
             "dashed" => patch.dashed = Some(boolean(received, &at)?),
-            "heads" => patch.heads = Some(integer(received, &at, HEAD_START | HEAD_END)?),
+            "heads" => {
+                // Bit 0 an Arrow at the start, bit 1 at the end, unless the kinds are named too
+                let bits = integer(received, &at, 3)?;
+                let arrow_if = |bit: u8| {
+                    if bits & bit != 0 {
+                        HEAD_ARROW
+                    } else {
+                        HEAD_NONE
+                    }
+                };
+                patch.start_head.get_or_insert(arrow_if(1));
+                patch.end_head.get_or_insert(arrow_if(2));
+            }
+            "startHead" => patch.start_head = Some(integer(received, &at, HEAD_KINDS - 1)?),
+            "endHead" => patch.end_head = Some(integer(received, &at, HEAD_KINDS - 1)?),
+            "route" => patch.route = Some(integer(received, &at, ROUTES - 1)?),
             "text" => patch.text = Some(text_value(received, &at)?),
             "textSize" => {
                 patch.text_size = Some(integer(received, &at, MAX_LABEL_TEXT_SIZE)?);
@@ -662,6 +704,17 @@ mod tests {
         };
         assert_eq!(arrow.start.brick, BrickRef::Ref("n1".into()));
         assert_eq!(arrow.end.brick, BrickRef::None);
+        // The heads' bits of an older page: an Arrow at the end, on an elbow
+        assert_eq!(
+            (arrow.start_head, arrow.end_head, arrow.route),
+            (HEAD_NONE, HEAD_ARROW, ROUTE_ELBOW)
+        );
+        assert_eq!(
+            error(
+                json!({ "changes": [{ "op": "update", "kind": "arrow", "id": 1, "fields": { "route": 3 } }] })
+            ),
+            "0.fields.route: not an integer from 0 to 2"
+        );
         assert_eq!(
             error(
                 json!({ "changes": [{ "op": "update", "kind": "arrow", "id": 1, "fields": { "bends": [1, 2, 3] } }] })

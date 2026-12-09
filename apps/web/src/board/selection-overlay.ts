@@ -20,10 +20,19 @@ import {
   SHAPE_ELLIPSE,
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
-import { SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '@applied/contracts/arrow';
+import {
+  ROUTE_CURVED,
+  ROUTE_STRAIGHT,
+  SIDE_E,
+  SIDE_N,
+  SIDE_S,
+  SIDE_W,
+} from '@applied/contracts/arrow';
 import type { ToolTarget } from './arrow-creation.js';
 import {
   anchorEnd,
+  curveMiddle,
+  curveTangent,
   PILL_LABEL_CLEAR_PX,
   PILL_MIN_SEGMENT_PX,
   gripClearOf,
@@ -103,6 +112,8 @@ export class SelectionOverlay {
   private readonly guides: OverlayShapes;
   // The segment read while the pills are drawn, kept
   private readonly grip: SegmentGrip = { x: 0, y: 0, length: 0, vertical: false };
+  // A curve's point, written in place
+  private readonly curveAt = { x: 0, y: 0 };
   private readonly frames: OverlayShapes;
   private readonly shapes: OverlayShapes;
   private readonly labelText = new Text({
@@ -385,12 +396,20 @@ export class SelectionOverlay {
       return;
     }
 
+    if (fields.route === ROUTE_CURVED && count >= 4) {
+      this.drawCurve(route, count, view, viewport, label);
+    }
+
     // A pill along each segment long enough on the screen, at its middle (dragged across it,
     // docs/specs/arrow-shaping.md, Key functionality 1), or beside the label it would cover
     const grip = this.grip;
     const box = labelBox(label);
 
-    for (let i = 0; i < count - 1; i += 1) {
+    for (
+      let i = 0;
+      i < count - 1 && fields.route !== ROUTE_STRAIGHT && fields.route !== ROUTE_CURVED;
+      i += 1
+    ) {
       if (
         segmentGrip(grip, route, count, i) &&
         grip.length * view.scale >= PILL_MIN_SEGMENT_PX &&
@@ -402,6 +421,48 @@ export class SelectionOverlay {
 
     this.disc(at(0), fields.start.brick !== null);
     this.disc(at(count - 1), fields.end.brick !== null);
+  }
+
+  // A selected curve's grips (docs/specs/arrow-heads-and-curves.md, Key functionality 3): a pill at
+  // the middle of each piece long enough on the screen and clear of the label, along the curve
+  // there; a disc on each point shaped by hand
+  private drawCurve(
+    route: Float64Array,
+    count: number,
+    view: View,
+    viewport: Viewport,
+    label: Label | undefined,
+  ): void {
+    const pieces = (count - 1) / 3;
+    const box = labelBox(label);
+    const point = this.curveAt;
+
+    for (let piece = 0; piece < pieces; piece += 1) {
+      const chord = Math.hypot(
+        (route[piece * 6 + 6] ?? 0) - (route[piece * 6] ?? 0),
+        (route[piece * 6 + 7] ?? 0) - (route[piece * 6 + 1] ?? 0),
+      );
+      curveMiddle(route, 0, piece, point);
+      const clear =
+        !box ||
+        point.x < box.minX - PILL_LABEL_CLEAR_PX / view.scale ||
+        point.x > box.maxX + PILL_LABEL_CLEAR_PX / view.scale ||
+        point.y < box.minY - PILL_LABEL_CLEAR_PX / view.scale ||
+        point.y > box.maxY + PILL_LABEL_CLEAR_PX / view.scale;
+
+      if (chord * view.scale >= PILL_MIN_SEGMENT_PX && clear) {
+        const screen = boardToScreen(view, viewport, point);
+        curveTangent(route, 0, piece, 0.5, point);
+        this.pill(screen, Math.abs(point.y) > Math.abs(point.x));
+      }
+    }
+
+    for (let piece = 1; piece < pieces; piece += 1) {
+      this.disc(
+        boardToScreen(view, viewport, { x: route[piece * 6] ?? 0, y: route[piece * 6 + 1] ?? 0 }),
+        false,
+      );
+    }
   }
 
   // A selected arrow's label: a thin blue box on the gap the line is cut around

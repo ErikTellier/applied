@@ -1,6 +1,7 @@
 // The arrows drawn (docs/specs/arrows.md, Front): one instanced mesh for every arrow of the page,
-// one draw call; an instance is a straight piece of a route, a rounded corner (a quarter circle)
-// or a head (a filled triangle), written by the arrows' store (arrows.ts) in board units from its
+// one draw call; an instance is a straight piece of a route, a rounded corner (a quarter circle),
+// a curve's quadratic piece, or a head of one of fourteen kinds (arrow-heads.ts, whose sizes the
+// head's distance below draws; docs/specs/arrow-heads-and-curves.md), written by the arrows' store (arrows.ts) in board units from its
 // origin, as the live bricks are. The quad of an instance is its piece's box, widened by the
 // line's half width and a pixel, and the fragment shader draws the line from the distance to the
 // piece, smoothed over one pixel; a dashed line takes the bricks' dash along the whole route. The
@@ -21,6 +22,7 @@ import {
   type WebGLRenderer,
 } from 'pixi.js';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
+import { HEAD_ACROSS } from './arrow-heads.js';
 import { ARROW_INSTANCE_FLOATS, type ArrowStore } from './arrows.js';
 import { PALETTES_GLSL } from './palette-glsl.js';
 
@@ -50,6 +52,7 @@ flat out float vHalf;
 flat out float vAlpha;
 
 const float CHUNK = ${CHUNK_SIZE.toFixed(1)};
+const float ACROSS = ${HEAD_ACROSS.toFixed(1)};
 
 void main() {
   mat3 model = uWorldTransformMatrix * uTransformMatrix;
@@ -67,18 +70,31 @@ void main() {
   vec2 high;
 
   if (kind == 2) {
-    // A head: its tip, its base's two corners
+    // A head: the box from its tip back to its reach, as wide as the widest head, turned along
+    // its direction
     vec2 tip = ends.xy;
     vec2 dir = ends.zw;
     vec2 across = vec2(-dir.y, dir.x);
-    vec2 base = tip - dir * aKind.w;
-    vec2 a = base + across * aKind.z;
-    vec2 b = base - across * aKind.z;
-    low = min(tip, min(a, b)) - 1.0 / scale;
-    high = max(tip, max(a, b)) + 1.0 / scale;
+    float pad = margin + 1.0 / scale;
+    float back = mix(-pad, aKind.w + pad, aPosition.x);
+    float side = mix(-1.0, 1.0, aPosition.y) * (ACROSS * aKind.z + pad);
+    vec2 corner = tip - dir * back + across * side;
+    gl_Position = vec4((uProjectionMatrix * model * vec3(corner, 1.0)).xy, 0.0, 1.0);
+    vPoint = corner;
+    vEnds = ends;
+    vMore = more;
+    vKind = aKind;
+    vScale = scale;
+    vHalf = halfWidth;
+    vAlpha = min(pixels, 1.0);
+    return;
   } else if (kind == 3) {
     low = vec2(0.0);
     high = vec2(0.0);
+  } else if (kind == 4) {
+    // A quadratic piece: within the box of its ends and its control point
+    low = min(min(ends.xy, ends.zw), more.xy) - margin;
+    high = max(max(ends.xy, ends.zw), more.xy) + margin;
   } else {
     low = min(ends.xy, ends.zw) - margin;
     high = max(ends.xy, ends.zw) + margin;
@@ -115,6 +131,114 @@ const float DASH = 8.0;
 const float PERIOD = 14.0;
 const float QUARTER = 1.5707963;
 
+// The distance from p to the segment from a to b
+float segment(vec2 p, vec2 a, vec2 b) {
+  vec2 ab = b - a;
+  float t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-9), 0.0, 1.0);
+  return length(p - a - ab * t);
+}
+
+// The signed distance from p to the triangle (0, 0), (len, -wide), (len, wide): exact inside,
+// a bound outside, enough for its edge
+float triangle(vec2 p, float len, float wide) {
+  float side = (abs(p.y) * len - p.x * wide) / sqrt(len * len + wide * wide);
+  return max(side, p.x - len);
+}
+
+// The signed distance from p to the diamond (0, 0), (len / 2, ±wide), (len, 0)
+float diamond(vec2 p, float len, float wide) {
+  float h = len * 0.5;
+  return (abs(p.x - h) * wide + abs(p.y) * h - h * wide) / sqrt(h * h + wide * wide);
+}
+
+// A head's signed distance, in its frame (p.x back from the tip, p.y across), thin; w is the
+// line's half width: the shapes of arrow-heads.ts (headShapes), filled, ringed or stroked
+float headDistance(int head, vec2 p, float w) {
+  vec2 q = vec2(p.x, abs(p.y));
+
+  if (head == 1) {
+    return triangle(p, 12.0, 5.5);
+  } else if (head == 2) {
+    return segment(q, vec2(0.0), vec2(11.0, 6.0)) - w;
+  } else if (head == 3) {
+    return abs(triangle(p, 15.0, 7.0) + w) - w;
+  } else if (head == 4) {
+    return diamond(p, 20.0, 6.0);
+  } else if (head == 5) {
+    return abs(diamond(p, 20.0, 6.0) + w) - w;
+  } else if (head == 6) {
+    return length(p - vec2(5.0, 0.0)) - 5.0;
+  } else if (head == 7) {
+    return abs(length(p - vec2(5.0, 0.0)) - 5.0 + w) - w;
+  } else if (head == 8) {
+    return segment(q, vec2(6.0, 0.0), vec2(6.0, 7.0)) - w;
+  }
+
+  // The data model's heads: a crow's foot, bars, a ring and the line through to the anchor
+  float foot = min(segment(q, vec2(14.0, 0.0), vec2(0.0, 9.0)), segment(q, vec2(0.0), vec2(14.0, 0.0)));
+  float bar8 = segment(q, vec2(8.0, 0.0), vec2(8.0, 7.0));
+
+  if (head == 9) {
+    return foot - w;
+  } else if (head == 10) {
+    return min(bar8, segment(q, vec2(14.0, 0.0), vec2(14.0, 7.0))) - w;
+  } else if (head == 11) {
+    float ring = abs(length(p - vec2(20.0, 0.0)) - 5.0);
+    return min(min(bar8, ring), segment(q, vec2(0.0), vec2(15.0, 0.0))) - w;
+  } else if (head == 12) {
+    return min(foot, segment(q, vec2(18.0, 0.0), vec2(18.0, 7.0))) - w;
+  } else if (head == 13) {
+    float ring = abs(length(p - vec2(24.0, 0.0)) - 5.0);
+    return min(min(foot, ring), segment(q, vec2(0.0), vec2(19.0, 0.0))) - w;
+  }
+
+  return 1e6;
+}
+
+// The distance from p to the quadratic piece from a to c through the control b, and the place
+// along it nearest p (the closed form: the roots of a cubic), as (distance, t)
+vec2 quadratic(vec2 p, vec2 a, vec2 b, vec2 c) {
+  vec2 e = b - a;
+  vec2 f = a - 2.0 * b + c;
+  vec2 g = e * 2.0;
+  vec2 d = a - p;
+  float ff = dot(f, f);
+
+  if (ff < 1e-8) {
+    vec2 ac = c - a;
+    float t = clamp(dot(p - a, ac) / max(dot(ac, ac), 1e-9), 0.0, 1.0);
+    return vec2(length(p - a - ac * t), t);
+  }
+
+  float kk = 1.0 / ff;
+  float kx = kk * dot(e, f);
+  float ky = kk * (2.0 * dot(e, e) + dot(d, f)) / 3.0;
+  float kz = kk * dot(d, e);
+  float pp = ky - kx * kx;
+  float q = kx * (2.0 * kx * kx - 3.0 * ky) + kz;
+  float h = q * q + 4.0 * pp * pp * pp;
+
+  if (h >= 0.0) {
+    h = sqrt(h);
+    vec2 x = (vec2(h, -h) - q) / 2.0;
+    vec2 uv = sign(x) * pow(abs(x), vec2(1.0 / 3.0));
+    float t = clamp(uv.x + uv.y - kx, 0.0, 1.0);
+    vec2 r = d + (g + f * t) * t;
+    return vec2(length(r), t);
+  }
+
+  float z = sqrt(-pp);
+  float v = acos(clamp(q / (pp * z * 2.0), -1.0, 1.0)) / 3.0;
+  float m = cos(v);
+  float n = sin(v) * 1.732050808;
+  vec2 t = clamp(vec2(m + m, -n - m) * z - kx, 0.0, 1.0);
+  vec2 rx = d + (g + f * t.x) * t.x;
+  vec2 ry = d + (g + f * t.y) * t.y;
+  float dx = dot(rx, rx);
+  float dy = dot(ry, ry);
+  return dx < dy ? vec2(sqrt(dx), t.x) : vec2(sqrt(dy), t.y);
+}
+
 void main() {
   int kind = int(vKind.x + 0.5);
   int flags = int(vKind.y + 0.5);
@@ -149,15 +273,29 @@ void main() {
     float angle = acos(clamp(dot(normalize(p), normalize(a)), -1.0, 1.0));
     along = vMore.z + angle * radius;
   } else if (kind == 2) {
-    // A head: inside the triangle from its tip to its base
+    // A head, in its frame: back from the tip along its direction, across it; at its scale
     vec2 dir = vEnds.zw;
     vec2 p = vEnds.xy - vPoint;
-    float u = dot(p, dir);
-    float v = abs(dot(p, vec2(-dir.y, dir.x)));
-    float len = vKind.w;
-    float halfBase = vKind.z;
-    float side = (v * len - u * halfBase) / sqrt(len * len + halfBase * halfBase);
-    d = max(side, u - len);
+    float headScale = vKind.z;
+    vec2 local = vec2(dot(p, dir), dot(p, vec2(-dir.y, dir.x))) / headScale;
+    d = headDistance(int(vMore.z + 0.5), local, vHalf / headScale) * headScale;
+  } else if (kind == 4) {
+    // A quadratic piece: the distance to the curve, cut square at its ends as a straight piece
+    vec2 a = vEnds.xy;
+    vec2 c = vEnds.zw;
+    vec2 b = vMore.xy;
+    vec2 near = quadratic(vPoint, a, b, c);
+    d = near.x - vHalf;
+
+    if (near.y <= 0.0) {
+      vec2 dir = normalize(b - a);
+      d = max(abs(dot(vPoint - a, vec2(-dir.y, dir.x))) - vHalf, -dot(vPoint - a, dir));
+    } else if (near.y >= 1.0) {
+      vec2 dir = normalize(c - b);
+      d = max(abs(dot(vPoint - c, vec2(-dir.y, dir.x))) - vHalf, dot(vPoint - c, dir));
+    }
+
+    along = vMore.z + near.y * vKind.z;
   } else {
     discard;
   }
@@ -176,7 +314,10 @@ void main() {
     on = mix(DASH / PERIOD, dash, clamp(DASH * vScale * 0.5 - 0.5, 0.0, 1.0));
   }
 
-  float alpha = cover * on * (kind == 2 ? 1.0 : vAlpha);
+  // A filled head keeps its full colour, however thin its line
+  int head = int(vMore.z + 0.5);
+  bool filled = kind == 2 && (head == 1 || head == 4 || head == 6);
+  float alpha = cover * on * (filled ? 1.0 : vAlpha);
   finalColor = vec4(((flags & 2) != 0 ? SELECTED : COLORS[(flags >> 2) & 7]) * alpha, alpha);
 }
 `;

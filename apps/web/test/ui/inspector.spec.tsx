@@ -207,8 +207,9 @@ describe('Inspector', () => {
       lines: false,
       width: ARROW_THICK,
       dashed: 'mixed',
-      start: false,
-      end: true,
+      start: 0,
+      end: 1,
+      route: 0,
       shaped: false,
       textSize: 1,
       color: 6,
@@ -220,13 +221,26 @@ describe('Inspector', () => {
     expect(screen.queryByRole('group', { name: 'Fill' })).toBeNull();
     expect(pressed(screen.getByRole('group', { name: 'Stroke width' }))).toEqual(['Thick']);
     expect(pressed(screen.getByRole('group', { name: 'Stroke style (mixed)' }))).toEqual([]);
-    expect(pressed(screen.getByRole('group', { name: 'End' }))).toEqual(['Arrow']);
+    expect(screen.getByRole('button', { name: 'End head: Arrow' })).toBeTruthy();
+    expect(screen.getByText('Elbow arrow')).toBeTruthy();
+    expect(pressed(screen.getByRole('group', { name: 'Route' }))).toEqual(['Elbow']);
     expect(pressed(screen.getByRole('group', { name: 'Colour' }))).toEqual(['Colour Red']);
     // An arrow has no shape to change
     expect(screen.queryByRole('group', { name: 'Shape' })).toBeNull();
 
-    fireEvent.click(within(screen.getByRole('group', { name: 'Start' })).getByText('Arrow'));
-    expect(calls.onEdit).toHaveBeenCalledWith('startHead', true);
+    // The start's picker opened, a crow's foot chosen; the heads swapped; the route set
+    fireEvent.click(screen.getByRole('button', { name: 'Start head: None' }));
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Start heads' })).getByRole('button', {
+        name: 'Zero or many',
+      }),
+    );
+    expect(calls.onEdit).toHaveBeenCalledWith('startHead', 13);
+    expect(screen.queryByRole('group', { name: 'Start heads' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Swap heads' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('swapHeads', true);
+    fireEvent.click(screen.getByRole('button', { name: 'Curved' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('route', 2);
     fireEvent.click(screen.getByRole('button', { name: 'Delete (Del)' }));
     expect(calls.onDelete).toHaveBeenCalled();
   });
@@ -238,8 +252,9 @@ describe('Inspector', () => {
       lines: false,
       width: ARROW_THICK,
       dashed: false,
-      start: false,
-      end: true,
+      start: 0,
+      end: 1,
+      route: 0,
       shaped: true,
       textSize: 1,
       color: 0,

@@ -7,12 +7,15 @@
 // label (docs/specs/arrow-text.md). A tenth of the bricks are diamonds, and a fifth of the bricks
 // and of the arrows are in a colour other than Ink (docs/specs/diamond-and-colours.md). A twentieth
 // of the bricks are free texts, one in fifty has a title's size and one in ten is aligned left or
-// right (docs/specs/free-text.md), each read from a draw made already, so a seed gives the same
+// right (docs/specs/free-text.md); a tenth of the arrows are curved, a tenth straight, and a fifth
+// of those with a head take another kind (docs/specs/arrow-heads-and-curves.md), each read from a
+// draw made already, so a seed gives the same
 // board as before but for these.
 
 use applied_contracts::arrow::{
-    ARROW_TEXT_SIZE, ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_END, HEAD_START,
-    LABEL_MIDDLE, SIDE_E, SIDE_N, SIDE_S, SIDE_W,
+    ARROW_TEXT_SIZE, ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_ARROW, HEAD_KINDS,
+    HEAD_NONE, HEAD_OPEN_ARROW, LABEL_MIDDLE, ROUTE_CURVED, ROUTE_ELBOW, ROUTE_STRAIGHT, SIDE_E,
+    SIDE_N, SIDE_S, SIDE_W,
 };
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks,
@@ -53,6 +56,12 @@ const SHAPED_ARROW_SHARE: f64 = 0.1;
 // what the tools draw
 const LINE_SHARE: f64 = 0.25;
 const BOTH_HEADS_SHARE: f64 = 0.1;
+
+// The arrows curved and straight, and those whose heads are of another kind than the Arrow
+// (docs/specs/arrow-heads-and-curves.md)
+const CURVED_ARROW_SHARE: f64 = 0.1;
+const STRAIGHT_ARROW_SHARE: f64 = 0.1;
+const OTHER_HEADS_SHARE: f64 = 0.2;
 const ARROWS_SEED_MASK: u32 = 0x5eed_a770;
 
 // The share of the arrows with a label, so the bench measures them, and the labels drawn from
@@ -358,12 +367,36 @@ fn arrow_between(bricks: &Bricks, a: usize, b: usize, random: &mut Mulberry32) -
     };
     // Drawn last, so the arrows' other fields stay those an earlier seed gave
     let kind = random.draw();
-    let heads = if kind < LINE_SHARE {
-        0
+    let (start_head, end_head) = if kind < LINE_SHARE {
+        (HEAD_NONE, HEAD_NONE)
     } else if kind < LINE_SHARE + BOTH_HEADS_SHARE {
-        HEAD_START | HEAD_END
+        (HEAD_ARROW, HEAD_ARROW)
     } else {
-        HEAD_END
+        (HEAD_NONE, HEAD_ARROW)
+    };
+    // The route and the heads' kinds told from the same draw's later digits, as its colour is
+    let route_draw = (kind * 1e6).fract();
+    let route = if route_draw < CURVED_ARROW_SHARE {
+        ROUTE_CURVED
+    } else if route_draw < CURVED_ARROW_SHARE + STRAIGHT_ARROW_SHARE {
+        ROUTE_STRAIGHT
+    } else {
+        ROUTE_ELBOW
+    };
+    let heads_draw = (kind * 1e9).fract();
+    let other = |head: u8| {
+        if head == HEAD_NONE || heads_draw >= OTHER_HEADS_SHARE {
+            head
+        } else {
+            let kinds = f64::from(HEAD_KINDS - HEAD_OPEN_ARROW);
+            HEAD_OPEN_ARROW + ((heads_draw / OTHER_HEADS_SHARE) * kinds) as u8
+        }
+    };
+    // A straight arrow is never shaped
+    let bends = if route == ROUTE_STRAIGHT {
+        Vec::new()
+    } else {
+        bends
     };
     // Drawn after the heads, for the same reason
     let text = if random.draw() < LABEL_SHARE {
@@ -377,7 +410,9 @@ fn arrow_between(bricks: &Bricks, a: usize, b: usize, random: &mut Mulberry32) -
         end,
         width,
         dashed,
-        heads,
+        start_head: other(start_head),
+        end_head: other(end_head),
+        route,
         bends,
         text,
         text_size: ARROW_TEXT_SIZE,
@@ -470,9 +505,29 @@ mod tests {
         assert_eq!(arrows.len(), 500);
         assert!(arrows.iter().any(|arrow| !arrow.bends.is_empty()));
         // Lines, arrows with a head at both ends and with one at their end, all three
-        for heads in [0, HEAD_START | HEAD_END, HEAD_END] {
-            assert!(arrows.iter().any(|arrow| arrow.heads == heads));
+        for heads in [
+            (HEAD_NONE, HEAD_NONE),
+            (HEAD_ARROW, HEAD_ARROW),
+            (HEAD_NONE, HEAD_ARROW),
+        ] {
+            assert!(
+                arrows
+                    .iter()
+                    .any(|arrow| (arrow.start_head, arrow.end_head) == heads)
+            );
         }
+        // Every route, and heads of other kinds
+        for route in [ROUTE_ELBOW, ROUTE_STRAIGHT, ROUTE_CURVED] {
+            let count = arrows.iter().filter(|arrow| arrow.route == route).count();
+            assert!(count > 20, "{count} of route {route}");
+        }
+        assert!(arrows.iter().any(|arrow| arrow.end_head > HEAD_ARROW));
+        assert!(
+            arrows
+                .iter()
+                .filter(|arrow| arrow.route == ROUTE_STRAIGHT)
+                .all(|arrow| arrow.bends.is_empty())
+        );
         // Some arrows labelled, most not
         let labelled = arrows.iter().filter(|arrow| !arrow.text.is_empty()).count();
         assert!(labelled > 20 && labelled < 100, "{labelled} labelled");

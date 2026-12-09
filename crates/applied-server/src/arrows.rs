@@ -1,4 +1,5 @@
-// The arrows in SQLite (docs/specs/arrows.md, Data and API; their labels, arrow-text.md), as apps/api's board.arrows.ts kept
+// The arrows in SQLite (docs/specs/arrows.md, Data and API; their labels, arrow-text.md; their
+// heads and routes, arrow-heads-and-curves.md), as apps/api's board.arrows.ts kept
 // them: an arrow's change of a batch written to `arrow` and logged in `arrow_change`, numbered
 // from the bricks' counter; the snapshot of every arrow baked into `board_arrows`; the arrows
 // changed since the last bake, read for the board's description.
@@ -18,10 +19,10 @@ use crate::db::{DbError, next_value};
 
 /// The columns of an arrow, in the order they are written and read.
 pub const ARROW_COLUMNS: &str = "start_brick, start_side, start_at, start_x, start_y, end_brick, end_side, end_at, \
-     end_x, end_y, width, dashed, heads, bends, text, text_size, label_at, color";
+     end_x, end_y, width, dashed, start_head, end_head, route, bends, text, text_size, label_at, color";
 
 // The number of ARROW_COLUMNS
-const ARROW_COLUMN_COUNT: usize = 18;
+const ARROW_COLUMN_COUNT: usize = 20;
 
 // The placeholders ?first to ?(first + count - 1), for an INSERT's VALUES
 fn placeholders(first: usize, count: usize) -> String {
@@ -68,7 +69,9 @@ pub fn save_arrow_create(
         end: resolved_end(&arrow.end, ids)?,
         width: arrow.width,
         dashed: arrow.dashed,
-        heads: arrow.heads,
+        start_head: arrow.start_head,
+        end_head: arrow.end_head,
+        route: arrow.route,
         bends: arrow.bends.clone(),
         text: arrow.text.clone(),
         text_size: arrow.text_size,
@@ -121,8 +124,14 @@ pub fn save_arrow_update(
         set("dashed", i64::from(dashed).into());
     }
 
-    if let Some(heads) = fields.heads {
-        set("heads", i64::from(heads).into());
+    for (column, value) in [
+        ("start_head", fields.start_head),
+        ("end_head", fields.end_head),
+        ("route", fields.route),
+    ] {
+        if let Some(value) = value {
+            set(column, i64::from(value).into());
+        }
     }
 
     if let Some(bends) = &fields.bends {
@@ -293,7 +302,7 @@ pub fn fields_of(row: &Row, first: usize) -> rusqlite::Result<ArrowFields> {
     let brick = |k: usize| -> rusqlite::Result<Option<u64>> {
         Ok(row.get::<_, Option<i64>>(first + k)?.map(|b| b as u64))
     };
-    let bends: Option<Vec<u8>> = row.get(first + 13)?;
+    let bends: Option<Vec<u8>> = row.get(first + 15)?;
 
     Ok(ArrowFields {
         start: ArrowEnd {
@@ -312,23 +321,25 @@ pub fn fields_of(row: &Row, first: usize) -> rusqlite::Result<ArrowFields> {
         },
         width: row.get::<_, Option<i64>>(first + 10)?.unwrap_or(1) as u8,
         dashed: row.get::<_, Option<i64>>(first + 11)?.unwrap_or(0) != 0,
-        heads: small(12)?,
+        start_head: small(12)?,
+        end_head: small(13)?,
+        route: small(14)?,
         bends: bends_from_blob(&bends.unwrap_or_default())
             .into_iter()
             .map(f32_value)
             .collect(),
         // A change logged before labels has none, at the middle
         text: row
-            .get::<_, Option<String>>(first + 14)?
+            .get::<_, Option<String>>(first + 16)?
             .unwrap_or_default(),
         text_size: row
-            .get::<_, Option<i64>>(first + 15)?
+            .get::<_, Option<i64>>(first + 17)?
             .map_or(ARROW_TEXT_SIZE, |size| size as u8),
         label_at: row
-            .get::<_, Option<f64>>(first + 16)?
+            .get::<_, Option<f64>>(first + 18)?
             .map_or(LABEL_MIDDLE, f32_value),
         // A change logged before the colours is in Ink
-        color: small(17)?,
+        color: small(19)?,
     })
 }
 
@@ -413,7 +424,9 @@ fn values_of(arrow: &ArrowFields) -> Vec<rusqlite::types::Value> {
         f32_stored(arrow.end.y).into(),
         i64::from(arrow.width).into(),
         i64::from(arrow.dashed).into(),
-        i64::from(arrow.heads).into(),
+        i64::from(arrow.start_head).into(),
+        i64::from(arrow.end_head).into(),
+        i64::from(arrow.route).into(),
         bends_to_blob(&arrow.bends).into(),
         arrow.text.clone().into(),
         i64::from(arrow.text_size).into(),

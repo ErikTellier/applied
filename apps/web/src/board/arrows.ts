@@ -4,7 +4,8 @@
 // stored; the arrows anchored to each brick, to
 // route them again when it moves; and the instances the arrows' mesh draws (board-arrows.ts):
 // for each arrow its straight pieces, its rounded corners and its heads, written again only for
-// an arrow routed again. Each label (docs/specs/arrow-text.md) is laid out when its text changes
+// an arrow routed again; a curve (docs/specs/arrow-heads-and-curves.md) as quadratic pieces, its
+// heads of fourteen kinds (arrow-heads.ts). Each label (docs/specs/arrow-text.md) is laid out when its text changes
 // and placed on its route when the route does, at its place along the route's length; the line is
 // cut around it, its pieces written as the parts outside the label's box. Pure bookkeeping on the
 // CPU, unit tested; the renderer sends `instances` to the GPU when `dirty`.
@@ -13,8 +14,9 @@ import {
   ARROW_TEXT_SIZE,
   ARROW_THICK,
   ARROW_THIN,
-  HEAD_END,
-  HEAD_START,
+  HEAD_NONE,
+  ROUTE_CURVED,
+  ROUTE_ELBOW,
   SIDE_E,
   SIDE_N,
   SIDE_S,
@@ -26,9 +28,16 @@ import {
   type ArrowFields,
 } from '@applied/contracts/arrow';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
+import { HEAD_BACK, HEAD_REACH, headScale } from './arrow-heads.js';
 import {
   anchorEnd,
+  curvePoint,
+  curveTangent,
+  flattenCurve,
   freeEnd,
+  MAX_ANY_ROUTE_POINTS,
+  MAX_BENDS_PIECES,
+  MAX_FLAT_POINTS,
   MAX_ROUTE_POINTS,
   MAX_SHAPED_POINTS,
   routeArrow,
@@ -57,19 +66,29 @@ export const ARROW_RADIUS = 8;
  * colour's index in BRICK_COLORS (bits 2–4, docs/specs/diamond-and-colours.md). */
 export const ARROW_INSTANCE_FLOATS = 14;
 
-/** The kinds of instances: a straight piece, a corner (a quarter circle), a head, nothing. */
+/** The kinds of instances: a straight piece, a corner (a quarter circle), a head, nothing, a
+ * curve's quadratic piece. A head's instance holds its kind in the phase's float (aMore.z), its
+ * scale and its reach in aKind.z and w; a quadratic piece its control point in aMore.xy and its
+ * length in aKind.z. */
 export const KIND_SEGMENT = 0;
 export const KIND_ARC = 1;
 export const KIND_HEAD = 2;
 export const KIND_NONE = 3;
+export const KIND_QUAD = 4;
 
 // The most ranges of instances sent apart in a frame; past them, a range written joins the
 // nearest one
 const MAX_DIRTY_RANGES = 256;
 
-// The most instances an arrow draws: its pieces (one more where its label cuts one in two), its
-// corners and its two heads
-const MAX_INSTANCES = MAX_SHAPED_POINTS * 2 + 3;
+// The most instances an arrow draws: an elbow's pieces (one more where its label cuts one in two)
+// and corners, or a curve's quadratic pieces (QUADS_A_PIECE a cubic piece, a few more where its
+// label cuts them), and its two heads
+const QUADS_A_PIECE = 8;
+
+// The farthest a curve's quadratic pieces stray from it, in board units: a fortieth of a pixel at
+// 100 %, a tenth at 400 %
+const QUAD_TOLERANCE = 0.025;
+const MAX_INSTANCES = Math.max(MAX_SHAPED_POINTS * 2, MAX_BENDS_PIECES * QUADS_A_PIECE + 6) + 3;
 
 /** The space between a label's text and the line cut around it, in board units. */
 export const LABEL_GAP = 4;
@@ -161,14 +180,21 @@ export function arrowTarget(key: string): number | string {
 }
 
 /**
- * strokeWidth, headLength, headHalf
+ * strokeWidth
  *
  * Args:    width: an arrow's (ARROW_THIN or ARROW_THICK)
- * Returns: its line's width, its heads' length and half width, in board units
+ * Returns: its line's width in board units (its heads' sizes are in arrow-heads.ts)
  */
 export const strokeWidth = (width: number): number => BORDER_WIDTHS[width] ?? 1.5;
-export const headLength = (stroke: number): number => 9 + 2 * stroke;
-export const headHalf = (stroke: number): number => 4 + stroke;
+
+/**
+ * headReach
+ *
+ * Args:    head: a head's kind; width: its arrow's
+ * Returns: how far it reaches back from the anchor along the route, in board units (0 for none)
+ */
+export const headReach = (head: number, width: number): number =>
+  (HEAD_REACH[head] ?? 0) * headScale(width);
 
 /**
  * BrickBox
@@ -242,10 +268,17 @@ export interface ArrowEntry {
 // The routing's ends, a route and the instances of one arrow, written in place
 const startEnd = routeEnd();
 const endEnd = routeEnd();
-const routeScratch = new Float64Array(MAX_SHAPED_POINTS * 2);
+const routeScratch = new Float64Array(MAX_ANY_ROUTE_POINTS * 2);
 const scratch = new Float32Array(MAX_INSTANCES * ARROW_INSTANCE_FLOATS);
-const lengths = new Float64Array(MAX_SHAPED_POINTS);
-const radii = new Float64Array(MAX_SHAPED_POINTS);
+const lengths = new Float64Array(MAX_ANY_ROUTE_POINTS);
+const radii = new Float64Array(MAX_ANY_ROUTE_POINTS);
+// A curve flattened (flattenCurve), for its hit test, its label and the rectangle selection
+const flat = new Float64Array(MAX_FLAT_POINTS * 2);
+// A curve's point and direction, written in place
+const onCurve = { x: 0, y: 0 };
+const along2 = { x: 0, y: 0 };
+// A label's cut of a quadratic piece: the places where it crosses the box's edges
+const cuts = new Float64Array(10);
 // The box the line is cut around (minX, minY, maxX, maxY), when cutting, and where a piece
 // enters and leaves it (crossing)
 const cutBox = new Float64Array(4);
@@ -265,8 +298,11 @@ const ROUTE_FLOATS = MAX_ROUTE_POINTS * 2;
 // The slots and the bricks' rectangles held at first; doubled when full
 const FIRST_SLOTS = 64;
 
-// A slot's style bytes: width, dashed, heads
-const STYLE_BYTES = 3;
+// A slot's style bytes: width, dashed, the start's head, the end's head, the route
+const STYLE_BYTES = 5;
+const START_HEAD = 2;
+const END_HEAD = 3;
+const ROUTE = 4;
 
 // A typed array of another length, its values copied
 function resized<T extends Float64Array | Uint8Array | Int32Array | Uint32Array>(
@@ -349,6 +385,9 @@ export class ArrowStore {
   private readonly bends = new Map<number, Float64Array>();
   private readonly longRoutes = new Map<number, Float64Array>();
   private routeData: Float64Array = this.routes;
+  // The polyline the last pathOf() read a slot's line from: its route, or its curve flattened
+  private pathData: Float64Array = this.routes;
+  private pathBase = 0;
   private counts = new Uint8Array(FIRST_SLOTS);
   private firsts = new Int32Array(FIRST_SLOTS);
   private capacities = new Uint8Array(FIRST_SLOTS);
@@ -770,13 +809,14 @@ export class ArrowStore {
       return undefined;
     }
 
-    const base = this.routeBase(slot);
-    const route = this.routeData;
+    const points = this.pathOf(slot);
+    const base = this.pathBase;
+    const route = this.pathData;
     let total = 0;
     let best = Infinity;
     let along = 0;
 
-    for (let i = 0; i < count - 1; i += 1) {
+    for (let i = 0; i < points - 1; i += 1) {
       const x0 = route[base + i * 2] ?? 0;
       const y0 = route[base + i * 2 + 1] ?? 0;
       const x1 = route[base + i * 2 + 2] ?? 0;
@@ -819,9 +859,10 @@ export class ArrowStore {
       return undefined;
     }
 
-    const base = this.routeBase(slot);
+    const points = this.pathOf(slot);
     const point = { x: 0, y: 0 };
-    pointAlong(this.routeData, base, count, at * routeLength(this.routeData, base, count), point);
+    const base = this.pathBase;
+    pointAlong(this.pathData, base, points, at * routeLength(this.pathData, base, points), point);
     return point;
   }
 
@@ -907,7 +948,6 @@ export class ArrowStore {
         continue;
       }
 
-      const base = this.routeBase(slot);
       const label = this.labels.get(slot);
       // A label is part of its arrow's hit area: a point on it is on the arrow
       const distance =
@@ -915,7 +955,7 @@ export class ArrowStore {
         Math.abs(x - label.x) <= label.layout.width / 2 + LABEL_GAP &&
         Math.abs(y - label.y) <= label.layout.height / 2 + LABEL_GAP
           ? 0
-          : routeDistance(this.routeData, base, count, x, y);
+          : this.distanceTo(slot, x, y, nearest);
 
       if (distance <= nearest) {
         nearest = distance;
@@ -943,11 +983,12 @@ export class ArrowStore {
         continue;
       }
 
-      const base = this.routeBase(slot);
-      const route = this.routeData;
+      const points = this.pathOf(slot);
+      const base = this.pathBase;
+      const route = this.pathData;
       let inside = true;
 
-      for (let i = 0; i < count && inside; i += 1) {
+      for (let i = 0; i < points && inside; i += 1) {
         const px = route[base + i * 2] ?? 0;
         const py = route[base + i * 2 + 1] ?? 0;
         inside = px >= rect.minX && px <= rect.maxX && py >= rect.minY && py <= rect.maxY;
@@ -1038,6 +1079,54 @@ export class ArrowStore {
     return key.startsWith('a#') ? this.byId.get(Number(key.slice(2))) : this.byRef.get(key);
   }
 
+  // The polyline a slot's line follows: `pathData` set to its array (its route, or its curve
+  // flattened into a kept array), `pathBase` to its first value; its number of points returned
+  private pathOf(slot: number): number {
+    const base = this.routeBase(slot);
+    const count = this.counts[slot] ?? 0;
+
+    if (this.styles[slot * STYLE_BYTES + ROUTE] === ROUTE_CURVED && count >= 4) {
+      this.pathData = flat;
+      this.pathBase = 0;
+      return flattenCurve(flat, this.routeData, base, count);
+    }
+
+    this.pathData = this.routeData;
+    this.pathBase = base;
+    return count;
+  }
+
+  // The distance from a point to a slot's line, in board units; a curve flattened only when the
+  // point lies within `reach` of its control points' box (which holds the curve)
+  private distanceTo(slot: number, x: number, y: number, reach: number): number {
+    const base = this.routeBase(slot);
+    const count = this.counts[slot] ?? 0;
+
+    if (this.styles[slot * STYLE_BYTES + ROUTE] === ROUTE_CURVED) {
+      const route = this.routeData;
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+
+      for (let i = 0; i < count; i += 1) {
+        const px = route[base + i * 2] ?? 0;
+        const py = route[base + i * 2 + 1] ?? 0;
+        minX = Math.min(minX, px);
+        maxX = Math.max(maxX, px);
+        minY = Math.min(minY, py);
+        maxY = Math.max(maxY, py);
+      }
+
+      if (x < minX - reach || x > maxX + reach || y < minY - reach || y > maxY + reach) {
+        return Infinity;
+      }
+    }
+
+    const points = this.pathOf(slot);
+    return routeDistance(this.pathData, this.pathBase, points, x, y);
+  }
+
   // The key of a slot: its reference, else `a#id`
   private keyOf(slot: number): string {
     return this.refOf.get(slot) ?? arrowKeyOf(this.ids[slot] ?? 0);
@@ -1081,7 +1170,9 @@ export class ArrowStore {
       end: end(1),
       width: this.styles[slot * STYLE_BYTES] ?? 1,
       dashed: this.styles[slot * STYLE_BYTES + 1] === 1,
-      heads: this.styles[slot * STYLE_BYTES + 2] ?? 0,
+      startHead: this.styles[slot * STYLE_BYTES + START_HEAD] ?? HEAD_NONE,
+      endHead: this.styles[slot * STYLE_BYTES + END_HEAD] ?? HEAD_NONE,
+      route: this.styles[slot * STYLE_BYTES + ROUTE] ?? ROUTE_ELBOW,
       bends: Array.from(this.bends.get(slot) ?? []),
       text: this.texts.get(slot) ?? '',
       textSize: this.textSizes[slot] ?? ARROW_TEXT_SIZE,
@@ -1104,7 +1195,9 @@ export class ArrowStore {
 
     this.styles[slot * STYLE_BYTES] = fields.width;
     this.styles[slot * STYLE_BYTES + 1] = fields.dashed ? 1 : 0;
-    this.styles[slot * STYLE_BYTES + 2] = fields.heads;
+    this.styles[slot * STYLE_BYTES + START_HEAD] = fields.startHead;
+    this.styles[slot * STYLE_BYTES + END_HEAD] = fields.endHead;
+    this.styles[slot * STYLE_BYTES + ROUTE] = fields.route;
     this.textSizes[slot] = fields.textSize;
     this.colors[slot] = fields.color;
     this.labelAts[slot] = fields.labelAt;
@@ -1156,7 +1249,10 @@ export class ArrowStore {
     this.places[slot * 4 + 3] = snapshot.y1[i] ?? 0;
     this.styles[slot * STYLE_BYTES] = flags & 16 ? ARROW_THICK : ARROW_THIN;
     this.styles[slot * STYLE_BYTES + 1] = flags & 32 ? 1 : 0;
-    this.styles[slot * STYLE_BYTES + 2] = (flags >> 6) & 3;
+    const heads = snapshot.heads[i] ?? 0;
+    this.styles[slot * STYLE_BYTES + START_HEAD] = heads & 15;
+    this.styles[slot * STYLE_BYTES + END_HEAD] = heads >> 4;
+    this.styles[slot * STYLE_BYTES + ROUTE] = (flags >> 6) & 3;
     const style = snapshot.styles[i] ?? ARROW_TEXT_SIZE;
     this.textSizes[slot] = style & 3;
     this.colors[slot] = (style >> 2) & 7;
@@ -1269,7 +1365,14 @@ export class ArrowStore {
     }
 
     const bends = this.bends.get(slot);
-    const count = routeArrow(routeScratch, startEnd, endEnd, bends, bends ? bends.length >> 1 : 0);
+    const count = routeArrow(
+      routeScratch,
+      startEnd,
+      endEnd,
+      bends,
+      bends ? bends.length >> 1 : 0,
+      this.styles[slot * STYLE_BYTES + ROUTE] ?? ROUTE_ELBOW,
+    );
     this.insets[slot * 2] = startEnd.inset;
     this.insets[slot * 2 + 1] = endEnd.inset;
 
@@ -1277,7 +1380,7 @@ export class ArrowStore {
       let long = this.longRoutes.get(slot);
 
       if (!long) {
-        long = new Float64Array(MAX_SHAPED_POINTS * 2);
+        long = new Float64Array(MAX_ANY_ROUTE_POINTS * 2);
         this.longRoutes.set(slot, long);
       }
 
@@ -1331,19 +1434,21 @@ export class ArrowStore {
 
     label.color = this.colors[slot] ?? 0;
 
-    const base = this.routeBase(slot);
-    const route = this.routeData;
-    const total = routeLength(route, base, count);
-    const heads = this.styles[slot * STYLE_BYTES + 2] ?? 0;
-    const head = headLength(strokeWidth(this.styles[slot * STYLE_BYTES] ?? 1));
+    const points = this.pathOf(slot);
+    const base = this.pathBase;
+    const route = this.pathData;
+    const total = routeLength(route, base, points);
+    const width = this.styles[slot * STYLE_BYTES] ?? 1;
+    const startReach = headReach(this.styles[slot * STYLE_BYTES + START_HEAD] ?? 0, width);
+    const endReach = headReach(this.styles[slot * STYLE_BYTES + END_HEAD] ?? 0, width);
     // The room the label takes along the first and the last segments, and their heads
     const halfAlong = (from: number): number =>
       Math.abs((route[base + from * 2 + 2] ?? 0) - (route[base + from * 2] ?? 0)) >=
       Math.abs((route[base + from * 2 + 3] ?? 0) - (route[base + from * 2 + 1] ?? 0))
         ? label.layout.width / 2
         : label.layout.height / 2;
-    const fromStart = halfAlong(0) + LABEL_GAP + ((heads & HEAD_START) !== 0 ? head : 0);
-    const fromEnd = halfAlong(count - 2) + LABEL_GAP + ((heads & HEAD_END) !== 0 ? head : 0);
+    const fromStart = halfAlong(0) + LABEL_GAP + startReach;
+    const fromEnd = halfAlong(points - 2) + LABEL_GAP + endReach;
     const wanted = (this.labelAts[slot] ?? LABEL_MIDDLE) * total;
     // On a route too short for it, the label lies over the line, which it does not cut
     label.cut = fromStart + fromEnd <= total;
@@ -1351,7 +1456,7 @@ export class ArrowStore {
     label.high = label.cut ? total - fromEnd : total;
     label.length = total;
     const along = Math.min(Math.max(wanted, label.low), label.high);
-    pointAlong(route, base, count, along, label);
+    pointAlong(route, base, points, along, label);
     this.labelEdits += 1;
   }
 
@@ -1569,7 +1674,9 @@ export class ArrowStore {
             this.counts[slot] ?? 0,
             this.styles[slot * STYLE_BYTES] ?? 1,
             this.styles[slot * STYLE_BYTES + 1] === 1,
-            this.styles[slot * STYLE_BYTES + 2] ?? 0,
+            this.styles[slot * STYLE_BYTES + START_HEAD] ?? 0,
+            this.styles[slot * STYLE_BYTES + END_HEAD] ?? 0,
+            this.styles[slot * STYLE_BYTES + ROUTE] ?? ROUTE_ELBOW,
             this.selected.has(slot),
             cut,
             this.colors[slot] ?? 0,
@@ -1728,15 +1835,67 @@ export function sameArrow(a: PageArrow | null, b: PageArrow | null): boolean {
   return a === null || b === null ? a === b : JSON.stringify(a) === JSON.stringify(b);
 }
 
+// The instance being written in `scratch`, and the arrow's place and look it takes: its chunk's
+// corner (positions from it, exact in float32 there and the same whatever the view, the shader
+// adding the chunks between it and the view's, so a pan writes nothing), its line's width, its
+// flags
+let emitted = 0;
+let cellX = 0;
+let cellY = 0;
+let originX = 0;
+let originY = 0;
+let lineWidth = 0;
+let lineFlags = 0;
+
+// An instance written: its kind, its first and second points (a head's second is its direction,
+// not a place), its third (a corner's centre, a quadratic piece's control point), its phase (a
+// head's kind) and two more values (aKind.z and w)
+function put(
+  kind: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  cx: number,
+  cy: number,
+  phase: number,
+  extra: number,
+  extra2: number,
+): void {
+  if (emitted >= MAX_INSTANCES) {
+    return;
+  }
+
+  const at = emitted * ARROW_INSTANCE_FLOATS;
+  scratch[at] = x0 - originX;
+  scratch[at + 1] = y0 - originY;
+  scratch[at + 2] = kind === KIND_HEAD ? x1 : x1 - originX;
+  scratch[at + 3] = kind === KIND_HEAD ? y1 : y1 - originY;
+  scratch[at + 4] = cx - originX;
+  scratch[at + 5] = cy - originY;
+  scratch[at + 6] = phase;
+  scratch[at + 7] = lineWidth;
+  scratch[at + 8] = kind;
+  scratch[at + 9] = lineFlags;
+  scratch[at + 10] = extra;
+  scratch[at + 11] = extra2;
+  scratch[at + 12] = cellX;
+  scratch[at + 13] = cellY;
+  emitted += 1;
+}
+
 // An arrow's instances written into `scratch` from its route (`n` points from `base` in
-// `route`), positions from the origin; their number
+// `route`: an elbow's or a straight line's points, a curve's control points), positions from the
+// origin; their number
 function emit(
   route: Float64Array,
   base: number,
   n: number,
   width: number,
   dashed: boolean,
-  heads: number,
+  startHead: number,
+  endHead: number,
+  routeKind: number,
   selected: boolean,
   cut: boolean,
   color: number,
@@ -1745,64 +1904,85 @@ function emit(
     return 0;
   }
 
-  const stroke = strokeWidth(width);
-  const length = headLength(stroke);
-  const half = headHalf(stroke);
-  const flags = (dashed ? 1 : 0) | (selected ? 2 : 0) | ((color & 7) << 2);
-  const px = (i: number): number => route[base + i * 2] ?? 0;
-  const py = (i: number): number => route[base + i * 2 + 1] ?? 0;
-  // Positions from the corner of the chunk of the arrow's start, that chunk given with them:
-  // exact in float32 there, and the same whatever the view (the shader adds the chunks between
-  // it and the view's), so a pan writes nothing
-  const cellX = Math.floor(px(0) / CHUNK_SIZE);
-  const cellY = Math.floor(py(0) / CHUNK_SIZE);
-  const ox = cellX * CHUNK_SIZE;
-  const oy = cellY * CHUNK_SIZE;
+  const scale = headScale(width);
+  lineWidth = strokeWidth(width);
+  lineFlags = (dashed ? 1 : 0) | (selected ? 2 : 0) | ((color & 7) << 2);
+  cellX = Math.floor((route[base] ?? 0) / CHUNK_SIZE);
+  cellY = Math.floor((route[base + 1] ?? 0) / CHUNK_SIZE);
+  originX = cellX * CHUNK_SIZE;
+  originY = cellY * CHUNK_SIZE;
+  emitted = 0;
+  const startBack = (HEAD_BACK[startHead] ?? 0) * scale;
+  const endBack = (HEAD_BACK[endHead] ?? 0) * scale;
 
-  for (let i = 0; i < n - 1; i += 1) {
-    lengths[i] = Math.abs(px(i + 1) - px(i)) + Math.abs(py(i + 1) - py(i));
+  if (routeKind === ROUTE_CURVED && n >= 4) {
+    emitCurve(route, base, n, startBack, endBack, cut);
+    curveTangent(route, base, 0, 0, onCurve);
+    head(startHead, scale, route[base] ?? 0, route[base + 1] ?? 0, -onCurve.x, -onCurve.y);
+    const last = (n - 1) / 3 - 1;
+    curveTangent(route, base, last, 1, onCurve);
+    const ex = route[base + (n - 1) * 2] ?? 0;
+    const ey = route[base + (n - 1) * 2 + 1] ?? 0;
+    head(endHead, scale, ex, ey, onCurve.x, onCurve.y);
+    return emitted;
   }
 
-  // Each corner's radius; the line drawn short of a head, which covers its end
-  radii[0] = (heads & HEAD_START) !== 0 ? Math.min(length * 0.7, lengths[0] ?? 0) : 0;
-  radii[n - 1] = (heads & HEAD_END) !== 0 ? Math.min(length * 0.7, lengths[n - 2] ?? 0) : 0;
+  emitPolyline(route, base, n, startBack, endBack, cut);
+  const px = (i: number): number => route[base + i * 2] ?? 0;
+  const py = (i: number): number => route[base + i * 2 + 1] ?? 0;
+  // A head points along the route's first or last segment, out of it
+  const pointing = (tip: number, from: number): boolean => {
+    const span = Math.hypot(px(tip) - px(from), py(tip) - py(from));
+    onCurve.x = span > 0 ? (px(tip) - px(from)) / span : 0;
+    onCurve.y = span > 0 ? (py(tip) - py(from)) / span : 0;
+    return span > 0;
+  };
+
+  if (pointing(0, 1)) {
+    head(startHead, scale, px(0), py(0), onCurve.x, onCurve.y);
+  }
+
+  if (pointing(n - 1, n - 2)) {
+    head(endHead, scale, px(n - 1), py(n - 1), onCurve.x, onCurve.y);
+  }
+
+  return emitted;
+}
+
+// A head's instance: its tip, the way it points (out of the line), its kind, its scale and its
+// reach (the quad the shader draws it in); none for HEAD_NONE
+function head(kind: number, scale: number, x: number, y: number, dx: number, dy: number): void {
+  if (kind !== HEAD_NONE && (dx !== 0 || dy !== 0)) {
+    put(KIND_HEAD, x, y, dx, dy, x, y, kind, scale, (HEAD_REACH[kind] ?? 0) * scale);
+  }
+}
+
+// An elbow's or a straight line's pieces and rounded corners, short of its heads' backs, cut
+// around its label
+function emitPolyline(
+  route: Float64Array,
+  base: number,
+  n: number,
+  startBack: number,
+  endBack: number,
+  cut: boolean,
+): void {
+  const px = (i: number): number => route[base + i * 2] ?? 0;
+  const py = (i: number): number => route[base + i * 2 + 1] ?? 0;
+
+  for (let i = 0; i < n - 1; i += 1) {
+    lengths[i] = Math.hypot(px(i + 1) - px(i), py(i + 1) - py(i));
+  }
+
+  // Each corner's radius; the line drawn short of a head's back
+  radii[0] = Math.min(startBack, lengths[0] ?? 0);
+  radii[n - 1] = Math.min(endBack, lengths[n - 2] ?? 0);
 
   for (let i = 1; i < n - 1; i += 1) {
     radii[i] = Math.min(ARROW_RADIUS, (lengths[i - 1] ?? 0) / 2, (lengths[i] ?? 0) / 2);
   }
 
-  let count = 0;
   let along = 0;
-  const put = (
-    kind: number,
-    x0: number,
-    y0: number,
-    x1: number,
-    y1: number,
-    cx: number,
-    cy: number,
-    phase: number,
-    extra: number,
-    extra2: number,
-  ): void => {
-    const at = count * ARROW_INSTANCE_FLOATS;
-    scratch[at] = x0 - ox;
-    scratch[at + 1] = y0 - oy;
-    // A head's second pair is its direction, not a place
-    scratch[at + 2] = kind === KIND_HEAD ? x1 : x1 - ox;
-    scratch[at + 3] = kind === KIND_HEAD ? y1 : y1 - oy;
-    scratch[at + 4] = cx - ox;
-    scratch[at + 5] = cy - oy;
-    scratch[at + 6] = phase;
-    scratch[at + 7] = stroke;
-    scratch[at + 8] = kind;
-    scratch[at + 9] = flags;
-    scratch[at + 10] = extra;
-    scratch[at + 11] = extra2;
-    scratch[at + 12] = cellX;
-    scratch[at + 13] = cellY;
-    count += 1;
-  };
 
   for (let i = 0; i < n - 1; i += 1) {
     const segment = lengths[i] ?? 0;
@@ -1877,29 +2057,243 @@ function emit(
       }
     }
   }
+}
 
-  // The heads: a filled triangle, its tip on the end, pointing out along the route
-  const head = (tip: number, from: number): void => {
-    const tx = px(tip);
-    const ty = py(tip);
-    const span = Math.abs(tx - px(from)) + Math.abs(ty - py(from));
+// The place along a curve's cubic piece `distance` away from its start (or its end, `fromEnd`),
+// in a straight line: found by halving, the piece's ends near a head being nearly straight
+function placeAt(
+  route: Float64Array,
+  base: number,
+  piece: number,
+  distance: number,
+  fromEnd: boolean,
+): number {
+  const at = base + (fromEnd ? piece * 6 + 6 : piece * 6);
+  const x = route[at] ?? 0;
+  const y = route[at + 1] ?? 0;
+  let low = 0;
+  let high = 1;
 
-    if (span <= 0) {
-      return;
+  for (let k = 0; k < 24; k += 1) {
+    const mid = (low + high) / 2;
+    curvePoint(route, base, piece, fromEnd ? 1 - mid : mid, onCurve);
+
+    if (Math.hypot(onCurve.x - x, onCurve.y - y) < distance) {
+      low = mid;
+    } else {
+      high = mid;
+    }
+  }
+
+  return fromEnd ? 1 - high : high;
+}
+
+// A curve's quadratic pieces: each cubic piece, short of the heads' backs at the curve's ends,
+// as two to eight quadratics (as many as keep them within QUAD_TOLERANCE of it), cut around
+// the label
+function emitCurve(
+  route: Float64Array,
+  base: number,
+  n: number,
+  startBack: number,
+  endBack: number,
+  cut: boolean,
+): void {
+  const pieces = (n - 1) / 3;
+  let along = 0;
+
+  for (let piece = 0; piece < pieces; piece += 1) {
+    const from = piece === 0 && startBack > 0 ? placeAt(route, base, 0, startBack, false) : 0;
+    const to = piece === pieces - 1 && endBack > 0 ? placeAt(route, base, piece, endBack, true) : 1;
+
+    if (to - from <= 1e-4) {
+      continue;
     }
 
-    put(KIND_HEAD, tx, ty, (tx - px(from)) / span, (ty - py(from)) / span, 0, 0, 0, half, length);
-  };
+    // As many quadratics as keep them within QUAD_TOLERANCE: a cubic made one quadratic strays
+    // by √3 / 36 × |P3 − 3 P2 + 3 P1 − P0|, a k-th of it by that over k³
+    const at = base + piece * 6;
+    const v = (k: number): number => route[at + k] ?? 0;
+    const third = Math.hypot(v(6) - 3 * v(4) + 3 * v(2) - v(0), v(7) - 3 * v(5) + 3 * v(3) - v(1));
+    const stray = (Math.sqrt(3) / 36) * third * (to - from) ** 3;
+    const quads = Math.min(
+      Math.max(Math.ceil(Math.cbrt(stray / QUAD_TOLERANCE)), 2),
+      QUADS_A_PIECE,
+    );
 
-  if ((heads & HEAD_START) !== 0) {
-    head(0, 1);
+    for (let q = 0; q < quads; q += 1) {
+      const a = from + ((to - from) * q) / quads;
+      const b = from + ((to - from) * (q + 1)) / quads;
+      const span = b - a;
+      // The cubic between a and b (its ends and their handles from the derivative), made a
+      // quadratic whose control point is the mean of its handles' ends pushed out
+      curvePoint(route, base, piece, a, onCurve);
+      const ax = onCurve.x;
+      const ay = onCurve.y;
+      curvePoint(route, base, piece, b, along2);
+      const bx = along2.x;
+      const by = along2.y;
+      const h1x = ax + (span / 3) * derivative(route, at, a, 0);
+      const h1y = ay + (span / 3) * derivative(route, at, a, 1);
+      const h2x = bx - (span / 3) * derivative(route, at, b, 0);
+      const h2y = by - (span / 3) * derivative(route, at, b, 1);
+      const qx = (3 * (h1x + h2x) - (ax + bx)) / 4;
+      const qy = (3 * (h1y + h2y) - (ay + by)) / 4;
+      along = emitQuad(ax, ay, qx, qy, bx, by, along, cut);
+    }
+  }
+}
+
+// A cubic piece's derivative at t along an axis (0 for x, 1 for y), its points from `at`
+function derivative(route: Float64Array, at: number, t: number, axis: number): number {
+  const v = (k: number): number => route[at + k * 2 + axis] ?? 0;
+  const u = 1 - t;
+  return 3 * u * u * (v(1) - v(0)) + 6 * u * t * (v(2) - v(1)) + 3 * t * t * (v(3) - v(2));
+}
+
+// A quadratic piece's point at t along an axis
+function quadAt(a: number, q: number, c: number, t: number): number {
+  const u = 1 - t;
+  return u * u * a + 2 * u * t * q + t * t * c;
+}
+
+// A quadratic piece written, from (ax, ay) to (cx, cy) through the control (qx, qy), its dash's
+// phase `along`; around the label's box when cut (the parts outside it, split where the piece
+// crosses its edges); the phase after it returned
+function emitQuad(
+  ax: number,
+  ay: number,
+  qx: number,
+  qy: number,
+  cx: number,
+  cy: number,
+  along: number,
+  cut: boolean,
+): number {
+  const chord = Math.hypot(cx - ax, cy - ay);
+  const length = (2 * chord + Math.hypot(qx - ax, qy - ay) + Math.hypot(cx - qx, cy - qy)) / 3;
+  let count = 0;
+
+  if (cut) {
+    // Where the piece crosses each edge's line: the roots of a quadratic in t, within (0, 1)
+    for (let edge = 0; edge < 4; edge += 1) {
+      const axis = edge & 1;
+      const p0 = axis === 0 ? ax : ay;
+      const p1 = axis === 0 ? qx : qy;
+      const p2 = axis === 0 ? cx : cy;
+      const value = cutBox[edge] ?? 0;
+      const a = p0 - 2 * p1 + p2;
+      const b = 2 * (p1 - p0);
+      const c = p0 - value;
+
+      if (Math.abs(a) < 1e-9) {
+        if (Math.abs(b) > 1e-9) {
+          count = addCut(count, -c / b);
+        }
+
+        continue;
+      }
+
+      const disc = b * b - 4 * a * c;
+
+      if (disc >= 0) {
+        const root = Math.sqrt(disc);
+        count = addCut(count, (-b - root) / (2 * a));
+        count = addCut(count, (-b + root) / (2 * a));
+      }
+    }
   }
 
-  if ((heads & HEAD_END) !== 0) {
-    head(n - 1, n - 2);
+  // The parts between the cuts, those outside the box written, joined when in turn
+  let partFrom = 0;
+  let previous = 0;
+  let outside = false;
+
+  for (let k = 0; k <= count; k += 1) {
+    const next = k < count ? (cuts[k] ?? 1) : 1;
+    const middle = (previous + next) / 2;
+    const mx = quadAt(ax, qx, cx, middle);
+    const my = quadAt(ay, qy, cy, middle);
+    const out =
+      !cut ||
+      mx < (cutBox[0] ?? 0) ||
+      mx > (cutBox[2] ?? 0) ||
+      my < (cutBox[1] ?? 0) ||
+      my > (cutBox[3] ?? 0);
+
+    if (out && !outside) {
+      partFrom = previous;
+    }
+
+    if (!out && outside) {
+      quadPart(ax, ay, qx, qy, cx, cy, partFrom, previous, along, length);
+    }
+
+    outside = out;
+    previous = next;
   }
 
-  return count;
+  if (outside) {
+    quadPart(ax, ay, qx, qy, cx, cy, partFrom, 1, along, length);
+  }
+
+  return along + length;
+}
+
+// A cut at t kept, in order, when within (0, 1); the cuts' number returned
+function addCut(count: number, t: number): number {
+  if (!(t > 1e-6 && t < 1 - 1e-6) || count >= cuts.length) {
+    return count;
+  }
+
+  let k = count;
+
+  while (k > 0 && (cuts[k - 1] ?? 0) > t) {
+    cuts[k] = cuts[k - 1] ?? 0;
+    k -= 1;
+  }
+
+  cuts[k] = t;
+  return count + 1;
+}
+
+// The part of a quadratic piece from t0 to t1 written: a quadratic again (its control point from
+// the tangent at t0), or a straight piece when it has no bend
+function quadPart(
+  ax: number,
+  ay: number,
+  qx: number,
+  qy: number,
+  cx: number,
+  cy: number,
+  t0: number,
+  t1: number,
+  along: number,
+  length: number,
+): void {
+  const sx = quadAt(ax, qx, cx, t0);
+  const sy = quadAt(ay, qy, cy, t0);
+  const ex = quadAt(ax, qx, cx, t1);
+  const ey = quadAt(ay, qy, cy, t1);
+  const span = t1 - t0;
+
+  if (Math.hypot(ex - sx, ey - sy) <= MIN_PART) {
+    return;
+  }
+
+  // The derivative at t0, halved and scaled to the part
+  const kx = sx + span * ((1 - t0) * (qx - ax) + t0 * (cx - qx));
+  const ky = sy + span * ((1 - t0) * (qy - ay) + t0 * (cy - qy));
+  const chord = Math.hypot(ex - sx, ey - sy);
+  // The control point's distance from the chord: under a hundredth of a unit, a straight piece
+  const bend = Math.abs((kx - sx) * (ey - sy) - (ky - sy) * (ex - sx)) / chord;
+  const phase = along + t0 * length;
+
+  if (bend < 0.01) {
+    put(KIND_SEGMENT, sx, sy, ex, ey, 0, 0, phase, 0, 0);
+  } else {
+    put(KIND_QUAD, sx, sy, ex, ey, kx, ky, phase, span * length, 0);
+  }
 }
 
 // Where a piece from (sx, sy) along (dx, dy), `piece` long, enters and leaves the cut box, as
@@ -2003,9 +2397,10 @@ function routeDistance(
     const y0 = route[base + i * 2 + 1] ?? 0;
     const x1 = route[base + i * 2 + 2] ?? 0;
     const y1 = route[base + i * 2 + 3] ?? 0;
-    const cx = Math.min(Math.max(x, Math.min(x0, x1)), Math.max(x0, x1));
-    const cy = Math.min(Math.max(y, Math.min(y0, y1)), Math.max(y0, y1));
-    nearest = Math.min(nearest, Math.hypot(x - cx, y - cy));
+    const span = (x1 - x0) ** 2 + (y1 - y0) ** 2;
+    const t =
+      span > 0 ? Math.min(Math.max(((x - x0) * (x1 - x0) + (y - y0) * (y1 - y0)) / span, 0), 1) : 0;
+    nearest = Math.min(nearest, Math.hypot(x - (x0 + (x1 - x0) * t), y - (y0 + (y1 - y0) * t)));
   }
 
   return nearest;

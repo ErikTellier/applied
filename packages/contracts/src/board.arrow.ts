@@ -1,20 +1,23 @@
-// The arrow (docs/specs/arrows.md): an elbow line from one end to the other, each end anchored to
-// a place along one side of a brick or free on the board; a width, a dash, a head at either end.
+// The arrow (docs/specs/arrows.md): a line from one end to the other, each end anchored to a place
+// along one side of a brick or free on the board; a width, a dash, a head of one of fourteen kinds
+// at either end, and a route: elbow, straight or curved (docs/specs/arrow-heads-and-curves.md).
 // Its route is never stored: the front computes it from the ends. The arrows of a board are
 // baked together into one snapshot (an arrow spans any distance, so the chunks, bound to bricks
 // that overhang them by at most a brick's side, cannot hold them), read once by the page.
 //
-// The snapshot, version 4: a header of 16 bytes (the magic "ARW1", the version, the count of
+// The snapshot, version 5: a header of 16 bytes (the magic "ARW1", the version, the count of
 // arrows, the count of bends of them all, uint32 little-endian), then the columns of `count`
 // values: the ids, the start's and the end's bricks (uint32, 0 for a free end), the ends' places
 // x0, y0, x1, y1, places along their sides at0, at1 and the labels' places along the routes
 // (float32); the texts' offsets (uint32, count + 1 of them: text i is the bytes from offset i to
 // offset i + 1); every arrow's bends in turn (float32 x, y); the number of bends of each arrow
 // (uint8), the flags (uint8: the start's side bits 0–1, the end's bits 2–3, thick bit 4, dashed
-// bit 5, heads bits 6–7) and the styles (uint8: the text's size bits 0–1, the colour bits 2–4,
-// docs/specs/diamond-and-colours.md); then the texts, one block of UTF-8. 47 bytes an arrow, 8 a
-// bend and the texts' bytes; the wider columns first, so each stays aligned. Version 3 is the
-// same layout, its colour bits always 0, so it is read as arrows in Ink. Version 2 (no label: 38 bytes an arrow, the bends after the places) and version 1 (a header of
+// bit 5, the route bits 6–7), the styles (uint8: the text's size bits 0–1, the colour bits 2–4,
+// docs/specs/diamond-and-colours.md) and the heads (uint8: the start's kind bits 0–3, the end's
+// bits 4–7); then the texts, one block of UTF-8. 48 bytes an arrow, 8 a bend and the texts'
+// bytes; the wider columns first, so each stays aligned. Version 4 has no heads column, its flags'
+// bits 6–7 holding a head at the start and at the end (read as Arrow heads, the route an elbow);
+// version 3 is version 4 with its colour bits always 0, so it is read as arrows in Ink. Version 2 (no label: 38 bytes an arrow, the bends after the places) and version 1 (a header of
 // 12 bytes, three segment offsets an arrow instead of the bends) are still read, their arrows
 // without a label (docs/specs/arrow-text.md), version 1's without bends
 // (docs/specs/arrow-shaping.md).
@@ -25,9 +28,35 @@ export const SIDE_E = 1;
 export const SIDE_S = 2;
 export const SIDE_W = 3;
 
-/** The heads, as bits: one at the start, one at the end. */
-export const HEAD_START = 1;
-export const HEAD_END = 2;
+/** The heads an end may have, by value (docs/specs/arrow-heads-and-curves.md): none; the arrows
+ * (a filled triangle, an open "V", a hollow triangle); the shapes (a filled and a hollow diamond,
+ * a dot, a circle, a bar); the data model's (a crow's foot, and its cardinalities). */
+export const HEAD_NONE = 0;
+export const HEAD_ARROW = 1;
+export const HEAD_OPEN_ARROW = 2;
+export const HEAD_TRIANGLE = 3;
+export const HEAD_DIAMOND = 4;
+export const HEAD_OPEN_DIAMOND = 5;
+export const HEAD_DOT = 6;
+export const HEAD_CIRCLE = 7;
+export const HEAD_BAR = 8;
+export const HEAD_MANY = 9;
+export const HEAD_ONE = 10;
+export const HEAD_ZERO_OR_ONE = 11;
+export const HEAD_ONE_OR_MANY = 12;
+export const HEAD_ZERO_OR_MANY = 13;
+
+/** How many kinds of heads there are: a head is 0 to HEAD_KINDS - 1. */
+export const HEAD_KINDS = 14;
+
+/** The routes an arrow may take, by value: right angles (the default), one straight line, a
+ * smooth curve. */
+export const ROUTE_ELBOW = 0;
+export const ROUTE_STRAIGHT = 1;
+export const ROUTE_CURVED = 2;
+
+/** How many routes there are: a route is 0 to ROUTES - 1. */
+export const ROUTES = 3;
 
 /** The widths an arrow may have, by value (the bricks' border values): thin, thick. */
 export const ARROW_THIN = 1;
@@ -45,14 +74,17 @@ export const MAX_BENDS = 16;
 /** The first four bytes of a snapshot: "ARW1" in ASCII. */
 export const ARROWS_MAGIC = 'ARW1';
 
-/** The version of the snapshot's format this codec writes (it reads versions 3, 2 and 1 too). */
-export const ARROWS_VERSION = 4;
+/** The version of the snapshot's format this codec writes (it reads versions 4 to 1 too). */
+export const ARROWS_VERSION = 5;
 
 /** The size of a snapshot's header. */
 export const ARROWS_HEADER_BYTES = 16;
 
 /** The size of one arrow across the columns, its bends and its text apart. */
-export const ARROW_BYTES = 47;
+export const ARROW_BYTES = 48;
+
+// Versions 3 and 4: an arrow's size (no heads column)
+const V4_ARROW_BYTES = 47;
 
 /** The size of one bend. */
 export const BEND_BYTES = 8;
@@ -86,9 +118,10 @@ export interface ArrowEnd<B = number | null> {
  * ArrowFields
  *
  * Usage:  an arrow's values: its two ends, its width (ARROW_THIN or ARROW_THICK), whether it is
- * dashed, its heads (HEAD_START | HEAD_END bits) and its bends: the inner corners of a route
- * shaped by hand, x then y, from the start to the end (MAX_BENDS at most); none for the route the
- * page computes from the ends alone. Its label (docs/specs/arrow-text.md): its text (empty for
+ * dashed, the head at its start and at its end (HEAD_NONE to HEAD_ZERO_OR_MANY), its route
+ * (ROUTE_ELBOW, ROUTE_STRAIGHT or ROUTE_CURVED) and its bends: the inner corners of an elbow
+ * shaped by hand, or the points a curve passes through, x then y, from the start to the end
+ * (MAX_BENDS at most); none for the route the page computes from the ends alone. Its label (docs/specs/arrow-text.md): its text (empty for
  * none), the text's size (index in TEXT_SIZES) and its place along the route, 0 at the start to 1
  * at the end, by length. Its colour (docs/specs/diamond-and-colours.md): an index in BRICK_COLORS,
  * for its line, its heads and its label.
@@ -98,7 +131,9 @@ export interface ArrowFields<B = number | null> {
   end: ArrowEnd<B>;
   width: number;
   dashed: boolean;
-  heads: number;
+  startHead: number;
+  endHead: number;
+  route: number;
   bends: number[];
   text: string;
   textSize: number;
@@ -165,6 +200,7 @@ export function encodeArrows(ids: readonly number[], arrows: readonly ArrowField
     columns.at1[i] = arrow.end.at;
     columns.labelAt[i] = arrow.labelAt;
     columns.styles[i] = arrowStyleOf(arrow.textSize, arrow.color);
+    columns.heads[i] = arrowHeadsOf(arrow.startHead, arrow.endHead);
     columns.textOffsets[i] = textAt;
     const text = texts[i] ?? new Uint8Array(0);
     columns.textBytes.set(text, textAt);
@@ -191,7 +227,7 @@ export function encodeArrows(ids: readonly number[], arrows: readonly ArrowField
       ((arrow.end.side & 3) << 2) |
       (arrow.width === ARROW_THICK ? 16 : 0) |
       (arrow.dashed ? 32 : 0) |
-      ((arrow.heads & 3) << 6);
+      ((arrow.route & 3) << 6);
   }
 
   return new Uint8Array(buffer);
@@ -224,7 +260,8 @@ export function decodeArrows(bytes: Uint8Array): Arrows {
  * Usage:  a snapshot's arrows as its columns, `count` values each (views on one buffer): ids,
  * ends' bricks (0 for a free end), places, places along the sides, flags; every arrow's bends in
  * turn (x then y), each arrow's number of bends and the index of its first one; the labels'
- * places along the routes, styles (the text's size and the colour) and texts (offsets, count + 1, into one block of UTF-8).
+ * places along the routes, styles (the text's size and the colour), heads (the start's kind and
+ * the end's) and texts (offsets, count + 1, into one block of UTF-8).
  */
 export interface ArrowColumns {
   count: number;
@@ -243,6 +280,7 @@ export interface ArrowColumns {
   flags: Uint8Array;
   labelAt: Float32Array;
   styles: Uint8Array;
+  heads: Uint8Array;
   textOffsets: Uint32Array;
   textBytes: Uint8Array;
 }
@@ -278,7 +316,7 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
       throw new RangeError('An arrows snapshot of the wrong length');
     }
 
-    return v1ColumnsOf(buffer, count);
+    return withHeadBits(v1ColumnsOf(buffer, count));
   }
 
   const bendCount = header.getUint32(12, true);
@@ -291,11 +329,12 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
       throw new RangeError('An arrows snapshot of the wrong length');
     }
 
-    return withFirsts(v2ColumnsOf(buffer, count, bendCount), bendCount);
+    return withHeadBits(withFirsts(v2ColumnsOf(buffer, count, bendCount), bendCount));
   }
 
   // The texts' length is the last offset, read before the columns are laid out
-  const fixed = ARROWS_HEADER_BYTES + count * ARROW_BYTES + 4 + bendCount * BEND_BYTES;
+  const arrowBytes = version >= 5 ? ARROW_BYTES : V4_ARROW_BYTES;
+  const fixed = ARROWS_HEADER_BYTES + count * arrowBytes + 4 + bendCount * BEND_BYTES;
   // The last of the texts' offsets, after ten columns of 4 bytes and count offsets
   const lastOffset = ARROWS_HEADER_BYTES + count * 44;
 
@@ -309,7 +348,7 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
     throw new RangeError('An arrows snapshot of the wrong length');
   }
 
-  const columns = columnsOf(buffer, count, bendCount, textLength);
+  const columns = columnsOf(buffer, count, bendCount, textLength, version >= 5);
 
   for (let i = 0; i < count; i += 1) {
     const from = columns.textOffsets[i] ?? 0;
@@ -320,7 +359,22 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
     }
   }
 
-  return withFirsts(columns, bendCount);
+  const checked = withFirsts(columns, bendCount);
+  return version >= 5 ? checked : withHeadBits(checked);
+}
+
+// A snapshot of version 4 or before: its flags' bits 6–7, a head at the start and at the end,
+// turned into Arrow heads in the heads' column, and its route an elbow
+function withHeadBits(columns: ArrowColumns): ArrowColumns {
+  const { count, flags, heads } = columns;
+
+  for (let i = 0; i < count; i += 1) {
+    const bits = (flags[i] ?? 0) >> 6;
+    heads[i] = arrowHeadsOf(bits & 1 ? HEAD_ARROW : HEAD_NONE, bits & 2 ? HEAD_ARROW : HEAD_NONE);
+    flags[i] = (flags[i] ?? 0) & 63;
+  }
+
+  return columns;
 }
 
 // The index of each arrow's first bend, checked against the bends' count
@@ -382,7 +436,9 @@ export function arrowAt(columns: ArrowColumns, i: number): ArrowFields {
     },
     width: flags & 16 ? ARROW_THICK : ARROW_THIN,
     dashed: (flags & 32) !== 0,
-    heads: (flags >> 6) & 3,
+    startHead: (columns.heads[i] ?? 0) & 15,
+    endHead: (columns.heads[i] ?? 0) >> 4,
+    route: (flags >> 6) & 3,
     bends: Array.from(bendsOf(columns, i)),
     text: textOf(columns, i),
     textSize: (columns.styles[i] ?? ARROW_TEXT_SIZE) & 3,
@@ -402,6 +458,16 @@ export function arrowStyleOf(textSize: number, color: number): number {
 }
 
 /**
+ * arrowHeadsOf
+ *
+ * Args:    startHead, endHead: the heads' kinds, HEAD_NONE to HEAD_ZERO_OR_MANY
+ * Returns: the two packed in an arrow's heads byte: the start's in bits 0–3, the end's in 4–7
+ */
+export function arrowHeadsOf(startHead: number, endHead: number): number {
+  return (startHead & 15) | ((endHead & 15) << 4);
+}
+
+/**
  * bendsOf
  *
  * Args:    columns: a snapshot's; i: an arrow's index in them
@@ -413,12 +479,14 @@ export function bendsOf(columns: ArrowColumns, i: number): Float32Array {
 }
 
 // The columns of a snapshot of `count` arrows, `bendCount` bends and `textLength` bytes of
-// texts, as views on its buffer
+// texts, as views on its buffer; a snapshot before version 5 has no heads column (made here, to
+// be filled from its flags)
 function columnsOf(
   buffer: ArrayBuffer,
   count: number,
   bendCount: number,
   textLength: number,
+  withHeads = true,
 ): ArrowColumns {
   let offset = ARROWS_HEADER_BYTES;
   const take = <T>(make: (at: number) => T, bytes: number): T => {
@@ -443,6 +511,9 @@ function columnsOf(
     bendCounts: take((at) => new Uint8Array(buffer, at, count), count),
     flags: take((at) => new Uint8Array(buffer, at, count), count),
     styles: take((at) => new Uint8Array(buffer, at, count), count),
+    heads: withHeads
+      ? take((at) => new Uint8Array(buffer, at, count), count)
+      : new Uint8Array(count),
     textBytes: take((at) => new Uint8Array(buffer, at, textLength), textLength),
     bendFirsts: new Uint32Array(count),
     count,
@@ -480,10 +551,11 @@ function v2ColumnsOf(buffer: ArrayBuffer, count: number, bendCount: number): Arr
 // The label columns of a snapshot written before labels: none, each at the middle
 function noLabels(
   count: number,
-): Pick<ArrowColumns, 'labelAt' | 'styles' | 'textOffsets' | 'textBytes'> {
+): Pick<ArrowColumns, 'labelAt' | 'styles' | 'heads' | 'textOffsets' | 'textBytes'> {
   return {
     labelAt: new Float32Array(count).fill(LABEL_MIDDLE),
     styles: new Uint8Array(count).fill(ARROW_TEXT_SIZE),
+    heads: new Uint8Array(count),
     textOffsets: new Uint32Array(count + 1),
     textBytes: new Uint8Array(0),
   };

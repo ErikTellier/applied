@@ -1,4 +1,4 @@
-// The arrow (docs/specs/arrows.md, arrow-shaping.md, arrow-text.md): its snapshot encoded and decoded as it was, and its changes
+// The arrow (docs/specs/arrows.md, arrow-shaping.md, arrow-text.md, arrow-heads-and-curves.md): its snapshot encoded and decoded as it was, and its changes
 // checked as the bricks' are: within the limits they pass, places rounded to the chunks' step;
 // out of them they fail, naming the field.
 import {
@@ -10,8 +10,14 @@ import {
   BEND_BYTES,
   decodeArrows,
   encodeArrows,
-  HEAD_END,
+  HEAD_ARROW,
+  HEAD_NONE,
+  HEAD_ONE,
+  HEAD_ZERO_OR_MANY,
   LABEL_MIDDLE,
+  ROUTE_CURVED,
+  ROUTE_ELBOW,
+  ROUTE_STRAIGHT,
   SIDE_E,
   SIDE_W,
   type ArrowFields,
@@ -23,7 +29,9 @@ const anchored: ArrowFields = {
   end: { brick: 4_000_000, side: SIDE_W, at: 0.25, x: 600, y: 18 },
   width: ARROW_THIN,
   dashed: false,
-  heads: HEAD_END,
+  startHead: HEAD_NONE,
+  endHead: HEAD_ARROW,
+  route: ROUTE_ELBOW,
   bends: [450, 36, 450, 18],
   text: 'HTTPS é',
   textSize: 2,
@@ -36,7 +44,9 @@ const free: ArrowFields = {
   end: { brick: null, side: 0, at: 0, x: 2000, y: -4000.25 },
   width: ARROW_THICK,
   dashed: true,
-  heads: 3,
+  startHead: HEAD_ONE,
+  endHead: HEAD_ZERO_OR_MANY,
+  route: ROUTE_CURVED,
   bends: [],
   text: '',
   textSize: ARROW_TEXT_SIZE,
@@ -59,7 +69,7 @@ const refused = (changes: unknown): string | undefined => {
 };
 
 describe('the arrows snapshot', () => {
-  it('decodes the arrows encoded, 47 bytes an arrow, 8 a bend and the texts', () => {
+  it('decodes the arrows encoded, 48 bytes an arrow, 8 a bend and the texts', () => {
     const bytes = encodeArrows([3, 9, 11], [anchored, free, anchored]);
     const text = new TextEncoder().encode(anchored.text).byteLength;
 
@@ -85,7 +95,16 @@ describe('the arrows snapshot', () => {
 
     expect(decodeArrows(new Uint8Array(buffer))).toMatchObject({
       ids: [7],
-      arrows: [{ start: { side: 1, x: 300 }, end: { side: 3 }, heads: 2, bends: [] }],
+      arrows: [
+        {
+          start: { side: 1, x: 300 },
+          end: { side: 3 },
+          startHead: HEAD_NONE,
+          endHead: HEAD_ARROW,
+          route: ROUTE_ELBOW,
+          bends: [],
+        },
+      ],
     });
   });
 
@@ -111,7 +130,9 @@ describe('the arrows snapshot', () => {
       arrows: [
         {
           start: { side: 1, x: 300 },
-          heads: 2,
+          startHead: HEAD_NONE,
+          endHead: HEAD_ARROW,
+          route: ROUTE_ELBOW,
           bends: [50, 60],
           text: '',
           textSize: ARROW_TEXT_SIZE,
@@ -119,6 +140,32 @@ describe('the arrows snapshot', () => {
         },
       ],
     });
+  });
+
+  it('reads a straight arrow and every head in its heads byte', () => {
+    const arrows = Array.from({ length: 14 }, (_, head) => ({
+      ...free,
+      startHead: 13 - head,
+      endHead: head,
+      route: ROUTE_STRAIGHT,
+    }));
+    const ids = arrows.map((_, i) => i + 1);
+
+    expect(decodeArrows(encodeArrows(ids, arrows))).toEqual({ ids, arrows });
+  });
+
+  it('reads a batch still carrying heads (a page opened before) as Arrow heads', () => {
+    expect(
+      parseChanges({
+        changes: [
+          { op: 'update', kind: 'arrow', id: 5, fields: { heads: 1 } },
+          { op: 'update', kind: 'arrow', id: 6, fields: { heads: 3, endHead: HEAD_ONE } },
+        ],
+      }),
+    ).toMatchObject([
+      { fields: { startHead: HEAD_ARROW, endHead: HEAD_NONE } },
+      { fields: { startHead: HEAD_ARROW, endHead: HEAD_ONE } },
+    ]);
   });
 
   it('refuses a snapshot whose texts do not add up', () => {
@@ -210,6 +257,8 @@ describe('arrow changes', () => {
 
     expect(refused(create({ ...anchored, width: 0 }))).toBe('0.arrow.width');
     expect(refused(create({ ...anchored, heads: 4 }))).toBe('0.arrow.heads');
+    expect(refused(create({ ...anchored, endHead: 14 }))).toBe('0.arrow.endHead');
+    expect(refused(create({ ...anchored, route: 3 }))).toBe('0.arrow.route');
     expect(refused(create({ ...anchored, start: { ...anchored.start, side: 4 } }))).toBe(
       '0.arrow.start.side',
     );

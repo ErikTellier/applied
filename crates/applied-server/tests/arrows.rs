@@ -10,7 +10,8 @@ mod common;
 use std::sync::{Arc, LazyLock};
 
 use applied_contracts::arrow::{
-    ARROW_TEXT_SIZE, ArrowEnd, ArrowFields, HEAD_END, LABEL_MIDDLE, SIDE_E, SIDE_W, decode_arrows,
+    ARROW_TEXT_SIZE, ArrowEnd, ArrowFields, HEAD_ARROW, HEAD_NONE, HEAD_ZERO_OR_MANY, LABEL_MIDDLE,
+    ROUTE_CURVED, ROUTE_ELBOW, SIDE_E, SIDE_W, decode_arrows,
 };
 use applied_contracts::brick::Bricks;
 use applied_server::http::App;
@@ -50,7 +51,9 @@ fn arrow(from: Value, to: Value) -> Value {
         "end": { "brick": to, "side": SIDE_W, "at": 0.5, "x": 400, "y": 30 },
         "width": 1,
         "dashed": false,
-        "heads": HEAD_END,
+        "startHead": HEAD_NONE,
+        "endHead": HEAD_ARROW,
+        "route": ROUTE_ELBOW,
         "bends": [],
         "text": "",
         "textSize": ARROW_TEXT_SIZE,
@@ -74,7 +77,9 @@ fn arrow_fields(from: Option<u64>, to: Option<u64>) -> ArrowFields {
         end: end(to, SIDE_W, 400.0),
         width: 1,
         dashed: false,
-        heads: HEAD_END,
+        start_head: HEAD_NONE,
+        end_head: HEAD_ARROW,
+        route: ROUTE_ELBOW,
         bends: Vec::new(),
         text: String::new(),
         text_size: ARROW_TEXT_SIZE,
@@ -106,7 +111,9 @@ fn saves_a_brick_and_an_arrow_anchored_to_it_by_reference_numbered_with_the_bric
             json!([
                 { "op": "create", "ref": "b", "brick": brick() },
                 { "op": "create", "kind": "arrow", "ref": "a", "arrow": arrow(json!("b"), json!(7)) },
+                // The heads' bits a page opened before the kinds sends: an Arrow at each end
                 { "op": "update", "kind": "arrow", "id": 1, "fields": { "heads": 3 } },
+                { "op": "update", "kind": "arrow", "id": 1, "fields": { "endHead": HEAD_ZERO_OR_MANY, "route": ROUTE_CURVED } },
             ]),
         )
         .await;
@@ -116,21 +123,23 @@ fn saves_a_brick_and_an_arrow_anchored_to_it_by_reference_numbered_with_the_bric
         assert_eq!(answer.status, StatusCode::OK);
         assert_eq!(
             answer.json(),
-            json!({ "seq": 3, "ids": { "b": 51, "a": 1 } })
+            json!({ "seq": 4, "ids": { "b": 51, "a": 1 } })
         );
 
         let live = describe(&app).await;
         drop(held);
         let mut expected = arrow(json!(51), json!(7));
-        expected["heads"] = json!(3);
+        expected["startHead"] = json!(HEAD_ARROW);
+        expected["endHead"] = json!(HEAD_ZERO_OR_MANY);
+        expected["route"] = json!(ROUTE_CURVED);
 
         assert_eq!(
             [&live["seq"], &live["baked"], &live["arrows"]],
-            [&json!(3), &json!(0), &json!({ "rev": 0, "count": 0 })]
+            [&json!(4), &json!(0), &json!({ "rev": 0, "count": 0 })]
         );
         assert_eq!(
             live["liveArrows"],
-            json!([{ "id": 1, "seq": 3, "arrow": expected }])
+            json!([{ "id": 1, "seq": 4, "arrow": expected }])
         );
     });
 }

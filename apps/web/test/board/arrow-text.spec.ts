@@ -2,7 +2,7 @@
 // on the route at their place along it and kept clear of the heads, the line cut around them, part
 // of the arrow's hit area; written through the selection (a double click, Enter), slid along the
 // route by a drag, sized by the inspector, each one step of the history.
-import { HEAD_END, SIDE_E, SIDE_W } from '@applied/contracts/arrow';
+import { HEAD_ARROW, SIDE_E, SIDE_W } from '@applied/contracts/arrow';
 import { gripClearOf, segmentGrip, type SegmentGrip } from '../../src/board/arrow-route.js';
 import {
   ARROW_INSTANCE_FLOATS,
@@ -11,8 +11,7 @@ import {
   KIND_NONE,
   KIND_SEGMENT,
   LABEL_GAP,
-  headLength,
-  strokeWidth,
+  headReach,
   type PageArrow,
 } from '../../src/board/arrows.js';
 import { BoardEditor } from '../../src/board/board-editor.js';
@@ -32,7 +31,9 @@ const straight = (fields: Partial<PageArrow> = {}): PageArrow => ({
   end: { brick: null, side: SIDE_W, at: 0.5, x: 400, y: 0 },
   width: 1,
   dashed: false,
-  heads: 0,
+  startHead: 0,
+  endHead: 0,
+  route: 0,
   bends: [],
   text: 'HTTPS',
   textSize: 1,
@@ -137,14 +138,14 @@ describe('ArrowStore: labels', () => {
 
   it('keeps a label clear of the ends and the heads', () => {
     const half = 35 / 2 + LABEL_GAP;
-    const head = headLength(strokeWidth(1));
+    const head = headReach(HEAD_ARROW, 1);
 
     expect(storeWith(straight({ labelAt: 0 })).labelOf('a#1')?.x).toBe(half);
-    expect(storeWith(straight({ labelAt: 1, heads: HEAD_END })).labelOf('a#1')?.x).toBe(
+    expect(storeWith(straight({ labelAt: 1, endHead: HEAD_ARROW })).labelOf('a#1')?.x).toBe(
       400 - half - head,
     );
     // Its head never cut, no piece over the label
-    const headed = storeWith(straight({ labelAt: 1, heads: HEAD_END }));
+    const headed = storeWith(straight({ labelAt: 1, endHead: HEAD_ARROW }));
     const drawn = pieces(headed, 'a#1');
     const right = (headed.labelOf('a#1')?.x ?? 0) + half;
 

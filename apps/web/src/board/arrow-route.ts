@@ -10,8 +10,19 @@
 // so a drag reroutes every frame. Also here: an anchor's place on a brick, and the anchor nearest
 // a point. On an ellipse (docs/specs/ellipse.md) an anchor lies on its outline, inside its box: the
 // route goes from there straight out to the box's edge and on as from a rectangle, so the routing
-// still avoids the boxes.
-import { MAX_BENDS, SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '@applied/contracts/arrow';
+// still avoids the boxes. Beside the elbow, the other routes (docs/specs/arrow-heads-and-curves.md),
+// in their own functions, apart from the elbow's: a straight line (routeStraight), and a curve
+// (routeCurve) written as cubic Bézier pieces, through the points shaped by hand, with what reads
+// it (curvePoint, curveTangent, flattenCurve).
+import {
+  MAX_BENDS,
+  ROUTE_CURVED,
+  ROUTE_STRAIGHT,
+  SIDE_E,
+  SIDE_N,
+  SIDE_S,
+  SIDE_W,
+} from '@applied/contracts/arrow';
 import { SHAPE_DIAMOND, SHAPE_ELLIPSE } from '@applied/contracts/brick';
 
 /** How far an anchored end's route goes straight out of its side, in board units. */
@@ -35,6 +46,19 @@ export const PILL_MIN_SEGMENT_PX = 28;
 
 /** At the drop of a segment, a segment shorter than this is merged away, in board units. */
 export const MERGE_LENGTH = 4;
+
+/** The most cubic pieces a curve has: one more than its points shaped by hand. */
+export const MAX_BENDS_PIECES = MAX_BENDS + 1;
+
+/** The most points a curve has: its start, then three a cubic piece. */
+export const MAX_CURVE_POINTS = 1 + 3 * MAX_BENDS_PIECES;
+
+/** The most points a route of any kind has. */
+export const MAX_ANY_ROUTE_POINTS = Math.max(MAX_SHAPED_POINTS, MAX_CURVE_POINTS);
+
+/** The most points a curve flattened has: up to FLAT_STEPS a cubic piece, and its start. */
+export const FLAT_STEPS = 24;
+export const MAX_FLAT_POINTS = (MAX_BENDS + 1) * FLAT_STEPS + 1;
 
 /** A free end's side. */
 export const FREE = -1;
@@ -223,12 +247,15 @@ const middles = new Float64Array(4);
  *
  * Args:
  *   - out:        the route written, x0, y0, x1, y1… (MAX_ROUTE_POINTS × 2 values at least, or
- *                 MAX_SHAPED_POINTS × 2 with bends)
+ *                 MAX_ANY_ROUTE_POINTS × 2 with bends)
  *   - start, end: the ends
- *   - bends:      the bends of a route shaped by hand, x then y (none: computed from the ends)
+ *   - bends:      the bends of a route shaped by hand, x then y (none: computed from the ends);
+ *                 a curve's points
  *   - bendCount:  their number
+ *   - route:      the arrow's (ROUTE_ELBOW when left out)
  *
- * Returns: the route's number of points, two at least; collinear points merged
+ * Returns: the route's number of points, two at least: an elbow's corners (collinear points
+ * merged), a straight line's two ends, or a curve's control points (routeCurve)
  */
 export function routeArrow(
   out: Float64Array | Float32Array,
@@ -236,7 +263,16 @@ export function routeArrow(
   end: RouteEnd,
   bends?: ArrayLike<number>,
   bendCount = 0,
+  route = 0,
 ): number {
+  if (route === ROUTE_STRAIGHT) {
+    return routeStraight(out, start, end);
+  }
+
+  if (route === ROUTE_CURVED) {
+    return routeCurve(out, start, end, bends, Math.min(bendCount, MAX_BENDS));
+  }
+
   if (bends && bendCount > 0) {
     return routeThrough(out, start, end, bends, Math.min(bendCount, MAX_BENDS));
   }
@@ -998,4 +1034,291 @@ export function routeBends(
   }
 
   return bends;
+}
+
+/**
+ * routeStraight
+ *
+ * Args:    out: the route written; start, end: the ends
+ * Returns: 2: the straight line from the start's anchor (or free end) to the end's
+ */
+export function routeStraight(
+  out: Float64Array | Float32Array,
+  start: RouteEnd,
+  end: RouteEnd,
+): number {
+  out[0] = start.x;
+  out[1] = start.y;
+  out[2] = end.x;
+  out[3] = end.y;
+
+  return 2;
+}
+
+// The shortest and longest a curve's handle is, in board units, and its share of the distance
+// between the points it joins
+const HANDLE_MIN = 24;
+const HANDLE_MAX = 400;
+const HANDLE_SHARE = 0.4;
+
+// The way an end leaves the curve, from the end towards the point it goes to: out of its side,
+// perpendicular to it, when anchored; towards (tx, ty) when free. Written into `leave`
+const leave = new Float64Array(2);
+
+function leaving(end: RouteEnd, tx: number, ty: number): void {
+  if (end.side !== FREE) {
+    leave[0] = dx(end.side);
+    leave[1] = dy(end.side);
+    return;
+  }
+
+  const length = Math.hypot(tx - end.x, ty - end.y);
+  leave[0] = length > 0 ? (tx - end.x) / length : 1;
+  leave[1] = length > 0 ? (ty - end.y) / length : 0;
+}
+
+// A handle's length on a piece whose ends are `chord` apart
+function handleOf(chord: number): number {
+  return Math.min(Math.max(chord * HANDLE_SHARE, HANDLE_MIN), HANDLE_MAX);
+}
+
+/**
+ * routeCurve
+ *
+ * Args:
+ *   - out:        the curve written: its start, then for each cubic piece its two handles' ends
+ *                 and its end, x then y (MAX_CURVE_POINTS × 2 values at least)
+ *   - start, end: the ends
+ *   - points:     the points shaped by hand it passes through, x then y
+ *   - count:      their number
+ *
+ * Returns: the curve's number of points, 1 + 3 × its pieces
+ * Purpose: one smooth curve from the start to the end (docs/specs/arrow-heads-and-curves.md, Key
+ * functionality 2): an anchored end leaves its side perpendicular to it, a free end towards the
+ * next point; each end's handle 0.4 × the distance to the next point, between 24 and 400 units;
+ * through the points with Catmull–Rom tangents. No allocation
+ */
+export function routeCurve(
+  out: Float64Array | Float32Array,
+  start: RouteEnd,
+  end: RouteEnd,
+  points: ArrayLike<number> | undefined,
+  count: number,
+): number {
+  const n = points ? count : 0;
+  // The points the curve passes through: the start, the points, the end
+  const px = (i: number): number =>
+    i === 0 ? start.x : i === n + 1 ? end.x : (points?.[(i - 1) * 2] ?? 0);
+  const py = (i: number): number =>
+    i === 0 ? start.y : i === n + 1 ? end.y : (points?.[(i - 1) * 2 + 1] ?? 0);
+
+  out[0] = start.x;
+  out[1] = start.y;
+
+  for (let i = 0; i <= n; i += 1) {
+    const x0 = px(i);
+    const y0 = py(i);
+    const x3 = px(i + 1);
+    const y3 = py(i + 1);
+    const chord = Math.hypot(x3 - x0, y3 - y0);
+    let x1: number;
+    let y1: number;
+    let x2: number;
+    let y2: number;
+
+    if (i === 0) {
+      leaving(start, x3, y3);
+      const handle = handleOf(chord);
+      x1 = x0 + (leave[0] ?? 0) * handle;
+      y1 = y0 + (leave[1] ?? 0) * handle;
+    } else {
+      // Catmull–Rom: the tangent at a point along the line between its neighbours
+      x1 = x0 + (x3 - px(i - 1)) / 6;
+      y1 = y0 + (y3 - py(i - 1)) / 6;
+    }
+
+    if (i === n) {
+      leaving(end, x0, y0);
+      const handle = handleOf(chord);
+      x2 = x3 + (leave[0] ?? 0) * handle;
+      y2 = y3 + (leave[1] ?? 0) * handle;
+    } else {
+      x2 = x3 - (px(i + 2) - x0) / 6;
+      y2 = y3 - (py(i + 2) - y0) / 6;
+    }
+
+    const at = 2 + i * 6;
+    out[at] = x1;
+    out[at + 1] = y1;
+    out[at + 2] = x2;
+    out[at + 3] = y2;
+    out[at + 4] = x3;
+    out[at + 5] = y3;
+  }
+
+  return 1 + 3 * (n + 1);
+}
+
+/**
+ * curvePoint, curveTangent
+ *
+ * Args:
+ *   - curve, base: a curve's points (routeCurve), from `base`
+ *   - piece:       one of its cubic pieces, from 0
+ *   - t:           a place along it, 0 to 1
+ *   - out:         written
+ *
+ * Purpose: out set to the piece's point at t; to its direction there, of length 1 (the chord's
+ * when the piece has none there)
+ */
+export function curvePoint(
+  curve: ArrayLike<number>,
+  base: number,
+  piece: number,
+  t: number,
+  out: { x: number; y: number },
+): void {
+  const at = base + piece * 6;
+  const u = 1 - t;
+  const a = u * u * u;
+  const b = 3 * u * u * t;
+  const c = 3 * u * t * t;
+  const d = t * t * t;
+  out.x =
+    a * (curve[at] ?? 0) +
+    b * (curve[at + 2] ?? 0) +
+    c * (curve[at + 4] ?? 0) +
+    d * (curve[at + 6] ?? 0);
+  out.y =
+    a * (curve[at + 1] ?? 0) +
+    b * (curve[at + 3] ?? 0) +
+    c * (curve[at + 5] ?? 0) +
+    d * (curve[at + 7] ?? 0);
+}
+
+export function curveTangent(
+  curve: ArrayLike<number>,
+  base: number,
+  piece: number,
+  t: number,
+  out: { x: number; y: number },
+): void {
+  const at = base + piece * 6;
+  const u = 1 - t;
+  const a = 3 * u * u;
+  const b = 6 * u * t;
+  const c = 3 * t * t;
+  const v = (k: number): number => curve[at + k] ?? 0;
+  let x = a * (v(2) - v(0)) + b * (v(4) - v(2)) + c * (v(6) - v(4));
+  let y = a * (v(3) - v(1)) + b * (v(5) - v(3)) + c * (v(7) - v(5));
+  let length = Math.hypot(x, y);
+
+  if (length === 0) {
+    x = v(6) - v(0);
+    y = v(7) - v(1);
+    length = Math.hypot(x, y);
+  }
+
+  out.x = length > 0 ? x / length : 1;
+  out.y = length > 0 ? y / length : 0;
+}
+
+/**
+ * curveSteps
+ *
+ * Args:    curve, base: a curve's points; piece: one of its cubic pieces
+ * Returns: the straight steps it is flattened into: more as its control polygon is longer, from 4
+ * to FLAT_STEPS
+ */
+export function curveSteps(curve: ArrayLike<number>, base: number, piece: number): number {
+  const at = base + piece * 6;
+  let length = 0;
+
+  for (let k = 0; k < 3; k += 1) {
+    length += Math.hypot(
+      (curve[at + k * 2 + 2] ?? 0) - (curve[at + k * 2] ?? 0),
+      (curve[at + k * 2 + 3] ?? 0) - (curve[at + k * 2 + 1] ?? 0),
+    );
+  }
+
+  return Math.min(Math.max(Math.ceil(length / 12), 4), FLAT_STEPS);
+}
+
+const flatPoint = { x: 0, y: 0 };
+
+/**
+ * flattenCurve
+ *
+ * Args:
+ *   - out:         the polyline written, x then y (MAX_FLAT_POINTS × 2 values at least)
+ *   - curve, base: a curve's points (routeCurve), from `base`
+ *   - count:       their number
+ *
+ * Returns: the polyline's number of points: the curve in short straight steps (curveSteps), for
+ * the hit test, the rectangle selection and the label's place by length
+ */
+export function flattenCurve(
+  out: Float64Array,
+  curve: ArrayLike<number>,
+  base: number,
+  count: number,
+): number {
+  const pieces = Math.max((count - 1) / 3, 0);
+  out[0] = curve[base] ?? 0;
+  out[1] = curve[base + 1] ?? 0;
+  let n = 1;
+
+  for (let piece = 0; piece < pieces; piece += 1) {
+    const steps = curveSteps(curve, base, piece);
+
+    for (let k = 1; k <= steps; k += 1) {
+      curvePoint(curve, base, piece, k / steps, flatPoint);
+      out[n * 2] = flatPoint.x;
+      out[n * 2 + 1] = flatPoint.y;
+      n += 1;
+    }
+  }
+
+  return n;
+}
+
+/**
+ * curveMiddle
+ *
+ * Args:    curve, base: a curve's points; piece: one of its cubic pieces; out: written
+ * Purpose: out set to the piece's middle, where its pill is drawn (t = 0.5)
+ */
+export function curveMiddle(
+  curve: ArrayLike<number>,
+  base: number,
+  piece: number,
+  out: { x: number; y: number },
+): void {
+  curvePoint(curve, base, piece, 0.5, out);
+}
+
+/**
+ * pointNearChord
+ *
+ * Args:    x0, y0, x, y, x1, y1: a point (x, y) and its neighbours; reach: in board units
+ * Returns: whether the point lies within `reach` of the straight line between its neighbours (a
+ * curve's point dropped there is removed)
+ */
+export function pointNearChord(
+  x0: number,
+  y0: number,
+  x: number,
+  y: number,
+  x1: number,
+  y1: number,
+  reach: number,
+): boolean {
+  const length = Math.hypot(x1 - x0, y1 - y0);
+
+  if (length === 0) {
+    return Math.hypot(x - x0, y - y0) <= reach;
+  }
+
+  const t = Math.min(Math.max(((x - x0) * (x1 - x0) + (y - y0) * (y1 - y0)) / length ** 2, 0), 1);
+  return Math.hypot(x - (x0 + (x1 - x0) * t), y - (y0 + (y1 - y0) * t)) <= reach;
 }

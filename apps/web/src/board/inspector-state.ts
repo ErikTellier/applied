@@ -1,7 +1,7 @@
 // What the inspector shows (docs/specs/inspector.md, Key functionality 1 to 5): from the bricks
 // selected, their count and name, and for each property the value they all have, or `mixed`. A
 // pure function, compared by value: a move or a resize of the bricks changes nothing of it.
-import { HEAD_END, HEAD_START } from '@applied/contracts/arrow';
+import { HEAD_NONE, ROUTE_CURVED, ROUTE_ELBOW } from '@applied/contracts/arrow';
 import { SHAPE_FRAME, SHAPE_NOTE, SHAPE_TEXT } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import type { PageArrow } from './arrows.js';
@@ -90,8 +90,9 @@ export function inspectorStateOf(
  *   - kind:   'arrows'
  *   - count:  the arrows selected
  *   - lines:  whether every one is a line (no head)
- *   - width, dashed, start, end: each one's common value, or 'mixed' (start, end: whether that
- *             end has a head)
+ *   - width, dashed, start, end, route: each one's common value, or 'mixed' (start, end: that
+ *             end's head, HEAD_NONE to HEAD_ZERO_OR_MANY; route: ROUTE_ELBOW to ROUTE_CURVED,
+ *             docs/specs/arrow-heads-and-curves.md)
  *   - shaped: whether one at least has a route shaped by hand (docs/specs/arrow-shaping.md)
  *   - textSize: their labels' common size, or 'mixed' (docs/specs/arrow-text.md)
  *   - color:  their common colour, or 'mixed' (docs/specs/diamond-and-colours.md)
@@ -102,8 +103,9 @@ export interface ArrowInspectorState {
   lines: boolean;
   width: Common<number>;
   dashed: Common<boolean>;
-  start: Common<boolean>;
-  end: Common<boolean>;
+  start: Common<number>;
+  end: Common<number>;
+  route: Common<number>;
   shaped: boolean;
   textSize: Common<number>;
   color: Common<number>;
@@ -128,12 +130,17 @@ export function arrowInspectorStateOf(
   return {
     kind: 'arrows',
     count: arrows.length,
-    lines: arrows.every((arrow) => arrow.heads === 0),
+    lines: arrows.every((arrow) => arrow.startHead === HEAD_NONE && arrow.endHead === HEAD_NONE),
     width: common(arrows.map((arrow) => arrow.width)),
     dashed: common(arrows.map((arrow) => arrow.dashed)),
-    start: common(arrows.map((arrow) => (arrow.heads & HEAD_START) !== 0)),
-    end: common(arrows.map((arrow) => (arrow.heads & HEAD_END) !== 0)),
-    shaped: arrows.some((arrow) => arrow.bends.length > 0),
+    start: common(arrows.map((arrow) => arrow.startHead)),
+    end: common(arrows.map((arrow) => arrow.endHead)),
+    route: common(arrows.map((arrow) => arrow.route)),
+    // "Auto route" shows on a shaped elbow and on a curve with points; a straight arrow has none
+    shaped: arrows.some(
+      (arrow) =>
+        arrow.bends.length > 0 && (arrow.route === ROUTE_ELBOW || arrow.route === ROUTE_CURVED),
+    ),
     textSize: common(arrows.map((arrow) => arrow.textSize)),
     color: common(arrows.map((arrow) => arrow.color)),
   };
@@ -163,6 +170,7 @@ export function sameInspectorState(
       a.dashed === b.dashed &&
       a.start === b.start &&
       a.end === b.end &&
+      a.route === b.route &&
       a.shaped === b.shaped &&
       a.textSize === b.textSize &&
       a.color === b.color

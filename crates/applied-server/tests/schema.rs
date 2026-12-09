@@ -633,3 +633,63 @@ fn rebuilds_the_brick_table_for_the_frames_every_brick_kept() {
         .expect("a frame");
     assert_eq!(id, 3);
 }
+
+#[test]
+fn turns_the_heads_bits_into_arrow_heads_on_elbows_and_keeps_heads_and_routes_within_limits() {
+    let board = TempBoard::new();
+    let mut connection = board.connect();
+    // The board as it was before the heads' kinds: arrows with each of the four head bits, and a
+    // change logged with a head at the end, one deleted
+    let before = migrations_before("20261218000000_arrow_heads_curves.sql");
+    migrate_with(&mut connection, before).expect("migrated before the heads' kinds");
+    for heads in 0..4 {
+        connection
+            .execute(
+                "INSERT INTO arrow (start_side, start_at, start_x, start_y, end_side, end_at, end_x, end_y, width, dashed, heads)
+                 VALUES (1, 0.5, 0, 0, 3, 0.5, 300, 0, 1, 0, ?1)",
+                [heads],
+            )
+            .expect("an arrow");
+    }
+    connection
+        .execute(
+            "INSERT INTO arrow_change (seq, arrow_id, op, width, heads) VALUES (1, 1, 0, 1, 2), (2, 2, 1, NULL, NULL)",
+            [],
+        )
+        .expect("the changes");
+
+    migrate(&mut connection).expect("migrated");
+
+    let mut statement = connection
+        .prepare("SELECT start_head, end_head, route FROM arrow ORDER BY id")
+        .expect("a statement");
+    let arrows: Vec<(i64, i64, i64)> = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .expect("the arrows")
+        .collect::<Result<_, _>>()
+        .expect("read");
+    assert_eq!(arrows, [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)]);
+    let logged: Vec<(Option<i64>, Option<i64>, Option<i64>)> = connection
+        .prepare("SELECT start_head, end_head, route FROM arrow_change ORDER BY seq")
+        .expect("a statement")
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .expect("the changes")
+        .collect::<Result<_, _>>()
+        .expect("read");
+    assert_eq!(logged, [(Some(0), Some(1), Some(0)), (None, None, None)]);
+
+    // A head and a route within their limits are kept; past them, refused
+    connection
+        .execute(
+            "UPDATE arrow SET start_head = 13, end_head = 9, route = 2 WHERE id = 1",
+            [],
+        )
+        .expect("heads and a route");
+    for sql in [
+        "UPDATE arrow SET start_head = 14 WHERE id = 1",
+        "UPDATE arrow SET end_head = -1 WHERE id = 1",
+        "UPDATE arrow SET route = 3 WHERE id = 1",
+    ] {
+        assert!(refused(&connection, sql).contains("CHECK"), "{sql}");
+    }
+}

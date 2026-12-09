@@ -4,7 +4,14 @@
 // arrows' store's draft, routed and drawn by the same mesh as every arrow, its end anchored to the
 // brick within END_REACH_PX of the pointer or free; released, it is created. A release within the
 // drag threshold makes nothing.
-import { ARROW_TEXT_SIZE, ARROW_THIN, HEAD_END, LABEL_MIDDLE } from '@applied/contracts/arrow';
+import {
+  ARROW_TEXT_SIZE,
+  ARROW_THIN,
+  HEAD_ARROW,
+  HEAD_NONE,
+  LABEL_MIDDLE,
+  ROUTE_ELBOW,
+} from '@applied/contracts/arrow';
 import { COLOR_INK } from '@applied/contracts/brick';
 import { anchorEnd, nearestAnchor, routeEnd, type Anchor } from './arrow-route.js';
 import { DRAFT_KEY, type ArrowStore, type BrickBox, type PageArrow } from './arrows.js';
@@ -55,15 +62,18 @@ export interface ToolTarget {
 /**
  * ArrowCreation
  *
- * Usage:  set `heads` for the tool (an arrow, a line); press(), move(), release() the left
+ * Usage:  set `endHead` for the tool (an arrow, a line) and `route` (the one last chosen in the
+ *         inspector, docs/specs/arrow-heads-and-curves.md); press(), move(), release() the left
  *         button; move() alone shows the anchors of the brick under the pointer. `target` and
  *         `start` are what the overlay draws; `onChange` is called when they or the draft change.
  */
 export class ArrowCreation {
   /** The brick met and the anchor under the pointer, if any. */
   target: ToolTarget | undefined;
-  /** The heads of what the tool draws: an arrow's, or none for a line. */
-  heads = HEAD_END;
+  /** The end's head of what the tool draws: an arrow's, or none for a line. */
+  endHead = HEAD_ARROW;
+  /** The route it draws: the one last chosen in the inspector on this page. */
+  route = ROUTE_ELBOW;
   /** Called when the target or the arrow drawn changed, for a frame to be drawn. */
   onChange: () => void = () => undefined;
 
@@ -83,7 +93,7 @@ export class ArrowCreation {
 
   /** Whether the tool draws lines (no head). */
   get lines(): boolean {
-    return this.heads === 0;
+    return this.endHead === HEAD_NONE;
   }
 
   press(input: PointerInput): void {
@@ -194,7 +204,9 @@ export class ArrowCreation {
       end: this.endAt(met, input),
       width: ARROW_THIN,
       dashed: false,
-      heads: this.heads,
+      startHead: HEAD_NONE,
+      endHead: this.endHead,
+      route: this.route,
       bends: [],
       text: '',
       textSize: ARROW_TEXT_SIZE,

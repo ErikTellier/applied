@@ -5,7 +5,17 @@
 // arrows selected alone (docs/specs/arrows.md, Key functionality 10): their common style, their
 // heads and widths set, their copies on the copies of their bricks. The alignment and the free
 // text (docs/specs/free-text.md): a free text's size fitting its box, its box's properties left.
-import { ARROW_THICK, ARROW_THIN, HEAD_END, HEAD_START, SIDE_E } from '@applied/contracts/arrow';
+import {
+  ARROW_THICK,
+  ARROW_THIN,
+  HEAD_ARROW,
+  HEAD_MANY,
+  HEAD_NONE,
+  ROUTE_CURVED,
+  ROUTE_ELBOW,
+  ROUTE_STRAIGHT,
+  SIDE_E,
+} from '@applied/contracts/arrow';
 import {
   ALIGN_LEFT,
   ALIGN_RIGHT,
@@ -225,7 +235,9 @@ describe('the arrows selected', () => {
     end: { brick: null, side: 0, at: 0.5, x: 300, y: 100 },
     width: ARROW_THIN,
     dashed: false,
-    heads: HEAD_END,
+    startHead: 0,
+    endHead: HEAD_ARROW,
+    route: 0,
     bends: [150, 0, 150, 100],
     text: '',
     textSize: 1,
@@ -236,14 +248,17 @@ describe('the arrows selected', () => {
 
   it('shows their common style, mixed where they differ', () => {
     expect(arrowInspectorStateOf([])).toBeUndefined();
-    expect(arrowInspectorStateOf([arrow(), arrow({ width: ARROW_THICK, heads: 0 })])).toEqual({
+    expect(
+      arrowInspectorStateOf([arrow(), arrow({ width: ARROW_THICK, endHead: HEAD_NONE })]),
+    ).toEqual({
       kind: 'arrows',
       count: 2,
       lines: false,
       width: 'mixed',
       dashed: false,
-      start: false,
+      start: HEAD_NONE,
       end: 'mixed',
+      route: ROUTE_ELBOW,
       shaped: true,
       textSize: 1,
       color: 0,
@@ -268,17 +283,36 @@ describe('the arrows selected', () => {
   it('sets a head or the width only where it differs', () => {
     const picked = [
       { key: 'a#1', fields: arrow() },
-      { key: 'a:p2', fields: arrow({ heads: HEAD_START | HEAD_END }) },
+      { key: 'a:p2', fields: arrow({ startHead: HEAD_ARROW }) },
     ];
 
-    expect(arrowInspectorEdits(picked, 'startHead', true)).toEqual([
-      { op: 'update', kind: 'arrow', id: 1, fields: { heads: HEAD_START | HEAD_END } },
+    expect(arrowInspectorEdits(picked, 'startHead', HEAD_ARROW)).toEqual([
+      { op: 'update', kind: 'arrow', id: 1, fields: { startHead: HEAD_ARROW } },
     ]);
-    expect(arrowInspectorEdits(picked, 'endHead', false)).toEqual([
-      { op: 'update', kind: 'arrow', id: 1, fields: { heads: 0 } },
-      { op: 'update', kind: 'arrow', id: 'a:p2', fields: { heads: HEAD_START } },
+    expect(arrowInspectorEdits(picked, 'endHead', HEAD_MANY)).toEqual([
+      { op: 'update', kind: 'arrow', id: 1, fields: { endHead: HEAD_MANY } },
+      { op: 'update', kind: 'arrow', id: 'a:p2', fields: { endHead: HEAD_MANY } },
+    ]);
+    // Swapped only where the ends differ
+    expect(arrowInspectorEdits(picked, 'swapHeads', true)).toEqual([
+      { op: 'update', kind: 'arrow', id: 1, fields: { startHead: HEAD_ARROW, endHead: HEAD_NONE } },
     ]);
     expect(arrowInspectorEdits(picked, 'arrowWidth', ARROW_THIN)).toEqual([]);
+  });
+
+  it('turns arrows Elbow, Straight or Curved, forgetting their bends', () => {
+    const picked = [
+      { key: 'a#1', fields: arrow() },
+      { key: 'a#2', fields: arrow({ route: ROUTE_CURVED, bends: [] }) },
+    ];
+
+    expect(arrowInspectorEdits(picked, 'route', ROUTE_CURVED)).toEqual([
+      { op: 'update', kind: 'arrow', id: 1, fields: { route: ROUTE_CURVED, bends: [] } },
+    ]);
+    // "Auto route" for a shaped elbow or a curve with points, never a straight arrow
+    expect(arrowInspectorStateOf([arrow({ route: ROUTE_STRAIGHT })])?.shaped).toBe(false);
+    expect(arrowInspectorStateOf([arrow({ route: ROUTE_CURVED })])?.shaped).toBe(true);
+    expect(arrowInspectorStateOf(picked.map((p) => p.fields))?.route).toBe('mixed');
   });
 
   it('gives a route shaped by hand back to the router, only where it has bends', () => {

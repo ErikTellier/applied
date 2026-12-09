@@ -1,11 +1,14 @@
-// The arrow (docs/specs/arrows.md, arrow-shaping.md, arrow-text.md) and its snapshot as the
-// server bakes it, byte for byte as packages/contracts/src/board.arrow.ts encodes version 4: a
-// header of 16 bytes ("ARW1", the version, the count, the bends of them all), then the ids, the
-// ends' bricks (u32, 0 when free), x0, y0, x1, y1, at0, at1 and the labels' places (f32), the
-// texts' offsets (u32, count + 1), every arrow's bends (f32 x, y), each arrow's number of bends
-// (u8), the flags (u8: sides, thick, dashed, heads) and the styles (u8: the text's size in bits
-// 0–1, the colour in bits 2–4, docs/specs/diamond-and-colours.md), then the texts as one block of
-// UTF-8. Version 3, the same layout with no colour, is read as arrows in Ink.
+// The arrow (docs/specs/arrows.md, arrow-shaping.md, arrow-text.md, arrow-heads-and-curves.md)
+// and its snapshot as the server bakes it, byte for byte as packages/contracts/src/board.arrow.ts
+// encodes version 5: a header of 16 bytes ("ARW1", the version, the count, the bends of them
+// all), then the ids, the ends' bricks (u32, 0 when free), x0, y0, x1, y1, at0, at1 and the
+// labels' places (f32), the texts' offsets (u32, count + 1), every arrow's bends (f32 x, y), each
+// arrow's number of bends (u8), the flags (u8: sides, thick, dashed, the route in bits 6–7), the
+// styles (u8: the text's size in bits 0–1, the colour in bits 2–4,
+// docs/specs/diamond-and-colours.md) and the heads (u8: the start's kind in bits 0–3, the end's
+// in bits 4–7), then the texts as one block of UTF-8. Version 4 has no heads column, its flags'
+// bits 6–7 a head at each end (read as Arrow heads, the route an elbow); version 3 is version 4
+// with no colour, read as arrows in Ink.
 
 /// The sides of a brick, by value: top, right, bottom, left.
 pub const SIDE_N: u8 = 0;
@@ -13,9 +16,29 @@ pub const SIDE_E: u8 = 1;
 pub const SIDE_S: u8 = 2;
 pub const SIDE_W: u8 = 3;
 
-/// The heads, as bits.
-pub const HEAD_START: u8 = 1;
-pub const HEAD_END: u8 = 2;
+/// The heads an end may have, by value (docs/specs/arrow-heads-and-curves.md), as the front's
+/// HEAD_NONE to HEAD_ZERO_OR_MANY; a head is 0 to HEAD_KINDS - 1.
+pub const HEAD_NONE: u8 = 0;
+pub const HEAD_ARROW: u8 = 1;
+pub const HEAD_OPEN_ARROW: u8 = 2;
+pub const HEAD_TRIANGLE: u8 = 3;
+pub const HEAD_DIAMOND: u8 = 4;
+pub const HEAD_OPEN_DIAMOND: u8 = 5;
+pub const HEAD_DOT: u8 = 6;
+pub const HEAD_CIRCLE: u8 = 7;
+pub const HEAD_BAR: u8 = 8;
+pub const HEAD_MANY: u8 = 9;
+pub const HEAD_ONE: u8 = 10;
+pub const HEAD_ZERO_OR_ONE: u8 = 11;
+pub const HEAD_ONE_OR_MANY: u8 = 12;
+pub const HEAD_ZERO_OR_MANY: u8 = 13;
+pub const HEAD_KINDS: u8 = 14;
+
+/// The routes, by value: right angles, one straight line, a curve; a route is 0 to ROUTES - 1.
+pub const ROUTE_ELBOW: u8 = 0;
+pub const ROUTE_STRAIGHT: u8 = 1;
+pub const ROUTE_CURVED: u8 = 2;
+pub const ROUTES: u8 = 3;
 
 /// The widths an arrow may have.
 pub const ARROW_THIN: u8 = 1;
@@ -30,11 +53,14 @@ pub const MAX_BENDS: usize = 16;
 
 /// The snapshot's magic, version and sizes.
 pub const ARROWS_MAGIC: &[u8; 4] = b"ARW1";
-pub const ARROWS_VERSION: u32 = 4;
-/// The version before the colours: the same layout, its colour bits always 0.
+pub const ARROWS_VERSION: u32 = 5;
+/// The version before the heads' kinds: no heads column, a head's bit at each end in the flags.
+pub const ARROWS_VERSION_BEFORE_HEADS: u32 = 4;
+/// The version before the colours: version 4's layout, its colour bits always 0.
 pub const ARROWS_VERSION_BEFORE_COLORS: u32 = 3;
 pub const ARROWS_HEADER_BYTES: usize = 16;
-pub const ARROW_BYTES: usize = 47;
+pub const ARROW_BYTES: usize = 48;
+const V4_ARROW_BYTES: usize = 47;
 pub const BEND_BYTES: usize = 8;
 
 /// ArrowEnd
@@ -52,8 +78,9 @@ pub struct ArrowEnd<B = Option<u64>> {
 
 /// ArrowFields
 ///
-/// Usage:  an arrow's values: its ends, width, dash, heads and bends (x then y, empty for the
-/// computed route), and its label: its text (empty for none), the text's size and its place
+/// Usage:  an arrow's values: its ends, width, dash, the head at each end (HEAD_NONE to
+/// HEAD_ZERO_OR_MANY), its route (ROUTE_ELBOW to ROUTE_CURVED) and bends (x then y: an elbow's
+/// corners or the points a curve passes through, empty for the computed route), and its label: its text (empty for none), the text's size and its place
 /// along the route (0 at the start to 1 at the end, by length); its colour, an index in
 /// BRICK_COLORS for its line, heads and label.
 #[derive(Clone, Debug, PartialEq)]
@@ -62,7 +89,9 @@ pub struct ArrowFields<B = Option<u64>> {
     pub end: ArrowEnd<B>,
     pub width: u8,
     pub dashed: bool,
-    pub heads: u8,
+    pub start_head: u8,
+    pub end_head: u8,
+    pub route: u8,
     pub bends: Vec<f64>,
     pub text: String,
     pub text_size: u8,
@@ -116,7 +145,8 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
     let counts_at = bends_at + bend_count * BEND_BYTES;
     let flags_at = counts_at + count;
     let sizes_at = flags_at + count;
-    let texts_at = sizes_at + count;
+    let heads_at = sizes_at + count;
+    let texts_at = heads_at + count;
     let mut bend = 0usize;
     let mut text_at = 0usize;
 
@@ -152,6 +182,7 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
         out[offsets_at + (i + 1) * 4..offsets_at + (i + 1) * 4 + 4]
             .copy_from_slice(&(text_at as u32).to_le_bytes());
         out[sizes_at + i] = (arrow.text_size & 3) | ((arrow.color & 7) << 2);
+        out[heads_at + i] = (arrow.start_head & 15) | ((arrow.end_head & 15) << 4);
 
         let bends = arrow.bends.len() >> 1;
 
@@ -172,7 +203,7 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
             | ((arrow.end.side & 3) << 2)
             | if arrow.width == ARROW_THICK { 16 } else { 0 }
             | if arrow.dashed { 32 } else { 0 }
-            | ((arrow.heads & 3) << 6);
+            | ((arrow.route & 3) << 6);
     }
 
     Ok(out)
@@ -180,19 +211,25 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
 
 /// decode_arrows
 ///
-/// Args:    bytes: a snapshot of version 4 or 3
+/// Args:    bytes: a snapshot of version 5, 4 or 3
 /// Returns: its ids and arrows (the places as float32 read back); an error for other bytes
 pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), ArrowsError> {
     if bytes.len() < ARROWS_HEADER_BYTES
         || &bytes[0..4] != ARROWS_MAGIC
-        || (u32_at(bytes, 4) != ARROWS_VERSION && u32_at(bytes, 4) != ARROWS_VERSION_BEFORE_COLORS)
+        || !(ARROWS_VERSION_BEFORE_COLORS..=ARROWS_VERSION).contains(&u32_at(bytes, 4))
     {
         return Err(ArrowsError("Not an arrows snapshot of this version".into()));
     }
 
+    let with_heads = u32_at(bytes, 4) >= ARROWS_VERSION;
     let count = u32_at(bytes, 8) as usize;
     let bend_count = u32_at(bytes, 12) as usize;
-    let fixed = ARROWS_HEADER_BYTES + count * ARROW_BYTES + 4 + bend_count * BEND_BYTES;
+    let arrow_bytes = if with_heads {
+        ARROW_BYTES
+    } else {
+        V4_ARROW_BYTES
+    };
+    let fixed = ARROWS_HEADER_BYTES + count * arrow_bytes + 4 + bend_count * BEND_BYTES;
     let offsets_at = ARROWS_HEADER_BYTES + 10 * count * 4;
 
     if bytes.len() < fixed {
@@ -215,7 +252,12 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
     let counts_at = bends_at + bend_count * BEND_BYTES;
     let flags_at = counts_at + count;
     let sizes_at = flags_at + count;
-    let texts_at = sizes_at + count;
+    let heads_at = sizes_at + count;
+    let texts_at = if with_heads {
+        heads_at + count
+    } else {
+        heads_at
+    };
     let mut ids = Vec::with_capacity(count);
     let mut arrows = Vec::with_capacity(count);
     let mut bend = 0usize;
@@ -242,6 +284,20 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
 
         let text = std::str::from_utf8(&bytes[texts_at + from..texts_at + to])
             .map_err(|_| ArrowsError("An arrow's text that is not UTF-8".into()))?;
+        // Before version 5, the flags' bits 6–7 are a head at each end, an Arrow, on an elbow
+        let (start_head, end_head, route) = if with_heads {
+            let heads = bytes[heads_at + i];
+            (heads & 15, heads >> 4, (flags >> 6) & 3)
+        } else {
+            let arrow_if = |bit: u8| {
+                if flags & bit != 0 {
+                    HEAD_ARROW
+                } else {
+                    HEAD_NONE
+                }
+            };
+            (arrow_if(64), arrow_if(128), ROUTE_ELBOW)
+        };
         arrows.push(ArrowFields {
             start: ArrowEnd {
                 brick: brick(u32_at(bytes, column(1, i))),
@@ -263,7 +319,9 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
                 ARROW_THIN
             },
             dashed: flags & 32 != 0,
-            heads: (flags >> 6) & 3,
+            start_head,
+            end_head,
+            route,
             bends: (0..bends * 2)
                 .map(|k| f32_at(bends_at + (bend * 2 + k) * 4))
                 .collect(),
@@ -326,7 +384,9 @@ mod tests {
             },
             width: ARROW_THICK,
             dashed: true,
-            heads: HEAD_END,
+            start_head: HEAD_ONE,
+            end_head: HEAD_ZERO_OR_MANY,
+            route: ROUTE_CURVED,
             bends,
             text: "Requête".into(),
             text_size: 2,
@@ -339,8 +399,25 @@ mod tests {
     fn encodes_and_decodes_a_snapshot() {
         let arrows = vec![arrow(vec![]), arrow(vec![100.0, -3.0, 100.0, 20.0])];
         let bytes = encode_arrows(&[1, 7], &arrows).unwrap();
-        assert_eq!(bytes.len(), 16 + 2 * 47 + 4 + 2 * 8 + 2 * "Requête".len());
+        assert_eq!(bytes.len(), 16 + 2 * 48 + 4 + 2 * 8 + 2 * "Requête".len());
         assert_eq!(decode_arrows(&bytes).unwrap(), (vec![1, 7], arrows));
+    }
+
+    #[test]
+    fn reads_a_version_4_snapshot_as_arrow_heads_on_an_elbow() {
+        // Version 5's bytes without the heads column, the flags' bits 6–7 a head at each end
+        let arrows = vec![arrow(vec![])];
+        let bytes = encode_arrows(&[1], &arrows).unwrap();
+        let heads_at = 16 + 10 * 4 + 2 * 4 + 1 + 1 + 1;
+        let mut old = bytes[..heads_at].to_vec();
+        old.extend_from_slice(&bytes[heads_at + 1..]);
+        old[4..8].copy_from_slice(&4u32.to_le_bytes());
+        old[16 + 10 * 4 + 2 * 4 + 1] = (old[16 + 10 * 4 + 2 * 4 + 1] & 63) | (2 << 6);
+        let (_, read) = decode_arrows(&old).unwrap();
+        assert_eq!(
+            (read[0].start_head, read[0].end_head, read[0].route),
+            (HEAD_NONE, HEAD_ARROW, ROUTE_ELBOW)
+        );
     }
 
     #[test]

@@ -3,7 +3,6 @@
 // growing the height its text needs; a free text's size fitting its box to its text, its fill,
 // border and shape left as they are (docs/specs/free-text.md); a duplicate 20 units right and down, one `create` per brick,
 // in drawing order, within the board's extent. Pure functions: the engine applies what they give.
-import { HEAD_END, HEAD_START } from '@applied/contracts/arrow';
 import { MAX_BRICK_SIDE, SHAPE_FRAME, SHAPE_NOTE, SHAPE_TEXT } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
 import { arrowCopies, copiedArrows, type PickedArrow } from './arrow-copies.js';
@@ -28,13 +27,17 @@ export type BrickProperty = 'fill' | 'color' | 'border' | 'dashed' | 'textSize' 
 const NOT_FOR_FREE_TEXT: readonly BrickProperty[] = ['fill', 'border', 'dashed', 'shape'];
 
 /** The properties the inspector sets: the bricks', then the arrows' ('autoRoute' forgets the
- * bends of a route shaped by hand, docs/specs/arrow-shaping.md). */
+ * bends of a route shaped by hand, docs/specs/arrow-shaping.md; 'route' turns an arrow Elbow,
+ * Straight or Curved and forgets its bends, 'swapHeads' exchanges its start's head and its end's,
+ * docs/specs/arrow-heads-and-curves.md). */
 export type InspectorProperty =
   | BrickProperty
   | 'arrowWidth'
   | 'arrowDashed'
   | 'startHead'
   | 'endHead'
+  | 'swapHeads'
+  | 'route'
   | 'autoRoute'
   | 'arrowTextSize';
 
@@ -58,10 +61,12 @@ export function arrowInspectorEdits(
       change = { width: Number(value) };
     } else if (property === 'arrowDashed' && fields.dashed !== value) {
       change = { dashed: Boolean(value) };
-    } else if (property === 'startHead' || property === 'endHead') {
-      const bit = property === 'startHead' ? HEAD_START : HEAD_END;
-      const heads = value === true ? fields.heads | bit : fields.heads & ~bit;
-      change = heads === fields.heads ? undefined : { heads };
+    } else if ((property === 'startHead' || property === 'endHead') && fields[property] !== value) {
+      change = { [property]: Number(value) };
+    } else if (property === 'swapHeads' && fields.startHead !== fields.endHead) {
+      change = { startHead: fields.endHead, endHead: fields.startHead };
+    } else if (property === 'route' && fields.route !== value) {
+      change = { route: Number(value), bends: [] };
     } else if (property === 'autoRoute' && fields.bends.length > 0) {
       change = { bends: [] };
     } else if (property === 'arrowTextSize' && fields.textSize !== value) {

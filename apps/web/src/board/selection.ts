@@ -9,7 +9,10 @@
 // screen, guides showing each alignment (docs/specs/snap-guides.md). A frame (docs/specs/frames.md)
 // is met on its title or near its border; moved, deleted, copied or cut, it takes what lies inside
 // it (its contents, found when it is pressed: frame-contents.ts), a drag's contents moved with it
-// as a selection of all of them would be, in the same step, without being selected.
+// as a selection of all of them would be, in the same step, without being selected. A curve
+// selected alone is shaped by its pills (a point added) and its points (moved, removed when
+// dropped near the line between their neighbours; docs/specs/arrow-heads-and-curves.md, Key
+// functionality 3).
 import {
   MAX_BRICK_SIDE,
   MAX_TEXT_LENGTH,
@@ -20,18 +23,24 @@ import {
 } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
 import {
+  curveMiddle,
   dragSegment,
   FREE as FREE_SIDE,
   MAX_SHAPED_POINTS,
   PILL_LABEL_CLEAR_PX,
   PILL_MIN_SEGMENT_PX,
   gripClearOf,
+  pointNearChord,
   routeBends,
   segmentGrip,
   tidyRoute,
   type SegmentGrip,
 } from './arrow-route.js';
-import { MAX_BENDS } from '@applied/contracts/arrow';
+import { MAX_BENDS, ROUTE_CURVED, ROUTE_STRAIGHT } from '@applied/contracts/arrow';
+
+/** A curve's point dropped within this many CSS pixels of the line between its neighbours is
+ * removed (docs/specs/arrow-heads-and-curves.md, Key functionality 3). */
+export const POINT_MERGE_PX = 6;
 import {
   LABEL_GAP,
   arrowTarget,
@@ -256,6 +265,25 @@ type Gesture =
       insets: [number, number];
     }
   | {
+      // A curve's piece given a point at its pill, the point following the pointer; or one of its
+      // points moved (docs/specs/arrow-heads-and-curves.md, Key functionality 3): the point's
+      // index among the bends at the press
+      kind: 'curve-piece';
+      press: Point;
+      moved: boolean;
+      key: string;
+      point: number;
+      start: PageArrow;
+    }
+  | {
+      kind: 'curve-point';
+      press: Point;
+      moved: boolean;
+      key: string;
+      point: number;
+      start: PageArrow;
+    }
+  | {
       // The label of the arrow selected slid along its route (docs/specs/arrow-text.md)
       kind: 'label';
       press: Point;
@@ -477,8 +505,10 @@ export class Selection {
       const end = this.arrowEnds?.endFor(input, other.brick);
 
       if (end) {
-        // An end moved: the shape is forgotten (docs/specs/arrow-shaping.md, functionality 6)
-        this.applyArrow(gesture.key, { [gesture.which]: end, bends: [] });
+        // An end moved: an elbow's shape is forgotten (docs/specs/arrow-shaping.md,
+        // functionality 6); a curve keeps its points (docs/specs/arrow-heads-and-curves.md)
+        const bends = gesture.start.route === ROUTE_CURVED ? gesture.start.bends : [];
+        this.applyArrow(gesture.key, { [gesture.which]: end, bends });
       }
     } else if (gesture.kind === 'label') {
       const at = this.editor.labelPlace?.(gesture.key, input.board.x, input.board.y);
@@ -486,6 +516,12 @@ export class Selection {
       if (at !== undefined) {
         this.applyArrow(gesture.key, { labelAt: at });
       }
+    } else if (gesture.kind === 'curve-piece' || gesture.kind === 'curve-point') {
+      // The point under the pointer: added at the piece's place among the points, or moved
+      const bends = [...gesture.start.bends];
+      const at = gesture.point * 2;
+      bends.splice(at, gesture.kind === 'curve-piece' ? 0 : 2, input.board.x, input.board.y);
+      this.applyArrow(gesture.key, { bends });
     } else if (gesture.kind === 'arrow-segment') {
       const count = dragSegment(
         dragged,
@@ -545,8 +581,15 @@ export class Selection {
       }
     }
 
+    // A curve's point dropped near the line between its neighbours: removed, the curve smoothed
+    if ((gesture.kind === 'curve-piece' || gesture.kind === 'curve-point') && gesture.moved) {
+      this.dropPoint(gesture.key, gesture.point, POINT_MERGE_PX / input.scale);
+    }
+
     // A drag or a resize: one step of the history, from its press
     if (
+      gesture.kind === 'curve-piece' ||
+      gesture.kind === 'curve-point' ||
       gesture.kind === 'move' ||
       gesture.kind === 'resize' ||
       gesture.kind === 'arrow-end' ||
@@ -1060,9 +1103,7 @@ export class Selection {
     if (grip) {
       // An end: moved anywhere; a pill: across its segment
       this.setHovered(undefined);
-      this.setCursor(
-        grip.kind === 'arrow-end' ? 'move' : grip.vertical ? 'ew-resize' : 'ns-resize',
-      );
+      this.setCursor(!('vertical' in grip) ? 'move' : grip.vertical ? 'ew-resize' : 'ns-resize');
       return;
     }
 
@@ -1148,6 +1189,7 @@ export class Selection {
   ):
     | Omit<Extract<Gesture, { kind: 'arrow-end' }>, 'press' | 'moved'>
     | Omit<Extract<Gesture, { kind: 'arrow-segment' }>, 'press' | 'moved'>
+    | Omit<Extract<Gesture, { kind: 'curve-piece' | 'curve-point' }>, 'press' | 'moved'>
     | undefined {
     const key = this.alone;
     const arrow = key !== undefined && isArrowKey(key) ? this.editor.arrowRoute?.(key) : undefined;
@@ -1169,10 +1211,15 @@ export class Selection {
       return { kind: 'arrow-end', key, which: 'start', start: fields };
     }
 
-    const grip: SegmentGrip = { x: 0, y: 0, length: 0, vertical: false };
     const box = labelBox(this.editor.labelOf?.(key));
 
-    for (let segment = 0; segment < count - 1; segment += 1) {
+    if (fields.route === ROUTE_CURVED) {
+      return this.curveGripAt(input, key, arrow.route, count, fields, box);
+    }
+
+    const grip: SegmentGrip = { x: 0, y: 0, length: 0, vertical: false };
+
+    for (let segment = 0; segment < count - 1 && fields.route !== ROUTE_STRAIGHT; segment += 1) {
       if (
         segmentGrip(grip, route, count, segment) &&
         grip.length * input.scale >= PILL_MIN_SEGMENT_PX &&
@@ -1194,6 +1241,91 @@ export class Selection {
     }
 
     return undefined;
+  }
+
+  // The grip of a curve selected alone under the pointer: a point's disc, or a piece's pill (at its
+  // middle, the piece long enough on the screen and clear of the label, as the overlay draws it;
+  // none once the curve has MAX_BENDS points)
+  private curveGripAt(
+    input: PointerInput,
+    key: string,
+    route: Float64Array,
+    count: number,
+    fields: PageArrow,
+    box: Rect | undefined,
+  ):
+    Omit<Extract<Gesture, { kind: 'curve-piece' | 'curve-point' }>, 'press' | 'moved'> | undefined {
+    const reach = GRIP_REACH_PX / input.scale;
+    const pieces = (count - 1) / 3;
+    const near = (x: number, y: number): boolean =>
+      Math.hypot(input.board.x - x, input.board.y - y) <= reach;
+
+    for (let piece = 1; piece < pieces; piece += 1) {
+      if (near(route[piece * 6] ?? 0, route[piece * 6 + 1] ?? 0)) {
+        return { kind: 'curve-point', key, point: piece - 1, start: fields };
+      }
+    }
+
+    if (fields.bends.length >= MAX_BENDS * 2) {
+      return undefined;
+    }
+
+    const middle = { x: 0, y: 0 };
+    const clear = PILL_LABEL_CLEAR_PX / input.scale;
+
+    for (let piece = 0; piece < pieces; piece += 1) {
+      const chord = Math.hypot(
+        (route[piece * 6 + 6] ?? 0) - (route[piece * 6] ?? 0),
+        (route[piece * 6 + 7] ?? 0) - (route[piece * 6 + 1] ?? 0),
+      );
+      curveMiddle(route, 0, piece, middle);
+      const covered =
+        box !== undefined &&
+        middle.x >= box.minX - clear &&
+        middle.x <= box.maxX + clear &&
+        middle.y >= box.minY - clear &&
+        middle.y <= box.maxY + clear;
+
+      if (chord * input.scale >= PILL_MIN_SEGMENT_PX && !covered && near(middle.x, middle.y)) {
+        return { kind: 'curve-piece', key, point: piece, start: fields };
+      }
+    }
+
+    return undefined;
+  }
+
+  // A curve's point, the `point`th of its bends, removed when it lies within `reach` of the
+  // straight line between its neighbours: the points beside it, or the curve's ends as drawn
+  private dropPoint(key: string, point: number, reach: number): void {
+    const drawn = this.editor.arrowRoute?.(key);
+
+    if (drawn?.fields.route !== ROUTE_CURVED || drawn.count < 4) {
+      return;
+    }
+
+    const { route, count } = drawn;
+    const bends = [...drawn.fields.bends];
+    const last = bends.length / 2 - 1;
+    const x = (k: number): number =>
+      k < 0 ? (route[0] ?? 0) : k > last ? (route[count * 2 - 2] ?? 0) : (bends[k * 2] ?? 0);
+    const y = (k: number): number =>
+      k < 0 ? (route[1] ?? 0) : k > last ? (route[count * 2 - 1] ?? 0) : (bends[k * 2 + 1] ?? 0);
+
+    if (
+      point <= last &&
+      pointNearChord(
+        x(point - 1),
+        y(point - 1),
+        x(point),
+        y(point),
+        x(point + 1),
+        y(point + 1),
+        reach,
+      )
+    ) {
+      bends.splice(point * 2, 2);
+      this.applyArrow(key, { bends });
+    }
   }
 
   // An arrow given the shape of a route (its bends), tidied when dropped; nothing when it would

@@ -6,7 +6,7 @@
 // (docs/specs/inspector.md); undo and redo of the page's own changes (docs/specs/undo-redo.md);
 // the zoom menu's commands: zoom on the selection, the interface hidden (docs/specs/zoom-menu.md);
 // the arrows and lines drawn with the A and L tools (docs/specs/arrows.md).
-import { HEAD_END } from '@applied/contracts/arrow';
+import { HEAD_ARROW, HEAD_NONE } from '@applied/contracts/arrow';
 import {
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
@@ -318,7 +318,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     creation.cancel();
     arrowCreation.cancel();
-    arrowCreation.heads = tool === 'line' ? 0 : HEAD_END;
+    arrowCreation.endHead = tool === 'line' ? HEAD_NONE : HEAD_ARROW;
     selection.leave();
     shell.set({ tool });
     renderer.canvas.style.cursor = cursorOf(tool, selection.cursor);
@@ -332,6 +332,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   const edit = (property: InspectorProperty, value: number | boolean): void => {
+    // The route chosen is the one the A and L tools draw next on this page
+    // (docs/specs/arrow-heads-and-curves.md, Key functionality 5)
+    if (property === 'route') {
+      arrowCreation.route = Number(value);
+    }
+
     // The bricks' properties set the bricks, the arrows' the arrows, the colour both
     const changes: EditChange[] =
       property === 'color'

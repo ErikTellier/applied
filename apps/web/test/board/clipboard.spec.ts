@@ -6,7 +6,7 @@
 // free elsewhere, moved with the group.
 import { MAX_BRICK_SIDE, MAX_TEXT_LENGTH } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
-import { HEAD_END, SIDE_E, SIDE_W } from '@applied/contracts/arrow';
+import { HEAD_ARROW, SIDE_E, SIDE_W } from '@applied/contracts/arrow';
 import type { PageArrow } from '../../src/board/arrows.js';
 import {
   CLIPBOARD_TYPE,
@@ -66,7 +66,7 @@ describe('toClipboard and fromClipboard', () => {
     expect(fromClipboard('{"bricks": []')).toBeUndefined();
     expect(fromClipboard(JSON.stringify({ bricks: [brick()] }))).toBeUndefined();
     expect(
-      fromClipboard(JSON.stringify({ type: CLIPBOARD_TYPE, version: 4, bricks: [brick()] })),
+      fromClipboard(JSON.stringify({ type: CLIPBOARD_TYPE, version: 5, bricks: [brick()] })),
     ).toBeUndefined();
     // Version 1, before the arrows, still read
     expect(
@@ -161,7 +161,9 @@ describe('arrows through the clipboard', () => {
     end: to,
     width: 1,
     dashed: false,
-    heads: HEAD_END,
+    startHead: 0,
+    endHead: HEAD_ARROW,
+    route: 0,
     bends: [250, 25, 250, 225],
     text: '',
     textSize: 1,

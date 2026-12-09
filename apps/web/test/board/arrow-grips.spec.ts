@@ -2,7 +2,7 @@
 // a pill on every segment; a segment dragged across its axis, split when it holds an end; the
 // route tidied at the drop and turned into bends; routed again through them as its bricks move;
 // the free ends and the bends moved with the selection.
-import { HEAD_END, MAX_BENDS, SIDE_E, SIDE_N, SIDE_W } from '@applied/contracts/arrow';
+import { HEAD_ARROW, MAX_BENDS, SIDE_E, SIDE_N, SIDE_W } from '@applied/contracts/arrow';
 import { SHAPE_ELLIPSE } from '@applied/contracts/brick';
 import {
   anchorEnd,
@@ -327,7 +327,9 @@ describe('movedArrow', () => {
     end,
     width: 0,
     dashed: false,
-    heads: HEAD_END,
+    startHead: 0,
+    endHead: HEAD_ARROW,
+    route: 0,
     bends: [140, 0, 140, 30],
     text: '',
     textSize: 1,

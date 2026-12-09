@@ -6,7 +6,7 @@
 import {
   decodeArrowColumns,
   encodeArrows,
-  HEAD_END,
+  HEAD_ARROW,
   SIDE_E,
   SIDE_W,
   type ArrowFields,
@@ -47,7 +47,9 @@ const between = (from: string | null, to: string | null): PageArrow => ({
   end: { brick: to, side: SIDE_W, at: 0.5, x: 400, y: 200 },
   width: 1,
   dashed: false,
-  heads: HEAD_END,
+  startHead: 0,
+  endHead: HEAD_ARROW,
+  route: 0,
   bends: [],
   text: '',
   textSize: 1,
@@ -285,14 +287,14 @@ describe('ArrowStore', () => {
   it('merges a snapshot under the changes not saved and those read since', () => {
     const store = make();
     store.put('a#1', 1, between('#1', null), 4);
-    store.put('a:mine', 9, { ...between(null, null), heads: 0 }, 0);
+    store.put('a:mine', 9, { ...between(null, null), endHead: 0 }, 0);
     store.put('a#3', 3, between('#2', null), 12);
     store.put('a#4', 4, between(null, null), 6);
 
     store.loadSnapshot(
       snapshotOf(
         [1, 3, 9],
-        [apiArrow(1, 2), apiArrow(null, null), { ...apiArrow(null, null), heads: 3 }],
+        [apiArrow(1, 2), apiArrow(null, null), { ...apiArrow(null, null), startHead: HEAD_ARROW }],
       ),
       10,
       (key) => key === 'a:mine',
@@ -301,7 +303,7 @@ describe('ArrowStore', () => {
     // Baked again; changed since (kept); the page's own (kept); deleted and baked (gone)
     expect(store.get('a#1')?.fields?.end.brick).toBe('#2');
     expect(store.get('a#3')?.fields?.start.brick).toBe('#2');
-    expect(store.get('a:mine')?.fields?.heads).toBe(0);
+    expect(store.get('a:mine')?.fields?.endHead).toBe(0);
     expect(store.get('a#4')).toBeUndefined();
   });
 

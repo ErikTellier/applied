@@ -8,7 +8,13 @@
 // buttons is one Tab stop, the arrows moving within it (a roving tab index); Escape gives the
 // keyboard back to the board.
 import { useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
-import { ARROW_THICK, ARROW_THIN } from '@applied/contracts/arrow';
+import {
+  ARROW_THICK,
+  ARROW_THIN,
+  ROUTE_CURVED,
+  ROUTE_ELBOW,
+  ROUTE_STRAIGHT,
+} from '@applied/contracts/arrow';
 import {
   ALIGN_CENTER,
   ALIGN_LEFT,
@@ -43,6 +49,7 @@ import {
   OrderIcon,
   RectangleIcon,
 } from './icons.js';
+import { CurvedIcon, ElbowIcon, HeadPicker, StraightIcon } from './head-picker.js';
 import { SOON } from './tool-bar.js';
 
 /** The fills, in BRICK_FILLS' order: their names, colours and borders (the design's). */
@@ -326,11 +333,22 @@ function Head({
   );
 }
 
-// The arrows' sections (docs/specs/arrows.md, Key functionality 10): Stroke and Ends
+/** The routes, by value: their names and icons (docs/specs/arrow-heads-and-curves.md). */
+const ROUTES = [
+  { name: 'Elbow', value: ROUTE_ELBOW, icon: ElbowIcon },
+  { name: 'Straight', value: ROUTE_STRAIGHT, icon: StraightIcon },
+  { name: 'Curved', value: ROUTE_CURVED, icon: CurvedIcon },
+] as const;
+
+// The arrows' sections (docs/specs/arrows.md, Key functionality 10): Stroke (with the route) and
+// Ends (each end's head picker, and the swap; docs/specs/arrow-heads-and-curves.md)
 function ArrowSections({ state, set }: { state: ArrowInspectorState; set: Setter }): ReactElement {
   const noun = state.lines ? 'line' : 'arrow';
   const name =
     state.count === 1 ? (state.lines ? 'Line' : 'Arrow') : `${String(state.count)} ${noun}s`;
+  // The head names the route: "Curved arrow", "Elbow line"…
+  const routeName = state.route === 'mixed' ? undefined : ROUTES[state.route]?.name;
+  const kind = routeName === undefined ? (state.lines ? 'Line' : 'Arrow') : `${routeName} ${noun}`;
   const choices = (
     label: string,
     value: Common<number | boolean>,
@@ -348,14 +366,10 @@ function ArrowSections({ state, set }: { state: ArrowInspectorState; set: Setter
       }))}
     />
   );
-  const heads = [
-    { label: 'None', value: false },
-    { label: 'Arrow', value: true },
-  ];
 
   return (
     <>
-      <Head name={name} kind={state.lines ? 'Elbow line' : 'Elbow arrow'} />
+      <Head name={name} kind={kind} />
       <ColourSection color={state.color} set={set} />
       <Section title="Stroke">
         {choices('Stroke width', state.width, 'arrowWidth', [
@@ -366,16 +380,49 @@ function ArrowSections({ state, set }: { state: ArrowInspectorState; set: Setter
           { label: 'Solid', value: false },
           { label: 'Dashed', value: true },
         ])}
+        <ButtonGroup
+          label={named('Route', state.route)}
+          kind="segments"
+          buttons={ROUTES.map((route) => ({
+            label: route.name,
+            icon: <route.icon />,
+            pressed: state.route === route.value,
+            press: set('route', route.value),
+          }))}
+        />
       </Section>
       <Section title="Ends">
         {/* Each end's row named before its buttons */}
-        <div className="inspector-labelled">
-          <span aria-hidden="true">Start</span>
-          {choices('Start', state.start, 'startHead', heads)}
-        </div>
-        <div className="inspector-labelled">
-          <span aria-hidden="true">End</span>
-          {choices('End', state.end, 'endHead', heads)}
+        <div className="inspector-ends">
+          <div className="inspector-labelled">
+            <span aria-hidden="true">Start</span>
+            <HeadPicker
+              label="Start"
+              value={state.start}
+              onChoose={(head) => {
+                set('startHead', head)();
+              }}
+            />
+          </div>
+          <div className="inspector-labelled">
+            <span aria-hidden="true">End</span>
+            <HeadPicker
+              label="End"
+              value={state.end}
+              onChoose={(head) => {
+                set('endHead', head)();
+              }}
+            />
+          </div>
+          <button
+            type="button"
+            className="inspector-swap"
+            aria-label="Swap heads"
+            title="Swap heads"
+            onClick={set('swapHeads', true)}
+          >
+            ⇄
+          </button>
         </div>
         {/* A route shaped by hand given back to the router (docs/specs/arrow-shaping.md) */}
         {state.shaped && (

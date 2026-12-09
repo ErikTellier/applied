@@ -9,7 +9,7 @@
 // - the pill of an arrow selected moves its middle segment; its end dragged off its brick is free;
 // - two bricks and their arrow copied and pasted: the copy anchored to the copies.
 // Each test makes its own bricks and arrows, and deletes them at its end.
-import { HEAD_END } from '@applied/contracts/arrow';
+import { HEAD_ARROW } from '@applied/contracts/arrow';
 import { BOARD_BACKGROUND } from '@applied/contracts/chunk';
 import { expect, test, type Page } from '@playwright/test';
 import {
@@ -52,14 +52,14 @@ interface ArrowRow {
   end_side: number;
   end_x: number;
   end_y: number;
-  heads: number;
+  end_head: number;
 }
 
 // The arrows saved, in their order
 const arrows = (): Promise<ArrowRow[]> =>
   query<ArrowRow>(
     `SELECT id, start_brick, start_side,
-            end_brick, end_side, end_x, end_y, heads
+            end_brick, end_side, end_x, end_y, end_head
      FROM arrow ORDER BY id`,
     [],
   );
@@ -160,7 +160,7 @@ const selectedCount = (page: Page): Promise<number | undefined> =>
 // An arrow from A's right side to B's left side, made through the page and saved
 async function linked(page: Page, a: number, b: number): Promise<void> {
   await page.evaluate(
-    ({ from, to, heads }) => {
+    ({ from, to, endHead }) => {
       (window as unknown as { __board?: { apply: (changes: unknown[]) => void } }).__board?.apply([
         {
           op: 'create',
@@ -171,13 +171,15 @@ async function linked(page: Page, a: number, b: number): Promise<void> {
             end: { brick: `#${String(to)}`, side: 3, at: 0.5, x: 0, y: 0 },
             width: 1,
             dashed: false,
-            heads,
+            startHead: 0,
+            endHead,
+            route: 0,
             bends: [],
           },
         },
       ]);
     },
-    { from: a, to: b, heads: HEAD_END },
+    { from: a, to: b, endHead: HEAD_ARROW },
   );
   await savedChanges(page);
 }
@@ -199,15 +201,17 @@ test('draws an elbow arrow between two bricks with A, and a line with L', async 
     // Saved: from A's right side (1) to B's left side (3), a head at its end
     await expect
       .poll(async () =>
-        (await arrows()).map(({ start_brick, start_side, end_brick, end_side, heads }) => ({
+        (await arrows()).map(({ start_brick, start_side, end_brick, end_side, end_head }) => ({
           start_brick,
           start_side,
           end_brick,
           end_side,
-          heads,
+          end_head,
         })),
       )
-      .toEqual([{ start_brick: a, start_side: 1, end_brick: b, end_side: 3, heads: HEAD_END }]);
+      .toEqual([
+        { start_brick: a, start_side: 1, end_brick: b, end_side: 3, end_head: HEAD_ARROW },
+      ]);
 
     // Drawn in the ink once unselected: along its first piece, its middle one, and its head
     const away = at(280, -120);
@@ -237,7 +241,7 @@ test('draws an elbow arrow between two bricks with A, and a line with L', async 
 
     await expect
       .poll(async () => (await arrows()).at(1))
-      .toMatchObject({ start_brick: b, start_side: 2, end_brick: null, heads: 0 });
+      .toMatchObject({ start_brick: b, start_side: 2, end_brick: null, end_head: 0 });
     await page.mouse.click(away.x, away.y);
     await page.waitForTimeout(200);
     // Its last piece reaches the free end straight, nothing beyond it

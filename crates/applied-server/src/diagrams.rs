@@ -3,13 +3,14 @@
 // architecture, an order's lifecycle, an organisation chart, a mind map, a data model, a sprint
 // board and a legend of every shape and link), each drawn with what the tools draw today, aligned
 // on a grid. It is the board to look at a feature on, so it grows with them: when a shape or a
-// link's look lands (the diamond, curves, colours), the panels that want it take it, as the
-// comments marked "Later" say. The board's and the panels' titles, the groups' headings and the
+// link's look lands (the diamond, colours, heads and curves), the panels that want it take it, as
+// the comments marked "Later" say. The board's and the panels' titles, the groups' headings and the
 // side notes are free texts (docs/specs/free-text.md).
 
 use applied_contracts::arrow::{
-    ARROW_TEXT_SIZE, ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_END, HEAD_START,
-    LABEL_MIDDLE, SIDE_E, SIDE_N, SIDE_S, SIDE_W,
+    ARROW_TEXT_SIZE, ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_ARROW, HEAD_KINDS,
+    HEAD_MANY, HEAD_NONE, HEAD_ONE, HEAD_ONE_OR_MANY, HEAD_ZERO_OR_MANY, LABEL_MIDDLE,
+    ROUTE_CURVED, ROUTE_ELBOW, ROUTE_STRAIGHT, SIDE_E, SIDE_N, SIDE_S, SIDE_W,
 };
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, Bricks, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_NOTE,
@@ -219,12 +220,14 @@ impl Look {
     }
 }
 
-// A link's look: an arrow with a head at its end, unless told otherwise
+// A link's look: an elbow arrow with a head at its end, unless told otherwise
 #[derive(Clone)]
 struct Link {
     width: u8,
     dashed: bool,
-    heads: u8,
+    start_head: u8,
+    end_head: u8,
+    route: u8,
     text: &'static str,
     text_size: u8,
     label_at: f64,
@@ -236,7 +239,9 @@ fn arrow() -> Link {
     Link {
         width: ARROW_THIN,
         dashed: false,
-        heads: HEAD_END,
+        start_head: HEAD_NONE,
+        end_head: HEAD_ARROW,
+        route: ROUTE_ELBOW,
         text: "",
         text_size: ARROW_TEXT_SIZE,
         label_at: LABEL_MIDDLE,
@@ -247,7 +252,7 @@ fn arrow() -> Link {
 
 fn line() -> Link {
     Link {
-        heads: 0,
+        end_head: HEAD_NONE,
         ..arrow()
     }
 }
@@ -269,7 +274,31 @@ impl Link {
 
     fn both(self) -> Self {
         Self {
-            heads: HEAD_START | HEAD_END,
+            start_head: HEAD_ARROW,
+            end_head: HEAD_ARROW,
+            ..self
+        }
+    }
+
+    // The head at each end (docs/specs/arrow-heads-and-curves.md)
+    fn heads(self, start_head: u8, end_head: u8) -> Self {
+        Self {
+            start_head,
+            end_head,
+            ..self
+        }
+    }
+
+    fn straight(self) -> Self {
+        Self {
+            route: ROUTE_STRAIGHT,
+            ..self
+        }
+    }
+
+    fn curved(self) -> Self {
+        Self {
+            route: ROUTE_CURVED,
             ..self
         }
     }
@@ -282,7 +311,7 @@ impl Link {
         Self { color, ..self }
     }
 
-    // Corners the route passes through, in the panel's units
+    // Corners the route passes through (the points a curve passes through), in the panel's units
     fn through(self, bends: &[(f64, f64)]) -> Self {
         Self {
             bends: bends.to_vec(),
@@ -425,7 +454,9 @@ impl Sheet {
             end,
             width: link.width,
             dashed: link.dashed,
-            heads: link.heads,
+            start_head: link.start_head,
+            end_head: link.end_head,
+            route: link.route,
             bends,
             text: link.text.to_owned(),
             text_size: link.text_size,
@@ -625,8 +656,9 @@ fn architecture(sheet: &mut Sheet) {
     sheet.link(s(bus), n(notify), arrow().dashed().label("events"));
 }
 
-// An order's states, from the draft to its delivery, the ways out below.
-// Later: the start and end as filled dots, the transitions curved.
+// An order's states, from the draft to its delivery, straight along the main row, the ways out
+// below curved.
+// Later: the start and end as filled dots.
 fn order_lifecycle(sheet: &mut Sheet) {
     let state = BOX.ellipse().size(L);
     let begin = sheet.add(
@@ -660,22 +692,29 @@ fn order_lifecycle(sheet: &mut Sheet) {
         BOX.note(),
     );
 
-    sheet.link(e(begin), w(draft), arrow());
-    sheet.link(e(draft), w(placed), arrow().label("submit"));
-    sheet.link(e(placed), w(paid), arrow().label("pay"));
-    sheet.link(e(paid), w(shipped), arrow().label("ship"));
-    sheet.link(e(shipped), w(delivered), arrow().label("deliver"));
+    let step = arrow().straight();
+    sheet.link(e(begin), w(draft), step.clone());
+    sheet.link(e(draft), w(placed), step.clone().label("submit"));
+    sheet.link(e(placed), w(paid), step.clone().label("pay"));
+    sheet.link(e(paid), w(shipped), step.clone().label("ship"));
+    sheet.link(e(shipped), w(delivered), step.label("deliver"));
     sheet.link(
-        (placed, SIDE_N, 0.3),
-        (placed, SIDE_N, 0.7),
+        (placed, SIDE_N, 0.25),
+        (placed, SIDE_N, 0.75),
         arrow()
+            .curved()
             .label("payment failed")
-            .through(&[(510.0, 400.0), (590.0, 400.0)]),
+            .through(&[(550.0, 380.0)]),
     );
-    sheet.link(s(draft), w(cancelled), arrow().dashed().label("discard"));
-    sheet.link(s(placed), n(cancelled), arrow().label("cancel"));
-    sheet.link(s(paid), w(refunded), arrow().label("refund"));
-    sheet.link(s(delivered), e(refunded), arrow().label("return"));
+    let way_out = arrow().curved();
+    sheet.link(
+        s(draft),
+        w(cancelled),
+        way_out.clone().dashed().label("discard"),
+    );
+    sheet.link(s(placed), n(cancelled), way_out.clone().label("cancel"));
+    sheet.link(s(paid), w(refunded), way_out.clone().label("refund"));
+    sheet.link(s(delivered), e(refunded), way_out.label("return"));
 }
 
 // Who reports to whom, by lines from each manager down to their teams
@@ -734,8 +773,7 @@ fn organisation(sheet: &mut Sheet) {
 // A branch of the mind map: its text, fill, colour, corner and leaves
 type Branch = (&'static str, u8, u8, f64, f64, [&'static str; 3]);
 
-// A launch's work, in four branches out of its centre, each in its own colour.
-// Later: the branches curved.
+// A launch's work, in four branches out of its centre, each in its own colour, curved
 fn launch_mind_map(sheet: &mut Sheet) {
     let centre = sheet.add(
         660.0,
@@ -793,7 +831,7 @@ fn launch_mind_map(sheet: &mut Sheet) {
         sheet.link(
             if left { w(centre) } else { e(centre) },
             if left { e(branch) } else { w(branch) },
-            line().thick().color(ink),
+            line().curved().thick().color(ink),
         );
 
         for (i, leaf) in leaves.into_iter().enumerate() {
@@ -803,13 +841,14 @@ fn launch_mind_map(sheet: &mut Sheet) {
             sheet.link(
                 if left { w(branch) } else { e(branch) },
                 if left { e(id) } else { w(id) },
-                line().color(ink),
+                line().curved().color(ink),
             );
         }
     }
 }
 
-// The shop's entities and how many of each the others hold
+// The shop's entities and how many of each the others hold, read from the crow's feet at the
+// links' ends (docs/specs/arrow-heads-and-curves.md)
 fn data_model(sheet: &mut Sheet) {
     let entity = BOX.border(THICK).size(M).left();
     let mut add = |x: f64, y: f64, text: &str, fill: u8| {
@@ -837,13 +876,35 @@ fn data_model(sheet: &mut Sheet) {
         BOX.note(),
     );
 
-    sheet.link(e(customer), w(order), line().label("places 1..n"));
-    sheet.link(e(order), w(line_item), line().label("holds 1..n"));
-    sheet.link(s(line_item), n(product), line().label("is 1"));
-    sheet.link(s(order), n(payment), line().label("paid by 1..n"));
-    sheet.link(s(customer), n(address), line().label("ships to 1..n"));
-    sheet.link(s(address), n(shipment), line().label("receives 1..n"));
-    sheet.link(s(product), n(category), line().label("filed in 1"));
+    let one_to = |many: u8| line().heads(HEAD_ONE, many);
+    let to_one = line().heads(HEAD_MANY, HEAD_ONE);
+    sheet.link(
+        e(customer),
+        w(order),
+        one_to(HEAD_ZERO_OR_MANY).label("places"),
+    );
+    sheet.link(
+        e(order),
+        w(line_item),
+        one_to(HEAD_ONE_OR_MANY).label("holds"),
+    );
+    sheet.link(s(line_item), n(product), to_one.clone().label("is"));
+    sheet.link(
+        s(order),
+        n(payment),
+        one_to(HEAD_ZERO_OR_MANY).label("paid by"),
+    );
+    sheet.link(
+        s(customer),
+        n(address),
+        one_to(HEAD_ONE_OR_MANY).label("ships to"),
+    );
+    sheet.link(
+        s(address),
+        n(shipment),
+        one_to(HEAD_ZERO_OR_MANY).label("receives"),
+    );
+    sheet.link(s(product), n(category), to_one.label("filed in"));
 }
 
 // A sprint's tickets in three columns, frames filled in grey (docs/specs/frames.md) titled above
@@ -910,7 +971,7 @@ fn sprint_board(sheet: &mut Sheet) {
     );
 }
 
-// Every shape, fill, colour, border, text size and link the tools draw today, named.
+// Every shape, fill, colour, border, text size, link, route and head the tools draw today, named.
 // Later: a row for each look a feature adds.
 fn legend(sheet: &mut Sheet) {
     let caption = BOX.border(NO_BORDER).fill(GREY);
@@ -927,7 +988,7 @@ fn legend(sheet: &mut Sheet) {
     sheet.add(1220.0, 220.0, 150.0, 90.0, "Thick", BOX.border(THICK));
     sheet.add(1400.0, 220.0, 150.0, 90.0, "Dashed", BOX.dashed());
 
-    sheet.title(60.0, 380.0, "Fills", L);
+    sheet.title(60.0, 350.0, "Fills", L);
     let fills = [
         "White", "Grey", "Blue", "Green", "Yellow", "Orange", "Pink", "Violet",
     ];
@@ -935,15 +996,15 @@ fn legend(sheet: &mut Sheet) {
     for (i, name) in fills.into_iter().enumerate() {
         sheet.add(
             60.0 + i as f64 * 186.0,
-            450.0,
+            410.0,
             160.0,
-            80.0,
+            70.0,
             name,
             BOX.fill(i as u8),
         );
     }
 
-    sheet.title(60.0, 600.0, "Colours", L);
+    sheet.title(60.0, 520.0, "Colours", L);
     let colours = [
         "Ink", "Grey", "Blue", "Green", "Amber", "Orange", "Red", "Violet",
     ];
@@ -951,15 +1012,15 @@ fn legend(sheet: &mut Sheet) {
     for (i, name) in colours.into_iter().enumerate() {
         sheet.add(
             60.0 + i as f64 * 186.0,
-            670.0,
+            580.0,
             160.0,
-            80.0,
+            70.0,
             name,
             BOX.border(THICK).color(i as u8),
         );
     }
 
-    sheet.title(60.0, 800.0, "Text sizes, alignments and free text", L);
+    sheet.title(60.0, 690.0, "Text sizes, alignments and free text", L);
     let aligned = [BOX.left(), BOX, BOX.left(), BOX];
 
     for (i, name) in ["Small, left", "Medium", "Large, left", "Extra large"]
@@ -968,7 +1029,7 @@ fn legend(sheet: &mut Sheet) {
     {
         sheet.add(
             60.0 + i as f64 * 200.0,
-            866.0,
+            756.0,
             180.0,
             72.0,
             name,
@@ -976,12 +1037,13 @@ fn legend(sheet: &mut Sheet) {
         );
     }
 
-    sheet.title(860.0, 880.0, "H3", H3);
-    sheet.title(980.0, 870.0, "H2", H2);
-    sheet.title(1130.0, 858.0, "H1", H1);
+    sheet.title(860.0, 770.0, "H3", H3);
+    sheet.title(980.0, 760.0, "H2", H2);
+    sheet.title(1130.0, 748.0, "H1", H1);
 
-    sheet.title(60.0, 990.0, "Links", L);
-    let links: [(&str, Link); 8] = [
+    // The links and their routes, five a row
+    sheet.title(60.0, 860.0, "Links and routes", L);
+    let links: [(&str, Link); 10] = [
         ("Arrow", arrow()),
         ("Line", line()),
         ("Both heads", arrow().both()),
@@ -993,23 +1055,56 @@ fn legend(sheet: &mut Sheet) {
         ),
         ("Shaped by hand", arrow()),
         ("Free ends", line().dashed()),
+        ("Straight", arrow().straight()),
+        ("Curved", arrow().curved()),
     ];
 
     for (i, (name, link)) in links.into_iter().enumerate() {
-        let x = 60.0 + (i % 4) as f64 * 380.0;
-        let y = 1050.0 + (i / 4) as f64 * 165.0;
+        let x = 60.0 + (i % 5) as f64 * 300.0;
+        let y = 915.0 + (i / 5) as f64 * 130.0;
         let link = if name == "Shaped by hand" {
-            link.through(&[(x + 120.0, y + 20.0), (x + 120.0, y + 80.0)])
+            link.through(&[(x + 100.0, y + 10.0), (x + 100.0, y + 50.0)])
         } else {
             link
         };
-        let (from, to) = if name == "Shaped by hand" {
-            ((x, y + 20.0), (x + 300.0, y + 80.0))
-        } else {
-            ((x, y + 50.0), (x + 300.0, y + 50.0))
+        let (from, to) = match name {
+            "Shaped by hand" => ((x, y + 10.0), (x + 250.0, y + 50.0)),
+            "Straight" | "Curved" => ((x, y + 50.0), (x + 250.0, y + 10.0)),
+            _ => ((x, y + 30.0), (x + 250.0, y + 30.0)),
         };
         sheet.free(from, to, link);
-        sheet.add(x, y + 100.0, 300.0, 48.0, name, caption);
+        sheet.add(x, y + 70.0, 250.0, 40.0, name, caption);
+    }
+
+    // Every head, seven a row, each at the end of a short line
+    sheet.title(60.0, 1150.0, "Heads", L);
+    let heads = [
+        "None",
+        "Arrow",
+        "Open arrow",
+        "Triangle",
+        "Diamond",
+        "Open diamond",
+        "Dot",
+        "Circle",
+        "Bar",
+        "Many",
+        "One",
+        "Zero or one",
+        "One or many",
+        "Zero or many",
+    ];
+
+    for (head, name) in (0..HEAD_KINDS).zip(heads) {
+        let k = usize::from(head);
+        let x = 60.0 + (k % 7) as f64 * 212.0;
+        let y = 1205.0 + (k / 7) as f64 * 85.0;
+        sheet.free(
+            (x, y + 16.0),
+            (x + 170.0, y + 16.0),
+            line().heads(HEAD_NONE, head),
+        );
+        sheet.add(x, y + 36.0, 190.0, 40.0, name, caption);
     }
 }
 

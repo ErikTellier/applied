@@ -5,8 +5,9 @@
 // functions: the engine applies what they give. Version 2 adds the arrows copied with the bricks
 // (docs/specs/arrows.md, Key functionality 9): an end on a brick copied names it by its index,
 // every other end is free; a paste anchors them to the copies. Version 3 holds the arrows' bends
-// (docs/specs/arrow-shaping.md) where version 2 held offsets, which are dropped. Versions 1 and 2
-// are still read.
+// (docs/specs/arrow-shaping.md) where version 2 held offsets, which are dropped. Version 4 holds
+// each arrow's startHead, endHead and route (docs/specs/arrow-heads-and-curves.md) where earlier
+// ones held `heads`, read as Arrow heads on an elbow. Versions 1 to 3 are still read.
 import { MAX_BRICK_SIDE, MAX_TEXT_LENGTH } from '@applied/contracts/brick';
 import {
   BOARD_EXTENT,
@@ -26,7 +27,7 @@ import { fitBox, type Measure } from './text-layout.js';
 export const CLIPBOARD_TYPE = 'applied/bricks';
 
 /** The version of that document. */
-export const CLIPBOARD_VERSION = 3;
+export const CLIPBOARD_VERSION = 4;
 
 type Created = BrickEdit & { op: 'create' };
 type ArrowCreated = ArrowEdit & { op: 'create' };
@@ -79,7 +80,7 @@ export function fromClipboard(text: string): BrickFields[] | undefined {
  * readClipboard
  *
  * Args:    text: the clipboard's plain text
- * Returns: the bricks and the arrows of a document marked as bricks, of version 1 to 3, each
+ * Returns: the bricks and the arrows of a document marked as bricks, of version 1 to 4, each
  * checked (one refused left out; an arrow whose brick was refused loses that end's anchor);
  * undefined when it holds neither
  */
@@ -98,7 +99,10 @@ export function readClipboard(text: string): Clipped | undefined {
     !('type' in document) ||
     document.type !== CLIPBOARD_TYPE ||
     !('version' in document) ||
-    (document.version !== 1 && document.version !== 2 && document.version !== CLIPBOARD_VERSION) ||
+    (document.version !== 1 &&
+      document.version !== 2 &&
+      document.version !== 3 &&
+      document.version !== CLIPBOARD_VERSION) ||
     !('bricks' in document) ||
     !Array.isArray(document.bricks)
   ) {

@@ -271,6 +271,68 @@
           }
         },
         {
+          "op": "create",
+          "kind": "arrow",
+          "ref": "h",
+          "arrow": {
+            "start": {
+              "brick": "a",
+              "side": 1,
+              "at": 0.5,
+              "x": 220,
+              "y": -20
+            },
+            "end": {
+              "brick": 12,
+              "side": 3,
+              "at": 0.25,
+              "x": 400.004,
+              "y": 15
+            },
+            "width": 1,
+            "dashed": false,
+            "bends": [300, -20, 300, 15],
+            "startHead": 10,
+            "endHead": 13,
+            "route": 2
+          }
+        },
+        {
+          "op": "create",
+          "kind": "arrow",
+          "ref": "k",
+          "arrow": {
+            "start": {
+              "brick": "a",
+              "side": 1,
+              "at": 0.5,
+              "x": 220,
+              "y": -20
+            },
+            "end": {
+              "brick": 12,
+              "side": 3,
+              "at": 0.25,
+              "x": 400.004,
+              "y": 15
+            },
+            "width": 1,
+            "dashed": false,
+            "heads": 3,
+            "bends": [300, -20, 300, 15],
+            "startHead": 4
+          }
+        },
+        {
+          "op": "update",
+          "kind": "arrow",
+          "id": 8,
+          "fields": {
+            "route": 1,
+            "endHead": 12
+          }
+        },
+        {
           "op": "delete",
           "kind": "arrow",
           "id": 5
@@ -464,12 +526,14 @@
           },
           "width": 1,
           "dashed": false,
-          "heads": 2,
+          "startHead": 0,
+          "endHead": 1,
           "bends": [300, -20, 300, 15],
           "text": "",
           "textSize": 1,
           "labelAt": 0.5,
-          "color": 0
+          "color": 0,
+          "route": 0
         }
       },
       {
@@ -477,7 +541,8 @@
         "kind": "arrow",
         "id": 3,
         "fields": {
-          "heads": 3,
+          "startHead": 1,
+          "endHead": 1,
           "bends": []
         }
       },
@@ -502,12 +567,14 @@
           },
           "width": 1,
           "dashed": false,
-          "heads": 2,
+          "startHead": 0,
+          "endHead": 1,
           "bends": [300, -20, 300, 15],
           "text": "Oui",
           "textSize": 2,
           "labelAt": 0.3,
-          "color": 0
+          "color": 0,
+          "route": 0
         }
       },
       {
@@ -540,12 +607,14 @@
           },
           "width": 1,
           "dashed": false,
-          "heads": 2,
+          "startHead": 0,
+          "endHead": 1,
           "bends": [300, -20, 300, 15],
           "text": "",
           "textSize": 1,
           "labelAt": 0.5,
-          "color": 3
+          "color": 3,
+          "route": 0
         }
       },
       {
@@ -568,6 +637,77 @@
             "x": 400,
             "y": 15
           }
+        }
+      },
+      {
+        "op": "create",
+        "kind": "arrow",
+        "ref": "h",
+        "arrow": {
+          "start": {
+            "brick": "a",
+            "side": 1,
+            "at": 0.5,
+            "x": 220,
+            "y": -20
+          },
+          "end": {
+            "brick": 12,
+            "side": 3,
+            "at": 0.25,
+            "x": 400,
+            "y": 15
+          },
+          "width": 1,
+          "dashed": false,
+          "startHead": 10,
+          "endHead": 13,
+          "route": 2,
+          "bends": [300, -20, 300, 15],
+          "text": "",
+          "textSize": 1,
+          "labelAt": 0.5,
+          "color": 0
+        }
+      },
+      {
+        "op": "create",
+        "kind": "arrow",
+        "ref": "k",
+        "arrow": {
+          "start": {
+            "brick": "a",
+            "side": 1,
+            "at": 0.5,
+            "x": 220,
+            "y": -20
+          },
+          "end": {
+            "brick": 12,
+            "side": 3,
+            "at": 0.25,
+            "x": 400,
+            "y": 15
+          },
+          "width": 1,
+          "dashed": false,
+          "startHead": 4,
+          "endHead": 1,
+          "bends": [300, -20, 300, 15],
+          "text": "",
+          "textSize": 1,
+          "labelAt": 0.5,
+          "color": 0,
+          "route": 0
+        }
+      },
+      {
+        "op": "update",
+        "kind": "arrow",
+        "id": 8,
+        "fields": {
+          "endHead": 12,
+          "route": 1
         }
       },
       {
@@ -3482,6 +3622,51 @@
       ]
     },
     "error": "0.fields.color: not an integer from 0 to 7"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "kind": "arrow",
+          "id": 1,
+          "fields": {
+            "startHead": 14
+          }
+        }
+      ]
+    },
+    "error": "0.fields.startHead: not an integer from 0 to 13"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "kind": "arrow",
+          "id": 1,
+          "fields": {
+            "endHead": -1
+          }
+        }
+      ]
+    },
+    "error": "0.fields.endHead: not an integer from 0 to 13"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "kind": "arrow",
+          "id": 1,
+          "fields": {
+            "route": 3
+          }
+        }
+      ]
+    },
+    "error": "0.fields.route: not an integer from 0 to 2"
   },
   {
     "body": {

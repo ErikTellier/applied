@@ -27,8 +27,11 @@ import {
   ARROW_TEXT_SIZE,
   ARROW_THICK,
   ARROW_THIN,
-  HEAD_END,
-  HEAD_START,
+  HEAD_ARROW,
+  HEAD_KINDS,
+  HEAD_NONE,
+  ROUTE_ELBOW,
+  ROUTES,
   LABEL_MIDDLE,
   SIDE_W,
   type ArrowEnd,
@@ -394,6 +397,9 @@ const ARROW_FIELDS = [
   'width',
   'dashed',
   'heads',
+  'startHead',
+  'endHead',
+  'route',
   'bends',
   'text',
   'textSize',
@@ -429,6 +435,15 @@ export function parseArrowFields(
     const at = `${path}.${name}`;
 
     if (received === undefined) {
+      // The heads' bits of a page opened before the heads' kinds (arrow-heads-and-curves.md) are
+      // never required; a create without heads or a route has none and is an elbow (below)
+      if (
+        name === 'heads' ||
+        (all && (name === 'startHead' || name === 'endHead' || name === 'route'))
+      ) {
+        continue;
+      }
+
       // A create without a label has none, as every arrow before (arrow-text.md)
       if (all && name === 'text') {
         fields.text = '';
@@ -498,8 +513,19 @@ export function parseArrowFields(
 
         fields.dashed = received;
         break;
-      case 'heads':
-        fields.heads = integer(received, at, HEAD_START | HEAD_END);
+      case 'heads': {
+        // Bit 0 a head at the start, bit 1 at the end: Arrow heads, unless named apart
+        const bits = integer(received, at, 3);
+        fields.startHead ??= bits & 1 ? HEAD_ARROW : HEAD_NONE;
+        fields.endHead ??= bits & 2 ? HEAD_ARROW : HEAD_NONE;
+        break;
+      }
+      case 'startHead':
+      case 'endHead':
+        fields[name] = integer(received, at, HEAD_KINDS - 1);
+        break;
+      case 'route':
+        fields.route = integer(received, at, ROUTES - 1);
         break;
       case 'bends':
         if (
@@ -515,6 +541,12 @@ export function parseArrowFields(
         );
         break;
     }
+  }
+
+  if (all) {
+    fields.startHead ??= HEAD_NONE;
+    fields.endHead ??= HEAD_NONE;
+    fields.route ??= ROUTE_ELBOW;
   }
 
   if (Object.keys(fields).length === 0) {

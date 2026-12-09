@@ -135,7 +135,9 @@ fn encodes_each_arrows_snapshot_to_the_bytes_recorded() {
                 end: end_of(&arrow["end"]),
                 width: small(&arrow["width"]),
                 dashed: arrow["dashed"].as_bool().unwrap(),
-                heads: small(&arrow["heads"]),
+                start_head: small(&arrow["startHead"]),
+                end_head: small(&arrow["endHead"]),
+                route: small(&arrow["route"]),
                 bends: arrow["bends"]
                     .as_array()
                     .unwrap()
@@ -213,7 +215,8 @@ fn change_json(change: &BoardChange) -> Value {
             "ref": reference,
             "arrow": {
                 "start": end(&arrow.start), "end": end(&arrow.end), "width": arrow.width,
-                "dashed": arrow.dashed, "heads": arrow.heads, "bends": bends(&arrow.bends),
+                "dashed": arrow.dashed, "startHead": arrow.start_head, "endHead": arrow.end_head,
+                "route": arrow.route, "bends": bends(&arrow.bends),
                 "text": arrow.text, "textSize": arrow.text_size,
                 "labelAt": json_number(arrow.label_at), "color": arrow.color,
             },
@@ -229,7 +232,9 @@ fn change_json(change: &BoardChange) -> Value {
             put("end", fields.end.as_ref().map(end));
             put("width", fields.width.map(|v| json!(v)));
             put("dashed", fields.dashed.map(|v| json!(v)));
-            put("heads", fields.heads.map(|v| json!(v)));
+            put("startHead", fields.start_head.map(|v| json!(v)));
+            put("endHead", fields.end_head.map(|v| json!(v)));
+            put("route", fields.route.map(|v| json!(v)));
             put("bends", fields.bends.as_deref().map(bends));
             put("text", fields.text.as_ref().map(|v| json!(v)));
             put("textSize", fields.text_size.map(|v| json!(v)));
