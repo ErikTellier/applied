@@ -1,5 +1,6 @@
 // Loading a chunk: fetched, decoded and turned into the GPU layout; the loader matching each
-// answer of its worker to its request, errors and a destroyed loader rejecting.
+// answer of its worker to its request, errors and a destroyed loader rejecting; a body it cannot
+// decode rejecting as UnreadableChunk, a failed request as a plain error.
 import type { Bricks } from '@applied/contracts/brick';
 import { allocateBricks } from '@applied/contracts/brick';
 import { encodeChunk } from '@applied/contracts/chunk';
@@ -8,6 +9,7 @@ import {
   loadChunk,
   textAt,
   transfers,
+  UnreadableChunk,
   type ChunkAnswer,
   type ChunkRequest,
   type WorkerPort,
@@ -56,7 +58,11 @@ class FakeWorker implements WorkerPort {
         this.answer({ id: request.id, chunk });
       },
       (error: unknown) => {
-        this.answer({ id: request.id, error: String(error) });
+        this.answer({
+          id: request.id,
+          error: String(error),
+          unreadable: error instanceof RangeError,
+        });
       },
     );
   }
@@ -120,6 +126,17 @@ describe('ChunkLoader', () => {
     const loader = new ChunkLoader([new FakeWorker(() => answering(null, 500))]);
 
     await expect(loader.load('/a')).rejects.toThrow('answered 500');
+    await expect(loader.load('/a')).rejects.not.toBeInstanceOf(UnreadableChunk);
+  });
+
+  it('rejects a body it cannot decode as UnreadableChunk, a chunk of a version it does not know', async () => {
+    const bytes = chunkBytes(2);
+    // The version, after the magic "BRK1"
+    new DataView(bytes).setUint32(4, 99, true);
+    const loader = new ChunkLoader([new FakeWorker(() => answering(bytes))]);
+
+    await expect(loader.load('/a')).rejects.toBeInstanceOf(UnreadableChunk);
+    await expect(loader.load('/a')).rejects.toThrow('Unknown chunk version: 99');
   });
 
   it('stops the worker when destroyed, rejecting the loads still pending', async () => {
@@ -161,7 +178,7 @@ describe('ChunkLoader', () => {
     new ChunkLoader([worker]);
 
     expect(() => {
-      worker.answerFor({ id: 99, error: 'stray' });
+      worker.answerFor({ id: 99, error: 'stray', unreadable: false });
     }).not.toThrow();
   });
 });

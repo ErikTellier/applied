@@ -54,7 +54,12 @@ import { cutPreview, loadPreview, TILE_PX } from './board-tiles.js';
 import { installBrickFont, type BrickFont } from './brick-font.js';
 import { orderBases } from './depth.js';
 import { openingView, visibleRect, type View, type Viewport } from './camera.js';
-import { createChunkLoader, type ChunkLoader, type LoadedChunk } from './chunk-load.js';
+import {
+  createChunkLoader,
+  UnreadableChunk,
+  type ChunkLoader,
+  type LoadedChunk,
+} from './chunk-load.js';
 import { nextChunks } from './chunk-queue.js';
 import { chunkKey, INSTANCE_BYTES } from './gpu-layout.js';
 import { frameWork, SQUARES_MIN_SCALE, type Place } from './levels.js';
@@ -191,6 +196,11 @@ export class BoardRenderer {
   private arrowsSelection = -1;
   /** Whether the last poll of the description failed: the API does not answer. */
   pollFailing = false;
+  // The chunks this front could not read, by key, at their revision; the arrows' snapshot
+  // revision it could not read (0: none). Neither is asked for again until the board gives it
+  // a new revision.
+  private readonly unreadableChunks = new Map<string, number>();
+  private unreadableArrows = 0;
   /** When the description was last read (performance.now()), undefined before. */
   lastSyncAt: number | undefined;
   /** Called when what the shell shows may have changed: the description, the saving's state. */
@@ -475,6 +485,21 @@ export class BoardRenderer {
     }
   }
 
+  /** Whether part of the board (a chunk, the arrows) came in a form this front cannot read. */
+  get unreadable(): boolean {
+    return this.unreadableChunks.size > 0 || this.unreadableArrows > 0;
+  }
+
+  // An unreadable part noted or cleared, the shell told when that changes what it shows
+  private noteUnreadable(change: () => void): void {
+    const was = this.unreadable;
+    change();
+
+    if (this.unreadable !== was) {
+      this.onShell();
+    }
+  }
+
   private setPollFailing(failing: boolean): void {
     if (failing !== this.pollFailing) {
       this.pollFailing = failing;
@@ -494,6 +519,14 @@ export class BoardRenderer {
     this.stats.totalSquares = board.count;
     this.stats.totalChunks = board.chunks.length;
     const listed = new Map(board.chunks.map((chunk) => [chunkKey(chunk.cx, chunk.cy), chunk]));
+    // An unreadable chunk baked again, or gone, may be asked for (or forgotten) once more
+    this.noteUnreadable(() => {
+      for (const [key, rev] of this.unreadableChunks) {
+        if (listed.get(key)?.rev !== rev) {
+          this.unreadableChunks.delete(key);
+        }
+      }
+    });
 
     for (const key of [...this.meshes.keys()]) {
       if (!listed.has(key)) {
@@ -511,10 +544,11 @@ export class BoardRenderer {
         const rev = this.loadedRevs.get(key);
         return rev !== undefined && rev !== chunk.rev && !this.isPending(chunk);
       }),
-      // A chunk new to the board
+      // A chunk new to the board, unless it could not be read at this revision
       ...board.chunks.filter(
         (chunk) =>
           !this.loadedRevs.has(chunkKey(chunk.cx, chunk.cy)) &&
+          !this.unreadableChunks.has(chunkKey(chunk.cx, chunk.cy)) &&
           !this.isPending(chunk) &&
           !this.isLoading(chunk),
       ),
@@ -557,12 +591,24 @@ export class BoardRenderer {
     this.arrowsRev = rev;
     void fetchArrows(this.board.version, rev, this.abort.signal).then(
       (snapshot) => {
-        this.editor.loadArrows(snapshot, rev);
+        // A snapshot that decodes but cannot be loaded is as unreadable as one that does not
+        try {
+          this.editor.loadArrows(snapshot, rev);
+        } catch {
+          this.noteUnreadable(() => (this.unreadableArrows = rev));
+          return;
+        }
+
+        this.noteUnreadable(() => (this.unreadableArrows = 0));
         this.arrowsLoaded = true;
         this.requestFrame();
       },
-      () => {
-        if (this.arrowsRev === rev) {
+      (error: unknown) => {
+        // Unreadable: kept as asked for, so only a new revision asks again; otherwise asked again
+        // with the next description
+        if (error instanceof RangeError) {
+          this.noteUnreadable(() => (this.unreadableArrows = rev));
+        } else if (this.arrowsRev === rev) {
           this.arrowsRev = 0;
         }
       },
@@ -1047,13 +1093,17 @@ export class BoardRenderer {
           this.arrived.push({ key, place: chunk, chunk: loaded });
           this.requestFrame();
         },
-        () => {
+        (error: unknown) => {
           // A chunk that fails (or a revision baked over meanwhile) is asked for again later, at
-          // the revision the board gives it then: its tile, or its older bytes, show meanwhile
+          // the revision the board gives it then: its tile, or its older bytes, show meanwhile.
+          // One this front cannot read is not asked for again at that revision, and said.
           this.inFlight -= 1;
           this.loading.delete(key);
 
-          if (!this.abort.signal.aborted) {
+          if (error instanceof UnreadableChunk) {
+            this.noteUnreadable(() => this.unreadableChunks.set(key, chunk.rev));
+            this.requestFrame();
+          } else if (!this.abort.signal.aborted) {
             const now = this.board.chunks.find(
               (other) => other.cx === chunk.cx && other.cy === chunk.cy,
             );

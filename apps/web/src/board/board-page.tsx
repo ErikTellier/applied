@@ -229,6 +229,23 @@ function ShellOverBoard({ engine }: { engine: BoardEngine }): ReactElement {
         }}
         onDone={engine.focus}
       />
+      {/* Part of the board the page cannot read: said, rather than left blurred */}
+      {shell.unreadable && (
+        <div className="board-banner" role="alert">
+          <span>
+            Part of the board could not be read. Reload the page; if it stays, the app and the
+            server are not the same version.
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              window.location.reload();
+            }}
+          >
+            Reload
+          </button>
+        </div>
+      )}
       {shell.empty && !shell.uiHidden && (
         <p className="empty-hint">
           The board is empty. Choose Rectangle (R) to draw a first brick.

@@ -70,6 +70,7 @@ function fakeEngine(): BoardEngine {
       title: 'Architecture du paiement',
       uiHidden: false,
       hasSelection: false,
+      unreadable: false,
     }),
     inspector: new InspectorStore(),
     history: new History(editor),
@@ -334,6 +335,20 @@ describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
     });
 
     expect(await screen.findByText(/Choose Rectangle \(R\)/)).toBeDefined();
+  });
+
+  it('says when part of the board cannot be read, offering a reload', async () => {
+    const engine = await shown();
+
+    expect(screen.queryByText(/could not be read/)).toBeNull();
+    act(() => {
+      engine.shell.set({ unreadable: true });
+    });
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Part of the board could not be read.',
+    );
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeDefined();
   });
 
   it('shows the inspector while the engine has one, its presses through the engine', async () => {

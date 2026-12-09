@@ -16,6 +16,7 @@ const initial = {
   title: 'Untitled board',
   uiHidden: false,
   hasSelection: false,
+  unreadable: false,
 };
 
 describe('ShellStore', () => {

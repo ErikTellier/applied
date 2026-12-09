@@ -177,6 +177,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     title: board.title,
     uiHidden: false,
     hasSelection: false,
+    unreadable: false,
   });
   // The title's revision last shown from the description, the title the API last gave, and
   // whether one is being saved (the description's title then waits for its new revision)
@@ -257,6 +258,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     shell.set({
       empty: description.count === 0 && editor.live === 0,
       save: saveStateOf(editor.pending, editor.retrying, renderer.pollFailing, editor.givenUp),
+      unreadable: renderer.unreadable,
     });
     refreshInspector();
   };

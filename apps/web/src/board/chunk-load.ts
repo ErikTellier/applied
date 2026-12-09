@@ -2,7 +2,8 @@
 // (chunk.worker.ts) fetches it, the browser ungzips it, it is decoded and turned into the GPU
 // layout there, its ids and texts' bytes copied apart, and all handed back without a copy: the texts are
 // decoded on the main thread one at a time, when their cell is built, never a chunk's worth at
-// once. ChunkLoader is the main thread's side.
+// once. ChunkLoader is the main thread's side. A chunk the API sends but this front cannot read (a
+// format it does not know) rejects as UnreadableChunk, which asking again would not cure.
 import { decodeChunk } from '@applied/contracts/chunk';
 import { toGpuLayout } from './gpu-layout.js';
 
@@ -52,6 +53,16 @@ export interface LoadedChunk {
   texts: TextBlock;
 }
 
+/**
+ * UnreadableChunk
+ *
+ * Usage:  the error a load rejects with when the API answered a body this front cannot decode,
+ *         such as a chunk of a format it does not know: asked again, it would fail again.
+ */
+export class UnreadableChunk extends Error {
+  override readonly name = 'UnreadableChunk';
+}
+
 const decoder = new TextDecoder();
 
 /**
@@ -83,14 +94,15 @@ export function transfers(chunk: LoadedChunk): ArrayBuffer[] {
  *
  * Usage:  the messages between ChunkLoader and the worker: a request names its id and URL; the
  * answer carries the same id and either the chunk (its instances transferred) or the error's
- * message.
+ * message, and whether the body could not be decoded (the decoders throw a RangeError).
  */
 export interface ChunkRequest {
   id: number;
   url: string;
 }
 
-export type ChunkAnswer = { id: number; chunk: LoadedChunk } | { id: number; error: string };
+export type ChunkAnswer =
+  { id: number; chunk: LoadedChunk } | { id: number; error: string; unreadable: boolean };
 
 /**
  * WorkerPort
@@ -109,8 +121,9 @@ export const CHUNK_WORKERS = 4;
 /**
  * ChunkLoader
  *
- * Usage:  `load(url)` asks the least busy worker for a chunk and resolves with it; `destroy()`
- * stops the workers, and the loads still pending reject.
+ * Usage:  `load(url)` asks the least busy worker for a chunk and resolves with it, or rejects with
+ * UnreadableChunk for a body it cannot decode, an Error otherwise; `destroy()` stops the workers,
+ * and the loads still pending reject.
  */
 export class ChunkLoader {
   private readonly pending = new Map<
@@ -138,7 +151,7 @@ export class ChunkLoader {
         if ('chunk' in data) {
           request.resolve(data.chunk);
         } else {
-          request.reject(new Error(data.error));
+          request.reject(data.unreadable ? new UnreadableChunk(data.error) : new Error(data.error));
         }
       });
     }
