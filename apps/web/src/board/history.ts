@@ -7,7 +7,14 @@
 // functionality 11), its ends' bricks followed the same way; a brick deleted and the arrows it
 // freed are one step.
 import type { BrickFields } from '@applied/contracts/change';
-import { arrowKeyOf, arrowTarget, isArrowKey, sameArrow, type PageArrow } from './arrows.js';
+import {
+  arrowKeyOf,
+  arrowTarget,
+  isArrowKey,
+  sameArrow,
+  type ArrowRoute,
+  type PageArrow,
+} from './arrows.js';
 import { isArrowEdit, type ArrowEdit, type EditChange } from './board-editor.js';
 import { keyOf } from './live-layer.js';
 import type { Rect } from './rect.js';
@@ -127,6 +134,10 @@ export class History implements SelectionEditor {
 
   arrowOf(key: string): PageArrow | undefined {
     return this.editor.arrowOf?.(key);
+  }
+
+  arrowRoute(key: string): ArrowRoute | undefined {
+    return this.editor.arrowRoute?.(key);
   }
 
   arrowAt(x: number, y: number, reach: number): string | undefined {

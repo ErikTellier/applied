@@ -1,14 +1,21 @@
 // Bricks through the clipboard (docs/specs/copy-paste.md, criteria 1 to 3): written then read
 // back the same, in drawing order; a text not marked, of another version, broken or whose bricks
 // are all refused gives none; a paste keeps the layout, centred on the point, within the board's
-// extent; a text from elsewhere pasted as one brick holding it, grown to it, cut at 500.
+// extent; a text from elsewhere pasted as one brick holding it, grown to it, cut at 500. Version 2
+// carries the arrows (docs/specs/arrows.md, criterion 6): anchored to the copies of their bricks,
+// free elsewhere, moved with the group.
 import { MAX_BRICK_SIDE, MAX_TEXT_LENGTH } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
+import { HEAD_END, SIDE_E, SIDE_W } from '@applied/contracts/arrow';
+import type { PageArrow } from '../../src/board/arrows.js';
 import {
   CLIPBOARD_TYPE,
+  CLIPBOARD_VERSION,
   fromClipboard,
   pasted,
   pastedText,
+  pastedWith,
+  readClipboard,
   toClipboard,
 } from '../../src/board/clipboard.js';
 import { CLICK_HEIGHT, CLICK_WIDTH } from '../../src/board/creation.js';
@@ -46,7 +53,7 @@ describe('toClipboard and fromClipboard', () => {
       { key: '#2', fields: one },
     ]);
 
-    expect(JSON.parse(text)).toMatchObject({ type: CLIPBOARD_TYPE, version: 1 });
+    expect(JSON.parse(text)).toMatchObject({ type: CLIPBOARD_TYPE, version: CLIPBOARD_VERSION });
     expect(fromClipboard(text)).toEqual([one, two, three]);
   });
 
@@ -55,8 +62,12 @@ describe('toClipboard and fromClipboard', () => {
     expect(fromClipboard('{"bricks": []')).toBeUndefined();
     expect(fromClipboard(JSON.stringify({ bricks: [brick()] }))).toBeUndefined();
     expect(
-      fromClipboard(JSON.stringify({ type: CLIPBOARD_TYPE, version: 2, bricks: [brick()] })),
+      fromClipboard(JSON.stringify({ type: CLIPBOARD_TYPE, version: 3, bricks: [brick()] })),
     ).toBeUndefined();
+    // Version 1, before the arrows, still read
+    expect(
+      fromClipboard(JSON.stringify({ type: CLIPBOARD_TYPE, version: 1, bricks: [brick()] })),
+    ).toEqual([brick()]);
     expect(
       fromClipboard(
         JSON.stringify({ type: CLIPBOARD_TYPE, version: 1, bricks: [{ x: 1 }, 'brique'] }),
@@ -130,5 +141,90 @@ describe('pastedText', () => {
     expect(Array.from(made?.brick.text ?? '')).toHaveLength(MAX_TEXT_LENGTH);
     expect(pastedText('a\r\nb', { x: 0, y: 0 }, refs(), measure)?.brick.text).toBe('a\nb');
     expect(pastedText('  \n ', { x: 0, y: 0 }, refs(), measure)).toBeUndefined();
+  });
+});
+
+describe('arrows through the clipboard', () => {
+  const end = (brick: string | null, side: number, x = 0, y = 0): PageArrow['start'] => ({
+    brick,
+    side,
+    at: 0.5,
+    x,
+    y,
+  });
+  const arrow = (start: PageArrow['start'], to: PageArrow['start']): PageArrow => ({
+    start,
+    end: to,
+    width: 1,
+    dashed: false,
+    heads: HEAD_END,
+    offsets: [null, 250, null],
+  });
+
+  it('pastes an arrow between two bricks copied onto their copies, another free', () => {
+    const a = brick({ x: 0, y: 0 });
+    const b = brick({ x: 400, y: 200 });
+    const text = toClipboard(
+      [
+        { key: '#2', fields: b },
+        { key: '#1', fields: a },
+      ],
+      [
+        {
+          key: 'a#1',
+          fields: arrow(end('#1', SIDE_E), end('#2', SIDE_W)),
+          vertical: [false, true, false],
+          ends: [100, 25, 400, 225],
+        },
+        // To a brick not copied: free where it was
+        {
+          key: 'a#2',
+          fields: arrow(end('#1', SIDE_E), end('#7', SIDE_W)),
+          ends: [100, 25, 900, 25],
+        },
+      ],
+    );
+    const clipped = readClipboard(text);
+
+    expect(clipped?.bricks).toEqual([a, b]);
+    expect(clipped?.arrows.map((copied) => copied.on)).toEqual([
+      [0, 1],
+      [0, null],
+    ]);
+
+    const made = pastedWith(
+      { bricks: clipped?.bricks ?? [], arrows: clipped?.arrows ?? [] },
+      { x: 2000, y: 1000 },
+      refs(),
+    );
+    const [ca, cb] = made.bricks;
+    const [between, loose] = made.arrows;
+    const dx = (ca?.brick.x ?? 0) - a.x;
+    const dy = (ca?.brick.y ?? 0) - a.y;
+
+    expect(between?.arrow.start.brick).toBe(ca?.ref);
+    expect(between?.arrow.end.brick).toBe(cb?.ref);
+    expect(between?.arrow.offsets).toEqual([null, 250 + dx, null]);
+    expect(loose?.arrow.start.brick).toBe(ca?.ref);
+    expect(loose?.arrow.end).toMatchObject({ brick: null, x: 900 + dx, y: 25 + dy });
+    expect(loose?.ref).toMatch(/^a:/);
+  });
+
+  it('drops the anchor of an end whose brick was refused', () => {
+    const text = JSON.stringify({
+      type: CLIPBOARD_TYPE,
+      version: CLIPBOARD_VERSION,
+      bricks: [brick({ fill: 99 })],
+      arrows: [
+        {
+          arrow: arrow(end(null, SIDE_E, 10, 20), end(null, SIDE_W, 300, 20)),
+          on: [0, null],
+          vertical: [false, false, false],
+        },
+      ],
+    });
+
+    expect(readClipboard(text)?.arrows[0]?.on).toEqual([null, null]);
+    expect(fromClipboard(text)).toBeUndefined();
   });
 });

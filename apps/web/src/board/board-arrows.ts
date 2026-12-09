@@ -8,8 +8,19 @@
 // selection's colour, the same shape. Drawn over every brick and text,
 // under the overlay, without the depth test. The arrow being drawn is one of these (Key
 // functionality 5): what is drawn is the final arrow.
-import { Buffer, BufferUsage, Geometry, GlProgram, Mesh, Shader, State } from 'pixi.js';
-import { ARROW_INSTANCE_FLOATS } from './arrows.js';
+import {
+  Buffer,
+  BufferUsage,
+  Geometry,
+  GlProgram,
+  Mesh,
+  Shader,
+  State,
+  UniformGroup,
+  type WebGLRenderer,
+} from 'pixi.js';
+import { CHUNK_SIZE } from '@applied/contracts/chunk';
+import { ARROW_INSTANCE_FLOATS, type ArrowStore } from './arrows.js';
 
 const QUAD_CORNERS = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
 const QUAD_TRIANGLES = Uint16Array.of(0, 1, 2, 0, 2, 3);
@@ -20,8 +31,11 @@ in vec2 aPosition;
 in vec4 aEnds;
 in vec4 aMore;
 in vec4 aKind;
+in vec2 aCell;
 
 uniform mat3 uProjectionMatrix;
+// The chunk whose corner the mesh is placed at: an instance's places are from its own chunk's
+uniform vec2 uOriginCell;
 uniform mat3 uWorldTransformMatrix;
 uniform mat3 uTransformMatrix;
 
@@ -33,8 +47,14 @@ flat out float vScale;
 flat out float vHalf;
 flat out float vAlpha;
 
+const float CHUNK = ${CHUNK_SIZE.toFixed(1)};
+
 void main() {
   mat3 model = uWorldTransformMatrix * uTransformMatrix;
+  // From the instance's chunk to the mesh's: whole chunks, exact in float32
+  vec2 shift = (aCell - uOriginCell) * CHUNK;
+  vec4 ends = vec4(aEnds.xy + shift, int(aKind.x + 0.5) == 2 ? aEnds.zw : aEnds.zw + shift);
+  vec4 more = vec4(aMore.xy + shift, aMore.zw);
   float scale = length(model[0].xy);
   int kind = int(aKind.x + 0.5);
   // The line's half width on the screen, one pixel wide at least, fainter when thinner
@@ -46,8 +66,8 @@ void main() {
 
   if (kind == 2) {
     // A head: its tip, its base's two corners
-    vec2 tip = aEnds.xy;
-    vec2 dir = aEnds.zw;
+    vec2 tip = ends.xy;
+    vec2 dir = ends.zw;
     vec2 across = vec2(-dir.y, dir.x);
     vec2 base = tip - dir * aKind.w;
     vec2 a = base + across * aKind.z;
@@ -58,15 +78,15 @@ void main() {
     low = vec2(0.0);
     high = vec2(0.0);
   } else {
-    low = min(aEnds.xy, aEnds.zw) - margin;
-    high = max(aEnds.xy, aEnds.zw) + margin;
+    low = min(ends.xy, ends.zw) - margin;
+    high = max(ends.xy, ends.zw) + margin;
   }
 
   vec2 corner = mix(low, high, aPosition);
   gl_Position = vec4((uProjectionMatrix * model * vec3(corner, 1.0)).xy, 0.0, 1.0);
   vPoint = corner;
-  vEnds = aEnds;
-  vMore = aMore;
+  vEnds = ends;
+  vMore = more;
   vKind = aKind;
   vScale = scale;
   vHalf = halfWidth;
@@ -191,6 +211,7 @@ export function createArrowsMesh(
       aEnds: instanced(0),
       aMore: instanced(16),
       aKind: instanced(32),
+      aCell: { ...instanced(48), format: 'float32x2' as const },
     },
     indexBuffer: new Buffer({ data: QUAD_TRIANGLES, usage: BufferUsage.INDEX }),
     instanceCount: count,
@@ -200,30 +221,75 @@ export function createArrowsMesh(
   state.depthMask = false;
   const glProgram = GlProgram.from({ vertex: VERTEX, fragment: FRAGMENT });
 
-  return new Mesh({ geometry, shader: new Shader({ glProgram }), state });
+  const place = new UniformGroup({
+    uOriginCell: { value: new Float32Array(2), type: 'vec2<f32>' },
+  });
+
+  return new Mesh({ geometry, shader: new Shader({ glProgram, resources: { place } }), state });
 }
+
+/**
+ * setArrowsOrigin
+ *
+ * Args:    mesh: the arrows' mesh; x, y: the board point it is placed at, a chunk's corner
+ * Purpose: the instances' places, each from its own chunk, drawn from that point
+ */
+export function setArrowsOrigin(mesh: Mesh<Geometry, Shader>, x: number, y: number): void {
+  const place = mesh.shader?.resources['place'] as UniformGroup<{
+    uOriginCell: { value: Float32Array; type: 'vec2<f32>' };
+  }>;
+  const cell = place.uniforms.uOriginCell;
+  const cx = x / CHUNK_SIZE;
+  const cy = y / CHUNK_SIZE;
+
+  if (cell[0] !== cx || cell[1] !== cy) {
+    cell[0] = cx;
+    cell[1] = cy;
+    place.update();
+  }
+}
+
+// The instances each arrows' buffer was last sent whole, so a range is only sent into a buffer
+// the GPU already holds at their size (a mesh never drawn has none)
+const uploaded = new WeakMap<Buffer, Float32Array>();
 
 /**
  * setArrowInstances
  *
- * Args:    mesh: the arrows'; instances: their instances (the same array, or a larger one once
- *          grown); count: how many are drawn
- * Purpose: the buffer sent to the GPU again at the next render; the mesh hidden when it draws
- * none
+ * Args:
+ *   - gl:     the renderer
+ *   - mesh:   the arrows' mesh
+ *   - arrows: the arrows' store, its instances written since its last clean()
+ *
+ * Purpose: the instances the store wrote sent to the GPU: the whole buffer when it is another
+ * one (grown), only the range written otherwise (an arrow rerouted sends its own instances, not
+ * the 100 000 arrows'); then drawn up to `used`
  */
 export function setArrowInstances(
+  gl: WebGLRenderer,
   mesh: Mesh<Geometry, Shader>,
-  instances: Float32Array<ArrayBuffer>,
-  count: number,
+  arrows: Pick<ArrowStore, 'instances' | 'used' | 'dirtyFrom' | 'dirtyTo'>,
 ): void {
   const buffer = mesh.geometry.getBuffer('aEnds');
+  const { instances, used, dirtyFrom, dirtyTo } = arrows;
 
-  if (buffer.data !== instances) {
+  if (uploaded.get(buffer) !== instances) {
+    uploaded.set(buffer, instances);
     buffer.data = instances;
-  } else {
-    buffer.update();
+    // Sent now, whole, so the ranges written later can be sent into it
+    gl.buffer.updateBuffer(buffer);
+  } else if (dirtyTo > dirtyFrom) {
+    const context = gl.gl;
+    context.bindBuffer(context.ARRAY_BUFFER, gl.buffer.getGlBuffer(buffer).buffer);
+    context.bufferSubData(
+      context.ARRAY_BUFFER,
+      dirtyFrom * INSTANCE_BYTES,
+      instances,
+      dirtyFrom * ARROW_INSTANCE_FLOATS,
+      (dirtyTo - dirtyFrom) * ARROW_INSTANCE_FLOATS,
+    );
   }
 
-  mesh.geometry.instanceCount = count;
-  mesh.renderable = count > 0;
+  mesh.geometry.instanceCount = used;
+  mesh.renderable = used > 0;
 }

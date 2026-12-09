@@ -15,7 +15,13 @@ import { BORDER_WIDTHS, BRICK_BORDER_COLOR, BRICK_FILLS } from '@applied/contrac
 import type { BrickFields } from '@applied/contracts/change';
 import { SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '@applied/contracts/arrow';
 import type { ToolTarget } from './arrow-creation.js';
-import { anchorEnd, routeEnd } from './arrow-route.js';
+import {
+  anchorEnd,
+  middleSegment,
+  MIDDLE_SEGMENTS,
+  routeEnd,
+  type SegmentGrip,
+} from './arrow-route.js';
 import type { PageArrow } from './arrows.js';
 import { boardToScreen, type View, type Viewport } from './camera.js';
 import { SQUARES_MIN_SCALE } from './levels.js';
@@ -71,6 +77,10 @@ export interface OverlayBricks {
 
 // An anchor's disc, and an arrow's end's, in CSS pixels
 const ANCHOR_PX = 8;
+
+// A segment's pill, along it and across it, in CSS pixels
+const PILL_LONG_PX = 14;
+const PILL_SHORT_PX = 6;
 
 /**
  * SelectionOverlay
@@ -341,10 +351,40 @@ export class SelectionOverlay {
     const at = (i: number) =>
       boardToScreen(view, viewport, { x: route[i * 2] ?? 0, y: route[i * 2 + 1] ?? 0 });
 
-    if (count >= 2) {
-      this.disc(at(0), fields.start.brick !== null);
-      this.disc(at(count - 1), fields.end.brick !== null);
+    if (count < 2) {
+      return;
     }
+
+    // A pill along each middle segment, at its middle (dragged across it)
+    const grip: SegmentGrip = { x: 0, y: 0, vertical: false };
+
+    for (let segment = 0; segment < MIDDLE_SEGMENTS; segment += 1) {
+      if (middleSegment(grip, route, count, segment)) {
+        this.pill(boardToScreen(view, viewport, grip), grip.vertical);
+      }
+    }
+
+    this.disc(at(0), fields.start.brick !== null);
+    this.disc(at(count - 1), fields.end.brick !== null);
+  }
+
+  // A pill of PILL_LONG_PX by PILL_SHORT_PX centred on a screen point, along a segment: white,
+  // ringed in blue
+  private pill(point: { x: number; y: number }, vertical: boolean): void {
+    const ratio = this.ratio;
+    const long = (PILL_LONG_PX * ratio) / 2;
+    const short = (PILL_SHORT_PX * ratio) / 2;
+    const cx = Math.round(point.x * ratio);
+    const cy = Math.round(point.y * ratio);
+    const hx = vertical ? short : long;
+    const hy = vertical ? long : short;
+    this.shapes.rounded(
+      { x0: cx - hx, y0: cy - hy, x1: cx + hx, y1: cy + hy },
+      short,
+      lineWidth(FRAME_LINE_PX, ratio),
+      SELECTED,
+      { color: WHITE, alpha: 1 },
+    );
   }
 
   // The anchors of the brick the tool meets

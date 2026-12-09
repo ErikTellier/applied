@@ -5,7 +5,7 @@
 // saved and undone with the bricks', in the same batches; a brick deleted frees the ends anchored
 // to it, where they are. The selection and the editing steps call it; the tests and the bench
 // call it through `window.__board`.
-import type { Arrows } from '@applied/contracts/arrow';
+import type { ArrowColumns } from '@applied/contracts/arrow';
 import {
   parseArrowFields,
   parseFields,
@@ -14,7 +14,14 @@ import {
   type ChangedArrow,
 } from '@applied/contracts/change';
 import type { BoardDescription } from '../api/client.js';
-import { ArrowStore, arrowKeyOf, pageArrowOf, type BrickBox, type PageArrow } from './arrows.js';
+import {
+  ArrowStore,
+  arrowKeyOf,
+  pageArrowOf,
+  type ArrowRoute,
+  type BrickBox,
+  type PageArrow,
+} from './arrows.js';
 import { ChangeQueue, type Send, type Timers } from './change-queue.js';
 import { keyOf, type LiveLayer } from './live-layer.js';
 import type { Rect } from './rect.js';
@@ -93,7 +100,10 @@ export class BoardEditor {
   // The arrows' states before their first change not saved yet (none: created here)
   private readonly arrowBases = new Map<string, PageArrow | null | 'none'>();
   /** The arrows the page holds, routed (docs/specs/arrows.md). */
-  readonly arrows = new ArrowStore((key) => this.boxOf(key));
+  readonly arrows = new ArrowStore(
+    (brick) => this.liveBoxOf(brick),
+    (id) => this.layer.bakedFields(id),
+  );
   // Called when the live layer changed, for a frame to be drawn
   onChange: () => void = () => undefined;
   /** Called when the saving's state may have changed (docs/specs/interface-shell.md). */
@@ -216,7 +226,7 @@ export class BoardEditor {
    * Args:    key: an arrow's
    * Returns: its route now (`count` points, x then y) and its fields; undefined once deleted
    */
-  arrowRoute(key: string): { route: Float64Array; count: number; fields: PageArrow } | undefined {
+  arrowRoute(key: string): ArrowRoute | undefined {
     const entry = this.arrows.get(key);
     return entry?.fields
       ? { route: entry.route, count: entry.count, fields: entry.fields }
@@ -323,12 +333,16 @@ export class BoardEditor {
    * Purpose: the arrows held as the snapshot has them, the page's changes not saved yet and
    * those read since kept
    */
-  loadArrows(snapshot: Arrows, rev: number): void {
+  loadArrows(snapshot: ArrowColumns, rev: number): void {
     this.arrows.loadSnapshot(
       snapshot,
       rev,
       (key) => this.queue.has(key) || this.arrowBases.has(key),
     );
+    // Its bricks read from the chunks already loaded, in one pass
+    this.layer.forEachChunk((chunk) => {
+      this.arrows.bricksArrived(chunk.cx, chunk.cy, chunk.ids, chunk.instances);
+    });
     this.onChange();
   }
 
@@ -537,6 +551,20 @@ export class BoardEditor {
     this.queue.stop();
   }
 
+  // A brick's rectangle from the live layer, by id or by any of its keys: null once deleted,
+  // undefined when the layer has none (the arrows' store reads its chunk then)
+  private liveBoxOf(brick: number | string): BrickBox | null | undefined {
+    const key = typeof brick === 'number' ? keyOf(brick) : brick;
+    const id =
+      typeof brick === 'number'
+        ? brick
+        : brick.startsWith('#')
+          ? Number(brick.slice(1))
+          : this.identified.get(brick);
+    const live = (id === undefined ? undefined : this.layer.byIdOf(id)) ?? this.layer.get(key);
+    return live?.fields;
+  }
+
   // A brick's rectangle now, by any of its keys: null once deleted, undefined when the page does
   // not hold it
   private boxOf(key: string): BrickBox | null | undefined {
@@ -547,7 +575,10 @@ export class BoardEditor {
       return brick.fields;
     }
 
-    return id === undefined ? undefined : this.layer.bakedFields(id);
+    // A saved brick as its chunk holds it: kept by the arrows' store for the bricks they are
+    // anchored to; for another (an arrow's first end on it), searched in the chunks once, the
+    // store keeping it from then on
+    return id === undefined ? undefined : (this.arrows.bakedBox(id) ?? this.layer.bakedFields(id));
   }
 
   // The keys a brick may go by: the one given, its key in the live layer, `#id` once it has one

@@ -4,6 +4,17 @@
 // drawn at random, a text of 1 to 4 words from a fixed list. A seeded generator: the same count
 // and seed always give the same board.
 import {
+  ARROW_OFFSETS,
+  ARROW_THICK,
+  ARROW_THIN,
+  type ArrowFields,
+  HEAD_END,
+  SIDE_E,
+  SIDE_N,
+  SIDE_S,
+  SIDE_W,
+} from '@applied/contracts/arrow';
+import {
   allocateBricks,
   BORDER_WIDTHS,
   BRICK_FILLS,
@@ -99,6 +110,133 @@ export function generateBricks(count: number, seed: number): Bricks {
   }
 
   return bricks;
+}
+
+// The arrows' neighbourhood: a cell of this side, an arrow's end in its start's cell or one of
+// the eight around it
+const NEIGHBOUR_CELL = 1.5 * SPACING;
+
+// The tries to find a brick next to an arrow's start before taking another start
+const NEIGHBOUR_TRIES = 8;
+
+// The shares of the arrows that are thick and that are dashed
+const THICK_ARROW_SHARE = 0.2;
+const DASHED_ARROW_SHARE = 0.1;
+
+/**
+ * generateArrows
+ *
+ * Args:
+ *   - bricks: the board's bricks (ids from 1 in their order, as the seed stores them)
+ *   - count:  the number of arrows
+ *   - seed:   the generator's seed
+ *
+ * Returns: `count` arrows, each from the middle of a brick's side to the facing side's middle of
+ * a brick nearby (within a cell or two), a head at its end, a fifth thick, a tenth dashed
+ * Purpose: the bench's 100 000 arrows (docs/specs/arrows.md, Seed), the same for the same
+ * arguments; none when the board has fewer than two bricks
+ */
+export function generateArrows(bricks: Bricks, count: number, seed: number): ArrowFields[] {
+  const total = bricks.x.length;
+
+  if (total < 2 || count === 0) {
+    return [];
+  }
+
+  // The bricks by cell, as compressed rows: cellStart[c] .. cellStart[c + 1] in `order`
+  const columns = Math.max(1, Math.ceil(boardSide(total) / NEIGHBOUR_CELL));
+  const cellOf = (i: number): number => {
+    const cx = Math.min(columns - 1, Math.max(0, Math.floor((bricks.x[i] ?? 0) / NEIGHBOUR_CELL)));
+    const cy = Math.min(columns - 1, Math.max(0, Math.floor((bricks.y[i] ?? 0) / NEIGHBOUR_CELL)));
+
+    return cy * columns + cx;
+  };
+  const cellStart = new Uint32Array(columns * columns + 1);
+
+  for (let i = 0; i < total; i++) {
+    cellStart[cellOf(i) + 1] = (cellStart[cellOf(i) + 1] ?? 0) + 1;
+  }
+
+  for (let c = 0; c < columns * columns; c++) {
+    cellStart[c + 1] = (cellStart[c + 1] ?? 0) + (cellStart[c] ?? 0);
+  }
+
+  const filled = cellStart.slice(0, -1);
+  const order = new Uint32Array(total);
+
+  for (let i = 0; i < total; i++) {
+    const c = cellOf(i);
+    order[filled[c] ?? 0] = i;
+    filled[c] = (filled[c] ?? 0) + 1;
+  }
+
+  const random = mulberry32(seed ^ ARROWS_SEED_MASK);
+  const pick = (length: number): number => Math.floor(random() * length);
+  const arrows: ArrowFields[] = [];
+
+  while (arrows.length < count) {
+    const a = pick(total);
+    const home = cellOf(a);
+
+    for (let attempt = 0; attempt < NEIGHBOUR_TRIES; attempt++) {
+      const cx = (home % columns) + pick(3) - 1;
+      const cy = Math.floor(home / columns) + pick(3) - 1;
+
+      if (cx < 0 || cy < 0 || cx >= columns || cy >= columns) {
+        continue;
+      }
+
+      const c = cy * columns + cx;
+      const from = cellStart[c] ?? 0;
+      const size = (cellStart[c + 1] ?? 0) - from;
+      const b = size > 0 ? (order[from + pick(size)] ?? a) : a;
+
+      if (b !== a) {
+        arrows.push(arrowBetween(bricks, a, b, random));
+        break;
+      }
+    }
+  }
+
+  return arrows;
+}
+
+// Mixed into the seed so the arrows' draws are not the bricks' own sequence again
+const ARROWS_SEED_MASK = 0x5eed_a770;
+
+// An arrow from brick a's side facing b to b's side facing a, both at their middles
+function arrowBetween(bricks: Bricks, a: number, b: number, random: () => number): ArrowFields {
+  const centre = (i: number): [number, number] => [
+    (bricks.x[i] ?? 0) + (bricks.width[i] ?? 0) / 2,
+    (bricks.y[i] ?? 0) + (bricks.height[i] ?? 0) / 2,
+  ];
+  const [ax, ay] = centre(a);
+  const [bx, by] = centre(b);
+  const across = Math.abs(bx - ax) >= Math.abs(by - ay);
+  const sideA = across ? (bx >= ax ? SIDE_E : SIDE_W) : by >= ay ? SIDE_S : SIDE_N;
+  const sideB = across ? (bx >= ax ? SIDE_W : SIDE_E) : by >= ay ? SIDE_N : SIDE_S;
+  const endOf = (i: number, side: number): ArrowFields['start'] => {
+    const [x, y] = centre(i);
+    const halfWidth = (bricks.width[i] ?? 0) / 2;
+    const halfHeight = (bricks.height[i] ?? 0) / 2;
+
+    return {
+      brick: i + 1,
+      side,
+      at: 0.5,
+      x: side === SIDE_E ? x + halfWidth : side === SIDE_W ? x - halfWidth : x,
+      y: side === SIDE_S ? y + halfHeight : side === SIDE_N ? y - halfHeight : y,
+    };
+  };
+
+  return {
+    start: endOf(a, sideA),
+    end: endOf(b, sideB),
+    width: random() < THICK_ARROW_SHARE ? ARROW_THICK : ARROW_THIN,
+    dashed: random() < DASHED_ARROW_SHARE,
+    heads: HEAD_END,
+    offsets: Array.from({ length: ARROW_OFFSETS }, () => null),
+  };
 }
 
 /**

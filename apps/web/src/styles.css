@@ -567,6 +567,19 @@ body {
   font-weight: 600;
 }
 
+/* A row of buttons named before them: an arrow's ends (Début, Fin) */
+.inspector-labelled {
+  display: grid;
+  grid-template-columns: 40px 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.inspector-labelled > span {
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
 .inspector-swatches {
   display: grid;
   grid-template-columns: repeat(8, 22px);

@@ -1,8 +1,11 @@
 // The generator of test boards (docs/specs/brick.md, Baked assets): deterministic, within the
-// sizes and the area, every fill, border and text size drawn, texts of 1 to 4 words of the list.
+// sizes and the area, every fill, border and text size drawn, texts of 1 to 4 words of the list;
+// the bench's arrows (docs/specs/arrows.md, Seed), between neighbours, facing sides' middles.
+import { ARROW_THICK, HEAD_END, SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '@applied/contracts/arrow';
 import { BORDER_WIDTHS, BRICK_FILLS, TEXT_SIZES } from '@applied/contracts/brick';
 import {
   boardSide,
+  generateArrows,
   generateBricks,
   MAX_HEIGHT,
   MAX_WIDTH,
@@ -67,5 +70,54 @@ describe('generateBricks', () => {
 
   it('gives an empty board for a count of 0', () => {
     expect(generateBricks(0, 1).x).toHaveLength(0);
+  });
+});
+
+describe('generateArrows', () => {
+  const bricks = generateBricks(20_000, 1);
+  const arrows = generateArrows(bricks, 2_000, 1);
+
+  it('gives the same arrows for the same bricks, count and seed, and leaves the bricks as they are', () => {
+    expect(generateArrows(bricks, 2_000, 1)).toEqual(arrows);
+    expect(generateBricks(20_000, 1)).toEqual(bricks);
+    expect(arrows).toHaveLength(2_000);
+  });
+
+  it('joins two bricks nearby, from the middle of the side facing the other to its facing side', () => {
+    const facing: Record<number, number> = {
+      [SIDE_E]: SIDE_W,
+      [SIDE_W]: SIDE_E,
+      [SIDE_N]: SIDE_S,
+      [SIDE_S]: SIDE_N,
+    };
+
+    for (const { start, end } of arrows) {
+      const a = (start.brick ?? 0) - 1;
+      const b = (end.brick ?? 0) - 1;
+      expect(a).not.toBe(b);
+      expect(end.side).toBe(facing[start.side]);
+      expect([start.at, end.at]).toEqual([0.5, 0.5]);
+      expect(
+        Math.hypot(
+          (bricks.x[a] ?? 0) - (bricks.x[b] ?? 0),
+          (bricks.y[a] ?? 0) - (bricks.y[b] ?? 0),
+        ),
+      ).toBeLessThan(3 * 1.5 * 240);
+
+      if (start.side === SIDE_E) {
+        expect(start.x).toBeCloseTo((bricks.x[a] ?? 0) + (bricks.width[a] ?? 0));
+        expect(start.y).toBeCloseTo((bricks.y[a] ?? 0) + (bricks.height[a] ?? 0) / 2);
+      }
+    }
+  });
+
+  it('puts a head at every end, some arrows thick, some dashed', () => {
+    expect(arrows.every(({ heads }) => heads === HEAD_END)).toBe(true);
+    expect(arrows.some(({ width }) => width === ARROW_THICK)).toBe(true);
+    expect(arrows.some(({ dashed }) => dashed)).toBe(true);
+  });
+
+  it('gives none for a board of fewer than two bricks', () => {
+    expect(generateArrows(generateBricks(1, 1), 10, 1)).toEqual([]);
   });
 });

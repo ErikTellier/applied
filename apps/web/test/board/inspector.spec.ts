@@ -1,16 +1,26 @@
 // The inspector's state and changes (docs/specs/inspector.md, criteria 1 to 3): the count, the
 // name and the common values of the bricks selected, `mixed` when they differ, the same state for
 // a moved brick; one `update` per brick whose value differs; a larger text size growing the
-// height, within MAX_BRICK_SIDE; duplicates offset, ordered, referenced, within the extent.
+// height, within MAX_BRICK_SIDE; duplicates offset, ordered, referenced, within the extent. The
+// arrows selected alone (docs/specs/arrows.md, Key functionality 10): their common style, their
+// heads and widths set, their copies on the copies of their bricks.
+import { ARROW_THICK, ARROW_THIN, HEAD_END, HEAD_START, SIDE_E } from '@applied/contracts/arrow';
 import { BORDER_NONE, BORDER_THICK, BORDER_THIN, MAX_BRICK_SIDE } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
+import type { PageArrow } from '../../src/board/arrows.js';
 import {
+  arrowInspectorEdits,
   DUPLICATE_OFFSET,
+  duplicateArrows,
   duplicates,
   inspectorEdits,
   type Picked,
 } from '../../src/board/inspector-edits.js';
-import { inspectorStateOf, sameInspectorState } from '../../src/board/inspector-state.js';
+import {
+  arrowInspectorStateOf,
+  inspectorStateOf,
+  sameInspectorState,
+} from '../../src/board/inspector-state.js';
 import { textHeight } from '../../src/board/text-layout.js';
 
 // Every character half a font size wide
@@ -153,5 +163,71 @@ describe('duplicates', () => {
 
     expect(duplicates([{ key: '#1', fields: brick({ x: edge - 10 }) }], () => 'c')).toEqual([]);
     expect(duplicates([{ key: '#1', fields: brick({ x: edge - 20 }) }], () => 'c')).toHaveLength(1);
+  });
+});
+
+describe('the arrows selected', () => {
+  const arrow = (fields: Partial<PageArrow> = {}): PageArrow => ({
+    start: { brick: '#1', side: SIDE_E, at: 0.5, x: 0, y: 0 },
+    end: { brick: null, side: 0, at: 0.5, x: 300, y: 100 },
+    width: ARROW_THIN,
+    dashed: false,
+    heads: HEAD_END,
+    offsets: [null, 150, null],
+    ...fields,
+  });
+
+  it('shows their common style, mixed where they differ', () => {
+    expect(arrowInspectorStateOf([])).toBeUndefined();
+    expect(arrowInspectorStateOf([arrow(), arrow({ width: ARROW_THICK, heads: 0 })])).toEqual({
+      kind: 'arrows',
+      count: 2,
+      lines: false,
+      width: 'mixed',
+      dashed: false,
+      start: false,
+      end: 'mixed',
+    });
+  });
+
+  it('sets a head or the width only where it differs', () => {
+    const picked = [
+      { key: 'a#1', fields: arrow() },
+      { key: 'a:p2', fields: arrow({ heads: HEAD_START | HEAD_END }) },
+    ];
+
+    expect(arrowInspectorEdits(picked, 'startHead', true)).toEqual([
+      { op: 'update', kind: 'arrow', id: 1, fields: { heads: HEAD_START | HEAD_END } },
+    ]);
+    expect(arrowInspectorEdits(picked, 'endHead', false)).toEqual([
+      { op: 'update', kind: 'arrow', id: 1, fields: { heads: 0 } },
+      { op: 'update', kind: 'arrow', id: 'a:p2', fields: { heads: HEAD_START } },
+    ]);
+    expect(arrowInspectorEdits(picked, 'arrowWidth', ARROW_THIN)).toEqual([]);
+  });
+
+  it('copies an arrow onto the copies of its bricks, its free ends and offsets moved', () => {
+    let n = 0;
+    const [copy] = duplicateArrows(
+      [{ key: 'a#1', fields: arrow(), vertical: [false, true, false] }],
+      new Map([['#1', 'p9']]),
+      () => `p${String((n += 1))}`,
+    );
+
+    expect(copy?.ref).toBe('a:p1');
+    expect(copy?.arrow.start.brick).toBe('p9');
+    expect(copy?.arrow.end).toMatchObject({ brick: null, x: 320, y: 120 });
+    expect(copy?.arrow.offsets).toEqual([null, 170, null]);
+  });
+
+  it('frees an end on a brick not copied where it was, moved with the copy', () => {
+    const [copy] = duplicateArrows(
+      [{ key: 'a#1', fields: arrow(), vertical: [false, true, false], ends: [160, 40, 300, 100] }],
+      new Map(),
+      () => 'p1',
+    );
+
+    expect(copy?.arrow.start).toMatchObject({ brick: null, side: SIDE_E, x: 180, y: 60 });
+    expect(copy?.arrow.offsets).toEqual([null, 170, null]);
   });
 });

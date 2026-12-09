@@ -31,6 +31,9 @@ const ARROW_COLUMNS = [
 
 const COLUMN_LIST = ARROW_COLUMNS.join(', ');
 
+// The seed's arrows written a statement at a time: 14 parameters each, under PostgreSQL's 65 535
+const SEED_BATCH = 4_000;
+
 // A row of public.arrow or public.arrow_change (null columns only in a deleted arrow's change)
 const arrowColumns = {
   start_brick: z.coerce.number().nullable(),
@@ -365,6 +368,50 @@ function fieldsOf(row: ArrowRow): ArrowFields {
     heads: row.heads ?? 0,
     offsets: Array.from({ length: ARROW_OFFSETS }, (_, k) => row.offsets?.[k] ?? null),
   };
+}
+
+/**
+ * writeSeedArrows
+ *
+ * Args:    client: the seed's transaction, the arrows' tables emptied; arrows: the board's new
+ *          arrows, their ends' bricks by id
+ * Returns: once they are stored (ids from 1 in their order) and baked into the snapshot, its
+ * revision a number of the changes' sequence, so no later bake's revision names another snapshot
+ * Purpose: `pnpm seed --arrows`, the bench's arrows (docs/specs/arrows.md, Seed)
+ */
+export async function writeSeedArrows(
+  client: PoolClient,
+  arrows: readonly ArrowFields[],
+): Promise<void> {
+  if (arrows.length === 0) {
+    return;
+  }
+
+  for (let first = 0; first < arrows.length; first += SEED_BATCH) {
+    const batch = arrows.slice(first, first + SEED_BATCH);
+    const rows = batch.map(
+      (_, i) => `(${placeholders(ARROW_COLUMNS.length, 1 + i * ARROW_COLUMNS.length)})`,
+    );
+    await client.query(
+      `INSERT INTO public.arrow (${COLUMN_LIST}) VALUES ${rows.join(', ')}`,
+      batch.flatMap(valuesOf),
+    );
+  }
+
+  const [row] = seqRows.parse(
+    (await client.query("SELECT nextval('public.brick_change_seq_seq') AS seq")).rows,
+  );
+  const bytes = await gzipAsync(
+    encodeArrows(
+      arrows.map((_, i) => i + 1),
+      arrows,
+    ),
+  );
+  await client.query('INSERT INTO public.board_arrows (rev, count, bytes) VALUES ($1, $2, $3)', [
+    row?.seq ?? 1,
+    arrows.length,
+    bytes,
+  ]);
 }
 
 function placeholders(count: number, first = 1): string {

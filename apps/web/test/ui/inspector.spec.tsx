@@ -6,7 +6,8 @@
 // arrows moving within it; Escape giving the keyboard back.
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { BORDER_NONE, BORDER_THICK, BORDER_THIN } from '@applied/contracts/brick';
-import type { InspectorState } from '../../src/board/inspector-state.js';
+import { ARROW_THICK } from '@applied/contracts/arrow';
+import type { InspectorState, ShownInspector } from '../../src/board/inspector-state.js';
 import { Inspector } from '../../src/ui/inspector.js';
 import { SOON } from '../../src/ui/tool-bar.js';
 
@@ -24,7 +25,7 @@ const ONE: InspectorState = {
   bordered: true,
 };
 
-function shown(state: InspectorState = ONE) {
+function shown(state: ShownInspector = ONE) {
   const calls = { onEdit: vi.fn(), onDuplicate: vi.fn(), onDelete: vi.fn(), onDone: vi.fn() };
   render(<Inspector state={state} {...calls} />);
   return calls;
@@ -147,5 +148,28 @@ describe('Inspector', () => {
 
     fireEvent.keyDown(fill(0), { key: 'Escape' });
     expect(calls.onDone).toHaveBeenCalledOnce();
+  });
+
+  it('shows an arrow selected alone: its stroke and its ends, each press calling back', () => {
+    const calls = shown({
+      kind: 'arrows',
+      count: 1,
+      lines: false,
+      width: ARROW_THICK,
+      dashed: 'mixed',
+      start: false,
+      end: true,
+    });
+
+    expect(screen.getByRole('heading', { name: 'Flèche' })).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Remplissage' })).toBeNull();
+    expect(pressed(screen.getByRole('group', { name: 'Épaisseur du trait' }))).toEqual(['Épais']);
+    expect(pressed(screen.getByRole('group', { name: 'Style du trait (plusieurs)' }))).toEqual([]);
+    expect(pressed(screen.getByRole('group', { name: 'Fin' }))).toEqual(['Flèche']);
+
+    fireEvent.click(within(screen.getByRole('group', { name: 'Début' })).getByText('Flèche'));
+    expect(calls.onEdit).toHaveBeenCalledWith('startHead', true);
+    fireEvent.click(screen.getByRole('button', { name: 'Supprimer (Suppr)' }));
+    expect(calls.onDelete).toHaveBeenCalled();
   });
 });

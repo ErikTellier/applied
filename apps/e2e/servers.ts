@@ -84,6 +84,8 @@ export const E2E_SQUARES = 1_000;
  */
 export const BENCH_10K = stand(`${DEVELOPMENT_DATABASE}_bench_10k`, '4330', '4331');
 export const BENCH_1M = stand(`${DEVELOPMENT_DATABASE}_bench_1m`, '4332', '4333');
+/** The million bricks again, with 100 000 arrows between neighbours (docs/specs/arrows.md). */
+export const BENCH_ARROWS = stand(`${DEVELOPMENT_DATABASE}_bench_arrows`, '4334', '4335');
 
 // The API's built entry points (turbo builds it before: @applied/api is a dependency)
 const API_DIST = fileURLToPath(new URL('../api/dist/', import.meta.url));
@@ -95,12 +97,13 @@ const START_TIMEOUT_MS = 120_000;
  * seedBoard
  *
  * Args:    count: the number of squares; on: the stand whose database to fill (the end-to-end
- *          tests')
- * Returns: once the database holds a board of `count` squares (seed 1)
+ *          tests'); arrows: the arrows between neighbours, none by default
+ * Returns: once the database holds a board of `count` squares and `arrows` arrows (seed 1)
  * Purpose: the boards the tests need, through the API's own seed command
  */
-export function seedBoard(count: number, on: Stand = E2E): void {
-  execFileSync(process.execPath, [`${API_DIST}seed.js`, '--count', String(count)], {
+export function seedBoard(count: number, on: Stand = E2E, arrows = 0): void {
+  const command = [`${API_DIST}seed.js`, '--count', String(count), '--arrows', String(arrows)];
+  execFileSync(process.execPath, command, {
     env: { ...process.env, API_PORT: on.apiPort, POSTGRES_DB: on.database },
     stdio: 'ignore',
   });

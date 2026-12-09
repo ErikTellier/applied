@@ -3,8 +3,16 @@
 // merges a snapshot under the page's own changes, finds an arrow near a point; the editor saves an
 // arrow anchored to a brick created in the same batch, frees the ends of a brick deleted; the
 // history undoes both as one step.
-import { HEAD_END, SIDE_E, SIDE_W, type ArrowFields } from '@applied/contracts/arrow';
+import {
+  decodeArrowColumns,
+  encodeArrows,
+  HEAD_END,
+  SIDE_E,
+  SIDE_W,
+  type ArrowFields,
+} from '@applied/contracts/arrow';
 import type { BoardChange, BrickFields } from '@applied/contracts/change';
+import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import {
   ARROW_INSTANCE_FLOATS,
   ArrowStore,
@@ -16,6 +24,7 @@ import {
   type PageArrow,
 } from '../../src/board/arrows.js';
 import { BoardEditor } from '../../src/board/board-editor.js';
+import { INSTANCE_BYTES } from '../../src/board/gpu-layout.js';
 import { SEND_EVERY_MS } from '../../src/board/change-queue.js';
 import { History } from '../../src/board/history.js';
 import { LiveLayer } from '../../src/board/live-layer.js';
@@ -26,6 +35,13 @@ const timers = {
 };
 
 // An arrow from the right side of `from` to the left side of `to`, a head at its end
+// A snapshot's columns, as the page reads it from the API
+const snapshotOf = (ids: number[], arrows: ArrowFields[]) =>
+  decodeArrowColumns(encodeArrows(ids, arrows));
+
+// A brick's floats in a chunk's instances
+const CHUNK_FLOATS = INSTANCE_BYTES / 4;
+
 const between = (from: string | null, to: string | null): PageArrow => ({
   start: { brick: from, side: SIDE_E, at: 0.5, x: 0, y: 0 },
   end: { brick: to, side: SIDE_W, at: 0.5, x: 400, y: 200 },
@@ -71,7 +87,10 @@ const kinds = (store: ArrowStore, key: string): number[] => {
 
 describe('ArrowStore', () => {
   const boxes = new Map<string, BrickBox | null>();
-  const make = () => new ArrowStore((key) => boxes.get(key));
+  // The live boxes by key; a saved brick asked by id
+  const live = (brick: number | string) =>
+    boxes.get(typeof brick === 'number' ? `#${String(brick)}` : brick);
+  const make = () => new ArrowStore(live);
 
   beforeEach(() => {
     boxes.clear();
@@ -117,18 +136,115 @@ describe('ArrowStore', () => {
     expect(store.anchoredTo('#2')).toEqual(['a#1']);
   });
 
-  it('leaves an end where it was saved when its brick is gone, and routes it once it comes', () => {
+  it('draws no arrow before the page holds its bricks, and routes it once they come', () => {
     const store = make();
     boxes.delete('#2');
     store.put('a#1', 1, between('#1', '#2'), 5);
     store.update();
 
+    expect(store.get('a#1')?.count).toBe(0);
+    expect(store.used).toBe(0);
     expect(store.endPlace(between('#1', '#2'), 'end')).toEqual({ x: 400, y: 200 });
 
     boxes.set('#2', { x: 300, y: 200, width: 100, height: 50 });
-    store.retryUnresolved();
+    store.touchBrick('#2');
     store.update();
+    expect(store.get('a#1')?.count).toBeGreaterThan(1);
     expect(store.endPlace(between('#1', '#2'), 'end')).toEqual({ x: 300, y: 225 });
+  });
+
+  it('frees the end of a brick deleted, at the place it was saved', () => {
+    const store = make();
+    boxes.set('#2', null);
+    store.put('a#1', 1, between('#1', '#2'), 5);
+    store.update();
+
+    expect(store.get('a#1')?.count).toBeGreaterThan(1);
+    expect(store.endPlace(between('#1', '#2'), 'end')).toEqual({ x: 400, y: 200 });
+  });
+
+  it('reads the bricks of a chunk arrived, those with arrows only, and routes their arrows', () => {
+    boxes.clear();
+    const store = make();
+    store.put('a#1', 1, between('#1', '#2'), 5);
+    store.update();
+    expect(store.get('a#1')?.count).toBe(0);
+
+    // A chunk at (1, 0): bricks 1, 2 and 7, x, y, width, height first of each instance's floats
+    const floats = new Float32Array(3 * CHUNK_FLOATS);
+    floats.set([10, 20, 100, 50], 0);
+    floats.set([300, 220, 100, 50], CHUNK_FLOATS);
+    floats.set([900, 900, 40, 40], 2 * CHUNK_FLOATS);
+    store.bricksArrived(1, 0, new Uint32Array([1, 2, 7]), floats.buffer);
+
+    expect(store.bakedBox(1)).toEqual({ x: CHUNK_SIZE + 10, y: 20, width: 100, height: 50 });
+    expect(store.bakedBox(7)).toBeUndefined();
+
+    // A brick hidden in its chunk (drawn by the live layer) is read from the layer
+    const hidden = new ArrowStore(
+      () => undefined,
+      () => ({ x: 5, y: 6, width: 70, height: 30 }),
+    );
+    hidden.put('a#1', 1, between('#1', null), 5);
+    const zero = new Float32Array(CHUNK_FLOATS);
+    zero.set([10, 20, 0, 0]);
+    hidden.bricksArrived(0, 0, new Uint32Array([1]), zero.buffer);
+    expect(hidden.bakedBox(1)).toEqual({ x: 5, y: 6, width: 70, height: 30 });
+    expect(store.pending).toBe(true);
+    store.update();
+    expect(store.endPlace(between('#1', '#2'), 'start')).toEqual({ x: CHUNK_SIZE + 110, y: 45 });
+  });
+
+  it('looks a saved brick up once, when an arrow is first anchored to it, never while a snapshot loads', () => {
+    boxes.clear();
+    const looked: number[] = [];
+    const store = new ArrowStore(live, (id) => {
+      looked.push(id);
+      return { x: id * 1000, y: 0, width: 100, height: 50 };
+    });
+    store.put('a#1', 1, between('#1', '#2'), 5);
+    store.put('a#1', 1, { ...between('#1', '#2'), dashed: true }, 6);
+    store.put('a#2', 2, between('#2', null), 6);
+    expect(looked).toEqual([1, 2]);
+
+    store.loadSnapshot(snapshotOf([3], [apiArrow(9, null)]), 7, () => false);
+    expect(looked).toEqual([1, 2]);
+  });
+
+  it('writes each instance from its own chunk, and nothing when the origin moves', () => {
+    const store = make();
+    boxes.set('#1', { x: CHUNK_SIZE + 10, y: 0, width: 100, height: 50 });
+    boxes.set('#2', { x: CHUNK_SIZE + 300, y: 200, width: 100, height: 50 });
+    store.put('a#1', 1, between('#1', '#2'), 5);
+    store.update();
+    store.clean();
+
+    // The first piece, from #1's right side: chunk (1, 0), its start 110 units from its corner
+    expect([...store.instances.subarray(0, 2)]).toEqual([110, 25]);
+    expect([...store.instances.subarray(12, 14)]).toEqual([1, 0]);
+
+    store.setOrigin(5 * CHUNK_SIZE, 3 * CHUNK_SIZE);
+    store.update();
+    expect(store.origin).toEqual({ x: 5 * CHUNK_SIZE, y: 3 * CHUNK_SIZE });
+    expect(store.dirty).toBe(false);
+  });
+
+  it('sends only the instances written since the last clean', () => {
+    const store = make();
+    store.put('a#1', 1, between('#1', '#2'), 5);
+    store.put('a#2', 2, between('#2', '#1'), 5);
+    store.update();
+    store.clean();
+    expect([store.dirtyFrom, store.dirtyTo]).toEqual([Infinity, 0]);
+
+    store.put('a#2', 2, { ...between('#2', '#1'), dashed: true }, 6);
+    store.update();
+    const second = store.get('a#2');
+    expect([store.dirtyFrom, store.dirtyTo]).toEqual([
+      second?.first,
+      (second?.first ?? 0) + (second?.capacity ?? 0),
+    ]);
+    expect(store.dirtyFrom).toBeGreaterThan(0);
   });
 
   it('merges a snapshot under the changes not saved and those read since', () => {
@@ -139,10 +255,10 @@ describe('ArrowStore', () => {
     store.put('a#4', 4, between(null, null), 6);
 
     store.loadSnapshot(
-      {
-        ids: [1, 3, 9],
-        arrows: [apiArrow(1, 2), apiArrow(null, null), { ...apiArrow(null, null), heads: 3 }],
-      },
+      snapshotOf(
+        [1, 3, 9],
+        [apiArrow(1, 2), apiArrow(null, null), { ...apiArrow(null, null), heads: 3 }],
+      ),
       10,
       (key) => key === 'a:mine',
     );

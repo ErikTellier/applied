@@ -5,9 +5,12 @@
 //   line without a head, its end free;
 // - an arrow follows a brick dragged, at the frame of the drag, and after a reload;
 // - a brick deleted frees the ends anchored to it where they were; an undo puts both back;
-// - an arrow clicked on its line is selected, and Delete deletes it.
+// - an arrow clicked on its line is selected, and Delete deletes it;
+// - the pill of an arrow selected moves its middle segment; its end dragged off its brick is free;
+// - two bricks and their arrow copied and pasted: the copy anchored to the copies.
 // Each test makes its own bricks and arrows, and deletes them at its end.
 import { HEAD_END } from '@applied/contracts/arrow';
+import { BOARD_BACKGROUND } from '@applied/contracts/chunk';
 import { expect, test, type Page } from '@playwright/test';
 import {
   centreOn,
@@ -25,6 +28,7 @@ import {
   emptyCorner,
   onScreen,
   remove,
+  rowAt,
   type Place,
   type Screen,
 } from '../support/test-bricks.js';
@@ -89,13 +93,18 @@ async function inked(page: Page, at: Place, vertical: boolean, colour = INK): Pr
   return nearest <= 0.45 * distance(around, colour);
 }
 
+// The page's first frame with its arrows routed (ARROWS_MARK) drawn
+const arrowsLoaded = (page: Page): Promise<unknown> =>
+  page.waitForFunction(() => performance.getEntriesByName('board:arrows').length > 0);
+
 // Every arrow deleted through the page, then the bricks
 async function cleanUp(page: Page, ids: number[]): Promise<void> {
   const left = await arrows();
 
   if (left.length > 0) {
     await page.goto('/?stats');
-    await page.waitForFunction(() => (window as unknown as { __board?: unknown }).__board);
+    // The page's arrows loaded first: a delete of an arrow it does not hold yet would be dropped
+    await arrowsLoaded(page);
     await page.evaluate(
       (gone) => {
         (window as unknown as { __board?: { apply: (changes: unknown[]) => void } }).__board?.apply(
@@ -122,13 +131,23 @@ async function twoBricks(
   ];
   const ids = await create(page, made);
   const screen = await centreOn(page, corner.x + 280, corner.y + 140);
+  await arrowsLoaded(page);
+  const a = ids.get(`${name} A`) ?? 0;
+  const b = ids.get(`${name} B`) ?? 0;
+  // Both bricks held by the page (their chunk baked or their changes polled): an arrow's end on
+  // a brick the page does not hold is made free
+  await page.waitForFunction(
+    (keys) =>
+      keys.every(
+        (key) =>
+          (
+            window as unknown as { __board?: { fieldsOf: (key: string) => unknown } }
+          ).__board?.fieldsOf(key) !== undefined,
+      ),
+    [`#${String(a)}`, `#${String(b)}`],
+  );
 
-  return {
-    corner,
-    a: ids.get(`${name} A`) ?? 0,
-    b: ids.get(`${name} B`) ?? 0,
-    screen,
-  };
+  return { corner, a, b, screen };
 }
 
 // An arrow from A's right side to B's left side, made through the page and saved
@@ -236,9 +255,8 @@ test('routes an arrow again as its brick is dragged, and keeps it after a reload
 
     // Halfway through the drag, the button still down: the head already at B's new place
     await page.mouse.move(middle.x, middle.y + 60, { steps: 6 });
-    await expect
-      .poll(async () => distance(await colourAt(page, at(B.dx - 6, B.dy + B.height / 2 + 60)), INK))
-      .toBeLessThanOrEqual(TOLERANCE);
+    // Read on its last piece, clear of B's selection frame (4 px out, on whole device pixels)
+    await expect.poll(() => inked(page, at(B.dx - 14, B.dy + B.height / 2 + 60), false)).toBe(true);
 
     await page.mouse.move(middle.x, middle.y + 120, { steps: 6 });
     await page.mouse.up();
@@ -255,9 +273,31 @@ test('routes an arrow again as its brick is dragged, and keeps it after a reload
     await expect
       .poll(async () => distance(await colourAt(page, again), INK))
       .toBeLessThanOrEqual(TOLERANCE);
+    // The page marks the first frame with its arrows routed (the bench's opening)
+    await expect
+      .poll(() => page.evaluate(() => performance.getEntriesByName('board:arrows').length))
+      .toBe(1);
   } finally {
     await cleanUp(page, [a, b]);
   }
+});
+
+test('keeps the board drawn once the page is idle, after the arrows shader is warmed', async ({
+  page,
+}) => {
+  // Without the stats, which draw every frame: an idle page draws no frame, so a warm-up drawn
+  // on the screen would leave it blank until the view moves. The page warms it when idle, within
+  // 2 s of its opening
+  await page.goto('/');
+  await expect
+    .poll(() => page.evaluate(() => performance.getEntriesByName('board:arrows').length))
+    .toBe(1);
+  await page.waitForTimeout(3_000);
+  const size = page.viewportSize() ?? { width: 0, height: 0 };
+  const row = await rowAt(page, 0, Math.floor(size.height / 2), size.width);
+  const board = rgb(BOARD_BACKGROUND);
+  // The e2e board's bricks cross the middle of the screen at its opening's view
+  expect(row.filter((colour) => distance(colour, board) > TOLERANCE).length).toBeGreaterThan(20);
 });
 
 test('frees the end of a brick deleted where it was, and an undo puts both back', async ({
@@ -333,5 +373,126 @@ test('selects an arrow clicked on its line, and deletes it', async ({ page }) =>
     expect(await inked(page, line, true)).toBe(false);
   } finally {
     await cleanUp(page, [a, b]);
+  }
+});
+
+test('moves the middle of an arrow selected by its pill, and frees its end dragged off its brick', async ({
+  page,
+}) => {
+  const { corner, a, b, screen } = await twoBricks(page, 'Poignées');
+  const at = (x: number, y: number) => onScreen(screen, corner.x + x, corner.y + y);
+
+  try {
+    await linked(page, a, b);
+    const line = at(280, 140);
+    await page.mouse.click(line.x + 3, line.y);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            (window as unknown as { __selection?: { selected: Set<string> } }).__selection?.selected
+              .size,
+        ),
+      )
+      .toBe(1);
+
+    // The pill at the middle of the vertical piece (the first middle segment: the stubs merge
+    // into the pieces along them), dragged 60 px right
+    const moved = at(340, 140);
+    await page.mouse.move(line.x, line.y);
+    await page.mouse.down();
+    await page.mouse.move(line.x + 30, line.y, { steps: 3 });
+    await page.mouse.move(moved.x, moved.y, { steps: 3 });
+    await page.mouse.up();
+    await savedChanges(page);
+
+    await expect
+      .poll(async () => {
+        const [row] = await query<{ offset: number | null }>(
+          'SELECT offsets[1] AS offset FROM public.arrow',
+          [],
+        );
+        return Math.round(row?.offset ?? 0);
+      })
+      .toBe(Math.round(corner.x + 340));
+    expect(await inked(page, moved, true, SELECTED)).toBe(true);
+
+    // B's end, at the middle of its left side, dragged down onto the empty board
+    const end = at(B.dx, B.dy + B.height / 2);
+    const free = at(B.dx - 40, B.dy + 200);
+    await page.mouse.move(end.x, end.y);
+    await page.mouse.down();
+    await page.mouse.move(end.x, end.y + 30, { steps: 3 });
+    await page.mouse.move(free.x, free.y, { steps: 3 });
+    await page.mouse.up();
+    await savedChanges(page);
+
+    await expect
+      .poll(async () => {
+        const [row] = await arrows();
+        return row ? [row.end_brick, Math.round(row.end_x), Math.round(row.end_y)] : [];
+      })
+      .toEqual([null, Math.round(corner.x + B.dx - 40), Math.round(corner.y + B.dy + 200)]);
+
+    // Kept after a reload: an L to the free end (an end moved drops the offsets set by hand)
+    const reloaded = await centreOn(page, corner.x + 280, corner.y + 140);
+    const piece = onScreen(reloaded, corner.x + B.dx - 40, corner.y + 200);
+    await expect.poll(() => inked(page, piece, true)).toBe(true);
+  } finally {
+    await cleanUp(page, [a, b]);
+  }
+});
+
+test('copies two bricks and their arrow, the copy anchored to the copies', async ({ page }) => {
+  const { corner, a, b, screen } = await twoBricks(page, 'Copiée');
+  const at = (x: number, y: number) => onScreen(screen, corner.x + x, corner.y + y);
+  let copies: number[] = [];
+
+  try {
+    await linked(page, a, b);
+    // A rectangle around both bricks and their arrow, from the empty board
+    const from = at(-30, -30);
+    const to = at(B.dx + B.width + 30, B.dy + B.height + 30);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 5 });
+    await page.mouse.up();
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            (window as unknown as { __selection?: { selected: Set<string> } }).__selection?.selected
+              .size,
+        ),
+      )
+      .toBe(3);
+    await page.keyboard.press('Control+c');
+
+    // Pasted below, the group's centre 260 units down (on the screen)
+    const below = at(280, 400);
+    await page.mouse.move(below.x, below.y);
+    await page.keyboard.press('Control+v');
+    await savedChanges(page);
+
+    await expect
+      .poll(async () => {
+        const made = await query<{ id: number }>(
+          'SELECT id::integer AS id FROM public.brick WHERE text = ANY($1) AND id <> ALL($2) ORDER BY id',
+          [
+            ['Copiée A', 'Copiée B'],
+            [a, b],
+          ],
+        );
+        copies = made.map((row) => row.id);
+        return copies.length;
+      })
+      .toBe(2);
+    await expect
+      .poll(async () => (await arrows()).map((row) => [row.start_brick, row.end_brick]).sort())
+      .toEqual([[a, b], copies].sort());
+    // Drawn between the copies, selected with them
+    await expect.poll(() => inked(page, at(280, 400), true, SELECTED)).toBe(true);
+  } finally {
+    await cleanUp(page, [a, b, ...copies]);
   }
 });

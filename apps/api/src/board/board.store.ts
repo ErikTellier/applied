@@ -4,6 +4,7 @@
 // preview only for the board's current version.
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import type { ArrowFields } from '@applied/contracts/arrow';
 import { allocateBricks, type Bricks } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { DEFAULT_TITLE } from '@applied/contracts/title';
@@ -17,6 +18,7 @@ import {
   type ArrowsPlace,
   type LiveArrow,
 } from './board.arrows.js';
+import { writeSeedArrows } from './board.arrows.js';
 import { bakeBoard } from './board.bake.js';
 
 // How many bricks one piece of COPY's text holds
@@ -522,11 +524,14 @@ export interface BoardSummary {
 }
 
 /**
- * SeedReport
+ * SeedOptions
  *
- * Usage:  what replaceBricks tells while it works: a step done and its time, in ms.
+ * Usage:  what replaceBricks writes besides the bricks, and what it tells while it works.
  */
-export interface SeedReport {
+export interface SeedOptions {
+  /** The board's arrows, their ends' bricks by id; none when missing. */
+  arrows?: readonly ArrowFields[];
+  /** Told each step done and its time, in ms. */
   step?: (name: string, ms: number) => void;
 }
 
@@ -536,7 +541,7 @@ export interface SeedReport {
  * Args:
  *   - dataSource: the open pool
  *   - bricks:     the new board, in id order (1 000 000 bricks at most)
- *   - report:     optional, told the time of each step
+ *   - options:    optional: the board's arrows; told the time of each step
  *
  * Returns: the new board's summary (for no brick, an empty board: no chunk, bounds 0, a preview
  * of the background)
@@ -548,14 +553,14 @@ export interface SeedReport {
 export async function replaceBricks(
   dataSource: DataSource,
   bricks: Bricks,
-  report: SeedReport = {},
+  options: SeedOptions = {},
 ): Promise<BoardSummary> {
   const runner = dataSource.createQueryRunner();
   const client = (await runner.connect()) as PoolClient;
   let started = performance.now();
   const step = (name: string): void => {
     const now = performance.now();
-    report.step?.(name, now - started);
+    options.step?.(name, now - started);
     started = now;
   };
 
@@ -601,6 +606,9 @@ export async function replaceBricks(
       'INSERT INTO public.board_preview (cx, cy, columns, rows, png) VALUES ($1, $2, $3, $4, $5)',
       [preview.cx, preview.cy, preview.columns, preview.rows, preview.png],
     );
+
+    await writeSeedArrows(client, options.arrows ?? []);
+    step('arrows stored');
 
     const bounds = boundsOf(bricks);
     const version = await writeBoard(client, bricks.x.length, bounds, kept?.title);

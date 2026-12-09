@@ -144,6 +144,36 @@ export function encodeArrows(ids: readonly number[], arrows: readonly ArrowField
  * Purpose: throws for bytes that are not a snapshot of this version, or of the wrong length
  */
 export function decodeArrows(bytes: Uint8Array): Arrows {
+  const columns = decodeArrowColumns(bytes);
+  const { count } = columns;
+  const ids: number[] = [];
+  const arrows: ArrowFields[] = [];
+
+  for (let i = 0; i < count; i += 1) {
+    ids.push(columns.id[i] ?? 0);
+    arrows.push(arrowAt(columns, i));
+  }
+
+  return { ids, arrows };
+}
+
+/**
+ * ArrowColumns
+ *
+ * Usage:  a snapshot's arrows as its columns, `count` values each (views on one buffer): ids,
+ * ends' bricks (0 for a free end), places, places along the sides, offsets (ARROW_OFFSETS an
+ * arrow, NaN for none) and flags, as the format lays them out.
+ */
+export type ArrowColumns = ReturnType<typeof columnsOf> & { count: number };
+
+/**
+ * decodeArrowColumns
+ *
+ * Args:    bytes: a snapshot
+ * Returns: its columns, without an object an arrow (the page reads 100 000 of them)
+ * Purpose: throws for bytes that are not a snapshot of this version, or of the wrong length
+ */
+export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
   if (bytes.byteLength < ARROWS_HEADER_BYTES) {
     throw new RangeError('Not an arrows snapshot: too short');
   }
@@ -164,41 +194,43 @@ export function decodeArrows(bytes: Uint8Array): Arrows {
     throw new RangeError('An arrows snapshot of the wrong length');
   }
 
-  const columns = columnsOf(buffer, count);
-  const ids: number[] = [];
-  const arrows: ArrowFields[] = [];
+  return { ...columnsOf(buffer, count), count };
+}
 
-  for (let i = 0; i < count; i += 1) {
-    const flags = columns.flags[i] ?? 0;
-    const startBrick = columns.startBrick[i] ?? 0;
-    const endBrick = columns.endBrick[i] ?? 0;
-    ids.push(columns.id[i] ?? 0);
-    arrows.push({
-      start: {
-        brick: startBrick === 0 ? null : startBrick,
-        side: flags & 3,
-        at: columns.at0[i] ?? 0,
-        x: columns.x0[i] ?? 0,
-        y: columns.y0[i] ?? 0,
-      },
-      end: {
-        brick: endBrick === 0 ? null : endBrick,
-        side: (flags >> 2) & 3,
-        at: columns.at1[i] ?? 0,
-        x: columns.x1[i] ?? 0,
-        y: columns.y1[i] ?? 0,
-      },
-      width: flags & 16 ? ARROW_THICK : ARROW_THIN,
-      dashed: (flags & 32) !== 0,
-      heads: (flags >> 6) & 3,
-      offsets: Array.from({ length: ARROW_OFFSETS }, (_, k) => {
-        const offset = columns.offsets[i * ARROW_OFFSETS + k] ?? NaN;
-        return Number.isNaN(offset) ? null : offset;
-      }),
-    });
-  }
+/**
+ * arrowAt
+ *
+ * Args:    columns: a snapshot's; i: an arrow's index in them
+ * Returns: its fields
+ */
+export function arrowAt(columns: ArrowColumns, i: number): ArrowFields {
+  const flags = columns.flags[i] ?? 0;
+  const startBrick = columns.startBrick[i] ?? 0;
+  const endBrick = columns.endBrick[i] ?? 0;
 
-  return { ids, arrows };
+  return {
+    start: {
+      brick: startBrick === 0 ? null : startBrick,
+      side: flags & 3,
+      at: columns.at0[i] ?? 0,
+      x: columns.x0[i] ?? 0,
+      y: columns.y0[i] ?? 0,
+    },
+    end: {
+      brick: endBrick === 0 ? null : endBrick,
+      side: (flags >> 2) & 3,
+      at: columns.at1[i] ?? 0,
+      x: columns.x1[i] ?? 0,
+      y: columns.y1[i] ?? 0,
+    },
+    width: flags & 16 ? ARROW_THICK : ARROW_THIN,
+    dashed: (flags & 32) !== 0,
+    heads: (flags >> 6) & 3,
+    offsets: Array.from({ length: ARROW_OFFSETS }, (_, k) => {
+      const offset = columns.offsets[i * ARROW_OFFSETS + k] ?? NaN;
+      return Number.isNaN(offset) ? null : offset;
+    }),
+  };
 }
 
 // The columns of a snapshot of `count` arrows, as views on its buffer

@@ -9,7 +9,8 @@
 // screen, guides showing each alignment (docs/specs/snap-guides.md).
 import { MAX_BRICK_SIDE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
-import { arrowTarget, isArrowKey, type PageArrow } from './arrows.js';
+import { middleSegment, MIDDLE_SEGMENTS, type SegmentGrip } from './arrow-route.js';
+import { arrowTarget, isArrowKey, type ArrowRoute, type PageArrow } from './arrows.js';
 import type { EditChange } from './board-editor.js';
 import type { Point } from './camera.js';
 import { brickAt, bricksMeeting, bricksWithin, MAX_SELECTED, type HitSource } from './hit-test.js';
@@ -35,6 +36,69 @@ export const HANDLE_REACH_PX = 4;
 
 /** How far from an arrow's line a click selects it, in CSS pixels (docs/specs/arrows.md). */
 export const ARROW_REACH_PX = 6;
+
+/** How near an arrow's end disc or segment pill a press grabs it, in CSS pixels. */
+export const GRIP_REACH_PX = 8;
+
+// An arrow selected at the start of a move: its fields, and whether each middle segment of its
+// route was vertical
+interface ArrowStart {
+  fields: PageArrow;
+  vertical: boolean[];
+}
+
+/**
+ * movedArrow
+ *
+ * Args:
+ *   - start:  an arrow selected, as it was at the press
+ *   - dx, dy: the selection's move, in board units
+ *   - moves:  whether a brick (by key) moves with the selection
+ *
+ * Returns: its fields moved: its free ends by (dx, dy); its offsets too when both its ends move
+ * (free, or anchored to a brick moved); undefined when nothing of it moves
+ */
+export function movedArrow(
+  start: ArrowStart,
+  dx: number,
+  dy: number,
+  moves: (brick: string) => boolean,
+): Partial<PageArrow> | undefined {
+  const { fields, vertical } = start;
+  const freeStart = fields.start.brick === null;
+  const freeEnd = fields.end.brick === null;
+  const whole =
+    (freeStart || moves(fields.start.brick ?? '')) && (freeEnd || moves(fields.end.brick ?? ''));
+
+  if (!freeStart && !freeEnd && !whole) {
+    return undefined;
+  }
+
+  const shift = (end: PageArrow['start']): PageArrow['start'] =>
+    end.brick === null ? { ...end, x: end.x + dx, y: end.y + dy } : end;
+
+  return {
+    start: shift(fields.start),
+    end: shift(fields.end),
+    offsets: whole
+      ? fields.offsets.map((offset, k) =>
+          offset === null ? null : offset + (vertical[k] ? dx : dy),
+        )
+      : fields.offsets,
+  };
+}
+
+/**
+ * ArrowEnds
+ *
+ * Usage:  where an end of an arrow dragged is dropped (the A tool's anchors, ArrowCreation): the
+ * end at the pointer, anchored to a brick near it (not `except`) or free; clearTarget() once
+ * dropped.
+ */
+export interface ArrowEnds {
+  endFor: (input: PointerInput, except: string | null) => PageArrow['start'];
+  clearTarget: () => void;
+}
 
 /** How far outside its brick a selection's frame is drawn, in screen pixels. */
 export const FRAME_OFFSET_PX = 4;
@@ -93,6 +157,8 @@ export interface SelectionEditor {
   /** The arrows (docs/specs/arrows.md): one by key, the one whose line is within `reach` of a
    * point, those a rectangle holds whole, and a batch with the arrows its deletes free. */
   arrowOf?: (key: string) => PageArrow | undefined;
+  /** An arrow's route as drawn now, and its fields. */
+  arrowRoute?: (key: string) => ArrowRoute | undefined;
   arrowAt?: (x: number, y: number, reach: number) => string | undefined;
   arrowsWithin?: (rect: Rect) => string[];
   expand?: (changes: EditChange[]) => EditChange[];
@@ -112,6 +178,8 @@ type Gesture =
       // What a release without moving does: the brick pressed selected alone, or taken out
       click: { key: string; then: 'alone' | 'out' } | undefined;
       starts: Map<string, { x: number; y: number }>;
+      // The arrows selected, as they were at the press
+      arrows: Map<string, ArrowStart>;
       // The common frame of the bricks moved at the press, and the lines they snap to, read at
       // the first move past the threshold
       box?: Rect | undefined;
@@ -119,6 +187,26 @@ type Gesture =
       guides: Guide[];
     }
   | { kind: 'rect'; press: Point; moved: boolean; from: Point; to: Point; shift: boolean }
+  | {
+      // An end of the arrow selected alone dragged (anchored where it is dropped, or free)
+      kind: 'arrow-end';
+      press: Point;
+      moved: boolean;
+      key: string;
+      which: 'start' | 'end';
+      start: PageArrow;
+    }
+  | {
+      // A middle segment of the arrow selected alone dragged across its axis by its pill
+      kind: 'arrow-segment';
+      press: Point;
+      moved: boolean;
+      key: string;
+      segment: number;
+      vertical: boolean;
+      from: number;
+      start: PageArrow;
+    }
   | {
       kind: 'resize';
       press: Point;
@@ -152,6 +240,9 @@ export class Selection {
   onChange: () => void = () => undefined;
   /** The brick whose text is open, if any. */
   editing: string | undefined;
+
+  /** Where an end dragged is dropped, its anchors shown (the A tool's, set by the renderer). */
+  arrowEnds: ArrowEnds | undefined;
 
   private gesture: Gesture = { kind: 'none' };
 
@@ -214,6 +305,15 @@ export class Selection {
       this.close();
     }
 
+    const grip = this.gripAt(input);
+
+    if (grip) {
+      this.gesture = { ...grip, press: input.screen, moved: false };
+      this.editor.begin?.();
+      this.setHovered(undefined);
+      return;
+    }
+
     const handle = this.handleAt(input);
 
     if (handle) {
@@ -263,7 +363,15 @@ export class Selection {
       }
     }
 
-    this.gesture = { kind: 'move', press: input.screen, moved: false, click, starts, guides: [] };
+    this.gesture = {
+      kind: 'move',
+      press: input.screen,
+      moved: false,
+      click,
+      starts,
+      arrows: this.arrowStarts(),
+      guides: [],
+    };
     this.editor.begin?.();
     this.setHovered(undefined);
     this.changed();
@@ -307,9 +415,31 @@ export class Selection {
     // The reach in board units; none with Alt held
     const reach = input.alt ? -1 : SNAP_PX / input.scale;
 
-    if (gesture.kind === 'move') {
+    if (gesture.kind === 'arrow-end') {
+      const other = gesture.which === 'start' ? gesture.start.end : gesture.start.start;
+      const end = this.arrowEnds?.endFor(input, other.brick);
+
+      if (end) {
+        this.applyArrow(gesture.key, {
+          [gesture.which]: end,
+          offsets: gesture.start.offsets.map(() => null),
+        });
+      }
+    } else if (gesture.kind === 'arrow-segment') {
+      const offsets = [...gesture.start.offsets];
+      offsets[gesture.segment] = gesture.from + (gesture.vertical ? dx : dy);
+      this.applyArrow(gesture.key, { offsets });
+    } else if (gesture.kind === 'move') {
       this.cursor = 'move';
-      gesture.guides = this.moveFrom(gesture.starts, dx, dy, gesture.box, gesture.lines, reach);
+      gesture.guides = this.moveFrom(
+        gesture.starts,
+        dx,
+        dy,
+        gesture.box,
+        gesture.lines,
+        reach,
+        gesture.arrows,
+      );
     } else if (gesture.kind === 'resize') {
       gesture.guides = this.resizeFrom(
         gesture.key,
@@ -340,8 +470,17 @@ export class Selection {
     this.gesture = { kind: 'none' };
 
     // A drag or a resize: one step of the history, from its press
-    if (gesture.kind === 'move' || gesture.kind === 'resize') {
+    if (
+      gesture.kind === 'move' ||
+      gesture.kind === 'resize' ||
+      gesture.kind === 'arrow-end' ||
+      gesture.kind === 'arrow-segment'
+    ) {
       this.editor.end?.();
+    }
+
+    if (gesture.kind === 'arrow-end') {
+      this.arrowEnds?.clearTarget();
     }
 
     if (gesture.kind === 'rect') {
@@ -591,7 +730,7 @@ export class Selection {
       }
     }
 
-    this.moveFrom(starts, delta[0], delta[1]);
+    this.moveFrom(starts, delta[0], delta[1], undefined, undefined, -1, this.arrowStarts());
     return true;
   }
 
@@ -719,6 +858,17 @@ export class Selection {
       return;
     }
 
+    const grip = this.gripAt(input);
+
+    if (grip) {
+      // An end: moved anywhere; a pill: across its segment
+      this.setHovered(undefined);
+      this.setCursor(
+        grip.kind === 'arrow-end' ? 'move' : grip.vertical ? 'ew-resize' : 'ns-resize',
+      );
+      return;
+    }
+
     const handle = this.handleAt(input);
 
     if (handle) {
@@ -742,6 +892,7 @@ export class Selection {
     box?: Rect,
     lines?: SnapLines,
     reach = -1,
+    arrows = new Map<string, ArrowStart>(),
   ): Guide[] {
     let minDx = -Infinity;
     let maxDx = Infinity;
@@ -767,19 +918,102 @@ export class Selection {
     const mx = clamp(dx + (snap?.dx ?? 0), minDx, maxDx);
     const my = clamp(dy + (snap?.dy ?? 0), minDy, maxDy);
 
-    if (bricks.length === 0) {
+    const moved = bricks.length > 0 ? { x: mx, y: my } : { x: dx, y: dy };
+    const changes: EditChange[] = bricks.map(([key, start]) => ({
+      op: 'update',
+      id: target(key),
+      fields: { x: start.x + mx, y: start.y + my },
+    }));
+
+    // The arrows selected: their free ends moved with the selection (an end anchored to a brick
+    // follows it, moved or not); when both ends move, the segments set by hand too
+    for (const [key, start] of arrows) {
+      const fields = movedArrow(start, moved.x, moved.y, (brick) => starts.has(brick));
+
+      if (fields) {
+        changes.push({ op: 'update', kind: 'arrow', id: arrowTarget(key), fields });
+      }
+    }
+
+    if (changes.length === 0) {
       return [];
     }
 
-    this.editor.apply(
-      bricks.map(([key, start]) => ({
-        op: 'update',
-        id: target(key),
-        fields: { x: start.x + mx, y: start.y + my },
-      })),
-    );
+    this.editor.apply(changes);
     this.changed();
     return snap?.guides ?? [];
+  }
+
+  // The grip of the arrow selected alone under the pointer: an end's disc, or a middle segment's
+  // pill (docs/specs/arrows.md, Key functionality 7)
+  private gripAt(
+    input: PointerInput,
+  ):
+    | Omit<Extract<Gesture, { kind: 'arrow-end' }>, 'press' | 'moved'>
+    | Omit<Extract<Gesture, { kind: 'arrow-segment' }>, 'press' | 'moved'>
+    | undefined {
+    const key = this.alone;
+    const arrow = key !== undefined && isArrowKey(key) ? this.editor.arrowRoute?.(key) : undefined;
+
+    if (key === undefined || !arrow || arrow.count < 2) {
+      return undefined;
+    }
+
+    const { route, count, fields } = arrow;
+    const reach = GRIP_REACH_PX / input.scale;
+    const near = (x: number, y: number): boolean =>
+      Math.hypot(input.board.x - x, input.board.y - y) <= reach;
+
+    if (near(route[(count - 1) * 2] ?? 0, route[(count - 1) * 2 + 1] ?? 0)) {
+      return { kind: 'arrow-end', key, which: 'end', start: fields };
+    }
+
+    if (near(route[0] ?? 0, route[1] ?? 0)) {
+      return { kind: 'arrow-end', key, which: 'start', start: fields };
+    }
+
+    const grip: SegmentGrip = { x: 0, y: 0, vertical: false };
+
+    for (let segment = 0; segment < MIDDLE_SEGMENTS; segment += 1) {
+      if (middleSegment(grip, route, count, segment) && near(grip.x, grip.y)) {
+        return {
+          kind: 'arrow-segment',
+          key,
+          segment,
+          vertical: grip.vertical,
+          from: grip.vertical ? grip.x : grip.y,
+          start: fields,
+        };
+      }
+    }
+
+    return undefined;
+  }
+
+  // The arrows selected as they are now, with the direction of each middle segment of their route
+  private arrowStarts(): Map<string, ArrowStart> {
+    const arrows = new Map<string, ArrowStart>();
+    const grip: SegmentGrip = { x: 0, y: 0, vertical: false };
+
+    for (const key of this.selected) {
+      const arrow = isArrowKey(key) ? this.editor.arrowRoute?.(key) : undefined;
+
+      if (arrow) {
+        const vertical = Array.from(
+          { length: MIDDLE_SEGMENTS },
+          (_, k) => middleSegment(grip, arrow.route, arrow.count, k) && grip.vertical,
+        );
+        arrows.set(key, { fields: arrow.fields, vertical });
+      }
+    }
+
+    return arrows;
+  }
+
+  // The arrow given these fields, drawn as it will be at the next frame
+  private applyArrow(key: string, fields: Partial<PageArrow>): void {
+    this.editor.apply([{ op: 'update', kind: 'arrow', id: arrowTarget(key), fields }]);
+    this.changed();
   }
 
   // The brick resized by a handle moved by (dx, dy) from the press: its opposite side or corner

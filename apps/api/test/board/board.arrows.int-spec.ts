@@ -3,7 +3,7 @@
 // one transaction, numbered with the bricks' changes; the arrows changed described live; a bake
 // writing the snapshot every page reads, the log emptied; a bad arrow refused, nothing written.
 import { gunzipSync } from 'node:zlib';
-import { decodeArrows, HEAD_END, SIDE_E, SIDE_W } from '@applied/contracts/arrow';
+import { type ArrowFields, decodeArrows, HEAD_END, SIDE_E, SIDE_W } from '@applied/contracts/arrow';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
@@ -172,5 +172,24 @@ describe('baking the arrows', () => {
     const described = await describeBoard();
     expect(described.arrows).toEqual({ rev: 0, count: 0 });
     expect(described.liveArrows).toEqual([]);
+  });
+
+  it('stores and bakes the arrows the seed gives, under a revision no later bake takes again', async () => {
+    const arrows = [arrow(1, 2), arrow(2, 1)] as ArrowFields[];
+    board = await replaceBricks(dataSource, BRICKS, { arrows });
+
+    const described = await describeBoard();
+    expect(described.arrows.count).toBe(2);
+    const response = await fetch(
+      `${base}/${String(board.version)}/arrows/${String(described.arrows.rev)}`,
+    );
+    const snapshot = decodeArrows(new Uint8Array(await response.arrayBuffer()));
+    expect(snapshot.arrows).toEqual(arrows);
+
+    await post([{ op: 'create', kind: 'arrow', ref: 'a', arrow: arrow(1, 2) }]);
+    await bakeChanges(dataSource);
+    const rebaked = await describeBoard();
+    expect(rebaked.arrows.rev).toBeGreaterThan(described.arrows.rev);
+    expect(rebaked.arrows.count).toBe(3);
   });
 });

@@ -1,6 +1,6 @@
 # Arrows and lines: elbow connectors anchored to the bricks
 
-- **Status:** Approved (Erik Tellier, 2026-12-09: "les ancres peuvent etre n'importe ou sur un coté, avec un snap leger quand c'est centré. 2 … fait comme tu pense. 3 Oui"); delivery (a) built (2026-12-09), delivery (b) to come
+- **Status:** Approved (Erik Tellier, 2026-12-09: "les ancres peuvent etre n'importe ou sur un coté, avec un snap leger quand c'est centré. 2 … fait comme tu pense. 3 Oui"); deliveries (a) and (b) built (2026-12-09)
 - **Depends on:** `brick.md`, `live-layer.md`, `selection.md`, `selection-frame.md`,
   `undo-redo.md`, `copy-paste.md`, `inspector.md`, `overlay-lines.md`, `interface-shell.md` (the
   inert Flèche coudée (A) and Ligne (L) buttons)
@@ -241,3 +241,56 @@ under `check:full` three time out, the known contention of `board.store.int-spec
 `open-1m-cold` (380 to 406 ms against 260); HEAD without the arrows, measured as a control on the
 same machine the same hour, gives 388 ms, and the other openings drift the same way: the machine,
 not the arrows. The baseline is left as it is.
+
+### Delivery (b), 2026-12-09
+
+Built: the seed's `--arrows` (`generateArrows`: each arrow between neighbouring bricks, from the
+middle of the side facing the other brick; a fifth thick, a tenth dashed) and the 100 000-arrow
+bench on its own stand (`BENCH_ARROWS`, ports 4334–4335); the selected arrow's end discs and
+segment pills, both dragged; the free ends and the offsets moved with the selection; the
+inspector's arrow card; copy, cut, paste and Dupliquer of arrows with their bricks (clipboard
+version 2).
+
+Differences from the design above:
+
+- **The arrows' store is columns** (`apps/web/src/board/arrows.ts`): slots in typed arrays grown
+  by doubling, a free list, the routes in one `Float64Array`; the anchors by brick id and by
+  reference. An arrow is not drawn until the page holds its bricks (live, or in a chunk loaded):
+  a chunk's arrival routes only the arrows anchored to its bricks, and the boxes of the baked
+  bricks the arrows use are kept by the store (a search of every chunk once per brick, not per
+  frame). Only the range of instances written since the last frame is sent (`bufferSubData`).
+- **The instances do not depend on the view:** each holds its chunk's cell (`aCell`), its places
+  from that chunk's corner, and the shader adds the chunks between it and the mesh's
+  (`uOriginCell`): a pan across a chunk's edge writes nothing. Before, it wrote all 100 000
+  arrows again (7.5 % of the frames dropped at the full view).
+- **No 2 048-unit grid:** at 100 000 arrows, the hit test of a press reads every route in 4 ms and
+  a rectangle selection in 0.8 ms (Node), once per gesture, not per frame.
+- **Offsets are board places** (a vertical middle segment's x, a horizontal one's y), applied to
+  the route's middle segments in order (`applyOffsets`) as long as the route has them. Dragging
+  an end drops them; moving both ends with the selection moves them.
+- **An end dragged** is dropped as the A tool's end is: anchored to the brick within 24 CSS px
+  (not the other end's brick), its anchors shown, or free.
+- **Copy-paste and Dupliquer:** an end on a brick copied goes to its copy; every other end
+  becomes free where it was, moved with the copies (as the design says; the arrow is never left
+  on a brick not copied). Version 1 of the clipboard is still read.
+- **The inspector:** the card shows the arrows' sections only when no brick is selected; Début
+  and Fin are named before their rows (the design left them to the group's title).
+- **An arrow created on a brick only its chunk holds** keeps its anchor: the editor searches the
+  chunks when the store does not keep that brick yet (a regression of the columns, caught under
+  load by the e2e suite, now a unit test).
+- **The arrows' shader is warmed off screen**, into a texture of one pixel: drawn on the screen,
+  it cleared the board, and an idle page draws no frame until the view moves. Every e2e test
+  opens the page with `?stats`, which draws each frame, so one test opens it without.
+- **Tests:** the arrows' e2e wait for the page's arrows (`board:arrows`) and for the bricks to
+  be held before drawing between them; the integration tests may take 30 s (test and hook):
+  `check:full` runs them beside the e2e workers, where a seed takes several times its 1.5 s.
+
+Measured (2026-12-09): unit 325 (web), 26 (contracts), 68 (API); integration 53; end-to-end 54,
+`board-arrows.spec.ts` 7 of them (36 of 36 with `--repeat-each 6`); `pnpm check:full` passes.
+`pnpm bench:quick`, the 100 000 arrows among 1 000 000 bricks: opening 805 ms (the squares' mark
+and the arrows' together), every play at a 5.6 ms median frame (full view, 10 000 on screen,
+around 100 % with p95 11.2 ms and 0.25 % dropped, a drag of 1 000 bricks with their arrows), heap
+16.5 MB. Before the columns: 4 995 ms, 328 ms a frame around 100 %, 74 MB. The other scenarios
+are within their baselines but `open-1m-cold` (388 ms against 260: the machine's drift measured
+at delivery (a)) and `first-js` (241.8 kB gzipped against 226.8 kB, +6.6 %: the arrows' code of
+both deliveries, beyond the guard's 5 %).

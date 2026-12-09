@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { CHUNK_SIZE, CHUNK_VERSION } from '@applied/contracts/chunk';
 import { expect, test, type Page, type Request, type TestInfo } from '@playwright/test';
-import { BENCH_10K, BENCH_1M, seedBoard, type Stand } from '../servers.js';
+import { BENCH_10K, BENCH_1M, BENCH_ARROWS, seedBoard, type Stand } from '../servers.js';
 import { query } from '../support/board-view.js';
 import {
   BASELINE_FILE,
@@ -37,6 +37,11 @@ const SNAP_NEIGHBOURS_LEFT = 200;
 // The renderer's marks (apps/web/src/board/board-renderer.ts)
 const PREVIEW_MARK = 'board:preview';
 const SQUARES_MARK = 'board:squares';
+// The first frame with the arrows' snapshot routed (apps/web/src/board/board-renderer.ts)
+const ARROWS_MARK = 'board:arrows';
+
+// The arrows of the arrows' stand, and what they may add to the opening (docs/specs/arrows.md)
+const BENCH_ARROW_COUNT = 100_000;
 
 // The openings measured, cold and warm, their median kept; how long a scenario plays. Fewer and
 // shorter in the project edge-quick (its metadata's `quick`), set before every test.
@@ -68,6 +73,7 @@ const SMALL_SQUARES_MAX_MS = 200;
 const PREVIEW_MAX_MS = 300;
 const COLD_SQUARES_MAX_MS = 1_000;
 const WARM_SQUARES_MAX_MS = 500;
+const ARROWS_ADDED_MAX_MS = 300;
 
 // The JavaScript heap once a million bricks are loaded (criterion 15)
 const HEAP_MAX_BYTES = 64 * 1024 * 1024;
@@ -128,23 +134,29 @@ interface Frames {
 /**
  * ensureBoard
  *
- * Args:    on: a bench stand; count: the squares it is for
- * Returns: once its database holds a board of `count` bricks the API describes, its chunks in
- * this format: kept as it is when it does, seeded (a new version) when it does not
+ * Args:    on: a bench stand; count: the squares it is for; arrows: the arrows, none by default
+ * Returns: once its database holds a board of `count` bricks and `arrows` arrows the API
+ * describes, its chunks in this format: kept as it is when it does, seeded (a new version) when
+ * it does not
  */
-async function ensureBoard(on: Stand, count: number): Promise<void> {
+async function ensureBoard(on: Stand, count: number, arrows = 0): Promise<void> {
   const response = await fetch(`${on.apiUrl}/v1/board`);
   // A board the API cannot describe (baked by an older seed) is seeded again too
   const board = response.ok
     ? ((await response.json()) as {
         version?: number;
         count?: number;
+        arrows?: { count: number };
         chunks?: { cx: number; cy: number; rev: number }[];
       })
     : {};
 
-  if (board.count !== count || !(await currentFormat(on, board))) {
-    seedBoard(count, on);
+  if (
+    board.count !== count ||
+    (board.arrows?.count ?? 0) !== arrows ||
+    !(await currentFormat(on, board))
+  ) {
+    seedBoard(count, on, arrows);
   }
 }
 
@@ -716,6 +728,119 @@ test('criteria 12 to 15, and 9 of brick.md: 1 000 000 bricks', async ({ page }, 
     },
   );
   expect.soft(heap).toBeLessThan(HEAP_MAX_BYTES);
+});
+
+test('arrows.md 8: 100 000 arrows among 1 000 000 bricks', async ({ page }, testInfo) => {
+  await ensureBoard(BENCH_ARROWS, 1_000_000, BENCH_ARROW_COUNT);
+  await warmUp(page, BENCH_ARROWS);
+  await markTime(page, ARROWS_MARK);
+
+  // The opening, cold, until every brick and then the arrows are drawn
+  const squares: number[] = [];
+  const arrows: number[] = [];
+
+  for (let sample = 0; sample < SAMPLES; sample++) {
+    await openCold(page, BENCH_ARROWS);
+    squares.push(await markTime(page, SQUARES_MARK));
+    arrows.push(await markTime(page, ARROWS_MARK));
+  }
+
+  const opened = arrows.map((at, i) => Math.max(at, squares[i] ?? 0));
+  record(
+    testInfo,
+    'arrows 8. 1 000 000 and 100 000 arrows, cold: every brick and arrow',
+    describeTimes(opened),
+    timesOf('arrows-open-cold', opened),
+  );
+  expect.soft(median(opened)).toBeLessThanOrEqual(COLD_SQUARES_MAX_MS + ARROWS_ADDED_MAX_MS);
+
+  // Panned and zoomed: the full view (arrows hidden), zoomed ten times, around 100 %
+  const fullView = await play(page, 0);
+  record(
+    testInfo,
+    'arrows 8. 1 000 000 and 100 000 arrows, full view',
+    describeFrames(fullView),
+    framesOf('arrows-full-view', fullView),
+  );
+  expectSmooth(fullView);
+  const zoomed = await play(page, -ZOOM_TEN_TIMES_PX);
+  record(
+    testInfo,
+    'arrows 8. 1 000 000 and 100 000 arrows, about 10 000 bricks on screen',
+    describeFrames(zoomed),
+    framesOf('arrows-zoomed-10k-on-screen', zoomed),
+  );
+  expectSmooth(zoomed);
+
+  await openCold(page, BENCH_ARROWS);
+  await markTime(page, ARROWS_MARK);
+  const fit = Number(await page.locator('[data-stat="scale"]').getAttribute('data-scale'));
+  const close = await play(page, Math.round(Math.log(fit) / WHEEL_ZOOM_PER_PIXEL));
+  record(
+    testInfo,
+    'arrows 8. 1 000 000 and 100 000 arrows, around zoom 100 %',
+    describeFrames(close),
+    framesOf('arrows-around-100', close),
+  );
+  expectSmooth(close);
+
+  const heap = await heapUsed(page);
+  record(testInfo, 'arrows 8. 1 000 000 and 100 000 arrows: JS heap', megabytes(heap), {
+    key: 'arrows-memory',
+    metrics: { heap: { value: heap, kind: 'memory' } },
+  });
+});
+
+test('arrows.md 8: dragging 1 000 selected with their arrows, among 100 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_ARROWS, 1_000_000, BENCH_ARROW_COUNT);
+  await page.goto(`${BENCH_ARROWS.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+  await markTime(page, ARROWS_MARK);
+
+  // Zoomed ten times on the centre, as selection.md 10
+  await page.mouse.move(640, 400);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -ZOOM_TEN_TIMES_PX);
+  await page.keyboard.up('Control');
+  await page.mouse.move(0, 0);
+
+  const measured = await selectionFrames(page);
+
+  try {
+    const drag = summarize(measured.drag);
+    const anchored = await page.evaluate(
+      (keys) => {
+        const board = (
+          window as unknown as {
+            __board: { arrowsAnchoredTo?: (key: string) => readonly string[] };
+          }
+        ).__board;
+        const arrows = new Set<string>();
+
+        for (const key of keys) {
+          for (const arrow of board.arrowsAnchoredTo?.(key) ?? []) {
+            arrows.add(arrow);
+          }
+        }
+
+        return arrows.size;
+      },
+      measured.places.map(({ id }) => `#${String(id)}`),
+    );
+    record(
+      testInfo,
+      `arrows 8. 1 000 000 and 100 000 arrows: ${String(measured.selected)} selected, dragged`,
+      `${describeFrames(drag)}, ${String(anchored)} arrows rerouted, ${String(measured.dragMissed)} moves not drawn at the next frame`,
+      framesOf('arrows-selection-drag', drag),
+    );
+    expectSmooth(drag);
+    expect.soft(anchored).toBeGreaterThan(0);
+    expect.soft(measured.dragMissed).toBe(0);
+  } finally {
+    await putBack(page, BENCH_ARROWS, measured.places);
+  }
 });
 
 // Playwright needs the fixtures' destructuring, even empty

@@ -2,9 +2,12 @@
 // one `update` per brick selected whose value differs, none for the others; a larger text size
 // growing the height its text needs; a duplicate 20 units right and down, one `create` per brick,
 // in drawing order, within the board's extent. Pure functions: the engine applies what they give.
+import { HEAD_END, HEAD_START } from '@applied/contracts/arrow';
 import { MAX_BRICK_SIDE } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
-import type { BrickEdit } from './board-editor.js';
+import { arrowCopies, copiedArrows, type PickedArrow } from './arrow-copies.js';
+import { arrowTarget, type PageArrow } from './arrows.js';
+import type { ArrowEdit, BrickEdit } from './board-editor.js';
 import { target } from './selection.js';
 import { textHeight, type Measure } from './text-layout.js';
 
@@ -17,8 +20,74 @@ export interface Picked {
   fields: BrickFields;
 }
 
-/** The properties the inspector sets. */
-export type InspectorProperty = 'fill' | 'border' | 'dashed' | 'textSize';
+/** The bricks' properties the inspector sets. */
+export type BrickProperty = 'fill' | 'border' | 'dashed' | 'textSize';
+
+/** The properties the inspector sets: the bricks', then the arrows'. */
+export type InspectorProperty =
+  BrickProperty | 'arrowWidth' | 'arrowDashed' | 'startHead' | 'endHead';
+
+/**
+ * arrowInspectorEdits
+ *
+ * Args:    arrows: the arrows selected; property: an arrow's property; value: to what
+ * Returns: one `update` per arrow whose value differs (docs/specs/arrows.md, Key functionality 10)
+ */
+export function arrowInspectorEdits(
+  arrows: readonly PickedArrow[],
+  property: InspectorProperty,
+  value: number | boolean,
+): ArrowEdit[] {
+  const changes: ArrowEdit[] = [];
+
+  for (const { key, fields } of arrows) {
+    let change: Partial<PageArrow> | undefined;
+
+    if (property === 'arrowWidth' && fields.width !== value) {
+      change = { width: Number(value) };
+    } else if (property === 'arrowDashed' && fields.dashed !== value) {
+      change = { dashed: Boolean(value) };
+    } else if (property === 'startHead' || property === 'endHead') {
+      const bit = property === 'startHead' ? HEAD_START : HEAD_END;
+      const heads = value === true ? fields.heads | bit : fields.heads & ~bit;
+      change = heads === fields.heads ? undefined : { heads };
+    }
+
+    if (change) {
+      changes.push({ op: 'update', kind: 'arrow', id: arrowTarget(key), fields: change });
+    }
+  }
+
+  return changes;
+}
+
+/**
+ * duplicateArrows
+ *
+ * Args:
+ *   - arrows: the arrows selected
+ *   - copied: the reference of each brick's copy, by the brick's key (the bricks copied with them)
+ *   - ref:    gives each copy a reference of the page
+ *
+ * Returns: one `create` per arrow, DUPLICATE_OFFSET right and down: an end on a brick copied goes
+ * to its copy, every other end is free (docs/specs/arrows.md, Key functionality 9)
+ */
+export function duplicateArrows(
+  arrows: readonly PickedArrow[],
+  copied: ReadonlyMap<string, string>,
+  ref: () => string,
+): (ArrowEdit & { op: 'create' })[] {
+  const keys = [...copied.keys()];
+  const index = new Map(keys.map((key, i) => [key, i]));
+
+  return arrowCopies(
+    copiedArrows(arrows, index),
+    keys.map((key) => copied.get(key)),
+    DUPLICATE_OFFSET,
+    DUPLICATE_OFFSET,
+    ref,
+  );
+}
 
 /**
  * inspectorEdits
@@ -32,7 +101,7 @@ export type InspectorProperty = 'fill' | 'border' | 'dashed' | 'textSize';
  */
 export function inspectorEdits(
   bricks: readonly Picked[],
-  property: InspectorProperty,
+  property: BrickProperty,
   value: number | boolean,
   measure: Measure | undefined,
 ): BrickEdit[] {
@@ -98,6 +167,19 @@ export function duplicates(
   bricks: readonly Picked[],
   ref: () => string,
 ): (BrickEdit & { op: 'create' })[] {
+  return duplicatePairs(bricks, ref).map((pair) => pair.copy);
+}
+
+/**
+ * duplicatePairs
+ *
+ * Args:    bricks: the bricks selected; ref: gives each copy a reference of the page
+ * Returns: duplicates()' copies, each with the key of the brick it copies
+ */
+export function duplicatePairs(
+  bricks: readonly Picked[],
+  ref: () => string,
+): { key: string; copy: BrickEdit & { op: 'create' } }[] {
   const last = BOARD_EXTENT - MAX_BRICK_SIDE;
 
   return [...bricks]
@@ -105,9 +187,12 @@ export function duplicates(
     .filter(
       ({ fields }) => fields.x + DUPLICATE_OFFSET <= last && fields.y + DUPLICATE_OFFSET <= last,
     )
-    .map(({ fields }) => ({
-      op: 'create' as const,
-      ref: ref(),
-      brick: { ...fields, x: fields.x + DUPLICATE_OFFSET, y: fields.y + DUPLICATE_OFFSET },
+    .map(({ key, fields }) => ({
+      key,
+      copy: {
+        op: 'create' as const,
+        ref: ref(),
+        brick: { ...fields, x: fields.x + DUPLICATE_OFFSET, y: fields.y + DUPLICATE_OFFSET },
+      },
     }));
 }

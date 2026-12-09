@@ -488,3 +488,84 @@ function dx(side: number): number {
 function dy(side: number): number {
   return side === SIDE_S ? 1 : side === SIDE_N ? -1 : 0;
 }
+
+/**
+ * SegmentGrip
+ *
+ * Usage:  a middle segment of a route, as its pill is drawn and dragged: its middle, and whether
+ * it is vertical (dragged across x) or horizontal (across y).
+ */
+export interface SegmentGrip {
+  x: number;
+  y: number;
+  vertical: boolean;
+}
+
+/**
+ * middleSegment
+ *
+ * Args:
+ *   - out:          the grip written
+ *   - route, count: a route's points, x then y
+ *   - k:            a middle segment, 0 to MIDDLE_SEGMENTS - 1: the route's segment k + 1 (its
+ *                   first and last segments, which hold its ends, are never moved)
+ *
+ * Returns: whether the route has that segment (`out` written then)
+ */
+export function middleSegment(
+  out: SegmentGrip,
+  route: ArrayLike<number>,
+  count: number,
+  k: number,
+): boolean {
+  const i = k + 1;
+
+  if (k < 0 || k >= MIDDLE_SEGMENTS || i > count - 3) {
+    return false;
+  }
+
+  const x0 = route[i * 2] ?? 0;
+  const y0 = route[i * 2 + 1] ?? 0;
+  const x1 = route[i * 2 + 2] ?? 0;
+  const y1 = route[i * 2 + 3] ?? 0;
+  out.x = (x0 + x1) / 2;
+  out.y = (y0 + y1) / 2;
+  out.vertical = Math.abs(x1 - x0) < 1e-6;
+
+  return true;
+}
+
+/** The middle segments a route may have, each with its offset (docs/specs/arrows.md). */
+export const MIDDLE_SEGMENTS = 3;
+
+/**
+ * applyOffsets
+ *
+ * Args:
+ *   - route, count: a route's points, written in place
+ *   - offsetOf:     the offset set by hand of each middle segment, NaN for none
+ *
+ * Purpose: each middle segment with an offset moved across its axis to it (a vertical one to
+ * that x, a horizontal one to that y), its neighbours stretched: the route stays orthogonal and
+ * its ends stay where they are (docs/specs/arrows.md, Key functionality 7). An offset applies
+ * as long as the route has that segment.
+ */
+export function applyOffsets(
+  route: Float64Array | Float32Array,
+  count: number,
+  offsetOf: (k: number) => number,
+): void {
+  for (let k = 0; k < MIDDLE_SEGMENTS; k += 1) {
+    const offset = offsetOf(k);
+    const i = k + 1;
+
+    if (Number.isNaN(offset) || i > count - 3) {
+      continue;
+    }
+
+    const vertical = Math.abs((route[i * 2 + 2] ?? 0) - (route[i * 2] ?? 0)) < 1e-6;
+    const axis = vertical ? 0 : 1;
+    route[i * 2 + axis] = offset;
+    route[i * 2 + 2 + axis] = offset;
+  }
+}

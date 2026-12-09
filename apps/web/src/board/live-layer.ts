@@ -279,6 +279,17 @@ export class LiveLayer {
   }
 
   /**
+   * forEachChunk
+   *
+   * Args:    visit: called with each chunk on the GPU
+   */
+  forEachChunk(visit: (chunk: BakedChunk) => void): void {
+    for (const chunk of this.chunks.values()) {
+      visit(chunk);
+    }
+  }
+
+  /**
    * addChunk
    *
    * Args:    chunk: a chunk just on the GPU

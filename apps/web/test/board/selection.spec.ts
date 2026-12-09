@@ -535,3 +535,45 @@ describe('Selection: the text (text-editing.md, criteria 3 and 4)', () => {
     expect(selection.editing).toBeUndefined();
   });
 });
+
+describe('Selection: arrows', () => {
+  // An arrow from brick 1's right side, its end free at (600, 300)
+  const loose = {
+    start: { brick: '#1', side: 1, at: 0.5, x: 0, y: 0 },
+    end: { brick: null, side: 0, at: 0.5, x: 600, y: 300 },
+    width: 1,
+    dashed: false,
+    heads: 2,
+    offsets: [null, null, null],
+  };
+
+  it('anchors an arrow to bricks only their chunk holds', () => {
+    const { editor } = setup();
+    editor.apply([
+      {
+        op: 'create',
+        kind: 'arrow',
+        ref: 'a:t',
+        arrow: { ...loose, end: { brick: '#2', side: 3, at: 0.5, x: 0, y: 0 } },
+      },
+    ]);
+
+    expect(editor.arrowOf('a:t')?.start.brick).toBe('#1');
+    expect(editor.arrowOf('a:t')?.end.brick).toBe('#2');
+  });
+
+  it('moves the free end of an arrow selected with its brick', () => {
+    const { editor, selection, drag } = setup();
+    editor.apply([{ op: 'create', kind: 'arrow', ref: 'a:t', arrow: loose }]);
+    selection.selectOnly([keyOf(1), 'a:t']);
+
+    drag([
+      [150, 150],
+      [160, 170],
+    ]);
+
+    expect(editor.fieldsOf(keyOf(1))).toMatchObject({ x: 110, y: 120 });
+    expect(editor.arrowOf('a:t')?.start.brick).toBe('#1');
+    expect(editor.arrowOf('a:t')?.end).toMatchObject({ brick: null, x: 610, y: 320 });
+  });
+});

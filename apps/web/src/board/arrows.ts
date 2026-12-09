@@ -7,17 +7,29 @@
 // to the GPU when `dirty`.
 import { BORDER_WIDTHS } from '@applied/contracts/brick';
 import {
+  ARROW_OFFSETS,
+  ARROW_THICK,
+  ARROW_THIN,
   HEAD_END,
   HEAD_START,
   SIDE_E,
   SIDE_N,
   SIDE_S,
   SIDE_W,
+  type ArrowColumns,
   type ArrowFields,
-  type Arrows,
 } from '@applied/contracts/arrow';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
-import { anchorEnd, freeEnd, MAX_ROUTE_POINTS, routeArrow, routeEnd } from './arrow-route.js';
+import {
+  anchorEnd,
+  applyOffsets,
+  freeEnd,
+  MAX_ROUTE_POINTS,
+  routeArrow,
+  routeEnd,
+  type RouteEnd,
+} from './arrow-route.js';
+import { INSTANCE_BYTES } from './gpu-layout.js';
 import { keyOf } from './live-layer.js';
 import type { Rect } from './rect.js';
 
@@ -33,9 +45,9 @@ export type PageArrow = ArrowFields<string | null>;
 export const ARROW_RADIUS = 8;
 
 /** The floats of an instance of the arrows' mesh: (x0, y0, x1, y1), (cx, cy, phase, width),
- * (kind, flags, radius or head's half width, head's length); the flags: dashed (1), selected (2,
- * drawn in the selection's colour). */
-export const ARROW_INSTANCE_FLOATS = 12;
+ * (kind, flags, radius or head's half width, head's length), (chunk x, chunk y); the places from
+ * that chunk's corner; the flags: dashed (1), selected (2, drawn in the selection's colour). */
+export const ARROW_INSTANCE_FLOATS = 14;
 
 /** The kinds of instances: a straight piece, a corner (a quarter circle), a head, nothing. */
 export const KIND_SEGMENT = 0;
@@ -108,10 +120,32 @@ export interface BrickBox {
 /**
  * BoxOf
  *
- * Usage:  a brick's rectangle now, by key: null once deleted, undefined when the page does not
- * hold it (its chunk not loaded yet).
+ * Usage:  a brick's rectangle from the page's changes: by id for a saved brick, by reference for
+ * one created here; null once deleted, undefined when the page has no change of it.
  */
-export type BoxOf = (brickKey: string) => BrickBox | null | undefined;
+export type BoxOf = (brick: number | string) => BrickBox | null | undefined;
+
+/**
+ * BakedLookup
+ *
+ * Usage:  a saved brick's rectangle as a loaded chunk holds it, by id; undefined when none does.
+ * Slow (it searches the chunks): asked once a brick, the first time an arrow is anchored to it.
+ */
+export type BakedLookup = (id: number) => BrickBox | undefined;
+
+// The floats of a brick in a chunk's instances: x, y, width and height first
+const CHUNK_FLOATS = INSTANCE_BYTES / 4;
+
+/**
+ * ArrowRoute
+ *
+ * Usage:  an arrow as drawn now: its route (`count` points, x then y) and its fields.
+ */
+export interface ArrowRoute {
+  route: Float64Array;
+  count: number;
+  fields: PageArrow;
+}
 
 /**
  * ArrowEntry
@@ -131,53 +165,137 @@ export interface ArrowEntry {
   capacity: number;
 }
 
-// The routing's ends and the instances of one arrow, written in place
+// The routing's ends, a route and the instances of one arrow, written in place
 const startEnd = routeEnd();
 const endEnd = routeEnd();
+const routeScratch = new Float64Array(MAX_ROUTE_POINTS * 2);
 const scratch = new Float32Array(MAX_INSTANCES * ARROW_INSTANCE_FLOATS);
 const lengths = new Float64Array(MAX_ROUTE_POINTS);
 const radii = new Float64Array(MAX_ROUTE_POINTS);
 
+// A slot's state: free, an arrow held, an arrow deleted (held for its change's number)
+const FREE = 0;
+const HELD = 1;
+const DELETED = 2;
+
+// The floats of a slot's route: MAX_ROUTE_POINTS points, x then y
+const ROUTE_FLOATS = MAX_ROUTE_POINTS * 2;
+
+// The slots and the bricks' rectangles held at first; doubled when full
+const FIRST_SLOTS = 64;
+
+// A slot's style bytes: width, dashed, heads
+const STYLE_BYTES = 3;
+
+// A typed array of another length, its values copied
+function resized<T extends Float64Array | Uint8Array | Int32Array | Uint32Array>(
+  values: T,
+  length: number,
+): T {
+  const grown = new (values.constructor as new (length: number) => T)(length);
+  grown.set(values);
+  return grown;
+}
+
 /**
  * ArrowStore
  *
- * Usage:  put() and remove() as arrows change; touchBrick() when a brick moves; update() before
- *         a frame (the arrows to route again routed, their instances written), then `instances`
- *         and `used` (positions from `origin`) when `dirty`.
+ * Usage:  put() and remove() as arrows change; touchBrick() when a brick moves; bricksArrived()
+ *         when a chunk arrives; update() before a frame (the arrows to route again routed, their
+ *         instances written), then `instances` and `used` (positions from `origin`) when
+ *         `dirty`, the range written from `dirtyFrom` to `dirtyTo`, and clean().
+ *
+ * The arrows are held in columns (typed arrays, a slot an arrow, grown by doubling), not an
+ * object each: 100 000 arrows load in one pass over the snapshot's columns, without garbage. An
+ * arrow's fields are made into an object only when asked for one (get, byIdOf).
  */
 export class ArrowStore {
   /** The instances, ARROW_INSTANCE_FLOATS each, the first `used` drawn. */
   instances = new Float32Array(FIRST_CAPACITY * ARROW_INSTANCE_FLOATS);
   used = 0;
-  /** Whether `instances` changed since the last frame. */
+  /** Whether `instances` changed since the last clean(). */
   dirty = false;
-  /** The origin of the instances' positions, a chunk's corner near the view. */
+  /** The instances written since clean(): from `dirtyFrom` to `dirtyTo`, excluded. */
+  dirtyFrom = Infinity;
+  dirtyTo = 0;
+  /** The origin the mesh is placed at, a chunk's corner near the view (instances hold theirs). */
   origin = { x: 0, y: 0 };
   /** Grows with every change of what is drawn. */
   edits = 0;
 
-  private readonly entries = new Map<string, ArrowEntry>();
-  private readonly byId = new Map<number, ArrowEntry>();
-  // The arrows anchored to each brick, by its key
-  private readonly anchors = new Map<string, Set<string>>();
-  // The arrows to route again, and those with an end whose brick the page does not hold yet
-  private readonly stale = new Set<string>();
-  private readonly unresolved = new Set<string>();
+  // The slots used so far, those free again, and the arrows held (deleted ones included)
+  private slots = 0;
+  private readonly free: number[] = [];
+  private held = 0;
+
+  // The columns, a value (or two, one an end) a slot
+  private states = new Uint8Array(FIRST_SLOTS);
+  private ids = new Float64Array(FIRST_SLOTS);
+  private seqs = new Float64Array(FIRST_SLOTS);
+  // An end's brick: its id, NaN for a free end or one naming a brick by reference (refBricks)
+  private bricks = new Float64Array(FIRST_SLOTS * 2);
+  private sides = new Uint8Array(FIRST_SLOTS * 2);
+  private ats = new Float64Array(FIRST_SLOTS * 2);
+  private places = new Float64Array(FIRST_SLOTS * 4);
+  private styles = new Uint8Array(FIRST_SLOTS * STYLE_BYTES);
+  private offsets = new Float64Array(FIRST_SLOTS * ARROW_OFFSETS);
+  private routes = new Float64Array(FIRST_SLOTS * ROUTE_FLOATS);
+  private counts = new Uint8Array(FIRST_SLOTS);
+  private firsts = new Int32Array(FIRST_SLOTS);
+  private capacities = new Uint8Array(FIRST_SLOTS);
+  // The snapshot that last listed each slot (loadSnapshot), and the one loading
+  private marks = new Uint32Array(FIRST_SLOTS);
+  private loads = 0;
+
+  // The keys: by id for a saved arrow (`a#id`), by reference for one created here
+  private readonly byId = new Map<number, number>();
+  private readonly byRef = new Map<string, number>();
+  private readonly refOf = new Map<number, string>();
+  // The ends naming a brick created here by its reference, by slot * 2 + end
+  private readonly refBricks = new Map<number, string>();
+  // The arrows anchored to each brick: by id (a slot, or several), by reference
+  private readonly anchorsById = new Map<number, number | number[]>();
+  private readonly anchorsByRef = new Map<string, Set<number>>();
+  // The rectangles of the saved bricks arrows are anchored to, by id, as their chunks hold them
+  // (a brick changed on the page is read from the live layer first): an index into `boxes`
+  private readonly baked = new Map<number, number>();
+  private boxes = new Float64Array(FIRST_SLOTS * 4);
+  // The arrows to route again, and those drawn selected, by slot
+  private readonly stale = new Set<number>();
+  private selected = new Set<number>();
   // The instances no arrow uses
   private unused = 0;
-  // The arrows drawn selected
-  private selected = new Set<string>();
+  // While a snapshot loads: no brick looked up one by one, its chunks given after
+  private deferring = false;
 
-  constructor(private readonly boxOf: BoxOf) {}
+  /**
+   * Args:
+   *   - boxOf:  a brick's rectangle from the page's changes (live layer), by id for a saved
+   *             brick or by reference for one created here; undefined when the page has none,
+   *             null once deleted
+   *   - lookup: a saved brick's rectangle from the loaded chunks, by id
+   */
+  constructor(
+    private readonly boxOf: BoxOf,
+    private readonly lookup: BakedLookup = () => undefined,
+  ) {}
 
-  /** The arrows, deleted ones included. */
-  get all(): IterableIterator<ArrowEntry> {
-    return this.entries.values();
+  /** The arrows, deleted ones included, made into entries (for tests and tools, not frames). */
+  get all(): ArrowEntry[] {
+    const entries: ArrowEntry[] = [];
+
+    for (let slot = 0; slot < this.slots; slot += 1) {
+      if (this.states[slot] !== FREE) {
+        entries.push(this.entryOf(slot));
+      }
+    }
+
+    return entries;
   }
 
   /** The number of arrows held, deleted ones included. */
   get size(): number {
-    return this.entries.size;
+    return this.held;
   }
 
   /** Whether some arrows wait to be routed again. */
@@ -185,14 +303,16 @@ export class ArrowStore {
     return this.stale.size > 0;
   }
 
-  /** An arrow, by key. */
+  /** An arrow, by key (`a#id` finds an arrow created here once it has that id). */
   get(key: string): ArrowEntry | undefined {
-    return this.entries.get(key);
+    const slot = this.slotOf(key);
+    return slot === undefined ? undefined : this.entryOf(slot);
   }
 
   /** An arrow, by id. */
   byIdOf(id: number): ArrowEntry | undefined {
-    return this.byId.get(id);
+    const slot = this.byId.get(id);
+    return slot === undefined ? undefined : this.entryOf(slot);
   }
 
   /**
@@ -207,32 +327,38 @@ export class ArrowStore {
    * Purpose: the arrow held as it is now, routed again at the next update()
    */
   put(key: string, id: number | undefined, fields: PageArrow | null, seq: number): void {
-    let entry = this.entries.get(key);
+    let slot = this.slotOf(key);
 
-    if (!entry) {
-      entry = {
-        key,
-        id,
-        fields: null,
-        seq,
-        route: new Float64Array(MAX_ROUTE_POINTS * 2),
-        count: 0,
-        first: 0,
-        capacity: 0,
-      };
-      this.entries.set(key, entry);
+    if (slot === undefined) {
+      slot = this.allocate();
+
+      if (key.startsWith('a#')) {
+        const own = Number(key.slice(2));
+        this.ids[slot] = own;
+        this.byId.set(own, slot);
+      } else {
+        this.byRef.set(key, slot);
+        this.refOf.set(slot, key);
+      }
     }
 
     if (id !== undefined) {
-      entry.id = id;
-      this.byId.set(id, entry);
+      this.ids[slot] = id;
+      this.byId.set(id, slot);
     }
 
-    this.unanchor(entry);
-    entry.seq = Math.max(entry.seq, seq);
-    entry.fields = fields;
-    this.anchor(entry);
-    this.stale.add(key);
+    this.seqs[slot] = Math.max(this.seqs[slot] ?? 0, seq);
+    this.unanchor(slot);
+
+    if (fields) {
+      this.writeFields(slot, fields);
+      this.states[slot] = HELD;
+      this.anchor(slot);
+    } else {
+      this.states[slot] = DELETED;
+    }
+
+    this.stale.add(slot);
   }
 
   /**
@@ -242,11 +368,11 @@ export class ArrowStore {
    * Purpose: the arrow known by its id from now on (its key stays)
    */
   identify(key: string, id: number): void {
-    const entry = this.entries.get(key);
+    const slot = this.slotOf(key);
 
-    if (entry) {
-      entry.id = id;
-      this.byId.set(id, entry);
+    if (slot !== undefined) {
+      this.ids[slot] = id;
+      this.byId.set(id, slot);
     }
   }
 
@@ -257,20 +383,10 @@ export class ArrowStore {
    * Purpose: the arrow no longer held nor drawn
    */
   remove(key: string): void {
-    const entry = this.entries.get(key);
+    const slot = this.slotOf(key);
 
-    if (!entry) {
-      return;
-    }
-
-    this.unanchor(entry);
-    this.release(entry);
-    this.entries.delete(key);
-    this.stale.delete(key);
-    this.unresolved.delete(key);
-
-    if (entry.id !== undefined && this.byId.get(entry.id) === entry) {
-      this.byId.delete(entry.id);
+    if (slot !== undefined) {
+      this.removeSlot(slot);
     }
   }
 
@@ -281,27 +397,24 @@ export class ArrowStore {
    * Purpose: the ends anchored to it name it by its new key
    */
   renameBrick(from: string, to: string): void {
-    const keys = this.anchors.get(from);
+    const slots = this.anchorsByRef.get(from);
 
-    if (!keys) {
+    if (!slots) {
       return;
     }
 
-    for (const key of [...keys]) {
-      const entry = this.entries.get(key);
-      const fields = entry?.fields;
+    const id = idOfKey(to);
 
-      if (!entry || !fields) {
-        continue;
+    for (const slot of [...slots]) {
+      this.unanchor(slot);
+
+      for (let end = 0; end < 2; end += 1) {
+        if (this.refBricks.get(slot * 2 + end) === from) {
+          this.setEndBrick(slot, end, id, id === undefined ? to : undefined);
+        }
       }
 
-      this.unanchor(entry);
-      entry.fields = {
-        ...fields,
-        start: fields.start.brick === from ? { ...fields.start, brick: to } : fields.start,
-        end: fields.end.brick === from ? { ...fields.end, brick: to } : fields.end,
-      };
-      this.anchor(entry);
+      this.anchor(slot);
     }
   }
 
@@ -312,12 +425,15 @@ export class ArrowStore {
    * Purpose: the arrows anchored to it routed again at the next update()
    */
   touchBrick(brickKey: string): void {
-    const keys = this.anchors.get(brickKey);
+    const id = idOfKey(brickKey);
 
-    if (keys) {
-      for (const key of keys) {
-        this.stale.add(key);
-      }
+    if (id !== undefined) {
+      this.touchId(id);
+      return;
+    }
+
+    for (const slot of this.anchorsByRef.get(brickKey) ?? []) {
+      this.stale.add(slot);
     }
   }
 
@@ -328,19 +444,80 @@ export class ArrowStore {
    * Returns: the keys of the arrows with an end anchored to it
    */
   anchoredTo(brickKey: string): string[] {
-    return [...(this.anchors.get(brickKey) ?? [])];
+    const id = idOfKey(brickKey);
+    const slots =
+      id === undefined ? [...(this.anchorsByRef.get(brickKey) ?? [])] : this.anchoredSlots(id);
+
+    return slots.map((slot) => this.keyOf(slot));
   }
 
   /**
-   * retryUnresolved
+   * bricksArrived
    *
-   * Purpose: the arrows with an end whose brick the page did not hold routed again (a chunk
-   * arrived)
+   * Args:
+   *   - cx, cy:    a chunk's place, in chunks
+   *   - ids:       its bricks' ids, in its order
+   *   - instances: its bricks' instances (positions from its corner)
+   *
+   * Purpose: the rectangles of its bricks arrows are anchored to kept, and those arrows routed
+   * from them at the next update(); the other bricks cost a lookup in a map
    */
-  retryUnresolved(): void {
-    for (const key of this.unresolved) {
-      this.stale.add(key);
+  bricksArrived(cx: number, cy: number, ids: Uint32Array, instances: ArrayBuffer): void {
+    const floats = new Float32Array(instances);
+
+    for (let i = 0; i < ids.length; i += 1) {
+      const id = ids[i] ?? 0;
+
+      if (!this.anchorsById.has(id)) {
+        continue;
+      }
+
+      const at = i * CHUNK_FLOATS;
+      const width = floats[at + 2] ?? 0;
+      const height = floats[at + 3] ?? 0;
+
+      // A brick the live layer draws has its baked copy hidden (no size): its size from there
+      if (width === 0 && height === 0) {
+        const box = this.lookup(id);
+
+        if (box) {
+          this.keepBox(id, box.x, box.y, box.width, box.height);
+        }
+      } else {
+        this.keepBox(
+          id,
+          cx * CHUNK_SIZE + (floats[at] ?? 0),
+          cy * CHUNK_SIZE + (floats[at + 1] ?? 0),
+          width,
+          height,
+        );
+      }
+
+      this.touchId(id);
     }
+  }
+
+  /**
+   * bakedBox
+   *
+   * Args:    id: a saved brick's
+   * Returns: its rectangle as its chunk holds it, when an arrow is anchored to it and its chunk
+   * was loaded; undefined otherwise
+   */
+  bakedBox(id: number): BrickBox | undefined {
+    const index = this.baked.get(id);
+
+    if (index === undefined) {
+      return undefined;
+    }
+
+    const at = index * 4;
+    return {
+      x: this.boxes[at] ?? 0,
+      y: this.boxes[at + 1] ?? 0,
+      width: this.boxes[at + 2] ?? 0,
+      height: this.boxes[at + 3] ?? 0,
+    };
   }
 
   /**
@@ -351,8 +528,16 @@ export class ArrowStore {
    * place saved otherwise
    */
   endPlace(fields: PageArrow, which: 'start' | 'end'): { x: number; y: number } {
-    const end = this.routeEndOf(fields[which], which === 'start' ? startEnd : endEnd);
-    return { x: end.x, y: end.y };
+    const end = fields[which];
+    const id = end.brick === null ? NaN : (idOfKey(end.brick) ?? NaN);
+    const ref = end.brick !== null && Number.isNaN(id) ? end.brick : undefined;
+    const out = which === 'start' ? startEnd : endEnd;
+
+    if (!this.placeEnd(id, ref, end.side, end.at, end.x, end.y, out)) {
+      freeEnd(out, end.x, end.y);
+    }
+
+    return { x: out.x, y: out.y };
   }
 
   /**
@@ -363,23 +548,25 @@ export class ArrowStore {
    * functionality 7), the others in the ink again
    */
   select(keys: Iterable<string>): void {
-    const next = new Set<string>();
+    const next = new Set<number>();
 
     for (const key of keys) {
-      if (this.entries.has(key)) {
-        next.add(key);
+      const slot = isArrowKey(key) ? this.slotOf(key) : undefined;
+
+      if (slot !== undefined) {
+        next.add(slot);
       }
     }
 
-    for (const key of this.selected) {
-      if (!next.has(key)) {
-        this.stale.add(key);
+    for (const slot of this.selected) {
+      if (!next.has(slot)) {
+        this.stale.add(slot);
       }
     }
 
-    for (const key of next) {
-      if (!this.selected.has(key)) {
-        this.stale.add(key);
+    for (const slot of next) {
+      if (!this.selected.has(slot)) {
+        this.stale.add(slot);
       }
     }
 
@@ -398,12 +585,10 @@ export class ArrowStore {
       return false;
     }
 
-    for (const key of this.stale) {
-      const entry = this.entries.get(key);
-
-      if (entry) {
-        this.reroute(entry);
-        this.write(entry);
+    for (const slot of this.stale) {
+      if (this.states[slot] !== FREE) {
+        this.reroute(slot);
+        this.write(slot);
       }
     }
 
@@ -417,24 +602,29 @@ export class ArrowStore {
   }
 
   /**
+   * clean
+   *
+   * Purpose: the instances written so far taken (uploaded): the range written starts afresh
+   */
+  clean(): void {
+    this.dirty = false;
+    this.dirtyFrom = Infinity;
+    this.dirtyTo = 0;
+  }
+
+  /**
    * setOrigin
    *
    * Args:    x, y: a board point (the view's centre)
-   * Purpose: the origin moved to its chunk's corner, every arrow written again from there, so
-   * float32 keeps their places exact near the view; nothing when it is the same chunk
+   * Purpose: the origin moved to its chunk's corner; nothing written again (each instance holds
+   * its own chunk, the mesh adds the chunks between it and the origin)
    */
   setOrigin(x: number, y: number): void {
     const ox = Math.floor(x / CHUNK_SIZE) * CHUNK_SIZE;
     const oy = Math.floor(y / CHUNK_SIZE) * CHUNK_SIZE;
 
-    if (ox === this.origin.x && oy === this.origin.y) {
-      return;
-    }
-
-    this.origin = { x: ox, y: oy };
-
-    for (const entry of this.entries.values()) {
-      this.write(entry);
+    if (ox !== this.origin.x || oy !== this.origin.y) {
+      this.origin = { x: ox, y: oy };
     }
   }
 
@@ -446,23 +636,26 @@ export class ArrowStore {
    * last on a tie; undefined when none is
    */
   arrowAt(x: number, y: number, reach: number): string | undefined {
-    let found: string | undefined;
+    const draft = this.byRef.get(DRAFT_KEY);
+    let found: number | undefined;
     let nearest = reach;
 
-    for (const entry of this.entries.values()) {
-      if (!entry.fields || entry.count < 2 || isDraft(entry.key)) {
+    for (let slot = 0; slot < this.slots; slot += 1) {
+      const count = this.counts[slot] ?? 0;
+
+      if (this.states[slot] !== HELD || count < 2 || slot === draft) {
         continue;
       }
 
-      const distance = routeDistance(entry.route, entry.count, x, y);
+      const distance = routeDistance(this.routes, slot * ROUTE_FLOATS, count, x, y);
 
       if (distance <= nearest) {
         nearest = distance;
-        found = entry.key;
+        found = slot;
       }
     }
 
-    return found;
+    return found === undefined ? undefined : this.keyOf(found);
   }
 
   /**
@@ -472,23 +665,27 @@ export class ArrowStore {
    * Returns: the keys of the arrows whose whole route lies within it
    */
   arrowsWithin(rect: Rect): string[] {
+    const draft = this.byRef.get(DRAFT_KEY);
     const keys: string[] = [];
 
-    for (const entry of this.entries.values()) {
-      if (!entry.fields || entry.count < 2 || isDraft(entry.key)) {
+    for (let slot = 0; slot < this.slots; slot += 1) {
+      const count = this.counts[slot] ?? 0;
+
+      if (this.states[slot] !== HELD || count < 2 || slot === draft) {
         continue;
       }
 
+      const base = slot * ROUTE_FLOATS;
       let inside = true;
 
-      for (let i = 0; i < entry.count && inside; i += 1) {
-        const px = entry.route[i * 2] ?? 0;
-        const py = entry.route[i * 2 + 1] ?? 0;
+      for (let i = 0; i < count && inside; i += 1) {
+        const px = this.routes[base + i * 2] ?? 0;
+        const py = this.routes[base + i * 2 + 1] ?? 0;
         inside = px >= rect.minX && px <= rect.maxX && py >= rect.minY && py <= rect.maxY;
       }
 
       if (inside) {
-        keys.push(entry.key);
+        keys.push(this.keyOf(slot));
       }
     }
 
@@ -499,118 +696,502 @@ export class ArrowStore {
    * loadSnapshot
    *
    * Args:
-   *   - snapshot: the arrows baked, read from the API
+   *   - snapshot: the arrows baked, read from the API, as columns
    *   - rev:      the last change it holds
    *   - keep:     whether an arrow has a change of the page not saved yet (kept as it is)
    *
    * Purpose: every arrow held as the snapshot has it, unless changed since (by the page, or a
-   * later change read live); the arrows it no longer holds, deleted before it, let go
+   * later change read live); the arrows it no longer holds, deleted before it, let go. One pass
+   * over the columns, no object an arrow; the bricks are read from their chunks after
+   * (bricksArrived), not looked up one by one.
    */
-  loadSnapshot(snapshot: Arrows, rev: number, keep: (key: string) => boolean): void {
-    const seen = new Set<number>();
+  loadSnapshot(snapshot: ArrowColumns, rev: number, keep: (key: string) => boolean): void {
+    this.loads += 1;
+    this.deferring = true;
 
-    snapshot.ids.forEach((id, i) => {
-      const fields = snapshot.arrows[i];
-      seen.add(id);
+    for (let i = 0; i < snapshot.count; i += 1) {
+      const id = snapshot.id[i] ?? 0;
+      let slot = this.byId.get(id);
 
-      if (!fields) {
-        return;
+      if (slot !== undefined) {
+        this.marks[slot] = this.loads;
+
+        if ((this.seqs[slot] ?? 0) > rev || keep(this.keyOf(slot))) {
+          continue;
+        }
+
+        this.unanchor(slot);
+      } else {
+        slot = this.allocate();
+        this.ids[slot] = id;
+        this.byId.set(id, slot);
+        this.marks[slot] = this.loads;
       }
 
-      const entry = this.byId.get(id);
+      this.readColumns(slot, snapshot, i);
+      this.seqs[slot] = Math.max(this.seqs[slot] ?? 0, rev);
+      this.states[slot] = HELD;
+      this.anchor(slot);
+      this.stale.add(slot);
+    }
 
-      if (entry && (keep(entry.key) || entry.seq > rev)) {
-        return;
-      }
+    for (let slot = 0; slot < this.slots; slot += 1) {
+      const seq = this.seqs[slot] ?? 0;
 
-      this.put(entry?.key ?? arrowKeyOf(id), id, pageArrowOf(fields), rev);
-    });
-
-    for (const entry of [...this.entries.values()]) {
       if (
-        entry.id !== undefined &&
-        !seen.has(entry.id) &&
-        entry.seq <= rev &&
-        entry.seq > 0 &&
-        !keep(entry.key)
+        this.states[slot] !== FREE &&
+        this.marks[slot] !== this.loads &&
+        !Number.isNaN(this.ids[slot]) &&
+        seq <= rev &&
+        seq > 0 &&
+        !keep(this.keyOf(slot))
       ) {
-        this.remove(entry.key);
+        this.removeSlot(slot);
       }
+    }
+
+    this.deferring = false;
+  }
+
+  // The slot of a key: `a#id` by its id, a reference by itself
+  private slotOf(key: string): number | undefined {
+    return key.startsWith('a#') ? this.byId.get(Number(key.slice(2))) : this.byRef.get(key);
+  }
+
+  // The key of a slot: its reference, else `a#id`
+  private keyOf(slot: number): string {
+    return this.refOf.get(slot) ?? arrowKeyOf(this.ids[slot] ?? 0);
+  }
+
+  // A slot's arrow as an entry (its route a view on the routes' column)
+  private entryOf(slot: number): ArrowEntry {
+    const id = this.ids[slot] ?? NaN;
+    const base = slot * ROUTE_FLOATS;
+
+    return {
+      key: this.keyOf(slot),
+      id: Number.isNaN(id) ? undefined : id,
+      fields: this.states[slot] === HELD ? this.fieldsOf(slot) : null,
+      seq: this.seqs[slot] ?? 0,
+      route: this.routes.subarray(base, base + ROUTE_FLOATS),
+      count: this.counts[slot] ?? 0,
+      first: this.firsts[slot] ?? 0,
+      capacity: this.capacities[slot] ?? 0,
+    };
+  }
+
+  // A slot's fields, as the page holds an arrow's
+  private fieldsOf(slot: number): PageArrow {
+    const end = (e: number): PageArrow['start'] => {
+      const brick = this.bricks[slot * 2 + e] ?? NaN;
+
+      return {
+        brick: Number.isNaN(brick) ? (this.refBricks.get(slot * 2 + e) ?? null) : keyOf(brick),
+        side: this.sides[slot * 2 + e] ?? 0,
+        at: this.ats[slot * 2 + e] ?? 0,
+        x: this.places[slot * 4 + e * 2] ?? 0,
+        y: this.places[slot * 4 + e * 2 + 1] ?? 0,
+      };
+    };
+
+    return {
+      start: end(0),
+      end: end(1),
+      width: this.styles[slot * STYLE_BYTES] ?? 1,
+      dashed: this.styles[slot * STYLE_BYTES + 1] === 1,
+      heads: this.styles[slot * STYLE_BYTES + 2] ?? 0,
+      offsets: Array.from({ length: ARROW_OFFSETS }, (_, k) => {
+        const offset = this.offsets[slot * ARROW_OFFSETS + k] ?? NaN;
+        return Number.isNaN(offset) ? null : offset;
+      }),
+    };
+  }
+
+  // A slot's columns written from fields
+  private writeFields(slot: number, fields: PageArrow): void {
+    for (let e = 0; e < 2; e += 1) {
+      const end = e === 0 ? fields.start : fields.end;
+      const id = end.brick === null ? undefined : idOfKey(end.brick);
+      this.setEndBrick(slot, e, id, id === undefined ? (end.brick ?? undefined) : undefined);
+      this.sides[slot * 2 + e] = end.side;
+      this.ats[slot * 2 + e] = end.at;
+      this.places[slot * 4 + e * 2] = end.x;
+      this.places[slot * 4 + e * 2 + 1] = end.y;
+    }
+
+    this.styles[slot * STYLE_BYTES] = fields.width;
+    this.styles[slot * STYLE_BYTES + 1] = fields.dashed ? 1 : 0;
+    this.styles[slot * STYLE_BYTES + 2] = fields.heads;
+
+    for (let k = 0; k < ARROW_OFFSETS; k += 1) {
+      this.offsets[slot * ARROW_OFFSETS + k] = fields.offsets[k] ?? NaN;
     }
   }
 
-  // The route of an arrow computed from its ends now
-  private reroute(entry: ArrowEntry): void {
-    const fields = entry.fields;
+  // A slot's columns read from a snapshot's arrow
+  private readColumns(slot: number, snapshot: ArrowColumns, i: number): void {
+    const flags = snapshot.flags[i] ?? 0;
+    const start = snapshot.startBrick[i] ?? 0;
+    const end = snapshot.endBrick[i] ?? 0;
+    this.setEndBrick(slot, 0, start === 0 ? undefined : start, undefined);
+    this.setEndBrick(slot, 1, end === 0 ? undefined : end, undefined);
+    this.sides[slot * 2] = flags & 3;
+    this.sides[slot * 2 + 1] = (flags >> 2) & 3;
+    this.ats[slot * 2] = snapshot.at0[i] ?? 0;
+    this.ats[slot * 2 + 1] = snapshot.at1[i] ?? 0;
+    this.places[slot * 4] = snapshot.x0[i] ?? 0;
+    this.places[slot * 4 + 1] = snapshot.y0[i] ?? 0;
+    this.places[slot * 4 + 2] = snapshot.x1[i] ?? 0;
+    this.places[slot * 4 + 3] = snapshot.y1[i] ?? 0;
+    this.styles[slot * STYLE_BYTES] = flags & 16 ? ARROW_THICK : ARROW_THIN;
+    this.styles[slot * STYLE_BYTES + 1] = flags & 32 ? 1 : 0;
+    this.styles[slot * STYLE_BYTES + 2] = (flags >> 6) & 3;
 
-    if (!fields) {
-      entry.count = 0;
-      this.unresolved.delete(entry.key);
+    for (let k = 0; k < ARROW_OFFSETS; k += 1) {
+      this.offsets[slot * ARROW_OFFSETS + k] = snapshot.offsets[i * ARROW_OFFSETS + k] ?? NaN;
+    }
+  }
+
+  // An end's brick: by id, by reference, or none (a free end)
+  private setEndBrick(
+    slot: number,
+    end: number,
+    id: number | undefined,
+    ref: string | undefined,
+  ): void {
+    this.bricks[slot * 2 + end] = id ?? NaN;
+
+    if (ref === undefined) {
+      this.refBricks.delete(slot * 2 + end);
+    } else {
+      this.refBricks.set(slot * 2 + end, ref);
+    }
+  }
+
+  // A slot taken: a free one again, else a new one (the columns doubled when full)
+  private allocate(): number {
+    const slot = this.free.pop() ?? this.slots++;
+
+    if (slot >= this.states.length) {
+      const length = this.states.length * 2;
+      this.states = resized(this.states, length);
+      this.ids = resized(this.ids, length);
+      this.seqs = resized(this.seqs, length);
+      this.bricks = resized(this.bricks, length * 2);
+      this.sides = resized(this.sides, length * 2);
+      this.ats = resized(this.ats, length * 2);
+      this.places = resized(this.places, length * 4);
+      this.styles = resized(this.styles, length * STYLE_BYTES);
+      this.offsets = resized(this.offsets, length * ARROW_OFFSETS);
+      this.routes = resized(this.routes, length * ROUTE_FLOATS);
+      this.counts = resized(this.counts, length);
+      this.firsts = resized(this.firsts, length);
+      this.capacities = resized(this.capacities, length);
+      this.marks = resized(this.marks, length);
+    }
+
+    this.states[slot] = DELETED;
+    this.ids[slot] = NaN;
+    this.seqs[slot] = 0;
+    this.counts[slot] = 0;
+    this.firsts[slot] = 0;
+    this.capacities[slot] = 0;
+    this.marks[slot] = 0;
+    this.held += 1;
+
+    return slot;
+  }
+
+  // A slot let go: not anchored, not drawn, its keys forgotten
+  private removeSlot(slot: number): void {
+    this.unanchor(slot);
+    this.release(slot);
+    this.stale.delete(slot);
+    this.selected.delete(slot);
+    const id = this.ids[slot] ?? NaN;
+
+    if (!Number.isNaN(id) && this.byId.get(id) === slot) {
+      this.byId.delete(id);
+    }
+
+    const ref = this.refOf.get(slot);
+
+    if (ref !== undefined) {
+      this.byRef.delete(ref);
+      this.refOf.delete(slot);
+    }
+
+    this.refBricks.delete(slot * 2);
+    this.refBricks.delete(slot * 2 + 1);
+    this.states[slot] = FREE;
+    this.counts[slot] = 0;
+    this.free.push(slot);
+    this.held -= 1;
+  }
+
+  // The route of a slot's arrow computed from its ends now; none (not drawn) while the page does
+  // not hold a brick it is anchored to: routed once from them when their chunks arrive, never
+  // drawn first in a shape it will lose
+  private reroute(slot: number): void {
+    if (
+      this.states[slot] !== HELD ||
+      !this.endOf(slot, 0, startEnd) ||
+      !this.endOf(slot, 1, endEnd)
+    ) {
+      this.counts[slot] = 0;
       return;
     }
 
-    // Whether the page holds every brick its ends are anchored to
-    const holds = (brick: string | null): boolean =>
-      brick === null || this.boxOf(brick) !== undefined;
-
-    if (holds(fields.start.brick) && holds(fields.end.brick)) {
-      this.unresolved.delete(entry.key);
-    } else {
-      this.unresolved.add(entry.key);
-    }
-
-    const start = this.routeEndOf(fields.start, startEnd);
-    const end = this.routeEndOf(fields.end, endEnd);
-    entry.count = routeArrow(entry.route, start, end);
+    const count = routeArrow(routeScratch, startEnd, endEnd);
+    const offsets = this.offsets;
+    applyOffsets(routeScratch, count, (k) => offsets[slot * ARROW_OFFSETS + k] ?? NaN);
+    this.routes.set(routeScratch.subarray(0, count * 2), slot * ROUTE_FLOATS);
+    this.counts[slot] = count;
   }
 
-  // An end as the routing takes it: on its brick's side, or free at its place
-  private routeEndOf(end: PageArrow['start'], out: typeof startEnd): typeof startEnd {
-    const box = end.brick === null ? undefined : this.boxOf(end.brick);
+  // A slot's end as the routing takes it; false while the page does not hold its brick
+  private endOf(slot: number, end: number, out: RouteEnd): boolean {
+    const at = slot * 2 + end;
 
-    if (box) {
-      return anchorEnd(out, box.x, box.y, box.width, box.height, end.side, end.at);
-    }
-
-    return freeEnd(out, end.x, end.y);
+    return this.placeEnd(
+      this.bricks[at] ?? NaN,
+      this.refBricks.get(at),
+      this.sides[at] ?? 0,
+      this.ats[at] ?? 0,
+      this.places[slot * 4 + end * 2] ?? 0,
+      this.places[slot * 4 + end * 2 + 1] ?? 0,
+      out,
+    );
   }
 
-  // The arrow's instances written in its range, moved to the buffer's end when it grew
-  private write(entry: ArrowEntry): void {
-    const count = entry.fields
-      ? emit(entry, this.origin.x, this.origin.y, this.selected.has(entry.key))
-      : 0;
+  // An end on its brick's side (from the page's changes, else as its chunk holds it), free at
+  // its place when it has none or its brick is deleted; false while the page does not hold it
+  private placeEnd(
+    id: number,
+    ref: string | undefined,
+    side: number,
+    at: number,
+    x: number,
+    y: number,
+    out: RouteEnd,
+  ): boolean {
+    if (Number.isNaN(id) && ref === undefined) {
+      freeEnd(out, x, y);
+      return true;
+    }
 
-    if (count > entry.capacity) {
-      this.release(entry);
-      entry.first = this.used;
+    const live = this.boxOf(ref ?? id);
+
+    if (live === null) {
+      freeEnd(out, x, y);
+      return true;
+    }
+
+    if (live) {
+      anchorEnd(out, live.x, live.y, live.width, live.height, side, at);
+      return true;
+    }
+
+    const index = Number.isNaN(id) ? undefined : this.baked.get(id);
+
+    if (index === undefined) {
+      return false;
+    }
+
+    const b = index * 4;
+    anchorEnd(
+      out,
+      this.boxes[b] ?? 0,
+      this.boxes[b + 1] ?? 0,
+      this.boxes[b + 2] ?? 0,
+      this.boxes[b + 3] ?? 0,
+      side,
+      at,
+    );
+    return true;
+  }
+
+  // A saved brick's rectangle kept
+  private keepBox(id: number, x: number, y: number, width: number, height: number): void {
+    let index = this.baked.get(id);
+
+    if (index === undefined) {
+      index = this.baked.size;
+      this.baked.set(id, index);
+
+      if (index * 4 >= this.boxes.length) {
+        this.boxes = resized(this.boxes, this.boxes.length * 2);
+      }
+    }
+
+    const at = index * 4;
+    this.boxes[at] = x;
+    this.boxes[at + 1] = y;
+    this.boxes[at + 2] = width;
+    this.boxes[at + 3] = height;
+  }
+
+  // The arrows anchored to a saved brick routed again at the next update()
+  private touchId(id: number): void {
+    const anchored = this.anchorsById.get(id);
+
+    if (typeof anchored === 'number') {
+      this.stale.add(anchored);
+    } else if (anchored) {
+      for (const slot of anchored) {
+        this.stale.add(slot);
+      }
+    }
+  }
+
+  // The slots anchored to a saved brick
+  private anchoredSlots(id: number): number[] {
+    const anchored = this.anchorsById.get(id);
+    return anchored === undefined ? [] : typeof anchored === 'number' ? [anchored] : [...anchored];
+  }
+
+  // The slot listed under the bricks its ends are anchored to (a held arrow's only)
+  private anchor(slot: number): void {
+    for (let end = 0; end < 2; end += 1) {
+      const id = this.bricks[slot * 2 + end] ?? NaN;
+      const ref = this.refBricks.get(slot * 2 + end);
+
+      if (!Number.isNaN(id)) {
+        this.anchorId(id, slot);
+      } else if (ref !== undefined) {
+        let slots = this.anchorsByRef.get(ref);
+
+        if (!slots) {
+          slots = new Set();
+          this.anchorsByRef.set(ref, slots);
+        }
+
+        slots.add(slot);
+      }
+    }
+  }
+
+  // The slot listed under a saved brick; the brick, anchored for the first time, looked up in
+  // the loaded chunks (not while a snapshot loads: its chunks are read after, in one pass)
+  private anchorId(id: number, slot: number): void {
+    const anchored = this.anchorsById.get(id);
+
+    if (anchored === undefined) {
+      this.anchorsById.set(id, slot);
+
+      if (!this.deferring && !this.baked.has(id)) {
+        const box = this.lookup(id);
+
+        if (box) {
+          this.keepBox(id, box.x, box.y, box.width, box.height);
+        }
+      }
+    } else if (typeof anchored === 'number') {
+      if (anchored !== slot) {
+        this.anchorsById.set(id, [anchored, slot]);
+      }
+    } else if (!anchored.includes(slot)) {
+      anchored.push(slot);
+    }
+  }
+
+  // The slot no longer listed under the bricks its ends are anchored to
+  private unanchor(slot: number): void {
+    if (this.states[slot] !== HELD) {
+      return;
+    }
+
+    for (let end = 0; end < 2; end += 1) {
+      const id = this.bricks[slot * 2 + end] ?? NaN;
+      const ref = this.refBricks.get(slot * 2 + end);
+
+      if (!Number.isNaN(id)) {
+        const anchored = this.anchorsById.get(id);
+
+        if (anchored === slot) {
+          this.anchorsById.delete(id);
+        } else if (Array.isArray(anchored)) {
+          const left = anchored.filter((other) => other !== slot);
+          this.anchorsById.set(id, left.length === 1 ? (left[0] ?? slot) : left);
+        }
+      } else if (ref !== undefined) {
+        const slots = this.anchorsByRef.get(ref);
+        slots?.delete(slot);
+
+        if (slots?.size === 0) {
+          this.anchorsByRef.delete(ref);
+        }
+      }
+    }
+  }
+
+  // The slot's instances written in its range, moved to the buffer's end when it grew
+  private write(slot: number): void {
+    const count =
+      this.states[slot] === HELD
+        ? emit(
+            this.routes,
+            slot * ROUTE_FLOATS,
+            this.counts[slot] ?? 0,
+            this.styles[slot * STYLE_BYTES] ?? 1,
+            this.styles[slot * STYLE_BYTES + 1] === 1,
+            this.styles[slot * STYLE_BYTES + 2] ?? 0,
+            this.selected.has(slot),
+          )
+        : 0;
+
+    if (count > (this.capacities[slot] ?? 0)) {
+      this.release(slot);
+      this.firsts[slot] = this.used;
       // Room for a bend more, so a route that changes a little stays where it is
-      entry.capacity = Math.min(MAX_INSTANCES, count + 2);
-      this.grow(this.used + entry.capacity);
-      this.used += entry.capacity;
+      const capacity = Math.min(MAX_INSTANCES, count + 2);
+      this.capacities[slot] = capacity;
+      this.grow(this.used + capacity);
+      this.used += capacity;
     }
 
-    const at = entry.first * ARROW_INSTANCE_FLOATS;
-    this.instances.set(scratch.subarray(0, count * ARROW_INSTANCE_FLOATS), at);
+    const first = this.firsts[slot] ?? 0;
+    const capacity = this.capacities[slot] ?? 0;
 
-    for (let i = count; i < entry.capacity; i += 1) {
-      this.instances[(entry.first + i) * ARROW_INSTANCE_FLOATS + 8] = KIND_NONE;
+    if (capacity === 0) {
+      return;
     }
 
+    this.instances.set(
+      scratch.subarray(0, count * ARROW_INSTANCE_FLOATS),
+      first * ARROW_INSTANCE_FLOATS,
+    );
+
+    for (let i = count; i < capacity; i += 1) {
+      this.instances[(first + i) * ARROW_INSTANCE_FLOATS + 8] = KIND_NONE;
+    }
+
+    this.written(first, first + capacity);
+  }
+
+  // Instances changed, from `from` to `to` excluded
+  private written(from: number, to: number): void {
     this.dirty = true;
+    this.dirtyFrom = Math.min(this.dirtyFrom, from);
+    this.dirtyTo = Math.max(this.dirtyTo, to);
     this.edits += 1;
   }
 
-  // The arrow's range given up, its instances drawing nothing
-  private release(entry: ArrowEntry): void {
-    for (let i = 0; i < entry.capacity; i += 1) {
-      this.instances[(entry.first + i) * ARROW_INSTANCE_FLOATS + 8] = KIND_NONE;
+  // The slot's range given up, its instances drawing nothing
+  private release(slot: number): void {
+    const first = this.firsts[slot] ?? 0;
+    const capacity = this.capacities[slot] ?? 0;
+
+    for (let i = 0; i < capacity; i += 1) {
+      this.instances[(first + i) * ARROW_INSTANCE_FLOATS + 8] = KIND_NONE;
     }
 
-    this.unused += entry.capacity;
-    entry.capacity = 0;
-    this.dirty = true;
-    this.edits += 1;
+    if (capacity > 0) {
+      this.written(first, first + capacity);
+    }
+
+    this.unused += capacity;
+    this.capacities[slot] = 0;
   }
 
   // Every arrow written again from the buffer's start, without the ranges unused
@@ -618,10 +1199,15 @@ export class ArrowStore {
     this.used = 0;
     this.unused = 0;
 
-    for (const entry of this.entries.values()) {
-      entry.capacity = 0;
-      this.write(entry);
+    for (let slot = 0; slot < this.slots; slot += 1) {
+      this.capacities[slot] = 0;
+
+      if (this.states[slot] !== FREE) {
+        this.write(slot);
+      }
     }
+
+    this.written(0, this.used);
   }
 
   // Room for this many instances
@@ -640,36 +1226,15 @@ export class ArrowStore {
     grown.set(this.instances);
     this.instances = grown;
   }
-
-  private anchor(entry: ArrowEntry): void {
-    for (const brick of bricksOf(entry.fields)) {
-      let keys = this.anchors.get(brick);
-
-      if (!keys) {
-        keys = new Set();
-        this.anchors.set(brick, keys);
-      }
-
-      keys.add(entry.key);
-    }
-  }
-
-  private unanchor(entry: ArrowEntry): void {
-    for (const brick of bricksOf(entry.fields)) {
-      const keys = this.anchors.get(brick);
-      keys?.delete(entry.key);
-
-      if (keys?.size === 0) {
-        this.anchors.delete(brick);
-      }
-    }
-  }
 }
 
 /** The key of the arrow being drawn (docs/specs/arrows.md, Key functionality 4): never saved. */
 export const DRAFT_KEY = 'a:draft';
 
-const isDraft = (key: string): boolean => key === DRAFT_KEY;
+// A saved brick's id from its key (`#id`), undefined for a reference
+function idOfKey(key: string): number | undefined {
+  return key.startsWith('#') ? Number(key.slice(1)) : undefined;
+}
 
 /**
  * pageArrowOf
@@ -699,49 +1264,42 @@ export function sameArrow(a: PageArrow | null, b: PageArrow | null): boolean {
   return a === null || b === null ? a === b : JSON.stringify(a) === JSON.stringify(b);
 }
 
-// The bricks an arrow's ends are anchored to
-function bricksOf(fields: PageArrow | null): string[] {
-  if (!fields) {
-    return [];
-  }
-
-  const bricks: string[] = [];
-
-  if (fields.start.brick !== null) {
-    bricks.push(fields.start.brick);
-  }
-
-  if (fields.end.brick !== null && fields.end.brick !== fields.start.brick) {
-    bricks.push(fields.end.brick);
-  }
-
-  return bricks;
-}
-
-// The arrow's instances written into `scratch`, positions from the origin; their number
-function emit(entry: ArrowEntry, ox: number, oy: number, selected: boolean): number {
-  const fields = entry.fields;
-  const route = entry.route;
-  const n = entry.count;
-
-  if (!fields || n < 2) {
+// An arrow's instances written into `scratch` from its route (`n` points from `base` in
+// `route`), positions from the origin; their number
+function emit(
+  route: Float64Array,
+  base: number,
+  n: number,
+  width: number,
+  dashed: boolean,
+  heads: number,
+  selected: boolean,
+): number {
+  if (n < 2) {
     return 0;
   }
 
-  const stroke = strokeWidth(fields.width);
+  const stroke = strokeWidth(width);
   const length = headLength(stroke);
   const half = headHalf(stroke);
-  const flags = (fields.dashed ? 1 : 0) | (selected ? 2 : 0);
-  const px = (i: number): number => route[i * 2] ?? 0;
-  const py = (i: number): number => route[i * 2 + 1] ?? 0;
+  const flags = (dashed ? 1 : 0) | (selected ? 2 : 0);
+  const px = (i: number): number => route[base + i * 2] ?? 0;
+  const py = (i: number): number => route[base + i * 2 + 1] ?? 0;
+  // Positions from the corner of the chunk of the arrow's start, that chunk given with them:
+  // exact in float32 there, and the same whatever the view (the shader adds the chunks between
+  // it and the view's), so a pan writes nothing
+  const cellX = Math.floor(px(0) / CHUNK_SIZE);
+  const cellY = Math.floor(py(0) / CHUNK_SIZE);
+  const ox = cellX * CHUNK_SIZE;
+  const oy = cellY * CHUNK_SIZE;
 
   for (let i = 0; i < n - 1; i += 1) {
     lengths[i] = Math.abs(px(i + 1) - px(i)) + Math.abs(py(i + 1) - py(i));
   }
 
   // Each corner's radius; the line drawn short of a head, which covers its end
-  radii[0] = (fields.heads & HEAD_START) !== 0 ? Math.min(length * 0.7, lengths[0] ?? 0) : 0;
-  radii[n - 1] = (fields.heads & HEAD_END) !== 0 ? Math.min(length * 0.7, lengths[n - 2] ?? 0) : 0;
+  radii[0] = (heads & HEAD_START) !== 0 ? Math.min(length * 0.7, lengths[0] ?? 0) : 0;
+  radii[n - 1] = (heads & HEAD_END) !== 0 ? Math.min(length * 0.7, lengths[n - 2] ?? 0) : 0;
 
   for (let i = 1; i < n - 1; i += 1) {
     radii[i] = Math.min(ARROW_RADIUS, (lengths[i - 1] ?? 0) / 2, (lengths[i] ?? 0) / 2);
@@ -775,6 +1333,8 @@ function emit(entry: ArrowEntry, ox: number, oy: number, selected: boolean): num
     scratch[at + 9] = flags;
     scratch[at + 10] = extra;
     scratch[at + 11] = extra2;
+    scratch[at + 12] = cellX;
+    scratch[at + 13] = cellY;
     count += 1;
   };
 
@@ -839,11 +1399,11 @@ function emit(entry: ArrowEntry, ox: number, oy: number, selected: boolean): num
     put(KIND_HEAD, tx, ty, (tx - px(from)) / span, (ty - py(from)) / span, 0, 0, 0, half, length);
   };
 
-  if ((fields.heads & HEAD_START) !== 0) {
+  if ((heads & HEAD_START) !== 0) {
     head(0, 1);
   }
 
-  if ((fields.heads & HEAD_END) !== 0) {
+  if ((heads & HEAD_END) !== 0) {
     head(n - 1, n - 2);
   }
 
@@ -851,14 +1411,20 @@ function emit(entry: ArrowEntry, ox: number, oy: number, selected: boolean): num
 }
 
 // The distance from a point to a route's line, in board units
-function routeDistance(route: Float64Array, count: number, x: number, y: number): number {
+function routeDistance(
+  route: Float64Array,
+  base: number,
+  count: number,
+  x: number,
+  y: number,
+): number {
   let nearest = Infinity;
 
   for (let i = 0; i < count - 1; i += 1) {
-    const x0 = route[i * 2] ?? 0;
-    const y0 = route[i * 2 + 1] ?? 0;
-    const x1 = route[i * 2 + 2] ?? 0;
-    const y1 = route[i * 2 + 3] ?? 0;
+    const x0 = route[base + i * 2] ?? 0;
+    const y0 = route[base + i * 2 + 1] ?? 0;
+    const x1 = route[base + i * 2 + 2] ?? 0;
+    const y1 = route[base + i * 2 + 3] ?? 0;
     const cx = Math.min(Math.max(x, Math.min(x0, x1)), Math.max(x0, x1));
     const cy = Math.min(Math.max(y, Math.min(y0, y1)), Math.max(y0, y1));
     nearest = Math.min(nearest, Math.hypot(x - cx, y - cy));

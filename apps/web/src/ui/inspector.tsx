@@ -5,9 +5,15 @@
 // buttons is one Tab stop, the arrows moving within it (a roving tab index); Escape gives the
 // keyboard back to the board.
 import { useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
+import { ARROW_THICK, ARROW_THIN } from '@applied/contracts/arrow';
 import { BORDER_NONE, BORDER_THICK, BORDER_THIN } from '@applied/contracts/brick';
 import type { InspectorProperty } from '../board/inspector-edits.js';
-import type { Common, InspectorState } from '../board/inspector-state.js';
+import type {
+  ArrowInspectorState,
+  Common,
+  InspectorState,
+  ShownInspector,
+} from '../board/inspector-state.js';
 import { DeleteIcon, DuplicateIcon, MoreIcon, OrderIcon } from './icons.js';
 import { SOON } from './tool-bar.js';
 
@@ -185,7 +191,7 @@ export function Inspector({
   onDelete,
   onDone,
 }: {
-  state: InspectorState;
+  state: ShownInspector;
   onEdit: (property: InspectorProperty, value: number | boolean) => void;
   onDuplicate: () => void;
   onDelete: () => void;
@@ -194,8 +200,6 @@ export function Inspector({
   const set = (property: InspectorProperty, value: number | boolean) => () => {
     onEdit(property, value);
   };
-  const name =
-    state.name === undefined ? `${String(state.count)} briques` : state.name || 'Sans texte';
 
   return (
     <aside
@@ -212,15 +216,111 @@ export function Inspector({
         event.preventDefault();
       }}
     >
-      <div className="inspector-head">
-        <div className="inspector-name">
-          <h2 className={state.name === '' ? 'inspector-untitled' : undefined} title={name}>
-            {name}
-          </h2>
-          <span>Rectangle</span>
-        </div>
-        <IconButton label="Plus d'actions" icon={<MoreIcon />} />
+      {'kind' in state ? (
+        <ArrowSections state={state} set={set} />
+      ) : (
+        <BrickSections state={state} set={set} />
+      )}
+
+      <div aria-hidden="true" className="inspector-line" />
+      <div className="inspector-actions">
+        <IconButton label="Dupliquer (Ctrl+D)" icon={<DuplicateIcon />} press={onDuplicate} />
+        <IconButton label="Ordre" icon={<OrderIcon />} />
+        <IconButton label="Supprimer (Suppr)" icon={<DeleteIcon />} press={onDelete} danger />
       </div>
+    </aside>
+  );
+}
+
+// What a press of the card sets
+type Setter = (property: InspectorProperty, value: number | boolean) => () => void;
+
+// The card's head: a name, the kind below
+function Head({
+  name,
+  kind,
+  untitled = false,
+}: {
+  name: string;
+  kind: string;
+  untitled?: boolean;
+}): ReactElement {
+  return (
+    <div className="inspector-head">
+      <div className="inspector-name">
+        <h2 className={untitled ? 'inspector-untitled' : undefined} title={name}>
+          {name}
+        </h2>
+        <span>{kind}</span>
+      </div>
+      <IconButton label="Plus d'actions" icon={<MoreIcon />} />
+    </div>
+  );
+}
+
+// The arrows' sections (docs/specs/arrows.md, Key functionality 10): Trait and Extrémités
+function ArrowSections({ state, set }: { state: ArrowInspectorState; set: Setter }): ReactElement {
+  const noun = state.lines ? 'ligne' : 'flèche';
+  const name =
+    state.count === 1 ? (state.lines ? 'Ligne' : 'Flèche') : `${String(state.count)} ${noun}s`;
+  const choices = (
+    label: string,
+    value: Common<number | boolean>,
+    property: InspectorProperty,
+    options: { label: string; value: number | boolean }[],
+  ): ReactElement => (
+    <ButtonGroup
+      label={named(label, value)}
+      kind="segments"
+      buttons={options.map((option) => ({
+        label: option.label,
+        text: option.label,
+        pressed: value === option.value,
+        press: set(property, option.value),
+      }))}
+    />
+  );
+  const heads = [
+    { label: 'Aucune', value: false },
+    { label: 'Flèche', value: true },
+  ];
+
+  return (
+    <>
+      <Head name={name} kind={state.lines ? 'Ligne coudée' : 'Flèche coudée'} />
+      <Section title="Trait">
+        {choices('Épaisseur du trait', state.width, 'arrowWidth', [
+          { label: 'Fin', value: ARROW_THIN },
+          { label: 'Épais', value: ARROW_THICK },
+        ])}
+        {choices('Style du trait', state.dashed, 'arrowDashed', [
+          { label: 'Plein', value: false },
+          { label: 'Pointillé', value: true },
+        ])}
+      </Section>
+      <Section title="Extrémités">
+        {/* Each end's row named before its buttons */}
+        <div className="inspector-labelled">
+          <span aria-hidden="true">Début</span>
+          {choices('Début', state.start, 'startHead', heads)}
+        </div>
+        <div className="inspector-labelled">
+          <span aria-hidden="true">Fin</span>
+          {choices('Fin', state.end, 'endHead', heads)}
+        </div>
+      </Section>
+    </>
+  );
+}
+
+// The bricks' sections (docs/specs/inspector.md): Remplissage, Bordure, Texte
+function BrickSections({ state, set }: { state: InspectorState; set: Setter }): ReactElement {
+  const name =
+    state.name === undefined ? `${String(state.count)} briques` : state.name || 'Sans texte';
+
+  return (
+    <>
+      <Head name={name} kind="Rectangle" untitled={state.name === ''} />
 
       <Section title="Remplissage" label={named('Remplissage', state.fill)}>
         <ButtonGroup
@@ -300,13 +400,6 @@ export function Inspector({
           }))}
         />
       </Section>
-
-      <div aria-hidden="true" className="inspector-line" />
-      <div className="inspector-actions">
-        <IconButton label="Dupliquer (Ctrl+D)" icon={<DuplicateIcon />} press={onDuplicate} />
-        <IconButton label="Ordre" icon={<OrderIcon />} />
-        <IconButton label="Supprimer (Suppr)" icon={<DeleteIcon />} press={onDelete} danger />
-      </div>
-    </aside>
+    </>
   );
 }

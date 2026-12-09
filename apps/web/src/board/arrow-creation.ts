@@ -138,6 +138,33 @@ export class ArrowCreation {
     return arrow;
   }
 
+  /**
+   * endFor
+   *
+   * Args:    input: the pointer, dragging an end of an arrow selected; except: the brick of its
+   *          other end (it does not anchor to it)
+   * Returns: the end there: on the anchor of the brick within END_REACH_PX, snapped as when
+   * drawn, or free; that brick and anchor shown (target) meanwhile
+   */
+  endFor(input: PointerInput, except: string | null): PageArrow['start'] {
+    const met = this.near(
+      input.board.x,
+      input.board.y,
+      END_REACH_PX / input.scale,
+      except ?? undefined,
+    );
+    this.setTarget(
+      met ? { brick: met, anchor: this.anchorOf(met, input), ending: true } : undefined,
+    );
+
+    return this.endAt(met, input);
+  }
+
+  /** The anchors shown by endFor() hidden. */
+  clearTarget(): void {
+    this.setTarget(undefined);
+  }
+
   /** The arrow being drawn dropped (Escape, another tool), the anchors hidden. */
   cancel(): void {
     const drawing = this.gesture?.dragged === true;

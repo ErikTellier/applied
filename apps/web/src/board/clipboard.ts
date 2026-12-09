@@ -2,11 +2,21 @@
 // JSON document marked as bricks in the clipboard's plain text, read back through the contracts'
 // checks; the copies of a paste laid out as the originals, the centre of their bounding box at a
 // point, within the board's extent; a text from elsewhere pasted as one brick holding it. Pure
-// functions: the engine applies what they give.
+// functions: the engine applies what they give. Version 2 adds the arrows copied with the bricks
+// (docs/specs/arrows.md, Key functionality 9): an end on a brick copied names it by its index,
+// every other end is free; a paste anchors them to the copies. Version 1 is still read.
 import { MAX_BRICK_SIDE, MAX_TEXT_LENGTH } from '@applied/contracts/brick';
-import { BOARD_EXTENT, parseFields, type BrickFields } from '@applied/contracts/change';
+import {
+  BOARD_EXTENT,
+  parseArrowFields,
+  parseFields,
+  type BrickFields,
+} from '@applied/contracts/change';
+import { arrowCopies, copiedArrows, type CopiedArrow, type PickedArrow } from './arrow-copies.js';
+import { ARROW_OFFSETS } from '@applied/contracts/arrow';
+import type { PageArrow } from './arrows.js';
 import type { Point } from './camera.js';
-import type { BrickEdit } from './board-editor.js';
+import type { ArrowEdit, BrickEdit } from './board-editor.js';
 import { newBrick } from './creation.js';
 import { drawingOrder, type Picked } from './inspector-edits.js';
 import { textHeight, type Measure } from './text-layout.js';
@@ -15,9 +25,21 @@ import { textHeight, type Measure } from './text-layout.js';
 export const CLIPBOARD_TYPE = 'applied/bricks';
 
 /** The version of that document. */
-export const CLIPBOARD_VERSION = 1;
+export const CLIPBOARD_VERSION = 2;
 
 type Created = BrickEdit & { op: 'create' };
+type ArrowCreated = ArrowEdit & { op: 'create' };
+
+/**
+ * Clipped
+ *
+ * Usage:  what a clipboard document holds: its bricks, then its arrows (the bricks they stay
+ * anchored to named by their index among `bricks`).
+ */
+export interface Clipped {
+  bricks: BrickFields[];
+  arrows: CopiedArrow[];
+}
 
 /**
  * toClipboard
@@ -25,11 +47,18 @@ type Created = BrickEdit & { op: 'create' };
  * Args:    bricks: the bricks copied
  * Returns: the clipboard's text: their fields, in their drawing order
  */
-export function toClipboard(bricks: readonly Picked[]): string {
+export function toClipboard(
+  bricks: readonly Picked[],
+  arrows: readonly PickedArrow[] = [],
+): string {
+  const ordered = [...bricks].sort(drawingOrder);
+  const index = new Map(ordered.map(({ key }, i) => [key, i]));
+
   return JSON.stringify({
     type: CLIPBOARD_TYPE,
     version: CLIPBOARD_VERSION,
-    bricks: [...bricks].sort(drawingOrder).map(({ fields }) => fields),
+    bricks: ordered.map(({ fields }) => fields),
+    arrows: copiedArrows(arrows, index),
   });
 }
 
@@ -41,6 +70,19 @@ export function toClipboard(bricks: readonly Picked[]): string {
  * parseFields (one refused left out); undefined when it holds none
  */
 export function fromClipboard(text: string): BrickFields[] | undefined {
+  const clipped = readClipboard(text);
+  return clipped && clipped.bricks.length > 0 ? clipped.bricks : undefined;
+}
+
+/**
+ * readClipboard
+ *
+ * Args:    text: the clipboard's plain text
+ * Returns: the bricks and the arrows of a document marked as bricks, of version 1 or 2, each
+ * checked (one refused left out; an arrow whose brick was refused loses that end's anchor);
+ * undefined when it holds neither
+ */
+export function readClipboard(text: string): Clipped | undefined {
   let document: unknown;
 
   try {
@@ -55,22 +97,68 @@ export function fromClipboard(text: string): BrickFields[] | undefined {
     !('type' in document) ||
     document.type !== CLIPBOARD_TYPE ||
     !('version' in document) ||
-    document.version !== CLIPBOARD_VERSION ||
+    (document.version !== 1 && document.version !== CLIPBOARD_VERSION) ||
     !('bricks' in document) ||
     !Array.isArray(document.bricks)
   ) {
     return undefined;
   }
 
+  // Each brick kept, and its index among those kept by its index in the document
+  const kept = new Map<number, number>();
   const bricks = (document.bricks as unknown[]).flatMap((brick, i) => {
     try {
-      return [parseFields(brick, `bricks[${String(i)}]`, true)];
+      const fields = parseFields(brick, `bricks[${String(i)}]`, true);
+      kept.set(i, kept.size);
+      return [fields];
     } catch {
       return [];
     }
   });
+  const received: unknown[] =
+    'arrows' in document && Array.isArray(document.arrows) ? document.arrows : [];
+  const arrows = received.flatMap((arrow, i) => {
+    const copied = parseCopiedArrow(arrow, `arrows[${String(i)}]`, kept);
+    return copied ? [copied] : [];
+  });
 
-  return bricks.length > 0 ? bricks : undefined;
+  return bricks.length + arrows.length > 0 ? { bricks, arrows } : undefined;
+}
+
+// An arrow of the document, checked by the contracts' parseArrowFields, both its ends free; its
+// anchors to the bricks kept; undefined when refused
+function parseCopiedArrow(
+  value: unknown,
+  path: string,
+  kept: ReadonlyMap<number, number>,
+): CopiedArrow | undefined {
+  if (typeof value !== 'object' || value === null || !('arrow' in value) || !('on' in value)) {
+    return undefined;
+  }
+
+  try {
+    const fields = parseArrowFields(value.arrow, `${path}.arrow`, true);
+
+    if (fields.start.brick !== null || fields.end.brick !== null) {
+      return undefined;
+    }
+
+    const on = Array.isArray(value.on) ? (value.on as unknown[]) : [];
+    const anchor = (i: unknown): number | null =>
+      typeof i === 'number' ? (kept.get(i) ?? null) : null;
+    const vertical =
+      'vertical' in value && Array.isArray(value.vertical)
+        ? (value.vertical as unknown[]).map((v) => v === true)
+        : [];
+
+    return {
+      arrow: fields as PageArrow,
+      on: [anchor(on[0]), anchor(on[1])],
+      vertical: Array.from({ length: ARROW_OFFSETS }, (_, k) => vertical[k] ?? false),
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -82,27 +170,63 @@ export function fromClipboard(text: string): BrickFields[] | undefined {
  * is at `at`, then shifted as little as needed for every corner to lie within the board's extent
  */
 export function pasted(bricks: readonly BrickFields[], at: Point, ref: () => string): Created[] {
-  if (bricks.length === 0) {
-    return [];
+  return pastedWith({ bricks: [...bricks], arrows: [] }, at, ref).bricks;
+}
+
+/**
+ * pastedWith
+ *
+ * Args:    clipped: the bricks and arrows of the clipboard; at, ref: as pasted()
+ * Returns: the bricks' creates, as pasted() makes them (the free ends of the arrows counted in
+ * the group's box), then the arrows': anchored to the copies, their free ends moved with them
+ */
+export function pastedWith(
+  clipped: Clipped,
+  at: Point,
+  ref: () => string,
+): { bricks: Created[]; arrows: ArrowCreated[] } {
+  const { bricks, arrows } = clipped;
+  // The free ends, as points of the group
+  const points = arrows.flatMap(({ arrow, on }) => [
+    ...(on[0] === null ? [arrow.start] : []),
+    ...(on[1] === null ? [arrow.end] : []),
+  ]);
+
+  if (bricks.length + points.length === 0) {
+    return { bricks: [], arrows: [] };
   }
 
-  const minX = Math.min(...bricks.map((brick) => brick.x));
-  const minY = Math.min(...bricks.map((brick) => brick.y));
-  const maxX = Math.max(...bricks.map((brick) => brick.x + brick.width));
-  const maxY = Math.max(...bricks.map((brick) => brick.y + brick.height));
-  const lastX = Math.max(...bricks.map((brick) => brick.x));
-  const lastY = Math.max(...bricks.map((brick) => brick.y));
+  const minX = Math.min(...bricks.map((brick) => brick.x), ...points.map((p) => p.x));
+  const minY = Math.min(...bricks.map((brick) => brick.y), ...points.map((p) => p.y));
+  const maxX = Math.max(...bricks.map((brick) => brick.x + brick.width), ...points.map((p) => p.x));
+  const maxY = Math.max(
+    ...bricks.map((brick) => brick.y + brick.height),
+    ...points.map((p) => p.y),
+  );
+  const lastX = Math.max(...bricks.map((brick) => brick.x), ...points.map((p) => p.x));
+  const lastY = Math.max(...bricks.map((brick) => brick.y), ...points.map((p) => p.y));
   const highest = BOARD_EXTENT - MAX_BRICK_SIDE;
   const within = (shift: number, low: number, high: number): number =>
     Math.min(Math.max(shift, -BOARD_EXTENT - low), highest - high);
   const dx = within(at.x - (minX + maxX) / 2, minX, lastX);
   const dy = within(at.y - (minY + maxY) / 2, minY, lastY);
 
-  return bricks.map((brick) => ({
+  const made = bricks.map((brick) => ({
     op: 'create' as const,
     ref: ref(),
     brick: { ...brick, x: brick.x + dx, y: brick.y + dy },
   }));
+
+  return {
+    bricks: made,
+    arrows: arrowCopies(
+      arrows,
+      made.map((copy) => copy.ref),
+      dx,
+      dy,
+      ref,
+    ),
+  };
 }
 
 /**

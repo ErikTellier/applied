@@ -1,5 +1,5 @@
 // The client of the API: the only place of the front that calls it, or names its URLs.
-import { decodeArrows, type ArrowFields, type Arrows } from '@applied/contracts/arrow';
+import { decodeArrowColumns, type ArrowColumns, type ArrowFields } from '@applied/contracts/arrow';
 import {
   parseArrowFields,
   parseFields,
@@ -264,14 +264,14 @@ export function arrowsUrl(version: number, rev: number): string {
  * fetchArrows
  *
  * Args:    version, rev: the board's and the arrows' snapshot's; signal: aborts the request
- * Returns: the arrows of the snapshot; throws when the API is unreachable, answers an error or
+ * Returns: the arrows of the snapshot, as its columns; throws when the API is unreachable, answers an error or
  * bytes of another format
  */
 export async function fetchArrows(
   version: number,
   rev: number,
   signal: AbortSignal,
-): Promise<Arrows> {
+): Promise<ArrowColumns> {
   const url = arrowsUrl(version, rev);
   const response = await fetch(url, { signal });
 
@@ -279,7 +279,7 @@ export async function fetchArrows(
     throw new Error(`GET ${url} answered ${String(response.status)}`);
   }
 
-  return decodeArrows(new Uint8Array(await response.arrayBuffer()));
+  return decodeArrowColumns(new Uint8Array(await response.arrayBuffer()));
 }
 
 export function previewUrl(version: number, rev: number): string {

@@ -8,7 +8,7 @@
 // the arrows and lines drawn with the A and L tools (docs/specs/arrows.md).
 import { HEAD_END } from '@applied/contracts/arrow';
 import { attachControls, type KeyInput } from './board-controls.js';
-import type { BoardEditor } from './board-editor.js';
+import type { BoardEditor, EditChange } from './board-editor.js';
 import { BoardRenderer, boundsOf, type RenderStats } from './board-renderer.js';
 import {
   fitRect,
@@ -23,15 +23,19 @@ import {
   type Viewport,
 } from './camera.js';
 import {
-  duplicates,
+  arrowInspectorEdits,
+  duplicateArrows,
+  duplicatePairs,
   inspectorEdits,
   type InspectorProperty,
   type Picked,
 } from './inspector-edits.js';
-import { fromClipboard, pasted, pastedText, toClipboard } from './clipboard.js';
+import { pickedArrowOf, type PickedArrow } from './arrow-copies.js';
+import { pastedText, pastedWith, readClipboard, toClipboard } from './clipboard.js';
 import { MAX_SELECTED } from './hit-test.js';
 import type { History } from './history.js';
-import { InspectorStore, inspectorStateOf } from './inspector-state.js';
+import { InspectorStore, arrowInspectorStateOf, inspectorStateOf } from './inspector-state.js';
+import { isArrowKey } from './arrows.js';
 import type { PointerInput, Selection } from './selection.js';
 import { saveStateOf, ShellStore, zoomPercent, type Tool } from './shell-store.js';
 import { saveTitle, type BoardDescription } from '../api/client.js';
@@ -175,12 +179,34 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     return bricks;
   };
 
-  // The inspector shown for the bricks selected with the Selection tool, hidden while they move
+  // The arrows selected, with their fields and the direction of their middle segments
+  const pickedArrows = (): PickedArrow[] => {
+    const arrows: PickedArrow[] = [];
+
+    for (const key of selection.selected) {
+      const drawn = isArrowKey(key) ? editor.arrowRoute(key) : undefined;
+
+      if (drawn) {
+        arrows.push(pickedArrowOf(key, drawn));
+      }
+    }
+
+    return arrows;
+  };
+
+  // The inspector shown for the bricks selected with the Selection tool (for the arrows when no
+  // brick is), hidden while they move
   const refreshInspector = (): void => {
+    if (shell.get().tool !== 'select' || selection.dragging) {
+      inspector.set(undefined);
+      return;
+    }
+
+    const bricks = picked();
     inspector.set(
-      shell.get().tool === 'select' && !selection.dragging
-        ? inspectorStateOf(picked().map((brick) => brick.fields))
-        : undefined,
+      bricks.length > 0
+        ? inspectorStateOf(bricks.map((brick) => brick.fields))
+        : arrowInspectorStateOf(pickedArrows().map((arrow) => arrow.fields)),
     );
   };
 
@@ -263,7 +289,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   const edit = (property: InspectorProperty, value: number | boolean): void => {
-    const changes = inspectorEdits(picked(), property, value, renderer.measure);
+    // The bricks' properties set the bricks, the arrows' the arrows
+    const changes: EditChange[] =
+      property === 'fill' ||
+      property === 'border' ||
+      property === 'dashed' ||
+      property === 'textSize'
+        ? inspectorEdits(picked(), property, value, renderer.measure)
+        : arrowInspectorEdits(pickedArrows(), property, value);
 
     if (changes.length > 0) {
       history.apply(changes);
@@ -278,20 +311,24 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     // The open text closed first: its step ends, the copies make their own
     selection.close();
-    const copies = duplicates(picked(), nextRef);
+    const pairs = duplicatePairs(picked(), nextRef);
+    const copies = pairs.map((pair) => pair.copy);
+    // The arrows with them: an end on a brick copied goes to its copy
+    const copied = new Map(pairs.map((pair) => [pair.key, pair.copy.ref]));
+    const arrows = duplicateArrows(pickedArrows(), copied, nextRef);
 
-    if (copies.length === 0) {
+    if (copies.length + arrows.length === 0) {
       return;
     }
 
     try {
-      history.apply(copies);
+      history.apply([...copies, ...arrows]);
     } catch {
       // Out of the board's extent: nothing copied
       return;
     }
 
-    selection.selectOnly(copies.map((copy) => copy.ref));
+    selection.selectOnly([...copies.map((copy) => copy.ref), ...arrows.map((copy) => copy.ref)]);
   };
 
   // The view zoomed around the screen's centre
@@ -373,15 +410,17 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     );
   };
 
-  // The bricks selected as the clipboard's text; nothing during a gesture or with none selected
+  // The bricks and arrows selected as the clipboard's text; nothing during a gesture or with none
+  // selected
   const copy = (): string | undefined => {
     const bricks = picked();
+    const arrows = pickedArrows();
 
-    if (creation.busy || selection.busy || bricks.length === 0) {
+    if (creation.busy || selection.busy || bricks.length + arrows.length === 0) {
       return undefined;
     }
 
-    return toClipboard(bricks);
+    return toClipboard(bricks, arrows);
   };
 
   // A copy, then the bricks deleted, one step
@@ -405,10 +444,20 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const at = pointer
       ? screenToBoard(view, renderer.viewport, pointer.point)
       : { x: view.centerX, y: view.centerY };
-    const bricks = fromClipboard(text);
-    const changes = bricks
-      ? pasted(bricks.slice(0, MAX_SELECTED), at, nextRef)
-      : [pastedText(text, at, nextRef, renderer.measure)].flatMap((made) => (made ? [made] : []));
+    const clipped = readClipboard(text);
+    const made = clipped
+      ? pastedWith(
+          {
+            bricks: clipped.bricks.slice(0, MAX_SELECTED),
+            arrows: clipped.arrows.slice(0, MAX_SELECTED),
+          },
+          at,
+          nextRef,
+        )
+      : undefined;
+    const changes: (EditChange & { op: 'create' })[] = made
+      ? [...made.bricks, ...made.arrows]
+      : [pastedText(text, at, nextRef, renderer.measure)].flatMap((one) => (one ? [one] : []));
 
     if (changes.length === 0) {
       return false;

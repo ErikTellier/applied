@@ -15,6 +15,7 @@
 import { BOARD_BACKGROUND, CHUNK_SIZE } from '@applied/contracts/chunk';
 import {
   Container,
+  RenderTexture,
   Sprite,
   Texture,
   WebGLRenderer,
@@ -41,7 +42,7 @@ import {
   type BricksKit,
 } from './board-bricks.js';
 import { ArrowCreation, type BricksNear } from './arrow-creation.js';
-import { createArrowsMesh, setArrowInstances } from './board-arrows.js';
+import { createArrowsMesh, setArrowInstances, setArrowsOrigin } from './board-arrows.js';
 import { ARROW_INSTANCE_FLOATS, KIND_NONE } from './arrows.js';
 import { BoardEditor } from './board-editor.js';
 import { BoardGrid } from './board-grid.js';
@@ -74,6 +75,8 @@ export const SYNC_EVERY_MS = 2_000;
  */
 export const PREVIEW_MARK = 'board:preview';
 export const SQUARES_MARK = 'board:squares';
+/** The mark left at the first frame drawn with the arrows' first snapshot routed (docs/specs/arrows.md). */
+export const ARROWS_MARK = 'board:arrows';
 
 // The time a frame may spend uploading chunks: well within its 16.7 ms
 const UPLOAD_BUDGET_MS = 4;
@@ -210,6 +213,9 @@ export class BoardRenderer {
   // The marks already left
   private previewMarked = false;
   private squaresMarked = false;
+  // Whether the first arrows' snapshot is in the store, and whether a frame was marked with it
+  private arrowsLoaded = false;
+  private arrowsMarked = false;
 
   private constructor(
     private readonly gl: WebGLRenderer,
@@ -250,6 +256,8 @@ export class BoardRenderer {
       this.requestFrame();
     };
     this.arrowCreation = new ArrowCreation(this.editor.arrows, this.bricksNear);
+    // An end of an arrow selected, dragged, dropped as the A tool's end is (its anchors shown)
+    this.selection.arrowEnds = this.arrowCreation;
     this.arrowCreation.onChange = () => {
       this.requestFrame();
     };
@@ -534,6 +542,8 @@ export class BoardRenderer {
     const { rev } = this.board.arrows;
 
     if (rev <= this.arrowsRev) {
+      // A board without a snapshot has its arrows (live ones, if any) from the description
+      this.arrowsLoaded ||= rev === 0;
       return;
     }
 
@@ -541,6 +551,7 @@ export class BoardRenderer {
     void fetchArrows(this.board.version, rev, this.abort.signal).then(
       (snapshot) => {
         this.editor.loadArrows(snapshot, rev);
+        this.arrowsLoaded = true;
         this.requestFrame();
       },
       () => {
@@ -788,7 +799,8 @@ export class BoardRenderer {
     this.stats.drawAt = performance.now();
     this.stats.drawMs = this.stats.drawAt - start;
 
-    if (this.arrived.length > 0 || texts.pending) {
+    // Arrows left to route (a chunk arrived after this frame's routing) drawn at the next one
+    if (this.arrived.length > 0 || texts.pending || this.editor.arrows.pending) {
       this.requestFrame();
     }
   }
@@ -845,12 +857,13 @@ export class BoardRenderer {
     arrows.update();
 
     if (arrows.dirty) {
-      arrows.dirty = false;
-      setArrowInstances(mesh, arrows.instances, arrows.used);
+      setArrowInstances(this.gl, mesh, arrows);
+      arrows.clean();
     }
 
     const shown = this.view.scale >= SQUARES_MIN_SCALE && arrows.used > 0;
     this.placeAt(mesh, arrows.origin.x, arrows.origin.y, viewport, 1);
+    setArrowsOrigin(mesh, arrows.origin.x, arrows.origin.y);
     mesh.visible = shown;
 
     return shown;
@@ -875,9 +888,22 @@ export class BoardRenderer {
         { timeout: 2_000 },
       );
     }
+
+    // The frame's arrows were routed before (drawArrows)
+    if (
+      !this.arrowsMarked &&
+      this.arrowsLoaded &&
+      this.squaresMarked &&
+      !this.editor.arrows.pending
+    ) {
+      this.arrowsMarked = true;
+      performance.mark(ARROWS_MARK);
+    }
   }
 
-  // Compiles the arrows' shader by drawing one instance that draws nothing
+  // Compiles the arrows' shader by drawing one instance that draws nothing, into a texture of
+  // one pixel: drawn on the screen, it would clear the board until the next frame, which an idle
+  // page does not draw
   private warmArrows(): void {
     if (this.abort.signal.aborted) {
       return;
@@ -886,7 +912,9 @@ export class BoardRenderer {
     const nothing = new Float32Array(ARROW_INSTANCE_FLOATS);
     nothing[8] = KIND_NONE;
     const arrows = createArrowsMesh(nothing, 1);
-    this.gl.render(arrows);
+    const target = RenderTexture.create({ width: 1, height: 1 });
+    this.gl.render({ container: arrows, target });
+    target.destroy(true);
     arrows.geometry.getBuffer('aEnds').destroy();
     arrows.destroy();
   }
@@ -1053,7 +1081,7 @@ export class BoardRenderer {
         orderBase,
       });
       // The arrows anchored to its bricks routed from them
-      this.editor.arrows.retryUnresolved();
+      this.editor.arrows.bricksArrived(next.place.cx, next.place.cy, ids, instances);
       this.loaded.add(next.key);
       this.loadedRevs.set(next.key, next.place.rev);
       this.stats.loadedChunks = this.loaded.size;
