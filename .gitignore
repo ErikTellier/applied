@@ -37,3 +37,10 @@ test-results
 
 # The benchmark's latest run (apps/e2e/bench/baseline.ts)
 bench-results
+
+# Rust's build output
+/target
+
+# The development board (pnpm dev, pnpm seed) and the end-to-end and bench stands' boards
+/boards
+apps/e2e/boards

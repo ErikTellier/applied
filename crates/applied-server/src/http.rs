@@ -1,0 +1,446 @@
+// The board's HTTP API (docs/specs/live-layer.md, API; docs/specs/engine-optimisation.md), as
+// apps/api's board.controller.ts answered it, byte for byte where the page or the tests read it:
+// the description with its ETag, the batches of changes, the title, and the baked assets (chunks,
+// arrows' snapshot, preview), immutable once named by their revision. The SQLite work runs on
+// tokio's blocking threads, each kind on its own connection: one writer (batches, title), one
+// reader for the requests (a read never waits for a write, WAL), and the baker's own.
+
+use std::io::Read;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use applied_contracts::change::parse_changes;
+use applied_contracts::title::parse_title;
+use axum::Router;
+use axum::body::{Body, Bytes};
+use axum::extract::{DefaultBodyLimit, Path as UrlPath, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post, put};
+use rusqlite::Connection;
+use serde_json::{Map, Value, json};
+
+use crate::baker::Baker;
+use crate::changes::{BatchError, save_changes};
+use crate::db::{DbError, migrate, open};
+use crate::store::{Asset, AssetCache, KnownBoard, ensure_board, read_board_since, write_title};
+
+/// The largest body a request may carry, as the NestJS API's JSON parser allowed.
+pub const BODY_LIMIT: usize = 1024 * 1024;
+
+const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+
+/// App
+///
+/// Usage:  the server's state, shared by the routes and the baker: the board file's connections
+/// and what is kept in memory between requests.
+pub struct App {
+    pub writer: Arc<Mutex<Connection>>,
+    reader: Mutex<Connection>,
+    described: Mutex<Option<KnownBoard>>,
+    assets: Mutex<AssetCache>,
+    pub baker: Baker,
+}
+
+impl App {
+    /// open
+    ///
+    /// Args:    path: the board's file (created when missing)
+    /// Returns: the app on it, the file migrated and holding a board, its baker started (a bake
+    ///          at once, for what the last run left unbaked); must run inside tokio
+    pub fn open(path: &Path) -> Result<Arc<App>, DbError> {
+        let mut writer = open(path)?;
+        migrate(&mut writer)?;
+        ensure_board(&mut writer)?;
+        let writer = Arc::new(Mutex::new(writer));
+        let baker = Baker::start(open(path)?, writer.clone());
+
+        Ok(Arc::new(App {
+            writer,
+            reader: Mutex::new(open(path)?),
+            described: Mutex::new(None),
+            assets: Mutex::new(AssetCache::default()),
+            baker,
+        }))
+    }
+}
+
+/// router
+///
+/// Args:    app: the server's state
+/// Returns: the API's routes, under /v1/board
+pub fn router(app: Arc<App>) -> Router {
+    Router::new()
+        .route("/v1/board", get(describe))
+        .route("/v1/board/title", put(title))
+        .route("/v1/board/{version}/changes", post(change))
+        .route("/v1/board/{version}/chunks/{cx}/{cy}/{rev}", get(chunk))
+        .route("/v1/board/{version}/arrows/{rev}", get(arrows))
+        .route("/v1/board/{version}/preview/{file}", get(preview))
+        .fallback(not_found)
+        // A route's path asked with another method is no route at all, as Express answered it
+        // (404 "Cannot DELETE /v1/board"), not axum's 405
+        .method_not_allowed_fallback(not_found)
+        .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .with_state(app)
+}
+
+/// HttpError
+///
+/// Usage:  an error answered as NestJS answered its exceptions: {statusCode, message, error}.
+pub struct HttpError {
+    status: StatusCode,
+    message: String,
+}
+
+impl HttpError {
+    fn new(status: u16, message: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            message: message.into(),
+        }
+    }
+}
+
+impl From<DbError> for HttpError {
+    fn from(error: DbError) -> Self {
+        eprintln!("applied-server: {error}");
+
+        Self {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            message: "Internal server error".into(),
+        }
+    }
+}
+
+impl IntoResponse for HttpError {
+    fn into_response(self) -> Response {
+        let body = if self.status == StatusCode::INTERNAL_SERVER_ERROR {
+            json!({ "statusCode": 500, "message": self.message })
+        } else {
+            json!({
+                "statusCode": self.status.as_u16(),
+                "message": self.message,
+                "error": self.status.canonical_reason().unwrap_or(""),
+            })
+        };
+
+        json_response(self.status, serde_json::to_vec(&body).unwrap_or_default())
+    }
+}
+
+type Answer = Result<Response, HttpError>;
+
+// The SQLite work on a blocking thread
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, DbError> + Send + 'static,
+) -> Result<T, HttpError> {
+    match tokio::task::spawn_blocking(work).await {
+        Ok(result) => result.map_err(HttpError::from),
+        Err(error) => Err(HttpError::from(DbError::from(error.to_string()))),
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> Result<std::sync::MutexGuard<'_, T>, DbError> {
+    mutex
+        .lock()
+        .map_err(|_| DbError::from("A lock is poisoned."))
+}
+
+fn json_response(status: StatusCode, body: Vec<u8>) -> Response {
+    let mut response = (status, body).into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    response
+}
+
+// A path's integer, as ParseIntPipe took it: digits after an optional minus only (/^-?\d+$/, so
+// "+1" is refused as Rust's parse would not); one too large for an i64 names nothing that exists,
+// so it saturates and is answered as an unknown version or asset, as NestJS answered it
+fn integer(value: &str) -> Result<i64, HttpError> {
+    let digits = value.strip_prefix('-').unwrap_or(value);
+
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(HttpError::new(
+            400,
+            "Validation failed (numeric string is expected)",
+        ));
+    }
+
+    Ok(value.parse::<i64>().unwrap_or(if value.starts_with('-') {
+        i64::MIN
+    } else {
+        i64::MAX
+    }))
+}
+
+// The body's JSON; an empty body reads as {} (as Express's parser left it)
+fn json_body(body: &Bytes) -> Result<Value, HttpError> {
+    if body.is_empty() {
+        return Ok(Value::Object(Map::new()));
+    }
+
+    serde_json::from_slice(body).map_err(|error| HttpError::new(400, error.to_string()))
+}
+
+async fn describe(State(app): State<Arc<App>>, headers: HeaderMap) -> Answer {
+    let worker = app.clone();
+    let described = blocking(move || {
+        let known = lock(&worker.described)?.clone();
+        let read = read_board_since(&mut *lock(&worker.reader)?, known.as_ref())?;
+        lock(&worker.described)?.clone_from(&read);
+        Ok(read)
+    })
+    .await?;
+    let Some(described) = described else {
+        let mut response = json_response(StatusCode::OK, br#"{"count":0}"#.to_vec());
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+        return Ok(response);
+    };
+    let etag = format!("\"{}\"", described.state.tag);
+    let fresh = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        == Some(etag.as_str());
+    let mut response = if fresh {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        json_response(StatusCode::OK, described.body)
+    };
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    response.headers_mut().insert(
+        header::ETAG,
+        HeaderValue::from_str(&etag).map_err(|e| DbError::from(e.to_string()))?,
+    );
+
+    Ok(response)
+}
+
+async fn change(
+    State(app): State<Arc<App>>,
+    UrlPath(version): UrlPath<String>,
+    body: Bytes,
+) -> Answer {
+    let version = integer(&version)?;
+    let changes =
+        parse_changes(&json_body(&body)?).map_err(|error| HttpError::new(400, error.0))?;
+    let writer = app.writer.clone();
+    let saved = tokio::task::spawn_blocking(move || -> Result<_, DbError> {
+        save_changes(&mut *lock(&writer)?, version, &changes)
+    })
+    .await
+    .map_err(|error| HttpError::from(DbError::from(error.to_string())))?;
+    let saved = match saved {
+        Ok(saved) => saved,
+        Err(error) => {
+            return Err(match error.downcast::<BatchError>() {
+                Ok(error) => HttpError::new(error.status, error.message),
+                Err(error) => HttpError::from(error),
+            });
+        }
+    };
+    app.baker.changed();
+    let ids: Map<String, Value> = saved
+        .ids
+        .into_iter()
+        .map(|(reference, id)| (reference, json!(id)))
+        .collect();
+
+    Ok(json_response(
+        StatusCode::OK,
+        serde_json::to_vec(&json!({ "seq": saved.seq, "ids": ids })).unwrap_or_default(),
+    ))
+}
+
+async fn title(State(app): State<Arc<App>>, body: Bytes) -> Answer {
+    let title = parse_title(&json_body(&body)?).map_err(|message| HttpError::new(400, message))?;
+    let writer = app.writer.clone();
+    let saved = blocking(move || write_title(&*lock(&writer)?, &title)).await?;
+    let Some(saved) = saved else {
+        return Err(HttpError::new(404, "No board."));
+    };
+
+    Ok(json_response(
+        StatusCode::OK,
+        serde_json::to_vec(&json!({ "title": saved })).unwrap_or_default(),
+    ))
+}
+
+// An asset of the current version, read through the cache
+async fn asset(
+    app: &Arc<App>,
+    version: i64,
+    key: String,
+    rev: i64,
+    sql: &'static str,
+    more: Vec<i64>,
+) -> Result<Asset, HttpError> {
+    let worker = app.clone();
+
+    blocking(move || {
+        let reader = lock(&worker.reader)?;
+        lock(&worker.assets)?.read(&reader, version, &key, rev, sql, &more)
+    })
+    .await
+}
+
+async fn chunk(
+    State(app): State<Arc<App>>,
+    UrlPath(parts): UrlPath<(String, String, String, String)>,
+    headers: HeaderMap,
+) -> Answer {
+    let (version, cx, cy, rev) = (
+        integer(&parts.0)?,
+        integer(&parts.1)?,
+        integer(&parts.2)?,
+        integer(&parts.3)?,
+    );
+    let found = asset(
+        &app,
+        version,
+        format!("chunk {cx},{cy}"),
+        rev,
+        "SELECT bytes FROM board_chunk WHERE rev = ?1 AND cx = ?2 AND cy = ?3",
+        vec![cx, cy],
+    )
+    .await?;
+
+    gzipped(found, "No such chunk.", &headers)
+}
+
+async fn arrows(
+    State(app): State<Arc<App>>,
+    UrlPath(parts): UrlPath<(String, String)>,
+    headers: HeaderMap,
+) -> Answer {
+    let (version, rev) = (integer(&parts.0)?, integer(&parts.1)?);
+    let found = asset(
+        &app,
+        version,
+        "arrows".into(),
+        rev,
+        "SELECT bytes FROM board_arrows WHERE rev = ?1",
+        vec![],
+    )
+    .await?;
+
+    gzipped(found, "No such arrows snapshot.", &headers)
+}
+
+async fn preview(State(app): State<Arc<App>>, UrlPath(parts): UrlPath<(String, String)>) -> Answer {
+    let version = integer(&parts.0)?;
+    let Some(rev) = parts.1.strip_suffix(".png") else {
+        return Err(HttpError::new(
+            404,
+            format!("Cannot GET /v1/board/{}/preview/{}", parts.0, parts.1),
+        ));
+    };
+    let rev = integer(rev)?;
+    let found = asset(
+        &app,
+        version,
+        "preview".into(),
+        rev,
+        "SELECT png FROM board_preview WHERE rev = ?1",
+        vec![],
+    )
+    .await?;
+    let Asset::Found(png) = found else {
+        return Err(HttpError::new(404, "Not the board’s current preview."));
+    };
+    let mut response = (StatusCode::OK, Body::from(png.as_ref().clone())).into_response();
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static(IMMUTABLE));
+
+    Ok(response)
+}
+
+// A gzipped asset, sent as it is to a client that takes gzip, gunzipped for one that does not
+fn gzipped(found: Asset, missing: &str, headers: &HeaderMap) -> Answer {
+    let bytes = match found {
+        Asset::Found(bytes) => bytes,
+        Asset::Stale => return Err(HttpError::new(404, "Not the board’s current version.")),
+        Asset::Missing => return Err(HttpError::new(404, missing)),
+    };
+    let gzip = accepts_gzip(
+        headers
+            .get(header::ACCEPT_ENCODING)
+            .and_then(|v| v.to_str().ok()),
+    );
+    let body = if gzip {
+        bytes.as_ref().clone()
+    } else {
+        let mut plain = Vec::new();
+        flate2::read::GzDecoder::new(&bytes[..])
+            .read_to_end(&mut plain)
+            .map_err(DbError::from)?;
+        plain
+    };
+    let mut response = (StatusCode::OK, body).into_response();
+    let set = response.headers_mut();
+    set.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    set.insert(header::CACHE_CONTROL, HeaderValue::from_static(IMMUTABLE));
+    set.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+
+    if gzip {
+        set.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    }
+
+    Ok(response)
+}
+
+/// accepts_gzip
+///
+/// Args:    header: the request's Accept-Encoding
+/// Returns: whether it takes gzip (or any coding), not refused by q=0
+pub fn accepts_gzip(header: Option<&str>) -> bool {
+    header.unwrap_or("").split(',').any(|part| {
+        let lower = part.trim().to_lowercase();
+        let mut pieces = lower.split(';');
+        let coding = pieces.next().unwrap_or("");
+
+        (coding == "gzip" || coding == "*")
+            && !pieces.any(|parameter| {
+                let parameter = parameter.trim();
+                parameter.strip_prefix("q=0").is_some_and(|rest| {
+                    rest.is_empty()
+                        || (rest.starts_with('.')
+                            && rest.len() <= 4
+                            && rest[1..].bytes().all(|b| b == b'0'))
+                })
+            })
+    })
+}
+
+async fn not_found(method: Method, uri: Uri) -> HttpError {
+    HttpError::new(404, format!("Cannot {method} {}", uri.path()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::accepts_gzip;
+
+    #[test]
+    fn reads_accept_encoding_as_the_nestjs_api_did() {
+        assert!(accepts_gzip(Some("gzip, deflate, br")));
+        assert!(accepts_gzip(Some("*")));
+        assert!(!accepts_gzip(Some("gzip;q=0")));
+        assert!(!accepts_gzip(Some("gzip; q=0.000")));
+        assert!(accepts_gzip(Some("gzip;q=0.5")));
+        assert!(!accepts_gzip(Some("identity")));
+        assert!(!accepts_gzip(None));
+    }
+}

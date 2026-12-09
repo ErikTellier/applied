@@ -1,0 +1,296 @@
+// The board's tables (docs/specs/board-tiles.md and docs/specs/brick.md, Database), ported from
+// apps/api's board.schema.int-spec.ts to SQLite: a brick's cell follows its top-left corner (the
+// server writes it, where PostgreSQL generated it), a cell's bricks are read through the index in
+// id order, a brick keeps within its limits, the board holds one row at most, its versions never
+// repeat, and the preview atlas is one row at most. Then the server's start: a new file migrated
+// and given an empty board, a file opened again kept as it was.
+
+mod common;
+
+use applied_contracts::change::parse_changes;
+use applied_server::changes::save_changes;
+use applied_server::db::{MIGRATIONS, board_version};
+use applied_server::http::App;
+use applied_server::seed::generate_bricks;
+use applied_server::store::{ensure_board, replace_bricks};
+use common::{TempBoard, describe, serve};
+use rusqlite::Connection;
+use serde_json::json;
+
+// A board row, its version given
+const BOARD_ROW: &str = "INSERT INTO board (id, version, count, min_x, min_y, max_x, max_y) VALUES (1, 1, 1, 0, 0, 40, 40)";
+
+fn refused(connection: &Connection, sql: &str) -> String {
+    connection
+        .execute(sql, [])
+        .err()
+        .unwrap_or_else(|| panic!("not refused: {sql}"))
+        .to_string()
+}
+
+#[test]
+fn puts_a_brick_in_the_cell_of_its_top_left_corner_2048_units_a_side() {
+    let board = TempBoard::new();
+    let mut connection = board.migrated();
+    replace_bricks(&mut connection, &generate_bricks(0, 1), &[], &mut |_, _| {}).expect("seed");
+    let version = board_version(&connection).expect("read").expect("a board");
+    let xs = [0.0, 2047.5, 2048.0, 4096.25, -0.5, -2048.0, -2048.5];
+    let changes: Vec<_> = xs
+        .iter()
+        .enumerate()
+        .map(|(i, x)| {
+            json!({ "op": "create", "ref": i.to_string(), "brick": {
+                "x": x, "y": 5000, "width": 40, "height": 40, "fill": 0, "border": 1,
+                "dashed": false, "text": "", "textSize": 1,
+            } })
+        })
+        .collect();
+    let changes = parse_changes(&json!({ "changes": changes })).expect("a batch");
+
+    save_changes(&mut connection, version, &changes).expect("saved");
+
+    let rows: Vec<(f64, i64, i64)> = connection
+        .prepare("SELECT x, cell_x, cell_y FROM brick ORDER BY id")
+        .expect("prepare")
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .expect("query")
+        .collect::<Result<_, _>>()
+        .expect("rows");
+    let cells: Vec<(f64, i64)> = rows.iter().map(|row| (row.0, row.1)).collect();
+
+    assert_eq!(
+        cells,
+        [
+            (0.0, 0),
+            (2047.5, 0),
+            (2048.0, 1),
+            (4096.25, 2),
+            (-0.5, -1),
+            (-2048.0, -1),
+            (-2048.5, -2)
+        ]
+    );
+    assert!(rows.iter().all(|row| row.2 == 2));
+
+    // A move takes the brick to its new cell
+    let moved = parse_changes(&json!({ "changes": [
+        { "op": "update", "id": 1, "fields": { "x": 6200, "y": -10 } },
+    ] }))
+    .expect("a batch");
+    save_changes(&mut connection, version, &moved).expect("saved");
+    let cell: (i64, i64) = connection
+        .query_row("SELECT cell_x, cell_y FROM brick WHERE id = 1", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .expect("a cell");
+    assert_eq!(cell, (3, -1));
+}
+
+#[test]
+fn reads_a_cells_bricks_through_the_cell_index_in_id_order() {
+    let board = TempBoard::new();
+    let connection = board.migrated();
+    connection
+        .execute_batch(
+            "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 9999)
+             INSERT INTO brick (x, y, width, height, fill, border, dashed, text, text_size, cell_x, cell_y)
+             SELECT (i % 100) * 500, (i / 100) * 500, 40, 40, 0, 1, 0, '', 1,
+                    ((i % 100) * 500) / 2048, ((i / 100) * 500) / 2048
+             FROM n;
+             ANALYZE;",
+        )
+        .expect("bricks");
+
+    let plan: Vec<String> = connection
+        .prepare(
+            "EXPLAIN QUERY PLAN SELECT id FROM brick WHERE cell_y = 3 AND cell_x = 4 ORDER BY id",
+        )
+        .expect("prepare")
+        .query_map([], |row| row.get::<_, String>(3))
+        .expect("query")
+        .collect::<Result<_, _>>()
+        .expect("plan");
+    let plan = plan.join("\n");
+
+    assert!(plan.contains("brick_cell_idx"), "{plan}");
+    assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+}
+
+#[test]
+fn keeps_within_a_bricks_limits() {
+    let board = TempBoard::new();
+    let connection = board.migrated();
+    let insert = |column: &str, value: &str| {
+        let mut values = [
+            ("x", "0"),
+            ("y", "0"),
+            ("width", "40"),
+            ("height", "2047"),
+            ("fill", "7"),
+            ("border", "2"),
+            ("dashed", "1"),
+            ("text", "(SELECT replace(printf('%.500c', 'x'), 'x', 'é'))"),
+            ("text_size", "3"),
+            ("cell_x", "0"),
+            ("cell_y", "0"),
+        ];
+        for pair in &mut values {
+            if pair.0 == column {
+                pair.1 = value;
+            }
+        }
+        let columns: Vec<&str> = values.iter().map(|pair| pair.0).collect();
+        let values: Vec<&str> = values.iter().map(|pair| pair.1).collect();
+
+        format!(
+            "INSERT INTO brick ({}) VALUES ({})",
+            columns.join(", "),
+            values.join(", ")
+        )
+    };
+
+    connection
+        .execute(&insert("x", "0"), [])
+        .expect("a brick at its limits");
+    let text: String = connection
+        .query_row("SELECT text FROM brick", [], |row| row.get(0))
+        .expect("text");
+    assert_eq!(text.chars().count(), 500);
+
+    for (column, value, check) in [
+        ("width", "39.9", "width BETWEEN 40 AND 2047"),
+        ("height", "2048", "height BETWEEN 40 AND 2047"),
+        ("fill", "8", "fill BETWEEN 0 AND 7"),
+        ("border", "3", "border BETWEEN 0 AND 2"),
+        ("dashed", "2", "dashed IN (0, 1)"),
+        ("text", "printf('%.501c', 'a')", "length(text) <= 500"),
+        ("text_size", "-1", "text_size BETWEEN 0 AND 3"),
+    ] {
+        let message = refused(&connection, &insert(column, value));
+        assert!(message.contains(check), "{column}: {message}");
+    }
+}
+
+#[test]
+fn holds_one_board_row_at_most_never_a_negative_count() {
+    let board = TempBoard::new();
+    let connection = board.migrated();
+    connection.execute(BOARD_ROW, []).expect("a board");
+
+    assert!(refused(&connection, BOARD_ROW).contains("UNIQUE constraint failed: board.id"));
+    assert!(
+        refused(
+            &connection,
+            "INSERT INTO board (id, version, count, min_x, min_y, max_x, max_y) VALUES (2, 2, 1, 0, 0, 40, 40)"
+        )
+        .contains("id = 1")
+    );
+    connection.execute("DELETE FROM board", []).expect("delete");
+    assert!(
+        refused(
+            &connection,
+            "INSERT INTO board (id, version, count, min_x, min_y, max_x, max_y) VALUES (1, 1, -1, 0, 0, 0, 0)"
+        )
+        .contains("count >= 0")
+    );
+    assert!(
+        refused(
+            &connection,
+            "INSERT INTO board (id, version, count, min_x, min_y, max_x, max_y, title) VALUES (1, 1, 0, 0, 0, 0, 0, '')"
+        )
+        .contains("length(title)")
+    );
+}
+
+#[test]
+fn never_gives_a_version_twice_even_once_emptied() {
+    let board = TempBoard::new();
+    let mut connection = board.migrated();
+    ensure_board(&mut connection).expect("a board");
+    let first = board_version(&connection).expect("read").expect("a board");
+
+    connection.execute("DELETE FROM board", []).expect("delete");
+    ensure_board(&mut connection).expect("a board");
+    let second = board_version(&connection).expect("read").expect("a board");
+
+    assert!(second > first);
+}
+
+#[test]
+fn holds_one_preview_atlas_at_most_of_one_tile_at_least() {
+    let board = TempBoard::new();
+    let connection = board.migrated();
+    let preview = "INSERT INTO board_preview (id, cx, cy, columns, rows, png) VALUES (1, 0, 0, 2, 2, x'89504e47')";
+
+    connection.execute(preview, []).expect("a preview");
+
+    assert!(refused(&connection, preview).contains("UNIQUE constraint failed: board_preview.id"));
+    assert!(
+        refused(
+            &connection,
+            "INSERT INTO board_preview (id, cx, cy, columns, rows, png) VALUES (0, 0, 0, 2, 2, x'00')"
+        )
+        .contains("id = 1")
+    );
+    connection
+        .execute("DELETE FROM board_preview", [])
+        .expect("delete");
+    assert!(
+        refused(
+            &connection,
+            "INSERT INTO board_preview (id, cx, cy, columns, rows, png) VALUES (1, 0, 0, 0, 1, x'00')"
+        )
+        .contains("columns > 0")
+    );
+}
+
+#[test]
+fn starts_on_a_new_file_migrated_with_an_empty_board_and_keeps_it_when_opened_again() {
+    let board = TempBoard::new();
+    let mut first = None;
+
+    serve(&board, async |app| {
+        let body = describe(&app).await;
+        assert_eq!(body["count"], json!(0));
+        assert_eq!(body["title"], json!("Tableau sans titre"));
+        assert_eq!(body["chunks"], json!([]));
+        first = body["version"].as_i64();
+    });
+
+    // Opened again: migrated already, its board kept
+    serve(&board, async |app| {
+        assert_eq!(describe(&app).await["version"].as_i64(), first);
+    });
+
+    let applied: Vec<String> = board
+        .connect()
+        .prepare("SELECT name FROM schema_migrations ORDER BY version")
+        .expect("prepare")
+        .query_map([], |row| row.get(0))
+        .expect("query")
+        .collect::<Result<_, _>>()
+        .expect("names");
+    let expected: Vec<&str> = MIGRATIONS.iter().map(|migration| migration.0).collect();
+    assert_eq!(applied, expected);
+}
+
+#[test]
+fn refuses_to_start_on_a_file_whose_applied_migration_was_edited() {
+    let board = TempBoard::new();
+    let connection = board.migrated();
+    connection
+        .execute("UPDATE schema_migrations SET checksum = 'edited'", [])
+        .expect("edited");
+    drop(connection);
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let opened = runtime.block_on(async { App::open(&board.path).map(|_| ()) });
+    drop(runtime);
+
+    let message = opened.expect_err("refused").to_string();
+    assert!(message.contains("was edited"), "{message}");
+}

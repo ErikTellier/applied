@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "build": "nest build",
-    "dev": "nest start --watch",
+    "dev:nest": "nest start --watch",
     "lint": "eslint . --max-warnings=0",
     "seed": "node dist/seed.js",
     "start": "nest start",

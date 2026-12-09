@@ -37,16 +37,16 @@ interface Brick {
 // CLEARANCE units clear of every other
 async function aloneBrick(): Promise<Brick> {
   const [brick] = await query<Brick>(
-    `SELECT b.x::float8 AS x, b.y::float8 AS y, b.width::float8 AS width,
-            b.height::float8 AS height, b.fill, b.text
-       FROM public.brick b
+    `SELECT b.x, b.y, b.width,
+            b.height, b.fill, b.text
+       FROM brick b
       WHERE b.border = 2 AND NOT b.dashed AND b.fill >= 2 AND b.text_size >= 1
         AND b.width >= 160 AND b.text <> ''
         AND NOT EXISTS (
-          SELECT 1 FROM public.brick o
+          SELECT 1 FROM brick o
            WHERE o.id <> b.id
-             AND o.x < b.x + b.width + $1 AND o.x + o.width > b.x - $1
-             AND o.y < b.y + b.height + $1 AND o.y + o.height > b.y - $1)
+             AND o.x < b.x + b.width + ?1 AND o.x + o.width > b.x - ?1
+             AND o.y < b.y + b.height + ?1 AND o.y + o.height > b.y - ?1)
       ORDER BY b.id
       LIMIT 1`,
     [CLEARANCE],
@@ -64,8 +64,8 @@ async function aloneBrick(): Promise<Brick> {
 // board fits in one chunk: a later id is a later rank
 async function coveringBrick(): Promise<Brick> {
   const [brick] = await query<Brick>(
-    `WITH b AS (SELECT id, x::float8 AS x, y::float8 AS y, width::float8 AS width,
-                       height::float8 AS height, fill, text, text_size FROM public.brick)
+    `WITH b AS (SELECT id, x, y, width,
+                       height, fill, text, text_size FROM brick)
      SELECT o.x, o.y, o.width, o.height, o.fill, o.text
        FROM b a JOIN b o ON o.id > a.id
       WHERE a.text <> '' AND a.text_size >= 2 AND o.width >= 120
@@ -75,7 +75,7 @@ async function coveringBrick(): Promise<Brick> {
           SELECT 1 FROM b t
            WHERE t.id > o.id
              AND t.x < o.x + o.width AND t.x + t.width > o.x
-             AND t.y < o.y + $1 AND t.y + t.height > o.y)
+             AND t.y < o.y + ?1 AND t.y + t.height > o.y)
       ORDER BY o.id
       LIMIT 1`,
     [TOP_BAND],

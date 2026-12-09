@@ -1,0 +1,2813 @@
+[
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0
+          }
+        },
+        {
+          "op": "update",
+          "id": 7,
+          "fields": {
+            "width": 2047,
+            "text": ""
+          }
+        },
+        {
+          "op": "delete",
+          "id": 8
+        },
+        {
+          "op": "create",
+          "kind": "arrow",
+          "ref": "r",
+          "arrow": {
+            "start": {
+              "brick": "a",
+              "side": 1,
+              "at": 0.5,
+              "x": 220,
+              "y": -20
+            },
+            "end": {
+              "brick": 12,
+              "side": 3,
+              "at": 0.25,
+              "x": 400.004,
+              "y": 15
+            },
+            "width": 1,
+            "dashed": false,
+            "heads": 2,
+            "bends": [300, -20, 300, 15]
+          }
+        },
+        {
+          "op": "update",
+          "kind": "arrow",
+          "id": 3,
+          "fields": {
+            "bends": [],
+            "heads": 3
+          }
+        },
+        {
+          "op": "update",
+          "kind": "arrow",
+          "id": 4,
+          "fields": {
+            "end": {
+              "brick": null,
+              "side": 3,
+              "at": 0.25,
+              "x": 400.004,
+              "y": 15
+            }
+          }
+        },
+        {
+          "op": "delete",
+          "kind": "arrow",
+          "id": 5
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "create",
+        "ref": "a",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 120,
+          "height": 60,
+          "fill": 2,
+          "border": 1,
+          "dashed": false,
+          "text": "Requête",
+          "textSize": 0
+        }
+      },
+      {
+        "op": "update",
+        "id": 7,
+        "fields": {
+          "width": 2047,
+          "text": ""
+        }
+      },
+      {
+        "op": "delete",
+        "id": 8
+      },
+      {
+        "op": "create",
+        "kind": "arrow",
+        "ref": "r",
+        "arrow": {
+          "start": {
+            "brick": "a",
+            "side": 1,
+            "at": 0.5,
+            "x": 220,
+            "y": -20
+          },
+          "end": {
+            "brick": 12,
+            "side": 3,
+            "at": 0.25,
+            "x": 400,
+            "y": 15
+          },
+          "width": 1,
+          "dashed": false,
+          "heads": 2,
+          "bends": [300, -20, 300, 15]
+        }
+      },
+      {
+        "op": "update",
+        "kind": "arrow",
+        "id": 3,
+        "fields": {
+          "heads": 3,
+          "bends": []
+        }
+      },
+      {
+        "op": "update",
+        "kind": "arrow",
+        "id": 4,
+        "fields": {
+          "end": {
+            "brick": null,
+            "side": 3,
+            "at": 0.25,
+            "x": 400,
+            "y": 15
+          }
+        }
+      },
+      {
+        "op": "delete",
+        "kind": "arrow",
+        "id": 5
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "width": 39
+          }
+        }
+      ]
+    },
+    "error": "0.fields.width: not within 40 and 2047"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "height": 2048
+          }
+        }
+      ]
+    },
+    "error": "0.fields.height: not within 40 and 2047"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "fill": 8
+          }
+        }
+      ]
+    },
+    "error": "0.fields.fill: not an integer from 0 to 7"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "border": 1.5
+          }
+        }
+      ]
+    },
+    "error": "0.fields.border: not an integer from 0 to 2"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "x": 262144
+          }
+        }
+      ]
+    },
+    "error": "0.fields.x: not within -262144 and 260097"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "x": -262144
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "x": -262144
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "x": "12"
+          }
+        }
+      ]
+    },
+    "error": "0.fields.x: not a number"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    "error": "0.fields.text: longer than 500 characters"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "text": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "text": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "text": "🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑"
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "text": "🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑"
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "colour": 1
+          }
+        }
+      ]
+    },
+    "error": "0.fields.colour: unknown field"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {}
+        }
+      ]
+    },
+    "error": "0.fields: no field"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "dashed": 1
+          }
+        }
+      ]
+    },
+    "error": "0.fields.dashed: not a boolean"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "textSize": 4
+          }
+        }
+      ]
+    },
+    "error": "0.fields.textSize: not an integer from 0 to 3"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "move",
+          "id": 1
+        }
+      ]
+    },
+    "error": "0.op: not create, update or delete"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "textSize": 0
+          }
+        }
+      ]
+    },
+    "error": "0.brick.text: missing"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0
+          }
+        }
+      ]
+    },
+    "error": "0.ref: not a reference of 1 to 64 characters"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": 7,
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0
+          }
+        }
+      ]
+    },
+    "error": "0.ref: not a reference of 1 to 64 characters"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "delete",
+          "id": 0
+        }
+      ]
+    },
+    "error": "0.id: not a brick id"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "delete",
+          "id": 1.5
+        }
+      ]
+    },
+    "error": "0.id: not a brick id"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "delete",
+          "id": 1,
+          "extra": true
+        }
+      ]
+    },
+    "error": "0.extra: unknown field"
+  },
+  {
+    "body": {
+      "changes": []
+    },
+    "error": "changes: not 1 to 500 changes"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        },
+        {
+          "op": "delete",
+          "id": 1
+        }
+      ]
+    },
+    "error": "changes: not 1 to 500 changes"
+  },
+  {
+    "body": {
+      "changes": "none"
+    },
+    "error": "changes: not a list"
+  },
+  {
+    "body": null,
+    "error": "changes: not a list"
+  },
+  {
+    "body": [],
+    "error": "changes: not a list"
+  },
+  {
+    "body": {
+      "changes": [null]
+    },
+    "error": "0: not an object"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "kind": "brick",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0
+          }
+        }
+      ]
+    },
+    "error": "0.kind: not arrow"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "kind": "arrow",
+          "ref": "r",
+          "arrow": {
+            "start": {
+              "brick": "a",
+              "side": 1,
+              "at": 0.5,
+              "x": 220,
+              "y": -20
+            },
+            "end": {
+              "brick": 12,
+              "side": 3,
+              "at": 0.25,
+              "x": 400.004,
+              "y": 15
+            },
+            "width": 3,
+            "dashed": false,
+            "heads": 2,
+            "bends": [300, -20, 300, 15]
+          }
+        }
+      ]
+    },
+    "error": "0.arrow.width: not 1 or 2"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "kind": "arrow",
+          "ref": "r",
+          "arrow": {
+            "start": {
+              "brick": "a",
+              "side": 1,
+              "at": 0.5,
+              "x": 220,
+              "y": -20
+            },
+            "end": {
+              "brick": 12,
+              "side": 3,
+              "at": 0.25,
+              "x": 400.004,
+              "y": 15
+            },
+            "width": 1,
+            "dashed": false,
+            "heads": 4,
+            "bends": [300, -20, 300, 15]
+          }
+        }
+      ]
+    },
+    "error": "0.arrow.heads: not an integer from 0 to 3"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "kind": "arrow",
+          "ref": "r",
+          "arrow": {
+            "start": {
+              "brick": "a",
+              "side": 1,
+              "at": 0.5,
+              "x": 220,
+              "y": -20
+            },
+            "end": {
+              "brick": 12,
+              "side": 3,
+              "at": 0.25,
+              "x": 400.004,
+              "y": 15
+            },
+            "width": 1,
+            "dashed": false,
+            "heads": 2,
+            "bends": [1, 2, 3]
+          }
+        }
+      ]
+    },
+    "error": "0.arrow.bends: not a list of x, y pairs, 16 at most"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "kind": "arrow",
+          "ref": "r",
+          "arrow": {
+            "start": {
+              "brick": "a",
+              "side": 1,
+              "at": 0.5,
+              "x": 220,
+              "y": -20
+            },
+            "end": {
+              "brick": 12,
+              "side": 3,
+              "at": 0.25,
+              "x": 400.004,
+              "y": 15
+            },
+            "width": 1,
+            "dashed": false,
+            "heads": 2,
+            "bends": [
+              1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+              1, 1, 1, 1, 1
+            ]
+          }
+        }
+      ]
+    },
+    "error": "0.arrow.bends: not a list of x, y pairs, 16 at most"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "kind": "arrow",
+          "ref": "r",
+          "arrow": {
+            "start": {
+              "brick": "a",
+              "side": 4,
+              "at": 0.5,
+              "x": 220,
+              "y": -20
+            },
+            "end": {
+              "brick": 12,
+              "side": 3,
+              "at": 0.25,
+              "x": 400.004,
+              "y": 15
+            },
+            "width": 1,
+            "dashed": false,
+            "heads": 2,
+            "bends": [300, -20, 300, 15]
+          }
+        }
+      ]
+    },
+    "error": "0.arrow.start.side: not an integer from 0 to 3"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "kind": "arrow",
+          "ref": "r",
+          "arrow": {
+            "start": {
+              "brick": "a",
+              "side": 1,
+              "at": 1.5,
+              "x": 220,
+              "y": -20
+            },
+            "end": {
+              "brick": 12,
+              "side": 3,
+              "at": 0.25,
+              "x": 400.004,
+              "y": 15
+            },
+            "width": 1,
+            "dashed": false,
+            "heads": 2,
+            "bends": [300, -20, 300, 15]
+          }
+        }
+      ]
+    },
+    "error": "0.arrow.start.at: not a number from 0 to 1"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "kind": "arrow",
+          "ref": "r",
+          "arrow": {
+            "start": {
+              "brick": "a",
+              "side": 1,
+              "at": 0.5,
+              "x": 220,
+              "y": -20
+            },
+            "end": {
+              "brick": 0,
+              "side": 3,
+              "at": 0.25,
+              "x": 400.004,
+              "y": 15
+            },
+            "width": 1,
+            "dashed": false,
+            "heads": 2,
+            "bends": [300, -20, 300, 15]
+          }
+        }
+      ]
+    },
+    "error": "0.arrow.end.brick: not a brick id"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "kind": "arrow",
+          "id": 1,
+          "fields": {}
+        }
+      ]
+    },
+    "error": "0.fields: no field"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "kind": "arrow",
+          "id": 1,
+          "fields": {
+            "dashed": "no"
+          }
+        }
+      ]
+    },
+    "error": "0.fields.dashed: not a boolean"
+  }
+]

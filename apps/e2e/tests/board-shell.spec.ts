@@ -52,9 +52,9 @@ async function bricksTexted(
     width: number;
     height: number;
   }>(
-    `SELECT id::integer AS id, text, x::float8 AS x, y::float8 AS y,
-            width::float8 AS width, height::float8 AS height
-       FROM public.brick WHERE text = ANY($1)`,
+    `SELECT id, text, x, y,
+            width, height
+       FROM brick WHERE text IN (SELECT value FROM json_each(?1))`,
     [texts],
   );
 
@@ -275,9 +275,7 @@ test('says "Hors ligne" while the API cannot be reached, then saves the changes'
     // Back: the change saved
     await page.unroute('**/v1/**');
     await expect(savedState(page)).toHaveText('Enregistré', { timeout: 15_000 });
-    const [row] = await query<{ text: string }>('SELECT text FROM public.brick WHERE id = $1', [
-      id,
-    ]);
+    const [row] = await query<{ text: string }>('SELECT text FROM brick WHERE id = ?1', [id]);
     expect(row?.text).toBe('Hors ligne après');
   } finally {
     await page.unrouteAll();
@@ -309,7 +307,7 @@ test.describe('an empty board', () => {
     await savedChanges(page);
 
     const [row] = await query<{ count: number; text: string }>(
-      'SELECT count(*)::integer AS count, max(text) AS text FROM public.brick',
+      'SELECT count(*) AS count, max(text) AS text FROM brick',
       [],
     );
     expect(row).toEqual({ count: 1, text: 'Première' });

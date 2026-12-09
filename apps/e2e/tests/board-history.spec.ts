@@ -55,8 +55,8 @@ const same = (brick: State | undefined, state: State): boolean =>
 // The bricks saved within a rectangle of the board
 async function savedWithin(x: number, y: number, width: number, height: number): Promise<Row[]> {
   return query<Row>(
-    `SELECT id::integer AS id, x::float8 AS x, y::float8 AS y, fill, text FROM public.brick
-      WHERE x >= $1 AND x < $2 AND y >= $3 AND y < $4 ORDER BY id`,
+    `SELECT id, x, y, fill, text FROM brick
+      WHERE x >= ?1 AND x < ?2 AND y >= ?3 AND y < ?4 ORDER BY id`,
     [x, x + width, y, y + height],
   );
 }
@@ -277,9 +277,9 @@ test('leaves Ctrl+Z to an open text, then undoes the whole text once closed', as
     await page.keyboard.press('Control+z');
     expect((await fieldsOn(page, id))?.text).toBe('Avant');
     await savedChanges(page);
-    expect(
-      await query<{ text: string }>('SELECT text FROM public.brick WHERE id = $1', [id]),
-    ).toEqual([{ text: 'Avant' }]);
+    expect(await query<{ text: string }>('SELECT text FROM brick WHERE id = ?1', [id])).toEqual([
+      { text: 'Avant' },
+    ]);
   } finally {
     await remove(page, [id]);
   }

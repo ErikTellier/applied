@@ -1,0 +1,187 @@
+// The SQLite file of a board (docs/specs/tauri-rust-sqlite.md, Key functionality 4): opened with
+// the same settings everywhere (WAL, so the bakes read while a batch writes; a wait on a lock
+// rather than an error), and migrated at the start. The migrations are the SQL files of
+// migrations/, built into the binary; schema_migrations records each one applied with its
+// checksum, so an applied file edited or missing, or a new one older than the last applied, stops
+// the start, as apps/api's migrations did.
+
+use std::path::Path;
+
+use rusqlite::{Connection, OptionalExtension, params};
+use sha2::{Digest, Sha256};
+
+/// The migrations, in their order: their file name and their SQL.
+pub const MIGRATIONS: &[(&str, &str)] = &[(
+    "20261210000000_create_board.sql",
+    include_str!("../migrations/20261210000000_create_board.sql"),
+)];
+
+// How long a statement waits for another connection's lock, in ms: a seed of a million bricks
+// holds the write lock some seconds
+const BUSY_TIMEOUT_MS: u32 = 60_000;
+
+/// DbError
+///
+/// Usage:  what went wrong with the database, said in words.
+pub type DbError = Box<dyn std::error::Error + Send + Sync>;
+
+/// open
+///
+/// Args:    path: the board's file, created when missing
+/// Returns: a connection with the board's settings
+pub fn open(path: &Path) -> Result<Connection, DbError> {
+    // A board's first run: its folder made too
+    if let Some(folder) = path
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(folder)?;
+    }
+
+    let connection = Connection::open(path)?;
+    connection.pragma_update(None, "journal_mode", "WAL")?;
+    connection.pragma_update(None, "synchronous", "NORMAL")?;
+    connection.pragma_update(None, "busy_timeout", BUSY_TIMEOUT_MS)?;
+    connection.pragma_update(None, "cache_size", -64_000)?;
+
+    Ok(connection)
+}
+
+/// migrate
+///
+/// Args:    connection: an open connection
+/// Returns: once every migration is applied, each in its own transaction; an error when the
+/// applied ones do not match the files
+pub fn migrate(connection: &mut Connection) -> Result<(), DbError> {
+    migrate_with(connection, MIGRATIONS)
+}
+
+/// migrate_with
+///
+/// Args:    connection; migrations: name and SQL, in order
+/// Returns: as migrate, for these migrations (the tests give their own)
+pub fn migrate_with(
+    connection: &mut Connection,
+    migrations: &[(&str, &str)],
+) -> Result<(), DbError> {
+    connection.execute_batch(
+        "CREATE TABLE IF NOT EXISTS schema_migrations (
+           version  INTEGER PRIMARY KEY,
+           name     TEXT NOT NULL,
+           checksum TEXT NOT NULL,
+           applied  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+         )",
+    )?;
+    let transaction =
+        connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let applied: Vec<(i64, String, String)> = transaction
+        .prepare("SELECT version, name, checksum FROM schema_migrations ORDER BY version")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut checked = Vec::with_capacity(migrations.len());
+
+    for (name, sql) in migrations {
+        checked.push((version_of(name)?, *name, *sql, checksum(sql)));
+    }
+
+    for (version, name, sum) in &applied {
+        match checked.iter().find(|migration| migration.0 == *version) {
+            None => return Err(format!("The applied migration {name} is missing.").into()),
+            Some(migration) if migration.3 != *sum => {
+                return Err(format!("The applied migration {name} was edited.").into());
+            }
+            Some(_) => {}
+        }
+    }
+
+    let last = applied.last().map_or(0, |migration| migration.0);
+
+    for (version, name, sql, sum) in &checked {
+        if applied.iter().any(|migration| migration.0 == *version) {
+            continue;
+        }
+
+        if *version < last {
+            return Err(format!("The migration {name} is older than the last applied.").into());
+        }
+
+        transaction.execute_batch(sql)?;
+        transaction.execute(
+            "INSERT INTO schema_migrations (version, name, checksum) VALUES (?1, ?2, ?3)",
+            params![version, name, sum],
+        )?;
+    }
+
+    transaction.commit()?;
+
+    Ok(())
+}
+
+/// next_value
+///
+/// Args:    connection: in a write transaction; key: a counter of meta
+/// Returns: the counter plus one, written
+pub fn next_value(connection: &Connection, key: &str) -> Result<i64, DbError> {
+    Ok(connection.query_row(
+        "UPDATE meta SET value = value + 1 WHERE key = ?1 RETURNING value",
+        [key],
+        |row| row.get(0),
+    )?)
+}
+
+/// board_version
+///
+/// Args:    connection
+/// Returns: the board's version, None when there is no board
+pub fn board_version(connection: &Connection) -> Result<Option<i64>, DbError> {
+    Ok(connection
+        .query_row("SELECT version FROM board", [], |row| row.get(0))
+        .optional()?)
+}
+
+// The version of a file name: its 14-digit timestamp
+fn version_of(name: &str) -> Result<i64, DbError> {
+    let digits = name
+        .get(0..14)
+        .filter(|digits| digits.bytes().all(|b| b.is_ascii_digit()));
+
+    match (digits, name.as_bytes().get(14), name.ends_with(".sql")) {
+        (Some(digits), Some(b'_'), true) => Ok(digits.parse()?),
+        _ => Err(format!("Not a migration's name: {name}").into()),
+    }
+}
+
+fn checksum(sql: &str) -> String {
+    Sha256::digest(sql.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrates_once_and_refuses_an_edited_migration() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        let first = [("20260101000000_one.sql", "CREATE TABLE one (a INTEGER);")];
+        migrate_with(&mut connection, &first).unwrap();
+        migrate_with(&mut connection, &first).unwrap();
+        let edited = [("20260101000000_one.sql", "CREATE TABLE one (b INTEGER);")];
+        assert!(migrate_with(&mut connection, &edited).is_err());
+        let older = [
+            ("20250101000000_zero.sql", "SELECT 1;"),
+            ("20260101000000_one.sql", "CREATE TABLE one (a INTEGER);"),
+        ];
+        assert!(migrate_with(&mut connection, &older).is_err());
+        assert!(migrate_with(&mut connection, &[]).is_err());
+    }
+
+    #[test]
+    fn applies_the_board_schema() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        migrate(&mut connection).unwrap();
+        assert_eq!(next_value(&connection, "board_version").unwrap(), 1);
+    }
+}

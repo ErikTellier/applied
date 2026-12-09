@@ -1,0 +1,32 @@
+# The board's server on SQLite (docs/specs/tauri-rust-sqlite.md): the HTTP API, the store, the
+# change log, the bakers, the seed and the migrations. A library (the desktop app starts it) and a
+# binary (development, the end-to-end stands, the bench).
+[package]
+name = "applied-server"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "applied-server"
+path = "src/main.rs"
+
+[dependencies]
+applied-contracts = { path = "../applied-contracts" }
+axum = "0.8"
+crc32fast = "1"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
+
+[lints]
+workspace = true

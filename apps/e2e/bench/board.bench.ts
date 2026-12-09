@@ -920,8 +920,8 @@ interface Editor {
  */
 async function nearestBricks(on: Stand, x: number, y: number, count: number): Promise<Placed[]> {
   return query<Placed>(
-    `SELECT id::integer AS id, x::float8 AS x, y::float8 AS y FROM public.brick
-      ORDER BY (x - $1) ^ 2 + (y - $2) ^ 2 LIMIT $3`,
+    `SELECT id, x, y FROM brick
+      ORDER BY (x - ?1) * (x - ?1) + (y - ?2) * (y - ?2) LIMIT ?3`,
     [x, y, count],
     on.database,
   );

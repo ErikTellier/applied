@@ -22,7 +22,7 @@
     "format:check": "prettier --cache --check .",
     "infra": "docker compose up -d --wait",
     "infra:down": "docker compose down",
-    "seed": "node scripts/bootstrap.mjs && turbo run build --filter=@applied/api && pnpm --filter @applied/api seed"
+    "seed": "pnpm --filter @applied/server seed"
   },
   "devDependencies": {
     "prettier": "^3.10.1",

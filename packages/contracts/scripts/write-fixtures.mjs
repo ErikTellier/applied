@@ -1,0 +1,235 @@
+// Writes the shared fixtures of the formats (docs/specs/tauri-rust-sqlite.md, Layout): for each
+// case, the input and what the TypeScript contracts give for it (a chunk's or an arrows
+// snapshot's bytes, a batch of changes or a title checked, or the error's message). The
+// TypeScript tests (test/fixtures.spec.ts) and the Rust ones (crates/applied-contracts/tests)
+// check both sides against them, so neither drifts. Run after `pnpm build` of this package, when a
+// format changes on purpose: `pnpm --filter @applied/contracts fixtures`.
+import { Buffer } from 'node:buffer';
+import { writeFileSync } from 'node:fs';
+import { URL } from 'node:url';
+import { encodeArrows } from '../dist/board.arrow.js';
+import { allocateBricks } from '../dist/board.brick.js';
+import { parseChanges } from '../dist/board.change.js';
+import { encodeChunk } from '../dist/board.chunk.js';
+import { parseTitle } from '../dist/board.title.js';
+
+const FIXTURES = new URL('../fixtures/', import.meta.url);
+const base64 = (bytes) => Buffer.from(bytes).toString('base64');
+
+// A small seeded generator, so the fixtures are the same at every run
+function random(seed) {
+  let state = seed >>> 0;
+
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const TEXTS = ['', 'Requête', 'Clé 🔑 à part', 'a'.repeat(500), 'é'.repeat(500), 'Deux\nlignes'];
+
+// A chunk of `count` bricks at (cx, cy), drawn at random inside it
+function chunkCase(name, cx, cy, count, seed) {
+  const next = random(seed);
+  const size = 32768;
+  const rows = Array.from({ length: count }, (_, i) => ({
+    x: cx * size + Math.floor(next() * (size - 1) * 32) / 32 + (i % 3 === 0 ? 0.013 : 0),
+    y: cy * size + Math.floor(next() * (size - 1) * 32) / 32,
+    width: 40 + Math.floor(next() * 2007),
+    height: 40 + next() * 2007,
+    fill: Math.floor(next() * 6),
+    border: Math.floor(next() * 3),
+    dashed: next() < 0.3 ? 1 : 0,
+    textSize: Math.floor(next() * 4),
+    text: TEXTS[i % TEXTS.length],
+  }));
+  const bricks = allocateBricks(count);
+
+  rows.forEach((row, i) => {
+    for (const key of ['x', 'y', 'width', 'height', 'fill', 'border', 'dashed', 'textSize']) {
+      bricks[key][i] = row[key];
+    }
+
+    bricks.text[i] = row.text;
+  });
+  const ids = rows.map((_, i) => 1 + i * 7);
+
+  return { name, cx, cy, ids, bricks: rows, bytes: base64(encodeChunk(cx, cy, bricks, ids)) };
+}
+
+const chunks = [
+  chunkCase('one brick at the origin', 0, 0, 1, 1),
+  chunkCase('a negative chunk', -3, -1, 12, 2),
+  chunkCase('many bricks far away', 7, 5, 200, 3),
+];
+
+// Arrows between free points and bricks, with and without bends
+function arrowsCase(name, count, seed) {
+  const next = random(seed);
+  const point = () => Math.round((next() - 0.5) * 200000 * 32) / 32;
+  const end = () => ({
+    brick: next() < 0.3 ? null : 1 + Math.floor(next() * 100000),
+    side: Math.floor(next() * 4),
+    at: Math.round(next() * 1000) / 1000,
+    x: point(),
+    y: point(),
+  });
+  const arrows = Array.from({ length: count }, (_, i) => ({
+    start: end(),
+    end: end(),
+    width: 1 + Math.floor(next() * 2),
+    dashed: next() < 0.2,
+    heads: Math.floor(next() * 4),
+    bends: Array.from({ length: (i % 5) * 2 }, point),
+  }));
+  const ids = arrows.map((_, i) => 3 + i * 2);
+
+  return { name, ids, arrows, bytes: base64(encodeArrows(ids, arrows)) };
+}
+
+const arrows = [arrowsCase('no arrow', 0, 1), arrowsCase('arrows of every kind', 40, 2)];
+
+const brick = {
+  x: 100.01,
+  y: -50,
+  width: 120,
+  height: 60,
+  fill: 2,
+  border: 1,
+  dashed: false,
+  text: 'Requête',
+  textSize: 0,
+};
+const arrow = {
+  start: { brick: 'a', side: 1, at: 0.5, x: 220, y: -20 },
+  end: { brick: 12, side: 3, at: 0.25, x: 400.004, y: 15 },
+  width: 1,
+  dashed: false,
+  heads: 2,
+  bends: [300, -20, 300, 15],
+};
+const update = (fields) => ({ changes: [{ op: 'update', id: 1, fields }] });
+const bodies = [
+  {
+    changes: [
+      { op: 'create', ref: 'a', brick },
+      { op: 'update', id: 7, fields: { width: 2047, text: '' } },
+      { op: 'delete', id: 8 },
+      { op: 'create', kind: 'arrow', ref: 'r', arrow },
+      { op: 'update', kind: 'arrow', id: 3, fields: { bends: [], heads: 3 } },
+      { op: 'update', kind: 'arrow', id: 4, fields: { end: { ...arrow.end, brick: null } } },
+      { op: 'delete', kind: 'arrow', id: 5 },
+    ],
+  },
+  update({ width: 39 }),
+  update({ height: 2048 }),
+  update({ fill: 8 }),
+  update({ border: 1.5 }),
+  update({ x: 2 ** 18 }),
+  update({ x: -(2 ** 18) }),
+  update({ x: '12' }),
+  update({ text: 'a'.repeat(501) }),
+  update({ text: 'é'.repeat(500) }),
+  update({ text: '🔑'.repeat(251) }),
+  update({ colour: 1 }),
+  update({}),
+  update({ dashed: 1 }),
+  update({ textSize: 4 }),
+  { changes: [{ op: 'move', id: 1 }] },
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, text: undefined } }] },
+  { changes: [{ op: 'create', ref: '', brick }] },
+  { changes: [{ op: 'create', ref: 7, brick }] },
+  { changes: [{ op: 'delete', id: 0 }] },
+  { changes: [{ op: 'delete', id: 1.5 }] },
+  { changes: [{ op: 'delete', id: 1, extra: true }] },
+  { changes: [] },
+  { changes: Array.from({ length: 501 }, () => ({ op: 'delete', id: 1 })) },
+  { changes: 'none' },
+  null,
+  [],
+  { changes: [null] },
+  { changes: [{ op: 'create', kind: 'brick', ref: 'a', brick }] },
+  { changes: [{ op: 'create', kind: 'arrow', ref: 'r', arrow: { ...arrow, width: 3 } }] },
+  { changes: [{ op: 'create', kind: 'arrow', ref: 'r', arrow: { ...arrow, heads: 4 } }] },
+  {
+    changes: [{ op: 'create', kind: 'arrow', ref: 'r', arrow: { ...arrow, bends: [1, 2, 3] } }],
+  },
+  {
+    changes: [
+      {
+        op: 'create',
+        kind: 'arrow',
+        ref: 'r',
+        arrow: { ...arrow, bends: Array.from({ length: 34 }, () => 1) },
+      },
+    ],
+  },
+  {
+    changes: [
+      {
+        op: 'create',
+        kind: 'arrow',
+        ref: 'r',
+        arrow: { ...arrow, start: { ...arrow.start, side: 4 } },
+      },
+    ],
+  },
+  {
+    changes: [
+      {
+        op: 'create',
+        kind: 'arrow',
+        ref: 'r',
+        arrow: { ...arrow, start: { ...arrow.start, at: 1.5 } },
+      },
+    ],
+  },
+  {
+    changes: [
+      {
+        op: 'create',
+        kind: 'arrow',
+        ref: 'r',
+        arrow: { ...arrow, end: { ...arrow.end, brick: 0 } },
+      },
+    ],
+  },
+  { changes: [{ op: 'update', kind: 'arrow', id: 1, fields: {} }] },
+  { changes: [{ op: 'update', kind: 'arrow', id: 1, fields: { dashed: 'no' } }] },
+];
+
+// What a parser gives for a body as the JSON carries it, or its error's message
+function checked(parse, sent) {
+  const body = JSON.parse(JSON.stringify(sent));
+
+  try {
+    return { result: parse(body) };
+  } catch (error) {
+    return { error: error.message };
+  }
+}
+
+const changes = bodies.map((body) => ({
+  body: JSON.parse(JSON.stringify(body)),
+  ...checked(parseChanges, body),
+}));
+const titles = [
+  { title: 'Plan' },
+  { title: '  Espaces autour  ' },
+  { title: '' },
+  { title: '   ' },
+  { title: 'a'.repeat(100) },
+  { title: 'a'.repeat(101) },
+  { title: '🔑'.repeat(50) },
+  { title: 12 },
+  { name: 'Plan' },
+  null,
+].map((body) => ({ body, ...checked(parseTitle, body) }));
+
+for (const [name, cases] of Object.entries({ chunks, arrows, changes, titles })) {
+  writeFileSync(new URL(`${name}.json`, FIXTURES), `${JSON.stringify(cases, null, 2)}\n`);
+}

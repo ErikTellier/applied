@@ -1,0 +1,252 @@
+// The shared fixtures of the formats (packages/contracts/fixtures/, written from the TypeScript
+// contracts by scripts/write-fixtures.mjs): the Rust encoders and checks give the same bytes, the
+// same batches and the same errors, so the server and the front never drift apart.
+
+use applied_contracts::arrow::{ArrowEnd, ArrowFields, encode_arrows};
+use applied_contracts::brick::{Brick, Bricks};
+use applied_contracts::change::{BoardChange, BrickRef, parse_changes};
+use applied_contracts::chunk::{decode_chunk, encode_chunk};
+use applied_contracts::numbers::json_number;
+use applied_contracts::title::parse_title;
+use serde_json::{Map, Value, json};
+
+fn read(name: &str) -> Vec<Value> {
+    let path = format!(
+        "{}/../../packages/contracts/fixtures/{name}.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"));
+
+    match serde_json::from_str(&text) {
+        Ok(Value::Array(cases)) => cases,
+        _ => panic!("{path}: not a list of cases"),
+    }
+}
+
+// Standard base64, as Buffer writes it
+fn bytes_of(base64: &str) -> Vec<u8> {
+    let value = |c: u8| match c {
+        b'A'..=b'Z' => c - b'A',
+        b'a'..=b'z' => c - b'a' + 26,
+        b'0'..=b'9' => c - b'0' + 52,
+        b'+' => 62,
+        _ => 63,
+    };
+    let clean: Vec<u8> = base64.bytes().filter(|&c| c != b'=').collect();
+    let mut out = Vec::with_capacity(clean.len() * 3 / 4);
+
+    for group in clean.chunks(4) {
+        let mut bits = 0u32;
+
+        for (i, &c) in group.iter().enumerate() {
+            bits |= u32::from(value(c)) << (18 - 6 * i);
+        }
+
+        let bytes = bits.to_be_bytes();
+        out.extend_from_slice(&bytes[1..group.len()]);
+    }
+
+    out
+}
+
+fn number(value: &Value) -> f64 {
+    value
+        .as_f64()
+        .unwrap_or_else(|| panic!("not a number: {value}"))
+}
+
+fn small(value: &Value) -> u8 {
+    number(value) as u8
+}
+
+#[test]
+fn encodes_each_chunk_to_the_bytes_recorded() {
+    for fixture in read("chunks") {
+        let mut bricks = Bricks::default();
+
+        for row in fixture["bricks"].as_array().unwrap() {
+            bricks.push(&Brick {
+                x: number(&row["x"]) as f32,
+                y: number(&row["y"]) as f32,
+                width: number(&row["width"]) as f32,
+                height: number(&row["height"]) as f32,
+                fill: small(&row["fill"]),
+                border: small(&row["border"]),
+                dashed: small(&row["dashed"]),
+                text_size: small(&row["textSize"]),
+                text: row["text"].as_str().unwrap().to_owned(),
+            });
+        }
+
+        let ids: Vec<u64> = fixture["ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| id.as_u64().unwrap())
+            .collect();
+        let cx = fixture["cx"].as_i64().unwrap();
+        let cy = fixture["cy"].as_i64().unwrap();
+        let bytes = encode_chunk(cx, cy, &bricks, &ids).unwrap();
+
+        assert_eq!(
+            bytes,
+            bytes_of(fixture["bytes"].as_str().unwrap()),
+            "{}",
+            fixture["name"]
+        );
+        assert_eq!(
+            decode_chunk(&bytes).unwrap().ids,
+            ids,
+            "{}",
+            fixture["name"]
+        );
+    }
+}
+
+fn end_of(value: &Value) -> ArrowEnd {
+    ArrowEnd {
+        brick: value["brick"].as_u64(),
+        side: small(&value["side"]),
+        at: number(&value["at"]),
+        x: number(&value["x"]),
+        y: number(&value["y"]),
+    }
+}
+
+#[test]
+fn encodes_each_arrows_snapshot_to_the_bytes_recorded() {
+    for fixture in read("arrows") {
+        let ids: Vec<u64> = fixture["ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| id.as_u64().unwrap())
+            .collect();
+        let arrows: Vec<ArrowFields> = fixture["arrows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|arrow| ArrowFields {
+                start: end_of(&arrow["start"]),
+                end: end_of(&arrow["end"]),
+                width: small(&arrow["width"]),
+                dashed: arrow["dashed"].as_bool().unwrap(),
+                heads: small(&arrow["heads"]),
+                bends: arrow["bends"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(number)
+                    .collect(),
+            })
+            .collect();
+
+        assert_eq!(
+            encode_arrows(&ids, &arrows).unwrap(),
+            bytes_of(fixture["bytes"].as_str().unwrap()),
+            "{}",
+            fixture["name"]
+        );
+    }
+}
+
+// A change as the TypeScript parser gives it
+fn change_json(change: &BoardChange) -> Value {
+    let end = |end: &ArrowEnd<BrickRef>| {
+        let brick = match &end.brick {
+            BrickRef::None => Value::Null,
+            BrickRef::Id(id) => json!(id),
+            BrickRef::Ref(reference) => json!(reference),
+        };
+
+        json!({ "brick": brick, "side": end.side, "at": json_number(end.at), "x": json_number(end.x), "y": json_number(end.y) })
+    };
+    let bends = |bends: &[f64]| Value::Array(bends.iter().map(|&v| json_number(v)).collect());
+
+    match change {
+        BoardChange::CreateBrick { reference, brick } => json!({
+            "op": "create",
+            "ref": reference,
+            "brick": {
+                "x": json_number(brick.x), "y": json_number(brick.y),
+                "width": json_number(brick.width), "height": json_number(brick.height),
+                "fill": brick.fill, "border": brick.border, "dashed": brick.dashed,
+                "text": brick.text, "textSize": brick.text_size,
+            },
+        }),
+        BoardChange::UpdateBrick { id, fields } => {
+            let mut patch = Map::new();
+            let mut put = |name: &str, value: Option<Value>| {
+                if let Some(value) = value {
+                    patch.insert(name.into(), value);
+                }
+            };
+            put("x", fields.x.map(json_number));
+            put("y", fields.y.map(json_number));
+            put("width", fields.width.map(json_number));
+            put("height", fields.height.map(json_number));
+            put("fill", fields.fill.map(|v| json!(v)));
+            put("border", fields.border.map(|v| json!(v)));
+            put("dashed", fields.dashed.map(|v| json!(v)));
+            put("text", fields.text.as_ref().map(|v| json!(v)));
+            put("textSize", fields.text_size.map(|v| json!(v)));
+
+            json!({ "op": "update", "id": id, "fields": patch })
+        }
+        BoardChange::DeleteBrick { id } => json!({ "op": "delete", "id": id }),
+        BoardChange::CreateArrow { reference, arrow } => json!({
+            "op": "create",
+            "kind": "arrow",
+            "ref": reference,
+            "arrow": {
+                "start": end(&arrow.start), "end": end(&arrow.end), "width": arrow.width,
+                "dashed": arrow.dashed, "heads": arrow.heads, "bends": bends(&arrow.bends),
+            },
+        }),
+        BoardChange::UpdateArrow { id, fields } => {
+            let mut patch = Map::new();
+            let mut put = |name: &str, value: Option<Value>| {
+                if let Some(value) = value {
+                    patch.insert(name.into(), value);
+                }
+            };
+            put("start", fields.start.as_ref().map(end));
+            put("end", fields.end.as_ref().map(end));
+            put("width", fields.width.map(|v| json!(v)));
+            put("dashed", fields.dashed.map(|v| json!(v)));
+            put("heads", fields.heads.map(|v| json!(v)));
+            put("bends", fields.bends.as_deref().map(bends));
+
+            json!({ "op": "update", "kind": "arrow", "id": id, "fields": patch })
+        }
+        BoardChange::DeleteArrow { id } => json!({ "op": "delete", "kind": "arrow", "id": id }),
+    }
+}
+
+#[test]
+fn checks_each_batch_of_changes_as_recorded() {
+    for fixture in read("changes") {
+        let got = match parse_changes(&fixture["body"]) {
+            Ok(changes) => json!({ "result": changes.iter().map(change_json).collect::<Vec<_>>() }),
+            Err(error) => json!({ "error": error.0 }),
+        };
+        let mut expected = fixture.as_object().unwrap().clone();
+        expected.remove("body");
+
+        assert_eq!(got, Value::Object(expected), "body {}", fixture["body"]);
+    }
+}
+
+#[test]
+fn checks_each_title_as_recorded() {
+    for fixture in read("titles") {
+        let got = match parse_title(&fixture["body"]) {
+            Ok(title) => json!({ "result": title }),
+            Err(error) => json!({ "error": error }),
+        };
+        let mut expected = fixture.as_object().unwrap().clone();
+        expected.remove("body");
+
+        assert_eq!(got, Value::Object(expected), "body {}", fixture["body"]);
+    }
+}

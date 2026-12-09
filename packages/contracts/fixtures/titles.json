@@ -1,0 +1,60 @@
+[
+  {
+    "body": {
+      "title": "Plan"
+    },
+    "result": "Plan"
+  },
+  {
+    "body": {
+      "title": "  Espaces autour  "
+    },
+    "result": "Espaces autour"
+  },
+  {
+    "body": {
+      "title": ""
+    },
+    "error": "title: empty"
+  },
+  {
+    "body": {
+      "title": "   "
+    },
+    "error": "title: empty"
+  },
+  {
+    "body": {
+      "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "result": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+    "body": {
+      "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "error": "title: longer than 100 characters"
+  },
+  {
+    "body": {
+      "title": "🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑"
+    },
+    "result": "🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑"
+  },
+  {
+    "body": {
+      "title": 12
+    },
+    "error": "title: not a string"
+  },
+  {
+    "body": {
+      "name": "Plan"
+    },
+    "error": "title: not a string"
+  },
+  {
+    "body": null,
+    "error": "title: not a string"
+  }
+]

@@ -1,0 +1,405 @@
+// Baking the changes again (docs/specs/live-layer.md, API), as apps/api's board.rebake.ts did:
+// the chunks the changes after the last bake touched, read back and encoded as the seed encodes
+// them, written with the number of the last change they hold; then, less often, the preview's
+// tiles those changes covered painted again into the atlas (the whole atlas when none is
+// recorded, or the board outgrew it).
+//
+// SQLite has one writer, and a batch must never wait for a bake: so a bake reads in a snapshot (a
+// read transaction, which a batch does not block), computes off any lock, then writes what it
+// baked in one short write transaction, after checking that the board is still the version and
+// the bake it read. A batch saved meanwhile only adds to the log after the snapshot: the next
+// bake takes it. One bake at a time (the baker runs them in turn).
+
+use std::collections::{BTreeSet, HashMap};
+
+use applied_contracts::brick::Bricks;
+use applied_contracts::chunk::{CHUNK_CELLS, chunk_of};
+use applied_contracts::numbers::f32_stored;
+use rusqlite::{Connection, TransactionBehavior, params};
+
+use crate::arrows::bake_arrows;
+use crate::bake::{BakedChunk, BakedPreview, bake_chunk, bake_preview, patch_preview};
+use crate::db::DbError;
+
+/// ChunksBaked
+///
+/// Usage:  what bake_changes did: the last change now in the chunks, and the chunks written.
+#[derive(Debug, PartialEq)]
+pub struct ChunksBaked {
+    pub baked: i64,
+    pub chunks: usize,
+}
+
+// What a bake of the chunks read and computed in its snapshot
+struct ChunkBake {
+    version: i64,
+    baked: i64,
+    seq: i64,
+    chunks: Vec<((i64, i64), Option<BakedChunk>)>,
+    dirty: BTreeSet<(i64, i64)>,
+    count: i64,
+    bounds: Option<[f64; 4]>,
+    arrows: Option<(i64, Vec<u8>)>,
+}
+
+/// bake_changes
+///
+/// Args:    reader: a connection of its own for the snapshot; writer: the board's writing
+///          connection, taken only to write the result
+/// Returns: the chunks baked again (none when nothing changed); None without a board, or when
+/// the board changed under the bake (a seed: tried again later)
+pub fn bake_changes(
+    reader: &mut Connection,
+    writer: &std::sync::Mutex<Connection>,
+) -> Result<Option<ChunksBaked>, DbError> {
+    let Some(bake) = read_chunk_bake(reader)? else {
+        return Ok(None);
+    };
+
+    if bake.seq == bake.baked {
+        return Ok(Some(ChunksBaked {
+            baked: bake.baked,
+            chunks: 0,
+        }));
+    }
+
+    let mut writer = writer
+        .lock()
+        .map_err(|_| "The writer's lock is poisoned.")?;
+    let transaction = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let now: Option<(i64, i64)> = rusqlite::OptionalExtension::optional(transaction.query_row(
+        "SELECT version, baked FROM board",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ))?;
+
+    if now != Some((bake.version, bake.baked)) {
+        return Ok(None);
+    }
+
+    for ((cx, cy), chunk) in &bake.chunks {
+        match chunk {
+            Some(chunk) => transaction.execute(
+                "INSERT INTO board_chunk (cx, cy, count, bytes, rev) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (cy, cx) DO UPDATE SET count = ?3, bytes = ?4, rev = ?5",
+                params![cx, cy, chunk.count as i64, chunk.bytes, bake.seq],
+            )?,
+            None => transaction.execute(
+                "DELETE FROM board_chunk WHERE cx = ?1 AND cy = ?2",
+                params![cx, cy],
+            )?,
+        };
+    }
+
+    for (cx, cy) in &bake.dirty {
+        transaction.execute(
+            "INSERT OR IGNORE INTO board_preview_dirty (cx, cy) VALUES (?1, ?2)",
+            params![cx, cy],
+        )?;
+    }
+
+    // An empty board keeps the bounds it had
+    match bake.bounds {
+        Some(bounds) => transaction.execute(
+            "UPDATE board SET baked = ?1, count = ?2, min_x = ?3, min_y = ?4, max_x = ?5, max_y = ?6",
+            params![bake.seq, bake.count, f32_stored(bounds[0]), f32_stored(bounds[1]), f32_stored(bounds[2]), f32_stored(bounds[3])],
+        )?,
+        None => transaction.execute("UPDATE board SET baked = ?1, count = ?2", params![bake.seq, bake.count])?,
+    };
+    transaction.execute("DELETE FROM brick_change WHERE seq <= ?1", [bake.seq])?;
+
+    if let Some((count, bytes)) = &bake.arrows {
+        transaction.execute("DELETE FROM board_arrows", [])?;
+        transaction.execute(
+            "INSERT INTO board_arrows (rev, count, bytes) VALUES (?1, ?2, ?3)",
+            params![bake.seq, count, bytes],
+        )?;
+        transaction.execute("DELETE FROM arrow_change WHERE seq <= ?1", [bake.seq])?;
+    }
+
+    transaction.commit()?;
+
+    Ok(Some(ChunksBaked {
+        baked: bake.seq,
+        chunks: bake.chunks.len(),
+    }))
+}
+
+// The bake of the chunks, read and computed in one snapshot; None without a board
+fn read_chunk_bake(reader: &mut Connection) -> Result<Option<ChunkBake>, DbError> {
+    let snapshot = reader.transaction_with_behavior(TransactionBehavior::Deferred)?;
+    let Some(state) = crate::store::read_state(&snapshot)? else {
+        return Ok(None);
+    };
+    let mut bake = ChunkBake {
+        version: state.version,
+        baked: state.baked,
+        seq: state.seq,
+        chunks: Vec::new(),
+        dirty: BTreeSet::new(),
+        count: 0,
+        bounds: None,
+        arrows: None,
+    };
+
+    if state.seq == state.baked {
+        return Ok(Some(bake));
+    }
+
+    let mut places: BTreeSet<(i64, i64)> = BTreeSet::new();
+    {
+        let mut statement = snapshot.prepare(
+            "SELECT op, from_cx, from_cy, from_cx2, from_cy2, x, y, width, height FROM brick_change WHERE seq > ?1",
+        )?;
+        let mut rows = statement.query([state.baked])?;
+
+        while let Some(row) = rows.next()? {
+            let op: i64 = row.get(0)?;
+            let from: Option<i64> = row.get(1)?;
+
+            if let (Some(fx), Some(fy)) = (from, row.get::<_, Option<i64>>(2)?) {
+                places.insert((fx, fy));
+                // A change logged without the bottom-right corner it had takes the chunks right
+                // of and below its corner's
+                let fx2 = row.get::<_, Option<i64>>(3)?.unwrap_or(fx + 1);
+                let fy2 = row.get::<_, Option<i64>>(4)?.unwrap_or(fy + 1);
+
+                for gy in fy..=fy2 {
+                    for gx in fx..=fx2 {
+                        bake.dirty.insert((gx, gy));
+                    }
+                }
+            }
+
+            if op == 0 {
+                let (x, y, width, height): (f64, f64, f64, f64) =
+                    (row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?);
+                let (cx, cy) = chunk_of(x, y);
+                places.insert((cx, cy));
+                let (cx2, cy2) = chunk_of(x + width, y + height);
+
+                for gy in cy..=cy2 {
+                    for gx in cx..=cx2 {
+                        bake.dirty.insert((gx, gy));
+                    }
+                }
+            }
+        }
+    }
+
+    for &(cx, cy) in &places {
+        let (ids, bricks) = bricks_in_chunk(&snapshot, cx, cy)?;
+        let chunk = if bricks.is_empty() {
+            None
+        } else {
+            Some(bake_chunk(cx, cy, &bricks, &ids)?)
+        };
+        bake.chunks.push(((cx, cy), chunk));
+    }
+
+    let (count, bounds) = snapshot.query_row(
+        "SELECT count(*), min(x), min(y), max(x + width), max(y + height) FROM brick",
+        [],
+        |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Option<f64>>(1)?
+                    .map(|min_x| -> rusqlite::Result<[f64; 4]> {
+                        Ok([min_x, row.get(2)?, row.get(3)?, row.get(4)?])
+                    }),
+            ))
+        },
+    )?;
+    bake.count = count;
+    bake.bounds = bounds.transpose()?;
+    bake.arrows = bake_arrows(&snapshot, state.baked, state.seq)?;
+    snapshot.commit()?;
+
+    Ok(Some(bake))
+}
+
+// A chunk's bricks, read back in id order, with their ids
+fn bricks_in_chunk(
+    connection: &Connection,
+    cx: i64,
+    cy: i64,
+) -> Result<(Vec<u64>, Bricks), DbError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT id, x, y, width, height, fill, border, dashed, text, text_size FROM brick
+         WHERE cell_y BETWEEN ?2 AND ?2 + ?3 - 1 AND cell_x BETWEEN ?1 AND ?1 + ?3 - 1 ORDER BY id",
+    )?;
+    let mut rows = statement.query(params![cx * CHUNK_CELLS, cy * CHUNK_CELLS, CHUNK_CELLS])?;
+    let mut ids = Vec::new();
+    let mut bricks = Bricks::default();
+
+    while let Some(row) = rows.next()? {
+        ids.push(row.get::<_, i64>(0)? as u64);
+        bricks.x.push(row.get::<_, f64>(1)? as f32);
+        bricks.y.push(row.get::<_, f64>(2)? as f32);
+        bricks.width.push(row.get::<_, f64>(3)? as f32);
+        bricks.height.push(row.get::<_, f64>(4)? as f32);
+        bricks.fill.push(row.get(5)?);
+        bricks.border.push(row.get(6)?);
+        bricks.dashed.push(row.get(7)?);
+        bricks.text.push(row.get(8)?);
+        bricks.text_size.push(row.get(9)?);
+    }
+
+    Ok((ids, bricks))
+}
+
+/// bake_preview_again
+///
+/// Args:    reader: a connection of its own for the snapshot; writer: the board's writing one
+/// Returns: whether the preview was baked again (not when it already holds the last bake); its
+/// revision the board's `baked` as the snapshot read it
+pub fn bake_preview_again(
+    reader: &mut Connection,
+    writer: &std::sync::Mutex<Connection>,
+) -> Result<bool, DbError> {
+    let snapshot = reader.transaction_with_behavior(TransactionBehavior::Deferred)?;
+    let Some(state) = crate::store::read_state(&snapshot)? else {
+        return Ok(false);
+    };
+
+    if state.preview_rev >= state.baked {
+        return Ok(false);
+    }
+
+    let dirty: Vec<(i64, i64)> = snapshot
+        .prepare("SELECT cx, cy FROM board_preview_dirty ORDER BY cy, cx")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let stored = snapshot.query_row(
+        "SELECT cx, cy, columns, rows, png FROM board_preview",
+        [],
+        |row| {
+            Ok(BakedPreview {
+                cx: row.get(0)?,
+                cy: row.get(1)?,
+                columns: row.get(2)?,
+                rows: row.get(3)?,
+                png: row.get(4)?,
+            })
+        },
+    )?;
+    let patched = if dirty.is_empty() {
+        None
+    } else {
+        patch_preview(&stored, &preview_bricks_around(&snapshot, &dirty)?, &dirty)?
+    };
+    let preview = match patched {
+        Some(preview) => Some(preview),
+        None => bake_preview(&all_preview_bricks(&snapshot)?)?,
+    };
+    snapshot.commit()?;
+
+    let Some(preview) = preview else {
+        return Ok(false);
+    };
+    let mut writer = writer
+        .lock()
+        .map_err(|_| "The writer's lock is poisoned.")?;
+    let transaction = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+    if crate::db::board_version(&transaction)? != Some(state.version) {
+        return Ok(false);
+    }
+
+    transaction.execute(
+        "UPDATE board_preview SET cx = ?1, cy = ?2, columns = ?3, rows = ?4, png = ?5, rev = ?6",
+        params![
+            preview.cx,
+            preview.cy,
+            preview.columns,
+            preview.rows,
+            preview.png,
+            state.baked
+        ],
+    )?;
+
+    for (cx, cy) in &dirty {
+        transaction.execute(
+            "DELETE FROM board_preview_dirty WHERE cx = ?1 AND cy = ?2",
+            params![cx, cy],
+        )?;
+    }
+
+    transaction.commit()?;
+
+    Ok(true)
+}
+
+// The bricks of the chunks given and of the cells left of and above them (a brick overhangs at
+// most into the next cell), in id order, their places, sizes and fills
+fn preview_bricks_around(
+    connection: &Connection,
+    places: &[(i64, i64)],
+) -> Result<Bricks, DbError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT id, x, y, width, height, fill FROM brick
+         WHERE cell_y BETWEEN ?2 * ?3 - 1 AND ?2 * ?3 + ?3 - 1 AND cell_x BETWEEN ?1 * ?3 - 1 AND ?1 * ?3 + ?3 - 1",
+    )?;
+    let mut found: HashMap<i64, (f64, f64, f64, f64, u8)> = HashMap::new();
+
+    for &(cx, cy) in places {
+        let mut rows = statement.query(params![cx, cy, CHUNK_CELLS])?;
+
+        while let Some(row) = rows.next()? {
+            found.insert(
+                row.get(0)?,
+                (
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ),
+            );
+        }
+    }
+
+    let mut ids: Vec<&i64> = found.keys().collect();
+    ids.sort();
+    let mut bricks = Bricks::with_capacity(ids.len());
+
+    for id in ids {
+        let (x, y, width, height, fill) = found[id];
+        push_shape(&mut bricks, x, y, width, height, fill);
+    }
+
+    Ok(bricks)
+}
+
+// Every brick's place, size and fill, in id order
+fn all_preview_bricks(connection: &Connection) -> Result<Bricks, DbError> {
+    let mut statement =
+        connection.prepare("SELECT x, y, width, height, fill FROM brick ORDER BY id")?;
+    let mut rows = statement.query([])?;
+    let mut bricks = Bricks::default();
+
+    while let Some(row) = rows.next()? {
+        push_shape(
+            &mut bricks,
+            row.get(0)?,
+            row.get(1)?,
+            row.get(2)?,
+            row.get(3)?,
+            row.get(4)?,
+        );
+    }
+
+    Ok(bricks)
+}
+
+fn push_shape(bricks: &mut Bricks, x: f64, y: f64, width: f64, height: f64, fill: u8) {
+    bricks.x.push(x as f32);
+    bricks.y.push(y as f32);
+    bricks.width.push(width as f32);
+    bricks.height.push(height as f32);
+    bricks.fill.push(fill);
+    bricks.border.push(0);
+    bricks.dashed.push(0);
+    bricks.text_size.push(0);
+    bricks.text.push(String::new());
+}

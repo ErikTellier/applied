@@ -1,0 +1,290 @@
+// Saving the changes to the bricks and arrows (docs/specs/live-layer.md, API; docs/specs/
+// arrows.md), as apps/api's board.changes.ts saved them: a batch written in one transaction, each
+// brick in `brick` and each change in the log `brick_change` (an arrow's in `arrow` and
+// `arrow_change`, numbered from the same counter), or nothing when one of them cannot be. SQLite
+// has one writer at a time, so the batches are numbered in the order they commit, as the
+// advisory lock made them.
+
+use std::collections::HashMap;
+
+use applied_contracts::change::{BoardChange, BrickFields, BrickPatch};
+use applied_contracts::chunk::{cell_of, chunk_of};
+use applied_contracts::numbers::{f32_stored, f32_value};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+
+use crate::arrows::{ArrowRefError, save_arrow_create, save_arrow_delete, save_arrow_update};
+use crate::db::{DbError, board_version, next_value};
+
+/// BatchError
+///
+/// Usage:  nothing was written: 404 for a brick or an arrow that no longer exists, 400 for an
+/// arrow's end naming a reference the batch did not create, 409 when the board is not the
+/// version the page has.
+#[derive(Debug)]
+pub struct BatchError {
+    pub status: u16,
+    pub message: String,
+}
+
+impl std::fmt::Display for BatchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for BatchError {}
+
+/// SavedBatch
+///
+/// Usage:  the answer to a batch: its last change's number, and the ids of what it created, by
+/// the page's reference, in the order they were created.
+pub struct SavedBatch {
+    pub seq: i64,
+    pub ids: Vec<(String, i64)>,
+}
+
+/// save_changes
+///
+/// Args:    connection; version: the board's version the page changed; changes: checked
+/// Returns: the batch's last change's number and the ids created; a BatchError (boxed) when
+/// nothing was written for one of the reasons it says
+pub fn save_changes(
+    connection: &mut Connection,
+    version: i64,
+    changes: &[BoardChange],
+) -> Result<SavedBatch, DbError> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+    if board_version(&transaction)? != Some(version) {
+        return Err(Box::new(BatchError {
+            status: 409,
+            message: "Not the board’s current version.".into(),
+        }));
+    }
+
+    let mut ids: HashMap<String, i64> = HashMap::new();
+    let mut created: Vec<(String, i64)> = Vec::new();
+    let mut seq = 0;
+
+    for change in changes {
+        seq = match change {
+            BoardChange::CreateBrick { reference, brick } => {
+                let (id, seq) = create_brick(&transaction, brick)?;
+                ids.insert(reference.clone(), id);
+                created.push((reference.clone(), id));
+                seq
+            }
+            BoardChange::UpdateBrick { id, fields } => update_brick(&transaction, *id, fields)?,
+            BoardChange::DeleteBrick { id } => delete_brick(&transaction, *id)?,
+            BoardChange::CreateArrow { reference, arrow } => {
+                let seq = save_arrow_create(&transaction, reference, arrow, &mut ids)
+                    .map_err(as_batch)?;
+                created.push((reference.clone(), ids[reference]));
+                seq
+            }
+            BoardChange::UpdateArrow { id, fields } => {
+                save_arrow_update(&transaction, *id, fields, &ids).map_err(as_batch)?
+            }
+            BoardChange::DeleteArrow { id } => {
+                save_arrow_delete(&transaction, *id).map_err(as_batch)?
+            }
+        };
+    }
+
+    transaction.commit()?;
+
+    Ok(SavedBatch { seq, ids: created })
+}
+
+// An arrow's reference error as the batch's
+fn as_batch(error: DbError) -> DbError {
+    match error.downcast::<ArrowRefError>() {
+        Ok(error) => Box::new(BatchError {
+            status: error.status,
+            message: error.message,
+        }),
+        Err(error) => error,
+    }
+}
+
+// The chunks a brick covers: its top-left corner's, and its bottom-right corner's
+type Span = (i64, i64, i64, i64);
+
+const COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size";
+
+fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i64), DbError> {
+    let x = f32_stored(brick.x);
+    let y = f32_stored(brick.y);
+    let id: i64 = connection.query_row(
+        &format!("INSERT INTO brick ({COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) RETURNING id"),
+        params![
+            x,
+            y,
+            f32_stored(brick.width),
+            f32_stored(brick.height),
+            brick.fill,
+            brick.border,
+            brick.dashed,
+            brick.text,
+            brick.text_size,
+            cell_of(x),
+            cell_of(y),
+        ],
+        |row| row.get(0),
+    )?;
+    let stored = read_brick(connection, id)?.ok_or("A brick written came back as nothing.")?;
+
+    Ok((id, log_change(connection, id, 0, None, Some(&stored))?))
+}
+
+fn update_brick(connection: &Connection, id: u64, fields: &BrickPatch) -> Result<i64, DbError> {
+    let id = id as i64;
+    let before = place_of(connection, id)?;
+    let mut sets: Vec<String> = Vec::new();
+    let mut values: Vec<rusqlite::types::Value> = vec![id.into()];
+    let mut set = |column: &str, value: rusqlite::types::Value| {
+        values.push(value);
+        sets.push(format!("{column} = ?{}", values.len()));
+    };
+
+    if let Some(x) = fields.x {
+        set("x", f32_stored(x).into());
+        set("cell_x", cell_of(f32_stored(x)).into());
+    }
+
+    if let Some(y) = fields.y {
+        set("y", f32_stored(y).into());
+        set("cell_y", cell_of(f32_stored(y)).into());
+    }
+
+    if let Some(width) = fields.width {
+        set("width", f32_stored(width).into());
+    }
+
+    if let Some(height) = fields.height {
+        set("height", f32_stored(height).into());
+    }
+
+    if let Some(fill) = fields.fill {
+        set("fill", i64::from(fill).into());
+    }
+
+    if let Some(border) = fields.border {
+        set("border", i64::from(border).into());
+    }
+
+    if let Some(dashed) = fields.dashed {
+        set("dashed", i64::from(dashed).into());
+    }
+
+    if let Some(text) = &fields.text {
+        set("text", text.clone().into());
+    }
+
+    if let Some(text_size) = fields.text_size {
+        set("text_size", i64::from(text_size).into());
+    }
+
+    connection.execute(
+        &format!("UPDATE brick SET {} WHERE id = ?1", sets.join(", ")),
+        rusqlite::params_from_iter(values),
+    )?;
+    let stored = read_brick(connection, id)?.ok_or("A brick written came back as nothing.")?;
+
+    log_change(connection, id, 0, Some(before), Some(&stored))
+}
+
+fn delete_brick(connection: &Connection, id: u64) -> Result<i64, DbError> {
+    let id = id as i64;
+    let before = place_of(connection, id)?;
+    connection.execute("DELETE FROM brick WHERE id = ?1", [id])?;
+
+    log_change(connection, id, 1, Some(before), None)
+}
+
+// The chunks a brick covers now; a BatchError when it is gone
+fn place_of(connection: &Connection, id: i64) -> Result<Span, DbError> {
+    let place: Option<(f64, f64, f64, f64)> = connection
+        .query_row(
+            "SELECT x, y, width, height FROM brick WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+    let Some((x, y, width, height)) = place else {
+        return Err(Box::new(BatchError {
+            status: 404,
+            message: format!("No brick {id}."),
+        }));
+    };
+    let (x, y, width, height) = (
+        f32_value(x),
+        f32_value(y),
+        f32_value(width),
+        f32_value(height),
+    );
+    let corner = chunk_of(x, y);
+    let end = chunk_of(x + width, y + height);
+
+    Ok((corner.0, corner.1, end.0, end.1))
+}
+
+// A brick's stored values
+fn read_brick(connection: &Connection, id: i64) -> Result<Option<BrickFields>, DbError> {
+    Ok(connection
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM brick WHERE id = ?1"),
+            [id],
+            |row| {
+                Ok(BrickFields {
+                    x: row.get(0)?,
+                    y: row.get(1)?,
+                    width: row.get(2)?,
+                    height: row.get(3)?,
+                    fill: row.get(4)?,
+                    border: row.get(5)?,
+                    dashed: row.get::<_, i64>(6)? != 0,
+                    text: row.get(7)?,
+                    text_size: row.get(8)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+// The change logged, with the chunks the brick covered and its state after; its number
+fn log_change(
+    connection: &Connection,
+    id: i64,
+    op: i64,
+    before: Option<Span>,
+    brick: Option<&BrickFields>,
+) -> Result<i64, DbError> {
+    let seq = next_value(connection, "change_seq")?;
+    connection.execute(
+        &format!(
+            "INSERT INTO brick_change (seq, brick_id, op, from_cx, from_cy, from_cx2, from_cy2, {COLUMNS})
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"
+        ),
+        params![
+            seq,
+            id,
+            op,
+            before.map(|span| span.0),
+            before.map(|span| span.1),
+            before.map(|span| span.2),
+            before.map(|span| span.3),
+            brick.map(|b| b.x),
+            brick.map(|b| b.y),
+            brick.map(|b| b.width),
+            brick.map(|b| b.height),
+            brick.map(|b| b.fill),
+            brick.map(|b| b.border),
+            brick.map(|b| b.dashed),
+            brick.map(|b| b.text.clone()),
+            brick.map(|b| b.text_size),
+        ],
+    )?;
+
+    Ok(seq)
+}

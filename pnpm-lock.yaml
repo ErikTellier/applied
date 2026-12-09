@@ -272,15 +272,15 @@ importers:
 
   apps/e2e:
     devDependencies:
-      '@applied/api':
-        specifier: workspace:*
-        version: link:../api
       '@applied/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
       '@applied/eslint-config':
         specifier: workspace:*
         version: link:../../packages/eslint-config
+      '@applied/server':
+        specifier: workspace:*
+        version: link:../../crates/applied-server
       '@applied/typescript-config':
         specifier: workspace:*
         version: link:../../packages/typescript-config
@@ -293,18 +293,12 @@ importers:
       '@types/node':
         specifier: ^26.6.6
         version: 26.6.11
-      '@types/pg':
-        specifier: ^8.23.1
-        version: 8.23.1
       eslint:
         specifier: ^10.15.0
         version: 10.16.0
       globals:
         specifier: ^17.14.0
         version: 17.15.0
-      pg:
-        specifier: ^8.23.1
-        version: 8.23.1
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
@@ -375,6 +369,8 @@ importers:
       vitest:
         specifier: ^5.1.0
         version: 5.1.2(@types/node@26.6.11)(@vitest/coverage-v8@5.1.2)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11))
+
+  crates/applied-server: {}
 
   packages/contracts:
     devDependencies:

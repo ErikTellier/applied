@@ -1,7 +1,9 @@
-# The workspace: the apps (apps/*) and what they share (packages/*), and pnpm's settings.
+# The workspace: the apps (apps/*), what they share (packages/*), the Rust server (its cargo
+# commands, crates/applied-server), and pnpm's settings.
 packages:
   - 'apps/*'
   - 'packages/*'
+  - 'crates/applied-server'
 
 # The supply chain: a version is taken one day after it is published, and an install script runs
 # only when allowed below by name, any other fails the install

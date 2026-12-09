@@ -1,0 +1,362 @@
+// A chunk of the board as the server bakes it (docs/specs/brick.md, Baked assets), byte for byte
+// as packages/contracts/src/board.chunk.ts encodes it: a header of 20 bytes ("BRK1", the version,
+// the count, cx, cy), the ids' differences (u32), x, y, width, height (u16, 1/32 unit), the texts'
+// offsets (u32, count + 1), cell, fill, style (u8), then the texts in UTF-8. Decoded too, for the
+// tests.
+
+use crate::brick::{
+    BORDER_WIDTHS, BRICK_FILLS, Bricks, MAX_BRICK_SIDE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE, TEXT_SIZES,
+};
+use crate::numbers::js_round;
+
+/// The first four bytes of a chunk.
+pub const CHUNK_MAGIC: &[u8; 4] = b"BRK1";
+
+/// The version of the format.
+pub const CHUNK_VERSION: u32 = 3;
+
+/// The size of a chunk's header, and of one brick across the columns, its text aside.
+pub const CHUNK_HEADER_BYTES: usize = 20;
+pub const CHUNK_BRICK_BYTES: usize = 19;
+
+/// The side of a cell, in board units; the cells a chunk holds a side; the side of a chunk.
+pub const CELL_SIZE: f64 = 2048.0;
+pub const CHUNK_CELLS: i64 = 16;
+pub const CHUNK_SIZE: f64 = CELL_SIZE * 16.0;
+
+/// The side of a chunk's preview tile, in pixels.
+pub const PREVIEW_TILE_PX: usize = 512;
+
+/// The step of the positions and sizes, in board units.
+pub const CHUNK_STEP: f64 = 1.0 / 32.0;
+
+/// The colour under the bricks, 0xRRGGBB.
+pub const BOARD_BACKGROUND: u32 = 0xf8f9fa;
+
+// Steps a chunk holds a side, and the bits of a corner's place within its cell
+const CHUNK_STEPS: f64 = CHUNK_SIZE / CHUNK_STEP;
+const CELL_BITS: u32 = 16;
+const CELL_MASK: u32 = 0xffff;
+
+/// ChunkError
+///
+/// Usage:  a brick the format cannot hold, or bytes that are not a chunk; says why.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChunkError(pub String);
+
+impl std::fmt::Display for ChunkError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ChunkError {}
+
+/// chunk_of
+///
+/// Args:    x, y: a board point
+/// Returns: the chunk holding it
+pub fn chunk_of(x: f64, y: f64) -> (i64, i64) {
+    (
+        (x / CHUNK_SIZE).floor() as i64,
+        (y / CHUNK_SIZE).floor() as i64,
+    )
+}
+
+/// cell_of
+///
+/// Args:    v: a board coordinate
+/// Returns: the cell holding it along that axis
+pub fn cell_of(v: f64) -> i64 {
+    (v / CELL_SIZE).floor() as i64
+}
+
+/// style_of
+///
+/// Args:    border, dashed, text_size: a brick's
+/// Returns: them packed in one byte
+pub fn style_of(border: u8, dashed: u8, text_size: u8) -> u8 {
+    (border & 0b11) | ((dashed & 1) << 2) | ((text_size & 0b11) << 3)
+}
+
+/// encode_chunk
+///
+/// Args:
+///   - cx, cy: the chunk
+///   - bricks: its bricks, in drawing order, each with its top-left corner in the chunk
+///   - ids:    their ids, increasing
+///
+/// Returns: the chunk's bytes, places and sizes rounded to the nearest 1/32 unit; an error for a
+/// brick outside the chunk or out of a brick's limits, or ids that do not increase
+pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Vec<u8>, ChunkError> {
+    let count = bricks.len();
+
+    if ids.len() != count {
+        return Err(ChunkError(format!("{} ids for {count} bricks.", ids.len())));
+    }
+
+    for (i, text) in bricks.text.iter().enumerate() {
+        if text.chars().count() > MAX_TEXT_LENGTH {
+            return Err(ChunkError(format!(
+                "Brick {i}: a text longer than {MAX_TEXT_LENGTH}."
+            )));
+        }
+    }
+
+    let text_length: usize = bricks.text.iter().map(String::len).sum();
+    let mut out = vec![0u8; CHUNK_HEADER_BYTES + count * CHUNK_BRICK_BYTES + 4 + text_length];
+    out[0..4].copy_from_slice(CHUNK_MAGIC);
+    out[4..8].copy_from_slice(&CHUNK_VERSION.to_le_bytes());
+    out[8..12].copy_from_slice(&(count as u32).to_le_bytes());
+    out[12..16].copy_from_slice(&(cx as i32).to_le_bytes());
+    out[16..20].copy_from_slice(&(cy as i32).to_le_bytes());
+
+    let wide = |index: usize| CHUNK_HEADER_BYTES + count * 4 + index * count * 2;
+    let offsets_at = CHUNK_HEADER_BYTES + count * 12;
+    let narrow = |index: usize| offsets_at + (count + 1) * 4 + index * count;
+    let origin_x = cx as f64 * CHUNK_SIZE;
+    let origin_y = cy as f64 * CHUNK_SIZE;
+    let mut offset = 0usize;
+    let mut last_id = 0u64;
+
+    for i in 0..count {
+        let id = ids[i];
+
+        if id <= last_id || id > u64::from(u32::MAX) {
+            return Err(ChunkError(format!(
+                "Brick {i}: id {id} does not follow {last_id}."
+            )));
+        }
+
+        put_u32(&mut out, CHUNK_HEADER_BYTES + i * 4, (id - last_id) as u32);
+        last_id = id;
+        let x = steps(f64::from(bricks.x[i]), origin_x, i)?;
+        let y = steps(f64::from(bricks.y[i]), origin_y, i)?;
+        let fill = bricks.fill[i];
+        let border = bricks.border[i];
+        let dashed = bricks.dashed[i];
+        let text_size = bricks.text_size[i];
+
+        if usize::from(fill) >= BRICK_FILLS.len()
+            || usize::from(border) >= BORDER_WIDTHS.len()
+            || dashed > 1
+        {
+            return Err(ChunkError(format!(
+                "Brick {i}: no such fill, border or dash."
+            )));
+        }
+
+        if usize::from(text_size) >= TEXT_SIZES.len() {
+            return Err(ChunkError(format!("Brick {i}: no such text size.")));
+        }
+
+        put_u16(&mut out, wide(0) + i * 2, (x & CELL_MASK) as u16);
+        put_u16(&mut out, wide(1) + i * 2, (y & CELL_MASK) as u16);
+        put_u16(
+            &mut out,
+            wide(2) + i * 2,
+            side(f64::from(bricks.width[i]), i)?,
+        );
+        put_u16(
+            &mut out,
+            wide(3) + i * 2,
+            side(f64::from(bricks.height[i]), i)?,
+        );
+        out[narrow(0) + i] = ((y >> CELL_BITS) * CHUNK_CELLS as u32 + (x >> CELL_BITS)) as u8;
+        out[narrow(1) + i] = fill;
+        out[narrow(2) + i] = style_of(border, dashed, text_size);
+        put_u32(&mut out, offsets_at + i * 4, offset as u32);
+        let text = bricks.text[i].as_bytes();
+        let texts_at = narrow(3);
+        out[texts_at + offset..texts_at + offset + text.len()].copy_from_slice(text);
+        offset += text.len();
+    }
+
+    put_u32(&mut out, offsets_at + count * 4, offset as u32);
+
+    Ok(out)
+}
+
+/// DecodedChunk
+///
+/// Usage:  a chunk read back: its place, its bricks' ids and values in board units.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecodedChunk {
+    pub cx: i64,
+    pub cy: i64,
+    pub ids: Vec<u64>,
+    pub bricks: Bricks,
+}
+
+/// decode_chunk
+///
+/// Args:    bytes: a chunk
+/// Returns: its place, ids and bricks; an error when the magic, version or length is wrong
+pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
+    if bytes.len() < CHUNK_HEADER_BYTES + 4 || &bytes[0..4] != CHUNK_MAGIC {
+        return Err(ChunkError("Not a chunk.".into()));
+    }
+
+    if get_u32(bytes, 4) != CHUNK_VERSION {
+        return Err(ChunkError("Unknown chunk version.".into()));
+    }
+
+    let count = get_u32(bytes, 8) as usize;
+    let cx = i64::from(get_u32(bytes, 12) as i32);
+    let cy = i64::from(get_u32(bytes, 16) as i32);
+    let fixed = CHUNK_HEADER_BYTES + count * CHUNK_BRICK_BYTES + 4;
+
+    if bytes.len() < fixed {
+        return Err(ChunkError("A chunk too short for its count.".into()));
+    }
+
+    let offsets_at = CHUNK_HEADER_BYTES + count * 12;
+    let text_length = get_u32(bytes, offsets_at + count * 4) as usize;
+
+    if bytes.len() != fixed + text_length {
+        return Err(ChunkError("A chunk of the wrong length.".into()));
+    }
+
+    let wide = |index: usize| CHUNK_HEADER_BYTES + count * 4 + index * count * 2;
+    let narrow = |index: usize| offsets_at + (count + 1) * 4 + index * count;
+    let origin_x = cx as f64 * CHUNK_SIZE;
+    let origin_y = cy as f64 * CHUNK_SIZE;
+    let mut ids = Vec::with_capacity(count);
+    let mut bricks = Bricks::with_capacity(count);
+    let mut id = 0u64;
+
+    for i in 0..count {
+        id += u64::from(get_u32(bytes, CHUNK_HEADER_BYTES + i * 4));
+        ids.push(id);
+        let cell = i64::from(bytes[narrow(0) + i]);
+        let style = bytes[narrow(2) + i];
+        bricks.x.push(
+            (origin_x
+                + (cell % CHUNK_CELLS) as f64 * CELL_SIZE
+                + f64::from(get_u16(bytes, wide(0) + i * 2)) * CHUNK_STEP) as f32,
+        );
+        bricks.y.push(
+            (origin_y
+                + (cell / CHUNK_CELLS) as f64 * CELL_SIZE
+                + f64::from(get_u16(bytes, wide(1) + i * 2)) * CHUNK_STEP) as f32,
+        );
+        bricks
+            .width
+            .push((f64::from(get_u16(bytes, wide(2) + i * 2)) * CHUNK_STEP) as f32);
+        bricks
+            .height
+            .push((f64::from(get_u16(bytes, wide(3) + i * 2)) * CHUNK_STEP) as f32);
+        bricks.fill.push(bytes[narrow(1) + i]);
+        bricks.border.push(style & 0b11);
+        bricks.dashed.push((style >> 2) & 1);
+        bricks.text_size.push((style >> 3) & 0b11);
+        let from = get_u32(bytes, offsets_at + i * 4) as usize;
+        let to = get_u32(bytes, offsets_at + (i + 1) * 4) as usize;
+        let texts = &bytes[narrow(3)..];
+        bricks.text.push(
+            String::from_utf8(texts[from..to].to_vec())
+                .map_err(|_| ChunkError("A text that is not UTF-8.".into()))?,
+        );
+    }
+
+    Ok(DecodedChunk {
+        cx,
+        cy,
+        ids,
+        bricks,
+    })
+}
+
+// A coordinate in steps from the chunk's origin, rounded; an error when outside the chunk; one
+// that rounds onto the far edge kept on the last step
+fn steps(value: f64, origin: f64, index: usize) -> Result<u32, ChunkError> {
+    let exact = (value - origin) / CHUNK_STEP;
+
+    if !(0.0..CHUNK_STEPS).contains(&exact) {
+        return Err(ChunkError(format!(
+            "Brick {index}: {value} lies outside its chunk."
+        )));
+    }
+
+    Ok(js_round(exact).min(CHUNK_STEPS - 1.0) as u32)
+}
+
+// A width or a height in steps, rounded; an error when out of a brick's limits
+fn side(value: f64, index: usize) -> Result<u16, ChunkError> {
+    if !(MIN_BRICK_SIDE..=MAX_BRICK_SIDE).contains(&value) {
+        return Err(ChunkError(format!(
+            "Brick {index}: a side of {value} is out of range."
+        )));
+    }
+
+    Ok(js_round(value / CHUNK_STEP) as u16)
+}
+
+fn put_u32(out: &mut [u8], at: usize, value: u32) {
+    out[at..at + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+fn put_u16(out: &mut [u8], at: usize, value: u16) {
+    out[at..at + 2].copy_from_slice(&value.to_le_bytes());
+}
+
+fn get_u32(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+}
+
+fn get_u16(bytes: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes([bytes[at], bytes[at + 1]])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::brick::Brick;
+
+    fn two() -> Bricks {
+        let mut bricks = Bricks::default();
+        bricks.push(&Brick {
+            x: 100.0,
+            y: 200.03125,
+            width: 160.0,
+            height: 80.0,
+            fill: 2,
+            border: 1,
+            dashed: 1,
+            text_size: 3,
+            text: "Échéance".into(),
+        });
+        bricks.push(&Brick {
+            x: 32767.5,
+            y: 4096.0,
+            width: 40.0,
+            height: 2047.0,
+            fill: 7,
+            border: 0,
+            dashed: 0,
+            text_size: 0,
+            text: String::new(),
+        });
+        bricks
+    }
+
+    #[test]
+    fn encodes_and_decodes_a_chunk() {
+        let bytes = encode_chunk(0, 0, &two(), &[3, 10]).unwrap();
+        assert_eq!(bytes.len(), 20 + 2 * 19 + 4 + "Échéance".len());
+        let chunk = decode_chunk(&bytes).unwrap();
+        assert_eq!(chunk.ids, vec![3, 10]);
+        assert_eq!(chunk.bricks, two());
+    }
+
+    #[test]
+    fn refuses_a_brick_outside_its_chunk_and_ids_out_of_order() {
+        assert!(encode_chunk(1, 0, &two(), &[3, 10]).is_err());
+        assert!(encode_chunk(0, 0, &two(), &[10, 3]).is_err());
+    }
+
+    #[test]
+    fn places_negative_chunks() {
+        assert_eq!(chunk_of(-1.0, 32768.0), (-1, 1));
+    }
+}

@@ -1,0 +1,23 @@
+# The Rust workspace (docs/specs/tauri-rust-sqlite.md): the formats the server writes
+# (crates/applied-contracts) and the server itself on SQLite (crates/applied-server).
+[workspace]
+resolver = "3"
+members = ["crates/applied-contracts", "crates/applied-server"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+debug = "line-tables-only"
+
+# The tests bake boards of thousands of bricks: optimised, as the server runs
+[profile.test]
+opt-level = 2
+
+[profile.dev.package."*"]
+opt-level = 2

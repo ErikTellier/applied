@@ -1,0 +1,13 @@
+# The server's side of packages/contracts: the chunk and arrows encoders, the changes' and title's
+# checks, the constants the front shares.
+[package]
+name = "applied-contracts"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[lints]
+workspace = true

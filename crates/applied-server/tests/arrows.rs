@@ -1,0 +1,298 @@
+// The arrows' routes (docs/specs/arrows.md, Data and API), ported from apps/api's
+// board.arrows.int-spec.ts to the SQLite server, on a small board: a batch creating a brick and
+// an arrow anchored to it by its reference, saved in one transaction, numbered with the bricks'
+// changes; the arrows changed described live; a bake writing the snapshot every page reads, the
+// log emptied; a bad arrow refused, nothing written; the seed's arrows stored and baked.
+
+mod common;
+
+use std::sync::{Arc, LazyLock};
+
+use applied_contracts::arrow::{ArrowEnd, ArrowFields, HEAD_END, SIDE_E, SIDE_W, decode_arrows};
+use applied_contracts::brick::Bricks;
+use applied_server::http::App;
+use applied_server::seed::generate_bricks;
+use axum::http::StatusCode;
+use common::{Alone, TempBoard, describe, get, gunzip, post_changes, reseed, serve};
+use serde_json::{Value, json};
+
+// A small board: its tests are about the arrows
+static BRICKS: LazyLock<Bricks> = LazyLock::new(|| generate_bricks(50, 5));
+
+// A server on a board of its own holding BRICKS (and the arrows given), given its version
+fn with_board(
+    arrows: &[ArrowFields],
+    test: impl for<'a> AsyncFnOnce(Arc<App>, i64, &'a TempBoard),
+) {
+    let board = TempBoard::seeded(&BRICKS, arrows);
+    let version = board
+        .connect()
+        .query_row("SELECT version FROM board", [], |row| row.get(0))
+        .expect("a version");
+
+    serve(&board, async |app| test(app, version, &board).await);
+}
+
+fn brick() -> Value {
+    json!({
+        "x": 0, "y": 0, "width": 120, "height": 60, "fill": 0, "border": 1, "dashed": false,
+        "text": "", "textSize": 1,
+    })
+}
+
+// An arrow from brick `from`'s right side to brick `to`'s left side, as a batch carries it
+fn arrow(from: Value, to: Value) -> Value {
+    json!({
+        "start": { "brick": from, "side": SIDE_E, "at": 0.5, "x": 120, "y": 30 },
+        "end": { "brick": to, "side": SIDE_W, "at": 0.5, "x": 400, "y": 30 },
+        "width": 1,
+        "dashed": false,
+        "heads": HEAD_END,
+        "bends": [],
+    })
+}
+
+// The same arrow as the server's fields, its ends' bricks by id
+fn arrow_fields(from: Option<u64>, to: Option<u64>) -> ArrowFields {
+    let end = |brick, side, x| ArrowEnd {
+        brick,
+        side,
+        at: 0.5,
+        x,
+        y: 30.0,
+    };
+
+    ArrowFields {
+        start: end(from, SIDE_E, 120.0),
+        end: end(to, SIDE_W, 400.0),
+        width: 1,
+        dashed: false,
+        heads: HEAD_END,
+        bends: Vec::new(),
+    }
+}
+
+fn counted(board: &TempBoard) -> (i64, i64) {
+    board
+        .connect()
+        .query_row(
+            "SELECT (SELECT count(*) FROM brick), (SELECT count(*) FROM arrow)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("counts")
+}
+
+// Arrows in a batch
+
+#[test]
+#[allow(clippy::await_holding_lock)]
+fn saves_a_brick_and_an_arrow_anchored_to_it_by_reference_numbered_with_the_bricks() {
+    with_board(&[], async |app, version, _| {
+        let answer = post_changes(
+            &app,
+            &version.to_string(),
+            json!([
+                { "op": "create", "ref": "b", "brick": brick() },
+                { "op": "create", "kind": "arrow", "ref": "a", "arrow": arrow(json!("b"), json!(7)) },
+                { "op": "update", "kind": "arrow", "id": 1, "fields": { "heads": 3 } },
+            ]),
+        )
+        .await;
+        // The baker bakes a second after the batch: held off until the live arrows are read
+        let held = app.writer.lock().expect("the writer");
+
+        assert_eq!(answer.status, StatusCode::OK);
+        assert_eq!(
+            answer.json(),
+            json!({ "seq": 3, "ids": { "b": 51, "a": 1 } })
+        );
+
+        let live = describe(&app).await;
+        drop(held);
+        let mut expected = arrow(json!(51), json!(7));
+        expected["heads"] = json!(3);
+
+        assert_eq!(
+            [&live["seq"], &live["baked"], &live["arrows"]],
+            [&json!(3), &json!(0), &json!({ "rev": 0, "count": 0 })]
+        );
+        assert_eq!(
+            live["liveArrows"],
+            json!([{ "id": 1, "seq": 3, "arrow": expected }])
+        );
+    });
+}
+
+#[test]
+fn refuses_an_end_naming_a_reference_not_created_before_and_an_arrow_not_there() {
+    with_board(&[], async |app, version, board| {
+        let at = version.to_string();
+        let error = |status: u16, message: &str, reason: &str| json!({ "statusCode": status, "message": message, "error": reason });
+
+        let unknown = post_changes(
+            &app,
+            &at,
+            json!([{ "op": "create", "kind": "arrow", "ref": "a", "arrow": arrow(json!("x"), Value::Null) }]),
+        )
+        .await;
+        assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            unknown.json(),
+            error(
+                400,
+                "No brick x created before in the batch.",
+                "Bad Request"
+            )
+        );
+
+        let gone = post_changes(
+            &app,
+            &at,
+            json!([{ "op": "delete", "kind": "arrow", "id": 42 }]),
+        )
+        .await;
+        assert_eq!(gone.status, StatusCode::NOT_FOUND);
+        assert_eq!(gone.json(), error(404, "No arrow 42.", "Not Found"));
+
+        let after_a_brick = post_changes(
+            &app,
+            &at,
+            json!([
+                { "op": "create", "ref": "b", "brick": brick() },
+                { "op": "delete", "kind": "arrow", "id": 42 },
+            ]),
+        )
+        .await;
+        assert_eq!(after_a_brick.status, StatusCode::NOT_FOUND);
+
+        // A reference created later in the batch is not one created before
+        let later = post_changes(
+            &app,
+            &at,
+            json!([
+                { "op": "create", "kind": "arrow", "ref": "a", "arrow": arrow(json!("b"), Value::Null) },
+                { "op": "create", "ref": "b", "brick": brick() },
+            ]),
+        )
+        .await;
+        assert_eq!(later.status, StatusCode::BAD_REQUEST);
+
+        assert_eq!(counted(board), (50, 0));
+    });
+}
+
+// Baking the arrows
+
+#[test]
+fn bakes_every_arrow_into_the_snapshot_served_gzipped_the_log_emptied() {
+    with_board(&[], async |app, version, board| {
+        let mut alone = Alone::new(&app, board);
+        alone.save(
+            version,
+            json!([
+                { "op": "create", "kind": "arrow", "ref": "a1", "arrow": arrow(json!(1), json!(2)) },
+                { "op": "create", "kind": "arrow", "ref": "a2", "arrow": arrow(json!(3), Value::Null) },
+                { "op": "delete", "kind": "arrow", "id": 1 },
+                // Its route shaped (docs/specs/arrow-shaping.md): two bends, kept through the bake
+                { "op": "update", "kind": "arrow", "id": 2, "fields": { "bends": [500, 20, 500, 300] } },
+            ]),
+        );
+        alone.bake();
+        drop(alone);
+
+        let baked = describe(&app).await;
+        assert_eq!(baked["arrows"], json!({ "rev": 4, "count": 1 }));
+        assert_eq!(baked["liveArrows"], json!([]));
+
+        let answer = get(
+            &app,
+            &format!("/v1/board/{version}/arrows/4"),
+            &[("accept-encoding", "gzip")],
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::OK);
+        assert_eq!(answer.header("content-encoding"), Some("gzip"));
+        assert_eq!(
+            answer.header("content-type"),
+            Some("application/octet-stream")
+        );
+        assert_eq!(
+            answer.header("cache-control"),
+            Some("public, max-age=31536000, immutable")
+        );
+        let snapshot = decode_arrows(&gunzip(&answer.body)).expect("a snapshot");
+        let mut shaped = arrow_fields(Some(3), None);
+        shaped.bends = vec![500.0, 20.0, 500.0, 300.0];
+        assert_eq!(snapshot, (vec![2], vec![shaped]));
+
+        let stored: Vec<u8> = board
+            .connect()
+            .query_row("SELECT bytes FROM board_arrows", [], |row| row.get(0))
+            .expect("a snapshot");
+        assert_eq!(answer.body, stored);
+
+        // Ungzipped for a client that refuses gzip
+        let plain = get(&app, &format!("/v1/board/{version}/arrows/4"), &[]).await;
+        assert_eq!(plain.header("content-encoding"), None);
+        assert_eq!(plain.body, gunzip(&stored));
+
+        let old = get(&app, &format!("/v1/board/{version}/arrows/3"), &[]).await;
+        assert_eq!(old.status, StatusCode::NOT_FOUND);
+        assert_eq!(old.json()["message"], json!("No such arrows snapshot."));
+        let stale = get(&app, &format!("/v1/board/{}/arrows/4", version - 1), &[]).await;
+        assert_eq!(
+            stale.json()["message"],
+            json!("Not the board’s current version.")
+        );
+    });
+}
+
+#[test]
+fn describes_no_snapshot_for_a_board_without_arrows_and_the_seed_empties_them() {
+    with_board(&[], async |app, version, board| {
+        let mut alone = Alone::new(&app, board);
+        alone.save(
+            version,
+            json!([{ "op": "create", "kind": "arrow", "ref": "a", "arrow": arrow(json!(1), json!(2)) }]),
+        );
+        alone.bake();
+        drop(alone);
+        reseed(&app, &BRICKS, &[]);
+
+        let described = describe(&app).await;
+        assert_eq!(described["arrows"], json!({ "rev": 0, "count": 0 }));
+        assert_eq!(described["liveArrows"], json!([]));
+        assert_eq!(counted(board), (50, 0));
+    });
+}
+
+#[test]
+fn stores_and_bakes_the_arrows_the_seed_gives_under_a_revision_no_later_bake_takes_again() {
+    let arrows = [
+        arrow_fields(Some(1), Some(2)),
+        arrow_fields(Some(2), Some(1)),
+    ];
+
+    with_board(&arrows, async |app, version, board| {
+        let described = describe(&app).await;
+        assert_eq!(described["arrows"]["count"], json!(2));
+        let rev = described["arrows"]["rev"].as_i64().expect("a revision");
+        let answer = get(&app, &format!("/v1/board/{version}/arrows/{rev}"), &[]).await;
+        let (ids, snapshot) = decode_arrows(&answer.body).expect("a snapshot");
+        assert_eq!(ids, [1, 2]);
+        assert_eq!(snapshot, arrows);
+
+        let mut alone = Alone::new(&app, board);
+        alone.save(
+            version,
+            json!([{ "op": "create", "kind": "arrow", "ref": "a", "arrow": arrow(json!(1), json!(2)) }]),
+        );
+        alone.bake();
+        drop(alone);
+
+        let rebaked = describe(&app).await;
+        assert!(rebaked["arrows"]["rev"].as_i64().expect("a revision") > rev);
+        assert_eq!(rebaked["arrows"]["count"], json!(3));
+    });
+}

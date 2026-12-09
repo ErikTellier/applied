@@ -1,0 +1,139 @@
+// When the board is baked again (docs/specs/live-layer.md, API), as apps/api's board.baker.ts
+// timed it: the chunks a second after a batch, then at most every two seconds while batches come;
+// the preview after a bake of the chunks, at most every ten seconds; a bake at start, for what
+// the last run left unbaked. One task runs the bakes in turn, so a chunk bake and a preview bake
+// never overlap (the preview's dirty tiles stay right).
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use rusqlite::Connection;
+use tokio::sync::Notify;
+use tokio::time::{Instant, sleep, sleep_until};
+
+use crate::rebake::{bake_changes, bake_preview_again};
+
+/// The baker's delays.
+pub const AFTER_BATCH: Duration = Duration::from_millis(1_000);
+pub const BETWEEN_BAKES: Duration = Duration::from_millis(2_000);
+pub const BETWEEN_PREVIEWS: Duration = Duration::from_millis(10_000);
+
+/// Baker
+///
+/// Usage:  `changed` after each batch saved; the bakes follow on their own.
+pub struct Baker {
+    notify: Arc<Notify>,
+}
+
+impl Baker {
+    /// start
+    ///
+    /// Args:    reader: a connection of the baker's own, for its snapshots; writer: the board's
+    ///          writing connection, shared with the routes
+    /// Returns: the baker, its task started (a bake of the chunks at once)
+    pub fn start(reader: Connection, writer: Arc<Mutex<Connection>>) -> Self {
+        let notify = Arc::new(Notify::new());
+        tokio::spawn(run(reader, writer, notify.clone()));
+
+        Self { notify }
+    }
+
+    /// changed
+    ///
+    /// Purpose: a batch was saved: the chunks are baked again a second later (sooner never than
+    ///          two seconds after the last bake)
+    pub fn changed(&self) {
+        self.notify.notify_one();
+    }
+}
+
+async fn run(reader: Connection, writer: Arc<Mutex<Connection>>, notify: Arc<Notify>) {
+    let reader = Arc::new(Mutex::new(reader));
+    let mut last_bake: Option<Instant> = None;
+    let mut last_preview: Option<Instant> = None;
+    let mut chunks_due: Option<Instant> = Some(Instant::now());
+    let mut preview_due: Option<Instant> = None;
+
+    loop {
+        let next = match (chunks_due, preview_due) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+
+        match next {
+            Some(at) => {
+                tokio::select! {
+                    () = sleep_until(at) => {}
+                    () = notify.notified() => {
+                        chunks_due.get_or_insert_with(|| later(Instant::now() + AFTER_BATCH, last_bake, BETWEEN_BAKES));
+                        continue;
+                    }
+                }
+            }
+            None => {
+                notify.notified().await;
+                chunks_due = Some(later(
+                    Instant::now() + AFTER_BATCH,
+                    last_bake,
+                    BETWEEN_BAKES,
+                ));
+                continue;
+            }
+        }
+
+        let now = Instant::now();
+
+        if chunks_due.is_some_and(|at| at <= now) {
+            chunks_due = None;
+            let (reader, writer) = (reader.clone(), writer.clone());
+            let baked = tokio::task::spawn_blocking(move || {
+                let mut reader = reader.lock().map_err(|_| "The baker's lock is poisoned.")?;
+                bake_changes(&mut reader, &writer)
+            })
+            .await;
+            last_bake = Some(Instant::now());
+
+            match baked {
+                Ok(Ok(Some(baked))) => {
+                    if baked.chunks > 0 || preview_due.is_none() {
+                        preview_due.get_or_insert_with(|| {
+                            later(Instant::now(), last_preview, BETWEEN_PREVIEWS)
+                        });
+                    }
+                }
+                Ok(Ok(None)) => chunks_due = Some(Instant::now() + AFTER_BATCH),
+                Ok(Err(error)) => {
+                    eprintln!("applied-server: baking the changes failed: {error}");
+                    chunks_due = Some(Instant::now() + AFTER_BATCH);
+                }
+                Err(error) => eprintln!("applied-server: baking the changes failed: {error}"),
+            }
+        } else if preview_due.is_some_and(|at| at <= now) {
+            preview_due = None;
+            let (reader, writer) = (reader.clone(), writer.clone());
+            let baked = tokio::task::spawn_blocking(move || {
+                let mut reader = reader.lock().map_err(|_| "The baker's lock is poisoned.")?;
+                bake_preview_again(&mut reader, &writer)
+            })
+            .await;
+            last_preview = Some(Instant::now());
+
+            match baked {
+                Ok(Ok(_)) => {}
+                Ok(Err(error)) => eprintln!("applied-server: baking the preview failed: {error}"),
+                Err(error) => eprintln!("applied-server: baking the preview failed: {error}"),
+            }
+        }
+
+        // Batches saved during the bake were noticed by the notify: nothing more to do here
+        sleep(Duration::ZERO).await;
+    }
+}
+
+// The later of `at` and `gap` after `last`
+fn later(at: Instant, last: Option<Instant>, gap: Duration) -> Instant {
+    match last {
+        Some(last) => at.max(last + gap),
+        None => at,
+    }
+}

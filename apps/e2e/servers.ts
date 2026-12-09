@@ -1,9 +1,9 @@
-// What the end-to-end tests and the benchmark run against: their own APIs and fronts, on their own
-// ports, each on its own database (<POSTGRES_DB>_e2e_<i>, one a worker, and one a board for the
-// benchmark, next to the development one, never touching its board), reached with the root .env.
-// Shared by both Playwright configs.
+// What the end-to-end tests and the benchmark run against: their own servers and fronts, on their
+// own ports, each on its own board file (boards/e2e-<i>.db, one a worker, and one a board for the
+// benchmark, never the development board). The server is the Rust one, on SQLite
+// (docs/specs/tauri-rust-sqlite.md). Shared by both Playwright configs.
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { PlaywrightTestConfig } from '@playwright/test';
 
@@ -15,13 +15,15 @@ if (existsSync(ROOT_ENV)) {
   process.loadEnvFile(ROOT_ENV);
 }
 
-const DEVELOPMENT_DATABASE = process.env['POSTGRES_DB'] ?? 'applied';
+// The stands' board files, kept from one run to the next (the benchmark's are seeded once)
+const BOARDS = fileURLToPath(new URL('./boards/', import.meta.url));
+mkdirSync(BOARDS, { recursive: true });
 
 /**
  * Stand
  *
- * Usage:  an API and a front under test, on their own ports and database.
- * Fields: database; apiUrl (the API, for a test to ask it directly); baseUrl (the front the
+ * Usage:  an API and a front under test, on their own ports and board file.
+ * Fields: database: the board's SQLite file; apiUrl (the API, for a test to ask it directly); baseUrl (the front the
  * browser opens, its proxy reaching that API); apiPort, webPort
  */
 export interface Stand {
@@ -32,9 +34,9 @@ export interface Stand {
   baseUrl: string;
 }
 
-function stand(database: string, apiPort: string, webPort: string): Stand {
+function stand(name: string, apiPort: string, webPort: string): Stand {
   return {
-    database,
+    database: `${BOARDS}${name}.db`,
     apiPort,
     webPort,
     apiUrl: `http://localhost:${apiPort}`,
@@ -57,12 +59,12 @@ const E2E_FIRST_PORT = 4340;
  * e2eStand
  *
  * Args:    index: the worker's parallel index, 0 to E2E_WORKERS - 1
- * Returns: that worker's stand: <POSTGRES_DB>_e2e_<index> and its own two ports
+ * Returns: that worker's stand: boards/e2e-<index>.db and its own two ports
  */
 function e2eStand(index: number): Stand {
   const api = E2E_FIRST_PORT + 2 * index;
 
-  return stand(`${DEVELOPMENT_DATABASE}_e2e_${String(index)}`, String(api), String(api + 1));
+  return stand(`e2e-${String(index)}`, String(api), String(api + 1));
 }
 
 /** Every worker's stand, started by the config before the tests: each board seeded afresh. */
@@ -82,13 +84,18 @@ export const E2E_SQUARES = 1_000;
  * and kept from one run to the next, so no seed runs, nor its database's aftermath, while
  * measuring.
  */
-export const BENCH_10K = stand(`${DEVELOPMENT_DATABASE}_bench_10k`, '4330', '4331');
-export const BENCH_1M = stand(`${DEVELOPMENT_DATABASE}_bench_1m`, '4332', '4333');
+export const BENCH_10K = stand('bench-10k', '4330', '4331');
+export const BENCH_1M = stand('bench-1m', '4332', '4333');
 /** The million bricks again, with 100 000 arrows between neighbours (docs/specs/arrows.md). */
-export const BENCH_ARROWS = stand(`${DEVELOPMENT_DATABASE}_bench_arrows`, '4334', '4335');
+export const BENCH_ARROWS = stand('bench-arrows', '4334', '4335');
 
-// The API's built entry points (turbo builds it before: @applied/api is a dependency)
-const API_DIST = fileURLToPath(new URL('../api/dist/', import.meta.url));
+// The server's binary (turbo builds it before: @applied/server is a dependency)
+const SERVER = fileURLToPath(
+  new URL(
+    `../../target/release/applied-server${process.platform === 'win32' ? '.exe' : ''}`,
+    import.meta.url,
+  ),
+);
 
 // How long a server may take to start
 const START_TIMEOUT_MS = 120_000;
@@ -96,43 +103,39 @@ const START_TIMEOUT_MS = 120_000;
 /**
  * seedBoard
  *
- * Args:    count: the number of squares; on: the stand whose database to fill (the end-to-end
+ * Args:    count: the number of squares; on: the stand whose board to fill (the end-to-end
  *          tests'); arrows: the arrows between neighbours, none by default
- * Returns: once the database holds a board of `count` squares and `arrows` arrows (seed 1)
- * Purpose: the boards the tests need, through the API's own seed command
+ * Returns: once the file holds a board of `count` squares and `arrows` arrows (seed 1), its
+ * server still running (it reads the new version at its next request)
+ * Purpose: the boards the tests need, through the server's own seed command
  */
 export function seedBoard(count: number, on: Stand = E2E, arrows = 0): void {
-  const command = [`${API_DIST}seed.js`, '--count', String(count), '--arrows', String(arrows)];
-  execFileSync(process.execPath, command, {
-    env: { ...process.env, API_PORT: on.apiPort, POSTGRES_DB: on.database },
-    stdio: 'ignore',
-  });
+  execFileSync(SERVER, seedArgs(on, count, arrows), { stdio: 'ignore' });
+}
+
+function seedArgs(on: Stand, count: number, arrows = 0): string[] {
+  return ['seed', '--db', on.database, '--count', String(count), '--arrows', String(arrows)];
 }
 
 /**
  * serversOf
  *
  * Args:
- *   - on:   the stand, its database created if missing
+ *   - on:   the stand, its board file created if missing
  *   - seed: the squares to fill it with first; undefined keeps its board
  *
- * Returns: the servers a config starts for it: the built API on its database, then the built
+ * Returns: the servers a config starts for it: the built server on its file, then the built
  * front served by vite preview (it proxies /v1 to that API as the dev server does; a second dev
  * server would be refused by Vite's lock)
  */
 export function serversOf(on: Stand, seed?: number): WebServer[] {
-  const steps = ['node scripts/create-database.mjs'];
-
-  if (seed !== undefined) {
-    steps.push(`node ${API_DIST}seed.js --count ${String(seed)}`);
-  }
-
-  steps.push(`node ${API_DIST}main.js`);
+  const run = (args: string[]): string => [SERVER, ...args].map((arg) => `"${arg}"`).join(' ');
+  const steps = seed === undefined ? [] : [run(seedArgs(on, seed))];
+  steps.push(run(['serve', '--db', on.database, '--port', on.apiPort]));
 
   return [
     {
       command: steps.join(' && '),
-      env: { API_PORT: on.apiPort, POSTGRES_DB: on.database },
       // 200 once the API listens
       url: `${on.apiUrl}/v1/board`,
       reuseExistingServer: false,

@@ -64,9 +64,11 @@ interface Screen {
 // itself, both within one screen at zoom 100 %
 async function brickToMove(): Promise<{ brick: Brick; to: Place }> {
   const [found] = await query<Brick & { to_x: number; to_y: number }>(
-    `WITH b AS (SELECT id::integer AS id, x::float8 AS x, y::float8 AS y,
-                       width::float8 AS width, height::float8 AS height, fill, text,
-                       border, dashed, text_size FROM public.brick),
+    `WITH RECURSIVE b AS (SELECT id, x, y,
+                       width, height, fill, text,
+                       border, dashed, text_size FROM brick),
+          dxs(dx) AS (SELECT -1000 UNION ALL SELECT dx + 40 FROM dxs WHERE dx < 1000),
+          dys(dy) AS (SELECT -480 UNION ALL SELECT dy + 40 FROM dys WHERE dy < 480),
           alone AS (
             SELECT b.* FROM b
              WHERE b.border = 2 AND NOT b.dashed AND b.text_size >= 1 AND b.width >= 160
@@ -74,21 +76,21 @@ async function brickToMove(): Promise<{ brick: Brick; to: Place }> {
                AND NOT EXISTS (
                  SELECT 1 FROM b o
                   WHERE o.id <> b.id
-                    AND o.x < b.x + b.width + $1 AND o.x + o.width > b.x - $1
-                    AND o.y < b.y + b.height + $1 AND o.y + o.height > b.y - $1)),
+                    AND o.x < b.x + b.width + ?1 AND o.x + o.width > b.x - ?1
+                    AND o.y < b.y + b.height + ?1 AND o.y + o.height > b.y - ?1)),
           place AS (
             SELECT a.*, a.x + dx AS to_x, a.y + dy AS to_y, abs(dx) + abs(dy) AS far
-              FROM alone a, generate_series(-1000, 1000, 40) dx, generate_series(-480, 480, 40) dy
-             WHERE greatest(a.x + dx, a.x) + a.width - least(a.x + dx, a.x) <= $2
-               AND greatest(a.y + dy, a.y) + a.height - least(a.y + dy, a.y) <= $3)
+              FROM alone a, dxs, dys
+             WHERE max(a.x + dx, a.x) + a.width - min(a.x + dx, a.x) <= ?2
+               AND max(a.y + dy, a.y) + a.height - min(a.y + dy, a.y) <= ?3)
      SELECT p.id, p.x, p.y, p.width, p.height, p.fill, p.text, p.to_x, p.to_y FROM place p
-      WHERE NOT (p.to_x < p.x + p.width + $1 AND p.to_x + p.width > p.x - $1
-                 AND p.to_y < p.y + p.height + $1 AND p.to_y + p.height > p.y - $1)
+      WHERE NOT (p.to_x < p.x + p.width + ?1 AND p.to_x + p.width > p.x - ?1
+                 AND p.to_y < p.y + p.height + ?1 AND p.to_y + p.height > p.y - ?1)
         AND NOT EXISTS (
           SELECT 1 FROM b o
            WHERE o.id <> p.id
-             AND o.x < p.to_x + p.width + $1 AND o.x + o.width > p.to_x - $1
-             AND o.y < p.to_y + p.height + $1 AND o.y + o.height > p.to_y - $1)
+             AND o.x < p.to_x + p.width + ?1 AND o.x + o.width > p.to_x - ?1
+             AND o.y < p.to_y + p.height + ?1 AND o.y + o.height > p.to_y - ?1)
       ORDER BY p.id, p.far
       LIMIT 1`,
     [CLEARANCE, SPAN_WIDTH, SPAN_HEIGHT],
@@ -106,13 +108,13 @@ async function brickToMove(): Promise<{ brick: Brick; to: Place }> {
 // moved under it: a large text, an earlier id (its rank is lower: the board fits in one chunk),
 // no brick drawn later than the covering one over its band
 async function brickToHide(): Promise<{ hidden: Brick; over: Brick }> {
-  const [found] = await query<{ hidden: Brick; over: Brick }>(
-    `WITH b AS (SELECT id::integer AS id, x::float8 AS x, y::float8 AS y,
-                       width::float8 AS width, height::float8 AS height, fill, text,
-                       text_size FROM public.brick)
-     SELECT json_build_object('id', a.id, 'x', a.x, 'y', a.y, 'width', a.width,
+  const [found] = await query<{ hidden: string; over: string }>(
+    `WITH b AS (SELECT id, x, y,
+                       width, height, fill, text,
+                       text_size FROM brick)
+     SELECT json_object('id', a.id, 'x', a.x, 'y', a.y, 'width', a.width,
               'height', a.height, 'fill', a.fill, 'text', a.text) AS hidden,
-            json_build_object('id', o.id, 'x', o.x, 'y', o.y, 'width', o.width,
+            json_object('id', o.id, 'x', o.x, 'y', o.y, 'width', o.width,
               'height', o.height, 'fill', o.fill, 'text', o.text) AS over
        FROM b a JOIN b o ON o.id > a.id
       WHERE a.text <> '' AND a.text_size >= 2 AND o.width >= 120
@@ -120,7 +122,7 @@ async function brickToHide(): Promise<{ hidden: Brick; over: Brick }> {
           SELECT 1 FROM b t
            WHERE t.id > o.id
              AND t.x < o.x + o.width AND t.x + t.width > o.x
-             AND t.y < o.y + $1 AND t.y + t.height > o.y)
+             AND t.y < o.y + ?1 AND t.y + t.height > o.y)
       ORDER BY o.id, a.id
       LIMIT 1`,
     [TOP_BAND],
@@ -130,7 +132,7 @@ async function brickToHide(): Promise<{ hidden: Brick; over: Brick }> {
     throw new Error('No brick may be moved under another');
   }
 
-  return found;
+  return { hidden: JSON.parse(found.hidden) as Brick, over: JSON.parse(found.over) as Brick };
 }
 
 // The screen point of a board point

@@ -94,8 +94,8 @@ async function saved(ids: number[]) {
     text_size: number;
     height: number;
   }>(
-    `SELECT id::integer AS id, fill, border, dashed, text_size, height::float8 AS height
-       FROM public.brick WHERE id = ANY($1) ORDER BY id`,
+    `SELECT id, fill, border, dashed, text_size, height
+       FROM brick WHERE id IN (SELECT value FROM json_each(?1)) ORDER BY id`,
     [ids],
   );
 }
@@ -243,8 +243,8 @@ test('duplicates two bricks with Ctrl+D then Dupliquer, the copies selected and 
   await create(page, [first, second]);
   const all = async () =>
     query<{ id: number; text: string; x: number; y: number }>(
-      `SELECT id::integer AS id, text, x::float8 AS x, y::float8 AS y
-         FROM public.brick WHERE text = ANY($1) ORDER BY id`,
+      `SELECT id, text, x, y
+         FROM brick WHERE text IN (SELECT value FROM json_each(?1)) ORDER BY id`,
       [texts],
     );
 

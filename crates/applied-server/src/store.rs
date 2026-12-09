@@ -1,0 +1,488 @@
+// The board in SQLite (docs/specs/engine-optimisation.md, docs/specs/brick.md), as apps/api's
+// board.store.ts kept it in PostgreSQL: its bricks (one row a brick), written by the seed with
+// what it bakes (board_chunk, board_preview, board_arrows) and the board's row last; read back
+// for the description, a chunk or the preview only for the board's current version.
+
+use std::collections::HashMap;
+
+use applied_contracts::arrow::ArrowFields;
+use applied_contracts::brick::Bricks;
+use applied_contracts::chunk::cell_of;
+use applied_contracts::numbers::{f32_stored, f32_value, json_f32, json_number};
+use applied_contracts::title::DEFAULT_TITLE;
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde_json::{Map, Value, json};
+
+use crate::arrows::{read_arrows, write_seed_arrows};
+use crate::bake::bake_board;
+use crate::db::{DbError, next_value};
+
+/// BoardState
+///
+/// Usage:  what changes the description: the version, the last change saved, the last baked,
+/// the preview's revision, the title's; `tag` names them together (the description's ETag).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BoardState {
+    pub version: i64,
+    pub seq: i64,
+    pub baked: i64,
+    pub preview_rev: i64,
+    pub title_rev: i64,
+    pub tag: String,
+}
+
+impl BoardState {
+    fn new(version: i64, seq: i64, baked: i64, preview_rev: i64, title_rev: i64) -> Self {
+        Self {
+            version,
+            seq,
+            baked,
+            preview_rev,
+            title_rev,
+            tag: format!("{version}.{seq}.{baked}.{preview_rev}.{title_rev}"),
+        }
+    }
+}
+
+// The last change saved, counted from the logs: the last baked once they are emptied
+const SEQ_SQL: &str = "max(board.baked, coalesce((SELECT max(seq) FROM brick_change), 0),
+     coalesce((SELECT max(seq) FROM arrow_change), 0))";
+
+/// read_state
+///
+/// Args:    connection
+/// Returns: the board's state, None when there is no board: one query
+pub fn read_state(connection: &Connection) -> Result<Option<BoardState>, DbError> {
+    Ok(connection
+        .query_row(
+            &format!(
+                "SELECT version, {SEQ_SQL}, baked, coalesce((SELECT rev FROM board_preview), 0), title_rev FROM board"
+            ),
+            [],
+            |row| Ok(BoardState::new(row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+        )
+        .optional()?)
+}
+
+/// KnownBoard
+///
+/// Usage:  a description (the body of GET /v1/board) and the state it was read at.
+#[derive(Clone)]
+pub struct KnownBoard {
+    pub state: BoardState,
+    pub body: Vec<u8>,
+}
+
+/// read_board_since
+///
+/// Args:    connection; known: the description last read, if any
+/// Returns: the description and its state, `known` itself while the state is unchanged; None
+/// when there is no board
+pub fn read_board_since(
+    connection: &mut Connection,
+    known: Option<&KnownBoard>,
+) -> Result<Option<KnownBoard>, DbError> {
+    let Some(state) = read_state(connection)? else {
+        return Ok(None);
+    };
+
+    if let Some(known) = known.filter(|known| known.state.tag == state.tag) {
+        return Ok(Some(known.clone()));
+    }
+
+    read_board(connection)
+}
+
+/// read_board
+///
+/// Args:    connection
+/// Returns: the board's description, in one read transaction (a snapshot: the chunks are those of
+/// its version even while a seed replaces the board), and the state it was read at; None when
+/// there is no board
+pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbError> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+    let board = transaction
+        .query_row(
+            &format!(
+                "SELECT version, baked, {SEQ_SQL}, count, min_x, min_y, max_x, max_y, title, title_rev FROM board"
+            ),
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                    [row.get::<_, f64>(4)?, row.get::<_, f64>(5)?, row.get::<_, f64>(6)?, row.get::<_, f64>(7)?],
+                    row.get::<_, String>(8)?,
+                    row.get::<_, i64>(9)?,
+                ))
+            },
+        )
+        .optional()?;
+
+    let Some((version, baked, seq, count, bounds, title, title_rev)) = board else {
+        return Ok(None);
+    };
+
+    let chunks: Vec<Value> = transaction
+        .prepare("SELECT cx, cy, count, rev FROM board_chunk ORDER BY cy, cx")?
+        .query_map([], |row| {
+            Ok(json!({ "cx": row.get::<_, i64>(0)?, "cy": row.get::<_, i64>(1)?, "count": row.get::<_, i64>(2)?, "rev": row.get::<_, i64>(3)? }))
+        })?
+        .collect::<Result<_, _>>()?;
+    let preview = transaction.query_row(
+        "SELECT cx, cy, columns, rows, rev FROM board_preview",
+        [],
+        |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+            ))
+        },
+    )?;
+    let live: Vec<Value> = transaction
+        .prepare(
+            "SELECT brick_id, max(seq), op, x, y, width, height, fill, border, dashed, text, text_size
+             FROM brick_change WHERE seq > ?1 GROUP BY brick_id ORDER BY brick_id",
+        )?
+        .query_map([baked], |row| {
+            let brick = match (row.get::<_, i64>(2)?, row.get::<_, Option<f64>>(3)?) {
+                (0, Some(x)) => json!({
+                    "x": json_f32(x),
+                    "y": json_f32(row.get(4)?),
+                    "width": json_f32(row.get(5)?),
+                    "height": json_f32(row.get(6)?),
+                    "fill": row.get::<_, i64>(7)?,
+                    "border": row.get::<_, i64>(8)?,
+                    "dashed": row.get::<_, i64>(9)? != 0,
+                    "text": row.get::<_, String>(10)?,
+                    "textSize": row.get::<_, i64>(11)?,
+                }),
+                _ => Value::Null,
+            };
+
+            Ok(json!({ "id": row.get::<_, i64>(0)?, "seq": row.get::<_, i64>(1)?, "brick": brick }))
+        })?
+        .collect::<Result<_, _>>()?;
+    let ((arrows_rev, arrows_count), live_arrows) = read_arrows(&transaction, baked)?;
+    let preview_rev = preview.4;
+    let mut body = Map::new();
+    body.insert("version".into(), json!(version));
+    body.insert("title".into(), json!(title));
+    body.insert("titleRev".into(), json!(title_rev));
+    body.insert("seq".into(), json!(seq));
+    body.insert("baked".into(), json!(baked));
+    body.insert("count".into(), json!(count));
+    body.insert(
+        "bounds".into(),
+        json!({ "minX": json_f32(bounds[0]), "minY": json_f32(bounds[1]), "maxX": json_f32(bounds[2]), "maxY": json_f32(bounds[3]) }),
+    );
+    body.insert("chunks".into(), Value::Array(chunks));
+    body.insert(
+        "preview".into(),
+        json!({ "cx": preview.0, "cy": preview.1, "columns": preview.2, "rows": preview.3, "rev": preview_rev }),
+    );
+    body.insert("live".into(), Value::Array(live));
+    body.insert(
+        "arrows".into(),
+        json!({ "rev": arrows_rev, "count": arrows_count }),
+    );
+    body.insert(
+        "liveArrows".into(),
+        Value::Array(
+            live_arrows
+                .iter()
+                .map(|live| json!({ "id": live.id, "seq": live.seq, "arrow": live.arrow.as_ref().map_or(Value::Null, arrow_json) }))
+                .collect(),
+        ),
+    );
+    transaction.commit()?;
+
+    Ok(Some(KnownBoard {
+        state: BoardState::new(version, seq, baked, preview_rev, title_rev),
+        body: serde_json::to_vec(&Value::Object(body))?,
+    }))
+}
+
+/// arrow_json
+///
+/// Args:    arrow: an arrow's fields, as read back
+/// Returns: them as the description and the page carry them
+pub fn arrow_json(arrow: &ArrowFields) -> Value {
+    let end = |end: &applied_contracts::arrow::ArrowEnd| json!({ "brick": end.brick, "side": end.side, "at": json_number(end.at), "x": json_number(end.x), "y": json_number(end.y) });
+
+    json!({
+        "start": end(&arrow.start),
+        "end": end(&arrow.end),
+        "width": arrow.width,
+        "dashed": arrow.dashed,
+        "heads": arrow.heads,
+        "bends": arrow.bends.iter().map(|&v| json_number(v)).collect::<Vec<_>>(),
+    })
+}
+
+/// write_title
+///
+/// Args:    connection; title: checked (parse_title)
+/// Returns: the title written, its revision counted; None when there is no board
+pub fn write_title(connection: &Connection, title: &str) -> Result<Option<String>, DbError> {
+    Ok(connection
+        .query_row(
+            "UPDATE board SET title = ?1, title_rev = title_rev + 1 RETURNING title",
+            [title],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// ensure_board
+///
+/// Args:    connection: migrated
+/// Returns: once the file holds a board: an empty one written when it held none
+pub fn ensure_board(connection: &mut Connection) -> Result<(), DbError> {
+    if read_state(connection)?.is_none() {
+        replace_bricks(connection, &Bricks::default(), &[], &mut |_, _| {})?;
+    }
+
+    Ok(())
+}
+
+/// Asset
+///
+/// Usage:  a chunk, the preview or the arrows' snapshot as the routes ask for it: the version
+/// asked is not the current one (Stale), the asset has no such revision (Missing), or its bytes.
+pub enum Asset {
+    Stale,
+    Missing,
+    Found(std::sync::Arc<Vec<u8>>),
+}
+
+/// AssetCache
+///
+/// Usage:  the current version's assets kept in memory once read, each at its current revision
+/// only, emptied when a seed writes a new version: a route then costs one query (the state), as
+/// apps/api's AssetCache.
+#[derive(Default)]
+pub struct AssetCache {
+    version: Option<i64>,
+    assets: HashMap<String, (i64, std::sync::Arc<Vec<u8>>)>,
+}
+
+impl AssetCache {
+    /// read
+    ///
+    /// Args:    connection; version, key, rev: the asset asked; sql: its query, ?1 its revision
+    ///          (and more parameters after)
+    /// Returns: the asset as Asset says
+    pub fn read(
+        &mut self,
+        connection: &Connection,
+        version: i64,
+        key: &str,
+        rev: i64,
+        sql: &str,
+        more: &[i64],
+    ) -> Result<Asset, DbError> {
+        let current = read_state(connection)?.map(|state| state.version);
+
+        if current != Some(version) {
+            return Ok(Asset::Stale);
+        }
+
+        if self.version != current {
+            self.assets.clear();
+            self.version = current;
+        }
+
+        if let Some((kept, bytes)) = self.assets.get(key)
+            && *kept == rev
+        {
+            return Ok(Asset::Found(bytes.clone()));
+        }
+
+        let mut values = vec![rev];
+        values.extend_from_slice(more);
+        let bytes: Option<Vec<u8>> = connection
+            .query_row(sql, rusqlite::params_from_iter(values), |row| row.get(0))
+            .optional()?;
+
+        let Some(bytes) = bytes else {
+            return Ok(Asset::Missing);
+        };
+        let bytes = std::sync::Arc::new(bytes);
+
+        if self.assets.get(key).is_none_or(|(kept, _)| *kept < rev) {
+            self.assets.insert(key.to_owned(), (rev, bytes.clone()));
+        }
+
+        Ok(Asset::Found(bytes))
+    }
+}
+
+/// BoardSummary
+///
+/// Usage:  the board a seed wrote, and what was baked.
+pub struct BoardSummary {
+    pub version: i64,
+    pub count: usize,
+    pub chunks: usize,
+    pub chunk_bytes: usize,
+    pub columns: i64,
+    pub rows: i64,
+    pub preview_bytes: usize,
+}
+
+/// replace_bricks
+///
+/// Args:
+///   - connection: the board's
+///   - bricks:     the new board, in id order
+///   - arrows:     its arrows, their ends' bricks by id
+///   - step:       told each step done and its time, in ms
+///
+/// Returns: the new board's summary
+/// Purpose: `seed`, in one transaction, so a failure leaves the previous board as it was: the
+/// title kept; the bricks, the logs, the arrows and the baked assets emptied; the bricks written
+/// (ids from 1), the cell index rebuilt, the board baked, then the board's row written last with
+/// a new version
+pub fn replace_bricks(
+    connection: &mut Connection,
+    bricks: &Bricks,
+    arrows: &[ArrowFields],
+    step: &mut dyn FnMut(&str, f64),
+) -> Result<BoardSummary, DbError> {
+    let mut started = std::time::Instant::now();
+    let mut done = |name: &str| {
+        step(name, started.elapsed().as_secs_f64() * 1000.0);
+        started = std::time::Instant::now();
+    };
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let title: Option<String> = transaction
+        .query_row("SELECT title FROM board", [], |row| row.get(0))
+        .optional()?;
+    transaction.execute_batch(
+        "DELETE FROM brick; DELETE FROM brick_change; DELETE FROM arrow; DELETE FROM arrow_change;
+         DELETE FROM board_arrows; DELETE FROM board_chunk; DELETE FROM board_preview;
+         DELETE FROM board_preview_dirty; DELETE FROM board;
+         DELETE FROM sqlite_sequence WHERE name IN ('brick', 'arrow');
+         UPDATE meta SET value = 0 WHERE key = 'change_seq';
+         DROP INDEX brick_cell_idx;",
+    )?;
+    done("emptied");
+
+    {
+        let mut insert = transaction.prepare(
+            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, cell_x, cell_y)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        )?;
+
+        for i in 0..bricks.len() {
+            let x = f64::from(bricks.x[i]);
+            let y = f64::from(bricks.y[i]);
+            insert.execute(params![
+                i as i64 + 1,
+                x,
+                y,
+                f64::from(bricks.width[i]),
+                f64::from(bricks.height[i]),
+                bricks.fill[i],
+                bricks.border[i],
+                bricks.dashed[i],
+                bricks.text[i],
+                bricks.text_size[i],
+                cell_of(x),
+                cell_of(y),
+            ])?;
+        }
+    }
+
+    done("bricks written");
+    transaction.execute_batch("CREATE INDEX brick_cell_idx ON brick (cell_y, cell_x, id);")?;
+    done("cell index built");
+    let (chunks, preview) = bake_board(bricks)?;
+    done("baked");
+
+    for chunk in &chunks {
+        transaction.execute(
+            "INSERT INTO board_chunk (cx, cy, count, bytes) VALUES (?1, ?2, ?3, ?4)",
+            params![chunk.cx, chunk.cy, chunk.count as i64, chunk.bytes],
+        )?;
+    }
+
+    transaction.execute(
+        "INSERT INTO board_preview (id, cx, cy, columns, rows, png) VALUES (1, ?1, ?2, ?3, ?4, ?5)",
+        params![
+            preview.cx,
+            preview.cy,
+            preview.columns,
+            preview.rows,
+            preview.png
+        ],
+    )?;
+    write_seed_arrows(&transaction, arrows)?;
+    done("arrows stored");
+
+    let bounds = bounds_of(bricks);
+    let version = next_value(&transaction, "board_version")?;
+    transaction.execute(
+        "INSERT INTO board (id, version, count, min_x, min_y, max_x, max_y, title) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            version,
+            bricks.len() as i64,
+            f32_stored(bounds[0]),
+            f32_stored(bounds[1]),
+            f32_stored(bounds[2]),
+            f32_stored(bounds[3]),
+            title.unwrap_or_else(|| DEFAULT_TITLE.to_owned()),
+        ],
+    )?;
+    transaction.commit()?;
+    done("stored");
+
+    Ok(BoardSummary {
+        version,
+        count: bricks.len(),
+        chunks: chunks.len(),
+        chunk_bytes: chunks.iter().map(|chunk| chunk.bytes.len()).sum(),
+        columns: preview.columns,
+        rows: preview.rows,
+        preview_bytes: preview.png.len(),
+    })
+}
+
+// The bricks' extents (all 0 for no brick)
+fn bounds_of(bricks: &Bricks) -> [f64; 4] {
+    if bricks.is_empty() {
+        return [0.0; 4];
+    }
+
+    let mut bounds = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+
+    for i in 0..bricks.len() {
+        let x = f64::from(bricks.x[i]);
+        let y = f64::from(bricks.y[i]);
+        bounds[0] = bounds[0].min(x);
+        bounds[1] = bounds[1].min(y);
+        bounds[2] = bounds[2].max(x + f64::from(bricks.width[i]));
+        bounds[3] = bounds[3].max(y + f64::from(bricks.height[i]));
+    }
+
+    bounds
+}
+
+/// read_real
+///
+/// Args:    value: a REAL column's value
+/// Returns: it as the NestJS API read a `real` back
+pub fn read_real(value: f64) -> f64 {
+    f32_value(value)
+}

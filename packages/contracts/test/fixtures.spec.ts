@@ -1,0 +1,94 @@
+// The shared fixtures of the formats (fixtures/, scripts/write-fixtures.mjs): the TypeScript
+// contracts still give what they recorded, as the Rust ones must (crates/applied-contracts/tests).
+// A failure here is a format changed: on purpose, write the fixtures again; else, a regression.
+import { readFileSync } from 'node:fs';
+import { encodeArrows, type ArrowFields } from '../src/board.arrow.js';
+import { allocateBricks, type Bricks } from '../src/board.brick.js';
+import { parseChanges } from '../src/board.change.js';
+import { decodeChunk, encodeChunk } from '../src/board.chunk.js';
+import { parseTitle } from '../src/board.title.js';
+
+type Row = Record<
+  'x' | 'y' | 'width' | 'height' | 'fill' | 'border' | 'dashed' | 'textSize',
+  number
+> & {
+  text: string;
+};
+
+const read = <T>(name: string): T[] =>
+  JSON.parse(readFileSync(new URL(`../fixtures/${name}.json`, import.meta.url), 'utf8')) as T[];
+const bytesOf = (base64: string): Uint8Array => new Uint8Array(Buffer.from(base64, 'base64'));
+
+// What a parser gives for a body, or its error's message
+function checked(
+  parse: (body: unknown) => unknown,
+  body: unknown,
+): { result?: unknown; error?: string } {
+  try {
+    return { result: parse(body) };
+  } catch (error) {
+    return { error: (error as Error).message };
+  }
+}
+
+describe('the shared fixtures', () => {
+  it('encodes each chunk to the bytes recorded, and decodes them back', () => {
+    for (const fixture of read<{
+      name: string;
+      cx: number;
+      cy: number;
+      ids: number[];
+      bricks: Row[];
+      bytes: string;
+    }>('chunks')) {
+      const bricks: Bricks = allocateBricks(fixture.bricks.length);
+      fixture.bricks.forEach((row, i) => {
+        for (const key of [
+          'x',
+          'y',
+          'width',
+          'height',
+          'fill',
+          'border',
+          'dashed',
+          'textSize',
+        ] as const) {
+          bricks[key][i] = row[key];
+        }
+
+        bricks.text[i] = row.text;
+      });
+      const bytes = new Uint8Array(encodeChunk(fixture.cx, fixture.cy, bricks, fixture.ids));
+
+      expect(bytes, fixture.name).toEqual(bytesOf(fixture.bytes));
+      expect(Array.from(decodeChunk(bytes.buffer).id), fixture.name).toEqual(fixture.ids);
+    }
+  });
+
+  it('encodes each arrows snapshot to the bytes recorded', () => {
+    for (const fixture of read<{
+      name: string;
+      ids: number[];
+      arrows: ArrowFields[];
+      bytes: string;
+    }>('arrows')) {
+      expect(encodeArrows(fixture.ids, fixture.arrows), fixture.name).toEqual(
+        bytesOf(fixture.bytes),
+      );
+    }
+  });
+
+  it('checks each batch of changes and each title as recorded', () => {
+    for (const { body, ...expected } of read<{ body: unknown; result?: unknown; error?: string }>(
+      'changes',
+    )) {
+      expect(checked(parseChanges, body)).toEqual(expected);
+    }
+
+    for (const { body, ...expected } of read<{ body: unknown; result?: unknown; error?: string }>(
+      'titles',
+    )) {
+      expect(checked(parseTitle, body)).toEqual(expected);
+    }
+  });
+});

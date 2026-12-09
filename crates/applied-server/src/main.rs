@@ -1,0 +1,154 @@
+// The server's command line (docs/specs/tauri-rust-sqlite.md):
+//   applied-server serve --db <file> [--port <n>]
+//   applied-server seed --db <file> --count <n> [--arrows <n>] [--seed <n>]
+// `serve` answers the board's API on 127.0.0.1, on API_PORT when no port is given (from the
+// environment, else the nearest .env, as the front's proxy reads it); `seed` replaces the board
+// with a generated one, as `pnpm seed` did on PostgreSQL.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use applied_server::db::{DbError, migrate, open};
+use applied_server::http::{App, router};
+use applied_server::seed::{generate_arrows, generate_bricks};
+use applied_server::store::replace_bricks;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args.first().map(String::as_str) {
+        Some("serve") => options(&args[1..]).and_then(serve),
+        Some("seed") => options(&args[1..]).and_then(seed),
+        _ => Err("Usage: applied-server serve --db <file> --port <n> | seed --db <file> --count <n> [--arrows <n>] [--seed <n>]".into()),
+    };
+
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("applied-server: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+// The options as --name value pairs
+fn options(args: &[String]) -> Result<HashMap<String, String>, DbError> {
+    let mut found = HashMap::new();
+
+    for pair in args.chunks(2) {
+        let [name, value] = pair else {
+            return Err(format!("{} has no value.", pair[0]).into());
+        };
+        let Some(name) = name.strip_prefix("--") else {
+            return Err(format!("Not an option: {name}").into());
+        };
+        found.insert(name.to_owned(), value.clone());
+    }
+
+    Ok(found)
+}
+
+fn required(options: &HashMap<String, String>, name: &str) -> Result<String, DbError> {
+    options
+        .get(name)
+        .cloned()
+        .ok_or_else(|| format!("--{name} is required.").into())
+}
+
+fn number(
+    options: &HashMap<String, String>,
+    name: &str,
+    default: Option<i64>,
+) -> Result<i64, DbError> {
+    match options.get(name) {
+        Some(value) => value
+            .parse()
+            .map_err(|_| format!("--{name} must be an integer.").into()),
+        None => default.ok_or_else(|| format!("--{name} is required.").into()),
+    }
+}
+
+fn serve(options: HashMap<String, String>) -> Result<(), DbError> {
+    let path = PathBuf::from(required(&options, "db")?);
+    let port = match options.get("port") {
+        Some(_) => u16::try_from(number(&options, "port", None)?)?,
+        None => api_port()?,
+    };
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+
+    runtime.block_on(async move {
+        let app = App::open(&path)?;
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+        println!(
+            "applied-server: listening on http://127.0.0.1:{port}, board {}",
+            path.display()
+        );
+        axum::serve(listener, router(app))
+            .with_graceful_shutdown(async {
+                let _ = tokio::signal::ctrl_c().await;
+            })
+            .await?;
+
+        Ok(())
+    })
+}
+
+// API_PORT from the environment, else from the nearest .env up from here, else 4310
+fn api_port() -> Result<u16, DbError> {
+    let from_file = || {
+        let mut folder = std::env::current_dir().ok()?;
+
+        loop {
+            if let Ok(text) = std::fs::read_to_string(folder.join(".env")) {
+                return text.lines().find_map(|line| {
+                    line.trim()
+                        .strip_prefix("API_PORT=")
+                        .map(|v| v.trim().to_owned())
+                });
+            }
+
+            folder = folder.parent()?.to_path_buf();
+        }
+    };
+    let port = std::env::var("API_PORT")
+        .ok()
+        .or_else(from_file)
+        .unwrap_or_else(|| "4310".into());
+
+    port.parse()
+        .map_err(|_| format!("API_PORT must be a port: {port}").into())
+}
+
+fn seed(options: HashMap<String, String>) -> Result<(), DbError> {
+    let path = PathBuf::from(required(&options, "db")?);
+    let count = usize::try_from(number(&options, "count", None)?)?;
+    let arrows = usize::try_from(number(&options, "arrows", Some(0))?)?;
+    let seed = number(&options, "seed", Some(1))?;
+    let mut connection = open(&path)?;
+    migrate(&mut connection)?;
+    let started = std::time::Instant::now();
+    let bricks = generate_bricks(count, seed);
+    let arrows = generate_arrows(&bricks, arrows, seed);
+    println!(
+        "generated in {:.0} ms",
+        started.elapsed().as_secs_f64() * 1000.0
+    );
+    let summary = replace_bricks(&mut connection, &bricks, &arrows, &mut |step, ms| {
+        println!("{step} in {ms:.0} ms")
+    })?;
+    println!(
+        "board version {}: {} bricks, {} arrows, {} chunks ({} KB), preview {}×{} tiles ({} KB)",
+        summary.version,
+        summary.count,
+        arrows.len(),
+        summary.chunks,
+        summary.chunk_bytes / 1024,
+        summary.columns,
+        summary.rows,
+        summary.preview_bytes / 1024,
+    );
+
+    Ok(())
+}

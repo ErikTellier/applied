@@ -1,0 +1,16 @@
+// The board's server on SQLite (docs/specs/tauri-rust-sqlite.md): what apps/api did on
+// PostgreSQL, in one process and one file, so the desktop app carries it and the browser keeps
+// the same API. The binary (main.rs) serves it and seeds it; the desktop app will start it.
+
+pub mod arrows;
+pub mod bake;
+pub mod baker;
+pub mod changes;
+pub mod db;
+pub mod http;
+pub mod palette;
+pub mod png;
+pub mod raster;
+pub mod rebake;
+pub mod seed;
+pub mod store;

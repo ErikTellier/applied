@@ -1,0 +1,310 @@
+// The bricks and arrows of a test board (docs/specs/brick.md, docs/specs/arrows.md, `pnpm seed`), the
+// same for the same count and seed as apps/api's board.seed.ts generated them: the bricks spread
+// at random over a square sized so the density stays the same (one brick every 240 × 240 units),
+// rectangles of 80 to 240 by 40 to 120 units, a fill, a border, a dash and a text size drawn at
+// random, a text of 1 to 4 words; the arrows between neighbours, a tenth of them shaped by hand.
+
+use applied_contracts::arrow::{
+    ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_END, SIDE_E, SIDE_N, SIDE_S, SIDE_W,
+};
+use applied_contracts::brick::{BORDER_WIDTHS, BRICK_FILLS, Bricks, TEXT_SIZES};
+
+/// The range of a generated brick's width and height, in board units.
+pub const MIN_WIDTH: f64 = 80.0;
+pub const MAX_WIDTH: f64 = 240.0;
+pub const MIN_HEIGHT: f64 = 40.0;
+pub const MAX_HEIGHT: f64 = 120.0;
+
+const SPACING: f64 = 240.0;
+const DASHED_SHARE: f64 = 0.2;
+const MAX_WORDS: usize = 4;
+const NEIGHBOUR_CELL: f64 = 1.5 * SPACING;
+const NEIGHBOUR_TRIES: usize = 8;
+const THICK_ARROW_SHARE: f64 = 0.2;
+const DASHED_ARROW_SHARE: f64 = 0.1;
+const SHAPED_ARROW_SHARE: f64 = 0.1;
+const ARROWS_SEED_MASK: u32 = 0x5eed_a770;
+
+/// The words the texts are drawn from: 200 of them.
+pub const WORDS: &str = concat!(
+    "service paiement commande client compte facture livraison stock produit catalogue panier ",
+    "remise tarif devis contrat avenant échéance relance litige avoir api passerelle base cache ",
+    "file message événement journal index requête serveur réseau domaine certificat clé jeton ",
+    "session profil rôle droit utilisateur équipe projet tâche jalon sprint ticket incident ",
+    "alerte rapport tableau brique flèche cadre note texte icône figure schéma plan entrée ",
+    "sortie validation contrôle règle calcul import export synchro sauvegarde fraude risque ",
+    "score seuil limite quota plafond solde virement prélèvement banque carte terminal caisse ",
+    "boutique magasin entrepôt transport colis retour fournisseur achat vente marge budget ",
+    "prévision bilan clôture audit trace bail locataire patrimoine lot immeuble logement loyer ",
+    "charge quittance dépôt agence secteur région site bureau salle poste accueil support ",
+    "assistance lecture écriture mise jour création suppression archive historique version ",
+    "brouillon nouveau ancien principal secondaire interne externe public privé partagé local ",
+    "rapide lent prioritaire urgent planifié manuel automatique mensuel annuel quotidien web ",
+    "mobile ordinateur tablette email sms courrier appel chat notification moteur rendu ",
+    "affichage zoom vue écran fenêtre panneau menu bouton modèle donnée table colonne ligne ",
+    "champ type format valeur défaut début fin étape phase cycle boucle état transition erreur ",
+    "succès test recette production préprod migration déploiement hébergement cloud cluster ",
+    "nœud ",
+);
+
+/// board_side
+///
+/// Args:    count: the number of bricks
+/// Returns: the side of the square they are spread over, in board units
+pub fn board_side(count: usize) -> f64 {
+    (count as f64).sqrt() * SPACING
+}
+
+/// Mulberry32
+///
+/// Usage:  a small seeded generator, giving numbers in [0, 1) as the TypeScript one did.
+pub struct Mulberry32(u32);
+
+impl Mulberry32 {
+    /// new
+    ///
+    /// Args:    seed: an integer (its low 32 bits taken, as `>>> 0` did)
+    /// Returns: the generator
+    pub fn new(seed: i64) -> Self {
+        Self(seed as u32)
+    }
+
+    /// draw
+    ///
+    /// Returns: the next number of the sequence, in [0, 1)
+    pub fn draw(&mut self) -> f64 {
+        self.0 = self.0.wrapping_add(0x6d2b_79f5);
+        let mut t = self.0;
+        t = (t ^ (t >> 15)).wrapping_mul(t | 1);
+        t ^= t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 61));
+
+        f64::from(t ^ (t >> 14)) / 4_294_967_296.0
+    }
+
+    fn pick(&mut self, length: usize) -> usize {
+        (self.draw() * length as f64).floor() as usize
+    }
+}
+
+/// generate_bricks
+///
+/// Args:    count: the number of bricks; seed: the generator's seed
+/// Returns: the bricks, the same for the same arguments
+pub fn generate_bricks(count: usize, seed: i64) -> Bricks {
+    let words: Vec<&str> = WORDS.split_whitespace().collect();
+    let mut bricks = Bricks::with_capacity(count);
+    let mut random = Mulberry32::new(seed);
+    let side = board_side(count);
+
+    for _ in 0..count {
+        bricks.x.push((random.draw() * side) as f32);
+        bricks.y.push((random.draw() * side) as f32);
+        bricks
+            .width
+            .push((MIN_WIDTH + random.draw() * (MAX_WIDTH - MIN_WIDTH)) as f32);
+        bricks
+            .height
+            .push((MIN_HEIGHT + random.draw() * (MAX_HEIGHT - MIN_HEIGHT)) as f32);
+        bricks.fill.push(random.pick(BRICK_FILLS.len()) as u8);
+        bricks.border.push(random.pick(BORDER_WIDTHS.len()) as u8);
+        bricks.dashed.push(u8::from(random.draw() < DASHED_SHARE));
+        bricks.text_size.push(random.pick(TEXT_SIZES.len()) as u8);
+        let length = 1 + random.pick(MAX_WORDS);
+        let text = (0..length)
+            .map(|_| words[random.pick(words.len())])
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut chars = text.chars();
+        bricks.text.push(match chars.next() {
+            Some(first) => first.to_uppercase().chain(chars).collect(),
+            None => text,
+        });
+    }
+
+    bricks
+}
+
+/// generate_arrows
+///
+/// Args:    bricks: the board's (ids from 1 in their order); count: the arrows; seed
+/// Returns: `count` arrows, each from the middle of a brick's side to the facing side's middle of
+/// a brick nearby, a head at its end, a fifth thick, a tenth dashed, a tenth shaped (a Z through
+/// the middle); none when the board has fewer than two bricks
+pub fn generate_arrows(bricks: &Bricks, count: usize, seed: i64) -> Vec<ArrowFields> {
+    let total = bricks.len();
+
+    if total < 2 || count == 0 {
+        return Vec::new();
+    }
+
+    let columns = ((board_side(total) / NEIGHBOUR_CELL).ceil() as usize).max(1);
+    let cell_of = |i: usize| {
+        let clamp =
+            |v: f32| ((f64::from(v) / NEIGHBOUR_CELL).floor().max(0.0) as usize).min(columns - 1);
+        clamp(bricks.y[i]) * columns + clamp(bricks.x[i])
+    };
+    let mut cell_start = vec![0u32; columns * columns + 1];
+
+    for i in 0..total {
+        cell_start[cell_of(i) + 1] += 1;
+    }
+
+    for c in 0..columns * columns {
+        cell_start[c + 1] += cell_start[c];
+    }
+
+    let mut filled = cell_start[..columns * columns].to_vec();
+    let mut order = vec![0u32; total];
+
+    for i in 0..total {
+        let c = cell_of(i);
+        order[filled[c] as usize] = i as u32;
+        filled[c] += 1;
+    }
+
+    let mut random = Mulberry32::new(i64::from((seed as u32) ^ ARROWS_SEED_MASK));
+    let mut arrows = Vec::with_capacity(count);
+
+    while arrows.len() < count {
+        let a = random.pick(total);
+        let home = cell_of(a);
+
+        for _ in 0..NEIGHBOUR_TRIES {
+            let cx = (home % columns) as i64 + random.pick(3) as i64 - 1;
+            let cy = (home / columns) as i64 + random.pick(3) as i64 - 1;
+
+            if cx < 0 || cy < 0 || cx >= columns as i64 || cy >= columns as i64 {
+                continue;
+            }
+
+            let c = cy as usize * columns + cx as usize;
+            let from = cell_start[c] as usize;
+            let size = cell_start[c + 1] as usize - from;
+            let b = if size > 0 {
+                order[from + random.pick(size)] as usize
+            } else {
+                a
+            };
+
+            if b != a {
+                arrows.push(arrow_between(bricks, a, b, &mut random));
+                break;
+            }
+        }
+    }
+
+    arrows
+}
+
+// An arrow from brick a's side facing b to b's side facing a, both at their middles
+fn arrow_between(bricks: &Bricks, a: usize, b: usize, random: &mut Mulberry32) -> ArrowFields {
+    let centre = |i: usize| {
+        (
+            f64::from(bricks.x[i]) + f64::from(bricks.width[i]) / 2.0,
+            f64::from(bricks.y[i]) + f64::from(bricks.height[i]) / 2.0,
+        )
+    };
+    let (ax, ay) = centre(a);
+    let (bx, by) = centre(b);
+    let across = (bx - ax).abs() >= (by - ay).abs();
+    let side_a = if across {
+        if bx >= ax { SIDE_E } else { SIDE_W }
+    } else if by >= ay {
+        SIDE_S
+    } else {
+        SIDE_N
+    };
+    let side_b = if across {
+        if bx >= ax { SIDE_W } else { SIDE_E }
+    } else if by >= ay {
+        SIDE_N
+    } else {
+        SIDE_S
+    };
+    let end_of = |i: usize, side: u8| {
+        let (x, y) = centre(i);
+        let half_width = f64::from(bricks.width[i]) / 2.0;
+        let half_height = f64::from(bricks.height[i]) / 2.0;
+
+        ArrowEnd {
+            brick: Some(i as u64 + 1),
+            side,
+            at: 0.5,
+            x: if side == SIDE_E {
+                x + half_width
+            } else if side == SIDE_W {
+                x - half_width
+            } else {
+                x
+            },
+            y: if side == SIDE_S {
+                y + half_height
+            } else if side == SIDE_N {
+                y - half_height
+            } else {
+                y
+            },
+        }
+    };
+    let start = end_of(a, side_a);
+    let end = end_of(b, side_b);
+    let width = if random.draw() < THICK_ARROW_SHARE {
+        ARROW_THICK
+    } else {
+        ARROW_THIN
+    };
+    let dashed = random.draw() < DASHED_ARROW_SHARE;
+    let middle = if across {
+        (start.x + end.x) / 2.0
+    } else {
+        (start.y + end.y) / 2.0
+    };
+    let bends = if random.draw() < SHAPED_ARROW_SHARE {
+        if across {
+            vec![middle, start.y, middle, end.y]
+        } else {
+            vec![start.x, middle, end.x, middle]
+        }
+    } else {
+        Vec::new()
+    };
+
+    ArrowFields {
+        start,
+        end,
+        width,
+        dashed,
+        heads: HEAD_END,
+        bends,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn draws_the_same_numbers_as_the_typescript_generator() {
+        let mut random = Mulberry32::new(1);
+        // mulberry32(1)'s first draws, as the TypeScript generator gives them
+        assert_eq!(random.draw(), 0.6270739405881613);
+        assert_eq!(random.draw(), 0.002735721180215478);
+    }
+
+    #[test]
+    fn generates_the_same_board_for_the_same_seed() {
+        let bricks = generate_bricks(1000, 1);
+        assert_eq!(bricks, generate_bricks(1000, 1));
+        assert_ne!(bricks, generate_bricks(1000, 2));
+        assert!(
+            bricks
+                .text
+                .iter()
+                .all(|text| text.chars().next().is_some_and(char::is_uppercase))
+        );
+        let arrows = generate_arrows(&bricks, 500, 1);
+        assert_eq!(arrows.len(), 500);
+        assert!(arrows.iter().any(|arrow| !arrow.bends.is_empty()));
+        assert_eq!(WORDS.split_whitespace().count(), 200);
+    }
+}

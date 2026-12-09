@@ -1,0 +1,154 @@
+// The brick (docs/specs/brick.md), as packages/contracts/src/board.brick.ts defines it: its fills,
+// borders, text sizes and limits, and the bricks of a board held as columns of the same length.
+
+/// The fills a brick may have, 0xRRGGBB, by index.
+pub const BRICK_FILLS: [u32; 8] = [
+    0xffffff, 0xeceef1, 0xdce8ff, 0xddf3e4, 0xfff1c2, 0xffe6d1, 0xfde0e6, 0xece3ff,
+];
+
+/// The borders' widths, by value (none, thin, thick).
+pub const BORDER_WIDTHS: [f64; 3] = [0.0, 1.5, 3.0];
+
+/// The thick border's value.
+pub const BORDER_THICK: u8 = 2;
+
+/// The text sizes, by value (S, M, L, XL), in board units.
+pub const TEXT_SIZES: [f64; 4] = [12.0, 14.0, 18.0, 24.0];
+
+/// The smallest and the largest side of a brick, in board units.
+pub const MIN_BRICK_SIDE: f64 = 40.0;
+pub const MAX_BRICK_SIDE: f64 = 2047.0;
+
+/// The longest text of a brick, in characters (code points).
+pub const MAX_TEXT_LENGTH: usize = 500;
+
+/// Bricks
+///
+/// Usage:  the bricks of a board or a chunk, as columns of the same length, in drawing order:
+/// the corner and size in board units (float32, as stored), the fill, border and text size by
+/// value, dashed 0 or 1, and the text.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Bricks {
+    pub x: Vec<f32>,
+    pub y: Vec<f32>,
+    pub width: Vec<f32>,
+    pub height: Vec<f32>,
+    pub fill: Vec<u8>,
+    pub border: Vec<u8>,
+    pub dashed: Vec<u8>,
+    pub text_size: Vec<u8>,
+    pub text: Vec<String>,
+}
+
+impl Bricks {
+    /// with_capacity
+    ///
+    /// Args:    count: the bricks to come
+    /// Returns: no brick, room for `count`
+    pub fn with_capacity(count: usize) -> Self {
+        Self {
+            x: Vec::with_capacity(count),
+            y: Vec::with_capacity(count),
+            width: Vec::with_capacity(count),
+            height: Vec::with_capacity(count),
+            fill: Vec::with_capacity(count),
+            border: Vec::with_capacity(count),
+            dashed: Vec::with_capacity(count),
+            text_size: Vec::with_capacity(count),
+            text: Vec::with_capacity(count),
+        }
+    }
+
+    /// len
+    ///
+    /// Returns: the number of bricks
+    pub fn len(&self) -> usize {
+        self.x.len()
+    }
+
+    /// is_empty
+    ///
+    /// Returns: whether there is no brick
+    pub fn is_empty(&self) -> bool {
+        self.x.is_empty()
+    }
+
+    /// push
+    ///
+    /// Args:    brick: one brick's values
+    /// Returns: nothing; the brick added last
+    pub fn push(&mut self, brick: &Brick) {
+        self.x.push(brick.x);
+        self.y.push(brick.y);
+        self.width.push(brick.width);
+        self.height.push(brick.height);
+        self.fill.push(brick.fill);
+        self.border.push(brick.border);
+        self.dashed.push(brick.dashed);
+        self.text_size.push(brick.text_size);
+        self.text.push(brick.text.clone());
+    }
+
+    /// subset_shapes
+    ///
+    /// Args:    indices: bricks of these columns, in the order wanted
+    /// Returns: those bricks' places, sizes and fills, in that order, their texts left empty (what
+    /// the preview paints, without copying a text)
+    pub fn subset_shapes(&self, indices: &[u32]) -> Bricks {
+        let mut picked = Bricks::with_capacity(indices.len());
+
+        for &index in indices {
+            let i = index as usize;
+            picked.x.push(self.x[i]);
+            picked.y.push(self.y[i]);
+            picked.width.push(self.width[i]);
+            picked.height.push(self.height[i]);
+            picked.fill.push(self.fill[i]);
+            picked.border.push(self.border[i]);
+            picked.dashed.push(self.dashed[i]);
+            picked.text_size.push(self.text_size[i]);
+            picked.text.push(String::new());
+        }
+
+        picked
+    }
+
+    /// subset
+    ///
+    /// Args:    indices: bricks of these columns, in the order wanted
+    /// Returns: those bricks, in that order
+    pub fn subset(&self, indices: &[u32]) -> Bricks {
+        let mut picked = Bricks::with_capacity(indices.len());
+
+        for &index in indices {
+            let i = index as usize;
+            picked.x.push(self.x[i]);
+            picked.y.push(self.y[i]);
+            picked.width.push(self.width[i]);
+            picked.height.push(self.height[i]);
+            picked.fill.push(self.fill[i]);
+            picked.border.push(self.border[i]);
+            picked.dashed.push(self.dashed[i]);
+            picked.text_size.push(self.text_size[i]);
+            picked.text.push(self.text[i].clone());
+        }
+
+        picked
+    }
+}
+
+/// Brick
+///
+/// Usage:  one brick's values, as a row holds them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Brick {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub fill: u8,
+    pub border: u8,
+    pub dashed: u8,
+    pub text_size: u8,
+    pub text: String,
+}

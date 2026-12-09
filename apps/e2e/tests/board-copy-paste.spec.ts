@@ -38,9 +38,9 @@ interface Row {
 // The bricks saved holding these texts, in the order of the texts then of their place
 async function savedOf(texts: readonly string[]): Promise<Row[]> {
   const rows = await query<Row>(
-    `SELECT id::integer AS id, x::float8 AS x, y::float8 AS y, width::float8 AS width,
-            height::float8 AS height, fill, text
-       FROM public.brick WHERE text = ANY($1) ORDER BY x, y`,
+    `SELECT id, x, y, width,
+            height, fill, text
+       FROM brick WHERE text IN (SELECT value FROM json_each(?1)) ORDER BY x, y`,
     [texts],
   );
   return rows.sort((a, b) => texts.indexOf(a.text) - texts.indexOf(b.text) || a.x - b.x);
@@ -319,8 +319,8 @@ test('pastes a text from elsewhere as a brick, and into an open text as the fiel
     await page.keyboard.press('Control+v');
     await savedChanges(page);
     const rows = await query<Row>(
-      `SELECT id::integer AS id, x::float8 AS x, y::float8 AS y, width::float8 AS width,
-              height::float8 AS height, fill, text FROM public.brick WHERE text = $1`,
+      `SELECT id, x, y, width,
+              height, fill, text FROM brick WHERE text = ?1`,
       [pastedText],
     );
     expect(rows).toHaveLength(1);

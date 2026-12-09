@@ -272,7 +272,7 @@ test('scrolls with the wheel, zooms toward the pointer with Ctrl, selecting noth
 }) => {
   // Among the board's bricks, where texts are drawn
   const [first] = await query<{ x: number; y: number }>(
-    'SELECT min(x)::float8 AS x, min(y)::float8 AS y FROM public.brick',
+    'SELECT min(x) AS x, min(y) AS y FROM brick',
     [],
   );
   const screen = await viewAt(page, (first?.x ?? 0) + 600, (first?.y ?? 0) + 400);

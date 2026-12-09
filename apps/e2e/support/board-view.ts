@@ -1,10 +1,10 @@
-// What the tests that look at the bricks share: the end-to-end board's database, the page brought
+// What the tests that look at the bricks share: the end-to-end board's file, the page brought
 // to zoom 100 % on a board point, the pixels of a screen rectangle, colours compared, and the
 // engine's editing API (`window.__board`, set while the stats overlay shows).
 import { BOARD_BACKGROUND } from '@applied/contracts/chunk';
 import type { BrickFields } from '@applied/contracts/change';
 import { expect, type Page } from '@playwright/test';
-import pg from 'pg';
+import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from 'node:sqlite';
 import { E2E, E2E_SQUARES } from '../servers.js';
 import { readStats, type BoardStats } from './stats.js';
 
@@ -48,28 +48,51 @@ export const TOLERANCE = 24;
 /**
  * query
  *
- * Args:    sql, params: a query; database: the end-to-end board's by default
- * Returns: its rows
+ * Args:    sql: a query in SQLite's dialect, its parameters ?1, ?2…; params: theirs (an array
+ *          passed as JSON, for `IN (SELECT value FROM json_each(?n))`); database: the board's
+ *          file, the end-to-end board's by default
+ * Returns: its rows, `dashed` as a boolean and `bends` as numbers, as the page reads them
  */
-export async function query<T extends pg.QueryResultRow>(
+export function query<T = Record<string, unknown>>(
   sql: string,
   params: unknown[],
   database: string = E2E.database,
 ): Promise<T[]> {
-  const client = new pg.Client({
-    host: process.env['POSTGRES_HOST'],
-    port: Number(process.env['POSTGRES_PORT']),
-    user: process.env['POSTGRES_USER'],
-    password: process.env['POSTGRES_PASSWORD'],
-    database,
-  });
-  await client.connect();
+  // The server writes the file meanwhile (WAL): a read waits for no write, a write for at most a
+  // minute
+  const board = new DatabaseSync(database, { timeout: 60_000 });
 
   try {
-    return (await client.query<T>(sql, params)).rows;
+    const values = params.map((value) =>
+      Array.isArray(value) ? JSON.stringify(value) : (value as SQLInputValue),
+    );
+    const rows = board.prepare(sql).all(...values);
+
+    return Promise.resolve(rows.map((row) => readRow(row) as T));
   } finally {
-    await client.end();
+    board.close();
   }
+}
+
+// A row's columns as the PostgreSQL driver gave them: a boolean for `dashed`, the float32 pairs
+// of `bends` as numbers
+function readRow(row: Record<string, SQLOutputValue>): Record<string, unknown> {
+  const read: Record<string, unknown> = { ...row };
+
+  if (typeof row['dashed'] === 'number') {
+    read['dashed'] = row['dashed'] !== 0;
+  }
+
+  const bends = row['bends'];
+
+  if (bends instanceof Uint8Array) {
+    const view = new DataView(bends.buffer, bends.byteOffset, bends.byteLength);
+    read['bends'] = Array.from({ length: bends.byteLength / 4 }, (_, i) =>
+      view.getFloat32(i * 4, true),
+    );
+  }
+
+  return read;
 }
 
 /**

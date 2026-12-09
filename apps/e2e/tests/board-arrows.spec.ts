@@ -58,9 +58,9 @@ interface ArrowRow {
 // The arrows saved, in their order
 const arrows = (): Promise<ArrowRow[]> =>
   query<ArrowRow>(
-    `SELECT id::integer AS id, start_brick::integer AS start_brick, start_side,
-            end_brick::integer AS end_brick, end_side, end_x, end_y, heads
-     FROM public.arrow ORDER BY id`,
+    `SELECT id, start_brick, start_side,
+            end_brick, end_side, end_x, end_y, heads
+     FROM arrow ORDER BY id`,
     [],
   );
 
@@ -341,10 +341,9 @@ test('frees the end of a brick deleted where it was, and an undo puts both back'
     await savedChanges(page);
     await expect
       .poll(async () => {
-        const [made] = await query<{ id: number }>(
-          'SELECT id::integer AS id FROM public.brick WHERE text = $1',
-          ['Supprimée B'],
-        );
+        const [made] = await query<{ id: number }>('SELECT id FROM brick WHERE text = ?1', [
+          'Supprimée B',
+        ]);
         again = made?.id ?? 0;
         return again > 0 && (await arrows())[0]?.end_brick === again;
       })
@@ -415,7 +414,7 @@ test('moves the middle of an arrow selected by its pill, and frees its end dragg
 
     await expect
       .poll(async () => {
-        const [row] = await query<{ bends: number[] }>('SELECT bends FROM public.arrow', []);
+        const [row] = await query<{ bends: number[] }>('SELECT bends FROM arrow', []);
         return (row?.bends ?? []).map(Math.round);
       })
       .toEqual([corner.x + 340, corner.y + 40, corner.x + 340, corner.y + 240].map(Math.round));
@@ -453,7 +452,7 @@ test('shapes an arrow by the pill of its end segment, kept as its brick moves, u
   const { corner, a, b, screen } = await twoBricks(page, 'Modelée');
   const at = (x: number, y: number) => onScreen(screen, corner.x + x, corner.y + y);
   const bends = async (): Promise<number[]> => {
-    const [row] = await query<{ bends: number[] }>('SELECT bends FROM public.arrow', []);
+    const [row] = await query<{ bends: number[] }>('SELECT bends FROM arrow', []);
     return (row?.bends ?? []).map(Math.round);
   };
   // A's stub, then the piece dragged up to -60, then down the Z's middle at 280
@@ -545,7 +544,7 @@ test('copies two bricks and their arrow, the copy anchored to the copies', async
     await expect
       .poll(async () => {
         const made = await query<{ id: number }>(
-          'SELECT id::integer AS id FROM public.brick WHERE text = ANY($1) AND id <> ALL($2) ORDER BY id',
+          'SELECT id FROM brick WHERE text IN (SELECT value FROM json_each(?1)) AND id NOT IN (SELECT value FROM json_each(?2)) ORDER BY id',
           [
             ['Copiée A', 'Copiée B'],
             [a, b],

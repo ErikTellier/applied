@@ -1,0 +1,570 @@
+// The changes of a batch (docs/specs/live-layer.md, docs/specs/arrows.md), checked as
+// packages/contracts/src/board.change.ts checks them, with the same messages: a brick or an arrow
+// created, updated or deleted, places and sizes rounded to the chunks' step.
+
+use serde_json::{Map, Value};
+
+use crate::arrow::{
+    ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_END, HEAD_START, MAX_BENDS, SIDE_W,
+};
+use crate::brick::{
+    BORDER_THICK, BRICK_FILLS, MAX_BRICK_SIDE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE, TEXT_SIZES,
+};
+use crate::chunk::CHUNK_STEP;
+use crate::numbers::js_round;
+
+/// The farthest a brick's corner may lie from the origin, in board units.
+pub const BOARD_EXTENT: f64 = 262_144.0;
+
+/// The most changes a batch holds.
+pub const MAX_BATCH: usize = 500;
+
+/// BrickFields
+///
+/// Usage:  a brick's values as a change carries them and the store keeps them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BrickFields {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub fill: u8,
+    pub border: u8,
+    pub dashed: bool,
+    pub text: String,
+    pub text_size: u8,
+}
+
+/// BrickPatch
+///
+/// Usage:  the fields an update changes, one at least.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BrickPatch {
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+    pub width: Option<f64>,
+    pub height: Option<f64>,
+    pub fill: Option<u8>,
+    pub border: Option<u8>,
+    pub dashed: Option<bool>,
+    pub text: Option<String>,
+    pub text_size: Option<u8>,
+}
+
+/// BrickRef
+///
+/// Usage:  an arrow's end's brick in a change: none, an id, or the reference of a brick created
+/// earlier in the batch.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BrickRef {
+    None,
+    Id(u64),
+    Ref(String),
+}
+
+/// ArrowPatch
+///
+/// Usage:  the fields an arrow's update changes, one at least, an end whole.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ArrowPatch {
+    pub start: Option<ArrowEnd<BrickRef>>,
+    pub end: Option<ArrowEnd<BrickRef>>,
+    pub width: Option<u8>,
+    pub dashed: Option<bool>,
+    pub heads: Option<u8>,
+    pub bends: Option<Vec<f64>>,
+}
+
+/// BoardChange
+///
+/// Usage:  one change of a batch.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BoardChange {
+    CreateBrick {
+        reference: String,
+        brick: BrickFields,
+    },
+    UpdateBrick {
+        id: u64,
+        fields: BrickPatch,
+    },
+    DeleteBrick {
+        id: u64,
+    },
+    CreateArrow {
+        reference: String,
+        arrow: ArrowFields<BrickRef>,
+    },
+    UpdateArrow {
+        id: u64,
+        fields: ArrowPatch,
+    },
+    DeleteArrow {
+        id: u64,
+    },
+}
+
+/// ChangeError
+///
+/// Usage:  the first value of a batch refused: "path: reason".
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChangeError(pub String);
+
+impl std::fmt::Display for ChangeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ChangeError {}
+
+type Checked<T> = Result<T, ChangeError>;
+
+fn refuse<T>(path: &str, reason: &str) -> Checked<T> {
+    Err(ChangeError(format!("{path}: {reason}")))
+}
+
+/// parse_changes
+///
+/// Args:    body: a batch as received, `{ changes: [...] }`
+/// Returns: its changes, checked, places and sizes rounded; the first value refused otherwise
+pub fn parse_changes(body: &Value) -> Checked<Vec<BoardChange>> {
+    let Some(changes) = body
+        .as_object()
+        .and_then(|record| record.get("changes"))
+        .and_then(Value::as_array)
+    else {
+        return refuse("changes", "not a list");
+    };
+
+    if changes.is_empty() || changes.len() > MAX_BATCH {
+        return refuse("changes", &format!("not 1 to {MAX_BATCH} changes"));
+    }
+
+    changes
+        .iter()
+        .enumerate()
+        .map(|(index, change)| parse_change(change, &index.to_string()))
+        .collect()
+}
+
+fn parse_change(change: &Value, path: &str) -> Checked<BoardChange> {
+    let Some(change) = change.as_object() else {
+        return refuse(path, "not an object");
+    };
+
+    if let Some(kind) = change.get("kind") {
+        if kind.as_str() != Some("arrow") {
+            return refuse(&format!("{path}.kind"), "not arrow");
+        }
+
+        return parse_arrow_change(change, path);
+    }
+
+    match change.get("op").and_then(Value::as_str) {
+        Some("create") => {
+            only(change, path, &["op", "ref", "brick"])?;
+            let reference = reference(change.get("ref"), &format!("{path}.ref"))?;
+            let brick = parse_brick(change.get("brick"), &format!("{path}.brick"))?;
+
+            Ok(BoardChange::CreateBrick { reference, brick })
+        }
+        Some("update") => {
+            only(change, path, &["op", "id", "fields"])?;
+            let id = brick_id(change.get("id"), &format!("{path}.id"))?;
+            let fields = parse_patch(change.get("fields"), &format!("{path}.fields"))?;
+
+            Ok(BoardChange::UpdateBrick { id, fields })
+        }
+        Some("delete") => {
+            only(change, path, &["op", "id"])?;
+
+            Ok(BoardChange::DeleteBrick {
+                id: brick_id(change.get("id"), &format!("{path}.id"))?,
+            })
+        }
+        _ => refuse(&format!("{path}.op"), "not create, update or delete"),
+    }
+}
+
+const BRICK_FIELDS: [&str; 9] = [
+    "x", "y", "width", "height", "fill", "border", "dashed", "text", "textSize",
+];
+
+// The brick fields present, checked in their order, after the keys are checked; `all` when every
+// one is required
+fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPatch> {
+    let Some(record) = value.and_then(Value::as_object) else {
+        return refuse(path, "not an object");
+    };
+
+    for key in record.keys() {
+        if !BRICK_FIELDS.contains(&key.as_str()) {
+            return refuse(&format!("{path}.{key}"), "unknown field");
+        }
+    }
+
+    let mut patch = BrickPatch::default();
+    let mut any = false;
+    let extent = BOARD_EXTENT - MAX_BRICK_SIDE;
+
+    for name in BRICK_FIELDS {
+        let Some(field) = record.get(name) else {
+            if all {
+                return refuse(&format!("{path}.{name}"), "missing");
+            }
+
+            continue;
+        };
+        let at = format!("{path}.{name}");
+        any = true;
+
+        match name {
+            "x" => patch.x = Some(rounded(field, &at, -BOARD_EXTENT, extent)?),
+            "y" => patch.y = Some(rounded(field, &at, -BOARD_EXTENT, extent)?),
+            "width" => patch.width = Some(rounded(field, &at, MIN_BRICK_SIDE, MAX_BRICK_SIDE)?),
+            "height" => patch.height = Some(rounded(field, &at, MIN_BRICK_SIDE, MAX_BRICK_SIDE)?),
+            "fill" => patch.fill = Some(integer(field, &at, BRICK_FILLS.len() as u8 - 1)?),
+            "border" => patch.border = Some(integer(field, &at, BORDER_THICK)?),
+            "dashed" => patch.dashed = Some(boolean(field, &at)?),
+            "text" => {
+                let Some(text) = field.as_str() else {
+                    return refuse(&at, "not a string");
+                };
+
+                if text.chars().count() > MAX_TEXT_LENGTH {
+                    return refuse(&at, &format!("longer than {MAX_TEXT_LENGTH} characters"));
+                }
+
+                patch.text = Some(text.to_owned());
+            }
+            _ => patch.text_size = Some(integer(field, &at, TEXT_SIZES.len() as u8 - 1)?),
+        }
+    }
+
+    if !any {
+        return refuse(path, "no field");
+    }
+
+    Ok(patch)
+}
+
+fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
+    let patch = brick_values(value, path, true)?;
+
+    Ok(BrickFields {
+        x: patch.x.unwrap_or_default(),
+        y: patch.y.unwrap_or_default(),
+        width: patch.width.unwrap_or_default(),
+        height: patch.height.unwrap_or_default(),
+        fill: patch.fill.unwrap_or_default(),
+        border: patch.border.unwrap_or_default(),
+        dashed: patch.dashed.unwrap_or_default(),
+        text: patch.text.unwrap_or_default(),
+        text_size: patch.text_size.unwrap_or_default(),
+    })
+}
+
+fn parse_patch(value: Option<&Value>, path: &str) -> Checked<BrickPatch> {
+    brick_values(value, path, false)
+}
+
+fn parse_arrow_change(change: &Map<String, Value>, path: &str) -> Checked<BoardChange> {
+    match change.get("op").and_then(Value::as_str) {
+        Some("create") => {
+            only(change, path, &["op", "kind", "ref", "arrow"])?;
+            let reference = reference(change.get("ref"), &format!("{path}.ref"))?;
+            let patch = arrow_values(change.get("arrow"), &format!("{path}.arrow"), true)?;
+            let (Some(start), Some(end), Some(width), Some(dashed), Some(heads), Some(bends)) = (
+                patch.start,
+                patch.end,
+                patch.width,
+                patch.dashed,
+                patch.heads,
+                patch.bends,
+            ) else {
+                return refuse(path, "missing");
+            };
+
+            Ok(BoardChange::CreateArrow {
+                reference,
+                arrow: ArrowFields {
+                    start,
+                    end,
+                    width,
+                    dashed,
+                    heads,
+                    bends,
+                },
+            })
+        }
+        Some("update") => {
+            only(change, path, &["op", "kind", "id", "fields"])?;
+            let id = brick_id(change.get("id"), &format!("{path}.id"))?;
+            let fields = arrow_values(change.get("fields"), &format!("{path}.fields"), false)?;
+
+            Ok(BoardChange::UpdateArrow { id, fields })
+        }
+        Some("delete") => {
+            only(change, path, &["op", "kind", "id"])?;
+
+            Ok(BoardChange::DeleteArrow {
+                id: brick_id(change.get("id"), &format!("{path}.id"))?,
+            })
+        }
+        _ => refuse(&format!("{path}.op"), "not create, update or delete"),
+    }
+}
+
+const ARROW_FIELDS: [&str; 6] = ["start", "end", "width", "dashed", "heads", "bends"];
+
+fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPatch> {
+    let Some(record) = value.and_then(Value::as_object) else {
+        return refuse(path, "not an object");
+    };
+
+    only(record, path, &ARROW_FIELDS)?;
+    let mut patch = ArrowPatch::default();
+    let mut any = false;
+
+    for name in ARROW_FIELDS {
+        let at = format!("{path}.{name}");
+        let Some(received) = record.get(name) else {
+            if all {
+                return refuse(&at, "missing");
+            }
+
+            continue;
+        };
+        any = true;
+
+        match name {
+            "start" => patch.start = Some(parse_end(received, &at)?),
+            "end" => patch.end = Some(parse_end(received, &at)?),
+            "width" => {
+                let width = received.as_f64();
+
+                if width != Some(f64::from(ARROW_THIN)) && width != Some(f64::from(ARROW_THICK)) {
+                    return refuse(&at, &format!("not {ARROW_THIN} or {ARROW_THICK}"));
+                }
+
+                patch.width = width.map(|w| w as u8);
+            }
+            "dashed" => patch.dashed = Some(boolean(received, &at)?),
+            "heads" => patch.heads = Some(integer(received, &at, HEAD_START | HEAD_END)?),
+            _ => {
+                let Some(list) = received
+                    .as_array()
+                    .filter(|list| list.len() % 2 == 0 && list.len() <= MAX_BENDS * 2)
+                else {
+                    return refuse(
+                        &at,
+                        &format!("not a list of x, y pairs, {MAX_BENDS} at most"),
+                    );
+                };
+
+                patch.bends = Some(
+                    list.iter()
+                        .enumerate()
+                        .map(|(k, place)| {
+                            rounded(place, &format!("{at}.{k}"), -BOARD_EXTENT, BOARD_EXTENT)
+                        })
+                        .collect::<Checked<Vec<f64>>>()?,
+                );
+            }
+        }
+    }
+
+    if !any {
+        return refuse(path, "no field");
+    }
+
+    Ok(patch)
+}
+
+fn parse_end(value: &Value, path: &str) -> Checked<ArrowEnd<BrickRef>> {
+    let Some(record) = value.as_object() else {
+        return refuse(path, "not an object");
+    };
+
+    only(record, path, &["brick", "side", "at", "x", "y"])?;
+    let at = match record.get("at").and_then(Value::as_f64) {
+        Some(at) if (0.0..=1.0).contains(&at) => at,
+        _ => return refuse(&format!("{path}.at"), "not a number from 0 to 1"),
+    };
+    let brick = match record.get("brick") {
+        Some(Value::Null) => BrickRef::None,
+        Some(Value::String(_)) => {
+            BrickRef::Ref(reference(record.get("brick"), &format!("{path}.brick"))?)
+        }
+        other => BrickRef::Id(brick_id(other, &format!("{path}.brick"))?),
+    };
+
+    Ok(ArrowEnd {
+        brick,
+        side: integer(
+            record.get("side").unwrap_or(&Value::Null),
+            &format!("{path}.side"),
+            SIDE_W,
+        )?,
+        at,
+        x: rounded(
+            record.get("x").unwrap_or(&Value::Null),
+            &format!("{path}.x"),
+            -BOARD_EXTENT,
+            BOARD_EXTENT,
+        )?,
+        y: rounded(
+            record.get("y").unwrap_or(&Value::Null),
+            &format!("{path}.y"),
+            -BOARD_EXTENT,
+            BOARD_EXTENT,
+        )?,
+    })
+}
+
+fn reference(value: Option<&Value>, path: &str) -> Checked<String> {
+    match value.and_then(Value::as_str) {
+        Some(text) if (1..=64).contains(&text.encode_utf16().count()) => Ok(text.to_owned()),
+        _ => refuse(path, "not a reference of 1 to 64 characters"),
+    }
+}
+
+// Refuses any key but those listed, the first met
+fn only(value: &Map<String, Value>, path: &str, keys: &[&str]) -> Checked<()> {
+    for key in value.keys() {
+        if !keys.contains(&key.as_str()) {
+            return refuse(&format!("{path}.{key}"), "unknown field");
+        }
+    }
+
+    Ok(())
+}
+
+fn brick_id(value: Option<&Value>, path: &str) -> Checked<u64> {
+    match value.and_then(Value::as_f64) {
+        Some(id) if id.fract() == 0.0 && (1.0..=9_007_199_254_740_991.0).contains(&id) => {
+            Ok(id as u64)
+        }
+        _ => refuse(path, "not a brick id"),
+    }
+}
+
+fn boolean(value: &Value, path: &str) -> Checked<bool> {
+    value
+        .as_bool()
+        .map_or_else(|| refuse(path, "not a boolean"), Ok)
+}
+
+fn rounded(value: &Value, path: &str, min: f64, max: f64) -> Checked<f64> {
+    let Some(number) = value.as_f64().filter(|n| n.is_finite()) else {
+        return refuse(path, "not a number");
+    };
+    let result = js_round(number / CHUNK_STEP) * CHUNK_STEP;
+
+    if result < min || result > max {
+        return refuse(
+            path,
+            &format!("not within {} and {}", js_string(min), js_string(max)),
+        );
+    }
+
+    Ok(result)
+}
+
+fn integer(value: &Value, path: &str, max: u8) -> Checked<u8> {
+    match value.as_f64() {
+        Some(n) if n.fract() == 0.0 && n >= 0.0 && n <= f64::from(max) => Ok(n as u8),
+        _ => refuse(path, &format!("not an integer from 0 to {max}")),
+    }
+}
+
+/// js_string
+///
+/// Args:    value: a number
+/// Returns: it as JavaScript's String() writes it (an integer without a fraction)
+pub fn js_string(value: f64) -> String {
+    crate::numbers::json_number(value).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn error(body: Value) -> String {
+        parse_changes(&body).unwrap_err().0
+    }
+
+    #[test]
+    fn checks_a_brick_create_rounding_its_places() {
+        let changes = parse_changes(
+            &json!({ "changes": [{ "op": "create", "ref": "n1", "brick": {
+            "x": 10.01, "y": -5, "width": 160, "height": 80, "fill": 2, "border": 1,
+            "dashed": false, "text": "Note", "textSize": 1 } }] }),
+        )
+        .unwrap();
+        let BoardChange::CreateBrick { brick, .. } = &changes[0] else {
+            panic!("not a create")
+        };
+        assert_eq!(brick.x, 10.0);
+        assert_eq!(brick.text_size, 1);
+    }
+
+    #[test]
+    fn says_which_value_it_refuses() {
+        assert_eq!(error(json!({})), "changes: not a list");
+        assert_eq!(
+            error(json!({ "changes": [] })),
+            "changes: not 1 to 500 changes"
+        );
+        assert_eq!(
+            error(json!({ "changes": [{ "op": "move" }] })),
+            "0.op: not create, update or delete"
+        );
+        assert_eq!(
+            error(json!({ "changes": [{ "op": "update", "id": 3, "fields": { "width": 3000 } }] })),
+            "0.fields.width: not within 40 and 2047"
+        );
+        assert_eq!(
+            error(json!({ "changes": [{ "op": "update", "id": 3, "fields": { "colour": 1 } }] })),
+            "0.fields.colour: unknown field"
+        );
+        assert_eq!(
+            error(json!({ "changes": [{ "op": "delete", "id": 0 }] })),
+            "0.id: not a brick id"
+        );
+        assert_eq!(
+            error(json!({ "changes": [{ "op": "update", "id": 1, "fields": {} }] })),
+            "0.fields: no field"
+        );
+    }
+
+    #[test]
+    fn checks_an_arrow_change() {
+        let end = json!({ "brick": "n1", "side": 1, "at": 0.5, "x": 10, "y": 20 });
+        let changes = parse_changes(
+            &json!({ "changes": [{ "op": "create", "kind": "arrow", "ref": "a1", "arrow": {
+            "start": end, "end": { "brick": null, "side": 3, "at": 0, "x": 300, "y": 20 },
+            "width": 2, "dashed": true, "heads": 2, "bends": [100, 20, 100, 40] } }] }),
+        )
+        .unwrap();
+        let BoardChange::CreateArrow { arrow, .. } = &changes[0] else {
+            panic!("not an arrow")
+        };
+        assert_eq!(arrow.start.brick, BrickRef::Ref("n1".into()));
+        assert_eq!(arrow.end.brick, BrickRef::None);
+        assert_eq!(
+            error(
+                json!({ "changes": [{ "op": "update", "kind": "arrow", "id": 1, "fields": { "bends": [1, 2, 3] } }] })
+            ),
+            "0.fields.bends: not a list of x, y pairs, 16 at most"
+        );
+        assert_eq!(
+            error(
+                json!({ "changes": [{ "op": "update", "kind": "arrow", "id": 1, "fields": { "width": 3 } }] })
+            ),
+            "0.fields.width: not 1 or 2"
+        );
+    }
+}

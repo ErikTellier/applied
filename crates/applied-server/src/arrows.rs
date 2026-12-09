@@ -1,0 +1,379 @@
+// The arrows in SQLite (docs/specs/arrows.md, Data and API), as apps/api's board.arrows.ts kept
+// them: an arrow's change of a batch written to `arrow` and logged in `arrow_change`, numbered
+// from the bricks' counter; the snapshot of every arrow baked into `board_arrows`; the arrows
+// changed since the last bake, read for the board's description.
+
+use std::collections::HashMap;
+
+use applied_contracts::arrow::{
+    ArrowEnd, ArrowFields, bends_from_blob, bends_to_blob, encode_arrows,
+};
+use applied_contracts::change::{ArrowPatch, BrickRef};
+use applied_contracts::numbers::{f32_stored, f32_value};
+use rusqlite::{Connection, OptionalExtension, Row, params};
+
+use crate::bake::gzip;
+use crate::db::{DbError, next_value};
+
+/// The columns of an arrow, in the order they are written and read.
+pub const ARROW_COLUMNS: &str = "start_brick, start_side, start_at, start_x, start_y, end_brick, end_side, end_at, \
+     end_x, end_y, width, dashed, heads, bends";
+
+/// ArrowRefError
+///
+/// Usage:  an arrow naming what is not there: 404 for an arrow gone, 400 for an end naming a
+/// reference no brick of the batch has.
+#[derive(Debug)]
+pub struct ArrowRefError {
+    pub status: u16,
+    pub message: String,
+}
+
+/// LiveArrow
+///
+/// Usage:  an arrow changed after the last bake: its id, its last change's number, its fields
+/// since (None once deleted).
+pub struct LiveArrow {
+    pub id: i64,
+    pub seq: i64,
+    pub arrow: Option<ArrowFields>,
+}
+
+/// save_arrow_create, save_arrow_update, save_arrow_delete
+///
+/// Args:    connection: the batch's transaction; the change's values; ids: the ids the batch
+///          gave so far, by reference
+/// Returns: the change's number; an ArrowRefError (boxed) for an arrow gone or an unknown
+/// reference
+pub fn save_arrow_create(
+    connection: &Connection,
+    reference: &str,
+    arrow: &ArrowFields<BrickRef>,
+    ids: &mut HashMap<String, i64>,
+) -> Result<i64, DbError> {
+    let arrow = ArrowFields {
+        start: resolved_end(&arrow.start, ids)?,
+        end: resolved_end(&arrow.end, ids)?,
+        width: arrow.width,
+        dashed: arrow.dashed,
+        heads: arrow.heads,
+        bends: arrow.bends.clone(),
+    };
+    let id: i64 = connection.query_row(
+        &format!("INSERT INTO arrow ({ARROW_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) RETURNING id"),
+        rusqlite::params_from_iter(values_of(&arrow)),
+        |row| row.get(0),
+    )?;
+    ids.insert(reference.to_owned(), id);
+
+    log_arrow(connection, id, 0, Some(&arrow))
+}
+
+pub fn save_arrow_update(
+    connection: &Connection,
+    id: u64,
+    fields: &ArrowPatch,
+    ids: &HashMap<String, i64>,
+) -> Result<i64, DbError> {
+    exists(connection, id)?;
+    let mut sets: Vec<String> = Vec::new();
+    let mut values: Vec<rusqlite::types::Value> = vec![(id as i64).into()];
+    let mut set = |column: &str, value: rusqlite::types::Value| {
+        values.push(value);
+        sets.push(format!("{column} = ?{}", values.len()));
+    };
+
+    for (name, end) in [("start", &fields.start), ("end", &fields.end)] {
+        if let Some(end) = end {
+            let end = resolved_end(end, ids)?;
+            set(&format!("{name}_brick"), end.brick.map(|b| b as i64).into());
+            set(&format!("{name}_side"), i64::from(end.side).into());
+            set(&format!("{name}_at"), f32_stored(end.at).into());
+            set(&format!("{name}_x"), f32_stored(end.x).into());
+            set(&format!("{name}_y"), f32_stored(end.y).into());
+        }
+    }
+
+    if let Some(width) = fields.width {
+        set("width", i64::from(width).into());
+    }
+
+    if let Some(dashed) = fields.dashed {
+        set("dashed", i64::from(dashed).into());
+    }
+
+    if let Some(heads) = fields.heads {
+        set("heads", i64::from(heads).into());
+    }
+
+    if let Some(bends) = &fields.bends {
+        set("bends", bends_to_blob(bends).into());
+    }
+
+    let arrow = connection.query_row(
+        &format!(
+            "UPDATE arrow SET {} WHERE id = ?1 RETURNING {ARROW_COLUMNS}",
+            sets.join(", ")
+        ),
+        rusqlite::params_from_iter(values),
+        |row| fields_of(row, 0),
+    )?;
+
+    log_arrow(connection, id as i64, 0, Some(&arrow))
+}
+
+pub fn save_arrow_delete(connection: &Connection, id: u64) -> Result<i64, DbError> {
+    exists(connection, id)?;
+    connection.execute("DELETE FROM arrow WHERE id = ?1", [id as i64])?;
+
+    log_arrow(connection, id as i64, 1, None)
+}
+
+/// bake_arrows
+///
+/// Args:    connection: in a read snapshot; baked: the last change baked; rev: the last change
+///          the bake takes
+/// Returns: the snapshot's count and bytes (gzipped) when an arrow changed in (baked, rev], else
+/// None
+pub fn bake_arrows(
+    connection: &Connection,
+    baked: i64,
+    rev: i64,
+) -> Result<Option<(i64, Vec<u8>)>, DbError> {
+    let changed: Option<i64> = connection
+        .query_row(
+            "SELECT 1 FROM arrow_change WHERE seq > ?1 AND seq <= ?2 LIMIT 1",
+            [baked, rev],
+            |row| row.get(0),
+        )
+        .optional()?;
+
+    if changed.is_none() {
+        return Ok(None);
+    }
+
+    let mut statement = connection.prepare(&format!(
+        "SELECT id, {ARROW_COLUMNS} FROM arrow ORDER BY id"
+    ))?;
+    let mut ids = Vec::new();
+    let mut arrows = Vec::new();
+    let mut rows = statement.query([])?;
+
+    while let Some(row) = rows.next()? {
+        ids.push(row.get::<_, i64>(0)? as u64);
+        arrows.push(fields_of(row, 1)?);
+    }
+
+    Ok(Some((
+        ids.len() as i64,
+        gzip(&encode_arrows(&ids, &arrows)?, 6)?,
+    )))
+}
+
+/// read_arrows
+///
+/// Args:    connection: in the description's snapshot; baked: the board's last bake
+/// Returns: the snapshot's revision and count (0, 0 when none), and the arrows changed after
+/// `baked`, each one's last change, by id
+pub fn read_arrows(
+    connection: &Connection,
+    baked: i64,
+) -> Result<((i64, i64), Vec<LiveArrow>), DbError> {
+    let snapshot = connection
+        .query_row("SELECT rev, count FROM board_arrows", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()?
+        .unwrap_or((0, 0));
+    let mut statement = connection.prepare(&format!(
+        "SELECT arrow_id, max(seq), op, {ARROW_COLUMNS} FROM arrow_change WHERE seq > ?1
+         GROUP BY arrow_id ORDER BY arrow_id"
+    ))?;
+    let live = statement
+        .query_map([baked], |row| {
+            let op: i64 = row.get(2)?;
+
+            Ok(LiveArrow {
+                id: row.get(0)?,
+                seq: row.get(1)?,
+                arrow: if op == 1 {
+                    None
+                } else {
+                    Some(fields_of(row, 3)?)
+                },
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+
+    Ok((snapshot, live))
+}
+
+/// write_seed_arrows
+///
+/// Args:    connection: the seed's transaction, the arrows' tables emptied, the counter at 0;
+///          arrows: their ends' bricks by id
+/// Returns: once they are stored (ids from 1) and baked into the snapshot, its revision the
+/// counter's next number, so no later bake's revision names another snapshot
+pub fn write_seed_arrows(connection: &Connection, arrows: &[ArrowFields]) -> Result<(), DbError> {
+    if arrows.is_empty() {
+        return Ok(());
+    }
+
+    let mut statement = connection.prepare(&format!(
+        "INSERT INTO arrow (id, {ARROW_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"
+    ))?;
+
+    for (i, arrow) in arrows.iter().enumerate() {
+        let mut values: Vec<rusqlite::types::Value> = vec![(i as i64 + 1).into()];
+        values.extend(values_of(arrow));
+        statement.execute(rusqlite::params_from_iter(values))?;
+    }
+
+    let rev = next_value(connection, "change_seq")?;
+    let ids: Vec<u64> = (1..=arrows.len() as u64).collect();
+    let bytes = gzip(&encode_arrows(&ids, arrows)?, 6)?;
+    connection.execute(
+        "INSERT INTO board_arrows (rev, count, bytes) VALUES (?1, ?2, ?3)",
+        params![rev, arrows.len() as i64, bytes],
+    )?;
+
+    Ok(())
+}
+
+/// fields_of
+///
+/// Args:    row: a row holding ARROW_COLUMNS from column `first`; null columns only in a
+///          deleted arrow's change
+/// Returns: the arrow's fields, its places as the NestJS API read a `real` back
+pub fn fields_of(row: &Row, first: usize) -> rusqlite::Result<ArrowFields> {
+    let real = |k: usize| -> rusqlite::Result<f64> {
+        Ok(f32_value(
+            row.get::<_, Option<f64>>(first + k)?.unwrap_or(0.0),
+        ))
+    };
+    let small = |k: usize| -> rusqlite::Result<u8> {
+        Ok(row.get::<_, Option<i64>>(first + k)?.unwrap_or(0) as u8)
+    };
+    let brick = |k: usize| -> rusqlite::Result<Option<u64>> {
+        Ok(row.get::<_, Option<i64>>(first + k)?.map(|b| b as u64))
+    };
+    let bends: Option<Vec<u8>> = row.get(first + 13)?;
+
+    Ok(ArrowFields {
+        start: ArrowEnd {
+            brick: brick(0)?,
+            side: small(1)?,
+            at: real(2)?,
+            x: real(3)?,
+            y: real(4)?,
+        },
+        end: ArrowEnd {
+            brick: brick(5)?,
+            side: small(6)?,
+            at: real(7)?,
+            x: real(8)?,
+            y: real(9)?,
+        },
+        width: row.get::<_, Option<i64>>(first + 10)?.unwrap_or(1) as u8,
+        dashed: row.get::<_, Option<i64>>(first + 11)?.unwrap_or(0) != 0,
+        heads: small(12)?,
+        bends: bends_from_blob(&bends.unwrap_or_default())
+            .into_iter()
+            .map(f32_value)
+            .collect(),
+    })
+}
+
+// The arrow's change logged with its fields after; its number
+fn log_arrow(
+    connection: &Connection,
+    id: i64,
+    op: i64,
+    arrow: Option<&ArrowFields>,
+) -> Result<i64, DbError> {
+    let seq = next_value(connection, "change_seq")?;
+    let mut values: Vec<rusqlite::types::Value> = vec![seq.into(), id.into(), op.into()];
+
+    match arrow {
+        Some(arrow) => values.extend(values_of(arrow)),
+        None => values.extend((0..14).map(|_| rusqlite::types::Value::Null)),
+    }
+
+    connection.execute(
+        &format!(
+            "INSERT INTO arrow_change (seq, arrow_id, op, {ARROW_COLUMNS})
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"
+        ),
+        rusqlite::params_from_iter(values),
+    )?;
+
+    Ok(seq)
+}
+
+fn exists(connection: &Connection, id: u64) -> Result<(), DbError> {
+    let found: Option<i64> = connection
+        .query_row("SELECT id FROM arrow WHERE id = ?1", [id as i64], |row| {
+            row.get(0)
+        })
+        .optional()?;
+
+    match found {
+        Some(_) => Ok(()),
+        None => Err(Box::new(ArrowRefError {
+            status: 404,
+            message: format!("No arrow {id}."),
+        })),
+    }
+}
+
+fn resolved_end(end: &ArrowEnd<BrickRef>, ids: &HashMap<String, i64>) -> Result<ArrowEnd, DbError> {
+    let brick = match &end.brick {
+        BrickRef::None => None,
+        BrickRef::Id(id) => Some(*id),
+        BrickRef::Ref(reference) => match ids.get(reference) {
+            Some(id) => Some(*id as u64),
+            None => {
+                return Err(Box::new(ArrowRefError {
+                    status: 400,
+                    message: format!("No brick {reference} created before in the batch."),
+                }));
+            }
+        },
+    };
+
+    Ok(ArrowEnd {
+        brick,
+        side: end.side,
+        at: end.at,
+        x: end.x,
+        y: end.y,
+    })
+}
+
+// An arrow's fields as the columns' values, in ARROW_COLUMNS' order, places rounded to float32
+fn values_of(arrow: &ArrowFields) -> Vec<rusqlite::types::Value> {
+    vec![
+        arrow.start.brick.map(|b| b as i64).into(),
+        i64::from(arrow.start.side).into(),
+        f32_stored(arrow.start.at).into(),
+        f32_stored(arrow.start.x).into(),
+        f32_stored(arrow.start.y).into(),
+        arrow.end.brick.map(|b| b as i64).into(),
+        i64::from(arrow.end.side).into(),
+        f32_stored(arrow.end.at).into(),
+        f32_stored(arrow.end.x).into(),
+        f32_stored(arrow.end.y).into(),
+        i64::from(arrow.width).into(),
+        i64::from(arrow.dashed).into(),
+        i64::from(arrow.heads).into(),
+        bends_to_blob(&arrow.bends).into(),
+    ]
+}
+
+impl std::fmt::Display for ArrowRefError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ArrowRefError {}

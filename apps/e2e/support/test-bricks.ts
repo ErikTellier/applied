@@ -51,7 +51,7 @@ export const brick = (
 // A corner left of the board, as far from it as the board is wide at most, where nothing lies
 export async function emptyCorner(): Promise<Place> {
   const [bounds] = await query<{ x: number; y: number }>(
-    'SELECT min(x)::float8 AS x, min(y)::float8 AS y FROM public.brick',
+    'SELECT min(x) AS x, min(y) AS y FROM brick',
     [],
   );
 
@@ -69,7 +69,7 @@ export async function create(page: Page, bricks: BrickFields[]): Promise<Map<str
   }, bricks);
   await savedChanges(page);
   const rows = await query<{ id: number; text: string }>(
-    'SELECT id::integer AS id, text FROM public.brick WHERE text = ANY($1)',
+    'SELECT id, text FROM brick WHERE text IN (SELECT value FROM json_each(?1))',
     [bricks.map((made) => made.text)],
   );
 
@@ -79,7 +79,7 @@ export async function create(page: Page, bricks: BrickFields[]): Promise<Map<str
 // The bricks of these ids deleted, if any is left
 export async function remove(page: Page, ids: number[]): Promise<void> {
   const left = await query<{ id: number }>(
-    'SELECT id::integer AS id FROM public.brick WHERE id = ANY($1)',
+    'SELECT id FROM brick WHERE id IN (SELECT value FROM json_each(?1))',
     [ids],
   );
 
