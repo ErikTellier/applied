@@ -8,7 +8,10 @@
 // heads of fourteen kinds (arrow-heads.ts). Each label (docs/specs/arrow-text.md) is laid out when its text changes
 // and placed on its route when the route does, at its place along the route's length; the line is
 // cut around it, its pieces written as the parts outside the label's box. Pure bookkeeping on the
-// CPU, unit tested; the renderer sends `instances` to the GPU when `dirty`.
+// CPU, unit tested; the renderer sends `instances` to the GPU when `dirty`. The elbows near the
+// view go around the bricks in their way (docs/specs/routing-around-bricks.md): each one's search
+// window kept and listed in a grid, so a brick moved routes again the arrows it may block or free,
+// within a budget per update, the others waiting on their route.
 import { BORDER_WIDTHS } from '@applied/contracts/brick';
 import {
   ARROW_TEXT_SIZE,
@@ -29,6 +32,7 @@ import {
 } from '@applied/contracts/arrow';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { HEAD_BACK, HEAD_REACH, headScale } from './arrow-heads.js';
+import type { Obstacles } from './arrow-obstacles.js';
 import {
   anchorEnd,
   curvePoint,
@@ -42,6 +46,8 @@ import {
   MAX_SHAPED_POINTS,
   routeArrow,
   routeEnd,
+  takeDeferred,
+  routeWindow,
   type RouteEnd,
 } from './arrow-route.js';
 import { INSTANCE_BYTES, shapeAt } from './gpu-layout.js';
@@ -269,6 +275,24 @@ export interface ArrowEntry {
 const startEnd = routeEnd();
 const endEnd = routeEnd();
 const routeScratch = new Float64Array(MAX_ANY_ROUTE_POINTS * 2);
+// An arrow's search window (routeWindow)
+const windowScratch = new Float64Array(4);
+
+/** The time the arrows waiting to be routed around the bricks may take in an update(), in ms
+ * (docs/specs/routing-around-bricks.md, The store). */
+export const ROUTING_BUDGET_MS = 1.5;
+
+// The side of the cells the arrows routed around the bricks are listed in, by their windows, and
+// the most cells an arrow is listed in (beyond, it is in the short list read whole)
+const GRID_CELL = CHUNK_SIZE / 16;
+const MAX_GRID_CELLS = 16;
+// How far around a moved brick the arrows are routed again: those that went around its former
+// place, a frame of a drag before, are found too
+const MOVED_REACH = 256;
+
+// The clock the budget is read from (performance.now, Date.now where there is none)
+const now: () => number =
+  typeof performance === 'undefined' ? () => Date.now() : () => performance.now();
 const scratch = new Float32Array(MAX_INSTANCES * ARROW_INSTANCE_FLOATS);
 const lengths = new Float64Array(MAX_ANY_ROUTE_POINTS);
 const radii = new Float64Array(MAX_ANY_ROUTE_POINTS);
@@ -391,6 +415,22 @@ export class ArrowStore {
   private counts = new Uint8Array(FIRST_SLOTS);
   private firsts = new Int32Array(FIRST_SLOTS);
   private capacities = new Uint8Array(FIRST_SLOTS);
+  // Routing around the bricks (docs/specs/routing-around-bricks.md): each arrow's search window
+  // (minX, minY, maxX, maxY), whether it was routed among the obstacles (listed in the grid then),
+  // and the cells of the grid it is listed in (x0, y0, x1, y1; x1 < x0 for the short list)
+  private windows = new Float64Array(FIRST_SLOTS * 4);
+  private avoiding = new Uint8Array(FIRST_SLOTS);
+  private cellRects = new Int32Array(FIRST_SLOTS * 4);
+  private readonly grid = new Map<number, number[]>();
+  private readonly wide = new Set<number>();
+  // The arrows to route around the bricks again when the budget allows (keeping their route
+  // meanwhile), the bricks moved since the last update, the routing area (the view grown, in
+  // grid cells; none below the arrows' zoom) and where the reading of the arrows against it is
+  private readonly queued = new Set<number>();
+  private readonly moved = new Set<string>();
+  private area: [number, number, number, number] | undefined;
+  private scanAt = 0;
+  private deadline = Infinity;
   // The snapshot that last listed each slot (loadSnapshot), and the one loading
   private marks = new Uint32Array(FIRST_SLOTS);
   private loads = 0;
@@ -408,6 +448,8 @@ export class ArrowStore {
   // (a brick changed on the page is read from the live layer first): an index into `boxes`
   private readonly baked = new Map<number, number>();
   private boxes = new Float64Array(FIRST_SLOTS * BOX_FLOATS);
+  // The arrows listed in the grid
+  private avoided = 0;
   // The arrows to route again, and those drawn selected, by slot
   private readonly stale = new Set<number>();
   // The arrows written again without being routed again (their labels' cut changed)
@@ -424,10 +466,13 @@ export class ArrowStore {
    *             brick or by reference for one created here; undefined when the page has none,
    *             null once deleted
    *   - lookup: a saved brick's rectangle from the loaded chunks, by id
+   *   - obstacles: the bricks the elbow arrows near the view go around (none: they go around
+   *             only their own, docs/specs/routing-around-bricks.md)
    */
   constructor(
     private readonly boxOf: BoxOf,
     private readonly lookup: BakedLookup = () => undefined,
+    private readonly obstacles?: Obstacles,
   ) {}
 
   /** The arrows, deleted ones included, made into entries (for tests and tools, not frames). */
@@ -451,6 +496,48 @@ export class ArrowStore {
   /** Whether some arrows wait to be routed again. */
   get pending(): boolean {
     return this.stale.size > 0;
+  }
+
+  /** Whether some work is left for the next frames: arrows to route again, or to route around
+   * the bricks within the budget. */
+  get working(): boolean {
+    return (
+      this.stale.size > 0 ||
+      this.queued.size > 0 ||
+      this.moved.size > 0 ||
+      (this.area !== undefined && this.scanAt < this.slots)
+    );
+  }
+
+  /**
+   * setArea
+   *
+   * Args:    rect: the board's rectangle the view shows, undefined below the zoom arrows are
+   *          drawn from
+   * Purpose: the routing area (docs/specs/routing-around-bricks.md, Key functionality 6): the
+   * view grown by half its size on each side, in whole grid cells; when it changes, the arrows
+   * are read again against it, those meeting it routed around the bricks within the budget
+   */
+  setArea(rect: Rect | undefined): void {
+    if (!rect || !this.obstacles) {
+      this.area = undefined;
+      return;
+    }
+
+    const halfW = (rect.maxX - rect.minX) / 2;
+    const halfH = (rect.maxY - rect.minY) / 2;
+    const x0 = Math.floor((rect.minX - halfW) / GRID_CELL);
+    const y0 = Math.floor((rect.minY - halfH) / GRID_CELL);
+    const x1 = Math.floor((rect.maxX + halfW) / GRID_CELL);
+    const y1 = Math.floor((rect.maxY + halfH) / GRID_CELL);
+    const area = this.area;
+
+    if (area?.[0] === x0 && area[1] === y0 && area[2] === x1 && area[3] === y1) {
+      return;
+    }
+
+    this.area = [x0, y0, x1, y1];
+    this.scanAt = 0;
   }
 
   /** An arrow, by key (`a#id` finds an arrow created here once it has that id). */
@@ -575,6 +662,10 @@ export class ArrowStore {
    * Purpose: the arrows anchored to it routed again at the next update()
    */
   touchBrick(brickKey: string): void {
+    if (this.obstacles && this.avoidingCount > 0) {
+      this.moved.add(brickKey);
+    }
+
     const id = idOfKey(brickKey);
 
     if (id !== undefined) {
@@ -874,11 +965,17 @@ export class ArrowStore {
    * too much of it is unused
    */
   update(): boolean {
-    if (this.stale.size === 0 && this.rewrite.size === 0) {
+    if (this.stale.size === 0 && this.rewrite.size === 0 && !this.working) {
       return false;
     }
 
+    const written = this.edits;
+    this.deadline = now() + ROUTING_BUDGET_MS;
+
+    // The arrows whose ends moved, whatever it costs: they follow their bricks at this frame
     for (const slot of this.stale) {
+      this.queued.delete(slot);
+
       if (this.states[slot] !== FREE) {
         this.reroute(slot);
         this.write(slot);
@@ -893,12 +990,231 @@ export class ArrowStore {
 
     this.stale.clear();
     this.rewrite.clear();
+    this.routeAround();
 
     if (this.unused > PACK_AFTER && this.unused * 2 > this.used) {
       this.pack();
     }
 
-    return true;
+    return this.edits !== written;
+  }
+
+  // Within the budget: the arrows near the bricks moved, those waiting, and those the routing
+  // area meets not routed around the bricks yet (docs/specs/routing-around-bricks.md, The store)
+  private routeAround(): void {
+    for (const key of this.moved) {
+      this.touchAround(key);
+    }
+
+    this.moved.clear();
+
+    for (const slot of this.queued) {
+      if (now() > this.deadline) {
+        return;
+      }
+
+      this.queued.delete(slot);
+
+      if (this.states[slot] === HELD) {
+        this.reroute(slot);
+        this.write(slot);
+      }
+    }
+
+    const area = this.area;
+
+    if (!area) {
+      return;
+    }
+
+    for (; this.scanAt < this.slots; this.scanAt += 1) {
+      const slot = this.scanAt;
+
+      if (
+        this.states[slot] === HELD &&
+        this.avoiding[slot] === 0 &&
+        (this.counts[slot] ?? 0) >= 2 &&
+        this.styles[slot * STYLE_BYTES + ROUTE] === ROUTE_ELBOW &&
+        this.meetsArea(slot)
+      ) {
+        if ((this.scanAt & 15) === 0 && now() > this.deadline) {
+          return;
+        }
+
+        this.reroute(slot);
+        this.write(slot);
+      }
+    }
+  }
+
+  // The arrows routed around the bricks whose windows meet a moved brick's box (grown by
+  // MOVED_REACH) queued, but those anchored to it (routed again anyway)
+  private touchAround(brickKey: string): void {
+    const id = idOfKey(brickKey);
+    const box = this.boxOf(id ?? brickKey) ?? (id === undefined ? undefined : this.lookup(id));
+
+    if (!box) {
+      return;
+    }
+
+    const near = movedBox;
+    near[0] = box.x - MOVED_REACH;
+    near[1] = box.y - MOVED_REACH;
+    near[2] = box.x + box.width + MOVED_REACH;
+    near[3] = box.y + box.height + MOVED_REACH;
+
+    for (let cy = cellOf(near[1]); cy <= cellOf(near[3]); cy += 1) {
+      for (let cx = cellOf(near[0]); cx <= cellOf(near[2]); cx += 1) {
+        const cell = this.grid.get(gridKey(cx, cy));
+
+        for (let i = 0; cell && i < cell.length; i += 1) {
+          this.queueNear(cell[i] ?? 0);
+        }
+      }
+    }
+
+    for (const slot of this.wide) {
+      this.queueNear(slot);
+    }
+  }
+
+  // A slot queued when its window meets the moved brick's box (movedBox), unless routed again
+  // anyway
+  private queueNear(slot: number): void {
+    const at = slot * 4;
+
+    if (
+      !this.stale.has(slot) &&
+      (this.windows[at] ?? 0) < (movedBox[2] ?? 0) &&
+      (this.windows[at + 2] ?? 0) > (movedBox[0] ?? 0) &&
+      (this.windows[at + 1] ?? 0) < (movedBox[3] ?? 0) &&
+      (this.windows[at + 3] ?? 0) > (movedBox[1] ?? 0)
+    ) {
+      this.queued.add(slot);
+    }
+  }
+
+  // Whether a slot's window meets the routing area
+  private meetsArea(slot: number): boolean {
+    const area = this.area;
+
+    if (!area) {
+      return false;
+    }
+
+    const at = slot * 4;
+    return (
+      (this.windows[at] ?? 0) < (area[2] + 1) * GRID_CELL &&
+      (this.windows[at + 2] ?? 0) > area[0] * GRID_CELL &&
+      (this.windows[at + 1] ?? 0) < (area[3] + 1) * GRID_CELL &&
+      (this.windows[at + 3] ?? 0) > area[1] * GRID_CELL
+    );
+  }
+
+  // The arrows listed in the grid: routed around the bricks
+  private get avoidingCount(): number {
+    return this.avoided;
+  }
+
+  // A slot listed in the grid by its window (moved between cells only when they change), or
+  // taken out of it
+  private gridPut(slot: number, listed: boolean): void {
+    const at = slot * 4;
+    let x0 = Math.floor((this.windows[at] ?? 0) / GRID_CELL);
+    let y0 = Math.floor((this.windows[at + 1] ?? 0) / GRID_CELL);
+    let x1 = Math.floor((this.windows[at + 2] ?? 0) / GRID_CELL);
+    let y1 = Math.floor((this.windows[at + 3] ?? 0) / GRID_CELL);
+
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > MAX_GRID_CELLS) {
+      // The short list
+      x0 = 0;
+      y0 = 0;
+      x1 = -1;
+      y1 = -1;
+    }
+
+    const was = this.avoiding[slot] === 1;
+
+    if (
+      was &&
+      listed &&
+      this.cellRects[at] === x0 &&
+      this.cellRects[at + 1] === y0 &&
+      this.cellRects[at + 2] === x1 &&
+      this.cellRects[at + 3] === y1
+    ) {
+      return;
+    }
+
+    if (was) {
+      this.gridTake(slot);
+    }
+
+    if (!listed) {
+      return;
+    }
+
+    this.avoiding[slot] = 1;
+    this.avoided += 1;
+    this.cellRects[at] = x0;
+    this.cellRects[at + 1] = y0;
+    this.cellRects[at + 2] = x1;
+    this.cellRects[at + 3] = y1;
+
+    if (x1 < x0) {
+      this.wide.add(slot);
+      return;
+    }
+
+    for (let cy = y0; cy <= y1; cy += 1) {
+      for (let cx = x0; cx <= x1; cx += 1) {
+        const key = gridKey(cx, cy);
+        const cell = this.grid.get(key);
+
+        if (cell) {
+          cell.push(slot);
+        } else {
+          this.grid.set(key, [slot]);
+        }
+      }
+    }
+  }
+
+  // A slot taken out of the grid
+  private gridTake(slot: number): void {
+    if (this.avoiding[slot] !== 1) {
+      return;
+    }
+
+    this.avoiding[slot] = 0;
+    this.avoided -= 1;
+    const at = slot * 4;
+    const x0 = this.cellRects[at] ?? 0;
+    const y0 = this.cellRects[at + 1] ?? 0;
+    const x1 = this.cellRects[at + 2] ?? 0;
+    const y1 = this.cellRects[at + 3] ?? 0;
+
+    if (x1 < x0) {
+      this.wide.delete(slot);
+      return;
+    }
+
+    for (let cy = y0; cy <= y1; cy += 1) {
+      for (let cx = x0; cx <= x1; cx += 1) {
+        const key = gridKey(cx, cy);
+        const cell = this.grid.get(key);
+        const i = cell ? cell.indexOf(slot) : -1;
+
+        if (cell && i >= 0) {
+          cell[i] = cell[cell.length - 1] ?? slot;
+          cell.pop();
+
+          if (cell.length === 0) {
+            this.grid.delete(key);
+          }
+        }
+      }
+    }
   }
 
   /**
@@ -1305,6 +1621,9 @@ export class ArrowStore {
       this.firsts = resized(this.firsts, length);
       this.capacities = resized(this.capacities, length);
       this.marks = resized(this.marks, length);
+      this.windows = resized(this.windows, length * 4);
+      this.avoiding = resized(this.avoiding, length);
+      this.cellRects = resized(this.cellRects, length * 4);
     }
 
     this.states[slot] = DELETED;
@@ -1314,6 +1633,7 @@ export class ArrowStore {
     this.firsts[slot] = 0;
     this.capacities[slot] = 0;
     this.marks[slot] = 0;
+    this.avoiding[slot] = 0;
     this.held += 1;
 
     return slot;
@@ -1324,6 +1644,8 @@ export class ArrowStore {
     this.unanchor(slot);
     this.release(slot);
     this.stale.delete(slot);
+    this.queued.delete(slot);
+    this.gridTake(slot);
     this.selected.delete(slot);
     const id = this.ids[slot] ?? NaN;
 
@@ -1361,18 +1683,53 @@ export class ArrowStore {
     ) {
       this.counts[slot] = 0;
       this.dropLabel(slot);
+      this.gridTake(slot);
       return;
     }
 
     const bends = this.bends.get(slot);
+    const bendCount = bends ? bends.length >> 1 : 0;
+    const route = this.styles[slot * STYLE_BYTES + ROUTE] ?? ROUTE_ELBOW;
+    routeWindow(windowScratch, startEnd, endEnd, bends, bendCount);
+    this.windows.set(windowScratch, slot * 4);
+    // Around the bricks when an elbow near the view (docs/specs/routing-around-bricks.md)
+    const obstacles = route === ROUTE_ELBOW && this.meetsArea(slot) ? this.obstacles : undefined;
+    let obstacleCount = 0;
+
+    if (obstacles) {
+      obstacleCount = obstacles.query(
+        windowScratch[0] ?? 0,
+        windowScratch[1] ?? 0,
+        windowScratch[2] ?? 0,
+        windowScratch[3] ?? 0,
+        this.ownBrick(slot, 0),
+        this.ownBrick(slot, 1),
+        startEnd.x,
+        startEnd.y,
+        endEnd.x,
+        endEnd.y,
+      );
+    }
+
+    takeDeferred();
     const count = routeArrow(
       routeScratch,
       startEnd,
       endEnd,
       bends,
-      bends ? bends.length >> 1 : 0,
-      this.styles[slot * STYLE_BYTES + ROUTE] ?? ROUTE_ELBOW,
+      bendCount,
+      route,
+      obstacles?.boxes,
+      obstacleCount,
+      now() <= this.deadline,
     );
+
+    // A search left for a later update: today's route drawn meanwhile
+    if (takeDeferred()) {
+      this.queued.add(slot);
+    }
+
+    this.gridPut(slot, obstacles !== undefined);
     this.insets[slot * 2] = startEnd.inset;
     this.insets[slot * 2 + 1] = endEnd.inset;
 
@@ -1392,6 +1749,11 @@ export class ArrowStore {
 
     this.counts[slot] = count;
     this.placeLabel(slot);
+  }
+
+  // An end's brick as the obstacles' query skips it: its id, its reference, NaN for a free end
+  private ownBrick(slot: number, end: number): number | string {
+    return this.refBricks.get(slot * 2 + end) ?? this.bricks[slot * 2 + end] ?? NaN;
   }
 
   // A slot's label laid out (again when its text or size changed) and placed on its route at its
@@ -1798,6 +2160,19 @@ export class ArrowStore {
     this.instances = grown;
   }
 }
+
+// The grid's cell along an axis
+function cellOf(v: number | undefined): number {
+  return Math.floor((v ?? 0) / GRID_CELL);
+}
+
+// A grid cell's key
+function gridKey(cx: number, cy: number): number {
+  return cy * 4_194_304 + cx;
+}
+
+// A moved brick's box, grown by MOVED_REACH: minX, minY, maxX, maxY
+const movedBox = new Float64Array(4);
 
 /** The key of the arrow being drawn (docs/specs/arrows.md, Key functionality 4): never saved. */
 export const DRAFT_KEY = 'a:draft';
