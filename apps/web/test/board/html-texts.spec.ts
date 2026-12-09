@@ -206,6 +206,18 @@ describe('HtmlTexts', () => {
     expect(texts.layer.style.transform).toBe('matrix(1, 0, 0, 1, 0, 0)');
   });
 
+  it('keeps an empty line as a non-breaking space alone, the height of a line', () => {
+    const { texts, frame, element } = setUp([[1, 100, 100, 200, 200, 'Haut\n\nBas', 2]]);
+
+    texts.update(frame);
+
+    expect([...(element(keyOf(1))?.children ?? [])].map((row) => row.textContent)).toEqual([
+      'Haut',
+      ' ',
+      'Bas',
+    ]);
+  });
+
   it('leaves out the text open, and clips a text a later brick covers', () => {
     const { texts, frame, element } = setUp([
       [1, 100, 100, 200, 100, 'Dessous'],

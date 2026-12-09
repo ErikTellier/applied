@@ -303,8 +303,9 @@ export class HtmlTexts {
       element.replaceChildren(
         ...layout.lines.map((line) => {
           const row = document.createElement('div');
-          // An empty line keeps its height
-          row.textContent = line === '' ? 'Â ' : line;
+          // An empty line keeps its height through a non-breaking space, written as an escape so
+          // no editor's encoding can turn it into other characters
+          row.textContent = line === '' ? '\u00a0' : line;
           return row;
         }),
       );
