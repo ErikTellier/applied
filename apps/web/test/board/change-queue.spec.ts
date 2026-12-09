@@ -21,6 +21,7 @@ const brick = (x: number): BrickFields => ({
   dashed: false,
   text: '',
   textSize: 1,
+  shape: 0,
 });
 
 // The bricks' states as the page holds them, and what the queue told

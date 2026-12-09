@@ -36,6 +36,7 @@ const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
   dashed: false,
   text: 'API passerelle\nen HTTPS',
   textSize: 1,
+  shape: 0,
   ...changes,
 });
 
@@ -52,6 +53,7 @@ describe('inspectorStateOf', () => {
       border: BORDER_THIN,
       dashed: false,
       textSize: 1,
+      shape: 0,
       bordered: true,
     });
     expect(inspectorStateOf([brick({ text: '' })])?.name).toBe('');
@@ -70,6 +72,7 @@ describe('inspectorStateOf', () => {
       border: 'mixed',
       dashed: false,
       textSize: 1,
+      shape: 0,
       bordered: true,
     });
     expect(inspectorStateOf([brick({ border: BORDER_NONE })])?.bordered).toBe(false);

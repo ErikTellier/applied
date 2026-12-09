@@ -39,7 +39,8 @@ describe('parseChanges', () => {
     });
 
     expect(changes).toEqual([
-      { op: 'create', ref: 'a', brick: { ...brick, x: 100 } },
+      // A create without a shape makes a rectangle
+      { op: 'create', ref: 'a', brick: { ...brick, x: 100, shape: 0 } },
       { op: 'update', id: 7, fields: { width: 2047, text: '' } },
       { op: 'delete', id: 8 },
     ]);

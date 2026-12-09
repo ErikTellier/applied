@@ -22,6 +22,7 @@ const ONE: InspectorState = {
   border: BORDER_THIN,
   dashed: false,
   textSize: 1,
+  shape: 0,
   bordered: true,
 };
 
@@ -50,6 +51,15 @@ describe('Inspector', () => {
 
     shown({ ...ONE, count: 3, name: undefined });
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('3 bricks');
+  });
+
+  it('names the shape: Ellipse, or Shapes for a mix (docs/specs/ellipse.md)', () => {
+    shown({ ...ONE, shape: 1 });
+    expect(screen.getByText('Ellipse')).toBeTruthy();
+    cleanup();
+
+    shown({ ...ONE, count: 2, name: undefined, shape: 'mixed' });
+    expect(screen.getByText('Shapes')).toBeTruthy();
   });
 
   it('presses the common values', () => {

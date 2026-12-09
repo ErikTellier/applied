@@ -7,7 +7,13 @@
 import { BRICK_TEXT_COLOR } from '@applied/contracts/brick';
 import { boardToScreen, type View, type Viewport } from './camera.js';
 import type { Selection, SelectionEditor } from './selection.js';
-import { LINE_HEIGHT_RATIO, TEXT_PADDING, textSizeOf, type Measure } from './text-layout.js';
+import {
+  LINE_HEIGHT_RATIO,
+  TEXT_PADDING,
+  textBoxScale,
+  textSizeOf,
+  type Measure,
+} from './text-layout.js';
 
 /**
  * TextEditor
@@ -57,11 +63,18 @@ export class TextEditor {
     const lineHeight = fontSize * LINE_HEIGHT_RATIO;
     const corner = boardToScreen(view, viewport, fields);
     const padding = TEXT_PADDING * view.scale;
+    // The text's box, the same centre as the brick's: the brick for a rectangle, the rectangle
+    // inscribed in an ellipse; the padding within
+    const scale = textBoxScale(fields.shape);
+    const inset = {
+      x: (fields.width * view.scale * (1 - scale)) / 2 + padding,
+      y: (fields.height * view.scale * (1 - scale)) / 2 + padding,
+    };
     const box = {
-      x: corner.x + padding,
-      y: corner.y + padding,
-      width: Math.max(fields.width * view.scale - 2 * padding, 0),
-      height: Math.max(fields.height * view.scale - 2 * padding, 0),
+      x: corner.x + inset.x,
+      y: corner.y + inset.y,
+      width: Math.max(fields.width * view.scale - 2 * inset.x, 0),
+      height: Math.max(fields.height * view.scale - 2 * inset.y, 0),
     };
     const state = [box.x, box.y, box.width, box.height, fontSize, field.value].join(' ');
 

@@ -5,7 +5,8 @@
 // tests.
 
 use crate::brick::{
-    BORDER_WIDTHS, BRICK_FILLS, Bricks, MAX_BRICK_SIDE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE, TEXT_SIZES,
+    BORDER_WIDTHS, BRICK_FILLS, Bricks, MAX_BRICK_SIDE, MAX_SHAPE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE,
+    TEXT_SIZES,
 };
 use crate::numbers::js_round;
 
@@ -13,7 +14,11 @@ use crate::numbers::js_round;
 pub const CHUNK_MAGIC: &[u8; 4] = b"BRK1";
 
 /// The version of the format.
-pub const CHUNK_VERSION: u32 = 3;
+pub const CHUNK_VERSION: u32 = 4;
+
+/// The version before the shapes (docs/specs/ellipse.md): the same layout, its shape bits always 0,
+/// read as version 4 of rectangles alone, until the chunk is baked again.
+pub const CHUNK_VERSION_BEFORE_SHAPES: u32 = 3;
 
 /// The size of a chunk's header, and of one brick across the columns, its text aside.
 pub const CHUNK_HEADER_BYTES: usize = 20;
@@ -73,10 +78,10 @@ pub fn cell_of(v: f64) -> i64 {
 
 /// style_of
 ///
-/// Args:    border, dashed, text_size: a brick's
+/// Args:    border, dashed, text_size, shape: a brick's
 /// Returns: them packed in one byte
-pub fn style_of(border: u8, dashed: u8, text_size: u8) -> u8 {
-    (border & 0b11) | ((dashed & 1) << 2) | ((text_size & 0b11) << 3)
+pub fn style_of(border: u8, dashed: u8, text_size: u8, shape: u8) -> u8 {
+    (border & 0b11) | ((dashed & 1) << 2) | ((text_size & 0b11) << 3) | ((shape & 0b11) << 5)
 }
 
 /// encode_chunk
@@ -136,6 +141,7 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         let border = bricks.border[i];
         let dashed = bricks.dashed[i];
         let text_size = bricks.text_size[i];
+        let shape = bricks.shape[i];
 
         if usize::from(fill) >= BRICK_FILLS.len()
             || usize::from(border) >= BORDER_WIDTHS.len()
@@ -148,6 +154,10 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
 
         if usize::from(text_size) >= TEXT_SIZES.len() {
             return Err(ChunkError(format!("Brick {i}: no such text size.")));
+        }
+
+        if shape > MAX_SHAPE {
+            return Err(ChunkError(format!("Brick {i}: no such shape.")));
         }
 
         put_u16(&mut out, wide(0) + i * 2, (x & CELL_MASK) as u16);
@@ -164,7 +174,7 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         );
         out[narrow(0) + i] = ((y >> CELL_BITS) * CHUNK_CELLS as u32 + (x >> CELL_BITS)) as u8;
         out[narrow(1) + i] = fill;
-        out[narrow(2) + i] = style_of(border, dashed, text_size);
+        out[narrow(2) + i] = style_of(border, dashed, text_size, shape);
         put_u32(&mut out, offsets_at + i * 4, offset as u32);
         let text = bricks.text[i].as_bytes();
         let texts_at = narrow(3);
@@ -197,7 +207,9 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         return Err(ChunkError("Not a chunk.".into()));
     }
 
-    if get_u32(bytes, 4) != CHUNK_VERSION {
+    let version = get_u32(bytes, 4);
+
+    if version != CHUNK_VERSION && version != CHUNK_VERSION_BEFORE_SHAPES {
         return Err(ChunkError("Unknown chunk version.".into()));
     }
 
@@ -250,6 +262,7 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         bricks.border.push(style & 0b11);
         bricks.dashed.push((style >> 2) & 1);
         bricks.text_size.push((style >> 3) & 0b11);
+        bricks.shape.push((style >> 5) & 0b11);
         let from = get_u32(bytes, offsets_at + i * 4) as usize;
         let to = get_u32(bytes, offsets_at + (i + 1) * 4) as usize;
         let texts = &bytes[narrow(3)..];
@@ -324,6 +337,7 @@ mod tests {
             border: 1,
             dashed: 1,
             text_size: 3,
+            shape: 1,
             text: "Échéance".into(),
         });
         bricks.push(&Brick {
@@ -335,6 +349,7 @@ mod tests {
             border: 0,
             dashed: 0,
             text_size: 0,
+            shape: 0,
             text: String::new(),
         });
         bricks

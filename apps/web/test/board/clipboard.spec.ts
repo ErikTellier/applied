@@ -31,6 +31,7 @@ const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
   dashed: true,
   text: 'Un',
   textSize: 2,
+  shape: 0,
   ...changes,
 });
 

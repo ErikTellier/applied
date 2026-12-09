@@ -1,6 +1,6 @@
 // A brick's text in its box (criterion 3 of docs/specs/brick.md): wrapped at words within the
 // padding, the lines that do not fit cut, the last ending in "…"; drawn only when readable.
-import { MAX_BRICK_SIDE, MIN_BRICK_SIDE } from '@applied/contracts/brick';
+import { MAX_BRICK_SIDE, MIN_BRICK_SIDE, SHAPE_ELLIPSE } from '@applied/contracts/brick';
 import { layoutText, readable, TEXT_PADDING, textHeight } from '../../src/board/text-layout.js';
 
 // A monospaced font: every character half the font size wide
@@ -96,6 +96,35 @@ describe('textHeight (text-editing.md, criterion 2)', () => {
     expect(textHeight('', M, width(12), measure)).toBe(MIN_BRICK_SIDE);
     expect(textHeight('a', M, width(12), measure)).toBe(Math.max(height(1), MIN_BRICK_SIDE));
     expect(textHeight('a\n'.repeat(200), M, width(12), measure)).toBe(MAX_BRICK_SIDE);
+  });
+});
+
+describe('an ellipse’s text (docs/specs/ellipse.md)', () => {
+  // The box of an ellipse whose inscribed rectangle is the brick of `characters` × `lines`
+  const ellipse = (characters: number, lines: number): [number, number] => [
+    width(characters) * Math.SQRT2,
+    height(lines) * Math.SQRT2,
+  ];
+
+  it('lays the text out in the rectangle inscribed in it', () => {
+    const [w, h] = ellipse(12, 2);
+
+    expect(
+      layoutText('Service de paiement en ligne', M, w, h, measure, SHAPE_ELLIPSE).lines,
+    ).toEqual(['Service de', 'paiement en…']);
+    // The same box as a rectangle holds more
+    expect(layoutText('Service de paiement en ligne', M, w, h, measure).lines).toEqual([
+      'Service de',
+      'paiement en ligne',
+    ]);
+  });
+
+  it('needs the height whose inscribed rectangle shows every line', () => {
+    const [w] = ellipse(12, 1);
+
+    expect(textHeight('Service de paiement en ligne', M, w, measure, SHAPE_ELLIPSE)).toBe(
+      Math.ceil(height(3) * Math.SQRT2),
+    );
   });
 });
 

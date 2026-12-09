@@ -29,13 +29,14 @@ export interface Hooks {
   __selection?: { selected: Set<string>; editing: string | undefined };
 }
 
-// A brick to create: its corner and size, a text naming it
+// A brick to create: its corner and size, a text naming it, its shape (a rectangle by default)
 export const brick = (
   x: number,
   y: number,
   width: number,
   height: number,
   text: string,
+  shape = 0,
 ): BrickFields => ({
   x,
   y,
@@ -46,6 +47,7 @@ export const brick = (
   dashed: false,
   text,
   textSize: 1,
+  shape,
 });
 
 // A corner left of the board, as far from it as the board is wide at most, where nothing lies

@@ -295,7 +295,7 @@ export class HtmlTexts {
 
     if (shown.content !== content) {
       shown.content = content;
-      const layout = layoutText(text, textSize, brick.width, brick.height, measure);
+      const layout = layoutText(text, textSize, brick.width, brick.height, measure, brick.shape);
       element.style.width = `${String(brick.width)}px`;
       element.style.height = `${String(brick.height)}px`;
       element.style.fontSize = `${String(layout.fontSize)}px`;

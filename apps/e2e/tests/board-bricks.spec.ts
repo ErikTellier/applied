@@ -2,9 +2,11 @@
 // zoom 100 % on a brick the database holds, its fill, its border, its rounded corners and its
 // text are where expected, the pixels around it checked. The brick is one with a thick solid
 // border, a coloured fill and a text, standing alone, so no other brick covers what is checked.
-// And a brick drawn over another's text hides it: no glyph of the text beneath shows on it.
+// And a brick drawn over another's text hides it: no glyph of the text beneath shows on it (both
+// made by the test, left of the board).
 import { BRICK_BORDER_COLOR, BRICK_FILLS, BRICK_TEXT_COLOR } from '@applied/contracts/brick';
-import { expect, test } from '@playwright/test';
+import type { BrickFields } from '@applied/contracts/change';
+import { expect, test, type Page } from '@playwright/test';
 import {
   distance,
   isBoard,
@@ -14,13 +16,13 @@ import {
   TOLERANCE,
   viewAt,
 } from '../support/board-view.js';
+import { brick as made, create, emptyCorner, remove } from '../support/test-bricks.js';
 
 // The space kept free around the brick, in units, and the margin of the picture around it
 const CLEARANCE = 40;
 const MARGIN_PX = 12;
 
 // The band along a brick's top edge, within its padding: below its border, above its own text
-const TOP_BAND = 12;
 const BAND_TOP = 5;
 const BAND_BOTTOM = 11;
 
@@ -40,7 +42,7 @@ async function aloneBrick(): Promise<Brick> {
     `SELECT b.x, b.y, b.width,
             b.height, b.fill, b.text
        FROM brick b
-      WHERE b.border = 2 AND NOT b.dashed AND b.fill >= 2 AND b.text_size >= 1
+      WHERE b.border = 2 AND NOT b.dashed AND b.fill >= 2 AND b.text_size >= 1 AND b.shape = 0
         AND b.width >= 160 AND b.text <> ''
         AND NOT EXISTS (
           SELECT 1 FROM brick o
@@ -59,35 +61,6 @@ async function aloneBrick(): Promise<Brick> {
   return brick;
 }
 
-// The first brick drawn over the line of another's text near its top edge: the text's centre
-// TOP_BAND units or so below that edge, a large text, no brick drawn later over the band. The
-// board fits in one chunk: a later id is a later rank
-async function coveringBrick(): Promise<Brick> {
-  const [brick] = await query<Brick>(
-    `WITH b AS (SELECT id, x, y, width,
-                       height, fill, text, text_size FROM brick)
-     SELECT o.x, o.y, o.width, o.height, o.fill, o.text
-       FROM b a JOIN b o ON o.id > a.id
-      WHERE a.text <> '' AND a.text_size >= 2 AND o.width >= 120
-        AND a.x + a.width / 2 BETWEEN o.x + 40 AND o.x + o.width - 40
-        AND a.y + a.height / 2 BETWEEN o.y + 4 AND o.y + 10
-        AND NOT EXISTS (
-          SELECT 1 FROM b t
-           WHERE t.id > o.id
-             AND t.x < o.x + o.width AND t.x + t.width > o.x
-             AND t.y < o.y + ?1 AND t.y + t.height > o.y)
-      ORDER BY o.id
-      LIMIT 1`,
-    [TOP_BAND],
-  );
-
-  if (!brick) {
-    throw new Error('No brick is drawn over a text on the board');
-  }
-
-  return brick;
-}
-
 test('draws a brick at zoom 100 %: its fill, border, rounded corners and text', async ({
   page,
 }) => {
@@ -97,14 +70,17 @@ test('draws a brick at zoom 100 %: its fill, border, rounded corners and text', 
   // The picture: the brick and MARGIN_PX around it, its edges at (left, top) and (right, bottom)
   const width = brick.width * view.scale;
   const height = brick.height * view.scale;
+  // Its edges where they fall on the screen, between pixels when the brick lies at a fraction
+  const screenLeft = size.width / 2 + (brick.x - view.centerX) * view.scale;
+  const screenTop = size.height / 2 + (brick.y - view.centerY) * view.scale;
   const clip = {
-    x: Math.round(size.width / 2 + (brick.x - view.centerX) * view.scale) - MARGIN_PX,
-    y: Math.round(size.height / 2 + (brick.y - view.centerY) * view.scale) - MARGIN_PX,
+    x: Math.round(screenLeft) - MARGIN_PX,
+    y: Math.round(screenTop) - MARGIN_PX,
     width: Math.round(width) + 2 * MARGIN_PX,
     height: Math.round(height) + 2 * MARGIN_PX,
   };
   const pixel = await pixelsOf(page, clip);
-  const [left, top] = [MARGIN_PX, MARGIN_PX];
+  const [left, top] = [screenLeft - clip.x, screenTop - clip.y];
   const [right, bottom] = [MARGIN_PX + width, MARGIN_PX + height];
   const middleY = (top + bottom) / 2;
   const middleX = (left + right) / 2;
@@ -140,11 +116,26 @@ test('draws a brick at zoom 100 %: its fill, border, rounded corners and text', 
 });
 
 test('hides the text of a brick under a brick drawn over it', async ({ page }) => {
-  const brick = await coveringBrick();
+  // A brick with a large text, and a rectangle made after it (drawn over it) whose top band
+  // runs across the line of that text
+  const corner = await emptyCorner();
+  const under = { ...made(corner.x, corner.y, 300, 100, 'Texte recouvert'), textSize: 2 };
+  const brick = { ...made(corner.x + 50, corner.y + 43, 200, 120, 'Brique dessus'), fill: 2 };
+  const ids = await create(page, [under]);
+  const over = await create(page, [brick]);
+
+  try {
+    await coverBand(page, brick);
+  } finally {
+    await remove(page, [...ids.values(), ...over.values()]);
+  }
+});
+
+// The band within the brick's padding, along its top edge, the corners left out: only its fill,
+// though the text of the brick beneath runs under it
+async function coverBand(page: Page, brick: BrickFields): Promise<void> {
   const { view, size } = await viewAt(page, brick.x + brick.width / 2, brick.y);
 
-  // The band within the brick's padding, along its top edge, the corners left out: only its
-  // fill, though the text of the brick beneath runs under it
   const clip = {
     x: Math.round(size.width / 2 + (brick.x + 16 - view.centerX) * view.scale),
     y: Math.round(size.height / 2 + (brick.y + BAND_TOP - view.centerY) * view.scale),
@@ -163,4 +154,4 @@ test('hides the text of a brick under a brick drawn over it', async ({ page }) =
 
   test.info().annotations.push({ type: 'brick', description: JSON.stringify(brick) });
   expect(foreign).toBe(0);
-});
+}

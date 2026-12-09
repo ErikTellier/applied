@@ -28,12 +28,12 @@ fn seed(connection: &mut Connection, bricks: &Bricks) -> BoardSummary {
 }
 
 // A brick row as stored: id, then every column
-type BrickRow = (i64, f64, f64, f64, f64, i64, i64, i64, String, i64);
+type BrickRow = (i64, f64, f64, f64, f64, i64, i64, i64, String, i64, i64);
 
 fn read_rows(connection: &Connection) -> Vec<BrickRow> {
     connection
         .prepare(
-            "SELECT id, x, y, width, height, fill, border, dashed, text, text_size FROM brick ORDER BY id",
+            "SELECT id, x, y, width, height, fill, border, dashed, text, text_size, shape FROM brick ORDER BY id",
         )
         .expect("prepare")
         .query_map([], |row| {
@@ -48,6 +48,7 @@ fn read_rows(connection: &Connection) -> Vec<BrickRow> {
                 row.get(7)?,
                 row.get(8)?,
                 row.get(9)?,
+                row.get(10)?,
             ))
         })
         .expect("query")

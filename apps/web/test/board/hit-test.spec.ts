@@ -2,17 +2,20 @@
 // hidden baked copy never, one overhanging from a neighbouring chunk included; the bricks wholly
 // within a rectangle, in their order, the MAX_SELECTED drawn last when there are more.
 import type { BrickFields } from '@applied/contracts/change';
-import { CHUNK_SIZE } from '@applied/contracts/chunk';
+import { SHAPE_ELLIPSE } from '@applied/contracts/brick';
+import { CHUNK_SIZE, styleOf } from '@applied/contracts/chunk';
 import { brickAt, bricksWithin, MAX_SELECTED } from '../../src/board/hit-test.js';
-import { INSTANCE_BYTES } from '../../src/board/gpu-layout.js';
+import { FILL_OFFSET, INSTANCE_BYTES } from '../../src/board/gpu-layout.js';
 import { keyOf, LiveLayer, type BakedChunk } from '../../src/board/live-layer.js';
 
-// A chunk at (cx, cy) whose bricks are given as [id, x, y, width, height] from its origin
+// A chunk at (cx, cy) whose bricks are given as [id, x, y, width, height, shape] from its origin
 function chunk(cx: number, cy: number, orderBase: number, bricks: number[][]): BakedChunk {
   const instances = new ArrayBuffer(bricks.length * INSTANCE_BYTES);
   const floats = new Float32Array(instances);
-  bricks.forEach(([, x, y, w, h], i) => {
+  const bytes = new Uint8Array(instances);
+  bricks.forEach(([, x, y, w, h, shape = 0], i) => {
     floats.set([x ?? 0, y ?? 0, w ?? 0, h ?? 0], (i * INSTANCE_BYTES) / 4);
+    bytes[i * INSTANCE_BYTES + FILL_OFFSET + 3] = styleOf(1, 0, 1, shape);
   });
   const offsets = new Uint32Array(bricks.length + 1);
 
@@ -37,6 +40,7 @@ const fields = (x: number, y: number, width = 100, height = 50): BrickFields => 
   dashed: false,
   text: '',
   textSize: 1,
+  shape: 0,
 });
 
 describe('brickAt', () => {
@@ -104,6 +108,27 @@ describe('brickAt', () => {
     layer.addChunk(chunk(1, 0, 1, [[2, 0, 0, 100, 100]]));
 
     expect(brickAt(layer, CHUNK_SIZE + 10, 10)?.key).toBe(keyOf(2));
+  });
+
+  it('meets an ellipse inside its outline only, the brick under its corner through it', () => {
+    const layer = new LiveLayer(100);
+    layer.addChunk(
+      chunk(0, 0, 0, [
+        [1, 0, 0, 400, 400],
+        [2, 100, 100, 200, 100, SHAPE_ELLIPSE],
+      ]),
+    );
+
+    // In the ellipse's box corner: the rectangle under it
+    expect(brickAt(layer, 105, 105)?.key).toBe(keyOf(1));
+    // Inside its outline, its edge included
+    expect(brickAt(layer, 200, 150)).toMatchObject({ key: keyOf(2), shape: SHAPE_ELLIPSE });
+    expect(brickAt(layer, 100, 150)?.key).toBe(keyOf(2));
+
+    // A live ellipse likewise
+    layer.put('e', undefined, { ...fields(1_000, 1_000, 200, 100), shape: SHAPE_ELLIPSE }, 5);
+    expect(brickAt(layer, 1_005, 1_005)).toBeUndefined();
+    expect(brickAt(layer, 1_100, 1_050)?.key).toBe('e');
   });
 });
 

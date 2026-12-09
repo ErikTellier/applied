@@ -7,6 +7,7 @@
 // the zoom menu's commands: zoom on the selection, the interface hidden (docs/specs/zoom-menu.md);
 // the arrows and lines drawn with the A and L tools (docs/specs/arrows.md).
 import { HEAD_END } from '@applied/contracts/arrow';
+import { SHAPE_ELLIPSE, SHAPE_RECTANGLE } from '@applied/contracts/brick';
 import { attachControls, type KeyInput } from './board-controls.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
 import { BoardRenderer, boundsOf, type RenderStats } from './board-renderer.js';
@@ -52,9 +53,14 @@ const TOOL_KEYS: Record<string, Tool> = {
   v: 'select',
   h: 'hand',
   r: 'rectangle',
+  o: 'ellipse',
   a: 'arrow',
   l: 'line',
 };
+
+// Whether a tool draws a brick (a rectangle or an ellipse), and which shape
+const drawsBricks = (tool: Tool): boolean => tool === 'rectangle' || tool === 'ellipse';
+const shapeOf = (tool: Tool): number => (tool === 'ellipse' ? SHAPE_ELLIPSE : SHAPE_RECTANGLE);
 
 // Whether a tool draws an arrow or a line
 const drawsArrows = (tool: Tool): boolean => tool === 'arrow' || tool === 'line';
@@ -340,7 +346,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     moved();
   };
 
-  // A brick drawn with the Rectangle tool: created, selected alone, its text open
+  // A brick drawn with the Rectangle or the Ellipse tool: created, selected alone, its text open
   const create = (released: PointerInput): void => {
     const brick = creation.release(released);
 
@@ -473,7 +479,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return false;
     }
 
-    if (shell.get().tool === 'rectangle') {
+    if (drawsBricks(shell.get().tool)) {
       setTool('select');
     }
 
@@ -619,8 +625,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
     leftPans: () => shell.get().tool === 'hand',
     press: (point, shift) => {
-      if (shell.get().tool === 'rectangle') {
-        creation.press(input(point, shift));
+      if (drawsBricks(shell.get().tool)) {
+        creation.press(input(point, shift), shapeOf(shell.get().tool));
       } else if (drawsArrows(shell.get().tool)) {
         arrowCreation.press(input(point, shift));
       } else {
@@ -630,7 +636,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     move: (point, shift, alt) => {
       pointer = { point, shift };
 
-      if (shell.get().tool === 'rectangle') {
+      if (drawsBricks(shell.get().tool)) {
         creation.move(input(point, shift));
       } else if (drawsArrows(shell.get().tool)) {
         arrowCreation.move(input(point, shift));
@@ -639,7 +645,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     release: (point, shift) => {
-      if (shell.get().tool === 'rectangle') {
+      if (drawsBricks(shell.get().tool)) {
         create(input(point, shift));
       } else if (drawsArrows(shell.get().tool)) {
         createArrow(input(point, shift));

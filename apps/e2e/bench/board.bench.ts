@@ -1450,34 +1450,37 @@ async function selectionFrames(page: Page): Promise<Selected> {
         y: centre.y + (y - view.y) * view.scale,
       });
 
-      // A rectangle from a point of the empty board (nothing hovered there) to the far corner
-      let from: { x: number; y: number } | undefined;
+      // A rectangle from a point of the empty board (no brick hovered there) to the far corner;
+      // a point on an arrow's line selects the arrow instead, so the next point is tried until
+      // the rectangle has selected bricks
+      let keys: string[] = [];
 
-      for (let step = 0; step < 400 && !from; step++) {
-        const point = {
+      for (let step = 0; step < 400 && !keys.some((key) => editor.fieldsOf(key)); step++) {
+        const from = {
           x: rect.left + 10 + ((step * 37) % 20) * ((rect.width - 20) / 20),
           y: rect.top + 10 + Math.floor(step / 20) * ((rect.height - 20) / 20),
         };
-        pointer('pointermove', point.x, point.y);
+        pointer('pointermove', from.x, from.y);
 
-        if (selection.hovered === undefined) {
-          from = point;
+        if (selection.hovered !== undefined) {
+          continue;
         }
+
+        const to = {
+          x: from.x < centre.x ? rect.right - 2 : rect.left + 2,
+          y: from.y < centre.y ? rect.bottom - 2 : rect.top + 2,
+        };
+        pointer('pointerdown', from.x, from.y);
+        pointer('pointermove', (from.x + to.x) / 2, (from.y + to.y) / 2);
+        pointer('pointermove', to.x, to.y);
+        pointer('pointerup', to.x, to.y);
+        keys = [...selection.selected];
       }
 
-      if (!from) {
-        throw new Error('No empty point on the screen');
+      if (!keys.some((key) => editor.fieldsOf(key))) {
+        throw new Error('No rectangle on the screen selected bricks');
       }
 
-      const to = {
-        x: from.x < centre.x ? rect.right - 2 : rect.left + 2,
-        y: from.y < centre.y ? rect.bottom - 2 : rect.top + 2,
-      };
-      pointer('pointerdown', from.x, from.y);
-      pointer('pointermove', (from.x + to.x) / 2, (from.y + to.y) / 2);
-      pointer('pointermove', to.x, to.y);
-      pointer('pointerup', to.x, to.y);
-      const keys = [...selection.selected];
       const places = keys.flatMap((key) => {
         const fields = editor.fieldsOf(key);
         return fields ? [{ id: Number(key.slice(1)), x: fields.x, y: fields.y }] : [];

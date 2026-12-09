@@ -289,7 +289,7 @@ pub async fn describe(app: &Arc<App>) -> Value {
 pub fn plain(x: i64, y: i64) -> Value {
     json!({
         "x": x, "y": y, "width": 120, "height": 60, "fill": 3, "border": 1, "dashed": false,
-        "text": "Nouveau", "textSize": 1,
+        "text": "Nouveau", "textSize": 1, "shape": 0,
     })
 }
 
@@ -315,7 +315,7 @@ pub fn read_all_bricks(connection: &Connection) -> Bricks {
     let mut bricks = Bricks::default();
     let mut statement = connection
         .prepare(
-            "SELECT x, y, width, height, fill, border, dashed, text, text_size FROM brick ORDER BY id",
+            "SELECT x, y, width, height, fill, border, dashed, text, text_size, shape FROM brick ORDER BY id",
         )
         .expect("prepare");
     let mut rows = statement.query([]).expect("query");
@@ -334,6 +334,7 @@ pub fn read_all_bricks(connection: &Connection) -> Bricks {
         bricks.dashed.push(row.get(6).expect("dashed"));
         bricks.text.push(row.get(7).expect("text"));
         bricks.text_size.push(row.get(8).expect("text_size"));
+        bricks.shape.push(row.get(9).expect("shape"));
     }
 
     bricks
@@ -380,6 +381,16 @@ pub fn gunzip(bytes: &[u8]) -> Vec<u8> {
 /// Returns: whether they show the same colours, pixel for pixel (their palettes may be ordered
 /// otherwise, and their compression differ)
 pub fn same_pixels(a: &[u8], b: &[u8]) -> bool {
+    pixels_within(a, b, 0)
+}
+
+/// pixels_within
+///
+/// Args:    a, b: two PNGs; tolerance: the largest difference allowed on a channel
+/// Returns: whether they have the same size and every pixel's colour is within the tolerance
+/// Purpose: a preview patched once its palette is full paints a colour it lacks with the nearest
+/// one it holds (palette.rs, to_given_palette), so it may differ a little from a whole bake
+pub fn pixels_within(a: &[u8], b: &[u8], tolerance: u8) -> bool {
     let (a, a_width, a_height) = decode_png(a).expect("a PNG");
     let (b, b_width, b_height) = decode_png(b).expect("a PNG");
     let rgb = |palette: &[u8], index: u8| {
@@ -389,8 +400,8 @@ pub fn same_pixels(a: &[u8], b: &[u8]) -> bool {
 
     a_width == b_width
         && a_height == b_height
-        && a.indices
-            .iter()
-            .zip(&b.indices)
-            .all(|(&i, &j)| rgb(&a.palette, i) == rgb(&b.palette, j))
+        && a.indices.iter().zip(&b.indices).all(|(&i, &j)| {
+            let (p, q) = (rgb(&a.palette, i), rgb(&b.palette, j));
+            (0..3).all(|k| p[k].abs_diff(q[k]) <= tolerance)
+        })
 }

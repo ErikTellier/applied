@@ -218,6 +218,7 @@ type Gesture =
       start: PageArrow;
       route: Float64Array;
       count: number;
+      insets: [number, number];
     }
   | {
       kind: 'resize';
@@ -443,7 +444,7 @@ export class Selection {
         gesture.segment,
         gesture.from + (gesture.vertical ? dx : dy),
       );
-      this.applyShape(gesture.key, gesture.start, dragged, count, false);
+      this.applyShape(gesture.key, gesture.start, dragged, count, false, gesture.insets);
     } else if (gesture.kind === 'move') {
       this.cursor = 'move';
       gesture.guides = this.moveFrom(
@@ -490,7 +491,7 @@ export class Selection {
 
       if (drawn) {
         dragged.set(drawn.route.subarray(0, drawn.count * 2));
-        this.applyShape(gesture.key, gesture.start, dragged, drawn.count, true);
+        this.applyShape(gesture.key, gesture.start, dragged, drawn.count, true, drawn.insets);
       }
     }
 
@@ -657,7 +658,9 @@ export class Selection {
     const characters = Array.from(text);
     const kept =
       characters.length > MAX_TEXT_LENGTH ? characters.slice(0, MAX_TEXT_LENGTH).join('') : text;
-    const needed = measure ? textHeight(kept, fields.textSize, fields.width, measure) : 0;
+    const needed = measure
+      ? textHeight(kept, fields.textSize, fields.width, measure, fields.shape)
+      : 0;
     const change: Partial<BrickFields> = { text: kept };
 
     if (needed > fields.height) {
@@ -984,7 +987,7 @@ export class Selection {
       return undefined;
     }
 
-    const { route, count, fields } = arrow;
+    const { route, count, insets, fields } = arrow;
     const reach = GRIP_REACH_PX / input.scale;
     const near = (x: number, y: number): boolean =>
       Math.hypot(input.board.x - x, input.board.y - y) <= reach;
@@ -1014,6 +1017,7 @@ export class Selection {
           start: fields,
           route: route.slice(0, count * 2),
           count,
+          insets,
         };
       }
     }
@@ -1029,11 +1033,12 @@ export class Selection {
     route: Float64Array,
     count: number,
     drop: boolean,
+    insets: [number, number],
   ): void {
     const startSide = start.start.brick === null ? FREE_SIDE : start.start.side;
     const endSide = start.end.brick === null ? FREE_SIDE : start.end.side;
     const n = drop ? tidyRoute(route, count, startSide, endSide) : count;
-    const bends = routeBends(draggedBends, route, n, startSide, endSide);
+    const bends = routeBends(draggedBends, route, n, startSide, endSide, insets[0], insets[1]);
 
     if (bends >= 0) {
       this.applyArrow(key, { bends: Array.from(draggedBends.subarray(0, bends * 2)) });

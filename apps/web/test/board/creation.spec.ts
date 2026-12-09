@@ -1,10 +1,15 @@
-// A brick drawn with the Rectangle tool (docs/specs/interface-shell.md, criterion 2): a click
-// gives 176 × 72 centred on the point; a drag spans from the press to the pointer, in any
+// A brick drawn with the Rectangle tool (docs/specs/interface-shell.md, criterion 2) or the Ellipse
+// tool (docs/specs/ellipse.md): a click gives 176 × 72 centred on the point, 160 × 100 for an ellipse; a drag spans from the press to the pointer, in any
 // direction, its sides from 40 to 2 047; white, thin, an empty text of size M.
-import { BORDER_THIN, MAX_BRICK_SIDE, MIN_BRICK_SIDE } from '@applied/contracts/brick';
+import {
+  BORDER_THIN,
+  MAX_BRICK_SIDE,
+  MIN_BRICK_SIDE,
+  SHAPE_ELLIPSE,
+} from '@applied/contracts/brick';
 import { Creation, newBrick } from '../../src/board/creation.js';
 
-const STYLE = { fill: 0, border: BORDER_THIN, dashed: false, text: '', textSize: 1 };
+const STYLE = { fill: 0, border: BORDER_THIN, dashed: false, text: '', textSize: 1, shape: 0 };
 
 // The pointer at a board point, the screen at the same place (zoom 100 %)
 const at = (x: number, y: number) => ({
@@ -22,6 +27,17 @@ describe('newBrick', () => {
       width: 176,
       height: 72,
       ...STYLE,
+    });
+  });
+
+  it('centres an ellipse of 160 × 100 on a click', () => {
+    expect(newBrick({ x: 100, y: 50 }, { x: 101, y: 51 }, false, SHAPE_ELLIPSE)).toEqual({
+      x: 20,
+      y: 0,
+      width: 160,
+      height: 100,
+      ...STYLE,
+      shape: SHAPE_ELLIPSE,
     });
   });
 
@@ -78,6 +94,16 @@ describe('Creation', () => {
     expect(creation.release(at(200, 100))).toMatchObject({ width: 200, height: 100 });
     expect(creation.drawing).toBeUndefined();
     expect(onChange).toHaveBeenCalledTimes(2);
+  });
+
+  it('draws the shape of the tool pressed with', () => {
+    const creation = new Creation();
+
+    creation.press(at(0, 0), SHAPE_ELLIPSE);
+    creation.move(at(150, 90));
+
+    expect(creation.drawing).toMatchObject({ width: 150, height: 90, shape: SHAPE_ELLIPSE });
+    expect(creation.release(at(200, 100))).toMatchObject({ shape: SHAPE_ELLIPSE });
   });
 
   it('gives nothing without a press, and drops a drag cancelled', () => {

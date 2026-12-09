@@ -1,7 +1,7 @@
 // The work lines drawn by the GPU (docs/specs/overlay-lines.md): one instanced Mesh of shapes in
 // device pixels, as the bricks are drawn (board-bricks.ts). Each shape is a quad; its fragment
-// shader draws a rounded rectangle (a line inside its edge, a fill inside the line) or a segment
-// from its distance to the edge, smoothed over one device pixel: corners round and smooth at any
+// shader draws a rounded rectangle (a line inside its edge, a fill inside the line), an ellipse
+// (the halo of an ellipse, docs/specs/ellipse.md) or a segment from its distance to the edge, smoothed over one device pixel: corners round and smooth at any
 // size, without the renderer's antialiasing, which is off. The shapes are written into one
 // Float32Array, kept and grown by doubling, and sent to the GPU only when they changed.
 import {
@@ -24,6 +24,7 @@ const BYTES = FLOATS * 4;
 // The kinds of shape
 const ROUNDED = 0;
 const SEGMENT = 1;
+const ELLIPSE = 2;
 
 // The quad's corners and triangles
 const QUAD_CORNERS = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
@@ -50,7 +51,8 @@ flat out vec4 vLine;
 flat out vec4 vFill;
 
 void main() {
-  float margin = aShape.z > 0.5 ? aShape.y * 0.5 + 1.0 : 1.0;
+  // A segment's line stands across its ends; a box's lies inside it
+  float margin = abs(aShape.z - 1.0) < 0.5 ? aShape.y * 0.5 + 1.0 : 1.0;
   vec2 low = min(aBox.xy, aBox.zw) - margin;
   vec2 high = max(aBox.xy, aBox.zw) + margin;
   vec2 pixel = mix(low, high, aPosition);
@@ -80,6 +82,14 @@ float roundedBox(vec2 p, vec2 h, float r) {
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
+// The signed distance from p to the ellipse of half axes h centred on 0, to first order: exact on
+// the outline, close near it (as board-bricks.ts draws an ellipse)
+float ellipse(vec2 p, vec2 h) {
+  float k0 = length(p / h);
+  float k1 = length(p / (h * h));
+  return k0 < 1e-4 ? -min(h.x, h.y) : k0 * (k0 - 1.0) / k1;
+}
+
 // The distance from p to the segment from a to b
 float segment(vec2 p, vec2 a, vec2 b) {
   vec2 ab = b - a;
@@ -91,13 +101,14 @@ void main() {
   float line = vShape.y;
   vec4 colour;
 
-  if (vShape.z > 0.5) {
+  if (abs(vShape.z - 1.0) < 0.5) {
     float cover = clamp(0.5 - (segment(vPixel, vBox.xy, vBox.zw) - line * 0.5), 0.0, 1.0);
     colour = vec4(vLine.rgb, 1.0) * vLine.a * cover;
   } else {
     vec2 half_ = (vBox.zw - vBox.xy) * 0.5;
     float radius = min(vShape.x, min(half_.x, half_.y));
-    float d = roundedBox(vPixel - (vBox.xy + half_), half_, radius);
+    vec2 p = vPixel - (vBox.xy + half_);
+    float d = vShape.z > 1.5 ? ellipse(p, max(half_, 0.5)) : roundedBox(p, half_, radius);
     // The share of the pixel inside the shape, and inside its line's inner edge
     float outer = clamp(0.5 - d, 0.0, 1.0);
     float inner = line > 0.0 ? clamp(0.5 - (d + line), 0.0, 1.0) : outer;
@@ -185,6 +196,18 @@ export class OverlayShapes {
    */
   rounded(box: DeviceBox, radius: number, line: number, stroke: Rgba, fill: Rgba): void {
     this.write(box.x0, box.y0, box.x1, box.y1, radius, line, ROUNDED, stroke, fill);
+  }
+
+  /**
+   * ellipse
+   *
+   * Args:
+   *   - box:    the box it is inscribed in, its outer edge, in device pixels
+   *   - line:   the width of its line, inside the edge, in device pixels (0: none)
+   *   - stroke, fill: the line's colour, and the fill's inside it
+   */
+  ellipse(box: DeviceBox, line: number, stroke: Rgba, fill: Rgba): void {
+    this.write(box.x0, box.y0, box.x1, box.y1, 0, line, ELLIPSE, stroke, fill);
   }
 
   /**

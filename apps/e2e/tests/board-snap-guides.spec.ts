@@ -35,11 +35,20 @@ function guidesOn(page: Page): Promise<{ axis: string; at: number }[]> {
   );
 }
 
-// Whether a horizontal guide is drawn at board y, at board x
+// Whether a horizontal guide is drawn at board y, at board x: on one of the two rows of pixels
+// around that line, which falls between them when the view lies at a fraction
 async function guideAt(page: Page, screen: Screen, x: number, y: number): Promise<boolean> {
   const point = onScreen(screen, x, y);
-  const colour = await colourAt(page, { x: point.x, y: Math.round(point.y) });
-  return distance(colour, rgb(GUIDE_COLOR)) <= TOLERANCE;
+
+  for (const row of [Math.floor(point.y), Math.ceil(point.y)]) {
+    const colour = await colourAt(page, { x: point.x, y: row });
+
+    if (distance(colour, rgb(GUIDE_COLOR)) <= TOLERANCE) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 test('snaps a brick dragged near a neighbour’s top, showing a guide; free with Alt', async ({

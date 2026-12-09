@@ -1,9 +1,16 @@
-// A brick drawn with the Rectangle tool (docs/specs/interface-shell.md, Key functionality 4): a
-// press and a release within 3 px make a brick of 176 × 72 units centred on the point; a drag
+// A brick drawn with the Rectangle tool (docs/specs/interface-shell.md, Key functionality 4) or the
+// Ellipse tool (docs/specs/ellipse.md): a press and a release within 3 px make a brick of 176 × 72
+// units (an ellipse 160 × 100, so its inscribed text holds a line or two) centred on the point; a drag
 // beyond 3 px draws it from the press to the pointer, in any direction, its sides from 40 to
 // 2 047 units. White, a thin solid border, an empty text of size M. Shown while dragging as the
 // brick it will be; created at the release.
-import { BORDER_THIN, MAX_BRICK_SIDE, MIN_BRICK_SIDE } from '@applied/contracts/brick';
+import {
+  BORDER_THIN,
+  MAX_BRICK_SIDE,
+  MIN_BRICK_SIDE,
+  SHAPE_ELLIPSE,
+  SHAPE_RECTANGLE,
+} from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import type { Point } from './camera.js';
 import { DRAG_THRESHOLD_PX, type PointerInput } from './selection.js';
@@ -12,6 +19,10 @@ import { DRAG_THRESHOLD_PX, type PointerInput } from './selection.js';
 export const CLICK_WIDTH = 176;
 export const CLICK_HEIGHT = 72;
 
+/** An ellipse made by a click: its width and height, in board units. */
+export const ELLIPSE_CLICK_WIDTH = 160;
+export const ELLIPSE_CLICK_HEIGHT = 100;
+
 /** A new brick's fill (white), border and text size (M). */
 const NEW_FILL = 0;
 const NEW_TEXT_SIZE = 1;
@@ -19,28 +30,35 @@ const NEW_TEXT_SIZE = 1;
 /**
  * newBrick
  *
- * Args:    from: the press, on the board; to: the pointer, on the board; dragged: whether it
- *          went beyond the drag threshold
+ * Args:
+ *   - from:    the press, on the board
+ *   - to:      the pointer, on the board
+ *   - dragged: whether it went beyond the drag threshold
+ *   - shape:   SHAPE_RECTANGLE or SHAPE_ELLIPSE
  * Returns: the brick to create: centred on `from` at the click's size, or spanning from `from`
  * to `to` (its sides kept from 40 to 2 047 units, grown away from the press)
  */
-export function newBrick(from: Point, to: Point, dragged: boolean): BrickFields {
+export function newBrick(
+  from: Point,
+  to: Point,
+  dragged: boolean,
+  shape = SHAPE_RECTANGLE,
+): BrickFields {
   const style = {
     fill: NEW_FILL,
     border: BORDER_THIN,
     dashed: false,
     text: '',
     textSize: NEW_TEXT_SIZE,
+    shape,
   };
 
   if (!dragged) {
-    return {
-      x: from.x - CLICK_WIDTH / 2,
-      y: from.y - CLICK_HEIGHT / 2,
-      width: CLICK_WIDTH,
-      height: CLICK_HEIGHT,
-      ...style,
-    };
+    const ellipse = shape === SHAPE_ELLIPSE;
+    const width = ellipse ? ELLIPSE_CLICK_WIDTH : CLICK_WIDTH;
+    const height = ellipse ? ELLIPSE_CLICK_HEIGHT : CLICK_HEIGHT;
+
+    return { x: from.x - width / 2, y: from.y - height / 2, width, height, ...style };
   }
 
   const side = (start: number, end: number): { at: number; size: number } => {
@@ -57,8 +75,8 @@ export function newBrick(from: Point, to: Point, dragged: boolean): BrickFields 
 /**
  * Creation
  *
- * Usage:  press(), move(), release() the left button with the Rectangle tool; `drawing` is the
- *         brick shown while dragging; `onChange` is called whenever it changes.
+ * Usage:  press(), move(), release() the left button with the Rectangle or the Ellipse tool;
+ *         `drawing` is the brick shown while dragging; `onChange` is called whenever it changes.
  */
 export class Creation {
   /** The brick being drawn, while dragging. */
@@ -66,15 +84,21 @@ export class Creation {
   /** Called when the brick drawn changed, for a frame to be drawn. */
   onChange: () => void = () => undefined;
 
-  private gesture: { from: Point; screen: Point; dragged: boolean } | undefined;
+  private gesture: { from: Point; screen: Point; dragged: boolean; shape: number } | undefined;
 
   /** Whether a press is under way. */
   get busy(): boolean {
     return this.gesture !== undefined;
   }
 
-  press(input: PointerInput): void {
-    this.gesture = { from: input.board, screen: input.screen, dragged: false };
+  /**
+   * press
+   *
+   * Args:    input: the left button pressed; shape: the brick's, by the tool (a rectangle when
+   *          left out)
+   */
+  press(input: PointerInput, shape = SHAPE_RECTANGLE): void {
+    this.gesture = { from: input.board, screen: input.screen, dragged: false, shape };
   }
 
   move(input: PointerInput): void {
@@ -87,7 +111,7 @@ export class Creation {
     gesture.dragged ||= beyond(gesture.screen, input.screen);
 
     if (gesture.dragged) {
-      this.drawing = newBrick(gesture.from, input.board, true);
+      this.drawing = newBrick(gesture.from, input.board, true, gesture.shape);
       this.onChange();
     }
   }
@@ -108,7 +132,7 @@ export class Creation {
     const dragged = gesture.dragged || beyond(gesture.screen, input.screen);
     this.cancel();
 
-    return newBrick(gesture.from, input.board, dragged);
+    return newBrick(gesture.from, input.board, dragged, gesture.shape);
   }
 
   /** The brick being drawn dropped (Escape, another tool). */

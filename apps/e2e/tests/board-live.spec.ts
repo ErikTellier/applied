@@ -66,12 +66,13 @@ async function brickToMove(): Promise<{ brick: Brick; to: Place }> {
   const [found] = await query<Brick & { to_x: number; to_y: number }>(
     `WITH RECURSIVE b AS (SELECT id, x, y,
                        width, height, fill, text,
-                       border, dashed, text_size FROM brick),
+                       border, dashed, text_size, shape FROM brick),
           dxs(dx) AS (SELECT -1000 UNION ALL SELECT dx + 40 FROM dxs WHERE dx < 1000),
           dys(dy) AS (SELECT -480 UNION ALL SELECT dy + 40 FROM dys WHERE dy < 480),
           alone AS (
             SELECT b.* FROM b
              WHERE b.border = 2 AND NOT b.dashed AND b.text_size >= 1 AND b.width >= 160
+               AND b.shape = 0
                AND b.text <> ''
                AND NOT EXISTS (
                  SELECT 1 FROM b o
@@ -111,13 +112,13 @@ async function brickToHide(): Promise<{ hidden: Brick; over: Brick }> {
   const [found] = await query<{ hidden: string; over: string }>(
     `WITH b AS (SELECT id, x, y,
                        width, height, fill, text,
-                       text_size FROM brick)
+                       text_size, shape FROM brick)
      SELECT json_object('id', a.id, 'x', a.x, 'y', a.y, 'width', a.width,
               'height', a.height, 'fill', a.fill, 'text', a.text) AS hidden,
             json_object('id', o.id, 'x', o.x, 'y', o.y, 'width', o.width,
               'height', o.height, 'fill', o.fill, 'text', o.text) AS over
        FROM b a JOIN b o ON o.id > a.id
-      WHERE a.text <> '' AND a.text_size >= 2 AND o.width >= 120
+      WHERE a.text <> '' AND a.text_size >= 2 AND o.width >= 120 AND o.shape = 0
         AND NOT EXISTS (
           SELECT 1 FROM b t
            WHERE t.id > o.id
@@ -162,8 +163,9 @@ async function lookAt(
     height: Math.round(height) + 2 * MARGIN_PX,
   };
   const pixel = await pixelsOf(page, clip);
-  const [left, top] = [MARGIN_PX, MARGIN_PX];
-  const [right, bottom] = [MARGIN_PX + width, MARGIN_PX + height];
+  // Its edges where they fall on the screen, between pixels when the brick lies at a fraction
+  const [left, top] = [corner.x - clip.x, corner.y - clip.y];
+  const [right, bottom] = [left + width, top + height];
   const [middleX, middleY] = [(left + right) / 2, (top + bottom) / 2];
   const near = (x: number, y: number, color: number): boolean =>
     distance(pixel(x, y), rgb(color)) <= TOLERANCE;

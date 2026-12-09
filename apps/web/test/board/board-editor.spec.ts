@@ -41,6 +41,7 @@ const BAKED: BrickFields = {
   dashed: false,
   text: 'ab',
   textSize: 1,
+  shape: 0,
 };
 
 // A description whose only interest is its live changes

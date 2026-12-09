@@ -4,6 +4,7 @@
 // their sides, never crossing its own two bricks, with four bends at most. The anchor nearest
 // the pointer, snapped to a side's middle.
 import { SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '@applied/contracts/arrow';
+import { SHAPE_ELLIPSE } from '@applied/contracts/brick';
 import {
   anchorEnd,
   freeEnd,
@@ -122,6 +123,59 @@ describe('routeArrow', () => {
     }
 
     expect(routes).toBe(16 * 24);
+  });
+});
+
+describe('an ellipse’s anchors (docs/specs/ellipse.md)', () => {
+  // An ellipse inscribed in a box of 200 × 100 at the origin
+  const on = (side: number, along: number): RouteEnd =>
+    anchorEnd(routeEnd(), 0, 0, 200, 100, side, along, SHAPE_ELLIPSE);
+
+  it('puts the middles on its top, right, bottom and left points', () => {
+    expect(on(SIDE_N, 0.5)).toMatchObject({ x: 100, y: 0, inset: 0 });
+    expect(on(SIDE_E, 0.5)).toMatchObject({ x: 200, y: 50, inset: 0 });
+    expect(on(SIDE_S, 0.5)).toMatchObject({ x: 100, y: 100, inset: 0 });
+    expect(on(SIDE_W, 0.5)).toMatchObject({ x: 0, y: 50, inset: 0 });
+  });
+
+  it('puts a place along a side on the outline, under it', () => {
+    // At a quarter of the top: x = 50, on the upper half of the ellipse
+    const end = on(SIDE_N, 0.25);
+    const y = 50 - 50 * Math.sqrt(1 - 0.25);
+
+    expect(end.x).toBe(50);
+    expect(end.y).toBeCloseTo(y, 9);
+    expect(end.inset).toBeCloseTo(y, 9);
+    expect(((end.x - 100) / 100) ** 2 + ((end.y - 50) / 50) ** 2).toBeCloseTo(1, 9);
+  });
+
+  it('leaves the outline straight out of its side, through the box’s edge, then as a rectangle', () => {
+    const start = on(SIDE_E, 0.25);
+    const end = anchorEnd(routeEnd(), 600, 0, 120, 60, SIDE_W, 0.5);
+    const points = route(start, end);
+
+    expect(points[0]).toEqual([start.x, start.y]);
+    // Straight out of the east side to STUB beyond the box, never back into it
+    expect(points[1]?.[1]).toBe(start.y);
+    expect(points[1]?.[0]).toBeGreaterThanOrEqual(200 + STUB);
+    expect(points.at(-1)).toEqual([600, 30]);
+  });
+
+  it('takes the side of the quarter the pointer is in, snapped to its middle', () => {
+    const anchor = { side: 0, at: 0 };
+
+    expect(nearestAnchor(anchor, 0, 0, 200, 100, 60, 2, 4, SHAPE_ELLIPSE)).toEqual({
+      side: SIDE_N,
+      at: 0.3,
+    });
+    expect(nearestAnchor(anchor, 0, 0, 200, 100, 198, 52, 4, SHAPE_ELLIPSE)).toEqual({
+      side: SIDE_E,
+      at: 0.5,
+    });
+    expect(nearestAnchor(anchor, 0, 0, 200, 100, 5, 30, 4, SHAPE_ELLIPSE)).toEqual({
+      side: SIDE_W,
+      at: 0.3,
+    });
   });
 });
 

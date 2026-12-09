@@ -3,10 +3,11 @@
 // bricks, ranked as they are drawn. A hidden baked copy (size zero) is left out. A brick lies in
 // the chunk of its top-left corner and overhangs it by MAX_BRICK_SIDE at most, less than a
 // chunk: the brick under a point lies in the point's chunk or in those left of, above or
-// above-left of it, four chunks scanned at most, as they are, without an index.
+// above-left of it, four chunks scanned at most, as they are, without an index. A point meets an
+// ellipse (docs/specs/ellipse.md) inside its outline; a rectangle of the marquee holds one by its box.
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import type { BrickFields } from '@applied/contracts/change';
-import { INSTANCE_BYTES } from './gpu-layout.js';
+import { holds, INSTANCE_BYTES, shapeAt } from './gpu-layout.js';
 import { keyOf, type BakedChunk } from './live-layer.js';
 import type { Rect } from './rect.js';
 
@@ -34,7 +35,7 @@ export interface HitSource {
  * Hit
  *
  * Usage:  a brick met: its key in the live layer (keyOf(id) for a baked one), its rank, its
- * rectangle in board units.
+ * rectangle in board units, its shape.
  */
 export interface Hit {
   key: string;
@@ -43,14 +44,15 @@ export interface Hit {
   y: number;
   width: number;
   height: number;
+  shape: number;
 }
 
 /**
  * brickAt
  *
  * Args:    source: the bricks; x, y: a board point
- * Returns: the brick drawn on top there (its rectangle holds the point, edges included), or
- * undefined
+ * Returns: the brick drawn on top there (its rectangle holds the point, edges included, or its
+ * ellipse), or undefined
  */
 export function brickAt(source: HitSource, x: number, y: number): Hit | undefined {
   const cx = Math.floor(x / CHUNK_SIZE);
@@ -82,10 +84,7 @@ export function brickAt(source: HitSource, x: number, y: number): Hit | undefine
     if (
       fields &&
       (!top || brick.rank > top.rank) &&
-      x >= fields.x &&
-      x <= fields.x + fields.width &&
-      y >= fields.y &&
-      y <= fields.y + fields.height
+      holds(x, y, fields.x, fields.y, fields.width, fields.height, fields.shape)
     ) {
       top = { key: brick.key, rank: brick.rank, ...rectOf(fields) };
     }
@@ -115,6 +114,7 @@ export function bricksWithin(source: HitSource, rect: Rect): Hit[] {
     }
 
     const floats = new Float32Array(chunk.instances);
+    const bytes = new Uint8Array(chunk.instances);
     const ox = chunk.cx * CHUNK_SIZE;
     const oy = chunk.cy * CHUNK_SIZE;
     const count = chunk.instances.byteLength / INSTANCE_BYTES;
@@ -139,6 +139,7 @@ export function bricksWithin(source: HitSource, rect: Rect): Hit[] {
           y,
           width,
           height,
+          shape: shapeAt(bytes, i),
         });
       }
     }
@@ -232,6 +233,7 @@ export function bricksMeeting(source: HitSource, rect: Rect, limit = Infinity): 
 // The bricks of a chunk meeting a rectangle, appended to `found`
 function meetingInChunk(chunk: BakedChunk, rect: Rect, found: Met[]): void {
   const floats = new Float32Array(chunk.instances);
+  const bytes = new Uint8Array(chunk.instances);
   const ox = chunk.cx * CHUNK_SIZE;
   const oy = chunk.cy * CHUNK_SIZE;
   const count = chunk.instances.byteLength / INSTANCE_BYTES;
@@ -256,6 +258,7 @@ function meetingInChunk(chunk: BakedChunk, rect: Rect, found: Met[]): void {
         y,
         width,
         height,
+        shape: shapeAt(bytes, i),
         chunk,
         index: i,
         fields: undefined,
@@ -268,6 +271,7 @@ function meetingInChunk(chunk: BakedChunk, rect: Rect, found: Met[]): void {
 // so the chunk is scanned from its end
 function topInChunk(chunk: BakedChunk, x: number, y: number): Hit | undefined {
   const floats = new Float32Array(chunk.instances);
+  const bytes = new Uint8Array(chunk.instances);
 
   for (let i = chunk.instances.byteLength / INSTANCE_BYTES - 1; i >= 0; i -= 1) {
     const at = i * FLOATS;
@@ -277,6 +281,12 @@ function topInChunk(chunk: BakedChunk, x: number, y: number): Hit | undefined {
     const height = floats[at + 3] ?? 0;
 
     if (width > 0 && x >= bx && x <= bx + width && y >= by && y <= by + height) {
+      const shape = shapeAt(bytes, i);
+
+      if (!holds(x, y, bx, by, width, height, shape)) {
+        continue;
+      }
+
       return {
         key: keyOf(chunk.ids[i] ?? 0),
         rank: chunk.orderBase + i,
@@ -284,6 +294,7 @@ function topInChunk(chunk: BakedChunk, x: number, y: number): Hit | undefined {
         y: chunk.cy * CHUNK_SIZE + by,
         width,
         height,
+        shape,
       };
     }
   }
@@ -296,4 +307,5 @@ const rectOf = (fields: BrickFields): Omit<Hit, 'key' | 'rank'> => ({
   y: fields.y,
   width: fields.width,
   height: fields.height,
+  shape: fields.shape,
 });

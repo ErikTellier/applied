@@ -17,6 +17,10 @@ pub const MAX_HEIGHT: f64 = 120.0;
 
 const SPACING: f64 = 240.0;
 const DASHED_SHARE: f64 = 0.2;
+
+// The share of the bricks drawn as ellipses (docs/specs/ellipse.md), so the bench measures both
+// shapes
+const ELLIPSE_SHARE: f64 = 0.2;
 const MAX_WORDS: usize = 4;
 const NEIGHBOUR_CELL: f64 = 1.5 * SPACING;
 const NEIGHBOUR_TRIES: usize = 8;
@@ -109,6 +113,7 @@ pub fn generate_bricks(count: usize, seed: i64) -> Bricks {
         bricks.border.push(random.pick(BORDER_WIDTHS.len()) as u8);
         bricks.dashed.push(u8::from(random.draw() < DASHED_SHARE));
         bricks.text_size.push(random.pick(TEXT_SIZES.len()) as u8);
+        bricks.shape.push(u8::from(random.draw() < ELLIPSE_SHARE));
         let length = 1 + random.pick(MAX_WORDS);
         let text = (0..length)
             .map(|_| words[random.pick(words.len())])

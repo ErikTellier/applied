@@ -38,7 +38,7 @@ export const TOOL_GROUPS: ToolButtonSpec[][] = [
   [
     { label: 'Select (V)', icon: SelectIcon, letter: 'V', tool: 'select', separated: true },
     { label: 'Rectangle (R)', icon: RectangleIcon, letter: 'R', tool: 'rectangle' },
-    { label: 'Ellipse (O)', icon: EllipseIcon, letter: 'O' },
+    { label: 'Ellipse (O)', icon: EllipseIcon, letter: 'O', tool: 'ellipse' },
     { label: 'Elbow arrow (A)', icon: ElbowArrowIcon, letter: 'A', tool: 'arrow' },
     { label: 'Line (L)', icon: LineIcon, letter: 'L', tool: 'line' },
     { label: 'Pencil (P)', icon: PencilIcon, letter: 'P' },

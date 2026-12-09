@@ -225,7 +225,7 @@ fn bricks_in_chunk(
     cy: i64,
 ) -> Result<(Vec<u64>, Bricks), DbError> {
     let mut statement = connection.prepare_cached(
-        "SELECT id, x, y, width, height, fill, border, dashed, text, text_size FROM brick
+        "SELECT id, x, y, width, height, fill, border, dashed, text, text_size, shape FROM brick
          WHERE cell_y BETWEEN ?2 AND ?2 + ?3 - 1 AND cell_x BETWEEN ?1 AND ?1 + ?3 - 1 ORDER BY id",
     )?;
     let mut rows = statement.query(params![cx * CHUNK_CELLS, cy * CHUNK_CELLS, CHUNK_CELLS])?;
@@ -243,6 +243,7 @@ fn bricks_in_chunk(
         bricks.dashed.push(row.get(7)?);
         bricks.text.push(row.get(8)?);
         bricks.text_size.push(row.get(9)?);
+        bricks.shape.push(row.get(10)?);
     }
 
     Ok((ids, bricks))
@@ -331,16 +332,16 @@ pub fn bake_preview_again(
 }
 
 // The bricks of the chunks given and of the cells left of and above them (a brick overhangs at
-// most into the next cell), in id order, their places, sizes and fills
+// most into the next cell), in id order, their places, sizes, fills and shapes
 fn preview_bricks_around(
     connection: &Connection,
     places: &[(i64, i64)],
 ) -> Result<Bricks, DbError> {
     let mut statement = connection.prepare_cached(
-        "SELECT id, x, y, width, height, fill FROM brick
+        "SELECT id, x, y, width, height, fill, shape FROM brick
          WHERE cell_y BETWEEN ?2 * ?3 - 1 AND ?2 * ?3 + ?3 - 1 AND cell_x BETWEEN ?1 * ?3 - 1 AND ?1 * ?3 + ?3 - 1",
     )?;
-    let mut found: HashMap<i64, (f64, f64, f64, f64, u8)> = HashMap::new();
+    let mut found: HashMap<i64, (f64, f64, f64, f64, u8, u8)> = HashMap::new();
 
     for &(cx, cy) in places {
         let mut rows = statement.query(params![cx, cy, CHUNK_CELLS])?;
@@ -354,6 +355,7 @@ fn preview_bricks_around(
                     row.get(3)?,
                     row.get(4)?,
                     row.get(5)?,
+                    row.get(6)?,
                 ),
             );
         }
@@ -364,35 +366,34 @@ fn preview_bricks_around(
     let mut bricks = Bricks::with_capacity(ids.len());
 
     for id in ids {
-        let (x, y, width, height, fill) = found[id];
-        push_shape(&mut bricks, x, y, width, height, fill);
+        let (x, y, width, height, fill, shape) = found[id];
+        push_shape(&mut bricks, (x, y, width, height), fill, shape);
     }
 
     Ok(bricks)
 }
 
-// Every brick's place, size and fill, in id order
+// Every brick's place, size, fill and shape, in id order
 fn all_preview_bricks(connection: &Connection) -> Result<Bricks, DbError> {
     let mut statement =
-        connection.prepare("SELECT x, y, width, height, fill FROM brick ORDER BY id")?;
+        connection.prepare("SELECT x, y, width, height, fill, shape FROM brick ORDER BY id")?;
     let mut rows = statement.query([])?;
     let mut bricks = Bricks::default();
 
     while let Some(row) = rows.next()? {
         push_shape(
             &mut bricks,
-            row.get(0)?,
-            row.get(1)?,
-            row.get(2)?,
-            row.get(3)?,
+            (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?),
             row.get(4)?,
+            row.get(5)?,
         );
     }
 
     Ok(bricks)
 }
 
-fn push_shape(bricks: &mut Bricks, x: f64, y: f64, width: f64, height: f64, fill: u8) {
+fn push_shape(bricks: &mut Bricks, place: (f64, f64, f64, f64), fill: u8, shape: u8) {
+    let (x, y, width, height) = place;
     bricks.x.push(x as f32);
     bricks.y.push(y as f32);
     bricks.width.push(width as f32);
@@ -401,5 +402,6 @@ fn push_shape(bricks: &mut Bricks, x: f64, y: f64, width: f64, height: f64, fill
     bricks.border.push(0);
     bricks.dashed.push(0);
     bricks.text_size.push(0);
+    bricks.shape.push(shape);
     bricks.text.push(String::new());
 }

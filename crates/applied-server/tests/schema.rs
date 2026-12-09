@@ -131,6 +131,7 @@ fn keeps_within_a_bricks_limits() {
             ("dashed", "1"),
             ("text", "(SELECT replace(printf('%.500c', 'x'), 'x', 'é'))"),
             ("text_size", "3"),
+            ("shape", "1"),
             ("cell_x", "0"),
             ("cell_y", "0"),
         ];
@@ -165,6 +166,7 @@ fn keeps_within_a_bricks_limits() {
         ("dashed", "2", "dashed IN (0, 1)"),
         ("text", "printf('%.501c', 'a')", "length(text) <= 500"),
         ("text_size", "-1", "text_size BETWEEN 0 AND 3"),
+        ("shape", "2", "shape IN (0, 1)"),
     ] {
         let message = refused(&connection, &insert(column, value));
         assert!(message.contains(check), "{column}: {message}");

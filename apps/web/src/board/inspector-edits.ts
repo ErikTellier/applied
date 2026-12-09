@@ -124,7 +124,7 @@ export function inspectorEdits(
       measure
     ) {
       const needed = Math.min(
-        textHeight(fields.text, value, fields.width, measure),
+        textHeight(fields.text, value, fields.width, measure, fields.shape),
         MAX_BRICK_SIDE,
       );
 

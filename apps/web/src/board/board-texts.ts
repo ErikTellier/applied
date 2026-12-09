@@ -316,8 +316,15 @@ export class BoardTexts {
         continue;
       }
 
-      const { textSize } = styleParts(bytes[i * INSTANCE_BYTES + FILL_OFFSET + 3] ?? 0);
-      const layout = layoutText(textAt(chunk.texts, i), textSize, width, height, font.measure);
+      const { textSize, shape } = styleParts(bytes[i * INSTANCE_BYTES + FILL_OFFSET + 3] ?? 0);
+      const layout = layoutText(
+        textAt(chunk.texts, i),
+        textSize,
+        width,
+        height,
+        font.measure,
+        shape,
+      );
       const out = glyphs[textSize];
 
       if (layout.lines.length === 0 || !out) {
@@ -378,7 +385,7 @@ export class BoardTexts {
         continue;
       }
 
-      const key = `${String(fields.textSize)}|${String(fields.width)}|${String(fields.height)}|${fields.text}`;
+      const key = `${String(fields.textSize)}|${String(fields.shape)}|${String(fields.width)}|${String(fields.height)}|${fields.text}`;
       let glyphs = this.liveGlyphs.get(key) ?? kept.get(key);
 
       if (!glyphs) {
@@ -389,6 +396,7 @@ export class BoardTexts {
           fields.width,
           fields.height,
           font.measure,
+          fields.shape,
         );
         writeGlyphs(out, layout, 0, 0, 0, font);
         glyphs = { size: fields.textSize, glyphs: Float32Array.from(out) };

@@ -62,7 +62,7 @@ describe('ToolBar', () => {
       null,
       'false',
       'true',
-      null,
+      'false',
       'false',
       'false',
       ...Array<null>(5).fill(null),
@@ -73,7 +73,10 @@ describe('ToolBar', () => {
         .map((button) => button.getAttribute('aria-label')),
     ).toEqual(
       NAMES.filter(
-        (name) => !['Select (V)', 'Rectangle (R)', 'Elbow arrow (A)', 'Line (L)'].includes(name),
+        (name) =>
+          !['Select (V)', 'Rectangle (R)', 'Ellipse (O)', 'Elbow arrow (A)', 'Line (L)'].includes(
+            name,
+          ),
       ),
     );
     expect(screen.getByRole('button', { name: 'Frame (F)' }).title).toBe(SOON);
@@ -95,8 +98,7 @@ describe('ToolBar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ellipse (O)' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 
-    expect(onTool).toHaveBeenCalledOnce();
-    expect(onTool).toHaveBeenCalledWith('rectangle');
+    expect(onTool.mock.calls).toEqual([['rectangle'], ['ellipse']]);
   });
 
   it('keeps one button in the Tab order, the arrows, Home and End moving across the cards', () => {

@@ -1,5 +1,5 @@
 // The brick (docs/specs/brick.md), as packages/contracts/src/board.brick.ts defines it: its fills,
-// borders, text sizes and limits, and the bricks of a board held as columns of the same length.
+// borders, text sizes, shapes (docs/specs/ellipse.md) and limits, and the bricks of a board held as columns of the same length.
 
 /// The fills a brick may have, 0xRRGGBB, by index.
 pub const BRICK_FILLS: [u32; 8] = [
@@ -15,6 +15,13 @@ pub const BORDER_THICK: u8 = 2;
 /// The text sizes, by value (S, M, L, XL), in board units.
 pub const TEXT_SIZES: [f64; 4] = [12.0, 14.0, 18.0, 24.0];
 
+/// The shapes a brick may have: a rectangle, or the ellipse inscribed in its box.
+pub const SHAPE_RECTANGLE: u8 = 0;
+pub const SHAPE_ELLIPSE: u8 = 1;
+
+/// The highest shape a brick may have.
+pub const MAX_SHAPE: u8 = SHAPE_ELLIPSE;
+
 /// The smallest and the largest side of a brick, in board units.
 pub const MIN_BRICK_SIDE: f64 = 40.0;
 pub const MAX_BRICK_SIDE: f64 = 2047.0;
@@ -25,8 +32,8 @@ pub const MAX_TEXT_LENGTH: usize = 500;
 /// Bricks
 ///
 /// Usage:  the bricks of a board or a chunk, as columns of the same length, in drawing order:
-/// the corner and size in board units (float32, as stored), the fill, border and text size by
-/// value, dashed 0 or 1, and the text.
+/// the corner and size in board units (float32, as stored), the fill, border, text size and shape
+/// by value, dashed 0 or 1, and the text.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Bricks {
     pub x: Vec<f32>,
@@ -37,6 +44,7 @@ pub struct Bricks {
     pub border: Vec<u8>,
     pub dashed: Vec<u8>,
     pub text_size: Vec<u8>,
+    pub shape: Vec<u8>,
     pub text: Vec<String>,
 }
 
@@ -55,6 +63,7 @@ impl Bricks {
             border: Vec::with_capacity(count),
             dashed: Vec::with_capacity(count),
             text_size: Vec::with_capacity(count),
+            shape: Vec::with_capacity(count),
             text: Vec::with_capacity(count),
         }
     }
@@ -86,6 +95,7 @@ impl Bricks {
         self.border.push(brick.border);
         self.dashed.push(brick.dashed);
         self.text_size.push(brick.text_size);
+        self.shape.push(brick.shape);
         self.text.push(brick.text.clone());
     }
 
@@ -107,6 +117,7 @@ impl Bricks {
             picked.border.push(self.border[i]);
             picked.dashed.push(self.dashed[i]);
             picked.text_size.push(self.text_size[i]);
+            picked.shape.push(self.shape[i]);
             picked.text.push(String::new());
         }
 
@@ -130,6 +141,7 @@ impl Bricks {
             picked.border.push(self.border[i]);
             picked.dashed.push(self.dashed[i]);
             picked.text_size.push(self.text_size[i]);
+            picked.shape.push(self.shape[i]);
             picked.text.push(self.text[i].clone());
         }
 
@@ -150,5 +162,6 @@ pub struct Brick {
     pub border: u8,
     pub dashed: u8,
     pub text_size: u8,
+    pub shape: u8,
     pub text: String,
 }

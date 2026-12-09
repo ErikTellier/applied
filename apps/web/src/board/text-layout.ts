@@ -2,8 +2,14 @@
 // starts a line (docs/specs/text-editing.md, Key functionality 4), each line wrapped at word
 // boundaries within the padding, the lines that do not fit cut, the last one ending in "…"; and
 // the height a text needs to show every line. The lines are centred by whoever draws them; this
-// says which lines, and how tall they stand.
-import { MAX_BRICK_SIDE, MIN_BRICK_SIDE, TEXT_SIZES } from '@applied/contracts/brick';
+// says which lines, and how tall they stand. An ellipse's text (docs/specs/ellipse.md) lies in the
+// rectangle inscribed in it, of the same centre, its box's sides divided by √2.
+import {
+  MAX_BRICK_SIDE,
+  MIN_BRICK_SIDE,
+  SHAPE_ELLIPSE,
+  TEXT_SIZES,
+} from '@applied/contracts/brick';
 
 /** The space between a brick's edge and its text, in board units. */
 export const TEXT_PADDING = 12;
@@ -38,6 +44,17 @@ export interface TextLayout {
 }
 
 /**
+ * textBoxScale
+ *
+ * Args:    shape: a brick's shape
+ * Returns: the share of the brick's sides its text's box takes, the same centre: 1 for a
+ * rectangle, 1/√2 for an ellipse (the largest rectangle of the same proportions inscribed in it)
+ */
+export function textBoxScale(shape: number): number {
+  return shape === SHAPE_ELLIPSE ? Math.SQRT1_2 : 1;
+}
+
+/**
  * textSizeOf
  *
  * Args:    textSize: an index in TEXT_SIZES
@@ -65,6 +82,7 @@ export function readable(textSize: number, scale: number): boolean {
  *   - textSize:      its size, an index in TEXT_SIZES
  *   - width, height: the brick's size, in board units
  *   - measure:       the font's widths
+ *   - shape:         the brick's shape (a rectangle when left out)
  *
  * Returns: the lines that fit within the padding, one at least, each no wider than the room (a
  * word wider than the room cut too); a line break starts a line, an empty line kept as a gap;
@@ -76,11 +94,13 @@ export function layoutText(
   width: number,
   height: number,
   measure: Measure,
+  shape = 0,
 ): TextLayout {
   const fontSize = textSizeOf(textSize);
   const lineHeight = fontSize * LINE_HEIGHT_RATIO;
-  const room = Math.max(width - 2 * TEXT_PADDING, 0) / fontSize;
-  const most = Math.max(Math.floor((height - 2 * TEXT_PADDING) / lineHeight), 1);
+  const box = textBoxScale(shape);
+  const room = Math.max(width * box - 2 * TEXT_PADDING, 0) / fontSize;
+  const most = Math.max(Math.floor((height * box - 2 * TEXT_PADDING) / lineHeight), 1);
   const lines = wrap(text, room, measure, most + 1);
 
   if (lines.length <= most) {
@@ -100,22 +120,25 @@ export function layoutText(
  * textHeight
  *
  * Args:    text, textSize: the brick's text and its size; width: the brick's width, in board
- *          units; measure: the font's widths
+ *          units; measure: the font's widths; shape: the brick's (a rectangle when left out)
  * Returns: the height that shows every line of the text, in board units: its lines times the line
- * height plus the padding, within MIN_BRICK_SIDE and MAX_BRICK_SIDE
+ * height plus the padding (for an ellipse, so much for its text's box), within MIN_BRICK_SIDE and
+ * MAX_BRICK_SIDE
  */
 export function textHeight(
   text: string,
   textSize: number,
   width: number,
   measure: Measure,
+  shape = 0,
 ): number {
   const fontSize = textSizeOf(textSize);
   const lineHeight = fontSize * LINE_HEIGHT_RATIO;
-  const room = Math.max(width - 2 * TEXT_PADDING, 0) / fontSize;
+  const box = textBoxScale(shape);
+  const room = Math.max(width * box - 2 * TEXT_PADDING, 0) / fontSize;
   // No more lines than the largest brick holds, and one past
   const limit = Math.ceil(MAX_BRICK_SIDE / lineHeight) + 1;
-  const needed = wrap(text, room, measure, limit).length * lineHeight + 2 * TEXT_PADDING;
+  const needed = (wrap(text, room, measure, limit).length * lineHeight + 2 * TEXT_PADDING) / box;
 
   return Math.min(Math.max(Math.ceil(needed), MIN_BRICK_SIDE), MAX_BRICK_SIDE);
 }

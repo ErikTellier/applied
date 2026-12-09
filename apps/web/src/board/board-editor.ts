@@ -229,7 +229,7 @@ export class BoardEditor {
   arrowRoute(key: string): ArrowRoute | undefined {
     const entry = this.arrows.get(key);
     return entry?.fields
-      ? { route: entry.route, count: entry.count, fields: entry.fields }
+      ? { route: entry.route, count: entry.count, insets: entry.insets, fields: entry.fields }
       : undefined;
   }
 

@@ -22,8 +22,8 @@ use applied_server::rebake::ChunksBaked;
 use applied_server::seed::generate_bricks;
 use axum::http::StatusCode;
 use common::{
-    Alone, Answer, TempBoard, counts, describe, get, gunzip, plain, post_changes, read_all_bricks,
-    request, reseed, same_pixels, send_json, serve, stored_chunk, stored_preview,
+    Alone, Answer, TempBoard, counts, describe, get, gunzip, pixels_within, plain, post_changes,
+    read_all_bricks, request, reseed, same_pixels, send_json, serve, stored_chunk, stored_preview,
 };
 use serde_json::{Value, json};
 
@@ -575,7 +575,7 @@ fn writes_the_bricks_and_the_log_in_one_batch_the_created_ids_by_reference() {
                         "height": json_f32(f64::from(BRICKS.height[i])),
                         "fill": BRICKS.fill[i], "border": BRICKS.border[i],
                         "dashed": BRICKS.dashed[i] == 1, "text": "Déplacé",
-                        "textSize": BRICKS.text_size[i],
+                        "textSize": BRICKS.text_size[i], "shape": BRICKS.shape[i],
                     },
                 },
                 { "id": deleted, "seq": 4, "brick": null },
@@ -755,6 +755,68 @@ fn paints_the_tiles_of_the_chunks_baked_into_the_preview_with_the_last_bakes_rev
 }
 
 #[test]
+fn keeps_an_ellipse_live_and_baked_and_changes_its_shape() {
+    with_board(async |app, version, board| {
+        // An ellipse created at the origin's chunk, then a brick of the seed made one
+        let mut ellipse = plain(100, 200);
+        ellipse["shape"] = json!(1);
+        let made = id_in(0, 0);
+        let answer = post_changes(
+            &app,
+            &version.to_string(),
+            json!([
+                { "op": "create", "ref": "e", "brick": ellipse },
+                { "op": "update", "id": made, "fields": { "shape": 1 } },
+            ]),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::OK);
+        let created = answer.json()["ids"]["e"].as_i64().expect("an id");
+
+        // Described live with their shape
+        let live = describe(&app).await;
+        let shapes: Vec<(i64, &Value)> = live["live"]
+            .as_array()
+            .expect("live")
+            .iter()
+            .map(|change| {
+                (
+                    change["id"].as_i64().unwrap_or(0),
+                    &change["brick"]["shape"],
+                )
+            })
+            .collect();
+        assert!(shapes.contains(&(created, &json!(1))));
+        assert!(shapes.contains(&(made, &json!(1))));
+
+        // Baked into their chunk with it, a shape refused out of its range
+        let mut alone = Alone::new(&app, board);
+        alone.bake();
+        drop(alone);
+        let connection = board.connect();
+        let chunk = decode_chunk(&gunzip(
+            &stored_chunk(&connection, 0, 0).expect("the chunk"),
+        ))
+        .expect("a chunk");
+        for id in [created, made] {
+            let i = chunk
+                .ids
+                .iter()
+                .position(|&at| at == id as u64)
+                .expect("baked");
+            assert_eq!(chunk.bricks.shape[i], 1, "brick {id}");
+        }
+        let refused = post_changes(
+            &app,
+            &version.to_string(),
+            json!([{ "op": "update", "id": made, "fields": { "shape": 2 } }]),
+        )
+        .await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    });
+}
+
+#[test]
 fn paints_again_every_tile_a_brick_covered_and_covers_moved_across_a_chunks_edge() {
     with_board(async |app, version, board| {
         let mut alone = Alone::new(&app, board);
@@ -783,7 +845,9 @@ fn paints_again_every_tile_a_brick_covered_and_covers_moved_across_a_chunks_edge
         let whole = bake_preview(&read_all_bricks(&connection))
             .expect("baked")
             .expect("a preview");
-        assert!(same_pixels(&stored_preview(&connection), &whole.png));
+        // The seed's ellipses fill the palette with their edges' shades: a colour the patch lacks
+        // is painted with the nearest one the palette holds (13 levels apart at most, measured)
+        assert!(pixels_within(&stored_preview(&connection), &whole.png, 16));
     });
 }
 

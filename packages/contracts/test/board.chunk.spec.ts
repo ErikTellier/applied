@@ -239,16 +239,19 @@ describe('chunk codec', () => {
 });
 
 describe('style', () => {
-  it('packs the border, the dash and the text size in one byte, and back', () => {
+  it('packs the border, the dash, the text size and the shape in one byte, and back', () => {
     for (const parts of [
-      { border: 0, dashed: 0, textSize: 0 },
-      { border: 2, dashed: 1, textSize: 3 },
-      { border: 1, dashed: 0, textSize: 2 },
+      { border: 0, dashed: 0, textSize: 0, shape: 0 },
+      { border: 2, dashed: 1, textSize: 3, shape: 1 },
+      { border: 1, dashed: 0, textSize: 2, shape: 0 },
     ]) {
-      expect(styleParts(styleOf(parts.border, parts.dashed, parts.textSize))).toEqual(parts);
+      expect(styleParts(styleOf(parts.border, parts.dashed, parts.textSize, parts.shape))).toEqual(
+        parts,
+      );
     }
 
     expect(styleOf(2, 1, 3)).toBe(0b11110);
+    expect(styleOf(2, 1, 3, 1)).toBe(0b111110);
   });
 });
 

@@ -252,7 +252,7 @@ export function pastedText(
   const kept = Array.from(text.replace(/\r\n?/gu, '\n')).slice(0, MAX_TEXT_LENGTH).join('');
   const brick = newBrick(at, at, false);
   const height = measure
-    ? Math.max(brick.height, textHeight(kept, brick.textSize, brick.width, measure))
+    ? Math.max(brick.height, textHeight(kept, brick.textSize, brick.width, measure, brick.shape))
     : brick.height;
 
   return {

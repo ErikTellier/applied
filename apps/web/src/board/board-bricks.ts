@@ -1,9 +1,10 @@
 // The bricks drawn by instancing (docs/specs/brick.md, Front): one quad, drawn once a brick by the
 // GPU, the brick's place, size, fill and style read from its chunk's buffer. A chunk is one Mesh
 // and one draw call; its buffer reaches the GPU once, when it arrives; no JavaScript runs a brick,
-// ever. The fragment shader draws the shape from the distance to the brick's rounded edge: the
-// fill, the border (none, thin or thick, solid or dashed) and the rounded corners, each edge
-// smoothed over one pixel. A brick smaller than two pixels is drawn as its fill on one pixel at
+// ever. The fragment shader draws the shape from the distance to the brick's edge, its rounded box
+// or, for an ellipse (docs/specs/ellipse.md), the ellipse inscribed in that box: the fill, the
+// border (none, thin or thick, solid or dashed) and, for a rectangle, the rounded corners, each
+// edge smoothed over one pixel. A brick smaller than two pixels is drawn as its fill on one pixel at
 // least, as transparent as the share of it it covers, so the board keeps the look of its preview
 // tiles when it switches. Each brick writes its rank in the drawing order to the depth buffer
 // (depth.ts), so the texts drawn after all the bricks show only where no later brick covers them.
@@ -57,6 +58,7 @@ flat out float vScale;
 flat out vec3 vFill;
 flat out float vBorder;
 flat out float vDashed;
+flat out float vEllipse;
 flat out float vCoverage;
 
 void main() {
@@ -82,6 +84,7 @@ void main() {
   vFill = aFill.rgb;
   vBorder = border == 2 ? 3.0 : (border == 1 ? 1.5 : 0.0);
   vDashed = float((style >> 2) & 1);
+  vEllipse = float((style >> 5) & 3);
   // The share of the pixel a tiny brick covers; -1 for a brick drawn with its shape
   vCoverage = tiny ? min(sizePixels.x, 1.0) * min(sizePixels.y, 1.0) : -1.0;
 }
@@ -95,6 +98,7 @@ flat in float vScale;
 flat in vec3 vFill;
 flat in float vBorder;
 flat in float vDashed;
+flat in float vEllipse;
 flat in float vCoverage;
 
 out vec4 finalColor;
@@ -112,13 +116,42 @@ float roundedBox(vec2 p, vec2 h, float r) {
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
+const float PI = 3.14159265;
+const float HALF_PI = 1.57079633;
+
+// The length of the outline of the ellipse of half axes h, from its right point (angle 0) to the
+// point of angle t (0 to HALF_PI) on the circle it is squashed from: Simpson's rule on 8 steps,
+// within a hundredth of a unit for the bricks' sizes
+float arc(vec2 h, float t) {
+  float step_ = t / 8.0;
+  float sum = 0.0;
+
+  for (int i = 0; i <= 8; i++) {
+    float u = float(i) * step_;
+    float weight = i == 0 || i == 8 ? 1.0 : (i % 2 == 1 ? 4.0 : 2.0);
+    sum += weight * length(vec2(h.x * sin(u), h.y * cos(u)));
+  }
+
+  return sum * step_ / 3.0;
+}
+
+// The signed distance from p to the ellipse of half axes h centred on 0, to first order: exact on
+// the outline, close within a few board units of it, where the edge and the border are drawn
+float ellipse(vec2 p, vec2 h) {
+  float k0 = length(p / h);
+  float k1 = length(p / (h * h));
+  return k0 < 1e-4 ? -min(h.x, h.y) : k0 * (k0 - 1.0) / k1;
+}
+
 void main() {
   if (vCoverage >= 0.0) {
     finalColor = vec4(vFill * vCoverage, vCoverage);
     return;
   }
 
-  float d = roundedBox(vLocal, vHalf, min(RADIUS, min(vHalf.x, vHalf.y)));
+  float d = vEllipse > 0.5
+    ? ellipse(vLocal, vHalf)
+    : roundedBox(vLocal, vHalf, min(RADIUS, min(vHalf.x, vHalf.y)));
   // The share of the pixel inside the brick, and inside its border's inner edge
   float outer = clamp(0.5 - d * vScale, 0.0, 1.0);
   float inner = clamp(0.5 - (d + vBorder) * vScale, 0.0, 1.0);
@@ -131,11 +164,29 @@ void main() {
   float ring = outer - inner;
   float on = 1.0;
 
-  if (vDashed > 0.5) {
-    // Along the nearest edge: the dashes run along x on the top and bottom, along y on the sides
-    vec2 gap = vHalf - abs(vLocal);
-    float along = gap.x < gap.y ? vLocal.y : vLocal.x;
-    float dash = step(mod(along, PERIOD), DASH);
+  // Dashes only where the border is drawn: the arc's integral is not run for the fill
+  if (vDashed > 0.5 && ring > 0.0) {
+    float dash;
+
+    if (vEllipse > 0.5) {
+      // Along the outline, by its length from its right point: as many whole periods as the
+      // perimeter holds, so the dashes close up, each as long wherever it lies
+      float quarter = arc(vHalf, HALF_PI);
+      float periods = max(1.0, floor(4.0 * quarter / PERIOD + 0.5));
+      float angle = atan(vLocal.y / vHalf.y, vLocal.x / vHalf.x);
+      angle += angle < 0.0 ? 2.0 * PI : 0.0;
+      float k = min(floor(angle / HALF_PI), 3.0);
+      // An odd quarter runs as the first one with the axes swapped (the outline's symmetry)
+      vec2 axes = mod(k, 2.0) > 0.5 ? vHalf.yx : vHalf;
+      float along = k * quarter + arc(axes, angle - k * HALF_PI);
+      dash = step(fract(along / (4.0 * quarter) * periods), DASH / PERIOD);
+    } else {
+      // Along the nearest edge: the dashes run along x on the top and bottom, along y on the sides
+      vec2 gap = vHalf - abs(vLocal);
+      float along = gap.x < gap.y ? vLocal.y : vLocal.x;
+      dash = step(mod(along, PERIOD), DASH);
+    }
+
     // Smaller than two pixels, the dashes blend into their mean rather than shimmer
     on = mix(DASH / PERIOD, dash, clamp(DASH * vScale * 0.5 - 0.5, 0.0, 1.0));
   }

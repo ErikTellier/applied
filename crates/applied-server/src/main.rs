@@ -155,6 +155,10 @@ fn seed(options: HashMap<String, String>) -> Result<(), DbError> {
         summary.rows,
         summary.preview_bytes / 1024,
     );
+    // The board's pages copied from the write-ahead log into the file and the log emptied: the
+    // seed writes the whole board in one transaction, and a log as large as the board, left for
+    // the server, slows its first reads (a cold open measured just after a seed)
+    connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?;
 
     Ok(())
 }

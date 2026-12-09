@@ -8,8 +8,11 @@
 // merged at the drop (tidyRoute), and turned back into bends (bendsOf). Pure and allocation free
 // but for the drag's: the ends are read from kept objects, the route written into a kept array,
 // so a drag reroutes every frame. Also here: an anchor's place on a brick, and the anchor nearest
-// a point.
+// a point. On an ellipse (docs/specs/ellipse.md) an anchor lies on its outline, inside its box: the
+// route goes from there straight out to the box's edge and on as from a rectangle, so the routing
+// still avoids the boxes.
 import { MAX_BENDS, SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '@applied/contracts/arrow';
+import { SHAPE_ELLIPSE } from '@applied/contracts/brick';
 
 /** How far an anchored end's route goes straight out of its side, in board units. */
 export const STUB = 16;
@@ -41,7 +44,8 @@ export const FREE = -1;
  *
  * Usage:  one end of a route, kept by the caller and written in place: its place (x, y), its
  * side (SIDE_N to SIDE_W, or FREE), and for an anchored end its brick's rectangle (left, top,
- * width, height).
+ * width, height) and how far inside it the end lies from its side (`inset`: 0 on a rectangle, the
+ * way from the outline to the box's edge on an ellipse).
  */
 export interface RouteEnd {
   x: number;
@@ -51,6 +55,7 @@ export interface RouteEnd {
   top: number;
   width: number;
   height: number;
+  inset: number;
 }
 
 /**
@@ -59,7 +64,7 @@ export interface RouteEnd {
  * Returns: a free end at the origin, to keep and write in place
  */
 export function routeEnd(): RouteEnd {
-  return { x: 0, y: 0, side: FREE, left: 0, top: 0, width: 0, height: 0 };
+  return { x: 0, y: 0, side: FREE, left: 0, top: 0, width: 0, height: 0, inset: 0 };
 }
 
 /**
@@ -69,8 +74,11 @@ export function routeEnd(): RouteEnd {
  *   - end:                  the end written
  *   - left, top, width, height: its brick
  *   - side, at:             the anchor: its side, and its place along it from 0 to 1
+ *   - shape:                its brick's (a rectangle when left out)
  *
- * Returns: `end`, at the anchor's place on the brick's edge
+ * Returns: `end`, at the anchor's place on the brick's edge: on a rectangle's side; on an
+ * ellipse's outline, the point found from the side (for SIDE_N, the one at left + at × width on its
+ * upper half), the middles its top, right, bottom and left points
  */
 export function anchorEnd(
   end: RouteEnd,
@@ -80,6 +88,7 @@ export function anchorEnd(
   height: number,
   side: number,
   at: number,
+  shape = 0,
 ): RouteEnd {
   end.side = side;
   end.left = left;
@@ -88,6 +97,18 @@ export function anchorEnd(
   end.height = height;
   end.x = side === SIDE_E ? left + width : side === SIDE_W ? left : left + at * width;
   end.y = side === SIDE_S ? top + height : side === SIDE_N ? top : top + at * height;
+  end.inset = 0;
+
+  if (shape === SHAPE_ELLIPSE) {
+    // Across the side, from its middle (-1 to 1): the outline lies that far in from the box's
+    // edge, by the ellipse's equation
+    const across = Math.min(Math.max(at, 0), 1) * 2 - 1;
+    const vertical = side === SIDE_N || side === SIDE_S;
+    const half = (vertical ? height : width) / 2;
+    end.inset = half * (1 - Math.sqrt(Math.max(1 - across * across, 0)));
+    end.x -= dx(side) * end.inset;
+    end.y -= dy(side) * end.inset;
+  }
 
   return end;
 }
@@ -100,6 +121,7 @@ export function anchorEnd(
  */
 export function freeEnd(end: RouteEnd, x: number, y: number): RouteEnd {
   end.side = FREE;
+  end.inset = 0;
   end.x = x;
   end.y = y;
 
@@ -125,9 +147,12 @@ export interface Anchor {
  *   - left, top, width, height: the brick
  *   - x, y:                     a point (the pointer), in board units
  *   - snap:                     how near a side's middle snaps to it, in board units
+ *   - shape:                    the brick's (a rectangle when left out)
  *
  * Returns: `out`: the point of the brick's edge nearest (x, y), on its side, snapped to the
- * side's middle within `snap` (docs/specs/arrows.md, Key functionality 3)
+ * side's middle within `snap` (docs/specs/arrows.md, Key functionality 3). On an ellipse, the side
+ * of the quarter the point lies in, seen from the centre (its box squashed to a square), and the
+ * place along it under the point
  */
 export function nearestAnchor(
   out: Anchor,
@@ -138,7 +163,25 @@ export function nearestAnchor(
   x: number,
   y: number,
   snap: number,
+  shape = 0,
 ): Anchor {
+  if (shape === SHAPE_ELLIPSE && width > 0 && height > 0) {
+    const u = (x - left - width / 2) / width;
+    const v = (y - top - height / 2) / height;
+
+    if (Math.abs(v) >= Math.abs(u)) {
+      out.side = v < 0 ? SIDE_N : SIDE_S;
+      out.at = Math.min(Math.max((x - left) / width, 0), 1);
+      out.at = Math.abs(x - (left + width / 2)) <= snap ? 0.5 : out.at;
+    } else {
+      out.side = u < 0 ? SIDE_W : SIDE_E;
+      out.at = Math.min(Math.max((y - top) / height, 0), 1);
+      out.at = Math.abs(y - (top + height / 2)) <= snap ? 0.5 : out.at;
+    }
+
+    return out;
+  }
+
   const right = left + width;
   const bottom = top + height;
   const cx = Math.min(Math.max(x, left), right);
@@ -195,10 +238,10 @@ export function routeArrow(
   }
 
   // The stubs' ends: where a route leaves an anchored end's side, or the free end itself
-  const ax = start.x + dx(start.side) * STUB;
-  const ay = start.y + dy(start.side) * STUB;
-  const bx = end.x + dx(end.side) * STUB;
-  const by = end.y + dy(end.side) * STUB;
+  const ax = outerX(start);
+  const ay = outerY(start);
+  const bx = outerX(end);
+  const by = outerY(end);
 
   best = Infinity;
   bestCount = 0;
@@ -491,7 +534,12 @@ function costOf(count: number, start: RouteEnd, end: RouteEnd): number {
       bends += 1;
     }
 
-    if (crosses(start, x0, y0, x1, y1) || crosses(end, x0, y0, x1, y1)) {
+    // An end's own segment leaves its brick straight out of its side (from inside, on an
+    // ellipse): only the other segments are kept out of it
+    if (
+      (i > 1 && crosses(start, x0, y0, x1, y1)) ||
+      (i < count - 1 && crosses(end, x0, y0, x1, y1))
+    ) {
       return Infinity;
     }
   }
@@ -539,13 +587,14 @@ function dy(side: number): number {
 const join = new Float64Array(MAX_ROUTE_POINTS * 2);
 const bendEnd = routeEnd();
 
-// The point an end leaves or enters by: the end of its stub when anchored, the end itself when free
+// The point an end leaves or enters by: the end of its stub when anchored (STUB beyond its box's
+// edge), the end itself when free
 function outerX(end: RouteEnd): number {
-  return end.side === FREE ? end.x : end.x + dx(end.side) * STUB;
+  return end.side === FREE ? end.x : end.x + dx(end.side) * (STUB + end.inset);
 }
 
 function outerY(end: RouteEnd): number {
-  return end.side === FREE ? end.y : end.y + dy(end.side) * STUB;
+  return end.side === FREE ? end.y : end.y + dy(end.side) * (STUB + end.inset);
 }
 
 // Whether the route from the point (px, py) to the bend `a`, then on to the bend `b`, turns back
@@ -843,6 +892,7 @@ export function tidyRoute(
  *   - out:          the bends written, x then y (MAX_BENDS × 2 values)
  *   - route, count: a route
  *   - startSide, endSide: its ends' sides (FREE for a free end)
+ *   - startInset, endInset: how far inside their bricks its ends lie (RouteEnd's inset)
  *
  * Returns: the route's bends (its inner points, but an anchored end's stub, which follows its
  * brick), their number; -1 when there are more than MAX_BENDS
@@ -855,11 +905,18 @@ export function routeBends(
   count: number,
   startSide: number,
   endSide: number,
+  startInset = 0,
+  endInset = 0,
 ): number {
-  const stubAt = (k: number, end: number, side: number): boolean =>
-    side !== FREE &&
-    Math.abs((route[k * 2] ?? 0) - ((route[end * 2] ?? 0) + dx(side) * STUB)) < 1e-3 &&
-    Math.abs((route[k * 2 + 1] ?? 0) - ((route[end * 2 + 1] ?? 0) + dy(side) * STUB)) < 1e-3;
+  const stubAt = (k: number, end: number, side: number): boolean => {
+    const reach = STUB + (end === 0 ? startInset : endInset);
+
+    return (
+      side !== FREE &&
+      Math.abs((route[k * 2] ?? 0) - ((route[end * 2] ?? 0) + dx(side) * reach)) < 1e-3 &&
+      Math.abs((route[k * 2 + 1] ?? 0) - ((route[end * 2 + 1] ?? 0) + dy(side) * reach)) < 1e-3
+    );
+  };
   let bends = 0;
 
   for (let k = 1; k < count - 1; k += 1) {

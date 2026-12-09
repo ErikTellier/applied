@@ -2,7 +2,8 @@
 // a pill on every segment; a segment dragged across its axis, split when it holds an end; the
 // route tidied at the drop and turned into bends; routed again through them as its bricks move;
 // the free ends and the bends moved with the selection.
-import { HEAD_END, MAX_BENDS, SIDE_E, SIDE_W } from '@applied/contracts/arrow';
+import { HEAD_END, MAX_BENDS, SIDE_E, SIDE_N, SIDE_W } from '@applied/contracts/arrow';
+import { SHAPE_ELLIPSE } from '@applied/contracts/brick';
 import {
   anchorEnd,
   dragSegment,
@@ -13,6 +14,7 @@ import {
   routeBends,
   routeEnd,
   segmentGrip,
+  STUB,
   tidyRoute,
   type SegmentGrip,
 } from '../../src/board/arrow-route.js';
@@ -288,6 +290,20 @@ describe('routeBends', () => {
     ]);
     const out = new Float64Array(MAX_BENDS * 2);
     expect(routeBends(out, route, count, FREE, FREE)).toBe(2);
+  });
+
+  it('leaves out the stub of an end inside an ellipse, STUB past its box', () => {
+    // Out of the ellipse's east side, then down and back west to a brick below
+    const start = anchorEnd(routeEnd(), 0, 0, 200, 100, SIDE_E, 0.25, SHAPE_ELLIPSE);
+    const end = anchorEnd(routeEnd(), 0, 300, 100, 50, SIDE_N, 0.5);
+    const route = new Float64Array(MAX_SHAPED_POINTS * 2);
+    const count = routeArrow(route, start, end);
+    const out = new Float64Array(MAX_BENDS * 2);
+
+    // Its first turn is the stub, STUB past the box's edge: it follows the brick, not a bend
+    expect(route[2]).toBeCloseTo(200 + STUB, 9);
+    expect(routeBends(out, route, count, SIDE_E, SIDE_N, start.inset, end.inset)).toBe(count - 4);
+    expect(routeBends(out, route, count, SIDE_E, SIDE_N)).toBe(count - 3);
   });
 });
 

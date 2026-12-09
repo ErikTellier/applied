@@ -7,8 +7,10 @@ import {
   BORDER_THICK,
   BRICK_FILLS,
   MAX_BRICK_SIDE,
+  MAX_SHAPE,
   MAX_TEXT_LENGTH,
   MIN_BRICK_SIDE,
+  SHAPE_RECTANGLE,
   TEXT_SIZES,
 } from './board.brick.js';
 import { CHUNK_STEP } from './board.chunk.js';
@@ -38,7 +40,8 @@ export const BRICK_STEP = CHUNK_STEP;
  *
  * Usage:  a brick's values, as the API stores them and a change carries them: its top-left corner
  * and size in board units, its fill (index in BRICK_FILLS), border (BORDER_NONE to BORDER_THICK),
- * whether the border is dashed, its text and its text's size (index in TEXT_SIZES).
+ * whether the border is dashed, its text, its text's size (index in TEXT_SIZES) and its shape
+ * (SHAPE_RECTANGLE or SHAPE_ELLIPSE; a create without one makes a rectangle).
  */
 export interface BrickFields {
   x: number;
@@ -50,6 +53,7 @@ export interface BrickFields {
   dashed: boolean;
   text: string;
   textSize: number;
+  shape: number;
 }
 
 /**
@@ -143,6 +147,7 @@ const FIELDS: { [K in keyof BrickFields]: (value: unknown, path: string) => Bric
     return value;
   },
   textSize: (value, path) => integer(value, path, TEXT_SIZES.length - 1),
+  shape: (value, path) => integer(value, path, MAX_SHAPE),
 };
 
 const FIELD_NAMES = Object.keys(FIELDS) as (keyof BrickFields)[];
@@ -196,6 +201,12 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
 
   for (const name of FIELD_NAMES) {
     if (value[name] === undefined) {
+      // A create without a shape makes a rectangle, as every brick was before ellipses
+      if (all && name === 'shape') {
+        fields.shape = SHAPE_RECTANGLE;
+        continue;
+      }
+
       if (all) {
         throw new ChangeError(`${path}.${name}`, 'missing');
       }

@@ -11,7 +11,12 @@
 // instanced meshes (the guides, the frames, the rest over them), written again only when the
 // selection, the bricks or the view changed; the size label a Text in Inter.
 import { Container, Text } from 'pixi.js';
-import { BORDER_WIDTHS, BRICK_BORDER_COLOR, BRICK_FILLS } from '@applied/contracts/brick';
+import {
+  BORDER_WIDTHS,
+  BRICK_BORDER_COLOR,
+  BRICK_FILLS,
+  SHAPE_ELLIPSE,
+} from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '@applied/contracts/arrow';
 import type { ToolTarget } from './arrow-creation.js';
@@ -34,6 +39,7 @@ import {
   guideBox,
   handleBoxes,
   haloOutline,
+  type Outline,
   lineWidth,
   snappedBox,
   THIN_LINE_PX,
@@ -234,7 +240,7 @@ export class SelectionOverlay {
     if (hovered && detailed && !selection.busy) {
       const rect = screenRect(hovered);
       const halo = haloOutline(rect, brickRadius(rect, view.scale), ratio);
-      shapes.rounded(halo.box, halo.radius, halo.line, HALO, NONE);
+      haloShape(shapes, halo, hovered.shape);
     }
 
     // A brick selected alone: its handles and its size
@@ -397,22 +403,22 @@ export class SelectionOverlay {
     viewport: Viewport,
     screenRect: (fields: BrickFields) => CssRect,
   ): void {
-    const { x, y, width, height } = target.brick.box;
+    const { x, y, width, height, shape } = target.brick.box;
 
     if (target.ending) {
       const rect = screenRect({ ...target.brick.box } as BrickFields);
       const halo = haloOutline(rect, brickRadius(rect, view.scale), this.ratio);
-      this.shapes.rounded(halo.box, halo.radius, halo.line, HALO, NONE);
+      haloShape(this.shapes, halo, shape ?? 0);
     }
 
     const end = routeEnd();
 
     for (const side of [SIDE_N, SIDE_E, SIDE_S, SIDE_W]) {
-      anchorEnd(end, x, y, width, height, side, 0.5);
+      anchorEnd(end, x, y, width, height, side, 0.5, shape);
       this.disc(boardToScreen(view, viewport, end), false);
     }
 
-    anchorEnd(end, x, y, width, height, target.anchor.side, target.anchor.at);
+    anchorEnd(end, x, y, width, height, target.anchor.side, target.anchor.at, shape);
     this.disc(boardToScreen(view, viewport, end), true);
   }
 
@@ -470,5 +476,14 @@ export class SelectionOverlay {
       onGrid(top + (LABEL_HEIGHT_PX - this.labelText.height) / 2),
     );
     this.labelText.visible = true;
+  }
+}
+
+// A halo drawn around its brick's outline: a rounded rectangle, or an ellipse around an ellipse
+function haloShape(shapes: OverlayShapes, halo: Outline, shape: number): void {
+  if (shape === SHAPE_ELLIPSE) {
+    shapes.ellipse(halo.box, halo.line, HALO, NONE);
+  } else {
+    shapes.rounded(halo.box, halo.radius, halo.line, HALO, NONE);
   }
 }

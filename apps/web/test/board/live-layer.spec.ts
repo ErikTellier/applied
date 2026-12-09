@@ -42,6 +42,7 @@ const fields = (x: number, y: number): BrickFields => ({
   dashed: false,
   text: 'Déplacée',
   textSize: 1,
+  shape: 0,
 });
 
 // Instance i of a buffer of floats, `size` floats each

@@ -110,7 +110,7 @@ test('shows the title card, the tools and the zoom where the design puts them, o
   expect(await selection.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(
     ACCENT_SOFT,
   );
-  await expect(page.getByRole('button', { name: 'Ellipse (O)' })).toHaveAttribute(
+  await expect(page.getByRole('button', { name: 'Ellipse (O)' })).not.toHaveAttribute(
     'aria-disabled',
     'true',
   );

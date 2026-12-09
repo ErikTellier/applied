@@ -30,7 +30,7 @@ import {
   routeEnd,
   type RouteEnd,
 } from './arrow-route.js';
-import { INSTANCE_BYTES } from './gpu-layout.js';
+import { INSTANCE_BYTES, shapeAt } from './gpu-layout.js';
 import { keyOf } from './live-layer.js';
 import type { Rect } from './rect.js';
 
@@ -109,13 +109,15 @@ export const headHalf = (stroke: number): number => 4 + stroke;
 /**
  * BrickBox
  *
- * Usage:  a brick's rectangle as the arrows read it.
+ * Usage:  a brick's rectangle as the arrows read it, and its shape (a rectangle when left out),
+ * which puts the anchors on an ellipse's outline (docs/specs/ellipse.md).
  */
 export interface BrickBox {
   x: number;
   y: number;
   width: number;
   height: number;
+  shape?: number;
 }
 
 /**
@@ -137,14 +139,19 @@ export type BakedLookup = (id: number) => BrickBox | undefined;
 // The floats of a brick in a chunk's instances: x, y, width and height first
 const CHUNK_FLOATS = INSTANCE_BYTES / 4;
 
+// A saved brick's box kept: x, y, width, height, then its shape
+const BOX_FLOATS = 5;
+
 /**
  * ArrowRoute
  *
- * Usage:  an arrow as drawn now: its route (`count` points, x then y) and its fields.
+ * Usage:  an arrow as drawn now: its route (`count` points, x then y), how far inside their
+ * bricks its ends lie (start, then end: RouteEnd's inset) and its fields.
  */
 export interface ArrowRoute {
   route: Float64Array;
   count: number;
+  insets: [number, number];
   fields: PageArrow;
 }
 
@@ -153,7 +160,8 @@ export interface ArrowRoute {
  *
  * Usage:  an arrow of the page: its key (`a#id`, or its reference), its id once known, its fields
  * (null once deleted), the number of its last change saved or baked (0 while none is), its route
- * (`count` points, x then y), and its range of instances.
+ * (`count` points, x then y), how far inside their bricks its ends lie (`insets`, start then end:
+ * RouteEnd's inset), and its range of instances.
  */
 export interface ArrowEntry {
   key: string;
@@ -162,6 +170,7 @@ export interface ArrowEntry {
   seq: number;
   route: Float64Array;
   count: number;
+  insets: [number, number];
   first: number;
   capacity: number;
 }
@@ -238,6 +247,8 @@ export class ArrowStore {
   private bricks = new Float64Array(FIRST_SLOTS * 2);
   private sides = new Uint8Array(FIRST_SLOTS * 2);
   private ats = new Float64Array(FIRST_SLOTS * 2);
+  // How far inside its brick each end lay when last routed (RouteEnd's inset)
+  private insets = new Float64Array(FIRST_SLOTS * 2);
   private places = new Float64Array(FIRST_SLOTS * 4);
   private styles = new Uint8Array(FIRST_SLOTS * STYLE_BYTES);
   private routes = new Float64Array(FIRST_SLOTS * ROUTE_FLOATS);
@@ -266,7 +277,7 @@ export class ArrowStore {
   // The rectangles of the saved bricks arrows are anchored to, by id, as their chunks hold them
   // (a brick changed on the page is read from the live layer first): an index into `boxes`
   private readonly baked = new Map<number, number>();
-  private boxes = new Float64Array(FIRST_SLOTS * 4);
+  private boxes = new Float64Array(FIRST_SLOTS * BOX_FLOATS);
   // The arrows to route again, and those drawn selected, by slot
   private readonly stale = new Set<number>();
   private selected = new Set<number>();
@@ -471,6 +482,7 @@ export class ArrowStore {
    */
   bricksArrived(cx: number, cy: number, ids: Uint32Array, instances: ArrayBuffer): void {
     const floats = new Float32Array(instances);
+    const bytes = new Uint8Array(instances);
 
     for (let i = 0; i < ids.length; i += 1) {
       const id = ids[i] ?? 0;
@@ -488,7 +500,7 @@ export class ArrowStore {
         const box = this.lookup(id);
 
         if (box) {
-          this.keepBox(id, box.x, box.y, box.width, box.height);
+          this.keepBox(id, box.x, box.y, box.width, box.height, box.shape ?? 0);
         }
       } else {
         this.keepBox(
@@ -497,6 +509,7 @@ export class ArrowStore {
           cy * CHUNK_SIZE + (floats[at + 1] ?? 0),
           width,
           height,
+          shapeAt(bytes, i),
         );
       }
 
@@ -518,12 +531,13 @@ export class ArrowStore {
       return undefined;
     }
 
-    const at = index * 4;
+    const at = index * BOX_FLOATS;
     return {
       x: this.boxes[at] ?? 0,
       y: this.boxes[at + 1] ?? 0,
       width: this.boxes[at + 2] ?? 0,
       height: this.boxes[at + 3] ?? 0,
+      shape: this.boxes[at + 4] ?? 0,
     };
   }
 
@@ -785,6 +799,7 @@ export class ArrowStore {
       seq: this.seqs[slot] ?? 0,
       route: route.subarray(base, base + (route === this.routes ? ROUTE_FLOATS : route.length)),
       count: this.counts[slot] ?? 0,
+      insets: [this.insets[slot * 2] ?? 0, this.insets[slot * 2 + 1] ?? 0],
       first: this.firsts[slot] ?? 0,
       capacity: this.capacities[slot] ?? 0,
     };
@@ -900,6 +915,7 @@ export class ArrowStore {
       this.bricks = resized(this.bricks, length * 2);
       this.sides = resized(this.sides, length * 2);
       this.ats = resized(this.ats, length * 2);
+      this.insets = resized(this.insets, length * 2);
       this.places = resized(this.places, length * 4);
       this.styles = resized(this.styles, length * STYLE_BYTES);
       this.routes = resized(this.routes, length * ROUTE_FLOATS);
@@ -965,6 +981,8 @@ export class ArrowStore {
 
     const bends = this.bends.get(slot);
     const count = routeArrow(routeScratch, startEnd, endEnd, bends, bends ? bends.length >> 1 : 0);
+    this.insets[slot * 2] = startEnd.inset;
+    this.insets[slot * 2 + 1] = endEnd.inset;
 
     if (count > MAX_ROUTE_POINTS) {
       let long = this.longRoutes.get(slot);
@@ -1022,7 +1040,7 @@ export class ArrowStore {
     }
 
     if (live) {
-      anchorEnd(out, live.x, live.y, live.width, live.height, side, at);
+      anchorEnd(out, live.x, live.y, live.width, live.height, side, at, live.shape ?? 0);
       return true;
     }
 
@@ -1032,7 +1050,7 @@ export class ArrowStore {
       return false;
     }
 
-    const b = index * 4;
+    const b = index * BOX_FLOATS;
     anchorEnd(
       out,
       this.boxes[b] ?? 0,
@@ -1041,28 +1059,37 @@ export class ArrowStore {
       this.boxes[b + 3] ?? 0,
       side,
       at,
+      this.boxes[b + 4] ?? 0,
     );
     return true;
   }
 
   // A saved brick's rectangle kept
-  private keepBox(id: number, x: number, y: number, width: number, height: number): void {
+  private keepBox(
+    id: number,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    shape: number,
+  ): void {
     let index = this.baked.get(id);
 
     if (index === undefined) {
       index = this.baked.size;
       this.baked.set(id, index);
 
-      if (index * 4 >= this.boxes.length) {
+      if (index * BOX_FLOATS >= this.boxes.length) {
         this.boxes = resized(this.boxes, this.boxes.length * 2);
       }
     }
 
-    const at = index * 4;
+    const at = index * BOX_FLOATS;
     this.boxes[at] = x;
     this.boxes[at + 1] = y;
     this.boxes[at + 2] = width;
     this.boxes[at + 3] = height;
+    this.boxes[at + 4] = shape;
   }
 
   // The arrows anchored to a saved brick routed again at the next update()
@@ -1117,7 +1144,7 @@ export class ArrowStore {
         const box = this.lookup(id);
 
         if (box) {
-          this.keepBox(id, box.x, box.y, box.width, box.height);
+          this.keepBox(id, box.x, box.y, box.width, box.height, box.shape ?? 0);
         }
       }
     } else if (typeof anchored === 'number') {

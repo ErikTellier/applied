@@ -146,7 +146,8 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
     )?;
     let live: Vec<Value> = transaction
         .prepare(
-            "SELECT brick_id, max(seq), op, x, y, width, height, fill, border, dashed, text, text_size
+            "SELECT brick_id, max(seq), op, x, y, width, height, fill, border, dashed, text, text_size,
+             coalesce(shape, 0) -- a change logged before the shapes is of a rectangle
              FROM brick_change WHERE seq > ?1 GROUP BY brick_id ORDER BY brick_id",
         )?
         .query_map([baked], |row| {
@@ -161,6 +162,7 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
                     "dashed": row.get::<_, i64>(9)? != 0,
                     "text": row.get::<_, String>(10)?,
                     "textSize": row.get::<_, i64>(11)?,
+                    "shape": row.get::<_, i64>(12)?,
                 }),
                 _ => Value::Null,
             };
@@ -376,8 +378,8 @@ pub fn replace_bricks(
 
     {
         let mut insert = transaction.prepare(
-            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, cell_x, cell_y)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, cell_x, cell_y)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         )?;
 
         for i in 0..bricks.len() {
@@ -394,6 +396,7 @@ pub fn replace_bricks(
                 bricks.dashed[i],
                 bricks.text[i],
                 bricks.text_size[i],
+                bricks.shape[i],
                 cell_of(x),
                 cell_of(y),
             ])?;

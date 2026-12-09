@@ -1,5 +1,5 @@
-// The brick (docs/specs/brick.md): a rectangle with a fill, a border and a text, the unit of a
-// board. The bricks of a board are held as columns of the same length, brick i being the i-th
+// The brick (docs/specs/brick.md): a rectangle or an ellipse (docs/specs/ellipse.md) with a fill, a
+// border and a text, the unit of a board. The bricks of a board are held as columns of the same length, brick i being the i-th
 // value of each, in drawing order: the seed generates them so, the bake and the chunks read them
 // so, and a million of them fit in a few typed arrays.
 
@@ -23,6 +23,16 @@ export const BORDER_THIN = 1;
 export const BORDER_THICK = 2;
 export const BORDER_WIDTHS = [0, 1.5, 3] as const;
 
+/**
+ * The shapes a brick may have, by value: a rectangle, or the ellipse inscribed in the brick's box.
+ * The box stays the brick's place and size whatever its shape.
+ */
+export const SHAPE_RECTANGLE = 0;
+export const SHAPE_ELLIPSE = 1;
+
+/** The highest shape a brick may have. */
+export const MAX_SHAPE = SHAPE_ELLIPSE;
+
 /** The text sizes, by value: S, M, L, XL; their font sizes, in board units. */
 export const TEXT_SIZES = [12, 14, 18, 24] as const;
 
@@ -44,6 +54,7 @@ export const MAX_TEXT_LENGTH = 500;
  *   - border:        BORDER_NONE, BORDER_THIN or BORDER_THICK
  *   - dashed:        1 for a dashed border, 0 for a solid one
  *   - textSize:      the index of the text's size in TEXT_SIZES
+ *   - shape:         SHAPE_RECTANGLE or SHAPE_ELLIPSE
  *   - text:          the text, MAX_TEXT_LENGTH characters at most
  */
 export interface Bricks {
@@ -55,6 +66,7 @@ export interface Bricks {
   readonly border: Uint8Array<ArrayBuffer>;
   readonly dashed: Uint8Array<ArrayBuffer>;
   readonly textSize: Uint8Array<ArrayBuffer>;
+  readonly shape: Uint8Array<ArrayBuffer>;
   readonly text: string[];
 }
 
@@ -79,6 +91,7 @@ export function allocateBricks(count: number): Bricks {
     border: new Uint8Array(count),
     dashed: new Uint8Array(count),
     textSize: new Uint8Array(count),
+    shape: new Uint8Array(count),
     text: Array.from({ length: count }, () => ''),
   };
 }

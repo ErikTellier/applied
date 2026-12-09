@@ -74,6 +74,7 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 border: small(&row["border"]),
                 dashed: small(&row["dashed"]),
                 text_size: small(&row["textSize"]),
+                shape: small(&row["shape"]),
                 text: row["text"].as_str().unwrap().to_owned(),
             });
         }
@@ -171,7 +172,7 @@ fn change_json(change: &BoardChange) -> Value {
                 "x": json_number(brick.x), "y": json_number(brick.y),
                 "width": json_number(brick.width), "height": json_number(brick.height),
                 "fill": brick.fill, "border": brick.border, "dashed": brick.dashed,
-                "text": brick.text, "textSize": brick.text_size,
+                "text": brick.text, "textSize": brick.text_size, "shape": brick.shape,
             },
         }),
         BoardChange::UpdateBrick { id, fields } => {
@@ -190,6 +191,7 @@ fn change_json(change: &BoardChange) -> Value {
             put("dashed", fields.dashed.map(|v| json!(v)));
             put("text", fields.text.as_ref().map(|v| json!(v)));
             put("textSize", fields.text_size.map(|v| json!(v)));
+            put("shape", fields.shape.map(|v| json!(v)));
 
             json!({ "op": "update", "id": id, "fields": patch })
         }

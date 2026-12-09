@@ -19,7 +19,7 @@ export const END_REACH_PX = 24;
 /**
  * ToolBrick
  *
- * Usage:  a brick the tool meets: its key and rectangle.
+ * Usage:  a brick the tool meets: its key and rectangle (with its shape).
  */
 export interface ToolBrick {
   key: string;
@@ -205,14 +205,14 @@ export class ArrowCreation {
     }
 
     const anchor = this.anchorOf(met, input);
-    const { x, y, width, height } = met.box;
-    const place = anchorEnd(routeEnd(), x, y, width, height, anchor.side, anchor.at);
+    const { x, y, width, height, shape } = met.box;
+    const place = anchorEnd(routeEnd(), x, y, width, height, anchor.side, anchor.at, shape);
 
     return { brick: met.key, side: anchor.side, at: anchor.at, x: place.x, y: place.y };
   }
 
   private anchorOf(met: ToolBrick, input: PointerInput): Anchor {
-    const { x, y, width, height } = met.box;
+    const { x, y, width, height, shape } = met.box;
 
     return nearestAnchor(
       { side: 0, at: 0.5 },
@@ -223,6 +223,7 @@ export class ArrowCreation {
       input.board.x,
       input.board.y,
       ANCHOR_SNAP_PX / input.scale,
+      shape,
     );
   }
 

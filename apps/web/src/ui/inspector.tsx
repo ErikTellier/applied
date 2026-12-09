@@ -6,7 +6,7 @@
 // keyboard back to the board.
 import { useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
 import { ARROW_THICK, ARROW_THIN } from '@applied/contracts/arrow';
-import { BORDER_NONE, BORDER_THICK, BORDER_THIN } from '@applied/contracts/brick';
+import { BORDER_NONE, BORDER_THICK, BORDER_THIN, SHAPE_ELLIPSE } from '@applied/contracts/brick';
 import type { InspectorProperty } from '../board/inspector-edits.js';
 import type {
   ArrowInspectorState,
@@ -322,10 +322,13 @@ function ArrowSections({ state, set }: { state: ArrowInspectorState; set: Setter
 // The bricks' sections (docs/specs/inspector.md): Fill, Border, Text
 function BrickSections({ state, set }: { state: InspectorState; set: Setter }): ReactElement {
   const name = state.name === undefined ? `${String(state.count)} bricks` : state.name || 'No text';
+  // The shape they have, "Shapes" for a mix (docs/specs/ellipse.md)
+  const kind =
+    state.shape === 'mixed' ? 'Shapes' : state.shape === SHAPE_ELLIPSE ? 'Ellipse' : 'Rectangle';
 
   return (
     <>
-      <Head name={name} kind="Rectangle" untitled={state.name === ''} />
+      <Head name={name} kind={kind} untitled={state.name === ''} />
 
       <Section title="Fill" label={named('Fill', state.fill)}>
         <ButtonGroup
