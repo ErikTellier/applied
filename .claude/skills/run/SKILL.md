@@ -58,6 +58,13 @@ when not given), a quarter of them lines and a tenth with a label. The same n an
 board, including anything the user drew, so ask first unless the user asked for it. Reload the
 page afterwards.
 
+`pnpm seed --kind diagrams` replaces it instead with the diagram gallery
+(`crates/applied-server/src/diagrams.rs`): eight panels of real diagrams laid out by hand (a
+flowchart, an architecture, a state machine, an organisation chart, a mind map, a data model, a
+sprint board, a legend of every shape and link), titled "Diagram gallery". It is the board to look
+at a feature on; when a feature adds a shape or a look, the panels that want it take it. Same
+warning: it erases the dev board.
+
 ## Don't
 
 - Don't use the e2e or bench board files (`apps/e2e/boards/`) for manual runs. The tests own

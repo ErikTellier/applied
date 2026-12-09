@@ -7,6 +7,7 @@ pub mod bake;
 pub mod baker;
 pub mod changes;
 pub mod db;
+pub mod diagrams;
 pub mod http;
 pub mod palette;
 pub mod png;

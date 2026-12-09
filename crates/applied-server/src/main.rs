@@ -1,27 +1,33 @@
 // The server's command line (docs/specs/tauri-rust-sqlite.md):
 //   applied-server serve --db <file> [--port <n>] [--static <dir>]
 //   applied-server seed --db <file> --count <n> [--arrows <n>] [--seed <n>]
+//   applied-server seed --db <file> --kind diagrams
 // `serve` answers the board's API on 127.0.0.1, on API_PORT when no port is given (from the
 // environment, else the nearest .env, as the front's proxy reads it), and the built front in
 // <dir> at every other path when given; `seed` replaces the board
 // with a generated one, as `pnpm seed` did on PostgreSQL, with one arrow or line for ten bricks
-// unless `--arrows` says how many.
+// unless `--arrows` says how many, or with the diagrams' gallery (diagrams.rs) when `--kind
+// diagrams` is given.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use applied_contracts::arrow::ArrowFields;
+use applied_contracts::brick::Bricks;
 use applied_server::db::{DbError, migrate, open};
+use applied_server::diagrams::{DIAGRAMS_TITLE, diagram_board};
 use applied_server::seed::{generate_arrows, generate_bricks};
 use applied_server::site::{ServerOptions, start};
-use applied_server::store::replace_bricks;
+use applied_server::store::{replace_bricks, write_title};
+use rusqlite::Connection;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("serve") => options(&args[1..]).and_then(serve),
         Some("seed") => options(&args[1..]).and_then(seed),
-        _ => Err("Usage: applied-server serve --db <file> [--port <n>] [--static <dir>] | seed --db <file> --count <n> [--arrows <n>] [--seed <n>]".into()),
+        _ => Err("Usage: applied-server serve --db <file> [--port <n>] [--static <dir>] | seed --db <file> (--count <n> [--arrows <n>] [--seed <n>] | --kind diagrams)".into()),
     };
 
     match result {
@@ -133,17 +139,38 @@ const ARROWS_PER_BRICKS: usize = 10;
 
 fn seed(options: HashMap<String, String>) -> Result<(), DbError> {
     let path = PathBuf::from(required(&options, "db")?);
-    let count = usize::try_from(number(&options, "count", None)?)?;
+    let kind = options.get("kind").map_or("random", String::as_str);
+    let (bricks, arrows) = match kind {
+        "random" => random_board(&options)?,
+        "diagrams" => {
+            let diagrams = diagram_board();
+            (diagrams.bricks, diagrams.arrows)
+        }
+        _ => return Err(format!("--kind must be random or diagrams: {kind}").into()),
+    };
+    let mut connection = open(&path)?;
+    migrate(&mut connection)?;
+    write_board(&mut connection, &bricks, &arrows)?;
+
+    // The gallery named, the random board keeping the title it had
+    if kind == "diagrams" {
+        write_title(&connection, DIAGRAMS_TITLE)?;
+    }
+
+    Ok(())
+}
+
+// The random board: `count` bricks and their arrows, the same for the same seed
+fn random_board(options: &HashMap<String, String>) -> Result<(Bricks, Vec<ArrowFields>), DbError> {
+    let count = usize::try_from(number(options, "count", None)?)?;
     // One arrow or line for ten bricks unless told otherwise, so a board seeded by hand holds
     // every kind of object (the tests and the bench give theirs)
     let arrows = usize::try_from(number(
-        &options,
+        options,
         "arrows",
         Some(i64::try_from(count / ARROWS_PER_BRICKS)?),
     )?)?;
-    let seed = number(&options, "seed", Some(1))?;
-    let mut connection = open(&path)?;
-    migrate(&mut connection)?;
+    let seed = number(options, "seed", Some(1))?;
     let started = std::time::Instant::now();
     let bricks = generate_bricks(count, seed);
     let arrows = generate_arrows(&bricks, arrows, seed);
@@ -151,7 +178,17 @@ fn seed(options: HashMap<String, String>) -> Result<(), DbError> {
         "generated in {:.0} ms",
         started.elapsed().as_secs_f64() * 1000.0
     );
-    let summary = replace_bricks(&mut connection, &bricks, &arrows, &mut |step, ms| {
+
+    Ok((bricks, arrows))
+}
+
+// The board written over the file's, in one transaction
+fn write_board(
+    connection: &mut Connection,
+    bricks: &Bricks,
+    arrows: &[ArrowFields],
+) -> Result<(), DbError> {
+    let summary = replace_bricks(connection, bricks, arrows, &mut |step, ms| {
         println!("{step} in {ms:.0} ms")
     })?;
     println!(

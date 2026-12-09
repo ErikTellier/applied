@@ -1,0 +1,950 @@
+// A board of real diagrams laid out by hand (`pnpm seed --kind diagrams`), where the random seed
+// (seed.rs) only measures: a gallery of eight panels (a checkout flowchart, a system's
+// architecture, an order's lifecycle, an organisation chart, a mind map, a data model, a sprint
+// board and a legend of every shape and link), each drawn with what the tools draw today, aligned
+// on a grid. It is the board to look at a feature on, so it grows with them: when a shape or a
+// link's look lands (the diamond, curves, colours), the panels that want it take it, as the
+// comments marked "Later" say.
+
+use applied_contracts::arrow::{
+    ARROW_TEXT_SIZE, ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_END, HEAD_START,
+    LABEL_MIDDLE, SIDE_E, SIDE_N, SIDE_S, SIDE_W,
+};
+use applied_contracts::brick::{Bricks, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_RECTANGLE};
+
+// The fills, by their index in BRICK_FILLS
+const WHITE: u8 = 0;
+const GREY: u8 = 1;
+const BLUE: u8 = 2;
+const GREEN: u8 = 3;
+const YELLOW: u8 = 4;
+const ORANGE: u8 = 5;
+const PINK: u8 = 6;
+const VIOLET: u8 = 7;
+
+// The borders, by their index in BORDER_WIDTHS
+const NO_BORDER: u8 = 0;
+const THIN: u8 = 1;
+const THICK: u8 = 2;
+
+// The text sizes, by their index in TEXT_SIZES
+const S: u8 = 0;
+const M: u8 = 1;
+const L: u8 = 2;
+const XL: u8 = 3;
+
+// The panels: each the same size, four a row, a gap between them
+const PANEL_WIDTH: f64 = 1600.0;
+const PANEL_HEIGHT: f64 = 1400.0;
+const PANEL_GAP: f64 = 200.0;
+const PANELS_A_ROW: usize = 4;
+
+// A title's box: as wide as its text needs at its size, about
+const TITLE_CHAR_WIDTH: f64 = 0.56;
+const TITLE_PADDING: f64 = 48.0;
+
+/// Diagrams
+///
+/// Usage:  the bricks and arrows of the diagrams' board, and which bricks are containers (a
+/// panel, a group, a title over it): the others never overlap one another.
+pub struct Diagrams {
+    pub bricks: Bricks,
+    pub arrows: Vec<ArrowFields>,
+    pub containers: Vec<bool>,
+}
+
+/// The board's title, in place of a heading drawn on it: the gallery is too wide for a text
+/// of the largest size to read as one.
+pub const DIAGRAMS_TITLE: &str = "Diagram gallery";
+
+/// diagram_board
+///
+/// Returns: the gallery's bricks and arrows, the same every time
+/// Purpose: a board that looks like the work people do on it, to see a feature in use
+pub fn diagram_board() -> Diagrams {
+    let mut sheet = Sheet::new();
+
+    let panels: [(&str, Draw); 8] = [
+        ("Checkout flow", checkout_flow),
+        ("Web platform architecture", architecture),
+        ("Order lifecycle", order_lifecycle),
+        ("Product organisation", organisation),
+        ("Product launch", launch_mind_map),
+        ("Data model", data_model),
+        ("Sprint 24", sprint_board),
+        ("Shapes and links", legend),
+    ];
+
+    for (i, (title, draw)) in panels.into_iter().enumerate() {
+        sheet.origin = (
+            (i % PANELS_A_ROW) as f64 * (PANEL_WIDTH + PANEL_GAP),
+            (i / PANELS_A_ROW) as f64 * (PANEL_HEIGHT + PANEL_GAP),
+        );
+        sheet.panel(title);
+        draw(&mut sheet);
+    }
+
+    Diagrams {
+        bricks: sheet.bricks,
+        arrows: sheet.arrows,
+        containers: sheet.containers,
+    }
+}
+
+// A panel's drawing, on the sheet placed at its corner
+type Draw = fn(&mut Sheet);
+
+// A brick's look
+#[derive(Clone, Copy)]
+struct Look {
+    fill: u8,
+    border: u8,
+    dashed: bool,
+    text_size: u8,
+    shape: u8,
+}
+
+const BOX: Look = Look {
+    fill: WHITE,
+    border: THIN,
+    dashed: false,
+    text_size: M,
+    shape: SHAPE_RECTANGLE,
+};
+
+impl Look {
+    const fn fill(self, fill: u8) -> Self {
+        Self { fill, ..self }
+    }
+
+    const fn border(self, border: u8) -> Self {
+        Self { border, ..self }
+    }
+
+    const fn dashed(self) -> Self {
+        Self {
+            dashed: true,
+            ..self
+        }
+    }
+
+    const fn size(self, text_size: u8) -> Self {
+        Self { text_size, ..self }
+    }
+
+    const fn ellipse(self) -> Self {
+        Self {
+            shape: SHAPE_ELLIPSE,
+            ..self
+        }
+    }
+
+    const fn note(self) -> Self {
+        Self {
+            shape: SHAPE_NOTE,
+            fill: YELLOW,
+            border: NO_BORDER,
+            ..self
+        }
+    }
+}
+
+// A link's look: an arrow with a head at its end, unless told otherwise
+#[derive(Clone)]
+struct Link {
+    width: u8,
+    dashed: bool,
+    heads: u8,
+    text: &'static str,
+    text_size: u8,
+    label_at: f64,
+    bends: Vec<(f64, f64)>,
+}
+
+fn arrow() -> Link {
+    Link {
+        width: ARROW_THIN,
+        dashed: false,
+        heads: HEAD_END,
+        text: "",
+        text_size: ARROW_TEXT_SIZE,
+        label_at: LABEL_MIDDLE,
+        bends: Vec::new(),
+    }
+}
+
+fn line() -> Link {
+    Link {
+        heads: 0,
+        ..arrow()
+    }
+}
+
+impl Link {
+    fn thick(self) -> Self {
+        Self {
+            width: ARROW_THICK,
+            ..self
+        }
+    }
+
+    fn dashed(self) -> Self {
+        Self {
+            dashed: true,
+            ..self
+        }
+    }
+
+    fn both(self) -> Self {
+        Self {
+            heads: HEAD_START | HEAD_END,
+            ..self
+        }
+    }
+
+    fn label(self, text: &'static str) -> Self {
+        Self { text, ..self }
+    }
+
+    // Corners the route passes through, in the panel's units
+    fn through(self, bends: &[(f64, f64)]) -> Self {
+        Self {
+            bends: bends.to_vec(),
+            ..self
+        }
+    }
+}
+
+// A brick's end of a link: the brick, its side, and where along it (0 to 1, from the left or
+// the top)
+type Port = (usize, u8, f64);
+
+fn n(brick: usize) -> Port {
+    (brick, SIDE_N, 0.5)
+}
+
+fn e(brick: usize) -> Port {
+    (brick, SIDE_E, 0.5)
+}
+
+fn s(brick: usize) -> Port {
+    (brick, SIDE_S, 0.5)
+}
+
+fn w(brick: usize) -> Port {
+    (brick, SIDE_W, 0.5)
+}
+
+// The board being drawn, and the panel's corner its coordinates start from
+struct Sheet {
+    bricks: Bricks,
+    arrows: Vec<ArrowFields>,
+    containers: Vec<bool>,
+    origin: (f64, f64),
+}
+
+impl Sheet {
+    fn new() -> Self {
+        Self {
+            bricks: Bricks::with_capacity(256),
+            arrows: Vec::new(),
+            containers: Vec::new(),
+            origin: (0.0, 0.0),
+        }
+    }
+
+    // A brick at (x, y) of the panel, its index
+    fn add(&mut self, x: f64, y: f64, width: f64, height: f64, text: &str, look: Look) -> usize {
+        self.push(x, y, width, height, text, look, false)
+    }
+
+    // A brick others lie on: a panel, a group, a title; sized by hand so a text written in it
+    // never refits it
+    fn container(&mut self, x: f64, y: f64, width: f64, height: f64, text: &str, look: Look) {
+        self.push(x, y, width, height, text, look, true);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push(
+        &mut self,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        text: &str,
+        look: Look,
+        container: bool,
+    ) -> usize {
+        let bricks = &mut self.bricks;
+        bricks.x.push((self.origin.0 + x) as f32);
+        bricks.y.push((self.origin.1 + y) as f32);
+        bricks.width.push(width as f32);
+        bricks.height.push(height as f32);
+        bricks.fill.push(look.fill);
+        bricks.border.push(look.border);
+        bricks.dashed.push(u8::from(look.dashed));
+        bricks.text_size.push(look.text_size);
+        bricks.shape.push(look.shape);
+        bricks.hand_sized.push(u8::from(container));
+        bricks.text.push(text.to_owned());
+        self.containers.push(container);
+
+        bricks.len() - 1
+    }
+
+    // A title on a container, at its top left, as wide as its text
+    fn title(&mut self, x: f64, y: f64, text: &str, size: u8, fill: u8) {
+        let points = [12.0, 14.0, 18.0, 24.0][usize::from(size)];
+        let width = text.chars().count() as f64 * points * TITLE_CHAR_WIDTH + TITLE_PADDING;
+        let look = BOX.fill(fill).border(NO_BORDER).size(size);
+        self.container(x, y, width, points * 2.6, text, look);
+    }
+
+    // The panel's ground and its title
+    fn panel(&mut self, title: &str) {
+        let look = BOX.fill(GREY).border(NO_BORDER);
+        self.container(0.0, 0.0, PANEL_WIDTH, PANEL_HEIGHT, "", look);
+        self.title(40.0, 32.0, title, XL, GREY);
+    }
+
+    // A link from a brick's side to another's
+    fn link(&mut self, from: Port, to: Port, link: Link) {
+        let start = self.end_of(from);
+        let end = self.end_of(to);
+        self.push_link(start, end, link);
+    }
+
+    // A link between two points of the panel, held by no brick
+    fn free(&mut self, from: (f64, f64), to: (f64, f64), link: Link) {
+        let point = |(x, y): (f64, f64)| ArrowEnd {
+            brick: None,
+            side: SIDE_E,
+            at: 0.5,
+            x: self.origin.0 + x,
+            y: self.origin.1 + y,
+        };
+        let (start, end) = (point(from), point(to));
+        self.push_link(start, end, link);
+    }
+
+    fn push_link(&mut self, start: ArrowEnd, end: ArrowEnd, link: Link) {
+        let bends = link
+            .bends
+            .iter()
+            .flat_map(|&(x, y)| [self.origin.0 + x, self.origin.1 + y])
+            .collect();
+        self.arrows.push(ArrowFields {
+            start,
+            end,
+            width: link.width,
+            dashed: link.dashed,
+            heads: link.heads,
+            bends,
+            text: link.text.to_owned(),
+            text_size: link.text_size,
+            label_at: link.label_at,
+        });
+    }
+
+    // Where a link meets a brick's side, as the front places it (arrow-route.ts)
+    fn end_of(&self, (brick, side, at): Port) -> ArrowEnd {
+        let left = f64::from(self.bricks.x[brick]);
+        let top = f64::from(self.bricks.y[brick]);
+        let width = f64::from(self.bricks.width[brick]);
+        let height = f64::from(self.bricks.height[brick]);
+
+        ArrowEnd {
+            brick: Some(brick as u64 + 1),
+            side,
+            at,
+            x: match side {
+                SIDE_E => left + width,
+                SIDE_W => left,
+                _ => left + at * width,
+            },
+            y: match side {
+                SIDE_S => top + height,
+                SIDE_N => top,
+                _ => top + at * height,
+            },
+        }
+    }
+}
+
+// A customer's way from the cart to the confirmation, its two decisions branching right.
+// Later: the decisions drawn as diamonds, the error path in red.
+fn checkout_flow(sheet: &mut Sheet) {
+    const CX: f64 = 760.0;
+    const BRANCH: f64 = 1180.0;
+    let step = |sheet: &mut Sheet, y: f64, text: &str, look: Look| {
+        sheet.add(CX - 130.0, y, 260.0, 72.0, text, look)
+    };
+    let decision = BOX.fill(YELLOW).border(THICK);
+
+    let start = step(
+        sheet,
+        140.0,
+        "Customer opens the cart",
+        BOX.fill(GREEN).ellipse(),
+    );
+    let review = step(sheet, 280.0, "Review cart", BOX);
+    let signed_in = step(sheet, 420.0, "Signed in?", decision);
+    let sign_in = sheet.add(
+        BRANCH - 140.0,
+        420.0,
+        280.0,
+        72.0,
+        "Sign in or create an account",
+        BOX.fill(BLUE),
+    );
+    let payment = step(sheet, 600.0, "Enter payment details", BOX);
+    let accepted = step(sheet, 740.0, "Payment accepted?", decision);
+    let error = sheet.add(
+        BRANCH - 140.0,
+        740.0,
+        280.0,
+        72.0,
+        "Show the payment error",
+        BOX.fill(PINK),
+    );
+    let retries = sheet.add(
+        BRANCH - 140.0,
+        900.0,
+        280.0,
+        110.0,
+        "Retries are capped at three attempts, then the cart is saved.",
+        BOX.note().size(S),
+    );
+    let order = step(sheet, 920.0, "Create the order", BOX.fill(BLUE));
+    let email = step(sheet, 1060.0, "Send the confirmation email", BOX);
+    let done = step(
+        sheet,
+        1200.0,
+        "Order confirmed",
+        BOX.fill(GREEN).ellipse().border(THICK),
+    );
+    let guest = sheet.add(
+        120.0,
+        401.0,
+        300.0,
+        110.0,
+        "Guest checkout is planned for Q3: it will skip this step.",
+        BOX.note().size(S),
+    );
+
+    sheet.link(s(start), n(review), arrow());
+    sheet.link(s(review), n(signed_in), arrow());
+    sheet.link(e(signed_in), w(sign_in), arrow().label("no"));
+    sheet.link(s(signed_in), n(payment), arrow().label("yes"));
+    sheet.link(s(sign_in), (payment, SIDE_E, 0.3), arrow());
+    sheet.link(s(payment), n(accepted), arrow());
+    sheet.link(e(accepted), w(error), arrow().label("no"));
+    sheet.link(n(error), (payment, SIDE_E, 0.7), arrow().label("retry"));
+    sheet.link(s(error), n(retries), line().dashed());
+    sheet.link(s(accepted), n(order), arrow().label("yes"));
+    sheet.link(s(order), n(email), arrow());
+    sheet.link(s(email), n(done), arrow().thick());
+    sheet.link(e(guest), w(signed_in), line().dashed());
+}
+
+// Clients through a gateway to the services, each on its stores, events on a bus.
+// Later: the groups' borders and the external systems in colour.
+fn architecture(sheet: &mut Sheet) {
+    let group = BOX.dashed();
+    sheet.container(60.0, 170.0, 340.0, 1060.0, "", group);
+    sheet.title(80.0, 186.0, "Clients", L, WHITE);
+    sheet.container(440.0, 170.0, 320.0, 1060.0, "", group);
+    sheet.title(460.0, 186.0, "Edge", L, WHITE);
+    sheet.container(800.0, 170.0, 380.0, 1060.0, "", group);
+    sheet.title(820.0, 186.0, "Services", L, WHITE);
+    sheet.container(1220.0, 170.0, 320.0, 1060.0, "", group);
+    sheet.title(1240.0, 186.0, "Data", L, WHITE);
+
+    let client = BOX.fill(BLUE);
+    let web = sheet.add(110.0, 440.0, 240.0, 72.0, "Web app", client);
+    let mobile = sheet.add(110.0, 610.0, 240.0, 72.0, "Mobile app", client);
+    let partner = sheet.add(
+        110.0,
+        800.0,
+        240.0,
+        72.0,
+        "Partner integrations",
+        client.dashed(),
+    );
+
+    let cdn = sheet.add(490.0, 300.0, 220.0, 72.0, "CDN", BOX.fill(GREY));
+    let gateway = sheet.add(
+        490.0,
+        576.0,
+        220.0,
+        140.0,
+        "API gateway",
+        BOX.border(THICK).size(L),
+    );
+
+    // Each service on the row of the store it uses, so every link runs straight
+    let service = BOX.fill(GREEN);
+    let auth = sheet.add(860.0, 330.0, 260.0, 72.0, "Auth service", service);
+    let catalog = sheet.add(860.0, 480.0, 260.0, 72.0, "Catalog service", service);
+    let payments = sheet.add(860.0, 630.0, 260.0, 72.0, "Payment service", service);
+    let orders = sheet.add(860.0, 780.0, 260.0, 72.0, "Order service", service);
+    let bus = sheet.add(860.0, 930.0, 260.0, 72.0, "Event bus", BOX.fill(VIOLET));
+    let notify = sheet.add(860.0, 1080.0, 260.0, 72.0, "Notification service", service);
+
+    let store = BOX.fill(ORANGE).ellipse();
+    let redis = sheet.add(1260.0, 318.0, 240.0, 96.0, "Redis cache", store);
+    let search = sheet.add(1260.0, 468.0, 240.0, 96.0, "Search index", store);
+    let stripe = sheet.add(
+        1260.0,
+        630.0,
+        240.0,
+        72.0,
+        "Stripe (external)",
+        BOX.dashed(),
+    );
+    let postgres = sheet.add(1260.0, 768.0, 240.0, 96.0, "PostgreSQL", store);
+
+    sheet.link(
+        e(web),
+        (gateway, SIDE_W, 0.25),
+        arrow().thick().label("HTTPS"),
+    );
+    sheet.link(e(mobile), (gateway, SIDE_W, 0.5), arrow().thick());
+    sheet.link(e(partner), (gateway, SIDE_W, 0.75), arrow().dashed());
+    sheet.link(n(web), w(cdn), arrow().dashed().label("static files"));
+
+    for target in [auth, catalog, payments, orders, notify] {
+        sheet.link(e(gateway), w(target), arrow());
+    }
+
+    sheet.link(e(auth), w(redis), arrow().both().label("sessions"));
+    sheet.link(e(catalog), w(search), arrow().label("indexes"));
+    sheet.link(e(payments), w(stripe), arrow().dashed().label("charges"));
+    sheet.link(e(orders), w(postgres), arrow().label("writes"));
+    sheet.link(s(orders), n(bus), arrow().label("order placed"));
+    sheet.link(s(bus), n(notify), arrow().dashed().label("events"));
+}
+
+// An order's states, from the draft to its delivery, the ways out below.
+// Later: the start and end as filled dots, the transitions curved.
+fn order_lifecycle(sheet: &mut Sheet) {
+    let state = BOX.ellipse().size(L);
+    let begin = sheet.add(
+        60.0,
+        500.0,
+        48.0,
+        48.0,
+        "",
+        BOX.fill(GREY).ellipse().border(THICK),
+    );
+    let draft = sheet.add(170.0, 484.0, 200.0, 80.0, "Draft", state);
+    let placed = sheet.add(450.0, 484.0, 200.0, 80.0, "Placed", state.fill(BLUE));
+    let paid = sheet.add(730.0, 484.0, 200.0, 80.0, "Paid", state.fill(BLUE));
+    let shipped = sheet.add(1010.0, 484.0, 200.0, 80.0, "Shipped", state.fill(BLUE));
+    let delivered = sheet.add(
+        1290.0,
+        484.0,
+        220.0,
+        80.0,
+        "Delivered",
+        state.fill(GREEN).border(THICK),
+    );
+    let cancelled = sheet.add(450.0, 820.0, 200.0, 80.0, "Cancelled", state.fill(PINK));
+    let refunded = sheet.add(1010.0, 820.0, 200.0, 80.0, "Refunded", state.fill(ORANGE));
+    sheet.add(
+        170.0,
+        1040.0,
+        480.0,
+        120.0,
+        "Only draft and placed orders can be cancelled. A refund closes the order.",
+        BOX.note(),
+    );
+
+    sheet.link(e(begin), w(draft), arrow());
+    sheet.link(e(draft), w(placed), arrow().label("submit"));
+    sheet.link(e(placed), w(paid), arrow().label("pay"));
+    sheet.link(e(paid), w(shipped), arrow().label("ship"));
+    sheet.link(e(shipped), w(delivered), arrow().label("deliver"));
+    sheet.link(
+        (placed, SIDE_N, 0.3),
+        (placed, SIDE_N, 0.7),
+        arrow()
+            .label("payment failed")
+            .through(&[(510.0, 400.0), (590.0, 400.0)]),
+    );
+    sheet.link(s(draft), w(cancelled), arrow().dashed().label("discard"));
+    sheet.link(s(placed), n(cancelled), arrow().label("cancel"));
+    sheet.link(s(paid), w(refunded), arrow().label("refund"));
+    sheet.link(s(delivered), e(refunded), arrow().label("return"));
+}
+
+// Who reports to whom, by lines from each manager down to their teams
+fn organisation(sheet: &mut Sheet) {
+    // The chart in the middle of its panel's height
+    sheet.origin.1 += 120.0;
+    let lead = BOX.fill(BLUE).size(L);
+    let team = BOX.size(M);
+    let ceo = sheet.add(
+        775.0,
+        200.0,
+        240.0,
+        80.0,
+        "CEO",
+        BOX.fill(VIOLET).size(L).border(THICK),
+    );
+    let cto = sheet.add(260.0, 420.0, 220.0, 80.0, "CTO", lead);
+    let cpo = sheet.add(785.0, 420.0, 220.0, 80.0, "CPO", lead);
+    let design = sheet.add(1205.0, 420.0, 220.0, 80.0, "Head of Design", lead);
+
+    let teams: [(&str, f64, usize); 7] = [
+        ("Platform\n6 engineers", 70.0, cto),
+        ("Mobile\n4 engineers", 280.0, cto),
+        ("Data\n3 engineers", 490.0, cto),
+        ("Growth\n2 PMs", 700.0, cpo),
+        ("Core product\n3 PMs", 910.0, cpo),
+        ("Brand\n2 designers", 1120.0, design),
+        ("Product design\n4 designers", 1330.0, design),
+    ];
+
+    for lead in [cto, cpo, design] {
+        sheet.link(s(ceo), n(lead), line());
+    }
+
+    let mut ids = Vec::new();
+
+    for (text, x, manager) in teams {
+        let id = sheet.add(x, 660.0, 180.0, 96.0, text, team);
+        sheet.link(s(manager), n(id), line());
+        ids.push(id);
+    }
+
+    // A role still open, under the team it will join
+    let hiring = sheet.add(70.0, 860.0, 180.0, 96.0, "SRE\nhiring", team.dashed());
+    sheet.link(s(ids[0]), n(hiring), line().dashed());
+    sheet.add(
+        1120.0,
+        860.0,
+        390.0,
+        120.0,
+        "Design reports to the CEO until the CPO's team doubles.",
+        BOX.note(),
+    );
+}
+
+// A launch's work, in four branches out of its centre.
+// Later: the branches curved, each in its own colour.
+fn launch_mind_map(sheet: &mut Sheet) {
+    let centre = sheet.add(
+        660.0,
+        640.0,
+        280.0,
+        120.0,
+        "Product launch",
+        BOX.fill(ORANGE).ellipse().size(XL).border(THICK),
+    );
+    let branches: [(&str, u8, f64, f64, [&str; 3]); 4] = [
+        (
+            "Marketing",
+            PINK,
+            370.0,
+            330.0,
+            ["Launch blog post", "Newsletter", "Social campaign"],
+        ),
+        (
+            "Engineering",
+            BLUE,
+            1010.0,
+            330.0,
+            ["Feature freeze", "Load testing", "Rollback plan"],
+        ),
+        (
+            "Support",
+            GREEN,
+            370.0,
+            1000.0,
+            ["Help centre articles", "Replies for agents", "On-call rota"],
+        ),
+        (
+            "Sales",
+            VIOLET,
+            1010.0,
+            1000.0,
+            ["Pricing page", "Demo script", "Partner briefing"],
+        ),
+    ];
+
+    for (text, fill, x, y, leaves) in branches {
+        let left = x < 700.0;
+        let branch = sheet.add(
+            x,
+            y,
+            220.0,
+            72.0,
+            text,
+            BOX.fill(fill).size(L).border(THICK),
+        );
+        sheet.link(
+            if left { w(centre) } else { e(centre) },
+            if left { e(branch) } else { w(branch) },
+            line().thick(),
+        );
+
+        for (i, leaf) in leaves.into_iter().enumerate() {
+            let leaf_x = if left { 50.0 } else { 1310.0 };
+            let leaf_y = y - 104.0 + i as f64 * 104.0;
+            let id = sheet.add(leaf_x, leaf_y + 8.0, 240.0, 56.0, leaf, BOX);
+            sheet.link(
+                if left { w(branch) } else { e(branch) },
+                if left { e(id) } else { w(id) },
+                line(),
+            );
+        }
+    }
+}
+
+// The shop's entities and how many of each the others hold
+fn data_model(sheet: &mut Sheet) {
+    let entity = BOX.border(THICK).size(M);
+    let mut add = |x: f64, y: f64, text: &str, fill: u8| {
+        sheet.add(x, y, 300.0, 140.0, text, entity.fill(fill))
+    };
+    let customer = add(120.0, 200.0, "Customer\nid · name · email", BLUE);
+    let order = add(650.0, 200.0, "Order\nid · placed at · status", BLUE);
+    let line_item = add(1180.0, 200.0, "Order line\nquantity · unit price", WHITE);
+    let address = add(120.0, 580.0, "Address\nstreet · city · country", WHITE);
+    let payment = add(650.0, 580.0, "Payment\namount · method · state", GREEN);
+    let product = add(1180.0, 580.0, "Product\nsku · name · price", YELLOW);
+    let shipment = add(
+        120.0,
+        960.0,
+        "Shipment\ncarrier · tracking · sent at",
+        WHITE,
+    );
+    let category = add(1180.0, 960.0, "Category\nname · parent", YELLOW);
+    sheet.add(
+        650.0,
+        970.0,
+        300.0,
+        120.0,
+        "Prices are copied onto the order line when the order is placed.",
+        BOX.note(),
+    );
+
+    sheet.link(e(customer), w(order), line().label("places 1..n"));
+    sheet.link(e(order), w(line_item), line().label("holds 1..n"));
+    sheet.link(s(line_item), n(product), line().label("is 1"));
+    sheet.link(s(order), n(payment), line().label("paid by 1..n"));
+    sheet.link(s(customer), n(address), line().label("ships to 1..n"));
+    sheet.link(s(address), n(shipment), line().label("receives 1..n"));
+    sheet.link(s(product), n(category), line().label("filed in 1"));
+}
+
+// A sprint's tickets in three columns, one blocking another.
+// Later: the notes coloured by their kind, the blocking link in red.
+fn sprint_board(sheet: &mut Sheet) {
+    let columns: [(&str, &[&str]); 3] = [
+        (
+            "To do",
+            &[
+                "Export the board as PNG",
+                "Keyboard shortcuts sheet",
+                "Snap arrows to the grid",
+                "Comments on bricks",
+                "Share a read-only link",
+                "Templates gallery",
+            ],
+        ),
+        (
+            "In progress",
+            &[
+                "Text on arrows",
+                "Arrow heads and curves",
+                "Line and text colours",
+                "Quick connect",
+            ],
+        ),
+        (
+            "Done",
+            &[
+                "Ellipses",
+                "Notes that fit their text",
+                "Copy, cut and paste",
+                "Undo and redo",
+                "Snap guides",
+                "A million bricks at 60 fps",
+            ],
+        ),
+    ];
+    let mut tickets = Vec::new();
+
+    for (i, (title, notes)) in columns.into_iter().enumerate() {
+        let x = 80.0 + i as f64 * 500.0;
+        sheet.container(x, 170.0, 440.0, 1160.0, "", BOX.border(NO_BORDER));
+        sheet.title(x + 20.0, 186.0, title, L, WHITE);
+        let look = if i == 2 {
+            BOX.note().fill(GREEN)
+        } else {
+            BOX.note()
+        };
+
+        for (j, text) in notes.iter().enumerate() {
+            let y = 290.0 + j as f64 * 150.0;
+            tickets.push(sheet.add(x + 30.0, y, 380.0, 120.0, text, look.size(L)));
+        }
+    }
+
+    // "Snap arrows to the grid" waits on "Arrow heads and curves"
+    sheet.link(
+        w(tickets[7]),
+        e(tickets[2]),
+        arrow().dashed().label("blocks"),
+    );
+}
+
+// Every shape, fill, border, text size and link the tools draw today, named.
+// Later: a row for each look a feature adds.
+fn legend(sheet: &mut Sheet) {
+    let caption = BOX.border(NO_BORDER).fill(GREY);
+
+    sheet.title(60.0, 150.0, "Shapes", L, GREY);
+    sheet.add(60.0, 220.0, 200.0, 90.0, "Rectangle", BOX);
+    sheet.add(300.0, 220.0, 200.0, 90.0, "Ellipse", BOX.ellipse());
+    sheet.add(540.0, 220.0, 200.0, 90.0, "Note", BOX.note());
+
+    sheet.title(860.0, 150.0, "Borders", L, GREY);
+    sheet.add(860.0, 220.0, 150.0, 90.0, "None", BOX.border(NO_BORDER));
+    sheet.add(1040.0, 220.0, 150.0, 90.0, "Thin", BOX);
+    sheet.add(1220.0, 220.0, 150.0, 90.0, "Thick", BOX.border(THICK));
+    sheet.add(1400.0, 220.0, 150.0, 90.0, "Dashed", BOX.dashed());
+
+    sheet.title(60.0, 380.0, "Fills", L, GREY);
+    let fills = [
+        "White", "Grey", "Blue", "Green", "Yellow", "Orange", "Pink", "Violet",
+    ];
+
+    for (i, name) in fills.into_iter().enumerate() {
+        sheet.add(
+            60.0 + i as f64 * 186.0,
+            450.0,
+            160.0,
+            80.0,
+            name,
+            BOX.fill(i as u8),
+        );
+    }
+
+    sheet.title(60.0, 600.0, "Text sizes", L, GREY);
+    for (i, name) in ["Small", "Medium", "Large", "Extra large"]
+        .into_iter()
+        .enumerate()
+    {
+        sheet.add(
+            60.0 + i as f64 * 300.0,
+            670.0,
+            260.0,
+            90.0,
+            name,
+            BOX.size(i as u8),
+        );
+    }
+
+    sheet.title(60.0, 830.0, "Links", L, GREY);
+    let links: [(&str, Link); 8] = [
+        ("Arrow", arrow()),
+        ("Line", line()),
+        ("Both heads", arrow().both()),
+        ("Thick", arrow().thick()),
+        ("Dashed", arrow().dashed()),
+        ("Labelled", arrow().label("label")),
+        ("Shaped by hand", arrow()),
+        ("Free ends", line().dashed()),
+    ];
+
+    for (i, (name, link)) in links.into_iter().enumerate() {
+        let x = 60.0 + (i % 4) as f64 * 380.0;
+        let y = 920.0 + (i / 4) as f64 * 200.0;
+        let link = if name == "Shaped by hand" {
+            link.through(&[(x + 120.0, y + 20.0), (x + 120.0, y + 80.0)])
+        } else {
+            link
+        };
+        let (from, to) = if name == "Shaped by hand" {
+            ((x, y + 20.0), (x + 300.0, y + 80.0))
+        } else {
+            ((x, y + 50.0), (x + 300.0, y + 50.0))
+        };
+        sheet.free(from, to, link);
+        sheet.add(x, y + 100.0, 300.0, 48.0, name, caption);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use applied_contracts::brick::{MAX_BRICK_SIDE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE};
+
+    #[test]
+    fn draws_the_same_gallery_every_time() {
+        let a = diagram_board();
+        let b = diagram_board();
+        assert_eq!(a.bricks, b.bricks);
+        assert_eq!(a.arrows, b.arrows);
+        assert!(a.bricks.len() > 100, "{} bricks", a.bricks.len());
+        assert!(a.arrows.len() > 60, "{} arrows", a.arrows.len());
+    }
+
+    #[test]
+    fn keeps_every_brick_within_the_limits_and_every_link_on_its_brick() {
+        let board = diagram_board();
+        let bricks = &board.bricks;
+
+        for i in 0..bricks.len() {
+            for side in [bricks.width[i], bricks.height[i]] {
+                assert!(
+                    (MIN_BRICK_SIDE as f32..=MAX_BRICK_SIDE as f32).contains(&side),
+                    "brick {i}: {side}"
+                );
+            }
+            assert!(bricks.text[i].chars().count() <= MAX_TEXT_LENGTH);
+        }
+
+        for arrow in &board.arrows {
+            for end in [&arrow.start, &arrow.end] {
+                if let Some(id) = end.brick {
+                    let i = id as usize - 1;
+                    assert!(i < bricks.len());
+                    assert!(!board.containers[i], "a link on a container");
+                    let (left, top) = (f64::from(bricks.x[i]), f64::from(bricks.y[i]));
+                    let right = left + f64::from(bricks.width[i]);
+                    let bottom = top + f64::from(bricks.height[i]);
+                    assert!(end.x >= left - 0.01 && end.x <= right + 0.01);
+                    assert!(end.y >= top - 0.01 && end.y <= bottom + 0.01);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lays_out_the_bricks_without_overlaps() {
+        let board = diagram_board();
+        let bricks = &board.bricks;
+        let boxes: Vec<(usize, [f32; 4])> = (0..bricks.len())
+            .filter(|&i| !board.containers[i])
+            .map(|i| {
+                let (x, y) = (bricks.x[i], bricks.y[i]);
+                (i, [x, y, x + bricks.width[i], y + bricks.height[i]])
+            })
+            .collect();
+
+        for (k, (i, a)) in boxes.iter().enumerate() {
+            for (j, b) in &boxes[k + 1..] {
+                let apart = a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1];
+                assert!(
+                    apart,
+                    "{:?} and {:?} overlap",
+                    bricks.text[*i], bricks.text[*j]
+                );
+            }
+        }
+    }
+}
