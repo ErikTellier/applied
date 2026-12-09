@@ -46,7 +46,8 @@ const HALO_MIDDLE_PX = 1.5;
 const FRAME_FROM_PX = 4;
 const FRAME_TO_PX = 5.5;
 const HANDLE_PX = 4.75;
-const LABEL_GAP_PX = 20;
+// 44 px under the brick, clear of its quick-connect handle (docs/specs/quick-connect.md)
+const LABEL_GAP_PX = 44;
 const LABEL_HEIGHT_PX = 20;
 const LABEL_WIDTH_PX = 72;
 

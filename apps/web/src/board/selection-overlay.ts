@@ -6,7 +6,9 @@
 // resize snapped (docs/specs/snap-guides.md); a disc at each end of the arrows selected (filled
 // when anchored; the arrow itself drawn in blue by its mesh) and a thin box around their labels
 // (docs/specs/arrow-text.md), and the anchors the A and L tools show on the brick under
-// the pointer (docs/specs/arrows.md). In screen pixels over the board, the same at any
+// the pointer (docs/specs/arrows.md); the quick-connect handles of the brick hovered or selected
+// alone, and the ghost of the copy a click on the one under the pointer makes
+// (docs/specs/quick-connect.md). In screen pixels over the board, the same at any
 // zoom, drawn by the overlay's shader (docs/specs/overlay-lines.md): smooth, each line a whole
 // number of device pixels on the pixel grid, the frame square cornered (selection-frame.md). Three
 // instanced meshes (the guides, the frames, the rest over them), written again only when the
@@ -40,7 +42,7 @@ import {
   segmentGrip,
   type SegmentGrip,
 } from './arrow-route.js';
-import { LABEL_GAP, labelBox, type Label, type PageArrow } from './arrows.js';
+import { isArrowKey, LABEL_GAP, labelBox, type Label, type PageArrow } from './arrows.js';
 import { boardToScreen, type View, type Viewport } from './camera.js';
 import { SQUARES_MIN_SCALE } from './levels.js';
 import {
@@ -59,6 +61,7 @@ import {
   type CssRect,
 } from './overlay-geometry.js';
 import { createOverlayProgram, NONE, OverlayShapes, type Rgba } from './overlay-shapes.js';
+import { HANDLE_SIZE_PX, handleCentre, SIDES, showsHandles } from './quick-connect.js';
 import type { Selection } from './selection.js';
 import { GUIDE_COLOR, type Guide } from './snap.js';
 
@@ -66,6 +69,7 @@ import { GUIDE_COLOR, type Guide } from './snap.js';
 const SELECTED: Rgba = { color: 0x2563eb, alpha: 1 };
 const HALO: Rgba = { color: 0xbfd3fb, alpha: 1 };
 const WHITE = 0xffffff;
+const WHITE_FILL: Rgba = { color: WHITE, alpha: 1 };
 const GUIDE: Rgba = { color: GUIDE_COLOR, alpha: 1 };
 
 // The selection rectangle's fill
@@ -75,7 +79,8 @@ const RECT_FILL: Rgba = { color: SELECTED.color, alpha: 0.08 };
 const LABEL_WIDTH_PX = 72;
 const LABEL_HEIGHT_PX = 20;
 const LABEL_RADIUS_PX = 4;
-const LABEL_GAP_PX = 20;
+// Clear of the quick-connect handle under the brick (docs/specs/quick-connect.md)
+const LABEL_GAP_PX = 44;
 const LABEL_PADDING_PX = 8;
 const LABEL_FONT_PX = 11;
 
@@ -114,6 +119,9 @@ export class SelectionOverlay {
   private readonly grip: SegmentGrip = { x: 0, y: 0, length: 0, vertical: false };
   // A curve's point, written in place
   private readonly curveAt = { x: 0, y: 0 };
+  // A quick-connect handle's centre, and a stroke of its chevron, written in place
+  private readonly handleAt = { x: 0, y: 0 };
+  private readonly stroke = [0, 0, 0, 0];
   private readonly frames: OverlayShapes;
   private readonly shapes: OverlayShapes;
   private readonly labelText = new Text({
@@ -160,12 +168,14 @@ export class SelectionOverlay {
     viewport: Viewport,
     drawing?: BrickFields,
     target?: ToolTarget,
+    ghost?: BrickFields,
   ): boolean {
     const state = [
       drawing ? [drawing.x, drawing.y, drawing.width, drawing.height].join(',') : '',
       target
         ? [target.brick.key, target.anchor.side, target.anchor.at, target.ending].join(',')
         : '',
+      ghost ? [ghost.x, ghost.y].join(',') : '',
       selection.version,
       bricks.edits,
       bricks.arrowEdits ?? 0,
@@ -265,6 +275,44 @@ export class SelectionOverlay {
     if (single && frames.size === 1 && alone && detailed) {
       this.drawHandles(alone);
       this.sizeLabel(single, alone);
+    }
+
+    // The quick-connect handles (docs/specs/quick-connect.md, Key functionality 1): of the brick
+    // hovered, or selected alone; none during a gesture, with a text open or a brick being drawn
+    const connecting = connectingOf(selection);
+    const connected = connecting === undefined ? undefined : bricks.fieldsOf(connecting);
+
+    if (
+      connected &&
+      detailed &&
+      !selection.busy &&
+      !edited &&
+      !drawing &&
+      showsHandles(connected, view.scale)
+    ) {
+      if (ghost && selection.connectSide >= 0) {
+        // The copy a click makes: its outline in the halo's colour, its own shape
+        const rect = screenRect(ghost);
+        const box = exactBox(rect, ratio);
+        const line = lineWidth(FRAME_LINE_PX, ratio);
+
+        if (ghost.shape === SHAPE_DIAMOND) {
+          shapes.diamond(box, brickRadius(rect, view.scale, ghost.shape) * ratio, line, HALO, NONE);
+        } else if (ghost.shape === SHAPE_ELLIPSE) {
+          shapes.ellipse(box, line, HALO, NONE);
+        } else {
+          shapes.rounded(box, brickRadius(rect, view.scale, ghost.shape) * ratio, line, HALO, NONE);
+        }
+      }
+
+      for (const side of SIDES) {
+        handleCentre(connected, side, view.scale, this.handleAt);
+        this.connectHandle(
+          boardToScreen(view, viewport, this.handleAt),
+          side,
+          side === selection.connectSide,
+        );
+      }
     }
 
     // The brick being drawn, as it will be: its fill, its border in its colour, its corners (a
@@ -550,6 +598,37 @@ export class SelectionOverlay {
     );
   }
 
+  // A quick-connect handle: a disc of HANDLE_SIZE_PX ringed in blue, white (filled blue under the
+  // pointer), a chevron inside it pointing away from the brick
+  private connectHandle(point: { x: number; y: number }, side: number, hot: boolean): void {
+    const ratio = this.ratio;
+    const half = (HANDLE_SIZE_PX * ratio) / 2;
+    const cx = Math.round(point.x * ratio);
+    const cy = Math.round(point.y * ratio);
+    const line = lineWidth(FRAME_LINE_PX, ratio);
+    this.shapes.rounded(
+      { x0: cx - half, y0: cy - half, x1: cx + half, y1: cy + half },
+      half,
+      line,
+      SELECTED,
+      hot ? SELECTED : WHITE_FILL,
+    );
+    // The chevron: its tip 1.5 CSS px out of the centre, its arms 3 px across, 1.5 px back
+    const dx = side === SIDE_E ? 1 : side === SIDE_W ? -1 : 0;
+    const dy = side === SIDE_S ? 1 : side === SIDE_N ? -1 : 0;
+    const tipX = cx + 1.5 * dx * ratio;
+    const tipY = cy + 1.5 * dy * ratio;
+    const stroke = this.stroke;
+
+    for (let arm = -1; arm <= 1; arm += 2) {
+      stroke[0] = cx - 1.5 * dx * ratio - 3 * dy * arm * ratio;
+      stroke[1] = cy - 1.5 * dy * ratio + 3 * dx * arm * ratio;
+      stroke[2] = tipX;
+      stroke[3] = tipY;
+      this.shapes.segment(stroke, line, hot ? WHITE_FILL : SELECTED);
+    }
+  }
+
   // The four handles, discs centred on the frame's corners, over it
   private drawHandles(rect: CssRect): void {
     const ratio = this.ratio;
@@ -590,6 +669,27 @@ export class SelectionOverlay {
     );
     this.labelText.visible = true;
   }
+}
+
+// The brick whose quick-connect handles are shown: the one the selection names, while it is the
+// brick hovered or selected alone; otherwise the brick selected alone (an arrow shows none)
+function connectingOf(selection: Selection): string | undefined {
+  if (!selection.connectable || !selection.connector) {
+    return undefined;
+  }
+
+  const alone = selection.alone;
+  const key = selection.connecting;
+
+  if (
+    key !== undefined &&
+    !isArrowKey(key) &&
+    (key === alone || (key === selection.hovered && !selection.selected.has(key)))
+  ) {
+    return key;
+  }
+
+  return alone !== undefined && !isArrowKey(alone) ? alone : undefined;
 }
 
 // A halo drawn around its brick's outline: a rounded rectangle, or an ellipse around an ellipse, a

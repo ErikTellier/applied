@@ -12,7 +12,8 @@
 // as a selection of all of them would be, in the same step, without being selected. A curve
 // selected alone is shaped by its pills (a point added) and its points (moved, removed when
 // dropped near the line between their neighbours; docs/specs/arrow-heads-and-curves.md, Key
-// functionality 3).
+// functionality 3). The brick hovered or selected alone shows its quick-connect handles, a press
+// on one starting a quick connect that the engine carries out (docs/specs/quick-connect.md).
 import {
   MAX_BRICK_SIDE,
   MAX_TEXT_LENGTH,
@@ -75,6 +76,7 @@ import {
   type SnapLines,
 } from './snap.js';
 import { fitBox, fitFreeText, textHeight, type Measure } from './text-layout.js';
+import { handleAt as connectHandleAt, keepsHandles, showsHandles } from './quick-connect.js';
 
 /** How far the pointer moves, in screen pixels, before a press becomes a drag. */
 export const DRAG_THRESHOLD_PX = 3;
@@ -145,6 +147,19 @@ export function movedArrow(
 export interface ArrowEnds {
   endFor: (input: PointerInput, except: string | null) => PageArrow['start'];
   clearTarget: () => void;
+}
+
+/**
+ * QuickConnector
+ *
+ * Usage:  how a quick connect is carried out (docs/specs/quick-connect.md; the engine implements
+ * it): drag() at each move of a handle's drag past the threshold, finish() at its release (a
+ * click when not dragged), cancel() when it is dropped (Escape).
+ */
+export interface QuickConnector {
+  drag: (key: string, side: number, input: PointerInput) => void;
+  finish: (key: string, side: number, input: PointerInput, dragged: boolean) => void;
+  cancel: () => void;
 }
 
 /** How far outside its brick a selection's frame is drawn, in screen pixels. */
@@ -224,6 +239,14 @@ export interface SelectionEditor {
 // The gesture under way, from its press (on the screen) on
 type Gesture =
   | { kind: 'none' }
+  | {
+      // A quick-connect handle pressed: a click or a drag from it (docs/specs/quick-connect.md)
+      kind: 'connect';
+      press: Point;
+      moved: boolean;
+      key: string;
+      side: number;
+    }
   | {
       kind: 'move';
       press: Point;
@@ -329,6 +352,17 @@ export class Selection {
   /** Where an end dragged is dropped, its anchors shown (the A tool's, set by the renderer). */
   arrowEnds: ArrowEnds | undefined;
 
+  /** The brick whose quick-connect handles are shown (hovered or selected alone), if any, and
+   * the side of the handle under the pointer, -1 for none (docs/specs/quick-connect.md). */
+  connecting: string | undefined;
+  connectSide = -1;
+  /** Carries out a quick connect (the engine); without it, no handles. */
+  connector: QuickConnector | undefined;
+  /** Whether the handles may show: the Select tool is on (the engine sets it). */
+  connectable = true;
+  /** The free text and the arrow a quick connect just made: the text closed empty, both go. */
+  connected: { brick: string; arrow: string } | undefined;
+
   private gesture: Gesture = { kind: 'none' };
 
   constructor(
@@ -388,6 +422,13 @@ export class Selection {
       }
 
       this.close();
+    }
+
+    const connect = this.connectAt(input);
+
+    if (connect) {
+      this.gesture = { kind: 'connect', press: input.screen, moved: false, ...connect };
+      return;
     }
 
     const grip = this.gripAt(input);
@@ -500,7 +541,9 @@ export class Selection {
     // The reach in board units; none with Alt held
     const reach = input.alt ? -1 : SNAP_PX / input.scale;
 
-    if (gesture.kind === 'arrow-end') {
+    if (gesture.kind === 'connect') {
+      this.connector?.drag(gesture.key, gesture.side, input);
+    } else if (gesture.kind === 'arrow-end') {
       const other = gesture.which === 'start' ? gesture.start.end : gesture.start.start;
       const end = this.arrowEnds?.endFor(input, other.brick);
 
@@ -570,6 +613,14 @@ export class Selection {
   release(input: PointerInput): void {
     const gesture = this.gesture;
     this.gesture = { kind: 'none' };
+
+    // A quick connect: carried out by the engine, which selects what it made
+    if (gesture.kind === 'connect') {
+      this.setConnecting(undefined, -1);
+      this.connector?.finish(gesture.key, gesture.side, input, gesture.moved);
+      this.changed();
+      return;
+    }
 
     // A segment dropped: its route tidied, in the drag's step
     if (gesture.kind === 'arrow-segment' && gesture.moved) {
@@ -833,10 +884,20 @@ export class Selection {
 
       // A free text left empty is removed, in the step its text made (docs/specs/free-text.md)
       if (fields?.shape === SHAPE_TEXT && fields.text.trim() === '') {
-        this.editor.apply([{ op: 'delete', id: target(key) }]);
+        // Its quick connect's arrow first, so that nothing of the step is left
+        // (docs/specs/quick-connect.md, Key functionality 6)
+        const arrow = this.connected?.brick === key ? this.connected.arrow : undefined;
+        this.editor.apply([
+          ...(arrow !== undefined && this.editor.arrowOf?.(arrow)
+            ? [{ op: 'delete' as const, kind: 'arrow' as const, id: target(arrow) }]
+            : []),
+          { op: 'delete', id: target(key) },
+        ]);
         this.selected.delete(key);
       }
     }
+
+    this.connected = undefined;
 
     this.editor.end?.();
     this.changed();
@@ -914,6 +975,17 @@ export class Selection {
    * (ARROW_STEP_SHIFT with Shift), Delete or Backspace deletes its bricks
    */
   key(key: string, shift: boolean): boolean {
+    if (this.gesture.kind === 'connect') {
+      if (key === 'Escape') {
+        this.gesture = { kind: 'none' };
+        this.connector?.cancel();
+        this.changed();
+        return true;
+      }
+
+      return false;
+    }
+
     if (this.editing !== undefined) {
       if (key === 'Escape') {
         this.close();
@@ -972,6 +1044,7 @@ export class Selection {
   /** The pointer left the board: nothing hovered. */
   leave(): void {
     this.setHovered(undefined);
+    this.setConnecting(this.connector ? this.alone : undefined, -1);
     this.cursor = 'default';
   }
 
@@ -1094,7 +1167,17 @@ export class Selection {
   private hover(input: PointerInput): void {
     if (input.scale < SQUARES_MIN_SCALE) {
       this.setHovered(undefined);
+      this.setConnecting(undefined, -1);
       this.setCursor('default');
+      return;
+    }
+
+    // A quick-connect handle under the pointer, before anything else
+    const connect = this.connectAt(input);
+
+    if (connect) {
+      this.setConnecting(connect.key, connect.side);
+      this.setCursor('pointer');
       return;
     }
 
@@ -1116,8 +1199,65 @@ export class Selection {
     }
 
     const hit = brickAt(this.source, input.board.x, input.board.y, this.reachOf(input));
-    this.setHovered(hit && !this.selected.has(hit.key) ? hit.key : undefined);
+    let hovered = hit && !this.selected.has(hit.key) ? hit.key : undefined;
+
+    // No brick under the pointer: the brick hovered keeps its halo and its handles while the
+    // pointer travels from it to one of them
+    if (!hit && this.hovered !== undefined && this.connector) {
+      const kept = this.editor.fieldsOf(this.hovered);
+
+      if (
+        kept &&
+        showsHandles(kept, input.scale) &&
+        keepsHandles(kept, input.board.x, input.board.y, input.scale)
+      ) {
+        hovered = this.hovered;
+      }
+    }
+
+    this.setHovered(hovered);
+    this.setConnecting(this.connector ? (hovered ?? this.alone) : undefined, -1);
     this.setCursor('default');
+  }
+
+  /**
+   * connectAt
+   *
+   * Args:    input: a pointer's place
+   * Returns: the quick-connect handle under it, of the brick showing its handles (hovered, or
+   * selected alone), if any: none with a text open, below the bricks' level, on a frame or a brick
+   * too small on the screen (docs/specs/quick-connect.md, Key functionality 1)
+   */
+  connectAt(input: PointerInput): { key: string; side: number } | undefined {
+    if (
+      !this.connector ||
+      !this.connectable ||
+      this.editing !== undefined ||
+      input.scale < SQUARES_MIN_SCALE
+    ) {
+      return undefined;
+    }
+
+    for (const key of [this.connecting, this.alone]) {
+      const fields = key === undefined || isArrowKey(key) ? undefined : this.editor.fieldsOf(key);
+
+      if (key === undefined || !fields || !showsHandles(fields, input.scale)) {
+        continue;
+      }
+
+      // The brick selected alone, or the one hovered (several selected show none)
+      if (key !== this.alone && (key !== this.hovered || this.selected.has(key))) {
+        continue;
+      }
+
+      const side = connectHandleAt(fields, input.board.x, input.board.y, input.scale);
+
+      if (side >= 0) {
+        return { key, side };
+      }
+    }
+
+    return undefined;
   }
 
   // Each brick moved by (dx, dy) from where it started, the move stopped at the board's extent
@@ -1545,6 +1685,14 @@ export class Selection {
   private setHovered(key: string | undefined): void {
     if (this.hovered !== key) {
       this.hovered = key;
+      this.changed();
+    }
+  }
+
+  private setConnecting(key: string | undefined, side: number): void {
+    if (this.connecting !== key || this.connectSide !== side) {
+      this.connecting = key;
+      this.connectSide = side;
       this.changed();
     }
   }

@@ -9,7 +9,9 @@
 // hovering the bricks, then dragging a thousand selected (criterion 10 of docs/specs/selection.md);
 // a character typed every frame into a brick, growing it (criterion 8 of docs/specs/text-editing.md);
 // the zoom pressed every frame through its buttons, the dots fading (criterion 13 of
-// docs/specs/interface-shell.md).
+// docs/specs/interface-shell.md); the pointer going from brick to brick and onto their quick-connect
+// handles at 100 %, the handles and the copy's ghost drawn (criterion 9 of
+// docs/specs/quick-connect.md).
 // Each opening is measured SAMPLES times, its median held to the threshold. Its figures are
 // appended to docs/bench/<date>.md, and held to the baseline (baseline.ts): a scenario fails when
 // it is clearly worse than the engine was, even within the spec. Each board has its own stand
@@ -1575,6 +1577,139 @@ test('selection.md 10: hovering and dragging 1 000 selected on 1 000 000', async
   } finally {
     await putBack(page, BENCH_1M, measured.places);
   }
+});
+
+/**
+ * Connected
+ *
+ * Usage:  what connectFrames measured: the frames while the pointer went from brick to brick and
+ * onto their handles, the frames with a handle under the pointer, and the changes of the overlay
+ * not drawn at the frame after them.
+ */
+interface Connected {
+  frames: number[];
+  onHandle: number;
+  missed: number;
+}
+
+/**
+ * connectFrames
+ *
+ * Args:    page: a page opened with ?stats at 100 %, every chunk near the centre loaded
+ * Returns: the frames of PLAY_MS while the pointer sweeps the screen, a move a frame, every other
+ * frame onto the right quick-connect handle of the brick it last hovered (its ghost found and
+ * drawn); whether each change of the overlay was drawn at the frame after it
+ */
+async function connectFrames(page: Page): Promise<Connected> {
+  return page.evaluate(
+    async (options) => {
+      const hooks = window as unknown as {
+        __board: {
+          fieldsOf: (
+            key: string,
+          ) => { x: number; y: number; width: number; height: number } | undefined;
+        };
+        __selection: SelectionHook & { connecting: string | undefined; connectSide: number };
+      };
+      const editor = hooks.__board;
+      const selection = hooks.__selection;
+      const canvas = document.querySelector('canvas');
+
+      if (!canvas) {
+        throw new Error('No canvas');
+      }
+
+      const rect = canvas.getBoundingClientRect();
+      const centre = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      const stat = (name: string, attribute: string): number =>
+        Number(document.querySelector(`[data-stat="${name}"]`)?.getAttribute(attribute));
+      const view = {
+        x: stat('center', 'data-x'),
+        y: stat('center', 'data-y'),
+        scale: stat('scale', 'data-scale'),
+      };
+      const pointer = (x: number, y: number): void => {
+        canvas.dispatchEvent(
+          new PointerEvent('pointermove', { pointerId: 1, clientX: x, clientY: y, bubbles: true }),
+        );
+      };
+      let onHandle = 0;
+      let missed = 0;
+      let expected: number | undefined;
+      const frames: number[] = await new Promise((resolve) => {
+        const recorded: number[] = [];
+        requestAnimationFrame((first) => {
+          let last = first;
+          let frame = 0;
+          const tick = (now: number): void => {
+            recorded.push(now - last);
+            last = now;
+
+            if (expected !== undefined && selection.drawnVersion < expected) {
+              missed += 1;
+            }
+
+            const key = selection.connecting;
+            const fields = key === undefined ? undefined : editor.fieldsOf(key);
+
+            if (frame % 2 === 1 && fields) {
+              // Onto the right handle, 24 CSS px off the right side's middle
+              pointer(
+                centre.x + (fields.x + fields.width - view.x) * view.scale + options.offset,
+                centre.y + (fields.y + fields.height / 2 - view.y) * view.scale,
+              );
+              onHandle += selection.connectSide >= 0 ? 1 : 0;
+            } else {
+              pointer(
+                centre.x + Math.cos(frame * 0.031) * rect.width * 0.45,
+                centre.y + Math.sin(frame * 0.047) * rect.height * 0.45,
+              );
+            }
+
+            expected = selection.version;
+            frame += 1;
+
+            if (now - first >= options.duration) {
+              resolve(recorded);
+            } else {
+              requestAnimationFrame(tick);
+            }
+          };
+          requestAnimationFrame(tick);
+        });
+      });
+
+      return { frames, onHandle, missed };
+    },
+    { duration: PLAY_MS, offset: 24 },
+  );
+}
+
+test('quick-connect.md 9: the pointer on bricks and their handles on 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+
+  // At 100 % on the centre (Ctrl+0), its chunks loaded
+  await page.mouse.move(640, 400);
+  await page.keyboard.press('Control+0');
+  await page.waitForTimeout(1_000);
+  // The pointer off the canvas: the sweep is the page's own
+  await page.mouse.move(0, 0);
+
+  const measured = await connectFrames(page);
+  const frames = summarize(measured.frames);
+  record(
+    testInfo,
+    'quick-connect 9. 1 000 000 at 100 %: the pointer on bricks and their handles',
+    `${describeFrames(frames)}, ${String(measured.onHandle)} frames on a handle, ${String(measured.missed)} changes not drawn at the next frame`,
+    framesOf('quick-connect-hover', frames),
+  );
+  expectSmooth(frames);
+  expect.soft(measured.onHandle).toBeGreaterThan(0);
+  expect.soft(measured.missed).toBe(0);
 });
 
 /**

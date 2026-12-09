@@ -12,7 +12,8 @@
 // draws the bricks changed since the last bake over the chunks, their baked copies hidden; every
 // 2 s while the page is visible the description is asked again, bringing the other pages'
 // changes and the chunks baked again, swapped in as they arrive.
-import { TEXT_SIZES } from '@applied/contracts/brick';
+import { SHAPE_FRAME, TEXT_SIZES } from '@applied/contracts/brick';
+import type { BrickFields } from '@applied/contracts/change';
 import { BOARD_BACKGROUND, CHUNK_SIZE } from '@applied/contracts/chunk';
 import {
   Container,
@@ -68,6 +69,12 @@ import { LiveLayer } from './live-layer.js';
 import type { Rect } from './rect.js';
 import { Creation } from './creation.js';
 import { Selection } from './selection.js';
+import {
+  quickPlace,
+  searchArea,
+  type ConnectBox,
+  type Place as QuickPlace,
+} from './quick-connect.js';
 import { SelectionOverlay } from './selection-overlay.js';
 import { History } from './history.js';
 import { HtmlTexts, type TextsMode } from './html-texts.js';
@@ -188,6 +195,15 @@ export class BoardRenderer {
   readonly creation = new Creation();
   /** The arrow or line being drawn with the A or L tool (docs/specs/arrows.md). */
   readonly arrowCreation: ArrowCreation;
+  /** The copy a quick connect's drag would drop on the empty board, drawn as it will be
+   * (docs/specs/quick-connect.md, Key functionality 4). */
+  connectDrop: BrickFields | undefined;
+  // The ghost of the copy a click on the handle under the pointer makes, and what it was found
+  // for (the brick, its side, the bricks' edits): found again only when one of them changes
+  private connectGhost: BrickFields | undefined;
+  private ghostKey: string | undefined;
+  private ghostSide = -1;
+  private ghostEdits = -1;
   // Every arrow's mesh (docs/specs/arrows.md), and the snapshot of the arrows asked for last
   private arrowsMesh: Mesh<Geometry, Shader> | undefined;
   // The arrows' labels the GPU draws (docs/specs/arrow-text.md)
@@ -616,6 +632,58 @@ export class BoardRenderer {
     );
   }
 
+  /**
+   * quickPlaceOf
+   *
+   * Args:    key, box: a brick; side: the side of its quick-connect handle; out: written
+   * Returns: `out`, where a click on that handle puts its copy (docs/specs/quick-connect.md, Key
+   * functionality 3): the bricks the page holds around it read once, frames and itself left out
+   */
+  quickPlaceOf(key: string, box: ConnectBox, side: number, out: QuickPlace): QuickPlace {
+    const obstacles: Rect[] = [];
+
+    for (const met of bricksMeeting(this.live, searchArea(box, side))) {
+      if (met.key !== key && met.shape !== SHAPE_FRAME) {
+        obstacles.push({
+          minX: met.x,
+          minY: met.y,
+          maxX: met.x + met.width,
+          maxY: met.y + met.height,
+        });
+      }
+    }
+
+    return quickPlace(box, side, obstacles, out);
+  }
+
+  // The ghost of the copy a click on the quick-connect handle under the pointer would make
+  private ghostOf(): BrickFields | undefined {
+    const selection = this.selection;
+    const key = selection.connecting;
+    const side = selection.connectSide;
+
+    if (key === undefined || side < 0 || selection.busy) {
+      this.ghostKey = undefined;
+      this.connectGhost = undefined;
+      return undefined;
+    }
+
+    const edits = this.editor.edits;
+
+    if (key !== this.ghostKey || side !== this.ghostSide || edits !== this.ghostEdits) {
+      this.ghostKey = key;
+      this.ghostSide = side;
+      this.ghostEdits = edits;
+      const fields = this.editor.fieldsOf(key);
+      const place = fields
+        ? this.quickPlaceOf(key, fields, side, { x: 0, y: 0, side: 0 })
+        : undefined;
+      this.connectGhost = fields && place ? { ...fields, x: place.x, y: place.y } : undefined;
+    }
+
+    return this.connectGhost;
+  }
+
   // The brick under a board point, or the one nearest within `reach` (the A and L tools)
   private readonly bricksNear: BricksNear = (x, y, reach, except) => {
     const top = brickAt(this.live, x, y);
@@ -865,8 +933,9 @@ export class BoardRenderer {
       this.editor,
       this.view,
       viewport,
-      this.creation.drawing,
+      this.creation.drawing ?? this.connectDrop,
       this.arrowCreation.target,
+      this.ghostOf(),
     );
     this.selection.drawnVersion = this.selection.version;
     this.textEditor?.update(this.view, viewport);

@@ -12,7 +12,7 @@ import {
   LABEL_MIDDLE,
   ROUTE_ELBOW,
 } from '@applied/contracts/arrow';
-import { COLOR_INK } from '@applied/contracts/brick';
+import { COLOR_INK, SHAPE_FRAME } from '@applied/contracts/brick';
 import { anchorEnd, nearestAnchor, routeEnd, type Anchor } from './arrow-route.js';
 import { DRAFT_KEY, type ArrowStore, type BrickBox, type PageArrow } from './arrows.js';
 import type { Point } from './camera.js';
@@ -77,8 +77,16 @@ export class ArrowCreation {
   /** Called when the target or the arrow drawn changed, for a frame to be drawn. */
   onChange: () => void = () => undefined;
 
+  // A quick connect's drag (pressFrom) ends on a brick, never on a frame: dropped in a frame, it
+  // makes its copy there (docs/specs/quick-connect.md)
   private gesture:
-    | { start: PageArrow['start']; brick: string | undefined; screen: Point; dragged: boolean }
+    | {
+        start: PageArrow['start'];
+        brick: string | undefined;
+        screen: Point;
+        dragged: boolean;
+        quick?: boolean;
+      }
     | undefined;
 
   constructor(
@@ -103,6 +111,26 @@ export class ArrowCreation {
       brick: met?.key,
       screen: input.screen,
       dragged: false,
+    };
+  }
+
+  /**
+   * pressFrom
+   *
+   * Args:    brick: a brick met; side: the side of its quick-connect handle; input: the press
+   * Purpose: an arrow drawn from the middle of that side, as a press of the A tool on that anchor
+   * starts it, a head at its end (docs/specs/quick-connect.md, Key functionality 4)
+   */
+  pressFrom(brick: ToolBrick, side: number, input: PointerInput): void {
+    const { x, y, width, height, shape } = brick.box;
+    const place = anchorEnd(routeEnd(), x, y, width, height, side, 0.5, shape);
+    this.endHead = HEAD_ARROW;
+    this.gesture = {
+      start: { brick: brick.key, side, at: 0.5, x: place.x, y: place.y },
+      brick: brick.key,
+      screen: input.screen,
+      dragged: false,
+      quick: true,
     };
   }
 
@@ -194,7 +222,13 @@ export class ArrowCreation {
   // The arrow from the press to the pointer: its end on the brick near the pointer, or free
   private arrowTo(input: PointerInput): PageArrow {
     const gesture = this.gesture;
-    const met = this.near(input.board.x, input.board.y, END_REACH_PX / input.scale, gesture?.brick);
+    const near = this.near(
+      input.board.x,
+      input.board.y,
+      END_REACH_PX / input.scale,
+      gesture?.brick,
+    );
+    const met = gesture?.quick === true && near?.box.shape === SHAPE_FRAME ? undefined : near;
     this.setTarget(
       met ? { brick: met, anchor: this.anchorOf(met, input), ending: true } : undefined,
     );

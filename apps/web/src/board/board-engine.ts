@@ -6,7 +6,7 @@
 // (docs/specs/inspector.md); undo and redo of the page's own changes (docs/specs/undo-redo.md);
 // the zoom menu's commands: zoom on the selection, the interface hidden (docs/specs/zoom-menu.md);
 // the arrows and lines drawn with the A and L tools (docs/specs/arrows.md).
-import { HEAD_ARROW, HEAD_NONE } from '@applied/contracts/arrow';
+import { HEAD_ARROW, HEAD_NONE, SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '@applied/contracts/arrow';
 import {
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
@@ -44,6 +44,12 @@ import { MAX_SELECTED } from './hit-test.js';
 import type { History } from './history.js';
 import { InspectorStore, arrowInspectorStateOf, inspectorStateOf } from './inspector-state.js';
 import { isArrowKey } from './arrows.js';
+import {
+  droppedPlace,
+  handleCentre,
+  quickConnectChanges,
+  type Place as QuickPlace,
+} from './quick-connect.js';
 import type { PointerInput, Selection } from './selection.js';
 import { saveStateOf, ShellStore, zoomPercent, type Tool } from './shell-store.js';
 import { saveTitle, type BoardDescription } from '../api/client.js';
@@ -319,6 +325,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     creation.cancel();
     arrowCreation.cancel();
     arrowCreation.endHead = tool === 'line' ? HEAD_NONE : HEAD_ARROW;
+    selection.connectable = tool === 'select';
     selection.leave();
     shell.set({ tool });
     renderer.canvas.style.cursor = cursorOf(tool, selection.cursor);
@@ -445,6 +452,155 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     setTool('select');
     selection.selectOnly([ref]);
+  };
+
+  // A quick connect (docs/specs/quick-connect.md): the copy of a brick at a place and the arrow
+  // to it created in one batch, the copy selected alone and its text opened, all one step with
+  // the text typed until it closes (a free text's copy left empty goes with its arrow)
+  const quickConnect = (key: string, side: number, place: QuickPlace): void => {
+    const fields = editor.fieldsOf(key);
+
+    if (!fields) {
+      return;
+    }
+
+    const made = quickConnectChanges(key, fields, side, place, nextRef, arrowCreation.route);
+    selection.close();
+    history.begin();
+
+    try {
+      history.apply(made.changes);
+    } catch {
+      // Out of the board's extent: nothing created
+      history.end();
+      return;
+    }
+
+    selection.openNew(made.brick);
+    selection.connected = { brick: made.brick, arrow: made.arrow };
+  };
+
+  // The quick connects' handles: a click, a drag drawn as the A tool's arrow (its copy on the
+  // empty board drawn where it would drop), its release
+  const handleHere = { x: 0, y: 0 };
+  const dropped: QuickPlace = { x: 0, y: 0, side: 0 };
+  let connectDragging = false;
+  selection.connector = {
+    drag: (key, side, dragged) => {
+      const fields = editor.fieldsOf(key);
+
+      if (!fields) {
+        return;
+      }
+
+      if (!connectDragging) {
+        connectDragging = true;
+        arrowCreation.pressFrom({ key, box: fields }, side, dragged);
+      }
+
+      arrowCreation.move(dragged);
+      renderer.connectDrop = dropsOn(key, side, dragged)
+        ? { ...fields, text: '', x: dropped.x, y: dropped.y }
+        : undefined;
+    },
+    finish: (key, side, released, dragged) => {
+      connectDragging = false;
+      const fields = editor.fieldsOf(key);
+      renderer.connectDrop = undefined;
+
+      if (!dragged) {
+        arrowCreation.cancel();
+
+        if (fields) {
+          quickConnect(key, side, renderer.quickPlaceOf(key, fields, side, dropped));
+        }
+
+        return;
+      }
+
+      const drop = dropsOn(key, side, released);
+      const arrow = arrowCreation.release(released);
+
+      if (!arrow || !fields) {
+        return;
+      }
+
+      // On a brick: the arrow alone, as the A tool's
+      if (arrow.end.brick !== null) {
+        const ref = `a:${nextRef()}`;
+
+        try {
+          history.apply([{ op: 'create', kind: 'arrow', ref, arrow }]);
+        } catch {
+          return;
+        }
+
+        selection.selectOnly([ref]);
+        return;
+      }
+
+      // On the empty board: the copy where it was dropped; over the brick itself, nothing
+      if (drop) {
+        quickConnect(key, side, dropped);
+      }
+    },
+    cancel: () => {
+      connectDragging = false;
+      renderer.connectDrop = undefined;
+      arrowCreation.cancel();
+    },
+  };
+
+  // Whether a quick connect's drag from a handle would drop a copy where the pointer is (no
+  // brick near it, not over the brick itself), its place then in `dropped`
+  const dropsOn = (key: string, side: number, at: PointerInput): boolean => {
+    const fields = editor.fieldsOf(key);
+
+    if (!fields || arrowCreation.target !== undefined) {
+      return false;
+    }
+
+    const { x, y } = at.board;
+
+    if (
+      x >= fields.x &&
+      x <= fields.x + fields.width &&
+      y >= fields.y &&
+      y <= fields.y + fields.height
+    ) {
+      return false;
+    }
+
+    handleCentre(fields, side, at.scale, handleHere);
+    droppedPlace(fields, handleHere, x, y, dropped);
+    return true;
+  };
+
+  // Ctrl+Arrow: a click on that side's handle of the brick selected alone
+  const quickConnectKey = (key: string): boolean => {
+    const sides: Record<string, number> = {
+      ArrowUp: SIDE_N,
+      ArrowRight: SIDE_E,
+      ArrowDown: SIDE_S,
+      ArrowLeft: SIDE_W,
+    };
+    const side = sides[key];
+    const alone = selection.alone;
+    const fields = alone === undefined || isArrowKey(alone) ? undefined : editor.fieldsOf(alone);
+
+    if (
+      side === undefined ||
+      alone === undefined ||
+      !fields ||
+      selection.busy ||
+      selection.editing !== undefined ||
+      fields.shape === SHAPE_FRAME
+    ) {
+      return false;
+    }
+
+    quickConnect(alone, side, renderer.quickPlaceOf(alone, fields, side, dropped));
+    return true;
   };
 
   // The last step undone or redone, in one change, its bricks then selected; nothing during a
@@ -589,6 +745,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
       if (pressed.key === '-') {
         zoomCentred(1 / ZOOM_STEP);
+        return true;
+      }
+
+      if (tool === 'select' && !pressed.shift && quickConnectKey(pressed.key)) {
         return true;
       }
 
