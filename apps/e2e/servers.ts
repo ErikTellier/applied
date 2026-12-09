@@ -47,8 +47,10 @@ function stand(name: string, port: string): Stand {
  */
 export const E2E_WORKERS = Math.max(1, Number(process.env['E2E_WORKERS'] ?? 6) || 6);
 
-// The first stand's port: worker i takes 4340 + i (the benchmark's stands are on 4330 to 4332)
-const E2E_FIRST_PORT = 4340;
+// The first stand's port: worker i takes E2E_FIRST_PORT + i, 4340 unless .env or the shell says
+// otherwise, so two checkouts of the project can run their suites at once on ports apart (the
+// benchmark's stands are on 4330 to 4332)
+const E2E_FIRST_PORT = Number(process.env['E2E_FIRST_PORT'] ?? 4340) || 4340;
 
 /**
  * e2eStand

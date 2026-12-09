@@ -53,7 +53,8 @@ database server, no Docker. The development board is `boards/dev.db`.
 - The server's integration tests are `cargo test` (`crates/applied-server/tests/`), each on a
   temporary SQLite file: `pnpm check` runs them.
 - The e2e suite runs on `E2E_WORKERS` workers (default 6). Each worker has its own stand: the
-  Rust server (`crates/applied-server`) on port 4340 + i, serving the built front and the API,
+  Rust server (`crates/applied-server`) on port `E2E_FIRST_PORT` + i (4340 by default; a worktree
+  running its suite at the same time sets another range in its `.env`), serving the built front and the API,
   on its SQLite file `apps/e2e/boards/e2e-<i>.db`. A file's tests run in turn on their worker's
   board. Specs import `E2E` from `servers.ts`, which is the current worker's stand. Turbo builds
   the server and the front first.

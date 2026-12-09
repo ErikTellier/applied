@@ -21,7 +21,7 @@
       "dependsOn": ["^build"],
       "cache": false,
       "outputs": ["playwright-report/**", "test-results/**"],
-      "passThroughEnv": ["LOCALAPPDATA", "PROGRAMFILES*"]
+      "passThroughEnv": ["LOCALAPPDATA", "PROGRAMFILES*", "E2E_FIRST_PORT", "E2E_WORKERS"]
     },
     "bench": {
       "dependsOn": ["^build"],
