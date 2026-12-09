@@ -855,6 +855,9 @@ fn keeps_a_free_text_baked_and_refuses_what_breaks_its_rules() {
         let boxed = answer.json()["ids"]["b"].as_i64().expect("an id");
 
         // A fill, a shape or a box under 40 units: refused, nothing written
+        // The board's sequence before: the baker may empty the change log a second after the
+        // batch, so a refused change is told by the sequence, which only a write moves
+        let before = describe(&app).await["seq"].clone();
         for (id, fields, reason) in [
             (
                 free,
@@ -889,7 +892,8 @@ fn keeps_a_free_text_baked_and_refuses_what_breaks_its_rules() {
                 "Bad Request",
             );
         }
-        assert_eq!(counts(&board.connect()), (20_002, 2));
+        assert_eq!(describe(&app).await["seq"], before);
+        assert_eq!(counts(&board.connect()).0, 20_002);
 
         // Its size and alignment changed, its height down to 16 units
         let changed = post_changes(
@@ -956,6 +960,9 @@ fn keeps_a_frame_baked_and_refuses_what_breaks_its_rules() {
         let boxed = answer.json()["ids"]["b"].as_i64().expect("an id");
 
         // A title of two lines, or a change of kind either way: refused, nothing written
+        // The board's sequence before: the baker may empty the change log a second after the
+        // batch, so a refused change is told by the sequence, which only a write moves
+        let before = describe(&app).await["seq"].clone();
         for (id, fields, reason) in [
             (
                 framed,
@@ -985,7 +992,8 @@ fn keeps_a_frame_baked_and_refuses_what_breaks_its_rules() {
                 "Bad Request",
             );
         }
-        assert_eq!(counts(&board.connect()), (20_002, 2));
+        assert_eq!(describe(&app).await["seq"], before);
+        assert_eq!(counts(&board.connect()).0, 20_002);
 
         // Baked into its chunk as a frame, its title and size kept
         let mut alone = Alone::new(&app, board);
