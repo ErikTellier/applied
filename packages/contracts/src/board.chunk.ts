@@ -1,30 +1,35 @@
 // A chunk of the board, as the seed bakes it and GET /v1/board/:version/chunks/:cx/:cy sends it
 // (docs/specs/brick.md, Baked assets): the bricks whose top-left corner lies in one chunk of
-// 16 × 16 cells (32 768 board units a side), in drawing order, 19 bytes a brick and its text.
+// 16 × 16 cells (32 768 board units a side), in drawing order, 20 bytes a brick and its text.
 //
 // A header of 20 bytes (the magic "BRK1", the version, the count as uint32, the chunk's cx and cy
 // as int32, all little-endian), then the columns of `count` values: the ids (uint32, each the
 // difference from the one before, the first from 0: the bricks are in id order, so the
 // differences are small and gzip well; docs/specs/live-layer.md), x, y, width, height (uint16),
 // the texts' offsets (uint32, count + 1 of them: text i is the bytes from offset i to offset
-// i + 1), cell, paint, style (uint8), then the texts, one block of UTF-8. `paint` (the column
+// i + 1), cell, paint, style, lettering (uint8), then the texts, one block of UTF-8. `paint` (the column
 // `fill`) holds the fill (bits 0–2) and the colour (bits 3–5, docs/specs/diamond-and-colours.md). A brick's corner is
 // quantised to 1/32 unit from the chunk's origin, 20 bits a side: its 4 high bits name the cell
 // (`cell` = cellY × 16 + cellX), its 16 low bits are `x` or `y`. The size is in 1/32 unit too.
 // `style` holds the border (bits 0–1), dashed (bit 2), the text's size (bits 3–4) and the shape
 // (bits 5–6, docs/specs/ellipse.md), and whether the brick was sized by hand (bit 7,
-// docs/specs/note.md). The wider
-// columns come first, so each stays aligned; the columns are views on the buffer, never copied.
+// docs/specs/note.md). `lettering` holds the text's size (bits 0–2), its alignment (bits 3–4) and
+// whether the brick is a free text (bit 5), whose style then holds a rectangle
+// (docs/specs/free-text.md); versions 3 to 6 had no lettering, the size in style's bits 3–4. The
+// wider columns come first, so each stays aligned; the columns are views on the buffer, never copied.
 import {
+  ALIGN_CENTER,
   allocateBricks,
   BORDER_WIDTHS,
+  MAX_ALIGN,
   BRICK_COLORS,
   BRICK_FILLS,
   type Bricks,
   MAX_BRICK_SIDE,
   MAX_SHAPE,
   MAX_TEXT_LENGTH,
-  MIN_BRICK_SIDE,
+  MIN_TEXT_SIDE,
+  SHAPE_TEXT,
   TEXT_SIZES,
 } from './board.brick.js';
 
@@ -32,7 +37,13 @@ import {
 export const CHUNK_MAGIC = 'BRK1';
 
 /** The version of the format this codec reads and writes. */
-export const CHUNK_VERSION = 6;
+export const CHUNK_VERSION = 7;
+
+/**
+ * The version before the lettering column (docs/specs/free-text.md): 19 bytes a brick, the text's
+ * size in style's bits 3–4, read as version 7 of centred texts and no free text.
+ */
+export const CHUNK_VERSION_BEFORE_LETTERING = 6;
 
 /**
  * The version before the colours (docs/specs/diamond-and-colours.md): the same layout, its paint
@@ -57,7 +68,10 @@ export const CHUNK_VERSION_BEFORE_SHAPES = 3;
 export const CHUNK_HEADER_BYTES = 20;
 
 /** The size of one brick across the columns, its text aside. */
-export const CHUNK_BRICK_BYTES = 19;
+export const CHUNK_BRICK_BYTES = 20;
+
+/** One brick's bytes in the versions before the lettering column. */
+export const CHUNK_BRICK_BYTES_BEFORE_LETTERING = 19;
 
 /** The side of a cell, in board units. */
 export const CELL_SIZE = 2048;
@@ -102,6 +116,12 @@ const SHAPE_SHIFT = 5;
 const SHAPE_MASK = 0b11;
 const HAND_SIZED_BIT = 7;
 
+// The bits of `lettering`
+export const LETTERING_SIZE_MASK = 0b111;
+const ALIGN_SHIFT = 3;
+const ALIGN_MASK = 0b11;
+const FREE_TEXT_BIT = 5;
+
 // The byte offsets of the header's fields
 const VERSION_OFFSET = 4;
 const COUNT_OFFSET = 8;
@@ -117,7 +137,8 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
  * Usage:  a decoded chunk: its place and its columns, views on the encoded buffer but `id`, the
  * bricks' ids added up from their differences (in increasing order). Brick i lies
  * at chunk origin + cell origin + (x[i], y[i]) × CHUNK_STEP, of size (width[i], height[i]) ×
- * CHUNK_STEP; its text is textBytes from textOffsets[i] to textOffsets[i + 1].
+ * CHUNK_STEP; its text is textBytes from textOffsets[i] to textOffsets[i + 1]. `lettering` is a
+ * view on the buffer from version 7, and built from style for the versions before.
  */
 export interface Chunk {
   readonly cx: number;
@@ -132,6 +153,7 @@ export interface Chunk {
   readonly cell: Uint8Array<ArrayBuffer>;
   readonly fill: Uint8Array<ArrayBuffer>;
   readonly style: Uint8Array<ArrayBuffer>;
+  readonly lettering: Uint8Array<ArrayBuffer>;
   readonly textBytes: Uint8Array<ArrayBuffer>;
 }
 
@@ -193,6 +215,32 @@ export function styleParts(style: number): {
     textSize: (style >>> TEXT_SIZE_SHIFT) & TEXT_SIZE_MASK,
     shape: (style >>> SHAPE_SHIFT) & SHAPE_MASK,
     handSized: (style >>> HAND_SIZED_BIT) & 1,
+  };
+}
+
+/**
+ * letteringOf, letteringParts
+ *
+ * Usage:  a brick's text size, alignment and free-text flag packed in one byte, the chunk's
+ * `lettering` column (and the GPU instance's spare byte), and back.
+ */
+export function letteringOf(textSize: number, align: number, free: number): number {
+  return (
+    (textSize & LETTERING_SIZE_MASK) |
+    ((align & ALIGN_MASK) << ALIGN_SHIFT) |
+    ((free & 1) << FREE_TEXT_BIT)
+  );
+}
+
+export function letteringParts(lettering: number): {
+  textSize: number;
+  align: number;
+  free: number;
+} {
+  return {
+    textSize: lettering & LETTERING_SIZE_MASK,
+    align: (lettering >>> ALIGN_SHIFT) & ALIGN_MASK,
+    free: (lettering >>> FREE_TEXT_BIT) & 1,
   };
 }
 
@@ -267,6 +315,7 @@ export function encodeChunk(
     const border = at(bricks.border, i);
     const dashed = at(bricks.dashed, i);
     const textSize = at(bricks.textSize, i);
+    const align = at(bricks.align, i);
     const shape = at(bricks.shape, i);
     const handSized = at(bricks.handSized, i);
 
@@ -279,8 +328,8 @@ export function encodeChunk(
       throw new RangeError(`Brick ${String(i)}: no such fill, colour, border or dash.`);
     }
 
-    if (textSize >= TEXT_SIZES.length) {
-      throw new RangeError(`Brick ${String(i)}: no such text size.`);
+    if (textSize >= TEXT_SIZES.length || align > MAX_ALIGN) {
+      throw new RangeError(`Brick ${String(i)}: no such text size or alignment.`);
     }
 
     if (shape > MAX_SHAPE || handSized > 1) {
@@ -293,7 +342,11 @@ export function encodeChunk(
     chunk.width[i] = side(at(bricks.width, i), i);
     chunk.height[i] = side(at(bricks.height, i), i);
     chunk.fill[i] = paintOf(fill, color);
-    chunk.style[i] = styleOf(border, dashed, textSize, shape, handSized);
+    // A free text's style holds a rectangle (the shape's two bits are full): its lettering says
+    // it is one
+    const free = shape === SHAPE_TEXT ? 1 : 0;
+    chunk.style[i] = styleOf(border, dashed, 0, free ? 0 : shape, handSized);
+    chunk.lettering[i] = letteringOf(textSize, align, free);
     chunk.textOffsets[i] = offset;
     // i is within the texts (the loop's bound): the fallback is never taken
     /* v8 ignore next */
@@ -330,8 +383,11 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
   const version = header.getUint32(VERSION_OFFSET, true);
 
+  const lettered = version === CHUNK_VERSION;
+
   if (
-    version !== CHUNK_VERSION &&
+    !lettered &&
+    version !== CHUNK_VERSION_BEFORE_LETTERING &&
     version !== CHUNK_VERSION_BEFORE_COLORS &&
     version !== CHUNK_VERSION_BEFORE_HAND_SIZED &&
     version !== CHUNK_VERSION_BEFORE_SHAPES
@@ -340,7 +396,8 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
   }
 
   const count = header.getUint32(COUNT_OFFSET, true);
-  const fixed = CHUNK_HEADER_BYTES + count * CHUNK_BRICK_BYTES + 4;
+  const brickBytes = lettered ? CHUNK_BRICK_BYTES : CHUNK_BRICK_BYTES_BEFORE_LETTERING;
+  const fixed = CHUNK_HEADER_BYTES + count * brickBytes + 4;
 
   if (buffer.byteLength < fixed) {
     throw new RangeError(
@@ -362,6 +419,7 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
     header.getInt32(CY_OFFSET, true),
     count,
     textLength,
+    lettered,
   );
 }
 
@@ -380,7 +438,8 @@ export function chunkBricks(chunk: Chunk): Bricks {
 
   for (let i = 0; i < chunk.count; i++) {
     const cell = at(chunk.cell, i);
-    const { border, dashed, textSize, shape, handSized } = styleParts(at(chunk.style, i));
+    const { border, dashed, shape, handSized } = styleParts(at(chunk.style, i));
+    const { textSize, align, free } = letteringParts(at(chunk.lettering, i));
     bricks.x[i] = originX + (cell % CHUNK_CELLS) * CELL_SIZE + at(chunk.x, i) * CHUNK_STEP;
     bricks.y[i] =
       originY + Math.floor(cell / CHUNK_CELLS) * CELL_SIZE + at(chunk.y, i) * CHUNK_STEP;
@@ -392,7 +451,8 @@ export function chunkBricks(chunk: Chunk): Bricks {
     bricks.border[i] = border;
     bricks.dashed[i] = dashed;
     bricks.textSize[i] = textSize;
-    bricks.shape[i] = shape;
+    bricks.align[i] = align;
+    bricks.shape[i] = free ? SHAPE_TEXT : shape;
     bricks.handSized[i] = handSized;
   }
 
@@ -436,9 +496,10 @@ function steps(value: number, origin: number, index: number): number {
   return Math.min(Math.round(exact), CHUNK_STEPS - 1);
 }
 
-// A width or a height in steps, rounded; throws when not within a brick's limits
+// A width or a height in steps, rounded; throws when not within a brick's limits (a free text's
+// smallest: the changes hold a box to its own)
 function side(value: number, index: number): number {
-  if (!(value >= MIN_BRICK_SIDE && value <= MAX_BRICK_SIDE)) {
+  if (!(value >= MIN_TEXT_SIDE && value <= MAX_BRICK_SIDE)) {
     throw new RangeError(`Brick ${String(index)}: a side of ${String(value)} is out of range.`);
   }
 
@@ -452,13 +513,15 @@ function textOffsetsAt(count: number): number {
 }
 
 // The columns, as views on the buffer after the header: the ids' differences, then the uint16
-// ones, then the uint32 offsets, all aligned, then the uint8 ones and the texts; the ids added up
+// ones, then the uint32 offsets, all aligned, then the uint8 ones and the texts; the ids added up.
+// A chunk before the lettering column has its lettering built from its style: the size, centred
 function columns(
   buffer: ArrayBuffer,
   cx: number,
   cy: number,
   count: number,
   textLength: number,
+  lettered = true,
 ): Chunk {
   const id = new Uint32Array(count);
   const idSteps = new Uint32Array(buffer, CHUNK_HEADER_BYTES, count);
@@ -473,6 +536,19 @@ function columns(
   const offsets = textOffsetsAt(count);
   const narrow = (index: number): number => offsets + (count + 1) * 4 + index * count;
 
+  const style = new Uint8Array(buffer, narrow(2), count);
+  let lettering: Uint8Array<ArrayBuffer>;
+
+  if (lettered) {
+    lettering = new Uint8Array(buffer, narrow(3), count);
+  } else {
+    lettering = new Uint8Array(count);
+
+    for (let i = 0; i < count; i++) {
+      lettering[i] = letteringOf(styleParts(at(style, i)).textSize, ALIGN_CENTER, 0);
+    }
+  }
+
   return {
     cx,
     cy,
@@ -485,7 +561,8 @@ function columns(
     textOffsets: new Uint32Array(buffer, offsets, count + 1),
     cell: new Uint8Array(buffer, narrow(0), count),
     fill: new Uint8Array(buffer, narrow(1), count),
-    style: new Uint8Array(buffer, narrow(2), count),
-    textBytes: new Uint8Array(buffer, narrow(3), textLength),
+    style,
+    lettering,
+    textBytes: new Uint8Array(buffer, narrow(lettered ? 4 : 3), textLength),
   };
 }

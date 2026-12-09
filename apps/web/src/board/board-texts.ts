@@ -1,20 +1,29 @@
 // The bricks' texts on the board (docs/specs/brick.md, Front): glyphs instanced from one
 // distance-field font, drawn after the shapes and depth-tested against them, so a text shows only where its brick
 // is on top (depth.ts, board-glyphs.ts). A chunk's texts are built a cell at a time
-// (text-cells.ts), when the cell first comes into view close enough to read: as many cells as
-// fit in BUILD_BUDGET_MS of a frame, one at least, the rest the next frames. Each cell keeps its
-// texts in four layers, one a size, shown only while that size is readable (text-layout.ts): a
-// zoom changes which layers show, not one text. The cells out of view are freed when more than
+// (text-cells.ts), and in a cell a size at a time: a size's texts are laid out only once the
+// cell is in view and that size is readable, so a view far out where only titles can be read
+// (docs/specs/free-text.md) lays out the titles alone. As many as fit in BUILD_BUDGET_MS of a
+// frame, one at least, the rest the next frames. Each cell keeps its texts in eight layers, one a
+// size, shown only while that size is readable (text-layout.ts): a zoom changes which layers
+// show, and builds the layers it makes readable, not one text again. The cells out of view are freed when more than
 // KEPT_CELLS are built. A baked brick hidden by the live layer (its size zero) has no text here;
 // the live layer's texts are laid out apart, a brick's glyphs kept while its text, size and
 // width do not change, so a brick dragged costs a copy of its glyphs a frame, not a layout
 // (docs/specs/live-layer.md).
-import { CHUNK_SIZE, styleParts } from '@applied/contracts/chunk';
+import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { Container, type Geometry, type Mesh, type Shader } from 'pixi.js';
 import { createGlyphMesh, createGlyphsKit, setGlyphs, type GlyphsKit } from './board-glyphs.js';
 import type { BrickFont } from './brick-font.js';
-import { textAt, type TextBlock } from './chunk-load.js';
-import { chunkKey, colorAt, INSTANCE_BYTES, STYLE_OFFSET } from './gpu-layout.js';
+import { hasText, textAt, type TextBlock } from './chunk-load.js';
+import {
+  chunkKey,
+  colorAt,
+  INSTANCE_BYTES,
+  letteringAt,
+  shapeAt,
+  textSizeAt,
+} from './gpu-layout.js';
 import type { Place } from './levels.js';
 import type { Rect } from './rect.js';
 import { cellInView, textCells } from './text-cells.js';
@@ -28,9 +37,10 @@ const BUILD_BUDGET_MS = 4;
 // The cells kept built while out of view, for a view that comes back
 const KEPT_CELLS = 64;
 
-// The text sizes, S to XL; the largest is read first as the view zooms in
-const SIZES = [0, 1, 2, 3];
-const LARGEST = 3;
+// The text sizes, S to Display (docs/specs/free-text.md); the largest is read first as the view
+// zooms in
+const SIZES = [0, 1, 2, 3, 4, 5, 6, 7];
+const LARGEST = 7;
 
 // A chunk's texts: its instances and texts as they arrived, its cells once first needed, and
 // the cells built
@@ -39,15 +49,40 @@ interface ChunkTexts {
   instances: ArrayBuffer;
   texts: TextBlock;
   orderBase: number;
-  cells: Map<number, number[]> | undefined;
+  // Its texts by cell, a map a size, made once that size is first readable in view
+  cells: (Map<number, number[]> | undefined)[];
   built: Map<number, BuiltCell>;
+  // The largest size of its texts (NO_TEXT for none): out of view until that size is readable
+  largest: number;
 }
 
-// A built cell: a layer a size and how many texts each holds, its meshes, and the frame it was
-// last in view
+// The largest size of a chunk or board with no text
+const NO_TEXT = -1;
+
+// The largest size of the chunk's texts, or NO_TEXT
+function largestSize(instances: ArrayBuffer, texts: TextBlock): number {
+  const bytes = new Uint8Array(instances);
+  let largest = NO_TEXT;
+
+  for (let i = 0; i < texts.offsets.length - 1; i++) {
+    if (hasText(texts, i)) {
+      largest = Math.max(largest, textSizeAt(bytes, i));
+    }
+  }
+
+  return largest;
+}
+
+// Whether a text of the largest size given may be read at this scale; never with no text
+function readableUpTo(largest: number, scale: number): boolean {
+  return largest !== NO_TEXT && readable(largest, scale);
+}
+
+// A cell met: a layer a size, whether it is built and how many texts it holds, its meshes, and
+// the frame it was last in view
 interface BuiltCell {
   container: Container;
-  sizes: { layer: Container; count: number }[];
+  sizes: { layer: Container; built: boolean; count: number }[];
   meshes: Mesh<Geometry, Shader>[];
   seen: number;
 }
@@ -76,6 +111,9 @@ export class BoardTexts {
   private readonly chunks = new Map<string, ChunkTexts>();
   private builtCells = 0;
   private frame = 0;
+  // The largest size of the board's texts: a board without titles wants no text, nor its font,
+  // before its own sizes are readable
+  private largest = NO_TEXT;
   // The live layer's texts: a layer a size, its mesh once it has glyphs, and each brick's glyphs
   // around its centre, by what they depend on
   private readonly live = new Container();
@@ -93,7 +131,7 @@ export class BoardTexts {
   }
   /** Whether a text may be read at this scale: the font is needed from then on. */
   wanted(scale: number): boolean {
-    return readable(LARGEST, scale);
+    return readableUpTo(this.largest, scale);
   }
 
   /** The font, once it is ready: no text is drawn before. */
@@ -119,9 +157,20 @@ export class BoardTexts {
       instances,
       texts,
       orderBase,
-      cells: undefined,
+      cells: SIZES.map(() => undefined),
       built: new Map(),
+      largest: largestSize(instances, texts),
     });
+    this.findLargest();
+  }
+
+  // The board's largest size, from its chunks'
+  private findLargest(): void {
+    this.largest = NO_TEXT;
+
+    for (const chunk of this.chunks.values()) {
+      this.largest = Math.max(this.largest, chunk.largest);
+    }
   }
 
   /**
@@ -140,6 +189,7 @@ export class BoardTexts {
     this.freeChunkCells(chunk);
     chunk.container.destroy({ children: true });
     this.chunks.delete(key);
+    this.findLargest();
   }
 
   /**
@@ -238,7 +288,7 @@ export class BoardTexts {
 
     const { font, kit } = this;
 
-    if (!font || !kit || !readable(LARGEST, scale)) {
+    if (!font || !kit || !readableUpTo(this.largest, scale)) {
       return { drawn: 0, pending: false };
     }
 
@@ -250,12 +300,12 @@ export class BoardTexts {
     for (const { cx, cy } of drawn) {
       const chunk = this.chunks.get(chunkKey(cx, cy));
 
-      if (!chunk) {
+      // No size of its readable: not one cell of it is looked at
+      if (!chunk || !readableUpTo(chunk.largest, scale)) {
         continue;
       }
 
       place(chunk.container, cx, cy);
-      chunk.cells ??= textCells(chunk.instances, chunk.texts);
       const local = {
         minX: view.minX - cx * CHUNK_SIZE,
         minY: view.minY - cy * CHUNK_SIZE,
@@ -263,26 +313,55 @@ export class BoardTexts {
         maxY: view.maxY - cy * CHUNK_SIZE,
       };
 
-      for (const [index, bricks] of chunk.cells) {
-        if (!cellInView(index, local)) {
-          continue;
+      // The sizes readable now, the largest first: a size's cells are made, then its texts built
+      // in each cell in view, the frame's budget allowing
+      for (let size = chunk.largest; size >= 0 && readable(size, scale); size--) {
+        let cells = chunk.cells[size];
+
+        if (!cells) {
+          if (built > 0 && performance.now() > deadline) {
+            pending = true;
+            break;
+          }
+
+          cells = textCells(chunk.instances, chunk.texts, size);
+          chunk.cells[size] = cells;
+          built += 1;
         }
 
-        let cell = chunk.built.get(index);
+        for (const [index, bricks] of cells) {
+          if (!cellInView(index, local)) {
+            continue;
+          }
 
-        if (!cell) {
+          let cell = chunk.built.get(index);
+
+          if (!cell) {
+            cell = this.meetCell(chunk);
+            chunk.built.set(index, cell);
+          }
+
+          cell.seen = this.frame;
+          const layer = cell.sizes[size];
+
+          if (!layer || layer.built) {
+            continue;
+          }
+
           if (built > 0 && performance.now() > deadline) {
             pending = true;
             continue;
           }
 
-          cell = this.buildCell(chunk, bricks, font, kit);
-          chunk.built.set(index, cell);
+          this.buildSize(chunk, cell, size, bricks, font, kit);
           built += 1;
         }
+      }
 
-        cell.seen = this.frame;
-        shown += this.showSizes(cell, scale);
+      for (const cell of chunk.built.values()) {
+        if (cell.seen === this.frame) {
+          shown += this.showSizes(cell, scale);
+        }
       }
 
       for (const cell of chunk.built.values()) {
@@ -295,18 +374,31 @@ export class BoardTexts {
     return { drawn: shown, pending };
   }
 
-  // A cell's texts, each laid out in its brick and centred on it, its glyphs in the layer of its
-  // size: one mesh a size
-  private buildCell(
+  // A cell met in view: an empty layer a size, built when that size is readable
+  private meetCell(chunk: ChunkTexts): BuiltCell {
+    const container = new Container();
+    const sizes = SIZES.map(() => ({ layer: new Container(), built: false, count: 0 }));
+    container.addChild(...sizes.map(({ layer }) => layer));
+    chunk.container.addChild(container);
+    this.builtCells += 1;
+
+    return { container, sizes, meshes: [], seen: this.frame };
+  }
+
+  // A cell's texts of one size, each laid out in its brick, its glyphs in that size's layer: one
+  // mesh a size
+  private buildSize(
     chunk: ChunkTexts,
-    bricks: number[],
+    cell: BuiltCell,
+    size: number,
+    bricks: readonly number[],
     font: BrickFont,
     kit: GlyphsKit,
-  ): BuiltCell {
+  ): void {
     const floats = new Float32Array(chunk.instances);
     const bytes = new Uint8Array(chunk.instances);
-    const glyphs = SIZES.map((): number[] => []);
-    const counts = SIZES.map(() => 0);
+    const out: number[] = [];
+    let count = 0;
 
     for (const i of bricks) {
       const at = (i * INSTANCE_BYTES) / 4;
@@ -316,57 +408,53 @@ export class BoardTexts {
         continue;
       }
 
-      const { textSize, shape } = styleParts(bytes[i * INSTANCE_BYTES + STYLE_OFFSET] ?? 0);
       const layout = layoutText(
         textAt(chunk.texts, i),
-        textSize,
+        size,
         width,
         height,
         font.measure,
-        shape,
+        shapeAt(bytes, i),
+        letteringAt(bytes, i).align,
       );
-      const out = glyphs[textSize];
 
-      if (layout.lines.length === 0 || !out) {
+      if (layout.lines.length === 0) {
         continue;
       }
 
       const rank = chunk.orderBase + i;
 
-      const color = colorAt(bytes, i);
-
-      if (writeGlyphs(out, layout, x + width / 2, y + height / 2, rank, font, color) > 0) {
-        counts[textSize] = (counts[textSize] ?? 0) + 1;
+      if (
+        writeGlyphs(out, layout, x + width / 2, y + height / 2, rank, font, colorAt(bytes, i)) > 0
+      ) {
+        count += 1;
       }
     }
 
-    const container = new Container();
-    const meshes: Mesh<Geometry, Shader>[] = [];
-    const sizes = glyphs.map((list, size) => {
-      const layer = new Container();
+    const layer = cell.sizes[size];
 
-      if (list.length > 0) {
-        const mesh = createGlyphMesh(kit, font.atlas, Float32Array.from(list));
-        meshes.push(mesh);
-        layer.addChild(mesh);
-      }
+    // A size of the cell's: always there
+    /* v8 ignore next 3 */
+    if (!layer) {
+      return;
+    }
 
-      return { layer, count: counts[size] ?? 0 };
-    });
+    layer.built = true;
+    layer.count = count;
 
-    container.addChild(...sizes.map(({ layer }) => layer));
-    chunk.container.addChild(container);
-    this.builtCells += 1;
-
-    return { container, sizes, meshes, seen: this.frame };
+    if (out.length > 0) {
+      const mesh = createGlyphMesh(kit, font.atlas, Float32Array.from(out));
+      cell.meshes.push(mesh);
+      layer.layer.addChild(mesh);
+    }
   }
 
   // Shows the sizes readable at this scale; returns the texts shown
   private showSizes(cell: BuiltCell, scale: number): number {
     let shown = 0;
 
-    cell.sizes.forEach(({ layer, count }, size) => {
-      layer.visible = readable(size, scale);
+    cell.sizes.forEach(({ layer, built, count }, size) => {
+      layer.visible = built && readable(size, scale);
       shown += layer.visible ? count : 0;
     });
 
@@ -387,7 +475,7 @@ export class BoardTexts {
         continue;
       }
 
-      const key = `${String(fields.textSize)}|${String(fields.shape)}|${String(fields.width)}|${String(fields.height)}|${fields.text}`;
+      const key = `${String(fields.textSize)}|${String(fields.align)}|${String(fields.shape)}|${String(fields.width)}|${String(fields.height)}|${fields.text}`;
       let glyphs = this.liveGlyphs.get(key) ?? kept.get(key);
 
       if (!glyphs) {
@@ -399,6 +487,7 @@ export class BoardTexts {
           fields.height,
           font.measure,
           fields.shape,
+          fields.align,
         );
         writeGlyphs(out, layout, 0, 0, 0, font);
         glyphs = { size: fields.textSize, glyphs: Float32Array.from(out) };

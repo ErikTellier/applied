@@ -12,6 +12,7 @@ import {
   SHAPE_ELLIPSE,
   SHAPE_NOTE,
   SHAPE_RECTANGLE,
+  SHAPE_TEXT,
 } from '@applied/contracts/brick';
 import { attachControls, type KeyInput } from './board-controls.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
@@ -61,21 +62,26 @@ const TOOL_KEYS: Record<string, Tool> = {
   o: 'ellipse',
   d: 'diamond',
   n: 'note',
+  t: 'text',
   a: 'arrow',
   l: 'line',
 };
 
-// Whether a tool draws a brick (a rectangle, an ellipse, a diamond or a note), and which shape
+// Whether a tool draws a brick (a rectangle, an ellipse, a diamond, a note or a free text), and
+// which shape
 const drawsBricks = (tool: Tool): boolean =>
-  tool === 'rectangle' || tool === 'ellipse' || tool === 'diamond' || tool === 'note';
-const shapeOf = (tool: Tool): number =>
-  tool === 'ellipse'
-    ? SHAPE_ELLIPSE
-    : tool === 'diamond'
-      ? SHAPE_DIAMOND
-      : tool === 'note'
-        ? SHAPE_NOTE
-        : SHAPE_RECTANGLE;
+  tool === 'rectangle' ||
+  tool === 'ellipse' ||
+  tool === 'diamond' ||
+  tool === 'note' ||
+  tool === 'text';
+const TOOL_SHAPES: Partial<Record<Tool, number>> = {
+  ellipse: SHAPE_ELLIPSE,
+  diamond: SHAPE_DIAMOND,
+  note: SHAPE_NOTE,
+  text: SHAPE_TEXT,
+};
+const shapeOf = (tool: Tool): number => TOOL_SHAPES[tool] ?? SHAPE_RECTANGLE;
 
 // Whether a tool draws an arrow or a line
 const drawsArrows = (tool: Tool): boolean => tool === 'arrow' || tool === 'line';
@@ -326,6 +332,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
             property === 'border' ||
             property === 'dashed' ||
             property === 'textSize' ||
+            property === 'align' ||
             property === 'shape'
           ? inspectorEdits(picked(), property, value, renderer.measure)
           : arrowInspectorEdits(pickedArrows(), property, value);
@@ -372,7 +379,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     moved();
   };
 
-  // A brick drawn with the Rectangle, Ellipse or Note tool: created, selected alone, its text open
+  // A brick drawn with a shape's tool or the Text tool: created, selected alone, its text open. A
+  // free text's creation and its writing are one step of the history, so one left empty, removed
+  // when its text closes, leaves no step (docs/specs/free-text.md)
   const create = (released: PointerInput): void => {
     const brick = creation.release(released);
 
@@ -382,10 +391,15 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     const ref = nextRef();
 
+    if (brick.shape === SHAPE_TEXT) {
+      history.begin();
+    }
+
     try {
       history.apply([{ op: 'create', ref, brick }]);
     } catch {
       // Out of the board's extent: nothing created
+      history.end();
       return;
     }
 

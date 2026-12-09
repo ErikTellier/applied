@@ -4,13 +4,17 @@
 // board and a legend of every shape and link), each drawn with what the tools draw today, aligned
 // on a grid. It is the board to look at a feature on, so it grows with them: when a shape or a
 // link's look lands (the diamond, curves, colours), the panels that want it take it, as the
-// comments marked "Later" say.
+// comments marked "Later" say. The board's and the panels' titles, the groups' headings and the
+// side notes are free texts (docs/specs/free-text.md).
 
 use applied_contracts::arrow::{
     ARROW_TEXT_SIZE, ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_END, HEAD_START,
     LABEL_MIDDLE, SIDE_E, SIDE_N, SIDE_S, SIDE_W,
 };
-use applied_contracts::brick::{Bricks, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_RECTANGLE};
+use applied_contracts::brick::{
+    ALIGN_CENTER, ALIGN_LEFT, Bricks, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_RECTANGLE,
+    SHAPE_TEXT, TEXT_SIZES,
+};
 
 // The fills, by their index in BRICK_FILLS
 const WHITE: u8 = 0;
@@ -46,6 +50,10 @@ const S: u8 = 0;
 const M: u8 = 1;
 const L: u8 = 2;
 const XL: u8 = 3;
+const H3: u8 = 4;
+const H2: u8 = 5;
+const H1: u8 = 6;
+const DISPLAY: u8 = 7;
 
 // The panels: each the same size, four a row, a gap between them
 const PANEL_WIDTH: f64 = 1600.0;
@@ -53,9 +61,14 @@ const PANEL_HEIGHT: f64 = 1400.0;
 const PANEL_GAP: f64 = 200.0;
 const PANELS_A_ROW: usize = 4;
 
-// A title's box: as wide as its text needs at its size, about
-const TITLE_CHAR_WIDTH: f64 = 0.56;
-const TITLE_PADDING: f64 = 48.0;
+// A free text's box: as wide as its text needs at its size, a little more so it never wraps, and
+// as high as its line, with the front's padding (text-layout.ts)
+const TITLE_CHAR_WIDTH: f64 = 0.62;
+const FREE_TEXT_PADDING: f64 = 4.0;
+const LINE_HEIGHT_RATIO: f64 = 20.0 / 14.0;
+
+// Where the board's title lies, above the panels
+const BOARD_TITLE_Y: f64 = -220.0;
 
 /// Diagrams
 ///
@@ -67,8 +80,7 @@ pub struct Diagrams {
     pub containers: Vec<bool>,
 }
 
-/// The board's title, in place of a heading drawn on it: the gallery is too wide for a text
-/// of the largest size to read as one.
+/// The board's title, drawn above the panels too, in the largest size.
 pub const DIAGRAMS_TITLE: &str = "Diagram gallery";
 
 /// diagram_board
@@ -77,6 +89,8 @@ pub const DIAGRAMS_TITLE: &str = "Diagram gallery";
 /// Purpose: a board that looks like the work people do on it, to see a feature in use
 pub fn diagram_board() -> Diagrams {
     let mut sheet = Sheet::new();
+    sheet.origin = (0.0, BOARD_TITLE_Y);
+    sheet.title(0.0, 0.0, DIAGRAMS_TITLE, DISPLAY);
 
     let panels: [(&str, Draw); 8] = [
         ("Checkout flow", checkout_flow),
@@ -115,6 +129,7 @@ struct Look {
     border: u8,
     dashed: bool,
     text_size: u8,
+    align: u8,
     shape: u8,
     color: u8,
 }
@@ -124,7 +139,19 @@ const BOX: Look = Look {
     border: THIN,
     dashed: false,
     text_size: M,
+    align: ALIGN_CENTER,
     shape: SHAPE_RECTANGLE,
+    color: colour::INK,
+};
+
+// A free text: no fill, no border, left-aligned
+const TEXT: Look = Look {
+    fill: WHITE,
+    border: NO_BORDER,
+    dashed: false,
+    text_size: M,
+    align: ALIGN_LEFT,
+    shape: SHAPE_TEXT,
     color: colour::INK,
 };
 
@@ -164,6 +191,13 @@ impl Look {
 
     const fn color(self, color: u8) -> Self {
         Self { color, ..self }
+    }
+
+    const fn left(self) -> Self {
+        Self {
+            align: ALIGN_LEFT,
+            ..self
+        }
     }
 
     const fn note(self) -> Self {
@@ -317,6 +351,7 @@ impl Sheet {
         bricks.border.push(look.border);
         bricks.dashed.push(u8::from(look.dashed));
         bricks.text_size.push(look.text_size);
+        bricks.align.push(look.align);
         bricks.shape.push(look.shape);
         bricks.color.push(look.color);
         bricks.hand_sized.push(u8::from(container));
@@ -326,19 +361,27 @@ impl Sheet {
         bricks.len() - 1
     }
 
-    // A title on a container, at its top left, as wide as its text
-    fn title(&mut self, x: f64, y: f64, text: &str, size: u8, fill: u8) {
-        let points = [12.0, 14.0, 18.0, 24.0][usize::from(size)];
-        let width = text.chars().count() as f64 * points * TITLE_CHAR_WIDTH + TITLE_PADDING;
-        let look = BOX.fill(fill).border(NO_BORDER).size(size);
-        self.container(x, y, width, points * 2.6, text, look);
+    // A title, a free text of one line at (x, y), as wide as its text
+    fn title(&mut self, x: f64, y: f64, text: &str, size: u8) {
+        let points = TEXT_SIZES[usize::from(size)];
+        let width =
+            text.chars().count() as f64 * points * TITLE_CHAR_WIDTH + 4.0 * FREE_TEXT_PADDING;
+        let height = points * LINE_HEIGHT_RATIO + 2.0 * FREE_TEXT_PADDING;
+        self.container(x, y, width, height, text, TEXT.size(size));
+    }
+
+    // A side note: a free text of `lines` lines, `width` wide
+    fn aside(&mut self, x: f64, y: f64, width: f64, lines: f64, text: &str, look: Look) -> usize {
+        let points = TEXT_SIZES[usize::from(look.text_size)];
+        let height = lines * points * LINE_HEIGHT_RATIO + 2.0 * FREE_TEXT_PADDING;
+        self.add(x, y, width, height, text, look)
     }
 
     // The panel's ground and its title
     fn panel(&mut self, title: &str) {
         let look = BOX.fill(GREY).border(NO_BORDER);
         self.container(0.0, 0.0, PANEL_WIDTH, PANEL_HEIGHT, "", look);
-        self.title(40.0, 32.0, title, XL, GREY);
+        self.title(40.0, 32.0, title, H3);
     }
 
     // A link from a brick's side to another's
@@ -485,6 +528,14 @@ fn checkout_flow(sheet: &mut Sheet) {
     sheet.link(s(order), n(email), arrow());
     sheet.link(s(email), n(done), arrow().thick());
     sheet.link(e(guest), w(signed_in), line().dashed());
+    sheet.aside(
+        100.0,
+        612.0,
+        420.0,
+        2.0,
+        "Card details never reach our servers: the payment provider keeps them.",
+        TEXT.size(S).color(colour::GREY),
+    );
 }
 
 // Clients through a gateway to the services, each on its stores, events on a bus; the groups'
@@ -494,13 +545,13 @@ fn architecture(sheet: &mut Sheet) {
     let group = BOX.dashed().color(colour::GREY);
     let external = BOX.dashed().color(colour::VIOLET);
     sheet.container(60.0, 170.0, 340.0, 1060.0, "", group);
-    sheet.title(80.0, 186.0, "Clients", L, WHITE);
+    sheet.title(80.0, 186.0, "Clients", L);
     sheet.container(440.0, 170.0, 320.0, 1060.0, "", group);
-    sheet.title(460.0, 186.0, "Edge", L, WHITE);
+    sheet.title(460.0, 186.0, "Edge", L);
     sheet.container(800.0, 170.0, 380.0, 1060.0, "", group);
-    sheet.title(820.0, 186.0, "Services", L, WHITE);
+    sheet.title(820.0, 186.0, "Services", L);
     sheet.container(1220.0, 170.0, 320.0, 1060.0, "", group);
-    sheet.title(1240.0, 186.0, "Data", L, WHITE);
+    sheet.title(1240.0, 186.0, "Data", L);
 
     let client = BOX.fill(BLUE);
     let web = sheet.add(110.0, 440.0, 240.0, 72.0, "Web app", client);
@@ -754,7 +805,7 @@ fn launch_mind_map(sheet: &mut Sheet) {
 
 // The shop's entities and how many of each the others hold
 fn data_model(sheet: &mut Sheet) {
-    let entity = BOX.border(THICK).size(M);
+    let entity = BOX.border(THICK).size(M).left();
     let mut add = |x: f64, y: f64, text: &str, fill: u8| {
         sheet.add(x, y, 300.0, 140.0, text, entity.fill(fill))
     };
@@ -831,7 +882,7 @@ fn sprint_board(sheet: &mut Sheet) {
     for (i, (title, notes)) in columns.into_iter().enumerate() {
         let x = 80.0 + i as f64 * 500.0;
         sheet.container(x, 170.0, 440.0, 1160.0, "", BOX.border(NO_BORDER));
-        sheet.title(x + 20.0, 186.0, title, L, WHITE);
+        sheet.title(x + 20.0, 186.0, title, XL);
         let look = if i == 2 {
             BOX.note().fill(GREEN)
         } else {
@@ -857,19 +908,19 @@ fn sprint_board(sheet: &mut Sheet) {
 fn legend(sheet: &mut Sheet) {
     let caption = BOX.border(NO_BORDER).fill(GREY);
 
-    sheet.title(60.0, 150.0, "Shapes", L, GREY);
+    sheet.title(60.0, 150.0, "Shapes", L);
     sheet.add(60.0, 220.0, 170.0, 90.0, "Rectangle", BOX);
     sheet.add(260.0, 220.0, 170.0, 90.0, "Ellipse", BOX.ellipse());
     sheet.add(460.0, 220.0, 170.0, 90.0, "Diamond", BOX.diamond());
     sheet.add(660.0, 220.0, 170.0, 90.0, "Note", BOX.note());
 
-    sheet.title(860.0, 150.0, "Borders", L, GREY);
+    sheet.title(860.0, 150.0, "Borders", L);
     sheet.add(860.0, 220.0, 150.0, 90.0, "None", BOX.border(NO_BORDER));
     sheet.add(1040.0, 220.0, 150.0, 90.0, "Thin", BOX);
     sheet.add(1220.0, 220.0, 150.0, 90.0, "Thick", BOX.border(THICK));
     sheet.add(1400.0, 220.0, 150.0, 90.0, "Dashed", BOX.dashed());
 
-    sheet.title(60.0, 380.0, "Fills", L, GREY);
+    sheet.title(60.0, 380.0, "Fills", L);
     let fills = [
         "White", "Grey", "Blue", "Green", "Yellow", "Orange", "Pink", "Violet",
     ];
@@ -885,7 +936,7 @@ fn legend(sheet: &mut Sheet) {
         );
     }
 
-    sheet.title(60.0, 600.0, "Colours", L, GREY);
+    sheet.title(60.0, 600.0, "Colours", L);
     let colours = [
         "Ink", "Grey", "Blue", "Green", "Amber", "Orange", "Red", "Violet",
     ];
@@ -901,22 +952,28 @@ fn legend(sheet: &mut Sheet) {
         );
     }
 
-    sheet.title(60.0, 800.0, "Text sizes", L, GREY);
-    for (i, name) in ["Small", "Medium", "Large", "Extra large"]
+    sheet.title(60.0, 800.0, "Text sizes, alignments and free text", L);
+    let aligned = [BOX.left(), BOX, BOX.left(), BOX];
+
+    for (i, name) in ["Small, left", "Medium", "Large, left", "Extra large"]
         .into_iter()
         .enumerate()
     {
         sheet.add(
-            60.0 + i as f64 * 300.0,
+            60.0 + i as f64 * 200.0,
             866.0,
-            260.0,
+            180.0,
             72.0,
             name,
-            BOX.size(i as u8),
+            aligned[i].size(i as u8),
         );
     }
 
-    sheet.title(60.0, 990.0, "Links", L, GREY);
+    sheet.title(860.0, 880.0, "H3", H3);
+    sheet.title(980.0, 870.0, "H2", H2);
+    sheet.title(1130.0, 858.0, "H1", H1);
+
+    sheet.title(60.0, 990.0, "Links", L);
     let links: [(&str, Link); 8] = [
         ("Arrow", arrow()),
         ("Line", line()),
@@ -952,7 +1009,7 @@ fn legend(sheet: &mut Sheet) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use applied_contracts::brick::{MAX_BRICK_SIDE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE};
+    use applied_contracts::brick::{MAX_BRICK_SIDE, MAX_TEXT_LENGTH, MIN_TEXT_SIDE};
 
     #[test]
     fn draws_the_same_gallery_every_time() {
@@ -972,11 +1029,20 @@ mod tests {
         for i in 0..bricks.len() {
             for side in [bricks.width[i], bricks.height[i]] {
                 assert!(
-                    (MIN_BRICK_SIDE as f32..=MAX_BRICK_SIDE as f32).contains(&side),
+                    (MIN_TEXT_SIDE as f32..=MAX_BRICK_SIDE as f32).contains(&side),
                     "brick {i}: {side}"
                 );
             }
             assert!(bricks.text[i].chars().count() <= MAX_TEXT_LENGTH);
+            // A free text has no fill and no border; a box is 40 units a side at least
+            if bricks.shape[i] == SHAPE_TEXT {
+                assert_eq!((bricks.fill[i], bricks.border[i]), (0, 0), "brick {i}");
+            } else {
+                assert!(
+                    bricks.width[i] >= 40.0 && bricks.height[i] >= 40.0,
+                    "brick {i}"
+                );
+            }
         }
 
         for arrow in &board.arrows {

@@ -21,6 +21,7 @@ const brick = (x: number): BrickFields => ({
   dashed: false,
   text: '',
   textSize: 1,
+  align: 0,
   shape: 0,
   handSized: false,
   color: 0,

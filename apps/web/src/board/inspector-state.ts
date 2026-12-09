@@ -2,7 +2,7 @@
 // selected, their count and name, and for each property the value they all have, or `mixed`. A
 // pure function, compared by value: a move or a resize of the bricks changes nothing of it.
 import { HEAD_END, HEAD_START } from '@applied/contracts/arrow';
-import { SHAPE_NOTE } from '@applied/contracts/brick';
+import { SHAPE_NOTE, SHAPE_TEXT } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import type { PageArrow } from './arrows.js';
 
@@ -16,11 +16,13 @@ export type Common<T> = T | 'mixed';
  * Fields:
  *   - count:     the bricks selected
  *   - name:      the first line of the text of the one brick, "" for none; undefined for several
- *   - fill, border, dashed, textSize: each property's common value, or 'mixed'
+ *   - fill, border, dashed, textSize, align: each property's common value, or 'mixed'
  *   - color:     the colour every brick and arrow selected has, or 'mixed'
  *                (docs/specs/diamond-and-colours.md)
  *   - shape:     their common shape (SHAPE_RECTANGLE to SHAPE_DIAMOND), or 'mixed' (docs/specs/ellipse.md)
  *   - notes:     whether some brick is a note, which keeps its shape (the Shape row then hidden)
+ *   - texts:     whether every brick is a free text, which has no fill, border nor shape
+ *                (docs/specs/free-text.md: those sections then hidden)
  *   - bordered:  whether some brick has a border (the style then applies)
  */
 export interface InspectorState {
@@ -31,8 +33,10 @@ export interface InspectorState {
   border: Common<number>;
   dashed: Common<boolean>;
   textSize: Common<number>;
+  align: Common<number>;
   shape: Common<number>;
   notes: boolean;
+  texts: boolean;
   bordered: boolean;
 }
 
@@ -65,8 +69,10 @@ export function inspectorStateOf(
     border: common(bricks.map((brick) => brick.border)),
     dashed: common(bricks.map((brick) => brick.dashed)),
     textSize: common(bricks.map((brick) => brick.textSize)),
+    align: common(bricks.map((brick) => brick.align)),
     shape: common(bricks.map((brick) => brick.shape)),
     notes: bricks.some((brick) => brick.shape === SHAPE_NOTE),
+    texts: bricks.every((brick) => brick.shape === SHAPE_TEXT),
     bordered: bricks.some((brick) => brick.border > 0),
   };
 }
@@ -166,9 +172,11 @@ export function sameInspectorState(
     a.color === b.color &&
     a.shape === b.shape &&
     a.notes === b.notes &&
+    a.texts === b.texts &&
     a.border === b.border &&
     a.dashed === b.dashed &&
     a.textSize === b.textSize &&
+    a.align === b.align &&
     a.bordered === b.bordered
   );
 }

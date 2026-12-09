@@ -9,8 +9,9 @@ use crate::arrow::{
     LABEL_MIDDLE, MAX_BENDS, SIDE_W,
 };
 use crate::brick::{
-    BORDER_THICK, BRICK_COLORS, BRICK_FILLS, MAX_BRICK_SIDE, MAX_SHAPE, MAX_TEXT_LENGTH,
-    MIN_BRICK_SIDE, SHAPE_RECTANGLE, TEXT_SIZES,
+    BORDER_THICK, BRICK_COLORS, BRICK_FILLS, MAX_ALIGN, MAX_BRICK_SIDE, MAX_LABEL_TEXT_SIZE,
+    MAX_SHAPE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE, MIN_TEXT_SIDE, SHAPE_RECTANGLE, SHAPE_TEXT,
+    TEXT_SIZES,
 };
 use crate::chunk::CHUNK_STEP;
 use crate::numbers::js_round;
@@ -36,8 +37,34 @@ pub struct BrickFields {
     pub dashed: bool,
     pub text: String,
     pub text_size: u8,
+    pub align: u8,
     pub shape: u8,
     pub hand_sized: bool,
+}
+
+/// brick_rule
+///
+/// Args:    brick: a brick as created, or as stored once updated; was: its shape before the
+///          update, none for a create
+/// Returns: why it breaks a rule no field alone can say (docs/specs/free-text.md), or none: a
+/// free text has no fill and no border; a box is MIN_BRICK_SIDE a side at least, only a free text
+/// goes down to MIN_TEXT_SIDE; a free text never becomes a shape, nor a shape a free text
+pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> {
+    let free = brick.shape == SHAPE_TEXT;
+
+    if was.is_some_and(|was| (was == SHAPE_TEXT) != free) {
+        return Some("a free text cannot become a shape, nor a shape a free text");
+    }
+
+    if free && (brick.fill != 0 || brick.border != 0) {
+        return Some("a free text has no fill and no border");
+    }
+
+    if !free && (brick.width < MIN_BRICK_SIDE || brick.height < MIN_BRICK_SIDE) {
+        return Some("a side under 40 is for a free text alone");
+    }
+
+    None
 }
 
 /// BrickPatch
@@ -55,6 +82,7 @@ pub struct BrickPatch {
     pub dashed: Option<bool>,
     pub text: Option<String>,
     pub text_size: Option<u8>,
+    pub align: Option<u8>,
     pub shape: Option<u8>,
     pub hand_sized: Option<bool>,
 }
@@ -199,7 +227,7 @@ fn parse_change(change: &Value, path: &str) -> Checked<BoardChange> {
     }
 }
 
-const BRICK_FIELDS: [&str; 12] = [
+const BRICK_FIELDS: [&str; 13] = [
     "x",
     "y",
     "width",
@@ -209,6 +237,7 @@ const BRICK_FIELDS: [&str; 12] = [
     "dashed",
     "text",
     "textSize",
+    "align",
     "shape",
     "color",
     "handSized",
@@ -235,8 +264,9 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
         let Some(field) = record.get(name) else {
             // A create without a shape makes a rectangle, as every brick was before ellipses; one
             // without the hand-sized flag follows its text (docs/specs/note.md); one without a
-            // colour is Ink (docs/specs/diamond-and-colours.md)
-            if all && name != "shape" && name != "handSized" && name != "color" {
+            // colour is Ink (docs/specs/diamond-and-colours.md); one without an alignment is
+            // centred (docs/specs/free-text.md)
+            if all && name != "shape" && name != "handSized" && name != "color" && name != "align" {
                 return refuse(&format!("{path}.{name}"), "missing");
             }
 
@@ -248,8 +278,8 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
         match name {
             "x" => patch.x = Some(rounded(field, &at, -BOARD_EXTENT, extent)?),
             "y" => patch.y = Some(rounded(field, &at, -BOARD_EXTENT, extent)?),
-            "width" => patch.width = Some(rounded(field, &at, MIN_BRICK_SIDE, MAX_BRICK_SIDE)?),
-            "height" => patch.height = Some(rounded(field, &at, MIN_BRICK_SIDE, MAX_BRICK_SIDE)?),
+            "width" => patch.width = Some(rounded(field, &at, MIN_TEXT_SIDE, MAX_BRICK_SIDE)?),
+            "height" => patch.height = Some(rounded(field, &at, MIN_TEXT_SIDE, MAX_BRICK_SIDE)?),
             "fill" => patch.fill = Some(integer(field, &at, BRICK_FILLS.len() as u8 - 1)?),
             "border" => patch.border = Some(integer(field, &at, BORDER_THICK)?),
             "dashed" => patch.dashed = Some(boolean(field, &at)?),
@@ -257,6 +287,7 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             "textSize" => {
                 patch.text_size = Some(integer(field, &at, TEXT_SIZES.len() as u8 - 1)?);
             }
+            "align" => patch.align = Some(integer(field, &at, MAX_ALIGN)?),
             "shape" => patch.shape = Some(integer(field, &at, MAX_SHAPE)?),
             "color" => patch.color = Some(integer(field, &at, BRICK_COLORS.len() as u8 - 1)?),
             _ => patch.hand_sized = Some(boolean(field, &at)?),
@@ -272,8 +303,7 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
 
 fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
     let patch = brick_values(value, path, true)?;
-
-    Ok(BrickFields {
+    let brick = BrickFields {
         x: patch.x.unwrap_or_default(),
         y: patch.y.unwrap_or_default(),
         width: patch.width.unwrap_or_default(),
@@ -284,9 +314,15 @@ fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
         dashed: patch.dashed.unwrap_or_default(),
         text: patch.text.unwrap_or_default(),
         text_size: patch.text_size.unwrap_or_default(),
+        align: patch.align.unwrap_or_default(),
         shape: patch.shape.unwrap_or(SHAPE_RECTANGLE),
         hand_sized: patch.hand_sized.unwrap_or_default(),
-    })
+    };
+
+    match brick_rule(&brick, None) {
+        Some(reason) => refuse(path, reason),
+        None => Ok(brick),
+    }
 }
 
 fn parse_patch(value: Option<&Value>, path: &str) -> Checked<BrickPatch> {
@@ -402,7 +438,7 @@ fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPa
             "heads" => patch.heads = Some(integer(received, &at, HEAD_START | HEAD_END)?),
             "text" => patch.text = Some(text_value(received, &at)?),
             "textSize" => {
-                patch.text_size = Some(integer(received, &at, TEXT_SIZES.len() as u8 - 1)?);
+                patch.text_size = Some(integer(received, &at, MAX_LABEL_TEXT_SIZE)?);
             }
             "color" => {
                 patch.color = Some(integer(received, &at, BRICK_COLORS.len() as u8 - 1)?);
@@ -585,7 +621,7 @@ mod tests {
         );
         assert_eq!(
             error(json!({ "changes": [{ "op": "update", "id": 3, "fields": { "width": 3000 } }] })),
-            "0.fields.width: not within 40 and 2047"
+            "0.fields.width: not within 16 and 2047"
         );
         assert_eq!(
             error(json!({ "changes": [{ "op": "update", "id": 3, "fields": { "colour": 1 } }] })),

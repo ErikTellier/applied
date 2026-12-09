@@ -2,9 +2,10 @@
 // painted them: a tile of level 0 painted from bricks, a tile of level z + 1 reduced from its four
 // children. 256 × 256 RGBA pixels, not premultiplied; None for a tile with nothing on it. An
 // ellipse (docs/specs/ellipse.md) paints the pixels whose centre lies inside it, and so does a
-// diamond (docs/specs/diamond-and-colours.md).
+// diamond (docs/specs/diamond-and-colours.md). A free text (docs/specs/free-text.md) has no fill:
+// it paints its box in the Grey fill, the bar a far text is, whatever its colour.
 
-use applied_contracts::brick::{BRICK_FILLS, Bricks, SHAPE_DIAMOND, SHAPE_ELLIPSE};
+use applied_contracts::brick::{BRICK_FILLS, Bricks, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_TEXT};
 use applied_contracts::chunk::CELL_SIZE;
 use applied_contracts::numbers::js_round;
 
@@ -15,6 +16,10 @@ pub const TILE_PX: usize = 256;
 const UNITS_PER_PX: f64 = CELL_SIZE / TILE_PX as f64;
 
 const CHANNELS: usize = 4;
+
+// A free text's bar: the Grey fill, already in every preview's palette, so a tile patched later
+// finds it there
+const TEXT_BAR: u32 = BRICK_FILLS[1];
 
 /// A tile's pixels: TILE_PX × TILE_PX × RGBA.
 pub type TilePixels = Vec<u8>;
@@ -49,10 +54,14 @@ pub fn paint_tile(bricks: &Bricks, origin_x: f64, origin_y: f64) -> Option<TileP
             continue;
         }
 
-        let color = BRICK_FILLS
-            .get(usize::from(bricks.fill[i]))
-            .copied()
-            .unwrap_or(BRICK_FILLS[0]);
+        let color = if bricks.shape.get(i) == Some(&SHAPE_TEXT) {
+            TEXT_BAR
+        } else {
+            BRICK_FILLS
+                .get(usize::from(bricks.fill[i]))
+                .copied()
+                .unwrap_or(BRICK_FILLS[0])
+        };
         let rgba = [(color >> 16) as u8, (color >> 8) as u8, color as u8, 255];
         let pixels = pixels.get_or_insert_with(|| vec![0; TILE_PX * TILE_PX * CHANNELS]);
         let ellipse = bricks.shape.get(i) == Some(&SHAPE_ELLIPSE);

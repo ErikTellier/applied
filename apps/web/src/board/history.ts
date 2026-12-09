@@ -67,6 +67,7 @@ const FIELDS: readonly (keyof BrickFields)[] = [
   'dashed',
   'text',
   'textSize',
+  'align',
   'shape',
   'handSized',
   'color',

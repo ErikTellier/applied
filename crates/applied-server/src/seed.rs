@@ -5,15 +5,18 @@
 // random, a text of 1 to 4 words; the arrows between neighbours, a tenth of them shaped by hand,
 // a quarter of them lines (no head) and a tenth with a head at both ends; a tenth carry a short
 // label (docs/specs/arrow-text.md). A tenth of the bricks are diamonds, and a fifth of the bricks
-// and of the arrows are in a colour other than Ink (docs/specs/diamond-and-colours.md).
+// and of the arrows are in a colour other than Ink (docs/specs/diamond-and-colours.md). A twentieth
+// of the bricks are free texts, one in fifty has a title's size and one in ten is aligned left or
+// right (docs/specs/free-text.md), each read from a draw made already, so a seed gives the same
+// board as before but for these.
 
 use applied_contracts::arrow::{
     ARROW_TEXT_SIZE, ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_END, HEAD_START,
     LABEL_MIDDLE, SIDE_E, SIDE_N, SIDE_S, SIDE_W,
 };
 use applied_contracts::brick::{
-    BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_NOTE,
-    SHAPE_RECTANGLE, TEXT_SIZES,
+    ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks,
+    SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_TEXT,
 };
 
 /// The range of a generated brick's width and height, in board units.
@@ -33,6 +36,12 @@ const DIAMOND_SHARE: f64 = 0.1;
 
 // The share of the bricks and of the arrows in a colour other than Ink
 const COLORED_SHARE: f64 = 0.2;
+// The text sizes drawn as before the titles' (S to XL), and the share of the bricks given one of
+// the four titles' sizes, of free texts (taken from the rectangles) and of left and right texts
+const BODY_SIZES: usize = 4;
+const TITLE_SHARE: f64 = 0.02;
+const FREE_TEXT_SHARE: f64 = 0.05;
+const ALIGNED_SHARE: f64 = 0.05;
 const MAX_WORDS: usize = 4;
 const NEIGHBOUR_CELL: f64 = 1.5 * SPACING;
 const NEIGHBOUR_TRIES: usize = 8;
@@ -136,13 +145,30 @@ pub fn generate_bricks(count: usize, seed: i64) -> Bricks {
         bricks
             .width
             .push((MIN_WIDTH + random.draw() * (MAX_WIDTH - MIN_WIDTH)) as f32);
+        let height = random.draw();
         bricks
             .height
-            .push((MIN_HEIGHT + random.draw() * (MAX_HEIGHT - MIN_HEIGHT)) as f32);
+            .push((MIN_HEIGHT + height * (MAX_HEIGHT - MIN_HEIGHT)) as f32);
         bricks.fill.push(random.pick(BRICK_FILLS.len()) as u8);
         bricks.border.push(random.pick(BORDER_WIDTHS.len()) as u8);
         bricks.dashed.push(u8::from(random.draw() < DASHED_SHARE));
-        bricks.text_size.push(random.pick(TEXT_SIZES.len()) as u8);
+        // The size's draw picks one of S to XL as before; its remainder, one in fifty a title's
+        let size = random.draw() * BODY_SIZES as f64;
+        let title = size.fract() / TITLE_SHARE;
+        bricks.text_size.push(if title < 1.0 {
+            (BODY_SIZES as f64 + title * BODY_SIZES as f64) as u8
+        } else {
+            size as u8
+        });
+        // The height's draw, far past the digits the height keeps, aligns one in ten
+        let aligned = (height * 1e6).fract();
+        bricks.align.push(if aligned < ALIGNED_SHARE {
+            ALIGN_LEFT
+        } else if aligned < 2.0 * ALIGNED_SHARE {
+            ALIGN_RIGHT
+        } else {
+            ALIGN_CENTER
+        });
         // One draw for the shape, as before the notes, so a seed gives the same board but some
         // rectangles made notes
         let shape = random.draw();
@@ -152,10 +178,23 @@ pub fn generate_bricks(count: usize, seed: i64) -> Bricks {
             SHAPE_NOTE
         } else if shape < ELLIPSE_SHARE + NOTE_SHARE + DIAMOND_SHARE {
             SHAPE_DIAMOND
+        } else if shape >= 1.0 - FREE_TEXT_SHARE {
+            SHAPE_TEXT
         } else {
             SHAPE_RECTANGLE
         });
-        bricks.hand_sized.push(0);
+
+        // A free text has no fill and no border, and keeps the width drawn, as one sized by hand
+        let free = shape >= 1.0 - FREE_TEXT_SHARE;
+
+        if free {
+            let last = bricks.len() - 1;
+            bricks.fill[last] = 0;
+            bricks.border[last] = 0;
+            bricks.dashed[last] = 0;
+        }
+
+        bricks.hand_sized.push(u8::from(free));
         bricks.color.push(color_of(shape));
         let length = 1 + random.pick(MAX_WORDS);
         let text = (0..length)
@@ -384,16 +423,49 @@ mod tests {
                 .all(|text| text.chars().next().is_some_and(char::is_uppercase))
         );
         // Every shape is drawn, and every brick follows its text
-        for shape in [SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_DIAMOND] {
+        for shape in [
+            SHAPE_RECTANGLE,
+            SHAPE_ELLIPSE,
+            SHAPE_NOTE,
+            SHAPE_DIAMOND,
+            SHAPE_TEXT,
+        ] {
             assert!(bricks.shape.contains(&shape));
         }
+        // Every size and alignment is drawn; titles, free texts and aligned texts are few
+        for size in 0..8 {
+            assert!(bricks.text_size.contains(&size), "size {size}");
+        }
+        let count = |column: &[u8], keep: &dyn Fn(u8) -> bool| {
+            column.iter().filter(|&&value| keep(value)).count()
+        };
+        let titles = count(&bricks.text_size, &|size| size >= 4);
+        let free = count(&bricks.shape, &|shape| shape == SHAPE_TEXT);
+        let aligned = count(&bricks.align, &|align| align != ALIGN_CENTER);
+        assert!((5..40).contains(&titles), "{titles} titles");
+        assert!((20..90).contains(&free), "{free} free texts");
+        assert!((60..150).contains(&aligned), "{aligned} aligned");
+        assert!(
+            bricks
+                .shape
+                .iter()
+                .zip(&bricks.fill)
+                .all(|(&shape, &fill)| shape != SHAPE_TEXT || fill == 0)
+        );
         // Every colour is drawn, Ink for most
         for color in 0..BRICK_COLORS.len() as u8 {
             assert!(bricks.color.contains(&color));
         }
         let inked = bricks.color.iter().filter(|&&color| color == 0).count();
         assert!((700..900).contains(&inked), "{inked} bricks in Ink");
-        assert!(bricks.hand_sized.iter().all(|&flag| flag == 0));
+        // Only the free texts keep the width drawn
+        assert!(
+            bricks
+                .hand_sized
+                .iter()
+                .zip(&bricks.shape)
+                .all(|(&flag, &shape)| (flag == 1) == (shape == SHAPE_TEXT))
+        );
         let arrows = generate_arrows(&bricks, 500, 1);
         assert_eq!(arrows.len(), 500);
         assert!(arrows.iter().any(|arrow| !arrow.bends.is_empty()));

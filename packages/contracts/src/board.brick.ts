@@ -1,6 +1,6 @@
 // The brick (docs/specs/brick.md): a rectangle, an ellipse (docs/specs/ellipse.md), a note
-// (docs/specs/note.md) or a diamond (docs/specs/diamond-and-colours.md) with a fill, a colour, a
-// border and a text, the unit of a board. The bricks of a board are held as columns of the same length, brick i being the i-th
+// (docs/specs/note.md), a diamond (docs/specs/diamond-and-colours.md) or a free text
+// (docs/specs/free-text.md) with a fill, a colour, a border and an aligned text, the unit of a board. The bricks of a board are held as columns of the same length, brick i being the i-th
 // value of each, in drawing order: the seed generates them so, the bake and the chunks read them
 // so, and a million of them fit in a few typed arrays.
 
@@ -52,16 +52,38 @@ export const SHAPE_ELLIPSE = 1;
 export const SHAPE_NOTE = 2;
 /** The diamond whose corners are the middles of the box's sides (docs/specs/diamond-and-colours.md). */
 export const SHAPE_DIAMOND = 3;
+/** A free text: no fill, no border, only its text (docs/specs/free-text.md). */
+export const SHAPE_TEXT = 4;
 
 /** The highest shape a brick may have. */
-export const MAX_SHAPE = SHAPE_DIAMOND;
+export const MAX_SHAPE = SHAPE_TEXT;
 
-/** The text sizes, by value: S, M, L, XL; their font sizes, in board units. */
-export const TEXT_SIZES = [12, 14, 18, 24] as const;
+/**
+ * The text sizes, by value: S, M, L, XL, then H3, H2, H1 and Display for titles
+ * (docs/specs/free-text.md); their font sizes, in board units.
+ */
+export const TEXT_SIZES = [12, 14, 18, 24, 32, 48, 64, 96] as const;
+
+/** The largest size of an arrow's label: XL, as its two bits hold (docs/specs/free-text.md). */
+export const MAX_LABEL_TEXT_SIZE = 3;
+
+/** The alignments of a brick's text: centred (every brick before, so 0), left or right. */
+export const ALIGN_CENTER = 0;
+export const ALIGN_LEFT = 1;
+export const ALIGN_RIGHT = 2;
+
+/** The highest alignment. */
+export const MAX_ALIGN = ALIGN_RIGHT;
 
 /** The smallest and the largest side of a brick, in board units. */
 export const MIN_BRICK_SIDE = 40;
 export const MAX_BRICK_SIDE = 2047;
+
+/**
+ * The smallest side of a free text, in board units: under a line of size S and its padding, so a
+ * text of one line is never refused (docs/specs/free-text.md).
+ */
+export const MIN_TEXT_SIDE = 16;
 
 /** The longest text of a brick, in characters (code points). */
 export const MAX_TEXT_LENGTH = 500;
@@ -78,7 +100,8 @@ export const MAX_TEXT_LENGTH = 500;
  *   - border:        BORDER_NONE, BORDER_THIN or BORDER_THICK
  *   - dashed:        1 for a dashed border, 0 for a solid one
  *   - textSize:      the index of the text's size in TEXT_SIZES
- *   - shape:         SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_NOTE or SHAPE_DIAMOND
+ *   - align:         ALIGN_CENTER, ALIGN_LEFT or ALIGN_RIGHT
+ *   - shape:         SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_DIAMOND or SHAPE_TEXT
  *   - handSized:     1 for a brick resized by hand, which no longer fits its text; 0 otherwise
  *   - text:          the text, MAX_TEXT_LENGTH characters at most
  */
@@ -92,6 +115,7 @@ export interface Bricks {
   readonly border: Uint8Array<ArrayBuffer>;
   readonly dashed: Uint8Array<ArrayBuffer>;
   readonly textSize: Uint8Array<ArrayBuffer>;
+  readonly align: Uint8Array<ArrayBuffer>;
   readonly shape: Uint8Array<ArrayBuffer>;
   readonly handSized: Uint8Array<ArrayBuffer>;
   readonly text: string[];
@@ -119,6 +143,7 @@ export function allocateBricks(count: number): Bricks {
     border: new Uint8Array(count),
     dashed: new Uint8Array(count),
     textSize: new Uint8Array(count),
+    align: new Uint8Array(count),
     shape: new Uint8Array(count),
     handSized: new Uint8Array(count),
     text: Array.from({ length: count }, () => ''),

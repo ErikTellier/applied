@@ -39,11 +39,11 @@ describe('parseChanges', () => {
     });
 
     expect(changes).toEqual([
-      // A create without a shape makes a rectangle in Ink that follows its text
+      // A create without a shape makes a centred rectangle in Ink that follows its text
       {
         op: 'create',
         ref: 'a',
-        brick: { ...brick, x: 100, shape: 0, handSized: false, color: 0 },
+        brick: { ...brick, x: 100, shape: 0, handSized: false, color: 0, align: 0 },
       },
       { op: 'update', id: 7, fields: { width: 2047, text: '' } },
       { op: 'delete', id: 8 },
@@ -51,7 +51,8 @@ describe('parseChanges', () => {
   });
 
   it('refuses a value out of the limits, naming it', () => {
-    expect(refused([{ op: 'update', id: 1, fields: { width: 39 } }])).toBe('0.fields.width');
+    expect(refused([{ op: 'update', id: 1, fields: { width: 15 } }])).toBe('0.fields.width');
+    expect(refused([{ op: 'create', ref: 'a', brick: { ...brick, width: 39 } }])).toBe('0.brick');
     expect(refused([{ op: 'update', id: 1, fields: { height: 2048 } }])).toBe('0.fields.height');
     expect(refused([{ op: 'update', id: 1, fields: { fill: 8 } }])).toBe('0.fields.fill');
     expect(refused([{ op: 'update', id: 1, fields: { border: 1.5 } }])).toBe('0.fields.border');

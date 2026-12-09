@@ -4,11 +4,12 @@
 // brick keeps the rank its baked copy has; a created one, or one whose chunk is not loaded yet,
 // ranks after every baked brick, in the order it came in. This is the layer's bookkeeping, on the
 // CPU: the renderer sends its buffer and the chunks it touched to the GPU (board-renderer.ts).
+import { SHAPE_TEXT } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
-import { CHUNK_SIZE, styleOf, styleParts } from '@applied/contracts/chunk';
+import { CHUNK_SIZE, letteringOf, styleOf, styleParts } from '@applied/contracts/chunk';
 import { LIVE_INSTANCE_BYTES } from './board-bricks.js';
 import { textAt, type TextBlock } from './chunk-load.js';
-import { chunkKey, FILL_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
+import { chunkKey, FILL_OFFSET, INSTANCE_BYTES, letteringAt, shapeAt } from './gpu-layout.js';
 
 // The floats of a live instance, and those of a chunk's
 const LIVE_FLOATS = LIVE_INSTANCE_BYTES / 4;
@@ -169,9 +170,9 @@ export class LiveLayer {
       const bytes = new Uint8Array(chunk.instances);
       const at = index * CHUNK_FLOATS;
       const hidden = this.byId.get(id)?.hidden;
-      const { border, dashed, textSize, shape, handSized } = styleParts(
-        bytes[at * 4 + FILL_OFFSET + 3] ?? 0,
-      );
+      const { border, dashed, handSized } = styleParts(bytes[at * 4 + FILL_OFFSET + 3] ?? 0);
+      const { textSize, align } = letteringAt(bytes, index);
+      const shape = shapeAt(bytes, index);
 
       return {
         x: chunk.cx * CHUNK_SIZE + (floats[at] ?? 0),
@@ -184,6 +185,7 @@ export class LiveLayer {
         dashed: dashed === 1,
         text: textAt(chunk.texts, index),
         textSize,
+        align,
         shape,
         handSized: handSized === 1,
       };
@@ -476,12 +478,14 @@ export class LiveLayer {
     const bytes = new Uint8Array(this.instances.buffer, at * 4 + FILL_OFFSET, 4);
     bytes[0] = fields.fill;
     bytes[1] = fields.color;
-    bytes[2] = 0;
+    // A free text's style holds a rectangle, its lettering says it is one, as in a chunk
+    const free = fields.shape === SHAPE_TEXT ? 1 : 0;
+    bytes[2] = letteringOf(fields.textSize, fields.align, free);
     bytes[3] = styleOf(
       fields.border,
       fields.dashed ? 1 : 0,
-      fields.textSize,
-      fields.shape,
+      0,
+      free ? 0 : fields.shape,
       fields.handSized ? 1 : 0,
     );
     this.instances[at + CHUNK_FLOATS] = brick.rank;

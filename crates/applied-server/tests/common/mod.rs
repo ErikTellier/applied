@@ -289,7 +289,7 @@ pub async fn describe(app: &Arc<App>) -> Value {
 pub fn plain(x: i64, y: i64) -> Value {
     json!({
         "x": x, "y": y, "width": 120, "height": 60, "fill": 3, "border": 1, "dashed": false,
-        "text": "Nouveau", "textSize": 1, "shape": 0, "handSized": false, "color": 0,
+        "text": "Nouveau", "textSize": 1, "shape": 0, "handSized": false, "color": 0, "align": 0,
     })
 }
 
@@ -315,7 +315,7 @@ pub fn read_all_bricks(connection: &Connection) -> Bricks {
     let mut bricks = Bricks::default();
     let mut statement = connection
         .prepare(
-            "SELECT x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color FROM brick ORDER BY id",
+            "SELECT x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align FROM brick ORDER BY id",
         )
         .expect("prepare");
     let mut rows = statement.query([]).expect("query");
@@ -337,6 +337,7 @@ pub fn read_all_bricks(connection: &Connection) -> Bricks {
         bricks.shape.push(row.get(9).expect("shape"));
         bricks.hand_sized.push(row.get(10).expect("hand_sized"));
         bricks.color.push(row.get(11).expect("color"));
+        bricks.align.push(row.get(12).expect("align"));
     }
 
     bricks

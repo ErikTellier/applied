@@ -1,15 +1,16 @@
 // The changes of the inspector's presses (docs/specs/inspector.md, Key functionality 2 to 7):
 // one `update` per brick selected whose value differs, none for the others; a larger text size
-// growing the height its text needs; a duplicate 20 units right and down, one `create` per brick,
+// growing the height its text needs; a free text's size fitting its box to its text, its fill,
+// border and shape left as they are (docs/specs/free-text.md); a duplicate 20 units right and down, one `create` per brick,
 // in drawing order, within the board's extent. Pure functions: the engine applies what they give.
 import { HEAD_END, HEAD_START } from '@applied/contracts/arrow';
-import { MAX_BRICK_SIDE, SHAPE_NOTE } from '@applied/contracts/brick';
+import { MAX_BRICK_SIDE, SHAPE_NOTE, SHAPE_TEXT } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
 import { arrowCopies, copiedArrows, type PickedArrow } from './arrow-copies.js';
 import { arrowTarget, type PageArrow } from './arrows.js';
 import type { ArrowEdit, BrickEdit } from './board-editor.js';
 import { target } from './selection.js';
-import { fitBox, type Measure } from './text-layout.js';
+import { fitBox, fitFreeText, type Measure } from './text-layout.js';
 
 /** How far a copy lies from its brick, right and down, in board units: a step of the dots. */
 export const DUPLICATE_OFFSET = 20;
@@ -21,7 +22,10 @@ export interface Picked {
 }
 
 /** The bricks' properties the inspector sets ('color' sets the arrows selected with them too). */
-export type BrickProperty = 'fill' | 'color' | 'border' | 'dashed' | 'textSize' | 'shape';
+export type BrickProperty = 'fill' | 'color' | 'border' | 'dashed' | 'textSize' | 'align' | 'shape';
+
+// The properties a free text does not have: it keeps them at none (docs/specs/free-text.md)
+const NOT_FOR_FREE_TEXT: readonly BrickProperty[] = ['fill', 'border', 'dashed', 'shape'];
 
 /** The properties the inspector sets: the bricks', then the arrows' ('autoRoute' forgets the
  * bends of a route shaped by hand, docs/specs/arrow-shaping.md). */
@@ -124,14 +128,28 @@ export function inspectorEdits(
   const changes: BrickEdit[] = [];
 
   for (const { key, fields } of bricks) {
+    const free = fields.shape === SHAPE_TEXT;
+
     if (
       fields[property] === value ||
-      (property === 'shape' && (fields.shape === SHAPE_NOTE || value === SHAPE_NOTE))
+      (property === 'shape' && (fields.shape === SHAPE_NOTE || value === SHAPE_NOTE)) ||
+      (property === 'shape' && value === SHAPE_TEXT) ||
+      (free && NOT_FOR_FREE_TEXT.includes(property))
     ) {
       continue;
     }
 
     const change: Partial<BrickFields> = { [property]: value };
+
+    // A free text hugs its text at its new size, smaller as well as larger
+    if (free && property === 'textSize' && typeof value === 'number' && measure) {
+      const box = fitFreeText(fields.text, value, fields.width, fields.handSized, measure);
+      change.width = box.width;
+      change.height = box.height;
+      changes.push({ op: 'update', id: target(key), fields: change });
+      continue;
+    }
+
     const grows =
       (property === 'textSize' && typeof value === 'number' && value > fields.textSize) ||
       property === 'shape';

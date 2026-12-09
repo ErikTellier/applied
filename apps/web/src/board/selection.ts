@@ -7,7 +7,13 @@
 // `apply` only, and says when the overlay is to be drawn again; the controls feed it the
 // pointer's and the keyboard's events. A move or a resize snaps to the bricks around it on the
 // screen, guides showing each alignment (docs/specs/snap-guides.md).
-import { MAX_BRICK_SIDE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE } from '@applied/contracts/brick';
+import {
+  MAX_BRICK_SIDE,
+  MAX_TEXT_LENGTH,
+  MIN_BRICK_SIDE,
+  MIN_TEXT_SIDE,
+  SHAPE_TEXT,
+} from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
 import {
   dragSegment,
@@ -46,7 +52,7 @@ import {
   type Guide,
   type SnapLines,
 } from './snap.js';
-import { fitBox, type Measure } from './text-layout.js';
+import { fitBox, fitFreeText, textHeight, type Measure } from './text-layout.js';
 
 /** How far the pointer moves, in screen pixels, before a press becomes a drag. */
 export const DRAG_THRESHOLD_PX = 3;
@@ -272,6 +278,8 @@ export class Selection {
   cursor = 'default';
   /** Called when the overlay is to be drawn again. */
   onChange: () => void = () => undefined;
+  /** The font's widths, once loaded: a free text resized by hand is as tall as its lines. */
+  measure: () => Measure | undefined = () => undefined;
   /** The brick whose text is open, if any. */
   editing: string | undefined;
 
@@ -712,7 +720,19 @@ export class Selection {
 
     const change: Partial<BrickFields> = { text: kept };
 
-    if (measure && !fields.handSized) {
+    // A free text hugs its text, smaller as well as larger: its width follows its longest line
+    // until sized by hand, its height always follows its lines (docs/specs/free-text.md)
+    if (measure && fields.shape === SHAPE_TEXT) {
+      const box = fitFreeText(kept, fields.textSize, fields.width, fields.handSized, measure);
+
+      if (box.width !== fields.width) {
+        change.width = box.width;
+      }
+
+      if (box.height !== fields.height) {
+        change.height = box.height;
+      }
+    } else if (measure && !fields.handSized) {
       const box = fitBox(kept, fields.textSize, fields.width, fields.height, measure, fields.shape);
 
       if (box.width > fields.width) {
@@ -732,7 +752,7 @@ export class Selection {
     return kept;
   }
 
-  /** The open text closed: the brick stays selected. */
+  /** The open text closed: the brick stays selected, a free text left empty removed. */
   close(): void {
     const key = this.editing;
 
@@ -741,12 +761,19 @@ export class Selection {
     }
 
     this.editing = undefined;
-    this.editor.end?.();
 
     if (!isArrowKey(key)) {
+      const fields = this.editor.fieldsOf(key);
       this.editor.release(key);
+
+      // A free text left empty is removed, in the step its text made (docs/specs/free-text.md)
+      if (fields?.shape === SHAPE_TEXT && fields.text.trim() === '') {
+        this.editor.apply([{ op: 'delete', id: target(key) }]);
+        this.selected.delete(key);
+      }
     }
 
+    this.editor.end?.();
     this.changed();
   }
 
@@ -1176,12 +1203,15 @@ export class Selection {
     lines?: SnapLines,
     reach = -1,
   ): Guide[] {
-    if (!this.editor.fieldsOf(key)) {
+    const fields = this.editor.fieldsOf(key);
+
+    if (!fields) {
       this.gesture = { kind: 'none' };
       return [];
     }
 
-    let next = resized(start, handle, dx, dy, keepRatio);
+    const free = fields.shape === SHAPE_TEXT;
+    let next = resized(start, handle, dx, dy, keepRatio && !free, free ? MIN_TEXT_SIDE : undefined);
     const corner = handle.length === 2;
     let guides: Guide[] = [];
 
@@ -1200,6 +1230,19 @@ export class Selection {
       const r = snapped.rect;
       next = { x: r.minX, y: r.minY, width: r.maxX - r.minX, height: r.maxY - r.minY };
       guides = snapped.guides;
+    }
+
+    // A free text takes the width alone, its height following its lines wrapped in it
+    // (docs/specs/free-text.md); its top stays where it was
+    const measure = this.measure();
+
+    if (free && measure) {
+      next = {
+        x: next.x,
+        y: start.minY,
+        width: next.width,
+        height: textHeight(fields.text, fields.textSize, next.width, measure, SHAPE_TEXT),
+      };
     }
 
     this.cursor = `${handle}-resize`;
@@ -1289,6 +1332,7 @@ export class Selection {
  *   - handle:    the handle dragged
  *   - dx, dy:    the pointer's move since the press, in board units
  *   - keepRatio: whether the width to height ratio is kept (a corner only)
+ *   - least:     the smallest side (MIN_BRICK_SIDE when left out; a free text's is smaller)
  *
  * Returns: the brick's corner and size: the sides the handle moves follow the pointer, the
  * opposite ones stay, each side within MIN_BRICK_SIDE and MAX_BRICK_SIDE (and the corner within
@@ -1300,6 +1344,7 @@ export function resized(
   dx: number,
   dy: number,
   keepRatio: boolean,
+  least = MIN_BRICK_SIDE,
 ): Pick<BrickFields, 'x' | 'y' | 'width' | 'height'> {
   const west = handle.includes('w');
   const east = handle.includes('e');
@@ -1316,14 +1361,14 @@ export function resized(
   if (keepRatio && (west || east) && (north || south)) {
     // The side moved the most leads; the other follows; both within their limits
     const wanted = Math.max(width / width0, height / height0);
-    const least = Math.max(MIN_BRICK_SIDE / width0, MIN_BRICK_SIDE / height0);
+    const smallest = Math.max(least / width0, least / height0);
     const most = Math.min(maxWidth / width0, maxHeight / height0);
-    const factor = clamp(wanted, least, most);
+    const factor = clamp(wanted, smallest, most);
     width = width0 * factor;
     height = height0 * factor;
   } else {
-    width = clamp(width, MIN_BRICK_SIDE, maxWidth);
-    height = clamp(height, MIN_BRICK_SIDE, maxHeight);
+    width = clamp(width, least, maxWidth);
+    height = clamp(height, least, maxHeight);
   }
 
   return {

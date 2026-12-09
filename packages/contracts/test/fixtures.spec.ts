@@ -18,6 +18,7 @@ type Row = Record<
   | 'border'
   | 'dashed'
   | 'textSize'
+  | 'align'
   | 'shape'
   | 'handSized',
   number
@@ -62,6 +63,7 @@ describe('the shared fixtures', () => {
           'border',
           'dashed',
           'textSize',
+          'align',
           'shape',
           'handSized',
           'color',

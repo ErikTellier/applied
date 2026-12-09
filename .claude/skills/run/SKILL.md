@@ -34,7 +34,12 @@ its window with Playwright's `chromium.connectOverCDP` after setting
 
 ## Drive it
 
-- **Tools:** each tool bar button shows its letter. `r` is Rectangle and `v` is Selection.
+- **Tools:** each tool bar button shows its letter. `r` is Rectangle, `t` is Text (a click places
+  a free text and opens its editor) and `v` is Selection. A tool creates nothing below the bricks'
+  level (the preview tiles, under about 1.6 % of zoom): zoom in first (Ctrl+0 is 100 %).
+- **Vite and `sed -i`:** on Windows, Vite's watcher can miss a file that `sed -i` rewrote, and keep
+  serving the old module. Edit with the Edit tool, or write the file again, before judging a change
+  in the running app.
   Drawing is `r` then a drag. A double click on a brick edits its text, and Escape closes it.
   Delete removes the selection. Ctrl+Z and Ctrl+Y undo and redo.
 - **View:** the middle button, or Space with the left button, drags the view. The wheel

@@ -14,6 +14,7 @@ import {
   chunkBricks,
   decodeChunk,
   encodeChunk,
+  letteringOf,
   styleOf,
 } from '@applied/contracts/chunk';
 import {
@@ -90,8 +91,17 @@ describe('toGpuLayout', () => {
 
     expect(layout.byteLength).toBe(2 * INSTANCE_BYTES);
     expect(instances(layout)).toEqual([
-      [3 * CELL_SIZE + 10.5, 7 * CELL_SIZE + 0.25, 176, 72, 2, 0, 0, styleOf(1, 0, 1)],
-      [0, 0, 40.03125, 2047, 7, 6, 0, styleOf(2, 1, 3)],
+      [
+        3 * CELL_SIZE + 10.5,
+        7 * CELL_SIZE + 0.25,
+        176,
+        72,
+        2,
+        0,
+        letteringOf(1, 0, 0),
+        styleOf(1, 0, 0),
+      ],
+      [0, 0, 40.03125, 2047, 7, 6, letteringOf(3, 0, 0), styleOf(2, 1, 0)],
     ]);
     expect(colorAt(new Uint8Array(layout), 1)).toBe(6);
   });
@@ -122,8 +132,8 @@ describe('toGpuLayout', () => {
         decoded.height[i],
         decoded.fill[i],
         decoded.color[i],
-        0,
-        styleOf(decoded.border[i] ?? 0, decoded.dashed[i] ?? 0, decoded.textSize[i] ?? 0),
+        letteringOf(decoded.textSize[i] ?? 0, 0, 0),
+        styleOf(decoded.border[i] ?? 0, decoded.dashed[i] ?? 0, 0),
       ]),
     );
   });

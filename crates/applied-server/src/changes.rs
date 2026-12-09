@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use applied_contracts::change::{BoardChange, BrickFields, BrickPatch};
+use applied_contracts::change::{BoardChange, BrickFields, BrickPatch, brick_rule};
 use applied_contracts::chunk::{cell_of, chunk_of};
 use applied_contracts::numbers::{f32_stored, f32_value};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -111,13 +111,13 @@ fn as_batch(error: DbError) -> DbError {
 type Span = (i64, i64, i64, i64);
 
 const COLUMNS: &str =
-    "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color";
+    "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align";
 
 fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i64), DbError> {
     let x = f32_stored(brick.x);
     let y = f32_stored(brick.y);
     let id: i64 = connection.query_row(
-        &format!("INSERT INTO brick ({COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) RETURNING id"),
+        &format!("INSERT INTO brick ({COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) RETURNING id"),
         params![
             x,
             y,
@@ -131,6 +131,7 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
             brick.shape,
             brick.hand_sized,
             brick.color,
+            brick.align,
             cell_of(x),
             cell_of(y),
         ],
@@ -144,6 +145,7 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
 fn update_brick(connection: &Connection, id: u64, fields: &BrickPatch) -> Result<i64, DbError> {
     let id = id as i64;
     let before = place_of(connection, id)?;
+    let was = read_brick(connection, id)?.map(|brick| brick.shape);
     let mut sets: Vec<String> = Vec::new();
     let mut values: Vec<rusqlite::types::Value> = vec![id.into()];
     let mut set = |column: &str, value: rusqlite::types::Value| {
@@ -201,11 +203,24 @@ fn update_brick(connection: &Connection, id: u64, fields: &BrickPatch) -> Result
         set("color", i64::from(color).into());
     }
 
+    if let Some(align) = fields.align {
+        set("align", i64::from(align).into());
+    }
+
     connection.execute(
         &format!("UPDATE brick SET {} WHERE id = ?1", sets.join(", ")),
         rusqlite::params_from_iter(values),
     )?;
     let stored = read_brick(connection, id)?.ok_or("A brick written came back as nothing.")?;
+
+    // The rules no field alone can say, on the brick as it now is (docs/specs/free-text.md): the
+    // transaction is dropped with the batch
+    if let Some(reason) = brick_rule(&stored, was) {
+        return Err(Box::new(BatchError {
+            status: 400,
+            message: format!("Brick {id}: {reason}."),
+        }));
+    }
 
     log_change(connection, id, 0, Some(before), Some(&stored))
 }
@@ -265,6 +280,7 @@ fn read_brick(connection: &Connection, id: i64) -> Result<Option<BrickFields>, D
                     shape: row.get(9)?,
                     hand_sized: row.get::<_, i64>(10)? != 0,
                     color: row.get(11)?,
+                    align: row.get(12)?,
                 })
             },
         )
@@ -283,7 +299,7 @@ fn log_change(
     connection.execute(
         &format!(
             "INSERT INTO brick_change (seq, brick_id, op, from_cx, from_cy, from_cx2, from_cy2, {COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)"
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)"
         ),
         params![
             seq,
@@ -305,6 +321,7 @@ fn log_change(
             brick.map(|b| b.shape),
             brick.map(|b| b.hand_sized),
             brick.map(|b| b.color),
+            brick.map(|b| b.align),
         ],
     )?;
 

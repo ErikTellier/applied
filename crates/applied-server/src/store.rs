@@ -149,7 +149,8 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
             "SELECT brick_id, max(seq), op, x, y, width, height, fill, border, dashed, text, text_size,
              coalesce(shape, 0), -- a change logged before the shapes is of a rectangle
              coalesce(hand_sized, 0), -- and one before the note followed its text
-             coalesce(color, 0) -- and one before the colours was in Ink
+             coalesce(color, 0), -- and one before the colours was in Ink
+             coalesce(align, 0) -- and one before the alignments was centred
              FROM brick_change WHERE seq > ?1 GROUP BY brick_id ORDER BY brick_id",
         )?
         .query_map([baked], |row| {
@@ -167,6 +168,7 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
                     "shape": row.get::<_, i64>(12)?,
                     "handSized": row.get::<_, i64>(13)? != 0,
                     "color": row.get::<_, i64>(14)?,
+                    "align": row.get::<_, i64>(15)?,
                 }),
                 _ => Value::Null,
             };
@@ -386,8 +388,8 @@ pub fn replace_bricks(
 
     {
         let mut insert = transaction.prepare(
-            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, cell_x, cell_y)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, cell_x, cell_y)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         )?;
 
         for i in 0..bricks.len() {
@@ -407,6 +409,7 @@ pub fn replace_bricks(
                 bricks.shape[i],
                 bricks.hand_sized[i],
                 bricks.color[i],
+                bricks.align[i],
                 cell_of(x),
                 cell_of(y),
             ])?;

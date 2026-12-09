@@ -193,15 +193,24 @@ export async function pixelsOf(
       }
 
       context.drawImage(bitmap, 0, 0, width, height);
+      // Sent back as base64 rather than an array of numbers: a third of the bytes, and no number
+      // to parse, which under a full run's load took seconds for a brick's pixels
+      const pixels = context.getImageData(0, 0, width, height).data;
+      let binary = '';
 
-      return Array.from(context.getImageData(0, 0, width, height).data);
+      for (let at = 0; at < pixels.length; at += 0x8000) {
+        binary += String.fromCharCode(...pixels.subarray(at, at + 0x8000));
+      }
+
+      return btoa(binary);
     },
     { base64: png.toString('base64'), width: clip.width, height: clip.height },
   );
+  const bytes = Buffer.from(data, 'base64');
 
   return (x, y) => {
     const at = (Math.round(y) * clip.width + Math.round(x)) * 4;
-    return data.slice(at, at + 3);
+    return [bytes[at] ?? 0, bytes[at + 1] ?? 0, bytes[at + 2] ?? 0];
   };
 }
 

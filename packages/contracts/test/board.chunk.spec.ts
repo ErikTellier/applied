@@ -15,6 +15,9 @@ import {
   chunkTexts,
   decodeChunk,
   encodeChunk,
+  letteringOf,
+  letteringParts,
+  paintOf,
   styleOf,
   styleParts,
 } from '../src/board.chunk.js';
@@ -186,12 +189,12 @@ describe('chunk codec', () => {
 
   it("refuses a brick beyond a brick's limits", () => {
     const refused: [Row, RegExp][] = [
-      [[0, 0, 39, 40, 0, 0, 0, 0, ''], /side/],
+      [[0, 0, 15, 40, 0, 0, 0, 0, ''], /side/],
       [[0, 0, 40, 2048, 0, 0, 0, 0, ''], /side/],
       [[0, 0, 40, 40, 8, 0, 0, 0, ''], /fill/],
       [[0, 0, 40, 40, 0, 3, 0, 0, ''], /border/],
       [[0, 0, 40, 40, 0, 0, 2, 0, ''], /dash/],
-      [[0, 0, 40, 40, 0, 0, 0, 4, ''], /text size/],
+      [[0, 0, 40, 40, 0, 0, 0, 8, ''], /text size/],
       [[0, 0, 40, 40, 0, 0, 0, 0, 'é'.repeat(501)], /longer/],
     ];
 
@@ -234,7 +237,68 @@ describe('chunk codec', () => {
           header.setUint32(CHUNK_HEADER_BYTES + 12 + 4, 3, true);
         }),
       ),
-    ).toThrow(/holds 46 bytes/);
+    ).toThrow(/holds 47 bytes/);
+  });
+});
+
+describe('lettering', () => {
+  it('packs the text size, the alignment and the free-text flag in one byte', () => {
+    for (const parts of [
+      { textSize: 0, align: 0, free: 0 },
+      { textSize: 7, align: 2, free: 1 },
+      { textSize: 4, align: 1, free: 0 },
+    ]) {
+      expect(letteringParts(letteringOf(parts.textSize, parts.align, parts.free))).toEqual(parts);
+    }
+
+    expect(letteringOf(7, 2, 1)).toBe(0b110111);
+  });
+
+  it('keeps a free text, the large sizes and the alignments through a chunk', () => {
+    const bricks = allocateBricks(2);
+    bricks.width.set([160, 300]);
+    bricks.height.set([25, 120]);
+    bricks.shape.set([4, 3]);
+    bricks.textSize.set([6, 7]);
+    bricks.align.set([1, 2]);
+    bricks.border.set([0, 1]);
+    const chunk = decodeChunk(encodeChunk(0, 0, bricks, [1, 2]));
+    const back = chunkBricks(chunk);
+
+    expect(Array.from(back.shape)).toEqual([4, 3]);
+    expect(Array.from(back.textSize)).toEqual([6, 7]);
+    expect(Array.from(back.align)).toEqual([1, 2]);
+    expect(Array.from(back.height)).toEqual([25, 120]);
+    // A free text's style holds a rectangle; its lettering says it is one
+    expect(styleParts(chunk.style[0] ?? 0).shape).toBe(0);
+  });
+
+  it('reads a chunk of version 6, centred, its size from its style', () => {
+    // One ellipse of size L as version 6 wrote it: 19 bytes, the size in style's bits 3–4
+    const buffer = new ArrayBuffer(CHUNK_HEADER_BYTES + 19 + 4 + 2);
+    const view = new DataView(buffer);
+    [0x42, 0x52, 0x4b, 0x31].forEach((byte, i) => {
+      view.setUint8(i, byte);
+    });
+    view.setUint32(4, 6, true);
+    view.setUint32(8, 1, true);
+    view.setUint32(20, 5, true);
+    [32, 64, 1280, 1280].forEach((value, i) => {
+      view.setUint16(24 + i * 2, value, true);
+    });
+    view.setUint32(32, 0, true);
+    view.setUint32(36, 2, true);
+    view.setUint8(40, 0);
+    view.setUint8(41, paintOf(1, 2));
+    view.setUint8(42, styleOf(1, 0, 2, 1));
+    view.setUint8(43, 0x48);
+    view.setUint8(44, 0x69);
+    const bricks = chunkBricks(decodeChunk(buffer));
+
+    expect(Array.from(bricks.textSize)).toEqual([2]);
+    expect(Array.from(bricks.align)).toEqual([0]);
+    expect(Array.from(bricks.shape)).toEqual([1]);
+    expect(bricks.text).toEqual(['Hi']);
   });
 });
 

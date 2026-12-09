@@ -47,6 +47,7 @@ export const brick = (
   dashed: false,
   text,
   textSize: 1,
+  align: 0,
   shape,
   handSized: false,
   color: 0,

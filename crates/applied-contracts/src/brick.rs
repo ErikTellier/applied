@@ -1,6 +1,6 @@
 // The brick (docs/specs/brick.md), as packages/contracts/src/board.brick.ts defines it: its fills,
-// colours, borders, text sizes, shapes (docs/specs/ellipse.md, docs/specs/note.md,
-// docs/specs/diamond-and-colours.md) and limits, and the bricks of a board held as columns of the same length.
+// colours, borders, text sizes and alignments, shapes (docs/specs/ellipse.md, docs/specs/note.md,
+// docs/specs/diamond-and-colours.md, docs/specs/free-text.md) and limits, and the bricks of a board held as columns of the same length.
 
 /// The fills a brick may have, 0xRRGGBB, by index.
 pub const BRICK_FILLS: [u32; 8] = [
@@ -24,8 +24,20 @@ pub const BORDER_WIDTHS: [f64; 3] = [0.0, 1.5, 3.0];
 /// The thick border's value.
 pub const BORDER_THICK: u8 = 2;
 
-/// The text sizes, by value (S, M, L, XL), in board units.
-pub const TEXT_SIZES: [f64; 4] = [12.0, 14.0, 18.0, 24.0];
+/// The text sizes, by value (S, M, L, XL, H3, H2, H1, Display), in board units
+/// (docs/specs/free-text.md).
+pub const TEXT_SIZES: [f64; 8] = [12.0, 14.0, 18.0, 24.0, 32.0, 48.0, 64.0, 96.0];
+
+/// The largest size of an arrow's label: XL, as its two bits hold (docs/specs/free-text.md).
+pub const MAX_LABEL_TEXT_SIZE: u8 = 3;
+
+/// The alignments of a brick's text: centred (every brick before, so 0), left or right.
+pub const ALIGN_CENTER: u8 = 0;
+pub const ALIGN_LEFT: u8 = 1;
+pub const ALIGN_RIGHT: u8 = 2;
+
+/// The highest alignment.
+pub const MAX_ALIGN: u8 = ALIGN_RIGHT;
 
 /// The shapes a brick may have: a rectangle, the ellipse inscribed in its box, a note, or the
 /// diamond whose corners are the middles of its box's sides.
@@ -34,12 +46,19 @@ pub const SHAPE_ELLIPSE: u8 = 1;
 pub const SHAPE_NOTE: u8 = 2;
 pub const SHAPE_DIAMOND: u8 = 3;
 
+/// A free text (docs/specs/free-text.md): no fill, no border, only its text.
+pub const SHAPE_TEXT: u8 = 4;
+
 /// The highest shape a brick may have.
-pub const MAX_SHAPE: u8 = SHAPE_DIAMOND;
+pub const MAX_SHAPE: u8 = SHAPE_TEXT;
 
 /// The smallest and the largest side of a brick, in board units.
 pub const MIN_BRICK_SIDE: f64 = 40.0;
 pub const MAX_BRICK_SIDE: f64 = 2047.0;
+
+/// The smallest side of a free text, in board units: under a line of size S and its padding, so
+/// a text of one line is never refused (docs/specs/free-text.md).
+pub const MIN_TEXT_SIDE: f64 = 16.0;
 
 /// The longest text of a brick, in characters (code points).
 pub const MAX_TEXT_LENGTH: usize = 500;
@@ -47,7 +66,7 @@ pub const MAX_TEXT_LENGTH: usize = 500;
 /// Bricks
 ///
 /// Usage:  the bricks of a board or a chunk, as columns of the same length, in drawing order:
-/// the corner and size in board units (float32, as stored), the fill, border, text size and shape
+/// the corner and size in board units (float32, as stored), the fill, border, text size, alignment and shape
 /// by value, dashed and hand-sized 0 or 1 (docs/specs/note.md), and the text.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Bricks {
@@ -60,6 +79,7 @@ pub struct Bricks {
     pub border: Vec<u8>,
     pub dashed: Vec<u8>,
     pub text_size: Vec<u8>,
+    pub align: Vec<u8>,
     pub shape: Vec<u8>,
     pub hand_sized: Vec<u8>,
     pub text: Vec<String>,
@@ -81,6 +101,7 @@ impl Bricks {
             border: Vec::with_capacity(count),
             dashed: Vec::with_capacity(count),
             text_size: Vec::with_capacity(count),
+            align: Vec::with_capacity(count),
             shape: Vec::with_capacity(count),
             hand_sized: Vec::with_capacity(count),
             text: Vec::with_capacity(count),
@@ -115,6 +136,7 @@ impl Bricks {
         self.border.push(brick.border);
         self.dashed.push(brick.dashed);
         self.text_size.push(brick.text_size);
+        self.align.push(brick.align);
         self.shape.push(brick.shape);
         self.hand_sized.push(brick.hand_sized);
         self.text.push(brick.text.clone());
@@ -139,6 +161,7 @@ impl Bricks {
             picked.border.push(self.border[i]);
             picked.dashed.push(self.dashed[i]);
             picked.text_size.push(self.text_size[i]);
+            picked.align.push(self.align[i]);
             picked.shape.push(self.shape[i]);
             picked.hand_sized.push(self.hand_sized[i]);
             picked.text.push(String::new());
@@ -165,6 +188,7 @@ impl Bricks {
             picked.border.push(self.border[i]);
             picked.dashed.push(self.dashed[i]);
             picked.text_size.push(self.text_size[i]);
+            picked.align.push(self.align[i]);
             picked.shape.push(self.shape[i]);
             picked.hand_sized.push(self.hand_sized[i]);
             picked.text.push(self.text[i].clone());
@@ -188,6 +212,7 @@ pub struct Brick {
     pub border: u8,
     pub dashed: u8,
     pub text_size: u8,
+    pub align: u8,
     pub shape: u8,
     pub hand_sized: u8,
     pub text: String,

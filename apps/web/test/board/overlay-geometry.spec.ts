@@ -16,6 +16,9 @@ import {
   snappedBox,
   type DeviceBox,
 } from '../../src/board/overlay-geometry.js';
+// Imported up front, not in its test: under the load of a full check, loading the selection's
+// modules took longer than a test is given
+import { FRAME_OFFSET_PX } from '../../src/board/selection.js';
 
 const RATIOS = [1, 1.25, 1.5, 2];
 
@@ -156,8 +159,7 @@ describe('guides', () => {
 });
 
 describe('the frame’s gap', () => {
-  it('is the one the handles are hit at (selection.ts)', async () => {
-    const { FRAME_OFFSET_PX } = await import('../../src/board/selection.js');
+  it('is the one the handles are hit at (selection.ts)', () => {
     expect(FRAME_GAP_PX).toBe(FRAME_OFFSET_PX);
   });
 });

@@ -90,6 +90,12 @@ void main() {
     1.0
   );
 
+  // A free text (docs/specs/free-text.md, its lettering's bit 5) has no body: its quad is put out
+  // of the clip space, so no fragment is drawn and no branch is added per pixel
+  if ((int(aFill.b * 255.0 + 0.5) & 32) != 0) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  }
+
   int border = style & 3;
   vLocal = corner - centre;
   vHalf = aRect.zw * 0.5;

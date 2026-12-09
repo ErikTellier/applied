@@ -5,7 +5,7 @@
 import { MAX_BRICK_SIDE } from '@applied/contracts/brick';
 import { CELL_SIZE, CHUNK_CELLS } from '@applied/contracts/chunk';
 import { hasText, type TextBlock } from './chunk-load.js';
-import { INSTANCE_BYTES } from './gpu-layout.js';
+import { INSTANCE_BYTES, textSizeAt } from './gpu-layout.js';
 import type { Rect } from './rect.js';
 
 // The floats of an instance: x, y, width, height, then the fill and style's four bytes
@@ -14,15 +14,23 @@ const INSTANCE_FLOATS = INSTANCE_BYTES / 4;
 /**
  * textCells
  *
- * Args:    instances: a chunk in the GPU layout; texts: its bricks' texts, in the same order
+ * Args:    instances: a chunk in the GPU layout; texts: its bricks' texts, in the same order;
+ *          textSize: only the texts of this size, when given
  * Returns: the bricks that have a text, by cell (column + row × CHUNK_CELLS), in the chunk's order
+ * Purpose: a view far out, where only titles can be read, groups the titles alone: the other
+ * bricks are read, not kept
  */
-export function textCells(instances: ArrayBuffer, texts: TextBlock): Map<number, number[]> {
+export function textCells(
+  instances: ArrayBuffer,
+  texts: TextBlock,
+  textSize?: number,
+): Map<number, number[]> {
   const floats = new Float32Array(instances);
+  const bytes = new Uint8Array(instances);
   const cells = new Map<number, number[]>();
 
   for (let i = 0; i < texts.offsets.length - 1; i++) {
-    if (!hasText(texts, i)) {
+    if (!hasText(texts, i) || (textSize !== undefined && textSizeAt(bytes, i) !== textSize)) {
       continue;
     }
 

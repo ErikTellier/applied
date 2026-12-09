@@ -15,11 +15,13 @@ const encode = (cx: number, cy: number, bricks: Bricks): ArrayBuffer =>
     Array.from(bricks.x, (_, i) => i + 1),
   );
 
-// A chunk at (0, 0) of bricks [x, y, text], 40 units square: its GPU layout and its texts
-function chunkOf(rows: [number, number, string][]): [ArrayBuffer, TextBlock] {
+// A chunk at (0, 0) of bricks [x, y, text, text size (M when left out)], 40 units square: its
+// GPU layout and its texts
+function chunkOf(rows: [number, number, string, number?][]): [ArrayBuffer, TextBlock] {
   const bricks = allocateBricks(rows.length);
 
-  rows.forEach(([x, y, text], i) => {
+  rows.forEach(([x, y, text, textSize = 1], i) => {
+    bricks.textSize[i] = textSize;
     bricks.x[i] = x;
     bricks.y[i] = y;
     bricks.width[i] = 40;
@@ -51,6 +53,24 @@ describe('textCells', () => {
         [CHUNK_CELLS * CHUNK_CELLS - 1, [4]],
       ]),
     );
+  });
+
+  it('keeps the texts of one size alone when given it, for a view where only titles are read', () => {
+    const [instances, texts] = chunkOf([
+      [10, 10, 'body', 1],
+      [20, 20, 'title', 7],
+      [3 * CELL_SIZE, 0, 'heading', 5],
+      [3 * CELL_SIZE + 10, 0, 'other title', 7],
+      [40, 40, '', 7],
+    ]);
+
+    expect(textCells(instances, texts, 7)).toEqual(
+      new Map([
+        [0, [1]],
+        [3, [3]],
+      ]),
+    );
+    expect(textCells(instances, texts, 2)).toEqual(new Map());
   });
 
   it('gives no cell for a chunk without texts', () => {

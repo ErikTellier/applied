@@ -6,7 +6,8 @@
 // keeping its rows, its index and its ids (docs/specs/note.md); the label's migration gives every
 // arrow there an empty label at the middle and holds a label within its limits
 // (docs/specs/arrow-text.md). The colours' migration rebuilds it again for the diamond, every
-// brick and arrow there in Ink (docs/specs/diamond-and-colours.md). Then the server's start: a new file migrated
+// brick and arrow there in Ink (docs/specs/diamond-and-colours.md); the free text's rebuilds it
+// once more, every brick there centred (docs/specs/free-text.md). Then the server's start: a new file migrated
 // and given an empty board, a file opened again kept as it was.
 
 mod common;
@@ -143,10 +144,11 @@ fn keeps_within_a_bricks_limits() {
             ("border", "2"),
             ("dashed", "1"),
             ("text", "(SELECT replace(printf('%.500c', 'x'), 'x', 'é'))"),
-            ("text_size", "3"),
-            ("shape", "3"),
+            ("text_size", "7"),
+            ("shape", "4"),
             ("hand_sized", "1"),
             ("color", "7"),
+            ("align", "2"),
             ("cell_x", "0"),
             ("cell_y", "0"),
         ];
@@ -174,16 +176,17 @@ fn keeps_within_a_bricks_limits() {
     assert_eq!(text.chars().count(), 500);
 
     for (column, value, check) in [
-        ("width", "39.9", "width BETWEEN 40 AND 2047"),
-        ("height", "2048", "height BETWEEN 40 AND 2047"),
+        ("width", "15.9", "width BETWEEN 16 AND 2047"),
+        ("height", "2048", "height BETWEEN 16 AND 2047"),
         ("fill", "8", "fill BETWEEN 0 AND 7"),
         ("border", "3", "border BETWEEN 0 AND 2"),
         ("dashed", "2", "dashed IN (0, 1)"),
         ("text", "printf('%.501c', 'a')", "length(text) <= 500"),
-        ("text_size", "-1", "text_size BETWEEN 0 AND 3"),
-        ("shape", "4", "shape BETWEEN 0 AND 3"),
+        ("text_size", "8", "text_size BETWEEN 0 AND 7"),
+        ("shape", "5", "shape BETWEEN 0 AND 4"),
         ("hand_sized", "2", "hand_sized IN (0, 1)"),
         ("color", "8", "color BETWEEN 0 AND 7"),
+        ("align", "3", "align BETWEEN 0 AND 2"),
     ] {
         let message = refused(&connection, &insert(column, value));
         assert!(message.contains(check), "{column}: {message}");
@@ -497,4 +500,76 @@ fn rebuilds_the_brick_table_for_the_diamond_every_brick_and_arrow_there_in_ink()
         .expect("a diamond");
     assert_eq!(id, 3);
     assert!(refused(&connection, "UPDATE arrow SET color = 8 WHERE id = 1").contains("CHECK"));
+}
+
+#[test]
+fn rebuilds_the_brick_table_for_the_free_text_every_brick_there_centred() {
+    let board = TempBoard::new();
+    let mut connection = board.connect();
+    // The board as it was before the free text: a red diamond, a rectangle deleted, a change logged
+    let before = migrations_before("20261216000000_free_text.sql");
+    migrate_with(&mut connection, before).expect("migrated before the free text");
+    for (x, shape, color) in [(0, 3, 6), (100, 0, 0)] {
+        connection
+            .execute(
+                "INSERT INTO brick (x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, cell_x, cell_y)
+                 VALUES (?1, 0, 200, 120, 4, 1, 0, 'Avant', 3, ?2, 0, ?3, 0, 0)",
+                [x, shape, color],
+            )
+            .expect("a brick");
+    }
+    connection
+        .execute("DELETE FROM brick WHERE id = 2", [])
+        .expect("deleted");
+    connection
+        .execute(
+            "INSERT INTO brick_change (seq, brick_id, op, x) VALUES (1, 1, 0, 0)",
+            [],
+        )
+        .expect("a change");
+
+    migrate(&mut connection).expect("migrated");
+
+    let rows: Vec<(i64, i64, i64, i64, i64)> = connection
+        .prepare("SELECT id, shape, color, text_size, align FROM brick ORDER BY id")
+        .expect("prepare")
+        .query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })
+        .expect("query")
+        .collect::<Result<_, _>>()
+        .expect("rows");
+    assert_eq!(rows, [(1, 3, 6, 3, 0)]);
+    let logged: Option<i64> = connection
+        .query_row("SELECT align FROM brick_change WHERE seq = 1", [], |row| {
+            row.get(0)
+        })
+        .expect("the change");
+    assert_eq!(logged, None);
+    let index: i64 = connection
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'brick_cell_idx' AND tbl_name = 'brick'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("index");
+    assert_eq!(index, 1);
+
+    // A free text of one line in Display, 16 units high, is accepted, and the deleted brick's id
+    // is not given again
+    let id: i64 = connection
+        .query_row(
+            "INSERT INTO brick (x, y, width, height, fill, border, dashed, text, text_size, shape, align, cell_x, cell_y)
+             VALUES (0, 0, 300, 16, 0, 0, 0, 'Title', 7, 4, 1, 0, 0) RETURNING id",
+            [],
+            |row| row.get(0),
+        )
+        .expect("a free text");
+    assert_eq!(id, 3);
 }

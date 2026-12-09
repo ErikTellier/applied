@@ -4,15 +4,20 @@
 // more. Positions and sizes are rounded to the chunks' step, so a brick baked again lies exactly
 // where it was drawn live.
 import {
+  ALIGN_CENTER,
   BORDER_THICK,
   BRICK_COLORS,
   BRICK_FILLS,
   COLOR_INK,
+  MAX_ALIGN,
   MAX_BRICK_SIDE,
+  MAX_LABEL_TEXT_SIZE,
   MAX_SHAPE,
   MAX_TEXT_LENGTH,
   MIN_BRICK_SIDE,
+  MIN_TEXT_SIDE,
   SHAPE_RECTANGLE,
+  SHAPE_TEXT,
   TEXT_SIZES,
 } from './board.brick.js';
 import { CHUNK_STEP } from './board.chunk.js';
@@ -44,8 +49,9 @@ export const BRICK_STEP = CHUNK_STEP;
  *
  * Usage:  a brick's values, as the API stores them and a change carries them: its top-left corner
  * and size in board units, its fill (index in BRICK_FILLS), border (BORDER_NONE to BORDER_THICK),
- * whether the border is dashed, its text, its text's size (index in TEXT_SIZES) and its shape
- * (SHAPE_RECTANGLE to SHAPE_DIAMOND; a create without one makes a rectangle), its colour (index
+ * whether the border is dashed, its text, its text's size (index in TEXT_SIZES) and alignment
+ * (ALIGN_CENTER to ALIGN_RIGHT; a create without one is centred, docs/specs/free-text.md), its
+ * shape (SHAPE_RECTANGLE to SHAPE_TEXT; a create without one makes a rectangle), its colour (index
  * in BRICK_COLORS, docs/specs/diamond-and-colours.md; a create without one is Ink), and
  * whether it was sized by hand, so it no longer fits its text (docs/specs/note.md; a create
  * without it follows its text).
@@ -61,8 +67,40 @@ export interface BrickFields {
   dashed: boolean;
   text: string;
   textSize: number;
+  align: number;
   shape: number;
   handSized: boolean;
+}
+
+/**
+ * brickRule
+ *
+ * Args:
+ *   - brick: a brick as created, or as it is once updated
+ *   - was:   its shape before the update, none for a create
+ * Returns: why it breaks a rule no field alone can say (docs/specs/free-text.md), or undefined: a
+ * free text has no fill and no border; a box is MIN_BRICK_SIDE a side at least, only a free text
+ * goes down to MIN_TEXT_SIDE; a free text never becomes a shape, nor a shape a free text
+ */
+export function brickRule(
+  brick: Pick<BrickFields, 'width' | 'height' | 'fill' | 'border' | 'shape'>,
+  was?: number,
+): string | undefined {
+  const free = brick.shape === SHAPE_TEXT;
+
+  if (was !== undefined && (was === SHAPE_TEXT) !== free) {
+    return 'a free text cannot become a shape, nor a shape a free text';
+  }
+
+  if (free && (brick.fill !== 0 || brick.border !== 0)) {
+    return 'a free text has no fill and no border';
+  }
+
+  if (!free && (brick.width < MIN_BRICK_SIDE || brick.height < MIN_BRICK_SIDE)) {
+    return 'a side under 40 is for a free text alone';
+  }
+
+  return undefined;
 }
 
 /**
@@ -132,8 +170,8 @@ export class ChangeError extends Error {
 const FIELDS: { [K in keyof BrickFields]: (value: unknown, path: string) => BrickFields[K] } = {
   x: (value, path) => rounded(value, path, -BOARD_EXTENT, BOARD_EXTENT - MAX_BRICK_SIDE),
   y: (value, path) => rounded(value, path, -BOARD_EXTENT, BOARD_EXTENT - MAX_BRICK_SIDE),
-  width: (value, path) => rounded(value, path, MIN_BRICK_SIDE, MAX_BRICK_SIDE),
-  height: (value, path) => rounded(value, path, MIN_BRICK_SIDE, MAX_BRICK_SIDE),
+  width: (value, path) => rounded(value, path, MIN_TEXT_SIDE, MAX_BRICK_SIDE),
+  height: (value, path) => rounded(value, path, MIN_TEXT_SIDE, MAX_BRICK_SIDE),
   fill: (value, path) => integer(value, path, BRICK_FILLS.length - 1),
   border: (value, path) => integer(value, path, BORDER_THICK),
   dashed: (value, path) => {
@@ -156,6 +194,7 @@ const FIELDS: { [K in keyof BrickFields]: (value: unknown, path: string) => Bric
     return value;
   },
   textSize: (value, path) => integer(value, path, TEXT_SIZES.length - 1),
+  align: (value, path) => integer(value, path, MAX_ALIGN),
   shape: (value, path) => integer(value, path, MAX_SHAPE),
   color: (value, path) => integer(value, path, BRICK_COLORS.length - 1),
   handSized: (value, path) => {
@@ -230,6 +269,12 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
         continue;
       }
 
+      // A create without an alignment is centred, as every brick was before (free-text.md)
+      if (all && name === 'align') {
+        fields.align = ALIGN_CENTER;
+        continue;
+      }
+
       // A create without the flag follows its text, as every brick did before (note.md)
       if (all && name === 'handSized') {
         fields.handSized = false;
@@ -248,6 +293,12 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
 
   if (Object.keys(fields).length === 0) {
     throw new ChangeError(path, 'no field');
+  }
+
+  const rule = all ? brickRule(fields as BrickFields) : undefined;
+
+  if (rule !== undefined) {
+    throw new ChangeError(path, rule);
   }
 
   return fields as Partial<BrickFields>;
@@ -399,7 +450,7 @@ export function parseArrowFields(
         fields.text = FIELDS.text(received, at);
         break;
       case 'textSize':
-        fields.textSize = FIELDS.textSize(received, at);
+        fields.textSize = integer(received, at, MAX_LABEL_TEXT_SIZE);
         break;
       case 'color':
         fields.color = FIELDS.color(received, at);

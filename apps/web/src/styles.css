@@ -360,7 +360,7 @@ body {
 
 /* The bricks' texts drawn by the browser (docs/specs/html-texts.md): one layer in board units,
    over the canvas and under the text field, letting the pointer through; each text its lines,
-   centred as the board centres them, with the widths the layout measured */
+   centred or aligned as the board places them, with the widths the layout measured */
 .brick-texts {
   position: absolute;
   top: 0;
@@ -373,6 +373,7 @@ body {
   position: absolute;
   top: 0;
   left: 0;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   justify-content: center;

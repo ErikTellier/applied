@@ -44,7 +44,7 @@ export const TOOL_GROUPS: ToolButtonSpec[][] = [
     { label: 'Elbow arrow (A)', icon: ElbowArrowIcon, letter: 'A', tool: 'arrow' },
     { label: 'Line (L)', icon: LineIcon, letter: 'L', tool: 'line' },
     { label: 'Pencil (P)', icon: PencilIcon, letter: 'P' },
-    { label: 'Text (T)', icon: TextIcon, letter: 'T' },
+    { label: 'Text (T)', icon: TextIcon, letter: 'T', tool: 'text' },
   ],
   [
     { label: 'Icon library (I)', icon: IconsIcon, letter: 'I' },

@@ -22,9 +22,11 @@ const ONE: InspectorState = {
   border: BORDER_THIN,
   dashed: false,
   textSize: 1,
+  align: 0,
   shape: 0,
   color: 0,
   notes: false,
+  texts: false,
   bordered: true,
 };
 
@@ -81,7 +83,9 @@ describe('Inspector', () => {
     expect(pressed(screen.getByRole('group', { name: 'Border width' }))).toEqual(['Thin']);
     expect(pressed(screen.getByRole('group', { name: 'Border style' }))).toEqual(['Solid']);
     expect(pressed(screen.getByRole('group', { name: 'Text size' }))).toEqual(['M']);
-    expect(pressed(screen.getByRole('group', { name: 'Text alignment' }))).toEqual(['Center']);
+    expect(pressed(screen.getByRole('group', { name: 'Text alignment' }))).toEqual([
+      'Align center',
+    ]);
   });
 
   it('hides the Shape row when a note is selected, which keeps its shape', () => {
@@ -89,6 +93,24 @@ describe('Inspector', () => {
 
     expect(screen.queryByRole('group', { name: 'Shape' })).toBeNull();
     expect(screen.getByRole('group', { name: 'Colour' })).toBeTruthy();
+  });
+
+  it('shows a free text alone its size, alignment and colour, no shape, fill nor border', () => {
+    const calls = shown({ ...ONE, shape: 4, fill: 0, border: 0, align: 1, texts: true });
+
+    expect(screen.queryByRole('group', { name: 'Shape' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Fill colors' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Border width' })).toBeNull();
+    expect(screen.getByRole('group', { name: 'Colour' })).toBeTruthy();
+    expect(pressed(screen.getByRole('group', { name: 'Text alignment' }))).toEqual(['Align left']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'H1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Align right' }));
+
+    expect(calls.onEdit.mock.calls).toEqual([
+      ['textSize', 6],
+      ['align', 2],
+    ]);
   });
 
   it('presses none where the bricks differ, the group saying so', () => {
@@ -134,7 +156,7 @@ describe('Inspector', () => {
 
   it('shows the controls to come disabled, calling nothing', () => {
     const calls = shown();
-    const soon = ['More actions', 'Medium', 'Dotted', 'Left', 'Right', 'Order'];
+    const soon = ['More actions', 'Medium', 'Dotted', 'Order'];
 
     for (const name of soon) {
       const button = screen.getByRole('button', { name });

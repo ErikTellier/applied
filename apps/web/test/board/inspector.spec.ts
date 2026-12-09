@@ -3,9 +3,19 @@
 // a moved brick; one `update` per brick whose value differs; a larger text size growing the
 // height, within MAX_BRICK_SIDE; duplicates offset, ordered, referenced, within the extent. The
 // arrows selected alone (docs/specs/arrows.md, Key functionality 10): their common style, their
-// heads and widths set, their copies on the copies of their bricks.
+// heads and widths set, their copies on the copies of their bricks. The alignment and the free
+// text (docs/specs/free-text.md): a free text's size fitting its box, its box's properties left.
 import { ARROW_THICK, ARROW_THIN, HEAD_END, HEAD_START, SIDE_E } from '@applied/contracts/arrow';
-import { BORDER_NONE, BORDER_THICK, BORDER_THIN, MAX_BRICK_SIDE } from '@applied/contracts/brick';
+import {
+  ALIGN_LEFT,
+  ALIGN_RIGHT,
+  BORDER_NONE,
+  BORDER_THICK,
+  BORDER_THIN,
+  MAX_BRICK_SIDE,
+  SHAPE_DIAMOND,
+  SHAPE_TEXT,
+} from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
 import type { PageArrow } from '../../src/board/arrows.js';
 import {
@@ -21,7 +31,7 @@ import {
   inspectorStateOf,
   sameInspectorState,
 } from '../../src/board/inspector-state.js';
-import { FIT_MAX_WIDTH, textHeight } from '../../src/board/text-layout.js';
+import { FIT_MAX_WIDTH, fitFreeText, textHeight } from '../../src/board/text-layout.js';
 
 // Every character half a font size wide
 const measure = (text: string): number => Array.from(text).length * 0.5;
@@ -36,6 +46,7 @@ const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
   dashed: false,
   text: 'API passerelle\nen HTTPS',
   textSize: 1,
+  align: 0,
   shape: 0,
   handSized: false,
   color: 0,
@@ -55,9 +66,11 @@ describe('inspectorStateOf', () => {
       border: BORDER_THIN,
       dashed: false,
       textSize: 1,
+      align: 0,
       shape: 0,
       color: 0,
       notes: false,
+      texts: false,
       bordered: true,
     });
     expect(inspectorStateOf([brick({ text: '' })])?.name).toBe('');
@@ -76,9 +89,11 @@ describe('inspectorStateOf', () => {
       border: 'mixed',
       dashed: false,
       textSize: 1,
+      align: 0,
       shape: 0,
       color: 0,
       notes: false,
+      texts: false,
       bordered: true,
     });
     expect(inspectorStateOf([brick({ border: BORDER_NONE })])?.bordered).toBe(false);
@@ -299,5 +314,57 @@ describe('the arrows selected', () => {
 
     expect(copy?.arrow.start).toMatchObject({ brick: null, side: SIDE_E, x: 180, y: 60 });
     expect(copy?.arrow.bends).toEqual([170, 20, 170, 120]);
+  });
+});
+
+describe('the alignment and the free text (docs/specs/free-text.md)', () => {
+  const free = (changes: Partial<BrickFields> = {}): BrickFields =>
+    brick({
+      text: 'Titre',
+      fill: 0,
+      border: BORDER_NONE,
+      align: ALIGN_LEFT,
+      shape: SHAPE_TEXT,
+      width: 43,
+      height: 28,
+      ...changes,
+    });
+
+  it('shows the common alignment, and whether every brick is a free text', () => {
+    expect(inspectorStateOf([free()])).toMatchObject({ align: ALIGN_LEFT, texts: true });
+    expect(inspectorStateOf([free(), brick()])).toMatchObject({ align: 'mixed', texts: false });
+  });
+
+  it('aligns every brick, and leaves a free text\u2019s fill, border and shape', () => {
+    const picked = [
+      { key: '#1', fields: free() },
+      { key: '#2', fields: brick() },
+    ];
+
+    expect(inspectorEdits(picked, 'align', ALIGN_RIGHT, measure)).toEqual([
+      { op: 'update', id: 1, fields: { align: ALIGN_RIGHT } },
+      { op: 'update', id: 2, fields: { align: ALIGN_RIGHT } },
+    ]);
+    expect(inspectorEdits(picked, 'fill', 4, measure)).toEqual([
+      { op: 'update', id: 2, fields: { fill: 4 } },
+    ]);
+    expect(inspectorEdits(picked, 'border', BORDER_THICK, measure)).toHaveLength(1);
+    expect(inspectorEdits(picked, 'shape', SHAPE_DIAMOND, measure)).toHaveLength(1);
+    expect(inspectorEdits(picked, 'shape', SHAPE_TEXT, measure)).toEqual([]);
+  });
+
+  it('fits a free text to its text at its new size, smaller as well as larger', () => {
+    const title = { key: '#3', fields: free() };
+
+    expect(inspectorEdits([title], 'textSize', 6, measure)).toEqual([
+      {
+        op: 'update',
+        id: 3,
+        fields: { textSize: 6, ...fitFreeText('Titre', 6, 43, false, measure) },
+      },
+    ]);
+    const large = { key: '#3', fields: free({ textSize: 6, width: 400, height: 200 }) };
+    const [smaller] = inspectorEdits([large], 'textSize', 0, measure);
+    expect(smaller?.op === 'update' && smaller.fields.width).toBeLessThan(400);
   });
 });

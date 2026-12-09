@@ -74,6 +74,7 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 border: small(&row["border"]),
                 dashed: small(&row["dashed"]),
                 text_size: small(&row["textSize"]),
+                align: small(&row["align"]),
                 shape: small(&row["shape"]),
                 hand_sized: small(&row["handSized"]),
                 color: small(&row["color"]),
@@ -178,7 +179,7 @@ fn change_json(change: &BoardChange) -> Value {
                 "x": json_number(brick.x), "y": json_number(brick.y),
                 "width": json_number(brick.width), "height": json_number(brick.height),
                 "fill": brick.fill, "border": brick.border, "dashed": brick.dashed,
-                "text": brick.text, "textSize": brick.text_size, "shape": brick.shape,
+                "text": brick.text, "textSize": brick.text_size, "align": brick.align, "shape": brick.shape,
                 "handSized": brick.hand_sized, "color": brick.color,
             },
         }),
@@ -198,6 +199,7 @@ fn change_json(change: &BoardChange) -> Value {
             put("dashed", fields.dashed.map(|v| json!(v)));
             put("text", fields.text.as_ref().map(|v| json!(v)));
             put("textSize", fields.text_size.map(|v| json!(v)));
+            put("align", fields.align.map(|v| json!(v)));
             put("shape", fields.shape.map(|v| json!(v)));
             put("handSized", fields.hand_sized.map(|v| json!(v)));
             put("color", fields.color.map(|v| json!(v)));

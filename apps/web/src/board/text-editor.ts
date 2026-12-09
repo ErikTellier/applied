@@ -1,6 +1,6 @@
 // The field a brick's text is written in (docs/specs/text-editing.md, Front): one <textarea> over
 // the canvas while a text is open, on the brick's text box at the view's zoom, in Inter at the
-// brick's size, centred as the board centres a text; the browser does the caret, the selection,
+// brick's size, centred or aligned as the board places a text; the browser does the caret, the selection,
 // the clipboard and the input methods. Each change of its text goes to the selection, which
 // applies it; Escape, Ctrl+Enter or leaving the field close it. It follows the brick and the view
 // at every frame, its styles written only when they change. On an arrow (docs/specs/arrow-text.md)
@@ -12,11 +12,14 @@ import { boardToScreen, type View, type Viewport } from './camera.js';
 import type { Selection, SelectionEditor } from './selection.js';
 import {
   LINE_HEIGHT_RATIO,
-  TEXT_PADDING,
+  paddingOf,
   textBoxScale,
   textSizeOf,
   type Measure,
 } from './text-layout.js';
+
+// The CSS text-align of each alignment, ALIGN_CENTER to ALIGN_RIGHT (docs/specs/free-text.md)
+const CSS_ALIGN = ['center', 'left', 'right'];
 
 /**
  * TextEditor
@@ -72,7 +75,7 @@ export class TextEditor {
     const fontSize = textSizeOf(fields.textSize) * view.scale;
     const lineHeight = fontSize * LINE_HEIGHT_RATIO;
     const corner = boardToScreen(view, viewport, fields);
-    const padding = TEXT_PADDING * view.scale;
+    const padding = paddingOf(fields.shape) * view.scale;
     // The text's box, the same centre as the brick's: the brick for a rectangle, the rectangle
     // inscribed in an ellipse; the padding within
     const scale = textBoxScale(fields.shape);
@@ -86,13 +89,15 @@ export class TextEditor {
       width: Math.max(fields.width * view.scale - 2 * inset.x, 0),
       height: Math.max(fields.height * view.scale - 2 * inset.y, 0),
     };
-    const state = [box.x, box.y, box.width, box.height, fontSize, field.value].join(' ');
+    const align = CSS_ALIGN[fields.align] ?? 'center';
+    const state = [box.x, box.y, box.width, box.height, fontSize, align, field.value].join(' ');
 
     if (state === this.placed) {
       return;
     }
 
     this.placed = state;
+    field.style.textAlign = align;
     field.style.font = `${String(fontSize)}px / ${String(lineHeight)}px Inter, sans-serif`;
     field.style.left = `${String(box.x)}px`;
     field.style.width = `${String(box.width)}px`;

@@ -1,17 +1,20 @@
 // The bricks as the GPU reads them (docs/specs/brick.md, Front): one instance a brick, 20 bytes
 // interleaved: x, y (float32, board units from the chunk's origin), width, height (float32, board
 // units), then the fill's index in BRICK_FILLS, the colour's index in BRICK_COLORS
-// (docs/specs/diamond-and-colours.md), a spare byte and the style (uint8, normalised by the
-// shader, which holds both palettes; the style's bits as the chunk's: border, dashed, text size,
-// shape, hand-sized). Positions are kept relative to their
+// (docs/specs/diamond-and-colours.md), the lettering and the style (uint8, normalised by the
+// shader, which holds both palettes; their bits as the chunk's: the text's size, alignment and
+// free text, docs/specs/free-text.md; border, dashed, shape, hand-sized). Positions are kept
+// relative to their
 // chunk, as a game keeps them near a floating origin: small numbers keep float32's precision at
 // the largest zoom, where absolute ones would jitter. One buffer a chunk, uploaded once when it
 // arrives.
-import { SHAPE_DIAMOND, SHAPE_ELLIPSE } from '@applied/contracts/brick';
+import { SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_TEXT } from '@applied/contracts/brick';
 import {
   CELL_SIZE,
   CHUNK_CELLS,
   CHUNK_STEP,
+  LETTERING_SIZE_MASK,
+  letteringParts,
   paintParts,
   type Chunk,
 } from '@applied/contracts/chunk';
@@ -25,8 +28,14 @@ export const FILL_OFFSET = 16;
 /** Where an instance's colour lies, after its fill. */
 export const COLOR_OFFSET = FILL_OFFSET + 1;
 
+/** Where an instance's lettering lies: its text's size, alignment and free-text flag. */
+export const LETTERING_OFFSET = FILL_OFFSET + 2;
+
 /** Where an instance's style lies, its last byte. */
 export const STYLE_OFFSET = FILL_OFFSET + 3;
+
+// The free-text flag's bit in the lettering
+const FREE_TEXT_BIT = 0b100000;
 
 // The float32 an instance takes
 const FLOATS_PER_INSTANCE = INSTANCE_BYTES / 4;
@@ -35,10 +44,36 @@ const FLOATS_PER_INSTANCE = INSTANCE_BYTES / 4;
  * shapeAt
  *
  * Args:    bytes: a chunk's instances, as bytes; i: a brick of it
- * Returns: its shape (SHAPE_RECTANGLE to SHAPE_DIAMOND), read from its style's bits 5–6
+ * Returns: its shape (SHAPE_RECTANGLE to SHAPE_TEXT): SHAPE_TEXT when its lettering says it is a
+ * free text, else read from its style's bits 5–6
  */
 export function shapeAt(bytes: Uint8Array, i: number): number {
+  if (((bytes[i * INSTANCE_BYTES + LETTERING_OFFSET] ?? 0) & FREE_TEXT_BIT) !== 0) {
+    return SHAPE_TEXT;
+  }
+
   return ((bytes[i * INSTANCE_BYTES + STYLE_OFFSET] ?? 0) >>> 5) & 3;
+}
+
+/**
+ * letteringAt
+ *
+ * Args:    bytes: a chunk's instances, as bytes; i: a brick of it
+ * Returns: its text's size (an index in TEXT_SIZES) and alignment
+ */
+export function letteringAt(bytes: Uint8Array, i: number): { textSize: number; align: number } {
+  return letteringParts(bytes[i * INSTANCE_BYTES + LETTERING_OFFSET] ?? 0);
+}
+
+/**
+ * textSizeAt
+ *
+ * Args:    bytes: a chunk's instances, as bytes; i: a brick of it
+ * Returns: its text's size, an index in TEXT_SIZES: letteringAt without an object, for a scan
+ * of every brick of a chunk
+ */
+export function textSizeAt(bytes: Uint8Array, i: number): number {
+  return (bytes[i * INSTANCE_BYTES + LETTERING_OFFSET] ?? 0) & LETTERING_SIZE_MASK;
 }
 
 /**
@@ -113,6 +148,7 @@ export function toGpuLayout(chunk: Chunk): ArrayBuffer {
     floats[at + 3] = value(chunk.height, i) * CHUNK_STEP;
     bytes[fill] = paint.fill;
     bytes[fill + 1] = paint.color;
+    bytes[fill + 2] = value(chunk.lettering, i);
     bytes[fill + 3] = value(chunk.style, i);
   });
 

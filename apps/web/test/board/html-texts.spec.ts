@@ -4,7 +4,7 @@
 // elements, one a text on the screen with the layout's lines, none for the text open, clipped
 // where a later brick covers them, the layer's transform the view's.
 import type { BrickFields } from '@applied/contracts/change';
-import { CHUNK_SIZE, styleOf } from '@applied/contracts/chunk';
+import { CHUNK_SIZE, letteringOf, styleOf } from '@applied/contracts/chunk';
 import { INSTANCE_BYTES, FILL_OFFSET } from '../../src/board/gpu-layout.js';
 import { bricksMeeting } from '../../src/board/hit-test.js';
 import {
@@ -32,7 +32,8 @@ function chunk(cx: number, cy: number, orderBase: number, bricks: Row[]): BakedC
 
   bricks.forEach(([, x, y, w, h, , textSize = 1], i) => {
     floats.set([x, y, w, h], (i * INSTANCE_BYTES) / 4);
-    bytes[i * INSTANCE_BYTES + FILL_OFFSET + 3] = styleOf(1, 0, textSize);
+    bytes[i * INSTANCE_BYTES + FILL_OFFSET + 2] = letteringOf(textSize, 0, 0);
+    bytes[i * INSTANCE_BYTES + FILL_OFFSET + 3] = styleOf(1, 0, 0);
     offsets[i + 1] = (offsets[i] ?? 0) + (encoded[i]?.length ?? 0);
   });
 
@@ -62,6 +63,7 @@ const fields = (x: number, y: number, text = '', width = 200, height = 100): Bri
   dashed: false,
   text,
   textSize: 1,
+  align: 0,
   shape: 0,
   handSized: false,
   color: 0,

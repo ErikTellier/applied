@@ -36,14 +36,14 @@ interface Brick {
 }
 
 // The first brick with a thick solid border, a coloured fill, its lines in Ink and a text of size
-// M or more, CLEARANCE units clear of every other
+// M to XL, centred, CLEARANCE units clear of every other
 async function aloneBrick(): Promise<Brick> {
   const [brick] = await query<Brick>(
     `SELECT b.x, b.y, b.width,
             b.height, b.fill, b.text
        FROM brick b
-      WHERE b.border = 2 AND NOT b.dashed AND b.fill >= 2 AND b.text_size >= 1 AND b.shape = 0
-        AND b.color = 0
+      WHERE b.border = 2 AND NOT b.dashed AND b.fill >= 2 AND b.text_size BETWEEN 1 AND 3
+        AND b.shape = 0 AND b.color = 0 AND b.align = 0
         AND b.width >= 160 AND b.text <> ''
         AND NOT EXISTS (
           SELECT 1 FROM brick o

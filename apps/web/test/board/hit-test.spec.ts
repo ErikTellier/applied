@@ -2,8 +2,8 @@
 // hidden baked copy never, one overhanging from a neighbouring chunk included; the bricks wholly
 // within a rectangle, in their order, the MAX_SELECTED drawn last when there are more.
 import type { BrickFields } from '@applied/contracts/change';
-import { SHAPE_ELLIPSE } from '@applied/contracts/brick';
-import { CHUNK_SIZE, styleOf } from '@applied/contracts/chunk';
+import { SHAPE_ELLIPSE, SHAPE_TEXT } from '@applied/contracts/brick';
+import { CHUNK_SIZE, letteringOf, styleOf } from '@applied/contracts/chunk';
 import { brickAt, bricksWithin, MAX_SELECTED } from '../../src/board/hit-test.js';
 import { FILL_OFFSET, INSTANCE_BYTES } from '../../src/board/gpu-layout.js';
 import { keyOf, LiveLayer, type BakedChunk } from '../../src/board/live-layer.js';
@@ -15,7 +15,13 @@ function chunk(cx: number, cy: number, orderBase: number, bricks: number[][]): B
   const bytes = new Uint8Array(instances);
   bricks.forEach(([, x, y, w, h, shape = 0], i) => {
     floats.set([x ?? 0, y ?? 0, w ?? 0, h ?? 0], (i * INSTANCE_BYTES) / 4);
-    bytes[i * INSTANCE_BYTES + FILL_OFFSET + 3] = styleOf(1, 0, 1, shape);
+    bytes[i * INSTANCE_BYTES + FILL_OFFSET + 2] = letteringOf(1, 0, shape === SHAPE_TEXT ? 1 : 0);
+    bytes[i * INSTANCE_BYTES + FILL_OFFSET + 3] = styleOf(
+      1,
+      0,
+      0,
+      shape === SHAPE_TEXT ? 0 : shape,
+    );
   });
   const offsets = new Uint32Array(bricks.length + 1);
 
@@ -40,6 +46,7 @@ const fields = (x: number, y: number, width = 100, height = 50): BrickFields => 
   dashed: false,
   text: '',
   textSize: 1,
+  align: 0,
   shape: 0,
   handSized: false,
   color: 0,

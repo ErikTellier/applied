@@ -256,6 +256,7 @@ export class BoardRenderer {
     );
     this.history = new History(this.editor);
     this.selection = new Selection(this.live, this.history);
+    this.selection.measure = () => this.brickFont?.measure;
     this.selection.onChange = () => {
       // A text opened takes the keyboard at once, not at the next frame: the keys typed between
       // would go to the board

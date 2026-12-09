@@ -578,6 +578,7 @@ fn writes_the_bricks_and_the_log_in_one_batch_the_created_ids_by_reference() {
                         "textSize": BRICKS.text_size[i], "shape": BRICKS.shape[i],
                         "handSized": BRICKS.hand_sized[i] == 1,
                         "color": BRICKS.color[i],
+                        "align": BRICKS.align[i],
                     },
                 },
                 { "id": deleted, "seq": 4, "brick": null },
@@ -821,6 +822,107 @@ fn keeps_an_ellipse_live_and_baked_and_changes_its_shape() {
         )
         .await;
         assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    });
+}
+
+#[test]
+fn keeps_a_free_text_baked_and_refuses_what_breaks_its_rules() {
+    with_board(async |app, version, board| {
+        // A free text of one line in H1, left-aligned, and a box beside it
+        let mut text = plain(100, 200);
+        for (key, value) in [
+            ("shape", json!(4)),
+            ("fill", json!(0)),
+            ("border", json!(0)),
+            ("height", json!(25)),
+            ("textSize", json!(6)),
+            ("align", json!(1)),
+        ] {
+            text[key] = value;
+        }
+        let at = version.to_string();
+        let answer = post_changes(
+            &app,
+            &at,
+            json!([
+                { "op": "create", "ref": "t", "brick": text },
+                { "op": "create", "ref": "b", "brick": plain(400, 200) },
+            ]),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::OK);
+        let free = answer.json()["ids"]["t"].as_i64().expect("an id");
+        let boxed = answer.json()["ids"]["b"].as_i64().expect("an id");
+
+        // A fill, a shape or a box under 40 units: refused, nothing written
+        for (id, fields, reason) in [
+            (
+                free,
+                json!({ "fill": 2 }),
+                "a free text has no fill and no border",
+            ),
+            (
+                free,
+                json!({ "shape": 0 }),
+                "a free text cannot become a shape, nor a shape a free text",
+            ),
+            (
+                boxed,
+                json!({ "shape": 4, "border": 0 }),
+                "a free text cannot become a shape, nor a shape a free text",
+            ),
+            (
+                boxed,
+                json!({ "height": 20 }),
+                "a side under 40 is for a free text alone",
+            ),
+        ] {
+            assert_error(
+                &post_changes(
+                    &app,
+                    &at,
+                    json!([{ "op": "update", "id": id, "fields": fields }]),
+                )
+                .await,
+                400,
+                &format!("Brick {id}: {reason}."),
+                "Bad Request",
+            );
+        }
+        assert_eq!(counts(&board.connect()), (20_002, 2));
+
+        // Its size and alignment changed, its height down to 16 units
+        let changed = post_changes(
+            &app,
+            &at,
+            json!([{ "op": "update", "id": free, "fields": { "textSize": 7, "align": 2, "height": 16 } }]),
+        )
+        .await;
+        assert_eq!(changed.status, StatusCode::OK);
+
+        // Baked into its chunk as it is
+        let mut alone = Alone::new(&app, board);
+        alone.bake();
+        drop(alone);
+        let connection = board.connect();
+        let chunk = decode_chunk(&gunzip(
+            &stored_chunk(&connection, 0, 0).expect("the chunk"),
+        ))
+        .expect("a chunk");
+        let i = chunk
+            .ids
+            .iter()
+            .position(|&brick| brick == free as u64)
+            .expect("baked");
+        assert_eq!(
+            (
+                chunk.bricks.shape[i],
+                chunk.bricks.text_size[i],
+                chunk.bricks.align[i],
+                chunk.bricks.height[i],
+            ),
+            (4, 7, 2, 16.0)
+        );
     });
 }
 

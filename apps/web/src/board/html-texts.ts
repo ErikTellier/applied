@@ -10,10 +10,10 @@
 // takes its colour's text shade (docs/specs/diamond-and-colours.md).
 import { BRICK_COLORS, BRICK_TEXT_COLORS, TEXT_SIZES } from '@applied/contracts/brick';
 import type { ArrowStore, ShownLabel } from './arrows.js';
-import { CHUNK_SIZE, styleParts } from '@applied/contracts/chunk';
+import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { visibleRect, type View, type Viewport } from './camera.js';
 import { hasText, textAt } from './chunk-load.js';
-import { colorAt, INSTANCE_BYTES, STYLE_OFFSET } from './gpu-layout.js';
+import { colorAt, letteringAt } from './gpu-layout.js';
 import { bricksMeeting, type HitSource, type Met } from './hit-test.js';
 import type { Rect } from './rect.js';
 import { layoutText, type Measure } from './text-layout.js';
@@ -334,9 +334,9 @@ export class HtmlTexts {
     originY: number,
     measure: Measure,
   ): void {
-    const textSize = textSizeOfBrick(brick);
+    const { textSize, align } = letteringOfBrick(brick);
     const color = colorOfBrick(brick);
-    const content = `${String(textSize)}|${String(color)}|${String(brick.width)}|${String(brick.height)}|${text}`;
+    const content = `${String(textSize)}|${String(align)}|${String(brick.shape)}|${String(color)}|${String(brick.width)}|${String(brick.height)}|${text}`;
     const place = `translate(${String(brick.x - originX)}px, ${String(brick.y - originY)}px)`;
     const whole =
       parts.length === 1 &&
@@ -371,9 +371,20 @@ export class HtmlTexts {
 
     if (shown.content !== content) {
       shown.content = content;
-      const layout = layoutText(text, textSize, brick.width, brick.height, measure, brick.shape);
+      const layout = layoutText(
+        text,
+        textSize,
+        brick.width,
+        brick.height,
+        measure,
+        brick.shape,
+        align,
+      );
       element.style.width = `${String(brick.width)}px`;
       element.style.height = `${String(brick.height)}px`;
+      // Its lines aligned in the room the layout gave, as the board aligns them
+      element.style.paddingInline = `${String((brick.width - layout.room) / 2)}px`;
+      element.style.textAlign = CSS_ALIGN[align] ?? 'center';
       element.style.fontSize = `${String(layout.fontSize)}px`;
       element.style.lineHeight = `${String(layout.lineHeight)}px`;
       element.style.color = TEXT_CSS[color] ?? '';
@@ -400,6 +411,9 @@ export class HtmlTexts {
   }
 }
 
+// The CSS text-align of each alignment, ALIGN_CENTER to ALIGN_RIGHT
+const CSS_ALIGN = ['center', 'left', 'right'];
+
 // A brick's text: from its chunk, or its live fields
 function textOf(brick: Met): string {
   if (brick.fields) {
@@ -414,14 +428,13 @@ function textOf(brick: Met): string {
   return text.trim() === '' ? '' : text;
 }
 
-// A brick's text size: from its chunk's style byte, or its live fields
-function textSizeOfBrick(brick: Met): number {
+// A brick's text size and alignment: from its chunk's lettering byte, or its live fields
+function letteringOfBrick(brick: Met): { textSize: number; align: number } {
   if (brick.fields) {
-    return brick.fields.textSize;
+    return brick.fields;
   }
 
-  const bytes = new Uint8Array(brick.chunk?.instances ?? new ArrayBuffer(0));
-  return styleParts(bytes[brick.index * INSTANCE_BYTES + STYLE_OFFSET] ?? 0).textSize;
+  return letteringAt(new Uint8Array(brick.chunk?.instances ?? new ArrayBuffer(0)), brick.index);
 }
 
 // A brick's colour: from its chunk's instance, or its live fields

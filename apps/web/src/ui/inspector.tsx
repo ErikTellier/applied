@@ -1,13 +1,17 @@
 // The inspector (docs/specs/inspector.md, Key functionality 1 to 8): the design's card at the
 // window's top right, while bricks are selected. Its head names them; its sections set their
 // colour (with the arrows selected with them, docs/specs/diamond-and-colours.md), shape, fill,
-// border and text size, a value pressed only when every brick has it; its actions duplicate and
+// border, text size and alignment (docs/specs/free-text.md: eight sizes in two rows; a free text
+// alone shows no shape, fill nor border), a value pressed only when every brick has it; its actions duplicate and
 // delete them. The controls the bricks cannot store yet are shown disabled. Each group of
 // buttons is one Tab stop, the arrows moving within it (a roving tab index); Escape gives the
 // keyboard back to the board.
 import { useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
 import { ARROW_THICK, ARROW_THIN } from '@applied/contracts/arrow';
 import {
+  ALIGN_CENTER,
+  ALIGN_LEFT,
+  ALIGN_RIGHT,
   BORDER_NONE,
   BORDER_THICK,
   BORDER_THIN,
@@ -16,6 +20,7 @@ import {
   SHAPE_ELLIPSE,
   SHAPE_NOTE,
   SHAPE_RECTANGLE,
+  SHAPE_TEXT,
 } from '@applied/contracts/brick';
 import type { InspectorProperty } from '../board/inspector-edits.js';
 import type {
@@ -25,6 +30,9 @@ import type {
   ShownInspector,
 } from '../board/inspector-state.js';
 import {
+  AlignCenterIcon,
+  AlignLeftIcon,
+  AlignRightIcon,
   DeleteIcon,
   DiamondIcon,
   DuplicateIcon,
@@ -54,6 +62,22 @@ export const COLORS = ['Ink', 'Grey', 'Blue', 'Green', 'Amber', 'Orange', 'Red',
     color: `#${(BRICK_COLORS[index] ?? 0).toString(16).padStart(6, '0').toUpperCase()}`,
   }),
 );
+
+/** The text sizes, in TEXT_SIZES' order: the body's row, then the headings' (docs/specs/free-text.md). */
+const BODY_SIZES = ['S', 'M', 'L', 'XL'];
+const HEADING_SIZES = [
+  { text: 'H3', label: 'Heading 3' },
+  { text: 'H2', label: 'Heading 2' },
+  { text: 'H1', label: 'Heading 1' },
+  { text: 'D', label: 'Display' },
+];
+
+/** The alignments, by value, and their icons. */
+const ALIGNS = [
+  { name: 'Align left', value: ALIGN_LEFT, icon: AlignLeftIcon },
+  { name: 'Align center', value: ALIGN_CENTER, icon: AlignCenterIcon },
+  { name: 'Align right', value: ALIGN_RIGHT, icon: AlignRightIcon },
+] as const;
 
 /** The shapes the Shape row turns a brick into, by value, and their icons. */
 const SHAPES = [
@@ -384,14 +408,17 @@ function BrickSections({ state, set }: { state: InspectorState; set: Setter }): 
           ? 'Diamond'
           : state.shape === SHAPE_NOTE
             ? 'Note'
-            : 'Rectangle';
+            : state.shape === SHAPE_TEXT
+              ? 'Text'
+              : 'Rectangle';
 
   return (
     <>
       <Head name={name} kind={kind} untitled={state.name === ''} />
 
-      {/* Turns rectangles, ellipses and diamonds into one another; a note keeps its shape */}
-      {!state.notes && (
+      {/* Turns rectangles, ellipses and diamonds into one another; a note and a free text keep
+          their shape */}
+      {!state.notes && !state.texts && (
         <ButtonGroup
           label={named('Shape', state.shape)}
           kind="segments"
@@ -406,6 +433,48 @@ function BrickSections({ state, set }: { state: InspectorState; set: Setter }): 
 
       <ColourSection color={state.color} set={set} />
 
+      {!state.texts && <BoxSections state={state} set={set} />}
+
+      <Section title="Text">
+        <ButtonGroup
+          label={named('Text size', state.textSize)}
+          kind="segments"
+          buttons={BODY_SIZES.map((label, index) => ({
+            label,
+            text: label,
+            pressed: state.textSize === index,
+            press: set('textSize', index),
+          }))}
+        />
+        <ButtonGroup
+          label={named('Heading size', state.textSize)}
+          kind="segments"
+          buttons={HEADING_SIZES.map(({ text, label }, index) => ({
+            label,
+            text,
+            pressed: state.textSize === BODY_SIZES.length + index,
+            press: set('textSize', BODY_SIZES.length + index),
+          }))}
+        />
+        <ButtonGroup
+          label={named('Text alignment', state.align)}
+          kind="segments"
+          buttons={ALIGNS.map((align) => ({
+            label: align.name,
+            icon: <align.icon />,
+            pressed: state.align === align.value,
+            press: set('align', align.value),
+          }))}
+        />
+      </Section>
+    </>
+  );
+}
+
+// A box's sections, which a free text has not: Fill and Border
+function BoxSections({ state, set }: { state: InspectorState; set: Setter }): ReactElement {
+  return (
+    <>
       <Section title="Fill" label={named('Fill', state.fill)}>
         <ButtonGroup
           label="Fill colors"
@@ -448,29 +517,6 @@ function BrickSections({ state, set }: { state: InspectorState; set: Setter }): 
             text: label,
             pressed: value !== undefined && state.dashed === value,
             press: value === undefined ? undefined : set('dashed', value),
-          }))}
-        />
-      </Section>
-
-      <Section title="Text">
-        <ButtonGroup
-          label={named('Text size', state.textSize)}
-          kind="segments"
-          buttons={['S', 'M', 'L', 'XL'].map((label, index) => ({
-            label,
-            text: label,
-            pressed: state.textSize === index,
-            press: set('textSize', index),
-          }))}
-        />
-        <ButtonGroup
-          label="Text alignment"
-          kind="segments"
-          buttons={['Left', 'Center', 'Right'].map((label) => ({
-            label,
-            text: label,
-            pressed: label === 'Center',
-            press: label === 'Center' ? () => undefined : undefined,
           }))}
         />
       </Section>

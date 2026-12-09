@@ -195,6 +195,26 @@ export const ShowIcon = (): ReactElement => (
   </Icon>
 );
 
+// A text's alignment: four lines, against the left, centred, or against the right
+// (docs/specs/free-text.md)
+export const AlignLeftIcon = (): ReactElement => (
+  <Icon>
+    <path d="M4 5h12M4 8.5h8M4 12h12M4 15.5h8" />
+  </Icon>
+);
+
+export const AlignCenterIcon = (): ReactElement => (
+  <Icon>
+    <path d="M4 5h12M6 8.5h8M4 12h12M6 15.5h8" />
+  </Icon>
+);
+
+export const AlignRightIcon = (): ReactElement => (
+  <Icon>
+    <path d="M4 5h12M8 8.5h8M4 12h12M8 15.5h8" />
+  </Icon>
+);
+
 export const CheckIcon = (): ReactElement => (
   <Icon size={14} view={16} width={1.6}>
     <path d="M3.5 8.5l3 3 6-7" />

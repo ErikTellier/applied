@@ -1,8 +1,9 @@
 // A brick's text as glyph instances (docs/specs/brick.md, Front): its laid-out lines
-// (text-layout.ts), each centred on the brick, the capitals centred in each line's height, each
+// (text-layout.ts), each centred on the brick or against its room's left or right edge
+// (docs/specs/free-text.md), the capitals centred in each line's height, each
 // glyph a quad of the font's atlas. Written once, when the text's cell is built; drawn
 // instanced, one draw a cell and a size (board-glyphs.ts).
-import type { TextLayout } from './text-layout.js';
+import { lineStart, type TextLayout } from './text-layout.js';
 
 /**
  * Glyph
@@ -53,7 +54,8 @@ export const GLYPH_U0 = 4;
  * Args:
  *   - out:      the floats the instances are appended to
  *   - layout:   the text's lines and sizes
- *   - centreX, centreY: the brick's centre, the lines centred on it
+ *   - centreX, centreY: the brick's centre, the lines centred on it, or aligned in the room around
+ *     it
  *   - rank:     the brick's rank in the drawing order
  *   - font:     the font's glyphs
  *   - color:    the text's colour, an index in BRICK_COLORS, carried in each glyph's u0
@@ -79,7 +81,7 @@ export function writeGlyphs(
     const characters = Array.from(line);
     const width =
       characters.reduce((sum, c) => sum + (font.glyphOf(c)?.advance ?? 0), 0) * fontSize;
-    let pen = centreX - width / 2;
+    let pen = lineStart(width, centreX, layout);
 
     for (const character of characters) {
       const glyph = font.glyphOf(character);

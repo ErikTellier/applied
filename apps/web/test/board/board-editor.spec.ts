@@ -18,8 +18,8 @@ const timers = {
 function chunk(): BakedChunk {
   const instances = new ArrayBuffer(INSTANCE_BYTES);
   new Float32Array(instances).set([10, 20, 120, 60]);
-  // White (fill 0), in Ink (colour 0), thin border, size M
-  new Uint8Array(instances).set([0, 0, 0, 0b01001], 16);
+  // White (fill 0), in Ink (colour 0), size M in its lettering, a thin border
+  new Uint8Array(instances).set([0, 0, 1, 0b00001], 16);
 
   return {
     key: '0,0',
@@ -42,6 +42,7 @@ const BAKED: BrickFields = {
   dashed: false,
   text: 'ab',
   textSize: 1,
+  align: 0,
   shape: 0,
   handSized: false,
   color: 0,

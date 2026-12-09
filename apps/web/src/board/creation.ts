@@ -5,21 +5,29 @@
 // same reason; a note 200 × 200) centred on the point; a drag beyond 3 px draws it from the press
 // to the pointer, in any direction, its sides from 40 to 2 047 units. White, a thin solid border in
 // Ink, an empty text of size M (a note yellow, borderless, its text of size L). Shown while dragging as
-// the brick it will be; created at the release, following its text.
+// the brick it will be; created at the release, following its text. The Text tool
+// (docs/specs/free-text.md) makes a free text: a click puts its first line's top-left corner at the
+// point, one line high and as wide as a short word, left-aligned, no fill and no border; a drag
+// sets its width, as a resize by hand would, and it stays one line high until it is written.
 import {
+  ALIGN_CENTER,
+  ALIGN_LEFT,
   BORDER_NONE,
   BORDER_THIN,
   COLOR_INK,
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
+  MIN_TEXT_SIDE,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_NOTE,
   SHAPE_RECTANGLE,
+  SHAPE_TEXT,
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import type { Point } from './camera.js';
 import { DRAG_THRESHOLD_PX, type PointerInput } from './selection.js';
+import { FREE_TEXT_PADDING, LINE_HEIGHT_RATIO, textSizeOf } from './text-layout.js';
 
 /** A brick made by a click: its width and height, in board units (the design's). */
 export const CLICK_WIDTH = 176;
@@ -51,9 +59,10 @@ const NOTE_TEXT_SIZE = 2;
  *   - from:    the press, on the board
  *   - to:      the pointer, on the board
  *   - dragged: whether it went beyond the drag threshold
- *   - shape:   SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_NOTE or SHAPE_DIAMOND
+ *   - shape:   SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_DIAMOND or SHAPE_TEXT
  * Returns: the brick to create: centred on `from` at the click's size, or spanning from `from`
- * to `to` (its sides kept from 40 to 2 047 units, grown away from the press)
+ * to `to` (its sides kept from 40 to 2 047 units, grown away from the press); a free text from
+ * `from`, one line high
  */
 export function newBrick(
   from: Point,
@@ -61,6 +70,10 @@ export function newBrick(
   dragged: boolean,
   shape = SHAPE_RECTANGLE,
 ): BrickFields {
+  if (shape === SHAPE_TEXT) {
+    return newFreeText(from, to, dragged);
+  }
+
   const note = shape === SHAPE_NOTE;
   const style = {
     fill: note ? NOTE_FILL : NEW_FILL,
@@ -69,6 +82,7 @@ export function newBrick(
     dashed: false,
     text: '',
     textSize: note ? NOTE_TEXT_SIZE : NEW_TEXT_SIZE,
+    align: ALIGN_CENTER,
     shape,
     handSized: false,
   };
@@ -95,6 +109,36 @@ export function newBrick(
   const down = side(from.y, to.y);
 
   return { x: across.at, y: down.at, width: across.size, height: down.size, ...style };
+}
+
+// A free text from the press: its text's top-left corner at the press, one line high; as wide as
+// a short word for a click (its width then follows its text), or as the drag for one (sized by
+// hand, its width kept)
+function newFreeText(from: Point, to: Point, dragged: boolean): BrickFields {
+  const fontSize = textSizeOf(NEW_TEXT_SIZE);
+  const height = Math.ceil(fontSize * LINE_HEIGHT_RATIO + 2 * FREE_TEXT_PADDING);
+  const clicked = Math.ceil(2 * fontSize + 2 * FREE_TEXT_PADDING + 0.01);
+  const width = dragged
+    ? Math.min(Math.max(Math.abs(to.x - from.x), MIN_TEXT_SIDE), MAX_BRICK_SIDE)
+    : clicked;
+  // A click puts the text, its padding within, at the point; a drag spans from the press
+  const left = dragged ? (to.x < from.x ? from.x - width : from.x) : from.x - FREE_TEXT_PADDING;
+
+  return {
+    x: left,
+    y: dragged ? from.y : from.y - FREE_TEXT_PADDING,
+    width,
+    height,
+    fill: NEW_FILL,
+    color: COLOR_INK,
+    border: BORDER_NONE,
+    dashed: false,
+    text: '',
+    textSize: NEW_TEXT_SIZE,
+    align: ALIGN_LEFT,
+    shape: SHAPE_TEXT,
+    handSized: dragged,
+  };
 }
 
 /**

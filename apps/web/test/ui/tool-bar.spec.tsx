@@ -67,7 +67,10 @@ describe('ToolBar', () => {
       'false',
       'false',
       'false',
-      ...Array<null>(4).fill(null),
+      null,
+      'false',
+      null,
+      null,
       'false',
     ]);
     expect(
@@ -84,6 +87,7 @@ describe('ToolBar', () => {
             'Diamond (D)',
             'Elbow arrow (A)',
             'Line (L)',
+            'Text (T)',
             'Note (N)',
           ].includes(name),
       ),

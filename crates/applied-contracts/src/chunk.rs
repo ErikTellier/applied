@@ -2,12 +2,14 @@
 // as packages/contracts/src/board.chunk.ts encodes it: a header of 20 bytes ("BRK1", the version,
 // the count, cx, cy), the ids' differences (u32), x, y, width, height (u16, 1/32 unit), the texts'
 // offsets (u32, count + 1), cell, paint (the fill in bits 0–2, the colour in bits 3–5,
-// docs/specs/diamond-and-colours.md), style (u8), then the texts in UTF-8. Decoded too, for the
-// tests.
+// docs/specs/diamond-and-colours.md), style (u8), lettering (the text's size in bits 0–2, its
+// alignment in bits 3–4, free text in bit 5, docs/specs/free-text.md), then the texts in UTF-8.
+// Versions 3 to 6 had no lettering column (19 bytes a brick), their size in style's bits 3–4;
+// they are still read, centred. Decoded too, for the tests.
 
 use crate::brick::{
-    BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks, MAX_BRICK_SIDE, MAX_SHAPE, MAX_TEXT_LENGTH,
-    MIN_BRICK_SIDE, TEXT_SIZES,
+    BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks, MAX_ALIGN, MAX_BRICK_SIDE, MAX_SHAPE,
+    MAX_TEXT_LENGTH, MIN_TEXT_SIDE, SHAPE_TEXT, TEXT_SIZES,
 };
 use crate::numbers::js_round;
 
@@ -15,7 +17,11 @@ use crate::numbers::js_round;
 pub const CHUNK_MAGIC: &[u8; 4] = b"BRK1";
 
 /// The version of the format.
-pub const CHUNK_VERSION: u32 = 6;
+pub const CHUNK_VERSION: u32 = 7;
+
+/// The version before the lettering column (docs/specs/free-text.md): 19 bytes a brick, the text's
+/// size in style's bits 3–4, read as version 7 of centred texts and no free text.
+pub const CHUNK_VERSION_BEFORE_LETTERING: u32 = 6;
 
 /// The version before the colours (docs/specs/diamond-and-colours.md): the same layout, its paint
 /// bits 3–5 always 0, read as version 6 of bricks in Ink.
@@ -31,7 +37,10 @@ pub const CHUNK_VERSION_BEFORE_SHAPES: u32 = 3;
 
 /// The size of a chunk's header, and of one brick across the columns, its text aside.
 pub const CHUNK_HEADER_BYTES: usize = 20;
-pub const CHUNK_BRICK_BYTES: usize = 19;
+pub const CHUNK_BRICK_BYTES: usize = 20;
+
+/// One brick's bytes in the versions before the lettering column.
+pub const CHUNK_BRICK_BYTES_BEFORE_LETTERING: usize = 19;
 
 /// The side of a cell, in board units; the cells a chunk holds a side; the side of a chunk.
 pub const CELL_SIZE: f64 = 2048.0;
@@ -105,6 +114,15 @@ pub fn style_of(border: u8, dashed: u8, text_size: u8, shape: u8, hand_sized: u8
         | ((hand_sized & 1) << 7)
 }
 
+/// lettering_of
+///
+/// Args:    text_size, align: a brick's; free: whether it is a free text
+/// Returns: them packed in the chunk's lettering byte: the size in bits 0–2, the alignment in
+/// bits 3–4, free text in bit 5
+pub fn lettering_of(text_size: u8, align: u8, free: bool) -> u8 {
+    (text_size & 0b111) | ((align & 0b11) << 3) | (u8::from(free) << 5)
+}
+
 /// encode_chunk
 ///
 /// Args:
@@ -163,6 +181,7 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         let border = bricks.border[i];
         let dashed = bricks.dashed[i];
         let text_size = bricks.text_size[i];
+        let align = bricks.align[i];
         let shape = bricks.shape[i];
         let hand_sized = bricks.hand_sized[i];
 
@@ -176,8 +195,10 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
             )));
         }
 
-        if usize::from(text_size) >= TEXT_SIZES.len() {
-            return Err(ChunkError(format!("Brick {i}: no such text size.")));
+        if usize::from(text_size) >= TEXT_SIZES.len() || align > MAX_ALIGN {
+            return Err(ChunkError(format!(
+                "Brick {i}: no such text size or alignment."
+            )));
         }
 
         if shape > MAX_SHAPE || hand_sized > 1 {
@@ -200,10 +221,14 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         );
         out[narrow(0) + i] = ((y >> CELL_BITS) * CHUNK_CELLS as u32 + (x >> CELL_BITS)) as u8;
         out[narrow(1) + i] = paint_of(fill, color);
-        out[narrow(2) + i] = style_of(border, dashed, text_size, shape, hand_sized);
+        // A free text's style holds a rectangle (the shape's two bits are full): its lettering
+        // byte says it is one
+        let free = shape == SHAPE_TEXT;
+        out[narrow(2) + i] = style_of(border, dashed, 0, if free { 0 } else { shape }, hand_sized);
+        out[narrow(3) + i] = lettering_of(text_size, align, free);
         put_u32(&mut out, offsets_at + i * 4, offset as u32);
         let text = bricks.text[i].as_bytes();
-        let texts_at = narrow(3);
+        let texts_at = narrow(4);
         out[texts_at + offset..texts_at + offset + text.len()].copy_from_slice(text);
         offset += text.len();
     }
@@ -235,7 +260,10 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
 
     let version = get_u32(bytes, 4);
 
-    if version != CHUNK_VERSION
+    let lettered = version == CHUNK_VERSION;
+
+    if !lettered
+        && version != CHUNK_VERSION_BEFORE_LETTERING
         && version != CHUNK_VERSION_BEFORE_COLORS
         && version != CHUNK_VERSION_BEFORE_HAND_SIZED
         && version != CHUNK_VERSION_BEFORE_SHAPES
@@ -246,7 +274,12 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
     let count = get_u32(bytes, 8) as usize;
     let cx = i64::from(get_u32(bytes, 12) as i32);
     let cy = i64::from(get_u32(bytes, 16) as i32);
-    let fixed = CHUNK_HEADER_BYTES + count * CHUNK_BRICK_BYTES + 4;
+    let brick_bytes = if lettered {
+        CHUNK_BRICK_BYTES
+    } else {
+        CHUNK_BRICK_BYTES_BEFORE_LETTERING
+    };
+    let fixed = CHUNK_HEADER_BYTES + count * brick_bytes + 4;
 
     if bytes.len() < fixed {
         return Err(ChunkError("A chunk too short for its count.".into()));
@@ -293,12 +326,25 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         bricks.color.push((paint >> 3) & 0b111);
         bricks.border.push(style & 0b11);
         bricks.dashed.push((style >> 2) & 1);
-        bricks.text_size.push((style >> 3) & 0b11);
-        bricks.shape.push((style >> 5) & 0b11);
+        if lettered {
+            let lettering = bytes[narrow(3) + i];
+            bricks.text_size.push(lettering & 0b111);
+            bricks.align.push((lettering >> 3) & 0b11);
+            bricks.shape.push(if lettering & 0b10_0000 != 0 {
+                SHAPE_TEXT
+            } else {
+                (style >> 5) & 0b11
+            });
+        } else {
+            bricks.text_size.push((style >> 3) & 0b11);
+            bricks.align.push(0);
+            bricks.shape.push((style >> 5) & 0b11);
+        }
+
         bricks.hand_sized.push(style >> 7);
         let from = get_u32(bytes, offsets_at + i * 4) as usize;
         let to = get_u32(bytes, offsets_at + (i + 1) * 4) as usize;
-        let texts = &bytes[narrow(3)..];
+        let texts = &bytes[narrow(if lettered { 4 } else { 3 })..];
         bricks.text.push(
             String::from_utf8(texts[from..to].to_vec())
                 .map_err(|_| ChunkError("A text that is not UTF-8.".into()))?,
@@ -327,9 +373,10 @@ fn steps(value: f64, origin: f64, index: usize) -> Result<u32, ChunkError> {
     Ok(js_round(exact).min(CHUNK_STEPS - 1.0) as u32)
 }
 
-// A width or a height in steps, rounded; an error when out of a brick's limits
+// A width or a height in steps, rounded; an error when out of a brick's limits (a free text's
+// smallest: the changes hold a box to its own)
 fn side(value: f64, index: usize) -> Result<u16, ChunkError> {
-    if !(MIN_BRICK_SIDE..=MAX_BRICK_SIDE).contains(&value) {
+    if !(MIN_TEXT_SIDE..=MAX_BRICK_SIDE).contains(&value) {
         return Err(ChunkError(format!(
             "Brick {index}: a side of {value} is out of range."
         )));
@@ -370,7 +417,8 @@ mod tests {
             color: 6,
             border: 1,
             dashed: 1,
-            text_size: 3,
+            text_size: 6,
+            align: 2,
             shape: 1,
             hand_sized: 1,
             text: "Échéance".into(),
@@ -385,7 +433,8 @@ mod tests {
             border: 0,
             dashed: 0,
             text_size: 0,
-            shape: 3,
+            align: 1,
+            shape: 4,
             hand_sized: 0,
             text: String::new(),
         });
@@ -395,7 +444,7 @@ mod tests {
     #[test]
     fn encodes_and_decodes_a_chunk() {
         let bytes = encode_chunk(0, 0, &two(), &[3, 10]).unwrap();
-        assert_eq!(bytes.len(), 20 + 2 * 19 + 4 + "Échéance".len());
+        assert_eq!(bytes.len(), 20 + 2 * 20 + 4 + "Échéance".len());
         let chunk = decode_chunk(&bytes).unwrap();
         assert_eq!(chunk.ids, vec![3, 10]);
         assert_eq!(chunk.bricks, two());
@@ -405,6 +454,32 @@ mod tests {
     fn refuses_a_brick_outside_its_chunk_and_ids_out_of_order() {
         assert!(encode_chunk(1, 0, &two(), &[3, 10]).is_err());
         assert!(encode_chunk(0, 0, &two(), &[10, 3]).is_err());
+    }
+
+    #[test]
+    fn reads_a_chunk_before_the_lettering_centred() {
+        // One ellipse of size L as version 6 wrote it: 19 bytes, the size in style's bits 3–4
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(CHUNK_MAGIC);
+
+        for value in [6u32, 1, 0, 0, 5] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+
+        for value in [32u16, 64, 1280, 1280] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        bytes.extend_from_slice(&[0, paint_of(1, 2), style_of(1, 0, 2, 1, 0)]);
+        bytes.extend_from_slice(b"Hi");
+        let chunk = decode_chunk(&bytes).unwrap();
+        assert_eq!(chunk.ids, vec![5]);
+        assert_eq!(chunk.bricks.text_size, vec![2]);
+        assert_eq!(chunk.bricks.align, vec![0]);
+        assert_eq!(chunk.bricks.shape, vec![1]);
+        assert_eq!(chunk.bricks.text, vec!["Hi".to_string()]);
     }
 
     #[test]

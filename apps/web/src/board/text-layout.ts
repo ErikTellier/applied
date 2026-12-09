@@ -1,23 +1,33 @@
 // A brick's text laid out in its box (docs/specs/brick.md, Key functionality 1): a line break
 // starts a line (docs/specs/text-editing.md, Key functionality 4), each line wrapped at word
 // boundaries within the padding, the lines that do not fit cut, the last one ending in "…"; and
-// the height a text needs to show every line. The lines are centred by whoever draws them; this
-// says which lines, and how tall they stand. An ellipse's text (docs/specs/ellipse.md) lies in the
+// the height a text needs to show every line. The lines are placed by whoever draws them, centred,
+// left or right in the room this gives (docs/specs/free-text.md); this says which lines, and how
+// tall they stand. An ellipse's text (docs/specs/ellipse.md) lies in the
 // rectangle inscribed in it, of the same centre, its box's sides divided by √2. And the box a
 // brick that follows its text grows to, so the text never overflows it (docs/specs/note.md). And an
 // arrow's label (docs/specs/arrow-text.md): its lines wrapped at LABEL_MAX_WIDTH, its box as wide
-// as its longest line.
+// as its longest line. And a free text's box: as wide as its longest line unless sized by hand,
+// as tall as its lines, a smaller padding so its text sits where it was clicked.
 import {
+  ALIGN_CENTER,
+  ALIGN_LEFT,
+  ALIGN_RIGHT,
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
+  MIN_TEXT_SIDE,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_NOTE,
+  SHAPE_TEXT,
   TEXT_SIZES,
 } from '@applied/contracts/brick';
 
 /** The space between a brick's edge and its text, in board units. */
 export const TEXT_PADDING = 12;
+
+/** The space between a free text's edge and its text, in board units (docs/specs/free-text.md). */
+export const FREE_TEXT_PADDING = 4;
 
 /** A line's height, as a share of the text's size (20 units for size M, 14). */
 export const LINE_HEIGHT_RATIO = 20 / 14;
@@ -52,12 +62,45 @@ export type Measure = (text: string) => number;
 /**
  * TextLayout
  *
- * Usage:  a text ready to draw: its lines, its font size and line height, in board units.
+ * Usage:  a text ready to draw: its lines, its font size and line height, in board units; its
+ * alignment and the room's width its lines are aligned in (0 for an arrow's label, centred on its
+ * point).
  */
 export interface TextLayout {
   lines: string[];
   fontSize: number;
   lineHeight: number;
+  align: number;
+  room: number;
+}
+
+/**
+ * paddingOf
+ *
+ * Args:    shape: a brick's shape
+ * Returns: the space between its text's box and its text, in board units
+ */
+export function paddingOf(shape: number): number {
+  return shape === SHAPE_TEXT ? FREE_TEXT_PADDING : TEXT_PADDING;
+}
+
+/**
+ * lineStart
+ *
+ * Args:    lineWidth: a line's width; centreX: the middle of the room; layout: its text's
+ * Returns: where the line starts, in the same units: centred, or against the room's left or
+ * right edge
+ */
+export function lineStart(lineWidth: number, centreX: number, layout: TextLayout): number {
+  if (layout.align === ALIGN_LEFT) {
+    return centreX - layout.room / 2;
+  }
+
+  if (layout.align === ALIGN_RIGHT) {
+    return centreX + layout.room / 2 - lineWidth;
+  }
+
+  return centreX - lineWidth / 2;
 }
 
 /**
@@ -101,6 +144,7 @@ export function readable(textSize: number, scale: number): boolean {
  *   - width, height: the brick's size, in board units
  *   - measure:       the font's widths
  *   - shape:         the brick's shape (a rectangle when left out)
+ *   - align:         its text's alignment (centred when left out)
  *
  * Returns: the lines that fit within the padding, one at least, each no wider than the room (a
  * word wider than the room cut too); a line break starts a line, an empty line kept as a gap;
@@ -113,16 +157,19 @@ export function layoutText(
   height: number,
   measure: Measure,
   shape = 0,
+  align = ALIGN_CENTER,
 ): TextLayout {
   const fontSize = textSizeOf(textSize);
   const lineHeight = fontSize * LINE_HEIGHT_RATIO;
   const box = textBoxScale(shape);
-  const room = Math.max(width * box - 2 * TEXT_PADDING, 0) / fontSize;
-  const most = Math.max(Math.floor((height * box - 2 * TEXT_PADDING) / lineHeight), 1);
+  const padding = paddingOf(shape);
+  const roomWidth = Math.max(width * box - 2 * padding, 0);
+  const room = roomWidth / fontSize;
+  const most = Math.max(Math.floor((height * box - 2 * padding) / lineHeight + 0.001), 1);
   const lines = wrap(text, room, measure, most + 1);
 
   if (lines.length <= most) {
-    return { lines, fontSize, lineHeight };
+    return { lines, fontSize, lineHeight, align, room: roomWidth };
   }
 
   const shown = lines.slice(0, most);
@@ -131,7 +178,7 @@ export function layoutText(
   const last = shown[most - 1] ?? '';
   shown[most - 1] = fit(last, room, measure, ELLIPSIS);
 
-  return { lines: shown, fontSize, lineHeight };
+  return { lines: shown, fontSize, lineHeight, align, room: roomWidth };
 }
 
 /**
@@ -153,12 +200,53 @@ export function textHeight(
   const fontSize = textSizeOf(textSize);
   const lineHeight = fontSize * LINE_HEIGHT_RATIO;
   const box = textBoxScale(shape);
-  const room = Math.max(width * box - 2 * TEXT_PADDING, 0) / fontSize;
+  const padding = paddingOf(shape);
+  const room = Math.max(width * box - 2 * padding, 0) / fontSize;
   // No more lines than the largest brick holds, and one past
   const limit = Math.ceil(MAX_BRICK_SIDE / lineHeight) + 1;
-  const needed = (wrap(text, room, measure, limit).length * lineHeight + 2 * TEXT_PADDING) / box;
+  // A free text keeps one line's height when empty, and a box its smallest side
+  const lines = Math.max(wrap(text, room, measure, limit).length, shape === SHAPE_TEXT ? 1 : 0);
+  const needed = (lines * lineHeight + 2 * padding) / box;
+  const least = shape === SHAPE_TEXT ? MIN_TEXT_SIDE : MIN_BRICK_SIDE;
 
-  return Math.min(Math.max(Math.ceil(needed), MIN_BRICK_SIDE), MAX_BRICK_SIDE);
+  return Math.min(Math.max(Math.ceil(needed), least), MAX_BRICK_SIDE);
+}
+
+/**
+ * fitFreeText
+ *
+ * Args:
+ *   - text, textSize: the free text's text and its size
+ *   - width:          its width, in board units
+ *   - handSized:      whether its width was set by hand
+ *   - measure:        the font's widths
+ *
+ * Returns: its box (docs/specs/free-text.md): as wide as its longest line, with no wrap (up to
+ * MAX_BRICK_SIDE, past which it wraps), or the width set by hand; as tall as its lines. Smaller as
+ * well as larger: a free text hugs its text
+ * Purpose: a text, size or width change, not a frame
+ */
+export function fitFreeText(
+  text: string,
+  textSize: number,
+  width: number,
+  handSized: boolean,
+  measure: Measure,
+): { width: number; height: number } {
+  const fontSize = textSizeOf(textSize);
+  let fitted = width;
+
+  if (!handSized) {
+    const longest = text
+      .split(LINE_BREAK)
+      .reduce((widest, line) => Math.max(widest, measure(line.trim()) * fontSize), 0);
+    // A hundredth of a unit over, so the line measured again fits the room it gave; an empty text
+    // as wide as a short word, so it can still be found and clicked
+    const wanted = Math.ceil(Math.max(longest, 2 * fontSize) + 2 * FREE_TEXT_PADDING + 0.01);
+    fitted = Math.min(Math.max(wanted, MIN_TEXT_SIDE), MAX_BRICK_SIDE);
+  }
+
+  return { width: fitted, height: textHeight(text, textSize, fitted, measure, SHAPE_TEXT) };
 }
 
 /**
@@ -198,6 +286,10 @@ export function fitBox(
   }
 
   // A hundredth of a unit over, so the line measured again fits the room it gave
+  if (shape === SHAPE_TEXT) {
+    return fitFreeText(text, textSize, width, false, measure);
+  }
+
   const wanted = longest > 0 ? Math.ceil((longest + 2 * TEXT_PADDING) / box + 0.01) : 0;
   const widest = Math.min(Math.max(FIT_MAX_WIDTH, width), MAX_BRICK_SIDE);
   const fitted = Math.max(width, Math.min(wanted, widest));
@@ -233,7 +325,15 @@ export function layoutLabel(text: string, textSize: number, measure: Measure): L
   const lines = wrap(text, LABEL_MAX_WIDTH / fontSize, measure, LABEL_MAX_LINES);
   const width = lines.reduce((widest, line) => Math.max(widest, measure(line) * fontSize), 0);
 
-  return { lines, fontSize, lineHeight, width, height: lines.length * lineHeight };
+  return {
+    lines,
+    fontSize,
+    lineHeight,
+    align: ALIGN_CENTER,
+    room: 0,
+    width,
+    height: lines.length * lineHeight,
+  };
 }
 
 // The text's lines in `room` (in font sizes): each paragraph wrapped at words, a word wider than

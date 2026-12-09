@@ -59,26 +59,29 @@ interface Screen {
   size: { width: number; height: number };
 }
 
-// The first brick with a thick solid border in Ink, a fill and a text of size M or more, CLEARANCE
-// units clear of every other, and the nearest place where it is clear of every other and of
+// The first brick with a thick solid border in Ink, a fill and a centred text of size M to XL,
+// CLEARANCE units clear of every other, and the nearest place where it is clear of every other and of
 // itself, both within one screen at zoom 100 %
 async function brickToMove(): Promise<{ brick: Brick; to: Place }> {
   const [found] = await query<Brick & { to_x: number; to_y: number }>(
     `WITH RECURSIVE b AS (SELECT id, x, y,
                        width, height, fill, text,
-                       border, dashed, text_size, shape, color FROM brick),
+                       border, dashed, text_size, align, shape, color FROM brick),
           dxs(dx) AS (SELECT -1000 UNION ALL SELECT dx + 40 FROM dxs WHERE dx < 1000),
           dys(dy) AS (SELECT -480 UNION ALL SELECT dy + 40 FROM dys WHERE dy < 480),
           alone AS (
             SELECT b.* FROM b
-             WHERE b.border = 2 AND NOT b.dashed AND b.text_size >= 1 AND b.width >= 160
-               AND b.shape = 0 AND b.color = 0
+             WHERE b.border = 2 AND NOT b.dashed AND b.text_size BETWEEN 1 AND 3
+               AND b.width >= 160 AND b.shape = 0 AND b.color = 0 AND b.align = 0
                AND b.text <> ''
                AND NOT EXISTS (
                  SELECT 1 FROM b o
                   WHERE o.id <> b.id
                     AND o.x < b.x + b.width + ?1 AND o.x + o.width > b.x - ?1
-                    AND o.y < b.y + b.height + ?1 AND o.y + o.height > b.y - ?1)),
+                    AND o.y < b.y + b.height + ?1 AND o.y + o.height > b.y - ?1)
+             -- The first few alone: a place is looked for around them only, a search that
+             -- took seconds for every brick alone, more than the test had under a full run
+             ORDER BY b.id LIMIT 8),
           place AS (
             SELECT a.*, a.x + dx AS to_x, a.y + dy AS to_y, abs(dx) + abs(dy) AS far
               FROM alone a, dxs, dys
@@ -112,13 +115,14 @@ async function brickToHide(): Promise<{ hidden: Brick; over: Brick }> {
   const [found] = await query<{ hidden: string; over: string }>(
     `WITH b AS (SELECT id, x, y,
                        width, height, fill, text,
-                       text_size, shape FROM brick)
+                       text_size, align, shape FROM brick)
      SELECT json_object('id', a.id, 'x', a.x, 'y', a.y, 'width', a.width,
               'height', a.height, 'fill', a.fill, 'text', a.text) AS hidden,
             json_object('id', o.id, 'x', o.x, 'y', o.y, 'width', o.width,
               'height', o.height, 'fill', o.fill, 'text', o.text) AS over
        FROM b a JOIN b o ON o.id > a.id
-      WHERE a.text <> '' AND a.text_size >= 2 AND o.width >= 120 AND o.shape = 0
+      WHERE a.text <> '' AND a.text_size BETWEEN 2 AND 3 AND a.shape < 4 AND a.align = 0
+        AND o.width >= 120 AND o.shape = 0
         AND NOT EXISTS (
           SELECT 1 FROM b t
            WHERE t.id > o.id

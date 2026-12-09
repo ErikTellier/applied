@@ -1,10 +1,14 @@
 // The selection's gestures (docs/specs/selection.md, criteria 2 to 5): a click, Shift and a
 // click, a rectangle, a move from its press, a resize at each handle within the limits, the
-// keys, the others' changes; through a real editor and live layer, nothing sent.
-import { MAX_BRICK_SIDE, MIN_BRICK_SIDE } from '@applied/contracts/brick';
+// keys, the others' changes; through a real editor and live layer, nothing sent. A free text
+// (docs/specs/free-text.md): hugging its text, resized by its width alone, removed when left empty
+// in the step that made it.
+import { ALIGN_LEFT, MAX_BRICK_SIDE, MIN_BRICK_SIDE, SHAPE_TEXT } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
 import { BoardEditor } from '../../src/board/board-editor.js';
+import { newBrick } from '../../src/board/creation.js';
 import { INSTANCE_BYTES } from '../../src/board/gpu-layout.js';
+import { History } from '../../src/board/history.js';
 import { keyOf, LiveLayer, type BakedChunk } from '../../src/board/live-layer.js';
 import {
   HANDLES,
@@ -612,5 +616,79 @@ describe('Selection: arrows', () => {
     expect(editor.fieldsOf(keyOf(1))).toMatchObject({ x: 110, y: 120 });
     expect(editor.arrowOf('a:t')?.start.brick).toBe('#1');
     expect(editor.arrowOf('a:t')?.end).toMatchObject({ brick: null, x: 610, y: 320 });
+  });
+});
+
+describe('Selection: a free text (docs/specs/free-text.md)', () => {
+  // A monospaced font: every character half the font size wide (7 units at M)
+  const measure = (text: string): number => Array.from(text).length * 0.5;
+
+  // The board with a history, a free text made by a click at (600, 600) and its text open, as
+  // the engine makes it: its creation and its writing one step
+  function written() {
+    const board = setup();
+    const history = new History(board.editor);
+    const selection = new Selection(board.layer, history);
+    selection.measure = () => measure;
+    history.begin();
+    history.apply([
+      {
+        op: 'create',
+        ref: 't1',
+        brick: newBrick({ x: 600, y: 600 }, { x: 600, y: 600 }, false, SHAPE_TEXT),
+      },
+    ]);
+    selection.openNew('t1');
+
+    return { ...board, history, selection };
+  }
+
+  it('leaves nothing, not even a step, when closed empty', () => {
+    const { history, selection, editor } = written();
+
+    selection.close();
+
+    expect(editor.fieldsOf('t1')).toBeUndefined();
+    expect(selected(selection)).toEqual([]);
+    expect(history.undoCount).toBe(0);
+  });
+
+  it('hugs its text as it is written, smaller as well as larger, one step with its creation', () => {
+    const { history, selection, editor } = written();
+
+    selection.write('Une note libre', measure);
+    expect(editor.fieldsOf('t1')).toMatchObject({
+      x: 596,
+      y: 596,
+      width: Math.ceil(14 * 7 + 8 + 0.01),
+      height: 28,
+      align: ALIGN_LEFT,
+    });
+
+    selection.write('Une', measure);
+    expect(editor.fieldsOf('t1')?.width).toBe(Math.ceil(28 + 8 + 0.01));
+    selection.close();
+
+    expect(history.undoCount).toBe(1);
+  });
+
+  it('takes the width alone from a handle, its height following its lines', () => {
+    const { selection, editor, at } = written();
+    selection.write('Une note libre', measure);
+    selection.close();
+    const box = editor.fieldsOf('t1');
+    const east = (box?.x ?? 0) + (box?.width ?? 0);
+
+    // Its south-east corner dragged to 60 units wide, and down: three lines of M, no taller
+    selection.press(at(east, 624));
+    selection.move(at(596 + 60, 700));
+    selection.release(at(596 + 60, 700));
+
+    expect(editor.fieldsOf('t1')).toMatchObject({
+      y: 596,
+      width: 60,
+      height: 3 * 20 + 8,
+      handSized: true,
+    });
   });
 });

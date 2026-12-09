@@ -168,6 +168,7 @@ const TOOLS: Record<Tool, string> = {
   ellipse: 'Ellipse',
   diamond: 'Diamond',
   note: 'Note',
+  text: 'Text',
   arrow: 'Elbow arrow',
   line: 'Line',
 };

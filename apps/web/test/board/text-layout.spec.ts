@@ -1,16 +1,25 @@
 // A brick's text in its box (criterion 3 of docs/specs/brick.md): wrapped at words within the
-// padding, the lines that do not fit cut, the last ending in "…"; drawn only when readable.
+// padding, the lines that do not fit cut, the last ending in "…"; drawn only when readable. Its
+// lines aligned, its eight sizes, and a free text's box (docs/specs/free-text.md).
 import {
+  ALIGN_CENTER,
+  ALIGN_LEFT,
+  ALIGN_RIGHT,
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
+  MIN_TEXT_SIDE,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_NOTE,
+  SHAPE_TEXT,
 } from '@applied/contracts/brick';
 import {
   FIT_MAX_WIDTH,
   fitBox,
+  fitFreeText,
+  FREE_TEXT_PADDING,
   layoutText,
+  lineStart,
   readable,
   TEXT_PADDING,
   textHeight,
@@ -32,6 +41,8 @@ describe('layoutText', () => {
       lines: ['API passerelle'],
       fontSize: 14,
       lineHeight: 20,
+      align: ALIGN_CENTER,
+      room: 140,
     });
   });
 
@@ -218,5 +229,68 @@ describe('fitBox (docs/specs/note.md)', () => {
 
     expect(box.width).toBe(FIT_MAX_WIDTH);
     expect(box.height).toBeLessThanOrEqual(MAX_BRICK_SIDE);
+  });
+});
+
+describe('alignment and sizes (docs/specs/free-text.md)', () => {
+  it('starts each line in the middle, or against the room’s left or right edge', () => {
+    const layout = (align: number) => layoutText('ab', M, width(20), height(1), measure, 0, align);
+
+    // The room is 140 wide, centred on 100: from 30 to 170; the line 14 wide
+    expect(lineStart(14, 100, layout(ALIGN_CENTER))).toBe(93);
+    expect(lineStart(14, 100, layout(ALIGN_LEFT))).toBe(30);
+    expect(lineStart(14, 100, layout(ALIGN_RIGHT))).toBe(156);
+  });
+
+  it('lays out the eight sizes, from S at 12 units to Display at 96', () => {
+    const sizes = [0, 1, 2, 3, 4, 5, 6, 7].map(
+      (size) => layoutText('a', size, 2000, 2000, measure).fontSize,
+    );
+
+    expect(sizes).toEqual([12, 14, 18, 24, 32, 48, 64, 96]);
+    expect(readable(7, 0.04)).toBe(true);
+    expect(readable(1, 0.04)).toBe(false);
+  });
+
+  it('gives a free text the smaller padding', () => {
+    const free = layoutText('ab', M, 100, 28, measure, SHAPE_TEXT, ALIGN_LEFT);
+
+    expect(free.room).toBe(100 - 2 * FREE_TEXT_PADDING);
+    expect(free.lines).toEqual(['ab']);
+  });
+});
+
+describe('fitFreeText (docs/specs/free-text.md)', () => {
+  it('is as wide as its longest line, with no wrap, and one line high per line', () => {
+    // "Une note libre" is 14 characters, 98 units at M; the padding 4 a side
+    const box = fitFreeText('Une note libre\nab', M, 37, false, measure);
+
+    expect(box.width).toBe(Math.ceil(98 + 2 * FREE_TEXT_PADDING + 0.01));
+    expect(box.height).toBe(2 * 20 + 2 * FREE_TEXT_PADDING);
+  });
+
+  it('shrinks with its text, and keeps one line’s height and a short word’s width empty', () => {
+    expect(fitFreeText('', M, 300, false, measure)).toEqual({
+      width: Math.ceil(28 + 2 * FREE_TEXT_PADDING + 0.01),
+      height: 20 + 2 * FREE_TEXT_PADDING,
+    });
+  });
+
+  it('keeps a width set by hand, wrapping in it', () => {
+    const box = fitFreeText('Une note libre', M, 60, true, measure);
+
+    expect(box.width).toBe(60);
+    expect(box.height).toBe(3 * 20 + 2 * FREE_TEXT_PADDING);
+  });
+
+  it('goes under the smallest side of a box, never under one line', () => {
+    expect(textHeight('a', 0, 100, measure, SHAPE_TEXT)).toBeLessThan(MIN_BRICK_SIDE);
+    expect(textHeight('a', 0, 100, measure, SHAPE_TEXT)).toBeGreaterThanOrEqual(MIN_TEXT_SIDE);
+  });
+
+  it('is what fitBox gives a free text', () => {
+    expect(fitBox('Une note', M, 37, 28, measure, SHAPE_TEXT)).toEqual(
+      fitFreeText('Une note', M, 37, false, measure),
+    );
   });
 });

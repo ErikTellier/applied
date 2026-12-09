@@ -2,8 +2,10 @@
 // tool (docs/specs/ellipse.md) or the Note tool (docs/specs/note.md): a click gives 176 × 72
 // centred on the point, 160 × 100 for an ellipse, 200 × 200 for a note; a drag spans from the
 // press to the pointer, in any direction, its sides from 40 to 2 047; white, thin, an empty text of
-// size M, a note yellow, borderless, of size L; each follows its text.
+// size M, a note yellow, borderless, of size L; each follows its text. The Text tool's free text
+// (docs/specs/free-text.md): its first line at the click, one line high, left-aligned.
 import {
+  ALIGN_LEFT,
   BORDER_NONE,
   BORDER_THIN,
   MAX_BRICK_SIDE,
@@ -11,6 +13,7 @@ import {
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_NOTE,
+  SHAPE_TEXT,
 } from '@applied/contracts/brick';
 import { Creation, newBrick } from '../../src/board/creation.js';
 
@@ -20,6 +23,7 @@ const STYLE = {
   dashed: false,
   text: '',
   textSize: 1,
+  align: 0,
   shape: 0,
   handSized: false,
   color: 0,
@@ -77,6 +81,28 @@ describe('newBrick', () => {
       border: BORDER_NONE,
       textSize: 2,
       shape: SHAPE_NOTE,
+    });
+  });
+
+  it('puts a free text’s first line at a click, one line high, left-aligned (free-text.md)', () => {
+    expect(newBrick({ x: 100, y: 50 }, { x: 101, y: 51 }, false, SHAPE_TEXT)).toEqual({
+      x: 96,
+      y: 46,
+      width: 37,
+      height: 28,
+      ...STYLE,
+      border: BORDER_NONE,
+      align: ALIGN_LEFT,
+      shape: SHAPE_TEXT,
+    });
+  });
+
+  it('gives a free text dragged the drag’s width, sized by hand', () => {
+    expect(newBrick({ x: 100, y: 50 }, { x: 400, y: 300 }, true, SHAPE_TEXT)).toMatchObject({
+      x: 100,
+      width: 300,
+      height: 28,
+      handSized: true,
     });
   });
 
