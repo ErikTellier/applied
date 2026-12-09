@@ -36,7 +36,7 @@ database server, no Docker. The development board is `boards/dev.db`.
 | E2E, all                                       | `pnpm test:e2e`                                      | ~70 s              |
 | E2E, only specs touched by uncommitted changes | `pnpm test:e2e:changed`                              | less               |
 | E2E, one file                                  | `pnpm test:e2e -- tests/board-text.spec.ts`          |                    |
-| Fill the dev board                             | `pnpm seed --count 100000 [--seed 2]`                |                    |
+| Fill the dev board (bricks, arrows and lines)  | `pnpm seed --count 100000 [--arrows n] [--seed 2]`   |                    |
 | Benchmark (Edge, headed, window visible)       | `pnpm bench`                                         | ~4 min             |
 | Benchmark, shorter plays                       | `pnpm bench:quick`                                   | ~2 min             |
 | Benchmark, some scenarios                      | `pnpm bench -- -g selection`                         |                    |

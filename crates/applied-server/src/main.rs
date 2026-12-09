@@ -4,7 +4,8 @@
 // `serve` answers the board's API on 127.0.0.1, on API_PORT when no port is given (from the
 // environment, else the nearest .env, as the front's proxy reads it), and the built front in
 // <dir> at every other path when given; `seed` replaces the board
-// with a generated one, as `pnpm seed` did on PostgreSQL.
+// with a generated one, as `pnpm seed` did on PostgreSQL, with one arrow or line for ten bricks
+// unless `--arrows` says how many.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -127,10 +128,19 @@ fn api_port() -> Result<u16, DbError> {
         .map_err(|_| format!("API_PORT must be a port: {port}").into())
 }
 
+// The bricks for one arrow, when the seed is not given a count of arrows
+const ARROWS_PER_BRICKS: usize = 10;
+
 fn seed(options: HashMap<String, String>) -> Result<(), DbError> {
     let path = PathBuf::from(required(&options, "db")?);
     let count = usize::try_from(number(&options, "count", None)?)?;
-    let arrows = usize::try_from(number(&options, "arrows", Some(0))?)?;
+    // One arrow or line for ten bricks unless told otherwise, so a board seeded by hand holds
+    // every kind of object (the tests and the bench give theirs)
+    let arrows = usize::try_from(number(
+        &options,
+        "arrows",
+        Some(i64::try_from(count / ARROWS_PER_BRICKS)?),
+    )?)?;
     let seed = number(&options, "seed", Some(1))?;
     let mut connection = open(&path)?;
     migrate(&mut connection)?;

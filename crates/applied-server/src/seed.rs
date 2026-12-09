@@ -2,10 +2,12 @@
 // same for the same count and seed as apps/api's board.seed.ts generated them: the bricks spread
 // at random over a square sized so the density stays the same (one brick every 240 × 240 units),
 // rectangles of 80 to 240 by 40 to 120 units, a fill, a border, a dash and a text size drawn at
-// random, a text of 1 to 4 words; the arrows between neighbours, a tenth of them shaped by hand.
+// random, a text of 1 to 4 words; the arrows between neighbours, a tenth of them shaped by hand,
+// a quarter of them lines (no head) and a tenth with a head at both ends.
 
 use applied_contracts::arrow::{
-    ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_END, SIDE_E, SIDE_N, SIDE_S, SIDE_W,
+    ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_END, HEAD_START, SIDE_E, SIDE_N, SIDE_S,
+    SIDE_W,
 };
 use applied_contracts::brick::{BORDER_WIDTHS, BRICK_FILLS, Bricks, TEXT_SIZES};
 
@@ -27,6 +29,11 @@ const NEIGHBOUR_TRIES: usize = 8;
 const THICK_ARROW_SHARE: f64 = 0.2;
 const DASHED_ARROW_SHARE: f64 = 0.1;
 const SHAPED_ARROW_SHARE: f64 = 0.1;
+
+// The arrows drawn as lines (no head, the L tool's) and with a head at both ends, so a board mixes
+// what the tools draw
+const LINE_SHARE: f64 = 0.25;
+const BOTH_HEADS_SHARE: f64 = 0.1;
 const ARROWS_SEED_MASK: u32 = 0x5eed_a770;
 
 /// The words the texts are drawn from: 200 of them.
@@ -133,8 +140,9 @@ pub fn generate_bricks(count: usize, seed: i64) -> Bricks {
 ///
 /// Args:    bricks: the board's (ids from 1 in their order); count: the arrows; seed
 /// Returns: `count` arrows, each from the middle of a brick's side to the facing side's middle of
-/// a brick nearby, a head at its end, a fifth thick, a tenth dashed, a tenth shaped (a Z through
-/// the middle); none when the board has fewer than two bricks
+/// a brick nearby, a fifth thick, a tenth dashed, a tenth shaped (a Z through the middle); a
+/// quarter are lines (no head), a tenth have a head at both ends, the others at their end; none
+/// when the board has fewer than two bricks
 pub fn generate_arrows(bricks: &Bricks, count: usize, seed: i64) -> Vec<ArrowFields> {
     let total = bricks.len();
 
@@ -273,13 +281,22 @@ fn arrow_between(bricks: &Bricks, a: usize, b: usize, random: &mut Mulberry32) -
     } else {
         Vec::new()
     };
+    // Drawn last, so the arrows' other fields stay those an earlier seed gave
+    let kind = random.draw();
+    let heads = if kind < LINE_SHARE {
+        0
+    } else if kind < LINE_SHARE + BOTH_HEADS_SHARE {
+        HEAD_START | HEAD_END
+    } else {
+        HEAD_END
+    };
 
     ArrowFields {
         start,
         end,
         width,
         dashed,
-        heads: HEAD_END,
+        heads,
         bends,
     }
 }
@@ -310,6 +327,10 @@ mod tests {
         let arrows = generate_arrows(&bricks, 500, 1);
         assert_eq!(arrows.len(), 500);
         assert!(arrows.iter().any(|arrow| !arrow.bends.is_empty()));
+        // Lines, arrows with a head at both ends and with one at their end, all three
+        for heads in [0, HEAD_START | HEAD_END, HEAD_END] {
+            assert!(arrows.iter().any(|arrow| arrow.heads == heads));
+        }
         assert_eq!(WORDS.split_whitespace().count(), 200);
     }
 }
