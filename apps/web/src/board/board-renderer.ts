@@ -875,8 +875,9 @@ export class BoardRenderer {
     this.stats.drawAt = performance.now();
     this.stats.drawMs = this.stats.drawAt - start;
 
-    // Arrows left to route (a chunk arrived after this frame's routing) drawn at the next one
-    if (this.arrived.length > 0 || texts.pending || this.editor.arrows.pending) {
+    // Arrows left to route (a chunk arrived after this frame's routing, or around the bricks
+    // beyond this frame's budget) drawn at the next one
+    if (this.arrived.length > 0 || texts.pending || this.editor.arrows.working) {
       this.requestFrame();
     }
   }
@@ -932,6 +933,10 @@ export class BoardRenderer {
       arrows.select(this.selection.selected);
     }
 
+    // The routing area: the arrows near the view go around the bricks
+    arrows.setArea(
+      this.view.scale >= SQUARES_MIN_SCALE ? visibleRect(this.view, viewport) : undefined,
+    );
     arrows.update();
 
     if (arrows.dirty) {

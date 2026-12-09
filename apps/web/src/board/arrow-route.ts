@@ -13,7 +13,11 @@
 // still avoids the boxes. Beside the elbow, the other routes (docs/specs/arrow-heads-and-curves.md),
 // in their own functions, apart from the elbow's: a straight line (routeStraight), and a curve
 // (routeCurve) written as cubic Bézier pieces, through the points shaped by hand, with what reads
-// it (curvePoint, curveTangent, flattenCurve).
+// it (curvePoint, curveTangent, flattenCurve). Given obstacles (docs/specs/routing-around-bricks.md),
+// an elbow goes around the other bricks too, their boxes grown by the clearance: today's candidates
+// kept when clear, Zs along the obstacles' edges, else a search over a sparse grid (searchRoute) in
+// the window routeWindow() gives, else today's route; a shaped elbow keeps its bends, its joins
+// routed around.
 import {
   MAX_BENDS,
   ROUTE_CURVED,
@@ -242,17 +246,41 @@ let bestCount = 0;
 // The middles tried, across and along
 const middles = new Float64Array(4);
 
+/** How far the search for a route around the bricks reaches beyond its ends' boxes and stubs,
+ * in board units (docs/specs/routing-around-bricks.md, Key functionality 4). */
+export const WINDOW_MARGIN = 480;
+
+// Whether a search was needed and not run since takeDeferred() was last called
+let deferred = false;
+
+/**
+ * takeDeferred
+ *
+ * Returns: whether a routeArrow() since the last call needed a search around the obstacles and
+ * was not allowed one (search false), drawing today's route instead; the flag cleared
+ */
+export function takeDeferred(): boolean {
+  const was = deferred;
+  deferred = false;
+  return was;
+}
+
 /**
  * routeArrow
  *
  * Args:
  *   - out:        the route written, x0, y0, x1, y1… (MAX_ROUTE_POINTS × 2 values at least, or
- *                 MAX_ANY_ROUTE_POINTS × 2 with bends)
+ *                 MAX_ANY_ROUTE_POINTS × 2 with bends or obstacles)
  *   - start, end: the ends
  *   - bends:      the bends of a route shaped by hand, x then y (none: computed from the ends);
  *                 a curve's points
  *   - bendCount:  their number
  *   - route:      the arrow's (ROUTE_ELBOW when left out)
+ *   - obstacles:  the boxes an elbow goes around, already grown by the clearance (minX, minY,
+ *                 maxX, maxY each; arrow-obstacles.ts), its own bricks not among them
+ *   - obstacleCount: their number (none: today's route)
+ *   - search:     whether a search may run when no simple route clears them (it costs more;
+ *                 takeDeferred() says when one was needed)
  *
  * Returns: the route's number of points, two at least: an elbow's corners (collinear points
  * merged), a straight line's two ends, or a curve's control points (routeCurve)
@@ -264,6 +292,9 @@ export function routeArrow(
   bends?: ArrayLike<number>,
   bendCount = 0,
   route = 0,
+  obstacles?: ArrayLike<number>,
+  obstacleCount = 0,
+  search = true,
 ): number {
   if (route === ROUTE_STRAIGHT) {
     return routeStraight(out, start, end);
@@ -274,9 +305,55 @@ export function routeArrow(
   }
 
   if (bends && bendCount > 0) {
-    return routeThrough(out, start, end, bends, Math.min(bendCount, MAX_BENDS));
+    return routeThrough(
+      out,
+      start,
+      end,
+      bends,
+      Math.min(bendCount, MAX_BENDS),
+      obstacles,
+      obstacleCount,
+      search,
+    );
   }
 
+  if (obstacles && obstacleCount > 0) {
+    takeObstacles(start, end, obstacles, obstacleCount);
+
+    if (usable > 0) {
+      const count = elbowAround(out, start, end, search);
+      usable = 0;
+
+      if (count > 0) {
+        return count;
+      }
+    }
+  }
+
+  return elbow(out, start, end);
+}
+
+// Today's elbow (docs/specs/arrows.md, Key functionality 6), the obstacles `usable` refused: the
+// cheapest candidate, or the Z through the middle when none fits (its bricks overlap)
+function elbow(out: Float64Array | Float32Array, start: RouteEnd, end: RouteEnd): number {
+  const count = candidates(out, start, end);
+
+  if (count > 0) {
+    return count;
+  }
+
+  const ax = outerX(start);
+  const ay = outerY(start);
+  const bx = outerX(end);
+  const by = outerY(end);
+  const mx = (ax + bx) / 2;
+
+  return simplify(out, build4Raw(start, end, ax, ay, mx, ay, mx, by, bx, by));
+}
+
+// The cheapest of the candidates (Ls and Zs) that crosses neither its own bricks nor the usable
+// obstacles, written into `out`; its number of points, 0 when none does
+function candidates(out: Float64Array | Float32Array, start: RouteEnd, end: RouteEnd): number {
   // The stubs' ends: where a route leaves an anchored end's side, or the free end itself
   const ax = outerX(start);
   const ay = outerY(start);
@@ -305,14 +382,39 @@ export function routeArrow(
   consider(out, build(start, end, ax, ay, bx, ay, bx, by), start, end);
   consider(out, build(start, end, ax, ay, ax, by, bx, by), start, end);
 
-  if (bestCount === 0) {
-    // None fits (the bricks overlap): the Z through the middle, whatever it crosses
-    const mx = (ax + bx) / 2;
-    bestCount = simplify(out, build4Raw(start, end, ax, ay, mx, ay, mx, by, bx, by));
-    return bestCount;
+  // Around the obstacles: a Z along each of their edges, after today's (a tie keeps today's)
+  for (let k = 0; k < usable; k += 1) {
+    for (let e = 0; e < 2; e += 1) {
+      const mx = obstacleBoxes[k * 4 + e * 2] ?? 0;
+      const my = obstacleBoxes[k * 4 + e * 2 + 1] ?? 0;
+      consider(out, build4(start, end, ax, ay, mx, ay, mx, by, bx, by), start, end);
+      consider(out, build4(start, end, ax, ay, ax, my, bx, my, bx, by), start, end);
+    }
   }
 
   return bestCount;
+}
+
+// An elbow clear of the usable obstacles: a candidate, else a search (when allowed); 0 when
+// neither finds one
+function elbowAround(
+  out: Float64Array | Float32Array,
+  start: RouteEnd,
+  end: RouteEnd,
+  search: boolean,
+): number {
+  const found = candidates(out, start, end);
+
+  if (found > 0) {
+    return found;
+  }
+
+  if (!search) {
+    deferred = true;
+    return 0;
+  }
+
+  return searchRoute(out, start, end);
 }
 
 // The candidate in the scratch kept in `out` when it costs less than the best so far
@@ -578,7 +680,8 @@ function costOf(count: number, start: RouteEnd, end: RouteEnd): number {
     // ellipse): only the other segments are kept out of it
     if (
       (i > 1 && crosses(start, x0, y0, x1, y1)) ||
-      (i < count - 1 && crosses(end, x0, y0, x1, y1))
+      (i < count - 1 && crosses(end, x0, y0, x1, y1)) ||
+      blocked(x0, y0, x1, y1)
     ) {
       return Infinity;
     }
@@ -622,9 +725,494 @@ function dy(side: number): number {
   return side === SIDE_S ? 1 : side === SIDE_N ? -1 : 0;
 }
 
+// The obstacles a route is computed among now (docs/specs/routing-around-bricks.md): those given,
+// but the ones meeting an anchored end's stub or holding a free end (a brick under its end is
+// never in its way), copied here; their number
+const MAX_USABLE = 64;
+const obstacleBoxes = new Float64Array(MAX_USABLE * 4);
+let usable = 0;
+
+function takeObstacles(
+  start: RouteEnd,
+  end: RouteEnd,
+  obstacles: ArrayLike<number>,
+  count: number,
+): void {
+  usable = 0;
+
+  for (let k = 0; k < count && usable < MAX_USABLE; k += 1) {
+    const minX = obstacles[k * 4] ?? 0;
+    const minY = obstacles[k * 4 + 1] ?? 0;
+    const maxX = obstacles[k * 4 + 2] ?? 0;
+    const maxY = obstacles[k * 4 + 3] ?? 0;
+
+    if (meetsStub(start, minX, minY, maxX, maxY) || meetsStub(end, minX, minY, maxX, maxY)) {
+      continue;
+    }
+
+    obstacleBoxes[usable * 4] = minX;
+    obstacleBoxes[usable * 4 + 1] = minY;
+    obstacleBoxes[usable * 4 + 2] = maxX;
+    obstacleBoxes[usable * 4 + 3] = maxY;
+    usable += 1;
+  }
+}
+
+// Whether a box meets an end's stub (from the end to where the route leaves it), its edge
+// included
+function meetsStub(e: RouteEnd, minX: number, minY: number, maxX: number, maxY: number): boolean {
+  const x1 = outerX(e);
+  const y1 = outerY(e);
+
+  return (
+    Math.max(e.x, x1) >= minX &&
+    Math.min(e.x, x1) <= maxX &&
+    Math.max(e.y, y1) >= minY &&
+    Math.min(e.y, y1) <= maxY
+  );
+}
+
+// Whether an axis-aligned segment enters one of the usable obstacles (its inside: running along
+// its edge, at the clearance exactly, is allowed)
+function blocked(x0: number, y0: number, x1: number, y1: number): boolean {
+  const lowX = Math.min(x0, x1) + 1e-6;
+  const highX = Math.max(x0, x1) - 1e-6;
+  const lowY = Math.min(y0, y1) + 1e-6;
+  const highY = Math.max(y0, y1) - 1e-6;
+
+  for (let k = 0; k < usable; k += 1) {
+    if (
+      highX > (obstacleBoxes[k * 4] ?? 0) &&
+      lowX < (obstacleBoxes[k * 4 + 2] ?? 0) &&
+      highY > (obstacleBoxes[k * 4 + 1] ?? 0) &&
+      lowY < (obstacleBoxes[k * 4 + 3] ?? 0)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * routeWindow
+ *
+ * Args:
+ *   - out:        the window written: minX, minY, maxX, maxY
+ *   - start, end: the ends
+ *   - bends:      a route's bends shaped by hand, x then y; bendCount: their number
+ *
+ * Returns: `out`: the rectangle a route around the bricks is searched in (and its obstacles
+ * found): the ends' bricks, stubs and bends, grown by WINDOW_MARGIN
+ */
+export function routeWindow(
+  out: Float64Array,
+  start: RouteEnd,
+  end: RouteEnd,
+  bends?: ArrayLike<number>,
+  bendCount = 0,
+): Float64Array {
+  out[0] = Infinity;
+  out[1] = Infinity;
+  out[2] = -Infinity;
+  out[3] = -Infinity;
+  takeEnd(out, start);
+  takeEnd(out, end);
+
+  for (let k = 0; k < bendCount; k += 1) {
+    take(out, bends?.[k * 2] ?? 0, bends?.[k * 2 + 1] ?? 0);
+  }
+
+  out[0] -= WINDOW_MARGIN;
+  out[1] -= WINDOW_MARGIN;
+  out[2] += WINDOW_MARGIN;
+  out[3] += WINDOW_MARGIN;
+
+  return out;
+}
+
+// The search's grid: its coordinates across and along, at most two an obstacle and a few more
+const MAX_COORDS = MAX_USABLE * 2 + 12;
+const MAX_STATES = MAX_COORDS * MAX_COORDS * 4;
+// The most states expanded before the search gives up
+const MAX_EXPANSIONS = 12_000;
+const gridX = new Float64Array(MAX_COORDS);
+const gridY = new Float64Array(MAX_COORDS);
+// The boxes the search keeps out of: the usable obstacles and the ends' own bricks grown by the
+// stub (a route leaves them by its stubs only), minX, minY, maxX, maxY each
+const walls = new Float64Array((MAX_USABLE + 2) * 4);
+let wallCount = 0;
+// Each state's (a point and the way it was reached) cost so far, the state it came from, and
+// whether it is done; the heap of states to expand, by cost and estimate
+const costs = new Float64Array(MAX_STATES);
+const cameFrom = new Int32Array(MAX_STATES);
+const closed = new Uint8Array(MAX_STATES);
+const HEAP = MAX_STATES * 2;
+const heapStates = new Int32Array(HEAP);
+const heapKeys = new Float64Array(HEAP);
+let heapSize = 0;
+// The route found, before it is merged: points from the goal back to the start
+const found = new Float64Array(MAX_COORDS * 4 * 2);
+// The ways: +x, -x, +y, -y
+const WAY_X = [1, -1, 0, 0] as const;
+const WAY_Y = [0, 0, 1, -1] as const;
+
+// The way out of a side
+function wayOf(side: number): number {
+  return side === SIDE_E ? 0 : side === SIDE_W ? 1 : side === SIDE_S ? 2 : 3;
+}
+
+// A coordinate kept in a grid's axis (sorted, unique), within the window; the axis's count
+function addCoord(axis: Float64Array, count: number, v: number, low: number, high: number): number {
+  if (v < low || v > high || count >= MAX_COORDS) {
+    return count;
+  }
+
+  let i = count;
+
+  while (i > 0 && (axis[i - 1] ?? 0) > v) {
+    axis[i] = axis[i - 1] ?? 0;
+    i -= 1;
+  }
+
+  if (i > 0 && Math.abs((axis[i - 1] ?? 0) - v) < 1e-6) {
+    // Already there: the shifted values put back
+    for (let k = i; k < count; k += 1) {
+      axis[k] = axis[k + 1] ?? 0;
+    }
+
+    return count;
+  }
+
+  axis[i] = v;
+  return count + 1;
+}
+
+function indexIn(axis: Float64Array, count: number, v: number): number {
+  for (let i = 0; i < count; i += 1) {
+    if (Math.abs((axis[i] ?? 0) - v) < 1e-6) {
+      return i;
+    }
+  }
+
+  return -1;
+}
+
+// Whether the piece between two neighbouring points of the grid lies inside a wall: its middle
+// strictly inside one (the grid holds every wall's edges, so a piece is wholly in or out)
+function walled(mx: number, my: number): boolean {
+  for (let k = 0; k < wallCount; k += 1) {
+    if (
+      mx > (walls[k * 4] ?? 0) + 1e-6 &&
+      mx < (walls[k * 4 + 2] ?? 0) - 1e-6 &&
+      my > (walls[k * 4 + 1] ?? 0) + 1e-6 &&
+      my < (walls[k * 4 + 3] ?? 0) - 1e-6
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function push(state: number, key: number): boolean {
+  if (heapSize >= HEAP) {
+    return false;
+  }
+
+  let i = heapSize;
+  heapSize += 1;
+
+  while (i > 0) {
+    const parent = (i - 1) >> 1;
+
+    if ((heapKeys[parent] ?? 0) <= key) {
+      break;
+    }
+
+    heapStates[i] = heapStates[parent] ?? 0;
+    heapKeys[i] = heapKeys[parent] ?? 0;
+    i = parent;
+  }
+
+  heapStates[i] = state;
+  heapKeys[i] = key;
+  return true;
+}
+
+// The state of least key taken from the heap (its key left in popped)
+let popped = 0;
+
+function pop(): number {
+  const top = heapStates[0] ?? 0;
+  popped = heapKeys[0] ?? 0;
+  heapSize -= 1;
+  const lastState = heapStates[heapSize] ?? 0;
+  const lastKey = heapKeys[heapSize] ?? 0;
+  let i = 0;
+
+  for (;;) {
+    let child = i * 2 + 1;
+
+    if (child >= heapSize) {
+      break;
+    }
+
+    if (child + 1 < heapSize && (heapKeys[child + 1] ?? 0) < (heapKeys[child] ?? 0)) {
+      child += 1;
+    }
+
+    if ((heapKeys[child] ?? 0) >= lastKey) {
+      break;
+    }
+
+    heapStates[i] = heapStates[child] ?? 0;
+    heapKeys[i] = heapKeys[child] ?? 0;
+    i = child;
+  }
+
+  heapStates[i] = lastState;
+  heapKeys[i] = lastKey;
+  return top;
+}
+
+// A route around the usable obstacles found by an A* search over the sparse grid of their edges
+// and the stubs' ends, in the window: the cost its length and BEND_COST a bend, leaving the start's
+// stub outward and entering the end's stub inward; its points written into `out`, merged; 0 when
+// none is found (or it has more points than a route holds)
+function searchRoute(out: Float64Array | Float32Array, start: RouteEnd, end: RouteEnd): number {
+  const ax = outerX(start);
+  const ay = outerY(start);
+  const bx = outerX(end);
+  const by = outerY(end);
+  routeWindow(windowScratch, start, end);
+  const lowX = windowScratch[0] ?? 0;
+  const lowY = windowScratch[1] ?? 0;
+  const highX = windowScratch[2] ?? 0;
+  const highY = windowScratch[3] ?? 0;
+
+  wallCount = 0;
+
+  for (let k = 0; k < usable; k += 1) {
+    walls.set(obstacleBoxes.subarray(k * 4, k * 4 + 4), wallCount * 4);
+    wallCount += 1;
+  }
+
+  wallOf(start);
+  wallOf(end);
+
+  let nx = 0;
+  let ny = 0;
+  nx = addCoord(gridX, nx, ax, lowX, highX);
+  nx = addCoord(gridX, nx, bx, lowX, highX);
+  ny = addCoord(gridY, ny, ay, lowY, highY);
+  ny = addCoord(gridY, ny, by, lowY, highY);
+  nx = addCoord(gridX, nx, lowX, lowX, highX);
+  nx = addCoord(gridX, nx, highX, lowX, highX);
+  ny = addCoord(gridY, ny, lowY, lowY, highY);
+  ny = addCoord(gridY, ny, highY, lowY, highY);
+
+  for (let k = 0; k < wallCount; k += 1) {
+    nx = addCoord(gridX, nx, walls[k * 4] ?? 0, lowX, highX);
+    nx = addCoord(gridX, nx, walls[k * 4 + 2] ?? 0, lowX, highX);
+    ny = addCoord(gridY, ny, walls[k * 4 + 1] ?? 0, lowY, highY);
+    ny = addCoord(gridY, ny, walls[k * 4 + 3] ?? 0, lowY, highY);
+  }
+
+  const sx = indexIn(gridX, nx, ax);
+  const sy = indexIn(gridY, ny, ay);
+  const gx = indexIn(gridX, nx, bx);
+  const gy = indexIn(gridY, ny, by);
+
+  if (sx < 0 || sy < 0 || gx < 0 || gy < 0) {
+    return 0;
+  }
+
+  const states = nx * ny * 4;
+  costs.fill(Infinity, 0, states);
+  closed.fill(0, 0, states);
+  heapSize = 0;
+  const goal = gy * nx + gx;
+  const estimate = (node: number): number =>
+    Math.abs((gridX[node % nx] ?? 0) - bx) + Math.abs((gridY[Math.floor(node / nx)] ?? 0) - by);
+
+  for (let way = 0; way < 4; way += 1) {
+    if (start.side !== FREE && way !== wayOf(start.side)) {
+      continue;
+    }
+
+    const state = (sy * nx + sx) * 4 + way;
+    costs[state] = 0;
+    cameFrom[state] = -1;
+    push(state, estimate(sy * nx + sx));
+  }
+
+  // The way the end's stub is entered, and the one it may not be (from inside its brick)
+  const inward = end.side === FREE ? -1 : wayOf(end.side) ^ 1;
+  let bestTotal = Infinity;
+  let bestState = -1;
+  let expanded = 0;
+
+  while (heapSize > 0) {
+    const state = pop();
+
+    if (popped >= bestTotal) {
+      break;
+    }
+
+    if (closed[state] === 1) {
+      continue;
+    }
+
+    closed[state] = 1;
+    expanded += 1;
+
+    if (expanded > MAX_EXPANSIONS) {
+      return 0;
+    }
+
+    const node = state >> 2;
+    const way = state & 3;
+    const cost = costs[state] ?? 0;
+
+    if (node === goal) {
+      const total =
+        inward < 0 || way === inward ? cost : way === (inward ^ 1) ? Infinity : cost + BEND_COST;
+
+      if (total < bestTotal) {
+        bestTotal = total;
+        bestState = state;
+      }
+
+      continue;
+    }
+
+    const ix = node % nx;
+    const iy = (node - ix) / nx;
+
+    for (let next = 0; next < 4; next += 1) {
+      if (next === (way ^ 1)) {
+        continue;
+      }
+
+      const jx = ix + (WAY_X[next] ?? 0);
+      const jy = iy + (WAY_Y[next] ?? 0);
+
+      if (jx < 0 || jy < 0 || jx >= nx || jy >= ny) {
+        continue;
+      }
+
+      const x0 = gridX[ix] ?? 0;
+      const y0 = gridY[iy] ?? 0;
+      const x1 = gridX[jx] ?? 0;
+      const y1 = gridY[jy] ?? 0;
+
+      if (walled((x0 + x1) / 2, (y0 + y1) / 2)) {
+        continue;
+      }
+
+      const target = (jy * nx + jx) * 4 + next;
+      const step = cost + Math.abs(x1 - x0) + Math.abs(y1 - y0) + (next === way ? 0 : BEND_COST);
+
+      if (step < (costs[target] ?? Infinity)) {
+        costs[target] = step;
+        cameFrom[target] = state;
+
+        if (!push(target, step + estimate(jy * nx + jx))) {
+          return 0;
+        }
+      }
+    }
+  }
+
+  if (bestState < 0) {
+    return 0;
+  }
+
+  // Back from the goal: its points, the end first
+  let n = 0;
+  found[n * 2] = end.x;
+  found[n * 2 + 1] = end.y;
+  n += 1;
+
+  for (
+    let state = bestState;
+    state >= 0 && n < found.length / 2 - 1;
+    state = cameFrom[state] ?? -1
+  ) {
+    const node = state >> 2;
+    found[n * 2] = gridX[node % nx] ?? 0;
+    found[n * 2 + 1] = gridY[Math.floor(node / nx)] ?? 0;
+    n += 1;
+  }
+
+  found[n * 2] = start.x;
+  found[n * 2 + 1] = start.y;
+  n += 1;
+
+  // Turned to run from the start, then merged
+  for (let i = 0; i < n >> 1; i += 1) {
+    const j = n - 1 - i;
+    const x = found[i * 2] ?? 0;
+    const y = found[i * 2 + 1] ?? 0;
+    found[i * 2] = found[j * 2] ?? 0;
+    found[i * 2 + 1] = found[j * 2 + 1] ?? 0;
+    found[j * 2] = x;
+    found[j * 2 + 1] = y;
+  }
+
+  const count = merge(found, n);
+
+  if (count > MAX_ANY_ROUTE_POINTS) {
+    return 0;
+  }
+
+  for (let i = 0; i < count * 2; i += 1) {
+    out[i] = found[i] ?? 0;
+  }
+
+  return count;
+}
+
+const windowScratch = new Float64Array(4);
+
+// A rectangle (minX, minY, maxX, maxY) grown to hold a point
+function take(out: Float64Array, x: number, y: number): void {
+  out[0] = Math.min(out[0] ?? 0, x);
+  out[1] = Math.min(out[1] ?? 0, y);
+  out[2] = Math.max(out[2] ?? 0, x);
+  out[3] = Math.max(out[3] ?? 0, y);
+}
+
+// Grown to hold an end, its stub and its brick
+function takeEnd(out: Float64Array, e: RouteEnd): void {
+  take(out, e.x, e.y);
+  take(out, outerX(e), outerY(e));
+
+  if (e.side !== FREE) {
+    take(out, e.left, e.top);
+    take(out, e.left + e.width, e.top + e.height);
+  }
+}
+
+// The search kept out of an anchored end's brick, grown a hair less than the stub so the stub's
+// end lies outside it
+function wallOf(e: RouteEnd): void {
+  if (e.side === FREE) {
+    return;
+  }
+
+  const grow = STUB - 1e-3;
+  walls[wallCount * 4] = e.left - grow;
+  walls[wallCount * 4 + 1] = e.top - grow;
+  walls[wallCount * 4 + 2] = e.left + e.width + grow;
+  walls[wallCount * 4 + 3] = e.top + e.height + grow;
+  wallCount += 1;
+}
+
 // The joins of a route shaped by hand: a route computed from an end to its nearest bend, and a
 // bend as a free end
-const join = new Float64Array(MAX_ROUTE_POINTS * 2);
+const join = new Float64Array(MAX_ANY_ROUTE_POINTS * 2);
 const bendEnd = routeEnd();
 
 // The point an end leaves or enters by: the end of its stub when anchored (STUB beyond its box's
@@ -662,6 +1250,9 @@ function routeThrough(
   end: RouteEnd,
   bends: ArrayLike<number>,
   bendCount: number,
+  obstacles: ArrayLike<number> | undefined,
+  obstacleCount: number,
+  search: boolean,
 ): number {
   // The bends an end has gone past, skipped from that end on (kept in the arrow: back where it
   // was, the end finds them again)
@@ -690,6 +1281,12 @@ function routeThrough(
     join,
     start,
     freeEnd(bendEnd, bends[lo * 2] ?? 0, bends[lo * 2 + 1] ?? 0),
+    undefined,
+    0,
+    0,
+    obstacles,
+    obstacleCount,
+    search,
   );
 
   for (let i = 0; i < first; i += 1) {
@@ -728,7 +1325,17 @@ function routeThrough(
   }
 
   // From the last bend to the end
-  const last = routeArrow(join, freeEnd(bendEnd, lx, ly), end);
+  const last = routeArrow(
+    join,
+    freeEnd(bendEnd, lx, ly),
+    end,
+    undefined,
+    0,
+    0,
+    obstacles,
+    obstacleCount,
+    search,
+  );
 
   for (let i = 1; i < last; i += 1) {
     putOut(join[i * 2] ?? 0, join[i * 2 + 1] ?? 0);

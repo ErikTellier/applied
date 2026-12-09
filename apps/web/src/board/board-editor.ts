@@ -23,6 +23,7 @@ import {
   type Label,
   type PageArrow,
 } from './arrows.js';
+import { Obstacles } from './arrow-obstacles.js';
 import { ChangeQueue, type Send, type Timers } from './change-queue.js';
 import { keyOf, type LiveLayer } from './live-layer.js';
 import type { Rect } from './rect.js';
@@ -101,10 +102,7 @@ export class BoardEditor {
   // The arrows' states before their first change not saved yet (none: created here)
   private readonly arrowBases = new Map<string, PageArrow | null | 'none'>();
   /** The arrows the page holds, routed (docs/specs/arrows.md). */
-  readonly arrows = new ArrowStore(
-    (brick) => this.liveBoxOf(brick),
-    (id) => this.layer.bakedFields(id),
-  );
+  readonly arrows: ArrowStore;
   // Called when the live layer changed, for a frame to be drawn
   onChange: () => void = () => undefined;
   /** Called when the saving's state may have changed (docs/specs/interface-shell.md). */
@@ -117,6 +115,12 @@ export class BoardEditor {
     send: Send,
     timers?: Timers,
   ) {
+    this.arrows = new ArrowStore(
+      (brick) => this.liveBoxOf(brick),
+      (id) => this.layer.bakedFields(id),
+      // The bricks the elbow arrows go around (docs/specs/routing-around-bricks.md)
+      new Obstacles(layer),
+    );
     this.queue = new ChangeQueue(
       send,
       {
