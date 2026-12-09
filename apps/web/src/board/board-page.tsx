@@ -126,27 +126,27 @@ export function BoardPage({
         <TitleCard title="" onRename={() => Promise.resolve()} save="saved" ready={false} />
       )}
       {state.kind === 'empty' && (
-        <Message title="Aucun tableau">
-          L&apos;API n&apos;en décrit aucun : relancez-la, elle en crée un vide, ou remplissez-le
-          avec <code>pnpm seed --count 100000</code>, puis rechargez la page.
+        <Message title="No board">
+          The server describes none: restart it, it creates an empty one, or fill it with{' '}
+          <code>pnpm seed --count 100000</code>, then reload the page.
         </Message>
       )}
       {state.kind === 'failed' && (
-        <Message title="Le tableau n'a pas pu être chargé">
-          L&apos;API ne répond pas ou a renvoyé une erreur.
+        <Message title="The board could not be loaded">
+          The server does not answer or answered an error.
           <button
             type="button"
             onClick={() => {
               setAttempt((count) => count + 1);
             }}
           >
-            Réessayer
+            Retry
           </button>
         </Message>
       )}
       {state.kind === 'no-webgl' && (
-        <Message title="Ce navigateur ne peut pas afficher le tableau">
-          Il lui faut WebGL 2 : essayez une version récente de Chrome, Firefox ou Edge.
+        <Message title="This browser cannot show the board">
+          It needs WebGL 2: try a recent Chrome, Firefox or Edge.
         </Message>
       )}
       {showStats && state.kind === 'ready' && <StatsOverlay engine={state.engine} />}
@@ -231,7 +231,7 @@ function ShellOverBoard({ engine }: { engine: BoardEngine }): ReactElement {
       />
       {shell.empty && !shell.uiHidden && (
         <p className="empty-hint">
-          Le tableau est vide. Choisissez Rectangle (R) pour dessiner une première brique.
+          The board is empty. Choose Rectangle (R) to draw a first brick.
         </p>
       )}
     </>

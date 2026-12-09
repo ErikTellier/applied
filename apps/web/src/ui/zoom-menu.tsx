@@ -1,6 +1,6 @@
 // The zoom menu (docs/specs/zoom-menu.md, the design's canvas "Menu de zoom"): at the window's
 // bottom right, a pill showing the zoom in percent; pressed, a menu above it with − the percent +,
-// the Hand, "Tout voir", "Zoom sur la sélection", "Zoom à 100 %" and "Masquer l'interface", each
+// the Hand, "Zoom to fit", "Zoom to selection", "Zoom to 100%" and "Hide interface", each
 // with its shortcut. Its open state and the field's text are the component's own: the engine only
 // gets the commands.
 import {
@@ -30,7 +30,7 @@ import { parseZoomPercent } from '../board/shell-store.js';
  * Fields:
  *   - zoom:         the view's zoom, in percent, rounded
  *   - hand:         whether the Hand tool is the active one
- *   - hasSelection: whether some bricks are selected ("Zoom sur la sélection" inert otherwise)
+ *   - hasSelection: whether some bricks are selected ("Zoom to selection" inert otherwise)
  *   - uiHidden:     whether the interface is hidden
  *   - onStep:       zoom out (-1) or in (+1) a step
  *   - onZoomTo:     the zoom set to a scale
@@ -163,7 +163,7 @@ export function ZoomMenu(props: ZoomMenuProps): ReactElement {
             <button
               type="button"
               className="zoom-menu-step"
-              aria-label="Dézoomer"
+              aria-label="Zoom out"
               data-zoom-focus
               onClick={() => {
                 props.onStep(-1);
@@ -173,9 +173,9 @@ export function ZoomMenu(props: ZoomMenuProps): ReactElement {
             </button>
             <input
               className="zoom-menu-field"
-              aria-label="Zoom en pourcentage"
+              aria-label="Zoom percentage"
               data-zoom-focus
-              value={draft ?? `${String(props.zoom)} %`}
+              value={draft ?? `${String(props.zoom)}%`}
               onFocus={(event) => {
                 // Its text kept as shown ("100 %", which the parse reads) and all selected: a
                 // text changed on focus would drop the selection, and what is typed would be
@@ -193,7 +193,7 @@ export function ZoomMenu(props: ZoomMenuProps): ReactElement {
             <button
               type="button"
               className="zoom-menu-step"
-              aria-label="Zoomer"
+              aria-label="Zoom in"
               data-zoom-focus
               onClick={() => {
                 props.onStep(1);
@@ -205,27 +205,27 @@ export function ZoomMenu(props: ZoomMenuProps): ReactElement {
           <div className="zoom-menu-separator" role="separator" />
           <Item
             icon={<HandIcon />}
-            label="Main"
+            label="Hand"
             shortcut="H"
             checked={props.hand}
             onChoose={choose(props.onHand)}
           />
           <Item
             icon={<FitIcon />}
-            label="Tout voir"
-            shortcut="Maj+1"
+            label="Zoom to fit"
+            shortcut="Shift+1"
             onChoose={choose(props.onFitAll)}
           />
           <Item
             icon={<FitSelectionIcon />}
-            label="Zoom sur la sélection"
-            shortcut="Maj+2"
+            label="Zoom to selection"
+            shortcut="Shift+2"
             disabled={!props.hasSelection}
             onChoose={choose(props.onFitSelection)}
           />
           <Item
             icon={<ZoomActualIcon />}
-            label="Zoom à 100 %"
+            label="Zoom to 100%"
             shortcut="Ctrl+0"
             onChoose={choose(() => {
               props.onZoomTo(1);
@@ -234,7 +234,7 @@ export function ZoomMenu(props: ZoomMenuProps): ReactElement {
           <div className="zoom-menu-separator" role="separator" />
           <Item
             icon={props.uiHidden ? <ShowIcon /> : <HideIcon />}
-            label={props.uiHidden ? "Afficher l'interface" : "Masquer l'interface"}
+            label={props.uiHidden ? 'Show interface' : 'Hide interface'}
             shortcut="Ctrl+\"
             onChoose={choose(props.onToggleUi)}
           />
@@ -244,7 +244,7 @@ export function ZoomMenu(props: ZoomMenuProps): ReactElement {
         type="button"
         className="zoom-percent"
         ref={pill}
-        aria-label={`Zoom ${String(props.zoom)} %, menu`}
+        aria-label={`Zoom ${String(props.zoom)}%, menu`}
         aria-haspopup="menu"
         aria-expanded={open}
         title="Zoom"
@@ -256,7 +256,7 @@ export function ZoomMenu(props: ZoomMenuProps): ReactElement {
           }
         }}
       >
-        {props.zoom} %
+        {props.zoom}%
         <ChevronIcon up={open} />
       </button>
     </div>

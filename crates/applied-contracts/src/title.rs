@@ -7,7 +7,7 @@ use serde_json::Value;
 pub const MAX_TITLE_LENGTH: usize = 100;
 
 /// The title of a board never named.
-pub const DEFAULT_TITLE: &str = "Tableau sans titre";
+pub const DEFAULT_TITLE: &str = "Untitled board";
 
 /// parse_title
 ///

@@ -20,7 +20,7 @@ import {
 } from './icons.js';
 
 /** The tooltip of a button whose work is not there yet. */
-export const SOON = 'Bientôt disponible';
+export const SOON = 'Coming soon';
 
 // A button of the bar: its name, its icon, its shortcut's letter if any, the tool it chooses
 // (none: to come), whether a separator follows it
@@ -34,19 +34,19 @@ interface ToolButtonSpec {
 
 /** The bar's cards and their buttons, in the design's order. */
 export const TOOL_GROUPS: ToolButtonSpec[][] = [
-  [{ label: 'Ajouter', icon: AddIcon }],
+  [{ label: 'Add', icon: AddIcon }],
   [
-    { label: 'Sélection (V)', icon: SelectIcon, letter: 'V', tool: 'select', separated: true },
+    { label: 'Select (V)', icon: SelectIcon, letter: 'V', tool: 'select', separated: true },
     { label: 'Rectangle (R)', icon: RectangleIcon, letter: 'R', tool: 'rectangle' },
     { label: 'Ellipse (O)', icon: EllipseIcon, letter: 'O' },
-    { label: 'Flèche coudée (A)', icon: ElbowArrowIcon, letter: 'A', tool: 'arrow' },
-    { label: 'Ligne (L)', icon: LineIcon, letter: 'L', tool: 'line' },
-    { label: 'Dessin libre (P)', icon: PencilIcon, letter: 'P' },
-    { label: 'Texte (T)', icon: TextIcon, letter: 'T' },
+    { label: 'Elbow arrow (A)', icon: ElbowArrowIcon, letter: 'A', tool: 'arrow' },
+    { label: 'Line (L)', icon: LineIcon, letter: 'L', tool: 'line' },
+    { label: 'Pencil (P)', icon: PencilIcon, letter: 'P' },
+    { label: 'Text (T)', icon: TextIcon, letter: 'T' },
   ],
   [
-    { label: "Bibliothèque d'icônes (I)", icon: IconsIcon, letter: 'I' },
-    { label: 'Cadre (F)', icon: FrameIcon, letter: 'F' },
+    { label: 'Icon library (I)', icon: IconsIcon, letter: 'I' },
+    { label: 'Frame (F)', icon: FrameIcon, letter: 'F' },
     { label: 'Note (N)', icon: NoteIcon, letter: 'N' },
   ],
 ];
@@ -97,7 +97,7 @@ export function ToolBar({
   let index = 0;
 
   return (
-    <nav aria-label="Outils" className="tool-bar" onKeyDown={onKeyDown}>
+    <nav aria-label="Tools" className="tool-bar" onKeyDown={onKeyDown}>
       {TOOL_GROUPS.map((group) => (
         <div key={group[0]?.label} className="tool-group">
           {group.map((button) => {

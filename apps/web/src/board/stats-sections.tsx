@@ -101,12 +101,12 @@ export function StatsPanel({ sections }: { sections: readonly StatSection[] }): 
       <div className="stats-head">
         <span>Stats</span>
         <button type="button" onClick={copy}>
-          {copied ? 'Copié' : 'Copier'}
+          {copied ? 'Copied' : 'Copy'}
         </button>
         <button
           type="button"
           aria-expanded={!folded}
-          aria-label={folded ? 'Déplier les stats' : 'Replier les stats'}
+          aria-label={folded ? 'Unfold stats' : 'Fold stats'}
           onClick={() => {
             setFolded((now) => !now);
           }}

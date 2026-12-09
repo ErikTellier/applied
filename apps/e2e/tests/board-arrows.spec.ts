@@ -183,12 +183,12 @@ async function linked(page: Page, a: number, b: number): Promise<void> {
 }
 
 test('draws an elbow arrow between two bricks with A, and a line with L', async ({ page }) => {
-  const { corner, a, b, screen } = await twoBricks(page, 'Flèche');
+  const { corner, a, b, screen } = await twoBricks(page, 'Arrow');
   const at = (x: number, y: number) => onScreen(screen, corner.x + x, corner.y + y);
 
   try {
     // A: pressed on A's right side, dragged near B's left side, released
-    await page.getByRole('button', { name: 'Flèche coudée (A)' }).click();
+    await page.getByRole('button', { name: 'Elbow arrow (A)' }).click();
     const from = at(A.width - 4, A.height / 2);
     const to = at(B.dx - 10, B.dy + B.height / 2 + 6);
     await page.mouse.move(from.x, from.y);
@@ -227,7 +227,7 @@ test('draws an elbow arrow between two bricks with A, and a line with L', async 
     await other.close();
 
     // L: from B's bottom side to the empty board below: a line, its end free, no head
-    await page.getByRole('button', { name: 'Ligne (L)' }).click();
+    await page.getByRole('button', { name: 'Line (L)' }).click();
     const bottom = at(B.dx + B.width / 2, B.dy + B.height - 4);
     const free = at(B.dx + B.width + 120, B.dy + B.height + 100);
     await page.mouse.move(bottom.x, bottom.y);
@@ -501,7 +501,7 @@ test('shapes an arrow by the pill of its end segment, kept as its brick moves, u
     // Selected again by its shaped piece, then given back to the router
     const piece = again(230, -60);
     await page.mouse.click(piece.x, piece.y);
-    await page.getByRole('button', { name: 'Tracé automatique' }).click();
+    await page.getByRole('button', { name: 'Auto route' }).click();
     await savedChanges(page);
     await expect.poll(bends).toEqual([]);
     await expect.poll(() => inked(page, again(230, -60), false, SELECTED)).toBe(false);

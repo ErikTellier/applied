@@ -13,7 +13,7 @@ const initial = {
   zoom: 100,
   save: 'saved' as const,
   empty: false,
-  title: 'Tableau sans titre',
+  title: 'Untitled board',
   uiHidden: false,
   hasSelection: false,
 };
@@ -43,7 +43,7 @@ describe('ShellStore', () => {
     const listener = vi.fn();
     store.subscribe(listener);
 
-    // From 100 % to 102 %, by 60 small steps
+    // From 100 % to 102%, by 60 small steps
     for (let frame = 1; frame <= 60; frame++) {
       store.set({ zoom: zoomPercent(1 + (0.02 * frame) / 60) });
     }

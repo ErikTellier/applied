@@ -2,7 +2,7 @@
 // The inspector card (docs/specs/inspector.md, criterion 4): the head naming one brick, an
 // untitled one or several; the common values pressed, none for a value the bricks differ in and
 // the group saying so; each press calling back with its property and value; the controls to come
-// disabled, "Bientôt disponible", calling nothing; the actions; one Tab stop per group, the
+// disabled, "Coming soon", calling nothing; the actions; one Tab stop per group, the
 // arrows moving within it; Escape giving the keyboard back.
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { BORDER_NONE, BORDER_THICK, BORDER_THIN } from '@applied/contracts/brick';
@@ -39,52 +39,46 @@ const pressed = (group: HTMLElement): string[] =>
 describe('Inspector', () => {
   it('names one brick, an untitled one, or several', () => {
     shown();
-    expect(screen.getByRole('complementary', { name: 'Inspecteur' })).toBeTruthy();
+    expect(screen.getByRole('complementary', { name: 'Inspector' })).toBeTruthy();
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('API passerelle');
     expect(screen.getByText('Rectangle')).toBeTruthy();
     cleanup();
 
     shown({ ...ONE, name: '' });
-    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Sans texte');
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('No text');
     cleanup();
 
     shown({ ...ONE, count: 3, name: undefined });
-    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('3 briques');
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('3 bricks');
   });
 
   it('presses the common values', () => {
     shown();
 
-    expect(pressed(screen.getByRole('group', { name: 'Remplissage' }))).toEqual([
-      'Remplissage bleu',
-    ]);
-    expect(pressed(screen.getByRole('group', { name: 'Couleur de bordure' }))).toEqual([
-      'Bordure ardoise',
-    ]);
-    expect(pressed(screen.getByRole('group', { name: 'Épaisseur de bordure' }))).toEqual(['Fine']);
-    expect(pressed(screen.getByRole('group', { name: 'Style de bordure' }))).toEqual(['Continue']);
-    expect(pressed(screen.getByRole('group', { name: 'Taille du texte' }))).toEqual(['M']);
-    expect(pressed(screen.getByRole('group', { name: 'Alignement du texte' }))).toEqual(['Centre']);
+    expect(pressed(screen.getByRole('group', { name: 'Fill' }))).toEqual(['Fill blue']);
+    expect(pressed(screen.getByRole('group', { name: 'Border color' }))).toEqual(['Border slate']);
+    expect(pressed(screen.getByRole('group', { name: 'Border width' }))).toEqual(['Thin']);
+    expect(pressed(screen.getByRole('group', { name: 'Border style' }))).toEqual(['Solid']);
+    expect(pressed(screen.getByRole('group', { name: 'Text size' }))).toEqual(['M']);
+    expect(pressed(screen.getByRole('group', { name: 'Text alignment' }))).toEqual(['Center']);
   });
 
   it('presses none where the bricks differ, the group saying so', () => {
     shown({ ...ONE, count: 2, name: undefined, fill: 'mixed', border: 'mixed', textSize: 'mixed' });
 
-    expect(pressed(screen.getByRole('group', { name: 'Remplissage (plusieurs)' }))).toEqual([]);
-    expect(
-      pressed(screen.getByRole('group', { name: 'Épaisseur de bordure (plusieurs)' })),
-    ).toEqual([]);
-    expect(pressed(screen.getByRole('group', { name: 'Couleur de bordure' }))).toEqual([]);
-    expect(pressed(screen.getByRole('group', { name: 'Taille du texte (plusieurs)' }))).toEqual([]);
+    expect(pressed(screen.getByRole('group', { name: 'Fill (mixed)' }))).toEqual([]);
+    expect(pressed(screen.getByRole('group', { name: 'Border width (mixed)' }))).toEqual([]);
+    expect(pressed(screen.getByRole('group', { name: 'Border color' }))).toEqual([]);
+    expect(pressed(screen.getByRole('group', { name: 'Text size (mixed)' }))).toEqual([]);
   });
 
   it('calls back each press with its property and value', () => {
     const calls = shown();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Remplissage violet' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Aucune' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Épaisse' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Tirets' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Fill purple' }));
+    fireEvent.click(screen.getByRole('button', { name: 'None' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Thick' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dashed' }));
     fireEvent.click(screen.getByRole('button', { name: 'XL' }));
 
     expect(calls.onEdit.mock.calls).toEqual([
@@ -99,14 +93,14 @@ describe('Inspector', () => {
   it('shows the controls to come disabled, calling nothing', () => {
     const calls = shown();
     const soon = [
-      "Plus d'actions",
-      'Bordure bleu',
-      'Bordure violet',
-      'Moyenne',
-      'Points',
-      'Gauche',
-      'Droite',
-      'Ordre',
+      'More actions',
+      'Border blue',
+      'Border purple',
+      'Medium',
+      'Dotted',
+      'Left',
+      'Right',
+      'Order',
     ];
 
     for (const name of soon) {
@@ -122,8 +116,8 @@ describe('Inspector', () => {
   it('duplicates and deletes', () => {
     const calls = shown();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Dupliquer (Ctrl+D)' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Supprimer (Suppr)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Duplicate (Ctrl+D)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete (Del)' }));
 
     expect(calls.onDuplicate).toHaveBeenCalledOnce();
     expect(calls.onDelete).toHaveBeenCalledOnce();
@@ -131,7 +125,7 @@ describe('Inspector', () => {
 
   it('is one Tab stop per group, the arrows moving within it, Escape giving it back', () => {
     const calls = shown();
-    const fills = within(screen.getByRole('group', { name: 'Remplissage' })).getAllByRole('button');
+    const fills = within(screen.getByRole('group', { name: 'Fill' })).getAllByRole('button');
 
     const fill = (i: number): HTMLElement => fills[i] ?? document.body;
 
@@ -162,17 +156,17 @@ describe('Inspector', () => {
       shaped: false,
     });
 
-    expect(screen.getByRole('heading', { name: 'Flèche' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Arrow' })).toBeTruthy();
     // No route shaped by hand: nothing to give back to the router
-    expect(screen.queryByRole('button', { name: 'Tracé automatique' })).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Remplissage' })).toBeNull();
-    expect(pressed(screen.getByRole('group', { name: 'Épaisseur du trait' }))).toEqual(['Épais']);
-    expect(pressed(screen.getByRole('group', { name: 'Style du trait (plusieurs)' }))).toEqual([]);
-    expect(pressed(screen.getByRole('group', { name: 'Fin' }))).toEqual(['Flèche']);
+    expect(screen.queryByRole('button', { name: 'Auto route' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Fill' })).toBeNull();
+    expect(pressed(screen.getByRole('group', { name: 'Stroke width' }))).toEqual(['Thick']);
+    expect(pressed(screen.getByRole('group', { name: 'Stroke style (mixed)' }))).toEqual([]);
+    expect(pressed(screen.getByRole('group', { name: 'End' }))).toEqual(['Arrow']);
 
-    fireEvent.click(within(screen.getByRole('group', { name: 'Début' })).getByText('Flèche'));
+    fireEvent.click(within(screen.getByRole('group', { name: 'Start' })).getByText('Arrow'));
     expect(calls.onEdit).toHaveBeenCalledWith('startHead', true);
-    fireEvent.click(screen.getByRole('button', { name: 'Supprimer (Suppr)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete (Del)' }));
     expect(calls.onDelete).toHaveBeenCalled();
   });
 
@@ -188,7 +182,7 @@ describe('Inspector', () => {
       shaped: true,
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Tracé automatique' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Auto route' }));
     expect(calls.onEdit).toHaveBeenCalledWith('autoRoute', true);
   });
 });

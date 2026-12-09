@@ -23,5 +23,5 @@ test('says the browser cannot show the board when it gives no WebGL 2 context', 
 
   await page.goto('/');
 
-  await expect(page.getByText('Ce navigateur ne peut pas afficher le tableau')).toBeVisible();
+  await expect(page.getByText('This browser cannot show the board')).toBeVisible();
 });

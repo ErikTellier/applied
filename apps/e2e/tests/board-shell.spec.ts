@@ -96,15 +96,15 @@ test('shows the title card, the tools and the zoom where the design puts them, o
   expect(await card.boundingBox()).toMatchObject({ x: 16, y: 16, height: 44 });
   expect(await card.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(SURFACE);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(DEFAULT_TITLE);
-  await expect(savedState(page)).toHaveText('Enregistré');
+  await expect(savedState(page)).toHaveText('Saved');
 
   // The tool bar centred 20 px from the bottom: three cards, 44 px buttons, Selection pressed
-  const bar = await page.getByRole('navigation', { name: 'Outils' }).boundingBox();
+  const bar = await page.getByRole('navigation', { name: 'Tools' }).boundingBox();
   expect(bar).not.toBeNull();
   expect((bar?.x ?? 0) + (bar?.width ?? 0) / 2).toBeCloseTo(size.width / 2, 0);
   expect((bar?.y ?? 0) + (bar?.height ?? 0)).toBeCloseTo(size.height - 20, 0);
   await expect(page.locator('.tool-group')).toHaveCount(3);
-  const selection = page.getByRole('button', { name: 'Sélection (V)' });
+  const selection = page.getByRole('button', { name: 'Select (V)' });
   await expect(selection).toHaveAttribute('aria-pressed', 'true');
   expect(await selection.boundingBox()).toMatchObject({ width: 44, height: 44 });
   expect(await selection.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(
@@ -116,13 +116,13 @@ test('shows the title card, the tools and the zoom where the design puts them, o
   );
 
   // The zoom menu's pill 16 px from the right, 20 px from the bottom (docs/specs/zoom-menu.md)
-  const pill = page.getByRole('button', { name: 'Zoom 100 %, menu' });
+  const pill = page.getByRole('button', { name: 'Zoom 100%, menu' });
   const zoom = await pill.boundingBox();
   expect((zoom?.x ?? 0) + (zoom?.width ?? 0)).toBeCloseTo(size.width - 16, 0);
   expect((zoom?.y ?? 0) + (zoom?.height ?? 0)).toBeCloseTo(size.height - 20, 0);
-  await expect(pill).toHaveText('100 %');
+  await expect(pill).toHaveText('100%');
 
-  // At 100 %, a dot on the grid's point, the board's background half a step away
+  // At 100%, a dot on the grid's point, the board's background half a step away
   const onDot = onScreen(screen, dot.x, dot.y);
   const between = onScreen(screen, dot.x + GRID_STEP / 2, dot.y + GRID_STEP / 2);
   expect(distance(await colourAt(page, onDot), rgb(DOT))).toBeLessThanOrEqual(TOLERANCE);
@@ -156,7 +156,7 @@ test('draws a brick by a click and by a drag, its text typed at once, on every p
     await page.mouse.click(click.x, click.y);
     await page.keyboard.type(texts[0] ?? '');
     await expect(page.locator('textarea.brick-text-field')).toHaveValue(texts[0] ?? '');
-    await expect(page.getByRole('button', { name: 'Sélection (V)' })).toHaveAttribute(
+    await expect(page.getByRole('button', { name: 'Select (V)' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
@@ -232,7 +232,7 @@ test('renames the board, the title shown after a reload and by a second page', a
 
   try {
     await page.getByRole('button', { name: DEFAULT_TITLE }).click();
-    const field = page.getByRole('textbox', { name: 'Titre du tableau' });
+    const field = page.getByRole('textbox', { name: 'Board title' });
     await expect(field).toBeFocused();
     await page.keyboard.type(title);
     await page.keyboard.press('Enter');
@@ -251,9 +251,7 @@ test('renames the board, the title shown after a reload and by a second page', a
   }
 });
 
-test('says "Hors ligne" while the API cannot be reached, then saves the changes', async ({
-  page,
-}) => {
+test('says "Offline" while the API cannot be reached, then saves the changes', async ({ page }) => {
   const corner = await emptyCorner();
   const made = brick(corner.x, corner.y, 200, 80, 'Hors ligne avant');
   const ids = await create(page, [made]);
@@ -261,7 +259,7 @@ test('says "Hors ligne" while the API cannot be reached, then saves the changes'
 
   try {
     await viewAt(page, corner.x, corner.y);
-    await expect(savedState(page)).toHaveText('Enregistré');
+    await expect(savedState(page)).toHaveText('Saved');
 
     // The API out of reach: a change made meanwhile waits
     await page.route('**/v1/**', (route) => route.abort('connectionrefused'));
@@ -270,11 +268,11 @@ test('says "Hors ligne" while the API cannot be reached, then saves the changes'
         { op: 'update', id: key, fields: { text: 'Hors ligne après' } },
       ]);
     }, id);
-    await expect(savedState(page)).toHaveText('Hors ligne');
+    await expect(savedState(page)).toHaveText('Offline');
 
     // Back: the change saved
     await page.unroute('**/v1/**');
-    await expect(savedState(page)).toHaveText('Enregistré', { timeout: 15_000 });
+    await expect(savedState(page)).toHaveText('Saved', { timeout: 15_000 });
     const [row] = await query<{ text: string }>('SELECT text FROM brick WHERE id = ?1', [id]);
     expect(row?.text).toBe('Hors ligne après');
   } finally {
@@ -294,8 +292,8 @@ test.describe('an empty board', () => {
     await page.waitForFunction(() => (window as unknown as Hooks).__board !== undefined);
     const size = page.viewportSize() ?? { width: 0, height: 0 };
 
-    await expect(page.getByText(/Le tableau est vide/)).toBeVisible();
-    await expect(page.getByRole('navigation', { name: 'Outils' })).toBeVisible();
+    await expect(page.getByText(/The board is empty/)).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Tools' })).toBeVisible();
     expect((await readStats(page)).scale).toBe(1);
 
     // The first brick, drawn by a click left of the hint
@@ -303,7 +301,7 @@ test.describe('an empty board', () => {
     await page.mouse.click(size.width / 4, size.height / 2);
     await page.keyboard.type('Première');
     await page.keyboard.press('Escape');
-    await expect(page.getByText(/Le tableau est vide/)).toBeHidden();
+    await expect(page.getByText(/The board is empty/)).toBeHidden();
     await savedChanges(page);
 
     const [row] = await query<{ count: number; text: string }>(
@@ -314,7 +312,7 @@ test.describe('an empty board', () => {
 
     await page.reload();
     await expect(page.locator('canvas')).toBeVisible();
-    await expect(page.getByText(/Le tableau est vide/)).toBeHidden();
+    await expect(page.getByText(/The board is empty/)).toBeHidden();
     await expect.poll(async () => (await readStats(page)).total).toBe(1);
   });
 });

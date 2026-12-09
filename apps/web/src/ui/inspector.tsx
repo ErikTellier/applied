@@ -19,24 +19,24 @@ import { SOON } from './tool-bar.js';
 
 /** The fills, in BRICK_FILLS' order: their names, colours and borders (the design's). */
 export const FILLS = [
-  { name: 'blanc', color: '#FFFFFF', border: '#D5D9DF' },
-  { name: 'gris', color: '#ECEEF1', border: '#CDD1D7' },
-  { name: 'bleu', color: '#DCE8FF', border: '#B6C9EE' },
-  { name: 'vert', color: '#DDF3E4', border: '#B8DCC4' },
-  { name: 'jaune', color: '#FFF1C2', border: '#E8D48F' },
+  { name: 'white', color: '#FFFFFF', border: '#D5D9DF' },
+  { name: 'grey', color: '#ECEEF1', border: '#CDD1D7' },
+  { name: 'blue', color: '#DCE8FF', border: '#B6C9EE' },
+  { name: 'green', color: '#DDF3E4', border: '#B8DCC4' },
+  { name: 'yellow', color: '#FFF1C2', border: '#E8D48F' },
   { name: 'orange', color: '#FFE6D1', border: '#F0C9A4' },
-  { name: 'rose', color: '#FDE0E6', border: '#EDBCC7' },
-  { name: 'violet', color: '#ECE3FF', border: '#CEBFF0' },
+  { name: 'pink', color: '#FDE0E6', border: '#EDBCC7' },
+  { name: 'purple', color: '#ECE3FF', border: '#CEBFF0' },
 ] as const;
 
-/** The border colours of the design: ardoise, BRICK_BORDER_COLOR, the only one stored yet. */
+/** The border colours of the design: slate, BRICK_BORDER_COLOR, the only one stored yet. */
 export const BORDER_COLORS = [
-  { name: 'ardoise', color: '#3B4250' },
-  { name: 'bleu', color: '#2563EB' },
-  { name: 'vert', color: '#16A34A' },
+  { name: 'slate', color: '#3B4250' },
+  { name: 'blue', color: '#2563EB' },
+  { name: 'green', color: '#16A34A' },
   { name: 'orange', color: '#EA580C' },
-  { name: 'rouge', color: '#DC2626' },
-  { name: 'violet', color: '#7C3AED' },
+  { name: 'red', color: '#DC2626' },
+  { name: 'purple', color: '#7C3AED' },
 ] as const;
 
 // A button of a group: its name, its text or its look, whether pressed, what it does (none: to
@@ -52,7 +52,7 @@ interface ButtonSpec {
 
 // A group's name, saying when the bricks differ
 const named = (label: string, value: Common<unknown>): string =>
-  value === 'mixed' ? `${label} (plusieurs)` : label;
+  value === 'mixed' ? `${label} (mixed)` : label;
 
 // The buttons of one group: one Tab stop (the pressed one, else the first), the arrows, Home and
 // End moving among them
@@ -203,7 +203,7 @@ export function Inspector({
 
   return (
     <aside
-      aria-label="Inspecteur"
+      aria-label="Inspector"
       className="inspector"
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
@@ -224,9 +224,9 @@ export function Inspector({
 
       <div aria-hidden="true" className="inspector-line" />
       <div className="inspector-actions">
-        <IconButton label="Dupliquer (Ctrl+D)" icon={<DuplicateIcon />} press={onDuplicate} />
-        <IconButton label="Ordre" icon={<OrderIcon />} />
-        <IconButton label="Supprimer (Suppr)" icon={<DeleteIcon />} press={onDelete} danger />
+        <IconButton label="Duplicate (Ctrl+D)" icon={<DuplicateIcon />} press={onDuplicate} />
+        <IconButton label="Order" icon={<OrderIcon />} />
+        <IconButton label="Delete (Del)" icon={<DeleteIcon />} press={onDelete} danger />
       </div>
     </aside>
   );
@@ -253,16 +253,16 @@ function Head({
         </h2>
         <span>{kind}</span>
       </div>
-      <IconButton label="Plus d'actions" icon={<MoreIcon />} />
+      <IconButton label="More actions" icon={<MoreIcon />} />
     </div>
   );
 }
 
-// The arrows' sections (docs/specs/arrows.md, Key functionality 10): Trait and Extrémités
+// The arrows' sections (docs/specs/arrows.md, Key functionality 10): Stroke and Ends
 function ArrowSections({ state, set }: { state: ArrowInspectorState; set: Setter }): ReactElement {
-  const noun = state.lines ? 'ligne' : 'flèche';
+  const noun = state.lines ? 'line' : 'arrow';
   const name =
-    state.count === 1 ? (state.lines ? 'Ligne' : 'Flèche') : `${String(state.count)} ${noun}s`;
+    state.count === 1 ? (state.lines ? 'Line' : 'Arrow') : `${String(state.count)} ${noun}s`;
   const choices = (
     label: string,
     value: Common<number | boolean>,
@@ -281,37 +281,37 @@ function ArrowSections({ state, set }: { state: ArrowInspectorState; set: Setter
     />
   );
   const heads = [
-    { label: 'Aucune', value: false },
-    { label: 'Flèche', value: true },
+    { label: 'None', value: false },
+    { label: 'Arrow', value: true },
   ];
 
   return (
     <>
-      <Head name={name} kind={state.lines ? 'Ligne coudée' : 'Flèche coudée'} />
-      <Section title="Trait">
-        {choices('Épaisseur du trait', state.width, 'arrowWidth', [
-          { label: 'Fin', value: ARROW_THIN },
-          { label: 'Épais', value: ARROW_THICK },
+      <Head name={name} kind={state.lines ? 'Elbow line' : 'Elbow arrow'} />
+      <Section title="Stroke">
+        {choices('Stroke width', state.width, 'arrowWidth', [
+          { label: 'Thin', value: ARROW_THIN },
+          { label: 'Thick', value: ARROW_THICK },
         ])}
-        {choices('Style du trait', state.dashed, 'arrowDashed', [
-          { label: 'Plein', value: false },
-          { label: 'Pointillé', value: true },
+        {choices('Stroke style', state.dashed, 'arrowDashed', [
+          { label: 'Solid', value: false },
+          { label: 'Dashed', value: true },
         ])}
       </Section>
-      <Section title="Extrémités">
+      <Section title="Ends">
         {/* Each end's row named before its buttons */}
         <div className="inspector-labelled">
-          <span aria-hidden="true">Début</span>
-          {choices('Début', state.start, 'startHead', heads)}
+          <span aria-hidden="true">Start</span>
+          {choices('Start', state.start, 'startHead', heads)}
         </div>
         <div className="inspector-labelled">
-          <span aria-hidden="true">Fin</span>
-          {choices('Fin', state.end, 'endHead', heads)}
+          <span aria-hidden="true">End</span>
+          {choices('End', state.end, 'endHead', heads)}
         </div>
         {/* A route shaped by hand given back to the router (docs/specs/arrow-shaping.md) */}
         {state.shaped && (
           <button type="button" className="inspector-wide" onClick={set('autoRoute', true)}>
-            Tracé automatique
+            Auto route
           </button>
         )}
       </Section>
@@ -319,21 +319,20 @@ function ArrowSections({ state, set }: { state: ArrowInspectorState; set: Setter
   );
 }
 
-// The bricks' sections (docs/specs/inspector.md): Remplissage, Bordure, Texte
+// The bricks' sections (docs/specs/inspector.md): Fill, Border, Text
 function BrickSections({ state, set }: { state: InspectorState; set: Setter }): ReactElement {
-  const name =
-    state.name === undefined ? `${String(state.count)} briques` : state.name || 'Sans texte';
+  const name = state.name === undefined ? `${String(state.count)} bricks` : state.name || 'No text';
 
   return (
     <>
       <Head name={name} kind="Rectangle" untitled={state.name === ''} />
 
-      <Section title="Remplissage" label={named('Remplissage', state.fill)}>
+      <Section title="Fill" label={named('Fill', state.fill)}>
         <ButtonGroup
-          label="Couleurs de remplissage"
+          label="Fill colors"
           kind="swatches"
           buttons={FILLS.map((fill, index) => ({
-            label: `Remplissage ${fill.name}`,
+            label: `Fill ${fill.name}`,
             color: fill.color,
             border: fill.border,
             pressed: state.fill === index,
@@ -342,25 +341,25 @@ function BrickSections({ state, set }: { state: InspectorState; set: Setter }): 
         />
       </Section>
 
-      <Section title="Bordure">
+      <Section title="Border">
         <ButtonGroup
-          label="Couleur de bordure"
+          label="Border color"
           kind="rounds"
           buttons={BORDER_COLORS.map((border, index) => ({
-            label: `Bordure ${border.name}`,
+            label: `Border ${border.name}`,
             color: border.color,
             pressed: index === 0 && state.border !== BORDER_NONE && state.border !== 'mixed',
             press: index === 0 ? () => undefined : undefined,
           }))}
         />
         <ButtonGroup
-          label={named('Épaisseur de bordure', state.border)}
+          label={named('Border width', state.border)}
           kind="segments"
           buttons={[
-            { label: 'Aucune', value: BORDER_NONE },
-            { label: 'Fine', value: BORDER_THIN },
-            { label: 'Moyenne', value: undefined },
-            { label: 'Épaisse', value: BORDER_THICK },
+            { label: 'None', value: BORDER_NONE },
+            { label: 'Thin', value: BORDER_THIN },
+            { label: 'Medium', value: undefined },
+            { label: 'Thick', value: BORDER_THICK },
           ].map(({ label, value }) => ({
             label,
             text: label,
@@ -369,12 +368,12 @@ function BrickSections({ state, set }: { state: InspectorState; set: Setter }): 
           }))}
         />
         <ButtonGroup
-          label={named('Style de bordure', state.dashed)}
+          label={named('Border style', state.dashed)}
           kind="segments"
           buttons={[
-            { label: 'Continue', value: false },
-            { label: 'Tirets', value: true },
-            { label: 'Points', value: undefined },
+            { label: 'Solid', value: false },
+            { label: 'Dashed', value: true },
+            { label: 'Dotted', value: undefined },
           ].map(({ label, value }) => ({
             label,
             text: label,
@@ -384,9 +383,9 @@ function BrickSections({ state, set }: { state: InspectorState; set: Setter }): 
         />
       </Section>
 
-      <Section title="Texte">
+      <Section title="Text">
         <ButtonGroup
-          label={named('Taille du texte', state.textSize)}
+          label={named('Text size', state.textSize)}
           kind="segments"
           buttons={['S', 'M', 'L', 'XL'].map((label, index) => ({
             label,
@@ -396,13 +395,13 @@ function BrickSections({ state, set }: { state: InspectorState; set: Setter }): 
           }))}
         />
         <ButtonGroup
-          label="Alignement du texte"
+          label="Text alignment"
           kind="segments"
-          buttons={['Gauche', 'Centre', 'Droite'].map((label) => ({
+          buttons={['Left', 'Center', 'Right'].map((label) => ({
             label,
             text: label,
-            pressed: label === 'Centre',
-            press: label === 'Centre' ? () => undefined : undefined,
+            pressed: label === 'Center',
+            press: label === 'Center' ? () => undefined : undefined,
           }))}
         />
       </Section>

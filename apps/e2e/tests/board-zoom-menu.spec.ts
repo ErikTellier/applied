@@ -2,8 +2,8 @@
 // mouse and keyboard, on the board of E2E_SQUARES bricks:
 // - the pill at its place; the menu opened, − and + keeping it open, a percent typed, Escape and
 //   a press on the board closing it;
-// - a brick selected, the view moved away, "Zoom sur la sélection" bringing it to the middle;
-// - Ctrl+0 back to 100 %, Ctrl+\ hiding the title and the tools and showing them again.
+// - a brick selected, the view moved away, "Zoom to selection" bringing it to the middle;
+// - Ctrl+0 back to 100%, Ctrl+\ hiding the title and the tools and showing them again.
 // The view is read from the stats overlay (`?stats`), which refreshes every 250 ms.
 import { expect, test, type Page } from '@playwright/test';
 import { dragView, viewAt, zoomWheel } from '../support/board-view.js';
@@ -15,7 +15,7 @@ async function percent(page: Page): Promise<number> {
   return Math.round((await readStats(page)).scale * 100);
 }
 
-const pill = (page: Page) => page.getByRole('button', { name: /^Zoom \d+ %, menu$/ });
+const pill = (page: Page) => page.getByRole('button', { name: /^Zoom \d+%, menu$/ });
 
 test('opens the menu from the pill: − and + keep it open, a percent typed sets the zoom', async ({
   page,
@@ -27,31 +27,31 @@ test('opens the menu from the pill: − and + keep it open, a percent typed sets
   const box = await pill(page).boundingBox();
   expect((box?.x ?? 0) + (box?.width ?? 0)).toBeCloseTo(screen.size.width - 16, 0);
   expect((box?.y ?? 0) + (box?.height ?? 0)).toBeCloseTo(screen.size.height - 20, 0);
-  await expect(pill(page)).toHaveText('100 %');
+  await expect(pill(page)).toHaveText('100%');
 
   await pill(page).click();
   const menu = page.getByRole('menu', { name: 'Zoom' });
   await expect(menu).toBeVisible();
   await expect(pill(page)).toHaveAttribute('aria-expanded', 'true');
 
-  await page.getByRole('button', { name: 'Zoomer', exact: true }).click();
+  await page.getByRole('button', { name: 'Zoom in', exact: true }).click();
   await expect.poll(() => percent(page)).toBe(125);
-  await expect(pill(page)).toHaveText('125 %');
-  await page.getByRole('button', { name: 'Dézoomer' }).click();
+  await expect(pill(page)).toHaveText('125%');
+  await page.getByRole('button', { name: 'Zoom out' }).click();
   await expect.poll(() => percent(page)).toBe(100);
   await expect(menu).toBeVisible();
 
-  const field = page.getByRole('textbox', { name: 'Zoom en pourcentage' });
-  // Reached by the keyboard (the menu's focus on "Main", Up twice: +, then the field), all its
+  const field = page.getByRole('textbox', { name: 'Zoom percentage' });
+  // Reached by the keyboard (the menu's focus on "Hand", Up twice: +, then the field), all its
   // text selected, so what is typed replaces the percent
-  await page.getByRole('menuitemcheckbox', { name: /Main/ }).focus();
+  await page.getByRole('menuitemcheckbox', { name: /Hand/ }).focus();
   await page.keyboard.press('ArrowUp');
   await page.keyboard.press('ArrowUp');
   await expect(field).toBeFocused();
   await page.keyboard.type('250');
   await page.keyboard.press('Enter');
   await expect.poll(() => percent(page)).toBe(250);
-  await expect(field).toHaveValue('250 %');
+  await expect(field).toHaveValue('250%');
   await expect(menu).toBeVisible();
 
   // Escape closes it, the focus back on the pill
@@ -65,14 +65,14 @@ test('opens the menu from the pill: − and + keep it open, a percent typed sets
   await page.mouse.click(screen.size.width / 2, screen.size.height / 3);
   await expect(menu).toBeHidden();
 
-  // "Tout voir" from the menu: the whole board, the menu closed
+  // "Zoom to fit" from the menu: the whole board, the menu closed
   await pill(page).click();
-  await page.getByRole('menuitem', { name: /Tout voir/ }).click();
+  await page.getByRole('menuitem', { name: /Zoom to fit/ }).click();
   await expect(menu).toBeHidden();
   await expect.poll(() => percent(page)).toBeLessThan(250);
 });
 
-test('brings the selected brick to the middle with "Zoom sur la sélection"', async ({ page }) => {
+test('brings the selected brick to the middle with "Zoom to selection"', async ({ page }) => {
   const corner = await emptyCorner();
   const shown = brick(corner.x, corner.y, 200, 100, 'Zoom sélection');
   const ids = await create(page, [shown]);
@@ -83,7 +83,7 @@ test('brings the selected brick to the middle with "Zoom sur la sélection"', as
 
     // Nothing selected: the item is inert
     await pill(page).click();
-    await expect(page.getByRole('menuitem', { name: /Zoom sur la sélection/ })).toHaveAttribute(
+    await expect(page.getByRole('menuitem', { name: /Zoom to selection/ })).toHaveAttribute(
       'aria-disabled',
       'true',
     );
@@ -97,7 +97,7 @@ test('brings the selected brick to the middle with "Zoom sur la sélection"', as
     await expect.poll(async () => (await readStats(page)).centerX).toBeGreaterThan(shown.x + 400);
 
     await pill(page).click();
-    await page.getByRole('menuitem', { name: /Zoom sur la sélection/ }).click();
+    await page.getByRole('menuitem', { name: /Zoom to selection/ }).click();
     await expect(page.getByRole('menu')).toBeHidden();
 
     // Centred on the brick, as large as it fits with 48 px around, at most 400 %
@@ -148,7 +148,7 @@ test('comes back to 100 % with Ctrl+0, hides and shows the interface with Ctrl+\
 
   // The menu says it, and shows them again
   await pill(page).click();
-  await page.getByRole('menuitem', { name: /Afficher l'interface/ }).click();
+  await page.getByRole('menuitem', { name: /Show interface/ }).click();
   await expect(title).toBeVisible();
   await expect(tools).toBeVisible();
 });

@@ -178,7 +178,7 @@ describe('openingView', () => {
   });
 });
 
-describe('fitRect (zoom-menu.md, "Zoom sur la sélection")', () => {
+describe('fitRect (zoom-menu.md, "Zoom to selection")', () => {
   it('centres the rectangle, as large as it fits within the margin', () => {
     const rect = { minX: 100, minY: 200, maxX: 300, maxY: 300 };
     const view = fitRect(rect, viewport, 50, MAX_SCALE);

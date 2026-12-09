@@ -307,8 +307,8 @@ export async function zoomTo(
   page: Page,
   percent: number,
 ): Promise<{ view: BoardStats; size: { width: number; height: number } }> {
-  await page.getByRole('button', { name: /^Zoom \d+ %, menu$/ }).click();
-  const field = page.getByRole('textbox', { name: 'Zoom en pourcentage' });
+  await page.getByRole('button', { name: /^Zoom \d+%, menu$/ }).click();
+  const field = page.getByRole('textbox', { name: 'Zoom percentage' });
   await field.fill(String(percent));
   await field.press('Enter');
   await page.keyboard.press('Escape');

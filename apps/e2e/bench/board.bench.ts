@@ -1779,8 +1779,8 @@ async function zoomButtonFrames(
 
         return found;
       };
-      const out = button('Dézoomer');
-      const into = button('Zoomer');
+      const out = button('Zoom out');
+      const into = button('Zoom in');
 
       const frames = await new Promise<number[]>((resolve) => {
         const recorded: number[] = [];
@@ -1813,7 +1813,7 @@ async function zoomButtonFrames(
       return {
         frames,
         shown: document.querySelector('.zoom-percent')?.textContent ?? '',
-        expected: `${String(Math.round(scale * 100))} %`,
+        expected: `${String(Math.round(scale * 100))}%`,
       };
     },
     { turn: ZOOM_BUTTON_TURN, duration: PLAY_MS },
@@ -1826,7 +1826,7 @@ test('interface-shell.md 13: zooming by the buttons on 1 000 000', async ({ page
   await markTime(page, SQUARES_MARK);
 
   // Zoom 100 % (Shift+0), the board given the keyboard by a click on the tool already active
-  await page.getByRole('button', { name: 'Sélection (V)' }).click();
+  await page.getByRole('button', { name: 'Select (V)' }).click();
   await page.keyboard.press('Shift+Digit0');
   await expect
     .poll(async () => Number(await page.locator('[data-stat="scale"]').getAttribute('data-scale')))
@@ -1834,7 +1834,7 @@ test('interface-shell.md 13: zooming by the buttons on 1 000 000', async ({ page
   await page.mouse.move(0, 0);
 
   // − and + are in the zoom menu (docs/specs/zoom-menu.md): opened by its pill
-  await page.getByRole('button', { name: 'Zoom 100 %, menu' }).click();
+  await page.getByRole('button', { name: 'Zoom 100%, menu' }).click();
   await page.mouse.move(0, 0);
 
   const zoomed = await zoomButtonFrames(page);
@@ -1936,7 +1936,7 @@ async function inspectorFrames(page: Page, undoing = false): Promise<Restyled> {
 
       // The card shown
       await new Promise((resolve) => setTimeout(resolve, 300));
-      const swatches = ['Remplissage bleu', 'Remplissage vert'].map((name) =>
+      const swatches = ['Fill blue', 'Fill green'].map((name) =>
         document.querySelector<HTMLButtonElement>(`.inspector [aria-label="${name}"]`),
       );
 

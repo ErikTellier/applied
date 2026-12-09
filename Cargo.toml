@@ -20,6 +20,11 @@ all = { level = "warn", priority = -1 }
 [profile.release]
 debug = "line-tables-only"
 
+# `pnpm dev` and `pnpm seed` build the server here (target/dev-server), optimised as release: a
+# running dev server locks its .exe on Windows, and the tests' release build would fail on it
+[profile.dev-server]
+inherits = "release"
+
 # The tests bake boards of thousands of bricks: optimised, as the server runs
 [profile.test]
 opt-level = 2

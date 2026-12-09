@@ -50,7 +50,7 @@ const PINK = 6;
 const STATS_LEFT = 16;
 const STATS_BOTTOM = 84;
 
-const inspector = (page: Page) => page.getByRole('complementary', { name: 'Inspecteur' });
+const inspector = (page: Page) => page.getByRole('complementary', { name: 'Inspector' });
 const selected = (page: Page): Promise<string[]> =>
   page.evaluate(() => [...((window as unknown as Hooks).__selection?.selected ?? [])]);
 
@@ -128,13 +128,13 @@ test('shows the card only with a selection, where the design puts it, naming the
       '16px',
     ]);
     await expect(card.getByRole('heading', { level: 2 })).toHaveText('Passerelle');
-    await expect(card.getByRole('button', { name: 'Remplissage jaune' })).toHaveAttribute(
+    await expect(card.getByRole('button', { name: 'Fill yellow' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
 
     await pick(page, screen, second, true);
-    await expect(card.getByRole('heading', { level: 2 })).toHaveText('2 briques');
+    await expect(card.getByRole('heading', { level: 2 })).toHaveText('2 bricks');
 
     // Nothing selected: the card goes
     await page.keyboard.press('Escape');
@@ -160,12 +160,12 @@ test('sets a fill, a thick dashed border and XL, on one then two, kept and seen 
     await pick(page, screen, first);
     const card = inspector(page);
 
-    await card.getByRole('button', { name: 'Remplissage violet' }).click();
+    await card.getByRole('button', { name: 'Fill purple' }).click();
     // Drawn at the next frame
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
     expect(await drawnWith(page, screen, first, VIOLET)).toBe(true);
-    await card.getByRole('button', { name: 'Épaisse' }).click();
-    await card.getByRole('button', { name: 'Tirets' }).click();
+    await card.getByRole('button', { name: 'Thick' }).click();
+    await card.getByRole('button', { name: 'Dashed' }).click();
     await card.getByRole('button', { name: 'XL' }).click();
     const changedAt = Date.now();
 
@@ -187,8 +187,8 @@ test('sets a fill, a thick dashed border and XL, on one then two, kept and seen 
 
     // Two: one fill for both
     await pick(page, screen, second, true);
-    await expect(card.getByRole('group', { name: 'Remplissage (plusieurs)' })).toBeVisible();
-    await card.getByRole('button', { name: 'Remplissage rose' }).click();
+    await expect(card.getByRole('group', { name: 'Fill (mixed)' })).toBeVisible();
+    await card.getByRole('button', { name: 'Fill pink' }).click();
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
     expect(await drawnWith(page, screen, first, PINK)).toBe(true);
     expect(await drawnWith(page, screen, second, PINK)).toBe(true);
@@ -266,9 +266,9 @@ test('duplicates two bricks with Ctrl+D then Dupliquer, the copies selected and 
       [first.x + 20, first.y + 20, first.text],
       [second.x + 20, second.y + 20, second.text],
     ]);
-    await expect(inspector(page).getByRole('heading', { level: 2 })).toHaveText('2 briques');
+    await expect(inspector(page).getByRole('heading', { level: 2 })).toHaveText('2 bricks');
 
-    await inspector(page).getByRole('button', { name: 'Dupliquer (Ctrl+D)' }).click();
+    await inspector(page).getByRole('button', { name: 'Duplicate (Ctrl+D)' }).click();
     expect(await selected(page)).toHaveLength(2);
     await savedChanges(page);
 
@@ -312,7 +312,7 @@ test('deletes two bricks with Supprimer, gone after a reload and on a second pag
     const screen = await viewAt(page, corner.x + 200, corner.y + 40);
     await pick(page, screen, first);
     await pick(page, screen, second, true);
-    await inspector(page).getByRole('button', { name: 'Supprimer (Suppr)' }).click();
+    await inspector(page).getByRole('button', { name: 'Delete (Del)' }).click();
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
 
     for (const made of [first, second]) {
@@ -354,7 +354,7 @@ test('puts the stats at the bottom left, clear of the cards, its sections closin
     for (const other of [
       inspector(page),
       page.locator('.title-card'),
-      page.getByRole('navigation', { name: 'Outils' }),
+      page.getByRole('navigation', { name: 'Tools' }),
     ]) {
       const card = await other.boundingBox();
       const apart =
@@ -368,7 +368,7 @@ test('puts the stats at the bottom left, clear of the cards, its sections closin
     }
 
     // A section closed by its title
-    const rendu = stats.getByRole('button', { name: 'Rendu' });
+    const rendu = stats.getByRole('button', { name: 'Rendering' });
     await rendu.click();
     await expect(rendu).toHaveAttribute('aria-expanded', 'false');
     await expect(stats.locator('[data-stat="drawn"]')).toBeHidden();
@@ -385,10 +385,9 @@ test('puts the stats at the bottom left, clear of the cards, its sections closin
 
     // Still closed at the next visit
     await page.reload();
-    await expect(page.getByTestId('stats').getByRole('button', { name: 'Rendu' })).toHaveAttribute(
-      'aria-expanded',
-      'false',
-    );
+    await expect(
+      page.getByTestId('stats').getByRole('button', { name: 'Rendering' }),
+    ).toHaveAttribute('aria-expanded', 'false');
   } finally {
     await remove(page, [...ids.values()]);
   }

@@ -252,7 +252,7 @@ fn starts_on_a_new_file_migrated_with_an_empty_board_and_keeps_it_when_opened_ag
     serve(&board, async |app| {
         let body = describe(&app).await;
         assert_eq!(body["count"], json!(0));
-        assert_eq!(body["title"], json!("Tableau sans titre"));
+        assert_eq!(body["title"], json!("Untitled board"));
         assert_eq!(body["chunks"], json!([]));
         first = body["version"].as_i64();
     });

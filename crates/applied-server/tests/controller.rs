@@ -84,7 +84,7 @@ fn describes_the_board_version_count_bounds_its_chunks_row_by_row() {
         );
         assert_eq!(body["version"], json!(version));
         assert_eq!(body["count"], json!(20_000));
-        assert_eq!(body["title"], json!("Tableau sans titre"));
+        assert_eq!(body["title"], json!("Untitled board"));
         assert_eq!(body["titleRev"], json!(0));
 
         // Stored as float32: the extents of the bricks as float32s

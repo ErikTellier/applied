@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The tool bar (docs/specs/interface-shell.md, criterion 1): three cards in the design's order,
 // each button named with its shortcut, its letter shown and hidden from screen readers, the
-// active tool pressed, the tools to come disabled with "Bientôt disponible", one button in the
+// active tool pressed, the tools to come disabled with "Coming soon", one button in the
 // Tab order, the arrows moving between all of them across the cards.
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { SOON, ToolBar } from '../../src/ui/tool-bar.js';
@@ -11,16 +11,16 @@ afterEach(() => {
 });
 
 const NAMES = [
-  'Ajouter',
-  'Sélection (V)',
+  'Add',
+  'Select (V)',
   'Rectangle (R)',
   'Ellipse (O)',
-  'Flèche coudée (A)',
-  'Ligne (L)',
-  'Dessin libre (P)',
-  'Texte (T)',
-  "Bibliothèque d'icônes (I)",
-  'Cadre (F)',
+  'Elbow arrow (A)',
+  'Line (L)',
+  'Pencil (P)',
+  'Text (T)',
+  'Icon library (I)',
+  'Frame (F)',
   'Note (N)',
 ];
 
@@ -38,7 +38,7 @@ describe('ToolBar', () => {
       container
         .querySelector('.tool-separator')
         ?.previousElementSibling?.getAttribute('aria-label'),
-    ).toBe('Sélection (V)');
+    ).toBe('Select (V)');
   });
 
   it('shows each shortcut letter, hidden from screen readers; none for Ajouter', () => {
@@ -47,7 +47,7 @@ describe('ToolBar', () => {
     const letter = (name: string) =>
       screen.getByRole('button', { name }).querySelector('.tool-letter');
 
-    expect(letter('Ajouter')).toBeNull();
+    expect(letter('Add')).toBeNull();
     expect(letter('Rectangle (R)')?.textContent).toBe('R');
     expect(letter('Rectangle (R)')?.getAttribute('aria-hidden')).toBe('true');
     expect(letter('Note (N)')?.textContent).toBe('N');
@@ -73,11 +73,10 @@ describe('ToolBar', () => {
         .map((button) => button.getAttribute('aria-label')),
     ).toEqual(
       NAMES.filter(
-        (name) =>
-          !['Sélection (V)', 'Rectangle (R)', 'Flèche coudée (A)', 'Ligne (L)'].includes(name),
+        (name) => !['Select (V)', 'Rectangle (R)', 'Elbow arrow (A)', 'Line (L)'].includes(name),
       ),
     );
-    expect(screen.getByRole('button', { name: 'Cadre (F)' }).title).toBe(SOON);
+    expect(screen.getByRole('button', { name: 'Frame (F)' }).title).toBe(SOON);
   });
 
   it('presses no button while the Hand, which has none, is active', () => {
@@ -94,7 +93,7 @@ describe('ToolBar', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Rectangle (R)' }));
     fireEvent.click(screen.getByRole('button', { name: 'Ellipse (O)' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Ajouter' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 
     expect(onTool).toHaveBeenCalledOnce();
     expect(onTool).toHaveBeenCalledWith('rectangle');
@@ -103,7 +102,7 @@ describe('ToolBar', () => {
   it('keeps one button in the Tab order, the arrows, Home and End moving across the cards', () => {
     render(<ToolBar tool="select" onTool={vi.fn()} />);
     const buttons = screen.getAllByRole('button');
-    const nav = screen.getByRole('navigation', { name: 'Outils' });
+    const nav = screen.getByRole('navigation', { name: 'Tools' });
 
     // Selection first in the Tab order
     expect(buttons.filter((button) => button.tabIndex === 0)).toEqual([buttons[1]]);

@@ -162,19 +162,19 @@ export const OPEN_FIRST: readonly SectionId[] = ['images', 'rendu'];
 
 const NONE = '—';
 const TOOLS: Record<Tool, string> = {
-  select: 'Sélection',
-  hand: 'Main',
+  select: 'Select',
+  hand: 'Hand',
   rectangle: 'Rectangle',
-  arrow: 'Flèche coudée',
-  line: 'Ligne',
+  arrow: 'Elbow arrow',
+  line: 'Line',
 };
-const MODES = { tiles: 'aperçu', squares: 'briques' } as const;
+const MODES = { tiles: 'preview', squares: 'bricks' } as const;
 
 // One formatter for every count: `toLocaleString` builds one a call
-const COUNT_FORMAT = new Intl.NumberFormat('fr-FR');
+const COUNT_FORMAT = new Intl.NumberFormat('en-US');
 const count = (value: number): string => COUNT_FORMAT.format(value);
 const ms = (value: number): string => `${value.toFixed(1)} ms`;
-const mb = (bytes: number): string => `${(bytes / BYTES_PER_MB).toFixed(1)} Mo`;
+const mb = (bytes: number): string => `${(bytes / BYTES_PER_MB).toFixed(1)} MB`;
 const seconds = (value: number): string => `${(value / MS_PER_SECOND).toFixed(1)} s`;
 
 /**
@@ -189,21 +189,21 @@ export function statSections(input: StatsInput): StatSection[] {
   return [
     {
       id: 'images',
-      title: 'Images',
+      title: 'Frames',
       rows: [
-        { name: 'Images/s', text: frames.fps.toFixed(0), stat: 'fps' },
-        { name: 'Intervalle moyen', text: ms(frames.mean), stat: 'interval' },
+        { name: 'Frames/s', text: frames.fps.toFixed(0), stat: 'fps' },
+        { name: 'Mean interval', text: ms(frames.mean), stat: 'interval' },
         { name: 'p95', text: ms(frames.p95), stat: 'interval-p95' },
-        { name: 'Pire', text: ms(frames.worst), stat: 'interval-worst' },
+        { name: 'Worst', text: ms(frames.worst), stat: 'interval-worst' },
         {
-          name: 'Perdues (> 33 ms, 10 s)',
+          name: 'Dropped (> 33 ms, 10 s)',
           text: count(frames.dropped),
           stat: 'dropped',
           data: { value: frames.dropped },
         },
         {
-          name: 'Dessin',
-          text: `${ms(stats.drawMs)} · moy. ${ms(frames.drawMean)}`,
+          name: 'Draw',
+          text: `${ms(stats.drawMs)} · mean ${ms(frames.drawMean)}`,
           stat: 'draw-ms',
           data: { value: stats.drawMs, mean: frames.drawMean },
         },
@@ -211,48 +211,48 @@ export function statSections(input: StatsInput): StatSection[] {
     },
     {
       id: 'rendu',
-      title: 'Rendu',
+      title: 'Rendering',
       rows: [
         { name: 'Mode', text: MODES[stats.mode], stat: 'mode', data: { value: stats.mode } },
         {
-          name: 'Briques dessinées',
+          name: 'Bricks drawn',
           text: count(stats.drawnSquares),
           stat: 'drawn',
           data: { value: stats.drawnSquares },
         },
         {
-          name: 'Briques du tableau',
+          name: 'Bricks on the board',
           text: count(stats.totalSquares),
           stat: 'total',
           data: { value: stats.totalSquares },
         },
         {
-          name: 'Textes (navigateur)',
+          name: 'Texts (browser)',
           text: stats.textsMode === 'html' ? count(stats.htmlTexts) : 'GPU',
           stat: 'htmlTexts',
           data: { mode: stats.textsMode, value: stats.htmlTexts },
         },
         {
-          name: 'Textes dessinés',
+          name: 'Texts drawn',
           text: count(stats.drawnTexts),
           stat: 'texts',
           data: { value: stats.drawnTexts },
         },
         {
-          name: 'Tuiles dessinées',
+          name: 'Tiles drawn',
           text: count(stats.drawnTiles),
           stat: 'tiles',
           data: { value: stats.drawnTiles },
         },
         {
-          name: 'Appels de dessin',
+          name: 'Draw calls',
           text: String(stats.drawCalls),
           stat: 'draw-calls',
           data: { value: stats.drawCalls },
         },
         {
-          name: 'Points',
-          text: stats.gridAlpha > 0 ? `opacité ${stats.gridAlpha.toFixed(2)}` : 'masqués',
+          name: 'Dots',
+          text: stats.gridAlpha > 0 ? `opacity ${stats.gridAlpha.toFixed(2)}` : 'hidden',
           stat: 'grid',
           data: { value: stats.gridAlpha },
         },
@@ -260,38 +260,38 @@ export function statSections(input: StatsInput): StatSection[] {
     },
     {
       id: 'chargement',
-      title: 'Chargement',
+      title: 'Loading',
       rows: [
         {
-          name: 'Blocs chargés',
+          name: 'Chunks loaded',
           text: `${String(stats.loadedChunks)} / ${String(stats.totalChunks)}`,
           stat: 'chunks',
           data: { value: stats.loadedChunks, total: stats.totalChunks },
         },
         {
-          name: 'Blocs en attente',
+          name: 'Chunks waiting',
           text: count(stats.waitingChunks),
           stat: 'chunks-waiting',
           data: { value: stats.waitingChunks },
         },
         {
-          name: 'Mémoire GPU',
-          text: `${mb(stats.gpuBytes)} (briques ${mb(stats.gpuBytes - stats.tileBytes)})`,
+          name: 'GPU memory',
+          text: `${mb(stats.gpuBytes)} (bricks ${mb(stats.gpuBytes - stats.tileBytes)})`,
           stat: 'gpu',
           data: { value: stats.gpuBytes },
         },
         {
-          name: 'Tas JavaScript',
+          name: 'JavaScript heap',
           text: input.heapBytes === undefined ? NONE : mb(input.heapBytes),
           stat: 'heap',
         },
         {
-          name: 'Aperçu complet',
+          name: 'Full preview',
           text: stats.previewAt === undefined ? NONE : `${stats.previewAt.toFixed(0)} ms`,
           stat: 'mark-preview',
         },
         {
-          name: 'Toutes les briques',
+          name: 'Every brick',
           text: stats.squaresAt === undefined ? NONE : `${stats.squaresAt.toFixed(0)} ms`,
           stat: 'mark-squares',
         },
@@ -299,53 +299,53 @@ export function statSections(input: StatsInput): StatSection[] {
     },
     {
       id: 'edition',
-      title: 'Édition et réseau',
+      title: 'Editing and network',
       rows: [
-        { name: 'Enregistrement', text: SAVE_LABELS[input.save], stat: 'save' },
+        { name: 'Saving', text: SAVE_LABELS[input.save], stat: 'save' },
         {
-          name: 'Briques vivantes',
+          name: 'Live bricks',
           text: count(stats.liveBricks),
           stat: 'live',
           data: { value: stats.liveBricks },
         },
         {
-          name: 'Modifications en attente',
+          name: 'Changes waiting',
           text: count(stats.pendingChanges),
           stat: 'pending',
           data: { value: stats.pendingChanges },
         },
         {
-          name: 'En cours d’envoi',
+          name: 'Sending',
           text: count(input.sending),
           stat: 'sending',
           data: { value: input.sending },
         },
         {
-          name: 'Nouvel essai',
+          name: 'Retry',
           text: input.retry
-            ? `${String(input.retry.attempt)} / ${String(input.retry.of)} dans ${seconds(
+            ? `${String(input.retry.attempt)} / ${String(input.retry.of)} in ${seconds(
                 Math.max(0, input.retry.at - input.now),
               )}`
             : NONE,
           stat: 'retry',
         },
         {
-          name: 'Dernière description',
+          name: 'Last description',
           text:
             (input.lastSyncAt === undefined
               ? NONE
-              : `il y a ${seconds(input.now - input.lastSyncAt)}`) +
-            (input.pollFailing ? ' · en échec' : ''),
+              : `${seconds(input.now - input.lastSyncAt)} ago`) +
+            (input.pollFailing ? ' · failing' : ''),
           stat: 'poll',
         },
         {
-          name: 'Historique (annuler / rétablir)',
+          name: 'History (undo / redo)',
           text: `${String(input.history.undo)} / ${String(input.history.redo)}`,
           stat: 'history',
           data: { undo: input.history.undo, redo: input.history.redo },
         },
         {
-          name: 'Version / seq / cuit',
+          name: 'Version / seq / baked',
           text: `${input.board.version === undefined ? NONE : String(input.board.version)} / ${String(
             input.board.seq,
           )} / ${String(input.board.baked)}`,
@@ -355,29 +355,29 @@ export function statSections(input: StatsInput): StatSection[] {
     },
     {
       id: 'vue',
-      title: 'Vue',
+      title: 'View',
       rows: [
         {
-          name: 'Centre',
+          name: 'Center',
           text: `${view.centerX.toFixed(0)}, ${view.centerY.toFixed(0)}`,
           stat: 'center',
           data: { x: view.centerX, y: view.centerY },
         },
         {
           name: 'Zoom',
-          text: `${view.scale.toPrecision(3)} px/unité · ${String(input.zoom)} %`,
+          text: `${view.scale.toPrecision(3)} px/unit · ${String(input.zoom)}%`,
           stat: 'scale',
           data: { scale: view.scale },
         },
         {
-          name: 'Étendue visible',
+          name: 'Visible extent',
           text: `${(input.viewport.width / view.scale).toFixed(0)} × ${(
             input.viewport.height / view.scale
-          ).toFixed(0)} unités`,
+          ).toFixed(0)} units`,
           stat: 'extent',
         },
         {
-          name: 'Pointeur',
+          name: 'Pointer',
           text: input.pointer
             ? `${input.pointer.x.toFixed(0)}, ${input.pointer.y.toFixed(0)}`
             : NONE,
@@ -387,17 +387,17 @@ export function statSections(input: StatsInput): StatSection[] {
     },
     {
       id: 'selection',
-      title: 'Sélection',
+      title: 'Selection',
       rows: [
-        { name: 'Outil', text: TOOLS[input.tool], stat: 'tool' },
+        { name: 'Tool', text: TOOLS[input.tool], stat: 'tool' },
         {
-          name: 'Sélectionnées',
+          name: 'Selected',
           text: count(input.selected),
           stat: 'selected',
           data: { value: input.selected },
         },
-        { name: 'Survolée', text: input.hovered ?? NONE, stat: 'hovered' },
-        { name: 'Texte ouvert', text: input.editing ?? NONE, stat: 'editing' },
+        { name: 'Hovered', text: input.hovered ?? NONE, stat: 'hovered' },
+        { name: 'Text open', text: input.editing ?? NONE, stat: 'editing' },
       ],
     },
   ];

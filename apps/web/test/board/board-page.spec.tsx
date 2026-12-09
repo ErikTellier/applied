@@ -18,7 +18,7 @@ import { BoardPage, type BoardPageDependencies } from '../../src/board/board-pag
 
 // A board of 3 squares in one chunk
 const BOARD: BoardDescription = {
-  title: 'Tableau sans titre',
+  title: 'Untitled board',
   titleRev: 0,
   version: 1,
   seq: 0,
@@ -135,13 +135,13 @@ describe('BoardPage (criterion 9)', () => {
 
     render(<BoardPage dependencies={failing} />);
 
-    expect(await screen.findByText("Le tableau n'a pas pu être chargé")).toBeDefined();
-    fireEvent.click(screen.getByRole('button', { name: 'Réessayer' }));
+    expect(await screen.findByText('The board could not be loaded')).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => {
       expect(failing.startBoard).toHaveBeenCalledOnce();
     });
     expect(loadBoard).toHaveBeenCalledTimes(2);
-    expect(screen.queryByText("Le tableau n'a pas pu être chargé")).toBeNull();
+    expect(screen.queryByText('The board could not be loaded')).toBeNull();
   });
 
   it('shows a message when the API describes no board, without starting the engine', async () => {
@@ -149,7 +149,7 @@ describe('BoardPage (criterion 9)', () => {
 
     render(<BoardPage dependencies={empty} />);
 
-    expect(await screen.findByText('Aucun tableau')).toBeDefined();
+    expect(await screen.findByText('No board')).toBeDefined();
     expect(screen.getByText('pnpm seed --count 100000')).toBeDefined();
     expect(empty.startBoard).not.toHaveBeenCalled();
   });
@@ -159,7 +159,7 @@ describe('BoardPage (criterion 9)', () => {
 
     render(<BoardPage dependencies={refused} />);
 
-    expect(await screen.findByText('Ce navigateur ne peut pas afficher le tableau')).toBeDefined();
+    expect(await screen.findByText('This browser cannot show the board')).toBeDefined();
   });
 
   it('starts the engine in its host once loaded, no message left', async () => {
@@ -187,11 +187,11 @@ describe('BoardPage (criterion 9)', () => {
 
     render(<BoardPage dependencies={dependencies()} showStats />);
 
-    expect(await screen.findByText('Briques du tableau')).toBeDefined();
+    expect(await screen.findByText('Bricks on the board')).toBeDefined();
     expect(screen.getByText('10, 20')).toBeDefined();
-    expect(screen.getByText('briques')).toBeDefined();
+    expect(screen.getByText('bricks')).toBeDefined();
     expect(screen.getByText('1 / 1')).toBeDefined();
-    expect(screen.getByText('2.0 Mo (briques 2.0 Mo)')).toBeDefined();
+    expect(screen.getByText('2.0 MB (bricks 2.0 MB)')).toBeDefined();
   });
 
   it('stops the engine when the page goes', async () => {
@@ -215,7 +215,7 @@ describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
     render(
       <BoardPage dependencies={dependencies({ startBoard: () => Promise.resolve(engine) })} />,
     );
-    await screen.findByRole('navigation', { name: 'Outils' });
+    await screen.findByRole('navigation', { name: 'Tools' });
     return engine;
   }
 
@@ -224,20 +224,20 @@ describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
 
     expect(screen.getByRole('button', { name: 'Architecture du paiement' })).toBeDefined();
     expect(document.title).toBe('Architecture du paiement');
-    expect(screen.getByText('Enregistré')).toBeDefined();
+    expect(screen.getByText('Saved')).toBeDefined();
 
     act(() => {
       engine.shell.set({ save: 'offline', title: 'Flux' });
     });
 
-    expect(await screen.findByText('Hors ligne')).toBeDefined();
+    expect(await screen.findByText('Offline')).toBeDefined();
     expect(document.title).toBe('Flux');
   });
 
   it('chooses a tool through the engine, giving the keyboard back to the board', async () => {
     const engine = await shown();
 
-    expect(screen.getByRole('button', { name: 'Sélection (V)' }).getAttribute('aria-pressed')).toBe(
+    expect(screen.getByRole('button', { name: 'Select (V)' }).getAttribute('aria-pressed')).toBe(
       'true',
     );
     fireEvent.click(screen.getByRole('button', { name: 'Rectangle (R)' }));
@@ -248,28 +248,28 @@ describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
 
   it('zooms through the menu, the percent shown following (zoom-menu.md)', async () => {
     const engine = await shown();
-    const pill = screen.getByRole('button', { name: 'Zoom 50 %, menu' });
+    const pill = screen.getByRole('button', { name: 'Zoom 50%, menu' });
 
     expect(screen.queryByRole('menu')).toBeNull();
     fireEvent.click(pill);
     expect(pill.getAttribute('aria-expanded')).toBe('true');
 
     // − and + keep the menu open
-    fireEvent.click(screen.getByRole('button', { name: 'Zoomer' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Dézoomer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
     expect(engine.zoomBy).toHaveBeenNthCalledWith(1, 1.25);
     expect(engine.zoomBy).toHaveBeenNthCalledWith(2, 0.8);
     expect(screen.getByRole('menu')).toBeDefined();
 
     // The field: a percent typed and Enter
-    const field = screen.getByRole('textbox', { name: 'Zoom en pourcentage' });
+    const field = screen.getByRole('textbox', { name: 'Zoom percentage' });
     fireEvent.focus(field);
-    fireEvent.change(field, { target: { value: '250 %' } });
+    fireEvent.change(field, { target: { value: '250%' } });
     fireEvent.keyDown(field, { key: 'Enter' });
     expect(engine.zoomTo).toHaveBeenCalledWith(2.5);
 
     // An item chosen closes the menu, the keyboard back to the board
-    fireEvent.click(screen.getByRole('menuitem', { name: /Tout voir/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Zoom to fit/ }));
     expect(engine.fitAll).toHaveBeenCalled();
     expect(engine.focus).toHaveBeenCalled();
     expect(screen.queryByRole('menu')).toBeNull();
@@ -278,37 +278,37 @@ describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
       engine.shell.set({ zoom: 125 });
     });
 
-    expect(await screen.findByRole('button', { name: 'Zoom 125 %, menu' })).toBeDefined();
+    expect(await screen.findByRole('button', { name: 'Zoom 125%, menu' })).toBeDefined();
   });
 
   it("gives the menu's other items to the engine, the selection's inert without one", async () => {
     const engine = await shown();
     const open = (): void => {
-      fireEvent.click(screen.getByRole('button', { name: /^Zoom \d+ %, menu$/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Zoom \d+%, menu$/ }));
     };
 
     open();
-    const onSelection = screen.getByRole('menuitem', { name: /Zoom sur la sélection/ });
+    const onSelection = screen.getByRole('menuitem', { name: /Zoom to selection/ });
     expect(onSelection.getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(onSelection);
     expect(engine.zoomToSelection).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('menuitem', { name: /Zoom à 100 %/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Zoom to 100%/ }));
     expect(engine.zoomTo).toHaveBeenCalledWith(1);
 
     open();
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /Main/ }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /Hand/ }));
     expect(engine.setTool).toHaveBeenCalledWith('hand');
 
     open();
-    fireEvent.click(screen.getByRole('menuitem', { name: /Masquer l'interface/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Hide interface/ }));
     expect(engine.setUiHidden).toHaveBeenCalledWith(true);
 
     act(() => {
       engine.shell.set({ hasSelection: true });
     });
     open();
-    fireEvent.click(screen.getByRole('menuitem', { name: /Zoom sur la sélection/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Zoom to selection/ }));
     expect(engine.zoomToSelection).toHaveBeenCalled();
   });
 
@@ -322,24 +322,24 @@ describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
 
     expect(screen.queryByRole('button', { name: 'Rectangle (R)' })).toBeNull();
     expect(screen.queryByText('Architecture du paiement')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Zoom 50 %, menu' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Zoom 50%, menu' })).toBeDefined();
   });
 
   it('shows the hint of an empty board until a brick exists', async () => {
     const engine = await shown();
 
-    expect(screen.queryByText(/Le tableau est vide/)).toBeNull();
+    expect(screen.queryByText(/The board is empty/)).toBeNull();
     act(() => {
       engine.shell.set({ empty: true });
     });
 
-    expect(await screen.findByText(/Choisissez Rectangle \(R\)/)).toBeDefined();
+    expect(await screen.findByText(/Choose Rectangle \(R\)/)).toBeDefined();
   });
 
   it('shows the inspector while the engine has one, its presses through the engine', async () => {
     const engine = await shown();
 
-    expect(screen.queryByRole('complementary', { name: 'Inspecteur' })).toBeNull();
+    expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
     act(() => {
       engine.inspector.set({
         count: 2,
@@ -352,10 +352,10 @@ describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
       });
     });
 
-    expect(await screen.findByRole('heading', { name: '2 briques' })).toBeDefined();
-    fireEvent.click(screen.getByRole('button', { name: 'Remplissage jaune' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Dupliquer (Ctrl+D)' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Supprimer (Suppr)' }));
+    expect(await screen.findByRole('heading', { name: '2 bricks' })).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Fill yellow' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Duplicate (Ctrl+D)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete (Del)' }));
 
     expect(engine.edit).toHaveBeenCalledWith('fill', 4);
     expect(engine.duplicate).toHaveBeenCalledOnce();
@@ -367,7 +367,7 @@ describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
     });
 
     await waitFor(() => {
-      expect(screen.queryByRole('complementary', { name: 'Inspecteur' })).toBeNull();
+      expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
     });
   });
 });

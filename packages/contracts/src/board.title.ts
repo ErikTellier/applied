@@ -6,7 +6,7 @@
 export const MAX_TITLE_LENGTH = 100;
 
 /** The title of a board never named. */
-export const DEFAULT_TITLE = 'Tableau sans titre';
+export const DEFAULT_TITLE = 'Untitled board';
 
 /**
  * TitleError

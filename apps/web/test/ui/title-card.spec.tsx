@@ -16,7 +16,7 @@ function bar(save: SaveState = 'saved') {
 
   const open = (): HTMLInputElement => {
     fireEvent.click(screen.getByRole('button', { name: 'Architecture' }));
-    return screen.getByRole('textbox', { name: 'Titre du tableau' });
+    return screen.getByRole('textbox', { name: 'Board title' });
   };
 
   return { onRename, open };

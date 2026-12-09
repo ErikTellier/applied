@@ -82,8 +82,8 @@ file written with Prettier (`scripts/claude-format.mjs`), so formatting never fa
 
 ## Conventions
 
-- **Language:** code, comments, specs and commits are in English. The UI's texts are in French
-  ("Tableau sans titre", "Réessayer").
+- **Language:** code, comments, specs, commits and the UI's texts are in English ("Untitled
+  board", "Retry").
 - **Specs first:** a feature starts as `docs/specs/<name>.md`, with Status, Depends on,
   Objective, Use cases, Key functionality, Technical requirements and design, Acceptance
   criteria, Out of scope, Open questions and Validation. It is approved by the user before it is

@@ -12,7 +12,7 @@ description: Launch the applied whiteboard (the Rust server on SQLite + the Vite
    (http://localhost:4311, hot reload) and proxies `/v1` to the Rust server (:4310), which runs
    on the development board `boards/dev.db`. No database server or Docker is needed.
 2. The front is ready a few seconds before the server (cargo builds it first, about a minute
-   the first time). A first page that says **"Le tableau n'a pas pu être chargé"** usually means
+   the first time). A first page that says **"The board could not be loaded"** usually means
    the server was not up yet. Wait for it, then reload:
 
    ```bash
@@ -48,7 +48,7 @@ its window with Playwright's `chromium.connectOverCDP` after setting
   the selection. Use them through `javascript_tool` to set up a state quickly, but check what a
   person would see with clicks and a screenshot.
 - Look at the screenshot. A blank or grey frame means the app did not start. The empty board
-  says "Le tableau est vide".
+  says "The board is empty".
 
 ## Fill the board
 

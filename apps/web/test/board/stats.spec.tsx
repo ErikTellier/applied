@@ -2,7 +2,7 @@
 // The stats overlay (docs/specs/inspector.md, criteria 11 and 12): the frames' figures read from
 // a ring of intervals; the six sections and every `data-stat` of before; a section closed kept
 // closed at the next visit, its figures still in the page; a stored value it cannot read
-// ignored; "Copier" giving one line a figure.
+// ignored; "Copy" giving one line a figure.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { RenderStats } from '../../src/board/board-renderer.js';
 import {
@@ -136,12 +136,12 @@ describe('statSections', () => {
     const stats = sections.flatMap((section) => section.rows.map((row) => row.stat));
 
     expect(sections.map((section) => section.title)).toEqual([
-      'Images',
-      'Rendu',
-      'Chargement',
-      'Édition et réseau',
-      'Vue',
-      'Sélection',
+      'Frames',
+      'Rendering',
+      'Loading',
+      'Editing and network',
+      'View',
+      'Selection',
     ]);
     expect(stats).toEqual(expect.arrayContaining(BEFORE));
     expect(new Set(stats).size).toBe(stats.length);
@@ -150,13 +150,13 @@ describe('statSections', () => {
   it('writes the retry, the poll, the version and the GPU', () => {
     const text = statsText(statSections(INPUT));
 
-    expect(text).toContain('Édition et réseau: Nouvel essai 1 / 3 dans 1.5 s');
-    expect(text).toContain('Édition et réseau: Dernière description il y a 1.2 s');
-    expect(text).toContain('Édition et réseau: Version / seq / cuit 3 / 40 / 38');
-    expect(text).toContain('Chargement: Mémoire GPU 4.0 Mo (briques 3.0 Mo)');
-    expect(text).toContain('Vue: Étendue visible 2560 × 1600 unités');
-    expect(text).toContain('Sélection: Survolée #4');
-    expect(text).toContain('Édition et réseau: Historique (annuler / rétablir) 3 / 1');
+    expect(text).toContain('Editing and network: Retry 1 / 3 in 1.5 s');
+    expect(text).toContain('Editing and network: Last description 1.2 s ago');
+    expect(text).toContain('Editing and network: Version / seq / baked 3 / 40 / 38');
+    expect(text).toContain('Loading: GPU memory 4.0 MB (bricks 3.0 MB)');
+    expect(text).toContain('View: Visible extent 2560 × 1600 units');
+    expect(text).toContain('Selection: Hovered #4');
+    expect(text).toContain('Editing and network: History (undo / redo) 3 / 1');
   });
 });
 
@@ -176,17 +176,19 @@ describe('StatsPanel', () => {
     Object.assign(navigator, { clipboard: { writeText } });
 
     const first = render(<StatsPanel sections={sections} />);
-    const images = screen.getByRole('button', { name: 'Images' });
+    const images = screen.getByRole('button', { name: 'Frames' });
 
     expect(images.getAttribute('aria-expanded')).toBe('true');
-    expect(screen.getByRole('button', { name: 'Vue' }).getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByRole('button', { name: 'View' }).getAttribute('aria-expanded')).toBe(
+      'false',
+    );
     fireEvent.click(images);
     expect(JSON.parse(localStorage.getItem(OPEN_KEY) ?? '')).toEqual(['rendu']);
     first.unmount();
 
     const { container } = render(<StatsPanel sections={sections} />);
 
-    expect(screen.getByRole('button', { name: 'Images' }).getAttribute('aria-expanded')).toBe(
+    expect(screen.getByRole('button', { name: 'Frames' }).getAttribute('aria-expanded')).toBe(
       'false',
     );
 
@@ -199,7 +201,7 @@ describe('StatsPanel', () => {
     expect(container.querySelector('[data-stat="chunks"]')?.getAttribute('data-total')).toBe('10');
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Copier' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
       await Promise.resolve();
     });
 
@@ -207,16 +209,16 @@ describe('StatsPanel', () => {
     expect(copied.split('\n')).toHaveLength(
       sections.reduce((sum, section) => sum + section.rows.length, 0),
     );
-    expect(copied.split('\n')[0]).toMatch(/^Images: Images\/s /);
-    expect(screen.getByRole('button', { name: 'Copié' })).toBeDefined();
+    expect(copied.split('\n')[0]).toMatch(/^Frames: Frames\/s /);
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeDefined();
   });
 
   it('folds to its head', () => {
     const { container } = render(<StatsPanel sections={statSections(INPUT)} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Replier les stats' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Fold stats' }));
 
     expect(container.querySelector<HTMLElement>('.stats-body')?.hidden).toBe(true);
-    expect(screen.getByRole('button', { name: 'Déplier les stats' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Unfold stats' })).toBeDefined();
   });
 });

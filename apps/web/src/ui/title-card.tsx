@@ -7,10 +7,10 @@ import { LogoIcon } from './icons.js';
 
 /** What the saving's state says. */
 export const SAVE_LABELS: Record<SaveState, string> = {
-  saved: 'Enregistré',
-  saving: 'Enregistrement…',
-  offline: 'Hors ligne',
-  failed: 'Modifications non enregistrées',
+  saved: 'Saved',
+  saving: 'Saving…',
+  offline: 'Offline',
+  failed: 'Changes not saved',
 };
 
 /**
@@ -92,7 +92,7 @@ export function BoardTitle({
     return (
       <input
         className="board-title board-title-field"
-        aria-label="Titre du tableau"
+        aria-label="Board title"
         value={draft}
         maxLength={MAX_TITLE_LENGTH}
         size={Math.max(draft.length, 1)}
@@ -117,7 +117,7 @@ export function BoardTitle({
       <button
         type="button"
         className="board-title"
-        title="Renommer le tableau"
+        title="Rename board"
         onClick={() => {
           setDraft(title);
         }}

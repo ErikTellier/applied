@@ -11,10 +11,16 @@ use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
 /// The migrations, in their order: their file name and their SQL.
-pub const MIGRATIONS: &[(&str, &str)] = &[(
-    "20261210000000_create_board.sql",
-    include_str!("../migrations/20261210000000_create_board.sql"),
-)];
+pub const MIGRATIONS: &[(&str, &str)] = &[
+    (
+        "20261210000000_create_board.sql",
+        include_str!("../migrations/20261210000000_create_board.sql"),
+    ),
+    (
+        "20261211000000_english_default_title.sql",
+        include_str!("../migrations/20261211000000_english_default_title.sql"),
+    ),
+];
 
 // How long a statement waits for another connection's lock, in ms: a seed of a million bricks
 // holds the write lock some seconds
