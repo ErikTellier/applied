@@ -10,7 +10,7 @@ use applied_contracts::arrow::{
     ARROW_TEXT_SIZE, ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_END, HEAD_START,
     LABEL_MIDDLE, SIDE_E, SIDE_N, SIDE_S, SIDE_W,
 };
-use applied_contracts::brick::{Bricks, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_RECTANGLE};
+use applied_contracts::brick::{Bricks, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_RECTANGLE};
 
 // The fills, by their index in BRICK_FILLS
 const WHITE: u8 = 0;
@@ -21,6 +21,20 @@ const YELLOW: u8 = 4;
 const ORANGE: u8 = 5;
 const PINK: u8 = 6;
 const VIOLET: u8 = 7;
+
+// The colours of the lines and texts, by index in BRICK_COLORS (docs/specs/diamond-and-colours.md),
+// apart from the fills, which share some of their names
+#[allow(dead_code)]
+mod colour {
+    pub const INK: u8 = 0;
+    pub const GREY: u8 = 1;
+    pub const BLUE: u8 = 2;
+    pub const GREEN: u8 = 3;
+    pub const AMBER: u8 = 4;
+    pub const ORANGE: u8 = 5;
+    pub const RED: u8 = 6;
+    pub const VIOLET: u8 = 7;
+}
 
 // The borders, by their index in BORDER_WIDTHS
 const NO_BORDER: u8 = 0;
@@ -102,6 +116,7 @@ struct Look {
     dashed: bool,
     text_size: u8,
     shape: u8,
+    color: u8,
 }
 
 const BOX: Look = Look {
@@ -110,6 +125,7 @@ const BOX: Look = Look {
     dashed: false,
     text_size: M,
     shape: SHAPE_RECTANGLE,
+    color: colour::INK,
 };
 
 impl Look {
@@ -139,6 +155,17 @@ impl Look {
         }
     }
 
+    const fn diamond(self) -> Self {
+        Self {
+            shape: SHAPE_DIAMOND,
+            ..self
+        }
+    }
+
+    const fn color(self, color: u8) -> Self {
+        Self { color, ..self }
+    }
+
     const fn note(self) -> Self {
         Self {
             shape: SHAPE_NOTE,
@@ -158,6 +185,7 @@ struct Link {
     text: &'static str,
     text_size: u8,
     label_at: f64,
+    color: u8,
     bends: Vec<(f64, f64)>,
 }
 
@@ -169,6 +197,7 @@ fn arrow() -> Link {
         text: "",
         text_size: ARROW_TEXT_SIZE,
         label_at: LABEL_MIDDLE,
+        color: colour::INK,
         bends: Vec::new(),
     }
 }
@@ -204,6 +233,10 @@ impl Link {
 
     fn label(self, text: &'static str) -> Self {
         Self { text, ..self }
+    }
+
+    fn color(self, color: u8) -> Self {
+        Self { color, ..self }
     }
 
     // Corners the route passes through, in the panel's units
@@ -285,6 +318,7 @@ impl Sheet {
         bricks.dashed.push(u8::from(look.dashed));
         bricks.text_size.push(look.text_size);
         bricks.shape.push(look.shape);
+        bricks.color.push(look.color);
         bricks.hand_sized.push(u8::from(container));
         bricks.text.push(text.to_owned());
         self.containers.push(container);
@@ -343,6 +377,7 @@ impl Sheet {
             text: link.text.to_owned(),
             text_size: link.text_size,
             label_at: link.label_at,
+            color: link.color,
         });
     }
 
@@ -371,15 +406,19 @@ impl Sheet {
     }
 }
 
-// A customer's way from the cart to the confirmation, its two decisions branching right.
-// Later: the decisions drawn as diamonds, the error path in red.
+// A customer's way from the cart to the confirmation, its two decisions diamonds branching
+// right, the error path in red.
 fn checkout_flow(sheet: &mut Sheet) {
     const CX: f64 = 760.0;
     const BRANCH: f64 = 1180.0;
     let step = |sheet: &mut Sheet, y: f64, text: &str, look: Look| {
         sheet.add(CX - 130.0, y, 260.0, 72.0, text, look)
     };
-    let decision = BOX.fill(YELLOW).border(THICK);
+    // A decision: a diamond on the row of a step, taller, its text in the middle half
+    let decide = |sheet: &mut Sheet, y: f64, text: &str| {
+        let look = BOX.fill(YELLOW).diamond().color(colour::AMBER);
+        sheet.add(CX - 170.0, y - 29.0, 340.0, 130.0, text, look)
+    };
 
     let start = step(
         sheet,
@@ -388,7 +427,7 @@ fn checkout_flow(sheet: &mut Sheet) {
         BOX.fill(GREEN).ellipse(),
     );
     let review = step(sheet, 280.0, "Review cart", BOX);
-    let signed_in = step(sheet, 420.0, "Signed in?", decision);
+    let signed_in = decide(sheet, 420.0, "Signed in?");
     let sign_in = sheet.add(
         BRANCH - 140.0,
         420.0,
@@ -398,14 +437,14 @@ fn checkout_flow(sheet: &mut Sheet) {
         BOX.fill(BLUE),
     );
     let payment = step(sheet, 600.0, "Enter payment details", BOX);
-    let accepted = step(sheet, 740.0, "Payment accepted?", decision);
+    let accepted = decide(sheet, 740.0, "Payment accepted?");
     let error = sheet.add(
         BRANCH - 140.0,
         740.0,
         280.0,
         72.0,
         "Show the payment error",
-        BOX.fill(PINK),
+        BOX.fill(PINK).color(colour::RED),
     );
     let retries = sheet.add(
         BRANCH - 140.0,
@@ -438,8 +477,9 @@ fn checkout_flow(sheet: &mut Sheet) {
     sheet.link(s(signed_in), n(payment), arrow().label("yes"));
     sheet.link(s(sign_in), (payment, SIDE_E, 0.3), arrow());
     sheet.link(s(payment), n(accepted), arrow());
-    sheet.link(e(accepted), w(error), arrow().label("no"));
-    sheet.link(n(error), (payment, SIDE_E, 0.7), arrow().label("retry"));
+    let failed = arrow().color(colour::RED);
+    sheet.link(e(accepted), w(error), failed.clone().label("no"));
+    sheet.link(n(error), (payment, SIDE_E, 0.7), failed.label("retry"));
     sheet.link(s(error), n(retries), line().dashed());
     sheet.link(s(accepted), n(order), arrow().label("yes"));
     sheet.link(s(order), n(email), arrow());
@@ -447,10 +487,12 @@ fn checkout_flow(sheet: &mut Sheet) {
     sheet.link(e(guest), w(signed_in), line().dashed());
 }
 
-// Clients through a gateway to the services, each on its stores, events on a bus.
-// Later: the groups' borders and the external systems in colour.
+// Clients through a gateway to the services, each on its stores, events on a bus; the groups'
+// borders in grey, the external systems in violet.
+// Later: the groups as frames.
 fn architecture(sheet: &mut Sheet) {
-    let group = BOX.dashed();
+    let group = BOX.dashed().color(colour::GREY);
+    let external = BOX.dashed().color(colour::VIOLET);
     sheet.container(60.0, 170.0, 340.0, 1060.0, "", group);
     sheet.title(80.0, 186.0, "Clients", L, WHITE);
     sheet.container(440.0, 170.0, 320.0, 1060.0, "", group);
@@ -469,7 +511,7 @@ fn architecture(sheet: &mut Sheet) {
         240.0,
         72.0,
         "Partner integrations",
-        client.dashed(),
+        external.fill(BLUE),
     );
 
     let cdn = sheet.add(490.0, 300.0, 220.0, 72.0, "CDN", BOX.fill(GREY));
@@ -494,14 +536,7 @@ fn architecture(sheet: &mut Sheet) {
     let store = BOX.fill(ORANGE).ellipse();
     let redis = sheet.add(1260.0, 318.0, 240.0, 96.0, "Redis cache", store);
     let search = sheet.add(1260.0, 468.0, 240.0, 96.0, "Search index", store);
-    let stripe = sheet.add(
-        1260.0,
-        630.0,
-        240.0,
-        72.0,
-        "Stripe (external)",
-        BOX.dashed(),
-    );
+    let stripe = sheet.add(1260.0, 630.0, 240.0, 72.0, "Stripe (external)", external);
     let postgres = sheet.add(1260.0, 768.0, 240.0, 96.0, "PostgreSQL", store);
 
     sheet.link(
@@ -510,7 +545,11 @@ fn architecture(sheet: &mut Sheet) {
         arrow().thick().label("HTTPS"),
     );
     sheet.link(e(mobile), (gateway, SIDE_W, 0.5), arrow().thick());
-    sheet.link(e(partner), (gateway, SIDE_W, 0.75), arrow().dashed());
+    sheet.link(
+        e(partner),
+        (gateway, SIDE_W, 0.75),
+        arrow().dashed().color(colour::VIOLET),
+    );
     sheet.link(n(web), w(cdn), arrow().dashed().label("static files"));
 
     for target in [auth, catalog, payments, orders, notify] {
@@ -519,7 +558,11 @@ fn architecture(sheet: &mut Sheet) {
 
     sheet.link(e(auth), w(redis), arrow().both().label("sessions"));
     sheet.link(e(catalog), w(search), arrow().label("indexes"));
-    sheet.link(e(payments), w(stripe), arrow().dashed().label("charges"));
+    sheet.link(
+        e(payments),
+        w(stripe),
+        arrow().dashed().color(colour::VIOLET).label("charges"),
+    );
     sheet.link(e(orders), w(postgres), arrow().label("writes"));
     sheet.link(s(orders), n(bus), arrow().label("order placed"));
     sheet.link(s(bus), n(notify), arrow().dashed().label("events"));
@@ -631,8 +674,11 @@ fn organisation(sheet: &mut Sheet) {
     );
 }
 
-// A launch's work, in four branches out of its centre.
-// Later: the branches curved, each in its own colour.
+// A branch of the mind map: its text, fill, colour, corner and leaves
+type Branch = (&'static str, u8, u8, f64, f64, [&'static str; 3]);
+
+// A launch's work, in four branches out of its centre, each in its own colour.
+// Later: the branches curved.
 fn launch_mind_map(sheet: &mut Sheet) {
     let centre = sheet.add(
         660.0,
@@ -642,10 +688,11 @@ fn launch_mind_map(sheet: &mut Sheet) {
         "Product launch",
         BOX.fill(ORANGE).ellipse().size(XL).border(THICK),
     );
-    let branches: [(&str, u8, f64, f64, [&str; 3]); 4] = [
+    let branches: [Branch; 4] = [
         (
             "Marketing",
             PINK,
+            colour::RED,
             370.0,
             330.0,
             ["Launch blog post", "Newsletter", "Social campaign"],
@@ -653,6 +700,7 @@ fn launch_mind_map(sheet: &mut Sheet) {
         (
             "Engineering",
             BLUE,
+            colour::BLUE,
             1010.0,
             330.0,
             ["Feature freeze", "Load testing", "Rollback plan"],
@@ -660,6 +708,7 @@ fn launch_mind_map(sheet: &mut Sheet) {
         (
             "Support",
             GREEN,
+            colour::GREEN,
             370.0,
             1000.0,
             ["Help centre articles", "Replies for agents", "On-call rota"],
@@ -667,13 +716,14 @@ fn launch_mind_map(sheet: &mut Sheet) {
         (
             "Sales",
             VIOLET,
+            colour::VIOLET,
             1010.0,
             1000.0,
             ["Pricing page", "Demo script", "Partner briefing"],
         ),
     ];
 
-    for (text, fill, x, y, leaves) in branches {
+    for (text, fill, ink, x, y, leaves) in branches {
         let left = x < 700.0;
         let branch = sheet.add(
             x,
@@ -681,22 +731,22 @@ fn launch_mind_map(sheet: &mut Sheet) {
             220.0,
             72.0,
             text,
-            BOX.fill(fill).size(L).border(THICK),
+            BOX.fill(fill).size(L).border(THICK).color(ink),
         );
         sheet.link(
             if left { w(centre) } else { e(centre) },
             if left { e(branch) } else { w(branch) },
-            line().thick(),
+            line().thick().color(ink),
         );
 
         for (i, leaf) in leaves.into_iter().enumerate() {
             let leaf_x = if left { 50.0 } else { 1310.0 };
             let leaf_y = y - 104.0 + i as f64 * 104.0;
-            let id = sheet.add(leaf_x, leaf_y + 8.0, 240.0, 56.0, leaf, BOX);
+            let id = sheet.add(leaf_x, leaf_y + 8.0, 240.0, 56.0, leaf, BOX.color(ink));
             sheet.link(
                 if left { w(branch) } else { e(branch) },
                 if left { e(id) } else { w(id) },
-                line(),
+                line().color(ink),
             );
         }
     }
@@ -739,8 +789,8 @@ fn data_model(sheet: &mut Sheet) {
     sheet.link(s(product), n(category), line().label("filed in 1"));
 }
 
-// A sprint's tickets in three columns, one blocking another.
-// Later: the notes coloured by their kind, the blocking link in red.
+// A sprint's tickets in three columns, one blocking another, its link in red.
+// Later: the notes tagged by their kind.
 fn sprint_board(sheet: &mut Sheet) {
     let columns: [(&str, &[&str]); 3] = [
         (
@@ -759,13 +809,14 @@ fn sprint_board(sheet: &mut Sheet) {
             &[
                 "Text on arrows",
                 "Arrow heads and curves",
-                "Line and text colours",
+                "Free text",
                 "Quick connect",
             ],
         ),
         (
             "Done",
             &[
+                "Diamonds and colours",
                 "Ellipses",
                 "Notes that fit their text",
                 "Copy, cut and paste",
@@ -797,19 +848,20 @@ fn sprint_board(sheet: &mut Sheet) {
     sheet.link(
         w(tickets[7]),
         e(tickets[2]),
-        arrow().dashed().label("blocks"),
+        arrow().dashed().color(colour::RED).label("blocks"),
     );
 }
 
-// Every shape, fill, border, text size and link the tools draw today, named.
+// Every shape, fill, colour, border, text size and link the tools draw today, named.
 // Later: a row for each look a feature adds.
 fn legend(sheet: &mut Sheet) {
     let caption = BOX.border(NO_BORDER).fill(GREY);
 
     sheet.title(60.0, 150.0, "Shapes", L, GREY);
-    sheet.add(60.0, 220.0, 200.0, 90.0, "Rectangle", BOX);
-    sheet.add(300.0, 220.0, 200.0, 90.0, "Ellipse", BOX.ellipse());
-    sheet.add(540.0, 220.0, 200.0, 90.0, "Note", BOX.note());
+    sheet.add(60.0, 220.0, 170.0, 90.0, "Rectangle", BOX);
+    sheet.add(260.0, 220.0, 170.0, 90.0, "Ellipse", BOX.ellipse());
+    sheet.add(460.0, 220.0, 170.0, 90.0, "Diamond", BOX.diamond());
+    sheet.add(660.0, 220.0, 170.0, 90.0, "Note", BOX.note());
 
     sheet.title(860.0, 150.0, "Borders", L, GREY);
     sheet.add(860.0, 220.0, 150.0, 90.0, "None", BOX.border(NO_BORDER));
@@ -833,36 +885,55 @@ fn legend(sheet: &mut Sheet) {
         );
     }
 
-    sheet.title(60.0, 600.0, "Text sizes", L, GREY);
+    sheet.title(60.0, 600.0, "Colours", L, GREY);
+    let colours = [
+        "Ink", "Grey", "Blue", "Green", "Amber", "Orange", "Red", "Violet",
+    ];
+
+    for (i, name) in colours.into_iter().enumerate() {
+        sheet.add(
+            60.0 + i as f64 * 186.0,
+            670.0,
+            160.0,
+            80.0,
+            name,
+            BOX.border(THICK).color(i as u8),
+        );
+    }
+
+    sheet.title(60.0, 800.0, "Text sizes", L, GREY);
     for (i, name) in ["Small", "Medium", "Large", "Extra large"]
         .into_iter()
         .enumerate()
     {
         sheet.add(
             60.0 + i as f64 * 300.0,
-            670.0,
+            866.0,
             260.0,
-            90.0,
+            72.0,
             name,
             BOX.size(i as u8),
         );
     }
 
-    sheet.title(60.0, 830.0, "Links", L, GREY);
+    sheet.title(60.0, 990.0, "Links", L, GREY);
     let links: [(&str, Link); 8] = [
         ("Arrow", arrow()),
         ("Line", line()),
         ("Both heads", arrow().both()),
         ("Thick", arrow().thick()),
         ("Dashed", arrow().dashed()),
-        ("Labelled", arrow().label("label")),
+        (
+            "Labelled, in blue",
+            arrow().color(colour::BLUE).label("label"),
+        ),
         ("Shaped by hand", arrow()),
         ("Free ends", line().dashed()),
     ];
 
     for (i, (name, link)) in links.into_iter().enumerate() {
         let x = 60.0 + (i % 4) as f64 * 380.0;
-        let y = 920.0 + (i / 4) as f64 * 200.0;
+        let y = 1050.0 + (i / 4) as f64 * 165.0;
         let link = if name == "Shaped by hand" {
             link.through(&[(x + 120.0, y + 20.0), (x + 120.0, y + 80.0)])
         } else {

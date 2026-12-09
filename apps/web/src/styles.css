@@ -586,13 +586,14 @@ body {
   gap: 6px;
 }
 
-.inspector-rounds {
-  display: flex;
+.inspector-dots {
+  display: grid;
+  grid-template-columns: repeat(8, 22px);
   gap: 6px;
 }
 
 .inspector-swatches button,
-.inspector-rounds button {
+.inspector-dots button {
   box-sizing: border-box;
   width: 22px;
   height: 22px;
@@ -601,14 +602,14 @@ body {
   border-radius: var(--radius-sm);
 }
 
-.inspector-rounds button {
-  border-width: 3px;
+/* The colours: filled dots (docs/specs/diamond-and-colours.md) */
+.inspector-dots button {
+  border: 0;
   border-radius: 50%;
-  background: var(--color-surface);
 }
 
 .inspector-swatches [aria-pressed='true'],
-.inspector-rounds [aria-pressed='true'] {
+.inspector-dots [aria-pressed='true'] {
   box-shadow:
     0 0 0 2px #fff,
     0 0 0 3.5px var(--color-accent);
@@ -631,6 +632,18 @@ body {
   border-radius: var(--radius-sm);
   background: transparent;
   font-size: var(--text-xs);
+}
+
+/* A segment showing an icon, the Shape row's (docs/specs/diamond-and-colours.md) */
+.inspector-segments .inspector-icon-segment {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.inspector-icon-segment svg {
+  width: 18px;
+  height: 18px;
 }
 
 .inspector-segments [aria-pressed='true'] {

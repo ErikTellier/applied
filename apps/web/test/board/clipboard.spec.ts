@@ -33,6 +33,7 @@ const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
   textSize: 2,
   shape: 0,
   handSized: false,
+  color: 0,
   ...changes,
 });
 
@@ -164,6 +165,7 @@ describe('arrows through the clipboard', () => {
     text: '',
     textSize: 1,
     labelAt: 0.5,
+    color: 0,
   });
 
   it('pastes an arrow between two bricks copied onto their copies, another free', () => {

@@ -6,19 +6,24 @@
 // a pan or a zoom writes the layer's transform alone, and the browser draws the texts again at
 // the new scale. A text a later brick covers is clipped to what the bricks over it leave. The
 // arrows' labels (docs/specs/arrow-text.md) lie in the same layer after the bricks' texts, never
-// clipped (arrows are over every brick), in the line's ink or the selection's colour.
-import { BRICK_BORDER_COLOR, BRICK_TEXT_COLOR, TEXT_SIZES } from '@applied/contracts/brick';
+// clipped (arrows are over every brick), in the line's colour or the selection's. A brick's text
+// takes its colour's text shade (docs/specs/diamond-and-colours.md).
+import { BRICK_COLORS, BRICK_TEXT_COLORS, TEXT_SIZES } from '@applied/contracts/brick';
 import type { ArrowStore, ShownLabel } from './arrows.js';
 import { CHUNK_SIZE, styleParts } from '@applied/contracts/chunk';
 import { visibleRect, type View, type Viewport } from './camera.js';
 import { hasText, textAt } from './chunk-load.js';
-import { FILL_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
+import { colorAt, INSTANCE_BYTES, STYLE_OFFSET } from './gpu-layout.js';
 import { bricksMeeting, type HitSource, type Met } from './hit-test.js';
 import type { Rect } from './rect.js';
 import { layoutText, type Measure } from './text-layout.js';
 
-// The labels' colours: the line's ink, and the selection's
-const LABEL_INK = `#${BRICK_BORDER_COLOR.toString(16).padStart(6, '0')}`;
+// A colour of a palette, as CSS
+const css = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
+
+// The labels' colours: the lines', and the selection's; the texts' shades
+const LINE_CSS = BRICK_COLORS.map(css);
+const TEXT_CSS = BRICK_TEXT_COLORS.map(css);
 const LABEL_SELECTED = '#2563eb';
 
 /** From this height of size S on the screen, in pixels, the texts are HTML (about zoom 67 %). */
@@ -161,7 +166,7 @@ export class HtmlTexts {
   constructor(host: HTMLElement, before: Node | null) {
     this.layer = document.createElement('div');
     this.layer.className = 'brick-texts';
-    this.layer.style.color = `#${BRICK_TEXT_COLOR.toString(16).padStart(6, '0')}`;
+    this.layer.style.color = TEXT_CSS[0] ?? '';
     host.insertBefore(this.layer, before);
   }
 
@@ -276,7 +281,7 @@ export class HtmlTexts {
   // A label's element made or kept, its lines, place and colour written where they changed
   private writeLabel({ key, label, selected }: ShownLabel, originX: number, originY: number): void {
     const { layout } = label;
-    const content = `${String(label.textSize)}|${label.text}|${selected ? '1' : '0'}`;
+    const content = `${String(label.textSize)}|${label.text}|${selected ? '1' : '0'}|${String(label.color)}`;
     const place = `translate(${String(label.x - layout.width / 2 - originX)}px, ${String(
       label.y - layout.height / 2 - originY,
     )}px)`;
@@ -304,7 +309,7 @@ export class HtmlTexts {
       element.style.marginLeft = '-0.5px';
       element.style.fontSize = `${String(layout.fontSize)}px`;
       element.style.lineHeight = `${String(layout.lineHeight)}px`;
-      element.style.color = selected ? LABEL_SELECTED : LABEL_INK;
+      element.style.color = selected ? LABEL_SELECTED : (LINE_CSS[label.color] ?? '');
       element.replaceChildren(
         ...layout.lines.map((line) => {
           const row = document.createElement('div');
@@ -330,7 +335,8 @@ export class HtmlTexts {
     measure: Measure,
   ): void {
     const textSize = textSizeOfBrick(brick);
-    const content = `${String(textSize)}|${String(brick.width)}|${String(brick.height)}|${text}`;
+    const color = colorOfBrick(brick);
+    const content = `${String(textSize)}|${String(color)}|${String(brick.width)}|${String(brick.height)}|${text}`;
     const place = `translate(${String(brick.x - originX)}px, ${String(brick.y - originY)}px)`;
     const whole =
       parts.length === 1 &&
@@ -370,6 +376,7 @@ export class HtmlTexts {
       element.style.height = `${String(brick.height)}px`;
       element.style.fontSize = `${String(layout.fontSize)}px`;
       element.style.lineHeight = `${String(layout.lineHeight)}px`;
+      element.style.color = TEXT_CSS[color] ?? '';
       element.replaceChildren(
         ...layout.lines.map((line) => {
           const row = document.createElement('div');
@@ -414,7 +421,16 @@ function textSizeOfBrick(brick: Met): number {
   }
 
   const bytes = new Uint8Array(brick.chunk?.instances ?? new ArrayBuffer(0));
-  return styleParts(bytes[brick.index * INSTANCE_BYTES + FILL_OFFSET + 3] ?? 0).textSize;
+  return styleParts(bytes[brick.index * INSTANCE_BYTES + STYLE_OFFSET] ?? 0).textSize;
+}
+
+// A brick's colour: from its chunk's instance, or its live fields
+function colorOfBrick(brick: Met): number {
+  if (brick.fields) {
+    return brick.fields.color;
+  }
+
+  return colorAt(new Uint8Array(brick.chunk?.instances ?? new ArrayBuffer(0)), brick.index);
 }
 
 const rectOf = (brick: Met): Rect => ({

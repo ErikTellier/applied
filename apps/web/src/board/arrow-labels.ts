@@ -1,15 +1,21 @@
 // The arrows' labels drawn by the GPU (docs/specs/arrow-text.md, Key functionality 9): while their
 // size can be read and the browser does not draw the texts (html-texts.ts), each label on the
 // screen is its lines as glyphs of the bricks' font, centred on its place on the route, in the
-// line's ink, or in the selection's colour when its arrow is selected: two instanced draws, over
+// line's colour (docs/specs/diamond-and-colours.md), or in the selection's colour when its arrow
+// is selected: two instanced draws, over
 // every brick as the arrows are. A label is readable from about zoom 21 %, so few are on the
 // screen at once: the glyphs are built again, all of them, when a label changes, the view leaves
 // the rectangle they were built for, or a size becomes readable or not.
-import { BRICK_BORDER_COLOR } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { Container, type Geometry, type Mesh, type Shader } from 'pixi.js';
 import type { ArrowStore, ShownLabel } from './arrows.js';
-import { createGlyphMesh, setGlyphs, withColour, type GlyphsKit } from './board-glyphs.js';
+import {
+  createGlyphMesh,
+  setGlyphs,
+  withColour,
+  withLineColours,
+  type GlyphsKit,
+} from './board-glyphs.js';
 import type { BrickFont } from './brick-font.js';
 import type { Rect } from './rect.js';
 import { writeGlyphs } from './text-glyphs.js';
@@ -47,7 +53,7 @@ export class ArrowLabels {
   private readonly shown: ShownLabel[] = [];
 
   constructor(kit: GlyphsKit) {
-    this.inkKit = withColour(kit, BRICK_BORDER_COLOR);
+    this.inkKit = withLineColours(kit);
     this.selectedKit = withColour(kit, SELECTED_LABEL_COLOR);
   }
 
@@ -161,6 +167,7 @@ export class ArrowLabels {
         label.y - this.origin.y,
         0,
         font,
+        label.color,
       );
       this.drawn += 1;
     }

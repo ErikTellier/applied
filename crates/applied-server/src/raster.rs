@@ -1,9 +1,10 @@
 // The raster tiles' pixels (docs/specs/board-tiles.md, Geometry), as apps/api's board.raster.ts
 // painted them: a tile of level 0 painted from bricks, a tile of level z + 1 reduced from its four
 // children. 256 × 256 RGBA pixels, not premultiplied; None for a tile with nothing on it. An
-// ellipse (docs/specs/ellipse.md) paints the pixels whose centre lies inside it.
+// ellipse (docs/specs/ellipse.md) paints the pixels whose centre lies inside it, and so does a
+// diamond (docs/specs/diamond-and-colours.md).
 
-use applied_contracts::brick::{BRICK_FILLS, Bricks, SHAPE_ELLIPSE};
+use applied_contracts::brick::{BRICK_FILLS, Bricks, SHAPE_DIAMOND, SHAPE_ELLIPSE};
 use applied_contracts::chunk::CELL_SIZE;
 use applied_contracts::numbers::js_round;
 
@@ -24,7 +25,8 @@ pub type TilePixels = Vec<u8>;
 ///          point at the tile's top-left corner
 /// Returns: the tile of level 0 there, or None when no brick touches it: each brick's fill over
 /// the whole pixels between its rounded edges, one at least, opaque, a later brick over an earlier;
-/// for an ellipse, those of them whose centre lies in the ellipse inscribed in these edges
+/// for an ellipse or a diamond, those of them whose centre lies in the shape inscribed in these
+/// edges
 pub fn paint_tile(bricks: &Bricks, origin_x: f64, origin_y: f64) -> Option<TilePixels> {
     let mut pixels: Option<TilePixels> = None;
     let tile = TILE_PX as f64;
@@ -54,17 +56,23 @@ pub fn paint_tile(bricks: &Bricks, origin_x: f64, origin_y: f64) -> Option<TileP
         let rgba = [(color >> 16) as u8, (color >> 8) as u8, color as u8, 255];
         let pixels = pixels.get_or_insert_with(|| vec![0; TILE_PX * TILE_PX * CHANNELS]);
         let ellipse = bricks.shape.get(i) == Some(&SHAPE_ELLIPSE);
-        // The ellipse's centre and half axes, in pixels; its centre pixel is always inside
+        let diamond = bricks.shape.get(i) == Some(&SHAPE_DIAMOND);
+        // The shape's centre and half axes, in pixels; its centre pixel is always inside
         let (center_x, center_y) = ((left + right) / 2.0, (top + bottom) / 2.0);
         let (half_x, half_y) = ((right - left) / 2.0, (bottom - top) / 2.0);
 
         for row in y0 as usize..y1 as usize {
             for column in x0 as usize..x1 as usize {
-                if ellipse {
+                if ellipse || diamond {
                     let dx = (column as f64 + 0.5 - center_x) / half_x;
                     let dy = (row as f64 + 0.5 - center_y) / half_y;
+                    let outside = if diamond {
+                        dx.abs() + dy.abs() > 1.0
+                    } else {
+                        dx * dx + dy * dy > 1.0
+                    };
 
-                    if dx * dx + dy * dy > 1.0 {
+                    if outside {
                         continue;
                     }
                 }
@@ -196,5 +204,23 @@ mod tests {
         assert_eq!(tile[(5 * TILE_PX + 10) * 4 + 3], 255);
         assert_eq!(tile[(5 * TILE_PX) * 4 + 3], 255);
         assert_eq!(tile[10 * 4 + 3], 255);
+    }
+
+    #[test]
+    fn paints_a_diamond_without_its_corners_or_the_middle_of_its_quarters() {
+        let mut bricks = Bricks::default();
+        bricks.push(&Brick {
+            width: 160.0,
+            height: 80.0,
+            fill: 2,
+            shape: SHAPE_DIAMOND,
+            ..Brick::default()
+        });
+        let tile = paint_tile(&bricks, 0.0, 0.0).unwrap();
+        // 20 × 10 pixels: the centre painted, the corner empty, and the point a quarter in from
+        // the top-left corner too (inside an ellipse, outside the diamond)
+        assert_eq!(tile[(5 * TILE_PX + 10) * 4 + 3], 255);
+        assert_eq!(tile[3], 0);
+        assert_eq!(tile[(TILE_PX + 3) * 4 + 3], 0);
     }
 }

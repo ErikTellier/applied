@@ -5,6 +5,7 @@
 // brick within END_REACH_PX of the pointer or free; released, it is created. A release within the
 // drag threshold makes nothing.
 import { ARROW_TEXT_SIZE, ARROW_THIN, HEAD_END, LABEL_MIDDLE } from '@applied/contracts/arrow';
+import { COLOR_INK } from '@applied/contracts/brick';
 import { anchorEnd, nearestAnchor, routeEnd, type Anchor } from './arrow-route.js';
 import { DRAFT_KEY, type ArrowStore, type BrickBox, type PageArrow } from './arrows.js';
 import type { Point } from './camera.js';
@@ -198,6 +199,7 @@ export class ArrowCreation {
       text: '',
       textSize: ARROW_TEXT_SIZE,
       labelAt: LABEL_MIDDLE,
+      color: COLOR_INK,
     };
   }
 

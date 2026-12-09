@@ -12,7 +12,7 @@
 // route goes from there straight out to the box's edge and on as from a rectangle, so the routing
 // still avoids the boxes.
 import { MAX_BENDS, SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '@applied/contracts/arrow';
-import { SHAPE_ELLIPSE } from '@applied/contracts/brick';
+import { SHAPE_DIAMOND, SHAPE_ELLIPSE } from '@applied/contracts/brick';
 
 /** How far an anchored end's route goes straight out of its side, in board units. */
 export const STUB = 16;
@@ -99,13 +99,16 @@ export function anchorEnd(
   end.y = side === SIDE_S ? top + height : side === SIDE_N ? top : top + at * height;
   end.inset = 0;
 
-  if (shape === SHAPE_ELLIPSE) {
+  if (shape === SHAPE_ELLIPSE || shape === SHAPE_DIAMOND) {
     // Across the side, from its middle (-1 to 1): the outline lies that far in from the box's
-    // edge, by the ellipse's equation
+    // edge, by the ellipse's equation, or along the diamond's straight side
     const across = Math.min(Math.max(at, 0), 1) * 2 - 1;
     const vertical = side === SIDE_N || side === SIDE_S;
     const half = (vertical ? height : width) / 2;
-    end.inset = half * (1 - Math.sqrt(Math.max(1 - across * across, 0)));
+    end.inset =
+      shape === SHAPE_DIAMOND
+        ? half * Math.abs(across)
+        : half * (1 - Math.sqrt(Math.max(1 - across * across, 0)));
     end.x -= dx(side) * end.inset;
     end.y -= dy(side) * end.inset;
   }
@@ -150,7 +153,8 @@ export interface Anchor {
  *   - shape:                    the brick's (a rectangle when left out)
  *
  * Returns: `out`: the point of the brick's edge nearest (x, y), on its side, snapped to the
- * side's middle within `snap` (docs/specs/arrows.md, Key functionality 3). On an ellipse, the side
+ * side's middle within `snap` (docs/specs/arrows.md, Key functionality 3). On an ellipse or a
+ * diamond (whose sides' middles are its corners), the side
  * of the quarter the point lies in, seen from the centre (its box squashed to a square), and the
  * place along it under the point
  */
@@ -165,7 +169,7 @@ export function nearestAnchor(
   snap: number,
   shape = 0,
 ): Anchor {
-  if (shape === SHAPE_ELLIPSE && width > 0 && height > 0) {
+  if ((shape === SHAPE_ELLIPSE || shape === SHAPE_DIAMOND) && width > 0 && height > 0) {
     const u = (x - left - width / 2) / width;
     const v = (y - top - height / 2) / height;
 

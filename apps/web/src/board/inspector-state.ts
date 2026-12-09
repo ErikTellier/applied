@@ -2,6 +2,7 @@
 // selected, their count and name, and for each property the value they all have, or `mixed`. A
 // pure function, compared by value: a move or a resize of the bricks changes nothing of it.
 import { HEAD_END, HEAD_START } from '@applied/contracts/arrow';
+import { SHAPE_NOTE } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import type { PageArrow } from './arrows.js';
 
@@ -16,17 +17,22 @@ export type Common<T> = T | 'mixed';
  *   - count:     the bricks selected
  *   - name:      the first line of the text of the one brick, "" for none; undefined for several
  *   - fill, border, dashed, textSize: each property's common value, or 'mixed'
- *   - shape:     their common shape (SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_NOTE), or 'mixed' (docs/specs/ellipse.md)
+ *   - color:     the colour every brick and arrow selected has, or 'mixed'
+ *                (docs/specs/diamond-and-colours.md)
+ *   - shape:     their common shape (SHAPE_RECTANGLE to SHAPE_DIAMOND), or 'mixed' (docs/specs/ellipse.md)
+ *   - notes:     whether some brick is a note, which keeps its shape (the Shape row then hidden)
  *   - bordered:  whether some brick has a border (the style then applies)
  */
 export interface InspectorState {
   count: number;
   name: string | undefined;
   fill: Common<number>;
+  color: Common<number>;
   border: Common<number>;
   dashed: Common<boolean>;
   textSize: Common<number>;
   shape: Common<number>;
+  notes: boolean;
   bordered: boolean;
 }
 
@@ -39,10 +45,14 @@ function common<T>(values: readonly T[]): Common<T> {
 /**
  * inspectorStateOf
  *
- * Args:    bricks: the fields of the bricks selected (those the page holds)
+ * Args:    bricks: the fields of the bricks selected (those the page holds); arrows: the arrows
+ *          selected with them, whose colour the Colour section shows and sets too
  * Returns: what the inspector shows, undefined for none
  */
-export function inspectorStateOf(bricks: readonly BrickFields[]): InspectorState | undefined {
+export function inspectorStateOf(
+  bricks: readonly BrickFields[],
+  arrows: readonly PageArrow[] = [],
+): InspectorState | undefined {
   if (bricks.length === 0) {
     return undefined;
   }
@@ -51,10 +61,12 @@ export function inspectorStateOf(bricks: readonly BrickFields[]): InspectorState
     count: bricks.length,
     name: bricks.length === 1 ? (bricks[0]?.text.split('\n', 1)[0] ?? '').trim() : undefined,
     fill: common(bricks.map((brick) => brick.fill)),
+    color: common([...bricks.map((brick) => brick.color), ...arrows.map((arrow) => arrow.color)]),
     border: common(bricks.map((brick) => brick.border)),
     dashed: common(bricks.map((brick) => brick.dashed)),
     textSize: common(bricks.map((brick) => brick.textSize)),
     shape: common(bricks.map((brick) => brick.shape)),
+    notes: bricks.some((brick) => brick.shape === SHAPE_NOTE),
     bordered: bricks.some((brick) => brick.border > 0),
   };
 }
@@ -72,6 +84,7 @@ export function inspectorStateOf(bricks: readonly BrickFields[]): InspectorState
  *             end has a head)
  *   - shaped: whether one at least has a route shaped by hand (docs/specs/arrow-shaping.md)
  *   - textSize: their labels' common size, or 'mixed' (docs/specs/arrow-text.md)
+ *   - color:  their common colour, or 'mixed' (docs/specs/diamond-and-colours.md)
  */
 export interface ArrowInspectorState {
   kind: 'arrows';
@@ -83,6 +96,7 @@ export interface ArrowInspectorState {
   end: Common<boolean>;
   shaped: boolean;
   textSize: Common<number>;
+  color: Common<number>;
 }
 
 /** What the inspector card shows: for bricks, or for arrows alone. */
@@ -111,6 +125,7 @@ export function arrowInspectorStateOf(
     end: common(arrows.map((arrow) => (arrow.heads & HEAD_END) !== 0)),
     shaped: arrows.some((arrow) => arrow.bends.length > 0),
     textSize: common(arrows.map((arrow) => arrow.textSize)),
+    color: common(arrows.map((arrow) => arrow.color)),
   };
 }
 
@@ -139,7 +154,8 @@ export function sameInspectorState(
       a.start === b.start &&
       a.end === b.end &&
       a.shaped === b.shaped &&
-      a.textSize === b.textSize
+      a.textSize === b.textSize &&
+      a.color === b.color
     );
   }
 
@@ -147,6 +163,9 @@ export function sameInspectorState(
     a.count === b.count &&
     a.name === b.name &&
     a.fill === b.fill &&
+    a.color === b.color &&
+    a.shape === b.shape &&
+    a.notes === b.notes &&
     a.border === b.border &&
     a.dashed === b.dashed &&
     a.textSize === b.textSize &&

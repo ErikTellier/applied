@@ -4,8 +4,9 @@
 // origin, as the live bricks are. The quad of an instance is its piece's box, widened by the
 // line's half width and a pixel, and the fragment shader draws the line from the distance to the
 // piece, smoothed over one pixel; a dashed line takes the bricks' dash along the whole route. The
-// line keeps one pixel at least, fainter as it gets thinner; an arrow selected is drawn in the
-// selection's colour, the same shape. Drawn over every brick and text,
+// line keeps one pixel at least, fainter as it gets thinner; it is drawn in its arrow's colour
+// (docs/specs/diamond-and-colours.md), or in the selection's when its arrow is selected, the same
+// shape. Drawn over every brick and text,
 // under the overlay, without the depth test. The arrow being drawn is one of these (Key
 // functionality 5): what is drawn is the final arrow.
 import {
@@ -21,6 +22,7 @@ import {
 } from 'pixi.js';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { ARROW_INSTANCE_FLOATS, type ArrowStore } from './arrows.js';
+import { PALETTES_GLSL } from './palette-glsl.js';
 
 const QUAD_CORNERS = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
 const QUAD_TRIANGLES = Uint16Array.of(0, 1, 2, 0, 2, 3);
@@ -106,9 +108,8 @@ flat in float vAlpha;
 
 out vec4 finalColor;
 
-// The ink, #3B4250 (BRICK_BORDER_COLOR), and the selection's colour, #2563EB; the bricks' dash
-// and its period, in board units
-const vec3 INK = vec3(59.0, 66.0, 80.0) / 255.0;
+// The colours, and the selection's, #2563EB; the bricks' dash and its period, in board units
+${PALETTES_GLSL}
 const vec3 SELECTED = vec3(37.0, 99.0, 235.0) / 255.0;
 const float DASH = 8.0;
 const float PERIOD = 14.0;
@@ -176,7 +177,7 @@ void main() {
   }
 
   float alpha = cover * on * (kind == 2 ? 1.0 : vAlpha);
-  finalColor = vec4(((flags & 2) != 0 ? SELECTED : INK) * alpha, alpha);
+  finalColor = vec4(((flags & 2) != 0 ? SELECTED : COLORS[(flags >> 2) & 7]) * alpha, alpha);
 }
 `;
 

@@ -1,10 +1,11 @@
 // The bricks drawn by instancing (docs/specs/brick.md, Front): one quad, drawn once a brick by the
-// GPU, the brick's place, size, fill and style read from its chunk's buffer. A chunk is one Mesh
+// GPU, the brick's place, size, fill, colour and style read from its chunk's buffer, the fills and
+// the colours (docs/specs/diamond-and-colours.md) held by the shader as two palettes. A chunk is one Mesh
 // and one draw call; its buffer reaches the GPU once, when it arrives; no JavaScript runs a brick,
 // ever. The fragment shader draws the shape from the distance to the brick's edge, its rounded box
-// or, for an ellipse (docs/specs/ellipse.md), the ellipse inscribed in that box: the fill, the
-// border (none, thin or thick, solid or dashed) and, for a rectangle, the rounded corners, each
-// edge smoothed over one pixel. A note (docs/specs/note.md) is a box with square corners (2 units)
+// or, for an ellipse (docs/specs/ellipse.md) or a diamond, the shape inscribed in that box: the
+// fill, the border in the brick's colour (none, thin or thick, solid or dashed) and, for a
+// rectangle or a diamond, the rounded corners, each edge smoothed over one pixel. A note (docs/specs/note.md) is a box with square corners (2 units)
 // and a soft shadow below it, two blurred copies of its box drawn in its quad's margin, widened by
 // SHADOW_REACH for notes alone; the shadow is paint only, outside the brick's box. A brick smaller than two pixels is drawn as its fill on one pixel at
 // least, as transparent as the share of it it covers, so the board keeps the look of its preview
@@ -24,6 +25,7 @@ import {
 } from 'pixi.js';
 import { DEPTH_GLSL } from './depth.js';
 import { FILL_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
+import { PALETTES_GLSL } from './palette-glsl.js';
 
 // The quad's corners (a unit square) and its two triangles
 const QUAD_CORNERS = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
@@ -54,10 +56,13 @@ in float aRank;
 
 ${DEPTH_GLSL}
 
+${PALETTES_GLSL}
+
 out vec2 vLocal;
 flat out vec2 vHalf;
 flat out float vScale;
 flat out vec3 vFill;
+flat out vec3 vInk;
 flat out float vBorder;
 flat out float vDashed;
 flat out float vShape;
@@ -89,7 +94,9 @@ void main() {
   vLocal = corner - centre;
   vHalf = aRect.zw * 0.5;
   vScale = scale;
-  vFill = aFill.rgb;
+  // The fill's and the colour's indices, the codec keeping each within its palette
+  vFill = FILLS[int(aFill.r * 255.0 + 0.5) & 7];
+  vInk = COLORS[int(aFill.g * 255.0 + 0.5) & 7];
   vBorder = border == 2 ? 3.0 : (border == 1 ? 1.5 : 0.0);
   vDashed = float((style >> 2) & 1);
   vShape = float(shape);
@@ -104,6 +111,7 @@ in vec2 vLocal;
 flat in vec2 vHalf;
 flat in float vScale;
 flat in vec3 vFill;
+flat in vec3 vInk;
 flat in float vBorder;
 flat in float vDashed;
 flat in float vShape;
@@ -111,8 +119,6 @@ flat in float vCoverage;
 
 out vec4 finalColor;
 
-// The border's colour, #3B4250 (BRICK_BORDER_COLOR)
-const vec3 BORDER = vec3(59.0, 66.0, 80.0) / 255.0;
 // The corners' radius, a note's, a dash and a dash with its gap, in board units
 const float RADIUS = 8.0;
 const float NOTE_RADIUS = 2.0;
@@ -123,6 +129,23 @@ const float PERIOD = 14.0;
 float roundedBox(vec2 p, vec2 h, float r) {
   vec2 q = abs(p) - h + r;
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+// The signed distance from p to the diamond of half diagonals h centred on 0, sharp-cornered
+// (Inigo Quilez's rhombus)
+float diamond(vec2 p, vec2 h) {
+  vec2 q = abs(p);
+  vec2 b = h - 2.0 * q;
+  float t = clamp((b.x * h.x - b.y * h.y) / dot(h, h), -1.0, 1.0);
+  float d = length(q - 0.5 * h * vec2(1.0 - t, 1.0 + t));
+  return d * sign(q.x * h.y + q.y * h.x - h.x * h.y);
+}
+
+// The same diamond with its corners rounded by r: a smaller one, its sides moved in by r, widened
+// by r again, so its sides stay where they were and only its corners turn round
+float roundedDiamond(vec2 p, vec2 h, float r) {
+  float edge = h.x * h.y / length(h);
+  return diamond(p, h * (1.0 - r / edge)) - r;
 }
 
 const float PI = 3.14159265;
@@ -169,9 +192,13 @@ void main() {
   }
 
   bool ellipseShape = abs(vShape - 1.0) < 0.5;
-  bool note = vShape > 1.5;
+  bool note = abs(vShape - 2.0) < 0.5;
+  bool diamondShape = vShape > 2.5;
+  // A diamond's corners rounded as a rectangle's, but a small one's by a quarter of its side
   float d = ellipseShape
     ? ellipse(vLocal, vHalf)
+    : diamondShape
+    ? roundedDiamond(vLocal, vHalf, min(RADIUS, 0.25 * min(vHalf.x, vHalf.y)))
     : roundedBox(vLocal, vHalf, min(note ? NOTE_RADIUS : RADIUS, min(vHalf.x, vHalf.y)));
   // The share of the pixel inside the brick, and inside its border's inner edge
   float outer = clamp(0.5 - d * vScale, 0.0, 1.0);
@@ -210,6 +237,13 @@ void main() {
       vec2 axes = mod(k, 2.0) > 0.5 ? vHalf.yx : vHalf;
       float along = k * quarter + arc(axes, angle - k * HALF_PI);
       dash = step(fract(along / (4.0 * quarter) * periods), DASH / PERIOD);
+    } else if (diamondShape) {
+      // Along each side from the top or bottom corner, as many whole periods as a side holds, the
+      // four sides mirrored, so the dashes meet at the corners
+      float side = length(vHalf);
+      float periods = max(1.0, floor(side / PERIOD + 0.5));
+      float along = dot(abs(vLocal) - vec2(0.0, vHalf.y), vec2(vHalf.x, -vHalf.y) / side);
+      dash = step(fract(along / side * periods), DASH / PERIOD);
     } else {
       // Along the nearest edge: the dashes run along x on the top and bottom, along y on the sides
       vec2 gap = vHalf - abs(vLocal);
@@ -222,7 +256,7 @@ void main() {
   }
 
   // The brick over its shadow, along its smoothed edge
-  vec4 brick = vec4(vFill * (inner + ring * (1.0 - on)) + BORDER * ring * on, outer);
+  vec4 brick = vec4(vFill * (inner + ring * (1.0 - on)) + vInk * ring * on, outer);
   finalColor = brick + vec4(SHADOW * shade, shade) * (1.0 - outer);
 }
 `;

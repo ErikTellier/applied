@@ -577,6 +577,7 @@ fn writes_the_bricks_and_the_log_in_one_batch_the_created_ids_by_reference() {
                         "dashed": BRICKS.dashed[i] == 1, "text": "Déplacé",
                         "textSize": BRICKS.text_size[i], "shape": BRICKS.shape[i],
                         "handSized": BRICKS.hand_sized[i] == 1,
+                        "color": BRICKS.color[i],
                     },
                 },
                 { "id": deleted, "seq": 4, "brick": null },
@@ -816,7 +817,7 @@ fn keeps_an_ellipse_live_and_baked_and_changes_its_shape() {
         let refused = post_changes(
             &app,
             &version.to_string(),
-            json!([{ "op": "update", "id": made, "fields": { "shape": 3 } }]),
+            json!([{ "op": "update", "id": made, "fields": { "shape": 4 } }]),
         )
         .await;
         assert_eq!(refused.status, StatusCode::BAD_REQUEST);

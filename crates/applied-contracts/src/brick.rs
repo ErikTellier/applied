@@ -1,9 +1,21 @@
 // The brick (docs/specs/brick.md), as packages/contracts/src/board.brick.ts defines it: its fills,
-// borders, text sizes, shapes (docs/specs/ellipse.md, docs/specs/note.md) and limits, and the bricks of a board held as columns of the same length.
+// colours, borders, text sizes, shapes (docs/specs/ellipse.md, docs/specs/note.md,
+// docs/specs/diamond-and-colours.md) and limits, and the bricks of a board held as columns of the same length.
 
 /// The fills a brick may have, 0xRRGGBB, by index.
 pub const BRICK_FILLS: [u32; 8] = [
     0xffffff, 0xeceef1, 0xdce8ff, 0xddf3e4, 0xfff1c2, 0xffe6d1, 0xfde0e6, 0xece3ff,
+];
+
+/// The colours a brick or an arrow may have, 0xRRGGBB, by index (docs/specs/diamond-and-colours.md):
+/// Ink, Grey, Blue, Green, Amber, Orange, Red, Violet. A border or a line takes the colour.
+pub const BRICK_COLORS: [u32; 8] = [
+    0x3b4250, 0x868e9c, 0x3366d6, 0x2f9e5b, 0xd19a1a, 0xe8590c, 0xe03131, 0x7048e8,
+];
+
+/// The texts' shades of BRICK_COLORS, darker so they read on the colour's own fill.
+pub const BRICK_TEXT_COLORS: [u32; 8] = [
+    0x1d2128, 0x5c6370, 0x2b57b8, 0x237a46, 0x8f6610, 0xb8460a, 0xb32525, 0x5a38c2,
 ];
 
 /// The borders' widths, by value (none, thin, thick).
@@ -15,13 +27,15 @@ pub const BORDER_THICK: u8 = 2;
 /// The text sizes, by value (S, M, L, XL), in board units.
 pub const TEXT_SIZES: [f64; 4] = [12.0, 14.0, 18.0, 24.0];
 
-/// The shapes a brick may have: a rectangle, the ellipse inscribed in its box, or a note.
+/// The shapes a brick may have: a rectangle, the ellipse inscribed in its box, a note, or the
+/// diamond whose corners are the middles of its box's sides.
 pub const SHAPE_RECTANGLE: u8 = 0;
 pub const SHAPE_ELLIPSE: u8 = 1;
 pub const SHAPE_NOTE: u8 = 2;
+pub const SHAPE_DIAMOND: u8 = 3;
 
 /// The highest shape a brick may have.
-pub const MAX_SHAPE: u8 = SHAPE_NOTE;
+pub const MAX_SHAPE: u8 = SHAPE_DIAMOND;
 
 /// The smallest and the largest side of a brick, in board units.
 pub const MIN_BRICK_SIDE: f64 = 40.0;
@@ -42,6 +56,7 @@ pub struct Bricks {
     pub width: Vec<f32>,
     pub height: Vec<f32>,
     pub fill: Vec<u8>,
+    pub color: Vec<u8>,
     pub border: Vec<u8>,
     pub dashed: Vec<u8>,
     pub text_size: Vec<u8>,
@@ -62,6 +77,7 @@ impl Bricks {
             width: Vec::with_capacity(count),
             height: Vec::with_capacity(count),
             fill: Vec::with_capacity(count),
+            color: Vec::with_capacity(count),
             border: Vec::with_capacity(count),
             dashed: Vec::with_capacity(count),
             text_size: Vec::with_capacity(count),
@@ -95,6 +111,7 @@ impl Bricks {
         self.width.push(brick.width);
         self.height.push(brick.height);
         self.fill.push(brick.fill);
+        self.color.push(brick.color);
         self.border.push(brick.border);
         self.dashed.push(brick.dashed);
         self.text_size.push(brick.text_size);
@@ -118,6 +135,7 @@ impl Bricks {
             picked.width.push(self.width[i]);
             picked.height.push(self.height[i]);
             picked.fill.push(self.fill[i]);
+            picked.color.push(self.color[i]);
             picked.border.push(self.border[i]);
             picked.dashed.push(self.dashed[i]);
             picked.text_size.push(self.text_size[i]);
@@ -143,6 +161,7 @@ impl Bricks {
             picked.width.push(self.width[i]);
             picked.height.push(self.height[i]);
             picked.fill.push(self.fill[i]);
+            picked.color.push(self.color[i]);
             picked.border.push(self.border[i]);
             picked.dashed.push(self.dashed[i]);
             picked.text_size.push(self.text_size[i]);
@@ -165,6 +184,7 @@ pub struct Brick {
     pub width: f32,
     pub height: f32,
     pub fill: u8,
+    pub color: u8,
     pub border: u8,
     pub dashed: u8,
     pub text_size: u8,

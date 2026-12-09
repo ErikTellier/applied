@@ -3,7 +3,7 @@
 // growing the height its text needs; a duplicate 20 units right and down, one `create` per brick,
 // in drawing order, within the board's extent. Pure functions: the engine applies what they give.
 import { HEAD_END, HEAD_START } from '@applied/contracts/arrow';
-import { MAX_BRICK_SIDE } from '@applied/contracts/brick';
+import { MAX_BRICK_SIDE, SHAPE_NOTE } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
 import { arrowCopies, copiedArrows, type PickedArrow } from './arrow-copies.js';
 import { arrowTarget, type PageArrow } from './arrows.js';
@@ -20,8 +20,8 @@ export interface Picked {
   fields: BrickFields;
 }
 
-/** The bricks' properties the inspector sets. */
-export type BrickProperty = 'fill' | 'border' | 'dashed' | 'textSize';
+/** The bricks' properties the inspector sets ('color' sets the arrows selected with them too). */
+export type BrickProperty = 'fill' | 'color' | 'border' | 'dashed' | 'textSize' | 'shape';
 
 /** The properties the inspector sets: the bricks', then the arrows' ('autoRoute' forgets the
  * bends of a route shaped by hand, docs/specs/arrow-shaping.md). */
@@ -62,6 +62,8 @@ export function arrowInspectorEdits(
       change = { bends: [] };
     } else if (property === 'arrowTextSize' && fields.textSize !== value) {
       change = { textSize: Number(value) };
+    } else if (property === 'color' && fields.color !== value) {
+      change = { color: Number(value) };
     }
 
     if (change) {
@@ -109,7 +111,9 @@ export function duplicateArrows(
  *   - measure:  the font's widths, once loaded (a larger text size fits the box of a brick that
  *               follows its text only then, docs/specs/note.md)
  *
- * Returns: the changes, [] when every brick has the value already
+ * Returns: the changes, [] when every brick has the value already; a shape is not given to a note
+ * (nor a note's to another brick), and a brick that follows its text grows when its new text size
+ * or shape (a diamond's text box is smaller) needs it
  */
 export function inspectorEdits(
   bricks: readonly Picked[],
@@ -120,20 +124,27 @@ export function inspectorEdits(
   const changes: BrickEdit[] = [];
 
   for (const { key, fields } of bricks) {
-    if (fields[property] === value) {
+    if (
+      fields[property] === value ||
+      (property === 'shape' && (fields.shape === SHAPE_NOTE || value === SHAPE_NOTE))
+    ) {
       continue;
     }
 
     const change: Partial<BrickFields> = { [property]: value };
+    const grows =
+      (property === 'textSize' && typeof value === 'number' && value > fields.textSize) ||
+      property === 'shape';
 
-    if (
-      property === 'textSize' &&
-      typeof value === 'number' &&
-      value > fields.textSize &&
-      !fields.handSized &&
-      measure
-    ) {
-      const box = fitBox(fields.text, value, fields.width, fields.height, measure, fields.shape);
+    if (grows && typeof value === 'number' && !fields.handSized && measure) {
+      const box = fitBox(
+        fields.text,
+        property === 'textSize' ? value : fields.textSize,
+        fields.width,
+        fields.height,
+        measure,
+        property === 'shape' ? value : fields.shape,
+      );
 
       if (box.width > fields.width) {
         change.width = box.width;

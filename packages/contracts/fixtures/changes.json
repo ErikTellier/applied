@@ -74,6 +74,30 @@
           }
         },
         {
+          "op": "create",
+          "ref": "d",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "shape": 3,
+            "color": 6
+          }
+        },
+        {
+          "op": "update",
+          "id": 11,
+          "fields": {
+            "color": 7
+          }
+        },
+        {
           "op": "delete",
           "id": 8
         },
@@ -149,6 +173,40 @@
           }
         },
         {
+          "op": "create",
+          "kind": "arrow",
+          "ref": "c",
+          "arrow": {
+            "start": {
+              "brick": "a",
+              "side": 1,
+              "at": 0.5,
+              "x": 220,
+              "y": -20
+            },
+            "end": {
+              "brick": 12,
+              "side": 3,
+              "at": 0.25,
+              "x": 400.004,
+              "y": 15
+            },
+            "width": 1,
+            "dashed": false,
+            "heads": 2,
+            "bends": [300, -20, 300, 15],
+            "color": 3
+          }
+        },
+        {
+          "op": "update",
+          "kind": "arrow",
+          "id": 7,
+          "fields": {
+            "color": 6
+          }
+        },
+        {
           "op": "update",
           "kind": "arrow",
           "id": 4,
@@ -184,6 +242,7 @@
           "text": "Requête",
           "textSize": 0,
           "shape": 0,
+          "color": 0,
           "handSized": false
         }
       },
@@ -201,6 +260,7 @@
           "text": "Requête",
           "textSize": 0,
           "shape": 1,
+          "color": 0,
           "handSized": false
         }
       },
@@ -233,6 +293,7 @@
           "text": "Requête",
           "textSize": 0,
           "shape": 2,
+          "color": 0,
           "handSized": true
         }
       },
@@ -242,6 +303,31 @@
         "fields": {
           "width": 300,
           "handSized": true
+        }
+      },
+      {
+        "op": "create",
+        "ref": "d",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 120,
+          "height": 60,
+          "fill": 2,
+          "border": 1,
+          "dashed": false,
+          "text": "Requête",
+          "textSize": 0,
+          "shape": 3,
+          "color": 6,
+          "handSized": false
+        }
+      },
+      {
+        "op": "update",
+        "id": 11,
+        "fields": {
+          "color": 7
         }
       },
       {
@@ -273,7 +359,8 @@
           "bends": [300, -20, 300, 15],
           "text": "",
           "textSize": 1,
-          "labelAt": 0.5
+          "labelAt": 0.5,
+          "color": 0
         }
       },
       {
@@ -310,7 +397,8 @@
           "bends": [300, -20, 300, 15],
           "text": "Oui",
           "textSize": 2,
-          "labelAt": 0.3
+          "labelAt": 0.3,
+          "color": 0
         }
       },
       {
@@ -320,6 +408,43 @@
         "fields": {
           "text": "Non",
           "labelAt": 1
+        }
+      },
+      {
+        "op": "create",
+        "kind": "arrow",
+        "ref": "c",
+        "arrow": {
+          "start": {
+            "brick": "a",
+            "side": 1,
+            "at": 0.5,
+            "x": 220,
+            "y": -20
+          },
+          "end": {
+            "brick": 12,
+            "side": 3,
+            "at": 0.25,
+            "x": 400,
+            "y": 15
+          },
+          "width": 1,
+          "dashed": false,
+          "heads": 2,
+          "bends": [300, -20, 300, 15],
+          "text": "",
+          "textSize": 1,
+          "labelAt": 0.5,
+          "color": 3
+        }
+      },
+      {
+        "op": "update",
+        "kind": "arrow",
+        "id": 7,
+        "fields": {
+          "color": 6
         }
       },
       {
@@ -568,12 +693,40 @@
           "op": "update",
           "id": 1,
           "fields": {
-            "shape": 3
+            "shape": 4
           }
         }
       ]
     },
-    "error": "0.fields.shape: not an integer from 0 to 2"
+    "error": "0.fields.shape: not an integer from 0 to 3"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "color": 8
+          }
+        }
+      ]
+    },
+    "error": "0.fields.color: not an integer from 0 to 7"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "color": -1
+          }
+        }
+      ]
+    },
+    "error": "0.fields.color: not an integer from 0 to 7"
   },
   {
     "body": {
@@ -601,7 +754,7 @@
         }
       ]
     },
-    "error": "0.fields.shape: not an integer from 0 to 2"
+    "error": "0.fields.shape: not an integer from 0 to 3"
   },
   {
     "body": {
@@ -3042,6 +3195,21 @@
       ]
     },
     "error": "0.fields.labelAt: not a number from 0 to 1"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "kind": "arrow",
+          "id": 1,
+          "fields": {
+            "color": 8
+          }
+        }
+      ]
+    },
+    "error": "0.fields.color: not an integer from 0 to 7"
   },
   {
     "body": {

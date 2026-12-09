@@ -8,6 +8,7 @@ import {
   BORDER_THIN,
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
+  SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_NOTE,
 } from '@applied/contracts/brick';
@@ -21,6 +22,7 @@ const STYLE = {
   textSize: 1,
   shape: 0,
   handSized: false,
+  color: 0,
 };
 
 // The pointer at a board point, the screen at the same place (zoom 100 %)
@@ -50,6 +52,17 @@ describe('newBrick', () => {
       height: 100,
       ...STYLE,
       shape: SHAPE_ELLIPSE,
+    });
+  });
+
+  it('centres a diamond of 200 × 120 on a click (docs/specs/diamond-and-colours.md)', () => {
+    expect(newBrick({ x: 100, y: 50 }, { x: 101, y: 51 }, false, SHAPE_DIAMOND)).toEqual({
+      x: 0,
+      y: -10,
+      width: 200,
+      height: 120,
+      ...STYLE,
+      shape: SHAPE_DIAMOND,
     });
   });
 

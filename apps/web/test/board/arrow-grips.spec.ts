@@ -332,6 +332,7 @@ describe('movedArrow', () => {
     text: '',
     textSize: 1,
     labelAt: 0.5,
+    color: 0,
   });
 
   it('moves the free ends, and the bends when both ends move', () => {

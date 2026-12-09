@@ -1,18 +1,32 @@
 // The bricks as the GPU reads them (docs/specs/brick.md, Front): one instance a brick, 20 bytes
 // interleaved: x, y (float32, board units from the chunk's origin), width, height (float32, board
-// units), then the fill's red, green, blue and the style (uint8, normalised by the shader; the
-// style's bits as the chunk's: border, dashed, text size, shape). Positions are kept relative to their
+// units), then the fill's index in BRICK_FILLS, the colour's index in BRICK_COLORS
+// (docs/specs/diamond-and-colours.md), a spare byte and the style (uint8, normalised by the
+// shader, which holds both palettes; the style's bits as the chunk's: border, dashed, text size,
+// shape, hand-sized). Positions are kept relative to their
 // chunk, as a game keeps them near a floating origin: small numbers keep float32's precision at
 // the largest zoom, where absolute ones would jitter. One buffer a chunk, uploaded once when it
 // arrives.
-import { BRICK_FILLS, SHAPE_ELLIPSE } from '@applied/contracts/brick';
-import { CELL_SIZE, CHUNK_CELLS, CHUNK_STEP, type Chunk } from '@applied/contracts/chunk';
+import { SHAPE_DIAMOND, SHAPE_ELLIPSE } from '@applied/contracts/brick';
+import {
+  CELL_SIZE,
+  CHUNK_CELLS,
+  CHUNK_STEP,
+  paintParts,
+  type Chunk,
+} from '@applied/contracts/chunk';
 
 /** The bytes of one instance. */
 export const INSTANCE_BYTES = 20;
 
-/** Where an instance's fill and style start, after its four float32. */
+/** Where an instance's fill, colour and style start, after its four float32. */
 export const FILL_OFFSET = 16;
+
+/** Where an instance's colour lies, after its fill. */
+export const COLOR_OFFSET = FILL_OFFSET + 1;
+
+/** Where an instance's style lies, its last byte. */
+export const STYLE_OFFSET = FILL_OFFSET + 3;
 
 // The float32 an instance takes
 const FLOATS_PER_INSTANCE = INSTANCE_BYTES / 4;
@@ -21,18 +35,28 @@ const FLOATS_PER_INSTANCE = INSTANCE_BYTES / 4;
  * shapeAt
  *
  * Args:    bytes: a chunk's instances, as bytes; i: a brick of it
- * Returns: its shape (SHAPE_RECTANGLE or SHAPE_ELLIPSE), read from its style's bits 5–6
+ * Returns: its shape (SHAPE_RECTANGLE to SHAPE_DIAMOND), read from its style's bits 5–6
  */
 export function shapeAt(bytes: Uint8Array, i: number): number {
-  return ((bytes[i * INSTANCE_BYTES + FILL_OFFSET + 3] ?? 0) >>> 5) & 3;
+  return ((bytes[i * INSTANCE_BYTES + STYLE_OFFSET] ?? 0) >>> 5) & 3;
+}
+
+/**
+ * colorAt
+ *
+ * Args:    bytes: a chunk's instances, as bytes; i: a brick of it
+ * Returns: its colour, an index in BRICK_COLORS
+ */
+export function colorAt(bytes: Uint8Array, i: number): number {
+  return bytes[i * INSTANCE_BYTES + COLOR_OFFSET] ?? 0;
 }
 
 /**
  * holds
  *
  * Args:    x, y: a board point; left, top, width, height: a brick's box; shape: its shape
- * Returns: whether the brick holds the point: its box, edges included, or for an ellipse the
- * ellipse inscribed in it, its outline (and so its border, drawn inside) included
+ * Returns: whether the brick holds the point: its box, edges included, or for an ellipse or a
+ * diamond the shape inscribed in it, its outline (and so its border, drawn inside) included
  */
 export function holds(
   x: number,
@@ -47,14 +71,14 @@ export function holds(
     return false;
   }
 
-  if (shape !== SHAPE_ELLIPSE) {
+  if (shape !== SHAPE_ELLIPSE && shape !== SHAPE_DIAMOND) {
     return true;
   }
 
   const dx = (x - left - width / 2) / (width / 2);
   const dy = (y - top - height / 2) / (height / 2);
 
-  return dx * dx + dy * dy <= 1;
+  return shape === SHAPE_DIAMOND ? Math.abs(dx) + Math.abs(dy) <= 1 : dx * dx + dy * dy <= 1;
 }
 
 /**
@@ -82,14 +106,13 @@ export function toGpuLayout(chunk: Chunk): ArrayBuffer {
   chunk.cell.forEach((cell, i) => {
     const at = i * FLOATS_PER_INSTANCE;
     const fill = i * INSTANCE_BYTES + FILL_OFFSET;
-    const color = fillOf(value(chunk.fill, i));
+    const paint = paintParts(value(chunk.fill, i));
     floats[at] = (cell % CHUNK_CELLS) * CELL_SIZE + value(chunk.x, i) * CHUNK_STEP;
     floats[at + 1] = Math.floor(cell / CHUNK_CELLS) * CELL_SIZE + value(chunk.y, i) * CHUNK_STEP;
     floats[at + 2] = value(chunk.width, i) * CHUNK_STEP;
     floats[at + 3] = value(chunk.height, i) * CHUNK_STEP;
-    bytes[fill] = (color >>> 16) & 0xff;
-    bytes[fill + 1] = (color >>> 8) & 0xff;
-    bytes[fill + 2] = color & 0xff;
+    bytes[fill] = paint.fill;
+    bytes[fill + 1] = paint.color;
     bytes[fill + 3] = value(chunk.style, i);
   });
 
@@ -101,11 +124,4 @@ export function toGpuLayout(chunk: Chunk): ArrayBuffer {
 function value(column: ArrayLike<number>, i: number): number {
   /* v8 ignore next */
   return column[i] ?? 0;
-}
-
-// A fill's colour, 0xRRGGBB: the codec refuses an index outside BRICK_FILLS, so the fallback is
-// never taken, hence left out of the coverage
-function fillOf(index: number): number {
-  /* v8 ignore next */
-  return BRICK_FILLS[index] ?? 0;
 }

@@ -38,6 +38,7 @@ const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
   textSize: 1,
   shape: 0,
   handSized: false,
+  color: 0,
   ...changes,
 });
 
@@ -55,6 +56,8 @@ describe('inspectorStateOf', () => {
       dashed: false,
       textSize: 1,
       shape: 0,
+      color: 0,
+      notes: false,
       bordered: true,
     });
     expect(inspectorStateOf([brick({ text: '' })])?.name).toBe('');
@@ -74,6 +77,8 @@ describe('inspectorStateOf', () => {
       dashed: false,
       textSize: 1,
       shape: 0,
+      color: 0,
+      notes: false,
       bordered: true,
     });
     expect(inspectorStateOf([brick({ border: BORDER_NONE })])?.bordered).toBe(false);
@@ -109,6 +114,21 @@ describe('inspectorEdits', () => {
       { op: 'update', id: 'n1-1', fields: { border: BORDER_NONE } },
     ]);
     expect(inspectorEdits(picked, 'dashed', true, measure)).toHaveLength(2);
+  });
+
+  it('turns a rectangle into a diamond, growing it to fit its text, never a note', () => {
+    const note = { key: '#3', fields: brick({ shape: 2 }) };
+    expect(inspectorEdits([note], 'shape', 3, measure)).toEqual([]);
+    expect(inspectorEdits([{ key: '#4', fields: brick() }], 'shape', 2, measure)).toEqual([]);
+
+    // A diamond's text box is half its box: the brick grows to keep its text
+    const [diamond] = inspectorEdits([{ key: '#4', fields: brick() }], 'shape', 3, measure);
+    expect(diamond?.op === 'update' && diamond.fields.shape).toBe(3);
+    expect(diamond?.op === 'update' && (diamond.fields.height ?? 0) > 72).toBe(true);
+    const byHand = { key: '#5', fields: brick({ handSized: true }) };
+    expect(inspectorEdits([byHand], 'shape', 3, measure)).toEqual([
+      { op: 'update', id: 5, fields: { shape: 3 } },
+    ]);
   });
 
   it('changes nothing when every brick has the value', () => {
@@ -193,6 +213,7 @@ describe('the arrows selected', () => {
     text: '',
     textSize: 1,
     labelAt: 0.5,
+    color: 0,
     ...fields,
   });
 
@@ -208,7 +229,23 @@ describe('the arrows selected', () => {
       end: 'mixed',
       shaped: true,
       textSize: 1,
+      color: 0,
     });
+  });
+
+  it('shows and sets the colour of the bricks and arrows selected together', () => {
+    expect(inspectorStateOf([brick({ color: 6 })], [arrow({ color: 6 })])?.color).toBe(6);
+    expect(inspectorStateOf([brick({ color: 6 })], [arrow()])?.color).toBe('mixed');
+    expect(
+      arrowInspectorEdits(
+        [
+          { key: 'a#1', fields: arrow() },
+          { key: 'a#2', fields: arrow({ color: 2 }) },
+        ],
+        'color',
+        2,
+      ),
+    ).toEqual([{ op: 'update', kind: 'arrow', id: 1, fields: { color: 2 } }]);
   });
 
   it('sets a head or the width only where it differs', () => {

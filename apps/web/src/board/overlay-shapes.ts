@@ -1,7 +1,8 @@
 // The work lines drawn by the GPU (docs/specs/overlay-lines.md): one instanced Mesh of shapes in
 // device pixels, as the bricks are drawn (board-bricks.ts). Each shape is a quad; its fragment
 // shader draws a rounded rectangle (a line inside its edge, a fill inside the line), an ellipse
-// (the halo of an ellipse, docs/specs/ellipse.md) or a segment from its distance to the edge, smoothed over one device pixel: corners round and smooth at any
+// (the halo of an ellipse, docs/specs/ellipse.md), a diamond (the halo of a diamond,
+// docs/specs/diamond-and-colours.md) or a segment from its distance to the edge, smoothed over one device pixel: corners round and smooth at any
 // size, without the renderer's antialiasing, which is off. The shapes are written into one
 // Float32Array, kept and grown by doubling, and sent to the GPU only when they changed.
 import {
@@ -25,6 +26,7 @@ const BYTES = FLOATS * 4;
 const ROUNDED = 0;
 const SEGMENT = 1;
 const ELLIPSE = 2;
+const DIAMOND = 3;
 
 // The quad's corners and triangles
 const QUAD_CORNERS = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
@@ -90,6 +92,17 @@ float ellipse(vec2 p, vec2 h) {
   return k0 < 1e-4 ? -min(h.x, h.y) : k0 * (k0 - 1.0) / k1;
 }
 
+// The signed distance from p to the diamond of half diagonals h centred on 0, its corners rounded
+// by r (as board-bricks.ts draws a diamond)
+float diamond(vec2 p, vec2 h, float r) {
+  vec2 s = h * (1.0 - r / (h.x * h.y / length(h)));
+  vec2 q = abs(p);
+  vec2 b = s - 2.0 * q;
+  float t = clamp((b.x * s.x - b.y * s.y) / dot(s, s), -1.0, 1.0);
+  float d = length(q - 0.5 * s * vec2(1.0 - t, 1.0 + t));
+  return d * sign(q.x * s.y + q.y * s.x - s.x * s.y) - r;
+}
+
 // The distance from p to the segment from a to b
 float segment(vec2 p, vec2 a, vec2 b) {
   vec2 ab = b - a;
@@ -108,7 +121,14 @@ void main() {
     vec2 half_ = (vBox.zw - vBox.xy) * 0.5;
     float radius = min(vShape.x, min(half_.x, half_.y));
     vec2 p = vPixel - (vBox.xy + half_);
-    float d = vShape.z > 1.5 ? ellipse(p, max(half_, 0.5)) : roundedBox(p, half_, radius);
+    // A diamond's line lies outside the diamond inscribed in the box shrunk by the line, the same
+    // width all round, as a halo hugs the brick's outline
+    vec2 inside = max(half_ - line, 0.5);
+    float d = vShape.z > 2.5
+      ? diamond(p, inside, clamp(vShape.x - line, 0.0, 0.25 * min(inside.x, inside.y))) - line
+      : vShape.z > 1.5
+      ? ellipse(p, max(half_, 0.5))
+      : roundedBox(p, half_, radius);
     // The share of the pixel inside the shape, and inside its line's inner edge
     float outer = clamp(0.5 - d, 0.0, 1.0);
     float inner = line > 0.0 ? clamp(0.5 - (d + line), 0.0, 1.0) : outer;
@@ -208,6 +228,19 @@ export class OverlayShapes {
    */
   ellipse(box: DeviceBox, line: number, stroke: Rgba, fill: Rgba): void {
     this.write(box.x0, box.y0, box.x1, box.y1, 0, line, ELLIPSE, stroke, fill);
+  }
+
+  /**
+   * diamond
+   *
+   * Args:
+   *   - box:    the brick's box grown by `line` all round, in device pixels
+   *   - radius: the brick's corners plus `line`, in device pixels
+   *   - line:   the width of its line, outside the brick's diamond, in device pixels (0: none)
+   *   - stroke, fill: the line's colour, and the fill's inside it
+   */
+  diamond(box: DeviceBox, radius: number, line: number, stroke: Rgba, fill: Rgba): void {
+    this.write(box.x0, box.y0, box.x1, box.y1, radius, line, DIAMOND, stroke, fill);
   }
 
   /**

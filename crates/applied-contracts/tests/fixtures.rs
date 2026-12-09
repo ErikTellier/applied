@@ -76,6 +76,7 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 text_size: small(&row["textSize"]),
                 shape: small(&row["shape"]),
                 hand_sized: small(&row["handSized"]),
+                color: small(&row["color"]),
                 text: row["text"].as_str().unwrap().to_owned(),
             });
         }
@@ -143,6 +144,7 @@ fn encodes_each_arrows_snapshot_to_the_bytes_recorded() {
                 text: arrow["text"].as_str().unwrap().to_owned(),
                 text_size: small(&arrow["textSize"]),
                 label_at: number(&arrow["labelAt"]),
+                color: small(&arrow["color"]),
             })
             .collect();
 
@@ -177,7 +179,7 @@ fn change_json(change: &BoardChange) -> Value {
                 "width": json_number(brick.width), "height": json_number(brick.height),
                 "fill": brick.fill, "border": brick.border, "dashed": brick.dashed,
                 "text": brick.text, "textSize": brick.text_size, "shape": brick.shape,
-                "handSized": brick.hand_sized,
+                "handSized": brick.hand_sized, "color": brick.color,
             },
         }),
         BoardChange::UpdateBrick { id, fields } => {
@@ -198,6 +200,7 @@ fn change_json(change: &BoardChange) -> Value {
             put("textSize", fields.text_size.map(|v| json!(v)));
             put("shape", fields.shape.map(|v| json!(v)));
             put("handSized", fields.hand_sized.map(|v| json!(v)));
+            put("color", fields.color.map(|v| json!(v)));
 
             json!({ "op": "update", "id": id, "fields": patch })
         }
@@ -210,7 +213,7 @@ fn change_json(change: &BoardChange) -> Value {
                 "start": end(&arrow.start), "end": end(&arrow.end), "width": arrow.width,
                 "dashed": arrow.dashed, "heads": arrow.heads, "bends": bends(&arrow.bends),
                 "text": arrow.text, "textSize": arrow.text_size,
-                "labelAt": json_number(arrow.label_at),
+                "labelAt": json_number(arrow.label_at), "color": arrow.color,
             },
         }),
         BoardChange::UpdateArrow { id, fields } => {
@@ -229,6 +232,7 @@ fn change_json(change: &BoardChange) -> Value {
             put("text", fields.text.as_ref().map(|v| json!(v)));
             put("textSize", fields.text_size.map(|v| json!(v)));
             put("labelAt", fields.label_at.map(json_number));
+            put("color", fields.color.map(|v| json!(v)));
 
             json!({ "op": "update", "kind": "arrow", "id": id, "fields": patch })
         }

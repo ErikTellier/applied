@@ -4,9 +4,11 @@
 // smooths it over one screen pixel, so a text is sharp at any zoom and clean when small. Each
 // glyph sits just in front of its brick in the depth buffer and is tested against it
 // (depth.ts): it shows where its brick is on top, and is hidden where a later brick covers it.
-// The text's colour is a uniform. The arrows' labels (docs/specs/arrow-text.md) are drawn by the
-// same program in the line's ink, over every brick as their arrows are: not depth-tested.
-import { BRICK_TEXT_COLOR } from '@applied/contracts/brick';
+// Each glyph carries its brick's or its arrow's colour (docs/specs/diamond-and-colours.md) in its
+// u0, whole steps of COLOR_STEP above the atlas's coordinate (text-glyphs.ts); a mesh draws it
+// from the texts' shades, from the lines' colours, or in one colour of its own. The arrows' labels
+// (docs/specs/arrow-text.md) are drawn by the same program in their lines' colours, over every
+// brick as their arrows are: not depth-tested.
 import {
   Buffer,
   BufferUsage,
@@ -19,7 +21,8 @@ import {
   UniformGroup,
 } from 'pixi.js';
 import { DEPTH_GLSL } from './depth.js';
-import { GLYPH_FLOATS } from './text-glyphs.js';
+import { PALETTES_GLSL } from './palette-glsl.js';
+import { COLOR_STEP, GLYPH_FLOATS } from './text-glyphs.js';
 
 // The quad's corners (a unit square) and its two triangles
 const QUAD_CORNERS = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
@@ -36,12 +39,23 @@ in float aRank;
 uniform mat3 uProjectionMatrix;
 uniform mat3 uWorldTransformMatrix;
 uniform mat3 uTransformMatrix;
+// Where a glyph's colour comes from: 0 the texts' shades, 1 the lines' colours, 2 uColor
+uniform float uPalette;
+uniform vec3 uColor;
 
 ${DEPTH_GLSL}
 
+${PALETTES_GLSL}
+
 out vec2 vUv;
+flat out vec3 vInk;
 
 void main() {
+  // The colour's index, whole steps above u0 (which lies within the atlas, from 0 to 1)
+  float color = floor(aUv.x / ${COLOR_STEP.toFixed(1)});
+  vec4 uv = vec4(aUv.x - color * ${COLOR_STEP.toFixed(1)}, aUv.yzw);
+  int index = int(color + 0.5) & 7;
+  vInk = uPalette < 0.5 ? TEXT_COLORS[index] : (uPalette < 1.5 ? COLORS[index] : uColor);
   mat3 model = uWorldTransformMatrix * uTransformMatrix;
   vec2 corner = aGlyph.xy + aPosition * aGlyph.zw;
   gl_Position = vec4(
@@ -49,7 +63,7 @@ void main() {
     textDepth(aRank),
     1.0
   );
-  vUv = mix(aUv.xy, aUv.zw, aPosition);
+  vUv = mix(uv.xy, uv.zw, aPosition);
 }
 `;
 
@@ -58,9 +72,9 @@ const FRAGMENT = /* glsl */ `#version 300 es
 precision highp float;
 
 in vec2 vUv;
+flat in vec3 vInk;
 
 uniform sampler2D uAtlas;
-uniform vec3 uColor;
 
 out vec4 finalColor;
 
@@ -76,14 +90,15 @@ void main() {
     discard;
   }
 
-  finalColor = vec4(uColor * coverage, coverage);
+  finalColor = vec4(vInk * coverage, coverage);
 }
 `;
 
 /**
  * GlyphsKit
  *
- * Usage:  what every glyph mesh shares: the program, the quad's buffers, the text's colour.
+ * Usage:  what every glyph mesh shares: the program, the quad's buffers, where the colours come
+ * from.
  */
 export interface GlyphsKit {
   program: GlProgram;
@@ -98,37 +113,47 @@ export interface GlyphsKit {
  * Returns: the program and the quad, built once for the whole board
  */
 export function createGlyphsKit(): GlyphsKit {
-  const colour = [
-    ((BRICK_TEXT_COLOR >>> 16) & 0xff) / 255,
-    ((BRICK_TEXT_COLOR >>> 8) & 0xff) / 255,
-    (BRICK_TEXT_COLOR & 0xff) / 255,
-  ];
-
   return {
     program: GlProgram.from({ vertex: VERTEX, fragment: FRAGMENT }),
     corners: new Buffer({ data: QUAD_CORNERS, usage: BufferUsage.VERTEX }),
     triangles: new Buffer({ data: QUAD_TRIANGLES, usage: BufferUsage.INDEX }),
-    colour: new UniformGroup({ uColor: { value: new Float32Array(colour), type: 'vec3<f32>' } }),
+    colour: colourGroup(0, 0),
   };
+}
+
+/**
+ * withLineColours
+ *
+ * Args:    kit: the shared program and quad
+ * Returns: the same program and quad drawing each glyph in its line's colour, not its text's
+ * shade (an arrow's label)
+ */
+export function withLineColours(kit: GlyphsKit): GlyphsKit {
+  return { ...kit, colour: colourGroup(1, 0) };
 }
 
 /**
  * withColour
  *
  * Args:    kit: the shared program and quad; color: a colour, 0xRRGGBB
- * Returns: the same program and quad drawing in that colour
+ * Returns: the same program and quad drawing every glyph in that colour
  */
 export function withColour(kit: GlyphsKit, color: number): GlyphsKit {
+  return { ...kit, colour: colourGroup(2, color) };
+}
+
+// The uniforms of a palette (0 texts, 1 lines, 2 the colour given), and of that colour
+function colourGroup(palette: number, color: number): UniformGroup {
   const colour = [
     ((color >>> 16) & 0xff) / 255,
     ((color >>> 8) & 0xff) / 255,
     (color & 0xff) / 255,
   ];
 
-  return {
-    ...kit,
-    colour: new UniformGroup({ uColor: { value: new Float32Array(colour), type: 'vec3<f32>' } }),
-  };
+  return new UniformGroup({
+    uPalette: { value: palette, type: 'f32' },
+    uColor: { value: new Float32Array(colour), type: 'vec3<f32>' },
+  });
 }
 
 /**

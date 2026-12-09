@@ -59,20 +59,20 @@ interface Screen {
   size: { width: number; height: number };
 }
 
-// The first brick with a thick solid border, a fill and a text of size M or more, CLEARANCE
+// The first brick with a thick solid border in Ink, a fill and a text of size M or more, CLEARANCE
 // units clear of every other, and the nearest place where it is clear of every other and of
 // itself, both within one screen at zoom 100 %
 async function brickToMove(): Promise<{ brick: Brick; to: Place }> {
   const [found] = await query<Brick & { to_x: number; to_y: number }>(
     `WITH RECURSIVE b AS (SELECT id, x, y,
                        width, height, fill, text,
-                       border, dashed, text_size, shape FROM brick),
+                       border, dashed, text_size, shape, color FROM brick),
           dxs(dx) AS (SELECT -1000 UNION ALL SELECT dx + 40 FROM dxs WHERE dx < 1000),
           dys(dy) AS (SELECT -480 UNION ALL SELECT dy + 40 FROM dys WHERE dy < 480),
           alone AS (
             SELECT b.* FROM b
              WHERE b.border = 2 AND NOT b.dashed AND b.text_size >= 1 AND b.width >= 160
-               AND b.shape = 0
+               AND b.shape = 0 AND b.color = 0
                AND b.text <> ''
                AND NOT EXISTS (
                  SELECT 1 FROM b o

@@ -1,10 +1,11 @@
 // The arrow (docs/specs/arrows.md, arrow-shaping.md, arrow-text.md) and its snapshot as the
-// server bakes it, byte for byte as packages/contracts/src/board.arrow.ts encodes version 3: a
+// server bakes it, byte for byte as packages/contracts/src/board.arrow.ts encodes version 4: a
 // header of 16 bytes ("ARW1", the version, the count, the bends of them all), then the ids, the
 // ends' bricks (u32, 0 when free), x0, y0, x1, y1, at0, at1 and the labels' places (f32), the
 // texts' offsets (u32, count + 1), every arrow's bends (f32 x, y), each arrow's number of bends
-// (u8), the flags (u8: sides, thick, dashed, heads) and the texts' sizes (u8), then the texts as
-// one block of UTF-8.
+// (u8), the flags (u8: sides, thick, dashed, heads) and the styles (u8: the text's size in bits
+// 0–1, the colour in bits 2–4, docs/specs/diamond-and-colours.md), then the texts as one block of
+// UTF-8. Version 3, the same layout with no colour, is read as arrows in Ink.
 
 /// The sides of a brick, by value: top, right, bottom, left.
 pub const SIDE_N: u8 = 0;
@@ -29,7 +30,9 @@ pub const MAX_BENDS: usize = 16;
 
 /// The snapshot's magic, version and sizes.
 pub const ARROWS_MAGIC: &[u8; 4] = b"ARW1";
-pub const ARROWS_VERSION: u32 = 3;
+pub const ARROWS_VERSION: u32 = 4;
+/// The version before the colours: the same layout, its colour bits always 0.
+pub const ARROWS_VERSION_BEFORE_COLORS: u32 = 3;
 pub const ARROWS_HEADER_BYTES: usize = 16;
 pub const ARROW_BYTES: usize = 47;
 pub const BEND_BYTES: usize = 8;
@@ -51,7 +54,8 @@ pub struct ArrowEnd<B = Option<u64>> {
 ///
 /// Usage:  an arrow's values: its ends, width, dash, heads and bends (x then y, empty for the
 /// computed route), and its label: its text (empty for none), the text's size and its place
-/// along the route (0 at the start to 1 at the end, by length).
+/// along the route (0 at the start to 1 at the end, by length); its colour, an index in
+/// BRICK_COLORS for its line, heads and label.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ArrowFields<B = Option<u64>> {
     pub start: ArrowEnd<B>,
@@ -63,6 +67,7 @@ pub struct ArrowFields<B = Option<u64>> {
     pub text: String,
     pub text_size: u8,
     pub label_at: f64,
+    pub color: u8,
 }
 
 /// ArrowsError
@@ -146,7 +151,7 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
         text_at += text.len();
         out[offsets_at + (i + 1) * 4..offsets_at + (i + 1) * 4 + 4]
             .copy_from_slice(&(text_at as u32).to_le_bytes());
-        out[sizes_at + i] = arrow.text_size;
+        out[sizes_at + i] = (arrow.text_size & 3) | ((arrow.color & 7) << 2);
 
         let bends = arrow.bends.len() >> 1;
 
@@ -175,12 +180,12 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
 
 /// decode_arrows
 ///
-/// Args:    bytes: a snapshot of version 3
+/// Args:    bytes: a snapshot of version 4 or 3
 /// Returns: its ids and arrows (the places as float32 read back); an error for other bytes
 pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), ArrowsError> {
     if bytes.len() < ARROWS_HEADER_BYTES
         || &bytes[0..4] != ARROWS_MAGIC
-        || u32_at(bytes, 4) != ARROWS_VERSION
+        || (u32_at(bytes, 4) != ARROWS_VERSION && u32_at(bytes, 4) != ARROWS_VERSION_BEFORE_COLORS)
     {
         return Err(ArrowsError("Not an arrows snapshot of this version".into()));
     }
@@ -263,8 +268,9 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
                 .map(|k| f32_at(bends_at + (bend * 2 + k) * 4))
                 .collect(),
             text: text.to_owned(),
-            text_size: bytes[sizes_at + i],
+            text_size: bytes[sizes_at + i] & 3,
             label_at: f32_at(column(9, i)),
+            color: (bytes[sizes_at + i] >> 2) & 7,
         });
         bend += bends;
     }
@@ -325,6 +331,7 @@ mod tests {
             text: "Requête".into(),
             text_size: 2,
             label_at: 0.25,
+            color: 5,
         }
     }
 

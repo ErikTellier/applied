@@ -69,6 +69,7 @@ const FIELDS: readonly (keyof BrickFields)[] = [
   'textSize',
   'shape',
   'handSized',
+  'color',
 ];
 
 const ARROW_FIELDS: readonly (keyof PageArrow)[] = [
@@ -81,6 +82,7 @@ const ARROW_FIELDS: readonly (keyof PageArrow)[] = [
   'text',
   'textSize',
   'labelAt',
+  'color',
 ];
 
 const isArrow = (state: State): state is PageArrow => 'start' in state;

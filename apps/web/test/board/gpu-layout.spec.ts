@@ -1,6 +1,13 @@
 // The GPU layout (criterion 2 of docs/specs/brick.md): each brick's position from its chunk's
-// origin, its size, fill and style as encoded, 20 bytes an instance, in the chunk's order.
-import { allocateBricks, BRICK_FILLS, type Bricks } from '@applied/contracts/brick';
+// origin, its size, fill, colour and style as encoded, 20 bytes an instance, in the chunk's order;
+// a point inside each shape (docs/specs/diamond-and-colours.md).
+import {
+  allocateBricks,
+  SHAPE_DIAMOND,
+  SHAPE_ELLIPSE,
+  SHAPE_RECTANGLE,
+  type Bricks,
+} from '@applied/contracts/brick';
 import {
   CELL_SIZE,
   CHUNK_SIZE,
@@ -9,7 +16,13 @@ import {
   encodeChunk,
   styleOf,
 } from '@applied/contracts/chunk';
-import { FILL_OFFSET, INSTANCE_BYTES, toGpuLayout } from '../../src/board/gpu-layout.js';
+import {
+  colorAt,
+  FILL_OFFSET,
+  holds,
+  INSTANCE_BYTES,
+  toGpuLayout,
+} from '../../src/board/gpu-layout.js';
 
 // A chunk encoded with ids 1, 2, 3… in its order
 const encode = (cx: number, cy: number, bricks: Bricks): ArrayBuffer =>
@@ -20,14 +33,14 @@ const encode = (cx: number, cy: number, bricks: Bricks): ArrayBuffer =>
     Array.from(bricks.x, (_, i) => i + 1),
   );
 
-// A brick: [x, y, width, height, fill, border, dashed, textSize]
-type Row = [number, number, number, number, number, number, number, number];
+// A brick: [x, y, width, height, fill, border, dashed, textSize, color]
+type Row = [number, number, number, number, number, number, number, number, number];
 
 // Bricks from rows, without text
 function bricksOf(rows: Row[]): Bricks {
   const bricks = allocateBricks(rows.length);
 
-  rows.forEach(([x, y, width, height, fill, border, dashed, textSize], i) => {
+  rows.forEach(([x, y, width, height, fill, border, dashed, textSize, color], i) => {
     bricks.x[i] = x;
     bricks.y[i] = y;
     bricks.width[i] = width;
@@ -36,12 +49,13 @@ function bricksOf(rows: Row[]): Bricks {
     bricks.border[i] = border;
     bricks.dashed[i] = dashed;
     bricks.textSize[i] = textSize;
+    bricks.color[i] = color;
   });
 
   return bricks;
 }
 
-// The instances of a layout, as [x, y, width, height, red, green, blue, style]
+// The instances of a layout, as [x, y, width, height, fill, colour, spare, style]
 function instances(buffer: ArrayBuffer): number[][] {
   const floats = new Float32Array(buffer);
   const bytes = new Uint8Array(buffer);
@@ -50,13 +64,6 @@ function instances(buffer: ArrayBuffer): number[][] {
     ...floats.subarray(i * 5, i * 5 + 4),
     ...bytes.subarray(i * INSTANCE_BYTES + FILL_OFFSET, (i + 1) * INSTANCE_BYTES),
   ]);
-}
-
-// A fill's colour as [red, green, blue]
-function rgb(fill: number): number[] {
-  const color = BRICK_FILLS[fill] ?? 0;
-
-  return [(color >>> 16) & 0xff, (color >>> 8) & 0xff, color & 0xff];
 }
 
 describe('toGpuLayout', () => {
@@ -73,8 +80,9 @@ describe('toGpuLayout', () => {
         1,
         0,
         1,
+        0,
       ],
-      [cx * CHUNK_SIZE, cy * CHUNK_SIZE, 40.03125, 2047, 7, 2, 1, 3],
+      [cx * CHUNK_SIZE, cy * CHUNK_SIZE, 40.03125, 2047, 7, 2, 1, 3, 6],
     ]);
     const chunk = decodeChunk(encode(cx, cy, bricks));
 
@@ -82,9 +90,10 @@ describe('toGpuLayout', () => {
 
     expect(layout.byteLength).toBe(2 * INSTANCE_BYTES);
     expect(instances(layout)).toEqual([
-      [3 * CELL_SIZE + 10.5, 7 * CELL_SIZE + 0.25, 176, 72, ...rgb(2), styleOf(1, 0, 1)],
-      [0, 0, 40.03125, 2047, ...rgb(7), styleOf(2, 1, 3)],
+      [3 * CELL_SIZE + 10.5, 7 * CELL_SIZE + 0.25, 176, 72, 2, 0, 0, styleOf(1, 0, 1)],
+      [0, 0, 40.03125, 2047, 7, 6, 0, styleOf(2, 1, 3)],
     ]);
+    expect(colorAt(new Uint8Array(layout), 1)).toBe(6);
   });
 
   it('gives the values the chunk decodes to, for a whole chunk', () => {
@@ -99,6 +108,7 @@ describe('toGpuLayout', () => {
       bricks.border[i] = i % 3;
       bricks.dashed[i] = i % 2;
       bricks.textSize[i] = i % 4;
+      bricks.color[i] = (i * 3) % 8;
     }
 
     const chunk = decodeChunk(encode(1, 2, bricks));
@@ -110,10 +120,30 @@ describe('toGpuLayout', () => {
         (decoded.y[i] ?? 0) - 2 * CHUNK_SIZE,
         decoded.width[i],
         decoded.height[i],
-        ...rgb(decoded.fill[i] ?? 0),
+        decoded.fill[i],
+        decoded.color[i],
+        0,
         styleOf(decoded.border[i] ?? 0, decoded.dashed[i] ?? 0, decoded.textSize[i] ?? 0),
       ]),
     );
+  });
+
+  it('holds a point in each shape: the box, the ellipse, the diamond', () => {
+    // A fifth in from the top-left corner: inside the box and the ellipse, outside the diamond
+    const quarter = [20, 12, 0, 0, 100, 60] as const;
+    expect(holds(...quarter, SHAPE_RECTANGLE)).toBe(true);
+    expect(holds(...quarter, SHAPE_ELLIPSE)).toBe(true);
+    expect(holds(...quarter, SHAPE_DIAMOND)).toBe(false);
+    // The diamond's corners and centre, its outline included
+    for (const [x, y] of [
+      [50, 0],
+      [100, 30],
+      [50, 60],
+      [0, 30],
+      [50, 30],
+    ] as const) {
+      expect(holds(x, y, 0, 0, 100, 60, SHAPE_DIAMOND)).toBe(true);
+    }
   });
 
   it('gives an empty layout for an empty chunk', () => {

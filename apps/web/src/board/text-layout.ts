@@ -10,6 +10,7 @@
 import {
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
+  SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_NOTE,
   TEXT_SIZES,
@@ -64,10 +65,11 @@ export interface TextLayout {
  *
  * Args:    shape: a brick's shape
  * Returns: the share of the brick's sides its text's box takes, the same centre: 1 for a
- * rectangle, 1/√2 for an ellipse (the largest rectangle of the same proportions inscribed in it)
+ * rectangle, 1/√2 for an ellipse, 1/2 for a diamond (the largest rectangle of the same
+ * proportions inscribed in each)
  */
 export function textBoxScale(shape: number): number {
-  return shape === SHAPE_ELLIPSE ? Math.SQRT1_2 : 1;
+  return shape === SHAPE_ELLIPSE ? Math.SQRT1_2 : shape === SHAPE_DIAMOND ? 0.5 : 1;
 }
 
 /**

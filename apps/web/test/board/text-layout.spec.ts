@@ -3,6 +3,7 @@
 import {
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
+  SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_NOTE,
 } from '@applied/contracts/brick';
@@ -185,6 +186,19 @@ describe('fitBox (docs/specs/note.md)', () => {
     expect(
       layoutText('Payment gateway', 1, box.width, box.height, measure, SHAPE_ELLIPSE).lines,
     ).toEqual(['Payment gateway']);
+  });
+
+  it('fits a diamond by its text box, half its width and height', () => {
+    const box = fitBox('Approved?', 1, 200, 120, measure, SHAPE_DIAMOND);
+
+    expect(box.width).toBeGreaterThanOrEqual(2 * (9 * 7 + 2 * TEXT_PADDING));
+    expect(layoutText('Approved?', 1, box.width, box.height, measure, SHAPE_DIAMOND).lines).toEqual(
+      ['Approved?'],
+    );
+    // The same text needs a larger diamond than ellipse
+    expect(fitBox('Approved?', 1, 40, 40, measure, SHAPE_DIAMOND).width).toBeGreaterThan(
+      fitBox('Approved?', 1, 40, 40, measure, SHAPE_ELLIPSE).width,
+    );
   });
 
   it('keeps a note’s width, but for a word wider than it, and grows it downward', () => {

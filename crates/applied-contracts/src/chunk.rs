@@ -1,12 +1,13 @@
 // A chunk of the board as the server bakes it (docs/specs/brick.md, Baked assets), byte for byte
 // as packages/contracts/src/board.chunk.ts encodes it: a header of 20 bytes ("BRK1", the version,
 // the count, cx, cy), the ids' differences (u32), x, y, width, height (u16, 1/32 unit), the texts'
-// offsets (u32, count + 1), cell, fill, style (u8), then the texts in UTF-8. Decoded too, for the
+// offsets (u32, count + 1), cell, paint (the fill in bits 0–2, the colour in bits 3–5,
+// docs/specs/diamond-and-colours.md), style (u8), then the texts in UTF-8. Decoded too, for the
 // tests.
 
 use crate::brick::{
-    BORDER_WIDTHS, BRICK_FILLS, Bricks, MAX_BRICK_SIDE, MAX_SHAPE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE,
-    TEXT_SIZES,
+    BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks, MAX_BRICK_SIDE, MAX_SHAPE, MAX_TEXT_LENGTH,
+    MIN_BRICK_SIDE, TEXT_SIZES,
 };
 use crate::numbers::js_round;
 
@@ -14,7 +15,11 @@ use crate::numbers::js_round;
 pub const CHUNK_MAGIC: &[u8; 4] = b"BRK1";
 
 /// The version of the format.
-pub const CHUNK_VERSION: u32 = 5;
+pub const CHUNK_VERSION: u32 = 6;
+
+/// The version before the colours (docs/specs/diamond-and-colours.md): the same layout, its paint
+/// bits 3–5 always 0, read as version 6 of bricks in Ink.
+pub const CHUNK_VERSION_BEFORE_COLORS: u32 = 5;
 
 /// The version before the bricks sized by hand (docs/specs/note.md): the same layout, its bit 7
 /// always 0, read as version 5 of bricks that follow their text.
@@ -78,6 +83,14 @@ pub fn chunk_of(x: f64, y: f64) -> (i64, i64) {
 /// Returns: the cell holding it along that axis
 pub fn cell_of(v: f64) -> i64 {
     (v / CELL_SIZE).floor() as i64
+}
+
+/// paint_of
+///
+/// Args:    fill, color: a brick's indices in BRICK_FILLS and BRICK_COLORS
+/// Returns: them packed in the chunk's `fill` byte: the fill in bits 0–2, the colour in bits 3–5
+pub fn paint_of(fill: u8, color: u8) -> u8 {
+    (fill & 0b111) | ((color & 0b111) << 3)
 }
 
 /// style_of
@@ -146,6 +159,7 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         let x = steps(f64::from(bricks.x[i]), origin_x, i)?;
         let y = steps(f64::from(bricks.y[i]), origin_y, i)?;
         let fill = bricks.fill[i];
+        let color = bricks.color[i];
         let border = bricks.border[i];
         let dashed = bricks.dashed[i];
         let text_size = bricks.text_size[i];
@@ -153,11 +167,12 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         let hand_sized = bricks.hand_sized[i];
 
         if usize::from(fill) >= BRICK_FILLS.len()
+            || usize::from(color) >= BRICK_COLORS.len()
             || usize::from(border) >= BORDER_WIDTHS.len()
             || dashed > 1
         {
             return Err(ChunkError(format!(
-                "Brick {i}: no such fill, border or dash."
+                "Brick {i}: no such fill, colour, border or dash."
             )));
         }
 
@@ -184,7 +199,7 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
             side(f64::from(bricks.height[i]), i)?,
         );
         out[narrow(0) + i] = ((y >> CELL_BITS) * CHUNK_CELLS as u32 + (x >> CELL_BITS)) as u8;
-        out[narrow(1) + i] = fill;
+        out[narrow(1) + i] = paint_of(fill, color);
         out[narrow(2) + i] = style_of(border, dashed, text_size, shape, hand_sized);
         put_u32(&mut out, offsets_at + i * 4, offset as u32);
         let text = bricks.text[i].as_bytes();
@@ -221,6 +236,7 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
     let version = get_u32(bytes, 4);
 
     if version != CHUNK_VERSION
+        && version != CHUNK_VERSION_BEFORE_COLORS
         && version != CHUNK_VERSION_BEFORE_HAND_SIZED
         && version != CHUNK_VERSION_BEFORE_SHAPES
     {
@@ -272,7 +288,9 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         bricks
             .height
             .push((f64::from(get_u16(bytes, wide(3) + i * 2)) * CHUNK_STEP) as f32);
-        bricks.fill.push(bytes[narrow(1) + i]);
+        let paint = bytes[narrow(1) + i];
+        bricks.fill.push(paint & 0b111);
+        bricks.color.push((paint >> 3) & 0b111);
         bricks.border.push(style & 0b11);
         bricks.dashed.push((style >> 2) & 1);
         bricks.text_size.push((style >> 3) & 0b11);
@@ -349,6 +367,7 @@ mod tests {
             width: 160.0,
             height: 80.0,
             fill: 2,
+            color: 6,
             border: 1,
             dashed: 1,
             text_size: 3,
@@ -362,10 +381,11 @@ mod tests {
             width: 40.0,
             height: 2047.0,
             fill: 7,
+            color: 0,
             border: 0,
             dashed: 0,
             text_size: 0,
-            shape: 2,
+            shape: 3,
             hand_sized: 0,
             text: String::new(),
         });

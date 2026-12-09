@@ -39,8 +39,12 @@ describe('parseChanges', () => {
     });
 
     expect(changes).toEqual([
-      // A create without a shape makes a rectangle that follows its text
-      { op: 'create', ref: 'a', brick: { ...brick, x: 100, shape: 0, handSized: false } },
+      // A create without a shape makes a rectangle in Ink that follows its text
+      {
+        op: 'create',
+        ref: 'a',
+        brick: { ...brick, x: 100, shape: 0, handSized: false, color: 0 },
+      },
       { op: 'update', id: 7, fields: { width: 2047, text: '' } },
       { op: 'delete', id: 8 },
     ]);

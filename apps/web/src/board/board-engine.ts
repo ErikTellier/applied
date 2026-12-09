@@ -7,7 +7,12 @@
 // the zoom menu's commands: zoom on the selection, the interface hidden (docs/specs/zoom-menu.md);
 // the arrows and lines drawn with the A and L tools (docs/specs/arrows.md).
 import { HEAD_END } from '@applied/contracts/arrow';
-import { SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_RECTANGLE } from '@applied/contracts/brick';
+import {
+  SHAPE_DIAMOND,
+  SHAPE_ELLIPSE,
+  SHAPE_NOTE,
+  SHAPE_RECTANGLE,
+} from '@applied/contracts/brick';
 import { attachControls, type KeyInput } from './board-controls.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
 import { BoardRenderer, boundsOf, type RenderStats } from './board-renderer.js';
@@ -54,16 +59,23 @@ const TOOL_KEYS: Record<string, Tool> = {
   h: 'hand',
   r: 'rectangle',
   o: 'ellipse',
+  d: 'diamond',
   n: 'note',
   a: 'arrow',
   l: 'line',
 };
 
-// Whether a tool draws a brick (a rectangle, an ellipse or a note), and which shape
+// Whether a tool draws a brick (a rectangle, an ellipse, a diamond or a note), and which shape
 const drawsBricks = (tool: Tool): boolean =>
-  tool === 'rectangle' || tool === 'ellipse' || tool === 'note';
+  tool === 'rectangle' || tool === 'ellipse' || tool === 'diamond' || tool === 'note';
 const shapeOf = (tool: Tool): number =>
-  tool === 'ellipse' ? SHAPE_ELLIPSE : tool === 'note' ? SHAPE_NOTE : SHAPE_RECTANGLE;
+  tool === 'ellipse'
+    ? SHAPE_ELLIPSE
+    : tool === 'diamond'
+      ? SHAPE_DIAMOND
+      : tool === 'note'
+        ? SHAPE_NOTE
+        : SHAPE_RECTANGLE;
 
 // Whether a tool draws an arrow or a line
 const drawsArrows = (tool: Tool): boolean => tool === 'arrow' || tool === 'line';
@@ -214,7 +226,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const bricks = picked();
     inspector.set(
       bricks.length > 0
-        ? inspectorStateOf(bricks.map((brick) => brick.fields))
+        ? inspectorStateOf(
+            bricks.map((brick) => brick.fields),
+            pickedArrows().map((arrow) => arrow.fields),
+          )
         : arrowInspectorStateOf(pickedArrows().map((arrow) => arrow.fields)),
     );
   };
@@ -298,14 +313,20 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   const edit = (property: InspectorProperty, value: number | boolean): void => {
-    // The bricks' properties set the bricks, the arrows' the arrows
+    // The bricks' properties set the bricks, the arrows' the arrows, the colour both
     const changes: EditChange[] =
-      property === 'fill' ||
-      property === 'border' ||
-      property === 'dashed' ||
-      property === 'textSize'
-        ? inspectorEdits(picked(), property, value, renderer.measure)
-        : arrowInspectorEdits(pickedArrows(), property, value);
+      property === 'color'
+        ? [
+            ...inspectorEdits(picked(), property, value, renderer.measure),
+            ...arrowInspectorEdits(pickedArrows(), property, value),
+          ]
+        : property === 'fill' ||
+            property === 'border' ||
+            property === 'dashed' ||
+            property === 'textSize' ||
+            property === 'shape'
+          ? inspectorEdits(picked(), property, value, renderer.measure)
+          : arrowInspectorEdits(pickedArrows(), property, value);
 
     if (changes.length > 0) {
       history.apply(changes);

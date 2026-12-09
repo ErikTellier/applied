@@ -28,6 +28,7 @@ const anchored: ArrowFields = {
   text: 'HTTPS é',
   textSize: 2,
   labelAt: 0.25,
+  color: 6,
 };
 
 const free: ArrowFields = {
@@ -40,6 +41,7 @@ const free: ArrowFields = {
   text: '',
   textSize: ARROW_TEXT_SIZE,
   labelAt: LABEL_MIDDLE,
+  color: 0,
 };
 
 // The path of the error a batch throws, or undefined when it passes

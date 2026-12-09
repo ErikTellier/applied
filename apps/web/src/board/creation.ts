@@ -1,15 +1,18 @@
 // A brick drawn with the Rectangle tool (docs/specs/interface-shell.md, Key functionality 4), the
-// Ellipse tool (docs/specs/ellipse.md) or the Note tool (docs/specs/note.md): a press and a release
-// within 3 px make a brick of 176 × 72 units (an ellipse 160 × 100, so its inscribed text holds a
-// line or two; a note 200 × 200) centred on the point; a drag beyond 3 px draws it from the press
-// to the pointer, in any direction, its sides from 40 to 2 047 units. White, a thin solid border,
-// an empty text of size M (a note yellow, borderless, its text of size L). Shown while dragging as
+// Ellipse tool (docs/specs/ellipse.md), the Diamond tool (docs/specs/diamond-and-colours.md) or the
+// Note tool (docs/specs/note.md): a press and a release within 3 px make a brick of 176 × 72 units
+// (an ellipse 160 × 100, so its inscribed text holds a line or two; a diamond 200 × 120, for the
+// same reason; a note 200 × 200) centred on the point; a drag beyond 3 px draws it from the press
+// to the pointer, in any direction, its sides from 40 to 2 047 units. White, a thin solid border in
+// Ink, an empty text of size M (a note yellow, borderless, its text of size L). Shown while dragging as
 // the brick it will be; created at the release, following its text.
 import {
   BORDER_NONE,
   BORDER_THIN,
+  COLOR_INK,
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
+  SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_NOTE,
   SHAPE_RECTANGLE,
@@ -25,6 +28,10 @@ export const CLICK_HEIGHT = 72;
 /** An ellipse made by a click: its width and height, in board units. */
 export const ELLIPSE_CLICK_WIDTH = 160;
 export const ELLIPSE_CLICK_HEIGHT = 100;
+
+/** A diamond made by a click: its width and height, in board units. */
+export const DIAMOND_CLICK_WIDTH = 200;
+export const DIAMOND_CLICK_HEIGHT = 120;
 
 /** A note made by a click: its side, in board units (docs/specs/note.md). */
 export const NOTE_CLICK_SIDE = 200;
@@ -44,7 +51,7 @@ const NOTE_TEXT_SIZE = 2;
  *   - from:    the press, on the board
  *   - to:      the pointer, on the board
  *   - dragged: whether it went beyond the drag threshold
- *   - shape:   SHAPE_RECTANGLE, SHAPE_ELLIPSE or SHAPE_NOTE
+ *   - shape:   SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_NOTE or SHAPE_DIAMOND
  * Returns: the brick to create: centred on `from` at the click's size, or spanning from `from`
  * to `to` (its sides kept from 40 to 2 047 units, grown away from the press)
  */
@@ -57,6 +64,7 @@ export function newBrick(
   const note = shape === SHAPE_NOTE;
   const style = {
     fill: note ? NOTE_FILL : NEW_FILL,
+    color: COLOR_INK,
     border: note ? BORDER_NONE : BORDER_THIN,
     dashed: false,
     text: '',
@@ -66,9 +74,14 @@ export function newBrick(
   };
 
   if (!dragged) {
-    const ellipse = shape === SHAPE_ELLIPSE;
-    const width = ellipse ? ELLIPSE_CLICK_WIDTH : note ? NOTE_CLICK_SIDE : CLICK_WIDTH;
-    const height = ellipse ? ELLIPSE_CLICK_HEIGHT : note ? NOTE_CLICK_SIDE : CLICK_HEIGHT;
+    const [width, height] =
+      shape === SHAPE_ELLIPSE
+        ? [ELLIPSE_CLICK_WIDTH, ELLIPSE_CLICK_HEIGHT]
+        : shape === SHAPE_DIAMOND
+          ? [DIAMOND_CLICK_WIDTH, DIAMOND_CLICK_HEIGHT]
+          : note
+            ? [NOTE_CLICK_SIDE, NOTE_CLICK_SIDE]
+            : [CLICK_WIDTH, CLICK_HEIGHT];
 
     return { x: from.x - width / 2, y: from.y - height / 2, width, height, ...style };
   }

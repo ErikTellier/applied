@@ -53,7 +53,7 @@ its window with Playwright's `chromium.connectOverCDP` after setting
 ## Fill the board
 
 `pnpm seed --count <n> [--arrows <m>] [--seed <s>]` replaces **the development board** with n
-generated bricks (up to 1 000 000), a fifth of them ellipses and a tenth notes, and m arrows between neighbours (n / 10
+generated bricks (up to 1 000 000), a fifth of them ellipses, a tenth diamonds and a tenth notes, about a fifth in a colour other than Ink, and m arrows between neighbours (n / 10
 when not given), a quarter of them lines and a tenth with a label. The same n and s always give the same board. This erases what is on the dev
 board, including anything the user drew, so ask first unless the user asked for it. Reload the
 page afterwards.

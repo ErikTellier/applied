@@ -14,6 +14,7 @@ type Row = Record<
   | 'width'
   | 'height'
   | 'fill'
+  | 'color'
   | 'border'
   | 'dashed'
   | 'textSize'
@@ -63,6 +64,7 @@ describe('the shared fixtures', () => {
           'textSize',
           'shape',
           'handSized',
+          'color',
         ] as const) {
           bricks[key][i] = row[key];
         }

@@ -5,7 +5,8 @@
 // repeat, and the preview atlas is one row at most. The note's migration rebuilds the brick table
 // keeping its rows, its index and its ids (docs/specs/note.md); the label's migration gives every
 // arrow there an empty label at the middle and holds a label within its limits
-// (docs/specs/arrow-text.md). Then the server's start: a new file migrated
+// (docs/specs/arrow-text.md). The colours' migration rebuilds it again for the diamond, every
+// brick and arrow there in Ink (docs/specs/diamond-and-colours.md). Then the server's start: a new file migrated
 // and given an empty board, a file opened again kept as it was.
 
 mod common;
@@ -143,8 +144,9 @@ fn keeps_within_a_bricks_limits() {
             ("dashed", "1"),
             ("text", "(SELECT replace(printf('%.500c', 'x'), 'x', 'é'))"),
             ("text_size", "3"),
-            ("shape", "2"),
+            ("shape", "3"),
             ("hand_sized", "1"),
+            ("color", "7"),
             ("cell_x", "0"),
             ("cell_y", "0"),
         ];
@@ -179,8 +181,9 @@ fn keeps_within_a_bricks_limits() {
         ("dashed", "2", "dashed IN (0, 1)"),
         ("text", "printf('%.501c', 'a')", "length(text) <= 500"),
         ("text_size", "-1", "text_size BETWEEN 0 AND 3"),
-        ("shape", "3", "shape IN (0, 1, 2)"),
+        ("shape", "4", "shape BETWEEN 0 AND 3"),
         ("hand_sized", "2", "hand_sized IN (0, 1)"),
+        ("color", "8", "color BETWEEN 0 AND 7"),
     ] {
         let message = refused(&connection, &insert(column, value));
         assert!(message.contains(check), "{column}: {message}");
@@ -416,4 +419,82 @@ fn gives_the_arrows_there_an_empty_label_at_the_middle_and_keeps_a_label_within_
     ] {
         assert!(refused(&connection, sql).contains("CHECK"), "{sql}");
     }
+}
+
+#[test]
+fn rebuilds_the_brick_table_for_the_diamond_every_brick_and_arrow_there_in_ink() {
+    let board = TempBoard::new();
+    let mut connection = board.connect();
+    // The board as it was before the colours: two bricks, a note sized by hand and a rectangle
+    // deleted, one arrow, and a brick's change logged
+    let before = migrations_before("20261215000000_diamond_and_colours.sql");
+    migrate_with(&mut connection, before).expect("migrated before the colours");
+    for (x, shape, hand_sized) in [(0, 2, 1), (100, 0, 0)] {
+        connection
+            .execute(
+                "INSERT INTO brick (x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, cell_x, cell_y)
+                 VALUES (?1, 0, 40, 40, 4, 0, 0, 'Avant', 1, ?2, ?3, 0, 0)",
+                [x, shape, hand_sized],
+            )
+            .expect("a brick");
+    }
+    connection
+        .execute("DELETE FROM brick WHERE id = 2", [])
+        .expect("deleted");
+    connection
+        .execute(
+            "INSERT INTO arrow (start_side, start_at, start_x, start_y, end_side, end_at, end_x, end_y, width, dashed, heads)
+             VALUES (1, 0.5, 0, 0, 3, 0.5, 300, 0, 1, 0, 2)",
+            [],
+        )
+        .expect("an arrow");
+    connection
+        .execute(
+            "INSERT INTO brick_change (seq, brick_id, op, x) VALUES (1, 1, 0, 0)",
+            [],
+        )
+        .expect("a change");
+
+    migrate(&mut connection).expect("migrated");
+
+    let rows: Vec<(i64, i64, i64, i64)> = connection
+        .prepare("SELECT id, shape, hand_sized, color FROM brick ORDER BY id")
+        .expect("prepare")
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .expect("query")
+        .collect::<Result<_, _>>()
+        .expect("rows");
+    assert_eq!(rows, [(1, 2, 1, 0)]);
+    let arrow: i64 = connection
+        .query_row("SELECT color FROM arrow WHERE id = 1", [], |row| row.get(0))
+        .expect("the arrow");
+    assert_eq!(arrow, 0);
+    let logged: Option<i64> = connection
+        .query_row("SELECT color FROM brick_change WHERE seq = 1", [], |row| {
+            row.get(0)
+        })
+        .expect("the change");
+    assert_eq!(logged, None);
+    let index: i64 = connection
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'brick_cell_idx' AND tbl_name = 'brick'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("index");
+    assert_eq!(index, 1);
+
+    // A red diamond is accepted, and the deleted brick's id is not given again
+    let id: i64 = connection
+        .query_row(
+            "INSERT INTO brick (x, y, width, height, fill, border, dashed, text, text_size, shape, color, cell_x, cell_y)
+             VALUES (0, 0, 200, 120, 6, 2, 0, 'OK?', 1, 3, 6, 0, 0) RETURNING id",
+            [],
+            |row| row.get(0),
+        )
+        .expect("a diamond");
+    assert_eq!(id, 3);
+    assert!(refused(&connection, "UPDATE arrow SET color = 8 WHERE id = 1").contains("CHECK"));
 }

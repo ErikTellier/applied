@@ -18,10 +18,10 @@ use crate::db::{DbError, next_value};
 
 /// The columns of an arrow, in the order they are written and read.
 pub const ARROW_COLUMNS: &str = "start_brick, start_side, start_at, start_x, start_y, end_brick, end_side, end_at, \
-     end_x, end_y, width, dashed, heads, bends, text, text_size, label_at";
+     end_x, end_y, width, dashed, heads, bends, text, text_size, label_at, color";
 
 // The number of ARROW_COLUMNS
-const ARROW_COLUMN_COUNT: usize = 17;
+const ARROW_COLUMN_COUNT: usize = 18;
 
 // The placeholders ?first to ?(first + count - 1), for an INSERT's VALUES
 fn placeholders(first: usize, count: usize) -> String {
@@ -73,6 +73,7 @@ pub fn save_arrow_create(
         text: arrow.text.clone(),
         text_size: arrow.text_size,
         label_at: arrow.label_at,
+        color: arrow.color,
     };
     let id: i64 = connection.query_row(
         &format!(
@@ -138,6 +139,10 @@ pub fn save_arrow_update(
 
     if let Some(label_at) = fields.label_at {
         set("label_at", f32_stored(label_at).into());
+    }
+
+    if let Some(color) = fields.color {
+        set("color", i64::from(color).into());
     }
 
     let arrow = connection.query_row(
@@ -322,6 +327,8 @@ pub fn fields_of(row: &Row, first: usize) -> rusqlite::Result<ArrowFields> {
         label_at: row
             .get::<_, Option<f64>>(first + 16)?
             .map_or(LABEL_MIDDLE, f32_value),
+        // A change logged before the colours is in Ink
+        color: small(17)?,
     })
 }
 
@@ -411,6 +418,7 @@ fn values_of(arrow: &ArrowFields) -> Vec<rusqlite::types::Value> {
         arrow.text.clone().into(),
         i64::from(arrow.text_size).into(),
         f32_stored(arrow.label_at).into(),
+        i64::from(arrow.color).into(),
     ]
 }
 

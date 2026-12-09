@@ -6,7 +6,7 @@
 // at every frame, its styles written only when they change. On an arrow (docs/specs/arrow-text.md)
 // it is the label's box, centred on its place on the route, as wide as the label's lines and the
 // caret, in the line's ink.
-import { BRICK_BORDER_COLOR, BRICK_TEXT_COLOR } from '@applied/contracts/brick';
+import { BRICK_COLORS, BRICK_TEXT_COLOR, BRICK_TEXT_COLORS } from '@applied/contracts/brick';
 import { isArrowKey, type ArrowStore } from './arrows.js';
 import { boardToScreen, type View, type Viewport } from './camera.js';
 import type { Selection, SelectionEditor } from './selection.js';
@@ -158,7 +158,9 @@ export class TextEditor {
     field.className = 'brick-text-field';
     field.spellcheck = false;
     field.value = fields.text;
-    const color = arrow ? BRICK_BORDER_COLOR : BRICK_TEXT_COLOR;
+    // A label in its line's colour, a brick's text in its colour's text shade
+    // (docs/specs/diamond-and-colours.md)
+    const color = (arrow ? BRICK_COLORS : BRICK_TEXT_COLORS)[fields.color] ?? BRICK_TEXT_COLOR;
     field.style.color = `#${color.toString(16).padStart(6, '0')}`;
     field.addEventListener('input', this.onInput);
     field.addEventListener('keydown', this.onKeyDown);

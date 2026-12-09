@@ -5,7 +5,6 @@
 // ranks after every baked brick, in the order it came in. This is the layer's bookkeeping, on the
 // CPU: the renderer sends its buffer and the chunks it touched to the GPU (board-renderer.ts).
 import type { BrickFields } from '@applied/contracts/change';
-import { BRICK_FILLS } from '@applied/contracts/brick';
 import { CHUNK_SIZE, styleOf, styleParts } from '@applied/contracts/chunk';
 import { LIVE_INSTANCE_BYTES } from './board-bricks.js';
 import { textAt, type TextBlock } from './chunk-load.js';
@@ -170,10 +169,6 @@ export class LiveLayer {
       const bytes = new Uint8Array(chunk.instances);
       const at = index * CHUNK_FLOATS;
       const hidden = this.byId.get(id)?.hidden;
-      const color =
-        ((bytes[at * 4 + FILL_OFFSET] ?? 0) << 16) |
-        ((bytes[at * 4 + FILL_OFFSET + 1] ?? 0) << 8) |
-        (bytes[at * 4 + FILL_OFFSET + 2] ?? 0);
       const { border, dashed, textSize, shape, handSized } = styleParts(
         bytes[at * 4 + FILL_OFFSET + 3] ?? 0,
       );
@@ -183,7 +178,8 @@ export class LiveLayer {
         y: chunk.cy * CHUNK_SIZE + (floats[at + 1] ?? 0),
         width: hidden?.chunk === chunk ? hidden.width : (floats[at + 2] ?? 0),
         height: hidden?.chunk === chunk ? hidden.height : (floats[at + 3] ?? 0),
-        fill: Math.max(0, BRICK_FILLS.indexOf(color as (typeof BRICK_FILLS)[number])),
+        fill: bytes[at * 4 + FILL_OFFSET] ?? 0,
+        color: bytes[at * 4 + FILL_OFFSET + 1] ?? 0,
         border,
         dashed: dashed === 1,
         text: textAt(chunk.texts, index),
@@ -478,10 +474,9 @@ export class LiveLayer {
     this.instances[at + 2] = fields.width;
     this.instances[at + 3] = fields.height;
     const bytes = new Uint8Array(this.instances.buffer, at * 4 + FILL_OFFSET, 4);
-    const color = BRICK_FILLS[fields.fill] ?? 0;
-    bytes[0] = (color >>> 16) & 0xff;
-    bytes[1] = (color >>> 8) & 0xff;
-    bytes[2] = color & 0xff;
+    bytes[0] = fields.fill;
+    bytes[1] = fields.color;
+    bytes[2] = 0;
     bytes[3] = styleOf(
       fields.border,
       fields.dashed ? 1 : 0,

@@ -45,8 +45,9 @@ function chunkCase(name, cx, cy, count, seed) {
     border: Math.floor(next() * 3),
     dashed: next() < 0.3 ? 1 : 0,
     textSize: Math.floor(next() * 4),
-    shape: Math.floor(next() * 3),
+    shape: Math.floor(next() * 4),
     handSized: next() < 0.3 ? 1 : 0,
+    color: i % 8,
     text: TEXTS[i % TEXTS.length],
   }));
   const bricks = allocateBricks(count);
@@ -63,6 +64,7 @@ function chunkCase(name, cx, cy, count, seed) {
       'textSize',
       'shape',
       'handSized',
+      'color',
     ]) {
       bricks[key][i] = row[key];
     }
@@ -104,6 +106,7 @@ function arrowsCase(name, count, seed) {
     text: LABELS[i % LABELS.length],
     textSize: i % 4,
     labelAt: Math.round(next() * 1000) / 1000,
+    color: (i * 3) % 8,
   }));
   const ids = arrows.map((_, i) => 3 + i * 2);
 
@@ -141,6 +144,8 @@ const bodies = [
       { op: 'update', id: 9, fields: { shape: 1 } },
       { op: 'create', ref: 'n', brick: { ...brick, shape: 2, handSized: true } },
       { op: 'update', id: 10, fields: { handSized: true, width: 300 } },
+      { op: 'create', ref: 'd', brick: { ...brick, shape: 3, color: 6 } },
+      { op: 'update', id: 11, fields: { color: 7 } },
       { op: 'delete', id: 8 },
       { op: 'create', kind: 'arrow', ref: 'r', arrow },
       { op: 'update', kind: 'arrow', id: 3, fields: { bends: [], heads: 3 } },
@@ -151,6 +156,8 @@ const bodies = [
         arrow: { ...arrow, text: 'Oui', textSize: 2, labelAt: 0.3 },
       },
       { op: 'update', kind: 'arrow', id: 6, fields: { text: 'Non', labelAt: 1 } },
+      { op: 'create', kind: 'arrow', ref: 'c', arrow: { ...arrow, color: 3 } },
+      { op: 'update', kind: 'arrow', id: 7, fields: { color: 6 } },
       { op: 'update', kind: 'arrow', id: 4, fields: { end: { ...arrow.end, brick: null } } },
       { op: 'delete', kind: 'arrow', id: 5 },
     ],
@@ -169,7 +176,9 @@ const bodies = [
   update({}),
   update({ dashed: 1 }),
   update({ textSize: 4 }),
-  update({ shape: 3 }),
+  update({ shape: 4 }),
+  update({ color: 8 }),
+  update({ color: -1 }),
   update({ handSized: 1 }),
   update({ shape: true }),
   { changes: [{ op: 'move', id: 1 }] },
@@ -234,6 +243,7 @@ const bodies = [
   { changes: [{ op: 'update', kind: 'arrow', id: 1, fields: {} }] },
   { changes: [{ op: 'update', kind: 'arrow', id: 1, fields: { textSize: 4 } }] },
   { changes: [{ op: 'update', kind: 'arrow', id: 1, fields: { labelAt: 1.5 } }] },
+  { changes: [{ op: 'update', kind: 'arrow', id: 1, fields: { color: 8 } }] },
   { changes: [{ op: 'update', kind: 'arrow', id: 1, fields: { text: 7 } }] },
   { changes: [{ op: 'update', kind: 'arrow', id: 1, fields: { dashed: 'no' } }] },
 ];

@@ -5,7 +5,9 @@
 // where it was drawn live.
 import {
   BORDER_THICK,
+  BRICK_COLORS,
   BRICK_FILLS,
+  COLOR_INK,
   MAX_BRICK_SIDE,
   MAX_SHAPE,
   MAX_TEXT_LENGTH,
@@ -43,7 +45,8 @@ export const BRICK_STEP = CHUNK_STEP;
  * Usage:  a brick's values, as the API stores them and a change carries them: its top-left corner
  * and size in board units, its fill (index in BRICK_FILLS), border (BORDER_NONE to BORDER_THICK),
  * whether the border is dashed, its text, its text's size (index in TEXT_SIZES) and its shape
- * (SHAPE_RECTANGLE, SHAPE_ELLIPSE or SHAPE_NOTE; a create without one makes a rectangle), and
+ * (SHAPE_RECTANGLE to SHAPE_DIAMOND; a create without one makes a rectangle), its colour (index
+ * in BRICK_COLORS, docs/specs/diamond-and-colours.md; a create without one is Ink), and
  * whether it was sized by hand, so it no longer fits its text (docs/specs/note.md; a create
  * without it follows its text).
  */
@@ -53,6 +56,7 @@ export interface BrickFields {
   width: number;
   height: number;
   fill: number;
+  color: number;
   border: number;
   dashed: boolean;
   text: string;
@@ -153,6 +157,7 @@ const FIELDS: { [K in keyof BrickFields]: (value: unknown, path: string) => Bric
   },
   textSize: (value, path) => integer(value, path, TEXT_SIZES.length - 1),
   shape: (value, path) => integer(value, path, MAX_SHAPE),
+  color: (value, path) => integer(value, path, BRICK_COLORS.length - 1),
   handSized: (value, path) => {
     if (typeof value !== 'boolean') {
       throw new ChangeError(path, 'not a boolean');
@@ -216,6 +221,12 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
       // A create without a shape makes a rectangle, as every brick was before ellipses
       if (all && name === 'shape') {
         fields.shape = SHAPE_RECTANGLE;
+        continue;
+      }
+
+      // A create without a colour is Ink, as every brick was before (diamond-and-colours.md)
+      if (all && name === 'color') {
+        fields.color = COLOR_INK;
         continue;
       }
 
@@ -323,6 +334,7 @@ const ARROW_FIELDS = [
   'text',
   'textSize',
   'labelAt',
+  'color',
 ] as const;
 
 /**
@@ -369,6 +381,12 @@ export function parseArrowFields(
         continue;
       }
 
+      // A create without a colour is Ink, as every arrow was before (diamond-and-colours.md)
+      if (all && name === 'color') {
+        fields.color = COLOR_INK;
+        continue;
+      }
+
       if (all) {
         throw new ChangeError(at, 'missing');
       }
@@ -382,6 +400,9 @@ export function parseArrowFields(
         break;
       case 'textSize':
         fields.textSize = FIELDS.textSize(received, at);
+        break;
+      case 'color':
+        fields.color = FIELDS.color(received, at);
         break;
       case 'labelAt':
         if (

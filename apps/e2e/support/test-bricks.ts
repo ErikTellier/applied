@@ -49,6 +49,7 @@ export const brick = (
   textSize: 1,
   shape,
   handSized: false,
+  color: 0,
 });
 
 // A corner left of the board, as far from it as the board is wide at most, where nothing lies

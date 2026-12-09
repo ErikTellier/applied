@@ -1,7 +1,8 @@
 // The inspector (docs/specs/inspector.md, Key functionality 1 to 8): the design's card at the
 // window's top right, while bricks are selected. Its head names them; its sections set their
-// fill, border and text size, a value pressed only when every brick has it; its actions duplicate
-// and delete them. The controls the bricks cannot store yet are shown disabled. Each group of
+// colour (with the arrows selected with them, docs/specs/diamond-and-colours.md), shape, fill,
+// border and text size, a value pressed only when every brick has it; its actions duplicate and
+// delete them. The controls the bricks cannot store yet are shown disabled. Each group of
 // buttons is one Tab stop, the arrows moving within it (a roving tab index); Escape gives the
 // keyboard back to the board.
 import { useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
@@ -10,8 +11,11 @@ import {
   BORDER_NONE,
   BORDER_THICK,
   BORDER_THIN,
+  BRICK_COLORS,
+  SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_NOTE,
+  SHAPE_RECTANGLE,
 } from '@applied/contracts/brick';
 import type { InspectorProperty } from '../board/inspector-edits.js';
 import type {
@@ -20,7 +24,15 @@ import type {
   InspectorState,
   ShownInspector,
 } from '../board/inspector-state.js';
-import { DeleteIcon, DuplicateIcon, MoreIcon, OrderIcon } from './icons.js';
+import {
+  DeleteIcon,
+  DiamondIcon,
+  DuplicateIcon,
+  EllipseIcon,
+  MoreIcon,
+  OrderIcon,
+  RectangleIcon,
+} from './icons.js';
 import { SOON } from './tool-bar.js';
 
 /** The fills, in BRICK_FILLS' order: their names, colours and borders (the design's). */
@@ -35,14 +47,19 @@ export const FILLS = [
   { name: 'purple', color: '#ECE3FF', border: '#CEBFF0' },
 ] as const;
 
-/** The border colours of the design: slate, BRICK_BORDER_COLOR, the only one stored yet. */
-export const BORDER_COLORS = [
-  { name: 'slate', color: '#3B4250' },
-  { name: 'blue', color: '#2563EB' },
-  { name: 'green', color: '#16A34A' },
-  { name: 'orange', color: '#EA580C' },
-  { name: 'red', color: '#DC2626' },
-  { name: 'purple', color: '#7C3AED' },
+/** The colours, in BRICK_COLORS' order: their names and their CSS colours. */
+export const COLORS = ['Ink', 'Grey', 'Blue', 'Green', 'Amber', 'Orange', 'Red', 'Violet'].map(
+  (name, index) => ({
+    name,
+    color: `#${(BRICK_COLORS[index] ?? 0).toString(16).padStart(6, '0').toUpperCase()}`,
+  }),
+);
+
+/** The shapes the Shape row turns a brick into, by value, and their icons. */
+const SHAPES = [
+  { name: 'Rectangle', value: SHAPE_RECTANGLE, icon: RectangleIcon },
+  { name: 'Ellipse', value: SHAPE_ELLIPSE, icon: EllipseIcon },
+  { name: 'Diamond', value: SHAPE_DIAMOND, icon: DiamondIcon },
 ] as const;
 
 // A button of a group: its name, its text or its look, whether pressed, what it does (none: to
@@ -50,6 +67,7 @@ export const BORDER_COLORS = [
 interface ButtonSpec {
   label: string;
   text?: string;
+  icon?: ReactElement;
   color?: string;
   border?: string;
   pressed?: boolean;
@@ -68,7 +86,7 @@ function ButtonGroup({
   buttons,
 }: {
   label: string;
-  kind: 'swatches' | 'rounds' | 'segments';
+  kind: 'swatches' | 'dots' | 'segments';
   buttons: ButtonSpec[];
 }): ReactElement {
   const [focused, setFocused] = useState<number | undefined>(undefined);
@@ -112,6 +130,7 @@ function ButtonGroup({
           key={button.label}
           type="button"
           aria-label={button.text === undefined ? button.label : undefined}
+          className={button.icon === undefined ? undefined : 'inspector-icon-segment'}
           aria-pressed={button.press === undefined ? undefined : (button.pressed ?? false)}
           aria-disabled={button.press === undefined ? true : undefined}
           title={button.press === undefined ? SOON : button.label}
@@ -119,16 +138,14 @@ function ButtonGroup({
           style={
             button.color === undefined
               ? undefined
-              : kind === 'rounds'
-                ? { borderColor: button.color }
-                : { background: button.color, borderColor: button.border }
+              : { background: button.color, borderColor: button.border }
           }
           onFocus={() => {
             setFocused(i);
           }}
           onClick={button.press}
         >
-          {button.text}
+          {button.icon ?? button.text}
         </button>
       ))}
     </div>
@@ -241,6 +258,25 @@ export function Inspector({
 // What a press of the card sets
 type Setter = (property: InspectorProperty, value: number | boolean) => () => void;
 
+// The Colour section (docs/specs/diamond-and-colours.md): eight dots, a brick's border and text, an
+// arrow's line, heads and label
+function ColourSection({ color, set }: { color: Common<number>; set: Setter }): ReactElement {
+  return (
+    <Section title="Colour" label={named('Colour', color)}>
+      <ButtonGroup
+        label="Colours"
+        kind="dots"
+        buttons={COLORS.map((entry, index) => ({
+          label: `Colour ${entry.name}`,
+          color: entry.color,
+          pressed: color === index,
+          press: set('color', index),
+        }))}
+      />
+    </Section>
+  );
+}
+
 // The card's head: a name, the kind below
 function Head({
   name,
@@ -294,6 +330,7 @@ function ArrowSections({ state, set }: { state: ArrowInspectorState; set: Setter
   return (
     <>
       <Head name={name} kind={state.lines ? 'Elbow line' : 'Elbow arrow'} />
+      <ColourSection color={state.color} set={set} />
       <Section title="Stroke">
         {choices('Stroke width', state.width, 'arrowWidth', [
           { label: 'Thin', value: ARROW_THIN },
@@ -334,7 +371,7 @@ function ArrowSections({ state, set }: { state: ArrowInspectorState; set: Setter
   );
 }
 
-// The bricks' sections (docs/specs/inspector.md): Fill, Border, Text
+// The bricks' sections (docs/specs/inspector.md): the Shape row, Colour, Fill, Border, Text
 function BrickSections({ state, set }: { state: InspectorState; set: Setter }): ReactElement {
   const name = state.name === undefined ? `${String(state.count)} bricks` : state.name || 'No text';
   // The shape they have, "Shapes" for a mix (docs/specs/ellipse.md, docs/specs/note.md)
@@ -343,13 +380,31 @@ function BrickSections({ state, set }: { state: InspectorState; set: Setter }): 
       ? 'Shapes'
       : state.shape === SHAPE_ELLIPSE
         ? 'Ellipse'
-        : state.shape === SHAPE_NOTE
-          ? 'Note'
-          : 'Rectangle';
+        : state.shape === SHAPE_DIAMOND
+          ? 'Diamond'
+          : state.shape === SHAPE_NOTE
+            ? 'Note'
+            : 'Rectangle';
 
   return (
     <>
       <Head name={name} kind={kind} untitled={state.name === ''} />
+
+      {/* Turns rectangles, ellipses and diamonds into one another; a note keeps its shape */}
+      {!state.notes && (
+        <ButtonGroup
+          label={named('Shape', state.shape)}
+          kind="segments"
+          buttons={SHAPES.map((shape) => ({
+            label: shape.name,
+            icon: <shape.icon />,
+            pressed: state.shape === shape.value,
+            press: set('shape', shape.value),
+          }))}
+        />
+      )}
+
+      <ColourSection color={state.color} set={set} />
 
       <Section title="Fill" label={named('Fill', state.fill)}>
         <ButtonGroup
@@ -366,16 +421,6 @@ function BrickSections({ state, set }: { state: InspectorState; set: Setter }): 
       </Section>
 
       <Section title="Border">
-        <ButtonGroup
-          label="Border color"
-          kind="rounds"
-          buttons={BORDER_COLORS.map((border, index) => ({
-            label: `Border ${border.name}`,
-            color: border.color,
-            pressed: index === 0 && state.border !== BORDER_NONE && state.border !== 'mixed',
-            press: index === 0 ? () => undefined : undefined,
-          }))}
-        />
         <ButtonGroup
           label={named('Border width', state.border)}
           kind="segments"

@@ -298,6 +298,7 @@ describe('Selection: resizing (criterion 4)', () => {
       height: moves.n || moves.s ? 150 : 100,
       // Sized by hand from now on (docs/specs/note.md)
       handSized: true,
+      color: 0,
     });
     expect(selected(selection)).toEqual([keyOf(1)]);
   });
@@ -580,6 +581,7 @@ describe('Selection: arrows', () => {
     text: '',
     textSize: 1,
     labelAt: 0.5,
+    color: 0,
   };
 
   it('anchors an arrow to bricks only their chunk holds', () => {

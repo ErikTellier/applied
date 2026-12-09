@@ -55,6 +55,7 @@ fn arrow(from: Value, to: Value) -> Value {
         "text": "",
         "textSize": ARROW_TEXT_SIZE,
         "labelAt": LABEL_MIDDLE,
+        "color": 0,
     })
 }
 
@@ -78,6 +79,7 @@ fn arrow_fields(from: Option<u64>, to: Option<u64>) -> ArrowFields {
         text: String::new(),
         text_size: ARROW_TEXT_SIZE,
         label_at: LABEL_MIDDLE,
+        color: 0,
     }
 }
 

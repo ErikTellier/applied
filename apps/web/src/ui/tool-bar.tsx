@@ -7,6 +7,7 @@ import { Fragment, useRef, useState, type KeyboardEvent, type ReactElement } fro
 import type { Tool } from '../board/shell-store.js';
 import {
   AddIcon,
+  DiamondIcon,
   ElbowArrowIcon,
   EllipseIcon,
   FrameIcon,
@@ -39,6 +40,7 @@ export const TOOL_GROUPS: ToolButtonSpec[][] = [
     { label: 'Select (V)', icon: SelectIcon, letter: 'V', tool: 'select', separated: true },
     { label: 'Rectangle (R)', icon: RectangleIcon, letter: 'R', tool: 'rectangle' },
     { label: 'Ellipse (O)', icon: EllipseIcon, letter: 'O', tool: 'ellipse' },
+    { label: 'Diamond (D)', icon: DiamondIcon, letter: 'D', tool: 'diamond' },
     { label: 'Elbow arrow (A)', icon: ElbowArrowIcon, letter: 'A', tool: 'arrow' },
     { label: 'Line (L)', icon: LineIcon, letter: 'L', tool: 'line' },
     { label: 'Pencil (P)', icon: PencilIcon, letter: 'P' },

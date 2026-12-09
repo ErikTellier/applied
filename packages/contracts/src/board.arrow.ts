@@ -4,16 +4,17 @@
 // baked together into one snapshot (an arrow spans any distance, so the chunks, bound to bricks
 // that overhang them by at most a brick's side, cannot hold them), read once by the page.
 //
-// The snapshot, version 3: a header of 16 bytes (the magic "ARW1", the version, the count of
+// The snapshot, version 4: a header of 16 bytes (the magic "ARW1", the version, the count of
 // arrows, the count of bends of them all, uint32 little-endian), then the columns of `count`
 // values: the ids, the start's and the end's bricks (uint32, 0 for a free end), the ends' places
 // x0, y0, x1, y1, places along their sides at0, at1 and the labels' places along the routes
 // (float32); the texts' offsets (uint32, count + 1 of them: text i is the bytes from offset i to
 // offset i + 1); every arrow's bends in turn (float32 x, y); the number of bends of each arrow
 // (uint8), the flags (uint8: the start's side bits 0–1, the end's bits 2–3, thick bit 4, dashed
-// bit 5, heads bits 6–7) and the texts' sizes (uint8); then the texts, one block of UTF-8. 47
-// bytes an arrow, 8 a bend and the texts' bytes; the wider columns first, so each stays aligned.
-// Version 2 (no label: 38 bytes an arrow, the bends after the places) and version 1 (a header of
+// bit 5, heads bits 6–7) and the styles (uint8: the text's size bits 0–1, the colour bits 2–4,
+// docs/specs/diamond-and-colours.md); then the texts, one block of UTF-8. 47 bytes an arrow, 8 a
+// bend and the texts' bytes; the wider columns first, so each stays aligned. Version 3 is the
+// same layout, its colour bits always 0, so it is read as arrows in Ink. Version 2 (no label: 38 bytes an arrow, the bends after the places) and version 1 (a header of
 // 12 bytes, three segment offsets an arrow instead of the bends) are still read, their arrows
 // without a label (docs/specs/arrow-text.md), version 1's without bends
 // (docs/specs/arrow-shaping.md).
@@ -44,8 +45,8 @@ export const MAX_BENDS = 16;
 /** The first four bytes of a snapshot: "ARW1" in ASCII. */
 export const ARROWS_MAGIC = 'ARW1';
 
-/** The version of the snapshot's format this codec writes (it reads versions 2 and 1 too). */
-export const ARROWS_VERSION = 3;
+/** The version of the snapshot's format this codec writes (it reads versions 3, 2 and 1 too). */
+export const ARROWS_VERSION = 4;
 
 /** The size of a snapshot's header. */
 export const ARROWS_HEADER_BYTES = 16;
@@ -89,7 +90,8 @@ export interface ArrowEnd<B = number | null> {
  * shaped by hand, x then y, from the start to the end (MAX_BENDS at most); none for the route the
  * page computes from the ends alone. Its label (docs/specs/arrow-text.md): its text (empty for
  * none), the text's size (index in TEXT_SIZES) and its place along the route, 0 at the start to 1
- * at the end, by length.
+ * at the end, by length. Its colour (docs/specs/diamond-and-colours.md): an index in BRICK_COLORS,
+ * for its line, its heads and its label.
  */
 export interface ArrowFields<B = number | null> {
   start: ArrowEnd<B>;
@@ -101,6 +103,7 @@ export interface ArrowFields<B = number | null> {
   text: string;
   textSize: number;
   labelAt: number;
+  color: number;
 }
 
 /**
@@ -161,7 +164,7 @@ export function encodeArrows(ids: readonly number[], arrows: readonly ArrowField
     columns.at0[i] = arrow.start.at;
     columns.at1[i] = arrow.end.at;
     columns.labelAt[i] = arrow.labelAt;
-    columns.textSizes[i] = arrow.textSize;
+    columns.styles[i] = arrowStyleOf(arrow.textSize, arrow.color);
     columns.textOffsets[i] = textAt;
     const text = texts[i] ?? new Uint8Array(0);
     columns.textBytes.set(text, textAt);
@@ -221,7 +224,7 @@ export function decodeArrows(bytes: Uint8Array): Arrows {
  * Usage:  a snapshot's arrows as its columns, `count` values each (views on one buffer): ids,
  * ends' bricks (0 for a free end), places, places along the sides, flags; every arrow's bends in
  * turn (x then y), each arrow's number of bends and the index of its first one; the labels'
- * places along the routes, texts' sizes and texts (offsets, count + 1, into one block of UTF-8).
+ * places along the routes, styles (the text's size and the colour) and texts (offsets, count + 1, into one block of UTF-8).
  */
 export interface ArrowColumns {
   count: number;
@@ -239,7 +242,7 @@ export interface ArrowColumns {
   bendFirsts: Uint32Array;
   flags: Uint8Array;
   labelAt: Float32Array;
-  textSizes: Uint8Array;
+  styles: Uint8Array;
   textOffsets: Uint32Array;
   textBytes: Uint8Array;
 }
@@ -382,9 +385,20 @@ export function arrowAt(columns: ArrowColumns, i: number): ArrowFields {
     heads: (flags >> 6) & 3,
     bends: Array.from(bendsOf(columns, i)),
     text: textOf(columns, i),
-    textSize: columns.textSizes[i] ?? ARROW_TEXT_SIZE,
+    textSize: (columns.styles[i] ?? ARROW_TEXT_SIZE) & 3,
     labelAt: columns.labelAt[i] ?? LABEL_MIDDLE,
+    color: ((columns.styles[i] ?? 0) >> 2) & 7,
   };
+}
+
+/**
+ * arrowStyleOf
+ *
+ * Args:    textSize: an index in TEXT_SIZES; color: an index in BRICK_COLORS
+ * Returns: the two packed in an arrow's style byte: the size in bits 0–1, the colour in bits 2–4
+ */
+export function arrowStyleOf(textSize: number, color: number): number {
+  return (textSize & 3) | ((color & 7) << 2);
 }
 
 /**
@@ -428,7 +442,7 @@ function columnsOf(
     bends: take((at) => new Float32Array(buffer, at, bendCount * 2), bendCount * BEND_BYTES),
     bendCounts: take((at) => new Uint8Array(buffer, at, count), count),
     flags: take((at) => new Uint8Array(buffer, at, count), count),
-    textSizes: take((at) => new Uint8Array(buffer, at, count), count),
+    styles: take((at) => new Uint8Array(buffer, at, count), count),
     textBytes: take((at) => new Uint8Array(buffer, at, textLength), textLength),
     bendFirsts: new Uint32Array(count),
     count,
@@ -466,10 +480,10 @@ function v2ColumnsOf(buffer: ArrayBuffer, count: number, bendCount: number): Arr
 // The label columns of a snapshot written before labels: none, each at the middle
 function noLabels(
   count: number,
-): Pick<ArrowColumns, 'labelAt' | 'textSizes' | 'textOffsets' | 'textBytes'> {
+): Pick<ArrowColumns, 'labelAt' | 'styles' | 'textOffsets' | 'textBytes'> {
   return {
     labelAt: new Float32Array(count).fill(LABEL_MIDDLE),
-    textSizes: new Uint8Array(count).fill(ARROW_TEXT_SIZE),
+    styles: new Uint8Array(count).fill(ARROW_TEXT_SIZE),
     textOffsets: new Uint32Array(count + 1),
     textBytes: new Uint8Array(0),
   };

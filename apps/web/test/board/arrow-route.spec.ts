@@ -4,7 +4,7 @@
 // their sides, never crossing its own two bricks, with four bends at most. The anchor nearest
 // the pointer, snapped to a side's middle.
 import { SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '@applied/contracts/arrow';
-import { SHAPE_ELLIPSE } from '@applied/contracts/brick';
+import { SHAPE_DIAMOND, SHAPE_ELLIPSE } from '@applied/contracts/brick';
 import {
   anchorEnd,
   freeEnd,
@@ -175,6 +175,35 @@ describe('an ellipse’s anchors (docs/specs/ellipse.md)', () => {
     expect(nearestAnchor(anchor, 0, 0, 200, 100, 5, 30, 4, SHAPE_ELLIPSE)).toEqual({
       side: SIDE_W,
       at: 0.3,
+    });
+  });
+});
+
+describe('a diamond’s anchors (docs/specs/diamond-and-colours.md)', () => {
+  // A diamond in a box of 200 × 100 at the origin
+  const on = (side: number, along: number): RouteEnd =>
+    anchorEnd(routeEnd(), 0, 0, 200, 100, side, along, SHAPE_DIAMOND);
+
+  it('puts the middles on its four corners', () => {
+    expect(on(SIDE_N, 0.5)).toMatchObject({ x: 100, y: 0, inset: 0 });
+    expect(on(SIDE_E, 0.5)).toMatchObject({ x: 200, y: 50, inset: 0 });
+    expect(on(SIDE_S, 0.5)).toMatchObject({ x: 100, y: 100, inset: 0 });
+    expect(on(SIDE_W, 0.5)).toMatchObject({ x: 0, y: 50, inset: 0 });
+  });
+
+  it('puts a place along a side on the outline, under it', () => {
+    // At a quarter of the top: halfway down the upper-left edge
+    const end = on(SIDE_N, 0.25);
+
+    expect(end.x).toBe(50);
+    expect(end.y).toBeCloseTo(25, 9);
+    expect(Math.abs(end.x - 100) / 100 + Math.abs(end.y - 50) / 50).toBeCloseTo(1, 9);
+  });
+
+  it('takes the side of the quarter the pointer is in, as an ellipse does', () => {
+    expect(nearestAnchor({ side: 0, at: 0 }, 0, 0, 200, 100, 198, 52, 4, SHAPE_DIAMOND)).toEqual({
+      side: SIDE_E,
+      at: 0.5,
     });
   });
 });

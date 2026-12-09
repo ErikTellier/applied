@@ -20,6 +20,7 @@ const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
   textSize: 1,
   shape: 0,
   handSized: false,
+  color: 0,
   ...changes,
 });
 

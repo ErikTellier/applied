@@ -34,8 +34,18 @@ export interface GlyphFont {
   capHeight: number;
 }
 
-/** The floats of a glyph instance: x, y, width, height, u0, v0, u1, v1, the brick's rank. */
+/**
+ * The floats of a glyph instance: x, y, width, height, u0, v0, u1, v1, the brick's rank. The u0
+ * holds the text's colour too (docs/specs/diamond-and-colours.md): COLOR_STEP times its index above
+ * the atlas's coordinate, which lies from 0 to 1, so no float is added to a million texts.
+ */
 export const GLYPH_FLOATS = 9;
+
+/** The step of the colour in a glyph's u0. */
+export const COLOR_STEP = 2;
+
+/** Where a glyph's u0 lies in its instance. */
+export const GLYPH_U0 = 4;
 
 /**
  * writeGlyphs
@@ -46,6 +56,7 @@ export const GLYPH_FLOATS = 9;
  *   - centreX, centreY: the brick's centre, the lines centred on it
  *   - rank:     the brick's rank in the drawing order
  *   - font:     the font's glyphs
+ *   - color:    the text's colour, an index in BRICK_COLORS, carried in each glyph's u0
  *
  * Returns: the glyphs written
  */
@@ -56,6 +67,7 @@ export function writeGlyphs(
   centreY: number,
   rank: number,
   font: GlyphFont,
+  color = 0,
 ): number {
   const { lines, fontSize, lineHeight } = layout;
   // The baseline of the first line: its capitals centred in its height
@@ -82,7 +94,7 @@ export function writeGlyphs(
           baseline + glyph.y * fontSize,
           glyph.width * fontSize,
           glyph.height * fontSize,
-          glyph.u0,
+          glyph.u0 + color * COLOR_STEP,
           glyph.v0,
           glyph.u1,
           glyph.v1,

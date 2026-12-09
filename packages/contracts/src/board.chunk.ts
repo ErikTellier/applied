@@ -7,7 +7,8 @@
 // difference from the one before, the first from 0: the bricks are in id order, so the
 // differences are small and gzip well; docs/specs/live-layer.md), x, y, width, height (uint16),
 // the texts' offsets (uint32, count + 1 of them: text i is the bytes from offset i to offset
-// i + 1), cell, fill, style (uint8), then the texts, one block of UTF-8. A brick's corner is
+// i + 1), cell, paint, style (uint8), then the texts, one block of UTF-8. `paint` (the column
+// `fill`) holds the fill (bits 0–2) and the colour (bits 3–5, docs/specs/diamond-and-colours.md). A brick's corner is
 // quantised to 1/32 unit from the chunk's origin, 20 bits a side: its 4 high bits name the cell
 // (`cell` = cellY × 16 + cellX), its 16 low bits are `x` or `y`. The size is in 1/32 unit too.
 // `style` holds the border (bits 0–1), dashed (bit 2), the text's size (bits 3–4) and the shape
@@ -17,6 +18,7 @@
 import {
   allocateBricks,
   BORDER_WIDTHS,
+  BRICK_COLORS,
   BRICK_FILLS,
   type Bricks,
   MAX_BRICK_SIDE,
@@ -30,7 +32,13 @@ import {
 export const CHUNK_MAGIC = 'BRK1';
 
 /** The version of the format this codec reads and writes. */
-export const CHUNK_VERSION = 5;
+export const CHUNK_VERSION = 6;
+
+/**
+ * The version before the colours (docs/specs/diamond-and-colours.md): the same layout, its paint
+ * bits 3–5 always 0, so it is read as version 6 of bricks in Ink.
+ */
+export const CHUNK_VERSION_BEFORE_COLORS = 5;
 
 /**
  * The version before the bricks sized by hand (docs/specs/note.md): the same layout, its bit 7
@@ -79,6 +87,11 @@ export const BOARD_BACKGROUND = 0xf8f9fa;
 const CHUNK_STEPS = CHUNK_SIZE / CHUNK_STEP;
 const CELL_BITS = 16;
 const CELL_MASK = 0xffff;
+
+// The bits of `paint` (the column `fill`)
+const FILL_MASK = 0b111;
+const COLOR_SHIFT = 3;
+const COLOR_MASK = 0b111;
 
 // The bits of `style`
 const BORDER_MASK = 0b11;
@@ -130,6 +143,19 @@ export interface Chunk {
  */
 export function chunkOf(x: number, y: number): { cx: number; cy: number } {
   return { cx: Math.floor(x / CHUNK_SIZE), cy: Math.floor(y / CHUNK_SIZE) };
+}
+
+/**
+ * paintOf, paintParts
+ *
+ * Usage:  a brick's fill and colour packed in one byte, the chunk's `fill` column, and back.
+ */
+export function paintOf(fill: number, color: number): number {
+  return (fill & FILL_MASK) | ((color & COLOR_MASK) << COLOR_SHIFT);
+}
+
+export function paintParts(paint: number): { fill: number; color: number } {
+  return { fill: paint & FILL_MASK, color: (paint >>> COLOR_SHIFT) & COLOR_MASK };
 }
 
 /**
@@ -237,14 +263,20 @@ export function encodeChunk(
     const x = steps(at(bricks.x, i), originX, i);
     const y = steps(at(bricks.y, i), originY, i);
     const fill = at(bricks.fill, i);
+    const color = at(bricks.color, i);
     const border = at(bricks.border, i);
     const dashed = at(bricks.dashed, i);
     const textSize = at(bricks.textSize, i);
     const shape = at(bricks.shape, i);
     const handSized = at(bricks.handSized, i);
 
-    if (fill >= BRICK_FILLS.length || border >= BORDER_WIDTHS.length || dashed > 1) {
-      throw new RangeError(`Brick ${String(i)}: no such fill, border or dash.`);
+    if (
+      fill >= BRICK_FILLS.length ||
+      color >= BRICK_COLORS.length ||
+      border >= BORDER_WIDTHS.length ||
+      dashed > 1
+    ) {
+      throw new RangeError(`Brick ${String(i)}: no such fill, colour, border or dash.`);
     }
 
     if (textSize >= TEXT_SIZES.length) {
@@ -260,7 +292,7 @@ export function encodeChunk(
     chunk.cell[i] = (y >>> CELL_BITS) * CHUNK_CELLS + (x >>> CELL_BITS);
     chunk.width[i] = side(at(bricks.width, i), i);
     chunk.height[i] = side(at(bricks.height, i), i);
-    chunk.fill[i] = fill;
+    chunk.fill[i] = paintOf(fill, color);
     chunk.style[i] = styleOf(border, dashed, textSize, shape, handSized);
     chunk.textOffsets[i] = offset;
     // i is within the texts (the loop's bound): the fallback is never taken
@@ -300,6 +332,7 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
   if (
     version !== CHUNK_VERSION &&
+    version !== CHUNK_VERSION_BEFORE_COLORS &&
     version !== CHUNK_VERSION_BEFORE_HAND_SIZED &&
     version !== CHUNK_VERSION_BEFORE_SHAPES
   ) {
@@ -353,7 +386,9 @@ export function chunkBricks(chunk: Chunk): Bricks {
       originY + Math.floor(cell / CHUNK_CELLS) * CELL_SIZE + at(chunk.y, i) * CHUNK_STEP;
     bricks.width[i] = at(chunk.width, i) * CHUNK_STEP;
     bricks.height[i] = at(chunk.height, i) * CHUNK_STEP;
-    bricks.fill[i] = at(chunk.fill, i);
+    const { fill, color } = paintParts(at(chunk.fill, i));
+    bricks.fill[i] = fill;
+    bricks.color[i] = color;
     bricks.border[i] = border;
     bricks.dashed[i] = dashed;
     bricks.textSize[i] = textSize;

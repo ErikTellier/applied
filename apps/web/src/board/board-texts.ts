@@ -14,12 +14,12 @@ import { Container, type Geometry, type Mesh, type Shader } from 'pixi.js';
 import { createGlyphMesh, createGlyphsKit, setGlyphs, type GlyphsKit } from './board-glyphs.js';
 import type { BrickFont } from './brick-font.js';
 import { textAt, type TextBlock } from './chunk-load.js';
-import { chunkKey, FILL_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
+import { chunkKey, colorAt, INSTANCE_BYTES, STYLE_OFFSET } from './gpu-layout.js';
 import type { Place } from './levels.js';
 import type { Rect } from './rect.js';
 import { cellInView, textCells } from './text-cells.js';
 import type { LiveLayer } from './live-layer.js';
-import { GLYPH_FLOATS, writeGlyphs } from './text-glyphs.js';
+import { COLOR_STEP, GLYPH_FLOATS, GLYPH_U0, writeGlyphs } from './text-glyphs.js';
 import { layoutText, readable } from './text-layout.js';
 
 // The time a frame may spend building texts, as it may uploading chunks
@@ -316,7 +316,7 @@ export class BoardTexts {
         continue;
       }
 
-      const { textSize, shape } = styleParts(bytes[i * INSTANCE_BYTES + FILL_OFFSET + 3] ?? 0);
+      const { textSize, shape } = styleParts(bytes[i * INSTANCE_BYTES + STYLE_OFFSET] ?? 0);
       const layout = layoutText(
         textAt(chunk.texts, i),
         textSize,
@@ -333,7 +333,9 @@ export class BoardTexts {
 
       const rank = chunk.orderBase + i;
 
-      if (writeGlyphs(out, layout, x + width / 2, y + height / 2, rank, font) > 0) {
+      const color = colorAt(bytes, i);
+
+      if (writeGlyphs(out, layout, x + width / 2, y + height / 2, rank, font, color) > 0) {
         counts[textSize] = (counts[textSize] ?? 0) + 1;
       }
     }
@@ -412,11 +414,17 @@ export class BoardTexts {
       const centreX = fields.x - layer.origin.x + fields.width / 2;
       const centreY = fields.y - layer.origin.y + fields.height / 2;
 
+      // Laid out in Ink, the brick's colour added to each glyph's u0 as it is placed
+      const shade = fields.color * COLOR_STEP;
+
       for (let at = 0; at < glyphs.glyphs.length; at += GLYPH_FLOATS) {
         list.push(
           (glyphs.glyphs[at] ?? 0) + centreX,
           (glyphs.glyphs[at + 1] ?? 0) + centreY,
-          ...glyphs.glyphs.subarray(at + 2, at + GLYPH_FLOATS - 1),
+          glyphs.glyphs[at + 2] ?? 0,
+          glyphs.glyphs[at + 3] ?? 0,
+          (glyphs.glyphs[at + GLYPH_U0] ?? 0) + shade,
+          ...glyphs.glyphs.subarray(at + GLYPH_U0 + 1, at + GLYPH_FLOATS - 1),
           brick.rank,
         );
       }

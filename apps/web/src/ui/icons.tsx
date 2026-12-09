@@ -55,6 +55,13 @@ export const EllipseIcon = (): ReactElement => (
   </Icon>
 );
 
+// A diamond, its corners slightly rounded as the board draws one (docs/specs/diamond-and-colours.md)
+export const DiamondIcon = (): ReactElement => (
+  <Icon>
+    <path d="M10 3.5L17 10l-7 6.5L3 10z" strokeLinejoin="round" />
+  </Icon>
+);
+
 export const ElbowArrowIcon = (): ReactElement => (
   <Icon>
     <path d="M3 5h6v10h7" />

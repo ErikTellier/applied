@@ -4,14 +4,16 @@
 // rectangles of 80 to 240 by 40 to 120 units, a fill, a border, a dash and a text size drawn at
 // random, a text of 1 to 4 words; the arrows between neighbours, a tenth of them shaped by hand,
 // a quarter of them lines (no head) and a tenth with a head at both ends; a tenth carry a short
-// label (docs/specs/arrow-text.md).
+// label (docs/specs/arrow-text.md). A tenth of the bricks are diamonds, and a fifth of the bricks
+// and of the arrows are in a colour other than Ink (docs/specs/diamond-and-colours.md).
 
 use applied_contracts::arrow::{
     ARROW_TEXT_SIZE, ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_END, HEAD_START,
     LABEL_MIDDLE, SIDE_E, SIDE_N, SIDE_S, SIDE_W,
 };
 use applied_contracts::brick::{
-    BORDER_WIDTHS, BRICK_FILLS, Bricks, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_RECTANGLE, TEXT_SIZES,
+    BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_NOTE,
+    SHAPE_RECTANGLE, TEXT_SIZES,
 };
 
 /// The range of a generated brick's width and height, in board units.
@@ -27,6 +29,10 @@ const DASHED_SHARE: f64 = 0.2;
 // (docs/specs/note.md), so the bench measures every shape
 const ELLIPSE_SHARE: f64 = 0.2;
 const NOTE_SHARE: f64 = 0.1;
+const DIAMOND_SHARE: f64 = 0.1;
+
+// The share of the bricks and of the arrows in a colour other than Ink
+const COLORED_SHARE: f64 = 0.2;
 const MAX_WORDS: usize = 4;
 const NEIGHBOUR_CELL: f64 = 1.5 * SPACING;
 const NEIGHBOUR_TRIES: usize = 8;
@@ -144,10 +150,13 @@ pub fn generate_bricks(count: usize, seed: i64) -> Bricks {
             SHAPE_ELLIPSE
         } else if shape < ELLIPSE_SHARE + NOTE_SHARE {
             SHAPE_NOTE
+        } else if shape < ELLIPSE_SHARE + NOTE_SHARE + DIAMOND_SHARE {
+            SHAPE_DIAMOND
         } else {
             SHAPE_RECTANGLE
         });
         bricks.hand_sized.push(0);
+        bricks.color.push(color_of(shape));
         let length = 1 + random.pick(MAX_WORDS);
         let text = (0..length)
             .map(|_| words[random.pick(words.len())])
@@ -334,6 +343,20 @@ fn arrow_between(bricks: &Bricks, a: usize, b: usize, random: &mut Mulberry32) -
         text,
         text_size: ARROW_TEXT_SIZE,
         label_at: LABEL_MIDDLE,
+        color: color_of(kind),
+    }
+}
+
+// A colour told from a draw already made, its digits past the third, so a seed gives the same
+// board as before the colours but some bricks and arrows coloured: Ink for most, one of the seven
+// others for COLORED_SHARE of them
+fn color_of(draw: f64) -> u8 {
+    let rest = (draw * 1000.0).fract();
+
+    if rest < COLORED_SHARE {
+        1 + ((rest / COLORED_SHARE) * (BRICK_COLORS.len() - 1) as f64) as u8
+    } else {
+        0
     }
 }
 
@@ -361,9 +384,15 @@ mod tests {
                 .all(|text| text.chars().next().is_some_and(char::is_uppercase))
         );
         // Every shape is drawn, and every brick follows its text
-        for shape in [SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_NOTE] {
+        for shape in [SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_DIAMOND] {
             assert!(bricks.shape.contains(&shape));
         }
+        // Every colour is drawn, Ink for most
+        for color in 0..BRICK_COLORS.len() as u8 {
+            assert!(bricks.color.contains(&color));
+        }
+        let inked = bricks.color.iter().filter(|&&color| color == 0).count();
+        assert!((700..900).contains(&inked), "{inked} bricks in Ink");
         assert!(bricks.hand_sized.iter().all(|&flag| flag == 0));
         let arrows = generate_arrows(&bricks, 500, 1);
         assert_eq!(arrows.len(), 500);

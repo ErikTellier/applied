@@ -53,7 +53,8 @@ export const ARROW_RADIUS = 8;
 
 /** The floats of an instance of the arrows' mesh: (x0, y0, x1, y1), (cx, cy, phase, width),
  * (kind, flags, radius or head's half width, head's length), (chunk x, chunk y); the places from
- * that chunk's corner; the flags: dashed (1), selected (2, drawn in the selection's colour). */
+ * that chunk's corner; the flags: dashed (1), selected (2, drawn in the selection's colour), the
+ * colour's index in BRICK_COLORS (bits 2–4, docs/specs/diamond-and-colours.md). */
 export const ARROW_INSTANCE_FLOATS = 14;
 
 /** The kinds of instances: a straight piece, a corner (a quarter circle), a head, nothing. */
@@ -83,6 +84,8 @@ export const LABEL_GAP = 4;
 export interface Label {
   text: string;
   textSize: number;
+  /** Its arrow's colour, an index in BRICK_COLORS. */
+  color: number;
   layout: LabelLayout;
   x: number;
   y: number;
@@ -329,6 +332,8 @@ export class ArrowStore {
   // The labels: each arrow's text size and place along its route; the texts of those that have one
   // and their labels laid out and placed, by slot (most arrows have none, so not columns)
   private textSizes = new Uint8Array(FIRST_SLOTS);
+  // Each arrow's colour (docs/specs/diamond-and-colours.md)
+  private colors = new Uint8Array(FIRST_SLOTS);
   private labelAts = new Float64Array(FIRST_SLOTS);
   private readonly texts = new Map<number, string>();
   private readonly labels = new Map<number, Label>();
@@ -1081,6 +1086,7 @@ export class ArrowStore {
       text: this.texts.get(slot) ?? '',
       textSize: this.textSizes[slot] ?? ARROW_TEXT_SIZE,
       labelAt: this.labelAts[slot] ?? LABEL_MIDDLE,
+      color: this.colors[slot] ?? 0,
     };
   }
 
@@ -1100,6 +1106,7 @@ export class ArrowStore {
     this.styles[slot * STYLE_BYTES + 1] = fields.dashed ? 1 : 0;
     this.styles[slot * STYLE_BYTES + 2] = fields.heads;
     this.textSizes[slot] = fields.textSize;
+    this.colors[slot] = fields.color;
     this.labelAts[slot] = fields.labelAt;
     this.setText(slot, fields.text);
 
@@ -1150,7 +1157,9 @@ export class ArrowStore {
     this.styles[slot * STYLE_BYTES] = flags & 16 ? ARROW_THICK : ARROW_THIN;
     this.styles[slot * STYLE_BYTES + 1] = flags & 32 ? 1 : 0;
     this.styles[slot * STYLE_BYTES + 2] = (flags >> 6) & 3;
-    this.textSizes[slot] = snapshot.textSizes[i] ?? ARROW_TEXT_SIZE;
+    const style = snapshot.styles[i] ?? ARROW_TEXT_SIZE;
+    this.textSizes[slot] = style & 3;
+    this.colors[slot] = (style >> 2) & 7;
     this.labelAts[slot] = snapshot.labelAt[i] ?? LABEL_MIDDLE;
     // Decoded only for an arrow that has a text
     this.setText(
@@ -1193,6 +1202,7 @@ export class ArrowStore {
       this.places = resized(this.places, length * 4);
       this.styles = resized(this.styles, length * STYLE_BYTES);
       this.textSizes = resized(this.textSizes, length);
+      this.colors = resized(this.colors, length);
       this.labelAts = resized(this.labelAts, length);
       this.routes = resized(this.routes, length * ROUTE_FLOATS);
       this.counts = resized(this.counts, length);
@@ -1304,9 +1314,22 @@ export class ArrowStore {
         return;
       }
 
-      label = { text, textSize, layout, x: 0, y: 0, cut: false, low: 0, high: 0, length: 0 };
+      label = {
+        text,
+        textSize,
+        color: 0,
+        layout,
+        x: 0,
+        y: 0,
+        cut: false,
+        low: 0,
+        high: 0,
+        length: 0,
+      };
       this.labels.set(slot, label);
     }
+
+    label.color = this.colors[slot] ?? 0;
 
     const base = this.routeBase(slot);
     const route = this.routeData;
@@ -1549,6 +1572,7 @@ export class ArrowStore {
             this.styles[slot * STYLE_BYTES + 2] ?? 0,
             this.selected.has(slot),
             cut,
+            this.colors[slot] ?? 0,
           )
         : 0;
 
@@ -1715,6 +1739,7 @@ function emit(
   heads: number,
   selected: boolean,
   cut: boolean,
+  color: number,
 ): number {
   if (n < 2) {
     return 0;
@@ -1723,7 +1748,7 @@ function emit(
   const stroke = strokeWidth(width);
   const length = headLength(stroke);
   const half = headHalf(stroke);
-  const flags = (dashed ? 1 : 0) | (selected ? 2 : 0);
+  const flags = (dashed ? 1 : 0) | (selected ? 2 : 0) | ((color & 7) << 2);
   const px = (i: number): number => route[base + i * 2] ?? 0;
   const py = (i: number): number => route[base + i * 2 + 1] ?? 0;
   // Positions from the corner of the chunk of the arrow's start, that chunk given with them:

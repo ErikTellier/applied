@@ -9,8 +9,8 @@ use crate::arrow::{
     LABEL_MIDDLE, MAX_BENDS, SIDE_W,
 };
 use crate::brick::{
-    BORDER_THICK, BRICK_FILLS, MAX_BRICK_SIDE, MAX_SHAPE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE,
-    SHAPE_RECTANGLE, TEXT_SIZES,
+    BORDER_THICK, BRICK_COLORS, BRICK_FILLS, MAX_BRICK_SIDE, MAX_SHAPE, MAX_TEXT_LENGTH,
+    MIN_BRICK_SIDE, SHAPE_RECTANGLE, TEXT_SIZES,
 };
 use crate::chunk::CHUNK_STEP;
 use crate::numbers::js_round;
@@ -31,6 +31,7 @@ pub struct BrickFields {
     pub width: f64,
     pub height: f64,
     pub fill: u8,
+    pub color: u8,
     pub border: u8,
     pub dashed: bool,
     pub text: String,
@@ -49,6 +50,7 @@ pub struct BrickPatch {
     pub width: Option<f64>,
     pub height: Option<f64>,
     pub fill: Option<u8>,
+    pub color: Option<u8>,
     pub border: Option<u8>,
     pub dashed: Option<bool>,
     pub text: Option<String>,
@@ -82,6 +84,7 @@ pub struct ArrowPatch {
     pub text: Option<String>,
     pub text_size: Option<u8>,
     pub label_at: Option<f64>,
+    pub color: Option<u8>,
 }
 
 /// BoardChange
@@ -196,7 +199,7 @@ fn parse_change(change: &Value, path: &str) -> Checked<BoardChange> {
     }
 }
 
-const BRICK_FIELDS: [&str; 11] = [
+const BRICK_FIELDS: [&str; 12] = [
     "x",
     "y",
     "width",
@@ -207,6 +210,7 @@ const BRICK_FIELDS: [&str; 11] = [
     "text",
     "textSize",
     "shape",
+    "color",
     "handSized",
 ];
 
@@ -230,8 +234,9 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
     for name in BRICK_FIELDS {
         let Some(field) = record.get(name) else {
             // A create without a shape makes a rectangle, as every brick was before ellipses; one
-            // without the hand-sized flag follows its text (docs/specs/note.md)
-            if all && name != "shape" && name != "handSized" {
+            // without the hand-sized flag follows its text (docs/specs/note.md); one without a
+            // colour is Ink (docs/specs/diamond-and-colours.md)
+            if all && name != "shape" && name != "handSized" && name != "color" {
                 return refuse(&format!("{path}.{name}"), "missing");
             }
 
@@ -253,6 +258,7 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
                 patch.text_size = Some(integer(field, &at, TEXT_SIZES.len() as u8 - 1)?);
             }
             "shape" => patch.shape = Some(integer(field, &at, MAX_SHAPE)?),
+            "color" => patch.color = Some(integer(field, &at, BRICK_COLORS.len() as u8 - 1)?),
             _ => patch.hand_sized = Some(boolean(field, &at)?),
         }
     }
@@ -273,6 +279,7 @@ fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
         width: patch.width.unwrap_or_default(),
         height: patch.height.unwrap_or_default(),
         fill: patch.fill.unwrap_or_default(),
+        color: patch.color.unwrap_or_default(),
         border: patch.border.unwrap_or_default(),
         dashed: patch.dashed.unwrap_or_default(),
         text: patch.text.unwrap_or_default(),
@@ -329,6 +336,8 @@ fn parse_arrow_change(change: &Map<String, Value>, path: &str) -> Checked<BoardC
                     text: patch.text.unwrap_or_default(),
                     text_size: patch.text_size.unwrap_or(ARROW_TEXT_SIZE),
                     label_at: patch.label_at.unwrap_or(LABEL_MIDDLE),
+                    // A create without a colour is Ink (docs/specs/diamond-and-colours.md)
+                    color: patch.color.unwrap_or_default(),
                 },
             })
         }
@@ -350,12 +359,12 @@ fn parse_arrow_change(change: &Map<String, Value>, path: &str) -> Checked<BoardC
     }
 }
 
-const ARROW_FIELDS: [&str; 9] = [
-    "start", "end", "width", "dashed", "heads", "bends", "text", "textSize", "labelAt",
+const ARROW_FIELDS: [&str; 10] = [
+    "start", "end", "width", "dashed", "heads", "bends", "text", "textSize", "labelAt", "color",
 ];
 
 // The fields an arrow's create may leave out
-const ARROW_OPTIONAL: [&str; 3] = ["text", "textSize", "labelAt"];
+const ARROW_OPTIONAL: [&str; 4] = ["text", "textSize", "labelAt", "color"];
 
 fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPatch> {
     let Some(record) = value.and_then(Value::as_object) else {
@@ -394,6 +403,9 @@ fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPa
             "text" => patch.text = Some(text_value(received, &at)?),
             "textSize" => {
                 patch.text_size = Some(integer(received, &at, TEXT_SIZES.len() as u8 - 1)?);
+            }
+            "color" => {
+                patch.color = Some(integer(received, &at, BRICK_COLORS.len() as u8 - 1)?);
             }
             "labelAt" => {
                 patch.label_at = match received.as_f64() {

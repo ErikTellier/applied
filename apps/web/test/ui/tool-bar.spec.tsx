@@ -15,6 +15,7 @@ const NAMES = [
   'Select (V)',
   'Rectangle (R)',
   'Ellipse (O)',
+  'Diamond (D)',
   'Elbow arrow (A)',
   'Line (L)',
   'Pencil (P)',
@@ -32,7 +33,7 @@ describe('ToolBar', () => {
       [...group.querySelectorAll('button')].map((button) => button.getAttribute('aria-label')),
     );
 
-    expect(groups).toEqual([NAMES.slice(0, 1), NAMES.slice(1, 8), NAMES.slice(8)]);
+    expect(groups).toEqual([NAMES.slice(0, 1), NAMES.slice(1, 9), NAMES.slice(9)]);
     // One separator, after Selection
     expect(
       container
@@ -65,6 +66,7 @@ describe('ToolBar', () => {
       'false',
       'false',
       'false',
+      'false',
       ...Array<null>(4).fill(null),
       'false',
     ]);
@@ -79,6 +81,7 @@ describe('ToolBar', () => {
             'Select (V)',
             'Rectangle (R)',
             'Ellipse (O)',
+            'Diamond (D)',
             'Elbow arrow (A)',
             'Line (L)',
             'Note (N)',
@@ -102,9 +105,10 @@ describe('ToolBar', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Rectangle (R)' }));
     fireEvent.click(screen.getByRole('button', { name: 'Ellipse (O)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Diamond (D)' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 
-    expect(onTool.mock.calls).toEqual([['rectangle'], ['ellipse']]);
+    expect(onTool.mock.calls).toEqual([['rectangle'], ['ellipse'], ['diamond']]);
   });
 
   it('keeps one button in the Tab order, the arrows, Home and End moving across the cards', () => {
@@ -121,7 +125,7 @@ describe('ToolBar', () => {
     expect(buttons[0]?.tabIndex).toBe(0);
 
     fireEvent.keyDown(nav, { key: 'ArrowLeft' });
-    expect(document.activeElement).toBe(buttons[10]);
+    expect(document.activeElement).toBe(buttons[11]);
 
     fireEvent.keyDown(nav, { key: 'Home' });
     fireEvent.keyDown(nav, { key: 'ArrowRight' });
@@ -129,6 +133,6 @@ describe('ToolBar', () => {
     expect(document.activeElement).toBe(buttons[2]);
 
     fireEvent.keyDown(nav, { key: 'End' });
-    expect(document.activeElement).toBe(buttons[10]);
+    expect(document.activeElement).toBe(buttons[11]);
   });
 });

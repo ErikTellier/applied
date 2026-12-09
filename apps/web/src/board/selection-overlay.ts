@@ -14,8 +14,9 @@
 import { Container, Text } from 'pixi.js';
 import {
   BORDER_WIDTHS,
-  BRICK_BORDER_COLOR,
+  BRICK_COLORS,
   BRICK_FILLS,
+  SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
@@ -255,16 +256,30 @@ export class SelectionOverlay {
       this.sizeLabel(single, alone);
     }
 
-    // The brick being drawn, as it will be: its fill, its border, its corners
+    // The brick being drawn, as it will be: its fill, its border in its colour, its corners (a
+    // diamond's outline its own)
     if (drawing) {
       const rect = screenRect(drawing);
-      shapes.rounded(
-        exactBox(rect, ratio),
-        brickRadius(rect, view.scale, drawing.shape) * ratio,
-        (BORDER_WIDTHS[drawing.border] ?? 0) * view.scale * ratio,
-        { color: BRICK_BORDER_COLOR, alpha: 1 },
-        { color: BRICK_FILLS[drawing.fill] ?? WHITE, alpha: 1 },
-      );
+      const box = exactBox(rect, ratio);
+      const radius = brickRadius(rect, view.scale, drawing.shape) * ratio;
+      const line = (BORDER_WIDTHS[drawing.border] ?? 0) * view.scale * ratio;
+      const stroke = { color: BRICK_COLORS[drawing.color] ?? BRICK_COLORS[0], alpha: 1 };
+      const fill = { color: BRICK_FILLS[drawing.fill] ?? WHITE, alpha: 1 };
+
+      if (drawing.shape === SHAPE_DIAMOND) {
+        // Its border drawn inside its outline, as the bricks' shader does: a diamond that size
+        // with no line, under the line's diamond shrunk by it
+        shapes.diamond(box, radius, 0, stroke, stroke);
+        shapes.diamond(
+          { x0: box.x0 + line, y0: box.y0 + line, x1: box.x1 - line, y1: box.y1 - line },
+          radius,
+          0,
+          fill,
+          fill,
+        );
+      } else {
+        shapes.rounded(box, radius, line, stroke, fill);
+      }
     }
 
     // The arrows selected (drawn in blue by their own mesh): a disc at each end
@@ -516,9 +531,12 @@ export class SelectionOverlay {
   }
 }
 
-// A halo drawn around its brick's outline: a rounded rectangle, or an ellipse around an ellipse
+// A halo drawn around its brick's outline: a rounded rectangle, or an ellipse around an ellipse, a
+// diamond around a diamond
 function haloShape(shapes: OverlayShapes, halo: Outline, shape: number): void {
-  if (shape === SHAPE_ELLIPSE) {
+  if (shape === SHAPE_DIAMOND) {
+    shapes.diamond(halo.box, halo.radius, halo.line, HALO, NONE);
+  } else if (shape === SHAPE_ELLIPSE) {
     shapes.ellipse(halo.box, halo.line, HALO, NONE);
   } else {
     shapes.rounded(halo.box, halo.radius, halo.line, HALO, NONE);

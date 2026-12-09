@@ -44,6 +44,7 @@ const fields = (x: number, y: number): BrickFields => ({
   textSize: 1,
   shape: 0,
   handSized: false,
+  color: 0,
 });
 
 // Instance i of a buffer of floats, `size` floats each
