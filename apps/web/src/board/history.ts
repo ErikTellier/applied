@@ -74,7 +74,7 @@ const ARROW_FIELDS: readonly (keyof PageArrow)[] = [
   'width',
   'dashed',
   'heads',
-  'offsets',
+  'bends',
 ];
 
 const isArrow = (state: State): state is PageArrow => 'start' in state;

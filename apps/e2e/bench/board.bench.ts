@@ -18,6 +18,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
+import { ARROWS_VERSION } from '@applied/contracts/arrow';
 import { CHUNK_SIZE, CHUNK_VERSION } from '@applied/contracts/chunk';
 import { expect, test, type Page, type Request, type TestInfo } from '@playwright/test';
 import { BENCH_10K, BENCH_1M, BENCH_ARROWS, seedBoard, type Stand } from '../servers.js';
@@ -146,7 +147,7 @@ async function ensureBoard(on: Stand, count: number, arrows = 0): Promise<void> 
     ? ((await response.json()) as {
         version?: number;
         count?: number;
-        arrows?: { count: number };
+        arrows?: { count: number; rev: number };
         chunks?: { cx: number; cy: number; rev: number }[];
       })
     : {};
@@ -154,7 +155,8 @@ async function ensureBoard(on: Stand, count: number, arrows = 0): Promise<void> 
   if (
     board.count !== count ||
     (board.arrows?.count ?? 0) !== arrows ||
-    !(await currentFormat(on, board))
+    !(await currentFormat(on, board)) ||
+    (arrows > 0 && !(await currentArrows(on, board)))
   ) {
     seedBoard(count, on, arrows);
   }
@@ -178,6 +180,24 @@ async function currentFormat(
   const bytes = new DataView(await response.arrayBuffer());
 
   return response.ok && bytes.byteLength >= 8 && bytes.getUint32(4, true) === CHUNK_VERSION;
+}
+
+// Whether the board's arrows snapshot is in the format the seed writes now (its version, after
+// the magic): an older one lacks the seed's shaped arrows (docs/specs/arrow-shaping.md)
+async function currentArrows(
+  on: Stand,
+  board: { version?: number; arrows?: { rev: number } },
+): Promise<boolean> {
+  if (board.version === undefined || !board.arrows) {
+    return false;
+  }
+
+  const response = await fetch(
+    `${on.apiUrl}/v1/board/${String(board.version)}/arrows/${String(board.arrows.rev)}`,
+  );
+  const bytes = new DataView(await response.arrayBuffer());
+
+  return response.ok && bytes.byteLength >= 8 && bytes.getUint32(4, true) === ARROWS_VERSION;
 }
 
 /**

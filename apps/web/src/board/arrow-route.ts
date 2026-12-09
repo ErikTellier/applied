@@ -1,12 +1,15 @@
 // The route of an arrow (docs/specs/arrows.md, Key functionality 6): an orthogonal polyline from
-// one end to the other, computed from the ends alone, never stored. An anchored end is left
-// perpendicular to its side for STUB units at least; the route takes the fewest bends (with the
-// length, a bend costing BEND_COST) among a handful of candidates (an L, or a Z through a middle
-// or around the bricks), never crossing its own two bricks nor turning back into them. Pure and
-// allocation free: the ends are read from kept objects, the route written into a kept array, so
-// a drag reroutes every frame. Also here: an anchor's place on a brick, and the anchor nearest a
-// point.
-import { SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '@applied/contracts/arrow';
+// one end to the other. An anchored end is left perpendicular to its side for STUB units at
+// least. Computed from the ends alone, the route takes the fewest bends (with the length, a bend
+// costing BEND_COST) among a handful of candidates (an L, or a Z through a middle or around the
+// bricks), never crossing its own two bricks nor turning back into them. Shaped by hand
+// (docs/specs/arrow-shaping.md), it goes through the bends stored, joined to the ends' stubs at
+// right angles; its segments are dragged across their axis here (dragSegment), split at an end,
+// merged at the drop (tidyRoute), and turned back into bends (bendsOf). Pure and allocation free
+// but for the drag's: the ends are read from kept objects, the route written into a kept array,
+// so a drag reroutes every frame. Also here: an anchor's place on a brick, and the anchor nearest
+// a point.
+import { MAX_BENDS, SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '@applied/contracts/arrow';
 
 /** How far an anchored end's route goes straight out of its side, in board units. */
 export const STUB = 16;
@@ -15,8 +18,20 @@ export const STUB = 16;
  * is longer by more than this. */
 export const BEND_COST = 40;
 
-/** The most points a route has: the ends, their stubs, and three bends between. */
+/** The most points a route computed from the ends has: the ends, their stubs, and three bends
+ * between. */
 export const MAX_ROUTE_POINTS = 8;
+
+/** The most points a route shaped by hand has: the ends, their stubs, the bends, and a corner
+ * before each bend and before the end's stub at worst. */
+export const MAX_SHAPED_POINTS = MAX_BENDS * 2 + 6;
+
+/** A segment of an arrow selected shows its pill when at least this long on the screen, in CSS
+ * pixels: twice the pill (docs/specs/arrow-shaping.md, Key functionality 1). */
+export const PILL_MIN_SEGMENT_PX = 28;
+
+/** At the drop of a segment, a segment shorter than this is merged away, in board units. */
+export const MERGE_LENGTH = 4;
 
 /** A free end's side. */
 export const FREE = -1;
@@ -159,15 +174,26 @@ const middles = new Float64Array(4);
 /**
  * routeArrow
  *
- * Args:    out: the route written, x0, y0, x1, y1… (MAX_ROUTE_POINTS × 2 values at least);
- *          start, end: the ends
+ * Args:
+ *   - out:        the route written, x0, y0, x1, y1… (MAX_ROUTE_POINTS × 2 values at least, or
+ *                 MAX_SHAPED_POINTS × 2 with bends)
+ *   - start, end: the ends
+ *   - bends:      the bends of a route shaped by hand, x then y (none: computed from the ends)
+ *   - bendCount:  their number
+ *
  * Returns: the route's number of points, two at least; collinear points merged
  */
 export function routeArrow(
   out: Float64Array | Float32Array,
   start: RouteEnd,
   end: RouteEnd,
+  bends?: ArrayLike<number>,
+  bendCount = 0,
 ): number {
+  if (bends && bendCount > 0) {
+    return routeThrough(out, start, end, bends, Math.min(bendCount, MAX_BENDS));
+  }
+
   // The stubs' ends: where a route leaves an anchored end's side, or the free end itself
   const ax = start.x + dx(start.side) * STUB;
   const ay = start.y + dy(start.side) * STUB;
@@ -359,8 +385,7 @@ function put(n: number, x: number, y: number): number {
   return n + 1;
 }
 
-// The points merged in place: repeated points dropped, a point between two collinear segments
-// dropped; the count left (two at least)
+// The candidate's points copied into `points`, merged (merge); the count left
 function simplify(points: Float64Array | Float32Array, count: number): number {
   if (points !== candidate) {
     for (let i = 0; i < count * 2; i += 1) {
@@ -368,6 +393,13 @@ function simplify(points: Float64Array | Float32Array, count: number): number {
     }
   }
 
+  return merge(points, count);
+}
+
+// The points merged in place: repeated points dropped, a point between two collinear segments
+// going on the same way dropped; with `fold`, one where the route turns back along itself too
+// (a candidate keeps those, for costOf to refuse); the count left (two at least)
+function merge(points: Float64Array | Float32Array, count: number, fold = false): number {
   let n = 1;
 
   for (let i = 1; i < count; i += 1) {
@@ -391,6 +423,19 @@ function simplify(points: Float64Array | Float32Array, count: number): number {
       if ((sameX && (py - qy) * (y - py) > 0) || (sameY && (px - qx) * (x - px) > 0)) {
         points[(n - 1) * 2] = x;
         points[(n - 1) * 2 + 1] = y;
+        continue;
+      }
+
+      if (fold && (sameX || sameY)) {
+        // Back along the piece before: the turn dropped, and the point itself when it falls back
+        // onto the one before
+        points[(n - 1) * 2] = x;
+        points[(n - 1) * 2 + 1] = y;
+
+        if (Math.abs(x - qx) < 1e-6 && Math.abs(y - qy) < 1e-6) {
+          n -= 1;
+        }
+
         continue;
       }
     }
@@ -489,38 +534,151 @@ function dy(side: number): number {
   return side === SIDE_S ? 1 : side === SIDE_N ? -1 : 0;
 }
 
+// The joins of a route shaped by hand: a route computed from an end to its nearest bend, and a
+// bend as a free end
+const join = new Float64Array(MAX_ROUTE_POINTS * 2);
+const bendEnd = routeEnd();
+
+// The point an end leaves or enters by: the end of its stub when anchored, the end itself when free
+function outerX(end: RouteEnd): number {
+  return end.side === FREE ? end.x : end.x + dx(end.side) * STUB;
+}
+
+function outerY(end: RouteEnd): number {
+  return end.side === FREE ? end.y : end.y + dy(end.side) * STUB;
+}
+
+// Whether the route from the point (px, py) to the bend `a`, then on to the bend `b`, turns back
+// along the axis from `a` to `b`: the point lies past `a` on the way to `b`, so the bend `a` would
+// only draw a loop out and back
+function passed(bends: ArrayLike<number>, a: number, b: number, px: number, py: number): boolean {
+  const ax = bends[a * 2] ?? 0;
+  const ay = bends[a * 2 + 1] ?? 0;
+  const bx = bends[b * 2] ?? 0;
+  const by = bends[b * 2 + 1] ?? 0;
+
+  return Math.abs(bx - ax) > Math.abs(by - ay)
+    ? (bx - ax) * (px - ax) > 1e-6
+    : (by - ay) * (py - ay) > 1e-6;
+}
+
+// A route through the bends of a route shaped by hand: from the start to the first bend, and from
+// the last bend to the end, routed as from the ends alone (out of its side, around its brick, the
+// bend a free end); between the bends, a corner wherever two are not in line. A piece that turns
+// back on the one before is folded away, so a brick moved past a bend never gets a route through
+// it nor along itself twice (docs/specs/arrow-shaping.md, Key functionality 5)
+function routeThrough(
+  out: Float64Array | Float32Array,
+  start: RouteEnd,
+  end: RouteEnd,
+  bends: ArrayLike<number>,
+  bendCount: number,
+): number {
+  // The bends an end has gone past, skipped from that end on (kept in the arrow: back where it
+  // was, the end finds them again)
+  let lo = 0;
+  let hi = bendCount - 1;
+
+  while (hi - lo >= 1 && passed(bends, lo, lo + 1, outerX(start), outerY(start))) {
+    lo += 1;
+  }
+
+  while (hi - lo >= 1 && passed(bends, hi, hi - 1, outerX(end), outerY(end))) {
+    hi -= 1;
+  }
+
+  let n = 0;
+  const putOut = (x: number, y: number): void => {
+    if (n < MAX_SHAPED_POINTS) {
+      out[n * 2] = x;
+      out[n * 2 + 1] = y;
+      n += 1;
+    }
+  };
+
+  // From the start to the first bend
+  const first = routeArrow(
+    join,
+    start,
+    freeEnd(bendEnd, bends[lo * 2] ?? 0, bends[lo * 2 + 1] ?? 0),
+  );
+
+  for (let i = 0; i < first; i += 1) {
+    putOut(join[i * 2] ?? 0, join[i * 2 + 1] ?? 0);
+  }
+
+  let lx = bends[lo * 2] ?? 0;
+  let ly = bends[lo * 2 + 1] ?? 0;
+  // The axis the route leaves the first bend along: across the way it came
+  const py = join[(first - 2) * 2 + 1] ?? ly;
+  let horizontal = Math.abs(py - ly) > 1e-6;
+
+  for (let k = lo + 1; k <= hi; k += 1) {
+    const bx = bends[k * 2] ?? 0;
+    const by = bends[k * 2 + 1] ?? 0;
+    // The axis the route reaches the bend along
+    let arrival: boolean;
+
+    if (Math.abs(bx - lx) > 1e-6 && Math.abs(by - ly) > 1e-6) {
+      // A corner first: along the axis it leaves by, then across to the bend
+      if (horizontal) {
+        putOut(bx, ly);
+      } else {
+        putOut(lx, by);
+      }
+
+      arrival = !horizontal;
+    } else {
+      arrival = Math.abs(by - ly) <= 1e-6;
+    }
+
+    putOut(bx, by);
+    horizontal = !arrival;
+    lx = bx;
+    ly = by;
+  }
+
+  // From the last bend to the end
+  const last = routeArrow(join, freeEnd(bendEnd, lx, ly), end);
+
+  for (let i = 1; i < last; i += 1) {
+    putOut(join[i * 2] ?? 0, join[i * 2 + 1] ?? 0);
+  }
+
+  // Folded twice: a fold may leave two pieces in line
+  return merge(out, merge(out, n, true), true);
+}
+
 /**
  * SegmentGrip
  *
- * Usage:  a middle segment of a route, as its pill is drawn and dragged: its middle, and whether
- * it is vertical (dragged across x) or horizontal (across y).
+ * Usage:  a segment of a route, as its pill is drawn and dragged: its middle, its length, and
+ * whether it is vertical (dragged across x) or horizontal (across y).
  */
 export interface SegmentGrip {
   x: number;
   y: number;
+  length: number;
   vertical: boolean;
 }
 
 /**
- * middleSegment
+ * segmentGrip
  *
  * Args:
  *   - out:          the grip written
  *   - route, count: a route's points, x then y
- *   - k:            a middle segment, 0 to MIDDLE_SEGMENTS - 1: the route's segment k + 1 (its
- *                   first and last segments, which hold its ends, are never moved)
+ *   - i:            a segment, 0 to count - 2: from point i to point i + 1
  *
  * Returns: whether the route has that segment (`out` written then)
  */
-export function middleSegment(
+export function segmentGrip(
   out: SegmentGrip,
   route: ArrayLike<number>,
   count: number,
-  k: number,
+  i: number,
 ): boolean {
-  const i = k + 1;
-
-  if (k < 0 || k >= MIDDLE_SEGMENTS || i > count - 3) {
+  if (i < 0 || i > count - 2) {
     return false;
   }
 
@@ -530,42 +688,196 @@ export function middleSegment(
   const y1 = route[i * 2 + 3] ?? 0;
   out.x = (x0 + x1) / 2;
   out.y = (y0 + y1) / 2;
+  out.length = Math.abs(x1 - x0) + Math.abs(y1 - y0);
   out.vertical = Math.abs(x1 - x0) < 1e-6;
 
   return true;
 }
 
-/** The middle segments a route may have, each with its offset (docs/specs/arrows.md). */
-export const MIDDLE_SEGMENTS = 3;
-
 /**
- * applyOffsets
+ * dragSegment
  *
  * Args:
- *   - route, count: a route's points, written in place
- *   - offsetOf:     the offset set by hand of each middle segment, NaN for none
+ *   - out:          the route written (MAX_SHAPED_POINTS × 2 values)
+ *   - route, count: the route at the press
+ *   - i:            the segment dragged, 0 to count - 2
+ *   - across:       where it is dragged to: an x for a vertical segment, a y for a horizontal one
  *
- * Purpose: each middle segment with an offset moved across its axis to it (a vertical one to
- * that x, a horizontal one to that y), its neighbours stretched: the route stays orthogonal and
- * its ends stay where they are (docs/specs/arrows.md, Key functionality 7). An offset applies
- * as long as the route has that segment.
+ * Returns: the new route's number of points
+ * Purpose: a middle segment moved across its axis, its neighbours stretched; a segment holding an
+ * end split, so the end stays: a stub of STUB units (half the segment, when shorter) kept along
+ * it from the end, then a bend, the rest moved (docs/specs/arrow-shaping.md, Key functionality
+ * 2 and 3)
  */
-export function applyOffsets(
+export function dragSegment(
+  out: Float64Array | Float32Array,
+  route: ArrayLike<number>,
+  count: number,
+  i: number,
+  across: number,
+): number {
+  const x = (k: number): number => route[k * 2] ?? 0;
+  const y = (k: number): number => route[k * 2 + 1] ?? 0;
+  const vertical = Math.abs(x(i + 1) - x(i)) < 1e-6;
+  const length = Math.abs(x(i + 1) - x(i)) + Math.abs(y(i + 1) - y(i));
+  const stub = length > STUB * 2 ? STUB : length / 2;
+  let n = 0;
+  const putOut = (px: number, py: number): void => {
+    if (n < MAX_SHAPED_POINTS) {
+      out[n * 2] = px;
+      out[n * 2 + 1] = py;
+      n += 1;
+    }
+  };
+  // A point moved across the segment's axis
+  const moved = (px: number, py: number): void => {
+    putOut(vertical ? across : px, vertical ? py : across);
+  };
+  // A unit step from point a towards point b
+  const towards = (a: number, b: number): [number, number] => [
+    Math.sign(x(b) - x(a)),
+    Math.sign(y(b) - y(a)),
+  ];
+
+  for (let k = 0; k < i; k += 1) {
+    putOut(x(k), y(k));
+  }
+
+  if (i === 0) {
+    const [ux, uy] = towards(0, 1);
+    putOut(x(0), y(0));
+    putOut(x(0) + ux * stub, y(0) + uy * stub);
+    moved(x(0) + ux * stub, y(0) + uy * stub);
+  } else {
+    moved(x(i), y(i));
+  }
+
+  const last = count - 1;
+
+  if (i + 1 === last) {
+    const [ux, uy] = towards(last, last - 1);
+    moved(x(last) + ux * stub, y(last) + uy * stub);
+    putOut(x(last) + ux * stub, y(last) + uy * stub);
+    putOut(x(last), y(last));
+  } else {
+    moved(x(i + 1), y(i + 1));
+
+    for (let k = i + 2; k < count; k += 1) {
+      putOut(x(k), y(k));
+    }
+  }
+
+  return merge(out, n);
+}
+
+/**
+ * tidyRoute
+ *
+ * Args:
+ *   - route, count: a route, written in place
+ *   - startSide, endSide: its ends' sides (FREE for a free end)
+ *
+ * Returns: its number of points once tidied
+ * Purpose: at the drop of a segment, each segment shorter than MERGE_LENGTH between two inner
+ * corners merged away (the segment after it, or else the one before, moved onto it), then the
+ * points in line merged: no useless bend is kept (docs/specs/arrow-shaping.md, Key
+ * functionality 4). The ends and their stubs never move.
+ */
+export function tidyRoute(
   route: Float64Array | Float32Array,
   count: number,
-  offsetOf: (k: number) => number,
-): void {
-  for (let k = 0; k < MIDDLE_SEGMENTS; k += 1) {
-    const offset = offsetOf(k);
-    const i = k + 1;
+  startSide: number,
+  endSide: number,
+): number {
+  let n = merge(route, count);
 
-    if (Number.isNaN(offset) || i > count - 3) {
+  for (let pass = 0; pass < MAX_SHAPED_POINTS; pass += 1) {
+    let changed = false;
+
+    for (let i = 1; i < n - 2 && !changed; i += 1) {
+      const vertical = Math.abs((route[i * 2 + 2] ?? 0) - (route[i * 2] ?? 0)) < 1e-6;
+      const length =
+        Math.abs((route[i * 2 + 2] ?? 0) - (route[i * 2] ?? 0)) +
+        Math.abs((route[i * 2 + 3] ?? 0) - (route[i * 2 + 1] ?? 0));
+
+      if (length >= MERGE_LENGTH) {
+        continue;
+      }
+
+      // Across this short segment: its neighbours run along the other axis, at either end of it
+      const axis = vertical ? 1 : 0;
+      const fixed = (k: number): boolean =>
+        k <= 0 ||
+        k >= n - 1 ||
+        (k === 1 && startSide !== FREE) ||
+        (k === n - 2 && endSide !== FREE);
+
+      if (!fixed(i + 1) && !fixed(i + 2)) {
+        // The segment after moved onto this one's start
+        const to = route[i * 2 + axis] ?? 0;
+        route[(i + 1) * 2 + axis] = to;
+        route[(i + 2) * 2 + axis] = to;
+        changed = true;
+      } else if (!fixed(i) && !fixed(i - 1)) {
+        const to = route[(i + 1) * 2 + axis] ?? 0;
+        route[i * 2 + axis] = to;
+        route[(i - 1) * 2 + axis] = to;
+        changed = true;
+      }
+    }
+
+    if (!changed) {
+      break;
+    }
+
+    n = merge(route, n);
+  }
+
+  return n;
+}
+
+/**
+ * routeBends
+ *
+ * Args:
+ *   - out:          the bends written, x then y (MAX_BENDS × 2 values)
+ *   - route, count: a route
+ *   - startSide, endSide: its ends' sides (FREE for a free end)
+ *
+ * Returns: the route's bends (its inner points, but an anchored end's stub, which follows its
+ * brick), their number; -1 when there are more than MAX_BENDS
+ * Purpose: what a route shaped by hand stores, routed again by routeArrow into the same route
+ * while its ends stay where they are
+ */
+export function routeBends(
+  out: Float64Array | Float32Array | number[],
+  route: ArrayLike<number>,
+  count: number,
+  startSide: number,
+  endSide: number,
+): number {
+  const stubAt = (k: number, end: number, side: number): boolean =>
+    side !== FREE &&
+    Math.abs((route[k * 2] ?? 0) - ((route[end * 2] ?? 0) + dx(side) * STUB)) < 1e-3 &&
+    Math.abs((route[k * 2 + 1] ?? 0) - ((route[end * 2 + 1] ?? 0) + dy(side) * STUB)) < 1e-3;
+  let bends = 0;
+
+  for (let k = 1; k < count - 1; k += 1) {
+    if (
+      (k === 1 && stubAt(k, 0, startSide)) ||
+      (k === count - 2 && stubAt(k, count - 1, endSide))
+    ) {
       continue;
     }
 
-    const vertical = Math.abs((route[i * 2 + 2] ?? 0) - (route[i * 2] ?? 0)) < 1e-6;
-    const axis = vertical ? 0 : 1;
-    route[i * 2 + axis] = offset;
-    route[i * 2 + 2 + axis] = offset;
+    if (bends >= MAX_BENDS) {
+      return -1;
+    }
+
+    out[bends * 2] = route[k * 2] ?? 0;
+    out[bends * 2 + 1] = route[k * 2 + 1] ?? 0;
+    bends += 1;
   }
+
+  return bends;
 }

@@ -150,6 +150,13 @@ async function twoBricks(
   return { corner, a, b, screen };
 }
 
+// How many keys the page's selection holds
+const selectedCount = (page: Page): Promise<number | undefined> =>
+  page.evaluate(
+    () =>
+      (window as unknown as { __selection?: { selected: Set<string> } }).__selection?.selected.size,
+  );
+
 // An arrow from A's right side to B's left side, made through the page and saved
 async function linked(page: Page, a: number, b: number): Promise<void> {
   await page.evaluate(
@@ -165,7 +172,7 @@ async function linked(page: Page, a: number, b: number): Promise<void> {
             width: 1,
             dashed: false,
             heads,
-            offsets: [null, null, null],
+            bends: [],
           },
         },
       ]);
@@ -396,8 +403,8 @@ test('moves the middle of an arrow selected by its pill, and frees its end dragg
       )
       .toBe(1);
 
-    // The pill at the middle of the vertical piece (the first middle segment: the stubs merge
-    // into the pieces along them), dragged 60 px right
+    // The pill at the middle of the vertical piece, dragged 60 px right: the route's bends, the
+    // vertical piece's ends, move with it (docs/specs/arrow-shaping.md)
     const moved = at(340, 140);
     await page.mouse.move(line.x, line.y);
     await page.mouse.down();
@@ -408,13 +415,10 @@ test('moves the middle of an arrow selected by its pill, and frees its end dragg
 
     await expect
       .poll(async () => {
-        const [row] = await query<{ offset: number | null }>(
-          'SELECT offsets[1] AS offset FROM public.arrow',
-          [],
-        );
-        return Math.round(row?.offset ?? 0);
+        const [row] = await query<{ bends: number[] }>('SELECT bends FROM public.arrow', []);
+        return (row?.bends ?? []).map(Math.round);
       })
-      .toBe(Math.round(corner.x + 340));
+      .toEqual([corner.x + 340, corner.y + 40, corner.x + 340, corner.y + 240].map(Math.round));
     expect(await inked(page, moved, true, SELECTED)).toBe(true);
 
     // B's end, at the middle of its left side, dragged down onto the empty board
@@ -434,10 +438,74 @@ test('moves the middle of an arrow selected by its pill, and frees its end dragg
       })
       .toEqual([null, Math.round(corner.x + B.dx - 40), Math.round(corner.y + B.dy + 200)]);
 
-    // Kept after a reload: an L to the free end (an end moved drops the offsets set by hand)
+    // Kept after a reload: an L to the free end (an end moved drops the bends set by hand)
     const reloaded = await centreOn(page, corner.x + 280, corner.y + 140);
     const piece = onScreen(reloaded, corner.x + B.dx - 40, corner.y + 200);
     await expect.poll(() => inked(page, piece, true)).toBe(true);
+  } finally {
+    await cleanUp(page, [a, b]);
+  }
+});
+
+test('shapes an arrow by the pill of its end segment, kept as its brick moves, until Tracé automatique', async ({
+  page,
+}) => {
+  const { corner, a, b, screen } = await twoBricks(page, 'Modelée');
+  const at = (x: number, y: number) => onScreen(screen, corner.x + x, corner.y + y);
+  const bends = async (): Promise<number[]> => {
+    const [row] = await query<{ bends: number[] }>('SELECT bends FROM public.arrow', []);
+    return (row?.bends ?? []).map(Math.round);
+  };
+  // A's stub, then the piece dragged up to -60, then down the Z's middle at 280
+  const shaped = [
+    corner.x + A.width + 16,
+    corner.y - 60,
+    corner.x + 280,
+    corner.y - 60,
+    corner.x + 280,
+    corner.y + 240,
+  ].map(Math.round);
+
+  try {
+    await linked(page, a, b);
+    const line = at(280, 140);
+    await page.mouse.click(line.x + 3, line.y);
+    await expect.poll(() => selectedCount(page)).toBe(1);
+
+    // The pill of the piece leaving A (its end segment), dragged up: A's end stays, a stub kept
+    const pill = at((A.width + 280) / 2, A.height / 2);
+    const up = at((A.width + 280) / 2, -60);
+    await page.mouse.move(pill.x, pill.y);
+    await page.mouse.down();
+    await page.mouse.move(pill.x, pill.y - 30, { steps: 3 });
+    await page.mouse.move(up.x, up.y, { steps: 3 });
+    await page.mouse.up();
+    await savedChanges(page);
+    await expect.poll(bends).toEqual(shaped);
+    expect(await inked(page, at(230, -60), false, SELECTED)).toBe(true);
+
+    // Kept after a reload, drawn in the ink once unselected
+    const reloaded = await centreOn(page, corner.x + 280, corner.y + 140);
+    const again = (x: number, y: number) => onScreen(reloaded, corner.x + x, corner.y + y);
+    await expect.poll(() => inked(page, again(230, -60), false)).toBe(true);
+
+    // B moved down: the bends stay, only the piece into B follows it
+    const middle = again(B.dx + B.width / 2, B.dy + B.height / 2);
+    await page.mouse.move(middle.x, middle.y);
+    await page.mouse.down();
+    await page.mouse.move(middle.x, middle.y + 40, { steps: 4 });
+    await page.mouse.move(middle.x, middle.y + 80, { steps: 4 });
+    await page.mouse.up();
+    await savedChanges(page);
+    expect(await bends()).toEqual(shaped);
+
+    // Selected again by its shaped piece, then given back to the router
+    const piece = again(230, -60);
+    await page.mouse.click(piece.x, piece.y);
+    await page.getByRole('button', { name: 'Tracé automatique' }).click();
+    await savedChanges(page);
+    await expect.poll(bends).toEqual([]);
+    await expect.poll(() => inked(page, again(230, -60), false, SELECTED)).toBe(false);
   } finally {
     await cleanUp(page, [a, b]);
   }

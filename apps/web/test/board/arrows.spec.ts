@@ -48,7 +48,7 @@ const between = (from: string | null, to: string | null): PageArrow => ({
   width: 1,
   dashed: false,
   heads: HEAD_END,
-  offsets: [null, null, null],
+  bends: [],
 });
 
 // The same as the API gives it, its ends' bricks by id

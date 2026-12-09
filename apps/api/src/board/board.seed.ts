@@ -4,7 +4,6 @@
 // drawn at random, a text of 1 to 4 words from a fixed list. A seeded generator: the same count
 // and seed always give the same board.
 import {
-  ARROW_OFFSETS,
   ARROW_THICK,
   ARROW_THIN,
   type ArrowFields,
@@ -122,6 +121,9 @@ const NEIGHBOUR_TRIES = 8;
 // The shares of the arrows that are thick and that are dashed
 const THICK_ARROW_SHARE = 0.2;
 const DASHED_ARROW_SHARE = 0.1;
+// The share of the arrows shaped by hand: two bends, a Z through the middle between the bricks
+// (docs/specs/arrow-shaping.md, Tests and benchmark)
+const SHAPED_ARROW_SHARE = 0.1;
 
 /**
  * generateArrows
@@ -229,14 +231,19 @@ function arrowBetween(bricks: Bricks, a: number, b: number, random: () => number
     };
   };
 
-  return {
-    start: endOf(a, sideA),
-    end: endOf(b, sideB),
-    width: random() < THICK_ARROW_SHARE ? ARROW_THICK : ARROW_THIN,
-    dashed: random() < DASHED_ARROW_SHARE,
-    heads: HEAD_END,
-    offsets: Array.from({ length: ARROW_OFFSETS }, () => null),
-  };
+  const start = endOf(a, sideA);
+  const end = endOf(b, sideB);
+  const width = random() < THICK_ARROW_SHARE ? ARROW_THICK : ARROW_THIN;
+  const dashed = random() < DASHED_ARROW_SHARE;
+  const middle = across ? (start.x + end.x) / 2 : (start.y + end.y) / 2;
+  const bends =
+    random() < SHAPED_ARROW_SHARE
+      ? across
+        ? [middle, start.y, middle, end.y]
+        : [start.x, middle, end.x, middle]
+      : [];
+
+  return { start, end, width, dashed, heads: HEAD_END, bends };
 }
 
 /**

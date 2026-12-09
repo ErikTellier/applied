@@ -4,7 +4,9 @@
 // point, within the board's extent; a text from elsewhere pasted as one brick holding it. Pure
 // functions: the engine applies what they give. Version 2 adds the arrows copied with the bricks
 // (docs/specs/arrows.md, Key functionality 9): an end on a brick copied names it by its index,
-// every other end is free; a paste anchors them to the copies. Version 1 is still read.
+// every other end is free; a paste anchors them to the copies. Version 3 holds the arrows' bends
+// (docs/specs/arrow-shaping.md) where version 2 held offsets, which are dropped. Versions 1 and 2
+// are still read.
 import { MAX_BRICK_SIDE, MAX_TEXT_LENGTH } from '@applied/contracts/brick';
 import {
   BOARD_EXTENT,
@@ -13,7 +15,6 @@ import {
   type BrickFields,
 } from '@applied/contracts/change';
 import { arrowCopies, copiedArrows, type CopiedArrow, type PickedArrow } from './arrow-copies.js';
-import { ARROW_OFFSETS } from '@applied/contracts/arrow';
 import type { PageArrow } from './arrows.js';
 import type { Point } from './camera.js';
 import type { ArrowEdit, BrickEdit } from './board-editor.js';
@@ -25,7 +26,7 @@ import { textHeight, type Measure } from './text-layout.js';
 export const CLIPBOARD_TYPE = 'applied/bricks';
 
 /** The version of that document. */
-export const CLIPBOARD_VERSION = 2;
+export const CLIPBOARD_VERSION = 3;
 
 type Created = BrickEdit & { op: 'create' };
 type ArrowCreated = ArrowEdit & { op: 'create' };
@@ -78,7 +79,7 @@ export function fromClipboard(text: string): BrickFields[] | undefined {
  * readClipboard
  *
  * Args:    text: the clipboard's plain text
- * Returns: the bricks and the arrows of a document marked as bricks, of version 1 or 2, each
+ * Returns: the bricks and the arrows of a document marked as bricks, of version 1 to 3, each
  * checked (one refused left out; an arrow whose brick was refused loses that end's anchor);
  * undefined when it holds neither
  */
@@ -97,7 +98,7 @@ export function readClipboard(text: string): Clipped | undefined {
     !('type' in document) ||
     document.type !== CLIPBOARD_TYPE ||
     !('version' in document) ||
-    (document.version !== 1 && document.version !== CLIPBOARD_VERSION) ||
+    (document.version !== 1 && document.version !== 2 && document.version !== CLIPBOARD_VERSION) ||
     !('bricks' in document) ||
     !Array.isArray(document.bricks)
   ) {
@@ -137,7 +138,15 @@ function parseCopiedArrow(
   }
 
   try {
-    const fields = parseArrowFields(value.arrow, `${path}.arrow`, true);
+    // Version 2's offsets dropped: its arrows take their computed route
+    const arrow: unknown =
+      typeof value.arrow === 'object' && value.arrow !== null && 'offsets' in value.arrow
+        ? {
+            ...Object.fromEntries(Object.entries(value.arrow).filter(([k]) => k !== 'offsets')),
+            bends: [],
+          }
+        : value.arrow;
+    const fields = parseArrowFields(arrow, `${path}.arrow`, true);
 
     if (fields.start.brick !== null || fields.end.brick !== null) {
       return undefined;
@@ -146,16 +155,8 @@ function parseCopiedArrow(
     const on = Array.isArray(value.on) ? (value.on as unknown[]) : [];
     const anchor = (i: unknown): number | null =>
       typeof i === 'number' ? (kept.get(i) ?? null) : null;
-    const vertical =
-      'vertical' in value && Array.isArray(value.vertical)
-        ? (value.vertical as unknown[]).map((v) => v === true)
-        : [];
 
-    return {
-      arrow: fields as PageArrow,
-      on: [anchor(on[0]), anchor(on[1])],
-      vertical: Array.from({ length: ARROW_OFFSETS }, (_, k) => vertical[k] ?? false),
-    };
+    return { arrow: fields as PageArrow, on: [anchor(on[0]), anchor(on[1])] };
   } catch {
     return undefined;
   }

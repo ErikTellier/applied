@@ -9,7 +9,17 @@
 // screen, guides showing each alignment (docs/specs/snap-guides.md).
 import { MAX_BRICK_SIDE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
-import { middleSegment, MIDDLE_SEGMENTS, type SegmentGrip } from './arrow-route.js';
+import {
+  dragSegment,
+  FREE as FREE_SIDE,
+  MAX_SHAPED_POINTS,
+  PILL_MIN_SEGMENT_PX,
+  routeBends,
+  segmentGrip,
+  tidyRoute,
+  type SegmentGrip,
+} from './arrow-route.js';
+import { MAX_BENDS } from '@applied/contracts/arrow';
 import { arrowTarget, isArrowKey, type ArrowRoute, type PageArrow } from './arrows.js';
 import type { EditChange } from './board-editor.js';
 import type { Point } from './camera.js';
@@ -44,8 +54,11 @@ export const GRIP_REACH_PX = 8;
 // route was vertical
 interface ArrowStart {
   fields: PageArrow;
-  vertical: boolean[];
 }
+
+// A segment's drag: the route it writes, and the bends read from it
+const dragged = new Float64Array(MAX_SHAPED_POINTS * 2);
+const draggedBends = new Float64Array(MAX_BENDS * 2);
 
 /**
  * movedArrow
@@ -55,7 +68,7 @@ interface ArrowStart {
  *   - dx, dy: the selection's move, in board units
  *   - moves:  whether a brick (by key) moves with the selection
  *
- * Returns: its fields moved: its free ends by (dx, dy); its offsets too when both its ends move
+ * Returns: its fields moved: its free ends by (dx, dy); its bends too when both its ends move
  * (free, or anchored to a brick moved); undefined when nothing of it moves
  */
 export function movedArrow(
@@ -64,7 +77,7 @@ export function movedArrow(
   dy: number,
   moves: (brick: string) => boolean,
 ): Partial<PageArrow> | undefined {
-  const { fields, vertical } = start;
+  const { fields } = start;
   const freeStart = fields.start.brick === null;
   const freeEnd = fields.end.brick === null;
   const whole =
@@ -80,11 +93,7 @@ export function movedArrow(
   return {
     start: shift(fields.start),
     end: shift(fields.end),
-    offsets: whole
-      ? fields.offsets.map((offset, k) =>
-          offset === null ? null : offset + (vertical[k] ? dx : dy),
-        )
-      : fields.offsets,
+    bends: whole ? fields.bends.map((place, k) => place + (k % 2 === 0 ? dx : dy)) : fields.bends,
   };
 }
 
@@ -197,7 +206,8 @@ type Gesture =
       start: PageArrow;
     }
   | {
-      // A middle segment of the arrow selected alone dragged across its axis by its pill
+      // A segment of the arrow selected alone dragged across its axis by its pill, from its
+      // route at the press (docs/specs/arrow-shaping.md)
       kind: 'arrow-segment';
       press: Point;
       moved: boolean;
@@ -206,6 +216,8 @@ type Gesture =
       vertical: boolean;
       from: number;
       start: PageArrow;
+      route: Float64Array;
+      count: number;
     }
   | {
       kind: 'resize';
@@ -420,15 +432,18 @@ export class Selection {
       const end = this.arrowEnds?.endFor(input, other.brick);
 
       if (end) {
-        this.applyArrow(gesture.key, {
-          [gesture.which]: end,
-          offsets: gesture.start.offsets.map(() => null),
-        });
+        // An end moved: the shape is forgotten (docs/specs/arrow-shaping.md, functionality 6)
+        this.applyArrow(gesture.key, { [gesture.which]: end, bends: [] });
       }
     } else if (gesture.kind === 'arrow-segment') {
-      const offsets = [...gesture.start.offsets];
-      offsets[gesture.segment] = gesture.from + (gesture.vertical ? dx : dy);
-      this.applyArrow(gesture.key, { offsets });
+      const count = dragSegment(
+        dragged,
+        gesture.route,
+        gesture.count,
+        gesture.segment,
+        gesture.from + (gesture.vertical ? dx : dy),
+      );
+      this.applyShape(gesture.key, gesture.start, dragged, count, false);
     } else if (gesture.kind === 'move') {
       this.cursor = 'move';
       gesture.guides = this.moveFrom(
@@ -468,6 +483,16 @@ export class Selection {
   release(input: PointerInput): void {
     const gesture = this.gesture;
     this.gesture = { kind: 'none' };
+
+    // A segment dropped: its route tidied, in the drag's step
+    if (gesture.kind === 'arrow-segment' && gesture.moved) {
+      const drawn = this.editor.arrowRoute?.(gesture.key);
+
+      if (drawn) {
+        dragged.set(drawn.route.subarray(0, drawn.count * 2));
+        this.applyShape(gesture.key, gesture.start, dragged, drawn.count, true);
+      }
+    }
 
     // A drag or a resize: one step of the history, from its press
     if (
@@ -972,10 +997,14 @@ export class Selection {
       return { kind: 'arrow-end', key, which: 'start', start: fields };
     }
 
-    const grip: SegmentGrip = { x: 0, y: 0, vertical: false };
+    const grip: SegmentGrip = { x: 0, y: 0, length: 0, vertical: false };
 
-    for (let segment = 0; segment < MIDDLE_SEGMENTS; segment += 1) {
-      if (middleSegment(grip, route, count, segment) && near(grip.x, grip.y)) {
+    for (let segment = 0; segment < count - 1; segment += 1) {
+      if (
+        segmentGrip(grip, route, count, segment) &&
+        grip.length * input.scale >= PILL_MIN_SEGMENT_PX &&
+        near(grip.x, grip.y)
+      ) {
         return {
           kind: 'arrow-segment',
           key,
@@ -983,6 +1012,8 @@ export class Selection {
           vertical: grip.vertical,
           from: grip.vertical ? grip.x : grip.y,
           start: fields,
+          route: route.slice(0, count * 2),
+          count,
         };
       }
     }
@@ -990,20 +1021,34 @@ export class Selection {
     return undefined;
   }
 
-  // The arrows selected as they are now, with the direction of each middle segment of their route
+  // An arrow given the shape of a route (its bends), tidied when dropped; nothing when it would
+  // have more than MAX_BENDS bends (the pill stops)
+  private applyShape(
+    key: string,
+    start: PageArrow,
+    route: Float64Array,
+    count: number,
+    drop: boolean,
+  ): void {
+    const startSide = start.start.brick === null ? FREE_SIDE : start.start.side;
+    const endSide = start.end.brick === null ? FREE_SIDE : start.end.side;
+    const n = drop ? tidyRoute(route, count, startSide, endSide) : count;
+    const bends = routeBends(draggedBends, route, n, startSide, endSide);
+
+    if (bends >= 0) {
+      this.applyArrow(key, { bends: Array.from(draggedBends.subarray(0, bends * 2)) });
+    }
+  }
+
+  // The arrows selected as they are now
   private arrowStarts(): Map<string, ArrowStart> {
     const arrows = new Map<string, ArrowStart>();
-    const grip: SegmentGrip = { x: 0, y: 0, vertical: false };
 
     for (const key of this.selected) {
       const arrow = isArrowKey(key) ? this.editor.arrowRoute?.(key) : undefined;
 
       if (arrow) {
-        const vertical = Array.from(
-          { length: MIDDLE_SEGMENTS },
-          (_, k) => middleSegment(grip, arrow.route, arrow.count, k) && grip.vertical,
-        );
-        arrows.set(key, { fields: arrow.fields, vertical });
+        arrows.set(key, { fields: arrow.fields });
       }
     }
 

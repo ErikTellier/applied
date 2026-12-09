@@ -4,7 +4,7 @@
 // since, read for the board's description.
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
-import { ARROW_OFFSETS, encodeArrows, type ArrowFields } from '@applied/contracts/arrow';
+import { encodeArrows, type ArrowFields } from '@applied/contracts/arrow';
 import type { ArrowChange, ChangedArrow } from '@applied/contracts/change';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
@@ -26,7 +26,7 @@ const ARROW_COLUMNS = [
   'width',
   'dashed',
   'heads',
-  'offsets',
+  'bends',
 ] as const;
 
 const COLUMN_LIST = ARROW_COLUMNS.join(', ');
@@ -49,7 +49,7 @@ const arrowColumns = {
   width: z.number().nullable(),
   dashed: z.boolean().nullable(),
   heads: z.number().nullable(),
-  offsets: z.array(z.number().nullable()).nullable(),
+  bends: z.array(z.number()).nullable(),
 };
 const arrowRows = z.array(z.object({ id: z.coerce.number(), ...arrowColumns }));
 const liveRows = z.array(
@@ -188,8 +188,8 @@ export async function saveArrowChange(
     set('heads', fields.heads);
   }
 
-  if (fields.offsets !== undefined) {
-    set('offsets', fields.offsets);
+  if (fields.bends !== undefined) {
+    set('bends', fields.bends);
   }
 
   const [row] = arrowRows.parse(
@@ -339,7 +339,7 @@ function valuesOf(arrow: ArrowFields): unknown[] {
     arrow.width,
     arrow.dashed,
     arrow.heads,
-    arrow.offsets,
+    arrow.bends,
   ];
 }
 
@@ -366,7 +366,7 @@ function fieldsOf(row: ArrowRow): ArrowFields {
     width: row.width ?? 1,
     dashed: row.dashed ?? false,
     heads: row.heads ?? 0,
-    offsets: Array.from({ length: ARROW_OFFSETS }, (_, k) => row.offsets?.[k] ?? null),
+    bends: row.bends ?? [],
   };
 }
 

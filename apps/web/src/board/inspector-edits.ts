@@ -23,9 +23,10 @@ export interface Picked {
 /** The bricks' properties the inspector sets. */
 export type BrickProperty = 'fill' | 'border' | 'dashed' | 'textSize';
 
-/** The properties the inspector sets: the bricks', then the arrows'. */
+/** The properties the inspector sets: the bricks', then the arrows' ('autoRoute' forgets the
+ * bends of a route shaped by hand, docs/specs/arrow-shaping.md). */
 export type InspectorProperty =
-  BrickProperty | 'arrowWidth' | 'arrowDashed' | 'startHead' | 'endHead';
+  BrickProperty | 'arrowWidth' | 'arrowDashed' | 'startHead' | 'endHead' | 'autoRoute';
 
 /**
  * arrowInspectorEdits
@@ -51,6 +52,8 @@ export function arrowInspectorEdits(
       const bit = property === 'startHead' ? HEAD_START : HEAD_END;
       const heads = value === true ? fields.heads | bit : fields.heads & ~bit;
       change = heads === fields.heads ? undefined : { heads };
+    } else if (property === 'autoRoute' && fields.bends.length > 0) {
+      change = { bends: [] };
     }
 
     if (change) {

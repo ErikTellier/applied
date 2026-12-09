@@ -1,7 +1,7 @@
 {
   "machine": "890b9315dcaf",
   "refreshHz": 180,
-  "written": "2026-12-09T08:58:19.537Z",
+  "written": "2026-12-09T10:12:04.861Z",
   "figures": {
     "1m-around-100": {
       "median": 5.599999999999909,
@@ -29,9 +29,9 @@
       "dropped": 0
     },
     "arrows-around-100": {
-      "median": 5.600000000000023,
-      "p95": 11.200000000000045,
-      "dropped": 0.0025
+      "median": 5.599999999999909,
+      "p95": 5.700000000000273,
+      "dropped": 0.001953125
     },
     "arrows-full-view": {
       "median": 5.599999999999909,
@@ -39,15 +39,15 @@
       "dropped": 0
     },
     "arrows-memory": {
-      "heap": 16554424
+      "heap": 18425304
     },
     "arrows-open-cold": {
-      "median": 805.0999999046326
+      "median": 578.8999999761581
     },
     "arrows-selection-drag": {
       "median": 5.599999999999454,
       "p95": 5.699999999999818,
-      "dropped": 0.0019120458891013384
+      "dropped": 0.001893939393939394
     },
     "arrows-zoomed-10k-on-screen": {
       "median": 5.599999999999454,

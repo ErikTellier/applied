@@ -62,7 +62,7 @@ describe('toClipboard and fromClipboard', () => {
     expect(fromClipboard('{"bricks": []')).toBeUndefined();
     expect(fromClipboard(JSON.stringify({ bricks: [brick()] }))).toBeUndefined();
     expect(
-      fromClipboard(JSON.stringify({ type: CLIPBOARD_TYPE, version: 3, bricks: [brick()] })),
+      fromClipboard(JSON.stringify({ type: CLIPBOARD_TYPE, version: 4, bricks: [brick()] })),
     ).toBeUndefined();
     // Version 1, before the arrows, still read
     expect(
@@ -158,7 +158,7 @@ describe('arrows through the clipboard', () => {
     width: 1,
     dashed: false,
     heads: HEAD_END,
-    offsets: [null, 250, null],
+    bends: [250, 25, 250, 225],
   });
 
   it('pastes an arrow between two bricks copied onto their copies, another free', () => {
@@ -173,7 +173,6 @@ describe('arrows through the clipboard', () => {
         {
           key: 'a#1',
           fields: arrow(end('#1', SIDE_E), end('#2', SIDE_W)),
-          vertical: [false, true, false],
           ends: [100, 25, 400, 225],
         },
         // To a brick not copied: free where it was
@@ -204,7 +203,7 @@ describe('arrows through the clipboard', () => {
 
     expect(between?.arrow.start.brick).toBe(ca?.ref);
     expect(between?.arrow.end.brick).toBe(cb?.ref);
-    expect(between?.arrow.offsets).toEqual([null, 250 + dx, null]);
+    expect(between?.arrow.bends).toEqual([250 + dx, 25 + dy, 250 + dx, 225 + dy]);
     expect(loose?.arrow.start.brick).toBe(ca?.ref);
     expect(loose?.arrow.end).toMatchObject({ brick: null, x: 900 + dx, y: 25 + dy });
     expect(loose?.ref).toMatch(/^a:/);
@@ -219,12 +218,24 @@ describe('arrows through the clipboard', () => {
         {
           arrow: arrow(end(null, SIDE_E, 10, 20), end(null, SIDE_W, 300, 20)),
           on: [0, null],
-          vertical: [false, false, false],
         },
       ],
     });
 
     expect(readClipboard(text)?.arrows[0]?.on).toEqual([null, null]);
     expect(fromClipboard(text)).toBeUndefined();
+  });
+
+  it('reads an arrow of version 2, its offsets dropped', () => {
+    const fields: Partial<PageArrow> = arrow(end(null, SIDE_E, 10, 20), end(null, SIDE_W, 300, 20));
+    delete fields.bends;
+    const text = JSON.stringify({
+      type: CLIPBOARD_TYPE,
+      version: 2,
+      bricks: [brick({})],
+      arrows: [{ arrow: { ...fields, offsets: [null, 150, null] }, on: [0, null] }],
+    });
+
+    expect(readClipboard(text)?.arrows[0]?.arrow.bends).toEqual([]);
   });
 });

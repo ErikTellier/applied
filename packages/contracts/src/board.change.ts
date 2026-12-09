@@ -13,7 +13,7 @@ import {
 } from './board.brick.js';
 import { CHUNK_STEP } from './board.chunk.js';
 import {
-  ARROW_OFFSETS,
+  MAX_BENDS,
   ARROW_THICK,
   ARROW_THIN,
   HEAD_END,
@@ -284,7 +284,7 @@ function parseArrowChange(change: Received, path: string): ArrowChange {
   }
 }
 
-const ARROW_FIELDS = ['start', 'end', 'width', 'dashed', 'heads', 'offsets'] as const;
+const ARROW_FIELDS = ['start', 'end', 'width', 'dashed', 'heads', 'bends'] as const;
 
 /**
  * parseArrowFields
@@ -343,15 +343,17 @@ export function parseArrowFields(
       case 'heads':
         fields.heads = integer(received, at, HEAD_START | HEAD_END);
         break;
-      case 'offsets':
-        if (!Array.isArray(received) || received.length !== ARROW_OFFSETS) {
-          throw new ChangeError(at, `not a list of ${String(ARROW_OFFSETS)}`);
+      case 'bends':
+        if (
+          !Array.isArray(received) ||
+          received.length % 2 !== 0 ||
+          received.length > MAX_BENDS * 2
+        ) {
+          throw new ChangeError(at, `not a list of x, y pairs, ${String(MAX_BENDS)} at most`);
         }
 
-        fields.offsets = received.map((offset: unknown, k) =>
-          offset === null
-            ? null
-            : rounded(offset, `${at}.${String(k)}`, -BOARD_EXTENT, BOARD_EXTENT),
+        fields.bends = received.map((place: unknown, k) =>
+          rounded(place, `${at}.${String(k)}`, -BOARD_EXTENT, BOARD_EXTENT),
         );
         break;
     }

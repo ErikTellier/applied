@@ -121,12 +121,13 @@ test('shows the same picture on both sides of the switch to the squares', async 
   const fit = await readStats(page);
   const above = SWITCH_SCALE * Math.exp(SIDE_PX * WHEEL_ZOOM_PER_PIXEL);
   await wheel(page, Math.round(Math.log(fit.scale / above) / WHEEL_ZOOM_PER_PIXEL));
-  expect((await readStats(page)).mode).toBe('squares');
+  // The overlay shows the view's scale at once, the mode at the frame drawn after it: polled
+  await expect.poll(async () => (await readStats(page)).mode).toBe('squares');
   const squares = await blockMeans(page);
 
   // Just below: the preview tiles
   await wheel(page, 2 * SIDE_PX);
-  expect((await readStats(page)).mode).toBe('tiles');
+  await expect.poll(async () => (await readStats(page)).mode).toBe('tiles');
   const tiles = await blockMeans(page);
 
   const worst = Math.max(...squares.map((mean, i) => Math.abs(mean - (tiles[i] ?? 0))));

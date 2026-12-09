@@ -78,7 +78,7 @@ const arrow = (from: number | string, to: number | string | null) => ({
   width: 1,
   dashed: false,
   heads: HEAD_END,
-  offsets: [null, null, null],
+  bends: [],
 });
 
 async function post(changes: unknown[]): Promise<Response> {
@@ -142,26 +142,31 @@ describe('baking the arrows', () => {
       { op: 'create', kind: 'arrow', ref: 'a1', arrow: arrow(1, 2) },
       { op: 'create', kind: 'arrow', ref: 'a2', arrow: arrow(3, null) },
       { op: 'delete', kind: 'arrow', id: 1 },
+      // Its route shaped (docs/specs/arrow-shaping.md): two bends, kept through the bake
+      { op: 'update', kind: 'arrow', id: 2, fields: { bends: [500, 20, 500, 300] } },
     ]);
     await bakeChanges(dataSource);
 
     const baked = await describeBoard();
-    expect(baked.arrows).toEqual({ rev: 3, count: 1 });
+    expect(baked.arrows).toEqual({ rev: 4, count: 1 });
     expect(baked.liveArrows).toEqual([]);
 
-    const response = await fetch(`${base}/${String(board.version)}/arrows/3`);
+    const response = await fetch(`${base}/${String(board.version)}/arrows/4`);
     expect(response.status).toBe(200);
     expect(response.headers.get('content-encoding')).toBe('gzip');
     // fetch ungzips the body on its own
     const snapshot = decodeArrows(new Uint8Array(await response.arrayBuffer()));
-    expect(snapshot).toEqual({ ids: [2], arrows: [arrow(3, null)] });
+    expect(snapshot).toEqual({
+      ids: [2],
+      arrows: [{ ...arrow(3, null), bends: [500, 20, 500, 300] }],
+    });
 
     const stored = z
       .array(z.object({ bytes: z.instanceof(Buffer) }))
       .parse(await dataSource.query('SELECT bytes FROM public.board_arrows'));
     expect(decodeArrows(gunzipSync(stored[0]?.bytes ?? Buffer.alloc(0)))).toEqual(snapshot);
 
-    expect((await fetch(`${base}/${String(board.version)}/arrows/2`)).status).toBe(404);
+    expect((await fetch(`${base}/${String(board.version)}/arrows/3`)).status).toBe(404);
   });
 
   it('describes no snapshot for a board without arrows, and the seed empties them', async () => {

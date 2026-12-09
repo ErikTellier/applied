@@ -308,6 +308,12 @@ function ArrowSections({ state, set }: { state: ArrowInspectorState; set: Setter
           <span aria-hidden="true">Fin</span>
           {choices('Fin', state.end, 'endHead', heads)}
         </div>
+        {/* A route shaped by hand given back to the router (docs/specs/arrow-shaping.md) */}
+        {state.shaped && (
+          <button type="button" className="inspector-wide" onClick={set('autoRoute', true)}>
+            Tracé automatique
+          </button>
+        )}
       </Section>
     </>
   );

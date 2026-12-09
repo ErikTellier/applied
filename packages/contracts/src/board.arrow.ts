@@ -4,12 +4,15 @@
 // baked together into one snapshot (an arrow spans any distance, so the chunks, bound to bricks
 // that overhang them by at most a brick's side, cannot hold them), read once by the page.
 //
-// The snapshot: a header of 12 bytes (the magic "ARW1", the version, the count, uint32
-// little-endian), then the columns of `count` values: the ids, the start's and the end's bricks
-// (uint32, 0 for a free end), the ends' places x0, y0, x1, y1 and places along their sides at0,
-// at1 (float32), the three segment offsets (float32, NaN for none), then the flags (uint8: the
-// start's side bits 0–1, the end's bits 2–3, thick bit 4, dashed bit 5, heads bits 6–7). 49
-// bytes an arrow; the wider columns first, so each stays aligned.
+// The snapshot, version 2: a header of 16 bytes (the magic "ARW1", the version, the count of
+// arrows, the count of bends of them all, uint32 little-endian), then the columns of `count`
+// values: the ids, the start's and the end's bricks (uint32, 0 for a free end), the ends' places
+// x0, y0, x1, y1 and places along their sides at0, at1 (float32); then every arrow's bends in
+// turn (float32 x, y), then the number of bends of each arrow (uint8) and the flags (uint8: the
+// start's side bits 0–1, the end's bits 2–3, thick bit 4, dashed bit 5, heads bits 6–7). 38
+// bytes an arrow and 8 a bend; the wider columns first, so each stays aligned. Version 1 (a
+// header of 12 bytes, three segment offsets an arrow instead of the bends) is still read, its
+// arrows without bends (docs/specs/arrow-shaping.md).
 
 /** The sides of a brick an end may be anchored to, by value: top, right, bottom, left. */
 export const SIDE_N = 0;
@@ -25,20 +28,28 @@ export const HEAD_END = 2;
 export const ARROW_THIN = 1;
 export const ARROW_THICK = 2;
 
-/** The segment offsets an arrow keeps, set by hand (docs/specs/arrows.md, Key functionality 7). */
-export const ARROW_OFFSETS = 3;
+/** The most bends an arrow keeps, its route shaped by hand (docs/specs/arrow-shaping.md). */
+export const MAX_BENDS = 16;
 
 /** The first four bytes of a snapshot: "ARW1" in ASCII. */
 export const ARROWS_MAGIC = 'ARW1';
 
-/** The version of the snapshot's format this codec reads and writes. */
-export const ARROWS_VERSION = 1;
+/** The version of the snapshot's format this codec writes (it reads version 1 too). */
+export const ARROWS_VERSION = 2;
 
 /** The size of a snapshot's header. */
-export const ARROWS_HEADER_BYTES = 12;
+export const ARROWS_HEADER_BYTES = 16;
 
-/** The size of one arrow across the columns. */
-export const ARROW_BYTES = 49;
+/** The size of one arrow across the columns, its bends apart. */
+export const ARROW_BYTES = 38;
+
+/** The size of one bend. */
+export const BEND_BYTES = 8;
+
+// Version 1: its header, an arrow's size, its offsets an arrow
+const V1_HEADER_BYTES = 12;
+const V1_ARROW_BYTES = 49;
+const V1_OFFSETS = 3;
 
 /**
  * ArrowEnd
@@ -61,7 +72,9 @@ export interface ArrowEnd<B = number | null> {
  * ArrowFields
  *
  * Usage:  an arrow's values: its two ends, its width (ARROW_THIN or ARROW_THICK), whether it is
- * dashed, its heads (HEAD_START | HEAD_END bits) and its segment offsets (null where none).
+ * dashed, its heads (HEAD_START | HEAD_END bits) and its bends: the inner corners of a route
+ * shaped by hand, x then y, from the start to the end (MAX_BENDS at most); none for the route the
+ * page computes from the ends alone.
  */
 export interface ArrowFields<B = number | null> {
   start: ArrowEnd<B>;
@@ -69,7 +82,7 @@ export interface ArrowFields<B = number | null> {
   width: number;
   dashed: boolean;
   heads: number;
-  offsets: (number | null)[];
+  bends: number[];
 }
 
 /**
@@ -91,7 +104,10 @@ export interface Arrows {
  */
 export function encodeArrows(ids: readonly number[], arrows: readonly ArrowFields[]): Uint8Array {
   const count = ids.length;
-  const buffer = new ArrayBuffer(ARROWS_HEADER_BYTES + count * ARROW_BYTES);
+  const bendCount = arrows.reduce((sum, arrow) => sum + (arrow.bends.length >> 1), 0);
+  const buffer = new ArrayBuffer(
+    ARROWS_HEADER_BYTES + count * ARROW_BYTES + bendCount * BEND_BYTES,
+  );
   const header = new DataView(buffer);
 
   for (let i = 0; i < 4; i += 1) {
@@ -100,8 +116,10 @@ export function encodeArrows(ids: readonly number[], arrows: readonly ArrowField
 
   header.setUint32(4, ARROWS_VERSION, true);
   header.setUint32(8, count, true);
+  header.setUint32(12, bendCount, true);
 
-  const columns = columnsOf(buffer, count);
+  const columns = columnsOf(buffer, count, bendCount);
+  let bend = 0;
 
   for (let i = 0; i < count; i += 1) {
     const arrow = arrows[i];
@@ -121,9 +139,20 @@ export function encodeArrows(ids: readonly number[], arrows: readonly ArrowField
     columns.at0[i] = arrow.start.at;
     columns.at1[i] = arrow.end.at;
 
-    for (let k = 0; k < ARROW_OFFSETS; k += 1) {
-      columns.offsets[i * ARROW_OFFSETS + k] = arrow.offsets[k] ?? NaN;
+    const bends = arrow.bends.length >> 1;
+
+    if (bends > MAX_BENDS) {
+      throw new RangeError(`More than ${String(MAX_BENDS)} bends for id ${String(id)}`);
     }
+
+    columns.bendCounts[i] = bends;
+    columns.bendFirsts[i] = bend;
+
+    for (let k = 0; k < bends * 2; k += 1) {
+      columns.bends[bend * 2 + k] = arrow.bends[k] ?? 0;
+    }
+
+    bend += bends;
 
     columns.flags[i] =
       (arrow.start.side & 3) |
@@ -161,10 +190,25 @@ export function decodeArrows(bytes: Uint8Array): Arrows {
  * ArrowColumns
  *
  * Usage:  a snapshot's arrows as its columns, `count` values each (views on one buffer): ids,
- * ends' bricks (0 for a free end), places, places along the sides, offsets (ARROW_OFFSETS an
- * arrow, NaN for none) and flags, as the format lays them out.
+ * ends' bricks (0 for a free end), places, places along the sides, flags; every arrow's bends in
+ * turn (x then y), each arrow's number of bends and the index of its first one.
  */
-export type ArrowColumns = ReturnType<typeof columnsOf> & { count: number };
+export interface ArrowColumns {
+  count: number;
+  id: Uint32Array;
+  startBrick: Uint32Array;
+  endBrick: Uint32Array;
+  x0: Float32Array;
+  y0: Float32Array;
+  x1: Float32Array;
+  y1: Float32Array;
+  at0: Float32Array;
+  at1: Float32Array;
+  bends: Float32Array;
+  bendCounts: Uint8Array;
+  bendFirsts: Uint32Array;
+  flags: Uint8Array;
+}
 
 /**
  * decodeArrowColumns
@@ -184,17 +228,41 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
   const header = new DataView(buffer);
   const magic = String.fromCharCode(...new Uint8Array(buffer, 0, 4));
 
-  if (magic !== ARROWS_MAGIC || header.getUint32(4, true) !== ARROWS_VERSION) {
+  const version = header.getUint32(4, true);
+
+  if (magic !== ARROWS_MAGIC || (version !== ARROWS_VERSION && version !== 1)) {
     throw new RangeError('Not an arrows snapshot of this version');
   }
 
   const count = header.getUint32(8, true);
 
-  if (buffer.byteLength !== ARROWS_HEADER_BYTES + count * ARROW_BYTES) {
+  if (version === 1) {
+    if (buffer.byteLength !== V1_HEADER_BYTES + count * V1_ARROW_BYTES) {
+      throw new RangeError('An arrows snapshot of the wrong length');
+    }
+
+    return v1ColumnsOf(buffer, count);
+  }
+
+  const bendCount = header.getUint32(12, true);
+
+  if (buffer.byteLength !== ARROWS_HEADER_BYTES + count * ARROW_BYTES + bendCount * BEND_BYTES) {
     throw new RangeError('An arrows snapshot of the wrong length');
   }
 
-  return { ...columnsOf(buffer, count), count };
+  const columns = columnsOf(buffer, count, bendCount);
+  let first = 0;
+
+  for (let i = 0; i < count; i += 1) {
+    columns.bendFirsts[i] = first;
+    first += columns.bendCounts[i] ?? 0;
+  }
+
+  if (first !== bendCount) {
+    throw new RangeError('An arrows snapshot whose bends do not add up');
+  }
+
+  return columns;
 }
 
 /**
@@ -226,15 +294,23 @@ export function arrowAt(columns: ArrowColumns, i: number): ArrowFields {
     width: flags & 16 ? ARROW_THICK : ARROW_THIN,
     dashed: (flags & 32) !== 0,
     heads: (flags >> 6) & 3,
-    offsets: Array.from({ length: ARROW_OFFSETS }, (_, k) => {
-      const offset = columns.offsets[i * ARROW_OFFSETS + k] ?? NaN;
-      return Number.isNaN(offset) ? null : offset;
-    }),
+    bends: Array.from(bendsOf(columns, i)),
   };
 }
 
-// The columns of a snapshot of `count` arrows, as views on its buffer
-function columnsOf(buffer: ArrayBuffer, count: number) {
+/**
+ * bendsOf
+ *
+ * Args:    columns: a snapshot's; i: an arrow's index in them
+ * Returns: its bends, x then y, as a view on the columns (empty for none)
+ */
+export function bendsOf(columns: ArrowColumns, i: number): Float32Array {
+  const first = columns.bendFirsts[i] ?? 0;
+  return columns.bends.subarray(first * 2, (first + (columns.bendCounts[i] ?? 0)) * 2);
+}
+
+// The columns of a snapshot of `count` arrows and `bendCount` bends, as views on its buffer
+function columnsOf(buffer: ArrayBuffer, count: number, bendCount: number): ArrowColumns {
   let offset = ARROWS_HEADER_BYTES;
   const take = <T>(make: (at: number) => T, bytes: number): T => {
     const view = make(offset);
@@ -252,11 +328,33 @@ function columnsOf(buffer: ArrayBuffer, count: number) {
     y1: take((at) => new Float32Array(buffer, at, count), count * 4),
     at0: take((at) => new Float32Array(buffer, at, count), count * 4),
     at1: take((at) => new Float32Array(buffer, at, count), count * 4),
-    offsets: take(
-      (at) => new Float32Array(buffer, at, count * ARROW_OFFSETS),
-      count * ARROW_OFFSETS * 4,
-    ),
+    bends: take((at) => new Float32Array(buffer, at, bendCount * 2), bendCount * BEND_BYTES),
+    bendCounts: take((at) => new Uint8Array(buffer, at, count), count),
     flags: take((at) => new Uint8Array(buffer, at, count), count),
+    bendFirsts: new Uint32Array(count),
+    count,
+  };
+}
+
+// The columns of a snapshot of version 1: its offsets skipped, no bends
+function v1ColumnsOf(buffer: ArrayBuffer, count: number): ArrowColumns {
+  const at = (column: number): number => V1_HEADER_BYTES + column * count * 4;
+
+  return {
+    count,
+    id: new Uint32Array(buffer, at(0), count),
+    startBrick: new Uint32Array(buffer, at(1), count),
+    endBrick: new Uint32Array(buffer, at(2), count),
+    x0: new Float32Array(buffer, at(3), count),
+    y0: new Float32Array(buffer, at(4), count),
+    x1: new Float32Array(buffer, at(5), count),
+    y1: new Float32Array(buffer, at(6), count),
+    at0: new Float32Array(buffer, at(7), count),
+    at1: new Float32Array(buffer, at(8), count),
+    bends: new Float32Array(0),
+    bendCounts: new Uint8Array(count),
+    bendFirsts: new Uint32Array(count),
+    flags: new Uint8Array(buffer, at(9 + V1_OFFSETS), count),
   };
 }
 

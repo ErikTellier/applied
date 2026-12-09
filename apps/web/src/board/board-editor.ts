@@ -667,7 +667,7 @@ export class BoardEditor {
       return { ...value, brick: known ? brick : null };
     };
 
-    return { ...fields, start: end('start'), end: end('end'), offsets: [...fields.offsets] };
+    return { ...fields, start: end('start'), end: end('end'), bends: [...fields.bends] };
   }
 
   // An arrow's change resolved, held and queued to be saved

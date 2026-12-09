@@ -67,6 +67,7 @@ export function inspectorStateOf(bricks: readonly BrickFields[]): InspectorState
  *   - lines:  whether every one is a line (no head)
  *   - width, dashed, start, end: each one's common value, or 'mixed' (start, end: whether that
  *             end has a head)
+ *   - shaped: whether one at least has a route shaped by hand (docs/specs/arrow-shaping.md)
  */
 export interface ArrowInspectorState {
   kind: 'arrows';
@@ -76,6 +77,7 @@ export interface ArrowInspectorState {
   dashed: Common<boolean>;
   start: Common<boolean>;
   end: Common<boolean>;
+  shaped: boolean;
 }
 
 /** What the inspector card shows: for bricks, or for arrows alone. */
@@ -102,6 +104,7 @@ export function arrowInspectorStateOf(
     dashed: common(arrows.map((arrow) => arrow.dashed)),
     start: common(arrows.map((arrow) => (arrow.heads & HEAD_START) !== 0)),
     end: common(arrows.map((arrow) => (arrow.heads & HEAD_END) !== 0)),
+    shaped: arrows.some((arrow) => arrow.bends.length > 0),
   };
 }
 
@@ -128,7 +131,8 @@ export function sameInspectorState(
       a.width === b.width &&
       a.dashed === b.dashed &&
       a.start === b.start &&
-      a.end === b.end
+      a.end === b.end &&
+      a.shaped === b.shaped
     );
   }
 

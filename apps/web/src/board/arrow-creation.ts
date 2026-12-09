@@ -194,7 +194,7 @@ export class ArrowCreation {
       width: ARROW_THIN,
       dashed: false,
       heads: this.heads,
-      offsets: [null, null, null],
+      bends: [],
     };
   }
 

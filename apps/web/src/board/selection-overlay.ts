@@ -17,9 +17,9 @@ import { SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '@applied/contracts/arrow';
 import type { ToolTarget } from './arrow-creation.js';
 import {
   anchorEnd,
-  middleSegment,
-  MIDDLE_SEGMENTS,
+  PILL_MIN_SEGMENT_PX,
   routeEnd,
+  segmentGrip,
   type SegmentGrip,
 } from './arrow-route.js';
 import type { PageArrow } from './arrows.js';
@@ -90,6 +90,8 @@ const PILL_SHORT_PX = 6;
 export class SelectionOverlay {
   readonly layer = new Container();
   private readonly guides: OverlayShapes;
+  // The segment read while the pills are drawn, kept
+  private readonly grip: SegmentGrip = { x: 0, y: 0, length: 0, vertical: false };
   private readonly frames: OverlayShapes;
   private readonly shapes: OverlayShapes;
   private readonly labelText = new Text({
@@ -355,11 +357,12 @@ export class SelectionOverlay {
       return;
     }
 
-    // A pill along each middle segment, at its middle (dragged across it)
-    const grip: SegmentGrip = { x: 0, y: 0, vertical: false };
+    // A pill along each segment long enough on the screen, at its middle (dragged across it,
+    // docs/specs/arrow-shaping.md, Key functionality 1)
+    const grip = this.grip;
 
-    for (let segment = 0; segment < MIDDLE_SEGMENTS; segment += 1) {
-      if (middleSegment(grip, route, count, segment)) {
+    for (let i = 0; i < count - 1; i += 1) {
+      if (segmentGrip(grip, route, count, i) && grip.length * view.scale >= PILL_MIN_SEGMENT_PX) {
         this.pill(boardToScreen(view, viewport, grip), grip.vertical);
       }
     }

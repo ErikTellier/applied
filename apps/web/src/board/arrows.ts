@@ -1,13 +1,13 @@
 // The arrows the page holds (docs/specs/arrows.md, Front): the snapshot's, those changed since
 // (other pages' and the page's own), and the one being drawn; each arrow's route, computed from
-// its ends (arrow-route.ts) when they change, never stored; the arrows anchored to each brick, to
+// its ends and its bends (arrow-route.ts, docs/specs/arrow-shaping.md) when they change, never
+// stored; the arrows anchored to each brick, to
 // route them again when it moves; and the instances the arrows' mesh draws (board-arrows.ts):
 // for each arrow its straight pieces, its rounded corners and its heads, written again only for
 // an arrow routed again. Pure bookkeeping on the CPU, unit tested; the renderer sends `instances`
 // to the GPU when `dirty`.
 import { BORDER_WIDTHS } from '@applied/contracts/brick';
 import {
-  ARROW_OFFSETS,
   ARROW_THICK,
   ARROW_THIN,
   HEAD_END,
@@ -16,15 +16,16 @@ import {
   SIDE_N,
   SIDE_S,
   SIDE_W,
+  bendsOf,
   type ArrowColumns,
   type ArrowFields,
 } from '@applied/contracts/arrow';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import {
   anchorEnd,
-  applyOffsets,
   freeEnd,
   MAX_ROUTE_POINTS,
+  MAX_SHAPED_POINTS,
   routeArrow,
   routeEnd,
   type RouteEnd,
@@ -56,7 +57,7 @@ export const KIND_HEAD = 2;
 export const KIND_NONE = 3;
 
 // The most instances an arrow draws: its pieces, its corners and its two heads
-const MAX_INSTANCES = MAX_ROUTE_POINTS * 2 + 2;
+const MAX_INSTANCES = MAX_SHAPED_POINTS * 2 + 2;
 
 // The instances the buffer holds at first; it doubles when full
 const FIRST_CAPACITY = 256;
@@ -168,17 +169,18 @@ export interface ArrowEntry {
 // The routing's ends, a route and the instances of one arrow, written in place
 const startEnd = routeEnd();
 const endEnd = routeEnd();
-const routeScratch = new Float64Array(MAX_ROUTE_POINTS * 2);
+const routeScratch = new Float64Array(MAX_SHAPED_POINTS * 2);
 const scratch = new Float32Array(MAX_INSTANCES * ARROW_INSTANCE_FLOATS);
-const lengths = new Float64Array(MAX_ROUTE_POINTS);
-const radii = new Float64Array(MAX_ROUTE_POINTS);
+const lengths = new Float64Array(MAX_SHAPED_POINTS);
+const radii = new Float64Array(MAX_SHAPED_POINTS);
 
 // A slot's state: free, an arrow held, an arrow deleted (held for its change's number)
 const FREE = 0;
 const HELD = 1;
 const DELETED = 2;
 
-// The floats of a slot's route: MAX_ROUTE_POINTS points, x then y
+// The floats of a slot's route in the routes' column: MAX_ROUTE_POINTS points, x then y (a
+// longer route, shaped by hand, is kept apart: longRoutes)
 const ROUTE_FLOATS = MAX_ROUTE_POINTS * 2;
 
 // The slots and the bricks' rectangles held at first; doubled when full
@@ -238,8 +240,13 @@ export class ArrowStore {
   private ats = new Float64Array(FIRST_SLOTS * 2);
   private places = new Float64Array(FIRST_SLOTS * 4);
   private styles = new Uint8Array(FIRST_SLOTS * STYLE_BYTES);
-  private offsets = new Float64Array(FIRST_SLOTS * ARROW_OFFSETS);
   private routes = new Float64Array(FIRST_SLOTS * ROUTE_FLOATS);
+  // The bends of the arrows shaped by hand, x then y, by slot (most arrows have none, so not a
+  // column); the routes longer than the column holds, by slot; the array the last routeBase()
+  // read a slot's route from
+  private readonly bends = new Map<number, Float64Array>();
+  private readonly longRoutes = new Map<number, Float64Array>();
+  private routeData: Float64Array = this.routes;
   private counts = new Uint8Array(FIRST_SLOTS);
   private firsts = new Int32Array(FIRST_SLOTS);
   private capacities = new Uint8Array(FIRST_SLOTS);
@@ -647,7 +654,8 @@ export class ArrowStore {
         continue;
       }
 
-      const distance = routeDistance(this.routes, slot * ROUTE_FLOATS, count, x, y);
+      const base = this.routeBase(slot);
+      const distance = routeDistance(this.routeData, base, count, x, y);
 
       if (distance <= nearest) {
         nearest = distance;
@@ -675,12 +683,13 @@ export class ArrowStore {
         continue;
       }
 
-      const base = slot * ROUTE_FLOATS;
+      const base = this.routeBase(slot);
+      const route = this.routeData;
       let inside = true;
 
       for (let i = 0; i < count && inside; i += 1) {
-        const px = this.routes[base + i * 2] ?? 0;
-        const py = this.routes[base + i * 2 + 1] ?? 0;
+        const px = route[base + i * 2] ?? 0;
+        const py = route[base + i * 2 + 1] ?? 0;
         inside = px >= rect.minX && px <= rect.maxX && py >= rect.minY && py <= rect.maxY;
       }
 
@@ -766,14 +775,15 @@ export class ArrowStore {
   // A slot's arrow as an entry (its route a view on the routes' column)
   private entryOf(slot: number): ArrowEntry {
     const id = this.ids[slot] ?? NaN;
-    const base = slot * ROUTE_FLOATS;
+    const base = this.routeBase(slot);
+    const route = this.routeData;
 
     return {
       key: this.keyOf(slot),
       id: Number.isNaN(id) ? undefined : id,
       fields: this.states[slot] === HELD ? this.fieldsOf(slot) : null,
       seq: this.seqs[slot] ?? 0,
-      route: this.routes.subarray(base, base + ROUTE_FLOATS),
+      route: route.subarray(base, base + (route === this.routes ? ROUTE_FLOATS : route.length)),
       count: this.counts[slot] ?? 0,
       first: this.firsts[slot] ?? 0,
       capacity: this.capacities[slot] ?? 0,
@@ -800,10 +810,7 @@ export class ArrowStore {
       width: this.styles[slot * STYLE_BYTES] ?? 1,
       dashed: this.styles[slot * STYLE_BYTES + 1] === 1,
       heads: this.styles[slot * STYLE_BYTES + 2] ?? 0,
-      offsets: Array.from({ length: ARROW_OFFSETS }, (_, k) => {
-        const offset = this.offsets[slot * ARROW_OFFSETS + k] ?? NaN;
-        return Number.isNaN(offset) ? null : offset;
-      }),
+      bends: Array.from(this.bends.get(slot) ?? []),
     };
   }
 
@@ -823,9 +830,24 @@ export class ArrowStore {
     this.styles[slot * STYLE_BYTES + 1] = fields.dashed ? 1 : 0;
     this.styles[slot * STYLE_BYTES + 2] = fields.heads;
 
-    for (let k = 0; k < ARROW_OFFSETS; k += 1) {
-      this.offsets[slot * ARROW_OFFSETS + k] = fields.offsets[k] ?? NaN;
+    this.setBends(slot, fields.bends);
+  }
+
+  // A slot's bends: kept apart only when there are some
+  private setBends(slot: number, bends: ArrayLike<number>): void {
+    if (bends.length >= 2) {
+      this.bends.set(slot, Float64Array.from(bends));
+    } else {
+      this.bends.delete(slot);
     }
+  }
+
+  // Where a slot's route lies: `routeData` set to its array, the index of its first value returned
+  private routeBase(slot: number): number {
+    const long = this.longRoutes.get(slot);
+    this.routeData = long ?? this.routes;
+
+    return long ? 0 : slot * ROUTE_FLOATS;
   }
 
   // A slot's columns read from a snapshot's arrow
@@ -847,9 +869,7 @@ export class ArrowStore {
     this.styles[slot * STYLE_BYTES + 1] = flags & 32 ? 1 : 0;
     this.styles[slot * STYLE_BYTES + 2] = (flags >> 6) & 3;
 
-    for (let k = 0; k < ARROW_OFFSETS; k += 1) {
-      this.offsets[slot * ARROW_OFFSETS + k] = snapshot.offsets[i * ARROW_OFFSETS + k] ?? NaN;
-    }
+    this.setBends(slot, bendsOf(snapshot, i));
   }
 
   // An end's brick: by id, by reference, or none (a free end)
@@ -882,7 +902,6 @@ export class ArrowStore {
       this.ats = resized(this.ats, length * 2);
       this.places = resized(this.places, length * 4);
       this.styles = resized(this.styles, length * STYLE_BYTES);
-      this.offsets = resized(this.offsets, length * ARROW_OFFSETS);
       this.routes = resized(this.routes, length * ROUTE_FLOATS);
       this.counts = resized(this.counts, length);
       this.firsts = resized(this.firsts, length);
@@ -923,6 +942,8 @@ export class ArrowStore {
 
     this.refBricks.delete(slot * 2);
     this.refBricks.delete(slot * 2 + 1);
+    this.bends.delete(slot);
+    this.longRoutes.delete(slot);
     this.states[slot] = FREE;
     this.counts[slot] = 0;
     this.free.push(slot);
@@ -942,10 +963,23 @@ export class ArrowStore {
       return;
     }
 
-    const count = routeArrow(routeScratch, startEnd, endEnd);
-    const offsets = this.offsets;
-    applyOffsets(routeScratch, count, (k) => offsets[slot * ARROW_OFFSETS + k] ?? NaN);
-    this.routes.set(routeScratch.subarray(0, count * 2), slot * ROUTE_FLOATS);
+    const bends = this.bends.get(slot);
+    const count = routeArrow(routeScratch, startEnd, endEnd, bends, bends ? bends.length >> 1 : 0);
+
+    if (count > MAX_ROUTE_POINTS) {
+      let long = this.longRoutes.get(slot);
+
+      if (!long) {
+        long = new Float64Array(MAX_SHAPED_POINTS * 2);
+        this.longRoutes.set(slot, long);
+      }
+
+      long.set(routeScratch.subarray(0, count * 2));
+    } else {
+      this.longRoutes.delete(slot);
+      this.routes.set(routeScratch.subarray(0, count * 2), slot * ROUTE_FLOATS);
+    }
+
     this.counts[slot] = count;
   }
 
@@ -1127,11 +1161,13 @@ export class ArrowStore {
 
   // The slot's instances written in its range, moved to the buffer's end when it grew
   private write(slot: number): void {
+    // Read first: routeBase() sets the array the route lies in
+    const base = this.routeBase(slot);
     const count =
       this.states[slot] === HELD
         ? emit(
-            this.routes,
-            slot * ROUTE_FLOATS,
+            this.routeData,
+            base,
             this.counts[slot] ?? 0,
             this.styles[slot * STYLE_BYTES] ?? 1,
             this.styles[slot * STYLE_BYTES + 1] === 1,
@@ -1250,7 +1286,7 @@ export function pageArrowOf(fields: ArrowFields): PageArrow {
       brick: fields.start.brick === null ? null : keyOf(fields.start.brick),
     },
     end: { ...fields.end, brick: fields.end.brick === null ? null : keyOf(fields.end.brick) },
-    offsets: [...fields.offsets],
+    bends: [...fields.bends],
   };
 }
 

@@ -159,9 +159,12 @@ describe('Inspector', () => {
       dashed: 'mixed',
       start: false,
       end: true,
+      shaped: false,
     });
 
     expect(screen.getByRole('heading', { name: 'Flèche' })).toBeTruthy();
+    // No route shaped by hand: nothing to give back to the router
+    expect(screen.queryByRole('button', { name: 'Tracé automatique' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Remplissage' })).toBeNull();
     expect(pressed(screen.getByRole('group', { name: 'Épaisseur du trait' }))).toEqual(['Épais']);
     expect(pressed(screen.getByRole('group', { name: 'Style du trait (plusieurs)' }))).toEqual([]);
@@ -171,5 +174,21 @@ describe('Inspector', () => {
     expect(calls.onEdit).toHaveBeenCalledWith('startHead', true);
     fireEvent.click(screen.getByRole('button', { name: 'Supprimer (Suppr)' }));
     expect(calls.onDelete).toHaveBeenCalled();
+  });
+
+  it('offers the router route back for an arrow shaped by hand', () => {
+    const calls = shown({
+      kind: 'arrows',
+      count: 1,
+      lines: false,
+      width: ARROW_THICK,
+      dashed: false,
+      start: false,
+      end: true,
+      shaped: true,
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tracé automatique' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('autoRoute', true);
   });
 });

@@ -173,7 +173,7 @@ describe('the arrows selected', () => {
     width: ARROW_THIN,
     dashed: false,
     heads: HEAD_END,
-    offsets: [null, 150, null],
+    bends: [150, 0, 150, 100],
     ...fields,
   });
 
@@ -187,6 +187,7 @@ describe('the arrows selected', () => {
       dashed: false,
       start: false,
       end: 'mixed',
+      shaped: true,
     });
   });
 
@@ -206,10 +207,22 @@ describe('the arrows selected', () => {
     expect(arrowInspectorEdits(picked, 'arrowWidth', ARROW_THIN)).toEqual([]);
   });
 
-  it('copies an arrow onto the copies of its bricks, its free ends and offsets moved', () => {
+  it('gives a route shaped by hand back to the router, only where it has bends', () => {
+    const picked = [
+      { key: 'a#1', fields: arrow() },
+      { key: 'a#2', fields: arrow({ bends: [] }) },
+    ];
+
+    expect(arrowInspectorEdits(picked, 'autoRoute', true)).toEqual([
+      { op: 'update', kind: 'arrow', id: 1, fields: { bends: [] } },
+    ]);
+    expect(arrowInspectorStateOf([arrow({ bends: [] })])?.shaped).toBe(false);
+  });
+
+  it('copies an arrow onto the copies of its bricks, its free ends and bends moved', () => {
     let n = 0;
     const [copy] = duplicateArrows(
-      [{ key: 'a#1', fields: arrow(), vertical: [false, true, false] }],
+      [{ key: 'a#1', fields: arrow() }],
       new Map([['#1', 'p9']]),
       () => `p${String((n += 1))}`,
     );
@@ -217,17 +230,17 @@ describe('the arrows selected', () => {
     expect(copy?.ref).toBe('a:p1');
     expect(copy?.arrow.start.brick).toBe('p9');
     expect(copy?.arrow.end).toMatchObject({ brick: null, x: 320, y: 120 });
-    expect(copy?.arrow.offsets).toEqual([null, 170, null]);
+    expect(copy?.arrow.bends).toEqual([170, 20, 170, 120]);
   });
 
   it('frees an end on a brick not copied where it was, moved with the copy', () => {
     const [copy] = duplicateArrows(
-      [{ key: 'a#1', fields: arrow(), vertical: [false, true, false], ends: [160, 40, 300, 100] }],
+      [{ key: 'a#1', fields: arrow(), ends: [160, 40, 300, 100] }],
       new Map(),
       () => 'p1',
     );
 
     expect(copy?.arrow.start).toMatchObject({ brick: null, side: SIDE_E, x: 180, y: 60 });
-    expect(copy?.arrow.offsets).toEqual([null, 170, null]);
+    expect(copy?.arrow.bends).toEqual([170, 20, 170, 120]);
   });
 });

@@ -1,4 +1,4 @@
-// The arrow (docs/specs/arrows.md): its snapshot encoded and decoded as it was, and its changes
+// The arrow (docs/specs/arrows.md, arrow-shaping.md): its snapshot encoded and decoded as it was, and its changes
 // checked as the bricks' are: within the limits they pass, places rounded to the chunks' step;
 // out of them they fail, naming the field.
 import {
@@ -6,6 +6,7 @@ import {
   ARROW_THICK,
   ARROW_THIN,
   ARROWS_HEADER_BYTES,
+  BEND_BYTES,
   decodeArrows,
   encodeArrows,
   HEAD_END,
@@ -21,7 +22,7 @@ const anchored: ArrowFields = {
   width: ARROW_THIN,
   dashed: false,
   heads: HEAD_END,
-  offsets: [null, 40, null],
+  bends: [450, 36, 450, 18],
 };
 
 const free: ArrowFields = {
@@ -30,7 +31,7 @@ const free: ArrowFields = {
   width: ARROW_THICK,
   dashed: true,
   heads: 3,
-  offsets: [null, null, null],
+  bends: [],
 };
 
 // The path of the error a batch throws, or undefined when it passes
@@ -48,11 +49,37 @@ const refused = (changes: unknown): string | undefined => {
 };
 
 describe('the arrows snapshot', () => {
-  it('decodes the arrows encoded, 49 bytes an arrow', () => {
-    const bytes = encodeArrows([3, 9], [anchored, free]);
+  it('decodes the arrows encoded, 38 bytes an arrow and 8 a bend', () => {
+    const bytes = encodeArrows([3, 9, 11], [anchored, free, anchored]);
 
-    expect(bytes.byteLength).toBe(ARROWS_HEADER_BYTES + 2 * ARROW_BYTES);
-    expect(decodeArrows(bytes)).toEqual({ ids: [3, 9], arrows: [anchored, free] });
+    expect(bytes.byteLength).toBe(ARROWS_HEADER_BYTES + 3 * ARROW_BYTES + 4 * BEND_BYTES);
+    expect(decodeArrows(bytes)).toEqual({ ids: [3, 9, 11], arrows: [anchored, free, anchored] });
+  });
+
+  it('reads a snapshot of version 1, its offsets dropped', () => {
+    // Version 1: a header of 12 bytes, 49 bytes an arrow (three offsets before the flags)
+    const buffer = new ArrayBuffer(12 + 49);
+    const view = new DataView(buffer);
+    for (let i = 0; i < 4; i += 1) {
+      view.setUint8(i, 'ARW1'.charCodeAt(i));
+    }
+    view.setUint32(4, 1, true);
+    view.setUint32(8, 1, true);
+    view.setUint32(12, 7, true);
+    view.setFloat32(12 + 12, 300, true);
+    view.setFloat32(12 + 36, 40, true);
+    view.setUint8(12 + 48, 1 | (3 << 2) | (2 << 6));
+
+    expect(decodeArrows(new Uint8Array(buffer))).toMatchObject({
+      ids: [7],
+      arrows: [{ start: { side: 1, x: 300 }, end: { side: 3 }, heads: 2, bends: [] }],
+    });
+  });
+
+  it('refuses more bends than MAX_BENDS', () => {
+    expect(() => encodeArrows([1], [{ ...free, bends: new Array<number>(34).fill(0) }])).toThrow(
+      RangeError,
+    );
   });
 
   it('decodes an empty snapshot, and refuses other bytes', () => {
@@ -91,7 +118,7 @@ describe('arrow changes', () => {
           ref: 'a1',
           arrow: { ...anchored, start: { ...anchored.start, brick: 'b1', x: 10.01 } },
         },
-        { op: 'update', kind: 'arrow', id: 5, fields: { heads: 0, offsets: [1, null, null] } },
+        { op: 'update', kind: 'arrow', id: 5, fields: { heads: 0, bends: [1, 2] } },
         { op: 'delete', kind: 'arrow', id: 6 },
       ],
     });
@@ -114,7 +141,11 @@ describe('arrow changes', () => {
     expect(refused(create({ ...anchored, end: { ...anchored.end, at: 1.5 } }))).toBe(
       '0.arrow.end.at',
     );
-    expect(refused(create({ ...anchored, offsets: [null] }))).toBe('0.arrow.offsets');
+    expect(refused(create({ ...anchored, bends: [1] }))).toBe('0.arrow.bends');
+    expect(refused(create({ ...anchored, bends: new Array<number>(34).fill(0) }))).toBe(
+      '0.arrow.bends',
+    );
+    expect(refused(create({ ...anchored, bends: [1, null] }))).toBe('0.arrow.bends.1');
     expect(refused(create({ ...anchored, colour: 1 }))).toBe('0.arrow.colour');
     expect(refused(create({ ...anchored, dashed: undefined }))).toBe('0.arrow.dashed');
     expect(refused([{ op: 'update', kind: 'arrow', id: 1, fields: {} }])).toBe('0.fields');
