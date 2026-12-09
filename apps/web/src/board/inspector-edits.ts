@@ -26,7 +26,13 @@ export type BrickProperty = 'fill' | 'border' | 'dashed' | 'textSize';
 /** The properties the inspector sets: the bricks', then the arrows' ('autoRoute' forgets the
  * bends of a route shaped by hand, docs/specs/arrow-shaping.md). */
 export type InspectorProperty =
-  BrickProperty | 'arrowWidth' | 'arrowDashed' | 'startHead' | 'endHead' | 'autoRoute';
+  | BrickProperty
+  | 'arrowWidth'
+  | 'arrowDashed'
+  | 'startHead'
+  | 'endHead'
+  | 'autoRoute'
+  | 'arrowTextSize';
 
 /**
  * arrowInspectorEdits
@@ -54,6 +60,8 @@ export function arrowInspectorEdits(
       change = heads === fields.heads ? undefined : { heads };
     } else if (property === 'autoRoute' && fields.bends.length > 0) {
       change = { bends: [] };
+    } else if (property === 'arrowTextSize' && fields.textSize !== value) {
+      change = { textSize: Number(value) };
     }
 
     if (change) {

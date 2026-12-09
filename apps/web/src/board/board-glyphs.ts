@@ -4,7 +4,8 @@
 // smooths it over one screen pixel, so a text is sharp at any zoom and clean when small. Each
 // glyph sits just in front of its brick in the depth buffer and is tested against it
 // (depth.ts): it shows where its brick is on top, and is hidden where a later brick covers it.
-// The text's colour is a uniform.
+// The text's colour is a uniform. The arrows' labels (docs/specs/arrow-text.md) are drawn by the
+// same program in the line's ink, over every brick as their arrows are: not depth-tested.
 import { BRICK_TEXT_COLOR } from '@applied/contracts/brick';
 import {
   Buffer,
@@ -112,17 +113,37 @@ export function createGlyphsKit(): GlyphsKit {
 }
 
 /**
+ * withColour
+ *
+ * Args:    kit: the shared program and quad; color: a colour, 0xRRGGBB
+ * Returns: the same program and quad drawing in that colour
+ */
+export function withColour(kit: GlyphsKit, color: number): GlyphsKit {
+  const colour = [
+    ((color >>> 16) & 0xff) / 255,
+    ((color >>> 8) & 0xff) / 255,
+    (color & 0xff) / 255,
+  ];
+
+  return {
+    ...kit,
+    colour: new UniformGroup({ uColor: { value: new Float32Array(colour), type: 'vec3<f32>' } }),
+  };
+}
+
+/**
  * createGlyphMesh
  *
  * Args:    kit: the shared program and quad; atlas: the font's distance fields; glyphs: the instances,
- *          GLYPH_FLOATS floats each (text-glyphs.ts)
- * Returns: one instanced draw of the glyphs, in the chunk's coordinates, depth-tested, not
- * writing depth
+ *          GLYPH_FLOATS floats each (text-glyphs.ts); depthTest: whether the glyphs are hidden
+ *          where a later brick covers them (a brick's text), or drawn over everything (a label)
+ * Returns: one instanced draw of the glyphs, in the chunk's coordinates, not writing depth
  */
 export function createGlyphMesh(
   kit: GlyphsKit,
   atlas: TextureSource,
   glyphs: Float32Array<ArrayBuffer>,
+  depthTest = true,
 ): Mesh<Geometry, Shader> {
   const buffer = new Buffer({ data: glyphs, usage: BufferUsage.VERTEX | BufferUsage.STATIC });
   const instance = (format: 'float32x4' | 'float32', offset: number) => ({
@@ -147,7 +168,7 @@ export function createGlyphMesh(
     resources: { uAtlas: atlas, uSampler: atlas.style, text: kit.colour },
   });
   const state = State.for2d();
-  state.depthTest = true;
+  state.depthTest = depthTest;
   state.depthMask = false;
 
   return new Mesh({ geometry, shader, state });

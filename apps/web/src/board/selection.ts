@@ -13,14 +13,24 @@ import {
   dragSegment,
   FREE as FREE_SIDE,
   MAX_SHAPED_POINTS,
+  PILL_LABEL_CLEAR_PX,
   PILL_MIN_SEGMENT_PX,
+  gripClearOf,
   routeBends,
   segmentGrip,
   tidyRoute,
   type SegmentGrip,
 } from './arrow-route.js';
 import { MAX_BENDS } from '@applied/contracts/arrow';
-import { arrowTarget, isArrowKey, type ArrowRoute, type PageArrow } from './arrows.js';
+import {
+  LABEL_GAP,
+  arrowTarget,
+  isArrowKey,
+  labelBox,
+  type ArrowRoute,
+  type Label,
+  type PageArrow,
+} from './arrows.js';
 import type { EditChange } from './board-editor.js';
 import type { Point } from './camera.js';
 import { brickAt, bricksMeeting, bricksWithin, MAX_SELECTED, type HitSource } from './hit-test.js';
@@ -170,6 +180,10 @@ export interface SelectionEditor {
   arrowRoute?: (key: string) => ArrowRoute | undefined;
   arrowAt?: (x: number, y: number, reach: number) => string | undefined;
   arrowsWithin?: (rect: Rect) => string[];
+  /** An arrow's label as drawn now, and the place along its route nearest a point
+   * (docs/specs/arrow-text.md). */
+  labelOf?: (key: string) => Label | undefined;
+  labelPlace?: (key: string, x: number, y: number) => number | undefined;
   expand?: (changes: EditChange[]) => EditChange[];
   /** A step of the history opened and closed (docs/specs/undo-redo.md): the changes between
    * are undone as one. */
@@ -219,6 +233,13 @@ type Gesture =
       route: Float64Array;
       count: number;
       insets: [number, number];
+    }
+  | {
+      // The label of the arrow selected slid along its route (docs/specs/arrow-text.md)
+      kind: 'label';
+      press: Point;
+      moved: boolean;
+      key: string;
     }
   | {
       kind: 'resize';
@@ -311,7 +332,7 @@ export class Selection {
     }
 
     if (this.editing !== undefined) {
-      if (brickAt(this.source, input.board.x, input.board.y)?.key === this.editing) {
+      if (this.onEdited(input)) {
         return;
       }
 
@@ -340,6 +361,14 @@ export class Selection {
     const hit =
       this.editor.arrowAt?.(input.board.x, input.board.y, ARROW_REACH_PX / input.scale) ??
       brickAt(this.source, input.board.x, input.board.y)?.key;
+
+    // The label of an arrow selected: slid along its route
+    if (hit !== undefined && this.selected.has(hit) && this.onLabel(hit, input)) {
+      this.gesture = { kind: 'label', press: input.screen, moved: false, key: hit };
+      this.editor.begin?.();
+      this.setHovered(undefined);
+      return;
+    }
 
     if (hit === undefined) {
       this.gesture = {
@@ -436,6 +465,12 @@ export class Selection {
         // An end moved: the shape is forgotten (docs/specs/arrow-shaping.md, functionality 6)
         this.applyArrow(gesture.key, { [gesture.which]: end, bends: [] });
       }
+    } else if (gesture.kind === 'label') {
+      const at = this.editor.labelPlace?.(gesture.key, input.board.x, input.board.y);
+
+      if (at !== undefined) {
+        this.applyArrow(gesture.key, { labelAt: at });
+      }
     } else if (gesture.kind === 'arrow-segment') {
       const count = dragSegment(
         dragged,
@@ -500,7 +535,8 @@ export class Selection {
       gesture.kind === 'move' ||
       gesture.kind === 'resize' ||
       gesture.kind === 'arrow-end' ||
-      gesture.kind === 'arrow-segment'
+      gesture.kind === 'arrow-segment' ||
+      gesture.kind === 'label'
     ) {
       this.editor.end?.();
     }
@@ -547,15 +583,18 @@ export class Selection {
       return;
     }
 
-    const hit = brickAt(this.source, input.board.x, input.board.y);
+    // An arrow's line or label first, as a press does
+    const key =
+      this.editor.arrowAt?.(input.board.x, input.board.y, ARROW_REACH_PX / input.scale) ??
+      brickAt(this.source, input.board.x, input.board.y)?.key;
 
-    if (!hit || hit.key === this.editing) {
+    if (key === undefined || key === this.editing) {
       return;
     }
 
     this.selected.clear();
-    this.selected.add(hit.key);
-    this.open(hit.key);
+    this.selected.add(key);
+    this.open(key);
   }
 
   /**
@@ -626,7 +665,8 @@ export class Selection {
       this.close();
     }
 
-    if (!this.editor.hold(key)) {
+    // An arrow's label is not held: the arrows are all drawn from the page
+    if (isArrowKey(key) ? !this.editor.arrowOf?.(key) : !this.editor.hold(key)) {
       return false;
     }
 
@@ -649,15 +689,27 @@ export class Selection {
    */
   write(text: string, measure: Measure | undefined): string {
     const key = this.editing;
+    const characters = Array.from(text);
+    const kept =
+      characters.length > MAX_TEXT_LENGTH ? characters.slice(0, MAX_TEXT_LENGTH).join('') : text;
+
+    // An arrow's label: its text alone (docs/specs/arrow-text.md)
+    if (key !== undefined && isArrowKey(key)) {
+      const arrow = this.editor.arrowOf?.(key);
+
+      if (arrow && arrow.text !== kept) {
+        this.applyArrow(key, { text: kept });
+      }
+
+      return kept;
+    }
+
     const fields = key === undefined ? undefined : this.editor.fieldsOf(key);
 
     if (key === undefined || !fields) {
       return text;
     }
 
-    const characters = Array.from(text);
-    const kept =
-      characters.length > MAX_TEXT_LENGTH ? characters.slice(0, MAX_TEXT_LENGTH).join('') : text;
     const change: Partial<BrickFields> = { text: kept };
 
     if (measure && !fields.handSized) {
@@ -690,7 +742,11 @@ export class Selection {
 
     this.editing = undefined;
     this.editor.end?.();
-    this.editor.release(key);
+
+    if (!isArrowKey(key)) {
+      this.editor.release(key);
+    }
+
     this.changed();
   }
 
@@ -782,7 +838,12 @@ export class Selection {
   prune(): void {
     let left = false;
 
-    if (this.editing !== undefined && !this.editor.fieldsOf(this.editing)) {
+    const editing = this.editing;
+
+    if (
+      editing !== undefined &&
+      (isArrowKey(editing) ? !this.editor.arrowOf?.(editing) : !this.editor.fieldsOf(editing))
+    ) {
       this.close();
     }
 
@@ -1006,11 +1067,13 @@ export class Selection {
     }
 
     const grip: SegmentGrip = { x: 0, y: 0, length: 0, vertical: false };
+    const box = labelBox(this.editor.labelOf?.(key));
 
     for (let segment = 0; segment < count - 1; segment += 1) {
       if (
         segmentGrip(grip, route, count, segment) &&
         grip.length * input.scale >= PILL_MIN_SEGMENT_PX &&
+        (!box || gripClearOf(grip, route, segment, box, PILL_LABEL_CLEAR_PX / input.scale)) &&
         near(grip.x, grip.y)
       ) {
         return {
@@ -1063,6 +1126,35 @@ export class Selection {
     }
 
     return arrows;
+  }
+
+  // Whether a press is on what is being written: the brick, or the arrow's label (or its line)
+  private onEdited(input: PointerInput): boolean {
+    const editing = this.editing;
+
+    if (editing === undefined) {
+      return false;
+    }
+
+    if (!isArrowKey(editing)) {
+      return brickAt(this.source, input.board.x, input.board.y)?.key === editing;
+    }
+
+    return (
+      this.onLabel(editing, input) ||
+      this.editor.arrowAt?.(input.board.x, input.board.y, ARROW_REACH_PX / input.scale) === editing
+    );
+  }
+
+  // Whether a press is on an arrow's label, its gap around it included
+  private onLabel(key: string, input: PointerInput): boolean {
+    const label = isArrowKey(key) ? this.editor.labelOf?.(key) : undefined;
+
+    return (
+      label !== undefined &&
+      Math.abs(input.board.x - label.x) <= label.layout.width / 2 + LABEL_GAP &&
+      Math.abs(input.board.y - label.y) <= label.layout.height / 2 + LABEL_GAP
+    );
   }
 
   // The arrow given these fields, drawn as it will be at the next frame

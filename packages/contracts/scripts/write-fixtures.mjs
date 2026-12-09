@@ -80,7 +80,10 @@ const chunks = [
   chunkCase('many bricks far away', 7, 5, 200, 3),
 ];
 
-// Arrows between free points and bricks, with and without bends
+// The labels the arrows' cases draw from: none, short, accented, wrapped, beyond the BMP
+const LABELS = ['', 'HTTPS', 'oui', `Requête${String.fromCharCode(10)}refusée`, '1..n 🙂'];
+
+// Arrows between free points and bricks, with and without bends, with and without a label
 function arrowsCase(name, count, seed) {
   const next = random(seed);
   const point = () => Math.round((next() - 0.5) * 200000 * 32) / 32;
@@ -98,6 +101,9 @@ function arrowsCase(name, count, seed) {
     dashed: next() < 0.2,
     heads: Math.floor(next() * 4),
     bends: Array.from({ length: (i % 5) * 2 }, point),
+    text: LABELS[i % LABELS.length],
+    textSize: i % 4,
+    labelAt: Math.round(next() * 1000) / 1000,
   }));
   const ids = arrows.map((_, i) => 3 + i * 2);
 
@@ -138,6 +144,13 @@ const bodies = [
       { op: 'delete', id: 8 },
       { op: 'create', kind: 'arrow', ref: 'r', arrow },
       { op: 'update', kind: 'arrow', id: 3, fields: { bends: [], heads: 3 } },
+      {
+        op: 'create',
+        kind: 'arrow',
+        ref: 's',
+        arrow: { ...arrow, text: 'Oui', textSize: 2, labelAt: 0.3 },
+      },
+      { op: 'update', kind: 'arrow', id: 6, fields: { text: 'Non', labelAt: 1 } },
       { op: 'update', kind: 'arrow', id: 4, fields: { end: { ...arrow.end, brick: null } } },
       { op: 'delete', kind: 'arrow', id: 5 },
     ],
@@ -219,6 +232,9 @@ const bodies = [
     ],
   },
   { changes: [{ op: 'update', kind: 'arrow', id: 1, fields: {} }] },
+  { changes: [{ op: 'update', kind: 'arrow', id: 1, fields: { textSize: 4 } }] },
+  { changes: [{ op: 'update', kind: 'arrow', id: 1, fields: { labelAt: 1.5 } }] },
+  { changes: [{ op: 'update', kind: 'arrow', id: 1, fields: { text: 7 } }] },
   { changes: [{ op: 'update', kind: 'arrow', id: 1, fields: { dashed: 'no' } }] },
 ];
 

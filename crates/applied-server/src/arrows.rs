@@ -1,4 +1,4 @@
-// The arrows in SQLite (docs/specs/arrows.md, Data and API), as apps/api's board.arrows.ts kept
+// The arrows in SQLite (docs/specs/arrows.md, Data and API; their labels, arrow-text.md), as apps/api's board.arrows.ts kept
 // them: an arrow's change of a batch written to `arrow` and logged in `arrow_change`, numbered
 // from the bricks' counter; the snapshot of every arrow baked into `board_arrows`; the arrows
 // changed since the last bake, read for the board's description.
@@ -6,7 +6,8 @@
 use std::collections::HashMap;
 
 use applied_contracts::arrow::{
-    ArrowEnd, ArrowFields, bends_from_blob, bends_to_blob, encode_arrows,
+    ARROW_TEXT_SIZE, ArrowEnd, ArrowFields, LABEL_MIDDLE, bends_from_blob, bends_to_blob,
+    encode_arrows,
 };
 use applied_contracts::change::{ArrowPatch, BrickRef};
 use applied_contracts::numbers::{f32_stored, f32_value};
@@ -17,7 +18,18 @@ use crate::db::{DbError, next_value};
 
 /// The columns of an arrow, in the order they are written and read.
 pub const ARROW_COLUMNS: &str = "start_brick, start_side, start_at, start_x, start_y, end_brick, end_side, end_at, \
-     end_x, end_y, width, dashed, heads, bends";
+     end_x, end_y, width, dashed, heads, bends, text, text_size, label_at";
+
+// The number of ARROW_COLUMNS
+const ARROW_COLUMN_COUNT: usize = 17;
+
+// The placeholders ?first to ?(first + count - 1), for an INSERT's VALUES
+fn placeholders(first: usize, count: usize) -> String {
+    (first..first + count)
+        .map(|k| format!("?{k}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
 /// ArrowRefError
 ///
@@ -58,9 +70,15 @@ pub fn save_arrow_create(
         dashed: arrow.dashed,
         heads: arrow.heads,
         bends: arrow.bends.clone(),
+        text: arrow.text.clone(),
+        text_size: arrow.text_size,
+        label_at: arrow.label_at,
     };
     let id: i64 = connection.query_row(
-        &format!("INSERT INTO arrow ({ARROW_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) RETURNING id"),
+        &format!(
+            "INSERT INTO arrow ({ARROW_COLUMNS}) VALUES ({}) RETURNING id",
+            placeholders(1, ARROW_COLUMN_COUNT)
+        ),
         rusqlite::params_from_iter(values_of(&arrow)),
         |row| row.get(0),
     )?;
@@ -108,6 +126,18 @@ pub fn save_arrow_update(
 
     if let Some(bends) = &fields.bends {
         set("bends", bends_to_blob(bends).into());
+    }
+
+    if let Some(text) = &fields.text {
+        set("text", text.clone().into());
+    }
+
+    if let Some(text_size) = fields.text_size {
+        set("text_size", i64::from(text_size).into());
+    }
+
+    if let Some(label_at) = fields.label_at {
+        set("label_at", f32_stored(label_at).into());
     }
 
     let arrow = connection.query_row(
@@ -220,7 +250,8 @@ pub fn write_seed_arrows(connection: &Connection, arrows: &[ArrowFields]) -> Res
     }
 
     let mut statement = connection.prepare(&format!(
-        "INSERT INTO arrow (id, {ARROW_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"
+        "INSERT INTO arrow (id, {ARROW_COLUMNS}) VALUES ({})",
+        placeholders(1, ARROW_COLUMN_COUNT + 1)
     ))?;
 
     for (i, arrow) in arrows.iter().enumerate() {
@@ -281,6 +312,16 @@ pub fn fields_of(row: &Row, first: usize) -> rusqlite::Result<ArrowFields> {
             .into_iter()
             .map(f32_value)
             .collect(),
+        // A change logged before labels has none, at the middle
+        text: row
+            .get::<_, Option<String>>(first + 14)?
+            .unwrap_or_default(),
+        text_size: row
+            .get::<_, Option<i64>>(first + 15)?
+            .map_or(ARROW_TEXT_SIZE, |size| size as u8),
+        label_at: row
+            .get::<_, Option<f64>>(first + 16)?
+            .map_or(LABEL_MIDDLE, f32_value),
     })
 }
 
@@ -296,13 +337,13 @@ fn log_arrow(
 
     match arrow {
         Some(arrow) => values.extend(values_of(arrow)),
-        None => values.extend((0..14).map(|_| rusqlite::types::Value::Null)),
+        None => values.extend((0..ARROW_COLUMN_COUNT).map(|_| rusqlite::types::Value::Null)),
     }
 
     connection.execute(
         &format!(
-            "INSERT INTO arrow_change (seq, arrow_id, op, {ARROW_COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"
+            "INSERT INTO arrow_change (seq, arrow_id, op, {ARROW_COLUMNS}) VALUES ({})",
+            placeholders(1, ARROW_COLUMN_COUNT + 3)
         ),
         rusqlite::params_from_iter(values),
     )?;
@@ -367,6 +408,9 @@ fn values_of(arrow: &ArrowFields) -> Vec<rusqlite::types::Value> {
         i64::from(arrow.dashed).into(),
         i64::from(arrow.heads).into(),
         bends_to_blob(&arrow.bends).into(),
+        arrow.text.clone().into(),
+        i64::from(arrow.text_size).into(),
+        f32_stored(arrow.label_at).into(),
     ]
 }
 

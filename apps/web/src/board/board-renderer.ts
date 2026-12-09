@@ -12,6 +12,7 @@
 // draws the bricks changed since the last bake over the chunks, their baked copies hidden; every
 // 2 s while the page is visible the description is asked again, bringing the other pages'
 // changes and the chunks baked again, swapped in as they arrive.
+import { TEXT_SIZES } from '@applied/contracts/brick';
 import { BOARD_BACKGROUND, CHUNK_SIZE } from '@applied/contracts/chunk';
 import {
   Container,
@@ -42,7 +43,9 @@ import {
   type BricksKit,
 } from './board-bricks.js';
 import { ArrowCreation, type BricksNear } from './arrow-creation.js';
+import { ArrowLabels } from './arrow-labels.js';
 import { createArrowsMesh, setArrowInstances, setArrowsOrigin } from './board-arrows.js';
+import { createGlyphsKit } from './board-glyphs.js';
 import { ARROW_INSTANCE_FLOATS, KIND_NONE } from './arrows.js';
 import { BoardEditor } from './board-editor.js';
 import { BoardGrid } from './board-grid.js';
@@ -64,7 +67,7 @@ import { SelectionOverlay } from './selection-overlay.js';
 import { History } from './history.js';
 import { HtmlTexts, type TextsMode } from './html-texts.js';
 import { TextEditor } from './text-editor.js';
-import type { Measure } from './text-layout.js';
+import { readable, type Measure } from './text-layout.js';
 
 /** How often an open page asks for the board's description again, in ms. */
 export const SYNC_EVERY_MS = 2_000;
@@ -182,6 +185,8 @@ export class BoardRenderer {
   readonly arrowCreation: ArrowCreation;
   // Every arrow's mesh (docs/specs/arrows.md), and the snapshot of the arrows asked for last
   private arrowsMesh: Mesh<Geometry, Shader> | undefined;
+  // The arrows' labels the GPU draws (docs/specs/arrow-text.md)
+  private arrowLabels: ArrowLabels | undefined;
   private arrowsRev = 0;
   private arrowsSelection = -1;
   /** Whether the last poll of the description failed: the API does not answer. */
@@ -417,6 +422,7 @@ export class BoardRenderer {
       this.squareLayer,
       this.texts.layer,
       (this.arrowsMesh = createArrowsMesh(this.editor.arrows.instances, 0)),
+      (this.arrowLabels = new ArrowLabels(createGlyphsKit())).layer,
       this.overlay.layer,
     );
     // Over the canvas, under the text field and the cards
@@ -426,6 +432,7 @@ export class BoardRenderer {
       this.gl.canvas,
       this.selection,
       this.editor,
+      this.editor.arrows,
       () => this.brickFont?.measure,
     );
     // The depth test passes when nearer or equal: each brick over those before it, each text over
@@ -661,6 +668,8 @@ export class BoardRenderer {
         if (!this.abort.signal.aborted) {
           this.brickFont = font;
           this.texts.setFont(font);
+          this.arrowLabels?.setFont(font);
+          this.editor.arrows.setMeasure(font.measure);
           this.requestFrame();
         }
       },
@@ -751,9 +760,28 @@ export class BoardRenderer {
         source: this.live,
         edited: this.selection.editing,
         measure: this.brickFont?.measure,
-        version: `${String(this.live.edits)}|${String(this.chunksVersion)}`,
+        version: `${String(this.live.edits)}|${String(this.chunksVersion)}|${String(
+          this.editor.arrows.labelEdits,
+        )}`,
+        labels: this.view.scale >= SQUARES_MIN_SCALE ? this.editor.arrows : undefined,
       }) ?? 'gpu';
     const gpuTexts = textsMode === 'gpu';
+    const labelsShown =
+      gpuTexts && this.view.scale >= SQUARES_MIN_SCALE && this.arrowLabels
+        ? this.arrowLabels.update(
+            this.editor.arrows,
+            rect,
+            this.view.scale,
+            this.selection.editing,
+            (layer, x, y) => {
+              this.placeAt(layer, x, y, viewport, 1);
+            },
+          )
+        : 0;
+
+    if (this.arrowLabels && labelsShown === 0) {
+      this.arrowLabels.layer.visible = false;
+    }
     this.texts.layer.visible = gpuTexts;
     const texts = gpuTexts
       ? this.texts.update(work.squares, rect, this.view.scale, (container, cx, cy) => {
@@ -778,7 +806,8 @@ export class BoardRenderer {
       (drawnTiles > 0 ? 1 : 0) +
       work.squares.length +
       (liveShown ? 1 : 0) +
-      (arrowsShown ? 1 : 0);
+      (arrowsShown ? 1 : 0) +
+      (labelsShown > 0 ? 1 : 0);
     this.stats.liveBricks = this.editor.live;
     this.stats.pendingChanges = this.editor.pending;
     this.stats.gridAlpha = this.grid?.alpha ?? 0;
@@ -848,6 +877,8 @@ export class BoardRenderer {
     }
 
     arrows.setOrigin(this.view.centerX, this.view.centerY);
+    // The labels' sizes drawn at this zoom: a line is cut around a label only while it is drawn
+    arrows.setDrawnSizes(this.labelSizes());
     // Their colour follows the selection, read again only when it changed
     if (this.selection.version !== this.arrowsSelection) {
       this.arrowsSelection = this.selection.version;
@@ -867,6 +898,18 @@ export class BoardRenderer {
     mesh.visible = shown;
 
     return shown;
+  }
+
+  // The text sizes a label is drawn in at the view's zoom, a bit a size: those readable, none
+  // before the font is loaded
+  private labelSizes(): number {
+    let sizes = 0;
+
+    for (let size = 0; size < TEXT_SIZES.length && this.brickFont; size += 1) {
+      sizes |= readable(size, this.view.scale) ? 1 << size : 0;
+    }
+
+    return sizes;
   }
 
   // Leaves each mark at the first frame drawn with all it waits for

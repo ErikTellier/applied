@@ -112,6 +112,43 @@
           }
         },
         {
+          "op": "create",
+          "kind": "arrow",
+          "ref": "s",
+          "arrow": {
+            "start": {
+              "brick": "a",
+              "side": 1,
+              "at": 0.5,
+              "x": 220,
+              "y": -20
+            },
+            "end": {
+              "brick": 12,
+              "side": 3,
+              "at": 0.25,
+              "x": 400.004,
+              "y": 15
+            },
+            "width": 1,
+            "dashed": false,
+            "heads": 2,
+            "bends": [300, -20, 300, 15],
+            "text": "Oui",
+            "textSize": 2,
+            "labelAt": 0.3
+          }
+        },
+        {
+          "op": "update",
+          "kind": "arrow",
+          "id": 6,
+          "fields": {
+            "text": "Non",
+            "labelAt": 1
+          }
+        },
+        {
           "op": "update",
           "kind": "arrow",
           "id": 4,
@@ -233,7 +270,10 @@
           "width": 1,
           "dashed": false,
           "heads": 2,
-          "bends": [300, -20, 300, 15]
+          "bends": [300, -20, 300, 15],
+          "text": "",
+          "textSize": 1,
+          "labelAt": 0.5
         }
       },
       {
@@ -243,6 +283,43 @@
         "fields": {
           "heads": 3,
           "bends": []
+        }
+      },
+      {
+        "op": "create",
+        "kind": "arrow",
+        "ref": "s",
+        "arrow": {
+          "start": {
+            "brick": "a",
+            "side": 1,
+            "at": 0.5,
+            "x": 220,
+            "y": -20
+          },
+          "end": {
+            "brick": 12,
+            "side": 3,
+            "at": 0.25,
+            "x": 400,
+            "y": 15
+          },
+          "width": 1,
+          "dashed": false,
+          "heads": 2,
+          "bends": [300, -20, 300, 15],
+          "text": "Oui",
+          "textSize": 2,
+          "labelAt": 0.3
+        }
+      },
+      {
+        "op": "update",
+        "kind": "arrow",
+        "id": 6,
+        "fields": {
+          "text": "Non",
+          "labelAt": 1
         }
       },
       {
@@ -2935,6 +3012,51 @@
       ]
     },
     "error": "0.fields: no field"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "kind": "arrow",
+          "id": 1,
+          "fields": {
+            "textSize": 4
+          }
+        }
+      ]
+    },
+    "error": "0.fields.textSize: not an integer from 0 to 3"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "kind": "arrow",
+          "id": 1,
+          "fields": {
+            "labelAt": 1.5
+          }
+        }
+      ]
+    },
+    "error": "0.fields.labelAt: not a number from 0 to 1"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "kind": "arrow",
+          "id": 1,
+          "fields": {
+            "text": 7
+          }
+        }
+      ]
+    },
+    "error": "0.fields.text: not a string"
   },
   {
     "body": {

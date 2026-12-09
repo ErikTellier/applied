@@ -4,7 +4,9 @@
 // the height a text needs to show every line. The lines are centred by whoever draws them; this
 // says which lines, and how tall they stand. An ellipse's text (docs/specs/ellipse.md) lies in the
 // rectangle inscribed in it, of the same centre, its box's sides divided by √2. And the box a
-// brick that follows its text grows to, so the text never overflows it (docs/specs/note.md).
+// brick that follows its text grows to, so the text never overflows it (docs/specs/note.md). And an
+// arrow's label (docs/specs/arrow-text.md): its lines wrapped at LABEL_MAX_WIDTH, its box as wide
+// as its longest line.
 import {
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
@@ -24,6 +26,12 @@ export const LINE_HEIGHT_RATIO = 20 / 14;
  * brick grows downward (docs/specs/note.md). A brick already wider keeps its width.
  */
 export const FIT_MAX_WIDTH = 400;
+
+/** The widest an arrow's label grows before it wraps, in board units (docs/specs/arrow-text.md). */
+export const LABEL_MAX_WIDTH = 200;
+
+// The most lines a label shows: its text's 500 characters, a word a line
+const LABEL_MAX_LINES = 500;
 
 /** Below this height on the screen, in pixels, a text is not drawn: a smudge, not a text. */
 export const TEXT_MIN_PIXELS = 3;
@@ -196,6 +204,34 @@ export function fitBox(
     width: fitted,
     height: Math.max(height, textHeight(text, textSize, fitted, measure, shape)),
   };
+}
+
+/**
+ * LabelLayout
+ *
+ * Usage:  an arrow's label laid out: its lines, sizes, and its box (as wide as its longest line,
+ * as tall as its lines), in board units.
+ */
+export interface LabelLayout extends TextLayout {
+  width: number;
+  height: number;
+}
+
+/**
+ * layoutLabel
+ *
+ * Args:    text, textSize: the label's text and its size; measure: the font's widths
+ * Returns: its lines wrapped at LABEL_MAX_WIDTH (a line break starts a line, a word wider cut with
+ * "…") and its box; none, and a box of 0, for a text of spaces alone
+ * Purpose: a label's change, not a frame: each line is measured once
+ */
+export function layoutLabel(text: string, textSize: number, measure: Measure): LabelLayout {
+  const fontSize = textSizeOf(textSize);
+  const lineHeight = fontSize * LINE_HEIGHT_RATIO;
+  const lines = wrap(text, LABEL_MAX_WIDTH / fontSize, measure, LABEL_MAX_LINES);
+  const width = lines.reduce((widest, line) => Math.max(widest, measure(line) * fontSize), 0);
+
+  return { lines, fontSize, lineHeight, width, height: lines.length * lineHeight };
 }
 
 // The text's lines in `room` (in font sizes): each paragraph wrapped at words, a word wider than

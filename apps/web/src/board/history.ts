@@ -13,6 +13,7 @@ import {
   isArrowKey,
   sameArrow,
   type ArrowRoute,
+  type Label,
   type PageArrow,
 } from './arrows.js';
 import { isArrowEdit, type ArrowEdit, type EditChange } from './board-editor.js';
@@ -77,6 +78,9 @@ const ARROW_FIELDS: readonly (keyof PageArrow)[] = [
   'dashed',
   'heads',
   'bends',
+  'text',
+  'textSize',
+  'labelAt',
 ];
 
 const isArrow = (state: State): state is PageArrow => 'start' in state;
@@ -148,6 +152,14 @@ export class History implements SelectionEditor {
 
   arrowsWithin(rect: Rect): string[] {
     return this.editor.arrowsWithin?.(rect) ?? [];
+  }
+
+  labelOf(key: string): Label | undefined {
+    return this.editor.labelOf?.(key);
+  }
+
+  labelPlace(key: string, x: number, y: number): number | undefined {
+    return this.editor.labelPlace?.(key, x, y);
   }
 
   expand(changes: EditChange[]): EditChange[] {

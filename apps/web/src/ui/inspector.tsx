@@ -321,6 +321,15 @@ function ArrowSections({ state, set }: { state: ArrowInspectorState; set: Setter
           </button>
         )}
       </Section>
+      {/* The labels' size (docs/specs/arrow-text.md, Key functionality 7) */}
+      <Section title="Text">
+        {choices(
+          'Text size',
+          state.textSize,
+          'arrowTextSize',
+          ['S', 'M', 'L', 'XL'].map((label, value) => ({ label, value })),
+        )}
+      </Section>
     </>
   );
 }

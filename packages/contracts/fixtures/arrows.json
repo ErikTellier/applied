@@ -3,7 +3,7 @@
     "name": "no arrow",
     "ids": [],
     "arrows": [],
-    "bytes": "QVJXMQIAAAAAAAAAAAAAAA=="
+    "bytes": "QVJXMQMAAAAAAAAAAAAAAAAAAAA="
   },
   {
     "name": "arrows of every kind",
@@ -30,327 +30,352 @@
         "width": 1,
         "dashed": false,
         "heads": 2,
-        "bends": []
+        "bends": [],
+        "text": "",
+        "textSize": 0,
+        "labelAt": 0.141
       },
       {
         "start": {
-          "brick": null,
-          "side": 2,
-          "at": 0.367,
-          "x": 94322.6875,
-          "y": -92159.78125
+          "brick": 36670,
+          "side": 3,
+          "at": 0.039,
+          "x": 83039.5625,
+          "y": -87563.375
         },
         "end": {
-          "brick": 6219,
+          "brick": null,
           "side": 0,
-          "at": 0.192,
-          "x": -98578.875,
-          "y": 88020.5
+          "at": 0.007,
+          "x": 88020.5,
+          "y": -9585.125
+        },
+        "width": 2,
+        "dashed": false,
+        "heads": 0,
+        "bends": [-6407.40625, -30351.6875],
+        "text": "HTTPS",
+        "textSize": 1,
+        "labelAt": 0.053
+      },
+      {
+        "start": {
+          "brick": 9537,
+          "side": 0,
+          "at": 0.96,
+          "x": 61005.34375,
+          "y": -99874.78125
+        },
+        "end": {
+          "brick": 7252,
+          "side": 3,
+          "at": 0.527,
+          "x": -61048.28125,
+          "y": 35578.40625
         },
         "width": 1,
         "dashed": false,
         "heads": 3,
-        "bends": [-53440.125, -6407.40625]
+        "bends": [65426.09375, -10866.15625, 89767.6875, -85770.40625],
+        "text": "oui",
+        "textSize": 2,
+        "labelAt": 0.714
       },
       {
         "start": {
-          "brick": 5264,
+          "brick": 83888,
           "side": 2,
-          "at": 0.095,
-          "x": -88436.375,
-          "y": 92058.5625
+          "at": 0.524,
+          "x": -93372.90625,
+          "y": 69754.9375
         },
         "end": {
-          "brick": 63,
-          "side": 3,
-          "at": 0.073,
-          "x": 94474.59375,
-          "y": 5478.25
+          "brick": 54799,
+          "side": 1,
+          "at": 0.903,
+          "x": 85671.34375,
+          "y": -10609.375
         },
         "width": 1,
-        "dashed": false,
-        "heads": 0,
-        "bends": [55594.25, 82317.53125, 65426.09375, -10866.15625]
+        "dashed": true,
+        "heads": 3,
+        "bends": [-37330.0625, -12349.3125, 59839.15625, 73475.375, 83903.46875, -13637.71875],
+        "text": "Requête\nrefusée",
+        "textSize": 3,
+        "labelAt": 0.207
       },
       {
         "start": {
-          "brick": 7115,
+          "brick": 62418,
           "side": 2,
-          "at": 0.98,
-          "x": 67775.40625,
-          "y": 28317.09375
+          "at": 0.938,
+          "x": -58972.0625,
+          "y": -44230.84375
         },
         "end": {
-          "brick": 3314,
-          "side": 3,
-          "at": 0.839,
-          "x": 9597,
-          "y": -37499.53125
+          "brick": 53726,
+          "side": 0,
+          "at": 0.288,
+          "x": 66135.0625,
+          "y": -66558.15625
         },
         "width": 2,
         "dashed": false,
         "heads": 1,
-        "bends": [-30146.21875, -96310.375, 90466.125, -37330.0625, -12349.3125, 59839.15625]
-      },
-      {
-        "start": {
-          "brick": 91952,
-          "side": 1,
-          "at": 0.207,
-          "x": 29244.84375,
-          "y": 24834.4375
-        },
-        "end": {
-          "brick": 93803,
-          "side": 0,
-          "at": 0.279,
-          "x": -30939.15625,
-          "y": 7450.40625
-        },
-        "width": 1,
-        "dashed": false,
-        "heads": 3,
         "bends": [
-          -66558.15625, 55394.1875, -21101.40625, -16173.5625, -20953.5625, 68752.375, -4869.5,
-          97901.40625
-        ]
+          -20953.5625, 68752.375, -4869.5, 97901.40625, -48012.90625, -82970.1875, 41610.875,
+          -95879.8125
+        ],
+        "text": "1..n 🙂",
+        "textSize": 0,
+        "labelAt": 0.734
       },
       {
         "start": {
-          "brick": null,
-          "side": 0,
-          "at": 0.708,
-          "x": -95879.8125,
-          "y": 46849.375
-        },
-        "end": {
           "brick": 64748,
           "side": 1,
           "at": 0.327,
           "x": 30298.5625,
           "y": -78497.3125
         },
-        "width": 1,
+        "end": {
+          "brick": null,
+          "side": 2,
+          "at": 0.975,
+          "x": 26093.90625,
+          "y": -77195.1875
+        },
+        "width": 2,
         "dashed": false,
-        "heads": 3,
-        "bends": []
+        "heads": 0,
+        "bends": [],
+        "text": "",
+        "textSize": 1,
+        "labelAt": 0.578
       },
       {
         "start": {
-          "brick": 11403,
-          "side": 2,
-          "at": 0.946,
-          "x": -94247.09375,
-          "y": 15630.875
-        },
-        "end": {
           "brick": 71778,
           "side": 3,
           "at": 0.425,
           "x": 2210.34375,
           "y": -86384.09375
         },
+        "end": {
+          "brick": 44534,
+          "side": 0,
+          "at": 0.582,
+          "x": -7816.75,
+          "y": 13906.96875
+        },
         "width": 2,
         "dashed": false,
         "heads": 0,
-        "bends": [16491.09375, -7816.75]
+        "bends": [81288.90625, 19992.15625],
+        "text": "HTTPS",
+        "textSize": 2,
+        "labelAt": 0.52
       },
       {
         "start": {
-          "brick": 52097,
-          "side": 1,
-          "at": 0.215,
-          "x": 81288.90625,
-          "y": 19992.15625
-        },
-        "end": {
-          "brick": 20381,
+          "brick": null,
           "side": 0,
           "at": 0.251,
           "x": 64381.125,
           "y": -62166.125
         },
-        "width": 2,
-        "dashed": false,
-        "heads": 3,
-        "bends": [-35511.3125, -37054.59375, 47963.625, 82254.6875]
-      },
-      {
-        "start": {
-          "brick": 40537,
+        "end": {
+          "brick": 22770,
           "side": 3,
-          "at": 0.894,
-          "x": -32495.46875,
-          "y": -14253.53125
-        },
-        "end": {
-          "brick": 92276,
-          "side": 2,
-          "at": 0.834,
-          "x": -71183.21875,
-          "y": -25208.375
-        },
-        "width": 1,
-        "dashed": true,
-        "heads": 1,
-        "bends": [80400.625, -47806.09375, -43598.375, 76138.28125, -76253.03125, -58298.84375]
-      },
-      {
-        "start": {
-          "brick": null,
-          "side": 2,
-          "at": 0.682,
-          "x": 17607.625,
-          "y": 57806.875
-        },
-        "end": {
-          "brick": 85834,
-          "side": 0,
-          "at": 0.674,
-          "x": 37305.96875,
-          "y": 71405.28125
-        },
-        "width": 1,
-        "dashed": false,
-        "heads": 0,
-        "bends": [
-          -20435.71875, -26030.375, 76542.625, 17682.3125, 49685.15625, -96221.15625, 35350.59375,
-          -81822.75
-        ]
-      },
-      {
-        "start": {
-          "brick": 1169,
-          "side": 1,
-          "at": 0.104,
-          "x": 84602.28125,
-          "y": -79020.09375
-        },
-        "end": {
-          "brick": 53447,
-          "side": 2,
-          "at": 0.027,
-          "x": -27795.3125,
-          "y": 2263.5
-        },
-        "width": 2,
-        "dashed": true,
-        "heads": 2,
-        "bends": []
-      },
-      {
-        "start": {
-          "brick": 17385,
-          "side": 0,
-          "at": 0.492,
-          "x": 65956.90625,
-          "y": 6790.15625
-        },
-        "end": {
-          "brick": 64347,
-          "side": 1,
-          "at": 0.685,
-          "x": -75339.5625,
-          "y": -8557.4375
-        },
-        "width": 1,
-        "dashed": false,
-        "heads": 0,
-        "bends": [40762.0625, 69701.71875]
-      },
-      {
-        "start": {
-          "brick": null,
-          "side": 0,
-          "at": 0.363,
-          "x": 87041,
-          "y": -24580.59375
-        },
-        "end": {
-          "brick": 50907,
-          "side": 2,
-          "at": 0.423,
-          "x": -87007.15625,
-          "y": 14201.84375
+          "at": 0.322,
+          "x": -37054.59375,
+          "y": 47963.625
         },
         "width": 2,
         "dashed": false,
         "heads": 1,
-        "bends": [21501.15625, 56067.5, -89115.4375, 90822.34375]
+        "bends": [64207.5, 78754.96875, -32495.46875, -14253.53125],
+        "text": "oui",
+        "textSize": 3,
+        "labelAt": 0.902
       },
       {
         "start": {
-          "brick": 14918,
-          "side": 1,
-          "at": 0.403,
-          "x": -96604.4375,
-          "y": -478.21875
-        },
-        "end": {
-          "brick": 21779,
-          "side": 0,
-          "at": 0.026,
-          "x": -98235.1875,
-          "y": 11569.90625
-        },
-        "width": 1,
-        "dashed": false,
-        "heads": 3,
-        "bends": [-54077.03125, 4772.34375, 59904.15625, 54166.40625, -79504.4375, 23601.84375]
-      },
-      {
-        "start": {
-          "brick": 7504,
-          "side": 1,
-          "at": 0.324,
-          "x": 86523.9375,
-          "y": -31542.09375
+          "brick": 53840,
+          "side": 3,
+          "at": 0.144,
+          "x": -25208.375,
+          "y": -38257.75
         },
         "end": {
           "brick": null,
-          "side": 3,
-          "at": 0.734,
-          "x": -16097.28125,
-          "y": 46094.375
+          "side": 1,
+          "at": 0.902,
+          "x": -47806.09375,
+          "y": -43598.375
         },
-        "width": 1,
+        "width": 2,
         "dashed": true,
-        "heads": 2,
-        "bends": [
-          7254.4375, 61906.53125, 71968.0625, -80854.71875, 56303.65625, 51487.3125, -3128.21875,
-          -25549.59375
-        ]
+        "heads": 0,
+        "bends": [-88133.34375, 35023.90625, 36412.34375, 17607.625, 57806.875, -25734.4375],
+        "text": "Requête\nrefusée",
+        "textSize": 0,
+        "labelAt": 0.858
       },
       {
         "start": {
           "brick": null,
           "side": 2,
-          "at": 0.669,
-          "x": -37533.1875,
-          "y": -57864.28125
+          "at": 0.687,
+          "x": 71405.28125,
+          "y": -67138.78125
+        },
+        "end": {
+          "brick": 18399,
+          "side": 1,
+          "at": 0.37,
+          "x": 76542.625,
+          "y": 17682.3125
+        },
+        "width": 2,
+        "dashed": true,
+        "heads": 2,
+        "bends": [
+          -81822.75, 78617.125, -97662.34375, -48332.96875, -79147.25, 84602.28125, -79020.09375,
+          30299.5
+        ],
+        "text": "1..n 🙂",
+        "textSize": 1,
+        "labelAt": 0.534
+      },
+      {
+        "start": {
+          "brick": 2655,
+          "side": 1,
+          "at": 0.511,
+          "x": 83018.71875,
+          "y": -71278.65625
+        },
+        "end": {
+          "brick": 60375,
+          "side": 0,
+          "at": 0.046,
+          "x": -1533.3125,
+          "y": 65956.90625
+        },
+        "width": 2,
+        "dashed": false,
+        "heads": 2,
+        "bends": [],
+        "text": "",
+        "textSize": 2,
+        "labelAt": 0.456
+      },
+      {
+        "start": {
+          "brick": 12331,
+          "side": 1,
+          "at": 0.162,
+          "x": 32985.46875,
+          "y": -95508.875
+        },
+        "end": {
+          "brick": 84851,
+          "side": 0,
+          "at": 0.151,
+          "x": -27396.9375,
+          "y": 87041
+        },
+        "width": 1,
+        "dashed": false,
+        "heads": 2,
+        "bends": [35493.03125, -15404.1875],
+        "text": "HTTPS",
+        "textSize": 3,
+        "labelAt": 0.065
+      },
+      {
+        "start": {
+          "brick": 68212,
+          "side": 1,
+          "at": 0.479,
+          "x": 21501.15625,
+          "y": 56067.5
         },
         "end": {
           "brick": null,
+          "side": 3,
+          "at": 0.881,
+          "x": -70165.96875,
+          "y": -26561.25
+        },
+        "width": 1,
+        "dashed": true,
+        "heads": 1,
+        "bends": [94340.8125, -56443.09375, -60610.5, -94731.0625],
+        "text": "oui",
+        "textSize": 0,
+        "labelAt": 0.009
+      },
+      {
+        "start": {
+          "brick": 46342,
           "side": 1,
-          "at": 0.356,
-          "x": 33064.125,
-          "y": -98257.28125
+          "at": 0.767,
+          "x": -54077.03125,
+          "y": 4772.34375
+        },
+        "end": {
+          "brick": 77084,
+          "side": 0,
+          "at": 0.618,
+          "x": 29315.90625,
+          "y": -84992.28125
         },
         "width": 1,
         "dashed": false,
         "heads": 3,
-        "bends": []
+        "bends": [-31542.09375, -68687.96875, 80294.59375, 46798.625, -16097.28125, 46094.375],
+        "text": "Requête\nrefusée",
+        "textSize": 1,
+        "labelAt": 0.253
       },
       {
         "start": {
-          "brick": 97188,
-          "side": 0,
-          "at": 0.069,
-          "x": -73171.40625,
-          "y": 68259.75
+          "brick": null,
+          "side": 2,
+          "at": 0.536,
+          "x": 61906.53125,
+          "y": 71968.0625
         },
         "end": {
           "brick": null,
+          "side": 3,
+          "at": 0.757,
+          "x": -3128.21875,
+          "y": -25549.59375
+        },
+        "width": 1,
+        "dashed": false,
+        "heads": 2,
+        "bends": [
+          -37533.1875, -57864.28125, -77003.875, -7677.40625, -28890.125, 33064.125, -98257.28125,
+          -82220.28125
+        ],
+        "text": "1..n 🙂",
+        "textSize": 2,
+        "labelAt": 0.287
+      },
+      {
+        "start": {
+          "brick": 80632,
+          "side": 3,
+          "at": 0.124,
+          "x": -86292.5,
+          "y": -73171.40625
+        },
+        "end": {
+          "brick": 25553,
           "side": 1,
           "at": 0.613,
           "x": -75021.375,
@@ -359,133 +384,155 @@
         "width": 1,
         "dashed": false,
         "heads": 1,
-        "bends": [14798.125, -35275.9375]
+        "bends": [],
+        "text": "",
+        "textSize": 3,
+        "labelAt": 0.574
       },
       {
         "start": {
-          "brick": 81659,
-          "side": 1,
-          "at": 0.075,
-          "x": -80771.90625,
-          "y": 42007.4375
-        },
-        "end": {
-          "brick": 40463,
-          "side": 0,
-          "at": 0.813,
-          "x": -86694.65625,
-          "y": 64089.96875
-        },
-        "width": 1,
-        "dashed": false,
-        "heads": 1,
-        "bends": [68274.875, -50663.84375, -60620.09375, -4699.5625]
-      },
-      {
-        "start": {
-          "brick": 35224,
-          "side": 2,
-          "at": 0.821,
-          "x": -7880.21875,
-          "y": 15202.34375
-        },
-        "end": {
-          "brick": 15548,
+          "brick": 77715,
           "side": 3,
-          "at": 0.102,
-          "x": 17137.78125,
-          "y": 81626.84375
+          "at": 0.45,
+          "x": -84991.28125,
+          "y": -80771.90625
+        },
+        "end": {
+          "brick": 31023,
+          "side": 1,
+          "at": 0.231,
+          "x": 62545.53125,
+          "y": -86694.65625
         },
         "width": 2,
         "dashed": false,
-        "heads": 2,
-        "bends": [75927.59375, -21571.5, 32060.09375, -32232.96875, -43752.46875, -87867.78125]
+        "heads": 3,
+        "bends": [-38326.78125, 68274.875],
+        "text": "HTTPS",
+        "textSize": 0,
+        "labelAt": 0.247
       },
       {
         "start": {
-          "brick": 87914,
-          "side": 0,
-          "at": 0.094,
-          "x": -56254.28125,
-          "y": 44579.125
+          "brick": null,
+          "side": 1,
+          "at": 0.623,
+          "x": -29553.75,
+          "y": 6364.34375
         },
         "end": {
-          "brick": 55429,
-          "side": 0,
-          "at": 0.467,
-          "x": -32318.6875,
-          "y": -61117.03125
+          "brick": 46060,
+          "side": 2,
+          "at": 0.624,
+          "x": -68904.5625,
+          "y": 85482.75
         },
         "width": 1,
         "dashed": false,
-        "heads": 1,
-        "bends": [
-          99282.46875, 33203.125, 84150.3125, 31360.09375, 47455, -22907.3125, -57573.65625, -67579
-        ]
+        "heads": 3,
+        "bends": [32755.28125, -21626.28125, 45886.96875, 75927.59375],
+        "text": "oui",
+        "textSize": 1,
+        "labelAt": 0.392
       },
       {
         "start": {
+          "brick": 33884,
+          "side": 1,
+          "at": 0.061,
+          "x": 34263.34375,
+          "y": 75827.6875
+        },
+        "end": {
+          "brick": null,
+          "side": 0,
+          "at": 0.219,
+          "x": 44579.125,
+          "y": 1308.0625
+        },
+        "width": 2,
+        "dashed": true,
+        "heads": 1,
+        "bends": [-32318.6875, -61117.03125, -201.59375, 32450.75, -48438.78125, 99282.46875],
+        "text": "Requête\nrefusée",
+        "textSize": 2,
+        "labelAt": 0.666
+      },
+      {
+        "start": {
+          "brick": 65681,
+          "side": 2,
+          "at": 0.385,
+          "x": -57573.65625,
+          "y": -67579
+        },
+        "end": {
           "brick": null,
           "side": 3,
           "at": 0.406,
           "x": 53177.1875,
           "y": 97154.0625
         },
-        "end": {
-          "brick": 67883,
-          "side": 2,
-          "at": 0.994,
-          "x": -26373.84375,
-          "y": -60823.625
-        },
         "width": 2,
         "dashed": false,
-        "heads": 3,
-        "bends": []
+        "heads": 2,
+        "bends": [
+          98854.125, -26373.84375, -60823.625, 12637.78125, -39234.8125, 94444.71875, -85348.625,
+          40812.375
+        ],
+        "text": "1..n 🙂",
+        "textSize": 3,
+        "labelAt": 0.805
       },
       {
         "start": {
           "brick": null,
-          "side": 2,
-          "at": 0.805,
-          "x": -88215.5,
-          "y": -2472.84375
+          "side": 1,
+          "at": 0.438,
+          "x": -93802.65625,
+          "y": 89925.5
         },
         "end": {
-          "brick": 3099,
-          "side": 3,
-          "at": 0.765,
-          "x": 48630.90625,
-          "y": 32711.25
+          "brick": 74316,
+          "side": 2,
+          "at": 0.917,
+          "x": -83996.40625,
+          "y": -45221.90625
         },
-        "width": 2,
-        "dashed": true,
+        "width": 1,
+        "dashed": false,
         "heads": 1,
-        "bends": [-17047.5, 6609]
+        "bends": [],
+        "text": "",
+        "textSize": 0,
+        "labelAt": 0.366
       },
       {
         "start": {
-          "brick": 36628,
+          "brick": 8027,
           "side": 3,
-          "at": 0.08,
-          "x": 83946.1875,
-          "y": -63716.28125
+          "at": 0.181,
+          "x": -6042.75,
+          "y": -99969.78125
         },
         "end": {
-          "brick": 16,
-          "side": 1,
-          "at": 0.029,
-          "x": 28860.65625,
-          "y": -79319.375
+          "brick": 2856,
+          "side": 2,
+          "at": 0.103,
+          "x": 50545.5,
+          "y": 35977.21875
         },
         "width": 2,
         "dashed": false,
-        "heads": 2,
-        "bends": [39857.40625, -42925.5, -84182.21875, -44187.90625]
+        "heads": 1,
+        "bends": [-84182.21875, -44187.90625],
+        "text": "HTTPS",
+        "textSize": 1,
+        "labelAt": 0.389
       },
       {
         "start": {
-          "brick": 17727,
+          "brick": null,
           "side": 2,
           "at": 0.97,
           "x": -55887.4375,
@@ -501,341 +548,414 @@
         "width": 2,
         "dashed": false,
         "heads": 2,
-        "bends": [-84940.25, 57151, 69936.3125, 70741.6875, -81471, -67710.46875]
-      },
-      {
-        "start": {
-          "brick": 79313,
-          "side": 3,
-          "at": 0.811,
-          "x": -14200.8125,
-          "y": 2080.78125
-        },
-        "end": {
-          "brick": 13263,
-          "side": 3,
-          "at": 0.778,
-          "x": -60620.3125,
-          "y": -76377.3125
-        },
-        "width": 1,
-        "dashed": true,
-        "heads": 3,
-        "bends": [
-          44600.96875, -21708.375, 49377.25, -6263.53125, -78574.84375, -27334.0625, 34162.0625,
-          27004.03125
-        ]
+        "bends": [-84940.25, 57151, 69936.3125, 70741.6875],
+        "text": "oui",
+        "textSize": 2,
+        "labelAt": 0.093
       },
       {
         "start": {
           "brick": null,
           "side": 3,
-          "at": 0.67,
-          "x": -65249.5625,
-          "y": 33263.59375
+          "at": 0.793,
+          "x": 88844.6875,
+          "y": 62179.4375
         },
         "end": {
-          "brick": 61010,
-          "side": 2,
-          "at": 0.151,
-          "x": -71798.9375,
-          "y": -97284.21875
+          "brick": 51041,
+          "side": 3,
+          "at": 0.133,
+          "x": 94618.09375,
+          "y": 55615.625
         },
-        "width": 2,
-        "dashed": false,
-        "heads": 1,
-        "bends": []
+        "width": 1,
+        "dashed": true,
+        "heads": 0,
+        "bends": [-98945.59375, 76240.1875, 44600.96875, -21708.375, 49377.25, -6263.53125],
+        "text": "Requête\nrefusée",
+        "textSize": 3,
+        "labelAt": 0.107
       },
       {
         "start": {
-          "brick": 59380,
-          "side": 1,
-          "at": 0.082,
-          "x": 87125.25,
-          "y": -1720.5625
+          "brick": 67082,
+          "side": 2,
+          "at": 0.048,
+          "x": 80418.875,
+          "y": 33977.6875
         },
         "end": {
+          "brick": null,
+          "side": 2,
+          "at": 0.757,
+          "x": 22018.75,
+          "y": 38811.6875
+        },
+        "width": 1,
+        "dashed": true,
+        "heads": 0,
+        "bends": [
+          16349.5, -7201.96875, -44855.71875, 2850.5625, 18759.25, -46711.46875, -83542.8125,
+          87125.25
+        ],
+        "text": "1..n 🙂",
+        "textSize": 0,
+        "labelAt": 0.491
+      },
+      {
+        "start": {
           "brick": 70701,
           "side": 2,
           "at": 0.436,
           "x": 99294.1875,
           "y": 36222.46875
         },
-        "width": 2,
-        "dashed": false,
-        "heads": 0,
-        "bends": [21924.40625, -23746.34375]
-      },
-      {
-        "start": {
-          "brick": 13918,
-          "side": 3,
-          "at": 0.35,
-          "x": -92711.0625,
-          "y": 80741.65625
-        },
         "end": {
-          "brick": 47654,
-          "side": 3,
-          "at": 0.346,
-          "x": 35028.46875,
-          "y": 94867.34375
+          "brick": 92520,
+          "side": 0,
+          "at": 0.61,
+          "x": -23746.34375,
+          "y": -1342.25
         },
         "width": 1,
-        "dashed": true,
-        "heads": 0,
-        "bends": [2334.90625, -16871.4375, 44036.96875, -99607.3125]
+        "dashed": false,
+        "heads": 1,
+        "bends": [],
+        "text": "",
+        "textSize": 1,
+        "labelAt": 0.036
       },
       {
         "start": {
-          "brick": 20036,
+          "brick": 56410,
           "side": 1,
-          "at": 0.922,
-          "x": -51997.3125,
-          "y": -68981.1875
+          "at": 0.864,
+          "x": -30807.65625,
+          "y": 35028.46875
         },
         "end": {
-          "brick": 12533,
+          "brick": 18208,
           "side": 0,
-          "at": 0.734,
-          "x": -42927.9375,
-          "y": 58283.1875
+          "at": 0.171,
+          "x": 2334.90625,
+          "y": -16871.4375
         },
         "width": 2,
-        "dashed": false,
-        "heads": 3,
-        "bends": [-68363.53125, 64537.3125, -6126.84375, 58966.6875, 86839.25, 99373.4375]
+        "dashed": true,
+        "heads": 2,
+        "bends": [-59928.375, -14728.375],
+        "text": "HTTPS",
+        "textSize": 2,
+        "labelAt": 0.922
       },
       {
         "start": {
           "brick": null,
           "side": 0,
-          "at": 0.656,
-          "x": -68059.78125,
-          "y": 66239.53125
+          "at": 0.719,
+          "x": -74935.96875,
+          "y": -77632.28125
         },
         "end": {
-          "brick": 57129,
+          "brick": 28537,
+          "side": 3,
+          "at": 0.529,
+          "x": 64350.03125,
+          "y": 66297.28125
+        },
+        "width": 1,
+        "dashed": false,
+        "heads": 1,
+        "bends": [58966.6875, 86839.25, 99373.4375, -42334.3125],
+        "text": "oui",
+        "textSize": 3,
+        "labelAt": 0.055
+      },
+      {
+        "start": {
+          "brick": 15971,
+          "side": 3,
+          "at": 0.867,
+          "x": 14256.84375,
+          "y": 34977.96875
+        },
+        "end": {
+          "brick": 37691,
+          "side": 0,
+          "at": 0.696,
+          "x": 6793.3125,
+          "y": 53440.8125
+        },
+        "width": 2,
+        "dashed": false,
+        "heads": 0,
+        "bends": [-14862.09375, 78296.21875, 56748.375, 34982.40625, -56346.21875, 17364.78125],
+        "text": "Requête\nrefusée",
+        "textSize": 0,
+        "labelAt": 0.773
+      },
+      {
+        "start": {
+          "brick": null,
           "side": 2,
-          "at": 0.831,
-          "x": -24619.21875,
-          "y": -96016.09375
+          "at": 0.434,
+          "x": -93794.6875,
+          "y": -58866.25
+        },
+        "end": {
+          "brick": 75817,
+          "side": 3,
+          "at": 0.38,
+          "x": -34296.125,
+          "y": 32665.0625
         },
         "width": 2,
         "dashed": false,
         "heads": 3,
         "bends": [
-          23679.1875, -1716.3125, -68487.875, -14862.09375, 78296.21875, 56748.375, 34982.40625,
-          -56346.21875
-        ]
-      },
-      {
-        "start": {
-          "brick": 77342,
-          "side": 0,
-          "at": 0.693,
-          "x": -13279.21875,
-          "y": -93794.6875
-        },
-        "end": {
-          "brick": null,
-          "side": 1,
-          "at": 0.758,
-          "x": 54481.8125,
-          "y": -23995.25
-        },
-        "width": 1,
-        "dashed": false,
-        "heads": 2,
-        "bends": []
+          -22238, -64337.6875, 53634.8125, 22085.875, -58548.21875, -26053.6875, 52483.25,
+          55834.40625
+        ],
+        "text": "1..n 🙂",
+        "textSize": 1,
+        "labelAt": 0.239
       },
       {
         "start": {
           "brick": null,
-          "side": 3,
-          "at": 0.389,
-          "x": -64337.6875,
-          "y": 53634.8125
+          "side": 2,
+          "at": 0.215,
+          "x": 40481.96875,
+          "y": 84696.9375
         },
         "end": {
-          "brick": 20726,
-          "side": 1,
-          "at": 0.762,
-          "x": 55834.40625,
-          "y": -52146.84375
-        },
-        "width": 1,
-        "dashed": false,
-        "heads": 0,
-        "bends": [40481.96875, 84696.9375]
-      },
-      {
-        "start": {
           "brick": null,
           "side": 0,
           "at": 0.868,
           "x": -96230.6875,
           "y": 40651.625
         },
-        "end": {
-          "brick": 1745,
-          "side": 0,
-          "at": 0.74,
-          "x": -79583.15625,
-          "y": -37024.09375
-        },
         "width": 2,
         "dashed": true,
-        "heads": 1,
-        "bends": [98965.75, -1879.125, -77172, -12462.5625]
-      },
-      {
-        "start": {
-          "brick": 95133,
-          "side": 2,
-          "at": 0.097,
-          "x": -57924.84375,
-          "y": 45842.15625
-        },
-        "end": {
-          "brick": 13575,
-          "side": 3,
-          "at": 0.917,
-          "x": -64318.78125,
-          "y": 71169.40625
-        },
-        "width": 1,
-        "dashed": false,
-        "heads": 2,
-        "bends": [-45126.65625, 10161.5, 78693.625, -66223.34375, -66309.875, 88010.25]
-      },
-      {
-        "start": {
-          "brick": 11090,
-          "side": 0,
-          "at": 0.561,
-          "x": 72764.96875,
-          "y": -2954.875
-        },
-        "end": {
-          "brick": 33045,
-          "side": 2,
-          "at": 0.681,
-          "x": -15733.125,
-          "y": 23298.5
-        },
-        "width": 1,
-        "dashed": false,
-        "heads": 2,
-        "bends": [
-          -54619.84375, 53587.25, -85866.46875, 72174.21875, -87592, 32862.625, -43391.5625,
-          -57011.4375
-        ]
+        "heads": 0,
+        "bends": [],
+        "text": "",
+        "textSize": 2,
+        "labelAt": 0.74
       },
       {
         "start": {
           "brick": null,
-          "side": 0,
-          "at": 0.673,
-          "x": -84927.15625,
-          "y": 47714.0625
+          "side": 1,
+          "at": 0.908,
+          "x": -85151.9375,
+          "y": -28114.9375
         },
         "end": {
-          "brick": 30131,
+          "brick": 49061,
           "side": 0,
-          "at": 0.664,
-          "x": 54275.5,
-          "y": 90391.875
+          "at": 0.438,
+          "x": 39429.71875,
+          "y": 90264.8125
         },
         "width": 2,
-        "dashed": false,
-        "heads": 1,
-        "bends": []
+        "dashed": true,
+        "heads": 0,
+        "bends": [45842.15625, -12852.8125],
+        "text": "HTTPS",
+        "textSize": 3,
+        "labelAt": 0.136
       },
       {
         "start": {
-          "brick": 85259,
-          "side": 1,
-          "at": 0.037,
-          "x": -51031.59375,
-          "y": -56275.84375
+          "brick": 91668,
+          "side": 0,
+          "at": 0.856,
+          "x": -89369.40625,
+          "y": 91687.84375
         },
         "end": {
-          "brick": 57347,
-          "side": 3,
-          "at": 0.673,
-          "x": -44224.78125,
-          "y": 12546.34375
+          "brick": 27437,
+          "side": 2,
+          "at": 0.893,
+          "x": -66223.34375,
+          "y": -66309.875
         },
         "width": 2,
         "dashed": false,
         "heads": 0,
-        "bends": [-33826.6875, -88375.875]
+        "bends": [-55046.40625, 12122.21875, 72764.96875, -2954.875],
+        "text": "oui",
+        "textSize": 0,
+        "labelAt": 0.814
       },
       {
         "start": {
-          "brick": 78928,
-          "side": 3,
-          "at": 0.923,
-          "x": 25944.4375,
-          "y": 15976.25
+          "brick": 69131,
+          "side": 2,
+          "at": 0.421,
+          "x": 23298.5,
+          "y": -72092.25
         },
         "end": {
-          "brick": 8549,
-          "side": 3,
-          "at": 0.62,
-          "x": -84625.59375,
-          "y": 11897.65625
-        },
-        "width": 1,
-        "dashed": true,
-        "heads": 3,
-        "bends": [9631.5, 59735.75, -68788.9375, 49750.4375]
-      },
-      {
-        "start": {
-          "brick": null,
-          "side": 2,
-          "at": 0.811,
-          "x": 8392.71875,
-          "y": 50863.40625
-        },
-        "end": {
-          "brick": 24452,
-          "side": 2,
-          "at": 0.144,
-          "x": 81276.59375,
-          "y": 70349.0625
+          "brick": 74393,
+          "side": 0,
+          "at": 0.768,
+          "x": -85866.46875,
+          "y": 72174.21875
         },
         "width": 1,
         "dashed": false,
-        "heads": 3,
-        "bends": [-51882.90625, 85575.3125, -91813.84375, 86411.46875, -21164.03125, -36386.46875]
+        "heads": 1,
+        "bends": [-57011.4375, -52773.5625, -72262.25, 34613.8125, -84927.15625, 47714.0625],
+        "text": "Requête\nrefusée",
+        "textSize": 1,
+        "labelAt": 0.594
       },
       {
         "start": {
-          "brick": 99419,
-          "side": 1,
-          "at": 0.956,
-          "x": 81152.90625,
-          "y": 47208.96875
+          "brick": 10958,
+          "side": 2,
+          "at": 0.771,
+          "x": 90391.875,
+          "y": 86287.625
         },
         "end": {
-          "brick": 88699,
-          "side": 1,
-          "at": 0.775,
-          "x": -91681.375,
-          "y": -96797.8125
+          "brick": 36092,
+          "side": 2,
+          "at": 0.853,
+          "x": -24802.9375,
+          "y": -92580.0625
         },
         "width": 1,
         "dashed": false,
         "heads": 3,
         "bends": [
-          -65144.9375, -44084.75, 89997.40625, -75431.78125, -93459.25, -89337.875, 10483.875,
-          -15207.34375
-        ]
+          14694, 95500.09375, 34572.15625, -44224.78125, 12546.34375, 79906, 39304.625, -94994.9375
+        ],
+        "text": "1..n 🙂",
+        "textSize": 2,
+        "labelAt": 0.331
+      },
+      {
+        "start": {
+          "brick": null,
+          "side": 2,
+          "at": 0.789,
+          "x": 74335.625,
+          "y": 84606.90625
+        },
+        "end": {
+          "brick": 57989,
+          "side": 2,
+          "at": 0.085,
+          "x": 65678.96875,
+          "y": 23974.59375
+        },
+        "width": 1,
+        "dashed": false,
+        "heads": 1,
+        "bends": [],
+        "text": "",
+        "textSize": 3,
+        "labelAt": 0.012
+      },
+      {
+        "start": {
+          "brick": 54816,
+          "side": 3,
+          "at": 0.156,
+          "x": 49750.4375,
+          "y": -70915.1875
+        },
+        "end": {
+          "brick": 81100,
+          "side": 2,
+          "at": 0.754,
+          "x": 88113.6875,
+          "y": -51098
+        },
+        "width": 2,
+        "dashed": true,
+        "heads": 3,
+        "bends": [70349.0625, -12163.90625],
+        "text": "HTTPS",
+        "textSize": 0,
+        "labelAt": 0.522
+      },
+      {
+        "start": {
+          "brick": 24059,
+          "side": 3,
+          "at": 0.041,
+          "x": 86411.46875,
+          "y": -21164.03125
+        },
+        "end": {
+          "brick": 94288,
+          "side": 3,
+          "at": 0.293,
+          "x": 91120.5,
+          "y": 81152.90625
+        },
+        "width": 2,
+        "dashed": false,
+        "heads": 3,
+        "bends": [-41102.6875, 54998.03125, -91681.375, -96797.8125],
+        "text": "oui",
+        "textSize": 1,
+        "labelAt": 0.318
+      },
+      {
+        "start": {
+          "brick": 96638,
+          "side": 0,
+          "at": 0.28,
+          "x": 89997.40625,
+          "y": -75431.78125
+        },
+        "end": {
+          "brick": null,
+          "side": 0,
+          "at": 0.552,
+          "x": -15207.34375,
+          "y": -19035.84375
+        },
+        "width": 1,
+        "dashed": true,
+        "heads": 3,
+        "bends": [79566.40625, -18432.75, 7683.21875, 71863.8125, 68600.875, 89517.03125],
+        "text": "Requête\nrefusée",
+        "textSize": 2,
+        "labelAt": 0.96
+      },
+      {
+        "start": {
+          "brick": 47651,
+          "side": 2,
+          "at": 0.662,
+          "x": 7567.6875,
+          "y": -3306.375
+        },
+        "end": {
+          "brick": null,
+          "side": 3,
+          "at": 0.842,
+          "x": 31962.78125,
+          "y": 27702.6875
+        },
+        "width": 2,
+        "dashed": false,
+        "heads": 3,
+        "bends": [
+          -11658.25, 43173.875, -83939.375, 96473.375, -42426.53125, -3741.3125, 8664.90625,
+          -89909.34375
+        ],
+        "text": "1..n 🙂",
+        "textSize": 3,
+        "labelAt": 0.504
       }
     ],
-    "bytes": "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"
+    "bytes": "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"
   }
 ]

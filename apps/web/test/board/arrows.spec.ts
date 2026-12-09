@@ -49,6 +49,9 @@ const between = (from: string | null, to: string | null): PageArrow => ({
   dashed: false,
   heads: HEAD_END,
   bends: [],
+  text: '',
+  textSize: 1,
+  labelAt: 0.5,
 });
 
 // The same as the API gives it, its ends' bricks by id
@@ -253,6 +256,27 @@ describe('ArrowStore', () => {
       (second?.first ?? 0) + (second?.capacity ?? 0),
     ]);
     expect(store.dirtyFrom).toBeGreaterThan(0);
+  });
+
+  it('sends the arrows written far apart as their own ranges, not the span between them', () => {
+    const store = make();
+
+    for (let id = 1; id <= 3; id += 1) {
+      store.put(`a#${String(id)}`, id, between('#1', '#2'), 5);
+    }
+
+    store.update();
+    store.clean();
+    store.put('a#1', 1, { ...between('#1', '#2'), dashed: true }, 6);
+    store.put('a#3', 3, { ...between('#1', '#2'), dashed: true }, 6);
+    store.update();
+    const ranges = (key: string) => {
+      const entry = store.get(key);
+      return [entry?.first ?? 0, (entry?.first ?? 0) + (entry?.capacity ?? 0)];
+    };
+
+    expect(store.dirtyCount).toBe(2);
+    expect([...store.dirtyRanges.subarray(0, 4)]).toEqual([...ranges('a#1'), ...ranges('a#3')]);
   });
 
   it('merges a snapshot under the changes not saved and those read since', () => {

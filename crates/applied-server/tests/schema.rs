@@ -3,7 +3,9 @@
 // server writes it, where PostgreSQL generated it), a cell's bricks are read through the index in
 // id order, a brick keeps within its limits, the board holds one row at most, its versions never
 // repeat, and the preview atlas is one row at most. The note's migration rebuilds the brick table
-// keeping its rows, its index and its ids (docs/specs/note.md). Then the server's start: a new file migrated
+// keeping its rows, its index and its ids (docs/specs/note.md); the label's migration gives every
+// arrow there an empty label at the middle and holds a label within its limits
+// (docs/specs/arrow-text.md). Then the server's start: a new file migrated
 // and given an empty board, a file opened again kept as it was.
 
 mod common;
@@ -17,6 +19,15 @@ use applied_server::store::{ensure_board, replace_bricks};
 use common::{TempBoard, describe, serve};
 use rusqlite::Connection;
 use serde_json::json;
+
+// The migrations before the one named, to set up a board as it was then
+fn migrations_before(name: &str) -> &'static [(&'static str, &'static str)] {
+    let at = MIGRATIONS
+        .iter()
+        .position(|migration| migration.0 == name)
+        .unwrap_or_else(|| panic!("no migration {name}"));
+    &MIGRATIONS[..at]
+}
 
 // A board row, its version given
 const BOARD_ROW: &str = "INSERT INTO board (id, version, count, min_x, min_y, max_x, max_y) VALUES (1, 1, 1, 0, 0, 40, 40)";
@@ -305,7 +316,7 @@ fn rebuilds_the_brick_table_for_the_note_keeping_its_rows_index_and_ids() {
     let board = TempBoard::new();
     let mut connection = board.connect();
     // The board as it was before the note: three bricks, the last deleted
-    let before = &MIGRATIONS[..MIGRATIONS.len() - 1];
+    let before = migrations_before("20261213000000_note_hand_sized.sql");
     migrate_with(&mut connection, before).expect("migrated before the note");
     for (x, shape) in [(0, 0), (100, 1), (200, 0)] {
         connection
@@ -354,4 +365,55 @@ fn rebuilds_the_brick_table_for_the_note_keeping_its_rows_index_and_ids() {
         )
         .expect("a note");
     assert_eq!(id, 4);
+}
+
+#[test]
+fn gives_the_arrows_there_an_empty_label_at_the_middle_and_keeps_a_label_within_its_limits() {
+    let board = TempBoard::new();
+    let mut connection = board.connect();
+    // The board as it was before the labels: one arrow, and its change logged
+    let before = migrations_before("20261214000000_arrow_text.sql");
+    migrate_with(&mut connection, before).expect("migrated before the labels");
+    const ARROW: &str = "INSERT INTO arrow (start_side, start_at, start_x, start_y, end_side, end_at, end_x, end_y, width, dashed, heads)
+         VALUES (1, 0.5, 0, 0, 3, 0.5, 300, 0, 1, 0, 2)";
+    connection.execute(ARROW, []).expect("an arrow");
+    connection
+        .execute(
+            "INSERT INTO arrow_change (seq, arrow_id, op, width) VALUES (1, 1, 0, 1)",
+            [],
+        )
+        .expect("a change");
+
+    migrate(&mut connection).expect("migrated");
+
+    let label: (String, i64, f64) = connection
+        .query_row(
+            "SELECT text, text_size, label_at FROM arrow WHERE id = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .expect("the arrow");
+    assert_eq!(label, (String::new(), 1, 0.5));
+    let logged: Option<String> = connection
+        .query_row("SELECT text FROM arrow_change WHERE seq = 1", [], |row| {
+            row.get(0)
+        })
+        .expect("the change");
+    assert_eq!(logged, None);
+
+    // A label within its limits is kept; past them, refused
+    connection
+        .execute(
+            "UPDATE arrow SET text = 'HTTPS', text_size = 3, label_at = 1 WHERE id = 1",
+            [],
+        )
+        .expect("a label");
+    for sql in [
+        "UPDATE arrow SET text_size = 4 WHERE id = 1",
+        "UPDATE arrow SET label_at = 1.5 WHERE id = 1",
+        "UPDATE arrow SET label_at = -0.1 WHERE id = 1",
+        "UPDATE arrow SET text = printf('%.501c', 'a') WHERE id = 1",
+    ] {
+        assert!(refused(&connection, sql).contains("CHECK"), "{sql}");
+    }
 }

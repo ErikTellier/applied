@@ -4,7 +4,8 @@
 // brick whose text is open (docs/specs/text-editing.md); the brick being drawn with the Rectangle
 // tool, as it will be (docs/specs/interface-shell.md); under them, the guides of a move or a
 // resize snapped (docs/specs/snap-guides.md); a disc at each end of the arrows selected (filled
-// when anchored; the arrow itself drawn in blue by its mesh), and the anchors the A and L tools show on the brick under
+// when anchored; the arrow itself drawn in blue by its mesh) and a thin box around their labels
+// (docs/specs/arrow-text.md), and the anchors the A and L tools show on the brick under
 // the pointer (docs/specs/arrows.md). In screen pixels over the board, the same at any
 // zoom, drawn by the overlay's shader (docs/specs/overlay-lines.md): smooth, each line a whole
 // number of device pixels on the pixel grid, the frame square cornered (selection-frame.md). Three
@@ -22,12 +23,14 @@ import { SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '@applied/contracts/arrow';
 import type { ToolTarget } from './arrow-creation.js';
 import {
   anchorEnd,
+  PILL_LABEL_CLEAR_PX,
   PILL_MIN_SEGMENT_PX,
+  gripClearOf,
   routeEnd,
   segmentGrip,
   type SegmentGrip,
 } from './arrow-route.js';
-import type { PageArrow } from './arrows.js';
+import { LABEL_GAP, labelBox, type Label, type PageArrow } from './arrows.js';
 import { boardToScreen, type View, type Viewport } from './camera.js';
 import { SQUARES_MIN_SCALE } from './levels.js';
 import {
@@ -79,6 +82,7 @@ export interface OverlayBricks {
     key: string,
   ) => { route: Float64Array; count: number; fields: PageArrow } | undefined;
   readonly arrowEdits?: number;
+  labelOf?: (key: string) => Label | undefined;
 }
 
 // An anchor's disc, and an arrow's end's, in CSS pixels
@@ -269,7 +273,9 @@ export class SelectionOverlay {
         const arrow = bricks.arrowRoute(key);
 
         if (arrow) {
-          this.drawArrow(arrow.route, arrow.count, arrow.fields, view, viewport);
+          const label = bricks.labelOf?.(key);
+          this.drawArrow(arrow.route, arrow.count, arrow.fields, view, viewport, label);
+          this.drawLabelBox(label, view, viewport);
         }
       }
     }
@@ -355,6 +361,7 @@ export class SelectionOverlay {
     fields: PageArrow,
     view: View,
     viewport: Viewport,
+    label: Label | undefined,
   ): void {
     const at = (i: number) =>
       boardToScreen(view, viewport, { x: route[i * 2] ?? 0, y: route[i * 2 + 1] ?? 0 });
@@ -364,17 +371,47 @@ export class SelectionOverlay {
     }
 
     // A pill along each segment long enough on the screen, at its middle (dragged across it,
-    // docs/specs/arrow-shaping.md, Key functionality 1)
+    // docs/specs/arrow-shaping.md, Key functionality 1), or beside the label it would cover
     const grip = this.grip;
+    const box = labelBox(label);
 
     for (let i = 0; i < count - 1; i += 1) {
-      if (segmentGrip(grip, route, count, i) && grip.length * view.scale >= PILL_MIN_SEGMENT_PX) {
+      if (
+        segmentGrip(grip, route, count, i) &&
+        grip.length * view.scale >= PILL_MIN_SEGMENT_PX &&
+        (!box || gripClearOf(grip, route, i, box, PILL_LABEL_CLEAR_PX / view.scale))
+      ) {
         this.pill(boardToScreen(view, viewport, grip), grip.vertical);
       }
     }
 
     this.disc(at(0), fields.start.brick !== null);
     this.disc(at(count - 1), fields.end.brick !== null);
+  }
+
+  // A selected arrow's label: a thin blue box on the gap the line is cut around
+  private drawLabelBox(label: Label | undefined, view: View, viewport: Viewport): void {
+    if (!label) {
+      return;
+    }
+
+    const ratio = this.ratio;
+    const halfWidth = label.layout.width / 2 + LABEL_GAP;
+    const halfHeight = label.layout.height / 2 + LABEL_GAP;
+    const from = boardToScreen(view, viewport, { x: label.x - halfWidth, y: label.y - halfHeight });
+    const to = boardToScreen(view, viewport, { x: label.x + halfWidth, y: label.y + halfHeight });
+    this.shapes.rounded(
+      {
+        x0: Math.round(from.x * ratio),
+        y0: Math.round(from.y * ratio),
+        x1: Math.round(to.x * ratio),
+        y1: Math.round(to.y * ratio),
+      },
+      0,
+      lineWidth(FRAME_LINE_PX, ratio),
+      SELECTED,
+      NONE,
+    );
   }
 
   // A pill of PILL_LONG_PX by PILL_SHORT_PX centred on a screen point, along a segment: white,

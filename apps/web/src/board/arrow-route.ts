@@ -743,6 +743,63 @@ export function segmentGrip(
   return true;
 }
 
+/** How far a pill keeps from a label's box, along its segment, in CSS pixels: half the pill and
+ * a little more (docs/specs/arrow-text.md). */
+export const PILL_LABEL_CLEAR_PX = 10;
+
+/**
+ * gripClearOf
+ *
+ * Args:
+ *   - grip:    a segment's grip (segmentGrip), moved
+ *   - route:   the route; i: the segment
+ *   - box:     a label's box, its gap included (minX, minY, maxX, maxY), board units
+ *   - margin:  how far the grip keeps from it, in board units
+ *
+ * Returns: whether the segment keeps a grip: at its middle when it is clear of the box, otherwise
+ * slid along the segment just past the box, on the side nearer the middle that has room
+ */
+export function gripClearOf(
+  grip: SegmentGrip,
+  route: ArrayLike<number>,
+  i: number,
+  box: { minX: number; minY: number; maxX: number; maxY: number },
+  margin: number,
+): boolean {
+  const inside =
+    grip.x >= box.minX - margin &&
+    grip.x <= box.maxX + margin &&
+    grip.y >= box.minY - margin &&
+    grip.y <= box.maxY + margin;
+
+  if (!inside) {
+    return true;
+  }
+
+  const along = grip.vertical ? 1 : 0;
+  const from = Math.min(route[i * 2 + along] ?? 0, route[i * 2 + 2 + along] ?? 0);
+  const to = Math.max(route[i * 2 + along] ?? 0, route[i * 2 + 2 + along] ?? 0);
+  const middle = grip.vertical ? grip.y : grip.x;
+  const before = (grip.vertical ? box.minY : box.minX) - margin;
+  const after = (grip.vertical ? box.maxY : box.maxX) + margin;
+  const places = [before, after]
+    .filter((place) => place >= from + margin && place <= to - margin)
+    .sort((a, b) => Math.abs(a - middle) - Math.abs(b - middle));
+  const [place] = places;
+
+  if (place === undefined) {
+    return false;
+  }
+
+  if (grip.vertical) {
+    grip.y = place;
+  } else {
+    grip.x = place;
+  }
+
+  return true;
+}
+
 /**
  * dragSegment
  *

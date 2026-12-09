@@ -1294,10 +1294,12 @@ test('live-layer.md 10 and 11: bricks changed on 1 000 000', async ({ page }, te
       `${bake.chunk.toFixed(0)} ms, ${bake.preview.toFixed(0)} ms, ${bake.swapped.toFixed(0)} ms`,
       {
         key: 'live-bake',
+        // The bakes only: the swap waits for the page's next description, asked every
+        // SYNC_EVERY_MS, so it swings between about 1.9 and 3.4 s from run to run; it is held to
+        // the spec's SWAPPED_MAX_MS below, not to the baseline
         metrics: {
           chunk: { value: bake.chunk, kind: 'time' },
           preview: { value: bake.preview, kind: 'time' },
-          swapped: { value: bake.swapped, kind: 'time' },
         },
       },
     );

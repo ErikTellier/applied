@@ -140,6 +140,9 @@ fn encodes_each_arrows_snapshot_to_the_bytes_recorded() {
                     .iter()
                     .map(number)
                     .collect(),
+                text: arrow["text"].as_str().unwrap().to_owned(),
+                text_size: small(&arrow["textSize"]),
+                label_at: number(&arrow["labelAt"]),
             })
             .collect();
 
@@ -206,6 +209,8 @@ fn change_json(change: &BoardChange) -> Value {
             "arrow": {
                 "start": end(&arrow.start), "end": end(&arrow.end), "width": arrow.width,
                 "dashed": arrow.dashed, "heads": arrow.heads, "bends": bends(&arrow.bends),
+                "text": arrow.text, "textSize": arrow.text_size,
+                "labelAt": json_number(arrow.label_at),
             },
         }),
         BoardChange::UpdateArrow { id, fields } => {
@@ -221,6 +226,9 @@ fn change_json(change: &BoardChange) -> Value {
             put("dashed", fields.dashed.map(|v| json!(v)));
             put("heads", fields.heads.map(|v| json!(v)));
             put("bends", fields.bends.as_deref().map(bends));
+            put("text", fields.text.as_ref().map(|v| json!(v)));
+            put("textSize", fields.text_size.map(|v| json!(v)));
+            put("labelAt", fields.label_at.map(json_number));
 
             json!({ "op": "update", "kind": "arrow", "id": id, "fields": patch })
         }

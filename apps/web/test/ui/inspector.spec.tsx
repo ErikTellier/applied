@@ -164,6 +164,7 @@ describe('Inspector', () => {
       start: false,
       end: true,
       shaped: false,
+      textSize: 1,
     });
 
     expect(screen.getByRole('heading', { name: 'Arrow' })).toBeTruthy();
@@ -190,6 +191,7 @@ describe('Inspector', () => {
       start: false,
       end: true,
       shaped: true,
+      textSize: 1,
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Auto route' }));

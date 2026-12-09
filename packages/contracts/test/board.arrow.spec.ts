@@ -1,8 +1,9 @@
-// The arrow (docs/specs/arrows.md, arrow-shaping.md): its snapshot encoded and decoded as it was, and its changes
+// The arrow (docs/specs/arrows.md, arrow-shaping.md, arrow-text.md): its snapshot encoded and decoded as it was, and its changes
 // checked as the bricks' are: within the limits they pass, places rounded to the chunks' step;
 // out of them they fail, naming the field.
 import {
   ARROW_BYTES,
+  ARROW_TEXT_SIZE,
   ARROW_THICK,
   ARROW_THIN,
   ARROWS_HEADER_BYTES,
@@ -10,6 +11,7 @@ import {
   decodeArrows,
   encodeArrows,
   HEAD_END,
+  LABEL_MIDDLE,
   SIDE_E,
   SIDE_W,
   type ArrowFields,
@@ -23,6 +25,9 @@ const anchored: ArrowFields = {
   dashed: false,
   heads: HEAD_END,
   bends: [450, 36, 450, 18],
+  text: 'HTTPS é',
+  textSize: 2,
+  labelAt: 0.25,
 };
 
 const free: ArrowFields = {
@@ -32,6 +37,9 @@ const free: ArrowFields = {
   dashed: true,
   heads: 3,
   bends: [],
+  text: '',
+  textSize: ARROW_TEXT_SIZE,
+  labelAt: LABEL_MIDDLE,
 };
 
 // The path of the error a batch throws, or undefined when it passes
@@ -49,10 +57,13 @@ const refused = (changes: unknown): string | undefined => {
 };
 
 describe('the arrows snapshot', () => {
-  it('decodes the arrows encoded, 38 bytes an arrow and 8 a bend', () => {
+  it('decodes the arrows encoded, 47 bytes an arrow, 8 a bend and the texts', () => {
     const bytes = encodeArrows([3, 9, 11], [anchored, free, anchored]);
+    const text = new TextEncoder().encode(anchored.text).byteLength;
 
-    expect(bytes.byteLength).toBe(ARROWS_HEADER_BYTES + 3 * ARROW_BYTES + 4 * BEND_BYTES);
+    expect(bytes.byteLength).toBe(
+      ARROWS_HEADER_BYTES + 3 * ARROW_BYTES + 4 + 4 * BEND_BYTES + 2 * text,
+    );
     expect(decodeArrows(bytes)).toEqual({ ids: [3, 9, 11], arrows: [anchored, free, anchored] });
   });
 
@@ -74,6 +85,45 @@ describe('the arrows snapshot', () => {
       ids: [7],
       arrows: [{ start: { side: 1, x: 300 }, end: { side: 3 }, heads: 2, bends: [] }],
     });
+  });
+
+  it('reads a snapshot of version 2, its arrows without a label', () => {
+    // Version 2: 38 bytes an arrow, the bends after the places, then the counts and the flags
+    const buffer = new ArrayBuffer(16 + 38 + 8);
+    const view = new DataView(buffer);
+    for (let i = 0; i < 4; i += 1) {
+      view.setUint8(i, 'ARW1'.charCodeAt(i));
+    }
+    view.setUint32(4, 2, true);
+    view.setUint32(8, 1, true);
+    view.setUint32(12, 1, true);
+    view.setUint32(16, 7, true);
+    view.setFloat32(16 + 12, 300, true);
+    view.setFloat32(16 + 36, 50, true);
+    view.setFloat32(16 + 40, 60, true);
+    view.setUint8(16 + 44, 1);
+    view.setUint8(16 + 45, 1 | (2 << 6));
+
+    expect(decodeArrows(new Uint8Array(buffer))).toMatchObject({
+      ids: [7],
+      arrows: [
+        {
+          start: { side: 1, x: 300 },
+          heads: 2,
+          bends: [50, 60],
+          text: '',
+          textSize: ARROW_TEXT_SIZE,
+          labelAt: LABEL_MIDDLE,
+        },
+      ],
+    });
+  });
+
+  it('refuses a snapshot whose texts do not add up', () => {
+    const bytes = encodeArrows([1], [anchored]);
+    // The first offset past the second: text 0 from 9 to its end
+    new DataView(bytes.buffer).setUint32(ARROWS_HEADER_BYTES + 40, 9, true);
+    expect(() => decodeArrows(bytes)).toThrow(RangeError);
   });
 
   it('refuses more bends than MAX_BENDS', () => {
@@ -124,6 +174,29 @@ describe('arrow changes', () => {
     });
 
     expect(changes.map(isArrowChange)).toEqual([false, true, true, true]);
+    expect(
+      parseChanges({
+        changes: [
+          {
+            op: 'create',
+            kind: 'arrow',
+            ref: 'a2',
+            arrow: {
+              start: free.start,
+              end: free.end,
+              width: 1,
+              dashed: false,
+              heads: 0,
+              bends: [],
+            },
+          },
+          { op: 'update', kind: 'arrow', id: 5, fields: { text: 'yes', labelAt: 0.75 } },
+        ],
+      }),
+    ).toMatchObject([
+      { arrow: { text: '', textSize: ARROW_TEXT_SIZE, labelAt: LABEL_MIDDLE } },
+      { fields: { text: 'yes', labelAt: 0.75 } },
+    ]);
     expect(changes[1]).toMatchObject({
       kind: 'arrow',
       arrow: { start: { brick: 'b1', x: 10 } },
@@ -147,6 +220,10 @@ describe('arrow changes', () => {
     );
     expect(refused(create({ ...anchored, bends: [1, null] }))).toBe('0.arrow.bends.1');
     expect(refused(create({ ...anchored, colour: 1 }))).toBe('0.arrow.colour');
+    expect(refused(create({ ...anchored, text: 3 }))).toBe('0.arrow.text');
+    expect(refused(create({ ...anchored, text: 'a'.repeat(501) }))).toBe('0.arrow.text');
+    expect(refused(create({ ...anchored, textSize: 4 }))).toBe('0.arrow.textSize');
+    expect(refused(create({ ...anchored, labelAt: -0.1 }))).toBe('0.arrow.labelAt');
     expect(refused(create({ ...anchored, dashed: undefined }))).toBe('0.arrow.dashed');
     expect(refused([{ op: 'update', kind: 'arrow', id: 1, fields: {} }])).toBe('0.fields');
     expect(refused([{ op: 'delete', kind: 'line', id: 1 }])).toBe('0.kind');

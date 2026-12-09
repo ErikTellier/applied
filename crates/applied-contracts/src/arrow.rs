@@ -1,8 +1,10 @@
-// The arrow (docs/specs/arrows.md, docs/specs/arrow-shaping.md) and its snapshot as the server
-// bakes it, byte for byte as packages/contracts/src/board.arrow.ts encodes version 2: a header of
-// 16 bytes ("ARW1", the version, the count, the bends of them all), then the ids, the ends' bricks
-// (u32, 0 when free), x0, y0, x1, y1, at0, at1 (f32), every arrow's bends (f32 x, y), each
-// arrow's number of bends (u8) and the flags (u8: sides, thick, dashed, heads).
+// The arrow (docs/specs/arrows.md, arrow-shaping.md, arrow-text.md) and its snapshot as the
+// server bakes it, byte for byte as packages/contracts/src/board.arrow.ts encodes version 3: a
+// header of 16 bytes ("ARW1", the version, the count, the bends of them all), then the ids, the
+// ends' bricks (u32, 0 when free), x0, y0, x1, y1, at0, at1 and the labels' places (f32), the
+// texts' offsets (u32, count + 1), every arrow's bends (f32 x, y), each arrow's number of bends
+// (u8), the flags (u8: sides, thick, dashed, heads) and the texts' sizes (u8), then the texts as
+// one block of UTF-8.
 
 /// The sides of a brick, by value: top, right, bottom, left.
 pub const SIDE_N: u8 = 0;
@@ -18,14 +20,18 @@ pub const HEAD_END: u8 = 2;
 pub const ARROW_THIN: u8 = 1;
 pub const ARROW_THICK: u8 = 2;
 
+/// A label's size and place when none is given: M, the middle of the route.
+pub const ARROW_TEXT_SIZE: u8 = 1;
+pub const LABEL_MIDDLE: f64 = 0.5;
+
 /// The most bends an arrow keeps.
 pub const MAX_BENDS: usize = 16;
 
 /// The snapshot's magic, version and sizes.
 pub const ARROWS_MAGIC: &[u8; 4] = b"ARW1";
-pub const ARROWS_VERSION: u32 = 2;
+pub const ARROWS_VERSION: u32 = 3;
 pub const ARROWS_HEADER_BYTES: usize = 16;
-pub const ARROW_BYTES: usize = 38;
+pub const ARROW_BYTES: usize = 47;
 pub const BEND_BYTES: usize = 8;
 
 /// ArrowEnd
@@ -44,7 +50,8 @@ pub struct ArrowEnd<B = Option<u64>> {
 /// ArrowFields
 ///
 /// Usage:  an arrow's values: its ends, width, dash, heads and bends (x then y, empty for the
-/// computed route).
+/// computed route), and its label: its text (empty for none), the text's size and its place
+/// along the route (0 at the start to 1 at the end, by length).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ArrowFields<B = Option<u64>> {
     pub start: ArrowEnd<B>,
@@ -53,6 +60,9 @@ pub struct ArrowFields<B = Option<u64>> {
     pub dashed: bool,
     pub heads: u8,
     pub bends: Vec<f64>,
+    pub text: String,
+    pub text_size: u8,
+    pub label_at: f64,
 }
 
 /// ArrowsError
@@ -84,17 +94,26 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
     }
 
     let bend_count: usize = arrows.iter().map(|arrow| arrow.bends.len() >> 1).sum();
-    let mut out = vec![0u8; ARROWS_HEADER_BYTES + count * ARROW_BYTES + bend_count * BEND_BYTES];
+    let text_length: usize = arrows.iter().map(|arrow| arrow.text.len()).sum();
+    let mut out =
+        vec![
+            0u8;
+            ARROWS_HEADER_BYTES + count * ARROW_BYTES + 4 + bend_count * BEND_BYTES + text_length
+        ];
     out[0..4].copy_from_slice(ARROWS_MAGIC);
     out[4..8].copy_from_slice(&ARROWS_VERSION.to_le_bytes());
     out[8..12].copy_from_slice(&(count as u32).to_le_bytes());
     out[12..16].copy_from_slice(&(bend_count as u32).to_le_bytes());
 
     let column = |index: usize| ARROWS_HEADER_BYTES + index * count * 4;
-    let bends_at = column(9);
+    let offsets_at = column(10);
+    let bends_at = offsets_at + (count + 1) * 4;
     let counts_at = bends_at + bend_count * BEND_BYTES;
     let flags_at = counts_at + count;
+    let sizes_at = flags_at + count;
+    let texts_at = sizes_at + count;
     let mut bend = 0usize;
+    let mut text_at = 0usize;
 
     for (i, (id, arrow)) in ids.iter().zip(arrows).enumerate() {
         let put = |out: &mut Vec<u8>, index: usize, bytes: [u8; 4]| {
@@ -118,6 +137,16 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
         put(&mut out, 6, (arrow.end.y as f32).to_le_bytes());
         put(&mut out, 7, (arrow.start.at as f32).to_le_bytes());
         put(&mut out, 8, (arrow.end.at as f32).to_le_bytes());
+        put(&mut out, 9, (arrow.label_at as f32).to_le_bytes());
+
+        let text = arrow.text.as_bytes();
+        out[offsets_at + i * 4..offsets_at + i * 4 + 4]
+            .copy_from_slice(&(text_at as u32).to_le_bytes());
+        out[texts_at + text_at..texts_at + text_at + text.len()].copy_from_slice(text);
+        text_at += text.len();
+        out[offsets_at + (i + 1) * 4..offsets_at + (i + 1) * 4 + 4]
+            .copy_from_slice(&(text_at as u32).to_le_bytes());
+        out[sizes_at + i] = arrow.text_size;
 
         let bends = arrow.bends.len() >> 1;
 
@@ -146,7 +175,7 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
 
 /// decode_arrows
 ///
-/// Args:    bytes: a snapshot of version 2
+/// Args:    bytes: a snapshot of version 3
 /// Returns: its ids and arrows (the places as float32 read back); an error for other bytes
 pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), ArrowsError> {
     if bytes.len() < ARROWS_HEADER_BYTES
@@ -158,8 +187,16 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
 
     let count = u32_at(bytes, 8) as usize;
     let bend_count = u32_at(bytes, 12) as usize;
+    let fixed = ARROWS_HEADER_BYTES + count * ARROW_BYTES + 4 + bend_count * BEND_BYTES;
+    let offsets_at = ARROWS_HEADER_BYTES + 10 * count * 4;
 
-    if bytes.len() != ARROWS_HEADER_BYTES + count * ARROW_BYTES + bend_count * BEND_BYTES {
+    if bytes.len() < fixed {
+        return Err(ArrowsError("An arrows snapshot of the wrong length".into()));
+    }
+
+    let text_length = u32_at(bytes, offsets_at + count * 4) as usize;
+
+    if bytes.len() != fixed + text_length {
         return Err(ArrowsError("An arrows snapshot of the wrong length".into()));
     }
 
@@ -169,9 +206,11 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
             bytes[at..at + 4].try_into().unwrap_or([0; 4]),
         ))
     };
-    let bends_at = ARROWS_HEADER_BYTES + 9 * count * 4;
+    let bends_at = offsets_at + (count + 1) * 4;
     let counts_at = bends_at + bend_count * BEND_BYTES;
     let flags_at = counts_at + count;
+    let sizes_at = flags_at + count;
+    let texts_at = sizes_at + count;
     let mut ids = Vec::with_capacity(count);
     let mut arrows = Vec::with_capacity(count);
     let mut bend = 0usize;
@@ -187,6 +226,17 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
         ids.push(u64::from(u32_at(bytes, column(0, i))));
         let flags = bytes[flags_at + i];
         let bends = usize::from(bytes[counts_at + i]);
+        let from = u32_at(bytes, offsets_at + i * 4) as usize;
+        let to = u32_at(bytes, offsets_at + (i + 1) * 4) as usize;
+
+        if from > to || to > text_length {
+            return Err(ArrowsError(
+                "An arrows snapshot whose texts do not add up".into(),
+            ));
+        }
+
+        let text = std::str::from_utf8(&bytes[texts_at + from..texts_at + to])
+            .map_err(|_| ArrowsError("An arrow's text that is not UTF-8".into()))?;
         arrows.push(ArrowFields {
             start: ArrowEnd {
                 brick: brick(u32_at(bytes, column(1, i))),
@@ -212,6 +262,9 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
             bends: (0..bends * 2)
                 .map(|k| f32_at(bends_at + (bend * 2 + k) * 4))
                 .collect(),
+            text: text.to_owned(),
+            text_size: bytes[sizes_at + i],
+            label_at: f32_at(column(9, i)),
         });
         bend += bends;
     }
@@ -269,6 +322,9 @@ mod tests {
             dashed: true,
             heads: HEAD_END,
             bends,
+            text: "Requête".into(),
+            text_size: 2,
+            label_at: 0.25,
         }
     }
 
@@ -276,7 +332,7 @@ mod tests {
     fn encodes_and_decodes_a_snapshot() {
         let arrows = vec![arrow(vec![]), arrow(vec![100.0, -3.0, 100.0, 20.0])];
         let bytes = encode_arrows(&[1, 7], &arrows).unwrap();
-        assert_eq!(bytes.len(), 16 + 2 * 38 + 2 * 8);
+        assert_eq!(bytes.len(), 16 + 2 * 47 + 4 + 2 * 8 + 2 * "Requête".len());
         assert_eq!(decode_arrows(&bytes).unwrap(), (vec![1, 7], arrows));
     }
 

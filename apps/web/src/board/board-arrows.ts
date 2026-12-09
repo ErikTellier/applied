@@ -268,10 +268,13 @@ const uploaded = new WeakMap<Buffer, Float32Array>();
 export function setArrowInstances(
   gl: WebGLRenderer,
   mesh: Mesh<Geometry, Shader>,
-  arrows: Pick<ArrowStore, 'instances' | 'used' | 'dirtyFrom' | 'dirtyTo'>,
+  arrows: Pick<
+    ArrowStore,
+    'instances' | 'used' | 'dirtyFrom' | 'dirtyTo' | 'dirtyRanges' | 'dirtyCount'
+  >,
 ): void {
   const buffer = mesh.geometry.getBuffer('aEnds');
-  const { instances, used, dirtyFrom, dirtyTo } = arrows;
+  const { instances, used, dirtyFrom, dirtyTo, dirtyRanges, dirtyCount } = arrows;
 
   if (uploaded.get(buffer) !== instances) {
     uploaded.set(buffer, instances);
@@ -281,13 +284,22 @@ export function setArrowInstances(
   } else if (dirtyTo > dirtyFrom) {
     const context = gl.gl;
     context.bindBuffer(context.ARRAY_BUFFER, gl.buffer.getGlBuffer(buffer).buffer);
-    context.bufferSubData(
-      context.ARRAY_BUFFER,
-      dirtyFrom * INSTANCE_BYTES,
-      instances,
-      dirtyFrom * ARROW_INSTANCE_FLOATS,
-      (dirtyTo - dirtyFrom) * ARROW_INSTANCE_FLOATS,
-    );
+
+    // Each range written, not the span from the first to the last
+    for (let i = 0; i < dirtyCount; i += 1) {
+      const from = dirtyRanges[i * 2] ?? 0;
+      const to = dirtyRanges[i * 2 + 1] ?? 0;
+
+      if (to > from) {
+        context.bufferSubData(
+          context.ARRAY_BUFFER,
+          from * INSTANCE_BYTES,
+          instances,
+          from * ARROW_INSTANCE_FLOATS,
+          (to - from) * ARROW_INSTANCE_FLOATS,
+        );
+      }
+    }
   }
 
   mesh.geometry.instanceCount = used;

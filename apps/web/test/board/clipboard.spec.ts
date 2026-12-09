@@ -161,6 +161,9 @@ describe('arrows through the clipboard', () => {
     dashed: false,
     heads: HEAD_END,
     bends: [250, 25, 250, 225],
+    text: '',
+    textSize: 1,
+    labelAt: 0.5,
   });
 
   it('pastes an arrow between two bricks copied onto their copies, another free', () => {

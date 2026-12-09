@@ -16,10 +16,12 @@ import {
 import { CHUNK_STEP } from './board.chunk.js';
 import {
   MAX_BENDS,
+  ARROW_TEXT_SIZE,
   ARROW_THICK,
   ARROW_THIN,
   HEAD_END,
   HEAD_START,
+  LABEL_MIDDLE,
   SIDE_W,
   type ArrowEnd,
   type ArrowFields,
@@ -311,7 +313,17 @@ function parseArrowChange(change: Received, path: string): ArrowChange {
   }
 }
 
-const ARROW_FIELDS = ['start', 'end', 'width', 'dashed', 'heads', 'bends'] as const;
+const ARROW_FIELDS = [
+  'start',
+  'end',
+  'width',
+  'dashed',
+  'heads',
+  'bends',
+  'text',
+  'textSize',
+  'labelAt',
+] as const;
 
 /**
  * parseArrowFields
@@ -341,6 +353,22 @@ export function parseArrowFields(
     const at = `${path}.${name}`;
 
     if (received === undefined) {
+      // A create without a label has none, as every arrow before (arrow-text.md)
+      if (all && name === 'text') {
+        fields.text = '';
+        continue;
+      }
+
+      if (all && name === 'textSize') {
+        fields.textSize = ARROW_TEXT_SIZE;
+        continue;
+      }
+
+      if (all && name === 'labelAt') {
+        fields.labelAt = LABEL_MIDDLE;
+        continue;
+      }
+
       if (all) {
         throw new ChangeError(at, 'missing');
       }
@@ -349,6 +377,24 @@ export function parseArrowFields(
     }
 
     switch (name) {
+      case 'text':
+        fields.text = FIELDS.text(received, at);
+        break;
+      case 'textSize':
+        fields.textSize = FIELDS.textSize(received, at);
+        break;
+      case 'labelAt':
+        if (
+          typeof received !== 'number' ||
+          !Number.isFinite(received) ||
+          received < 0 ||
+          received > 1
+        ) {
+          throw new ChangeError(at, 'not a number from 0 to 1');
+        }
+
+        fields.labelAt = received;
+        break;
       case 'start':
       case 'end':
         fields[name] = parseEnd(received, at);

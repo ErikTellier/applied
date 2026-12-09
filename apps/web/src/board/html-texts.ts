@@ -4,8 +4,11 @@
 // (layoutText), in Inter at the brick's size; further out the GPU draws them (board-texts.ts).
 // The elements lie in one layer placed in board units, from an origin near the view's centre:
 // a pan or a zoom writes the layer's transform alone, and the browser draws the texts again at
-// the new scale. A text a later brick covers is clipped to what the bricks over it leave.
-import { BRICK_TEXT_COLOR, TEXT_SIZES } from '@applied/contracts/brick';
+// the new scale. A text a later brick covers is clipped to what the bricks over it leave. The
+// arrows' labels (docs/specs/arrow-text.md) lie in the same layer after the bricks' texts, never
+// clipped (arrows are over every brick), in the line's ink or the selection's colour.
+import { BRICK_BORDER_COLOR, BRICK_TEXT_COLOR, TEXT_SIZES } from '@applied/contracts/brick';
+import type { ArrowStore, ShownLabel } from './arrows.js';
 import { CHUNK_SIZE, styleParts } from '@applied/contracts/chunk';
 import { visibleRect, type View, type Viewport } from './camera.js';
 import { hasText, textAt } from './chunk-load.js';
@@ -13,6 +16,10 @@ import { FILL_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
 import { bricksMeeting, type HitSource, type Met } from './hit-test.js';
 import type { Rect } from './rect.js';
 import { layoutText, type Measure } from './text-layout.js';
+
+// The labels' colours: the line's ink, and the selection's
+const LABEL_INK = `#${BRICK_BORDER_COLOR.toString(16).padStart(6, '0')}`;
+const LABEL_SELECTED = '#2563eb';
 
 /** From this height of size S on the screen, in pixels, the texts are HTML (about zoom 67 %). */
 export const HTML_TEXT_MIN_PX = 8;
@@ -110,7 +117,8 @@ export function visibleParts(box: Rect, covers: readonly Rect[]): Rect[] {
  *   - source:         the bricks the page holds (the live layer)
  *   - edited:         the brick whose text is open, the field showing it
  *   - measure:        the font's widths, once it is loaded
- *   - version:        changes whenever a brick or a chunk of the page changes
+ *   - version:        changes whenever a brick, a chunk or a label of the page changes
+ *   - labels:         the arrows' labels, when the arrows are drawn
  */
 export interface TextsFrame {
   view: View;
@@ -119,6 +127,7 @@ export interface TextsFrame {
   edited: string | undefined;
   measure: Measure | undefined;
   version: string;
+  labels?: Pick<ArrowStore, 'labelsIn'> | undefined;
 }
 
 // A text shown: its element, and what it was last written from
@@ -144,6 +153,8 @@ export class HtmlTexts {
   /** The HTML texts shown. */
   count = 0;
   private readonly shown = new Map<string, Shown>();
+  // The labels met this frame, kept from one to the next
+  private readonly labels: ShownLabel[] = [];
   private signature = '';
   private frame = 0;
 
@@ -162,7 +173,7 @@ export class HtmlTexts {
    * written again only where it changed. Nothing done when nothing changed since the last frame.
    */
   update(frame: TextsFrame): TextsMode {
-    const { view, viewport, source, edited, measure, version } = frame;
+    const { view, viewport, source, edited, measure, version, labels } = frame;
     const signature = [
       view.centerX,
       view.centerY,
@@ -172,6 +183,7 @@ export class HtmlTexts {
       edited ?? '',
       measure ? 1 : 0,
       version,
+      labels ? 1 : 0,
     ].join('|');
 
     if (signature === this.signature) {
@@ -184,7 +196,8 @@ export class HtmlTexts {
       return this.leave();
     }
 
-    const met = bricksMeeting(source, visibleRect(view, viewport));
+    const visible = visibleRect(view, viewport);
+    const met = bricksMeeting(source, visible);
     const texts = met.flatMap((brick) => {
       const text = brick.key === edited ? '' : textOf(brick);
       return text === '' ? [] : [{ brick, text }];
@@ -219,6 +232,16 @@ export class HtmlTexts {
       this.count += 1;
     }
 
+    this.labels.length = 0;
+    labels?.labelsIn(visible, this.labels);
+
+    for (const shownLabel of this.labels) {
+      if (shownLabel.key !== edited) {
+        this.writeLabel(shownLabel, originX, originY);
+        this.count += 1;
+      }
+    }
+
     for (const [key, shown] of this.shown) {
       if (shown.seen !== this.frame) {
         shown.element.remove();
@@ -248,6 +271,53 @@ export class HtmlTexts {
     this.shown.clear();
 
     return this.mode;
+  }
+
+  // A label's element made or kept, its lines, place and colour written where they changed
+  private writeLabel({ key, label, selected }: ShownLabel, originX: number, originY: number): void {
+    const { layout } = label;
+    const content = `${String(label.textSize)}|${label.text}|${selected ? '1' : '0'}`;
+    const place = `translate(${String(label.x - layout.width / 2 - originX)}px, ${String(
+      label.y - layout.height / 2 - originY,
+    )}px)`;
+    const id = `label:${key}`;
+    let shown = this.shown.get(id);
+
+    if (!shown) {
+      const element = document.createElement('div');
+      element.className = 'brick-text arrow-label';
+      // Its arrow, for the tests
+      element.dataset['arrow'] = key;
+      this.layer.appendChild(element);
+      shown = { element, content: '', place: '', clip: '', seen: 0 };
+      this.shown.set(id, shown);
+    }
+
+    shown.seen = this.frame;
+    const { element } = shown;
+
+    if (shown.content !== content) {
+      shown.content = content;
+      // A pixel wider than measured, so the browser's own widths never wrap a line
+      element.style.width = `${String(layout.width + 1)}px`;
+      element.style.height = `${String(layout.height)}px`;
+      element.style.marginLeft = '-0.5px';
+      element.style.fontSize = `${String(layout.fontSize)}px`;
+      element.style.lineHeight = `${String(layout.lineHeight)}px`;
+      element.style.color = selected ? LABEL_SELECTED : LABEL_INK;
+      element.replaceChildren(
+        ...layout.lines.map((line) => {
+          const row = document.createElement('div');
+          row.textContent = line === '' ? ' ' : line;
+          return row;
+        }),
+      );
+    }
+
+    if (shown.place !== place) {
+      shown.place = place;
+      element.style.transform = place;
+    }
   }
 
   // A text's element made or kept, its lines, place and clip written where they changed

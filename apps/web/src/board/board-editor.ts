@@ -20,6 +20,7 @@ import {
   pageArrowOf,
   type ArrowRoute,
   type BrickBox,
+  type Label,
   type PageArrow,
 } from './arrows.js';
 import { ChangeQueue, type Send, type Timers } from './change-queue.js';
@@ -252,6 +253,23 @@ export class BoardEditor {
   arrowsWithin(rect: Rect): string[] {
     this.arrows.update();
     return this.arrows.arrowsWithin(rect);
+  }
+
+  /**
+   * labelOf, labelPlace
+   *
+   * Args:    key: an arrow's; x, y: a board point
+   * Returns: its label as drawn now (docs/specs/arrow-text.md); the place along its route nearest
+   * the point, kept clear of its heads
+   */
+  labelOf(key: string): Label | undefined {
+    this.arrows.update();
+    return this.arrows.labelOf(key);
+  }
+
+  labelPlace(key: string, x: number, y: number): number | undefined {
+    this.arrows.update();
+    return this.arrows.labelPlace(key, x, y);
   }
 
   /**

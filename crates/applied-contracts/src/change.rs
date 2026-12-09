@@ -5,7 +5,8 @@
 use serde_json::{Map, Value};
 
 use crate::arrow::{
-    ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_END, HEAD_START, MAX_BENDS, SIDE_W,
+    ARROW_TEXT_SIZE, ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_END, HEAD_START,
+    LABEL_MIDDLE, MAX_BENDS, SIDE_W,
 };
 use crate::brick::{
     BORDER_THICK, BRICK_FILLS, MAX_BRICK_SIDE, MAX_SHAPE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE,
@@ -78,6 +79,9 @@ pub struct ArrowPatch {
     pub dashed: Option<bool>,
     pub heads: Option<u8>,
     pub bends: Option<Vec<f64>>,
+    pub text: Option<String>,
+    pub text_size: Option<u8>,
+    pub label_at: Option<f64>,
 }
 
 /// BoardChange
@@ -244,17 +248,7 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             "fill" => patch.fill = Some(integer(field, &at, BRICK_FILLS.len() as u8 - 1)?),
             "border" => patch.border = Some(integer(field, &at, BORDER_THICK)?),
             "dashed" => patch.dashed = Some(boolean(field, &at)?),
-            "text" => {
-                let Some(text) = field.as_str() else {
-                    return refuse(&at, "not a string");
-                };
-
-                if text.chars().count() > MAX_TEXT_LENGTH {
-                    return refuse(&at, &format!("longer than {MAX_TEXT_LENGTH} characters"));
-                }
-
-                patch.text = Some(text.to_owned());
-            }
+            "text" => patch.text = Some(text_value(field, &at)?),
             "textSize" => {
                 patch.text_size = Some(integer(field, &at, TEXT_SIZES.len() as u8 - 1)?);
             }
@@ -292,6 +286,19 @@ fn parse_patch(value: Option<&Value>, path: &str) -> Checked<BrickPatch> {
     brick_values(value, path, false)
 }
 
+// A text, a brick's or a label's: a string of MAX_TEXT_LENGTH characters at most
+fn text_value(field: &Value, at: &str) -> Checked<String> {
+    let Some(text) = field.as_str() else {
+        return refuse(at, "not a string");
+    };
+
+    if text.chars().count() > MAX_TEXT_LENGTH {
+        return refuse(at, &format!("longer than {MAX_TEXT_LENGTH} characters"));
+    }
+
+    Ok(text.to_owned())
+}
+
 fn parse_arrow_change(change: &Map<String, Value>, path: &str) -> Checked<BoardChange> {
     match change.get("op").and_then(Value::as_str) {
         Some("create") => {
@@ -318,6 +325,10 @@ fn parse_arrow_change(change: &Map<String, Value>, path: &str) -> Checked<BoardC
                     dashed,
                     heads,
                     bends,
+                    // A create without a label has none, at the middle (docs/specs/arrow-text.md)
+                    text: patch.text.unwrap_or_default(),
+                    text_size: patch.text_size.unwrap_or(ARROW_TEXT_SIZE),
+                    label_at: patch.label_at.unwrap_or(LABEL_MIDDLE),
                 },
             })
         }
@@ -339,7 +350,12 @@ fn parse_arrow_change(change: &Map<String, Value>, path: &str) -> Checked<BoardC
     }
 }
 
-const ARROW_FIELDS: [&str; 6] = ["start", "end", "width", "dashed", "heads", "bends"];
+const ARROW_FIELDS: [&str; 9] = [
+    "start", "end", "width", "dashed", "heads", "bends", "text", "textSize", "labelAt",
+];
+
+// The fields an arrow's create may leave out
+const ARROW_OPTIONAL: [&str; 3] = ["text", "textSize", "labelAt"];
 
 fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPatch> {
     let Some(record) = value.and_then(Value::as_object) else {
@@ -353,7 +369,7 @@ fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPa
     for name in ARROW_FIELDS {
         let at = format!("{path}.{name}");
         let Some(received) = record.get(name) else {
-            if all {
+            if all && !ARROW_OPTIONAL.contains(&name) {
                 return refuse(&at, "missing");
             }
 
@@ -375,6 +391,16 @@ fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPa
             }
             "dashed" => patch.dashed = Some(boolean(received, &at)?),
             "heads" => patch.heads = Some(integer(received, &at, HEAD_START | HEAD_END)?),
+            "text" => patch.text = Some(text_value(received, &at)?),
+            "textSize" => {
+                patch.text_size = Some(integer(received, &at, TEXT_SIZES.len() as u8 - 1)?);
+            }
+            "labelAt" => {
+                patch.label_at = match received.as_f64() {
+                    Some(place) if (0.0..=1.0).contains(&place) => Some(place),
+                    _ => return refuse(&at, "not a number from 0 to 1"),
+                };
+            }
             _ => {
                 let Some(list) = received
                     .as_array()

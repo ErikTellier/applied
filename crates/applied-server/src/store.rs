@@ -226,6 +226,9 @@ pub fn arrow_json(arrow: &ArrowFields) -> Value {
         "dashed": arrow.dashed,
         "heads": arrow.heads,
         "bends": arrow.bends.iter().map(|&v| json_number(v)).collect::<Vec<_>>(),
+        "text": arrow.text,
+        "textSize": arrow.text_size,
+        "labelAt": json_number(arrow.label_at),
     })
 }
 

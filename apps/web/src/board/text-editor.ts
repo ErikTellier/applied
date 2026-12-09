@@ -3,8 +3,11 @@
 // brick's size, centred as the board centres a text; the browser does the caret, the selection,
 // the clipboard and the input methods. Each change of its text goes to the selection, which
 // applies it; Escape, Ctrl+Enter or leaving the field close it. It follows the brick and the view
-// at every frame, its styles written only when they change.
-import { BRICK_TEXT_COLOR } from '@applied/contracts/brick';
+// at every frame, its styles written only when they change. On an arrow (docs/specs/arrow-text.md)
+// it is the label's box, centred on its place on the route, as wide as the label's lines and the
+// caret, in the line's ink.
+import { BRICK_BORDER_COLOR, BRICK_TEXT_COLOR } from '@applied/contracts/brick';
+import { isArrowKey, type ArrowStore } from './arrows.js';
 import { boardToScreen, type View, type Viewport } from './camera.js';
 import type { Selection, SelectionEditor } from './selection.js';
 import {
@@ -18,8 +21,8 @@ import {
 /**
  * TextEditor
  *
- * Usage:  `new TextEditor(host, canvas, selection, fieldsOf, measure)`; update() before each
- *         frame; destroy() when the board goes.
+ * Usage:  `new TextEditor(host, canvas, selection, editor, labels, measure)`; update() before
+ *         each frame; destroy() when the board goes.
  */
 export class TextEditor {
   /** The field, while a text is open. */
@@ -31,7 +34,8 @@ export class TextEditor {
     private readonly host: HTMLElement,
     private readonly canvas: HTMLCanvasElement,
     private readonly selection: Selection,
-    private readonly bricks: Pick<SelectionEditor, 'fieldsOf'>,
+    private readonly bricks: Pick<SelectionEditor, 'fieldsOf' | 'arrowOf'>,
+    private readonly labels: Pick<ArrowStore, 'labelOf' | 'routePoint'>,
     private readonly measure: () => Measure | undefined,
   ) {}
 
@@ -53,6 +57,12 @@ export class TextEditor {
     }
 
     const field = this.field;
+
+    if (field && key !== undefined && isArrowKey(key)) {
+      this.placeLabel(field, key, view, viewport);
+      return;
+    }
+
     const fields = key === undefined ? undefined : this.bricks.fieldsOf(key);
 
     if (!field || !fields) {
@@ -93,6 +103,43 @@ export class TextEditor {
     field.style.top = `${String(box.y + (box.height - height) / 2)}px`;
   }
 
+  // The field on an arrow's label: centred on its place on the route, as wide as its lines (and
+  // at least a character, for the caret of an empty one), as tall as its lines
+  private placeLabel(
+    field: HTMLTextAreaElement,
+    key: string,
+    view: View,
+    viewport: Viewport,
+  ): void {
+    const arrow = this.bricks.arrowOf?.(key);
+    const label = this.labels.labelOf(key);
+    const centre = label ?? (arrow ? this.labels.routePoint(key, arrow.labelAt) : undefined);
+
+    if (!arrow || !centre) {
+      return;
+    }
+
+    const fontSize = textSizeOf(arrow.textSize) * view.scale;
+    const lineHeight = fontSize * LINE_HEIGHT_RATIO;
+    const screen = boardToScreen(view, viewport, centre);
+    // Two pixels over the lines measured, so the field wraps where the label does
+    const width = Math.max((label?.layout.width ?? 0) * view.scale + 2, fontSize);
+    const state = [screen.x, screen.y, width, fontSize, field.value].join(' ');
+
+    if (state === this.placed) {
+      return;
+    }
+
+    this.placed = state;
+    field.style.font = `${String(fontSize)}px / ${String(lineHeight)}px Inter, sans-serif`;
+    field.style.width = `${String(width)}px`;
+    field.style.left = `${String(screen.x - width / 2)}px`;
+    field.style.height = '0px';
+    const height = Math.max(field.scrollHeight, lineHeight);
+    field.style.height = `${String(height)}px`;
+    field.style.top = `${String(screen.y - height / 2)}px`;
+  }
+
   /** The field removed, and the canvas given the keyboard back. */
   destroy(): void {
     this.close();
@@ -100,7 +147,8 @@ export class TextEditor {
 
   // The field on the brick, its whole text selected
   private open(key: string): void {
-    const fields = this.bricks.fieldsOf(key);
+    const arrow = isArrowKey(key);
+    const fields = arrow ? this.bricks.arrowOf?.(key) : this.bricks.fieldsOf(key);
 
     if (!fields) {
       return;
@@ -110,7 +158,8 @@ export class TextEditor {
     field.className = 'brick-text-field';
     field.spellcheck = false;
     field.value = fields.text;
-    field.style.color = `#${BRICK_TEXT_COLOR.toString(16).padStart(6, '0')}`;
+    const color = arrow ? BRICK_BORDER_COLOR : BRICK_TEXT_COLOR;
+    field.style.color = `#${color.toString(16).padStart(6, '0')}`;
     field.addEventListener('input', this.onInput);
     field.addEventListener('keydown', this.onKeyDown);
     field.addEventListener('blur', this.onBlur);

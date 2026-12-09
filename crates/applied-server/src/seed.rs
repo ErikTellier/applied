@@ -3,11 +3,12 @@
 // at random over a square sized so the density stays the same (one brick every 240 × 240 units),
 // rectangles of 80 to 240 by 40 to 120 units, a fill, a border, a dash and a text size drawn at
 // random, a text of 1 to 4 words; the arrows between neighbours, a tenth of them shaped by hand,
-// a quarter of them lines (no head) and a tenth with a head at both ends.
+// a quarter of them lines (no head) and a tenth with a head at both ends; a tenth carry a short
+// label (docs/specs/arrow-text.md).
 
 use applied_contracts::arrow::{
-    ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_END, HEAD_START, SIDE_E, SIDE_N, SIDE_S,
-    SIDE_W,
+    ARROW_TEXT_SIZE, ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_END, HEAD_START,
+    LABEL_MIDDLE, SIDE_E, SIDE_N, SIDE_S, SIDE_W,
 };
 use applied_contracts::brick::{
     BORDER_WIDTHS, BRICK_FILLS, Bricks, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_RECTANGLE, TEXT_SIZES,
@@ -38,6 +39,19 @@ const SHAPED_ARROW_SHARE: f64 = 0.1;
 const LINE_SHARE: f64 = 0.25;
 const BOTH_HEADS_SHARE: f64 = 0.1;
 const ARROWS_SEED_MASK: u32 = 0x5eed_a770;
+
+// The share of the arrows with a label, so the bench measures them, and the labels drawn from
+const LABEL_SHARE: f64 = 0.1;
+const LABELS: [&str; 8] = [
+    "HTTPS",
+    "yes",
+    "no",
+    "1..n",
+    "reads",
+    "writes",
+    "events",
+    "on failure",
+];
 
 /// The words the texts are drawn from: 200 of them.
 pub const WORDS: &str = concat!(
@@ -303,6 +317,12 @@ fn arrow_between(bricks: &Bricks, a: usize, b: usize, random: &mut Mulberry32) -
     } else {
         HEAD_END
     };
+    // Drawn after the heads, for the same reason
+    let text = if random.draw() < LABEL_SHARE {
+        LABELS[(random.draw() * LABELS.len() as f64) as usize % LABELS.len()].to_owned()
+    } else {
+        String::new()
+    };
 
     ArrowFields {
         start,
@@ -311,6 +331,9 @@ fn arrow_between(bricks: &Bricks, a: usize, b: usize, random: &mut Mulberry32) -
         dashed,
         heads,
         bends,
+        text,
+        text_size: ARROW_TEXT_SIZE,
+        label_at: LABEL_MIDDLE,
     }
 }
 
@@ -349,6 +372,9 @@ mod tests {
         for heads in [0, HEAD_START | HEAD_END, HEAD_END] {
             assert!(arrows.iter().any(|arrow| arrow.heads == heads));
         }
+        // Some arrows labelled, most not
+        let labelled = arrows.iter().filter(|arrow| !arrow.text.is_empty()).count();
+        assert!(labelled > 20 && labelled < 100, "{labelled} labelled");
         assert_eq!(WORDS.split_whitespace().count(), 200);
     }
 }

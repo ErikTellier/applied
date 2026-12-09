@@ -190,6 +190,9 @@ describe('the arrows selected', () => {
     dashed: false,
     heads: HEAD_END,
     bends: [150, 0, 150, 100],
+    text: '',
+    textSize: 1,
+    labelAt: 0.5,
     ...fields,
   });
 
@@ -204,6 +207,7 @@ describe('the arrows selected', () => {
       start: false,
       end: 'mixed',
       shaped: true,
+      textSize: 1,
     });
   });
 

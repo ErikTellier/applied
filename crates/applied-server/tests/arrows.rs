@@ -2,13 +2,16 @@
 // board.arrows.int-spec.ts to the SQLite server, on a small board: a batch creating a brick and
 // an arrow anchored to it by its reference, saved in one transaction, numbered with the bricks'
 // changes; the arrows changed described live; a bake writing the snapshot every page reads, the
-// log emptied; a bad arrow refused, nothing written; the seed's arrows stored and baked.
+// log emptied, an arrow's label kept through it (docs/specs/arrow-text.md); a bad arrow refused,
+// nothing written; the seed's arrows stored and baked.
 
 mod common;
 
 use std::sync::{Arc, LazyLock};
 
-use applied_contracts::arrow::{ArrowEnd, ArrowFields, HEAD_END, SIDE_E, SIDE_W, decode_arrows};
+use applied_contracts::arrow::{
+    ARROW_TEXT_SIZE, ArrowEnd, ArrowFields, HEAD_END, LABEL_MIDDLE, SIDE_E, SIDE_W, decode_arrows,
+};
 use applied_contracts::brick::Bricks;
 use applied_server::http::App;
 use applied_server::seed::generate_bricks;
@@ -49,6 +52,9 @@ fn arrow(from: Value, to: Value) -> Value {
         "dashed": false,
         "heads": HEAD_END,
         "bends": [],
+        "text": "",
+        "textSize": ARROW_TEXT_SIZE,
+        "labelAt": LABEL_MIDDLE,
     })
 }
 
@@ -69,6 +75,9 @@ fn arrow_fields(from: Option<u64>, to: Option<u64>) -> ArrowFields {
         dashed: false,
         heads: HEAD_END,
         bends: Vec::new(),
+        text: String::new(),
+        text_size: ARROW_TEXT_SIZE,
+        label_at: LABEL_MIDDLE,
     }
 }
 
@@ -196,18 +205,28 @@ fn bakes_every_arrow_into_the_snapshot_served_gzipped_the_log_emptied() {
                 { "op": "delete", "kind": "arrow", "id": 1 },
                 // Its route shaped (docs/specs/arrow-shaping.md): two bends, kept through the bake
                 { "op": "update", "kind": "arrow", "id": 2, "fields": { "bends": [500, 20, 500, 300] } },
+                // Its label (docs/specs/arrow-text.md): live, then kept through the bake
+                { "op": "update", "kind": "arrow", "id": 2, "fields": { "text": "Requête", "textSize": 2, "labelAt": 0.25 } },
             ]),
         );
+        let live = describe(&app).await;
+        assert_eq!(
+            live["liveArrows"][1]["arrow"]["text"],
+            json!("Requête"),
+            "{live}"
+        );
+        assert_eq!(live["liveArrows"][1]["arrow"]["textSize"], json!(2));
+        assert_eq!(live["liveArrows"][1]["arrow"]["labelAt"], json!(0.25));
         alone.bake();
         drop(alone);
 
         let baked = describe(&app).await;
-        assert_eq!(baked["arrows"], json!({ "rev": 4, "count": 1 }));
+        assert_eq!(baked["arrows"], json!({ "rev": 5, "count": 1 }));
         assert_eq!(baked["liveArrows"], json!([]));
 
         let answer = get(
             &app,
-            &format!("/v1/board/{version}/arrows/4"),
+            &format!("/v1/board/{version}/arrows/5"),
             &[("accept-encoding", "gzip")],
         )
         .await;
@@ -224,6 +243,9 @@ fn bakes_every_arrow_into_the_snapshot_served_gzipped_the_log_emptied() {
         let snapshot = decode_arrows(&gunzip(&answer.body)).expect("a snapshot");
         let mut shaped = arrow_fields(Some(3), None);
         shaped.bends = vec![500.0, 20.0, 500.0, 300.0];
+        shaped.text = "Requête".into();
+        shaped.text_size = 2;
+        shaped.label_at = 0.25;
         assert_eq!(snapshot, (vec![2], vec![shaped]));
 
         let stored: Vec<u8> = board
@@ -233,14 +255,14 @@ fn bakes_every_arrow_into_the_snapshot_served_gzipped_the_log_emptied() {
         assert_eq!(answer.body, stored);
 
         // Ungzipped for a client that refuses gzip
-        let plain = get(&app, &format!("/v1/board/{version}/arrows/4"), &[]).await;
+        let plain = get(&app, &format!("/v1/board/{version}/arrows/5"), &[]).await;
         assert_eq!(plain.header("content-encoding"), None);
         assert_eq!(plain.body, gunzip(&stored));
 
-        let old = get(&app, &format!("/v1/board/{version}/arrows/3"), &[]).await;
+        let old = get(&app, &format!("/v1/board/{version}/arrows/4"), &[]).await;
         assert_eq!(old.status, StatusCode::NOT_FOUND);
         assert_eq!(old.json()["message"], json!("No such arrows snapshot."));
-        let stale = get(&app, &format!("/v1/board/{}/arrows/4", version - 1), &[]).await;
+        let stale = get(&app, &format!("/v1/board/{}/arrows/5", version - 1), &[]).await;
         assert_eq!(
             stale.json()["message"],
             json!("Not the board’s current version.")

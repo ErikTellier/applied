@@ -756,6 +756,8 @@ fn paints_the_tiles_of_the_chunks_baked_into_the_preview_with_the_last_bakes_rev
 }
 
 #[test]
+// The writer is held across the description's await on purpose: the baker waits meanwhile
+#[allow(clippy::await_holding_lock)]
 fn keeps_an_ellipse_live_and_baked_and_changes_its_shape() {
     with_board(async |app, version, board| {
         // An ellipse created at the origin's chunk, then a brick of the seed made one
@@ -774,6 +776,9 @@ fn keeps_an_ellipse_live_and_baked_and_changes_its_shape() {
         assert_eq!(answer.status, StatusCode::OK);
         let created = answer.json()["ids"]["e"].as_i64().expect("an id");
 
+        // The baker bakes a second after the batch: the writer held, the live description is
+        // read before it, however slow the machine
+        let held = app.writer.lock().expect("the writer");
         // Described live with their shape
         let live = describe(&app).await;
         let shapes: Vec<(i64, &Value)> = live["live"]
@@ -791,6 +796,7 @@ fn keeps_an_ellipse_live_and_baked_and_changes_its_shape() {
         assert!(shapes.contains(&(made, &json!(1))));
 
         // Baked into their chunk with it, a shape refused out of its range
+        drop(held);
         let mut alone = Alone::new(&app, board);
         alone.bake();
         drop(alone);
@@ -818,6 +824,8 @@ fn keeps_an_ellipse_live_and_baked_and_changes_its_shape() {
 }
 
 #[test]
+// The writer is held across the description's await on purpose: the baker waits meanwhile
+#[allow(clippy::await_holding_lock)]
 fn keeps_a_note_and_a_brick_sized_by_hand_live_and_baked() {
     with_board(async |app, version, board| {
         // A note created at the origin's chunk, then a brick of the seed resized by hand
@@ -836,6 +844,9 @@ fn keeps_a_note_and_a_brick_sized_by_hand_live_and_baked() {
         assert_eq!(answer.status, StatusCode::OK);
         let created = answer.json()["ids"]["n"].as_i64().expect("an id");
 
+        // The baker bakes a second after the batch: the writer held, the live description is
+        // read before it, however slow the machine
+        let held = app.writer.lock().expect("the writer");
         // Described live with their shape and flag
         let live = describe(&app).await;
         let described = |id: i64| {
@@ -855,6 +866,7 @@ fn keeps_a_note_and_a_brick_sized_by_hand_live_and_baked() {
         assert_eq!(described(resized).map(|(_, flag)| flag), Some(json!(true)));
 
         // Baked into their chunk with them; a flag that is not a boolean refused
+        drop(held);
         let mut alone = Alone::new(&app, board);
         alone.bake();
         drop(alone);

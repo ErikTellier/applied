@@ -577,6 +577,9 @@ describe('Selection: arrows', () => {
     dashed: false,
     heads: 2,
     bends: [],
+    text: '',
+    textSize: 1,
+    labelAt: 0.5,
   };
 
   it('anchors an arrow to bricks only their chunk holds', () => {

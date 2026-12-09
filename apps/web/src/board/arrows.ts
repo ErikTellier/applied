@@ -4,10 +4,13 @@
 // stored; the arrows anchored to each brick, to
 // route them again when it moves; and the instances the arrows' mesh draws (board-arrows.ts):
 // for each arrow its straight pieces, its rounded corners and its heads, written again only for
-// an arrow routed again. Pure bookkeeping on the CPU, unit tested; the renderer sends `instances`
-// to the GPU when `dirty`.
+// an arrow routed again. Each label (docs/specs/arrow-text.md) is laid out when its text changes
+// and placed on its route when the route does, at its place along the route's length; the line is
+// cut around it, its pieces written as the parts outside the label's box. Pure bookkeeping on the
+// CPU, unit tested; the renderer sends `instances` to the GPU when `dirty`.
 import { BORDER_WIDTHS } from '@applied/contracts/brick';
 import {
+  ARROW_TEXT_SIZE,
   ARROW_THICK,
   ARROW_THIN,
   HEAD_END,
@@ -16,7 +19,9 @@ import {
   SIDE_N,
   SIDE_S,
   SIDE_W,
+  LABEL_MIDDLE,
   bendsOf,
+  textOf,
   type ArrowColumns,
   type ArrowFields,
 } from '@applied/contracts/arrow';
@@ -33,6 +38,7 @@ import {
 import { INSTANCE_BYTES, shapeAt } from './gpu-layout.js';
 import { keyOf } from './live-layer.js';
 import type { Rect } from './rect.js';
+import { layoutLabel, type LabelLayout, type Measure } from './text-layout.js';
 
 /**
  * PageArrow
@@ -56,8 +62,63 @@ export const KIND_ARC = 1;
 export const KIND_HEAD = 2;
 export const KIND_NONE = 3;
 
-// The most instances an arrow draws: its pieces, its corners and its two heads
-const MAX_INSTANCES = MAX_SHAPED_POINTS * 2 + 2;
+// The most ranges of instances sent apart in a frame; past them, a range written joins the
+// nearest one
+const MAX_DIRTY_RANGES = 256;
+
+// The most instances an arrow draws: its pieces (one more where its label cuts one in two), its
+// corners and its two heads
+const MAX_INSTANCES = MAX_SHAPED_POINTS * 2 + 3;
+
+/** The space between a label's text and the line cut around it, in board units. */
+export const LABEL_GAP = 4;
+
+/**
+ * Label
+ *
+ * Usage:  an arrow's label as drawn now: its text and size, its lines and box (layoutLabel), its
+ * centre on the route, whether the line is cut around it (not when it would reach a head), and
+ * the places along the route, by length, its centre is kept between (`low`, `high`, of `length`).
+ */
+export interface Label {
+  text: string;
+  textSize: number;
+  layout: LabelLayout;
+  x: number;
+  y: number;
+  cut: boolean;
+  low: number;
+  high: number;
+  length: number;
+}
+
+/**
+ * labelBox
+ *
+ * Args:    label: an arrow's label, if it has one
+ * Returns: its box with its gap, the box the line is cut around, in board units
+ */
+export function labelBox(label: Label | undefined): Rect | undefined {
+  return label
+    ? {
+        minX: label.x - label.layout.width / 2 - LABEL_GAP,
+        minY: label.y - label.layout.height / 2 - LABEL_GAP,
+        maxX: label.x + label.layout.width / 2 + LABEL_GAP,
+        maxY: label.y + label.layout.height / 2 + LABEL_GAP,
+      }
+    : undefined;
+}
+
+/**
+ * ShownLabel
+ *
+ * Usage:  a label to draw: its arrow's key, the label, and whether the arrow is selected.
+ */
+export interface ShownLabel {
+  key: string;
+  label: Label;
+  selected: boolean;
+}
 
 // The instances the buffer holds at first; it doubles when full
 const FIRST_CAPACITY = 256;
@@ -182,6 +243,12 @@ const routeScratch = new Float64Array(MAX_SHAPED_POINTS * 2);
 const scratch = new Float32Array(MAX_INSTANCES * ARROW_INSTANCE_FLOATS);
 const lengths = new Float64Array(MAX_SHAPED_POINTS);
 const radii = new Float64Array(MAX_SHAPED_POINTS);
+// The box the line is cut around (minX, minY, maxX, maxY), when cutting, and where a piece
+// enters and leaves it (crossing)
+const cutBox = new Float64Array(4);
+const crossed = new Float64Array(2);
+// The shortest part of a piece cut that is drawn, in board units
+const MIN_PART = 0.01;
 
 // A slot's state: free, an arrow held, an arrow deleted (held for its change's number)
 const FREE = 0;
@@ -214,7 +281,8 @@ function resized<T extends Float64Array | Uint8Array | Int32Array | Uint32Array>
  * Usage:  put() and remove() as arrows change; touchBrick() when a brick moves; bricksArrived()
  *         when a chunk arrives; update() before a frame (the arrows to route again routed, their
  *         instances written), then `instances` and `used` (positions from `origin`) when
- *         `dirty`, the range written from `dirtyFrom` to `dirtyTo`, and clean().
+ *         `dirty`, the ranges written (`dirtyRanges`, within `dirtyFrom` to `dirtyTo`), and
+ *         clean().
  *
  * The arrows are held in columns (typed arrays, a slot an arrow, grown by doubling), not an
  * object each: 100 000 arrows load in one pass over the snapshot's columns, without garbage. An
@@ -229,10 +297,17 @@ export class ArrowStore {
   /** The instances written since clean(): from `dirtyFrom` to `dirtyTo`, excluded. */
   dirtyFrom = Infinity;
   dirtyTo = 0;
+  /** The same as ranges, from and to in turn, the first `dirtyCount` of them: the arrows a drag
+   * reroutes lie anywhere in the buffer, and one range from the first to the last would send
+   * most of it. Past MAX_DIRTY_RANGES, a range joins the nearest one. */
+  readonly dirtyRanges = new Uint32Array(MAX_DIRTY_RANGES * 2);
+  dirtyCount = 0;
   /** The origin the mesh is placed at, a chunk's corner near the view (instances hold theirs). */
   origin = { x: 0, y: 0 };
   /** Grows with every change of what is drawn. */
   edits = 0;
+  /** Grows with every change of a label: its text, size, place or selection. */
+  labelEdits = 0;
 
   // The slots used so far, those free again, and the arrows held (deleted ones included)
   private slots = 0;
@@ -251,6 +326,17 @@ export class ArrowStore {
   private insets = new Float64Array(FIRST_SLOTS * 2);
   private places = new Float64Array(FIRST_SLOTS * 4);
   private styles = new Uint8Array(FIRST_SLOTS * STYLE_BYTES);
+  // The labels: each arrow's text size and place along its route; the texts of those that have one
+  // and their labels laid out and placed, by slot (most arrows have none, so not columns)
+  private textSizes = new Uint8Array(FIRST_SLOTS);
+  private labelAts = new Float64Array(FIRST_SLOTS);
+  private readonly texts = new Map<number, string>();
+  private readonly labels = new Map<number, Label>();
+  // The font's widths, once loaded: no label is laid out before
+  private measure: Measure | undefined;
+  // The text sizes drawn at the view's zoom (a bit a size): a line is cut around a label only
+  // while it is drawn
+  private drawnSizes = 0;
   private routes = new Float64Array(FIRST_SLOTS * ROUTE_FLOATS);
   // The bends of the arrows shaped by hand, x then y, by slot (most arrows have none, so not a
   // column); the routes longer than the column holds, by slot; the array the last routeBase()
@@ -280,6 +366,8 @@ export class ArrowStore {
   private boxes = new Float64Array(FIRST_SLOTS * BOX_FLOATS);
   // The arrows to route again, and those drawn selected, by slot
   private readonly stale = new Set<number>();
+  // The arrows written again without being routed again (their labels' cut changed)
+  private readonly rewrite = new Set<number>();
   private selected = new Set<number>();
   // The instances no arrow uses
   private unused = 0;
@@ -592,6 +680,144 @@ export class ArrowStore {
     }
 
     this.selected = next;
+    // The labels drawn in the selection's colour
+    this.labelEdits += 1;
+  }
+
+  /**
+   * setMeasure
+   *
+   * Args:    measure: the font's widths, once loaded
+   * Purpose: every label laid out and placed at the next update(), their lines cut around them
+   */
+  setMeasure(measure: Measure): void {
+    this.measure = measure;
+
+    for (const slot of this.texts.keys()) {
+      this.stale.add(slot);
+    }
+  }
+
+  /**
+   * setDrawnSizes
+   *
+   * Args:    sizes: the text sizes drawn at the view's zoom, a bit a size (bit 1 << textSize)
+   * Purpose: the arrows with a label written again when it changes, cut around their labels
+   * while these are drawn, whole when not (docs/specs/arrow-text.md, Key functionality 9)
+   */
+  setDrawnSizes(sizes: number): void {
+    if (sizes === this.drawnSizes) {
+      return;
+    }
+
+    this.drawnSizes = sizes;
+
+    for (const slot of this.labels.keys()) {
+      this.rewrite.add(slot);
+    }
+  }
+
+  /**
+   * labelOf
+   *
+   * Args:    key: an arrow's
+   * Returns: its label as drawn now; undefined when it has none, or none is laid out yet
+   */
+  labelOf(key: string): Label | undefined {
+    const slot = this.slotOf(key);
+    return slot === undefined ? undefined : this.labels.get(slot);
+  }
+
+  /**
+   * labelsIn
+   *
+   * Args:    rect: a rectangle of the board; out: the labels meeting it are appended to it
+   * Purpose: the labels to draw, without an array made a frame
+   */
+  labelsIn(rect: Rect, out: ShownLabel[]): void {
+    for (const [slot, label] of this.labels) {
+      const halfWidth = label.layout.width / 2;
+      const halfHeight = label.layout.height / 2;
+
+      if (
+        label.x + halfWidth >= rect.minX &&
+        label.x - halfWidth <= rect.maxX &&
+        label.y + halfHeight >= rect.minY &&
+        label.y - halfHeight <= rect.maxY
+      ) {
+        out.push({ key: this.keyOf(slot), label, selected: this.selected.has(slot) });
+      }
+    }
+  }
+
+  /**
+   * labelPlace
+   *
+   * Args:    key: an arrow's; x, y: a board point
+   * Returns: the place along its route (0 at its start to 1 at its end, by length) nearest the
+   * point, kept where its label clears the heads and ends; undefined when the arrow is not drawn
+   */
+  labelPlace(key: string, x: number, y: number): number | undefined {
+    const slot = this.slotOf(key);
+    const count = slot === undefined ? 0 : (this.counts[slot] ?? 0);
+
+    if (slot === undefined || count < 2) {
+      return undefined;
+    }
+
+    const base = this.routeBase(slot);
+    const route = this.routeData;
+    let total = 0;
+    let best = Infinity;
+    let along = 0;
+
+    for (let i = 0; i < count - 1; i += 1) {
+      const x0 = route[base + i * 2] ?? 0;
+      const y0 = route[base + i * 2 + 1] ?? 0;
+      const x1 = route[base + i * 2 + 2] ?? 0;
+      const y1 = route[base + i * 2 + 3] ?? 0;
+      const length = Math.hypot(x1 - x0, y1 - y0);
+      const t =
+        length > 0
+          ? Math.min(Math.max(((x - x0) * (x1 - x0) + (y - y0) * (y1 - y0)) / length ** 2, 0), 1)
+          : 0;
+      const distance = Math.hypot(x - (x0 + (x1 - x0) * t), y - (y0 + (y1 - y0) * t));
+
+      if (distance < best) {
+        best = distance;
+        along = total + t * length;
+      }
+
+      total += length;
+    }
+
+    if (total <= 0) {
+      return LABEL_MIDDLE;
+    }
+
+    const label = this.labels.get(slot);
+    const kept = label ? Math.min(Math.max(along, label.low), label.high) : along;
+    return Math.min(Math.max(kept / total, 0), 1);
+  }
+
+  /**
+   * routePoint
+   *
+   * Args:    key: an arrow's; at: a place along its route, 0 to 1 by length
+   * Returns: that point of its route as drawn now; undefined when the arrow is not drawn
+   */
+  routePoint(key: string, at: number): { x: number; y: number } | undefined {
+    const slot = this.slotOf(key);
+    const count = slot === undefined ? 0 : (this.counts[slot] ?? 0);
+
+    if (slot === undefined || count < 2) {
+      return undefined;
+    }
+
+    const base = this.routeBase(slot);
+    const point = { x: 0, y: 0 };
+    pointAlong(this.routeData, base, count, at * routeLength(this.routeData, base, count), point);
+    return point;
   }
 
   /**
@@ -602,7 +828,7 @@ export class ArrowStore {
    * too much of it is unused
    */
   update(): boolean {
-    if (this.stale.size === 0) {
+    if (this.stale.size === 0 && this.rewrite.size === 0) {
       return false;
     }
 
@@ -613,7 +839,14 @@ export class ArrowStore {
       }
     }
 
+    for (const slot of this.rewrite) {
+      if (this.states[slot] !== FREE && !this.stale.has(slot)) {
+        this.write(slot);
+      }
+    }
+
     this.stale.clear();
+    this.rewrite.clear();
 
     if (this.unused > PACK_AFTER && this.unused * 2 > this.used) {
       this.pack();
@@ -631,6 +864,7 @@ export class ArrowStore {
     this.dirty = false;
     this.dirtyFrom = Infinity;
     this.dirtyTo = 0;
+    this.dirtyCount = 0;
   }
 
   /**
@@ -669,7 +903,14 @@ export class ArrowStore {
       }
 
       const base = this.routeBase(slot);
-      const distance = routeDistance(this.routeData, base, count, x, y);
+      const label = this.labels.get(slot);
+      // A label is part of its arrow's hit area: a point on it is on the arrow
+      const distance =
+        label &&
+        Math.abs(x - label.x) <= label.layout.width / 2 + LABEL_GAP &&
+        Math.abs(y - label.y) <= label.layout.height / 2 + LABEL_GAP
+          ? 0
+          : routeDistance(this.routeData, base, count, x, y);
 
       if (distance <= nearest) {
         nearest = distance;
@@ -705,6 +946,17 @@ export class ArrowStore {
         const px = route[base + i * 2] ?? 0;
         const py = route[base + i * 2 + 1] ?? 0;
         inside = px >= rect.minX && px <= rect.maxX && py >= rect.minY && py <= rect.maxY;
+      }
+
+      // Its label too, when it has one
+      const label = this.labels.get(slot);
+
+      if (label && inside) {
+        inside =
+          label.x - label.layout.width / 2 >= rect.minX &&
+          label.x + label.layout.width / 2 <= rect.maxX &&
+          label.y - label.layout.height / 2 >= rect.minY &&
+          label.y + label.layout.height / 2 <= rect.maxY;
       }
 
       if (inside) {
@@ -826,6 +1078,9 @@ export class ArrowStore {
       dashed: this.styles[slot * STYLE_BYTES + 1] === 1,
       heads: this.styles[slot * STYLE_BYTES + 2] ?? 0,
       bends: Array.from(this.bends.get(slot) ?? []),
+      text: this.texts.get(slot) ?? '',
+      textSize: this.textSizes[slot] ?? ARROW_TEXT_SIZE,
+      labelAt: this.labelAts[slot] ?? LABEL_MIDDLE,
     };
   }
 
@@ -844,8 +1099,20 @@ export class ArrowStore {
     this.styles[slot * STYLE_BYTES] = fields.width;
     this.styles[slot * STYLE_BYTES + 1] = fields.dashed ? 1 : 0;
     this.styles[slot * STYLE_BYTES + 2] = fields.heads;
+    this.textSizes[slot] = fields.textSize;
+    this.labelAts[slot] = fields.labelAt;
+    this.setText(slot, fields.text);
 
     this.setBends(slot, fields.bends);
+  }
+
+  // A slot's text: kept apart only when there is one
+  private setText(slot: number, text: string): void {
+    if (text === '') {
+      this.texts.delete(slot);
+    } else {
+      this.texts.set(slot, text);
+    }
   }
 
   // A slot's bends: kept apart only when there are some
@@ -883,6 +1150,13 @@ export class ArrowStore {
     this.styles[slot * STYLE_BYTES] = flags & 16 ? ARROW_THICK : ARROW_THIN;
     this.styles[slot * STYLE_BYTES + 1] = flags & 32 ? 1 : 0;
     this.styles[slot * STYLE_BYTES + 2] = (flags >> 6) & 3;
+    this.textSizes[slot] = snapshot.textSizes[i] ?? ARROW_TEXT_SIZE;
+    this.labelAts[slot] = snapshot.labelAt[i] ?? LABEL_MIDDLE;
+    // Decoded only for an arrow that has a text
+    this.setText(
+      slot,
+      snapshot.textOffsets[i] === snapshot.textOffsets[i + 1] ? '' : textOf(snapshot, i),
+    );
 
     this.setBends(slot, bendsOf(snapshot, i));
   }
@@ -918,6 +1192,8 @@ export class ArrowStore {
       this.insets = resized(this.insets, length * 2);
       this.places = resized(this.places, length * 4);
       this.styles = resized(this.styles, length * STYLE_BYTES);
+      this.textSizes = resized(this.textSizes, length);
+      this.labelAts = resized(this.labelAts, length);
       this.routes = resized(this.routes, length * ROUTE_FLOATS);
       this.counts = resized(this.counts, length);
       this.firsts = resized(this.firsts, length);
@@ -959,6 +1235,8 @@ export class ArrowStore {
     this.refBricks.delete(slot * 2);
     this.refBricks.delete(slot * 2 + 1);
     this.bends.delete(slot);
+    this.texts.delete(slot);
+    this.dropLabel(slot);
     this.longRoutes.delete(slot);
     this.states[slot] = FREE;
     this.counts[slot] = 0;
@@ -976,6 +1254,7 @@ export class ArrowStore {
       !this.endOf(slot, 1, endEnd)
     ) {
       this.counts[slot] = 0;
+      this.dropLabel(slot);
       return;
     }
 
@@ -999,6 +1278,65 @@ export class ArrowStore {
     }
 
     this.counts[slot] = count;
+    this.placeLabel(slot);
+  }
+
+  // A slot's label laid out (again when its text or size changed) and placed on its route at its
+  // place along it, kept clear of the heads; none without a text or a font
+  private placeLabel(slot: number): void {
+    const text = this.texts.get(slot);
+    const count = this.counts[slot] ?? 0;
+    const measure = this.measure;
+
+    if (text === undefined || measure === undefined || count < 2) {
+      this.dropLabel(slot);
+      return;
+    }
+
+    const textSize = this.textSizes[slot] ?? ARROW_TEXT_SIZE;
+    let label = this.labels.get(slot);
+
+    if (label?.text !== text || label.textSize !== textSize) {
+      const layout = layoutLabel(text, textSize, measure);
+
+      if (layout.lines.length === 0) {
+        this.dropLabel(slot);
+        return;
+      }
+
+      label = { text, textSize, layout, x: 0, y: 0, cut: false, low: 0, high: 0, length: 0 };
+      this.labels.set(slot, label);
+    }
+
+    const base = this.routeBase(slot);
+    const route = this.routeData;
+    const total = routeLength(route, base, count);
+    const heads = this.styles[slot * STYLE_BYTES + 2] ?? 0;
+    const head = headLength(strokeWidth(this.styles[slot * STYLE_BYTES] ?? 1));
+    // The room the label takes along the first and the last segments, and their heads
+    const halfAlong = (from: number): number =>
+      Math.abs((route[base + from * 2 + 2] ?? 0) - (route[base + from * 2] ?? 0)) >=
+      Math.abs((route[base + from * 2 + 3] ?? 0) - (route[base + from * 2 + 1] ?? 0))
+        ? label.layout.width / 2
+        : label.layout.height / 2;
+    const fromStart = halfAlong(0) + LABEL_GAP + ((heads & HEAD_START) !== 0 ? head : 0);
+    const fromEnd = halfAlong(count - 2) + LABEL_GAP + ((heads & HEAD_END) !== 0 ? head : 0);
+    const wanted = (this.labelAts[slot] ?? LABEL_MIDDLE) * total;
+    // On a route too short for it, the label lies over the line, which it does not cut
+    label.cut = fromStart + fromEnd <= total;
+    label.low = label.cut ? fromStart : 0;
+    label.high = label.cut ? total - fromEnd : total;
+    label.length = total;
+    const along = Math.min(Math.max(wanted, label.low), label.high);
+    pointAlong(route, base, count, along, label);
+    this.labelEdits += 1;
+  }
+
+  // A slot's label no longer drawn
+  private dropLabel(slot: number): void {
+    if (this.labels.delete(slot)) {
+      this.labelEdits += 1;
+    }
   }
 
   // A slot's end as the routing takes it; false while the page does not hold its brick
@@ -1190,6 +1528,16 @@ export class ArrowStore {
   private write(slot: number): void {
     // Read first: routeBase() sets the array the route lies in
     const base = this.routeBase(slot);
+    const label = this.labels.get(slot);
+    const cut = label?.cut === true && (this.drawnSizes & (1 << label.textSize)) !== 0;
+
+    if (label && cut) {
+      cutBox[0] = label.x - label.layout.width / 2 - LABEL_GAP;
+      cutBox[1] = label.y - label.layout.height / 2 - LABEL_GAP;
+      cutBox[2] = label.x + label.layout.width / 2 + LABEL_GAP;
+      cutBox[3] = label.y + label.layout.height / 2 + LABEL_GAP;
+    }
+
     const count =
       this.states[slot] === HELD
         ? emit(
@@ -1200,6 +1548,7 @@ export class ArrowStore {
             this.styles[slot * STYLE_BYTES + 1] === 1,
             this.styles[slot * STYLE_BYTES + 2] ?? 0,
             this.selected.has(slot),
+            cut,
           )
         : 0;
 
@@ -1238,6 +1587,34 @@ export class ArrowStore {
     this.dirtyFrom = Math.min(this.dirtyFrom, from);
     this.dirtyTo = Math.max(this.dirtyTo, to);
     this.edits += 1;
+    const ranges = this.dirtyRanges;
+    const last = this.dirtyCount - 1;
+
+    // Next to the last range (arrows written in turn): it grows
+    if (last >= 0 && from <= (ranges[last * 2 + 1] ?? 0) && to >= (ranges[last * 2] ?? 0)) {
+      ranges[last * 2] = Math.min(ranges[last * 2] ?? 0, from);
+      ranges[last * 2 + 1] = Math.max(ranges[last * 2 + 1] ?? 0, to);
+    } else if (this.dirtyCount < MAX_DIRTY_RANGES) {
+      ranges[this.dirtyCount * 2] = from;
+      ranges[this.dirtyCount * 2 + 1] = to;
+      this.dirtyCount += 1;
+    } else {
+      // Too many: the range joins the nearest one, the gap between them sent with it
+      let nearest = 0;
+      let gap = Infinity;
+
+      for (let i = 0; i < this.dirtyCount; i += 1) {
+        const apart = Math.max((ranges[i * 2] ?? 0) - to, from - (ranges[i * 2 + 1] ?? 0), 0);
+
+        if (apart < gap) {
+          gap = apart;
+          nearest = i;
+        }
+      }
+
+      ranges[nearest * 2] = Math.min(ranges[nearest * 2] ?? 0, from);
+      ranges[nearest * 2 + 1] = Math.max(ranges[nearest * 2 + 1] ?? 0, to);
+    }
   }
 
   // The slot's range given up, its instances drawing nothing
@@ -1337,6 +1714,7 @@ function emit(
   dashed: boolean,
   heads: number,
   selected: boolean,
+  cut: boolean,
 ): number {
   if (n < 2) {
     return 0;
@@ -1420,7 +1798,25 @@ function emit(
     const piece = Math.max(0, segment - from - to);
 
     if (piece > 0) {
-      put(KIND_SEGMENT, sx, sy, ex, ey, 0, 0, along, 0, 0);
+      // The parts of the piece outside the label's box: before it and after it (cutBox)
+      if (cut) {
+        crossing(sx, sy, dx, dy, piece);
+      } else {
+        crossed[0] = piece;
+        crossed[1] = piece;
+      }
+
+      const enter = crossed[0] ?? piece;
+      const leave = crossed[1] ?? piece;
+
+      // A part of a hundredth of a unit is none: the label's edge on the piece's end
+      if (enter > MIN_PART) {
+        put(KIND_SEGMENT, sx, sy, sx + dx * enter, sy + dy * enter, 0, 0, along, 0, 0);
+      }
+
+      if (piece - leave > MIN_PART) {
+        put(KIND_SEGMENT, sx + dx * leave, sy + dy * leave, ex, ey, 0, 0, along + leave, 0, 0);
+      }
     }
 
     along += piece;
@@ -1429,9 +1825,17 @@ function emit(
     if (i < n - 2 && to > 0) {
       const next = lengths[i + 1] ?? 0;
 
-      if (next > 0) {
-        const nx = (px(i + 2) - px(i + 1)) / next;
-        const ny = (py(i + 2) - py(i + 1)) / next;
+      const nx = next > 0 ? (px(i + 2) - px(i + 1)) / next : 0;
+      const ny = next > 0 ? (py(i + 2) - py(i + 1)) / next : 0;
+      // A corner within the label's box is left out, as the pieces are
+      const hidden =
+        cut &&
+        Math.max(ex, px(i + 1) + nx * to) >= (cutBox[0] ?? 0) &&
+        Math.min(ex, px(i + 1) + nx * to) <= (cutBox[2] ?? 0) &&
+        Math.max(ey, py(i + 1) + ny * to) >= (cutBox[1] ?? 0) &&
+        Math.min(ey, py(i + 1) + ny * to) <= (cutBox[3] ?? 0);
+
+      if (next > 0 && !hidden) {
         put(
           KIND_ARC,
           ex,
@@ -1471,6 +1875,92 @@ function emit(
   }
 
   return count;
+}
+
+// Where a piece from (sx, sy) along (dx, dy), `piece` long, enters and leaves the cut box, as
+// distances along it, written into `crossed`: (piece, piece) when it does not meet it
+function crossing(sx: number, sy: number, dx: number, dy: number, piece: number): void {
+  let enter = 0;
+  let leave = piece;
+
+  for (let axis = 0; axis < 2; axis += 1) {
+    const start = axis === 0 ? sx : sy;
+    const step = axis === 0 ? dx : dy;
+    const min = cutBox[axis] ?? 0;
+    const max = cutBox[axis + 2] ?? 0;
+
+    if (step === 0) {
+      if (start < min || start > max) {
+        enter = piece;
+        leave = piece;
+        break;
+      }
+
+      continue;
+    }
+
+    const a = (min - start) / step;
+    const b = (max - start) / step;
+    enter = Math.max(enter, Math.min(a, b));
+    leave = Math.min(leave, Math.max(a, b));
+  }
+
+  crossed[0] = enter >= leave ? piece : enter;
+  crossed[1] = enter >= leave ? piece : leave;
+}
+
+/**
+ * routeLength
+ *
+ * Args:    route, base, count: a route's points, x then y, from `base`
+ * Returns: its length, in board units, its corners square
+ */
+export function routeLength(route: Float64Array, base: number, count: number): number {
+  let total = 0;
+
+  for (let i = 0; i < count - 1; i += 1) {
+    total += Math.hypot(
+      (route[base + i * 2 + 2] ?? 0) - (route[base + i * 2] ?? 0),
+      (route[base + i * 2 + 3] ?? 0) - (route[base + i * 2 + 1] ?? 0),
+    );
+  }
+
+  return total;
+}
+
+/**
+ * pointAlong
+ *
+ * Args:    route, base, count: a route's points; along: a distance along it; out: written
+ * Purpose: out set to the route's point that far from its start, its last point past its end
+ */
+export function pointAlong(
+  route: Float64Array,
+  base: number,
+  count: number,
+  along: number,
+  out: { x: number; y: number },
+): void {
+  let left = Math.max(along, 0);
+
+  for (let i = 0; i < count - 1; i += 1) {
+    const x0 = route[base + i * 2] ?? 0;
+    const y0 = route[base + i * 2 + 1] ?? 0;
+    const x1 = route[base + i * 2 + 2] ?? 0;
+    const y1 = route[base + i * 2 + 3] ?? 0;
+    const length = Math.hypot(x1 - x0, y1 - y0);
+
+    if (left <= length && length > 0) {
+      out.x = x0 + ((x1 - x0) * left) / length;
+      out.y = y0 + ((y1 - y0) * left) / length;
+      return;
+    }
+
+    left -= length;
+  }
+
+  out.x = route[base + (count - 1) * 2] ?? 0;
+  out.y = route[base + (count - 1) * 2 + 1] ?? 0;
 }
 
 // The distance from a point to a route's line, in board units
