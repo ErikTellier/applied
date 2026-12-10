@@ -55,6 +55,7 @@ const between = (from: string | null, to: string | null): PageArrow => ({
   textSize: 1,
   labelAt: 0.5,
   color: 0,
+  groups: [],
 });
 
 // The same as the API gives it, its ends' bricks by id
@@ -79,6 +80,7 @@ const brick = (x: number, y: number): BrickFields => ({
   color: 0,
   points: '',
   order: 0,
+  groups: [],
 });
 
 // The kinds of the instances an arrow uses

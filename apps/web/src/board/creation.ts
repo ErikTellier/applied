@@ -104,7 +104,14 @@ export function newBrick(
   };
 
   if (!dragged && frame) {
-    return { x: from.x, y: from.y, width: FRAME_CLICK_WIDTH, height: FRAME_CLICK_HEIGHT, ...style };
+    return {
+      x: from.x,
+      y: from.y,
+      width: FRAME_CLICK_WIDTH,
+      height: FRAME_CLICK_HEIGHT,
+      ...style,
+      groups: [],
+    };
   }
 
   if (!dragged) {
@@ -117,7 +124,7 @@ export function newBrick(
             ? [NOTE_CLICK_SIDE, NOTE_CLICK_SIDE]
             : [CLICK_WIDTH, CLICK_HEIGHT];
 
-    return { x: from.x - width / 2, y: from.y - height / 2, width, height, ...style };
+    return { x: from.x - width / 2, y: from.y - height / 2, width, height, ...style, groups: [] };
   }
 
   const side = (start: number, end: number): { at: number; size: number } => {
@@ -128,7 +135,7 @@ export function newBrick(
   const across = side(from.x, to.x);
   const down = side(from.y, to.y);
 
-  return { x: across.at, y: down.at, width: across.size, height: down.size, ...style };
+  return { x: across.at, y: down.at, width: across.size, height: down.size, ...style, groups: [] };
 }
 
 // A free text from the press: its text's top-left corner at the press, one line high; as wide as
@@ -160,6 +167,7 @@ function newFreeText(from: Point, to: Point, dragged: boolean): BrickFields {
     handSized: dragged,
     points: '',
     order: ORDER_TOP,
+    groups: [],
   };
 }
 

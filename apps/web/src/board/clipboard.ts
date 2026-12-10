@@ -27,7 +27,7 @@ import { fitBox, type Measure } from './text-layout.js';
 export const CLIPBOARD_TYPE = 'applied/bricks';
 
 /** The version of that document. */
-export const CLIPBOARD_VERSION = 4;
+export const CLIPBOARD_VERSION = 5;
 
 type Created = BrickEdit & { op: 'create' };
 type ArrowCreated = ArrowEdit & { op: 'create' };
@@ -102,6 +102,7 @@ export function readClipboard(text: string): Clipped | undefined {
     (document.version !== 1 &&
       document.version !== 2 &&
       document.version !== 3 &&
+      document.version !== 4 &&
       document.version !== CLIPBOARD_VERSION) ||
     !('bricks' in document) ||
     !Array.isArray(document.bricks)

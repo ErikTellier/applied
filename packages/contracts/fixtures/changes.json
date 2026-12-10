@@ -384,7 +384,8 @@
           "color": 0,
           "handSized": false,
           "points": "",
-          "order": -1
+          "order": -1,
+          "groups": []
         }
       },
       {
@@ -405,7 +406,8 @@
           "color": 0,
           "handSized": false,
           "points": "",
-          "order": -1
+          "order": -1,
+          "groups": []
         }
       },
       {
@@ -441,7 +443,8 @@
           "color": 0,
           "handSized": true,
           "points": "",
-          "order": -1
+          "order": -1,
+          "groups": []
         }
       },
       {
@@ -470,7 +473,8 @@
           "color": 6,
           "handSized": false,
           "points": "",
-          "order": -1
+          "order": -1,
+          "groups": []
         }
       },
       {
@@ -498,7 +502,8 @@
           "color": 0,
           "handSized": false,
           "points": "",
-          "order": -1
+          "order": -1,
+          "groups": []
         }
       },
       {
@@ -528,7 +533,8 @@
           "color": 0,
           "handSized": false,
           "points": "",
-          "order": -1
+          "order": -1,
+          "groups": []
         }
       },
       {
@@ -561,7 +567,8 @@
           "color": 0,
           "handSized": false,
           "points": "AQIAAAAA//8zAIAAAP///wBAmQ==",
-          "order": -1
+          "order": -1,
+          "groups": []
         }
       },
       {
@@ -601,6 +608,7 @@
           "textSize": 1,
           "labelAt": 0.5,
           "color": 0,
+          "groups": [],
           "route": 0
         }
       },
@@ -642,6 +650,7 @@
           "textSize": 2,
           "labelAt": 0.3,
           "color": 0,
+          "groups": [],
           "route": 0
         }
       },
@@ -682,6 +691,7 @@
           "textSize": 1,
           "labelAt": 0.5,
           "color": 3,
+          "groups": [],
           "route": 0
         }
       },
@@ -735,7 +745,8 @@
           "text": "",
           "textSize": 1,
           "labelAt": 0.5,
-          "color": 0
+          "color": 0,
+          "groups": []
         }
       },
       {
@@ -766,6 +777,7 @@
           "textSize": 1,
           "labelAt": 0.5,
           "color": 0,
+          "groups": [],
           "route": 0
         }
       },
@@ -1121,7 +1133,8 @@
           "color": 0,
           "handSized": false,
           "points": "",
-          "order": -1
+          "order": -1,
+          "groups": []
         }
       }
     ]
@@ -1527,7 +1540,168 @@
           "color": 0,
           "handSized": false,
           "points": "",
-          "order": 8
+          "order": 8,
+          "groups": []
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "groups": [3, 70]
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "groups": [3, 70]
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "groups": []
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "groups": []
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "groups": [3, 3]
+          }
+        }
+      ]
+    },
+    "error": "0.fields.groups: a group twice"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "groups": [0]
+          }
+        }
+      ]
+    },
+    "error": "0.fields.groups: not a list of 16 group ids at most, from 1 to 2147483647"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "groups": [2147483648]
+          }
+        }
+      ]
+    },
+    "error": "0.fields.groups: not a list of 16 group ids at most, from 1 to 2147483647"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "groups": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]
+          }
+        }
+      ]
+    },
+    "error": "0.fields.groups: not a list of 16 group ids at most, from 1 to 2147483647"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "groups": "3"
+          }
+        }
+      ]
+    },
+    "error": "0.fields.groups: not a list of 16 group ids at most, from 1 to 2147483647"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "groups": [9]
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "create",
+        "ref": "a",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 120,
+          "height": 60,
+          "fill": 2,
+          "border": 1,
+          "dashed": false,
+          "text": "Requête",
+          "textSize": 0,
+          "align": 0,
+          "shape": 0,
+          "color": 0,
+          "handSized": false,
+          "points": "",
+          "order": -1,
+          "groups": [9]
         }
       }
     ]

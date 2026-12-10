@@ -26,6 +26,9 @@
 // From version 10 (docs/specs/stacking-order.md) the bricks are in drawing order, by their order
 // then their id: the ids are stored as they are (uint32), and the points are followed by zero to
 // three bytes, then the orders (uint32, one a brick, 0 to MAX_ORDER).
+// From version 11 (docs/specs/groups.md) the orders are followed by the bricks' groups: their
+// offsets (uint32, count + 1 of them: brick i's groups are the ids from offset i to offset i + 1),
+// then the groups' ids (uint32), from the outermost to the innermost, none for a brick in no group.
 import {
   ALIGN_CENTER,
   allocateBricks,
@@ -35,6 +38,9 @@ import {
   BRICK_FILLS,
   type Bricks,
   MAX_BRICK_SIDE,
+  MAX_GROUP_DEPTH,
+  MAX_GROUP_ID,
+  NO_GROUPS,
   MAX_ORDER,
   MAX_SHAPE,
   ORDER_STEP,
@@ -50,7 +56,13 @@ import {
 export const CHUNK_MAGIC = 'BRK1';
 
 /** The version of the format this codec reads and writes. */
-export const CHUNK_VERSION = 10;
+export const CHUNK_VERSION = 11;
+
+/**
+ * The version before the groups (docs/specs/groups.md): no groups after the orders, read as
+ * bricks in no group.
+ */
+export const CHUNK_VERSION_BEFORE_GROUPS = 10;
 
 /**
  * The version before the stacking order (docs/specs/stacking-order.md): the ids stored as their
@@ -195,6 +207,8 @@ export interface Chunk {
   readonly pointOffsets: Uint32Array<ArrayBuffer>;
   readonly pointBytes: Uint8Array<ArrayBuffer>;
   readonly order: Uint32Array<ArrayBuffer>;
+  readonly groupOffsets: Uint32Array<ArrayBuffer>;
+  readonly groupIds: Uint32Array<ArrayBuffer>;
 }
 
 /**
@@ -382,7 +396,17 @@ export function encodeChunk(
   const pointLength = bricks.points.reduce((sum, bytes) => sum + bytes.length, 0);
   const pointsAt = pointOffsetsAt(count, textLength);
   const orderAt = orderOffsetAt(pointsAt, count, pointLength);
-  const buffer = new ArrayBuffer(orderAt + count * 4);
+  const groupLength = bricks.groups.reduce((sum, groups, i) => {
+    if (
+      groups.length > MAX_GROUP_DEPTH ||
+      groups.some((id) => !Number.isInteger(id) || id < 1 || id > MAX_GROUP_ID)
+    ) {
+      throw new RangeError(`Brick ${String(i)}: no such groups ${groups.join(', ')}.`);
+    }
+
+    return sum + groups.length;
+  }, 0);
+  const buffer = new ArrayBuffer(orderAt + count * 4 + (count + 1 + groupLength) * 4);
   const header = new DataView(buffer);
 
   for (let i = 0; i < CHUNK_MAGIC.length; i++) {
@@ -394,7 +418,7 @@ export function encodeChunk(
   header.setInt32(CX_OFFSET, cx, true);
   header.setInt32(CY_OFFSET, cy, true);
 
-  const chunk = columns(buffer, cx, cy, count, textLength, CHUNK_VERSION, pointLength);
+  const chunk = columns(buffer, cx, cy, count, textLength, CHUNK_VERSION, pointLength, groupLength);
   const idColumn = new Uint32Array(buffer, CHUNK_HEADER_BYTES, count);
   const originX = cx * CHUNK_SIZE;
   const originY = cy * CHUNK_SIZE;
@@ -483,6 +507,14 @@ export function encodeChunk(
     pointOffset += points.length;
   });
   chunk.pointOffsets[count] = pointOffset;
+  let groupOffset = 0;
+
+  bricks.groups.forEach((groups, i) => {
+    chunk.groupOffsets[i] = groupOffset;
+    chunk.groupIds.set(groups, groupOffset);
+    groupOffset += groups.length;
+  });
+  chunk.groupOffsets[count] = groupOffset;
 
   return buffer;
 }
@@ -510,7 +542,8 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
   const version = header.getUint32(VERSION_OFFSET, true);
 
-  const ordered = version === CHUNK_VERSION;
+  const grouped = version === CHUNK_VERSION;
+  const ordered = grouped || version === CHUNK_VERSION_BEFORE_GROUPS;
   const pointed = ordered || version === CHUNK_VERSION_BEFORE_ORDER;
   const lettered =
     pointed || version === CHUNK_VERSION_BEFORE_STROKES || version === CHUNK_VERSION_BEFORE_FRAMES;
@@ -537,6 +570,7 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
   const textLength = header.getUint32(textOffsetsAt(count) + count * 4, true);
   let pointLength = -1;
+  let groupLength = 0;
   let length = fixed + textLength;
 
   if (pointed) {
@@ -551,6 +585,15 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
     if (ordered) {
       length = orderOffsetAt(pointsAt, count, pointLength) + count * 4;
+    }
+
+    if (grouped) {
+      if (buffer.byteLength < length + (count + 1) * 4) {
+        throw new RangeError(`A chunk of ${String(count)} bricks lacks its groups' offsets.`);
+      }
+
+      groupLength = header.getUint32(length + count * 4, true);
+      length += (count + 1 + groupLength) * 4;
     }
   }
 
@@ -568,6 +611,7 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
     textLength,
     version,
     pointLength,
+    groupLength,
   );
 }
 
@@ -603,6 +647,7 @@ export function chunkBricks(chunk: Chunk): Bricks {
     bricks.shape[i] = letteringShape(at(chunk.lettering, i), at(chunk.style, i));
     bricks.handSized[i] = handSized;
     bricks.order[i] = at(chunk.order, i);
+    bricks.groups[i] = chunkGroups(chunk, i);
   }
 
   chunkTexts(chunk).forEach((text, i) => {
@@ -619,6 +664,18 @@ export function chunkBricks(chunk: Chunk): Bricks {
   }
 
   return bricks;
+}
+
+/**
+ * chunkGroups
+ *
+ * Args:    chunk: a decoded chunk; i: one of its bricks
+ * Returns: the ids of the groups holding it, from the outermost to the innermost (docs/specs/groups.md)
+ */
+export function chunkGroups(chunk: Pick<Chunk, 'groupOffsets' | 'groupIds'>, i: number): number[] {
+  const start = at(chunk.groupOffsets, i);
+  const end = at(chunk.groupOffsets, i + 1);
+  return end > start ? Array.from(chunk.groupIds.subarray(start, end)) : (NO_GROUPS as number[]);
 }
 
 /**
@@ -694,12 +751,13 @@ function columns(
   textLength: number,
   version: number,
   pointLength = -1,
+  groupLength = 0,
 ): Chunk {
   const lettered = version >= CHUNK_VERSION_BEFORE_FRAMES;
   const stored = new Uint32Array(buffer, CHUNK_HEADER_BYTES, count);
   let id = stored;
 
-  if (version < CHUNK_VERSION) {
+  if (version < CHUNK_VERSION_BEFORE_GROUPS) {
     id = new Uint32Array(count);
     let sum = 0;
 
@@ -714,6 +772,7 @@ function columns(
   const narrow = (index: number): number => offsets + (count + 1) * 4 + index * count;
 
   const style = new Uint8Array(buffer, narrow(2), count);
+  const orderAt = orderOffsetAt(pointOffsetsAt(count, textLength), count, pointLength);
   let lettering: Uint8Array<ArrayBuffer>;
 
   if (lettered) {
@@ -743,13 +802,17 @@ function columns(
     textBytes: new Uint8Array(buffer, narrow(lettered ? 4 : 3), textLength),
     ...pointColumns(buffer, count, textLength, pointLength),
     order:
-      version === CHUNK_VERSION
-        ? new Uint32Array(
-            buffer,
-            orderOffsetAt(pointOffsetsAt(count, textLength), count, pointLength),
-            count,
-          )
+      version >= CHUNK_VERSION_BEFORE_GROUPS
+        ? new Uint32Array(buffer, orderAt, count)
         : Uint32Array.from({ length: count }, (_, i) => i * ORDER_STEP),
+    groupOffsets:
+      version === CHUNK_VERSION
+        ? new Uint32Array(buffer, orderAt + count * 4, count + 1)
+        : new Uint32Array(count + 1),
+    groupIds:
+      version === CHUNK_VERSION
+        ? new Uint32Array(buffer, orderAt + (count * 2 + 1) * 4, groupLength)
+        : new Uint32Array(0),
   };
 }
 

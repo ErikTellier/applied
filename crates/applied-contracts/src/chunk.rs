@@ -11,12 +11,14 @@
 // the strokes' points: padding to a multiple of 4, their offsets (u32, count + 1), their bytes.
 // From version 10 (docs/specs/stacking-order.md) the bricks are by order then id: the ids are
 // stored as they are, and the points are followed by padding to a multiple of 4 and the orders
-// (u32, one a brick). Decoded too, for the tests.
+// (u32, one a brick). From version 11 (docs/specs/groups.md) the orders are followed by the
+// bricks' groups: their offsets (u32, count + 1), then the groups' ids (u32), from the outermost
+// to the innermost. Decoded too, for the tests.
 
 use crate::brick::{
     BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks, MAX_ALIGN, MAX_BRICK_SIDE, MAX_ORDER,
     MAX_SHAPE, MAX_TEXT_LENGTH, MIN_STROKE_SIDE, ORDER_STEP, SHAPE_FRAME, SHAPE_STROKE, SHAPE_TEXT,
-    TEXT_SIZES,
+    TEXT_SIZES, group_rule,
 };
 use crate::numbers::js_round;
 
@@ -24,7 +26,11 @@ use crate::numbers::js_round;
 pub const CHUNK_MAGIC: &[u8; 4] = b"BRK1";
 
 /// The version of the format.
-pub const CHUNK_VERSION: u32 = 10;
+pub const CHUNK_VERSION: u32 = 11;
+
+/// The version before the groups (docs/specs/groups.md): no groups after the orders, read as
+/// bricks in no group.
+pub const CHUNK_VERSION_BEFORE_GROUPS: u32 = 10;
 
 /// The version before the stacking order (docs/specs/stacking-order.md): the ids as their
 /// differences, in increasing order, no order column; read with each brick's place in the chunk,
@@ -186,7 +192,16 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
     let point_length: usize = bricks.points.iter().map(Vec::len).sum();
     let points_at = point_offsets_at(count, text_length);
     let order_at = order_offset_at(points_at, count, point_length);
-    let mut out = vec![0u8; order_at + count * 4];
+
+    for (i, groups) in bricks.groups.iter().enumerate() {
+        if let Some(why) = group_rule(groups) {
+            return Err(ChunkError(format!("Brick {i}: no such groups, {why}.")));
+        }
+    }
+
+    let group_length: usize = bricks.groups.iter().map(Vec::len).sum();
+    let groups_at = order_at + count * 4;
+    let mut out = vec![0u8; groups_at + (count + 1 + group_length) * 4];
     out[0..4].copy_from_slice(CHUNK_MAGIC);
     out[4..8].copy_from_slice(&CHUNK_VERSION.to_le_bytes());
     out[8..12].copy_from_slice(&(count as u32).to_le_bytes());
@@ -299,6 +314,20 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
     }
 
     put_u32(&mut out, points_at + count * 4, point_offset as u32);
+    let mut group_offset = 0usize;
+    let group_ids_at = groups_at + (count + 1) * 4;
+
+    for (i, groups) in bricks.groups.iter().enumerate() {
+        put_u32(&mut out, groups_at + i * 4, group_offset as u32);
+
+        for (k, &id) in groups.iter().enumerate() {
+            put_u32(&mut out, group_ids_at + (group_offset + k) * 4, id);
+        }
+
+        group_offset += groups.len();
+    }
+
+    put_u32(&mut out, groups_at + count * 4, group_offset as u32);
 
     Ok(out)
 }
@@ -325,7 +354,8 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
 
     let version = get_u32(bytes, 4);
 
-    let ordered = version == CHUNK_VERSION;
+    let grouped = version == CHUNK_VERSION;
+    let ordered = grouped || version == CHUNK_VERSION_BEFORE_GROUPS;
     let pointed = ordered || version == CHUNK_VERSION_BEFORE_ORDER;
     let lettered = pointed
         || version == CHUNK_VERSION_BEFORE_STROKES
@@ -374,6 +404,16 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         fixed + text_length
     };
     let order_at = length - count * 4;
+    let groups_at = length;
+    let length = if grouped {
+        if bytes.len() < groups_at + (count + 1) * 4 {
+            return Err(ChunkError("A chunk without its groups' offsets.".into()));
+        }
+
+        groups_at + (count + 1 + get_u32(bytes, groups_at + count * 4) as usize) * 4
+    } else {
+        length
+    };
 
     if bytes.len() != length {
         return Err(ChunkError("A chunk of the wrong length.".into()));
@@ -458,6 +498,19 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         } else {
             Vec::new()
         });
+        bricks.groups.push(if grouped {
+            let from = get_u32(bytes, groups_at + i * 4) as usize;
+            let to = get_u32(bytes, groups_at + (i + 1) * 4) as usize;
+            let at = groups_at + (count + 1) * 4;
+
+            if from > to || at + to * 4 > bytes.len() {
+                return Err(ChunkError("Groups beyond the chunk.".into()));
+            }
+
+            (from..to).map(|k| get_u32(bytes, at + k * 4)).collect()
+        } else {
+            Vec::new()
+        });
     }
 
     Ok(DecodedChunk {
@@ -533,6 +586,7 @@ mod tests {
             text: "Échéance".into(),
             points: Vec::new(),
             order: 2,
+            groups: vec![3, 90],
         });
         bricks.push(&Brick {
             x: 32767.5,
@@ -550,6 +604,7 @@ mod tests {
             text: String::new(),
             points: Vec::new(),
             order: 6,
+            groups: Vec::new(),
         });
         bricks.push(&Brick {
             x: 5000.0,
@@ -571,7 +626,11 @@ mod tests {
         let bytes = encode_chunk(0, 0, &two(), &[11, 3, 10]).unwrap();
         let texts_end = 20 + 3 * 20 + 4 + "Échéance".len();
         let points_end = texts_end.div_ceil(4) * 4 + 4 * 4 + 14;
-        assert_eq!(bytes.len(), points_end.div_ceil(4) * 4 + 3 * 4);
+        // The orders, then the groups: four offsets and the first brick's two
+        assert_eq!(
+            bytes.len(),
+            points_end.div_ceil(4) * 4 + 3 * 4 + 4 * 4 + 2 * 4
+        );
         let chunk = decode_chunk(&bytes).unwrap();
         assert_eq!(chunk.ids, vec![11, 3, 10]);
         assert_eq!(chunk.bricks, two());

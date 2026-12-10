@@ -37,6 +37,7 @@ const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
   color: 0,
   points: '',
   order: 0,
+  groups: [],
   ...changes,
 });
 
@@ -68,7 +69,7 @@ describe('toClipboard and fromClipboard', () => {
     expect(fromClipboard('{"bricks": []')).toBeUndefined();
     expect(fromClipboard(JSON.stringify({ bricks: [brick()] }))).toBeUndefined();
     expect(
-      fromClipboard(JSON.stringify({ type: CLIPBOARD_TYPE, version: 5, bricks: [brick()] })),
+      fromClipboard(JSON.stringify({ type: CLIPBOARD_TYPE, version: 6, bricks: [brick()] })),
     ).toBeUndefined();
     // Version 1, before the arrows, still read
     expect(
@@ -172,6 +173,7 @@ describe('arrows through the clipboard', () => {
     textSize: 1,
     labelAt: 0.5,
     color: 0,
+    groups: [],
   });
 
   it('pastes an arrow between two bricks copied onto their copies, another free', () => {

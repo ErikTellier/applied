@@ -7,7 +7,9 @@
 
 use std::collections::HashMap;
 
-use applied_contracts::brick::{MAX_ORDER, ORDER_START, ORDER_STEP};
+use applied_contracts::brick::{
+    MAX_ORDER, ORDER_START, ORDER_STEP, groups_from_blob, groups_to_blob,
+};
 use applied_contracts::change::{BoardChange, BrickFields, BrickPatch, brick_rule};
 use applied_contracts::chunk::{cell_of, chunk_of};
 use applied_contracts::numbers::{f32_stored, f32_value};
@@ -111,7 +113,7 @@ fn as_batch(error: DbError) -> DbError {
 // The chunks a brick covers: its top-left corner's, and its bottom-right corner's
 type Span = (i64, i64, i64, i64);
 
-const COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord";
+const COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups";
 
 // The order of a brick created without one: over the board's top, within the orders' range (at
 // its end, one order for every brick then created, the id deciding; docs/specs/stacking-order.md)
@@ -132,7 +134,7 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
         None => top_order(connection)?,
     };
     let id: i64 = connection.query_row(
-        &format!("INSERT INTO brick ({COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17) RETURNING id"),
+        &format!("INSERT INTO brick ({COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18) RETURNING id"),
         params![
             x,
             y,
@@ -149,6 +151,7 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
             brick.align,
             brick.points,
             order,
+            groups_to_blob(&brick.groups),
             cell_of(x),
             cell_of(y),
         ],
@@ -232,6 +235,10 @@ fn update_brick(connection: &Connection, id: u64, fields: &BrickPatch) -> Result
         set("ord", i64::from(order).into());
     }
 
+    if let Some(groups) = &fields.groups {
+        set("groups", groups_to_blob(groups).into());
+    }
+
     connection.execute(
         &format!("UPDATE brick SET {} WHERE id = ?1", sets.join(", ")),
         rusqlite::params_from_iter(values),
@@ -308,6 +315,7 @@ fn read_brick(connection: &Connection, id: i64) -> Result<Option<BrickFields>, D
                     align: row.get(12)?,
                     points: row.get(13)?,
                     order: Some(row.get(14)?),
+                    groups: groups_from_blob(&row.get::<_, Vec<u8>>(15)?),
                 })
             },
         )
@@ -326,7 +334,7 @@ fn log_change(
     connection.execute(
         &format!(
             "INSERT INTO brick_change (seq, brick_id, op, from_cx, from_cy, from_cx2, from_cy2, {COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)"
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)"
         ),
         params![
             seq,
@@ -351,6 +359,7 @@ fn log_change(
             brick.map(|b| b.align),
             brick.map(|b| b.points.clone()),
             brick.and_then(|b| b.order),
+            brick.map(|b| groups_to_blob(&b.groups)),
         ],
     )?;
 

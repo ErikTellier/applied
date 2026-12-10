@@ -50,6 +50,7 @@ const BAKED: BrickFields = {
   color: 0,
   points: '',
   order: 0,
+  groups: [],
 };
 
 // A description whose only interest is its live changes

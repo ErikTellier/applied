@@ -97,6 +97,53 @@ pub fn numbered_order(i: usize) -> u32 {
     (ORDER_START as usize + i * ORDER_STEP as usize).min(MAX_ORDER as usize) as u32
 }
 
+/// The deepest a brick or an arrow may lie in groups (docs/specs/groups.md): its groups, the ids
+/// of the groups holding it from the outermost to the innermost, hold this many at most.
+pub const MAX_GROUP_DEPTH: usize = 16;
+
+/// The highest id a group may have: the ids run from 1 to it (0 is none).
+pub const MAX_GROUP_ID: u32 = (1 << 31) - 1;
+
+/// group_rule
+///
+/// Args:    groups: a brick's or an arrow's groups
+/// Returns: why they are refused (too deep, an id out of range, a group twice), or None
+pub fn group_rule(groups: &[u32]) -> Option<&'static str> {
+    if groups.len() > MAX_GROUP_DEPTH {
+        return Some("deeper than 16 groups");
+    }
+
+    if groups.iter().any(|&id| id == 0 || id > MAX_GROUP_ID) {
+        return Some("a group id out of range");
+    }
+
+    if groups
+        .iter()
+        .enumerate()
+        .any(|(i, id)| groups[..i].contains(id))
+    {
+        return Some("a group twice");
+    }
+
+    None
+}
+
+/// groups_to_blob, groups_from_blob
+///
+/// Usage:  a brick's or an arrow's groups as SQLite stores them: u32 ids, little-endian, from the
+/// outermost to the innermost; empty for none (docs/specs/groups.md).
+pub fn groups_to_blob(groups: &[u32]) -> Vec<u8> {
+    groups.iter().flat_map(|id| id.to_le_bytes()).collect()
+}
+
+pub fn groups_from_blob(blob: &[u8]) -> Vec<u32> {
+    blob.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|bytes| u32::from_le_bytes(*bytes))
+        .collect()
+}
+
 /// The longest text of a brick, in characters (code points).
 pub const MAX_TEXT_LENGTH: usize = 500;
 
@@ -106,7 +153,8 @@ pub const MAX_TEXT_LENGTH: usize = 500;
 /// the corner and size in board units (float32, as stored), the fill, border, text size, alignment and shape
 /// by value, dashed and hand-sized 0 or 1 (docs/specs/note.md), the text, and a stroke's points
 /// (stroke.rs, docs/specs/pencil.md; empty for any other shape), and its place in the stacking
-/// order (0 to MAX_ORDER, the higher drawn over; docs/specs/stacking-order.md).
+/// order (0 to MAX_ORDER, the higher drawn over; docs/specs/stacking-order.md), and the groups
+/// holding it, from the outermost to the innermost (docs/specs/groups.md).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Bricks {
     pub x: Vec<f32>,
@@ -124,6 +172,7 @@ pub struct Bricks {
     pub text: Vec<String>,
     pub points: Vec<Vec<u8>>,
     pub order: Vec<u32>,
+    pub groups: Vec<Vec<u32>>,
 }
 
 impl Bricks {
@@ -148,6 +197,7 @@ impl Bricks {
             text: Vec::with_capacity(count),
             points: Vec::with_capacity(count),
             order: Vec::with_capacity(count),
+            groups: Vec::with_capacity(count),
         }
     }
 
@@ -185,6 +235,7 @@ impl Bricks {
         self.text.push(brick.text.clone());
         self.points.push(brick.points.clone());
         self.order.push(brick.order);
+        self.groups.push(brick.groups.clone());
     }
 
     /// subset_shapes
@@ -217,6 +268,7 @@ impl Bricks {
             // A stroke's line the preview paints too
             picked.points.push(self.points[i].clone());
             picked.order.push(self.order[i]);
+            picked.groups.push(self.groups[i].clone());
         }
 
         picked
@@ -246,6 +298,7 @@ impl Bricks {
             picked.text.push(self.text[i].clone());
             picked.points.push(self.points[i].clone());
             picked.order.push(self.order[i]);
+            picked.groups.push(self.groups[i].clone());
         }
 
         picked
@@ -272,4 +325,5 @@ pub struct Brick {
     pub text: String,
     pub points: Vec<u8>,
     pub order: u32,
+    pub groups: Vec<u32>,
 }

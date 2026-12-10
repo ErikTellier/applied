@@ -342,6 +342,7 @@ export function connectArrow(
     textSize: ARROW_TEXT_SIZE,
     labelAt: LABEL_MIDDLE,
     color: COLOR_INK,
+    groups: [],
   };
 }
 

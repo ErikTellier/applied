@@ -31,6 +31,7 @@ const STYLE = {
   points: '',
   // On top: the editor gives it the board's top and a step (docs/specs/stacking-order.md)
   order: ORDER_TOP,
+  groups: [],
 };
 
 // The pointer at a board point, the screen at the same place (zoom 100 %)

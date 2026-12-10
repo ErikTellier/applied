@@ -212,6 +212,15 @@ function ShellOverBoard({ engine }: { engine: BoardEngine }): ReactElement {
             keyboardBack();
           }}
           orderable={engine.stackable}
+          onGroup={(action) => {
+            if (action === 'group') {
+              engine.group();
+            } else {
+              engine.ungroup();
+            }
+
+            keyboardBack();
+          }}
           onDone={engine.focus}
         />
       )}

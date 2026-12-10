@@ -37,6 +37,7 @@ const anchored: ArrowFields = {
   textSize: 2,
   labelAt: 0.25,
   color: 6,
+  groups: [4, 90],
 };
 
 const free: ArrowFields = {
@@ -52,6 +53,7 @@ const free: ArrowFields = {
   textSize: ARROW_TEXT_SIZE,
   labelAt: LABEL_MIDDLE,
   color: 0,
+  groups: [],
 };
 
 // The path of the error a batch throws, or undefined when it passes
@@ -69,14 +71,25 @@ const refused = (changes: unknown): string | undefined => {
 };
 
 describe('the arrows snapshot', () => {
-  it('decodes the arrows encoded, 48 bytes an arrow, 8 a bend and the texts', () => {
+  it('decodes the arrows encoded, 48 bytes an arrow, 8 a bend, the texts and the groups', () => {
     const bytes = encodeArrows([3, 9, 11], [anchored, free, anchored]);
     const text = new TextEncoder().encode(anchored.text).byteLength;
+    const texts = ARROWS_HEADER_BYTES + 3 * ARROW_BYTES + 4 + 4 * BEND_BYTES + 2 * text;
 
-    expect(bytes.byteLength).toBe(
-      ARROWS_HEADER_BYTES + 3 * ARROW_BYTES + 4 + 4 * BEND_BYTES + 2 * text,
-    );
+    // The groups on the next multiple of 4: 4 offsets, then the two arrows' two groups each
+    expect(bytes.byteLength).toBe(Math.ceil(texts / 4) * 4 + 4 * 4 + 4 * 4);
     expect(decodeArrows(bytes)).toEqual({ ids: [3, 9, 11], arrows: [anchored, free, anchored] });
+  });
+
+  it('reads a snapshot of version 5 as arrows in no group', () => {
+    const plain = { ...anchored, groups: [] };
+    const bytes = encodeArrows([3], [plain]);
+    const text = new TextEncoder().encode(anchored.text).byteLength;
+    const v5 = bytes.slice(0, ARROWS_HEADER_BYTES + ARROW_BYTES + 4 + 2 * BEND_BYTES + text);
+    new DataView(v5.buffer).setUint32(4, 5, true);
+
+    expect(decodeArrows(v5)).toEqual({ ids: [3], arrows: [plain] });
+    expect(() => decodeArrows(bytes.slice(0, bytes.byteLength - 4))).toThrow(/wrong length/);
   });
 
   it('reads a snapshot of version 1, its offsets dropped', () => {

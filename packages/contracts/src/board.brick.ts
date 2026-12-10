@@ -128,6 +128,15 @@ export const ORDER_START = 2 ** 20;
 /** A create's order when it gives none: the top, chosen where the change is applied. */
 export const ORDER_TOP = -1;
 
+/**
+ * The deepest a brick or an arrow may lie in groups (docs/specs/groups.md): its `groups`, the ids
+ * of the groups holding it from the outermost to the innermost, hold this many at most.
+ */
+export const MAX_GROUP_DEPTH = 16;
+
+/** The highest id a group may have: the ids run from 1 to it (0 is none). */
+export const MAX_GROUP_ID = 2 ** 31 - 1;
+
 /** The longest text of a brick, in characters (code points). */
 export const MAX_TEXT_LENGTH = 500;
 
@@ -151,6 +160,8 @@ export const MAX_TEXT_LENGTH = 500;
  *   - points:        a stroke's points (board.stroke.ts), empty for any other shape
  *   - order:         its place in the board's stacking order, 0 to MAX_ORDER, the higher drawn
  *                    over (docs/specs/stacking-order.md)
+ *   - groups:        the ids of the groups holding it, from the outermost to the innermost, none
+ *                    for a brick in no group (docs/specs/groups.md)
  */
 export interface Bricks {
   readonly x: Float32Array<ArrayBuffer>;
@@ -168,10 +179,14 @@ export interface Bricks {
   readonly text: string[];
   readonly points: Uint8Array[];
   readonly order: Uint32Array<ArrayBuffer>;
+  readonly groups: (readonly number[])[];
 }
 
 // The points of a brick that is not a stroke, shared
 const NO_POINTS = new Uint8Array(0);
+
+/** The groups of a brick or an arrow in none, shared: never written to. */
+export const NO_GROUPS: readonly number[] = Object.freeze([]);
 
 /**
  * allocateBricks
@@ -201,5 +216,6 @@ export function allocateBricks(count: number): Bricks {
     text: Array.from({ length: count }, () => ''),
     points: Array.from({ length: count }, () => NO_POINTS),
     order: new Uint32Array(count),
+    groups: Array.from({ length: count }, () => NO_GROUPS),
   };
 }

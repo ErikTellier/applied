@@ -250,6 +250,33 @@ export async function postChanges(
 }
 
 /**
+ * reserveGroups
+ *
+ * Args:    count: how many group ids the page asks for, 1 to 256 (docs/specs/groups.md)
+ * Returns: the first of `count` ids handed out to this page alone, the next ones following it;
+ * throws when the API refuses or cannot be reached
+ */
+export async function reserveGroups(count: number): Promise<{ first: number; count: number }> {
+  const response = await fetch('/v1/board/groups', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ count }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`POST groups answered ${String(response.status)}`);
+  }
+
+  const body: unknown = await response.json();
+
+  if (!isRecord(body) || !isInteger(body['first']) || !isInteger(body['count'])) {
+    throw new Error('POST groups answered a body of another shape.');
+  }
+
+  return { first: body['first'], count: body['count'] };
+}
+
+/**
  * chunkUrl, arrowsUrl, previewUrl
  *
  * Args:    version: the board's; cx, cy: the chunk; rev: its revision, the arrows' or the preview's

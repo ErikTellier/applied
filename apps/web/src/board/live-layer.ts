@@ -12,7 +12,7 @@ import type { BrickFields } from '@applied/contracts/change';
 import { CHUNK_SIZE, letteringOf, shapeBytes, styleOf, styleParts } from '@applied/contracts/chunk';
 import { STROKE_HIGHLIGHTER, toBase64 } from '@applied/contracts/stroke';
 import { LIVE_INSTANCE_BYTES } from './board-bricks.js';
-import { textAt, type TextBlock } from './chunk-load.js';
+import { groupsAt, textAt, type GroupBlock, type TextBlock } from './chunk-load.js';
 import { chunkKey, FILL_OFFSET, INSTANCE_BYTES, letteringAt, shapeAt } from './gpu-layout.js';
 import { KIND_HIDDEN, setStrokeKind, type ChunkStrokes } from './stroke-shape.js';
 
@@ -29,7 +29,7 @@ const FIRST_CAPACITY = 64;
  * Usage:  a chunk on the GPU, as the live layer sees it: its instances (changed in place to hide
  * a brick), its bricks' ids, texts, strokes' points and orders in drawing order (by order, then
  * id; the last brick's order is the chunk's top), the bricks' indices by increasing id (byId,
- * for a search), and its strokes' strips (changed in place to hide a stroke).
+ * for a search), its strokes' strips (changed in place to hide a stroke) and its bricks' groups.
  */
 export interface BakedChunk {
   key: string;
@@ -42,6 +42,7 @@ export interface BakedChunk {
   strokes?: ChunkStrokes | undefined;
   order: Uint32Array;
   byId: Uint32Array;
+  groups?: GroupBlock | undefined;
 }
 
 /**
@@ -197,6 +198,7 @@ export class LiveLayer {
         handSized: handSized === 1,
         points: chunk.points ? toBase64(pointsAt(chunk.points, index)) : '',
         order: chunk.order[index] ?? 0,
+        groups: chunk.groups ? groupsAt(chunk.groups, index) : [],
       };
     }
 
@@ -285,6 +287,47 @@ export class LiveLayer {
     if (brick.id !== undefined) {
       this.byId.delete(brick.id);
     }
+  }
+
+  /**
+   * inGroup
+   *
+   * Args:    group: a group's id (docs/specs/groups.md)
+   * Returns: the keys of the bricks the page holds in it, at any depth: the live ones as they are
+   *          now, the baked ones of the loaded chunks that are not live
+   */
+  inGroup(group: number): string[] {
+    const keys: string[] = [];
+
+    for (const brick of this.bricks.values()) {
+      if (brick.fields?.groups.includes(group)) {
+        keys.push(brick.key);
+      }
+    }
+
+    for (const chunk of this.chunks.values()) {
+      const groups = chunk.groups;
+
+      // Most chunks hold no group: nothing to read
+      if (!groups || groups.ids.length === 0 || !groups.ids.includes(group)) {
+        continue;
+      }
+
+      for (let i = 0; i < chunk.ids.length; i++) {
+        const start = groups.offsets[i] ?? 0;
+        const end = groups.offsets[i + 1] ?? 0;
+
+        if (end > start && groups.ids.subarray(start, end).includes(group)) {
+          const id = chunk.ids[i] ?? 0;
+
+          if (!this.byId.has(id)) {
+            keys.push(keyOf(id));
+          }
+        }
+      }
+    }
+
+    return keys;
   }
 
   /**

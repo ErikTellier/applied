@@ -68,6 +68,11 @@ function chunkCase(name, cx, cy, count, seed, strokes = 0) {
     points: '',
     // Orders out of the ids' order, some shared (docs/specs/stacking-order.md)
     order: Math.floor(next() * count) * 2,
+    // One brick in four in groups, nested up to three deep (docs/specs/groups.md)
+    groups:
+      i % 4 === 1
+        ? Array.from({ length: 1 + (i % 3) }, (_, k) => 1 + ((i * 13 + k * 101) % 5000))
+        : [],
     id: 1 + i * 7,
   }));
 
@@ -109,6 +114,7 @@ function chunkCase(name, cx, cy, count, seed, strokes = 0) {
 
     bricks.text[i] = row.text;
     bricks.points[i] = Buffer.from(row.points, 'base64');
+    bricks.groups[i] = row.groups;
   });
   const ids = rows.map((row) => row.id);
 
@@ -157,6 +163,7 @@ function arrowsCase(name, count, seed) {
     textSize: i % 4,
     labelAt: Math.round(next() * 1000) / 1000,
     color: (i * 3) % 8,
+    groups: i % 3 === 1 ? [7 + i, 2_147_483_647 - i].slice(0, 1 + (i % 2)) : [],
   }));
   const ids = arrows.map((_, i) => 3 + i * 2);
 
@@ -297,6 +304,14 @@ const bodies = [
   update({ order: 2 ** 22 }),
   update({ order: 2.5 }),
   { changes: [{ op: 'create', ref: 'a', brick: { ...brick, order: 8 } }] },
+  update({ groups: [3, 70] }),
+  update({ groups: [] }),
+  update({ groups: [3, 3] }),
+  update({ groups: [0] }),
+  update({ groups: [2 ** 31] }),
+  update({ groups: Array.from({ length: 17 }, (_, i) => i + 1) }),
+  update({ groups: '3' }),
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, groups: [9] } }] },
   { changes: [{ op: 'move', id: 1 }] },
   { changes: [{ op: 'create', ref: 'a', brick: { ...brick, text: undefined } }] },
   { changes: [{ op: 'create', ref: '', brick }] },

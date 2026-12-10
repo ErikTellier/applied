@@ -67,6 +67,7 @@ import {
   RankRange,
 } from './hit-test.js';
 import { SQUARES_MIN_SCALE } from './levels.js';
+import { soleGroup, unitOf, within } from './groups.js';
 import type { Rect } from './rect.js';
 import {
   MAX_SNAP_NEIGHBOURS,
@@ -233,6 +234,9 @@ export interface SelectionEditor {
   labelOf?: (key: string) => Label | undefined;
   labelPlace?: (key: string, x: number, y: number) => number | undefined;
   expand?: (changes: EditChange[]) => EditChange[];
+  /** A member's groups, from the outermost, and a group's members (docs/specs/groups.md). */
+  groupsOf?: (key: string) => readonly number[];
+  inGroup?: (group: number) => string[];
   /** A step of the history opened and closed (docs/specs/undo-redo.md): the changes between
    * are undone as one. */
   begin?: () => void;
@@ -254,8 +258,9 @@ type Gesture =
       kind: 'move';
       press: Point;
       moved: boolean;
-      // What a release without moving does: the brick pressed selected alone, or taken out
-      click: { key: string; then: 'alone' | 'out' } | undefined;
+      // What a release without moving does: the object pressed (a brick, or a group's members)
+      // selected alone, or taken out
+      click: { keys: string[]; then: 'alone' | 'out' } | undefined;
       starts: Map<string, { x: number; y: number }>;
       // The arrows selected, as they were at the press
       arrows: Map<string, ArrowStart>;
@@ -317,6 +322,17 @@ type Gesture =
       key: string;
     }
   | {
+      // The group selected resized by its frame's handles: its members scaled about the opposite
+      // side or corner, from where they were at the press (docs/specs/groups.md, functionality 4)
+      kind: 'group-resize';
+      press: Point;
+      moved: boolean;
+      handle: Handle;
+      start: Rect;
+      bricks: Map<string, Rect>;
+      arrows: Map<string, ArrowStart>;
+    }
+  | {
       kind: 'resize';
       press: Point;
       moved: boolean;
@@ -366,7 +382,17 @@ export class Selection {
   /** The free text and the arrow a quick connect just made: the text closed empty, both go. */
   connected: { brick: string; arrow: string } | undefined;
 
+  /** The groups the selection is inside, from the outermost, entered by double clicks
+   * (docs/specs/groups.md, functionality 3): a click there picks the members' inner units. */
+  scope: readonly number[] = [];
+  /** The members of the group under the pointer, whose dashed outline is drawn; none when the
+   * brick hovered is in no group at the scope. */
+  hoverGroup: readonly string[] = [];
+
   private gesture: Gesture = { kind: 'none' };
+  // The group the selection is, and the version it was read at
+  private soleAt = -1;
+  private sole: number | undefined;
 
   constructor(
     private readonly source: HitSource,
@@ -452,6 +478,21 @@ export class Selection {
       return;
     }
 
+    const groupHandle = this.groupHandleAt(input);
+
+    if (groupHandle) {
+      this.gesture = {
+        kind: 'group-resize',
+        press: input.screen,
+        moved: false,
+        ...groupHandle,
+        ...this.resizeStarts(),
+      };
+      this.editor.begin?.();
+      this.setHovered(undefined);
+      return;
+    }
+
     // An arrow's line first, then the brick under it
     const hit =
       this.editor.arrowAt?.(input.board.x, input.board.y, ARROW_REACH_PX / input.scale) ??
@@ -466,6 +507,11 @@ export class Selection {
     }
 
     if (hit === undefined) {
+      // A press outside goes back out of the groups entered
+      if (!input.shift) {
+        this.scope = [];
+      }
+
       this.gesture = {
         kind: 'rect',
         press: input.screen,
@@ -478,16 +524,18 @@ export class Selection {
       return;
     }
 
-    let click: { key: string; then: 'alone' | 'out' } | undefined;
+    let click: { keys: string[]; then: 'alone' | 'out' } | undefined;
+    // The object pressed: the member's group at the scope, all its members
+    const keys = this.unitKeys(hit);
 
     if (this.selected.has(hit)) {
-      click = { key: hit, then: input.shift ? 'out' : 'alone' };
+      click = { keys, then: input.shift ? 'out' : 'alone' };
     } else {
       if (!input.shift) {
         this.selected.clear();
       }
 
-      this.add([hit]);
+      this.add(keys);
     }
 
     const { starts, arrows } = this.moveStarts();
@@ -537,6 +585,14 @@ export class Selection {
       } else if (gesture.kind === 'resize') {
         gesture.lines = this.neighbours(input.view, new Set([gesture.key]));
       }
+    }
+
+    if (gesture.kind === 'group-resize') {
+      const dx = (input.screen.x - gesture.press.x) / input.scale;
+      const dy = (input.screen.y - gesture.press.y) / input.scale;
+      this.cursor = `${gesture.handle}-resize`;
+      this.scaleGroup(gesture, resized(gesture.start, gesture.handle, dx, dy, input.shift));
+      return;
     }
 
     const dx = (input.screen.x - gesture.press.x) / input.scale;
@@ -646,6 +702,7 @@ export class Selection {
       gesture.kind === 'curve-point' ||
       gesture.kind === 'move' ||
       gesture.kind === 'resize' ||
+      gesture.kind === 'group-resize' ||
       gesture.kind === 'arrow-end' ||
       gesture.kind === 'arrow-segment' ||
       gesture.kind === 'label'
@@ -664,18 +721,33 @@ export class Selection {
         }
 
         const rect = rectOf(gesture.from, input.board);
-        const within = bricksWithin(this.source, rect);
-        this.add(within.map((hit) => hit.key));
-        this.add(this.editor.arrowsWithin?.(rect) ?? []);
+        const met = [
+          ...bricksWithin(this.source, rect).map((hit) => hit.key),
+          ...(this.editor.arrowsWithin?.(rect) ?? []),
+        ];
+        // A group met takes all its members (docs/specs/groups.md, functionality 2)
+        const taken = new Set<string>();
+
+        for (const key of met) {
+          if (!taken.has(key)) {
+            for (const member of this.unitKeys(key)) {
+              taken.add(member);
+            }
+          }
+        }
+
+        this.add([...taken]);
       } else if (!gesture.shift) {
         this.selected.clear();
       }
     } else if (gesture.kind === 'move' && !gesture.moved && gesture.click) {
       if (gesture.click.then === 'out') {
-        this.selected.delete(gesture.click.key);
+        for (const key of gesture.click.keys) {
+          this.selected.delete(key);
+        }
       } else {
         this.selected.clear();
-        this.selected.add(gesture.click.key);
+        this.add(gesture.click.keys);
       }
     }
 
@@ -704,6 +776,22 @@ export class Selection {
       return;
     }
 
+    // A member of a group at the scope: inside that group, its member there selected
+    // (docs/specs/groups.md, functionality 3); the text opens once the member is alone
+    const groups = this.editor.groupsOf?.(key) ?? [];
+
+    if (!within(groups, this.scope)) {
+      this.scope = [];
+    }
+
+    if (unitOf(groups, this.scope) !== undefined) {
+      this.scope = groups.slice(0, this.scope.length + 1);
+      this.selected.clear();
+      this.add(this.unitKeys(key));
+      this.changed();
+      return;
+    }
+
     this.selected.clear();
     this.selected.add(key);
     this.open(key);
@@ -724,10 +812,12 @@ export class Selection {
   /**
    * selectOnly
    *
-   * Args:    keys: bricks, those of a duplicate (docs/specs/inspector.md, Key functionality 6)
+   * Args:    keys: bricks, those of a duplicate (docs/specs/inspector.md, Key functionality 6);
+   *          keepScope: whether the selection stays inside the groups it is in (a group made or
+   *          undone there, docs/specs/groups.md)
    * Purpose: they become the selection, alone; the open text closed
    */
-  selectOnly(keys: string[]): void {
+  selectOnly(keys: string[], keepScope = false): void {
     this.close();
 
     if (this.gesture.kind === 'move' || this.gesture.kind === 'resize') {
@@ -735,6 +825,11 @@ export class Selection {
     }
 
     this.gesture = { kind: 'none' };
+
+    if (!keepScope) {
+      this.scope = [];
+    }
+
     this.selected.clear();
     this.add(keys);
     this.changed();
@@ -1025,6 +1120,17 @@ export class Selection {
     }
 
     if (key === 'Escape') {
+      // Inside a group: back out of it, the group selected
+      const inner = this.scope[this.scope.length - 1];
+
+      if (inner !== undefined) {
+        this.scope = this.scope.slice(0, -1);
+        this.selected.clear();
+        this.add(this.editor.inGroup?.(inner) ?? []);
+        this.changed();
+        return true;
+      }
+
       if (this.selected.size === 0) {
         return false;
       }
@@ -1139,47 +1245,14 @@ export class Selection {
       return undefined;
     }
 
-    // The frame's edges on the screen, from the pointer
-    const toScreenX = (x: number): number => input.screen.x + (x - input.board.x) * input.scale;
-    const toScreenY = (y: number): number => input.screen.y + (y - input.board.y) * input.scale;
-    const left = toScreenX(fields.x) - FRAME_OFFSET_PX;
-    const right = toScreenX(fields.x + fields.width) + FRAME_OFFSET_PX;
-    const top = toScreenY(fields.y) - FRAME_OFFSET_PX;
-    const bottom = toScreenY(fields.y + fields.height) + FRAME_OFFSET_PX;
-
-    const x = input.screen.x;
-    const y = input.screen.y;
-    const nearX = (at: number): boolean => Math.abs(x - at) <= HANDLE_REACH_PX;
-    const nearY = (at: number): boolean => Math.abs(y - at) <= HANDLE_REACH_PX;
-    const alongX = x > left && x < right;
-    const alongY = y > top && y < bottom;
-    // A corner where both of its sides are in reach (selection-frame.md, Key functionality 3);
-    // otherwise a side anywhere between its corners
-    const vertical = nearY(top) ? 'n' : nearY(bottom) ? 's' : '';
-    const horizontal = nearX(left) ? 'w' : nearX(right) ? 'e' : '';
-    const handle: Handle | undefined =
-      vertical && horizontal
-        ? (`${vertical}${horizontal}` as Handle)
-        : vertical && alongX
-          ? vertical
-          : horizontal && alongY
-            ? horizontal
-            : undefined;
-
-    if (handle) {
-      return {
-        key,
-        handle,
-        start: {
-          minX: fields.x,
-          minY: fields.y,
-          maxX: fields.x + fields.width,
-          maxY: fields.y + fields.height,
-        },
-      };
-    }
-
-    return undefined;
+    const start = {
+      minX: fields.x,
+      minY: fields.y,
+      maxX: fields.x + fields.width,
+      maxY: fields.y + fields.height,
+    };
+    const handle = handleOn(start, input);
+    return handle ? { key, handle, start } : undefined;
   }
 
   // The hover and the cursor where the pointer is, no gesture under way
@@ -1646,6 +1719,147 @@ export class Selection {
     return guides;
   }
 
+  /**
+   * group
+   *
+   * Returns: the group the selection is, at the scope (all its members, and only them), if it is
+   * one (docs/specs/groups.md): Ctrl+Shift+G undoes it, its frame has handles
+   */
+  get group(): number | undefined {
+    if (this.soleAt !== this.version) {
+      this.soleAt = this.version;
+      const editor = this.editor;
+      this.sole =
+        editor.groupsOf && this.selected.size > 0
+          ? soleGroup(
+              [...this.selected].map((key) => editor.groupsOf?.(key) ?? []),
+              this.scope,
+            )
+          : undefined;
+    }
+
+    return this.sole;
+  }
+
+  /**
+   * groupFrame
+   *
+   * Returns: the common frame of the group selected's bricks, as they are now, if the selection
+   *          is a group holding some
+   */
+  groupFrame(): Rect | undefined {
+    return this.group === undefined ? undefined : this.boxOf([...this.selected]);
+  }
+
+  /**
+   * groupHandleAt
+   *
+   * Args:    input: a pointer's place
+   * Returns: the handle of the group selected's frame within reach of the pointer, and the frame
+   */
+  groupHandleAt(input: PointerInput): { handle: Handle; start: Rect } | undefined {
+    if (input.scale < SQUARES_MIN_SCALE || this.editing !== undefined) {
+      return undefined;
+    }
+
+    const frame = this.groupFrame();
+    const handle = frame ? handleOn(frame, input) : undefined;
+    return frame && handle ? { handle, start: frame } : undefined;
+  }
+
+  // The keys a press on a member takes: its group's members at the scope (the scope left when
+  // the member lies outside it), or the member alone
+  private unitKeys(key: string): string[] {
+    const groups = this.editor.groupsOf?.(key) ?? [];
+
+    if (!within(groups, this.scope)) {
+      this.scope = [];
+    }
+
+    const unit = unitOf(groups, this.scope);
+    const members = unit === undefined ? undefined : this.editor.inGroup?.(unit);
+    return members && members.length > 0 ? members : [key];
+  }
+
+  // Where a group's resize starts from: its bricks' rectangles and its arrows, as they are now
+  private resizeStarts(): { bricks: Map<string, Rect>; arrows: Map<string, ArrowStart> } {
+    const bricks = new Map<string, Rect>();
+    const arrows = new Map<string, ArrowStart>();
+
+    for (const key of this.selected) {
+      if (isArrowKey(key)) {
+        const arrow = this.editor.arrowOf?.(key);
+
+        if (arrow) {
+          arrows.set(key, { fields: arrow });
+        }
+
+        continue;
+      }
+
+      const fields = this.editor.fieldsOf(key);
+
+      if (fields) {
+        bricks.set(key, {
+          minX: fields.x,
+          minY: fields.y,
+          maxX: fields.x + fields.width,
+          maxY: fields.y + fields.height,
+        });
+      }
+    }
+
+    return { bricks, arrows };
+  }
+
+  // The group's members scaled from their places at the press so that its frame becomes `next`:
+  // each brick's sides kept in proportion, the arrows' free ends and points too (an end anchored
+  // follows its brick); the texts' sizes kept
+  private scaleGroup(
+    gesture: Extract<Gesture, { kind: 'group-resize' }>,
+    next: { x: number; y: number; width: number; height: number },
+  ): void {
+    const from = gesture.start;
+    const sx = next.width / Math.max(from.maxX - from.minX, 1e-9);
+    const sy = next.height / Math.max(from.maxY - from.minY, 1e-9);
+    const x = (at: number): number => next.x + (at - from.minX) * sx;
+    const y = (at: number): number => next.y + (at - from.minY) * sy;
+    const changes: EditChange[] = [];
+
+    for (const [key, r] of gesture.bricks) {
+      changes.push({
+        op: 'update',
+        id: target(key),
+        fields: {
+          x: x(r.minX),
+          y: y(r.minY),
+          width: Math.max(1, (r.maxX - r.minX) * sx),
+          height: Math.max(1, (r.maxY - r.minY) * sy),
+          handSized: true,
+        },
+      });
+    }
+
+    for (const [key, { fields }] of gesture.arrows) {
+      const end = (e: PageArrow['start']): PageArrow['start'] =>
+        e.brick === null ? { ...e, x: x(e.x), y: y(e.y) } : e;
+
+      changes.push({
+        op: 'update',
+        kind: 'arrow',
+        id: arrowTarget(key),
+        fields: {
+          start: end(fields.start),
+          end: end(fields.end),
+          bends: fields.bends.map((at, k) => (k % 2 === 0 ? x(at) : y(at))),
+        },
+      });
+    }
+
+    this.editor.apply(changes);
+    this.changed();
+  }
+
   // The common frame of these bricks, as they are now
   private boxOf(keys: string[]): Rect | undefined {
     let box: Rect | undefined;
@@ -1704,8 +1918,16 @@ export class Selection {
   private setHovered(key: string | undefined): void {
     if (this.hovered !== key) {
       this.hovered = key;
+      this.hoverGroup = key === undefined ? [] : this.hoverMembers(key);
       this.changed();
     }
+  }
+
+  // The members of the group a member hovered stands for at the scope, none for a member alone
+  private hoverMembers(key: string): readonly string[] {
+    const groups = this.editor.groupsOf?.(key) ?? [];
+    const unit = unitOf(groups, within(groups, this.scope) ? this.scope : []);
+    return unit === undefined ? [] : (this.editor.inGroup?.(unit) ?? []);
   }
 
   private setConnecting(key: string | undefined, side: number): void {
@@ -1724,6 +1946,42 @@ export class Selection {
     this.version += 1;
     this.onChange();
   }
+}
+
+/**
+ * handleOn
+ *
+ * Args:    frame: a rectangle of the board (a brick's, a group's); input: a pointer's place
+ * Returns: the corner handle or the side of the frame drawn around it within HANDLE_REACH_PX of
+ *          the pointer (a corner first), if any
+ */
+export function handleOn(frame: Rect, input: PointerInput): Handle | undefined {
+  // The frame's edges on the screen, from the pointer
+  const toScreenX = (x: number): number => input.screen.x + (x - input.board.x) * input.scale;
+  const toScreenY = (y: number): number => input.screen.y + (y - input.board.y) * input.scale;
+  const left = toScreenX(frame.minX) - FRAME_OFFSET_PX;
+  const right = toScreenX(frame.maxX) + FRAME_OFFSET_PX;
+  const top = toScreenY(frame.minY) - FRAME_OFFSET_PX;
+  const bottom = toScreenY(frame.maxY) + FRAME_OFFSET_PX;
+
+  const x = input.screen.x;
+  const y = input.screen.y;
+  const nearX = (at: number): boolean => Math.abs(x - at) <= HANDLE_REACH_PX;
+  const nearY = (at: number): boolean => Math.abs(y - at) <= HANDLE_REACH_PX;
+  const alongX = x > left && x < right;
+  const alongY = y > top && y < bottom;
+  // A corner where both of its sides are in reach (selection-frame.md, Key functionality 3);
+  // otherwise a side anywhere between its corners
+  const vertical = nearY(top) ? 'n' : nearY(bottom) ? 's' : '';
+  const horizontal = nearX(left) ? 'w' : nearX(right) ? 'e' : '';
+
+  return vertical && horizontal
+    ? (`${vertical}${horizontal}` as Handle)
+    : vertical && alongX
+      ? vertical
+      : horizontal && alongY
+        ? horizontal
+        : undefined;
 }
 
 /**

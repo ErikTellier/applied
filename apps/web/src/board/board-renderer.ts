@@ -1385,6 +1385,7 @@ export class BoardRenderer {
         strokes: next.chunk.strokes,
         order,
         byId,
+        groups: next.chunk.groups,
       });
       // The arrows anchored to its bricks routed from them
       this.editor.arrows.bricksArrived(next.place.cx, next.place.cy, ids, instances);

@@ -68,6 +68,12 @@ import { GUIDE_COLOR, type Guide } from './snap.js';
 // The design's colours
 const SELECTED: Rgba = { color: 0x2563eb, alpha: 1 };
 const HALO: Rgba = { color: 0xbfd3fb, alpha: 1 };
+// A group's outline (docs/specs/groups.md): dashed, in the accent; lighter while inside it
+const GROUP_LINE: Rgba = { color: SELECTED.color, alpha: 0.9 };
+const GROUP_INSIDE: Rgba = { color: SELECTED.color, alpha: 0.35 };
+// Its gap outside its members' frame, and its dashes and their gaps, in CSS pixels
+const GROUP_GAP_PX = 6;
+const DASH_PX = 4;
 const WHITE = 0xffffff;
 const WHITE_FILL: Rgba = { color: WHITE, alpha: 1 };
 const GUIDE: Rgba = { color: GUIDE_COLOR, alpha: 1 };
@@ -98,6 +104,8 @@ export interface OverlayBricks {
   ) => { route: Float64Array; count: number; fields: PageArrow } | undefined;
   readonly arrowEdits?: number;
   labelOf?: (key: string) => Label | undefined;
+  /** A group's members (docs/specs/groups.md), for its outline. */
+  inGroup?: (group: number) => string[];
 }
 
 // An anchor's disc, and an arrow's end's, in CSS pixels
@@ -255,9 +263,27 @@ export class SelectionOverlay {
       const rect = { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
       const frame = frameOutline(rect, ratio);
       frames.rounded(frame.box, frame.radius, frame.line, SELECTED, NONE);
+
+      // A group selected alone: the handles of its frame (docs/specs/groups.md, functionality 4)
+      if (detailed && selection.group !== undefined && !selection.busy) {
+        this.drawHandles(rect);
+      }
     }
 
     frames.end();
+
+    // The group under the pointer, and the one the selection is inside: dashed outlines
+    if (detailed) {
+      const inner = selection.scope[selection.scope.length - 1];
+
+      if (inner !== undefined && bricks.inGroup) {
+        this.groupOutline(bricks.inGroup(inner), bricks, view, viewport, GROUP_INSIDE);
+      }
+
+      if (!selection.busy && selection.hoverGroup.length > 0) {
+        this.groupOutline(selection.hoverGroup, bricks, view, viewport, GROUP_LINE);
+      }
+    }
 
     // The halo: HALO_PX around the hovered brick, over its frame, under its handles
     const hovered =
@@ -426,6 +452,80 @@ export class SelectionOverlay {
     }
 
     g.end();
+  }
+
+  // A group's outline: dashes along the frame around its bricks, GROUP_GAP_PX outside it
+  private groupOutline(
+    keys: readonly string[],
+    bricks: OverlayBricks,
+    view: View,
+    viewport: Viewport,
+    stroke: Rgba,
+  ): void {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+
+    for (const key of keys) {
+      const fields = isArrowKey(key) ? undefined : bricks.fieldsOf(key);
+
+      if (fields) {
+        minX = Math.min(minX, fields.x);
+        minY = Math.min(minY, fields.y);
+        maxX = Math.max(maxX, fields.x + fields.width);
+        maxY = Math.max(maxY, fields.y + fields.height);
+      }
+    }
+
+    if (minX > maxX) {
+      return;
+    }
+
+    const ratio = this.ratio;
+    const topLeft = boardToScreen(view, viewport, { x: minX, y: minY });
+    const x0 = (topLeft.x - GROUP_GAP_PX) * ratio;
+    const y0 = (topLeft.y - GROUP_GAP_PX) * ratio;
+    const x1 = (topLeft.x + (maxX - minX) * view.scale + GROUP_GAP_PX) * ratio;
+    const y1 = (topLeft.y + (maxY - minY) * view.scale + GROUP_GAP_PX) * ratio;
+    const line = lineWidth(THIN_LINE_PX, ratio);
+    const dash = DASH_PX * ratio;
+    const sides = [
+      [x0, y0, x1, y0],
+      [x1, y0, x1, y1],
+      [x1, y1, x0, y1],
+      [x0, y1, x0, y0],
+    ];
+
+    // Only the dashes on the screen, from a whole dash and gap so they stay put as the view pans
+    const width = viewport.width * ratio + dash;
+    const height = viewport.height * ratio + dash;
+
+    for (const [ax = 0, ay = 0, bx = 0, by = 0] of sides) {
+      const length = Math.hypot(bx - ax, by - ay);
+      const ux = Math.sign(bx - ax);
+      const uy = Math.sign(by - ay);
+      const across = ux === 0 ? ax : ay;
+      const along = ux === 0 ? ay : ax;
+      const step = ux === 0 ? uy : ux;
+      const end = ux === 0 ? height : width;
+
+      if (length === 0 || across < -dash || across > (ux === 0 ? width : height)) {
+        continue;
+      }
+
+      const first = step > 0 ? -dash - along : along - end;
+      const last = Math.min(length, step > 0 ? end - along : along + dash);
+
+      for (
+        let at = Math.max(0, Math.floor(first / (dash * 2)) * dash * 2);
+        at < last;
+        at += dash * 2
+      ) {
+        const to = Math.min(at + dash, length);
+        this.shapes.segment([ax + ux * at, ay + uy * at, ax + ux * to, ay + uy * to], line, stroke);
+      }
+    }
   }
 
   // An arrow selected: a disc at each end, filled when anchored, white when free

@@ -243,6 +243,7 @@ function IconButton({
  *   - onDuplicate, onDelete: the actions pressed
  *   - onOrder: a command of the Order menu chosen; orderable: which would change something,
  *              read when the menu opens
+ *   - onGroup: Group or Ungroup pressed (docs/specs/groups.md)
  *   - onDone: Escape pressed, the keyboard to give back to the board
  *
  * Returns: the card
@@ -254,6 +255,7 @@ export function Inspector({
   onDelete,
   onOrder,
   orderable,
+  onGroup = () => undefined,
   onDone,
 }: {
   state: ShownInspector;
@@ -262,8 +264,10 @@ export function Inspector({
   onDelete: () => void;
   onOrder: (command: StackCommand) => void;
   orderable: () => Record<StackCommand, boolean>;
+  onGroup?: (action: 'group' | 'ungroup') => void;
   onDone: () => void;
 }): ReactElement {
+  const grouping = 'grouping' in state ? state.grouping : undefined;
   const set = (property: InspectorProperty, value: number | boolean) => () => {
     onEdit(property, value);
   };
@@ -285,18 +289,37 @@ export function Inspector({
         event.preventDefault();
       }}
     >
-      {!('kind' in state) ? (
-        <BrickSections state={state} set={set} />
-      ) : state.kind === 'arrows' ? (
-        <ArrowSections state={state} set={set} />
-      ) : (
-        <PencilSections state={state} set={set} />
+      {/* A group (docs/specs/groups.md): "Group" and the count of what it holds over the rows
+          its members share, in place of their own head */}
+      {grouping === 'ungroup' && (
+        <Head name="Group" kind={'groupSummary' in state ? (state.groupSummary ?? '') : ''} />
       )}
+      <div className={grouping === 'ungroup' ? 'inspector-grouped' : 'inspector-sections'}>
+        {!('kind' in state) ? (
+          <BrickSections state={state} set={set} />
+        ) : state.kind === 'arrows' ? (
+          <ArrowSections state={state} set={set} />
+        ) : (
+          <PencilSections state={state} set={set} />
+        )}
+      </div>
 
       {/* The Pencil's settings act on its next line, not on a selection */}
       {!('kind' in state && state.kind === 'pencil') && (
         <>
           <div aria-hidden="true" className="inspector-line" />
+          {grouping && (
+            <button
+              type="button"
+              className="inspector-group"
+              onClick={() => {
+                onGroup(grouping);
+              }}
+            >
+              <span>{grouping === 'group' ? 'Group' : 'Ungroup'}</span>
+              <kbd>{grouping === 'group' ? 'Ctrl+G' : 'Ctrl+Shift+G'}</kbd>
+            </button>
+          )}
           <div className="inspector-actions">
             <IconButton label="Duplicate (Ctrl+D)" icon={<DuplicateIcon />} press={onDuplicate} />
             <button

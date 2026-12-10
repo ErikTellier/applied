@@ -74,6 +74,8 @@ const FIELDS: readonly (keyof BrickFields)[] = [
   'points',
   // The stacking order (docs/specs/stacking-order.md): undone and redone as any other field
   'order',
+  // The groups (docs/specs/groups.md): Ctrl+G and Ctrl+Shift+G are undone as any other change
+  'groups',
 ];
 
 const ARROW_FIELDS: readonly (keyof PageArrow)[] = [
@@ -89,6 +91,7 @@ const ARROW_FIELDS: readonly (keyof PageArrow)[] = [
   'textSize',
   'labelAt',
   'color',
+  'groups',
 ];
 
 const isArrow = (state: State): state is PageArrow => 'start' in state;
@@ -98,9 +101,14 @@ const sameState = (a: State | null, b: State | null): boolean =>
     ? a === b
     : isArrow(a) || isArrow(b)
       ? sameArrow(a as PageArrow, b as PageArrow)
-      : FIELDS.every((field) => a[field] === b[field]);
+      : FIELDS.every((field) => sameField(a[field], b[field]));
 
 const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+// A brick's field: a value, or a list (its groups) compared by what it holds
+function sameField(a: unknown, b: unknown): boolean {
+  return a === b || (Array.isArray(a) && Array.isArray(b) && sameValue(a, b));
+}
 
 /**
  * History
@@ -164,6 +172,14 @@ export class History implements SelectionEditor {
 
   arrowsAnchoredTo(key: string): string[] {
     return this.editor.arrowsAnchoredTo?.(key) ?? [];
+  }
+
+  groupsOf(key: string): readonly number[] {
+    return this.editor.groupsOf?.(key) ?? [];
+  }
+
+  inGroup(group: number): string[] {
+    return this.editor.inGroup?.(group) ?? [];
   }
 
   labelOf(key: string): Label | undefined {
@@ -339,7 +355,7 @@ export class History implements SelectionEditor {
         const fields: Partial<BrickFields> = {};
 
         for (const field of FIELDS) {
-          if (left[field] !== goal[field] && now[field] !== goal[field]) {
+          if (!sameField(left[field], goal[field]) && !sameField(now[field], goal[field])) {
             Object.assign(fields, { [field]: goal[field] });
           }
         }

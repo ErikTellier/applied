@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use applied_contracts::brick::Bricks;
+use applied_contracts::brick::{Bricks, groups_from_blob};
 use applied_contracts::chunk::{CHUNK_CELLS, chunk_of};
 use applied_contracts::numbers::f32_stored;
 use rusqlite::{Connection, TransactionBehavior, params};
@@ -225,7 +225,7 @@ fn bricks_in_chunk(
     cy: i64,
 ) -> Result<(Vec<u64>, Bricks), DbError> {
     let mut statement = connection.prepare_cached(
-        "SELECT id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord FROM brick
+        "SELECT id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups FROM brick
          WHERE cell_y BETWEEN ?2 AND ?2 + ?3 - 1 AND cell_x BETWEEN ?1 AND ?1 + ?3 - 1 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![cx * CHUNK_CELLS, cy * CHUNK_CELLS, CHUNK_CELLS])?;
@@ -249,6 +249,9 @@ fn bricks_in_chunk(
         bricks.align.push(row.get(13)?);
         bricks.points.push(row.get(14)?);
         bricks.order.push(row.get(15)?);
+        bricks
+            .groups
+            .push(groups_from_blob(&row.get::<_, Vec<u8>>(16)?));
     }
 
     Ok((ids, bricks))
@@ -387,6 +390,8 @@ fn preview_bricks_around(
             (text_size, title, points),
         );
         bricks.order.push(order);
+        // The preview draws no group
+        bricks.groups.push(Vec::new());
     }
 
     Ok(bricks)
@@ -410,6 +415,7 @@ fn all_preview_bricks(connection: &Connection) -> Result<Bricks, DbError> {
             (row.get(7)?, row.get(8)?, row.get(9)?),
         );
         bricks.order.push(row.get(10)?);
+        bricks.groups.push(Vec::new());
     }
 
     Ok(bricks)

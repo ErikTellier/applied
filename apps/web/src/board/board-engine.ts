@@ -45,8 +45,14 @@ import { pickedArrowOf, type PickedArrow } from './arrow-copies.js';
 import { pastedText, pastedWith, readClipboard, toClipboard } from './clipboard.js';
 import { MAX_SELECTED } from './hit-test.js';
 import type { History } from './history.js';
-import { InspectorStore, arrowInspectorStateOf, inspectorStateOf } from './inspector-state.js';
-import { isArrowKey } from './arrows.js';
+import {
+  InspectorStore,
+  arrowInspectorStateOf,
+  groupSummary,
+  inspectorStateOf,
+  type GroupingState,
+} from './inspector-state.js';
+import { arrowTarget, isArrowKey } from './arrows.js';
 import {
   droppedPlace,
   handleCentre,
@@ -58,7 +64,9 @@ import { stackOrders, type StackCommand, type Stacked } from './stacking.js';
 import { saveStateOf, ShellStore, zoomPercent, type Tool } from './shell-store.js';
 import type { Pencil } from './pencil.js';
 import type { RawPoint } from './stroke-shape.js';
-import { saveTitle, type BoardDescription } from '../api/client.js';
+import { reserveGroups, saveTitle, type BoardDescription } from '../api/client.js';
+import { GroupIds } from './group-ids.js';
+import { grouped, remapped, ungrouped, unitsOf } from './groups.js';
 
 /** How much − and + zoom, a press. */
 export const ZOOM_STEP = 1.25;
@@ -162,6 +170,9 @@ export interface BoardEngine {
   duplicate: () => void;
   stack: (command: StackCommand) => void;
   stackable: () => Record<StackCommand, boolean>;
+  /** Ctrl+G and Ctrl+Shift+G (docs/specs/groups.md). */
+  group: () => void;
+  ungroup: () => void;
   removeSelected: () => void;
   undo: () => void;
   redo: () => void;
@@ -215,6 +226,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   let savedTitle = board.title;
   let renaming = false;
   const inspector = new InspectorStore();
+  // The group ids this page hands out, a block reserved ahead (docs/specs/groups.md)
+  const groupIds = new GroupIds(reserveGroups);
+  void groupIds.ready().catch(() => undefined);
 
   // The bricks selected, with their fields
   const picked = (keys: Iterable<string> = selection.selected): Picked[] => {
@@ -273,13 +287,135 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     const bricks = picked();
-    inspector.set(
+    const shown =
       bricks.length > 0
         ? inspectorStateOf(
             bricks.map((brick) => brick.fields),
             pickedArrows().map((arrow) => arrow.fields),
           )
-        : arrowInspectorStateOf(pickedArrows().map((arrow) => arrow.fields)),
+        : arrowInspectorStateOf(pickedArrows().map((arrow) => arrow.fields));
+    inspector.set(shown && { ...shown, ...grouping(bricks) });
+  };
+
+  // What the inspector shows of groups: Ungroup and the count of what it holds for a group,
+  // Group for several objects, nothing otherwise
+  const grouping = (bricks: Picked[]): GroupingState => {
+    if (selection.group !== undefined) {
+      const strokes = bricks.filter((brick) => brick.fields.shape === SHAPE_STROKE).length;
+      const arrows = [...selection.selected].filter((key) => isArrowKey(key)).length;
+
+      return {
+        grouping: 'ungroup',
+        groupSummary: groupSummary(bricks.length - strokes, strokes, arrows),
+      };
+    }
+
+    const paths = [...selection.selected].map((key) => editor.groupsOf(key));
+    return unitsOf(paths, selection.scope) >= 2 ? { grouping: 'group' } : {};
+  };
+
+  // The changes giving the objects selected these groups, those whose groups change
+  const regroup = (keys: string[], before: (readonly number[])[], after: number[][]) =>
+    keys.flatMap((key, i): EditChange[] =>
+      JSON.stringify(before[i]) === JSON.stringify(after[i])
+        ? []
+        : isArrowKey(key)
+          ? [
+              {
+                op: 'update',
+                kind: 'arrow',
+                id: arrowTarget(key),
+                fields: { groups: after[i] ?? [] },
+              },
+            ]
+          : [{ op: 'update', id: target(key), fields: { groups: after[i] ?? [] } }],
+    );
+
+  // Ctrl+G: the objects selected made one group, below the groups the selection is inside, one
+  // step; the selection then that group. Waits for an id when none is reserved yet
+  const group = (): void => {
+    if (shell.get().tool !== 'select' || selection.busy) {
+      return;
+    }
+
+    const keys = [...selection.selected];
+    const paths = keys.map((key) => editor.groupsOf(key));
+
+    if (unitsOf(paths, selection.scope) < 2) {
+      return;
+    }
+
+    const id = groupIds.take();
+
+    if (id === undefined) {
+      void groupIds.ready().then(group, () => undefined);
+      return;
+    }
+
+    const next = grouped(paths, selection.scope, id);
+
+    if (!next) {
+      return;
+    }
+
+    selection.close();
+
+    try {
+      history.apply(regroup(keys, paths, next));
+    } catch {
+      // A member no longer on the page: nothing grouped
+      return;
+    }
+
+    selection.selectOnly(keys, true);
+  };
+
+  // Ctrl+Shift+G: the groups selected undone, what each held selected, one step
+  const ungroup = (): void => {
+    if (shell.get().tool !== 'select' || selection.busy) {
+      return;
+    }
+
+    const keys = [...selection.selected];
+    const paths = keys.map((key) => editor.groupsOf(key));
+    const next = ungrouped(paths, selection.scope);
+
+    if (!next) {
+      return;
+    }
+
+    selection.close();
+
+    try {
+      history.apply(regroup(keys, paths, next));
+    } catch {
+      return;
+    }
+
+    selection.selectOnly(keys, true);
+  };
+
+  // Copies made with new groups: the groups copied given ids of their own, so the copies are not
+  // members of the originals' (docs/specs/groups.md); without enough ids reserved, in none
+  const freshGroups = <T extends EditChange & { op: 'create' }>(made: T[]): T[] => {
+    const paths = made.map((change) => ('kind' in change ? change.arrow : change.brick).groups);
+    const old = new Set(paths.flat());
+
+    if (old.size === 0) {
+      return made;
+    }
+
+    const enough = groupIds.left >= old.size;
+    const next = enough ? remapped(paths, () => groupIds.take() ?? 0) : paths.map(() => []);
+
+    if (!enough) {
+      void groupIds.ready().catch(() => undefined);
+    }
+
+    return made.map((change, i) =>
+      'kind' in change
+        ? { ...change, arrow: { ...change.arrow, groups: next[i] ?? [] } }
+        : { ...change, brick: { ...change.brick, groups: next[i] ?? [] } },
     );
   };
 
@@ -426,7 +562,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     try {
-      history.apply([...copies, ...arrows]);
+      history.apply(freshGroups<EditChange & { op: 'create' }>([...copies, ...arrows]));
     } catch {
       // Out of the board's extent: nothing copied
       return;
@@ -559,6 +695,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     const { color } = pencil.settings;
+    // A long line's pieces made one group (docs/specs/groups.md, functionality 7), when an id is
+    // reserved
+    const id = strokes.length > 1 ? groupIds.take() : undefined;
+    const groups = id === undefined ? [] : [id];
 
     try {
       history.apply(
@@ -581,6 +721,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
             handSized: false,
             points: toBase64(stroke.points),
             order: ORDER_TOP,
+            groups,
           },
         })),
       );
@@ -845,7 +986,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         )
       : undefined;
     const changes: (EditChange & { op: 'create' })[] = made
-      ? [...made.bricks, ...made.arrows]
+      ? freshGroups<EditChange & { op: 'create' }>([...made.bricks, ...made.arrows])
       : [pastedText(text, at, nextRef, renderer.measure)].flatMap((one) => (one ? [one] : []));
 
     if (changes.length === 0) {
@@ -888,6 +1029,17 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
       if (up || down) {
         stack(up ? (pressed.shift ? 'front' : 'forward') : pressed.shift ? 'back' : 'backward');
+        return true;
+      }
+
+      // Ctrl+G and Ctrl+Shift+G: a group made and undone (docs/specs/groups.md)
+      if (letter === 'g' || pressed.code === 'KeyG') {
+        if (pressed.shift) {
+          ungroup();
+        } else {
+          group();
+        }
+
         return true;
       }
 
@@ -1130,6 +1282,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     duplicate,
     stack,
     stackable,
+    group,
+    ungroup,
     removeSelected: () => {
       selection.deleteSelected();
     },

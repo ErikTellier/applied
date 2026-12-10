@@ -590,6 +590,7 @@ describe('Selection: arrows', () => {
     textSize: 1,
     labelAt: 0.5,
     color: 0,
+    groups: [],
   };
 
   it('anchors an arrow to bricks only their chunk holds', () => {

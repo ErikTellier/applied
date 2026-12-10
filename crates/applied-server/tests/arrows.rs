@@ -85,6 +85,7 @@ fn arrow_fields(from: Option<u64>, to: Option<u64>) -> ArrowFields {
         text_size: ARROW_TEXT_SIZE,
         label_at: LABEL_MIDDLE,
         color: 0,
+        groups: Vec::new(),
     }
 }
 
@@ -132,6 +133,7 @@ fn saves_a_brick_and_an_arrow_anchored_to_it_by_reference_numbered_with_the_bric
         expected["startHead"] = json!(HEAD_ARROW);
         expected["endHead"] = json!(HEAD_ZERO_OR_MANY);
         expected["route"] = json!(ROUTE_CURVED);
+        expected["groups"] = json!([]);
 
         assert_eq!(
             [&live["seq"], &live["baked"], &live["arrows"]],

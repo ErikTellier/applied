@@ -23,7 +23,10 @@ use serde_json::{Map, Value, json};
 use crate::baker::Baker;
 use crate::changes::{BatchError, save_changes};
 use crate::db::{DbError, migrate, open};
-use crate::store::{Asset, AssetCache, KnownBoard, ensure_board, read_board_since, write_title};
+use crate::store::{
+    Asset, AssetCache, KnownBoard, MAX_GROUP_BLOCK, ensure_board, read_board_since, reserve_groups,
+    write_title,
+};
 
 /// The largest body a request may carry: a batch of strokes' points, base64, fits
 /// (docs/specs/pencil.md; 500 strokes of 1 024 points take about 3.4 MiB).
@@ -88,6 +91,7 @@ pub fn api_routes() -> Router<Arc<App>> {
     Router::new()
         .route("/v1/board", get(describe))
         .route("/v1/board/title", put(title))
+        .route("/v1/board/groups", post(groups))
         .route("/v1/board/{version}/changes", post(change))
         .route("/v1/board/{version}/chunks/{cx}/{cy}/{rev}", get(chunk))
         .route("/v1/board/{version}/arrows/{rev}", get(arrows))
@@ -281,6 +285,31 @@ async fn title(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     Ok(json_response(
         StatusCode::OK,
         serde_json::to_vec(&json!({ "title": saved })).unwrap_or_default(),
+    ))
+}
+
+// Group ids handed out (docs/specs/groups.md): `{ "count": n }`, 1 to MAX_GROUP_BLOCK, gives
+// `{ "first": f, "count": n }`, the ids f to f + n - 1, never handed out before
+async fn groups(State(app): State<Arc<App>>, body: Bytes) -> Answer {
+    let count = json_body(&body)?
+        .get("count")
+        .and_then(Value::as_u64)
+        .filter(|count| (1..=MAX_GROUP_BLOCK).contains(count))
+        .ok_or_else(|| {
+            HttpError::new(
+                400,
+                format!("count: not an integer from 1 to {MAX_GROUP_BLOCK}"),
+            )
+        })?;
+    let writer = app.writer.clone();
+    let first = blocking(move || reserve_groups(&*lock(&writer)?, count)).await?;
+    let Some(first) = first else {
+        return Err(HttpError::new(409, "No group id left."));
+    };
+
+    Ok(json_response(
+        StatusCode::OK,
+        serde_json::to_vec(&json!({ "first": first, "count": count })).unwrap_or_default(),
     ))
 }
 

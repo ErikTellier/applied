@@ -5,7 +5,8 @@
 // once. ChunkLoader is the main thread's side. A chunk the API sends but this front cannot read (a
 // format it does not know) rejects as UnreadableChunk, which asking again would not cure. A chunk's
 // strokes (docs/specs/pencil.md) are built into their strips there too, and their points kept,
-// for the hit test and the live layer.
+// for the hit test and the live layer. Its bricks' groups (docs/specs/groups.md) are kept as
+// the chunk holds them, offsets and ids, for a click to find a group's members.
 import { decodeChunk } from '@applied/contracts/chunk';
 import { toGpuLayout } from './gpu-layout.js';
 import { chunkStrokes, type ChunkStrokes } from './stroke-shape.js';
@@ -39,6 +40,7 @@ export async function loadChunk(url: string, load: typeof fetch = fetch): Promis
     strokes: chunkStrokes(instances, points.offsets, points.bytes, order),
     order,
     byId: indicesById(ids),
+    groups: { offsets: chunk.groupOffsets.slice(), ids: chunk.groupIds.slice() },
   };
 }
 
@@ -87,6 +89,30 @@ export interface LoadedChunk {
   strokes: ChunkStrokes | undefined;
   order: Uint32Array<ArrayBuffer>;
   byId: Uint32Array<ArrayBuffer>;
+  groups: GroupBlock;
+}
+
+/**
+ * GroupBlock
+ *
+ * Usage:  a chunk's bricks' groups (docs/specs/groups.md): brick i's are `ids` from
+ * `offsets[i]` to `offsets[i + 1]`, from the outermost to the innermost.
+ */
+export interface GroupBlock {
+  offsets: Uint32Array<ArrayBuffer>;
+  ids: Uint32Array<ArrayBuffer>;
+}
+
+/**
+ * groupsAt
+ *
+ * Args:    groups: a chunk's; i: a brick's index in it
+ * Returns: the brick's groups, from the outermost (none: an empty list)
+ */
+export function groupsAt(groups: GroupBlock, i: number): number[] {
+  const start = groups.offsets[i] ?? 0;
+  const end = groups.offsets[i + 1] ?? 0;
+  return end > start ? Array.from(groups.ids.subarray(start, end)) : [];
 }
 
 /**
@@ -135,6 +161,8 @@ export function transfers(chunk: LoadedChunk): ArrayBuffer[] {
     chunk.points.bytes.buffer,
     chunk.order.buffer,
     chunk.byId.buffer,
+    chunk.groups.offsets.buffer,
+    chunk.groups.ids.buffer,
     ...strokes,
   ];
 }

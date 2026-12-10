@@ -584,6 +584,7 @@ fn writes_the_bricks_and_the_log_in_one_batch_the_created_ids_by_reference() {
                         "align": BRICKS.align[i],
                         "points": "",
                         "order": BRICKS.order[i],
+                        "groups": [],
                     },
                 },
                 { "id": deleted, "seq": 4, "brick": null },
@@ -1140,6 +1141,94 @@ fn keeps_a_stroke_and_its_points_live_and_baked_and_refuses_what_breaks_its_rule
                 to_base64(&chunk.bricks.points[i]),
             ),
             (6, 2, 1.0, points)
+        );
+    });
+}
+
+#[test]
+fn hands_out_group_ids_once_and_keeps_the_members_groups_live_and_baked() {
+    with_board(async |app, version, board| {
+        // Two blocks of ids: the second starts where the first ended
+        let first = send_json(&app, "POST", "/v1/board/groups", &json!({ "count": 4 })).await;
+        assert_eq!(first.status, StatusCode::OK);
+        let start = first.json()["first"].as_u64().expect("a first id");
+        let second = send_json(&app, "POST", "/v1/board/groups", &json!({ "count": 2 })).await;
+        assert_eq!(second.json(), json!({ "first": start + 4, "count": 2 }));
+        assert_error(
+            &send_json(&app, "POST", "/v1/board/groups", &json!({ "count": 257 })).await,
+            400,
+            "count: not an integer from 1 to 256",
+            "Bad Request",
+        );
+
+        // A brick in two groups, nested; another in none
+        let mut grouped = plain(100, 200);
+        grouped["groups"] = json!([start, start + 1]);
+        let answer = post_changes(
+            &app,
+            &version.to_string(),
+            json!([
+                { "op": "create", "ref": "a", "brick": grouped },
+                { "op": "create", "ref": "b", "brick": plain(140, 220) },
+            ]),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::OK);
+        let id = |name: &str| answer.json()["ids"][name].as_u64().expect("an id");
+        let (a, b) = (id("a"), id("b"));
+
+        // Ungrouped by an update
+        let answer = post_changes(
+            &app,
+            &version.to_string(),
+            json!([{ "op": "update", "id": b, "fields": { "groups": [start + 2] } }]),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::OK);
+        let live = describe(&app).await["live"].clone();
+        let groups_of = |brick: u64| {
+            live.as_array()
+                .expect("live")
+                .iter()
+                .find(|row| row["id"] == json!(brick))
+                .expect("live")["brick"]["groups"]
+                .clone()
+        };
+        assert_eq!(
+            [groups_of(a), groups_of(b)],
+            [json!([start, start + 1]), json!([start + 2])]
+        );
+
+        // Baked into the chunk
+        let mut alone = Alone::new(&app, board);
+        alone.bake();
+        drop(alone);
+        let connection = board.connect();
+        let chunk = decode_chunk(&gunzip(
+            &stored_chunk(&connection, 0, 0).expect("the chunk"),
+        ))
+        .expect("a chunk");
+        let at = |brick: u64| {
+            chunk
+                .ids
+                .iter()
+                .position(|&one| one == brick)
+                .expect("baked")
+        };
+        assert_eq!(chunk.bricks.groups[at(a)], [start as u32, start as u32 + 1]);
+        assert_eq!(chunk.bricks.groups[at(b)], [start as u32 + 2]);
+
+        // A group twice is refused
+        assert_error(
+            &post_changes(
+                &app,
+                &version.to_string(),
+                json!([{ "op": "update", "id": a, "fields": { "groups": [3, 3] } }]),
+            )
+            .await,
+            400,
+            "0.fields.groups: a group twice",
+            "Bad Request",
         );
     });
 }

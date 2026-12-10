@@ -12,7 +12,7 @@
 // view go around the bricks in their way (docs/specs/routing-around-bricks.md): each one's search
 // window kept and listed in a grid, so a brick moved routes again the arrows it may block or free,
 // within a budget per update, the others waiting on their route.
-import { BORDER_WIDTHS } from '@applied/contracts/brick';
+import { BORDER_WIDTHS, NO_GROUPS } from '@applied/contracts/brick';
 import {
   ARROW_TEXT_SIZE,
   ARROW_THICK,
@@ -26,6 +26,7 @@ import {
   SIDE_W,
   LABEL_MIDDLE,
   bendsOf,
+  groupsOf,
   textOf,
   type ArrowColumns,
   type ArrowFields,
@@ -401,6 +402,8 @@ export class ArrowStore {
   private colors = new Uint8Array(FIRST_SLOTS);
   private labelAts = new Float64Array(FIRST_SLOTS);
   private readonly texts = new Map<number, string>();
+  // The groups of the arrows in some, by slot (docs/specs/groups.md): few arrows are
+  private readonly groups = new Map<number, readonly number[]>();
   private readonly labels = new Map<number, Label>();
   // The font's widths, once loaded: no label is laid out before
   private measure: Measure | undefined;
@@ -1508,6 +1511,7 @@ export class ArrowStore {
       textSize: this.textSizes[slot] ?? ARROW_TEXT_SIZE,
       labelAt: this.labelAts[slot] ?? LABEL_MIDDLE,
       color: this.colors[slot] ?? 0,
+      groups: [...(this.groups.get(slot) ?? [])],
     };
   }
 
@@ -1532,8 +1536,36 @@ export class ArrowStore {
     this.colors[slot] = fields.color;
     this.labelAts[slot] = fields.labelAt;
     this.setText(slot, fields.text);
+    this.setGroups(slot, fields.groups);
 
     this.setBends(slot, fields.bends);
+  }
+
+  // A slot's groups: kept apart only when there are some
+  private setGroups(slot: number, groups: readonly number[]): void {
+    if (groups.length > 0) {
+      this.groups.set(slot, [...groups]);
+    } else {
+      this.groups.delete(slot);
+    }
+  }
+
+  /**
+   * inGroup
+   *
+   * Args:    group: a group's id (docs/specs/groups.md)
+   * Returns: the keys of the arrows the page holds in it, at any depth
+   */
+  inGroup(group: number): string[] {
+    const keys: string[] = [];
+
+    for (const [slot, groups] of this.groups) {
+      if (this.states[slot] === HELD && groups.includes(group)) {
+        keys.push(this.keyOf(slot));
+      }
+    }
+
+    return keys;
   }
 
   // A slot's text: kept apart only when there is one
@@ -1591,6 +1623,10 @@ export class ArrowStore {
     this.setText(
       slot,
       snapshot.textOffsets[i] === snapshot.textOffsets[i + 1] ? '' : textOf(snapshot, i),
+    );
+    this.setGroups(
+      slot,
+      snapshot.groupOffsets[i] === snapshot.groupOffsets[i + 1] ? NO_GROUPS : groupsOf(snapshot, i),
     );
 
     this.setBends(slot, bendsOf(snapshot, i));
@@ -1678,6 +1714,7 @@ export class ArrowStore {
     this.refBricks.delete(slot * 2 + 1);
     this.bends.delete(slot);
     this.texts.delete(slot);
+    this.groups.delete(slot);
     this.dropLabel(slot);
     this.longRoutes.delete(slot);
     this.states[slot] = FREE;

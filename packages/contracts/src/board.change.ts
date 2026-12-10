@@ -11,6 +11,8 @@ import {
   COLOR_INK,
   MAX_ALIGN,
   MAX_BRICK_SIDE,
+  MAX_GROUP_DEPTH,
+  MAX_GROUP_ID,
   MAX_LABEL_TEXT_SIZE,
   MAX_ORDER,
   MAX_SHAPE,
@@ -66,7 +68,8 @@ export const BRICK_STEP = CHUNK_STEP;
  * without it follows its text), and a stroke's points, as base64 (board.stroke.ts,
  * docs/specs/pencil.md; '' for any other shape, and for a create without them), and its order
  * (0 to MAX_ORDER, docs/specs/stacking-order.md; ORDER_TOP for a create without one, which takes
- * the board's top where it is applied).
+ * the board's top where it is applied), and the ids of the groups holding it, from the outermost to
+ * the innermost (docs/specs/groups.md; none for a create without them).
  */
 export interface BrickFields {
   x: number;
@@ -84,6 +87,7 @@ export interface BrickFields {
   handSized: boolean;
   points: string;
   order: number;
+  groups: number[];
 }
 
 /**
@@ -284,7 +288,38 @@ const FIELDS: { [K in keyof BrickFields]: (value: unknown, path: string) => Bric
     return value;
   },
   order: (value, path) => integer(value, path, MAX_ORDER),
+  groups: (value, path) => groupsOf(value, path),
 };
+
+/**
+ * groupsOf
+ *
+ * Args:    value: a brick's or an arrow's groups as received; path: where they lie
+ * Returns: them, checked: a list of MAX_GROUP_DEPTH group ids at most (1 to MAX_GROUP_ID), none
+ * twice (docs/specs/groups.md)
+ */
+function groupsOf(value: unknown, path: string): number[] {
+  if (
+    !Array.isArray(value) ||
+    value.length > MAX_GROUP_DEPTH ||
+    value.some(
+      (id) => typeof id !== 'number' || !Number.isInteger(id) || id < 1 || id > MAX_GROUP_ID,
+    )
+  ) {
+    throw new ChangeError(
+      path,
+      `not a list of ${String(MAX_GROUP_DEPTH)} group ids at most, from 1 to ${String(MAX_GROUP_ID)}`,
+    );
+  }
+
+  const ids = value as number[];
+
+  if (new Set(ids).size !== ids.length) {
+    throw new ChangeError(path, 'a group twice');
+  }
+
+  return [...ids];
+}
 
 const FIELD_NAMES = Object.keys(FIELDS) as (keyof BrickFields)[];
 
@@ -370,6 +405,12 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
       // A create without an order goes on top (stacking-order.md)
       if (all && name === 'order') {
         fields.order = ORDER_TOP;
+        continue;
+      }
+
+      // A create without groups is in none (groups.md)
+      if (all && name === 'groups') {
+        fields.groups = [];
         continue;
       }
 
@@ -481,6 +522,7 @@ const ARROW_FIELDS = [
   'textSize',
   'labelAt',
   'color',
+  'groups',
 ] as const;
 
 /**
@@ -542,6 +584,12 @@ export function parseArrowFields(
         continue;
       }
 
+      // A create without groups is in none (groups.md)
+      if (all && name === 'groups') {
+        fields.groups = [];
+        continue;
+      }
+
       if (all) {
         throw new ChangeError(at, 'missing');
       }
@@ -558,6 +606,9 @@ export function parseArrowFields(
         break;
       case 'color':
         fields.color = FIELDS.color(received, at);
+        break;
+      case 'groups':
+        fields.groups = groupsOf(received, at);
         break;
       case 'labelAt':
         if (

@@ -54,6 +54,7 @@ export const brick = (
   points: '',
   // On top, as a brick drawn is (docs/specs/stacking-order.md)
   order: ORDER_TOP,
+  groups: [],
 });
 
 // A corner left of the board, as far from it as the board is wide at most, where nothing lies

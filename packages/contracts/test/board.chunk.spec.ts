@@ -11,6 +11,7 @@ import {
   CHUNK_STEP,
   CHUNK_VERSION,
   chunkBricks,
+  chunkGroups,
   chunkOf,
   chunkTexts,
   decodeChunk,
@@ -168,11 +169,33 @@ describe('chunk codec', () => {
     const chunk = decodeChunk(buffer);
 
     // 'ab' is 2 bytes, 'été' 5; the offsets hold one more than the bricks; the points' offsets
-    // start on the next multiple of 4, three of them for no point; then the two orders
+    // start on the next multiple of 4, three of them for no point; then the two orders, and the
+    // groups' three offsets for no group
     const textsEnd = CHUNK_HEADER_BYTES + 2 * CHUNK_BRICK_BYTES + 4 + 7;
-    expect(buffer.byteLength).toBe(Math.ceil(textsEnd / 4) * 4 + 3 * 4 + 2 * 4);
+    expect(buffer.byteLength).toBe(Math.ceil(textsEnd / 4) * 4 + 3 * 4 + 2 * 4 + 3 * 4);
     expect([chunk.cx, chunk.cy, chunk.count]).toEqual([4, -1, 2]);
     expect(Array.from(chunk.textOffsets)).toEqual([0, 2, 7]);
+  });
+
+  it("keeps the bricks' groups, and reads a chunk of version 10 as bricks in no group", () => {
+    const bricks = bricksOf([ONE, ONE, ONE]);
+    bricks.groups[0] = [7];
+    bricks.groups[2] = [7, 2 ** 31 - 1];
+    const buffer = encode(0, 0, bricks);
+    const chunk = decodeChunk(buffer);
+
+    expect([0, 1, 2].map((i) => chunkGroups(chunk, i))).toEqual([[7], [], [7, 2 ** 31 - 1]]);
+    expect(chunkBricks(chunk).groups).toEqual([[7], [], [7, 2 ** 31 - 1]]);
+
+    // Version 10 ends with its orders
+    const v10 = buffer.slice(0, buffer.byteLength - (4 + 3) * 4);
+    new DataView(v10).setUint32(4, 10, true);
+    expect(chunkBricks(decodeChunk(v10)).groups).toEqual([[], [], []]);
+
+    bricks.groups[1] = [0];
+    expect(() => encode(0, 0, bricks)).toThrow(/groups/);
+    bricks.groups[1] = Array.from({ length: 17 }, (_, i) => i + 1);
+    expect(() => encode(0, 0, bricks)).toThrow(/groups/);
   });
 
   it('encodes an empty chunk', () => {
@@ -232,15 +255,15 @@ describe('chunk codec', () => {
           header.setUint32(8, 2, true);
         }),
       ),
-    ).toThrow(/holds at least/);
+    ).toThrow(/holds at least|lacks/);
     expect(() =>
       decodeChunk(
         corrupted((header) => {
-          // The last offset, the texts' length: past the points' offsets
+          // The last offset, the texts' length: past the points' offsets (or the groups', past the end)
           header.setUint32(CHUNK_HEADER_BYTES + 12 + 4, 9, true);
         }),
       ),
-    ).toThrow(/lacks its points/);
+    ).toThrow(/lacks its (points|groups)/);
     expect(() =>
       decodeChunk(
         corrupted((header) => {
@@ -248,7 +271,7 @@ describe('chunk codec', () => {
           header.setUint32(CHUNK_HEADER_BYTES + CHUNK_BRICK_BYTES + 4 + 4 + 4, 1, true);
         }),
       ),
-    ).toThrow(/holds 64 bytes/);
+    ).toThrow(/holds [0-9]+ bytes|lacks its groups/);
   });
 });
 
@@ -309,7 +332,7 @@ describe('lettering', () => {
     new DataView(buffer).setUint32(4, 7, true);
     const back = chunkBricks(decodeChunk(buffer));
 
-    expect(CHUNK_VERSION).toBe(10);
+    expect(CHUNK_VERSION).toBe(11);
     expect(Array.from(back.shape)).toEqual([SHAPE_TEXT]);
     expect(Array.from(back.textSize)).toEqual([6]);
     expect(Array.from(back.align)).toEqual([1]);

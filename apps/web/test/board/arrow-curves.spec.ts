@@ -257,6 +257,7 @@ const arrow = (fields: Partial<PageArrow> = {}): PageArrow => ({
   textSize: 1,
   labelAt: 0.5,
   color: 0,
+  groups: [],
   ...fields,
 });
 

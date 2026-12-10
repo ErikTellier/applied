@@ -21,6 +21,7 @@ import type { BoardDescription } from '../api/client.js';
 import {
   ArrowStore,
   arrowKeyOf,
+  isArrowKey,
   pageArrowOf,
   type ArrowRoute,
   type BrickBox,
@@ -218,6 +219,27 @@ export class BoardEditor {
     }
 
     return key.startsWith('#') ? this.layer.bakedFields(Number(key.slice(1))) : undefined;
+  }
+
+  /**
+   * groupsOf
+   *
+   * Args:    key: a brick's or an arrow's (docs/specs/groups.md)
+   * Returns: its groups now, from the outermost; none when the page does not hold it
+   */
+  groupsOf(key: string): readonly number[] {
+    return (isArrowKey(key) ? this.arrowOf(key) : this.fieldsOf(key))?.groups ?? [];
+  }
+
+  /**
+   * inGroup
+   *
+   * Args:    group: a group's id
+   * Returns: the keys of its members the page holds, bricks then arrows, at any depth (those of
+   *          chunks not loaded are left out)
+   */
+  inGroup(group: number): string[] {
+    return [...this.layer.inGroup(group), ...this.arrows.inGroup(group)];
   }
 
   /**

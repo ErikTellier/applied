@@ -93,6 +93,8 @@ function fakeEngine(): BoardEngine {
     duplicate: vi.fn(),
     stack: vi.fn(),
     stackable: vi.fn(() => ({ front: false, forward: false, backward: false, back: false })),
+    group: vi.fn(),
+    ungroup: vi.fn(),
     removeSelected: vi.fn(),
     undo: vi.fn(),
     redo: vi.fn(),

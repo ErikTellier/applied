@@ -1013,7 +1013,10 @@ interface Edited {
 
 // The part of `window.__board` the bench uses (apps/web/src/board/board-editor.ts)
 interface Editor {
-  apply(changes: { op: 'update'; id: number; fields: { x?: number; y?: number } }[]): void;
+  apply(
+    changes: { op: 'update'; id: number; fields: { x?: number; y?: number; groups?: number[] } }[],
+  ): void;
+  groupsOf: (key: string) => readonly number[];
   live: number;
   pending: number;
   drawn: boolean;
@@ -1365,6 +1368,10 @@ interface Selected {
   drag: number[];
   dragMissed: number;
   places: Placed[];
+  // With `group`: the time the press on a member took to select the group, and how many it
+  // selected (docs/specs/groups.md)
+  pressMs: number;
+  pressed: number;
 }
 
 // The part of `window.__selection` the bench uses (apps/web/src/board/selection.ts)
@@ -1384,9 +1391,10 @@ interface SelectionHook {
  * Returns: the frames of PLAY_MS while the pointer sweeps the screen, a hover a frame; then, the
  * bricks of the screen selected by a rectangle (MAX_SELECTED of them), the frames of PLAY_MS while
  * one of them is dragged along a circle, all moving; whether each hover and each move was drawn
- * at the frame after it
+ * at the frame after it. With `group`, the bricks selected are made a group by Ctrl+G and the
+ * selection emptied first: the press on one of them selects the group (docs/specs/groups.md)
  */
-async function selectionFrames(page: Page): Promise<Selected> {
+async function selectionFrames(page: Page, group = false): Promise<Selected> {
   return page.evaluate(
     async (options) => {
       const hooks = window as unknown as {
@@ -1527,10 +1535,30 @@ async function selectionFrames(page: Page): Promise<Selected> {
         throw new Error('No selected brick on top');
       }
 
+      const key = (init: KeyboardEventInit): void => {
+        canvas.dispatchEvent(
+          new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true }),
+        );
+      };
+
+      if (options.group) {
+        // Ctrl+G, its id reserved ahead; then the selection emptied
+        key({ key: 'g', code: 'KeyG', ctrlKey: true });
+
+        for (let wait = 0; wait < 100 && editor.groupsOf(keys[0] ?? '').length === 0; wait++) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+
+        key({ key: 'Escape', code: 'Escape' });
+      }
+
       const pressed = start;
       let dragMissed = 0;
       let moved: number | undefined;
+      const pressAt = performance.now();
       pointer('pointerdown', pressed.x, pressed.y);
+      const pressMs = performance.now() - pressAt;
+      const pressedCount = selection.selected.size;
       const drag = await frames((frame) => {
         if (moved !== undefined && editor.drawnEdits < moved) {
           dragMissed += 1;
@@ -1546,9 +1574,19 @@ async function selectionFrames(page: Page): Promise<Selected> {
       });
       pointer('pointerup', pressed.x, pressed.y);
 
-      return { hover, hovered, hoverMissed, selected: keys.length, drag, dragMissed, places };
+      return {
+        hover,
+        hovered,
+        hoverMissed,
+        selected: keys.length,
+        drag,
+        dragMissed,
+        places,
+        pressMs,
+        pressed: pressedCount,
+      };
     },
-    { radius: PAN_RADIUS_PX, duration: PLAY_MS },
+    { radius: PAN_RADIUS_PX, duration: PLAY_MS, group },
   );
 }
 
@@ -1591,6 +1629,47 @@ test('selection.md 10: hovering and dragging 1 000 selected on 1 000 000', async
     expect.soft(measured.hoverMissed).toBe(0);
     expect.soft(measured.dragMissed).toBe(0);
   } finally {
+    await putBack(page, BENCH_1M, measured.places);
+  }
+});
+
+test('groups.md: a group of 1 000 pressed and dragged on 1 000 000', async ({ page }, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+
+  // Zoomed ten times on the centre, about 10 000 bricks on screen
+  await page.mouse.move(640, 400);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -ZOOM_TEN_TIMES_PX);
+  await page.keyboard.up('Control');
+  await page.mouse.move(0, 0);
+
+  const measured = await selectionFrames(page, true);
+
+  try {
+    const drag = summarize(measured.drag);
+    record(
+      testInfo,
+      `groups: a group of ${String(measured.pressed)} pressed on a member, then dragged`,
+      `press ${measured.pressMs.toFixed(1)} ms, ${describeFrames(drag)}, ${String(measured.dragMissed)} moves not drawn at the next frame`,
+      {
+        key: 'group-drag',
+        metrics: {
+          ...framesOf('group-drag', drag).metrics,
+          press: { value: measured.pressMs, kind: 'time' },
+        },
+      },
+    );
+    expectSmooth(drag);
+    expect.soft(measured.pressed).toBe(LIVE_BATCH);
+    expect.soft(measured.dragMissed).toBe(0);
+  } finally {
+    // Out of the group, then back where they were
+    await page.evaluate((placed) => {
+      const editor = (window as unknown as { __board: Editor }).__board;
+      editor.apply(placed.map(({ id }) => ({ op: 'update', id, fields: { groups: [] } })));
+    }, measured.places);
     await putBack(page, BENCH_1M, measured.places);
   }
 });

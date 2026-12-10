@@ -24,6 +24,7 @@ const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
   color: 0,
   points: '',
   order: 0,
+  groups: [],
   ...changes,
 });
 

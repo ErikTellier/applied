@@ -10,6 +10,7 @@ use applied_contracts::arrow::{
     ARROW_TEXT_SIZE, ArrowEnd, ArrowFields, LABEL_MIDDLE, bends_from_blob, bends_to_blob,
     encode_arrows,
 };
+use applied_contracts::brick::{groups_from_blob, groups_to_blob};
 use applied_contracts::change::{ArrowPatch, BrickRef};
 use applied_contracts::numbers::{f32_stored, f32_value};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -19,10 +20,10 @@ use crate::db::{DbError, next_value};
 
 /// The columns of an arrow, in the order they are written and read.
 pub const ARROW_COLUMNS: &str = "start_brick, start_side, start_at, start_x, start_y, end_brick, end_side, end_at, \
-     end_x, end_y, width, dashed, start_head, end_head, route, bends, text, text_size, label_at, color";
+     end_x, end_y, width, dashed, start_head, end_head, route, bends, text, text_size, label_at, color, groups";
 
 // The number of ARROW_COLUMNS
-const ARROW_COLUMN_COUNT: usize = 20;
+const ARROW_COLUMN_COUNT: usize = 21;
 
 // The placeholders ?first to ?(first + count - 1), for an INSERT's VALUES
 fn placeholders(first: usize, count: usize) -> String {
@@ -77,6 +78,7 @@ pub fn save_arrow_create(
         text_size: arrow.text_size,
         label_at: arrow.label_at,
         color: arrow.color,
+        groups: arrow.groups.clone(),
     };
     let id: i64 = connection.query_row(
         &format!(
@@ -152,6 +154,10 @@ pub fn save_arrow_update(
 
     if let Some(color) = fields.color {
         set("color", i64::from(color).into());
+    }
+
+    if let Some(groups) = &fields.groups {
+        set("groups", groups_to_blob(groups).into());
     }
 
     let arrow = connection.query_row(
@@ -274,6 +280,17 @@ pub fn write_seed_arrows(connection: &Connection, arrows: &[ArrowFields]) -> Res
         statement.execute(rusqlite::params_from_iter(values))?;
     }
 
+    // The groups' counter past every id the arrows hold (docs/specs/groups.md)
+    let highest = arrows
+        .iter()
+        .flat_map(|arrow| arrow.groups.iter())
+        .max()
+        .copied()
+        .unwrap_or(0);
+    connection.execute(
+        "UPDATE meta SET value = max(value, ?1) WHERE key = 'group_seq'",
+        [i64::from(highest)],
+    )?;
     let rev = next_value(connection, "change_seq")?;
     let ids: Vec<u64> = (1..=arrows.len() as u64).collect();
     let bytes = gzip(&encode_arrows(&ids, arrows)?, 6)?;
@@ -340,6 +357,11 @@ pub fn fields_of(row: &Row, first: usize) -> rusqlite::Result<ArrowFields> {
             .map_or(LABEL_MIDDLE, f32_value),
         // A change logged before the colours is in Ink
         color: small(19)?,
+        // One logged before the groups is in none (docs/specs/groups.md)
+        groups: groups_from_blob(
+            &row.get::<_, Option<Vec<u8>>>(first + 20)?
+                .unwrap_or_default(),
+        ),
     })
 }
 
@@ -432,6 +454,7 @@ fn values_of(arrow: &ArrowFields) -> Vec<rusqlite::types::Value> {
         i64::from(arrow.text_size).into(),
         f32_stored(arrow.label_at).into(),
         i64::from(arrow.color).into(),
+        groups_to_blob(&arrow.groups).into(),
     ]
 }
 

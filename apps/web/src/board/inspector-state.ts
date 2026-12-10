@@ -153,8 +153,39 @@ export interface ArrowInspectorState {
   color: Common<number>;
 }
 
+/**
+ * GroupingState
+ *
+ * Usage:  what the inspector shows of groups (docs/specs/groups.md): "Group · Ctrl+G" for several
+ *         objects, "Ungroup · Ctrl+Shift+G" and the count of what it holds for a group.
+ */
+export interface GroupingState {
+  grouping?: 'group' | 'ungroup' | undefined;
+  groupSummary?: string | undefined;
+}
+
 /** What the inspector card shows: for bricks, for arrows alone, or the Pencil's settings. */
-export type ShownInspector = InspectorState | ArrowInspectorState | PencilInspectorState;
+export type ShownInspector =
+  (InspectorState & GroupingState) | (ArrowInspectorState & GroupingState) | PencilInspectorState;
+
+/**
+ * groupSummary
+ *
+ * Args:    boxes, strokes, arrows: how many of each a group holds
+ * Returns: the count the inspector shows under "Group", such as "2 boxes, 1 arrow"
+ */
+export function groupSummary(boxes: number, strokes: number, arrows: number): string {
+  const parts: [number, string, string][] = [
+    [boxes, 'box', 'boxes'],
+    [strokes, 'stroke', 'strokes'],
+    [arrows, 'arrow', 'arrows'],
+  ];
+
+  return parts
+    .filter(([count]) => count > 0)
+    .map(([count, one, many]) => `${String(count)} ${count === 1 ? one : many}`)
+    .join(', ');
+}
 
 /**
  * arrowInspectorStateOf

@@ -64,6 +64,7 @@ const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
   color: 0,
   points: '',
   order: 0,
+  groups: [],
   ...changes,
 });
 
@@ -302,6 +303,7 @@ describe('the arrows selected', () => {
     textSize: 1,
     labelAt: 0.5,
     color: 0,
+    groups: [],
     ...fields,
   });
 

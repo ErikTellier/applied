@@ -6,7 +6,9 @@
 use std::collections::HashMap;
 
 use applied_contracts::arrow::ArrowFields;
-use applied_contracts::brick::{Bricks, ORDER_START};
+use applied_contracts::brick::{
+    Bricks, MAX_GROUP_ID, ORDER_START, groups_from_blob, groups_to_blob,
+};
 use applied_contracts::chunk::cell_of;
 use applied_contracts::numbers::{f32_stored, f32_value, json_f32, json_number};
 use applied_contracts::stroke::to_base64;
@@ -153,7 +155,8 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
              coalesce(color, 0), -- and one before the colours was in Ink
              coalesce(align, 0), -- and one before the alignments was centred
              coalesce(points, x''), -- and one before the strokes had no points
-             coalesce(ord, 0) -- and one before the stacking order was given its brick's
+             coalesce(ord, 0), -- and one before the stacking order was given its brick's
+             coalesce(groups, x'') -- and one before the groups is in none
              FROM brick_change WHERE seq > ?1 GROUP BY brick_id ORDER BY brick_id",
         )?
         .query_map([baked], |row| {
@@ -174,6 +177,7 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
                     "align": row.get::<_, i64>(15)?,
                     "points": to_base64(&row.get::<_, Vec<u8>>(16)?),
                     "order": row.get::<_, i64>(17)?,
+                    "groups": groups_from_blob(&row.get::<_, Vec<u8>>(18)?),
                 }),
                 _ => Value::Null,
             };
@@ -231,6 +235,24 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
     }))
 }
 
+/// The most group ids a page asks for at once (docs/specs/groups.md).
+pub const MAX_GROUP_BLOCK: u64 = 256;
+
+/// reserve_groups
+///
+/// Args:    connection; count: the ids wanted, 1 to MAX_GROUP_BLOCK
+/// Returns: the first of `count` group ids never handed out before (docs/specs/groups.md), the
+/// counter moved past them; None once the ids would pass MAX_GROUP_ID
+pub fn reserve_groups(connection: &Connection, count: u64) -> Result<Option<i64>, DbError> {
+    let last: i64 = connection.query_row(
+        "UPDATE meta SET value = value + ?1 WHERE key = 'group_seq' RETURNING value",
+        [count as i64],
+        |row| row.get(0),
+    )?;
+
+    Ok((last <= i64::from(MAX_GROUP_ID)).then_some(last - count as i64 + 1))
+}
+
 /// arrow_json
 ///
 /// Args:    arrow: an arrow's fields, as read back
@@ -251,6 +273,7 @@ pub fn arrow_json(arrow: &ArrowFields) -> Value {
         "textSize": arrow.text_size,
         "labelAt": json_number(arrow.label_at),
         "color": arrow.color,
+        "groups": arrow.groups,
     })
 }
 
@@ -405,8 +428,8 @@ pub fn replace_bricks(
 
     {
         let mut insert = transaction.prepare(
-            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, cell_x, cell_y)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, cell_x, cell_y)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
         )?;
 
         for i in 0..bricks.len() {
@@ -429,11 +452,19 @@ pub fn replace_bricks(
                 bricks.align[i],
                 bricks.points[i],
                 bricks.order[i],
+                groups_to_blob(&bricks.groups[i]),
                 cell_of(x),
                 cell_of(y),
             ])?;
         }
     }
+
+    // The groups' counter past every id the new bricks hold (docs/specs/groups.md)
+    let highest = bricks.groups.iter().flatten().max().copied().unwrap_or(0);
+    transaction.execute(
+        "UPDATE meta SET value = max(value, ?1) WHERE key = 'group_seq'",
+        [i64::from(highest)],
+    )?;
 
     done("bricks written");
     transaction.execute_batch(

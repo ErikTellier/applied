@@ -9,9 +9,10 @@ use crate::arrow::{
     HEAD_NONE, LABEL_MIDDLE, MAX_BENDS, ROUTE_ELBOW, ROUTES, SIDE_W,
 };
 use crate::brick::{
-    BORDER_THICK, BRICK_COLORS, BRICK_FILLS, MAX_ALIGN, MAX_BRICK_SIDE, MAX_LABEL_TEXT_SIZE,
-    MAX_ORDER, MAX_SHAPE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE, MIN_STROKE_SIDE, MIN_TEXT_SIDE,
-    SHAPE_FRAME, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES,
+    BORDER_THICK, BRICK_COLORS, BRICK_FILLS, MAX_ALIGN, MAX_BRICK_SIDE, MAX_GROUP_DEPTH,
+    MAX_GROUP_ID, MAX_LABEL_TEXT_SIZE, MAX_ORDER, MAX_SHAPE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE,
+    MIN_STROKE_SIDE, MIN_TEXT_SIDE, SHAPE_FRAME, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT,
+    TEXT_SIZES, group_rule,
 };
 use crate::chunk::CHUNK_STEP;
 use crate::numbers::js_round;
@@ -27,7 +28,8 @@ pub const MAX_BATCH: usize = 500;
 ///
 /// Usage:  a brick's values as a change carries them and the store keeps them; a stroke's points
 /// as bytes (the change carries them as base64, docs/specs/pencil.md), empty for another shape;
-/// its order (docs/specs/stacking-order.md), None for a create without one, which goes on top.
+/// its order (docs/specs/stacking-order.md), None for a create without one, which goes on top;
+/// the groups holding it, from the outermost to the innermost (docs/specs/groups.md).
 #[derive(Clone, Debug, PartialEq)]
 pub struct BrickFields {
     pub x: f64,
@@ -45,6 +47,7 @@ pub struct BrickFields {
     pub hand_sized: bool,
     pub points: Vec<u8>,
     pub order: Option<u32>,
+    pub groups: Vec<u32>,
 }
 
 /// brick_rule
@@ -131,6 +134,7 @@ pub struct BrickPatch {
     pub hand_sized: Option<bool>,
     pub points: Option<Vec<u8>>,
     pub order: Option<u32>,
+    pub groups: Option<Vec<u32>>,
 }
 
 /// BrickRef
@@ -161,6 +165,7 @@ pub struct ArrowPatch {
     pub text_size: Option<u8>,
     pub label_at: Option<f64>,
     pub color: Option<u8>,
+    pub groups: Option<Vec<u32>>,
 }
 
 /// BoardChange
@@ -275,7 +280,7 @@ fn parse_change(change: &Value, path: &str) -> Checked<BoardChange> {
     }
 }
 
-const BRICK_FIELDS: [&str; 15] = [
+const BRICK_FIELDS: [&str; 16] = [
     "x",
     "y",
     "width",
@@ -291,6 +296,7 @@ const BRICK_FIELDS: [&str; 15] = [
     "handSized",
     "points",
     "order",
+    "groups",
 ];
 
 // The brick fields present, checked in their order, after the keys are checked; `all` when every
@@ -317,8 +323,19 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             // colour is Ink (docs/specs/diamond-and-colours.md); one without an alignment is
             // centred (docs/specs/free-text.md)
             // A create without points is not a stroke (docs/specs/pencil.md); one without an
-            // order goes on top (docs/specs/stacking-order.md)
-            if all && !["shape", "handSized", "color", "align", "points", "order"].contains(&name) {
+            // order goes on top (docs/specs/stacking-order.md); one without groups is in none
+            if all
+                && ![
+                    "shape",
+                    "handSized",
+                    "color",
+                    "align",
+                    "points",
+                    "order",
+                    "groups",
+                ]
+                .contains(&name)
+            {
                 return refuse(&format!("{path}.{name}"), "missing");
             }
 
@@ -344,7 +361,8 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             "color" => patch.color = Some(integer(field, &at, BRICK_COLORS.len() as u8 - 1)?),
             "handSized" => patch.hand_sized = Some(boolean(field, &at)?),
             "points" => patch.points = Some(points_value(field, &at)?),
-            _ => patch.order = Some(order_value(field, &at)?),
+            "order" => patch.order = Some(order_value(field, &at)?),
+            _ => patch.groups = Some(groups_value(field, &at)?),
         }
     }
 
@@ -373,6 +391,7 @@ fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
         hand_sized: patch.hand_sized.unwrap_or_default(),
         points: patch.points.unwrap_or_default(),
         order: patch.order,
+        groups: patch.groups.unwrap_or_default(),
     };
 
     match brick_rule(&brick, None) {
@@ -453,6 +472,8 @@ fn parse_arrow_change(change: &Map<String, Value>, path: &str) -> Checked<BoardC
                     label_at: patch.label_at.unwrap_or(LABEL_MIDDLE),
                     // A create without a colour is Ink (docs/specs/diamond-and-colours.md)
                     color: patch.color.unwrap_or_default(),
+                    // A create without groups is in none (docs/specs/groups.md)
+                    groups: patch.groups.unwrap_or_default(),
                 },
             })
         }
@@ -474,7 +495,7 @@ fn parse_arrow_change(change: &Map<String, Value>, path: &str) -> Checked<BoardC
     }
 }
 
-const ARROW_FIELDS: [&str; 13] = [
+const ARROW_FIELDS: [&str; 14] = [
     "start",
     "end",
     "width",
@@ -488,11 +509,12 @@ const ARROW_FIELDS: [&str; 13] = [
     "textSize",
     "labelAt",
     "color",
+    "groups",
 ];
 
 // The fields an arrow's create may leave out; "heads", a head's bit at each end, is what a page
 // opened before the heads' kinds still sends
-const ARROW_OPTIONAL: [&str; 8] = [
+const ARROW_OPTIONAL: [&str; 9] = [
     "heads",
     "startHead",
     "endHead",
@@ -501,6 +523,7 @@ const ARROW_OPTIONAL: [&str; 8] = [
     "textSize",
     "labelAt",
     "color",
+    "groups",
 ];
 
 fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPatch> {
@@ -559,6 +582,7 @@ fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPa
             "color" => {
                 patch.color = Some(integer(received, &at, BRICK_COLORS.len() as u8 - 1)?);
             }
+            "groups" => patch.groups = Some(groups_value(received, &at)?),
             "labelAt" => {
                 patch.label_at = match received.as_f64() {
                     Some(place) if (0.0..=1.0).contains(&place) => Some(place),
@@ -683,6 +707,36 @@ fn rounded(value: &Value, path: &str, min: f64, max: f64) -> Checked<f64> {
     }
 
     Ok(result)
+}
+
+// A brick's or an arrow's groups: MAX_GROUP_DEPTH group ids at most, 1 to MAX_GROUP_ID, none
+// twice (docs/specs/groups.md)
+fn groups_value(value: &Value, path: &str) -> Checked<Vec<u32>> {
+    let ids = value
+        .as_array()
+        .filter(|list| list.len() <= MAX_GROUP_DEPTH)
+        .and_then(|list| {
+            list.iter()
+                .map(|id| match id.as_f64() {
+                    Some(n) if n.fract() == 0.0 && n >= 1.0 && n <= f64::from(MAX_GROUP_ID) => {
+                        Some(n as u32)
+                    }
+                    _ => None,
+                })
+                .collect::<Option<Vec<u32>>>()
+        });
+    let Some(ids) = ids else {
+        return refuse(
+            path,
+            &format!("not a list of {MAX_GROUP_DEPTH} group ids at most, from 1 to {MAX_GROUP_ID}"),
+        );
+    };
+
+    if group_rule(&ids).is_some() {
+        return refuse(path, "a group twice");
+    }
+
+    Ok(ids)
 }
 
 // An order: an integer from 0 to MAX_ORDER (docs/specs/stacking-order.md)

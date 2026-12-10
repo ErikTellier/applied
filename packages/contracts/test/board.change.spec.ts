@@ -53,6 +53,7 @@ describe('parseChanges', () => {
           align: 0,
           points: '',
           order: ORDER_TOP,
+          groups: [],
         },
       },
       { op: 'update', id: 7, fields: { width: 2047, text: '' } },

@@ -396,6 +396,7 @@ impl Sheet {
         bricks.text.push(text.to_owned());
         bricks.points.push(Vec::new());
         bricks.order.push(numbered_order(bricks.order.len()));
+        bricks.groups.push(Vec::new());
         self.containers.push(container);
 
         bricks.len() - 1
@@ -464,6 +465,7 @@ impl Sheet {
             text_size: link.text_size,
             label_at: link.label_at,
             color: link.color,
+            groups: Vec::new(),
         });
     }
 

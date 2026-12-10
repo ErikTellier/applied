@@ -31,6 +31,7 @@ const fields = (x: number, y: number, width = 100, height = 60, shape = 0): Bric
   color: 0,
   points: '',
   order: 0,
+  groups: [],
 });
 
 // A chunk holding bricks (x, y, width, height from its corner) with ids from 1
@@ -219,6 +220,7 @@ describe('ArrowStore around the bricks', () => {
       textSize: 1,
       labelAt: 0.5,
       color: 0,
+      groups: [],
     };
     store.put('a#1', 1, arrow, 1);
 
