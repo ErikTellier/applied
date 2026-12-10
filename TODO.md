@@ -19,6 +19,15 @@ the insides open.
       "routes an elbow…" and before them `arrow-routing.spec.ts` in the unit tests): see whether
       main has them too, and make them wait on the state rather than on time.
 
+## Found on the way
+
+- [ ] **A board made again from scratch serves the old one from the browser's cache.** Chunks,
+      arrows and the preview are served `immutable` under `/v1/board/{version}/…`; a new board
+      file starts again at version 1, so a browser that saw the old file's versions shows its old
+      chunks (seen with `boards/dev.db` set aside and seeded again: Brave showed the old gallery).
+      Put an id of the board file in those URLs (drawn at its creation), or start a new file's
+      version past a random offset.
+
 ## The insides, still to build (docs/specs/insides.md)
 
 - [ ] **The drop rule**: bricks dropped wholly inside a compact frame move into its inside (scaled
