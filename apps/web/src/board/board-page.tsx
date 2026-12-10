@@ -207,6 +207,10 @@ function ShellOverBoard({ engine }: { engine: BoardEngine }): ReactElement {
             engine.toggleLock();
             keyboardBack();
           }}
+          onOriginalProportions={() => {
+            engine.originalProportions();
+            keyboardBack();
+          }}
           onDelete={() => {
             engine.removeSelected();
             keyboardBack();

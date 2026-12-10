@@ -34,6 +34,7 @@ const STYLE = {
   groups: [],
   angle: 0,
   locked: false,
+  image: '',
 };
 
 // The pointer at a board point, the screen at the same place (zoom 100 %)

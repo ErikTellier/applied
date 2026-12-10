@@ -6,8 +6,10 @@
 // format it does not know) rejects as UnreadableChunk, which asking again would not cure. A chunk's
 // strokes (docs/specs/pencil.md) are built into their strips there too, and their points kept,
 // for the hit test and the live layer. Its bricks' groups (docs/specs/groups.md) are kept as
-// the chunk holds them, offsets and ids, for a click to find a group's members.
-import { decodeChunk } from '@applied/contracts/chunk';
+// the chunk holds them, offsets and ids, for a click to find a group's members. Its images
+// (docs/specs/images.md) are listed apart, with their hashes and average colours, for the
+// pictures' layer to draw them.
+import { type Chunk, chunkImageHash, decodeChunk, NO_IMAGE_INDEX } from '@applied/contracts/chunk';
 import { toGpuLayout } from './gpu-layout.js';
 import { chunkStrokes, type ChunkStrokes } from './stroke-shape.js';
 
@@ -41,6 +43,50 @@ export async function loadChunk(url: string, load: typeof fetch = fetch): Promis
     order,
     byId: indicesById(ids),
     groups: { offsets: chunk.groupOffsets.slice(), ids: chunk.groupIds.slice() },
+    images: chunkImages(chunk),
+  };
+}
+
+/**
+ * ChunkImages
+ *
+ * Usage:  a chunk's images (docs/specs/images.md): the bricks that are images (their indices, in
+ * drawing order), each brick's index into the chunk's pictures (NO_IMAGE_INDEX for none), and the
+ * pictures' hashes and average colours (0xRRGGBB).
+ */
+export interface ChunkImages {
+  bricks: Uint32Array<ArrayBuffer>;
+  index: Uint16Array<ArrayBuffer>;
+  hashes: string[];
+  averages: Uint32Array<ArrayBuffer>;
+}
+
+/**
+ * chunkImages
+ *
+ * Args:    chunk: a decoded chunk
+ * Returns: its images, copied apart from its bytes; undefined for a chunk that holds none
+ */
+export function chunkImages(chunk: Chunk): ChunkImages | undefined {
+  const pictures = chunk.imageAverages.length;
+
+  if (pictures === 0) {
+    return undefined;
+  }
+
+  const bricks: number[] = [];
+
+  for (let i = 0; i < chunk.count; i++) {
+    if (chunk.imageIndex[i] !== NO_IMAGE_INDEX) {
+      bricks.push(i);
+    }
+  }
+
+  return {
+    bricks: Uint32Array.from(bricks),
+    index: chunk.imageIndex.slice(),
+    hashes: Array.from({ length: pictures }, (_, k) => chunkImageHash(chunk, k)),
+    averages: chunk.imageAverages.slice(),
   };
 }
 
@@ -90,6 +136,7 @@ export interface LoadedChunk {
   order: Uint32Array<ArrayBuffer>;
   byId: Uint32Array<ArrayBuffer>;
   groups: GroupBlock;
+  images: ChunkImages | undefined;
 }
 
 /**
@@ -151,6 +198,9 @@ export function transfers(chunk: LoadedChunk): ArrayBuffer[] {
   const strokes = chunk.strokes
     ? [chunk.strokes.pen, chunk.strokes.highlighter, chunk.strokes.ranges.buffer]
     : [];
+  const images = chunk.images
+    ? [chunk.images.bricks.buffer, chunk.images.index.buffer, chunk.images.averages.buffer]
+    : [];
 
   return [
     chunk.instances,
@@ -164,6 +214,7 @@ export function transfers(chunk: LoadedChunk): ArrayBuffer[] {
     chunk.groups.offsets.buffer,
     chunk.groups.ids.buffer,
     ...strokes,
+    ...images,
   ];
 }
 

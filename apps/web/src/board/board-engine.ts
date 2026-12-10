@@ -11,6 +11,7 @@ import {
   ORDER_TOP,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
+  SHAPE_IMAGE,
   SHAPE_NOTE,
   SHAPE_RECTANGLE,
   SHAPE_FRAME,
@@ -44,6 +45,19 @@ import {
 } from './inspector-edits.js';
 import { pickedArrowOf, type PickedArrow } from './arrow-copies.js';
 import { pastedText, pastedWith, readClipboard, toClipboard } from './clipboard.js';
+import {
+  boardSize,
+  fetchImageInfo,
+  IMAGE_MAX_WIDTH,
+  imageBrick,
+  isImageFile,
+  MAX_IMAGE_BYTES,
+  pixelSize,
+  placeImages,
+  proportioned,
+  unavailableImage,
+  uploadImage,
+} from './images.js';
 import { MAX_SELECTED } from './hit-test.js';
 import type { History } from './history.js';
 import {
@@ -182,6 +196,8 @@ export interface BoardEngine {
   copy: () => string | undefined;
   cut: () => string | undefined;
   paste: (text: string) => boolean;
+  /** The pictures selected given their file's proportions, their width kept (docs/specs/images.md). */
+  originalProportions: () => void;
   focus: () => void;
   stop: () => void;
 }
@@ -729,6 +745,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           ref: nextRef(),
           brick: {
             locked: false,
+            image: '',
             x: stroke.x,
             y: stroke.y,
             width: stroke.width,
@@ -1062,22 +1079,171 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return false;
     }
 
-    // An open text closed first: its step ends, the paste makes its own
-    selection.close();
+    const land = (landed: (EditChange & { op: 'create' })[]): boolean => {
+      // An open text closed first: its step ends, the paste makes its own
+      selection.close();
 
-    try {
-      history.apply(changes);
-    } catch {
-      // Refused: nothing pasted
-      return false;
+      try {
+        history.apply(landed);
+      } catch {
+        // Refused: nothing pasted
+        return false;
+      }
+
+      if (drawsBricks(shell.get().tool)) {
+        setTool('select');
+      }
+
+      selection.selectOnly(landed.map((change) => change.ref));
+      return true;
+    };
+
+    // Pictures the page does not know yet (copied from another board or another server): asked
+    // of the server first; one it lacks lands as a grey box (docs/specs/images.md)
+    const unknown = [
+      ...new Set(
+        changes.flatMap((change) =>
+          'brick' in change &&
+          change.brick.image !== '' &&
+          !editor.imageAverages.has(change.brick.image)
+            ? [change.brick.image]
+            : [],
+        ),
+      ),
+    ];
+
+    if (unknown.length === 0) {
+      return land(changes);
     }
 
-    if (drawsBricks(shell.get().tool)) {
-      setTool('select');
-    }
+    void Promise.all(unknown.map((hash) => fetchImageInfo(hash).catch(() => undefined))).then(
+      (infos) => {
+        const missing = new Set<string>();
 
-    selection.selectOnly(changes.map((change) => change.ref));
+        unknown.forEach((hash, i) => {
+          const info = infos[i];
+
+          if (info) {
+            editor.imageAverages.set(hash, info.average);
+          } else {
+            missing.add(hash);
+          }
+        });
+
+        land(
+          changes.map((change) =>
+            'brick' in change && missing.has(change.brick.image)
+              ? { ...change, brick: unavailableImage(change.brick) }
+              : change,
+          ),
+        );
+      },
+    );
+
     return true;
+  };
+
+  // Pictures pasted or dropped (docs/specs/images.md): each shown at once as a grey box at its
+  // place and final size while it uploads; its brick created, one step, once the server has it,
+  // and the pictures of the paste or drop selected as they arrive. Other files refused with a
+  // message.
+  const addFiles = (files: readonly File[], point?: Point): boolean => {
+    const pictures = files.filter(isImageFile);
+    const fitting = pictures.filter((file) => file.size <= MAX_IMAGE_BYTES);
+
+    if (pictures.length < files.length) {
+      renderer.uploads.notice('Only images can be added');
+    } else if (fitting.length < pictures.length) {
+      renderer.uploads.notice('An image can be 20 MB at most');
+    }
+
+    if (fitting.length === 0) {
+      return files.length > 0;
+    }
+
+    const at = point
+      ? screenToBoard(view, renderer.viewport, point)
+      : { x: view.centerX, y: view.centerY };
+    const made: string[] = [];
+
+    void Promise.all(fitting.map(pixelSize)).then((sizes) => {
+      // A picture the page cannot read waits in a box of the widest size, then takes its own
+      const boxes = sizes.map((size) =>
+        boardSize(size?.width ?? IMAGE_MAX_WIDTH, size?.height ?? (IMAGE_MAX_WIDTH * 3) / 4),
+      );
+      const corners = placeImages(boxes, at);
+
+      fitting.forEach((file, i) => {
+        const corner = corners[i] ?? at;
+        const box = boxes[i] ?? boardSize(IMAGE_MAX_WIDTH, IMAGE_MAX_WIDTH);
+        const shown = renderer.uploads.add({ ...corner, ...box });
+
+        const send = (): void => {
+          uploadImage(file, (share) => {
+            shown.progress(share);
+          })
+            .then((uploaded) => {
+              // The server's size where the page could not read it, about the box's centre
+              const size = sizes[i] ? box : boardSize(uploaded.width, uploaded.height);
+              const place = {
+                x: Math.round(corner.x + (box.width - size.width) / 2),
+                y: Math.round(corner.y + (box.height - size.height) / 2),
+              };
+              const ref = nextRef();
+              editor.imageAverages.set(uploaded.hash, uploaded.average);
+              history.apply([{ op: 'create', ref, brick: imageBrick(uploaded.hash, place, size) }]);
+              shown.remove();
+              made.push(ref);
+
+              if (!selection.busy) {
+                if (drawsBricks(shell.get().tool)) {
+                  setTool('select');
+                }
+
+                selection.selectOnly(made);
+              }
+            })
+            .catch((error: unknown) => {
+              shown.fail(
+                error instanceof Error ? error.message : 'The picture could not be uploaded.',
+                send,
+              );
+            });
+        };
+
+        send();
+      });
+    });
+
+    return true;
+  };
+
+  // The pictures selected given their file's proportions: each keeps its width (its height then
+  // within the limits), its top-left corner in place; one step
+  const originalProportions = (): void => {
+    const pictures = picked().filter(({ fields }) => fields.shape === SHAPE_IMAGE);
+
+    void Promise.all(pictures.map(({ fields }) => fetchImageInfo(fields.image))).then((infos) => {
+      const changes: EditChange[] = [];
+
+      pictures.forEach(({ key, fields }, i) => {
+        const info = infos[i];
+
+        if (!info || info.width <= 0 || info.height <= 0) {
+          return;
+        }
+
+        const size = proportioned(fields.width, info.width, info.height);
+
+        if (size.width !== fields.width || size.height !== fields.height) {
+          changes.push({ op: 'update', id: target(key), fields: size });
+        }
+      });
+
+      if (changes.length > 0) {
+        history.apply(changes);
+      }
+    });
   };
 
   const key = (pressed: KeyInput): boolean => {
@@ -1304,6 +1470,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     copy,
     cut,
     paste,
+    files: addFiles,
+    dragging: (count) => {
+      renderer.uploads.dropping(count);
+    },
   });
 
   return {
@@ -1372,6 +1542,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     copy,
     cut,
     paste,
+    originalProportions,
     focus: () => {
       renderer.canvas.focus({ preventScroll: true });
     },

@@ -74,8 +74,27 @@ export const FRAME_TITLE_GAP = 6;
  */
 export const SHAPE_STROKE = 6;
 
+/**
+ * An image: a picture the server keeps (docs/specs/images.md), named by its hash, drawn over its
+ * box; no text, no fill, a border.
+ */
+export const SHAPE_IMAGE = 7;
+
 /** The highest shape a brick may have. */
-export const MAX_SHAPE = SHAPE_STROKE;
+export const MAX_SHAPE = SHAPE_IMAGE;
+
+/** No image: the hash of a brick that is not one. */
+export const NO_IMAGE = '';
+
+/**
+ * isImageHash
+ *
+ * Args:    value: a string
+ * Returns: whether it is an image's hash: the SHA-256 of its bytes, 64 lowercase hexadecimal digits
+ */
+export function isImageHash(value: string): boolean {
+  return /^[0-9a-f]{64}$/.test(value);
+}
 
 /**
  * The text sizes, by value: S, M, L, XL, then H3, H2, H1 and Display for titles
@@ -198,6 +217,9 @@ export const MAX_TEXT_LENGTH = 500;
  *                    for a brick in no group (docs/specs/groups.md)
  *   - angle:         how far it is turned about its centre, in 1/ANGLE_STEPS of a turn, clockwise
  *                    on the screen (docs/specs/rotation.md)
+ *   - image:         an image's hash, NO_IMAGE for any other shape (docs/specs/images.md)
+ *   - imageAverage:  an image's average colour, 0xRRGGBB, drawn while its picture loads; 0 for
+ *                    any other shape
  */
 export interface Bricks {
   readonly x: Float32Array<ArrayBuffer>;
@@ -219,6 +241,8 @@ export interface Bricks {
   readonly order: Uint32Array<ArrayBuffer>;
   readonly groups: (readonly number[])[];
   readonly angle: Uint16Array<ArrayBuffer>;
+  readonly image: string[];
+  readonly imageAverage: Uint32Array<ArrayBuffer>;
 }
 
 // The points of a brick that is not a stroke, shared
@@ -258,5 +282,7 @@ export function allocateBricks(count: number): Bricks {
     order: new Uint32Array(count),
     groups: Array.from({ length: count }, () => NO_GROUPS),
     angle: new Uint16Array(count),
+    image: Array.from({ length: count }, () => NO_IMAGE),
+    imageAverage: new Uint32Array(count),
   };
 }

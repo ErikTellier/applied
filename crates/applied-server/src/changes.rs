@@ -115,7 +115,7 @@ fn as_batch(error: DbError) -> DbError {
 // it turned, and that box's top-left corner's (docs/specs/rotation.md)
 type Span = (i64, i64, i64, i64, i64, i64);
 
-const COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked";
+const COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image";
 
 // The order of a brick created without one: over the board's top, within the orders' range (at
 // its end, one order for every brick then created, the id deciding; docs/specs/stacking-order.md)
@@ -135,8 +135,9 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
         Some(order) => order,
         None => top_order(connection)?,
     };
+    known_image(connection, &brick.image)?;
     let id: i64 = connection.query_row(
-        &format!("INSERT INTO brick ({COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20) RETURNING id"),
+        &format!("INSERT INTO brick ({COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21) RETURNING id"),
         params![
             x,
             y,
@@ -156,6 +157,7 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
             groups_to_blob(&brick.groups),
             brick.angle,
             brick.locked,
+            stored_image(&brick.image),
             cell_of(x),
             cell_of(y),
         ],
@@ -253,6 +255,14 @@ fn update_brick(connection: &Connection, id: u64, fields: &BrickPatch) -> Result
         set("locked", i64::from(locked).into());
     }
 
+    if let Some(image) = &fields.image {
+        known_image(connection, image)?;
+        set(
+            "image",
+            stored_image(image).map_or(rusqlite::types::Value::Null, Into::into),
+        );
+    }
+
     connection.execute(
         &format!("UPDATE brick SET {} WHERE id = ?1", sets.join(", ")),
         rusqlite::params_from_iter(values),
@@ -301,6 +311,33 @@ fn same_but_lock(prior: &BrickFields, now: &BrickFields) -> bool {
             order: prior.order,
             ..now.clone()
         }
+}
+
+// An image's hash as the tables keep it: NULL for a brick that is not an image
+// (docs/specs/images.md)
+fn stored_image(hash: &str) -> Option<String> {
+    (!hash.is_empty()).then(|| hash.to_owned())
+}
+
+// A change naming a picture the server does not keep is refused (docs/specs/images.md)
+fn known_image(connection: &Connection, hash: &str) -> Result<(), DbError> {
+    if hash.is_empty() {
+        return Ok(());
+    }
+
+    let known: Option<i64> = connection
+        .query_row("SELECT 1 FROM image WHERE hash = ?1", [hash], |row| {
+            row.get(0)
+        })
+        .optional()?;
+
+    match known {
+        Some(_) => Ok(()),
+        None => Err(Box::new(BatchError {
+            status: 400,
+            message: format!("No such image: {hash}."),
+        })),
+    }
 }
 
 /// locked_error
@@ -377,6 +414,7 @@ fn read_brick(connection: &Connection, id: i64) -> Result<Option<BrickFields>, D
                     groups: groups_from_blob(&row.get::<_, Vec<u8>>(15)?),
                     angle: row.get(16)?,
                     locked: row.get::<_, i64>(17)? != 0,
+                    image: row.get::<_, Option<String>>(18)?.unwrap_or_default(),
                 })
             },
         )
@@ -395,7 +433,7 @@ fn log_change(
     connection.execute(
         &format!(
             "INSERT INTO brick_change (seq, brick_id, op, from_cx, from_cy, from_cx2, from_cy2, from_bx, from_by, {COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)"
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)"
         ),
         params![
             seq,
@@ -425,6 +463,7 @@ fn log_change(
             brick.map(|b| groups_to_blob(&b.groups)),
             brick.map(|b| b.angle),
             brick.map(|b| b.locked),
+            brick.and_then(|b| stored_image(&b.image)),
         ],
     )?;
 

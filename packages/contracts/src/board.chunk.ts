@@ -31,6 +31,10 @@
 // then the groups' ids (uint32), from the outermost to the innermost, none for a brick in no group.
 // From version 12 (docs/specs/rotation.md) the groups are followed by the bricks' angles (uint16,
 // one a brick, in 1/ANGLE_STEPS of a turn).
+// From version 14 (docs/specs/images.md) the angles are followed by zero to two bytes, so the next
+// column starts on a multiple of 4, then the chunk's images: their count (uint32), their hashes
+// (32 bytes each, the SHA-256 of the picture), their average colours (uint32, 0xRRGGBB), then one
+// index into them a brick (uint16, NO_IMAGE_INDEX for a brick that is not an image).
 import {
   ALIGN_CENTER,
   allocateBricks,
@@ -48,7 +52,9 @@ import {
   ORDER_STEP,
   MAX_TEXT_LENGTH,
   MIN_STROKE_SIDE,
+  NO_IMAGE,
   SHAPE_FRAME,
+  SHAPE_IMAGE,
   SHAPE_STROKE,
   SHAPE_TEXT,
   TEXT_SIZES,
@@ -58,7 +64,19 @@ import {
 export const CHUNK_MAGIC = 'BRK1';
 
 /** The version of the format this codec reads and writes. */
-export const CHUNK_VERSION = 13;
+export const CHUNK_VERSION = 14;
+
+/**
+ * The version before the images (docs/specs/images.md): no image table after the angles, read as
+ * bricks that are not images.
+ */
+export const CHUNK_VERSION_BEFORE_IMAGES = 13;
+
+/** A brick's image index when it is not an image. */
+export const NO_IMAGE_INDEX = 0xffff;
+
+/** The bytes of an image's hash in a chunk. */
+export const IMAGE_HASH_BYTES = 32;
 
 /**
  * The version before the locks (docs/specs/lock.md): the same layout, its paint's bit 6 always 0,
@@ -225,6 +243,12 @@ export interface Chunk {
   readonly groupOffsets: Uint32Array<ArrayBuffer>;
   readonly groupIds: Uint32Array<ArrayBuffer>;
   readonly angle: Uint16Array<ArrayBuffer>;
+  /** The chunk's images' hashes, IMAGE_HASH_BYTES each (docs/specs/images.md). */
+  readonly imageHashes: Uint8Array<ArrayBuffer>;
+  /** The chunk's images' average colours, 0xRRGGBB, one an image. */
+  readonly imageAverages: Uint32Array<ArrayBuffer>;
+  /** Each brick's index into the images, NO_IMAGE_INDEX for none. */
+  readonly imageIndex: Uint16Array<ArrayBuffer>;
 }
 
 /**
@@ -427,7 +451,27 @@ export function encodeChunk(
 
     return sum + groups.length;
   }, 0);
-  const buffer = new ArrayBuffer(orderAt + count * 4 + (count + 1 + groupLength) * 4 + count * 2);
+  // The chunk's images, each once, in the order the bricks name them
+  const images = new Map<string, number>();
+
+  bricks.image.forEach((hash, i) => {
+    const image = at(bricks.shape, i) === SHAPE_IMAGE;
+
+    if (image !== (hash !== NO_IMAGE) || (image && !/^[0-9a-f]{64}$/.test(hash))) {
+      throw new RangeError(`Brick ${String(i)}: no such image ${hash}.`);
+    }
+
+    if (image && !images.has(hash)) {
+      images.set(hash, at(bricks.imageAverage, i));
+    }
+  });
+
+  if (images.size >= NO_IMAGE_INDEX) {
+    throw new RangeError(`A chunk of ${String(images.size)} images.`);
+  }
+
+  const tableAt = imageTableAt(orderAt, count, groupLength);
+  const buffer = new ArrayBuffer(imagesEnd(tableAt, count, images.size));
   const header = new DataView(buffer);
 
   for (let i = 0; i < CHUNK_MAGIC.length; i++) {
@@ -438,6 +482,8 @@ export function encodeChunk(
   header.setUint32(COUNT_OFFSET, count, true);
   header.setInt32(CX_OFFSET, cx, true);
   header.setInt32(CY_OFFSET, cy, true);
+  // The images' count first: the columns after it are placed by it
+  header.setUint32(tableAt, images.size, true);
 
   const chunk = columns(buffer, cx, cy, count, textLength, CHUNK_VERSION, pointLength, groupLength);
   const idColumn = new Uint32Array(buffer, CHUNK_HEADER_BYTES, count);
@@ -539,6 +585,22 @@ export function encodeChunk(
     groupOffset += groups.length;
   });
   chunk.groupOffsets[count] = groupOffset;
+  const indexes = new Map<string, number>();
+  let index = 0;
+
+  for (const [hash, average] of images) {
+    for (let b = 0; b < IMAGE_HASH_BYTES; b++) {
+      chunk.imageHashes[index * IMAGE_HASH_BYTES + b] = parseInt(hash.slice(b * 2, b * 2 + 2), 16);
+    }
+
+    chunk.imageAverages[index] = average & 0xffffff;
+    indexes.set(hash, index);
+    index += 1;
+  }
+
+  bricks.image.forEach((hash, i) => {
+    chunk.imageIndex[i] = indexes.get(hash) ?? NO_IMAGE_INDEX;
+  });
 
   return buffer;
 }
@@ -566,7 +628,9 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
   const version = header.getUint32(VERSION_OFFSET, true);
 
-  const angled = version === CHUNK_VERSION || version === CHUNK_VERSION_BEFORE_LOCKS;
+  const imaged = version === CHUNK_VERSION;
+  const angled =
+    imaged || version === CHUNK_VERSION_BEFORE_IMAGES || version === CHUNK_VERSION_BEFORE_LOCKS;
   const grouped = angled || version === CHUNK_VERSION_BEFORE_ANGLES;
   const ordered = grouped || version === CHUNK_VERSION_BEFORE_GROUPS;
   const pointed = ordered || version === CHUNK_VERSION_BEFORE_ORDER;
@@ -624,6 +688,16 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
     if (angled) {
       length += count * 2;
     }
+
+    if (imaged) {
+      const tableAt = Math.ceil(length / 4) * 4;
+
+      if (buffer.byteLength < tableAt + 4) {
+        throw new RangeError(`A chunk of ${String(count)} bricks lacks its images.`);
+      }
+
+      length = imagesEnd(tableAt, count, header.getUint32(tableAt, true));
+    }
   }
 
   if (buffer.byteLength !== length) {
@@ -679,6 +753,12 @@ export function chunkBricks(chunk: Chunk): Bricks {
     bricks.order[i] = at(chunk.order, i);
     bricks.groups[i] = chunkGroups(chunk, i);
     bricks.angle[i] = at(chunk.angle, i);
+    const image = at(chunk.imageIndex, i);
+
+    if (image !== NO_IMAGE_INDEX) {
+      bricks.image[i] = chunkImageHash(chunk, image);
+      bricks.imageAverage[i] = at(chunk.imageAverages, image);
+    }
   }
 
   chunkTexts(chunk).forEach((text, i) => {
@@ -707,6 +787,24 @@ export function chunkGroups(chunk: Pick<Chunk, 'groupOffsets' | 'groupIds'>, i: 
   const start = at(chunk.groupOffsets, i);
   const end = at(chunk.groupOffsets, i + 1);
   return end > start ? Array.from(chunk.groupIds.subarray(start, end)) : (NO_GROUPS as number[]);
+}
+
+/**
+ * chunkImageHash
+ *
+ * Args:    chunk: a decoded chunk; index: one of its images
+ * Returns: that image's hash, as 64 lowercase hexadecimal digits (docs/specs/images.md)
+ */
+export function chunkImageHash(chunk: Pick<Chunk, 'imageHashes'>, index: number): string {
+  let hash = '';
+
+  for (let b = 0; b < IMAGE_HASH_BYTES; b++) {
+    hash += at(chunk.imageHashes, index * IMAGE_HASH_BYTES + b)
+      .toString(16)
+      .padStart(2, '0');
+  }
+
+  return hash;
 }
 
 /**
@@ -762,6 +860,16 @@ function textOffsetsAt(count: number): number {
 function pointOffsetsAt(count: number, textLength: number): number {
   const textsEnd = CHUNK_HEADER_BYTES + count * CHUNK_BRICK_BYTES + 4 + textLength;
   return Math.ceil(textsEnd / 4) * 4;
+}
+
+// Where the image table starts (version 14): after the angles, on the next multiple of 4
+function imageTableAt(orderAt: number, count: number, groupLength: number): number {
+  return Math.ceil((orderAt + (count * 2 + 1 + groupLength) * 4 + count * 2) / 4) * 4;
+}
+
+// Where a chunk of version 14 ends: its image count, hashes, averages and the bricks' indexes
+function imagesEnd(tableAt: number, count: number, images: number): number {
+  return tableAt + 4 + images * (IMAGE_HASH_BYTES + 4) + count * 2;
 }
 
 // Where the orders start (version 10): after the points, on the next multiple of 4
@@ -848,6 +956,36 @@ function columns(
       version >= CHUNK_VERSION_BEFORE_LOCKS
         ? new Uint16Array(buffer, orderAt + (count * 2 + 1 + groupLength) * 4, count)
         : new Uint16Array(count),
+    ...imageColumns(buffer, version, orderAt, count, groupLength),
+  };
+}
+
+// The image columns of a chunk of version 14, views on its buffer; none before, every brick's
+// index NO_IMAGE_INDEX
+function imageColumns(
+  buffer: ArrayBuffer,
+  version: number,
+  orderAt: number,
+  count: number,
+  groupLength: number,
+): Pick<Chunk, 'imageHashes' | 'imageAverages' | 'imageIndex'> {
+  if (version < CHUNK_VERSION) {
+    return {
+      imageHashes: new Uint8Array(0),
+      imageAverages: new Uint32Array(0),
+      imageIndex: new Uint16Array(count).fill(NO_IMAGE_INDEX),
+    };
+  }
+
+  const tableAt = imageTableAt(orderAt, count, groupLength);
+  const images = new DataView(buffer).getUint32(tableAt, true);
+  const hashesAt = tableAt + 4;
+  const averagesAt = hashesAt + images * IMAGE_HASH_BYTES;
+
+  return {
+    imageHashes: new Uint8Array(buffer, hashesAt, images * IMAGE_HASH_BYTES),
+    imageAverages: new Uint32Array(buffer, averagesAt, images),
+    imageIndex: new Uint16Array(buffer, averagesAt + images * 4, count),
   };
 }
 

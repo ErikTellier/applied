@@ -265,6 +265,7 @@ describe('an arrow end on a turned brick', () => {
 describe('the Angle row', () => {
   const brick = (x: number, shape = 0): BrickFields => ({
     locked: false,
+    image: '',
     x,
     y: 0,
     width: 100,

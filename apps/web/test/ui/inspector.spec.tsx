@@ -33,6 +33,8 @@ const ONE: InspectorState = {
   strokeWidth: 1,
   strokeKind: 0,
   angle: 0,
+  images: false,
+  image: undefined,
 };
 
 function shown(state: ShownInspector = ONE) {

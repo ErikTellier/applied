@@ -287,6 +287,12 @@ export function statSections(input: StatsInput): StatSection[] {
           data: { value: stats.gpuBytes },
         },
         {
+          name: 'Pictures',
+          text: `${mb(stats.imageBytes)} of textures, ${String(stats.imagesTextured)} drawn with theirs`,
+          stat: 'images',
+          data: { value: stats.imageBytes, textured: stats.imagesTextured },
+        },
+        {
           name: 'JavaScript heap',
           text: input.heapBytes === undefined ? NONE : mb(input.heapBytes),
           stat: 'heap',

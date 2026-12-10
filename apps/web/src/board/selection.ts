@@ -14,7 +14,7 @@
 // dropped near the line between their neighbours; docs/specs/arrow-heads-and-curves.md, Key
 // functionality 3). The brick hovered or selected alone shows its quick-connect handles, a press
 // on one starting a quick connect that the engine carries out (docs/specs/quick-connect.md).
-import { SHAPE_STROKE } from '@applied/contracts/brick';
+import { SHAPE_IMAGE, SHAPE_STROKE } from '@applied/contracts/brick';
 import {
   MAX_BRICK_SIDE,
   MAX_TEXT_LENGTH,
@@ -1122,12 +1122,11 @@ export class Selection {
       this.close();
     }
 
-    // A stroke has no text (docs/specs/pencil.md); a locked object's is not edited
-    // (docs/specs/lock.md)
-    if (
-      (!isArrowKey(key) && this.editor.fieldsOf(key)?.shape === SHAPE_STROKE) ||
-      this.isLocked(key)
-    ) {
+    // A stroke and a picture have no text (docs/specs/pencil.md, images.md); a locked object's is
+    // not edited (docs/specs/lock.md)
+    const shape = isArrowKey(key) ? undefined : this.editor.fieldsOf(key)?.shape;
+
+    if (shape === SHAPE_STROKE || shape === SHAPE_IMAGE || this.isLocked(key)) {
       return false;
     }
 
@@ -1980,11 +1979,13 @@ export class Selection {
     }
 
     const free = fields.shape === SHAPE_TEXT;
-    let next = resized(start, handle, dx, dy, keepRatio && !free, free ? MIN_TEXT_SIDE : undefined);
+    // A picture keeps its proportions on a corner, and Shift frees them (docs/specs/images.md)
+    const ratio = fields.shape === SHAPE_IMAGE ? !keepRatio : keepRatio && !free;
+    let next = resized(start, handle, dx, dy, ratio, free ? MIN_TEXT_SIDE : undefined);
     const corner = handle.length === 2;
     let guides: Guide[] = [];
 
-    if (lines && reach >= 0 && !(keepRatio && corner) && angle === 0) {
+    if (lines && reach >= 0 && !(ratio && corner) && angle === 0) {
       const snapped = snapResize(
         {
           minX: next.x,

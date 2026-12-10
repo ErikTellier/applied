@@ -52,6 +52,8 @@ function fakeEngine(): BoardEngine {
       drawnTiles: 0,
       drawCalls: 1,
       gpuBytes: 2 * 1024 * 1024,
+      imageBytes: 0,
+      imagesTextured: 0,
       liveBricks: 0,
       pendingChanges: 0,
       tileBytes: 0,
@@ -102,6 +104,7 @@ function fakeEngine(): BoardEngine {
     copy: vi.fn(),
     cut: vi.fn(),
     paste: vi.fn(),
+    originalProportions: vi.fn(),
     focus: vi.fn(),
     stop: vi.fn(),
   };
@@ -382,6 +385,8 @@ describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
         strokeWidth: 1,
         strokeKind: 0,
         angle: 0,
+        images: false,
+        image: undefined,
       });
     });
 

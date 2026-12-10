@@ -10,6 +10,7 @@ pub mod db;
 pub mod diagrams;
 pub mod gallery;
 pub mod http;
+pub mod images;
 pub mod palette;
 pub mod png;
 pub mod raster;

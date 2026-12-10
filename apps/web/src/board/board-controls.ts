@@ -58,6 +58,9 @@ export interface KeyInput {
  *   - copy, cut: the browser's copy or cut on the board: the clipboard's text, or undefined when
  *              there is nothing to copy (docs/specs/copy-paste.md)
  *   - paste:   the browser's paste on the board, with the clipboard's text; whether it was taken
+ *   - files:   files pasted (no point: the view's centre) or dropped at a point on the board
+ *              (docs/specs/images.md); whether they were taken. A picture pasted wins over text.
+ *   - dragging: the files dragged over the board, as many as there are (0 once they leave or drop)
  */
 /**
  * Ink
@@ -86,6 +89,8 @@ export interface ControlHandlers {
   copy: () => string | undefined;
   cut: () => string | undefined;
   paste: (text: string) => boolean;
+  files: (files: File[], point?: Point) => boolean;
+  dragging: (count: number) => void;
 }
 
 /**
@@ -280,8 +285,56 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
   };
 
   const onPaste = (event: ClipboardEvent): void => {
-    if (handlers.paste(event.clipboardData?.getData('text/plain') ?? '')) {
+    const files = [...(event.clipboardData?.files ?? [])];
+
+    if (
+      files.length > 0
+        ? handlers.files(files)
+        : handlers.paste(event.clipboardData?.getData('text/plain') ?? '')
+    ) {
       event.preventDefault();
+    }
+  };
+
+  // Files dragged over the board and dropped on it (docs/specs/images.md); text dragged is the
+  // browser's
+  const fileItems = (event: DragEvent): DataTransferItem[] =>
+    [...(event.dataTransfer?.items ?? [])].filter((item) => item.kind === 'file');
+
+  const onDragOver = (event: DragEvent): void => {
+    const dragged = fileItems(event);
+
+    if (dragged.length === 0) {
+      return;
+    }
+
+    event.preventDefault();
+
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = 'copy';
+    }
+
+    // The pictures among them (a type the system leaves out may be one), counted on the outline
+    handlers.dragging(
+      dragged.filter((item) => item.type === '' || item.type.startsWith('image/')).length,
+    );
+  };
+
+  const onDragLeave = (event: DragEvent): void => {
+    // Leaving for a child of the canvas's parent is not leaving the board
+    if (event.relatedTarget === null || !canvas.contains(event.relatedTarget as Node)) {
+      handlers.dragging(0);
+    }
+  };
+
+  const onDrop = (event: DragEvent): void => {
+    const files = [...(event.dataTransfer?.files ?? [])];
+    handlers.dragging(0);
+
+    if (files.length > 0) {
+      event.preventDefault();
+      handlers.files(files, pointOf(event));
+      canvas.focus({ preventScroll: true });
     }
   };
 
@@ -307,6 +360,9 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
   canvas.addEventListener('copy', onCopy);
   canvas.addEventListener('cut', onCopy);
   canvas.addEventListener('paste', onPaste);
+  canvas.addEventListener('dragover', onDragOver);
+  canvas.addEventListener('dragleave', onDragLeave);
+  canvas.addEventListener('drop', onDrop);
 
   return () => {
     canvas.removeEventListener('pointerdown', onPointerDown);
@@ -322,6 +378,9 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
     canvas.removeEventListener('copy', onCopy);
     canvas.removeEventListener('cut', onCopy);
     canvas.removeEventListener('paste', onPaste);
+    canvas.removeEventListener('dragover', onDragOver);
+    canvas.removeEventListener('dragleave', onDragLeave);
+    canvas.removeEventListener('drop', onDrop);
   };
 }
 

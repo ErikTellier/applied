@@ -63,8 +63,24 @@ pub const FRAME_TITLE_GAP: f64 = 6.0;
 /// (stroke.rs); no text, no fill, no border.
 pub const SHAPE_STROKE: u8 = 6;
 
+/// An image (docs/specs/images.md): a picture the server keeps, named by its hash, drawn over its
+/// box; no text, no fill, a border.
+pub const SHAPE_IMAGE: u8 = 7;
+
 /// The highest shape a brick may have.
-pub const MAX_SHAPE: u8 = SHAPE_STROKE;
+pub const MAX_SHAPE: u8 = SHAPE_IMAGE;
+
+/// is_image_hash
+///
+/// Args:    value: a string
+/// Returns: whether it is an image's hash: the SHA-256 of its bytes, 64 lowercase hexadecimal
+/// digits
+pub fn is_image_hash(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
 
 /// The smallest and the largest side of a brick, in board units.
 pub const MIN_BRICK_SIDE: f64 = 40.0;
@@ -223,6 +239,10 @@ pub struct Bricks {
     pub angle: Vec<u16>,
     /// 1 for a locked brick (docs/specs/lock.md), 0 otherwise.
     pub locked: Vec<u8>,
+    /// An image's hash, empty for any other shape (docs/specs/images.md).
+    pub image: Vec<String>,
+    /// An image's average colour, 0xRRGGBB; 0 for any other shape.
+    pub image_average: Vec<u32>,
 }
 
 impl Bricks {
@@ -250,6 +270,8 @@ impl Bricks {
             groups: Vec::with_capacity(count),
             angle: Vec::with_capacity(count),
             locked: Vec::with_capacity(count),
+            image: Vec::with_capacity(count),
+            image_average: Vec::with_capacity(count),
         }
     }
 
@@ -290,6 +312,8 @@ impl Bricks {
         self.groups.push(brick.groups.clone());
         self.angle.push(brick.angle);
         self.locked.push(brick.locked);
+        self.image.push(brick.image.clone());
+        self.image_average.push(brick.image_average);
     }
 
     /// subset_shapes
@@ -325,6 +349,9 @@ impl Bricks {
             picked.groups.push(self.groups[i].clone());
             picked.angle.push(self.angle[i]);
             picked.locked.push(self.locked[i]);
+            // An image painted as its average colour
+            picked.image.push(self.image[i].clone());
+            picked.image_average.push(self.image_average[i]);
         }
 
         picked
@@ -357,6 +384,8 @@ impl Bricks {
             picked.groups.push(self.groups[i].clone());
             picked.angle.push(self.angle[i]);
             picked.locked.push(self.locked[i]);
+            picked.image.push(self.image[i].clone());
+            picked.image_average.push(self.image_average[i]);
         }
 
         picked
@@ -386,4 +415,6 @@ pub struct Brick {
     pub groups: Vec<u32>,
     pub angle: u16,
     pub locked: u8,
+    pub image: String,
+    pub image_average: u32,
 }

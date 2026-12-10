@@ -19,7 +19,10 @@ use applied_contracts::arrow::ArrowFields;
 use applied_contracts::brick::Bricks;
 use applied_server::db::{DbError, migrate, open};
 use applied_server::gallery::{Gallery, forget_gallery, keep_gallery_current, seed_gallery};
-use applied_server::seed::{add_strokes, generate_arrows, generate_bricks, turn_bricks};
+use applied_server::images::{decode_picture, keep_picture};
+use applied_server::seed::{
+    add_images, add_strokes, generate_arrows, generate_bricks, seed_pictures, turn_bricks,
+};
 use applied_server::site::{ServerOptions, start};
 use applied_server::store::{BoardSummary, replace_bricks};
 use rusqlite::Connection;
@@ -157,7 +160,21 @@ fn seed(options: HashMap<String, String>) -> Result<(), DbError> {
         let summary = seed_gallery(&mut connection, &mut print_step)?;
         print_summary(&summary);
     } else {
-        let (bricks, arrows) = random_board(&options)?;
+        // Pictures when asked for (docs/specs/images.md): a few generated, kept as an upload
+        // keeps them, then shown by that many bricks
+        let images = usize::try_from(number(&options, "images", Some(0))?)?;
+        let mut pictures = Vec::new();
+
+        if images > 0 {
+            for (file, name) in seed_pictures() {
+                let picture = decode_picture(&file, "image/png")?;
+                keep_picture(&connection, &picture, &file, &name)?;
+                pictures.push((picture.hash, picture.average));
+            }
+        }
+
+        let (mut bricks, arrows) = random_board(&options)?;
+        add_images(&mut bricks, images, &pictures);
         let summary = replace_bricks(&mut connection, &bricks, &arrows, &mut print_step)?;
         forget_gallery(&connection)?;
         print_summary(&summary);

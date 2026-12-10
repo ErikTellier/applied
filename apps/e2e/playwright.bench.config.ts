@@ -3,7 +3,14 @@
 // Playwright's headed Chromium does not start here; Firefox was left out (spec, Out of scope).
 // The window must stay visible: a hidden page gets fewer animation frames.
 import { defineConfig, devices } from '@playwright/test';
-import { BENCH_10K, BENCH_1M, BENCH_ARROWS, BENCH_STROKES, serversOf } from './servers.js';
+import {
+  BENCH_10K,
+  BENCH_1M,
+  BENCH_ARROWS,
+  BENCH_IMAGES,
+  BENCH_STROKES,
+  serversOf,
+} from './servers.js';
 
 // A test seeds up to a million bricks with their texts, loads them, then plays 10 s, four times
 const TEST_TIMEOUT_MS = 600_000;
@@ -40,5 +47,6 @@ export default defineConfig({
     ...serversOf(BENCH_1M),
     ...serversOf(BENCH_ARROWS),
     ...serversOf(BENCH_STROKES),
+    ...serversOf(BENCH_IMAGES),
   ],
 });

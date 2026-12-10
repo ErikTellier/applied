@@ -135,6 +135,13 @@ export const DuplicateIcon = (): ReactElement => (
   </Icon>
 );
 
+/** Download a picture's original file (docs/specs/images.md). */
+export const DownloadIcon = (): ReactElement => (
+  <Icon size={18} view={18}>
+    <path d="M9 3v8M5.5 7.5L9 11l3.5-3.5M3.5 14.5h11" />
+  </Icon>
+);
+
 export const OrderIcon = (): ReactElement => (
   <Icon size={18} view={18}>
     <path d="M9 2.5l6.5 3.5L9 9.5 2.5 6z" />

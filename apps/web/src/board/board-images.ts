@@ -1,0 +1,579 @@
+// The pictures drawn (docs/specs/images.md, Front): an image brick is drawn apart from the boxes
+// (the bricks' shader skips it, as a stroke), here, at its brick's depth (depth.ts), turned by its
+// angle, its border over it. Each frame the image bricks of the chunks drawn and of the live layer
+// are listed, those in view kept; a picture large enough on the screen is drawn with its texture
+// (image-cache.ts: the level its size needs, loaded six at once, nearest the view's centre first,
+// within a memory budget), one draw each; the others, and those whose texture is not loaded yet,
+// are drawn in their average colour, all in one instanced draw. Positions are from the live
+// layer's origin, a chunk's corner near the view's centre, so they stay small and precise; a
+// buffer is sent to the GPU only when what it holds changed.
+import { CHUNK_SIZE } from '@applied/contracts/chunk';
+import {
+  Buffer,
+  BufferUsage,
+  Container,
+  Geometry,
+  GlProgram,
+  ImageSource,
+  Mesh,
+  Shader,
+  State,
+  Texture,
+} from 'pixi.js';
+import { depthRank, DEPTH_GLSL } from './depth.js';
+import { ANGLE_FLOAT, COLOR_OFFSET, INSTANCE_BYTES, STYLE_OFFSET } from './gpu-layout.js';
+import { ImageCache, imageUrl, levelFor, type Loaded } from './image-cache.js';
+import { isImage, type BakedChunk, type LiveLayer } from './live-layer.js';
+import { PALETTES_GLSL } from './palette-glsl.js';
+import type { Rect } from './rect.js';
+
+/** The bytes of a picture's instance: its box, angle, rank, average colour and border. */
+export const IMAGE_INSTANCE_BYTES = 32;
+const IMAGE_FLOATS = IMAGE_INSTANCE_BYTES / 4;
+
+/** The pictures drawn with their texture at most, one draw each; the others in their colour. */
+export const MAX_TEXTURED = 400;
+
+/** The smallest side on the screen, in device pixels, a picture is drawn with its texture at. */
+export const MIN_TEXTURED_PX = 12;
+
+// A chunk's instance: its floats
+const CHUNK_FLOATS = INSTANCE_BYTES / 4;
+
+// The quad's corners (a unit square) and its two triangles
+const QUAD_CORNERS = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
+const QUAD_TRIANGLES = Uint16Array.of(0, 1, 2, 0, 2, 3);
+
+// The vertex shader: the brick's box widened by a pixel, turned about its centre, at its depth
+const VERTEX = /* glsl */ `#version 300 es
+in vec2 aPosition;
+in vec4 aRect;
+in float aAngle;
+in float aRank;
+in vec4 aAverage;
+in vec4 aStyle;
+
+uniform mat3 uProjectionMatrix;
+uniform mat3 uWorldTransformMatrix;
+uniform mat3 uTransformMatrix;
+
+${DEPTH_GLSL}
+
+${PALETTES_GLSL}
+
+out vec2 vLocal;
+out vec2 vUv;
+flat out vec2 vHalf;
+flat out float vScale;
+flat out vec3 vAverage;
+flat out vec3 vInk;
+flat out float vBorder;
+
+void main() {
+  mat3 model = uWorldTransformMatrix * uTransformMatrix;
+  float scale = length(model[0].xy);
+  vec2 centre = aRect.xy + aRect.zw * 0.5;
+  vec2 quad = aRect.zw + 2.0 / scale;
+  vec2 offset = (aPosition - 0.5) * quad;
+  float turn = aAngle * 6.28318531;
+  float c = cos(turn);
+  float s = sin(turn);
+  vec2 corner = centre + vec2(offset.x * c - offset.y * s, offset.x * s + offset.y * c);
+  gl_Position = vec4((uProjectionMatrix * model * vec3(corner, 1.0)).xy, brickDepth(aRank), 1.0);
+  vLocal = offset;
+  vUv = offset / aRect.zw + 0.5;
+  vHalf = aRect.zw * 0.5;
+  vScale = scale;
+  vAverage = aAverage.rgb;
+  int border = int(aStyle.r * 255.0 + 0.5);
+  vBorder = border == 2 ? 3.0 : (border == 1 ? 1.5 : 0.0);
+  vInk = COLORS[int(aStyle.g * 255.0 + 0.5) & 7];
+}
+`;
+
+// The fragment shader, its colours premultiplied: inside the border, the picture (its texture,
+// or its average colour); the border over it in the brick's colour. A pixel wholly seen through
+// is left out, so what lies under it shows
+const fragment = (textured: boolean): string => /* glsl */ `#version 300 es
+in vec2 vLocal;
+in vec2 vUv;
+flat in vec2 vHalf;
+flat in float vScale;
+flat in vec3 vAverage;
+flat in vec3 vInk;
+flat in float vBorder;
+${textured ? 'uniform sampler2D uImage;' : ''}
+
+out vec4 finalColor;
+
+void main() {
+  vec2 q = abs(vLocal) - vHalf;
+  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+  float outer = clamp(0.5 - d * vScale, 0.0, 1.0);
+  float inner = clamp(0.5 - (d + vBorder) * vScale, 0.0, 1.0);
+  vec4 body = ${textured ? 'texture(uImage, clamp(vUv, 0.0, 1.0))' : 'vec4(vAverage, 1.0)'};
+  vec4 color = body * inner + vec4(vInk, 1.0) * (outer - inner);
+
+  if (color.a < 1.0 / 255.0) {
+    discard;
+  }
+
+  finalColor = color;
+}
+`;
+
+/**
+ * ImageItem
+ *
+ * Usage:  a picture to draw this frame: its box from the origin, angle (turns), depth rank,
+ * border, colour, hash and average colour.
+ */
+interface ImageItem {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  angle: number;
+  rank: number;
+  border: number;
+  color: number;
+  hash: string;
+  average: number;
+}
+
+// A mesh drawing one picture with its texture: its instance (as floats, bytes and words, views
+// made once) and its texture
+interface TexturedSlot {
+  mesh: Mesh<Geometry, Shader>;
+  data: Float32Array<ArrayBuffer>;
+  bytes: Uint8Array;
+  words: Uint32Array;
+  texture: Texture | undefined;
+}
+
+/**
+ * BoardImages
+ *
+ * Usage:  the pictures' layer: `layer` goes in the stage after the bricks; update() each frame.
+ * `averages` holds the average colours known by hash (the chunks', the live bricks', the
+ * uploads'), drawn while a picture loads.
+ */
+export class BoardImages {
+  readonly layer = new Container();
+  readonly cache: ImageCache<Texture>;
+  private readonly corners = new Buffer({ data: QUAD_CORNERS, usage: BufferUsage.VERTEX });
+  private readonly triangles = new Buffer({ data: QUAD_TRIANGLES, usage: BufferUsage.INDEX });
+  private readonly flatProgram = GlProgram.from({ vertex: VERTEX, fragment: fragment(false) });
+  private readonly texturedProgram = GlProgram.from({ vertex: VERTEX, fragment: fragment(true) });
+  // The pictures drawn in their colour: their instances, and those last sent
+  private flat: Float32Array<ArrayBuffer> = new Float32Array(64 * IMAGE_FLOATS);
+  private flatBytes = new Uint8Array(this.flat.buffer);
+  private flatWords = new Uint32Array(this.flat.buffer);
+  private sent = new Uint32Array(64 * IMAGE_FLOATS);
+  private sentCount = 0;
+  private readonly flatMesh: Mesh<Geometry, Shader>;
+  // The meshes of the pictures drawn with their texture, one each, kept for the next frames
+  private readonly textured: TexturedSlot[] = [];
+  // The item written by the frame's walk, reused
+  private readonly item: ImageItem = {
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+    angle: 0,
+    rank: 0,
+    border: 0,
+    color: 0,
+    hash: '',
+    average: 0,
+  };
+  private flatCount = 0;
+  private texturedCount = 0;
+  // The frame's view, for the walk: the visible rect from the origin, the scale in device pixels
+  // and the view's centre from the origin
+  private left = 0;
+  private top = 0;
+  private right = 0;
+  private bottom = 0;
+  private pixels = 1;
+  private centreX = 0;
+  private centreY = 0;
+  // A chunk's instances as floats and bytes, made once a chunk
+  private readonly views = new WeakMap<ArrayBuffer, { floats: Float32Array; bytes: Uint8Array }>();
+
+  constructor(
+    requestFrame: () => void,
+    private readonly averages: Map<string, number>,
+    load = loadLevel,
+  ) {
+    this.cache = new ImageCache<Texture>(
+      load,
+      (texture) => {
+        texture.destroy(true);
+      },
+      requestFrame,
+    );
+    this.flatMesh = this.mesh(this.flat, 0, undefined);
+    this.layer.addChild(this.flatMesh);
+  }
+
+  /**
+   * update
+   *
+   * Args:
+   *   - squares: the chunks drawn this frame as squares (none from far out, where the preview
+   *              paints the pictures in their colour)
+   *   - live:    the live layer (its loaded chunks; its origin is the layer's)
+   *   - rect:    the board's visible rect
+   *   - scale:   the view's, screen pixels a board unit; ratio: device pixels a screen pixel
+   *   - centre:  the view's centre on the board
+   *
+   * Returns: the draws made (one for the pictures in their colour, one a picture textured)
+   */
+  update(
+    squares: readonly { cx: number; cy: number }[],
+    live: LiveLayer,
+    rect: Rect,
+    scale: number,
+    ratio: number,
+    centre: { x: number; y: number },
+  ): number {
+    const origin = live.origin;
+    this.left = rect.minX - origin.x;
+    this.top = rect.minY - origin.y;
+    this.right = rect.maxX - origin.x;
+    this.bottom = rect.maxY - origin.y;
+    this.pixels = scale * ratio;
+    this.centreX = centre.x - origin.x;
+    this.centreY = centre.y - origin.y;
+    this.flatCount = 0;
+    this.texturedCount = 0;
+    this.cache.begin();
+
+    for (const { cx, cy } of squares) {
+      const chunk = live.chunkAt(cx, cy);
+
+      if (chunk?.images) {
+        this.walkChunk(chunk, origin);
+      }
+    }
+
+    for (const brick of live.drawn) {
+      const fields = brick.fields;
+
+      if (!fields || !isImage(fields)) {
+        continue;
+      }
+
+      const item = this.item;
+      item.x = fields.x - origin.x;
+      item.y = fields.y - origin.y;
+      item.width = fields.width;
+      item.height = fields.height;
+      item.angle = fields.angle;
+      item.rank = depthRank(fields.order, false);
+      item.border = fields.border;
+      item.color = fields.color;
+      item.hash = fields.image;
+      item.average = this.averages.get(fields.image) ?? 0xdde1e6;
+      this.draw(item);
+    }
+
+    this.cache.end();
+    this.sendFlat();
+
+    for (let i = this.texturedCount; i < this.textured.length; i++) {
+      const slot = this.textured[i];
+
+      if (slot) {
+        slot.mesh.renderable = false;
+      }
+    }
+
+    return (this.flatCount > 0 ? 1 : 0) + this.texturedCount;
+  }
+
+  /** The textures held, in bytes. */
+  get textureBytes(): number {
+    return this.cache.bytes;
+  }
+
+  /** The pictures drawn with their texture on the last frame. */
+  get texturedDrawn(): number {
+    return this.texturedCount;
+  }
+
+  /**
+   * destroy
+   *
+   * Purpose: the textures and buffers given back to the GPU
+   */
+  destroy(): void {
+    this.cache.clear();
+    this.layer.destroy({ children: true });
+  }
+
+  // A chunk's images: those in view drawn, those its live bricks hide (their size set to 0) left
+  private walkChunk(chunk: BakedChunk, origin: { x: number; y: number }): void {
+    const images = chunk.images;
+
+    if (!images) {
+      return;
+    }
+
+    let views = this.views.get(chunk.instances);
+
+    if (!views) {
+      views = { floats: new Float32Array(chunk.instances), bytes: new Uint8Array(chunk.instances) };
+      this.views.set(chunk.instances, views);
+    }
+
+    const { floats, bytes } = views;
+    const chunkX = chunk.cx * CHUNK_SIZE - origin.x;
+    const chunkY = chunk.cy * CHUNK_SIZE - origin.y;
+    const item = this.item;
+
+    for (const i of images.bricks) {
+      const at = i * CHUNK_FLOATS;
+      const width = floats[at + 2] ?? 0;
+
+      if (width === 0) {
+        continue;
+      }
+
+      const picture = images.index[i] ?? 0;
+      item.x = chunkX + (floats[at] ?? 0);
+      item.y = chunkY + (floats[at + 1] ?? 0);
+      item.width = width;
+      item.height = floats[at + 3] ?? 0;
+      item.angle = floats[at + ANGLE_FLOAT] ?? 0;
+      item.rank = depthRank(chunk.order[i] ?? 0, false);
+      item.border = (bytes[at * 4 + STYLE_OFFSET] ?? 0) & 3;
+      item.color = bytes[at * 4 + COLOR_OFFSET] ?? 0;
+      item.hash = images.hashes[picture] ?? '';
+      item.average = images.averages[picture] ?? 0;
+      this.draw(item);
+    }
+  }
+
+  // A picture in view drawn: with its texture when large enough on the screen and loaded (or a
+  // level near it), else in its colour
+  private draw(item: ImageItem): void {
+    // The circle holding the brick turned, against the view
+    const halfX = item.width / 2;
+    const halfY = item.height / 2;
+    const reach = Math.hypot(halfX, halfY);
+    const cx = item.x + halfX;
+    const cy = item.y + halfY;
+
+    if (
+      cx + reach < this.left ||
+      cx - reach > this.right ||
+      cy + reach < this.top ||
+      cy - reach > this.bottom
+    ) {
+      return;
+    }
+
+    const side = Math.max(item.width, item.height) * this.pixels;
+    let texture: Texture | undefined;
+
+    if (side >= MIN_TEXTURED_PX && this.texturedCount < MAX_TEXTURED && item.hash !== '') {
+      const distance = Math.hypot(cx - this.centreX, cy - this.centreY);
+      texture = this.cache.want(item.hash, levelFor(side), distance);
+    }
+
+    if (texture) {
+      this.drawTextured(item, texture);
+      return;
+    }
+
+    if ((this.flatCount + 1) * IMAGE_FLOATS > this.flat.length) {
+      const grown = new Float32Array(this.flat.length * 2);
+      grown.set(this.flat);
+      this.flat = grown;
+      this.flatBytes = new Uint8Array(grown.buffer);
+      this.flatWords = new Uint32Array(grown.buffer);
+    }
+
+    writeItem(this.flat, this.flatBytes, this.flatCount * IMAGE_FLOATS, item);
+    this.flatCount += 1;
+  }
+
+  // A picture drawn with its texture, by the next mesh of the pool; its instance and texture sent
+  // only when they changed
+  private drawTextured(item: ImageItem, texture: Texture): void {
+    let slot = this.textured[this.texturedCount];
+
+    if (!slot) {
+      const data = new Float32Array(IMAGE_FLOATS);
+      slot = {
+        mesh: this.mesh(data, 1, texture),
+        data,
+        bytes: new Uint8Array(data.buffer),
+        words: new Uint32Array(data.buffer),
+        texture,
+      };
+      this.textured.push(slot);
+      this.layer.addChild(slot.mesh);
+    }
+
+    this.texturedCount += 1;
+    slot.mesh.renderable = true;
+    scratch.set(slot.words);
+    writeItem(slot.data, slot.bytes, 0, item);
+
+    if (!sameWords(scratch, slot.words, IMAGE_FLOATS)) {
+      slot.mesh.geometry.getBuffer('aRect').update();
+    }
+
+    if (slot.texture !== texture) {
+      slot.texture = texture;
+      const shader = slot.mesh.shader;
+
+      if (shader) {
+        shader.resources['uImage'] = texture.source;
+        shader.resources['uSampler'] = texture.source.style;
+      }
+    }
+  }
+
+  // The pictures in their colour sent, when they changed
+  private sendFlat(): void {
+    const count = this.flatCount;
+    const floats = count * IMAGE_FLOATS;
+    const buffer = this.flatMesh.geometry.getBuffer('aRect');
+
+    if (buffer.data !== this.flat) {
+      buffer.data = this.flat;
+    } else if (count !== this.sentCount || !sameWords(this.flatWords, this.sent, floats)) {
+      buffer.update();
+    }
+
+    if (this.sent.length < this.flatWords.length) {
+      this.sent = new Uint32Array(this.flatWords.length);
+    }
+
+    this.sent.set(this.flatWords.subarray(0, floats));
+    this.sentCount = count;
+    this.flatMesh.geometry.instanceCount = count;
+    this.flatMesh.renderable = count > 0;
+  }
+
+  // A mesh drawing `count` pictures of `data`, with a texture or in their colour
+  private mesh(
+    data: Float32Array<ArrayBuffer>,
+    count: number,
+    texture: Texture | undefined,
+  ): Mesh<Geometry, Shader> {
+    const buffer = new Buffer({ data, usage: BufferUsage.VERTEX | BufferUsage.COPY_DST });
+    const instanced = (format: 'float32x4' | 'unorm8x4' | 'float32', offset: number) => ({
+      buffer,
+      format,
+      stride: IMAGE_INSTANCE_BYTES,
+      offset,
+      instance: true,
+    });
+    const geometry = new Geometry({
+      attributes: {
+        aPosition: { buffer: this.corners, format: 'float32x2' },
+        aRect: instanced('float32x4', 0),
+        aAngle: instanced('float32', 16),
+        aRank: instanced('float32', 20),
+        aAverage: instanced('unorm8x4', 24),
+        aStyle: instanced('unorm8x4', 28),
+      },
+      indexBuffer: this.triangles,
+      instanceCount: count,
+    });
+    const shader = texture
+      ? new Shader({
+          glProgram: this.texturedProgram,
+          resources: { uImage: texture.source, uSampler: texture.source.style },
+        })
+      : new Shader({ glProgram: this.flatProgram });
+    // Tested and written, as a brick is: a picture covers what lies under it
+    const state = State.for2d();
+    state.depthTest = true;
+    state.depthMask = true;
+    const mesh = new Mesh({ geometry, shader, state });
+    mesh.renderable = count > 0;
+
+    return mesh;
+  }
+}
+
+// A picture's instance written at `at`: its box, angle, rank, then its average colour and its
+// border and colour as bytes
+function writeItem(target: Float32Array, bytes: Uint8Array, at: number, item: ImageItem): void {
+  target[at] = item.x;
+  target[at + 1] = item.y;
+  target[at + 2] = item.width;
+  target[at + 3] = item.height;
+  target[at + 4] = item.angle;
+  target[at + 5] = item.rank;
+  const b = (at + 6) * 4;
+  bytes[b] = (item.average >> 16) & 0xff;
+  bytes[b + 1] = (item.average >> 8) & 0xff;
+  bytes[b + 2] = item.average & 0xff;
+  bytes[b + 3] = 255;
+  bytes[b + 4] = item.border;
+  bytes[b + 5] = item.color;
+  bytes[b + 6] = 0;
+  bytes[b + 7] = 0;
+}
+
+// The instance a textured mesh held, to tell whether it changed
+const scratch = new Uint32Array(IMAGE_FLOATS);
+
+// Whether two instances' first `count` words are the same, compared as bits (the colour bytes
+// may read as NaN as floats)
+function sameWords(a: Uint32Array, b: Uint32Array, count: number): boolean {
+  for (let i = 0; i < count; i++) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * loadLevel
+ *
+ * Args:    hash, level: a picture's
+ * Returns: its texture, decoded off the main thread (createImageBitmap), with mipmaps so a level
+ *          drawn smaller than it is never shimmers; its size in bytes, mipmaps counted
+ */
+export async function loadLevel(hash: string, level: number): Promise<Loaded<Texture>> {
+  const response = await fetch(imageUrl(hash, level));
+
+  if (!response.ok) {
+    throw new Error(`GET ${imageUrl(hash, level)} answered ${String(response.status)}`);
+  }
+
+  return textureOf(
+    await createImageBitmap(await response.blob(), { premultiplyAlpha: 'premultiply' }),
+  );
+}
+
+/**
+ * textureOf
+ *
+ * Args:    bitmap: a picture decoded, premultiplied
+ * Returns: its texture, with mipmaps, and its size in bytes
+ */
+export function textureOf(bitmap: ImageBitmap): Loaded<Texture> {
+  return {
+    texture: new Texture({
+      source: new ImageSource({
+        resource: bitmap,
+        alphaMode: 'premultiplied-alpha',
+        autoGenerateMipmaps: true,
+        scaleMode: 'linear',
+        mipmapFilter: 'linear',
+      }),
+    }),
+    bytes: Math.ceil((bitmap.width * bitmap.height * 4 * 4) / 3),
+  };
+}

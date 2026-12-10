@@ -9,6 +9,7 @@ import {
   MAX_BRICK_SIDE,
   ORDER_TOP,
   SHAPE_FRAME,
+  SHAPE_IMAGE,
   SHAPE_NOTE,
   SHAPE_STROKE,
   SHAPE_TEXT,
@@ -192,7 +193,10 @@ export function inspectorEdits(
       (property === 'shape' && (fields.shape === SHAPE_NOTE || value === SHAPE_NOTE)) ||
       (property === 'shape' && (value === SHAPE_TEXT || value === SHAPE_FRAME || frame)) ||
       (property === 'align' && frame) ||
-      (free && NOT_FOR_FREE_TEXT.includes(property))
+      (free && NOT_FOR_FREE_TEXT.includes(property)) ||
+      // A picture takes its border, its colour and its angle alone (docs/specs/images.md)
+      (fields.shape === SHAPE_IMAGE && property !== 'border' && property !== 'color') ||
+      (property === 'shape' && value === SHAPE_IMAGE)
     ) {
       continue;
     }

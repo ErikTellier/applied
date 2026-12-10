@@ -89,6 +89,25 @@ function chunkCase(name, cx, cy, count, seed, strokes = 0) {
       });
     }
   });
+  // One brick in six that is not a stroke an image, of three pictures (docs/specs/images.md)
+  rows.forEach((row, i) => {
+    const picture = i % 3;
+    row.image = '';
+    row.imageAverage = 0;
+
+    if (i % 6 === 5 && row.shape !== 6) {
+      Object.assign(row, {
+        shape: 7,
+        fill: 0,
+        text: '',
+        image:
+          String(picture + 1)
+            .repeat(64)
+            .slice(0, 62) + ['ab', 'cd', 'ef'][picture],
+        imageAverage: [0x336699, 0xc0ffee, 0x102030][picture],
+      });
+    }
+  });
   // One brick in three turned, never a frame (docs/specs/rotation.md)
   rows.forEach((row, i) => {
     row.angle = row.shape !== 5 && i % 3 === 2 ? (i * 977) % 65_536 : 0;
@@ -116,9 +135,12 @@ function chunkCase(name, cx, cy, count, seed, strokes = 0) {
       'order',
       'angle',
       'locked',
+      'imageAverage',
     ]) {
       bricks[key][i] = row[key];
     }
+
+    bricks.image[i] = row.image;
 
     bricks.text[i] = row.text;
     bricks.points[i] = Buffer.from(row.points, 'base64');
@@ -335,6 +357,20 @@ const bodies = [
   },
   update({ locked: true }),
   update({ locked: 1 }),
+  update({ image: 'ab'.repeat(32) }),
+  update({ image: 'AB'.repeat(32) }),
+  update({ image: 'ab' }),
+  {
+    changes: [
+      {
+        op: 'create',
+        ref: 'a',
+        brick: { ...brick, shape: 7, fill: 0, text: '', image: 'cd'.repeat(32) },
+      },
+    ],
+  },
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, shape: 7, fill: 0, text: '' } }] },
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, image: 'cd'.repeat(32) } }] },
   { changes: [{ op: 'create', ref: 'a', brick: { ...brick, locked: true } }] },
   { changes: [{ op: 'move', id: 1 }] },
   { changes: [{ op: 'create', ref: 'a', brick: { ...brick, text: undefined } }] },

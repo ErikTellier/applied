@@ -8,7 +8,7 @@
 // keys, an entry that would change nothing greyed) and delete them. The controls the bricks cannot store yet are shown disabled. Each group of
 // buttons is one Tab stop, the arrows moving within it (a roving tab index); Escape gives the
 // keyboard back to the board.
-import { useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
 import {
   ARROW_THICK,
   ARROW_THIN,
@@ -35,6 +35,7 @@ import {
 import { STROKE_HIGHLIGHTER, STROKE_PEN } from '@applied/contracts/stroke';
 import type { InspectorProperty } from '../board/inspector-edits.js';
 import type { StackCommand } from '../board/stacking.js';
+import { fetchImageInfo, originalUrl, type ImageInfo } from '../board/images.js';
 import type {
   ArrowInspectorState,
   Common,
@@ -48,6 +49,7 @@ import {
   AlignRightIcon,
   DeleteIcon,
   DiamondIcon,
+  DownloadIcon,
   DuplicateIcon,
   LockIcon,
   EllipseIcon,
@@ -250,6 +252,7 @@ function IconButton({
  *   - onOrder: a command of the Order menu chosen; orderable: which would change something,
  *              read when the menu opens
  *   - onGroup: Group or Ungroup pressed (docs/specs/groups.md)
+ *   - onOriginalProportions: a picture's "Original proportions" pressed (docs/specs/images.md)
  *   - onDone: Escape pressed, the keyboard to give back to the board
  *
  * Returns: the card
@@ -263,6 +266,7 @@ export function Inspector({
   orderable,
   onGroup = () => undefined,
   onLock = () => undefined,
+  onOriginalProportions = () => undefined,
   onDone,
 }: {
   state: ShownInspector;
@@ -273,6 +277,7 @@ export function Inspector({
   orderable: () => Record<StackCommand, boolean>;
   onGroup?: (action: 'group' | 'ungroup') => void;
   onLock?: () => void;
+  onOriginalProportions?: () => void;
   onDone: () => void;
 }): ReactElement {
   const grouping = 'grouping' in state ? state.grouping : undefined;
@@ -310,7 +315,11 @@ export function Inspector({
         {locked ? (
           <LockedSection state={state} onUnlock={onLock} />
         ) : !('kind' in state) ? (
-          <BrickSections state={state} set={set} />
+          state.images ? (
+            <ImageSections state={state} set={set} onOriginal={onOriginalProportions} />
+          ) : (
+            <BrickSections state={state} set={set} />
+          )
         ) : state.kind === 'arrows' ? (
           <ArrowSections state={state} set={set} />
         ) : (
@@ -336,6 +345,14 @@ export function Inspector({
           )}
           <div className="inspector-actions">
             <IconButton label="Duplicate (Ctrl+D)" icon={<DuplicateIcon />} press={onDuplicate} />
+            {/* One picture: its original file (docs/specs/images.md) */}
+            {'image' in state && state.image !== undefined && (
+              <IconButton
+                label="Download the image"
+                icon={<DownloadIcon />}
+                press={download(state.image)}
+              />
+            )}
             <button
               type="button"
               className="inspector-icon"
@@ -374,6 +391,102 @@ export function Inspector({
         </>
       )}
     </aside>
+  );
+}
+
+// A press that downloads a picture's original file
+const download = (hash: string) => (): void => {
+  const link = document.createElement('a');
+  link.href = originalUrl(hash);
+  link.download = '';
+  link.click();
+};
+
+// The pictures' names and sizes asked of the server, kept for the page's life
+const infos = new Map<string, Promise<ImageInfo | undefined>>();
+
+// A picture's name and size in pixels, once the server answered (docs/specs/images.md)
+function useImageInfo(hash: string | undefined): ImageInfo | undefined {
+  const [info, setInfo] = useState<{ hash: string; info: ImageInfo | undefined }>();
+
+  useEffect(() => {
+    if (hash === undefined) {
+      return;
+    }
+
+    let current = true;
+    let asked = infos.get(hash);
+
+    if (!asked) {
+      asked = fetchImageInfo(hash).catch(() => undefined);
+      infos.set(hash, asked);
+    }
+
+    void asked.then((found) => {
+      if (current) {
+        setInfo({ hash, info: found });
+      }
+    });
+
+    return () => {
+      current = false;
+    };
+  }, [hash]);
+
+  return info && info.hash === hash ? info.info : undefined;
+}
+
+// A count of pixels, its thousands apart: "1 200"
+const pixels = (count: number): string => String(count).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+
+// The pictures' sections (docs/specs/images.md): the name and size in pixels of one, Border (in
+// the colour row once there is one), the angle, and Original proportions
+function ImageSections({
+  state,
+  set,
+  onOriginal,
+}: {
+  state: InspectorState;
+  set: Setter;
+  onOriginal: () => void;
+}): ReactElement {
+  const info = useImageInfo(state.image);
+  const fileName = info?.name ?? '';
+  const name =
+    state.image === undefined
+      ? `${String(state.count)} images`
+      : fileName === ''
+        ? 'Image'
+        : fileName;
+  const kind = info ? `Image · ${pixels(info.width)} × ${pixels(info.height)} px` : 'Image';
+
+  return (
+    <>
+      <Head name={name} kind={kind} />
+      <Section title="Border">
+        <ButtonGroup
+          label={named('Border width', state.border)}
+          kind="segments"
+          buttons={[
+            { label: 'None', value: BORDER_NONE },
+            { label: 'Thin', value: BORDER_THIN },
+            { label: 'Thick', value: BORDER_THICK },
+          ].map(({ label, value }) => ({
+            label,
+            text: label,
+            pressed: state.border === value,
+            press: set('border', value),
+          }))}
+        />
+      </Section>
+      {state.bordered && <ColourSection color={state.color} set={set} />}
+      <AngleSection angle={state.angle} set={set} />
+      <Section title="Size">
+        <button type="button" className="inspector-group inspector-wide" onClick={onOriginal}>
+          Original proportions
+        </button>
+      </Section>
+    </>
   );
 }
 

@@ -399,6 +399,8 @@ impl Sheet {
         bricks.groups.push(Vec::new());
         bricks.angle.push(0);
         bricks.locked.push(0);
+        bricks.image.push(String::new());
+        bricks.image_average.push(0);
         self.containers.push(container);
 
         bricks.len() - 1

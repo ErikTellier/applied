@@ -4,7 +4,13 @@
 // strokes selected show their width and kind (docs/specs/pencil.md), and the Pencil's own card its
 // settings while the tool is on.
 import { HEAD_NONE, ROUTE_CURVED, ROUTE_ELBOW } from '@applied/contracts/arrow';
-import { SHAPE_FRAME, SHAPE_NOTE, SHAPE_STROKE, SHAPE_TEXT } from '@applied/contracts/brick';
+import {
+  SHAPE_FRAME,
+  SHAPE_IMAGE,
+  SHAPE_NOTE,
+  SHAPE_STROKE,
+  SHAPE_TEXT,
+} from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { STROKE_MEDIUM, STROKE_PEN, strokeLook } from '@applied/contracts/stroke';
 import { pointsOf } from './stroke-shape.js';
@@ -33,6 +39,9 @@ export type Common<T> = T | 'mixed';
  *   - strokes:   whether every brick is a stroke, which has a colour, a width and a kind alone
  *                (docs/specs/pencil.md: the other sections then hidden)
  *   - strokeWidth, strokeKind: the strokes' common width's index and kind, or 'mixed'
+ *   - images:    whether every brick is a picture, which has a border, a colour and an angle
+ *                alone (docs/specs/images.md: its own sections then)
+ *   - image:     the picture's hash when one picture alone is selected
  *   - angle:     the common angle of the bricks other than frames, in turns, or 'mixed'
  *                (docs/specs/rotation.md: the Angle row hidden when every brick is a frame)
  */
@@ -54,6 +63,8 @@ export interface InspectorState {
   strokeWidth: Common<number>;
   strokeKind: Common<number>;
   angle: Common<number>;
+  images: boolean;
+  image: string | undefined;
 }
 
 // The value every one has, or 'mixed'
@@ -96,6 +107,8 @@ export function inspectorStateOf(
     angle: common(
       bricks.filter((brick) => brick.shape !== SHAPE_FRAME).map((brick) => brick.angle),
     ),
+    images: bricks.every((brick) => brick.shape === SHAPE_IMAGE),
+    image: bricks.length === 1 && bricks[0]?.shape === SHAPE_IMAGE ? bricks[0].image : undefined,
   };
 }
 

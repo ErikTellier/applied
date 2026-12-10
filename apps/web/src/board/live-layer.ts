@@ -7,12 +7,25 @@
 // stroke (docs/specs/pencil.md) is hidden in its chunk's strip too (its vertices' kind set to
 // KIND_HIDDEN), and its live copy drawn by the renderer's live strip, built again when
 // `strokesDirty` says a live stroke changed.
-import { SHAPE_STROKE } from '@applied/contracts/brick';
+import { NO_IMAGE, SHAPE_IMAGE, SHAPE_STROKE } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
-import { CHUNK_SIZE, letteringOf, shapeBytes, styleOf, styleParts } from '@applied/contracts/chunk';
+import {
+  CHUNK_SIZE,
+  letteringOf,
+  NO_IMAGE_INDEX,
+  shapeBytes,
+  styleOf,
+  styleParts,
+} from '@applied/contracts/chunk';
 import { STROKE_HIGHLIGHTER, toBase64 } from '@applied/contracts/stroke';
 import { LIVE_INSTANCE_BYTES } from './board-bricks.js';
-import { groupsAt, textAt, type GroupBlock, type TextBlock } from './chunk-load.js';
+import {
+  groupsAt,
+  textAt,
+  type ChunkImages,
+  type GroupBlock,
+  type TextBlock,
+} from './chunk-load.js';
 import {
   ANGLE_FLOAT,
   chunkKey,
@@ -52,6 +65,7 @@ export interface BakedChunk {
   order: Uint32Array;
   byId: Uint32Array;
   groups?: GroupBlock | undefined;
+  images?: ChunkImages | undefined;
 }
 
 /**
@@ -148,6 +162,11 @@ export class LiveLayer {
     return this.bricks.size;
   }
 
+  /** The live bricks drawn, one a slot (the pictures' layer draws the images among them). */
+  get drawn(): readonly LiveBrick[] {
+    return this.slots;
+  }
+
   /** The loaded chunks. */
   get loadedChunks(): IterableIterator<BakedChunk> {
     return this.chunks.values();
@@ -210,6 +229,7 @@ export class LiveLayer {
         groups: chunk.groups ? groupsAt(chunk.groups, index) : [],
         angle: floats[at + ANGLE_FLOAT] ?? 0,
         locked: (bytes[at * 4 + FILL_OFFSET] ?? 0) >> LOCKED_FILL_SHIFT === 1,
+        image: imageOf(chunk.images, index),
       };
     }
 
@@ -538,6 +558,22 @@ export class LiveLayer {
  */
 export function keyOf(id: number): string {
   return `#${String(id)}`;
+}
+
+// A baked brick's image's hash, NO_IMAGE for a brick that is not one (docs/specs/images.md)
+function imageOf(images: ChunkImages | undefined, index: number): string {
+  const image = images?.index[index] ?? NO_IMAGE_INDEX;
+  return image === NO_IMAGE_INDEX ? NO_IMAGE : (images?.hashes[image] ?? NO_IMAGE);
+}
+
+/**
+ * isImage
+ *
+ * Args:    fields: a brick's state, or null once deleted
+ * Returns: whether it is an image (docs/specs/images.md)
+ */
+export function isImage(fields: BrickFields | null | undefined): boolean {
+  return fields?.shape === SHAPE_IMAGE;
 }
 
 // Whether a brick's state is a stroke's

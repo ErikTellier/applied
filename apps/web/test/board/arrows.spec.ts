@@ -67,6 +67,7 @@ const apiArrow = (from: number | null, to: number | null): ArrowFields => {
 
 const brick = (x: number, y: number): BrickFields => ({
   locked: false,
+  image: '',
   x,
   y,
   width: 100,

@@ -37,6 +37,7 @@ import {
   BENCH_10K,
   BENCH_1M,
   BENCH_ARROWS,
+  BENCH_IMAGES,
   BENCH_STROKES,
   seedBoard,
   type Stand,
@@ -66,6 +67,10 @@ const BENCH_ARROW_COUNT = 100_000;
 // The strokes among the million bricks, and the points of the line drawn over them, a move a
 // frame (docs/specs/pencil.md)
 const BENCH_STROKE_COUNT = 100_000;
+// The pictures among the million bricks, and the memory their textures may take
+// (docs/specs/images.md: the image cache's TEXTURE_BUDGET)
+const BENCH_IMAGE_COUNT = 10_000;
+const TEXTURE_BUDGET_BYTES = 256 * 1024 * 1024;
 const DRAWN_POINTS = 600;
 
 // The openings measured, cold and warm, their median kept; how long a scenario plays. Fewer and
@@ -168,13 +173,20 @@ interface Frames {
  * ensureBoard
  *
  * Args:    on: a bench stand; count: the squares it is for; arrows: the arrows, none by default;
- *          strokes: the strokes among the squares, none by default
+ *          strokes: the strokes among the squares, none by default; images: the squares made
+ *          pictures, none by default
  * Returns: once its database holds a board of `count` bricks, `strokes` strokes besides, and
  * `arrows` arrows the API
  * describes, its chunks in this format: kept as it is when it does, seeded (a new version) when
  * it does not
  */
-async function ensureBoard(on: Stand, count: number, arrows = 0, strokes = 0): Promise<void> {
+async function ensureBoard(
+  on: Stand,
+  count: number,
+  arrows = 0,
+  strokes = 0,
+  images = 0,
+): Promise<void> {
   const response = await fetch(`${on.apiUrl}/v1/board`);
   // A board the API cannot describe (baked by an older seed) is seeded again too
   const board = response.ok
@@ -190,10 +202,21 @@ async function ensureBoard(on: Stand, count: number, arrows = 0, strokes = 0): P
     board.count !== count + strokes ||
     (board.arrows?.count ?? 0) !== arrows ||
     !(await currentFormat(on, board)) ||
-    (arrows > 0 && !(await currentArrows(on, board)))
+    (arrows > 0 && !(await currentArrows(on, board))) ||
+    (images > 0 && (await imagesOf(on)) !== images)
   ) {
-    seedBoard(count, on, arrows, strokes);
+    seedBoard(count, on, arrows, strokes, images);
   }
+}
+
+// The pictures of the stand's board (docs/specs/images.md)
+async function imagesOf(on: Stand): Promise<number> {
+  const [row] = await query<{ count: number }>(
+    'SELECT count(*) AS count FROM brick WHERE shape = 7',
+    [],
+    on.database,
+  );
+  return row?.count ?? 0;
 }
 
 // Whether the board's first chunk is in the format the front reads (its version, after the
@@ -3235,4 +3258,43 @@ test('pencil.md: panning over 100 000 strokes at zoom 100 %', async ({ page }, t
     framesOf('strokes-pan', frames),
   );
   expectSmooth(frames);
+});
+
+test('images.md: panning and zooming over 10 000 pictures among 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_IMAGES, 1_000_000, 0, 0, BENCH_IMAGE_COUNT);
+  await warmUp(page, BENCH_IMAGES);
+
+  // About 3 000 bricks on screen, some thirty of them pictures about 24 pixels wide, drawn with
+  // their textures: a pan, then the zoom out and in played over it
+  const panned = await play(page, -Math.round(ZOOM_TEN_TIMES_PX * 1.25), false, 0);
+  record(
+    testInfo,
+    'images: panning, about 3 000 on screen of which 1 % pictures',
+    describeFrames(panned),
+    framesOf('images-pan', panned),
+  );
+  expectSmooth(panned);
+  // Counted after the pan, at its zoom: the zoom's play ends farther out, where pictures are
+  // too small for their textures
+  const shown = page.locator('[data-stat="images"]');
+  const textured = Number(await shown.getAttribute('data-textured'));
+  const zoomed = await play(page, 0);
+  const textures = Number(await shown.getAttribute('data-value'));
+  record(
+    testInfo,
+    'images: zooming out and in over them; textures held, pictures drawn with theirs',
+    `${describeFrames(zoomed)}, ${megabytes(textures)}, ${String(textured)} textured`,
+    {
+      ...framesOf('images-zoom', zoomed),
+      metrics: {
+        ...framesOf('images-zoom', zoomed).metrics,
+        textures: { value: textures, kind: 'bytes' },
+      },
+    },
+  );
+  expectSmooth(zoomed);
+  expect.soft(textures).toBeLessThanOrEqual(TEXTURE_BUDGET_BYTES);
+  expect.soft(textured).toBeGreaterThan(0);
 });

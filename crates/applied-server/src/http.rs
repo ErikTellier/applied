@@ -40,7 +40,7 @@ const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 /// and what is kept in memory between requests.
 pub struct App {
     pub writer: Arc<Mutex<Connection>>,
-    reader: Mutex<Connection>,
+    pub(crate) reader: Mutex<Connection>,
     described: Mutex<Option<KnownBoard>>,
     assets: Mutex<AssetCache>,
     pub baker: Baker,
@@ -96,6 +96,17 @@ pub fn api_routes() -> Router<Arc<App>> {
         .route("/v1/board/{version}/chunks/{cx}/{cy}/{rev}", get(chunk))
         .route("/v1/board/{version}/arrows/{rev}", get(arrows))
         .route("/v1/board/{version}/preview/{file}", get(preview))
+        // A picture's own body limit, larger than a batch's (docs/specs/images.md)
+        .route(
+            "/v1/images",
+            post(crate::images::upload)
+                .layer(DefaultBodyLimit::max(crate::images::MAX_IMAGE_BYTES)),
+        )
+        .route("/v1/images/{hash}", get(crate::images::picture_info))
+        .route(
+            "/v1/images/{hash}/{level}",
+            get(crate::images::picture_file),
+        )
         .route("/v1", axum::routing::any(not_found))
         .route("/v1/{*rest}", axum::routing::any(not_found))
         .method_not_allowed_fallback(not_found)
@@ -145,10 +156,10 @@ impl IntoResponse for HttpError {
     }
 }
 
-type Answer = Result<Response, HttpError>;
+pub(crate) type Answer = Result<Response, HttpError>;
 
 // The SQLite work on a blocking thread
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, DbError> + Send + 'static,
 ) -> Result<T, HttpError> {
     match tokio::task::spawn_blocking(work).await {
@@ -157,13 +168,13 @@ async fn blocking<T: Send + 'static>(
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> Result<std::sync::MutexGuard<'_, T>, DbError> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> Result<std::sync::MutexGuard<'_, T>, DbError> {
     mutex
         .lock()
         .map_err(|_| DbError::from("A lock is poisoned."))
 }
 
-fn json_response(status: StatusCode, body: Vec<u8>) -> Response {
+pub(crate) fn json_response(status: StatusCode, body: Vec<u8>) -> Response {
     let mut response = (status, body).into_response();
     response.headers_mut().insert(
         header::CONTENT_TYPE,

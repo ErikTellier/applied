@@ -56,6 +56,7 @@ describe('parseChanges', () => {
           groups: [],
           angle: 0,
           locked: false,
+          image: '',
         },
       },
       { op: 'update', id: 7, fields: { width: 2047, text: '' } },

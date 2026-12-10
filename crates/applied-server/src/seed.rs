@@ -13,7 +13,8 @@
 // board as before but for these. Strokes (docs/specs/pencil.md), when asked for, come after the
 // bricks: scribbles of 20 to 200 points over the same square, so the bricks and arrows of a seed
 // stay the same. Turned bricks (docs/specs/rotation.md), when asked for, are drawn last too: a
-// share of the bricks given an angle at random.
+// share of the bricks given an angle at random. Pictures (docs/specs/images.md), when asked for,
+// are some bricks made images of a few generated pictures, spread over the board.
 
 use applied_contracts::arrow::{
     ARROW_TEXT_SIZE, ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_ARROW, HEAD_KINDS,
@@ -22,8 +23,8 @@ use applied_contracts::arrow::{
 };
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks,
-    SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE,
-    SHAPE_TEXT, angle_step, numbered_order,
+    MIN_BRICK_SIDE, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_IMAGE, SHAPE_NOTE,
+    SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, angle_step, numbered_order,
 };
 use applied_contracts::stroke::{STROKE_FORMAT, STROKE_HIGHLIGHTER, STROKE_PEN, STROKE_WIDTHS};
 
@@ -225,6 +226,8 @@ pub fn generate_bricks(count: usize, seed: i64) -> Bricks {
         bricks.groups.push(Vec::new());
         bricks.angle.push(0);
         bricks.locked.push(0);
+        bricks.image.push(String::new());
+        bricks.image_average.push(0);
     }
 
     bricks
@@ -294,6 +297,99 @@ pub fn add_strokes(bricks: &mut Bricks, spread: usize, count: usize, seed: i64) 
         bricks.groups.push(Vec::new());
         bricks.angle.push(0);
         bricks.locked.push(0);
+        bricks.image.push(String::new());
+        bricks.image_average.push(0);
+    }
+}
+
+/// The pictures a seed shows its images with: a few, generated, so the board needs no files.
+pub const SEED_PICTURES: usize = 8;
+
+/// seed_pictures
+///
+/// Returns: SEED_PICTURES pictures of 640 × 480 pixels, each its file (PNG) and its name: a sky
+///          and hills in other colours, so their textures and averages differ
+/// Purpose: what `--images` shows; kept by the seed like an upload (images::keep_picture)
+pub fn seed_pictures() -> Vec<(Vec<u8>, String)> {
+    (0..SEED_PICTURES)
+        .map(|n| {
+            let hue = n as f64 / SEED_PICTURES as f64;
+            let sky = rgb_of(hue, 0.35, 0.92);
+            let near = rgb_of((hue + 0.33) % 1.0, 0.55, 0.45);
+            let far = rgb_of((hue + 0.33) % 1.0, 0.35, 0.7);
+            let picture = image::RgbImage::from_fn(640, 480, |x, y| {
+                let (x, y) = (f64::from(x), f64::from(y));
+                let hill_far = 300.0 - 80.0 * (x / 90.0 + n as f64).sin();
+                let hill_near = 380.0 - 50.0 * (x / 140.0 + 2.0 * n as f64).cos();
+                let sun = (x - 480.0).hypot(y - 110.0) < 50.0;
+                image::Rgb(if y > hill_near {
+                    near
+                } else if y > hill_far {
+                    far
+                } else if sun {
+                    [255, 214, 102]
+                } else {
+                    sky
+                })
+            });
+            let mut file = std::io::Cursor::new(Vec::new());
+            picture
+                .write_to(&mut file, image::ImageFormat::Png)
+                .expect("a picture in memory encodes");
+            (file.into_inner(), format!("seed-{}.png", n + 1))
+        })
+        .collect()
+}
+
+// A colour from its hue, saturation and lightness, each 0 to 1
+fn rgb_of(hue: f64, saturation: f64, lightness: f64) -> [u8; 3] {
+    let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
+    let h = hue * 6.0;
+    let x = chroma * (1.0 - (h % 2.0 - 1.0).abs());
+    let (r, g, b) = match h as u32 {
+        0 => (chroma, x, 0.0),
+        1 => (x, chroma, 0.0),
+        2 => (0.0, chroma, x),
+        3 => (0.0, x, chroma),
+        4 => (x, 0.0, chroma),
+        _ => (chroma, 0.0, x),
+    };
+    let m = lightness - chroma / 2.0;
+    [r, g, b].map(|c| ((c + m) * 255.0).round().clamp(0.0, 255.0) as u8)
+}
+
+/// add_images
+///
+/// Args:    bricks: the board's; count: the images; pictures: the hashes and averages they show
+/// Purpose: `count` of the bricks that are boxes (rectangles, ellipses, diamonds; not notes,
+/// texts, frames or strokes), spread evenly over them, made images: no text, no fill, no border,
+/// 4:3 at their width, each one of the pictures in turn (docs/specs/images.md, the bench's board)
+pub fn add_images(bricks: &mut Bricks, count: usize, pictures: &[(String, u32)]) {
+    if count == 0 || pictures.is_empty() {
+        return;
+    }
+
+    let boxes: Vec<usize> = (0..bricks.len())
+        .filter(|&i| {
+            matches!(
+                bricks.shape[i],
+                SHAPE_RECTANGLE | SHAPE_ELLIPSE | SHAPE_DIAMOND
+            )
+        })
+        .collect();
+    let count = count.min(boxes.len());
+
+    for n in 0..count {
+        let i = boxes[n * boxes.len() / count];
+        let (hash, average) = &pictures[n % pictures.len()];
+        bricks.shape[i] = SHAPE_IMAGE;
+        bricks.text[i] = String::new();
+        bricks.fill[i] = 0;
+        bricks.border[i] = 0;
+        bricks.dashed[i] = 0;
+        bricks.height[i] = (bricks.width[i] * 0.75).round().max(MIN_BRICK_SIDE as f32);
+        bricks.image[i] = hash.clone();
+        bricks.image_average[i] = *average;
     }
 }
 

@@ -108,6 +108,7 @@ export function newBrick(
   if (!dragged && frame) {
     return {
       locked: false,
+      image: '',
       x: from.x,
       y: from.y,
       width: FRAME_CLICK_WIDTH,
@@ -129,6 +130,7 @@ export function newBrick(
 
     return {
       locked: false,
+      image: '',
       x: from.x - width / 2,
       y: from.y - height / 2,
       width,
@@ -148,6 +150,7 @@ export function newBrick(
 
   return {
     locked: false,
+    image: '',
     x: across.at,
     y: down.at,
     width: across.size,
@@ -172,6 +175,7 @@ function newFreeText(from: Point, to: Point, dragged: boolean): BrickFields {
 
   return {
     locked: false,
+    image: '',
     x: left,
     y: dragged ? from.y : from.y - FREE_TEXT_PADDING,
     width,

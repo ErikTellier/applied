@@ -304,6 +304,7 @@ pub fn ordered(mut brick: Value, order: u32) -> Value {
     brick["groups"] = json!([]);
     brick["angle"] = json!(0.0);
     brick["locked"] = json!(false);
+    brick["image"] = json!("");
     brick
 }
 
@@ -329,7 +330,7 @@ pub fn read_all_bricks(connection: &Connection) -> Bricks {
     let mut bricks = Bricks::default();
     let mut statement = connection
         .prepare(
-            "SELECT x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked FROM brick ORDER BY id",
+            "SELECT x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image FROM brick ORDER BY id",
         )
         .expect("prepare");
     let mut rows = statement.query([]).expect("query");
@@ -359,6 +360,12 @@ pub fn read_all_bricks(connection: &Connection) -> Bricks {
         ));
         bricks.angle.push(angle_step(row.get(16).expect("angle")));
         bricks.locked.push(row.get(17).expect("locked"));
+        bricks.image.push(
+            row.get::<_, Option<String>>(18)
+                .expect("image")
+                .unwrap_or_default(),
+        );
+        bricks.image_average.push(0);
     }
 
     bricks

@@ -50,6 +50,7 @@ const measure = (text: string): number => Array.from(text).length * 0.5;
 
 const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
   locked: false,
+  image: '',
   x: 100,
   y: 200,
   width: 176,
@@ -94,6 +95,8 @@ describe('inspectorStateOf', () => {
       strokeWidth: 1,
       strokeKind: 0,
       angle: 0,
+      images: false,
+      image: undefined,
     });
     expect(inspectorStateOf([brick({ text: '' })])?.name).toBe('');
   });
@@ -122,6 +125,8 @@ describe('inspectorStateOf', () => {
       strokeWidth: 1,
       strokeKind: 0,
       angle: 0,
+      images: false,
+      image: undefined,
     });
     expect(inspectorStateOf([brick({ border: BORDER_NONE })])?.bordered).toBe(false);
   });

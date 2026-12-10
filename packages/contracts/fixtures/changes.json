@@ -395,7 +395,8 @@
           "order": -1,
           "groups": [],
           "angle": 0,
-          "locked": false
+          "locked": false,
+          "image": ""
         }
       },
       {
@@ -419,7 +420,8 @@
           "order": -1,
           "groups": [],
           "angle": 0,
-          "locked": false
+          "locked": false,
+          "image": ""
         }
       },
       {
@@ -458,7 +460,8 @@
           "order": -1,
           "groups": [],
           "angle": 0,
-          "locked": false
+          "locked": false,
+          "image": ""
         }
       },
       {
@@ -490,7 +493,8 @@
           "order": -1,
           "groups": [],
           "angle": 0,
-          "locked": false
+          "locked": false,
+          "image": ""
         }
       },
       {
@@ -521,7 +525,8 @@
           "order": -1,
           "groups": [],
           "angle": 0,
-          "locked": false
+          "locked": false,
+          "image": ""
         }
       },
       {
@@ -554,7 +559,8 @@
           "order": -1,
           "groups": [],
           "angle": 0,
-          "locked": false
+          "locked": false,
+          "image": ""
         }
       },
       {
@@ -590,7 +596,8 @@
           "order": -1,
           "groups": [],
           "angle": 0,
-          "locked": false
+          "locked": false,
+          "image": ""
         }
       },
       {
@@ -1171,7 +1178,8 @@
           "order": -1,
           "groups": [],
           "angle": 0,
-          "locked": false
+          "locked": false,
+          "image": ""
         }
       }
     ]
@@ -1415,7 +1423,15 @@
         }
       ]
     },
-    "error": "0.fields.shape: not an integer from 0 to 6"
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "shape": 7
+        }
+      }
+    ]
   },
   {
     "body": {
@@ -1471,7 +1487,7 @@
         }
       ]
     },
-    "error": "0.fields.shape: not an integer from 0 to 6"
+    "error": "0.fields.shape: not an integer from 0 to 7"
   },
   {
     "body": {
@@ -1580,7 +1596,8 @@
           "order": 8,
           "groups": [],
           "angle": 0,
-          "locked": false
+          "locked": false,
+          "image": ""
         }
       }
     ]
@@ -1742,7 +1759,8 @@
           "order": -1,
           "groups": [9],
           "angle": 0,
-          "locked": false
+          "locked": false,
+          "image": ""
         }
       }
     ]
@@ -1876,7 +1894,8 @@
           "order": -1,
           "groups": [],
           "angle": 0.125,
-          "locked": false
+          "locked": false,
+          "image": ""
         }
       }
     ]
@@ -1945,6 +1964,152 @@
     "body": {
       "changes": [
         {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "image": "abababababababababababababababababababababababababababababababab"
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "image": "abababababababababababababababababababababababababababababababab"
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "image": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB"
+          }
+        }
+      ]
+    },
+    "error": "0.fields.image: not an image's hash"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "image": "ab"
+          }
+        }
+      ]
+    },
+    "error": "0.fields.image: not an image's hash"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 0,
+            "border": 1,
+            "dashed": false,
+            "text": "",
+            "textSize": 0,
+            "shape": 7,
+            "image": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "create",
+        "ref": "a",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 120,
+          "height": 60,
+          "fill": 0,
+          "border": 1,
+          "dashed": false,
+          "text": "",
+          "textSize": 0,
+          "align": 0,
+          "shape": 7,
+          "color": 0,
+          "handSized": false,
+          "points": "",
+          "order": -1,
+          "groups": [],
+          "angle": 0,
+          "locked": false,
+          "image": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 0,
+            "border": 1,
+            "dashed": false,
+            "text": "",
+            "textSize": 0,
+            "shape": 7
+          }
+        }
+      ]
+    },
+    "error": "0.brick: an image has a hash"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "image": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+          }
+        }
+      ]
+    },
+    "error": "0.brick: only an image has a hash"
+  },
+  {
+    "body": {
+      "changes": [
+        {
           "op": "create",
           "ref": "a",
           "brick": {
@@ -1984,7 +2149,8 @@
           "order": -1,
           "groups": [],
           "angle": 0,
-          "locked": true
+          "locked": true,
+          "image": ""
         }
       }
     ]

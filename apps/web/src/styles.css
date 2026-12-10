@@ -976,3 +976,123 @@ body {
 .inspector .inspector-danger {
   color: var(--color-danger);
 }
+
+/* Pictures being added (docs/specs/images.md): the boxes waiting for their picture, in board
+   units; their content kept at its screen size by --upload-scale */
+.uploads-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+
+.upload-box {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #eceef1;
+}
+
+.upload-inner {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+  transform: scale(var(--upload-scale, 1));
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.upload-bar {
+  width: 120px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--color-line-strong);
+}
+
+.upload-bar > div {
+  width: 0;
+  height: 4px;
+  background: var(--color-accent);
+}
+
+.upload-box.failed .upload-inner {
+  color: var(--color-danger);
+}
+
+.upload-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.upload-buttons button {
+  padding: 0.2rem 0.6rem;
+  font-size: var(--text-xs);
+  pointer-events: auto;
+}
+
+.upload-box.failed {
+  pointer-events: auto;
+}
+
+/* Files dragged over the board */
+.drop-outline {
+  position: absolute;
+  inset: 12px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed var(--color-accent);
+  border-radius: var(--radius-xl);
+  background: rgb(37 99 235 / 6%);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--color-accent);
+  pointer-events: none;
+}
+
+.drop-outline svg {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.drop-outline[hidden],
+.uploads-layer[hidden],
+.board-notice[hidden] {
+  display: none;
+}
+
+/* A short message, such as a file refused */
+.board-notice {
+  position: absolute;
+  top: var(--float-side);
+  left: 50%;
+  padding: 8px 14px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px rgb(29 33 40 / 12%);
+  font-size: var(--text-sm);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+/* A full-width button of a section, its text centred (docs/specs/images.md: Original proportions) */
+.inspector-wide {
+  justify-content: center;
+  width: 100%;
+}

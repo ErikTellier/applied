@@ -17,6 +17,7 @@ const FLOATS = INSTANCE_BYTES / 4;
 
 const fields = (x: number, y: number, width = 100, height = 60, shape = 0): BrickFields => ({
   locked: false,
+  image: '',
   x,
   y,
   width,

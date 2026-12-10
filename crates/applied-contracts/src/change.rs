@@ -11,8 +11,8 @@ use crate::arrow::{
 use crate::brick::{
     BORDER_THICK, BRICK_COLORS, BRICK_FILLS, MAX_ALIGN, MAX_BRICK_SIDE, MAX_GROUP_DEPTH,
     MAX_GROUP_ID, MAX_LABEL_TEXT_SIZE, MAX_ORDER, MAX_SHAPE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE,
-    MIN_STROKE_SIDE, MIN_TEXT_SIDE, SHAPE_FRAME, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT,
-    TEXT_SIZES, angle_of, angle_step, group_rule,
+    MIN_STROKE_SIDE, MIN_TEXT_SIDE, SHAPE_FRAME, SHAPE_IMAGE, SHAPE_RECTANGLE, SHAPE_STROKE,
+    SHAPE_TEXT, TEXT_SIZES, angle_of, angle_step, group_rule, is_image_hash,
 };
 use crate::chunk::CHUNK_STEP;
 use crate::numbers::js_round;
@@ -53,6 +53,8 @@ pub struct BrickFields {
     pub angle: f64,
     /// Whether it is locked (docs/specs/lock.md).
     pub locked: bool,
+    /// An image's hash, empty for any other shape (docs/specs/images.md).
+    pub image: String,
 }
 
 /// brick_rule
@@ -65,8 +67,41 @@ pub struct BrickFields {
 /// frame's title is one line, and a frame never becomes another shape, nor another shape a frame
 /// (docs/specs/frames.md); a stroke has points, no text, no fill and no border, goes down to
 /// MIN_STROKE_SIDE, and never becomes another shape, nor another shape a stroke; any other shape
-/// has no points (docs/specs/pencil.md); a frame is not turned (docs/specs/rotation.md)
+/// has no points (docs/specs/pencil.md); a frame is not turned (docs/specs/rotation.md); an image
+/// has a hash, no text and no fill, never becomes another shape nor another shape an image, and
+/// no other shape has a hash (docs/specs/images.md)
 pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> {
+    let image = brick.shape == SHAPE_IMAGE;
+
+    if was.is_some_and(|was| (was == SHAPE_IMAGE) != image) {
+        return Some("an image cannot become another shape, nor another shape an image");
+    }
+
+    if image {
+        if brick.image.is_empty() {
+            return Some("an image has a hash");
+        }
+
+        if !brick.text.is_empty() {
+            return Some("an image has no text");
+        }
+
+        if !brick.points.is_empty() {
+            return Some("only a stroke has points");
+        }
+
+        if brick.fill != 0 {
+            return Some("an image has no fill");
+        }
+
+        return (brick.width < MIN_BRICK_SIDE || brick.height < MIN_TEXT_SIDE)
+            .then_some("a side under 40 is for a free text alone");
+    }
+
+    if !brick.image.is_empty() {
+        return Some("only an image has a hash");
+    }
+
     let free = brick.shape == SHAPE_TEXT;
     let frame = brick.shape == SHAPE_FRAME;
     let stroke = brick.shape == SHAPE_STROKE;
@@ -146,6 +181,7 @@ pub struct BrickPatch {
     pub groups: Option<Vec<u32>>,
     pub angle: Option<f64>,
     pub locked: Option<bool>,
+    pub image: Option<String>,
 }
 
 /// BrickRef
@@ -292,7 +328,7 @@ fn parse_change(change: &Value, path: &str) -> Checked<BoardChange> {
     }
 }
 
-const BRICK_FIELDS: [&str; 18] = [
+const BRICK_FIELDS: [&str; 19] = [
     "x",
     "y",
     "width",
@@ -311,6 +347,7 @@ const BRICK_FIELDS: [&str; 18] = [
     "groups",
     "angle",
     "locked",
+    "image",
 ];
 
 // The brick fields present, checked in their order, after the keys are checked; `all` when every
@@ -339,7 +376,8 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             // A create without points is not a stroke (docs/specs/pencil.md); one without an
             // order goes on top (docs/specs/stacking-order.md); one without groups is in none;
             // one without an angle is not turned (docs/specs/rotation.md); one without the flag is
-            // not locked (docs/specs/lock.md)
+            // not locked (docs/specs/lock.md); one without an image is not one
+            // (docs/specs/images.md)
             if all
                 && ![
                     "shape",
@@ -351,6 +389,7 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
                     "groups",
                     "angle",
                     "locked",
+                    "image",
                 ]
                 .contains(&name)
             {
@@ -382,6 +421,7 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             "order" => patch.order = Some(order_value(field, &at)?),
             "angle" => patch.angle = Some(angle_value(field, &at)?),
             "locked" => patch.locked = Some(boolean(field, &at)?),
+            "image" => patch.image = Some(image_value(field, &at)?),
             _ => patch.groups = Some(groups_value(field, &at)?),
         }
     }
@@ -414,6 +454,7 @@ fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
         groups: patch.groups.unwrap_or_default(),
         angle: patch.angle.unwrap_or_default(),
         locked: patch.locked.unwrap_or_default(),
+        image: patch.image.unwrap_or_default(),
     };
 
     match brick_rule(&brick, None) {
@@ -443,6 +484,14 @@ fn points_value(field: &Value, at: &str) -> Checked<Vec<u8>> {
     match stroke_rule(&bytes) {
         Some(reason) => refuse(at, &reason),
         None => Ok(bytes),
+    }
+}
+
+// An image's hash, or '' for none (docs/specs/images.md)
+fn image_value(field: &Value, at: &str) -> Checked<String> {
+    match field.as_str() {
+        Some(hash) if hash.is_empty() || is_image_hash(hash) => Ok(hash.to_owned()),
+        _ => refuse(at, "not an image's hash"),
     }
 }
 

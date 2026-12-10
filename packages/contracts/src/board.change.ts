@@ -25,8 +25,11 @@ import {
   MIN_TEXT_SIDE,
   SHAPE_RECTANGLE,
   SHAPE_FRAME,
+  SHAPE_IMAGE,
   SHAPE_STROKE,
   SHAPE_TEXT,
+  NO_IMAGE,
+  isImageHash,
   TEXT_SIZES,
 } from './board.brick.js';
 import { CHUNK_STEP } from './board.chunk.js';
@@ -74,7 +77,8 @@ export const BRICK_STEP = CHUNK_STEP;
  * the innermost (docs/specs/groups.md; none for a create without them), and how far it is turned
  * about its centre, in turns from 0 to 1, clockwise on the screen (docs/specs/rotation.md; 0 for a
  * create without one), and whether it is locked: no gesture moves, changes or deletes it
- * (docs/specs/lock.md; unlocked for a create without the flag).
+ * (docs/specs/lock.md; unlocked for a create without the flag), and an image's hash
+ * (docs/specs/images.md; NO_IMAGE for any other shape, and for a create without one).
  */
 export interface BrickFields {
   x: number;
@@ -95,6 +99,7 @@ export interface BrickFields {
   groups: number[];
   angle: number;
   locked: boolean;
+  image: string;
 }
 
 /**
@@ -109,14 +114,48 @@ export interface BrickFields {
  * frame's title is one line, and a frame never becomes another shape, nor another shape a frame
  * (docs/specs/frames.md); a stroke has points, no text, no fill and no border, goes down to
  * MIN_STROKE_SIDE, and never becomes another shape, nor another shape a stroke; any other shape
- * has no points (docs/specs/pencil.md); a frame is not turned (docs/specs/rotation.md). The text,
- * the points and the angle are checked only when given (an update may leave them).
+ * has no points (docs/specs/pencil.md); a frame is not turned (docs/specs/rotation.md); an image
+ * has a hash, no text and no fill, never becomes another shape nor another shape an image, and no
+ * other shape has a hash (docs/specs/images.md). The text, the points, the angle and the image are
+ * checked only when given (an update may leave them).
  */
 export function brickRule(
   brick: Pick<BrickFields, 'width' | 'height' | 'fill' | 'border' | 'shape'> &
-    Partial<Pick<BrickFields, 'text' | 'points' | 'angle'>>,
+    Partial<Pick<BrickFields, 'text' | 'points' | 'angle' | 'image'>>,
   was?: number,
 ): string | undefined {
+  const image = brick.shape === SHAPE_IMAGE;
+
+  if (was !== undefined && (was === SHAPE_IMAGE) !== image) {
+    return 'an image cannot become another shape, nor another shape an image';
+  }
+
+  if (image) {
+    if (brick.image === NO_IMAGE) {
+      return 'an image has a hash';
+    }
+
+    if (brick.text !== undefined && brick.text !== '') {
+      return 'an image has no text';
+    }
+
+    if (brick.points !== undefined && brick.points !== '') {
+      return 'only a stroke has points';
+    }
+
+    if (brick.fill !== 0) {
+      return 'an image has no fill';
+    }
+
+    return brick.width < MIN_BRICK_SIDE || brick.height < MIN_TEXT_SIDE
+      ? 'a side under 40 is for a free text alone'
+      : undefined;
+  }
+
+  if (brick.image !== undefined && brick.image !== NO_IMAGE) {
+    return 'only an image has a hash';
+  }
+
   const free = brick.shape === SHAPE_TEXT;
   const frame = brick.shape === SHAPE_FRAME;
   const stroke = brick.shape === SHAPE_STROKE;
@@ -315,6 +354,13 @@ const FIELDS: { [K in keyof BrickFields]: (value: unknown, path: string) => Bric
 
     return value;
   },
+  image: (value, path) => {
+    if (typeof value !== 'string' || (value !== NO_IMAGE && !isImageHash(value))) {
+      throw new ChangeError(path, "not an image's hash");
+    }
+
+    return value;
+  },
 };
 
 /**
@@ -449,6 +495,12 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
       // A create without the flag is not locked (lock.md)
       if (all && name === 'locked') {
         fields.locked = false;
+        continue;
+      }
+
+      // A create without an image is not one (images.md)
+      if (all && name === 'image') {
+        fields.image = NO_IMAGE;
         continue;
       }
 

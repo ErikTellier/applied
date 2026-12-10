@@ -15,11 +15,14 @@
 // bricks' groups: their offsets (u32, count + 1), then the groups' ids (u32), from the outermost
 // to the innermost. From version 12 (docs/specs/rotation.md) the groups are followed by the
 // bricks' angles (u16, one a brick, in 1/ANGLE_STEPS of a turn). Decoded too, for the tests.
+// From version 14 (docs/specs/images.md) the angles are followed by zero to two bytes, then the
+// chunk's images: their count (u32), their hashes (32 bytes each), their average colours (u32,
+// 0xRRGGBB), then one index into them a brick (u16, NO_IMAGE_INDEX for none).
 
 use crate::brick::{
     BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks, MAX_ALIGN, MAX_BRICK_SIDE, MAX_ORDER,
-    MAX_SHAPE, MAX_TEXT_LENGTH, MIN_STROKE_SIDE, ORDER_STEP, SHAPE_FRAME, SHAPE_STROKE, SHAPE_TEXT,
-    TEXT_SIZES, group_rule,
+    MAX_SHAPE, MAX_TEXT_LENGTH, MIN_STROKE_SIDE, ORDER_STEP, SHAPE_FRAME, SHAPE_IMAGE,
+    SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, group_rule, is_image_hash,
 };
 use crate::numbers::js_round;
 
@@ -27,7 +30,14 @@ use crate::numbers::js_round;
 pub const CHUNK_MAGIC: &[u8; 4] = b"BRK1";
 
 /// The version of the format.
-pub const CHUNK_VERSION: u32 = 13;
+pub const CHUNK_VERSION: u32 = 14;
+
+/// The version before the images (docs/specs/images.md): no image table after the angles, read
+/// as bricks that are not images.
+pub const CHUNK_VERSION_BEFORE_IMAGES: u32 = 13;
+
+/// A brick's image index when it is not an image.
+pub const NO_IMAGE_INDEX: u16 = 0xffff;
 
 /// The version before the locks (docs/specs/lock.md): the same layout, its paint's bit 6 always 0,
 /// so it is read as bricks unlocked.
@@ -212,7 +222,39 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
     let group_length: usize = bricks.groups.iter().map(Vec::len).sum();
     let groups_at = order_at + count * 4;
     let angles_at = groups_at + (count + 1 + group_length) * 4;
-    let mut out = vec![0u8; angles_at + count * 2];
+    // The chunk's images, each once, in the order the bricks name them (docs/specs/images.md)
+    let mut images: Vec<(&str, u32)> = Vec::new();
+    let mut indexes = Vec::with_capacity(count);
+
+    for (i, hash) in bricks.image.iter().enumerate() {
+        let image = bricks.shape[i] == SHAPE_IMAGE;
+
+        if image != !hash.is_empty() || (image && !is_image_hash(hash)) {
+            return Err(ChunkError(format!("Brick {i}: no such image {hash}.")));
+        }
+
+        indexes.push(if image {
+            match images.iter().position(|(known, _)| *known == hash) {
+                Some(index) => index as u16,
+                None => {
+                    images.push((hash, bricks.image_average[i] & 0xff_ffff));
+                    (images.len() - 1) as u16
+                }
+            }
+        } else {
+            NO_IMAGE_INDEX
+        });
+    }
+
+    if images.len() >= usize::from(NO_IMAGE_INDEX) {
+        return Err(ChunkError(format!("A chunk of {} images.", images.len())));
+    }
+
+    let table_at = (angles_at + count * 2).div_ceil(4) * 4;
+    let hashes_at = table_at + 4;
+    let averages_at = hashes_at + images.len() * 32;
+    let indexes_at = averages_at + images.len() * 4;
+    let mut out = vec![0u8; indexes_at + count * 2];
     out[0..4].copy_from_slice(CHUNK_MAGIC);
     out[4..8].copy_from_slice(&CHUNK_VERSION.to_le_bytes());
     out[8..12].copy_from_slice(&(count as u32).to_le_bytes());
@@ -344,6 +386,21 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         put_u16(&mut out, angles_at + i * 2, angle);
     }
 
+    put_u32(&mut out, table_at, images.len() as u32);
+
+    for (k, (hash, average)) in images.iter().enumerate() {
+        for b in 0..32 {
+            out[hashes_at + k * 32 + b] = u8::from_str_radix(&hash[b * 2..b * 2 + 2], 16)
+                .map_err(|_| ChunkError(format!("No such image {hash}.")))?;
+        }
+
+        put_u32(&mut out, averages_at + k * 4, *average);
+    }
+
+    for (i, &index) in indexes.iter().enumerate() {
+        put_u16(&mut out, indexes_at + i * 2, index);
+    }
+
     Ok(out)
 }
 
@@ -369,7 +426,9 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
 
     let version = get_u32(bytes, 4);
 
-    let angled = version == CHUNK_VERSION || version == CHUNK_VERSION_BEFORE_LOCKS;
+    let imaged = version == CHUNK_VERSION;
+    let angled =
+        imaged || version == CHUNK_VERSION_BEFORE_IMAGES || version == CHUNK_VERSION_BEFORE_LOCKS;
     let grouped = angled || version == CHUNK_VERSION_BEFORE_ANGLES;
     let ordered = grouped || version == CHUNK_VERSION_BEFORE_GROUPS;
     let pointed = ordered || version == CHUNK_VERSION_BEFORE_ORDER;
@@ -432,6 +491,23 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
     };
     let angles_at = length;
     let length = if angled { length + count * 2 } else { length };
+    let table_at = length.div_ceil(4) * 4;
+    let images = if imaged {
+        if bytes.len() < table_at + 4 {
+            return Err(ChunkError("A chunk without its images.".into()));
+        }
+
+        get_u32(bytes, table_at) as usize
+    } else {
+        0
+    };
+    let averages_at = table_at + 4 + images * 32;
+    let indexes_at = averages_at + images * 4;
+    let length = if imaged {
+        indexes_at + count * 2
+    } else {
+        length
+    };
 
     if bytes.len() != length {
         return Err(ChunkError("A chunk of the wrong length.".into()));
@@ -535,6 +611,29 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         } else {
             0
         });
+        let index = if imaged {
+            get_u16(bytes, indexes_at + i * 2)
+        } else {
+            NO_IMAGE_INDEX
+        };
+
+        if index == NO_IMAGE_INDEX {
+            bricks.image.push(String::new());
+            bricks.image_average.push(0);
+        } else if usize::from(index) < images {
+            let at = table_at + 4 + usize::from(index) * 32;
+            bricks.image.push(
+                bytes[at..at + 32]
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect(),
+            );
+            bricks
+                .image_average
+                .push(get_u32(bytes, averages_at + usize::from(index) * 4));
+        } else {
+            return Err(ChunkError("An image beyond the chunk's.".into()));
+        }
     }
 
     Ok(DecodedChunk {
@@ -613,6 +712,8 @@ mod tests {
             groups: vec![3, 90],
             angle: 12_288,
             locked: 1,
+            image: String::new(),
+            image_average: 0,
         });
         bricks.push(&Brick {
             x: 32767.5,
@@ -633,6 +734,8 @@ mod tests {
             groups: Vec::new(),
             angle: 0,
             locked: 0,
+            image: String::new(),
+            image_average: 0,
         });
         bricks.push(&Brick {
             x: 5000.0,
@@ -649,15 +752,67 @@ mod tests {
     }
 
     #[test]
+    fn keeps_each_image_once_with_its_average() {
+        let mut bricks = two();
+        let first = "ab".repeat(32);
+        bricks.push(&Brick {
+            x: 600.0,
+            y: 600.0,
+            width: 120.0,
+            height: 80.0,
+            shape: SHAPE_IMAGE,
+            order: 7,
+            image: first.clone(),
+            image_average: 0x12_3456,
+            ..Brick::default()
+        });
+        bricks.push(&Brick {
+            x: 900.0,
+            y: 600.0,
+            width: 120.0,
+            height: 80.0,
+            shape: SHAPE_IMAGE,
+            order: 8,
+            image: first.clone(),
+            image_average: 0x12_3456,
+            ..Brick::default()
+        });
+        let bytes = encode_chunk(0, 0, &bricks, &[11, 3, 10, 12, 13]).unwrap();
+        let back = decode_chunk(&bytes).unwrap().bricks;
+
+        assert_eq!(
+            back.image,
+            vec![
+                String::new(),
+                String::new(),
+                String::new(),
+                first.clone(),
+                first
+            ]
+        );
+        assert_eq!(back.image_average, vec![0, 0, 0, 0x12_3456, 0x12_3456]);
+        assert_eq!(back.shape[3], SHAPE_IMAGE);
+
+        // A hash without its image, an image without a hash
+        let mut wrong = bricks.clone();
+        wrong.image[0] = "ab".repeat(32);
+        assert!(encode_chunk(0, 0, &wrong, &[11, 3, 10, 12, 13]).is_err());
+        wrong = bricks;
+        wrong.image[3] = String::new();
+        assert!(encode_chunk(0, 0, &wrong, &[11, 3, 10, 12, 13]).is_err());
+    }
+
+    #[test]
     fn encodes_and_decodes_a_chunk() {
         // By order, then by id: the ids need not increase (docs/specs/stacking-order.md)
         let bytes = encode_chunk(0, 0, &two(), &[11, 3, 10]).unwrap();
         let texts_end = 20 + 3 * 20 + 4 + "Échéance".len();
         let points_end = texts_end.div_ceil(4) * 4 + 4 * 4 + 14;
-        // The orders, then the groups: four offsets and the first brick's two; the angles
+        // The orders, then the groups: four offsets and the first brick's two; the angles, two
+        // bytes to the next multiple of 4, no image and the three indexes
         assert_eq!(
             bytes.len(),
-            points_end.div_ceil(4) * 4 + 3 * 4 + 4 * 4 + 2 * 4 + 3 * 2
+            points_end.div_ceil(4) * 4 + 3 * 4 + 4 * 4 + 2 * 4 + 3 * 2 + 2 + 4 + 3 * 2
         );
         let chunk = decode_chunk(&bytes).unwrap();
         assert_eq!(chunk.ids, vec![11, 3, 10]);

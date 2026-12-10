@@ -35,6 +35,8 @@ function setup(hand = false) {
     copy: vi.fn((): string | undefined => 'copié'),
     cut: vi.fn((): string | undefined => undefined),
     paste: vi.fn((text: string) => text !== ''),
+    files: vi.fn(() => true),
+    dragging: vi.fn(),
   } satisfies ControlHandlers;
   const detach = attachControls(canvas, handlers);
   const pointer = (type: string, x: number, y: number, init: PointerEventInit = {}): void => {

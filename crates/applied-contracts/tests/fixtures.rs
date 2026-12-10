@@ -95,6 +95,8 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 groups: ids_of(&row["groups"]),
                 angle: number(&row["angle"]) as u16,
                 locked: small(&row["locked"]),
+                image: row["image"].as_str().unwrap_or_default().to_owned(),
+                image_average: number(&row["imageAverage"]) as u32,
             });
         }
 
@@ -207,6 +209,7 @@ fn change_json(change: &BoardChange) -> Value {
                 "groups": brick.groups,
                 "angle": json_number(brick.angle),
                 "locked": brick.locked,
+                "image": brick.image,
             },
         }),
         BoardChange::UpdateBrick { id, fields } => {
@@ -237,6 +240,7 @@ fn change_json(change: &BoardChange) -> Value {
             put("groups", fields.groups.as_ref().map(|v| json!(v)));
             put("angle", fields.angle.map(json_number));
             put("locked", fields.locked.map(|v| json!(v)));
+            put("image", fields.image.as_ref().map(|v| json!(v)));
 
             json!({ "op": "update", "id": id, "fields": patch })
         }

@@ -12,7 +12,7 @@
 
 use applied_contracts::brick::{
     BRICK_COLORS, BRICK_FILLS, Bricks, FRAME_TITLE_GAP, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME,
-    SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of, turned_box,
+    SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of, turned_box,
 };
 use applied_contracts::chunk::CELL_SIZE;
 use applied_contracts::numbers::js_round;
@@ -73,8 +73,11 @@ pub fn paint_tile(bricks: &Bricks, origin_x: f64, origin_y: f64) -> Option<TileP
                 continue;
             }
 
+            // A picture as its average colour (docs/specs/images.md)
             let color = if shape == SHAPE_TEXT {
                 TEXT_BAR
+            } else if shape == SHAPE_IMAGE {
+                bricks.image_average.get(i).copied().unwrap_or(0xff_ffff)
             } else {
                 BRICK_FILLS
                     .get(usize::from(bricks.fill[i]))

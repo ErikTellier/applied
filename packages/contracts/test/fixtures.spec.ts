@@ -23,10 +23,12 @@ type Row = Record<
   | 'handSized'
   | 'order'
   | 'angle'
-  | 'locked',
+  | 'locked'
+  | 'imageAverage',
   number
 > & {
   text: string;
+  image: string;
   points: string;
   groups: number[];
 };
@@ -75,9 +77,12 @@ describe('the shared fixtures', () => {
           'order',
           'angle',
           'locked',
+          'imageAverage',
         ] as const) {
           bricks[key][i] = row[key];
         }
+
+        bricks.image[i] = row.image;
 
         bricks.text[i] = row.text;
         bricks.points[i] = bytesOf(row.points);

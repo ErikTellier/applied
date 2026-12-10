@@ -50,12 +50,14 @@ export interface PreviewPlace {
  * LiveChange
  *
  * Usage:  a brick changed after the last bake (docs/specs/live-layer.md): its id, the number of
- * its last change, its state since (null once deleted).
+ * its last change, its state since (null once deleted), and an image's average colour
+ * (docs/specs/images.md).
  */
 export interface LiveChange {
   id: number;
   seq: number;
   brick: BrickFields | null;
+  imageAverage?: number;
 }
 
 /**
@@ -399,6 +401,7 @@ export function parseDescription(body: unknown): BoardDescription | null {
         isRecord(change) &&
         isInteger(change['id']) &&
         isInteger(change['seq']) &&
+        (change['imageAverage'] === undefined || isInteger(change['imageAverage'])) &&
         (change['brick'] === null || isBrick(change['brick'])),
     ) ||
     !isRecord(orders) ||

@@ -35,6 +35,7 @@ function chunk(): BakedChunk {
 
 const fields = (x: number, y: number): BrickFields => ({
   locked: false,
+  image: '',
   x,
   y,
   width: 120,

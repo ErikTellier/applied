@@ -108,6 +108,11 @@ export class BoardEditor {
   private readonly arrowBases = new Map<string, PageArrow | null | 'none'>();
   /** The arrows the page holds, routed (docs/specs/arrows.md). */
   readonly arrows: ArrowStore;
+  /**
+   * The pictures' average colours known, 0xRRGGBB by hash (docs/specs/images.md): the chunks',
+   * the live bricks', the uploads'; drawn while a picture loads.
+   */
+  readonly imageAverages = new Map<string, number>();
   // Called when the live layer changed, for a frame to be drawn
   onChange: () => void = () => undefined;
   /** Called when the saving's state may have changed (docs/specs/interface-shell.md). */
@@ -539,6 +544,10 @@ export class BoardEditor {
 
     for (const change of board.live) {
       const brick = this.layer.byIdOf(change.id);
+
+      if (change.brick?.image && change.imageAverage !== undefined) {
+        this.imageAverages.set(change.brick.image, change.imageAverage);
+      }
 
       if (brick && (this.queue.has(brick.key) || brick.seq >= change.seq)) {
         continue;

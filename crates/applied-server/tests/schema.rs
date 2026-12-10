@@ -184,7 +184,7 @@ fn keeps_within_a_bricks_limits() {
         ("dashed", "2", "dashed IN (0, 1)"),
         ("text", "printf('%.501c', 'a')", "length(text) <= 500"),
         ("text_size", "8", "text_size BETWEEN 0 AND 7"),
-        ("shape", "7", "shape BETWEEN 0 AND 6"),
+        ("shape", "8", "shape BETWEEN 0 AND 7"),
         ("points", "zeroblob(5125)", "length(points) <= 5124"),
         ("hand_sized", "2", "hand_sized IN (0, 1)"),
         ("color", "8", "color BETWEEN 0 AND 7"),
