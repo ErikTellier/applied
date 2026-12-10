@@ -61,6 +61,7 @@ const fields = (x: number, y: number, width = 100, height = 50): BrickFields => 
   points: '',
   order: 10_000,
   groups: [],
+  angle: 0,
 });
 
 describe('brickAt', () => {

@@ -13,10 +13,13 @@
 // tiles when it switches. Each brick writes its rank in the drawing order to the depth buffer
 // (depth.ts), so the texts drawn after all the bricks show only where no later brick covers them.
 // The live layer (docs/specs/live-layer.md) draws its bricks with the same shader, each with its
-// own rank (LIVE_INSTANCE_BYTES), from a buffer rewritten when they change.
+// own rank (LIVE_INSTANCE_BYTES), from a buffer rewritten when they change. A turned brick
+// (docs/specs/rotation.md) has its quad turned about its centre by the vertex shader; the fragment
+// shader works in the brick's own frame, so its shape, border, dashes and shadow are drawn as for
+// a brick not turned.
 import { Buffer, BufferUsage, Geometry, GlProgram, Mesh, Shader, State } from 'pixi.js';
 import { DEPTH_GLSL } from './depth.js';
-import { FILL_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
+import { ANGLE_OFFSET, FILL_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
 import { PALETTES_GLSL } from './palette-glsl.js';
 
 // The quad's corners (a unit square) and its two triangles
@@ -32,6 +35,8 @@ const VERTEX = /* glsl */ `#version 300 es
 in vec2 aPosition;
 in vec4 aRect;
 in vec4 aFill;
+// Each brick's angle, in turns, clockwise on the screen (docs/specs/rotation.md)
+in float aAngle;
 // Each brick's rank, its order (docs/specs/stacking-order.md)
 in float aRank;
 #define RANK aRank
@@ -73,7 +78,13 @@ void main() {
   // A note's quad holds its shadow too
   float margin = 2.0 / scale + (shape == 2 ? 2.0 * SHADOW_REACH : 0.0);
   vec2 quad = tiny ? max(sizePixels, 1.0) / scale : aRect.zw + margin;
-  vec2 corner = centre + (aPosition - 0.5) * quad;
+  // The quad's corner in the brick's own frame, then turned about its centre (y points down, so
+  // a positive angle turns clockwise on the screen); an angle of 0 leaves it where it was
+  vec2 offset = (aPosition - 0.5) * quad;
+  float turn = aAngle * 6.28318531;
+  float c = cos(turn);
+  float s = sin(turn);
+  vec2 corner = centre + vec2(offset.x * c - offset.y * s, offset.x * s + offset.y * c);
   gl_Position = vec4(
     (uProjectionMatrix * model * vec3(corner, 1.0)).xy,
     brickDepth(depthRank(RANK, frame)),
@@ -88,7 +99,7 @@ void main() {
   }
 
   int border = style & 3;
-  vLocal = corner - centre;
+  vLocal = offset;
   vHalf = aRect.zw * 0.5;
   vScale = scale;
   // The fill's and the colour's indices, the codec keeping each within its palette
@@ -271,7 +282,7 @@ export interface BricksKit {
   triangles: Buffer;
 }
 
-/** The bytes of a live brick: a chunk's instance, then its rank (float32), its order. */
+/** The bytes of a live brick: a chunk's instance (its angle last), then its rank (float32), its order. */
 export const LIVE_INSTANCE_BYTES = INSTANCE_BYTES + 4;
 
 /**
@@ -329,6 +340,13 @@ export function createChunkMesh(
         offset: FILL_OFFSET,
         instance: true,
       },
+      aAngle: {
+        buffer,
+        format: 'float32',
+        stride: INSTANCE_BYTES,
+        offset: ANGLE_OFFSET,
+        instance: true,
+      },
       aRank: { buffer: ranks, format: 'float32', stride: 4, offset: 0, instance: true },
     },
     indexBuffer: kit.triangles,
@@ -373,6 +391,7 @@ export function createLiveMesh(
       aPosition: { buffer: kit.corners, format: 'float32x2' },
       aRect: instanced('float32x4', 0),
       aFill: instanced('unorm8x4', FILL_OFFSET),
+      aAngle: instanced('float32', ANGLE_OFFSET),
       aRank: instanced('float32', INSTANCE_BYTES),
     },
     indexBuffer: kit.triangles,

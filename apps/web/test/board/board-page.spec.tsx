@@ -380,6 +380,7 @@ describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
         strokes: false,
         strokeWidth: 1,
         strokeKind: 0,
+        angle: 0,
       });
     });
 

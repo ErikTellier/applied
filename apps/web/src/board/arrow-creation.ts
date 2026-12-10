@@ -17,6 +17,7 @@ import { anchorEnd, nearestAnchor, routeEnd, type Anchor } from './arrow-route.j
 import { DRAFT_KEY, type ArrowStore, type BrickBox, type PageArrow } from './arrows.js';
 import type { Point } from './camera.js';
 import { DRAG_THRESHOLD_PX, type PointerInput } from './selection.js';
+import { unturned } from './rotation.js';
 
 /** How near a side's middle an anchor snaps to it, in CSS pixels. */
 export const ANCHOR_SNAP_PX = 8;
@@ -122,8 +123,8 @@ export class ArrowCreation {
    * starts it, a head at its end (docs/specs/quick-connect.md, Key functionality 4)
    */
   pressFrom(brick: ToolBrick, side: number, input: PointerInput): void {
-    const { x, y, width, height, shape } = brick.box;
-    const place = anchorEnd(routeEnd(), x, y, width, height, side, 0.5, shape);
+    const { x, y, width, height, shape, angle } = brick.box;
+    const place = anchorEnd(routeEnd(), x, y, width, height, side, 0.5, shape, angle);
     this.endHead = HEAD_ARROW;
     this.gesture = {
       start: { brick: brick.key, side, at: 0.5, x: place.x, y: place.y },
@@ -257,14 +258,17 @@ export class ArrowCreation {
     }
 
     const anchor = this.anchorOf(met, input);
-    const { x, y, width, height, shape } = met.box;
-    const place = anchorEnd(routeEnd(), x, y, width, height, anchor.side, anchor.at, shape);
+    const { x, y, width, height, shape, angle } = met.box;
+    const place = anchorEnd(routeEnd(), x, y, width, height, anchor.side, anchor.at, shape, angle);
 
     return { brick: met.key, side: anchor.side, at: anchor.at, x: place.x, y: place.y };
   }
 
+  // The anchor nearest the pointer, found in the brick's own frame when it is turned
+  // (docs/specs/rotation.md)
   private anchorOf(met: ToolBrick, input: PointerInput): Anchor {
-    const { x, y, width, height, shape } = met.box;
+    const { x, y, width, height, shape, angle = 0 } = met.box;
+    const at = unturned(input.board.x, input.board.y, { x, y, width, height, angle });
 
     return nearestAnchor(
       { side: 0, at: 0.5 },
@@ -272,8 +276,8 @@ export class ArrowCreation {
       y,
       width,
       height,
-      input.board.x,
-      input.board.y,
+      at.x,
+      at.y,
       ANCHOR_SNAP_PX / input.scale,
       shape,
     );

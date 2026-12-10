@@ -13,7 +13,8 @@
 // stored as they are, and the points are followed by padding to a multiple of 4 and the orders
 // (u32, one a brick). From version 11 (docs/specs/groups.md) the orders are followed by the
 // bricks' groups: their offsets (u32, count + 1), then the groups' ids (u32), from the outermost
-// to the innermost. Decoded too, for the tests.
+// to the innermost. From version 12 (docs/specs/rotation.md) the groups are followed by the
+// bricks' angles (u16, one a brick, in 1/ANGLE_STEPS of a turn). Decoded too, for the tests.
 
 use crate::brick::{
     BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks, MAX_ALIGN, MAX_BRICK_SIDE, MAX_ORDER,
@@ -26,7 +27,11 @@ use crate::numbers::js_round;
 pub const CHUNK_MAGIC: &[u8; 4] = b"BRK1";
 
 /// The version of the format.
-pub const CHUNK_VERSION: u32 = 11;
+pub const CHUNK_VERSION: u32 = 12;
+
+/// The version before the angles (docs/specs/rotation.md): no angles after the groups, read as
+/// bricks not turned.
+pub const CHUNK_VERSION_BEFORE_ANGLES: u32 = 11;
 
 /// The version before the groups (docs/specs/groups.md): no groups after the orders, read as
 /// bricks in no group.
@@ -201,7 +206,8 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
 
     let group_length: usize = bricks.groups.iter().map(Vec::len).sum();
     let groups_at = order_at + count * 4;
-    let mut out = vec![0u8; groups_at + (count + 1 + group_length) * 4];
+    let angles_at = groups_at + (count + 1 + group_length) * 4;
+    let mut out = vec![0u8; angles_at + count * 2];
     out[0..4].copy_from_slice(CHUNK_MAGIC);
     out[4..8].copy_from_slice(&CHUNK_VERSION.to_le_bytes());
     out[8..12].copy_from_slice(&(count as u32).to_le_bytes());
@@ -329,6 +335,10 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
 
     put_u32(&mut out, groups_at + count * 4, group_offset as u32);
 
+    for (i, &angle) in bricks.angle.iter().enumerate() {
+        put_u16(&mut out, angles_at + i * 2, angle);
+    }
+
     Ok(out)
 }
 
@@ -354,7 +364,8 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
 
     let version = get_u32(bytes, 4);
 
-    let grouped = version == CHUNK_VERSION;
+    let angled = version == CHUNK_VERSION;
+    let grouped = angled || version == CHUNK_VERSION_BEFORE_ANGLES;
     let ordered = grouped || version == CHUNK_VERSION_BEFORE_GROUPS;
     let pointed = ordered || version == CHUNK_VERSION_BEFORE_ORDER;
     let lettered = pointed
@@ -414,6 +425,8 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
     } else {
         length
     };
+    let angles_at = length;
+    let length = if angled { length + count * 2 } else { length };
 
     if bytes.len() != length {
         return Err(ChunkError("A chunk of the wrong length.".into()));
@@ -511,6 +524,11 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         } else {
             Vec::new()
         });
+        bricks.angle.push(if angled {
+            get_u16(bytes, angles_at + i * 2)
+        } else {
+            0
+        });
     }
 
     Ok(DecodedChunk {
@@ -587,6 +605,7 @@ mod tests {
             points: Vec::new(),
             order: 2,
             groups: vec![3, 90],
+            angle: 12_288,
         });
         bricks.push(&Brick {
             x: 32767.5,
@@ -605,6 +624,7 @@ mod tests {
             points: Vec::new(),
             order: 6,
             groups: Vec::new(),
+            angle: 0,
         });
         bricks.push(&Brick {
             x: 5000.0,
@@ -626,10 +646,10 @@ mod tests {
         let bytes = encode_chunk(0, 0, &two(), &[11, 3, 10]).unwrap();
         let texts_end = 20 + 3 * 20 + 4 + "Échéance".len();
         let points_end = texts_end.div_ceil(4) * 4 + 4 * 4 + 14;
-        // The orders, then the groups: four offsets and the first brick's two
+        // The orders, then the groups: four offsets and the first brick's two; the angles
         assert_eq!(
             bytes.len(),
-            points_end.div_ceil(4) * 4 + 3 * 4 + 4 * 4 + 2 * 4
+            points_end.div_ceil(4) * 4 + 3 * 4 + 4 * 4 + 2 * 4 + 3 * 2
         );
         let chunk = decode_chunk(&bytes).unwrap();
         assert_eq!(chunk.ids, vec![11, 3, 10]);

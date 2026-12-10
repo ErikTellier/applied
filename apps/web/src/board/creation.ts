@@ -101,6 +101,8 @@ export function newBrick(
     points: '',
     // On top of the board (docs/specs/stacking-order.md)
     order: ORDER_TOP,
+    // Not turned (docs/specs/rotation.md)
+    angle: 0,
   };
 
   if (!dragged && frame) {
@@ -168,6 +170,7 @@ function newFreeText(from: Point, to: Point, dragged: boolean): BrickFields {
     points: '',
     order: ORDER_TOP,
     groups: [],
+    angle: 0,
   };
 }
 

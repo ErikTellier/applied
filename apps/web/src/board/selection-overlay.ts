@@ -62,7 +62,8 @@ import {
 } from './overlay-geometry.js';
 import { createOverlayProgram, NONE, OverlayShapes, type Rgba } from './overlay-shapes.js';
 import { HANDLE_SIZE_PX, handleCentre, SIDES, showsHandles } from './quick-connect.js';
-import type { Selection } from './selection.js';
+import { turnedBox, turnPoint } from './rotation.js';
+import { TURN_HANDLE_PX, type Selection } from './selection.js';
 import { GUIDE_COLOR, type Guide } from './snap.js';
 
 // The design's colours
@@ -89,6 +90,8 @@ const LABEL_RADIUS_PX = 4;
 const LABEL_GAP_PX = 44;
 const LABEL_PADDING_PX = 8;
 const LABEL_FONT_PX = 11;
+// The angle's label during a rotation: right of and under the pointer, in CSS pixels
+const TURN_LABEL_PX = 16;
 
 /**
  * OverlayBricks
@@ -180,6 +183,7 @@ export class SelectionOverlay {
   ): boolean {
     const state = [
       drawing ? [drawing.x, drawing.y, drawing.width, drawing.height].join(',') : '',
+      selection.busy ? 'busy' : '',
       target
         ? [target.brick.key, target.anchor.side, target.anchor.at, target.ending].join(',')
         : '',
@@ -230,6 +234,7 @@ export class SelectionOverlay {
         width * ratio,
         SELECTED,
         NONE,
+        edited.angle,
       );
     }
 
@@ -249,14 +254,17 @@ export class SelectionOverlay {
         continue;
       }
 
+      // Its frame turned with it (docs/specs/rotation.md); the common one holds the turned boxes
       const rect = screenRect(fields);
       const frame = frameOutline(rect, ratio);
-      frames.rounded(frame.box, frame.radius, frame.line, SELECTED, NONE);
+      frames.rounded(frame.box, frame.radius, frame.line, SELECTED, NONE, fields.angle);
       alone = rect;
-      minX = Math.min(minX, rect.x);
-      minY = Math.min(minY, rect.y);
-      maxX = Math.max(maxX, rect.x + rect.width);
-      maxY = Math.max(maxY, rect.y + rect.height);
+      const turned = turnedBox(fields);
+      const topLeft = boardToScreen(view, viewport, { x: turned.minX, y: turned.minY });
+      minX = Math.min(minX, topLeft.x);
+      minY = Math.min(minY, topLeft.y);
+      maxX = Math.max(maxX, topLeft.x + (turned.maxX - turned.minX) * view.scale);
+      maxY = Math.max(maxY, topLeft.y + (turned.maxY - turned.minY) * view.scale);
     }
 
     if (frames.size > 1) {
@@ -292,15 +300,51 @@ export class SelectionOverlay {
     if (hovered && detailed && !selection.busy) {
       const rect = screenRect(hovered);
       const halo = haloOutline(rect, brickRadius(rect, view.scale, hovered.shape), ratio);
-      haloShape(shapes, halo, hovered.shape);
+      haloShape(shapes, halo, hovered.shape, hovered.angle);
     }
 
-    // A brick selected alone: its handles and its size
+    // A brick selected alone: its handles and its size, under the box that holds it turned
     const single = selection.alone === undefined ? undefined : bricks.fieldsOf(selection.alone);
 
     if (single && frames.size === 1 && alone && detailed) {
-      this.drawHandles(alone);
-      this.sizeLabel(single, alone);
+      this.drawHandles(alone, single.angle);
+      const bottom = boardToScreen(view, viewport, { x: 0, y: turnedBox(single).maxY }).y;
+      this.sizeLabel(single, alone.x + alone.width / 2, bottom);
+    }
+
+    // The rotation handle (docs/specs/rotation.md): a disc above the frame's top middle, a line
+    // to it; while it is dragged, the angle beside the pointer
+    const turn = detailed && !edited ? selection.turnHandle(view.scale) : undefined;
+
+    if (turn) {
+      const base = boardToScreen(view, viewport, turn.base);
+      const handle = boardToScreen(view, viewport, turn.handle);
+      const line = lineWidth(FRAME_LINE_PX, ratio);
+      const half = (TURN_HANDLE_PX * ratio) / 2;
+      const cx = handle.x * ratio;
+      const cy = handle.y * ratio;
+      const toward = Math.hypot(cx - base.x * ratio, cy - base.y * ratio) || 1;
+      const stroke = this.stroke;
+      stroke[0] = base.x * ratio;
+      stroke[1] = base.y * ratio;
+      stroke[2] = cx + ((base.x * ratio - cx) * half) / toward;
+      stroke[3] = cy + ((base.y * ratio - cy) * half) / toward;
+      shapes.segment(stroke, line, SELECTED);
+      shapes.rounded(
+        { x0: cx - half, y0: cy - half, x1: cx + half, y1: cy + half },
+        half,
+        line,
+        SELECTED,
+        WHITE_FILL,
+      );
+    }
+
+    const turning = selection.turning;
+
+    if (turning && detailed) {
+      const at = boardToScreen(view, viewport, turning.at);
+      const degrees = Math.round(turning.angle * 360) % 360;
+      this.sizeLabel(`${String(degrees)}°`, at.x + TURN_LABEL_PX, at.y + TURN_LABEL_PX);
     }
 
     // The quick-connect handles (docs/specs/quick-connect.md, Key functionality 1): of the brick
@@ -664,22 +708,22 @@ export class SelectionOverlay {
     viewport: Viewport,
     screenRect: (fields: BrickFields) => CssRect,
   ): void {
-    const { x, y, width, height, shape } = target.brick.box;
+    const { x, y, width, height, shape, angle = 0 } = target.brick.box;
 
     if (target.ending) {
       const rect = screenRect({ ...target.brick.box } as BrickFields);
       const halo = haloOutline(rect, brickRadius(rect, view.scale, shape), this.ratio);
-      haloShape(this.shapes, halo, shape ?? 0);
+      haloShape(this.shapes, halo, shape ?? 0, angle);
     }
 
     const end = routeEnd();
 
     for (const side of [SIDE_N, SIDE_E, SIDE_S, SIDE_W]) {
-      anchorEnd(end, x, y, width, height, side, 0.5, shape);
+      anchorEnd(end, x, y, width, height, side, 0.5, shape, angle);
       this.disc(boardToScreen(view, viewport, end), false);
     }
 
-    anchorEnd(end, x, y, width, height, target.anchor.side, target.anchor.at, shape);
+    anchorEnd(end, x, y, width, height, target.anchor.side, target.anchor.at, shape, angle);
     this.disc(boardToScreen(view, viewport, end), true);
   }
 
@@ -729,12 +773,24 @@ export class SelectionOverlay {
     }
   }
 
-  // The four handles, discs centred on the frame's corners, over it
-  private drawHandles(rect: CssRect): void {
+  // The four handles, discs centred on the frame's corners, over it; turned with it about its
+  // centre
+  private drawHandles(rect: CssRect, angle = 0): void {
     const ratio = this.ratio;
     const frame = frameOutline(rect, ratio);
+    const cx = (frame.box.x0 + frame.box.x1) / 2;
+    const cy = (frame.box.y0 + frame.box.y1) / 2;
 
     for (const box of handleBoxes(frame, ratio)) {
+      if (angle !== 0) {
+        const half = (box.x1 - box.x0) / 2;
+        const at = turnPoint(box.x0 + half, box.y0 + half, cx, cy, angle);
+        box.x0 = at.x - half;
+        box.y0 = at.y - half;
+        box.x1 = at.x + half;
+        box.y1 = at.y + half;
+      }
+
       this.shapes.rounded(box, (box.x1 - box.x0) / 2, frame.line, SELECTED, {
         color: WHITE,
         alpha: 1,
@@ -742,9 +798,14 @@ export class SelectionOverlay {
     }
   }
 
-  // "160 × 64" in a label under the brick, centred, on whole device pixels
-  private sizeLabel(fields: BrickFields, rect: CssRect): void {
-    const text = `${String(Math.round(fields.width))} × ${String(Math.round(fields.height))}`;
+  // A label in the selection's colour, centred on x, LABEL_GAP_PX under `bottom` (CSS pixels), on
+  // whole device pixels: "160 × 64" under a brick (its own width and height), or the text given
+  // with its top-left at (x, bottom)
+  private sizeLabel(of: BrickFields | string, x: number, bottom: number): void {
+    const text =
+      typeof of === 'string'
+        ? of
+        : `${String(Math.round(of.width))} × ${String(Math.round(of.height))}`;
 
     if (this.labelText.text !== text) {
       this.labelText.text = text;
@@ -753,9 +814,12 @@ export class SelectionOverlay {
     // Its back a shape of the overlay's, smooth; its text over it, on the same pixel grid
     const ratio = this.ratio;
     const onGrid = (css: number): number => Math.round(css * ratio) / ratio;
-    const width = Math.max(LABEL_WIDTH_PX, Math.ceil(this.labelText.width) + 2 * LABEL_PADDING_PX);
-    const left = onGrid(rect.x + rect.width / 2 - width / 2);
-    const top = onGrid(rect.y + rect.height + LABEL_GAP_PX);
+    const width =
+      typeof of === 'string'
+        ? Math.ceil(this.labelText.width) + 2 * LABEL_PADDING_PX
+        : Math.max(LABEL_WIDTH_PX, Math.ceil(this.labelText.width) + 2 * LABEL_PADDING_PX);
+    const left = onGrid(typeof of === 'string' ? x : x - width / 2);
+    const top = onGrid(typeof of === 'string' ? bottom : bottom + LABEL_GAP_PX);
     this.shapes.rounded(
       snappedBox({ x: left, y: top, width, height: LABEL_HEIGHT_PX }, ratio),
       LABEL_RADIUS_PX * ratio,
@@ -794,12 +858,12 @@ function connectingOf(selection: Selection): string | undefined {
 
 // A halo drawn around its brick's outline: a rounded rectangle, or an ellipse around an ellipse, a
 // diamond around a diamond
-function haloShape(shapes: OverlayShapes, halo: Outline, shape: number): void {
+function haloShape(shapes: OverlayShapes, halo: Outline, shape: number, angle = 0): void {
   if (shape === SHAPE_DIAMOND) {
-    shapes.diamond(halo.box, halo.radius, halo.line, HALO, NONE);
+    shapes.diamond(halo.box, halo.radius, halo.line, HALO, NONE, angle);
   } else if (shape === SHAPE_ELLIPSE) {
-    shapes.ellipse(halo.box, halo.line, HALO, NONE);
+    shapes.ellipse(halo.box, halo.line, HALO, NONE, angle);
   } else {
-    shapes.rounded(halo.box, halo.radius, halo.line, HALO, NONE);
+    shapes.rounded(halo.box, halo.radius, halo.line, HALO, NONE, angle);
   }
 }

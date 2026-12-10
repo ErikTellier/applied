@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use applied_contracts::brick::turned_box;
 use applied_contracts::brick::{
     MAX_ORDER, ORDER_START, ORDER_STEP, groups_from_blob, groups_to_blob,
 };
@@ -110,10 +111,11 @@ fn as_batch(error: DbError) -> DbError {
     }
 }
 
-// The chunks a brick covers: its top-left corner's, and its bottom-right corner's
-type Span = (i64, i64, i64, i64);
+// The chunks a brick covers: its top-left corner's, the bottom-right corner's of the box holding
+// it turned, and that box's top-left corner's (docs/specs/rotation.md)
+type Span = (i64, i64, i64, i64, i64, i64);
 
-const COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups";
+const COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle";
 
 // The order of a brick created without one: over the board's top, within the orders' range (at
 // its end, one order for every brick then created, the id deciding; docs/specs/stacking-order.md)
@@ -134,7 +136,7 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
         None => top_order(connection)?,
     };
     let id: i64 = connection.query_row(
-        &format!("INSERT INTO brick ({COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18) RETURNING id"),
+        &format!("INSERT INTO brick ({COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19) RETURNING id"),
         params![
             x,
             y,
@@ -152,6 +154,7 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
             brick.points,
             order,
             groups_to_blob(&brick.groups),
+            brick.angle,
             cell_of(x),
             cell_of(y),
         ],
@@ -239,6 +242,10 @@ fn update_brick(connection: &Connection, id: u64, fields: &BrickPatch) -> Result
         set("groups", groups_to_blob(groups).into());
     }
 
+    if let Some(angle) = fields.angle {
+        set("angle", angle.into());
+    }
+
     connection.execute(
         &format!("UPDATE brick SET {} WHERE id = ?1", sets.join(", ")),
         rusqlite::params_from_iter(values),
@@ -267,14 +274,22 @@ fn delete_brick(connection: &Connection, id: u64) -> Result<i64, DbError> {
 
 // The chunks a brick covers now; a BatchError when it is gone
 fn place_of(connection: &Connection, id: i64) -> Result<Span, DbError> {
-    let place: Option<(f64, f64, f64, f64)> = connection
+    let place: Option<(f64, f64, f64, f64, f64)> = connection
         .query_row(
-            "SELECT x, y, width, height FROM brick WHERE id = ?1",
+            "SELECT x, y, width, height, angle FROM brick WHERE id = ?1",
             [id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
         )
         .optional()?;
-    let Some((x, y, width, height)) = place else {
+    let Some((x, y, width, height, angle)) = place else {
         return Err(Box::new(BatchError {
             status: 404,
             message: format!("No brick {id}."),
@@ -287,9 +302,11 @@ fn place_of(connection: &Connection, id: i64) -> Result<Span, DbError> {
         f32_value(height),
     );
     let corner = chunk_of(x, y);
-    let end = chunk_of(x + width, y + height);
+    let (left, top, right, bottom) = turned_box(x, y, width, height, angle);
+    let start = chunk_of(left, top);
+    let end = chunk_of(right, bottom);
 
-    Ok((corner.0, corner.1, end.0, end.1))
+    Ok((corner.0, corner.1, end.0, end.1, start.0, start.1))
 }
 
 // A brick's stored values
@@ -316,6 +333,7 @@ fn read_brick(connection: &Connection, id: i64) -> Result<Option<BrickFields>, D
                     points: row.get(13)?,
                     order: Some(row.get(14)?),
                     groups: groups_from_blob(&row.get::<_, Vec<u8>>(15)?),
+                    angle: row.get(16)?,
                 })
             },
         )
@@ -333,8 +351,8 @@ fn log_change(
     let seq = next_value(connection, "change_seq")?;
     connection.execute(
         &format!(
-            "INSERT INTO brick_change (seq, brick_id, op, from_cx, from_cy, from_cx2, from_cy2, {COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)"
+            "INSERT INTO brick_change (seq, brick_id, op, from_cx, from_cy, from_cx2, from_cy2, from_bx, from_by, {COLUMNS})
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)"
         ),
         params![
             seq,
@@ -344,6 +362,8 @@ fn log_change(
             before.map(|span| span.1),
             before.map(|span| span.2),
             before.map(|span| span.3),
+            before.map(|span| span.4),
+            before.map(|span| span.5),
             brick.map(|b| b.x),
             brick.map(|b| b.y),
             brick.map(|b| b.width),
@@ -360,6 +380,7 @@ fn log_change(
             brick.map(|b| b.points.clone()),
             brick.and_then(|b| b.order),
             brick.map(|b| groups_to_blob(&b.groups)),
+            brick.map(|b| b.angle),
         ],
     )?;
 

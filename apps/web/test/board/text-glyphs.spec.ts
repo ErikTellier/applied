@@ -37,7 +37,7 @@ const instances = (floats: number[]): number[][] =>
   );
 
 describe('writeGlyphs', () => {
-  it('centres each line on the brick, its capitals in its height, each glyph at the pen', () => {
+  it('centres each line on the brick, its capitals in its height, each glyph at the pen, turned with it', () => {
     const out: number[] = [];
 
     // Size 10, lines 20 high: "aa" 10 wide, "a" 5 wide; the block 40 high centred on (100, 50)
@@ -48,14 +48,17 @@ describe('writeGlyphs', () => {
       50,
       7,
       font,
+      0,
+      0.25,
     );
 
     expect(written).toBe(3);
-    // First baseline: 30 + (20 + 6) / 2 = 43; the quads 8 above it
+    // First baseline: 30 + (20 + 6) / 2 = 43; the quads 8 above it; each glyph carries the
+    // brick's centre and angle, turned about it by the shader (docs/specs/rotation.md)
     expect(instances(out)).toEqual([
-      [96, 35, 4, 10, 0, 0.5, 0.25, 1, 7],
-      [101, 35, 4, 10, 0, 0.5, 0.25, 1, 7],
-      [98.5, 55, 4, 10, 0, 0.5, 0.25, 1, 7],
+      [96, 35, 4, 10, 0, 0.5, 0.25, 1, 7, 100, 50, 0.25],
+      [101, 35, 4, 10, 0, 0.5, 0.25, 1, 7, 100, 50, 0.25],
+      [98.5, 55, 4, 10, 0, 0.5, 0.25, 1, 7, 100, 50, 0.25],
     ]);
   });
 

@@ -96,6 +96,7 @@ import { History } from './history.js';
 import { HtmlTexts, type TextsMode } from './html-texts.js';
 import { TextEditor } from './text-editor.js';
 import { readable, type Measure } from './text-layout.js';
+import { unturned } from './rotation.js';
 
 /** How often an open page asks for the board's description again, in ms. */
 export const SYNC_EVERY_MS = 2_000;
@@ -740,8 +741,10 @@ export class BoardRenderer {
         continue;
       }
 
-      const dx = Math.max(met.x - x, 0, x - met.x - met.width);
-      const dy = Math.max(met.y - y, 0, y - met.y - met.height);
+      // The distance in the brick's own frame, for a turned one (docs/specs/rotation.md)
+      const at = unturned(x, y, met);
+      const dx = Math.max(met.x - at.x, 0, at.x - met.x - met.width);
+      const dy = Math.max(met.y - at.y, 0, at.y - met.y - met.height);
       const distance = Math.hypot(dx, dy);
 
       if (distance <= nearest) {
@@ -1089,6 +1092,7 @@ export class BoardRenderer {
         y: fields.y - origin.y,
         width: fields.width,
         height: fields.height,
+        angle: fields.angle,
       };
       strip.add(box, points, fields.color, brick.rank);
     }

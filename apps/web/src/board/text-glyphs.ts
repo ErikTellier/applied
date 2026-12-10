@@ -2,7 +2,9 @@
 // (text-layout.ts), each centred on the brick or against its room's left or right edge
 // (docs/specs/free-text.md), the capitals centred in each line's height, each
 // glyph a quad of the font's atlas. Written once, when the text's cell is built; drawn
-// instanced, one draw a cell and a size (board-glyphs.ts).
+// instanced, one draw a cell and a size (board-glyphs.ts). A turned brick's text
+// (docs/specs/rotation.md) is laid out unturned; each glyph carries the brick's centre and angle,
+// and the vertex shader turns it about that centre.
 import { lineStart, type TextLayout } from './text-layout.js';
 
 /**
@@ -36,11 +38,15 @@ export interface GlyphFont {
 }
 
 /**
- * The floats of a glyph instance: x, y, width, height, u0, v0, u1, v1, the brick's rank. The u0
- * holds the text's colour too (docs/specs/diamond-and-colours.md): COLOR_STEP times its index above
- * the atlas's coordinate, which lies from 0 to 1, so no float is added to a million texts.
+ * The floats of a glyph instance: x, y, width, height, u0, v0, u1, v1, the brick's rank, then the
+ * brick's centre (x, y) and angle in turns, the glyph turned about that centre
+ * (docs/specs/rotation.md). The u0 holds the text's colour too (docs/specs/diamond-and-colours.md):
+ * COLOR_STEP times its index above the atlas's coordinate, which lies from 0 to 1.
  */
-export const GLYPH_FLOATS = 9;
+export const GLYPH_FLOATS = 12;
+
+/** Where a glyph's rank lies in its instance; its brick's centre and angle follow it. */
+export const GLYPH_RANK = 8;
 
 /** The step of the colour in a glyph's u0. */
 export const COLOR_STEP = 2;
@@ -59,6 +65,7 @@ export const GLYPH_U0 = 4;
  *   - rank:     the brick's rank in the drawing order
  *   - font:     the font's glyphs
  *   - color:    the text's colour, an index in BRICK_COLORS, carried in each glyph's u0
+ *   - angle:    how far the brick is turned about its centre, in turns (docs/specs/rotation.md)
  *
  * Returns: the glyphs written
  */
@@ -70,6 +77,7 @@ export function writeGlyphs(
   rank: number,
   font: GlyphFont,
   color = 0,
+  angle = 0,
 ): number {
   const { lines, fontSize, lineHeight } = layout;
   // The baseline of the first line: its capitals centred in its height (a frame's title moved
@@ -105,6 +113,9 @@ export function writeGlyphs(
           glyph.u1,
           glyph.v1,
           rank,
+          centreX,
+          centreY,
+          angle,
         );
         written += 1;
       }

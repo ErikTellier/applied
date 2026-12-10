@@ -2,7 +2,7 @@
 // detail chosen by the zoom, as a game swaps a far model for an image. Zoomed out until a square
 // is a fraction of a pixel, the preview tiles alone; above, the squares of the chunks on screen,
 // and the tiles of those not loaded yet underneath, so the screen never shows a hole.
-import { MAX_BRICK_SIDE } from '@applied/contracts/brick';
+import { MAX_REACH, TURNED_OVERHANG } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { chunkBounds } from './chunk-queue.js';
 import { chunkKey } from './gpu-layout.js';
@@ -11,8 +11,11 @@ import { intersects, type Rect } from './rect.js';
 /** Below this zoom (screen pixels per board unit), the board is drawn from its tiles only. */
 export const SQUARES_MIN_SCALE = 1 / 64;
 
-/** How far a chunk's bricks may reach past its edges: the largest side of a brick. */
-export const OVERHANG = MAX_BRICK_SIDE;
+/**
+ * How far a chunk's bricks may reach past its right and bottom edges: the diagonal of the largest
+ * brick, turned (docs/specs/rotation.md).
+ */
+export const OVERHANG = MAX_REACH;
 
 /**
  * Place
@@ -114,8 +117,9 @@ function reach(cx: number, cy: number): Rect {
   const bounds = chunkBounds(cx, cy);
 
   return {
-    minX: bounds.minX,
-    minY: bounds.minY,
+    // A turned brick may overhang its chunk left and up too (docs/specs/rotation.md)
+    minX: bounds.minX - TURNED_OVERHANG,
+    minY: bounds.minY - TURNED_OVERHANG,
     maxX: bounds.maxX + OVERHANG,
     maxY: bounds.maxY + OVERHANG,
   };

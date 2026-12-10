@@ -12,7 +12,8 @@
 // draw made already, so a seed gives the same
 // board as before but for these. Strokes (docs/specs/pencil.md), when asked for, come after the
 // bricks: scribbles of 20 to 200 points over the same square, so the bricks and arrows of a seed
-// stay the same.
+// stay the same. Turned bricks (docs/specs/rotation.md), when asked for, are drawn last too: a
+// share of the bricks given an angle at random.
 
 use applied_contracts::arrow::{
     ARROW_TEXT_SIZE, ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_ARROW, HEAD_KINDS,
@@ -21,8 +22,8 @@ use applied_contracts::arrow::{
 };
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks,
-    SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT,
-    numbered_order,
+    SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE,
+    SHAPE_TEXT, angle_step, numbered_order,
 };
 use applied_contracts::stroke::{STROKE_FORMAT, STROKE_HIGHLIGHTER, STROKE_PEN, STROKE_WIDTHS};
 
@@ -222,6 +223,7 @@ pub fn generate_bricks(count: usize, seed: i64) -> Bricks {
         bricks.points.push(Vec::new());
         bricks.order.push(numbered_order(bricks.order.len()));
         bricks.groups.push(Vec::new());
+        bricks.angle.push(0);
     }
 
     bricks
@@ -289,6 +291,27 @@ pub fn add_strokes(bricks: &mut Bricks, spread: usize, count: usize, seed: i64) 
         bricks.points.push(bytes);
         bricks.order.push(numbered_order(bricks.order.len()));
         bricks.groups.push(Vec::new());
+        bricks.angle.push(0);
+    }
+}
+
+/// turn_bricks
+///
+/// Args:    bricks: the board's, strokes included; percent: the share of them turned, 0 to 100;
+///          seed
+/// Purpose: that share of the bricks, frames aside, each given an angle drawn at random, its other
+/// values kept; the same for the same arguments (docs/specs/rotation.md, the bench's turned board)
+pub fn turn_bricks(bricks: &mut Bricks, percent: usize, seed: i64) {
+    let mut random = Mulberry32::new(seed.wrapping_add(104_729));
+    let share = percent.min(100) as f64 / 100.0;
+
+    for i in 0..bricks.len() {
+        let turned = random.draw() < share;
+        let angle = random.draw();
+
+        if turned && bricks.shape[i] != SHAPE_FRAME {
+            bricks.angle[i] = angle_step(angle);
+        }
     }
 }
 

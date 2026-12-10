@@ -284,9 +284,11 @@ export function Inspector({
           onDone();
         }
       }}
-      // A press keeps the keyboard where it is: an open text stays open
+      // A press keeps the keyboard where it is: an open text stays open; a field takes it
       onMouseDown={(event) => {
-        event.preventDefault();
+        if (!(event.target instanceof HTMLInputElement)) {
+          event.preventDefault();
+        }
       }}
     >
       {/* A group (docs/specs/groups.md): "Group" and the count of what it holds over the rows
@@ -678,6 +680,8 @@ function BrickSections({ state, set }: { state: InspectorState; set: Setter }): 
 
       {!state.texts && <BoxSections state={state} set={set} />}
 
+      {!state.frames && <AngleSection angle={state.angle} set={set} />}
+
       {/* A frame's text is its title, always on the left (docs/specs/frames.md) */}
       <Section title={state.frames ? 'Title' : 'Text'}>
         <ButtonGroup
@@ -714,6 +718,70 @@ function BrickSections({ state, set }: { state: InspectorState; set: Setter }): 
         )}
       </Section>
     </>
+  );
+}
+
+// The Angle row (docs/specs/rotation.md, Key functionality 5): a field in degrees, set on Enter or
+// when it loses the keyboard (0 straightens), and two buttons that turn the selection a quarter
+// left or right
+function AngleSection({ angle, set }: { angle: Common<number>; set: Setter }): ReactElement {
+  const shown = angle === 'mixed' ? '' : String(Math.round(angle * 360) % 360);
+  const commit = (input: HTMLInputElement): void => {
+    const degrees = Number.parseFloat(input.value);
+
+    if (Number.isFinite(degrees) && input.value.trim() !== shown) {
+      set('angle', (((degrees % 360) + 360) % 360) / 360)();
+    } else {
+      input.value = shown;
+    }
+  };
+
+  return (
+    <Section title="Angle" label={named('Angle', angle)}>
+      <div className="inspector-angle">
+        <input
+          // A new angle from elsewhere (the handle, undo) shows at once
+          key={shown}
+          type="text"
+          inputMode="decimal"
+          aria-label="Angle in degrees"
+          defaultValue={shown}
+          placeholder={angle === 'mixed' ? 'Mixed' : '0'}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+
+            if (event.key === 'Enter') {
+              commit(event.currentTarget);
+            } else if (event.key === 'Escape') {
+              event.currentTarget.value = shown;
+              event.currentTarget.blur();
+            }
+          }}
+          onBlur={(event) => {
+            commit(event.currentTarget);
+          }}
+        />
+        <span aria-hidden="true">°</span>
+        <div className="inspector-segments">
+          <button
+            type="button"
+            aria-label="Turn 90° left"
+            title="Turn 90° left"
+            onClick={set('turnBy', -0.25)}
+          >
+            ↺ 90°
+          </button>
+          <button
+            type="button"
+            aria-label="Turn 90° right"
+            title="Turn 90° right"
+            onClick={set('turnBy', 0.25)}
+          >
+            ↻ 90°
+          </button>
+        </div>
+      </div>
+    </Section>
   );
 }
 

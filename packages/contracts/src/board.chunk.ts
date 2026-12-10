@@ -29,6 +29,8 @@
 // From version 11 (docs/specs/groups.md) the orders are followed by the bricks' groups: their
 // offsets (uint32, count + 1 of them: brick i's groups are the ids from offset i to offset i + 1),
 // then the groups' ids (uint32), from the outermost to the innermost, none for a brick in no group.
+// From version 12 (docs/specs/rotation.md) the groups are followed by the bricks' angles (uint16,
+// one a brick, in 1/ANGLE_STEPS of a turn).
 import {
   ALIGN_CENTER,
   allocateBricks,
@@ -56,7 +58,13 @@ import {
 export const CHUNK_MAGIC = 'BRK1';
 
 /** The version of the format this codec reads and writes. */
-export const CHUNK_VERSION = 11;
+export const CHUNK_VERSION = 12;
+
+/**
+ * The version before the angles (docs/specs/rotation.md): no angles after the groups, read as
+ * bricks not turned.
+ */
+export const CHUNK_VERSION_BEFORE_ANGLES = 11;
 
 /**
  * The version before the groups (docs/specs/groups.md): no groups after the orders, read as
@@ -209,6 +217,7 @@ export interface Chunk {
   readonly order: Uint32Array<ArrayBuffer>;
   readonly groupOffsets: Uint32Array<ArrayBuffer>;
   readonly groupIds: Uint32Array<ArrayBuffer>;
+  readonly angle: Uint16Array<ArrayBuffer>;
 }
 
 /**
@@ -406,7 +415,7 @@ export function encodeChunk(
 
     return sum + groups.length;
   }, 0);
-  const buffer = new ArrayBuffer(orderAt + count * 4 + (count + 1 + groupLength) * 4);
+  const buffer = new ArrayBuffer(orderAt + count * 4 + (count + 1 + groupLength) * 4 + count * 2);
   const header = new DataView(buffer);
 
   for (let i = 0; i < CHUNK_MAGIC.length; i++) {
@@ -449,6 +458,8 @@ export function encodeChunk(
 
     idColumn[i] = id;
     chunk.order[i] = order;
+    // A u16 column: every value it holds is an angle's step
+    chunk.angle[i] = at(bricks.angle, i);
     lastId = id;
     lastOrder = order;
     const x = steps(at(bricks.x, i), originX, i);
@@ -542,7 +553,8 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
   const version = header.getUint32(VERSION_OFFSET, true);
 
-  const grouped = version === CHUNK_VERSION;
+  const angled = version === CHUNK_VERSION;
+  const grouped = angled || version === CHUNK_VERSION_BEFORE_ANGLES;
   const ordered = grouped || version === CHUNK_VERSION_BEFORE_GROUPS;
   const pointed = ordered || version === CHUNK_VERSION_BEFORE_ORDER;
   const lettered =
@@ -594,6 +606,10 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
       groupLength = header.getUint32(length + count * 4, true);
       length += (count + 1 + groupLength) * 4;
+    }
+
+    if (angled) {
+      length += count * 2;
     }
   }
 
@@ -648,6 +664,7 @@ export function chunkBricks(chunk: Chunk): Bricks {
     bricks.handSized[i] = handSized;
     bricks.order[i] = at(chunk.order, i);
     bricks.groups[i] = chunkGroups(chunk, i);
+    bricks.angle[i] = at(chunk.angle, i);
   }
 
   chunkTexts(chunk).forEach((text, i) => {
@@ -806,13 +823,17 @@ function columns(
         ? new Uint32Array(buffer, orderAt, count)
         : Uint32Array.from({ length: count }, (_, i) => i * ORDER_STEP),
     groupOffsets:
-      version === CHUNK_VERSION
+      version >= CHUNK_VERSION_BEFORE_ANGLES
         ? new Uint32Array(buffer, orderAt + count * 4, count + 1)
         : new Uint32Array(count + 1),
     groupIds:
-      version === CHUNK_VERSION
+      version >= CHUNK_VERSION_BEFORE_ANGLES
         ? new Uint32Array(buffer, orderAt + (count * 2 + 1) * 4, groupLength)
         : new Uint32Array(0),
+    angle:
+      version === CHUNK_VERSION
+        ? new Uint16Array(buffer, orderAt + (count * 2 + 1 + groupLength) * 4, count)
+        : new Uint16Array(count),
   };
 }
 

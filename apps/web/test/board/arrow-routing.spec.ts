@@ -32,6 +32,7 @@ const fields = (x: number, y: number, width = 100, height = 60, shape = 0): Bric
   points: '',
   order: 0,
   groups: [],
+  angle: 0,
 });
 
 // A chunk holding bricks (x, y, width, height from its corner) with ids from 1

@@ -8,15 +8,19 @@
 // A frame (docs/specs/frames.md) lies behind every brick that is not one, whatever their ranks
 // (depthRank), and is met only on its title, above it, or within a band along its border: its
 // inside stays the board's. Its title may reach into the chunk above its own, so the chunks below
-// the point are scanned too when it lies near their top.
-import { SHAPE_FRAME, SHAPE_STROKE, TEXT_SIZES } from '@applied/contracts/brick';
+// the point are scanned too when it lies near their top. A turned brick (docs/specs/rotation.md)
+// is met where the point, turned back about its centre, meets it unturned; it may overhang its
+// chunk left and up by TURNED_OVERHANG, so the chunks right of and below the point are scanned
+// too when it lies that near their edge.
+import { SHAPE_FRAME, SHAPE_STROKE, TEXT_SIZES, TURNED_OVERHANG } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import type { BrickFields } from '@applied/contracts/change';
 import { textAt, type TextBlock } from './chunk-load.js';
 import { depthRank } from './depth.js';
-import { holds, INSTANCE_BYTES, letteringAt, shapeAt } from './gpu-layout.js';
+import { ANGLE_FLOAT, holds, INSTANCE_BYTES, letteringAt, shapeAt } from './gpu-layout.js';
 import { keyOf, type BakedChunk } from './live-layer.js';
 import type { Rect } from './rect.js';
+import { turnedBox, unturned, type Box } from './rotation.js';
 import { pointsOf, strokeDistance } from './stroke-shape.js';
 import { TITLE_REACH, titleBox, type Measure } from './text-layout.js';
 
@@ -134,7 +138,7 @@ export interface HitSource {
  * Hit
  *
  * Usage:  a brick met: its key in the live layer (keyOf(id) for a baked one), its rank, its
- * rectangle in board units, its shape.
+ * rectangle in board units (unturned), its shape and its angle in turns (docs/specs/rotation.md).
  */
 export interface Hit {
   key: string;
@@ -144,6 +148,7 @@ export interface Hit {
   width: number;
   height: number;
   shape: number;
+  angle: number;
 }
 
 /**
@@ -163,34 +168,32 @@ export function brickAt(
   const cx = Math.floor(x / CHUNK_SIZE);
   const cy = Math.floor(y / CHUNK_SIZE);
   // A frame's title reaches up into this chunk from the one below when the point is near its end
-  const below = y - cy * CHUNK_SIZE > CHUNK_SIZE - TITLE_REACH;
+  // A frame's title reaches up into this chunk, and a turned brick up or left into it
+  // (docs/specs/rotation.md), from the chunk below or right of it when the point is near its end
+  const below = y - cy * CHUNK_SIZE > CHUNK_SIZE - Math.max(TITLE_REACH, TURNED_OVERHANG);
+  const right = x - cx * CHUNK_SIZE > CHUNK_SIZE - TURNED_OVERHANG;
   let top: Hit | undefined;
 
-  for (const [ax, ay] of [
-    [cx, cy],
-    [cx - 1, cy],
-    [cx, cy - 1],
-    [cx - 1, cy - 1],
-    [cx, cy + 1],
-    [cx - 1, cy + 1],
-  ] as const) {
-    if (ay > cy && !below) {
-      continue;
-    }
+  for (let ay = cy - 1; ay <= cy + 1; ay += 1) {
+    for (let ax = cx - 1; ax <= cx + 1; ax += 1) {
+      if ((ay > cy && !below) || (ax > cx && !right)) {
+        continue;
+      }
 
-    const chunk = source.chunkAt(ax, ay);
+      const chunk = source.chunkAt(ax, ay);
 
-    if (
-      !chunk ||
-      (top && seen(top) >= depthRank(chunk.order[chunk.order.length - 1] ?? 0, false))
-    ) {
-      continue;
-    }
+      if (
+        !chunk ||
+        (top && seen(top) >= depthRank(chunk.order[chunk.order.length - 1] ?? 0, false))
+      ) {
+        continue;
+      }
 
-    const hit = topInChunk(chunk, x - ax * CHUNK_SIZE, y - ay * CHUNK_SIZE, reach);
+      const hit = topInChunk(chunk, x - ax * CHUNK_SIZE, y - ay * CHUNK_SIZE, reach);
 
-    if (hit && (!top || seen(hit) > seen(top))) {
-      top = hit;
+      if (hit && (!top || seen(hit) > seen(top))) {
+        top = hit;
+      }
     }
   }
 
@@ -201,13 +204,15 @@ export function brickAt(
       continue;
     }
 
+    // The point in the brick's own frame (docs/specs/rotation.md)
+    const local = unturned(x, y, fields);
     const met =
       fields.shape === SHAPE_STROKE
-        ? strokeHolds(x, y, fields, pointsOf(fields.points), reach.band)
+        ? strokeHolds(local.x, local.y, fields, pointsOf(fields.points), reach.band)
         : fields.shape === SHAPE_FRAME
           ? frameHolds(
-              x,
-              y,
+              local.x,
+              local.y,
               fields.x,
               fields.y,
               fields.width,
@@ -216,7 +221,7 @@ export function brickAt(
               fields.text,
               reach,
             )
-          : holds(x, y, fields.x, fields.y, fields.width, fields.height, fields.shape);
+          : holds(local.x, local.y, fields.x, fields.y, fields.width, fields.height, fields.shape);
 
     if (met) {
       top = { key: brick.key, rank: brick.rank, ...rectOf(fields) };
@@ -235,11 +240,12 @@ export function brickAt(
  */
 export function bricksWithin(source: HitSource, rect: Rect): Hit[] {
   const found: Hit[] = [];
-  // A brick wholly within has its corner within, so its chunk is one the rectangle meets
+  // A brick wholly within has its corner within, or TURNED_OVERHANG right of or below it when it
+  // is turned (docs/specs/rotation.md), so its chunk is one the rectangle so widened meets
   const minCx = Math.floor(rect.minX / CHUNK_SIZE);
-  const maxCx = Math.floor(rect.maxX / CHUNK_SIZE);
+  const maxCx = Math.floor((rect.maxX + TURNED_OVERHANG) / CHUNK_SIZE);
   const minCy = Math.floor(rect.minY / CHUNK_SIZE);
-  const maxCy = Math.floor(rect.maxY / CHUNK_SIZE);
+  const maxCy = Math.floor((rect.maxY + TURNED_OVERHANG) / CHUNK_SIZE);
 
   for (const chunk of source.loadedChunks) {
     if (chunk.cx < minCx || chunk.cx > maxCx || chunk.cy < minCy || chunk.cy > maxCy) {
@@ -263,8 +269,9 @@ export function bricksWithin(source: HitSource, rect: Rect): Hit[] {
 
       const x = ox + (floats[at] ?? 0);
       const y = oy + (floats[at + 1] ?? 0);
+      const angle = floats[at + ANGLE_FLOAT] ?? 0;
 
-      if (x >= rect.minX && y >= rect.minY && x + width <= rect.maxX && y + height <= rect.maxY) {
+      if (within({ x, y, width, height, angle }, rect)) {
         found.push({
           key: keyOf(chunk.ids[i] ?? 0),
           rank: chunk.order[i] ?? 0,
@@ -273,6 +280,7 @@ export function bricksWithin(source: HitSource, rect: Rect): Hit[] {
           width,
           height,
           shape: shapeAt(bytes, i),
+          angle,
         });
       }
     }
@@ -281,13 +289,7 @@ export function bricksWithin(source: HitSource, rect: Rect): Hit[] {
   for (const brick of source.all) {
     const fields = brick.fields;
 
-    if (
-      fields &&
-      fields.x >= rect.minX &&
-      fields.y >= rect.minY &&
-      fields.x + fields.width <= rect.maxX &&
-      fields.y + fields.height <= rect.maxY
-    ) {
+    if (fields && within(fields, rect)) {
       found.push({ key: brick.key, rank: brick.rank, ...rectOf(fields) });
     }
   }
@@ -327,10 +329,11 @@ export function bricksMeeting(
   ranks: RankRange = ALL_RANKS,
 ): Met[] {
   const found: Met[] = [];
+  // A turned brick may overhang its chunk left and up (docs/specs/rotation.md)
   const minCx = Math.floor(rect.minX / CHUNK_SIZE) - 1;
-  const maxCx = Math.floor(rect.maxX / CHUNK_SIZE);
+  const maxCx = Math.floor((rect.maxX + TURNED_OVERHANG) / CHUNK_SIZE);
   const minCy = Math.floor(rect.minY / CHUNK_SIZE) - 1;
-  const maxCy = Math.floor(rect.maxY / CHUNK_SIZE);
+  const maxCy = Math.floor((rect.maxY + TURNED_OVERHANG) / CHUNK_SIZE);
 
   for (let cy = minCy; cy <= maxCy; cy += 1) {
     for (let cx = minCx; cx <= maxCx; cx += 1) {
@@ -349,15 +352,7 @@ export function bricksMeeting(
   for (const brick of source.all) {
     const fields = brick.fields;
 
-    if (
-      fields &&
-      brick.rank >= ranks.min &&
-      brick.rank <= ranks.max &&
-      fields.x <= rect.maxX &&
-      fields.y <= rect.maxY &&
-      fields.x + fields.width >= rect.minX &&
-      fields.y + fields.height >= rect.minY
-    ) {
+    if (fields && brick.rank >= ranks.min && brick.rank <= ranks.max && meets(fields, rect)) {
       found.push({
         key: brick.key,
         rank: brick.rank,
@@ -426,8 +421,13 @@ function meetingInChunk(chunk: BakedChunk, rect: Rect, found: Met[], ranks: Rank
     const x = ox + (floats[at] ?? 0);
     const y = oy + (floats[at + 1] ?? 0);
     const height = floats[at + 3] ?? 0;
+    const angle = floats[at + ANGLE_FLOAT] ?? 0;
 
-    if (x <= rect.maxX && y <= rect.maxY && x + width >= rect.minX && y + height >= rect.minY) {
+    if (
+      angle === 0
+        ? x <= rect.maxX && y <= rect.maxY && x + width >= rect.minX && y + height >= rect.minY
+        : meets({ x, y, width, height, angle }, rect)
+    ) {
       found.push({
         key: keyOf(chunk.ids[i] ?? 0),
         rank: chunk.order[i] ?? 0,
@@ -436,6 +436,7 @@ function meetingInChunk(chunk: BakedChunk, rect: Rect, found: Met[], ranks: Rank
         width,
         height,
         shape: shapeAt(bytes, i),
+        angle,
         chunk,
         index: i,
         fields: undefined,
@@ -460,14 +461,20 @@ function topInChunk(chunk: BakedChunk, x: number, y: number, reach: FrameReach):
     const by = floats[at + 1] ?? 0;
     const width = floats[at + 2] ?? 0;
     const height = floats[at + 3] ?? 0;
+    const angle = floats[at + ANGLE_FLOAT] ?? 0;
+    // The point in the brick's own frame (docs/specs/rotation.md): the tests below as for a brick
+    // not turned
+    const local = angle === 0 ? undefined : unturned(x, y, { x: bx, y: by, width, height, angle });
+    const px = local ? local.x : x;
+    const py = local ? local.y : y;
 
     // A frame's title and band lie around its box: it is looked at from further
     if (
       width === 0 ||
-      x < bx - around ||
-      x > bx + width + around ||
-      y < by - TITLE_REACH ||
-      y > by + height + around
+      px < bx - around ||
+      px > bx + width + around ||
+      py < by - TITLE_REACH ||
+      py > by + height + around
     ) {
       continue;
     }
@@ -481,14 +488,15 @@ function topInChunk(chunk: BakedChunk, x: number, y: number, reach: FrameReach):
       width,
       height,
       shape,
+      angle,
     });
 
     if (shape === SHAPE_FRAME) {
       if (
         !frame &&
         frameHolds(
-          x,
-          y,
+          px,
+          py,
           bx,
           by,
           width,
@@ -507,14 +515,14 @@ function topInChunk(chunk: BakedChunk, x: number, y: number, reach: FrameReach):
     if (shape === SHAPE_STROKE) {
       const box = { x: bx, y: by, width, height };
 
-      if (strokeHolds(x, y, box, chunkPoints(chunk.points, i), band)) {
+      if (strokeHolds(px, py, box, chunkPoints(chunk.points, i), band)) {
         return hit();
       }
 
       continue;
     }
 
-    if (holds(x, y, bx, by, width, height, shape)) {
+    if (holds(px, py, bx, by, width, height, shape)) {
       return hit();
     }
   }
@@ -528,4 +536,29 @@ const rectOf = (fields: BrickFields): Omit<Hit, 'key' | 'rank'> => ({
   width: fields.width,
   height: fields.height,
   shape: fields.shape,
+  angle: fields.angle,
 });
+
+// Whether a brick lies wholly within a rectangle, turned (docs/specs/rotation.md)
+function within(box: Box, rect: Rect): boolean {
+  const turned = turnedBox(box);
+
+  return (
+    turned.minX >= rect.minX &&
+    turned.minY >= rect.minY &&
+    turned.maxX <= rect.maxX &&
+    turned.maxY <= rect.maxY
+  );
+}
+
+// Whether a brick's turned box meets a rectangle, an edge shared included
+function meets(box: Box, rect: Rect): boolean {
+  const turned = turnedBox(box);
+
+  return (
+    turned.minX <= rect.maxX &&
+    turned.minY <= rect.maxY &&
+    turned.maxX >= rect.minX &&
+    turned.maxY >= rect.minY
+  );
+}

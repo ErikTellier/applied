@@ -1,15 +1,16 @@
-// The bricks as the GPU reads them (docs/specs/brick.md, Front): one instance a brick, 20 bytes
+// The bricks as the GPU reads them (docs/specs/brick.md, Front): one instance a brick, 24 bytes
 // interleaved: x, y (float32, board units from the chunk's origin), width, height (float32, board
 // units), then the fill's index in BRICK_FILLS, the colour's index in BRICK_COLORS
 // (docs/specs/diamond-and-colours.md), the lettering and the style (uint8, normalised by the
 // shader, which holds both palettes; their bits as the chunk's: the text's size, alignment and
 // free text, docs/specs/free-text.md, and frame, docs/specs/frames.md; border, dashed, shape,
-// hand-sized). Positions are kept
+// hand-sized), then the angle (float32, in turns, docs/specs/rotation.md: x, y, width and height
+// stay the brick's unturned, turned about its centre). Positions are kept
 // relative to their
 // chunk, as a game keeps them near a floating origin: small numbers keep float32's precision at
 // the largest zoom, where absolute ones would jitter. One buffer a chunk, uploaded once when it
 // arrives.
-import { SHAPE_DIAMOND, SHAPE_ELLIPSE } from '@applied/contracts/brick';
+import { ANGLE_STEPS, SHAPE_DIAMOND, SHAPE_ELLIPSE } from '@applied/contracts/brick';
 import {
   CELL_SIZE,
   CHUNK_CELLS,
@@ -22,7 +23,7 @@ import {
 } from '@applied/contracts/chunk';
 
 /** The bytes of one instance. */
-export const INSTANCE_BYTES = 20;
+export const INSTANCE_BYTES = 24;
 
 /** Where an instance's fill, colour and style start, after its four float32. */
 export const FILL_OFFSET = 16;
@@ -33,8 +34,14 @@ export const COLOR_OFFSET = FILL_OFFSET + 1;
 /** Where an instance's lettering lies: its text's size, alignment and free-text flag. */
 export const LETTERING_OFFSET = FILL_OFFSET + 2;
 
-/** Where an instance's style lies, its last byte. */
+/** Where an instance's style lies, the last of its four bytes. */
 export const STYLE_OFFSET = FILL_OFFSET + 3;
+
+/** Where an instance's angle lies, a float32 in turns (docs/specs/rotation.md). */
+export const ANGLE_OFFSET = FILL_OFFSET + 4;
+
+/** The float32 of an instance its angle is, counted from the instance's first. */
+export const ANGLE_FLOAT = ANGLE_OFFSET / 4;
 
 // The frame flag's bit in the lettering (docs/specs/frames.md)
 const FRAME_BIT = 0b1000000;
@@ -163,6 +170,8 @@ export function toGpuLayout(chunk: Chunk): ArrayBuffer {
     bytes[fill + 1] = paint.color;
     bytes[fill + 2] = value(chunk.lettering, i);
     bytes[fill + 3] = value(chunk.style, i);
+    // A step of ANGLE_STEPS is a power of two: the float holds it exactly
+    floats[at + ANGLE_FLOAT] = value(chunk.angle, i) / ANGLE_STEPS;
   });
 
   return buffer;

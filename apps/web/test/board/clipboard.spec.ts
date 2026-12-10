@@ -38,6 +38,7 @@ const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
   points: '',
   order: 0,
   groups: [],
+  angle: 0,
   ...changes,
 });
 
@@ -69,7 +70,7 @@ describe('toClipboard and fromClipboard', () => {
     expect(fromClipboard('{"bricks": []')).toBeUndefined();
     expect(fromClipboard(JSON.stringify({ bricks: [brick()] }))).toBeUndefined();
     expect(
-      fromClipboard(JSON.stringify({ type: CLIPBOARD_TYPE, version: 6, bricks: [brick()] })),
+      fromClipboard(JSON.stringify({ type: CLIPBOARD_TYPE, version: 7, bricks: [brick()] })),
     ).toBeUndefined();
     // Version 1, before the arrows, still read
     expect(

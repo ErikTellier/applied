@@ -2,6 +2,8 @@
 // colours, borders, text sizes and alignments, shapes (docs/specs/ellipse.md, docs/specs/note.md,
 // docs/specs/diamond-and-colours.md, docs/specs/free-text.md, docs/specs/frames.md) and limits, and the bricks of a board held as columns of the same length.
 
+use crate::numbers::js_round;
+
 /// The fills a brick may have, 0xRRGGBB, by index.
 pub const BRICK_FILLS: [u32; 8] = [
     0xffffff, 0xeceef1, 0xdce8ff, 0xddf3e4, 0xfff1c2, 0xffe6d1, 0xfde0e6, 0xece3ff,
@@ -86,6 +88,51 @@ pub const ORDER_STEP: u32 = 2;
 /// Where a board's orders start when they are numbered (a migration, a seed, a renumbering): a
 /// quarter of the range up, so bricks sent to the back have room as those brought to the front do.
 pub const ORDER_START: u32 = 1 << 20;
+
+/// The steps of a turn a brick's angle is kept in (docs/specs/rotation.md): its changes give the
+/// angle in turns, from 0 inclusive to 1 exclusive, rounded to 1/ANGLE_STEPS; a chunk holds it as
+/// a u16 of steps.
+pub const ANGLE_STEPS: f64 = 65_536.0;
+
+/// angle_step, angle_of
+///
+/// Usage:  an angle in turns rounded to its step (a whole turn back to 0), and a step back in
+/// turns; the same rounding as the front's (half away from zero, as JavaScript's for positives).
+pub fn angle_step(turns: f64) -> u16 {
+    (js_round(turns * ANGLE_STEPS).rem_euclid(ANGLE_STEPS)) as u16
+}
+
+pub fn angle_of(step: u16) -> f64 {
+    f64::from(step) / ANGLE_STEPS
+}
+
+/// How far a brick may reach from its top-left corner's cell, turned (docs/specs/rotation.md): the
+/// diagonal of the largest brick, ceil(MAX_BRICK_SIDE × √2).
+pub const MAX_REACH: f64 = 2895.0;
+
+/// turned_box
+///
+/// Args:    x, y, width, height: a brick's place and size, unturned; angle: its angle, in turns
+/// Returns: the box square to the board that holds it turned about its centre: left, top, right,
+/// bottom; its own box when it is not turned
+/// Purpose: the chunks and tiles a turned brick covers (docs/specs/rotation.md)
+pub fn turned_box(x: f64, y: f64, width: f64, height: f64, angle: f64) -> (f64, f64, f64, f64) {
+    if angle == 0.0 {
+        return (x, y, x + width, y + height);
+    }
+
+    let (sin, cos) = (angle * std::f64::consts::TAU).sin_cos();
+    let half_width = (width * cos.abs() + height * sin.abs()) / 2.0;
+    let half_height = (width * sin.abs() + height * cos.abs()) / 2.0;
+    let (center_x, center_y) = (x + width / 2.0, y + height / 2.0);
+
+    (
+        center_x - half_width,
+        center_y - half_height,
+        center_x + half_width,
+        center_y + half_height,
+    )
+}
 
 /// numbered_order
 ///
@@ -173,6 +220,7 @@ pub struct Bricks {
     pub points: Vec<Vec<u8>>,
     pub order: Vec<u32>,
     pub groups: Vec<Vec<u32>>,
+    pub angle: Vec<u16>,
 }
 
 impl Bricks {
@@ -198,6 +246,7 @@ impl Bricks {
             points: Vec::with_capacity(count),
             order: Vec::with_capacity(count),
             groups: Vec::with_capacity(count),
+            angle: Vec::with_capacity(count),
         }
     }
 
@@ -236,6 +285,7 @@ impl Bricks {
         self.points.push(brick.points.clone());
         self.order.push(brick.order);
         self.groups.push(brick.groups.clone());
+        self.angle.push(brick.angle);
     }
 
     /// subset_shapes
@@ -269,6 +319,7 @@ impl Bricks {
             picked.points.push(self.points[i].clone());
             picked.order.push(self.order[i]);
             picked.groups.push(self.groups[i].clone());
+            picked.angle.push(self.angle[i]);
         }
 
         picked
@@ -299,6 +350,7 @@ impl Bricks {
             picked.points.push(self.points[i].clone());
             picked.order.push(self.order[i]);
             picked.groups.push(self.groups[i].clone());
+            picked.angle.push(self.angle[i]);
         }
 
         picked
@@ -326,4 +378,5 @@ pub struct Brick {
     pub points: Vec<u8>,
     pub order: u32,
     pub groups: Vec<u32>,
+    pub angle: u16,
 }

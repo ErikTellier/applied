@@ -834,6 +834,28 @@ body {
   box-shadow: 0 1px 2px rgb(29 33 40 / 12%);
 }
 
+/* The Angle row (docs/specs/rotation.md): a field in degrees, then the quarter turns */
+.inspector-angle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.inspector-angle input {
+  width: 56px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font: inherit;
+  font-size: var(--text-xs);
+}
+
+.inspector-angle .inspector-segments {
+  flex: 1;
+}
+
 .inspector-wide {
   height: 28px;
   border: 0;

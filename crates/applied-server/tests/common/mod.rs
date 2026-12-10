@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use applied_contracts::arrow::ArrowFields;
-use applied_contracts::brick::{Bricks, groups_from_blob};
+use applied_contracts::brick::{Bricks, angle_step, groups_from_blob};
 use applied_contracts::change::parse_changes;
 use applied_server::changes::{SavedBatch, save_changes};
 use applied_server::db::{migrate, open};
@@ -300,8 +300,9 @@ pub fn plain(x: i64, y: i64) -> Value {
 /// Returns: the brick with its order, as the board describes a brick live
 pub fn ordered(mut brick: Value, order: u32) -> Value {
     brick["order"] = json!(order);
-    // In no group, as the description says it (docs/specs/groups.md)
+    // In no group, not turned, as the description says it (docs/specs/groups.md, rotation.md)
     brick["groups"] = json!([]);
+    brick["angle"] = json!(0.0);
     brick
 }
 
@@ -327,7 +328,7 @@ pub fn read_all_bricks(connection: &Connection) -> Bricks {
     let mut bricks = Bricks::default();
     let mut statement = connection
         .prepare(
-            "SELECT x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups FROM brick ORDER BY id",
+            "SELECT x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle FROM brick ORDER BY id",
         )
         .expect("prepare");
     let mut rows = statement.query([]).expect("query");
@@ -355,6 +356,7 @@ pub fn read_all_bricks(connection: &Connection) -> Bricks {
         bricks.groups.push(groups_from_blob(
             &row.get::<_, Vec<u8>>(15).expect("groups"),
         ));
+        bricks.angle.push(angle_step(row.get(16).expect("angle")));
     }
 
     bricks

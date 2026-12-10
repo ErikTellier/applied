@@ -70,6 +70,15 @@ import { SQUARES_MIN_SCALE } from './levels.js';
 import { soleGroup, unitOf, within } from './groups.js';
 import type { Rect } from './rect.js';
 import {
+  handleAngle,
+  resizedTurned,
+  turnedAbout,
+  turnedBox,
+  turnPoint,
+  unturned,
+  type Box,
+} from './rotation.js';
+import {
   MAX_SNAP_NEIGHBOURS,
   NO_LINES,
   SNAP_PX,
@@ -87,6 +96,16 @@ export const DRAG_THRESHOLD_PX = 3;
 
 /** How far from a handle's centre, or a side's line, in screen pixels, it reacts. */
 export const HANDLE_REACH_PX = 4;
+
+/** The rotation handle (docs/specs/rotation.md): its diameter, and how far above the frame's top
+ * side its centre lies for several objects, in CSS pixels. */
+export const TURN_HANDLE_PX = 14;
+export const TURN_HANDLE_GAP_PX = 24;
+
+/** For one object, how far above its top its centre lies, and its line's start: clear of the
+ * quick-connect handle above it (docs/specs/quick-connect.md), 24 px above its top and 16 across. */
+export const TURN_HANDLE_ALONE_PX = 56;
+export const TURN_LINE_ALONE_PX = 34;
 
 /** How far from an arrow's line a click selects it, in CSS pixels (docs/specs/arrows.md). */
 export const ARROW_REACH_PX = 6;
@@ -339,9 +358,40 @@ type Gesture =
       key: string;
       handle: Handle;
       start: Rect;
+      // The brick's angle: a turned brick is resized along its own sides, and snaps to nothing
+      angle: number;
       lines?: SnapLines;
       guides: Guide[];
+    }
+  | {
+      // The rotation handle dragged (docs/specs/rotation.md): the selection turned about its
+      // frame's centre, from where it was at the press; Escape puts it back
+      kind: 'rotate';
+      press: Point;
+      moved: boolean;
+      centre: Point;
+      // The handle's angle at the press: the brick's own, alone; 0 for several
+      from: number;
+      // The angle shown beside the pointer, and where
+      angle: number;
+      at: Point;
+      bricks: Map<string, Box & { frame: boolean }>;
+      arrows: Map<string, ArrowStart>;
     };
+
+/**
+ * TurnHandle
+ *
+ * Usage:  the rotation handle of the selection (docs/specs/rotation.md), in board units: the
+ * centre it turns about, the middle of the frame's top side and the handle's centre (both turned
+ * with an object selected alone), and the angle of the frame.
+ */
+export interface TurnHandle {
+  centre: Point;
+  base: Point;
+  handle: Point;
+  angle: number;
+}
 
 /**
  * Selection
@@ -427,6 +477,75 @@ export class Selection {
     return gesture.kind === 'move' || gesture.kind === 'resize' ? gesture.guides : [];
   }
 
+  /** The angle the rotation handle's drag shows, in turns, and the board point beside which it
+   * shows, while one is under way. */
+  get turning(): { angle: number; at: Point } | undefined {
+    const gesture = this.gesture;
+    return gesture.kind === 'rotate' && gesture.moved
+      ? { angle: gesture.angle, at: gesture.at }
+      : undefined;
+  }
+
+  /**
+   * turnHandle
+   *
+   * Args:    scale: the view's zoom
+   * Returns: the rotation handle of the selection, if it has one: some brick other than a frame
+   * selected, no text open, no gesture under way but its own, at the bricks' level
+   */
+  turnHandle(scale: number): TurnHandle | undefined {
+    const kind = this.gesture.kind;
+
+    if (
+      scale < SQUARES_MIN_SCALE ||
+      this.editing !== undefined ||
+      (kind !== 'none' && kind !== 'rotate')
+    ) {
+      return undefined;
+    }
+
+    const alone = this.alone;
+    const single = alone === undefined ? undefined : this.editor.fieldsOf(alone);
+
+    if (single) {
+      if (single.shape === SHAPE_FRAME) {
+        return undefined;
+      }
+
+      const cx = single.x + single.width / 2;
+      const cy = single.y + single.height / 2;
+      const top = single.y - TURN_LINE_ALONE_PX / scale;
+
+      return {
+        centre: { x: cx, y: cy },
+        base: turnPoint(cx, top, cx, cy, single.angle),
+        handle: turnPoint(cx, single.y - TURN_HANDLE_ALONE_PX / scale, cx, cy, single.angle),
+        angle: single.angle,
+      };
+    }
+
+    const above = (FRAME_OFFSET_PX + TURN_HANDLE_GAP_PX) / scale;
+
+    const keys = [...this.selected].filter((key) => {
+      const fields = this.editor.fieldsOf(key);
+      return fields !== undefined && fields.shape !== SHAPE_FRAME;
+    });
+    const box = keys.length > 0 ? this.boxOf([...this.selected]) : undefined;
+
+    if (!box) {
+      return undefined;
+    }
+
+    const cx = (box.minX + box.maxX) / 2;
+
+    return {
+      centre: { x: cx, y: (box.minY + box.maxY) / 2 },
+      base: { x: cx, y: box.minY - FRAME_OFFSET_PX / scale },
+      handle: { x: cx, y: box.minY - above },
+      angle: 0,
+    };
+  }
+
   /** The brick selected alone, whose handles are drawn, if any. */
   get alone(): string | undefined {
     return this.selected.size === 1 ? this.selected.values().next().value : undefined;
@@ -464,6 +583,24 @@ export class Selection {
 
     if (grip) {
       this.gesture = { ...grip, press: input.screen, moved: false };
+      this.editor.begin?.();
+      this.setHovered(undefined);
+      return;
+    }
+
+    const turn = this.turnHandleAt(input);
+
+    if (turn) {
+      this.gesture = {
+        kind: 'rotate',
+        press: input.screen,
+        moved: false,
+        centre: turn.centre,
+        from: turn.angle,
+        angle: turn.angle,
+        at: input.board,
+        ...this.turnStarts(),
+      };
       this.editor.begin?.();
       this.setHovered(undefined);
       return;
@@ -587,6 +724,15 @@ export class Selection {
       }
     }
 
+    if (gesture.kind === 'rotate') {
+      const angle = handleAngle(gesture.centre, input.board, input.shift);
+      gesture.angle = angle;
+      gesture.at = input.board;
+      this.cursor = 'grabbing';
+      this.turnFrom(gesture, angle - gesture.from);
+      return;
+    }
+
     if (gesture.kind === 'group-resize') {
       const dx = (input.screen.x - gesture.press.x) / input.scale;
       const dy = (input.screen.y - gesture.press.y) / input.scale;
@@ -645,15 +791,19 @@ export class Selection {
         gesture.arrows,
       );
     } else if (gesture.kind === 'resize') {
+      // A turned brick's sides follow the pointer's move in its own frame
+      const cos = Math.cos(gesture.angle * 2 * Math.PI);
+      const sin = Math.sin(gesture.angle * 2 * Math.PI);
       gesture.guides = this.resizeFrom(
         gesture.key,
         gesture.handle,
         gesture.start,
-        dx,
-        dy,
+        gesture.angle === 0 ? dx : dx * cos + dy * sin,
+        gesture.angle === 0 ? dy : dy * cos - dx * sin,
         input.shift,
         gesture.lines,
         reach,
+        gesture.angle,
       );
     } else {
       gesture.to = input.board;
@@ -703,6 +853,7 @@ export class Selection {
       gesture.kind === 'move' ||
       gesture.kind === 'resize' ||
       gesture.kind === 'group-resize' ||
+      gesture.kind === 'rotate' ||
       gesture.kind === 'arrow-end' ||
       gesture.kind === 'arrow-segment' ||
       gesture.kind === 'label'
@@ -1089,6 +1240,20 @@ export class Selection {
    * (ARROW_STEP_SHIFT with Shift), Delete or Backspace deletes its bricks
    */
   key(key: string, shift: boolean): boolean {
+    if (this.gesture.kind === 'rotate') {
+      if (key === 'Escape') {
+        // Back where it was at the press, the step closed with nothing in it
+        const gesture = this.gesture;
+        this.gesture = { kind: 'none' };
+        this.turnFrom(gesture, 0);
+        this.editor.end?.();
+        this.changed();
+        return true;
+      }
+
+      return false;
+    }
+
     if (this.gesture.kind === 'connect') {
       if (key === 'Escape') {
         this.gesture = { kind: 'none' };
@@ -1232,7 +1397,9 @@ export class Selection {
    * HANDLE_REACH_PX of the pointer (a corner first), with the brick's key and rectangle, if any
    * (none below the bricks' level)
    */
-  handleAt(input: PointerInput): { key: string; handle: Handle; start: Rect } | undefined {
+  handleAt(
+    input: PointerInput,
+  ): { key: string; handle: Handle; start: Rect; angle: number } | undefined {
     const key = this.alone;
     const fields = key === undefined ? undefined : this.editor.fieldsOf(key);
 
@@ -1251,8 +1418,35 @@ export class Selection {
       maxX: fields.x + fields.width,
       maxY: fields.y + fields.height,
     };
-    const handle = handleOn(start, input);
-    return handle ? { key, handle, start } : undefined;
+    // A turned brick's handles are found in its own frame: the pointer turned back about its
+    // centre, on the screen as on the board
+    const angle = fields.angle;
+    const local = angle === 0 ? input.board : unturned(input.board.x, input.board.y, fields);
+    const handle = handleOn(start, {
+      ...input,
+      board: local,
+      screen: {
+        x: input.screen.x + (local.x - input.board.x) * input.scale,
+        y: input.screen.y + (local.y - input.board.y) * input.scale,
+      },
+    });
+    return handle ? { key, handle, start, angle } : undefined;
+  }
+
+  /**
+   * turnHandleAt
+   *
+   * Args:    input: a pointer's place
+   * Returns: the selection's rotation handle, if the pointer is on it (within HANDLE_REACH_PX
+   * of its disc)
+   */
+  turnHandleAt(input: PointerInput): TurnHandle | undefined {
+    const turn = this.turnHandle(input.scale);
+    const reach = (TURN_HANDLE_PX / 2 + HANDLE_REACH_PX) / input.scale;
+
+    return turn && Math.hypot(input.board.x - turn.handle.x, input.board.y - turn.handle.y) <= reach
+      ? turn
+      : undefined;
   }
 
   // The hover and the cursor where the pointer is, no gesture under way
@@ -1282,11 +1476,17 @@ export class Selection {
       return;
     }
 
+    if (this.turnHandleAt(input)) {
+      this.setHovered(undefined);
+      this.setCursor('grab');
+      return;
+    }
+
     const handle = this.handleAt(input);
 
     if (handle) {
       this.setHovered(undefined);
-      this.setCursor(`${handle.handle}-resize`);
+      this.setCursor(`${turnedHandle(handle.handle, handle.angle)}-resize`);
       return;
     }
 
@@ -1669,6 +1869,7 @@ export class Selection {
     keepRatio: boolean,
     lines?: SnapLines,
     reach = -1,
+    angle = 0,
   ): Guide[] {
     const fields = this.editor.fieldsOf(key);
 
@@ -1682,7 +1883,7 @@ export class Selection {
     const corner = handle.length === 2;
     let guides: Guide[] = [];
 
-    if (lines && reach >= 0 && !(keepRatio && corner)) {
+    if (lines && reach >= 0 && !(keepRatio && corner) && angle === 0) {
       const snapped = snapResize(
         {
           minX: next.x,
@@ -1712,7 +1913,22 @@ export class Selection {
       };
     }
 
-    this.cursor = `${handle}-resize`;
+    // A turned brick: the new box placed so that what the handle held stays where it was
+    if (angle !== 0) {
+      const placed = resizedTurned(
+        {
+          x: start.minX,
+          y: start.minY,
+          width: start.maxX - start.minX,
+          height: start.maxY - start.minY,
+          angle,
+        },
+        next,
+      );
+      next = { x: placed.x, y: placed.y, width: placed.width, height: placed.height };
+    }
+
+    this.cursor = `${turnedHandle(handle, angle)}-resize`;
     // Sized by hand from now on: its box no longer fits its text (docs/specs/note.md)
     this.editor.apply([{ op: 'update', id: target(key), fields: { ...next, handSized: true } }]);
     this.changed();
@@ -1827,14 +2043,18 @@ export class Selection {
     const changes: EditChange[] = [];
 
     for (const [key, r] of gesture.bricks) {
+      const width = Math.max(1, (r.maxX - r.minX) * sx);
+      const height = Math.max(1, (r.maxY - r.minY) * sy);
+      // A turned member: its centre scaled, its own sides by the same factors
+      const turned = (this.editor.fieldsOf(key)?.angle ?? 0) !== 0;
       changes.push({
         op: 'update',
         id: target(key),
         fields: {
-          x: x(r.minX),
-          y: y(r.minY),
-          width: Math.max(1, (r.maxX - r.minX) * sx),
-          height: Math.max(1, (r.maxY - r.minY) * sy),
+          x: turned ? x((r.minX + r.maxX) / 2) - width / 2 : x(r.minX),
+          y: turned ? y((r.minY + r.maxY) / 2) - height / 2 : y(r.minY),
+          width,
+          height,
           handSized: true,
         },
       });
@@ -1860,7 +2080,7 @@ export class Selection {
     this.changed();
   }
 
-  // The common frame of these bricks, as they are now
+  // The common frame of these bricks, as they are now: the boxes that hold them turned
   private boxOf(keys: string[]): Rect | undefined {
     let box: Rect | undefined;
 
@@ -1868,16 +2088,104 @@ export class Selection {
       const f = this.editor.fieldsOf(key);
 
       if (f) {
+        const r = turnedBox(f);
         box = {
-          minX: Math.min(box?.minX ?? Infinity, f.x),
-          minY: Math.min(box?.minY ?? Infinity, f.y),
-          maxX: Math.max(box?.maxX ?? -Infinity, f.x + f.width),
-          maxY: Math.max(box?.maxY ?? -Infinity, f.y + f.height),
+          minX: Math.min(box?.minX ?? Infinity, r.minX),
+          minY: Math.min(box?.minY ?? Infinity, r.minY),
+          maxX: Math.max(box?.maxX ?? -Infinity, r.maxX),
+          maxY: Math.max(box?.maxY ?? -Infinity, r.maxY),
         };
       }
     }
 
     return box;
+  }
+
+  // Where a rotation starts from: the bricks selected and the arrows, as they are now
+  private turnStarts(): {
+    bricks: Map<string, Box & { frame: boolean }>;
+    arrows: Map<string, ArrowStart>;
+  } {
+    const bricks = new Map<string, Box & { frame: boolean }>();
+    const arrows = new Map<string, ArrowStart>();
+
+    for (const key of this.selected) {
+      if (isArrowKey(key)) {
+        const arrow = this.editor.arrowOf?.(key);
+
+        if (arrow) {
+          arrows.set(key, { fields: arrow });
+        }
+
+        continue;
+      }
+
+      const f = this.editor.fieldsOf(key);
+
+      if (f) {
+        bricks.set(key, {
+          x: f.x,
+          y: f.y,
+          width: f.width,
+          height: f.height,
+          angle: f.angle,
+          frame: f.shape === SHAPE_FRAME,
+        });
+      }
+    }
+
+    return { bricks, arrows };
+  }
+
+  // The selection turned by `turn` about the gesture's centre, from where it was at the press:
+  // each brick's centre turned about it and its angle turned as much (a frame's centre only,
+  // square to the board); the arrows' free ends and points turned (an end anchored follows its
+  // brick)
+  private turnFrom(gesture: Extract<Gesture, { kind: 'rotate' }>, turn: number): void {
+    const { centre } = gesture;
+    const changes: EditChange[] = [];
+
+    for (const [key, start] of gesture.bricks) {
+      const next = turnedAbout(start, centre, turn);
+      changes.push({
+        op: 'update',
+        id: target(key),
+        fields: { x: next.x, y: next.y, angle: start.frame ? start.angle : next.angle },
+      });
+    }
+
+    for (const [key, { fields }] of gesture.arrows) {
+      const end = (e: PageArrow['start']): PageArrow['start'] => {
+        if (e.brick !== null) {
+          return e;
+        }
+
+        const p = turnPoint(e.x, e.y, centre.x, centre.y, turn);
+        return { ...e, x: p.x, y: p.y };
+      };
+      const bends: number[] = [];
+
+      for (let k = 0; k + 1 < fields.bends.length; k += 2) {
+        const p = turnPoint(
+          fields.bends[k] ?? 0,
+          fields.bends[k + 1] ?? 0,
+          centre.x,
+          centre.y,
+          turn,
+        );
+        bends.push(p.x, p.y);
+      }
+
+      changes.push({
+        op: 'update',
+        kind: 'arrow',
+        id: arrowTarget(key),
+        fields: { start: end(fields.start), end: end(fields.end), bends },
+      });
+    }
+
+    this.editor.apply(changes);
+    this.changed();
   }
 
   // The lines of the bricks on the screen, those of the gesture left out; none without the
@@ -2047,6 +2355,19 @@ export function resized(
  */
 export function target(key: string): number | string {
   return key.startsWith('#') ? Number(key.slice(1)) : key;
+}
+
+/**
+ * turnedHandle
+ *
+ * Args:    handle: a handle in a brick's own frame; angle: the brick's, in turns
+ * Returns: the handle whose direction on the screen is nearest the turned one's, for its cursor
+ */
+export function turnedHandle(handle: Handle, angle: number): Handle {
+  const steps = Math.round(angle * HANDLES.length);
+  const at = HANDLES.indexOf(handle) + steps;
+
+  return HANDLES[((at % HANDLES.length) + HANDLES.length) % HANDLES.length] ?? handle;
 }
 
 const clamp = (value: number, min: number, max: number): number =>

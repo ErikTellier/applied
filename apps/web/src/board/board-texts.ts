@@ -20,6 +20,7 @@ import type { BrickFont } from './brick-font.js';
 import { depthRank } from './depth.js';
 import { hasText, textAt, type TextBlock } from './chunk-load.js';
 import {
+  ANGLE_FLOAT,
   chunkKey,
   colorAt,
   INSTANCE_BYTES,
@@ -31,7 +32,7 @@ import type { Place } from './levels.js';
 import type { Rect } from './rect.js';
 import { cellInView, textCells } from './text-cells.js';
 import type { LiveLayer } from './live-layer.js';
-import { COLOR_STEP, GLYPH_FLOATS, GLYPH_U0, writeGlyphs } from './text-glyphs.js';
+import { COLOR_STEP, GLYPH_FLOATS, GLYPH_RANK, GLYPH_U0, writeGlyphs } from './text-glyphs.js';
 import { layoutText, readable } from './text-layout.js';
 
 // The time a frame may spend building texts, as it may uploading chunks
@@ -414,9 +415,18 @@ export class BoardTexts {
       const shape = shapeAt(bytes, i);
       const rank = depthRank(chunk.order[i] ?? 0, shape === SHAPE_FRAME);
 
-      if (
-        writeGlyphs(out, layout, x + width / 2, y + height / 2, rank, font, colorAt(bytes, i)) > 0
-      ) {
+      const written = writeGlyphs(
+        out,
+        layout,
+        x + width / 2,
+        y + height / 2,
+        rank,
+        font,
+        colorAt(bytes, i),
+        floats[at + ANGLE_FLOAT] ?? 0,
+      );
+
+      if (written > 0) {
         count += 1;
       }
     }
@@ -503,8 +513,12 @@ export class BoardTexts {
           glyphs.glyphs[at + 2] ?? 0,
           glyphs.glyphs[at + 3] ?? 0,
           (glyphs.glyphs[at + GLYPH_U0] ?? 0) + shade,
-          ...glyphs.glyphs.subarray(at + GLYPH_U0 + 1, at + GLYPH_FLOATS - 1),
+          ...glyphs.glyphs.subarray(at + GLYPH_U0 + 1, at + GLYPH_RANK),
           depthRank(brick.rank, fields.shape === SHAPE_FRAME),
+          // Turned about the brick's centre (docs/specs/rotation.md)
+          centreX,
+          centreY,
+          fields.angle,
         );
       }
 

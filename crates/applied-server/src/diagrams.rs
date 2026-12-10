@@ -397,6 +397,7 @@ impl Sheet {
         bricks.points.push(Vec::new());
         bricks.order.push(numbered_order(bricks.order.len()));
         bricks.groups.push(Vec::new());
+        bricks.angle.push(0);
         self.containers.push(container);
 
         bricks.len() - 1

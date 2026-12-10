@@ -13,7 +13,14 @@ import { CHUNK_SIZE, letteringOf, shapeBytes, styleOf, styleParts } from '@appli
 import { STROKE_HIGHLIGHTER, toBase64 } from '@applied/contracts/stroke';
 import { LIVE_INSTANCE_BYTES } from './board-bricks.js';
 import { groupsAt, textAt, type GroupBlock, type TextBlock } from './chunk-load.js';
-import { chunkKey, FILL_OFFSET, INSTANCE_BYTES, letteringAt, shapeAt } from './gpu-layout.js';
+import {
+  ANGLE_FLOAT,
+  chunkKey,
+  FILL_OFFSET,
+  INSTANCE_BYTES,
+  letteringAt,
+  shapeAt,
+} from './gpu-layout.js';
 import { KIND_HIDDEN, setStrokeKind, type ChunkStrokes } from './stroke-shape.js';
 
 // The floats of a live instance, and those of a chunk's
@@ -199,6 +206,7 @@ export class LiveLayer {
         points: chunk.points ? toBase64(pointsAt(chunk.points, index)) : '',
         order: chunk.order[index] ?? 0,
         groups: chunk.groups ? groupsAt(chunk.groups, index) : [],
+        angle: floats[at + ANGLE_FLOAT] ?? 0,
       };
     }
 
@@ -512,6 +520,7 @@ export class LiveLayer {
     const { free, frame, apart, bits } = shapeBytes(fields.shape);
     bytes[2] = letteringOf(fields.textSize, fields.align, free, frame, apart);
     bytes[3] = styleOf(fields.border, fields.dashed ? 1 : 0, 0, bits, fields.handSized ? 1 : 0);
+    this.instances[at + ANGLE_FLOAT] = fields.angle;
     this.instances[at + CHUNK_FLOATS] = brick.rank;
     this.dirty = true;
     this.edits += 1;

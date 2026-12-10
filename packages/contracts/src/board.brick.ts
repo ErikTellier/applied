@@ -129,6 +129,40 @@ export const ORDER_START = 2 ** 20;
 export const ORDER_TOP = -1;
 
 /**
+ * The steps of a turn a brick's angle is kept in (docs/specs/rotation.md): its changes give the
+ * angle in turns, from 0 inclusive to 1 exclusive, rounded to 1/ANGLE_STEPS; a chunk holds it as
+ * a u16 of steps.
+ */
+export const ANGLE_STEPS = 65_536;
+
+/**
+ * angleStep, angleOf
+ *
+ * Usage:  an angle in turns rounded to its step (0 to ANGLE_STEPS - 1, a whole turn back to 0),
+ *         and a step back in turns.
+ */
+export function angleStep(turns: number): number {
+  return ((Math.round(turns * ANGLE_STEPS) % ANGLE_STEPS) + ANGLE_STEPS) % ANGLE_STEPS;
+}
+
+export function angleOf(step: number): number {
+  return step / ANGLE_STEPS;
+}
+
+/**
+ * How far a brick may reach from its top-left corner, turned (docs/specs/rotation.md): the
+ * diagonal of the largest brick, ceil(MAX_BRICK_SIDE × √2). It reaches right and down this far at
+ * most, and left and up TURNED_OVERHANG.
+ */
+export const MAX_REACH = 2895;
+
+/**
+ * How far a turned brick may reach left of or above its top-left corner: half its longest side,
+ * as a long thin brick turned a quarter of a turn does (docs/specs/rotation.md).
+ */
+export const TURNED_OVERHANG = 1024;
+
+/**
  * The deepest a brick or an arrow may lie in groups (docs/specs/groups.md): its `groups`, the ids
  * of the groups holding it from the outermost to the innermost, hold this many at most.
  */
@@ -162,6 +196,8 @@ export const MAX_TEXT_LENGTH = 500;
  *                    over (docs/specs/stacking-order.md)
  *   - groups:        the ids of the groups holding it, from the outermost to the innermost, none
  *                    for a brick in no group (docs/specs/groups.md)
+ *   - angle:         how far it is turned about its centre, in 1/ANGLE_STEPS of a turn, clockwise
+ *                    on the screen (docs/specs/rotation.md)
  */
 export interface Bricks {
   readonly x: Float32Array<ArrayBuffer>;
@@ -180,6 +216,7 @@ export interface Bricks {
   readonly points: Uint8Array[];
   readonly order: Uint32Array<ArrayBuffer>;
   readonly groups: (readonly number[])[];
+  readonly angle: Uint16Array<ArrayBuffer>;
 }
 
 // The points of a brick that is not a stroke, shared
@@ -217,5 +254,6 @@ export function allocateBricks(count: number): Bricks {
     points: Array.from({ length: count }, () => NO_POINTS),
     order: new Uint32Array(count),
     groups: Array.from({ length: count }, () => NO_GROUPS),
+    angle: new Uint16Array(count),
   };
 }

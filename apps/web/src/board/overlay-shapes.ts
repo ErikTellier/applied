@@ -4,7 +4,9 @@
 // (the halo of an ellipse, docs/specs/ellipse.md), a diamond (the halo of a diamond,
 // docs/specs/diamond-and-colours.md) or a segment from its distance to the edge, smoothed over one device pixel: corners round and smooth at any
 // size, without the renderer's antialiasing, which is off. The shapes are written into one
-// Float32Array, kept and grown by doubling, and sent to the GPU only when they changed.
+// Float32Array, kept and grown by doubling, and sent to the GPU only when they changed. A box may
+// be turned about its centre (docs/specs/rotation.md): its quad is turned by the vertex shader, and
+// the fragment shader draws it in its own frame.
 import {
   Buffer,
   BufferUsage,
@@ -17,8 +19,9 @@ import {
 } from 'pixi.js';
 import type { DeviceBox } from './overlay-geometry.js';
 
-// A shape: its box (x0, y0, x1, y1), then radius, line, kind and a spare float, then its line's
-// colour and its fill's (r, g, b, a each, 0 to 1): 16 floats
+// A shape: its box (x0, y0, x1, y1), then radius, line, kind and its angle about the box's centre
+// (in turns, clockwise on the screen; 0 for a segment), then its line's colour and its fill's
+// (r, g, b, a each, 0 to 1): 16 floats
 const FLOATS = 16;
 const BYTES = FLOATS * 4;
 
@@ -58,8 +61,15 @@ void main() {
   vec2 low = min(aBox.xy, aBox.zw) - margin;
   vec2 high = max(aBox.xy, aBox.zw) + margin;
   vec2 pixel = mix(low, high, aPosition);
+  // Turned about the box's centre; the fragment shader works on the pixel unturned
+  vec2 centre = (aBox.xy + aBox.zw) * 0.5;
+  float turn = aShape.w * 6.28318531;
+  float c = cos(turn);
+  float s = sin(turn);
+  vec2 d = pixel - centre;
+  vec2 placed = centre + vec2(d.x * c - d.y * s, d.x * s + d.y * c);
   mat3 model = uWorldTransformMatrix * uTransformMatrix;
-  gl_Position = vec4((uProjectionMatrix * model * vec3(pixel / uRatio, 1.0)).xy, 0.0, 1.0);
+  gl_Position = vec4((uProjectionMatrix * model * vec3(placed / uRatio, 1.0)).xy, 0.0, 1.0);
   vPixel = pixel;
   vBox = aBox;
   vShape = aShape;
@@ -213,9 +223,10 @@ export class OverlayShapes {
    *   - radius: its outer corners, in device pixels
    *   - line:   the width of its line, inside the edge, in device pixels (0: none)
    *   - stroke, fill: the line's colour, and the fill's inside it
+   *   - angle:  how far it is turned about its centre, in turns (docs/specs/rotation.md)
    */
-  rounded(box: DeviceBox, radius: number, line: number, stroke: Rgba, fill: Rgba): void {
-    this.write(box.x0, box.y0, box.x1, box.y1, radius, line, ROUNDED, stroke, fill);
+  rounded(box: DeviceBox, radius: number, line: number, stroke: Rgba, fill: Rgba, angle = 0): void {
+    this.write(box.x0, box.y0, box.x1, box.y1, radius, line, ROUNDED, stroke, fill, angle);
   }
 
   /**
@@ -225,9 +236,10 @@ export class OverlayShapes {
    *   - box:    the box it is inscribed in, its outer edge, in device pixels
    *   - line:   the width of its line, inside the edge, in device pixels (0: none)
    *   - stroke, fill: the line's colour, and the fill's inside it
+   *   - angle:  how far it is turned about its centre, in turns
    */
-  ellipse(box: DeviceBox, line: number, stroke: Rgba, fill: Rgba): void {
-    this.write(box.x0, box.y0, box.x1, box.y1, 0, line, ELLIPSE, stroke, fill);
+  ellipse(box: DeviceBox, line: number, stroke: Rgba, fill: Rgba, angle = 0): void {
+    this.write(box.x0, box.y0, box.x1, box.y1, 0, line, ELLIPSE, stroke, fill, angle);
   }
 
   /**
@@ -238,9 +250,10 @@ export class OverlayShapes {
    *   - radius: the brick's corners plus `line`, in device pixels
    *   - line:   the width of its line, outside the brick's diamond, in device pixels (0: none)
    *   - stroke, fill: the line's colour, and the fill's inside it
+   *   - angle:  how far it is turned about its centre, in turns
    */
-  diamond(box: DeviceBox, radius: number, line: number, stroke: Rgba, fill: Rgba): void {
-    this.write(box.x0, box.y0, box.x1, box.y1, radius, line, DIAMOND, stroke, fill);
+  diamond(box: DeviceBox, radius: number, line: number, stroke: Rgba, fill: Rgba, angle = 0): void {
+    this.write(box.x0, box.y0, box.x1, box.y1, radius, line, DIAMOND, stroke, fill, angle);
   }
 
   /**
@@ -291,6 +304,7 @@ export class OverlayShapes {
     kind: number,
     stroke: Rgba,
     fill: Rgba,
+    angle = 0,
   ): void {
     if ((this.count + 1) * FLOATS > this.data.length) {
       const grown = new Float32Array(this.data.length * 2);
@@ -307,7 +321,7 @@ export class OverlayShapes {
     d[at + 4] = radius;
     d[at + 5] = line;
     d[at + 6] = kind;
-    d[at + 7] = 0;
+    d[at + 7] = angle;
     writeColour(d, at + 8, stroke);
     writeColour(d, at + 12, fill);
     this.count += 1;

@@ -385,7 +385,8 @@
           "handSized": false,
           "points": "",
           "order": -1,
-          "groups": []
+          "groups": [],
+          "angle": 0
         }
       },
       {
@@ -407,7 +408,8 @@
           "handSized": false,
           "points": "",
           "order": -1,
-          "groups": []
+          "groups": [],
+          "angle": 0
         }
       },
       {
@@ -444,7 +446,8 @@
           "handSized": true,
           "points": "",
           "order": -1,
-          "groups": []
+          "groups": [],
+          "angle": 0
         }
       },
       {
@@ -474,7 +477,8 @@
           "handSized": false,
           "points": "",
           "order": -1,
-          "groups": []
+          "groups": [],
+          "angle": 0
         }
       },
       {
@@ -503,7 +507,8 @@
           "handSized": false,
           "points": "",
           "order": -1,
-          "groups": []
+          "groups": [],
+          "angle": 0
         }
       },
       {
@@ -534,7 +539,8 @@
           "handSized": false,
           "points": "",
           "order": -1,
-          "groups": []
+          "groups": [],
+          "angle": 0
         }
       },
       {
@@ -568,7 +574,8 @@
           "handSized": false,
           "points": "AQIAAAAA//8zAIAAAP///wBAmQ==",
           "order": -1,
-          "groups": []
+          "groups": [],
+          "angle": 0
         }
       },
       {
@@ -1134,7 +1141,8 @@
           "handSized": false,
           "points": "",
           "order": -1,
-          "groups": []
+          "groups": [],
+          "angle": 0
         }
       }
     ]
@@ -1541,7 +1549,8 @@
           "handSized": false,
           "points": "",
           "order": 8,
-          "groups": []
+          "groups": [],
+          "angle": 0
         }
       }
     ]
@@ -1701,10 +1710,168 @@
           "handSized": false,
           "points": "",
           "order": -1,
-          "groups": [9]
+          "groups": [9],
+          "angle": 0
         }
       }
     ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "angle": 0.25
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "angle": 0.25
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "angle": 0.999999
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "angle": 0
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "angle": 1
+          }
+        }
+      ]
+    },
+    "error": "0.fields.angle: not an angle from 0 to 1 (a turn)"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "angle": -0.125
+          }
+        }
+      ]
+    },
+    "error": "0.fields.angle: not an angle from 0 to 1 (a turn)"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "angle": "0.5"
+          }
+        }
+      ]
+    },
+    "error": "0.fields.angle: not an angle from 0 to 1 (a turn)"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "angle": 0.125
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "create",
+        "ref": "a",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 120,
+          "height": 60,
+          "fill": 2,
+          "border": 1,
+          "dashed": false,
+          "text": "Requête",
+          "textSize": 0,
+          "align": 0,
+          "shape": 0,
+          "color": 0,
+          "handSized": false,
+          "points": "",
+          "order": -1,
+          "groups": [],
+          "angle": 0.125
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 0,
+            "border": 0,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "shape": 5,
+            "angle": 0.25
+          }
+        }
+      ]
+    },
+    "error": "0.brick: a frame is not turned"
   },
   {
     "body": {

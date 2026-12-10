@@ -51,6 +51,7 @@ const BAKED: BrickFields = {
   points: '',
   order: 0,
   groups: [],
+  angle: 0,
 };
 
 // A description whose only interest is its live changes

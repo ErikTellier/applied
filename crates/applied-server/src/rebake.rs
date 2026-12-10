@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use applied_contracts::brick::{Bricks, groups_from_blob};
+use applied_contracts::brick::{Bricks, angle_step, groups_from_blob, turned_box};
 use applied_contracts::chunk::{CHUNK_CELLS, chunk_of};
 use applied_contracts::numbers::f32_stored;
 use rusqlite::{Connection, TransactionBehavior, params};
@@ -149,7 +149,7 @@ fn read_chunk_bake(reader: &mut Connection) -> Result<Option<ChunkBake>, DbError
     let mut places: BTreeSet<(i64, i64)> = BTreeSet::new();
     {
         let mut statement = snapshot.prepare(
-            "SELECT op, from_cx, from_cy, from_cx2, from_cy2, x, y, width, height FROM brick_change WHERE seq > ?1",
+            "SELECT op, from_cx, from_cy, from_cx2, from_cy2, x, y, width, height, coalesce(angle, 0), from_bx, from_by FROM brick_change WHERE seq > ?1",
         )?;
         let mut rows = statement.query([state.baked])?;
 
@@ -163,23 +163,33 @@ fn read_chunk_bake(reader: &mut Connection) -> Result<Option<ChunkBake>, DbError
                 // of and below its corner's
                 let fx2 = row.get::<_, Option<i64>>(3)?.unwrap_or(fx + 1);
                 let fy2 = row.get::<_, Option<i64>>(4)?.unwrap_or(fy + 1);
+                // A turned brick's box may start left of or above its corner's chunk (rotation.md)
+                let bx = row.get::<_, Option<i64>>(10)?.unwrap_or(fx).min(fx);
+                let by = row.get::<_, Option<i64>>(11)?.unwrap_or(fy).min(fy);
 
-                for gy in fy..=fy2 {
-                    for gx in fx..=fx2 {
+                for gy in by..=fy2 {
+                    for gx in bx..=fx2 {
                         bake.dirty.insert((gx, gy));
                     }
                 }
             }
 
             if op == 0 {
-                let (x, y, width, height): (f64, f64, f64, f64) =
-                    (row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?);
-                let (cx, cy) = chunk_of(x, y);
-                places.insert((cx, cy));
-                let (cx2, cy2) = chunk_of(x + width, y + height);
+                let (x, y, width, height, angle): (f64, f64, f64, f64, f64) = (
+                    row.get(5)?,
+                    row.get(6)?,
+                    row.get(7)?,
+                    row.get(8)?,
+                    row.get(9)?,
+                );
+                places.insert(chunk_of(x, y));
+                // The tiles of the box holding it turned (docs/specs/rotation.md)
+                let (left, top, right, bottom) = turned_box(x, y, width, height, angle);
+                let (bx, by) = chunk_of(left, top);
+                let (cx2, cy2) = chunk_of(right, bottom);
 
-                for gy in cy..=cy2 {
-                    for gx in cx..=cx2 {
+                for gy in by..=cy2 {
+                    for gx in bx..=cx2 {
                         bake.dirty.insert((gx, gy));
                     }
                 }
@@ -225,7 +235,7 @@ fn bricks_in_chunk(
     cy: i64,
 ) -> Result<(Vec<u64>, Bricks), DbError> {
     let mut statement = connection.prepare_cached(
-        "SELECT id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups FROM brick
+        "SELECT id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle FROM brick
          WHERE cell_y BETWEEN ?2 AND ?2 + ?3 - 1 AND cell_x BETWEEN ?1 AND ?1 + ?3 - 1 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![cx * CHUNK_CELLS, cy * CHUNK_CELLS, CHUNK_CELLS])?;
@@ -252,6 +262,7 @@ fn bricks_in_chunk(
         bricks
             .groups
             .push(groups_from_blob(&row.get::<_, Vec<u8>>(16)?));
+        bricks.angle.push(angle_step(row.get(17)?));
     }
 
     Ok((ids, bricks))
@@ -339,17 +350,18 @@ pub fn bake_preview_again(
     Ok(true)
 }
 
-// The bricks of the chunks given and of the cells left of and above them (a brick overhangs at
-// most into the next cell), in drawing order (by order, then id), their places, sizes, fills and
-// shapes
+// The bricks of the chunks given, of the two cells left of and above them and of the cell right of
+// and below them (a turned brick reaches at most MAX_REACH from its corner, into the second cell
+// on, and overhangs at most half a cell before it; docs/specs/rotation.md), in drawing order
+// (by order, then id), their places, sizes, fills, shapes and angles
 fn preview_bricks_around(
     connection: &Connection,
     places: &[(i64, i64)],
 ) -> Result<Bricks, DbError> {
     let mut statement = connection.prepare_cached(
         "SELECT id, x, y, width, height, fill, shape, color, text_size,
-         CASE WHEN shape = 5 THEN text ELSE '' END, points, ord FROM brick
-         WHERE cell_y BETWEEN ?2 * ?3 - 1 AND ?2 * ?3 + ?3 - 1 AND cell_x BETWEEN ?1 * ?3 - 1 AND ?1 * ?3 + ?3 - 1",
+         CASE WHEN shape = 5 THEN text ELSE '' END, points, ord, angle FROM brick
+         WHERE cell_y BETWEEN ?2 * ?3 - 2 AND ?2 * ?3 + ?3 AND cell_x BETWEEN ?1 * ?3 - 2 AND ?1 * ?3 + ?3",
     )?;
     let mut found: HashMap<i64, PreviewRow> = HashMap::new();
 
@@ -371,6 +383,7 @@ fn preview_bricks_around(
                     row.get(9)?,
                     row.get(10)?,
                     row.get(11)?,
+                    row.get(12)?,
                 ),
             );
         }
@@ -381,11 +394,11 @@ fn preview_bricks_around(
     let mut bricks = Bricks::with_capacity(ids.len());
 
     for id in ids {
-        let (x, y, width, height, fill, shape, color, text_size, title, points, order) =
+        let (x, y, width, height, fill, shape, color, text_size, title, points, order, angle) =
             found[id].clone();
         push_shape(
             &mut bricks,
-            (x, y, width, height),
+            (x, y, width, height, angle),
             (fill, shape, color),
             (text_size, title, points),
         );
@@ -402,7 +415,7 @@ fn preview_bricks_around(
 fn all_preview_bricks(connection: &Connection) -> Result<Bricks, DbError> {
     let mut statement = connection.prepare(
         "SELECT x, y, width, height, fill, shape, color, text_size,
-         CASE WHEN shape = 5 THEN text ELSE '' END, points, ord FROM brick ORDER BY ord, id",
+         CASE WHEN shape = 5 THEN text ELSE '' END, points, ord, angle FROM brick ORDER BY ord, id",
     )?;
     let mut rows = statement.query([])?;
     let mut bricks = Bricks::default();
@@ -410,7 +423,13 @@ fn all_preview_bricks(connection: &Connection) -> Result<Bricks, DbError> {
     while let Some(row) = rows.next()? {
         push_shape(
             &mut bricks,
-            (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?),
+            (
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(11)?,
+            ),
             (row.get(4)?, row.get(5)?, row.get(6)?),
             (row.get(7)?, row.get(8)?, row.get(9)?),
         );
@@ -422,16 +441,30 @@ fn all_preview_bricks(connection: &Connection) -> Result<Bricks, DbError> {
 }
 
 // A brick read for the preview: its place, size, fill, shape and colour, its text's size, a
-// frame's title (empty for another brick), a stroke's points (empty for another brick) and its order
-type PreviewRow = (f64, f64, f64, f64, u8, u8, u8, u8, String, Vec<u8>, u32);
+// frame's title (empty for another brick), a stroke's points (empty for another brick), its order
+// and its angle, in turns
+type PreviewRow = (
+    f64,
+    f64,
+    f64,
+    f64,
+    u8,
+    u8,
+    u8,
+    u8,
+    String,
+    Vec<u8>,
+    u32,
+    f64,
+);
 
 fn push_shape(
     bricks: &mut Bricks,
-    place: (f64, f64, f64, f64),
+    place: (f64, f64, f64, f64, f64),
     look: (u8, u8, u8),
     title: (u8, String, Vec<u8>),
 ) {
-    let (x, y, width, height) = place;
+    let (x, y, width, height, angle) = place;
     let (fill, shape, color) = look;
     let (text_size, title, points) = title;
     bricks.x.push(x as f32);
@@ -448,4 +481,5 @@ fn push_shape(
     bricks.color.push(color);
     bricks.text.push(title);
     bricks.points.push(points);
+    bricks.angle.push(angle_step(angle));
 }

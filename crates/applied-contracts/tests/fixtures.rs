@@ -93,6 +93,7 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 points: bytes_of(row["points"].as_str().unwrap()),
                 order: number(&row["order"]) as u32,
                 groups: ids_of(&row["groups"]),
+                angle: number(&row["angle"]) as u16,
             });
         }
 
@@ -202,6 +203,7 @@ fn change_json(change: &BoardChange) -> Value {
                 // A create without an order goes on top: ORDER_TOP (-1) in the front's contracts
                 "order": brick.order.map_or(json!(-1), |order| json!(order)),
                 "groups": brick.groups,
+                "angle": json_number(brick.angle),
             },
         }),
         BoardChange::UpdateBrick { id, fields } => {
@@ -230,6 +232,7 @@ fn change_json(change: &BoardChange) -> Value {
             );
             put("order", fields.order.map(|v| json!(v)));
             put("groups", fields.groups.as_ref().map(|v| json!(v)));
+            put("angle", fields.angle.map(json_number));
 
             json!({ "op": "update", "id": id, "fields": patch })
         }

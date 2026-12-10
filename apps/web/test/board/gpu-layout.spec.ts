@@ -62,8 +62,10 @@ function instances(buffer: ArrayBuffer): number[][] {
   const bytes = new Uint8Array(buffer);
 
   return Array.from({ length: buffer.byteLength / INSTANCE_BYTES }, (_, i) => [
-    ...floats.subarray(i * 5, i * 5 + 4),
-    ...bytes.subarray(i * INSTANCE_BYTES + FILL_OFFSET, (i + 1) * INSTANCE_BYTES),
+    ...floats.subarray(i * 6, i * 6 + 4),
+    ...bytes.subarray(i * INSTANCE_BYTES + FILL_OFFSET, i * INSTANCE_BYTES + FILL_OFFSET + 4),
+    // The angle, in turns (docs/specs/rotation.md)
+    floats[i * 6 + 5] ?? 0,
   ]);
 }
 
@@ -100,8 +102,9 @@ describe('toGpuLayout', () => {
         0,
         letteringOf(1, 0, 0),
         styleOf(1, 0, 0),
+        0,
       ],
-      [0, 0, 40.03125, 2047, 7, 6, letteringOf(3, 0, 0), styleOf(2, 1, 0)],
+      [0, 0, 40.03125, 2047, 7, 6, letteringOf(3, 0, 0), styleOf(2, 1, 0), 0],
     ]);
     expect(colorAt(new Uint8Array(layout), 1)).toBe(6);
   });
@@ -119,6 +122,7 @@ describe('toGpuLayout', () => {
       bricks.dashed[i] = i % 2;
       bricks.textSize[i] = i % 4;
       bricks.color[i] = (i * 3) % 8;
+      bricks.angle[i] = (i * 977) % 65_536;
     }
 
     const chunk = decodeChunk(encode(1, 2, bricks));
@@ -134,6 +138,7 @@ describe('toGpuLayout', () => {
         decoded.color[i],
         letteringOf(decoded.textSize[i] ?? 0, 0, 0),
         styleOf(decoded.border[i] ?? 0, decoded.dashed[i] ?? 0, 0),
+        (decoded.angle[i] ?? 0) / 65_536,
       ]),
     );
   });

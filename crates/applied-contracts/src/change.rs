@@ -12,7 +12,7 @@ use crate::brick::{
     BORDER_THICK, BRICK_COLORS, BRICK_FILLS, MAX_ALIGN, MAX_BRICK_SIDE, MAX_GROUP_DEPTH,
     MAX_GROUP_ID, MAX_LABEL_TEXT_SIZE, MAX_ORDER, MAX_SHAPE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE,
     MIN_STROKE_SIDE, MIN_TEXT_SIDE, SHAPE_FRAME, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT,
-    TEXT_SIZES, group_rule,
+    TEXT_SIZES, angle_of, angle_step, group_rule,
 };
 use crate::chunk::CHUNK_STEP;
 use crate::numbers::js_round;
@@ -29,7 +29,9 @@ pub const MAX_BATCH: usize = 500;
 /// Usage:  a brick's values as a change carries them and the store keeps them; a stroke's points
 /// as bytes (the change carries them as base64, docs/specs/pencil.md), empty for another shape;
 /// its order (docs/specs/stacking-order.md), None for a create without one, which goes on top;
-/// the groups holding it, from the outermost to the innermost (docs/specs/groups.md).
+/// the groups holding it, from the outermost to the innermost (docs/specs/groups.md); how far it
+/// is turned about its centre, in turns from 0 to 1, clockwise on the screen
+/// (docs/specs/rotation.md).
 #[derive(Clone, Debug, PartialEq)]
 pub struct BrickFields {
     pub x: f64,
@@ -48,6 +50,7 @@ pub struct BrickFields {
     pub points: Vec<u8>,
     pub order: Option<u32>,
     pub groups: Vec<u32>,
+    pub angle: f64,
 }
 
 /// brick_rule
@@ -60,11 +63,15 @@ pub struct BrickFields {
 /// frame's title is one line, and a frame never becomes another shape, nor another shape a frame
 /// (docs/specs/frames.md); a stroke has points, no text, no fill and no border, goes down to
 /// MIN_STROKE_SIDE, and never becomes another shape, nor another shape a stroke; any other shape
-/// has no points (docs/specs/pencil.md)
+/// has no points (docs/specs/pencil.md); a frame is not turned (docs/specs/rotation.md)
 pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> {
     let free = brick.shape == SHAPE_TEXT;
     let frame = brick.shape == SHAPE_FRAME;
     let stroke = brick.shape == SHAPE_STROKE;
+
+    if frame && brick.angle != 0.0 {
+        return Some("a frame is not turned");
+    }
 
     if was.is_some_and(|was| (was == SHAPE_STROKE) != stroke) {
         return Some("a stroke cannot become another shape, nor another shape a stroke");
@@ -135,6 +142,7 @@ pub struct BrickPatch {
     pub points: Option<Vec<u8>>,
     pub order: Option<u32>,
     pub groups: Option<Vec<u32>>,
+    pub angle: Option<f64>,
 }
 
 /// BrickRef
@@ -280,7 +288,7 @@ fn parse_change(change: &Value, path: &str) -> Checked<BoardChange> {
     }
 }
 
-const BRICK_FIELDS: [&str; 16] = [
+const BRICK_FIELDS: [&str; 17] = [
     "x",
     "y",
     "width",
@@ -297,6 +305,7 @@ const BRICK_FIELDS: [&str; 16] = [
     "points",
     "order",
     "groups",
+    "angle",
 ];
 
 // The brick fields present, checked in their order, after the keys are checked; `all` when every
@@ -323,7 +332,8 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             // colour is Ink (docs/specs/diamond-and-colours.md); one without an alignment is
             // centred (docs/specs/free-text.md)
             // A create without points is not a stroke (docs/specs/pencil.md); one without an
-            // order goes on top (docs/specs/stacking-order.md); one without groups is in none
+            // order goes on top (docs/specs/stacking-order.md); one without groups is in none;
+            // one without an angle is not turned (docs/specs/rotation.md)
             if all
                 && ![
                     "shape",
@@ -333,6 +343,7 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
                     "points",
                     "order",
                     "groups",
+                    "angle",
                 ]
                 .contains(&name)
             {
@@ -362,6 +373,7 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             "handSized" => patch.hand_sized = Some(boolean(field, &at)?),
             "points" => patch.points = Some(points_value(field, &at)?),
             "order" => patch.order = Some(order_value(field, &at)?),
+            "angle" => patch.angle = Some(angle_value(field, &at)?),
             _ => patch.groups = Some(groups_value(field, &at)?),
         }
     }
@@ -392,6 +404,7 @@ fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
         points: patch.points.unwrap_or_default(),
         order: patch.order,
         groups: patch.groups.unwrap_or_default(),
+        angle: patch.angle.unwrap_or_default(),
     };
 
     match brick_rule(&brick, None) {
@@ -737,6 +750,15 @@ fn groups_value(value: &Value, path: &str) -> Checked<Vec<u32>> {
     }
 
     Ok(ids)
+}
+
+// An angle: a number of turns from 0 inclusive to 1 exclusive, kept to its step
+// (docs/specs/rotation.md)
+fn angle_value(value: &Value, path: &str) -> Checked<f64> {
+    match value.as_f64() {
+        Some(n) if (0.0..1.0).contains(&n) => Ok(angle_of(angle_step(n))),
+        _ => refuse(path, "not an angle from 0 to 1 (a turn)"),
+    }
 }
 
 // An order: an integer from 0 to MAX_ORDER (docs/specs/stacking-order.md)

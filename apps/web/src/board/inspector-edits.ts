@@ -2,7 +2,8 @@
 // one `update` per brick selected whose value differs, none for the others; a larger text size
 // growing the height its text needs; a free text's size fitting its box to its text, its fill,
 // border and shape left as they are (docs/specs/free-text.md); a stroke's width and kind set in its
-// points' header, the rest of it left as it is (docs/specs/pencil.md); a duplicate 20 units right and down, one `create` per brick,
+// points' header, the rest of it left as it is (docs/specs/pencil.md); an angle set on each brick
+// but a frame, or the set turned a quarter about its centre (docs/specs/rotation.md); a duplicate 20 units right and down, one `create` per brick,
 // in drawing order, within the board's extent. Pure functions: the engine applies what they give.
 import {
   MAX_BRICK_SIDE,
@@ -17,6 +18,7 @@ import { toBase64, withLook } from '@applied/contracts/stroke';
 import { arrowCopies, copiedArrows, type PickedArrow } from './arrow-copies.js';
 import { arrowTarget, type PageArrow } from './arrows.js';
 import type { ArrowEdit, BrickEdit } from './board-editor.js';
+import { normalAngle, turnedAbout, turnedBox } from './rotation.js';
 import { target } from './selection.js';
 import { pointsOf } from './stroke-shape.js';
 import { fitBox, fitFreeText, type Measure } from './text-layout.js';
@@ -41,7 +43,9 @@ export type BrickProperty =
   | 'align'
   | 'shape'
   | 'strokeWidth'
-  | 'strokeKind';
+  | 'strokeKind'
+  | 'angle'
+  | 'turnBy';
 
 // The properties a free text does not have: it keeps them at none (docs/specs/free-text.md)
 const NOT_FOR_FREE_TEXT: readonly BrickProperty[] = ['fill', 'border', 'dashed', 'shape'];
@@ -153,6 +157,10 @@ export function inspectorEdits(
   value: number | boolean,
   measure: Measure | undefined,
 ): BrickEdit[] {
+  if (property === 'angle' || property === 'turnBy') {
+    return turnEdits(bricks, property, Number(value));
+  }
+
   const changes: BrickEdit[] = [];
 
   for (const { key, fields } of bricks) {
@@ -225,6 +233,59 @@ export function inspectorEdits(
     }
 
     changes.push({ op: 'update', id: target(key), fields: change });
+  }
+
+  return changes;
+}
+
+// The Angle row's changes (docs/specs/rotation.md, Key functionality 5): 'angle' gives each brick
+// but a frame that angle; 'turnBy' turns the whole set by that much about the centre of the box
+// that holds it, a frame's centre moving round without turning it
+function turnEdits(
+  bricks: readonly Picked[],
+  property: 'angle' | 'turnBy',
+  value: number,
+): BrickEdit[] {
+  const changes: BrickEdit[] = [];
+
+  if (property === 'angle') {
+    const angle = normalAngle(value);
+
+    for (const { key, fields } of bricks) {
+      if (fields.shape !== SHAPE_FRAME && fields.angle !== angle) {
+        changes.push({ op: 'update', id: target(key), fields: { angle } });
+      }
+    }
+
+    return changes;
+  }
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  for (const { fields } of bricks) {
+    const box = turnedBox(fields);
+    minX = Math.min(minX, box.minX);
+    minY = Math.min(minY, box.minY);
+    maxX = Math.max(maxX, box.maxX);
+    maxY = Math.max(maxY, box.maxY);
+  }
+
+  const centre = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+
+  for (const { key, fields } of bricks) {
+    const next = turnedAbout(fields, centre, value);
+    changes.push({
+      op: 'update',
+      id: target(key),
+      fields: {
+        x: next.x,
+        y: next.y,
+        angle: fields.shape === SHAPE_FRAME ? fields.angle : next.angle,
+      },
+    });
   }
 
   return changes;

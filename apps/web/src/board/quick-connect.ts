@@ -65,6 +65,8 @@ export interface ConnectBox {
   width: number;
   height: number;
   shape: number;
+  /** Its angle, in turns (docs/specs/rotation.md): a turned brick shows no handles. */
+  angle?: number;
 }
 
 /**
@@ -105,6 +107,7 @@ export function showsHandles(box: ConnectBox, scale: number): boolean {
   return (
     box.shape !== SHAPE_FRAME &&
     box.shape !== SHAPE_STROKE &&
+    (box.angle ?? 0) === 0 &&
     scale >= SQUARES_MIN_SCALE &&
     Math.min(box.width, box.height) * scale >= HANDLE_MIN_SIDE_PX
   );

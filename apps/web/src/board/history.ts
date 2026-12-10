@@ -76,6 +76,8 @@ const FIELDS: readonly (keyof BrickFields)[] = [
   'order',
   // The groups (docs/specs/groups.md): Ctrl+G and Ctrl+Shift+G are undone as any other change
   'groups',
+  // The angle (docs/specs/rotation.md): a turn undone as any other change
+  'angle',
 ];
 
 const ARROW_FIELDS: readonly (keyof PageArrow)[] = [

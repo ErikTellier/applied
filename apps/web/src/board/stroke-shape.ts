@@ -4,7 +4,8 @@
 // strokes of MAX_STROKE_POINTS points and MAX_BRICK_SIDE a side at most, each normalised to its box
 // on the chunks' 1/32 grid); the triangle strip the GPU draws a stroke as (two vertices a point,
 // either side of the line, the strokes of a buffer stitched by repeated vertices, so a chunk's are
-// one draw call); and how far a board point lies from a stroke, for the hit test.
+// one draw call); and how far a board point lies from a stroke, for the hit test. A turned stroke
+// (docs/specs/rotation.md) has its points turned about its box's centre as its strip is written.
 import { MAX_BRICK_SIDE, MIN_STROKE_SIDE } from '@applied/contracts/brick';
 import { CHUNK_STEP } from '@applied/contracts/chunk';
 import {
@@ -19,7 +20,7 @@ import {
   STROKE_STEPS,
   STROKE_WIDTHS,
 } from '@applied/contracts/stroke';
-import { COLOR_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
+import { ANGLE_FLOAT, COLOR_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
 
 /** The bytes of one vertex of the strip: centre (float32 × 2), normal (snorm16 × 2), info, rank. */
 export const STROKE_VERTEX_BYTES = 20;
@@ -333,6 +334,8 @@ export interface StrokeBox {
   y: number;
   width: number;
   height: number;
+  /** How far the stroke is turned about its box's centre, in turns; none for 0. */
+  angle?: number;
 }
 
 /**
@@ -379,8 +382,25 @@ export function writeStroke(
   const py = (i: number): number => box.y + (y[Math.min(i, y.length - 1)] ?? 0) * box.height;
   // A dot is a segment as long as its width, across
   const dot = x.length < 2;
-  const at = (i: number): [number, number] =>
-    dot ? [px(0) + (i - 0.5) * half, py(0)] : [px(i), py(i)];
+  // Turned about the box's centre, clockwise on the screen (docs/specs/rotation.md)
+  const turn = (box.angle ?? 0) * 2 * Math.PI;
+  const cos = Math.cos(turn);
+  const sin = Math.sin(turn);
+  const centreX = box.x + box.width / 2;
+  const centreY = box.y + box.height / 2;
+  const at = (i: number): [number, number] => {
+    const ux = dot ? px(0) + (i - 0.5) * half : px(i);
+    const uy = dot ? py(0) : py(i);
+
+    if (turn === 0) {
+      return [ux, uy];
+    }
+
+    const dx = ux - centreX;
+    const dy = uy - centreY;
+
+    return [centreX + dx * cos - dy * sin, centreY + dx * sin + dy * cos];
+  };
   // The length along the line to each point, for the taper
   const along = new Float32Array(count);
 
@@ -637,6 +657,7 @@ export function chunkStrokes(
       y: floats[at + 1] ?? 0,
       width: floats[at + 2] ?? 0,
       height: floats[at + 3] ?? 0,
+      angle: floats[at + ANGLE_FLOAT] ?? 0,
     };
     const first = next[kind] ?? 0;
     const view = views[kind];

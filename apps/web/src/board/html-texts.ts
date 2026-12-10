@@ -9,7 +9,10 @@
 // clipped (arrows are over every brick), in the line's colour or the selection's. A brick's text
 // takes its colour's text shade (docs/specs/diamond-and-colours.md). A frame's title
 // (docs/specs/frames.md) lies in its line above the frame, clipped by every brick drawn over it:
-// those that are not frames, and the frames after it.
+// those that are not frames, and the frames after it. A turned brick's text
+// (docs/specs/rotation.md) is turned about its box's centre; when it or a brick over it is turned,
+// what covers it is cut out by a mask drawn in the text's own frame, the covers' turned outlines
+// in black over its box in white, so overlapping covers cut as their union.
 import { BRICK_COLORS, BRICK_TEXT_COLORS, SHAPE_FRAME, TEXT_SIZES } from '@applied/contracts/brick';
 import type { ArrowStore, ShownLabel } from './arrows.js';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
@@ -19,6 +22,7 @@ import { depthRank } from './depth.js';
 import { colorAt, letteringAt } from './gpu-layout.js';
 import { bricksMeeting, type HitSource, type Met } from './hit-test.js';
 import type { Rect } from './rect.js';
+import { corners, turnedBox, unturned } from './rotation.js';
 import { layoutText, TITLE_REACH, titleBox, type Measure } from './text-layout.js';
 
 // A colour of a palette, as CSS
@@ -231,13 +235,23 @@ export class HtmlTexts {
     this.count = 0;
 
     for (const { brick, text } of texts) {
-      const parts = visibleParts(textRectOf(brick), coversOf(brick, buckets));
+      const covers = coversOf(brick, buckets);
+      // A turned text, or a turned brick over it: cut out by a mask (docs/specs/rotation.md)
+      const masked = brick.angle !== 0 || covers.some((cover) => cover.angle !== 0);
+      const parts = masked ? [] : visibleParts(textRectOf(brick), covers.map(rectOf));
 
-      if (parts.length === 0) {
+      if (!masked && parts.length === 0) {
         continue;
       }
 
-      this.write(brick, text, parts, originX, originY, measure);
+      this.write(
+        brick,
+        text,
+        masked ? maskOf(brick, covers) : clipOf(brick, parts),
+        originX,
+        originY,
+        measure,
+      );
       this.count += 1;
     }
 
@@ -329,11 +343,12 @@ export class HtmlTexts {
     }
   }
 
-  // A text's element made or kept, its lines, place and clip written where they changed
+  // A text's element made or kept, its lines, place and cut-outs (a clip-path, or a mask after
+  // "mask:") written where they changed
   private write(
     brick: Met,
     text: string,
-    parts: Rect[],
+    clip: string,
     originX: number,
     originY: number,
     measure: Measure,
@@ -343,23 +358,10 @@ export class HtmlTexts {
     const content = `${String(textSize)}|${String(align)}|${String(brick.shape)}|${String(color)}|${String(brick.width)}|${String(brick.height)}|${text}`;
     // The box the text lies in: its brick's, or a frame's title line above it
     const box = textRectOf(brick);
-    const place = `translate(${String(box.minX - originX)}px, ${String(box.minY - originY)}px)`;
-    const whole =
-      parts.length === 1 &&
-      parts[0]?.minX === box.minX &&
-      parts[0].minY === box.minY &&
-      parts[0].maxX === box.maxX &&
-      parts[0].maxY === box.maxY;
-    const clip = whole
-      ? ''
-      : `path('${parts
-          .map(
-            (part) =>
-              `M ${String(part.minX - box.minX)} ${String(part.minY - box.minY)} H ${String(
-                part.maxX - box.minX,
-              )} V ${String(part.maxY - box.minY)} H ${String(part.minX - box.minX)} Z`,
-          )
-          .join(' ')}')`;
+    // Turned about the box's centre, the element's transform origin (docs/specs/rotation.md)
+    const place = `translate(${String(box.minX - originX)}px, ${String(box.minY - originY)}px)${
+      brick.angle === 0 ? '' : ` rotate(${String(brick.angle)}turn)`
+    }`;
     let shown = this.shown.get(brick.key);
 
     if (!shown) {
@@ -412,7 +414,11 @@ export class HtmlTexts {
 
     if (shown.clip !== clip) {
       shown.clip = clip;
-      element.style.clipPath = clip;
+      const mask = clip.startsWith('mask:') ? clip.slice(5) : '';
+      element.style.clipPath = mask === '' ? clip : '';
+      element.style.maskImage = mask;
+      element.style.maskSize = mask === '' ? '' : '100% 100%';
+      element.style.maskRepeat = mask === '' ? '' : 'no-repeat';
     }
   }
 }
@@ -452,12 +458,56 @@ function colorOfBrick(brick: Met): number {
   return colorAt(new Uint8Array(brick.chunk?.instances ?? new ArrayBuffer(0)), brick.index);
 }
 
-const rectOf = (brick: Met): Rect => ({
-  minX: brick.x,
-  minY: brick.y,
-  maxX: brick.x + brick.width,
-  maxY: brick.y + brick.height,
-});
+// The rectangle that holds a brick, turned (docs/specs/rotation.md)
+const rectOf = (brick: Met): Rect => turnedBox(brick);
+
+// A text's clip-path: the parts of its box left visible, from the box's corner; none when the box
+// is wholly visible
+function clipOf(brick: Met, parts: readonly Rect[]): string {
+  const box = textRectOf(brick);
+  const whole =
+    parts.length === 1 &&
+    parts[0]?.minX === box.minX &&
+    parts[0].minY === box.minY &&
+    parts[0].maxX === box.maxX &&
+    parts[0].maxY === box.maxY;
+
+  return whole
+    ? ''
+    : `path('${parts
+        .map(
+          (part) =>
+            `M ${String(part.minX - box.minX)} ${String(part.minY - box.minY)} H ${String(
+              part.maxX - box.minX,
+            )} V ${String(part.maxY - box.minY)} H ${String(part.minX - box.minX)} Z`,
+        )
+        .join(' ')}')`;
+}
+
+// A turned text's mask, or one under a turned brick (docs/specs/rotation.md): an SVG of its box,
+// white, each cover's outline over it in black, in the text's own frame (turned back about the
+// text box's centre, from its corner); after "mask:", so write() tells it from a clip-path
+function maskOf(brick: Met, covers: readonly Met[]): string {
+  const box = textRectOf(brick);
+  const width = box.maxX - box.minX;
+  const height = box.maxY - box.minY;
+  // The text's box as a turned brick: its own for a brick, the title's line for a frame
+  const frame = { x: box.minX, y: box.minY, width, height, angle: brick.angle };
+  const paths = covers.map(
+    (cover) =>
+      `M${corners(cover)
+        .map((corner) => {
+          const local = unturned(corner.x, corner.y, frame);
+          return `${(local.x - box.minX).toFixed(2)} ${(local.y - box.minY).toFixed(2)}`;
+        })
+        .join(' L')} Z`,
+  );
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='${String(width)}' height='${String(height)}' viewBox='0 0 ${String(width)} ${String(height)}'><rect width='100%' height='100%' fill='white'/>${
+    paths.length > 0 ? `<path fill='black' d='${paths.join(' ')}'/>` : ''
+  }</svg>`;
+
+  return `mask:url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
 
 // The bricks sorted into square buckets by the board's grid, a brick in each bucket it meets
 function bucketsOf(bricks: readonly Met[]): Map<string, Met[]> {
@@ -478,10 +528,22 @@ function bucketsOf(bricks: readonly Met[]): Map<string, Met[]> {
   return buckets;
 }
 
-// The box a brick's text lies in: the brick's, or for a frame its title's line above it
+// A rectangle as a box: its corner and size
+function textBoxOf(brick: Met): { x: number; y: number; width: number; height: number } {
+  const box = textRectOf(brick);
+
+  return { x: box.minX, y: box.minY, width: box.maxX - box.minX, height: box.maxY - box.minY };
+}
+
+// The box a brick's text lies in, unturned: the brick's, or for a frame its title's line above it
 function textRectOf(brick: Met): Rect {
   if (brick.shape !== SHAPE_FRAME) {
-    return rectOf(brick);
+    return {
+      minX: brick.x,
+      minY: brick.y,
+      maxX: brick.x + brick.width,
+      maxY: brick.y + brick.height,
+    };
   }
 
   const title = titleBox(brick.x, brick.y, brick.width, letteringOfBrick(brick).textSize);
@@ -497,11 +559,11 @@ function textRectOf(brick: Met): Rect {
 // The order a brick is seen in: a frame behind every other brick (depth.ts)
 const seenRank = (brick: Met): number => depthRank(brick.rank, brick.shape === SHAPE_FRAME);
 
-// The rectangles of the bricks seen over a brick's text and overlapping it
-function coversOf(brick: Met, buckets: Map<string, Met[]>): Rect[] {
-  const box = textRectOf(brick);
+// The bricks seen over a brick's text and overlapping it (by their turned boxes)
+function coversOf(brick: Met, buckets: Map<string, Met[]>): Met[] {
+  const box = turnedBox({ ...textBoxOf(brick), angle: brick.angle });
   const seen = seenRank(brick);
-  const covers = new Map<string, Rect>();
+  const covers = new Map<string, Met>();
 
   forBuckets(box, (key) => {
     for (const other of buckets.get(key) ?? []) {
@@ -514,7 +576,7 @@ function coversOf(brick: Met, buckets: Map<string, Met[]>): Rect[] {
           rect.minY < box.maxY &&
           rect.maxY > box.minY
         ) {
-          covers.set(other.key, rect);
+          covers.set(other.key, other);
         }
       }
     }

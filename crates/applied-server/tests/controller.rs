@@ -585,6 +585,7 @@ fn writes_the_bricks_and_the_log_in_one_batch_the_created_ids_by_reference() {
                         "points": "",
                         "order": BRICKS.order[i],
                         "groups": [],
+                        "angle": 0.0,
                     },
                 },
                 { "id": deleted, "seq": 4, "brick": null },
@@ -1418,6 +1419,100 @@ fn paints_again_every_tile_a_brick_covered_and_covers_moved_across_a_chunks_edge
         // The seed's ellipses fill the palette with their edges' shades: a colour the patch lacks
         // is painted with the nearest one the palette holds (13 levels apart at most, measured)
         assert!(pixels_within(&stored_preview(&connection), &whole.png, 16));
+    });
+}
+
+#[test]
+fn keeps_a_brick_turned_and_paints_again_every_tile_its_turned_box_covered() {
+    with_board(async |app, version, board| {
+        // A box of 2 000 units just right of chunk 1's left edge, turned an eighth of a turn: its
+        // turned box overhangs chunk 0 (docs/specs/rotation.md)
+        let turned = id_in(1, 0);
+        let mut alone = Alone::new(&app, board);
+        alone.save(
+            version,
+            json!([{
+                "op": "update",
+                "id": turned,
+                "fields": { "x": CHUNK_SIZE + 10.0, "y": 1000, "width": 2000, "height": 2000, "angle": 0.125 },
+            }]),
+        );
+        alone.bake();
+        let connection = board.connect();
+        let dirty = |connection: &rusqlite::Connection| -> Vec<(i64, i64)> {
+            connection
+                .prepare("SELECT cx, cy FROM board_preview_dirty ORDER BY cy, cx")
+                .expect("prepare")
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .expect("query")
+                .collect::<Result<_, _>>()
+                .expect("rows")
+        };
+        let marked = dirty(&connection);
+        assert!(marked.contains(&(0, 0)), "(0, 0) not in {marked:?}");
+        assert!(marked.contains(&(1, 0)), "(1, 0) not in {marked:?}");
+
+        // Stored, and baked into its chunk, as an eighth of a turn
+        let stored: f64 = connection
+            .query_row("SELECT angle FROM brick WHERE id = ?1", [turned], |row| {
+                row.get(0)
+            })
+            .expect("the brick");
+        assert_eq!(stored, 0.125);
+        let chunk = decode_chunk(&gunzip(
+            &stored_chunk(&connection, 1, 0).expect("the chunk"),
+        ))
+        .expect("a chunk");
+        let i = chunk
+            .ids
+            .iter()
+            .position(|&brick| brick == turned as u64)
+            .expect("baked");
+        assert_eq!(chunk.bricks.angle[i], 8_192);
+
+        // The patched preview is the whole one, the turned box painted where it overhangs
+        assert!(alone.bake_preview());
+        let whole = bake_preview(&read_all_bricks(&connection))
+            .expect("baked")
+            .expect("a preview");
+        assert!(pixels_within(&stored_preview(&connection), &whole.png, 16));
+
+        // Moved far away, the tiles its turned box covered are painted again
+        alone.save(
+            version,
+            json!([{ "op": "update", "id": turned, "fields": { "x": CHUNK_SIZE * 3.0 } }]),
+        );
+        alone.bake();
+        let marked = dirty(&connection);
+        assert!(marked.contains(&(0, 0)), "(0, 0) not in {marked:?}");
+        assert!(alone.bake_preview());
+        let whole = bake_preview(&read_all_bricks(&connection))
+            .expect("baked")
+            .expect("a preview");
+        assert!(pixels_within(&stored_preview(&connection), &whole.png, 16));
+
+        // A frame is not turned
+        let mut frame = plain(100, 200);
+        for (key, value) in [
+            ("shape", json!(5)),
+            ("fill", json!(0)),
+            ("width", json!(800)),
+            ("height", json!(600)),
+            ("angle", json!(0.25)),
+        ] {
+            frame[key] = value;
+        }
+        assert_error(
+            &post_changes(
+                &app,
+                &version.to_string(),
+                json!([{ "op": "create", "ref": "f", "brick": frame }]),
+            )
+            .await,
+            400,
+            "0.brick: a frame is not turned",
+            "Bad Request",
+        );
     });
 }
 

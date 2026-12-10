@@ -33,6 +33,8 @@ export type Common<T> = T | 'mixed';
  *   - strokes:   whether every brick is a stroke, which has a colour, a width and a kind alone
  *                (docs/specs/pencil.md: the other sections then hidden)
  *   - strokeWidth, strokeKind: the strokes' common width's index and kind, or 'mixed'
+ *   - angle:     the common angle of the bricks other than frames, in turns, or 'mixed'
+ *                (docs/specs/rotation.md: the Angle row hidden when every brick is a frame)
  */
 export interface InspectorState {
   count: number;
@@ -51,6 +53,7 @@ export interface InspectorState {
   strokes: boolean;
   strokeWidth: Common<number>;
   strokeKind: Common<number>;
+  angle: Common<number>;
 }
 
 // The value every one has, or 'mixed'
@@ -90,6 +93,9 @@ export function inspectorStateOf(
     bordered: bricks.some((brick) => brick.border > 0),
     strokes: bricks.every((brick) => brick.shape === SHAPE_STROKE),
     ...strokesLook(bricks.filter((brick) => brick.shape === SHAPE_STROKE)),
+    angle: common(
+      bricks.filter((brick) => brick.shape !== SHAPE_FRAME).map((brick) => brick.angle),
+    ),
   };
 }
 

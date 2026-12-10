@@ -8,7 +8,8 @@
 // u0, whole steps of COLOR_STEP above the atlas's coordinate (text-glyphs.ts); a mesh draws it
 // from the texts' shades, from the lines' colours, or in one colour of its own. The arrows' labels
 // (docs/specs/arrow-text.md) are drawn by the same program in their lines' colours, over every
-// brick as their arrows are: not depth-tested.
+// brick as their arrows are: not depth-tested. A glyph of a turned brick (docs/specs/rotation.md)
+// is turned about its brick's centre by the vertex shader.
 import {
   Buffer,
   BufferUsage,
@@ -22,7 +23,7 @@ import {
 } from 'pixi.js';
 import { DEPTH_GLSL } from './depth.js';
 import { PALETTES_GLSL } from './palette-glsl.js';
-import { COLOR_STEP, GLYPH_FLOATS } from './text-glyphs.js';
+import { COLOR_STEP, GLYPH_FLOATS, GLYPH_RANK } from './text-glyphs.js';
 
 // The quad's corners (a unit square) and its two triangles
 const QUAD_CORNERS = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
@@ -35,6 +36,8 @@ in vec2 aPosition;
 in vec4 aGlyph;
 in vec4 aUv;
 in float aRank;
+// The brick's centre and angle, in turns: the glyph turned about it (docs/specs/rotation.md)
+in vec3 aTurn;
 
 uniform mat3 uProjectionMatrix;
 uniform mat3 uWorldTransformMatrix;
@@ -58,6 +61,11 @@ void main() {
   vInk = uPalette < 0.5 ? TEXT_COLORS[index] : (uPalette < 1.5 ? COLORS[index] : uColor);
   mat3 model = uWorldTransformMatrix * uTransformMatrix;
   vec2 corner = aGlyph.xy + aPosition * aGlyph.zw;
+  float turn = aTurn.z * 6.28318531;
+  float c = cos(turn);
+  float s = sin(turn);
+  vec2 d = corner - aTurn.xy;
+  corner = aTurn.xy + vec2(d.x * c - d.y * s, d.x * s + d.y * c);
   gl_Position = vec4(
     (uProjectionMatrix * model * vec3(corner, 1.0)).xy,
     textDepth(aRank),
@@ -171,7 +179,7 @@ export function createGlyphMesh(
   depthTest = true,
 ): Mesh<Geometry, Shader> {
   const buffer = new Buffer({ data: glyphs, usage: BufferUsage.VERTEX | BufferUsage.STATIC });
-  const instance = (format: 'float32x4' | 'float32', offset: number) => ({
+  const instance = (format: 'float32x4' | 'float32x3' | 'float32', offset: number) => ({
     buffer,
     format,
     stride: GLYPH_BYTES,
@@ -183,7 +191,8 @@ export function createGlyphMesh(
       aPosition: { buffer: kit.corners, format: 'float32x2' },
       aGlyph: instance('float32x4', 0),
       aUv: instance('float32x4', 16),
-      aRank: instance('float32', 32),
+      aRank: instance('float32', GLYPH_RANK * 4),
+      aTurn: instance('float32x3', (GLYPH_RANK + 1) * 4),
     },
     indexBuffer: kit.triangles,
     instanceCount: glyphs.length / GLYPH_FLOATS,

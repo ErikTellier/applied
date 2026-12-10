@@ -21,7 +21,8 @@ type Row = Record<
   | 'align'
   | 'shape'
   | 'handSized'
-  | 'order',
+  | 'order'
+  | 'angle',
   number
 > & {
   text: string;
@@ -71,6 +72,7 @@ describe('the shared fixtures', () => {
           'handSized',
           'color',
           'order',
+          'angle',
         ] as const) {
           bricks[key][i] = row[key];
         }

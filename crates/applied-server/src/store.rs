@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use applied_contracts::arrow::ArrowFields;
 use applied_contracts::brick::{
-    Bricks, MAX_GROUP_ID, ORDER_START, groups_from_blob, groups_to_blob,
+    Bricks, MAX_GROUP_ID, ORDER_START, angle_of, groups_from_blob, groups_to_blob,
 };
 use applied_contracts::chunk::cell_of;
 use applied_contracts::numbers::{f32_stored, f32_value, json_f32, json_number};
@@ -156,7 +156,8 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
              coalesce(align, 0), -- and one before the alignments was centred
              coalesce(points, x''), -- and one before the strokes had no points
              coalesce(ord, 0), -- and one before the stacking order was given its brick's
-             coalesce(groups, x'') -- and one before the groups is in none
+             coalesce(groups, x''), -- and one before the groups is in none
+             coalesce(angle, 0) -- and one before the rotation is not turned
              FROM brick_change WHERE seq > ?1 GROUP BY brick_id ORDER BY brick_id",
         )?
         .query_map([baked], |row| {
@@ -178,6 +179,7 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
                     "points": to_base64(&row.get::<_, Vec<u8>>(16)?),
                     "order": row.get::<_, i64>(17)?,
                     "groups": groups_from_blob(&row.get::<_, Vec<u8>>(18)?),
+                    "angle": row.get::<_, f64>(19)?,
                 }),
                 _ => Value::Null,
             };
@@ -428,8 +430,8 @@ pub fn replace_bricks(
 
     {
         let mut insert = transaction.prepare(
-            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, cell_x, cell_y)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, cell_x, cell_y)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
         )?;
 
         for i in 0..bricks.len() {
@@ -453,6 +455,7 @@ pub fn replace_bricks(
                 bricks.points[i],
                 bricks.order[i],
                 groups_to_blob(&bricks.groups[i]),
+                angle_of(bricks.angle[i]),
                 cell_of(x),
                 cell_of(y),
             ])?;

@@ -50,6 +50,7 @@ const fields = (x: number, y: number): BrickFields => ({
   points: '',
   order: 5_000,
   groups: [],
+  angle: 0,
 });
 
 // Instance i of a buffer of floats, `size` floats each
@@ -66,7 +67,7 @@ describe('LiveLayer', () => {
     // Moved, keeping its order (docs/specs/stacking-order.md)
     layer.put(keyOf(9), 9, { ...fields(CHUNK_SIZE + 500, 700), order: 1_001 }, 0);
 
-    expect(instance(new Float32Array(baked.instances), 1, CHUNK)).toEqual([100, 200, 0, 0, 0]);
+    expect(instance(new Float32Array(baked.instances), 1, CHUNK)).toEqual([100, 200, 0, 0, 0, 0]);
     expect(layer.takeChangedChunks()).toEqual(['1,0']);
     expect(layer.count).toBe(1);
     const live = instance(layer.instances, 0, LIVE);

@@ -1014,7 +1014,11 @@ interface Edited {
 // The part of `window.__board` the bench uses (apps/web/src/board/board-editor.ts)
 interface Editor {
   apply(
-    changes: { op: 'update'; id: number; fields: { x?: number; y?: number; groups?: number[] } }[],
+    changes: {
+      op: 'update';
+      id: number;
+      fields: { x?: number; y?: number; groups?: number[]; angle?: number };
+    }[],
   ): void;
   groupsOf: (key: string) => readonly number[];
   live: number;
@@ -1382,6 +1386,10 @@ interface SelectionHook {
   guides: readonly unknown[];
   version: number;
   drawnVersion: number;
+  // The rotation handle of the selection (docs/specs/rotation.md)
+  turnHandle: (
+    scale: number,
+  ) => { centre: { x: number; y: number }; handle: { x: number; y: number } } | undefined;
 }
 
 /**
@@ -1394,7 +1402,7 @@ interface SelectionHook {
  * at the frame after it. With `group`, the bricks selected are made a group by Ctrl+G and the
  * selection emptied first: the press on one of them selects the group (docs/specs/groups.md)
  */
-async function selectionFrames(page: Page, group = false): Promise<Selected> {
+async function selectionFrames(page: Page, group = false, turn = false): Promise<Selected> {
   return page.evaluate(
     async (options) => {
       const hooks = window as unknown as {
@@ -1552,7 +1560,16 @@ async function selectionFrames(page: Page, group = false): Promise<Selected> {
         key({ key: 'Escape', code: 'Escape' });
       }
 
-      const pressed = start;
+      // With `turn`: the rotation handle pressed, and taken round the selection's centre
+      const handle = options.turn ? selection.turnHandle(view.scale) : undefined;
+
+      if (options.turn && !handle) {
+        throw new Error('No rotation handle');
+      }
+
+      const pressed = handle ? toScreen(handle.handle.x, handle.handle.y) : start;
+      const about = handle ? toScreen(handle.centre.x, handle.centre.y) : pressed;
+      const reach = Math.hypot(pressed.x - about.x, pressed.y - about.y);
       let dragMissed = 0;
       let moved: number | undefined;
       const pressAt = performance.now();
@@ -1565,11 +1582,21 @@ async function selectionFrames(page: Page, group = false): Promise<Selected> {
         }
 
         const angle = frame * 0.05;
-        pointer(
-          'pointermove',
-          pressed.x + Math.sin(angle) * options.radius,
-          pressed.y + (1 - Math.cos(angle)) * options.radius,
-        );
+
+        if (handle) {
+          pointer(
+            'pointermove',
+            about.x + Math.sin(angle) * reach,
+            about.y - Math.cos(angle) * reach,
+          );
+        } else {
+          pointer(
+            'pointermove',
+            pressed.x + Math.sin(angle) * options.radius,
+            pressed.y + (1 - Math.cos(angle)) * options.radius,
+          );
+        }
+
         moved = editor.edits;
       });
       pointer('pointerup', pressed.x, pressed.y);
@@ -1586,7 +1613,7 @@ async function selectionFrames(page: Page, group = false): Promise<Selected> {
         pressed: pressedCount,
       };
     },
-    { radius: PAN_RADIUS_PX, duration: PLAY_MS, group },
+    { radius: PAN_RADIUS_PX, duration: PLAY_MS, group, turn },
   );
 }
 
@@ -1669,6 +1696,42 @@ test('groups.md: a group of 1 000 pressed and dragged on 1 000 000', async ({ pa
     await page.evaluate((placed) => {
       const editor = (window as unknown as { __board: Editor }).__board;
       editor.apply(placed.map(({ id }) => ({ op: 'update', id, fields: { groups: [] } })));
+    }, measured.places);
+    await putBack(page, BENCH_1M, measured.places);
+  }
+});
+
+test('rotation.md: 1 000 selected turned by the handle on 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+
+  // Zoomed ten times on the centre, about 10 000 bricks on screen
+  await page.mouse.move(640, 400);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -ZOOM_TEN_TIMES_PX);
+  await page.keyboard.up('Control');
+  await page.mouse.move(0, 0);
+
+  const measured = await selectionFrames(page, false, true);
+
+  try {
+    const turn = summarize(measured.drag);
+    record(
+      testInfo,
+      `rotation: ${String(measured.selected)} selected turned by the handle`,
+      `${describeFrames(turn)}, ${String(measured.dragMissed)} moves not drawn at the next frame`,
+      framesOf('rotate', turn),
+    );
+    expectSmooth(turn);
+    expect.soft(measured.dragMissed).toBe(0);
+  } finally {
+    // Straight again, then back where they were
+    await page.evaluate((placed) => {
+      const editor = (window as unknown as { __board: Editor }).__board;
+      editor.apply(placed.map(({ id }) => ({ op: 'update', id, fields: { angle: 0 } })));
     }, measured.places);
     await putBack(page, BENCH_1M, measured.places);
   }

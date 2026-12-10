@@ -117,6 +117,7 @@ export function anchorEnd(
   side: number,
   at: number,
   shape = 0,
+  angle = 0,
 ): RouteEnd {
   end.side = side;
   end.left = left;
@@ -141,7 +142,46 @@ export function anchorEnd(
     end.y -= dy(side) * end.inset;
   }
 
+  if (angle !== 0) {
+    turnEnd(end, angle);
+  }
+
   return end;
+}
+
+// An end on a turned brick (docs/specs/rotation.md): its place turned with the brick about its
+// centre; it leaves along the axis nearest its side's turned outward direction, and lies as far
+// inside the box that holds the brick turned as that box's edge is from it, as an end on an
+// ellipse lies inside its box
+function turnEnd(end: RouteEnd, angle: number): void {
+  const cx = end.left + end.width / 2;
+  const cy = end.top + end.height / 2;
+  const cos = Math.cos(angle * 2 * Math.PI);
+  const sin = Math.sin(angle * 2 * Math.PI);
+  const px = end.x - cx;
+  const py = end.y - cy;
+  const ox = dx(end.side);
+  const oy = dy(end.side);
+  const outX = ox * cos - oy * sin;
+  const outY = ox * sin + oy * cos;
+  const halfWidth = (end.width * Math.abs(cos) + end.height * Math.abs(sin)) / 2;
+  const halfHeight = (end.width * Math.abs(sin) + end.height * Math.abs(cos)) / 2;
+  end.x = cx + px * cos - py * sin;
+  end.y = cy + px * sin + py * cos;
+  end.left = cx - halfWidth;
+  end.top = cy - halfHeight;
+  end.width = halfWidth * 2;
+  end.height = halfHeight * 2;
+  end.side =
+    Math.abs(outX) >= Math.abs(outY) ? (outX > 0 ? SIDE_E : SIDE_W) : outY > 0 ? SIDE_S : SIDE_N;
+  end.inset =
+    end.side === SIDE_E
+      ? end.left + end.width - end.x
+      : end.side === SIDE_W
+        ? end.x - end.left
+        : end.side === SIDE_S
+          ? end.top + end.height - end.y
+          : end.y - end.top;
 }
 
 /**

@@ -533,7 +533,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
             property === 'align' ||
             property === 'shape' ||
             property === 'strokeWidth' ||
-            property === 'strokeKind'
+            property === 'strokeKind' ||
+            property === 'angle' ||
+            property === 'turnBy'
           ? inspectorEdits(picked(), property, value, renderer.measure)
           : arrowInspectorEdits(pickedArrows(), property, value);
 
@@ -722,6 +724,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
             points: toBase64(stroke.points),
             order: ORDER_TOP,
             groups,
+            angle: 0,
           },
         })),
       );

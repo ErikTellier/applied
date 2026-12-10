@@ -71,6 +71,7 @@ const fields = (x: number, y: number, text = '', width = 200, height = 100): Bri
   points: '',
   order: 10_000,
   groups: [],
+  angle: 0,
 });
 
 // Every character half a font size wide

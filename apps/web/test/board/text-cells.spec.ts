@@ -1,10 +1,9 @@
 // A chunk's texts by cell: each brick with a text in the cell of its top-left corner, in the
 // chunk's order; a cell in view as long as one of its bricks may be.
-import { allocateBricks, MAX_BRICK_SIDE, type Bricks } from '@applied/contracts/brick';
+import { allocateBricks, MAX_REACH, TURNED_OVERHANG, type Bricks } from '@applied/contracts/brick';
 import { CELL_SIZE, CHUNK_CELLS, decodeChunk, encodeChunk } from '@applied/contracts/chunk';
 import type { TextBlock } from '../../src/board/chunk-load.js';
 import { toGpuLayout } from '../../src/board/gpu-layout.js';
-import { TITLE_REACH } from '../../src/board/text-layout.js';
 import { cellInView, textCells } from '../../src/board/text-cells.js';
 
 // A chunk encoded with ids 1, 2, 3… in its order
@@ -98,17 +97,18 @@ describe('cellInView', () => {
     ).toBe(true);
   });
 
-  it('stays in view while its largest brick may reach the view, right and down', () => {
-    const right = 3 * CELL_SIZE + MAX_BRICK_SIDE;
+  it('stays in view while its largest brick, turned, may reach the view, right and down', () => {
+    const right = 3 * CELL_SIZE + MAX_REACH;
     expect(cellInView(cell, view(right, CELL_SIZE, right + 10, CELL_SIZE + 10))).toBe(true);
     expect(cellInView(cell, view(right + 1, CELL_SIZE, right + 10, CELL_SIZE + 10))).toBe(false);
   });
 
-  it('is out of view left of it or above it', () => {
-    expect(cellInView(cell, view(0, CELL_SIZE, 2 * CELL_SIZE - 1, CELL_SIZE + 10))).toBe(false);
-    expect(
-      cellInView(cell, view(2 * CELL_SIZE, 0, 2 * CELL_SIZE + 10, CELL_SIZE - TITLE_REACH - 1)),
-    ).toBe(false);
+  it('is out of view left of it or above it, past what a turned brick overhangs', () => {
+    const left = 2 * CELL_SIZE - TURNED_OVERHANG;
+    const above = CELL_SIZE - TURNED_OVERHANG;
+    expect(cellInView(cell, view(0, CELL_SIZE, left - 1, CELL_SIZE + 10))).toBe(false);
+    expect(cellInView(cell, view(0, CELL_SIZE, left, CELL_SIZE + 10))).toBe(true);
+    expect(cellInView(cell, view(2 * CELL_SIZE, 0, 2 * CELL_SIZE + 10, above - 1))).toBe(false);
   });
 
   it("is in view just above it, where a frame's title reaches (docs/specs/frames.md)", () => {

@@ -89,6 +89,10 @@ function chunkCase(name, cx, cy, count, seed, strokes = 0) {
       });
     }
   });
+  // One brick in three turned, never a frame (docs/specs/rotation.md)
+  rows.forEach((row, i) => {
+    row.angle = row.shape !== 5 && i % 3 === 2 ? (i * 977) % 65_536 : 0;
+  });
   // In drawing order: by order, then by id
   rows.sort((a, b) => a.order - b.order || a.id - b.id);
   const bricks = allocateBricks(count);
@@ -108,6 +112,7 @@ function chunkCase(name, cx, cy, count, seed, strokes = 0) {
       'handSized',
       'color',
       'order',
+      'angle',
     ]) {
       bricks[key][i] = row[key];
     }
@@ -312,6 +317,17 @@ const bodies = [
   update({ groups: Array.from({ length: 17 }, (_, i) => i + 1) }),
   update({ groups: '3' }),
   { changes: [{ op: 'create', ref: 'a', brick: { ...brick, groups: [9] } }] },
+  update({ angle: 0.25 }),
+  update({ angle: 0.999999 }),
+  update({ angle: 1 }),
+  update({ angle: -0.125 }),
+  update({ angle: '0.5' }),
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, angle: 0.125 } }] },
+  {
+    changes: [
+      { op: 'create', ref: 'a', brick: { ...brick, shape: 5, fill: 0, border: 0, angle: 0.25 } },
+    ],
+  },
   { changes: [{ op: 'move', id: 1 }] },
   { changes: [{ op: 'create', ref: 'a', brick: { ...brick, text: undefined } }] },
   { changes: [{ op: 'create', ref: '', brick }] },

@@ -6,11 +6,13 @@
 // it paints its box in the Grey fill, the bar a far text is, whatever its colour. A frame
 // (docs/specs/frames.md) is painted under every other brick, its title a Grey bar above it. A
 // stroke (docs/specs/pencil.md) paints its line in its colour, a pixel wide at least; a
-// highlighter's, a tint of it.
+// highlighter's, a tint of it. A turned brick (docs/specs/rotation.md) paints the pixels whose
+// centre, turned back about the brick's centre, lies in its shape; a turned stroke, its points
+// turned about its box's centre.
 
 use applied_contracts::brick::{
     BRICK_COLORS, BRICK_FILLS, Bricks, FRAME_TITLE_GAP, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME,
-    SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES,
+    SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of, turned_box,
 };
 use applied_contracts::chunk::CELL_SIZE;
 use applied_contracts::numbers::js_round;
@@ -58,10 +60,16 @@ pub fn paint_tile(bricks: &Bricks, origin_x: f64, origin_y: f64) -> Option<TileP
             let y = (f64::from(bricks.y[i]) - origin_y) / UNITS_PER_PX;
             let width = f64::from(bricks.width[i]) / UNITS_PER_PX;
             let height = f64::from(bricks.height[i]) / UNITS_PER_PX;
+            let angle = angle_of(bricks.angle.get(i).copied().unwrap_or(0));
 
             if shape == SHAPE_STROKE {
                 let points = bricks.points.get(i).map_or(&[][..], Vec::as_slice);
-                paint_stroke(&mut pixels, (x, y, width, height), points, bricks.color[i]);
+                paint_stroke(
+                    &mut pixels,
+                    (x, y, width, height, angle),
+                    points,
+                    bricks.color[i],
+                );
                 continue;
             }
 
@@ -73,7 +81,11 @@ pub fn paint_tile(bricks: &Bricks, origin_x: f64, origin_y: f64) -> Option<TileP
                     .copied()
                     .unwrap_or(BRICK_FILLS[0])
             };
-            paint_shape(&mut pixels, (x, y, width, height), color, shape);
+            if angle == 0.0 {
+                paint_shape(&mut pixels, (x, y, width, height), color, shape);
+            } else {
+                paint_turned(&mut pixels, (x, y, width, height, angle), color, shape);
+            }
 
             if let Some((dx, dy, bar_width, bar_height)) =
                 frames.then(|| title_bar(bricks, i)).flatten()
@@ -112,22 +124,23 @@ fn title_bar(bricks: &Bricks, i: usize) -> Option<(f64, f64, f64, f64)> {
 // A highlighter's share of its colour, over white: the tint it paints
 const HIGHLIGHTER_TINT: f64 = 0.35;
 
-// A stroke's line, in tile pixels (place: its box): each segment between two points stamped every
+// A stroke's line, in tile pixels (place: its box and angle): each segment between two points stamped every
 // half pixel with a square as wide as the line (a pixel at least), in its colour or, for a
 // highlighter, a tint of it
 fn paint_stroke(
     pixels: &mut Option<TilePixels>,
-    place: (f64, f64, f64, f64),
+    place: (f64, f64, f64, f64, f64),
     bytes: &[u8],
     color: u8,
 ) {
-    let (x, y, width, height) = place;
+    let (x, y, width, height, angle) = place;
     let tile = TILE_PX as f64;
     let (points, line) = stroke_points(bytes);
     let half = (line / UNITS_PER_PX).max(1.0) / 2.0;
+    let (left, top, right, bottom) = turned_box(x, y, width, height, angle);
 
     // A stroke wholly off the tile paints nothing, and allocates no pixel
-    if x + width + half < 0.0 || y + height + half < 0.0 || x - half > tile || y - half > tile {
+    if right + half < 0.0 || bottom + half < 0.0 || left - half > tile || top - half > tile {
         return;
     }
 
@@ -140,7 +153,16 @@ fn paint_stroke(
     } else {
         ink
     };
-    let at = |point: &(f64, f64)| (x + point.0 * width, y + point.1 * height);
+    // A point in its box, turned about the box's centre (clockwise on the screen)
+    let (sin, cos) = (angle * std::f64::consts::TAU).sin_cos();
+    let (center_x, center_y) = (x + width / 2.0, y + height / 2.0);
+    let at = |point: &(f64, f64)| {
+        let (dx, dy) = ((point.0 - 0.5) * width, (point.1 - 0.5) * height);
+        (
+            center_x + dx * cos - dy * sin,
+            center_y + dx * sin + dy * cos,
+        )
+    };
     let mut previous = points.first().map(at);
 
     for point in &points {
@@ -224,6 +246,61 @@ fn paint_shape(
                 }
             }
 
+            let at = (row * TILE_PX + column) * CHANNELS;
+            pixels[at..at + CHANNELS].copy_from_slice(&rgba);
+        }
+    }
+}
+
+// One turned shape's pixels, in tile pixels (place: x, y, width, height of the shape unturned, and
+// its angle in turns), in the colour given: those of the box holding it turned whose centre,
+// turned back about the shape's centre, lies inside the rectangle, the ellipse or the diamond its
+// edges make (docs/specs/rotation.md)
+fn paint_turned(
+    pixels: &mut Option<TilePixels>,
+    place: (f64, f64, f64, f64, f64),
+    color: u32,
+    shape: u8,
+) {
+    let tile = TILE_PX as f64;
+    let (x, y, width, height, angle) = place;
+    let (left, top, right, bottom) = turned_box(x, y, width, height, angle);
+    let x0 = js_round(left).max(0.0);
+    let y0 = js_round(top).max(0.0);
+    let x1 = js_round(right).min(tile);
+    let y1 = js_round(bottom).min(tile);
+
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+
+    let rgba = [(color >> 16) as u8, (color >> 8) as u8, color as u8, 255];
+    let ellipse = shape == SHAPE_ELLIPSE;
+    let diamond = shape == SHAPE_DIAMOND;
+    let (sin, cos) = (angle * std::f64::consts::TAU).sin_cos();
+    let (center_x, center_y) = (x + width / 2.0, y + height / 2.0);
+    // Half a pixel at least, so a thin shape still paints its line
+    let (half_x, half_y) = ((width / 2.0).max(0.5), (height / 2.0).max(0.5));
+
+    for row in y0 as usize..y1 as usize {
+        for column in x0 as usize..x1 as usize {
+            let (px, py) = (column as f64 + 0.5 - center_x, row as f64 + 0.5 - center_y);
+            // The pixel's centre in the shape's own frame: turned back by its angle
+            let dx = (px * cos + py * sin) / half_x;
+            let dy = (py * cos - px * sin) / half_y;
+            let outside = if diamond {
+                dx.abs() + dy.abs() > 1.0
+            } else if ellipse {
+                dx * dx + dy * dy > 1.0
+            } else {
+                dx.abs() > 1.0 || dy.abs() > 1.0
+            };
+
+            if outside {
+                continue;
+            }
+
+            let pixels = pixels.get_or_insert_with(|| vec![0; TILE_PX * TILE_PX * CHANNELS]);
             let at = (row * TILE_PX + column) * CHANNELS;
             pixels[at..at + CHANNELS].copy_from_slice(&rgba);
         }
@@ -328,6 +405,34 @@ mod tests {
         let parent = reduce_tiles([Some(&tile), None, None, None]).unwrap();
         assert_eq!(&parent[0..4], &[0xdc, 0xe8, 0xff, 255]);
         assert!(reduce_tiles([None, None, None, None]).is_none());
+    }
+
+    #[test]
+    fn paints_a_turned_brick_turned_about_its_centre() {
+        // A square of 20 pixels a side, centred on pixel (60, 60), turned an eighth of a turn
+        let mut bricks = Bricks::default();
+        bricks.push(&Brick {
+            x: 400.0,
+            y: 400.0,
+            width: 160.0,
+            height: 160.0,
+            fill: 2,
+            angle: 8_192,
+            ..Brick::default()
+        });
+        let alpha =
+            |tile: &TilePixels, column: usize, row: usize| tile[(row * TILE_PX + column) * 4 + 3];
+        let tile = paint_tile(&bricks, 0.0, 0.0).unwrap();
+        // Its corners now point along the axes, 14 pixels from the centre
+        assert_eq!(alpha(&tile, 73, 60), 255);
+        assert_eq!(alpha(&tile, 60, 47), 255);
+        // The square's corner unturned is left bare
+        assert_eq!(alpha(&tile, 69, 51), 0);
+        // Not turned, the same square paints that corner and not past its side
+        bricks.angle[0] = 0;
+        let square = paint_tile(&bricks, 0.0, 0.0).unwrap();
+        assert_eq!(alpha(&square, 69, 51), 255);
+        assert_eq!(alpha(&square, 73, 60), 0);
     }
 
     #[test]

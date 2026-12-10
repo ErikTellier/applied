@@ -65,6 +65,7 @@ const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
   points: '',
   order: 0,
   groups: [],
+  angle: 0,
   ...changes,
 });
 
@@ -91,6 +92,7 @@ describe('inspectorStateOf', () => {
       strokes: false,
       strokeWidth: 1,
       strokeKind: 0,
+      angle: 0,
     });
     expect(inspectorStateOf([brick({ text: '' })])?.name).toBe('');
   });
@@ -118,6 +120,7 @@ describe('inspectorStateOf', () => {
       strokes: false,
       strokeWidth: 1,
       strokeKind: 0,
+      angle: 0,
     });
     expect(inspectorStateOf([brick({ border: BORDER_NONE })])?.bordered).toBe(false);
   });

@@ -169,12 +169,30 @@ describe('chunk codec', () => {
     const chunk = decodeChunk(buffer);
 
     // 'ab' is 2 bytes, 'été' 5; the offsets hold one more than the bricks; the points' offsets
-    // start on the next multiple of 4, three of them for no point; then the two orders, and the
-    // groups' three offsets for no group
+    // start on the next multiple of 4, three of them for no point; then the two orders, the
+    // groups' three offsets for no group, and the two angles
     const textsEnd = CHUNK_HEADER_BYTES + 2 * CHUNK_BRICK_BYTES + 4 + 7;
-    expect(buffer.byteLength).toBe(Math.ceil(textsEnd / 4) * 4 + 3 * 4 + 2 * 4 + 3 * 4);
+    expect(buffer.byteLength).toBe(Math.ceil(textsEnd / 4) * 4 + 3 * 4 + 2 * 4 + 3 * 4 + 2 * 2);
     expect([chunk.cx, chunk.cy, chunk.count]).toEqual([4, -1, 2]);
     expect(Array.from(chunk.textOffsets)).toEqual([0, 2, 7]);
+  });
+
+  it("keeps the bricks' angles, and reads a chunk of version 11 as bricks not turned", () => {
+    const bricks = bricksOf([ONE, ONE, ONE]);
+    bricks.angle[0] = 16_384;
+    bricks.angle[2] = 65_535;
+    bricks.groups[1] = [5];
+    const buffer = encode(0, 0, bricks);
+
+    expect(Array.from(decodeChunk(buffer).angle)).toEqual([16_384, 0, 65_535]);
+    expect(Array.from(chunkBricks(decodeChunk(buffer)).angle)).toEqual([16_384, 0, 65_535]);
+    expect(chunkBricks(decodeChunk(buffer)).groups).toEqual([[], [5], []]);
+
+    // Version 11 ends with its groups
+    const v11 = buffer.slice(0, buffer.byteLength - 3 * 2);
+    new DataView(v11).setUint32(4, 11, true);
+    expect(Array.from(decodeChunk(v11).angle)).toEqual([0, 0, 0]);
+    expect(chunkBricks(decodeChunk(v11)).groups).toEqual([[], [5], []]);
   });
 
   it("keeps the bricks' groups, and reads a chunk of version 10 as bricks in no group", () => {
@@ -187,8 +205,8 @@ describe('chunk codec', () => {
     expect([0, 1, 2].map((i) => chunkGroups(chunk, i))).toEqual([[7], [], [7, 2 ** 31 - 1]]);
     expect(chunkBricks(chunk).groups).toEqual([[7], [], [7, 2 ** 31 - 1]]);
 
-    // Version 10 ends with its orders
-    const v10 = buffer.slice(0, buffer.byteLength - (4 + 3) * 4);
+    // Version 10 ends with its orders: no groups' offsets nor ids, no angles
+    const v10 = buffer.slice(0, buffer.byteLength - (4 + 3) * 4 - 3 * 2);
     new DataView(v10).setUint32(4, 10, true);
     expect(chunkBricks(decodeChunk(v10)).groups).toEqual([[], [], []]);
 
@@ -332,7 +350,7 @@ describe('lettering', () => {
     new DataView(buffer).setUint32(4, 7, true);
     const back = chunkBricks(decodeChunk(buffer));
 
-    expect(CHUNK_VERSION).toBe(11);
+    expect(CHUNK_VERSION).toBe(12);
     expect(Array.from(back.shape)).toEqual([SHAPE_TEXT]);
     expect(Array.from(back.textSize)).toEqual([6]);
     expect(Array.from(back.align)).toEqual([1]);

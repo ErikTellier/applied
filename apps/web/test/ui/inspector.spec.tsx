@@ -32,6 +32,7 @@ const ONE: InspectorState = {
   strokes: false,
   strokeWidth: 1,
   strokeKind: 0,
+  angle: 0,
 };
 
 function shown(state: ShownInspector = ONE) {

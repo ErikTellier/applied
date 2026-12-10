@@ -17,6 +17,8 @@ import {
   MAX_ORDER,
   MAX_SHAPE,
   ORDER_TOP,
+  angleOf,
+  angleStep,
   MAX_TEXT_LENGTH,
   MIN_BRICK_SIDE,
   MIN_STROKE_SIDE,
@@ -69,7 +71,9 @@ export const BRICK_STEP = CHUNK_STEP;
  * docs/specs/pencil.md; '' for any other shape, and for a create without them), and its order
  * (0 to MAX_ORDER, docs/specs/stacking-order.md; ORDER_TOP for a create without one, which takes
  * the board's top where it is applied), and the ids of the groups holding it, from the outermost to
- * the innermost (docs/specs/groups.md; none for a create without them).
+ * the innermost (docs/specs/groups.md; none for a create without them), and how far it is turned
+ * about its centre, in turns from 0 to 1, clockwise on the screen (docs/specs/rotation.md; 0 for a
+ * create without one).
  */
 export interface BrickFields {
   x: number;
@@ -88,6 +92,7 @@ export interface BrickFields {
   points: string;
   order: number;
   groups: number[];
+  angle: number;
 }
 
 /**
@@ -102,17 +107,21 @@ export interface BrickFields {
  * frame's title is one line, and a frame never becomes another shape, nor another shape a frame
  * (docs/specs/frames.md); a stroke has points, no text, no fill and no border, goes down to
  * MIN_STROKE_SIDE, and never becomes another shape, nor another shape a stroke; any other shape
- * has no points (docs/specs/pencil.md). The text and the points are checked only when given (an
- * update may leave them).
+ * has no points (docs/specs/pencil.md); a frame is not turned (docs/specs/rotation.md). The text,
+ * the points and the angle are checked only when given (an update may leave them).
  */
 export function brickRule(
   brick: Pick<BrickFields, 'width' | 'height' | 'fill' | 'border' | 'shape'> &
-    Partial<Pick<BrickFields, 'text' | 'points'>>,
+    Partial<Pick<BrickFields, 'text' | 'points' | 'angle'>>,
   was?: number,
 ): string | undefined {
   const free = brick.shape === SHAPE_TEXT;
   const frame = brick.shape === SHAPE_FRAME;
   const stroke = brick.shape === SHAPE_STROKE;
+
+  if (frame && brick.angle !== undefined && brick.angle !== 0) {
+    return 'a frame is not turned';
+  }
 
   if (was !== undefined && (was === SHAPE_STROKE) !== stroke) {
     return 'a stroke cannot become another shape, nor another shape a stroke';
@@ -289,6 +298,14 @@ const FIELDS: { [K in keyof BrickFields]: (value: unknown, path: string) => Bric
   },
   order: (value, path) => integer(value, path, MAX_ORDER),
   groups: (value, path) => groupsOf(value, path),
+  angle: (value, path) => {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value >= 1) {
+      throw new ChangeError(path, 'not an angle from 0 to 1 (a turn)');
+    }
+
+    // Kept to its step, as a chunk holds it
+    return angleOf(angleStep(value));
+  },
 };
 
 /**
@@ -411,6 +428,12 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
       // A create without groups is in none (groups.md)
       if (all && name === 'groups') {
         fields.groups = [];
+        continue;
+      }
+
+      // A create without an angle is not turned (rotation.md)
+      if (all && name === 'angle') {
+        fields.angle = 0;
         continue;
       }
 

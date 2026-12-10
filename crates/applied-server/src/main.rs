@@ -1,6 +1,6 @@
 // The server's command line (docs/specs/tauri-rust-sqlite.md):
 //   applied-server serve --db <file> [--port <n>] [--static <dir>]
-//   applied-server seed --db <file> --count <n> [--arrows <n>] [--strokes <n>] [--seed <n>]
+//   applied-server seed --db <file> --count <n> [--arrows <n>] [--strokes <n>] [--turned <percent>] [--seed <n>]
 //   applied-server seed --db <file> --kind diagrams
 //   applied-server gallery --db <file>
 // `serve` answers the board's API on 127.0.0.1, on API_PORT when no port is given (from the
@@ -19,7 +19,7 @@ use applied_contracts::arrow::ArrowFields;
 use applied_contracts::brick::Bricks;
 use applied_server::db::{DbError, migrate, open};
 use applied_server::gallery::{Gallery, forget_gallery, keep_gallery_current, seed_gallery};
-use applied_server::seed::{add_strokes, generate_arrows, generate_bricks};
+use applied_server::seed::{add_strokes, generate_arrows, generate_bricks, turn_bricks};
 use applied_server::site::{ServerOptions, start};
 use applied_server::store::{BoardSummary, replace_bricks};
 use rusqlite::Connection;
@@ -30,7 +30,7 @@ fn main() -> ExitCode {
         Some("serve") => options(&args[1..]).and_then(serve),
         Some("seed") => options(&args[1..]).and_then(seed),
         Some("gallery") => options(&args[1..]).and_then(gallery),
-        _ => Err("Usage: applied-server serve --db <file> [--port <n>] [--static <dir>] | seed --db <file> (--count <n> [--arrows <n>] [--strokes <n>] [--seed <n>] | --kind diagrams) | gallery --db <file>".into()),
+        _ => Err("Usage: applied-server serve --db <file> [--port <n>] [--static <dir>] | seed --db <file> (--count <n> [--arrows <n>] [--strokes <n>] [--turned <percent>] [--seed <n>] | --kind diagrams) | gallery --db <file>".into()),
     };
 
     match result {
@@ -199,10 +199,13 @@ fn random_board(options: &HashMap<String, String>) -> Result<(Bricks, Vec<ArrowF
     // Strokes only when asked for (docs/specs/pencil.md), after the bricks, so a seed's bricks
     // and arrows stay the same
     let strokes = usize::try_from(number(options, "strokes", Some(0))?)?;
+    // Turned bricks only when asked for, a share in percent (docs/specs/rotation.md), drawn last
+    let turned = usize::try_from(number(options, "turned", Some(0))?)?;
     let started = std::time::Instant::now();
     let mut bricks = generate_bricks(count, seed);
     let arrows = generate_arrows(&bricks, arrows, seed);
     add_strokes(&mut bricks, count, strokes, seed);
+    turn_bricks(&mut bricks, turned, seed);
     println!(
         "generated in {:.0} ms",
         started.elapsed().as_secs_f64() * 1000.0

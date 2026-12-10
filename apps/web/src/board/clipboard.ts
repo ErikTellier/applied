@@ -27,7 +27,7 @@ import { fitBox, type Measure } from './text-layout.js';
 export const CLIPBOARD_TYPE = 'applied/bricks';
 
 /** The version of that document. */
-export const CLIPBOARD_VERSION = 5;
+export const CLIPBOARD_VERSION = 6;
 
 type Created = BrickEdit & { op: 'create' };
 type ArrowCreated = ArrowEdit & { op: 'create' };

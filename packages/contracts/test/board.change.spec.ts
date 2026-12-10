@@ -54,6 +54,7 @@ describe('parseChanges', () => {
           points: '',
           order: ORDER_TOP,
           groups: [],
+          angle: 0,
         },
       },
       { op: 'update', id: 7, fields: { width: 2047, text: '' } },
