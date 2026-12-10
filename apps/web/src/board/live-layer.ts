@@ -16,7 +16,9 @@ import { groupsAt, textAt, type GroupBlock, type TextBlock } from './chunk-load.
 import {
   ANGLE_FLOAT,
   chunkKey,
+  FILL_INDEX_MASK,
   FILL_OFFSET,
+  LOCKED_FILL_SHIFT,
   INSTANCE_BYTES,
   letteringAt,
   shapeAt,
@@ -194,7 +196,7 @@ export class LiveLayer {
         y: chunk.cy * CHUNK_SIZE + (floats[at + 1] ?? 0),
         width: hidden?.chunk === chunk ? hidden.width : (floats[at + 2] ?? 0),
         height: hidden?.chunk === chunk ? hidden.height : (floats[at + 3] ?? 0),
-        fill: bytes[at * 4 + FILL_OFFSET] ?? 0,
+        fill: (bytes[at * 4 + FILL_OFFSET] ?? 0) & FILL_INDEX_MASK,
         color: bytes[at * 4 + FILL_OFFSET + 1] ?? 0,
         border,
         dashed: dashed === 1,
@@ -207,6 +209,7 @@ export class LiveLayer {
         order: chunk.order[index] ?? 0,
         groups: chunk.groups ? groupsAt(chunk.groups, index) : [],
         angle: floats[at + ANGLE_FLOAT] ?? 0,
+        locked: (bytes[at * 4 + FILL_OFFSET] ?? 0) >> LOCKED_FILL_SHIFT === 1,
       };
     }
 
@@ -513,7 +516,7 @@ export class LiveLayer {
     this.instances[at + 2] = fields.width;
     this.instances[at + 3] = fields.height;
     const bytes = new Uint8Array(this.instances.buffer, at * 4 + FILL_OFFSET, 4);
-    bytes[0] = fields.fill;
+    bytes[0] = fields.fill | (fields.locked ? 1 << LOCKED_FILL_SHIFT : 0);
     bytes[1] = fields.color;
     // A free text's or a frame's style holds a rectangle, its lettering says what it is, as in a
     // chunk; a stroke's says it is drawn apart

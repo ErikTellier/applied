@@ -333,6 +333,7 @@ export function connectArrow(
   anchorEnd(end, toBox.x, toBox.y, toBox.width, toBox.height, toSide, 0.5, toBox.shape);
 
   return {
+    locked: false,
     start,
     end: { brick: to, side: toSide, at: 0.5, x: end.x, y: end.y },
     width: ARROW_THIN,

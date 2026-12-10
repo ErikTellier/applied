@@ -289,7 +289,16 @@ type Gesture =
       lines?: SnapLines;
       guides: Guide[];
     }
-  | { kind: 'rect'; press: Point; moved: boolean; from: Point; to: Point; shift: boolean }
+  | {
+      kind: 'rect';
+      press: Point;
+      moved: boolean;
+      from: Point;
+      to: Point;
+      shift: boolean;
+      /** The locked object pressed (docs/specs/lock.md): selected alone by a click. */
+      locked?: string[];
+    }
   | {
       // An end of the arrow selected alone dragged (anchored where it is dropped, or free)
       kind: 'arrow-end';
@@ -443,6 +452,9 @@ export class Selection {
   // The group the selection is, and the version it was read at
   private soleAt = -1;
   private sole: number | undefined;
+  // Whether the selection holds a locked object, and the version it was read at
+  private lockedAt = -1;
+  private holdsLocked = false;
 
   constructor(
     private readonly source: HitSource,
@@ -499,7 +511,8 @@ export class Selection {
     if (
       scale < SQUARES_MIN_SCALE ||
       this.editing !== undefined ||
-      (kind !== 'none' && kind !== 'rotate')
+      (kind !== 'none' && kind !== 'rotate') ||
+      this.locked
     ) {
       return undefined;
     }
@@ -544,6 +557,59 @@ export class Selection {
       handle: { x: cx, y: box.minY - above },
       angle: 0,
     };
+  }
+
+  /** Whether the selection holds a locked object (docs/specs/lock.md): it then shows a grey
+   * frame and no handle. */
+  get locked(): boolean {
+    if (this.lockedAt !== this.version) {
+      this.lockedAt = this.version;
+      this.holdsLocked = [...this.selected].some((key) => this.isLocked(key));
+    }
+
+    return this.holdsLocked;
+  }
+
+  /**
+   * isLocked
+   *
+   * Args:    key: a brick's or an arrow's
+   * Returns: whether it is locked (docs/specs/lock.md)
+   */
+  isLocked(key: string): boolean {
+    return isArrowKey(key)
+      ? this.editor.arrowOf?.(key)?.locked === true
+      : this.editor.fieldsOf(key)?.locked === true;
+  }
+
+  /**
+   * toggleLock
+   *
+   * Returns: whether there was a selection to lock or unlock
+   * Purpose: the selection locked, all of it, when some of it is not; else unlocked
+   * (docs/specs/lock.md, Key functionality 1): one step of the history
+   */
+  toggleLock(): boolean {
+    this.close();
+    this.prune();
+    const keys = [...this.selected];
+
+    if (keys.length === 0) {
+      return false;
+    }
+
+    const lock = keys.some((key) => !this.isLocked(key));
+    this.editor.apply(
+      keys
+        .filter((key) => this.isLocked(key) !== lock)
+        .map((key): EditChange =>
+          isArrowKey(key)
+            ? { op: 'update', kind: 'arrow', id: arrowTarget(key), fields: { locked: lock } }
+            : { op: 'update', id: target(key), fields: { locked: lock } },
+        ),
+    );
+    this.changed();
+    return true;
   }
 
   /** The brick selected alone, whose handles are drawn, if any. */
@@ -664,6 +730,22 @@ export class Selection {
     let click: { keys: string[]; then: 'alone' | 'out' } | undefined;
     // The object pressed: the member's group at the scope, all its members
     const keys = this.unitKeys(hit);
+
+    // A locked object (docs/specs/lock.md): a drag from it draws a marquee, as on the empty
+    // board; a click selects it alone
+    if (keys.some((key) => this.isLocked(key))) {
+      this.gesture = {
+        kind: 'rect',
+        press: input.screen,
+        moved: false,
+        from: input.board,
+        to: input.board,
+        shift: false,
+        locked: keys,
+      };
+      this.setHovered(undefined);
+      return;
+    }
 
     if (this.selected.has(hit)) {
       click = { keys, then: input.shift ? 'out' : 'alone' };
@@ -874,7 +956,7 @@ export class Selection {
         const rect = rectOf(gesture.from, input.board);
         const met = [
           ...bricksWithin(this.source, rect).map((hit) => hit.key),
-          ...(this.editor.arrowsWithin?.(rect) ?? []),
+          ...(this.editor.arrowsWithin?.(rect) ?? []).filter((key) => !this.isLocked(key)),
         ];
         // A group met takes all its members (docs/specs/groups.md, functionality 2)
         const taken = new Set<string>();
@@ -882,12 +964,17 @@ export class Selection {
         for (const key of met) {
           if (!taken.has(key)) {
             for (const member of this.unitKeys(key)) {
-              taken.add(member);
+              if (!this.isLocked(member)) {
+                taken.add(member);
+              }
             }
           }
         }
 
         this.add([...taken]);
+      } else if (gesture.locked) {
+        this.selected.clear();
+        this.add(gesture.locked);
       } else if (!gesture.shift) {
         this.selected.clear();
       }
@@ -999,17 +1086,26 @@ export class Selection {
       return false;
     }
 
-    // A frame deleted deletes what lies inside it (docs/specs/frames.md, Key functionality 6)
-    const contents = this.contentsOf(this.selected);
+    // A frame deleted deletes what lies inside it (docs/specs/frames.md, Key functionality 6); a
+    // locked object is skipped (docs/specs/lock.md), and stays selected
+    const free = [...this.selected].filter((key) => !this.isLocked(key));
+
+    if (free.length === 0) {
+      return false;
+    }
+
+    const contents = this.contentsOf(free);
 
     this.editor.apply(
-      [...this.selected, ...contents.bricks, ...contents.arrows].map((selected): EditChange =>
-        isArrowKey(selected)
-          ? { op: 'delete', kind: 'arrow', id: arrowTarget(selected) }
-          : { op: 'delete', id: target(selected) },
-      ),
+      [...free, ...contents.bricks, ...contents.arrows]
+        .filter((key) => !this.isLocked(key))
+        .map((selected): EditChange =>
+          isArrowKey(selected)
+            ? { op: 'delete', kind: 'arrow', id: arrowTarget(selected) }
+            : { op: 'delete', id: target(selected) },
+        ),
     );
-    this.selected.clear();
+    free.forEach((key) => this.selected.delete(key));
     this.changed();
     return true;
   }
@@ -1026,8 +1122,12 @@ export class Selection {
       this.close();
     }
 
-    // A stroke has no text (docs/specs/pencil.md)
-    if (!isArrowKey(key) && this.editor.fieldsOf(key)?.shape === SHAPE_STROKE) {
+    // A stroke has no text (docs/specs/pencil.md); a locked object's is not edited
+    // (docs/specs/lock.md)
+    if (
+      (!isArrowKey(key) && this.editor.fieldsOf(key)?.shape === SHAPE_STROKE) ||
+      this.isLocked(key)
+    ) {
       return false;
     }
 
@@ -1406,6 +1506,7 @@ export class Selection {
     if (
       key === undefined ||
       !fields ||
+      fields.locked ||
       input.scale < SQUARES_MIN_SCALE ||
       this.editing !== undefined
     ) {
@@ -1626,7 +1727,7 @@ export class Selection {
     const key = this.alone;
     const arrow = key !== undefined && isArrowKey(key) ? this.editor.arrowRoute?.(key) : undefined;
 
-    if (key === undefined || !arrow || arrow.count < 2) {
+    if (key === undefined || !arrow || arrow.count < 2 || arrow.fields.locked) {
       return undefined;
     }
 
@@ -1787,7 +1888,7 @@ export class Selection {
     for (const key of [...this.selected, ...contents]) {
       const arrow = isArrowKey(key) ? this.editor.arrowRoute?.(key) : undefined;
 
-      if (arrow) {
+      if (arrow && !arrow.fields.locked) {
         arrows.set(key, { fields: arrow.fields });
       }
     }
@@ -1807,7 +1908,7 @@ export class Selection {
     for (const key of [...this.selected, ...contents.bricks]) {
       const fields = this.editor.fieldsOf(key);
 
-      if (fields) {
+      if (fields && !fields.locked) {
         starts.set(key, { x: fields.x, y: fields.y });
       }
     }
@@ -1974,7 +2075,7 @@ export class Selection {
    * Returns: the handle of the group selected's frame within reach of the pointer, and the frame
    */
   groupHandleAt(input: PointerInput): { handle: Handle; start: Rect } | undefined {
-    if (input.scale < SQUARES_MIN_SCALE || this.editing !== undefined) {
+    if (input.scale < SQUARES_MIN_SCALE || this.editing !== undefined || this.locked) {
       return undefined;
     }
 

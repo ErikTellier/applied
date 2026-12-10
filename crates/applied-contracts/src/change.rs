@@ -51,6 +51,8 @@ pub struct BrickFields {
     pub order: Option<u32>,
     pub groups: Vec<u32>,
     pub angle: f64,
+    /// Whether it is locked (docs/specs/lock.md).
+    pub locked: bool,
 }
 
 /// brick_rule
@@ -143,6 +145,7 @@ pub struct BrickPatch {
     pub order: Option<u32>,
     pub groups: Option<Vec<u32>>,
     pub angle: Option<f64>,
+    pub locked: Option<bool>,
 }
 
 /// BrickRef
@@ -174,6 +177,7 @@ pub struct ArrowPatch {
     pub label_at: Option<f64>,
     pub color: Option<u8>,
     pub groups: Option<Vec<u32>>,
+    pub locked: Option<bool>,
 }
 
 /// BoardChange
@@ -288,7 +292,7 @@ fn parse_change(change: &Value, path: &str) -> Checked<BoardChange> {
     }
 }
 
-const BRICK_FIELDS: [&str; 17] = [
+const BRICK_FIELDS: [&str; 18] = [
     "x",
     "y",
     "width",
@@ -306,6 +310,7 @@ const BRICK_FIELDS: [&str; 17] = [
     "order",
     "groups",
     "angle",
+    "locked",
 ];
 
 // The brick fields present, checked in their order, after the keys are checked; `all` when every
@@ -333,7 +338,8 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             // centred (docs/specs/free-text.md)
             // A create without points is not a stroke (docs/specs/pencil.md); one without an
             // order goes on top (docs/specs/stacking-order.md); one without groups is in none;
-            // one without an angle is not turned (docs/specs/rotation.md)
+            // one without an angle is not turned (docs/specs/rotation.md); one without the flag is
+            // not locked (docs/specs/lock.md)
             if all
                 && ![
                     "shape",
@@ -344,6 +350,7 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
                     "order",
                     "groups",
                     "angle",
+                    "locked",
                 ]
                 .contains(&name)
             {
@@ -374,6 +381,7 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             "points" => patch.points = Some(points_value(field, &at)?),
             "order" => patch.order = Some(order_value(field, &at)?),
             "angle" => patch.angle = Some(angle_value(field, &at)?),
+            "locked" => patch.locked = Some(boolean(field, &at)?),
             _ => patch.groups = Some(groups_value(field, &at)?),
         }
     }
@@ -405,6 +413,7 @@ fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
         order: patch.order,
         groups: patch.groups.unwrap_or_default(),
         angle: patch.angle.unwrap_or_default(),
+        locked: patch.locked.unwrap_or_default(),
     };
 
     match brick_rule(&brick, None) {
@@ -487,6 +496,8 @@ fn parse_arrow_change(change: &Map<String, Value>, path: &str) -> Checked<BoardC
                     color: patch.color.unwrap_or_default(),
                     // A create without groups is in none (docs/specs/groups.md)
                     groups: patch.groups.unwrap_or_default(),
+                    // A create without the flag is not locked (docs/specs/lock.md)
+                    locked: patch.locked.unwrap_or_default(),
                 },
             })
         }
@@ -508,7 +519,7 @@ fn parse_arrow_change(change: &Map<String, Value>, path: &str) -> Checked<BoardC
     }
 }
 
-const ARROW_FIELDS: [&str; 14] = [
+const ARROW_FIELDS: [&str; 15] = [
     "start",
     "end",
     "width",
@@ -523,11 +534,12 @@ const ARROW_FIELDS: [&str; 14] = [
     "labelAt",
     "color",
     "groups",
+    "locked",
 ];
 
 // The fields an arrow's create may leave out; "heads", a head's bit at each end, is what a page
 // opened before the heads' kinds still sends
-const ARROW_OPTIONAL: [&str; 9] = [
+const ARROW_OPTIONAL: [&str; 10] = [
     "heads",
     "startHead",
     "endHead",
@@ -537,6 +549,7 @@ const ARROW_OPTIONAL: [&str; 9] = [
     "labelAt",
     "color",
     "groups",
+    "locked",
 ];
 
 fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPatch> {
@@ -596,6 +609,7 @@ fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPa
                 patch.color = Some(integer(received, &at, BRICK_COLORS.len() as u8 - 1)?);
             }
             "groups" => patch.groups = Some(groups_value(received, &at)?),
+            "locked" => patch.locked = Some(boolean(received, &at)?),
             "labelAt" => {
                 patch.label_at = match received.as_f64() {
                     Some(place) if (0.0..=1.0).contains(&place) => Some(place),

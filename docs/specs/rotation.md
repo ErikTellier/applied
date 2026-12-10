@@ -1,6 +1,6 @@
 # Rotation: objects turned by a handle, their text with them
 
-- **Status:** Approved
+- **Status:** Built (see As built)
 - **Depends on:**
   - the bricks' shader and text layout (`docs/specs/brick.md`, `docs/specs/html-texts.md`, done):
     a brick, its outline and its text are drawn turned about its centre;

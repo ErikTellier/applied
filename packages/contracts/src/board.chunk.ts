@@ -58,7 +58,13 @@ import {
 export const CHUNK_MAGIC = 'BRK1';
 
 /** The version of the format this codec reads and writes. */
-export const CHUNK_VERSION = 12;
+export const CHUNK_VERSION = 13;
+
+/**
+ * The version before the locks (docs/specs/lock.md): the same layout, its paint's bit 6 always 0,
+ * so it is read as bricks unlocked.
+ */
+export const CHUNK_VERSION_BEFORE_LOCKS = 12;
 
 /**
  * The version before the angles (docs/specs/rotation.md): no angles after the groups, read as
@@ -158,6 +164,7 @@ const CELL_MASK = 0xffff;
 const FILL_MASK = 0b111;
 const COLOR_SHIFT = 3;
 const COLOR_MASK = 0b111;
+const LOCKED_BIT = 6;
 
 // The bits of `style`
 const BORDER_MASK = 0b11;
@@ -233,14 +240,19 @@ export function chunkOf(x: number, y: number): { cx: number; cy: number } {
 /**
  * paintOf, paintParts
  *
- * Usage:  a brick's fill and colour packed in one byte, the chunk's `fill` column, and back.
+ * Usage:  a brick's fill and colour packed in one byte, the chunk's `fill` column, and back; bit
+ *         6 marks a locked brick (docs/specs/lock.md).
  */
-export function paintOf(fill: number, color: number): number {
-  return (fill & FILL_MASK) | ((color & COLOR_MASK) << COLOR_SHIFT);
+export function paintOf(fill: number, color: number, locked = 0): number {
+  return (fill & FILL_MASK) | ((color & COLOR_MASK) << COLOR_SHIFT) | ((locked & 1) << LOCKED_BIT);
 }
 
-export function paintParts(paint: number): { fill: number; color: number } {
-  return { fill: paint & FILL_MASK, color: (paint >>> COLOR_SHIFT) & COLOR_MASK };
+export function paintParts(paint: number): { fill: number; color: number; locked: number } {
+  return {
+    fill: paint & FILL_MASK,
+    color: (paint >>> COLOR_SHIFT) & COLOR_MASK,
+    locked: (paint >>> LOCKED_BIT) & 1,
+  };
 }
 
 /**
@@ -472,6 +484,7 @@ export function encodeChunk(
     const align = at(bricks.align, i);
     const shape = at(bricks.shape, i);
     const handSized = at(bricks.handSized, i);
+    const locked = at(bricks.locked, i);
 
     if (
       fill >= BRICK_FILLS.length ||
@@ -486,7 +499,7 @@ export function encodeChunk(
       throw new RangeError(`Brick ${String(i)}: no such text size or alignment.`);
     }
 
-    if (shape > MAX_SHAPE || handSized > 1) {
+    if (shape > MAX_SHAPE || handSized > 1 || locked > 1) {
       throw new RangeError(`Brick ${String(i)}: no such shape or hand-sized flag.`);
     }
 
@@ -495,7 +508,7 @@ export function encodeChunk(
     chunk.cell[i] = (y >>> CELL_BITS) * CHUNK_CELLS + (x >>> CELL_BITS);
     chunk.width[i] = side(at(bricks.width, i), i);
     chunk.height[i] = side(at(bricks.height, i), i);
-    chunk.fill[i] = paintOf(fill, color);
+    chunk.fill[i] = paintOf(fill, color, locked);
     // A free text's or a frame's style holds a rectangle (the shape's two bits are full): its
     // lettering says what it is; a stroke's says it is drawn apart
     const { free, frame, apart, bits } = shapeBytes(shape);
@@ -553,7 +566,7 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
   const version = header.getUint32(VERSION_OFFSET, true);
 
-  const angled = version === CHUNK_VERSION;
+  const angled = version === CHUNK_VERSION || version === CHUNK_VERSION_BEFORE_LOCKS;
   const grouped = angled || version === CHUNK_VERSION_BEFORE_ANGLES;
   const ordered = grouped || version === CHUNK_VERSION_BEFORE_GROUPS;
   const pointed = ordered || version === CHUNK_VERSION_BEFORE_ORDER;
@@ -653,9 +666,10 @@ export function chunkBricks(chunk: Chunk): Bricks {
       originY + Math.floor(cell / CHUNK_CELLS) * CELL_SIZE + at(chunk.y, i) * CHUNK_STEP;
     bricks.width[i] = at(chunk.width, i) * CHUNK_STEP;
     bricks.height[i] = at(chunk.height, i) * CHUNK_STEP;
-    const { fill, color } = paintParts(at(chunk.fill, i));
+    const { fill, color, locked } = paintParts(at(chunk.fill, i));
     bricks.fill[i] = fill;
     bricks.color[i] = color;
+    bricks.locked[i] = locked;
     bricks.border[i] = border;
     bricks.dashed[i] = dashed;
     bricks.textSize[i] = textSize;
@@ -831,7 +845,7 @@ function columns(
         ? new Uint32Array(buffer, orderAt + (count * 2 + 1) * 4, groupLength)
         : new Uint32Array(0),
     angle:
-      version === CHUNK_VERSION
+      version >= CHUNK_VERSION_BEFORE_LOCKS
         ? new Uint16Array(buffer, orderAt + (count * 2 + 1 + groupLength) * 4, count)
         : new Uint16Array(count),
   };

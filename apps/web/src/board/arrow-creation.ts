@@ -235,6 +235,7 @@ export class ArrowCreation {
     );
 
     return {
+      locked: false,
       start: gesture?.start ?? this.endAt(undefined, input),
       end: this.endAt(met, input),
       width: ARROW_THIN,

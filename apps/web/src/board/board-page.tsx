@@ -203,6 +203,10 @@ function ShellOverBoard({ engine }: { engine: BoardEngine }): ReactElement {
             engine.duplicate();
             keyboardBack();
           }}
+          onLock={() => {
+            engine.toggleLock();
+            keyboardBack();
+          }}
           onDelete={() => {
             engine.removeSelected();
             keyboardBack();

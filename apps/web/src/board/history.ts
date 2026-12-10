@@ -78,6 +78,8 @@ const FIELDS: readonly (keyof BrickFields)[] = [
   'groups',
   // The angle (docs/specs/rotation.md): a turn undone as any other change
   'angle',
+  // The lock (docs/specs/lock.md): a lock undone as any other change
+  'locked',
 ];
 
 const ARROW_FIELDS: readonly (keyof PageArrow)[] = [
@@ -94,6 +96,7 @@ const ARROW_FIELDS: readonly (keyof PageArrow)[] = [
   'labelAt',
   'color',
   'groups',
+  'locked',
 ];
 
 const isArrow = (state: State): state is PageArrow => 'start' in state;

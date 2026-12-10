@@ -27,7 +27,11 @@ use crate::numbers::js_round;
 pub const CHUNK_MAGIC: &[u8; 4] = b"BRK1";
 
 /// The version of the format.
-pub const CHUNK_VERSION: u32 = 12;
+pub const CHUNK_VERSION: u32 = 13;
+
+/// The version before the locks (docs/specs/lock.md): the same layout, its paint's bit 6 always 0,
+/// so it is read as bricks unlocked.
+pub const CHUNK_VERSION_BEFORE_LOCKS: u32 = 12;
 
 /// The version before the angles (docs/specs/rotation.md): no angles after the groups, read as
 /// bricks not turned.
@@ -128,9 +132,10 @@ pub fn cell_of(v: f64) -> i64 {
 /// paint_of
 ///
 /// Args:    fill, color: a brick's indices in BRICK_FILLS and BRICK_COLORS
-/// Returns: them packed in the chunk's `fill` byte: the fill in bits 0–2, the colour in bits 3–5
-pub fn paint_of(fill: u8, color: u8) -> u8 {
-    (fill & 0b111) | ((color & 0b111) << 3)
+/// Returns: them packed in the chunk's `fill` byte: the fill in bits 0–2, the colour in bits 3–5,
+/// bit 6 set for a locked brick (docs/specs/lock.md)
+pub fn paint_of(fill: u8, color: u8, locked: u8) -> u8 {
+    (fill & 0b111) | ((color & 0b111) << 3) | ((locked & 1) << 6)
 }
 
 /// style_of
@@ -286,7 +291,7 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
             side(f64::from(bricks.height[i]), i)?,
         );
         out[narrow(0) + i] = ((y >> CELL_BITS) * CHUNK_CELLS as u32 + (x >> CELL_BITS)) as u8;
-        out[narrow(1) + i] = paint_of(fill, color);
+        out[narrow(1) + i] = paint_of(fill, color, bricks.locked[i]);
         // A free text's or a frame's style holds a rectangle (the shape's two bits are full): its
         // lettering byte says what it is; a stroke's says it is drawn apart
         let free = shape == SHAPE_TEXT;
@@ -364,7 +369,7 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
 
     let version = get_u32(bytes, 4);
 
-    let angled = version == CHUNK_VERSION;
+    let angled = version == CHUNK_VERSION || version == CHUNK_VERSION_BEFORE_LOCKS;
     let grouped = angled || version == CHUNK_VERSION_BEFORE_ANGLES;
     let ordered = grouped || version == CHUNK_VERSION_BEFORE_GROUPS;
     let pointed = ordered || version == CHUNK_VERSION_BEFORE_ORDER;
@@ -471,6 +476,7 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         let paint = bytes[narrow(1) + i];
         bricks.fill.push(paint & 0b111);
         bricks.color.push((paint >> 3) & 0b111);
+        bricks.locked.push((paint >> 6) & 1);
         bricks.border.push(style & 0b11);
         bricks.dashed.push((style >> 2) & 1);
         if lettered {
@@ -606,6 +612,7 @@ mod tests {
             order: 2,
             groups: vec![3, 90],
             angle: 12_288,
+            locked: 1,
         });
         bricks.push(&Brick {
             x: 32767.5,
@@ -625,6 +632,7 @@ mod tests {
             order: 6,
             groups: Vec::new(),
             angle: 0,
+            locked: 0,
         });
         bricks.push(&Brick {
             x: 5000.0,
@@ -682,7 +690,7 @@ mod tests {
 
         bytes.extend_from_slice(&0u32.to_le_bytes());
         bytes.extend_from_slice(&2u32.to_le_bytes());
-        bytes.extend_from_slice(&[0, paint_of(1, 2), style_of(1, 0, 2, 1, 0)]);
+        bytes.extend_from_slice(&[0, paint_of(1, 2, 0), style_of(1, 0, 2, 1, 0)]);
         bytes.extend_from_slice(b"Hi");
         let chunk = decode_chunk(&bytes).unwrap();
         assert_eq!(chunk.ids, vec![5]);

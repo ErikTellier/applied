@@ -69,6 +69,13 @@ import { GUIDE_COLOR, type Guide } from './snap.js';
 // The design's colours
 const SELECTED: Rgba = { color: 0x2563eb, alpha: 1 };
 const HALO: Rgba = { color: 0xbfd3fb, alpha: 1 };
+// A locked object's frame and its padlock (docs/specs/lock.md): grey, as nothing can be done to it
+const LOCKED: Rgba = { color: 0x9ca3af, alpha: 1 };
+// The padlock shown at a locked object's top-right corner while the pointer is over it: its
+// body's width and height and its shackle's height, in CSS pixels
+const PADLOCK_W_PX = 10;
+const PADLOCK_H_PX = 8;
+const SHACKLE_PX = 4;
 // A group's outline (docs/specs/groups.md): dashed, in the accent; lighter while inside it
 const GROUP_LINE: Rgba = { color: SELECTED.color, alpha: 0.9 };
 const GROUP_INSIDE: Rgba = { color: SELECTED.color, alpha: 0.35 };
@@ -238,8 +245,9 @@ export class SelectionOverlay {
       );
     }
 
-    // Each brick's frame, and the frame holding them all
+    // Each brick's frame, and the frame holding them all; grey for a locked selection
     const frames = this.frames;
+    const frameColor = selection.locked ? LOCKED : SELECTED;
     frames.begin();
     let minX = Infinity;
     let minY = Infinity;
@@ -257,7 +265,7 @@ export class SelectionOverlay {
       // Its frame turned with it (docs/specs/rotation.md); the common one holds the turned boxes
       const rect = screenRect(fields);
       const frame = frameOutline(rect, ratio);
-      frames.rounded(frame.box, frame.radius, frame.line, SELECTED, NONE, fields.angle);
+      frames.rounded(frame.box, frame.radius, frame.line, frameColor, NONE, fields.angle);
       alone = rect;
       const turned = turnedBox(fields);
       const topLeft = boardToScreen(view, viewport, { x: turned.minX, y: turned.minY });
@@ -270,10 +278,10 @@ export class SelectionOverlay {
     if (frames.size > 1) {
       const rect = { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
       const frame = frameOutline(rect, ratio);
-      frames.rounded(frame.box, frame.radius, frame.line, SELECTED, NONE);
+      frames.rounded(frame.box, frame.radius, frame.line, frameColor, NONE);
 
       // A group selected alone: the handles of its frame (docs/specs/groups.md, functionality 4)
-      if (detailed && selection.group !== undefined && !selection.busy) {
+      if (detailed && selection.group !== undefined && !selection.busy && !selection.locked) {
         this.drawHandles(rect);
       }
     }
@@ -301,15 +309,24 @@ export class SelectionOverlay {
       const rect = screenRect(hovered);
       const halo = haloOutline(rect, brickRadius(rect, view.scale, hovered.shape), ratio);
       haloShape(shapes, halo, hovered.shape, hovered.angle);
+
+      // A locked brick: a padlock at its top-right corner (docs/specs/lock.md)
+      if (hovered.locked) {
+        const turned = turnedBox(hovered);
+        this.padlock(boardToScreen(view, viewport, { x: turned.maxX, y: turned.minY }));
+      }
     }
 
     // A brick selected alone: its handles and its size, under the box that holds it turned
     const single = selection.alone === undefined ? undefined : bricks.fieldsOf(selection.alone);
 
     if (single && frames.size === 1 && alone && detailed) {
-      this.drawHandles(alone, single.angle);
-      const bottom = boardToScreen(view, viewport, { x: 0, y: turnedBox(single).maxY }).y;
-      this.sizeLabel(single, alone.x + alone.width / 2, bottom);
+      // A locked one has neither (docs/specs/lock.md)
+      if (!single.locked) {
+        this.drawHandles(alone, single.angle);
+        const bottom = boardToScreen(view, viewport, { x: 0, y: turnedBox(single).maxY }).y;
+        this.sizeLabel(single, alone.x + alone.width / 2, bottom);
+      }
     }
 
     // The rotation handle (docs/specs/rotation.md): a disc above the frame's top middle, a line
@@ -418,7 +435,12 @@ export class SelectionOverlay {
 
         if (arrow) {
           const label = bricks.labelOf?.(key);
-          this.drawArrow(arrow.route, arrow.count, arrow.fields, view, viewport, label);
+
+          // A locked arrow shows no grip (docs/specs/lock.md)
+          if (!arrow.fields.locked) {
+            this.drawArrow(arrow.route, arrow.count, arrow.fields, view, viewport, label);
+          }
+
           this.drawLabelBox(label, view, viewport);
         }
       }
@@ -573,6 +595,40 @@ export class SelectionOverlay {
   }
 
   // An arrow selected: a disc at each end, filled when anchored, white when free
+  // A padlock whose body's top-right corner is at a point of the screen, a little inside it
+  private padlock(corner: { x: number; y: number }): void {
+    const ratio = this.ratio;
+    const x1 = (corner.x - 4) * ratio;
+    const y0 = (corner.y + 4) * ratio;
+    const x0 = x1 - PADLOCK_W_PX * ratio;
+    const top = y0 + SHACKLE_PX * ratio;
+    const line = lineWidth(FRAME_LINE_PX, ratio);
+    const inset = 2.5 * ratio;
+    const stroke = this.stroke;
+    // The shackle: two posts and their top, as segments
+    const sides: [number, number, number, number][] = [
+      [x0 + inset, top, x0 + inset, y0],
+      [x0 + inset, y0, x1 - inset, y0],
+      [x1 - inset, y0, x1 - inset, top],
+    ];
+
+    for (const [ax, ay, bx, by] of sides) {
+      stroke[0] = ax;
+      stroke[1] = ay;
+      stroke[2] = bx;
+      stroke[3] = by;
+      this.shapes.segment(stroke, line, LOCKED);
+    }
+
+    this.shapes.rounded(
+      { x0, y0: top, x1, y1: top + PADLOCK_H_PX * ratio },
+      1.5 * ratio,
+      line,
+      LOCKED,
+      LOCKED,
+    );
+  }
+
   private drawArrow(
     route: Float64Array,
     count: number,

@@ -56,6 +56,7 @@ export const brick = (
   order: ORDER_TOP,
   groups: [],
   angle: 0,
+  locked: false,
 });
 
 // A corner left of the board, as far from it as the board is wide at most, where nothing lies
@@ -106,9 +107,13 @@ export async function remove(page: Page, ids: number[]): Promise<void> {
       return stats.chunks > 0 && stats.loadedChunks === stats.chunks;
     })
     .toBe(true);
+  // Unlocked first: the server refuses to delete a locked brick (docs/specs/lock.md)
   await page.evaluate(
     (gone) => {
-      (window as unknown as Hooks).__board?.apply(gone.map((id) => ({ op: 'delete', id })));
+      (window as unknown as Hooks).__board?.apply([
+        ...gone.map((id) => ({ op: 'update', id, fields: { locked: false } })),
+        ...gone.map((id) => ({ op: 'delete', id })),
+      ]);
     },
     left.map((row) => row.id),
   );

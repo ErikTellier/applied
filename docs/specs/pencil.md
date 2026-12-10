@@ -1,6 +1,6 @@
 # Pencil: freehand strokes, smoothed and tapered
 
-- **Status:** Approved
+- **Status:** Built (see As built)
 - **Depends on:**
   - the brick, its chunks and its changes (`docs/specs/brick.md`, done): a stroke is a brick of a
     new shape, its points a new column;

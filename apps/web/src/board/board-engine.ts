@@ -20,6 +20,7 @@ import {
 import { toBase64 } from '@applied/contracts/stroke';
 import { attachControls, type Ink, type KeyInput } from './board-controls.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
+import { keyOf } from './live-layer.js';
 import { BoardRenderer, boundsOf, type RenderStats } from './board-renderer.js';
 import {
   fitRect,
@@ -52,7 +53,7 @@ import {
   inspectorStateOf,
   type GroupingState,
 } from './inspector-state.js';
-import { arrowTarget, isArrowKey } from './arrows.js';
+import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
 import {
   droppedPlace,
   handleCentre,
@@ -173,6 +174,8 @@ export interface BoardEngine {
   /** Ctrl+G and Ctrl+Shift+G (docs/specs/groups.md). */
   group: () => void;
   ungroup: () => void;
+  /** Ctrl+Shift+L and the inspector's padlock (docs/specs/lock.md). */
+  toggleLock: () => void;
   removeSelected: () => void;
   undo: () => void;
   redo: () => void;
@@ -294,12 +297,22 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
             pickedArrows().map((arrow) => arrow.fields),
           )
         : arrowInspectorStateOf(pickedArrows().map((arrow) => arrow.fields));
-    inspector.set(shown && { ...shown, ...grouping(bricks) });
+    inspector.set(
+      shown && {
+        ...shown,
+        ...grouping(bricks),
+        ...(selection.locked ? { locked: true } : {}),
+      },
+    );
   };
 
   // What the inspector shows of groups: Ungroup and the count of what it holds for a group,
   // Group for several objects, nothing otherwise
   const grouping = (bricks: Picked[]): GroupingState => {
+    if (selection.locked) {
+      return {};
+    }
+
     if (selection.group !== undefined) {
       const strokes = bricks.filter((brick) => brick.fields.shape === SHAPE_STROKE).length;
       const arrows = [...selection.selected].filter((key) => isArrowKey(key)).length;
@@ -334,7 +347,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // Ctrl+G: the objects selected made one group, below the groups the selection is inside, one
   // step; the selection then that group. Waits for an id when none is reserved yet
   const group = (): void => {
-    if (shell.get().tool !== 'select' || selection.busy) {
+    // A locked object's groups are not changed (docs/specs/lock.md)
+    if (shell.get().tool !== 'select' || selection.busy || selection.locked) {
       return;
     }
 
@@ -372,7 +386,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // Ctrl+Shift+G: the groups selected undone, what each held selected, one step
   const ungroup = (): void => {
-    if (shell.get().tool !== 'select' || selection.busy) {
+    if (shell.get().tool !== 'select' || selection.busy || selection.locked) {
       return;
     }
 
@@ -396,8 +410,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   // Copies made with new groups: the groups copied given ids of their own, so the copies are not
-  // members of the originals' (docs/specs/groups.md); without enough ids reserved, in none
-  const freshGroups = <T extends EditChange & { op: 'create' }>(made: T[]): T[] => {
+  // members of the originals' (docs/specs/groups.md); without enough ids reserved, in none. A copy
+  // is never locked (docs/specs/lock.md)
+  const freshGroups = <T extends EditChange & { op: 'create' }>(copies: T[]): T[] => {
+    const made = copies.map((change) =>
+      'kind' in change
+        ? { ...change, arrow: { ...change.arrow, locked: false } }
+        : { ...change, brick: { ...change.brick, locked: false } },
+    );
     const paths = made.map((change) => ('kind' in change ? change.arrow : change.brick).groups);
     const old = new Set(paths.flat());
 
@@ -708,6 +728,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           op: 'create' as const,
           ref: nextRef(),
           brick: {
+            locked: false,
             x: stroke.x,
             y: stroke.y,
             width: stroke.width,
@@ -924,9 +945,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return;
     }
 
+    // A change to a locked object, other than its lock or its order, is skipped: the server would
+    // refuse it (docs/specs/lock.md)
+    const allowed = reverted.changes.filter((change) => !lockedOut(change));
+
     try {
-      if (reverted.changes.length > 0) {
-        editor.apply(reverted.changes);
+      if (allowed.length > 0) {
+        editor.apply(allowed);
       }
     } catch {
       // Refused (out of the board's extent): nothing changed
@@ -936,6 +961,47 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     selection.selectOnly(
       reverted.keys.filter((key) => editor.fieldsOf(key) ?? editor.arrowOf(key)),
     );
+  };
+
+  // Whether a change would touch a locked object in a way the server refuses: anything but its
+  // lock and its order
+  const lockedOut = (change: EditChange): boolean => {
+    if (change.op === 'create') {
+      return false;
+    }
+
+    const arrow = 'kind' in change;
+    const key =
+      typeof change.id === 'number'
+        ? arrow
+          ? arrowKeyOf(change.id)
+          : keyOf(change.id)
+        : change.id;
+    const now = arrow ? editor.arrowOf(key) : editor.fieldsOf(key);
+
+    if (now?.locked !== true || change.op === 'delete') {
+      return now?.locked === true;
+    }
+
+    // A change may carry fields whole: only those whose value differs count
+    const fields = now as unknown as Record<string, unknown>;
+
+    return Object.entries(change.fields).some(
+      ([name, value]) =>
+        name !== 'locked' &&
+        name !== 'order' &&
+        JSON.stringify(value) !== JSON.stringify(fields[name]),
+    );
+  };
+
+  // Ctrl+Shift+L, or the inspector's padlock: the selection locked, or unlocked (docs/specs/lock.md)
+  const toggleLock = (): void => {
+    if (shell.get().tool !== 'select' || selection.busy) {
+      return;
+    }
+
+    selection.toggleLock();
+    refreshInspector();
   };
 
   // The bricks and arrows selected as the clipboard's text; nothing during a gesture or with none
@@ -1032,6 +1098,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
       if (up || down) {
         stack(up ? (pressed.shift ? 'front' : 'forward') : pressed.shift ? 'back' : 'backward');
+        return true;
+      }
+
+      // Ctrl+Shift+L: the selection locked or unlocked (docs/specs/lock.md)
+      if (pressed.shift && (letter === 'l' || pressed.code === 'KeyL')) {
+        toggleLock();
         return true;
       }
 
@@ -1287,6 +1359,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     stackable,
     group,
     ungroup,
+    toggleLock,
     removeSelected: () => {
       selection.deleteSelected();
     },

@@ -92,6 +92,8 @@ function chunkCase(name, cx, cy, count, seed, strokes = 0) {
   // One brick in three turned, never a frame (docs/specs/rotation.md)
   rows.forEach((row, i) => {
     row.angle = row.shape !== 5 && i % 3 === 2 ? (i * 977) % 65_536 : 0;
+    // One brick in five locked (docs/specs/lock.md)
+    row.locked = i % 5 === 4 ? 1 : 0;
   });
   // In drawing order: by order, then by id
   rows.sort((a, b) => a.order - b.order || a.id - b.id);
@@ -113,6 +115,7 @@ function chunkCase(name, cx, cy, count, seed, strokes = 0) {
       'color',
       'order',
       'angle',
+      'locked',
     ]) {
       bricks[key][i] = row[key];
     }
@@ -169,6 +172,7 @@ function arrowsCase(name, count, seed) {
     labelAt: Math.round(next() * 1000) / 1000,
     color: (i * 3) % 8,
     groups: i % 3 === 1 ? [7 + i, 2_147_483_647 - i].slice(0, 1 + (i % 2)) : [],
+    locked: i % 4 === 3,
   }));
   const ids = arrows.map((_, i) => 3 + i * 2);
 
@@ -244,6 +248,7 @@ const bodies = [
       { op: 'update', kind: 'arrow', id: 6, fields: { text: 'Non', labelAt: 1 } },
       { op: 'create', kind: 'arrow', ref: 'c', arrow: { ...arrow, color: 3 } },
       { op: 'update', kind: 'arrow', id: 7, fields: { color: 6 } },
+      { op: 'update', kind: 'arrow', id: 7, fields: { locked: true } },
       { op: 'update', kind: 'arrow', id: 4, fields: { end: { ...arrow.end, brick: null } } },
       {
         op: 'create',
@@ -328,6 +333,9 @@ const bodies = [
       { op: 'create', ref: 'a', brick: { ...brick, shape: 5, fill: 0, border: 0, angle: 0.25 } },
     ],
   },
+  update({ locked: true }),
+  update({ locked: 1 }),
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, locked: true } }] },
   { changes: [{ op: 'move', id: 1 }] },
   { changes: [{ op: 'create', ref: 'a', brick: { ...brick, text: undefined } }] },
   { changes: [{ op: 'create', ref: '', brick }] },

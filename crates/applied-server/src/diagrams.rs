@@ -398,6 +398,7 @@ impl Sheet {
         bricks.order.push(numbered_order(bricks.order.len()));
         bricks.groups.push(Vec::new());
         bricks.angle.push(0);
+        bricks.locked.push(0);
         self.containers.push(container);
 
         bricks.len() - 1
@@ -467,6 +468,7 @@ impl Sheet {
             label_at: link.label_at,
             color: link.color,
             groups: Vec::new(),
+            locked: false,
         });
     }
 

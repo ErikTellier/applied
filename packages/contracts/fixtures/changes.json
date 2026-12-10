@@ -285,6 +285,14 @@
         {
           "op": "update",
           "kind": "arrow",
+          "id": 7,
+          "fields": {
+            "locked": true
+          }
+        },
+        {
+          "op": "update",
+          "kind": "arrow",
           "id": 4,
           "fields": {
             "end": {
@@ -386,7 +394,8 @@
           "points": "",
           "order": -1,
           "groups": [],
-          "angle": 0
+          "angle": 0,
+          "locked": false
         }
       },
       {
@@ -409,7 +418,8 @@
           "points": "",
           "order": -1,
           "groups": [],
-          "angle": 0
+          "angle": 0,
+          "locked": false
         }
       },
       {
@@ -447,7 +457,8 @@
           "points": "",
           "order": -1,
           "groups": [],
-          "angle": 0
+          "angle": 0,
+          "locked": false
         }
       },
       {
@@ -478,7 +489,8 @@
           "points": "",
           "order": -1,
           "groups": [],
-          "angle": 0
+          "angle": 0,
+          "locked": false
         }
       },
       {
@@ -508,7 +520,8 @@
           "points": "",
           "order": -1,
           "groups": [],
-          "angle": 0
+          "angle": 0,
+          "locked": false
         }
       },
       {
@@ -540,7 +553,8 @@
           "points": "",
           "order": -1,
           "groups": [],
-          "angle": 0
+          "angle": 0,
+          "locked": false
         }
       },
       {
@@ -575,7 +589,8 @@
           "points": "AQIAAAAA//8zAIAAAP///wBAmQ==",
           "order": -1,
           "groups": [],
-          "angle": 0
+          "angle": 0,
+          "locked": false
         }
       },
       {
@@ -616,6 +631,7 @@
           "labelAt": 0.5,
           "color": 0,
           "groups": [],
+          "locked": false,
           "route": 0
         }
       },
@@ -658,6 +674,7 @@
           "labelAt": 0.3,
           "color": 0,
           "groups": [],
+          "locked": false,
           "route": 0
         }
       },
@@ -699,6 +716,7 @@
           "labelAt": 0.5,
           "color": 3,
           "groups": [],
+          "locked": false,
           "route": 0
         }
       },
@@ -708,6 +726,14 @@
         "id": 7,
         "fields": {
           "color": 6
+        }
+      },
+      {
+        "op": "update",
+        "kind": "arrow",
+        "id": 7,
+        "fields": {
+          "locked": true
         }
       },
       {
@@ -753,7 +779,8 @@
           "textSize": 1,
           "labelAt": 0.5,
           "color": 0,
-          "groups": []
+          "groups": [],
+          "locked": false
         }
       },
       {
@@ -785,6 +812,7 @@
           "labelAt": 0.5,
           "color": 0,
           "groups": [],
+          "locked": false,
           "route": 0
         }
       },
@@ -1142,7 +1170,8 @@
           "points": "",
           "order": -1,
           "groups": [],
-          "angle": 0
+          "angle": 0,
+          "locked": false
         }
       }
     ]
@@ -1550,7 +1579,8 @@
           "points": "",
           "order": 8,
           "groups": [],
-          "angle": 0
+          "angle": 0,
+          "locked": false
         }
       }
     ]
@@ -1711,7 +1741,8 @@
           "points": "",
           "order": -1,
           "groups": [9],
-          "angle": 0
+          "angle": 0,
+          "locked": false
         }
       }
     ]
@@ -1844,7 +1875,8 @@
           "points": "",
           "order": -1,
           "groups": [],
-          "angle": 0.125
+          "angle": 0.125,
+          "locked": false
         }
       }
     ]
@@ -1872,6 +1904,90 @@
       ]
     },
     "error": "0.brick: a frame is not turned"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "locked": true
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "locked": true
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "locked": 1
+          }
+        }
+      ]
+    },
+    "error": "0.fields.locked: not a boolean"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "locked": true
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "create",
+        "ref": "a",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 120,
+          "height": 60,
+          "fill": 2,
+          "border": 1,
+          "dashed": false,
+          "text": "Requête",
+          "textSize": 0,
+          "align": 0,
+          "shape": 0,
+          "color": 0,
+          "handSized": false,
+          "points": "",
+          "order": -1,
+          "groups": [],
+          "angle": 0,
+          "locked": true
+        }
+      }
+    ]
   },
   {
     "body": {

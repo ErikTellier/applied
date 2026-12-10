@@ -55,6 +55,7 @@ function chunk(cx: number, cy: number, orderBase: number, bricks: Row[]): BakedC
 }
 
 const fields = (x: number, y: number, text = '', width = 200, height = 100): BrickFields => ({
+  locked: false,
   x,
   y,
   width,

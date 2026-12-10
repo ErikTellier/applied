@@ -94,6 +94,7 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 order: number(&row["order"]) as u32,
                 groups: ids_of(&row["groups"]),
                 angle: number(&row["angle"]) as u16,
+                locked: small(&row["locked"]),
             });
         }
 
@@ -164,6 +165,7 @@ fn encodes_each_arrows_snapshot_to_the_bytes_recorded() {
                 label_at: number(&arrow["labelAt"]),
                 color: small(&arrow["color"]),
                 groups: ids_of(&arrow["groups"]),
+                locked: arrow["locked"].as_bool().unwrap(),
             })
             .collect();
 
@@ -204,6 +206,7 @@ fn change_json(change: &BoardChange) -> Value {
                 "order": brick.order.map_or(json!(-1), |order| json!(order)),
                 "groups": brick.groups,
                 "angle": json_number(brick.angle),
+                "locked": brick.locked,
             },
         }),
         BoardChange::UpdateBrick { id, fields } => {
@@ -233,6 +236,7 @@ fn change_json(change: &BoardChange) -> Value {
             put("order", fields.order.map(|v| json!(v)));
             put("groups", fields.groups.as_ref().map(|v| json!(v)));
             put("angle", fields.angle.map(json_number));
+            put("locked", fields.locked.map(|v| json!(v)));
 
             json!({ "op": "update", "id": id, "fields": patch })
         }
@@ -248,6 +252,7 @@ fn change_json(change: &BoardChange) -> Value {
                 "text": arrow.text, "textSize": arrow.text_size,
                 "labelAt": json_number(arrow.label_at), "color": arrow.color,
                 "groups": arrow.groups,
+                "locked": arrow.locked,
             },
         }),
         BoardChange::UpdateArrow { id, fields } => {
@@ -270,6 +275,7 @@ fn change_json(change: &BoardChange) -> Value {
             put("labelAt", fields.label_at.map(json_number));
             put("color", fields.color.map(|v| json!(v)));
             put("groups", fields.groups.as_ref().map(|v| json!(v)));
+            put("locked", fields.locked.map(|v| json!(v)));
 
             json!({ "op": "update", "kind": "arrow", "id": id, "fields": patch })
         }

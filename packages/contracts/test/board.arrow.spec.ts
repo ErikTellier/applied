@@ -38,6 +38,7 @@ const anchored: ArrowFields = {
   labelAt: 0.25,
   color: 6,
   groups: [4, 90],
+  locked: false,
 };
 
 const free: ArrowFields = {
@@ -54,6 +55,7 @@ const free: ArrowFields = {
   labelAt: LABEL_MIDDLE,
   color: 0,
   groups: [],
+  locked: true,
 };
 
 // The path of the error a batch throws, or undefined when it passes

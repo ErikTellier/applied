@@ -177,6 +177,23 @@ describe('chunk codec', () => {
     expect(Array.from(chunk.textOffsets)).toEqual([0, 2, 7]);
   });
 
+  it('keeps the locked bricks in their paint, and reads a chunk of version 12 unlocked', () => {
+    const bricks = bricksOf([ONE, ONE]);
+    bricks.locked[1] = 1;
+    bricks.fill[1] = 4;
+    bricks.color[1] = 7;
+    const buffer = encode(0, 0, bricks);
+    const back = chunkBricks(decodeChunk(buffer));
+
+    expect(Array.from(back.locked)).toEqual([0, 1]);
+    expect([back.fill[1], back.color[1]]).toEqual([4, 7]);
+
+    // Version 12 has the same layout, its bit never set
+    const v12 = encode(0, 0, bricksOf([ONE]));
+    new DataView(v12).setUint32(4, 12, true);
+    expect(Array.from(chunkBricks(decodeChunk(v12)).locked)).toEqual([0]);
+  });
+
   it("keeps the bricks' angles, and reads a chunk of version 11 as bricks not turned", () => {
     const bricks = bricksOf([ONE, ONE, ONE]);
     bricks.angle[0] = 16_384;
@@ -350,7 +367,7 @@ describe('lettering', () => {
     new DataView(buffer).setUint32(4, 7, true);
     const back = chunkBricks(decodeChunk(buffer));
 
-    expect(CHUNK_VERSION).toBe(12);
+    expect(CHUNK_VERSION).toBe(13);
     expect(Array.from(back.shape)).toEqual([SHAPE_TEXT]);
     expect(Array.from(back.textSize)).toEqual([6]);
     expect(Array.from(back.align)).toEqual([1]);

@@ -168,6 +168,9 @@ export interface ArrowInspectorState {
 export interface GroupingState {
   grouping?: 'group' | 'ungroup' | undefined;
   groupSummary?: string | undefined;
+  /** Whether the selection holds a locked object (docs/specs/lock.md): the look rows hidden,
+   * Unlock shown. */
+  locked?: boolean | undefined;
 }
 
 /** What the inspector card shows: for bricks, for arrows alone, or the Pencil's settings. */

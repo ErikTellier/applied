@@ -73,7 +73,8 @@ export const BRICK_STEP = CHUNK_STEP;
  * the board's top where it is applied), and the ids of the groups holding it, from the outermost to
  * the innermost (docs/specs/groups.md; none for a create without them), and how far it is turned
  * about its centre, in turns from 0 to 1, clockwise on the screen (docs/specs/rotation.md; 0 for a
- * create without one).
+ * create without one), and whether it is locked: no gesture moves, changes or deletes it
+ * (docs/specs/lock.md; unlocked for a create without the flag).
  */
 export interface BrickFields {
   x: number;
@@ -93,6 +94,7 @@ export interface BrickFields {
   order: number;
   groups: number[];
   angle: number;
+  locked: boolean;
 }
 
 /**
@@ -306,6 +308,13 @@ const FIELDS: { [K in keyof BrickFields]: (value: unknown, path: string) => Bric
     // Kept to its step, as a chunk holds it
     return angleOf(angleStep(value));
   },
+  locked: (value, path) => {
+    if (typeof value !== 'boolean') {
+      throw new ChangeError(path, 'not a boolean');
+    }
+
+    return value;
+  },
 };
 
 /**
@@ -437,6 +446,12 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
         continue;
       }
 
+      // A create without the flag is not locked (lock.md)
+      if (all && name === 'locked') {
+        fields.locked = false;
+        continue;
+      }
+
       if (all) {
         throw new ChangeError(`${path}.${name}`, 'missing');
       }
@@ -546,6 +561,7 @@ const ARROW_FIELDS = [
   'labelAt',
   'color',
   'groups',
+  'locked',
 ] as const;
 
 /**
@@ -613,6 +629,12 @@ export function parseArrowFields(
         continue;
       }
 
+      // A create without the flag is not locked (lock.md)
+      if (all && name === 'locked') {
+        fields.locked = false;
+        continue;
+      }
+
       if (all) {
         throw new ChangeError(at, 'missing');
       }
@@ -632,6 +654,9 @@ export function parseArrowFields(
         break;
       case 'groups':
         fields.groups = groupsOf(received, at);
+        break;
+      case 'locked':
+        fields.locked = FIELDS.locked(received, at);
         break;
       case 'labelAt':
         if (

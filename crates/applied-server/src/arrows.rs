@@ -20,10 +20,10 @@ use crate::db::{DbError, next_value};
 
 /// The columns of an arrow, in the order they are written and read.
 pub const ARROW_COLUMNS: &str = "start_brick, start_side, start_at, start_x, start_y, end_brick, end_side, end_at, \
-     end_x, end_y, width, dashed, start_head, end_head, route, bends, text, text_size, label_at, color, groups";
+     end_x, end_y, width, dashed, start_head, end_head, route, bends, text, text_size, label_at, color, groups, locked";
 
 // The number of ARROW_COLUMNS
-const ARROW_COLUMN_COUNT: usize = 21;
+const ARROW_COLUMN_COUNT: usize = 22;
 
 // The placeholders ?first to ?(first + count - 1), for an INSERT's VALUES
 fn placeholders(first: usize, count: usize) -> String {
@@ -79,6 +79,7 @@ pub fn save_arrow_create(
         label_at: arrow.label_at,
         color: arrow.color,
         groups: arrow.groups.clone(),
+        locked: arrow.locked,
     };
     let id: i64 = connection.query_row(
         &format!(
@@ -100,6 +101,12 @@ pub fn save_arrow_update(
     ids: &HashMap<String, i64>,
 ) -> Result<i64, DbError> {
     exists(connection, id)?;
+
+    let prior = connection.query_row(
+        &format!("SELECT {ARROW_COLUMNS} FROM arrow WHERE id = ?1"),
+        [id as i64],
+        |row| fields_of(row, 0),
+    )?;
     let mut sets: Vec<String> = Vec::new();
     let mut values: Vec<rusqlite::types::Value> = vec![(id as i64).into()];
     let mut set = |column: &str, value: rusqlite::types::Value| {
@@ -160,6 +167,10 @@ pub fn save_arrow_update(
         set("groups", groups_to_blob(groups).into());
     }
 
+    if let Some(locked) = fields.locked {
+        set("locked", i64::from(locked).into());
+    }
+
     let arrow = connection.query_row(
         &format!(
             "UPDATE arrow SET {} WHERE id = ?1 RETURNING {ARROW_COLUMNS}",
@@ -169,11 +180,28 @@ pub fn save_arrow_update(
         |row| fields_of(row, 0),
     )?;
 
+    // A locked arrow takes no change but to its lock (docs/specs/lock.md): a page sends an
+    // arrow's fields whole, so what changed is read on the arrow as it now is
+    if prior.locked
+        && prior
+            != (ArrowFields {
+                locked: true,
+                ..arrow.clone()
+            })
+    {
+        return Err(crate::changes::locked_error("Arrow", id as i64));
+    }
+
     log_arrow(connection, id as i64, 0, Some(&arrow))
 }
 
 pub fn save_arrow_delete(connection: &Connection, id: u64) -> Result<i64, DbError> {
     exists(connection, id)?;
+
+    if is_locked(connection, id)? {
+        return Err(crate::changes::locked_error("Arrow", id as i64));
+    }
+
     connection.execute("DELETE FROM arrow WHERE id = ?1", [id as i64])?;
 
     log_arrow(connection, id as i64, 1, None)
@@ -362,6 +390,8 @@ pub fn fields_of(row: &Row, first: usize) -> rusqlite::Result<ArrowFields> {
             &row.get::<_, Option<Vec<u8>>>(first + 20)?
                 .unwrap_or_default(),
         ),
+        // One logged before the locks is unlocked (docs/specs/lock.md)
+        locked: row.get::<_, Option<i64>>(first + 21)?.unwrap_or(0) != 0,
     })
 }
 
@@ -389,6 +419,14 @@ fn log_arrow(
     )?;
 
     Ok(seq)
+}
+
+fn is_locked(connection: &Connection, id: u64) -> Result<bool, DbError> {
+    Ok(connection.query_row(
+        "SELECT locked FROM arrow WHERE id = ?1",
+        [id as i64],
+        |row| row.get::<_, i64>(0),
+    )? != 0)
 }
 
 fn exists(connection: &Connection, id: u64) -> Result<(), DbError> {
@@ -455,6 +493,7 @@ fn values_of(arrow: &ArrowFields) -> Vec<rusqlite::types::Value> {
         f32_stored(arrow.label_at).into(),
         i64::from(arrow.color).into(),
         groups_to_blob(&arrow.groups).into(),
+        i64::from(arrow.locked).into(),
     ]
 }
 

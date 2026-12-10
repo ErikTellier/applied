@@ -321,7 +321,7 @@ export class BoardEditor {
    *
    * Args:    changes: the page's
    * Returns: the same, followed by the arrows' ends anchored to a brick they delete freed where
-   * they are (docs/specs/arrows.md, Key functionality 8); apply() expands its changes itself,
+   * they are (docs/specs/arrows.md, Key functionality 8), a locked arrow unlocked around it; apply() expands its changes itself,
    * the history reads this to record those arrows in the same step
    */
   expand(changes: EditChange[]): EditChange[] {
@@ -365,13 +365,23 @@ export class BoardEditor {
           fields[which].brick !== null && deleted.has(fields[which].brick)
             ? { ...fields[which], brick: null, ...this.arrows.endPlace(fields, which) }
             : fields[which];
-        // By its key, as the selection and the history know it
-        freed.push({
+        // By its key, as the selection and the history know it; a locked arrow is unlocked for
+        // it and locked again, the server taking no other change to it (docs/specs/lock.md)
+        const ends: EditChange = {
           op: 'update',
           kind: 'arrow',
           id: key,
           fields: { start: free('start'), end: free('end') },
-        });
+        };
+        freed.push(
+          ...(fields.locked
+            ? [
+                { op: 'update', kind: 'arrow', id: key, fields: { locked: false } } as const,
+                ends,
+                { op: 'update', kind: 'arrow', id: key, fields: { locked: true } } as const,
+              ]
+            : [ends]),
+        );
       }
     }
 

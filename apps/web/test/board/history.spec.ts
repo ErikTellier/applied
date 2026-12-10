@@ -9,6 +9,7 @@ import { HISTORY_DEPTH, History } from '../../src/board/history.js';
 import type { SelectionEditor } from '../../src/board/selection.js';
 
 const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
+  locked: false,
   x: 0,
   y: 0,
   width: 100,

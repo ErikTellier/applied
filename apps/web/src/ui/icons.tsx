@@ -149,6 +149,14 @@ export const DeleteIcon = (): ReactElement => (
   </Icon>
 );
 
+// The lock's padlock, shut and open (docs/specs/lock.md)
+export const LockIcon = ({ open = false }: { open?: boolean }): ReactElement => (
+  <Icon size={18} view={18}>
+    <rect x="4" y="8" width="10" height="7.5" rx="1.5" />
+    <path d={open ? 'M6.5 8V5.5a2.5 2.5 0 0 1 4.9-.7' : 'M6.5 8V5.5a2.5 2.5 0 0 1 5 0V8'} />
+  </Icon>
+);
+
 // The zoom menu's icons (docs/specs/zoom-menu.md, the design's canvas "Menu de zoom")
 export const ChevronIcon = ({ up = false }: { up?: boolean }): ReactElement => (
   <Icon size={14} view={16} width={1.6}>

@@ -49,6 +49,7 @@ import {
   DeleteIcon,
   DiamondIcon,
   DuplicateIcon,
+  LockIcon,
   EllipseIcon,
   MoreIcon,
   OrderIcon,
@@ -214,20 +215,25 @@ function IconButton({
   icon,
   press,
   danger = false,
+  disabled,
 }: {
   label: string;
   icon: ReactElement;
   press?: (() => void) | undefined;
   danger?: boolean;
+  /** Why it does nothing now, for a button that is not to come (a locked object's Delete). */
+  disabled?: string | undefined;
 }): ReactElement {
+  const off = press === undefined || disabled !== undefined;
+
   return (
     <button
       type="button"
       className={danger ? 'inspector-icon inspector-danger' : 'inspector-icon'}
       aria-label={label}
-      aria-disabled={press === undefined ? true : undefined}
-      title={press === undefined ? SOON : label}
-      onClick={press}
+      aria-disabled={off ? true : undefined}
+      title={disabled ?? (press === undefined ? SOON : label)}
+      onClick={off ? undefined : press}
     >
       {icon}
     </button>
@@ -256,6 +262,7 @@ export function Inspector({
   onOrder,
   orderable,
   onGroup = () => undefined,
+  onLock = () => undefined,
   onDone,
 }: {
   state: ShownInspector;
@@ -265,9 +272,12 @@ export function Inspector({
   onOrder: (command: StackCommand) => void;
   orderable: () => Record<StackCommand, boolean>;
   onGroup?: (action: 'group' | 'ungroup') => void;
+  onLock?: () => void;
   onDone: () => void;
 }): ReactElement {
   const grouping = 'grouping' in state ? state.grouping : undefined;
+  // A locked selection (docs/specs/lock.md): its name, Locked and Unlock in place of its look
+  const locked = 'locked' in state && state.locked === true;
   const set = (property: InspectorProperty, value: number | boolean) => () => {
     onEdit(property, value);
   };
@@ -297,7 +307,9 @@ export function Inspector({
         <Head name="Group" kind={'groupSummary' in state ? (state.groupSummary ?? '') : ''} />
       )}
       <div className={grouping === 'ungroup' ? 'inspector-grouped' : 'inspector-sections'}>
-        {!('kind' in state) ? (
+        {locked ? (
+          <LockedSection state={state} onUnlock={onLock} />
+        ) : !('kind' in state) ? (
           <BrickSections state={state} set={set} />
         ) : state.kind === 'arrows' ? (
           <ArrowSections state={state} set={set} />
@@ -337,7 +349,18 @@ export function Inspector({
             >
               <OrderIcon />
             </button>
-            <IconButton label="Delete (Del)" icon={<DeleteIcon />} press={onDelete} danger />
+            <IconButton
+              label={locked ? 'Unlock (Ctrl+Shift+L)' : 'Lock (Ctrl+Shift+L)'}
+              icon={<LockIcon open={locked} />}
+              press={onLock}
+            />
+            <IconButton
+              label="Delete (Del)"
+              icon={<DeleteIcon />}
+              press={onDelete}
+              danger
+              disabled={locked ? 'Locked: unlock it to delete it' : undefined}
+            />
           </div>
           {ordering && (
             <OrderMenu
@@ -351,6 +374,32 @@ export function Inspector({
         </>
       )}
     </aside>
+  );
+}
+
+// A locked selection's section (docs/specs/lock.md): its name, "Locked", and Unlock
+function LockedSection({
+  state,
+  onUnlock,
+}: {
+  state: ShownInspector;
+  onUnlock: () => void;
+}): ReactElement {
+  const count = 'count' in state ? state.count : 1;
+  const text = 'name' in state ? state.name : undefined;
+  const name = text === undefined ? `${String(count)} objects` : text === '' ? 'No text' : text;
+
+  return (
+    <>
+      <Head name={name} kind="Locked" />
+      <div className="inspector-locked">
+        <LockIcon />
+        <span>Locked</span>
+        <button type="button" onClick={onUnlock}>
+          Unlock
+        </button>
+      </div>
+    </>
   );
 }
 

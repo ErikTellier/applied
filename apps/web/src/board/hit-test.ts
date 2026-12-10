@@ -17,7 +17,14 @@ import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import type { BrickFields } from '@applied/contracts/change';
 import { textAt, type TextBlock } from './chunk-load.js';
 import { depthRank } from './depth.js';
-import { ANGLE_FLOAT, holds, INSTANCE_BYTES, letteringAt, shapeAt } from './gpu-layout.js';
+import {
+  ANGLE_FLOAT,
+  holds,
+  INSTANCE_BYTES,
+  letteringAt,
+  lockedAt,
+  shapeAt,
+} from './gpu-layout.js';
 import { keyOf, type BakedChunk } from './live-layer.js';
 import type { Rect } from './rect.js';
 import { turnedBox, unturned, type Box } from './rotation.js';
@@ -138,7 +145,8 @@ export interface HitSource {
  * Hit
  *
  * Usage:  a brick met: its key in the live layer (keyOf(id) for a baked one), its rank, its
- * rectangle in board units (unturned), its shape and its angle in turns (docs/specs/rotation.md).
+ * rectangle in board units (unturned), its shape, its angle in turns (docs/specs/rotation.md) and
+ * whether it is locked (docs/specs/lock.md).
  */
 export interface Hit {
   key: string;
@@ -149,6 +157,7 @@ export interface Hit {
   height: number;
   shape: number;
   angle: number;
+  locked: boolean;
 }
 
 /**
@@ -236,7 +245,7 @@ export function brickAt(
  *
  * Args:    source: the bricks; rect: a board rectangle
  * Returns: the bricks whose rectangles lie wholly within it, in the order they are drawn, the
- * MAX_SELECTED drawn last when there are more
+ * MAX_SELECTED drawn last when there are more; a locked brick is passed over (docs/specs/lock.md)
  */
 export function bricksWithin(source: HitSource, rect: Rect): Hit[] {
   const found: Hit[] = [];
@@ -263,7 +272,7 @@ export function bricksWithin(source: HitSource, rect: Rect): Hit[] {
       const width = floats[at + 2] ?? 0;
       const height = floats[at + 3] ?? 0;
 
-      if (width === 0) {
+      if (width === 0 || lockedAt(bytes, i)) {
         continue;
       }
 
@@ -281,6 +290,7 @@ export function bricksWithin(source: HitSource, rect: Rect): Hit[] {
           height,
           shape: shapeAt(bytes, i),
           angle,
+          locked: false,
         });
       }
     }
@@ -289,7 +299,7 @@ export function bricksWithin(source: HitSource, rect: Rect): Hit[] {
   for (const brick of source.all) {
     const fields = brick.fields;
 
-    if (fields && within(fields, rect)) {
+    if (fields && !fields.locked && within(fields, rect)) {
       found.push({ key: brick.key, rank: brick.rank, ...rectOf(fields) });
     }
   }
@@ -437,6 +447,7 @@ function meetingInChunk(chunk: BakedChunk, rect: Rect, found: Met[], ranks: Rank
         height,
         shape: shapeAt(bytes, i),
         angle,
+        locked: lockedAt(bytes, i),
         chunk,
         index: i,
         fields: undefined,
@@ -489,6 +500,7 @@ function topInChunk(chunk: BakedChunk, x: number, y: number, reach: FrameReach):
       height,
       shape,
       angle,
+      locked: lockedAt(bytes, i),
     });
 
     if (shape === SHAPE_FRAME) {
@@ -537,6 +549,7 @@ const rectOf = (fields: BrickFields): Omit<Hit, 'key' | 'rank'> => ({
   height: fields.height,
   shape: fields.shape,
   angle: fields.angle,
+  locked: fields.locked,
 });
 
 // Whether a brick lies wholly within a rectangle, turned (docs/specs/rotation.md)

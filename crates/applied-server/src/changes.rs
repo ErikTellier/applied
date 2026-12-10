@@ -115,7 +115,7 @@ fn as_batch(error: DbError) -> DbError {
 // it turned, and that box's top-left corner's (docs/specs/rotation.md)
 type Span = (i64, i64, i64, i64, i64, i64);
 
-const COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle";
+const COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked";
 
 // The order of a brick created without one: over the board's top, within the orders' range (at
 // its end, one order for every brick then created, the id deciding; docs/specs/stacking-order.md)
@@ -136,7 +136,7 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
         None => top_order(connection)?,
     };
     let id: i64 = connection.query_row(
-        &format!("INSERT INTO brick ({COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19) RETURNING id"),
+        &format!("INSERT INTO brick ({COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20) RETURNING id"),
         params![
             x,
             y,
@@ -155,6 +155,7 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
             order,
             groups_to_blob(&brick.groups),
             brick.angle,
+            brick.locked,
             cell_of(x),
             cell_of(y),
         ],
@@ -168,7 +169,9 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
 fn update_brick(connection: &Connection, id: u64, fields: &BrickPatch) -> Result<i64, DbError> {
     let id = id as i64;
     let before = place_of(connection, id)?;
-    let was = read_brick(connection, id)?.map(|brick| brick.shape);
+    let prior = read_brick(connection, id)?;
+    let was = prior.as_ref().map(|brick| brick.shape);
+
     let mut sets: Vec<String> = Vec::new();
     let mut values: Vec<rusqlite::types::Value> = vec![id.into()];
     let mut set = |column: &str, value: rusqlite::types::Value| {
@@ -246,11 +249,23 @@ fn update_brick(connection: &Connection, id: u64, fields: &BrickPatch) -> Result
         set("angle", angle.into());
     }
 
+    if let Some(locked) = fields.locked {
+        set("locked", i64::from(locked).into());
+    }
+
     connection.execute(
         &format!("UPDATE brick SET {} WHERE id = ?1", sets.join(", ")),
         rusqlite::params_from_iter(values),
     )?;
     let stored = read_brick(connection, id)?.ok_or("A brick written came back as nothing.")?;
+
+    // A locked brick takes no change but to its lock and its order (docs/specs/lock.md): a page
+    // sends a brick's fields whole, so what changed is read on the brick as it now is
+    if let Some(prior) = prior.filter(|brick| brick.locked)
+        && !same_but_lock(&prior, &stored)
+    {
+        return Err(locked_error("Brick", id));
+    }
 
     // The rules no field alone can say, on the brick as it now is (docs/specs/free-text.md): the
     // transaction is dropped with the batch
@@ -267,9 +282,36 @@ fn update_brick(connection: &Connection, id: u64, fields: &BrickPatch) -> Result
 fn delete_brick(connection: &Connection, id: u64) -> Result<i64, DbError> {
     let id = id as i64;
     let before = place_of(connection, id)?;
+
+    if read_brick(connection, id)?.is_some_and(|brick| brick.locked) {
+        return Err(locked_error("Brick", id));
+    }
+
     connection.execute("DELETE FROM brick WHERE id = ?1", [id])?;
 
     log_change(connection, id, 1, Some(before), None)
+}
+
+// Whether a brick is as it was but for its lock and its order: the changes a locked brick takes,
+// as it may still be brought forward or back (docs/specs/lock.md)
+fn same_but_lock(prior: &BrickFields, now: &BrickFields) -> bool {
+    *prior
+        == BrickFields {
+            locked: prior.locked,
+            order: prior.order,
+            ..now.clone()
+        }
+}
+
+/// locked_error
+///
+/// Args:    kind: "Brick" or "Arrow"; id: the locked one
+/// Returns: the batch's refusal of a change to it (docs/specs/lock.md): 400, nothing written
+pub fn locked_error(kind: &str, id: i64) -> DbError {
+    Box::new(BatchError {
+        status: 400,
+        message: format!("{kind} {id} is locked."),
+    })
 }
 
 // The chunks a brick covers now; a BatchError when it is gone
@@ -334,6 +376,7 @@ fn read_brick(connection: &Connection, id: i64) -> Result<Option<BrickFields>, D
                     order: Some(row.get(14)?),
                     groups: groups_from_blob(&row.get::<_, Vec<u8>>(15)?),
                     angle: row.get(16)?,
+                    locked: row.get::<_, i64>(17)? != 0,
                 })
             },
         )
@@ -352,7 +395,7 @@ fn log_change(
     connection.execute(
         &format!(
             "INSERT INTO brick_change (seq, brick_id, op, from_cx, from_cy, from_cx2, from_cy2, from_bx, from_by, {COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)"
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)"
         ),
         params![
             seq,
@@ -381,6 +424,7 @@ fn log_change(
             brick.and_then(|b| b.order),
             brick.map(|b| groups_to_blob(&b.groups)),
             brick.map(|b| b.angle),
+            brick.map(|b| b.locked),
         ],
     )?;
 

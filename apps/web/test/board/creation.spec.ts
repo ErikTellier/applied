@@ -33,6 +33,7 @@ const STYLE = {
   order: ORDER_TOP,
   groups: [],
   angle: 0,
+  locked: false,
 };
 
 // The pointer at a board point, the screen at the same place (zoom 100 %)

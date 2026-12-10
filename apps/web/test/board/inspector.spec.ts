@@ -49,6 +49,7 @@ import { FIT_MAX_WIDTH, fitFreeText, textHeight } from '../../src/board/text-lay
 const measure = (text: string): number => Array.from(text).length * 0.5;
 
 const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
+  locked: false,
   x: 100,
   y: 200,
   width: 176,
@@ -294,6 +295,7 @@ describe('duplicates', () => {
 
 describe('the arrows selected', () => {
   const arrow = (fields: Partial<PageArrow> = {}): PageArrow => ({
+    locked: false,
     start: { brick: '#1', side: SIDE_E, at: 0.5, x: 0, y: 0 },
     end: { brick: null, side: 0, at: 0.5, x: 300, y: 100 },
     width: ARROW_THIN,

@@ -95,6 +95,7 @@ function fakeEngine(): BoardEngine {
     stackable: vi.fn(() => ({ front: false, forward: false, backward: false, back: false })),
     group: vi.fn(),
     ungroup: vi.fn(),
+    toggleLock: vi.fn(),
     removeSelected: vi.fn(),
     undo: vi.fn(),
     redo: vi.fn(),

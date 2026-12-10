@@ -221,6 +221,8 @@ pub struct Bricks {
     pub order: Vec<u32>,
     pub groups: Vec<Vec<u32>>,
     pub angle: Vec<u16>,
+    /// 1 for a locked brick (docs/specs/lock.md), 0 otherwise.
+    pub locked: Vec<u8>,
 }
 
 impl Bricks {
@@ -247,6 +249,7 @@ impl Bricks {
             order: Vec::with_capacity(count),
             groups: Vec::with_capacity(count),
             angle: Vec::with_capacity(count),
+            locked: Vec::with_capacity(count),
         }
     }
 
@@ -286,6 +289,7 @@ impl Bricks {
         self.order.push(brick.order);
         self.groups.push(brick.groups.clone());
         self.angle.push(brick.angle);
+        self.locked.push(brick.locked);
     }
 
     /// subset_shapes
@@ -320,6 +324,7 @@ impl Bricks {
             picked.order.push(self.order[i]);
             picked.groups.push(self.groups[i].clone());
             picked.angle.push(self.angle[i]);
+            picked.locked.push(self.locked[i]);
         }
 
         picked
@@ -351,6 +356,7 @@ impl Bricks {
             picked.order.push(self.order[i]);
             picked.groups.push(self.groups[i].clone());
             picked.angle.push(self.angle[i]);
+            picked.locked.push(self.locked[i]);
         }
 
         picked
@@ -379,4 +385,5 @@ pub struct Brick {
     pub order: u32,
     pub groups: Vec<u32>,
     pub angle: u16,
+    pub locked: u8,
 }

@@ -22,6 +22,7 @@ import { CLICK_HEIGHT, CLICK_WIDTH } from '../../src/board/creation.js';
 import type { Measure } from '../../src/board/text-layout.js';
 
 const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
+  locked: false,
   x: 0,
   y: 0,
   width: 100,
@@ -162,6 +163,7 @@ describe('arrows through the clipboard', () => {
     y,
   });
   const arrow = (start: PageArrow['start'], to: PageArrow['start']): PageArrow => ({
+    locked: false,
     start,
     end: to,
     width: 1,

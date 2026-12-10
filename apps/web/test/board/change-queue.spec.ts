@@ -12,6 +12,7 @@ import {
 } from '../../src/board/change-queue.js';
 
 const brick = (x: number): BrickFields => ({
+  locked: false,
   x,
   y: 0,
   width: 120,

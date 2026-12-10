@@ -11,6 +11,8 @@
 // with no colour, read as arrows in Ink. Version 6 (docs/specs/groups.md) follows the texts with
 // padding to a multiple of 4, then the arrows' groups: their offsets (u32, count + 1), then the
 // groups' ids (u32), from the outermost to the innermost; version 5 is read as arrows in no group.
+// Version 7 (docs/specs/lock.md) marks a locked arrow by its style's bit 5; version 6 is read as
+// arrows unlocked.
 
 use crate::brick::group_rule;
 
@@ -57,7 +59,9 @@ pub const MAX_BENDS: usize = 16;
 
 /// The snapshot's magic, version and sizes.
 pub const ARROWS_MAGIC: &[u8; 4] = b"ARW1";
-pub const ARROWS_VERSION: u32 = 6;
+pub const ARROWS_VERSION: u32 = 7;
+/// The version before the locks: version 7's layout, its style's bit 5 always 0.
+pub const ARROWS_VERSION_BEFORE_LOCKS: u32 = 6;
 /// The version before the groups: version 6's layout up to the texts, read as arrows in no group.
 pub const ARROWS_VERSION_BEFORE_GROUPS: u32 = 5;
 /// The version before the heads' kinds: no heads column, a head's bit at each end in the flags.
@@ -105,6 +109,8 @@ pub struct ArrowFields<B = Option<u64>> {
     pub label_at: f64,
     pub color: u8,
     pub groups: Vec<u32>,
+    /// Whether it is locked (docs/specs/lock.md): it keeps its ends and bends.
+    pub locked: bool,
 }
 
 /// ArrowsError
@@ -210,7 +216,8 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
 
         out[groups_at + (i + 1) * 4..groups_at + (i + 1) * 4 + 4]
             .copy_from_slice(&(group_at as u32).to_le_bytes());
-        out[sizes_at + i] = (arrow.text_size & 3) | ((arrow.color & 7) << 2);
+        out[sizes_at + i] =
+            (arrow.text_size & 3) | ((arrow.color & 7) << 2) | (u8::from(arrow.locked) << 5);
         out[heads_at + i] = (arrow.start_head & 15) | ((arrow.end_head & 15) << 4);
 
         let bends = arrow.bends.len() >> 1;
@@ -251,7 +258,7 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
     }
 
     let with_heads = u32_at(bytes, 4) >= ARROWS_VERSION_BEFORE_GROUPS;
-    let grouped = u32_at(bytes, 4) >= ARROWS_VERSION;
+    let grouped = u32_at(bytes, 4) >= ARROWS_VERSION_BEFORE_LOCKS;
     let count = u32_at(bytes, 8) as usize;
     let bend_count = u32_at(bytes, 12) as usize;
     let arrow_bytes = if with_heads {
@@ -370,6 +377,7 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
             text_size: bytes[sizes_at + i] & 3,
             label_at: f32_at(column(9, i)),
             color: (bytes[sizes_at + i] >> 2) & 7,
+            locked: (bytes[sizes_at + i] >> 5) & 1 == 1,
             groups: if grouped {
                 let from = u32_at(bytes, groups_at + i * 4) as usize;
                 let to = u32_at(bytes, groups_at + (i + 1) * 4) as usize;
@@ -449,6 +457,7 @@ mod tests {
             label_at: 0.25,
             color: 5,
             groups: vec![12, 7],
+            locked: true,
         }
     }
 

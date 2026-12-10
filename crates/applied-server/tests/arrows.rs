@@ -13,7 +13,7 @@ use applied_contracts::arrow::{
     ARROW_TEXT_SIZE, ArrowEnd, ArrowFields, HEAD_ARROW, HEAD_NONE, HEAD_ZERO_OR_MANY, LABEL_MIDDLE,
     ROUTE_CURVED, ROUTE_ELBOW, SIDE_E, SIDE_W, decode_arrows,
 };
-use applied_contracts::brick::Bricks;
+use applied_contracts::brick::{Bricks, angle_of};
 use applied_server::http::App;
 use applied_server::seed::generate_bricks;
 use axum::http::StatusCode;
@@ -86,6 +86,7 @@ fn arrow_fields(from: Option<u64>, to: Option<u64>) -> ArrowFields {
         label_at: LABEL_MIDDLE,
         color: 0,
         groups: Vec::new(),
+        locked: false,
     }
 }
 
@@ -134,6 +135,7 @@ fn saves_a_brick_and_an_arrow_anchored_to_it_by_reference_numbered_with_the_bric
         expected["endHead"] = json!(HEAD_ZERO_OR_MANY);
         expected["route"] = json!(ROUTE_CURVED);
         expected["groups"] = json!([]);
+        expected["locked"] = json!(false);
 
         assert_eq!(
             [&live["seq"], &live["baked"], &live["arrows"]],
@@ -329,5 +331,120 @@ fn stores_and_bakes_the_arrows_the_seed_gives_under_a_revision_no_later_bake_tak
         let rebaked = describe(&app).await;
         assert!(rebaked["arrows"]["rev"].as_i64().expect("a revision") > rev);
         assert_eq!(rebaked["arrows"]["count"], json!(3));
+    });
+}
+
+// Locks (docs/specs/lock.md)
+
+#[test]
+fn refuses_every_change_to_a_locked_brick_or_arrow_but_the_one_that_unlocks_it() {
+    with_board(
+        &[arrow_fields(Some(1), Some(2))],
+        async |app, version, board| {
+            let error = |message: &str| json!({ "statusCode": 400, "message": message, "error": "Bad Request" });
+            let locked = post_changes(
+                &app,
+                &version.to_string(),
+                json!([
+                    { "op": "update", "id": 3, "fields": { "locked": true } },
+                    { "op": "update", "kind": "arrow", "id": 1, "fields": { "locked": true } },
+                ]),
+            )
+            .await;
+            assert_eq!(locked.status, StatusCode::OK);
+            let at = version.to_string();
+
+            // Moved, deleted, or moved with its unlock in the same update: refused, nothing written
+            for (changes, message) in [
+                (
+                    json!([{ "op": "update", "id": 3, "fields": { "x": 10 } }]),
+                    "Brick 3 is locked.",
+                ),
+                (json!([{ "op": "delete", "id": 3 }]), "Brick 3 is locked."),
+                (
+                    json!([{ "op": "update", "id": 3, "fields": { "x": 10, "locked": false } }]),
+                    "Brick 3 is locked.",
+                ),
+                (
+                    json!([{ "op": "update", "kind": "arrow", "id": 1, "fields": { "text": "No" } }]),
+                    "Arrow 1 is locked.",
+                ),
+                (
+                    json!([{ "op": "delete", "kind": "arrow", "id": 1 }]),
+                    "Arrow 1 is locked.",
+                ),
+            ] {
+                let refused = post_changes(&app, &at, changes).await;
+                assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+                assert_eq!(refused.json(), error(message));
+            }
+
+            // Still locked (the baker may have emptied the logs meanwhile: read the tables)
+            let flags: (i64, i64) = board
+            .connect()
+            .query_row(
+                "SELECT (SELECT locked FROM brick WHERE id = 3), (SELECT locked FROM arrow WHERE id = 1)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("the flags");
+            assert_eq!(flags, (1, 1));
+
+            // Unlocked, then changed
+            let unlocked = post_changes(
+                &app,
+                &at,
+                json!([
+                    // Brought forward while locked: an order is no move
+                { "op": "update", "id": 3, "fields": { "order": 4_000_000 } },
+                { "op": "update", "id": 3, "fields": { "locked": false } },
+                    { "op": "update", "id": 3, "fields": { "x": 10 } },
+                    { "op": "update", "kind": "arrow", "id": 1, "fields": { "locked": false } },
+                    { "op": "delete", "kind": "arrow", "id": 1 },
+                ]),
+            )
+            .await;
+            assert_eq!(unlocked.status, StatusCode::OK);
+            let x: f64 = board
+                .connect()
+                .query_row("SELECT x FROM brick WHERE id = 3", [], |row| row.get(0))
+                .expect("the brick");
+            assert_eq!(x, 10.0);
+        },
+    );
+}
+
+#[test]
+fn takes_a_locked_brick_s_fields_sent_whole_when_only_its_lock_changes() {
+    with_board(&[], async |app, version, _| {
+        let at = version.to_string();
+        // The fields a page sends: the brick whole
+        let b = &*BRICKS;
+        let i = 3;
+        assert!(b.points[i].is_empty(), "not a stroke");
+        let whole = |locked: bool, x: f64| {
+            json!([{ "op": "update", "id": 4, "fields": {
+                "x": x, "y": b.y[i], "width": b.width[i], "height": b.height[i],
+                "fill": b.fill[i], "border": b.border[i], "dashed": b.dashed[i] == 1,
+                "text": b.text[i], "textSize": b.text_size[i], "align": b.align[i],
+                "shape": b.shape[i], "color": b.color[i], "handSized": b.hand_sized[i] == 1,
+                "points": "", "order": b.order[i], "groups": b.groups[i],
+                "angle": angle_of(b.angle[i]), "locked": locked,
+            } }])
+        };
+        let x = f64::from(b.x[i]);
+
+        assert_eq!(
+            post_changes(&app, &at, whole(true, x)).await.status,
+            StatusCode::OK
+        );
+        assert_eq!(
+            post_changes(&app, &at, whole(true, x + 10.0)).await.status,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            post_changes(&app, &at, whole(false, x)).await.status,
+            StatusCode::OK
+        );
     });
 }

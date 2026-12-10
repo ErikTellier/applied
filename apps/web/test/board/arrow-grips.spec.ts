@@ -323,6 +323,7 @@ describe('movedArrow', () => {
     y: 0,
   });
   const arrow = (start: PageArrow['start'], end: PageArrow['start']): PageArrow => ({
+    locked: false,
     start,
     end,
     width: 0,

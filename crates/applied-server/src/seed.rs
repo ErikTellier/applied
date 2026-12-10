@@ -224,6 +224,7 @@ pub fn generate_bricks(count: usize, seed: i64) -> Bricks {
         bricks.order.push(numbered_order(bricks.order.len()));
         bricks.groups.push(Vec::new());
         bricks.angle.push(0);
+        bricks.locked.push(0);
     }
 
     bricks
@@ -292,6 +293,7 @@ pub fn add_strokes(bricks: &mut Bricks, spread: usize, count: usize, seed: i64) 
         bricks.order.push(numbered_order(bricks.order.len()));
         bricks.groups.push(Vec::new());
         bricks.angle.push(0);
+        bricks.locked.push(0);
     }
 }
 
@@ -514,6 +516,7 @@ fn arrow_between(bricks: &Bricks, a: usize, b: usize, random: &mut Mulberry32) -
         label_at: LABEL_MIDDLE,
         color: color_of(kind),
         groups: Vec::new(),
+        locked: false,
     }
 }
 

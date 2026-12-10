@@ -235,7 +235,7 @@ fn bricks_in_chunk(
     cy: i64,
 ) -> Result<(Vec<u64>, Bricks), DbError> {
     let mut statement = connection.prepare_cached(
-        "SELECT id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle FROM brick
+        "SELECT id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked FROM brick
          WHERE cell_y BETWEEN ?2 AND ?2 + ?3 - 1 AND cell_x BETWEEN ?1 AND ?1 + ?3 - 1 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![cx * CHUNK_CELLS, cy * CHUNK_CELLS, CHUNK_CELLS])?;
@@ -263,6 +263,7 @@ fn bricks_in_chunk(
             .groups
             .push(groups_from_blob(&row.get::<_, Vec<u8>>(16)?));
         bricks.angle.push(angle_step(row.get(17)?));
+        bricks.locked.push(row.get(18)?);
     }
 
     Ok((ids, bricks))
@@ -482,4 +483,6 @@ fn push_shape(
     bricks.text.push(title);
     bricks.points.push(points);
     bricks.angle.push(angle_step(angle));
+    // The preview draws no padlock
+    bricks.locked.push(0);
 }

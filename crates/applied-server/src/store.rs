@@ -157,7 +157,8 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
              coalesce(points, x''), -- and one before the strokes had no points
              coalesce(ord, 0), -- and one before the stacking order was given its brick's
              coalesce(groups, x''), -- and one before the groups is in none
-             coalesce(angle, 0) -- and one before the rotation is not turned
+             coalesce(angle, 0), -- and one before the rotation is not turned
+             coalesce(locked, 0) -- and one before the locks is unlocked
              FROM brick_change WHERE seq > ?1 GROUP BY brick_id ORDER BY brick_id",
         )?
         .query_map([baked], |row| {
@@ -180,6 +181,7 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
                     "order": row.get::<_, i64>(17)?,
                     "groups": groups_from_blob(&row.get::<_, Vec<u8>>(18)?),
                     "angle": row.get::<_, f64>(19)?,
+                    "locked": row.get::<_, i64>(20)? != 0,
                 }),
                 _ => Value::Null,
             };
@@ -276,6 +278,7 @@ pub fn arrow_json(arrow: &ArrowFields) -> Value {
         "labelAt": json_number(arrow.label_at),
         "color": arrow.color,
         "groups": arrow.groups,
+        "locked": arrow.locked,
     })
 }
 
@@ -430,8 +433,8 @@ pub fn replace_bricks(
 
     {
         let mut insert = transaction.prepare(
-            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, cell_x, cell_y)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, cell_x, cell_y)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
         )?;
 
         for i in 0..bricks.len() {
@@ -456,6 +459,7 @@ pub fn replace_bricks(
                 bricks.order[i],
                 groups_to_blob(&bricks.groups[i]),
                 angle_of(bricks.angle[i]),
+                bricks.locked[i],
                 cell_of(x),
                 cell_of(y),
             ])?;

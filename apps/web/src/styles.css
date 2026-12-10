@@ -581,6 +581,36 @@ body {
   color: var(--color-muted);
 }
 
+/* A locked selection (docs/specs/lock.md): the padlock, "Locked", and Unlock on the right */
+.inspector-locked {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  height: 34px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+.inspector-locked span {
+  flex: 1;
+}
+
+.inspector-locked button {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  background: var(--color-segment);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+}
+
+.inspector-locked button:hover {
+  background: var(--color-line);
+}
+
 .inspector-head {
   display: flex;
   gap: 8px;

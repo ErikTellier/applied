@@ -303,6 +303,7 @@ pub fn ordered(mut brick: Value, order: u32) -> Value {
     // In no group, not turned, as the description says it (docs/specs/groups.md, rotation.md)
     brick["groups"] = json!([]);
     brick["angle"] = json!(0.0);
+    brick["locked"] = json!(false);
     brick
 }
 
@@ -328,7 +329,7 @@ pub fn read_all_bricks(connection: &Connection) -> Bricks {
     let mut bricks = Bricks::default();
     let mut statement = connection
         .prepare(
-            "SELECT x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle FROM brick ORDER BY id",
+            "SELECT x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked FROM brick ORDER BY id",
         )
         .expect("prepare");
     let mut rows = statement.query([]).expect("query");
@@ -357,6 +358,7 @@ pub fn read_all_bricks(connection: &Connection) -> Bricks {
             &row.get::<_, Vec<u8>>(15).expect("groups"),
         ));
         bricks.angle.push(angle_step(row.get(16).expect("angle")));
+        bricks.locked.push(row.get(17).expect("locked"));
     }
 
     bricks

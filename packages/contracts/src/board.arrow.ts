@@ -25,7 +25,8 @@
 // Version 6 (docs/specs/groups.md) follows the texts with zero to three bytes, so the next column
 // starts on a multiple of 4, then the arrows' groups: their offsets (uint32, count + 1 of them),
 // then the groups' ids (uint32), from the outermost to the innermost. Version 5 is read as arrows
-// in no group.
+// in no group. Version 7 (docs/specs/lock.md) marks a locked arrow by its style's bit 5; version 6
+// is read as arrows unlocked.
 import { MAX_GROUP_DEPTH, MAX_GROUP_ID, NO_GROUPS } from './board.brick.js';
 
 /** The sides of a brick an end may be anchored to, by value: top, right, bottom, left. */
@@ -81,7 +82,7 @@ export const MAX_BENDS = 16;
 export const ARROWS_MAGIC = 'ARW1';
 
 /** The version of the snapshot's format this codec writes (it reads versions 4 to 1 too). */
-export const ARROWS_VERSION = 6;
+export const ARROWS_VERSION = 7;
 
 /** The size of a snapshot's header. */
 export const ARROWS_HEADER_BYTES = 16;
@@ -131,7 +132,8 @@ export interface ArrowEnd<B = number | null> {
  * none), the text's size (index in TEXT_SIZES) and its place along the route, 0 at the start to 1
  * at the end, by length. Its colour (docs/specs/diamond-and-colours.md): an index in BRICK_COLORS,
  * for its line, its heads and its label. Its groups (docs/specs/groups.md): the ids of the groups
- * holding it, from the outermost to the innermost, none for an arrow in no group.
+ * holding it, from the outermost to the innermost, none for an arrow in no group. Whether it is
+ * locked (docs/specs/lock.md): it keeps its ends and bends.
  */
 export interface ArrowFields<B = number | null> {
   start: ArrowEnd<B>;
@@ -147,6 +149,7 @@ export interface ArrowFields<B = number | null> {
   labelAt: number;
   color: number;
   groups: number[];
+  locked: boolean;
 }
 
 /**
@@ -220,7 +223,8 @@ export function encodeArrows(ids: readonly number[], arrows: readonly ArrowField
     columns.at0[i] = arrow.start.at;
     columns.at1[i] = arrow.end.at;
     columns.labelAt[i] = arrow.labelAt;
-    columns.styles[i] = arrowStyleOf(arrow.textSize, arrow.color);
+    columns.styles[i] =
+      arrowStyleOf(arrow.textSize, arrow.color) | (arrow.locked ? LOCKED_STYLE : 0);
     columns.heads[i] = arrowHeadsOf(arrow.startHead, arrow.endHead);
     columns.textOffsets[i] = textAt;
     const text = texts[i] ?? new Uint8Array(0);
@@ -491,6 +495,7 @@ export function arrowAt(columns: ArrowColumns, i: number): ArrowFields {
     labelAt: columns.labelAt[i] ?? LABEL_MIDDLE,
     color: ((columns.styles[i] ?? 0) >> 2) & 7,
     groups: groupsOf(columns, i),
+    locked: ((columns.styles[i] ?? 0) & LOCKED_STYLE) !== 0,
   };
 }
 
@@ -542,6 +547,9 @@ function noGroups(count: number): Pick<ArrowColumns, 'groupOffsets' | 'groupIds'
  * Args:    textSize: an index in TEXT_SIZES; color: an index in BRICK_COLORS
  * Returns: the two packed in an arrow's style byte: the size in bits 0–1, the colour in bits 2–4
  */
+// The style's bit marking a locked arrow (docs/specs/lock.md)
+const LOCKED_STYLE = 32;
+
 export function arrowStyleOf(textSize: number, color: number): number {
   return (textSize & 3) | ((color & 7) << 2);
 }

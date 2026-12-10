@@ -212,6 +212,8 @@ export interface Bricks {
   readonly align: Uint8Array<ArrayBuffer>;
   readonly shape: Uint8Array<ArrayBuffer>;
   readonly handSized: Uint8Array<ArrayBuffer>;
+  /** 1 for a locked brick (docs/specs/lock.md), 0 otherwise. */
+  readonly locked: Uint8Array<ArrayBuffer>;
   readonly text: string[];
   readonly points: Uint8Array[];
   readonly order: Uint32Array<ArrayBuffer>;
@@ -250,6 +252,7 @@ export function allocateBricks(count: number): Bricks {
     align: new Uint8Array(count),
     shape: new Uint8Array(count),
     handSized: new Uint8Array(count),
+    locked: new Uint8Array(count),
     text: Array.from({ length: count }, () => ''),
     points: Array.from({ length: count }, () => NO_POINTS),
     order: new Uint32Array(count),

@@ -94,6 +94,22 @@ export function textSizeAt(bytes: Uint8Array, i: number): number {
   return (bytes[i * INSTANCE_BYTES + LETTERING_OFFSET] ?? 0) & LETTERING_SIZE_MASK;
 }
 
+/** The bit of an instance's fill byte that marks a locked brick (docs/specs/lock.md). */
+export const LOCKED_FILL_SHIFT = 6;
+
+/** The bits of an instance's fill byte its fill's index is. */
+export const FILL_INDEX_MASK = 7;
+
+/**
+ * lockedAt
+ *
+ * Args:    bytes: a chunk's instances, as bytes; i: a brick of it
+ * Returns: whether it is locked (docs/specs/lock.md)
+ */
+export function lockedAt(bytes: Uint8Array, i: number): boolean {
+  return (((bytes[i * INSTANCE_BYTES + FILL_OFFSET] ?? 0) >> LOCKED_FILL_SHIFT) & 1) === 1;
+}
+
 /**
  * colorAt
  *
@@ -166,7 +182,8 @@ export function toGpuLayout(chunk: Chunk): ArrayBuffer {
     floats[at + 1] = Math.floor(cell / CHUNK_CELLS) * CELL_SIZE + value(chunk.y, i) * CHUNK_STEP;
     floats[at + 2] = value(chunk.width, i) * CHUNK_STEP;
     floats[at + 3] = value(chunk.height, i) * CHUNK_STEP;
-    bytes[fill] = paint.fill;
+    // The fill's byte holds the lock in bit 6, as the chunk's paint does: the shader masks it
+    bytes[fill] = paint.fill | (paint.locked << LOCKED_FILL_SHIFT);
     bytes[fill + 1] = paint.color;
     bytes[fill + 2] = value(chunk.lettering, i);
     bytes[fill + 3] = value(chunk.style, i);
