@@ -17,6 +17,7 @@ const initial = {
   uiHidden: false,
   hasSelection: false,
   unreadable: false,
+  library: 'closed' as const,
 };
 
 describe('ShellStore', () => {

@@ -67,8 +67,31 @@ pub const SHAPE_STROKE: u8 = 6;
 /// box; no text, no fill, a border.
 pub const SHAPE_IMAGE: u8 = 7;
 
+/// An icon (docs/specs/icon-library.md): a line icon of the library, its name its text, drawn in
+/// its colour; no fill, no border, its sides equal.
+pub const SHAPE_ICON: u8 = 8;
+
+/// The longest name an icon may have, in characters.
+pub const MAX_ICON_NAME: usize = 64;
+
+/// The smallest side an icon may have, in board units.
+pub const MIN_ICON_SIDE: f64 = 16.0;
+
 /// The highest shape a brick may have.
-pub const MAX_SHAPE: u8 = SHAPE_IMAGE;
+pub const MAX_SHAPE: u8 = SHAPE_ICON;
+
+/// is_icon_name
+///
+/// Args:    name: an icon's
+/// Returns: whether it has an icon name's form: 1 to MAX_ICON_NAME of a to z, 0 to 9 and "-" (the
+/// library may not hold it: an unknown name draws as "?")
+pub fn is_icon_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_ICON_NAME
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
 
 /// is_image_hash
 ///

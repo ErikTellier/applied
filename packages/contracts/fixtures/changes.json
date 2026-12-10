@@ -1487,7 +1487,7 @@
         }
       ]
     },
-    "error": "0.fields.shape: not an integer from 0 to 7"
+    "error": "0.fields.shape: not an integer from 0 to 8"
   },
   {
     "body": {

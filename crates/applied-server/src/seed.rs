@@ -23,7 +23,7 @@ use applied_contracts::arrow::{
 };
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks,
-    MIN_BRICK_SIDE, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_IMAGE, SHAPE_NOTE,
+    MIN_BRICK_SIDE, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE,
     SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, angle_step, numbered_order,
 };
 use applied_contracts::stroke::{STROKE_FORMAT, STROKE_HIGHLIGHTER, STROKE_PEN, STROKE_WIDTHS};
@@ -390,6 +390,56 @@ pub fn add_images(bricks: &mut Bricks, count: usize, pictures: &[(String, u32)])
         bricks.height[i] = (bricks.width[i] * 0.75).round().max(MIN_BRICK_SIDE as f32);
         bricks.image[i] = hash.clone();
         bricks.image_average[i] = *average;
+    }
+}
+
+/// The icons the seed draws, names of the library (docs/specs/icon-library.md).
+pub const SEED_ICONS: [&str; 12] = [
+    "database",
+    "server",
+    "user",
+    "cloud",
+    "file",
+    "mail",
+    "lock",
+    "settings",
+    "globe",
+    "cpu",
+    "users",
+    "hard-drive",
+];
+
+/// add_icons
+///
+/// Args:    bricks: the board's; count: the icons
+/// Purpose: `count` of the bricks that are still boxes (rectangles, ellipses, diamonds; images
+/// aside), spread evenly over them, made icons: square at their width, no fill, no border, one of
+/// SEED_ICONS and one of the colours in turn (docs/specs/icon-library.md, the bench's board)
+pub fn add_icons(bricks: &mut Bricks, count: usize) {
+    if count == 0 {
+        return;
+    }
+
+    let boxes: Vec<usize> = (0..bricks.len())
+        .filter(|&i| {
+            matches!(
+                bricks.shape[i],
+                SHAPE_RECTANGLE | SHAPE_ELLIPSE | SHAPE_DIAMOND
+            )
+        })
+        .collect();
+    let count = count.min(boxes.len());
+
+    for n in 0..count {
+        let i = boxes[n * boxes.len() / count];
+        bricks.shape[i] = SHAPE_ICON;
+        bricks.text[i] = SEED_ICONS[n % SEED_ICONS.len()].to_string();
+        bricks.fill[i] = 0;
+        bricks.border[i] = 0;
+        bricks.dashed[i] = 0;
+        bricks.color[i] = (n % 8) as u8;
+        bricks.width[i] = bricks.width[i].round().max(MIN_BRICK_SIDE as f32);
+        bricks.height[i] = bricks.width[i];
     }
 }
 

@@ -253,6 +253,7 @@ function IconButton({
  *              read when the menu opens
  *   - onGroup: Group or Ungroup pressed (docs/specs/groups.md)
  *   - onOriginalProportions: a picture's "Original proportions" pressed (docs/specs/images.md)
+ *   - onReplaceIcon: an icon's "Replace icon…" pressed (docs/specs/icon-library.md)
  *   - onDone: Escape pressed, the keyboard to give back to the board
  *
  * Returns: the card
@@ -267,6 +268,7 @@ export function Inspector({
   onGroup = () => undefined,
   onLock = () => undefined,
   onOriginalProportions = () => undefined,
+  onReplaceIcon = () => undefined,
   onDone,
 }: {
   state: ShownInspector;
@@ -278,6 +280,7 @@ export function Inspector({
   onGroup?: (action: 'group' | 'ungroup') => void;
   onLock?: () => void;
   onOriginalProportions?: () => void;
+  onReplaceIcon?: () => void;
   onDone: () => void;
 }): ReactElement {
   const grouping = 'grouping' in state ? state.grouping : undefined;
@@ -317,6 +320,8 @@ export function Inspector({
         ) : !('kind' in state) ? (
           state.images ? (
             <ImageSections state={state} set={set} onOriginal={onOriginalProportions} />
+          ) : state.icons ? (
+            <IconSections state={state} set={set} onReplace={onReplaceIcon} />
           ) : (
             <BrickSections state={state} set={set} />
           )
@@ -486,6 +491,32 @@ function ImageSections({
           Original proportions
         </button>
       </Section>
+    </>
+  );
+}
+
+// An icon's sections (docs/specs/icon-library.md): its name and "Icon", its colour, and Replace
+// icon…, which opens the library to pick another (one icon alone)
+function IconSections({
+  state,
+  set,
+  onReplace,
+}: {
+  state: InspectorState;
+  set: Setter;
+  onReplace: () => void;
+}): ReactElement {
+  const one = state.count === 1;
+
+  return (
+    <>
+      <Head name={one ? (state.name ?? '') : `${String(state.count)} icons`} kind="Icon" />
+      <ColourSection color={state.color} set={set} />
+      {one && (
+        <button type="button" className="inspector-group inspector-wide" onClick={onReplace}>
+          Replace icon…
+        </button>
+      )}
     </>
   );
 }

@@ -12,7 +12,7 @@
 
 use applied_contracts::brick::{
     BRICK_COLORS, BRICK_FILLS, Bricks, FRAME_TITLE_GAP, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME,
-    SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of, turned_box,
+    SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of, turned_box,
 };
 use applied_contracts::chunk::CELL_SIZE;
 use applied_contracts::numbers::js_round;
@@ -73,11 +73,18 @@ pub fn paint_tile(bricks: &Bricks, origin_x: f64, origin_y: f64) -> Option<TileP
                 continue;
             }
 
-            // A picture as its average colour (docs/specs/images.md)
+            // A picture as its average colour (docs/specs/images.md); an icon as a light square
+            // of its colour (docs/specs/icon-library.md)
             let color = if shape == SHAPE_TEXT {
                 TEXT_BAR
             } else if shape == SHAPE_IMAGE {
                 bricks.image_average.get(i).copied().unwrap_or(0xff_ffff)
+            } else if shape == SHAPE_ICON {
+                let ink = BRICK_COLORS
+                    .get(usize::from(bricks.color[i]))
+                    .copied()
+                    .unwrap_or(BRICK_COLORS[0]);
+                tint(ink, ICON_TINT)
             } else {
                 BRICK_FILLS
                     .get(usize::from(bricks.fill[i]))
@@ -123,6 +130,9 @@ fn title_bar(bricks: &Bricks, i: usize) -> Option<(f64, f64, f64, f64)> {
 
     Some((0.0, -FRAME_TITLE_GAP - line, width, line))
 }
+
+// An icon's share of its colour, over white: the square it is painted as
+const ICON_TINT: f64 = 0.3;
 
 // A highlighter's share of its colour, over white: the tint it paints
 const HIGHLIGHTER_TINT: f64 = 0.35;

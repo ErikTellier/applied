@@ -3,7 +3,13 @@
 // keys, the others' changes; through a real editor and live layer, nothing sent. A free text
 // (docs/specs/free-text.md): hugging its text, resized by its width alone, removed when left empty
 // in the step that made it.
-import { ALIGN_LEFT, MAX_BRICK_SIDE, MIN_BRICK_SIDE, SHAPE_TEXT } from '@applied/contracts/brick';
+import {
+  ALIGN_LEFT,
+  MAX_BRICK_SIDE,
+  MIN_BRICK_SIDE,
+  MIN_ICON_SIDE,
+  SHAPE_TEXT,
+} from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
 import { BoardEditor } from '../../src/board/board-editor.js';
 import { newBrick } from '../../src/board/creation.js';
@@ -14,6 +20,7 @@ import {
   HANDLES,
   resized,
   Selection,
+  squared,
   type Handle,
   type PointerInput,
 } from '../../src/board/selection.js';
@@ -696,5 +703,40 @@ describe('Selection: a free text (docs/specs/free-text.md)', () => {
       height: 3 * 20 + 8,
       handSized: true,
     });
+  });
+});
+
+describe('squared (docs/specs/icon-library.md: an icon resized stays square)', () => {
+  const start = { minX: 100, minY: 100, maxX: 164, maxY: 164 };
+
+  it('takes the side its handle moved, the opposite corner or side in place', () => {
+    // The south-east corner moved right only: square on the width, the top-left kept
+    expect(squared(start, 'se', resized(start, 'se', 36, 0, true))).toEqual({
+      x: 100,
+      y: 100,
+      width: 100,
+      height: 100,
+    });
+    // The west side: the right side kept, the middle of its height kept
+    expect(squared(start, 'w', { x: 60, y: 100, width: 104, height: 64 })).toEqual({
+      x: 60,
+      y: 80,
+      width: 104,
+      height: 104,
+    });
+    // The north side: the bottom kept, the middle of its width kept
+    expect(squared(start, 'n', { x: 100, y: 132, width: 64, height: 32 })).toEqual({
+      x: 116,
+      y: 132,
+      width: 32,
+      height: 32,
+    });
+  });
+
+  it('keeps within MIN_ICON_SIDE and MAX_BRICK_SIDE', () => {
+    expect(squared(start, 'se', { x: 100, y: 100, width: 4, height: 4 }).width).toBe(MIN_ICON_SIDE);
+    expect(squared(start, 'se', { x: 100, y: 100, width: 5000, height: 5000 }).width).toBe(
+      MAX_BRICK_SIDE,
+    );
   });
 });

@@ -46,6 +46,7 @@ import {
 import { ArrowCreation, type BricksNear } from './arrow-creation.js';
 import { ArrowLabels } from './arrow-labels.js';
 import { createArrowsMesh, setArrowInstances, setArrowsOrigin } from './board-arrows.js';
+import { BoardIcons } from './board-icons.js';
 import { BoardImages } from './board-images.js';
 import { UploadsLayer } from './uploads-layer.js';
 import {
@@ -136,6 +137,8 @@ const TILE_GPU_BYTES = (TILE_PX * TILE_PX * 4 * 4) / 3;
  *   - tileBytes:                    the tiles' part of it
  *   - imageBytes, imagesTextured:   the pictures' textures held, in bytes, and the pictures drawn
  *                                   with theirs this frame (docs/specs/images.md)
+ *   - iconsDrawn, iconCells:        the icons drawn this frame, and the atlas's cells held
+ *                                   (docs/specs/icon-library.md)
  *   - waitingChunks:                the chunks asked for or to ask for, not yet on the GPU
  *   - gridAlpha:                    the dots' opacity, 0 when hidden
  *   - drawMs, drawAt:               the time the last draw() took, and when it ended
@@ -158,6 +161,8 @@ export interface RenderStats {
   gpuBytes: number;
   imageBytes: number;
   imagesTextured: number;
+  iconsDrawn: number;
+  iconCells: number;
   liveBricks: number;
   pendingChanges: number;
   tileBytes: number;
@@ -192,6 +197,7 @@ export class BoardRenderer {
   private readonly strokesKit: StrokesKit;
   // The pictures (docs/specs/images.md), drawn over the bricks at their depths
   private readonly images: BoardImages;
+  private readonly icons: BoardIcons;
   /** The pictures being added: their waiting boxes, the drop outline, the messages. */
   readonly uploads: UploadsLayer;
   private readonly loader: ChunkLoader;
@@ -317,6 +323,9 @@ export class BoardRenderer {
     this.images = new BoardImages(() => {
       this.requestFrame();
     }, this.editor.imageAverages);
+    this.icons = new BoardIcons(() => {
+      this.requestFrame();
+    });
     this.uploads = new UploadsLayer(host, () => {
       this.requestFrame();
     });
@@ -369,6 +378,8 @@ export class BoardRenderer {
       gpuBytes: 0,
       imageBytes: 0,
       imagesTextured: 0,
+      iconsDrawn: 0,
+      iconCells: 0,
       liveBricks: 0,
       pendingChanges: 0,
       tileBytes: 0,
@@ -483,6 +494,7 @@ export class BoardRenderer {
     }
 
     this.images.destroy();
+    this.icons.destroy();
     this.uploads.destroy();
     this.stage.destroy({ children: true, texture: true, textureSource: true });
     this.gl.destroy({ removeView: true });
@@ -499,6 +511,9 @@ export class BoardRenderer {
     // The pictures after every brick, so one seen through shows the bricks under it
     this.images.layer.zIndex = Number.MAX_SAFE_INTEGER;
     this.squareLayer.addChild(this.images.layer);
+    // The icons too: their strokes' edges are seen through
+    this.icons.layer.zIndex = Number.MAX_SAFE_INTEGER;
+    this.squareLayer.addChild(this.icons.layer);
     // The live strokes after the live bricks, the pens' then the highlighters'
     this.liveStrokes = [false, true].map((highlighter) => {
       const mesh = createStrokeMesh(this.strokesKit, new Float32Array(0), highlighter, true);
@@ -948,6 +963,16 @@ export class BoardRenderer {
     this.placeAt(this.images.layer, this.live.origin.x, this.live.origin.y, viewport, 1);
     this.stats.imageBytes = this.images.textureBytes;
     this.stats.imagesTextured = this.images.texturedDrawn;
+    const iconDraws = this.icons.update(
+      this.view.scale >= SQUARES_MIN_SCALE ? work.squares : [],
+      this.live,
+      rect,
+      this.view.scale,
+      this.gl.resolution,
+    );
+    this.placeAt(this.icons.layer, this.live.origin.x, this.live.origin.y, viewport, 1);
+    this.stats.iconsDrawn = this.icons.drawn;
+    this.stats.iconCells = this.icons.cells;
     const arrowsShown = this.drawArrows(viewport);
 
     if (!this.fontAsked && (this.texts.wanted(this.view.scale) || this.selection.editing)) {
@@ -1016,6 +1041,7 @@ export class BoardRenderer {
       strokeDraws +
       liveStrokesShown +
       imageDraws +
+      iconDraws +
       (liveShown ? 1 : 0) +
       (arrowsShown ? 1 : 0) +
       (labelsShown > 0 ? 1 : 0);
@@ -1437,6 +1463,7 @@ export class BoardRenderer {
         byId,
         groups: next.chunk.groups,
         images: next.chunk.images,
+        icons: next.chunk.icons,
       });
       // The arrows anchored to its bricks routed from them
       this.editor.arrows.bricksArrived(next.place.cx, next.place.cy, ids, instances);

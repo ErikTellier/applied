@@ -293,6 +293,12 @@ export function statSections(input: StatsInput): StatSection[] {
           data: { value: stats.imageBytes, textured: stats.imagesTextured },
         },
         {
+          name: 'Icons',
+          text: `${count(stats.iconsDrawn)} drawn, ${String(stats.iconCells)} atlas cells`,
+          stat: 'icons',
+          data: { value: stats.iconsDrawn, cells: stats.iconCells },
+        },
+        {
           name: 'JavaScript heap',
           text: input.heapBytes === undefined ? NONE : mb(input.heapBytes),
           stat: 'heap',

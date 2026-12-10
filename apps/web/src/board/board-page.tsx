@@ -12,6 +12,7 @@ import {
   type ReactNode,
 } from 'react';
 import { fetchDescription, type BoardDescription } from '../api/client.js';
+import { IconLibrary } from '../ui/icon-library.js';
 import { Inspector } from '../ui/inspector.js';
 import { ToolBar } from '../ui/tool-bar.js';
 import { TitleCard } from '../ui/title-card.js';
@@ -186,10 +187,41 @@ function ShellOverBoard({ engine }: { engine: BoardEngine }): ReactElement {
           <ToolBar
             tool={shell.tool}
             onTool={(tool) => {
+              engine.closeLibrary();
               engine.setTool(tool);
               engine.focus();
             }}
+            library={shell.library !== 'closed'}
+            onLibrary={() => {
+              if (shell.library === 'closed') {
+                engine.openLibrary('add');
+              } else {
+                engine.closeLibrary();
+                engine.focus();
+              }
+            }}
           />
+          {/* The icon library (docs/specs/icon-library.md): a pick placed at the view's centre,
+              the card then closed, or replacing the icon selected */}
+          {shell.library !== 'closed' && (
+            <IconLibrary
+              title={shell.library === 'replace' ? 'Replace icon' : 'Icon library'}
+              onPick={(name) => {
+                if (shell.library === 'replace') {
+                  engine.replaceIcon(name);
+                } else {
+                  engine.placeIcon(name);
+                }
+
+                engine.closeLibrary();
+                engine.focus();
+              }}
+              onClose={() => {
+                engine.closeLibrary();
+                engine.focus();
+              }}
+            />
+          )}
         </>
       )}
       {inspector && !shell.uiHidden && (
@@ -210,6 +242,9 @@ function ShellOverBoard({ engine }: { engine: BoardEngine }): ReactElement {
           onOriginalProportions={() => {
             engine.originalProportions();
             keyboardBack();
+          }}
+          onReplaceIcon={() => {
+            engine.openLibrary('replace');
           }}
           onDelete={() => {
             engine.removeSelected();

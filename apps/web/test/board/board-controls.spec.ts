@@ -37,6 +37,7 @@ function setup(hand = false) {
     paste: vi.fn((text: string) => text !== ''),
     files: vi.fn(() => true),
     dragging: vi.fn(),
+    icon: vi.fn(),
   } satisfies ControlHandlers;
   const detach = attachControls(canvas, handlers);
   const pointer = (type: string, x: number, y: number, init: PointerEventInit = {}): void => {

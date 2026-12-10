@@ -54,6 +54,8 @@ function fakeEngine(): BoardEngine {
       gpuBytes: 2 * 1024 * 1024,
       imageBytes: 0,
       imagesTextured: 0,
+      iconsDrawn: 0,
+      iconCells: 0,
       liveBricks: 0,
       pendingChanges: 0,
       tileBytes: 0,
@@ -76,6 +78,7 @@ function fakeEngine(): BoardEngine {
       uiHidden: false,
       hasSelection: false,
       unreadable: false,
+      library: 'closed',
     }),
     inspector: new InspectorStore(),
     history: new History(editor),
@@ -105,6 +108,10 @@ function fakeEngine(): BoardEngine {
     cut: vi.fn(),
     paste: vi.fn(),
     originalProportions: vi.fn(),
+    openLibrary: vi.fn(),
+    closeLibrary: vi.fn(),
+    placeIcon: vi.fn(),
+    replaceIcon: vi.fn(),
     focus: vi.fn(),
     stop: vi.fn(),
   };
@@ -387,6 +394,7 @@ describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
         angle: 0,
         images: false,
         image: undefined,
+        icons: false,
       });
     });
 

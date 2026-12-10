@@ -1,0 +1,20 @@
+{
+  "name": "@applied/icons",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The icon library's icons (docs/specs/icon-library.md): Lucide's line icons, their names, tags, categories and path data, made from a pinned lucide-static by `pnpm icons`.",
+  "type": "module",
+  "exports": {
+    "./icons.json": "./icons.json"
+  },
+  "files": [
+    "icons.json",
+    "LICENSE"
+  ],
+  "scripts": {
+    "icons": "node scripts/build-icons.mjs"
+  },
+  "devDependencies": {
+    "lucide-static": "1.89.0"
+  }
+}

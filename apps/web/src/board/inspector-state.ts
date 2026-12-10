@@ -6,6 +6,7 @@
 import { HEAD_NONE, ROUTE_CURVED, ROUTE_ELBOW } from '@applied/contracts/arrow';
 import {
   SHAPE_FRAME,
+  SHAPE_ICON,
   SHAPE_IMAGE,
   SHAPE_NOTE,
   SHAPE_STROKE,
@@ -42,6 +43,8 @@ export type Common<T> = T | 'mixed';
  *   - images:    whether every brick is a picture, which has a border, a colour and an angle
  *                alone (docs/specs/images.md: its own sections then)
  *   - image:     the picture's hash when one picture alone is selected
+ *   - icons:     whether every brick is an icon, which has a colour alone; its name is `name`
+ *                (docs/specs/icon-library.md: its own sections then)
  *   - angle:     the common angle of the bricks other than frames, in turns, or 'mixed'
  *                (docs/specs/rotation.md: the Angle row hidden when every brick is a frame)
  */
@@ -65,6 +68,7 @@ export interface InspectorState {
   angle: Common<number>;
   images: boolean;
   image: string | undefined;
+  icons: boolean;
 }
 
 // The value every one has, or 'mixed'
@@ -109,6 +113,7 @@ export function inspectorStateOf(
     ),
     images: bricks.every((brick) => brick.shape === SHAPE_IMAGE),
     image: bricks.length === 1 && bricks[0]?.shape === SHAPE_IMAGE ? bricks[0].image : undefined,
+    icons: bricks.every((brick) => brick.shape === SHAPE_ICON),
   };
 }
 

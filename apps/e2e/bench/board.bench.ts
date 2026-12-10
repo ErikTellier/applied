@@ -37,6 +37,7 @@ import {
   BENCH_10K,
   BENCH_1M,
   BENCH_ARROWS,
+  BENCH_ICONS,
   BENCH_IMAGES,
   BENCH_STROKES,
   seedBoard,
@@ -70,6 +71,9 @@ const BENCH_STROKE_COUNT = 100_000;
 // The pictures among the million bricks, and the memory their textures may take
 // (docs/specs/images.md: the image cache's TEXTURE_BUDGET)
 const BENCH_IMAGE_COUNT = 10_000;
+// The icons among the million (docs/specs/icon-library.md), and the search typed in the library
+const BENCH_ICON_COUNT = 10_000;
+const ICON_QUERY = 'database';
 const TEXTURE_BUDGET_BYTES = 256 * 1024 * 1024;
 const DRAWN_POINTS = 600;
 
@@ -186,6 +190,7 @@ async function ensureBoard(
   arrows = 0,
   strokes = 0,
   images = 0,
+  icons = 0,
 ): Promise<void> {
   const response = await fetch(`${on.apiUrl}/v1/board`);
   // A board the API cannot describe (baked by an older seed) is seeded again too
@@ -203,10 +208,21 @@ async function ensureBoard(
     (board.arrows?.count ?? 0) !== arrows ||
     !(await currentFormat(on, board)) ||
     (arrows > 0 && !(await currentArrows(on, board))) ||
-    (images > 0 && (await imagesOf(on)) !== images)
+    (images > 0 && (await imagesOf(on)) !== images) ||
+    (icons > 0 && (await shapesOf(on, 8)) !== icons)
   ) {
-    seedBoard(count, on, arrows, strokes, images);
+    seedBoard(count, on, arrows, strokes, images, icons);
   }
+}
+
+// The bricks of a shape on the stand's board (8: the icons, docs/specs/icon-library.md)
+async function shapesOf(on: Stand, shape: number): Promise<number> {
+  const [row] = await query<{ count: number }>(
+    'SELECT count(*) AS count FROM brick WHERE shape = ?1',
+    [shape],
+    on.database,
+  );
+  return row?.count ?? 0;
 }
 
 // The pictures of the stand's board (docs/specs/images.md)
@@ -3297,4 +3313,64 @@ test('images.md: panning and zooming over 10 000 pictures among 1 000 000', asyn
   expectSmooth(zoomed);
   expect.soft(textures).toBeLessThanOrEqual(TEXTURE_BUDGET_BYTES);
   expect.soft(textured).toBeGreaterThan(0);
+});
+
+test('icon-library.md: panning and zooming over 10 000 icons among 1 000 000; the search', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_ICONS, 1_000_000, 0, 0, 0, BENCH_ICON_COUNT);
+  await warmUp(page, BENCH_ICONS);
+
+  // The pan, then the zoom out and in, as over the pictures: about thirty icons on screen
+  const panned = await play(page, -Math.round(ZOOM_TEN_TIMES_PX * 1.25), false, 0);
+  const shown = page.locator('[data-stat="icons"]');
+  const drawn = Number(await shown.getAttribute('data-value'));
+  record(
+    testInfo,
+    'icons: panning, about 3 000 on screen of which 1 % icons',
+    `${describeFrames(panned)}, ${String(drawn)} icons drawn`,
+    framesOf('icons-pan', panned),
+  );
+  expectSmooth(panned);
+  expect.soft(drawn).toBeGreaterThan(0);
+  const zoomed = await play(page, 0);
+  record(
+    testInfo,
+    'icons: zooming out and in over them',
+    `${describeFrames(zoomed)}, ${String(await shown.getAttribute('data-cells'))} cells held`,
+    framesOf('icons-zoom', zoomed),
+  );
+  expectSmooth(zoomed);
+
+  // The library opened, then the query typed a key at a time: from each key to the next frame,
+  // its results rendered in between (React renders a typed key at once)
+  await page.locator('canvas').focus();
+  await page.keyboard.press('i');
+  const search = page.getByRole('textbox', { name: 'Search icons' });
+  await expect(page.locator('.icon-count')).toBeVisible();
+  const times = await search.evaluate(async (input: HTMLInputElement, query: string) => {
+    // React reads the value through the prototype's setter, not the one it puts on the input
+    const value = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    const keyed: number[] = [];
+
+    for (let i = 1; i <= query.length; i++) {
+      const start = performance.now();
+      value?.set?.call(input, query.slice(0, i));
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      keyed.push(performance.now() - start);
+    }
+
+    return keyed;
+  }, ICON_QUERY);
+  const sorted = [...times].sort((a, b) => a - b);
+  const longest = sorted.at(-1) ?? 0;
+  record(
+    testInfo,
+    `icons: "${ICON_QUERY}" typed in the library, from each key to the frame showing its results`,
+    `${(sorted[Math.floor(sorted.length / 2)] ?? 0).toFixed(1)} ms median, ${longest.toFixed(1)} ms longest`,
+    timesOf('icons-search', times),
+  );
+  await expect(page.getByRole('button', { name: 'database', exact: true })).toBeVisible();
+  expect.soft(longest).toBeLessThanOrEqual(MEDIAN_MAX_MS * 2);
 });

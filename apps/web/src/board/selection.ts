@@ -14,7 +14,7 @@
 // dropped near the line between their neighbours; docs/specs/arrow-heads-and-curves.md, Key
 // functionality 3). The brick hovered or selected alone shows its quick-connect handles, a press
 // on one starting a quick connect that the engine carries out (docs/specs/quick-connect.md).
-import { SHAPE_IMAGE, SHAPE_STROKE } from '@applied/contracts/brick';
+import { MIN_ICON_SIDE, SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE } from '@applied/contracts/brick';
 import {
   MAX_BRICK_SIDE,
   MAX_TEXT_LENGTH,
@@ -1122,11 +1122,16 @@ export class Selection {
       this.close();
     }
 
-    // A stroke and a picture have no text (docs/specs/pencil.md, images.md); a locked object's is
-    // not edited (docs/specs/lock.md)
+    // A stroke and a picture have no text (docs/specs/pencil.md, images.md), an icon's is its name
+    // (docs/specs/icon-library.md); a locked object's is not edited (docs/specs/lock.md)
     const shape = isArrowKey(key) ? undefined : this.editor.fieldsOf(key)?.shape;
 
-    if (shape === SHAPE_STROKE || shape === SHAPE_IMAGE || this.isLocked(key)) {
+    if (
+      shape === SHAPE_STROKE ||
+      shape === SHAPE_IMAGE ||
+      shape === SHAPE_ICON ||
+      this.isLocked(key)
+    ) {
       return false;
     }
 
@@ -1982,10 +1987,16 @@ export class Selection {
     // A picture keeps its proportions on a corner, and Shift frees them (docs/specs/images.md)
     const ratio = fields.shape === SHAPE_IMAGE ? !keepRatio : keepRatio && !free;
     let next = resized(start, handle, dx, dy, ratio, free ? MIN_TEXT_SIDE : undefined);
+
+    // An icon stays square (docs/specs/icon-library.md): the side moved the most leads
+    if (fields.shape === SHAPE_ICON) {
+      next = squared(start, handle, next);
+    }
+
     const corner = handle.length === 2;
     let guides: Guide[] = [];
 
-    if (lines && reach >= 0 && !(ratio && corner) && angle === 0) {
+    if (lines && reach >= 0 && !(ratio && corner) && fields.shape !== SHAPE_ICON && angle === 0) {
       const snapped = snapResize(
         {
           minX: next.x,
@@ -2145,10 +2156,17 @@ export class Selection {
     const changes: EditChange[] = [];
 
     for (const [key, r] of gesture.bricks) {
-      const width = Math.max(1, (r.maxX - r.minX) * sx);
-      const height = Math.max(1, (r.maxY - r.minY) * sy);
+      const member = this.editor.fieldsOf(key);
+      // An icon stays square (docs/specs/icon-library.md): its side by the factors' mean, about
+      // its centre scaled
+      const icon = member?.shape === SHAPE_ICON;
+      const side = icon
+        ? Math.min(MAX_BRICK_SIDE, Math.max(MIN_ICON_SIDE, (r.maxX - r.minX) * Math.sqrt(sx * sy)))
+        : 0;
+      const width = icon ? side : Math.max(1, (r.maxX - r.minX) * sx);
+      const height = icon ? side : Math.max(1, (r.maxY - r.minY) * sy);
       // A turned member: its centre scaled, its own sides by the same factors
-      const turned = (this.editor.fieldsOf(key)?.angle ?? 0) !== 0;
+      const turned = icon || (member?.angle ?? 0) !== 0;
       changes.push({
         op: 'update',
         id: target(key),
@@ -2392,6 +2410,55 @@ export function handleOn(frame: Rect, input: PointerInput): Handle | undefined {
       : horizontal && alongY
         ? horizontal
         : undefined;
+}
+
+/**
+ * squared
+ *
+ * Args:
+ *   - start:  the icon's rectangle at the press
+ *   - handle: the handle dragged
+ *   - next:   its box as resized() gives it
+ *
+ * Returns: the box made square (docs/specs/icon-library.md): its side the one the handle moved,
+ * the one moved the most on a corner, within MIN_ICON_SIDE and MAX_BRICK_SIDE; the side or corner
+ * opposite the handle in place, a side's middle on its axis
+ */
+export function squared(
+  start: Rect,
+  handle: Handle,
+  next: Pick<BrickFields, 'x' | 'y' | 'width' | 'height'>,
+): Pick<BrickFields, 'x' | 'y' | 'width' | 'height'> {
+  const west = handle.includes('w');
+  const east = handle.includes('e');
+  const north = handle.includes('n');
+  const south = handle.includes('s');
+  const horizontal = west || east;
+  const vertical = north || south;
+  const width0 = start.maxX - start.minX;
+  const height0 = start.maxY - start.minY;
+  const side = Math.max(
+    MIN_ICON_SIDE,
+    Math.min(
+      MAX_BRICK_SIDE,
+      horizontal && vertical
+        ? Math.abs(next.width - width0) >= Math.abs(next.height - height0)
+          ? next.width
+          : next.height
+        : horizontal
+          ? next.width
+          : next.height,
+    ),
+  );
+  // The side or corner opposite the handle stays; a side's middle stays on its axis
+  const x = west ? start.maxX - side : east ? start.minX : (start.minX + start.maxX) / 2 - side / 2;
+  const y = north
+    ? start.maxY - side
+    : south
+      ? start.minY
+      : (start.minY + start.maxY) / 2 - side / 2;
+
+  return { x, y, width: side, height: side };
 }
 
 /**

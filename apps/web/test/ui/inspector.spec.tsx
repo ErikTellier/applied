@@ -3,7 +3,8 @@
 // untitled one or several; the common values pressed, none for a value the bricks differ in and
 // the group saying so; each press calling back with its property and value; the controls to come
 // disabled, "Coming soon", calling nothing; the actions; one Tab stop per group, the
-// arrows moving within it; Escape giving the keyboard back.
+// arrows moving within it; Escape giving the keyboard back. An icon's card: its name, "Icon", its
+// colour and Replace icon… (docs/specs/icon-library.md).
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { BORDER_NONE, BORDER_THICK, BORDER_THIN } from '@applied/contracts/brick';
 import { ARROW_THICK } from '@applied/contracts/arrow';
@@ -35,6 +36,7 @@ const ONE: InspectorState = {
   angle: 0,
   images: false,
   image: undefined,
+  icons: false,
 };
 
 function shown(state: ShownInspector = ONE) {
@@ -299,5 +301,53 @@ describe('Inspector', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Auto route' }));
     expect(calls.onEdit).toHaveBeenCalledWith('autoRoute', true);
+  });
+});
+
+describe('Inspector of icons (docs/specs/icon-library.md)', () => {
+  const ICON: InspectorState = {
+    ...ONE,
+    name: 'database',
+    fill: 0,
+    border: BORDER_NONE,
+    bordered: false,
+    shape: 8,
+    color: 2,
+    icons: true,
+  };
+
+  it('shows its name, "Icon", its colour and Replace icon…, nothing of a box', () => {
+    const onReplaceIcon = vi.fn();
+    const onEdit = vi.fn();
+    render(
+      <Inspector
+        state={ICON}
+        onEdit={onEdit}
+        onDuplicate={vi.fn()}
+        onDelete={vi.fn()}
+        onOrder={vi.fn()}
+        orderable={vi.fn(() => ({ front: true, forward: true, backward: true, back: true }))}
+        onReplaceIcon={onReplaceIcon}
+        onDone={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('database');
+    expect(screen.getByText('Icon')).toBeTruthy();
+    expect(pressed(screen.getByRole('group', { name: 'Colour' }))).toEqual(['Colour Blue']);
+    expect(screen.queryByRole('group', { name: 'Fill' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Border width' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Text size' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Colour Red' }));
+    expect(onEdit).toHaveBeenCalledWith('color', 6);
+    fireEvent.click(screen.getByRole('button', { name: 'Replace icon…' }));
+    expect(onReplaceIcon).toHaveBeenCalledOnce();
+  });
+
+  it('names several by their count, without Replace icon…', () => {
+    shown({ ...ICON, count: 3, name: undefined });
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('3 icons');
+    expect(screen.queryByRole('button', { name: 'Replace icon…' })).toBeNull();
   });
 });

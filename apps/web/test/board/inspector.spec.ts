@@ -5,7 +5,7 @@
 // arrows selected alone (docs/specs/arrows.md, Key functionality 10): their common style, their
 // heads and widths set, their copies on the copies of their bricks. The alignment and the free
 // text (docs/specs/free-text.md): a free text's size fitting its box, its box's properties left.
-import { SHAPE_STROKE } from '@applied/contracts/brick';
+import { SHAPE_ICON, SHAPE_STROKE } from '@applied/contracts/brick';
 import { encodeStroke, toBase64, withLook } from '@applied/contracts/stroke';
 import {
   ARROW_THICK,
@@ -97,6 +97,7 @@ describe('inspectorStateOf', () => {
       angle: 0,
       images: false,
       image: undefined,
+      icons: false,
     });
     expect(inspectorStateOf([brick({ text: '' })])?.name).toBe('');
   });
@@ -127,6 +128,7 @@ describe('inspectorStateOf', () => {
       angle: 0,
       images: false,
       image: undefined,
+      icons: false,
     });
     expect(inspectorStateOf([brick({ border: BORDER_NONE })])?.bordered).toBe(false);
   });
@@ -473,5 +475,49 @@ describe('the alignment and the free text (docs/specs/free-text.md)', () => {
     const large = { key: '#3', fields: free({ textSize: 6, width: 400, height: 200 }) };
     const [smaller] = inspectorEdits([large], 'textSize', 0, measure);
     expect(smaller?.op === 'update' && smaller.fields.width).toBeLessThan(400);
+  });
+});
+
+describe('inspectorEdits of icons (docs/specs/icon-library.md)', () => {
+  const icon: Picked[] = [
+    {
+      key: '#7',
+      fields: brick({
+        shape: SHAPE_ICON,
+        text: 'database',
+        fill: 0,
+        border: BORDER_NONE,
+        width: 64,
+        height: 64,
+      }),
+    },
+  ];
+
+  it('gives an icon its colour alone', () => {
+    expect(inspectorEdits(icon, 'color', 2, measure)).toEqual([
+      { op: 'update', id: 7, fields: { color: 2 } },
+    ]);
+
+    for (const [property, value] of [
+      ['fill', 3],
+      ['border', 1],
+      ['textSize', 2],
+      ['shape', 0],
+    ] as const) {
+      expect(inspectorEdits(icon, property, value, measure), property).toEqual([]);
+    }
+  });
+
+  it('makes no other shape an icon', () => {
+    expect(inspectorEdits([{ key: '#4', fields: brick() }], 'shape', SHAPE_ICON, measure)).toEqual(
+      [],
+    );
+  });
+
+  it('says every brick is an icon, its name the head', () => {
+    const state = inspectorStateOf([icon[0]?.fields ?? brick()]);
+    expect(state?.icons).toBe(true);
+    expect(state?.name).toBe('database');
+    expect(inspectorStateOf([brick()])?.icons).toBe(false);
   });
 });

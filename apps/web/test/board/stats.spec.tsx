@@ -36,6 +36,8 @@ const STATS: RenderStats = {
   gpuBytes: 4 * 1024 * 1024,
   imageBytes: 0,
   imagesTextured: 0,
+  iconsDrawn: 0,
+  iconCells: 0,
   liveBricks: 2,
   pendingChanges: 1,
   tileBytes: 1024 * 1024,

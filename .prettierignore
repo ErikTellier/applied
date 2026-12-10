@@ -10,3 +10,6 @@ apps/desktop/src-tauri/gen
 # Local copies of the design canvases, kept out of git
 .design
 .review-canvas
+
+# Made by pnpm icons from lucide-static, kept as written
+packages/icons/icons.json

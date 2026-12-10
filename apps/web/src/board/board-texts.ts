@@ -12,7 +12,7 @@
 // width do not change, so a brick dragged costs a copy of its glyphs a frame, not a layout
 // (docs/specs/live-layer.md). A frame's title is written in the frames' depth band (depth.ts),
 // above its frame (docs/specs/frames.md).
-import { SHAPE_FRAME } from '@applied/contracts/brick';
+import { SHAPE_FRAME, SHAPE_ICON } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { Container, type Geometry, type Mesh, type Shader } from 'pixi.js';
 import { createGlyphMesh, createGlyphsKit, setGlyphs, type GlyphsKit } from './board-glyphs.js';
@@ -471,7 +471,13 @@ export class BoardTexts {
     for (const brick of layer.all) {
       const fields = brick.fields;
 
-      if (!fields || fields.text === '' || brick.key === layer.edited) {
+      // An icon's text is its name, never drawn (docs/specs/icon-library.md)
+      if (
+        !fields ||
+        fields.text === '' ||
+        fields.shape === SHAPE_ICON ||
+        brick.key === layer.edited
+      ) {
         continue;
       }
 

@@ -80,8 +80,34 @@ export const SHAPE_STROKE = 6;
  */
 export const SHAPE_IMAGE = 7;
 
+/**
+ * An icon: a line icon of the library (docs/specs/icon-library.md), its name its text, drawn in
+ * its colour; no fill, no border, its sides equal.
+ */
+export const SHAPE_ICON = 8;
+
+/** The longest name an icon may have, in characters. */
+export const MAX_ICON_NAME = 64;
+
+/** An icon's side, in board units, when it is placed. */
+export const ICON_SIDE = 64;
+
+/** The smallest side an icon may have, in board units. */
+export const MIN_ICON_SIDE = 16;
+
+/**
+ * isIconName
+ *
+ * Args:    name: an icon's
+ * Returns: whether it has an icon name's form: 1 to MAX_ICON_NAME of a to z, 0 to 9 and "-" (the
+ *          library may not hold it: an unknown name draws as "?")
+ */
+export function isIconName(name: string): boolean {
+  return name.length >= 1 && name.length <= MAX_ICON_NAME && /^[a-z0-9-]+$/.test(name);
+}
+
 /** The highest shape a brick may have. */
-export const MAX_SHAPE = SHAPE_IMAGE;
+export const MAX_SHAPE = SHAPE_ICON;
 
 /** No image: the hash of a brick that is not one. */
 export const NO_IMAGE = '';

@@ -7,7 +7,7 @@
 // stroke (docs/specs/pencil.md) is hidden in its chunk's strip too (its vertices' kind set to
 // KIND_HIDDEN), and its live copy drawn by the renderer's live strip, built again when
 // `strokesDirty` says a live stroke changed.
-import { NO_IMAGE, SHAPE_IMAGE, SHAPE_STROKE } from '@applied/contracts/brick';
+import { NO_IMAGE, SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import {
   CHUNK_SIZE,
@@ -21,7 +21,9 @@ import { STROKE_HIGHLIGHTER, toBase64 } from '@applied/contracts/stroke';
 import { LIVE_INSTANCE_BYTES } from './board-bricks.js';
 import {
   groupsAt,
+  iconNameAt,
   textAt,
+  type ChunkIcons,
   type ChunkImages,
   type GroupBlock,
   type TextBlock,
@@ -66,6 +68,7 @@ export interface BakedChunk {
   byId: Uint32Array;
   groups?: GroupBlock | undefined;
   images?: ChunkImages | undefined;
+  icons?: ChunkIcons | undefined;
 }
 
 /**
@@ -219,7 +222,8 @@ export class LiveLayer {
         color: bytes[at * 4 + FILL_OFFSET + 1] ?? 0,
         border,
         dashed: dashed === 1,
-        text: textAt(chunk.texts, index),
+        // An icon's name is kept apart from the texts (chunk-load.ts)
+        text: shape === SHAPE_ICON ? iconNameAt(chunk.icons, index) : textAt(chunk.texts, index),
         textSize,
         align,
         shape,
@@ -574,6 +578,16 @@ function imageOf(images: ChunkImages | undefined, index: number): string {
  */
 export function isImage(fields: BrickFields | null | undefined): boolean {
   return fields?.shape === SHAPE_IMAGE;
+}
+
+/**
+ * isIcon
+ *
+ * Args:    fields: a brick's state, or null once deleted
+ * Returns: whether it is an icon (docs/specs/icon-library.md)
+ */
+export function isIcon(fields: BrickFields | null | undefined): boolean {
+  return fields?.shape === SHAPE_ICON;
 }
 
 // Whether a brick's state is a stroke's

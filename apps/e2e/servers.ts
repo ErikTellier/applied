@@ -87,6 +87,8 @@ export const BENCH_ARROWS = stand('bench-arrows', '4332');
 export const BENCH_STROKES = stand('bench-strokes', '4333');
 /** The million bricks again, 10 000 of them pictures (docs/specs/images.md). */
 export const BENCH_IMAGES = stand('bench-images', '4334');
+/** The million bricks again, 10 000 of them icons (docs/specs/icon-library.md). */
+export const BENCH_ICONS = stand('bench-icons', '4335');
 
 // The server's binary and the built front it serves (turbo builds both before: @applied/server and
 // @applied/web are dependencies)
@@ -107,7 +109,9 @@ const START_TIMEOUT_MS = 120_000;
  *
  * Args:    count: the number of squares; on: the stand whose board to fill (the end-to-end
  *          tests'); arrows: the arrows between neighbours, none by default; strokes: the
- *          strokes among them (docs/specs/pencil.md), none by default
+ *          strokes among them (docs/specs/pencil.md), none by default; images: the
+ *          squares made pictures (docs/specs/images.md); icons: the squares made icons
+ *          (docs/specs/icon-library.md), none by default
  * Returns: once the file holds a board of `count` squares, `arrows` arrows and `strokes`
  * strokes (seed 1), its
  * server still running (it reads the new version at its next request)
@@ -119,11 +123,19 @@ export function seedBoard(
   arrows = 0,
   strokes = 0,
   images = 0,
+  icons = 0,
 ): void {
-  execFileSync(SERVER, seedArgs(on, count, arrows, strokes, images), { stdio: 'ignore' });
+  execFileSync(SERVER, seedArgs(on, count, arrows, strokes, images, icons), { stdio: 'ignore' });
 }
 
-function seedArgs(on: Stand, count: number, arrows = 0, strokes = 0, images = 0): string[] {
+function seedArgs(
+  on: Stand,
+  count: number,
+  arrows = 0,
+  strokes = 0,
+  images = 0,
+  icons = 0,
+): string[] {
   return [
     'seed',
     '--db',
@@ -136,6 +148,8 @@ function seedArgs(on: Stand, count: number, arrows = 0, strokes = 0, images = 0)
     String(strokes),
     '--images',
     String(images),
+    '--icons',
+    String(icons),
   ];
 }
 

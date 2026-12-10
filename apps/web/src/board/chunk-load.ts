@@ -8,8 +8,16 @@
 // for the hit test and the live layer. Its bricks' groups (docs/specs/groups.md) are kept as
 // the chunk holds them, offsets and ids, for a click to find a group's members. Its images
 // (docs/specs/images.md) are listed apart, with their hashes and average colours, for the
-// pictures' layer to draw them.
-import { type Chunk, chunkImageHash, decodeChunk, NO_IMAGE_INDEX } from '@applied/contracts/chunk';
+// pictures' layer to draw them. Its icons (docs/specs/icon-library.md) are listed apart too, with
+// their names, which are taken out of its texts: an icon's name is never drawn as a text.
+import { SHAPE_ICON } from '@applied/contracts/brick';
+import {
+  type Chunk,
+  chunkImageHash,
+  decodeChunk,
+  letteringShape,
+  NO_IMAGE_INDEX,
+} from '@applied/contracts/chunk';
 import { toGpuLayout } from './gpu-layout.js';
 import { chunkStrokes, type ChunkStrokes } from './stroke-shape.js';
 
@@ -33,18 +41,116 @@ export async function loadChunk(url: string, load: typeof fetch = fetch): Promis
   // Copied apart from the chunk's bytes, which are not kept (views on them from version 10)
   const ids = chunk.id.slice();
   const order = chunk.order.slice();
+  const icons = chunkIcons(chunk);
 
   return {
     instances,
     ids,
-    texts: { offsets: chunk.textOffsets.slice(), bytes: chunk.textBytes.slice() },
+    texts: icons ? textsWithout(chunk, icons.bricks) : textsOf(chunk),
     points,
     strokes: chunkStrokes(instances, points.offsets, points.bytes, order),
     order,
     byId: indicesById(ids),
     groups: { offsets: chunk.groupOffsets.slice(), ids: chunk.groupIds.slice() },
     images: chunkImages(chunk),
+    icons,
   };
+}
+
+// A chunk's texts, copied apart from its bytes
+function textsOf(chunk: Chunk): TextBlock {
+  return { offsets: chunk.textOffsets.slice(), bytes: chunk.textBytes.slice() };
+}
+
+// A chunk's texts, the icons' names left out (their texts empty)
+function textsWithout(chunk: Chunk, icons: Uint32Array): TextBlock {
+  const offsets = new Uint32Array(chunk.count + 1);
+  const bytes = new Uint8Array(chunk.textBytes.length);
+  let length = 0;
+  let next = 0;
+
+  for (let i = 0; i < chunk.count; i++) {
+    offsets[i] = length;
+
+    if (icons[next] === i) {
+      next += 1;
+      continue;
+    }
+
+    const text = chunk.textBytes.subarray(chunk.textOffsets[i], chunk.textOffsets[i + 1]);
+    bytes.set(text, length);
+    length += text.length;
+  }
+
+  offsets[chunk.count] = length;
+
+  return { offsets, bytes: bytes.slice(0, length) };
+}
+
+/**
+ * ChunkIcons
+ *
+ * Usage:  a chunk's icons (docs/specs/icon-library.md): the bricks that are icons (their indices,
+ * in drawing order) and their names, in the same order.
+ */
+export interface ChunkIcons {
+  bricks: Uint32Array<ArrayBuffer>;
+  names: string[];
+}
+
+/**
+ * chunkIcons
+ *
+ * Args:    chunk: a decoded chunk
+ * Returns: its icons, their names decoded; undefined for a chunk that holds none
+ */
+export function chunkIcons(chunk: Chunk): ChunkIcons | undefined {
+  const bricks: number[] = [];
+  const names: string[] = [];
+
+  for (let i = 0; i < chunk.count; i++) {
+    if (letteringShape(chunk.lettering[i] ?? 0, chunk.style[i] ?? 0) === SHAPE_ICON) {
+      bricks.push(i);
+      names.push(
+        decoder.decode(chunk.textBytes.subarray(chunk.textOffsets[i], chunk.textOffsets[i + 1])),
+      );
+    }
+  }
+
+  return bricks.length === 0 ? undefined : { bricks: Uint32Array.from(bricks), names };
+}
+
+/**
+ * iconNameAt
+ *
+ * Args:    icons: a chunk's; i: a brick's index in it
+ * Returns: the icon's name, '' for a brick that is not an icon
+ */
+export function iconNameAt(icons: ChunkIcons | undefined, i: number): string {
+  if (!icons) {
+    return '';
+  }
+
+  // Binary search: the bricks are in drawing order
+  let low = 0;
+  let high = icons.bricks.length - 1;
+
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    const at = icons.bricks[middle] ?? 0;
+
+    if (at === i) {
+      return icons.names[middle] ?? '';
+    }
+
+    if (at < i) {
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+
+  return '';
 }
 
 /**
@@ -137,6 +243,7 @@ export interface LoadedChunk {
   byId: Uint32Array<ArrayBuffer>;
   groups: GroupBlock;
   images: ChunkImages | undefined;
+  icons: ChunkIcons | undefined;
 }
 
 /**
@@ -202,6 +309,8 @@ export function transfers(chunk: LoadedChunk): ArrayBuffer[] {
     ? [chunk.images.bricks.buffer, chunk.images.index.buffer, chunk.images.averages.buffer]
     : [];
 
+  const icons = chunk.icons ? [chunk.icons.bricks.buffer] : [];
+
   return [
     chunk.instances,
     chunk.ids.buffer,
@@ -215,6 +324,7 @@ export function transfers(chunk: LoadedChunk): ArrayBuffer[] {
     chunk.groups.ids.buffer,
     ...strokes,
     ...images,
+    ...icons,
   ];
 }
 

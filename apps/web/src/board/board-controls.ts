@@ -5,6 +5,7 @@
 // (docs/specs/interface-shell.md); otherwise the left button, and the keys, go to the active
 // tool. They only report what the person did; the engine applies it.
 import type { Point } from './camera.js';
+import { ICON_DRAG_TYPE } from './icon-set.js';
 
 // How much one pixel of wheel zooms (with Ctrl): 100 px of wheel, a factor of e^0.2 ≈ 1.22
 const WHEEL_ZOOM_PER_PIXEL = 0.002;
@@ -61,6 +62,7 @@ export interface KeyInput {
  *   - files:   files pasted (no point: the view's centre) or dropped at a point on the board
  *              (docs/specs/images.md); whether they were taken. A picture pasted wins over text.
  *   - dragging: the files dragged over the board, as many as there are (0 once they leave or drop)
+ *   - icon:    an icon of the library dropped at a point on the board (docs/specs/icon-library.md)
  */
 /**
  * Ink
@@ -91,6 +93,7 @@ export interface ControlHandlers {
   paste: (text: string) => boolean;
   files: (files: File[], point?: Point) => boolean;
   dragging: (count: number) => void;
+  icon: (name: string, point: Point) => void;
 }
 
 /**
@@ -301,7 +304,21 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
   const fileItems = (event: DragEvent): DataTransferItem[] =>
     [...(event.dataTransfer?.items ?? [])].filter((item) => item.kind === 'file');
 
+  // An icon dragged from the library (docs/specs/icon-library.md), its name the drag's data
+  const draggingIcon = (event: DragEvent): boolean =>
+    event.dataTransfer?.types.includes(ICON_DRAG_TYPE) ?? false;
+
   const onDragOver = (event: DragEvent): void => {
+    if (draggingIcon(event)) {
+      event.preventDefault();
+
+      if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = 'copy';
+      }
+
+      return;
+    }
+
     const dragged = fileItems(event);
 
     if (dragged.length === 0) {
@@ -328,6 +345,12 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
   };
 
   const onDrop = (event: DragEvent): void => {
+    if (draggingIcon(event)) {
+      event.preventDefault();
+      handlers.icon(event.dataTransfer?.getData(ICON_DRAG_TYPE) ?? '', pointOf(event));
+      return;
+    }
+
     const files = [...(event.dataTransfer?.files ?? [])];
     handlers.dragging(0);
 

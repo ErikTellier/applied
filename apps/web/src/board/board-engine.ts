@@ -8,9 +8,11 @@
 // the arrows and lines drawn with the A and L tools (docs/specs/arrows.md).
 import { HEAD_ARROW, HEAD_NONE, SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '@applied/contracts/arrow';
 import {
+  isIconName,
   ORDER_TOP,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
+  SHAPE_ICON,
   SHAPE_IMAGE,
   SHAPE_NOTE,
   SHAPE_RECTANGLE,
@@ -21,6 +23,7 @@ import {
 import { toBase64 } from '@applied/contracts/stroke';
 import { attachControls, type Ink, type KeyInput } from './board-controls.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
+import { iconBrick } from './icon-set.js';
 import { keyOf } from './live-layer.js';
 import { BoardRenderer, boundsOf, type RenderStats } from './board-renderer.js';
 import {
@@ -198,6 +201,16 @@ export interface BoardEngine {
   paste: (text: string) => boolean;
   /** The pictures selected given their file's proportions, their width kept (docs/specs/images.md). */
   originalProportions: () => void;
+  /**
+   * The icon library (docs/specs/icon-library.md): opened to add icons, or to replace the icon
+   * selected; closed.
+   */
+  openLibrary: (mode: 'add' | 'replace') => void;
+  closeLibrary: () => void;
+  /** An icon placed at a point of the screen (a drop), or the view's centre; selected. */
+  placeIcon: (name: string, point?: Point) => void;
+  /** The icon selected given another name. */
+  replaceIcon: (name: string) => void;
   focus: () => void;
   stop: () => void;
 }
@@ -238,6 +251,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     uiHidden: false,
     hasSelection: false,
     unreadable: false,
+    library: 'closed',
   });
   // The title's revision last shown from the description, the title the API last gave, and
   // whether one is being saved (the description's title then waits for its new revision)
@@ -1246,6 +1260,50 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     });
   };
 
+  // The icon library (docs/specs/icon-library.md): its card opened over the board, the select
+  // tool kept, so the board is still selected and moved while it is open
+  const openLibrary = (mode: 'add' | 'replace'): void => {
+    if (mode === 'add' && shell.get().tool !== 'select') {
+      setTool('select');
+    }
+
+    shell.set({ library: mode });
+  };
+
+  const closeLibrary = (): void => {
+    shell.set({ library: 'closed' });
+  };
+
+  // An icon placed about a point of the screen, or the view's centre: one step, selected
+  const placeIcon = (name: string, point?: Point): void => {
+    if (!isIconName(name)) {
+      return;
+    }
+
+    const at = point
+      ? screenToBoard(view, renderer.viewport, point)
+      : { x: view.centerX, y: view.centerY };
+    const ref = nextRef();
+    history.apply([{ op: 'create', ref, brick: iconBrick(name, at) }]);
+
+    if (!selection.busy) {
+      selection.selectOnly([ref]);
+    }
+  };
+
+  // The icon selected, alone, given another name: one step
+  const replaceIcon = (name: string): void => {
+    const [one, ...others] = picked();
+
+    if (!one || others.length > 0 || one.fields.shape !== SHAPE_ICON || !isIconName(name)) {
+      return;
+    }
+
+    if (one.fields.text !== name) {
+      history.apply([{ op: 'update', id: target(one.key), fields: { text: name } }]);
+    }
+  };
+
   const key = (pressed: KeyInput): boolean => {
     const tool = shell.get().tool;
     const letter = pressed.key.toLowerCase();
@@ -1335,6 +1393,22 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     if (pressed.shift && pressed.code === 'Digit2') {
       zoomToSelection();
+      return true;
+    }
+
+    // I opens and closes the icon library (docs/specs/icon-library.md); Escape closes it
+    if (letter === 'i' && !pressed.shift && !creation.busy && !selection.busy) {
+      if (shell.get().library === 'closed') {
+        openLibrary('add');
+      } else {
+        closeLibrary();
+      }
+
+      return true;
+    }
+
+    if (pressed.key === 'Escape' && shell.get().library !== 'closed') {
+      closeLibrary();
       return true;
     }
 
@@ -1474,6 +1548,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     dragging: (count) => {
       renderer.uploads.dropping(count);
     },
+    icon: (name, point) => {
+      placeIcon(name, point);
+      renderer.canvas.focus({ preventScroll: true });
+    },
   });
 
   return {
@@ -1543,6 +1621,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     cut,
     paste,
     originalProportions,
+    openLibrary,
+    closeLibrary,
+    placeIcon,
+    replaceIcon,
     focus: () => {
       renderer.canvas.focus({ preventScroll: true });
     },

@@ -36,7 +36,9 @@ export type SaveState = 'saved' | 'saving' | 'offline' | 'failed';
  * Usage:  what the shell shows. Fields: tool; zoom: the view's scale × 100, rounded; save; empty:
  * the board holds no brick; title: the board's; uiHidden: the title, the tools and the inspector
  * hidden (docs/specs/zoom-menu.md); hasSelection: some bricks selected; unreadable: part of the
- * board came in a form this front cannot read (an app older than its server, or the reverse).
+ * board came in a form this front cannot read (an app older than its server, or the reverse);
+ * library: the icon library's card, closed or open to add icons or to replace the one selected
+ * (docs/specs/icon-library.md).
  */
 export interface ShellState {
   tool: Tool;
@@ -47,6 +49,7 @@ export interface ShellState {
   uiHidden: boolean;
   hasSelection: boolean;
   unreadable: boolean;
+  library: 'closed' | 'add' | 'replace';
 }
 
 /**

@@ -11,8 +11,9 @@ use crate::arrow::{
 use crate::brick::{
     BORDER_THICK, BRICK_COLORS, BRICK_FILLS, MAX_ALIGN, MAX_BRICK_SIDE, MAX_GROUP_DEPTH,
     MAX_GROUP_ID, MAX_LABEL_TEXT_SIZE, MAX_ORDER, MAX_SHAPE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE,
-    MIN_STROKE_SIDE, MIN_TEXT_SIDE, SHAPE_FRAME, SHAPE_IMAGE, SHAPE_RECTANGLE, SHAPE_STROKE,
-    SHAPE_TEXT, TEXT_SIZES, angle_of, angle_step, group_rule, is_image_hash,
+    MIN_ICON_SIDE, MIN_STROKE_SIDE, MIN_TEXT_SIDE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE,
+    SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of, angle_step, group_rule,
+    is_icon_name, is_image_hash,
 };
 use crate::chunk::CHUNK_STEP;
 use crate::numbers::js_round;
@@ -69,7 +70,9 @@ pub struct BrickFields {
 /// MIN_STROKE_SIDE, and never becomes another shape, nor another shape a stroke; any other shape
 /// has no points (docs/specs/pencil.md); a frame is not turned (docs/specs/rotation.md); an image
 /// has a hash, no text and no fill, never becomes another shape nor another shape an image, and
-/// no other shape has a hash (docs/specs/images.md)
+/// no other shape has a hash (docs/specs/images.md); an icon has a name of its form, no fill and
+/// no border, is square and MIN_ICON_SIDE a side at least, and never becomes another shape nor
+/// another shape an icon (docs/specs/icon-library.md)
 pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> {
     let image = brick.shape == SHAPE_IMAGE;
 
@@ -100,6 +103,32 @@ pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> 
 
     if !brick.image.is_empty() {
         return Some("only an image has a hash");
+    }
+
+    let icon = brick.shape == SHAPE_ICON;
+
+    if was.is_some_and(|was| (was == SHAPE_ICON) != icon) {
+        return Some("an icon cannot become another shape, nor another shape an icon");
+    }
+
+    if icon {
+        if !is_icon_name(&brick.text) {
+            return Some("an icon is named by 1 to 64 of a-z, 0-9 and -");
+        }
+
+        if !brick.points.is_empty() {
+            return Some("only a stroke has points");
+        }
+
+        if brick.fill != 0 || brick.border != 0 {
+            return Some("an icon has no fill and no border");
+        }
+
+        if brick.width != brick.height {
+            return Some("an icon is square");
+        }
+
+        return (brick.width < MIN_ICON_SIDE).then_some("an icon is 16 a side at least");
     }
 
     let free = brick.shape == SHAPE_TEXT;

@@ -1,11 +1,14 @@
 // Loading a chunk: fetched, decoded and turned into the GPU layout; the loader matching each
 // answer of its worker to its request, errors and a destroyed loader rejecting; a body it cannot
-// decode rejecting as UnreadableChunk, a failed request as a plain error.
+// decode rejecting as UnreadableChunk, a failed request as a plain error. Its icons listed apart
+// with their names, which its texts leave out (docs/specs/icon-library.md).
 import type { Bricks } from '@applied/contracts/brick';
-import { allocateBricks } from '@applied/contracts/brick';
+import { allocateBricks, SHAPE_ICON } from '@applied/contracts/brick';
 import { encodeChunk } from '@applied/contracts/chunk';
 import {
   ChunkLoader,
+  hasText,
+  iconNameAt,
   loadChunk,
   textAt,
   transfers,
@@ -181,5 +184,40 @@ describe('ChunkLoader', () => {
     expect(() => {
       worker.answerFor({ id: 99, error: 'stray', unreadable: false });
     }).not.toThrow();
+  });
+});
+
+describe('the icons of a chunk', () => {
+  it('lists them apart with their names, which its texts leave out', async () => {
+    const bricks = allocateBricks(4);
+    bricks.width.fill(64);
+    bricks.height.fill(64);
+    bricks.text[0] = 'Before';
+    bricks.shape[1] = SHAPE_ICON;
+    bricks.text[1] = 'database';
+    bricks.text[2] = 'Between';
+    bricks.shape[3] = SHAPE_ICON;
+    bricks.text[3] = 'user';
+    const chunk = await loadChunk('/c', answering(encode(0, 0, bricks)));
+
+    expect(chunk.icons?.names).toEqual(['database', 'user']);
+    expect(Array.from(chunk.icons?.bricks ?? [])).toEqual([1, 3]);
+    expect(textAt(chunk.texts, 0)).toBe('Before');
+    expect(hasText(chunk.texts, 1)).toBe(false);
+    expect(textAt(chunk.texts, 2)).toBe('Between');
+    expect(hasText(chunk.texts, 3)).toBe(false);
+    expect([0, 1, 2, 3].map((i) => iconNameAt(chunk.icons, i))).toEqual([
+      '',
+      'database',
+      '',
+      'user',
+    ]);
+    expect(transfers(chunk)).toContain(chunk.icons?.bricks.buffer);
+  });
+
+  it('has none for a chunk without icons, its texts as they are', async () => {
+    const chunk = await loadChunk('/c', answering(chunkBytes(2)));
+    expect(chunk.icons).toBeUndefined();
+    expect(textAt(chunk.texts, 1)).toBe('Brique 1');
   });
 });

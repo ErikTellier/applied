@@ -19,6 +19,7 @@
     "bench:baseline": "node apps/e2e/scripts/bench-baseline.mjs",
     "format": "prettier --cache --write .",
     "format:check": "prettier --cache --check .",
+    "icons": "pnpm --filter @applied/icons icons",
     "seed": "pnpm --filter @applied/server seed",
     "desktop:build": "pnpm --filter @applied/desktop desktop:build"
   },

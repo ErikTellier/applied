@@ -21,7 +21,8 @@ use applied_server::db::{DbError, migrate, open};
 use applied_server::gallery::{Gallery, forget_gallery, keep_gallery_current, seed_gallery};
 use applied_server::images::{decode_picture, keep_picture};
 use applied_server::seed::{
-    add_images, add_strokes, generate_arrows, generate_bricks, seed_pictures, turn_bricks,
+    add_icons, add_images, add_strokes, generate_arrows, generate_bricks, seed_pictures,
+    turn_bricks,
 };
 use applied_server::site::{ServerOptions, start};
 use applied_server::store::{BoardSummary, replace_bricks};
@@ -175,6 +176,11 @@ fn seed(options: HashMap<String, String>) -> Result<(), DbError> {
 
         let (mut bricks, arrows) = random_board(&options)?;
         add_images(&mut bricks, images, &pictures);
+        // Icons when asked for (docs/specs/icon-library.md), among the boxes left
+        add_icons(
+            &mut bricks,
+            usize::try_from(number(&options, "icons", Some(0))?)?,
+        );
         let summary = replace_bricks(&mut connection, &bricks, &arrows, &mut print_step)?;
         forget_gallery(&connection)?;
         print_summary(&summary);

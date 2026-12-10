@@ -1,6 +1,6 @@
 // The tool bar (docs/specs/interface-shell.md, Key functionality 1 to 3 and 10): centred at the
 // bottom, three cards: Ajouter; Selection, a separator, Rectangle and the shapes to come; the
-// icons to come, the frame (docs/specs/frames.md) and the note (docs/specs/note.md). Each button shows its shortcut's letter. One `nav`
+// icon library (docs/specs/icon-library.md), the frame (docs/specs/frames.md) and the note (docs/specs/note.md). Each button shows its shortcut's letter. One `nav`
 // labelled "Outils"; one of its buttons in the Tab order, the arrows moving between all of them
 // across the cards (a roving tab index); the active tool pressed.
 import { Fragment, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
@@ -24,12 +24,13 @@ import {
 export const SOON = 'Coming soon';
 
 // A button of the bar: its name, its icon, its shortcut's letter if any, the tool it chooses
-// (none: to come), whether a separator follows it
+// (none: to come) or whether it opens the icon library, whether a separator follows it
 interface ToolButtonSpec {
   label: string;
   icon: () => ReactElement;
   letter?: string;
   tool?: Tool;
+  library?: boolean;
   separated?: boolean;
 }
 
@@ -47,7 +48,7 @@ export const TOOL_GROUPS: ToolButtonSpec[][] = [
     { label: 'Text (T)', icon: TextIcon, letter: 'T', tool: 'text' },
   ],
   [
-    { label: 'Icon library (I)', icon: IconsIcon, letter: 'I' },
+    { label: 'Icon library (I)', icon: IconsIcon, letter: 'I', library: true },
     { label: 'Frame (F)', icon: FrameIcon, letter: 'F', tool: 'frame' },
     { label: 'Note (N)', icon: NoteIcon, letter: 'N', tool: 'note' },
   ],
@@ -58,15 +59,20 @@ const COUNT = TOOL_GROUPS.flat().length;
 /**
  * ToolBar
  *
- * Args:    tool: the active one; onTool: called with the tool chosen
+ * Args:    tool: the active one; onTool: called with the tool chosen; library: whether the icon
+ *          library is open; onLibrary: its button pressed (docs/specs/icon-library.md)
  * Returns: the bar
  */
 export function ToolBar({
   tool,
   onTool,
+  library = false,
+  onLibrary = () => undefined,
 }: {
   tool: Tool;
   onTool: (tool: Tool) => void;
+  library?: boolean;
+  onLibrary?: () => void;
 }): ReactElement {
   const [focused, setFocused] = useState(1);
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
@@ -106,7 +112,8 @@ export function ToolBar({
             const i = index++;
             const Icon = button.icon;
             const own = button.tool;
-            const pressed = own !== undefined && own === tool;
+            const works = own !== undefined || button.library === true;
+            const pressed = button.library === true ? library : own !== undefined && own === tool;
 
             return (
               <Fragment key={button.label}>
@@ -117,15 +124,17 @@ export function ToolBar({
                   type="button"
                   className="tool-button"
                   aria-label={button.label}
-                  aria-pressed={own === undefined ? undefined : pressed}
-                  aria-disabled={own === undefined ? true : undefined}
-                  title={own === undefined ? SOON : button.label}
+                  aria-pressed={works ? pressed : undefined}
+                  aria-disabled={works ? undefined : true}
+                  title={works ? button.label : SOON}
                   tabIndex={i === focused ? 0 : -1}
                   onFocus={() => {
                     setFocused(i);
                   }}
                   onClick={() => {
-                    if (own !== undefined) {
+                    if (button.library === true) {
+                      onLibrary();
+                    } else if (own !== undefined) {
                       onTool(own);
                     }
                   }}

@@ -15,16 +15,19 @@ import {
   MAX_GROUP_ID,
   MAX_LABEL_TEXT_SIZE,
   MAX_ORDER,
+  isIconName,
   MAX_SHAPE,
   ORDER_TOP,
   angleOf,
   angleStep,
   MAX_TEXT_LENGTH,
   MIN_BRICK_SIDE,
+  MIN_ICON_SIDE,
   MIN_STROKE_SIDE,
   MIN_TEXT_SIDE,
   SHAPE_RECTANGLE,
   SHAPE_FRAME,
+  SHAPE_ICON,
   SHAPE_IMAGE,
   SHAPE_STROKE,
   SHAPE_TEXT,
@@ -116,7 +119,9 @@ export interface BrickFields {
  * MIN_STROKE_SIDE, and never becomes another shape, nor another shape a stroke; any other shape
  * has no points (docs/specs/pencil.md); a frame is not turned (docs/specs/rotation.md); an image
  * has a hash, no text and no fill, never becomes another shape nor another shape an image, and no
- * other shape has a hash (docs/specs/images.md). The text, the points, the angle and the image are
+ * other shape has a hash (docs/specs/images.md); an icon has a name of its form, no fill and no
+ * border, is square and MIN_ICON_SIDE a side at least, and never becomes another shape nor another
+ * shape an icon (docs/specs/icon-library.md). The text, the points, the angle and the image are
  * checked only when given (an update may leave them).
  */
 export function brickRule(
@@ -154,6 +159,32 @@ export function brickRule(
 
   if (brick.image !== undefined && brick.image !== NO_IMAGE) {
     return 'only an image has a hash';
+  }
+
+  const icon = brick.shape === SHAPE_ICON;
+
+  if (was !== undefined && (was === SHAPE_ICON) !== icon) {
+    return 'an icon cannot become another shape, nor another shape an icon';
+  }
+
+  if (icon) {
+    if (brick.text !== undefined && !isIconName(brick.text)) {
+      return 'an icon is named by 1 to 64 of a-z, 0-9 and -';
+    }
+
+    if (brick.points !== undefined && brick.points !== '') {
+      return 'only a stroke has points';
+    }
+
+    if (brick.fill !== 0 || brick.border !== 0) {
+      return 'an icon has no fill and no border';
+    }
+
+    if (brick.width !== brick.height) {
+      return 'an icon is square';
+    }
+
+    return brick.width < MIN_ICON_SIDE ? 'an icon is 16 a side at least' : undefined;
   }
 
   const free = brick.shape === SHAPE_TEXT;

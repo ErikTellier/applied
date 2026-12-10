@@ -7,6 +7,7 @@ import {
   BENCH_10K,
   BENCH_1M,
   BENCH_ARROWS,
+  BENCH_ICONS,
   BENCH_IMAGES,
   BENCH_STROKES,
   serversOf,
@@ -48,5 +49,6 @@ export default defineConfig({
     ...serversOf(BENCH_ARROWS),
     ...serversOf(BENCH_STROKES),
     ...serversOf(BENCH_IMAGES),
+    ...serversOf(BENCH_ICONS),
   ],
 });

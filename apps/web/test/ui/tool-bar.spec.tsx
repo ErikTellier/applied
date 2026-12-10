@@ -69,7 +69,7 @@ describe('ToolBar', () => {
       'false',
       'false',
       'false',
-      null,
+      'false',
       'false',
       'false',
     ]);
@@ -91,10 +91,24 @@ describe('ToolBar', () => {
             'Frame (F)',
             'Note (N)',
             'Pencil (P)',
+            'Icon library (I)',
           ].includes(name),
       ),
     );
-    expect(screen.getByRole('button', { name: 'Icon library (I)' }).title).toBe(SOON);
+    expect(screen.getByRole('button', { name: 'Add' }).title).toBe(SOON);
+  });
+
+  it('opens and closes the icon library, pressed while it is open (icon-library.md)', () => {
+    const onLibrary = vi.fn();
+    const { rerender } = render(<ToolBar tool="select" onTool={vi.fn()} onLibrary={onLibrary} />);
+    const button = screen.getByRole('button', { name: 'Icon library (I)' });
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+
+    fireEvent.click(button);
+    expect(onLibrary).toHaveBeenCalledOnce();
+
+    rerender(<ToolBar tool="select" onTool={vi.fn()} library onLibrary={onLibrary} />);
+    expect(button.getAttribute('aria-pressed')).toBe('true');
   });
 
   it('presses no button while the Hand, which has none, is active', () => {

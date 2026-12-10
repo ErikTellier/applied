@@ -13,7 +13,13 @@
 // (docs/specs/rotation.md) is turned about its box's centre; when it or a brick over it is turned,
 // what covers it is cut out by a mask drawn in the text's own frame, the covers' turned outlines
 // in black over its box in white, so overlapping covers cut as their union.
-import { BRICK_COLORS, BRICK_TEXT_COLORS, SHAPE_FRAME, TEXT_SIZES } from '@applied/contracts/brick';
+import {
+  BRICK_COLORS,
+  BRICK_TEXT_COLORS,
+  SHAPE_FRAME,
+  SHAPE_ICON,
+  TEXT_SIZES,
+} from '@applied/contracts/brick';
 import type { ArrowStore, ShownLabel } from './arrows.js';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { visibleRect, type View, type Viewport } from './camera.js';
@@ -429,7 +435,10 @@ const CSS_ALIGN = ['center', 'left', 'right'];
 // A brick's text: from its chunk, or its live fields
 function textOf(brick: Met): string {
   if (brick.fields) {
-    return brick.fields.text.trim() === '' ? '' : brick.fields.text;
+    // An icon's text is its name, never drawn (docs/specs/icon-library.md)
+    return brick.fields.text.trim() === '' || brick.fields.shape === SHAPE_ICON
+      ? ''
+      : brick.fields.text;
   }
 
   if (!brick.chunk || !hasText(brick.chunk.texts, brick.index)) {
