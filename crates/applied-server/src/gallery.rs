@@ -9,6 +9,7 @@ use rusqlite::{Connection, OptionalExtension};
 
 use crate::db::DbError;
 use crate::diagrams::{DIAGRAMS_TITLE, Diagrams, diagram_board};
+use crate::images::{decode_picture, keep_picture};
 use crate::store::{BoardSummary, replace_bricks, write_title};
 
 /// The meta key holding the fingerprint of the gallery a board was seeded with.
@@ -41,6 +42,13 @@ pub fn seed_gallery(
     step: &mut dyn FnMut(&str, f64),
 ) -> Result<BoardSummary, DbError> {
     let diagrams = diagram_board();
+
+    // Its pictures kept first, as an upload keeps them, so its images are drawn at once
+    for (file, name) in &diagrams.pictures {
+        let picture = decode_picture(file, "image/png")?;
+        keep_picture(connection, &picture, file, name)?;
+    }
+
     let summary = replace_bricks(connection, &diagrams.bricks, &diagrams.arrows, step)?;
     write_title(connection, DIAGRAMS_TITLE)?;
     connection.execute(

@@ -1,8 +1,8 @@
 // A board of real diagrams laid out by hand (`pnpm seed --kind diagrams`), where the random seed
-// (seed.rs) only measures: a gallery of eight panels (a checkout flowchart, a system's
+// (seed.rs) only measures: a gallery of ten panels (a checkout flowchart, a system's
 // architecture, an order's lifecycle, an organisation chart, a mind map, a data model, a sprint
-// board and a legend of every shape and link), each drawn with what the tools draw today, aligned
-// on a grid. It is the board to look at a feature on, so it grows with them: when a shape or a
+// board, a legend of every shape and link, a cloud deployment drawn with icons and a design
+// review annotated by hand), each drawn with what the tools draw today, aligned on a grid. It is the board to look at a feature on, so it grows with them: when a shape or a
 // link's look lands (the diamond, colours, heads and curves), the panels that want it take it, as
 // the comments marked "Later" say. The board's and the panels' titles, the groups' headings and the
 // side notes are free texts (docs/specs/free-text.md).
@@ -13,9 +13,13 @@ use applied_contracts::arrow::{
     ROUTE_CURVED, ROUTE_ELBOW, ROUTE_STRAIGHT, SIDE_E, SIDE_N, SIDE_S, SIDE_W,
 };
 use applied_contracts::brick::{
-    ALIGN_CENTER, ALIGN_LEFT, Bricks, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_NOTE,
-    SHAPE_RECTANGLE, SHAPE_TEXT, TEXT_SIZES, numbered_order,
+    ALIGN_CENTER, ALIGN_LEFT, Bricks, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON,
+    SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_step,
+    numbered_order,
 };
+use applied_contracts::stroke::{STROKE_FORMAT, STROKE_HIGHLIGHTER, STROKE_PEN};
+
+use crate::images::decode_picture;
 
 // The fills, by their index in BRICK_FILLS
 const WHITE: u8 = 0;
@@ -79,6 +83,8 @@ pub struct Diagrams {
     pub bricks: Bricks,
     pub arrows: Vec<ArrowFields>,
     pub containers: Vec<bool>,
+    /// The pictures its images show, each its file (PNG) and its name: kept with the board.
+    pub pictures: Vec<(Vec<u8>, String)>,
 }
 
 /// The board's title, drawn above the panels too, in the largest size.
@@ -93,7 +99,7 @@ pub fn diagram_board() -> Diagrams {
     sheet.origin = (0.0, BOARD_TITLE_Y);
     sheet.title(0.0, 0.0, DIAGRAMS_TITLE, DISPLAY);
 
-    let panels: [(&str, Draw); 8] = [
+    let panels: [(&str, Draw); 10] = [
         ("Checkout flow", checkout_flow),
         ("Web platform architecture", architecture),
         ("Order lifecycle", order_lifecycle),
@@ -102,6 +108,8 @@ pub fn diagram_board() -> Diagrams {
         ("Data model", data_model),
         ("Sprint 24", sprint_board),
         ("Shapes and links", legend),
+        ("Cloud deployment", deployment),
+        ("Home page review", design_review),
     ];
 
     for (i, (title, draw)) in panels.into_iter().enumerate() {
@@ -117,6 +125,7 @@ pub fn diagram_board() -> Diagrams {
         bricks: sheet.bricks,
         arrows: sheet.arrows,
         containers: sheet.containers,
+        pictures: sheet.pictures,
     }
 }
 
@@ -206,6 +215,24 @@ impl Look {
     const fn left(self) -> Self {
         Self {
             align: ALIGN_LEFT,
+            ..self
+        }
+    }
+
+    // An icon of the library (docs/specs/icon-library.md): its name the text, no fill, no
+    // border, square, in the look's colour
+    const fn icon(self) -> Self {
+        Self {
+            shape: SHAPE_ICON,
+            fill: WHITE,
+            border: NO_BORDER,
+            ..self
+        }
+    }
+
+    const fn centred(self) -> Self {
+        Self {
+            align: ALIGN_CENTER,
             ..self
         }
     }
@@ -345,6 +372,7 @@ struct Sheet {
     bricks: Bricks,
     arrows: Vec<ArrowFields>,
     containers: Vec<bool>,
+    pictures: Vec<(Vec<u8>, String)>,
     origin: (f64, f64),
 }
 
@@ -354,6 +382,7 @@ impl Sheet {
             bricks: Bricks::with_capacity(256),
             arrows: Vec::new(),
             containers: Vec::new(),
+            pictures: Vec::new(),
             origin: (0.0, 0.0),
         }
     }
@@ -420,6 +449,111 @@ impl Sheet {
         let points = TEXT_SIZES[usize::from(look.text_size)];
         let height = lines * points * LINE_HEIGHT_RATIO + 2.0 * FREE_TEXT_PADDING;
         self.add(x, y, width, height, text, look)
+    }
+
+    // An icon at (x, y), `side` square, its name below it in a free text, the two grouped
+    // (docs/specs/groups.md) so they move as one; the icon's index
+    #[allow(clippy::too_many_arguments)]
+    fn icon(
+        &mut self,
+        x: f64,
+        y: f64,
+        side: f64,
+        name: &str,
+        label: &str,
+        color: u8,
+        group: u32,
+    ) -> usize {
+        let icon = self.add(x, y, side, side, name, BOX.icon().color(color));
+        let width = 200.0;
+        let text = self.aside(
+            x + side / 2.0 - width / 2.0,
+            y + side + 8.0,
+            width,
+            1.0,
+            label,
+            TEXT.centred(),
+        );
+        self.group(&[icon, text], group);
+        icon
+    }
+
+    // Bricks made one group (docs/specs/groups.md): each gets the group's id, outermost first
+    fn group(&mut self, members: &[usize], id: u32) {
+        for &i in members {
+            self.bricks.groups[i].push(id);
+        }
+    }
+
+    // A brick turned by `degrees`, clockwise (docs/specs/rotation.md)
+    fn turn(&mut self, i: usize, degrees: f64) {
+        self.bricks.angle[i] = angle_step(degrees / 360.0);
+    }
+
+    // A brick locked (docs/specs/lock.md): kept as it is, passed over by the marquee
+    fn lock(&mut self, i: usize) {
+        self.bricks.locked[i] = 1;
+    }
+
+    // A picture (docs/specs/images.md) at (x, y), `width` wide at its proportions, kept with the
+    // board; something others lie on, so the strokes drawn over it may overlap it
+    fn picture(&mut self, x: f64, y: f64, width: f64, file: Vec<u8>, name: &str) -> usize {
+        let picture = decode_picture(&file, "image/png").expect("the gallery's picture decodes");
+        let height = (width * f64::from(picture.height) / f64::from(picture.width)).round();
+        let look = Look {
+            shape: SHAPE_IMAGE,
+            fill: WHITE,
+            border: NO_BORDER,
+            ..BOX
+        };
+        let i = self.push(x, y, width, height, "", look, true);
+        self.bricks.image[i] = picture.hash;
+        self.bricks.image_average[i] = picture.average;
+        self.pictures.push((file, name.to_owned()));
+        i
+    }
+
+    // A pencil stroke (docs/specs/pencil.md) through the points of the panel, its box theirs, the
+    // pen's pressure easing in and out; its index
+    fn stroke(&mut self, points: &[(f64, f64)], color: u8, width: u8, kind: u8) -> usize {
+        let (mut left, mut top) = (f64::MAX, f64::MAX);
+        let (mut right, mut bottom) = (f64::MIN, f64::MIN);
+
+        for &(x, y) in points {
+            (left, top) = (left.min(x), top.min(y));
+            (right, bottom) = (right.max(x), bottom.max(y));
+        }
+
+        let (box_width, box_height) = ((right - left).max(1.0), (bottom - top).max(1.0));
+        let unit = |value: f64| (value * 65_535.0).round().clamp(0.0, 65_535.0) as u16;
+        let mut bytes = vec![STROKE_FORMAT, width, kind, 0];
+
+        for (k, &(x, y)) in points.iter().enumerate() {
+            let along = k as f64 / (points.len() - 1).max(1) as f64;
+            let pressure = 170.0 + 85.0 * (along * std::f64::consts::PI).sin();
+            bytes.extend_from_slice(&unit((x - left) / box_width).to_le_bytes());
+            bytes.extend_from_slice(&unit((y - top) / box_height).to_le_bytes());
+            bytes.push(pressure as u8);
+        }
+
+        let look = Look {
+            shape: SHAPE_STROKE,
+            fill: WHITE,
+            border: NO_BORDER,
+            text_size: S,
+            color,
+            ..BOX
+        };
+        let i = self.add(
+            left.round(),
+            top.round(),
+            box_width.round(),
+            box_height.round(),
+            "",
+            look,
+        );
+        self.bricks.points[i] = bytes;
+        i
     }
 
     // The panel's ground and its title
@@ -1117,10 +1251,288 @@ fn legend(sheet: &mut Sheet) {
     }
 }
 
+// A web shop's deployment drawn with icons (docs/specs/icon-library.md): each icon grouped with
+// its name, the cluster and the private network as frames, the traffic from left to right.
+fn deployment(sheet: &mut Sheet) {
+    const SIDE: f64 = 96.0;
+    let group = BOX.frame().color(colour::GREY).size(L);
+    sheet.container(
+        300.0,
+        180.0,
+        1260.0,
+        1140.0,
+        "Private network · eu-west-1",
+        group,
+    );
+    sheet.container(600.0, 260.0, 420.0, 900.0, "Kubernetes cluster", group);
+
+    let users = sheet.icon(110.0, 560.0, SIDE, "users", "Customers", colour::BLUE, 101);
+    let phone = sheet.icon(
+        110.0,
+        860.0,
+        SIDE,
+        "smartphone",
+        "Mobile app",
+        colour::BLUE,
+        102,
+    );
+    let balancer = sheet.icon(
+        400.0,
+        560.0,
+        SIDE,
+        "network",
+        "Load balancer",
+        colour::VIOLET,
+        103,
+    );
+    let api = sheet.icon(762.0, 340.0, SIDE, "server", "API", colour::GREEN, 104);
+    let web = sheet.icon(
+        762.0,
+        600.0,
+        SIDE,
+        "container",
+        "Web front",
+        colour::GREEN,
+        105,
+    );
+    let worker = sheet.icon(762.0, 900.0, SIDE, "cpu", "Workers", colour::GREEN, 106);
+    let postgres = sheet.icon(
+        1250.0,
+        340.0,
+        SIDE,
+        "database",
+        "PostgreSQL",
+        colour::ORANGE,
+        107,
+    );
+    let redis = sheet.icon(
+        1250.0,
+        600.0,
+        SIDE,
+        "database-zap",
+        "Redis",
+        colour::ORANGE,
+        108,
+    );
+    let storage = sheet.icon(
+        1250.0,
+        900.0,
+        SIDE,
+        "hard-drive",
+        "Object storage",
+        colour::ORANGE,
+        109,
+    );
+    let monitor = sheet.icon(
+        400.0,
+        1100.0,
+        SIDE,
+        "activity",
+        "Monitoring",
+        colour::RED,
+        110,
+    );
+    let mail = sheet.icon(
+        1250.0,
+        1160.0,
+        SIDE,
+        "mail",
+        "Email service",
+        colour::GREY,
+        111,
+    );
+
+    sheet.link(e(users), w(balancer), arrow().thick().label("HTTPS"));
+    sheet.link(e(phone), s(balancer), arrow().thick());
+    sheet.link(e(balancer), w(api), arrow());
+    sheet.link(e(balancer), w(web), arrow());
+    sheet.link(e(api), w(postgres), arrow().label("SQL"));
+    sheet.link(e(web), w(redis), arrow().both().label("sessions"));
+    sheet.link(e(worker), w(storage), arrow().label("uploads"));
+    sheet.link(s(worker), w(mail), arrow().dashed());
+    sheet.link(
+        n(monitor),
+        (balancer, SIDE_S, 0.75),
+        line().dashed().color(colour::RED),
+    );
+}
+
+// A home page reviewed by hand: its mock-up a picture in a locked frame, the comments on notes
+// turned a little, the pencil circling and highlighting on top, and the versions stacked one over
+// the other, the latest at the front.
+fn design_review(sheet: &mut Sheet) {
+    let frame = sheet.push(
+        60.0,
+        190.0,
+        980.0,
+        680.0,
+        "Home page · v3 (locked)",
+        BOX.frame().color(colour::GREY).size(L),
+        true,
+    );
+    sheet.lock(frame);
+    let picture = sheet.picture(102.0, 240.0, 896.0, home_page_mockup(), "home-page-v3.png");
+    sheet.lock(picture);
+
+    // The pencil over it: the call to action circled in red, the headline highlighted, a line
+    // from the first comment to the circle
+    let scale = 896.0 / 960.0;
+    let at = |x: f64, y: f64| (102.0 + x * scale, 240.0 + y * scale);
+    let (cx, cy) = at(190.0, 275.0);
+    let circle: Vec<(f64, f64)> = (0..=44)
+        .map(|k| {
+            let turn = -0.6 + f64::from(k) / 40.0 * std::f64::consts::TAU;
+            let wobble = 1.0 + 0.04 * (f64::from(k) * 1.7).sin();
+            (
+                cx + 150.0 * wobble * turn.cos(),
+                cy + 52.0 * wobble * turn.sin(),
+            )
+        })
+        .collect();
+    sheet.stroke(&circle, colour::RED, 1, STROKE_PEN);
+    let (hx, hy) = at(80.0, 133.0);
+    let highlight: Vec<(f64, f64)> = (0..=12)
+        .map(|k| {
+            (
+                hx + f64::from(k) * 36.0,
+                hy + 3.0 * (f64::from(k) * 0.9).sin(),
+            )
+        })
+        .collect();
+    sheet.stroke(&highlight, colour::AMBER, 2, STROKE_HIGHLIGHTER);
+    sheet.stroke(
+        &[
+            (1100.0, 330.0),
+            (960.0, 360.0),
+            (760.0, 420.0),
+            (cx + 168.0, cy - 14.0),
+            (cx + 192.0, cy - 42.0),
+            (cx + 168.0, cy - 14.0),
+            (cx + 204.0, cy - 6.0),
+        ],
+        colour::RED,
+        1,
+        STROKE_PEN,
+    );
+
+    // The comments, each turned a little, as a note stuck by hand
+    let comments = [
+        (
+            "Move the call to action above the fold",
+            250.0,
+            -3.0,
+            YELLOW,
+        ),
+        ("Love the new cards!", 500.0, 4.0, GREEN),
+        ("Headline: one line on mobile", 730.0, -2.0, PINK),
+    ];
+
+    for (text, y, degrees, fill) in comments {
+        let note = sheet.add(1130.0, y, 380.0, 170.0, text, BOX.note().fill(fill).size(L));
+        sheet.turn(note, degrees);
+    }
+
+    // The versions, stacked: each later one over the one before, the three a group
+    sheet.title(60.0, 930.0, "Iterations", L);
+    // Each 70 units below the one before, so every version's name shows over the next
+    let v1 = sheet.push(
+        80.0,
+        1000.0,
+        300.0,
+        110.0,
+        "v1 · first sketch",
+        BOX.fill(GREY),
+        true,
+    );
+    let v2 = sheet.push(
+        130.0,
+        1070.0,
+        300.0,
+        110.0,
+        "v2 · new cards",
+        BOX.fill(BLUE),
+        true,
+    );
+    let v3 = sheet.add(
+        180.0,
+        1140.0,
+        300.0,
+        110.0,
+        "v3 · in review",
+        BOX.fill(GREEN).border(THICK),
+    );
+    sheet.group(&[v1, v2, v3], 201);
+    sheet.aside(
+        580.0,
+        1040.0,
+        520.0,
+        4.0,
+        "The versions are a group (Ctrl+G), the latest brought to the front (Ctrl+Shift+]). The frame and its picture are locked (Ctrl+Shift+L): a marquee passes over them.",
+        TEXT.color(colour::GREY),
+    );
+}
+
+// The mock-up the review is about: a home page's header, its hero with the headline and the call
+// to action, and three cards, in flat colours, the same every time
+fn home_page_mockup() -> Vec<u8> {
+    let blocks: [(u32, u32, u32, u32, [u8; 3]); 14] = [
+        (0, 0, 960, 64, [29, 33, 40]),
+        (32, 20, 120, 24, [255, 255, 255]),
+        (560, 24, 70, 16, [134, 142, 156]),
+        (650, 24, 70, 16, [134, 142, 156]),
+        (740, 24, 70, 16, [134, 142, 156]),
+        (840, 16, 90, 32, [51, 102, 214]),
+        (0, 64, 960, 300, [232, 240, 254]),
+        (80, 116, 470, 34, [29, 33, 40]),
+        (80, 166, 380, 18, [92, 99, 112]),
+        (80, 196, 330, 18, [92, 99, 112]),
+        (80, 250, 220, 50, [51, 102, 214]),
+        (40, 400, 270, 170, [241, 243, 245]),
+        (345, 400, 270, 170, [241, 243, 245]),
+        (650, 400, 270, 170, [241, 243, 245]),
+    ];
+    let picture = image::RgbImage::from_fn(960, 600, |x, y| {
+        let card_photo = (400..480).contains(&y)
+            && [40, 345, 650]
+                .iter()
+                .any(|&left| (left..left + 270).contains(&x));
+
+        if card_photo {
+            return image::Rgb([206, 212, 222]);
+        }
+
+        if (600..880).contains(&x) && (100..330).contains(&y) {
+            let (dx, dy) = (f64::from(x) - 740.0, f64::from(y) - 215.0);
+            return image::Rgb(if dx.hypot(dy) < 95.0 {
+                [112, 72, 232]
+            } else {
+                [196, 214, 250]
+            });
+        }
+
+        blocks
+            .iter()
+            .rev()
+            .find(|&&(left, top, width, height, _)| {
+                (left..left + width).contains(&x) && (top..top + height).contains(&y)
+            })
+            .map_or(image::Rgb([255, 255, 255]), |&(.., colour)| {
+                image::Rgb(colour)
+            })
+    });
+    let mut file = std::io::Cursor::new(Vec::new());
+    picture
+        .write_to(&mut file, image::ImageFormat::Png)
+        .expect("a picture in memory encodes");
+    file.into_inner()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use applied_contracts::brick::{MAX_BRICK_SIDE, MAX_TEXT_LENGTH, MIN_TEXT_SIDE};
+    use applied_contracts::brick::{
+        MAX_BRICK_SIDE, MAX_TEXT_LENGTH, MIN_STROKE_SIDE, MIN_TEXT_SIDE,
+    };
 
     #[test]
     fn draws_the_same_gallery_every_time() {
@@ -1138,15 +1550,24 @@ mod tests {
         let bricks = &board.bricks;
 
         for i in 0..bricks.len() {
+            let least = if bricks.shape[i] == SHAPE_STROKE {
+                MIN_STROKE_SIDE
+            } else {
+                MIN_TEXT_SIDE
+            };
+
             for side in [bricks.width[i], bricks.height[i]] {
                 assert!(
-                    (MIN_TEXT_SIDE as f32..=MAX_BRICK_SIDE as f32).contains(&side),
+                    (least as f32..=MAX_BRICK_SIDE as f32).contains(&side),
                     "brick {i}: {side}"
                 );
             }
             assert!(bricks.text[i].chars().count() <= MAX_TEXT_LENGTH);
-            // A free text has no fill and no border; a box is 40 units a side at least
-            if bricks.shape[i] == SHAPE_TEXT {
+            // A free text has no fill and no border; a box is 40 units a side at least; a
+            // stroke is as small as its line
+            if bricks.shape[i] == SHAPE_STROKE {
+                assert!(!bricks.points[i].is_empty(), "brick {i}");
+            } else if bricks.shape[i] == SHAPE_TEXT {
                 assert_eq!((bricks.fill[i], bricks.border[i]), (0, 0), "brick {i}");
             } else {
                 assert!(
@@ -1176,8 +1597,9 @@ mod tests {
     fn lays_out_the_bricks_without_overlaps() {
         let board = diagram_board();
         let bricks = &board.bricks;
+        // A stroke is drawn over what it marks, so it may overlap it
         let boxes: Vec<(usize, [f32; 4])> = (0..bricks.len())
-            .filter(|&i| !board.containers[i])
+            .filter(|&i| !board.containers[i] && bricks.shape[i] != SHAPE_STROKE)
             .map(|i| {
                 let (x, y) = (bricks.x[i], bricks.y[i]);
                 (i, [x, y, x + bricks.width[i], y + bricks.height[i]])
