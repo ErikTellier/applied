@@ -3,13 +3,18 @@
 // chunks (their size set to zero in the chunk's instances, their bytes kept to put back). A live
 // brick keeps the rank its baked copy has; a created one, or one whose chunk is not loaded yet,
 // ranks after every baked brick, in the order it came in. This is the layer's bookkeeping, on the
-// CPU: the renderer sends its buffer and the chunks it touched to the GPU (board-renderer.ts).
-import { SHAPE_FRAME, SHAPE_TEXT } from '@applied/contracts/brick';
+// CPU: the renderer sends its buffer and the chunks it touched to the GPU (board-renderer.ts). A
+// stroke (docs/specs/pencil.md) is hidden in its chunk's strip too (its vertices' kind set to
+// KIND_HIDDEN), and its live copy drawn by the renderer's live strip, built again when
+// `strokesDirty` says a live stroke changed.
+import { SHAPE_STROKE } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
-import { CHUNK_SIZE, letteringOf, styleOf, styleParts } from '@applied/contracts/chunk';
+import { CHUNK_SIZE, letteringOf, shapeBytes, styleOf, styleParts } from '@applied/contracts/chunk';
+import { STROKE_HIGHLIGHTER, toBase64 } from '@applied/contracts/stroke';
 import { LIVE_INSTANCE_BYTES } from './board-bricks.js';
 import { textAt, type TextBlock } from './chunk-load.js';
 import { chunkKey, FILL_OFFSET, INSTANCE_BYTES, letteringAt, shapeAt } from './gpu-layout.js';
+import { KIND_HIDDEN, setStrokeKind, type ChunkStrokes } from './stroke-shape.js';
 
 // The floats of a live instance, and those of a chunk's
 const LIVE_FLOATS = LIVE_INSTANCE_BYTES / 4;
@@ -22,7 +27,8 @@ const FIRST_CAPACITY = 64;
  * BakedChunk
  *
  * Usage:  a chunk on the GPU, as the live layer sees it: its instances (changed in place to hide
- * a brick), its bricks' ids in increasing order, their texts, and the rank of its first brick.
+ * a brick), its bricks' ids in increasing order, their texts and strokes' points, its strokes'
+ * strips (changed in place to hide a stroke), and the rank of its first brick.
  */
 export interface BakedChunk {
   key: string;
@@ -31,6 +37,8 @@ export interface BakedChunk {
   instances: ArrayBuffer;
   ids: Uint32Array;
   texts: TextBlock;
+  points?: TextBlock | undefined;
+  strokes?: ChunkStrokes | undefined;
   orderBase: number;
 }
 
@@ -74,6 +82,8 @@ export class LiveLayer {
   dirty = false;
   /** Whether the bricks' texts changed since the last frame (a text, a size, a place). */
   textsDirty = false;
+  /** Whether a live stroke changed since the renderer last built their strip. */
+  strokesDirty = false;
   /** The live layer's origin, a chunk's corner: its positions are from there. */
   origin = { x: 0, y: 0 };
 
@@ -188,6 +198,7 @@ export class LiveLayer {
         align,
         shape,
         handSized: handSized === 1,
+        points: chunk.points ? toBase64(pointsAt(chunk.points, index)) : '',
       };
     }
 
@@ -224,6 +235,7 @@ export class LiveLayer {
     }
 
     brick.seq = Math.max(brick.seq, seq);
+    this.strokesDirty ||= isStroke(brick.fields) || isStroke(fields);
     brick.fields = fields;
     this.textsDirty = true;
 
@@ -274,6 +286,7 @@ export class LiveLayer {
     this.show(brick);
     this.bricks.delete(key);
     this.textsDirty = true;
+    this.strokesDirty ||= isStroke(brick.fields);
 
     if (brick.id !== undefined) {
       this.byId.delete(brick.id);
@@ -344,6 +357,7 @@ export class LiveLayer {
         brick.rank = orderBase + brick.hidden.index;
         this.writeSlot(brick);
         this.textsDirty = true;
+        this.strokesDirty ||= isStroke(brick.fields);
       }
     }
   }
@@ -370,6 +384,7 @@ export class LiveLayer {
       this.writeSlot(brick);
     });
     this.textsDirty = true;
+    this.strokesDirty = true;
   }
 
   /**
@@ -406,7 +421,9 @@ export class LiveLayer {
     brick.hidden = { chunk, index, width: floats[at + 2] ?? 0, height: floats[at + 3] ?? 0 };
     floats[at + 2] = 0;
     floats[at + 3] = 0;
+    hideStroke(chunk, index, true);
     brick.rank = chunk.orderBase + index;
+    this.strokesDirty ||= isStroke(brick.fields);
     this.changedChunks.add(chunk.key);
     this.edits += 1;
     this.writeSlot(brick);
@@ -426,6 +443,7 @@ export class LiveLayer {
     const floats = new Float32Array(hidden.chunk.instances);
     floats[hidden.index * CHUNK_FLOATS + 2] = hidden.width;
     floats[hidden.index * CHUNK_FLOATS + 3] = hidden.height;
+    hideStroke(hidden.chunk, hidden.index, false);
     brick.hidden = undefined;
     this.changedChunks.add(hidden.chunk.key);
     this.edits += 1;
@@ -479,17 +497,10 @@ export class LiveLayer {
     bytes[0] = fields.fill;
     bytes[1] = fields.color;
     // A free text's or a frame's style holds a rectangle, its lettering says what it is, as in a
-    // chunk
-    const free = fields.shape === SHAPE_TEXT ? 1 : 0;
-    const frame = fields.shape === SHAPE_FRAME ? 1 : 0;
-    bytes[2] = letteringOf(fields.textSize, fields.align, free, frame);
-    bytes[3] = styleOf(
-      fields.border,
-      fields.dashed ? 1 : 0,
-      0,
-      free || frame ? 0 : fields.shape,
-      fields.handSized ? 1 : 0,
-    );
+    // chunk; a stroke's says it is drawn apart
+    const { free, frame, apart, bits } = shapeBytes(fields.shape);
+    bytes[2] = letteringOf(fields.textSize, fields.align, free, frame, apart);
+    bytes[3] = styleOf(fields.border, fields.dashed ? 1 : 0, 0, bits, fields.handSized ? 1 : 0);
     this.instances[at + CHUNK_FLOATS] = brick.rank;
     this.dirty = true;
     this.edits += 1;
@@ -504,6 +515,31 @@ export class LiveLayer {
  */
 export function keyOf(id: number): string {
   return `#${String(id)}`;
+}
+
+// Whether a brick's state is a stroke's
+function isStroke(fields: BrickFields | null): boolean {
+  return fields?.shape === SHAPE_STROKE;
+}
+
+// A stroke's points in its chunk, as bytes
+function pointsAt(points: TextBlock, index: number): Uint8Array {
+  return points.bytes.subarray(points.offsets[index], points.offsets[index + 1]);
+}
+
+// A baked stroke's strip hidden in its chunk's, or shown again; nothing for another brick
+function hideStroke(chunk: BakedChunk, index: number, hide: boolean): void {
+  const strokes = chunk.strokes;
+  const from = strokes?.ranges[index * 2] ?? 0;
+  const to = strokes?.ranges[index * 2 + 1] ?? 0;
+
+  if (!strokes || !chunk.points || to <= from) {
+    return;
+  }
+
+  const highlighter = pointsAt(chunk.points, index)[2] === STROKE_HIGHLIGHTER;
+  const buffer = highlighter ? strokes.highlighter : strokes.pen;
+  setStrokeKind(new Uint8Array(buffer), from, to, hide ? KIND_HIDDEN : highlighter ? 1 : 0);
 }
 
 // The index of an id in increasing ids, -1 when absent

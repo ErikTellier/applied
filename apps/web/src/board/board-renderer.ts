@@ -12,7 +12,8 @@
 // draws the bricks changed since the last bake over the chunks, their baked copies hidden; every
 // 2 s while the page is visible the description is asked again, bringing the other pages'
 // changes and the chunks baked again, swapped in as they arrive.
-import { SHAPE_FRAME, TEXT_SIZES } from '@applied/contracts/brick';
+import { SHAPE_FRAME, SHAPE_STROKE, TEXT_SIZES } from '@applied/contracts/brick';
+import { STROKE_HIGHLIGHTER } from '@applied/contracts/stroke';
 import type { BrickFields } from '@applied/contracts/change';
 import { BOARD_BACKGROUND, CHUNK_SIZE } from '@applied/contracts/chunk';
 import {
@@ -46,6 +47,23 @@ import {
 import { ArrowCreation, type BricksNear } from './arrow-creation.js';
 import { ArrowLabels } from './arrow-labels.js';
 import { createArrowsMesh, setArrowInstances, setArrowsOrigin } from './board-arrows.js';
+import {
+  createStrokeMesh,
+  createStrokesKit,
+  destroyStrokeMesh,
+  setStrokesOrderBase,
+  setStrokeVertices,
+  updateStrokeVertices,
+  type StrokesKit,
+} from './board-strokes.js';
+import { Pencil } from './pencil.js';
+import {
+  keepStroke,
+  pointsOf,
+  StrokeStrip,
+  STROKE_VERTEX_BYTES,
+  type ChunkStrokes,
+} from './stroke-shape.js';
 import { createGlyphsKit } from './board-glyphs.js';
 import { ARROW_INSTANCE_FLOATS, KIND_NONE } from './arrows.js';
 import { BoardEditor } from './board-editor.js';
@@ -53,7 +71,7 @@ import { BoardGrid } from './board-grid.js';
 import { BoardTexts } from './board-texts.js';
 import { cutPreview, loadPreview, TILE_PX } from './board-tiles.js';
 import { installBrickFont, type BrickFont } from './brick-font.js';
-import { orderBases } from './depth.js';
+import { FRAME_BAND, orderBases } from './depth.js';
 import { openingView, visibleRect, type View, type Viewport } from './camera.js';
 import {
   createChunkLoader,
@@ -166,6 +184,7 @@ export class BoardRenderer {
   private readonly texts = new BoardTexts();
   private readonly abort = new AbortController();
   private readonly kit: BricksKit;
+  private readonly strokesKit: StrokesKit;
   // The rank of each chunk's first brick in the drawing order, by chunk key (depth.ts)
   private orderBases: Map<string, number>;
   private readonly loader: ChunkLoader;
@@ -178,13 +197,28 @@ export class BoardRenderer {
   private readonly loadedRevs = new Map<string, number>();
   // The chunks loading or arrived, not yet on the GPU
   private readonly loading = new Set<string>();
+  // Each chunk on the GPU: its bricks' mesh and its strokes' (pens, then highlighters, those it
+  // holds; docs/specs/pencil.md)
   private readonly meshes = new Map<
     string,
-    { place: Place; mesh: Mesh<Geometry, Shader>; count: number; bytes: number }
+    {
+      place: Place;
+      mesh: Mesh<Geometry, Shader>;
+      strokes: Mesh<Geometry, Shader>[];
+      count: number;
+      bytes: number;
+    }
   >();
   // The live layer, its mesh, and the editing API over it
   private readonly live: LiveLayer;
   private liveMesh: Mesh<Geometry, Shader> | undefined;
+  // The live strokes and the line under way: their strips (pens, highlighters), their meshes, and
+  // the Pencil's version they show
+  private readonly liveStrips = [new StrokeStrip(), new StrokeStrip()] as const;
+  private liveStrokes: Mesh<Geometry, Shader>[] = [];
+  private liveStrokesPencil = -1;
+  /** The line being drawn with the Pencil (docs/specs/pencil.md). */
+  readonly pencil = new Pencil();
   readonly editor: BoardEditor;
   /** The page's own changes, in steps (docs/specs/undo-redo.md): the selection's and the
    * engine's go through it. */
@@ -255,6 +289,10 @@ export class BoardRenderer {
     private readonly onResize: (viewport: Viewport) => void,
   ) {
     this.kit = createBricksKit();
+    this.strokesKit = createStrokesKit();
+    this.pencil.onChange = () => {
+      this.requestFrame();
+    };
     this.orderBases = orderBases(board.chunks, chunkKey);
     this.loader = createChunkLoader();
     this.pending = [...board.chunks];
@@ -442,6 +480,14 @@ export class BoardRenderer {
     this.liveMesh = createLiveMesh(this.kit, this.live.instances, 0);
     this.liveMesh.zIndex = Number.MAX_SAFE_INTEGER;
     this.squareLayer.addChild(this.liveMesh);
+    // The live strokes after the live bricks, the pens' then the highlighters'
+    this.liveStrokes = [false, true].map((highlighter) => {
+      const mesh = createStrokeMesh(this.strokesKit, new Float32Array(0), 0, highlighter, true);
+      mesh.zIndex = Number.MAX_SAFE_INTEGER;
+      mesh.renderable = false;
+      this.squareLayer.addChild(mesh);
+      return mesh;
+    });
     this.grid = new BoardGrid(this.gl.resolution);
     this.stage.addChild(
       this.grid.mesh,
@@ -576,6 +622,12 @@ export class BoardRenderer {
       const base = this.orderBases.get(key) ?? 0;
       setOrderBase(chunk.mesh, base);
       chunk.mesh.zIndex = base;
+
+      for (const strokes of chunk.strokes) {
+        setStrokesOrderBase(strokes, base);
+        strokes.zIndex = base + 0.5;
+      }
+
       this.texts.setOrderBase(key, base);
       this.live.setOrderBase(key, base);
     }
@@ -684,11 +736,12 @@ export class BoardRenderer {
     return this.connectGhost;
   }
 
-  // The brick under a board point, or the one nearest within `reach` (the A and L tools)
+  // The brick under a board point, or the one nearest within `reach` (the A and L tools); never a
+  // stroke, which arrows do not anchor to (docs/specs/pencil.md)
   private readonly bricksNear: BricksNear = (x, y, reach, except) => {
     const top = brickAt(this.live, x, y);
 
-    if (top && top.key !== except) {
+    if (top && top.key !== except && top.shape !== SHAPE_STROKE) {
       return { key: top.key, box: top };
     }
 
@@ -704,7 +757,7 @@ export class BoardRenderer {
       { minX: x - reach, minY: y - reach, maxX: x + reach, maxY: y + reach },
       200,
     )) {
-      if (met.key === except) {
+      if (met.key === except || met.shape === SHAPE_STROKE) {
         continue;
       }
 
@@ -746,6 +799,11 @@ export class BoardRenderer {
     this.live.removeChunk(key);
     chunk.mesh.geometry.getBuffer('aRect').destroy();
     chunk.mesh.destroy();
+
+    for (const strokes of chunk.strokes) {
+      destroyStrokeMesh(strokes);
+    }
+
     this.stats.gpuBytes -= chunk.bytes;
     this.stats.loadedChunks = this.loaded.size;
   }
@@ -767,10 +825,13 @@ export class BoardRenderer {
     const sprite = new Sprite(Texture.WHITE);
     // One brick of size 0: covering nothing, drawn transparent
     const mesh = createChunkMesh(this.kit, new ArrayBuffer(INSTANCE_BYTES), 0);
+    // A strip of four vertices at one point, of no width: no area
+    const strokes = createStrokeMesh(this.strokesKit, new Float32Array(4 * 5), 0, false);
     sprite.position.set(-10, -10);
-    warm.addChild(sprite, mesh);
+    warm.addChild(sprite, mesh, strokes);
     this.gl.render(warm);
     mesh.geometry.getBuffer('aRect').destroy();
+    strokes.geometry.getBuffer('aCentre').destroy();
     warm.destroy({ children: true });
   }
 
@@ -831,8 +892,12 @@ export class BoardRenderer {
       sprite.visible = false;
     }
 
-    for (const { mesh } of this.meshes.values()) {
+    for (const { mesh, strokes } of this.meshes.values()) {
       mesh.visible = false;
+
+      for (const stroke of strokes) {
+        stroke.visible = false;
+      }
     }
 
     let drawnTiles = 0;
@@ -847,6 +912,7 @@ export class BoardRenderer {
     }
 
     let drawnSquares = 0;
+    let strokeDraws = 0;
 
     for (const { cx, cy } of work.squares) {
       const chunk = this.meshes.get(chunkKey(cx, cy));
@@ -854,11 +920,17 @@ export class BoardRenderer {
       if (chunk) {
         this.place(chunk.mesh, cx, cy, viewport, 1);
         drawnSquares += chunk.count;
+
+        for (const stroke of chunk.strokes) {
+          this.place(stroke, cx, cy, viewport, 1);
+          strokeDraws += 1;
+        }
       }
     }
 
     const gridShown = this.grid?.update(this.view, viewport) ?? false;
     const liveShown = this.drawLive(viewport);
+    const liveStrokesShown = this.drawLiveStrokes(viewport);
     const arrowsShown = this.drawArrows(viewport);
 
     if (!this.fontAsked && (this.texts.wanted(this.view.scale) || this.selection.editing)) {
@@ -920,6 +992,8 @@ export class BoardRenderer {
       (gridShown ? 1 : 0) +
       (drawnTiles > 0 ? 1 : 0) +
       work.squares.length +
+      strokeDraws +
+      liveStrokesShown +
       (liveShown ? 1 : 0) +
       (arrowsShown ? 1 : 0) +
       (labelsShown > 0 ? 1 : 0);
@@ -962,6 +1036,11 @@ export class BoardRenderer {
 
       if (chunk) {
         updateChunkInstances(chunk.mesh);
+
+        // A stroke hidden or shown in its chunk's strip
+        for (const strokes of chunk.strokes) {
+          updateStrokeVertices(strokes);
+        }
       }
 
       this.texts.invalidate(key);
@@ -981,6 +1060,75 @@ export class BoardRenderer {
     this.live.markSent();
 
     return this.live.count > 0;
+  }
+
+  // The live strokes and the Pencil's line under way (docs/specs/pencil.md): their strips written
+  // again when one changed, placed at the live layer's origin; how many draws they take
+  private drawLiveStrokes(viewport: Viewport): number {
+    if (this.liveStrokes.length === 0) {
+      return 0;
+    }
+
+    if (this.live.strokesDirty || this.pencil.version !== this.liveStrokesPencil) {
+      this.live.strokesDirty = false;
+      this.liveStrokesPencil = this.pencil.version;
+      this.writeLiveStrokes();
+    }
+
+    this.pencil.drawn = this.pencil.version;
+
+    let draws = 0;
+
+    for (const mesh of this.liveStrokes) {
+      this.placeAt(mesh, this.live.origin.x, this.live.origin.y, viewport, 1);
+      draws += mesh.renderable ? 1 : 0;
+    }
+
+    return draws;
+  }
+
+  // The live strokes' strips written again, from the live layer's origin, and the Pencil's line
+  // under way over every brick
+  private writeLiveStrokes(): void {
+    const origin = this.live.origin;
+    const [pens, highlighters] = this.liveStrips;
+    pens.reset();
+    highlighters.reset();
+
+    for (const brick of this.live.all) {
+      const fields = brick.fields;
+
+      if (fields?.shape !== SHAPE_STROKE) {
+        continue;
+      }
+
+      const points = pointsOf(fields.points);
+      const strip = points[2] === STROKE_HIGHLIGHTER ? highlighters : pens;
+      const box = {
+        x: fields.x - origin.x,
+        y: fields.y - origin.y,
+        width: fields.width,
+        height: fields.height,
+      };
+      strip.add(box, points, fields.color, brick.rank);
+    }
+
+    const drawing = this.pencil.drawing;
+
+    if (drawing) {
+      const { width, kind, color } = this.pencil.settings;
+      const strip = kind === STROKE_HIGHLIGHTER ? highlighters : pens;
+
+      for (const kept of keepStroke(drawing, width, kind, this.view.scale)) {
+        const box = { ...kept, x: kept.x - origin.x, y: kept.y - origin.y };
+        // In front of every brick but the frames' band's end
+        strip.add(box, kept.points, color, FRAME_BAND - 1);
+      }
+    }
+
+    this.liveStrokes.forEach((mesh, i) => {
+      setStrokeVertices(mesh, (i === 0 ? pens : highlighters).vertices());
+    });
   }
 
   // The arrows: routed again where their ends moved, their buffer sent when it changed, their
@@ -1230,11 +1378,16 @@ export class BoardRenderer {
       this.gl.buffer.updateBuffer(mesh.geometry.getBuffer('aRect'));
       mesh.visible = false;
       this.squareLayer.addChild(mesh);
+      const strokes = this.addStrokes(next.chunk.strokes, orderBase);
+      const strokeBytes = next.chunk.strokes
+        ? next.chunk.strokes.pen.byteLength + next.chunk.strokes.highlighter.byteLength
+        : 0;
       this.meshes.set(next.key, {
         place: next.place,
         mesh,
+        strokes,
         count: instances.byteLength / INSTANCE_BYTES,
-        bytes: instances.byteLength,
+        bytes: instances.byteLength + strokeBytes,
       });
       this.texts.add(next.place, instances, texts, orderBase);
       this.chunksVersion += 1;
@@ -1246,6 +1399,8 @@ export class BoardRenderer {
         instances,
         ids,
         texts,
+        points: next.chunk.points,
+        strokes: next.chunk.strokes,
         orderBase,
       });
       // The arrows anchored to its bricks routed from them
@@ -1253,9 +1408,39 @@ export class BoardRenderer {
       this.loaded.add(next.key);
       this.loadedRevs.set(next.key, next.place.rev);
       this.stats.loadedChunks = this.loaded.size;
-      this.stats.gpuBytes += instances.byteLength;
+      this.stats.gpuBytes += instances.byteLength + strokeBytes;
       this.settle();
     } while (performance.now() - start < UPLOAD_BUDGET_MS);
+  }
+
+  // A chunk's strokes' meshes, drawn just after its bricks, their buffers uploaded now: the pens'
+  // and the highlighters', those it holds
+  private addStrokes(
+    strokes: ChunkStrokes | undefined,
+    orderBase: number,
+  ): Mesh<Geometry, Shader>[] {
+    if (!strokes) {
+      return [];
+    }
+
+    return [strokes.pen, strokes.highlighter].flatMap((vertices, i) => {
+      if (vertices.byteLength < STROKE_VERTEX_BYTES) {
+        return [];
+      }
+
+      // The buffer the live layer changes in place to hide a stroke: written again when it does
+      const mesh = createStrokeMesh(
+        this.strokesKit,
+        new Float32Array(vertices),
+        orderBase,
+        i === 1,
+      );
+      mesh.zIndex = orderBase + 0.5;
+      mesh.visible = false;
+      this.gl.buffer.updateBuffer(mesh.geometry.getBuffer('aCentre'));
+      this.squareLayer.addChild(mesh);
+      return [mesh];
+    });
   }
 
   // The canvas follows the host; the owner is told, so its view keeps its centre

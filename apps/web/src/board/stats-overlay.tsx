@@ -3,11 +3,13 @@
 // frames and the time spent drawing them, what the frame draws, what is loaded, the saving and
 // the poll, the view and the pointer, the selection, in sections that open and close. The frame
 // interval is the time between two animation frames, as the benchmark measures it. While it
-// shows, the editing API is `window.__board` and the selection `window.__selection`
+// shows, the editing API is `window.__board`, the selection `window.__selection` and the Pencil
+// `window.__pencil` (docs/specs/pencil.md)
 // (docs/specs/selection.md), for the tests, the bench and the console.
 import { useEffect, useState, type ReactElement } from 'react';
 import type { BoardEditor } from './board-editor.js';
 import type { BoardEngine } from './board-engine.js';
+import type { Pencil } from './pencil.js';
 import type { Selection } from './selection.js';
 import { frameFigures, statSections, TimedRing, type StatSection } from './stats-figures.js';
 import { StatsPanel } from './stats-sections.js';
@@ -18,6 +20,8 @@ declare global {
     __board?: BoardEditor | undefined;
     /** The selection, while the stats overlay shows. */
     __selection?: Selection | undefined;
+    /** The Pencil, while the stats overlay shows. */
+    __pencil?: Pencil | undefined;
   }
 }
 
@@ -107,10 +111,12 @@ export function StatsOverlay({ engine }: { engine: BoardEngine }): ReactElement 
   useEffect(() => {
     window.__board = engine.editor;
     window.__selection = engine.selection;
+    window.__pencil = engine.pencil;
 
     return () => {
       window.__board = undefined;
       window.__selection = undefined;
+      window.__pencil = undefined;
     };
   }, [engine]);
 

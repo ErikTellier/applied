@@ -71,6 +71,7 @@ const FIELDS: readonly (keyof BrickFields)[] = [
   'shape',
   'handSized',
   'color',
+  'points',
 ];
 
 const ARROW_FIELDS: readonly (keyof PageArrow)[] = [

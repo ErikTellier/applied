@@ -94,8 +94,15 @@ describe('attachControls', () => {
     pointer('pointermove', 30, 40, { buttons: 1 });
     pointer('pointerup', 30, 40, { button: 0 });
 
-    expect(handlers.press).toHaveBeenCalledWith({ x: 10, y: 20 }, true);
-    expect(handlers.move).toHaveBeenCalledWith({ x: 30, y: 40 }, false, false);
+    expect(handlers.press).toHaveBeenCalledWith(
+      { x: 10, y: 20 },
+      true,
+      expect.objectContaining({ x: 10, y: 20, pressure: undefined }),
+    );
+    // The points seen since the last move, with their ink, while the button is held
+    expect(handlers.move).toHaveBeenCalledWith({ x: 30, y: 40 }, false, false, [
+      expect.objectContaining({ x: 30, y: 40 }),
+    ]);
     expect(handlers.release).toHaveBeenCalledWith({ x: 30, y: 40 }, false);
     expect(handlers.pan).not.toHaveBeenCalled();
   });
@@ -109,7 +116,9 @@ describe('attachControls', () => {
 
     pointer('pointerdown', 10, 20, { button: 0 });
     pointer('pointermove', 30, 40, { buttons: 1, altKey: true });
-    expect(handlers.move).toHaveBeenLastCalledWith({ x: 30, y: 40 }, false, true);
+    expect(handlers.move).toHaveBeenLastCalledWith({ x: 30, y: 40 }, false, true, [
+      expect.objectContaining({ x: 30, y: 40 }),
+    ]);
 
     expect(key('keyup', 'Alt').defaultPrevented).toBe(true);
     expect(handlers.move).toHaveBeenLastCalledWith({ x: 30, y: 40 }, false, false);

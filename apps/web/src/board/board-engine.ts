@@ -13,9 +13,11 @@ import {
   SHAPE_NOTE,
   SHAPE_RECTANGLE,
   SHAPE_FRAME,
+  SHAPE_STROKE,
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
-import { attachControls, type KeyInput } from './board-controls.js';
+import { toBase64 } from '@applied/contracts/stroke';
+import { attachControls, type Ink, type KeyInput } from './board-controls.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
 import { BoardRenderer, boundsOf, type RenderStats } from './board-renderer.js';
 import {
@@ -52,6 +54,8 @@ import {
 } from './quick-connect.js';
 import type { PointerInput, Selection } from './selection.js';
 import { saveStateOf, ShellStore, zoomPercent, type Tool } from './shell-store.js';
+import type { Pencil } from './pencil.js';
+import type { RawPoint } from './stroke-shape.js';
 import { saveTitle, type BoardDescription } from '../api/client.js';
 
 /** How much − and + zoom, a press. */
@@ -73,6 +77,7 @@ const TOOL_KEYS: Record<string, Tool> = {
   f: 'frame',
   a: 'arrow',
   l: 'line',
+  p: 'pencil',
 };
 
 // Whether a tool draws a brick (a rectangle, an ellipse, a diamond, a note, a free text or a
@@ -105,6 +110,7 @@ const drawsArrows = (tool: Tool): boolean => tool === 'arrow' || tool === 'line'
  *   - stats:     what the last frame drew
  *   - editor:    the editing API (docs/specs/live-layer.md)
  *   - selection: the bricks selected and hovered (docs/specs/selection.md)
+ *   - pencil:    the line drawn with the Pencil and its settings (docs/specs/pencil.md)
  *   - shell:     what the shell shows (docs/specs/interface-shell.md)
  *   - inspector: what the inspector shows, undefined while hidden (docs/specs/inspector.md)
  *   - history:   the page's own changes, in steps (docs/specs/undo-redo.md)
@@ -132,6 +138,7 @@ export interface BoardEngine {
   readonly stats: RenderStats;
   readonly editor: BoardEditor;
   readonly selection: Selection;
+  readonly pencil: Pencil;
   readonly shell: ShellStore;
   readonly inspector: InspectorStore;
   readonly history: History;
@@ -183,6 +190,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   const selection = renderer.selection;
   const creation = renderer.creation;
   const arrowCreation = renderer.arrowCreation;
+  const pencil = renderer.pencil;
   const editor = renderer.editor;
   const history = renderer.history;
   const shell = new ShellStore({
@@ -242,6 +250,17 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // The inspector shown for the bricks selected with the Selection tool (for the arrows when no
   // brick is), hidden while they move
   const refreshInspector = (): void => {
+    // The Pencil's card shows its settings while it is on (docs/specs/pencil.md)
+    if (shell.get().tool === 'pencil') {
+      inspector.set({
+        kind: 'pencil',
+        color: pencil.settings.color,
+        width: pencil.settings.width,
+        strokeKind: pencil.settings.kind,
+      });
+      return;
+    }
+
     if (shell.get().tool !== 'select' || selection.dragging) {
       inspector.set(undefined);
       return;
@@ -324,6 +343,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     creation.cancel();
     arrowCreation.cancel();
+    pencil.cancel();
     arrowCreation.endHead = tool === 'line' ? HEAD_NONE : HEAD_ARROW;
     selection.connectable = tool === 'select';
     selection.leave();
@@ -339,6 +359,18 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   const edit = (property: InspectorProperty, value: number | boolean): void => {
+    // The Pencil's card sets what its next line takes
+    if (shell.get().tool === 'pencil') {
+      const settings = pencil.settings;
+      pencil.settings = {
+        color: property === 'color' ? Number(value) : settings.color,
+        width: property === 'strokeWidth' ? Number(value) : settings.width,
+        kind: property === 'strokeKind' ? Number(value) : settings.kind,
+      };
+      refreshInspector();
+      return;
+    }
+
     // The route chosen is the one the A and L tools draw next on this page
     // (docs/specs/arrow-heads-and-curves.md, Key functionality 5)
     if (property === 'route') {
@@ -357,7 +389,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
             property === 'dashed' ||
             property === 'textSize' ||
             property === 'align' ||
-            property === 'shape'
+            property === 'shape' ||
+            property === 'strokeWidth' ||
+            property === 'strokeKind'
           ? inspectorEdits(picked(), property, value, renderer.measure)
           : arrowInspectorEdits(pickedArrows(), property, value);
 
@@ -431,6 +465,52 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     setTool('select');
     selection.openNew(ref);
   };
+
+  // A line drawn with the Pencil: its strokes created, one step of the history, the Pencil left
+  // on for the next line (docs/specs/pencil.md)
+  const draw = (): void => {
+    const strokes = pencil.release(view.scale);
+
+    if (strokes.length === 0) {
+      return;
+    }
+
+    const { color } = pencil.settings;
+
+    try {
+      history.apply(
+        strokes.map((stroke) => ({
+          op: 'create' as const,
+          ref: nextRef(),
+          brick: {
+            x: stroke.x,
+            y: stroke.y,
+            width: stroke.width,
+            height: stroke.height,
+            fill: 0,
+            color,
+            border: 0,
+            dashed: false,
+            text: '',
+            textSize: 0,
+            align: 0,
+            shape: SHAPE_STROKE,
+            handSized: false,
+            points: toBase64(stroke.points),
+          },
+        })),
+      );
+    } catch {
+      // Out of the board's extent: nothing drawn
+    }
+  };
+
+  // The pen's points seen, on the board
+  const inkOf = (ink: Ink): RawPoint => ({
+    ...screenToBoard(view, renderer.viewport, ink),
+    pressure: ink.pressure,
+    time: ink.time,
+  });
 
   // An arrow or a line drawn with the A or L tool: created, selected alone, the tool back to
   // Sélection
@@ -772,7 +852,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     const chosen = pressed.shift ? undefined : TOOL_KEYS[letter];
 
-    if (chosen && !creation.busy && !arrowCreation.busy && !selection.busy) {
+    if (chosen && !creation.busy && !arrowCreation.busy && !selection.busy && !pencil.busy) {
       setTool(chosen);
       return true;
     }
@@ -847,8 +927,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       moved();
     },
     leftPans: () => shell.get().tool === 'hand',
-    press: (point, shift) => {
-      if (drawsBricks(shell.get().tool)) {
+    press: (point, shift, ink) => {
+      if (shell.get().tool === 'pencil') {
+        pencil.press(inkOf(ink ?? { ...point, pressure: undefined, time: performance.now() }));
+      } else if (drawsBricks(shell.get().tool)) {
         creation.press(input(point, shift), shapeOf(shell.get().tool));
       } else if (drawsArrows(shell.get().tool)) {
         arrowCreation.press(input(point, shift));
@@ -856,10 +938,16 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         selection.press(input(point, shift));
       }
     },
-    move: (point, shift, alt) => {
+    move: (point, shift, alt, trail) => {
       pointer = { point, shift };
 
-      if (drawsBricks(shell.get().tool)) {
+      if (shell.get().tool === 'pencil') {
+        if (pencil.busy) {
+          pencil.add(
+            (trail ?? [{ ...point, pressure: undefined, time: performance.now() }]).map(inkOf),
+          );
+        }
+      } else if (drawsBricks(shell.get().tool)) {
         creation.move(input(point, shift));
       } else if (drawsArrows(shell.get().tool)) {
         arrowCreation.move(input(point, shift));
@@ -868,7 +956,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     release: (point, shift) => {
-      if (drawsBricks(shell.get().tool)) {
+      if (shell.get().tool === 'pencil') {
+        draw();
+      } else if (drawsBricks(shell.get().tool)) {
         create(input(point, shift));
       } else if (drawsArrows(shell.get().tool)) {
         createArrow(input(point, shift));
@@ -901,6 +991,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     stats: renderer.stats,
     editor,
     selection,
+    pencil,
     shell,
     inspector,
     history,

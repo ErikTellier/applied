@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use applied_contracts::brick::Bricks;
 use applied_contracts::chunk::{CHUNK_SIZE, PREVIEW_TILE_PX, decode_chunk};
 use applied_contracts::numbers::json_f32;
+use applied_contracts::stroke::to_base64;
 use applied_server::bake::{bake_board, bake_preview, sort_into_chunks};
 use applied_server::http::App;
 use applied_server::png::decode_png;
@@ -579,6 +580,7 @@ fn writes_the_bricks_and_the_log_in_one_batch_the_created_ids_by_reference() {
                         "handSized": BRICKS.hand_sized[i] == 1,
                         "color": BRICKS.color[i],
                         "align": BRICKS.align[i],
+                        "points": "",
                     },
                 },
                 { "id": deleted, "seq": 4, "brick": null },
@@ -1017,6 +1019,120 @@ fn keeps_a_frame_baked_and_refuses_what_breaks_its_rules() {
                 chunk.bricks.text[i].as_str(),
             ),
             (5, 3, 6, "Services")
+        );
+    });
+}
+
+#[test]
+fn keeps_a_stroke_and_its_points_live_and_baked_and_refuses_what_breaks_its_rules() {
+    with_board(async |app, version, board| {
+        // A Medium pen stroke of three points, in Blue, a straight line one unit thin
+        let points = to_base64(&[
+            1, 1, 0, 0, 0, 0, 0, 0, 128, 255, 127, 0, 0, 255, 255, 255, 0, 0, 64,
+        ]);
+        let mut stroke = plain(100, 200);
+        for (key, value) in [
+            ("shape", json!(6)),
+            ("fill", json!(0)),
+            ("border", json!(0)),
+            ("text", json!("")),
+            ("width", json!(300)),
+            ("height", json!(1)),
+            ("color", json!(2)),
+            ("points", json!(points)),
+        ] {
+            stroke[key] = value;
+        }
+        let at = version.to_string();
+        let answer = post_changes(
+            &app,
+            &at,
+            json!([
+                { "op": "create", "ref": "s", "brick": stroke },
+                { "op": "create", "ref": "b", "brick": plain(300, 400) },
+            ]),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::OK);
+        let drawn = answer.json()["ids"]["s"].as_i64().expect("an id");
+        let boxed = answer.json()["ids"]["b"].as_i64().expect("an id");
+
+        // Described live with its points, as sent
+        let live = describe(&app).await["live"].clone();
+        let mine = live
+            .as_array()
+            .expect("live")
+            .iter()
+            .find(|brick| brick["id"] == json!(drawn))
+            .expect("live");
+        assert_eq!(mine["brick"]["points"], json!(points));
+
+        // A text, a fill, a change of kind either way, or points on a box: refused
+        let before = describe(&app).await["seq"].clone();
+        for (id, fields, reason) in [
+            (drawn, json!({ "text": "Hi" }), "a stroke has no text"),
+            (
+                drawn,
+                json!({ "fill": 2 }),
+                "a stroke has no fill and no border",
+            ),
+            (
+                drawn,
+                json!({ "shape": 0 }),
+                "a stroke cannot become another shape, nor another shape a stroke",
+            ),
+            (
+                boxed,
+                json!({ "shape": 6 }),
+                "a stroke cannot become another shape, nor another shape a stroke",
+            ),
+            (
+                boxed,
+                json!({ "points": points }),
+                "only a stroke has points",
+            ),
+            (
+                boxed,
+                json!({ "height": 10 }),
+                "a side under 16 is for a stroke alone",
+            ),
+        ] {
+            assert_error(
+                &post_changes(
+                    &app,
+                    &at,
+                    json!([{ "op": "update", "id": id, "fields": fields }]),
+                )
+                .await,
+                400,
+                &format!("Brick {id}: {reason}."),
+                "Bad Request",
+            );
+        }
+        assert_eq!(describe(&app).await["seq"], before);
+
+        // Baked into its chunk as a stroke, its points kept byte for byte
+        let mut alone = Alone::new(&app, board);
+        alone.bake();
+        drop(alone);
+        let connection = board.connect();
+        let chunk = decode_chunk(&gunzip(
+            &stored_chunk(&connection, 0, 0).expect("the chunk"),
+        ))
+        .expect("a chunk");
+        let i = chunk
+            .ids
+            .iter()
+            .position(|&brick| brick == drawn as u64)
+            .expect("baked");
+        assert_eq!(
+            (
+                chunk.bricks.shape[i],
+                chunk.bricks.color[i],
+                chunk.bricks.height[i],
+                to_base64(&chunk.bricks.points[i]),
+            ),
+            (6, 2, 1.0, points)
         );
     });
 }

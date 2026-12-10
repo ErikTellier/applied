@@ -11,6 +11,7 @@ import { encodeArrows } from '../dist/board.arrow.js';
 import { allocateBricks } from '../dist/board.brick.js';
 import { parseChanges } from '../dist/board.change.js';
 import { encodeChunk } from '../dist/board.chunk.js';
+import { encodeStroke } from '../dist/board.stroke.js';
 import { parseTitle } from '../dist/board.title.js';
 
 const FIXTURES = new URL('../fixtures/', import.meta.url);
@@ -32,8 +33,22 @@ function random(seed) {
 
 const TEXTS = ['', 'Requête', 'Clé 🔑 à part', 'a'.repeat(500), 'é'.repeat(500), 'Deux\nlignes'];
 
-// A chunk of `count` bricks at (cx, cy), drawn at random inside it
-function chunkCase(name, cx, cy, count, seed) {
+// A stroke of `count` points drawn at random, its width and kind from the generator
+function strokeOf(next, count) {
+  const points = (scale) => Float32Array.from({ length: count }, () => next() * scale);
+
+  return encodeStroke({
+    width: Math.floor(next() * 3),
+    kind: next() < 0.3 ? 1 : 0,
+    x: points(1),
+    y: points(1),
+    pressure: points(1),
+  });
+}
+
+// A chunk of `count` bricks at (cx, cy), drawn at random inside it; every `strokes`-th brick a
+// stroke (docs/specs/pencil.md), none when 0
+function chunkCase(name, cx, cy, count, seed, strokes = 0) {
   const next = random(seed);
   const size = 32768;
   const rows = Array.from({ length: count }, (_, i) => ({
@@ -50,7 +65,22 @@ function chunkCase(name, cx, cy, count, seed) {
     handSized: next() < 0.3 ? 1 : 0,
     color: i % 8,
     text: TEXTS[i % TEXTS.length],
+    points: '',
   }));
+
+  rows.forEach((row, i) => {
+    if (strokes > 0 && i % strokes === 0) {
+      Object.assign(row, {
+        width: 1 + Math.floor(next() * 600),
+        height: 1 + Math.floor(next() * 600),
+        fill: 0,
+        border: 0,
+        shape: 6,
+        text: '',
+        points: base64(strokeOf(next, 1 + Math.floor(next() * 40))),
+      });
+    }
+  });
   const bricks = allocateBricks(count);
 
   rows.forEach((row, i) => {
@@ -72,6 +102,7 @@ function chunkCase(name, cx, cy, count, seed) {
     }
 
     bricks.text[i] = row.text;
+    bricks.points[i] = Buffer.from(row.points, 'base64');
   });
   const ids = rows.map((_, i) => 1 + i * 7);
 
@@ -82,6 +113,7 @@ const chunks = [
   chunkCase('one brick at the origin', 0, 0, 1, 1),
   chunkCase('a negative chunk', -3, -1, 12, 2),
   chunkCase('many bricks far away', 7, 5, 200, 3),
+  chunkCase('strokes among bricks', 2, -2, 30, 4, 3),
 ];
 
 // The labels the arrows' cases draw from: none, short, accented, wrapped, beyond the BMP
@@ -139,6 +171,16 @@ const arrow = {
   bends: [300, -20, 300, 15],
 };
 const update = (fields) => ({ changes: [{ op: 'update', id: 1, fields }] });
+const points = base64(
+  encodeStroke({
+    width: 2,
+    kind: 0,
+    x: Float32Array.from([0, 0.5, 1]),
+    y: Float32Array.from([1, 0, 0.25]),
+    pressure: Float32Array.from([0.2, 1, 0.6]),
+  }),
+);
+const stroke = { ...brick, shape: 6, fill: 0, border: 0, text: '', width: 1, points };
 const bodies = [
   {
     changes: [
@@ -163,6 +205,8 @@ const bodies = [
       },
       { op: 'update', id: 13, fields: { text: 'Services', fill: 3 } },
       { op: 'delete', id: 8 },
+      { op: 'create', ref: 'p', brick: stroke },
+      { op: 'update', id: 14, fields: { points, width: 300, color: 4 } },
       { op: 'create', kind: 'arrow', ref: 'r', arrow },
       { op: 'update', kind: 'arrow', id: 3, fields: { bends: [], heads: 3 } },
       {
@@ -187,6 +231,17 @@ const bodies = [
     ],
   },
   update({ width: 15 }),
+  update({ width: 0.5 }),
+  update({ points: 'AQ' }),
+  update({ points: 'AQAA' }),
+  update({ points: 'AQMAAAAAAAAA' }),
+  update({ points: 'AgAAAAAAAAAA' }),
+  update({ points: 7 }),
+  { changes: [{ op: 'create', ref: 'a', brick: { ...stroke, points: '' } }] },
+  { changes: [{ op: 'create', ref: 'a', brick: { ...stroke, text: 'Hi' } }] },
+  { changes: [{ op: 'create', ref: 'a', brick: { ...stroke, fill: 1 } }] },
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, points } }] },
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, width: 15 } }] },
   update({ align: 3 }),
   update({ align: 1.5 }),
   { changes: [{ op: 'create', ref: 'a', brick: { ...brick, width: 39 } }] },
@@ -218,7 +273,7 @@ const bodies = [
   update({}),
   update({ dashed: 1 }),
   update({ textSize: 8 }),
-  update({ shape: 6 }),
+  update({ shape: 7 }),
   update({ color: 8 }),
   update({ color: -1 }),
   update({ handSized: 1 }),

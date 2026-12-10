@@ -25,8 +25,9 @@ use crate::changes::{BatchError, save_changes};
 use crate::db::{DbError, migrate, open};
 use crate::store::{Asset, AssetCache, KnownBoard, ensure_board, read_board_since, write_title};
 
-/// The largest body a request may carry, as the NestJS API's JSON parser allowed.
-pub const BODY_LIMIT: usize = 1024 * 1024;
+/// The largest body a request may carry: a batch of strokes' points, base64, fits
+/// (docs/specs/pencil.md; 500 strokes of 1 024 points take about 3.4 MiB).
+pub const BODY_LIMIT: usize = 8 * 1024 * 1024;
 
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 

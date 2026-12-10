@@ -92,11 +92,12 @@ describe('loadChunk', () => {
     expect([0, 1, 2].map((i) => textAt(texts, i))).toEqual(['Brique 0', 'Brique 1', 'Brique 2']);
   });
 
-  it('gives four buffers of its own to transfer, without the response: its ids among them', async () => {
+  it('gives six buffers of its own to transfer, without the response: its ids among them', async () => {
     const chunk = await loadChunk('/c', answering(chunkBytes(3)));
     const buffers = transfers(chunk);
 
-    expect(new Set(buffers).size).toBe(4);
+    // Instances, ids, texts' offsets and bytes, points' offsets and bytes
+    expect(new Set(buffers).size).toBe(6);
     expect(Array.from(chunk.ids)).toEqual([1, 2, 3]);
     expect(chunk.texts.bytes.byteLength).toBe(chunk.texts.bytes.buffer.byteLength);
   });

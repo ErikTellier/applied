@@ -1,9 +1,13 @@
 // What the inspector shows (docs/specs/inspector.md, Key functionality 1 to 5): from the bricks
 // selected, their count and name, and for each property the value they all have, or `mixed`. A
-// pure function, compared by value: a move or a resize of the bricks changes nothing of it.
+// pure function, compared by value: a move or a resize of the bricks changes nothing of it. The
+// strokes selected show their width and kind (docs/specs/pencil.md), and the Pencil's own card its
+// settings while the tool is on.
 import { HEAD_NONE, ROUTE_CURVED, ROUTE_ELBOW } from '@applied/contracts/arrow';
-import { SHAPE_FRAME, SHAPE_NOTE, SHAPE_TEXT } from '@applied/contracts/brick';
+import { SHAPE_FRAME, SHAPE_NOTE, SHAPE_STROKE, SHAPE_TEXT } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
+import { STROKE_MEDIUM, STROKE_PEN, strokeLook } from '@applied/contracts/stroke';
+import { pointsOf } from './stroke-shape.js';
 import type { PageArrow } from './arrows.js';
 
 /** A property's value shared by every brick selected, or `mixed` when they differ. */
@@ -26,6 +30,9 @@ export type Common<T> = T | 'mixed';
  *   - frames:    whether every brick is a frame, which keeps its shape and its title on the left
  *                (docs/specs/frames.md: the Shape and Align rows then hidden)
  *   - bordered:  whether some brick has a border (the style then applies)
+ *   - strokes:   whether every brick is a stroke, which has a colour, a width and a kind alone
+ *                (docs/specs/pencil.md: the other sections then hidden)
+ *   - strokeWidth, strokeKind: the strokes' common width's index and kind, or 'mixed'
  */
 export interface InspectorState {
   count: number;
@@ -41,6 +48,9 @@ export interface InspectorState {
   texts: boolean;
   frames: boolean;
   bordered: boolean;
+  strokes: boolean;
+  strokeWidth: Common<number>;
+  strokeKind: Common<number>;
 }
 
 // The value every one has, or 'mixed'
@@ -78,7 +88,39 @@ export function inspectorStateOf(
     texts: bricks.every((brick) => brick.shape === SHAPE_TEXT),
     frames: bricks.every((brick) => brick.shape === SHAPE_FRAME),
     bordered: bricks.some((brick) => brick.border > 0),
+    strokes: bricks.every((brick) => brick.shape === SHAPE_STROKE),
+    ...strokesLook(bricks.filter((brick) => brick.shape === SHAPE_STROKE)),
   };
+}
+
+// The strokes' common width and kind, read from their points' header
+function strokesLook(strokes: readonly BrickFields[]): {
+  strokeWidth: Common<number>;
+  strokeKind: Common<number>;
+} {
+  if (strokes.length === 0) {
+    return { strokeWidth: STROKE_MEDIUM, strokeKind: STROKE_PEN };
+  }
+
+  const looks = strokes.map((stroke) => strokeLook(pointsOf(stroke.points)));
+
+  return {
+    strokeWidth: common(looks.map((look) => look.width)),
+    strokeKind: common(looks.map((look) => look.kind)),
+  };
+}
+
+/**
+ * PencilInspectorState
+ *
+ * Usage:  what the inspector card shows while the Pencil is on (docs/specs/pencil.md): the colour,
+ * the width's index and the kind its next line takes.
+ */
+export interface PencilInspectorState {
+  kind: 'pencil';
+  color: number;
+  width: number;
+  strokeKind: number;
 }
 
 /**
@@ -111,8 +153,8 @@ export interface ArrowInspectorState {
   color: Common<number>;
 }
 
-/** What the inspector card shows: for bricks, or for arrows alone. */
-export type ShownInspector = InspectorState | ArrowInspectorState;
+/** What the inspector card shows: for bricks, for arrows alone, or the Pencil's settings. */
+export type ShownInspector = InspectorState | ArrowInspectorState | PencilInspectorState;
 
 /**
  * arrowInspectorStateOf
@@ -160,36 +202,16 @@ export function sameInspectorState(
     return a === b;
   }
 
-  if ('kind' in a || 'kind' in b) {
-    return (
-      'kind' in a &&
-      'kind' in b &&
-      a.count === b.count &&
-      a.lines === b.lines &&
-      a.width === b.width &&
-      a.dashed === b.dashed &&
-      a.start === b.start &&
-      a.end === b.end &&
-      a.route === b.route &&
-      a.shaped === b.shaped &&
-      a.textSize === b.textSize &&
-      a.color === b.color
-    );
-  }
+  // Every state is flat: the same keys with the same values show the same
+  const keys = Object.keys(a) as (keyof typeof a)[];
 
   return (
-    a.count === b.count &&
-    a.name === b.name &&
-    a.fill === b.fill &&
-    a.color === b.color &&
-    a.shape === b.shape &&
-    a.notes === b.notes &&
-    a.texts === b.texts &&
-    a.border === b.border &&
-    a.dashed === b.dashed &&
-    a.textSize === b.textSize &&
-    a.align === b.align &&
-    a.bordered === b.bordered
+    keys.length === Object.keys(b).length &&
+    keys.every(
+      (key) =>
+        (a as unknown as Record<string, unknown>)[key] ===
+        (b as unknown as Record<string, unknown>)[key],
+    )
   );
 }
 

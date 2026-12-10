@@ -8,7 +8,7 @@
 // by a hash of 1 024-unit cells in typed arrays, built again when the live layer changed (its
 // `edits`). Frames are never obstacles. The boxes found are written grown by the clearance into a
 // kept array: nothing is allocated per query.
-import { SHAPE_FRAME } from '@applied/contracts/brick';
+import { SHAPE_FRAME, SHAPE_STROKE } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { INSTANCE_BYTES, shapeAt } from './gpu-layout.js';
 import type { BakedChunk, LiveBrick } from './live-layer.js';
@@ -327,7 +327,8 @@ export class Obstacles {
     let listed = 0;
 
     for (let i = 0; i < count; i += 1) {
-      if (shapeAt(bytes, i) === SHAPE_FRAME) {
+      // Neither a frame nor a stroke is in an arrow's way (a stroke is drawn over, docs/specs/pencil.md)
+      if (shapeAt(bytes, i) === SHAPE_FRAME || shapeAt(bytes, i) === SHAPE_STROKE) {
         cells[i] = CELLS * CELLS;
         continue;
       }
@@ -381,7 +382,7 @@ export class Obstacles {
     for (const brick of this.source.all) {
       const fields = brick.fields;
 
-      if (!fields || fields.shape === SHAPE_FRAME) {
+      if (!fields || fields.shape === SHAPE_FRAME || fields.shape === SHAPE_STROKE) {
         continue;
       }
 

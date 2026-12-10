@@ -149,6 +149,7 @@ fn keeps_within_a_bricks_limits() {
             ("hand_sized", "1"),
             ("color", "7"),
             ("align", "2"),
+            ("points", "zeroblob(5124)"),
             ("cell_x", "0"),
             ("cell_y", "0"),
         ];
@@ -176,14 +177,15 @@ fn keeps_within_a_bricks_limits() {
     assert_eq!(text.chars().count(), 500);
 
     for (column, value, check) in [
-        ("width", "15.9", "width BETWEEN 16 AND 2047"),
-        ("height", "2048", "height BETWEEN 16 AND 2047"),
+        ("width", "0.9", "width BETWEEN 1 AND 2047"),
+        ("height", "2048", "height BETWEEN 1 AND 2047"),
         ("fill", "8", "fill BETWEEN 0 AND 7"),
         ("border", "3", "border BETWEEN 0 AND 2"),
         ("dashed", "2", "dashed IN (0, 1)"),
         ("text", "printf('%.501c', 'a')", "length(text) <= 500"),
         ("text_size", "8", "text_size BETWEEN 0 AND 7"),
-        ("shape", "6", "shape BETWEEN 0 AND 5"),
+        ("shape", "7", "shape BETWEEN 0 AND 6"),
+        ("points", "zeroblob(5125)", "length(points) <= 5124"),
         ("hand_sized", "2", "hand_sized IN (0, 1)"),
         ("color", "8", "color BETWEEN 0 AND 7"),
         ("align", "3", "align BETWEEN 0 AND 2"),

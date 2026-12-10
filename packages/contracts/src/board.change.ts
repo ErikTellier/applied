@@ -15,13 +15,16 @@ import {
   MAX_SHAPE,
   MAX_TEXT_LENGTH,
   MIN_BRICK_SIDE,
+  MIN_STROKE_SIDE,
   MIN_TEXT_SIDE,
   SHAPE_RECTANGLE,
   SHAPE_FRAME,
+  SHAPE_STROKE,
   SHAPE_TEXT,
   TEXT_SIZES,
 } from './board.brick.js';
 import { CHUNK_STEP } from './board.chunk.js';
+import { fromBase64, strokeRule } from './board.stroke.js';
 import {
   MAX_BENDS,
   ARROW_TEXT_SIZE,
@@ -58,7 +61,8 @@ export const BRICK_STEP = CHUNK_STEP;
  * shape (SHAPE_RECTANGLE to SHAPE_TEXT; a create without one makes a rectangle), its colour (index
  * in BRICK_COLORS, docs/specs/diamond-and-colours.md; a create without one is Ink), and
  * whether it was sized by hand, so it no longer fits its text (docs/specs/note.md; a create
- * without it follows its text).
+ * without it follows its text), and a stroke's points, as base64 (board.stroke.ts,
+ * docs/specs/pencil.md; '' for any other shape, and for a create without them).
  */
 export interface BrickFields {
   x: number;
@@ -74,6 +78,7 @@ export interface BrickFields {
   align: number;
   shape: number;
   handSized: boolean;
+  points: string;
 }
 
 /**
@@ -86,15 +91,41 @@ export interface BrickFields {
  * free text has no fill and no border; a box is MIN_BRICK_SIDE a side at least, only a free text
  * goes down to MIN_TEXT_SIDE; a free text never becomes a shape, nor a shape a free text; a
  * frame's title is one line, and a frame never becomes another shape, nor another shape a frame
- * (docs/specs/frames.md). The text is checked only when given (an update may leave it).
+ * (docs/specs/frames.md); a stroke has points, no text, no fill and no border, goes down to
+ * MIN_STROKE_SIDE, and never becomes another shape, nor another shape a stroke; any other shape
+ * has no points (docs/specs/pencil.md). The text and the points are checked only when given (an
+ * update may leave them).
  */
 export function brickRule(
   brick: Pick<BrickFields, 'width' | 'height' | 'fill' | 'border' | 'shape'> &
-    Partial<Pick<BrickFields, 'text'>>,
+    Partial<Pick<BrickFields, 'text' | 'points'>>,
   was?: number,
 ): string | undefined {
   const free = brick.shape === SHAPE_TEXT;
   const frame = brick.shape === SHAPE_FRAME;
+  const stroke = brick.shape === SHAPE_STROKE;
+
+  if (was !== undefined && (was === SHAPE_STROKE) !== stroke) {
+    return 'a stroke cannot become another shape, nor another shape a stroke';
+  }
+
+  if (stroke) {
+    if (brick.points === '') {
+      return 'a stroke has points';
+    }
+
+    if (brick.text !== undefined && brick.text !== '') {
+      return 'a stroke has no text';
+    }
+
+    return brick.fill !== 0 || brick.border !== 0
+      ? 'a stroke has no fill and no border'
+      : undefined;
+  }
+
+  if (brick.points !== undefined && brick.points !== '') {
+    return 'only a stroke has points';
+  }
 
   if (was !== undefined && (was === SHAPE_TEXT) !== free) {
     return 'a free text cannot become a shape, nor a shape a free text';
@@ -110,6 +141,10 @@ export function brickRule(
 
   if (free && (brick.fill !== 0 || brick.border !== 0)) {
     return 'a free text has no fill and no border';
+  }
+
+  if (brick.width < MIN_TEXT_SIDE || brick.height < MIN_TEXT_SIDE) {
+    return 'a side under 16 is for a stroke alone';
   }
 
   if (!free && (brick.width < MIN_BRICK_SIDE || brick.height < MIN_BRICK_SIDE)) {
@@ -186,8 +221,8 @@ export class ChangeError extends Error {
 const FIELDS: { [K in keyof BrickFields]: (value: unknown, path: string) => BrickFields[K] } = {
   x: (value, path) => rounded(value, path, -BOARD_EXTENT, BOARD_EXTENT - MAX_BRICK_SIDE),
   y: (value, path) => rounded(value, path, -BOARD_EXTENT, BOARD_EXTENT - MAX_BRICK_SIDE),
-  width: (value, path) => rounded(value, path, MIN_TEXT_SIDE, MAX_BRICK_SIDE),
-  height: (value, path) => rounded(value, path, MIN_TEXT_SIDE, MAX_BRICK_SIDE),
+  width: (value, path) => rounded(value, path, MIN_STROKE_SIDE, MAX_BRICK_SIDE),
+  height: (value, path) => rounded(value, path, MIN_STROKE_SIDE, MAX_BRICK_SIDE),
   fill: (value, path) => integer(value, path, BRICK_FILLS.length - 1),
   border: (value, path) => integer(value, path, BORDER_THICK),
   dashed: (value, path) => {
@@ -216,6 +251,29 @@ const FIELDS: { [K in keyof BrickFields]: (value: unknown, path: string) => Bric
   handSized: (value, path) => {
     if (typeof value !== 'boolean') {
       throw new ChangeError(path, 'not a boolean');
+    }
+
+    return value;
+  },
+  points: (value, path) => {
+    if (typeof value !== 'string') {
+      throw new ChangeError(path, 'not a string');
+    }
+
+    if (value === '') {
+      return value;
+    }
+
+    const bytes = fromBase64(value);
+
+    if (!bytes) {
+      throw new ChangeError(path, 'not base64');
+    }
+
+    const rule = strokeRule(bytes);
+
+    if (rule !== undefined) {
+      throw new ChangeError(path, rule);
     }
 
     return value;
@@ -294,6 +352,12 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
       // A create without the flag follows its text, as every brick did before (note.md)
       if (all && name === 'handSized') {
         fields.handSized = false;
+        continue;
+      }
+
+      // A create without points is not a stroke, as every brick was before (pencil.md)
+      if (all && name === 'points') {
+        fields.points = '';
         continue;
       }
 

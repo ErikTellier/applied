@@ -83,6 +83,8 @@ export const BENCH_10K = stand('bench-10k', '4330');
 export const BENCH_1M = stand('bench-1m', '4331');
 /** The million bricks again, with 100 000 arrows between neighbours (docs/specs/arrows.md). */
 export const BENCH_ARROWS = stand('bench-arrows', '4332');
+/** The million bricks again, with 100 000 strokes among them (docs/specs/pencil.md). */
+export const BENCH_STROKES = stand('bench-strokes', '4333');
 
 // The server's binary and the built front it serves (turbo builds both before: @applied/server and
 // @applied/web are dependencies)
@@ -102,17 +104,29 @@ const START_TIMEOUT_MS = 120_000;
  * seedBoard
  *
  * Args:    count: the number of squares; on: the stand whose board to fill (the end-to-end
- *          tests'); arrows: the arrows between neighbours, none by default
- * Returns: once the file holds a board of `count` squares and `arrows` arrows (seed 1), its
+ *          tests'); arrows: the arrows between neighbours, none by default; strokes: the
+ *          strokes among them (docs/specs/pencil.md), none by default
+ * Returns: once the file holds a board of `count` squares, `arrows` arrows and `strokes`
+ * strokes (seed 1), its
  * server still running (it reads the new version at its next request)
  * Purpose: the boards the tests need, through the server's own seed command
  */
-export function seedBoard(count: number, on: Stand = E2E, arrows = 0): void {
-  execFileSync(SERVER, seedArgs(on, count, arrows), { stdio: 'ignore' });
+export function seedBoard(count: number, on: Stand = E2E, arrows = 0, strokes = 0): void {
+  execFileSync(SERVER, seedArgs(on, count, arrows, strokes), { stdio: 'ignore' });
 }
 
-function seedArgs(on: Stand, count: number, arrows = 0): string[] {
-  return ['seed', '--db', on.database, '--count', String(count), '--arrows', String(arrows)];
+function seedArgs(on: Stand, count: number, arrows = 0, strokes = 0): string[] {
+  return [
+    'seed',
+    '--db',
+    on.database,
+    '--count',
+    String(count),
+    '--arrows',
+    String(arrows),
+    '--strokes',
+    String(strokes),
+  ];
 }
 
 /**

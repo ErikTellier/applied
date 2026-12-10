@@ -5,7 +5,10 @@
 import type { BrickFields } from '@applied/contracts/change';
 import { FRAME_TITLE_GAP, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_TEXT } from '@applied/contracts/brick';
 import { CHUNK_SIZE, letteringOf, styleOf } from '@applied/contracts/chunk';
+import { SHAPE_STROKE } from '@applied/contracts/brick';
+import { STROKE_MEDIUM, STROKE_PEN, toBase64 } from '@applied/contracts/stroke';
 import { brickAt, bricksWithin, MAX_SELECTED } from '../../src/board/hit-test.js';
+import { keepStroke } from '../../src/board/stroke-shape.js';
 import { FILL_OFFSET, INSTANCE_BYTES } from '../../src/board/gpu-layout.js';
 import { keyOf, LiveLayer, type BakedChunk } from '../../src/board/live-layer.js';
 
@@ -51,9 +54,42 @@ const fields = (x: number, y: number, width = 100, height = 50): BrickFields => 
   shape: 0,
   handSized: false,
   color: 0,
+  points: '',
 });
 
 describe('brickAt', () => {
+  it('meets a stroke near its line, not elsewhere in its box (docs/specs/pencil.md)', () => {
+    const layer = new LiveLayer(100);
+    // A diagonal from (0, 0) to (200, 200)
+    const [stroke] = keepStroke(
+      [0, 1, 2].map((i) => ({ x: i * 100, y: i * 100, pressure: undefined, time: i * 16 })),
+      STROKE_MEDIUM,
+      STROKE_PEN,
+      1,
+    );
+
+    if (!stroke) {
+      throw new Error('no stroke');
+    }
+
+    layer.put(
+      keyOf(5),
+      5,
+      {
+        ...fields(stroke.x, stroke.y, stroke.width, stroke.height),
+        shape: SHAPE_STROKE,
+        fill: 0,
+        border: 0,
+        textSize: 0,
+        points: toBase64(stroke.points),
+      },
+      0,
+    );
+
+    expect(brickAt(layer, 100, 102)?.key).toBe(keyOf(5));
+    expect(brickAt(layer, 180, 20)).toBeUndefined();
+  });
+
   it('finds the brick drawn on top where several overlap', () => {
     const layer = new LiveLayer(100);
     layer.addChunk(

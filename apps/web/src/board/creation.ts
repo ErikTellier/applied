@@ -97,6 +97,7 @@ export function newBrick(
     align: frame ? ALIGN_LEFT : ALIGN_CENTER,
     shape,
     handSized: false,
+    points: '',
   };
 
   if (!dragged && frame) {
@@ -154,6 +155,7 @@ function newFreeText(from: Point, to: Point, dragged: boolean): BrickFields {
     align: ALIGN_LEFT,
     shape: SHAPE_TEXT,
     handSized: dragged,
+    points: '',
   };
 }
 

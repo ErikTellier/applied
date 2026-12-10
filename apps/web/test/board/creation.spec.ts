@@ -27,6 +27,7 @@ const STYLE = {
   shape: 0,
   handSized: false,
   color: 0,
+  points: '',
 };
 
 // The pointer at a board point, the screen at the same place (zoom 100 %)

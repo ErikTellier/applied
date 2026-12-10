@@ -3,9 +3,12 @@
 // layout there, its ids and texts' bytes copied apart, and all handed back without a copy: the texts are
 // decoded on the main thread one at a time, when their cell is built, never a chunk's worth at
 // once. ChunkLoader is the main thread's side. A chunk the API sends but this front cannot read (a
-// format it does not know) rejects as UnreadableChunk, which asking again would not cure.
+// format it does not know) rejects as UnreadableChunk, which asking again would not cure. A chunk's
+// strokes (docs/specs/pencil.md) are built into their strips there too, and their points kept,
+// for the hit test and the live layer.
 import { decodeChunk } from '@applied/contracts/chunk';
 import { toGpuLayout } from './gpu-layout.js';
+import { chunkStrokes, type ChunkStrokes } from './stroke-shape.js';
 
 /**
  * loadChunk
@@ -22,11 +25,15 @@ export async function loadChunk(url: string, load: typeof fetch = fetch): Promis
   }
 
   const chunk = decodeChunk(await response.arrayBuffer());
+  const instances = toGpuLayout(chunk);
+  const points = { offsets: chunk.pointOffsets.slice(), bytes: chunk.pointBytes.slice() };
 
   return {
-    instances: toGpuLayout(chunk),
+    instances,
     ids: chunk.id,
     texts: { offsets: chunk.textOffsets.slice(), bytes: chunk.textBytes.slice() },
+    points,
+    strokes: chunkStrokes(instances, points.offsets, points.bytes),
   };
 }
 
@@ -45,12 +52,15 @@ export interface TextBlock {
  * LoadedChunk
  *
  * Usage:  a chunk ready to draw: its instances in the GPU layout, and its bricks' ids (in
- * increasing order) and texts in the same order.
+ * increasing order), texts and strokes' points in the same order (as TextBlock holds texts),
+ * and its strokes' strips, if it holds any.
  */
 export interface LoadedChunk {
   instances: ArrayBuffer;
   ids: Uint32Array<ArrayBuffer>;
   texts: TextBlock;
+  points: TextBlock;
+  strokes: ChunkStrokes | undefined;
 }
 
 /**
@@ -86,7 +96,19 @@ export function textAt(texts: TextBlock, i: number): string {
  * Returns: its buffers, to hand to the main thread without a copy
  */
 export function transfers(chunk: LoadedChunk): ArrayBuffer[] {
-  return [chunk.instances, chunk.ids.buffer, chunk.texts.offsets.buffer, chunk.texts.bytes.buffer];
+  const strokes = chunk.strokes
+    ? [chunk.strokes.pen, chunk.strokes.highlighter, chunk.strokes.ranges.buffer]
+    : [];
+
+  return [
+    chunk.instances,
+    chunk.ids.buffer,
+    chunk.texts.offsets.buffer,
+    chunk.texts.bytes.buffer,
+    chunk.points.offsets.buffer,
+    chunk.points.bytes.buffer,
+    ...strokes,
+  ];
 }
 
 /**

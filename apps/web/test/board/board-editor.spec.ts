@@ -46,6 +46,7 @@ const BAKED: BrickFields = {
   shape: 0,
   handSized: false,
   color: 0,
+  points: '',
 };
 
 // A description whose only interest is its live changes
@@ -238,7 +239,7 @@ describe('BoardEditor', () => {
         { op: 'create', ref: 'a', brick: BAKED },
         { op: 'update', id: 'a', fields: { width: 10 } },
       ]);
-    }).toThrow(/width/);
+    }).toThrow(/side under 16 is for a stroke alone/);
     expect(() => {
       editor.apply([{ op: 'update', id: 77, fields: { x: 1 } }]);
     }).toThrow(/no brick 77/);

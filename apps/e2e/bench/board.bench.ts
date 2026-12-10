@@ -11,7 +11,8 @@
 // the zoom pressed every frame through its buttons, the dots fading (criterion 13 of
 // docs/specs/interface-shell.md); the pointer going from brick to brick and onto their quick-connect
 // handles at 100 %, the handles and the copy's ghost drawn (criterion 9 of
-// docs/specs/quick-connect.md).
+// docs/specs/quick-connect.md); a line drawn with the Pencil, a move a frame, and a pan, among
+// 100 000 strokes (docs/specs/pencil.md).
 // Each opening is measured SAMPLES times, its median held to the threshold. Its figures are
 // appended to docs/bench/<date>.md, and held to the baseline (baseline.ts): a scenario fails when
 // it is clearly worse than the engine was, even within the spec. Each board has its own stand
@@ -32,8 +33,16 @@ import {
   type Request,
   type TestInfo,
 } from '@playwright/test';
-import { BENCH_10K, BENCH_1M, BENCH_ARROWS, seedBoard, type Stand } from '../servers.js';
+import {
+  BENCH_10K,
+  BENCH_1M,
+  BENCH_ARROWS,
+  BENCH_STROKES,
+  seedBoard,
+  type Stand,
+} from '../servers.js';
 import { query } from '../support/board-view.js';
+import { readStats } from '../support/stats.js';
 import {
   BASELINE_FILE,
   compare,
@@ -54,6 +63,10 @@ const ARROWS_MARK = 'board:arrows';
 
 // The arrows of the arrows' stand, and what they may add to the opening (docs/specs/arrows.md)
 const BENCH_ARROW_COUNT = 100_000;
+// The strokes among the million bricks, and the points of the line drawn over them, a move a
+// frame (docs/specs/pencil.md)
+const BENCH_STROKE_COUNT = 100_000;
+const DRAWN_POINTS = 600;
 
 // The openings measured, cold and warm, their median kept; how long a scenario plays. Fewer and
 // shorter in the project edge-quick (its metadata's `quick`), set before every test.
@@ -153,12 +166,14 @@ interface Frames {
 /**
  * ensureBoard
  *
- * Args:    on: a bench stand; count: the squares it is for; arrows: the arrows, none by default
- * Returns: once its database holds a board of `count` bricks and `arrows` arrows the API
+ * Args:    on: a bench stand; count: the squares it is for; arrows: the arrows, none by default;
+ *          strokes: the strokes among the squares, none by default
+ * Returns: once its database holds a board of `count` bricks, `strokes` strokes besides, and
+ * `arrows` arrows the API
  * describes, its chunks in this format: kept as it is when it does, seeded (a new version) when
  * it does not
  */
-async function ensureBoard(on: Stand, count: number, arrows = 0): Promise<void> {
+async function ensureBoard(on: Stand, count: number, arrows = 0, strokes = 0): Promise<void> {
   const response = await fetch(`${on.apiUrl}/v1/board`);
   // A board the API cannot describe (baked by an older seed) is seeded again too
   const board = response.ok
@@ -171,12 +186,12 @@ async function ensureBoard(on: Stand, count: number, arrows = 0): Promise<void> 
     : {};
 
   if (
-    board.count !== count ||
+    board.count !== count + strokes ||
     (board.arrows?.count ?? 0) !== arrows ||
     !(await currentFormat(on, board)) ||
     (arrows > 0 && !(await currentArrows(on, board)))
   ) {
-    seedBoard(count, on, arrows);
+    seedBoard(count, on, arrows, strokes);
   }
 }
 
@@ -2894,4 +2909,152 @@ test('frames.md: a frame with 1 000 bricks dragged by its title on 1 000 000', a
     }, frames);
     await putBack(page, BENCH_1M, moved);
   }
+});
+
+// The board of the strokes' stand opened at zoom 100 %, on its centre, every chunk in view loaded
+async function strokesAtFullSize(page: Page): Promise<void> {
+  await ensureBoard(BENCH_STROKES, 1_000_000, 0, BENCH_STROKE_COUNT);
+  await page.goto(`${BENCH_STROKES.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+  const scale = Number(await page.locator('[data-stat="scale"]').getAttribute('data-scale'));
+  await page.mouse.move(640, 400);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, Math.round(Math.log(scale) / WHEEL_ZOOM_PER_PIXEL));
+  await page.keyboard.up('Control');
+  await page.mouse.move(0, 0);
+  await expect
+    .poll(async () => {
+      const stats = await readStats(page);
+      return stats.chunks > 0 && stats.loadedChunks === stats.chunks;
+    })
+    .toBe(true);
+  await page.waitForTimeout(500);
+}
+
+// The ids of the bricks after the board's last, as made by a scenario
+async function madeAfter(on: Stand, last: number): Promise<{ id: number }[]> {
+  return query<{ id: number }>('SELECT id FROM brick WHERE id > ?1', [last], on.database);
+}
+
+/**
+ * pencilFrames
+ *
+ * Args:    page: the board at the Pencil, zoom 100 %
+ * Returns: the intervals between frames while a line of DRAWN_POINTS points is drawn, a move a
+ * frame along a spiral, and the moves not drawn at the next frame
+ */
+async function pencilFrames(page: Page): Promise<{ frames: number[]; missed: number }> {
+  return page.evaluate(async (points) => {
+    const pencil = (window as unknown as { __pencil: { version: number; drawn: number } }).__pencil;
+    const canvas = document.querySelector('canvas');
+
+    if (!canvas) {
+      throw new Error('No canvas');
+    }
+
+    const rect = canvas.getBoundingClientRect();
+    const centre = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    const at = (i: number): { x: number; y: number } => {
+      const turn = i * 0.06;
+      const radius = 20 + i * 0.4;
+      return { x: centre.x + Math.cos(turn) * radius, y: centre.y + Math.sin(turn) * radius };
+    };
+    const pointer = (type: string, i: number): void => {
+      const { x, y } = at(i);
+      canvas.dispatchEvent(
+        new PointerEvent(type, {
+          pointerId: 1,
+          pointerType: 'mouse',
+          button: 0,
+          buttons: type === 'pointerup' ? 0 : 1,
+          clientX: x,
+          clientY: y,
+          bubbles: true,
+        }),
+      );
+    };
+    let missed = 0;
+    let moved: number | undefined;
+    pointer('pointermove', 0);
+    pointer('pointerdown', 0);
+
+    const frames = await new Promise<number[]>((resolve) => {
+      const recorded: number[] = [];
+      requestAnimationFrame((first) => {
+        let last = first;
+        let step = 1;
+        const tick = (now: number): void => {
+          recorded.push(now - last);
+          last = now;
+
+          if (moved !== undefined && pencil.drawn < moved) {
+            missed += 1;
+          }
+
+          pointer('pointermove', step);
+          moved = pencil.version;
+          step += 1;
+
+          if (step >= points) {
+            resolve(recorded);
+          } else {
+            requestAnimationFrame(tick);
+          }
+        };
+        requestAnimationFrame(tick);
+      });
+    });
+    pointer('pointerup', points - 1);
+
+    return { frames, missed };
+  }, DRAWN_POINTS);
+}
+
+test('pencil.md: a stroke of 600 points drawn on 1 000 000 bricks and 100 000 strokes', async ({
+  page,
+}, testInfo) => {
+  await strokesAtFullSize(page);
+  const [last] = await query<{ id: number }>(
+    'SELECT max(id) AS id FROM brick',
+    [],
+    BENCH_STROKES.database,
+  );
+  await page.keyboard.press('p');
+  const measured = await pencilFrames(page);
+
+  try {
+    const frames = summarize(measured.frames);
+    record(
+      testInfo,
+      `pencil: ${String(DRAWN_POINTS)} points drawn among 1 000 000 bricks and 100 000 strokes`,
+      `${describeFrames(frames)}, ${String(measured.missed)} moves not drawn at the next frame`,
+      framesOf('pencil-draw', frames),
+    );
+    expectSmooth(frames);
+    expect.soft(measured.missed).toBe(0);
+    await expect.poll(async () => (await madeAfter(BENCH_STROKES, last?.id ?? 0)).length).toBe(1);
+  } finally {
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { __board: Editor }).__board.pending))
+      .toBe(0);
+    const made = await madeAfter(BENCH_STROKES, last?.id ?? 0);
+    await page.evaluate((ids) => {
+      (window as unknown as { __board: { apply: (changes: unknown[]) => void } }).__board.apply(
+        ids.map(({ id }) => ({ op: 'delete', id })),
+      );
+    }, made);
+    await putBack(page, BENCH_STROKES, []);
+  }
+});
+
+test('pencil.md: panning over 100 000 strokes at zoom 100 %', async ({ page }, testInfo) => {
+  await strokesAtFullSize(page);
+  const frames = await play(page, 0, false, 0);
+  record(
+    testInfo,
+    'pencil: panning at zoom 100 % among 1 000 000 bricks and 100 000 strokes',
+    describeFrames(frames),
+    framesOf('strokes-pan', frames),
+  );
+  expectSmooth(frames);
 });

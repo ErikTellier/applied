@@ -2,7 +2,7 @@
   "name": "@applied/contracts",
   "version": "0.0.0",
   "private": true,
-  "description": "What the API and the front exchange: the brick, the arrow, their changes, the chunk's binary format and its codec, the board's title.",
+  "description": "What the API and the front exchange: the brick, the arrow, their changes, the chunk's binary format and its codec, the board's title, a stroke's points.",
   "type": "module",
   "exports": {
     "./arrow": {
@@ -24,6 +24,11 @@
       "@applied/source": "./src/board.chunk.ts",
       "types": "./dist/board.chunk.d.ts",
       "default": "./dist/board.chunk.js"
+    },
+    "./stroke": {
+      "@applied/source": "./src/board.stroke.ts",
+      "types": "./dist/board.stroke.d.ts",
+      "default": "./dist/board.stroke.js"
     },
     "./title": {
       "@applied/source": "./src/board.title.ts",

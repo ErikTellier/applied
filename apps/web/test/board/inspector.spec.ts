@@ -5,6 +5,8 @@
 // arrows selected alone (docs/specs/arrows.md, Key functionality 10): their common style, their
 // heads and widths set, their copies on the copies of their bricks. The alignment and the free
 // text (docs/specs/free-text.md): a free text's size fitting its box, its box's properties left.
+import { SHAPE_STROKE } from '@applied/contracts/brick';
+import { encodeStroke, toBase64, withLook } from '@applied/contracts/stroke';
 import {
   ARROW_THICK,
   ARROW_THIN,
@@ -60,6 +62,7 @@ const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
   shape: 0,
   handSized: false,
   color: 0,
+  points: '',
   ...changes,
 });
 
@@ -83,6 +86,9 @@ describe('inspectorStateOf', () => {
       texts: false,
       frames: false,
       bordered: true,
+      strokes: false,
+      strokeWidth: 1,
+      strokeKind: 0,
     });
     expect(inspectorStateOf([brick({ text: '' })])?.name).toBe('');
   });
@@ -107,6 +113,9 @@ describe('inspectorStateOf', () => {
       texts: false,
       frames: false,
       bordered: true,
+      strokes: false,
+      strokeWidth: 1,
+      strokeKind: 0,
     });
     expect(inspectorStateOf([brick({ border: BORDER_NONE })])?.bordered).toBe(false);
   });
@@ -197,6 +206,55 @@ describe('inspectorEdits', () => {
     expect(inspectorEdits([long], 'textSize', 3, undefined)).toEqual([
       { op: 'update', id: 9, fields: { textSize: 3 } },
     ]);
+  });
+});
+
+describe('the strokes (docs/specs/pencil.md)', () => {
+  const stroke = (width: number, kind: number): BrickFields =>
+    brick({
+      shape: SHAPE_STROKE,
+      fill: 0,
+      border: 0,
+      text: '',
+      textSize: 0,
+      points: toBase64(
+        withLook(
+          encodeStroke({
+            width: 1,
+            kind: 0,
+            x: Float32Array.of(0, 1),
+            y: Float32Array.of(0, 1),
+            pressure: Float32Array.of(0.5, 0.5),
+          }),
+          width,
+          kind,
+        ),
+      ),
+    });
+
+  it('shows their common width and kind, and whether every brick is a stroke', () => {
+    expect(inspectorStateOf([stroke(0, 0), stroke(0, 1)])).toMatchObject({
+      strokes: true,
+      strokeWidth: 0,
+      strokeKind: 'mixed',
+    });
+    expect(inspectorStateOf([stroke(0, 0), brick()])?.strokes).toBe(false);
+  });
+
+  it('sets a stroke’s width in its points alone, and nothing of a stroke to another brick', () => {
+    const picked: Picked[] = [
+      { key: '#1', fields: stroke(1, 0) },
+      { key: '#2', fields: stroke(2, 0) },
+      { key: '#3', fields: brick() },
+    ];
+    const edits = inspectorEdits(picked, 'strokeWidth', 2, undefined);
+
+    expect(edits).toHaveLength(1);
+    expect(edits[0]).toMatchObject({ op: 'update', id: 1 });
+    expect(inspectorEdits(picked, 'fill', 3, undefined)).toEqual([
+      expect.objectContaining({ id: 3 }),
+    ]);
+    expect(inspectorEdits(picked, 'color', 3, undefined)).toHaveLength(3);
   });
 });
 

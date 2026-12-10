@@ -28,13 +28,16 @@ import {
   SHAPE_NOTE,
   SHAPE_RECTANGLE,
   SHAPE_FRAME,
+  SHAPE_STROKE,
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
+import { STROKE_HIGHLIGHTER, STROKE_PEN } from '@applied/contracts/stroke';
 import type { InspectorProperty } from '../board/inspector-edits.js';
 import type {
   ArrowInspectorState,
   Common,
   InspectorState,
+  PencilInspectorState,
   ShownInspector,
 } from '../board/inspector-state.js';
 import {
@@ -272,18 +275,25 @@ export function Inspector({
         event.preventDefault();
       }}
     >
-      {'kind' in state ? (
+      {!('kind' in state) ? (
+        <BrickSections state={state} set={set} />
+      ) : state.kind === 'arrows' ? (
         <ArrowSections state={state} set={set} />
       ) : (
-        <BrickSections state={state} set={set} />
+        <PencilSections state={state} set={set} />
       )}
 
-      <div aria-hidden="true" className="inspector-line" />
-      <div className="inspector-actions">
-        <IconButton label="Duplicate (Ctrl+D)" icon={<DuplicateIcon />} press={onDuplicate} />
-        <IconButton label="Order" icon={<OrderIcon />} />
-        <IconButton label="Delete (Del)" icon={<DeleteIcon />} press={onDelete} danger />
-      </div>
+      {/* The Pencil's settings act on its next line, not on a selection */}
+      {!('kind' in state && state.kind === 'pencil') && (
+        <>
+          <div aria-hidden="true" className="inspector-line" />
+          <div className="inspector-actions">
+            <IconButton label="Duplicate (Ctrl+D)" icon={<DuplicateIcon />} press={onDuplicate} />
+            <IconButton label="Order" icon={<OrderIcon />} />
+            <IconButton label="Delete (Del)" icon={<DeleteIcon />} press={onDelete} danger />
+          </div>
+        </>
+      )}
     </aside>
   );
 }
@@ -444,8 +454,94 @@ function ArrowSections({ state, set }: { state: ArrowInspectorState; set: Setter
   );
 }
 
-// The bricks' sections (docs/specs/inspector.md): the Shape row, Colour, Fill, Border, Text
+/** The strokes' widths and kinds, by value (docs/specs/pencil.md). */
+const STROKE_WIDTH_NAMES = ['Thin', 'Medium', 'Thick'];
+const STROKE_KINDS = [
+  { name: 'Pen', value: STROKE_PEN },
+  { name: 'Highlighter', value: STROKE_HIGHLIGHTER },
+];
+
+// The Stroke section: the width and the kind of a stroke, or of the Pencil's next line
+function StrokeSection({
+  width,
+  kind,
+  set,
+}: {
+  width: Common<number>;
+  kind: Common<number>;
+  set: Setter;
+}): ReactElement {
+  return (
+    <Section title="Stroke">
+      <ButtonGroup
+        label={named('Stroke width', width)}
+        kind="segments"
+        buttons={STROKE_WIDTH_NAMES.map((label, value) => ({
+          label,
+          text: label,
+          pressed: width === value,
+          press: set('strokeWidth', value),
+        }))}
+      />
+      <ButtonGroup
+        label={named('Stroke kind', kind)}
+        kind="segments"
+        buttons={STROKE_KINDS.map(({ name, value }) => ({
+          label: name,
+          text: name,
+          pressed: kind === value,
+          press: set('strokeKind', value),
+        }))}
+      />
+    </Section>
+  );
+}
+
+// The Pencil's card (docs/specs/pencil.md, Key functionality 4): the colour, width and kind its
+// next line takes
+function PencilSections({
+  state,
+  set,
+}: {
+  state: PencilInspectorState;
+  set: Setter;
+}): ReactElement {
+  return (
+    <>
+      <div className="inspector-head">
+        <div className="inspector-name">
+          <h2>Pencil</h2>
+          <span>Draw freely · V or Esc to stop</span>
+        </div>
+      </div>
+      <ColourSection color={state.color} set={set} />
+      <StrokeSection width={state.width} kind={state.strokeKind} set={set} />
+    </>
+  );
+}
+
+// The bricks' sections (docs/specs/inspector.md): the Shape row, Colour, Fill, Border, Text; a
+// stroke's Colour and Stroke alone (docs/specs/pencil.md)
 function BrickSections({ state, set }: { state: InspectorState; set: Setter }): ReactElement {
+  if (state.strokes) {
+    return (
+      <>
+        <Head
+          name={state.count === 1 ? 'Stroke' : `${String(state.count)} strokes`}
+          kind={
+            state.strokeKind === 'mixed'
+              ? 'Pen and highlighter'
+              : state.strokeKind === STROKE_HIGHLIGHTER
+                ? 'Highlighter'
+                : 'Pen'
+          }
+        />
+        <ColourSection color={state.color} set={set} />
+        <StrokeSection width={state.strokeWidth} kind={state.strokeKind} set={set} />
+      </>
+    );
+  }
+
   const name = state.name === undefined ? `${String(state.count)} bricks` : state.name || 'No text';
   // The shape they have, "Shapes" for a mix (docs/specs/ellipse.md, docs/specs/note.md)
   const kind =
@@ -461,7 +557,9 @@ function BrickSections({ state, set }: { state: InspectorState; set: Setter }): 
               ? 'Text'
               : state.shape === SHAPE_FRAME
                 ? 'Frame'
-                : 'Rectangle';
+                : state.shape === SHAPE_STROKE
+                  ? 'Stroke'
+                  : 'Rectangle';
 
   return (
     <>

@@ -14,6 +14,7 @@
 // dropped near the line between their neighbours; docs/specs/arrow-heads-and-curves.md, Key
 // functionality 3). The brick hovered or selected alone shows its quick-connect handles, a press
 // on one starting a quick connect that the engine carries out (docs/specs/quick-connect.md).
+import { SHAPE_STROKE } from '@applied/contracts/brick';
 import {
   MAX_BRICK_SIDE,
   MAX_TEXT_LENGTH,
@@ -775,6 +776,11 @@ export class Selection {
   open(key: string): boolean {
     if (this.editing !== undefined) {
       this.close();
+    }
+
+    // A stroke has no text (docs/specs/pencil.md)
+    if (!isArrowKey(key) && this.editor.fieldsOf(key)?.shape === SHAPE_STROKE) {
+      return false;
     }
 
     // An arrow's label is not held: the arrows are all drawn from the page

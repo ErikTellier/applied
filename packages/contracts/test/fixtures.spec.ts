@@ -24,6 +24,7 @@ type Row = Record<
   number
 > & {
   text: string;
+  points: string;
 };
 
 const read = <T>(name: string): T[] =>
@@ -72,6 +73,7 @@ describe('the shared fixtures', () => {
         }
 
         bricks.text[i] = row.text;
+        bricks.points[i] = bytesOf(row.points);
       });
       const bytes = new Uint8Array(encodeChunk(fixture.cx, fixture.cy, bricks, fixture.ids));
 

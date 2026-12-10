@@ -9,6 +9,7 @@ use applied_contracts::arrow::ArrowFields;
 use applied_contracts::brick::Bricks;
 use applied_contracts::chunk::cell_of;
 use applied_contracts::numbers::{f32_stored, f32_value, json_f32, json_number};
+use applied_contracts::stroke::to_base64;
 use applied_contracts::title::DEFAULT_TITLE;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Map, Value, json};
@@ -150,7 +151,8 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
              coalesce(shape, 0), -- a change logged before the shapes is of a rectangle
              coalesce(hand_sized, 0), -- and one before the note followed its text
              coalesce(color, 0), -- and one before the colours was in Ink
-             coalesce(align, 0) -- and one before the alignments was centred
+             coalesce(align, 0), -- and one before the alignments was centred
+             coalesce(points, x'') -- and one before the strokes had no points
              FROM brick_change WHERE seq > ?1 GROUP BY brick_id ORDER BY brick_id",
         )?
         .query_map([baked], |row| {
@@ -169,6 +171,7 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
                     "handSized": row.get::<_, i64>(13)? != 0,
                     "color": row.get::<_, i64>(14)?,
                     "align": row.get::<_, i64>(15)?,
+                    "points": to_base64(&row.get::<_, Vec<u8>>(16)?),
                 }),
                 _ => Value::Null,
             };
@@ -390,8 +393,8 @@ pub fn replace_bricks(
 
     {
         let mut insert = transaction.prepare(
-            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, cell_x, cell_y)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, cell_x, cell_y)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
         )?;
 
         for i in 0..bricks.len() {
@@ -412,6 +415,7 @@ pub fn replace_bricks(
                 bricks.hand_sized[i],
                 bricks.color[i],
                 bricks.align[i],
+                bricks.points[i],
                 cell_of(x),
                 cell_of(y),
             ])?;

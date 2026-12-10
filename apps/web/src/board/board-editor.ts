@@ -8,6 +8,7 @@
 import type { ArrowColumns } from '@applied/contracts/arrow';
 import {
   parseArrowFields,
+  brickRule,
   parseFields,
   type ArrowChange,
   type BrickFields,
@@ -782,12 +783,16 @@ export class BoardEditor {
       throw new Error(`${path}: no brick ${String(change.id)} on the page.`);
     }
 
-    return {
-      kind: 'brick',
-      key,
-      id: id ?? before?.id,
-      fields: { ...current, ...parseFields(change.fields, path, false) },
-    };
+    const fields = { ...current, ...parseFields(change.fields, path, false) };
+    // The brick as it would be, held to its rules (a side under 16 is a stroke's alone, a stroke
+    // keeps its shape: docs/specs/pencil.md)
+    const broken = brickRule(fields, current.shape);
+
+    if (broken) {
+      throw new Error(`${path}: ${broken}.`);
+    }
+
+    return { kind: 'brick', key, id: id ?? before?.id, fields };
   }
 
   // Saved: each brick's change number, the created bricks' ids; their base forgotten once

@@ -153,6 +153,32 @@
         },
         {
           "op": "create",
+          "ref": "p",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 1,
+            "height": 60,
+            "fill": 0,
+            "border": 0,
+            "dashed": false,
+            "text": "",
+            "textSize": 0,
+            "shape": 6,
+            "points": "AQIAAAAA//8zAIAAAP///wBAmQ=="
+          }
+        },
+        {
+          "op": "update",
+          "id": 14,
+          "fields": {
+            "points": "AQIAAAAA//8zAIAAAP///wBAmQ==",
+            "width": 300,
+            "color": 4
+          }
+        },
+        {
+          "op": "create",
           "kind": "arrow",
           "ref": "r",
           "arrow": {
@@ -356,7 +382,8 @@
           "align": 0,
           "shape": 0,
           "color": 0,
-          "handSized": false
+          "handSized": false,
+          "points": ""
         }
       },
       {
@@ -375,7 +402,8 @@
           "align": 0,
           "shape": 1,
           "color": 0,
-          "handSized": false
+          "handSized": false,
+          "points": ""
         }
       },
       {
@@ -409,7 +437,8 @@
           "align": 0,
           "shape": 2,
           "color": 0,
-          "handSized": true
+          "handSized": true,
+          "points": ""
         }
       },
       {
@@ -436,7 +465,8 @@
           "align": 0,
           "shape": 3,
           "color": 6,
-          "handSized": false
+          "handSized": false,
+          "points": ""
         }
       },
       {
@@ -462,7 +492,8 @@
           "align": 1,
           "shape": 4,
           "color": 0,
-          "handSized": false
+          "handSized": false,
+          "points": ""
         }
       },
       {
@@ -490,7 +521,8 @@
           "align": 0,
           "shape": 5,
           "color": 0,
-          "handSized": false
+          "handSized": false,
+          "points": ""
         }
       },
       {
@@ -504,6 +536,35 @@
       {
         "op": "delete",
         "id": 8
+      },
+      {
+        "op": "create",
+        "ref": "p",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 1,
+          "height": 60,
+          "fill": 0,
+          "border": 0,
+          "dashed": false,
+          "text": "",
+          "textSize": 0,
+          "align": 0,
+          "shape": 6,
+          "color": 0,
+          "handSized": false,
+          "points": "AQIAAAAA//8zAIAAAP///wBAmQ=="
+        }
+      },
+      {
+        "op": "update",
+        "id": 14,
+        "fields": {
+          "width": 300,
+          "color": 4,
+          "points": "AQIAAAAA//8zAIAAAP///wBAmQ=="
+        }
       },
       {
         "op": "create",
@@ -729,7 +790,216 @@
         }
       ]
     },
-    "error": "0.fields.width: not within 16 and 2047"
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "width": 15
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "width": 0.5
+          }
+        }
+      ]
+    },
+    "error": "0.fields.width: not within 1 and 2047"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "points": "AQ"
+          }
+        }
+      ]
+    },
+    "error": "0.fields.points: not base64"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "points": "AQAA"
+          }
+        }
+      ]
+    },
+    "error": "0.fields.points: not 1 to 1024 points"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "points": "AQMAAAAAAAAA"
+          }
+        }
+      ]
+    },
+    "error": "0.fields.points: no such width or kind"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "points": "AgAAAAAAAAAA"
+          }
+        }
+      ]
+    },
+    "error": "0.fields.points: not points of format 1"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "points": 7
+          }
+        }
+      ]
+    },
+    "error": "0.fields.points: not a string"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 1,
+            "height": 60,
+            "fill": 0,
+            "border": 0,
+            "dashed": false,
+            "text": "",
+            "textSize": 0,
+            "shape": 6,
+            "points": ""
+          }
+        }
+      ]
+    },
+    "error": "0.brick: a stroke has points"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 1,
+            "height": 60,
+            "fill": 0,
+            "border": 0,
+            "dashed": false,
+            "text": "Hi",
+            "textSize": 0,
+            "shape": 6,
+            "points": "AQIAAAAA//8zAIAAAP///wBAmQ=="
+          }
+        }
+      ]
+    },
+    "error": "0.brick: a stroke has no text"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 1,
+            "height": 60,
+            "fill": 1,
+            "border": 0,
+            "dashed": false,
+            "text": "",
+            "textSize": 0,
+            "shape": 6,
+            "points": "AQIAAAAA//8zAIAAAP///wBAmQ=="
+          }
+        }
+      ]
+    },
+    "error": "0.brick: a stroke has no fill and no border"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "points": "AQIAAAAA//8zAIAAAP///wBAmQ=="
+          }
+        }
+      ]
+    },
+    "error": "0.brick: only a stroke has points"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 15,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0
+          }
+        }
+      ]
+    },
+    "error": "0.brick: a side under 16 is for a stroke alone"
   },
   {
     "body": {
@@ -842,7 +1112,8 @@
           "align": 0,
           "shape": 4,
           "color": 0,
-          "handSized": false
+          "handSized": false,
+          "points": ""
         }
       }
     ]
@@ -882,7 +1153,7 @@
         }
       ]
     },
-    "error": "0.fields.height: not within 16 and 2047"
+    "error": "0.fields.height: not within 1 and 2047"
   },
   {
     "body": {
@@ -1081,12 +1352,12 @@
           "op": "update",
           "id": 1,
           "fields": {
-            "shape": 6
+            "shape": 7
           }
         }
       ]
     },
-    "error": "0.fields.shape: not an integer from 0 to 5"
+    "error": "0.fields.shape: not an integer from 0 to 6"
   },
   {
     "body": {
@@ -1142,7 +1413,7 @@
         }
       ]
     },
-    "error": "0.fields.shape: not an integer from 0 to 5"
+    "error": "0.fields.shape: not an integer from 0 to 6"
   },
   {
     "body": {

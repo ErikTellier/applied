@@ -12,6 +12,7 @@ import type { BoardEngine } from '../../src/board/board-engine.js';
 import { History } from '../../src/board/history.js';
 import { InspectorStore } from '../../src/board/inspector-state.js';
 import { LiveLayer } from '../../src/board/live-layer.js';
+import { Pencil } from '../../src/board/pencil.js';
 import { Selection } from '../../src/board/selection.js';
 import { ShellStore } from '../../src/board/shell-store.js';
 import { BoardPage, type BoardPageDependencies } from '../../src/board/board-page.js';
@@ -62,6 +63,7 @@ function fakeEngine(): BoardEngine {
     },
     editor,
     selection: new Selection(layer, editor),
+    pencil: new Pencil(),
     shell: new ShellStore({
       tool: 'select',
       zoom: 50,
@@ -370,6 +372,9 @@ describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
         texts: false,
         frames: false,
         bordered: true,
+        strokes: false,
+        strokeWidth: 1,
+        strokeKind: 0,
       });
     });
 

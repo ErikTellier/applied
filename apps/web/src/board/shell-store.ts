@@ -19,7 +19,8 @@ export type Tool =
   | 'text'
   | 'frame'
   | 'arrow'
-  | 'line';
+  | 'line'
+  | 'pencil';
 
 /**
  * SaveState

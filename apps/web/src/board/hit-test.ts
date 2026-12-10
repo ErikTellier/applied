@@ -9,14 +9,15 @@
 // (depthRank), and is met only on its title, above it, or within a band along its border: its
 // inside stays the board's. Its title may reach into the chunk above its own, so the chunks below
 // the point are scanned too when it lies near their top.
-import { SHAPE_FRAME, TEXT_SIZES } from '@applied/contracts/brick';
+import { SHAPE_FRAME, SHAPE_STROKE, TEXT_SIZES } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import type { BrickFields } from '@applied/contracts/change';
-import { textAt } from './chunk-load.js';
+import { textAt, type TextBlock } from './chunk-load.js';
 import { depthRank } from './depth.js';
 import { holds, INSTANCE_BYTES, letteringAt, shapeAt } from './gpu-layout.js';
 import { keyOf, type BakedChunk } from './live-layer.js';
 import type { Rect } from './rect.js';
+import { pointsOf, strokeDistance } from './stroke-shape.js';
 import { TITLE_REACH, titleBox, type Measure } from './text-layout.js';
 
 /** The most bricks a selection holds (docs/specs/selection.md, Open questions 1). */
@@ -41,6 +42,28 @@ export interface FrameReach {
 
 // No band: a frame met on its title or its very border alone
 const NO_REACH: FrameReach = { band: 0 };
+
+// How near a stroke's line a point meets it, in board units at least (docs/specs/pencil.md): a thin
+// line is hard to hit on its very ink
+const STROKE_REACH = 4;
+
+// Whether a point meets a stroke: within its reach of its line, ink included
+function strokeHolds(
+  x: number,
+  y: number,
+  box: { x: number; y: number; width: number; height: number },
+  points: Uint8Array,
+  band: number,
+): boolean {
+  return strokeDistance(x, y, box, points) <= Math.max(band, STROKE_REACH);
+}
+
+// A stroke's points in its chunk, as bytes
+function chunkPoints(points: TextBlock | undefined, i: number): Uint8Array {
+  return points
+    ? points.bytes.subarray(points.offsets[i], points.offsets[i + 1])
+    : new Uint8Array(0);
+}
 
 /**
  * frameHolds
@@ -176,19 +199,21 @@ export function brickAt(
     }
 
     const met =
-      fields.shape === SHAPE_FRAME
-        ? frameHolds(
-            x,
-            y,
-            fields.x,
-            fields.y,
-            fields.width,
-            fields.height,
-            fields.textSize,
-            fields.text,
-            reach,
-          )
-        : holds(x, y, fields.x, fields.y, fields.width, fields.height, fields.shape);
+      fields.shape === SHAPE_STROKE
+        ? strokeHolds(x, y, fields, pointsOf(fields.points), reach.band)
+        : fields.shape === SHAPE_FRAME
+          ? frameHolds(
+              x,
+              y,
+              fields.x,
+              fields.y,
+              fields.width,
+              fields.height,
+              fields.textSize,
+              fields.text,
+              reach,
+            )
+          : holds(x, y, fields.x, fields.y, fields.width, fields.height, fields.shape);
 
     if (met) {
       top = { key: brick.key, rank: brick.rank, ...rectOf(fields) };
@@ -378,6 +403,8 @@ function topInChunk(chunk: BakedChunk, x: number, y: number, reach: FrameReach):
   const floats = new Float32Array(chunk.instances);
   const bytes = new Uint8Array(chunk.instances);
   const band = reach.band;
+  // A stroke's ink, and its reach, lie out of its box (the points' box)
+  const around = Math.max(band, STROKE_REACH + 12);
   let frame: Hit | undefined;
 
   for (let i = chunk.instances.byteLength / INSTANCE_BYTES - 1; i >= 0; i -= 1) {
@@ -390,10 +417,10 @@ function topInChunk(chunk: BakedChunk, x: number, y: number, reach: FrameReach):
     // A frame's title and band lie around its box: it is looked at from further
     if (
       width === 0 ||
-      x < bx - band ||
-      x > bx + width + band ||
+      x < bx - around ||
+      x > bx + width + around ||
       y < by - TITLE_REACH ||
-      y > by + height + band
+      y > by + height + around
     ) {
       continue;
     }
@@ -425,6 +452,16 @@ function topInChunk(chunk: BakedChunk, x: number, y: number, reach: FrameReach):
         )
       ) {
         frame = hit();
+      }
+
+      continue;
+    }
+
+    if (shape === SHAPE_STROKE) {
+      const box = { x: bx, y: by, width, height };
+
+      if (strokeHolds(x, y, box, chunkPoints(chunk.points, i), band)) {
+        return hit();
       }
 
       continue;

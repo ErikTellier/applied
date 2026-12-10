@@ -1,6 +1,6 @@
 // The server's side of packages/contracts (docs/specs/tauri-rust-sqlite.md, Layout): the brick's
 // and the arrow's constants, the chunk and the arrows snapshot as the server writes them, the
-// changes and the title as the server checks them. The front keeps the TypeScript codecs; the
+// changes and the title as the server checks them, a stroke's points (docs/specs/pencil.md). The front keeps the TypeScript codecs; the
 // shared fixtures (packages/contracts/fixtures) hold both sides to the same bytes and answers.
 
 pub mod arrow;
@@ -8,4 +8,5 @@ pub mod brick;
 pub mod change;
 pub mod chunk;
 pub mod numbers;
+pub mod stroke;
 pub mod title;

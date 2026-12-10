@@ -1,6 +1,6 @@
 // The brick (docs/specs/brick.md): a rectangle, an ellipse (docs/specs/ellipse.md), a note
 // (docs/specs/note.md), a diamond (docs/specs/diamond-and-colours.md), a free text
-// (docs/specs/free-text.md) or a frame (docs/specs/frames.md) with a fill, a colour, a border and
+// (docs/specs/free-text.md), a frame (docs/specs/frames.md) or a stroke (docs/specs/pencil.md) with a fill, a colour, a border and
 // an aligned text, the unit of a board. The bricks of a board are held as columns of the same length, brick i being the i-th
 // value of each, in drawing order: the seed generates them so, the bake and the chunks read them
 // so, and a million of them fit in a few typed arrays.
@@ -68,8 +68,14 @@ export const SHAPE_FRAME = 5;
  */
 export const FRAME_TITLE_GAP = 6;
 
+/**
+ * A stroke: a line drawn by hand with the Pencil, its points kept with it (docs/specs/pencil.md,
+ * board.stroke.ts); no text, no fill, no border.
+ */
+export const SHAPE_STROKE = 6;
+
 /** The highest shape a brick may have. */
-export const MAX_SHAPE = SHAPE_FRAME;
+export const MAX_SHAPE = SHAPE_STROKE;
 
 /**
  * The text sizes, by value: S, M, L, XL, then H3, H2, H1 and Display for titles
@@ -98,6 +104,12 @@ export const MAX_BRICK_SIDE = 2047;
  */
 export const MIN_TEXT_SIDE = 16;
 
+/**
+ * The smallest side of a stroke, in board units: a dot, or a straight line, is as thin as that
+ * (docs/specs/pencil.md).
+ */
+export const MIN_STROKE_SIDE = 1;
+
 /** The longest text of a brick, in characters (code points). */
 export const MAX_TEXT_LENGTH = 500;
 
@@ -118,6 +130,7 @@ export const MAX_TEXT_LENGTH = 500;
  *                    SHAPE_FRAME
  *   - handSized:     1 for a brick resized by hand, which no longer fits its text; 0 otherwise
  *   - text:          the text, MAX_TEXT_LENGTH characters at most
+ *   - points:        a stroke's points (board.stroke.ts), empty for any other shape
  */
 export interface Bricks {
   readonly x: Float32Array<ArrayBuffer>;
@@ -133,7 +146,11 @@ export interface Bricks {
   readonly shape: Uint8Array<ArrayBuffer>;
   readonly handSized: Uint8Array<ArrayBuffer>;
   readonly text: string[];
+  readonly points: Uint8Array[];
 }
+
+// The points of a brick that is not a stroke, shared
+const NO_POINTS = new Uint8Array(0);
 
 /**
  * allocateBricks
@@ -161,5 +178,6 @@ export function allocateBricks(count: number): Bricks {
     shape: new Uint8Array(count),
     handSized: new Uint8Array(count),
     text: Array.from({ length: count }, () => ''),
+    points: Array.from({ length: count }, () => NO_POINTS),
   };
 }

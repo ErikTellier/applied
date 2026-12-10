@@ -1,14 +1,23 @@
 // The changes of the inspector's presses (docs/specs/inspector.md, Key functionality 2 to 7):
 // one `update` per brick selected whose value differs, none for the others; a larger text size
 // growing the height its text needs; a free text's size fitting its box to its text, its fill,
-// border and shape left as they are (docs/specs/free-text.md); a duplicate 20 units right and down, one `create` per brick,
+// border and shape left as they are (docs/specs/free-text.md); a stroke's width and kind set in its
+// points' header, the rest of it left as it is (docs/specs/pencil.md); a duplicate 20 units right and down, one `create` per brick,
 // in drawing order, within the board's extent. Pure functions: the engine applies what they give.
-import { MAX_BRICK_SIDE, SHAPE_FRAME, SHAPE_NOTE, SHAPE_TEXT } from '@applied/contracts/brick';
+import {
+  MAX_BRICK_SIDE,
+  SHAPE_FRAME,
+  SHAPE_NOTE,
+  SHAPE_STROKE,
+  SHAPE_TEXT,
+} from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
+import { toBase64, withLook } from '@applied/contracts/stroke';
 import { arrowCopies, copiedArrows, type PickedArrow } from './arrow-copies.js';
 import { arrowTarget, type PageArrow } from './arrows.js';
 import type { ArrowEdit, BrickEdit } from './board-editor.js';
 import { target } from './selection.js';
+import { pointsOf } from './stroke-shape.js';
 import { fitBox, fitFreeText, type Measure } from './text-layout.js';
 
 /** How far a copy lies from its brick, right and down, in board units: a step of the dots. */
@@ -20,11 +29,24 @@ export interface Picked {
   fields: BrickFields;
 }
 
-/** The bricks' properties the inspector sets ('color' sets the arrows selected with them too). */
-export type BrickProperty = 'fill' | 'color' | 'border' | 'dashed' | 'textSize' | 'align' | 'shape';
+/** The bricks' properties the inspector sets ('color' sets the arrows selected with them too;
+ * 'strokeWidth' and 'strokeKind' a stroke's width and kind, docs/specs/pencil.md). */
+export type BrickProperty =
+  | 'fill'
+  | 'color'
+  | 'border'
+  | 'dashed'
+  | 'textSize'
+  | 'align'
+  | 'shape'
+  | 'strokeWidth'
+  | 'strokeKind';
 
 // The properties a free text does not have: it keeps them at none (docs/specs/free-text.md)
 const NOT_FOR_FREE_TEXT: readonly BrickProperty[] = ['fill', 'border', 'dashed', 'shape'];
+
+// The properties a stroke has, its colour aside (docs/specs/pencil.md)
+const FOR_STROKES: readonly BrickProperty[] = ['color', 'strokeWidth', 'strokeKind'];
 
 /** The properties the inspector sets: the bricks', then the arrows' ('autoRoute' forgets the
  * bends of a route shaped by hand, docs/specs/arrow-shaping.md; 'route' turns an arrow Elbow,
@@ -135,6 +157,26 @@ export function inspectorEdits(
   for (const { key, fields } of bricks) {
     const free = fields.shape === SHAPE_TEXT;
     const frame = fields.shape === SHAPE_FRAME;
+    const stroke = fields.shape === SHAPE_STROKE;
+
+    // A stroke takes its colour, width and kind; another brick none of a stroke's own
+    if (stroke !== FOR_STROKES.includes(property) && property !== 'color') {
+      continue;
+    }
+
+    if (property === 'strokeWidth' || property === 'strokeKind') {
+      const points = pointsOf(fields.points);
+      const look =
+        property === 'strokeWidth'
+          ? withLook(points, Number(value))
+          : withLook(points, undefined, Number(value));
+
+      if (look[1] !== points[1] || look[2] !== points[2]) {
+        changes.push({ op: 'update', id: target(key), fields: { points: toBase64(look) } });
+      }
+
+      continue;
+    }
 
     if (
       fields[property] === value ||

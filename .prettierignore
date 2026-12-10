@@ -6,3 +6,7 @@ docs/bench
 # The side sessions' worktrees (Claude Code), each checked in its own tree
 .claude/worktrees
 apps/desktop/src-tauri/gen
+
+# Local copies of the design canvases, kept out of git
+.design
+.review-canvas

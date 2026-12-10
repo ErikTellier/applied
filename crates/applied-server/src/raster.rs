@@ -4,14 +4,17 @@
 // ellipse (docs/specs/ellipse.md) paints the pixels whose centre lies inside it, and so does a
 // diamond (docs/specs/diamond-and-colours.md). A free text (docs/specs/free-text.md) has no fill:
 // it paints its box in the Grey fill, the bar a far text is, whatever its colour. A frame
-// (docs/specs/frames.md) is painted under every other brick, its title a Grey bar above it.
+// (docs/specs/frames.md) is painted under every other brick, its title a Grey bar above it. A
+// stroke (docs/specs/pencil.md) paints its line in its colour, a pixel wide at least; a
+// highlighter's, a tint of it.
 
 use applied_contracts::brick::{
-    BRICK_FILLS, Bricks, FRAME_TITLE_GAP, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_TEXT,
-    TEXT_SIZES,
+    BRICK_COLORS, BRICK_FILLS, Bricks, FRAME_TITLE_GAP, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME,
+    SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES,
 };
 use applied_contracts::chunk::CELL_SIZE;
 use applied_contracts::numbers::js_round;
+use applied_contracts::stroke::{STROKE_HIGHLIGHTER, stroke_points};
 
 /// The side of a tile, in pixels.
 pub const TILE_PX: usize = 256;
@@ -55,6 +58,13 @@ pub fn paint_tile(bricks: &Bricks, origin_x: f64, origin_y: f64) -> Option<TileP
             let y = (f64::from(bricks.y[i]) - origin_y) / UNITS_PER_PX;
             let width = f64::from(bricks.width[i]) / UNITS_PER_PX;
             let height = f64::from(bricks.height[i]) / UNITS_PER_PX;
+
+            if shape == SHAPE_STROKE {
+                let points = bricks.points.get(i).map_or(&[][..], Vec::as_slice);
+                paint_stroke(&mut pixels, (x, y, width, height), points, bricks.color[i]);
+                continue;
+            }
+
             let color = if shape == SHAPE_TEXT {
                 TEXT_BAR
             } else {
@@ -97,6 +107,73 @@ fn title_bar(bricks: &Bricks, i: usize) -> Option<(f64, f64, f64, f64)> {
     let width = (characters as f64 * size * CHARACTER_WIDTH).min(f64::from(bricks.width[i]));
 
     Some((0.0, -FRAME_TITLE_GAP - line, width, line))
+}
+
+// A highlighter's share of its colour, over white: the tint it paints
+const HIGHLIGHTER_TINT: f64 = 0.35;
+
+// A stroke's line, in tile pixels (place: its box): each segment between two points stamped every
+// half pixel with a square as wide as the line (a pixel at least), in its colour or, for a
+// highlighter, a tint of it
+fn paint_stroke(
+    pixels: &mut Option<TilePixels>,
+    place: (f64, f64, f64, f64),
+    bytes: &[u8],
+    color: u8,
+) {
+    let (x, y, width, height) = place;
+    let tile = TILE_PX as f64;
+    let (points, line) = stroke_points(bytes);
+    let half = (line / UNITS_PER_PX).max(1.0) / 2.0;
+
+    // A stroke wholly off the tile paints nothing, and allocates no pixel
+    if x + width + half < 0.0 || y + height + half < 0.0 || x - half > tile || y - half > tile {
+        return;
+    }
+
+    let ink = BRICK_COLORS
+        .get(usize::from(color))
+        .copied()
+        .unwrap_or(BRICK_COLORS[0]);
+    let ink = if bytes.get(2) == Some(&STROKE_HIGHLIGHTER) {
+        tint(ink, HIGHLIGHTER_TINT)
+    } else {
+        ink
+    };
+    let at = |point: &(f64, f64)| (x + point.0 * width, y + point.1 * height);
+    let mut previous = points.first().map(at);
+
+    for point in &points {
+        let (to_x, to_y) = at(point);
+        let (from_x, from_y) = previous.unwrap_or((to_x, to_y));
+        let steps = ((to_x - from_x).hypot(to_y - from_y) * 2.0).ceil().max(1.0);
+
+        for step in 0..=steps as usize {
+            let share = step as f64 / steps;
+            let (cx, cy) = (
+                from_x + (to_x - from_x) * share,
+                from_y + (to_y - from_y) * share,
+            );
+            paint_shape(
+                pixels,
+                (cx - half, cy - half, half * 2.0, half * 2.0),
+                ink,
+                SHAPE_STROKE,
+            );
+        }
+
+        previous = Some((to_x, to_y));
+    }
+}
+
+// A colour mixed with white, `share` of it kept
+fn tint(color: u32, share: f64) -> u32 {
+    let channel = |shift: u32| {
+        let value = f64::from((color >> shift) & 0xff);
+        (js_round(255.0 - (255.0 - value) * share) as u32) << shift
+    };
+
+    channel(16) | channel(8) | channel(0)
 }
 
 // One shape's pixels, in tile pixels (place: x, y, width, height), in the colour given: the whole
@@ -321,5 +398,27 @@ mod tests {
         // The title's bar above it, in Grey: 34 units high, 6 above the frame
         assert_eq!(&tile[(6 * TILE_PX + 2) * 4..][..3], &[0xec, 0xee, 0xf1]);
         assert_eq!(tile[(6 * TILE_PX + 90) * 4 + 3], 0);
+    }
+
+    #[test]
+    fn paints_a_stroke_along_its_points_in_its_colour() {
+        let mut bricks = Bricks::default();
+        // A diagonal from the box's top-left corner to its bottom-right, in Red, Thick
+        bricks.push(&Brick {
+            width: 160.0,
+            height: 160.0,
+            color: 6,
+            shape: SHAPE_STROKE,
+            points: vec![1, 2, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255],
+            ..Brick::default()
+        });
+        let tile = paint_tile(&bricks, 0.0, 0.0).unwrap();
+        // 20 × 20 pixels: the diagonal painted, the corner across it left empty
+        assert_eq!(
+            &tile[(10 * TILE_PX + 10) * 4..][..4],
+            &[0xe0, 0x31, 0x31, 255]
+        );
+        assert_eq!(tile[(19 * TILE_PX) * 4 + 3], 0);
+        assert!(paint_tile(&bricks, 4096.0, 0.0).is_none());
     }
 }

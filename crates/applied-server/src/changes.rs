@@ -110,14 +110,13 @@ fn as_batch(error: DbError) -> DbError {
 // The chunks a brick covers: its top-left corner's, and its bottom-right corner's
 type Span = (i64, i64, i64, i64);
 
-const COLUMNS: &str =
-    "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align";
+const COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points";
 
 fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i64), DbError> {
     let x = f32_stored(brick.x);
     let y = f32_stored(brick.y);
     let id: i64 = connection.query_row(
-        &format!("INSERT INTO brick ({COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) RETURNING id"),
+        &format!("INSERT INTO brick ({COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) RETURNING id"),
         params![
             x,
             y,
@@ -132,6 +131,7 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
             brick.hand_sized,
             brick.color,
             brick.align,
+            brick.points,
             cell_of(x),
             cell_of(y),
         ],
@@ -205,6 +205,10 @@ fn update_brick(connection: &Connection, id: u64, fields: &BrickPatch) -> Result
 
     if let Some(align) = fields.align {
         set("align", i64::from(align).into());
+    }
+
+    if let Some(points) = &fields.points {
+        set("points", points.clone().into());
     }
 
     connection.execute(
@@ -281,6 +285,7 @@ fn read_brick(connection: &Connection, id: i64) -> Result<Option<BrickFields>, D
                     hand_sized: row.get::<_, i64>(10)? != 0,
                     color: row.get(11)?,
                     align: row.get(12)?,
+                    points: row.get(13)?,
                 })
             },
         )
@@ -299,7 +304,7 @@ fn log_change(
     connection.execute(
         &format!(
             "INSERT INTO brick_change (seq, brick_id, op, from_cx, from_cy, from_cx2, from_cy2, {COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)"
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)"
         ),
         params![
             seq,
@@ -322,6 +327,7 @@ fn log_change(
             brick.map(|b| b.hand_sized),
             brick.map(|b| b.color),
             brick.map(|b| b.align),
+            brick.map(|b| b.points.clone()),
         ],
     )?;
 

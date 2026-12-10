@@ -43,10 +43,12 @@ export interface KeyInput {
  *   - pan:     drag the board by (dx, dy) screen pixels
  *   - zoom:    zoom by `factor` (above 1 zooms in) toward `point`
  *   - leftPans: whether the left button drags the view (the Hand tool)
- *   - press:   the left button pressed (no Space held, no Hand tool), with Shift or not
+ *   - press:   the left button pressed (no Space held, no Hand tool), with Shift or not, and the
+ *              pen's ink there (its pressure and time, docs/specs/pencil.md)
  *   - move:    the pointer moved over the board, or while the left button is held, with Shift
  *              and Alt or not; again at the last place when Alt is pressed or released while
- *              the left button is held (docs/specs/snap-guides.md)
+ *              the left button is held (docs/specs/snap-guides.md); while it is held, every
+ *              point the browser saw since the last move (its coalesced events), with their ink
  *   - release: the left button released
  *   - doubleClick: the left button clicked twice (the browser's double click)
  *   - leave:   the pointer left the board, no button held
@@ -57,12 +59,25 @@ export interface KeyInput {
  *              there is nothing to copy (docs/specs/copy-paste.md)
  *   - paste:   the browser's paste on the board, with the clipboard's text; whether it was taken
  */
+/**
+ * Ink
+ *
+ * Usage:  a point the pointer passed through, in canvas pixels, with the pen's pressure (undefined
+ *         for a mouse, which has none) and the time it was seen, in ms (docs/specs/pencil.md).
+ */
+export interface Ink {
+  x: number;
+  y: number;
+  pressure: number | undefined;
+  time: number;
+}
+
 export interface ControlHandlers {
   pan: (dx: number, dy: number) => void;
   zoom: (point: Point, factor: number) => void;
   leftPans: () => boolean;
-  press: (point: Point, shift: boolean) => void;
-  move: (point: Point, shift: boolean, alt: boolean) => void;
+  press: (point: Point, shift: boolean, ink?: Ink) => void;
+  move: (point: Point, shift: boolean, alt: boolean, trail?: readonly Ink[]) => void;
   release: (point: Point, shift: boolean) => void;
   doubleClick: (point: Point) => void;
   leave: () => void;
@@ -93,6 +108,12 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
     const rect = canvas.getBoundingClientRect();
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   };
+  // A pen's pressure; a mouse's (0.5 while pressed, 0 otherwise) says nothing
+  const inkOf = (event: PointerEvent): Ink => ({
+    ...pointOf(event),
+    pressure: event.pointerType === 'pen' ? event.pressure : undefined,
+    time: event.timeStamp,
+  });
 
   const showCursor = (): void => {
     canvas.style.cursor = dragging
@@ -128,7 +149,7 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
       selecting = event.pointerId;
       last = pointOf(event);
       capture(event.pointerId);
-      handlers.press(pointOf(event), event.shiftKey);
+      handlers.press(pointOf(event), event.shiftKey, inkOf(event));
     }
 
     showCursor();
@@ -146,7 +167,17 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
 
     if (selecting === undefined || selecting === event.pointerId) {
       last = pointOf(event);
-      handlers.move(last, event.shiftKey, event.altKey);
+      // The points seen since the last move (the event itself among them), read only while the
+      // button is held
+      const seen =
+        selecting === undefined
+          ? []
+          : 'getCoalescedEvents' in event
+            ? event.getCoalescedEvents()
+            : [];
+      const trail =
+        selecting === undefined ? undefined : (seen.length > 0 ? seen : [event]).map(inkOf);
+      handlers.move(last, event.shiftKey, event.altKey, trail);
       showCursor();
     }
   };

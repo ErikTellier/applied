@@ -67,6 +67,7 @@ const fields = (x: number, y: number, text = '', width = 200, height = 100): Bri
   shape: 0,
   handSized: false,
   color: 0,
+  points: '',
 });
 
 // Every character half a font size wide

@@ -7,6 +7,7 @@ use applied_contracts::brick::{Brick, Bricks};
 use applied_contracts::change::{BoardChange, BrickRef, parse_changes};
 use applied_contracts::chunk::{decode_chunk, encode_chunk};
 use applied_contracts::numbers::json_number;
+use applied_contracts::stroke::to_base64;
 use applied_contracts::title::parse_title;
 use serde_json::{Map, Value, json};
 
@@ -79,6 +80,7 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 hand_sized: small(&row["handSized"]),
                 color: small(&row["color"]),
                 text: row["text"].as_str().unwrap().to_owned(),
+                points: bytes_of(row["points"].as_str().unwrap()),
             });
         }
 
@@ -183,6 +185,7 @@ fn change_json(change: &BoardChange) -> Value {
                 "fill": brick.fill, "border": brick.border, "dashed": brick.dashed,
                 "text": brick.text, "textSize": brick.text_size, "align": brick.align, "shape": brick.shape,
                 "handSized": brick.hand_sized, "color": brick.color,
+                "points": to_base64(&brick.points),
             },
         }),
         BoardChange::UpdateBrick { id, fields } => {
@@ -205,6 +208,10 @@ fn change_json(change: &BoardChange) -> Value {
             put("shape", fields.shape.map(|v| json!(v)));
             put("handSized", fields.hand_sized.map(|v| json!(v)));
             put("color", fields.color.map(|v| json!(v)));
+            put(
+                "points",
+                fields.points.as_deref().map(|v| json!(to_base64(v))),
+            );
 
             json!({ "op": "update", "id": id, "fields": patch })
         }

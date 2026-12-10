@@ -167,8 +167,10 @@ describe('chunk codec', () => {
     const buffer = encode(4, -1, bricks);
     const chunk = decodeChunk(buffer);
 
-    // 'ab' is 2 bytes, 'été' 5; the offsets hold one more than the bricks
-    expect(buffer.byteLength).toBe(CHUNK_HEADER_BYTES + 2 * CHUNK_BRICK_BYTES + 4 + 7);
+    // 'ab' is 2 bytes, 'été' 5; the offsets hold one more than the bricks; the points' offsets
+    // start on the next multiple of 4, three of them for no point
+    const textsEnd = CHUNK_HEADER_BYTES + 2 * CHUNK_BRICK_BYTES + 4 + 7;
+    expect(buffer.byteLength).toBe(Math.ceil(textsEnd / 4) * 4 + 3 * 4);
     expect([chunk.cx, chunk.cy, chunk.count]).toEqual([4, -1, 2]);
     expect(Array.from(chunk.textOffsets)).toEqual([0, 2, 7]);
   });
@@ -190,7 +192,7 @@ describe('chunk codec', () => {
 
   it("refuses a brick beyond a brick's limits", () => {
     const refused: [Row, RegExp][] = [
-      [[0, 0, 15, 40, 0, 0, 0, 0, ''], /side/],
+      [[0, 0, 0.5, 40, 0, 0, 0, 0, ''], /side/],
       [[0, 0, 40, 2048, 0, 0, 0, 0, ''], /side/],
       [[0, 0, 40, 40, 8, 0, 0, 0, ''], /fill/],
       [[0, 0, 40, 40, 0, 3, 0, 0, ''], /border/],
@@ -234,23 +236,34 @@ describe('chunk codec', () => {
     expect(() =>
       decodeChunk(
         corrupted((header) => {
-          // The last offset, the texts' length: one byte more than there is
-          header.setUint32(CHUNK_HEADER_BYTES + 12 + 4, 3, true);
+          // The last offset, the texts' length: past the points' offsets
+          header.setUint32(CHUNK_HEADER_BYTES + 12 + 4, 9, true);
         }),
       ),
-    ).toThrow(/holds 47 bytes/);
+    ).toThrow(/lacks its points/);
+    expect(() =>
+      decodeChunk(
+        corrupted((header) => {
+          // The points' length: one byte more than there is
+          header.setUint32(CHUNK_HEADER_BYTES + CHUNK_BRICK_BYTES + 4 + 4 + 4, 1, true);
+        }),
+      ),
+    ).toThrow(/holds 57 bytes/);
   });
 });
 
 describe('lettering', () => {
   it('packs the text size, the alignment, the free-text and the frame flags in one byte', () => {
     for (const parts of [
-      { textSize: 0, align: 0, free: 0, frame: 0 },
-      { textSize: 7, align: 2, free: 1, frame: 0 },
-      { textSize: 4, align: 1, free: 0, frame: 1 },
+      { textSize: 0, align: 0, free: 0, frame: 0, apart: 0 },
+      { textSize: 7, align: 2, free: 1, frame: 0, apart: 0 },
+      { textSize: 4, align: 1, free: 0, frame: 1, apart: 0 },
+      { textSize: 0, align: 0, free: 0, frame: 0, apart: 1 },
     ]) {
       expect(
-        letteringParts(letteringOf(parts.textSize, parts.align, parts.free, parts.frame)),
+        letteringParts(
+          letteringOf(parts.textSize, parts.align, parts.free, parts.frame, parts.apart),
+        ),
       ).toEqual(parts);
     }
 
@@ -288,11 +301,15 @@ describe('lettering', () => {
     bricks.textSize[0] = 6;
     bricks.align[0] = 1;
     bricks.text[0] = 'Hi';
-    const buffer = encodeChunk(0, 0, bricks, [1]);
+    // A chunk of version 7 ends with its texts: the points' block cut off
+    const buffer = encodeChunk(0, 0, bricks, [1]).slice(
+      0,
+      CHUNK_HEADER_BYTES + CHUNK_BRICK_BYTES + 4 + 2,
+    );
     new DataView(buffer).setUint32(4, 7, true);
     const back = chunkBricks(decodeChunk(buffer));
 
-    expect(CHUNK_VERSION).toBe(8);
+    expect(CHUNK_VERSION).toBe(9);
     expect(Array.from(back.shape)).toEqual([SHAPE_TEXT]);
     expect(Array.from(back.textSize)).toEqual([6]);
     expect(Array.from(back.align)).toEqual([1]);

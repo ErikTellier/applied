@@ -57,8 +57,12 @@ pub const SHAPE_FRAME: u8 = 5;
 /// far above the frame (docs/specs/frames.md).
 pub const FRAME_TITLE_GAP: f64 = 6.0;
 
+/// A stroke (docs/specs/pencil.md): a line drawn by hand with the Pencil, its points kept with it
+/// (stroke.rs); no text, no fill, no border.
+pub const SHAPE_STROKE: u8 = 6;
+
 /// The highest shape a brick may have.
-pub const MAX_SHAPE: u8 = SHAPE_FRAME;
+pub const MAX_SHAPE: u8 = SHAPE_STROKE;
 
 /// The smallest and the largest side of a brick, in board units.
 pub const MIN_BRICK_SIDE: f64 = 40.0;
@@ -68,6 +72,10 @@ pub const MAX_BRICK_SIDE: f64 = 2047.0;
 /// a text of one line is never refused (docs/specs/free-text.md).
 pub const MIN_TEXT_SIDE: f64 = 16.0;
 
+/// The smallest side of a stroke, in board units: a dot, or a straight line, is as thin as that
+/// (docs/specs/pencil.md).
+pub const MIN_STROKE_SIDE: f64 = 1.0;
+
 /// The longest text of a brick, in characters (code points).
 pub const MAX_TEXT_LENGTH: usize = 500;
 
@@ -75,7 +83,8 @@ pub const MAX_TEXT_LENGTH: usize = 500;
 ///
 /// Usage:  the bricks of a board or a chunk, as columns of the same length, in drawing order:
 /// the corner and size in board units (float32, as stored), the fill, border, text size, alignment and shape
-/// by value, dashed and hand-sized 0 or 1 (docs/specs/note.md), and the text.
+/// by value, dashed and hand-sized 0 or 1 (docs/specs/note.md), the text, and a stroke's points
+/// (stroke.rs, docs/specs/pencil.md; empty for any other shape).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Bricks {
     pub x: Vec<f32>,
@@ -91,6 +100,7 @@ pub struct Bricks {
     pub shape: Vec<u8>,
     pub hand_sized: Vec<u8>,
     pub text: Vec<String>,
+    pub points: Vec<Vec<u8>>,
 }
 
 impl Bricks {
@@ -113,6 +123,7 @@ impl Bricks {
             shape: Vec::with_capacity(count),
             hand_sized: Vec::with_capacity(count),
             text: Vec::with_capacity(count),
+            points: Vec::with_capacity(count),
         }
     }
 
@@ -148,6 +159,7 @@ impl Bricks {
         self.shape.push(brick.shape);
         self.hand_sized.push(brick.hand_sized);
         self.text.push(brick.text.clone());
+        self.points.push(brick.points.clone());
     }
 
     /// subset_shapes
@@ -177,6 +189,8 @@ impl Bricks {
             } else {
                 String::new()
             });
+            // A stroke's line the preview paints too
+            picked.points.push(self.points[i].clone());
         }
 
         picked
@@ -204,6 +218,7 @@ impl Bricks {
             picked.shape.push(self.shape[i]);
             picked.hand_sized.push(self.hand_sized[i]);
             picked.text.push(self.text[i].clone());
+            picked.points.push(self.points[i].clone());
         }
 
         picked
@@ -228,4 +243,5 @@ pub struct Brick {
     pub shape: u8,
     pub hand_sized: u8,
     pub text: String,
+    pub points: Vec<u8>,
 }

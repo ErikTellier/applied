@@ -10,7 +10,9 @@
 // right (docs/specs/free-text.md); a tenth of the arrows are curved, a tenth straight, and a fifth
 // of those with a head take another kind (docs/specs/arrow-heads-and-curves.md), each read from a
 // draw made already, so a seed gives the same
-// board as before but for these.
+// board as before but for these. Strokes (docs/specs/pencil.md), when asked for, come after the
+// bricks: scribbles of 20 to 200 points over the same square, so the bricks and arrows of a seed
+// stay the same.
 
 use applied_contracts::arrow::{
     ARROW_TEXT_SIZE, ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_ARROW, HEAD_KINDS,
@@ -19,8 +21,9 @@ use applied_contracts::arrow::{
 };
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks,
-    SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_TEXT,
+    SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT,
 };
+use applied_contracts::stroke::{STROKE_FORMAT, STROKE_HIGHLIGHTER, STROKE_PEN, STROKE_WIDTHS};
 
 /// The range of a generated brick's width and height, in board units.
 pub const MIN_WIDTH: f64 = 80.0;
@@ -215,9 +218,73 @@ pub fn generate_bricks(count: usize, seed: i64) -> Bricks {
             Some(first) => first.to_uppercase().chain(chars).collect(),
             None => text,
         });
+        bricks.points.push(Vec::new());
     }
 
     bricks
+}
+
+// A generated stroke's box's side, its points, and the share drawn with the highlighter
+const MIN_STROKE_BOX: f64 = 40.0;
+const MAX_STROKE_BOX: f64 = 400.0;
+const MIN_STROKE_POINTS: usize = 20;
+const MAX_STROKE_POINTS: usize = 200;
+const HIGHLIGHTER_SHARE: f64 = 0.1;
+
+/// add_strokes
+///
+/// Args:    bricks: the board's, the strokes added after them; spread: the bricks the board's
+///          square is sized for; count: the strokes; seed
+/// Purpose: `count` scribbles spread over the board's square, each a wandering line of 20 to 200
+/// points in a box of 40 to 400 units a side, a colour and a width drawn at random, a tenth with
+/// the highlighter; the same for the same arguments
+pub fn add_strokes(bricks: &mut Bricks, spread: usize, count: usize, seed: i64) {
+    let mut random = Mulberry32::new(seed.wrapping_add(7_919));
+    let side = board_side(spread.max(1));
+
+    for _ in 0..count {
+        let width = MIN_STROKE_BOX + random.draw() * (MAX_STROKE_BOX - MIN_STROKE_BOX);
+        let height = MIN_STROKE_BOX + random.draw() * (MAX_STROKE_BOX - MIN_STROKE_BOX);
+        let points = MIN_STROKE_POINTS + random.pick(MAX_STROKE_POINTS - MIN_STROKE_POINTS);
+        let kind = if random.draw() < HIGHLIGHTER_SHARE {
+            STROKE_HIGHLIGHTER
+        } else {
+            STROKE_PEN
+        };
+        let mut bytes = vec![
+            STROKE_FORMAT,
+            random.pick(STROKE_WIDTHS.len()) as u8,
+            kind,
+            0,
+        ];
+        // A wandering line: its heading turns a little at each point, its place kept in its box
+        let (mut x, mut y) = (random.draw(), random.draw());
+        let mut heading = random.draw() * std::f64::consts::TAU;
+
+        for _ in 0..points {
+            heading += (random.draw() - 0.5) * 0.9;
+            x = (x + heading.cos() * 0.06).clamp(0.0, 1.0);
+            y = (y + heading.sin() * 0.06).clamp(0.0, 1.0);
+            bytes.extend_from_slice(&((x * 65_535.0).round() as u16).to_le_bytes());
+            bytes.extend_from_slice(&((y * 65_535.0).round() as u16).to_le_bytes());
+            bytes.push((150.0 + random.draw() * 105.0) as u8);
+        }
+
+        bricks.x.push((random.draw() * side) as f32);
+        bricks.y.push((random.draw() * side) as f32);
+        bricks.width.push(width.round() as f32);
+        bricks.height.push(height.round() as f32);
+        bricks.fill.push(0);
+        bricks.border.push(0);
+        bricks.dashed.push(0);
+        bricks.text_size.push(0);
+        bricks.align.push(ALIGN_CENTER);
+        bricks.shape.push(SHAPE_STROKE);
+        bricks.hand_sized.push(0);
+        bricks.color.push(random.pick(BRICK_COLORS.len()) as u8);
+        bricks.text.push(String::new());
+        bricks.points.push(bytes);
+    }
 }
 
 /// generate_arrows

@@ -18,6 +18,11 @@
 // then holds a rectangle (docs/specs/free-text.md); versions 3 to 6 had no lettering, the size in
 // style's bits 3–4, and version 7 no frame. The
 // wider columns come first, so each stays aligned; the columns are views on the buffer, never copied.
+// From version 9 (docs/specs/pencil.md) the lettering's bit 7 marks a brick drawn apart from the
+// boxes, whose style's shape bits then hold its shape less SHAPE_STROKE (a stroke: 0), and the
+// texts are followed by the strokes' points: zero to three bytes so the next column starts on a
+// multiple of 4, the points' offsets (uint32, count + 1 of them, as the texts'), then their bytes
+// (board.stroke.ts), none for a brick that is not a stroke.
 import {
   ALIGN_CENTER,
   allocateBricks,
@@ -29,8 +34,9 @@ import {
   MAX_BRICK_SIDE,
   MAX_SHAPE,
   MAX_TEXT_LENGTH,
-  MIN_TEXT_SIDE,
+  MIN_STROKE_SIDE,
   SHAPE_FRAME,
+  SHAPE_STROKE,
   SHAPE_TEXT,
   TEXT_SIZES,
 } from './board.brick.js';
@@ -39,7 +45,13 @@ import {
 export const CHUNK_MAGIC = 'BRK1';
 
 /** The version of the format this codec reads and writes. */
-export const CHUNK_VERSION = 8;
+export const CHUNK_VERSION = 9;
+
+/**
+ * The version before the strokes (docs/specs/pencil.md): no points after the texts, the
+ * lettering's bit 7 always 0, so it is read as version 9 of no stroke.
+ */
+export const CHUNK_VERSION_BEFORE_STROKES = 8;
 
 /**
  * The version before the frames (docs/specs/frames.md): the same layout, its lettering bit 6
@@ -130,6 +142,7 @@ const ALIGN_SHIFT = 3;
 const ALIGN_MASK = 0b11;
 const FREE_TEXT_BIT = 5;
 const FRAME_BIT = 6;
+const APART_BIT = 7;
 
 // The byte offsets of the header's fields
 const VERSION_OFFSET = 4;
@@ -146,8 +159,10 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
  * Usage:  a decoded chunk: its place and its columns, views on the encoded buffer but `id`, the
  * bricks' ids added up from their differences (in increasing order). Brick i lies
  * at chunk origin + cell origin + (x[i], y[i]) × CHUNK_STEP, of size (width[i], height[i]) ×
- * CHUNK_STEP; its text is textBytes from textOffsets[i] to textOffsets[i + 1]. `lettering` is a
- * view on the buffer from version 7, and built from style for the versions before.
+ * CHUNK_STEP; its text is textBytes from textOffsets[i] to textOffsets[i + 1], its points
+ * pointBytes from pointOffsets[i] to pointOffsets[i + 1]. `lettering` is a view on the buffer from
+ * version 7, and built from style for the versions before; the points are views from version 9,
+ * and empty before.
  */
 export interface Chunk {
   readonly cx: number;
@@ -164,6 +179,8 @@ export interface Chunk {
   readonly style: Uint8Array<ArrayBuffer>;
   readonly lettering: Uint8Array<ArrayBuffer>;
   readonly textBytes: Uint8Array<ArrayBuffer>;
+  readonly pointOffsets: Uint32Array<ArrayBuffer>;
+  readonly pointBytes: Uint8Array<ArrayBuffer>;
 }
 
 /**
@@ -231,14 +248,22 @@ export function styleParts(style: number): {
  * letteringOf, letteringParts
  *
  * Usage:  a brick's text size, alignment, free-text flag and frame flag (docs/specs/frames.md)
- * packed in one byte, the chunk's `lettering` column (and the GPU instance's spare byte), and back.
+ * packed in one byte, the chunk's `lettering` column (and the GPU instance's spare byte), and back;
+ * `apart` marks a brick drawn apart from the boxes, a stroke (docs/specs/pencil.md).
  */
-export function letteringOf(textSize: number, align: number, free: number, frame = 0): number {
+export function letteringOf(
+  textSize: number,
+  align: number,
+  free: number,
+  frame = 0,
+  apart = 0,
+): number {
   return (
     (textSize & LETTERING_SIZE_MASK) |
     ((align & ALIGN_MASK) << ALIGN_SHIFT) |
     ((free & 1) << FREE_TEXT_BIT) |
-    ((frame & 1) << FRAME_BIT)
+    ((frame & 1) << FRAME_BIT) |
+    ((apart & 1) << APART_BIT)
   );
 }
 
@@ -247,12 +272,39 @@ export function letteringParts(lettering: number): {
   align: number;
   free: number;
   frame: number;
+  apart: number;
 } {
   return {
     textSize: lettering & LETTERING_SIZE_MASK,
     align: (lettering >>> ALIGN_SHIFT) & ALIGN_MASK,
     free: (lettering >>> FREE_TEXT_BIT) & 1,
     frame: (lettering >>> FRAME_BIT) & 1,
+    apart: (lettering >>> APART_BIT) & 1,
+  };
+}
+
+/**
+ * shapeBytes
+ *
+ * Args:    shape: a brick's
+ * Returns: the shape's part of its lettering (the free text's, the frame's and the apart flags)
+ *          and of its style (its two shape bits), as a chunk and the GPU instance hold them
+ */
+export function shapeBytes(shape: number): {
+  free: number;
+  frame: number;
+  apart: number;
+  bits: number;
+} {
+  if (shape >= SHAPE_STROKE) {
+    return { free: 0, frame: 0, apart: 1, bits: shape - SHAPE_STROKE };
+  }
+
+  return {
+    free: shape === SHAPE_TEXT ? 1 : 0,
+    frame: shape === SHAPE_FRAME ? 1 : 0,
+    apart: 0,
+    bits: shape === SHAPE_TEXT || shape === SHAPE_FRAME ? 0 : shape,
   };
 }
 
@@ -260,9 +312,14 @@ export function letteringParts(lettering: number): {
  * letteringShape
  *
  * Args:    lettering, style: a brick's two bytes, as a chunk or the GPU instance holds them
- * Returns: its shape: SHAPE_TEXT or SHAPE_FRAME when its lettering says so, else the style's
+ * Returns: its shape: SHAPE_TEXT or SHAPE_FRAME when its lettering says so, SHAPE_STROKE and up
+ * for a brick drawn apart, else the style's
  */
 export function letteringShape(lettering: number, style: number): number {
+  if (((lettering >>> APART_BIT) & 1) !== 0) {
+    return SHAPE_STROKE + ((style >>> SHAPE_SHIFT) & SHAPE_MASK);
+  }
+
   if (((lettering >>> FREE_TEXT_BIT) & 1) !== 0) {
     return SHAPE_TEXT;
   }
@@ -308,7 +365,9 @@ export function encodeChunk(
     return encoder.encode(text);
   });
   const textLength = texts.reduce((sum, bytes) => sum + bytes.length, 0);
-  const buffer = new ArrayBuffer(CHUNK_HEADER_BYTES + count * CHUNK_BRICK_BYTES + 4 + textLength);
+  const pointLength = bricks.points.reduce((sum, bytes) => sum + bytes.length, 0);
+  const pointsAt = pointOffsetsAt(count, textLength);
+  const buffer = new ArrayBuffer(pointsAt + (count + 1) * 4 + pointLength);
   const header = new DataView(buffer);
 
   for (let i = 0; i < CHUNK_MAGIC.length; i++) {
@@ -320,7 +379,7 @@ export function encodeChunk(
   header.setInt32(CX_OFFSET, cx, true);
   header.setInt32(CY_OFFSET, cy, true);
 
-  const chunk = columns(buffer, cx, cy, count, textLength);
+  const chunk = columns(buffer, cx, cy, count, textLength, true, pointLength);
   const idSteps = new Uint32Array(buffer, CHUNK_HEADER_BYTES, count);
   const originX = cx * CHUNK_SIZE;
   const originY = cy * CHUNK_SIZE;
@@ -373,11 +432,10 @@ export function encodeChunk(
     chunk.height[i] = side(at(bricks.height, i), i);
     chunk.fill[i] = paintOf(fill, color);
     // A free text's or a frame's style holds a rectangle (the shape's two bits are full): its
-    // lettering says what it is
-    const free = shape === SHAPE_TEXT ? 1 : 0;
-    const frame = shape === SHAPE_FRAME ? 1 : 0;
-    chunk.style[i] = styleOf(border, dashed, 0, free || frame ? 0 : shape, handSized);
-    chunk.lettering[i] = letteringOf(textSize, align, free, frame);
+    // lettering says what it is; a stroke's says it is drawn apart
+    const { free, frame, apart, bits } = shapeBytes(shape);
+    chunk.style[i] = styleOf(border, dashed, 0, bits, handSized);
+    chunk.lettering[i] = letteringOf(textSize, align, free, frame, apart);
     chunk.textOffsets[i] = offset;
     // i is within the texts (the loop's bound): the fallback is never taken
     /* v8 ignore next */
@@ -387,6 +445,14 @@ export function encodeChunk(
   }
 
   chunk.textOffsets[count] = offset;
+  let pointOffset = 0;
+
+  bricks.points.forEach((points, i) => {
+    chunk.pointOffsets[i] = pointOffset;
+    chunk.pointBytes.set(points, pointOffset);
+    pointOffset += points.length;
+  });
+  chunk.pointOffsets[count] = pointOffset;
 
   return buffer;
 }
@@ -414,7 +480,9 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
   const version = header.getUint32(VERSION_OFFSET, true);
 
-  const lettered = version === CHUNK_VERSION || version === CHUNK_VERSION_BEFORE_FRAMES;
+  const pointed = version === CHUNK_VERSION;
+  const lettered =
+    pointed || version === CHUNK_VERSION_BEFORE_STROKES || version === CHUNK_VERSION_BEFORE_FRAMES;
 
   if (
     !lettered &&
@@ -437,10 +505,23 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
   }
 
   const textLength = header.getUint32(textOffsetsAt(count) + count * 4, true);
+  let pointLength = -1;
+  let length = fixed + textLength;
 
-  if (buffer.byteLength !== fixed + textLength) {
+  if (pointed) {
+    const pointsAt = pointOffsetsAt(count, textLength);
+
+    if (buffer.byteLength < pointsAt + (count + 1) * 4) {
+      throw new RangeError(`A chunk of ${String(count)} bricks lacks its points' offsets.`);
+    }
+
+    pointLength = header.getUint32(pointsAt + count * 4, true);
+    length = pointsAt + (count + 1) * 4 + pointLength;
+  }
+
+  if (buffer.byteLength !== length) {
     throw new RangeError(
-      `A chunk of ${String(count)} bricks holds ${String(fixed + textLength)} bytes, not ${String(buffer.byteLength)}.`,
+      `A chunk of ${String(count)} bricks holds ${String(length)} bytes, not ${String(buffer.byteLength)}.`,
     );
   }
 
@@ -451,6 +532,7 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
     count,
     textLength,
     lettered,
+    pointLength,
   );
 }
 
@@ -491,6 +573,15 @@ export function chunkBricks(chunk: Chunk): Bricks {
     bricks.text[i] = text;
   });
 
+  for (let i = 0; i < chunk.count; i++) {
+    const start = at(chunk.pointOffsets, i);
+    const end = at(chunk.pointOffsets, i + 1);
+
+    if (end > start) {
+      bricks.points[i] = chunk.pointBytes.slice(start, end);
+    }
+  }
+
   return bricks;
 }
 
@@ -527,10 +618,10 @@ function steps(value: number, origin: number, index: number): number {
   return Math.min(Math.round(exact), CHUNK_STEPS - 1);
 }
 
-// A width or a height in steps, rounded; throws when not within a brick's limits (a free text's
-// smallest: the changes hold a box to its own)
+// A width or a height in steps, rounded; throws when not within a brick's limits (a stroke's
+// smallest: the changes hold a box and a free text to their own)
 function side(value: number, index: number): number {
-  if (!(value >= MIN_TEXT_SIDE && value <= MAX_BRICK_SIDE)) {
+  if (!(value >= MIN_STROKE_SIDE && value <= MAX_BRICK_SIDE)) {
     throw new RangeError(`Brick ${String(index)}: a side of ${String(value)} is out of range.`);
   }
 
@@ -543,9 +634,16 @@ function textOffsetsAt(count: number): number {
   return CHUNK_HEADER_BYTES + count * 12;
 }
 
+// Where the points' offsets start (version 9): after the texts, on the next multiple of 4
+function pointOffsetsAt(count: number, textLength: number): number {
+  const textsEnd = CHUNK_HEADER_BYTES + count * CHUNK_BRICK_BYTES + 4 + textLength;
+  return Math.ceil(textsEnd / 4) * 4;
+}
+
 // The columns, as views on the buffer after the header: the ids' differences, then the uint16
 // ones, then the uint32 offsets, all aligned, then the uint8 ones and the texts; the ids added up.
-// A chunk before the lettering column has its lettering built from its style: the size, centred
+// A chunk before the lettering column has its lettering built from its style: the size, centred.
+// A chunk before the points (pointLength -1) has none
 function columns(
   buffer: ArrayBuffer,
   cx: number,
@@ -553,6 +651,7 @@ function columns(
   count: number,
   textLength: number,
   lettered = true,
+  pointLength = -1,
 ): Chunk {
   const id = new Uint32Array(count);
   const idSteps = new Uint32Array(buffer, CHUNK_HEADER_BYTES, count);
@@ -595,5 +694,25 @@ function columns(
     style,
     lettering,
     textBytes: new Uint8Array(buffer, narrow(lettered ? 4 : 3), textLength),
+    ...pointColumns(buffer, count, textLength, pointLength),
+  };
+}
+
+// The points' columns of a chunk of version 9, views on its buffer; empty ones before
+function pointColumns(
+  buffer: ArrayBuffer,
+  count: number,
+  textLength: number,
+  pointLength: number,
+): { pointOffsets: Uint32Array<ArrayBuffer>; pointBytes: Uint8Array<ArrayBuffer> } {
+  if (pointLength < 0) {
+    return { pointOffsets: new Uint32Array(count + 1), pointBytes: new Uint8Array(0) };
+  }
+
+  const at = pointOffsetsAt(count, textLength);
+
+  return {
+    pointOffsets: new Uint32Array(buffer, at, count + 1),
+    pointBytes: new Uint8Array(buffer, at + (count + 1) * 4, pointLength),
   };
 }

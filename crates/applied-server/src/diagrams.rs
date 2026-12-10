@@ -394,6 +394,7 @@ impl Sheet {
         bricks.color.push(look.color);
         bricks.hand_sized.push(u8::from(container));
         bricks.text.push(text.to_owned());
+        bricks.points.push(Vec::new());
         self.containers.push(container);
 
         bricks.len() - 1

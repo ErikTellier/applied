@@ -303,6 +303,7 @@ describe('Selection: resizing (criterion 4)', () => {
       // Sized by hand from now on (docs/specs/note.md)
       handSized: true,
       color: 0,
+      points: '',
     });
     expect(selected(selection)).toEqual([keyOf(1)]);
   });

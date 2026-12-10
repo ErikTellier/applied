@@ -10,11 +10,12 @@ use crate::arrow::{
 };
 use crate::brick::{
     BORDER_THICK, BRICK_COLORS, BRICK_FILLS, MAX_ALIGN, MAX_BRICK_SIDE, MAX_LABEL_TEXT_SIZE,
-    MAX_SHAPE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE, MIN_TEXT_SIDE, SHAPE_FRAME, SHAPE_RECTANGLE,
-    SHAPE_TEXT, TEXT_SIZES,
+    MAX_SHAPE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE, MIN_STROKE_SIDE, MIN_TEXT_SIDE, SHAPE_FRAME,
+    SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES,
 };
 use crate::chunk::CHUNK_STEP;
 use crate::numbers::js_round;
+use crate::stroke::{from_base64, stroke_rule};
 
 /// The farthest a brick's corner may lie from the origin, in board units.
 pub const BOARD_EXTENT: f64 = 262_144.0;
@@ -24,7 +25,8 @@ pub const MAX_BATCH: usize = 500;
 
 /// BrickFields
 ///
-/// Usage:  a brick's values as a change carries them and the store keeps them.
+/// Usage:  a brick's values as a change carries them and the store keeps them; a stroke's points
+/// as bytes (the change carries them as base64, docs/specs/pencil.md), empty for another shape.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BrickFields {
     pub x: f64,
@@ -40,6 +42,7 @@ pub struct BrickFields {
     pub align: u8,
     pub shape: u8,
     pub hand_sized: bool,
+    pub points: Vec<u8>,
 }
 
 /// brick_rule
@@ -50,10 +53,34 @@ pub struct BrickFields {
 /// free text has no fill and no border; a box is MIN_BRICK_SIDE a side at least, only a free text
 /// goes down to MIN_TEXT_SIDE; a free text never becomes a shape, nor a shape a free text; a
 /// frame's title is one line, and a frame never becomes another shape, nor another shape a frame
-/// (docs/specs/frames.md)
+/// (docs/specs/frames.md); a stroke has points, no text, no fill and no border, goes down to
+/// MIN_STROKE_SIDE, and never becomes another shape, nor another shape a stroke; any other shape
+/// has no points (docs/specs/pencil.md)
 pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> {
     let free = brick.shape == SHAPE_TEXT;
     let frame = brick.shape == SHAPE_FRAME;
+    let stroke = brick.shape == SHAPE_STROKE;
+
+    if was.is_some_and(|was| (was == SHAPE_STROKE) != stroke) {
+        return Some("a stroke cannot become another shape, nor another shape a stroke");
+    }
+
+    if stroke {
+        if brick.points.is_empty() {
+            return Some("a stroke has points");
+        }
+
+        if !brick.text.is_empty() {
+            return Some("a stroke has no text");
+        }
+
+        return (brick.fill != 0 || brick.border != 0)
+            .then_some("a stroke has no fill and no border");
+    }
+
+    if !brick.points.is_empty() {
+        return Some("only a stroke has points");
+    }
 
     if was.is_some_and(|was| (was == SHAPE_TEXT) != free) {
         return Some("a free text cannot become a shape, nor a shape a free text");
@@ -69,6 +96,10 @@ pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> 
 
     if free && (brick.fill != 0 || brick.border != 0) {
         return Some("a free text has no fill and no border");
+    }
+
+    if brick.width < MIN_TEXT_SIDE || brick.height < MIN_TEXT_SIDE {
+        return Some("a side under 16 is for a stroke alone");
     }
 
     if !free && (brick.width < MIN_BRICK_SIDE || brick.height < MIN_BRICK_SIDE) {
@@ -96,6 +127,7 @@ pub struct BrickPatch {
     pub align: Option<u8>,
     pub shape: Option<u8>,
     pub hand_sized: Option<bool>,
+    pub points: Option<Vec<u8>>,
 }
 
 /// BrickRef
@@ -240,7 +272,7 @@ fn parse_change(change: &Value, path: &str) -> Checked<BoardChange> {
     }
 }
 
-const BRICK_FIELDS: [&str; 13] = [
+const BRICK_FIELDS: [&str; 14] = [
     "x",
     "y",
     "width",
@@ -254,6 +286,7 @@ const BRICK_FIELDS: [&str; 13] = [
     "shape",
     "color",
     "handSized",
+    "points",
 ];
 
 // The brick fields present, checked in their order, after the keys are checked; `all` when every
@@ -279,7 +312,8 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             // without the hand-sized flag follows its text (docs/specs/note.md); one without a
             // colour is Ink (docs/specs/diamond-and-colours.md); one without an alignment is
             // centred (docs/specs/free-text.md)
-            if all && name != "shape" && name != "handSized" && name != "color" && name != "align" {
+            // A create without points is not a stroke (docs/specs/pencil.md)
+            if all && !["shape", "handSized", "color", "align", "points"].contains(&name) {
                 return refuse(&format!("{path}.{name}"), "missing");
             }
 
@@ -291,8 +325,8 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
         match name {
             "x" => patch.x = Some(rounded(field, &at, -BOARD_EXTENT, extent)?),
             "y" => patch.y = Some(rounded(field, &at, -BOARD_EXTENT, extent)?),
-            "width" => patch.width = Some(rounded(field, &at, MIN_TEXT_SIDE, MAX_BRICK_SIDE)?),
-            "height" => patch.height = Some(rounded(field, &at, MIN_TEXT_SIDE, MAX_BRICK_SIDE)?),
+            "width" => patch.width = Some(rounded(field, &at, MIN_STROKE_SIDE, MAX_BRICK_SIDE)?),
+            "height" => patch.height = Some(rounded(field, &at, MIN_STROKE_SIDE, MAX_BRICK_SIDE)?),
             "fill" => patch.fill = Some(integer(field, &at, BRICK_FILLS.len() as u8 - 1)?),
             "border" => patch.border = Some(integer(field, &at, BORDER_THICK)?),
             "dashed" => patch.dashed = Some(boolean(field, &at)?),
@@ -303,7 +337,8 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             "align" => patch.align = Some(integer(field, &at, MAX_ALIGN)?),
             "shape" => patch.shape = Some(integer(field, &at, MAX_SHAPE)?),
             "color" => patch.color = Some(integer(field, &at, BRICK_COLORS.len() as u8 - 1)?),
-            _ => patch.hand_sized = Some(boolean(field, &at)?),
+            "handSized" => patch.hand_sized = Some(boolean(field, &at)?),
+            _ => patch.points = Some(points_value(field, &at)?),
         }
     }
 
@@ -330,6 +365,7 @@ fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
         align: patch.align.unwrap_or_default(),
         shape: patch.shape.unwrap_or(SHAPE_RECTANGLE),
         hand_sized: patch.hand_sized.unwrap_or_default(),
+        points: patch.points.unwrap_or_default(),
     };
 
     match brick_rule(&brick, None) {
@@ -340,6 +376,26 @@ fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
 
 fn parse_patch(value: Option<&Value>, path: &str) -> Checked<BrickPatch> {
     brick_values(value, path, false)
+}
+
+// A stroke's points: base64 of points stroke_rule accepts, or '' for none
+fn points_value(field: &Value, at: &str) -> Checked<Vec<u8>> {
+    let Some(text) = field.as_str() else {
+        return refuse(at, "not a string");
+    };
+
+    if text.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let Some(bytes) = from_base64(text) else {
+        return refuse(at, "not base64");
+    };
+
+    match stroke_rule(&bytes) {
+        Some(reason) => refuse(at, &reason),
+        None => Ok(bytes),
+    }
 }
 
 // A text, a brick's or a label's: a string of MAX_TEXT_LENGTH characters at most
@@ -674,7 +730,7 @@ mod tests {
         );
         assert_eq!(
             error(json!({ "changes": [{ "op": "update", "id": 3, "fields": { "width": 3000 } }] })),
-            "0.fields.width: not within 16 and 2047"
+            "0.fields.width: not within 1 and 2047"
         );
         assert_eq!(
             error(json!({ "changes": [{ "op": "update", "id": 3, "fields": { "colour": 1 } }] })),

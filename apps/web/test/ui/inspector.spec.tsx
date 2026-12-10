@@ -29,6 +29,9 @@ const ONE: InspectorState = {
   texts: false,
   frames: false,
   bordered: true,
+  strokes: false,
+  strokeWidth: 1,
+  strokeKind: 0,
 };
 
 function shown(state: ShownInspector = ONE) {

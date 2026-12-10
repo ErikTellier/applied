@@ -67,7 +67,7 @@ describe('ToolBar', () => {
       'false',
       'false',
       'false',
-      null,
+      'false',
       'false',
       null,
       'false',
@@ -90,6 +90,7 @@ describe('ToolBar', () => {
             'Text (T)',
             'Frame (F)',
             'Note (N)',
+            'Pencil (P)',
           ].includes(name),
       ),
     );
