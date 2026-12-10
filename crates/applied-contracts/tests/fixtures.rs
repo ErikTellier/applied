@@ -77,8 +77,8 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
 
         for row in fixture["bricks"].as_array().unwrap() {
             bricks.push(&Brick {
-                x: number(&row["x"]) as f32,
-                y: number(&row["y"]) as f32,
+                x: number(&row["x"]),
+                y: number(&row["y"]),
                 width: number(&row["width"]) as f32,
                 height: number(&row["height"]) as f32,
                 fill: small(&row["fill"]),
@@ -97,6 +97,8 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 locked: small(&row["locked"]),
                 image: row["image"].as_str().unwrap_or_default().to_owned(),
                 image_average: number(&row["imageAverage"]) as u32,
+                inside: number(&row["inside"]) as u32,
+                inside_scale: number(&row["insideScale"]) as f32,
             });
         }
 
@@ -211,7 +213,21 @@ fn change_json(change: &BoardChange) -> Value {
                 "locked": brick.locked,
                 "image": brick.image,
             },
-        }),
+        })
+        .as_object()
+        .cloned()
+        .map(|mut change| {
+            // The inside and its scale only when the change gives them (docs/specs/insides.md)
+            let fields = change["brick"].as_object_mut().unwrap();
+            if let Some(inside) = brick.inside {
+                fields.insert("inside".into(), json!(inside));
+            }
+            if let Some(scale) = brick.inside_scale {
+                fields.insert("insideScale".into(), json_number(f64::from(scale)));
+            }
+            Value::Object(change)
+        })
+        .unwrap(),
         BoardChange::UpdateBrick { id, fields } => {
             let mut patch = Map::new();
             let mut put = |name: &str, value: Option<Value>| {
@@ -241,6 +257,11 @@ fn change_json(change: &BoardChange) -> Value {
             put("angle", fields.angle.map(json_number));
             put("locked", fields.locked.map(|v| json!(v)));
             put("image", fields.image.as_ref().map(|v| json!(v)));
+            put("inside", fields.inside.map(|v| json!(v)));
+            put(
+                "insideScale",
+                fields.inside_scale.map(|v| json_number(f64::from(v))),
+            );
 
             json!({ "op": "update", "id": id, "fields": patch })
         }

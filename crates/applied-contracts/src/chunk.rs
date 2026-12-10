@@ -17,12 +17,18 @@
 // bricks' angles (u16, one a brick, in 1/ANGLE_STEPS of a turn). Decoded too, for the tests.
 // From version 14 (docs/specs/images.md) the angles are followed by zero to two bytes, then the
 // chunk's images: their count (u32), their hashes (32 bytes each), their average colours (u32,
-// 0xRRGGBB), then one index into them a brick (u16, NO_IMAGE_INDEX for none).
+// 0xRRGGBB), then one index into them a brick (u16, NO_IMAGE_INDEX for none). From version 15
+// (docs/specs/insides.md) the image indexes are followed by zero to three bytes, so the next
+// column starts on a multiple of 4, then the frames' insides: their count (u32), the index in the
+// chunk of each frame that has one (u32), its inside's id (u32) and its scale (f32), one column
+// after the other. The bricks' corners are float64 here, so a brick of an inside's region, past
+// 2^30, comes back to its exact 1/32 step.
 
 use crate::brick::{
-    BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks, MAX_ALIGN, MAX_BRICK_SIDE, MAX_ORDER,
-    MAX_SHAPE, MAX_TEXT_LENGTH, MIN_STROKE_SIDE, ORDER_STEP, SHAPE_FRAME, SHAPE_IMAGE,
-    SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, group_rule, is_image_hash,
+    BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks, MAX_ALIGN, MAX_BRICK_SIDE, MAX_INSIDE_ID,
+    MAX_INSIDE_SCALE, MAX_ORDER, MAX_SHAPE, MAX_TEXT_LENGTH, MIN_INSIDE_SCALE, MIN_STROKE_SIDE,
+    ORDER_STEP, SHAPE_FRAME, SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, group_rule,
+    is_image_hash,
 };
 use crate::numbers::js_round;
 
@@ -30,7 +36,11 @@ use crate::numbers::js_round;
 pub const CHUNK_MAGIC: &[u8; 4] = b"BRK1";
 
 /// The version of the format.
-pub const CHUNK_VERSION: u32 = 14;
+pub const CHUNK_VERSION: u32 = 15;
+
+/// The version before the insides (docs/specs/insides.md): no insides after the image indexes,
+/// read as bricks of no inside.
+pub const CHUNK_VERSION_BEFORE_INSIDES: u32 = 14;
 
 /// The version before the images (docs/specs/images.md): no image table after the angles, read
 /// as bricks that are not images.
@@ -250,11 +260,32 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         return Err(ChunkError(format!("A chunk of {} images.", images.len())));
     }
 
+    // The frames with an inside, in the chunk's order (docs/specs/insides.md)
+    let mut insides = Vec::new();
+
+    for (i, &inside) in bricks.inside.iter().enumerate() {
+        if inside == 0 {
+            continue;
+        }
+
+        let scale = bricks.inside_scale[i];
+
+        if bricks.shape[i] != SHAPE_FRAME
+            || inside > MAX_INSIDE_ID
+            || !(MIN_INSIDE_SCALE..=MAX_INSIDE_SCALE).contains(&scale)
+        {
+            return Err(ChunkError(format!("Brick {i}: no such inside {inside}.")));
+        }
+
+        insides.push(i);
+    }
+
     let table_at = (angles_at + count * 2).div_ceil(4) * 4;
     let hashes_at = table_at + 4;
     let averages_at = hashes_at + images.len() * 32;
     let indexes_at = averages_at + images.len() * 4;
-    let mut out = vec![0u8; indexes_at + count * 2];
+    let insides_at = (indexes_at + count * 2).div_ceil(4) * 4;
+    let mut out = vec![0u8; insides_at + 4 + insides.len() * 12];
     out[0..4].copy_from_slice(CHUNK_MAGIC);
     out[4..8].copy_from_slice(&CHUNK_VERSION.to_le_bytes());
     out[8..12].copy_from_slice(&(count as u32).to_le_bytes());
@@ -287,8 +318,8 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         put_u32(&mut out, CHUNK_HEADER_BYTES + i * 4, id as u32);
         put_u32(&mut out, order_at + i * 4, order);
         last = Some((order, id));
-        let x = steps(f64::from(bricks.x[i]), origin_x, i)?;
-        let y = steps(f64::from(bricks.y[i]), origin_y, i)?;
+        let x = steps(bricks.x[i], origin_x, i)?;
+        let y = steps(bricks.y[i], origin_y, i)?;
         let fill = bricks.fill[i];
         let color = bricks.color[i];
         let border = bricks.border[i];
@@ -401,6 +432,19 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         put_u16(&mut out, indexes_at + i * 2, index);
     }
 
+    put_u32(&mut out, insides_at, insides.len() as u32);
+    let n = insides.len();
+
+    for (k, &i) in insides.iter().enumerate() {
+        put_u32(&mut out, insides_at + 4 + k * 4, i as u32);
+        put_u32(&mut out, insides_at + 4 + (n + k) * 4, bricks.inside[i]);
+        put_u32(
+            &mut out,
+            insides_at + 4 + (n * 2 + k) * 4,
+            bricks.inside_scale[i].to_bits(),
+        );
+    }
+
     Ok(out)
 }
 
@@ -426,7 +470,8 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
 
     let version = get_u32(bytes, 4);
 
-    let imaged = version == CHUNK_VERSION;
+    let insided = version == CHUNK_VERSION;
+    let imaged = insided || version == CHUNK_VERSION_BEFORE_INSIDES;
     let angled =
         imaged || version == CHUNK_VERSION_BEFORE_IMAGES || version == CHUNK_VERSION_BEFORE_LOCKS;
     let grouped = angled || version == CHUNK_VERSION_BEFORE_ANGLES;
@@ -508,6 +553,21 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
     } else {
         length
     };
+    let insides_at = length.div_ceil(4) * 4;
+    let insides = if insided {
+        if bytes.len() < insides_at + 4 {
+            return Err(ChunkError("A chunk without its insides.".into()));
+        }
+
+        get_u32(bytes, insides_at) as usize
+    } else {
+        0
+    };
+    let length = if insided {
+        insides_at + 4 + insides * 12
+    } else {
+        length
+    };
 
     if bytes.len() != length {
         return Err(ChunkError("A chunk of the wrong length.".into()));
@@ -534,14 +594,14 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         let cell = i64::from(bytes[narrow(0) + i]);
         let style = bytes[narrow(2) + i];
         bricks.x.push(
-            (origin_x
+            origin_x
                 + (cell % CHUNK_CELLS) as f64 * CELL_SIZE
-                + f64::from(get_u16(bytes, wide(0) + i * 2)) * CHUNK_STEP) as f32,
+                + f64::from(get_u16(bytes, wide(0) + i * 2)) * CHUNK_STEP,
         );
         bricks.y.push(
-            (origin_y
+            origin_y
                 + (cell / CHUNK_CELLS) as f64 * CELL_SIZE
-                + f64::from(get_u16(bytes, wide(1) + i * 2)) * CHUNK_STEP) as f32,
+                + f64::from(get_u16(bytes, wide(1) + i * 2)) * CHUNK_STEP,
         );
         bricks
             .width
@@ -634,6 +694,21 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         } else {
             return Err(ChunkError("An image beyond the chunk's.".into()));
         }
+
+        bricks.inside.push(0);
+        bricks.inside_scale.push(1.0);
+    }
+
+    for k in 0..insides {
+        let i = get_u32(bytes, insides_at + 4 + k * 4) as usize;
+
+        if i >= count {
+            return Err(ChunkError("An inside beyond the chunk's bricks.".into()));
+        }
+
+        bricks.inside[i] = get_u32(bytes, insides_at + 4 + (insides + k) * 4);
+        bricks.inside_scale[i] =
+            f32::from_bits(get_u32(bytes, insides_at + 4 + (insides * 2 + k) * 4));
     }
 
     Ok(DecodedChunk {
@@ -714,6 +789,8 @@ mod tests {
             locked: 1,
             image: String::new(),
             image_average: 0,
+            inside: 0,
+            inside_scale: 1.0,
         });
         bricks.push(&Brick {
             x: 32767.5,
@@ -736,6 +813,8 @@ mod tests {
             locked: 0,
             image: String::new(),
             image_average: 0,
+            inside: 0,
+            inside_scale: 1.0,
         });
         bricks.push(&Brick {
             x: 5000.0,
@@ -809,10 +888,11 @@ mod tests {
         let texts_end = 20 + 3 * 20 + 4 + "Échéance".len();
         let points_end = texts_end.div_ceil(4) * 4 + 4 * 4 + 14;
         // The orders, then the groups: four offsets and the first brick's two; the angles, two
-        // bytes to the next multiple of 4, no image and the three indexes
+        // bytes to the next multiple of 4, no image and the three indexes, two bytes to the next
+        // multiple of 4 and no inside
         assert_eq!(
             bytes.len(),
-            points_end.div_ceil(4) * 4 + 3 * 4 + 4 * 4 + 2 * 4 + 3 * 2 + 2 + 4 + 3 * 2
+            points_end.div_ceil(4) * 4 + 3 * 4 + 4 * 4 + 2 * 4 + 3 * 2 + 2 + 4 + 3 * 2 + 2 + 4
         );
         let chunk = decode_chunk(&bytes).unwrap();
         assert_eq!(chunk.ids, vec![11, 3, 10]);
@@ -853,6 +933,58 @@ mod tests {
         assert_eq!(chunk.bricks.align, vec![0]);
         assert_eq!(chunk.bricks.shape, vec![1]);
         assert_eq!(chunk.bricks.text, vec!["Hi".to_string()]);
+    }
+
+    #[test]
+    fn keeps_a_frames_inside_and_reads_version_14_with_none() {
+        let mut bricks = two();
+        bricks.push(&Brick {
+            x: 900.0,
+            y: 600.0,
+            width: 800.0,
+            height: 600.0,
+            shape: SHAPE_FRAME,
+            order: 9,
+            inside: MAX_INSIDE_ID,
+            inside_scale: 0.125,
+            ..Brick::default()
+        });
+        let bytes = encode_chunk(0, 0, &bricks, &[11, 3, 10, 12]).unwrap();
+        let back = decode_chunk(&bytes).unwrap().bricks;
+        assert_eq!(back.inside, vec![0, 0, 0, MAX_INSIDE_ID]);
+        assert_eq!(back.inside_scale, vec![1.0, 1.0, 1.0, 0.125]);
+
+        // Version 14 ends with its image indexes: three of them, two bytes of padding, no inside
+        let mut v14 = encode_chunk(0, 0, &two(), &[11, 3, 10]).unwrap();
+        v14.truncate(v14.len() - 2 - 4);
+        v14[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_INSIDES.to_le_bytes());
+        assert_eq!(decode_chunk(&v14).unwrap().bricks, two());
+
+        // An inside on a brick that is not a frame, or of a scale out of range
+        let mut wrong = bricks.clone();
+        wrong.inside[0] = 3;
+        assert!(encode_chunk(0, 0, &wrong, &[11, 3, 10, 12]).is_err());
+        wrong = bricks;
+        wrong.inside_scale[3] = 1.0 / 512.0;
+        assert!(encode_chunk(0, 0, &wrong, &[11, 3, 10, 12]).is_err());
+    }
+
+    #[test]
+    fn keeps_a_brick_of_an_inside_past_2_30_to_the_step() {
+        let (x, y) = crate::brick::inside_origin(5_000);
+        let (cx, cy) = chunk_of(x, y);
+        let mut bricks = Bricks::default();
+        bricks.push(&Brick {
+            x: x + 0.03125,
+            y: y + 1.5,
+            width: 40.0,
+            height: 40.0,
+            ..Brick::default()
+        });
+        let back = decode_chunk(&encode_chunk(cx, cy, &bricks, &[1]).unwrap())
+            .unwrap()
+            .bricks;
+        assert_eq!((back.x[0], back.y[0]), (x + 0.03125, y + 1.5));
     }
 
     #[test]

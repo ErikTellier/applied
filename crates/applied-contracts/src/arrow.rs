@@ -12,7 +12,11 @@
 // padding to a multiple of 4, then the arrows' groups: their offsets (u32, count + 1), then the
 // groups' ids (u32), from the outermost to the innermost; version 5 is read as arrows in no group.
 // Version 7 (docs/specs/lock.md) marks a locked arrow by its style's bit 5; version 6 is read as
-// arrows unlocked.
+// arrows unlocked. Version 8 (docs/specs/insides.md) holds the places and the bends as float64,
+// so an arrow of an inside's region, past 2^30, keeps its 1/32 step: after the header, x0, y0, x1,
+// y1 (f64), every arrow's bends (f64 x, y), then the ids, the ends' bricks (u32), at0, at1 and
+// the labels' places (f32), the texts' offsets, and the rest as before; version 7 is read with its
+// float32 places widened.
 
 use crate::brick::group_rule;
 
@@ -59,7 +63,10 @@ pub const MAX_BENDS: usize = 16;
 
 /// The snapshot's magic, version and sizes.
 pub const ARROWS_MAGIC: &[u8; 4] = b"ARW1";
-pub const ARROWS_VERSION: u32 = 7;
+pub const ARROWS_VERSION: u32 = 8;
+/// The version before the float64 places (docs/specs/insides.md): version 7's places and bends
+/// float32, after the ids and the ends' bricks.
+pub const ARROWS_VERSION_BEFORE_WIDE: u32 = 7;
 /// The version before the locks: version 7's layout, its style's bit 5 always 0.
 pub const ARROWS_VERSION_BEFORE_LOCKS: u32 = 6;
 /// The version before the groups: version 6's layout up to the texts, read as arrows in no group.
@@ -69,9 +76,13 @@ pub const ARROWS_VERSION_BEFORE_HEADS: u32 = 4;
 /// The version before the colours: version 4's layout, its colour bits always 0.
 pub const ARROWS_VERSION_BEFORE_COLORS: u32 = 3;
 pub const ARROWS_HEADER_BYTES: usize = 16;
-pub const ARROW_BYTES: usize = 48;
+/// One arrow's bytes across the columns, its offset and texts aside, and one bend's (version 8).
+pub const ARROW_BYTES: usize = 64;
+pub const BEND_BYTES: usize = 16;
+// The same, in versions 5 to 7 (float32 places); version 4 had no heads column
+const V7_ARROW_BYTES: usize = 48;
 const V4_ARROW_BYTES: usize = 47;
-pub const BEND_BYTES: usize = 8;
+const V7_BEND_BYTES: usize = 8;
 
 /// ArrowEnd
 ///
@@ -161,10 +172,12 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
     out[8..12].copy_from_slice(&(count as u32).to_le_bytes());
     out[12..16].copy_from_slice(&(bend_count as u32).to_le_bytes());
 
-    let column = |index: usize| ARROWS_HEADER_BYTES + index * count * 4;
-    let offsets_at = column(10);
-    let bends_at = offsets_at + (count + 1) * 4;
-    let counts_at = bends_at + bend_count * BEND_BYTES;
+    // The four places (f64), the bends (f64), then six columns of 4 bytes
+    let place = |index: usize| ARROWS_HEADER_BYTES + index * count * 8;
+    let bends_at = place(4);
+    let column = |index: usize| bends_at + bend_count * BEND_BYTES + index * count * 4;
+    let offsets_at = column(6);
+    let counts_at = offsets_at + (count + 1) * 4;
     let flags_at = counts_at + count;
     let sizes_at = flags_at + count;
     let heads_at = sizes_at + count;
@@ -190,13 +203,17 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
             2,
             uint32(arrow.end.brick.unwrap_or(0))?.to_le_bytes(),
         );
-        put(&mut out, 3, (arrow.start.x as f32).to_le_bytes());
-        put(&mut out, 4, (arrow.start.y as f32).to_le_bytes());
-        put(&mut out, 5, (arrow.end.x as f32).to_le_bytes());
-        put(&mut out, 6, (arrow.end.y as f32).to_le_bytes());
-        put(&mut out, 7, (arrow.start.at as f32).to_le_bytes());
-        put(&mut out, 8, (arrow.end.at as f32).to_le_bytes());
-        put(&mut out, 9, (arrow.label_at as f32).to_le_bytes());
+        for (index, value) in [arrow.start.x, arrow.start.y, arrow.end.x, arrow.end.y]
+            .into_iter()
+            .enumerate()
+        {
+            let at = place(index) + i * 8;
+            out[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        }
+
+        put(&mut out, 3, (arrow.start.at as f32).to_le_bytes());
+        put(&mut out, 4, (arrow.end.at as f32).to_le_bytes());
+        put(&mut out, 5, (arrow.label_at as f32).to_le_bytes());
 
         let text = arrow.text.as_bytes();
         out[offsets_at + i * 4..offsets_at + i * 4 + 4]
@@ -229,8 +246,8 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
         }
 
         for (k, value) in arrow.bends.iter().take(bends * 2).enumerate() {
-            let at = bends_at + (bend * 2 + k) * 4;
-            out[at..at + 4].copy_from_slice(&(*value as f32).to_le_bytes());
+            let at = bends_at + (bend * 2 + k) * 8;
+            out[at..at + 8].copy_from_slice(&value.to_le_bytes());
         }
 
         bend += bends;
@@ -247,8 +264,9 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
 
 /// decode_arrows
 ///
-/// Args:    bytes: a snapshot of version 6, 5, 4 or 3
-/// Returns: its ids and arrows (the places as float32 read back); an error for other bytes
+/// Args:    bytes: a snapshot of version 8 down to 3
+/// Returns: its ids and arrows (before version 8, the places as float32 read back); an error for
+/// other bytes
 pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), ArrowsError> {
     if bytes.len() < ARROWS_HEADER_BYTES
         || &bytes[0..4] != ARROWS_MAGIC
@@ -257,17 +275,28 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
         return Err(ArrowsError("Not an arrows snapshot of this version".into()));
     }
 
-    let with_heads = u32_at(bytes, 4) >= ARROWS_VERSION_BEFORE_GROUPS;
-    let grouped = u32_at(bytes, 4) >= ARROWS_VERSION_BEFORE_LOCKS;
+    let version = u32_at(bytes, 4);
+    let wide = version > ARROWS_VERSION_BEFORE_WIDE;
+    let with_heads = version >= ARROWS_VERSION_BEFORE_GROUPS;
+    let grouped = version >= ARROWS_VERSION_BEFORE_LOCKS;
     let count = u32_at(bytes, 8) as usize;
     let bend_count = u32_at(bytes, 12) as usize;
-    let arrow_bytes = if with_heads {
-        ARROW_BYTES
+    let (arrow_bytes, bend_bytes) = if wide {
+        (ARROW_BYTES, BEND_BYTES)
+    } else if with_heads {
+        (V7_ARROW_BYTES, V7_BEND_BYTES)
     } else {
-        V4_ARROW_BYTES
+        (V4_ARROW_BYTES, V7_BEND_BYTES)
     };
-    let fixed = ARROWS_HEADER_BYTES + count * arrow_bytes + 4 + bend_count * BEND_BYTES;
-    let offsets_at = ARROWS_HEADER_BYTES + 10 * count * 4;
+    let fixed = ARROWS_HEADER_BYTES + count * arrow_bytes + 4 + bend_count * bend_bytes;
+    // Version 8: the four places, the bends, then six columns of 4 bytes; before, ten columns of 4
+    // bytes, the places among them, and the bends after the offsets
+    let columns_at = if wide {
+        ARROWS_HEADER_BYTES + count * 32 + bend_count * BEND_BYTES
+    } else {
+        ARROWS_HEADER_BYTES
+    };
+    let offsets_at = columns_at + if wide { 6 } else { 10 } * count * 4;
 
     if bytes.len() < fixed {
         return Err(ArrowsError("An arrows snapshot of the wrong length".into()));
@@ -290,14 +319,43 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
         return Err(ArrowsError("An arrows snapshot of the wrong length".into()));
     }
 
-    let column = |index: usize, i: usize| ARROWS_HEADER_BYTES + index * count * 4 + i * 4;
+    // A column of 4 bytes by its index in versions 3 to 7 (version 8 has the same order from the
+    // ids, the places taken out)
+    let column = |index: usize, i: usize| {
+        let index = if wide && index >= 7 { index - 4 } else { index };
+        columns_at + index * count * 4 + i * 4
+    };
     let f32_at = |at: usize| {
         f64::from(f32::from_le_bytes(
             bytes[at..at + 4].try_into().unwrap_or([0; 4]),
         ))
     };
-    let bends_at = offsets_at + (count + 1) * 4;
-    let counts_at = bends_at + bend_count * BEND_BYTES;
+    let f64_at = |at: usize| f64::from_le_bytes(bytes[at..at + 8].try_into().unwrap_or([0; 8]));
+    // A place: x0, y0, x1, y1 by index 0 to 3
+    let place = |index: usize, i: usize| {
+        if wide {
+            f64_at(ARROWS_HEADER_BYTES + index * count * 8 + i * 8)
+        } else {
+            f32_at(column(3 + index, i))
+        }
+    };
+    let bends_at = if wide {
+        ARROWS_HEADER_BYTES + count * 32
+    } else {
+        offsets_at + (count + 1) * 4
+    };
+    let bend_at = |k: usize| {
+        if wide {
+            f64_at(bends_at + k * 8)
+        } else {
+            f32_at(bends_at + k * 4)
+        }
+    };
+    let counts_at = if wide {
+        offsets_at + (count + 1) * 4
+    } else {
+        bends_at + bend_count * V7_BEND_BYTES
+    };
     let flags_at = counts_at + count;
     let sizes_at = flags_at + count;
     let heads_at = sizes_at + count;
@@ -351,15 +409,15 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
                 brick: brick(u32_at(bytes, column(1, i))),
                 side: flags & 3,
                 at: f32_at(column(7, i)),
-                x: f32_at(column(3, i)),
-                y: f32_at(column(4, i)),
+                x: place(0, i),
+                y: place(1, i),
             },
             end: ArrowEnd {
                 brick: brick(u32_at(bytes, column(2, i))),
                 side: (flags >> 2) & 3,
                 at: f32_at(column(8, i)),
-                x: f32_at(column(5, i)),
-                y: f32_at(column(6, i)),
+                x: place(2, i),
+                y: place(3, i),
             },
             width: if flags & 16 != 0 {
                 ARROW_THICK
@@ -370,9 +428,7 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
             start_head,
             end_head,
             route,
-            bends: (0..bends * 2)
-                .map(|k| f32_at(bends_at + (bend * 2 + k) * 4))
-                .collect(),
+            bends: (0..bends * 2).map(|k| bend_at(bend * 2 + k)).collect(),
             text: text.to_owned(),
             text_size: bytes[sizes_at + i] & 3,
             label_at: f32_at(column(9, i)),
@@ -400,17 +456,35 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
     Ok((ids, arrows))
 }
 
+// The first byte of a bends' blob of float64 pairs: such a blob is one byte longer than a
+// multiple of 8, where one of float32 pairs, written before the insides, is a multiple of 8
+const WIDE_BENDS: u8 = 8;
+
 /// bends_to_blob, bends_from_blob
 ///
-/// Usage:  an arrow's bends as SQLite stores them: float32 pairs, little-endian.
+/// Usage:  an arrow's bends as SQLite stores them: WIDE_BENDS then float64 pairs, little-endian,
+/// so a bend of an inside's region, past 2^30, keeps its 1/32 step (docs/specs/insides.md); empty
+/// for none. A blob of float32 pairs, as they were written before, is still read.
 pub fn bends_to_blob(bends: &[f64]) -> Vec<u8> {
-    bends
-        .iter()
-        .flat_map(|&v| (v as f32).to_le_bytes())
+    if bends.is_empty() {
+        return Vec::new();
+    }
+
+    std::iter::once(WIDE_BENDS)
+        .chain(bends.iter().flat_map(|&v| v.to_le_bytes()))
         .collect()
 }
 
 pub fn bends_from_blob(blob: &[u8]) -> Vec<f64> {
+    if blob.len() % 8 == 1 && blob[0] == WIDE_BENDS {
+        return blob[1..]
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|b| f64::from_le_bytes(*b))
+            .collect();
+    }
+
     blob.as_chunks::<4>()
         .0
         .iter()
@@ -466,18 +540,98 @@ mod tests {
         let arrows = vec![arrow(vec![]), arrow(vec![100.0, -3.0, 100.0, 20.0])];
         let bytes = encode_arrows(&[1, 7], &arrows).unwrap();
         // The groups on the next multiple of 4: three offsets, then two groups an arrow
-        let texts_end = 16 + 2 * 48 + 4 + 2 * 8 + 2 * "Requête".len();
+        let texts_end = 16 + 2 * 64 + 4 + 2 * 16 + 2 * "Requête".len();
         assert_eq!(bytes.len(), texts_end.div_ceil(4) * 4 + 3 * 4 + 4 * 4);
         assert_eq!(decode_arrows(&bytes).unwrap(), (vec![1, 7], arrows));
+    }
+
+    // One arrow of no bend as version 7 laid it out: ten columns of 4 bytes, the offsets, the
+    // bend counts, flags, styles and heads, the text; `groups` false cuts it back to version 5
+    fn version_7(arrow: &ArrowFields, groups: bool) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(ARROWS_MAGIC);
+        out.extend_from_slice(&7u32.to_le_bytes());
+        out.extend_from_slice(&1u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        for value in [
+            1u32,
+            arrow.start.brick.unwrap_or(0) as u32,
+            arrow.end.brick.unwrap_or(0) as u32,
+        ] {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        for value in [
+            arrow.start.x,
+            arrow.start.y,
+            arrow.end.x,
+            arrow.end.y,
+            arrow.start.at,
+            arrow.end.at,
+            arrow.label_at,
+        ] {
+            out.extend_from_slice(&(value as f32).to_le_bytes());
+        }
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&(arrow.text.len() as u32).to_le_bytes());
+        out.extend_from_slice(&[
+            0,
+            (arrow.start.side & 3)
+                | ((arrow.end.side & 3) << 2)
+                | 16
+                | 32
+                | ((arrow.route & 3) << 6),
+            (arrow.text_size & 3) | ((arrow.color & 7) << 2) | (u8::from(arrow.locked) << 5),
+            (arrow.start_head & 15) | ((arrow.end_head & 15) << 4),
+        ]);
+        out.extend_from_slice(arrow.text.as_bytes());
+
+        if groups {
+            out.resize(out.len().div_ceil(4) * 4, 0);
+            for value in [0u32, arrow.groups.len() as u32]
+                .into_iter()
+                .chain(arrow.groups.iter().copied())
+            {
+                out.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+
+        out
+    }
+
+    #[test]
+    fn reads_a_version_7_snapshot_widened() {
+        let arrows = vec![arrow(vec![])];
+        assert_eq!(
+            decode_arrows(&version_7(&arrows[0], true)).unwrap(),
+            (vec![1], arrows)
+        );
+    }
+
+    #[test]
+    fn keeps_the_places_of_an_arrow_in_an_inside_to_the_step() {
+        let far = 1_073_741_824.0 + 2_097_152.0;
+        let mut inside = arrow(vec![far + 7.03125, far + 9.0]);
+        inside.start.x = far + 0.03125;
+        inside.end.y = far - 0.5;
+        let bytes = encode_arrows(&[5], std::slice::from_ref(&inside)).unwrap();
+        assert_eq!(
+            decode_arrows(&bytes).unwrap(),
+            (vec![5], vec![inside.clone()])
+        );
+        assert_eq!(bends_from_blob(&bends_to_blob(&inside.bends)), inside.bends);
+        // A blob of float32 pairs, as written before
+        let narrow: Vec<u8> = [100.5f32, -3.0]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        assert_eq!(bends_from_blob(&narrow), vec![100.5, -3.0]);
     }
 
     #[test]
     fn reads_a_version_4_snapshot_as_arrow_heads_on_an_elbow() {
         // Version 5's bytes (version 6's without the groups) without the heads column, the
         // flags' bits 6–7 a head at each end
-        let arrows = vec![arrow(vec![])];
-        let encoded = encode_arrows(&[1], &arrows).unwrap();
-        let bytes = &encoded[..16 + 48 + 4 + "Requête".len()];
+        let bytes = version_7(&arrow(vec![]), false);
         let heads_at = 16 + 10 * 4 + 2 * 4 + 1 + 1 + 1;
         let mut old = bytes[..heads_at].to_vec();
         old.extend_from_slice(&bytes[heads_at + 1..]);
@@ -494,7 +648,7 @@ mod tests {
     fn reads_a_version_5_snapshot_as_arrows_in_no_group() {
         let arrows = vec![arrow(vec![])];
         let encoded = encode_arrows(&[1], &arrows).unwrap();
-        let mut old = encoded[..16 + 48 + 4 + "Requête".len()].to_vec();
+        let mut old = version_7(&arrows[0], false);
         old[4..8].copy_from_slice(&5u32.to_le_bytes());
         let (_, read) = decode_arrows(&old).unwrap();
         assert!(read[0].groups.is_empty());

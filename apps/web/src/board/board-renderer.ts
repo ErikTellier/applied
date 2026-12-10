@@ -11,13 +11,25 @@
 // renderer draws the stage itself, as a game's loop does. The live layer (docs/specs/live-layer.md)
 // draws the bricks changed since the last bake over the chunks, their baked copies hidden; every
 // 2 s while the page is visible the description is asked again, bringing the other pages'
-// changes and the chunks baked again, swapped in as they arrive.
-import { SHAPE_FRAME, SHAPE_STROKE, TEXT_SIZES } from '@applied/contracts/brick';
+// changes and the chunks baked again, swapped in as they arrive. A frame may be drawn in several
+// passes (docs/specs/insides.md): the levels around an inside the view is in, the view's own, then
+// the insides of the compact frames large enough on the screen, each cut to its frame's box, a
+// veil of the frame's fill over an inside still fading in; the selection's overlay over all.
+import {
+  BRICK_FILLS,
+  INSIDE_PAD,
+  INSIDE_SIDE,
+  insideOrigin,
+  SHAPE_FRAME,
+  SHAPE_STROKE,
+  TEXT_SIZES,
+} from '@applied/contracts/brick';
 import { STROKE_HIGHLIGHTER } from '@applied/contracts/stroke';
 import type { BrickFields } from '@applied/contracts/change';
 import { BOARD_BACKGROUND, CHUNK_SIZE } from '@applied/contracts/chunk';
 import {
   Container,
+  Text,
   RenderTexture,
   Sprite,
   Texture,
@@ -100,6 +112,7 @@ import { HtmlTexts, type TextsMode } from './html-texts.js';
 import { TextEditor } from './text-editor.js';
 import { readable, type Measure } from './text-layout.js';
 import { unturned } from './rotation.js';
+import { InsideTable, planPasses, type InsideMark, type InsidePass } from './insides.js';
 
 /** How often an open page asks for the board's description again, in ms. */
 export const SYNC_EVERY_MS = 2_000;
@@ -189,6 +202,32 @@ export class BoardRenderer {
   private ready = false;
   private observer: ResizeObserver | undefined;
   private readonly stage = new Container();
+  // Drawn over every pass: the selection's overlay; and over a pass, its frames' veils and counts
+  private readonly topStage = new Container();
+  private readonly marksStage = new Container();
+  // A sprite of the white texture a veil, tinted with its frame's fill; kept from frame to frame
+  private readonly veils: Sprite[] = [];
+  private readonly counts = new Map<number, Text>();
+  // The frames with an inside the page holds, built again when the bricks change
+  readonly insides = new InsideTable();
+  private insidesChunks = -1;
+  private insidesFrameEdits = -1;
+  // The views of the insides drawn in the last frame, whose chunks are asked for first
+  private passRects: readonly Rect[] = NO_RECTS;
+  private readonly onePassOf: InsidePass = {
+    view: { centerX: 0, centerY: 0, scale: 1 },
+    space: 0,
+    clip: undefined,
+    fade: 1,
+    main: true,
+  };
+  private readonly onePass: { passes: InsidePass[]; marks: InsideMark[] } = {
+    passes: [this.onePassOf],
+    marks: [],
+  };
+  // How many bricks each inside holds, from the description's chunks
+  private insideCounts = new Map<number, number>();
+  private insideCountsOf: BoardDescription | undefined;
   private readonly tileLayer = new Container();
   private readonly squareLayer = new Container();
   private readonly texts = new BoardTexts();
@@ -497,6 +536,8 @@ export class BoardRenderer {
     this.icons.destroy();
     this.uploads.destroy();
     this.stage.destroy({ children: true, texture: true, textureSource: true });
+    this.topStage.destroy({ children: true });
+    this.marksStage.destroy({ children: true });
     this.gl.destroy({ removeView: true });
   }
 
@@ -530,8 +571,9 @@ export class BoardRenderer {
       this.texts.layer,
       (this.arrowsMesh = createArrowsMesh(this.editor.arrows.instances, 0)),
       (this.arrowLabels = new ArrowLabels(createGlyphsKit())).layer,
-      this.overlay.layer,
     );
+    this.stage.addChild(this.overlay.layer);
+
     // Over the canvas, under the text field and the cards
     this.htmlTexts = new HtmlTexts(this.host, this.gl.canvas.nextSibling);
     this.textEditor = new TextEditor(
@@ -892,22 +934,127 @@ export class BoardRenderer {
     });
   }
 
-  // Uploads the arrived chunks the budget allows, places and shows what the level of detail asks for, asks
-  // for more chunks, renders
+  // Uploads the arrived chunks the budget allows, draws each pass the insides ask for (the view's
+  // own alone when it shows no compact frame), asks for more chunks, draws the overlay
   private draw(): void {
     const start = performance.now();
     const viewport = this.viewport;
-    const rect = visibleRect(this.view, viewport);
     this.uploadArrived();
     // The text being written is the field's, not drawn
     this.live.edited = this.selection.editing;
-    const work = frameWork(
-      rect,
-      this.view.scale,
-      this.board.bounds,
-      this.board.chunks,
-      this.loaded,
+    this.refreshInsides();
+    const main = this.view;
+    // A board with no compact frame draws one pass, planned once (no allocation a frame)
+    let plan = this.onePass;
+
+    if (this.insides.size > 0) {
+      plan = planPasses(main, viewport, this.insides);
+    } else {
+      this.onePassOf.view = main;
+    }
+    const context = this.gl.gl;
+    const resolution = this.gl.resolution;
+    let more = false;
+    let drawCalls = 0;
+    this.passRects =
+      plan.passes.length === 1
+        ? NO_RECTS
+        : plan.passes.filter((pass) => !pass.main).map((pass) => visibleRect(pass.view, viewport));
+    // The selection's overlay over all: in the stage when it is drawn once, as before the insides
+    // (one render a frame); rendered after the passes when there are several
+    this.overlay.update(
+      this.selection,
+      this.editor,
+      main,
+      viewport,
+      this.creation.drawing ?? this.connectDrop,
+      this.arrowCreation.target,
+      this.ghostOf(),
     );
+    this.selection.drawnVersion = this.selection.version;
+    this.textEditor?.update(main, viewport);
+    const single = plan.passes.length === 1 && plan.marks.length === 0;
+    const overlayHome = single ? this.stage : this.topStage;
+
+    if (this.overlay.layer.parent !== overlayHome) {
+      overlayHome.addChild(this.overlay.layer);
+    }
+
+    let index = -1;
+
+    for (const pass of plan.passes) {
+      index += 1;
+      this.view = pass.view;
+      const drawn = this.placePass(viewport, pass, index === 0);
+      more ||= drawn.more;
+      drawCalls += drawn.calls;
+
+      if (pass.clip) {
+        context.enable(context.SCISSOR_TEST);
+        context.scissor(
+          Math.floor(pass.clip.x * resolution),
+          Math.floor((viewport.height - pass.clip.y - pass.clip.height) * resolution),
+          Math.ceil(pass.clip.width * resolution),
+          Math.ceil(pass.clip.height * resolution),
+        );
+      }
+
+      // Each pass ranks its own bricks: the depths of the one under it are forgotten in its box
+      if (index > 0) {
+        clearDepth(context);
+      }
+
+      this.gl.render({ container: this.stage, clear: index === 0 });
+      const marks =
+        plan.marks.length === 0 ? plan.marks : plan.marks.filter((mark) => mark.after === index);
+
+      if (marks.length > 0) {
+        this.drawMarks(marks);
+        this.gl.render({ container: this.marksStage, clear: false });
+      }
+
+      context.disable(context.SCISSOR_TEST);
+    }
+
+    this.view = main;
+    this.stats.drawCalls = drawCalls;
+    this.stats.liveBricks = this.editor.live;
+    this.stats.pendingChanges = this.editor.pending;
+    this.stats.gridAlpha = this.grid?.alpha ?? 0;
+    this.askChunks();
+    this.stats.waitingChunks = this.pending.length + this.inFlight + this.arrived.length;
+
+    if (!single) {
+      this.gl.render({ container: this.topStage, clear: false });
+    }
+
+    this.markProgress();
+    this.stats.drawAt = performance.now();
+    this.stats.drawMs = this.stats.drawAt - start;
+
+    // Arrows left to route (a chunk arrived after this frame's routing, or around the bricks
+    // beyond this frame's budget) drawn at the next one
+    if (this.arrived.length > 0 || more || this.editor.arrows.working) {
+      this.requestFrame();
+    }
+  }
+
+  // One pass placed with this.view: the tiles and chunks its level of detail asks for, the live
+  // bricks, pictures, icons, arrows and texts. The view's own pass does the work of the frame
+  // (the live layer sent, the arrows routed, the browser's texts); a pass in an inside draws its
+  // chunks at any zoom, as an inside has no tiles, its texts by the GPU and no labels, pictures or
+  // icons (their layers are placed from the live layer's origin, the view's own). Returns whether
+  // more is to draw at the next frame, and the draw calls
+  private placePass(
+    viewport: Viewport,
+    pass: InsidePass,
+    first: boolean,
+  ): { more: boolean; calls: number } {
+    const rect = visibleRect(this.view, viewport);
+    const inside = pass.space !== 0;
+    // An inside's chunks are drawn at any zoom: it has no tiles
+    const scale = inside ? Math.max(this.view.scale, SQUARES_MIN_SCALE) : this.view.scale;
+    const work = frameWork(rect, scale, this.board.bounds, this.board.chunks, this.loaded);
 
     for (const sprite of this.tiles.values()) {
       sprite.visible = false;
@@ -949,58 +1096,71 @@ export class BoardRenderer {
       }
     }
 
-    const gridShown = this.grid?.update(this.view, viewport) ?? false;
-    const liveShown = this.drawLive(viewport);
-    const liveStrokesShown = this.drawLiveStrokes(viewport);
-    const imageDraws = this.images.update(
-      this.view.scale >= SQUARES_MIN_SCALE ? work.squares : [],
-      this.live,
-      rect,
-      this.view.scale,
-      this.gl.resolution,
-      { x: this.view.centerX, y: this.view.centerY },
-    );
-    this.placeAt(this.images.layer, this.live.origin.x, this.live.origin.y, viewport, 1);
-    this.stats.imageBytes = this.images.textureBytes;
-    this.stats.imagesTextured = this.images.texturedDrawn;
-    const iconDraws = this.icons.update(
-      this.view.scale >= SQUARES_MIN_SCALE ? work.squares : [],
-      this.live,
-      rect,
-      this.view.scale,
-      this.gl.resolution,
-    );
-    this.placeAt(this.icons.layer, this.live.origin.x, this.live.origin.y, viewport, 1);
-    this.stats.iconsDrawn = this.icons.drawn;
-    this.stats.iconCells = this.icons.cells;
-    const arrowsShown = this.drawArrows(viewport);
+    const gridShown = first ? (this.grid?.update(this.view, viewport) ?? false) : false;
+
+    if (!first && this.grid) {
+      this.grid.mesh.visible = false;
+    }
+
+    const liveShown = pass.main ? this.drawLive(viewport) : this.placeLive(viewport);
+    const liveStrokesShown = pass.main
+      ? this.drawLiveStrokes(viewport)
+      : this.placeLiveStrokes(viewport);
+    const squares = scale >= SQUARES_MIN_SCALE ? work.squares : [];
+    let imageDraws = 0;
+    let iconDraws = 0;
+
+    if (pass.main) {
+      imageDraws = this.images.update(
+        squares,
+        this.live,
+        rect,
+        this.view.scale,
+        this.gl.resolution,
+        { x: this.view.centerX, y: this.view.centerY },
+      );
+      this.placeAt(this.images.layer, this.live.origin.x, this.live.origin.y, viewport, 1);
+      this.stats.imageBytes = this.images.textureBytes;
+      this.stats.imagesTextured = this.images.texturedDrawn;
+      iconDraws = this.icons.update(squares, this.live, rect, this.view.scale, this.gl.resolution);
+      this.placeAt(this.icons.layer, this.live.origin.x, this.live.origin.y, viewport, 1);
+      this.stats.iconsDrawn = this.icons.drawn;
+      this.stats.iconCells = this.icons.cells;
+    } else {
+      this.images.layer.visible = false;
+      this.icons.layer.visible = false;
+    }
+
+    const arrowsShown = pass.main ? this.drawArrows(viewport) : this.placeArrows(viewport);
 
     if (!this.fontAsked && (this.texts.wanted(this.view.scale) || this.selection.editing)) {
       this.fontAsked = true;
       this.askFont();
     }
 
-    // The browser draws the texts while they can be read (docs/specs/html-texts.md); the GPU's
-    // are then neither built nor shown, a drag of 1 000 bricks laying none out
-    const textsMode =
-      this.htmlTexts?.update({
-        view: this.view,
-        viewport,
-        source: this.live,
-        edited: this.selection.editing,
-        measure: this.brickFont?.measure,
-        version: `${String(this.live.edits)}|${String(this.chunksVersion)}|${String(
-          this.editor.arrows.labelEdits,
-        )}`,
-        labels: this.view.scale >= SQUARES_MIN_SCALE ? this.editor.arrows : undefined,
-      }) ?? 'gpu';
+    // The browser draws the view's texts while they can be read (docs/specs/html-texts.md); the
+    // GPU's are then neither built nor shown, a drag of 1 000 bricks laying none out. An inside's
+    // are the GPU's
+    const textsMode: TextsMode = pass.main
+      ? (this.htmlTexts?.update({
+          view: this.view,
+          viewport,
+          source: this.live,
+          edited: this.selection.editing,
+          measure: this.brickFont?.measure,
+          version: `${String(this.live.edits)}|${String(this.chunksVersion)}|${String(
+            this.editor.arrows.labelEdits,
+          )}`,
+          labels: this.view.scale >= SQUARES_MIN_SCALE ? this.editor.arrows : undefined,
+        }) ?? 'gpu')
+      : 'gpu';
     const gpuTexts = textsMode === 'gpu';
 
-    if (this.uploads.count > 0) {
+    if (pass.main && this.uploads.count > 0) {
       this.uploads.place(this.view, viewport);
     }
     const labelsShown =
-      gpuTexts && this.view.scale >= SQUARES_MIN_SCALE && this.arrowLabels
+      pass.main && gpuTexts && this.view.scale >= SQUARES_MIN_SCALE && this.arrowLabels
         ? this.arrowLabels.update(
             this.editor.arrows,
             rect,
@@ -1021,56 +1181,195 @@ export class BoardRenderer {
           this.place(container, cx, cy, viewport, 1);
         })
       : { drawn: 0, pending: false };
+    const liveTexts =
+      gpuTexts && pass.main
+        ? this.texts.updateLive(this.live, this.view.scale, (container, x, y) => {
+            this.placeAt(container, x, y, viewport, 1);
+          })
+        : 0;
 
-    this.stats.mode = this.view.scale < SQUARES_MIN_SCALE ? 'tiles' : 'squares';
-    this.stats.drawnTiles = drawnTiles;
-    this.stats.drawnSquares = drawnSquares;
-    const liveTexts = gpuTexts
-      ? this.texts.updateLive(this.live, this.view.scale, (container, x, y) => {
-          this.placeAt(container, x, y, viewport, 1);
-        })
-      : 0;
-
-    this.stats.textsMode = textsMode;
-    this.stats.htmlTexts = this.htmlTexts?.count ?? 0;
-    this.stats.drawnTexts = texts.drawn + liveTexts;
-    this.stats.drawCalls =
-      (gridShown ? 1 : 0) +
-      (drawnTiles > 0 ? 1 : 0) +
-      work.squares.length +
-      strokeDraws +
-      liveStrokesShown +
-      imageDraws +
-      iconDraws +
-      (liveShown ? 1 : 0) +
-      (arrowsShown ? 1 : 0) +
-      (labelsShown > 0 ? 1 : 0);
-    this.stats.liveBricks = this.editor.live;
-    this.stats.pendingChanges = this.editor.pending;
-    this.stats.gridAlpha = this.grid?.alpha ?? 0;
-    this.askChunks();
-    this.stats.waitingChunks = this.pending.length + this.inFlight + this.arrived.length;
-    this.overlay.update(
-      this.selection,
-      this.editor,
-      this.view,
-      viewport,
-      this.creation.drawing ?? this.connectDrop,
-      this.arrowCreation.target,
-      this.ghostOf(),
-    );
-    this.selection.drawnVersion = this.selection.version;
-    this.textEditor?.update(this.view, viewport);
-    this.gl.render(this.stage);
-    this.markProgress();
-    this.stats.drawAt = performance.now();
-    this.stats.drawMs = this.stats.drawAt - start;
-
-    // Arrows left to route (a chunk arrived after this frame's routing, or around the bricks
-    // beyond this frame's budget) drawn at the next one
-    if (this.arrived.length > 0 || texts.pending || this.editor.arrows.working) {
-      this.requestFrame();
+    if (pass.main) {
+      this.stats.mode = this.view.scale < SQUARES_MIN_SCALE ? 'tiles' : 'squares';
+      this.stats.drawnTiles = drawnTiles;
+      this.stats.drawnSquares = drawnSquares;
+      this.stats.textsMode = textsMode;
+      this.stats.htmlTexts = this.htmlTexts?.count ?? 0;
+      this.stats.drawnTexts = texts.drawn + liveTexts;
     }
+
+    return {
+      more: texts.pending,
+      calls:
+        (gridShown ? 1 : 0) +
+        (drawnTiles > 0 ? 1 : 0) +
+        work.squares.length +
+        strokeDraws +
+        liveStrokesShown +
+        imageDraws +
+        iconDraws +
+        (liveShown ? 1 : 0) +
+        (arrowsShown ? 1 : 0) +
+        (labelsShown > 0 ? 1 : 0),
+    };
+  }
+
+  // The table of insides made again when the frames the page holds may have changed: a chunk
+  // arrived or left, or a frame was edited; compared as numbers, nothing made a frame
+  private refreshInsides(): void {
+    if (
+      this.chunksVersion !== this.insidesChunks ||
+      this.live.frameEdits !== this.insidesFrameEdits
+    ) {
+      this.insidesChunks = this.chunksVersion;
+      this.insidesFrameEdits = this.live.frameEdits;
+      this.insides.rebuild(this.live.insideFrames());
+    }
+  }
+
+  // The live bricks placed in a pass other than the view's: as the view's pass left them
+  private placeLive(viewport: Viewport): boolean {
+    if (!this.liveMesh) {
+      return false;
+    }
+
+    this.placeAt(this.liveMesh, this.live.origin.x, this.live.origin.y, viewport, 1);
+    return this.live.count > 0;
+  }
+
+  private placeLiveStrokes(viewport: Viewport): number {
+    let draws = 0;
+
+    for (const mesh of this.liveStrokes) {
+      this.placeAt(mesh, this.live.origin.x, this.live.origin.y, viewport, 1);
+      draws += mesh.renderable ? 1 : 0;
+    }
+
+    return draws;
+  }
+
+  // The arrows placed in a pass other than the view's: their mesh's origin moved to the chunk at
+  // the pass's centre, which each instance's own chunk is drawn from, so they stay precise far
+  // out on the board; routed by the view's pass alone
+  private placeArrows(viewport: Viewport): boolean {
+    const mesh = this.arrowsMesh;
+
+    if (!mesh) {
+      return false;
+    }
+
+    const x = Math.floor(this.view.centerX / CHUNK_SIZE) * CHUNK_SIZE;
+    const y = Math.floor(this.view.centerY / CHUNK_SIZE) * CHUNK_SIZE;
+    this.placeAt(mesh, x, y, viewport, 1);
+    setArrowsOrigin(mesh, x, y);
+    mesh.visible = this.editor.arrows.used > 0;
+    return mesh.visible;
+  }
+
+  // The veils and counts over the frames whose inside does not show whole: the frame's fill over
+  // its inside as it fades in, and how many bricks it holds while it is not read
+  private drawMarks(marks: InsideMark[]): void {
+    const used = new Set<number>();
+    let veiled = 0;
+
+    for (const mark of marks) {
+      const { rect, fade, entry } = mark;
+
+      if (fade > 0) {
+        let veil = this.veils[veiled];
+
+        if (!veil) {
+          veil = new Sprite(Texture.WHITE);
+          this.veils.push(veil);
+          this.marksStage.addChildAt(veil, 0);
+        }
+
+        veiled += 1;
+        veil.position.set(rect.x + 1, rect.y + 1);
+        veil.width = Math.max(rect.width - 2, 0);
+        veil.height = Math.max(rect.height - 2, 0);
+        veil.tint = BRICK_FILLS[entry.fill] ?? 0xffffff;
+        veil.alpha = 1 - fade;
+        veil.visible = true;
+      }
+
+      const size = Math.min(rect.height * 0.14, rect.width * 0.08, 16);
+
+      if (size < 8 || fade >= 1) {
+        continue;
+      }
+
+      let text = this.counts.get(entry.id);
+
+      if (!text) {
+        text = new Text({
+          text: '',
+          style: { fontFamily: 'Inter, system-ui, sans-serif', fontSize: 16, fill: 0x5c6370 },
+          resolution: this.gl.resolution * 2,
+        });
+        text.anchor.set(0.5);
+        this.counts.set(entry.id, text);
+        this.marksStage.addChild(text);
+      }
+
+      const count = this.insideCount(entry.id);
+      const label = `${String(count)} inside`;
+
+      if (text.text !== label) {
+        text.text = label;
+      }
+
+      text.scale.set(size / 16);
+      text.position.set(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      text.alpha = 1 - fade;
+      text.visible = true;
+      used.add(entry.id);
+    }
+
+    for (const [id, text] of this.counts) {
+      text.visible = used.has(id);
+    }
+
+    for (let i = veiled; i < this.veils.length; i += 1) {
+      const veil = this.veils[i];
+
+      if (veil) {
+        veil.visible = false;
+      }
+    }
+  }
+
+  // How many bricks an inside holds: the counts of the description's chunks in its region
+  private insideCount(id: number): number {
+    if (this.insideCountsOf !== this.board) {
+      this.insideCountsOf = this.board;
+      this.insideCounts = new Map();
+    }
+
+    const known = this.insideCounts.get(id);
+
+    if (known !== undefined) {
+      return known;
+    }
+
+    const origin = insideOrigin(id);
+    const minX = Math.floor((origin.x - INSIDE_PAD) / CHUNK_SIZE);
+    const minY = Math.floor((origin.y - INSIDE_PAD) / CHUNK_SIZE);
+    const side = INSIDE_SIDE / CHUNK_SIZE;
+    let count = 0;
+
+    for (const chunk of this.board.chunks) {
+      if (
+        chunk.cx >= minX &&
+        chunk.cx < minX + side &&
+        chunk.cy >= minY &&
+        chunk.cy < minY + side
+      ) {
+        count += chunk.count;
+      }
+    }
+
+    this.insideCounts.set(id, count);
+    return count;
   }
 
   // The live layer: its origin at the view's centre's chunk, the chunks it hid or showed a brick
@@ -1347,7 +1646,12 @@ export class BoardRenderer {
 
   // Asks the worker for the next chunks, as many as the queue leaves room for
   private askChunks(): void {
-    const next = nextChunks(this.pending, this.inFlight, visibleRect(this.view, this.viewport));
+    const seen = visibleRect(this.view, this.viewport);
+    const next = nextChunks(
+      this.pending,
+      this.inFlight,
+      this.passRects.length === 0 ? seen : [seen, ...this.passRects],
+    );
 
     if (next.length === 0) {
       return;
@@ -1464,6 +1768,7 @@ export class BoardRenderer {
         groups: next.chunk.groups,
         images: next.chunk.images,
         icons: next.chunk.icons,
+        insides: next.chunk.insides,
       });
       // The arrows anchored to its bricks routed from them
       this.editor.arrows.bricksArrived(next.place.cx, next.place.cy, ids, instances);
@@ -1504,6 +1809,17 @@ export class BoardRenderer {
     this.onResize(this.viewport);
     this.requestFrame();
   }
+}
+
+const NO_RECTS: readonly Rect[] = [];
+
+// The depth buffer cleared where the scissor allows, its write mask put back as PixiJS left it
+// (its state cache would otherwise disagree with the context)
+function clearDepth(context: WebGL2RenderingContext): void {
+  const mask = context.getParameter(context.DEPTH_WRITEMASK) as boolean;
+  context.depthMask(true);
+  context.clear(context.DEPTH_BUFFER_BIT);
+  context.depthMask(mask);
 }
 
 /**

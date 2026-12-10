@@ -432,7 +432,7 @@ fn takes_a_locked_brick_s_fields_sent_whole_when_only_its_lock_changes() {
                 "angle": angle_of(b.angle[i]), "locked": locked,
             } }])
         };
-        let x = f64::from(b.x[i]);
+        let x = b.x[i];
 
         assert_eq!(
             post_changes(&app, &at, whole(true, x)).await.status,

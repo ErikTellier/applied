@@ -17,13 +17,16 @@
 import { MIN_ICON_SIDE, SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE } from '@applied/contracts/brick';
 import {
   MAX_BRICK_SIDE,
+  MAX_INSIDE_SCALE,
+  MIN_INSIDE_SCALE,
   MAX_TEXT_LENGTH,
   MIN_BRICK_SIDE,
   MIN_TEXT_SIDE,
   SHAPE_FRAME,
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
-import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
+import type { BrickFields } from '@applied/contracts/change';
+import { extentAt } from './insides.js';
 import {
   curveMiddle,
   dragSegment,
@@ -193,8 +196,6 @@ export const ARROW_STEP = 1;
 export const ARROW_STEP_SHIFT = 10;
 
 // The farthest a brick's corner may lie (the change's limits)
-const MIN_CORNER = -BOARD_EXTENT;
-const MAX_CORNER = BOARD_EXTENT - MAX_BRICK_SIDE;
 
 /**
  * Handle
@@ -436,6 +437,11 @@ export class Selection {
   connectSide = -1;
   /** Carries out a quick connect (the engine); without it, no handles. */
   connector: QuickConnector | undefined;
+  /**
+   * Gives a frame an inside (docs/specs/insides.md): its contents moved into a region of their
+   * own, the frame then drawing them; whether it was done. Set by the engine, which reserves ids.
+   */
+  packer: ((key: string) => boolean) | undefined;
   /** Whether the handles may show: the Select tool is on (the engine sets it). */
   connectable = true;
   /** The free text and the arrow a quick connect just made: the text closed empty, both go. */
@@ -886,6 +892,7 @@ export class Selection {
         gesture.lines,
         reach,
         gesture.angle,
+        input.alt === true,
       );
     } else {
       gesture.to = input.board;
@@ -1675,11 +1682,13 @@ export class Selection {
     let maxDy = Infinity;
     const bricks = [...starts].filter(([key]) => this.editor.fieldsOf(key));
 
+    // Each brick stays in its level: the board, or the inside it is in (docs/specs/insides.md)
     for (const [, start] of bricks) {
-      minDx = Math.max(minDx, MIN_CORNER - start.x);
-      maxDx = Math.min(maxDx, MAX_CORNER - start.x);
-      minDy = Math.max(minDy, MIN_CORNER - start.y);
-      maxDy = Math.min(maxDy, MAX_CORNER - start.y);
+      const extent = extentAt(start.x, start.y);
+      minDx = Math.max(minDx, extent.minX - start.x);
+      maxDx = Math.min(maxDx, extent.maxX - start.x);
+      minDy = Math.max(minDy, extent.minY - start.y);
+      maxDy = Math.min(maxDy, extent.maxY - start.y);
     }
 
     const snap =
@@ -1975,12 +1984,25 @@ export class Selection {
     lines?: SnapLines,
     reach = -1,
     angle = 0,
+    alt = false,
   ): Guide[] {
-    const fields = this.editor.fieldsOf(key);
+    let fields = this.editor.fieldsOf(key);
 
     if (!fields) {
       this.gesture = { kind: 'none' };
       return [];
+    }
+
+    // Alt on a frame's corner scales it with what it holds (docs/specs/insides.md, item 4): its
+    // contents first moved into an inside of their own, then its inside's scale follows its width
+    if (alt && fields.shape === SHAPE_FRAME && handle.length === 2 && angle === 0) {
+      if ((fields.inside ?? 0) === 0 && this.packer?.(key)) {
+        fields = this.editor.fieldsOf(key) ?? fields;
+      }
+
+      if ((fields.inside ?? 0) > 0) {
+        return this.scaleFrame(key, fields, handle, start, dx, dy);
+      }
     }
 
     const free = fields.shape === SHAPE_TEXT;
@@ -2108,6 +2130,32 @@ export class Selection {
     const unit = unitOf(groups, this.scope);
     const members = unit === undefined ? undefined : this.editor.inGroup?.(unit);
     return members && members.length > 0 ? members : [key];
+  }
+
+  // A frame with an inside resized by a corner with Alt: its ratio kept, its inside's scale
+  // multiplied as its width, within MIN_INSIDE_SCALE and MAX_INSIDE_SCALE, so what it holds
+  // keeps its place in it
+  private scaleFrame(
+    key: string,
+    fields: BrickFields,
+    handle: Handle,
+    start: Rect,
+    dx: number,
+    dy: number,
+  ): Guide[] {
+    const next = resized(start, handle, dx, dy, true);
+    const scale = (fields.insideScale ?? 1) * (next.width / fields.width);
+    this.cursor = `${handle}-resize`;
+
+    if (scale < MIN_INSIDE_SCALE || scale > MAX_INSIDE_SCALE) {
+      return [];
+    }
+
+    this.editor.apply([
+      { op: 'update', id: target(key), fields: { ...next, insideScale: scale, handSized: true } },
+    ]);
+    this.changed();
+    return [];
   }
 
   // Where a group's resize starts from: its bricks' rectangles and its arrows, as they are now
@@ -2489,9 +2537,10 @@ export function resized(
   const south = handle.includes('s');
   const width0 = start.maxX - start.minX;
   const height0 = start.maxY - start.minY;
-  // The most each side may be: a west or north side stops at the board's extent
-  const maxWidth = Math.min(MAX_BRICK_SIDE, west ? start.maxX - MIN_CORNER : MAX_BRICK_SIDE);
-  const maxHeight = Math.min(MAX_BRICK_SIDE, north ? start.maxY - MIN_CORNER : MAX_BRICK_SIDE);
+  // The most each side may be: a west or north side stops at its level's extent
+  const extent = extentAt(start.minX, start.minY);
+  const maxWidth = Math.min(MAX_BRICK_SIDE, west ? start.maxX - extent.minX : MAX_BRICK_SIDE);
+  const maxHeight = Math.min(MAX_BRICK_SIDE, north ? start.maxY - extent.minY : MAX_BRICK_SIDE);
   let width = west ? width0 - dx : east ? width0 + dx : width0;
   let height = north ? height0 - dy : south ? height0 + dy : height0;
 

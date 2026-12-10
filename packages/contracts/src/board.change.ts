@@ -13,6 +13,12 @@ import {
   MAX_BRICK_SIDE,
   MAX_GROUP_DEPTH,
   MAX_GROUP_ID,
+  INSIDE_END_X,
+  INSIDE_END_Y,
+  INSIDE_ORIGIN,
+  MAX_INSIDE_ID,
+  MAX_INSIDE_SCALE,
+  MIN_INSIDE_SCALE,
   MAX_LABEL_TEXT_SIZE,
   MAX_ORDER,
   isIconName,
@@ -81,7 +87,12 @@ export const BRICK_STEP = CHUNK_STEP;
  * about its centre, in turns from 0 to 1, clockwise on the screen (docs/specs/rotation.md; 0 for a
  * create without one), and whether it is locked: no gesture moves, changes or deletes it
  * (docs/specs/lock.md; unlocked for a create without the flag), and an image's hash
- * (docs/specs/images.md; NO_IMAGE for any other shape, and for a create without one).
+ * (docs/specs/images.md; NO_IMAGE for any other shape, and for a create without one), and a
+ * frame's inside and its scale (docs/specs/insides.md; 0 and 1, none, for any other shape, and
+ * when absent: a literal of the page may leave them out).
+ *
+ * A place lies on the board (within BOARD_EXTENT of its origin) or in an inside's region, from
+ * INSIDE_ORIGIN to INSIDE_END_X and INSIDE_END_Y.
  */
 export interface BrickFields {
   x: number;
@@ -103,6 +114,8 @@ export interface BrickFields {
   angle: number;
   locked: boolean;
   image: string;
+  inside?: number;
+  insideScale?: number;
 }
 
 /**
@@ -121,14 +134,19 @@ export interface BrickFields {
  * has a hash, no text and no fill, never becomes another shape nor another shape an image, and no
  * other shape has a hash (docs/specs/images.md); an icon has a name of its form, no fill and no
  * border, is square and MIN_ICON_SIDE a side at least, and never becomes another shape nor another
- * shape an icon (docs/specs/icon-library.md). The text, the points, the angle and the image are
- * checked only when given (an update may leave them).
+ * shape an icon (docs/specs/icon-library.md); only a frame has an inside (docs/specs/insides.md).
+ * The text, the points, the angle, the image and the inside are checked only when given (an update
+ * may leave them).
  */
 export function brickRule(
   brick: Pick<BrickFields, 'width' | 'height' | 'fill' | 'border' | 'shape'> &
-    Partial<Pick<BrickFields, 'text' | 'points' | 'angle' | 'image'>>,
+    Partial<Pick<BrickFields, 'text' | 'points' | 'angle' | 'image' | 'inside'>>,
   was?: number,
 ): string | undefined {
+  if (brick.inside !== undefined && brick.inside !== 0 && brick.shape !== SHAPE_FRAME) {
+    return 'only a frame has an inside';
+  }
+
   const image = brick.shape === SHAPE_IMAGE;
 
   if (was !== undefined && (was === SHAPE_IMAGE) !== image) {
@@ -308,9 +326,9 @@ export class ChangeError extends Error {
 }
 
 // Each field's check: the value rounded or kept, or a ChangeError
-const FIELDS: { [K in keyof BrickFields]: (value: unknown, path: string) => BrickFields[K] } = {
-  x: (value, path) => rounded(value, path, -BOARD_EXTENT, BOARD_EXTENT - MAX_BRICK_SIDE),
-  y: (value, path) => rounded(value, path, -BOARD_EXTENT, BOARD_EXTENT - MAX_BRICK_SIDE),
+const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => BrickFields[K] } = {
+  x: (value, path) => placed(value, path, MAX_BRICK_SIDE, INSIDE_END_X),
+  y: (value, path) => placed(value, path, MAX_BRICK_SIDE, INSIDE_END_Y),
   width: (value, path) => rounded(value, path, MIN_STROKE_SIDE, MAX_BRICK_SIDE),
   height: (value, path) => rounded(value, path, MIN_STROKE_SIDE, MAX_BRICK_SIDE),
   fill: (value, path) => integer(value, path, BRICK_FILLS.length - 1),
@@ -391,6 +409,23 @@ const FIELDS: { [K in keyof BrickFields]: (value: unknown, path: string) => Bric
     }
 
     return value;
+  },
+  inside: (value, path) => integer(value, path, MAX_INSIDE_ID),
+  insideScale: (value, path) => {
+    if (
+      typeof value !== 'number' ||
+      !Number.isFinite(value) ||
+      value < MIN_INSIDE_SCALE ||
+      value > MAX_INSIDE_SCALE
+    ) {
+      throw new ChangeError(
+        path,
+        `not a scale from ${String(MIN_INSIDE_SCALE)} to ${String(MAX_INSIDE_SCALE)}`,
+      );
+    }
+
+    // Kept to a float32, as a chunk holds it
+    return Math.fround(value);
   },
 };
 
@@ -532,6 +567,12 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
       // A create without an image is not one (images.md)
       if (all && name === 'image') {
         fields.image = NO_IMAGE;
+        continue;
+      }
+
+      // A create without an inside has none, at scale 1: the fields stay absent, so the batches
+      // of the page before insides read as they did (insides.md)
+      if (name === 'inside' || name === 'insideScale') {
         continue;
       }
 
@@ -795,7 +836,7 @@ export function parseArrowFields(
         }
 
         fields.bends = received.map((place: unknown, k) =>
-          rounded(place, `${at}.${String(k)}`, -BOARD_EXTENT, BOARD_EXTENT),
+          placed(place, `${at}.${String(k)}`, 0, k % 2 === 0 ? INSIDE_END_X : INSIDE_END_Y),
         );
         break;
     }
@@ -837,8 +878,8 @@ function parseEnd(value: unknown, path: string): ArrowEnd<number | string | null
           : brickId(brick, `${path}.brick`),
     side: integer(value.side, `${path}.side`, SIDE_W),
     at,
-    x: rounded(value.x, `${path}.x`, -BOARD_EXTENT, BOARD_EXTENT),
-    y: rounded(value.y, `${path}.y`, -BOARD_EXTENT, BOARD_EXTENT),
+    x: placed(value.x, `${path}.x`, 0, INSIDE_END_X),
+    y: placed(value.y, `${path}.y`, 0, INSIDE_END_Y),
   };
 }
 
@@ -876,6 +917,29 @@ function rounded(value: unknown, path: string, min: number, max: number): number
 
   if (result < min || result > max) {
     throw new ChangeError(path, `not within ${String(min)} and ${String(max)}`);
+  }
+
+  return result;
+}
+
+// A coordinate rounded to BRICK_STEP, on the board (within BOARD_EXTENT, less `reach`: a brick's
+// side) or in the insides' regions (from INSIDE_ORIGIN to `end`, less `reach`;
+// docs/specs/insides.md)
+function placed(value: unknown, path: string, reach: number, end: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new ChangeError(path, 'not a number');
+  }
+
+  const result = Math.round(value / BRICK_STEP) * BRICK_STEP;
+
+  if (
+    (result < -BOARD_EXTENT || result > BOARD_EXTENT - reach) &&
+    (result < INSIDE_ORIGIN || result > end - reach)
+  ) {
+    throw new ChangeError(
+      path,
+      `not within ${String(-BOARD_EXTENT)} and ${String(BOARD_EXTENT - reach)}, nor in an inside`,
+    );
   }
 
   return result;

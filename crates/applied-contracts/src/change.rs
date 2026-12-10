@@ -9,9 +9,10 @@ use crate::arrow::{
     HEAD_NONE, LABEL_MIDDLE, MAX_BENDS, ROUTE_ELBOW, ROUTES, SIDE_W,
 };
 use crate::brick::{
-    BORDER_THICK, BRICK_COLORS, BRICK_FILLS, MAX_ALIGN, MAX_BRICK_SIDE, MAX_GROUP_DEPTH,
-    MAX_GROUP_ID, MAX_LABEL_TEXT_SIZE, MAX_ORDER, MAX_SHAPE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE,
-    MIN_ICON_SIDE, MIN_STROKE_SIDE, MIN_TEXT_SIDE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE,
+    BORDER_THICK, BRICK_COLORS, BRICK_FILLS, INSIDE_END_X, INSIDE_END_Y, INSIDE_ORIGIN, MAX_ALIGN,
+    MAX_BRICK_SIDE, MAX_GROUP_DEPTH, MAX_GROUP_ID, MAX_INSIDE_ID, MAX_INSIDE_SCALE,
+    MAX_LABEL_TEXT_SIZE, MAX_ORDER, MAX_SHAPE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE, MIN_ICON_SIDE,
+    MIN_INSIDE_SCALE, MIN_STROKE_SIDE, MIN_TEXT_SIDE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE,
     SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of, angle_step, group_rule,
     is_icon_name, is_image_hash,
 };
@@ -32,7 +33,10 @@ pub const MAX_BATCH: usize = 500;
 /// its order (docs/specs/stacking-order.md), None for a create without one, which goes on top;
 /// the groups holding it, from the outermost to the innermost (docs/specs/groups.md); how far it
 /// is turned about its centre, in turns from 0 to 1, clockwise on the screen
-/// (docs/specs/rotation.md).
+/// (docs/specs/rotation.md); a frame's inside and its scale (docs/specs/insides.md), None when
+/// the change leaves them out: no inside, at scale 1. A place lies on the board (within
+/// BOARD_EXTENT of its origin) or in an inside's region, from INSIDE_ORIGIN to INSIDE_END_X and
+/// INSIDE_END_Y.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BrickFields {
     pub x: f64,
@@ -56,6 +60,8 @@ pub struct BrickFields {
     pub locked: bool,
     /// An image's hash, empty for any other shape (docs/specs/images.md).
     pub image: String,
+    pub inside: Option<u32>,
+    pub inside_scale: Option<f32>,
 }
 
 /// brick_rule
@@ -72,8 +78,13 @@ pub struct BrickFields {
 /// has a hash, no text and no fill, never becomes another shape nor another shape an image, and
 /// no other shape has a hash (docs/specs/images.md); an icon has a name of its form, no fill and
 /// no border, is square and MIN_ICON_SIDE a side at least, and never becomes another shape nor
-/// another shape an icon (docs/specs/icon-library.md)
+/// another shape an icon (docs/specs/icon-library.md); only a frame has an inside
+/// (docs/specs/insides.md)
 pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> {
+    if brick.inside.is_some_and(|inside| inside != 0) && brick.shape != SHAPE_FRAME {
+        return Some("only a frame has an inside");
+    }
+
     let image = brick.shape == SHAPE_IMAGE;
 
     if was.is_some_and(|was| (was == SHAPE_IMAGE) != image) {
@@ -211,6 +222,8 @@ pub struct BrickPatch {
     pub angle: Option<f64>,
     pub locked: Option<bool>,
     pub image: Option<String>,
+    pub inside: Option<u32>,
+    pub inside_scale: Option<f32>,
 }
 
 /// BrickRef
@@ -357,7 +370,7 @@ fn parse_change(change: &Value, path: &str) -> Checked<BoardChange> {
     }
 }
 
-const BRICK_FIELDS: [&str; 19] = [
+const BRICK_FIELDS: [&str; 21] = [
     "x",
     "y",
     "width",
@@ -377,6 +390,8 @@ const BRICK_FIELDS: [&str; 19] = [
     "angle",
     "locked",
     "image",
+    "inside",
+    "insideScale",
 ];
 
 // The brick fields present, checked in their order, after the keys are checked; `all` when every
@@ -394,7 +409,6 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
 
     let mut patch = BrickPatch::default();
     let mut any = false;
-    let extent = BOARD_EXTENT - MAX_BRICK_SIDE;
 
     for name in BRICK_FIELDS {
         let Some(field) = record.get(name) else {
@@ -406,7 +420,8 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             // order goes on top (docs/specs/stacking-order.md); one without groups is in none;
             // one without an angle is not turned (docs/specs/rotation.md); one without the flag is
             // not locked (docs/specs/lock.md); one without an image is not one
-            // (docs/specs/images.md)
+            // (docs/specs/images.md); one without an inside has none, at scale 1, the fields left
+            // out (docs/specs/insides.md)
             if all
                 && ![
                     "shape",
@@ -419,6 +434,8 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
                     "angle",
                     "locked",
                     "image",
+                    "inside",
+                    "insideScale",
                 ]
                 .contains(&name)
             {
@@ -431,8 +448,8 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
         any = true;
 
         match name {
-            "x" => patch.x = Some(rounded(field, &at, -BOARD_EXTENT, extent)?),
-            "y" => patch.y = Some(rounded(field, &at, -BOARD_EXTENT, extent)?),
+            "x" => patch.x = Some(placed(field, &at, MAX_BRICK_SIDE, INSIDE_END_X)?),
+            "y" => patch.y = Some(placed(field, &at, MAX_BRICK_SIDE, INSIDE_END_Y)?),
             "width" => patch.width = Some(rounded(field, &at, MIN_STROKE_SIDE, MAX_BRICK_SIDE)?),
             "height" => patch.height = Some(rounded(field, &at, MIN_STROKE_SIDE, MAX_BRICK_SIDE)?),
             "fill" => patch.fill = Some(integer(field, &at, BRICK_FILLS.len() as u8 - 1)?),
@@ -451,6 +468,8 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             "angle" => patch.angle = Some(angle_value(field, &at)?),
             "locked" => patch.locked = Some(boolean(field, &at)?),
             "image" => patch.image = Some(image_value(field, &at)?),
+            "inside" => patch.inside = Some(inside_value(field, &at)?),
+            "insideScale" => patch.inside_scale = Some(inside_scale_value(field, &at)?),
             _ => patch.groups = Some(groups_value(field, &at)?),
         }
     }
@@ -484,6 +503,8 @@ fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
         angle: patch.angle.unwrap_or_default(),
         locked: patch.locked.unwrap_or_default(),
         image: patch.image.unwrap_or_default(),
+        inside: patch.inside,
+        inside_scale: patch.inside_scale,
     };
 
     match brick_rule(&brick, None) {
@@ -709,7 +730,12 @@ fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPa
                     list.iter()
                         .enumerate()
                         .map(|(k, place)| {
-                            rounded(place, &format!("{at}.{k}"), -BOARD_EXTENT, BOARD_EXTENT)
+                            let end = if k % 2 == 0 {
+                                INSIDE_END_X
+                            } else {
+                                INSIDE_END_Y
+                            };
+                            placed(place, &format!("{at}.{k}"), 0.0, end)
                         })
                         .collect::<Checked<Vec<f64>>>()?,
                 );
@@ -750,17 +776,17 @@ fn parse_end(value: &Value, path: &str) -> Checked<ArrowEnd<BrickRef>> {
             SIDE_W,
         )?,
         at,
-        x: rounded(
+        x: placed(
             record.get("x").unwrap_or(&Value::Null),
             &format!("{path}.x"),
-            -BOARD_EXTENT,
-            BOARD_EXTENT,
+            0.0,
+            INSIDE_END_X,
         )?,
-        y: rounded(
+        y: placed(
             record.get("y").unwrap_or(&Value::Null),
             &format!("{path}.y"),
-            -BOARD_EXTENT,
-            BOARD_EXTENT,
+            0.0,
+            INSIDE_END_Y,
         )?,
     })
 }
@@ -812,6 +838,60 @@ fn rounded(value: &Value, path: &str, min: f64, max: f64) -> Checked<f64> {
     }
 
     Ok(result)
+}
+
+// A coordinate rounded to the step, on the board (within BOARD_EXTENT, less `reach`: a brick's
+// side) or in the insides' regions (from INSIDE_ORIGIN to `end`, less `reach`;
+// docs/specs/insides.md)
+fn placed(value: &Value, path: &str, reach: f64, end: f64) -> Checked<f64> {
+    let Some(number) = value.as_f64().filter(|n| n.is_finite()) else {
+        return refuse(path, "not a number");
+    };
+    let result = js_round(number / CHUNK_STEP) * CHUNK_STEP;
+
+    if (result < -BOARD_EXTENT || result > BOARD_EXTENT - reach)
+        && (result < INSIDE_ORIGIN || result > end - reach)
+    {
+        return refuse(
+            path,
+            &format!(
+                "not within {} and {}, nor in an inside",
+                js_string(-BOARD_EXTENT),
+                js_string(BOARD_EXTENT - reach)
+            ),
+        );
+    }
+
+    Ok(result)
+}
+
+// A frame's inside: 0 for none, or an id to MAX_INSIDE_ID (docs/specs/insides.md)
+fn inside_value(value: &Value, path: &str) -> Checked<u32> {
+    match value.as_f64() {
+        Some(n) if n.fract() == 0.0 && n >= 0.0 && n <= f64::from(MAX_INSIDE_ID) => Ok(n as u32),
+        _ => refuse(path, &format!("not an integer from 0 to {MAX_INSIDE_ID}")),
+    }
+}
+
+// The scale a frame's inside is drawn at, kept to a float32 as a chunk holds it
+fn inside_scale_value(value: &Value, path: &str) -> Checked<f32> {
+    match value.as_f64() {
+        Some(n)
+            if n.is_finite()
+                && n >= f64::from(MIN_INSIDE_SCALE)
+                && n <= f64::from(MAX_INSIDE_SCALE) =>
+        {
+            Ok(n as f32)
+        }
+        _ => refuse(
+            path,
+            &format!(
+                "not a scale from {} to {}",
+                js_string(f64::from(MIN_INSIDE_SCALE)),
+                js_string(f64::from(MAX_INSIDE_SCALE))
+            ),
+        ),
+    }
 }
 
 // A brick's or an arrow's groups: MAX_GROUP_DEPTH group ids at most, 1 to MAX_GROUP_ID, none

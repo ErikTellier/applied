@@ -27,6 +27,13 @@
 // then the groups' ids (uint32), from the outermost to the innermost. Version 5 is read as arrows
 // in no group. Version 7 (docs/specs/lock.md) marks a locked arrow by its style's bit 5; version 6
 // is read as arrows unlocked.
+//
+// Version 8 (docs/specs/insides.md) holds the ends' places and the bends as float64, so an arrow in
+// a frame's inside, past INSIDE_ORIGIN, keeps them to the 1/32 unit a float32 loses there. The
+// float64 columns come first, right after the header: x0, y0, x1, y1, then every bend (x, y), then
+// the ids, the ends' bricks, at0, at1, the labels' places and the texts' offsets, then the uint8
+// columns, the texts and the groups as in version 7: 64 bytes an arrow, 16 a bend. Versions 7 and
+// before are read with their float32 places widened.
 import { MAX_GROUP_DEPTH, MAX_GROUP_ID, NO_GROUPS } from './board.brick.js';
 
 /** The sides of a brick an end may be anchored to, by value: top, right, bottom, left. */
@@ -82,19 +89,25 @@ export const MAX_BENDS = 16;
 export const ARROWS_MAGIC = 'ARW1';
 
 /** The version of the snapshot's format this codec writes (it reads versions 4 to 1 too). */
-export const ARROWS_VERSION = 7;
+export const ARROWS_VERSION = 8;
 
 /** The size of a snapshot's header. */
 export const ARROWS_HEADER_BYTES = 16;
 
 /** The size of one arrow across the columns, its bends and its text apart. */
-export const ARROW_BYTES = 48;
+export const ARROW_BYTES = 64;
+
+// Versions 5 to 7: an arrow's size (float32 places)
+const V7_ARROW_BYTES = 48;
 
 // Versions 3 and 4: an arrow's size (no heads column)
 const V4_ARROW_BYTES = 47;
 
-/** The size of one bend. */
-export const BEND_BYTES = 8;
+/** The size of one bend: two float64. */
+export const BEND_BYTES = 16;
+
+// Versions 2 to 7: a bend's size (two float32)
+const V7_BEND_BYTES = 8;
 
 // Version 2: an arrow's size
 const V2_ARROW_BYTES = 38;
@@ -198,7 +211,7 @@ export function encodeArrows(ids: readonly number[], arrows: readonly ArrowField
   header.setUint32(12, bendCount, true);
 
   const columns = {
-    ...columnsOf(buffer, count, bendCount, textLength),
+    ...wideColumnsOf(buffer, count, bendCount, textLength),
     ...groupColumns(buffer, groupsAt, count, groupLength),
   };
   let bend = 0;
@@ -298,13 +311,13 @@ export interface ArrowColumns {
   id: Uint32Array;
   startBrick: Uint32Array;
   endBrick: Uint32Array;
-  x0: Float32Array;
-  y0: Float32Array;
-  x1: Float32Array;
-  y1: Float32Array;
+  x0: Float64Array;
+  y0: Float64Array;
+  x1: Float64Array;
+  y1: Float64Array;
   at0: Float32Array;
   at1: Float32Array;
-  bends: Float32Array;
+  bends: Float64Array;
   bendCounts: Uint8Array;
   bendFirsts: Uint32Array;
   flags: Uint8Array;
@@ -348,7 +361,7 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
       throw new RangeError('An arrows snapshot of the wrong length');
     }
 
-    return withHeadBits({ ...v1ColumnsOf(buffer, count), ...noGroups(count) });
+    return withHeadBits(widened({ ...v1ColumnsOf(buffer, count), ...noGroups(count) }));
   }
 
   const bendCount = header.getUint32(12, true);
@@ -356,21 +369,29 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
   if (version === 2) {
     if (
       buffer.byteLength !==
-      ARROWS_HEADER_BYTES + count * V2_ARROW_BYTES + bendCount * BEND_BYTES
+      ARROWS_HEADER_BYTES + count * V2_ARROW_BYTES + bendCount * V7_BEND_BYTES
     ) {
       throw new RangeError('An arrows snapshot of the wrong length');
     }
 
     return withHeadBits(
-      withFirsts({ ...v2ColumnsOf(buffer, count, bendCount), ...noGroups(count) }, bendCount),
+      withFirsts(
+        widened({ ...v2ColumnsOf(buffer, count, bendCount), ...noGroups(count) }),
+        bendCount,
+      ),
     );
   }
 
   // The texts' length is the last offset, read before the columns are laid out
-  const arrowBytes = version >= 5 ? ARROW_BYTES : V4_ARROW_BYTES;
-  const fixed = ARROWS_HEADER_BYTES + count * arrowBytes + 4 + bendCount * BEND_BYTES;
-  // The last of the texts' offsets, after ten columns of 4 bytes and count offsets
-  const lastOffset = ARROWS_HEADER_BYTES + count * 44;
+  const wide = version >= 8;
+  const arrowBytes = wide ? ARROW_BYTES : version >= 5 ? V7_ARROW_BYTES : V4_ARROW_BYTES;
+  const bendBytes = wide ? BEND_BYTES : V7_BEND_BYTES;
+  const fixed = ARROWS_HEADER_BYTES + count * arrowBytes + 4 + bendCount * bendBytes;
+  // The last of the texts' offsets: after ten columns of 4 bytes and count offsets; from version 8
+  // after four of 8 bytes, the bends, six of 4 bytes and count offsets
+  const lastOffset = wide
+    ? ARROWS_HEADER_BYTES + count * 60 + bendCount * BEND_BYTES
+    : ARROWS_HEADER_BYTES + count * 44;
 
   if (buffer.byteLength < fixed) {
     throw new RangeError('An arrows snapshot of the wrong length');
@@ -378,7 +399,9 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
 
   const textLength = header.getUint32(lastOffset, true);
   const grouped = version >= 6;
-  const groupsAt = groupsOffsetAt(count, bendCount, textLength);
+  const groupsAt = wide
+    ? groupsOffsetAt(count, bendCount, textLength)
+    : v7GroupsOffsetAt(count, bendCount, textLength);
   let groupLength = 0;
 
   if (grouped) {
@@ -395,10 +418,10 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
     throw new RangeError('An arrows snapshot of the wrong length');
   }
 
-  const columns = {
-    ...columnsOf(buffer, count, bendCount, textLength, version >= 5),
-    ...(grouped ? groupColumns(buffer, groupsAt, count, groupLength) : noGroups(count)),
-  };
+  const groups = grouped ? groupColumns(buffer, groupsAt, count, groupLength) : noGroups(count);
+  const columns = wide
+    ? { ...wideColumnsOf(buffer, count, bendCount, textLength), ...groups }
+    : widened({ ...columnsOf(buffer, count, bendCount, textLength, version >= 5), ...groups });
 
   for (let i = 0; i < count; i += 1) {
     const from = columns.textOffsets[i] ?? 0;
@@ -514,13 +537,44 @@ export function groupsOf(
   return to > from ? Array.from(columns.groupIds.subarray(from, to)) : (NO_GROUPS as number[]);
 }
 
-// Where the groups start (version 6): after the texts, on the next multiple of 4
+// Where the groups start (version 8): after the texts, on the next multiple of 4
 function groupsOffsetAt(count: number, bendCount: number, textLength: number): number {
   return (
     Math.ceil(
       (ARROWS_HEADER_BYTES + count * ARROW_BYTES + 4 + bendCount * BEND_BYTES + textLength) / 4,
     ) * 4
   );
+}
+
+// Where the groups start in versions 6 and 7 (float32 places)
+function v7GroupsOffsetAt(count: number, bendCount: number, textLength: number): number {
+  return (
+    Math.ceil(
+      (ARROWS_HEADER_BYTES + count * V7_ARROW_BYTES + 4 + bendCount * V7_BEND_BYTES + textLength) /
+        4,
+    ) * 4
+  );
+}
+
+// The columns of a snapshot before version 8, its float32 places and bends widened to float64:
+// the page reads one type whatever the version
+function widened(
+  columns: Omit<ArrowColumns, 'x0' | 'y0' | 'x1' | 'y1' | 'bends'> & {
+    x0: Float32Array;
+    y0: Float32Array;
+    x1: Float32Array;
+    y1: Float32Array;
+    bends: Float32Array;
+  },
+): ArrowColumns {
+  return {
+    ...columns,
+    x0: Float64Array.from(columns.x0),
+    y0: Float64Array.from(columns.y0),
+    x1: Float64Array.from(columns.x1),
+    y1: Float64Array.from(columns.y1),
+    bends: Float64Array.from(columns.bends),
+  };
 }
 
 // The groups' columns of a snapshot of version 6, views on its buffer
@@ -570,21 +624,71 @@ export function arrowHeadsOf(startHead: number, endHead: number): number {
  * Args:    columns: a snapshot's; i: an arrow's index in them
  * Returns: its bends, x then y, as a view on the columns (empty for none)
  */
-export function bendsOf(columns: ArrowColumns, i: number): Float32Array {
+export function bendsOf(columns: ArrowColumns, i: number): Float64Array {
   const first = columns.bendFirsts[i] ?? 0;
   return columns.bends.subarray(first * 2, (first + (columns.bendCounts[i] ?? 0)) * 2);
 }
 
-// The columns of a snapshot of `count` arrows, `bendCount` bends and `textLength` bytes of
-// texts, as views on its buffer; a snapshot before version 5 has no heads column (made here, to
-// be filled from its flags)
+// The columns a snapshot before version 8 holds, its places and bends float32
+type NarrowColumns = Omit<
+  ArrowColumns,
+  'groupOffsets' | 'groupIds' | 'x0' | 'y0' | 'x1' | 'y1' | 'bends'
+> & {
+  x0: Float32Array;
+  y0: Float32Array;
+  x1: Float32Array;
+  y1: Float32Array;
+  bends: Float32Array;
+};
+
+// The columns of a snapshot of version 8, `count` arrows, `bendCount` bends and `textLength`
+// bytes of texts, as views on its buffer: the float64 columns first, so each stays aligned
+function wideColumnsOf(
+  buffer: ArrayBuffer,
+  count: number,
+  bendCount: number,
+  textLength: number,
+): Omit<ArrowColumns, 'groupOffsets' | 'groupIds'> {
+  let offset = ARROWS_HEADER_BYTES;
+  const take = <T>(make: (at: number) => T, bytes: number): T => {
+    const view = make(offset);
+    offset += bytes;
+    return view;
+  };
+
+  return {
+    x0: take((at) => new Float64Array(buffer, at, count), count * 8),
+    y0: take((at) => new Float64Array(buffer, at, count), count * 8),
+    x1: take((at) => new Float64Array(buffer, at, count), count * 8),
+    y1: take((at) => new Float64Array(buffer, at, count), count * 8),
+    bends: take((at) => new Float64Array(buffer, at, bendCount * 2), bendCount * BEND_BYTES),
+    id: take((at) => new Uint32Array(buffer, at, count), count * 4),
+    startBrick: take((at) => new Uint32Array(buffer, at, count), count * 4),
+    endBrick: take((at) => new Uint32Array(buffer, at, count), count * 4),
+    at0: take((at) => new Float32Array(buffer, at, count), count * 4),
+    at1: take((at) => new Float32Array(buffer, at, count), count * 4),
+    labelAt: take((at) => new Float32Array(buffer, at, count), count * 4),
+    textOffsets: take((at) => new Uint32Array(buffer, at, count + 1), (count + 1) * 4),
+    bendCounts: take((at) => new Uint8Array(buffer, at, count), count),
+    flags: take((at) => new Uint8Array(buffer, at, count), count),
+    styles: take((at) => new Uint8Array(buffer, at, count), count),
+    heads: take((at) => new Uint8Array(buffer, at, count), count),
+    textBytes: take((at) => new Uint8Array(buffer, at, textLength), textLength),
+    bendFirsts: new Uint32Array(count),
+    count,
+  };
+}
+
+// The columns of a snapshot of versions 3 to 7, `count` arrows, `bendCount` bends and
+// `textLength` bytes of texts, as views on its buffer; a snapshot before version 5 has no heads
+// column (made here, to be filled from its flags)
 function columnsOf(
   buffer: ArrayBuffer,
   count: number,
   bendCount: number,
   textLength: number,
   withHeads = true,
-): Omit<ArrowColumns, 'groupOffsets' | 'groupIds'> {
+): NarrowColumns {
   let offset = ARROWS_HEADER_BYTES;
   const take = <T>(make: (at: number) => T, bytes: number): T => {
     const view = make(offset);
@@ -604,7 +708,7 @@ function columnsOf(
     at1: take((at) => new Float32Array(buffer, at, count), count * 4),
     labelAt: take((at) => new Float32Array(buffer, at, count), count * 4),
     textOffsets: take((at) => new Uint32Array(buffer, at, count + 1), (count + 1) * 4),
-    bends: take((at) => new Float32Array(buffer, at, bendCount * 2), bendCount * BEND_BYTES),
+    bends: take((at) => new Float32Array(buffer, at, bendCount * 2), bendCount * V7_BEND_BYTES),
     bendCounts: take((at) => new Uint8Array(buffer, at, count), count),
     flags: take((at) => new Uint8Array(buffer, at, count), count),
     styles: take((at) => new Uint8Array(buffer, at, count), count),
@@ -618,11 +722,7 @@ function columnsOf(
 }
 
 // The columns of a snapshot of version 2: no label, every arrow's text empty at the middle
-function v2ColumnsOf(
-  buffer: ArrayBuffer,
-  count: number,
-  bendCount: number,
-): Omit<ArrowColumns, 'groupOffsets' | 'groupIds'> {
+function v2ColumnsOf(buffer: ArrayBuffer, count: number, bendCount: number): NarrowColumns {
   let offset = ARROWS_HEADER_BYTES;
   const take = <T>(make: (at: number) => T, bytes: number): T => {
     const view = make(offset);
@@ -640,7 +740,7 @@ function v2ColumnsOf(
     y1: take((at) => new Float32Array(buffer, at, count), count * 4),
     at0: take((at) => new Float32Array(buffer, at, count), count * 4),
     at1: take((at) => new Float32Array(buffer, at, count), count * 4),
-    bends: take((at) => new Float32Array(buffer, at, bendCount * 2), bendCount * BEND_BYTES),
+    bends: take((at) => new Float32Array(buffer, at, bendCount * 2), bendCount * V7_BEND_BYTES),
     bendCounts: take((at) => new Uint8Array(buffer, at, count), count),
     flags: take((at) => new Uint8Array(buffer, at, count), count),
     ...noLabels(count),
@@ -663,10 +763,7 @@ function noLabels(
 }
 
 // The columns of a snapshot of version 1: its offsets skipped, no bends
-function v1ColumnsOf(
-  buffer: ArrayBuffer,
-  count: number,
-): Omit<ArrowColumns, 'groupOffsets' | 'groupIds'> {
+function v1ColumnsOf(buffer: ArrayBuffer, count: number): NarrowColumns {
   const at = (column: number): number => V1_HEADER_BYTES + column * count * 4;
 
   return {

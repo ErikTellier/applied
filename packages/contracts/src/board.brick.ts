@@ -216,6 +216,78 @@ export const MAX_GROUP_DEPTH = 16;
 /** The highest id a group may have: the ids run from 1 to it (0 is none). */
 export const MAX_GROUP_ID = 2 ** 31 - 1;
 
+/**
+ * Where the insides lie (docs/specs/insides.md): a frame's inside is a region of the same plane,
+ * far from the board's own bricks, so the chunks, the hit test and every tool work in it as on the
+ * board. The regions are squares of INSIDE_SIDE units, INSIDE_COLUMNS a row, from INSIDE_ORIGIN on
+ * both axes: the board's own bricks lie before it.
+ */
+export const INSIDE_ORIGIN = 2 ** 30;
+
+/** The side of an inside's region, in board units. */
+export const INSIDE_SIDE = 2 ** 20;
+
+/** The regions a row holds. */
+export const INSIDE_COLUMNS = 1024;
+
+/**
+ * How far into its region an inside's frame corner maps: room above and left of it, so what is
+ * drawn there stays in the region.
+ */
+export const INSIDE_PAD = 2 ** 18;
+
+/**
+ * The smallest and the largest scale of a frame's inside: units outside a unit inside. At the
+ * smallest, the largest frame's inside (MAX_BRICK_SIDE / scale) still fits in its region.
+ */
+export const MIN_INSIDE_SCALE = 1 / 256;
+export const MAX_INSIDE_SCALE = 16;
+
+/** The highest id an inside may have: the ids run from 1 to it (0 is none). */
+export const MAX_INSIDE_ID = MAX_GROUP_ID;
+
+/**
+ * Where the regions end, on each axis: the last column's and the last row's far side. A place in
+ * an inside lies from INSIDE_ORIGIN to there.
+ */
+export const INSIDE_END_X = INSIDE_ORIGIN + INSIDE_COLUMNS * INSIDE_SIDE;
+export const INSIDE_END_Y = INSIDE_ORIGIN + Math.ceil(MAX_INSIDE_ID / INSIDE_COLUMNS) * INSIDE_SIDE;
+
+/**
+ * insideOrigin
+ *
+ * Args:    id: an inside's, 1 to MAX_INSIDE_ID
+ * Returns: the point of its region its frame's top-left corner maps to; a point q of the frame
+ *          maps to origin + (q - frame's corner) / scale
+ */
+export function insideOrigin(id: number): { x: number; y: number } {
+  return {
+    x: INSIDE_ORIGIN + ((id - 1) % INSIDE_COLUMNS) * INSIDE_SIDE + INSIDE_PAD,
+    y: INSIDE_ORIGIN + Math.floor((id - 1) / INSIDE_COLUMNS) * INSIDE_SIDE + INSIDE_PAD,
+  };
+}
+
+/**
+ * insideAt
+ *
+ * Args:    x, y: a board point
+ * Returns: the id of the inside whose region holds it, 0 for the board itself
+ */
+export function insideAt(x: number, y: number): number {
+  if (!(x >= INSIDE_ORIGIN && y >= INSIDE_ORIGIN)) {
+    return 0;
+  }
+
+  const column = Math.floor((x - INSIDE_ORIGIN) / INSIDE_SIDE);
+
+  if (column >= INSIDE_COLUMNS) {
+    return 0;
+  }
+
+  const id = Math.floor((y - INSIDE_ORIGIN) / INSIDE_SIDE) * INSIDE_COLUMNS + column + 1;
+  return id <= MAX_INSIDE_ID ? id : 0;
+}
+
 /** The longest text of a brick, in characters (code points). */
 export const MAX_TEXT_LENGTH = 500;
 
@@ -246,10 +318,16 @@ export const MAX_TEXT_LENGTH = 500;
  *   - image:         an image's hash, NO_IMAGE for any other shape (docs/specs/images.md)
  *   - imageAverage:  an image's average colour, 0xRRGGBB, drawn while its picture loads; 0 for
  *                    any other shape
+ *   - inside:        a frame's inside's id, 0 for none and for any other shape
+ *                    (docs/specs/insides.md)
+ *   - insideScale:   its scale, units outside a unit inside; 1 when it has none
+ *
+ * x and y are float64: a brick in an inside lies past INSIDE_ORIGIN, where a float32 no longer
+ * holds a 1/32 unit.
  */
 export interface Bricks {
-  readonly x: Float32Array<ArrayBuffer>;
-  readonly y: Float32Array<ArrayBuffer>;
+  readonly x: Float64Array<ArrayBuffer>;
+  readonly y: Float64Array<ArrayBuffer>;
   readonly width: Float32Array<ArrayBuffer>;
   readonly height: Float32Array<ArrayBuffer>;
   readonly fill: Uint8Array<ArrayBuffer>;
@@ -269,6 +347,8 @@ export interface Bricks {
   readonly angle: Uint16Array<ArrayBuffer>;
   readonly image: string[];
   readonly imageAverage: Uint32Array<ArrayBuffer>;
+  readonly inside: Uint32Array<ArrayBuffer>;
+  readonly insideScale: Float32Array<ArrayBuffer>;
 }
 
 // The points of a brick that is not a stroke, shared
@@ -290,8 +370,8 @@ export function allocateBricks(count: number): Bricks {
   }
 
   return {
-    x: new Float32Array(count),
-    y: new Float32Array(count),
+    x: new Float64Array(count),
+    y: new Float64Array(count),
     width: new Float32Array(count),
     height: new Float32Array(count),
     fill: new Uint8Array(count),
@@ -310,5 +390,7 @@ export function allocateBricks(count: number): Bricks {
     angle: new Uint16Array(count),
     image: Array.from({ length: count }, () => NO_IMAGE),
     imageAverage: new Uint32Array(count),
+    inside: new Uint32Array(count),
+    insideScale: new Float32Array(count).fill(1),
   };
 }

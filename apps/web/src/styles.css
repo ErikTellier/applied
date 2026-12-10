@@ -123,6 +123,57 @@ body {
   color: var(--color-danger);
 }
 
+/* The path of insides, under the title card (docs/specs/insides.md) */
+.crumbs {
+  position: absolute;
+  top: calc(var(--float-side) + 52px);
+  left: var(--float-side);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  max-width: calc(100vw - 2 * var(--float-side));
+  padding: 4px 8px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+  font-size: var(--text-xs);
+}
+
+.crumb {
+  display: flex;
+  align-items: center;
+}
+
+.crumb-sep {
+  padding: 0 4px;
+  color: var(--color-muted);
+}
+
+.crumbs button {
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.crumbs button:hover {
+  background: var(--color-line);
+}
+
+.crumbs :focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.crumb-here {
+  padding: 3px 6px;
+  font-weight: 600;
+}
+
 /* The tool bar, centred at the window's bottom: three cards */
 .tool-bar {
   position: absolute;

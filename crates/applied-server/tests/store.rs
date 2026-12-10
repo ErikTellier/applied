@@ -196,8 +196,8 @@ fn describes_the_bricks_written_count_and_extents() {
     let mut max_x = f64::NEG_INFINITY;
 
     for i in 0..bricks.len() {
-        min_x = min_x.min(f64::from(bricks.x[i]));
-        max_x = max_x.max(f64::from(bricks.x[i]) + f64::from(bricks.width[i]));
+        min_x = min_x.min(bricks.x[i]);
+        max_x = max_x.max(bricks.x[i] + f64::from(bricks.width[i]));
     }
 
     let summary = seed(&mut connection, &bricks);

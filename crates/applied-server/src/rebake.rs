@@ -12,8 +12,10 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use applied_contracts::brick::{Bricks, angle_step, groups_from_blob, turned_box};
-use applied_contracts::chunk::{CHUNK_CELLS, chunk_of};
+use applied_contracts::brick::{
+    Bricks, INSIDE_ORIGIN, angle_step, groups_from_blob, in_inside, turned_box,
+};
+use applied_contracts::chunk::{CHUNK_CELLS, CHUNK_SIZE, chunk_of};
 use applied_contracts::numbers::f32_stored;
 use rusqlite::{Connection, TransactionBehavior, params};
 
@@ -91,7 +93,13 @@ pub fn bake_changes(
         };
     }
 
-    for (cx, cy) in &bake.dirty {
+    // The preview shows the board alone: a chunk of an inside's region is never its (it would
+    // stretch the atlas to 2^30; docs/specs/insides.md)
+    for (cx, cy) in bake
+        .dirty
+        .iter()
+        .filter(|&&(cx, cy)| !in_inside(cx as f64 * CHUNK_SIZE, cy as f64 * CHUNK_SIZE))
+    {
         transaction.execute(
             "INSERT OR IGNORE INTO board_preview_dirty (cx, cy) VALUES (?1, ?2)",
             params![cx, cy],
@@ -207,9 +215,13 @@ fn read_chunk_bake(reader: &mut Connection) -> Result<Option<ChunkBake>, DbError
         bake.chunks.push(((cx, cy), chunk));
     }
 
+    // The bounds are the board's alone, an inside's region aside (docs/specs/insides.md); the
+    // count is every brick's
     let (count, bounds) = snapshot.query_row(
-        "SELECT count(*), min(x), min(y), max(x + width), max(y + height) FROM brick",
-        [],
+        "SELECT count(*), min(x) FILTER (WHERE x < ?1 AND y < ?1), min(y) FILTER (WHERE x < ?1 AND y < ?1),
+         max(x + width) FILTER (WHERE x < ?1 AND y < ?1), max(y + height) FILTER (WHERE x < ?1 AND y < ?1)
+         FROM brick",
+        [INSIDE_ORIGIN],
         |row| {
             Ok((
                 row.get::<_, i64>(0)?,
@@ -236,7 +248,7 @@ fn bricks_in_chunk(
 ) -> Result<(Vec<u64>, Bricks), DbError> {
     let mut statement = connection.prepare_cached(
         "SELECT id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image,
-         (SELECT average FROM image WHERE image.hash = brick.image) FROM brick
+         (SELECT average FROM image WHERE image.hash = brick.image), inside, inside_scale FROM brick
          WHERE cell_y BETWEEN ?2 AND ?2 + ?3 - 1 AND cell_x BETWEEN ?1 AND ?1 + ?3 - 1 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![cx * CHUNK_CELLS, cy * CHUNK_CELLS, CHUNK_CELLS])?;
@@ -245,8 +257,8 @@ fn bricks_in_chunk(
 
     while let Some(row) = rows.next()? {
         ids.push(row.get::<_, i64>(0)? as u64);
-        bricks.x.push(row.get::<_, f64>(1)? as f32);
-        bricks.y.push(row.get::<_, f64>(2)? as f32);
+        bricks.x.push(row.get(1)?);
+        bricks.y.push(row.get(2)?);
         bricks.width.push(row.get::<_, f64>(3)? as f32);
         bricks.height.push(row.get::<_, f64>(4)? as f32);
         bricks.fill.push(row.get(5)?);
@@ -272,6 +284,9 @@ fn bricks_in_chunk(
         bricks
             .image_average
             .push(row.get::<_, Option<i64>>(20)?.unwrap_or(0) as u32);
+        // A frame's inside and its scale (docs/specs/insides.md)
+        bricks.inside.push(row.get(21)?);
+        bricks.inside_scale.push(row.get::<_, f64>(22)? as f32);
     }
 
     Ok((ids, bricks))
@@ -420,13 +435,15 @@ fn preview_bricks_around(
 }
 
 // Every brick's place, size, fill, shape and colour (a free text's bar is painted in it), and a
-// frame's title and its size (its bar is painted above it), in drawing order
+// frame's title and its size (its bar is painted above it), in drawing order; the board's alone,
+// an inside's region aside (docs/specs/insides.md)
 fn all_preview_bricks(connection: &Connection) -> Result<Bricks, DbError> {
     let mut statement = connection.prepare(
         "SELECT x, y, width, height, fill, shape, color, text_size,
-         CASE WHEN shape = 5 THEN text ELSE '' END, points, ord, angle FROM brick ORDER BY ord, id",
+         CASE WHEN shape = 5 THEN text ELSE '' END, points, ord, angle FROM brick
+         WHERE x < ?1 AND y < ?1 ORDER BY ord, id",
     )?;
-    let mut rows = statement.query([])?;
+    let mut rows = statement.query([INSIDE_ORIGIN])?;
     let mut bricks = Bricks::default();
 
     while let Some(row) = rows.next()? {
@@ -476,8 +493,8 @@ fn push_shape(
     let (x, y, width, height, angle) = place;
     let (fill, shape, color) = look;
     let (text_size, title, points) = title;
-    bricks.x.push(x as f32);
-    bricks.y.push(y as f32);
+    bricks.x.push(x);
+    bricks.y.push(y);
     bricks.width.push(width as f32);
     bricks.height.push(height as f32);
     bricks.fill.push(fill);
@@ -495,4 +512,6 @@ fn push_shape(
     bricks.locked.push(0);
     bricks.image.push(String::new());
     bricks.image_average.push(0);
+    bricks.inside.push(0);
+    bricks.inside_scale.push(1.0);
 }

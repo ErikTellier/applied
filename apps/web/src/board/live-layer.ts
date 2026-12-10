@@ -6,8 +6,15 @@
 // CPU: the renderer sends its buffer and the chunks it touched to the GPU (board-renderer.ts). A
 // stroke (docs/specs/pencil.md) is hidden in its chunk's strip too (its vertices' kind set to
 // KIND_HIDDEN), and its live copy drawn by the renderer's live strip, built again when
-// `strokesDirty` says a live stroke changed.
-import { NO_IMAGE, SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE } from '@applied/contracts/brick';
+// `strokesDirty` says a live stroke changed. The frames with an inside (docs/specs/insides.md) are
+// listed from the chunks and the live bricks, for the page to find each compact frame's region.
+import {
+  NO_IMAGE,
+  SHAPE_FRAME,
+  SHAPE_ICON,
+  SHAPE_IMAGE,
+  SHAPE_STROKE,
+} from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import {
   CHUNK_SIZE,
@@ -22,12 +29,15 @@ import { LIVE_INSTANCE_BYTES } from './board-bricks.js';
 import {
   groupsAt,
   iconNameAt,
+  insideAtIndex,
   textAt,
   type ChunkIcons,
   type ChunkImages,
+  type ChunkInsides,
   type GroupBlock,
   type TextBlock,
 } from './chunk-load.js';
+import type { InsideFrame } from './insides.js';
 import {
   ANGLE_FLOAT,
   chunkKey,
@@ -69,6 +79,7 @@ export interface BakedChunk {
   groups?: GroupBlock | undefined;
   images?: ChunkImages | undefined;
   icons?: ChunkIcons | undefined;
+  insides?: ChunkInsides | undefined;
 }
 
 /**
@@ -144,6 +155,8 @@ export class LiveLayer {
    */
   edits = 0;
   sentEdits = 0;
+  /** The edits that touched a frame: the table of insides is read again when they change. */
+  frameEdits = 0;
 
   /** Whether every edit so far is on the GPU. */
   get sent(): boolean {
@@ -234,10 +247,52 @@ export class LiveLayer {
         angle: floats[at + ANGLE_FLOAT] ?? 0,
         locked: (bytes[at * 4 + FILL_OFFSET] ?? 0) >> LOCKED_FILL_SHIFT === 1,
         image: imageOf(chunk.images, index),
+        ...insideFieldsOf(chunk.insides, index),
       };
     }
 
     return undefined;
+  }
+
+  /**
+   * insideFrames
+   *
+   * Returns: the frames with an inside the page holds now (docs/specs/insides.md): those its
+   *          loaded chunks list, as they are live if they are, and the live ones made since;
+   *          none deleted
+   * Purpose: few frames have an inside, so the chunks' short lists are read whole
+   */
+  insideFrames(): InsideFrame[] {
+    const frames: InsideFrame[] = [];
+    const seen = new Set<string>();
+
+    for (const brick of this.bricks.values()) {
+      seen.add(brick.key);
+      const fields = brick.fields;
+
+      if (fields && (fields.inside ?? 0) > 0) {
+        frames.push(insideFrameOf(brick.key, fields));
+      }
+    }
+
+    for (const chunk of this.chunks.values()) {
+      const insides = chunk.insides;
+
+      if (!insides) {
+        continue;
+      }
+
+      for (const index of insides.index) {
+        const key = keyOf(chunk.ids[index] ?? 0);
+        const fields = seen.has(key) ? undefined : this.bakedFields(Number(key.slice(1)));
+
+        if (fields) {
+          frames.push(insideFrameOf(key, fields));
+        }
+      }
+    }
+
+    return frames;
   }
 
   /**
@@ -493,6 +548,7 @@ export class LiveLayer {
     brick.hidden = undefined;
     this.changedChunks.add(hidden.chunk.key);
     this.edits += 1;
+    this.frameTouched(brick);
   }
 
   // The brick's slot given up: the last slot's brick moved into it
@@ -513,6 +569,7 @@ export class LiveLayer {
     this.count = this.slots.length;
     this.dirty = true;
     this.edits += 1;
+    this.frameTouched(brick);
   }
 
   // Room for this many bricks
@@ -551,6 +608,16 @@ export class LiveLayer {
     this.instances[at + CHUNK_FLOATS] = brick.rank;
     this.dirty = true;
     this.edits += 1;
+    this.frameTouched(brick);
+  }
+
+  // A frame changed, shown, hidden or gone: the table of insides may change with it
+  // (docs/specs/insides.md); any other brick leaves it as it is, so an edit of 1 000 bricks a
+  // frame does not read them all again
+  private frameTouched(brick: LiveBrick): void {
+    if (!brick.fields || brick.fields.shape === SHAPE_FRAME) {
+      this.frameEdits += 1;
+    }
   }
 }
 
@@ -562,6 +629,31 @@ export class LiveLayer {
  */
 export function keyOf(id: number): string {
   return `#${String(id)}`;
+}
+
+// A baked frame's inside and its scale, as its chunk lists them; nothing for a brick with none, so
+// its fields stay those of every brick before the insides
+function insideFieldsOf(
+  insides: ChunkInsides | undefined,
+  index: number,
+): { inside?: number; insideScale?: number } {
+  const { inside, scale } = insideAtIndex(insides, index);
+  return inside === 0 ? {} : { inside, insideScale: scale };
+}
+
+// A frame with an inside, as the table of insides reads it
+function insideFrameOf(key: string, fields: BrickFields): InsideFrame {
+  return {
+    key,
+    inside: fields.inside ?? 0,
+    scale: fields.insideScale ?? 1,
+    x: fields.x,
+    y: fields.y,
+    width: fields.width,
+    height: fields.height,
+    title: fields.text,
+    fill: fields.fill,
+  };
 }
 
 // A baked brick's image's hash, NO_IMAGE for a brick that is not one (docs/specs/images.md)

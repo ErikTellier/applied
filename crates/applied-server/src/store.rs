@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use applied_contracts::arrow::ArrowFields;
 use applied_contracts::brick::{
-    Bricks, MAX_GROUP_ID, ORDER_START, angle_of, groups_from_blob, groups_to_blob,
+    Bricks, MAX_GROUP_ID, ORDER_START, angle_of, groups_from_blob, groups_to_blob, in_inside,
 };
 use applied_contracts::chunk::cell_of;
 use applied_contracts::numbers::{f32_stored, f32_value, json_f32, json_number};
@@ -160,14 +160,16 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
              coalesce(angle, 0), -- and one before the rotation is not turned
              coalesce(locked, 0), -- and one before the locks is unlocked
              coalesce(image, ''), -- and one before the images is not one
-             (SELECT average FROM image WHERE image.hash = brick_change.image)
+             (SELECT average FROM image WHERE image.hash = brick_change.image),
+             coalesce(inside, 0), -- and one before the insides has none
+             coalesce(inside_scale, 1)
              FROM brick_change WHERE seq > ?1 GROUP BY brick_id ORDER BY brick_id",
         )?
         .query_map([baked], |row| {
             let brick = match (row.get::<_, i64>(2)?, row.get::<_, Option<f64>>(3)?) {
                 (0, Some(x)) => json!({
-                    "x": json_f32(x),
-                    "y": json_f32(row.get(4)?),
+                    "x": json_place(x),
+                    "y": json_place(row.get(4)?),
                     "width": json_f32(row.get(5)?),
                     "height": json_f32(row.get(6)?),
                     "fill": row.get::<_, i64>(7)?,
@@ -188,6 +190,16 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
                 }),
                 _ => Value::Null,
             };
+            let mut brick = brick;
+
+            // A frame's inside and its scale, only when it has one: a brick without them has
+            // none, at scale 1 (docs/specs/insides.md)
+            if let Some(fields) = brick.as_object_mut()
+                && row.get::<_, i64>(23)? != 0
+            {
+                fields.insert("inside".into(), json!(row.get::<_, i64>(23)?));
+                fields.insert("insideScale".into(), json_number(row.get(24)?));
+            }
 
             // An image's average colour beside it, drawn while its picture loads
             // (docs/specs/images.md)
@@ -444,13 +456,13 @@ pub fn replace_bricks(
 
     {
         let mut insert = transaction.prepare(
-            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, cell_x, cell_y)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, cell_x, cell_y)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
         )?;
 
         for i in 0..bricks.len() {
-            let x = f64::from(bricks.x[i]);
-            let y = f64::from(bricks.y[i]);
+            let x = bricks.x[i];
+            let y = bricks.y[i];
             insert.execute(params![
                 i as i64 + 1,
                 x,
@@ -472,14 +484,24 @@ pub fn replace_bricks(
                 angle_of(bricks.angle[i]),
                 bricks.locked[i],
                 (!bricks.image[i].is_empty()).then(|| bricks.image[i].clone()),
+                bricks.inside[i],
+                f64::from(bricks.inside_scale[i]),
                 cell_of(x),
                 cell_of(y),
             ])?;
         }
     }
 
-    // The groups' counter past every id the new bricks hold (docs/specs/groups.md)
-    let highest = bricks.groups.iter().flatten().max().copied().unwrap_or(0);
+    // The groups' counter past every id the new bricks hold (docs/specs/groups.md), their
+    // insides' too, which take their ids from it (docs/specs/insides.md)
+    let highest = bricks
+        .groups
+        .iter()
+        .flatten()
+        .chain(bricks.inside.iter())
+        .max()
+        .copied()
+        .unwrap_or(0);
     transaction.execute(
         "UPDATE meta SET value = max(value, ?1) WHERE key = 'group_seq'",
         [i64::from(highest)],
@@ -542,9 +564,10 @@ pub fn replace_bricks(
     })
 }
 
-// The bricks' extents (all 0 for no brick)
+// The bricks' extents (all 0 for no brick), the board's alone: a brick of an inside's region is
+// passed over (docs/specs/insides.md)
 fn bounds_of(bricks: &Bricks) -> [f64; 4] {
-    if bricks.is_empty() {
+    if (0..bricks.len()).all(|i| in_inside(bricks.x[i], bricks.y[i])) {
         return [0.0; 4];
     }
 
@@ -556,8 +579,13 @@ fn bounds_of(bricks: &Bricks) -> [f64; 4] {
     ];
 
     for i in 0..bricks.len() {
-        let x = f64::from(bricks.x[i]);
-        let y = f64::from(bricks.y[i]);
+        let x = bricks.x[i];
+        let y = bricks.y[i];
+
+        if in_inside(x, y) {
+            continue;
+        }
+
         bounds[0] = bounds[0].min(x);
         bounds[1] = bounds[1].min(y);
         bounds[2] = bounds[2].max(x + f64::from(bricks.width[i]));
@@ -565,6 +593,20 @@ fn bounds_of(bricks: &Bricks) -> [f64; 4] {
     }
 
     bounds
+}
+
+/// json_place
+///
+/// Args:    value: a brick's corner, as stored
+/// Returns: it as JSON: as the NestJS API answered a `real` when a float32 holds it (every place
+/// of the board), else whole: a place of an inside's region, past 2^30, keeps its 1/32 step
+/// (docs/specs/insides.md)
+pub fn json_place(value: f64) -> Value {
+    if f64::from(value as f32) == value {
+        json_f32(value)
+    } else {
+        json_number(value)
+    }
 }
 
 /// read_real

@@ -8,7 +8,11 @@
 // the arrows and lines drawn with the A and L tools (docs/specs/arrows.md).
 import { HEAD_ARROW, HEAD_NONE, SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '@applied/contracts/arrow';
 import {
+  insideOrigin,
   isIconName,
+  MAX_BRICK_SIDE,
+  MIN_BRICK_SIDE,
+  MIN_INSIDE_SCALE,
   ORDER_TOP,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
@@ -37,7 +41,9 @@ import {
   type Point,
   type View,
   type Viewport,
+  type ZoomLimits,
 } from './camera.js';
+import { fitInside, pathTo, reanchor, spaceOf, viewInside, viewOutside } from './insides.js';
 import {
   arrowInspectorEdits,
   duplicateArrows,
@@ -77,9 +83,10 @@ import {
   quickConnectChanges,
   type Place as QuickPlace,
 } from './quick-connect.js';
-import { target, type PointerInput, type Selection } from './selection.js';
+import { movedArrow, target, type PointerInput, type Selection } from './selection.js';
+import { newBrick } from './creation.js';
 import { stackOrders, type StackCommand, type Stacked } from './stacking.js';
-import { saveStateOf, ShellStore, zoomPercent, type Tool } from './shell-store.js';
+import { saveStateOf, ShellStore, zoomPercent, type Crumb, type Tool } from './shell-store.js';
 import type { Pencil } from './pencil.js';
 import type { RawPoint } from './stroke-shape.js';
 import { reserveGroups, saveTitle, type BoardDescription } from '../api/client.js';
@@ -92,6 +99,12 @@ export const ZOOM_STEP = 1.25;
 // "Zoom sur la sélection": the screen pixels kept around the selection, and the largest zoom
 const SELECTION_MARGIN_PX = 48;
 const SELECTION_MAX_SCALE = 4;
+
+// The room left around the selection by a frame drawn around it, in board units
+const FRAME_AROUND_MARGIN = 40;
+
+// How long a flight to a level of insides takes, in ms (docs/specs/insides.md, item 6)
+const FLIGHT_MS = 450;
 
 // The tools' shortcuts (letters, any case, without Ctrl)
 const TOOL_KEYS: Record<string, Tool> = {
@@ -165,6 +178,11 @@ const drawsArrows = (tool: Tool): boolean => tool === 'arrow' || tool === 'line'
  */
 export interface BoardEngine {
   readonly view: View;
+  /**
+   * The view flown to a level (docs/specs/insides.md): an inside, its frame's box filling the
+   * screen, or the board (0), whole.
+   */
+  goTo: (space: number) => void;
   readonly stats: RenderStats;
   readonly editor: BoardEditor;
   readonly selection: Selection;
@@ -252,6 +270,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     hasSelection: false,
     unreadable: false,
     library: 'closed',
+    path: [],
   });
   // The title's revision last shown from the description, the title the API last gave, and
   // whether one is being saved (the description's title then waits for its new revision)
@@ -469,10 +488,91 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     );
   };
 
+  // The path last shown, as a key: the shell is told only when it changed
+  let pathKey = '';
+
+  // The view set, moved into the inside it zooms through or out of the one it left
+  // (docs/specs/insides.md), the zoom and the path shown
   const setView = (next: View): void => {
-    view = next;
+    view = reanchor(next, renderer.viewport, renderer.insides);
     renderer.setView(view);
     shell.set({ zoom: zoomPercent(view.scale) });
+    const path: Crumb[] = pathTo(spaceOf(view), renderer.insides).map((entry) => ({
+      id: entry.id,
+      title: entry.title,
+    }));
+    const key = JSON.stringify(path);
+
+    if (key !== pathKey) {
+      pathKey = key;
+      shell.set({ path });
+    }
+  };
+
+  // The zoom's range: the board's in the board; in an inside the view leaves it before it is
+  // zoomed out much, so it has no floor of its own
+  const limitsOf = (current: View): ZoomLimits =>
+    spaceOf(current) === 0 ? limits : { minScale: Number.EPSILON, maxScale: limits.maxScale };
+
+  // A flight under way, to stop when another begins
+  let flight: number | undefined;
+
+  // The view flown to a level: from where it is, expressed in that level's units (out to the
+  // level holding both, then in along the target's path), to the level shown whole; the centre
+  // moves straight, the zoom on a log scale, in FLIGHT_MS. The view is moved to the level it
+  // shows at each step, the picture the same
+  const goTo = (space: number): void => {
+    const path = pathTo(space, renderer.insides);
+    const ids = new Set([0, ...path.map((entry) => entry.id)]);
+    let from = view;
+    let at = spaceOf(view);
+
+    // Out to the first level on the target's path
+    for (let guard = 0; guard < 256 && !ids.has(at); guard += 1) {
+      const entry = renderer.insides.get(at);
+
+      if (!entry) {
+        return;
+      }
+
+      from = viewOutside(from, entry);
+      at = entry.parent;
+    }
+
+    // Then in, along the path, to the target (none when the view is in it already)
+    const first = at === space ? path.length : path.findIndex((step) => step.parent === at);
+
+    for (const entry of path.slice(Math.max(first, 0))) {
+      from = viewInside(from, entry);
+      at = entry.id;
+    }
+
+    if (at !== space) {
+      return;
+    }
+
+    const entry = space === 0 ? undefined : renderer.insides.get(space);
+    const to = entry
+      ? fitInside(entry, renderer.viewport, SELECTION_MARGIN_PX)
+      : fitView(boundsOf(renderer.description), renderer.viewport);
+
+    if (flight !== undefined) {
+      cancelAnimationFrame(flight);
+    }
+
+    const start = performance.now();
+    const step = (now: number): void => {
+      const t = Math.min(1, (now - start) / FLIGHT_MS);
+      const eased = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+      setView({
+        centerX: from.centerX + (to.centerX - from.centerX) * eased,
+        centerY: from.centerY + (to.centerY - from.centerY) * eased,
+        scale: from.scale * (to.scale / from.scale) ** eased,
+      });
+      moved();
+      flight = t < 1 ? requestAnimationFrame(step) : undefined;
+    };
+    flight = requestAnimationFrame(step);
   };
 
   limits = zoomLimits(boundsOf(board), renderer.viewport);
@@ -704,7 +804,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   const zoomCentred = (factor: number): void => {
     const viewport = renderer.viewport;
     setView(
-      zoomAt(view, viewport, { x: viewport.width / 2, y: viewport.height / 2 }, factor, limits),
+      zoomAt(
+        view,
+        viewport,
+        { x: viewport.width / 2, y: viewport.height / 2 },
+        factor,
+        limitsOf(view),
+      ),
     );
     moved();
   };
@@ -842,6 +948,140 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // The quick connects' handles: a click, a drag drawn as the A tool's arrow (its copy on the
   // empty board drawn where it would drop), its release
+  // The changes moving bricks and arrows from the board, or the level they are in, into an
+  // inside's region (docs/specs/insides.md): the point `corner` lands on the region's origin, all
+  // of them moved by the same step, so they keep their sizes and places one to another; an arrow
+  // anchored to a brick left behind keeps that end where it is
+  const packed = (bricks: string[], arrows: string[], corner: Point, id: number): EditChange[] => {
+    const origin = insideOrigin(id);
+    const dx = origin.x - corner.x;
+    const dy = origin.y - corner.y;
+    const moved = new Set(bricks);
+    const changes: EditChange[] = [];
+
+    for (const key of bricks) {
+      const fields = editor.fieldsOf(key);
+
+      if (fields) {
+        changes.push({
+          op: 'update',
+          id: target(key),
+          fields: { x: fields.x + dx, y: fields.y + dy },
+        });
+      }
+    }
+
+    for (const key of arrows) {
+      const fields = editor.arrowOf(key);
+      const next = fields ? movedArrow({ fields }, dx, dy, (brick) => moved.has(brick)) : undefined;
+
+      if (next) {
+        changes.push({ op: 'update', kind: 'arrow', id: arrowTarget(key), fields: next });
+      }
+    }
+
+    return changes;
+  };
+
+  // A frame given an inside, its scale 1 (docs/specs/insides.md, item 4): what lies in it moved
+  // into its region, in the step under way. False when no id is reserved yet, or when something
+  // it holds is locked
+  const packFrame = (key: string): boolean => {
+    const fields = editor.fieldsOf(key);
+
+    if (fields?.shape !== SHAPE_FRAME || (fields.inside ?? 0) > 0) {
+      return false;
+    }
+
+    const contents = selection.contentsOf([key]);
+
+    if (contents.bricks.some((brick) => editor.fieldsOf(brick)?.locked)) {
+      return false;
+    }
+
+    const id = groupIds.take();
+
+    if (id === undefined) {
+      return false;
+    }
+
+    try {
+      history.apply([
+        ...packed(contents.bricks, contents.arrows, { x: fields.x, y: fields.y }, id),
+        { op: 'update', id: target(key), fields: { inside: id, insideScale: 1 } },
+      ]);
+    } catch {
+      return false;
+    }
+
+    return true;
+  };
+
+  selection.packer = packFrame;
+
+  // Ctrl+Alt+F: a frame drawn around the selection, one step (docs/specs/insides.md, item 3); one
+  // too large for a brick made compact, what it holds moved into its inside, the frame as large
+  // as a brick may be. The frame selected alone. Waits for an id when none is reserved yet
+  const frameAround = (): void => {
+    if (shell.get().tool !== 'select' || selection.busy || selection.locked) {
+      return;
+    }
+
+    const keys = carried();
+    const bricks = keys.filter((key) => !isArrowKey(key));
+    const rects = bricks.flatMap((key) => {
+      const fields = editor.fieldsOf(key);
+      return fields ? [fields] : [];
+    });
+
+    if (rects.length === 0) {
+      return;
+    }
+
+    const minX = Math.min(...rects.map((r) => r.x)) - FRAME_AROUND_MARGIN;
+    const minY = Math.min(...rects.map((r) => r.y)) - FRAME_AROUND_MARGIN;
+    const width = Math.max(...rects.map((r) => r.x + r.width)) + FRAME_AROUND_MARGIN - minX;
+    const height = Math.max(...rects.map((r) => r.y + r.height)) + FRAME_AROUND_MARGIN - minY;
+    const fits = width <= MAX_BRICK_SIDE && height <= MAX_BRICK_SIDE;
+    const id = fits ? 0 : groupIds.take();
+
+    if (id === undefined) {
+      void groupIds.ready().then(frameAround, () => undefined);
+      return;
+    }
+
+    const scale = fits ? 1 : Math.max(MAX_BRICK_SIDE / Math.max(width, height), MIN_INSIDE_SCALE);
+    const frame = {
+      ...newBrick({ x: minX, y: minY }, { x: minX + 1, y: minY + 1 }, true, SHAPE_FRAME),
+      x: minX,
+      y: minY,
+      width: Math.max(Math.round(width * scale), MIN_BRICK_SIDE),
+      height: Math.max(Math.round(height * scale), MIN_BRICK_SIDE),
+      inside: id,
+      insideScale: scale,
+    };
+    const ref = nextRef();
+    selection.close();
+
+    try {
+      history.apply([
+        ...(fits
+          ? []
+          : packed(
+              bricks,
+              keys.filter((key) => isArrowKey(key)),
+              { x: minX, y: minY },
+              id,
+            )),
+        { op: 'create', ref, brick: frame },
+      ]);
+    } catch {
+      return;
+    }
+
+    selection.selectOnly([ref]);
+  };
+
   const handleHere = { x: 0, y: 0 };
   const dropped: QuickPlace = { x: 0, y: 0, side: 0 };
   let connectDragging = false;
@@ -1331,6 +1571,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return true;
       }
 
+      // Ctrl+Alt+F: a frame drawn around the selection (docs/specs/insides.md)
+      if (pressed.alt && (letter === 'f' || pressed.code === 'KeyF')) {
+        frameAround();
+        return true;
+      }
+
       // Ctrl+G and Ctrl+Shift+G: a group made and undone (docs/specs/groups.md)
       if (letter === 'g' || pressed.code === 'KeyG') {
         if (pressed.shift) {
@@ -1428,6 +1674,17 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return false;
     }
 
+    // Escape with nothing selected leaves the inside the view is in (docs/specs/insides.md)
+    if (
+      pressed.key === 'Escape' &&
+      selection.selected.size === 0 &&
+      !selection.busy &&
+      spaceOf(view) !== 0
+    ) {
+      goTo(renderer.insides.get(spaceOf(view))?.parent ?? 0);
+      return true;
+    }
+
     return selection.key(pressed.key, pressed.shift);
   };
 
@@ -1470,7 +1727,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const fitted = fitRect(frame, renderer.viewport, SELECTION_MARGIN_PX, SELECTION_MAX_SCALE);
     setView({
       ...fitted,
-      scale: Math.min(Math.max(fitted.scale, limits.minScale), limits.maxScale),
+      scale: Math.min(Math.max(fitted.scale, limitsOf(fitted).minScale), limitsOf(fitted).maxScale),
     });
     moved();
   };
@@ -1485,7 +1742,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       moved();
     },
     zoom: (point, factor) => {
-      setView(zoomAt(view, renderer.viewport, point, factor, limits));
+      setView(zoomAt(view, renderer.viewport, point, factor, limitsOf(view)));
       moved();
     },
     leftPans: () => shell.get().tool === 'hand',
@@ -1529,6 +1786,24 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     doubleClick: (point) => {
+      // A double click inside a compact frame flies into it (docs/specs/insides.md, item 6);
+      // on its title, it opens the title as on any frame
+      const at = screenToBoard(view, renderer.viewport, point);
+      const into = renderer.insides
+        .within(spaceOf(view))
+        .find(
+          (entry) =>
+            at.x >= entry.x &&
+            at.x <= entry.x + entry.width &&
+            at.y >= entry.y &&
+            at.y <= entry.y + entry.height,
+        );
+
+      if (into && shell.get().tool === 'select') {
+        goTo(into.id);
+        return;
+      }
+
       selection.doubleClick(input(point, false));
     },
     leave: () => {
@@ -1558,6 +1833,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     get view() {
       return view;
     },
+    goTo,
     stats: renderer.stats,
     editor,
     selection,

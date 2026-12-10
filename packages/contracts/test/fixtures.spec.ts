@@ -24,7 +24,9 @@ type Row = Record<
   | 'order'
   | 'angle'
   | 'locked'
-  | 'imageAverage',
+  | 'imageAverage'
+  | 'inside'
+  | 'insideScale',
   number
 > & {
   text: string;
@@ -78,6 +80,8 @@ describe('the shared fixtures', () => {
           'angle',
           'locked',
           'imageAverage',
+          'inside',
+          'insideScale',
         ] as const) {
           bricks[key][i] = row[key];
         }

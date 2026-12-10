@@ -8,6 +8,7 @@ import {
   ARROW_THIN,
   ARROWS_HEADER_BYTES,
   BEND_BYTES,
+  decodeArrowColumns,
   decodeArrows,
   encodeArrows,
   HEAD_ARROW,
@@ -72,8 +73,67 @@ const refused = (changes: unknown): string | undefined => {
   }
 };
 
+// A snapshot of version 8 written again as version 7 laid it out: the places and bends float32,
+// after the ids and the ends' bricks; `groups` false cuts it back to version 5 (no groups)
+function narrowed(bytes: Uint8Array, version: number, groups = true): Uint8Array {
+  const columns = decodeArrowColumns(bytes);
+  const { count } = columns;
+  const bends = columns.bends.length / 2;
+  const texts = columns.textBytes.byteLength;
+  const textsEnd = ARROWS_HEADER_BYTES + count * 48 + 4 + bends * 8 + texts;
+  const groupsAt = Math.ceil(textsEnd / 4) * 4;
+  const length = groups ? groupsAt + (count + 1 + columns.groupIds.length) * 4 : textsEnd;
+  const buffer = new ArrayBuffer(length);
+  const view = new DataView(buffer);
+  const out = new Uint8Array(buffer);
+  out.set(bytes.subarray(0, 4));
+  view.setUint32(4, version, true);
+  view.setUint32(8, count, true);
+  view.setUint32(12, bends, true);
+  let at = ARROWS_HEADER_BYTES;
+  const put = (values: ArrayLike<number>, wide: boolean, float: boolean): void => {
+    for (const value of Array.from(values)) {
+      if (!wide) {
+        view.setUint8(at, value);
+        at += 1;
+      } else if (float) {
+        view.setFloat32(at, value, true);
+        at += 4;
+      } else {
+        view.setUint32(at, value, true);
+        at += 4;
+      }
+    }
+  };
+
+  put(columns.id, true, false);
+  put(columns.startBrick, true, false);
+  put(columns.endBrick, true, false);
+  for (const column of [columns.x0, columns.y0, columns.x1, columns.y1]) {
+    put(column, true, true);
+  }
+  put(columns.at0, true, true);
+  put(columns.at1, true, true);
+  put(columns.labelAt, true, true);
+  put(columns.textOffsets, true, false);
+  put(columns.bends, true, true);
+  put(columns.bendCounts, false, false);
+  put(columns.flags, false, false);
+  put(columns.styles, false, false);
+  put(columns.heads, false, false);
+  out.set(columns.textBytes, at);
+
+  if (groups) {
+    at = groupsAt;
+    put(columns.groupOffsets, true, false);
+    put(columns.groupIds, true, false);
+  }
+
+  return out;
+}
+
 describe('the arrows snapshot', () => {
-  it('decodes the arrows encoded, 48 bytes an arrow, 8 a bend, the texts and the groups', () => {
+  it('decodes the arrows encoded, 64 bytes an arrow, 16 a bend, the texts and the groups', () => {
     const bytes = encodeArrows([3, 9, 11], [anchored, free, anchored]);
     const text = new TextEncoder().encode(anchored.text).byteLength;
     const texts = ARROWS_HEADER_BYTES + 3 * ARROW_BYTES + 4 + 4 * BEND_BYTES + 2 * text;
@@ -86,12 +146,26 @@ describe('the arrows snapshot', () => {
   it('reads a snapshot of version 5 as arrows in no group', () => {
     const plain = { ...anchored, groups: [] };
     const bytes = encodeArrows([3], [plain]);
-    const text = new TextEncoder().encode(anchored.text).byteLength;
-    const v5 = bytes.slice(0, ARROWS_HEADER_BYTES + ARROW_BYTES + 4 + 2 * BEND_BYTES + text);
-    new DataView(v5.buffer).setUint32(4, 5, true);
+    const v5 = narrowed(bytes, 5, false);
 
     expect(decodeArrows(v5)).toEqual({ ids: [3], arrows: [plain] });
     expect(() => decodeArrows(bytes.slice(0, bytes.byteLength - 4))).toThrow(/wrong length/);
+  });
+
+  it('keeps the places of an arrow in an inside to the 1/32 unit, and reads version 7 widened', () => {
+    const far = 2 ** 30 + 2 ** 21;
+    const inside: ArrowFields = {
+      ...free,
+      start: { ...free.start, x: far + 0.03125, y: far - 0.5 },
+      end: { ...free.end, x: far + 1000.25, y: far + 3 },
+      bends: [far + 7.03125, far + 9],
+    };
+    const bytes = encodeArrows([5], [inside]);
+
+    expect(decodeArrows(bytes)).toEqual({ ids: [5], arrows: [inside] });
+    expect(decodeArrows(narrowed(encodeArrows([3, 9, 11], [anchored, free, anchored]), 7))).toEqual(
+      { ids: [3, 9, 11], arrows: [anchored, free, anchored] },
+    );
   });
 
   it('reads a snapshot of version 1, its offsets dropped', () => {
@@ -185,8 +259,9 @@ describe('the arrows snapshot', () => {
 
   it('refuses a snapshot whose texts do not add up', () => {
     const bytes = encodeArrows([1], [anchored]);
-    // The first offset past the second: text 0 from 9 to its end
-    new DataView(bytes.buffer).setUint32(ARROWS_HEADER_BYTES + 40, 9, true);
+    // The first offset past the second: text 0 from 9 to its end (after the four places, the two
+    // bends and the six columns of 4 bytes)
+    new DataView(bytes.buffer).setUint32(ARROWS_HEADER_BYTES + 32 + 2 * BEND_BYTES + 24, 9, true);
     expect(() => decodeArrows(bytes)).toThrow(RangeError);
   });
 

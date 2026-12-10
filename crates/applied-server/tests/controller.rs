@@ -97,7 +97,7 @@ fn describes_the_board_version_count_bounds_its_chunks_row_by_row() {
             f64::NEG_INFINITY,
         ];
         for i in 0..BRICKS.len() {
-            let (x, y) = (f64::from(BRICKS.x[i]), f64::from(BRICKS.y[i]));
+            let (x, y) = (BRICKS.x[i], BRICKS.y[i]);
             bounds[0] = bounds[0].min(x);
             bounds[1] = bounds[1].min(y);
             bounds[2] = bounds[2].max(x + f64::from(BRICKS.width[i]));

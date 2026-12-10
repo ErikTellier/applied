@@ -330,14 +330,14 @@ pub fn read_all_bricks(connection: &Connection) -> Bricks {
     let mut bricks = Bricks::default();
     let mut statement = connection
         .prepare(
-            "SELECT x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image FROM brick ORDER BY id",
+            "SELECT x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale FROM brick ORDER BY id",
         )
         .expect("prepare");
     let mut rows = statement.query([]).expect("query");
 
     while let Some(row) = rows.next().expect("row") {
-        bricks.x.push(row.get::<_, f64>(0).expect("x") as f32);
-        bricks.y.push(row.get::<_, f64>(1).expect("y") as f32);
+        bricks.x.push(row.get(0).expect("x"));
+        bricks.y.push(row.get(1).expect("y"));
         bricks
             .width
             .push(row.get::<_, f64>(2).expect("width") as f32);
@@ -366,6 +366,10 @@ pub fn read_all_bricks(connection: &Connection) -> Bricks {
                 .unwrap_or_default(),
         );
         bricks.image_average.push(0);
+        bricks.inside.push(row.get(19).expect("inside"));
+        bricks
+            .inside_scale
+            .push(row.get::<_, f64>(20).expect("inside_scale") as f32);
     }
 
     bricks

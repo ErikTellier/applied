@@ -230,21 +230,96 @@ pub fn groups_from_blob(blob: &[u8]) -> Vec<u32> {
         .collect()
 }
 
+/// Where the insides' regions start, on each axis (docs/specs/insides.md): a frame's inside is a
+/// far region of the same plane, past 2^30 on both axes, where nothing of the board itself lies.
+pub const INSIDE_ORIGIN: f64 = 1_073_741_824.0;
+
+/// The side of one inside's region, in board units: 2^20.
+pub const INSIDE_SIDE: f64 = 1_048_576.0;
+
+/// The regions laid in a row before the next row starts.
+pub const INSIDE_COLUMNS: u32 = 1024;
+
+/// The room left around an inside's origin in its region, so its contents may also reach up and
+/// left of it: 2^18.
+pub const INSIDE_PAD: f64 = 262_144.0;
+
+/// The smallest and the largest scale a frame's inside may be drawn at, its contents times the
+/// scale within the frame.
+pub const MIN_INSIDE_SCALE: f32 = 1.0 / 256.0;
+pub const MAX_INSIDE_SCALE: f32 = 16.0;
+
+/// The highest id an inside may have: they are reserved as the groups' are (1 to it; 0 is none).
+pub const MAX_INSIDE_ID: u32 = MAX_GROUP_ID;
+
+/// Where the regions end, on each axis: the last column's and the last row's far side.
+pub const INSIDE_END_X: f64 = INSIDE_ORIGIN + INSIDE_COLUMNS as f64 * INSIDE_SIDE;
+pub const INSIDE_END_Y: f64 =
+    INSIDE_ORIGIN + (MAX_INSIDE_ID as f64 / INSIDE_COLUMNS as f64).ceil() * INSIDE_SIDE;
+
+/// inside_origin
+///
+/// Args:    id: an inside's, 1 to MAX_INSIDE_ID
+/// Returns: the point of its region its frame's top-left corner maps to: its region's corner, past
+/// INSIDE_PAD on each axis
+pub fn inside_origin(id: u32) -> (f64, f64) {
+    let index = id.saturating_sub(1);
+
+    (
+        INSIDE_ORIGIN + f64::from(index % INSIDE_COLUMNS) * INSIDE_SIDE + INSIDE_PAD,
+        INSIDE_ORIGIN + f64::from(index / INSIDE_COLUMNS) * INSIDE_SIDE + INSIDE_PAD,
+    )
+}
+
+/// inside_at
+///
+/// Args:    x, y: a board point
+/// Returns: the id of the inside whose region holds it, 0 for the board itself
+pub fn inside_at(x: f64, y: f64) -> u32 {
+    if !(x >= INSIDE_ORIGIN && y >= INSIDE_ORIGIN) {
+        return 0;
+    }
+
+    let column = ((x - INSIDE_ORIGIN) / INSIDE_SIDE).floor();
+
+    if column >= f64::from(INSIDE_COLUMNS) {
+        return 0;
+    }
+
+    let id = ((y - INSIDE_ORIGIN) / INSIDE_SIDE).floor() * f64::from(INSIDE_COLUMNS) + column + 1.0;
+
+    if id <= f64::from(MAX_INSIDE_ID) {
+        id as u32
+    } else {
+        0
+    }
+}
+
+/// in_inside
+///
+/// Args:    x, y: a brick's corner
+/// Returns: whether it lies in an inside's region rather than on the board: the bounds and the
+/// preview pass over such a brick (docs/specs/insides.md)
+pub fn in_inside(x: f64, y: f64) -> bool {
+    x >= INSIDE_ORIGIN || y >= INSIDE_ORIGIN
+}
+
 /// The longest text of a brick, in characters (code points).
 pub const MAX_TEXT_LENGTH: usize = 500;
 
 /// Bricks
 ///
 /// Usage:  the bricks of a board or a chunk, as columns of the same length, in drawing order:
-/// the corner and size in board units (float32, as stored), the fill, border, text size, alignment and shape
+/// the corner in board units (float64, so a brick of an inside's region, past 2^30, keeps its
+/// 1/32 step; docs/specs/insides.md), the size (float32), the fill, border, text size, alignment and shape
 /// by value, dashed and hand-sized 0 or 1 (docs/specs/note.md), the text, and a stroke's points
 /// (stroke.rs, docs/specs/pencil.md; empty for any other shape), and its place in the stacking
 /// order (0 to MAX_ORDER, the higher drawn over; docs/specs/stacking-order.md), and the groups
 /// holding it, from the outermost to the innermost (docs/specs/groups.md).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Bricks {
-    pub x: Vec<f32>,
-    pub y: Vec<f32>,
+    pub x: Vec<f64>,
+    pub y: Vec<f64>,
     pub width: Vec<f32>,
     pub height: Vec<f32>,
     pub fill: Vec<u8>,
@@ -266,6 +341,10 @@ pub struct Bricks {
     pub image: Vec<String>,
     /// An image's average colour, 0xRRGGBB; 0 for any other shape.
     pub image_average: Vec<u32>,
+    /// A frame's inside (docs/specs/insides.md), 0 for none and for any other shape.
+    pub inside: Vec<u32>,
+    /// The scale its inside is drawn at within the frame, 1 when it has none.
+    pub inside_scale: Vec<f32>,
 }
 
 impl Bricks {
@@ -295,6 +374,8 @@ impl Bricks {
             locked: Vec::with_capacity(count),
             image: Vec::with_capacity(count),
             image_average: Vec::with_capacity(count),
+            inside: Vec::with_capacity(count),
+            inside_scale: Vec::with_capacity(count),
         }
     }
 
@@ -337,6 +418,8 @@ impl Bricks {
         self.locked.push(brick.locked);
         self.image.push(brick.image.clone());
         self.image_average.push(brick.image_average);
+        self.inside.push(brick.inside);
+        self.inside_scale.push(brick.inside_scale);
     }
 
     /// subset_shapes
@@ -375,6 +458,8 @@ impl Bricks {
             // An image painted as its average colour
             picked.image.push(self.image[i].clone());
             picked.image_average.push(self.image_average[i]);
+            picked.inside.push(self.inside[i]);
+            picked.inside_scale.push(self.inside_scale[i]);
         }
 
         picked
@@ -409,6 +494,8 @@ impl Bricks {
             picked.locked.push(self.locked[i]);
             picked.image.push(self.image[i].clone());
             picked.image_average.push(self.image_average[i]);
+            picked.inside.push(self.inside[i]);
+            picked.inside_scale.push(self.inside_scale[i]);
         }
 
         picked
@@ -417,11 +504,12 @@ impl Bricks {
 
 /// Brick
 ///
-/// Usage:  one brick's values, as a row holds them.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// Usage:  one brick's values, as a row holds them; by default an empty brick at the origin, of no
+/// inside (scale 1).
+#[derive(Clone, Debug, PartialEq)]
 pub struct Brick {
-    pub x: f32,
-    pub y: f32,
+    pub x: f64,
+    pub y: f64,
     pub width: f32,
     pub height: f32,
     pub fill: u8,
@@ -440,4 +528,75 @@ pub struct Brick {
     pub locked: u8,
     pub image: String,
     pub image_average: u32,
+    pub inside: u32,
+    pub inside_scale: f32,
+}
+
+impl Default for Brick {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+            fill: 0,
+            color: 0,
+            border: 0,
+            dashed: 0,
+            text_size: 0,
+            align: 0,
+            shape: 0,
+            hand_sized: 0,
+            text: String::new(),
+            points: Vec::new(),
+            order: 0,
+            groups: Vec::new(),
+            angle: 0,
+            locked: 0,
+            image: String::new(),
+            image_average: 0,
+            inside: 0,
+            inside_scale: 1.0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn places_each_inside_in_its_cell_past_its_padding() {
+        let first = INSIDE_ORIGIN + INSIDE_PAD;
+        assert_eq!(inside_origin(1), (first, first));
+        assert_eq!(inside_origin(2), (first + INSIDE_SIDE, first));
+        assert_eq!(
+            inside_origin(INSIDE_COLUMNS + 1),
+            (first, first + INSIDE_SIDE)
+        );
+    }
+
+    #[test]
+    fn finds_the_inside_a_point_lies_in_and_none_on_the_board() {
+        for id in [
+            1,
+            2,
+            INSIDE_COLUMNS,
+            INSIDE_COLUMNS + 1,
+            123_457,
+            MAX_INSIDE_ID,
+        ] {
+            let (x, y) = inside_origin(id);
+            assert_eq!(inside_at(x, y), id);
+            assert_eq!(inside_at(x - INSIDE_PAD, y - INSIDE_PAD), id);
+            assert_eq!(inside_at(x + INSIDE_SIDE - INSIDE_PAD - 1.0, y), id);
+        }
+
+        assert_eq!(inside_at(0.0, 0.0), 0);
+        assert_eq!(inside_at(INSIDE_ORIGIN - 1.0, INSIDE_ORIGIN), 0);
+        assert_eq!(inside_at(INSIDE_ORIGIN, -5.0), 0);
+        assert_eq!(inside_at(INSIDE_END_X, INSIDE_ORIGIN), 0);
+        assert!(in_inside(INSIDE_ORIGIN, 0.0));
+        assert!(!in_inside(INSIDE_ORIGIN - 1.0, 0.0));
+    }
 }

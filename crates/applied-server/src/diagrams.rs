@@ -2,7 +2,9 @@
 // (seed.rs) only measures: a gallery of ten panels (a checkout flowchart, a system's
 // architecture, an order's lifecycle, an organisation chart, a mind map, a data model, a sprint
 // board, a legend of every shape and link, a cloud deployment drawn with icons and a design
-// review annotated by hand), each drawn with what the tools draw today, aligned on a grid. It is the board to look at a feature on, so it grows with them: when a shape or a
+// review annotated by hand, services whose frames hold their insides, revealed by zooming, and a
+// system drawn from its context down to its code in frames inside frames: docs/specs/insides.md),
+// each drawn with what the tools draw today, aligned on a grid. It is the board to look at a feature on, so it grows with them: when a shape or a
 // link's look lands (the diamond, colours, heads and curves), the panels that want it take it, as
 // the comments marked "Later" say. The board's and the panels' titles, the groups' headings and the
 // side notes are free texts (docs/specs/free-text.md).
@@ -13,9 +15,9 @@ use applied_contracts::arrow::{
     ROUTE_CURVED, ROUTE_ELBOW, ROUTE_STRAIGHT, SIDE_E, SIDE_N, SIDE_S, SIDE_W,
 };
 use applied_contracts::brick::{
-    ALIGN_CENTER, ALIGN_LEFT, Bricks, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON,
-    SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_step,
-    numbered_order,
+    ALIGN_CENTER, ALIGN_LEFT, Bricks, INSIDE_ORIGIN, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME,
+    SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES,
+    angle_step, inside_origin, numbered_order,
 };
 use applied_contracts::stroke::{STROKE_FORMAT, STROKE_HIGHLIGHTER, STROKE_PEN};
 
@@ -99,7 +101,7 @@ pub fn diagram_board() -> Diagrams {
     sheet.origin = (0.0, BOARD_TITLE_Y);
     sheet.title(0.0, 0.0, DIAGRAMS_TITLE, DISPLAY);
 
-    let panels: [(&str, Draw); 10] = [
+    let panels: [(&str, Draw); 12] = [
         ("Checkout flow", checkout_flow),
         ("Web platform architecture", architecture),
         ("Order lifecycle", order_lifecycle),
@@ -110,6 +112,8 @@ pub fn diagram_board() -> Diagrams {
         ("Shapes and links", legend),
         ("Cloud deployment", deployment),
         ("Home page review", design_review),
+        ("Zoom into a service", insides),
+        ("From the system to its code", system_levels),
     ];
 
     for (i, (title, draw)) in panels.into_iter().enumerate() {
@@ -410,8 +414,17 @@ impl Sheet {
         container: bool,
     ) -> usize {
         let bricks = &mut self.bricks;
-        bricks.x.push((self.origin.0 + x) as f32);
-        bricks.y.push((self.origin.1 + y) as f32);
+        // A float32's place, as the gallery always laid it out; whole in an inside's region,
+        // where a float32 would lose it
+        let place = |value: f64| {
+            if value >= INSIDE_ORIGIN {
+                value
+            } else {
+                f64::from(value as f32)
+            }
+        };
+        bricks.x.push(place(self.origin.0 + x));
+        bricks.y.push(place(self.origin.1 + y));
         bricks.width.push(width as f32);
         bricks.height.push(height as f32);
         bricks.fill.push(look.fill);
@@ -430,6 +443,8 @@ impl Sheet {
         bricks.locked.push(0);
         bricks.image.push(String::new());
         bricks.image_average.push(0);
+        bricks.inside.push(0);
+        bricks.inside_scale.push(1.0);
         self.containers.push(container);
 
         bricks.len() - 1
@@ -610,8 +625,8 @@ impl Sheet {
 
     // Where a link meets a brick's side, as the front places it (arrow-route.ts)
     fn end_of(&self, (brick, side, at): Port) -> ArrowEnd {
-        let left = f64::from(self.bricks.x[brick]);
-        let top = f64::from(self.bricks.y[brick]);
+        let left = self.bricks.x[brick];
+        let top = self.bricks.y[brick];
         let width = f64::from(self.bricks.width[brick]);
         let height = f64::from(self.bricks.height[brick]);
 
@@ -989,6 +1004,273 @@ fn launch_mind_map(sheet: &mut Sheet) {
         }
     }
 }
+
+// Three services as compact frames (docs/specs/insides.md): zoomed into, each shows how it is
+// built, at its own scale; the order service holds a table, itself a compact frame whose inside
+// lists its columns, blocks in a block. Each inside is drawn in its own region, the sheet's corner
+// moved there and back.
+fn insides(sheet: &mut Sheet) {
+    let panel = sheet.origin;
+    let service = BOX.frame().fill(BLUE).color(colour::BLUE).size(L);
+    // Each frame 360 × 240 on the panel, its inside 1 440 × 960: a quarter
+    let scale = 0.25_f32;
+    let frames = [
+        (120.0, 260.0, "Order service", ORDER_INSIDE),
+        (620.0, 260.0, "Payment service", PAYMENT_INSIDE),
+        (1120.0, 260.0, "Catalogue", CATALOGUE_INSIDE),
+    ];
+    let mut placed = Vec::new();
+
+    for &(x, y, title, id) in &frames {
+        let i = sheet.add(x, y, 360.0, 240.0, title, service);
+        sheet.bricks.inside[i] = id;
+        sheet.bricks.inside_scale[i] = scale;
+        placed.push(i);
+    }
+
+    sheet.link(e(placed[0]), w(placed[1]), arrow().label("pays with"));
+    sheet.link(s(placed[2]), s(placed[0]), arrow().curved().label("prices"));
+    sheet.aside(
+        120.0,
+        620.0,
+        1360.0,
+        2.0,
+        "Each service is a frame holding a diagram of its own. Zoom into one to read it, or \
+         double click it; Escape goes back up.",
+        TEXT.size(L),
+    );
+
+    // The order service: its API, handler, store and events, and the orders' table
+    sheet.origin = inside_origin(ORDER_INSIDE);
+    let api = sheet.add(80.0, 120.0, 280.0, 120.0, "REST API", BOX.fill(GREEN));
+    let handler = sheet.add(520.0, 120.0, 280.0, 120.0, "Order handler", BOX);
+    let events = sheet.add(960.0, 120.0, 280.0, 120.0, "Order events", BOX.ellipse());
+    let rule = sheet.add(
+        520.0,
+        420.0,
+        280.0,
+        180.0,
+        "In stock?",
+        BOX.diamond().fill(YELLOW),
+    );
+    let table = sheet.add(
+        960.0,
+        420.0,
+        320.0,
+        192.0,
+        "orders table",
+        BOX.frame().fill(WHITE).color(colour::GREY).size(M),
+    );
+    sheet.bricks.inside[table] = TABLE_INSIDE;
+    sheet.bricks.inside_scale[table] = 0.5;
+    sheet.link(e(api), w(handler), arrow().label("POST /orders"));
+    sheet.link(e(handler), w(events), arrow().dashed().label("publishes"));
+    sheet.link(s(handler), n(rule), arrow());
+    sheet.link(e(rule), w(table), arrow().label("yes: saves"));
+
+    // The orders' table: its name, then a block a column, in a block
+    sheet.origin = inside_origin(TABLE_INSIDE);
+    sheet.container(0.0, 0.0, 640.0, 384.0, "", BOX.fill(WHITE).border(THICK));
+    sheet.add(
+        0.0,
+        0.0,
+        640.0,
+        64.0,
+        "orders",
+        BOX.fill(BLUE).border(THICK).size(L),
+    );
+    let columns = [
+        "id · uuid · key",
+        "customer_id · uuid",
+        "placed_at · timestamp",
+        "status · text",
+        "total · decimal",
+    ];
+
+    for (k, column) in columns.into_iter().enumerate() {
+        sheet.add(
+            0.0,
+            64.0 + k as f64 * 64.0,
+            640.0,
+            64.0,
+            column,
+            BOX.left().fill(WHITE),
+        );
+    }
+
+    // The payment service: a provider called, its answer waited for
+    sheet.origin = inside_origin(PAYMENT_INSIDE);
+    let gateway = sheet.add(
+        80.0,
+        200.0,
+        300.0,
+        140.0,
+        "Payment gateway",
+        BOX.fill(GREEN),
+    );
+    let provider = sheet.add(
+        580.0,
+        200.0,
+        300.0,
+        140.0,
+        "Card provider",
+        BOX.fill(VIOLET),
+    );
+    let ledger = sheet.add(1080.0, 200.0, 280.0, 140.0, "Ledger", BOX.fill(WHITE));
+    sheet.link(e(gateway), w(provider), arrow().label("authorise"));
+    sheet.link(e(provider), w(ledger), arrow().label("settled"));
+    sheet.add(
+        580.0,
+        560.0,
+        300.0,
+        140.0,
+        "Retries three times, then gives up.",
+        BOX.note(),
+    );
+
+    // The catalogue: products in categories, read by the shop
+    sheet.origin = inside_origin(CATALOGUE_INSIDE);
+    let products = sheet.add(120.0, 200.0, 300.0, 140.0, "Products", BOX.fill(YELLOW));
+    let categories = sheet.add(620.0, 200.0, 300.0, 140.0, "Categories", BOX.fill(YELLOW));
+    let search = sheet.add(620.0, 560.0, 300.0, 140.0, "Search index", BOX.ellipse());
+    sheet.link(
+        e(products),
+        w(categories),
+        line().heads(HEAD_MANY, HEAD_ONE),
+    );
+    sheet.link(s(products), n(search), arrow().dashed().label("indexed"));
+
+    sheet.origin = panel;
+}
+
+// One system drawn at four levels, each a compact frame inside the one above
+// (docs/specs/insides.md): who uses the shop, then its parts, then the API's components, then how
+// a price is worked out. Plain bricks and links at every level: no kind of diagram is needed.
+fn system_levels(sheet: &mut Sheet) {
+    let panel = sheet.origin;
+
+    // The context: the people and systems around the shop, the shop one compact frame
+    let customer = sheet.add(
+        80.0,
+        300.0,
+        260.0,
+        120.0,
+        "Customer",
+        BOX.ellipse().fill(YELLOW),
+    );
+    let shop = sheet.add(
+        520.0,
+        220.0,
+        600.0,
+        400.0,
+        "Shop platform",
+        BOX.frame().fill(BLUE).color(colour::BLUE).size(L),
+    );
+    sheet.bricks.inside[shop] = SYSTEM_INSIDE;
+    sheet.bricks.inside_scale[shop] = 0.25;
+    let provider = sheet.add(
+        1240.0,
+        300.0,
+        280.0,
+        120.0,
+        "Payment provider",
+        BOX.fill(GREY).dashed(),
+    );
+    sheet.link(e(customer), w(shop), arrow().label("buys"));
+    sheet.link(e(shop), w(provider), arrow().label("charges"));
+    sheet.aside(
+        80.0,
+        760.0,
+        1440.0,
+        2.0,
+        "Four levels in one frame: zoom into the platform, then the API, then Pricing.",
+        TEXT.size(L),
+    );
+
+    // The platform's parts; the API a compact frame of its own
+    sheet.origin = inside_origin(SYSTEM_INSIDE);
+    let web = sheet.add(
+        120.0,
+        200.0,
+        420.0,
+        200.0,
+        "Web app\nReact",
+        BOX.fill(GREEN),
+    );
+    let api = sheet.add(
+        800.0,
+        120.0,
+        500.0,
+        300.0,
+        "API",
+        BOX.frame().fill(WHITE).color(colour::GREY).size(L),
+    );
+    sheet.bricks.inside[api] = API_INSIDE;
+    sheet.bricks.inside_scale[api] = 0.25;
+    let database = sheet.add(
+        860.0,
+        900.0,
+        380.0,
+        220.0,
+        "Database\nSQLite",
+        BOX.fill(VIOLET),
+    );
+    let worker = sheet.add(1700.0, 200.0, 420.0, 200.0, "Mailer\nqueue worker", BOX);
+    sheet.link(e(web), w(api), arrow().label("JSON over HTTPS"));
+    sheet.link(s(api), n(database), arrow().label("reads and writes"));
+    sheet.link(e(api), w(worker), arrow().dashed().label("order placed"));
+
+    // The API's components; Pricing a compact frame again
+    sheet.origin = inside_origin(API_INSIDE);
+    let router = sheet.add(120.0, 500.0, 360.0, 160.0, "Router", BOX.fill(GREEN));
+    let auth = sheet.add(720.0, 140.0, 360.0, 160.0, "Auth", BOX.fill(ORANGE));
+    let orders = sheet.add(720.0, 500.0, 360.0, 160.0, "Orders controller", BOX);
+    let pricing = sheet.add(
+        1320.0,
+        440.0,
+        400.0,
+        260.0,
+        "Pricing",
+        BOX.frame().fill(YELLOW).color(colour::AMBER).size(M),
+    );
+    sheet.bricks.inside[pricing] = PRICING_INSIDE;
+    sheet.bricks.inside_scale[pricing] = 0.5;
+    let repository = sheet.add(720.0, 880.0, 360.0, 160.0, "Order repository", BOX);
+    sheet.link(e(router), w(orders), arrow());
+    sheet.link(n(orders), s(auth), arrow().label("checks"));
+    sheet.link(e(orders), w(pricing), arrow().label("prices"));
+    sheet.link(s(orders), n(repository), arrow().label("saves"));
+
+    // How a price is worked out: a small flowchart
+    sheet.origin = inside_origin(PRICING_INSIDE);
+    let start = sheet.add(40.0, 200.0, 140.0, 80.0, "Order lines", BOX.ellipse());
+    let coupon = sheet.add(
+        260.0,
+        170.0,
+        200.0,
+        140.0,
+        "Coupon?",
+        BOX.diamond().fill(YELLOW),
+    );
+    let discount = sheet.add(540.0, 60.0, 200.0, 90.0, "Apply discount", BOX);
+    let tax = sheet.add(540.0, 330.0, 200.0, 90.0, "Add tax", BOX.fill(GREEN));
+    sheet.link(e(start), w(coupon), arrow());
+    sheet.link(n(coupon), w(discount), arrow().label("yes"));
+    sheet.link(s(coupon), w(tax), arrow().label("no"));
+    sheet.link(s(discount), n(tax), arrow());
+
+    sheet.origin = panel;
+}
+
+const SYSTEM_INSIDE: u32 = 5;
+const API_INSIDE: u32 = 6;
+const PRICING_INSIDE: u32 = 7;
+
+// The insides of the gallery's services (docs/specs/insides.md): their ids, past the groups'
+const ORDER_INSIDE: u32 = 1;
+const PAYMENT_INSIDE: u32 = 2;
+const CATALOGUE_INSIDE: u32 = 3;
+const TABLE_INSIDE: u32 = 4;
 
 // The shop's entities and how many of each the others hold, read from the crow's feet at the
 // links' ends (docs/specs/arrow-heads-and-curves.md)
@@ -1583,7 +1865,7 @@ mod tests {
                     let i = id as usize - 1;
                     assert!(i < bricks.len());
                     assert!(!board.containers[i], "a link on a container");
-                    let (left, top) = (f64::from(bricks.x[i]), f64::from(bricks.y[i]));
+                    let (left, top) = (bricks.x[i], bricks.y[i]);
                     let right = left + f64::from(bricks.width[i]);
                     let bottom = top + f64::from(bricks.height[i]);
                     assert!(end.x >= left - 0.01 && end.x <= right + 0.01);
@@ -1598,11 +1880,12 @@ mod tests {
         let board = diagram_board();
         let bricks = &board.bricks;
         // A stroke is drawn over what it marks, so it may overlap it
-        let boxes: Vec<(usize, [f32; 4])> = (0..bricks.len())
+        let boxes: Vec<(usize, [f64; 4])> = (0..bricks.len())
             .filter(|&i| !board.containers[i] && bricks.shape[i] != SHAPE_STROKE)
             .map(|i| {
                 let (x, y) = (bricks.x[i], bricks.y[i]);
-                (i, [x, y, x + bricks.width[i], y + bricks.height[i]])
+                let (width, height) = (f64::from(bricks.width[i]), f64::from(bricks.height[i]));
+                (i, [x, y, x + width, y + height])
             })
             .collect();
 

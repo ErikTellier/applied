@@ -47,8 +47,9 @@ function strokeOf(next, count) {
 }
 
 // A chunk of `count` bricks at (cx, cy), drawn at random inside it; every `strokes`-th brick a
-// stroke (docs/specs/pencil.md), none when 0
-function chunkCase(name, cx, cy, count, seed, strokes = 0) {
+// stroke (docs/specs/pencil.md), none when 0; with `insides`, every frame has one
+// (docs/specs/insides.md)
+function chunkCase(name, cx, cy, count, seed, strokes = 0, insides = false) {
   const next = random(seed);
   const size = 32768;
   const rows = Array.from({ length: count }, (_, i) => ({
@@ -113,6 +114,9 @@ function chunkCase(name, cx, cy, count, seed, strokes = 0) {
     row.angle = row.shape !== 5 && i % 3 === 2 ? (i * 977) % 65_536 : 0;
     // One brick in five locked (docs/specs/lock.md)
     row.locked = i % 5 === 4 ? 1 : 0;
+    // Its inside, a float32's scale (docs/specs/insides.md)
+    row.inside = insides && row.shape === 5 ? 1 + ((i * 7919) % 2_000_000_000) : 0;
+    row.insideScale = row.inside === 0 ? 1 : Math.fround(1 / (1 + (i % 9)));
   });
   // In drawing order: by order, then by id
   rows.sort((a, b) => a.order - b.order || a.id - b.id);
@@ -136,6 +140,8 @@ function chunkCase(name, cx, cy, count, seed, strokes = 0) {
       'angle',
       'locked',
       'imageAverage',
+      'inside',
+      'insideScale',
     ]) {
       bricks[key][i] = row[key];
     }
@@ -164,15 +170,17 @@ const chunks = [
   chunkCase('a negative chunk', -3, -1, 12, 2),
   chunkCase('many bricks far away', 7, 5, 200, 3),
   chunkCase('strokes among bricks', 2, -2, 30, 4, 3),
+  // In an inside's region, past 2^30, where a float32 no longer holds the step
+  chunkCase('frames with insides in a region', 32_800, 65_600, 40, 5, 0, true),
 ];
 
 // The labels the arrows' cases draw from: none, short, accented, wrapped, beyond the BMP
 const LABELS = ['', 'HTTPS', 'oui', `Requête${String.fromCharCode(10)}refusée`, '1..n 🙂'];
 
 // Arrows between free points and bricks, with and without bends, with and without a label
-function arrowsCase(name, count, seed) {
+function arrowsCase(name, count, seed, origin = 0) {
   const next = random(seed);
-  const point = () => Math.round((next() - 0.5) * 200000 * 32) / 32;
+  const point = () => origin + Math.round((next() - 0.5) * 200000 * 32) / 32;
   const end = () => ({
     brick: next() < 0.3 ? null : 1 + Math.floor(next() * 100000),
     side: Math.floor(next() * 4),
@@ -201,7 +209,12 @@ function arrowsCase(name, count, seed) {
   return { name, ids, arrows, bytes: base64(encodeArrows(ids, arrows)) };
 }
 
-const arrows = [arrowsCase('no arrow', 0, 1), arrowsCase('arrows of every kind', 40, 2)];
+const arrows = [
+  arrowsCase('no arrow', 0, 1),
+  arrowsCase('arrows of every kind', 40, 2),
+  // In an inside's region (docs/specs/insides.md): the places exact past 2^30
+  arrowsCase('arrows in an inside', 12, 3, 2 ** 30 + 2 ** 21),
+];
 
 const brick = {
   x: 100.01,
@@ -372,6 +385,26 @@ const bodies = [
   { changes: [{ op: 'create', ref: 'a', brick: { ...brick, shape: 7, fill: 0, text: '' } }] },
   { changes: [{ op: 'create', ref: 'a', brick: { ...brick, image: 'cd'.repeat(32) } }] },
   { changes: [{ op: 'create', ref: 'a', brick: { ...brick, locked: true } }] },
+  {
+    changes: [
+      {
+        op: 'create',
+        ref: 'a',
+        brick: { ...brick, shape: 5, fill: 0, inside: 3, insideScale: 0.1 },
+      },
+    ],
+  },
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, inside: 3 } }] },
+  update({ inside: 2 ** 31 - 1, insideScale: 1 / 256 }),
+  update({ inside: 2 ** 31 }),
+  update({ inside: 1.5 }),
+  update({ insideScale: 1 / 512 }),
+  update({ insideScale: 17 }),
+  update({ insideScale: '1' }),
+  update({ x: 2 ** 30 + 0.01, y: 2 ** 30 + 2 ** 20 }),
+  update({ x: 2 ** 30 - 1 }),
+  update({ x: 2 ** 31 }),
+  update({ y: 2 ** 31 }),
   { changes: [{ op: 'move', id: 1 }] },
   { changes: [{ op: 'create', ref: 'a', brick: { ...brick, text: undefined } }] },
   { changes: [{ op: 'create', ref: '', brick }] },

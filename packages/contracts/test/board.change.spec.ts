@@ -98,3 +98,36 @@ describe('parseChanges', () => {
     expect(() => parseChanges(null)).toThrow(ChangeError);
   });
 });
+
+describe('insides', () => {
+  const frame = { ...brick, shape: 5, fill: 0 };
+
+  it("passes a frame's inside and its scale, and leaves them out of a create without them", () => {
+    const [made] = parseChanges({
+      changes: [{ op: 'create', ref: 'a', brick: { ...frame, inside: 7, insideScale: 0.1 } }],
+    });
+    expect(made).toMatchObject({ brick: { inside: 7, insideScale: Math.fround(0.1) } });
+
+    const [plain] = parseChanges({ changes: [{ op: 'create', ref: 'a', brick: frame }] });
+    expect(plain && 'brick' in plain ? Object.keys(plain.brick) : []).not.toContain('inside');
+  });
+
+  it('refuses an inside on a brick that is not a frame, out of range, or a scale out of range', () => {
+    expect(refused([{ op: 'create', ref: 'a', brick: { ...brick, inside: 3 } }])).toBe('0.brick');
+    expect(refused([{ op: 'update', id: 1, fields: { inside: 2 ** 31 } }])).toBe('0.fields.inside');
+    expect(refused([{ op: 'update', id: 1, fields: { insideScale: 1 / 512 } }])).toBe(
+      '0.fields.insideScale',
+    );
+    expect(refused([{ op: 'update', id: 1, fields: { insideScale: 17 } }])).toBe(
+      '0.fields.insideScale',
+    );
+  });
+
+  it("passes a place in an inside's region, not between the board and the regions", () => {
+    expect(refused([{ op: 'update', id: 1, fields: { x: 2 ** 30 + 5, y: 2 ** 30 } }])).toBe(
+      undefined,
+    );
+    expect(refused([{ op: 'update', id: 1, fields: { x: 2 ** 29 } }])).toBe('0.fields.x');
+    expect(refused([{ op: 'update', id: 1, fields: { x: 2 ** 31 } }])).toBe('0.fields.x');
+  });
+});

@@ -191,12 +191,14 @@ describe('attachControls', () => {
       code: 'Digit0',
       shift: true,
       ctrl: false,
+      alt: false,
     });
     expect(handlers.key).toHaveBeenNthCalledWith(2, {
       key: '+',
       code: 'Equal',
       shift: false,
       ctrl: true,
+      alt: false,
     });
   });
 

@@ -155,8 +155,9 @@ pub fn generate_bricks(count: usize, seed: i64) -> Bricks {
     let side = board_side(count);
 
     for _ in 0..count {
-        bricks.x.push((random.draw() * side) as f32);
-        bricks.y.push((random.draw() * side) as f32);
+        // A float32's place, as the seed always drew
+        bricks.x.push(f64::from((random.draw() * side) as f32));
+        bricks.y.push(f64::from((random.draw() * side) as f32));
         bricks
             .width
             .push((MIN_WIDTH + random.draw() * (MAX_WIDTH - MIN_WIDTH)) as f32);
@@ -228,6 +229,8 @@ pub fn generate_bricks(count: usize, seed: i64) -> Bricks {
         bricks.locked.push(0);
         bricks.image.push(String::new());
         bricks.image_average.push(0);
+        bricks.inside.push(0);
+        bricks.inside_scale.push(1.0);
     }
 
     bricks
@@ -279,8 +282,9 @@ pub fn add_strokes(bricks: &mut Bricks, spread: usize, count: usize, seed: i64) 
             bytes.push((150.0 + random.draw() * 105.0) as u8);
         }
 
-        bricks.x.push((random.draw() * side) as f32);
-        bricks.y.push((random.draw() * side) as f32);
+        // A float32's place, as the seed always drew
+        bricks.x.push(f64::from((random.draw() * side) as f32));
+        bricks.y.push(f64::from((random.draw() * side) as f32));
         bricks.width.push(width.round() as f32);
         bricks.height.push(height.round() as f32);
         bricks.fill.push(0);
@@ -299,6 +303,8 @@ pub fn add_strokes(bricks: &mut Bricks, spread: usize, count: usize, seed: i64) 
         bricks.locked.push(0);
         bricks.image.push(String::new());
         bricks.image_average.push(0);
+        bricks.inside.push(0);
+        bricks.inside_scale.push(1.0);
     }
 }
 
@@ -479,8 +485,7 @@ pub fn generate_arrows(bricks: &Bricks, count: usize, seed: i64) -> Vec<ArrowFie
 
     let columns = ((board_side(total) / NEIGHBOUR_CELL).ceil() as usize).max(1);
     let cell_of = |i: usize| {
-        let clamp =
-            |v: f32| ((f64::from(v) / NEIGHBOUR_CELL).floor().max(0.0) as usize).min(columns - 1);
+        let clamp = |v: f64| ((v / NEIGHBOUR_CELL).floor().max(0.0) as usize).min(columns - 1);
         clamp(bricks.y[i]) * columns + clamp(bricks.x[i])
     };
     let mut cell_start = vec![0u32; columns * columns + 1];
@@ -540,8 +545,8 @@ pub fn generate_arrows(bricks: &Bricks, count: usize, seed: i64) -> Vec<ArrowFie
 fn arrow_between(bricks: &Bricks, a: usize, b: usize, random: &mut Mulberry32) -> ArrowFields {
     let centre = |i: usize| {
         (
-            f64::from(bricks.x[i]) + f64::from(bricks.width[i]) / 2.0,
-            f64::from(bricks.y[i]) + f64::from(bricks.height[i]) / 2.0,
+            bricks.x[i] + f64::from(bricks.width[i]) / 2.0,
+            bricks.y[i] + f64::from(bricks.height[i]) / 2.0,
         )
     };
     let (ax, ay) = centre(a);

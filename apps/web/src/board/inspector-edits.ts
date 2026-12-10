@@ -6,7 +6,6 @@
 // but a frame, or the set turned a quarter about its centre (docs/specs/rotation.md); a duplicate 20 units right and down, one `create` per brick,
 // in drawing order, within the board's extent. Pure functions: the engine applies what they give.
 import {
-  MAX_BRICK_SIDE,
   ORDER_TOP,
   SHAPE_FRAME,
   SHAPE_ICON,
@@ -15,7 +14,8 @@ import {
   SHAPE_STROKE,
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
-import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
+import type { BrickFields } from '@applied/contracts/change';
+import { extentAt } from './insides.js';
 import { toBase64, withLook } from '@applied/contracts/stroke';
 import { arrowCopies, copiedArrows, type PickedArrow } from './arrow-copies.js';
 import { arrowTarget, type PageArrow } from './arrows.js';
@@ -352,13 +352,15 @@ export function duplicatePairs(
   bricks: readonly Picked[],
   ref: () => string,
 ): { key: string; copy: BrickEdit & { op: 'create' } }[] {
-  const last = BOARD_EXTENT - MAX_BRICK_SIDE;
-
   return [...bricks]
     .sort(drawingOrder)
-    .filter(
-      ({ fields }) => fields.x + DUPLICATE_OFFSET <= last && fields.y + DUPLICATE_OFFSET <= last,
-    )
+    .filter(({ fields }) => {
+      // A copy stays in its original's level: the board, or an inside (docs/specs/insides.md)
+      const extent = extentAt(fields.x, fields.y);
+      return (
+        fields.x + DUPLICATE_OFFSET <= extent.maxX && fields.y + DUPLICATE_OFFSET <= extent.maxY
+      );
+    })
     .map(({ key, fields }) => ({
       key,
       copy: {

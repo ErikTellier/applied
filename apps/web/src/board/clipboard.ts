@@ -8,16 +8,12 @@
 // (docs/specs/arrow-shaping.md) where version 2 held offsets, which are dropped. Version 4 holds
 // each arrow's startHead, endHead and route (docs/specs/arrow-heads-and-curves.md) where earlier
 // ones held `heads`, read as Arrow heads on an elbow. Versions 1 to 3 are still read.
-import { MAX_BRICK_SIDE, MAX_TEXT_LENGTH, ORDER_TOP } from '@applied/contracts/brick';
-import {
-  BOARD_EXTENT,
-  parseArrowFields,
-  parseFields,
-  type BrickFields,
-} from '@applied/contracts/change';
+import { MAX_TEXT_LENGTH, ORDER_TOP } from '@applied/contracts/brick';
+import { parseArrowFields, parseFields, type BrickFields } from '@applied/contracts/change';
 import { arrowCopies, copiedArrows, type CopiedArrow, type PickedArrow } from './arrow-copies.js';
 import type { PageArrow } from './arrows.js';
 import type { Point } from './camera.js';
+import { extentAt } from './insides.js';
 import type { ArrowEdit, BrickEdit } from './board-editor.js';
 import { newBrick } from './creation.js';
 import { drawingOrder, type Picked } from './inspector-edits.js';
@@ -211,11 +207,12 @@ export function pastedWith(
   );
   const lastX = Math.max(...bricks.map((brick) => brick.x), ...points.map((p) => p.x));
   const lastY = Math.max(...bricks.map((brick) => brick.y), ...points.map((p) => p.y));
-  const highest = BOARD_EXTENT - MAX_BRICK_SIDE;
-  const within = (shift: number, low: number, high: number): number =>
-    Math.min(Math.max(shift, -BOARD_EXTENT - low), highest - high);
-  const dx = within(at.x - (minX + maxX) / 2, minX, lastX);
-  const dy = within(at.y - (minY + maxY) / 2, minY, lastY);
+  // Pasted in the level the place is in: the board, or an inside (docs/specs/insides.md)
+  const extent = extentAt(at.x, at.y);
+  const within = (shift: number, low: number, high: number, least: number, most: number): number =>
+    Math.min(Math.max(shift, least - low), most - high);
+  const dx = within(at.x - (minX + maxX) / 2, minX, lastX, extent.minX, extent.maxX);
+  const dy = within(at.y - (minY + maxY) / 2, minY, lastY, extent.minY, extent.maxY);
 
   const made = bricks.map((brick) => ({
     op: 'create' as const,

@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 
-use applied_contracts::brick::Bricks;
+use applied_contracts::brick::{Bricks, in_inside};
 use applied_contracts::chunk::{
     BOARD_BACKGROUND, CELL_SIZE, CHUNK_CELLS, PREVIEW_TILE_PX, cell_of, chunk_of, encode_chunk,
 };
@@ -68,7 +68,7 @@ pub fn sort_into_chunks(bricks: &Bricks) -> Vec<ChunkOfBricks> {
     let mut groups: BTreeMap<(i64, i64), Vec<u32>> = BTreeMap::new();
 
     for i in 0..bricks.len() {
-        let (cx, cy) = chunk_of(f64::from(bricks.x[i]), f64::from(bricks.y[i]));
+        let (cx, cy) = chunk_of(bricks.x[i], bricks.y[i]);
         groups.entry((cy, cx)).or_default().push(i as u32);
     }
 
@@ -102,11 +102,13 @@ pub fn bake_board(bricks: &Bricks) -> Result<(Vec<BakedChunk>, BakedPreview), Db
         )?);
     }
 
-    let places = if bricks.is_empty() {
-        vec![(0, 0)]
-    } else {
-        preview_chunks(bricks)
-    };
+    // A board of no brick, or of bricks in insides' regions alone, has a blank preview
+    let mut places = preview_chunks(bricks);
+
+    if places.is_empty() {
+        places.push((0, 0));
+    }
+
     let preview = preview_atlas(bricks, &cells, &places)?.ok_or("The bake gave no preview.")?;
 
     Ok((baked, preview))
@@ -262,13 +264,19 @@ fn preview_atlas(
     }))
 }
 
-// The chunks a preview tile shows something on, row by row: those every brick's rectangle meets
+// The chunks a preview tile shows something on, row by row: those every brick's rectangle meets,
+// a brick of an inside's region aside (the preview shows the board alone; docs/specs/insides.md)
 fn preview_chunks(bricks: &Bricks) -> Vec<(i64, i64)> {
     let mut places: BTreeMap<(i64, i64), ()> = BTreeMap::new();
 
     for i in 0..bricks.len() {
-        let x = f64::from(bricks.x[i]);
-        let y = f64::from(bricks.y[i]);
+        let x = bricks.x[i];
+        let y = bricks.y[i];
+
+        if in_inside(x, y) {
+            continue;
+        }
+
         let first = chunk_of(x, y);
         let last = chunk_of(
             x + f64::from(bricks.width[i]),
@@ -387,10 +395,7 @@ fn cells_in_drawing_order(bricks: &Bricks, chunks: &[ChunkOfBricks]) -> Cells {
 
     {
         for &i in &drawn {
-            let key = (
-                cell_of(f64::from(bricks.x[i as usize])),
-                cell_of(f64::from(bricks.y[i as usize])),
-            );
+            let key = (cell_of(bricks.x[i as usize]), cell_of(bricks.y[i as usize]));
             by_key.entry(key).or_default().push(i);
             rank[i as usize] = next;
             next += 1;
@@ -407,7 +412,7 @@ mod tests {
     use applied_contracts::chunk::decode_chunk;
     use std::io::Read;
 
-    fn brick(x: f32, y: f32, fill: u8) -> Brick {
+    fn brick(x: f64, y: f64, fill: u8) -> Brick {
         Brick {
             x,
             y,

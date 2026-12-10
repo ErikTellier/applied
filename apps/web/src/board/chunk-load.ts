@@ -9,7 +9,9 @@
 // the chunk holds them, offsets and ids, for a click to find a group's members. Its images
 // (docs/specs/images.md) are listed apart, with their hashes and average colours, for the
 // pictures' layer to draw them. Its icons (docs/specs/icon-library.md) are listed apart too, with
-// their names, which are taken out of its texts: an icon's name is never drawn as a text.
+// their names, which are taken out of its texts: an icon's name is never drawn as a text. Its
+// frames' insides (docs/specs/insides.md) are copied apart, for the page to find each compact
+// frame and its region.
 import { SHAPE_ICON } from '@applied/contracts/brick';
 import {
   type Chunk,
@@ -54,6 +56,14 @@ export async function loadChunk(url: string, load: typeof fetch = fetch): Promis
     groups: { offsets: chunk.groupOffsets.slice(), ids: chunk.groupIds.slice() },
     images: chunkImages(chunk),
     icons,
+    insides:
+      chunk.insides.id.length === 0
+        ? undefined
+        : {
+            index: chunk.insides.index.slice(),
+            id: chunk.insides.id.slice(),
+            scale: chunk.insides.scale.slice(),
+          },
   };
 }
 
@@ -244,6 +254,40 @@ export interface LoadedChunk {
   groups: GroupBlock;
   images: ChunkImages | undefined;
   icons: ChunkIcons | undefined;
+  insides: ChunkInsides | undefined;
+}
+
+/**
+ * ChunkInsides
+ *
+ * Usage:  a chunk's frames that have an inside (docs/specs/insides.md): brick `index[i]`'s inside
+ *         is `id[i]`, `scale[i]` units outside one of it; in the chunk's order of bricks.
+ */
+export interface ChunkInsides {
+  index: Uint32Array<ArrayBuffer>;
+  id: Uint32Array<ArrayBuffer>;
+  scale: Float32Array<ArrayBuffer>;
+}
+
+/**
+ * insideAtIndex
+ *
+ * Args:    insides: a chunk's; i: a brick's index in it
+ * Returns: the brick's inside and its scale; { inside: 0, scale: 1 } for a brick with none
+ */
+export function insideAtIndex(
+  insides: ChunkInsides | undefined,
+  i: number,
+): { inside: number; scale: number } {
+  if (insides) {
+    for (let k = 0; k < insides.index.length; k += 1) {
+      if (insides.index[k] === i) {
+        return { inside: insides.id[k] ?? 0, scale: insides.scale[k] ?? 1 };
+      }
+    }
+  }
+
+  return { inside: 0, scale: 1 };
 }
 
 /**

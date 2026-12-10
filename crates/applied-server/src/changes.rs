@@ -115,7 +115,7 @@ fn as_batch(error: DbError) -> DbError {
 // it turned, and that box's top-left corner's (docs/specs/rotation.md)
 type Span = (i64, i64, i64, i64, i64, i64);
 
-const COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image";
+const COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale";
 
 // The order of a brick created without one: over the board's top, within the orders' range (at
 // its end, one order for every brick then created, the id deciding; docs/specs/stacking-order.md)
@@ -129,15 +129,17 @@ fn top_order(connection: &Connection) -> Result<u32, DbError> {
 }
 
 fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i64), DbError> {
-    let x = f32_stored(brick.x);
-    let y = f32_stored(brick.y);
+    // The corner kept as a double, already on the 1/32 grid: a brick of an inside's region, past
+    // 2^30, would lose its step to a float32 (docs/specs/insides.md)
+    let x = brick.x;
+    let y = brick.y;
     let order = match brick.order {
         Some(order) => order,
         None => top_order(connection)?,
     };
     known_image(connection, &brick.image)?;
     let id: i64 = connection.query_row(
-        &format!("INSERT INTO brick ({COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21) RETURNING id"),
+        &format!("INSERT INTO brick ({COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23) RETURNING id"),
         params![
             x,
             y,
@@ -158,6 +160,8 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
             brick.angle,
             brick.locked,
             stored_image(&brick.image),
+            brick.inside.unwrap_or(0),
+            f64::from(brick.inside_scale.unwrap_or(1.0)),
             cell_of(x),
             cell_of(y),
         ],
@@ -182,13 +186,13 @@ fn update_brick(connection: &Connection, id: u64, fields: &BrickPatch) -> Result
     };
 
     if let Some(x) = fields.x {
-        set("x", f32_stored(x).into());
-        set("cell_x", cell_of(f32_stored(x)).into());
+        set("x", x.into());
+        set("cell_x", cell_of(x).into());
     }
 
     if let Some(y) = fields.y {
-        set("y", f32_stored(y).into());
-        set("cell_y", cell_of(f32_stored(y)).into());
+        set("y", y.into());
+        set("cell_y", cell_of(y).into());
     }
 
     if let Some(width) = fields.width {
@@ -261,6 +265,14 @@ fn update_brick(connection: &Connection, id: u64, fields: &BrickPatch) -> Result
             "image",
             stored_image(image).map_or(rusqlite::types::Value::Null, Into::into),
         );
+    }
+
+    if let Some(inside) = fields.inside {
+        set("inside", i64::from(inside).into());
+    }
+
+    if let Some(scale) = fields.inside_scale {
+        set("inside_scale", f64::from(scale).into());
     }
 
     connection.execute(
@@ -374,12 +386,7 @@ fn place_of(connection: &Connection, id: i64) -> Result<Span, DbError> {
             message: format!("No brick {id}."),
         }));
     };
-    let (x, y, width, height) = (
-        f32_value(x),
-        f32_value(y),
-        f32_value(width),
-        f32_value(height),
-    );
+    let (width, height) = (f32_value(width), f32_value(height));
     let corner = chunk_of(x, y);
     let (left, top, right, bottom) = turned_box(x, y, width, height, angle);
     let start = chunk_of(left, top);
@@ -415,6 +422,8 @@ fn read_brick(connection: &Connection, id: i64) -> Result<Option<BrickFields>, D
                     angle: row.get(16)?,
                     locked: row.get::<_, i64>(17)? != 0,
                     image: row.get::<_, Option<String>>(18)?.unwrap_or_default(),
+                    inside: Some(row.get(19)?),
+                    inside_scale: Some(row.get::<_, f64>(20)? as f32),
                 })
             },
         )
@@ -433,7 +442,7 @@ fn log_change(
     connection.execute(
         &format!(
             "INSERT INTO brick_change (seq, brick_id, op, from_cx, from_cy, from_cx2, from_cy2, from_bx, from_by, {COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)"
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)"
         ),
         params![
             seq,
@@ -464,6 +473,8 @@ fn log_change(
             brick.map(|b| b.angle),
             brick.map(|b| b.locked),
             brick.and_then(|b| stored_image(&b.image)),
+            brick.map(|b| b.inside.unwrap_or(0)),
+            brick.map(|b| f64::from(b.inside_scale.unwrap_or(1.0))),
         ],
     )?;
 

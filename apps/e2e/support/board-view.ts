@@ -42,6 +42,9 @@ export async function dragView(
   await page.mouse.up({ button: 'middle' });
 }
 
+// The first byte of the bends stored as float64 pairs (crates/applied-contracts, arrow.rs)
+const WIDE_BENDS = 8;
+
 /** How far a colour may be from the one expected, per channel, out of 255. */
 export const TOLERANCE = 24;
 
@@ -75,7 +78,8 @@ export function query<T = Record<string, unknown>>(
 }
 
 // A row's columns as the tests compare them: a boolean for `dashed` (an integer in SQLite), the
-// float32 pairs of `bends` as numbers (a blob in SQLite)
+// pairs of `bends` as numbers (a blob in SQLite: the byte 8 then float64 pairs since the insides,
+// docs/specs/insides.md; float32 pairs before)
 function readRow(row: Record<string, SQLOutputValue>): Record<string, unknown> {
   const read: Record<string, unknown> = { ...row };
 
@@ -87,9 +91,12 @@ function readRow(row: Record<string, SQLOutputValue>): Record<string, unknown> {
 
   if (bends instanceof Uint8Array) {
     const view = new DataView(bends.buffer, bends.byteOffset, bends.byteLength);
-    read['bends'] = Array.from({ length: bends.byteLength / 4 }, (_, i) =>
-      view.getFloat32(i * 4, true),
-    );
+    const wide = bends.byteLength % 8 === 1 && bends[0] === WIDE_BENDS;
+    read['bends'] = wide
+      ? Array.from({ length: (bends.byteLength - 1) / 8 }, (_, i) =>
+          view.getFloat64(1 + i * 8, true),
+        )
+      : Array.from({ length: bends.byteLength / 4 }, (_, i) => view.getFloat32(i * 4, true));
   }
 
   return read;

@@ -1261,7 +1261,7 @@
         }
       ]
     },
-    "error": "0.fields.x: not within -262144 and 260097"
+    "error": "0.fields.x: not within -262144 and 260097, nor in an inside"
   },
   {
     "body": {
@@ -2151,6 +2151,250 @@
           "angle": 0,
           "locked": true,
           "image": ""
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 0,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "shape": 5,
+            "inside": 3,
+            "insideScale": 0.1
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "create",
+        "ref": "a",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 120,
+          "height": 60,
+          "fill": 0,
+          "border": 1,
+          "dashed": false,
+          "text": "Requête",
+          "textSize": 0,
+          "align": 0,
+          "shape": 5,
+          "color": 0,
+          "handSized": false,
+          "points": "",
+          "order": -1,
+          "groups": [],
+          "angle": 0,
+          "locked": false,
+          "image": "",
+          "inside": 3,
+          "insideScale": 0.10000000149011612
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "inside": 3
+          }
+        }
+      ]
+    },
+    "error": "0.brick: only a frame has an inside"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "inside": 2147483647,
+            "insideScale": 0.00390625
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "inside": 2147483647,
+          "insideScale": 0.00390625
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "inside": 2147483648
+          }
+        }
+      ]
+    },
+    "error": "0.fields.inside: not an integer from 0 to 2147483647"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "inside": 1.5
+          }
+        }
+      ]
+    },
+    "error": "0.fields.inside: not an integer from 0 to 2147483647"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "insideScale": 0.001953125
+          }
+        }
+      ]
+    },
+    "error": "0.fields.insideScale: not a scale from 0.00390625 to 16"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "insideScale": 17
+          }
+        }
+      ]
+    },
+    "error": "0.fields.insideScale: not a scale from 0.00390625 to 16"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "insideScale": "1"
+          }
+        }
+      ]
+    },
+    "error": "0.fields.insideScale: not a scale from 0.00390625 to 16"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "x": 1073741824.01,
+            "y": 1074790400
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "x": 1073741824,
+          "y": 1074790400
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "x": 1073741823
+          }
+        }
+      ]
+    },
+    "error": "0.fields.x: not within -262144 and 260097, nor in an inside"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "x": 2147483648
+          }
+        }
+      ]
+    },
+    "error": "0.fields.x: not within -262144 and 260097, nor in an inside"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "y": 2147483648
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "y": 2147483648
         }
       }
     ]

@@ -10,7 +10,7 @@ use applied_contracts::arrow::{
     ARROW_TEXT_SIZE, ArrowEnd, ArrowFields, LABEL_MIDDLE, bends_from_blob, bends_to_blob,
     encode_arrows,
 };
-use applied_contracts::brick::{groups_from_blob, groups_to_blob};
+use applied_contracts::brick::{INSIDE_ORIGIN, groups_from_blob, groups_to_blob};
 use applied_contracts::change::{ArrowPatch, BrickRef};
 use applied_contracts::numbers::{f32_stored, f32_value};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -120,8 +120,8 @@ pub fn save_arrow_update(
             set(&format!("{name}_brick"), end.brick.map(|b| b as i64).into());
             set(&format!("{name}_side"), i64::from(end.side).into());
             set(&format!("{name}_at"), f32_stored(end.at).into());
-            set(&format!("{name}_x"), f32_stored(end.x).into());
-            set(&format!("{name}_y"), f32_stored(end.y).into());
+            set(&format!("{name}_x"), stored_place(end.x).into());
+            set(&format!("{name}_y"), stored_place(end.y).into());
         }
     }
 
@@ -144,7 +144,7 @@ pub fn save_arrow_update(
     }
 
     if let Some(bends) = &fields.bends {
-        set("bends", bends_to_blob(bends).into());
+        set("bends", stored_bends(bends).into());
     }
 
     if let Some(text) = &fields.text {
@@ -341,6 +341,11 @@ pub fn fields_of(row: &Row, first: usize) -> rusqlite::Result<ArrowFields> {
             row.get::<_, Option<f64>>(first + k)?.unwrap_or(0.0),
         ))
     };
+    let place = |k: usize| -> rusqlite::Result<f64> {
+        Ok(read_place(
+            row.get::<_, Option<f64>>(first + k)?.unwrap_or(0.0),
+        ))
+    };
     let small = |k: usize| -> rusqlite::Result<u8> {
         Ok(row.get::<_, Option<i64>>(first + k)?.unwrap_or(0) as u8)
     };
@@ -354,15 +359,15 @@ pub fn fields_of(row: &Row, first: usize) -> rusqlite::Result<ArrowFields> {
             brick: brick(0)?,
             side: small(1)?,
             at: real(2)?,
-            x: real(3)?,
-            y: real(4)?,
+            x: place(3)?,
+            y: place(4)?,
         },
         end: ArrowEnd {
             brick: brick(5)?,
             side: small(6)?,
             at: real(7)?,
-            x: real(8)?,
-            y: real(9)?,
+            x: place(8)?,
+            y: place(9)?,
         },
         width: row.get::<_, Option<i64>>(first + 10)?.unwrap_or(1) as u8,
         dashed: row.get::<_, Option<i64>>(first + 11)?.unwrap_or(0) != 0,
@@ -371,7 +376,7 @@ pub fn fields_of(row: &Row, first: usize) -> rusqlite::Result<ArrowFields> {
         route: small(14)?,
         bends: bends_from_blob(&bends.unwrap_or_default())
             .into_iter()
-            .map(f32_value)
+            .map(read_place)
             .collect(),
         // A change logged before labels has none, at the middle
         text: row
@@ -469,25 +474,50 @@ fn resolved_end(end: &ArrowEnd<BrickRef>, ids: &HashMap<String, i64>) -> Result<
     })
 }
 
+// A place as the table keeps it: a float32 on the board, as the `real` columns always held it; a
+// double in an inside's region, past 2^30, where a float32 would lose the 1/32 step
+// (docs/specs/insides.md)
+fn stored_place(value: f64) -> f64 {
+    if value >= INSIDE_ORIGIN {
+        value
+    } else {
+        f32_stored(value)
+    }
+}
+
+// A place read back: as the NestJS API read a `real` when a float32 holds it, else whole
+fn read_place(value: f64) -> f64 {
+    if f64::from(value as f32) == value {
+        f32_value(value)
+    } else {
+        value
+    }
+}
+
+// The bends as the table keeps them, each place as stored_place keeps it
+fn stored_bends(bends: &[f64]) -> Vec<u8> {
+    bends_to_blob(&bends.iter().map(|&v| stored_place(v)).collect::<Vec<_>>())
+}
+
 // An arrow's fields as the columns' values, in ARROW_COLUMNS' order, places rounded to float32
 fn values_of(arrow: &ArrowFields) -> Vec<rusqlite::types::Value> {
     vec![
         arrow.start.brick.map(|b| b as i64).into(),
         i64::from(arrow.start.side).into(),
         f32_stored(arrow.start.at).into(),
-        f32_stored(arrow.start.x).into(),
-        f32_stored(arrow.start.y).into(),
+        stored_place(arrow.start.x).into(),
+        stored_place(arrow.start.y).into(),
         arrow.end.brick.map(|b| b as i64).into(),
         i64::from(arrow.end.side).into(),
         f32_stored(arrow.end.at).into(),
-        f32_stored(arrow.end.x).into(),
-        f32_stored(arrow.end.y).into(),
+        stored_place(arrow.end.x).into(),
+        stored_place(arrow.end.y).into(),
         i64::from(arrow.width).into(),
         i64::from(arrow.dashed).into(),
         i64::from(arrow.start_head).into(),
         i64::from(arrow.end_head).into(),
         i64::from(arrow.route).into(),
-        bends_to_blob(&arrow.bends).into(),
+        stored_bends(&arrow.bends).into(),
         arrow.text.clone().into(),
         i64::from(arrow.text_size).into(),
         f32_stored(arrow.label_at).into(),

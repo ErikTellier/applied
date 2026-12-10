@@ -35,6 +35,11 @@
 // column starts on a multiple of 4, then the chunk's images: their count (uint32), their hashes
 // (32 bytes each, the SHA-256 of the picture), their average colours (uint32, 0xRRGGBB), then one
 // index into them a brick (uint16, NO_IMAGE_INDEX for a brick that is not an image).
+// From version 15 (docs/specs/insides.md) the image indexes are followed by zero to three bytes, so
+// the next column starts on a multiple of 4, then the frames' insides: their count (uint32), the
+// index in the chunk of each frame that has one (uint32), its inside's id (uint32) and its scale
+// (float32), one column after the other; a brick with no inside is not listed, so a chunk without
+// one pays four bytes.
 import {
   ALIGN_CENTER,
   allocateBricks,
@@ -46,6 +51,9 @@ import {
   MAX_BRICK_SIDE,
   MAX_GROUP_DEPTH,
   MAX_GROUP_ID,
+  MAX_INSIDE_ID,
+  MAX_INSIDE_SCALE,
+  MIN_INSIDE_SCALE,
   NO_GROUPS,
   MAX_ORDER,
   MAX_SHAPE,
@@ -64,7 +72,13 @@ import {
 export const CHUNK_MAGIC = 'BRK1';
 
 /** The version of the format this codec reads and writes. */
-export const CHUNK_VERSION = 14;
+export const CHUNK_VERSION = 15;
+
+/**
+ * The version before the insides (docs/specs/insides.md): no insides after the image indexes,
+ * read as frames with none.
+ */
+export const CHUNK_VERSION_BEFORE_INSIDES = 14;
 
 /**
  * The version before the images (docs/specs/images.md): no image table after the angles, read as
@@ -249,6 +263,22 @@ export interface Chunk {
   readonly imageAverages: Uint32Array<ArrayBuffer>;
   /** Each brick's index into the images, NO_IMAGE_INDEX for none. */
   readonly imageIndex: Uint16Array<ArrayBuffer>;
+  /**
+   * The frames that have an inside (docs/specs/insides.md): the brick's index in the chunk, its
+   * inside's id and its scale, one entry each, empty for a chunk with none.
+   */
+  readonly insides: ChunkInsides;
+}
+
+/**
+ * ChunkInsides
+ *
+ * Usage:  the insides of a chunk's frames, as three columns of the same length.
+ */
+export interface ChunkInsides {
+  readonly index: Uint32Array<ArrayBuffer>;
+  readonly id: Uint32Array<ArrayBuffer>;
+  readonly scale: Float32Array<ArrayBuffer>;
 }
 
 /**
@@ -470,8 +500,34 @@ export function encodeChunk(
     throw new RangeError(`A chunk of ${String(images.size)} images.`);
   }
 
+  // The frames with an inside, in the chunk's order
+  const insides: number[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const inside = at(bricks.inside, i);
+
+    if (inside === 0) {
+      continue;
+    }
+
+    const scale = at(bricks.insideScale, i);
+
+    if (
+      at(bricks.shape, i) !== SHAPE_FRAME ||
+      !Number.isInteger(inside) ||
+      inside < 0 ||
+      inside > MAX_INSIDE_ID ||
+      !(scale >= MIN_INSIDE_SCALE && scale <= MAX_INSIDE_SCALE)
+    ) {
+      throw new RangeError(`Brick ${String(i)}: no such inside ${String(inside)}.`);
+    }
+
+    insides.push(i);
+  }
+
   const tableAt = imageTableAt(orderAt, count, groupLength);
-  const buffer = new ArrayBuffer(imagesEnd(tableAt, count, images.size));
+  const insidesAt = insideTableAt(imagesEnd(tableAt, count, images.size));
+  const buffer = new ArrayBuffer(insidesEnd(insidesAt, insides.length));
   const header = new DataView(buffer);
 
   for (let i = 0; i < CHUNK_MAGIC.length; i++) {
@@ -484,6 +540,7 @@ export function encodeChunk(
   header.setInt32(CY_OFFSET, cy, true);
   // The images' count first: the columns after it are placed by it
   header.setUint32(tableAt, images.size, true);
+  header.setUint32(insidesAt, insides.length, true);
 
   const chunk = columns(buffer, cx, cy, count, textLength, CHUNK_VERSION, pointLength, groupLength);
   const idColumn = new Uint32Array(buffer, CHUNK_HEADER_BYTES, count);
@@ -601,6 +658,11 @@ export function encodeChunk(
   bricks.image.forEach((hash, i) => {
     chunk.imageIndex[i] = indexes.get(hash) ?? NO_IMAGE_INDEX;
   });
+  insides.forEach((i, n) => {
+    chunk.insides.index[n] = i;
+    chunk.insides.id[n] = at(bricks.inside, i);
+    chunk.insides.scale[n] = at(bricks.insideScale, i);
+  });
 
   return buffer;
 }
@@ -628,7 +690,8 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
   const version = header.getUint32(VERSION_OFFSET, true);
 
-  const imaged = version === CHUNK_VERSION;
+  const insided = version === CHUNK_VERSION;
+  const imaged = insided || version === CHUNK_VERSION_BEFORE_INSIDES;
   const angled =
     imaged || version === CHUNK_VERSION_BEFORE_IMAGES || version === CHUNK_VERSION_BEFORE_LOCKS;
   const grouped = angled || version === CHUNK_VERSION_BEFORE_ANGLES;
@@ -698,6 +761,16 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
       length = imagesEnd(tableAt, count, header.getUint32(tableAt, true));
     }
+
+    if (insided) {
+      const insidesAt = insideTableAt(length);
+
+      if (buffer.byteLength < insidesAt + 4) {
+        throw new RangeError(`A chunk of ${String(count)} bricks lacks its insides.`);
+      }
+
+      length = insidesEnd(insidesAt, header.getUint32(insidesAt, true));
+    }
   }
 
   if (buffer.byteLength !== length) {
@@ -759,6 +832,12 @@ export function chunkBricks(chunk: Chunk): Bricks {
       bricks.image[i] = chunkImageHash(chunk, image);
       bricks.imageAverage[i] = at(chunk.imageAverages, image);
     }
+  }
+
+  for (let n = 0; n < chunk.insides.index.length; n++) {
+    const i = at(chunk.insides.index, n);
+    bricks.inside[i] = at(chunk.insides.id, n);
+    bricks.insideScale[i] = at(chunk.insides.scale, n);
   }
 
   chunkTexts(chunk).forEach((text, i) => {
@@ -872,6 +951,16 @@ function imagesEnd(tableAt: number, count: number, images: number): number {
   return tableAt + 4 + images * (IMAGE_HASH_BYTES + 4) + count * 2;
 }
 
+// Where the insides start (version 15): after the image indexes, on the next multiple of 4
+function insideTableAt(imagesEnd: number): number {
+  return Math.ceil(imagesEnd / 4) * 4;
+}
+
+// Where a chunk of version 15 ends: its insides' count, then their indexes, ids and scales
+function insidesEnd(insidesAt: number, insides: number): number {
+  return insidesAt + 4 + insides * 12;
+}
+
 // Where the orders start (version 10): after the points, on the next multiple of 4
 function orderOffsetAt(pointsAt: number, count: number, pointLength: number): number {
   return Math.ceil((pointsAt + (count + 1) * 4 + pointLength) / 4) * 4;
@@ -957,10 +1046,35 @@ function columns(
         ? new Uint16Array(buffer, orderAt + (count * 2 + 1 + groupLength) * 4, count)
         : new Uint16Array(count),
     ...imageColumns(buffer, version, orderAt, count, groupLength),
+    insides: insideColumns(buffer, version, orderAt, count, groupLength),
   };
 }
 
-// The image columns of a chunk of version 14, views on its buffer; none before, every brick's
+// The insides of a chunk of version 15, views on its buffer; none before
+function insideColumns(
+  buffer: ArrayBuffer,
+  version: number,
+  orderAt: number,
+  count: number,
+  groupLength: number,
+): ChunkInsides {
+  if (version < CHUNK_VERSION) {
+    return { index: new Uint32Array(0), id: new Uint32Array(0), scale: new Float32Array(0) };
+  }
+
+  const tableAt = imageTableAt(orderAt, count, groupLength);
+  const view = new DataView(buffer);
+  const insidesAt = insideTableAt(imagesEnd(tableAt, count, view.getUint32(tableAt, true)));
+  const insides = view.getUint32(insidesAt, true);
+
+  return {
+    index: new Uint32Array(buffer, insidesAt + 4, insides),
+    id: new Uint32Array(buffer, insidesAt + 4 + insides * 4, insides),
+    scale: new Float32Array(buffer, insidesAt + 4 + insides * 8, insides),
+  };
+}
+
+// The image columns of a chunk of version 14 and on, views on its buffer; none before, every brick's
 // index NO_IMAGE_INDEX
 function imageColumns(
   buffer: ArrayBuffer,
@@ -969,7 +1083,7 @@ function imageColumns(
   count: number,
   groupLength: number,
 ): Pick<Chunk, 'imageHashes' | 'imageAverages' | 'imageIndex'> {
-  if (version < CHUNK_VERSION) {
+  if (version < CHUNK_VERSION_BEFORE_INSIDES) {
     return {
       imageHashes: new Uint8Array(0),
       imageAverages: new Uint32Array(0),

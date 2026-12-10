@@ -16,6 +16,7 @@ import { IconLibrary } from '../ui/icon-library.js';
 import { Inspector } from '../ui/inspector.js';
 import { ToolBar } from '../ui/tool-bar.js';
 import { TitleCard } from '../ui/title-card.js';
+import { Crumbs } from '../ui/crumbs.js';
 import { ZoomMenu } from '../ui/zoom-menu.js';
 import { startBoard, ZOOM_STEP, type BoardEngine } from './board-engine.js';
 import type { ShellState } from './shell-store.js';
@@ -184,6 +185,13 @@ function ShellOverBoard({ engine }: { engine: BoardEngine }): ReactElement {
       {!shell.uiHidden && (
         <>
           <TitleCard title={shell.title} onRename={engine.rename} save={shell.save} ready />
+          <Crumbs
+            path={shell.path}
+            onGo={(space) => {
+              engine.goTo(space);
+              engine.focus();
+            }}
+          />
           <ToolBar
             tool={shell.tool}
             onTool={(tool) => {

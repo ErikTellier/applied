@@ -4,6 +4,7 @@
 import {
   allocateBricks,
   type Bricks,
+  insideOrigin,
   SHAPE_FRAME,
   SHAPE_IMAGE,
   SHAPE_TEXT,
@@ -41,10 +42,17 @@ const encode = (cx: number, cy: number, bricks: Bricks): ArrayBuffer =>
     Array.from(bricks.x, (_, i) => i + 1),
   );
 
-// A chunk of version 14 without an image cut back to version 13: its image table (the angles'
-// padding to 4 bytes, no image, an index a brick) taken off
-const beforeImages = (buffer: ArrayBuffer, count: number): ArrayBuffer =>
-  buffer.slice(0, buffer.byteLength - (count % 2) * 2 - 4 - count * 2);
+// A chunk of version 15 without an inside cut back to version 14: its insides (the image indexes'
+// padding to 4 bytes, the count of none) taken off
+const beforeInsides = (buffer: ArrayBuffer, count: number): ArrayBuffer =>
+  buffer.slice(0, buffer.byteLength - (count % 2) * 2 - 4);
+
+// A chunk of version 15 without an image nor an inside cut back to version 13: its insides, then
+// its image table (the angles' padding to 4 bytes, no image, an index a brick) taken off
+const beforeImages = (buffer: ArrayBuffer, count: number): ArrayBuffer => {
+  const v14 = beforeInsides(buffer, count);
+  return v14.slice(0, v14.byteLength - (count % 2) * 2 - 4 - count * 2);
+};
 
 // A brick: [x, y, width, height, fill, border, dashed, textSize, text]
 type Row = [number, number, number, number, number, number, number, number, string];
@@ -93,8 +101,11 @@ function spread(cx: number, cy: number, count: number): Bricks {
 }
 
 // The largest gap between two columns
-function largestGap(a: Float32Array, b: Float32Array): number {
-  return a.reduce((largest, value, i) => Math.max(largest, Math.abs(value - (b[i] ?? 0))), 0);
+function largestGap(a: ArrayLike<number>, b: ArrayLike<number>): number {
+  return Array.from(a).reduce(
+    (largest, value, i) => Math.max(largest, Math.abs(value - (b[i] ?? 0))),
+    0,
+  );
 }
 
 const ONE: Row = [1, 2, 40, 40, 0, 0, 0, 0, 'ab'];
@@ -183,10 +194,11 @@ describe('chunk codec', () => {
 
     // 'ab' is 2 bytes, 'été' 5; the offsets hold one more than the bricks; the points' offsets
     // start on the next multiple of 4, three of them for no point; then the two orders, the
-    // groups' three offsets for no group, the two angles, then no image and the two indexes
+    // groups' three offsets for no group, the two angles, then no image and the two indexes, then
+    // no inside
     const textsEnd = CHUNK_HEADER_BYTES + 2 * CHUNK_BRICK_BYTES + 4 + 7;
     expect(buffer.byteLength).toBe(
-      Math.ceil(textsEnd / 4) * 4 + 3 * 4 + 2 * 4 + 3 * 4 + 2 * 2 + 4 + 2 * 2,
+      Math.ceil(textsEnd / 4) * 4 + 3 * 4 + 2 * 4 + 3 * 4 + 2 * 2 + 4 + 2 * 2 + 4,
     );
     expect([chunk.cx, chunk.cy, chunk.count]).toEqual([4, -1, 2]);
     expect(Array.from(chunk.textOffsets)).toEqual([0, 2, 7]);
@@ -363,7 +375,7 @@ describe('chunk codec', () => {
           header.setUint32(CHUNK_HEADER_BYTES + 12 + 4, 9, true);
         }),
       ),
-    ).toThrow(/lacks its (points|groups|images)/);
+    ).toThrow(/lacks its (points|groups|images|insides)/);
     expect(() =>
       decodeChunk(
         corrupted((header) => {
@@ -371,7 +383,48 @@ describe('chunk codec', () => {
           header.setUint32(CHUNK_HEADER_BYTES + CHUNK_BRICK_BYTES + 4 + 4 + 4, 1, true);
         }),
       ),
-    ).toThrow(/holds [0-9]+ bytes|lacks its (groups|images)/);
+    ).toThrow(/holds [0-9]+ bytes|lacks its (groups|images|insides)/);
+  });
+});
+
+describe('insides', () => {
+  it("keeps a frame's inside and its scale, and reads a chunk of version 14 with none", () => {
+    const bricks = bricksOf([ONE, ONE, ONE]);
+    bricks.shape[1] = SHAPE_FRAME;
+    bricks.inside[1] = 2 ** 31 - 1;
+    bricks.insideScale[1] = 0.125;
+    bricks.shape[2] = SHAPE_FRAME;
+    const buffer = encode(0, 0, bricks);
+    const chunk = decodeChunk(buffer);
+
+    expect(Array.from(chunk.insides.index)).toEqual([1]);
+    expect(Array.from(chunk.insides.id)).toEqual([2 ** 31 - 1]);
+    expect(Array.from(chunk.insides.scale)).toEqual([0.125]);
+    const back = chunkBricks(chunk);
+    expect(Array.from(back.inside)).toEqual([0, 2 ** 31 - 1, 0]);
+    expect(Array.from(back.insideScale)).toEqual([1, 0.125, 1]);
+
+    // Version 14 ends with its image indexes
+    const v14 = beforeInsides(encode(0, 0, bricksOf([ONE, ONE, ONE])), 3);
+    new DataView(v14).setUint32(4, 14, true);
+    expect(decodeChunk(v14).insides.id.length).toBe(0);
+    expect(Array.from(chunkBricks(decodeChunk(v14)).insideScale)).toEqual([1, 1, 1]);
+
+    // An inside on a brick that is not a frame, or of a scale out of range
+    bricks.inside[0] = 3;
+    expect(() => encode(0, 0, bricks)).toThrow(/no such inside/);
+    bricks.inside[0] = 0;
+    bricks.insideScale[1] = 1 / 512;
+    expect(() => encode(0, 0, bricks)).toThrow(/no such inside/);
+  });
+
+  it('keeps a brick of an inside, past 2^30, to the 1/32 unit', () => {
+    const origin = insideOrigin(5_000);
+    const { cx, cy } = chunkOf(origin.x, origin.y);
+    const bricks = bricksOf([[origin.x + 0.03125, origin.y + 1.5, 40, 40, 0, 0, 0, 0, '']]);
+    const back = chunkBricks(decodeChunk(encode(cx, cy, bricks)));
+
+    expect([back.x[0], back.y[0]]).toEqual([origin.x + 0.03125, origin.y + 1.5]);
   });
 });
 
@@ -432,7 +485,7 @@ describe('lettering', () => {
     new DataView(buffer).setUint32(4, 7, true);
     const back = chunkBricks(decodeChunk(buffer));
 
-    expect(CHUNK_VERSION).toBe(14);
+    expect(CHUNK_VERSION).toBe(15);
     expect(Array.from(back.shape)).toEqual([SHAPE_TEXT]);
     expect(Array.from(back.textSize)).toEqual([6]);
     expect(Array.from(back.align)).toEqual([1]);

@@ -56,8 +56,8 @@ pub fn paint_tile(bricks: &Bricks, origin_x: f64, origin_y: f64) -> Option<TileP
                 continue;
             }
 
-            let x = (f64::from(bricks.x[i]) - origin_x) / UNITS_PER_PX;
-            let y = (f64::from(bricks.y[i]) - origin_y) / UNITS_PER_PX;
+            let x = (bricks.x[i] - origin_x) / UNITS_PER_PX;
+            let y = (bricks.y[i] - origin_y) / UNITS_PER_PX;
             let width = f64::from(bricks.width[i]) / UNITS_PER_PX;
             let height = f64::from(bricks.height[i]) / UNITS_PER_PX;
             let angle = angle_of(bricks.angle.get(i).copied().unwrap_or(0));

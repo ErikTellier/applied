@@ -79,6 +79,7 @@ function fakeEngine(): BoardEngine {
       hasSelection: false,
       unreadable: false,
       library: 'closed',
+      path: [],
     }),
     inspector: new InspectorStore(),
     history: new History(editor),
@@ -113,6 +114,7 @@ function fakeEngine(): BoardEngine {
     placeIcon: vi.fn(),
     replaceIcon: vi.fn(),
     focus: vi.fn(),
+    goTo: vi.fn(),
     stop: vi.fn(),
   };
 }

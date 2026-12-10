@@ -34,6 +34,7 @@ export interface KeyInput {
   code: string;
   shift: boolean;
   ctrl: boolean;
+  alt?: boolean;
 }
 
 /**
@@ -258,6 +259,7 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
       code: event.code,
       shift: event.shiftKey,
       ctrl: event.ctrlKey || event.metaKey,
+      alt: event.altKey,
     };
 
     if (handlers.key(input)) {
