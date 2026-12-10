@@ -10,8 +10,8 @@ use crate::arrow::{
 };
 use crate::brick::{
     BORDER_THICK, BRICK_COLORS, BRICK_FILLS, MAX_ALIGN, MAX_BRICK_SIDE, MAX_LABEL_TEXT_SIZE,
-    MAX_SHAPE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE, MIN_STROKE_SIDE, MIN_TEXT_SIDE, SHAPE_FRAME,
-    SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES,
+    MAX_ORDER, MAX_SHAPE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE, MIN_STROKE_SIDE, MIN_TEXT_SIDE,
+    SHAPE_FRAME, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES,
 };
 use crate::chunk::CHUNK_STEP;
 use crate::numbers::js_round;
@@ -26,7 +26,8 @@ pub const MAX_BATCH: usize = 500;
 /// BrickFields
 ///
 /// Usage:  a brick's values as a change carries them and the store keeps them; a stroke's points
-/// as bytes (the change carries them as base64, docs/specs/pencil.md), empty for another shape.
+/// as bytes (the change carries them as base64, docs/specs/pencil.md), empty for another shape;
+/// its order (docs/specs/stacking-order.md), None for a create without one, which goes on top.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BrickFields {
     pub x: f64,
@@ -43,6 +44,7 @@ pub struct BrickFields {
     pub shape: u8,
     pub hand_sized: bool,
     pub points: Vec<u8>,
+    pub order: Option<u32>,
 }
 
 /// brick_rule
@@ -128,6 +130,7 @@ pub struct BrickPatch {
     pub shape: Option<u8>,
     pub hand_sized: Option<bool>,
     pub points: Option<Vec<u8>>,
+    pub order: Option<u32>,
 }
 
 /// BrickRef
@@ -272,7 +275,7 @@ fn parse_change(change: &Value, path: &str) -> Checked<BoardChange> {
     }
 }
 
-const BRICK_FIELDS: [&str; 14] = [
+const BRICK_FIELDS: [&str; 15] = [
     "x",
     "y",
     "width",
@@ -287,6 +290,7 @@ const BRICK_FIELDS: [&str; 14] = [
     "color",
     "handSized",
     "points",
+    "order",
 ];
 
 // The brick fields present, checked in their order, after the keys are checked; `all` when every
@@ -312,8 +316,9 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             // without the hand-sized flag follows its text (docs/specs/note.md); one without a
             // colour is Ink (docs/specs/diamond-and-colours.md); one without an alignment is
             // centred (docs/specs/free-text.md)
-            // A create without points is not a stroke (docs/specs/pencil.md)
-            if all && !["shape", "handSized", "color", "align", "points"].contains(&name) {
+            // A create without points is not a stroke (docs/specs/pencil.md); one without an
+            // order goes on top (docs/specs/stacking-order.md)
+            if all && !["shape", "handSized", "color", "align", "points", "order"].contains(&name) {
                 return refuse(&format!("{path}.{name}"), "missing");
             }
 
@@ -338,7 +343,8 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             "shape" => patch.shape = Some(integer(field, &at, MAX_SHAPE)?),
             "color" => patch.color = Some(integer(field, &at, BRICK_COLORS.len() as u8 - 1)?),
             "handSized" => patch.hand_sized = Some(boolean(field, &at)?),
-            _ => patch.points = Some(points_value(field, &at)?),
+            "points" => patch.points = Some(points_value(field, &at)?),
+            _ => patch.order = Some(order_value(field, &at)?),
         }
     }
 
@@ -366,6 +372,7 @@ fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
         shape: patch.shape.unwrap_or(SHAPE_RECTANGLE),
         hand_sized: patch.hand_sized.unwrap_or_default(),
         points: patch.points.unwrap_or_default(),
+        order: patch.order,
     };
 
     match brick_rule(&brick, None) {
@@ -676,6 +683,14 @@ fn rounded(value: &Value, path: &str, min: f64, max: f64) -> Checked<f64> {
     }
 
     Ok(result)
+}
+
+// An order: an integer from 0 to MAX_ORDER (docs/specs/stacking-order.md)
+fn order_value(value: &Value, path: &str) -> Checked<u32> {
+    match value.as_f64() {
+        Some(n) if n.fract() == 0.0 && n >= 0.0 && n <= f64::from(MAX_ORDER) => Ok(n as u32),
+        _ => refuse(path, &format!("not an integer from 0 to {MAX_ORDER}")),
+    }
 }
 
 fn integer(value: &Value, path: &str, max: u8) -> Checked<u8> {

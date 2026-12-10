@@ -1,5 +1,6 @@
 // The client of the API: the only place of the front that calls it, or names its URLs.
 import { decodeArrowColumns, type ArrowColumns, type ArrowFields } from '@applied/contracts/arrow';
+import { ORDER_START } from '@applied/contracts/brick';
 import {
   parseArrowFields,
   parseFields,
@@ -76,7 +77,8 @@ export interface LiveArrowChange {
  * docs/specs/interface-shell.md): an empty board's too, count 0, bounds 0, no chunk.
  * Fields: version (names its chunks and preview), title and titleRev (its revision), seq (the last change saved), baked (the last
  * change in the chunks), count, bounds (the bricks' extents, as of the last bake), chunks (row
- * by row, the drawing order, each with its revision), preview (the atlas's place and revision),
+ * by row, each with its revision), orders (the highest and lowest of the bricks' orders,
+ * docs/specs/stacking-order.md), preview (the atlas's place and revision),
  * live (the changes after `baked`, each brick's last), arrows (the arrows' snapshot: the last
  * change it holds, its count) and liveArrows (the arrows changed after `baked`, each its last)
  */
@@ -87,6 +89,7 @@ export interface BoardDescription {
   seq: number;
   baked: number;
   count: number;
+  orders: { top: number; bottom: number };
   bounds: Rect;
   chunks: ChunkPlace[];
   preview: PreviewPlace & { rev: number };
@@ -340,6 +343,8 @@ export function parseDescription(body: unknown): BoardDescription | null {
   // An API older than the arrows sends none
   const arrows = body['arrows'] ?? { rev: 0, count: 0 };
   const liveArrows = body['liveArrows'] ?? [];
+  // An API older than the stacking order sends none: the orders a migration starts from
+  const orders = body['orders'] ?? { top: ORDER_START, bottom: ORDER_START };
 
   if (
     !isInteger(version) ||
@@ -369,6 +374,9 @@ export function parseDescription(body: unknown): BoardDescription | null {
         isInteger(change['seq']) &&
         (change['brick'] === null || isBrick(change['brick'])),
     ) ||
+    !isRecord(orders) ||
+    !isInteger(orders['top']) ||
+    !isInteger(orders['bottom']) ||
     !isRecord(arrows) ||
     !isInteger(arrows['rev']) ||
     !isInteger(arrows['count']) ||
@@ -384,7 +392,7 @@ export function parseDescription(body: unknown): BoardDescription | null {
     throw new Error('GET /v1/board answered a body of another shape.');
   }
 
-  return { ...body, arrows, liveArrows } as unknown as BoardDescription;
+  return { ...body, orders, arrows, liveArrows } as unknown as BoardDescription;
 }
 
 // Whether a value is a brick's every field within its limits

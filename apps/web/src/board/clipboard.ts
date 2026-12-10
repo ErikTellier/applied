@@ -8,7 +8,7 @@
 // (docs/specs/arrow-shaping.md) where version 2 held offsets, which are dropped. Version 4 holds
 // each arrow's startHead, endHead and route (docs/specs/arrow-heads-and-curves.md) where earlier
 // ones held `heads`, read as Arrow heads on an elbow. Versions 1 to 3 are still read.
-import { MAX_BRICK_SIDE, MAX_TEXT_LENGTH } from '@applied/contracts/brick';
+import { MAX_BRICK_SIDE, MAX_TEXT_LENGTH, ORDER_TOP } from '@applied/contracts/brick';
 import {
   BOARD_EXTENT,
   parseArrowFields,
@@ -219,7 +219,8 @@ export function pastedWith(
   const made = bricks.map((brick) => ({
     op: 'create' as const,
     ref: ref(),
-    brick: { ...brick, x: brick.x + dx, y: brick.y + dy },
+    // On top, in the order they were copied in, which the editor keeps (docs/specs/stacking-order.md)
+    brick: { ...brick, x: brick.x + dx, y: brick.y + dy, order: ORDER_TOP },
   }));
 
   return {

@@ -203,12 +203,13 @@ function chunk(): BakedChunk {
     instances,
     ids: Uint32Array.of(1, 2),
     texts: { offsets: new Uint32Array(3), bytes: new Uint8Array(0) },
-    orderBase: 0,
+    order: Uint32Array.from(Uint32Array.of(1, 2), (_, i) => 0 + i),
+    byId: Uint32Array.from(Uint32Array.of(1, 2), (_, i) => i),
   };
 }
 
 function setup() {
-  const layer = new LiveLayer(2);
+  const layer = new LiveLayer();
   layer.addChunk(chunk());
   const editor = new BoardEditor(layer, () => new Promise(() => undefined), {
     now: () => 0,

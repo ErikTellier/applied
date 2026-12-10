@@ -8,6 +8,7 @@
 // the arrows and lines drawn with the A and L tools (docs/specs/arrows.md).
 import { HEAD_ARROW, HEAD_NONE, SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '@applied/contracts/arrow';
 import {
+  ORDER_TOP,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_NOTE,
@@ -52,7 +53,8 @@ import {
   quickConnectChanges,
   type Place as QuickPlace,
 } from './quick-connect.js';
-import type { PointerInput, Selection } from './selection.js';
+import { target, type PointerInput, type Selection } from './selection.js';
+import { stackOrders, type StackCommand, type Stacked } from './stacking.js';
 import { saveStateOf, ShellStore, zoomPercent, type Tool } from './shell-store.js';
 import type { Pencil } from './pencil.js';
 import type { RawPoint } from './stroke-shape.js';
@@ -126,6 +128,8 @@ const drawsArrows = (tool: Tool): boolean => tool === 'arrow' || tool === 'line'
  *   - rename:    the board's title saved; rejects, the title given back, when it is refused
  *   - edit:      sets a property of the bricks selected, one change per brick that differs
  *   - duplicate: copies the bricks selected, the copies selected; removeSelected: deletes them
+ *   - stack:     a stacking command on the bricks selected (docs/specs/stacking-order.md);
+ *                stackable: which of the four would change something seen
  *   - undo, redo: the last step undone, or redone; its bricks selected
  *   - copy, cut, paste: the clipboard's text of the bricks selected (cut: then deleted), or the
  *                bricks (or a text) of a clipboard's text pasted under the pointer
@@ -156,6 +160,8 @@ export interface BoardEngine {
   rename: (title: string) => Promise<void>;
   edit: (property: InspectorProperty, value: number | boolean) => void;
   duplicate: () => void;
+  stack: (command: StackCommand) => void;
+  stackable: () => Record<StackCommand, boolean>;
   removeSelected: () => void;
   undo: () => void;
   redo: () => void;
@@ -429,6 +435,83 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     selection.selectOnly([...copies.map((copy) => copy.ref), ...arrows.map((copy) => copy.ref)]);
   };
 
+  // The orders a stacking command writes (docs/specs/stacking-order.md): on the bricks selected,
+  // and on the bricks around them it shifts when no order is free
+  const stackChanges = (command: StackCommand): EditChange[] => {
+    const bricks = picked();
+
+    if (bricks.length === 0) {
+      return [];
+    }
+
+    const keys = new Set(bricks.map((brick) => brick.key));
+    const selected: Stacked[] = bricks.map(({ key, fields }) => ({
+      key,
+      order: fields.order,
+      frame: fields.shape === SHAPE_FRAME,
+      x: fields.x,
+      y: fields.y,
+      width: fields.width,
+      height: fields.height,
+    }));
+    const box = {
+      minX: Math.min(...selected.map((brick) => brick.x)),
+      minY: Math.min(...selected.map((brick) => brick.y)),
+      maxX: Math.max(...selected.map((brick) => brick.x + brick.width)),
+      maxY: Math.max(...selected.map((brick) => brick.y + brick.height)),
+    };
+    // A brick's rank is its order, live or baked. Upward, only those above the lowest selected
+    // can be passed or shifted; downward, only those below the highest
+    const orders = selected.map((brick) => brick.order);
+    const upward = command === 'front' || command === 'forward';
+    const ranks = upward
+      ? { min: Math.min(...orders) + 1, max: Infinity }
+      : { min: -Infinity, max: Math.max(...orders) - 1 };
+    const around: Stacked[] = selection
+      .meeting(box, ranks)
+      .filter((met) => !keys.has(met.key))
+      .map((met) => ({
+        key: met.key,
+        order: met.rank,
+        frame: met.shape === SHAPE_FRAME,
+        x: met.x,
+        y: met.y,
+        width: met.width,
+        height: met.height,
+      }));
+
+    return stackOrders(command, selected, around, editor.orders()).map(({ key, order }) => ({
+      op: 'update' as const,
+      id: target(key),
+      fields: { order },
+    }));
+  };
+
+  const stack = (command: StackCommand): void => {
+    if (shell.get().tool !== 'select' || selection.busy) {
+      return;
+    }
+
+    const changes = stackChanges(command);
+
+    if (changes.length === 0) {
+      return;
+    }
+
+    try {
+      history.apply(changes);
+    } catch {
+      // A brick no longer on the page: nothing reordered
+    }
+  };
+
+  const stackable = (): Record<StackCommand, boolean> => ({
+    front: stackChanges('front').length > 0,
+    forward: stackChanges('forward').length > 0,
+    backward: stackChanges('backward').length > 0,
+    back: stackChanges('back').length > 0,
+  });
+
   // The view zoomed around the screen's centre
   const zoomCentred = (factor: number): void => {
     const viewport = renderer.viewport;
@@ -497,6 +580,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
             shape: SHAPE_STROKE,
             handSized: false,
             points: toBase64(stroke.points),
+            order: ORDER_TOP,
           },
         })),
       );
@@ -796,6 +880,17 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return true;
       }
 
+      // Ctrl+] and Ctrl+[: forward and backward; with Shift, to the front and to the back
+      // (docs/specs/stacking-order.md). By the key's code too: Shift makes them { and } on a
+      // US keyboard
+      const up = pressed.code === 'BracketRight' || pressed.key === ']' || pressed.key === '}';
+      const down = pressed.code === 'BracketLeft' || pressed.key === '[' || pressed.key === '{';
+
+      if (up || down) {
+        stack(up ? (pressed.shift ? 'front' : 'forward') : pressed.shift ? 'back' : 'backward');
+        return true;
+      }
+
       // The browser's copy, cut and paste: their events follow (onCopy, onPaste)
       if (letter === 'c' || letter === 'x' || letter === 'v') {
         return false;
@@ -1033,6 +1128,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
     edit,
     duplicate,
+    stack,
+    stackable,
     removeSelected: () => {
       selection.deleteSelected();
     },

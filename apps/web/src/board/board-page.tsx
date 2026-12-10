@@ -207,6 +207,11 @@ function ShellOverBoard({ engine }: { engine: BoardEngine }): ReactElement {
             engine.removeSelected();
             keyboardBack();
           }}
+          onOrder={(command) => {
+            engine.stack(command);
+            keyboardBack();
+          }}
+          orderable={engine.stackable}
           onDone={engine.focus}
         />
       )}

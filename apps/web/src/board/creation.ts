@@ -21,6 +21,7 @@ import {
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
   MIN_TEXT_SIDE,
+  ORDER_TOP,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_FRAME,
@@ -98,6 +99,8 @@ export function newBrick(
     shape,
     handSized: false,
     points: '',
+    // On top of the board (docs/specs/stacking-order.md)
+    order: ORDER_TOP,
   };
 
   if (!dragged && frame) {
@@ -156,6 +159,7 @@ function newFreeText(from: Point, to: Point, dragged: boolean): BrickFields {
     shape: SHAPE_TEXT,
     handSized: dragged,
     points: '',
+    order: ORDER_TOP,
   };
 }
 

@@ -1,26 +1,26 @@
-// The drawing order in the depth buffer (docs/specs/brick.md, Front): each brick writes its rank
-// in the board's drawing order (chunk after chunk, `id` order within one) as its depth, the later
-// the nearer; a text is drawn just in front of its own brick, depth-tested against what the
+// The drawing order in the depth buffer (docs/specs/brick.md, Front): each brick writes its rank,
+// its order (docs/specs/stacking-order.md), as its depth, the higher the nearer; a text is drawn just in front of its own brick, depth-tested against what the
 // bricks wrote, so it shows where its brick is on top and is hidden where a later brick covers
 // it, to the pixel, in one draw a cell. The depth test passes when nearer or equal (LEQUAL),
 // which the bricks also pass, drawn in their order. A frame (docs/specs/frames.md) is drawn behind
 // every brick that is not one, whatever their ids: the frames' ranks take the far half of the
 // depth range (FRAME_BAND), the other bricks' the near half, each in their order, so one draw call
-// with no sort keeps both. A frame's title still lies half a rank in front of its frame.
+// with no sort keeps both. A frame's title still lies half a rank in front of its frame. Two bricks
+// of one order (only at the top of the range) are drawn as they come, the later over.
 
-/** The ranks the depth buffer tells apart: four depth steps of 24 bits a rank. */
-export const MAX_RANKS = 2 ** 22;
+/** The ranks the depth buffer tells apart: two depth steps of 24 bits a rank, exact in float32. */
+export const MAX_RANKS = 2 ** 23;
 
 /**
  * The ranks the frames' band holds, the far half of the depth range: the bricks that are not frames
- * are ranked past it, a board holding up to this many bricks (two million) in either band.
+ * are ranked past it; each band holds every order (MAX_ORDER + 1).
  */
 export const FRAME_BAND = MAX_RANKS / 2;
 
 /**
  * depthRank
  *
- * Args:    rank: a brick's rank in the board's drawing order; frame: whether it is a frame
+ * Args:    rank: a brick's rank, its order; frame: whether it is a frame
  * Returns: the rank its depth is written at: a frame's in the far band, another brick's past it
  * Purpose: the order the bricks are seen in, for the hit test and the texts' depths, as the
  * shader draws them
@@ -50,24 +50,3 @@ float textDepth(float rank) {
   return brickDepth(rank) - RANK_STEP;
 }
 `;
-
-/**
- * orderBases
- *
- * Args:    chunks: the board's chunks in drawing order, each with its count of bricks
- * Returns: the rank of each chunk's first brick, by chunk key
- */
-export function orderBases(
-  chunks: readonly { cx: number; cy: number; count: number }[],
-  key: (cx: number, cy: number) => string,
-): Map<string, number> {
-  const bases = new Map<string, number>();
-  let rank = 0;
-
-  for (const { cx, cy, count } of chunks) {
-    bases.set(key(cx, cy), rank);
-    rank += count;
-  }
-
-  return bases;
-}

@@ -1,6 +1,7 @@
 // The editing API (docs/specs/live-layer.md, criterion 7 and Key functionality 2): a change drawn
 // at once, saved, the brick leaving the live layer only once every chunk is swapped and its
 // change baked; a refused change undone; the other pages' changes drawn, the page's own kept.
+import { ORDER_TOP } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import type { BoardDescription } from '../../src/api/client.js';
 import { ChangesRefused } from '../../src/api/client.js';
@@ -28,7 +29,8 @@ function chunk(): BakedChunk {
     instances,
     ids: Uint32Array.of(3),
     texts: { offsets: Uint32Array.of(0, 2), bytes: new TextEncoder().encode('ab') },
-    orderBase: 0,
+    order: Uint32Array.from(Uint32Array.of(3), (_, i) => 0 + i),
+    byId: Uint32Array.from(Uint32Array.of(3), (_, i) => i),
   };
 }
 
@@ -47,11 +49,12 @@ const BAKED: BrickFields = {
   handSized: false,
   color: 0,
   points: '',
+  order: 0,
 };
 
 // A description whose only interest is its live changes
 const described = (live: BoardDescription['live']): BoardDescription =>
-  ({ live, liveArrows: [] }) as unknown as BoardDescription;
+  ({ live, liveArrows: [], orders: { top: 0, bottom: 0 } }) as unknown as BoardDescription;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -63,7 +66,7 @@ afterEach(() => {
 
 describe('BoardEditor', () => {
   it('moves a baked brick at once, then lets it leave only once saved, baked and swapped', async () => {
-    const layer = new LiveLayer(1);
+    const layer = new LiveLayer();
     layer.addChunk(chunk());
     const send = vi.fn(() => Promise.resolve({ seq: 8, ids: {} }));
     const editor = new BoardEditor(layer, send, timers);
@@ -92,7 +95,7 @@ describe('BoardEditor', () => {
   });
 
   it('gives a brick’s state now: live, baked, or none once deleted', () => {
-    const layer = new LiveLayer(1);
+    const layer = new LiveLayer();
     layer.addChunk(chunk());
     const editor = new BoardEditor(layer, () => new Promise(() => undefined), timers);
 
@@ -107,7 +110,7 @@ describe('BoardEditor', () => {
   });
 
   it('holds a brick live without a change to send, and lets it go unchanged (text-editing.md, 3)', async () => {
-    const layer = new LiveLayer(1);
+    const layer = new LiveLayer();
     const baked = chunk();
     layer.addChunk(baked);
     const send = vi.fn(() => Promise.resolve({ seq: 4, ids: {} }));
@@ -136,7 +139,7 @@ describe('BoardEditor', () => {
   });
 
   it('keeps a brick whose text is open live once baked, until released (interface-shell.md)', async () => {
-    const layer = new LiveLayer(1);
+    const layer = new LiveLayer();
     layer.addChunk(chunk());
     const send = vi.fn(() => Promise.resolve({ seq: 4, ids: {} }));
     const editor = new BoardEditor(layer, send, timers);
@@ -153,7 +156,7 @@ describe('BoardEditor', () => {
   });
 
   it('knows a brick created here by its id once it left the live layer', async () => {
-    const layer = new LiveLayer(1);
+    const layer = new LiveLayer();
     const send = vi.fn(() => Promise.resolve({ seq: 5, ids: { n1: 40 } }));
     const editor = new BoardEditor(layer, send, timers);
 
@@ -175,7 +178,7 @@ describe('BoardEditor', () => {
   });
 
   it('says when a request is tried again, and when changes were given up (interface-shell.md, 4)', async () => {
-    const layer = new LiveLayer(1);
+    const layer = new LiveLayer();
     layer.addChunk(chunk());
     const send = vi.fn(() => Promise.reject(new ChangesRefused(400)));
     const editor = new BoardEditor(layer, send, timers);
@@ -197,7 +200,7 @@ describe('BoardEditor', () => {
   });
 
   it('undoes a change the API refuses', async () => {
-    const layer = new LiveLayer(1);
+    const layer = new LiveLayer();
     const baked = chunk();
     layer.addChunk(baked);
     const editor = new BoardEditor(layer, () => Promise.reject(new ChangesRefused(404)), timers);
@@ -212,8 +215,27 @@ describe('BoardEditor', () => {
     expect(new Float32Array(baked.instances)[2]).toBe(120);
   });
 
+  it('puts a brick created without an order on top, in turn, past the top it is told of', () => {
+    const layer = new LiveLayer();
+    const editor = new BoardEditor(layer, () => new Promise(() => undefined), timers);
+    editor.sync({
+      ...described([{ id: 7, seq: 2, brick: { ...BAKED, order: 2_000 } }]),
+      orders: { top: 1_500, bottom: 900 },
+    });
+
+    editor.apply([
+      { op: 'create', ref: 'a', brick: { ...BAKED, order: ORDER_TOP } },
+      { op: 'create', ref: 'b', brick: { ...BAKED, order: ORDER_TOP } },
+      { op: 'create', ref: 'c', brick: { ...BAKED, order: 10 } },
+    ]);
+
+    // Over the live brick's order, the highest known; an order given kept as it is
+    expect(['a', 'b', 'c'].map((key) => layer.get(key)?.fields?.order)).toEqual([2_002, 2_004, 10]);
+    expect(editor.orders()).toEqual({ top: 2_004, bottom: 10 });
+  });
+
   it('draws the other pages’ changes, and keeps its own not saved yet', () => {
-    const layer = new LiveLayer(1);
+    const layer = new LiveLayer();
     layer.addChunk(chunk());
     const editor = new BoardEditor(layer, () => new Promise(() => undefined), timers);
     editor.apply([{ op: 'create', ref: 'mine', brick: BAKED }]);
@@ -231,7 +253,7 @@ describe('BoardEditor', () => {
   });
 
   it('refuses a change out of limits, or to a brick it does not know, applying none', () => {
-    const layer = new LiveLayer(1);
+    const layer = new LiveLayer();
     const editor = new BoardEditor(layer, () => new Promise(() => undefined), timers);
 
     expect(() => {

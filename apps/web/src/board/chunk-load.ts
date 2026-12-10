@@ -27,14 +27,37 @@ export async function loadChunk(url: string, load: typeof fetch = fetch): Promis
   const chunk = decodeChunk(await response.arrayBuffer());
   const instances = toGpuLayout(chunk);
   const points = { offsets: chunk.pointOffsets.slice(), bytes: chunk.pointBytes.slice() };
+  // Copied apart from the chunk's bytes, which are not kept (views on them from version 10)
+  const ids = chunk.id.slice();
+  const order = chunk.order.slice();
 
   return {
     instances,
-    ids: chunk.id,
+    ids,
     texts: { offsets: chunk.textOffsets.slice(), bytes: chunk.textBytes.slice() },
     points,
-    strokes: chunkStrokes(instances, points.offsets, points.bytes),
+    strokes: chunkStrokes(instances, points.offsets, points.bytes, order),
+    order,
+    byId: indicesById(ids),
   };
+}
+
+/**
+ * indicesById
+ *
+ * Args:    ids: a chunk's bricks' ids, in drawing order
+ * Returns: the bricks' indices by increasing id, for indexOf's binary search
+ * Purpose: built once a chunk is loaded, in its worker; the drawing order no longer follows the
+ * ids (docs/specs/stacking-order.md)
+ */
+export function indicesById(ids: Uint32Array): Uint32Array<ArrayBuffer> {
+  const indices = new Uint32Array(ids.length);
+
+  for (let i = 0; i < ids.length; i++) {
+    indices[i] = i;
+  }
+
+  return indices.sort((a, b) => (ids[a] ?? 0) - (ids[b] ?? 0));
 }
 
 /**
@@ -51,9 +74,10 @@ export interface TextBlock {
 /**
  * LoadedChunk
  *
- * Usage:  a chunk ready to draw: its instances in the GPU layout, and its bricks' ids (in
- * increasing order), texts and strokes' points in the same order (as TextBlock holds texts),
- * and its strokes' strips, if it holds any.
+ * Usage:  a chunk ready to draw: its instances in the GPU layout, and its bricks' ids, texts,
+ * strokes' points (as TextBlock holds texts) and orders in the same order, the drawing order (by
+ * order, then id; docs/specs/stacking-order.md), the bricks' indices by increasing id, and its
+ * strokes' strips, if it holds any.
  */
 export interface LoadedChunk {
   instances: ArrayBuffer;
@@ -61,6 +85,8 @@ export interface LoadedChunk {
   texts: TextBlock;
   points: TextBlock;
   strokes: ChunkStrokes | undefined;
+  order: Uint32Array<ArrayBuffer>;
+  byId: Uint32Array<ArrayBuffer>;
 }
 
 /**
@@ -107,6 +133,8 @@ export function transfers(chunk: LoadedChunk): ArrayBuffer[] {
     chunk.texts.bytes.buffer,
     chunk.points.offsets.buffer,
     chunk.points.bytes.buffer,
+    chunk.order.buffer,
+    chunk.byId.buffer,
     ...strokes,
   ];
 }

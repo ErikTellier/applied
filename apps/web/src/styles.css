@@ -839,6 +839,54 @@ body {
   background: var(--color-segment);
 }
 
+.inspector-icon[aria-expanded='true'] {
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+/* The Order menu (docs/specs/stacking-order.md): under the actions, its entries and their keys */
+.inspector-menu {
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 4px 16px rgb(29 33 40 / 12%);
+}
+
+.inspector-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  font-size: var(--text-sm);
+  color: var(--color-text);
+}
+
+.inspector-menu-item:hover,
+.inspector-menu-item:focus-visible {
+  background: var(--color-segment);
+}
+
+.inspector-menu-item[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.inspector-menu-item[aria-disabled='true']:hover {
+  background: transparent;
+}
+
+.inspector-menu-key {
+  font-family: inherit;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+
 .inspector .inspector-danger {
   color: var(--color-danger);
 }

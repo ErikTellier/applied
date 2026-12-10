@@ -28,7 +28,8 @@ function chunk(): BakedChunk {
     instances,
     ids: Uint32Array.of(4, 9, 12),
     texts,
-    orderBase: 1_000,
+    order: Uint32Array.from(Uint32Array.of(4, 9, 12), (_, i) => 1_000 + i),
+    byId: Uint32Array.from(Uint32Array.of(4, 9, 12), (_, i) => i),
   };
 }
 
@@ -47,6 +48,7 @@ const fields = (x: number, y: number): BrickFields => ({
   handSized: false,
   color: 0,
   points: '',
+  order: 5_000,
 });
 
 // Instance i of a buffer of floats, `size` floats each
@@ -57,17 +59,18 @@ describe('LiveLayer', () => {
   it('hides a moved brick’s baked copy and draws it live at its new place, with its rank', () => {
     const baked = chunk();
     const before = instance(new Float32Array(baked.instances), 1, CHUNK);
-    const layer = new LiveLayer(5_000);
+    const layer = new LiveLayer();
     layer.addChunk(baked);
 
-    layer.put(keyOf(9), 9, fields(CHUNK_SIZE + 500, 700), 0);
+    // Moved, keeping its order (docs/specs/stacking-order.md)
+    layer.put(keyOf(9), 9, { ...fields(CHUNK_SIZE + 500, 700), order: 1_001 }, 0);
 
     expect(instance(new Float32Array(baked.instances), 1, CHUNK)).toEqual([100, 200, 0, 0, 0]);
     expect(layer.takeChangedChunks()).toEqual(['1,0']);
     expect(layer.count).toBe(1);
     const live = instance(layer.instances, 0, LIVE);
     expect(live.slice(0, 4)).toEqual([CHUNK_SIZE + 500, 700, 120, 60]);
-    // The rank of its baked copy: the chunk's first, plus its index
+    // Its rank: its order, its baked copy's
     expect(live[LIVE - 1]).toBe(1_001);
 
     // Undone: the live brick leaves, its baked copy is back
@@ -79,7 +82,7 @@ describe('LiveLayer', () => {
   });
 
   it('tells when every edit is sent, those after the last sending apart', () => {
-    const layer = new LiveLayer(5_000);
+    const layer = new LiveLayer();
     layer.addChunk(chunk());
     layer.markSent();
     expect(layer.sent).toBe(true);
@@ -98,7 +101,7 @@ describe('LiveLayer', () => {
 
   it('ranks a created brick after every baked one, and hides a deleted one without drawing it', () => {
     const baked = chunk();
-    const layer = new LiveLayer(5_000);
+    const layer = new LiveLayer();
     layer.addChunk(baked);
 
     layer.put('new-1', undefined, fields(0, 0), 0);
@@ -110,8 +113,8 @@ describe('LiveLayer', () => {
     expect(layer.get(keyOf(12))?.seq).toBe(3);
   });
 
-  it('hides a live brick in its chunk once that chunk arrives, and takes its rank', () => {
-    const layer = new LiveLayer(5_000);
+  it('hides a live brick in its chunk once that chunk arrives, ranked by its order', () => {
+    const layer = new LiveLayer();
     layer.put(keyOf(4), 4, fields(10, 10), 0);
 
     expect(instance(layer.instances, 0, LIVE)[LIVE - 1]).toBe(5_000);
@@ -119,12 +122,13 @@ describe('LiveLayer', () => {
     const baked = chunk();
     layer.addChunk(baked);
 
+    // Its rank is its own order, whatever its baked copy's (docs/specs/stacking-order.md)
     expect(instance(new Float32Array(baked.instances), 0, CHUNK).slice(2, 4)).toEqual([0, 0]);
-    expect(instance(layer.instances, 0, LIVE)[LIVE - 1]).toBe(1_000);
+    expect(instance(layer.instances, 0, LIVE)[LIVE - 1]).toBe(5_000);
   });
 
   it('names the brick whose text is edited, its texts to build again', () => {
-    const layer = new LiveLayer(0);
+    const layer = new LiveLayer();
     layer.textsDirty = false;
 
     layer.edited = keyOf(9);
@@ -137,7 +141,7 @@ describe('LiveLayer', () => {
   });
 
   it('writes its bricks from the chunk of the view’s centre, and moves a slot when one leaves', () => {
-    const layer = new LiveLayer(0);
+    const layer = new LiveLayer();
     layer.put('a', undefined, fields(CHUNK_SIZE + 10, 20), 0);
     layer.put('b', undefined, fields(CHUNK_SIZE + 30, 40), 0);
 

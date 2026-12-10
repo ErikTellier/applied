@@ -76,6 +76,27 @@ pub const MIN_TEXT_SIDE: f64 = 16.0;
 /// (docs/specs/pencil.md).
 pub const MIN_STROKE_SIDE: f64 = 1.0;
 
+/// The highest order a brick may have (docs/specs/stacking-order.md): 2^22 orders, the depth
+/// buffer's half (the frames take the other half).
+pub const MAX_ORDER: u32 = (1 << 22) - 1;
+
+/// The step between the orders given in turn: a free one always lies between two of them.
+pub const ORDER_STEP: u32 = 2;
+
+/// Where a board's orders start when they are numbered (a migration, a seed, a renumbering): a
+/// quarter of the range up, so bricks sent to the back have room as those brought to the front do.
+pub const ORDER_START: u32 = 1 << 20;
+
+/// numbered_order
+///
+/// Args:    i: a brick's place among the bricks numbered in drawing order
+/// Returns: its order: ORDER_START, then every other integer, MAX_ORDER past the end
+/// Purpose: the orders a seed or the diagrams' gallery gives, so that each lies between two free
+/// ones and bricks sent to the back have room (docs/specs/stacking-order.md)
+pub fn numbered_order(i: usize) -> u32 {
+    (ORDER_START as usize + i * ORDER_STEP as usize).min(MAX_ORDER as usize) as u32
+}
+
 /// The longest text of a brick, in characters (code points).
 pub const MAX_TEXT_LENGTH: usize = 500;
 
@@ -84,7 +105,8 @@ pub const MAX_TEXT_LENGTH: usize = 500;
 /// Usage:  the bricks of a board or a chunk, as columns of the same length, in drawing order:
 /// the corner and size in board units (float32, as stored), the fill, border, text size, alignment and shape
 /// by value, dashed and hand-sized 0 or 1 (docs/specs/note.md), the text, and a stroke's points
-/// (stroke.rs, docs/specs/pencil.md; empty for any other shape).
+/// (stroke.rs, docs/specs/pencil.md; empty for any other shape), and its place in the stacking
+/// order (0 to MAX_ORDER, the higher drawn over; docs/specs/stacking-order.md).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Bricks {
     pub x: Vec<f32>,
@@ -101,6 +123,7 @@ pub struct Bricks {
     pub hand_sized: Vec<u8>,
     pub text: Vec<String>,
     pub points: Vec<Vec<u8>>,
+    pub order: Vec<u32>,
 }
 
 impl Bricks {
@@ -124,6 +147,7 @@ impl Bricks {
             hand_sized: Vec::with_capacity(count),
             text: Vec::with_capacity(count),
             points: Vec::with_capacity(count),
+            order: Vec::with_capacity(count),
         }
     }
 
@@ -160,6 +184,7 @@ impl Bricks {
         self.hand_sized.push(brick.hand_sized);
         self.text.push(brick.text.clone());
         self.points.push(brick.points.clone());
+        self.order.push(brick.order);
     }
 
     /// subset_shapes
@@ -191,6 +216,7 @@ impl Bricks {
             });
             // A stroke's line the preview paints too
             picked.points.push(self.points[i].clone());
+            picked.order.push(self.order[i]);
         }
 
         picked
@@ -219,6 +245,7 @@ impl Bricks {
             picked.hand_sized.push(self.hand_sized[i]);
             picked.text.push(self.text[i].clone());
             picked.points.push(self.points[i].clone());
+            picked.order.push(self.order[i]);
         }
 
         picked
@@ -244,4 +271,5 @@ pub struct Brick {
     pub hand_sized: u8,
     pub text: String,
     pub points: Vec<u8>,
+    pub order: u32,
 }

@@ -433,7 +433,7 @@ describe('shaping a curve through the selection', () => {
     shift: false,
   });
   const setup = () => {
-    const layer = new LiveLayer(3);
+    const layer = new LiveLayer();
     const editor = new BoardEditor(layer, () => new Promise(() => undefined), {
       now: () => 0,
       setTimeout: () => 0,

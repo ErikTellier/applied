@@ -29,6 +29,7 @@ describe('fetchDescription', () => {
     seq: 9,
     baked: 7,
     count: 12,
+    orders: { top: 1_048_600, bottom: 1_048_574 },
     bounds: { minX: 0, minY: 1, maxX: 50, maxY: 60 },
     chunks: [
       { cx: 0, cy: 0, count: 5, rev: 0 },
@@ -129,8 +130,20 @@ describe('fetchDescription', () => {
     });
   });
 
+  it('reads an API older than the stacking order as orders from 2^20 (docs/specs/stacking-order.md)', async () => {
+    const older: Record<string, unknown> = { ...DESCRIPTION };
+    delete older['orders'];
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(older));
+
+    expect(await fetchDescription(new AbortController().signal)).toEqual({
+      ...older,
+      orders: { top: 2 ** 20, bottom: 2 ** 20 },
+    });
+  });
+
   it.each([
     ['not an object', 'board'],
+    ['orders not integers', { ...DESCRIPTION, orders: { top: 1.5, bottom: 0 } }],
     ['no version', { ...DESCRIPTION, version: undefined }],
     ['a count not an integer', { ...DESCRIPTION, count: 1.5 }],
     ['no bounds', { ...DESCRIPTION, bounds: null }],

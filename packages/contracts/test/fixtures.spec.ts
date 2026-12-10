@@ -20,7 +20,8 @@ type Row = Record<
   | 'textSize'
   | 'align'
   | 'shape'
-  | 'handSized',
+  | 'handSized'
+  | 'order',
   number
 > & {
   text: string;
@@ -68,6 +69,7 @@ describe('the shared fixtures', () => {
           'shape',
           'handSized',
           'color',
+          'order',
         ] as const) {
           bricks[key][i] = row[key];
         }
@@ -79,6 +81,9 @@ describe('the shared fixtures', () => {
 
       expect(bytes, fixture.name).toEqual(bytesOf(fixture.bytes));
       expect(Array.from(decodeChunk(bytes.buffer).id), fixture.name).toEqual(fixture.ids);
+      expect(Array.from(decodeChunk(bytes.buffer).order), fixture.name).toEqual(
+        fixture.bricks.map((row) => row.order),
+      );
     }
   });
 

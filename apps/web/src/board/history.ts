@@ -72,6 +72,8 @@ const FIELDS: readonly (keyof BrickFields)[] = [
   'handSized',
   'color',
   'points',
+  // The stacking order (docs/specs/stacking-order.md): undone and redone as any other field
+  'order',
 ];
 
 const ARROW_FIELDS: readonly (keyof PageArrow)[] = [

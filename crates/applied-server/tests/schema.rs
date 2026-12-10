@@ -637,6 +637,49 @@ fn rebuilds_the_brick_table_for_the_frames_every_brick_kept() {
 }
 
 #[test]
+fn numbers_the_bricks_in_the_order_they_were_drawn_every_other_order_from_2_to_the_20() {
+    let board = TempBoard::new();
+    let mut connection = board.connect();
+    // Bricks before the stacking order, drawn chunk by chunk (by row, then column), then by id:
+    // id 1 in chunk (1, 0), id 2 in chunk (-1, 0), id 3 in chunk (0, -1), id 4 in chunk (0, 0)
+    let before = migrations_before("20261220000000_stacking_order.sql");
+    migrate_with(&mut connection, before).expect("migrated before the stacking order");
+    for (x, y, cell_x, cell_y) in [
+        (33_000, 0, 16, 0),
+        (-100, 0, -1, 0),
+        (0, -100, 0, -1),
+        (5_000, 0, 2, 0),
+    ] {
+        connection
+            .execute(
+                "INSERT INTO brick (x, y, width, height, fill, border, dashed, text, text_size, shape, cell_x, cell_y)
+                 VALUES (?1, ?2, 100, 40, 0, 1, 0, '', 1, 0, ?3, ?4)",
+                [x, y, cell_x, cell_y],
+            )
+            .expect("a brick");
+    }
+
+    migrate(&mut connection).expect("migrated");
+
+    let orders: Vec<(i64, i64)> = connection
+        .prepare("SELECT id, ord FROM brick ORDER BY ord")
+        .expect("prepare")
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .expect("query")
+        .collect::<Result<_, _>>()
+        .expect("rows");
+    let start = 1 << 20;
+    assert_eq!(
+        orders,
+        [(3, start), (2, start + 2), (4, start + 4), (1, start + 6)]
+    );
+    assert!(
+        refused(&connection, "UPDATE brick SET ord = 4194304 WHERE id = 1").contains("CHECK"),
+        "an order past 2^22 - 1"
+    );
+}
+
+#[test]
 fn turns_the_heads_bits_into_arrow_heads_on_elbows_and_keeps_heads_and_routes_within_limits() {
     let board = TempBoard::new();
     let mut connection = board.connect();

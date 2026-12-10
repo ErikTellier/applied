@@ -81,6 +81,7 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 color: small(&row["color"]),
                 text: row["text"].as_str().unwrap().to_owned(),
                 points: bytes_of(row["points"].as_str().unwrap()),
+                order: number(&row["order"]) as u32,
             });
         }
 
@@ -186,6 +187,8 @@ fn change_json(change: &BoardChange) -> Value {
                 "text": brick.text, "textSize": brick.text_size, "align": brick.align, "shape": brick.shape,
                 "handSized": brick.hand_sized, "color": brick.color,
                 "points": to_base64(&brick.points),
+                // A create without an order goes on top: ORDER_TOP (-1) in the front's contracts
+                "order": brick.order.map_or(json!(-1), |order| json!(order)),
             },
         }),
         BoardChange::UpdateBrick { id, fields } => {
@@ -212,6 +215,7 @@ fn change_json(change: &BoardChange) -> Value {
                 "points",
                 fields.points.as_deref().map(|v| json!(to_base64(v))),
             );
+            put("order", fields.order.map(|v| json!(v)));
 
             json!({ "op": "update", "id": id, "fields": patch })
         }

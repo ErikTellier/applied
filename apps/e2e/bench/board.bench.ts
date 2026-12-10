@@ -133,8 +133,9 @@ const ZOOM_TEN_TIMES_PX = 1_151;
 // The wheel's zoom: e^(0.002 × px) (apps/web/src/board/board-controls.ts)
 const WHEEL_ZOOM_PER_PIXEL = 0.002;
 
-// The bytes of one brick on the GPU (apps/web/src/board/gpu-layout.ts)
-const INSTANCE_BYTES = 20;
+// The bytes of one brick on the GPU: its instance (apps/web/src/board/gpu-layout.ts) and its rank,
+// its order (docs/specs/stacking-order.md)
+const INSTANCE_BYTES = 24;
 
 const BYTES_PER_KB = 1024;
 const BYTES_PER_MB = 1024 * 1024;
@@ -2014,24 +2015,32 @@ interface Restyled {
   frames: number[];
   presses: number;
   missed: number;
-  fills: { id: number; fill: number }[];
+  fills: { id: number; fill: number; order: number }[];
 }
+
+// What a play presses every frame: a fill, undo and redo, or to the front and to the back
+type Restyling = 'fill' | 'undo' | 'stack';
 
 /**
  * inspectorFrames
  *
  * Args:    page: a page opened with ?stats, every chunk loaded, the view still
- *          undoing: press a fill once, then alternate Ctrl+Z and Ctrl+Maj+Z (undo-redo.md 9)
- * Returns: the bricks of the screen selected by a rectangle (MAX_SELECTED of them), then the
- * frames of PLAY_MS while the inspector's swatches are pressed by their own click(), one a frame,
- * alternating two fills (or, undoing, the fill undone and redone a frame each, by keys sent to
- * the canvas); whether each press was drawn at the frame after it
+ *          mode: 'fill' alternates two fills; 'undo' presses a fill once, then alternates Ctrl+Z
+ *          and Ctrl+Maj+Z (undo-redo.md 9); 'stack' alternates Ctrl+Shift+] and Ctrl+Shift+[
+ *          (stacking-order.md)
+ * Returns: the bricks of the screen selected by a rectangle (MAX_SELECTED of them), with their
+ * fills and orders, then the frames of PLAY_MS while the inspector's swatches are pressed by their
+ * own click(), one a frame (or the keys sent to the canvas); whether each press was drawn at the
+ * frame after it
  */
-async function inspectorFrames(page: Page, undoing = false): Promise<Restyled> {
+async function inspectorFrames(page: Page, mode: Restyling = 'fill'): Promise<Restyled> {
   return page.evaluate(
-    async ([duration, undoing]) => {
+    async ([duration, mode]) => {
+      const undoing = mode === 'undo';
       const hooks = window as unknown as {
-        __board: Editor & { fieldsOf: (key: string) => { fill: number } | undefined };
+        __board: Editor & {
+          fieldsOf: (key: string) => { fill: number; order: number } | undefined;
+        };
         __selection: SelectionHook;
       };
       const editor = hooks.__board;
@@ -2086,7 +2095,7 @@ async function inspectorFrames(page: Page, undoing = false): Promise<Restyled> {
       pointer('pointerleave', to.x, to.y);
       const fills = [...selection.selected].flatMap((key) => {
         const fields = editor.fieldsOf(key);
-        return fields ? [{ id: Number(key.slice(1)), fill: fields.fill }] : [];
+        return fields ? [{ id: Number(key.slice(1)), fill: fields.fill, order: fields.order }] : [];
       });
 
       // The card shown
@@ -2098,6 +2107,20 @@ async function inspectorFrames(page: Page, undoing = false): Promise<Restyled> {
       if (swatches.some((swatch) => !swatch)) {
         throw new Error('No inspector');
       }
+
+      // To the front (]) or to the back ([), with Shift
+      const stackKey = (front: boolean): void => {
+        canvas.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: front ? '}' : '{',
+            code: front ? 'BracketRight' : 'BracketLeft',
+            ctrlKey: true,
+            shiftKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      };
 
       const undoKey = (shift: boolean): void => {
         canvas.dispatchEvent(
@@ -2134,7 +2157,9 @@ async function inspectorFrames(page: Page, undoing = false): Promise<Restyled> {
               missed += 1;
             }
 
-            if (undoing) {
+            if (mode === 'stack') {
+              stackKey(presses % 2 === 0);
+            } else if (undoing) {
               undoKey(presses % 2 === 1);
             } else {
               swatches[presses % 2]?.click();
@@ -2155,12 +2180,12 @@ async function inspectorFrames(page: Page, undoing = false): Promise<Restyled> {
 
       return { frames, presses, missed, fills };
     },
-    [PLAY_MS, undoing] as const,
+    [PLAY_MS, mode] as const,
   );
 }
 
 // The inspector's fill, or its undo and redo, every frame on 1 000 selected of 1 000 000
-async function restyleBench(page: Page, testInfo: TestInfo, undoing: boolean): Promise<void> {
+async function restyleBench(page: Page, testInfo: TestInfo, mode: Restyling): Promise<void> {
   await ensureBoard(BENCH_1M, 1_000_000);
   await page.goto(`${BENCH_1M.baseUrl}/?stats`);
   await markTime(page, SQUARES_MARK);
@@ -2172,30 +2197,35 @@ async function restyleBench(page: Page, testInfo: TestInfo, undoing: boolean): P
   await page.keyboard.up('Control');
   await page.mouse.move(0, 0);
 
-  const measured = await inspectorFrames(page, undoing);
+  const measured = await inspectorFrames(page, mode);
+  const count = String(measured.fills.length);
 
   try {
     const frames = summarize(measured.frames);
     record(
       testInfo,
-      undoing
-        ? `undo-redo 9. 1 000 000: ${String(measured.fills.length)} selected and filled, undone and redone every frame`
-        : `inspector 10. 1 000 000: ${String(measured.fills.length)} selected, a fill pressed every frame`,
-      `${describeFrames(frames)}, ${String(measured.presses)} ${undoing ? 'undos and redos' : 'presses'}, ${String(measured.missed)} not drawn at the next frame`,
-      framesOf(undoing ? 'undo-redo' : 'inspector-fill', frames),
+      {
+        fill: `inspector 10. 1 000 000: ${count} selected, a fill pressed every frame`,
+        undo: `undo-redo 9. 1 000 000: ${count} selected and filled, undone and redone every frame`,
+        stack: `stacking-order. 1 000 000: ${count} selected, to the front and to the back every frame`,
+      }[mode],
+      `${describeFrames(frames)}, ${String(measured.presses)} ${{ fill: 'presses', undo: 'undos and redos', stack: 'commands' }[mode]}, ${String(measured.missed)} not drawn at the next frame`,
+      framesOf({ fill: 'inspector-fill', undo: 'undo-redo', stack: 'stacking' }[mode], frames),
     );
     expectSmooth(frames);
     expect.soft(measured.fills.length).toBe(LIVE_BATCH);
     expect.soft(measured.missed).toBe(0);
   } finally {
-    // Every brick's fill put back, saved and baked
+    // Every brick's fill and order put back, saved and baked
     await page.evaluate((fills) => {
       const editor = (
         window as unknown as {
           __board: { apply: (changes: unknown[]) => void };
         }
       ).__board;
-      editor.apply(fills.map(({ id, fill }) => ({ op: 'update', id, fields: { fill } })));
+      editor.apply(
+        fills.map(({ id, fill, order }) => ({ op: 'update', id, fields: { fill, order } })),
+      );
     }, measured.fills);
     await putBack(page, BENCH_1M, []);
   }
@@ -2204,13 +2234,19 @@ async function restyleBench(page: Page, testInfo: TestInfo, undoing: boolean): P
 test('inspector.md 10: a fill pressed every frame on 1 000 selected of 1 000 000', async ({
   page,
 }, testInfo) => {
-  await restyleBench(page, testInfo, false);
+  await restyleBench(page, testInfo, 'fill');
 });
 
 test('undo-redo.md 9: undo and redo every frame on 1 000 selected of 1 000 000', async ({
   page,
 }, testInfo) => {
-  await restyleBench(page, testInfo, true);
+  await restyleBench(page, testInfo, 'undo');
+});
+
+test('stacking-order.md: to the front and to the back every frame on 1 000 selected of 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await restyleBench(page, testInfo, 'stack');
 });
 
 /**

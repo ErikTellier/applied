@@ -3,8 +3,9 @@
 // colour (with the arrows selected with them, docs/specs/diamond-and-colours.md), shape, fill,
 // border, text size and alignment (docs/specs/free-text.md: eight sizes in two rows; a free text
 // alone shows no shape, fill nor border; a frame no shape nor alignment, docs/specs/frames.md), a
-// value pressed only when every brick has it; its actions duplicate and
-// delete them. The controls the bricks cannot store yet are shown disabled. Each group of
+// value pressed only when every brick has it; its actions duplicate them, change their place in
+// the stacking order through the Order menu (docs/specs/stacking-order.md: four entries, their
+// keys, an entry that would change nothing greyed) and delete them. The controls the bricks cannot store yet are shown disabled. Each group of
 // buttons is one Tab stop, the arrows moving within it (a roving tab index); Escape gives the
 // keyboard back to the board.
 import { useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
@@ -33,6 +34,7 @@ import {
 } from '@applied/contracts/brick';
 import { STROKE_HIGHLIGHTER, STROKE_PEN } from '@applied/contracts/stroke';
 import type { InspectorProperty } from '../board/inspector-edits.js';
+import type { StackCommand } from '../board/stacking.js';
 import type {
   ArrowInspectorState,
   Common,
@@ -239,6 +241,8 @@ function IconButton({
  *   - state:  what the bricks selected have
  *   - onEdit: called with the property pressed and its value
  *   - onDuplicate, onDelete: the actions pressed
+ *   - onOrder: a command of the Order menu chosen; orderable: which would change something,
+ *              read when the menu opens
  *   - onDone: Escape pressed, the keyboard to give back to the board
  *
  * Returns: the card
@@ -248,17 +252,23 @@ export function Inspector({
   onEdit,
   onDuplicate,
   onDelete,
+  onOrder,
+  orderable,
   onDone,
 }: {
   state: ShownInspector;
   onEdit: (property: InspectorProperty, value: number | boolean) => void;
   onDuplicate: () => void;
   onDelete: () => void;
+  onOrder: (command: StackCommand) => void;
+  orderable: () => Record<StackCommand, boolean>;
   onDone: () => void;
 }): ReactElement {
   const set = (property: InspectorProperty, value: number | boolean) => () => {
     onEdit(property, value);
   };
+  // The Order menu's entries while it is open, which would change something
+  const [ordering, setOrdering] = useState<Record<StackCommand, boolean> | undefined>(undefined);
 
   return (
     <aside
@@ -289,12 +299,73 @@ export function Inspector({
           <div aria-hidden="true" className="inspector-line" />
           <div className="inspector-actions">
             <IconButton label="Duplicate (Ctrl+D)" icon={<DuplicateIcon />} press={onDuplicate} />
-            <IconButton label="Order" icon={<OrderIcon />} />
+            <button
+              type="button"
+              className="inspector-icon"
+              aria-label="Order"
+              title="Order"
+              aria-haspopup="menu"
+              aria-expanded={ordering !== undefined}
+              onClick={() => {
+                setOrdering(ordering ? undefined : orderable());
+              }}
+            >
+              <OrderIcon />
+            </button>
             <IconButton label="Delete (Del)" icon={<DeleteIcon />} press={onDelete} danger />
           </div>
+          {ordering && (
+            <OrderMenu
+              enabled={ordering}
+              onChoose={(command) => {
+                setOrdering(undefined);
+                onOrder(command);
+              }}
+            />
+          )}
         </>
       )}
     </aside>
+  );
+}
+
+// The Order menu's entries, in the design's order, with their keys
+const ORDER_ENTRIES: { command: StackCommand; label: string; keys: string }[] = [
+  { command: 'front', label: 'Bring to front', keys: 'Ctrl+Shift+]' },
+  { command: 'forward', label: 'Bring forward', keys: 'Ctrl+]' },
+  { command: 'backward', label: 'Send backward', keys: 'Ctrl+[' },
+  { command: 'back', label: 'Send to back', keys: 'Ctrl+Shift+[' },
+];
+
+// The Order menu (docs/specs/stacking-order.md): its four entries, those that would change
+// nothing greyed
+function OrderMenu({
+  enabled,
+  onChoose,
+}: {
+  enabled: Record<StackCommand, boolean>;
+  onChoose: (command: StackCommand) => void;
+}): ReactElement {
+  return (
+    <div role="menu" aria-label="Order" className="inspector-menu">
+      {ORDER_ENTRIES.map(({ command, label, keys }) => (
+        <button
+          key={command}
+          type="button"
+          role="menuitem"
+          className="inspector-menu-item"
+          aria-disabled={enabled[command] ? undefined : true}
+          onClick={() => {
+            if (enabled[command]) {
+              onChoose(command);
+            }
+          }}
+        >
+          <span>{label}</span>
+          <kbd className="inspector-menu-key">{keys}</kbd>
+        </button>
+      ))}
+    </div>
   );
 }
 

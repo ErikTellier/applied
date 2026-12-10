@@ -12,6 +12,7 @@ import {
   MIN_BRICK_SIDE,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
+  ORDER_TOP,
   SHAPE_NOTE,
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
@@ -28,6 +29,8 @@ const STYLE = {
   handSized: false,
   color: 0,
   points: '',
+  // On top: the editor gives it the board's top and a step (docs/specs/stacking-order.md)
+  order: ORDER_TOP,
 };
 
 // The pointer at a board point, the screen at the same place (zoom 100 %)

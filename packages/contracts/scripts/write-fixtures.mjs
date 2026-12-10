@@ -66,6 +66,9 @@ function chunkCase(name, cx, cy, count, seed, strokes = 0) {
     color: i % 8,
     text: TEXTS[i % TEXTS.length],
     points: '',
+    // Orders out of the ids' order, some shared (docs/specs/stacking-order.md)
+    order: Math.floor(next() * count) * 2,
+    id: 1 + i * 7,
   }));
 
   rows.forEach((row, i) => {
@@ -81,6 +84,8 @@ function chunkCase(name, cx, cy, count, seed, strokes = 0) {
       });
     }
   });
+  // In drawing order: by order, then by id
+  rows.sort((a, b) => a.order - b.order || a.id - b.id);
   const bricks = allocateBricks(count);
 
   rows.forEach((row, i) => {
@@ -97,6 +102,7 @@ function chunkCase(name, cx, cy, count, seed, strokes = 0) {
       'shape',
       'handSized',
       'color',
+      'order',
     ]) {
       bricks[key][i] = row[key];
     }
@@ -104,9 +110,17 @@ function chunkCase(name, cx, cy, count, seed, strokes = 0) {
     bricks.text[i] = row.text;
     bricks.points[i] = Buffer.from(row.points, 'base64');
   });
-  const ids = rows.map((_, i) => 1 + i * 7);
+  const ids = rows.map((row) => row.id);
 
-  return { name, cx, cy, ids, bricks: rows, bytes: base64(encodeChunk(cx, cy, bricks, ids)) };
+  return {
+    name,
+    cx,
+    cy,
+    ids,
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the id goes in ids
+    bricks: rows.map(({ id: _id, ...row }) => row),
+    bytes: base64(encodeChunk(cx, cy, bricks, ids)),
+  };
 }
 
 const chunks = [
@@ -278,6 +292,11 @@ const bodies = [
   update({ color: -1 }),
   update({ handSized: 1 }),
   update({ shape: true }),
+  update({ order: 4096 }),
+  update({ order: -1 }),
+  update({ order: 2 ** 22 }),
+  update({ order: 2.5 }),
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, order: 8 } }] },
   { changes: [{ op: 'move', id: 1 }] },
   { changes: [{ op: 'create', ref: 'a', brick: { ...brick, text: undefined } }] },
   { changes: [{ op: 'create', ref: '', brick }] },

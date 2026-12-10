@@ -3,9 +3,12 @@
 // board's description; and the bricks that go back into their chunks once baked. The arrows
 // (docs/specs/arrows.md) go the same way, held in their own store: their changes are applied,
 // saved and undone with the bricks', in the same batches; a brick deleted frees the ends anchored
-// to it, where they are. The selection and the editing steps call it; the tests and the bench
-// call it through `window.__board`.
+// to it, where they are. A brick created without an order (ORDER_TOP) is given the board's top and a
+// step, here, so the history and the queue hold its order as it is (docs/specs/stacking-order.md).
+// The selection and the editing steps call it; the tests and the bench call it through
+// `window.__board`.
 import type { ArrowColumns } from '@applied/contracts/arrow';
+import { MAX_ORDER, ORDER_START, ORDER_STEP, ORDER_TOP } from '@applied/contracts/brick';
 import {
   parseArrowFields,
   brickRule,
@@ -110,6 +113,10 @@ export class BoardEditor {
   onSaveState: () => void = () => undefined;
   // Whether changes were given up since the last change saved
   private lost = false;
+  // The highest and lowest orders the page knows: the description's, and every brick's since
+  // (-1 for none known yet)
+  private top = -1;
+  private bottom = -1;
 
   constructor(
     private readonly layer: LiveLayer,
@@ -479,6 +486,7 @@ export class BoardEditor {
       }
 
       this.layer.put(key, id, fields, 0);
+      this.noteOrder(fields?.order);
       this.touch(key);
       this.queue.mark(key);
     }
@@ -494,6 +502,9 @@ export class BoardEditor {
    * has, left as they are
    */
   sync(board: BoardDescription): void {
+    this.noteOrder(board.orders.top);
+    this.noteOrder(board.orders.bottom);
+
     for (const change of board.live) {
       const brick = this.layer.byIdOf(change.id);
 
@@ -502,6 +513,7 @@ export class BoardEditor {
       }
 
       this.layer.put(brick?.key ?? keyOf(change.id), change.id, change.brick, change.seq);
+      this.noteOrder(change.brick?.order);
       this.touch(keyOf(change.id));
     }
 
@@ -753,12 +765,17 @@ export class BoardEditor {
         throw new Error(`${path}: the reference ${change.ref} is taken.`);
       }
 
-      return {
-        kind: 'brick',
-        key: change.ref,
-        id: undefined,
-        fields: parseFields(change.brick, path, true),
-      };
+      // ORDER_TOP is the page's own mark, never sent: read as no order, which it stands for
+      const { order, ...rest } = change.brick;
+      const fields = parseFields(order === ORDER_TOP ? rest : change.brick, path, true);
+
+      // On top: over every brick the page knows, and those created before it in the batch
+      if (fields.order === ORDER_TOP) {
+        fields.order = this.top < 0 ? ORDER_START : Math.min(this.top + ORDER_STEP, MAX_ORDER);
+        this.noteOrder(fields.order);
+      }
+
+      return { kind: 'brick', key: change.ref, id: undefined, fields };
     }
 
     const brick =
@@ -793,6 +810,28 @@ export class BoardEditor {
     }
 
     return { kind: 'brick', key, id: id ?? before?.id, fields };
+  }
+
+  /**
+   * orders
+   *
+   * Returns: the highest and lowest orders the page knows (the board's, as described, and every
+   * brick's it changed or read since): where a brick brought to the front or sent to the back goes
+   */
+  orders(): { top: number; bottom: number } {
+    return this.top < 0
+      ? { top: ORDER_START, bottom: ORDER_START }
+      : { top: this.top, bottom: this.bottom };
+  }
+
+  // An order the page knows of, which may move the board's top or bottom
+  private noteOrder(order: number | undefined): void {
+    if (order === undefined || order === ORDER_TOP) {
+      return;
+    }
+
+    this.top = Math.max(this.top, order);
+    this.bottom = this.bottom < 0 ? order : Math.min(this.bottom, order);
   }
 
   // Saved: each brick's change number, the created bricks' ids; their base forgotten once

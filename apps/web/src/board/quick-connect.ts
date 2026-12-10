@@ -16,7 +16,7 @@ import {
   SIDE_S,
   SIDE_W,
 } from '@applied/contracts/arrow';
-import { COLOR_INK, SHAPE_FRAME, SHAPE_STROKE } from '@applied/contracts/brick';
+import { COLOR_INK, ORDER_TOP, SHAPE_FRAME, SHAPE_STROKE } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { anchorEnd, routeEnd } from './arrow-route.js';
 import type { PageArrow } from './arrows.js';
@@ -301,7 +301,8 @@ export function droppedPlace(
  * Returns: the copy: the same shape, size and style, no text
  */
 export function copyOf(fields: BrickFields, x: number, y: number): BrickFields {
-  return { ...fields, x, y, text: '' };
+  // On top of the board, as a brick drawn is (docs/specs/stacking-order.md)
+  return { ...fields, x, y, text: '', order: ORDER_TOP };
 }
 
 /**

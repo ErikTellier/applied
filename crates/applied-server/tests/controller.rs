@@ -12,7 +12,7 @@ mod common;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
-use applied_contracts::brick::Bricks;
+use applied_contracts::brick::{Bricks, ORDER_STEP};
 use applied_contracts::chunk::{CHUNK_SIZE, PREVIEW_TILE_PX, decode_chunk};
 use applied_contracts::numbers::json_f32;
 use applied_contracts::stroke::to_base64;
@@ -23,8 +23,9 @@ use applied_server::rebake::ChunksBaked;
 use applied_server::seed::generate_bricks;
 use axum::http::StatusCode;
 use common::{
-    Alone, Answer, TempBoard, counts, describe, get, gunzip, pixels_within, plain, post_changes,
-    read_all_bricks, request, reseed, same_pixels, send_json, serve, stored_chunk, stored_preview,
+    Alone, Answer, TempBoard, counts, describe, get, gunzip, ordered, pixels_within, plain,
+    post_changes, read_all_bricks, request, reseed, same_pixels, send_json, serve, stored_chunk,
+    stored_preview,
 };
 use serde_json::{Value, json};
 
@@ -139,6 +140,7 @@ fn describes_the_board_version_count_bounds_its_chunks_row_by_row() {
                 "seq",
                 "baked",
                 "count",
+                "orders",
                 "bounds",
                 "chunks",
                 "preview",
@@ -581,10 +583,15 @@ fn writes_the_bricks_and_the_log_in_one_batch_the_created_ids_by_reference() {
                         "color": BRICKS.color[i],
                         "align": BRICKS.align[i],
                         "points": "",
+                        "order": BRICKS.order[i],
                     },
                 },
                 { "id": deleted, "seq": 4, "brick": null },
-                { "id": 20_001, "seq": 1, "brick": plain(100, 200) },
+                // Created without an order: over the board's top (docs/specs/stacking-order.md)
+                { "id": 20_001, "seq": 1, "brick": ordered(
+                    plain(100, 200),
+                    BRICKS.order.iter().max().expect("bricks") + ORDER_STEP,
+                ) },
             ])
         );
 
@@ -1133,6 +1140,87 @@ fn keeps_a_stroke_and_its_points_live_and_baked_and_refuses_what_breaks_its_rule
                 to_base64(&chunk.bricks.points[i]),
             ),
             (6, 2, 1.0, points)
+        );
+    });
+}
+
+#[test]
+fn stacks_the_bricks_by_order_then_id_live_and_baked_and_tells_the_orders_ends() {
+    with_board(async |app, version, board| {
+        let top = describe(&app).await["orders"]["top"]
+            .as_u64()
+            .expect("a top");
+        let bottom = describe(&app).await["orders"]["bottom"]
+            .as_u64()
+            .expect("a bottom");
+        assert_eq!(bottom, 1 << 20);
+
+        // Two boxes created without an order go on top, in turn; a third sent to the back
+        let mut under = plain(300, 200);
+        under["order"] = json!(bottom - 2);
+        let answer = post_changes(
+            &app,
+            &version.to_string(),
+            json!([
+                { "op": "create", "ref": "a", "brick": plain(100, 200) },
+                { "op": "create", "ref": "b", "brick": plain(140, 220) },
+                { "op": "create", "ref": "c", "brick": under },
+            ]),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::OK);
+        let id = |name: &str| answer.json()["ids"][name].as_u64().expect("an id");
+        let (a, b, c) = (id("a"), id("b"), id("c"));
+        let orders = describe(&app).await["orders"].clone();
+        assert_eq!(orders, json!({ "top": top + 4, "bottom": bottom - 2 }));
+
+        // A brought over b: an order given by an update
+        let answer = post_changes(
+            &app,
+            &version.to_string(),
+            json!([{ "op": "update", "id": a, "fields": { "order": top + 6 } }]),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::OK);
+        let live = describe(&app).await["live"].clone();
+        let order_of = |brick: u64| {
+            live.as_array()
+                .expect("live")
+                .iter()
+                .find(|row| row["id"] == json!(brick))
+                .expect("live")["brick"]["order"]
+                .clone()
+        };
+        assert_eq!(
+            [order_of(a), order_of(b), order_of(c)],
+            [json!(top + 6), json!(top + 4), json!(bottom - 2)]
+        );
+
+        // Baked by order, then id: c first, the seed's bricks, then b, then a
+        let mut alone = Alone::new(&app, board);
+        alone.bake();
+        drop(alone);
+        let connection = board.connect();
+        let chunk = decode_chunk(&gunzip(
+            &stored_chunk(&connection, 0, 0).expect("the chunk"),
+        ))
+        .expect("a chunk");
+        let count = chunk.ids.len();
+        assert_eq!(chunk.ids[0], c);
+        assert_eq!(&chunk.ids[count - 2..], [b, a]);
+        assert!(chunk.bricks.order.windows(2).all(|pair| pair[0] <= pair[1]));
+
+        // An order out of its range is refused
+        assert_error(
+            &post_changes(
+                &app,
+                &version.to_string(),
+                json!([{ "op": "update", "id": a, "fields": { "order": 4_194_304 } }]),
+            )
+            .await,
+            400,
+            "0.fields.order: not an integer from 0 to 4194303",
+            "Bad Request",
         );
     });
 }

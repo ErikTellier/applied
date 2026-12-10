@@ -12,7 +12,9 @@ import {
   MAX_ALIGN,
   MAX_BRICK_SIDE,
   MAX_LABEL_TEXT_SIZE,
+  MAX_ORDER,
   MAX_SHAPE,
+  ORDER_TOP,
   MAX_TEXT_LENGTH,
   MIN_BRICK_SIDE,
   MIN_STROKE_SIDE,
@@ -62,7 +64,9 @@ export const BRICK_STEP = CHUNK_STEP;
  * in BRICK_COLORS, docs/specs/diamond-and-colours.md; a create without one is Ink), and
  * whether it was sized by hand, so it no longer fits its text (docs/specs/note.md; a create
  * without it follows its text), and a stroke's points, as base64 (board.stroke.ts,
- * docs/specs/pencil.md; '' for any other shape, and for a create without them).
+ * docs/specs/pencil.md; '' for any other shape, and for a create without them), and its order
+ * (0 to MAX_ORDER, docs/specs/stacking-order.md; ORDER_TOP for a create without one, which takes
+ * the board's top where it is applied).
  */
 export interface BrickFields {
   x: number;
@@ -79,6 +83,7 @@ export interface BrickFields {
   shape: number;
   handSized: boolean;
   points: string;
+  order: number;
 }
 
 /**
@@ -278,6 +283,7 @@ const FIELDS: { [K in keyof BrickFields]: (value: unknown, path: string) => Bric
 
     return value;
   },
+  order: (value, path) => integer(value, path, MAX_ORDER),
 };
 
 const FIELD_NAMES = Object.keys(FIELDS) as (keyof BrickFields)[];
@@ -358,6 +364,12 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
       // A create without points is not a stroke, as every brick was before (pencil.md)
       if (all && name === 'points') {
         fields.points = '';
+        continue;
+      }
+
+      // A create without an order goes on top (stacking-order.md)
+      if (all && name === 'order') {
+        fields.order = ORDER_TOP;
         continue;
       }
 

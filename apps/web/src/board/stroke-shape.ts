@@ -582,15 +582,16 @@ export interface ChunkStrokes {
  * chunkStrokes
  *
  * Args:    instances: the chunk's, in the GPU layout (gpu-layout.ts), places from its origin;
- *          offsets, bytes: its points, as the chunk holds them
+ *          offsets, bytes: its points, as the chunk holds them; order: its bricks' orders
  *
- * Returns: its strokes' strips, ranked by their index in the chunk; undefined when it holds none
+ * Returns: its strokes' strips, ranked by their orders; undefined when it holds none
  * Purpose: built in the chunk's worker, so the main thread only copies bytes to the GPU
  */
 export function chunkStrokes(
   instances: ArrayBuffer,
   offsets: Uint32Array,
   bytes: Uint8Array,
+  order: Uint32Array,
 ): ChunkStrokes | undefined {
   const floats = new Float32Array(instances);
   const colors = new Uint8Array(instances);
@@ -647,7 +648,7 @@ export function chunkStrokes(
         box,
         points,
         colors[i * INSTANCE_BYTES + COLOR_OFFSET] ?? 0,
-        i,
+        order[i] ?? 0,
       );
     }
 

@@ -40,7 +40,6 @@ import {
   createChunkMesh,
   createLiveMesh,
   setLiveInstances,
-  setOrderBase,
   updateChunkInstances,
   type BricksKit,
 } from './board-bricks.js';
@@ -51,7 +50,6 @@ import {
   createStrokeMesh,
   createStrokesKit,
   destroyStrokeMesh,
-  setStrokesOrderBase,
   setStrokeVertices,
   updateStrokeVertices,
   type StrokesKit,
@@ -71,7 +69,7 @@ import { BoardGrid } from './board-grid.js';
 import { BoardTexts } from './board-texts.js';
 import { cutPreview, loadPreview, TILE_PX } from './board-tiles.js';
 import { installBrickFont, type BrickFont } from './brick-font.js';
-import { FRAME_BAND, orderBases } from './depth.js';
+import { FRAME_BAND } from './depth.js';
 import { openingView, visibleRect, type View, type Viewport } from './camera.js';
 import {
   createChunkLoader,
@@ -185,8 +183,6 @@ export class BoardRenderer {
   private readonly abort = new AbortController();
   private readonly kit: BricksKit;
   private readonly strokesKit: StrokesKit;
-  // The rank of each chunk's first brick in the drawing order, by chunk key (depth.ts)
-  private orderBases: Map<string, number>;
   private readonly loader: ChunkLoader;
   // The chunks: waiting to be asked for, loading, arrived (to upload), and on the GPU with their
   // revisions
@@ -293,11 +289,10 @@ export class BoardRenderer {
     this.pencil.onChange = () => {
       this.requestFrame();
     };
-    this.orderBases = orderBases(board.chunks, chunkKey);
     this.loader = createChunkLoader();
     this.pending = [...board.chunks];
     this.previewRev = board.preview.rev;
-    this.live = new LiveLayer(board.count);
+    this.live = new LiveLayer();
     this.editor = new BoardEditor(this.live, (changes) =>
       postChanges(this.board.version, changes).catch((error: unknown) => {
         // The board was seeded again: the page starts over with the new one
@@ -482,7 +477,7 @@ export class BoardRenderer {
     this.squareLayer.addChild(this.liveMesh);
     // The live strokes after the live bricks, the pens' then the highlighters'
     this.liveStrokes = [false, true].map((highlighter) => {
-      const mesh = createStrokeMesh(this.strokesKit, new Float32Array(0), 0, highlighter, true);
+      const mesh = createStrokeMesh(this.strokesKit, new Float32Array(0), highlighter, true);
       mesh.zIndex = Number.MAX_SAFE_INTEGER;
       mesh.renderable = false;
       this.squareLayer.addChild(mesh);
@@ -571,7 +566,7 @@ export class BoardRenderer {
   }
 
   // A new description: the chunks baked again asked for (swapped once they arrive), those
-  // emptied gone, the ranks set again, the new preview asked for, the other pages' changes drawn
+  // emptied gone, the new preview asked for, the other pages' changes drawn
   private applyBoard(board: BoardDescription): void {
     if (board.version !== this.board.version) {
       window.location.reload();
@@ -616,22 +611,6 @@ export class BoardRenderer {
           !this.isLoading(chunk),
       ),
     ];
-    this.orderBases = orderBases(board.chunks, chunkKey);
-
-    for (const [key, chunk] of this.meshes) {
-      const base = this.orderBases.get(key) ?? 0;
-      setOrderBase(chunk.mesh, base);
-      chunk.mesh.zIndex = base;
-
-      for (const strokes of chunk.strokes) {
-        setStrokesOrderBase(strokes, base);
-        strokes.zIndex = base + 0.5;
-      }
-
-      this.texts.setOrderBase(key, base);
-      this.live.setOrderBase(key, base);
-    }
-
     this.chunksVersion += 1;
 
     if (board.preview.rev !== this.previewRev) {
@@ -824,13 +803,14 @@ export class BoardRenderer {
     const warm = new Container();
     const sprite = new Sprite(Texture.WHITE);
     // One brick of size 0: covering nothing, drawn transparent
-    const mesh = createChunkMesh(this.kit, new ArrayBuffer(INSTANCE_BYTES), 0);
+    const mesh = createChunkMesh(this.kit, new ArrayBuffer(INSTANCE_BYTES), new Uint32Array(1));
     // A strip of four vertices at one point, of no width: no area
-    const strokes = createStrokeMesh(this.strokesKit, new Float32Array(4 * 5), 0, false);
+    const strokes = createStrokeMesh(this.strokesKit, new Float32Array(4 * 5), false);
     sprite.position.set(-10, -10);
     warm.addChild(sprite, mesh, strokes);
     this.gl.render(warm);
     mesh.geometry.getBuffer('aRect').destroy();
+    mesh.geometry.getBuffer('aRank').destroy();
     strokes.geometry.getBuffer('aCentre').destroy();
     warm.destroy({ children: true });
   }
@@ -1370,15 +1350,16 @@ export class BoardRenderer {
 
       // A chunk baked again replaces its older bytes
       this.dropChunk(next.key);
-      const { instances, ids, texts } = next.chunk;
-      const orderBase = this.orderBases.get(next.key) ?? 0;
-      const mesh = createChunkMesh(this.kit, instances, orderBase);
-      // The chunks drawn in the board's order, whatever their arrival's
-      mesh.zIndex = orderBase;
+      const { instances, ids, texts, order, byId } = next.chunk;
+      const mesh = createChunkMesh(this.kit, instances, order);
+      // The bricks drawn first, in any order: the depth test ranks them by their orders
+      // (docs/specs/stacking-order.md)
+      mesh.zIndex = 0;
       this.gl.buffer.updateBuffer(mesh.geometry.getBuffer('aRect'));
+      this.gl.buffer.updateBuffer(mesh.geometry.getBuffer('aRank'));
       mesh.visible = false;
       this.squareLayer.addChild(mesh);
-      const strokes = this.addStrokes(next.chunk.strokes, orderBase);
+      const strokes = this.addStrokes(next.chunk.strokes);
       const strokeBytes = next.chunk.strokes
         ? next.chunk.strokes.pen.byteLength + next.chunk.strokes.highlighter.byteLength
         : 0;
@@ -1387,9 +1368,10 @@ export class BoardRenderer {
         mesh,
         strokes,
         count: instances.byteLength / INSTANCE_BYTES,
-        bytes: instances.byteLength + strokeBytes,
+        // Its instances, its ranks (float32, one a brick) and its strokes
+        bytes: instances.byteLength + order.byteLength + strokeBytes,
       });
-      this.texts.add(next.place, instances, texts, orderBase);
+      this.texts.add(next.place, instances, texts, order);
       this.chunksVersion += 1;
       // The live bricks it holds hidden in it, before its first frame
       this.live.addChunk({
@@ -1401,24 +1383,23 @@ export class BoardRenderer {
         texts,
         points: next.chunk.points,
         strokes: next.chunk.strokes,
-        orderBase,
+        order,
+        byId,
       });
       // The arrows anchored to its bricks routed from them
       this.editor.arrows.bricksArrived(next.place.cx, next.place.cy, ids, instances);
       this.loaded.add(next.key);
       this.loadedRevs.set(next.key, next.place.rev);
       this.stats.loadedChunks = this.loaded.size;
-      this.stats.gpuBytes += instances.byteLength + strokeBytes;
+      this.stats.gpuBytes += instances.byteLength + order.byteLength + strokeBytes;
       this.settle();
     } while (performance.now() - start < UPLOAD_BUDGET_MS);
   }
 
-  // A chunk's strokes' meshes, drawn just after its bricks, their buffers uploaded now: the pens'
-  // and the highlighters', those it holds
-  private addStrokes(
-    strokes: ChunkStrokes | undefined,
-    orderBase: number,
-  ): Mesh<Geometry, Shader>[] {
+  // A chunk's strokes' meshes, their buffers uploaded now: the pens' after the bricks, the
+  // highlighters' (blended, writing no depth) after everything that writes depth, the live bricks
+  // included, those it holds
+  private addStrokes(strokes: ChunkStrokes | undefined): Mesh<Geometry, Shader>[] {
     if (!strokes) {
       return [];
     }
@@ -1429,13 +1410,8 @@ export class BoardRenderer {
       }
 
       // The buffer the live layer changes in place to hide a stroke: written again when it does
-      const mesh = createStrokeMesh(
-        this.strokesKit,
-        new Float32Array(vertices),
-        orderBase,
-        i === 1,
-      );
-      mesh.zIndex = orderBase + 0.5;
+      const mesh = createStrokeMesh(this.strokesKit, new Float32Array(vertices), i === 1);
+      mesh.zIndex = i === 1 ? Number.MAX_SAFE_INTEGER : 1;
       mesh.visible = false;
       this.gl.buffer.updateBuffer(mesh.geometry.getBuffer('aCentre'));
       this.squareLayer.addChild(mesh);

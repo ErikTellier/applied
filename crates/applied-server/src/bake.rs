@@ -72,9 +72,13 @@ pub fn sort_into_chunks(bricks: &Bricks) -> Vec<ChunkOfBricks> {
         groups.entry((cy, cx)).or_default().push(i as u32);
     }
 
+    // Each chunk in drawing order: by order, then id (docs/specs/stacking-order.md)
     groups
         .into_iter()
-        .map(|((cy, cx), indices)| ChunkOfBricks { cx, cy, indices })
+        .map(|((cy, cx), mut indices)| {
+            indices.sort_by_key(|&i| (bricks.order.get(i as usize).copied().unwrap_or(0), i));
+            ChunkOfBricks { cx, cy, indices }
+        })
         .collect()
 }
 
@@ -374,9 +378,15 @@ fn cells_in_drawing_order(bricks: &Bricks, chunks: &[ChunkOfBricks]) -> Cells {
     let mut by_key: HashMap<(i64, i64), Vec<u32>> = HashMap::new();
     let mut rank = vec![0u32; bricks.len()];
     let mut next = 0u32;
+    // The whole board by order, then id: the preview paints a brick over those below it
+    let mut drawn: Vec<u32> = chunks
+        .iter()
+        .flat_map(|chunk| chunk.indices.iter().copied())
+        .collect();
+    drawn.sort_by_key(|&i| (bricks.order.get(i as usize).copied().unwrap_or(0), i));
 
-    for chunk in chunks {
-        for &i in &chunk.indices {
+    {
+        for &i in &drawn {
             let key = (
                 cell_of(f64::from(bricks.x[i as usize])),
                 cell_of(f64::from(bricks.y[i as usize])),

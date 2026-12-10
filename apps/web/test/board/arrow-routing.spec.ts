@@ -30,6 +30,7 @@ const fields = (x: number, y: number, width = 100, height = 60, shape = 0): Bric
   handSized: false,
   color: 0,
   points: '',
+  order: 0,
 });
 
 // A chunk holding bricks (x, y, width, height from its corner) with ids from 1
@@ -47,7 +48,14 @@ function chunk(cx: number, cy: number, boxes: [number, number, number, number][]
     instances,
     ids: Uint32Array.from(boxes, (_, i) => i + 1),
     texts: undefined as never,
-    orderBase: 0,
+    order: Uint32Array.from(
+      Uint32Array.from(boxes, (_, i) => i + 1),
+      (_, i) => 0 + i,
+    ),
+    byId: Uint32Array.from(
+      Uint32Array.from(boxes, (_, i) => i + 1),
+      (_, i) => i,
+    ),
   };
 }
 

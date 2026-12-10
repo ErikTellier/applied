@@ -6,6 +6,7 @@
 // in drawing order, within the board's extent. Pure functions: the engine applies what they give.
 import {
   MAX_BRICK_SIDE,
+  ORDER_TOP,
   SHAPE_FRAME,
   SHAPE_NOTE,
   SHAPE_STROKE,
@@ -229,9 +230,18 @@ export function inspectorEdits(
   return changes;
 }
 
-// A brick's place in the drawing order: the baked by id (their chunks' order aside), then those
-// of this page, by their reference
+/**
+ * drawingOrder
+ *
+ * Args:    a, b: two bricks
+ * Returns: their comparison in the drawing order: by order (docs/specs/stacking-order.md), then
+ * the saved by id, then those of this page by their reference
+ */
 export function drawingOrder(a: Picked, b: Picked): number {
+  if (a.fields.order !== b.fields.order) {
+    return a.fields.order - b.fields.order;
+  }
+
   const [idA, idB] = [target(a.key), target(b.key)];
 
   if (typeof idA === 'number' && typeof idB === 'number') {
@@ -285,7 +295,13 @@ export function duplicatePairs(
       copy: {
         op: 'create' as const,
         ref: ref(),
-        brick: { ...fields, x: fields.x + DUPLICATE_OFFSET, y: fields.y + DUPLICATE_OFFSET },
+        // On top, in the originals' drawing order (docs/specs/stacking-order.md)
+        brick: {
+          ...fields,
+          x: fields.x + DUPLICATE_OFFSET,
+          y: fields.y + DUPLICATE_OFFSET,
+          order: ORDER_TOP,
+        },
       },
     }));
 }

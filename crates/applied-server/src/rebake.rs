@@ -218,15 +218,15 @@ fn read_chunk_bake(reader: &mut Connection) -> Result<Option<ChunkBake>, DbError
     Ok(Some(bake))
 }
 
-// A chunk's bricks, read back in id order, with their ids
+// A chunk's bricks, read back in drawing order (by order, then id), with their ids
 fn bricks_in_chunk(
     connection: &Connection,
     cx: i64,
     cy: i64,
 ) -> Result<(Vec<u64>, Bricks), DbError> {
     let mut statement = connection.prepare_cached(
-        "SELECT id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points FROM brick
-         WHERE cell_y BETWEEN ?2 AND ?2 + ?3 - 1 AND cell_x BETWEEN ?1 AND ?1 + ?3 - 1 ORDER BY id",
+        "SELECT id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord FROM brick
+         WHERE cell_y BETWEEN ?2 AND ?2 + ?3 - 1 AND cell_x BETWEEN ?1 AND ?1 + ?3 - 1 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![cx * CHUNK_CELLS, cy * CHUNK_CELLS, CHUNK_CELLS])?;
     let mut ids = Vec::new();
@@ -248,6 +248,7 @@ fn bricks_in_chunk(
         bricks.color.push(row.get(12)?);
         bricks.align.push(row.get(13)?);
         bricks.points.push(row.get(14)?);
+        bricks.order.push(row.get(15)?);
     }
 
     Ok((ids, bricks))
@@ -336,14 +337,15 @@ pub fn bake_preview_again(
 }
 
 // The bricks of the chunks given and of the cells left of and above them (a brick overhangs at
-// most into the next cell), in id order, their places, sizes, fills and shapes
+// most into the next cell), in drawing order (by order, then id), their places, sizes, fills and
+// shapes
 fn preview_bricks_around(
     connection: &Connection,
     places: &[(i64, i64)],
 ) -> Result<Bricks, DbError> {
     let mut statement = connection.prepare_cached(
         "SELECT id, x, y, width, height, fill, shape, color, text_size,
-         CASE WHEN shape = 5 THEN text ELSE '' END, points FROM brick
+         CASE WHEN shape = 5 THEN text ELSE '' END, points, ord FROM brick
          WHERE cell_y BETWEEN ?2 * ?3 - 1 AND ?2 * ?3 + ?3 - 1 AND cell_x BETWEEN ?1 * ?3 - 1 AND ?1 * ?3 + ?3 - 1",
     )?;
     let mut found: HashMap<i64, PreviewRow> = HashMap::new();
@@ -365,34 +367,37 @@ fn preview_bricks_around(
                     row.get(8)?,
                     row.get(9)?,
                     row.get(10)?,
+                    row.get(11)?,
                 ),
             );
         }
     }
 
     let mut ids: Vec<&i64> = found.keys().collect();
-    ids.sort();
+    ids.sort_by_key(|&id| (found[id].10, *id));
     let mut bricks = Bricks::with_capacity(ids.len());
 
     for id in ids {
-        let (x, y, width, height, fill, shape, color, text_size, title, points) = found[id].clone();
+        let (x, y, width, height, fill, shape, color, text_size, title, points, order) =
+            found[id].clone();
         push_shape(
             &mut bricks,
             (x, y, width, height),
             (fill, shape, color),
             (text_size, title, points),
         );
+        bricks.order.push(order);
     }
 
     Ok(bricks)
 }
 
 // Every brick's place, size, fill, shape and colour (a free text's bar is painted in it), and a
-// frame's title and its size (its bar is painted above it), in id order
+// frame's title and its size (its bar is painted above it), in drawing order
 fn all_preview_bricks(connection: &Connection) -> Result<Bricks, DbError> {
     let mut statement = connection.prepare(
         "SELECT x, y, width, height, fill, shape, color, text_size,
-         CASE WHEN shape = 5 THEN text ELSE '' END, points FROM brick ORDER BY id",
+         CASE WHEN shape = 5 THEN text ELSE '' END, points, ord FROM brick ORDER BY ord, id",
     )?;
     let mut rows = statement.query([])?;
     let mut bricks = Bricks::default();
@@ -404,14 +409,15 @@ fn all_preview_bricks(connection: &Connection) -> Result<Bricks, DbError> {
             (row.get(4)?, row.get(5)?, row.get(6)?),
             (row.get(7)?, row.get(8)?, row.get(9)?),
         );
+        bricks.order.push(row.get(10)?);
     }
 
     Ok(bricks)
 }
 
 // A brick read for the preview: its place, size, fill, shape and colour, its text's size, a
-// frame's title (empty for another brick) and a stroke's points (empty for another brick)
-type PreviewRow = (f64, f64, f64, f64, u8, u8, u8, u8, String, Vec<u8>);
+// frame's title (empty for another brick), a stroke's points (empty for another brick) and its order
+type PreviewRow = (f64, f64, f64, f64, u8, u8, u8, u8, String, Vec<u8>, u32);
 
 fn push_shape(
     bricks: &mut Bricks,

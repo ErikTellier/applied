@@ -168,9 +168,9 @@ describe('chunk codec', () => {
     const chunk = decodeChunk(buffer);
 
     // 'ab' is 2 bytes, 'été' 5; the offsets hold one more than the bricks; the points' offsets
-    // start on the next multiple of 4, three of them for no point
+    // start on the next multiple of 4, three of them for no point; then the two orders
     const textsEnd = CHUNK_HEADER_BYTES + 2 * CHUNK_BRICK_BYTES + 4 + 7;
-    expect(buffer.byteLength).toBe(Math.ceil(textsEnd / 4) * 4 + 3 * 4);
+    expect(buffer.byteLength).toBe(Math.ceil(textsEnd / 4) * 4 + 3 * 4 + 2 * 4);
     expect([chunk.cx, chunk.cy, chunk.count]).toEqual([4, -1, 2]);
     expect(Array.from(chunk.textOffsets)).toEqual([0, 2, 7]);
   });
@@ -248,7 +248,7 @@ describe('chunk codec', () => {
           header.setUint32(CHUNK_HEADER_BYTES + CHUNK_BRICK_BYTES + 4 + 4 + 4, 1, true);
         }),
       ),
-    ).toThrow(/holds 57 bytes/);
+    ).toThrow(/holds 64 bytes/);
   });
 });
 
@@ -309,7 +309,7 @@ describe('lettering', () => {
     new DataView(buffer).setUint32(4, 7, true);
     const back = chunkBricks(decodeChunk(buffer));
 
-    expect(CHUNK_VERSION).toBe(9);
+    expect(CHUNK_VERSION).toBe(10);
     expect(Array.from(back.shape)).toEqual([SHAPE_TEXT]);
     expect(Array.from(back.textSize)).toEqual([6]);
     expect(Array.from(back.align)).toEqual([1]);

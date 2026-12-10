@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use applied_contracts::arrow::ArrowFields;
-use applied_contracts::brick::Bricks;
+use applied_contracts::brick::{Bricks, ORDER_START};
 use applied_contracts::chunk::cell_of;
 use applied_contracts::numbers::{f32_stored, f32_value, json_f32, json_number};
 use applied_contracts::stroke::to_base64;
@@ -152,7 +152,8 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
              coalesce(hand_sized, 0), -- and one before the note followed its text
              coalesce(color, 0), -- and one before the colours was in Ink
              coalesce(align, 0), -- and one before the alignments was centred
-             coalesce(points, x'') -- and one before the strokes had no points
+             coalesce(points, x''), -- and one before the strokes had no points
+             coalesce(ord, 0) -- and one before the stacking order was given its brick's
              FROM brick_change WHERE seq > ?1 GROUP BY brick_id ORDER BY brick_id",
         )?
         .query_map([baked], |row| {
@@ -172,6 +173,7 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
                     "color": row.get::<_, i64>(14)?,
                     "align": row.get::<_, i64>(15)?,
                     "points": to_base64(&row.get::<_, Vec<u8>>(16)?),
+                    "order": row.get::<_, i64>(17)?,
                 }),
                 _ => Value::Null,
             };
@@ -188,6 +190,16 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
     body.insert("seq".into(), json!(seq));
     body.insert("baked".into(), json!(baked));
     body.insert("count".into(), json!(count));
+    // The orders' ends, where a brick brought to the front or sent to the back goes
+    // (docs/specs/stacking-order.md)
+    let (top, bottom): (Option<i64>, Option<i64>) =
+        transaction.query_row("SELECT max(ord), min(ord) FROM brick", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+    body.insert(
+        "orders".into(),
+        json!({ "top": top.unwrap_or(i64::from(ORDER_START)), "bottom": bottom.unwrap_or(i64::from(ORDER_START)) }),
+    );
     body.insert(
         "bounds".into(),
         json!({ "minX": json_f32(bounds[0]), "minY": json_f32(bounds[1]), "maxX": json_f32(bounds[2]), "maxY": json_f32(bounds[3]) }),
@@ -387,14 +399,14 @@ pub fn replace_bricks(
          DELETE FROM board_preview_dirty; DELETE FROM board;
          DELETE FROM sqlite_sequence WHERE name IN ('brick', 'arrow');
          UPDATE meta SET value = 0 WHERE key = 'change_seq';
-         DROP INDEX brick_cell_idx;",
+         DROP INDEX brick_cell_idx; DROP INDEX brick_ord_idx;",
     )?;
     done("emptied");
 
     {
         let mut insert = transaction.prepare(
-            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, cell_x, cell_y)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, cell_x, cell_y)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         )?;
 
         for i in 0..bricks.len() {
@@ -416,6 +428,7 @@ pub fn replace_bricks(
                 bricks.color[i],
                 bricks.align[i],
                 bricks.points[i],
+                bricks.order[i],
                 cell_of(x),
                 cell_of(y),
             ])?;
@@ -423,7 +436,10 @@ pub fn replace_bricks(
     }
 
     done("bricks written");
-    transaction.execute_batch("CREATE INDEX brick_cell_idx ON brick (cell_y, cell_x, id);")?;
+    transaction.execute_batch(
+        "CREATE INDEX brick_cell_idx ON brick (cell_y, cell_x, id);
+         CREATE INDEX brick_ord_idx ON brick (ord);",
+    )?;
     done("cell index built");
     let (chunks, preview) = bake_board(bricks)?;
     done("baked");

@@ -23,6 +23,9 @@
 // texts are followed by the strokes' points: zero to three bytes so the next column starts on a
 // multiple of 4, the points' offsets (uint32, count + 1 of them, as the texts'), then their bytes
 // (board.stroke.ts), none for a brick that is not a stroke.
+// From version 10 (docs/specs/stacking-order.md) the bricks are in drawing order, by their order
+// then their id: the ids are stored as they are (uint32), and the points are followed by zero to
+// three bytes, then the orders (uint32, one a brick, 0 to MAX_ORDER).
 import {
   ALIGN_CENTER,
   allocateBricks,
@@ -32,7 +35,9 @@ import {
   BRICK_FILLS,
   type Bricks,
   MAX_BRICK_SIDE,
+  MAX_ORDER,
   MAX_SHAPE,
+  ORDER_STEP,
   MAX_TEXT_LENGTH,
   MIN_STROKE_SIDE,
   SHAPE_FRAME,
@@ -45,7 +50,14 @@ import {
 export const CHUNK_MAGIC = 'BRK1';
 
 /** The version of the format this codec reads and writes. */
-export const CHUNK_VERSION = 9;
+export const CHUNK_VERSION = 10;
+
+/**
+ * The version before the stacking order (docs/specs/stacking-order.md): the ids stored as their
+ * differences, in increasing order, and no order column; read with the bricks' orders as their
+ * places in the chunk, ORDER_STEP apart.
+ */
+export const CHUNK_VERSION_BEFORE_ORDER = 9;
 
 /**
  * The version before the strokes (docs/specs/pencil.md): no points after the texts, the
@@ -156,8 +168,9 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 /**
  * Chunk
  *
- * Usage:  a decoded chunk: its place and its columns, views on the encoded buffer but `id`, the
- * bricks' ids added up from their differences (in increasing order). Brick i lies
+ * Usage:  a decoded chunk: its place and its columns, views on the encoded buffer (but `id`
+ * before version 10, the bricks' ids added up from their differences, and `order` before it).
+ * Its bricks are in drawing order: by order, then by id (docs/specs/stacking-order.md). Brick i lies
  * at chunk origin + cell origin + (x[i], y[i]) × CHUNK_STEP, of size (width[i], height[i]) ×
  * CHUNK_STEP; its text is textBytes from textOffsets[i] to textOffsets[i + 1], its points
  * pointBytes from pointOffsets[i] to pointOffsets[i + 1]. `lettering` is a view on the buffer from
@@ -181,6 +194,7 @@ export interface Chunk {
   readonly textBytes: Uint8Array<ArrayBuffer>;
   readonly pointOffsets: Uint32Array<ArrayBuffer>;
   readonly pointBytes: Uint8Array<ArrayBuffer>;
+  readonly order: Uint32Array<ArrayBuffer>;
 }
 
 /**
@@ -337,11 +351,11 @@ export function letteringShape(lettering: number, style: number): number {
  * Args:
  *   - cx, cy: the chunk
  *   - bricks: its bricks, in drawing order, each with its top-left corner in the chunk
- *   - ids:    their ids, in increasing order
+ *   - ids:    their ids; the bricks by order (bricks.order), then by id
  *
  * Returns: the chunk in its binary format, positions and sizes rounded to the nearest 1/32 unit
  * Purpose: the bakes; throws when a brick lies outside the chunk or breaks a brick's limits
- * (size, fill, border, text size, text length), or when the ids do not increase
+ * (size, fill, border, text size, text length, order), or when they are out of drawing order
  */
 export function encodeChunk(
   cx: number,
@@ -367,7 +381,8 @@ export function encodeChunk(
   const textLength = texts.reduce((sum, bytes) => sum + bytes.length, 0);
   const pointLength = bricks.points.reduce((sum, bytes) => sum + bytes.length, 0);
   const pointsAt = pointOffsetsAt(count, textLength);
-  const buffer = new ArrayBuffer(pointsAt + (count + 1) * 4 + pointLength);
+  const orderAt = orderOffsetAt(pointsAt, count, pointLength);
+  const buffer = new ArrayBuffer(orderAt + count * 4);
   const header = new DataView(buffer);
 
   for (let i = 0; i < CHUNK_MAGIC.length; i++) {
@@ -379,24 +394,39 @@ export function encodeChunk(
   header.setInt32(CX_OFFSET, cx, true);
   header.setInt32(CY_OFFSET, cy, true);
 
-  const chunk = columns(buffer, cx, cy, count, textLength, true, pointLength);
-  const idSteps = new Uint32Array(buffer, CHUNK_HEADER_BYTES, count);
+  const chunk = columns(buffer, cx, cy, count, textLength, CHUNK_VERSION, pointLength);
+  const idColumn = new Uint32Array(buffer, CHUNK_HEADER_BYTES, count);
   const originX = cx * CHUNK_SIZE;
   const originY = cy * CHUNK_SIZE;
   let offset = 0;
   let lastId = 0;
+  let lastOrder = -1;
 
   for (let i = 0; i < count; i++) {
     const id = at(ids, i);
+    const order = at(bricks.order, i);
 
-    if (!Number.isInteger(id) || id <= lastId || id > 0xffffffff) {
+    if (!Number.isInteger(order) || order < 0 || order > MAX_ORDER) {
+      throw new RangeError(`Brick ${String(i)}: no such order ${String(order)}.`);
+    }
+
+    // In drawing order: by order, then by id
+    if (
+      !Number.isInteger(id) ||
+      id < 1 ||
+      id > 0xffffffff ||
+      order < lastOrder ||
+      (order === lastOrder && id <= lastId)
+    ) {
       throw new RangeError(
-        `Brick ${String(i)}: id ${String(id)} does not follow ${String(lastId)}.`,
+        `Brick ${String(i)}: id ${String(id)} of order ${String(order)} does not follow id ${String(lastId)} of order ${String(lastOrder)}.`,
       );
     }
 
-    idSteps[i] = id - lastId;
+    idColumn[i] = id;
+    chunk.order[i] = order;
     lastId = id;
+    lastOrder = order;
     const x = steps(at(bricks.x, i), originX, i);
     const y = steps(at(bricks.y, i), originY, i);
     const fill = at(bricks.fill, i);
@@ -480,7 +510,8 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
   const version = header.getUint32(VERSION_OFFSET, true);
 
-  const pointed = version === CHUNK_VERSION;
+  const ordered = version === CHUNK_VERSION;
+  const pointed = ordered || version === CHUNK_VERSION_BEFORE_ORDER;
   const lettered =
     pointed || version === CHUNK_VERSION_BEFORE_STROKES || version === CHUNK_VERSION_BEFORE_FRAMES;
 
@@ -517,6 +548,10 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
     pointLength = header.getUint32(pointsAt + count * 4, true);
     length = pointsAt + (count + 1) * 4 + pointLength;
+
+    if (ordered) {
+      length = orderOffsetAt(pointsAt, count, pointLength) + count * 4;
+    }
   }
 
   if (buffer.byteLength !== length) {
@@ -531,7 +566,7 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
     header.getInt32(CY_OFFSET, true),
     count,
     textLength,
-    lettered,
+    version,
     pointLength,
   );
 }
@@ -567,6 +602,7 @@ export function chunkBricks(chunk: Chunk): Bricks {
     bricks.align[i] = align;
     bricks.shape[i] = letteringShape(at(chunk.lettering, i), at(chunk.style, i));
     bricks.handSized[i] = handSized;
+    bricks.order[i] = at(chunk.order, i);
   }
 
   chunkTexts(chunk).forEach((text, i) => {
@@ -640,26 +676,37 @@ function pointOffsetsAt(count: number, textLength: number): number {
   return Math.ceil(textsEnd / 4) * 4;
 }
 
-// The columns, as views on the buffer after the header: the ids' differences, then the uint16
-// ones, then the uint32 offsets, all aligned, then the uint8 ones and the texts; the ids added up.
-// A chunk before the lettering column has its lettering built from its style: the size, centred.
-// A chunk before the points (pointLength -1) has none
+// Where the orders start (version 10): after the points, on the next multiple of 4
+function orderOffsetAt(pointsAt: number, count: number, pointLength: number): number {
+  return Math.ceil((pointsAt + (count + 1) * 4 + pointLength) / 4) * 4;
+}
+
+// The columns, as views on the buffer after the header: the ids (their differences before version
+// 10, added up), then the uint16 ones, then the uint32 offsets, all aligned, then the uint8 ones
+// and the texts, the points, and the orders (version 10; before it, the places in the chunk). A
+// chunk before the lettering column has its lettering built from its style: the size, centred. A
+// chunk before the points (pointLength -1) has none
 function columns(
   buffer: ArrayBuffer,
   cx: number,
   cy: number,
   count: number,
   textLength: number,
-  lettered = true,
+  version: number,
   pointLength = -1,
 ): Chunk {
-  const id = new Uint32Array(count);
-  const idSteps = new Uint32Array(buffer, CHUNK_HEADER_BYTES, count);
-  let sum = 0;
+  const lettered = version >= CHUNK_VERSION_BEFORE_FRAMES;
+  const stored = new Uint32Array(buffer, CHUNK_HEADER_BYTES, count);
+  let id = stored;
 
-  for (let i = 0; i < count; i++) {
-    sum += at(idSteps, i);
-    id[i] = sum;
+  if (version < CHUNK_VERSION) {
+    id = new Uint32Array(count);
+    let sum = 0;
+
+    for (let i = 0; i < count; i++) {
+      sum += at(stored, i);
+      id[i] = sum;
+    }
   }
 
   const wide = (index: number): number => CHUNK_HEADER_BYTES + count * 4 + index * count * 2;
@@ -695,6 +742,14 @@ function columns(
     lettering,
     textBytes: new Uint8Array(buffer, narrow(lettered ? 4 : 3), textLength),
     ...pointColumns(buffer, count, textLength, pointLength),
+    order:
+      version === CHUNK_VERSION
+        ? new Uint32Array(
+            buffer,
+            orderOffsetAt(pointOffsetsAt(count, textLength), count, pointLength),
+            count,
+          )
+        : Uint32Array.from({ length: count }, (_, i) => i * ORDER_STEP),
   };
 }
 

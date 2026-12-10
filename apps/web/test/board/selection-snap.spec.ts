@@ -23,7 +23,14 @@ function chunk(bricks: [number, number, number, number][]): BakedChunk {
     instances,
     ids: Uint32Array.from(bricks, (_, i) => i + 1),
     texts: { offsets: new Uint32Array(bricks.length + 1), bytes: new Uint8Array(0) },
-    orderBase: 0,
+    order: Uint32Array.from(
+      Uint32Array.from(bricks, (_, i) => i + 1),
+      (_, i) => 0 + i,
+    ),
+    byId: Uint32Array.from(
+      Uint32Array.from(bricks, (_, i) => i + 1),
+      (_, i) => i,
+    ),
   };
 }
 
@@ -32,7 +39,7 @@ const timers = { now: () => 0, setTimeout: () => 0 };
 // Brick 1 at (100, 100) 200 × 100, brick 2 at (400, 100) 100 × 100, brick 3 at (100, 400)
 // 100 × 100; the screen showing (0, 0) to (1 000, 1 000) at zoom 1
 function setup(more: [number, number, number, number][] = []) {
-  const layer = new LiveLayer(3 + more.length);
+  const layer = new LiveLayer();
   layer.addChunk(
     chunk([[100, 100, 200, 100], [400, 100, 100, 100], [100, 400, 100, 100], ...more]),
   );

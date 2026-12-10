@@ -7,16 +7,7 @@
 // drawing, are strips of their own, ranked as their bricks. The line's edges are smoothed over a
 // pixel from the distance across it, the strip being widened by a pixel each side for it; a vertex
 // whose kind is KIND_HIDDEN (its stroke drawn by the live layer) is put out of the clip space.
-import {
-  Buffer,
-  BufferUsage,
-  Geometry,
-  GlProgram,
-  Mesh,
-  Shader,
-  State,
-  UniformGroup,
-} from 'pixi.js';
+import { Buffer, BufferUsage, Geometry, GlProgram, Mesh, Shader, State } from 'pixi.js';
 import { DEPTH_GLSL } from './depth.js';
 import { PALETTES_GLSL } from './palette-glsl.js';
 import {
@@ -39,8 +30,6 @@ in float aRank;
 uniform mat3 uProjectionMatrix;
 uniform mat3 uWorldTransformMatrix;
 uniform mat3 uTransformMatrix;
-// The rank of the chunk's first brick, 0 for the live strokes (ranked by the board)
-uniform float uOrderBase;
 
 ${DEPTH_GLSL}
 
@@ -63,7 +52,7 @@ void main() {
   vec2 corner = aCentre + aNormal * 2.0 * side * (halfWidth + pixel);
   gl_Position = vec4(
     (uProjectionMatrix * model * vec3(corner, 1.0)).xy,
-    brickDepth(depthRank(uOrderBase + aRank, false)),
+    brickDepth(depthRank(aRank, false)),
     1.0
   );
 
@@ -130,7 +119,6 @@ export function createStrokesKit(): StrokesKit {
  * Args:
  *   - kit:         the shared program
  *   - vertices:    a strip, STROKE_VERTEX_BYTES a vertex, positions from its origin
- *   - orderBase:   the rank of its chunk's first brick (0 for the live strokes)
  *   - highlighter: whether it holds highlighters (blended over, no depth written)
  *   - changing:    whether it is written again often (the live strokes, the line drawn)
  *
@@ -139,7 +127,6 @@ export function createStrokesKit(): StrokesKit {
 export function createStrokeMesh(
   kit: StrokesKit,
   vertices: Float32Array<ArrayBuffer>,
-  orderBase: number,
   highlighter: boolean,
   changing = false,
 ): Mesh<Geometry, Shader> {
@@ -165,12 +152,7 @@ export function createStrokeMesh(
     },
     topology: 'triangle-strip',
   });
-  const shader = new Shader({
-    glProgram: kit.program,
-    resources: {
-      chunk: new UniformGroup({ uOrderBase: { value: orderBase, type: 'f32' } }),
-    },
-  });
+  const shader = new Shader({ glProgram: kit.program });
   // A pen's line hides what lies behind it, as a brick does; a highlighter's is seen through
   const state = State.for2d();
   state.depthTest = true;
@@ -208,18 +190,6 @@ export function setStrokeVertices(
  */
 export function updateStrokeVertices(mesh: Mesh<Geometry, Shader>): void {
   mesh.geometry.getBuffer('aCentre').update();
-}
-
-/**
- * setStrokesOrderBase
- *
- * Args:    mesh: a chunk's strip; orderBase: the rank of its chunk's first brick now
- */
-export function setStrokesOrderBase(mesh: Mesh<Geometry, Shader>, orderBase: number): void {
-  const group = mesh.shader?.resources['chunk'] as UniformGroup<{
-    uOrderBase: { value: number; type: 'f32' };
-  }>;
-  group.uniforms.uOrderBase = orderBase;
 }
 
 /**

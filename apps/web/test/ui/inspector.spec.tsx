@@ -35,7 +35,14 @@ const ONE: InspectorState = {
 };
 
 function shown(state: ShownInspector = ONE) {
-  const calls = { onEdit: vi.fn(), onDuplicate: vi.fn(), onDelete: vi.fn(), onDone: vi.fn() };
+  const calls = {
+    onEdit: vi.fn(),
+    onDuplicate: vi.fn(),
+    onDelete: vi.fn(),
+    onOrder: vi.fn(),
+    orderable: vi.fn(() => ({ front: true, forward: true, backward: false, back: false })),
+    onDone: vi.fn(),
+  };
   render(<Inspector state={state} {...calls} />);
   return calls;
 }
@@ -46,6 +53,30 @@ const pressed = (group: HTMLElement): string[] =>
     .map((button) => button.getAttribute('aria-label') ?? button.textContent);
 
 describe('Inspector', () => {
+  it('opens the Order menu, its entries greyed when they would change nothing (stacking-order.md)', () => {
+    const calls = shown();
+    fireEvent.click(screen.getByRole('button', { name: 'Order' }));
+    const menu = screen.getByRole('menu', { name: 'Order' });
+
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => [item.textContent, item.getAttribute('aria-disabled')]),
+    ).toEqual([
+      ['Bring to frontCtrl+Shift+]', null],
+      ['Bring forwardCtrl+]', null],
+      ['Send backwardCtrl+[', 'true'],
+      ['Send to backCtrl+Shift+[', 'true'],
+    ]);
+
+    // A greyed entry does nothing; another chosen closes the menu
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /Send to back/u }));
+    expect(calls.onOrder).not.toHaveBeenCalled();
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /Bring forward/u }));
+    expect(calls.onOrder).toHaveBeenCalledWith('forward');
+    expect(screen.queryByRole('menu', { name: 'Order' })).toBeNull();
+  });
+
   it('names one brick, an untitled one, or several', () => {
     shown();
     expect(screen.getByRole('complementary', { name: 'Inspector' })).toBeTruthy();
@@ -160,7 +191,7 @@ describe('Inspector', () => {
 
   it('shows the controls to come disabled, calling nothing', () => {
     const calls = shown();
-    const soon = ['More actions', 'Medium', 'Dotted', 'Order'];
+    const soon = ['More actions', 'Medium', 'Dotted'];
 
     for (const name of soon) {
       const button = screen.getByRole('button', { name });

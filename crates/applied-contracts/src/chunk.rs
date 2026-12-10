@@ -9,11 +9,14 @@
 // frame. From version 9 (docs/specs/pencil.md) the lettering's bit 7 marks a brick drawn apart, a
 // stroke, whose style's shape bits hold its shape less SHAPE_STROKE, and the texts are followed by
 // the strokes' points: padding to a multiple of 4, their offsets (u32, count + 1), their bytes.
-// Decoded too, for the tests.
+// From version 10 (docs/specs/stacking-order.md) the bricks are by order then id: the ids are
+// stored as they are, and the points are followed by padding to a multiple of 4 and the orders
+// (u32, one a brick). Decoded too, for the tests.
 
 use crate::brick::{
-    BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks, MAX_ALIGN, MAX_BRICK_SIDE, MAX_SHAPE,
-    MAX_TEXT_LENGTH, MIN_STROKE_SIDE, SHAPE_FRAME, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES,
+    BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks, MAX_ALIGN, MAX_BRICK_SIDE, MAX_ORDER,
+    MAX_SHAPE, MAX_TEXT_LENGTH, MIN_STROKE_SIDE, ORDER_STEP, SHAPE_FRAME, SHAPE_STROKE, SHAPE_TEXT,
+    TEXT_SIZES,
 };
 use crate::numbers::js_round;
 
@@ -21,7 +24,12 @@ use crate::numbers::js_round;
 pub const CHUNK_MAGIC: &[u8; 4] = b"BRK1";
 
 /// The version of the format.
-pub const CHUNK_VERSION: u32 = 9;
+pub const CHUNK_VERSION: u32 = 10;
+
+/// The version before the stacking order (docs/specs/stacking-order.md): the ids as their
+/// differences, in increasing order, no order column; read with each brick's place in the chunk,
+/// ORDER_STEP apart, as its order.
+pub const CHUNK_VERSION_BEFORE_ORDER: u32 = 9;
 
 /// The version before the strokes (docs/specs/pencil.md): no points after the texts, the
 /// lettering's bit 7 always 0, read as version 9 of no stroke.
@@ -140,6 +148,11 @@ pub fn lettering_of(text_size: u8, align: u8, free: bool, frame: bool, apart: bo
         | (u8::from(apart) << 7)
 }
 
+// Where the orders start (version 10): after the points, on the next multiple of 4
+fn order_offset_at(points_at: usize, count: usize, point_length: usize) -> usize {
+    (points_at + (count + 1) * 4 + point_length).div_ceil(4) * 4
+}
+
 // Where the points' offsets start: after the texts, on the next multiple of 4
 fn point_offsets_at(count: usize, text_length: usize) -> usize {
     (CHUNK_HEADER_BYTES + count * CHUNK_BRICK_BYTES + 4 + text_length).div_ceil(4) * 4
@@ -150,10 +163,10 @@ fn point_offsets_at(count: usize, text_length: usize) -> usize {
 /// Args:
 ///   - cx, cy: the chunk
 ///   - bricks: its bricks, in drawing order, each with its top-left corner in the chunk
-///   - ids:    their ids, increasing
+///   - ids:    their ids; the bricks by order, then by id
 ///
 /// Returns: the chunk's bytes, places and sizes rounded to the nearest 1/32 unit; an error for a
-/// brick outside the chunk or out of a brick's limits, or ids that do not increase
+/// brick outside the chunk or out of a brick's limits, or bricks out of drawing order
 pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Vec<u8>, ChunkError> {
     let count = bricks.len();
 
@@ -172,7 +185,8 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
     let text_length: usize = bricks.text.iter().map(String::len).sum();
     let point_length: usize = bricks.points.iter().map(Vec::len).sum();
     let points_at = point_offsets_at(count, text_length);
-    let mut out = vec![0u8; points_at + (count + 1) * 4 + point_length];
+    let order_at = order_offset_at(points_at, count, point_length);
+    let mut out = vec![0u8; order_at + count * 4];
     out[0..4].copy_from_slice(CHUNK_MAGIC);
     out[4..8].copy_from_slice(&CHUNK_VERSION.to_le_bytes());
     out[8..12].copy_from_slice(&(count as u32).to_le_bytes());
@@ -185,19 +199,26 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
     let origin_x = cx as f64 * CHUNK_SIZE;
     let origin_y = cy as f64 * CHUNK_SIZE;
     let mut offset = 0usize;
-    let mut last_id = 0u64;
+    let mut last: Option<(u32, u64)> = None;
 
     for i in 0..count {
         let id = ids[i];
+        let order = bricks.order[i];
 
-        if id <= last_id || id > u64::from(u32::MAX) {
+        if order > MAX_ORDER {
+            return Err(ChunkError(format!("Brick {i}: no such order {order}.")));
+        }
+
+        // In drawing order: by order, then by id
+        if id == 0 || id > u64::from(u32::MAX) || last.is_some_and(|before| (order, id) <= before) {
             return Err(ChunkError(format!(
-                "Brick {i}: id {id} does not follow {last_id}."
+                "Brick {i}: id {id} of order {order} does not follow {last:?}."
             )));
         }
 
-        put_u32(&mut out, CHUNK_HEADER_BYTES + i * 4, (id - last_id) as u32);
-        last_id = id;
+        put_u32(&mut out, CHUNK_HEADER_BYTES + i * 4, id as u32);
+        put_u32(&mut out, order_at + i * 4, order);
+        last = Some((order, id));
         let x = steps(f64::from(bricks.x[i]), origin_x, i)?;
         let y = steps(f64::from(bricks.y[i]), origin_y, i)?;
         let fill = bricks.fill[i];
@@ -304,7 +325,8 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
 
     let version = get_u32(bytes, 4);
 
-    let pointed = version == CHUNK_VERSION;
+    let ordered = version == CHUNK_VERSION;
+    let pointed = ordered || version == CHUNK_VERSION_BEFORE_ORDER;
     let lettered = pointed
         || version == CHUNK_VERSION_BEFORE_STROKES
         || version == CHUNK_VERSION_BEFORE_FRAMES;
@@ -341,10 +363,17 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
             return Err(ChunkError("A chunk without its points' offsets.".into()));
         }
 
-        points_at + (count + 1) * 4 + get_u32(bytes, points_at + count * 4) as usize
+        let point_length = get_u32(bytes, points_at + count * 4) as usize;
+
+        if ordered {
+            order_offset_at(points_at, count, point_length) + count * 4
+        } else {
+            points_at + (count + 1) * 4 + point_length
+        }
     } else {
         fixed + text_length
     };
+    let order_at = length - count * 4;
 
     if bytes.len() != length {
         return Err(ChunkError("A chunk of the wrong length.".into()));
@@ -359,8 +388,15 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
     let mut id = 0u64;
 
     for i in 0..count {
-        id += u64::from(get_u32(bytes, CHUNK_HEADER_BYTES + i * 4));
+        // The ids as they are from version 10, their differences before
+        let stored = u64::from(get_u32(bytes, CHUNK_HEADER_BYTES + i * 4));
+        id = if ordered { stored } else { id + stored };
         ids.push(id);
+        bricks.order.push(if ordered {
+            get_u32(bytes, order_at + i * 4)
+        } else {
+            i as u32 * ORDER_STEP
+        });
         let cell = i64::from(bytes[narrow(0) + i]);
         let style = bytes[narrow(2) + i];
         bricks.x.push(
@@ -496,6 +532,7 @@ mod tests {
             hand_sized: 1,
             text: "Échéance".into(),
             points: Vec::new(),
+            order: 2,
         });
         bricks.push(&Brick {
             x: 32767.5,
@@ -512,6 +549,7 @@ mod tests {
             hand_sized: 0,
             text: String::new(),
             points: Vec::new(),
+            order: 6,
         });
         bricks.push(&Brick {
             x: 5000.0,
@@ -521,6 +559,7 @@ mod tests {
             shape: SHAPE_STROKE,
             color: 3,
             points: vec![1, 0, 1, 0, 9, 0, 9, 0, 200, 4, 0, 4, 0, 100],
+            order: 6,
             ..Brick::default()
         });
         bricks
@@ -528,18 +567,24 @@ mod tests {
 
     #[test]
     fn encodes_and_decodes_a_chunk() {
-        let bytes = encode_chunk(0, 0, &two(), &[3, 10, 11]).unwrap();
+        // By order, then by id: the ids need not increase (docs/specs/stacking-order.md)
+        let bytes = encode_chunk(0, 0, &two(), &[11, 3, 10]).unwrap();
         let texts_end = 20 + 3 * 20 + 4 + "Échéance".len();
-        assert_eq!(bytes.len(), texts_end.div_ceil(4) * 4 + 4 * 4 + 14);
+        let points_end = texts_end.div_ceil(4) * 4 + 4 * 4 + 14;
+        assert_eq!(bytes.len(), points_end.div_ceil(4) * 4 + 3 * 4);
         let chunk = decode_chunk(&bytes).unwrap();
-        assert_eq!(chunk.ids, vec![3, 10, 11]);
+        assert_eq!(chunk.ids, vec![11, 3, 10]);
         assert_eq!(chunk.bricks, two());
     }
 
     #[test]
     fn refuses_a_brick_outside_its_chunk_and_ids_out_of_order() {
         assert!(encode_chunk(1, 0, &two(), &[3, 10, 11]).is_err());
-        assert!(encode_chunk(0, 0, &two(), &[10, 3, 11]).is_err());
+        // Two bricks of one order out of their ids' order
+        assert!(encode_chunk(0, 0, &two(), &[3, 11, 10]).is_err());
+        let mut far = two();
+        far.order[2] = MAX_ORDER + 1;
+        assert!(encode_chunk(0, 0, &far, &[3, 10, 11]).is_err());
     }
 
     #[test]

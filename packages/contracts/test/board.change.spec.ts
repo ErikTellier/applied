@@ -1,5 +1,6 @@
 // A batch of changes (docs/specs/live-layer.md, criterion 1): a create or update within the
 // brick's limits passes, rounded to the chunks' step; one out of them fails, naming the field.
+import { ORDER_TOP } from '../src/board.brick.js';
 import { ChangeError, MAX_BATCH, parseChanges } from '../src/board.change.js';
 
 const brick = {
@@ -39,11 +40,20 @@ describe('parseChanges', () => {
     });
 
     expect(changes).toEqual([
-      // A create without a shape makes a centred rectangle in Ink that follows its text
+      // A create without a shape makes a centred rectangle in Ink that follows its text, on top
       {
         op: 'create',
         ref: 'a',
-        brick: { ...brick, x: 100, shape: 0, handSized: false, color: 0, align: 0, points: '' },
+        brick: {
+          ...brick,
+          x: 100,
+          shape: 0,
+          handSized: false,
+          color: 0,
+          align: 0,
+          points: '',
+          order: ORDER_TOP,
+        },
       },
       { op: 'update', id: 7, fields: { width: 2047, text: '' } },
       { op: 'delete', id: 8 },
@@ -55,6 +65,8 @@ describe('parseChanges', () => {
     expect(refused([{ op: 'create', ref: 'a', brick: { ...brick, width: 39 } }])).toBe('0.brick');
     expect(refused([{ op: 'update', id: 1, fields: { height: 2048 } }])).toBe('0.fields.height');
     expect(refused([{ op: 'update', id: 1, fields: { fill: 8 } }])).toBe('0.fields.fill');
+    expect(refused([{ op: 'update', id: 1, fields: { order: -1 } }])).toBe('0.fields.order');
+    expect(refused([{ op: 'update', id: 1, fields: { order: 2 ** 22 } }])).toBe('0.fields.order');
     expect(refused([{ op: 'update', id: 1, fields: { border: 1.5 } }])).toBe('0.fields.border');
     expect(refused([{ op: 'update', id: 1, fields: { x: 2 ** 18 } }])).toBe('0.fields.x');
     expect(refused([{ op: 'update', id: 1, fields: { text: 'a'.repeat(501) } }])).toBe(

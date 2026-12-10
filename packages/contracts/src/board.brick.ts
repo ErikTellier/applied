@@ -110,6 +110,24 @@ export const MIN_TEXT_SIDE = 16;
  */
 export const MIN_STROKE_SIDE = 1;
 
+/**
+ * The highest order a brick may have (docs/specs/stacking-order.md): the orders run from 0 to it,
+ * 2^22 of them, the depth buffer's half (the frames take the other half).
+ */
+export const MAX_ORDER = 2 ** 22 - 1;
+
+/** The step between the orders given in turn: a free one always lies between two of them. */
+export const ORDER_STEP = 2;
+
+/**
+ * Where a board's orders start when they are numbered (a migration, a seed, a renumbering): a
+ * quarter of the range up, so bricks sent to the back have room as those brought to the front do.
+ */
+export const ORDER_START = 2 ** 20;
+
+/** A create's order when it gives none: the top, chosen where the change is applied. */
+export const ORDER_TOP = -1;
+
 /** The longest text of a brick, in characters (code points). */
 export const MAX_TEXT_LENGTH = 500;
 
@@ -131,6 +149,8 @@ export const MAX_TEXT_LENGTH = 500;
  *   - handSized:     1 for a brick resized by hand, which no longer fits its text; 0 otherwise
  *   - text:          the text, MAX_TEXT_LENGTH characters at most
  *   - points:        a stroke's points (board.stroke.ts), empty for any other shape
+ *   - order:         its place in the board's stacking order, 0 to MAX_ORDER, the higher drawn
+ *                    over (docs/specs/stacking-order.md)
  */
 export interface Bricks {
   readonly x: Float32Array<ArrayBuffer>;
@@ -147,6 +167,7 @@ export interface Bricks {
   readonly handSized: Uint8Array<ArrayBuffer>;
   readonly text: string[];
   readonly points: Uint8Array[];
+  readonly order: Uint32Array<ArrayBuffer>;
 }
 
 // The points of a brick that is not a stroke, shared
@@ -179,5 +200,6 @@ export function allocateBricks(count: number): Bricks {
     handSized: new Uint8Array(count),
     text: Array.from({ length: count }, () => ''),
     points: Array.from({ length: count }, () => NO_POINTS),
+    order: new Uint32Array(count),
   };
 }

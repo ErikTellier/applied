@@ -22,6 +22,7 @@ use applied_contracts::arrow::{
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks,
     SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT,
+    numbered_order,
 };
 use applied_contracts::stroke::{STROKE_FORMAT, STROKE_HIGHLIGHTER, STROKE_PEN, STROKE_WIDTHS};
 
@@ -219,6 +220,7 @@ pub fn generate_bricks(count: usize, seed: i64) -> Bricks {
             None => text,
         });
         bricks.points.push(Vec::new());
+        bricks.order.push(numbered_order(bricks.order.len()));
     }
 
     bricks
@@ -284,6 +286,7 @@ pub fn add_strokes(bricks: &mut Bricks, spread: usize, count: usize, seed: i64) 
         bricks.color.push(random.pick(BRICK_COLORS.len()) as u8);
         bricks.text.push(String::new());
         bricks.points.push(bytes);
+        bricks.order.push(numbered_order(bricks.order.len()));
     }
 }
 

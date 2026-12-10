@@ -4,7 +4,7 @@
 // extent; a text from elsewhere pasted as one brick holding it, grown to it, cut at 500. Version 2
 // carries the arrows (docs/specs/arrows.md, criterion 6): anchored to the copies of their bricks,
 // free elsewhere, moved with the group.
-import { MAX_BRICK_SIDE, MAX_TEXT_LENGTH } from '@applied/contracts/brick';
+import { MAX_BRICK_SIDE, MAX_TEXT_LENGTH, ORDER_TOP } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
 import { HEAD_ARROW, SIDE_E, SIDE_W } from '@applied/contracts/arrow';
 import type { PageArrow } from '../../src/board/arrows.js';
@@ -36,6 +36,7 @@ const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
   handSized: false,
   color: 0,
   points: '',
+  order: 0,
   ...changes,
 });
 
@@ -99,8 +100,9 @@ describe('pasted', () => {
     const made = pasted(bricks, { x: 1_150, y: 2_100 }, refs());
 
     expect(made).toEqual([
-      { op: 'create', ref: 'p-1', brick: { ...bricks[0], x: 1_000, y: 2_000 } },
-      { op: 'create', ref: 'p-2', brick: { ...bricks[1], x: 1_200, y: 2_100 } },
+      // On top, in their order (docs/specs/stacking-order.md)
+      { op: 'create', ref: 'p-1', brick: { ...bricks[0], x: 1_000, y: 2_000, order: ORDER_TOP } },
+      { op: 'create', ref: 'p-2', brick: { ...bricks[1], x: 1_200, y: 2_100, order: ORDER_TOP } },
     ]);
     expect(pasted([], { x: 0, y: 0 }, refs())).toEqual([]);
   });

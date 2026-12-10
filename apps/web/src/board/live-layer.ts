@@ -1,8 +1,8 @@
 // The live layer's bricks (docs/specs/live-layer.md, Front): the bricks changed since the chunks
 // were baked, drawn over them from their own buffer, while their baked copies are hidden in their
-// chunks (their size set to zero in the chunk's instances, their bytes kept to put back). A live
-// brick keeps the rank its baked copy has; a created one, or one whose chunk is not loaded yet,
-// ranks after every baked brick, in the order it came in. This is the layer's bookkeeping, on the
+// chunks (their size set to zero in the chunk's instances, their bytes kept to put back). A
+// brick's rank in the depth buffer is its order (docs/specs/stacking-order.md), live or baked, so a
+// live brick needs nothing from its chunk to be drawn in its place. This is the layer's bookkeeping, on the
 // CPU: the renderer sends its buffer and the chunks it touched to the GPU (board-renderer.ts). A
 // stroke (docs/specs/pencil.md) is hidden in its chunk's strip too (its vertices' kind set to
 // KIND_HIDDEN), and its live copy drawn by the renderer's live strip, built again when
@@ -27,8 +27,9 @@ const FIRST_CAPACITY = 64;
  * BakedChunk
  *
  * Usage:  a chunk on the GPU, as the live layer sees it: its instances (changed in place to hide
- * a brick), its bricks' ids in increasing order, their texts and strokes' points, its strokes'
- * strips (changed in place to hide a stroke), and the rank of its first brick.
+ * a brick), its bricks' ids, texts, strokes' points and orders in drawing order (by order, then
+ * id; the last brick's order is the chunk's top), the bricks' indices by increasing id (byId,
+ * for a search), and its strokes' strips (changed in place to hide a stroke).
  */
 export interface BakedChunk {
   key: string;
@@ -39,7 +40,8 @@ export interface BakedChunk {
   texts: TextBlock;
   points?: TextBlock | undefined;
   strokes?: ChunkStrokes | undefined;
-  orderBase: number;
+  order: Uint32Array;
+  byId: Uint32Array;
 }
 
 /**
@@ -47,7 +49,8 @@ export interface BakedChunk {
  *
  * Usage:  a brick of the live layer: its key (`#id` for a saved brick, the page's reference for
  * one created and not saved yet), its id once known, its state (null once deleted), the number
- * of its last change saved (0 while none is), its rank, and where its baked copy is hidden.
+ * of its last change saved (0 while none is), its rank (its order, the last known while deleted),
+ * and where its baked copy is hidden.
  */
 export interface LiveBrick {
   key: string;
@@ -107,12 +110,6 @@ export class LiveLayer {
   private slots: LiveBrick[] = [];
   private readonly chunks = new Map<string, BakedChunk>();
   private readonly changedChunks = new Set<string>();
-  // The next rank for a brick not in a loaded chunk: after every baked one
-  private nextRank: number;
-
-  constructor(bakedCount: number) {
-    this.nextRank = bakedCount;
-  }
 
   /**
    * The edits made to the layer so far (an instance or a chunk's to send), and those on the GPU:
@@ -170,7 +167,7 @@ export class LiveLayer {
    */
   bakedFields(id: number): BrickFields | undefined {
     for (const chunk of this.chunks.values()) {
-      const index = indexOf(chunk.ids, id);
+      const index = indexOf(chunk, id);
 
       if (index < 0) {
         continue;
@@ -199,6 +196,7 @@ export class LiveLayer {
         shape,
         handSized: handSized === 1,
         points: chunk.points ? toBase64(pointsAt(chunk.points, index)) : '',
+        order: chunk.order[index] ?? 0,
       };
     }
 
@@ -220,20 +218,16 @@ export class LiveLayer {
     let brick = this.bricks.get(key);
 
     if (!brick) {
-      brick = { key, id, fields: null, seq, rank: -1, slot: -1, hidden: undefined };
+      brick = { key, id, fields: null, seq, rank: fields?.order ?? 0, slot: -1, hidden: undefined };
       this.bricks.set(key, brick);
 
       if (id !== undefined) {
         this.byId.set(id, brick);
         this.locate(brick);
       }
-
-      if (brick.rank < 0) {
-        brick.rank = this.nextRank;
-        this.nextRank += 1;
-      }
     }
 
+    brick.rank = fields?.order ?? brick.rank;
     brick.seq = Math.max(brick.seq, seq);
     this.strokesDirty ||= isStroke(brick.fields) || isStroke(fields);
     brick.fields = fields;
@@ -338,31 +332,6 @@ export class LiveLayer {
   }
 
   /**
-   * setOrderBase
-   *
-   * Args:    key: a chunk's; orderBase: the rank of its first brick now
-   * Purpose: the live bricks hidden in it ranked again
-   */
-  setOrderBase(key: string, orderBase: number): void {
-    const chunk = this.chunks.get(key);
-
-    if (!chunk || chunk.orderBase === orderBase) {
-      return;
-    }
-
-    chunk.orderBase = orderBase;
-
-    for (const brick of this.bricks.values()) {
-      if (brick.hidden?.chunk === chunk) {
-        brick.rank = orderBase + brick.hidden.index;
-        this.writeSlot(brick);
-        this.textsDirty = true;
-        this.strokesDirty ||= isStroke(brick.fields);
-      }
-    }
-  }
-
-  /**
    * setOrigin
    *
    * Args:    x, y: a board point (the view's centre)
@@ -399,7 +368,7 @@ export class LiveLayer {
     return keys;
   }
 
-  // The brick's baked copy found in a loaded chunk, hidden, its rank taken
+  // The brick's baked copy found in a loaded chunk, hidden
   private locate(brick: LiveBrick): void {
     for (const chunk of this.chunks.values()) {
       if (this.hideIn(brick, chunk)) {
@@ -410,7 +379,7 @@ export class LiveLayer {
 
   // The brick hidden in this chunk if it holds it; whether it does
   private hideIn(brick: LiveBrick, chunk: BakedChunk): boolean {
-    const index = brick.id === undefined ? -1 : indexOf(chunk.ids, brick.id);
+    const index = brick.id === undefined ? -1 : indexOf(chunk, brick.id);
 
     if (index < 0) {
       return false;
@@ -422,7 +391,6 @@ export class LiveLayer {
     floats[at + 2] = 0;
     floats[at + 3] = 0;
     hideStroke(chunk, index, true);
-    brick.rank = chunk.orderBase + index;
     this.strokesDirty ||= isStroke(brick.fields);
     this.changedChunks.add(chunk.key);
     this.edits += 1;
@@ -542,17 +510,19 @@ function hideStroke(chunk: BakedChunk, index: number, hide: boolean): void {
   setStrokeKind(new Uint8Array(buffer), from, to, hide ? KIND_HIDDEN : highlighter ? 1 : 0);
 }
 
-// The index of an id in increasing ids, -1 when absent
-function indexOf(ids: Uint32Array, id: number): number {
+// The index of an id in a chunk, -1 when absent: a binary search through its indices by id
+function indexOf(chunk: BakedChunk, id: number): number {
+  const { ids, byId } = chunk;
   let low = 0;
-  let high = ids.length - 1;
+  let high = byId.length - 1;
 
   while (low <= high) {
     const middle = (low + high) >>> 1;
-    const value = ids[middle] ?? 0;
+    const index = byId[middle] ?? 0;
+    const value = ids[index] ?? 0;
 
     if (value === id) {
-      return middle;
+      return index;
     }
 
     if (value < id) {

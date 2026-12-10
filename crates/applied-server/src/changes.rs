@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use applied_contracts::brick::{MAX_ORDER, ORDER_START, ORDER_STEP};
 use applied_contracts::change::{BoardChange, BrickFields, BrickPatch, brick_rule};
 use applied_contracts::chunk::{cell_of, chunk_of};
 use applied_contracts::numbers::{f32_stored, f32_value};
@@ -110,13 +111,28 @@ fn as_batch(error: DbError) -> DbError {
 // The chunks a brick covers: its top-left corner's, and its bottom-right corner's
 type Span = (i64, i64, i64, i64);
 
-const COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points";
+const COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord";
+
+// The order of a brick created without one: over the board's top, within the orders' range (at
+// its end, one order for every brick then created, the id deciding; docs/specs/stacking-order.md)
+fn top_order(connection: &Connection) -> Result<u32, DbError> {
+    let top: Option<i64> =
+        connection.query_row("SELECT max(ord) FROM brick", [], |row| row.get(0))?;
+
+    Ok(top.map_or(ORDER_START, |top| {
+        (top + i64::from(ORDER_STEP)).min(i64::from(MAX_ORDER)) as u32
+    }))
+}
 
 fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i64), DbError> {
     let x = f32_stored(brick.x);
     let y = f32_stored(brick.y);
+    let order = match brick.order {
+        Some(order) => order,
+        None => top_order(connection)?,
+    };
     let id: i64 = connection.query_row(
-        &format!("INSERT INTO brick ({COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) RETURNING id"),
+        &format!("INSERT INTO brick ({COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17) RETURNING id"),
         params![
             x,
             y,
@@ -132,6 +148,7 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
             brick.color,
             brick.align,
             brick.points,
+            order,
             cell_of(x),
             cell_of(y),
         ],
@@ -211,6 +228,10 @@ fn update_brick(connection: &Connection, id: u64, fields: &BrickPatch) -> Result
         set("points", points.clone().into());
     }
 
+    if let Some(order) = fields.order {
+        set("ord", i64::from(order).into());
+    }
+
     connection.execute(
         &format!("UPDATE brick SET {} WHERE id = ?1", sets.join(", ")),
         rusqlite::params_from_iter(values),
@@ -286,6 +307,7 @@ fn read_brick(connection: &Connection, id: i64) -> Result<Option<BrickFields>, D
                     color: row.get(11)?,
                     align: row.get(12)?,
                     points: row.get(13)?,
+                    order: Some(row.get(14)?),
                 })
             },
         )
@@ -304,7 +326,7 @@ fn log_change(
     connection.execute(
         &format!(
             "INSERT INTO brick_change (seq, brick_id, op, from_cx, from_cy, from_cx2, from_cy2, {COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)"
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)"
         ),
         params![
             seq,
@@ -328,6 +350,7 @@ fn log_change(
             brick.map(|b| b.color),
             brick.map(|b| b.align),
             brick.map(|b| b.points.clone()),
+            brick.and_then(|b| b.order),
         ],
     )?;
 

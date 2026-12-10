@@ -51,7 +51,7 @@ interface ChunkTexts {
   container: Container;
   instances: ArrayBuffer;
   texts: TextBlock;
-  orderBase: number;
+  order: Uint32Array;
   // Its texts by cell, a map a size, made once that size is first readable in view
   cells: (Map<number, number[]> | undefined)[];
   built: Map<number, BuiltCell>;
@@ -147,10 +147,10 @@ export class BoardTexts {
    * add
    *
    * Args:    place: the chunk; instances: its bricks in the GPU layout; texts: their texts;
-   *          orderBase: the rank of its first brick in the drawing order
+   *          order: their orders, their ranks (docs/specs/stacking-order.md)
    * Purpose: keeps the chunk's texts, to build when they come into view
    */
-  add(place: Place, instances: ArrayBuffer, texts: TextBlock, orderBase: number): void {
+  add(place: Place, instances: ArrayBuffer, texts: TextBlock, order: Uint32Array): void {
     this.remove(chunkKey(place.cx, place.cy));
     const container = new Container();
     container.visible = false;
@@ -159,7 +159,7 @@ export class BoardTexts {
       container,
       instances,
       texts,
-      orderBase,
+      order,
       cells: SIZES.map(() => undefined),
       built: new Map(),
       largest: largestSize(instances, texts),
@@ -205,21 +205,6 @@ export class BoardTexts {
     const chunk = this.chunks.get(key);
 
     if (chunk) {
-      this.freeChunkCells(chunk);
-    }
-  }
-
-  /**
-   * setOrderBase
-   *
-   * Args:    key: a chunk; orderBase: the rank of its first brick now
-   * Purpose: its texts built again with their new ranks, when it changed
-   */
-  setOrderBase(key: string, orderBase: number): void {
-    const chunk = this.chunks.get(key);
-
-    if (chunk && chunk.orderBase !== orderBase) {
-      chunk.orderBase = orderBase;
       this.freeChunkCells(chunk);
     }
   }
@@ -427,7 +412,7 @@ export class BoardTexts {
 
       // A frame's title in the frames' band, just in front of its frame (depth.ts)
       const shape = shapeAt(bytes, i);
-      const rank = depthRank(chunk.orderBase + i, shape === SHAPE_FRAME);
+      const rank = depthRank(chunk.order[i] ?? 0, shape === SHAPE_FRAME);
 
       if (
         writeGlyphs(out, layout, x + width / 2, y + height / 2, rank, font, colorAt(bytes, i)) > 0

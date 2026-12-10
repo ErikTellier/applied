@@ -36,7 +36,11 @@ function chunk(cx: number, cy: number, orderBase: number, bricks: number[][]): B
     instances,
     ids: Uint32Array.from(bricks.map(([id]) => id ?? 0)),
     texts: { offsets, bytes: new Uint8Array(0) },
-    orderBase,
+    order: Uint32Array.from(
+      Uint32Array.from(bricks.map(([id]) => id ?? 0)),
+      (_, i) => orderBase + i,
+    ),
+    byId: Uint32Array.from(Uint32Array.from(bricks.map(([id]) => id ?? 0)), (_, i) => i),
   };
 }
 
@@ -55,11 +59,12 @@ const fields = (x: number, y: number, width = 100, height = 50): BrickFields => 
   handSized: false,
   color: 0,
   points: '',
+  order: 10_000,
 });
 
 describe('brickAt', () => {
   it('meets a stroke near its line, not elsewhere in its box (docs/specs/pencil.md)', () => {
-    const layer = new LiveLayer(100);
+    const layer = new LiveLayer();
     // A diagonal from (0, 0) to (200, 200)
     const [stroke] = keepStroke(
       [0, 1, 2].map((i) => ({ x: i * 100, y: i * 100, pressure: undefined, time: i * 16 })),
@@ -91,7 +96,7 @@ describe('brickAt', () => {
   });
 
   it('finds the brick drawn on top where several overlap', () => {
-    const layer = new LiveLayer(100);
+    const layer = new LiveLayer();
     layer.addChunk(
       chunk(0, 0, 0, [
         [1, 10, 10, 100, 100],
@@ -106,7 +111,7 @@ describe('brickAt', () => {
   });
 
   it('never finds a hidden baked copy, and finds its live brick at its new place, with its rank', () => {
-    const layer = new LiveLayer(100);
+    const layer = new LiveLayer();
     layer.addChunk(
       chunk(0, 0, 0, [
         [1, 10, 10, 100, 100],
@@ -115,17 +120,18 @@ describe('brickAt', () => {
     );
 
     // Brick 2 moved away: under (60, 60) brick 1 only
-    layer.put(keyOf(2), 2, fields(1_000, 1_000), 0);
+    // A move keeps its order (docs/specs/stacking-order.md)
+    layer.put(keyOf(2), 2, { ...fields(1_000, 1_000), order: 1 }, 0);
 
     expect(brickAt(layer, 60, 60)?.key).toBe(keyOf(1));
     expect(brickAt(layer, 1_010, 1_010)).toMatchObject({ key: keyOf(2), rank: 1 });
 
     // Moved back over brick 1: on top, as its rank is
-    layer.put(keyOf(2), 2, fields(0, 0, 200, 200), 0);
+    layer.put(keyOf(2), 2, { ...fields(0, 0, 200, 200), order: 1 }, 0);
     expect(brickAt(layer, 60, 60)?.key).toBe(keyOf(2));
 
-    // A brick live under one baked after it stays under it
-    layer.put(keyOf(1), 1, fields(0, 0, 300, 300), 0);
+    // A brick live under one of a higher order stays under it
+    layer.put(keyOf(1), 1, { ...fields(0, 0, 300, 300), order: 0 }, 0);
     expect(brickAt(layer, 60, 60)?.key).toBe(keyOf(2));
 
     // Deleted: found no more
@@ -134,7 +140,7 @@ describe('brickAt', () => {
   });
 
   it('finds a brick overhanging from the chunks left of, above and above-left of the point', () => {
-    const layer = new LiveLayer(100);
+    const layer = new LiveLayer();
     const edge = CHUNK_SIZE - 20;
     layer.addChunk(chunk(0, 0, 0, [[1, edge, edge, 100, 100]]));
     layer.addChunk(chunk(1, 0, 1, [[2, 10, edge, 100, 100]]));
@@ -149,7 +155,7 @@ describe('brickAt', () => {
   });
 
   it('ranks a later chunk’s brick over an earlier one’s', () => {
-    const layer = new LiveLayer(100);
+    const layer = new LiveLayer();
     layer.addChunk(chunk(0, 0, 0, [[1, CHUNK_SIZE - 50, 0, 100, 100]]));
     layer.addChunk(chunk(1, 0, 1, [[2, 0, 0, 100, 100]]));
 
@@ -157,7 +163,7 @@ describe('brickAt', () => {
   });
 
   it('meets an ellipse inside its outline only, the brick under its corner through it', () => {
-    const layer = new LiveLayer(100);
+    const layer = new LiveLayer();
     layer.addChunk(
       chunk(0, 0, 0, [
         [1, 0, 0, 400, 400],
@@ -180,7 +186,7 @@ describe('brickAt', () => {
 
 describe('bricksWithin', () => {
   it('gives the bricks wholly within, in their order, live ones included', () => {
-    const layer = new LiveLayer(100);
+    const layer = new LiveLayer();
     layer.addChunk(
       chunk(0, 0, 0, [
         [1, 10, 10, 100, 100],
@@ -197,7 +203,7 @@ describe('bricksWithin', () => {
   });
 
   it('keeps the MAX_SELECTED drawn last when it holds more', () => {
-    const layer = new LiveLayer(10_000);
+    const layer = new LiveLayer();
     const bricks = Array.from({ length: MAX_SELECTED + 5 }, (_, i) => [i + 1, i, 0, 40, 40]);
     layer.addChunk(chunk(0, 0, 0, bricks));
 
@@ -212,7 +218,7 @@ describe('bricksWithin', () => {
 describe('brickAt, frames (docs/specs/frames.md)', () => {
   // A frame of 800 by 600 at (100, 1000), titled "Services" at M, ranked after a box inside it
   function framed(): LiveLayer {
-    const layer = new LiveLayer(100);
+    const layer = new LiveLayer();
     const base = chunk(0, 0, 0, [
       [1, 300, 1200, 100, 50],
       [2, 100, 1000, 800, 600],
@@ -264,7 +270,7 @@ describe('brickAt, frames (docs/specs/frames.md)', () => {
   });
 
   it('finds a title reaching into the chunk above its frame', () => {
-    const layer = new LiveLayer(100);
+    const layer = new LiveLayer();
     const base = chunk(0, 1, 0, [[3, 100, 10, 800, 600]]);
     const bytes = new Uint8Array(base.instances);
     bytes[FILL_OFFSET + 2] = letteringOf(1, 0, 0, 1);
@@ -275,7 +281,7 @@ describe('brickAt, frames (docs/specs/frames.md)', () => {
   });
 
   it('finds a live frame as a baked one, behind a live box', () => {
-    const layer = new LiveLayer(0);
+    const layer = new LiveLayer();
     layer.put('f', undefined, { ...fields(0, 0, 800, 600), shape: SHAPE_FRAME, text: 'Lanes' }, 1);
     layer.put('b', undefined, fields(100, 100), 2);
 

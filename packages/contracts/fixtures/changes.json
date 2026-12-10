@@ -383,7 +383,8 @@
           "shape": 0,
           "color": 0,
           "handSized": false,
-          "points": ""
+          "points": "",
+          "order": -1
         }
       },
       {
@@ -403,7 +404,8 @@
           "shape": 1,
           "color": 0,
           "handSized": false,
-          "points": ""
+          "points": "",
+          "order": -1
         }
       },
       {
@@ -438,7 +440,8 @@
           "shape": 2,
           "color": 0,
           "handSized": true,
-          "points": ""
+          "points": "",
+          "order": -1
         }
       },
       {
@@ -466,7 +469,8 @@
           "shape": 3,
           "color": 6,
           "handSized": false,
-          "points": ""
+          "points": "",
+          "order": -1
         }
       },
       {
@@ -493,7 +497,8 @@
           "shape": 4,
           "color": 0,
           "handSized": false,
-          "points": ""
+          "points": "",
+          "order": -1
         }
       },
       {
@@ -522,7 +527,8 @@
           "shape": 5,
           "color": 0,
           "handSized": false,
-          "points": ""
+          "points": "",
+          "order": -1
         }
       },
       {
@@ -554,7 +560,8 @@
           "shape": 6,
           "color": 0,
           "handSized": false,
-          "points": "AQIAAAAA//8zAIAAAP///wBAmQ=="
+          "points": "AQIAAAAA//8zAIAAAP///wBAmQ==",
+          "order": -1
         }
       },
       {
@@ -1113,7 +1120,8 @@
           "shape": 4,
           "color": 0,
           "handSized": false,
-          "points": ""
+          "points": "",
+          "order": -1
         }
       }
     ]
@@ -1414,6 +1422,115 @@
       ]
     },
     "error": "0.fields.shape: not an integer from 0 to 6"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "order": 4096
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "order": 4096
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "order": -1
+          }
+        }
+      ]
+    },
+    "error": "0.fields.order: not an integer from 0 to 4194303"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "order": 4194304
+          }
+        }
+      ]
+    },
+    "error": "0.fields.order: not an integer from 0 to 4194303"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "order": 2.5
+          }
+        }
+      ]
+    },
+    "error": "0.fields.order: not an integer from 0 to 4194303"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "order": 8
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "create",
+        "ref": "a",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 120,
+          "height": 60,
+          "fill": 2,
+          "border": 1,
+          "dashed": false,
+          "text": "Requête",
+          "textSize": 0,
+          "align": 0,
+          "shape": 0,
+          "color": 0,
+          "handSized": false,
+          "points": "",
+          "order": 8
+        }
+      }
+    ]
   },
   {
     "body": {

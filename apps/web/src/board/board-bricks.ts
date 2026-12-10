@@ -14,16 +14,7 @@
 // (depth.ts), so the texts drawn after all the bricks show only where no later brick covers them.
 // The live layer (docs/specs/live-layer.md) draws its bricks with the same shader, each with its
 // own rank (LIVE_INSTANCE_BYTES), from a buffer rewritten when they change.
-import {
-  Buffer,
-  BufferUsage,
-  Geometry,
-  GlProgram,
-  Mesh,
-  Shader,
-  State,
-  UniformGroup,
-} from 'pixi.js';
+import { Buffer, BufferUsage, Geometry, GlProgram, Mesh, Shader, State } from 'pixi.js';
 import { DEPTH_GLSL } from './depth.js';
 import { FILL_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
 import { PALETTES_GLSL } from './palette-glsl.js';
@@ -37,23 +28,17 @@ const QUAD_TRIANGLES = Uint16Array.of(0, 1, 2, 0, 2, 3);
 // relative to that origin. The quad is the brick widened by a pixel all round, so its smoothed
 // edge is drawn whole; a tiny brick's quad is its size, one pixel at least. GLSL ES 3.00 (WebGL 2,
 // which the engine requires), for the flat varyings and the integer operations
-const vertex = (rank: 'chunk' | 'live'): string => /* glsl */ `#version 300 es
+const VERTEX = /* glsl */ `#version 300 es
 in vec2 aPosition;
 in vec4 aRect;
 in vec4 aFill;
+// Each brick's rank, its order (docs/specs/stacking-order.md)
+in float aRank;
+#define RANK aRank
 
 uniform mat3 uProjectionMatrix;
 uniform mat3 uWorldTransformMatrix;
 uniform mat3 uTransformMatrix;
-${
-  rank === 'chunk'
-    ? `// The rank of the chunk's first brick in the board's drawing order
-uniform float uOrderBase;
-#define RANK (uOrderBase + float(gl_InstanceID))`
-    : `// Each live brick's own rank
-in float aRank;
-#define RANK aRank`
-}
 
 ${DEPTH_GLSL}
 
@@ -282,12 +267,11 @@ void main() {
  */
 export interface BricksKit {
   program: GlProgram;
-  liveProgram: GlProgram;
   corners: Buffer;
   triangles: Buffer;
 }
 
-/** The bytes of a live brick: a chunk's instance, then its rank (float32). */
+/** The bytes of a live brick: a chunk's instance, then its rank (float32), its order. */
 export const LIVE_INSTANCE_BYTES = INSTANCE_BYTES + 4;
 
 /**
@@ -297,8 +281,7 @@ export const LIVE_INSTANCE_BYTES = INSTANCE_BYTES + 4;
  */
 export function createBricksKit(): BricksKit {
   return {
-    program: GlProgram.from({ vertex: vertex('chunk'), fragment: FRAGMENT }),
-    liveProgram: GlProgram.from({ vertex: vertex('live'), fragment: FRAGMENT }),
+    program: GlProgram.from({ vertex: VERTEX, fragment: FRAGMENT }),
     corners: new Buffer({ data: QUAD_CORNERS, usage: BufferUsage.VERTEX }),
     triangles: new Buffer({ data: QUAD_TRIANGLES, usage: BufferUsage.INDEX }),
   };
@@ -310,7 +293,7 @@ export function createBricksKit(): BricksKit {
  * Args:
  *   - kit:       the shared program and quad
  *   - instances: a chunk in the GPU layout
- *   - orderBase: the rank of its first brick in the board's drawing order
+ *   - order:     its bricks' orders, their ranks (a buffer of its own beside the instances)
  *
  * Returns: the chunk's mesh: one instanced draw of all its bricks, in their order, each writing
  * its rank to the depth buffer; its position and scale are the view's, set before each frame
@@ -318,11 +301,15 @@ export function createBricksKit(): BricksKit {
 export function createChunkMesh(
   kit: BricksKit,
   instances: ArrayBuffer,
-  orderBase: number,
+  order: Uint32Array,
 ): Mesh<Geometry, Shader> {
-  // Written once: a static buffer, the driver told so
+  // Written once: static buffers, the driver told so
   const buffer = new Buffer({
     data: new Float32Array(instances),
+    usage: BufferUsage.VERTEX | BufferUsage.STATIC,
+  });
+  const ranks = new Buffer({
+    data: Float32Array.from(order),
     usage: BufferUsage.VERTEX | BufferUsage.STATIC,
   });
   const geometry = new Geometry({
@@ -342,17 +329,13 @@ export function createChunkMesh(
         offset: FILL_OFFSET,
         instance: true,
       },
+      aRank: { buffer: ranks, format: 'float32', stride: 4, offset: 0, instance: true },
     },
     indexBuffer: kit.triangles,
     instanceCount: instances.byteLength / INSTANCE_BYTES,
   });
 
-  const shader = new Shader({
-    glProgram: kit.program,
-    resources: {
-      chunk: new UniformGroup({ uOrderBase: { value: orderBase, type: 'f32' } }),
-    },
-  });
+  const shader = new Shader({ glProgram: kit.program });
   // Tested and written: each brick passes over the ones before it (depth.ts)
   const state = State.for2d();
   state.depthTest = true;
@@ -399,7 +382,7 @@ export function createLiveMesh(
   state.depthTest = true;
   state.depthMask = true;
 
-  return new Mesh({ geometry, shader: new Shader({ glProgram: kit.liveProgram }), state });
+  return new Mesh({ geometry, shader: new Shader({ glProgram: kit.program }), state });
 }
 
 /**
@@ -425,19 +408,6 @@ export function setLiveInstances(
 
   mesh.geometry.instanceCount = count;
   mesh.renderable = count > 0;
-}
-
-/**
- * setOrderBase
- *
- * Args:    mesh: a chunk's; orderBase: the rank of its first brick, once the chunks before it
- *          changed their counts
- */
-export function setOrderBase(mesh: Mesh<Geometry, Shader>, orderBase: number): void {
-  const group = mesh.shader?.resources['chunk'] as UniformGroup<{
-    uOrderBase: { value: number; type: 'f32' };
-  }>;
-  group.uniforms.uOrderBase = orderBase;
 }
 
 /**

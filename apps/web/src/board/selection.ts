@@ -63,6 +63,8 @@ import {
   MAX_SELECTED,
   type FrameReach,
   type HitSource,
+  type Met,
+  RankRange,
 } from './hit-test.js';
 import { SQUARES_MIN_SCALE } from './levels.js';
 import type { Rect } from './rect.js';
@@ -907,6 +909,17 @@ export class Selection {
 
     this.editor.end?.();
     this.changed();
+  }
+
+  /**
+   * meeting
+   *
+   * Args:    rect: a board rectangle; ranks: the ranks kept (all by default)
+   * Returns: the bricks the page holds that meet it (bricksMeeting): what the stacking commands
+   * may move a selection past (docs/specs/stacking-order.md)
+   */
+  meeting(rect: Rect, ranks?: RankRange): Met[] {
+    return bricksMeeting(this.source, rect, Infinity, ranks);
   }
 
   /**

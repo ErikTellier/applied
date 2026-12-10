@@ -25,6 +25,7 @@ const BOARD: BoardDescription = {
   seq: 0,
   baked: 0,
   count: 3,
+  orders: { top: 4, bottom: 0 },
   bounds: { minX: 0, minY: 0, maxX: 100, maxY: 100 },
   chunks: [{ cx: 0, cy: 0, count: 3, rev: 0 }],
   preview: { cx: 0, cy: 0, columns: 2, rows: 2, rev: 0 },
@@ -34,7 +35,7 @@ const BOARD: BoardDescription = {
 };
 
 function fakeEngine(): BoardEngine {
-  const layer = new LiveLayer(3);
+  const layer = new LiveLayer();
   const editor = new BoardEditor(layer, () => new Promise(() => undefined));
 
   return {
@@ -90,6 +91,8 @@ function fakeEngine(): BoardEngine {
     rename: vi.fn(() => Promise.resolve()),
     edit: vi.fn(),
     duplicate: vi.fn(),
+    stack: vi.fn(),
+    stackable: vi.fn(() => ({ front: false, forward: false, backward: false, back: false })),
     removeSelected: vi.fn(),
     undo: vi.fn(),
     redo: vi.fn(),

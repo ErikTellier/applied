@@ -180,7 +180,10 @@ export function brickAt(
 
     const chunk = source.chunkAt(ax, ay);
 
-    if (!chunk || (top && seen(top) >= depthRank(chunk.orderBase + chunk.ids.length, false))) {
+    if (
+      !chunk ||
+      (top && seen(top) >= depthRank(chunk.order[chunk.order.length - 1] ?? 0, false))
+    ) {
       continue;
     }
 
@@ -264,7 +267,7 @@ export function bricksWithin(source: HitSource, rect: Rect): Hit[] {
       if (x >= rect.minX && y >= rect.minY && x + width <= rect.maxX && y + height <= rect.maxY) {
         found.push({
           key: keyOf(chunk.ids[i] ?? 0),
-          rank: chunk.orderBase + i,
+          rank: chunk.order[i] ?? 0,
           x,
           y,
           width,
@@ -310,12 +313,19 @@ export interface Met extends Hit {
  * bricksMeeting
  *
  * Args:    source: the bricks; rect: a board rectangle; limit: past this many, the reading stops
- *          (a chunk at a time) and what was found so far is returned, more than `limit`
+ *          (a chunk at a time) and what was found so far is returned, more than `limit`; ranks:
+ *          the ranks kept, from min to max (all by default), a chunk's others skipped by a binary
+ *          search, as its bricks are sorted by order (docs/specs/stacking-order.md)
  * Returns: the bricks whose rectangles meet it (an edge shared included), in no given order: the
  * chunks it meets and those left of and above them (a brick overhangs its chunk), every one of
  * their bricks read, then the live ones; a hidden baked copy left out (docs/specs/html-texts.md)
  */
-export function bricksMeeting(source: HitSource, rect: Rect, limit = Infinity): Met[] {
+export function bricksMeeting(
+  source: HitSource,
+  rect: Rect,
+  limit = Infinity,
+  ranks: RankRange = ALL_RANKS,
+): Met[] {
   const found: Met[] = [];
   const minCx = Math.floor(rect.minX / CHUNK_SIZE) - 1;
   const maxCx = Math.floor(rect.maxX / CHUNK_SIZE);
@@ -327,7 +337,7 @@ export function bricksMeeting(source: HitSource, rect: Rect, limit = Infinity): 
       const chunk = source.chunkAt(cx, cy);
 
       if (chunk) {
-        meetingInChunk(chunk, rect, found);
+        meetingInChunk(chunk, rect, found, ranks);
 
         if (found.length > limit) {
           return found;
@@ -341,6 +351,8 @@ export function bricksMeeting(source: HitSource, rect: Rect, limit = Infinity): 
 
     if (
       fields &&
+      brick.rank >= ranks.min &&
+      brick.rank <= ranks.max &&
       fields.x <= rect.maxX &&
       fields.y <= rect.maxY &&
       fields.x + fields.width >= rect.minX &&
@@ -360,15 +372,50 @@ export function bricksMeeting(source: HitSource, rect: Rect, limit = Infinity): 
   return found;
 }
 
+/**
+ * RankRange
+ *
+ * Usage:  the ranks bricksMeeting keeps, from min to max, both included.
+ */
+export interface RankRange {
+  min: number;
+  max: number;
+}
+
+const ALL_RANKS: RankRange = { min: -Infinity, max: Infinity };
+
+// The first index of a chunk's bricks (sorted by order) whose order is min or more
+function firstRank(order: Uint32Array, count: number, min: number): number {
+  let low = 0;
+  let high = count;
+
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+
+    if ((order[middle] ?? 0) < min) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+
+  return low;
+}
+
 // The bricks of a chunk meeting a rectangle, appended to `found`
-function meetingInChunk(chunk: BakedChunk, rect: Rect, found: Met[]): void {
+function meetingInChunk(chunk: BakedChunk, rect: Rect, found: Met[], ranks: RankRange): void {
   const floats = new Float32Array(chunk.instances);
   const bytes = new Uint8Array(chunk.instances);
   const ox = chunk.cx * CHUNK_SIZE;
   const oy = chunk.cy * CHUNK_SIZE;
   const count = chunk.instances.byteLength / INSTANCE_BYTES;
+  const order = chunk.order;
 
-  for (let i = 0; i < count; i += 1) {
+  for (let i = firstRank(order, count, ranks.min); i < count; i += 1) {
+    if ((order[i] ?? 0) > ranks.max) {
+      break;
+    }
+
     const at = i * FLOATS;
     const width = floats[at + 2] ?? 0;
 
@@ -383,7 +430,7 @@ function meetingInChunk(chunk: BakedChunk, rect: Rect, found: Met[]): void {
     if (x <= rect.maxX && y <= rect.maxY && x + width >= rect.minX && y + height >= rect.minY) {
       found.push({
         key: keyOf(chunk.ids[i] ?? 0),
-        rank: chunk.orderBase + i,
+        rank: chunk.order[i] ?? 0,
         x,
         y,
         width,
@@ -428,7 +475,7 @@ function topInChunk(chunk: BakedChunk, x: number, y: number, reach: FrameReach):
     const shape = shapeAt(bytes, i);
     const hit = (): Hit => ({
       key: keyOf(chunk.ids[i] ?? 0),
-      rank: chunk.orderBase + i,
+      rank: chunk.order[i] ?? 0,
       x: chunk.cx * CHUNK_SIZE + bx,
       y: chunk.cy * CHUNK_SIZE + by,
       width,

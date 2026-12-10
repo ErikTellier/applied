@@ -1,7 +1,7 @@
 // The bricks an end-to-end test makes for itself (docs/specs/selection.md and text-editing.md):
 // created left of the board, where it is empty, through the page's editing API, deleted at the
 // test's end; their state as a page holds them, their screen places and the colours drawn there.
-import { BRICK_FILLS } from '@applied/contracts/brick';
+import { BRICK_FILLS, ORDER_TOP } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { expect, type Page } from '@playwright/test';
 import { distance, isBoard, pixelsOf, query, rgb, savedChanges, TOLERANCE } from './board-view.js';
@@ -52,6 +52,8 @@ export const brick = (
   handSized: false,
   color: 0,
   points: '',
+  // On top, as a brick drawn is (docs/specs/stacking-order.md)
+  order: ORDER_TOP,
 });
 
 // A corner left of the board, as far from it as the board is wide at most, where nothing lies

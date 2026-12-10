@@ -14,7 +14,7 @@ use applied_contracts::arrow::{
 };
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, Bricks, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_NOTE,
-    SHAPE_RECTANGLE, SHAPE_TEXT, TEXT_SIZES,
+    SHAPE_RECTANGLE, SHAPE_TEXT, TEXT_SIZES, numbered_order,
 };
 
 // The fills, by their index in BRICK_FILLS
@@ -395,6 +395,7 @@ impl Sheet {
         bricks.hand_sized.push(u8::from(container));
         bricks.text.push(text.to_owned());
         bricks.points.push(Vec::new());
+        bricks.order.push(numbered_order(bricks.order.len()));
         self.containers.push(container);
 
         bricks.len() - 1

@@ -78,6 +78,7 @@ const brick = (x: number, y: number): BrickFields => ({
   handSized: false,
   color: 0,
   points: '',
+  order: 0,
 });
 
 // The kinds of the instances an arrow uses
@@ -356,7 +357,7 @@ describe('BoardEditor and arrows', () => {
       sent.push(changes);
       return Promise.resolve({ seq: 7, ids: { b1: 40, 'a:x': 70 } });
     });
-    const editor = new BoardEditor(new LiveLayer(0), send, timers);
+    const editor = new BoardEditor(new LiveLayer(), send, timers);
 
     editor.apply([{ op: 'create', ref: 'b1', brick: brick(0, 0) }]);
     editor.apply([
@@ -382,7 +383,7 @@ describe('BoardEditor and arrows', () => {
   });
 
   it('frees the ends anchored to a brick deleted, where they are, and undoes both as one', () => {
-    const editor = new BoardEditor(new LiveLayer(0), () => new Promise(() => undefined), timers);
+    const editor = new BoardEditor(new LiveLayer(), () => new Promise(() => undefined), timers);
     const history = new History(editor);
     history.apply([
       { op: 'create', ref: 'b1', brick: brick(0, 0) },
@@ -405,7 +406,7 @@ describe('BoardEditor and arrows', () => {
   });
 
   it('deletes an arrow and puts it back with an undo', () => {
-    const editor = new BoardEditor(new LiveLayer(0), () => new Promise(() => undefined), timers);
+    const editor = new BoardEditor(new LiveLayer(), () => new Promise(() => undefined), timers);
     const history = new History(editor);
     history.apply([{ op: 'create', kind: 'arrow', ref: 'a:x', arrow: between(null, null) }]);
     history.apply([{ op: 'delete', kind: 'arrow', id: 'a:x' }]);

@@ -34,7 +34,8 @@ function chunk(): BakedChunk {
     instances,
     ids: Uint32Array.of(1, 2, 3),
     texts: { offsets: new Uint32Array(4), bytes: new Uint8Array(0) },
-    orderBase: 0,
+    order: Uint32Array.from(Uint32Array.of(1, 2, 3), (_, i) => 0 + i),
+    byId: Uint32Array.from(Uint32Array.of(1, 2, 3), (_, i) => i),
   };
 }
 
@@ -42,7 +43,7 @@ const timers = { now: () => 0, setTimeout: () => 0 };
 
 // The board at zoom `scale`, its origin at the screen's
 function setup(scale = 1) {
-  const layer = new LiveLayer(3);
+  const layer = new LiveLayer();
   layer.addChunk(chunk());
   const editor = new BoardEditor(layer, () => new Promise(() => undefined), timers);
   const apply = vi.spyOn(editor, 'apply');

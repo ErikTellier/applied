@@ -49,7 +49,8 @@ function chunk(cx: number, cy: number, orderBase: number, bricks: Row[]): BakedC
     instances,
     ids: Uint32Array.from(bricks.map(([id]) => id)),
     texts: { offsets, bytes: text },
-    orderBase,
+    order: Uint32Array.from(Uint32Array.from(bricks.map(([id]) => id)), (_, i) => orderBase + i),
+    byId: Uint32Array.from(Uint32Array.from(bricks.map(([id]) => id)), (_, i) => i),
   };
 }
 
@@ -68,6 +69,7 @@ const fields = (x: number, y: number, text = '', width = 200, height = 100): Bri
   handSized: false,
   color: 0,
   points: '',
+  order: 10_000,
 });
 
 // Every character half a font size wide
@@ -136,7 +138,7 @@ describe('visibleParts', () => {
 
 describe('bricksMeeting', () => {
   it('finds the bricks meeting a rectangle, overhanging ones and live ones, no hidden copy', () => {
-    const layer = new LiveLayer(100);
+    const layer = new LiveLayer();
     layer.addChunk(
       chunk(0, 0, 0, [
         [1, 100, 100, 100, 100, 'a'],
@@ -171,7 +173,7 @@ describe('HtmlTexts', () => {
     const host = document.createElement('div');
     const canvas = document.createElement('canvas');
     host.appendChild(canvas);
-    const layer = new LiveLayer(100);
+    const layer = new LiveLayer();
     layer.addChunk(chunk(0, 0, 0, bricks));
     const texts = new HtmlTexts(host, canvas.nextSibling);
     const frame: TextsFrame = {
