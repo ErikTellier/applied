@@ -13,6 +13,7 @@ import { HEAD_ARROW } from '@applied/contracts/arrow';
 import { BOARD_BACKGROUND } from '@applied/contracts/chunk';
 import { expect, test, type Page } from '@playwright/test';
 import {
+  boardFrame,
   centreOn,
   distance,
   pixelsOf,
@@ -32,6 +33,7 @@ import {
   type Place,
   type Screen,
 } from '../support/test-bricks.js';
+import { section } from '../support/ribbon.js';
 
 // The arrows' ink (BRICK_BORDER_COLOR), the selection's colour
 const INK = rgb(0x3b4250);
@@ -304,8 +306,8 @@ test('keeps the board drawn once the page is idle, after the arrows shader is wa
     .poll(() => page.evaluate(() => performance.getEntriesByName('board:arrows').length))
     .toBe(1);
   await page.waitForTimeout(3_000);
-  const size = page.viewportSize() ?? { width: 0, height: 0 };
-  const row = await rowAt(page, 0, Math.floor(size.height / 2), size.width);
+  const size = await boardFrame(page);
+  const row = await rowAt(page, size.x, Math.floor(size.y + size.height / 2), size.width);
   const board = rgb(BOARD_BACKGROUND);
   // The e2e board's bricks cross the middle of the screen at its opening's view
   expect(row.filter((colour) => distance(colour, board) > TOLERANCE).length).toBeGreaterThan(20);
@@ -505,7 +507,7 @@ test('shapes an arrow by the pill of its end segment, kept as its brick moves, u
     // Selected again by its shaped piece, then given back to the router
     const piece = again(230, -60);
     await page.mouse.click(piece.x, piece.y);
-    await page.getByRole('button', { name: 'Auto route' }).click();
+    await (await section(page, 'Ends')).getByRole('button', { name: 'Auto route' }).click();
     await savedChanges(page);
     await expect.poll(bends).toEqual([]);
     await expect.poll(() => inked(page, again(230, -60), false, SELECTED)).toBe(false);

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-// The inspector card (docs/specs/inspector.md, criterion 4): the head naming one brick, an
+// The inspector, the ribbon's selection tab (docs/specs/inspector.md, criterion 4;
+// docs/specs/notebook.md): each section a drop-down whose panel holds its controls; the head naming one brick, an
 // untitled one or several; the common values pressed, none for a value the bricks differ in and
 // the group saying so; each press calling back with its property and value; the controls to come
 // disabled, "Coming soon", calling nothing; the actions; one Tab stop per group, the
@@ -10,7 +11,7 @@ import { BORDER_NONE, BORDER_THICK, BORDER_THIN } from '@applied/contracts/brick
 import { ARROW_THICK } from '@applied/contracts/arrow';
 import type { InspectorState, ShownInspector } from '../../src/board/inspector-state.js';
 import { Inspector } from '../../src/ui/inspector.js';
-import { SOON } from '../../src/ui/tool-bar.js';
+import { SOON } from '../../src/ui/ribbon/commands.js';
 
 afterEach(() => {
   cleanup();
@@ -56,6 +57,22 @@ function shown(state: ShownInspector = ONE) {
   render(<Inspector state={state} {...calls} />);
   return calls;
 }
+
+// A section's panel, its drop-down pressed first when it is not the one open
+const panel = (section: string): HTMLElement => {
+  const open = screen.queryByRole('group', { name: section });
+
+  if (open) {
+    return open;
+  }
+
+  fireEvent.click(screen.getByRole('button', { name: section }));
+  return screen.getByRole('group', { name: section });
+};
+
+// A group of buttons in a section's panel
+const inPanel = (section: string, group: string): HTMLElement =>
+  within(panel(section)).getByRole('group', { name: group });
 
 const pressed = (group: HTMLElement): string[] =>
   within(group)
@@ -122,32 +139,30 @@ describe('Inspector', () => {
   it('presses the common values', () => {
     shown();
 
-    expect(pressed(screen.getByRole('group', { name: 'Fill' }))).toEqual(['Fill blue']);
+    expect(pressed(panel('Fill'))).toEqual(['Fill blue']);
     expect(pressed(screen.getByRole('group', { name: 'Shape' }))).toEqual(['Rectangle']);
-    expect(pressed(screen.getByRole('group', { name: 'Colour' }))).toEqual(['Colour Ink']);
-    expect(pressed(screen.getByRole('group', { name: 'Border width' }))).toEqual(['Thin']);
-    expect(pressed(screen.getByRole('group', { name: 'Border style' }))).toEqual(['Solid']);
-    expect(pressed(screen.getByRole('group', { name: 'Text size' }))).toEqual(['M']);
-    expect(pressed(screen.getByRole('group', { name: 'Text alignment' }))).toEqual([
-      'Align center',
-    ]);
+    expect(pressed(panel('Colour'))).toEqual(['Colour Ink']);
+    expect(pressed(inPanel('Border', 'Border width'))).toEqual(['Thin']);
+    expect(pressed(inPanel('Border', 'Border style'))).toEqual(['Solid']);
+    expect(pressed(inPanel('Text', 'Text size'))).toEqual(['M']);
+    expect(pressed(inPanel('Text', 'Text alignment'))).toEqual(['Align center']);
   });
 
   it('hides the Shape row when a note is selected, which keeps its shape', () => {
     shown({ ...ONE, shape: 2, notes: true });
 
     expect(screen.queryByRole('group', { name: 'Shape' })).toBeNull();
-    expect(screen.getByRole('group', { name: 'Colour' })).toBeTruthy();
+    expect(panel('Colour')).toBeTruthy();
   });
 
   it('shows a free text alone its size, alignment and colour, no shape, fill nor border', () => {
     const calls = shown({ ...ONE, shape: 4, fill: 0, border: 0, align: 1, texts: true });
 
     expect(screen.queryByRole('group', { name: 'Shape' })).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Fill colors' })).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Border width' })).toBeNull();
-    expect(screen.getByRole('group', { name: 'Colour' })).toBeTruthy();
-    expect(pressed(screen.getByRole('group', { name: 'Text alignment' }))).toEqual(['Align left']);
+    expect(screen.queryByRole('button', { name: 'Fill' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Border' })).toBeNull();
+    expect(panel('Colour')).toBeTruthy();
+    expect(pressed(inPanel('Text', 'Text alignment'))).toEqual(['Align left']);
 
     fireEvent.click(screen.getByRole('button', { name: 'H1' }));
     fireEvent.click(screen.getByRole('button', { name: 'Align right' }));
@@ -170,23 +185,23 @@ describe('Inspector', () => {
       shape: 'mixed',
     });
 
-    expect(pressed(screen.getByRole('group', { name: 'Fill (mixed)' }))).toEqual([]);
-    expect(pressed(screen.getByRole('group', { name: 'Border width (mixed)' }))).toEqual([]);
-    expect(pressed(screen.getByRole('group', { name: 'Colour (mixed)' }))).toEqual([]);
+    expect(pressed(panel('Fill (mixed)'))).toEqual([]);
+    expect(pressed(inPanel('Border', 'Border width (mixed)'))).toEqual([]);
+    expect(pressed(panel('Colour (mixed)'))).toEqual([]);
     expect(pressed(screen.getByRole('group', { name: 'Shape (mixed)' }))).toEqual([]);
-    expect(pressed(screen.getByRole('group', { name: 'Text size (mixed)' }))).toEqual([]);
+    expect(pressed(inPanel('Text', 'Text size (mixed)'))).toEqual([]);
   });
 
   it('calls back each press with its property and value', () => {
     const calls = shown();
 
     fireEvent.click(screen.getByRole('button', { name: 'Diamond' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Colour Red' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Fill purple' }));
-    fireEvent.click(screen.getByRole('button', { name: 'None' }));
+    fireEvent.click(within(panel('Colour')).getByRole('button', { name: 'Colour Red' }));
+    fireEvent.click(within(panel('Fill')).getByRole('button', { name: 'Fill purple' }));
+    fireEvent.click(within(panel('Border')).getByRole('button', { name: 'None' }));
     fireEvent.click(screen.getByRole('button', { name: 'Thick' }));
     fireEvent.click(screen.getByRole('button', { name: 'Dashed' }));
-    fireEvent.click(screen.getByRole('button', { name: 'XL' }));
+    fireEvent.click(within(panel('Text')).getByRole('button', { name: 'XL' }));
 
     expect(calls.onEdit.mock.calls).toEqual([
       ['shape', 3],
@@ -201,10 +216,10 @@ describe('Inspector', () => {
 
   it('shows the controls to come disabled, calling nothing', () => {
     const calls = shown();
-    const soon = ['More actions', 'Medium', 'Dotted'];
+    const soon = ['Medium', 'Dotted'];
 
     for (const name of soon) {
-      const button = screen.getByRole('button', { name });
+      const button = within(panel('Border')).getByRole('button', { name });
       expect(button.getAttribute('aria-disabled')).toBe('true');
       expect(button.title).toBe(SOON);
       fireEvent.click(button);
@@ -223,9 +238,9 @@ describe('Inspector', () => {
     expect(calls.onDelete).toHaveBeenCalledOnce();
   });
 
-  it('is one Tab stop per group, the arrows moving within it, Escape giving it back', () => {
+  it('is one Tab stop per group, the arrows moving within it, Escape closing then giving it back', () => {
     const calls = shown();
-    const fills = within(screen.getByRole('group', { name: 'Fill' })).getAllByRole('button');
+    const fills = within(panel('Fill')).getAllByRole('button');
 
     const fill = (i: number): HTMLElement => fills[i] ?? document.body;
 
@@ -240,7 +255,13 @@ describe('Inspector', () => {
     fireEvent.keyDown(fill(7), { key: 'ArrowRight' });
     expect(document.activeElement).toBe(fills[0]);
 
+    // Escape closes the panel, its button taking the keyboard; again, the board takes it
     fireEvent.keyDown(fill(0), { key: 'Escape' });
+    expect(screen.queryByRole('group', { name: 'Fill' })).toBeNull();
+    expect(calls.onDone).not.toHaveBeenCalled();
+    const button = screen.getByRole('button', { name: 'Fill' });
+    expect(document.activeElement).toBe(button);
+    fireEvent.keyDown(button, { key: 'Escape' });
     expect(calls.onDone).toHaveBeenCalledOnce();
   });
 
@@ -262,18 +283,18 @@ describe('Inspector', () => {
     expect(screen.getByRole('heading', { name: 'Arrow' })).toBeTruthy();
     // No route shaped by hand: nothing to give back to the router
     expect(screen.queryByRole('button', { name: 'Auto route' })).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Fill' })).toBeNull();
-    expect(pressed(screen.getByRole('group', { name: 'Stroke width' }))).toEqual(['Thick']);
-    expect(pressed(screen.getByRole('group', { name: 'Stroke style (mixed)' }))).toEqual([]);
-    expect(screen.getByRole('button', { name: 'End head: Arrow' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Fill' })).toBeNull();
+    expect(pressed(inPanel('Stroke', 'Stroke width'))).toEqual(['Thick']);
+    expect(pressed(inPanel('Stroke', 'Stroke style (mixed)'))).toEqual([]);
     expect(screen.getByText('Elbow arrow')).toBeTruthy();
-    expect(pressed(screen.getByRole('group', { name: 'Route' }))).toEqual(['Elbow']);
-    expect(pressed(screen.getByRole('group', { name: 'Colour' }))).toEqual(['Colour Red']);
+    expect(pressed(inPanel('Stroke', 'Route'))).toEqual(['Elbow']);
+    expect(within(panel('Ends')).getByRole('button', { name: 'End head: Arrow' })).toBeTruthy();
+    expect(pressed(panel('Colour'))).toEqual(['Colour Red']);
     // An arrow has no shape to change
     expect(screen.queryByRole('group', { name: 'Shape' })).toBeNull();
 
     // The start's picker opened, a crow's foot chosen; the heads swapped; the route set
-    fireEvent.click(screen.getByRole('button', { name: 'Start head: None' }));
+    fireEvent.click(within(panel('Ends')).getByRole('button', { name: 'Start head: None' }));
     fireEvent.click(
       within(screen.getByRole('group', { name: 'Start heads' })).getByRole('button', {
         name: 'Zero or many',
@@ -283,7 +304,7 @@ describe('Inspector', () => {
     expect(screen.queryByRole('group', { name: 'Start heads' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Swap heads' }));
     expect(calls.onEdit).toHaveBeenCalledWith('swapHeads', true);
-    fireEvent.click(screen.getByRole('button', { name: 'Curved' }));
+    fireEvent.click(within(panel('Stroke')).getByRole('button', { name: 'Curved' }));
     expect(calls.onEdit).toHaveBeenCalledWith('route', 2);
     fireEvent.click(screen.getByRole('button', { name: 'Delete (Del)' }));
     expect(calls.onDelete).toHaveBeenCalled();
@@ -304,7 +325,7 @@ describe('Inspector', () => {
       color: 0,
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Auto route' }));
+    fireEvent.click(within(panel('Ends')).getByRole('button', { name: 'Auto route' }));
     expect(calls.onEdit).toHaveBeenCalledWith('autoRoute', true);
   });
 });
@@ -344,12 +365,12 @@ describe('Inspector of icons (docs/specs/icon-library.md)', () => {
 
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('database');
     expect(screen.getByText('Icon')).toBeTruthy();
-    expect(pressed(screen.getByRole('group', { name: 'Colour' }))).toEqual(['Colour Blue']);
-    expect(screen.queryByRole('group', { name: 'Fill' })).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Border width' })).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Text size' })).toBeNull();
+    expect(pressed(panel('Colour'))).toEqual(['Colour Blue']);
+    expect(screen.queryByRole('button', { name: 'Fill' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Border' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Text' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Colour Red' }));
+    fireEvent.click(within(panel('Colour')).getByRole('button', { name: 'Colour Red' }));
     expect(onEdit).toHaveBeenCalledWith('color', 6);
     fireEvent.click(screen.getByRole('button', { name: 'Replace icon…' }));
     expect(onReplaceIcon).toHaveBeenCalledOnce();

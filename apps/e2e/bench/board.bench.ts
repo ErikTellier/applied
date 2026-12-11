@@ -47,6 +47,7 @@ import {
 } from '../servers.js';
 import { query } from '../support/board-view.js';
 import { readStats } from '../support/stats.js';
+import { BOARD_CENTRE, BOARD_SHRINK } from './window.js';
 import {
   BASELINE_FILE,
   compare,
@@ -909,7 +910,7 @@ test('arrows.md 8: dragging 1 000 selected with their arrows, among 100 000', as
   await markTime(page, ARROWS_MARK);
 
   // Zoomed ten times on the centre, as selection.md 10
-  await page.mouse.move(640, 400);
+  await page.mouse.move(BOARD_CENTRE.x, BOARD_CENTRE.y);
   await page.keyboard.down('Control');
   await page.mouse.wheel(0, -ZOOM_TEN_TIMES_PX);
   await page.keyboard.up('Control');
@@ -1353,7 +1354,7 @@ test('live-layer.md 10 and 11: bricks changed on 1 000 000', async ({ page }, te
     throw new Error('No brick on the board');
   }
 
-  await page.mouse.move(640, 400);
+  await page.mouse.move(BOARD_CENTRE.x, BOARD_CENTRE.y);
   await page.keyboard.down('Control');
   await page.mouse.wheel(0, -ZOOM_TEN_TIMES_PX);
   await page.keyboard.up('Control');
@@ -1680,7 +1681,7 @@ test('selection.md 10: hovering and dragging 1 000 selected on 1 000 000', async
   await markTime(page, SQUARES_MARK);
 
   // Zoomed ten times on the centre, about 10 000 bricks on screen
-  await page.mouse.move(640, 400);
+  await page.mouse.move(BOARD_CENTRE.x, BOARD_CENTRE.y);
   await page.keyboard.down('Control');
   await page.mouse.wheel(0, -ZOOM_TEN_TIMES_PX);
   await page.keyboard.up('Control');
@@ -1721,7 +1722,7 @@ test('groups.md: a group of 1 000 pressed and dragged on 1 000 000', async ({ pa
   await markTime(page, SQUARES_MARK);
 
   // Zoomed ten times on the centre, about 10 000 bricks on screen
-  await page.mouse.move(640, 400);
+  await page.mouse.move(BOARD_CENTRE.x, BOARD_CENTRE.y);
   await page.keyboard.down('Control');
   await page.mouse.wheel(0, -ZOOM_TEN_TIMES_PX);
   await page.keyboard.up('Control');
@@ -1764,7 +1765,7 @@ test('rotation.md: 1 000 selected turned by the handle on 1 000 000', async ({
   await markTime(page, SQUARES_MARK);
 
   // Zoomed ten times on the centre, about 10 000 bricks on screen
-  await page.mouse.move(640, 400);
+  await page.mouse.move(BOARD_CENTRE.x, BOARD_CENTRE.y);
   await page.keyboard.down('Control');
   await page.mouse.wheel(0, -ZOOM_TEN_TIMES_PX);
   await page.keyboard.up('Control');
@@ -1906,7 +1907,7 @@ test('quick-connect.md 9: the pointer on bricks and their handles on 1 000 000',
   await markTime(page, SQUARES_MARK);
 
   // At 100 % on the centre (Ctrl+0), its chunks loaded
-  await page.mouse.move(640, 400);
+  await page.mouse.move(BOARD_CENTRE.x, BOARD_CENTRE.y);
   await page.keyboard.press('Control+0');
   await page.waitForTimeout(1_000);
   // The pointer off the canvas: the sweep is the page's own
@@ -2018,7 +2019,7 @@ test('text-editing.md 8: typing a character a frame on 1 000 000', async ({ page
 
   // Zoom 100 %, around the screen's centre
   const fit = Number(await page.locator('[data-stat="scale"]').getAttribute('data-scale'));
-  await page.mouse.move(640, 400);
+  await page.mouse.move(BOARD_CENTRE.x, BOARD_CENTRE.y);
   await page.keyboard.down('Control');
   await page.mouse.wheel(0, Math.round(Math.log(fit) / WHEEL_ZOOM_PER_PIXEL));
   await page.keyboard.up('Control');
@@ -2295,8 +2296,12 @@ async function inspectorFrames(page: Page, mode: Restyling = 'fill'): Promise<Re
         return fields ? [{ id: Number(key.slice(1)), fill: fields.fill, order: fields.order }] : [];
       });
 
-      // The card shown
+      // The ribbon's Fill panel opened, its swatches shown
       await new Promise((resolve) => setTimeout(resolve, 300));
+      document
+        .querySelector<HTMLButtonElement>('.inspector [aria-haspopup][aria-label^="Fill"]')
+        ?.click();
+      await new Promise((resolve) => setTimeout(resolve, 100));
       const swatches = ['Fill blue', 'Fill green'].map((name) =>
         document.querySelector<HTMLButtonElement>(`.inspector [aria-label="${name}"]`),
       );
@@ -2388,7 +2393,7 @@ async function restyleBench(page: Page, testInfo: TestInfo, mode: Restyling): Pr
   await markTime(page, SQUARES_MARK);
 
   // Zoomed ten times on the centre, about 10 000 bricks on screen
-  await page.mouse.move(640, 400);
+  await page.mouse.move(BOARD_CENTRE.x, BOARD_CENTRE.y);
   await page.keyboard.down('Control');
   await page.mouse.wheel(0, -ZOOM_TEN_TIMES_PX);
   await page.keyboard.up('Control');
@@ -2602,7 +2607,7 @@ test('html-texts.md 8: the texts in HTML at zoom 100 % on 1 000 000', async ({
     Number(await page.locator(`[data-stat="${name}"]`).getAttribute(attribute));
 
   // Zoom 100 % on the board's centre
-  await page.mouse.move(640, 400);
+  await page.mouse.move(BOARD_CENTRE.x, BOARD_CENTRE.y);
   await page.keyboard.down('Control');
   await page.mouse.wheel(
     0,
@@ -2777,7 +2782,7 @@ test('copy-paste.md 8: 1 000 copied and pasted on 1 000 000', async ({ page }, t
     Number(await page.locator(`[data-stat="${name}"]`).getAttribute(attribute));
 
   // Zoomed ten times on the centre, about 10 000 bricks on screen
-  await page.mouse.move(640, 400);
+  await page.mouse.move(BOARD_CENTRE.x, BOARD_CENTRE.y);
   await page.keyboard.down('Control');
   await page.mouse.wheel(0, -ZOOM_TEN_TIMES_PX);
   await page.keyboard.up('Control');
@@ -2833,7 +2838,7 @@ test('snap-guides.md 7: 1 000 selected dragged at zoom 100 %, snapping, on 1 000
     Number(await page.locator(`[data-stat="${name}"]`).getAttribute(attribute));
 
   // Zoom 100 % on the board's centre
-  await page.mouse.move(640, 400);
+  await page.mouse.move(BOARD_CENTRE.x, BOARD_CENTRE.y);
   await page.keyboard.down('Control');
   await page.mouse.wheel(
     0,
@@ -3017,7 +3022,7 @@ test('frames.md: a frame with 1 000 bricks dragged by its title on 1 000 000', a
     Number(await page.locator(`[data-stat="${name}"]`).getAttribute(attribute));
 
   // Zoomed on the centre to FRAME_SCALE
-  await page.mouse.move(640, 400);
+  await page.mouse.move(BOARD_CENTRE.x, BOARD_CENTRE.y);
   await page.keyboard.down('Control');
   await page.mouse.wheel(
     0,
@@ -3198,7 +3203,7 @@ async function makeLayoutGrid(page: Page): Promise<Sized[]> {
 
   const stat = async (name: string, attribute: string): Promise<number> =>
     Number(await page.locator(`[data-stat="${name}"]`).getAttribute(attribute));
-  await page.mouse.move(640, 400);
+  await page.mouse.move(BOARD_CENTRE.x, BOARD_CENTRE.y);
   await page.keyboard.down('Control');
   await page.mouse.wheel(
     0,
@@ -3672,7 +3677,7 @@ async function strokesAtFullSize(page: Page): Promise<void> {
   await page.goto(`${BENCH_STROKES.baseUrl}/?stats`);
   await markTime(page, SQUARES_MARK);
   const scale = Number(await page.locator('[data-stat="scale"]').getAttribute('data-scale'));
-  await page.mouse.move(640, 400);
+  await page.mouse.move(BOARD_CENTRE.x, BOARD_CENTRE.y);
   await page.keyboard.down('Control');
   await page.mouse.wheel(0, Math.round(Math.log(scale) / WHEEL_ZOOM_PER_PIXEL));
   await page.keyboard.up('Control');
@@ -4082,7 +4087,10 @@ test('images.md: panning and zooming over 10 000 pictures among 1 000 000', asyn
 
   // About 3 000 bricks on screen, some thirty of them pictures about 24 pixels wide, drawn with
   // their textures: a pan, then the zoom out and in played over it
-  const panned = await play(page, -Math.round(ZOOM_TEN_TIMES_PX * 1.25), false, 0);
+  // The view opens fitted to the board, smaller since the notebook's shell took the window's
+  // sides: zoomed in by as much more, the pictures as wide as they were measured at
+  const shrunk = Math.log(BOARD_SHRINK) / WHEEL_ZOOM_PER_PIXEL;
+  const panned = await play(page, -Math.round(ZOOM_TEN_TIMES_PX * 1.25 + shrunk), false, 0);
   record(
     testInfo,
     'images: panning, about 3 000 on screen of which 1 % pictures',
@@ -4120,7 +4128,10 @@ test('icon-library.md: panning and zooming over 10 000 icons among 1 000 000; th
   await warmUp(page, BENCH_ICONS);
 
   // The pan, then the zoom out and in, as over the pictures: about thirty icons on screen
-  const panned = await play(page, -Math.round(ZOOM_TEN_TIMES_PX * 1.25), false, 0);
+  // The view opens fitted to the board, smaller since the notebook's shell took the window's
+  // sides: zoomed in by as much more, the pictures as wide as they were measured at
+  const shrunk = Math.log(BOARD_SHRINK) / WHEEL_ZOOM_PER_PIXEL;
+  const panned = await play(page, -Math.round(ZOOM_TEN_TIMES_PX * 1.25 + shrunk), false, 0);
   const shown = page.locator('[data-stat="icons"]');
   const drawn = Number(await shown.getAttribute('data-value'));
   record(
@@ -4181,7 +4192,10 @@ test('shape-settings.md: panning and zooming over 1 000 000 bricks, one in four 
 
   // About 3 000 bricks on screen, some 750 of them pills, parallelograms, hexagons or seen
   // through: their outlines worked out by the vertex shader, then the zoom out and in over them
-  const panned = await play(page, -Math.round(ZOOM_TEN_TIMES_PX * 1.25), false, 0);
+  // The view opens fitted to the board, smaller since the notebook's shell took the window's
+  // sides: zoomed in by as much more, the pictures as wide as they were measured at
+  const shrunk = Math.log(BOARD_SHRINK) / WHEEL_ZOOM_PER_PIXEL;
+  const panned = await play(page, -Math.round(ZOOM_TEN_TIMES_PX * 1.25 + shrunk), false, 0);
   record(
     testInfo,
     'looks: panning, about 3 000 on screen, one in four with a look',

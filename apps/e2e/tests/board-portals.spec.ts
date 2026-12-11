@@ -10,7 +10,15 @@
 // Each test works left of the board, where it is empty, and deletes what it made.
 import { BRICK_FILLS, INSIDE_ORIGIN, SHAPE_FRAME } from '@applied/contracts/brick';
 import { expect, test, type Page } from '@playwright/test';
-import { distance, query, rgb, savedChanges, TOLERANCE, viewAt } from '../support/board-view.js';
+import {
+  distance,
+  pressBoardCorner,
+  query,
+  rgb,
+  savedChanges,
+  TOLERANCE,
+  viewAt,
+} from '../support/board-view.js';
 import { readStats } from '../support/stats.js';
 import {
   brick,
@@ -185,7 +193,7 @@ test('makes a portal of three boxes, opens it, and comes back through Escape, Ba
     await expect(crumbs.getByText(title)).toBeVisible();
 
     // Escape comes back to the board, where the view was
-    await page.mouse.click(5, 5);
+    await pressBoardCorner(page);
     await page.keyboard.press('Escape');
     await expect(page).not.toHaveURL(/[?&]in=/);
     await expect.poll(() => inRegion(page)).toBe(false);
@@ -283,7 +291,7 @@ test('makes a diagram from the inspector, enters and leaves it by the zoom, then
 
     // Ctrl+wheel toward its middle until the view is in it: no click
     const middle = onScreen(screen, corner.x + 250, corner.y + 150);
-    await page.mouse.click(5, 5);
+    await pressBoardCorner(page);
     await page.mouse.move(middle.x, middle.y);
     await page.keyboard.down('Control');
     for (let step = 0; step < 30 && !(await inRegion(page)); step += 1) {

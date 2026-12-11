@@ -3,7 +3,8 @@
 // - the pill at its place; the menu opened, − and + keeping it open, a percent typed, Escape and
 //   a press on the board closing it;
 // - a brick selected, the view moved away, "Zoom to selection" bringing it to the middle;
-// - Ctrl+0 back to 100%, Ctrl+\ hiding the title and the tools and showing them again.
+// - Ctrl+0 back to 100%, Ctrl+\ hiding the title bar, the ribbon and the lists and showing them
+//   again.
 // The view is read from the stats overlay (`?stats`), which refreshes every 250 ms.
 import { expect, test, type Page } from '@playwright/test';
 import { dragView, viewAt, zoomWheel } from '../support/board-view.js';
@@ -23,10 +24,13 @@ test('opens the menu from the pill: − and + keep it open, a percent typed sets
   const corner = await emptyCorner();
   const screen = await viewAt(page, corner.x, corner.y, { texts: false });
 
-  // At the zoom controls' place, reading the zoom
+  // At the zoom controls' place, the page's bottom right, reading the zoom
   const box = await pill(page).boundingBox();
-  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeCloseTo(screen.size.width - 16, 0);
-  expect((box?.y ?? 0) + (box?.height ?? 0)).toBeCloseTo(screen.size.height - 20, 0);
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeCloseTo(screen.size.x + screen.size.width - 16, 0);
+  expect((box?.y ?? 0) + (box?.height ?? 0)).toBeCloseTo(
+    screen.size.y + screen.size.height - 20,
+    0,
+  );
   await expect(pill(page)).toHaveText('100%');
 
   await pill(page).click();
@@ -62,7 +66,7 @@ test('opens the menu from the pill: − and + keep it open, a percent typed sets
   // A press on the board closes it too
   await pill(page).click();
   await expect(menu).toBeVisible();
-  await page.mouse.click(screen.size.width / 2, screen.size.height / 3);
+  await page.mouse.click(screen.size.x + screen.size.width / 2, screen.size.height / 3);
   await expect(menu).toBeHidden();
 
   // "Zoom to fit" from the menu: the whole board, the menu closed
@@ -92,7 +96,10 @@ test('brings the selected brick to the middle with "Zoom to selection"', async (
     // Selected, then the view moved 600 px away
     const middle = onScreen(screen, shown.x + 100, shown.y + 50);
     await page.mouse.click(middle.x, middle.y);
-    const centre = { x: screen.size.width / 2, y: screen.size.height / 2 };
+    const centre = {
+      x: screen.size.x + screen.size.width / 2,
+      y: screen.size.y + screen.size.height / 2,
+    };
     await dragView(page, centre, { x: centre.x - 600, y: centre.y - 300 });
     await expect.poll(async () => (await readStats(page)).centerX).toBeGreaterThan(shown.x + 400);
 
@@ -132,18 +139,22 @@ test('comes back to 100 % with Ctrl+0, hides and shows the interface with Ctrl+\
   const corner = await emptyCorner();
   const screen = await viewAt(page, corner.x, corner.y, { texts: false });
 
-  await page.mouse.move(screen.size.width / 2, screen.size.height / 2);
+  await page.mouse.move(
+    screen.size.x + screen.size.width / 2,
+    screen.size.y + screen.size.height / 2,
+  );
   await zoomWheel(page, -400);
   await expect.poll(() => percent(page)).toBeGreaterThan(100);
   await page.keyboard.press('Control+Digit0');
   await expect.poll(() => percent(page)).toBe(100);
 
-  const title = page.locator('.title-card');
-  const tools = page.locator('.tool-bar');
+  const title = page.locator('.title-bar');
+  const tools = page.getByRole('tablist', { name: 'Ribbon' });
   await expect(title).toBeVisible();
   await page.keyboard.press('Control+Backslash');
   await expect(title).toBeHidden();
   await expect(tools).toBeHidden();
+  await expect(page.getByRole('navigation', { name: 'Notebook' })).toBeHidden();
   await expect(pill(page)).toBeVisible();
 
   // The menu says it, and shows them again

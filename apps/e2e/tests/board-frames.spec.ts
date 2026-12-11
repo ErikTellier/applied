@@ -10,7 +10,15 @@
 import { BRICK_FILLS, SHAPE_FRAME } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { expect, test, type Page } from '@playwright/test';
-import { distance, query, rgb, savedChanges, TOLERANCE, viewAt } from '../support/board-view.js';
+import {
+  distance,
+  pressBoardCorner,
+  query,
+  rgb,
+  savedChanges,
+  TOLERANCE,
+  viewAt,
+} from '../support/board-view.js';
 import {
   brick,
   colourAt,
@@ -23,6 +31,7 @@ import {
   type Place,
   type Screen,
 } from '../support/test-bricks.js';
+import { expectTool } from '../support/ribbon.js';
 
 // A frame title's gap above the frame and its line at M, in board units: its centre lies
 // GAP + LINE / 2 above the frame's top
@@ -102,10 +111,7 @@ test('makes a frame with F and a drag, its title above it, behind the boxes it s
   try {
     const screen = await viewAt(page, corner.x + 250, corner.y + 150);
     await page.keyboard.press('f');
-    await expect(page.getByRole('button', { name: 'Frame (F)' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    await expectTool(page, 'Frame (F)');
     await drag(page, screen, corner, { x: corner.x + 500, y: corner.y + 300 });
     await page.keyboard.type(title);
     await page.keyboard.press('Enter');
@@ -116,7 +122,7 @@ test('makes a frame with F and a drag, its title above it, behind the boxes it s
 
     // Made after them, yet drawn behind them: their fill shows near their corners, away from
     // their texts, and not between them
-    await page.mouse.click(5, 5);
+    await pressBoardCorner(page);
     const fillAt = async (x: number, y: number): Promise<boolean> =>
       distance(await colourAt(page, onScreen(screen, x, y)), rgb(BRICK_FILLS[FILL])) <= TOLERANCE;
     for (const box of boxes) {

@@ -8,6 +8,7 @@ import { BRICK_COLORS } from '@applied/contracts/brick';
 import { expect, test, type Page } from '@playwright/test';
 import { distance, isBoard, query, rgb, savedChanges, viewAt } from '../support/board-view.js';
 import { colourAt, emptyCorner, onScreen, remove } from '../support/test-bricks.js';
+import { section } from '../support/ribbon.js';
 
 interface Row {
   id: number;
@@ -96,7 +97,7 @@ test('places an icon from the library, colours it, resizes it square, keeps it, 
     const inspector = page.getByRole('complementary', { name: 'Inspector' });
     await expect(inspector.getByRole('heading', { name: 'database' })).toBeVisible();
     await expect(inspector.getByText('Icon', { exact: true })).toBeVisible();
-    await inspector.getByRole('button', { name: 'Colour Blue' }).click();
+    await (await section(page, 'Colour')).getByRole('button', { name: 'Colour Blue' }).click();
     await savedChanges(page);
     await expect.poll(async () => (await savedIcons(area))[0]?.color).toBe(2);
     await expect

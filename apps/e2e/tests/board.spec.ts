@@ -3,16 +3,19 @@
 // the pointer, keeping its centre when the window is resized.
 import { expect, test, type Page } from '@playwright/test';
 import { E2E_SQUARES } from '../servers.js';
-import { dragView, zoomWheel } from '../support/board-view.js';
+import { boardFrame, dragView, zoomWheel, type BoardFrame } from '../support/board-view.js';
 import { readStats, type BoardStats } from '../support/stats.js';
 
-// The board point drawn at a screen point, from the overlay's view and the window's size
-function boardPoint(stats: BoardStats, page: Page, x: number, y: number): { x: number; y: number } {
-  const size = page.viewportSize() ?? { width: 0, height: 0 };
-
+// The board point drawn at a screen point, from the overlay's view and the board's place
+function boardPoint(
+  stats: BoardStats,
+  size: BoardFrame,
+  x: number,
+  y: number,
+): { x: number; y: number } {
   return {
-    x: stats.centerX + (x - size.width / 2) / stats.scale,
-    y: stats.centerY + (y - size.height / 2) / stats.scale,
+    x: stats.centerX + (x - (size.x + size.width / 2)) / stats.scale,
+    y: stats.centerY + (y - (size.y + size.height / 2)) / stats.scale,
   };
 }
 
@@ -54,7 +57,9 @@ test('shows every square of the board once its chunks are streamed in', async ({
 test('moves the view by exactly the drag of the middle button', async ({ page }) => {
   const before = await readStats(page);
 
-  await dragView(page, { x: 400, y: 300 }, { x: 600, y: 300 });
+  const frame = await boardFrame(page);
+  const y = frame.y + 150;
+  await dragView(page, { x: frame.x + 100, y }, { x: frame.x + 300, y });
   const after = await statsChangedFrom(page, before);
 
   expect(after.centerX).toBeCloseTo(before.centerX - 200 / before.scale, 6);
@@ -66,12 +71,14 @@ test('zooms toward the pointer with Ctrl, the point under it staying under it', 
   page,
 }) => {
   const before = await readStats(page);
-  const anchor = boardPoint(before, page, 300, 200);
+  const frame = await boardFrame(page);
+  const pointer = { x: frame.x + 150, y: frame.y + 100 };
+  const anchor = boardPoint(before, frame, pointer.x, pointer.y);
 
-  await page.mouse.move(300, 200);
+  await page.mouse.move(pointer.x, pointer.y);
   await zoomWheel(page, -300);
   const after = await statsChangedFrom(page, before);
-  const moved = boardPoint(after, page, 300, 200);
+  const moved = boardPoint(after, frame, pointer.x, pointer.y);
 
   expect(after.scale).toBeGreaterThan(before.scale);
   expect(moved.x).toBeCloseTo(anchor.x, 6);
@@ -80,9 +87,11 @@ test('zooms toward the pointer with Ctrl, the point under it staying under it', 
 
 test('keeps the centre of the view when the window is resized', async ({ page }) => {
   const before = await readStats(page);
+  const canvas = page.locator('canvas');
+  const style = await canvas.getAttribute('style');
 
   await page.setViewportSize({ width: 900, height: 600 });
-  await expect(page.locator('canvas')).toHaveAttribute('style', /width: 900px/);
+  await expect(canvas).not.toHaveAttribute('style', style ?? '');
   const after = await readStats(page);
 
   expect(after.centerX).toBe(before.centerX);

@@ -13,12 +13,10 @@ import {
   BENCH_STROKES,
   serversOf,
 } from './servers.js';
+import { VIEWPORT } from './bench/window.js';
 
 // A test seeds up to a million bricks with their texts, loads them, then plays 10 s, four times
 const TEST_TIMEOUT_MS = 600_000;
-
-// The window measured, the same in every browser
-const VIEWPORT = { width: 1280, height: 800 };
 
 export default defineConfig({
   testDir: './bench',

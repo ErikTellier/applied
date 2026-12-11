@@ -13,6 +13,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
 import { onScreen, remove } from '../support/test-bricks.js';
 import { emptyCorner } from '../support/test-bricks.js';
+import { section } from '../support/ribbon.js';
 
 // The widest a brick grows to fit its text (text-layout.ts, FIT_MAX_WIDTH)
 const FIT_MAX_WIDTH = 400;
@@ -173,7 +174,9 @@ test('fits a brick that follows its text to a larger text size set in the inspec
     expect(drawn?.width).toBe(176);
 
     // Selected, its text set to XL: wider than the line at that size
-    await page
+    await (
+      await section(page, 'Text')
+    )
       .getByRole('group', { name: /Text size/u })
       .getByRole('button', { name: 'XL' })
       .click();

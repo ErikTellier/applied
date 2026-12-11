@@ -9,6 +9,7 @@ import { DEFAULT_LOOK, packLook } from '@applied/contracts/look';
 import { expect, test, type Page } from '@playwright/test';
 import { isBoard, pixelsOf, query, savedChanges, viewAt } from '../support/board-view.js';
 import { brick, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';
+import { section } from '../support/ribbon.js';
 
 interface Hooks {
   __board?: { apply: (changes: unknown[]) => void };
@@ -79,8 +80,14 @@ test('leans a rectangle into an input/output, sees through its fill, and meets i
     // Selected, then the Input / output preset and an opacity of 50 %
     const inside = at(corner.x + 100, corner.y + 50);
     await page.mouse.click(inside.x, inside.y);
-    await page.getByRole('button', { name: 'Input / output', exact: true }).click();
-    await page
+    await (
+      await section(page, 'Outline')
+    )
+      .getByRole('button', { name: 'Input / output', exact: true })
+      .click();
+    await (
+      await section(page, 'Opacity')
+    )
       .getByRole('group', { name: 'Fill opacity' })
       .getByRole('button', { name: '50 %', exact: true })
       .click();
@@ -105,17 +112,18 @@ test('leans a rectangle into an input/output, sees through its fill, and meets i
     await viewAt(page, corner.x + 100, corner.y + 50);
     await page.mouse.click(inside.x, inside.y);
     await expect(
-      page.getByRole('group', { name: 'Slant' }).getByRole('button', { name: '15', exact: true }),
+      (await section(page, 'Outline'))
+        .getByRole('group', { name: 'Slant' })
+        .getByRole('button', { name: '15', exact: true }),
     ).toHaveAttribute('aria-pressed', 'true');
     await expect(
-      page
+      (await section(page, 'Outline')).getByRole('button', { name: 'Input / output', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    await expect(
+      (await section(page, 'Opacity'))
         .getByRole('group', { name: 'Fill opacity' })
         .getByRole('button', { name: '50 %', exact: true }),
     ).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('button', { name: 'Input / output', exact: true })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
   } finally {
     await remove(page, [id]);
   }

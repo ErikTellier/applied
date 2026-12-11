@@ -279,7 +279,9 @@ test('scrolls with the wheel, zooms toward the pointer with Ctrl, selecting noth
   const screen = await viewAt(page, (first?.x ?? 0) + 600, (first?.y ?? 0) + 400);
   const before = screen.view;
 
-  await page.mouse.move(400, 300);
+  // A point of the board, a little in from its top left
+  const pointer = { x: screen.size.x + 300, y: screen.size.y + 200 };
+  await page.mouse.move(pointer.x, pointer.y);
   await page.mouse.wheel(0, SCROLL_PX);
   await expect.poll(async () => (await readStats(page)).centerY).not.toBe(before.centerY);
   const scrolled = await readStats(page);
@@ -288,14 +290,18 @@ test('scrolls with the wheel, zooms toward the pointer with Ctrl, selecting noth
   expect(scrolled.scale).toBe(before.scale);
 
   const anchor = {
-    x: scrolled.centerX + (400 - screen.size.width / 2) / scrolled.scale,
-    y: scrolled.centerY + (300 - screen.size.height / 2) / scrolled.scale,
+    x: scrolled.centerX + (pointer.x - (screen.size.x + screen.size.width / 2)) / scrolled.scale,
+    y: scrolled.centerY + (pointer.y - (screen.size.y + screen.size.height / 2)) / scrolled.scale,
   };
   await zoomWheel(page, -300);
   await expect.poll(async () => (await readStats(page)).scale).toBeGreaterThan(scrolled.scale);
   const zoomed = await readStats(page);
-  expect(zoomed.centerX + (400 - screen.size.width / 2) / zoomed.scale).toBeCloseTo(anchor.x, 1);
-  expect(zoomed.centerY + (300 - screen.size.height / 2) / zoomed.scale).toBeCloseTo(anchor.y, 1);
+  expect(
+    zoomed.centerX + (pointer.x - (screen.size.x + screen.size.width / 2)) / zoomed.scale,
+  ).toBeCloseTo(anchor.x, 1);
+  expect(
+    zoomed.centerY + (pointer.y - (screen.size.y + screen.size.height / 2)) / zoomed.scale,
+  ).toBeCloseTo(anchor.y, 1);
 
   expect(await page.evaluate(() => (window as unknown as Hooks).__selection?.selected.size)).toBe(
     0,

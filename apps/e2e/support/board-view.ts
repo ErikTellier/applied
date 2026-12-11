@@ -8,6 +8,48 @@ import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from 'node:sqli
 import { E2E, E2E_SQUARES } from '../servers.js';
 import { readStats, type BoardStats } from './stats.js';
 
+/**
+ * BoardFrame
+ *
+ * Usage:  the board's place in the window, in CSS pixels: its host's box. The shell is around it
+ *         since docs/specs/notebook.md (title bar, ribbon, lists), so the board's centre is not
+ *         the window's.
+ */
+export interface BoardFrame {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * boardFrame
+ *
+ * Args:    page: showing the board
+ * Returns: the board's place in the window
+ */
+export async function boardFrame(page: Page): Promise<BoardFrame> {
+  const box = await page.getByTestId('board-host').boundingBox();
+
+  if (!box) {
+    throw new Error('The board is not shown');
+  }
+
+  return box;
+}
+
+/**
+ * pressBoardCorner
+ *
+ * Args:    page: showing the board
+ * Purpose: a click on the board's top left corner, by the page's title, where the tests keep the
+ *          board empty: what was selected or written ends, and the board has the keyboard
+ */
+export async function pressBoardCorner(page: Page): Promise<void> {
+  const frame = await boardFrame(page);
+  await page.mouse.click(frame.x + 5, frame.y + 5);
+}
+
 // The zoom of a wheel with Ctrl: e^(0.002 × px), as board-controls.ts
 const WHEEL_ZOOM_PER_PIXEL = 0.002;
 
@@ -115,7 +157,7 @@ export async function viewAt(
   x: number,
   y: number,
   { texts = true }: { texts?: boolean } = {},
-): Promise<{ view: BoardStats; size: { width: number; height: number } }> {
+): Promise<{ view: BoardStats; size: BoardFrame }> {
   await page.goto('/?stats');
   // Every chunk on the GPU (the board may hold a test's own bricks besides its E2E_SQUARES)
   await expect
@@ -124,25 +166,38 @@ export async function viewAt(
       return stats.chunks > 0 && stats.loadedChunks === stats.chunks && stats.drawn >= E2E_SQUARES;
     })
     .toBe(true);
-  const size = page.viewportSize() ?? { width: 0, height: 0 };
+  const size = await boardFrame(page);
 
   // To zoom 100 %, around the centre
   const fit = await readStats(page);
-  await page.mouse.move(size.width / 2, size.height / 2);
+  await page.mouse.move(size.x + size.width / 2, size.y + size.height / 2);
   await zoomWheel(page, Math.round(Math.log(fit.scale) / WHEEL_ZOOM_PER_PIXEL));
-  const zoomed = await settledStats(page, fit);
+  const wheeled = await settledStats(page, fit);
+  // The wheel's steps land near 100 %, not on it: Ctrl+0 puts the view on it exactly, so the
+  // tests' screen points fall where the board's units say, to the pixel
+  let zoomed = wheeled;
 
-  // The point dragged to the screen's centre
-  await dragView(
-    page,
-    { x: size.width / 2, y: size.height / 2 },
-    {
-      x: size.width / 2 + (zoomed.centerX - x) * zoomed.scale,
-      y: size.height / 2 + (zoomed.centerY - y) * zoomed.scale,
-    },
-  );
-  const view = await settledStats(page, zoomed);
-  expect(view.scale).toBeCloseTo(1, 1);
+  if (wheeled.scale !== 1) {
+    // The board has the keyboard (a second page's canvas may not have it yet)
+    await page.locator('canvas').focus();
+    await page.keyboard.press('Control+Digit0');
+    zoomed = await settledStats(page, wheeled);
+  }
+
+  // The point dragged to the screen's centre, when it is not there already
+  const drag = {
+    x: (zoomed.centerX - x) * zoomed.scale,
+    y: (zoomed.centerY - y) * zoomed.scale,
+  };
+  let view = zoomed;
+
+  if (Math.abs(drag.x) + Math.abs(drag.y) >= 0.5) {
+    const middle = { x: size.x + size.width / 2, y: size.y + size.height / 2 };
+    await dragView(page, middle, { x: middle.x + drag.x, y: middle.y + drag.y });
+    view = await settledStats(page, zoomed);
+  }
+
+  expect(view.scale).toBe(1);
 
   if (texts) {
     // Drawn by the GPU, or by the browser (docs/specs/html-texts.md)
@@ -322,7 +377,7 @@ export async function savedChanges(page: Page): Promise<void> {
 export async function zoomTo(
   page: Page,
   percent: number,
-): Promise<{ view: BoardStats; size: { width: number; height: number } }> {
+): Promise<{ view: BoardStats; size: BoardFrame }> {
   await page.getByRole('button', { name: /^Zoom \d+%, menu$/ }).click();
   const field = page.getByRole('textbox', { name: 'Zoom percentage' });
   await field.fill(String(percent));
@@ -331,7 +386,7 @@ export async function zoomTo(
   await expect.poll(async () => Math.round((await readStats(page)).scale * 100)).toBe(percent);
   // The stats refresh every 250 ms: the view read once settled
   await page.waitForTimeout(300);
-  const size = page.viewportSize() ?? { width: 0, height: 0 };
+  const size = await boardFrame(page);
   return { view: await readStats(page), size };
 }
 
@@ -347,7 +402,7 @@ export async function centreOn(
   page: Page,
   x: number,
   y: number,
-): Promise<{ view: BoardStats; size: { width: number; height: number } }> {
+): Promise<{ view: BoardStats; size: BoardFrame }> {
   await page.goto('/?stats');
   await expect
     .poll(async () => {
@@ -356,7 +411,7 @@ export async function centreOn(
     })
     .toBe(true);
   const { view, size } = await zoomTo(page, 100);
-  const middle = { x: size.width / 2, y: size.height / 2 };
+  const middle = { x: size.x + size.width / 2, y: size.y + size.height / 2 };
   await dragView(page, middle, {
     x: middle.x + (view.centerX - x) * view.scale,
     y: middle.y + (view.centerY - y) * view.scale,

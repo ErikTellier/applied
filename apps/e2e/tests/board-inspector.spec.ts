@@ -1,13 +1,14 @@
 // The inspector as a person uses it (criteria 5 to 9 and 13 of docs/specs/inspector.md), with
 // the real mouse and keyboard, on the board of E2E_SQUARES bricks at zoom 100 %:
-// - the card hidden with nothing selected, shown at the design's place, size and colours with
-//   the brick's name, then "2 briques";
+// - the inspector hidden with nothing selected, shown as the ribbon's selection tab (Shape, in
+//   violet; docs/specs/notebook.md) with the brick's name, then "2 bricks";
 // - a fill, a thick dashed border and the size XL set on one brick, then a fill on two, drawn at
 //   the next frame, kept after a reload, seen by a second page within 3 s;
 // - a brick of three lines grown by XL;
 // - Ctrl+D and Dupliquer copying two bricks, the copies selected and saved;
 // - Supprimer deleting two bricks;
-// - the stats overlay at the bottom left, clear of the cards, its sections closing.
+// - the stats overlay at the bottom left, over the lists, clear of the board and the ribbon, its
+//   sections closing.
 // Each test works on bricks of its own, created left of the board where it is empty, and
 // deletes those left at its end.
 import { BORDER_THICK, BRICK_FILLS } from '@applied/contracts/brick';
@@ -15,6 +16,7 @@ import type { BrickFields } from '@applied/contracts/change';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
 import {
+  boardFrame,
   distance,
   isBoard,
   query,
@@ -34,23 +36,22 @@ import {
   type Hooks,
   type Screen,
 } from '../support/test-bricks.js';
+import { inspector, section } from '../support/ribbon.js';
 
 // How soon a second page shows a change, in ms
 const OTHER_PAGE_MS = 3_000;
 
-// The card's place and size (P1-Epuree.dc.html)
-const SIDE = 16;
-const WIDTH = 256;
+// The selection's tab's colour (tokens.css, --color-context)
+const VIOLET_TAB = 'rgb(124, 58, 237)';
 
 // The fills pressed, their indexes in BRICK_FILLS
 const VIOLET = 7;
 const PINK = 6;
 
-// The stats overlay's place
+// The stats overlay's place, from the window's bottom left
 const STATS_LEFT = 16;
-const STATS_BOTTOM = 84;
+const STATS_BOTTOM = 16;
 
-const inspector = (page: Page) => page.getByRole('complementary', { name: 'Inspector' });
 const selected = (page: Page): Promise<string[]> =>
   page.evaluate(() => [...((window as unknown as Hooks).__selection?.selected ?? [])]);
 
@@ -100,7 +101,7 @@ async function saved(ids: number[]) {
   );
 }
 
-test('shows the card only with a selection, where the design puts it, naming the bricks', async ({
+test('shows the inspector only with a selection, as the ribbon’s selection tab, naming the bricks', async ({
   page,
 }) => {
   const corner = await emptyCorner();
@@ -115,23 +116,15 @@ test('shows the card only with a selection, where the design puts it, naming the
     await pick(page, screen, first);
     const card = inspector(page);
     await expect(card).toBeVisible();
-    const box = await card.boundingBox();
-    expect(box).toMatchObject({ x: screen.size.width - SIDE - WIDTH, y: SIDE, width: WIDTH });
-    const look = await card.evaluate((element) => {
-      const style = getComputedStyle(element);
-      return [style.backgroundColor, style.borderRadius, style.boxShadow, style.padding];
-    });
-    expect(look).toEqual([
-      'rgb(255, 255, 255)',
-      '14px',
-      'rgba(29, 33, 40, 0.12) 0px 8px 24px 0px',
-      '16px',
-    ]);
+    // On the ribbon's line, under its own tab, violet, shown in place of Home
+    const tab = page.getByRole('tab', { name: 'Shape' });
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+    expect(await tab.evaluate((element) => getComputedStyle(element).color)).toBe(VIOLET_TAB);
+    await expect(page.getByRole('tabpanel', { name: 'Shape' }).locator('aside')).toHaveCount(1);
     await expect(card.getByRole('heading', { level: 2 })).toHaveText('Passerelle');
-    await expect(card.getByRole('button', { name: 'Fill yellow' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    await expect(
+      (await section(page, 'Fill')).getByRole('button', { name: 'Fill yellow' }),
+    ).toHaveAttribute('aria-pressed', 'true');
 
     await pick(page, screen, second, true);
     await expect(card.getByRole('heading', { level: 2 })).toHaveText('2 bricks');
@@ -158,15 +151,15 @@ test('sets a fill, a thick dashed border and XL, on one then two, kept and seen 
   try {
     const screen = await viewAt(page, corner.x + 200, corner.y + 40);
     await pick(page, screen, first);
-    const card = inspector(page);
 
-    await card.getByRole('button', { name: 'Fill purple' }).click();
+    await (await section(page, 'Fill')).getByRole('button', { name: 'Fill purple' }).click();
     // Drawn at the next frame
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
     expect(await drawnWith(page, screen, first, VIOLET)).toBe(true);
-    await card.getByRole('button', { name: 'Thick' }).click();
-    await card.getByRole('button', { name: 'Dashed' }).click();
-    await card.getByRole('button', { name: 'XL' }).click();
+    const border = await section(page, 'Border');
+    await border.getByRole('button', { name: 'Thick' }).click();
+    await border.getByRole('button', { name: 'Dashed' }).click();
+    await (await section(page, 'Text')).getByRole('button', { name: 'XL' }).click();
     const changedAt = Date.now();
 
     expect(await fieldsOn(page, a)).toMatchObject({
@@ -187,8 +180,7 @@ test('sets a fill, a thick dashed border and XL, on one then two, kept and seen 
 
     // Two: one fill for both
     await pick(page, screen, second, true);
-    await expect(card.getByRole('group', { name: 'Fill (mixed)' })).toBeVisible();
-    await card.getByRole('button', { name: 'Fill pink' }).click();
+    await (await section(page, 'Fill (mixed)')).getByRole('button', { name: 'Fill pink' }).click();
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
     expect(await drawnWith(page, screen, first, PINK)).toBe(true);
     expect(await drawnWith(page, screen, second, PINK)).toBe(true);
@@ -221,7 +213,7 @@ test('grows a brick of three lines to its text at XL, saved', async ({ page }) =
   try {
     const screen = await viewAt(page, made.x + 80, made.y + 30);
     await pick(page, screen, made);
-    await inspector(page).getByRole('button', { name: 'XL' }).click();
+    await (await section(page, 'Text')).getByRole('button', { name: 'XL' }).click();
 
     // Three lines of 24 units need more than 60
     const height = (await fieldsOn(page, id))?.height ?? 0;
@@ -334,7 +326,7 @@ test('deletes two bricks with Supprimer, gone after a reload and on a second pag
   }
 });
 
-test('puts the stats at the bottom left, clear of the cards, its sections closing', async ({
+test('puts the stats at the bottom left, over the lists, clear of the board, its sections closing', async ({
   page,
 }) => {
   const corner = await emptyCorner();
@@ -347,14 +339,16 @@ test('puts the stats at the bottom left, clear of the cards, its sections closin
     const stats = page.getByTestId('stats');
     const box = await stats.boundingBox();
 
+    const window = page.viewportSize() ?? { width: 0, height: 0 };
     expect(box?.x).toBe(STATS_LEFT);
-    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeCloseTo(screen.size.height - STATS_BOTTOM, 0);
+    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeCloseTo(window.height - STATS_BOTTOM, 0);
+    expect(screen.size).toEqual(await boardFrame(page));
 
-    // Clear of the inspector, the title card and the tool bar
+    // Clear of the board, the title bar and the ribbon
     for (const other of [
-      inspector(page),
-      page.locator('.title-card'),
-      page.getByRole('navigation', { name: 'Tools' }),
+      page.getByTestId('board-host'),
+      page.locator('.title-bar'),
+      page.locator('.ribbon'),
     ]) {
       const card = await other.boundingBox();
       const apart =
@@ -373,15 +367,18 @@ test('puts the stats at the bottom left, clear of the cards, its sections closin
     await expect(rendu).toHaveAttribute('aria-expanded', 'false');
     await expect(stats.locator('[data-stat="drawn"]')).toBeHidden();
 
-    // The board under the overlay's figures, its buttons the overlay's
+    // The lists under the overlay's figures, its buttons the overlay's
     const under = await page.evaluate(() => {
       const figure = document.querySelector('[data-stat="fps"]')?.getBoundingClientRect();
       const button = document.querySelector('.stats-head button')?.getBoundingClientRect();
       const at = (rect: DOMRect | undefined) =>
         rect ? document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) : null;
-      return [at(figure)?.tagName, at(button)?.tagName];
+      return [
+        at(figure)?.closest('.notebook-lists') !== null,
+        at(button)?.closest('.stats-overlay') !== null,
+      ];
     });
-    expect(under).toEqual(['CANVAS', 'BUTTON']);
+    expect(under).toEqual([true, true]);
 
     // Still closed at the next visit
     await page.reload();

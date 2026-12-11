@@ -1,5 +1,7 @@
-// The inspector (docs/specs/inspector.md, Key functionality 1 to 8): the design's card at the
-// window's top right, while bricks are selected. Its head names them; its sections set their
+// The inspector (docs/specs/inspector.md, Key functionality 1 to 8), drawn as the ribbon's
+// selection tab since docs/specs/notebook.md: one line, its sections each a drop-down button whose
+// panel opens under it (one at a time; a press elsewhere or Escape closes it), its actions plain
+// buttons. While bricks are selected. Its head names them; its sections set their
 // colour (with the arrows selected with them, docs/specs/diamond-and-colours.md), shape, fill,
 // border, text size and alignment (docs/specs/free-text.md: eight sizes in two rows; a free text
 // alone shows no shape, fill nor border; a frame no shape nor alignment, docs/specs/frames.md), a
@@ -8,7 +10,18 @@
 // keys, an entry that would change nothing greyed) and delete them. The controls the bricks cannot store yet are shown disabled. Each group of
 // buttons is one Tab stop, the arrows moving within it (a roving tab index); Escape gives the
 // keyboard back to the board.
-import { useEffect, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import {
   ARROW_THICK,
   ARROW_THIN,
@@ -74,12 +87,12 @@ import {
   DuplicateIcon,
   LockIcon,
   EllipseIcon,
-  MoreIcon,
+  ChevronIcon,
   OrderIcon,
   RectangleIcon,
 } from './icons.js';
 import { CurvedIcon, ElbowIcon, HeadPicker, StraightIcon } from './head-picker.js';
-import { SOON } from './tool-bar.js';
+import { SOON } from './ribbon/commands.js';
 
 /** The fills, in BRICK_FILLS' order: their names, colours and borders (the design's). */
 export const FILLS = [
@@ -224,7 +237,94 @@ function ButtonGroup({
   );
 }
 
-// A section of the card: its title, its controls
+// The section whose panel is open, one at a time, and how to open another
+const OpenPanel = createContext<{ open: string | undefined; setOpen: (title?: string) => void }>({
+  open: undefined,
+  setOpen: () => undefined,
+});
+
+// A press in a panel keeps the keyboard where it is: an open text stays open; a field takes it
+const keepKeyboard = (event: MouseEvent): void => {
+  if (!(event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)) {
+    event.preventDefault();
+  }
+};
+
+// A panel under its button, drawn over the board (fixed, so the line's clipping of what wraps
+// does not cut it): its title and its controls. A press outside it and its button, or Escape, closes it
+function Panel({
+  anchor,
+  label,
+  className,
+  role = 'group',
+  onClose,
+  children,
+}: {
+  anchor: HTMLElement | null;
+  label: string;
+  className: string;
+  role?: 'group' | 'menu';
+  onClose: () => void;
+  children: ReactNode;
+}): ReactElement {
+  const panel = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
+
+  useLayoutEffect(() => {
+    const box = anchor?.getBoundingClientRect();
+    const width = panel.current?.offsetWidth ?? 0;
+
+    if (box) {
+      setPlace({
+        left: Math.max(8, Math.min(box.left, window.innerWidth - width - 8)),
+        top: box.bottom + 6,
+      });
+    }
+  }, [anchor]);
+
+  useEffect(() => {
+    const onPress = (event: PointerEvent): void => {
+      const target = event.target;
+
+      if (
+        target instanceof Node &&
+        !panel.current?.contains(target) &&
+        !(anchor?.contains(target) ?? false)
+      ) {
+        onClose();
+      }
+    };
+
+    document.addEventListener('pointerdown', onPress, true);
+
+    return () => {
+      document.removeEventListener('pointerdown', onPress, true);
+    };
+  }, [anchor, onClose]);
+
+  return (
+    <div
+      ref={panel}
+      role={role}
+      aria-label={label}
+      className={className}
+      style={{ left: place.left, top: place.top }}
+      onMouseDown={keepKeyboard}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          onClose();
+          anchor?.focus();
+        }
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+// A section of the line: a button with its title; pressed, its panel with its controls
 function Section({
   title,
   label = title,
@@ -234,11 +334,40 @@ function Section({
   label?: string;
   children: ReactNode;
 }): ReactElement {
+  const { open, setOpen } = useContext(OpenPanel);
+  const [button, setButton] = useState<HTMLButtonElement | null>(null);
+  const shown = open === title;
+
   return (
-    <section role="group" aria-label={label} className="inspector-section">
-      <h3>{title}</h3>
-      {children}
-    </section>
+    <div className="inspector-section">
+      <button
+        ref={setButton}
+        type="button"
+        className="ribbon-button ribbon-labelled ribbon-drop"
+        aria-label={label}
+        aria-haspopup="true"
+        aria-expanded={shown}
+        onClick={() => {
+          setOpen(shown ? undefined : title);
+        }}
+      >
+        <span>{title}</span>
+        <ChevronIcon />
+      </button>
+      {shown && (
+        <Panel
+          anchor={button}
+          label={label}
+          className="inspector-panel"
+          onClose={() => {
+            setOpen(undefined);
+          }}
+        >
+          <h3>{title}</h3>
+          {children}
+        </Panel>
+      )}
+    </div>
   );
 }
 
@@ -325,112 +454,122 @@ export function Inspector({
   };
   // The Order menu's entries while it is open, which would change something
   const [ordering, setOrdering] = useState<Record<StackCommand, boolean> | undefined>(undefined);
+  const [orderButton, setOrderButton] = useState<HTMLButtonElement | null>(null);
+  const [open, setOpen] = useState<string | undefined>(undefined);
 
   return (
-    <aside
-      aria-label="Inspector"
-      className="inspector"
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          onDone();
-        }
-      }}
-      // A press keeps the keyboard where it is: an open text stays open; a field takes it
-      onMouseDown={(event) => {
-        if (!(event.target instanceof HTMLInputElement)) {
-          event.preventDefault();
-        }
-      }}
-    >
-      {/* A group (docs/specs/groups.md): "Group" and the count of what it holds over the rows
+    <OpenPanel.Provider value={{ open, setOpen }}>
+      <aside
+        aria-label="Inspector"
+        className="inspector"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            onDone();
+          }
+        }}
+        // A press keeps the keyboard where it is: an open text stays open; a field takes it
+        onMouseDown={keepKeyboard}
+      >
+        {/* A group (docs/specs/groups.md): "Group" and the count of what it holds over the rows
           its members share, in place of their own head */}
-      {grouping === 'ungroup' && (
-        <Head name="Group" kind={'groupSummary' in state ? (state.groupSummary ?? '') : ''} />
-      )}
-      <div className={grouping === 'ungroup' ? 'inspector-grouped' : 'inspector-sections'}>
-        {locked ? (
-          <LockedSection state={state} onUnlock={onLock} />
-        ) : !('kind' in state) ? (
-          state.images ? (
-            <ImageSections state={state} set={set} onOriginal={onOriginalProportions} />
-          ) : state.icons ? (
-            <IconSections state={state} set={set} onReplace={onReplaceIcon} />
-          ) : (
-            <BrickSections state={state} set={set} />
-          )
-        ) : state.kind === 'arrows' ? (
-          <ArrowSections state={state} set={set} />
-        ) : (
-          <PencilSections state={state} set={set} />
+        {grouping === 'ungroup' && (
+          <Head name="Group" kind={'groupSummary' in state ? (state.groupSummary ?? '') : ''} />
         )}
-      </div>
+        <div className={grouping === 'ungroup' ? 'inspector-grouped' : 'inspector-sections'}>
+          {locked ? (
+            <LockedSection state={state} onUnlock={onLock} />
+          ) : !('kind' in state) ? (
+            state.images ? (
+              <ImageSections state={state} set={set} onOriginal={onOriginalProportions} />
+            ) : state.icons ? (
+              <IconSections state={state} set={set} onReplace={onReplaceIcon} />
+            ) : (
+              <BrickSections state={state} set={set} />
+            )
+          ) : state.kind === 'arrows' ? (
+            <ArrowSections state={state} set={set} />
+          ) : (
+            <PencilSections state={state} set={set} />
+          )}
+        </div>
 
-      {/* The Pencil's settings act on its next line, not on a selection */}
-      {!('kind' in state && state.kind === 'pencil') && (
-        <>
-          <div aria-hidden="true" className="inspector-line" />
-          {!locked && !('kind' in state) && <DiagramRow state={state} onPortal={onPortal} />}
-          {grouping && (
-            <button
-              type="button"
-              className="inspector-group"
-              onClick={() => {
-                onGroup(grouping);
-              }}
-            >
-              <span>{grouping === 'group' ? 'Group' : 'Ungroup'}</span>
-              <kbd>{grouping === 'group' ? 'Ctrl+G' : 'Ctrl+Shift+G'}</kbd>
-            </button>
-          )}
-          <div className="inspector-actions">
-            <IconButton label="Duplicate (Ctrl+D)" icon={<DuplicateIcon />} press={onDuplicate} />
-            {/* One picture: its original file (docs/specs/images.md) */}
-            {'image' in state && state.image !== undefined && (
-              <IconButton
-                label="Download the image"
-                icon={<DownloadIcon />}
-                press={download(state.image)}
-              />
+        {/* The Pencil's settings act on its next line, not on a selection */}
+        {!('kind' in state && state.kind === 'pencil') && (
+          <>
+            {!locked && !('kind' in state) && <DiagramRow state={state} onPortal={onPortal} />}
+            {grouping && (
+              <button
+                type="button"
+                className="inspector-group"
+                onClick={() => {
+                  onGroup(grouping);
+                }}
+              >
+                <span>{grouping === 'group' ? 'Group' : 'Ungroup'}</span>
+                <kbd>{grouping === 'group' ? 'Ctrl+G' : 'Ctrl+Shift+G'}</kbd>
+              </button>
             )}
-            <button
-              type="button"
-              className="inspector-icon"
-              aria-label="Order"
-              title="Order"
-              aria-haspopup="menu"
-              aria-expanded={ordering !== undefined}
-              onClick={() => {
-                setOrdering(ordering ? undefined : orderable());
-              }}
-            >
-              <OrderIcon />
-            </button>
-            <IconButton
-              label={locked ? 'Unlock (Ctrl+Shift+L)' : 'Lock (Ctrl+Shift+L)'}
-              icon={<LockIcon open={locked} />}
-              press={onLock}
-            />
-            <IconButton
-              label="Delete (Del)"
-              icon={<DeleteIcon />}
-              press={onDelete}
-              danger
-              disabled={locked ? 'Locked: unlock it to delete it' : undefined}
-            />
-          </div>
-          {ordering && (
-            <OrderMenu
-              enabled={ordering}
-              onChoose={(command) => {
-                setOrdering(undefined);
-                onOrder(command);
-              }}
-            />
-          )}
-        </>
-      )}
-    </aside>
+            <div className="inspector-actions">
+              <IconButton label="Duplicate (Ctrl+D)" icon={<DuplicateIcon />} press={onDuplicate} />
+              {/* One picture: its original file (docs/specs/images.md) */}
+              {'image' in state && state.image !== undefined && (
+                <IconButton
+                  label="Download the image"
+                  icon={<DownloadIcon />}
+                  press={download(state.image)}
+                />
+              )}
+              <button
+                ref={setOrderButton}
+                type="button"
+                className="inspector-icon"
+                aria-label="Order"
+                title="Order"
+                aria-haspopup="menu"
+                aria-expanded={ordering !== undefined}
+                onClick={() => {
+                  setOrdering(ordering ? undefined : orderable());
+                }}
+              >
+                <OrderIcon />
+              </button>
+              <IconButton
+                label={locked ? 'Unlock (Ctrl+Shift+L)' : 'Lock (Ctrl+Shift+L)'}
+                icon={<LockIcon open={locked} />}
+                press={onLock}
+              />
+              <IconButton
+                label="Delete (Del)"
+                icon={<DeleteIcon />}
+                press={onDelete}
+                danger
+                disabled={locked ? 'Locked: unlock it to delete it' : undefined}
+              />
+            </div>
+            {ordering && (
+              <Panel
+                anchor={orderButton}
+                label="Order"
+                role="menu"
+                className="inspector-menu"
+                onClose={() => {
+                  setOrdering(undefined);
+                }}
+              >
+                <OrderMenu
+                  enabled={ordering}
+                  onChoose={(command) => {
+                    setOrdering(undefined);
+                    onOrder(command);
+                  }}
+                />
+              </Panel>
+            )}
+          </>
+        )}
+      </aside>
+    </OpenPanel.Provider>
   );
 }
 
@@ -650,7 +789,7 @@ function OrderMenu({
   onChoose: (command: StackCommand) => void;
 }): ReactElement {
   return (
-    <div role="menu" aria-label="Order" className="inspector-menu">
+    <>
       {ORDER_ENTRIES.map(({ command, label, keys }) => (
         <button
           key={command}
@@ -668,7 +807,7 @@ function OrderMenu({
           <kbd className="inspector-menu-key">{keys}</kbd>
         </button>
       ))}
-    </div>
+    </>
   );
 }
 
@@ -712,7 +851,6 @@ function Head({
         </h2>
         <span>{kind}</span>
       </div>
-      <IconButton label="More actions" icon={<MoreIcon />} />
     </div>
   );
 }
@@ -1362,4 +1500,36 @@ function BoxSections({ state, set }: { state: InspectorState; set: Setter }): Re
       </Section>
     </>
   );
+}
+
+/**
+ * selectionTab
+ *
+ * Args:    state: what the selection has, as the inspector shows it
+ * Returns: the name of the ribbon's tab that shows it (docs/specs/notebook.md, Key functionality
+ * 7): Pen while the Pencil is held, Arrow or Line, Picture, Icon, Stroke, Frame, Text, Note, Group,
+ * else Shape
+ */
+export function selectionTab(state: ShownInspector): string {
+  if ('kind' in state) {
+    return state.kind === 'pencil' ? 'Pen' : state.lines ? 'Line' : 'Arrow';
+  }
+
+  if (state.grouping === 'ungroup') {
+    return 'Group';
+  }
+
+  return state.images
+    ? 'Picture'
+    : state.icons
+      ? 'Icon'
+      : state.strokes
+        ? 'Stroke'
+        : state.frames
+          ? 'Frame'
+          : state.texts
+            ? 'Text'
+            : state.notes
+              ? 'Note'
+              : 'Shape';
 }

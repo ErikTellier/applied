@@ -235,3 +235,38 @@ export const CheckIcon = (): ReactElement => (
     <path d="M3.5 8.5l3 3 6-7" />
   </Icon>
 );
+
+// The ribbon's own (docs/specs/notebook.md, Key functionality 6 and 7): undo, redo, a zoom step,
+// a frame made a diagram, the ribbon's hide chevron and its overflow
+export const UndoIcon = (): ReactElement => (
+  <Icon>
+    <path d="M7.5 5L4 8.5 7.5 12M4 8.5h8a4 4 0 0 1 0 8h-2" />
+  </Icon>
+);
+
+export const RedoIcon = (): ReactElement => (
+  <Icon>
+    <path d="M12.5 5L16 8.5 12.5 12M16 8.5H8a4 4 0 0 0 0 8h2" />
+  </Icon>
+);
+
+export const ZoomOutIcon = (): ReactElement => (
+  <Icon>
+    <circle cx="9" cy="9" r="5.5" />
+    <path d="M13 13l4 4M6.5 9h5" />
+  </Icon>
+);
+
+export const ZoomInIcon = (): ReactElement => (
+  <Icon>
+    <circle cx="9" cy="9" r="5.5" />
+    <path d="M13 13l4 4M6.5 9h5M9 6.5v5" />
+  </Icon>
+);
+
+export const DiagramIcon = (): ReactElement => (
+  <Icon>
+    <rect x="3" y="4" width="14" height="12" rx="2" />
+    <path d="M3 7.5h14M6 10.5h3v3H6zM11 10.5h3v3h-3z" />
+  </Icon>
+);

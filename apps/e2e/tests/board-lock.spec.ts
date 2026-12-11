@@ -5,7 +5,7 @@
 // inspector's padlock locks it again and Ctrl+Z undoes that. The test works left of the board,
 // where it is empty, and deletes what it made.
 import { expect, test, type Page } from '@playwright/test';
-import { query, savedChanges, viewAt } from '../support/board-view.js';
+import { pressBoardCorner, query, savedChanges, viewAt } from '../support/board-view.js';
 import { brick, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';
 
 interface Row {
@@ -58,7 +58,7 @@ test('locks a box: not moved, not taken by a marquee, not deleted, then unlocked
     // A drag from it, down and right past the other box: a marquee holding Free wholly, and Locked
     // left where it was
     const start = onScreen(screen, corner.x + 190, corner.y - 20);
-    await page.mouse.click(10, 10);
+    await pressBoardCorner(page);
     await page.mouse.move(centre.x, centre.y);
     await page.mouse.down();
     await page.mouse.move(centre.x + 200, centre.y + 150, { steps: 8 });

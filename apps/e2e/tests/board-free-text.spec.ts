@@ -10,7 +10,15 @@
 import { ALIGN_LEFT, BRICK_FILLS, SHAPE_TEXT } from '@applied/contracts/brick';
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
-import { distance, isBoard, query, rgb, savedChanges, viewAt } from '../support/board-view.js';
+import {
+  distance,
+  isBoard,
+  pressBoardCorner,
+  query,
+  rgb,
+  savedChanges,
+  viewAt,
+} from '../support/board-view.js';
 import {
   brick,
   create,
@@ -22,6 +30,7 @@ import {
   rowAt,
   type Place,
 } from '../support/test-bricks.js';
+import { expectTool, inspector, section } from '../support/ribbon.js';
 
 // How soon a second page shows a change, in ms
 const OTHER_PAGE_MS = 3_000;
@@ -62,10 +71,7 @@ const count = async (): Promise<number> =>
 // T, a click at the board point, the text typed, its editor closed: the free text saved
 async function write(page: Page, at: Place, text: string): Promise<void> {
   await page.keyboard.press('t');
-  await expect(page.getByRole('button', { name: 'Text (T)' })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
+  await expectTool(page, 'Text (T)');
   await page.mouse.click(at.x, at.y);
   await page.keyboard.type(text);
   await page.keyboard.press('Escape');
@@ -80,16 +86,13 @@ test('writes a free text with T where it is clicked, with no box, kept, shown an
   const text = 'Une note libre';
   const screen = await viewAt(page, corner.x, corner.y, { texts: false });
   const at = (x: number, y: number) => onScreen(screen, x, y);
-  const context = await browser.newContext({ baseURL: E2E.baseUrl, viewport: screen.size });
+  const context = await browser.newContext({ baseURL: E2E.baseUrl, viewport: page.viewportSize() });
   const other = await context.newPage();
   await viewAt(other, corner.x, corner.y, { texts: false });
 
   try {
     await write(page, at(corner.x, corner.y), text);
-    await expect(page.getByRole('button', { name: 'Select (V)' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    await expectTool(page, 'Select (V)');
 
     // Its text's corner at the click, one line high, as wide as its text: wider than its first
     // word, narrower than a box would be
@@ -109,7 +112,7 @@ test('writes a free text with T where it is clicked, with no box, kept, shown an
     expect(free?.width).toBeLessThan(140);
 
     // No box: the board within its padding, at its corners, the text drawn within
-    await page.mouse.click(5, 5);
+    await pressBoardCorner(page);
     const left = free?.x ?? 0;
     const right = left + (free?.width ?? 0);
     const top = free?.y ?? 0;
@@ -199,9 +202,9 @@ test('grows a free text set to H1 to its text, 64 units high', async ({ page }) 
     const [small] = await savedOf([text]);
 
     // Only its size, alignment and colour are offered
-    await expect(page.getByRole('group', { name: 'Fill colors' })).toHaveCount(0);
+    await expect(inspector(page).getByRole('button', { name: 'Fill', exact: true })).toHaveCount(0);
     await expect(page.getByRole('group', { name: 'Shape' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'H1' }).click();
+    await (await section(page, 'Text')).getByRole('button', { name: 'H1' }).click();
     await savedChanges(page);
 
     const [title] = await savedOf([text]);

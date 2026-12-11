@@ -7,6 +7,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { savedChanges, query, viewAt } from '../support/board-view.js';
 import { brick, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';
+import { section } from '../support/ribbon.js';
 
 interface Row {
   text: string;
@@ -97,7 +98,7 @@ test('makes a line bold with Ctrl+B, every line a title from the inspector, and 
 
     // Selected, not written: the Lines row makes every line a title
     await page.mouse.click(middle.x, middle.y);
-    const lines = page.getByRole('group', { name: 'Lines' });
+    const lines = (await section(page, 'Text')).getByRole('group', { name: 'Lines' });
     await expect(lines.getByRole('button', { name: 'Bold' })).toHaveAttribute(
       'aria-pressed',
       'true',

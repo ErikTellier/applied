@@ -5,7 +5,7 @@
 import type { View } from './camera.js';
 import type { RenderStats } from './board-renderer.js';
 import type { Tool, SaveState } from './shell-store.js';
-import { SAVE_LABELS } from '../ui/title-card.js';
+import { SAVE_LABELS } from '../ui/title-bar.js';
 
 /** How many samples a ring keeps: 10 s at 60 images per second. */
 export const RING_SIZE = 600;

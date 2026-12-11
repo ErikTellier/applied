@@ -4,7 +4,16 @@
 import { BRICK_FILLS, ORDER_TOP } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { expect, type Page } from '@playwright/test';
-import { distance, isBoard, pixelsOf, query, rgb, savedChanges, TOLERANCE } from './board-view.js';
+import {
+  distance,
+  isBoard,
+  pixelsOf,
+  query,
+  rgb,
+  savedChanges,
+  TOLERANCE,
+  type BoardFrame,
+} from './board-view.js';
 import { readStats, type BoardStats } from './stats.js';
 
 /** The fill of the bricks the tests create, its index in BRICK_FILLS. */
@@ -12,7 +21,7 @@ export const FILL = 4;
 
 export interface Screen {
   view: BoardStats;
-  size: { width: number; height: number };
+  size: BoardFrame;
 }
 
 export interface Place {
@@ -132,8 +141,8 @@ export function fieldsOn(page: Page, id: number): Promise<BrickFields | undefine
 // The screen point of a board point
 export function onScreen(screen: Screen, x: number, y: number): Place {
   return {
-    x: screen.size.width / 2 + (x - screen.view.centerX) * screen.view.scale,
-    y: screen.size.height / 2 + (y - screen.view.centerY) * screen.view.scale,
+    x: screen.size.x + screen.size.width / 2 + (x - screen.view.centerX) * screen.view.scale,
+    y: screen.size.y + screen.size.height / 2 + (y - screen.view.centerY) * screen.view.scale,
   };
 }
 
@@ -159,10 +168,14 @@ export async function rowAt(page: Page, x: number, y: number, width: number): Pr
   return Array.from({ length: width }, (_, i) => pixel(i, 0));
 }
 
-// The brick's fill at its centre, or the board's
+// The brick's fill above its text (its centre may fall on a letter), or the board's
 export async function filled(page: Page, screen: Screen, fields: BrickFields): Promise<boolean> {
-  const centre = onScreen(screen, fields.x + fields.width / 2, fields.y + fields.height / 2);
-  return distance(await colourAt(page, centre), rgb(BRICK_FILLS[FILL])) <= TOLERANCE;
+  const above = onScreen(
+    screen,
+    fields.x + fields.width / 2,
+    fields.y + Math.min(12, fields.height / 4),
+  );
+  return distance(await colourAt(page, above), rgb(BRICK_FILLS[FILL])) <= TOLERANCE;
 }
 
 export async function empty(page: Page, screen: Screen, fields: BrickFields): Promise<boolean> {

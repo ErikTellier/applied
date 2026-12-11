@@ -72,8 +72,8 @@ test('draws a brick at zoom 100 %: its fill, border, rounded corners and text', 
   const width = brick.width * view.scale;
   const height = brick.height * view.scale;
   // Its edges where they fall on the screen, between pixels when the brick lies at a fraction
-  const screenLeft = size.width / 2 + (brick.x - view.centerX) * view.scale;
-  const screenTop = size.height / 2 + (brick.y - view.centerY) * view.scale;
+  const screenLeft = size.x + size.width / 2 + (brick.x - view.centerX) * view.scale;
+  const screenTop = size.y + size.height / 2 + (brick.y - view.centerY) * view.scale;
   const clip = {
     x: Math.round(screenLeft) - MARGIN_PX,
     y: Math.round(screenTop) - MARGIN_PX,
@@ -138,8 +138,8 @@ async function coverBand(page: Page, brick: BrickFields): Promise<void> {
   const { view, size } = await viewAt(page, brick.x + brick.width / 2, brick.y);
 
   const clip = {
-    x: Math.round(size.width / 2 + (brick.x + 16 - view.centerX) * view.scale),
-    y: Math.round(size.height / 2 + (brick.y + BAND_TOP - view.centerY) * view.scale),
+    x: Math.round(size.x + size.width / 2 + (brick.x + 16 - view.centerX) * view.scale),
+    y: Math.round(size.y + size.height / 2 + (brick.y + BAND_TOP - view.centerY) * view.scale),
     width: Math.round((brick.width - 32) * view.scale),
     height: Math.round((BAND_BOTTOM - BAND_TOP) * view.scale),
   };

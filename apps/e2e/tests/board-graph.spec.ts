@@ -6,6 +6,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
 import { brick, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';
+import { section } from '../support/ribbon.js';
 
 interface Row {
   id: number;
@@ -168,7 +169,9 @@ test('arranges linked boxes as a tree, adds a child with Ctrl+Down, and leaves t
       },
       `#${String(frame?.id ?? 0)}`,
     );
-    await page
+    await (
+      await section(page, 'Layout')
+    )
       .getByRole('group', { name: 'Layout mode' })
       .getByRole('button', { name: 'None', exact: true })
       .click();

@@ -16,6 +16,7 @@ import {
   type Place,
   type Screen,
 } from '../support/test-bricks.js';
+import { section } from '../support/ribbon.js';
 
 interface Row {
   text: string;
@@ -114,14 +115,14 @@ test('turns a box by its handle, by steps, by the Angle row, with another, and b
     expect((await saved(['Turned']))[0]?.angle).toBe(0.125);
 
     // The Angle field: 30 typed; the right quarter turn adds 90°
-    const inspector = page.getByRole('complementary', { name: 'Inspector' });
-    const field = inspector.getByRole('textbox', { name: 'Angle in degrees' });
+    const angle = await section(page, 'Angle');
+    const field = angle.getByRole('textbox', { name: 'Angle in degrees' });
     await expect(field).toHaveValue('45');
     await field.fill('30');
     await field.press('Enter');
     await savedChanges(page);
     expect((await saved(['Turned']))[0]?.angle).toBeCloseTo(30 / 360, 4);
-    await inspector.getByRole('button', { name: 'Turn 90° right' }).click();
+    await (await section(page, 'Angle')).getByRole('button', { name: 'Turn 90° right' }).click();
     await savedChanges(page);
     expect((await saved(['Turned']))[0]?.angle).toBeCloseTo(120 / 360, 4);
     await expect(field).toHaveValue('120');
@@ -135,7 +136,7 @@ test('turns a box by its handle, by steps, by the Angle row, with another, and b
     const other = onScreen(screen, corner.x + 450, corner.y + 50);
     await page.mouse.click(other.x, other.y);
     await page.keyboard.up('Shift');
-    await inspector.getByRole('button', { name: 'Turn 90° right' }).click();
+    await (await section(page, 'Angle')).getByRole('button', { name: 'Turn 90° right' }).click();
     await savedChanges(page);
     const both = await saved(TEXTS);
     expect(both.map((row) => [row.text, row.x - corner.x, row.y - corner.y, row.angle])).toEqual([

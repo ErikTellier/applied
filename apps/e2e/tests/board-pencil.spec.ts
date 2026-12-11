@@ -17,6 +17,7 @@ import {
   type Place,
   type Screen,
 } from '../support/test-bricks.js';
+import { expectTool, section } from '../support/ribbon.js';
 
 interface Row {
   id: number;
@@ -71,10 +72,7 @@ test('draws a line with P, saved with its points, drawn again after a reload', a
   try {
     const screen = await viewAt(page, centre.x, centre.y, { texts: false });
     await page.keyboard.press('p');
-    await expect(page.getByRole('button', { name: 'Pencil (P)' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    await expectTool(page, 'Pencil (P)');
     await expect(page.getByRole('complementary', { name: 'Inspector' })).toContainText('Pencil');
 
     // A level line, then a bend down
@@ -100,10 +98,7 @@ test('draws a line with P, saved with its points, drawn again after a reload', a
     await savedChanges(page);
     expect(await strokesAt(corner)).toHaveLength(2);
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('button', { name: 'Select (V)' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    await expectTool(page, 'Select (V)');
 
     // Drawn on its line after a reload, the board around it left
     const again = await viewAt(page, centre.x, centre.y, { texts: false });
@@ -146,8 +141,9 @@ test('selects a stroke on its line, turns it Thick and Highlighter, moves it, un
     const inspector = page.getByRole('complementary', { name: 'Inspector' });
     await expect(inspector).toContainText('Stroke');
 
-    await inspector.getByRole('button', { name: 'Thick' }).click();
-    await inspector.getByRole('button', { name: 'Highlighter' }).click();
+    const stroke = await section(page, 'Stroke');
+    await stroke.getByRole('button', { name: 'Thick' }).click();
+    await stroke.getByRole('button', { name: 'Highlighter' }).click();
     await savedChanges(page);
     expect((await strokesAt(corner))[0]?.header).toBe('01020100');
 

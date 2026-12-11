@@ -1,7 +1,9 @@
-// The interface's shell as a person meets it (criteria 8 to 12 of docs/specs/interface-shell.md),
+// The interface's shell as a person meets it (criteria 8 to 12 of docs/specs/interface-shell.md,
+// its layout since docs/specs/notebook.md),
 // with the real mouse and keyboard, on the board of E2E_SQUARES bricks:
-// - the title card, the tool bar and the zoom controls at the design's places, sizes and
-//   colours (P1-Epuree.dc.html), the board filling the window, its dots drawn;
+// - the title bar, the ribbon, the notebook's lists, the page's title and the zoom at the
+//   design's places, sizes and colours (docs/specs/notebook.md, C1-Calm), the board filling the
+//   page, its dots drawn;
 // - a brick drawn with Rectangle by a click and by a drag, its text typed straight after the
 //   release, kept after a reload and shown on a second page within 3 s;
 // - the title renamed, seen after a reload and by a second page;
@@ -12,7 +14,15 @@ import { BOARD_BACKGROUND } from '@applied/contracts/chunk';
 import { DEFAULT_TITLE } from '@applied/contracts/title';
 import { expect, test, type Page } from '@playwright/test';
 import { E2E, E2E_SQUARES, seedBoard } from '../servers.js';
-import { distance, query, rgb, savedChanges, TOLERANCE, viewAt } from '../support/board-view.js';
+import {
+  boardFrame,
+  distance,
+  query,
+  rgb,
+  savedChanges,
+  TOLERANCE,
+  viewAt,
+} from '../support/board-view.js';
 import {
   brick,
   colourAt,
@@ -24,6 +34,7 @@ import {
   type Hooks,
 } from '../support/test-bricks.js';
 import { readStats } from '../support/stats.js';
+import { expectTool } from '../support/ribbon.js';
 
 // The design's values (apps/web/src/ui/tokens.css, board-grid.ts)
 const SURFACE = 'rgb(255, 255, 255)';
@@ -71,7 +82,7 @@ async function putTitle(title: string): Promise<void> {
   expect(response.status).toBe(200);
 }
 
-test('shows the title card, the tools and the zoom where the design puts them, over the dots', async ({
+test('shows the title bar, the ribbon, the lists and the zoom where the design puts them, over the dots', async ({
   page,
 }) => {
   const corner = await emptyCorner();
@@ -83,30 +94,28 @@ test('shows the title card, the tools and the zoom where the design puts them, o
   const screen = await viewAt(page, dot.x, dot.y, { texts: false });
   const size = screen.size;
 
-  // The board fills the window
-  expect(await page.locator('canvas').boundingBox()).toEqual({
-    x: 0,
-    y: 0,
-    width: size.width,
-    height: size.height,
-  });
+  // The board fills the page, right of the lists and under the ribbon, to the window's edges
+  const window = page.viewportSize() ?? { width: 0, height: 0 };
+  expect(await page.locator('canvas').boundingBox()).toEqual(size);
+  expect(size.x + size.width).toBe(window.width);
+  expect(size.y + size.height).toBe(window.height);
+  expect(size.x).toBeGreaterThan(0);
+  expect(size.y).toBeGreaterThan(0);
+  // On a whole device pixel at 125, 150 and 175 % too: the canvas drawn without resampling
+  expect([size.x % 4, size.y % 4]).toEqual([0, 0]);
 
-  // The title card at the top left, 44 px high, white, the title and the state in it
-  const card = page.locator('.title-card');
-  expect(await card.boundingBox()).toMatchObject({ x: 16, y: 16, height: 44 });
-  expect(await card.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(SURFACE);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(DEFAULT_TITLE);
+  // The title bar at the top, the project's name and the saving's state in it
+  expect(await page.locator('.title-bar').boundingBox()).toMatchObject({ x: 0, y: 0, height: 40 });
+  await expect(page.locator('.title-bar-name')).toHaveText(DEFAULT_TITLE);
   await expect(savedState(page)).toHaveText('Saved');
 
-  // The tool bar centred 20 px from the bottom: three cards, 44 px buttons, Selection pressed
-  const bar = await page.getByRole('navigation', { name: 'Tools' }).boundingBox();
-  expect(bar).not.toBeNull();
-  expect((bar?.x ?? 0) + (bar?.width ?? 0) / 2).toBeCloseTo(size.width / 2, 0);
-  expect((bar?.y ?? 0) + (bar?.height ?? 0)).toBeCloseTo(size.height - 20, 0);
-  await expect(page.locator('.tool-group')).toHaveCount(3);
+  // The ribbon: Home shown, one white line, its 32 px buttons, Select pressed
+  await expect(page.getByRole('tab', { name: 'Home' })).toHaveAttribute('aria-selected', 'true');
+  const line = page.getByRole('tabpanel', { name: 'Home' });
+  expect(await line.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(SURFACE);
   const selection = page.getByRole('button', { name: 'Select (V)' });
   await expect(selection).toHaveAttribute('aria-pressed', 'true');
-  expect(await selection.boundingBox()).toMatchObject({ width: 44, height: 44 });
+  expect(await selection.boundingBox()).toMatchObject({ width: 32, height: 32 });
   expect(await selection.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(
     ACCENT_SOFT,
   );
@@ -115,11 +124,20 @@ test('shows the title card, the tools and the zoom where the design puts them, o
     'true',
   );
 
-  // The zoom menu's pill 16 px from the right, 20 px from the bottom (docs/specs/zoom-menu.md)
+  // The lists: the one section and its one page, current; the page's title over the board
+  await expect(page.getByRole('list', { name: 'Sections' }).getByRole('listitem')).toHaveText([
+    'Notes',
+  ]);
+  const pages = page.getByRole('list', { name: 'Pages' }).getByRole('listitem');
+  await expect(pages).toHaveText([DEFAULT_TITLE]);
+  await expect(pages).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(DEFAULT_TITLE);
+
+  // The zoom menu's pill 16 px from the page's right, 20 px from its bottom (zoom-menu.md)
   const pill = page.getByRole('button', { name: 'Zoom 100%, menu' });
   const zoom = await pill.boundingBox();
-  expect((zoom?.x ?? 0) + (zoom?.width ?? 0)).toBeCloseTo(size.width - 16, 0);
-  expect((zoom?.y ?? 0) + (zoom?.height ?? 0)).toBeCloseTo(size.height - 20, 0);
+  expect((zoom?.x ?? 0) + (zoom?.width ?? 0)).toBeCloseTo(size.x + size.width - 16, 0);
+  expect((zoom?.y ?? 0) + (zoom?.height ?? 0)).toBeCloseTo(size.y + size.height - 20, 0);
   await expect(pill).toHaveText('100%');
 
   // At 100%, a dot on the grid's point, the board's background half a step away
@@ -141,7 +159,7 @@ test('draws a brick by a click and by a drag, its text typed at once, on every p
   const at = (x: number, y: number) => onScreen(screen, x, y);
 
   // A second page on the same place
-  const context = await browser.newContext({ baseURL: E2E.baseUrl, viewport: screen.size });
+  const context = await browser.newContext({ baseURL: E2E.baseUrl, viewport: page.viewportSize() });
   const other = await context.newPage();
   await viewAt(other, corner.x, corner.y, { texts: false });
 
@@ -149,17 +167,11 @@ test('draws a brick by a click and by a drag, its text typed at once, on every p
     // A click: a brick of 176 × 72 centred on it, selected, its text open at once
     const click = at(corner.x - 200, corner.y);
     await page.keyboard.press('r');
-    await expect(page.getByRole('button', { name: 'Rectangle (R)' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    await expectTool(page, 'Rectangle (R)');
     await page.mouse.click(click.x, click.y);
     await page.keyboard.type(texts[0] ?? '');
     await expect(page.locator('textarea.brick-text-field')).toHaveValue(texts[0] ?? '');
-    await expect(page.getByRole('button', { name: 'Select (V)' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    await expectTool(page, 'Select (V)');
     await page.keyboard.press('Escape');
 
     // A drag, up and left: the rectangle dragged
@@ -290,15 +302,15 @@ test.describe('an empty board', () => {
     seedBoard(0);
     await page.goto('/?stats');
     await page.waitForFunction(() => (window as unknown as Hooks).__board !== undefined);
-    const size = page.viewportSize() ?? { width: 0, height: 0 };
+    const size = await boardFrame(page);
 
     await expect(page.getByText(/The board is empty/)).toBeVisible();
-    await expect(page.getByRole('navigation', { name: 'Tools' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Rectangle (R)' })).toBeVisible();
     expect((await readStats(page)).scale).toBe(1);
 
     // The first brick, drawn by a click left of the hint
     await page.keyboard.press('r');
-    await page.mouse.click(size.width / 4, size.height / 2);
+    await page.mouse.click(size.x + size.width / 4, size.y + size.height / 2);
     await page.keyboard.type('Première');
     await page.keyboard.press('Escape');
     await expect(page.getByText(/The board is empty/)).toBeHidden();

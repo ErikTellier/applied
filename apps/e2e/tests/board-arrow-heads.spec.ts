@@ -36,6 +36,7 @@ import {
   type Place,
   type Screen,
 } from '../support/test-bricks.js';
+import { section } from '../support/ribbon.js';
 
 // The arrows' ink (BRICK_BORDER_COLOR), the selection's colour
 const INK = rgb(0x3b4250);
@@ -206,7 +207,7 @@ test('turns an arrow curved and straight from the inspector, kept and shown on a
     await expect.poll(() => inked(page, elbowOnly, true)).toBe(true);
 
     await selectAt(page, at(283, 140));
-    await page.getByRole('button', { name: 'Curved' }).click();
+    await (await section(page, 'Stroke')).getByRole('button', { name: 'Curved' }).click();
     await expect.poll(async () => (await saved())?.route).toBe(ROUTE_CURVED);
     await expect(page.getByText('Curved arrow')).toBeVisible();
     await savedChanges(page);
@@ -244,7 +245,7 @@ test('turns an arrow curved and straight from the inspector, kept and shown on a
     // Straight: one line from anchor to anchor, through (220, 90); undone (this page's history,
     // since the reload), curved again
     await selectAt(page, again(283, 140));
-    await page.getByRole('button', { name: 'Straight' }).click();
+    await (await section(page, 'Stroke')).getByRole('button', { name: 'Straight' }).click();
     await expect.poll(async () => (await saved())?.route).toBe(ROUTE_STRAIGHT);
     expect(await inked(page, again(220, 90), false, SELECTED)).toBe(true);
     await page.keyboard.press('Control+z');
@@ -305,16 +306,17 @@ test('chooses a hollow triangle and a crow’s foot in the pickers, swaps them, 
     await selectAt(page, at(283, 140));
 
     // The end's picker: Arrow shown, Triangle chosen
-    await page.getByRole('button', { name: 'End head: Arrow' }).click();
-    await page
+    const ends = await section(page, 'Ends');
+    await ends.getByRole('button', { name: 'End head: Arrow' }).click();
+    await ends
       .getByRole('group', { name: 'End heads' })
       .getByRole('button', { name: 'Triangle' })
       .click();
     await expect.poll(async () => (await saved())?.end_head).toBe(HEAD_TRIANGLE);
 
     // The start's picker: Many chosen
-    await page.getByRole('button', { name: 'Start head: None' }).click();
-    await page
+    await ends.getByRole('button', { name: 'Start head: None' }).click();
+    await ends
       .getByRole('group', { name: 'Start heads' })
       .getByRole('button', { name: 'Many', exact: true })
       .click();
@@ -333,7 +335,7 @@ test('chooses a hollow triangle and a crow’s foot in the pickers, swaps them, 
 
     // Swapped: the crow's foot at the end, the triangle at the start; undone, back
     await selectAt(page, at(283, 140));
-    await page.getByRole('button', { name: 'Swap heads' }).click();
+    await (await section(page, 'Ends')).getByRole('button', { name: 'Swap heads' }).click();
     await expect
       .poll(async () => {
         const row = await saved();

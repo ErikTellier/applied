@@ -17,6 +17,7 @@ import {
   savedChanges,
   TOLERANCE,
   viewAt,
+  type BoardFrame,
 } from '../support/board-view.js';
 import type { BoardStats } from '../support/stats.js';
 
@@ -56,7 +57,7 @@ interface Place {
 
 interface Screen {
   view: BoardStats;
-  size: { width: number; height: number };
+  size: BoardFrame;
 }
 
 // The first brick with a thick solid border in Ink, a fill and a centred text of size M to XL,
@@ -143,8 +144,8 @@ async function brickToHide(): Promise<{ hidden: Brick; over: Brick }> {
 // The screen point of a board point
 function onScreen(screen: Screen, x: number, y: number): Place {
   return {
-    x: screen.size.width / 2 + (x - screen.view.centerX) * screen.view.scale,
-    y: screen.size.height / 2 + (y - screen.view.centerY) * screen.view.scale,
+    x: screen.size.x + screen.size.width / 2 + (x - screen.view.centerX) * screen.view.scale,
+    y: screen.size.y + screen.size.height / 2 + (y - screen.view.centerY) * screen.view.scale,
   };
 }
 

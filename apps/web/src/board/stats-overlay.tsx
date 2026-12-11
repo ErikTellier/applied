@@ -1,5 +1,5 @@
 // The stats overlay (docs/specs/whiteboard-engine.md, functionality 6, engine-optimisation.md and
-// inspector.md, Key functionality 11), shown with `?stats` at the window's bottom left: the
+// inspector.md, Key functionality 11), shown with `?stats` at the window's bottom left, over the notebook's lists: the
 // frames and the time spent drawing them, what the frame draws, what is loaded, the saving and
 // the poll, the view and the pointer, the selection, in sections that open and close. The frame
 // interval is the time between two animation frames, as the benchmark measures it. While it

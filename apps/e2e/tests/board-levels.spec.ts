@@ -3,7 +3,7 @@
 // preview tiles) and just above (the squares) are the same, within a small tolerance.
 import { expect, test, type Page } from '@playwright/test';
 import { E2E_SQUARES, seedBoard } from '../servers.js';
-import { zoomWheel } from '../support/board-view.js';
+import { boardFrame, zoomWheel } from '../support/board-view.js';
 import { readStats } from '../support/stats.js';
 
 const SQUARES = 100_000;
@@ -29,11 +29,11 @@ const TOLERANCE = 4;
 // The mean colour of each block of the region around the page's centre, in a screenshot: decoded
 // by the browser itself, so no image library is needed
 async function blockMeans(page: Page): Promise<number[]> {
-  const size = page.viewportSize() ?? { width: 0, height: 0 };
+  const size = await boardFrame(page);
   const png = await page.screenshot({
     clip: {
-      x: size.width / 2 - REGION_PX / 2,
-      y: size.height / 2 - REGION_PX / 2,
+      x: size.x + size.width / 2 - REGION_PX / 2,
+      y: size.y + size.height / 2 - REGION_PX / 2,
       width: REGION_PX,
       height: REGION_PX,
     },
@@ -81,8 +81,8 @@ async function blockMeans(page: Page): Promise<number[]> {
 // the change; a move under a notch (50 px, less is a pinch) played as a notch and its way back
 async function wheel(page: Page, px: number): Promise<void> {
   const before = await readStats(page);
-  const size = page.viewportSize() ?? { width: 0, height: 0 };
-  await page.mouse.move(size.width / 2, size.height / 2);
+  const size = await boardFrame(page);
+  await page.mouse.move(size.x + size.width / 2, size.y + size.height / 2);
 
   if (Math.abs(px) < NOTCH_PX) {
     const sign = px < 0 ? -1 : 1;

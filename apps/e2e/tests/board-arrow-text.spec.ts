@@ -21,6 +21,7 @@ import {
   type Place,
   type Screen,
 } from '../support/test-bricks.js';
+import { section } from '../support/ribbon.js';
 
 // The arrows' ink (BRICK_BORDER_COLOR)
 const INK = rgb(0x3b4250);
@@ -291,8 +292,7 @@ test('sizes the label from the inspector, and an undo gives its size back', asyn
     const small = (await label.boundingBox())?.width ?? 0;
     const centre = await centreOf(label);
     await page.mouse.click(centre.x, centre.y);
-    const inspector = page.getByRole('complementary', { name: 'Inspector' });
-    await inspector.getByRole('button', { name: 'XL' }).click();
+    await (await section(page, 'Text')).getByRole('button', { name: 'XL' }).click();
     await savedChanges(page);
 
     await expect.poll(async () => (await arrows())[0]?.text_size).toBe(3);

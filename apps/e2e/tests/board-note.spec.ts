@@ -28,6 +28,7 @@ import {
   rowAt,
   type Hooks,
 } from '../support/test-bricks.js';
+import { expectTool } from '../support/ribbon.js';
 
 // How soon a second page shows a change, in ms
 const OTHER_PAGE_MS = 3_000;
@@ -69,24 +70,18 @@ test('drops a yellow note with N, drawn with its shadow, kept after a reload and
   const text = 'Rappeler le client';
   const screen = await viewAt(page, corner.x, corner.y, { texts: false });
   const at = (x: number, y: number) => onScreen(screen, x, y);
-  const context = await browser.newContext({ baseURL: E2E.baseUrl, viewport: screen.size });
+  const context = await browser.newContext({ baseURL: E2E.baseUrl, viewport: page.viewportSize() });
   const other = await context.newPage();
   await viewAt(other, corner.x, corner.y, { texts: false });
 
   try {
     // A click: a note of 200 × 200 centred on it, its text open at once, Select back
     await page.keyboard.press('n');
-    await expect(page.getByRole('button', { name: 'Note (N)' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    await expectTool(page, 'Note (N)');
     const click = at(corner.x, corner.y);
     await page.mouse.click(click.x, click.y);
     await page.keyboard.type(text);
-    await expect(page.getByRole('button', { name: 'Select (V)' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    await expectTool(page, 'Select (V)');
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await savedChanges(page);

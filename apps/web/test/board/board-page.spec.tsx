@@ -2,9 +2,10 @@
 // The page's states (criterion 9 of docs/specs/whiteboard-engine.md, criterion 8 of
 // engine-optimisation.md), the API and the engine faked: nothing over the board while its
 // description loads, the API failing and its retry, no board, a browser without WebGL 2, then
-// the board shown, its stats with ?stats, stopped when the page goes; the shell over it
-// (interface-shell.md): the title and the saving's state, the tools and the zoom driving the
-// engine, an empty board's hint; the inspector (inspector.md) shown from the engine's store.
+// the board shown, its stats with ?stats, stopped when the page goes; the shell around it
+// (notebook.md): the title and the saving's state, the ribbon's tools and commands and the zoom
+// driving the engine, an empty board's hint; the inspector (inspector.md) shown from the engine's
+// store as the ribbon's selection tab.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { BoardDescription } from '../../src/api/client.js';
 import { BoardEditor } from '../../src/board/board-editor.js';
@@ -133,6 +134,16 @@ function dependencies(changes: Partial<BoardPageDependencies> = {}): BoardPageDe
   };
 }
 
+// jsdom measures nothing: the ribbon's overflow sees every item on its line
+vi.stubGlobal(
+  'ResizeObserver',
+  class {
+    observe = vi.fn();
+    unobserve = vi.fn();
+    disconnect = vi.fn();
+  },
+);
+
 afterEach(() => {
   cleanup();
 });
@@ -232,14 +243,14 @@ describe('BoardPage (criterion 9)', () => {
   });
 });
 
-describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
+describe('BoardPage, the shell (notebook.md, step 1)', () => {
   // The page shown on a fake engine, once ready. Its stores' changes are awaited (findBy): under
   // load, a change may come before React has subscribed to the store
   async function shown(engine = fakeEngine()) {
     render(
       <BoardPage dependencies={dependencies({ startBoard: () => Promise.resolve(engine) })} />,
     );
-    await screen.findByRole('navigation', { name: 'Tools' });
+    await screen.findByRole('button', { name: 'Select (V)' });
     return engine;
   }
 
@@ -268,6 +279,29 @@ describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
 
     expect(engine.setTool).toHaveBeenCalledWith('rectangle');
     expect(engine.focus).toHaveBeenCalled();
+  });
+
+  it("runs the ribbon's commands, each tab its own, Ctrl+F1 hiding the line", async () => {
+    const engine = await shown();
+
+    expect(screen.getByRole('tab', { name: 'Home' }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Undo (Ctrl+Z)' }));
+    expect(engine.undo).toHaveBeenCalledOnce();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'View' }));
+    expect(screen.queryByRole('button', { name: 'Rectangle (R)' })).toBeNull();
+    const selection = screen.getByRole('button', { name: 'Zoom to selection (Shift+2)' });
+    expect(selection.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(selection);
+    expect(engine.zoomToSelection).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom to fit (Shift+1)' }));
+    expect(engine.fitAll).toHaveBeenCalledOnce();
+
+    fireEvent.keyDown(window, { key: 'F1', ctrlKey: true });
+    expect(screen.queryByRole('tabpanel')).toBeNull();
+    expect(screen.getByRole('tab', { name: 'View' })).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Show the ribbon (Ctrl+F1)' }));
+    expect(screen.getByRole('tabpanel', { name: 'View' })).toBeDefined();
   });
 
   it('zooms through the menu, the percent shown following (zoom-menu.md)', async () => {
@@ -409,6 +443,9 @@ describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
     });
 
     expect(await screen.findByRole('heading', { name: '2 bricks' })).toBeDefined();
+    // The selection's tab shown, in place of Home
+    expect(screen.getByRole('tab', { name: 'Shape' }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Fill' }));
     fireEvent.click(screen.getByRole('button', { name: 'Fill yellow' }));
     fireEvent.click(screen.getByRole('button', { name: 'Duplicate (Ctrl+D)' }));
     fireEvent.click(screen.getByRole('button', { name: 'Delete (Del)' }));
@@ -425,5 +462,8 @@ describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
     await waitFor(() => {
       expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
     });
+    // No selection, no selection tab: Home again
+    expect(screen.queryByRole('tab', { name: 'Shape' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Home' }).getAttribute('aria-selected')).toBe('true');
   });
 });

@@ -1,8 +1,8 @@
 // The app's only page (docs/specs/whiteboard-engine.md, functionality 1, 6 and 7, and
-// engine-optimisation.md, functionality 1; docs/specs/interface-shell.md): the board filling the
-// window, drawn as soon as its description is read (the engine streams the rest), the title card,
-// the tool bar and the zoom controls floating over it; and the states where it cannot be shown:
-// no board, the API failing, a browser without WebGL 2. With `?stats`, the stats overlay.
+// engine-optimisation.md, functionality 1; docs/specs/notebook.md, Key functionality 6): the title
+// bar, the ribbon and the notebook's lists around the board, which is drawn as soon as its
+// description is read (the engine streams the rest); and the states where it cannot be shown: no
+// board, the API failing, a browser without WebGL 2. With `?stats`, the stats overlay.
 import {
   useEffect,
   useRef,
@@ -10,15 +10,19 @@ import {
   useSyncExternalStore,
   type ReactElement,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import { fetchDescription, type BoardDescription } from '../api/client.js';
 import { IconLibrary } from '../ui/icon-library.js';
-import { Inspector } from '../ui/inspector.js';
-import { ToolBar } from '../ui/tool-bar.js';
-import { TitleCard } from '../ui/title-card.js';
-import { Crumbs } from '../ui/crumbs.js';
+import { Inspector, selectionTab } from '../ui/inspector.js';
+import { NotebookLists, type ListedSection } from '../ui/notebook-lists.js';
+import { PageHeader } from '../ui/page-header.js';
+import type { RibbonAction, RibbonTab } from '../ui/ribbon/commands.js';
+import { CommandItems, Ribbon } from '../ui/ribbon/ribbon.js';
+import { TitleBar } from '../ui/title-bar.js';
 import { ZoomMenu } from '../ui/zoom-menu.js';
 import { startBoard, ZOOM_STEP, type BoardEngine } from './board-engine.js';
+import type { ShownInspector } from './inspector-state.js';
 import type { ShellState } from './shell-store.js';
 import { StatsOverlay } from './stats-overlay.js';
 
@@ -119,14 +123,10 @@ export function BoardPage({
     };
   }, [dependencies, attempt]);
 
+  const engine = state.kind === 'ready' ? state.engine : undefined;
+
   return (
-    <main className="board-page">
-      <div ref={host} className="board-host" data-testid="board-host" />
-      {state.kind === 'ready' ? (
-        <ShellOverBoard engine={state.engine} />
-      ) : (
-        <TitleCard title="" onRename={() => Promise.resolve()} save="saved" ready={false} />
-      )}
+    <Shell engine={engine} host={host}>
       {state.kind === 'empty' && (
         <Message title="No board">
           The server describes none: restart it, it creates an empty one, or fill it with{' '}
@@ -151,67 +151,255 @@ export function BoardPage({
           It needs WebGL 2: try a recent Chrome, Firefox or Edge.
         </Message>
       )}
-      {showStats && state.kind === 'ready' && <StatsOverlay engine={state.engine} />}
-    </main>
+      {showStats && engine && <StatsOverlay engine={engine} />}
+    </Shell>
   );
 }
 
-// What the shell shows, from the engine's store
-function useShell(engine: BoardEngine): ShellState {
-  return useSyncExternalStore(engine.shell.subscribe, engine.shell.get);
+// A store's value, or a default while there is no engine yet
+const nothing = (): (() => void) => () => undefined;
+
+// What the shell shows, from the engine's store, none before the board is shown
+function useShell(engine: BoardEngine | undefined): ShellState | undefined {
+  return useSyncExternalStore(engine?.shell.subscribe ?? nothing, () => engine?.shell.get());
 }
 
-// Over the board: the title card, the tool bar, the inspector while bricks are selected, the zoom
-// menu, the hint of an empty board. The interface hidden (docs/specs/zoom-menu.md) leaves the zoom
-// menu alone.
-// The page's title follows the board's. A control pressed gives the keyboard back to the board
-function ShellOverBoard({ engine }: { engine: BoardEngine }): ReactElement {
+// What the inspector shows, from the engine's store, none before the board is shown
+function useInspector(engine: BoardEngine | undefined): ShownInspector | null {
+  return useSyncExternalStore(
+    engine?.inspector.subscribe ?? nothing,
+    () => engine?.inspector.get() ?? null,
+  );
+}
+
+// The project's one section and page until they are stored (docs/specs/notebook.md, step 2)
+const SECTIONS: ListedSection[] = [{ id: 1, name: 'Notes', colour: '#3b82f6' }];
+
+// The page's frame (docs/specs/notebook.md, Key functionality 6): the title bar, the ribbon (its
+// fixed tabs, and the selection's tab while something is selected), the notebook's lists, then
+// the page: the board, its header, the zoom menu, the hint of an empty board. The interface
+// hidden (docs/specs/zoom-menu.md) leaves the board and the zoom menu alone. The page's title
+// follows the board's. A control pressed gives the keyboard back to the board
+function Shell({
+  engine,
+  host,
+  children,
+}: {
+  engine: BoardEngine | undefined;
+  host: RefObject<HTMLDivElement | null>;
+  children: ReactNode;
+}): ReactElement {
   const shell = useShell(engine);
+  const inspector = useInspector(engine);
+  const [tab, setTab] = useState<RibbonTab>('Home');
+  // Whether the selection's tab is the one shown while there is a selection
+  const [onSelection, setOnSelection] = useState(true);
+  const [collapsed, setCollapsed] = useState(false);
+  const hidden = shell?.uiHidden ?? false;
+  const contextual = inspector ? selectionTab(inspector) : undefined;
 
   useEffect(() => {
-    document.title = shell.title;
-  }, [shell.title]);
+    if (shell) {
+      document.title = shell.title;
+    }
+  }, [shell]);
 
-  const inspector = useSyncExternalStore(engine.inspector.subscribe, engine.inspector.get);
+  // A new selection, or one of another kind, shows its tab (set while rendering, React's way of
+  // following a value)
+  const [seen, setSeen] = useState(contextual);
+
+  if (seen !== contextual) {
+    setSeen(contextual);
+
+    if (contextual !== undefined) {
+      setOnSelection(true);
+    }
+  }
+
+  // Ctrl+F1 hides the ribbon's line and shows it again
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.ctrlKey && event.key === 'F1') {
+        event.preventDefault();
+        setCollapsed((was) => !was);
+      }
+    };
+
+    window.addEventListener('keydown', onKey);
+
+    return () => {
+      window.removeEventListener('keydown', onKey);
+    };
+  }, []);
+
+  const active = contextual !== undefined && onSelection ? 'context' : tab;
   // An inspector's press gives the keyboard back to the board, unless a text is open: it keeps it
   const keyboardBack = (): void => {
-    if (engine.selection.editing === undefined) {
+    if (engine && engine.selection.editing === undefined) {
       engine.focus();
     }
   };
+  const run = (action: RibbonAction): void => {
+    if (!engine || !shell) {
+      return;
+    }
+
+    switch (action) {
+      case 'undo':
+        engine.undo();
+        break;
+      case 'redo':
+        engine.redo();
+        break;
+      case 'library':
+        if (shell.library === 'closed') {
+          engine.openLibrary('add');
+          return;
+        }
+
+        engine.closeLibrary();
+        break;
+      case 'makeDiagram':
+        engine.portalAction('make');
+        break;
+      case 'zoomOut':
+        engine.zoomBy(1 / ZOOM_STEP);
+        break;
+      case 'zoomIn':
+        engine.zoomBy(ZOOM_STEP);
+        break;
+      case 'zoomActual':
+        engine.zoomTo(1);
+        break;
+      case 'fitAll':
+        engine.fitAll();
+        break;
+      case 'fitSelection':
+        engine.zoomToSelection();
+        break;
+      case 'hideInterface':
+        engine.setUiHidden(true);
+        break;
+    }
+
+    engine.focus();
+  };
 
   return (
-    <>
-      {!shell.uiHidden && (
-        <>
-          <TitleCard title={shell.title} onRename={engine.rename} save={shell.save} ready />
-          <Crumbs
-            path={shell.path}
-            onGo={(space) => {
-              engine.goTo(space);
-              engine.focus();
-            }}
-          />
-          <ToolBar
-            tool={shell.tool}
-            onTool={(tool) => {
-              engine.closeLibrary();
-              engine.setTool(tool);
-              engine.focus();
-            }}
-            library={shell.library !== 'closed'}
-            onLibrary={() => {
-              if (shell.library === 'closed') {
-                engine.openLibrary('add');
-              } else {
+    <main className={hidden ? 'board-page board-page-bare' : 'board-page'}>
+      {!hidden && (
+        <TitleBar
+          project={shell?.title ?? ''}
+          save={shell?.save ?? 'saved'}
+          ready={shell !== undefined}
+        />
+      )}
+      {!hidden && (
+        <Ribbon
+          active={active}
+          contextual={contextual}
+          onTab={(next) => {
+            if (next === 'context') {
+              setOnSelection(true);
+            } else {
+              setTab(next);
+              setOnSelection(false);
+            }
+          }}
+          collapsed={collapsed}
+          onCollapse={() => {
+            setCollapsed(!collapsed);
+          }}
+        >
+          {engine && shell && active === 'context' && inspector && (
+            <Inspector
+              key={contextual}
+              state={inspector}
+              onEdit={(property, value) => {
+                engine.edit(property, value);
+                keyboardBack();
+              }}
+              onDuplicate={() => {
+                engine.duplicate();
+                keyboardBack();
+              }}
+              onLock={() => {
+                engine.toggleLock();
+                keyboardBack();
+              }}
+              onOriginalProportions={() => {
+                engine.originalProportions();
+                keyboardBack();
+              }}
+              onReplaceIcon={() => {
+                engine.openLibrary('replace');
+              }}
+              onPortal={(action) => {
+                engine.portalAction(action);
+                keyboardBack();
+              }}
+              onDelete={() => {
+                engine.removeSelected();
+                keyboardBack();
+              }}
+              onOrder={(command) => {
+                engine.stack(command);
+                keyboardBack();
+              }}
+              orderable={engine.stackable}
+              onGroup={(action) => {
+                if (action === 'group') {
+                  engine.group();
+                } else {
+                  engine.ungroup();
+                }
+
+                keyboardBack();
+              }}
+              onDone={engine.focus}
+            />
+          )}
+          {engine && shell && active !== 'context' && (
+            <CommandItems
+              tab={active}
+              tool={shell.tool}
+              library={shell.library !== 'closed'}
+              hasSelection={shell.hasSelection}
+              onTool={(tool) => {
                 engine.closeLibrary();
+                engine.setTool(tool);
                 engine.focus();
-              }
-            }}
+              }}
+              onAction={run}
+            />
+          )}
+        </Ribbon>
+      )}
+      <div className="board-body">
+        {!hidden && (
+          <NotebookLists
+            sections={SECTIONS}
+            pages={[{ id: 1, title: shell?.title ?? '', depth: 0 }]}
+            section={1}
+            page={1}
           />
+        )}
+        <div className="board-area">
+          <div ref={host} className="board-host" data-testid="board-host" />
+          {engine && shell && !hidden && (
+            <PageHeader
+              title={shell.title}
+              onRename={engine.rename}
+              path={shell.path}
+              onGo={(space) => {
+                engine.goTo(space);
+                engine.focus();
+              }}
+            />
+          )}
           {/* The icon library (docs/specs/icon-library.md): a pick placed at the view's centre,
               the card then closed, or replacing the icon selected */}
-          {shell.library !== 'closed' && (
+          {engine && shell && !hidden && shell.library !== 'closed' && (
             <IconLibrary
               title={shell.library === 'replace' ? 'Replace icon' : 'Icon library'}
               verb={shell.library === 'replace' ? 'Replace' : 'Place'}
@@ -231,97 +419,53 @@ function ShellOverBoard({ engine }: { engine: BoardEngine }): ReactElement {
               }}
             />
           )}
-        </>
-      )}
-      {inspector && !shell.uiHidden && (
-        <Inspector
-          state={inspector}
-          onEdit={(property, value) => {
-            engine.edit(property, value);
-            keyboardBack();
-          }}
-          onDuplicate={() => {
-            engine.duplicate();
-            keyboardBack();
-          }}
-          onLock={() => {
-            engine.toggleLock();
-            keyboardBack();
-          }}
-          onOriginalProportions={() => {
-            engine.originalProportions();
-            keyboardBack();
-          }}
-          onReplaceIcon={() => {
-            engine.openLibrary('replace');
-          }}
-          onPortal={(action) => {
-            engine.portalAction(action);
-            keyboardBack();
-          }}
-          onDelete={() => {
-            engine.removeSelected();
-            keyboardBack();
-          }}
-          onOrder={(command) => {
-            engine.stack(command);
-            keyboardBack();
-          }}
-          orderable={engine.stackable}
-          onGroup={(action) => {
-            if (action === 'group') {
-              engine.group();
-            } else {
-              engine.ungroup();
-            }
-
-            keyboardBack();
-          }}
-          onDone={engine.focus}
-        />
-      )}
-      <ZoomMenu
-        zoom={shell.zoom}
-        hand={shell.tool === 'hand'}
-        hasSelection={shell.hasSelection}
-        uiHidden={shell.uiHidden}
-        onStep={(direction) => {
-          engine.zoomBy(direction > 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
-        }}
-        onZoomTo={engine.zoomTo}
-        onHand={() => {
-          engine.setTool(shell.tool === 'hand' ? 'select' : 'hand');
-        }}
-        onFitAll={engine.fitAll}
-        onFitSelection={engine.zoomToSelection}
-        onToggleUi={() => {
-          engine.setUiHidden(!shell.uiHidden);
-        }}
-        onDone={engine.focus}
-      />
-      {/* Part of the board the page cannot read: said, rather than left blurred */}
-      {shell.unreadable && (
-        <div className="board-banner" role="alert">
-          <span>
-            Part of the board could not be read. Reload the page; if it stays, the app and the
-            server are not the same version.
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              window.location.reload();
-            }}
-          >
-            Reload
-          </button>
+          {engine && shell && (
+            <ZoomMenu
+              zoom={shell.zoom}
+              hand={shell.tool === 'hand'}
+              hasSelection={shell.hasSelection}
+              uiHidden={shell.uiHidden}
+              onStep={(direction) => {
+                engine.zoomBy(direction > 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
+              }}
+              onZoomTo={engine.zoomTo}
+              onHand={() => {
+                engine.setTool(shell.tool === 'hand' ? 'select' : 'hand');
+              }}
+              onFitAll={engine.fitAll}
+              onFitSelection={engine.zoomToSelection}
+              onToggleUi={() => {
+                engine.setUiHidden(!shell.uiHidden);
+              }}
+              onDone={engine.focus}
+            />
+          )}
+          {/* Part of the board the page cannot read: said, rather than left blurred */}
+          {shell?.unreadable && (
+            <div className="board-banner" role="alert">
+              <span>
+                Part of the board could not be read. Reload the page; if it stays, the app and the
+                server are not the same version.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  window.location.reload();
+                }}
+              >
+                Reload
+              </button>
+            </div>
+          )}
+          {shell?.empty && !hidden && (
+            <p className="empty-hint">
+              The board is empty. Choose Rectangle (R) to draw a first brick.
+            </p>
+          )}
+          {children}
         </div>
-      )}
-      {shell.empty && !shell.uiHidden && (
-        <p className="empty-hint">
-          The board is empty. Choose Rectangle (R) to draw a first brick.
-        </p>
-      )}
-    </>
+      </div>
+    </main>
   );
 }
 

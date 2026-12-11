@@ -1,60 +1,41 @@
-// The title card (docs/specs/interface-shell.md, Key functionality 1, 7 and 8): floating at the
-// window's top left, the logo, the board's title, editable, and the saving's state.
+// The page's header (docs/specs/notebook.md, Key functionality 6): its title at the page's top
+// left, over the board, underlined as OneNote's, renamed in place. Below it, while the view is in
+// a portal, the levels it went through (docs/specs/portals.md), until page cards replace portals.
 import { useState, type KeyboardEvent, type ReactElement } from 'react';
 import { MAX_TITLE_LENGTH } from '@applied/contracts/title';
-import type { SaveState } from '../board/shell-store.js';
-import { LogoIcon } from './icons.js';
-
-/** What the saving's state says. */
-export const SAVE_LABELS: Record<SaveState, string> = {
-  saved: 'Saved',
-  saving: 'Saving…',
-  offline: 'Offline',
-  failed: 'Changes not saved',
-};
+import type { Crumb } from '../board/shell-store.js';
+import { Crumbs } from './crumbs.js';
 
 /**
- * TitleCard
+ * PageHeader
  *
- * Args:    title: the board's; onRename: saves a new title (rejects when refused); save: the
- *          saving's state; ready: whether the board is shown (the title and the state wait for it)
- * Returns: the card
+ * Args:    title: the page's; onRename: saves a new one (rejects when refused); path: the portals
+ *          the view is in; onGo: goes back to a level (0, the page)
+ * Returns: the header
  */
-export function TitleCard({
+export function PageHeader({
   title,
   onRename,
-  save,
-  ready,
+  path,
+  onGo,
 }: {
   title: string;
   onRename: (title: string) => Promise<void>;
-  save: SaveState;
-  ready: boolean;
+  path: Crumb[];
+  onGo: (space: number) => void;
 }): ReactElement {
   return (
-    <header className="title-card">
-      <div className="title-card-logo" aria-hidden="true">
-        <LogoIcon />
-      </div>
-      {ready && (
-        <>
-          <BoardTitle title={title} onRename={onRename} />
-          <p
-            className={`save-state${save === 'failed' ? ' save-state-failed' : ''}`}
-            aria-live="polite"
-          >
-            {SAVE_LABELS[save]}
-          </p>
-        </>
-      )}
-    </header>
+    <div className="page-header">
+      <BoardTitle title={title} onRename={onRename} />
+      <Crumbs path={path} onGo={onGo} />
+    </div>
   );
 }
 
 /**
  * BoardTitle
  *
- * Args:    title: the board's; onRename: saves a new one
+ * Args:    title: the page's; onRename: saves a new one
  * Returns: the title, a button; pressed, a field of the same size, all of it selected: Enter or
  * leaving it saves (trimmed; an empty title gives back the one before), Escape gives back the one
  * before
@@ -122,7 +103,7 @@ export function BoardTitle({
           setDraft(title);
         }}
       >
-        {title}
+        {title === '' ? 'Untitled page' : title}
       </button>
     </h1>
   );

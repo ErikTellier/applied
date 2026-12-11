@@ -31,6 +31,7 @@ import {
   remove,
   type Hooks,
 } from '../support/test-bricks.js';
+import { expectTool, section } from '../support/ribbon.js';
 
 // The colour Red, its index in BRICK_COLORS
 const RED = 6;
@@ -98,10 +99,7 @@ test('draws a diamond of 200 × 120 with D by a click, kept after a reload', asy
 
   try {
     await page.keyboard.press('d');
-    await expect(page.getByRole('button', { name: 'Diamond (D)' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    await expectTool(page, 'Diamond (D)');
     const click = onScreen(screen, corner.x, corner.y);
     await page.mouse.click(click.x, click.y);
     await page.keyboard.type(text);
@@ -181,7 +179,7 @@ test('anchors an arrow to its corner; the inspector colours both and changes its
     await page.mouse.click(line.x, line.y + 3);
     await page.keyboard.up('Shift');
     await expect.poll(async () => (await selected(page)).length).toBe(2);
-    const colours = page.getByRole('group', { name: 'Colours' });
+    const colours = (await section(page, 'Colour')).getByRole('group', { name: 'Colours' });
     await expect(colours.getByRole('button', { name: 'Colour Ink' })).toHaveAttribute(
       'aria-pressed',
       'true',
