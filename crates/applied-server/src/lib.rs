@@ -18,3 +18,4 @@ pub mod rebake;
 pub mod seed;
 pub mod site;
 pub mod store;
+pub mod thumbs;

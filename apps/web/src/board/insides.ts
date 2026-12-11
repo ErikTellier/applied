@@ -1,10 +1,11 @@
-// Frames' insides (docs/specs/insides.md): a compact frame's contents live in a region of their
-// own, far out on the same plane (board.brick.ts, insideOrigin), and are drawn shrunk into the
-// frame's box. This file holds the pure part: the table of the frames that have an inside, the
-// mapping between a frame's box and its region, the view moved into a region or out of it as the
-// zoom crosses a frame (the continuous fractal of the prototype), and the fade of an inside as its
-// frame grows on the screen. Keeping the regions on the plane is what lets every tool, the chunks
-// and the hit test work inside a frame unchanged: only the camera and the drawing know of them.
+// Portals (docs/specs/portals.md): a frame made into a diagram keeps its contents in a region of
+// their own, far out on the same plane (board.brick.ts, insideOrigin), shown on its board as a
+// thumbnail, and opened as a board of its own. This file holds the pure part: the table of the
+// portals the page knows, where a portal's thumbnail lies in its box, the camera on each side of
+// the swap between a level and the portal opened in it (so that nothing moves at the swap), the
+// view kept within its level, and the path of a level. Keeping the regions on the plane is what
+// lets every tool, the chunks and the hit test work inside a portal unchanged: only the camera
+// and the drawing know of them.
 import {
   insideAt,
   insideOrigin,
@@ -13,39 +14,33 @@ import {
   MAX_BRICK_SIDE,
 } from '@applied/contracts/brick';
 import { BOARD_EXTENT } from '@applied/contracts/change';
-import type { Point, View, Viewport } from './camera.js';
+import type { PortalPlace } from '../api/client.js';
+import type { View, Viewport } from './camera.js';
 import type { Rect } from './rect.js';
 
 /**
- * The width a frame has on the screen, in CSS pixels, from which its inside starts to show, and
- * the one from which it shows whole (the prototype's 230 and 420).
+ * The share of a portal's smaller side kept free around its thumbnail. The server fits the
+ * thumbnails of the portals inside a thumbnail by the same rule (thumbs.rs, thumb_rect).
  */
-export const INSIDE_OPEN_LO = 230;
-export const INSIDE_OPEN_HI = 420;
+export const THUMB_MARGIN = 0.08;
 
-/**
- * The view enters a frame's inside once the frame is this many screens wide and covers the
- * centre, and leaves it once the frame is narrower than LEAVE_SCREENS of the screen. The gap
- * between the two keeps the view from going in and out at the same zoom.
- */
-export const ENTER_SCREENS = 1.5;
-export const LEAVE_SCREENS = 0.4;
-
-/** The most insides drawn in one frame: the largest on the screen first. */
-export const MAX_INSIDES_DRAWN = 32;
+/** Below this width on the screen, in CSS pixels, a portal shows its fill alone. */
+export const THUMB_MIN_PX = 24;
 
 /**
  * InsideEntry
  *
- * Usage:  a frame that has an inside, as the page holds it now.
+ * Usage:  a portal, as the page holds it now.
  * Fields:
  *   - id:                   its inside's id (its region, insideOrigin)
- *   - key:                  the frame's key in the live layer
- *   - x, y, width, height:  the frame's box, in the units of the space holding it
- *   - scale:                how many units outside one unit of its inside is
+ *   - key:                  the frame's key in the live layer, '' when only the description has it
+ *   - x, y, width, height:  the frame's box, in the units of the level holding it
  *   - title:                the frame's title
  *   - fill:                 the frame's fill, an index in BRICK_FILLS
  *   - parent:               the inside holding the frame, 0 for the board
+ *   - count:                the objects it holds, all levels below counted (0 until baked)
+ *   - bounds:               its contents' bounds in its region, undefined when empty or not baked
+ *   - thumb:                its thumbnail's revision and size, undefined until baked
  */
 export interface InsideEntry {
   id: number;
@@ -54,21 +49,23 @@ export interface InsideEntry {
   y: number;
   width: number;
   height: number;
-  scale: number;
   title: string;
   fill: number;
   parent: number;
+  count: number;
+  bounds: Rect | undefined;
+  thumb: { rev: number; width: number; height: number } | undefined;
 }
 
 /**
  * InsideFrame
  *
- * Usage:  what the table is built from: a frame with an inside, read from the live layer.
+ * Usage:  a portal's frame as the live layer holds it: its box, title and fill as they are now,
+ *         which win over the description's (a frame moved or renamed since the last bake).
  */
 export interface InsideFrame {
   key: string;
   inside: number;
-  scale: number;
   x: number;
   y: number;
   width: number;
@@ -80,8 +77,8 @@ export interface InsideFrame {
 /**
  * InsideTable
  *
- * Usage:  the frames with an inside the page holds, by inside id and by the space holding them;
- *         built again whenever the bricks the page holds change.
+ * Usage:  the portals the page knows, by inside id and by the level holding them; built again
+ *         when the description or the frames the page holds change.
  */
 export class InsideTable {
   private readonly byId = new Map<number, InsideEntry>();
@@ -90,193 +87,229 @@ export class InsideTable {
   /**
    * rebuild
    *
-   * Args:    frames: every frame with an inside the page holds
-   * Purpose: the table made again from them; two frames claiming one inside (a copy not yet
-   *          given its own) keep the first
+   * Args:    portals: those the description lists; frames: the portals' frames the live layer
+   *          holds, as they are now
+   * Purpose: the table made again: each portal the description lists, its box, title and fill
+   *          taken from the live layer when it holds its frame; a portal made since the last bake
+   *          from the live layer alone. Two frames claiming one inside (a copy not yet given its
+   *          own) keep the first
    */
-  rebuild(frames: Iterable<InsideFrame>): void {
+  rebuild(portals: readonly PortalPlace[], frames: Iterable<InsideFrame>): void {
     this.byId.clear();
     this.byParent.clear();
+    const live = new Map<number, InsideFrame>();
 
     for (const frame of frames) {
-      if (frame.inside <= 0 || this.byId.has(frame.inside)) {
-        continue;
+      if (frame.inside > 0 && !live.has(frame.inside)) {
+        live.set(frame.inside, frame);
       }
+    }
 
-      const entry: InsideEntry = {
+    for (const portal of portals) {
+      const frame = live.get(portal.inside);
+      live.delete(portal.inside);
+      this.add({
+        id: portal.inside,
+        key: frame?.key ?? '',
+        x: frame?.x ?? portal.x,
+        y: frame?.y ?? portal.y,
+        width: frame?.width ?? portal.width,
+        height: frame?.height ?? portal.height,
+        title: frame?.title ?? portal.title,
+        fill: frame?.fill ?? portal.fill,
+        parent: frame ? insideAt(frame.x, frame.y) : portal.parent,
+        count: portal.count,
+        bounds: portal.bounds ?? undefined,
+        thumb: portal.thumb ?? undefined,
+      });
+    }
+
+    for (const frame of live.values()) {
+      this.add({
         id: frame.inside,
         key: frame.key,
         x: frame.x,
         y: frame.y,
         width: frame.width,
         height: frame.height,
-        scale: frame.scale,
         title: frame.title,
         fill: frame.fill,
         parent: insideAt(frame.x, frame.y),
-      };
-      this.byId.set(entry.id, entry);
-      const siblings = this.byParent.get(entry.parent);
-
-      if (siblings) {
-        siblings.push(entry);
-      } else {
-        this.byParent.set(entry.parent, [entry]);
-      }
+        count: 0,
+        bounds: undefined,
+        thumb: undefined,
+      });
     }
   }
 
-  /** The frame of an inside, undefined when the page does not hold it. */
+  private add(entry: InsideEntry): void {
+    if (this.byId.has(entry.id)) {
+      return;
+    }
+
+    this.byId.set(entry.id, entry);
+    const siblings = this.byParent.get(entry.parent);
+
+    if (siblings) {
+      siblings.push(entry);
+    } else {
+      this.byParent.set(entry.parent, [entry]);
+    }
+  }
+
+  /** The portal of an inside, undefined when the page does not know it. */
   get(id: number): InsideEntry | undefined {
     return this.byId.get(id);
   }
 
-  /** The frames with an inside lying in a space (0, the board). */
-  within(space: number): readonly InsideEntry[] {
-    return this.byParent.get(space) ?? [];
+  /** The portals lying in a level (0, the board). */
+  within(level: number): readonly InsideEntry[] {
+    return this.byParent.get(level) ?? [];
   }
 
-  /** How many frames have an inside. */
+  /** How many portals the page knows. */
   get size(): number {
     return this.byId.size;
   }
 
-  /** Every frame with an inside. */
+  /** Every portal. */
   all(): IterableIterator<InsideEntry> {
     return this.byId.values();
   }
 }
 
 /**
- * toInside, toOutside
+ * contentsOf
  *
- * Args:    entry: a frame with an inside; point: in the space holding the frame, or in its inside
- * Returns: the same point in the other space
+ * Args:    entry: a portal
+ * Returns: the rectangle of its region its thumbnail shows: its contents' bounds, or, while it is
+ *          empty or not baked, a rectangle of its box's size at its region's origin (where Ctrl+Alt+F
+ *          puts what it holds)
  */
-export function toInside(entry: InsideEntry, point: Point): Point {
-  const origin = insideOrigin(entry.id);
+export function contentsOf(entry: InsideEntry): Rect {
+  if (
+    entry.bounds &&
+    entry.bounds.maxX > entry.bounds.minX &&
+    entry.bounds.maxY > entry.bounds.minY
+  ) {
+    return entry.bounds;
+  }
 
-  return {
-    x: origin.x + (point.x - entry.x) / entry.scale,
-    y: origin.y + (point.y - entry.y) / entry.scale,
-  };
-}
-
-export function toOutside(entry: InsideEntry, point: Point): Point {
-  const origin = insideOrigin(entry.id);
-
-  return {
-    x: entry.x + (point.x - origin.x) * entry.scale,
-    y: entry.y + (point.y - origin.y) * entry.scale,
-  };
-}
-
-/**
- * insideRect
- *
- * Args:    entry: a frame with an inside
- * Returns: the rectangle of its inside that its box shows, in the inside's units
- */
-export function insideRect(entry: InsideEntry): Rect {
   const origin = insideOrigin(entry.id);
 
   return {
     minX: origin.x,
     minY: origin.y,
-    maxX: origin.x + entry.width / entry.scale,
-    maxY: origin.y + entry.height / entry.scale,
+    maxX: origin.x + Math.max(entry.width, 1),
+    maxY: origin.y + Math.max(entry.height, 1),
   };
 }
 
 /**
- * viewInside, viewOutside
+ * thumbRect
  *
- * Args:    view: in the space holding the frame, or in its inside; entry: the frame
- * Returns: the same view in the other space: every point drawn where it was
+ * Args:    box: a portal's box, in its level's units; contents: the rectangle of its region shown
+ * Returns: where the thumbnail lies in the box: the contents' ratio kept, as large as fits once
+ *          THUMB_MARGIN of the box's smaller side is kept free all around, centred
  */
-export function viewInside(view: View, entry: InsideEntry): View {
-  const centre = toInside(entry, { x: view.centerX, y: view.centerY });
-  return { centerX: centre.x, centerY: centre.y, scale: view.scale * entry.scale };
+export function thumbRect(
+  box: { x: number; y: number; width: number; height: number },
+  contents: Rect,
+): Rect {
+  const margin = Math.min(box.width, box.height) * THUMB_MARGIN;
+  const roomX = Math.max(box.width - 2 * margin, 1e-6);
+  const roomY = Math.max(box.height - 2 * margin, 1e-6);
+  const width = Math.max(contents.maxX - contents.minX, 1e-6);
+  const height = Math.max(contents.maxY - contents.minY, 1e-6);
+  const scale = Math.min(roomX / width, roomY / height);
+  const minX = box.x + margin + (roomX - width * scale) / 2;
+  const minY = box.y + margin + (roomY - height * scale) / 2;
+
+  return { minX, minY, maxX: minX + width * scale, maxY: minY + height * scale };
 }
 
-export function viewOutside(view: View, entry: InsideEntry): View {
-  const centre = toOutside(entry, { x: view.centerX, y: view.centerY });
-  return { centerX: centre.x, centerY: centre.y, scale: view.scale / entry.scale };
+/**
+ * openView, closeView
+ *
+ * Args:    view: in the level holding the portal, or in its inside; entry: the portal
+ * Returns: the same picture in the other level: the portal's contents laid exactly where its
+ *          thumbnail lies, so that nothing moves when the view swaps from one to the other
+ */
+export function openView(view: View, entry: InsideEntry): View {
+  const contents = contentsOf(entry);
+  const thumb = thumbRect(entry, contents);
+  const k = (contents.maxX - contents.minX) / (thumb.maxX - thumb.minX);
+
+  return {
+    centerX: contents.minX + (view.centerX - thumb.minX) * k,
+    centerY: contents.minY + (view.centerY - thumb.minY) * k,
+    scale: view.scale / k,
+  };
+}
+
+export function closeView(view: View, entry: InsideEntry): View {
+  const contents = contentsOf(entry);
+  const thumb = thumbRect(entry, contents);
+  const k = (contents.maxX - contents.minX) / (thumb.maxX - thumb.minX);
+
+  return {
+    centerX: thumb.minX + (view.centerX - contents.minX) / k,
+    centerY: thumb.minY + (view.centerY - contents.minY) / k,
+    scale: view.scale * k,
+  };
 }
 
 /**
  * spaceOf
  *
  * Args:    view: a view
- * Returns: the space it looks at: the inside holding its centre, 0 for the board
+ * Returns: the level it looks at: the inside holding its centre, 0 for the board
  */
 export function spaceOf(view: View): number {
   return insideAt(view.centerX, view.centerY);
 }
 
 /**
- * reanchor
+ * levelRect
  *
- * Args:    view, viewport: the view asked for; table: the frames with an inside
- * Returns: the same picture, the view moved into the inside of the frame it zooms through, or
- *          out of the one it zoomed out of, as many levels as it crossed; the view itself when it
- *          crossed none
- * Purpose: the zoom never meets a bottom, and the scale stays within its usual range at every
- *          depth, so the positions keep their precision (docs/specs/insides.md, item 5)
+ * Args:    level: an inside's id, 0 for the board
+ * Returns: where the view's centre may go in it: the board within BOARD_EXTENT, or the inside's
+ *          region
  */
-export function reanchor(view: View, viewport: Viewport, table: InsideTable): View {
-  let next = view;
-
-  // A few levels at most can be crossed by one step of the wheel; the bound guards a cycle
-  for (let step = 0; step < 64; step += 1) {
-    const space = spaceOf(next);
-    const own = space === 0 ? undefined : table.get(space);
-
-    if (own && (own.width / own.scale) * next.scale < viewport.width * LEAVE_SCREENS) {
-      next = viewOutside(next, own);
-      continue;
-    }
-
-    const entered = table
-      .within(space)
-      .find(
-        (entry) =>
-          entry.width * next.scale > viewport.width * ENTER_SCREENS &&
-          next.centerX >= entry.x &&
-          next.centerX <= entry.x + entry.width &&
-          next.centerY >= entry.y &&
-          next.centerY <= entry.y + entry.height,
-      );
-
-    if (entered) {
-      next = viewInside(next, entered);
-      continue;
-    }
-
-    break;
+export function levelRect(level: number): Rect {
+  if (level === 0) {
+    return { minX: -BOARD_EXTENT, minY: -BOARD_EXTENT, maxX: BOARD_EXTENT, maxY: BOARD_EXTENT };
   }
 
-  return next;
+  const origin = insideOrigin(level);
+  const minX = origin.x - INSIDE_PAD;
+  const minY = origin.y - INSIDE_PAD;
+  return { minX, minY, maxX: minX + INSIDE_SIDE, maxY: minY + INSIDE_SIDE };
 }
 
 /**
- * insideFade
+ * keepInLevel
  *
- * Args:    width: a frame's width on the screen, in CSS pixels
- * Returns: how much of its inside shows, from 0 (its summary alone) to 1 (its inside whole),
- *          eased between INSIDE_OPEN_LO and INSIDE_OPEN_HI
+ * Args:    view: a view asked for; level: the level the view is in
+ * Returns: the view, its centre kept within the level (levelRect): a pan never slides into
+ *          another inside's region, nor out of one onto the board
  */
-export function insideFade(width: number): number {
-  const t = Math.min(1, Math.max(0, (width - INSIDE_OPEN_LO) / (INSIDE_OPEN_HI - INSIDE_OPEN_LO)));
-  return t * t * (3 - 2 * t);
+export function keepInLevel(view: View, level: number): View {
+  const rect = levelRect(level);
+  const centerX = Math.min(Math.max(view.centerX, rect.minX), rect.maxX - 1);
+  const centerY = Math.min(Math.max(view.centerY, rect.minY), rect.maxY - 1);
+
+  return centerX === view.centerX && centerY === view.centerY
+    ? view
+    : { centerX, centerY, scale: view.scale };
 }
 
 /**
  * pathTo
  *
- * Args:    space: an inside (0, the board); table: the frames with an inside
- * Returns: the frames from the outermost to it, the board left out; empty for the board, and
- *          cut where the page does not hold a frame
+ * Args:    space: an inside (0, the board); table: the portals
+ * Returns: the portals from the outermost to it, the board left out; empty for the board, and
+ *          cut where the page does not know a portal
  */
 export function pathTo(space: number, table: InsideTable): InsideEntry[] {
   const path: InsideEntry[] = [];
@@ -298,11 +331,11 @@ export function pathTo(space: number, table: InsideTable): InsideEntry[] {
 /**
  * fitInside
  *
- * Args:    entry: a frame with an inside; viewport: the screen; margin: pixels kept around
- * Returns: the view, in its inside's units, showing the frame's box whole, centred
+ * Args:    entry: a portal; viewport: the screen; margin: pixels kept around
+ * Returns: the view, in its inside's units, showing its contents whole, centred
  */
 export function fitInside(entry: InsideEntry, viewport: Viewport, margin: number): View {
-  const rect = insideRect(entry);
+  const rect = contentsOf(entry);
   const width = rect.maxX - rect.minX;
   const height = rect.maxY - rect.minY;
 
@@ -317,178 +350,14 @@ export function fitInside(entry: InsideEntry, viewport: Viewport, margin: number
 }
 
 /**
- * InsidePass
+ * fitBox
  *
- * Usage:  one drawing of the board in a frame: the view it is drawn with, the space it shows, the
- *         screen rectangle it is cut to (none for the outermost), and how much of it shows (its
- *         frame's fade; 1 for the view's own space and those around it).
+ * Args:    entry: a portal; viewport: the screen
+ * Returns: the view, in the level holding it, where its thumbnail fills the screen as its contents
+ *          do in fitInside with no margin: the view a flight into it ends on before the swap
  */
-export interface InsidePass {
-  view: View;
-  space: number;
-  clip: ScreenRect | undefined;
-  fade: number;
-  main: boolean;
-}
-
-/**
- * InsideMark
- *
- * Usage:  what is drawn over a frame whose inside does not show whole: a veil of its fill over
- *         its inside (1 - fade) and the count of what it holds; drawn after pass `after`.
- */
-export interface InsideMark {
-  entry: InsideEntry;
-  rect: ScreenRect;
-  fade: number;
-  after: number;
-}
-
-/**
- * ScreenRect
- *
- * Usage:  a rectangle of the screen, in CSS pixels.
- */
-export interface ScreenRect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-/**
- * planPasses
- *
- * Args:    view, viewport: the view (in the space it looks at); table: the frames with an inside
- * Returns: the drawings of a frame, in the order they are drawn: the two levels around the view's
- *          space when it is an inside (the outermost first), each followed by the insides of its
- *          other frames large enough to show; the view's own; then the insides of its frames, the
- *          deeper after the shallower, MAX_INSIDES_DRAWN at most, the largest first; and the marks
- *          drawn over the frames whose inside does not show whole
- */
-export function planPasses(
-  view: View,
-  viewport: Viewport,
-  table: InsideTable,
-): { passes: InsidePass[]; marks: InsideMark[] } {
-  const passes: InsidePass[] = [];
-  const marks: InsideMark[] = [];
-  const screen: ScreenRect = { x: 0, y: 0, width: viewport.width, height: viewport.height };
-  // The levels around the view's space, from the view's own up
-  const around: { view: View; space: number; through: InsideEntry }[] = [];
-  let level = view;
-  let space = spaceOf(view);
-
-  while (around.length < 2 && space !== 0) {
-    const entry = table.get(space);
-
-    if (!entry) {
-      break;
-    }
-
-    level = viewOutside(level, entry);
-    around.unshift({ view: level, space: entry.parent, through: entry });
-    space = entry.parent;
-  }
-
-  let clip: ScreenRect | undefined;
-  const budget = { left: MAX_INSIDES_DRAWN };
-
-  around.forEach((outer) => {
-    passes.push({ view: outer.view, space: outer.space, clip, fade: 1, main: false });
-    addInsides(passes, marks, outer.view, outer.space, clip ?? screen, viewport, table, budget, [
-      outer.through.id,
-    ]);
-    const next = cut(screenRectOf(outer.through, outer.view, viewport), clip ?? screen);
-    // The level inside is cut to its frame; a frame out of sight leaves nothing to draw
-    clip = next ?? { x: 0, y: 0, width: 0, height: 0 };
-  });
-
-  passes.push({ view, space: spaceOf(view), clip, fade: 1, main: true });
-  addInsides(passes, marks, view, spaceOf(view), clip ?? screen, viewport, table, budget, []);
-
-  return { passes, marks };
-}
-
-// The insides of the frames of a space drawn in a pass, breadth first: each frame large enough
-// on the screen a pass of its own, cut to its box, after it the insides of its frames; a mark
-// over each frame whose inside does not show whole
-function addInsides(
-  passes: InsidePass[],
-  marks: InsideMark[],
-  view: View,
-  space: number,
-  clip: ScreenRect,
-  viewport: Viewport,
-  table: InsideTable,
-  budget: { left: number },
-  skip: number[],
-): void {
-  const queue: { view: View; space: number; clip: ScreenRect; after: number }[] = [
-    { view, space, clip, after: passes.length - 1 },
-  ];
-
-  while (queue.length > 0) {
-    const level = queue.shift();
-
-    if (!level) {
-      break;
-    }
-
-    const shown = table
-      .within(level.space)
-      .filter((entry) => !skip.includes(entry.id))
-      .map((entry) => ({ entry, rect: screenRectOf(entry, level.view, viewport) }))
-      .map(({ entry, rect }) => ({ entry, rect, seen: cut(rect, level.clip) }))
-      .filter(({ seen }) => seen !== undefined)
-      .sort((a, b) => b.rect.width - a.rect.width);
-
-    for (const { entry, rect, seen } of shown) {
-      if (!seen) {
-        continue;
-      }
-
-      const fade = insideFade(rect.width);
-      let after = level.after;
-
-      if (fade > 0 && budget.left > 0) {
-        budget.left -= 1;
-        const inner = viewInside(level.view, entry);
-        passes.push({ view: inner, space: entry.id, clip: seen, fade, main: false });
-        after = passes.length - 1;
-        queue.push({ view: inner, space: entry.id, clip: seen, after });
-      }
-
-      if (fade < 1 || after === level.after) {
-        marks.push({ entry, rect: seen, fade: after === level.after ? 0 : fade, after });
-      }
-    }
-  }
-}
-
-/**
- * screenRectOf
- *
- * Args:    entry: a frame; view: a view of the space holding it; viewport: the screen
- * Returns: the frame's box on the screen
- */
-export function screenRectOf(entry: InsideEntry, view: View, viewport: Viewport): ScreenRect {
-  return {
-    x: (entry.x - view.centerX) * view.scale + viewport.width / 2,
-    y: (entry.y - view.centerY) * view.scale + viewport.height / 2,
-    width: entry.width * view.scale,
-    height: entry.height * view.scale,
-  };
-}
-
-// The part of a screen rectangle inside another, undefined when they do not meet
-function cut(a: ScreenRect, b: ScreenRect): ScreenRect | undefined {
-  const x = Math.max(a.x, b.x);
-  const y = Math.max(a.y, b.y);
-  const right = Math.min(a.x + a.width, b.x + b.width);
-  const bottom = Math.min(a.y + a.height, b.y + b.height);
-
-  return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : undefined;
+export function fitBox(entry: InsideEntry, viewport: Viewport): View {
+  return closeView(fitInside(entry, viewport, 0), entry);
 }
 
 /**
@@ -508,29 +377,138 @@ export interface Extent {
  *
  * Args:    x, y: a point, a brick's corner
  * Returns: where a brick's corner may lie in the level holding the point: the board within
- *          BOARD_EXTENT, or the region of the inside holding it (docs/specs/insides.md), a brick's
- *          side kept clear of the far side; a move or a paste stays in its level
+ *          BOARD_EXTENT, or the region of the inside holding it, a brick's side kept clear of the
+ *          far side; a move or a paste stays in its level
  */
 export function extentAt(x: number, y: number): Extent {
-  const id = insideAt(x, y);
-
-  if (id === 0) {
-    return {
-      minX: -BOARD_EXTENT,
-      minY: -BOARD_EXTENT,
-      maxX: BOARD_EXTENT - MAX_BRICK_SIDE,
-      maxY: BOARD_EXTENT - MAX_BRICK_SIDE,
-    };
-  }
-
-  const origin = insideOrigin(id);
-  const minX = origin.x - INSIDE_PAD;
-  const minY = origin.y - INSIDE_PAD;
+  const rect = levelRect(insideAt(x, y));
 
   return {
-    minX,
-    minY,
-    maxX: minX + INSIDE_SIDE - MAX_BRICK_SIDE,
-    maxY: minY + INSIDE_SIDE - MAX_BRICK_SIDE,
+    minX: rect.minX,
+    minY: rect.minY,
+    maxX: rect.maxX - MAX_BRICK_SIDE,
+    maxY: rect.maxY - MAX_BRICK_SIDE,
   };
 }
+
+/**
+ * A portal is entered by the zoom once its thumbnail fills this share of the screen
+ * (docs/specs/portal-zoom.md): its contents fill as much right after the swap, well above
+ * LEAVE_FILL.
+ */
+export const ENTER_FILL = 0.6;
+
+/** An inside is left by the zoom once its contents fill less than this share of the screen. */
+export const LEAVE_FILL = 0.35;
+
+/** Past this share of the screen, the inside of the portal under the zoom is asked for. */
+export const PREFETCH_FILL = 0.4;
+
+/**
+ * fillOf
+ *
+ * Args:    rect: a rectangle of the level the view is in; view, viewport: the view
+ * Returns: the larger of its shares of the screen's width and of its height
+ */
+export function fillOf(rect: Rect, view: View, viewport: Viewport): number {
+  return Math.max(
+    ((rect.maxX - rect.minX) * view.scale) / Math.max(viewport.width, 1),
+    ((rect.maxY - rect.minY) * view.scale) / Math.max(viewport.height, 1),
+  );
+}
+
+/**
+ * portalUnder
+ *
+ * Args:    table: the portals; level: the level the view is in; view, viewport: the view;
+ *          point: a screen point
+ * Returns: the portal of the level whose box holds the point, the last drawn first; undefined
+ *          for none
+ */
+export function portalUnder(
+  table: InsideTable,
+  level: number,
+  view: View,
+  viewport: Viewport,
+  point: { x: number; y: number },
+): InsideEntry | undefined {
+  const x = view.centerX + (point.x - viewport.width / 2) / view.scale;
+  const y = view.centerY + (point.y - viewport.height / 2) / view.scale;
+  const within = table.within(level);
+
+  for (let i = within.length - 1; i >= 0; i -= 1) {
+    const entry = within[i];
+
+    if (
+      entry &&
+      x >= entry.x &&
+      x <= entry.x + entry.width &&
+      y >= entry.y &&
+      y <= entry.y + entry.height
+    ) {
+      return entry;
+    }
+  }
+
+  return undefined;
+}
+
+/**
+ * Crossing
+ *
+ * Usage:  what a zoom does to the level (zoomCrossing): enter a portal, leave the inside the view
+ *         is in, or nothing.
+ */
+export type Crossing =
+  { kind: 'enter'; entry: InsideEntry } | { kind: 'leave'; entry: InsideEntry } | undefined;
+
+/**
+ * zoomCrossing
+ *
+ * Args:
+ *   - table, level:   the portals, and the level the view is in
+ *   - view, viewport: the view after the zoom
+ *   - point:          the screen point the zoom went toward
+ *   - factor:         the zoom's factor, above 1 zooming in
+ *   - stopped:        whether the level's zoom limits stopped it
+ * Returns: the crossing the zoom makes (docs/specs/portal-zoom.md, items 1 to 3)
+ * Purpose: zooming in on a portal until its thumbnail fills ENTER_FILL of the screen (or the largest
+ *          zoom) enters it; zooming out of an inside until its contents fill less than LEAVE_FILL
+ *          (or the smallest zoom) leaves it. Only a zoom in enters and only a zoom out leaves, so
+ *          the thresholds' gap keeps the view from crossing back and forth
+ */
+export function zoomCrossing(
+  table: InsideTable,
+  level: number,
+  view: View,
+  viewport: Viewport,
+  point: { x: number; y: number },
+  factor: number,
+  stopped: boolean,
+): Crossing {
+  if (factor > 1) {
+    const entry = portalUnder(table, level, view, viewport, point);
+
+    if (
+      entry &&
+      (stopped || fillOf(thumbRect(entry, contentsOf(entry)), view, viewport) >= ENTER_FILL)
+    ) {
+      return { kind: 'enter', entry };
+    }
+
+    return undefined;
+  }
+
+  if (factor < 1 && level !== 0) {
+    const entry = table.get(level);
+
+    if (entry && (stopped || fillOf(contentsOf(entry), view, viewport) < LEAVE_FILL)) {
+      return { kind: 'leave', entry };
+    }
+  }
+
+  return undefined;
+}
+
+/** How long the thumbnail fades out over the contents after a swap in by the zoom. */
+export const ENTER_FADE_MS = 150;

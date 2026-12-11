@@ -17,8 +17,6 @@
 import { MIN_ICON_SIDE, SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE } from '@applied/contracts/brick';
 import {
   MAX_BRICK_SIDE,
-  MAX_INSIDE_SCALE,
-  MIN_INSIDE_SCALE,
   MAX_TEXT_LENGTH,
   MIN_BRICK_SIDE,
   MIN_TEXT_SIDE,
@@ -437,11 +435,6 @@ export class Selection {
   connectSide = -1;
   /** Carries out a quick connect (the engine); without it, no handles. */
   connector: QuickConnector | undefined;
-  /**
-   * Gives a frame an inside (docs/specs/insides.md): its contents moved into a region of their
-   * own, the frame then drawing them; whether it was done. Set by the engine, which reserves ids.
-   */
-  packer: ((key: string) => boolean) | undefined;
   /** Whether the handles may show: the Select tool is on (the engine sets it). */
   connectable = true;
   /** The free text and the arrow a quick connect just made: the text closed empty, both go. */
@@ -892,7 +885,6 @@ export class Selection {
         gesture.lines,
         reach,
         gesture.angle,
-        input.alt === true,
       );
     } else {
       gesture.to = input.board;
@@ -1295,7 +1287,9 @@ export class Selection {
     for (const key of given) {
       const fields = isArrowKey(key) ? undefined : this.editor.fieldsOf(key);
 
-      if (fields?.shape !== SHAPE_FRAME) {
+      // A portal carries nothing on its board: what it holds is in its inside
+      // (docs/specs/portals.md)
+      if (fields?.shape !== SHAPE_FRAME || (fields.inside ?? 0) > 0) {
         continue;
       }
 
@@ -1984,25 +1978,12 @@ export class Selection {
     lines?: SnapLines,
     reach = -1,
     angle = 0,
-    alt = false,
   ): Guide[] {
-    let fields = this.editor.fieldsOf(key);
+    const fields = this.editor.fieldsOf(key);
 
     if (!fields) {
       this.gesture = { kind: 'none' };
       return [];
-    }
-
-    // Alt on a frame's corner scales it with what it holds (docs/specs/insides.md, item 4): its
-    // contents first moved into an inside of their own, then its inside's scale follows its width
-    if (alt && fields.shape === SHAPE_FRAME && handle.length === 2 && angle === 0) {
-      if ((fields.inside ?? 0) === 0 && this.packer?.(key)) {
-        fields = this.editor.fieldsOf(key) ?? fields;
-      }
-
-      if ((fields.inside ?? 0) > 0) {
-        return this.scaleFrame(key, fields, handle, start, dx, dy);
-      }
     }
 
     const free = fields.shape === SHAPE_TEXT;
@@ -2130,32 +2111,6 @@ export class Selection {
     const unit = unitOf(groups, this.scope);
     const members = unit === undefined ? undefined : this.editor.inGroup?.(unit);
     return members && members.length > 0 ? members : [key];
-  }
-
-  // A frame with an inside resized by a corner with Alt: its ratio kept, its inside's scale
-  // multiplied as its width, within MIN_INSIDE_SCALE and MAX_INSIDE_SCALE, so what it holds
-  // keeps its place in it
-  private scaleFrame(
-    key: string,
-    fields: BrickFields,
-    handle: Handle,
-    start: Rect,
-    dx: number,
-    dy: number,
-  ): Guide[] {
-    const next = resized(start, handle, dx, dy, true);
-    const scale = (fields.insideScale ?? 1) * (next.width / fields.width);
-    this.cursor = `${handle}-resize`;
-
-    if (scale < MIN_INSIDE_SCALE || scale > MAX_INSIDE_SCALE) {
-      return [];
-    }
-
-    this.editor.apply([
-      { op: 'update', id: target(key), fields: { ...next, insideScale: scale, handSized: true } },
-    ]);
-    this.changed();
-    return [];
   }
 
   // Where a group's resize starts from: its bricks' rectangles and its arrows, as they are now

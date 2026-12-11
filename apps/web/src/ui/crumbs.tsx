@@ -1,13 +1,13 @@
-// The path of insides the view is in (docs/specs/insides.md, item 6): under the title card, the
-// board then each frame entered, from the outermost; a crumb flies to its level. Hidden on the
-// board itself, where there is no path to show.
+// The path of portals the view is in (docs/specs/portals.md, item 7): under the title card, the
+// board then each portal opened, from the outermost; a crumb goes back up to its level. Hidden on
+// the board itself, where there is no path to show.
 import type { ReactElement } from 'react';
 import type { Crumb } from '../board/shell-store.js';
 
 /**
  * Crumbs
  *
- * Args:    path: the frames entered, from the outermost; onGo: flies to a level (0, the board)
+ * Args:    path: the portals opened, from the outermost; onGo: goes to a level (0, the board)
  * Returns: the path, a button a level but the last; nothing on the board
  */
 export function Crumbs({
@@ -24,7 +24,7 @@ export function Crumbs({
   const levels = [{ id: 0, title: 'Board' }, ...path];
 
   return (
-    <nav className="crumbs" aria-label="Insides">
+    <nav className="crumbs" aria-label="Levels">
       {levels.map((level, i) => (
         <span key={level.id} className="crumb">
           {i > 0 && (

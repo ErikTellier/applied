@@ -17,6 +17,9 @@ import { STROKE_MEDIUM, STROKE_PEN, strokeLook } from '@applied/contracts/stroke
 import { pointsOf } from './stroke-shape.js';
 import type { PageArrow } from './arrows.js';
 
+/** What the inspector's Diagram row asks for (docs/specs/portal-zoom.md, items 7 to 9). */
+export type PortalAction = 'make' | 'open' | 'unpack';
+
 /** A property's value shared by every brick selected, or `mixed` when they differ. */
 export type Common<T> = T | 'mixed';
 
@@ -47,6 +50,8 @@ export type Common<T> = T | 'mixed';
  *                (docs/specs/icon-library.md: its own sections then)
  *   - angle:     the common angle of the bricks other than frames, in turns, or 'mixed'
  *                (docs/specs/rotation.md: the Angle row hidden when every brick is a frame)
+ *   - portal:    the inside of the one portal selected alone, 0 otherwise: Open and Unpack in
+ *                place of Make diagram (docs/specs/portal-zoom.md, items 7 to 9)
  */
 export interface InspectorState {
   count: number;
@@ -69,6 +74,9 @@ export interface InspectorState {
   images: boolean;
   image: string | undefined;
   icons: boolean;
+  portal: number;
+  /** Why the portal selected cannot be unpacked, undefined when it can (docs/specs/portal-zoom.md, item 9). */
+  unpackRefused?: string | undefined;
 }
 
 // The value every one has, or 'mixed'
@@ -114,6 +122,7 @@ export function inspectorStateOf(
     images: bricks.every((brick) => brick.shape === SHAPE_IMAGE),
     image: bricks.length === 1 && bricks[0]?.shape === SHAPE_IMAGE ? bricks[0].image : undefined,
     icons: bricks.every((brick) => brick.shape === SHAPE_ICON),
+    portal: bricks.length === 1 && bricks[0]?.shape === SHAPE_FRAME ? (bricks[0].inside ?? 0) : 0,
   };
 }
 

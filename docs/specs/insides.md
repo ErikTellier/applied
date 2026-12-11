@@ -1,6 +1,7 @@
 # Insides: a frame holds a diagram of its own, revealed by zooming
 
-- **Status:** Built (the engine; what is left in TODO.md)
+- **Status:** Replaced by the portals (`docs/specs/portals.md`, 2026-12-11): the storage of the
+  insides stays, their drawing by zoom is gone
 - **Depends on:**
   - frames (`docs/specs/frames.md`, done): the frame is the one object with an inside; every other
     brick stays as it is;

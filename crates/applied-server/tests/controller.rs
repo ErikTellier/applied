@@ -146,14 +146,17 @@ fn describes_the_board_version_count_bounds_its_chunks_row_by_row() {
                 "preview",
                 "live",
                 "arrows",
-                "liveArrows"
+                "liveArrows",
+                "portals"
             ]
         );
+        // No frame has an inside: no portal (docs/specs/portals.md)
+        assert_eq!(body["portals"], json!([]));
 
-        // Its ETag names the state: version.seq.baked.preview.title
+        // Its ETag names the state: version.seq.baked.preview.title.thumbnail
         assert_eq!(
             answer.header("etag"),
-            Some(format!("\"{version}.0.0.0.0\"").as_str())
+            Some(format!("\"{version}.0.0.0.0.0\"").as_str())
         );
     });
 }

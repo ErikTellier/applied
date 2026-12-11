@@ -2,7 +2,9 @@
 // timed it: the chunks a second after a batch, then at most every two seconds while batches come;
 // the preview after a bake of the chunks, at most every ten seconds; a bake at start, for what
 // the last run left unbaked. One task runs the bakes in turn, so a chunk bake and a preview bake
-// never overlap (the preview's dirty tiles stay right).
+// never overlap (the preview's dirty tiles stay right). The portals' thumbnails (thumbs.rs,
+// docs/specs/portals.md) follow each bake that baked chunks, without the preview's gap: a
+// thumbnail is small, and a change inside a portal must show within a second of its bake.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -12,6 +14,7 @@ use tokio::sync::Notify;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::rebake::{bake_changes, bake_preview_again};
+use crate::thumbs::bake_thumbs;
 
 /// The baker's delays.
 pub const AFTER_BATCH: Duration = Duration::from_millis(1_000);
@@ -53,6 +56,8 @@ async fn run(reader: Connection, writer: Arc<Mutex<Connection>>, notify: Arc<Not
     let mut last_preview: Option<Instant> = None;
     let mut chunks_due: Option<Instant> = Some(Instant::now());
     let mut preview_due: Option<Instant> = None;
+    // The thumbnails are baked once at start, for what the last run left unbaked
+    let mut thumbs_due = true;
 
     loop {
         let next = match (chunks_due, preview_due) {
@@ -85,13 +90,40 @@ async fn run(reader: Connection, writer: Arc<Mutex<Connection>>, notify: Arc<Not
 
         if chunks_due.is_some_and(|at| at <= now) {
             chunks_due = None;
-            let (reader, writer) = (reader.clone(), writer.clone());
+            let (chunk_reader, chunk_writer) = (reader.clone(), writer.clone());
             let baked = tokio::task::spawn_blocking(move || {
-                let mut reader = reader.lock().map_err(|_| "The baker's lock is poisoned.")?;
-                bake_changes(&mut reader, &writer)
+                let mut reader = chunk_reader
+                    .lock()
+                    .map_err(|_| "The baker's lock is poisoned.")?;
+                bake_changes(&mut reader, &chunk_writer)
             })
             .await;
             last_bake = Some(Instant::now());
+
+            if let Ok(Ok(Some(baked))) = &baked {
+                thumbs_due |= baked.chunks > 0;
+            }
+
+            if thumbs_due && matches!(baked, Ok(Ok(Some(_)))) {
+                let (reader, writer) = (reader.clone(), writer.clone());
+                let thumbs = tokio::task::spawn_blocking(move || {
+                    let mut reader = reader.lock().map_err(|_| "The baker's lock is poisoned.")?;
+                    bake_thumbs(&mut reader, &writer)
+                })
+                .await;
+
+                match thumbs {
+                    Ok(Ok(_)) => thumbs_due = false,
+                    // Tried again with the next bake, a second later at the latest
+                    Ok(Err(error)) => {
+                        eprintln!("applied-server: baking the thumbnails failed: {error}");
+                        chunks_due.get_or_insert_with(|| Instant::now() + AFTER_BATCH);
+                    }
+                    Err(error) => {
+                        eprintln!("applied-server: baking the thumbnails failed: {error}")
+                    }
+                }
+            }
 
             match baked {
                 Ok(Ok(Some(baked))) => {

@@ -12,7 +12,6 @@ import {
   isIconName,
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
-  MIN_INSIDE_SCALE,
   ORDER_TOP,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
@@ -32,10 +31,12 @@ import { keyOf } from './live-layer.js';
 import { BoardRenderer, boundsOf, type RenderStats } from './board-renderer.js';
 import {
   fitRect,
+  MAX_SCALE,
   fitView,
   openingView,
   pan,
   screenToBoard,
+  visibleRect,
   zoomAt,
   zoomLimits,
   type Point,
@@ -43,7 +44,23 @@ import {
   type Viewport,
   type ZoomLimits,
 } from './camera.js';
-import { fitInside, pathTo, reanchor, spaceOf, viewInside, viewOutside } from './insides.js';
+import {
+  closeView,
+  contentsOf,
+  fitBox,
+  fitInside,
+  keepInLevel,
+  LEAVE_FILL,
+  levelRect,
+  openView,
+  pathTo,
+  portalUnder,
+  thumbRect,
+  PREFETCH_FILL,
+  fillOf,
+  zoomCrossing,
+  type InsideEntry,
+} from './insides.js';
 import {
   arrowInspectorEdits,
   duplicateArrows,
@@ -68,6 +85,7 @@ import {
   uploadImage,
 } from './images.js';
 import { MAX_SELECTED } from './hit-test.js';
+import type { Rect } from './rect.js';
 import type { History } from './history.js';
 import {
   InspectorStore,
@@ -75,6 +93,7 @@ import {
   groupSummary,
   inspectorStateOf,
   type GroupingState,
+  type PortalAction,
 } from './inspector-state.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
 import {
@@ -102,9 +121,14 @@ const SELECTION_MAX_SCALE = 4;
 
 // The room left around the selection by a frame drawn around it, in board units
 const FRAME_AROUND_MARGIN = 40;
+// How long Unpack waits for a portal's contents to load (docs/specs/portal-zoom.md, item 9)
+const UNPACK_WAIT_MS = 10_000;
 
-// How long a flight to a level of insides takes, in ms (docs/specs/insides.md, item 6)
-const FLIGHT_MS = 450;
+// How long a flight into a portal or out of it takes, in ms (docs/specs/portals.md, item 5)
+const FLIGHT_MS = 250;
+
+// The badge's corner of a portal, in screen pixels: a click there opens it (docs/specs/portals.md)
+const BADGE_PX = { width: 48, height: 22 };
 
 // The tools' shortcuts (letters, any case, without Ctrl)
 const TOOL_KEYS: Record<string, Tool> = {
@@ -179,10 +203,12 @@ const drawsArrows = (tool: Tool): boolean => tool === 'arrow' || tool === 'line'
 export interface BoardEngine {
   readonly view: View;
   /**
-   * The view flown to a level (docs/specs/insides.md): an inside, its frame's box filling the
-   * screen, or the board (0), whole.
+   * The view taken to a level (docs/specs/portals.md): into a portal opened from the level the
+   * view is in, out to a level above, or straight to any other; the board is 0.
    */
   goTo: (space: number) => void;
+  /** The level the view is in: 0 for the board, else the inside of the portal opened. */
+  readonly level: number;
   readonly stats: RenderStats;
   readonly editor: BoardEditor;
   readonly selection: Selection;
@@ -229,6 +255,8 @@ export interface BoardEngine {
   placeIcon: (name: string, point?: Point) => void;
   /** The icon selected given another name. */
   replaceIcon: (name: string) => void;
+  /** The inspector's Make diagram, Open and Unpack (docs/specs/portal-zoom.md, items 7 to 9). */
+  portalAction: (action: PortalAction) => void;
   focus: () => void;
   stop: () => void;
 }
@@ -249,7 +277,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   const onResize = (viewport: Viewport): void => {
     // The view keeps its centre and its zoom, within the limits of the new size
-    limits = zoomLimits(boundsOf(renderer.description), viewport);
+    limits = zoomLimits(levelBounds(), viewport);
     setView({ ...view, scale: Math.min(Math.max(view.scale, limits.minScale), limits.maxScale) });
   };
 
@@ -349,6 +377,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     inspector.set(
       shown && {
         ...shown,
+        ...('portal' in shown && shown.portal > 0
+          ? { unpackRefused: unpackRefusal(shown.portal) }
+          : {}),
         ...grouping(bricks),
         ...(selection.locked ? { locked: true } : {}),
       },
@@ -490,14 +521,18 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // The path last shown, as a key: the shell is told only when it changed
   let pathKey = '';
+  // The level the view is in (docs/specs/portals.md): 0 for the board, else the inside of the
+  // portal opened. The view never leaves it but by goTo
+  let level = 0;
+  // The last view of each level left in this session, where coming back to it lands
+  const lastViews = new Map<number, View>();
 
-  // The view set, moved into the inside it zooms through or out of the one it left
-  // (docs/specs/insides.md), the zoom and the path shown
+  // The view set, kept within its level, the zoom and the path shown
   const setView = (next: View): void => {
-    view = reanchor(next, renderer.viewport, renderer.insides);
+    view = keepInLevel(next, level);
     renderer.setView(view);
     shell.set({ zoom: zoomPercent(view.scale) });
-    const path: Crumb[] = pathTo(spaceOf(view), renderer.insides).map((entry) => ({
+    const path: Crumb[] = pathTo(level, renderer.insides).map((entry) => ({
       id: entry.id,
       title: entry.title,
     }));
@@ -509,57 +544,39 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
   };
 
-  // The zoom's range: the board's in the board; in an inside the view leaves it before it is
-  // zoomed out much, so it has no floor of its own
-  const limitsOf = (current: View): ZoomLimits =>
-    spaceOf(current) === 0 ? limits : { minScale: Number.EPSILON, maxScale: limits.maxScale };
+  // What the level holds: the board's bounds, or the contents of the portal opened
+  const levelBounds = (): Rect | undefined => {
+    if (level === 0) {
+      return boundsOf(renderer.description);
+    }
+
+    const entry = renderer.insides.get(level);
+    return entry ? contentsOf(entry) : undefined;
+  };
+
+  // The zoom's range: from the level's own bounds, as the board's from its own
+  const limitsOf = (): ZoomLimits => limits;
+
+  // The view showing a level whole
+  const fitLevel = (space: number): View => {
+    const entry = space === 0 ? undefined : renderer.insides.get(space);
+
+    return entry
+      ? fitInside(entry, renderer.viewport, SELECTION_MARGIN_PX)
+      : fitView(boundsOf(renderer.description), renderer.viewport);
+  };
 
   // A flight under way, to stop when another begins
   let flight: number | undefined;
 
-  // The view flown to a level: from where it is, expressed in that level's units (out to the
-  // level holding both, then in along the target's path), to the level shown whole; the centre
-  // moves straight, the zoom on a log scale, in FLIGHT_MS. The view is moved to the level it
-  // shows at each step, the picture the same
-  const goTo = (space: number): void => {
-    const path = pathTo(space, renderer.insides);
-    const ids = new Set([0, ...path.map((entry) => entry.id)]);
-    let from = view;
-    let at = spaceOf(view);
-
-    // Out to the first level on the target's path
-    for (let guard = 0; guard < 256 && !ids.has(at); guard += 1) {
-      const entry = renderer.insides.get(at);
-
-      if (!entry) {
-        return;
-      }
-
-      from = viewOutside(from, entry);
-      at = entry.parent;
-    }
-
-    // Then in, along the path, to the target (none when the view is in it already)
-    const first = at === space ? path.length : path.findIndex((step) => step.parent === at);
-
-    for (const entry of path.slice(Math.max(first, 0))) {
-      from = viewInside(from, entry);
-      at = entry.id;
-    }
-
-    if (at !== space) {
-      return;
-    }
-
-    const entry = space === 0 ? undefined : renderer.insides.get(space);
-    const to = entry
-      ? fitInside(entry, renderer.viewport, SELECTION_MARGIN_PX)
-      : fitView(boundsOf(renderer.description), renderer.viewport);
-
+  // The view flown from where it is to `to` in its level: the centre straight, the zoom on a log
+  // scale, in FLIGHT_MS; `done` once there
+  const fly = (to: View, done?: () => void): void => {
     if (flight !== undefined) {
       cancelAnimationFrame(flight);
     }
 
+    const from = view;
     const start = performance.now();
     const step = (now: number): void => {
       const t = Math.min(1, (now - start) / FLIGHT_MS);
@@ -570,13 +587,223 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         scale: from.scale * (to.scale / from.scale) ** eased,
       });
       moved();
-      flight = t < 1 ? requestAnimationFrame(step) : undefined;
+
+      if (t < 1) {
+        flight = requestAnimationFrame(step);
+      } else {
+        flight = undefined;
+        done?.();
+      }
     };
     flight = requestAnimationFrame(step);
   };
 
+  // The view moved to another level, at `next` (in its units): the level left remembers where
+  // the view was (`left`: before the flight that led to the swap), the selection and any text
+  // open are closed, the zoom's range is the new level's
+  const enter = (space: number, next: View, left: View = view): void => {
+    lastViews.set(level, left);
+    selection.close();
+    selection.selectOnly([]);
+    level = space;
+    limits = zoomLimits(levelBounds(), renderer.viewport);
+    setView(next);
+  };
+
+  // The address of a level: the page's own, `?in=<id>` for an inside (docs/specs/portals.md,
+  // item 8)
+  const addressOf = (space: number): string => {
+    const url = new URL(window.location.href);
+
+    if (space === 0) {
+      url.searchParams.delete('in');
+    } else {
+      url.searchParams.set('in', String(space));
+    }
+
+    return url.pathname + url.search + url.hash;
+  };
+
+  // The level's address pushed in the browser's history, unless the page is there already (a
+  // second double click during the flight pushes no second entry)
+  const pushAddress = (space: number): void => {
+    const here = window.location.pathname + window.location.search + window.location.hash;
+
+    if (addressOf(space) !== here) {
+      window.history.pushState({ in: space }, '', addressOf(space));
+    }
+  };
+
+  // The view taken to a level (docs/specs/portals.md, items 5 and 7). Into a portal of the level
+  // the view is in: a flight until its thumbnail fills the screen, then the swap to its inside,
+  // its contents where the thumbnail was, and on to the last view had in it. Out to a level above:
+  // the swap first, the view mapped out level by level, then a flight to the view had there.
+  // Anywhere else (a link, Back across branches): straight there. `address` pushes the level in
+  // the browser's history, so Back and Forward go through the levels
+  const goTo = (space: number, address = true): void => {
+    const entry = space === 0 ? undefined : renderer.insides.get(space);
+
+    if (space !== 0 && !entry) {
+      return;
+    }
+
+    if (space === level) {
+      fly(fitLevel(space));
+      return;
+    }
+
+    if (address) {
+      pushAddress(space);
+    }
+
+    const above = pathTo(level, renderer.insides);
+
+    if (entry?.parent === level) {
+      const inside = fitInside(entry, renderer.viewport, 0);
+      // Its contents asked for now, so that they are there at the swap
+      renderer.prefetch = [visibleRect(inside, renderer.viewport)];
+      renderer.portals.prefetch(entry, renderer.description.version);
+      const before = view;
+      fly(fitBox(entry, renderer.viewport), () => {
+        renderer.prefetch = [];
+        enter(space, openView(view, entry), before);
+        const last = lastViews.get(space);
+
+        if (last) {
+          fly(last);
+        }
+      });
+      return;
+    }
+
+    if (space === 0 || above.some((step) => step.id === space)) {
+      let out = view;
+      let at = level;
+      let left: InsideEntry | undefined;
+
+      for (let guard = 0; at !== space && guard < 256; guard += 1) {
+        left = renderer.insides.get(at);
+
+        if (!left) {
+          break;
+        }
+
+        out = closeView(out, left);
+        at = left.parent;
+      }
+
+      enter(space, out);
+      const box = left;
+      fly(
+        lastViews.get(space) ??
+          (box
+            ? fitRect(
+                {
+                  minX: box.x - box.width,
+                  minY: box.y - box.height,
+                  maxX: box.x + 2 * box.width,
+                  maxY: box.y + 2 * box.height,
+                },
+                renderer.viewport,
+                SELECTION_MARGIN_PX,
+                MAX_SCALE,
+              )
+            : fitLevel(space)),
+      );
+      return;
+    }
+
+    if (flight !== undefined) {
+      cancelAnimationFrame(flight);
+      flight = undefined;
+    }
+
+    enter(space, lastViews.get(space) ?? fitLevel(space));
+  };
+
+  // The view zoomed toward a screen point, then taken across a level when the zoom crosses one
+  // (docs/specs/portal-zoom.md): into the portal under the point once its box fills ENTER_FILL of
+  // the screen, out of the inside once its contents fill less than LEAVE_FILL. The swap leaves
+  // the picture where it is, so the gesture goes on in the other level
+  const zoomed = (point: Point, factor: number): void => {
+    const viewport = renderer.viewport;
+    const wanted = view.scale * factor;
+    setView(zoomAt(view, viewport, point, factor, limitsOf()));
+    const stopped = wanted > limits.maxScale || wanted < limits.minScale;
+
+    if (flight === undefined) {
+      const crossing = zoomCrossing(
+        renderer.insides,
+        level,
+        view,
+        viewport,
+        point,
+        factor,
+        stopped,
+      );
+
+      if (crossing?.kind === 'enter') {
+        const entry = crossing.entry;
+        // The level left remembers a view where the portal is small enough not to be entered
+        // again at once: Escape back up lands near it (item 6)
+        const fill = fillOf(thumbRect(entry, contentsOf(entry)), view, viewport);
+        const back = { ...view, scale: (view.scale * LEAVE_FILL) / Math.max(fill, LEAVE_FILL) };
+        pushAddress(entry.id);
+        renderer.prefetch = [];
+        enter(entry.id, openView(view, entry), back);
+        renderer.fadeIn();
+      } else if (crossing?.kind === 'leave') {
+        const entry = crossing.entry;
+        pushAddress(entry.parent);
+        enter(entry.parent, closeView(view, entry));
+      } else {
+        prefetchUnder(point);
+      }
+    }
+
+    moved();
+  };
+
+  // The inside of the portal under the zoom asked for once it fills PREFETCH_FILL of the screen,
+  // so that the swap into it shows its contents (docs/specs/portal-zoom.md, item 4)
+  const prefetchUnder = (point: Point): void => {
+    const viewport = renderer.viewport;
+    const entry = portalUnder(renderer.insides, level, view, viewport, point);
+    const near =
+      entry && fillOf(thumbRect(entry, contentsOf(entry)), view, viewport) >= PREFETCH_FILL;
+
+    if (near) {
+      renderer.prefetch = [visibleRect(openView(view, entry), viewport)];
+      renderer.portals.prefetch(entry, renderer.description.version);
+    } else if (renderer.prefetch.length > 0 && flight === undefined) {
+      renderer.prefetch = [];
+    }
+  };
+
   limits = zoomLimits(boundsOf(board), renderer.viewport);
-  setView(openingView(boundsOf(board), renderer.viewport));
+  renderer.refreshInsides();
+  // A link or a reload in an inside opens there (docs/specs/portals.md, item 8); an inside no
+  // longer there opens the board
+  const linked = Number(new URLSearchParams(window.location.search).get('in') ?? 0);
+
+  if (linked > 0 && renderer.insides.get(linked)) {
+    level = linked;
+    limits = zoomLimits(levelBounds(), renderer.viewport);
+    setView(fitLevel(linked));
+  } else {
+    if (linked !== 0) {
+      window.history.replaceState(null, '', addressOf(0));
+    }
+
+    setView(openingView(boundsOf(board), renderer.viewport));
+  }
+
+  // Back and Forward go through the levels
+  const onPop = (): void => {
+    const space = Number(new URLSearchParams(window.location.search).get('in') ?? 0);
+    goTo(Number.isFinite(space) ? space : 0, false);
+  };
+  window.addEventListener('popstate', onPop);
 
   // What the shell shows, read again from the description, the editor and the poll
   renderer.onShell = () => {
@@ -588,7 +815,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       shell.set({ title: savedTitle });
     }
 
-    limits = zoomLimits(boundsOf(description), renderer.viewport);
+    limits = zoomLimits(levelBounds(), renderer.viewport);
     shell.set({
       empty: description.count === 0 && editor.live === 0,
       save: saveStateOf(editor.pending, editor.retrying, renderer.pollFailing, editor.givenUp),
@@ -803,16 +1030,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // The view zoomed around the screen's centre
   const zoomCentred = (factor: number): void => {
     const viewport = renderer.viewport;
-    setView(
-      zoomAt(
-        view,
-        viewport,
-        { x: viewport.width / 2, y: viewport.height / 2 },
-        factor,
-        limitsOf(view),
-      ),
-    );
-    moved();
+    zoomed({ x: viewport.width / 2, y: viewport.height / 2 }, factor);
   };
 
   // A brick drawn with a shape's tool or the Text tool: created, selected alone, its text open. A
@@ -983,9 +1201,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     return changes;
   };
 
-  // A frame given an inside, its scale 1 (docs/specs/insides.md, item 4): what lies in it moved
-  // into its region, in the step under way. False when no id is reserved yet, or when something
-  // it holds is locked
+  // A plain frame made a portal (docs/specs/portals.md, item 2): what lies in it moved into its
+  // region, in one step. False when no id is reserved yet, or when something it holds is locked
   const packFrame = (key: string): boolean => {
     const fields = editor.fieldsOf(key);
 
@@ -1017,11 +1234,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     return true;
   };
 
-  selection.packer = packFrame;
-
-  // Ctrl+Alt+F: a frame drawn around the selection, one step (docs/specs/insides.md, item 3); one
-  // too large for a brick made compact, what it holds moved into its inside, the frame as large
-  // as a brick may be. The frame selected alone. Waits for an id when none is reserved yet
+  // Ctrl+Alt+F (docs/specs/portals.md, item 2): a single plain frame selected is made a portal;
+  // anything else gets a portal drawn around it, what it holds moved into its inside, the portal
+  // no larger than a brick may be (its thumbnail shows the rest), its title opened. One step.
+  // Waits for an id when none is reserved yet
   const frameAround = (): void => {
     if (shell.get().tool !== 'select' || selection.busy || selection.locked) {
       return;
@@ -1029,6 +1245,20 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     const keys = carried();
     const bricks = keys.filter((key) => !isArrowKey(key));
+    const only = selection.selected.size === 1 ? [...selection.selected][0] : undefined;
+    const single = only === undefined ? undefined : editor.fieldsOf(only);
+
+    if (only !== undefined && single?.shape === SHAPE_FRAME && (single.inside ?? 0) === 0) {
+      if (!packFrame(only)) {
+        void groupIds.ready().then(
+          () => packFrame(only),
+          () => undefined,
+        );
+      }
+
+      return;
+    }
+
     const rects = bricks.flatMap((key) => {
       const fields = editor.fieldsOf(key);
       return fields ? [fields] : [];
@@ -1038,19 +1268,18 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return;
     }
 
-    const minX = Math.min(...rects.map((r) => r.x)) - FRAME_AROUND_MARGIN;
-    const minY = Math.min(...rects.map((r) => r.y)) - FRAME_AROUND_MARGIN;
-    const width = Math.max(...rects.map((r) => r.x + r.width)) + FRAME_AROUND_MARGIN - minX;
-    const height = Math.max(...rects.map((r) => r.y + r.height)) + FRAME_AROUND_MARGIN - minY;
-    const fits = width <= MAX_BRICK_SIDE && height <= MAX_BRICK_SIDE;
-    const id = fits ? 0 : groupIds.take();
+    const id = groupIds.take();
 
     if (id === undefined) {
       void groupIds.ready().then(frameAround, () => undefined);
       return;
     }
 
-    const scale = fits ? 1 : Math.max(MAX_BRICK_SIDE / Math.max(width, height), MIN_INSIDE_SCALE);
+    const minX = Math.min(...rects.map((r) => r.x)) - FRAME_AROUND_MARGIN;
+    const minY = Math.min(...rects.map((r) => r.y)) - FRAME_AROUND_MARGIN;
+    const width = Math.max(...rects.map((r) => r.x + r.width)) + FRAME_AROUND_MARGIN - minX;
+    const height = Math.max(...rects.map((r) => r.y + r.height)) + FRAME_AROUND_MARGIN - minY;
+    const scale = Math.min(1, MAX_BRICK_SIDE / Math.max(width, height));
     const frame = {
       ...newBrick({ x: minX, y: minY }, { x: minX + 1, y: minY + 1 }, true, SHAPE_FRAME),
       x: minX,
@@ -1058,28 +1287,169 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       width: Math.max(Math.round(width * scale), MIN_BRICK_SIDE),
       height: Math.max(Math.round(height * scale), MIN_BRICK_SIDE),
       inside: id,
-      insideScale: scale,
+      insideScale: 1,
     };
     const ref = nextRef();
     selection.close();
 
     try {
       history.apply([
-        ...(fits
-          ? []
-          : packed(
-              bricks,
-              keys.filter((key) => isArrowKey(key)),
-              { x: minX, y: minY },
-              id,
-            )),
+        ...packed(
+          bricks,
+          keys.filter((key) => isArrowKey(key)),
+          { x: minX, y: minY },
+          id,
+        ),
         { op: 'create', ref, brick: frame },
       ]);
     } catch {
       return;
     }
 
-    selection.selectOnly([ref]);
+    selection.openNew(ref);
+  };
+
+  // Why a portal cannot be unpacked: its contents, with Ctrl+Alt+F's margin, larger than a frame
+  // may be (docs/specs/portal-zoom.md, item 9); undefined when it can
+  const unpackRefusal = (id: number): string | undefined => {
+    const entry = renderer.insides.get(id);
+
+    if (!entry?.bounds) {
+      return undefined;
+    }
+
+    const side = Math.max(
+      entry.bounds.maxX - entry.bounds.minX,
+      entry.bounds.maxY - entry.bounds.minY,
+    );
+
+    return side + 2 * FRAME_AROUND_MARGIN > MAX_BRICK_SIDE * 1.1
+      ? 'Too large to unpack: its contents would not fit in a frame'
+      : undefined;
+  };
+
+  // A portal unpacked (docs/specs/portal-zoom.md, item 9): once its inside's chunks are loaded
+  // (asked for at once, for UNPACK_WAIT_MS at most), its bricks and arrows moved back next to
+  // the frame, its top-left corner kept, the frame grown to hold them and made a plain frame
+  // again, in one step. Refused when they would not fit in a frame
+  const unpack = (key: string, id: number): void => {
+    const entry = renderer.insides.get(id);
+
+    if (!entry) {
+      return;
+    }
+
+    const region = levelRect(id);
+    const started = performance.now();
+    renderer.prefetch = [entry.bounds ?? contentsOf(entry)];
+    moved();
+
+    const attempt = (): void => {
+      if (!renderer.loadedWithin(entry.bounds ?? contentsOf(entry))) {
+        if (performance.now() - started < UNPACK_WAIT_MS) {
+          requestAnimationFrame(attempt);
+        } else {
+          renderer.prefetch = [];
+        }
+
+        return;
+      }
+
+      renderer.prefetch = [];
+      const frame = editor.fieldsOf(key);
+
+      if ((frame?.inside ?? 0) !== id) {
+        return;
+      }
+
+      const bricks = renderer.bricksIn(region).map((hit) => hit.key);
+      const rects = bricks.flatMap((brick) => {
+        const fields = editor.fieldsOf(brick);
+        return fields ? [fields] : [];
+      });
+      const changes: EditChange[] = [];
+      let width = frame?.width ?? MIN_BRICK_SIDE;
+      let height = frame?.height ?? MIN_BRICK_SIDE;
+
+      if (rects.length > 0 && frame) {
+        const minX = Math.min(...rects.map((r) => r.x));
+        const minY = Math.min(...rects.map((r) => r.y));
+        width = Math.max(...rects.map((r) => r.x + r.width)) - minX + 2 * FRAME_AROUND_MARGIN;
+        height = Math.max(...rects.map((r) => r.y + r.height)) - minY + 2 * FRAME_AROUND_MARGIN;
+
+        if (Math.max(width, height) > MAX_BRICK_SIDE) {
+          return;
+        }
+
+        const dx = frame.x + FRAME_AROUND_MARGIN - minX;
+        const dy = frame.y + FRAME_AROUND_MARGIN - minY;
+        const moving = new Set(bricks);
+
+        for (const brick of rects.keys()) {
+          const fields = rects[brick];
+          const at = bricks[brick];
+
+          if (fields && at !== undefined) {
+            changes.push({
+              op: 'update',
+              id: target(at),
+              fields: { x: fields.x + dx, y: fields.y + dy },
+            });
+          }
+        }
+
+        for (const arrow of editor.arrowsWithin(region)) {
+          const fields = editor.arrowOf(arrow);
+          const next = fields
+            ? movedArrow({ fields }, dx, dy, (brick) => moving.has(brick))
+            : undefined;
+
+          if (next) {
+            changes.push({ op: 'update', kind: 'arrow', id: arrowTarget(arrow), fields: next });
+          }
+        }
+      }
+
+      try {
+        history.apply([
+          ...changes,
+          {
+            op: 'update',
+            id: target(key),
+            fields: {
+              inside: 0,
+              width: Math.round(Math.max(width, MIN_BRICK_SIDE)),
+              height: Math.round(Math.max(height, MIN_BRICK_SIDE)),
+            },
+          },
+        ]);
+      } catch {
+        // Refused by the editor (a locked brick, a change the server would refuse): nothing moved
+      }
+    };
+
+    attempt();
+  };
+
+  // Make diagram, Open and Unpack, from the inspector
+  const portalAction = (action: PortalAction): void => {
+    if (action === 'make') {
+      frameAround();
+      return;
+    }
+
+    const only = selection.selected.size === 1 ? [...selection.selected][0] : undefined;
+    const id = only === undefined ? 0 : (editor.fieldsOf(only)?.inside ?? 0);
+
+    if (only === undefined || id === 0) {
+      return;
+    }
+
+    if (action === 'open') {
+      goTo(id);
+    } else {
+      unpack(only, id);
+    }
   };
 
   const handleHere = { x: 0, y: 0 };
@@ -1674,14 +2044,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return false;
     }
 
-    // Escape with nothing selected leaves the inside the view is in (docs/specs/insides.md)
+    // Escape with nothing selected goes up a level (docs/specs/portals.md, item 7)
     if (
       pressed.key === 'Escape' &&
       selection.selected.size === 0 &&
       !selection.busy &&
-      spaceOf(view) !== 0
+      level !== 0
     ) {
-      goTo(renderer.insides.get(spaceOf(view))?.parent ?? 0);
+      goTo(renderer.insides.get(level)?.parent ?? 0);
       return true;
     }
 
@@ -1693,7 +2063,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   const fitAll = (): void => {
-    setView(fitView(boundsOf(renderer.description), renderer.viewport));
+    setView(fitLevel(level));
     moved();
   };
 
@@ -1727,7 +2097,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const fitted = fitRect(frame, renderer.viewport, SELECTION_MARGIN_PX, SELECTION_MAX_SCALE);
     setView({
       ...fitted,
-      scale: Math.min(Math.max(fitted.scale, limitsOf(fitted).minScale), limitsOf(fitted).maxScale),
+      scale: Math.min(Math.max(fitted.scale, limitsOf().minScale), limitsOf().maxScale),
     });
     moved();
   };
@@ -1736,15 +2106,34 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     shell.set({ uiHidden: hidden });
   };
 
+  // The portal of the level under a screen point, its box anywhere, or its badge's corner alone
+  const portalAt = (point: Point, badge = false): InsideEntry | undefined => {
+    const at = screenToBoard(view, renderer.viewport, point);
+
+    return renderer.insides.within(level).find((entry) => {
+      const right = entry.x + entry.width;
+      const bottom = entry.y + entry.height;
+
+      if (!badge) {
+        return at.x >= entry.x && at.x <= right && at.y >= entry.y && at.y <= bottom;
+      }
+
+      return (
+        entry.width * view.scale >= BADGE_PX.width * 2 &&
+        at.x <= right &&
+        at.y <= bottom &&
+        at.x >= right - BADGE_PX.width / view.scale &&
+        at.y >= bottom - BADGE_PX.height / view.scale
+      );
+    });
+  };
+
   const detach = attachControls(renderer.canvas, {
     pan: (dx, dy) => {
       setView(pan(view, dx, dy));
       moved();
     },
-    zoom: (point, factor) => {
-      setView(zoomAt(view, renderer.viewport, point, factor, limitsOf(view)));
-      moved();
-    },
+    zoom: zoomed,
     leftPans: () => shell.get().tool === 'hand',
     press: (point, shift, ink) => {
       if (shell.get().tool === 'pencil') {
@@ -1754,6 +2143,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       } else if (drawsArrows(shell.get().tool)) {
         arrowCreation.press(input(point, shift));
       } else {
+        // A click on a portal's badge opens it (docs/specs/portals.md, item 5)
+        const badged = shell.get().tool === 'select' ? portalAt(point, true) : undefined;
+
+        if (badged) {
+          goTo(badged.id);
+          return;
+        }
+
         selection.press(input(point, shift));
       }
     },
@@ -1786,20 +2183,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     doubleClick: (point) => {
-      // A double click inside a compact frame flies into it (docs/specs/insides.md, item 6);
-      // on its title, it opens the title as on any frame
-      const at = screenToBoard(view, renderer.viewport, point);
-      const into = renderer.insides
-        .within(spaceOf(view))
-        .find(
-          (entry) =>
-            at.x >= entry.x &&
-            at.x <= entry.x + entry.width &&
-            at.y >= entry.y &&
-            at.y <= entry.y + entry.height,
-        );
+      // A double click on a portal's box opens it (docs/specs/portals.md, item 5); on its
+      // title, above the box, it edits the title as on any frame
+      const into = shell.get().tool === 'select' ? portalAt(point) : undefined;
 
-      if (into && shell.get().tool === 'select') {
+      if (into) {
         goTo(into.id);
         return;
       }
@@ -1834,6 +2222,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return view;
     },
     goTo,
+    get level() {
+      return level;
+    },
     stats: renderer.stats,
     editor,
     selection,
@@ -1901,10 +2292,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     closeLibrary,
     placeIcon,
     replaceIcon,
+    portalAction,
     focus: () => {
       renderer.canvas.focus({ preventScroll: true });
     },
     stop: () => {
+      window.removeEventListener('popstate', onPop);
       detach();
       renderer.destroy();
     },

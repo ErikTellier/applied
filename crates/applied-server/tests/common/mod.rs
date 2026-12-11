@@ -19,6 +19,7 @@ use applied_server::http::{App, router};
 use applied_server::png::decode_png;
 use applied_server::rebake::{ChunksBaked, bake_changes, bake_preview_again};
 use applied_server::store::{BoardSummary, replace_bricks};
+use applied_server::thumbs::bake_thumbs;
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
@@ -259,6 +260,14 @@ impl<'a> Alone<'a> {
     /// Returns: whether bake_preview_again baked the preview
     pub fn bake_preview(&mut self) -> bool {
         bake_preview_again(&mut self.reader, &self.writer).expect("baked")
+    }
+
+    /// bake_thumbs
+    ///
+    /// Returns: the portals' thumbnails written with a new revision, as the baker bakes them
+    /// after the chunks (docs/specs/portals.md)
+    pub fn bake_thumbs(&mut self) -> usize {
+        bake_thumbs(&mut self.reader, &self.writer).expect("baked")
     }
 }
 

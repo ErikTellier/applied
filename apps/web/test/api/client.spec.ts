@@ -70,6 +70,41 @@ describe('fetchDescription', () => {
         },
       },
     ],
+    portals: [
+      {
+        inside: 1,
+        frame: 5,
+        x: 1,
+        y: 2,
+        width: 40,
+        height: 40,
+        title: 'API',
+        fill: 2,
+        parent: 0,
+        count: 3,
+        bounds: {
+          minX: 1_073_741_824,
+          minY: 1_073_741_824,
+          maxX: 1_073_742_024,
+          maxY: 1_073_741_924,
+        },
+        thumb: { rev: 4, width: 384, height: 192 },
+      },
+      {
+        inside: 2,
+        frame: 7,
+        x: 0,
+        y: 0,
+        width: 10,
+        height: 10,
+        title: '',
+        fill: 0,
+        parent: 1,
+        count: 0,
+        bounds: null,
+        thumb: null,
+      },
+    ],
   };
 
   it('reads the description of GET /v1/board, with the signal that aborts it', async () => {
@@ -141,6 +176,14 @@ describe('fetchDescription', () => {
     });
   });
 
+  it('reads an API older than the portals as a board without any (docs/specs/portals.md)', async () => {
+    const older: Record<string, unknown> = { ...DESCRIPTION };
+    delete older['portals'];
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(older));
+
+    expect(await fetchDescription(new AbortController().signal)).toEqual({ ...older, portals: [] });
+  });
+
   it.each([
     ['not an object', 'board'],
     ['orders not integers', { ...DESCRIPTION, orders: { top: 1.5, bottom: 0 } }],
@@ -149,6 +192,14 @@ describe('fetchDescription', () => {
     ['no bounds', { ...DESCRIPTION, bounds: null }],
     ['a side missing', { ...DESCRIPTION, bounds: { minX: 0, minY: 0, maxX: 1 } }],
     ['no chunk list', { ...DESCRIPTION, chunks: {} }],
+    ['a portal without its count', { ...DESCRIPTION, portals: [{ inside: 1, frame: 1 }] }],
+    [
+      'a portal thumbnail without its revision',
+      {
+        ...DESCRIPTION,
+        portals: [{ ...DESCRIPTION.portals[0], thumb: { width: 1, height: 1 } }],
+      },
+    ],
     ['a chunk without count', { ...DESCRIPTION, chunks: [{ cx: 0, cy: 0 }] }],
     ['arrows without a revision', { ...DESCRIPTION, arrows: { count: 1 } }],
     [

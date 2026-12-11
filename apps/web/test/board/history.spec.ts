@@ -169,6 +169,17 @@ describe('History', () => {
     });
   });
 
+  it('undoes a frame made a portal, though its fields had no inside (docs/specs/portals.md)', () => {
+    const { history, ref } = setUp({ '#1': brick({ shape: 5 }) });
+
+    history.apply([{ op: 'update', id: 1, fields: { inside: 7, insideScale: 1 } }]);
+
+    expect(history.undo(ref)).toEqual({
+      changes: [{ op: 'update', id: 1, fields: { inside: 0 } }],
+      keys: ['#1'],
+    });
+  });
+
   it('sets back only the fields the step changed, and skips a brick gone since', () => {
     const { editor, history, ref } = setUp({ '#1': brick(), '#2': brick() });
 

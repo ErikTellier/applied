@@ -32,6 +32,7 @@ const BOARD: BoardDescription = {
   live: [],
   arrows: { rev: 0, count: 0 },
   liveArrows: [],
+  portals: [],
 };
 
 function fakeEngine(): BoardEngine {
@@ -113,8 +114,10 @@ function fakeEngine(): BoardEngine {
     closeLibrary: vi.fn(),
     placeIcon: vi.fn(),
     replaceIcon: vi.fn(),
+    portalAction: vi.fn(),
     focus: vi.fn(),
     goTo: vi.fn(),
+    level: 0,
     stop: vi.fn(),
   };
 }
@@ -397,6 +400,7 @@ describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
         images: false,
         image: undefined,
         icons: false,
+        portal: 0,
       });
     });
 

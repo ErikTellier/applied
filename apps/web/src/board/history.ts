@@ -80,7 +80,14 @@ const FIELDS: readonly (keyof BrickFields)[] = [
   'angle',
   // The lock (docs/specs/lock.md): a lock undone as any other change
   'locked',
+  // A frame made a portal (docs/specs/portals.md): undone as any other change
+  'inside',
+  'insideScale',
 ];
+
+// The value a field has when a brick's fields leave it out: a brick made before the portals has
+// none, and an undo must still write it back
+const ABSENT: Partial<Record<keyof BrickFields, unknown>> = { inside: 0, insideScale: 1 };
 
 const ARROW_FIELDS: readonly (keyof PageArrow)[] = [
   'start',
@@ -360,8 +367,12 @@ export class History implements SelectionEditor {
         const fields: Partial<BrickFields> = {};
 
         for (const field of FIELDS) {
-          if (!sameField(left[field], goal[field]) && !sameField(now[field], goal[field])) {
-            Object.assign(fields, { [field]: goal[field] });
+          const wanted = goal[field] ?? ABSENT[field];
+          const was = left[field] ?? ABSENT[field];
+          const is = now[field] ?? ABSENT[field];
+
+          if (!sameField(was, wanted) && !sameField(is, wanted)) {
+            Object.assign(fields, { [field]: wanted });
           }
         }
 

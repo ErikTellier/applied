@@ -254,6 +254,10 @@ function ShellOverBoard({ engine }: { engine: BoardEngine }): ReactElement {
           onReplaceIcon={() => {
             engine.openLibrary('replace');
           }}
+          onPortal={(action) => {
+            engine.portalAction(action);
+            keyboardBack();
+          }}
           onDelete={() => {
             engine.removeSelected();
             keyboardBack();

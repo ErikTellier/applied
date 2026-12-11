@@ -1,0 +1,1254 @@
+// The portals' thumbnails (docs/specs/portals.md, The thumbnail): a frame with an inside is shown
+// on its board by a picture of what its inside holds, baked here. Each inside is painted from its
+// region's bricks and arrows, the portals within it drawn with their own thumbnails, so the
+// insides are baked from the innermost outwards and the root board's portals show every level.
+//
+// A bake is cheap when nothing changed: each inside's sources are named by a signature (its
+// region's chunks, its arrows, its frame's fill, its children's thumbnails' revisions), and an
+// inside whose signature is the one stored is not painted again. A picture painted again that
+// comes out the same keeps its revision, so its parents keep theirs.
+//
+// As the chunks' bake (rebake.rs), a bake reads in a snapshot and paints off any lock, then writes
+// in one short write transaction, after checking that the board is still the version it read and
+// that no other bake numbered thumbnails meanwhile. The seed paints them in its own transaction.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+
+use applied_contracts::arrow::{ArrowFields, ROUTE_ELBOW, SIDE_E, SIDE_N, SIDE_S, SIDE_W};
+use applied_contracts::brick::{
+    BRICK_COLORS, BRICK_FILLS, Brick, Bricks, INSIDE_ORIGIN, INSIDE_PAD, INSIDE_SIDE,
+    SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TEXT,
+    TEXT_SIZES, angle_of, angle_step, inside_at, inside_origin, turned_box,
+};
+use applied_contracts::chunk::{CHUNK_SIZE, cell_of};
+use applied_contracts::stroke::{STROKE_HIGHLIGHTER, stroke_points};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+
+use crate::arrows::{ARROW_COLUMNS, fields_of};
+use crate::db::DbError;
+use crate::palette::{PaletteImage, to_palette_image};
+use crate::png::{FAST, decode_png, encode_png};
+use crate::raster::{HIGHLIGHTER_TINT, ICON_TINT, TEXT_BAR, tint, title_bar};
+
+/// A thumbnail's long side, in pixels.
+pub const THUMB_SIDE: usize = 384;
+
+/// A sharp thumbnail's long side (docs/specs/portal-zoom.md): painted on demand for a portal grown
+/// on the screen past what THUMB_SIDE shows sharply.
+pub const SHARP_SIDE: usize = 1536;
+
+/// The share of a portal's smaller side left as a margin around its thumbnail (thumb_rect).
+pub const THUMB_MARGIN: f64 = 0.08;
+
+// The thumbnail is painted at twice its size, then each pixel averaged from four: smooth edges
+const SUPERSAMPLE: usize = 2;
+
+// The room left around the contents, a share of their larger side
+const BOUNDS_PAD: f64 = 0.03;
+
+// The outline of a box, mid grey, so a white box on a white frame still shows; its width and an
+// arrow's, in the thumbnail's pixels
+const OUTLINE: u32 = 0x868e9c;
+const OUTLINE_PX: f64 = 1.0;
+const ARROW_PX: f64 = 1.5;
+
+const CHANNELS: usize = 4;
+
+/// Portal
+///
+/// Usage:  a frame with an inside, as the bake and the description read it: its id, its inside,
+/// its box, title and fill, and the inside it lies in (0 for the board itself).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Portal {
+    pub frame: i64,
+    pub inside: u32,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub title: String,
+    pub fill: u8,
+    pub parent: u32,
+}
+
+/// read_portals
+///
+/// Args:    connection: in a snapshot, when read with other things
+/// Returns: every frame with an inside, by id (through the partial index of the portals)
+pub fn read_portals(connection: &Connection) -> Result<Vec<Portal>, DbError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT id, inside, x, y, width, height, text, fill FROM brick WHERE inside > 0 ORDER BY id",
+    )?;
+    let portals = statement
+        .query_map([], |row| {
+            let (x, y): (f64, f64) = (row.get(2)?, row.get(3)?);
+
+            Ok(Portal {
+                frame: row.get(0)?,
+                inside: row.get(1)?,
+                x,
+                y,
+                width: row.get(4)?,
+                height: row.get(5)?,
+                title: row.get(6)?,
+                fill: row.get(7)?,
+                parent: inside_at(x, y),
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+
+    Ok(portals)
+}
+
+/// thumb_rect
+///
+/// Args:    place: a portal's box (x, y, width, height); bounds_width, bounds_height: the size of
+///          what its thumbnail shows (its contents' bounds)
+/// Returns: the rectangle the thumbnail is drawn in (x, y, width, height): the box inset by a
+/// margin of THUMB_MARGIN of its smaller side, the contents scaled to fit in it, their ratio kept,
+/// centred
+/// Purpose: the rule the front keeps too (insides.ts, thumbRect), so a portal's thumbnail lies on
+/// the same pixels in a parent's thumbnail as on the board
+pub fn thumb_rect(
+    place: (f64, f64, f64, f64),
+    bounds_width: f64,
+    bounds_height: f64,
+) -> (f64, f64, f64, f64) {
+    let (x, y, width, height) = place;
+    let margin = width.min(height) * THUMB_MARGIN;
+    let (inner_width, inner_height) = (width - 2.0 * margin, height - 2.0 * margin);
+
+    if bounds_width <= 0.0 || bounds_height <= 0.0 {
+        return (x + width / 2.0, y + height / 2.0, 0.0, 0.0);
+    }
+
+    let scale = (inner_width / bounds_width).min(inner_height / bounds_height);
+    let (shown_width, shown_height) = (bounds_width * scale, bounds_height * scale);
+
+    (
+        x + margin + (inner_width - shown_width) / 2.0,
+        y + margin + (inner_height - shown_height) / 2.0,
+        shown_width,
+        shown_height,
+    )
+}
+
+/// bake_thumbs
+///
+/// Args:    reader: a connection of the baker's own, for its snapshot; writer: the board's
+///          writing connection, taken only to write what was painted
+/// Returns: the thumbnails written with a new revision (0 when nothing changed, or when the board
+/// changed under the bake: tried again at the next one)
+/// Purpose: every inside's thumbnail made current, the innermost first; the rows of insides no
+/// longer held by any frame deleted
+pub fn bake_thumbs(reader: &mut Connection, writer: &Mutex<Connection>) -> Result<usize, DbError> {
+    let snapshot = reader.transaction_with_behavior(TransactionBehavior::Deferred)?;
+    let planned = plan_thumbs(&snapshot)?;
+    snapshot.commit()?;
+
+    let Some(bake) = planned.filter(|bake| !bake.rows.is_empty() || !bake.gone.is_empty()) else {
+        return Ok(0);
+    };
+    let mut writer = writer
+        .lock()
+        .map_err(|_| "The writer's lock is poisoned.")?;
+    let transaction = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let written = write_thumbs(&transaction, &bake)?;
+    transaction.commit()?;
+
+    Ok(written)
+}
+
+/// bake_thumbs_on
+///
+/// Args:    connection: in the caller's write transaction (the seed's)
+/// Returns: the thumbnails written with a new revision
+/// Purpose: bake_thumbs on one connection, read and written in the same transaction, so a board
+/// seeded with portals (the gallery) has their thumbnails as soon as it is written
+pub fn bake_thumbs_on(connection: &Connection) -> Result<usize, DbError> {
+    match plan_thumbs(connection)? {
+        Some(bake) => write_thumbs(connection, &bake),
+        None => Ok(0),
+    }
+}
+
+/// paint_sharp
+///
+/// Args:    connection: a reader; inside: an inside; rev: the revision of its thumbnail asked for
+/// Returns: its picture SHARP_SIDE pixels long, as a PNG, over exactly the bounds of its stored
+///          thumbnail (so the front swaps one for the other in place); None when that revision is
+///          not its current one, or it shows nothing
+/// Purpose: the sharp thumbnail of a portal grown on the screen (docs/specs/portal-zoom.md),
+///          painted on demand rather than stored: only the portals zoomed into ask for it
+pub fn paint_sharp(
+    connection: &Connection,
+    inside: u32,
+    rev: i64,
+) -> Result<Option<Vec<u8>>, DbError> {
+    let stored = read_stored(connection)?;
+    let Some(bounds) = stored
+        .get(&inside)
+        .filter(|row| row.rev == rev)
+        .and_then(|row| row.bounds)
+    else {
+        return Ok(None);
+    };
+    let portals = read_portals(connection)?;
+    let Some(frame) = portals.iter().find(|portal| portal.inside == inside) else {
+        return Ok(None);
+    };
+    let mut pictures: HashMap<u32, Option<Child>> = HashMap::new();
+
+    for child in portals
+        .iter()
+        .filter(|child| child.parent == inside && child.inside != inside)
+    {
+        if let Some(row) = stored.get(&child.inside) {
+            pictures.insert(
+                child.inside,
+                child_picture(connection, child.inside, &row.level())?,
+            );
+        }
+    }
+
+    let arrows = read_region_arrows(connection)?;
+    let (ids, bricks) = region_bricks(connection, inside)?;
+    let background = fill_of(frame.fill);
+    let Some(painted) = paint_inside(
+        inside,
+        &bricks,
+        &ids,
+        arrows.get(&inside).map_or(&[][..], Vec::as_slice),
+        &pictures,
+        background,
+        Some(bounds),
+    ) else {
+        return Ok(None);
+    };
+    let image = to_palette_image(&painted.pixels, background);
+
+    Ok(Some(encode_png(
+        &image,
+        painted.width,
+        painted.height,
+        FAST,
+    )?))
+}
+
+// What a bake read and painted: the board's version and the thumbnails' counter it read, the rows
+// to write, the counter after them, and the insides whose rows go
+struct ThumbBake {
+    version: i64,
+    seq: i64,
+    next: i64,
+    rows: Vec<ThumbRow>,
+    gone: Vec<u32>,
+}
+
+// One inside's thumbnail as it is stored; `painted` when it has a new revision
+struct ThumbRow {
+    inside: u32,
+    rev: i64,
+    src: String,
+    png: Option<Vec<u8>>,
+    width: i64,
+    height: i64,
+    bounds: Option<[f64; 4]>,
+    count: i64,
+    painted: bool,
+}
+
+// An inside's thumbnail as known during the bake, for its parent: stored or just painted
+struct Level {
+    rev: i64,
+    count: i64,
+    bounds: Option<[f64; 4]>,
+    png: Option<Vec<u8>>,
+}
+
+// The thumbnail's rows written; the number of new revisions, 0 when the board or the counter
+// moved since the plan was read
+fn write_thumbs(connection: &Connection, bake: &ThumbBake) -> Result<usize, DbError> {
+    let now: Option<(i64, i64)> = connection
+        .query_row(
+            "SELECT version, (SELECT value FROM meta WHERE key = 'thumb_seq') FROM board",
+            [],
+            |row| Ok((row.get(0)?, row.get::<_, Option<i64>>(1)?.unwrap_or(0))),
+        )
+        .optional()?;
+
+    if now != Some((bake.version, bake.seq)) {
+        return Ok(0);
+    }
+
+    for row in &bake.rows {
+        let [min_x, min_y, max_x, max_y] = row.bounds.map_or([None; 4], |b| b.map(Some));
+
+        if row.painted {
+            connection.execute(
+                "INSERT INTO inside_thumb (inside, rev, src, png, width, height, min_x, min_y, max_x, max_y, count)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                 ON CONFLICT (inside) DO UPDATE SET rev = ?2, src = ?3, png = ?4, width = ?5, height = ?6,
+                 min_x = ?7, min_y = ?8, max_x = ?9, max_y = ?10, count = ?11",
+                params![row.inside, row.rev, row.src, row.png, row.width, row.height, min_x, min_y, max_x, max_y, row.count],
+            )?;
+        } else {
+            // The same picture from new sources: only the signature changes
+            connection.execute(
+                "UPDATE inside_thumb SET src = ?2 WHERE inside = ?1",
+                params![row.inside, row.src],
+            )?;
+        }
+    }
+
+    for inside in &bake.gone {
+        connection.execute("DELETE FROM inside_thumb WHERE inside = ?1", [inside])?;
+    }
+
+    connection.execute(
+        "INSERT INTO meta (key, value) VALUES ('thumb_seq', ?1)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        [bake.next],
+    )?;
+
+    Ok(bake.rows.iter().filter(|row| row.painted).count())
+}
+
+// The bake read and painted on one connection; None without a board
+fn plan_thumbs(connection: &Connection) -> Result<Option<ThumbBake>, DbError> {
+    let Some((version, seq)) = connection
+        .query_row(
+            "SELECT version, (SELECT value FROM meta WHERE key = 'thumb_seq') FROM board",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, Option<i64>>(1)?.unwrap_or(0),
+                ))
+            },
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let portals = read_portals(connection)?;
+    let stored = read_stored(connection)?;
+    let mut bake = ThumbBake {
+        version,
+        seq,
+        next: seq,
+        rows: Vec::new(),
+        gone: stored
+            .keys()
+            .filter(|inside| !portals.iter().any(|portal| portal.inside == **inside))
+            .copied()
+            .collect(),
+    };
+    bake.gone.sort_unstable();
+
+    if portals.is_empty() {
+        return Ok(Some(bake));
+    }
+
+    // Each inside once, shown by its first frame (a copy of a portal shares its inside: TODO.md)
+    let mut frames: HashMap<u32, &Portal> = HashMap::new();
+
+    for portal in &portals {
+        frames.entry(portal.inside).or_insert(portal);
+    }
+
+    let mut insides: Vec<(usize, u32)> = frames
+        .keys()
+        .map(|&inside| (depth_of(inside, &frames), inside))
+        .collect();
+    // The innermost first, so a parent is painted with its children's latest thumbnails
+    insides.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let arrows = read_region_arrows(connection)?;
+    let mut levels: HashMap<u32, Level> = HashMap::new();
+
+    for &(_, inside) in &insides {
+        let frame = frames[&inside];
+        let mut children: Vec<u32> = frames
+            .values()
+            .filter(|child| child.parent == inside && child.inside != inside)
+            .map(|child| child.inside)
+            .collect();
+        children.sort_unstable();
+        let region_arrows = arrows.get(&inside).map_or(&[][..], Vec::as_slice);
+        let src = signature(
+            connection,
+            inside,
+            frame.fill,
+            region_arrows,
+            &children,
+            &levels,
+        )?;
+        let kept = stored.get(&inside);
+
+        if let Some(kept) = kept.filter(|kept| kept.src == src) {
+            levels.insert(inside, kept.level());
+            continue;
+        }
+
+        let (ids, bricks) = region_bricks(connection, inside)?;
+        let mut pictures: HashMap<u32, Option<Child>> = HashMap::new();
+        let mut count = bricks.len() as i64;
+
+        for child in &children {
+            let Some(level) = levels.get(child) else {
+                continue;
+            };
+            count += level.count;
+            pictures.insert(*child, child_picture(connection, *child, level)?);
+        }
+
+        let background = fill_of(frame.fill);
+        let painted = paint_inside(
+            inside,
+            &bricks,
+            &ids,
+            region_arrows,
+            &pictures,
+            background,
+            None,
+        );
+        let (png, width, height, bounds) = match painted {
+            Some(painted) => {
+                let image = to_palette_image(&painted.pixels, background);
+                let png = encode_png(&image, painted.width, painted.height, FAST)?;
+                (
+                    Some(png),
+                    painted.width as i64,
+                    painted.height as i64,
+                    Some(painted.bounds),
+                )
+            }
+            None => (None, 0, 0, None),
+        };
+        // A picture that comes out as it was keeps its revision, so its parents keep theirs
+        let same = match kept {
+            Some(kept) if kept.count == count && kept.bounds == bounds => {
+                stored_png(connection, inside)? == png
+            }
+            _ => false,
+        };
+        let rev = match kept {
+            Some(kept) if same => kept.rev,
+            _ => {
+                bake.next += 1;
+                bake.next
+            }
+        };
+        levels.insert(
+            inside,
+            Level {
+                rev,
+                count,
+                bounds,
+                png: png.clone(),
+            },
+        );
+        bake.rows.push(ThumbRow {
+            inside,
+            rev,
+            src,
+            png,
+            width,
+            height,
+            bounds,
+            count,
+            painted: !same,
+        });
+    }
+
+    Ok(Some(bake))
+}
+
+// An inside's depth: the portals between it and the board (a loop, which no edit makes, cut)
+fn depth_of(inside: u32, frames: &HashMap<u32, &Portal>) -> usize {
+    let mut seen = HashSet::new();
+    let mut at = inside;
+    let mut depth = 0;
+
+    while let Some(frame) = frames.get(&at) {
+        if frame.parent == 0 || !seen.insert(at) {
+            break;
+        }
+        depth += 1;
+        at = frame.parent;
+    }
+
+    depth
+}
+
+// A thumbnail's row as stored, its picture aside (read only when needed)
+struct Stored {
+    rev: i64,
+    src: String,
+    count: i64,
+    bounds: Option<[f64; 4]>,
+}
+
+impl Stored {
+    // Its picture is read from the table when a parent is painted
+    fn level(&self) -> Level {
+        Level {
+            rev: self.rev,
+            count: self.count,
+            bounds: self.bounds,
+            png: None,
+        }
+    }
+}
+
+fn read_stored(connection: &Connection) -> Result<HashMap<u32, Stored>, DbError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT inside, rev, src, count, min_x, min_y, max_x, max_y FROM inside_thumb",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            let bounds = match row.get::<_, Option<f64>>(4)? {
+                Some(min_x) => Some([min_x, row.get(5)?, row.get(6)?, row.get(7)?]),
+                None => None,
+            };
+
+            Ok((
+                row.get::<_, u32>(0)?,
+                Stored {
+                    rev: row.get(1)?,
+                    src: row.get(2)?,
+                    count: row.get(3)?,
+                    bounds,
+                },
+            ))
+        })?
+        .collect::<Result<_, _>>()?;
+
+    Ok(rows)
+}
+
+fn stored_png(connection: &Connection, inside: u32) -> Result<Option<Vec<u8>>, DbError> {
+    Ok(connection
+        .query_row(
+            "SELECT png FROM inside_thumb WHERE inside = ?1",
+            [inside],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten())
+}
+
+// The corner of an inside's region, on each axis (its origin less the pad)
+fn region_corner(inside: u32) -> (f64, f64) {
+    let (x, y) = inside_origin(inside);
+
+    (x - INSIDE_PAD, y - INSIDE_PAD)
+}
+
+// What an inside is painted from: its region's chunks (how many, the last change baked in them,
+// their bricks), a hash of its arrows, its frame's fill, and its children's thumbnails' revisions.
+// A change of a brick of the region gives its chunk the latest change's number, a chunk emptied
+// leaves the count of chunks: either changes the signature
+fn signature(
+    connection: &Connection,
+    inside: u32,
+    fill: u8,
+    arrows: &[(i64, ArrowFields)],
+    children: &[u32],
+    levels: &HashMap<u32, Level>,
+) -> Result<String, DbError> {
+    let (left, top) = region_corner(inside);
+    let (cx0, cy0) = (
+        (left / CHUNK_SIZE).floor() as i64,
+        (top / CHUNK_SIZE).floor() as i64,
+    );
+    let (cx1, cy1) = (
+        ((left + INSIDE_SIDE) / CHUNK_SIZE).floor() as i64 - 1,
+        ((top + INSIDE_SIDE) / CHUNK_SIZE).floor() as i64 - 1,
+    );
+    let (chunks, rev, bricks): (i64, i64, i64) = connection.query_row(
+        "SELECT count(*), coalesce(max(rev), 0), coalesce(sum(count), 0) FROM board_chunk
+         WHERE cy BETWEEN ?1 AND ?2 AND cx BETWEEN ?3 AND ?4",
+        params![cy0, cy1, cx0, cx1],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    let hash = arrows.iter().fold(FNV_OFFSET, |hash, (id, arrow)| {
+        format!("{id}{arrow:?}").bytes().fold(hash, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME)
+        })
+    });
+    let children: Vec<String> = children
+        .iter()
+        .map(|child| format!("{child}:{}", levels.get(child).map_or(0, |level| level.rev)))
+        .collect();
+
+    Ok(format!(
+        "c{chunks}.{rev}.{bricks};a{}.{hash:016x};f{fill};k{}",
+        arrows.len(),
+        children.join(",")
+    ))
+}
+
+// FNV-1a, 64 bits: a stable hash of the region's arrows
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+// The arrows whose start lies in an inside's region, by inside (through the partial index)
+fn read_region_arrows(
+    connection: &Connection,
+) -> Result<HashMap<u32, Vec<(i64, ArrowFields)>>, DbError> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT id, {ARROW_COLUMNS} FROM arrow WHERE start_x >= ?1 AND start_y >= ?1 ORDER BY id"
+    ))?;
+    let mut rows = statement.query([INSIDE_ORIGIN])?;
+    let mut arrows: HashMap<u32, Vec<(i64, ArrowFields)>> = HashMap::new();
+
+    while let Some(row) = rows.next()? {
+        let arrow = fields_of(row, 1)?;
+        let inside = inside_at(arrow.start.x, arrow.start.y);
+
+        if inside != 0 {
+            arrows.entry(inside).or_default().push((row.get(0)?, arrow));
+        }
+    }
+
+    Ok(arrows)
+}
+
+// The bricks of an inside's region, in drawing order (by order, then id), with their ids: those
+// whose corner lies in it, read through the cells' index
+fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bricks), DbError> {
+    let (left, top) = region_corner(inside);
+    let (x0, y0) = (cell_of(left), cell_of(top));
+    let (x1, y1) = (
+        cell_of(left + INSIDE_SIDE) - 1,
+        cell_of(top + INSIDE_SIDE) - 1,
+    );
+    let mut statement = connection.prepare_cached(
+        "SELECT id, x, y, width, height, fill, text, text_size, shape, color, points, angle,
+         (SELECT average FROM image WHERE image.hash = brick.image), inside FROM brick
+         WHERE cell_y BETWEEN ?1 AND ?2 AND cell_x BETWEEN ?3 AND ?4 ORDER BY ord, id",
+    )?;
+    let mut rows = statement.query(params![y0, y1, x0, x1])?;
+    let mut ids = Vec::new();
+    let mut bricks = Bricks::default();
+
+    while let Some(row) = rows.next()? {
+        ids.push(row.get(0)?);
+        bricks.push(&Brick {
+            x: row.get(1)?,
+            y: row.get(2)?,
+            width: row.get::<_, f64>(3)? as f32,
+            height: row.get::<_, f64>(4)? as f32,
+            fill: row.get(5)?,
+            text: row.get(6)?,
+            text_size: row.get(7)?,
+            shape: row.get(8)?,
+            color: row.get(9)?,
+            points: row.get(10)?,
+            angle: angle_step(row.get(11)?),
+            image_average: row.get::<_, Option<i64>>(12)?.unwrap_or(0) as u32,
+            inside: row.get(13)?,
+            ..Brick::default()
+        });
+    }
+
+    Ok((ids, bricks))
+}
+
+// A child's thumbnail, decoded, and the bounds it shows
+struct Child {
+    image: PaletteImage,
+    width: usize,
+    height: usize,
+    bounds: [f64; 4],
+}
+
+fn child_picture(
+    connection: &Connection,
+    inside: u32,
+    level: &Level,
+) -> Result<Option<Child>, DbError> {
+    let Some(bounds) = level.bounds else {
+        return Ok(None);
+    };
+    let png = match &level.png {
+        Some(png) => Some(png.clone()),
+        None => stored_png(connection, inside)?,
+    };
+    let Some(png) = png else {
+        return Ok(None);
+    };
+    let (image, width, height) = decode_png(&png)?;
+
+    Ok(Some(Child {
+        image,
+        width,
+        height,
+        bounds,
+    }))
+}
+
+fn fill_of(fill: u8) -> u32 {
+    BRICK_FILLS
+        .get(usize::from(fill))
+        .copied()
+        .unwrap_or(BRICK_FILLS[0])
+}
+
+fn color_of(color: u8) -> u32 {
+    BRICK_COLORS
+        .get(usize::from(color))
+        .copied()
+        .unwrap_or(BRICK_COLORS[0])
+}
+
+// A thumbnail's pixels (RGBA, opaque), its size, and the bounds of the region it shows exactly
+struct Painted {
+    pixels: Vec<u8>,
+    width: usize,
+    height: usize,
+    bounds: [f64; 4],
+}
+
+// An inside painted: None when its region holds nothing. `sharp`: the bounds of its stored
+// thumbnail, painted again SHARP_SIDE pixels long, its lines thicker by the root of the ratio; None
+// for the thumbnail itself, its bounds from its contents
+fn paint_inside(
+    inside: u32,
+    bricks: &Bricks,
+    ids: &[i64],
+    arrows: &[(i64, ArrowFields)],
+    children: &HashMap<u32, Option<Child>>,
+    background: u32,
+    sharp: Option<[f64; 4]>,
+) -> Option<Painted> {
+    let places: HashMap<i64, usize> = ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+    let lines: Vec<(Vec<(f64, f64)>, u8)> = arrows
+        .iter()
+        .map(|(_, arrow)| (arrow_points(arrow, bricks, &places), arrow.color))
+        .collect();
+    let (width, height, bounds, weight) = match sharp {
+        Some(bounds) => {
+            let (wide, tall) = (bounds[2] - bounds[0], bounds[3] - bounds[1]);
+            let long = wide.max(tall).max(1e-9);
+            let side = SHARP_SIDE as f64;
+            (
+                ((side * wide / long).round() as usize).clamp(1, SHARP_SIDE),
+                ((side * tall / long).round() as usize).clamp(1, SHARP_SIDE),
+                bounds,
+                (side / THUMB_SIDE as f64).sqrt(),
+            )
+        }
+        None => {
+            let (width, height, bounds) = picture_size(contents_bounds(bricks, &lines)?);
+            (width, height, bounds, 1.0)
+        }
+    };
+    let mut canvas = Canvas::new(width * SUPERSAMPLE, height * SUPERSAMPLE, background);
+    let scale = canvas.width as f64 / (bounds[2] - bounds[0]);
+    let at = |x: f64, y: f64| ((x - bounds[0]) * scale, (y - bounds[1]) * scale);
+    let outline = OUTLINE_PX * weight * SUPERSAMPLE as f64;
+
+    for frames in [true, false] {
+        for i in 0..bricks.len() {
+            let shape = bricks.shape[i];
+
+            if (shape == SHAPE_FRAME) != frames {
+                continue;
+            }
+
+            let (x, y) = at(bricks.x[i], bricks.y[i]);
+            let (width, height) = (
+                f64::from(bricks.width[i]) * scale,
+                f64::from(bricks.height[i]) * scale,
+            );
+            let angle = angle_of(bricks.angle[i]);
+            let place = (x, y, width, height);
+
+            match shape {
+                SHAPE_STROKE => {
+                    let (points, line) = stroke_points(&bricks.points[i]);
+                    let ink = color_of(bricks.color[i]);
+                    let ink = if bricks.points[i].get(2) == Some(&STROKE_HIGHLIGHTER) {
+                        tint(ink, HIGHLIGHTER_TINT)
+                    } else {
+                        ink
+                    };
+                    let (sin, cos) = (angle * std::f64::consts::TAU).sin_cos();
+                    let (center_x, center_y) = (x + width / 2.0, y + height / 2.0);
+                    let turned: Vec<(f64, f64)> = points
+                        .iter()
+                        .map(|&(px, py)| {
+                            let (dx, dy) = ((px - 0.5) * width, (py - 0.5) * height);
+                            (
+                                center_x + dx * cos - dy * sin,
+                                center_y + dx * sin + dy * cos,
+                            )
+                        })
+                        .collect();
+                    canvas.line(&turned, (line * scale).max(SUPERSAMPLE as f64), ink);
+                }
+                SHAPE_TEXT => {
+                    let size =
+                        TEXT_SIZES[usize::from(bricks.text_size[i]).min(TEXT_SIZES.len() - 1)];
+                    let bar = (x, y, width, height.min(size * scale));
+                    canvas.shape(bar, 0.0, SHAPE_TEXT, TEXT_BAR, None);
+                }
+                SHAPE_IMAGE => {
+                    canvas.shape(place, angle, shape, bricks.image_average[i], None);
+                }
+                SHAPE_ICON => {
+                    let ink = tint(color_of(bricks.color[i]), ICON_TINT);
+                    canvas.shape(place, angle, shape, ink, None);
+                }
+                _ => {
+                    canvas.shape(
+                        place,
+                        angle,
+                        shape,
+                        fill_of(bricks.fill[i]),
+                        Some((OUTLINE, outline)),
+                    );
+                }
+            }
+
+            if shape != SHAPE_FRAME {
+                continue;
+            }
+
+            if let Some((dx, dy, bar_width, bar_height)) = title_bar(bricks, i) {
+                let bar = (
+                    x + dx * scale,
+                    y + dy * scale,
+                    bar_width * scale,
+                    bar_height * scale,
+                );
+                canvas.shape(bar, 0.0, SHAPE_FRAME, TEXT_BAR, None);
+            }
+
+            // A portal within: its own thumbnail fitted in its box, as the board shows it
+            let child = bricks.inside[i];
+
+            if child != 0
+                && child != inside
+                && let Some(Some(child)) = children.get(&child)
+            {
+                let shown = thumb_rect(
+                    place,
+                    child.bounds[2] - child.bounds[0],
+                    child.bounds[3] - child.bounds[1],
+                );
+                canvas.picture(shown, child);
+            }
+        }
+    }
+
+    for (points, color) in &lines {
+        let points: Vec<(f64, f64)> = points.iter().map(|&(x, y)| at(x, y)).collect();
+        canvas.line(
+            &points,
+            ARROW_PX * weight * SUPERSAMPLE as f64,
+            color_of(*color),
+        );
+    }
+
+    Some(Painted {
+        pixels: canvas.reduced(),
+        width,
+        height,
+        bounds,
+    })
+}
+
+// The union of the bricks' boxes (turned, a frame's title above it) and the arrows' points; None
+// when there are none
+fn contents_bounds(bricks: &Bricks, lines: &[(Vec<(f64, f64)>, u8)]) -> Option<[f64; 4]> {
+    let mut bounds = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    let mut add = |left: f64, top: f64, right: f64, bottom: f64| {
+        bounds[0] = bounds[0].min(left);
+        bounds[1] = bounds[1].min(top);
+        bounds[2] = bounds[2].max(right);
+        bounds[3] = bounds[3].max(bottom);
+    };
+
+    for i in 0..bricks.len() {
+        let (x, y) = (bricks.x[i], bricks.y[i]);
+        let (width, height) = (f64::from(bricks.width[i]), f64::from(bricks.height[i]));
+        let (left, top, right, bottom) = turned_box(x, y, width, height, angle_of(bricks.angle[i]));
+        add(left, top, right, bottom);
+
+        if bricks.shape[i] == SHAPE_FRAME
+            && let Some((dx, dy, bar_width, bar_height)) = title_bar(bricks, i)
+        {
+            add(x + dx, y + dy, x + dx + bar_width, y + dy + bar_height);
+        }
+    }
+
+    for (points, _) in lines {
+        for &(x, y) in points {
+            add(x, y, x, y);
+        }
+    }
+
+    (bounds[0] <= bounds[2]).then_some(bounds)
+}
+
+// The thumbnail's size for the contents' bounds, and the bounds it shows: those padded by
+// BOUNDS_PAD of their larger side, THUMB_SIDE pixels on the long side, then widened on the short
+// side so that the picture's ratio is theirs exactly (the front maps a thumbnail's pixels to the
+// region's units by these bounds)
+fn picture_size(bounds: [f64; 4]) -> (usize, usize, [f64; 4]) {
+    let (width, height) = (bounds[2] - bounds[0], bounds[3] - bounds[1]);
+    let pad = width.max(height) * BOUNDS_PAD;
+    let (width, height) = ((width + 2.0 * pad).max(1.0), (height + 2.0 * pad).max(1.0));
+    let long = width.max(height);
+    let side = THUMB_SIDE as f64;
+    let columns = ((side * width / long).round() as usize).clamp(1, THUMB_SIDE);
+    let rows = ((side * height / long).round() as usize).clamp(1, THUMB_SIDE);
+    let scale = (columns as f64 / width).min(rows as f64 / height);
+    let (shown_width, shown_height) = (columns as f64 / scale, rows as f64 / scale);
+    let (center_x, center_y) = ((bounds[0] + bounds[2]) / 2.0, (bounds[1] + bounds[3]) / 2.0);
+
+    (
+        columns,
+        rows,
+        [
+            center_x - shown_width / 2.0,
+            center_y - shown_height / 2.0,
+            center_x + shown_width / 2.0,
+            center_y + shown_height / 2.0,
+        ],
+    )
+}
+
+// An arrow's line in board units: its start, its bends, its end. An end on a brick of the region
+// is placed on that brick's side, where it is now; a computed elbow (no bends) turns once halfway
+fn arrow_points(
+    arrow: &ArrowFields,
+    bricks: &Bricks,
+    places: &HashMap<i64, usize>,
+) -> Vec<(f64, f64)> {
+    let end_of = |end: &applied_contracts::arrow::ArrowEnd| {
+        let Some(&i) = end.brick.and_then(|id| places.get(&(id as i64))) else {
+            return (end.x, end.y);
+        };
+        let (x, y) = (bricks.x[i], bricks.y[i]);
+        let (width, height) = (f64::from(bricks.width[i]), f64::from(bricks.height[i]));
+
+        match end.side {
+            SIDE_N => (x + end.at * width, y),
+            SIDE_E => (x + width, y + end.at * height),
+            SIDE_S => (x + end.at * width, y + height),
+            SIDE_W => (x, y + end.at * height),
+            _ => (end.x, end.y),
+        }
+    };
+    let start = end_of(&arrow.start);
+    let end = end_of(&arrow.end);
+    let mut points = vec![start];
+
+    if arrow.bends.len() >= 2 {
+        points.extend(arrow.bends.as_chunks::<2>().0.iter().map(|&[x, y]| (x, y)));
+    } else if arrow.route == ROUTE_ELBOW {
+        if arrow.start.side == SIDE_E || arrow.start.side == SIDE_W {
+            let middle = (start.0 + end.0) / 2.0;
+            points.extend([(middle, start.1), (middle, end.1)]);
+        } else {
+            let middle = (start.1 + end.1) / 2.0;
+            points.extend([(start.0, middle), (end.0, middle)]);
+        }
+    }
+
+    points.push(end);
+    points
+}
+
+// The pixels a thumbnail is painted in, at SUPERSAMPLE times its size, opaque
+struct Canvas {
+    width: usize,
+    height: usize,
+    pixels: Vec<u8>,
+}
+
+impl Canvas {
+    fn new(width: usize, height: usize, background: u32) -> Self {
+        let rgba = rgba_of(background);
+
+        Self {
+            width,
+            height,
+            pixels: rgba.repeat(width * height),
+        }
+    }
+
+    fn set(&mut self, column: usize, row: usize, rgba: [u8; 4]) {
+        let at = (row * self.width + column) * CHANNELS;
+        self.pixels[at..at + CHANNELS].copy_from_slice(&rgba);
+    }
+
+    // A shape (place: x, y, width, height unturned, in canvas pixels; angle in turns): the pixels
+    // whose centre, turned back about the shape's centre, lies in it, in its fill; with an
+    // outline, those within its width of the edge in the outline's colour. A shape smaller than a
+    // pixel paints the pixel under its centre
+    fn shape(
+        &mut self,
+        place: (f64, f64, f64, f64),
+        angle: f64,
+        shape: u8,
+        fill: u32,
+        outline: Option<(u32, f64)>,
+    ) {
+        let (x, y, width, height) = place;
+        let (left, top, right, bottom) = turned_box(x, y, width, height, angle);
+        let (sin, cos) = (angle * std::f64::consts::TAU).sin_cos();
+        let (center_x, center_y) = (x + width / 2.0, y + height / 2.0);
+        let (half_x, half_y) = ((width / 2.0).max(0.5), (height / 2.0).max(0.5));
+        let inner = outline.map(|(_, line)| (half_x - line, half_y - line));
+        let fill_rgba = rgba_of(fill);
+        let outline_rgba = outline.map_or(fill_rgba, |(color, _)| rgba_of(color));
+        let x0 = left.floor().max(0.0) as usize;
+        let y0 = top.floor().max(0.0) as usize;
+        let x1 = (right.ceil().max(0.0) as usize).min(self.width);
+        let y1 = (bottom.ceil().max(0.0) as usize).min(self.height);
+        let mut painted = false;
+
+        for row in y0..y1 {
+            for column in x0..x1 {
+                let (px, py) = (column as f64 + 0.5 - center_x, row as f64 + 0.5 - center_y);
+                let dx = px * cos + py * sin;
+                let dy = py * cos - px * sin;
+
+                if !within(shape, dx, dy, half_x, half_y) {
+                    continue;
+                }
+
+                let edge = inner.is_some_and(|(inner_x, inner_y)| {
+                    inner_x <= 0.0 || inner_y <= 0.0 || !within(shape, dx, dy, inner_x, inner_y)
+                });
+                self.set(column, row, if edge { outline_rgba } else { fill_rgba });
+                painted = true;
+            }
+        }
+
+        if !painted && center_x >= 0.0 && center_y >= 0.0 {
+            let (column, row) = (center_x as usize, center_y as usize);
+
+            if column < self.width && row < self.height {
+                self.set(column, row, outline.map_or(fill_rgba, |_| outline_rgba));
+            }
+        }
+    }
+
+    // A polyline, each segment stamped every half pixel with a square as wide as the line
+    fn line(&mut self, points: &[(f64, f64)], width: f64, color: u32) {
+        let rgba = rgba_of(color);
+        let half = width / 2.0;
+        let mut previous = points.first().copied();
+
+        for &(to_x, to_y) in points {
+            let (from_x, from_y) = previous.unwrap_or((to_x, to_y));
+            // Every point of a thumbnail's lines lies within it: the count stays bounded
+            let steps = ((to_x - from_x).hypot(to_y - from_y) * 2.0)
+                .ceil()
+                .clamp(1.0, 1_000_000.0);
+
+            for step in 0..=steps as usize {
+                let share = step as f64 / steps;
+                let (x, y) = (
+                    from_x + (to_x - from_x) * share,
+                    from_y + (to_y - from_y) * share,
+                );
+                let left = (x - half).round().max(0.0);
+                let top = (y - half).round().max(0.0);
+                let right = (x + half).round().max(left + 1.0).min(self.width as f64);
+                let bottom = (y + half).round().max(top + 1.0).min(self.height as f64);
+
+                for row in top as usize..bottom.max(0.0) as usize {
+                    for column in left as usize..right.max(0.0) as usize {
+                        self.set(column, row, rgba);
+                    }
+                }
+            }
+
+            previous = Some((to_x, to_y));
+        }
+    }
+
+    // A child's thumbnail drawn in a rectangle of canvas pixels, each pixel the nearest of its own
+    fn picture(&mut self, place: (f64, f64, f64, f64), child: &Child) {
+        let (x, y, width, height) = place;
+
+        if width <= 0.0 || height <= 0.0 {
+            return;
+        }
+
+        let x0 = x.floor().max(0.0) as usize;
+        let y0 = y.floor().max(0.0) as usize;
+        let x1 = ((x + width).ceil().max(0.0) as usize).min(self.width);
+        let y1 = ((y + height).ceil().max(0.0) as usize).min(self.height);
+
+        for row in y0..y1 {
+            let v = (row as f64 + 0.5 - y) / height;
+
+            if !(0.0..1.0).contains(&v) {
+                continue;
+            }
+
+            let source_row = ((v * child.height as f64) as usize).min(child.height - 1);
+
+            for column in x0..x1 {
+                let u = (column as f64 + 0.5 - x) / width;
+
+                if !(0.0..1.0).contains(&u) {
+                    continue;
+                }
+
+                let source_column = ((u * child.width as f64) as usize).min(child.width - 1);
+                let index =
+                    usize::from(child.image.indices[source_row * child.width + source_column]);
+                let rgb = child
+                    .image
+                    .palette
+                    .get(index * 3..index * 3 + 3)
+                    .unwrap_or(&[0, 0, 0]);
+                self.set(column, row, [rgb[0], rgb[1], rgb[2], 255]);
+            }
+        }
+    }
+
+    // The canvas brought down to the thumbnail's size, each pixel the mean of the SUPERSAMPLE ×
+    // SUPERSAMPLE it covers
+    fn reduced(&self) -> Vec<u8> {
+        let (width, height) = (self.width / SUPERSAMPLE, self.height / SUPERSAMPLE);
+        let mut pixels = vec![255u8; width * height * CHANNELS];
+        let area = (SUPERSAMPLE * SUPERSAMPLE) as u32;
+
+        for row in 0..height {
+            for column in 0..width {
+                let mut sums = [0u32; 3];
+
+                for dy in 0..SUPERSAMPLE {
+                    for dx in 0..SUPERSAMPLE {
+                        let at =
+                            ((row * SUPERSAMPLE + dy) * self.width + column * SUPERSAMPLE + dx)
+                                * CHANNELS;
+
+                        for (c, sum) in sums.iter_mut().enumerate() {
+                            *sum += u32::from(self.pixels[at + c]);
+                        }
+                    }
+                }
+
+                let at = (row * width + column) * CHANNELS;
+
+                for (c, sum) in sums.iter().enumerate() {
+                    pixels[at + c] = ((sum + area / 2) / area) as u8;
+                }
+            }
+        }
+
+        pixels
+    }
+}
+
+// Whether a point of a shape's own frame (from its centre) lies in it, its half axes given
+fn within(shape: u8, dx: f64, dy: f64, half_x: f64, half_y: f64) -> bool {
+    let (u, v) = (dx / half_x, dy / half_y);
+
+    match shape {
+        SHAPE_ELLIPSE => u * u + v * v <= 1.0,
+        SHAPE_DIAMOND => u.abs() + v.abs() <= 1.0,
+        _ => u.abs() <= 1.0 && v.abs() <= 1.0,
+    }
+}
+
+fn rgba_of(color: u32) -> [u8; 4] {
+    [(color >> 16) as u8, (color >> 8) as u8, color as u8, 255]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fits_the_contents_in_the_box_inset_by_its_margin_centred() {
+        // A box of 1 000 × 500: a margin of 40, an inner box of 920 × 420
+        let (x, y, width, height) = thumb_rect((100.0, 200.0, 1000.0, 500.0), 200.0, 100.0);
+        // The contents, twice as wide as high, fit the inner height: 840 × 420, centred
+        assert!((width - 840.0).abs() < 1e-9);
+        assert!((height - 420.0).abs() < 1e-9);
+        assert!((x - (100.0 + 40.0 + 40.0)).abs() < 1e-9);
+        assert!((y - 240.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn fits_tall_contents_by_their_height_and_keeps_their_ratio() {
+        let (x, y, width, height) = thumb_rect((0.0, 0.0, 400.0, 400.0), 50.0, 200.0);
+        // A margin of 32, an inner square of 336: the contents 84 × 336, centred across
+        assert!((height - 336.0).abs() < 1e-9);
+        assert!((width - 84.0).abs() < 1e-9);
+        assert!((x - (32.0 + (336.0 - 84.0) / 2.0)).abs() < 1e-9);
+        assert!((y - 32.0).abs() < 1e-9);
+        assert!((width / height - 50.0 / 200.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn shows_nothing_for_empty_bounds() {
+        assert_eq!(
+            thumb_rect((0.0, 0.0, 100.0, 50.0), 0.0, 10.0),
+            (50.0, 25.0, 0.0, 0.0)
+        );
+    }
+
+    #[test]
+    fn sizes_a_picture_to_its_long_side_with_the_ratio_of_its_bounds() {
+        let (width, height, bounds) = picture_size([0.0, 0.0, 1000.0, 500.0]);
+        assert_eq!(width, THUMB_SIDE);
+        // 1 060 × 560 once padded: 384 × 203
+        assert_eq!(height, 203);
+        let (shown_width, shown_height) = (bounds[2] - bounds[0], bounds[3] - bounds[1]);
+        assert!((shown_width / shown_height - width as f64 / height as f64).abs() < 1e-9);
+        // Padded by 3 % of the larger side at least on each side
+        assert!(bounds[0] <= -30.0 + 1e-9 && bounds[2] >= 1030.0 - 1e-9);
+    }
+
+    #[test]
+    fn paints_a_white_box_on_a_white_frame_with_a_grey_outline() {
+        let mut bricks = Bricks::default();
+        bricks.push(&Brick {
+            x: 0.0,
+            y: 0.0,
+            width: 400.0,
+            height: 400.0,
+            fill: 0,
+            ..Brick::default()
+        });
+        let painted = paint_inside(1, &bricks, &[1], &[], &HashMap::new(), 0xffffff, None)
+            .expect("a picture");
+        let pixel = |column: usize, row: usize| {
+            let at = (row * painted.width + column) * CHANNELS;
+            [
+                painted.pixels[at],
+                painted.pixels[at + 1],
+                painted.pixels[at + 2],
+            ]
+        };
+        // The middle white, the box's edge grey (the pad is 3 %, about 11 pixels)
+        let middle = painted.width / 2;
+        assert_eq!(pixel(middle, middle), [0xff, 0xff, 0xff]);
+        let edge = (0..middle)
+            .find(|&column| pixel(column, middle) != [0xff, 0xff, 0xff])
+            .expect("an outline");
+        assert!(pixel(edge, middle)[0] < 0xff);
+        assert!((9..14).contains(&edge), "the outline at {edge}");
+        // A region that holds nothing paints nothing
+        assert!(paint_inside(1, &Bricks::default(), &[], &[], &HashMap::new(), 0, None).is_none());
+    }
+}

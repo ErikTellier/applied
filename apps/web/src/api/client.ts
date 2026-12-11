@@ -98,6 +98,31 @@ export interface BoardDescription {
   live: LiveChange[];
   arrows: { rev: number; count: number };
   liveArrows: LiveArrowChange[];
+  portals: PortalPlace[];
+}
+
+/**
+ * PortalPlace
+ *
+ * Usage:  a frame made into a diagram, as the description lists it (docs/specs/portals.md): its
+ * inside's id, its frame's brick id and box (in the units of the level holding it), its title and
+ * fill, the inside holding it (0, the board), how many objects it holds (all levels below
+ * counted), its contents' bounds in its region (null when empty), and its thumbnail's revision
+ * and size (null until baked).
+ */
+export interface PortalPlace {
+  inside: number;
+  frame: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  title: string;
+  fill: number;
+  parent: number;
+  count: number;
+  bounds: Rect | null;
+  thumb: { rev: number; width: number; height: number } | null;
 }
 
 /**
@@ -314,6 +339,20 @@ export async function fetchArrows(
   return decodeArrowColumns(new Uint8Array(await response.arrayBuffer()));
 }
 
+export function thumbUrl(version: number, inside: number, rev: number): string {
+  return `/v1/board/${String(version)}/inside/${String(inside)}/${String(rev)}.png`;
+}
+
+/**
+ * sharpUrl
+ *
+ * Args:    version: the board's; inside: a portal's inside; rev: its thumbnail's revision
+ * Returns: the URL of the same thumbnail painted sharper, on demand (docs/specs/portal-zoom.md)
+ */
+export function sharpUrl(version: number, inside: number, rev: number): string {
+  return `/v1/board/${String(version)}/inside/${String(inside)}/${String(rev)}-sharp.png`;
+}
+
 export function previewUrl(version: number, rev: number): string {
   return `/v1/board/${String(version)}/preview/${String(rev)}.png`;
 }
@@ -374,6 +413,8 @@ export function parseDescription(body: unknown): BoardDescription | null {
   const liveArrows = body['liveArrows'] ?? [];
   // An API older than the stacking order sends none: the orders a migration starts from
   const orders = body['orders'] ?? { top: ORDER_START, bottom: ORDER_START };
+  // An API older than the portals sends none (docs/specs/portals.md)
+  const portals = body['portals'] ?? [];
 
   if (
     !isInteger(version) ||
@@ -417,12 +458,34 @@ export function parseDescription(body: unknown): BoardDescription | null {
         isInteger(change['id']) &&
         isInteger(change['seq']) &&
         (change['arrow'] === null || isArrow(change['arrow'])),
-    )
+    ) ||
+    !Array.isArray(portals) ||
+    !portals.every(isPortal)
   ) {
     throw new Error('GET /v1/board answered a body of another shape.');
   }
 
-  return { ...body, orders, arrows, liveArrows } as unknown as BoardDescription;
+  return { ...body, orders, arrows, liveArrows, portals } as unknown as BoardDescription;
+}
+
+// Whether a value is a portal as the description lists it (docs/specs/portals.md)
+function isPortal(value: unknown): boolean {
+  if (!isRecord(value)) {
+    return false;
+  }
+
+  const { bounds, thumb } = value;
+
+  return (
+    ['inside', 'frame', 'fill', 'parent', 'count'].every((field) => isInteger(value[field])) &&
+    ['x', 'y', 'width', 'height'].every((field) => Number.isFinite(value[field])) &&
+    typeof value['title'] === 'string' &&
+    (bounds === null ||
+      (isRecord(bounds) &&
+        ['minX', 'minY', 'maxX', 'maxY'].every((side) => Number.isFinite(bounds[side])))) &&
+    (thumb === null ||
+      (isRecord(thumb) && ['rev', 'width', 'height'].every((field) => isInteger(thumb[field]))))
+  );
 }
 
 // Whether a value is a brick's every field within its limits

@@ -31,7 +31,7 @@ const CHARACTER_WIDTH: f64 = 0.55;
 
 // A free text's bar: the Grey fill, already in every preview's palette, so a tile patched later
 // finds it there
-const TEXT_BAR: u32 = BRICK_FILLS[1];
+pub(crate) const TEXT_BAR: u32 = BRICK_FILLS[1];
 
 /// A tile's pixels: TILE_PX × TILE_PX × RGBA.
 pub type TilePixels = Vec<u8>;
@@ -117,7 +117,7 @@ pub fn paint_tile(bricks: &Bricks, origin_x: f64, origin_y: f64) -> Option<TileP
 // The bar a frame's title paints above it, from the frame's top-left corner, in board units: as
 // high as a line of its size, ending FRAME_TITLE_GAP above the frame, as wide as its characters
 // roughly are and no wider than the frame; none for an empty title
-fn title_bar(bricks: &Bricks, i: usize) -> Option<(f64, f64, f64, f64)> {
+pub(crate) fn title_bar(bricks: &Bricks, i: usize) -> Option<(f64, f64, f64, f64)> {
     let characters = bricks.text.get(i).map_or(0, |text| text.chars().count());
 
     if characters == 0 {
@@ -132,10 +132,10 @@ fn title_bar(bricks: &Bricks, i: usize) -> Option<(f64, f64, f64, f64)> {
 }
 
 // An icon's share of its colour, over white: the square it is painted as
-const ICON_TINT: f64 = 0.3;
+pub(crate) const ICON_TINT: f64 = 0.3;
 
 // A highlighter's share of its colour, over white: the tint it paints
-const HIGHLIGHTER_TINT: f64 = 0.35;
+pub(crate) const HIGHLIGHTER_TINT: f64 = 0.35;
 
 // A stroke's line, in tile pixels (place: its box and angle): each segment between two points stamped every
 // half pixel with a square as wide as the line (a pixel at least), in its colour or, for a
@@ -202,7 +202,7 @@ fn paint_stroke(
 }
 
 // A colour mixed with white, `share` of it kept
-fn tint(color: u32, share: f64) -> u32 {
+pub(crate) fn tint(color: u32, share: f64) -> u32 {
     let channel = |shift: u32| {
         let value = f64::from((color >> shift) & 0xff);
         (js_round(255.0 - (255.0 - value) * share) as u32) << shift

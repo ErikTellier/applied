@@ -632,6 +632,19 @@ body {
   color: var(--color-muted);
 }
 
+.inspector-group:disabled {
+  color: var(--color-muted);
+  background: var(--color-surface);
+  cursor: not-allowed;
+}
+
+/* A portal's Open and Unpack, side by side (docs/specs/portal-zoom.md, items 8 and 9) */
+.inspector-diagram {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
 /* A locked selection (docs/specs/lock.md): the padlock, "Locked", and Unlock on the right */
 .inspector-locked {
   display: flex;

@@ -641,12 +641,11 @@ function insideFieldsOf(
   return inside === 0 ? {} : { inside, insideScale: scale };
 }
 
-// A frame with an inside, as the table of insides reads it
+// A portal's frame, as the table of portals reads it (docs/specs/portals.md)
 function insideFrameOf(key: string, fields: BrickFields): InsideFrame {
   return {
     key,
     inside: fields.inside ?? 0,
-    scale: fields.insideScale ?? 1,
     x: fields.x,
     y: fields.y,
     width: fields.width,

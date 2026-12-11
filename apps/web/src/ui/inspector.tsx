@@ -41,6 +41,7 @@ import type {
   Common,
   InspectorState,
   PencilInspectorState,
+  PortalAction,
   ShownInspector,
 } from '../board/inspector-state.js';
 import {
@@ -254,6 +255,7 @@ function IconButton({
  *   - onGroup: Group or Ungroup pressed (docs/specs/groups.md)
  *   - onOriginalProportions: a picture's "Original proportions" pressed (docs/specs/images.md)
  *   - onReplaceIcon: an icon's "Replace icon…" pressed (docs/specs/icon-library.md)
+ *   - onPortal: Make diagram, Open or Unpack pressed (docs/specs/portal-zoom.md, items 7 to 9)
  *   - onDone: Escape pressed, the keyboard to give back to the board
  *
  * Returns: the card
@@ -269,6 +271,7 @@ export function Inspector({
   onLock = () => undefined,
   onOriginalProportions = () => undefined,
   onReplaceIcon = () => undefined,
+  onPortal = () => undefined,
   onDone,
 }: {
   state: ShownInspector;
@@ -281,6 +284,7 @@ export function Inspector({
   onLock?: () => void;
   onOriginalProportions?: () => void;
   onReplaceIcon?: () => void;
+  onPortal?: (action: PortalAction) => void;
   onDone: () => void;
 }): ReactElement {
   const grouping = 'grouping' in state ? state.grouping : undefined;
@@ -336,6 +340,7 @@ export function Inspector({
       {!('kind' in state && state.kind === 'pencil') && (
         <>
           <div aria-hidden="true" className="inspector-line" />
+          {!locked && !('kind' in state) && <DiagramRow state={state} onPortal={onPortal} />}
           {grouping && (
             <button
               type="button"
@@ -439,6 +444,56 @@ function useImageInfo(hash: string | undefined): ImageInfo | undefined {
   }, [hash]);
 
   return info && info.hash === hash ? info.info : undefined;
+}
+
+// The Diagram row (docs/specs/portal-zoom.md): Open and Unpack for a portal selected alone, Make
+// diagram for anything else, which draws a portal around it (or makes the frame one)
+function DiagramRow({
+  state,
+  onPortal,
+}: {
+  state: InspectorState;
+  onPortal: (action: PortalAction) => void;
+}): ReactElement {
+  if (state.portal > 0) {
+    return (
+      <div role="group" aria-label="Diagram" className="inspector-diagram">
+        <button
+          type="button"
+          className="inspector-group"
+          onClick={() => {
+            onPortal('open');
+          }}
+        >
+          <span>Open</span>
+        </button>
+        <button
+          type="button"
+          className="inspector-group"
+          disabled={state.unpackRefused !== undefined}
+          title={state.unpackRefused}
+          onClick={() => {
+            onPortal('unpack');
+          }}
+        >
+          <span>Unpack</span>
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      className="inspector-group"
+      onClick={() => {
+        onPortal('make');
+      }}
+    >
+      <span>Make diagram</span>
+      <kbd>Ctrl+Alt+F</kbd>
+    </button>
+  );
 }
 
 // A count of pixels, its thousands apart: "1 200"

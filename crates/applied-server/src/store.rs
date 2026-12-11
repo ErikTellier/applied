@@ -19,11 +19,13 @@ use serde_json::{Map, Value, json};
 use crate::arrows::{read_arrows, write_seed_arrows};
 use crate::bake::bake_board;
 use crate::db::{DbError, next_value};
+use crate::thumbs::{bake_thumbs_on, read_portals};
 
 /// BoardState
 ///
 /// Usage:  what changes the description: the version, the last change saved, the last baked,
-/// the preview's revision, the title's; `tag` names them together (the description's ETag).
+/// the preview's revision, the title's, the last thumbnail's (docs/specs/portals.md); `tag` names
+/// them together (the description's ETag).
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoardState {
     pub version: i64,
@@ -31,21 +33,33 @@ pub struct BoardState {
     pub baked: i64,
     pub preview_rev: i64,
     pub title_rev: i64,
+    pub thumb_rev: i64,
     pub tag: String,
 }
 
 impl BoardState {
-    fn new(version: i64, seq: i64, baked: i64, preview_rev: i64, title_rev: i64) -> Self {
+    fn new(
+        version: i64,
+        seq: i64,
+        baked: i64,
+        preview_rev: i64,
+        title_rev: i64,
+        thumb_rev: i64,
+    ) -> Self {
         Self {
             version,
             seq,
             baked,
             preview_rev,
             title_rev,
-            tag: format!("{version}.{seq}.{baked}.{preview_rev}.{title_rev}"),
+            thumb_rev,
+            tag: format!("{version}.{seq}.{baked}.{preview_rev}.{title_rev}.{thumb_rev}"),
         }
     }
 }
+
+// The last thumbnail's revision: a thumbnail baked again changes the description (its portals)
+const THUMB_REV_SQL: &str = "coalesce((SELECT max(rev) FROM inside_thumb), 0)";
 
 // The last change saved, counted from the logs: the last baked once they are emptied
 const SEQ_SQL: &str = "max(board.baked, coalesce((SELECT max(seq) FROM brick_change), 0),
@@ -59,10 +73,10 @@ pub fn read_state(connection: &Connection) -> Result<Option<BoardState>, DbError
     Ok(connection
         .query_row(
             &format!(
-                "SELECT version, {SEQ_SQL}, baked, coalesce((SELECT rev FROM board_preview), 0), title_rev FROM board"
+                "SELECT version, {SEQ_SQL}, baked, coalesce((SELECT rev FROM board_preview), 0), title_rev, {THUMB_REV_SQL} FROM board"
             ),
             [],
-            |row| Ok(BoardState::new(row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            |row| Ok(BoardState::new(row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
         )
         .optional()?)
 }
@@ -107,7 +121,7 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
     let board = transaction
         .query_row(
             &format!(
-                "SELECT version, baked, {SEQ_SQL}, count, min_x, min_y, max_x, max_y, title, title_rev FROM board"
+                "SELECT version, baked, {SEQ_SQL}, count, min_x, min_y, max_x, max_y, title, title_rev, {THUMB_REV_SQL} FROM board"
             ),
             [],
             |row| {
@@ -119,12 +133,13 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
                     [row.get::<_, f64>(4)?, row.get::<_, f64>(5)?, row.get::<_, f64>(6)?, row.get::<_, f64>(7)?],
                     row.get::<_, String>(8)?,
                     row.get::<_, i64>(9)?,
+                    row.get::<_, i64>(10)?,
                 ))
             },
         )
         .optional()?;
 
-    let Some((version, baked, seq, count, bounds, title, title_rev)) = board else {
+    let Some((version, baked, seq, count, bounds, title, title_rev, thumb_rev)) = board else {
         return Ok(None);
     };
 
@@ -254,12 +269,64 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
                 .collect(),
         ),
     );
+    body.insert("portals".into(), Value::Array(portals_json(&transaction)?));
     transaction.commit()?;
 
     Ok(Some(KnownBoard {
-        state: BoardState::new(version, seq, baked, preview_rev, title_rev),
+        state: BoardState::new(version, seq, baked, preview_rev, title_rev, thumb_rev),
         body: serde_json::to_vec(&Value::Object(body))?,
     }))
+}
+
+// The portals (docs/specs/portals.md): each frame with an inside, its box and title, the inside
+// it lies in, and its inside's thumbnail as last baked (its revision and size, the bounds it shows
+// in the region's units, the count of objects inside, every level below included); `thumb` null
+// while the inside holds nothing or is not baked yet, `bounds` null while it holds nothing
+fn portals_json(connection: &Connection) -> Result<Vec<Value>, DbError> {
+    let mut thumbs = connection.prepare_cached(
+        "SELECT rev, png IS NOT NULL, width, height, min_x, min_y, max_x, max_y, count FROM inside_thumb WHERE inside = ?1",
+    )?;
+    let mut portals = Vec::new();
+
+    for portal in read_portals(connection)? {
+        let thumb = thumbs
+            .query_row([portal.inside], |row| {
+                let bounds = match row.get::<_, Option<f64>>(4)? {
+                    Some(min_x) => json!({
+                        "minX": json_number(min_x),
+                        "minY": json_number(row.get(5)?),
+                        "maxX": json_number(row.get(6)?),
+                        "maxY": json_number(row.get(7)?),
+                    }),
+                    None => Value::Null,
+                };
+                let thumb = if row.get::<_, bool>(1)? {
+                    json!({ "rev": row.get::<_, i64>(0)?, "width": row.get::<_, i64>(2)?, "height": row.get::<_, i64>(3)? })
+                } else {
+                    Value::Null
+                };
+
+                Ok((thumb, bounds, row.get::<_, i64>(8)?))
+            })
+            .optional()?;
+        let (thumb, bounds, count) = thumb.unwrap_or((Value::Null, Value::Null, 0));
+        portals.push(json!({
+            "inside": portal.inside,
+            "frame": portal.frame,
+            "x": json_place(portal.x),
+            "y": json_place(portal.y),
+            "width": json_f32(portal.width),
+            "height": json_f32(portal.height),
+            "title": portal.title,
+            "fill": portal.fill,
+            "parent": portal.parent,
+            "count": count,
+            "bounds": bounds,
+            "thumb": thumb,
+        }));
+    }
+
+    Ok(portals)
 }
 
 /// The most group ids a page asks for at once (docs/specs/groups.md).
@@ -447,7 +514,7 @@ pub fn replace_bricks(
     transaction.execute_batch(
         "DELETE FROM brick; DELETE FROM brick_change; DELETE FROM arrow; DELETE FROM arrow_change;
          DELETE FROM board_arrows; DELETE FROM board_chunk; DELETE FROM board_preview;
-         DELETE FROM board_preview_dirty; DELETE FROM board;
+         DELETE FROM board_preview_dirty; DELETE FROM board; DELETE FROM inside_thumb;
          DELETE FROM sqlite_sequence WHERE name IN ('brick', 'arrow');
          UPDATE meta SET value = 0 WHERE key = 'change_seq';
          DROP INDEX brick_cell_idx; DROP INDEX brick_ord_idx;",
@@ -550,6 +617,10 @@ pub fn replace_bricks(
             title.unwrap_or_else(|| DEFAULT_TITLE.to_owned()),
         ],
     )?;
+    // The portals' thumbnails, painted from what was just written, so a board seeded with
+    // portals (the gallery) shows them at once (docs/specs/portals.md)
+    bake_thumbs_on(&transaction)?;
+    done("thumbnails baked");
     transaction.commit()?;
     done("stored");
 

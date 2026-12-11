@@ -37,6 +37,7 @@ const ONE: InspectorState = {
   images: false,
   image: undefined,
   icons: false,
+  portal: 0,
 };
 
 function shown(state: ShownInspector = ONE) {
@@ -314,6 +315,7 @@ describe('Inspector of icons (docs/specs/icon-library.md)', () => {
     shape: 8,
     color: 2,
     icons: true,
+    portal: 0,
   };
 
   it('shows its name, "Icon", its colour and Replace icon…, nothing of a box', () => {
@@ -349,5 +351,47 @@ describe('Inspector of icons (docs/specs/icon-library.md)', () => {
     shown({ ...ICON, count: 3, name: undefined });
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('3 icons');
     expect(screen.queryByRole('button', { name: 'Replace icon…' })).toBeNull();
+  });
+});
+
+describe('Inspector of diagrams (docs/specs/portal-zoom.md, items 7 to 9)', () => {
+  const withPortal = (state: InspectorState) => {
+    const onPortal = vi.fn();
+    render(
+      <Inspector
+        state={state}
+        onEdit={vi.fn()}
+        onDuplicate={vi.fn()}
+        onDelete={vi.fn()}
+        onOrder={vi.fn()}
+        orderable={vi.fn(() => ({ front: true, forward: true, backward: true, back: true }))}
+        onPortal={onPortal}
+        onDone={vi.fn()}
+      />,
+    );
+    return onPortal;
+  };
+
+  it('offers Make diagram for bricks that are not a portal', () => {
+    const onPortal = withPortal(ONE);
+
+    fireEvent.click(screen.getByRole('button', { name: /Make diagram/ }));
+    expect(onPortal).toHaveBeenCalledWith('make');
+    expect(screen.queryByRole('button', { name: /Unpack/ })).toBeNull();
+  });
+
+  it('offers Open and Unpack for a portal alone, Unpack disabled with its reason', () => {
+    const onPortal = withPortal({ ...ONE, shape: 5, frames: true, portal: 7 });
+
+    expect(screen.queryByRole('button', { name: /Make diagram/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Open/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Unpack/ }));
+    expect(onPortal.mock.calls).toEqual([['open'], ['unpack']]);
+    cleanup();
+
+    withPortal({ ...ONE, shape: 5, frames: true, portal: 7, unpackRefused: 'Too large' });
+    const unpack = screen.getByRole('button', { name: /Unpack/ });
+    expect(unpack).toHaveProperty('disabled', true);
+    expect(unpack.getAttribute('title')).toBe('Too large');
   });
 });

@@ -1,7 +1,7 @@
 // The board's HTTP API (docs/specs/live-layer.md, API; docs/specs/engine-optimisation.md), as
 // apps/api's board.controller.ts answered it, byte for byte where the page or the tests read it:
 // the description with its ETag, the batches of changes, the title, and the baked assets (chunks,
-// arrows' snapshot, preview), immutable once named by their revision. The SQLite work runs on
+// arrows' snapshot, preview, portals' thumbnails), immutable once named by their revision. The SQLite work runs on
 // tokio's blocking threads, each kind on its own connection: one writer (batches, title), one
 // reader for the requests (a read never waits for a write, WAL), and the baker's own.
 
@@ -27,6 +27,7 @@ use crate::store::{
     Asset, AssetCache, KnownBoard, MAX_GROUP_BLOCK, ensure_board, read_board_since, reserve_groups,
     write_title,
 };
+use crate::thumbs::paint_sharp;
 
 /// The largest body a request may carry: a batch of strokes' points, base64, fits
 /// (docs/specs/pencil.md; 500 strokes of 1 024 points take about 3.4 MiB).
@@ -43,8 +44,17 @@ pub struct App {
     pub(crate) reader: Mutex<Connection>,
     described: Mutex<Option<KnownBoard>>,
     assets: Mutex<AssetCache>,
+    // The sharp thumbnails painted last (docs/specs/portal-zoom.md), by inside and revision, the
+    // most recent last: SHARP_KEPT at most
+    sharp: Mutex<Vec<SharpThumb>>,
     pub baker: Baker,
 }
+
+// A sharp thumbnail painted: its inside and revision, its PNG
+type SharpThumb = ((i64, i64), Arc<Vec<u8>>);
+
+// The sharp thumbnails kept painted: a few portals zoomed into at once, several pages
+const SHARP_KEPT: usize = 8;
 
 impl App {
     /// open
@@ -64,6 +74,7 @@ impl App {
             reader: Mutex::new(open(path)?),
             described: Mutex::new(None),
             assets: Mutex::new(AssetCache::default()),
+            sharp: Mutex::new(Vec::new()),
             baker,
         }))
     }
@@ -96,6 +107,7 @@ pub fn api_routes() -> Router<Arc<App>> {
         .route("/v1/board/{version}/chunks/{cx}/{cy}/{rev}", get(chunk))
         .route("/v1/board/{version}/arrows/{rev}", get(arrows))
         .route("/v1/board/{version}/preview/{file}", get(preview))
+        .route("/v1/board/{version}/inside/{id}/{file}", get(inside_thumb))
         // A picture's own body limit, larger than a batch's (docs/specs/images.md)
         .route(
             "/v1/images",
@@ -403,8 +415,85 @@ async fn preview(State(app): State<Arc<App>>, UrlPath(parts): UrlPath<(String, S
         vec![],
     )
     .await?;
+
+    png_response(found, "Not the board’s current preview.")
+}
+
+// A portal's thumbnail (docs/specs/portals.md): `{rev}.png`, immutable as the preview is, found
+// only while it is its inside's current thumbnail
+async fn inside_thumb(
+    State(app): State<Arc<App>>,
+    UrlPath(parts): UrlPath<(String, String, String)>,
+) -> Answer {
+    let (version, inside) = (integer(&parts.0)?, integer(&parts.1)?);
+    let Some(rev) = parts.2.strip_suffix(".png") else {
+        return Err(HttpError::new(
+            404,
+            format!(
+                "Cannot GET /v1/board/{}/inside/{}/{}",
+                parts.0, parts.1, parts.2
+            ),
+        ));
+    };
+    if let Some(rev) = rev.strip_suffix("-sharp") {
+        return sharp_thumb(&app, inside, integer(rev)?).await;
+    }
+
+    let rev = integer(rev)?;
+    let found = asset(
+        &app,
+        version,
+        format!("inside {inside}"),
+        rev,
+        "SELECT png FROM inside_thumb WHERE rev = ?1 AND inside = ?2 AND png IS NOT NULL",
+        vec![inside],
+    )
+    .await?;
+
+    png_response(found, "Not the inside’s current thumbnail.")
+}
+
+// A portal's sharp thumbnail, `{rev}-sharp.png` (docs/specs/portal-zoom.md): painted on demand
+// while `rev` is its inside's current thumbnail, the last few kept; immutable as the thumbnail is
+async fn sharp_thumb(app: &Arc<App>, inside: i64, rev: i64) -> Answer {
+    let worker = app.clone();
+    let found = blocking(move || {
+        if let Some((_, png)) = lock(&worker.sharp)?
+            .iter()
+            .find(|(key, _)| *key == (inside, rev))
+        {
+            return Ok(Asset::Found(png.clone()));
+        }
+
+        let Ok(region) = u32::try_from(inside) else {
+            return Ok(Asset::Missing);
+        };
+        let painted = {
+            let reader = lock(&worker.reader)?;
+            paint_sharp(&reader, region, rev)?
+        };
+        let Some(png) = painted else {
+            return Ok(Asset::Missing);
+        };
+        let png = Arc::new(png);
+        let mut kept = lock(&worker.sharp)?;
+        kept.push(((inside, rev), png.clone()));
+
+        if kept.len() > SHARP_KEPT {
+            kept.remove(0);
+        }
+
+        Ok(Asset::Found(png))
+    })
+    .await?;
+
+    png_response(found, "Not the inside’s current thumbnail.")
+}
+
+// A PNG asset, immutable; 404 with the message given when it is not the current one
+fn png_response(found: Asset, missing: &str) -> Answer {
     let Asset::Found(png) = found else {
-        return Err(HttpError::new(404, "Not the board’s current preview."));
+        return Err(HttpError::new(404, missing));
     };
     let mut response = (StatusCode::OK, Body::from(png.as_ref().clone())).into_response();
     response
