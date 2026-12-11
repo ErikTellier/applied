@@ -1,0 +1,355 @@
+// The notebook (docs/specs/notebook.md): a new project holds one section, "Notes", and one page on
+// the board; sections and pages are added, renamed, recoloured, arranged and deleted through the
+// routes, each change in the description at once; a deleted section or page comes back whole (its
+// id, its region) for undo; a page's region is a far region of the plane, its bricks' bounds in
+// the description; a seed makes a new project.
+
+mod common;
+
+use applied_contracts::brick::{Brick, Bricks, inside_origin};
+use axum::http::StatusCode;
+use common::{TempBoard, describe, reseed, send_json, serve};
+use serde_json::{Value, json};
+
+// The notebook as the description carries it
+async fn notebook(app: &std::sync::Arc<applied_server::http::App>) -> Value {
+    describe(app).await["notebook"].clone()
+}
+
+fn titles(notebook: &Value) -> Vec<(String, i64)> {
+    notebook["pages"]
+        .as_array()
+        .expect("pages")
+        .iter()
+        .map(|page| {
+            (
+                page["title"].as_str().unwrap_or_default().to_owned(),
+                page["parent"].as_i64().unwrap_or(-1),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_new_project_holds_one_section_and_one_page_on_the_board() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let notebook = notebook(&app).await;
+        assert_eq!(
+            notebook["sections"],
+            json!([{ "id": 1, "name": "Notes", "colour": 2, "ord": 0 }])
+        );
+        let page = &notebook["pages"][0];
+        assert_eq!(page["title"], json!("Untitled page"));
+        assert_eq!(page["region"], json!(0));
+        assert_eq!(page["section"], json!(1));
+        assert_eq!(page["kind"], json!("whiteboard"));
+        assert_eq!(page["view"], Value::Null);
+        assert_eq!(describe(&app).await["title"], json!("My notebook"));
+    });
+}
+
+#[test]
+fn adds_renames_arranges_and_deletes_sections_and_pages() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        // A section, then pages in it: one at the end, one under it, one under that
+        let made = send_json(
+            &app,
+            "POST",
+            "/v1/sections",
+            &json!({ "name": " Frame ", "colour": 5 }),
+        )
+        .await;
+        assert_eq!(made.status, StatusCode::OK);
+        let frame = made.json()["id"].as_i64().expect("an id");
+        assert_eq!(made.json()["name"], json!("Frame"));
+        let geometry = send_json(
+            &app,
+            "POST",
+            "/v1/pages",
+            &json!({ "section": frame, "title": "Geometry" }),
+        )
+        .await
+        .json();
+        let welds = send_json(
+            &app,
+            "POST",
+            "/v1/pages",
+            &json!({ "section": frame, "title": "Welds", "parent": geometry["id"] }),
+        )
+        .await
+        .json();
+        let tacks = send_json(
+            &app,
+            "POST",
+            "/v1/pages",
+            &json!({ "section": frame, "title": "Tacks", "parent": welds["id"] }),
+        )
+        .await
+        .json();
+        let loads = send_json(
+            &app,
+            "POST",
+            "/v1/pages",
+            &json!({ "section": frame, "title": "Loads" }),
+        )
+        .await
+        .json();
+
+        // Each page its own region, past the board, and none deeper than three levels
+        assert!(geometry["region"].as_i64().unwrap_or(0) > 0);
+        assert_ne!(geometry["region"], welds["region"]);
+        let deeper = send_json(
+            &app,
+            "POST",
+            "/v1/pages",
+            &json!({ "section": frame, "parent": tacks["id"] }),
+        )
+        .await;
+        assert_eq!(deeper.status, StatusCode::BAD_REQUEST);
+
+        // A subpage goes after its parent's last subpage
+        let under = send_json(
+            &app,
+            "POST",
+            "/v1/pages",
+            &json!({ "section": frame, "title": "Fillets", "parent": geometry["id"] }),
+        )
+        .await
+        .json();
+        let listed = notebook(&app).await;
+        assert_eq!(
+            titles(&listed)[1..],
+            [
+                ("Geometry".to_owned(), 0),
+                ("Welds".to_owned(), geometry["id"].as_i64().unwrap_or(0)),
+                ("Tacks".to_owned(), welds["id"].as_i64().unwrap_or(0)),
+                ("Fillets".to_owned(), geometry["id"].as_i64().unwrap_or(0)),
+                ("Loads".to_owned(), 0),
+            ]
+        );
+
+        // Renamed, recoloured; the view kept without changing the description
+        let renamed = send_json(
+            &app,
+            "PATCH",
+            &format!("/v1/pages/{}", loads["id"]),
+            &json!({ "title": "Load cases" }),
+        )
+        .await;
+        assert_eq!(renamed.json()["title"], json!("Load cases"));
+        let recoloured = send_json(
+            &app,
+            "PATCH",
+            &format!("/v1/sections/{frame}"),
+            &json!({ "colour": 3, "name": "Frames" }),
+        )
+        .await;
+        assert_eq!(recoloured.json()["colour"], json!(3));
+        assert_eq!(recoloured.json()["name"], json!("Frames"));
+        let tag = common::get(&app, "/v1/board", &[])
+            .await
+            .header("etag")
+            .map(str::to_owned);
+        let viewed = send_json(
+            &app,
+            "PATCH",
+            &format!("/v1/pages/{}", loads["id"]),
+            &json!({ "view": { "x": 10.5, "y": -3, "zoom": 2 } }),
+        )
+        .await;
+        assert_eq!(
+            viewed.json()["view"],
+            json!({ "x": 10.5, "y": -3, "zoom": 2 })
+        );
+        assert_eq!(
+            common::get(&app, "/v1/board", &[])
+                .await
+                .header("etag")
+                .map(str::to_owned),
+            tag
+        );
+        let bad = send_json(&app, "PATCH", "/v1/sections/1", &json!({ "colour": 9 })).await;
+        assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+
+        // Arranged: the sections swapped, Load cases moved to Notes under its page
+        let first = listed["pages"][0]["id"].as_i64().unwrap_or(0);
+        let ids = |value: &Value| value["id"].as_i64().unwrap_or(0);
+        let arranged = send_json(
+            &app,
+            "PUT",
+            "/v1/notebook/order",
+            &json!({
+                "sections": [frame, 1],
+                "pages": [
+                    { "id": ids(&geometry), "section": frame, "parent": 0 },
+                    { "id": ids(&welds), "section": frame, "parent": ids(&geometry) },
+                    { "id": ids(&tacks), "section": frame, "parent": ids(&welds) },
+                    { "id": ids(&under), "section": frame, "parent": ids(&geometry) },
+                    { "id": first, "section": 1, "parent": 0 },
+                    { "id": ids(&loads), "section": 1, "parent": first },
+                ],
+            }),
+        )
+        .await;
+        assert_eq!(arranged.status, StatusCode::OK);
+        assert_eq!(arranged.json()["sections"][0]["id"], json!(frame));
+        assert_eq!(notebook(&app).await["pages"][5]["parent"], json!(first));
+
+        // An arrangement that forgets a page, or puts one under a page after it, is refused
+        let missing = send_json(
+            &app,
+            "PUT",
+            "/v1/notebook/order",
+            &json!({ "sections": [frame, 1], "pages": [] }),
+        )
+        .await;
+        assert_eq!(missing.status, StatusCode::BAD_REQUEST);
+        let backwards = send_json(
+            &app,
+            "PUT",
+            "/v1/notebook/order",
+            &json!({
+                "sections": [frame, 1],
+                "pages": [
+                    { "id": ids(&welds), "section": frame, "parent": ids(&geometry) },
+                    { "id": ids(&geometry), "section": frame, "parent": 0 },
+                    { "id": ids(&tacks), "section": frame, "parent": 0 },
+                    { "id": ids(&under), "section": frame, "parent": 0 },
+                    { "id": first, "section": 1, "parent": 0 },
+                    { "id": ids(&loads), "section": 1, "parent": 0 },
+                ],
+            }),
+        )
+        .await;
+        assert_eq!(backwards.status, StatusCode::BAD_REQUEST);
+
+        // A page deleted: its subpages move up; given back whole, with its id and region
+        let deleted = send_json(
+            &app,
+            "DELETE",
+            &format!("/v1/pages/{}", ids(&welds)),
+            &json!({}),
+        )
+        .await
+        .json();
+        assert_eq!(deleted["children"], json!([ids(&tacks)]));
+        let after = notebook(&app).await;
+        assert!(
+            after["pages"]
+                .as_array()
+                .expect("pages")
+                .iter()
+                .all(|page| page["id"] != welds["id"])
+        );
+        assert_eq!(
+            after["pages"]
+                .as_array()
+                .expect("pages")
+                .iter()
+                .find(|page| page["id"] == tacks["id"])
+                .map(|page| page["parent"].clone()),
+            Some(json!(ids(&geometry)))
+        );
+        let back = send_json(&app, "POST", "/v1/pages", &deleted).await;
+        assert_eq!(back.status, StatusCode::OK);
+        assert_eq!(
+            [&back.json()["id"], &back.json()["region"]],
+            [&welds["id"], &welds["region"]]
+        );
+        let again = send_json(&app, "POST", "/v1/pages", &deleted).await;
+        assert_eq!(again.status, StatusCode::CONFLICT);
+
+        // A section deleted with its pages, given back whole
+        let gone = send_json(&app, "DELETE", &format!("/v1/sections/{frame}"), &json!({}))
+            .await
+            .json();
+        assert_eq!(gone["pages"].as_array().map(Vec::len), Some(4));
+        assert_eq!(
+            notebook(&app).await["sections"].as_array().map(Vec::len),
+            Some(1)
+        );
+        let restored = send_json(&app, "POST", "/v1/sections", &gone).await;
+        assert_eq!(restored.status, StatusCode::OK);
+        assert_eq!(
+            notebook(&app).await["pages"].as_array().map(Vec::len),
+            Some(6)
+        );
+
+        // The last section and the last page stay
+        send_json(&app, "DELETE", &format!("/v1/sections/{frame}"), &json!({})).await;
+        let last = send_json(&app, "DELETE", "/v1/sections/1", &json!({})).await;
+        assert_eq!(last.status, StatusCode::CONFLICT);
+        send_json(
+            &app,
+            "DELETE",
+            &format!("/v1/pages/{}", ids(&loads)),
+            &json!({}),
+        )
+        .await;
+        let only = send_json(&app, "DELETE", &format!("/v1/pages/{first}"), &json!({})).await;
+        assert_eq!(only.status, StatusCode::CONFLICT);
+        let unknown = send_json(&app, "PATCH", "/v1/pages/999", &json!({ "title": "x" })).await;
+        assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    });
+}
+
+#[test]
+fn a_page_s_bounds_are_its_region_s_bricks_and_a_seed_makes_a_new_project() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = send_json(
+            &app,
+            "POST",
+            "/v1/pages",
+            &json!({ "section": 1, "title": "Far" }),
+        )
+        .await
+        .json();
+        let region = page["region"].as_i64().unwrap_or(0) as u32;
+        let (x, y) = inside_origin(region);
+        let mut bricks = Bricks::default();
+        bricks.push(&Brick {
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 60.0,
+            ..Brick::default()
+        });
+        bricks.push(&Brick {
+            x: x + 10.0,
+            y: y + 20.0,
+            width: 200.0,
+            height: 100.0,
+            ..Brick::default()
+        });
+        // A seed replaces the board and makes a new project: the page is gone
+        reseed(&app, &bricks, &[]);
+        assert_eq!(
+            notebook(&app).await["pages"].as_array().map(Vec::len),
+            Some(1)
+        );
+
+        // A page on that region again: the brick there gives its bounds
+        let again = send_json(
+            &app,
+            "POST",
+            "/v1/pages",
+            &json!({ "section": 1, "id": 50, "region": region, "title": "Far" }),
+        )
+        .await;
+        assert_eq!(again.status, StatusCode::OK);
+        let listed = notebook(&app).await;
+        let bounds = &listed["pages"][1]["bounds"];
+        let read = |field: &str| bounds[field].as_f64().unwrap_or(f64::NAN);
+        assert_eq!(
+            [read("minX"), read("minY"), read("maxX"), read("maxY")],
+            [x + 10.0, y + 20.0, x + 210.0, y + 120.0]
+        );
+        assert!(listed["pages"][0].get("bounds").is_none());
+    });
+}

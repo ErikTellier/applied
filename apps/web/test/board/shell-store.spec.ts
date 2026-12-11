@@ -7,18 +7,22 @@ import {
   ShellStore,
   zoomPercent,
 } from '../../src/board/shell-store.js';
+import { boardNotebook } from '../../src/board/notebook.js';
 
 const initial = {
   tool: 'select' as const,
   zoom: 100,
   save: 'saved' as const,
   empty: false,
-  title: 'Untitled board',
+  title: 'My notebook',
   uiHidden: false,
   hasSelection: false,
   unreadable: false,
   library: 'closed' as const,
   path: [],
+  notebook: boardNotebook('My notebook'),
+  page: 1,
+  canBack: false,
 };
 
 describe('ShellStore', () => {

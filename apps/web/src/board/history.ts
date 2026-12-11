@@ -35,7 +35,20 @@ interface Entry {
   after: State | null;
 }
 
-type Step = Entry[];
+/**
+ * Undoable
+ *
+ * Usage:  a step done elsewhere than on the bricks (a page renamed, a section deleted: docs/
+ * specs/notebook.md): what puts it back and what does it again. It is undone and redone in its
+ * turn with the bricks' steps, and gives no change to apply.
+ */
+export interface Undoable {
+  undo: () => void;
+  redo: () => void;
+}
+
+// A step: the bricks and arrows it changed, or a step done elsewhere
+type Step = Entry[] & { done?: Undoable };
 
 /** What an undo or a redo applies, and the bricks to select after it. */
 export interface Reverted {
@@ -136,8 +149,11 @@ function sameField(a: unknown, b: unknown): boolean {
  *         outside them, each `apply` is a step. `undo(ref)` and `redo(ref)` give what to apply.
  */
 export class History implements SelectionEditor {
-  private readonly undoable: Step[] = [];
-  private readonly redoable: Step[] = [];
+  private undoable: Step[] = [];
+  private redoable: Step[] = [];
+  // Each page's stacks (docs/specs/notebook.md: one history a page), the page shown's in use
+  private readonly pages = new Map<string, { undoable: Step[]; redoable: Step[] }>();
+  private page = '';
   // The step open: each brick's state before its first change in it, by key
   private open: Map<string, State | null> | undefined;
   // The keys of bricks re-created by an undo or a redo: the reference they have now
@@ -262,12 +278,46 @@ export class History implements SelectionEditor {
     }
 
     if (step.length > 0) {
-      this.undoable.push(step);
-      this.redoable.length = 0;
+      this.push(step);
+    }
+  }
 
-      if (this.undoable.length > HISTORY_DEPTH) {
-        this.undoable.shift();
-      }
+  /**
+   * record
+   *
+   * Args:    done: a step done elsewhere than on the bricks, and how to undo and redo it
+   * Purpose: kept as one step of the page shown, after any step open
+   */
+  record(done: Undoable): void {
+    this.push(Object.assign([] as Entry[], { done }));
+  }
+
+  /**
+   * usePage
+   *
+   * Args:    page: the page shown now, a key of its own
+   * Purpose: the history becomes that page's: its steps undone and redone from now on, the page
+   *          left keeping its own for when it is shown again. A step open is closed first
+   */
+  usePage(page: string): void {
+    if (page === this.page) {
+      return;
+    }
+
+    this.end();
+    this.pages.set(this.page, { undoable: this.undoable, redoable: this.redoable });
+    const kept = this.pages.get(page);
+    this.undoable = kept?.undoable ?? [];
+    this.redoable = kept?.redoable ?? [];
+    this.page = page;
+  }
+
+  private push(step: Step): void {
+    this.undoable.push(step);
+    this.redoable.length = 0;
+
+    if (this.undoable.length > HISTORY_DEPTH) {
+      this.undoable.shift();
     }
   }
 
@@ -358,6 +408,13 @@ export class History implements SelectionEditor {
 
     if (!step) {
       return undefined;
+    }
+
+    // A step done elsewhere: put back (or done again) by its own means
+    if (step.done) {
+      to.push(step);
+      (towards === 'before' ? step.done.undo : step.done.redo)();
+      return { changes: [], keys: [] };
     }
 
     to.push(step);

@@ -3,6 +3,7 @@
 // store the components read with useSyncExternalStore: it notifies only when a value changed, so
 // a zoom at 60 frames a second re-renders the percent when its rounded value changes, never the
 // board.
+import type { Notebook } from '../api/notebook.js';
 
 /**
  * Tool
@@ -39,7 +40,9 @@ export type SaveState = 'saved' | 'saving' | 'offline' | 'failed';
  * board came in a form this front cannot read (an app older than its server, or the reverse);
  * library: the icon library's card, closed or open to add icons or to replace the one selected
  * (docs/specs/icon-library.md); path: the frames whose insides the view is in, from the
- * outermost (docs/specs/insides.md), empty on the board.
+ * outermost (docs/specs/insides.md), empty on the board; notebook: the project's sections and
+ * pages, page: the id of the page shown, canBack: whether Back leads to a page or level visited
+ * in this window (docs/specs/notebook.md).
  */
 export interface ShellState {
   tool: Tool;
@@ -52,6 +55,9 @@ export interface ShellState {
   unreadable: boolean;
   library: 'closed' | 'add' | 'replace';
   path: Crumb[];
+  notebook: Notebook;
+  page: number;
+  canBack: boolean;
 }
 
 /**

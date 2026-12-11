@@ -15,7 +15,7 @@ import {
 import { fetchDescription, type BoardDescription } from '../api/client.js';
 import { IconLibrary } from '../ui/icon-library.js';
 import { Inspector, selectionTab } from '../ui/inspector.js';
-import { NotebookLists, type ListedSection } from '../ui/notebook-lists.js';
+import { NotebookLists } from '../ui/notebook-lists.js';
 import { PageHeader } from '../ui/page-header.js';
 import type { RibbonAction, RibbonTab } from '../ui/ribbon/commands.js';
 import { CommandItems, Ribbon } from '../ui/ribbon/ribbon.js';
@@ -172,9 +172,6 @@ function useInspector(engine: BoardEngine | undefined): ShownInspector | null {
   );
 }
 
-// The project's one section and page until they are stored (docs/specs/notebook.md, step 2)
-const SECTIONS: ListedSection[] = [{ id: 1, name: 'Notes', colour: '#3b82f6' }];
-
 // The page's frame (docs/specs/notebook.md, Key functionality 6): the title bar, the ribbon (its
 // fixed tabs, and the selection's tab while something is selected), the notebook's lists, then
 // the page: the board, its header, the zoom menu, the hint of an empty board. The interface
@@ -195,14 +192,20 @@ function Shell({
   // Whether the selection's tab is the one shown while there is a selection
   const [onSelection, setOnSelection] = useState(true);
   const [collapsed, setCollapsed] = useState(false);
+  // The notebook's lists hidden to give the page the window (docs/specs/notebook.md, item 6)
+  const [listsHidden, setListsHidden] = useState(false);
+  const page = shell?.notebook.pages.find((candidate) => candidate.id === shell.page);
   const hidden = shell?.uiHidden ?? false;
   const contextual = inspector ? selectionTab(inspector) : undefined;
 
   useEffect(() => {
     if (shell) {
-      document.title = shell.title;
+      document.title =
+        page && page.title !== '' && page.title !== shell.title
+          ? `${page.title} – ${shell.title}`
+          : shell.title;
     }
-  }, [shell]);
+  }, [shell, page]);
 
   // A new selection, or one of another kind, shows its tab (set while rendering, React's way of
   // following a value)
@@ -216,12 +219,30 @@ function Shell({
     }
   }
 
-  // Ctrl+F1 hides the ribbon's line and shows it again
+  // Ctrl+F1 hides the ribbon's line and shows it again, Ctrl+Shift+H the lists; Alt+Left and
+  // Alt+Right go Back and Forward, Ctrl+Alt+N adds a subpage under the page shown
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.ctrlKey && event.key === 'F1') {
         event.preventDefault();
         setCollapsed((was) => !was);
+      } else if (event.ctrlKey && event.shiftKey && !event.altKey && event.code === 'KeyH') {
+        event.preventDefault();
+        setListsHidden((was) => !was);
+      } else if (event.altKey && !event.ctrlKey && event.key === 'ArrowLeft') {
+        event.preventDefault();
+        engine?.notebook.back();
+      } else if (event.altKey && !event.ctrlKey && event.key === 'ArrowRight') {
+        event.preventDefault();
+        engine?.notebook.forward();
+      } else if (event.ctrlKey && event.altKey && event.code === 'KeyN' && engine) {
+        event.preventDefault();
+        const shown = engine.shell.get();
+        const current = shown.notebook.pages.find((candidate) => candidate.id === shown.page);
+
+        if (current) {
+          engine.notebook.addPage(current.section, current.id);
+        }
       }
     };
 
@@ -230,7 +251,7 @@ function Shell({
     return () => {
       window.removeEventListener('keydown', onKey);
     };
-  }, []);
+  }, [engine]);
 
   const active = contextual !== undefined && onSelection ? 'context' : tab;
   // An inspector's press gives the keyboard back to the board, unless a text is open: it keeps it
@@ -292,6 +313,7 @@ function Shell({
           project={shell?.title ?? ''}
           save={shell?.save ?? 'saved'}
           ready={shell !== undefined}
+          onRename={engine?.rename}
         />
       )}
       {!hidden && (
@@ -376,20 +398,37 @@ function Shell({
         </Ribbon>
       )}
       <div className="board-body">
-        {!hidden && (
+        {!hidden && !listsHidden && engine && shell && (
           <NotebookLists
-            sections={SECTIONS}
-            pages={[{ id: 1, title: shell?.title ?? '', depth: 0 }]}
-            section={1}
-            page={1}
+            notebook={shell.notebook}
+            page={shell.page}
+            on={{
+              ...engine.notebook,
+              openPage: (id) => {
+                engine.notebook.openPage(id);
+              },
+            }}
           />
         )}
         <div className="board-area">
           <div ref={host} className="board-host" data-testid="board-host" />
           {engine && shell && !hidden && (
             <PageHeader
-              title={shell.title}
-              onRename={engine.rename}
+              title={page?.title ?? ''}
+              created={page?.created ?? ''}
+              onRename={(title) => {
+                // The title kept: the keyboard back to the board, its tools' letters with it
+                const renamed = engine.notebook.renamePage(shell.page, title);
+                engine.focus();
+                return renamed;
+              }}
+              canBack={shell.canBack}
+              onBack={engine.notebook.back}
+              listsHidden={listsHidden}
+              onToggleLists={() => {
+                setListsHidden(!listsHidden);
+                engine.focus();
+              }}
               path={shell.path}
               onGo={(space) => {
                 engine.goTo(space);
@@ -459,7 +498,7 @@ function Shell({
           )}
           {shell?.empty && !hidden && (
             <p className="empty-hint">
-              The board is empty. Choose Rectangle (R) to draw a first brick.
+              The page is empty. Choose Rectangle (R) to draw a first brick.
             </p>
           )}
           {children}

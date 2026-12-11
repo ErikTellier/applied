@@ -6,12 +6,12 @@
 //   page, its dots drawn;
 // - a brick drawn with Rectangle by a click and by a drag, its text typed straight after the
 //   release, kept after a reload and shown on a second page within 3 s;
-// - the title renamed, seen after a reload and by a second page;
+// - the project and the page renamed, seen after a reload and by a second page;
 // - the saving's state while the API cannot be reached, then once it can;
-// - an empty board's hint and first brick.
+// - an empty page's hint and first brick.
 // Each test works left of the board, where it is empty, and deletes the bricks it made.
 import { BOARD_BACKGROUND } from '@applied/contracts/chunk';
-import { DEFAULT_TITLE } from '@applied/contracts/title';
+import { DEFAULT_PAGE_TITLE, DEFAULT_TITLE } from '@applied/contracts/title';
 import { expect, test, type Page } from '@playwright/test';
 import { E2E, E2E_SQUARES, seedBoard } from '../servers.js';
 import {
@@ -72,6 +72,16 @@ async function bricksTexted(
   return new Map(rows.map(({ text, ...rest }) => [text, rest]));
 }
 
+// The first page's title put through the API
+async function putPageTitle(title: string): Promise<void> {
+  const response = await fetch(`${E2E.apiUrl}/v1/pages/1`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title }),
+  });
+  expect(response.status).toBe(200);
+}
+
 // The board's title put through the API
 async function putTitle(title: string): Promise<void> {
   const response = await fetch(`${E2E.apiUrl}/v1/board/title`, {
@@ -129,9 +139,9 @@ test('shows the title bar, the ribbon, the lists and the zoom where the design p
     'Notes',
   ]);
   const pages = page.getByRole('list', { name: 'Pages' }).getByRole('listitem');
-  await expect(pages).toHaveText([DEFAULT_TITLE]);
+  await expect(pages).toHaveText([DEFAULT_PAGE_TITLE]);
   await expect(pages).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(DEFAULT_TITLE);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(DEFAULT_PAGE_TITLE);
 
   // The zoom menu's pill 16 px from the page's right, 20 px from its bottom (zoom-menu.md)
   const pill = page.getByRole('button', { name: 'Zoom 100%, menu' });
@@ -231,35 +241,50 @@ test('draws a brick by a click and by a drag, its text typed at once, on every p
   }
 });
 
-test('renames the board, the title shown after a reload and by a second page', async ({
+test('renames the project and the page, both shown after a reload and by a second page', async ({
   page,
   browser,
 }) => {
-  const title = 'Architecture du paiement';
+  const project = 'Architecture du paiement';
+  const title = 'Flux de paiement';
   await page.goto('/');
   const context = await browser.newContext({ baseURL: E2E.baseUrl });
   const other = await context.newPage();
   await other.goto('/');
-  await expect(other.getByRole('heading', { level: 1 })).toHaveText(DEFAULT_TITLE);
+  const heading = (on: Page) => on.getByRole('heading', { level: 1 });
+  const projectName = (on: Page) => on.locator('.title-bar-name');
+  await expect(heading(other)).toHaveText(DEFAULT_PAGE_TITLE);
 
   try {
-    await page.getByRole('button', { name: DEFAULT_TITLE }).click();
-    const field = page.getByRole('textbox', { name: 'Board title' });
+    // The project, in the title bar
+    await projectName(page).click();
+    const field = page.getByRole('textbox', { name: 'Project name' });
     await expect(field).toBeFocused();
+    await page.keyboard.type(project);
+    await page.keyboard.press('Enter');
+    await expect(projectName(page)).toHaveText(project);
+
+    // The page, in its header: the list follows
+    await heading(page).getByRole('button').click();
+    await expect(page.getByRole('textbox', { name: 'Page title' })).toBeFocused();
     await page.keyboard.type(title);
     await page.keyboard.press('Enter');
+    await expect(heading(page)).toHaveText(title);
+    await expect(page.getByRole('list', { name: 'Pages' }).getByRole('listitem')).toHaveText([
+      title,
+    ]);
+    await expect(page).toHaveTitle(`${title} – ${project}`);
 
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText(title);
-    await expect(page).toHaveTitle(title);
-    await expect(other.getByRole('heading', { level: 1 })).toHaveText(title, {
-      timeout: OTHER_PAGE_MS,
-    });
+    await expect(projectName(other)).toHaveText(project, { timeout: OTHER_PAGE_MS });
+    await expect(heading(other)).toHaveText(title, { timeout: OTHER_PAGE_MS });
 
     await page.reload();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText(title);
+    await expect(heading(page)).toHaveText(title);
+    await expect(projectName(page)).toHaveText(project);
   } finally {
     await context.close();
     await putTitle(DEFAULT_TITLE);
+    await putPageTitle(DEFAULT_PAGE_TITLE);
   }
 });
 
@@ -304,7 +329,7 @@ test.describe('an empty board', () => {
     await page.waitForFunction(() => (window as unknown as Hooks).__board !== undefined);
     const size = await boardFrame(page);
 
-    await expect(page.getByText(/The board is empty/)).toBeVisible();
+    await expect(page.getByText(/The page is empty/)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Rectangle (R)' })).toBeVisible();
     expect((await readStats(page)).scale).toBe(1);
 
@@ -313,7 +338,7 @@ test.describe('an empty board', () => {
     await page.mouse.click(size.x + size.width / 4, size.y + size.height / 2);
     await page.keyboard.type('Première');
     await page.keyboard.press('Escape');
-    await expect(page.getByText(/The board is empty/)).toBeHidden();
+    await expect(page.getByText(/The page is empty/)).toBeHidden();
     await savedChanges(page);
 
     const [row] = await query<{ count: number; text: string }>(
@@ -324,7 +349,7 @@ test.describe('an empty board', () => {
 
     await page.reload();
     await expect(page.locator('canvas')).toBeVisible();
-    await expect(page.getByText(/The board is empty/)).toBeHidden();
+    await expect(page.getByText(/The page is empty/)).toBeHidden();
     await expect.poll(async () => (await readStats(page)).total).toBe(1);
   });
 });

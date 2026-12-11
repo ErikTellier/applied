@@ -257,3 +257,40 @@ describe('History', () => {
     expect(history.recording).toBe(false);
   });
 });
+
+// The notebook's history (docs/specs/notebook.md): one history a page, and steps done elsewhere
+// than on the bricks undone and redone in their turn
+describe('History, per page', () => {
+  it('keeps each page its own steps, the page left keeping them for its return', () => {
+    const { editor, history, ref } = setUp({ '#1': brick() });
+    history.usePage('1');
+    history.begin();
+    history.apply([{ op: 'update', id: 1, fields: { x: 10 } }]);
+    history.end();
+    expect(history.undoCount).toBe(1);
+
+    history.usePage('2');
+    expect(history.undoCount).toBe(0);
+    expect(history.undo(ref)).toBeUndefined();
+
+    history.usePage('1');
+    expect(history.undoCount).toBe(1);
+    editor.apply(history.undo(ref)?.changes ?? []);
+    expect(editor.bricks.get('#1')?.x).toBe(0);
+  });
+
+  it('undoes and redoes a step done elsewhere by its own means, with no change to apply', () => {
+    const { history, ref } = setUp({});
+    const done: string[] = [];
+    history.record({
+      undo: () => done.push('undo'),
+      redo: () => done.push('redo'),
+    });
+
+    expect(history.undo(ref)).toEqual({ changes: [], keys: [] });
+    expect(history.redoCount).toBe(1);
+    expect(history.redo(ref)).toEqual({ changes: [], keys: [] });
+    expect(done).toEqual(['undo', 'redo']);
+    expect(history.undoCount).toBe(1);
+  });
+});

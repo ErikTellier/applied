@@ -258,3 +258,40 @@ come later without changing the shell.
   as they were measured at.
 - **Ribbon overflow:** measured when the line or an item changes size or items come and go, not
   after every render: the inspector renders at every frame while a value is pressed.
+
+### Step 2, sections and pages (2026-12-11)
+
+- **Store:** a migration adds `section` (name, colour from the bricks' palette, order) and `page`
+  (section, parent, order, title, created, kind, region, the view kept), and
+  `board.notebook_rev`, a part of the description's tag. A file made before it gets one section,
+  "Notes", holding one page on the board (region 0). A seed makes a new project: the default name
+  ("My notebook"), one section, one page; the gallery names them "Diagrams" and "Diagram
+  gallery".
+- **Project name:** the board's title stays the project's name, renamed in the title bar. No
+  `project` table and no `PUT /v1/project/name` until the project file (step 4).
+- **API:** `POST /v1/sections`, `PATCH`/`DELETE /v1/sections/{id}`, `POST /v1/pages`,
+  `PATCH`/`DELETE /v1/pages/{id}`, and one `PUT /v1/notebook/order` for every arrangement (a
+  drag, its undo and its redo). A `POST` with an `id` gives back what a `DELETE` answered, so an
+  undo restores the same ids and regions. A deleted page's subpages move up to its parent. The
+  last section and the last page cannot be deleted. Three levels of pages at most. Keeping a
+  page's view does not change the tag.
+- **Regions:** a new page takes its region from the frames' ids (`reserve_groups`), so pages and
+  today's portals share the plane's insides. A page's bounds come with the description.
+- **Navigation:** the page shown is the engine's top level, in place of the board; portals open
+  inside it as before. The address is `?page=<id>` (with `?in=` for a portal). The window's
+  history drives Back (the page's button, shown while it leads somewhere, and Alt+Left) and
+  Forward (Alt+Right). A page opens at the view it had in this window, else at the view kept in
+  the file, else at its opening view (an empty page: its region's origin at the top left, 100 %).
+- **History:** one history a page; the notebook's changes are steps of the page shown, undone and
+  redone by their own requests. Adding a page is a step of the new page; deleting the page shown
+  opens the page before it, which keeps the step.
+- **Lists:** click opens (a section, its first page); double click or F2 renames; the context
+  menu or the row's "…" renames, recolours, adds a subpage or deletes (a section after a
+  confirmation in the menu). A drag sets the place by the height and the depth by how far right
+  it is dropped; dropped on another section, the page moves there. Ctrl+Shift+H, or the page's
+  "Hide lists", hides both lists.
+- **Page header:** the title and the creation date. The empty page's hint says "page".
+- **Crumbs kept:** they stay for portals until page cards replace them (step 3).
+- **E2E:** the suite takes about 4.4 min on this machine today, at the last commit as well as
+  with this step, and `board-ellipse`'s first test overruns its 30 s there in both. The machine is
+  slower, not the code.

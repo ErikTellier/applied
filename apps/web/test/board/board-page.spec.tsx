@@ -6,8 +6,9 @@
 // (notebook.md): the title and the saving's state, the ribbon's tools and commands and the zoom
 // driving the engine, an empty board's hint; the inspector (inspector.md) shown from the engine's
 // store as the ribbon's selection tab.
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { BoardDescription } from '../../src/api/client.js';
+import type { Notebook } from '../../src/api/notebook.js';
 import { BoardEditor } from '../../src/board/board-editor.js';
 import type { BoardEngine } from '../../src/board/board-engine.js';
 import { History } from '../../src/board/history.js';
@@ -20,7 +21,7 @@ import { BoardPage, type BoardPageDependencies } from '../../src/board/board-pag
 
 // A board of 3 squares in one chunk
 const BOARD: BoardDescription = {
-  title: 'Untitled board',
+  title: 'My notebook',
   titleRev: 0,
   version: 1,
   seq: 0,
@@ -35,6 +36,29 @@ const BOARD: BoardDescription = {
   liveArrows: [],
   portals: [],
 };
+
+// The notebook the fake engine shows: two sections, the first with a page and its subpage
+const NOTEBOOK: Notebook = {
+  sections: [
+    { id: 1, name: 'Notes', colour: 2, ord: 0 },
+    { id: 2, name: 'Plans', colour: 3, ord: 1 },
+  ],
+  pages: [page(1, 1, 0, 'Geometry', 0), page(2, 1, 1, 'Welds', 1), page(3, 2, 0, 'Floor', 0)],
+};
+
+function page(id: number, section: number, parent: number, title: string, ord: number) {
+  return {
+    id,
+    section,
+    parent,
+    ord,
+    title,
+    created: '2026-12-11T09:30:00.000Z',
+    kind: 'whiteboard' as const,
+    region: id === 1 ? 0 : id,
+    view: null,
+  };
+}
 
 function fakeEngine(): BoardEngine {
   const layer = new LiveLayer();
@@ -82,6 +106,9 @@ function fakeEngine(): BoardEngine {
       unreadable: false,
       library: 'closed',
       path: [],
+      notebook: NOTEBOOK,
+      page: 1,
+      canBack: false,
     }),
     inspector: new InspectorStore(),
     history: new History(editor),
@@ -116,6 +143,19 @@ function fakeEngine(): BoardEngine {
     placeIcon: vi.fn(),
     replaceIcon: vi.fn(),
     portalAction: vi.fn(),
+    notebook: {
+      openPage: vi.fn(),
+      back: vi.fn(),
+      forward: vi.fn(),
+      addSection: vi.fn(),
+      addPage: vi.fn(),
+      renameSection: vi.fn(),
+      recolourSection: vi.fn(),
+      deleteSection: vi.fn(),
+      renamePage: vi.fn(() => Promise.resolve()),
+      deletePage: vi.fn(),
+      arrange: vi.fn(),
+    },
     focus: vi.fn(),
     goTo: vi.fn(),
     level: 0,
@@ -254,19 +294,115 @@ describe('BoardPage, the shell (notebook.md, step 1)', () => {
     return engine;
   }
 
-  it('shows the title, as the page’s too, and the saving’s state as it changes', async () => {
+  it('shows the project in the title bar, the page in its header, and the saving’s state', async () => {
     const engine = await shown();
 
     expect(screen.getByRole('button', { name: 'Architecture du paiement' })).toBeDefined();
-    expect(document.title).toBe('Architecture du paiement');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Geometry');
+    expect(screen.getByText('11 December 2026')).toBeDefined();
+    expect(document.title).toBe('Geometry – Architecture du paiement');
     expect(screen.getByText('Saved')).toBeDefined();
 
     act(() => {
-      engine.shell.set({ save: 'offline', title: 'Flux' });
+      engine.shell.set({ save: 'offline', title: 'Flux', page: 2 });
     });
 
     expect(await screen.findByText('Offline')).toBeDefined();
-    expect(document.title).toBe('Flux');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Welds');
+    expect(document.title).toBe('Welds – Flux');
+  });
+
+  it('renames the project from the title bar and the page from its header', async () => {
+    const engine = await shown();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Architecture du paiement' }));
+    const project = screen.getByRole('textbox', { name: 'Project name' });
+    fireEvent.change(project, { target: { value: 'Flux' } });
+    fireEvent.keyDown(project, { key: 'Enter' });
+    expect(engine.rename).toHaveBeenCalledWith('Flux');
+
+    fireEvent.click(within(screen.getByRole('heading', { level: 1 })).getByRole('button'));
+    const title = screen.getByRole('textbox', { name: 'Page title' });
+    fireEvent.change(title, { target: { value: 'Shapes' } });
+    fireEvent.keyDown(title, { key: 'Enter' });
+    expect(engine.notebook.renamePage).toHaveBeenCalledWith(1, 'Shapes');
+  });
+
+  it('lists the sections and the pages of the one shown, indented, and opens them', async () => {
+    const engine = await shown();
+
+    const sections = screen.getByRole('list', { name: 'Sections' });
+    const pages = screen.getByRole('list', { name: 'Pages' });
+    expect(sections.textContent).toContain('Notes');
+    expect(sections.textContent).toContain('Plans');
+    expect(pages.querySelectorAll('li[aria-level]').length).toBe(2);
+    expect(pages.querySelector('[aria-current="page"]')?.textContent).toContain('Geometry');
+    expect(pages.querySelector('[aria-level="2"]')?.textContent).toContain('Welds');
+
+    fireEvent.click(within(pages).getByRole('button', { name: 'Welds' }));
+    expect(engine.notebook.openPage).toHaveBeenCalledWith(2);
+
+    // A section opened: its first page
+    fireEvent.click(screen.getByRole('button', { name: 'Plans' }));
+    expect(engine.notebook.openPage).toHaveBeenCalledWith(3);
+
+    fireEvent.click(screen.getByRole('button', { name: '+ Add page' }));
+    expect(engine.notebook.addPage).toHaveBeenCalledWith(1);
+    fireEvent.click(screen.getByRole('button', { name: '+ Add section' }));
+    expect(engine.notebook.addSection).toHaveBeenCalled();
+  });
+
+  it('renames, recolours and deletes from the lists, a section after a confirmation', async () => {
+    const engine = await shown();
+
+    fireEvent.doubleClick(screen.getByRole('button', { name: 'Welds' }));
+    const field = screen.getByRole('textbox', { name: 'Page title' });
+    fireEvent.change(field, { target: { value: 'Seams' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(engine.notebook.renamePage).toHaveBeenCalledWith(2, 'Seams');
+
+    fireEvent.click(screen.getByRole('button', { name: 'More for section Plans' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Colour Red' }));
+    expect(engine.notebook.recolourSection).toHaveBeenCalledWith(2, 6);
+
+    fireEvent.click(screen.getByRole('button', { name: 'More for section Plans' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete section…' }));
+    expect(engine.notebook.deleteSection).not.toHaveBeenCalled();
+    expect(screen.getByText(/Delete “Plans” and its 1 pages/)).toBeDefined();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    expect(engine.notebook.deleteSection).toHaveBeenCalledWith(2);
+
+    const pages = within(screen.getByRole('list', { name: 'Pages' }));
+    fireEvent.contextMenu(pages.getByRole('button', { name: 'Geometry' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Add subpage' }));
+    expect(engine.notebook.addPage).toHaveBeenCalledWith(1, 1);
+
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Welds' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete page' }));
+    expect(engine.notebook.deletePage).toHaveBeenCalledWith(2);
+  });
+
+  it('shows Back while it leads somewhere; Alt+Left, Alt+Right, Ctrl+Alt+N and Ctrl+Shift+H', async () => {
+    const engine = await shown();
+
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+    act(() => {
+      engine.shell.set({ canBack: true });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(engine.notebook.back).toHaveBeenCalledOnce();
+
+    fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+    expect(engine.notebook.back).toHaveBeenCalledTimes(2);
+    fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true });
+    expect(engine.notebook.forward).toHaveBeenCalledOnce();
+    fireEvent.keyDown(window, { key: 'n', code: 'KeyN', ctrlKey: true, altKey: true });
+    expect(engine.notebook.addPage).toHaveBeenCalledWith(1, 1);
+
+    fireEvent.keyDown(window, { key: 'H', code: 'KeyH', ctrlKey: true, shiftKey: true });
+    expect(screen.queryByRole('navigation', { name: 'Notebook' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show lists' }));
+    expect(screen.getByRole('navigation', { name: 'Notebook' })).toBeDefined();
   });
 
   it('chooses a tool through the engine, giving the keyboard back to the board', async () => {
@@ -386,7 +522,7 @@ describe('BoardPage, the shell (notebook.md, step 1)', () => {
   it('shows the hint of an empty board until a brick exists', async () => {
     const engine = await shown();
 
-    expect(screen.queryByText(/The board is empty/)).toBeNull();
+    expect(screen.queryByText(/The page is empty/)).toBeNull();
     act(() => {
       engine.shell.set({ empty: true });
     });

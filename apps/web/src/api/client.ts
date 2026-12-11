@@ -8,6 +8,7 @@ import {
   type BrickFields,
 } from '@applied/contracts/change';
 import type { Rect } from '../board/rect.js';
+import { parseNotebook, type Notebook } from './notebook.js';
 
 declare global {
   interface Window {
@@ -99,6 +100,8 @@ export interface BoardDescription {
   arrows: { rev: number; count: number };
   liveArrows: LiveArrowChange[];
   portals: PortalPlace[];
+  // The project's sections and pages (docs/specs/notebook.md); none from an older API
+  notebook?: Notebook;
 }
 
 /**
@@ -465,7 +468,17 @@ export function parseDescription(body: unknown): BoardDescription | null {
     throw new Error('GET /v1/board answered a body of another shape.');
   }
 
-  return { ...body, orders, arrows, liveArrows, portals } as unknown as BoardDescription;
+  // An API older than the notebook sends none: the board is then its one page
+  const notebook = parseNotebook(body['notebook']);
+
+  return {
+    ...body,
+    orders,
+    arrows,
+    liveArrows,
+    portals,
+    notebook,
+  } as unknown as BoardDescription;
 }
 
 // Whether a value is a portal as the description lists it (docs/specs/portals.md)

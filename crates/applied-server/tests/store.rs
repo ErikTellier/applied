@@ -249,7 +249,8 @@ fn writes_an_empty_board_count_0_bounds_0_no_chunk_a_preview_of_the_background()
 }
 
 #[test]
-fn keeps_the_title_of_the_board_it_replaces_the_default_for_the_first() {
+// A seed makes a new project (docs/specs/notebook.md): the name before it is not kept
+fn names_every_board_it_seeds_with_the_default() {
     let board = TempBoard::new();
     let mut connection = board.migrated();
     seed(&mut connection, &generate_bricks(10, 1));
@@ -261,10 +262,7 @@ fn keeps_the_title_of_the_board_it_replaces_the_default_for_the_first() {
     write_title(&connection, "Architecture du paiement").expect("title");
     seed(&mut connection, &generate_bricks(20, 1));
 
-    assert_eq!(
-        title_of(&connection).as_deref(),
-        Some("Architecture du paiement")
-    );
+    assert_eq!(title_of(&connection).as_deref(), Some(DEFAULT_TITLE));
 }
 
 #[test]

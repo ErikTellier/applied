@@ -19,6 +19,7 @@ use serde_json::{Map, Value, json};
 use crate::arrows::{read_arrows, write_seed_arrows};
 use crate::bake::bake_board;
 use crate::db::{DbError, next_value};
+use crate::notebook::{notebook_json, reset_notebook};
 use crate::thumbs::{bake_thumbs_on, read_portals};
 
 /// BoardState
@@ -34,6 +35,7 @@ pub struct BoardState {
     pub preview_rev: i64,
     pub title_rev: i64,
     pub thumb_rev: i64,
+    pub notebook_rev: i64,
     pub tag: String,
 }
 
@@ -45,6 +47,7 @@ impl BoardState {
         preview_rev: i64,
         title_rev: i64,
         thumb_rev: i64,
+        notebook_rev: i64,
     ) -> Self {
         Self {
             version,
@@ -53,7 +56,10 @@ impl BoardState {
             preview_rev,
             title_rev,
             thumb_rev,
-            tag: format!("{version}.{seq}.{baked}.{preview_rev}.{title_rev}.{thumb_rev}"),
+            notebook_rev,
+            tag: format!(
+                "{version}.{seq}.{baked}.{preview_rev}.{title_rev}.{thumb_rev}.{notebook_rev}"
+            ),
         }
     }
 }
@@ -73,10 +79,10 @@ pub fn read_state(connection: &Connection) -> Result<Option<BoardState>, DbError
     Ok(connection
         .query_row(
             &format!(
-                "SELECT version, {SEQ_SQL}, baked, coalesce((SELECT rev FROM board_preview), 0), title_rev, {THUMB_REV_SQL} FROM board"
+                "SELECT version, {SEQ_SQL}, baked, coalesce((SELECT rev FROM board_preview), 0), title_rev, {THUMB_REV_SQL}, notebook_rev FROM board"
             ),
             [],
-            |row| Ok(BoardState::new(row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+            |row| Ok(BoardState::new(row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?)),
         )
         .optional()?)
 }
@@ -121,7 +127,7 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
     let board = transaction
         .query_row(
             &format!(
-                "SELECT version, baked, {SEQ_SQL}, count, min_x, min_y, max_x, max_y, title, title_rev, {THUMB_REV_SQL} FROM board"
+                "SELECT version, baked, {SEQ_SQL}, count, min_x, min_y, max_x, max_y, title, title_rev, {THUMB_REV_SQL}, notebook_rev FROM board"
             ),
             [],
             |row| {
@@ -134,12 +140,15 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
                     row.get::<_, String>(8)?,
                     row.get::<_, i64>(9)?,
                     row.get::<_, i64>(10)?,
+                    row.get::<_, i64>(11)?,
                 ))
             },
         )
         .optional()?;
 
-    let Some((version, baked, seq, count, bounds, title, title_rev, thumb_rev)) = board else {
+    let Some((version, baked, seq, count, bounds, title, title_rev, thumb_rev, notebook_rev)) =
+        board
+    else {
         return Ok(None);
     };
 
@@ -294,10 +303,20 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
         ),
     );
     body.insert("portals".into(), Value::Array(portals_json(&transaction)?));
+    // The project's sections and pages (docs/specs/notebook.md)
+    body.insert("notebook".into(), notebook_json(&transaction)?);
     transaction.commit()?;
 
     Ok(Some(KnownBoard {
-        state: BoardState::new(version, seq, baked, preview_rev, title_rev, thumb_rev),
+        state: BoardState::new(
+            version,
+            seq,
+            baked,
+            preview_rev,
+            title_rev,
+            thumb_rev,
+            notebook_rev,
+        ),
         body: serde_json::to_vec(&Value::Object(body))?,
     }))
 }
@@ -532,8 +551,9 @@ pub struct BoardSummary {
 ///   - step:       told each step done and its time, in ms
 ///
 /// Returns: the new board's summary
-/// Purpose: `seed`, in one transaction, so a failure leaves the previous board as it was: the
-/// title kept; the bricks, the logs, the arrows and the baked assets emptied; the bricks written
+/// Purpose: `seed`, in one transaction, so a failure leaves the previous board as it was: a new
+/// project (docs/specs/notebook.md), its name the default one and its notebook one section and
+/// one page; the bricks, the logs, the arrows and the baked assets emptied; the bricks written
 /// (ids from 1), the cell index rebuilt, the board baked, then the board's row written last with
 /// a new version
 pub fn replace_bricks(
@@ -548,9 +568,6 @@ pub fn replace_bricks(
         started = std::time::Instant::now();
     };
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let title: Option<String> = transaction
-        .query_row("SELECT title FROM board", [], |row| row.get(0))
-        .optional()?;
     transaction.execute_batch(
         "DELETE FROM brick; DELETE FROM brick_change; DELETE FROM arrow; DELETE FROM arrow_change;
          DELETE FROM board_arrows; DELETE FROM board_chunk; DELETE FROM board_preview;
@@ -657,9 +674,11 @@ pub fn replace_bricks(
             f32_stored(bounds[1]),
             f32_stored(bounds[2]),
             f32_stored(bounds[3]),
-            title.unwrap_or_else(|| DEFAULT_TITLE.to_owned()),
+            DEFAULT_TITLE,
         ],
     )?;
+    // A new project's notebook: one section, one page on the board (docs/specs/notebook.md)
+    reset_notebook(&transaction, None)?;
     // The portals' thumbnails, painted from what was just written, so a board seeded with
     // portals (the gallery) shows them at once (docs/specs/portals.md)
     bake_thumbs_on(&transaction)?;

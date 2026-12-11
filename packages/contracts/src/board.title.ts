@@ -5,8 +5,14 @@
 /** The most characters (code points) a title holds. */
 export const MAX_TITLE_LENGTH = 100;
 
-/** The title of a board never named. */
-export const DEFAULT_TITLE = 'Untitled board';
+/** The name of a project never named (the board's title, docs/specs/notebook.md). */
+export const DEFAULT_TITLE = 'My notebook';
+
+/** The name of a project's first section. */
+export const DEFAULT_SECTION_NAME = 'Notes';
+
+/** The title of a page made without one. */
+export const DEFAULT_PAGE_TITLE = 'Untitled page';
 
 /**
  * TitleError

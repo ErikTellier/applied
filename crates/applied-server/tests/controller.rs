@@ -86,7 +86,7 @@ fn describes_the_board_version_count_bounds_its_chunks_row_by_row() {
         );
         assert_eq!(body["version"], json!(version));
         assert_eq!(body["count"], json!(20_000));
-        assert_eq!(body["title"], json!("Untitled board"));
+        assert_eq!(body["title"], json!("My notebook"));
         assert_eq!(body["titleRev"], json!(0));
 
         // Stored as float32: the extents of the bricks as float32s
@@ -147,16 +147,18 @@ fn describes_the_board_version_count_bounds_its_chunks_row_by_row() {
                 "live",
                 "arrows",
                 "liveArrows",
-                "portals"
+                "portals",
+                "notebook"
             ]
         );
         // No frame has an inside: no portal (docs/specs/portals.md)
         assert_eq!(body["portals"], json!([]));
 
-        // Its ETag names the state: version.seq.baked.preview.title.thumbnail
+        // Its ETag names the state: version.seq.baked.preview.title.thumbnail.notebook (a new
+        // project's notebook written once)
         assert_eq!(
             answer.header("etag"),
-            Some(format!("\"{version}.0.0.0.0.0\"").as_str())
+            Some(format!("\"{version}.0.0.0.0.0.1\"").as_str())
         );
     });
 }

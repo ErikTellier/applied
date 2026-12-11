@@ -6,8 +6,14 @@ use serde_json::Value;
 /// The most characters (code points) a title holds.
 pub const MAX_TITLE_LENGTH: usize = 100;
 
-/// The title of a board never named.
-pub const DEFAULT_TITLE: &str = "Untitled board";
+/// The name of a project never named (the board's title, docs/specs/notebook.md).
+pub const DEFAULT_TITLE: &str = "My notebook";
+
+/// The name of a project's first section.
+pub const DEFAULT_SECTION_NAME: &str = "Notes";
+
+/// The title of a page made without one.
+pub const DEFAULT_PAGE_TITLE: &str = "Untitled page";
 
 /// parse_title
 ///

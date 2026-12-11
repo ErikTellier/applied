@@ -16,13 +16,17 @@ use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Path as UrlPath, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{get, patch, post, put};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
 
 use crate::baker::Baker;
 use crate::changes::{BatchError, save_changes};
 use crate::db::{DbError, migrate, open};
+use crate::notebook::{
+    Outcome, create_page, create_section, delete_page, delete_section, update_page, update_section,
+    write_order,
+};
 use crate::store::{
     Asset, AssetCache, KnownBoard, MAX_GROUP_BLOCK, ensure_board, read_board_since, reserve_groups,
     write_title,
@@ -103,6 +107,14 @@ pub fn api_routes() -> Router<Arc<App>> {
         .route("/v1/board", get(describe))
         .route("/v1/board/title", put(title))
         .route("/v1/board/groups", post(groups))
+        .route("/v1/sections", post(section_create))
+        .route(
+            "/v1/sections/{id}",
+            patch(section_update).delete(section_delete),
+        )
+        .route("/v1/pages", post(page_create))
+        .route("/v1/pages/{id}", patch(page_update).delete(page_delete))
+        .route("/v1/notebook/order", put(order))
         .route("/v1/board/{version}/changes", post(change))
         .route("/v1/board/{version}/chunks/{cx}/{cy}/{rev}", get(chunk))
         .route("/v1/board/{version}/arrows/{rev}", get(arrows))
@@ -309,6 +321,70 @@ async fn title(State(app): State<Arc<App>>, body: Bytes) -> Answer {
         StatusCode::OK,
         serde_json::to_vec(&json!({ "title": saved })).unwrap_or_default(),
     ))
+}
+
+// A change of the notebook (docs/specs/notebook.md), written by the writer: its answer, or its
+// refusal with its status
+async fn notebook_change(
+    app: &Arc<App>,
+    work: impl FnOnce(&Connection) -> Outcome + Send + 'static,
+) -> Answer {
+    let writer = app.writer.clone();
+    let outcome = blocking(move || work(&*lock(&writer)?)).await?;
+
+    match outcome {
+        Ok(value) => Ok(json_response(
+            StatusCode::OK,
+            serde_json::to_vec(&value).unwrap_or_default(),
+        )),
+        Err(refused) => Err(HttpError::new(refused.status, refused.message)),
+    }
+}
+
+async fn section_create(State(app): State<Arc<App>>, body: Bytes) -> Answer {
+    let body = json_body(&body)?;
+    notebook_change(&app, move |connection| create_section(connection, &body)).await
+}
+
+async fn section_update(
+    State(app): State<Arc<App>>,
+    UrlPath(id): UrlPath<String>,
+    body: Bytes,
+) -> Answer {
+    let (id, body) = (integer(&id)?, json_body(&body)?);
+    notebook_change(&app, move |connection| {
+        update_section(connection, id, &body)
+    })
+    .await
+}
+
+async fn section_delete(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Answer {
+    let id = integer(&id)?;
+    notebook_change(&app, move |connection| delete_section(connection, id)).await
+}
+
+async fn page_create(State(app): State<Arc<App>>, body: Bytes) -> Answer {
+    let body = json_body(&body)?;
+    notebook_change(&app, move |connection| create_page(connection, &body)).await
+}
+
+async fn page_update(
+    State(app): State<Arc<App>>,
+    UrlPath(id): UrlPath<String>,
+    body: Bytes,
+) -> Answer {
+    let (id, body) = (integer(&id)?, json_body(&body)?);
+    notebook_change(&app, move |connection| update_page(connection, id, &body)).await
+}
+
+async fn page_delete(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Answer {
+    let id = integer(&id)?;
+    notebook_change(&app, move |connection| delete_page(connection, id)).await
+}
+
+async fn order(State(app): State<Arc<App>>, body: Bytes) -> Answer {
+    let body = json_body(&body)?;
+    notebook_change(&app, move |connection| write_order(connection, &body)).await
 }
 
 // Group ids handed out (docs/specs/groups.md): `{ "count": n }`, 1 to MAX_GROUP_BLOCK, gives

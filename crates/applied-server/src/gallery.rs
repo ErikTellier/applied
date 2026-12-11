@@ -51,6 +51,10 @@ pub fn seed_gallery(
 
     let summary = replace_bricks(connection, &diagrams.bricks, &diagrams.arrows, step)?;
     write_title(connection, DIAGRAMS_TITLE)?;
+    // Its one page and its section named after it (docs/specs/notebook.md); its diagrams become
+    // pages of their own with the page cards
+    connection.execute("UPDATE page SET title = ?1", [DIAGRAMS_TITLE])?;
+    connection.execute("UPDATE section SET name = 'Diagrams'", [])?;
     connection.execute(
         "INSERT INTO meta (key, value) VALUES (?1, ?2)
            ON CONFLICT (key) DO UPDATE SET value = excluded.value",
