@@ -376,3 +376,8 @@ come later without changing the shell.
 - **A name cut by the lists' width** shows whole in its tooltip.
 - **A new project opens on a Welcome page** (`write_new_project`): how the notebook works in rich
   text, and two notes. The gallery's Welcome page is the same, with words to search for.
+- **The lists are resized by their right edge** (`column-edge.tsx`): dragged, moved by the arrows,
+  put back by a double click, kept in the browser. Each width is snapped so the lists and their
+  border take a multiple of 4 px (the board on a whole device pixel at 125, 150 and 175 %); the
+  sections from 140 to 400 px, the pages from 151 to 499.
+- **The pages keep three levels** (the user's choice, 2026-12-12), as OneNote's.

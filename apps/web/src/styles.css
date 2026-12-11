@@ -305,18 +305,35 @@ input.title-bar-name {
 }
 
 .notebook-column {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
 }
 
-.notebook-sections-column {
-  width: 200px;
+.notebook-pages-column {
+  background: #fafafa;
 }
 
-.notebook-pages-column {
-  width: 211px;
-  background: #fafafa;
+/* A list's right edge, dragged to resize it (column-edge.tsx): 6 px wide over the border, shown
+   on hover, focus and while dragged */
+.column-edge {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  z-index: 2;
+  width: 6px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.column-edge:hover,
+.column-edge:focus-visible,
+.column-edge:active {
+  background: var(--color-accent);
+  outline: none;
+  opacity: 0.5;
 }
 
 .notebook-sections,

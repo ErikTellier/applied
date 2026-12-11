@@ -4,7 +4,8 @@
 // renames in place; the context menu (or the row's "…") renames, recolours, adds a subpage or
 // deletes (a section after a confirmation); a drag arranges: a section among the sections, a page
 // among the pages (its subpages with it), indented by how far right it is dropped, or onto
-// another section to move it there. "Add section" and "Add page" sit under each list.
+// another section to move it there. "Add section" and "Add page" sit under each list. Each list
+// is widened or narrowed by its right edge (column-edge.tsx).
 import { useState, type DragEvent, type KeyboardEvent, type ReactElement } from 'react';
 import { BRICK_COLORS } from '@applied/contracts/brick';
 import { DEFAULT_PAGE_TITLE, MAX_TITLE_LENGTH } from '@applied/contracts/title';
@@ -16,6 +17,7 @@ import {
   subtreeOf,
   MAX_PAGE_DEPTH,
 } from '../board/notebook.js';
+import { ColumnEdge, useListWidths } from './column-edge.js';
 import { MoreIcon } from './icons.js';
 
 /** How far a page is indented a level, in pixels. */
@@ -103,6 +105,7 @@ export function NotebookLists({
   const [menu, setMenu] = useState<OpenMenu>();
   const [dragged, setDragged] = useState<Dragged>();
   const [dropAt, setDropAt] = useState<DropAt>();
+  const [widths, resize] = useListWidths();
   const shown = current?.section ?? notebook.sections[0]?.id ?? 0;
   const listed = sectionPages(notebook, shown);
   const moving = new Set(dragged?.kind === 'page' ? subtreeOf(notebook, dragged.id) : []);
@@ -226,7 +229,13 @@ export function NotebookLists({
 
   return (
     <nav className="notebook-lists" aria-label="Notebook">
-      <div className="notebook-column notebook-sections-column">
+      <div className="notebook-column notebook-sections-column" style={{ width: widths.sections }}>
+        <ColumnEdge
+          list="sections"
+          label="Resize the sections"
+          width={widths.sections}
+          onResize={resize}
+        />
         <ul
           className="notebook-sections"
           aria-label="Sections"
@@ -287,7 +296,8 @@ export function NotebookLists({
           + Add section
         </button>
       </div>
-      <div className="notebook-column notebook-pages-column">
+      <div className="notebook-column notebook-pages-column" style={{ width: widths.pages }}>
+        <ColumnEdge list="pages" label="Resize the pages" width={widths.pages} onResize={resize} />
         <ul
           className="notebook-pages"
           aria-label="Pages"
