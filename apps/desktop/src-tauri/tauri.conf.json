@@ -23,6 +23,15 @@
     "resources": {
       "../../web/dist/": "web/"
     },
+    "fileAssociations": [
+      {
+        "ext": ["applied"],
+        "name": "Applied project",
+        "description": "An Applied notebook",
+        "role": "Editor",
+        "mimeType": "application/vnd.sqlite3"
+      }
+    ],
     "windows": {
       "nsis": {
         "installMode": "currentUser",

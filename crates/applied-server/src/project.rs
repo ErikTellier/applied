@@ -22,22 +22,26 @@ use crate::store::{replace_bricks, write_title};
 /// ProjectAction
 ///
 /// Usage:  what the window asks the desktop app: a new project (where, asked by the app), another
-/// opened, a recent one by its file, a copy of this one saved.
+/// opened, a recent one by its file, a copy of this one saved, a recent one taken off the list
+/// (its file left as it is).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProjectAction {
     New,
     Open,
     Recent(PathBuf),
     SaveCopy,
+    Forget(PathBuf),
 }
 
 /// RecentProject
 ///
-/// Usage:  a project opened lately: its file, and its name as the file names it.
+/// Usage:  a project opened lately: its file, its name as the file names it, and whether it is the
+/// one open.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecentProject {
     pub path: PathBuf,
     pub name: String,
+    pub open: bool,
 }
 
 /// Desktop
@@ -116,11 +120,18 @@ pub fn action_named(name: &str, body: &Value) -> Option<ProjectAction> {
         "new" => Some(ProjectAction::New),
         "open" => Some(ProjectAction::Open),
         "copy" => Some(ProjectAction::SaveCopy),
-        "recent" => body
+        "recent" | "forget" => body
             .get("path")
             .and_then(Value::as_str)
             .filter(|path| !path.is_empty())
-            .map(|path| ProjectAction::Recent(PathBuf::from(path))),
+            .map(PathBuf::from)
+            .map(|path| {
+                if name == "recent" {
+                    ProjectAction::Recent(path)
+                } else {
+                    ProjectAction::Forget(path)
+                }
+            }),
         _ => None,
     }
 }
@@ -141,6 +152,7 @@ pub fn project_json(desktop: Option<&dyn Desktop>) -> Value {
                 .map(|project| json!({
                     "path": project.path.to_string_lossy(),
                     "name": project.name,
+                    "open": project.open,
                 }))
                 .collect::<Vec<_>>(),
         }),

@@ -25,6 +25,7 @@ impl Desktop for Asked {
         vec![RecentProject {
             path: PathBuf::from("C:/Projects/Bike frame.applied"),
             name: "Bike frame".into(),
+            open: true,
         }]
     }
 
@@ -57,6 +58,7 @@ fn hands_each_command_to_the_desktop_app() {
         let project = get(&app, "/v1/project", &[]).await.json();
         assert_eq!(project["desktop"], json!(true));
         assert_eq!(project["recent"][0]["name"], json!("Bike frame"));
+        assert_eq!(project["recent"][0]["open"], json!(true));
 
         for (name, body) in [
             ("new", json!({})),
@@ -64,6 +66,10 @@ fn hands_each_command_to_the_desktop_app() {
             ("copy", json!({})),
             (
                 "recent",
+                json!({ "path": "C:/Projects/Bike frame.applied" }),
+            ),
+            (
+                "forget",
                 json!({ "path": "C:/Projects/Bike frame.applied" }),
             ),
         ] {
@@ -82,6 +88,7 @@ fn hands_each_command_to_the_desktop_app() {
             ProjectAction::Open,
             ProjectAction::SaveCopy,
             ProjectAction::Recent(PathBuf::from("C:/Projects/Bike frame.applied")),
+            ProjectAction::Forget(PathBuf::from("C:/Projects/Bike frame.applied")),
         ]
     );
 }

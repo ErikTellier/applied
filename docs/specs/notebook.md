@@ -387,3 +387,12 @@ come later without changing the shell.
   bricks' texts through a SQLite function (about 200 ms over a million texts when none matches).
 - **Ctrl+F (⌘F) goes to the search box**; each result marks the words it matched, a brick by the
   line of its text holding them; a brick picked is selected once the view is there.
+- **.applied files open with the app:** the installer associates the extension
+  (`bundle.fileAssociations`), and Windows hands the file to the app as its argument.
+- **The recent projects' menu** marks the one open, and takes another off the list by its ×
+  (`POST /v1/project/forget`; the file stays where it is).
+- **Checked in the desktop app** (release, over WebView2's debugging port, in the bench's mode):
+  switching to a recent project starts its server, points the window there (the title follows),
+  and frees the old file. WebView2's port answers once no other Applied window shares its launch;
+  the earlier failures came from a window already open. New, Open and Save a copy, whose Windows
+  dialogs cannot be driven without taking the screen, are not checked yet.

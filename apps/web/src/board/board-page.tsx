@@ -230,8 +230,15 @@ function Shell({
     };
   }, [loadProject]);
 
+  // A command handed to the app; a recent project taken off the list, the list read again
   const command = (name: ProjectCommand, path?: string): void => {
-    void sendCommand?.(name, path).catch(() => undefined);
+    void sendCommand?.(name, path)
+      .then(async () => {
+        if (name === 'forget' && loadProject) {
+          setProject(await loadProject());
+        }
+      })
+      .catch(() => undefined);
   };
   const page = shell?.notebook.pages.find((candidate) => candidate.id === shell.page);
   const hidden = shell?.uiHidden ?? false;

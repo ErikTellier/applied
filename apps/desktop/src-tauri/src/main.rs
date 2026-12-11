@@ -73,17 +73,26 @@ impl Desktop for Handle {
             return Vec::new();
         }
 
+        let open = self.0.state.lock().map(|open| open.file.clone()).ok();
+
         read_recent()
             .into_iter()
             .filter(|path| path.is_file())
             .map(|path| RecentProject {
                 name: project_name(&path),
+                open: open.as_deref().is_some_and(|file| same_file(file, &path)),
                 path,
             })
             .collect()
     }
 
     fn act(&self, action: ProjectAction) {
+        // Taken off the list at once, so the window reads the list without it right after
+        if let ProjectAction::Forget(path) = &action {
+            forget_recent(path);
+            return;
+        }
+
         let projects = self.0.clone();
         // A dialog waits for the user, and switching stops the server that handed the action
         std::thread::spawn(move || {
@@ -144,6 +153,10 @@ impl Projects {
                 remove_project(&path)?;
                 // A file of its own, whole: nothing left in the log beside it
                 open(&current)?.execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
+                Ok(())
+            }
+            ProjectAction::Forget(path) => {
+                forget_recent(&path);
                 Ok(())
             }
         }

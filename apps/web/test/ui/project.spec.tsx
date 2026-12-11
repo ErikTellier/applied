@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 const RECENT = [
-  { path: 'C:\\Projects\\Bike frame.applied', name: 'Bike frame' },
+  { path: 'C:\\Projects\\Bike frame.applied', name: 'Bike frame', open: true },
   { path: 'C:\\Projects\\Garden.applied', name: 'Garden' },
 ];
 
@@ -49,6 +49,29 @@ describe('TitleBar, the project menu', () => {
       ['recent', 'C:\\Projects\\Garden.applied'],
     ]);
     expect(screen.queryByRole('menu', { name: 'Project' })).toBeNull();
+  });
+
+  it('marks the project open, and takes another off the list by its ×, the menu still open', () => {
+    const onCommand = vi.fn();
+    render(
+      <TitleBar
+        project="Bike frame"
+        save="saved"
+        ready
+        desktop={{ desktop: true, recent: RECENT }}
+        onCommand={onCommand}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Project menu' }));
+    const menu = screen.getByRole('menu', { name: 'Project' });
+
+    const open = within(menu).getByRole('menuitem', { name: /Bike frame/ });
+    expect(open.getAttribute('aria-current')).toBe('true');
+    fireEvent.click(open);
+    fireEvent.click(within(menu).getByRole('button', { name: 'Remove Garden from the list' }));
+
+    expect(onCommand.mock.calls).toEqual([['forget', 'C:\\Projects\\Garden.applied']]);
+    expect(screen.getByRole('menu', { name: 'Project' })).toBeTruthy();
   });
 
   it('has no project menu outside the desktop app', () => {

@@ -1,20 +1,20 @@
 // The project's routes (docs/specs/notebook.md, step 4): what the desktop app offers the window
-// (New, Open, a recent project, Save a copy), and the search. In a browser, outside the app, the
+// (New, Open, a recent project, Save a copy, a recent one taken off the list), and the search. In a browser, outside the app, the
 // project says `desktop: false` and its commands are not offered.
 
 /**
  * ProjectInfo
  *
  * Usage:  the body of GET /v1/project: whether the desktop app is there, and its recent projects,
- * the last opened first (the one open among them).
+ * the last opened first, the one open among them marked.
  */
 export interface ProjectInfo {
   desktop: boolean;
-  recent: { path: string; name: string }[];
+  recent: { path: string; name: string; open?: boolean }[];
 }
 
 /** A project's command handed to the desktop app. */
-export type ProjectCommand = 'new' | 'open' | 'copy' | 'recent';
+export type ProjectCommand = 'new' | 'open' | 'copy' | 'recent' | 'forget';
 
 /**
  * fetchProject
@@ -33,7 +33,7 @@ export async function fetchProject(): Promise<ProjectInfo> {
 /**
  * projectCommand
  *
- * Args:    command: what to ask; path: a recent project's file, for 'recent'
+ * Args:    command: what to ask; path: a recent project's file, for 'recent' and 'forget'
  * Purpose: handed to the desktop app, which shows its dialogs and may open another project (the
  *          window then loads it); nothing comes back
  */

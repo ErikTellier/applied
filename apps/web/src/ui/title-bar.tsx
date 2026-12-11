@@ -1,6 +1,6 @@
 // The title bar (docs/specs/notebook.md, Key functionality 6): the app's mark and the project's
 // name at the left, renamed in place, with its menu in the desktop app (New, Open, Save a copy,
-// the recent projects); the search in the middle; the saving's state at the right. A quiet grey
+// the recent projects, the one open marked, the others each taken off the list by its ×); the search in the middle; the saving's state at the right. A quiet grey
 // strip over the ribbon.
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import type { ProjectCommand, ProjectInfo } from '../api/project.js';
@@ -166,19 +166,45 @@ function ProjectMenu({
           {recent.length > 0 && (
             <div role="group" aria-label="Recent projects">
               <div className="project-menu-heading">Recent</div>
-              {recent.map((entry) => (
-                <button
-                  key={entry.path}
-                  type="button"
-                  role="menuitem"
-                  title={entry.path}
-                  onClick={() => {
-                    pick('recent', entry.path);
-                  }}
-                >
-                  {entry.name}
-                </button>
-              ))}
+              {recent.map((entry) =>
+                entry.open ? (
+                  <div
+                    key={entry.path}
+                    role="menuitem"
+                    aria-disabled="true"
+                    aria-current="true"
+                    title={entry.path}
+                    className="project-menu-open"
+                  >
+                    {entry.name}
+                    <span className="project-menu-note">Open</span>
+                  </div>
+                ) : (
+                  <div key={entry.path} className="project-menu-recent">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      title={entry.path}
+                      onClick={() => {
+                        pick('recent', entry.path);
+                      }}
+                    >
+                      {entry.name}
+                    </button>
+                    <button
+                      type="button"
+                      className="project-menu-forget"
+                      aria-label={`Remove ${entry.name} from the list`}
+                      title="Remove from the list (the file stays)"
+                      onClick={() => {
+                        onCommand('forget', entry.path);
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ),
+              )}
             </div>
           )}
         </div>

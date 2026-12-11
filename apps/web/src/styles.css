@@ -2211,3 +2211,37 @@ input.title-bar-name {
   color: inherit;
   font-weight: 600;
 }
+
+/* The recent projects in the project's menu: the one open marked, the others each with its ×
+   that takes it off the list (title-bar.tsx) */
+.project-menu-open {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 10px;
+  font-weight: 600;
+}
+
+.project-menu-note {
+  font-size: var(--text-xs);
+  font-weight: 400;
+  color: var(--color-muted);
+}
+
+.project-menu-recent {
+  display: flex;
+}
+
+.project-menu-recent > button:first-child {
+  flex: 1;
+}
+
+.project-menu-list .project-menu-forget {
+  padding: 6px 8px;
+  color: var(--color-muted);
+  visibility: hidden;
+}
+
+.project-menu-recent:hover .project-menu-forget,
+.project-menu-forget:focus-visible {
+  visibility: visible;
+}
