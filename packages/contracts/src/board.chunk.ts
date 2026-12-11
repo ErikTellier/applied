@@ -40,6 +40,9 @@
 // index in the chunk of each frame that has one (uint32), its inside's id (uint32) and its scale
 // (float32), one column after the other; a brick with no inside is not listed, so a chunk without
 // one pays four bytes.
+// From version 16 (docs/specs/container-layout.md) the insides are followed by the frames' layouts:
+// their count (uint32), the index in the chunk of each frame that has one (uint32), then its layout,
+// packed (uint32, board.layout.ts); a brick with no layout is not listed.
 import {
   ALIGN_CENTER,
   allocateBricks,
@@ -67,12 +70,19 @@ import {
   SHAPE_TEXT,
   TEXT_SIZES,
 } from './board.brick.js';
+import { isLayout, NO_LAYOUT } from './board.layout.js';
 
 /** The first four bytes of a chunk: "BRK1" in ASCII. */
 export const CHUNK_MAGIC = 'BRK1';
 
 /** The version of the format this codec reads and writes. */
-export const CHUNK_VERSION = 15;
+export const CHUNK_VERSION = 16;
+
+/**
+ * The version before the layouts (docs/specs/container-layout.md): no layouts after the insides,
+ * read as frames with none.
+ */
+export const CHUNK_VERSION_BEFORE_LAYOUTS = 15;
 
 /**
  * The version before the insides (docs/specs/insides.md): no insides after the image indexes,
@@ -268,6 +278,21 @@ export interface Chunk {
    * inside's id and its scale, one entry each, empty for a chunk with none.
    */
   readonly insides: ChunkInsides;
+  /**
+   * The frames that have a layout (docs/specs/container-layout.md): the brick's index in the chunk
+   * and its layout, packed, one entry each, empty for a chunk with none.
+   */
+  readonly layouts: ChunkLayouts;
+}
+
+/**
+ * ChunkLayouts
+ *
+ * Usage:  the layouts of a chunk's frames, as two columns of the same length.
+ */
+export interface ChunkLayouts {
+  readonly index: Uint32Array<ArrayBuffer>;
+  readonly layout: Uint32Array<ArrayBuffer>;
 }
 
 /**
@@ -525,9 +550,27 @@ export function encodeChunk(
     insides.push(i);
   }
 
+  // The frames with a layout, in the chunk's order
+  const layouts: number[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const layout = at(bricks.layout, i);
+
+    if (layout === NO_LAYOUT) {
+      continue;
+    }
+
+    if (at(bricks.shape, i) !== SHAPE_FRAME || !isLayout(layout)) {
+      throw new RangeError(`Brick ${String(i)}: no such layout ${String(layout)}.`);
+    }
+
+    layouts.push(i);
+  }
+
   const tableAt = imageTableAt(orderAt, count, groupLength);
   const insidesAt = insideTableAt(imagesEnd(tableAt, count, images.size));
-  const buffer = new ArrayBuffer(insidesEnd(insidesAt, insides.length));
+  const layoutsAt = insidesEnd(insidesAt, insides.length);
+  const buffer = new ArrayBuffer(layoutsEnd(layoutsAt, layouts.length));
   const header = new DataView(buffer);
 
   for (let i = 0; i < CHUNK_MAGIC.length; i++) {
@@ -541,6 +584,7 @@ export function encodeChunk(
   // The images' count first: the columns after it are placed by it
   header.setUint32(tableAt, images.size, true);
   header.setUint32(insidesAt, insides.length, true);
+  header.setUint32(layoutsAt, layouts.length, true);
 
   const chunk = columns(buffer, cx, cy, count, textLength, CHUNK_VERSION, pointLength, groupLength);
   const idColumn = new Uint32Array(buffer, CHUNK_HEADER_BYTES, count);
@@ -663,6 +707,10 @@ export function encodeChunk(
     chunk.insides.id[n] = at(bricks.inside, i);
     chunk.insides.scale[n] = at(bricks.insideScale, i);
   });
+  layouts.forEach((i, n) => {
+    chunk.layouts.index[n] = i;
+    chunk.layouts.layout[n] = at(bricks.layout, i);
+  });
 
   return buffer;
 }
@@ -690,7 +738,8 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
   const version = header.getUint32(VERSION_OFFSET, true);
 
-  const insided = version === CHUNK_VERSION;
+  const layouted = version === CHUNK_VERSION;
+  const insided = layouted || version === CHUNK_VERSION_BEFORE_LAYOUTS;
   const imaged = insided || version === CHUNK_VERSION_BEFORE_INSIDES;
   const angled =
     imaged || version === CHUNK_VERSION_BEFORE_IMAGES || version === CHUNK_VERSION_BEFORE_LOCKS;
@@ -771,6 +820,14 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
       length = insidesEnd(insidesAt, header.getUint32(insidesAt, true));
     }
+
+    if (layouted) {
+      if (buffer.byteLength < length + 4) {
+        throw new RangeError(`A chunk of ${String(count)} bricks lacks its layouts.`);
+      }
+
+      length = layoutsEnd(length, header.getUint32(length, true));
+    }
   }
 
   if (buffer.byteLength !== length) {
@@ -838,6 +895,10 @@ export function chunkBricks(chunk: Chunk): Bricks {
     const i = at(chunk.insides.index, n);
     bricks.inside[i] = at(chunk.insides.id, n);
     bricks.insideScale[i] = at(chunk.insides.scale, n);
+  }
+
+  for (let n = 0; n < chunk.layouts.index.length; n++) {
+    bricks.layout[at(chunk.layouts.index, n)] = at(chunk.layouts.layout, n);
   }
 
   chunkTexts(chunk).forEach((text, i) => {
@@ -961,6 +1022,12 @@ function insidesEnd(insidesAt: number, insides: number): number {
   return insidesAt + 4 + insides * 12;
 }
 
+// Where a chunk of version 16 ends: its layouts' count, then their indexes and layouts; they
+// start where the insides end, already on a multiple of 4
+function layoutsEnd(layoutsAt: number, layouts: number): number {
+  return layoutsAt + 4 + layouts * 8;
+}
+
 // Where the orders start (version 10): after the points, on the next multiple of 4
 function orderOffsetAt(pointsAt: number, count: number, pointLength: number): number {
   return Math.ceil((pointsAt + (count + 1) * 4 + pointLength) / 4) * 4;
@@ -1047,6 +1114,7 @@ function columns(
         : new Uint16Array(count),
     ...imageColumns(buffer, version, orderAt, count, groupLength),
     insides: insideColumns(buffer, version, orderAt, count, groupLength),
+    layouts: layoutColumns(buffer, version, orderAt, count, groupLength),
   };
 }
 
@@ -1058,7 +1126,7 @@ function insideColumns(
   count: number,
   groupLength: number,
 ): ChunkInsides {
-  if (version < CHUNK_VERSION) {
+  if (version < CHUNK_VERSION_BEFORE_LAYOUTS) {
     return { index: new Uint32Array(0), id: new Uint32Array(0), scale: new Float32Array(0) };
   }
 
@@ -1071,6 +1139,30 @@ function insideColumns(
     index: new Uint32Array(buffer, insidesAt + 4, insides),
     id: new Uint32Array(buffer, insidesAt + 4 + insides * 4, insides),
     scale: new Float32Array(buffer, insidesAt + 4 + insides * 8, insides),
+  };
+}
+
+// The layouts of a chunk of version 16, views on its buffer; none before
+function layoutColumns(
+  buffer: ArrayBuffer,
+  version: number,
+  orderAt: number,
+  count: number,
+  groupLength: number,
+): ChunkLayouts {
+  if (version < CHUNK_VERSION) {
+    return { index: new Uint32Array(0), layout: new Uint32Array(0) };
+  }
+
+  const tableAt = imageTableAt(orderAt, count, groupLength);
+  const view = new DataView(buffer);
+  const insidesAt = insideTableAt(imagesEnd(tableAt, count, view.getUint32(tableAt, true)));
+  const layoutsAt = insidesEnd(insidesAt, view.getUint32(insidesAt, true));
+  const layouts = view.getUint32(layoutsAt, true);
+
+  return {
+    index: new Uint32Array(buffer, layoutsAt + 4, layouts),
+    layout: new Uint32Array(buffer, layoutsAt + 4 + layouts * 4, layouts),
   };
 }
 

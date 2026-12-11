@@ -2329,6 +2329,208 @@
     "body": {
       "changes": [
         {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 0,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "shape": 5,
+            "layout": 65
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "create",
+        "ref": "a",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 120,
+          "height": 60,
+          "fill": 0,
+          "border": 1,
+          "dashed": false,
+          "text": "Requête",
+          "textSize": 0,
+          "align": 0,
+          "shape": 5,
+          "color": 0,
+          "handSized": false,
+          "points": "",
+          "order": -1,
+          "groups": [],
+          "angle": 0,
+          "locked": false,
+          "image": "",
+          "layout": 65
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "layout": 1
+          }
+        }
+      ]
+    },
+    "error": "0.brick: only a frame has a layout"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "layout": 7539
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "layout": 7539
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "layout": 0
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "layout": 0
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "layout": 4
+          }
+        }
+      ]
+    },
+    "error": "0.fields.layout: not a layout"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "layout": 21
+          }
+        }
+      ]
+    },
+    "error": "0.fields.layout: not a layout"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "layout": 1411
+          }
+        }
+      ]
+    },
+    "error": "0.fields.layout: not a layout"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "layout": 8192
+          }
+        }
+      ]
+    },
+    "error": "0.fields.layout: not a layout"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "layout": 1.5
+          }
+        }
+      ]
+    },
+    "error": "0.fields.layout: not a layout"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "layout": "1"
+          }
+        }
+      ]
+    },
+    "error": "0.fields.layout: not a layout"
+  },
+  {
+    "body": {
+      "changes": [
+        {
           "op": "update",
           "id": 1,
           "fields": {

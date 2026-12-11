@@ -22,7 +22,9 @@
 // column starts on a multiple of 4, then the frames' insides: their count (u32), the index in the
 // chunk of each frame that has one (u32), its inside's id (u32) and its scale (f32), one column
 // after the other. The bricks' corners are float64 here, so a brick of an inside's region, past
-// 2^30, comes back to its exact 1/32 step.
+// 2^30, comes back to its exact 1/32 step. From version 16 (docs/specs/container-layout.md) the
+// insides are followed by the frames' layouts: their count (u32), the index in the chunk of each
+// frame that has one (u32), then its layout, packed (u32, layout.rs).
 
 use crate::brick::{
     BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks, MAX_ALIGN, MAX_BRICK_SIDE, MAX_INSIDE_ID,
@@ -30,13 +32,18 @@ use crate::brick::{
     ORDER_STEP, SHAPE_FRAME, SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, group_rule,
     is_image_hash,
 };
+use crate::layout::{NO_LAYOUT, is_layout};
 use crate::numbers::js_round;
 
 /// The first four bytes of a chunk.
 pub const CHUNK_MAGIC: &[u8; 4] = b"BRK1";
 
 /// The version of the format.
-pub const CHUNK_VERSION: u32 = 15;
+pub const CHUNK_VERSION: u32 = 16;
+
+/// The version before the layouts (docs/specs/container-layout.md): no layouts after the insides,
+/// read as frames with none.
+pub const CHUNK_VERSION_BEFORE_LAYOUTS: u32 = 15;
 
 /// The version before the insides (docs/specs/insides.md): no insides after the image indexes,
 /// read as bricks of no inside.
@@ -280,12 +287,28 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         insides.push(i);
     }
 
+    // The frames with a layout, in the chunk's order (docs/specs/container-layout.md)
+    let mut layouts = Vec::new();
+
+    for (i, &layout) in bricks.layout.iter().enumerate() {
+        if layout == NO_LAYOUT {
+            continue;
+        }
+
+        if bricks.shape[i] != SHAPE_FRAME || !is_layout(layout) {
+            return Err(ChunkError(format!("Brick {i}: no such layout {layout}.")));
+        }
+
+        layouts.push(i);
+    }
+
     let table_at = (angles_at + count * 2).div_ceil(4) * 4;
     let hashes_at = table_at + 4;
     let averages_at = hashes_at + images.len() * 32;
     let indexes_at = averages_at + images.len() * 4;
     let insides_at = (indexes_at + count * 2).div_ceil(4) * 4;
-    let mut out = vec![0u8; insides_at + 4 + insides.len() * 12];
+    let layouts_at = insides_at + 4 + insides.len() * 12;
+    let mut out = vec![0u8; layouts_at + 4 + layouts.len() * 8];
     out[0..4].copy_from_slice(CHUNK_MAGIC);
     out[4..8].copy_from_slice(&CHUNK_VERSION.to_le_bytes());
     out[8..12].copy_from_slice(&(count as u32).to_le_bytes());
@@ -445,6 +468,14 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         );
     }
 
+    put_u32(&mut out, layouts_at, layouts.len() as u32);
+    let n = layouts.len();
+
+    for (k, &i) in layouts.iter().enumerate() {
+        put_u32(&mut out, layouts_at + 4 + k * 4, i as u32);
+        put_u32(&mut out, layouts_at + 4 + (n + k) * 4, bricks.layout[i]);
+    }
+
     Ok(out)
 }
 
@@ -470,7 +501,8 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
 
     let version = get_u32(bytes, 4);
 
-    let insided = version == CHUNK_VERSION;
+    let layouted = version == CHUNK_VERSION;
+    let insided = layouted || version == CHUNK_VERSION_BEFORE_LAYOUTS;
     let imaged = insided || version == CHUNK_VERSION_BEFORE_INSIDES;
     let angled =
         imaged || version == CHUNK_VERSION_BEFORE_IMAGES || version == CHUNK_VERSION_BEFORE_LOCKS;
@@ -565,6 +597,21 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
     };
     let length = if insided {
         insides_at + 4 + insides * 12
+    } else {
+        length
+    };
+    let layouts_at = length;
+    let layouts = if layouted {
+        if bytes.len() < layouts_at + 4 {
+            return Err(ChunkError("A chunk without its layouts.".into()));
+        }
+
+        get_u32(bytes, layouts_at) as usize
+    } else {
+        0
+    };
+    let length = if layouted {
+        layouts_at + 4 + layouts * 8
     } else {
         length
     };
@@ -697,6 +744,7 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
 
         bricks.inside.push(0);
         bricks.inside_scale.push(1.0);
+        bricks.layout.push(0);
     }
 
     for k in 0..insides {
@@ -709,6 +757,16 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         bricks.inside[i] = get_u32(bytes, insides_at + 4 + (insides + k) * 4);
         bricks.inside_scale[i] =
             f32::from_bits(get_u32(bytes, insides_at + 4 + (insides * 2 + k) * 4));
+    }
+
+    for k in 0..layouts {
+        let i = get_u32(bytes, layouts_at + 4 + k * 4) as usize;
+
+        if i >= count {
+            return Err(ChunkError("A layout beyond the chunk's bricks.".into()));
+        }
+
+        bricks.layout[i] = get_u32(bytes, layouts_at + 4 + (layouts + k) * 4);
     }
 
     Ok(DecodedChunk {
@@ -791,6 +849,7 @@ mod tests {
             image_average: 0,
             inside: 0,
             inside_scale: 1.0,
+            layout: 0,
         });
         bricks.push(&Brick {
             x: 32767.5,
@@ -815,6 +874,7 @@ mod tests {
             image_average: 0,
             inside: 0,
             inside_scale: 1.0,
+            layout: 0,
         });
         bricks.push(&Brick {
             x: 5000.0,
@@ -889,10 +949,10 @@ mod tests {
         let points_end = texts_end.div_ceil(4) * 4 + 4 * 4 + 14;
         // The orders, then the groups: four offsets and the first brick's two; the angles, two
         // bytes to the next multiple of 4, no image and the three indexes, two bytes to the next
-        // multiple of 4 and no inside
+        // multiple of 4, no inside and no layout
         assert_eq!(
             bytes.len(),
-            points_end.div_ceil(4) * 4 + 3 * 4 + 4 * 4 + 2 * 4 + 3 * 2 + 2 + 4 + 3 * 2 + 2 + 4
+            points_end.div_ceil(4) * 4 + 3 * 4 + 4 * 4 + 2 * 4 + 3 * 2 + 2 + 4 + 3 * 2 + 2 + 4 + 4
         );
         let chunk = decode_chunk(&bytes).unwrap();
         assert_eq!(chunk.ids, vec![11, 3, 10]);
@@ -954,9 +1014,10 @@ mod tests {
         assert_eq!(back.inside, vec![0, 0, 0, MAX_INSIDE_ID]);
         assert_eq!(back.inside_scale, vec![1.0, 1.0, 1.0, 0.125]);
 
-        // Version 14 ends with its image indexes: three of them, two bytes of padding, no inside
+        // Version 14 ends with its image indexes: three of them, two bytes of padding, no inside,
+        // no layout
         let mut v14 = encode_chunk(0, 0, &two(), &[11, 3, 10]).unwrap();
-        v14.truncate(v14.len() - 2 - 4);
+        v14.truncate(v14.len() - 4 - 2 - 4);
         v14[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_INSIDES.to_le_bytes());
         assert_eq!(decode_chunk(&v14).unwrap().bricks, two());
 
@@ -967,6 +1028,63 @@ mod tests {
         wrong = bricks;
         wrong.inside_scale[3] = 1.0 / 512.0;
         assert!(encode_chunk(0, 0, &wrong, &[11, 3, 10, 12]).is_err());
+    }
+
+    #[test]
+    fn keeps_a_frames_layout_and_reads_version_15_with_none() {
+        use crate::layout::{DEFAULT_LAYOUT, LAYOUT_GRID, Layout, pack_layout};
+
+        let grid = pack_layout(Layout {
+            mode: LAYOUT_GRID,
+            gap: 2,
+            padding: 1,
+            columns: 12,
+            children: 3,
+        });
+        let mut bricks = two();
+        bricks.push(&Brick {
+            x: 900.0,
+            y: 600.0,
+            width: 800.0,
+            height: 600.0,
+            shape: SHAPE_FRAME,
+            order: 9,
+            layout: grid,
+            ..Brick::default()
+        });
+        bricks.push(&Brick {
+            x: 100.0,
+            y: 600.0,
+            width: 300.0,
+            height: 200.0,
+            shape: SHAPE_FRAME,
+            order: 10,
+            inside: 7,
+            layout: pack_layout(DEFAULT_LAYOUT),
+            ..Brick::default()
+        });
+        let bytes = encode_chunk(0, 0, &bricks, &[11, 3, 10, 12, 13]).unwrap();
+        let back = decode_chunk(&bytes).unwrap().bricks;
+        assert_eq!(
+            back.layout,
+            vec![0, 0, 0, grid, pack_layout(DEFAULT_LAYOUT)]
+        );
+        assert_eq!(back.inside, vec![0, 0, 0, 0, 7]);
+        assert_eq!(back, bricks);
+
+        // Version 15 ends with its insides
+        let mut v15 = encode_chunk(0, 0, &two(), &[11, 3, 10]).unwrap();
+        v15.truncate(v15.len() - 4);
+        v15[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_LAYOUTS.to_le_bytes());
+        assert_eq!(decode_chunk(&v15).unwrap().bricks, two());
+
+        // A layout on a brick that is not a frame, or out of its ranges
+        let mut wrong = bricks.clone();
+        wrong.layout[0] = grid;
+        assert!(encode_chunk(0, 0, &wrong, &[11, 3, 10, 12, 13]).is_err());
+        wrong = bricks;
+        wrong.layout[3] = 1 | (5 << 2);
+        assert!(encode_chunk(0, 0, &wrong, &[11, 3, 10, 12, 13]).is_err());
     }
 
     #[test]

@@ -345,6 +345,9 @@ pub struct Bricks {
     pub inside: Vec<u32>,
     /// The scale its inside is drawn at within the frame, 1 when it has none.
     pub inside_scale: Vec<f32>,
+    /// A frame's layout, packed (layout.rs, docs/specs/container-layout.md), 0 for none and for any
+    /// other shape.
+    pub layout: Vec<u32>,
 }
 
 impl Bricks {
@@ -376,6 +379,7 @@ impl Bricks {
             image_average: Vec::with_capacity(count),
             inside: Vec::with_capacity(count),
             inside_scale: Vec::with_capacity(count),
+            layout: Vec::with_capacity(count),
         }
     }
 
@@ -420,6 +424,7 @@ impl Bricks {
         self.image_average.push(brick.image_average);
         self.inside.push(brick.inside);
         self.inside_scale.push(brick.inside_scale);
+        self.layout.push(brick.layout);
     }
 
     /// subset_shapes
@@ -460,6 +465,7 @@ impl Bricks {
             picked.image_average.push(self.image_average[i]);
             picked.inside.push(self.inside[i]);
             picked.inside_scale.push(self.inside_scale[i]);
+            picked.layout.push(self.layout[i]);
         }
 
         picked
@@ -496,6 +502,7 @@ impl Bricks {
             picked.image_average.push(self.image_average[i]);
             picked.inside.push(self.inside[i]);
             picked.inside_scale.push(self.inside_scale[i]);
+            picked.layout.push(self.layout[i]);
         }
 
         picked
@@ -530,6 +537,7 @@ pub struct Brick {
     pub image_average: u32,
     pub inside: u32,
     pub inside_scale: f32,
+    pub layout: u32,
 }
 
 impl Default for Brick {
@@ -557,6 +565,7 @@ impl Default for Brick {
             image_average: 0,
             inside: 0,
             inside_scale: 1.0,
+            layout: 0,
         }
     }
 }

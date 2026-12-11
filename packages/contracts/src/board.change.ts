@@ -42,6 +42,7 @@ import {
   TEXT_SIZES,
 } from './board.brick.js';
 import { CHUNK_STEP } from './board.chunk.js';
+import { isLayout, NO_LAYOUT } from './board.layout.js';
 import { fromBase64, strokeRule } from './board.stroke.js';
 import {
   MAX_BENDS,
@@ -89,7 +90,8 @@ export const BRICK_STEP = CHUNK_STEP;
  * (docs/specs/lock.md; unlocked for a create without the flag), and an image's hash
  * (docs/specs/images.md; NO_IMAGE for any other shape, and for a create without one), and a
  * frame's inside and its scale (docs/specs/insides.md; 0 and 1, none, for any other shape, and
- * when absent: a literal of the page may leave them out).
+ * when absent: a literal of the page may leave them out), and a frame's layout, packed
+ * (docs/specs/container-layout.md, board.layout.ts; NO_LAYOUT for any other shape, and when absent).
  *
  * A place lies on the board (within BOARD_EXTENT of its origin) or in an inside's region, from
  * INSIDE_ORIGIN to INSIDE_END_X and INSIDE_END_Y.
@@ -116,6 +118,7 @@ export interface BrickFields {
   image: string;
   inside?: number;
   insideScale?: number;
+  layout?: number;
 }
 
 /**
@@ -134,17 +137,23 @@ export interface BrickFields {
  * has a hash, no text and no fill, never becomes another shape nor another shape an image, and no
  * other shape has a hash (docs/specs/images.md); an icon has a name of its form, no fill and no
  * border, is square and MIN_ICON_SIDE a side at least, and never becomes another shape nor another
- * shape an icon (docs/specs/icon-library.md); only a frame has an inside (docs/specs/insides.md).
- * The text, the points, the angle, the image and the inside are checked only when given (an update
+ * shape an icon (docs/specs/icon-library.md); only a frame has an inside (docs/specs/insides.md)
+ * or a layout (docs/specs/container-layout.md).
+ * The text, the points, the angle, the image, the inside and the layout are checked only when
+ * given (an update
  * may leave them).
  */
 export function brickRule(
   brick: Pick<BrickFields, 'width' | 'height' | 'fill' | 'border' | 'shape'> &
-    Partial<Pick<BrickFields, 'text' | 'points' | 'angle' | 'image' | 'inside'>>,
+    Partial<Pick<BrickFields, 'text' | 'points' | 'angle' | 'image' | 'inside' | 'layout'>>,
   was?: number,
 ): string | undefined {
   if (brick.inside !== undefined && brick.inside !== 0 && brick.shape !== SHAPE_FRAME) {
     return 'only a frame has an inside';
+  }
+
+  if (brick.layout !== undefined && brick.layout !== NO_LAYOUT && brick.shape !== SHAPE_FRAME) {
+    return 'only a frame has a layout';
   }
 
   const image = brick.shape === SHAPE_IMAGE;
@@ -427,6 +436,13 @@ const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => Br
     // Kept to a float32, as a chunk holds it
     return Math.fround(value);
   },
+  layout: (value, path) => {
+    if (!isLayout(value)) {
+      throw new ChangeError(path, 'not a layout');
+    }
+
+    return value;
+  },
 };
 
 /**
@@ -573,6 +589,11 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
       // A create without an inside has none, at scale 1: the fields stay absent, so the batches
       // of the page before insides read as they did (insides.md)
       if (name === 'inside' || name === 'insideScale') {
+        continue;
+      }
+
+      // A create without a layout has none, the field absent as the inside's (container-layout.md)
+      if (name === 'layout') {
         continue;
       }
 

@@ -99,6 +99,7 @@ describe('inspectorStateOf', () => {
       image: undefined,
       icons: false,
       portal: 0,
+      layout: 0,
     });
     expect(inspectorStateOf([brick({ text: '' })])?.name).toBe('');
   });
@@ -131,6 +132,7 @@ describe('inspectorStateOf', () => {
       image: undefined,
       icons: false,
       portal: 0,
+      layout: 0,
     });
     expect(inspectorStateOf([brick({ border: BORDER_NONE })])?.bordered).toBe(false);
   });

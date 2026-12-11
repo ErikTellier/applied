@@ -83,11 +83,17 @@ const FIELDS: readonly (keyof BrickFields)[] = [
   // A frame made a portal (docs/specs/portals.md): undone as any other change
   'inside',
   'insideScale',
+  // A frame's layout (docs/specs/container-layout.md): undone as any other change
+  'layout',
 ];
 
 // The value a field has when a brick's fields leave it out: a brick made before the portals has
 // none, and an undo must still write it back
-const ABSENT: Partial<Record<keyof BrickFields, unknown>> = { inside: 0, insideScale: 1 };
+const ABSENT: Partial<Record<keyof BrickFields, unknown>> = {
+  inside: 0,
+  insideScale: 1,
+  layout: 0,
+};
 
 const ARROW_FIELDS: readonly (keyof PageArrow)[] = [
   'start',
@@ -210,6 +216,18 @@ export class History implements SelectionEditor {
     return this.editor.renamed?.(key);
   }
 
+  float(keys: ReadonlySet<string>, x: number, y: number): void {
+    this.editor.float?.(keys, x, y);
+  }
+
+  land(): EditChange[] {
+    return this.editor.land?.() ?? [];
+  }
+
+  layoutParentOf(key: string): { frame: string; mode: number; fill: boolean } | undefined {
+    return this.editor.layoutParentOf?.(key);
+  }
+
   /** Opens a step, unless one is open: the changes until `end()` make it. */
   begin(): void {
     this.open ??= new Map();
@@ -252,12 +270,13 @@ export class History implements SelectionEditor {
    * none is), then the changes applied; throws as the editor does, recording nothing then
    */
   apply(changes: EditChange[]): void {
+    // With the arrows a brick deleted frees and the moves of the layouts, recorded in the same
+    // step; read before the step opens, as it throws for a layout grown past its bound
+    const all = this.editor.expand?.(changes) ?? changes;
     const alone = this.open === undefined;
     this.begin();
     const open = this.open ?? new Map<string, State | null>();
     const added: string[] = [];
-    // With the arrows a brick deleted frees, recorded in the same step
-    const all = this.editor.expand?.(changes) ?? changes;
 
     for (const change of all) {
       const key = keyOfChange(change);

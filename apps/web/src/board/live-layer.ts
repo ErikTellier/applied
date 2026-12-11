@@ -30,10 +30,12 @@ import {
   groupsAt,
   iconNameAt,
   insideAtIndex,
+  layoutAtIndex,
   textAt,
   type ChunkIcons,
   type ChunkImages,
   type ChunkInsides,
+  type ChunkLayouts,
   type GroupBlock,
   type TextBlock,
 } from './chunk-load.js';
@@ -80,6 +82,7 @@ export interface BakedChunk {
   images?: ChunkImages | undefined;
   icons?: ChunkIcons | undefined;
   insides?: ChunkInsides | undefined;
+  layouts?: ChunkLayouts | undefined;
 }
 
 /**
@@ -168,6 +171,14 @@ export class LiveLayer {
     this.sentEdits = this.edits;
   }
 
+  /** Grows whenever a chunk reaches or leaves the GPU: what is read from the chunks is kept until then. */
+  chunkVersion = 0;
+  /** The frames with a layout (docs/specs/container-layout.md): how many the chunks on the GPU
+   * hold, and the keys of the live bricks that have one, kept as they come so a batch asks in O(1)
+   * whether any layout may be touched. */
+  chunkLayouts = 0;
+  readonly layoutKeys = new Set<string>();
+
   /** The live bricks. */
   get all(): IterableIterator<LiveBrick> {
     return this.bricks.values();
@@ -248,6 +259,7 @@ export class LiveLayer {
         locked: (bytes[at * 4 + FILL_OFFSET] ?? 0) >> LOCKED_FILL_SHIFT === 1,
         image: imageOf(chunk.images, index),
         ...insideFieldsOf(chunk.insides, index),
+        ...layoutFieldsOf(chunk.layouts, index),
       };
     }
 
@@ -309,6 +321,12 @@ export class LiveLayer {
   put(key: string, id: number | undefined, fields: BrickFields | null, seq: number): void {
     let brick = this.bricks.get(key);
 
+    if ((fields?.layout ?? 0) !== 0) {
+      this.layoutKeys.add(key);
+    } else {
+      this.layoutKeys.delete(key);
+    }
+
     if (!brick) {
       brick = { key, id, fields: null, seq, rank: fields?.order ?? 0, slot: -1, hidden: undefined };
       this.bricks.set(key, brick);
@@ -363,6 +381,7 @@ export class LiveLayer {
    */
   remove(key: string): void {
     const brick = this.bricks.get(key);
+    this.layoutKeys.delete(key);
 
     if (!brick) {
       return;
@@ -438,7 +457,10 @@ export class LiveLayer {
    * Purpose: the live bricks it holds hidden in it, and ranked as their baked copies
    */
   addChunk(chunk: BakedChunk): void {
+    this.chunkLayouts -= this.chunks.get(chunk.key)?.layouts?.index.length ?? 0;
+    this.chunkLayouts += chunk.layouts?.index.length ?? 0;
     this.chunks.set(chunk.key, chunk);
+    this.chunkVersion += 1;
 
     for (const brick of this.bricks.values()) {
       if (brick.id !== undefined && !brick.hidden) {
@@ -454,7 +476,9 @@ export class LiveLayer {
    * Purpose: the live bricks hidden in it no longer are (its instances go with it)
    */
   removeChunk(key: string): void {
+    this.chunkLayouts -= this.chunks.get(key)?.layouts?.index.length ?? 0;
     this.chunks.delete(key);
+    this.chunkVersion += 1;
     this.changedChunks.delete(key);
 
     for (const brick of this.bricks.values()) {
@@ -639,6 +663,13 @@ function insideFieldsOf(
 ): { inside?: number; insideScale?: number } {
   const { inside, scale } = insideAtIndex(insides, index);
   return inside === 0 ? {} : { inside, insideScale: scale };
+}
+
+// A baked frame's layout, as its chunk lists it; nothing for a brick with none, so its fields stay
+// those of every brick before the layouts (docs/specs/container-layout.md)
+function layoutFieldsOf(layouts: ChunkLayouts | undefined, index: number): { layout?: number } {
+  const layout = layoutAtIndex(layouts, index);
+  return layout === 0 ? {} : { layout };
 }
 
 // A portal's frame, as the table of portals reads it (docs/specs/portals.md)

@@ -3128,6 +3128,312 @@ test('frames.md: a frame with 1 000 bricks dragged by its title on 1 000 000', a
   }
 });
 
+// The layout scenarios (docs/specs/container-layout.md, Bench): LAYOUT_CELLS bricks of the board,
+// LAYOUT_CELL each, in a grid frame of LAYOUT_COLUMNS columns at gap 0, its children filling their
+// cells. A column holds about 50 rows at most (a brick's 2 047 units, 40 at least each), so the 500
+// children the spec asks for are a grid's: the most a layout can hold
+const LAYOUT_CELLS = 500;
+const LAYOUT_COLUMNS = 12;
+const LAYOUT_CELL = { width: 160, height: 40 };
+// Grid (3), gap 0, padding 0, columns − 2 at bit 7, children Fill (board.layout.ts)
+const LAYOUT_GRID = 3 | ((LAYOUT_COLUMNS - 2) << 7);
+const LAYOUT_TEXT = 'Bench layout';
+// The Ctrl+Right presses timed, each undone before the next
+const SIBLING_PRESSES = 10;
+
+interface Sized extends Placed {
+  width: number;
+  height: number;
+}
+
+interface LayoutHooks {
+  __board: Editor & {
+    apply: (changes: unknown[]) => void;
+    fieldsOf: (key: string) => { x: number; y: number; shape: number } | undefined;
+    edits: number;
+    drawnEdits: number;
+  };
+  __selection: SelectionHook & {
+    selectOnly: (keys: string[]) => void;
+    editing: string | undefined;
+  };
+}
+
+// The grid made: LAYOUT_CELLS bricks near the view's centre sized as cells and moved left of the
+// board, where nothing lies, the frame created around them (laid out by the page), the view zoomed
+// on it; returns the bricks as they were, to put back
+async function makeLayoutGrid(page: Page): Promise<Sized[]> {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+  // A grid left by a run that failed, deleted first
+  const left = await query<{ id: number }>(
+    'SELECT id FROM brick WHERE shape = 5',
+    [],
+    BENCH_1M.database,
+  );
+
+  if (left.length > 0) {
+    await page.evaluate((ids) => {
+      (window as unknown as LayoutHooks).__board.apply(ids.map(({ id }) => ({ op: 'delete', id })));
+    }, left);
+    await putBack(page, BENCH_1M, []);
+  }
+
+  const stat = async (name: string, attribute: string): Promise<number> =>
+    Number(await page.locator(`[data-stat="${name}"]`).getAttribute(attribute));
+  await page.mouse.move(640, 400);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(
+    0,
+    Math.round(Math.log((await stat('scale', 'data-scale')) / FRAME_SCALE) / WHEEL_ZOOM_PER_PIXEL),
+  );
+  await page.keyboard.up('Control');
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(500);
+  const centre = { x: await stat('center', 'data-x'), y: await stat('center', 'data-y') };
+  const near = await query<Sized>(
+    `SELECT id, x, y, width, height FROM brick
+      ORDER BY (x - ?1) * (x - ?1) + (y - ?2) * (y - ?2) LIMIT ?3`,
+    [centre.x, centre.y, LAYOUT_CELLS],
+    BENCH_1M.database,
+  );
+  const [bounds] = await query<{ x: number; y: number }>(
+    'SELECT min(x) AS x, min(y) AS y FROM brick',
+    [],
+    BENCH_1M.database,
+  );
+  const corner = { x: Math.round((bounds?.x ?? 0) - 3_000), y: Math.round(bounds?.y ?? 0) };
+
+  await page.evaluate(
+    ({ ids, corner, cell, columns, layout, text }) => {
+      const hooks = window as unknown as LayoutHooks;
+      hooks.__board.apply(
+        ids.map((id, i) => ({
+          op: 'update',
+          id,
+          fields: {
+            x: corner.x + (i % columns) * cell.width,
+            y: corner.y + Math.floor(i / columns) * cell.height,
+            width: cell.width,
+            height: cell.height,
+            angle: 0,
+          },
+        })),
+      );
+      hooks.__board.apply([
+        {
+          op: 'create',
+          ref: 'bench-layout',
+          brick: {
+            x: corner.x,
+            y: corner.y,
+            width: columns * cell.width,
+            height: Math.ceil(ids.length / columns) * cell.height,
+            fill: 0,
+            color: 1,
+            border: 1,
+            dashed: false,
+            text,
+            textSize: 1,
+            align: 1,
+            shape: 5,
+            handSized: false,
+            layout,
+          },
+        },
+      ]);
+      hooks.__selection.selectOnly(['bench-layout']);
+    },
+    {
+      ids: near.map(({ id }) => id),
+      corner,
+      cell: LAYOUT_CELL,
+      columns: LAYOUT_COLUMNS,
+      layout: LAYOUT_GRID,
+      text: LAYOUT_TEXT,
+    },
+  );
+  // The view on the grid
+  await page.keyboard.press('Shift+2');
+  await page.waitForTimeout(800);
+  return near;
+}
+
+// The grid deleted alone, by its id, and its bricks put back as they were
+async function removeLayoutGrid(page: Page, bricks: Sized[]): Promise<void> {
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as LayoutHooks).__board.pending), {
+      timeout: 30_000,
+    })
+    .toBe(0);
+  const frames = await query<{ id: number }>(
+    'SELECT id FROM brick WHERE shape = 5',
+    [],
+    BENCH_1M.database,
+  );
+  await page.evaluate(
+    ({ frames, bricks }) => {
+      const editor = (window as unknown as LayoutHooks).__board;
+      editor.apply(frames.map(({ id }) => ({ op: 'delete', id })));
+      editor.apply(
+        bricks.map(({ id, x, y, width, height }) => ({
+          op: 'update',
+          id,
+          fields: { x, y, width, height },
+        })),
+      );
+    },
+    { frames, bricks },
+  );
+  await putBack(page, BENCH_1M, []);
+}
+
+test('container-layout.md: a cell dragged across a grid of 500 on 1 000 000', async ({
+  page,
+}, testInfo) => {
+  const bricks = await makeLayoutGrid(page);
+
+  try {
+    const measured = await page.evaluate(
+      async (options) => {
+        const hooks = window as unknown as LayoutHooks;
+        const editor = hooks.__board;
+        const canvas = document.querySelector('canvas');
+
+        if (!canvas) {
+          throw new Error('No canvas');
+        }
+
+        const rect = canvas.getBoundingClientRect();
+        const pointer = (type: string, x: number, y: number): void => {
+          canvas.dispatchEvent(
+            new PointerEvent(type, {
+              pointerId: 1,
+              button: 0,
+              clientX: x,
+              clientY: y,
+              bubbles: true,
+            }),
+          );
+        };
+        // A cell at the grid's middle, the screen's centre once zoomed on it
+        const pressed = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+        pointer('pointermove', pressed.x, pressed.y);
+        pointer('pointerdown', pressed.x, pressed.y);
+        const [key] = [...hooks.__selection.selected];
+
+        if (key === undefined || editor.fieldsOf(key)?.shape === 5) {
+          pointer('pointerup', pressed.x, pressed.y);
+          throw new Error('The press missed the cells');
+        }
+
+        let missed = 0;
+        let moved: number | undefined;
+        const frames = await new Promise<number[]>((resolve) => {
+          const recorded: number[] = [];
+          requestAnimationFrame((first) => {
+            let last = first;
+            let step = 0;
+            const tick = (now: number): void => {
+              recorded.push(now - last);
+              last = now;
+
+              if (moved !== undefined && editor.drawnEdits < moved) {
+                missed += 1;
+              }
+
+              // Along a circle: the slot opened under it changes cell as it goes
+              const angle = step * 0.05;
+              pointer(
+                'pointermove',
+                pressed.x + Math.sin(angle) * options.radius,
+                pressed.y + (1 - Math.cos(angle)) * options.radius,
+              );
+              moved = editor.edits;
+              step += 1;
+
+              if (now - first >= options.duration) {
+                resolve(recorded);
+              } else {
+                requestAnimationFrame(tick);
+              }
+            };
+            requestAnimationFrame(tick);
+          });
+        });
+        pointer('pointerup', pressed.x, pressed.y);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return { frames, missed };
+      },
+      { radius: PAN_RADIUS_PX * 2, duration: PLAY_MS },
+    );
+    const frames = summarize(measured.frames);
+    record(
+      testInfo,
+      'layouts: 1 000 000, a cell dragged across a grid of 500, its slot open under the pointer',
+      `${describeFrames(frames)}, ${String(measured.missed)} moves not drawn at the next frame`,
+      framesOf('layout-drag', frames),
+    );
+    expectSmooth(frames);
+    expect.soft(measured.missed).toBe(0);
+  } finally {
+    await removeLayoutGrid(page, bricks);
+  }
+});
+
+test('container-layout.md: Ctrl+Right on the last cell of a grid of 500 on 1 000 000', async ({
+  page,
+}, testInfo) => {
+  const bricks = await makeLayoutGrid(page);
+  const times: number[] = [];
+
+  try {
+    for (let press = 0; press < SIBLING_PRESSES; press += 1) {
+      // The last cell in reading order: the lowest row's rightmost
+      await page.evaluate(
+        (ids) => {
+          const hooks = window as unknown as LayoutHooks;
+          const keys = ids.map((id) => `#${String(id)}`);
+          const last = keys.reduce((best, key) => {
+            const a = hooks.__board.fieldsOf(key);
+            const b = hooks.__board.fieldsOf(best);
+            return a && b && (a.y > b.y || (a.y === b.y && a.x > b.x)) ? key : best;
+          });
+          hooks.__selection.selectOnly([last]);
+        },
+        bricks.map(({ id }) => id),
+      );
+      const start = Date.now();
+      await page.keyboard.press('Control+ArrowRight');
+      await page.waitForFunction(
+        () => {
+          const hooks = window as unknown as LayoutHooks;
+          return (
+            hooks.__selection.editing !== undefined &&
+            hooks.__board.drawnEdits >= hooks.__board.edits
+          );
+        },
+        undefined,
+        { polling: 'raf' },
+      );
+      times.push(Date.now() - start);
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Control+z');
+      await page.waitForTimeout(200);
+    }
+
+    record(
+      testInfo,
+      'layouts: 1 000 000, Ctrl+Right on the last cell of a grid of 500, the sibling drawn',
+      describeTimes(times),
+      timesOf('layout-sibling', times),
+    );
+  } finally {
+    await removeLayoutGrid(page, bricks);
+  }
+});
+
 // The board of the strokes' stand opened at zoom 100 %, on its centre, every chunk in view loaded
 async function strokesAtFullSize(page: Page): Promise<void> {
   await ensureBoard(BENCH_STROKES, 1_000_000, 0, BENCH_STROKE_COUNT);

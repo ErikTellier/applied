@@ -248,7 +248,7 @@ fn bricks_in_chunk(
 ) -> Result<(Vec<u64>, Bricks), DbError> {
     let mut statement = connection.prepare_cached(
         "SELECT id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image,
-         (SELECT average FROM image WHERE image.hash = brick.image), inside, inside_scale FROM brick
+         (SELECT average FROM image WHERE image.hash = brick.image), inside, inside_scale, layout FROM brick
          WHERE cell_y BETWEEN ?2 AND ?2 + ?3 - 1 AND cell_x BETWEEN ?1 AND ?1 + ?3 - 1 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![cx * CHUNK_CELLS, cy * CHUNK_CELLS, CHUNK_CELLS])?;
@@ -287,6 +287,8 @@ fn bricks_in_chunk(
         // A frame's inside and its scale (docs/specs/insides.md)
         bricks.inside.push(row.get(21)?);
         bricks.inside_scale.push(row.get::<_, f64>(22)? as f32);
+        // A frame's layout (docs/specs/container-layout.md)
+        bricks.layout.push(row.get(23)?);
     }
 
     Ok((ids, bricks))
@@ -514,4 +516,5 @@ fn push_shape(
     bricks.image_average.push(0);
     bricks.inside.push(0);
     bricks.inside_scale.push(1.0);
+    bricks.layout.push(0);
 }

@@ -6,6 +6,9 @@ use applied_contracts::arrow::{ArrowEnd, ArrowFields, encode_arrows};
 use applied_contracts::brick::{Brick, Bricks};
 use applied_contracts::change::{BoardChange, BrickRef, parse_changes};
 use applied_contracts::chunk::{decode_chunk, encode_chunk};
+use applied_contracts::layout::{
+    LayoutBox, LayoutChild, place_children, read_order, slot_at, unpack_layout,
+};
 use applied_contracts::numbers::json_number;
 use applied_contracts::stroke::to_base64;
 use applied_contracts::title::parse_title;
@@ -99,6 +102,7 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 image_average: number(&row["imageAverage"]) as u32,
                 inside: number(&row["inside"]) as u32,
                 inside_scale: number(&row["insideScale"]) as f32,
+                layout: number(&row["layout"]) as u32,
             });
         }
 
@@ -225,6 +229,10 @@ fn change_json(change: &BoardChange) -> Value {
             if let Some(scale) = brick.inside_scale {
                 fields.insert("insideScale".into(), json_number(f64::from(scale)));
             }
+            // The layout only when the change gives it (docs/specs/container-layout.md)
+            if let Some(layout) = brick.layout {
+                fields.insert("layout".into(), json!(layout));
+            }
             Value::Object(change)
         })
         .unwrap(),
@@ -262,6 +270,7 @@ fn change_json(change: &BoardChange) -> Value {
                 "insideScale",
                 fields.inside_scale.map(|v| json_number(f64::from(v))),
             );
+            put("layout", fields.layout.map(|v| json!(v)));
 
             json!({ "op": "update", "id": id, "fields": patch })
         }
@@ -333,5 +342,90 @@ fn checks_each_title_as_recorded() {
         expected.remove("body");
 
         assert_eq!(got, Value::Object(expected), "body {}", fixture["body"]);
+    }
+}
+
+fn box_of(value: &Value) -> LayoutBox {
+    LayoutBox {
+        x: number(&value["x"]),
+        y: number(&value["y"]),
+        width: number(&value["width"]),
+        height: number(&value["height"]),
+    }
+}
+
+fn boxes_of(value: &Value) -> Vec<LayoutBox> {
+    value.as_array().unwrap().iter().map(box_of).collect()
+}
+
+#[test]
+fn places_each_layout_reads_each_order_and_finds_each_slot_as_recorded() {
+    let path = format!(
+        "{}/../../packages/contracts/fixtures/layouts.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let layouts: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+
+    for case in layouts["places"].as_array().unwrap() {
+        let children: Vec<LayoutChild> = case["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|child| LayoutChild {
+                x: number(&child["x"]),
+                y: number(&child["y"]),
+                width: number(&child["width"]),
+                height: number(&child["height"]),
+                border: number(&child["border"]),
+            })
+            .collect();
+        let placed = place_children(
+            box_of(&case["frame"]),
+            unpack_layout(number(&case["layout"]) as u32),
+            &children,
+        );
+
+        assert_eq!(
+            placed.frame,
+            box_of(&case["placed"]["frame"]),
+            "{}",
+            case["name"]
+        );
+        assert_eq!(
+            placed.children,
+            boxes_of(&case["placed"]["children"]),
+            "{}",
+            case["name"]
+        );
+    }
+
+    for case in layouts["orders"].as_array().unwrap() {
+        let boxes: Vec<(LayoutBox, u32)> = case["boxes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| (box_of(b), number(&b["id"]) as u32))
+            .collect();
+        let order: Vec<usize> = case["order"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| number(i) as usize)
+            .collect();
+
+        assert_eq!(read_order(number(&case["mode"]) as u32, &boxes), order);
+    }
+
+    for case in layouts["slots"].as_array().unwrap() {
+        assert_eq!(
+            slot_at(
+                number(&case["mode"]) as u32,
+                &boxes_of(&case["children"]),
+                number(&case["x"]),
+                number(&case["y"]),
+            ),
+            number(&case["slot"]) as usize,
+            "{case}"
+        );
     }
 }

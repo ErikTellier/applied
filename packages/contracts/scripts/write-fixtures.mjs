@@ -11,6 +11,7 @@ import { encodeArrows } from '../dist/board.arrow.js';
 import { allocateBricks } from '../dist/board.brick.js';
 import { parseChanges } from '../dist/board.change.js';
 import { encodeChunk } from '../dist/board.chunk.js';
+import { packLayout, placeChildren, readingOrder, slotAt } from '../dist/board.layout.js';
 import { encodeStroke } from '../dist/board.stroke.js';
 import { parseTitle } from '../dist/board.title.js';
 
@@ -48,8 +49,9 @@ function strokeOf(next, count) {
 
 // A chunk of `count` bricks at (cx, cy), drawn at random inside it; every `strokes`-th brick a
 // stroke (docs/specs/pencil.md), none when 0; with `insides`, every frame has one
-// (docs/specs/insides.md)
-function chunkCase(name, cx, cy, count, seed, strokes = 0, insides = false) {
+// (docs/specs/insides.md); with `layouts`, every other frame has a layout
+// (docs/specs/container-layout.md)
+function chunkCase(name, cx, cy, count, seed, strokes = 0, insides = false, layouts = false) {
   const next = random(seed);
   const size = 32768;
   const rows = Array.from({ length: count }, (_, i) => ({
@@ -117,6 +119,16 @@ function chunkCase(name, cx, cy, count, seed, strokes = 0, insides = false) {
     // Its inside, a float32's scale (docs/specs/insides.md)
     row.inside = insides && row.shape === 5 ? 1 + ((i * 7919) % 2_000_000_000) : 0;
     row.insideScale = row.inside === 0 ? 1 : Math.fround(1 / (1 + (i % 9)));
+    row.layout =
+      layouts && row.shape === 5 && i % 2 === 0
+        ? packLayout({
+            mode: 1 + (i % 3),
+            gap: i % 5,
+            padding: i % 4,
+            columns: 2 + (i % 11),
+            children: i % 4,
+          })
+        : 0;
   });
   // In drawing order: by order, then by id
   rows.sort((a, b) => a.order - b.order || a.id - b.id);
@@ -142,6 +154,7 @@ function chunkCase(name, cx, cy, count, seed, strokes = 0, insides = false) {
       'imageAverage',
       'inside',
       'insideScale',
+      'layout',
     ]) {
       bricks[key][i] = row[key];
     }
@@ -172,6 +185,8 @@ const chunks = [
   chunkCase('strokes among bricks', 2, -2, 30, 4, 3),
   // In an inside's region, past 2^30, where a float32 no longer holds the step
   chunkCase('frames with insides in a region', 32_800, 65_600, 40, 5, 0, true),
+  // Frames with layouts among bricks (docs/specs/container-layout.md)
+  chunkCase('frames with layouts', 1, 3, 60, 6, 0, false, true),
 ];
 
 // The labels the arrows' cases draw from: none, short, accented, wrapped, beyond the BMP
@@ -401,6 +416,21 @@ const bodies = [
   update({ insideScale: 1 / 512 }),
   update({ insideScale: 17 }),
   update({ insideScale: '1' }),
+  // Layouts (docs/specs/container-layout.md): only a frame has one, packed within its ranges
+  {
+    changes: [
+      { op: 'create', ref: 'a', brick: { ...brick, shape: 5, fill: 0, layout: 1 | (2 << 5) } },
+    ],
+  },
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, layout: 1 } }] },
+  update({ layout: 3 | (4 << 2) | (3 << 5) | (10 << 7) | (3 << 11) }),
+  update({ layout: 0 }),
+  update({ layout: 4 }),
+  update({ layout: 1 | (5 << 2) }),
+  update({ layout: 3 | (11 << 7) }),
+  update({ layout: 1 << 13 }),
+  update({ layout: 1.5 }),
+  update({ layout: '1' }),
   update({ x: 2 ** 30 + 0.01, y: 2 ** 30 + 2 ** 20 }),
   update({ x: 2 ** 30 - 1 }),
   update({ x: 2 ** 31 }),
@@ -504,6 +534,65 @@ const titles = [
   null,
 ].map((body) => ({ body, ...checked(parseTitle, body) }));
 
-for (const [name, cases] of Object.entries({ chunks, arrows, changes, titles })) {
+// The layouts' cases (docs/specs/container-layout.md): a frame, its layout and its children, and
+// the boxes the layout gives them; then reading orders and slots
+const child = (x, y, width, height, border = 1.5) => ({ x, y, width, height, border });
+const rows = [child(50, 400, 120, 34), child(10, 100, 200, 34), child(30, 250, 90, 60, 3)];
+const layoutCases = [
+  ['a table: a column, gap 0, fill', { mode: 1, gap: 0, padding: 2, columns: 2, children: 0 }],
+  ['a column, gap 8, start', { mode: 1, gap: 1, padding: 0, columns: 2, children: 1 }],
+  ['a column, gap 32, middle', { mode: 1, gap: 4, padding: 3, columns: 2, children: 2 }],
+  ['a row, gap 16, end', { mode: 2, gap: 2, padding: 1, columns: 2, children: 3 }],
+  ['a row, gap 0, fill', { mode: 2, gap: 0, padding: 0, columns: 2, children: 0 }],
+  ['a grid of 2, gap 0, fill', { mode: 3, gap: 0, padding: 2, columns: 2, children: 0 }],
+  ['a grid of 3, gap 24, middle', { mode: 3, gap: 3, padding: 1, columns: 3, children: 2 }],
+].map(([name, layout]) => {
+  const frame = { x: -12.3, y: 7.7, width: 260.5, height: 180 };
+  return {
+    name,
+    frame,
+    layout: packLayout(layout),
+    children: rows,
+    placed: placeChildren(frame, layout, rows),
+  };
+});
+const tiny = { x: 0, y: 0, width: 300, height: 10 };
+layoutCases.push(
+  {
+    name: 'an empty frame keeps its box',
+    frame: tiny,
+    layout: packLayout({ mode: 1, gap: 1, padding: 1, columns: 2, children: 0 }),
+    children: [],
+    placed: placeChildren(tiny, { mode: 1, gap: 1, padding: 1, columns: 2, children: 0 }, []),
+  },
+  {
+    name: 'a frame never under a brick side',
+    frame: tiny,
+    layout: packLayout({ mode: 1, gap: 0, padding: 0, columns: 2, children: 1 }),
+    children: [child(0, 0, 16, 16, 0)],
+    placed: placeChildren(tiny, { mode: 1, gap: 0, padding: 0, columns: 2, children: 1 }, [
+      child(0, 0, 16, 16, 0),
+    ]),
+  },
+);
+const boxes = [
+  { id: 4, x: 200, y: 10, width: 80, height: 40 },
+  { id: 2, x: 10, y: 12, width: 80, height: 40 },
+  { id: 9, x: 100, y: 80, width: 80, height: 40 },
+  { id: 1, x: 10, y: 80, width: 80, height: 40 },
+  { id: 3, x: 10, y: 80, width: 80, height: 40 },
+];
+const orders = [1, 2, 3].map((mode) => ({ mode, boxes, order: readingOrder(mode, boxes) }));
+const slots = [1, 2, 3].flatMap((mode) =>
+  [
+    [0, 0],
+    [95, 60],
+    [150, 100],
+    [400, 400],
+  ].map(([x, y]) => ({ mode, x, y, children: boxes, slot: slotAt(mode, boxes, x, y) })),
+);
+const layouts = { places: layoutCases, orders, slots };
+
+for (const [name, cases] of Object.entries({ chunks, arrows, changes, titles, layouts })) {
   writeFileSync(new URL(`${name}.json`, FIXTURES), `${JSON.stringify(cases, null, 2)}\n`);
 }

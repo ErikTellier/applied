@@ -32,6 +32,17 @@ import {
   SHAPE_STROKE,
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
+import {
+  LAYOUT_COLUMN,
+  LAYOUT_GAPS,
+  LAYOUT_GRID,
+  LAYOUT_NONE,
+  LAYOUT_PADDINGS,
+  LAYOUT_ROW,
+  MAX_LAYOUT_COLUMNS,
+  MIN_LAYOUT_COLUMNS,
+  unpackLayout,
+} from '@applied/contracts/layout';
 import { STROKE_HIGHLIGHTER, STROKE_PEN } from '@applied/contracts/stroke';
 import type { InspectorProperty } from '../board/inspector-edits.js';
 import type { StackCommand } from '../board/stacking.js';
@@ -928,6 +939,8 @@ function BrickSections({ state, set }: { state: InspectorState; set: Setter }): 
 
       {!state.texts && <BoxSections state={state} set={set} />}
 
+      {state.frames && state.portal === 0 && <LayoutSection layout={state.layout} set={set} />}
+
       {!state.frames && <AngleSection angle={state.angle} set={set} />}
 
       {/* A frame's text is its title, always on the left (docs/specs/frames.md) */}
@@ -966,6 +979,97 @@ function BrickSections({ state, set }: { state: InspectorState; set: Setter }): 
         )}
       </Section>
     </>
+  );
+}
+
+/** A layout's modes and its children's alignments, by value (docs/specs/container-layout.md). */
+const LAYOUT_MODES = [
+  { name: 'None', value: LAYOUT_NONE },
+  { name: 'Column', value: LAYOUT_COLUMN },
+  { name: 'Row', value: LAYOUT_ROW },
+  { name: 'Grid', value: LAYOUT_GRID },
+];
+const LAYOUT_CHILDREN = ['Fill', 'Start', 'Middle', 'End'];
+const LAYOUT_COLUMN_COUNTS = Array.from(
+  { length: MAX_LAYOUT_COLUMNS - MIN_LAYOUT_COLUMNS + 1 },
+  (_, i) => MIN_LAYOUT_COLUMNS + i,
+);
+
+// The Layout section (docs/specs/container-layout.md, item 9): the mode; with one, the gap, the
+// padding, a grid's columns and the children's alignment across the layout. Frames whose layouts
+// differ show no setting pressed
+function LayoutSection({ layout, set }: { layout: Common<number>; set: Setter }): ReactElement {
+  const shown = layout === 'mixed' ? undefined : unpackLayout(layout);
+  const mode = shown?.mode;
+
+  return (
+    <Section title="Layout" label={named('Layout', layout)}>
+      <ButtonGroup
+        label="Layout mode"
+        kind="segments"
+        buttons={LAYOUT_MODES.map(({ name, value }) => ({
+          label: name,
+          text: name,
+          pressed: mode === value,
+          press: set('layoutMode', value),
+        }))}
+      />
+      {mode !== undefined && mode !== LAYOUT_NONE && shown && (
+        <>
+          <ButtonGroup
+            label="Gap"
+            kind="segments"
+            buttons={LAYOUT_GAPS.map((gap, index) => ({
+              label: `Gap ${String(gap)}`,
+              text: String(gap),
+              pressed: shown.gap === index,
+              press: set('layoutGap', index),
+            }))}
+          />
+          <ButtonGroup
+            label="Padding"
+            kind="segments"
+            buttons={LAYOUT_PADDINGS.map((padding, index) => ({
+              label: `Padding ${String(padding)}`,
+              text: String(padding),
+              pressed: shown.padding === index,
+              press: set('layoutPadding', index),
+            }))}
+          />
+          {mode === LAYOUT_GRID && (
+            <label className="inspector-columns">
+              <span>Columns</span>
+              <select
+                aria-label="Columns"
+                value={shown.columns}
+                onChange={(event) => {
+                  set('layoutColumns', Number(event.target.value))();
+                }}
+                onKeyDown={(event) => {
+                  event.stopPropagation();
+                }}
+              >
+                {LAYOUT_COLUMN_COUNTS.map((count) => (
+                  <option key={count} value={count}>
+                    {count}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <ButtonGroup
+            label="Children"
+            kind="segments"
+            buttons={LAYOUT_CHILDREN.map((name, value) => ({
+              label: `Children ${name}`,
+              text: name,
+              pressed: shown.children === value,
+              press: set('layoutChildren', value),
+            }))}
+          />
+        </>
+      )}
+    </Section>
   );
 }
 

@@ -30,6 +30,9 @@ import {
 } from './arrows.js';
 import { Obstacles } from './arrow-obstacles.js';
 import { ChangeQueue, type Send, type Timers } from './change-queue.js';
+import { bricksMeeting } from './hit-test.js';
+import type { LayoutBox } from '@applied/contracts/layout';
+import { Layouts, type LayoutWorld } from './layouts.js';
 import { keyOf, type LiveLayer } from './live-layer.js';
 import type { Rect } from './rect.js';
 
@@ -108,6 +111,18 @@ export class BoardEditor {
   private readonly arrowBases = new Map<string, PageArrow | null | 'none'>();
   /** The arrows the page holds, routed (docs/specs/arrows.md). */
   readonly arrows: ArrowStore;
+  /** The frames' layouts (docs/specs/container-layout.md): every batch laid out as it is applied. */
+  readonly layouts = new Layouts();
+  // The frames with a layout the loaded chunks hold, and the chunks' version they were read at
+  private chunkFrames: string[] = [];
+  private chunkFramesAt = -1;
+  // The page as the layouts read it
+  private readonly layoutWorld: LayoutWorld = {
+    fieldsOf: (key) => this.fieldsOf(key),
+    meeting: (rect) => bricksMeeting(this.layer, rect),
+    layoutFrames: () => this.layoutFrames(),
+    anyLayoutFrame: () => this.layer.chunkLayouts > 0 || this.layer.layoutKeys.size > 0,
+  };
   /**
    * The pictures' average colours known, 0xRRGGBB by hash (docs/specs/images.md): the chunks',
    * the live bricks', the uploads'; drawn while a picture loads.
@@ -326,8 +341,9 @@ export class BoardEditor {
    *
    * Args:    changes: the page's
    * Returns: the same, followed by the arrows' ends anchored to a brick they delete freed where
-   * they are (docs/specs/arrows.md, Key functionality 8), a locked arrow unlocked around it; apply() expands its changes itself,
-   * the history reads this to record those arrows in the same step
+   * they are (docs/specs/arrows.md, Key functionality 8), a locked arrow unlocked around it, then
+   * by the moves the layout frames it touches call for (docs/specs/container-layout.md); apply()
+   * expands its changes itself, the history reads this to record them in the same step
    */
   expand(changes: EditChange[]): EditChange[] {
     const deleted = new Set<string>();
@@ -352,7 +368,7 @@ export class BoardEditor {
     }
 
     if (deleted.size === 0) {
-      return changes;
+      return this.layouts.expand(changes, this.layoutWorld);
     }
 
     const freed: EditChange[] = [];
@@ -390,7 +406,84 @@ export class BoardEditor {
       }
     }
 
-    return freed.length > 0 ? [...changes, ...freed] : changes;
+    return this.layouts.expand(
+      freed.length > 0 ? [...changes, ...freed] : changes,
+      this.layoutWorld,
+    );
+  }
+
+  /**
+   * float / land
+   *
+   * Args:    keys: the bricks a drag carries; x, y: the pointer, in board units
+   * Returns: (land) the moves that drop them into the slot open under the pointer, none when no
+   *          slot is open; the drag stops floating either way
+   * Purpose: a drag's bricks out of their layouts while it lasts, a slot opened for them in the
+   *          layout under the pointer at its next move (docs/specs/container-layout.md, item 6)
+   */
+  float(keys: ReadonlySet<string>, x: number, y: number): void {
+    const floating = this.layouts.floating;
+
+    if (floating?.keys === keys) {
+      floating.x = x;
+      floating.y = y;
+    } else {
+      this.layouts.floating = { keys, x, y };
+    }
+  }
+
+  land(): EditChange[] {
+    return this.layouts.land(this.layoutWorld);
+  }
+
+  /** The slot a drag would land in, as the last batch found it (the overlay's line). */
+  layoutTarget(): { box: LayoutBox; mode: number } | undefined {
+    return this.layouts.target;
+  }
+
+  /**
+   * layoutParentOf / adoptInLayout
+   *
+   * Args:    key: a brick's; frame: a layout frame's
+   * Returns: (layoutParentOf) the layout frame the brick is a child of and its mode, if any
+   * Purpose: (adoptInLayout) the brick the next batch creates joins that frame wherever it is put,
+   *          a sibling added by Ctrl+Arrow (docs/specs/container-layout.md, item 7)
+   */
+  layoutParentOf(key: string): { frame: string; mode: number; fill: boolean } | undefined {
+    return this.layouts.parentOf(key, this.layoutWorld);
+  }
+
+  adoptInLayout(key: string, frame: string): void {
+    this.layouts.adopt(key, frame);
+  }
+
+  // The keys of the frames with a layout the page holds: the chunks' short lists, and the live
+  // bricks (a frame changed here has its state there)
+  private layoutFrames(): string[] {
+    // The chunks' frames, read again only when the chunks changed: a drag asks at every move
+    if (this.chunkFramesAt !== this.layer.chunkVersion) {
+      this.chunkFramesAt = this.layer.chunkVersion;
+      this.chunkFrames = this.chunkLayoutFrames();
+    }
+
+    return [...this.chunkFrames, ...this.layer.layoutKeys];
+  }
+
+  // The frames with a layout the loaded chunks hold
+  private chunkLayoutFrames(): string[] {
+    const keys: string[] = [];
+
+    this.layer.forEachChunk((chunk) => {
+      const layouts = chunk.layouts;
+
+      if (layouts) {
+        for (const index of layouts.index) {
+          keys.push(keyOf(chunk.ids[index] ?? 0));
+        }
+      }
+    });
+
+    return keys;
   }
 
   /**

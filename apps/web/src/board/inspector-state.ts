@@ -75,6 +75,9 @@ export interface InspectorState {
   image: string | undefined;
   icons: boolean;
   portal: number;
+  /** The frames' layout, packed (docs/specs/container-layout.md, item 9): 0 for none, or for
+   * anything but frames. */
+  layout: Common<number>;
   /** Why the portal selected cannot be unpacked, undefined when it can (docs/specs/portal-zoom.md, item 9). */
   unpackRefused?: string | undefined;
 }
@@ -122,6 +125,9 @@ export function inspectorStateOf(
     images: bricks.every((brick) => brick.shape === SHAPE_IMAGE),
     image: bricks.length === 1 && bricks[0]?.shape === SHAPE_IMAGE ? bricks[0].image : undefined,
     icons: bricks.every((brick) => brick.shape === SHAPE_ICON),
+    layout: bricks.every((brick) => brick.shape === SHAPE_FRAME && (brick.inside ?? 0) === 0)
+      ? common(bricks.map((brick) => brick.layout ?? 0))
+      : 0,
     portal: bricks.length === 1 && bricks[0]?.shape === SHAPE_FRAME ? (bricks[0].inside ?? 0) : 0,
   };
 }

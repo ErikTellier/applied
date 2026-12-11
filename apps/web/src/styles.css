@@ -955,6 +955,25 @@ body {
   flex: 1;
 }
 
+/* A grid's Columns (docs/specs/container-layout.md, item 9): a label and a short list */
+.inspector-columns {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--text-xs);
+}
+
+.inspector-columns select {
+  width: 64px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font: inherit;
+  font-size: var(--text-xs);
+}
+
 .inspector-wide {
   height: 28px;
   border: 0;

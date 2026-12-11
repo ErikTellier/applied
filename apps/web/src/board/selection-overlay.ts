@@ -20,7 +20,14 @@ import {
   BRICK_FILLS,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
+  SHAPE_FRAME,
 } from '@applied/contracts/brick';
+import {
+  LAYOUT_COLUMN,
+  LAYOUT_GAPS,
+  unpackLayout,
+  type LayoutBox,
+} from '@applied/contracts/layout';
 import type { BrickFields } from '@applied/contracts/change';
 import {
   ROUTE_CURVED,
@@ -97,6 +104,12 @@ const LABEL_RADIUS_PX = 4;
 const LABEL_GAP_PX = 44;
 const LABEL_PADDING_PX = 8;
 const LABEL_FONT_PX = 11;
+
+// A layout frame's badge: how far above the frame (clear of its title's line), and its modes' names
+// (docs/specs/container-layout.md, item 10); the drag's slot line's width
+const BADGE_GAP_PX = 6;
+const LAYOUT_NAMES = ['None', 'Column', 'Row', 'Grid'];
+const SLOT_LINE_PX = 2;
 // The angle's label during a rotation: right of and under the pointer, in CSS pixels
 const TURN_LABEL_PX = 16;
 
@@ -116,6 +129,8 @@ export interface OverlayBricks {
   labelOf?: (key: string) => Label | undefined;
   /** A group's members (docs/specs/groups.md), for its outline. */
   inGroup?: (group: number) => string[];
+  /** The slot a drag would land in (docs/specs/container-layout.md, item 6), for its line. */
+  layoutTarget?: () => { box: LayoutBox; mode: number } | undefined;
 }
 
 // An anchor's disc, and an arrow's end's, in CSS pixels
@@ -146,6 +161,10 @@ export class SelectionOverlay {
     text: '',
     style: { fontFamily: 'Inter', fontSize: LABEL_FONT_PX, fill: WHITE },
   });
+  private readonly badgeText = new Text({
+    text: '',
+    style: { fontFamily: 'Inter', fontSize: LABEL_FONT_PX, fill: SELECTED.color },
+  });
   private drawn = '';
 
   /**
@@ -165,10 +184,14 @@ export class SelectionOverlay {
     this.layer.addChild(this.guides.mesh, this.frames.mesh, this.shapes.mesh, this.labelText);
     this.labelText.resolution = ratio;
     this.labelText.visible = false;
+    this.badgeText.resolution = ratio;
+    this.badgeText.visible = false;
+    // The badge's text joins the layer when first shown: a board without layouts never draws it
     // The label in Inter once loaded (the bricks load it too)
     void document.fonts.load(`${String(LABEL_FONT_PX)}px Inter`).then(() => {
       this.drawn = '';
       this.labelText.text = '';
+      this.badgeText.text = '';
       onFont();
     });
   }
@@ -185,6 +208,7 @@ export class SelectionOverlay {
     this.frames.setRatio(ratio);
     this.shapes.setRatio(ratio);
     this.labelText.resolution = ratio;
+    this.badgeText.resolution = ratio;
     this.drawn = '';
   }
   /**
@@ -229,6 +253,10 @@ export class SelectionOverlay {
     const shapes = this.shapes;
     shapes.begin();
     this.labelText.visible = false;
+
+    if (this.badgeText.visible) {
+      this.badgeText.visible = false;
+    }
     const detailed = view.scale >= SQUARES_MIN_SCALE;
     const screenRect = (fields: BrickFields): CssRect => {
       const topLeft = boardToScreen(view, viewport, fields);
@@ -342,6 +370,44 @@ export class SelectionOverlay {
         const bottom = boardToScreen(view, viewport, { x: 0, y: turnedBox(single).maxY }).y;
         this.sizeLabel(single, alone.x + alone.width / 2, bottom);
       }
+
+      // A layout frame: its mode and gap at its top-right, above it (docs/specs/container-layout.md,
+      // item 10)
+      if (single.shape === SHAPE_FRAME && (single.layout ?? 0) !== 0) {
+        const layout = unpackLayout(single.layout ?? 0);
+        const name = LAYOUT_NAMES[layout.mode] ?? 'Layout';
+        this.badge(
+          `${name} · ${String(LAYOUT_GAPS[layout.gap] ?? 0)}`,
+          alone.x + alone.width,
+          alone.y - BADGE_GAP_PX,
+        );
+      }
+    }
+
+    // The slot a drag would land in: an accent line across its middle (item 6)
+    const slot = detailed ? bricks.layoutTarget?.() : undefined;
+
+    if (slot) {
+      const row = slot.mode !== LAYOUT_COLUMN;
+      const { box } = slot;
+      const from = boardToScreen(
+        view,
+        viewport,
+        row ? { x: box.x + box.width / 2, y: box.y } : { x: box.x, y: box.y + box.height / 2 },
+      );
+      const to = boardToScreen(
+        view,
+        viewport,
+        row
+          ? { x: box.x + box.width / 2, y: box.y + box.height }
+          : { x: box.x + box.width, y: box.y + box.height / 2 },
+      );
+      const stroke = this.stroke;
+      stroke[0] = from.x * ratio;
+      stroke[1] = from.y * ratio;
+      stroke[2] = to.x * ratio;
+      stroke[3] = to.y * ratio;
+      shapes.segment(stroke, lineWidth(SLOT_LINE_PX, ratio), SELECTED);
     }
 
     // The rotation handle (docs/specs/rotation.md): a disc above the frame's top middle, a line
@@ -872,6 +938,36 @@ export class SelectionOverlay {
   // A label in the selection's colour, centred on x, LABEL_GAP_PX under `bottom` (CSS pixels), on
   // whole device pixels: "160 × 64" under a brick (its own width and height), or the text given
   // with its top-left at (x, bottom)
+  // A layout frame's badge: its text in the selection's colour on a white pill ringed in it, its
+  // right side at `right`, its bottom at `bottom`, in CSS pixels
+  private badge(text: string, right: number, bottom: number): void {
+    if (this.badgeText.text !== text) {
+      this.badgeText.text = text;
+    }
+
+    const ratio = this.ratio;
+    const onGrid = (css: number): number => Math.round(css * ratio) / ratio;
+    const width = Math.ceil(this.badgeText.width) + 2 * LABEL_PADDING_PX;
+    const left = onGrid(right - width);
+    const top = onGrid(bottom - LABEL_HEIGHT_PX);
+    this.shapes.rounded(
+      snappedBox({ x: left, y: top, width, height: LABEL_HEIGHT_PX }, ratio),
+      LABEL_RADIUS_PX * ratio,
+      lineWidth(THIN_LINE_PX, ratio),
+      SELECTED,
+      WHITE_FILL,
+    );
+    this.badgeText.position.set(
+      onGrid(left + (width - this.badgeText.width) / 2),
+      onGrid(top + (LABEL_HEIGHT_PX - this.badgeText.height) / 2),
+    );
+    if (!this.badgeText.parent) {
+      this.layer.addChild(this.badgeText);
+    }
+
+    this.badgeText.visible = true;
+  }
+
   private sizeLabel(of: BrickFields | string, x: number, bottom: number): void {
     const text =
       typeof of === 'string'

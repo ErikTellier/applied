@@ -14,6 +14,8 @@
 // dropped near the line between their neighbours; docs/specs/arrow-heads-and-curves.md, Key
 // functionality 3). The brick hovered or selected alone shows its quick-connect handles, a press
 // on one starting a quick connect that the engine carries out (docs/specs/quick-connect.md).
+import { LAYOUT_NONE, LAYOUT_ROW, unpackLayout } from '@applied/contracts/layout';
+import { LayoutOverflow } from './layouts.js';
 import { MIN_ICON_SIDE, SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE } from '@applied/contracts/brick';
 import {
   MAX_BRICK_SIDE,
@@ -259,6 +261,12 @@ export interface SelectionEditor {
    * are undone as one. */
   begin?: () => void;
   end?: () => void;
+  /** A drag's bricks floated out of their layouts, the pointer where it is; and the moves that
+   * drop them into the slot open under it, the drag over (docs/specs/container-layout.md). */
+  float?: (keys: ReadonlySet<string>, x: number, y: number) => void;
+  land?: () => EditChange[];
+  /** The layout frame a brick is a child of, its mode and whether its children fill it. */
+  layoutParentOf?: (key: string) => { frame: string; mode: number; fill: boolean } | undefined;
 }
 
 // The gesture under way, from its press (on the screen) on
@@ -287,6 +295,8 @@ type Gesture =
       box?: Rect | undefined;
       lines?: SnapLines;
       guides: Guide[];
+      // The bricks floated out of their layouts while the drag lasts, read with the box
+      floating?: ReadonlySet<string>;
     }
   | {
       kind: 'rect';
@@ -425,6 +435,8 @@ export class Selection {
   measure: () => Measure | undefined = () => undefined;
   /** The brick whose text is open, if any. */
   editing: string | undefined;
+  /** Shows why a change was refused (a layout grown past its bound); the engine sets it. */
+  refused: (message: string) => void = () => undefined;
 
   /** Where an end dragged is dropped, its anchors shown (the A tool's, set by the renderer). */
   arrowEnds: ArrowEnds | undefined;
@@ -448,6 +460,9 @@ export class Selection {
   hoverGroup: readonly string[] = [];
 
   private gesture: Gesture = { kind: 'none' };
+  // The sides the brick selected alone may be resized by, and what they were read for
+  private axes = { x: true, y: true };
+  private axesAt = '';
   // The group the selection is, and the version it was read at
   private soleAt = -1;
   private sole: number | undefined;
@@ -800,6 +815,7 @@ export class Selection {
       if (gesture.kind === 'move') {
         gesture.box = this.boxOf([...gesture.starts.keys()]);
         gesture.lines = this.neighbours(input.view, gesture.starts);
+        gesture.floating = new Set(gesture.starts.keys());
       } else if (gesture.kind === 'resize') {
         gesture.lines = this.neighbours(input.view, new Set([gesture.key]));
       }
@@ -862,6 +878,11 @@ export class Selection {
       this.applyShape(gesture.key, gesture.start, dragged, count, false, gesture.insets);
     } else if (gesture.kind === 'move') {
       this.cursor = 'move';
+
+      if (gesture.floating) {
+        this.editor.float?.(gesture.floating, input.board.x, input.board.y);
+      }
+
       gesture.guides = this.moveFrom(
         gesture.starts,
         dx,
@@ -925,6 +946,15 @@ export class Selection {
     // A curve's point dropped near the line between its neighbours: removed, the curve smoothed
     if ((gesture.kind === 'curve-piece' || gesture.kind === 'curve-point') && gesture.moved) {
       this.dropPoint(gesture.key, gesture.point, POINT_MERGE_PX / input.scale);
+    }
+
+    // A drag dropped: its bricks into the slot open under the pointer, if any, in its step
+    if (gesture.kind === 'move') {
+      const landing = this.editor.land?.() ?? [];
+
+      if (landing.length > 0) {
+        this.editor.apply(landing);
+      }
     }
 
     // A drag or a resize: one step of the history, from its press
@@ -1218,7 +1248,19 @@ export class Selection {
     }
 
     if (kept !== fields.text || change.width !== undefined || change.height !== undefined) {
-      this.editor.apply([{ op: 'update', id: target(key), fields: change }]);
+      try {
+        this.editor.apply([{ op: 'update', id: target(key), fields: change }]);
+      } catch (error) {
+        // A row grown by its text past its layout's bound (docs/specs/container-layout.md,
+        // question 5): the text typed refused, the message shown by the engine
+        if (error instanceof LayoutOverflow) {
+          this.refused(error.message);
+          return fields.text;
+        }
+
+        throw error;
+      }
+
       this.changed();
     }
 
@@ -1528,7 +1570,7 @@ export class Selection {
     // centre, on the screen as on the board
     const angle = fields.angle;
     const local = angle === 0 ? input.board : unturned(input.board.x, input.board.y, fields);
-    const handle = handleOn(start, {
+    const found = handleOn(start, {
       ...input,
       board: local,
       screen: {
@@ -1536,7 +1578,44 @@ export class Selection {
         y: input.screen.y + (local.y - input.board.y) * input.scale,
       },
     });
+    const handle = found && onFreeAxes(found, this.freeAxes(key, fields));
     return handle ? { key, handle, start, angle } : undefined;
+  }
+
+  // The sides of a brick a layout leaves to the hand (docs/specs/container-layout.md, items 4 and
+  // 9): a layout frame's length along its direction is its children's, a child that fills its
+  // frame is as wide (or tall) as it; read again when the selection or the brick changed
+  private freeAxes(key: string, fields: BrickFields): { x: boolean; y: boolean } {
+    const at = `${key} ${String(this.version)} ${String(fields.x)} ${String(fields.y)} ${String(
+      fields.width,
+    )} ${String(fields.height)} ${String(fields.layout ?? 0)}`;
+
+    if (this.axesAt !== at) {
+      this.axesAt = at;
+      let x = true;
+      let y = true;
+      const own = fields.shape === SHAPE_FRAME ? unpackLayout(fields.layout ?? 0).mode : 0;
+
+      if (own === LAYOUT_ROW) {
+        x = false;
+      } else if (own !== LAYOUT_NONE) {
+        y = false;
+      }
+
+      const parent = this.editor.layoutParentOf?.(key);
+
+      if (parent?.fill) {
+        if (parent.mode === LAYOUT_ROW) {
+          y = false;
+        } else {
+          x = false;
+        }
+      }
+
+      this.axes = { x, y };
+    }
+
+    return this.axes;
   }
 
   /**
@@ -2528,6 +2607,23 @@ export function resized(
  */
 export function target(key: string): number | string {
   return key.startsWith('#') ? Number(key.slice(1)) : key;
+}
+
+/**
+ * onFreeAxes
+ *
+ * Args:    handle: a handle pressed; free: the axes the brick may be resized along
+ * Returns: the handle that changes those axes alone (a corner becomes its side), none when it
+ *          would change none of them
+ */
+export function onFreeAxes(handle: Handle, free: { x: boolean; y: boolean }): Handle | undefined {
+  if (free.x && free.y) {
+    return handle;
+  }
+
+  const horizontal = handle.includes('e') ? 'e' : handle.includes('w') ? 'w' : undefined;
+  const vertical = handle.includes('n') ? 'n' : handle.includes('s') ? 's' : undefined;
+  return free.x ? horizontal : free.y ? vertical : undefined;
 }
 
 /**

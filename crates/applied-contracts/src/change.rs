@@ -17,6 +17,7 @@ use crate::brick::{
     is_icon_name, is_image_hash,
 };
 use crate::chunk::CHUNK_STEP;
+use crate::layout::{MAX_LAYOUT_VALUE, NO_LAYOUT, is_layout};
 use crate::numbers::js_round;
 use crate::stroke::{from_base64, stroke_rule};
 
@@ -34,7 +35,8 @@ pub const MAX_BATCH: usize = 500;
 /// the groups holding it, from the outermost to the innermost (docs/specs/groups.md); how far it
 /// is turned about its centre, in turns from 0 to 1, clockwise on the screen
 /// (docs/specs/rotation.md); a frame's inside and its scale (docs/specs/insides.md), None when
-/// the change leaves them out: no inside, at scale 1. A place lies on the board (within
+/// the change leaves them out: no inside, at scale 1; a frame's layout, packed (layout.rs,
+/// docs/specs/container-layout.md), None when the change leaves it out: none. A place lies on the board (within
 /// BOARD_EXTENT of its origin) or in an inside's region, from INSIDE_ORIGIN to INSIDE_END_X and
 /// INSIDE_END_Y.
 #[derive(Clone, Debug, PartialEq)]
@@ -62,6 +64,7 @@ pub struct BrickFields {
     pub image: String,
     pub inside: Option<u32>,
     pub inside_scale: Option<f32>,
+    pub layout: Option<u32>,
 }
 
 /// brick_rule
@@ -79,10 +82,14 @@ pub struct BrickFields {
 /// no other shape has a hash (docs/specs/images.md); an icon has a name of its form, no fill and
 /// no border, is square and MIN_ICON_SIDE a side at least, and never becomes another shape nor
 /// another shape an icon (docs/specs/icon-library.md); only a frame has an inside
-/// (docs/specs/insides.md)
+/// (docs/specs/insides.md) or a layout (docs/specs/container-layout.md)
 pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> {
     if brick.inside.is_some_and(|inside| inside != 0) && brick.shape != SHAPE_FRAME {
         return Some("only a frame has an inside");
+    }
+
+    if brick.layout.is_some_and(|layout| layout != NO_LAYOUT) && brick.shape != SHAPE_FRAME {
+        return Some("only a frame has a layout");
     }
 
     let image = brick.shape == SHAPE_IMAGE;
@@ -224,6 +231,7 @@ pub struct BrickPatch {
     pub image: Option<String>,
     pub inside: Option<u32>,
     pub inside_scale: Option<f32>,
+    pub layout: Option<u32>,
 }
 
 /// BrickRef
@@ -370,7 +378,7 @@ fn parse_change(change: &Value, path: &str) -> Checked<BoardChange> {
     }
 }
 
-const BRICK_FIELDS: [&str; 21] = [
+const BRICK_FIELDS: [&str; 22] = [
     "x",
     "y",
     "width",
@@ -392,6 +400,7 @@ const BRICK_FIELDS: [&str; 21] = [
     "image",
     "inside",
     "insideScale",
+    "layout",
 ];
 
 // The brick fields present, checked in their order, after the keys are checked; `all` when every
@@ -421,7 +430,8 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             // one without an angle is not turned (docs/specs/rotation.md); one without the flag is
             // not locked (docs/specs/lock.md); one without an image is not one
             // (docs/specs/images.md); one without an inside has none, at scale 1, the fields left
-            // out (docs/specs/insides.md)
+            // out (docs/specs/insides.md); one without a layout has none, the field left out
+            // (docs/specs/container-layout.md)
             if all
                 && ![
                     "shape",
@@ -436,6 +446,7 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
                     "image",
                     "inside",
                     "insideScale",
+                    "layout",
                 ]
                 .contains(&name)
             {
@@ -470,6 +481,7 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             "image" => patch.image = Some(image_value(field, &at)?),
             "inside" => patch.inside = Some(inside_value(field, &at)?),
             "insideScale" => patch.inside_scale = Some(inside_scale_value(field, &at)?),
+            "layout" => patch.layout = Some(layout_value(field, &at)?),
             _ => patch.groups = Some(groups_value(field, &at)?),
         }
     }
@@ -505,6 +517,7 @@ fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
         image: patch.image.unwrap_or_default(),
         inside: patch.inside,
         inside_scale: patch.inside_scale,
+        layout: patch.layout,
     };
 
     match brick_rule(&brick, None) {
@@ -870,6 +883,22 @@ fn inside_value(value: &Value, path: &str) -> Checked<u32> {
     match value.as_f64() {
         Some(n) if n.fract() == 0.0 && n >= 0.0 && n <= f64::from(MAX_INSIDE_ID) => Ok(n as u32),
         _ => refuse(path, &format!("not an integer from 0 to {MAX_INSIDE_ID}")),
+    }
+}
+
+// A frame's layout, packed: 0 for none, or a value is_layout accepts
+// (docs/specs/container-layout.md)
+fn layout_value(value: &Value, path: &str) -> Checked<u32> {
+    match value.as_f64() {
+        Some(n)
+            if n.fract() == 0.0
+                && n >= 0.0
+                && n <= f64::from(MAX_LAYOUT_VALUE)
+                && is_layout(n as u32) =>
+        {
+            Ok(n as u32)
+        }
+        _ => refuse(path, "not a layout"),
     }
 }
 

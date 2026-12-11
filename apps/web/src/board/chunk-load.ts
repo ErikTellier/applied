@@ -11,7 +11,8 @@
 // pictures' layer to draw them. Its icons (docs/specs/icon-library.md) are listed apart too, with
 // their names, which are taken out of its texts: an icon's name is never drawn as a text. Its
 // frames' insides (docs/specs/insides.md) are copied apart, for the page to find each compact
-// frame and its region.
+// frame and its region, and so are their layouts (docs/specs/container-layout.md), for the edits
+// to place a frame's children.
 import { SHAPE_ICON } from '@applied/contracts/brick';
 import {
   type Chunk,
@@ -64,6 +65,10 @@ export async function loadChunk(url: string, load: typeof fetch = fetch): Promis
             id: chunk.insides.id.slice(),
             scale: chunk.insides.scale.slice(),
           },
+    layouts:
+      chunk.layouts.index.length === 0
+        ? undefined
+        : { index: chunk.layouts.index.slice(), layout: chunk.layouts.layout.slice() },
   };
 }
 
@@ -255,6 +260,36 @@ export interface LoadedChunk {
   images: ChunkImages | undefined;
   icons: ChunkIcons | undefined;
   insides: ChunkInsides | undefined;
+  layouts: ChunkLayouts | undefined;
+}
+
+/**
+ * ChunkLayouts
+ *
+ * Usage:  a chunk's frames that have a layout (docs/specs/container-layout.md): brick `index[i]`'s
+ *         layout is `layout[i]`, packed (board.layout.ts); in the chunk's order of bricks.
+ */
+export interface ChunkLayouts {
+  index: Uint32Array<ArrayBuffer>;
+  layout: Uint32Array<ArrayBuffer>;
+}
+
+/**
+ * layoutAtIndex
+ *
+ * Args:    layouts: a chunk's; i: a brick's index in it
+ * Returns: the brick's layout, packed; NO_LAYOUT (0) for a brick with none
+ */
+export function layoutAtIndex(layouts: ChunkLayouts | undefined, i: number): number {
+  if (layouts) {
+    for (let k = 0; k < layouts.index.length; k += 1) {
+      if (layouts.index[k] === i) {
+        return layouts.layout[k] ?? 0;
+      }
+    }
+  }
+
+  return 0;
 }
 
 /**

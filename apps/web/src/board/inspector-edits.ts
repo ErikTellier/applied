@@ -6,6 +6,15 @@
 // but a frame, or the set turned a quarter about its centre (docs/specs/rotation.md); a duplicate 20 units right and down, one `create` per brick,
 // in drawing order, within the board's extent. Pure functions: the engine applies what they give.
 import {
+  DEFAULT_LAYOUT,
+  isLayout,
+  LAYOUT_NONE,
+  NO_LAYOUT,
+  packLayout,
+  unpackLayout,
+  type Layout,
+} from '@applied/contracts/layout';
+import {
   ORDER_TOP,
   SHAPE_FRAME,
   SHAPE_ICON,
@@ -61,6 +70,7 @@ const FOR_STROKES: readonly BrickProperty[] = ['color', 'strokeWidth', 'strokeKi
  * docs/specs/arrow-heads-and-curves.md). */
 export type InspectorProperty =
   | BrickProperty
+  | LayoutProperty
   | 'arrowWidth'
   | 'arrowDashed'
   | 'startHead'
@@ -69,6 +79,66 @@ export type InspectorProperty =
   | 'route'
   | 'autoRoute'
   | 'arrowTextSize';
+
+/** A frame's layout settings the inspector sets (docs/specs/container-layout.md, item 9): the
+ * mode, and the indexes of the gap, the padding and the children's alignment; the columns, 2 to 12. */
+export type LayoutProperty =
+  'layoutMode' | 'layoutGap' | 'layoutPadding' | 'layoutColumns' | 'layoutChildren';
+
+const LAYOUT_FIELDS: Record<LayoutProperty, keyof Layout> = {
+  layoutMode: 'mode',
+  layoutGap: 'gap',
+  layoutPadding: 'padding',
+  layoutColumns: 'columns',
+  layoutChildren: 'children',
+};
+
+/**
+ * isLayoutProperty
+ *
+ * Args:    property: one the inspector sets
+ * Returns: whether it is a frame's layout setting
+ */
+export function isLayoutProperty(property: InspectorProperty): property is LayoutProperty {
+  return property in LAYOUT_FIELDS;
+}
+
+/**
+ * layoutEdits
+ *
+ * Args:    bricks: the bricks selected; property: a layout setting; value: to what
+ * Returns: one `update` per frame (not a portal) whose layout changes: a frame with none given the
+ *          default layout with that setting, so choosing Column alone makes a usable table; [] for
+ *          a value out of its range
+ */
+export function layoutEdits(
+  bricks: readonly Picked[],
+  property: LayoutProperty,
+  value: number,
+): BrickEdit[] {
+  const changes: BrickEdit[] = [];
+
+  for (const { key, fields } of bricks) {
+    if (fields.shape !== SHAPE_FRAME || (fields.inside ?? 0) > 0) {
+      continue;
+    }
+
+    const now = fields.layout ?? NO_LAYOUT;
+    const from = now === NO_LAYOUT ? DEFAULT_LAYOUT : unpackLayout(now);
+    const next = { ...from, [LAYOUT_FIELDS[property]]: value };
+    const packed = packLayout(next);
+
+    if (next.mode !== LAYOUT_NONE && !isLayout(packed)) {
+      continue;
+    }
+
+    if (packed !== now) {
+      changes.push({ op: 'update', id: target(key), fields: { layout: packed } });
+    }
+  }
+
+  return changes;
+}
 
 /**
  * arrowInspectorEdits

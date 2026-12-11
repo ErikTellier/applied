@@ -32,6 +32,7 @@ import {
   styleOf,
   styleParts,
 } from '../src/board.chunk.js';
+import { DEFAULT_LAYOUT, LAYOUT_GRID, packLayout, unpackLayout } from '../src/board.layout.js';
 
 // A chunk encoded with ids 1, 2, 3… in its order
 const encode = (cx: number, cy: number, bricks: Bricks): ArrayBuffer =>
@@ -42,12 +43,16 @@ const encode = (cx: number, cy: number, bricks: Bricks): ArrayBuffer =>
     Array.from(bricks.x, (_, i) => i + 1),
   );
 
-// A chunk of version 15 without an inside cut back to version 14: its insides (the image indexes'
-// padding to 4 bytes, the count of none) taken off
-const beforeInsides = (buffer: ArrayBuffer, count: number): ArrayBuffer =>
-  buffer.slice(0, buffer.byteLength - (count % 2) * 2 - 4);
+// A chunk of version 16 without a layout cut back to version 15: the count of no layout taken off
+const beforeLayouts = (buffer: ArrayBuffer): ArrayBuffer => buffer.slice(0, buffer.byteLength - 4);
 
-// A chunk of version 15 without an image nor an inside cut back to version 13: its insides, then
+// A chunk of version 16 without a layout nor an inside cut back to version 14: its layouts, then
+// its insides (the image indexes' padding to 4 bytes, the count of none) taken off
+const beforeInsides = (buffer: ArrayBuffer, count: number): ArrayBuffer =>
+  beforeLayouts(buffer).slice(0, buffer.byteLength - 4 - (count % 2) * 2 - 4);
+
+// A chunk of version 16 without an image, an inside nor a layout cut back to version 13: its
+// layouts, its insides, then
 // its image table (the angles' padding to 4 bytes, no image, an index a brick) taken off
 const beforeImages = (buffer: ArrayBuffer, count: number): ArrayBuffer => {
   const v14 = beforeInsides(buffer, count);
@@ -195,10 +200,10 @@ describe('chunk codec', () => {
     // 'ab' is 2 bytes, 'été' 5; the offsets hold one more than the bricks; the points' offsets
     // start on the next multiple of 4, three of them for no point; then the two orders, the
     // groups' three offsets for no group, the two angles, then no image and the two indexes, then
-    // no inside
+    // no inside, then no layout
     const textsEnd = CHUNK_HEADER_BYTES + 2 * CHUNK_BRICK_BYTES + 4 + 7;
     expect(buffer.byteLength).toBe(
-      Math.ceil(textsEnd / 4) * 4 + 3 * 4 + 2 * 4 + 3 * 4 + 2 * 2 + 4 + 2 * 2 + 4,
+      Math.ceil(textsEnd / 4) * 4 + 3 * 4 + 2 * 4 + 3 * 4 + 2 * 2 + 4 + 2 * 2 + 4 + 4,
     );
     expect([chunk.cx, chunk.cy, chunk.count]).toEqual([4, -1, 2]);
     expect(Array.from(chunk.textOffsets)).toEqual([0, 2, 7]);
@@ -428,6 +433,46 @@ describe('insides', () => {
   });
 });
 
+describe('layouts', () => {
+  it("keeps a frame's layout, and reads a chunk of version 15 with none", () => {
+    const bricks = bricksOf([ONE, ONE, ONE]);
+    const grid = packLayout({ mode: LAYOUT_GRID, gap: 2, padding: 1, columns: 12, children: 3 });
+    bricks.shape[0] = SHAPE_FRAME;
+    bricks.layout[0] = grid;
+    bricks.shape[2] = SHAPE_FRAME;
+    bricks.inside[2] = 9;
+    bricks.layout[2] = packLayout({ ...DEFAULT_LAYOUT });
+    const buffer = encode(0, 0, bricks);
+    const chunk = decodeChunk(buffer);
+
+    expect(Array.from(chunk.layouts.index)).toEqual([0, 2]);
+    expect(Array.from(chunk.layouts.layout)).toEqual([grid, packLayout(DEFAULT_LAYOUT)]);
+    const back = chunkBricks(chunk);
+    expect(Array.from(back.layout)).toEqual([grid, 0, packLayout(DEFAULT_LAYOUT)]);
+    expect(Array.from(back.inside)).toEqual([0, 0, 9]);
+    expect(unpackLayout(back.layout[0] ?? 0)).toEqual({
+      mode: LAYOUT_GRID,
+      gap: 2,
+      padding: 1,
+      columns: 12,
+      children: 3,
+    });
+
+    // Version 15 ends with its insides
+    const v15 = beforeLayouts(encode(0, 0, bricksOf([ONE, ONE])));
+    new DataView(v15).setUint32(4, 15, true);
+    expect(decodeChunk(v15).layouts.index.length).toBe(0);
+    expect(Array.from(chunkBricks(decodeChunk(v15)).layout)).toEqual([0, 0]);
+
+    // A layout on a brick that is not a frame, or out of its ranges
+    bricks.layout[1] = grid;
+    expect(() => encode(0, 0, bricks)).toThrow(/no such layout/);
+    bricks.layout[1] = 0;
+    bricks.layout[0] = 1 | (5 << 2);
+    expect(() => encode(0, 0, bricks)).toThrow(/no such layout/);
+  });
+});
+
 describe('lettering', () => {
   it('packs the text size, the alignment, the free-text and the frame flags in one byte', () => {
     for (const parts of [
@@ -485,7 +530,7 @@ describe('lettering', () => {
     new DataView(buffer).setUint32(4, 7, true);
     const back = chunkBricks(decodeChunk(buffer));
 
-    expect(CHUNK_VERSION).toBe(15);
+    expect(CHUNK_VERSION).toBe(16);
     expect(Array.from(back.shape)).toEqual([SHAPE_TEXT]);
     expect(Array.from(back.textSize)).toEqual([6]);
     expect(Array.from(back.align)).toEqual([1]);

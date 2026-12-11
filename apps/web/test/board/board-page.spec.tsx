@@ -401,6 +401,7 @@ describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
         image: undefined,
         icons: false,
         portal: 0,
+        layout: 0,
       });
     });
 

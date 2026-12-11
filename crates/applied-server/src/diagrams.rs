@@ -7,7 +7,9 @@
 // each drawn with what the tools draw today, aligned on a grid. It is the board to look at a feature on, so it grows with them: when a shape or a
 // link's look lands (the diamond, colours, heads and curves), the panels that want it take it, as
 // the comments marked "Later" say. The board's and the panels' titles, the groups' headings and the
-// side notes are free texts (docs/specs/free-text.md).
+// side notes are free texts (docs/specs/free-text.md). The data model's tables and the sprint's
+// columns are frames that lay out what they hold (docs/specs/container-layout.md), placed here as
+// the front places them.
 
 use applied_contracts::arrow::{
     ARROW_TEXT_SIZE, ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_ARROW, HEAD_KINDS,
@@ -15,9 +17,12 @@ use applied_contracts::arrow::{
     ROUTE_CURVED, ROUTE_ELBOW, ROUTE_STRAIGHT, SIDE_E, SIDE_N, SIDE_S, SIDE_W,
 };
 use applied_contracts::brick::{
-    ALIGN_CENTER, ALIGN_LEFT, Bricks, INSIDE_ORIGIN, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME,
-    SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES,
-    angle_step, inside_origin, numbered_order,
+    ALIGN_CENTER, ALIGN_LEFT, BORDER_WIDTHS, Bricks, INSIDE_ORIGIN, SHAPE_DIAMOND, SHAPE_ELLIPSE,
+    SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT,
+    TEXT_SIZES, angle_step, inside_origin, numbered_order,
+};
+use applied_contracts::layout::{
+    CHILDREN_FILL, LAYOUT_COLUMN, Layout, LayoutBox, LayoutChild, pack_layout, place_children,
 };
 use applied_contracts::stroke::{STROKE_FORMAT, STROKE_HIGHLIGHTER, STROKE_PEN};
 
@@ -445,6 +450,7 @@ impl Sheet {
         bricks.image_average.push(0);
         bricks.inside.push(0);
         bricks.inside_scale.push(1.0);
+        bricks.layout.push(0);
         self.containers.push(container);
 
         bricks.len() - 1
@@ -569,6 +575,50 @@ impl Sheet {
         );
         self.bricks.points[i] = bytes;
         i
+    }
+
+    // A frame at (x, y), `width` wide, laying out the bricks given (each its height, text and
+    // look) by `layout` (docs/specs/container-layout.md): placed as the front places them, the
+    // frame as long as they need. The frame's index, then theirs.
+    #[allow(clippy::too_many_arguments)]
+    fn laid_out(
+        &mut self,
+        x: f64,
+        y: f64,
+        width: f64,
+        title: &str,
+        look: Look,
+        layout: Layout,
+        items: &[(f64, &str, Look)],
+    ) -> (usize, Vec<usize>) {
+        let children: Vec<LayoutChild> = items
+            .iter()
+            .map(|&(height, _, look)| LayoutChild {
+                x,
+                y,
+                width,
+                height,
+                border: BORDER_WIDTHS[usize::from(look.border)],
+            })
+            .collect();
+        let frame = LayoutBox {
+            x,
+            y,
+            width,
+            height: 0.0,
+        };
+        let placed = place_children(frame, layout, &children);
+        let f = &placed.frame;
+        let frame = self.push(f.x, f.y, f.width, f.height, title, look, true);
+        self.bricks.layout[frame] = pack_layout(layout);
+        let members = placed
+            .children
+            .iter()
+            .zip(items)
+            .map(|(b, &(_, text, look))| self.add(b.x, b.y, b.width, b.height, text, look))
+            .collect();
+
+        (frame, members)
     }
 
     // The panel's ground and its title
@@ -1272,29 +1322,78 @@ const PAYMENT_INSIDE: u32 = 2;
 const CATALOGUE_INSIDE: u32 = 3;
 const TABLE_INSIDE: u32 = 4;
 
-// The shop's entities and how many of each the others hold, read from the crow's feet at the
-// links' ends (docs/specs/arrow-heads-and-curves.md)
+// The shop's entities as tables (docs/specs/container-layout.md): each a frame titled by its name,
+// its fields one row each, stacked by the frame's column. The links join the rows that hold the
+// keys, and say how many of each the others hold with the crow's feet at their ends
+// (docs/specs/arrow-heads-and-curves.md).
 fn data_model(sheet: &mut Sheet) {
-    let entity = BOX.border(THICK).size(M).left();
-    let mut add = |x: f64, y: f64, text: &str, fill: u8| {
-        sheet.add(x, y, 300.0, 140.0, text, entity.fill(fill))
+    // A column of rows that touch, their borders shared, a little of the table's fill around them
+    let table = Layout {
+        mode: LAYOUT_COLUMN,
+        gap: 0,
+        padding: 1,
+        columns: 2,
+        children: CHILDREN_FILL,
     };
-    let customer = add(120.0, 200.0, "Customer\nid · name · email", BLUE);
-    let order = add(650.0, 200.0, "Order\nid · placed at · status", BLUE);
-    let line_item = add(1180.0, 200.0, "Order line\nquantity · unit price", WHITE);
-    let address = add(120.0, 580.0, "Address\nstreet · city · country", WHITE);
-    let payment = add(650.0, 580.0, "Payment\namount · method · state", GREEN);
-    let product = add(1180.0, 580.0, "Product\nsku · name · price", YELLOW);
-    let shipment = add(
-        120.0,
-        960.0,
-        "Shipment\ncarrier · tracking · sent at",
-        WHITE,
-    );
-    let category = add(1180.0, 960.0, "Category\nname · parent", YELLOW);
-    sheet.add(
+    let mut add = |x: f64, y: f64, name: &str, fields: &[&str], fill: u8| {
+        let look = BOX.frame().fill(fill).border(THICK).size(L);
+        let row = BOX.left().size(M);
+        let rows: Vec<(f64, &str, Look)> = fields.iter().map(|&field| (40.0, field, row)).collect();
+        sheet.laid_out(x, y, 300.0, name, look, table, &rows).1
+    };
+    let customer = add(120.0, 220.0, "Customer", &["id", "name", "email"], BLUE);
+    let order = add(
         650.0,
-        970.0,
+        220.0,
+        "Order",
+        &["id", "customer_id", "placed_at", "status"],
+        BLUE,
+    );
+    let line_item = add(
+        1180.0,
+        220.0,
+        "Order line",
+        &["order_id", "product_id", "quantity", "unit_price"],
+        GREY,
+    );
+    let address = add(
+        120.0,
+        600.0,
+        "Address",
+        &["id", "customer_id", "street", "city", "country"],
+        GREY,
+    );
+    let payment = add(
+        650.0,
+        600.0,
+        "Payment",
+        &["id", "order_id", "amount", "method", "state"],
+        GREEN,
+    );
+    let product = add(
+        1180.0,
+        600.0,
+        "Product",
+        &["id", "category_id", "sku", "name", "price"],
+        YELLOW,
+    );
+    let shipment = add(
+        650.0,
+        1000.0,
+        "Shipment",
+        &["id", "address_id", "carrier", "tracking", "sent_at"],
+        GREY,
+    );
+    let category = add(
+        1180.0,
+        1000.0,
+        "Category",
+        &["id", "parent_id", "name"],
+        YELLOW,
+    );
+    sheet.add(
+        120.0,
+        1020.0,
         300.0,
         120.0,
         "Prices are copied onto the order line when the order is placed.",
@@ -1304,36 +1403,37 @@ fn data_model(sheet: &mut Sheet) {
     let one_to = |many: u8| line().heads(HEAD_ONE, many);
     let to_one = line().heads(HEAD_MANY, HEAD_ONE);
     sheet.link(
-        e(customer),
-        w(order),
+        e(customer[0]),
+        w(order[1]),
         one_to(HEAD_ZERO_OR_MANY).label("places"),
     );
     sheet.link(
-        e(order),
-        w(line_item),
+        e(order[0]),
+        w(line_item[0]),
         one_to(HEAD_ONE_OR_MANY).label("holds"),
     );
-    sheet.link(s(line_item), n(product), to_one.clone().label("is"));
+    sheet.link(e(line_item[1]), e(product[0]), to_one.clone().label("is"));
     sheet.link(
-        s(order),
-        n(payment),
+        w(order[0]),
+        w(payment[1]),
         one_to(HEAD_ZERO_OR_MANY).label("paid by"),
     );
     sheet.link(
-        s(customer),
-        n(address),
+        w(customer[0]),
+        w(address[1]),
         one_to(HEAD_ONE_OR_MANY).label("ships to"),
     );
     sheet.link(
-        s(address),
-        n(shipment),
+        e(address[0]),
+        w(shipment[1]),
         one_to(HEAD_ZERO_OR_MANY).label("receives"),
     );
-    sheet.link(s(product), n(category), to_one.label("filed in"));
+    sheet.link(e(product[1]), e(category[0]), to_one.label("filed in"));
 }
 
 // A sprint's tickets in three columns, frames filled in grey (docs/specs/frames.md) titled above
-// them, one ticket blocking another, its link in red.
+// them, each stacking its tickets (docs/specs/container-layout.md), one ticket blocking another,
+// its link in red.
 // Later: the notes tagged by their kind.
 fn sprint_board(sheet: &mut Sheet) {
     let column = BOX.frame().fill(GREY).color(colour::GREY).size(XL);
@@ -1371,21 +1471,32 @@ fn sprint_board(sheet: &mut Sheet) {
             ],
         ),
     ];
+    // The tickets a little apart, as wide as the column within its padding
+    let stack = Layout {
+        mode: LAYOUT_COLUMN,
+        gap: 1,
+        padding: 2,
+        columns: 2,
+        children: CHILDREN_FILL,
+    };
     let mut tickets = Vec::new();
 
     for (i, (title, notes)) in columns.into_iter().enumerate() {
         let x = 80.0 + i as f64 * 500.0;
-        sheet.container(x, 210.0, 440.0, 1120.0, title, column);
         let look = if i == 2 {
             BOX.note().fill(GREEN)
         } else {
             BOX.note()
         };
-
-        for (j, text) in notes.iter().enumerate() {
-            let y = 290.0 + j as f64 * 150.0;
-            tickets.push(sheet.add(x + 30.0, y, 380.0, 120.0, text, look.size(L)));
-        }
+        let items: Vec<(f64, &str, Look)> = notes
+            .iter()
+            .map(|&text| (120.0, text, look.size(L)))
+            .collect();
+        tickets.extend(
+            sheet
+                .laid_out(x, 210.0, 440.0, title, column, stack, &items)
+                .1,
+        );
     }
 
     // "Snap arrows to the grid" waits on "Arrow heads and curves"
@@ -1891,7 +2002,14 @@ mod tests {
 
         for (k, (i, a)) in boxes.iter().enumerate() {
             for (j, b) in &boxes[k + 1..] {
-                let apart = a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1];
+                // Two bricks may share their borders, as a table's rows do at gap 0
+                // (docs/specs/container-layout.md): by the thinner of the two at most
+                let shared = BORDER_WIDTHS[usize::from(bricks.border[*i])]
+                    .min(BORDER_WIDTHS[usize::from(bricks.border[*j])]);
+                let apart = a[2] - shared <= b[0]
+                    || b[2] - shared <= a[0]
+                    || a[3] - shared <= b[1]
+                    || b[3] - shared <= a[1];
                 assert!(
                     apart,
                     "{:?} and {:?} overlap",

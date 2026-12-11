@@ -6,6 +6,15 @@ import { encodeArrows, type ArrowFields } from '../src/board.arrow.js';
 import { allocateBricks, type Bricks } from '../src/board.brick.js';
 import { parseChanges } from '../src/board.change.js';
 import { decodeChunk, encodeChunk } from '../src/board.chunk.js';
+import {
+  type LayoutBox,
+  type LayoutChild,
+  type Placed,
+  placeChildren,
+  readingOrder,
+  slotAt,
+  unpackLayout,
+} from '../src/board.layout.js';
 import { parseTitle } from '../src/board.title.js';
 
 type Row = Record<
@@ -26,7 +35,8 @@ type Row = Record<
   | 'locked'
   | 'imageAverage'
   | 'inside'
-  | 'insideScale',
+  | 'insideScale'
+  | 'layout',
   number
 > & {
   text: string;
@@ -82,6 +92,7 @@ describe('the shared fixtures', () => {
           'imageAverage',
           'inside',
           'insideScale',
+          'layout',
         ] as const) {
           bricks[key][i] = row[key];
         }
@@ -112,6 +123,34 @@ describe('the shared fixtures', () => {
       expect(encodeArrows(fixture.ids, fixture.arrows), fixture.name).toEqual(
         bytesOf(fixture.bytes),
       );
+    }
+  });
+
+  it('places each layout, reads each order and finds each slot as recorded', () => {
+    const layouts = JSON.parse(
+      readFileSync(new URL('../fixtures/layouts.json', import.meta.url), 'utf8'),
+    ) as {
+      places: {
+        name: string;
+        frame: LayoutBox;
+        layout: number;
+        children: LayoutChild[];
+        placed: Placed;
+      }[];
+      orders: { mode: number; boxes: (LayoutBox & { id: number })[]; order: number[] }[];
+      slots: { mode: number; x: number; y: number; children: LayoutBox[]; slot: number }[];
+    };
+
+    for (const { name, frame, layout, children, placed } of layouts.places) {
+      expect(placeChildren(frame, unpackLayout(layout), children), name).toEqual(placed);
+    }
+
+    for (const { mode, boxes, order } of layouts.orders) {
+      expect(readingOrder(mode, boxes)).toEqual(order);
+    }
+
+    for (const { mode, x, y, children, slot } of layouts.slots) {
+      expect(slotAt(mode, children, x, y)).toEqual(slot);
     }
   });
 

@@ -7,6 +7,7 @@ pub mod arrow;
 pub mod brick;
 pub mod change;
 pub mod chunk;
+pub mod layout;
 pub mod numbers;
 pub mod stroke;
 pub mod title;

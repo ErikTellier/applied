@@ -177,7 +177,8 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
              coalesce(image, ''), -- and one before the images is not one
              (SELECT average FROM image WHERE image.hash = brick_change.image),
              coalesce(inside, 0), -- and one before the insides has none
-             coalesce(inside_scale, 1)
+             coalesce(inside_scale, 1),
+             coalesce(layout, 0) -- and one before the layouts has none
              FROM brick_change WHERE seq > ?1 GROUP BY brick_id ORDER BY brick_id",
         )?
         .query_map([baked], |row| {
@@ -214,6 +215,13 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
             {
                 fields.insert("inside".into(), json!(row.get::<_, i64>(23)?));
                 fields.insert("insideScale".into(), json_number(row.get(24)?));
+            }
+
+            // A frame's layout, only when it has one (docs/specs/container-layout.md)
+            if let Some(fields) = brick.as_object_mut()
+                && row.get::<_, i64>(25)? != 0
+            {
+                fields.insert("layout".into(), json!(row.get::<_, i64>(25)?));
             }
 
             // An image's average colour beside it, drawn while its picture loads
@@ -523,8 +531,8 @@ pub fn replace_bricks(
 
     {
         let mut insert = transaction.prepare(
-            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, cell_x, cell_y)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, cell_x, cell_y)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
         )?;
 
         for i in 0..bricks.len() {
@@ -553,6 +561,7 @@ pub fn replace_bricks(
                 (!bricks.image[i].is_empty()).then(|| bricks.image[i].clone()),
                 bricks.inside[i],
                 f64::from(bricks.inside_scale[i]),
+                bricks.layout[i],
                 cell_of(x),
                 cell_of(y),
             ])?;

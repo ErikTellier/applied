@@ -321,6 +321,8 @@ export const MAX_TEXT_LENGTH = 500;
  *   - inside:        a frame's inside's id, 0 for none and for any other shape
  *                    (docs/specs/insides.md)
  *   - insideScale:   its scale, units outside a unit inside; 1 when it has none
+ *   - layout:        a frame's layout, packed (board.layout.ts), 0 for none and for any other
+ *                    shape (docs/specs/container-layout.md)
  *
  * x and y are float64: a brick in an inside lies past INSIDE_ORIGIN, where a float32 no longer
  * holds a 1/32 unit.
@@ -349,6 +351,7 @@ export interface Bricks {
   readonly imageAverage: Uint32Array<ArrayBuffer>;
   readonly inside: Uint32Array<ArrayBuffer>;
   readonly insideScale: Float32Array<ArrayBuffer>;
+  readonly layout: Uint32Array<ArrayBuffer>;
 }
 
 // The points of a brick that is not a stroke, shared
@@ -392,5 +395,6 @@ export function allocateBricks(count: number): Bricks {
     imageAverage: new Uint32Array(count),
     inside: new Uint32Array(count),
     insideScale: new Float32Array(count).fill(1),
+    layout: new Uint32Array(count),
   };
 }

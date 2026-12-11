@@ -38,6 +38,7 @@ const ONE: InspectorState = {
   image: undefined,
   icons: false,
   portal: 0,
+  layout: 0,
 };
 
 function shown(state: ShownInspector = ONE) {
@@ -316,6 +317,7 @@ describe('Inspector of icons (docs/specs/icon-library.md)', () => {
     color: 2,
     icons: true,
     portal: 0,
+    layout: 0,
   };
 
   it('shows its name, "Icon", its colour and Replace icon…, nothing of a box', () => {

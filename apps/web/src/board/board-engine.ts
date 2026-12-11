@@ -23,7 +23,16 @@ import {
   SHAPE_STROKE,
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
+import {
+  DEFAULT_LAYOUT,
+  LAYOUT_COLUMN,
+  LAYOUT_PADDINGS,
+  LAYOUT_ROW,
+  packLayout,
+} from '@applied/contracts/layout';
+import type { BrickFields } from '@applied/contracts/change';
 import { toBase64 } from '@applied/contracts/stroke';
+import { LayoutOverflow } from './layouts.js';
 import { attachControls, type Ink, type KeyInput } from './board-controls.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
 import { iconBrick } from './icon-set.js';
@@ -66,6 +75,8 @@ import {
   duplicateArrows,
   duplicatePairs,
   inspectorEdits,
+  isLayoutProperty,
+  layoutEdits,
   type InspectorProperty,
   type Picked,
 } from './inspector-edits.js';
@@ -97,6 +108,7 @@ import {
 } from './inspector-state.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
 import {
+  copyOf,
   droppedPlace,
   handleCentre,
   quickConnectChanges,
@@ -121,6 +133,11 @@ const SELECTION_MAX_SCALE = 4;
 
 // The room left around the selection by a frame drawn around it, in board units
 const FRAME_AROUND_MARGIN = 40;
+
+// Shift+A's layout (docs/specs/container-layout.md, item 8): gap 8 and padding 16, by their indexes
+// in LAYOUT_GAPS and LAYOUT_PADDINGS
+const WRAP_GAP = 1;
+const WRAP_PADDING = 2;
 // How long Unpack waits for a portal's contents to load (docs/specs/portal-zoom.md, item 9)
 const UNPACK_WAIT_MS = 10_000;
 
@@ -896,6 +913,20 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       arrowCreation.route = Number(value);
     }
 
+    // A frame's layout settings (docs/specs/container-layout.md, item 9), refused with a message
+    // past a layout's bound
+    if (isLayoutProperty(property)) {
+      const changes = layoutEdits(picked(), property, Number(value));
+
+      if (changes.length > 0) {
+        refusing(() => {
+          history.apply(changes);
+        });
+      }
+
+      return;
+    }
+
     // The bricks' properties set the bricks, the arrows' the arrows, the colour both
     const changes: EditChange[] =
       property === 'color'
@@ -1309,6 +1340,91 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     selection.openNew(ref);
   };
 
+  // Shift+A (docs/specs/container-layout.md, item 8): the bricks selected wrapped in a frame
+  // with a layout, padding 16 and gap 8, a column when they spread more down than across and a row
+  // otherwise, laid out as they read; a frame selected alone with no layout given a column. The
+  // frame goes under the frames selected, so they stay its contents
+  const wrapInLayout = (): void => {
+    if (shell.get().tool !== 'select' || selection.busy || selection.locked) {
+      return;
+    }
+
+    const keys = [...selection.selected].filter((key) => !isArrowKey(key));
+    const only = selection.selected.size === 1 ? keys[0] : undefined;
+    const single = only === undefined ? undefined : editor.fieldsOf(only);
+    selection.close();
+
+    if (only !== undefined && single?.shape === SHAPE_FRAME && (single.inside ?? 0) === 0) {
+      if ((single.layout ?? 0) === 0) {
+        refusing(() => {
+          history.apply([
+            { op: 'update', id: target(only), fields: { layout: packLayout(DEFAULT_LAYOUT) } },
+          ]);
+        });
+      }
+
+      return;
+    }
+
+    const rects = keys.flatMap((key) => {
+      const fields = editor.fieldsOf(key);
+      return fields ? [fields] : [];
+    });
+
+    if (rects.length === 0) {
+      return;
+    }
+
+    const minX = Math.min(...rects.map((r) => r.x));
+    const minY = Math.min(...rects.map((r) => r.y));
+    const maxX = Math.max(...rects.map((r) => r.x + r.width));
+    const maxY = Math.max(...rects.map((r) => r.y + r.height));
+    const frames = rects.filter((r) => r.shape === SHAPE_FRAME).map((r) => r.order);
+    const layout = packLayout({
+      ...DEFAULT_LAYOUT,
+      // Several bricks keep the axis they are spread along; one alone starts a column, the
+      // default layout, as a list or a kanban's column does
+      mode: rects.length === 1 || maxY - minY >= maxX - minX ? LAYOUT_COLUMN : LAYOUT_ROW,
+      gap: WRAP_GAP,
+      padding: WRAP_PADDING,
+    });
+    const pad = LAYOUT_PADDINGS[WRAP_PADDING];
+    const ref = nextRef();
+    const frame = {
+      ...newBrick({ x: minX, y: minY }, { x: minX + 1, y: minY + 1 }, true, SHAPE_FRAME),
+      x: minX - pad,
+      y: minY - pad,
+      width: Math.min(Math.max(maxX - minX + 2 * pad, MIN_BRICK_SIDE), MAX_BRICK_SIDE),
+      height: Math.min(Math.max(maxY - minY + 2 * pad, MIN_BRICK_SIDE), MAX_BRICK_SIDE),
+      layout,
+      ...(frames.length > 0 ? { order: Math.max(0, Math.min(...frames) - 1) } : {}),
+    };
+
+    // Its title's editor opened, as for a frame drawn
+    refusing(() => {
+      history.apply([{ op: 'create', ref, brick: frame }]);
+      selection.openNew(ref);
+    });
+  };
+
+  // A change refused for a layout grown past its bound shows why, and changes nothing
+  // (docs/specs/container-layout.md, question 5); any other error goes on
+  const refusing = (run: () => void): void => {
+    try {
+      run();
+    } catch (error) {
+      if (error instanceof LayoutOverflow) {
+        renderer.uploads.notice(error.message);
+        return;
+      }
+
+      throw error;
+    }
+  };
+  selection.refused = (message) => {
+    renderer.uploads.notice(message);
+  };
+
   // Why a portal cannot be unpacked: its contents, with Ctrl+Alt+F's margin, larger than a frame
   // may be (docs/specs/portal-zoom.md, item 9); undefined when it can
   const unpackRefusal = (id: number): string | undefined => {
@@ -1546,6 +1662,48 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     return true;
   };
 
+  // Ctrl+Arrow along a layout's direction (docs/specs/container-layout.md, item 7): a copy of the
+  // brick selected alone, its text empty, added after it (Down, Right) or before it (Up, Left)
+  // in the layout it is a child of, selected and its text opened, one step with the text typed.
+  // Put half a unit past it, the copy reads right after (or before) it, then is laid out
+  const sibling = (key: string, fields: BrickFields, side: number): boolean => {
+    const parent = editor.layoutParentOf(key);
+
+    if (!parent) {
+      return false;
+    }
+
+    const column = parent.mode === LAYOUT_COLUMN;
+    const along = column ? side === SIDE_N || side === SIDE_S : side === SIDE_E || side === SIDE_W;
+
+    if (!along) {
+      return false;
+    }
+
+    const step = side === SIDE_S || side === SIDE_E ? 0.5 : -0.5;
+    const ref = nextRef();
+    const copy = copyOf(fields, fields.x + (column ? 0 : step), fields.y + (column ? step : 0));
+    selection.close();
+    history.begin();
+    editor.adoptInLayout(ref, parent.frame);
+
+    try {
+      history.apply([{ op: 'create', ref, brick: copy }]);
+    } catch (error) {
+      history.end();
+
+      if (error instanceof LayoutOverflow) {
+        renderer.uploads.notice(error.message);
+        return true;
+      }
+
+      throw error;
+    }
+
+    selection.openNew(ref);
+    return true;
+  };
+
   // Ctrl+Arrow: a click on that side's handle of the brick selected alone
   const quickConnectKey = (key: string): boolean => {
     const sides: Record<string, number> = {
@@ -1563,9 +1721,16 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       alone === undefined ||
       !fields ||
       selection.busy ||
-      selection.editing !== undefined ||
-      fields.shape === SHAPE_FRAME
+      selection.editing !== undefined
     ) {
+      return false;
+    }
+
+    if (sibling(alone, fields, side)) {
+      return true;
+    }
+
+    if (fields.shape === SHAPE_FRAME) {
       return false;
     }
 
@@ -1994,7 +2159,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return true;
       }
 
-      return tool === 'select' && selection.key(pressed.key, pressed.shift);
+      return tool === 'select' && selectionKey(pressed);
     }
 
     if (pressed.shift && pressed.code === 'Digit0') {
@@ -2028,6 +2193,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return true;
     }
 
+    // Shift+A: the selection wrapped in a layout (docs/specs/container-layout.md, item 8)
+    if (pressed.shift && (letter === 'a' || pressed.code === 'KeyA') && tool === 'select') {
+      wrapInLayout();
+      return true;
+    }
+
     const chosen = pressed.shift ? undefined : TOOL_KEYS[letter];
 
     if (chosen && !creation.busy && !arrowCreation.busy && !selection.busy && !pencil.busy) {
@@ -2055,7 +2226,16 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return true;
     }
 
-    return selection.key(pressed.key, pressed.shift);
+    return selectionKey(pressed);
+  };
+
+  // A key the selection takes, a change refused past a layout's bound shown as such
+  const selectionKey = (pressed: KeyInput): boolean => {
+    let taken = true;
+    refusing(() => {
+      taken = selection.key(pressed.key, pressed.shift);
+    });
+    return taken;
   };
 
   const zoomTo = (scale: number): void => {
@@ -2168,7 +2348,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       } else if (drawsArrows(shell.get().tool)) {
         arrowCreation.move(input(point, shift));
       } else {
-        selection.move(input(point, shift, alt));
+        refusing(() => {
+          selection.move(input(point, shift, alt));
+        });
       }
     },
     release: (point, shift) => {
@@ -2179,7 +2361,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       } else if (drawsArrows(shell.get().tool)) {
         createArrow(input(point, shift));
       } else {
-        selection.release(input(point, shift));
+        refusing(() => {
+          selection.release(input(point, shift));
+        });
       }
     },
     doubleClick: (point) => {
