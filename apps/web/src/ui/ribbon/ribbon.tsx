@@ -213,6 +213,7 @@ export function Ribbon({
  *   - tool:         the active tool, its button pressed
  *   - library:      whether the icon library is open, its button pressed
  *   - hasSelection: whether something is selected (the buttons that need one disabled otherwise)
+ *   - desktop:      whether the desktop app is there (the project's buttons disabled otherwise)
  *   - onTool:       a tool's button pressed; onAction: another's
  *
  * Returns: the tab's buttons, a divider between two groups
@@ -222,6 +223,7 @@ export function CommandItems({
   tool,
   library,
   hasSelection,
+  desktop = false,
   onTool,
   onAction,
 }: {
@@ -229,6 +231,7 @@ export function CommandItems({
   tool: Tool;
   library: boolean;
   hasSelection: boolean;
+  desktop?: boolean;
   onTool: (tool: Tool) => void;
   onAction: (action: RibbonAction) => void;
 }): ReactElement {
@@ -248,7 +251,10 @@ export function CommandItems({
                     ? library
                     : undefined
               }
-              disabled={command.needs === 'selection' && !hasSelection}
+              disabled={
+                (command.needs === 'selection' && !hasSelection) ||
+                (command.needs === 'desktop' && !desktop)
+              }
               onPress={() => {
                 if (command.tool !== undefined) {
                   onTool(command.tool);
@@ -283,7 +289,13 @@ function CommandButton({
       type="button"
       className={command.text === undefined ? 'ribbon-button' : 'ribbon-button ribbon-labelled'}
       aria-label={command.label}
-      title={disabled ? `${command.label}: select something first` : command.label}
+      title={
+        disabled
+          ? command.needs === 'desktop'
+            ? `${command.label}: in the desktop app`
+            : `${command.label}: select something first`
+          : command.label
+      }
       aria-pressed={pressed}
       aria-disabled={disabled ? true : undefined}
       // A press on it is not outside the library, which it opens and closes itself

@@ -354,6 +354,8 @@ export interface NotebookActions {
   arrange: (order: NotebookOrder) => void;
   /** Page card: a card of a page (or of a new page) at the view's centre. */
   addCard: (id: number | 'new') => void;
+  /** A search's result: its page opened, and the view flown to the box found on it, if any. */
+  find: (id: number, box?: { x: number; y: number; width: number; height: number }) => void;
 }
 
 /**
@@ -1060,6 +1062,22 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     openPage,
     addCard: (id) => {
       addCard(id);
+    },
+    find: (id, box) => {
+      openPage(id);
+
+      if (page.id === id && box) {
+        fly(
+          fitRect(
+            { minX: box.x, minY: box.y, maxX: box.x + box.width, maxY: box.y + box.height },
+            renderer.viewport,
+            SELECTION_MARGIN_PX,
+            SELECTION_MAX_SCALE,
+          ),
+        );
+      }
+
+      focusBoard();
     },
     back: () => {
       if (depth > 0) {

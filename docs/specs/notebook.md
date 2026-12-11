@@ -330,3 +330,34 @@ come later without changing the shell.
   frame (the first section's), their frames their cards (`pages_for_cards`).
 - **Kept as it was:** a page reached through a card is tinted with the card's fill, as an inside
   was.
+
+### Step 4, the project file (2026-12-11)
+
+- **The window reaches the app through HTTP only**, as before: the desktop app gives its server a
+  `Desktop` (`project.rs`), and `GET /v1/project` (whether the app is there, its recent projects)
+  and `POST /v1/project/{new,open,copy,recent}` hand it the commands, answered at once (202). The
+  app shows Tauri's dialogs (`tauri-plugin-dialog`) on a thread of its own; another project gets a
+  server of its own, the window is pointed at it, then the old server is stopped. Without the app
+  (the development server, the e2e, the bench) the routes answer 404 and the front shows the
+  commands disabled ("in the desktop app") and no project menu.
+- **Commands:** the File tab (New, Open, Save a copy) and the menu beside the project's name in
+  the title bar (the same, and the recent projects). New asks where to save; its name is the
+  file's. Save a copy writes a whole file with `VACUUM INTO`, never over the project open.
+- **Recent projects:** the last ten, in `%APPDATA%\applied\recent.json`. At start the app opens the
+  last one still there, else makes `Documents\Applied\My notebook.applied`. A recent project no
+  longer there is said so and forgotten. `APPLIED_BOARD` (the bench) remembers nothing.
+- **No `project` table:** the board's title stays the project's name (as in step 2). A file of
+  another program (tables, but not the migrations' table) is refused untouched: "This file is not
+  an Applied project." The old `%APPDATA%\applied\board.sqlite` is left where it is, unread.
+- **Stopping a server lets go of its file:** the baker's task ends when its app is dropped, so the
+  app can open another project (and the file can be moved) once the old server stops.
+- **Search:** `GET /v1/search?q=`: the pages whose title holds the words and the bricks whose text
+  does (20 of each, the case of Latin letters ignored, `%` and `_` taken as themselves), each brick
+  with the page of its region. The box in the title bar's middle searches 120 ms after the last
+  key; a page picked opens, a brick picked opens its page and the view flies to it.
+- **Title bar above the ribbon** (`z-index` 3), so the search's results and the project's menu
+  open over it.
+- **Not verified here:** the desktop app's dialogs and the switch between projects. WebView2's
+  debugging port does not answer on this machine (the bench's desktop scenario fails the same way),
+  so the window could not be driven. The first start was checked: the first project and
+  `recent.json` are made.

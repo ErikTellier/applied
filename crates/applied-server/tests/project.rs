@@ -1,0 +1,197 @@
+// The project's commands and the search (docs/specs/notebook.md, step 4): without the desktop app
+// the commands answer 404 and the project says so; with it, each is handed to the app at once,
+// a recent one with its file; a file of another program is refused untouched; the search finds
+// pages by title and bricks by text, each brick with its page.
+
+mod common;
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use applied_contracts::brick::inside_origin;
+use applied_server::http::App;
+use applied_server::project::{Desktop, ProjectAction, RecentProject};
+use axum::http::StatusCode;
+use common::{TempBoard, describe, get, post_changes, send_json, serve, serve_with};
+use serde_json::json;
+
+// A desktop app that keeps what it is asked
+#[derive(Default)]
+struct Asked(Mutex<Vec<ProjectAction>>);
+
+impl Desktop for Asked {
+    fn recent(&self) -> Vec<RecentProject> {
+        vec![RecentProject {
+            path: PathBuf::from("C:/Projects/Bike frame.applied"),
+            name: "Bike frame".into(),
+        }]
+    }
+
+    fn act(&self, action: ProjectAction) {
+        if let Ok(mut asked) = self.0.lock() {
+            asked.push(action);
+        }
+    }
+}
+
+#[test]
+fn without_the_desktop_app_the_project_s_commands_are_not_there() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let project = get(&app, "/v1/project", &[]).await;
+        assert_eq!(project.json(), json!({ "desktop": false, "recent": [] }));
+        let refused = send_json(&app, "POST", "/v1/project/open", &json!({})).await;
+        assert_eq!(refused.status, StatusCode::NOT_FOUND);
+    });
+}
+
+#[test]
+fn hands_each_command_to_the_desktop_app() {
+    let board = TempBoard::new();
+    let asked = Arc::new(Asked::default());
+    let desktop: Arc<dyn Desktop> = asked.clone();
+
+    serve_with(&board, Some(desktop), async |app| {
+        let project = get(&app, "/v1/project", &[]).await.json();
+        assert_eq!(project["desktop"], json!(true));
+        assert_eq!(project["recent"][0]["name"], json!("Bike frame"));
+
+        for (name, body) in [
+            ("new", json!({})),
+            ("open", json!({})),
+            ("copy", json!({})),
+            (
+                "recent",
+                json!({ "path": "C:/Projects/Bike frame.applied" }),
+            ),
+        ] {
+            let answer = send_json(&app, "POST", &format!("/v1/project/{name}"), &body).await;
+            assert_eq!(answer.status, StatusCode::ACCEPTED, "{name}");
+        }
+
+        let unknown = send_json(&app, "POST", "/v1/project/burn", &json!({})).await;
+        assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    });
+
+    assert_eq!(
+        *asked.0.lock().expect("asked"),
+        vec![
+            ProjectAction::New,
+            ProjectAction::Open,
+            ProjectAction::SaveCopy,
+            ProjectAction::Recent(PathBuf::from("C:/Projects/Bike frame.applied")),
+        ]
+    );
+}
+
+#[test]
+fn refuses_another_program_s_database_untouched() {
+    let board = TempBoard::new();
+    {
+        let connection = rusqlite::Connection::open(&board.path).expect("a file");
+        connection
+            .execute_batch("CREATE TABLE invoices (id INTEGER); INSERT INTO invoices VALUES (1);")
+            .expect("a table");
+    }
+
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let opened = runtime.block_on(async { App::open(&board.path).map(|_| ()) });
+    assert_eq!(
+        opened.map_err(|error| error.to_string()),
+        Err("This file is not an Applied project.".to_owned())
+    );
+    let tables: i64 = rusqlite::Connection::open(&board.path)
+        .expect("the file")
+        .query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))
+        .expect("its tables");
+    assert_eq!(tables, 1);
+}
+
+#[test]
+fn finds_pages_by_title_and_bricks_by_text_with_their_page() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = send_json(
+            &app,
+            "POST",
+            "/v1/pages",
+            &json!({ "section": 1, "title": "Welds and joints" }),
+        )
+        .await
+        .json();
+        let region = page["region"].as_i64().unwrap_or(0) as u32;
+        let (x, y) = inside_origin(region);
+        let version = describe(&app).await["version"].to_string();
+        let mut far = common::plain(0, 0);
+        far["x"] = json!(x + 100.0);
+        far["y"] = json!(y + 50.0);
+        far["text"] = json!("TIG weld, 2 mm");
+        let mut near = common::plain(10, 10);
+        near["text"] = json!("Weld order");
+        let saved = post_changes(
+            &app,
+            &version,
+            json!([
+                { "op": "create", "ref": "far", "brick": far },
+                { "op": "create", "ref": "near", "brick": near },
+            ]),
+        )
+        .await;
+        assert_eq!(saved.status, StatusCode::OK);
+
+        let found = get(&app, "/v1/search?q=weld", &[]).await.json();
+        assert_eq!(
+            found["pages"],
+            json!([{ "id": page["id"], "title": "Welds and joints" }])
+        );
+        let bricks = found["bricks"].as_array().expect("bricks");
+        assert_eq!(bricks.len(), 2);
+        let far = bricks
+            .iter()
+            .find(|brick| brick["text"] == json!("TIG weld, 2 mm"));
+        assert_eq!(
+            far.map(|brick| brick["page"].clone()),
+            Some(page["id"].clone())
+        );
+        let near = bricks
+            .iter()
+            .find(|brick| brick["text"] == json!("Weld order"));
+        assert_eq!(near.map(|brick| brick["page"].clone()), Some(json!(1)));
+
+        // A wildcard is a character like any other
+        let none = get(&app, "/v1/search?q=%25", &[]).await.json();
+        assert_eq!(none, json!({ "pages": [], "bricks": [] }));
+    });
+}
+
+#[test]
+fn lets_go_of_its_file_once_its_app_is_dropped() {
+    let board = TempBoard::new();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("runtime");
+
+    runtime.block_on(async {
+        let app = App::open(&board.path).expect("App::open");
+        drop(app);
+        // The baker's task ends after its bake under way, its connections closed
+        let moved = board.path.with_extension("moved");
+        let mut renamed = false;
+
+        for _ in 0..50 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+            if std::fs::rename(&board.path, &moved).is_ok() {
+                renamed = true;
+                std::fs::rename(&moved, &board.path).expect("moved back");
+                break;
+            }
+        }
+
+        assert!(renamed, "the file is still held");
+    });
+}

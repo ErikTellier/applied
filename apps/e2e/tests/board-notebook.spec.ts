@@ -7,9 +7,11 @@
 // - a page deleted from its menu, then Ctrl+Z gives it back with its bricks; a section deleted
 //   after its confirmation, then given back the same way;
 // - Back (its button, Alt+Left, the browser's) returns to the page left, where the view was, and
-//   Forward goes again.
+//   Forward goes again;
+// - the search (step 4) finds a brick's text on another page, opens that page and flies to it;
+//   the File tab's project commands are disabled outside the desktop app.
 // Each test puts the notebook back as it found it: one section, one page.
-import { INSIDE_ORIGIN, insideAt } from '@applied/contracts/brick';
+import { INSIDE_ORIGIN, insideAt, insideOrigin } from '@applied/contracts/brick';
 import { DEFAULT_PAGE_TITLE, DEFAULT_SECTION_NAME } from '@applied/contracts/title';
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
@@ -238,4 +240,66 @@ test('goes Back to the page left, where its view was, and Forward again', async 
   await page.goBack();
   await expect(page).not.toHaveURL(added);
   await expect(zoom).toHaveAttribute('aria-label', zoomed ?? '');
+});
+
+test('finds a text on another page, opens it and flies to it; File offers nothing in a browser', async ({
+  page,
+}) => {
+  // A page made through the API, a note on it
+  const made = (await (
+    await fetch(`${E2E.apiUrl}/v1/pages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ section: 1, title: 'Welds' }),
+    })
+  ).json()) as { id: number; region: number };
+  const origin = insideOrigin(made.region);
+  const board = (await (await fetch(`${E2E.apiUrl}/v1/board`)).json()) as { version: number };
+  const saved = await fetch(`${E2E.apiUrl}/v1/board/${String(board.version)}/changes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      changes: [
+        {
+          op: 'create',
+          ref: 'note',
+          brick: {
+            x: origin.x + 400,
+            y: origin.y + 300,
+            width: 200,
+            height: 80,
+            fill: 3,
+            border: 1,
+            dashed: false,
+            text: 'TIG weld, 2 mm',
+            textSize: 1,
+            shape: 0,
+            handSized: false,
+            color: 0,
+            align: 0,
+            points: '',
+          },
+        },
+      ],
+    }),
+  });
+  expect(saved.status).toBe(200);
+
+  await page.goto('/');
+  const search = page.getByRole('combobox', { name: 'Search' });
+  await search.click();
+  await search.fill('tig weld');
+  const result = page.getByRole('option', { name: /TIG weld, 2 mm/ });
+  await expect(result).toContainText('Welds');
+  await result.click();
+  await expect(page).toHaveURL(new RegExp(`[?&]page=${String(made.id)}`));
+  await expect(heading(page)).toHaveText('Welds');
+
+  // Outside the desktop app, the project's commands are there but disabled
+  await page.getByRole('tab', { name: 'File' }).click();
+  await expect(page.getByRole('button', { name: 'Open project' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  await expect(page.getByRole('button', { name: 'Project menu' })).toHaveCount(0);
 });

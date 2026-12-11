@@ -270,3 +270,35 @@ export const DiagramIcon = (): ReactElement => (
     <path d="M3 7.5h14M6 10.5h3v3H6zM11 10.5h3v3h-3z" />
   </Icon>
 );
+
+// A sheet with a fold and a plus: New project (docs/specs/notebook.md, step 4)
+export const NewProjectIcon = (): ReactElement => (
+  <Icon>
+    <path d="M5 2.5h6.5L15 6v11.5H5z" />
+    <path d="M11.5 2.5V6H15M10 9v6M7 12h6" />
+  </Icon>
+);
+
+// An open folder: Open project
+export const OpenProjectIcon = (): ReactElement => (
+  <Icon>
+    <path d="M2.5 15.5v-10h5l1.5 2h7v2" />
+    <path d="M2.5 15.5l2.5-6h12.5l-2.5 6z" />
+  </Icon>
+);
+
+// Two sheets: Save a copy
+export const SaveCopyIcon = (): ReactElement => (
+  <Icon>
+    <path d="M7 5.5h8.5v12H7z" />
+    <path d="M4.5 14.5v-12H13" />
+  </Icon>
+);
+
+// A magnifier: the search
+export const SearchIcon = (): ReactElement => (
+  <Icon size={16}>
+    <circle cx="8.5" cy="8.5" r="5" />
+    <path d="M12.5 12.5l4.5 4.5" />
+  </Icon>
+);

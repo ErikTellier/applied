@@ -15,6 +15,7 @@ pub mod lettering;
 pub mod notebook;
 pub mod palette;
 pub mod png;
+pub mod project;
 pub mod raster;
 pub mod rebake;
 pub mod seed;

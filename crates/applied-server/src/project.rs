@@ -1,0 +1,201 @@
+// The project a server holds (docs/specs/notebook.md, Key functionality 1, step 4): one file, its
+// name (the board's title), and, in the desktop app, what the window asks of the app: a new
+// project, another opened, one of the recent ones, a copy saved. The window reaches the app
+// through HTTP only (docs/specs/tauri-rust-sqlite.md): the app gives the server a `Desktop`, and
+// the routes below hand it the action, answered at once; the app shows its dialogs and, for
+// another project, starts another server and reloads the window. A server without one (the
+// development server, the tests, the bench) answers 404, and the front hides the commands.
+// The search (use case 8) is here too: pages by title, bricks by text, in the whole project.
+
+use std::path::{Path, PathBuf};
+
+use applied_contracts::brick::inside_at;
+use rusqlite::{Connection, params};
+use serde_json::{Value, json};
+
+use crate::db::DbError;
+
+/// ProjectAction
+///
+/// Usage:  what the window asks the desktop app: a new project (where, asked by the app), another
+/// opened, a recent one by its file, a copy of this one saved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProjectAction {
+    New,
+    Open,
+    Recent(PathBuf),
+    SaveCopy,
+}
+
+/// RecentProject
+///
+/// Usage:  a project opened lately: its file, and its name as the file names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecentProject {
+    pub path: PathBuf,
+    pub name: String,
+}
+
+/// Desktop
+///
+/// Usage:  the app around a server: its recent projects, and what it does for the window. `act`
+/// returns at once; its work (a dialog, another server) runs on the app's own threads, since it
+/// may stop the server answering.
+pub trait Desktop: Send + Sync {
+    fn recent(&self) -> Vec<RecentProject>;
+    fn act(&self, action: ProjectAction);
+}
+
+/// project_name
+///
+/// Args:    path: a project's file
+/// Returns: its name as the file says it: the file's name without `.applied`
+pub fn project_name(path: &Path) -> String {
+    path.file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// check_project_file
+///
+/// Args:    path: a file about to be opened as a project
+/// Returns: Ok when it is a project's (or new, or empty); an error saying so for any other
+///          SQLite file, which is never migrated, and for a file that is no database at all
+/// Purpose: File › Open may be pointed at anything; nothing but a project is ever written
+pub fn check_project_file(path: &Path) -> Result<(), DbError> {
+    let size = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+
+    if size == 0 {
+        return Ok(());
+    }
+
+    let refused = || -> DbError { "This file is not an Applied project.".into() };
+    let connection = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|_| refused())?;
+    let tables: Vec<String> = connection
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .and_then(|mut statement| {
+            statement
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()
+        })
+        .map_err(|_| refused())?;
+
+    if tables.is_empty() || tables.iter().any(|table| table == "schema_migrations") {
+        Ok(())
+    } else {
+        Err(refused())
+    }
+}
+
+/// action_named
+///
+/// Args:    name: the route's last part; body: its JSON (a recent project's `path`)
+/// Returns: the action, None for a name the API does not know or a recent one with no path
+pub fn action_named(name: &str, body: &Value) -> Option<ProjectAction> {
+    match name {
+        "new" => Some(ProjectAction::New),
+        "open" => Some(ProjectAction::Open),
+        "copy" => Some(ProjectAction::SaveCopy),
+        "recent" => body
+            .get("path")
+            .and_then(Value::as_str)
+            .filter(|path| !path.is_empty())
+            .map(|path| ProjectAction::Recent(PathBuf::from(path))),
+        _ => None,
+    }
+}
+
+/// project_json
+///
+/// Args:    desktop: the app's, if any
+/// Returns: what the window shows of the project's commands: whether the app is there, its
+///          recent projects
+pub fn project_json(desktop: Option<&dyn Desktop>) -> Value {
+    match desktop {
+        None => json!({ "desktop": false, "recent": [] }),
+        Some(desktop) => json!({
+            "desktop": true,
+            "recent": desktop
+                .recent()
+                .iter()
+                .map(|project| json!({
+                    "path": project.path.to_string_lossy(),
+                    "name": project.name,
+                }))
+                .collect::<Vec<_>>(),
+        }),
+    }
+}
+
+/// The most results of each kind a search answers.
+pub const SEARCH_LIMIT: usize = 20;
+
+/// search
+///
+/// Args:    connection; query: the words typed
+/// Returns: `{ pages: [{ id, title }], bricks: [{ id, text, x, y, width, height, page }] }`: the
+///          pages whose title holds the query, and the bricks whose text does, each with the page
+///          its region is (a brick of no page left out), SEARCH_LIMIT of each at most; the case
+///          of Latin letters ignored
+pub fn search(connection: &Connection, query: &str) -> Result<Value, DbError> {
+    let query = query.trim();
+
+    if query.is_empty() {
+        return Ok(json!({ "pages": [], "bricks": [] }));
+    }
+
+    let pattern = format!(
+        "%{}%",
+        query
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_")
+    );
+    let pages: Vec<Value> = connection
+        .prepare(
+            "SELECT id, title FROM page WHERE title LIKE ?1 ESCAPE '\\'
+             ORDER BY section, ord LIMIT ?2",
+        )?
+        .query_map(params![pattern, SEARCH_LIMIT as i64], |row| {
+            Ok(json!({ "id": row.get::<_, i64>(0)?, "title": row.get::<_, String>(1)? }))
+        })?
+        .collect::<Result<_, _>>()?;
+    let regions: Vec<(i64, i64)> = connection
+        .prepare("SELECT region, id FROM page ORDER BY section, ord")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let page_of = |region: i64| {
+        regions
+            .iter()
+            .find(|(candidate, _)| *candidate == region)
+            .map(|(_, id)| *id)
+    };
+    let mut bricks = Vec::new();
+    let mut statement = connection.prepare(
+        "SELECT id, text, x, y, width, height FROM brick WHERE text LIKE ?1 ESCAPE '\\' ORDER BY id",
+    )?;
+    let mut rows = statement.query([&pattern])?;
+
+    while let Some(row) = rows.next()? {
+        let (x, y): (f64, f64) = (row.get(2)?, row.get(3)?);
+        let Some(page) = page_of(i64::from(inside_at(x, y))) else {
+            continue;
+        };
+        bricks.push(json!({
+            "id": row.get::<_, i64>(0)?,
+            "text": row.get::<_, String>(1)?,
+            "x": x,
+            "y": y,
+            "width": row.get::<_, f64>(4)?,
+            "height": row.get::<_, f64>(5)?,
+            "page": page,
+        }));
+
+        if bricks.len() >= SEARCH_LIMIT {
+            break;
+        }
+    }
+
+    Ok(json!({ "pages": pages, "bricks": bricks }))
+}

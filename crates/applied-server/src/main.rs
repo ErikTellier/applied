@@ -101,6 +101,7 @@ fn serve(options: HashMap<String, String>) -> Result<(), DbError> {
             port,
             front,
             token: None,
+            desktop: None,
         })
         .await?;
         println!(

@@ -16,6 +16,13 @@ import {
 import { fetchDescription, type BoardDescription } from '../api/client.js';
 import { IconLibrary } from '../ui/icon-library.js';
 import { PageCardMenu } from '../ui/page-card-menu.js';
+import { SearchBox } from '../ui/search-box.js';
+import {
+  fetchProject,
+  projectCommand,
+  type ProjectCommand,
+  type ProjectInfo,
+} from '../api/project.js';
 import { Inspector, selectionTab } from '../ui/inspector.js';
 import { NotebookLists } from '../ui/notebook-lists.js';
 import { PageHeader } from '../ui/page-header.js';
@@ -35,10 +42,14 @@ import { StatsOverlay } from './stats-overlay.js';
  * Fields:
  *   - loadBoard:  the board's description (GET /v1/board), null when empty
  *   - startBoard: the engine drawing the board in a host element; it fails without WebGL 2
+ *   - loadProject: the project's commands the desktop app offers (GET /v1/project)
+ *   - sendCommand: one handed to the app
  */
 export interface BoardPageDependencies {
   loadBoard: (signal: AbortSignal) => Promise<BoardDescription | null>;
   startBoard: (host: HTMLElement, board: BoardDescription) => Promise<BoardEngine>;
+  loadProject?: () => Promise<ProjectInfo>;
+  sendCommand?: (command: ProjectCommand, path?: string) => Promise<void>;
 }
 
 // The page's state: what it shows
@@ -52,6 +63,8 @@ type PageState =
 const defaultDependencies: BoardPageDependencies = {
   loadBoard: fetchDescription,
   startBoard,
+  loadProject: fetchProject,
+  sendCommand: projectCommand,
 };
 
 /**
@@ -128,7 +141,7 @@ export function BoardPage({
   const engine = state.kind === 'ready' ? state.engine : undefined;
 
   return (
-    <Shell engine={engine} host={host}>
+    <Shell engine={engine} host={host} dependencies={dependencies}>
       {state.kind === 'empty' && (
         <Message title="No board">
           The server describes none: restart it, it creates an empty one, or fill it with{' '}
@@ -182,10 +195,12 @@ function useInspector(engine: BoardEngine | undefined): ShownInspector | null {
 function Shell({
   engine,
   host,
+  dependencies,
   children,
 }: {
   engine: BoardEngine | undefined;
   host: RefObject<HTMLDivElement | null>;
+  dependencies: BoardPageDependencies;
   children: ReactNode;
 }): ReactElement {
   const shell = useShell(engine);
@@ -198,6 +213,26 @@ function Shell({
   const [listsHidden, setListsHidden] = useState(false);
   // The Page card menu open (docs/specs/notebook.md, item 4)
   const [cardMenu, setCardMenu] = useState(false);
+  // What the desktop app offers of the project (docs/specs/notebook.md, step 4)
+  const [project, setProject] = useState<ProjectInfo | undefined>(undefined);
+  const { loadProject, sendCommand } = dependencies;
+
+  useEffect(() => {
+    let current = true;
+    void loadProject?.().then((info) => {
+      if (current) {
+        setProject(info);
+      }
+    });
+
+    return () => {
+      current = false;
+    };
+  }, [loadProject]);
+
+  const command = (name: ProjectCommand, path?: string): void => {
+    void sendCommand?.(name, path).catch(() => undefined);
+  };
   const page = shell?.notebook.pages.find((candidate) => candidate.id === shell.page);
   const hidden = shell?.uiHidden ?? false;
   const contextual = inspector ? selectionTab(inspector) : undefined;
@@ -288,6 +323,15 @@ function Shell({
 
         engine.closeLibrary();
         break;
+      case 'newProject':
+        command('new');
+        return;
+      case 'openProject':
+        command('open');
+        return;
+      case 'saveCopy':
+        command('copy');
+        return;
       case 'moveToPage':
         engine.portalAction('make');
         break;
@@ -325,6 +369,21 @@ function Shell({
           save={shell?.save ?? 'saved'}
           ready={shell !== undefined}
           onRename={engine?.rename}
+          desktop={project}
+          onCommand={command}
+          search={
+            engine &&
+            shell && (
+              <SearchBox
+                pageTitle={(id) =>
+                  shell.notebook.pages.find((candidate) => candidate.id === id)?.title ?? ''
+                }
+                onPick={(pick) => {
+                  engine.notebook.find(pick.page, pick.box);
+                }}
+              />
+            )
+          }
         />
       )}
       {!hidden && (
@@ -398,6 +457,7 @@ function Shell({
               tool={shell.tool}
               library={shell.library !== 'closed'}
               hasSelection={shell.hasSelection}
+              desktop={project?.desktop ?? false}
               onTool={(tool) => {
                 engine.closeLibrary();
                 engine.setTool(tool);

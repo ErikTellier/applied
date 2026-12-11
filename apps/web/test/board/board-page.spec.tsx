@@ -145,6 +145,7 @@ function fakeEngine(): BoardEngine {
     notebook: {
       openPage: vi.fn(),
       addCard: vi.fn(),
+      find: vi.fn(),
       back: vi.fn(),
       forward: vi.fn(),
       addSection: vi.fn(),

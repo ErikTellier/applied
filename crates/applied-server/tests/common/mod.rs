@@ -105,6 +105,18 @@ impl Drop for TempBoard {
 /// ends on its own, lets go of its connections (a `#[tokio::test]` would keep them open until
 /// after the test's body, where the file could not be removed)
 pub fn serve(board: &TempBoard, test: impl AsyncFnOnce(Arc<App>)) {
+    serve_with(board, None, test);
+}
+
+/// serve_with
+///
+/// Args:    board: the file; desktop: the app around the server, if any; test: as `serve`
+/// Returns: as `serve`
+pub fn serve_with(
+    board: &TempBoard,
+    desktop: Option<Arc<dyn applied_server::project::Desktop>>,
+    test: impl AsyncFnOnce(Arc<App>),
+) {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -112,7 +124,7 @@ pub fn serve(board: &TempBoard, test: impl AsyncFnOnce(Arc<App>)) {
         .expect("runtime");
 
     runtime.block_on(async {
-        let app = App::open(&board.path).expect("App::open");
+        let app = App::open_with(&board.path, desktop).expect("App::open");
         test(app).await;
     });
     drop(runtime);

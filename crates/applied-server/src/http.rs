@@ -5,6 +5,7 @@
 // tokio's blocking threads, each kind on its own connection: one writer (batches, title), one
 // reader for the requests (a read never waits for a write, WAL), and the baker's own.
 
+use crate::project::{Desktop, action_named, check_project_file, project_json, search};
 use std::io::Read;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -52,6 +53,8 @@ pub struct App {
     // most recent last: SHARP_KEPT at most
     sharp: Mutex<Vec<SharpThumb>>,
     pub baker: Baker,
+    // The desktop app around the server, if any (docs/specs/notebook.md, step 4)
+    desktop: Option<Arc<dyn Desktop>>,
 }
 
 // A sharp thumbnail painted: its inside and revision, its PNG
@@ -67,6 +70,15 @@ impl App {
     /// Returns: the app on it, the file migrated and holding a board, its baker started (a bake
     ///          at once, for what the last run left unbaked); must run inside tokio
     pub fn open(path: &Path) -> Result<Arc<App>, DbError> {
+        Self::open_with(path, None)
+    }
+
+    /// open_with
+    ///
+    /// Args:    path: the project's file; desktop: the app around the server, if any
+    /// Returns: as `open`; refused, untouched, when the file is another program's database
+    pub fn open_with(path: &Path, desktop: Option<Arc<dyn Desktop>>) -> Result<Arc<App>, DbError> {
+        check_project_file(path)?;
         let mut writer = open(path)?;
         migrate(&mut writer)?;
         ensure_board(&mut writer)?;
@@ -80,6 +92,7 @@ impl App {
             assets: Mutex::new(AssetCache::default()),
             sharp: Mutex::new(Vec::new()),
             baker,
+            desktop,
         }))
     }
 }
@@ -115,6 +128,9 @@ pub fn api_routes() -> Router<Arc<App>> {
         .route("/v1/pages", post(page_create))
         .route("/v1/pages/{id}", patch(page_update).delete(page_delete))
         .route("/v1/notebook/order", put(order))
+        .route("/v1/project", get(project))
+        .route("/v1/project/{action}", post(project_action))
+        .route("/v1/search", get(find))
         .route("/v1/board/{version}/changes", post(change))
         .route("/v1/board/{version}/chunks/{cx}/{cy}/{rev}", get(chunk))
         .route("/v1/board/{version}/arrows/{rev}", get(arrows))
@@ -306,6 +322,54 @@ async fn change(
     Ok(json_response(
         StatusCode::OK,
         serde_json::to_vec(&json!({ "seq": saved.seq, "ids": ids })).unwrap_or_default(),
+    ))
+}
+
+// The project's commands the window may show (docs/specs/notebook.md, step 4)
+async fn project(State(app): State<Arc<App>>) -> Answer {
+    Ok(json_response(
+        StatusCode::OK,
+        serde_json::to_vec(&project_json(app.desktop.as_deref())).unwrap_or_default(),
+    ))
+}
+
+// A project's command handed to the desktop app, answered at once (202): what it does next (a
+// dialog, another server) is its own. 404 without the app or for an action it does not know
+async fn project_action(
+    State(app): State<Arc<App>>,
+    axum::extract::Path(name): axum::extract::Path<String>,
+    body: Bytes,
+) -> Answer {
+    let Some(desktop) = app.desktop.clone() else {
+        return Err(HttpError::new(
+            404,
+            "Projects are opened in the desktop app.",
+        ));
+    };
+    let body = if body.is_empty() {
+        Value::Null
+    } else {
+        json_body(&body)?
+    };
+    let Some(action) = action_named(&name, &body) else {
+        return Err(HttpError::new(404, "No such project command."));
+    };
+    desktop.act(action);
+
+    Ok(json_response(StatusCode::ACCEPTED, b"{}".to_vec()))
+}
+
+// The search (docs/specs/notebook.md, use case 8): `?q=`
+async fn find(
+    State(app): State<Arc<App>>,
+    axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Answer {
+    let words = query.get("q").cloned().unwrap_or_default();
+    let found = blocking(move || search(&*lock(&app.reader)?, &words)).await?;
+
+    Ok(json_response(
+        StatusCode::OK,
+        serde_json::to_vec(&found).unwrap_or_default(),
     ))
 }
 

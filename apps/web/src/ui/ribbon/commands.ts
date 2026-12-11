@@ -16,10 +16,13 @@ import {
   HideIcon,
   IconsIcon,
   LineIcon,
+  NewProjectIcon,
   NoteIcon,
+  OpenProjectIcon,
   PencilIcon,
   RectangleIcon,
   RedoIcon,
+  SaveCopyIcon,
   SelectIcon,
   TextIcon,
   UndoIcon,
@@ -36,10 +39,10 @@ export const SOON = 'Coming soon';
  *
  * Usage:  a fixed tab of the ribbon, by its name as shown.
  */
-export type RibbonTab = 'Home' | 'Insert' | 'Draw' | 'View';
+export type RibbonTab = 'File' | 'Home' | 'Insert' | 'Draw' | 'View';
 
-/** The fixed tabs, in their order. */
-export const RIBBON_TABS: readonly RibbonTab[] = ['Home', 'Insert', 'Draw', 'View'];
+/** The fixed tabs, in their order; Home is shown at the start (docs/specs/notebook.md, decision 4). */
+export const RIBBON_TABS: readonly RibbonTab[] = ['File', 'Home', 'Insert', 'Draw', 'View'];
 
 /**
  * RibbonAction
@@ -50,6 +53,9 @@ export type RibbonAction =
   | 'undo'
   | 'redo'
   | 'library'
+  | 'newProject'
+  | 'openProject'
+  | 'saveCopy'
   | 'moveToPage'
   | 'pageCard'
   | 'zoomOut'
@@ -71,7 +77,8 @@ export type RibbonAction =
  *   - icon:     its icon
  *   - tool:     the tool it chooses, pressed while active; or
  *   - action:   what it runs
- *   - needs:    'selection' when it does nothing without one (shown disabled)
+ *   - needs:    'selection' when it does nothing without one, 'desktop' when only the desktop app
+ *               runs it (shown disabled otherwise)
  */
 export interface RibbonCommand {
   id: string;
@@ -82,7 +89,7 @@ export interface RibbonCommand {
   icon: () => ReactElement;
   tool?: Tool;
   action?: RibbonAction;
-  needs?: 'selection';
+  needs?: 'selection' | 'desktop';
 }
 
 // A tool's button, its keys in its name as the tool bar had them
@@ -106,6 +113,19 @@ const action = (
 
 /** Every fixed tab's buttons, in the order they show. */
 export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
+  action('File', 'Project', 'newProject', 'New project', NewProjectIcon, {
+    text: 'New',
+    needs: 'desktop',
+  }),
+  action('File', 'Project', 'openProject', 'Open project', OpenProjectIcon, {
+    text: 'Open',
+    needs: 'desktop',
+  }),
+  action('File', 'Project', 'saveCopy', 'Save a copy', SaveCopyIcon, {
+    text: 'Save a copy',
+    needs: 'desktop',
+  }),
+
   action('Home', 'History', 'undo', 'Undo (Ctrl+Z)', UndoIcon),
   action('Home', 'History', 'redo', 'Redo (Ctrl+Y)', RedoIcon),
   tool('Home', 'Tools', 'select', 'Select (V)', SelectIcon),

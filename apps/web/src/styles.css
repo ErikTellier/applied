@@ -44,6 +44,9 @@ body {
 
 /* The title bar: the app and the project at the left, the saving's state at the right */
 .title-bar {
+  /* Above the ribbon (2): the search's results and the project's menu open over it */
+  position: relative;
+  z-index: 3;
   box-sizing: border-box;
   display: flex;
   flex: none;
@@ -2033,4 +2036,153 @@ input.title-bar-name {
   padding: 8px 10px 2px;
   font-size: var(--text-xs);
   color: var(--color-muted);
+}
+
+/* The project's menu, by its name in the title bar (docs/specs/notebook.md, step 4) */
+.project-menu {
+  position: relative;
+  display: flex;
+}
+
+.project-menu-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.project-menu-button:hover,
+.project-menu-button[aria-expanded='true'] {
+  background: var(--color-line);
+  color: var(--color-text);
+}
+
+.project-menu-button svg {
+  width: 14px;
+  height: 14px;
+}
+
+.project-menu-list,
+.search-results {
+  position: absolute;
+  top: calc(100% + 6px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  padding: 6px;
+  margin: 0;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+  list-style: none;
+}
+
+.project-menu-list {
+  left: 0;
+  min-width: 220px;
+}
+
+.project-menu-list button {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.project-menu-list button:hover,
+.project-menu-list button:focus-visible {
+  background: var(--color-line);
+  outline: none;
+}
+
+.project-menu-heading {
+  padding: 8px 10px 2px;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+
+/* The search, in the middle of the title bar (docs/specs/notebook.md, use case 8) */
+.search-box {
+  position: absolute;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  width: min(420px, 36vw);
+  transform: translateX(-50%);
+}
+
+.search-icon {
+  position: absolute;
+  left: 10px;
+  display: flex;
+  color: var(--color-muted);
+  pointer-events: none;
+}
+
+.search-box input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px 0 32px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  font: inherit;
+  color: var(--color-text);
+}
+
+.search-box input:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+.search-results {
+  right: 0;
+  left: 0;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.search-row {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.search-row-current,
+.search-row:hover {
+  background: var(--color-line);
+}
+
+.search-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-detail,
+.search-none {
+  flex: none;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+
+.search-none {
+  padding: 6px 10px;
 }

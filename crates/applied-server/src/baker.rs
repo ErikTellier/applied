@@ -6,6 +6,7 @@
 // docs/specs/portals.md) follow each bake that baked chunks, without the preview's gap: a
 // thumbnail is small, and a change inside a portal must show within a second of its bake.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -23,9 +24,19 @@ pub const BETWEEN_PREVIEWS: Duration = Duration::from_millis(10_000);
 
 /// Baker
 ///
-/// Usage:  `changed` after each batch saved; the bakes follow on their own.
+/// Usage:  `changed` after each batch saved; the bakes follow on their own. Dropped (with its
+/// server's app), its task ends after the bake under way and lets go of its connections, so the
+/// desktop app can open another project (docs/specs/notebook.md, step 4).
 pub struct Baker {
     notify: Arc<Notify>,
+    stopping: Arc<AtomicBool>,
+}
+
+impl Drop for Baker {
+    fn drop(&mut self) {
+        self.stopping.store(true, Ordering::Release);
+        self.notify.notify_one();
+    }
 }
 
 impl Baker {
@@ -36,9 +47,10 @@ impl Baker {
     /// Returns: the baker, its task started (a bake of the chunks at once)
     pub fn start(reader: Connection, writer: Arc<Mutex<Connection>>) -> Self {
         let notify = Arc::new(Notify::new());
-        tokio::spawn(run(reader, writer, notify.clone()));
+        let stopping = Arc::new(AtomicBool::new(false));
+        tokio::spawn(run(reader, writer, notify.clone(), stopping.clone()));
 
-        Self { notify }
+        Self { notify, stopping }
     }
 
     /// changed
@@ -50,7 +62,12 @@ impl Baker {
     }
 }
 
-async fn run(reader: Connection, writer: Arc<Mutex<Connection>>, notify: Arc<Notify>) {
+async fn run(
+    reader: Connection,
+    writer: Arc<Mutex<Connection>>,
+    notify: Arc<Notify>,
+    stopping: Arc<AtomicBool>,
+) {
     let reader = Arc::new(Mutex::new(reader));
     let mut last_bake: Option<Instant> = None;
     let mut last_preview: Option<Instant> = None;
@@ -60,6 +77,10 @@ async fn run(reader: Connection, writer: Arc<Mutex<Connection>>, notify: Arc<Not
     let mut thumbs_due = true;
 
     loop {
+        if stopping.load(Ordering::Acquire) {
+            return;
+        }
+
         let next = match (chunks_due, preview_due) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
@@ -77,6 +98,11 @@ async fn run(reader: Connection, writer: Arc<Mutex<Connection>>, notify: Arc<Not
             }
             None => {
                 notify.notified().await;
+
+                if stopping.load(Ordering::Acquire) {
+                    return;
+                }
+
                 chunks_due = Some(later(
                     Instant::now() + AFTER_BATCH,
                     last_bake,

@@ -20,6 +20,7 @@ use tower_http::services::{ServeDir, ServeFile};
 
 use crate::db::DbError;
 use crate::http::{App, BODY_LIMIT, HttpError, api_routes, not_found};
+use crate::project::Desktop;
 
 /// The cookie that carries the app's token.
 pub const TOKEN_COOKIE: &str = "applied_token";
@@ -33,12 +34,14 @@ pub const OPEN_PATH: &str = "/open";
 /// ServerOptions
 ///
 /// Usage:  how a server runs: its board's file, its port (0 for a free one), the built front's
-/// folder to serve (None for the API alone), and the token it requires (None: no guard).
+/// folder to serve (None for the API alone), the token it requires (None: no guard), and the
+/// desktop app around it (None: the project's commands answer 404; docs/specs/notebook.md).
 pub struct ServerOptions {
     pub db: PathBuf,
     pub port: u16,
     pub front: Option<PathBuf>,
     pub token: Option<String>,
+    pub desktop: Option<Arc<dyn Desktop>>,
 }
 
 /// Server
@@ -78,7 +81,7 @@ impl Drop for Server {
 /// Args:    options: as ServerOptions says
 /// Returns: the server, listening on 127.0.0.1; must run inside tokio
 pub async fn start(options: ServerOptions) -> Result<Server, DbError> {
-    let app = App::open(&options.db)?;
+    let app = App::open_with(&options.db, options.desktop)?;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", options.port)).await?;
     let address = listener.local_addr()?;
     let site = site(
