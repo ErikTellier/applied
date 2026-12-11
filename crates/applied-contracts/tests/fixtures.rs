@@ -6,6 +6,7 @@ use applied_contracts::arrow::{ArrowEnd, ArrowFields, encode_arrows};
 use applied_contracts::brick::{Brick, Bricks};
 use applied_contracts::change::{BoardChange, BrickRef, parse_changes};
 use applied_contracts::chunk::{decode_chunk, encode_chunk};
+use applied_contracts::graph::{GraphLink, arrange_graph};
 use applied_contracts::layout::{
     LayoutBox, LayoutChild, place_children, read_order, slot_at, unpack_layout,
 };
@@ -442,5 +443,49 @@ fn places_each_layout_reads_each_order_and_finds_each_slot_as_recorded() {
             number(&case["slot"]) as usize,
             "{case}"
         );
+    }
+}
+
+#[test]
+fn arranges_each_graph_as_recorded() {
+    let graphs = read("graph-layouts");
+    assert!(graphs.len() > 5);
+
+    for case in graphs {
+        let links: Vec<GraphLink> = case["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|link| GraphLink {
+                from: number(&link["from"]) as usize,
+                to: number(&link["to"]) as usize,
+            })
+            .collect();
+        let placed = arrange_graph(
+            box_of(&case["frame"]),
+            unpack_layout(number(&case["layout"]) as u32),
+            &boxes_of(&case["children"]),
+            &links,
+        );
+        let sides: Vec<(u8, u8)> = case["placed"]["sides"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|pair| (small(&pair[0]), small(&pair[1])))
+            .collect();
+
+        assert_eq!(
+            placed.frame,
+            box_of(&case["placed"]["frame"]),
+            "{}",
+            case["name"]
+        );
+        assert_eq!(
+            placed.children,
+            boxes_of(&case["placed"]["children"]),
+            "{}",
+            case["name"]
+        );
+        assert_eq!(placed.sides, sides, "{}", case["name"]);
     }
 }

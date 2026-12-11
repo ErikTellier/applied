@@ -982,6 +982,12 @@ export class BoardRenderer {
   private draw(): void {
     const start = performance.now();
     const viewport = this.viewport;
+
+    // The bricks a graph layout moved, a step further on their glide (docs/specs/auto-layout.md)
+    if (this.editor.glideTo(start)) {
+      this.requestFrame();
+    }
+
     this.uploadArrived();
     // The text being written is the field's, not drawn
     this.live.edited = this.selection.editing;

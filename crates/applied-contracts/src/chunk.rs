@@ -1040,6 +1040,7 @@ mod tests {
             padding: 1,
             columns: 12,
             children: 3,
+            direction: 0,
         });
         let mut bricks = two();
         bricks.push(&Brick {

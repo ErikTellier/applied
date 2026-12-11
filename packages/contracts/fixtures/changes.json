@@ -2780,6 +2780,64 @@
         }
       ]
     },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "layout": 8192
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "layout": 24594
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "layout": 24594
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "layout": 8195
+          }
+        }
+      ]
+    },
+    "error": "0.fields.layout: not a layout"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "layout": 32768
+          }
+        }
+      ]
+    },
     "error": "0.fields.layout: not a layout"
   },
   {

@@ -436,7 +436,14 @@ describe('insides', () => {
 describe('layouts', () => {
   it("keeps a frame's layout, and reads a chunk of version 15 with none", () => {
     const bricks = bricksOf([ONE, ONE, ONE]);
-    const grid = packLayout({ mode: LAYOUT_GRID, gap: 2, padding: 1, columns: 12, children: 3 });
+    const grid = packLayout({
+      mode: LAYOUT_GRID,
+      gap: 2,
+      padding: 1,
+      columns: 12,
+      children: 3,
+      direction: 0,
+    });
     bricks.shape[0] = SHAPE_FRAME;
     bricks.layout[0] = grid;
     bricks.shape[2] = SHAPE_FRAME;
@@ -456,6 +463,7 @@ describe('layouts', () => {
       padding: 1,
       columns: 12,
       children: 3,
+      direction: 0,
     });
 
     // Version 15 ends with its insides

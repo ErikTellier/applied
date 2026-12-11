@@ -9,7 +9,9 @@
 // the comments marked "Later" say. The board's and the panels' titles, the groups' headings and the
 // side notes are free texts (docs/specs/free-text.md). The data model's tables and the sprint's
 // columns are frames that lay out what they hold (docs/specs/container-layout.md), placed here as
-// the front places them.
+// the front places them. The checkout flow, the organisation chart and the mind map are frames
+// that arrange their linked bricks in layers, as a tree and around a centre
+// (docs/specs/auto-layout.md), arranged by the contracts' copy of the front's rule.
 
 use applied_contracts::arrow::{
     ARROW_TEXT_SIZE, ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_ARROW, HEAD_KINDS,
@@ -21,8 +23,10 @@ use applied_contracts::brick::{
     SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT,
     TEXT_SIZES, angle_step, inside_origin, numbered_order,
 };
+use applied_contracts::graph::{GraphLink, arrange_graph, graph_route};
 use applied_contracts::layout::{
-    CHILDREN_FILL, LAYOUT_COLUMN, Layout, LayoutBox, LayoutChild, pack_layout, place_children,
+    CHILDREN_FILL, DEFAULT_LAYOUT, DIRECTION_DOWN, LAYOUT_COLUMN, LAYOUT_LAYERS, LAYOUT_RADIAL,
+    LAYOUT_TREE, Layout, LayoutBox, LayoutChild, pack_layout, place_children,
 };
 use applied_contracts::stroke::{STROKE_FORMAT, STROKE_HIGHLIGHTER, STROKE_PEN};
 
@@ -622,6 +626,84 @@ impl Sheet {
         (frame, members)
     }
 
+    // A frame with its corner at (x, y) arranging the bricks given (each its width, height, text and
+    // look) from the links given (each from a brick to a brick, by their index among them, and its
+    // look) by a graph `layout` (docs/specs/auto-layout.md): placed as the front places them, the
+    // frame fitted to them, each link's sides and route as the layout sets them. The bricks are
+    // read in the order given, the order the front reads them in from a scattered start; a Tree's
+    // and the Layers' places read back in the same order (a test checks it), so the front finds
+    // them as they are when it arranges them again. The frame's index, then the bricks'.
+    #[allow(clippy::too_many_arguments)]
+    fn graph(
+        &mut self,
+        x: f64,
+        y: f64,
+        title: &str,
+        look: Look,
+        layout: Layout,
+        items: &[(f64, f64, &str, Look)],
+        links: Vec<(usize, usize, Link)>,
+    ) -> (usize, Vec<usize>) {
+        // In board units, as the front arranges them: the same sums give the same places
+        let frame = LayoutBox {
+            x: self.origin.0 + x,
+            y: self.origin.1 + y,
+            width: 40.0,
+            height: 40.0,
+        };
+        let children: Vec<LayoutBox> = items
+            .iter()
+            .map(|&(width, height, _, _)| LayoutBox {
+                width,
+                height,
+                ..frame
+            })
+            .collect();
+        let graph_links: Vec<GraphLink> = links
+            .iter()
+            .map(|&(from, to, _)| GraphLink { from, to })
+            .collect();
+        let placed = arrange_graph(frame, layout, &children, &graph_links);
+        let f = placed.frame;
+        let frame = self.push(
+            f.x - self.origin.0,
+            f.y - self.origin.1,
+            f.width,
+            f.height,
+            title,
+            look,
+            true,
+        );
+        self.bricks.layout[frame] = pack_layout(layout);
+        let members: Vec<usize> = placed
+            .children
+            .iter()
+            .zip(items)
+            .map(|(b, &(_, _, text, look))| {
+                self.add(
+                    b.x - self.origin.0,
+                    b.y - self.origin.1,
+                    b.width,
+                    b.height,
+                    text,
+                    look,
+                )
+            })
+            .collect();
+        let route = graph_route(layout.mode);
+
+        for ((from, to, link), &(start, end)) in links.into_iter().zip(&placed.sides) {
+            let link = Link {
+                route,
+                bends: Vec::new(),
+                ..link
+            };
+            self.link((members[from], start, 0.5), (members[to], end, 0.5), link);
+        }
+
+        (frame, members)
+    }
+
     // The panel's ground and its title
     fn panel(&mut self, title: &str) {
         // A frame without a title, so that the frames a panel holds are drawn over its ground.
@@ -740,93 +822,113 @@ impl Sheet {
     }
 }
 
-// A customer's way from the cart to the confirmation, its two decisions diamonds branching
-// right, the error path in red.
+// A customer's way from the cart to the confirmation, its two decisions diamonds branching, the
+// error path in red: a frame set to Layers (docs/specs/auto-layout.md) puts each step a layer
+// after the steps before it, the two ways of a decision side by side, the retry drawn back up. The notes and the caption lie beside it.
 fn checkout_flow(sheet: &mut Sheet) {
-    const CX: f64 = 760.0;
-    const BRANCH: f64 = 1180.0;
-    let step = |sheet: &mut Sheet, y: f64, text: &str, look: Look| {
-        sheet.add(CX - 130.0, y, 260.0, 72.0, text, look)
-    };
-    // A decision: a diamond on the row of a step, taller, its text in the middle half
-    let decide = |sheet: &mut Sheet, y: f64, text: &str| {
+    let step = |text: &'static str, look: Look| (260.0, 72.0, text, look);
+    // A decision: a diamond, taller, its text in the middle half
+    let decide = |text: &'static str| {
         let look = BOX.fill(YELLOW).diamond().color(colour::AMBER);
-        sheet.add(CX - 170.0, y - 29.0, 340.0, 130.0, text, look)
+        (340.0, 130.0, text, look)
     };
+    const START: usize = 0;
+    const REVIEW: usize = 1;
+    const SIGNED_IN: usize = 2;
+    const SAVED: usize = 3;
+    const SIGN_IN: usize = 4;
+    const DELIVERY: usize = 5;
+    const PAYMENT: usize = 6;
+    const ACCEPTED: usize = 7;
+    const ERROR: usize = 8;
+    const ORDER: usize = 9;
+    const EMAIL: usize = 10;
+    const DONE: usize = 11;
+    let items = [
+        step("Customer opens the cart", BOX.fill(GREEN).ellipse()),
+        step("Review cart", BOX),
+        decide("Signed in?"),
+        step("Use the saved address", BOX),
+        (280.0, 72.0, "Sign in or create an account", BOX.fill(BLUE)),
+        step("Choose a delivery slot", BOX),
+        step("Enter payment details", BOX),
+        decide("Payment accepted?"),
+        (
+            280.0,
+            72.0,
+            "Show the payment error",
+            BOX.fill(PINK).color(colour::RED),
+        ),
+        step("Create the order", BOX.fill(BLUE)),
+        step("Send the confirmation email", BOX),
+        step("Order confirmed", BOX.fill(GREEN).ellipse().border(THICK)),
+    ];
+    let failed = arrow().color(colour::RED);
+    let links = vec![
+        (START, REVIEW, arrow()),
+        (REVIEW, SIGNED_IN, arrow()),
+        (SIGNED_IN, SIGN_IN, arrow().label("no")),
+        (SIGNED_IN, SAVED, arrow().label("yes")),
+        (SAVED, DELIVERY, arrow()),
+        (SIGN_IN, DELIVERY, arrow()),
+        (DELIVERY, PAYMENT, arrow()),
+        (PAYMENT, ACCEPTED, arrow()),
+        (ACCEPTED, ERROR, failed.clone().label("no")),
+        (ERROR, PAYMENT, failed.label("retry")),
+        (ACCEPTED, ORDER, arrow().label("yes")),
+        (ORDER, EMAIL, arrow()),
+        (EMAIL, DONE, arrow().thick()),
+    ];
+    // The layers 36 apart, so the nine of them fit the panel's height
+    let layout = graph_layout(LAYOUT_LAYERS, DIRECTION_DOWN, 1, 2);
+    let (frame, ids) = sheet.graph(520.0, 124.0, "", GRAPH_FRAME, layout, &items, links);
 
-    let start = step(
-        sheet,
-        140.0,
-        "Customer opens the cart",
-        BOX.fill(GREEN).ellipse(),
-    );
-    let review = step(sheet, 280.0, "Review cart", BOX);
-    let signed_in = decide(sheet, 420.0, "Signed in?");
-    let sign_in = sheet.add(
-        BRANCH - 140.0,
-        420.0,
-        280.0,
-        72.0,
-        "Sign in or create an account",
-        BOX.fill(BLUE),
-    );
-    let payment = step(sheet, 600.0, "Enter payment details", BOX);
-    let accepted = decide(sheet, 740.0, "Payment accepted?");
-    let error = sheet.add(
-        BRANCH - 140.0,
-        740.0,
-        280.0,
-        72.0,
-        "Show the payment error",
-        BOX.fill(PINK).color(colour::RED),
-    );
-    let retries = sheet.add(
-        BRANCH - 140.0,
-        900.0,
-        280.0,
-        110.0,
-        "Retries are capped at three attempts, then the cart is saved.",
-        BOX.note().size(S),
-    );
-    let order = step(sheet, 920.0, "Create the order", BOX.fill(BLUE));
-    let email = step(sheet, 1060.0, "Send the confirmation email", BOX);
-    let done = step(
-        sheet,
-        1200.0,
-        "Order confirmed",
-        BOX.fill(GREEN).ellipse().border(THICK),
-    );
+    // The notes beside the frame, each level with the step it is about
+    let (left, top) = sheet.origin;
+    let frame_left = sheet.bricks.x[frame] - left;
+    let frame_right = frame_left + f64::from(sheet.bricks.width[frame]);
+    let middle_of = |sheet: &Sheet, i: usize| {
+        sheet.bricks.y[ids[i]] - top + f64::from(sheet.bricks.height[ids[i]]) / 2.0
+    };
     let guest = sheet.add(
-        120.0,
-        401.0,
+        frame_left - 380.0,
+        middle_of(sheet, SIGNED_IN) - 55.0,
         300.0,
         110.0,
         "Guest checkout is planned for Q3: it will skip this step.",
         BOX.note().size(S),
     );
-
-    sheet.link(s(start), n(review), arrow());
-    sheet.link(s(review), n(signed_in), arrow());
-    sheet.link(e(signed_in), w(sign_in), arrow().label("no"));
-    sheet.link(s(signed_in), n(payment), arrow().label("yes"));
-    sheet.link(s(sign_in), (payment, SIDE_E, 0.3), arrow());
-    sheet.link(s(payment), n(accepted), arrow());
-    let failed = arrow().color(colour::RED);
-    sheet.link(e(accepted), w(error), failed.clone().label("no"));
-    sheet.link(n(error), (payment, SIDE_E, 0.7), failed.label("retry"));
-    sheet.link(s(error), n(retries), line().dashed());
-    sheet.link(s(accepted), n(order), arrow().label("yes"));
-    sheet.link(s(order), n(email), arrow());
-    sheet.link(s(email), n(done), arrow().thick());
-    sheet.link(e(guest), w(signed_in), line().dashed());
+    sheet.link(e(guest), w(ids[SIGNED_IN]), line().dashed());
     sheet.aside(
-        100.0,
-        612.0,
+        frame_left - 460.0,
+        middle_of(sheet, PAYMENT) - 24.0,
         420.0,
         2.0,
         "Card details never reach our servers: the payment provider keeps them.",
         TEXT.size(S).color(colour::GREY),
     );
+    // The cap on retries, on the side of the frame nearer the error
+    let error = ids[ERROR];
+    let error_x = sheet.bricks.x[error] - left;
+    let on_the_left = error_x + 140.0 < (frame_left + frame_right) / 2.0;
+    let retries = sheet.add(
+        if on_the_left {
+            frame_left - 360.0
+        } else {
+            frame_right + 80.0
+        },
+        middle_of(sheet, ERROR) - 55.0,
+        280.0,
+        110.0,
+        "Retries are capped at three attempts, then the cart is saved.",
+        BOX.note().size(S),
+    );
+
+    if on_the_left {
+        sheet.link(w(error), e(retries), line().dashed());
+    } else {
+        sheet.link(e(error), w(retries), line().dashed());
+    }
 }
 
 // Clients through a gateway to the services, each on its stores, events on a bus; the groups
@@ -1011,52 +1113,65 @@ fn order_lifecycle(sheet: &mut Sheet) {
     sheet.link(s(delivered), e(refunded), way_out.label("return"));
 }
 
-// Who reports to whom, by lines from each manager down to their teams
+// A frame that arranges a graph (docs/specs/auto-layout.md): no title, the panel's own says what
+// it holds, its ground the panel's and its border thin and grey, so the graph reads as drawn on
+// the panel
+const GRAPH_FRAME: Look = BOX.frame().fill(GREY).border(THIN).color(colour::GREY);
+
+// A graph layout of the mode and direction given, its gap and padding by their indexes
+fn graph_layout(mode: u32, direction: u32, gap: u32, padding: u32) -> Layout {
+    Layout {
+        mode,
+        gap,
+        padding,
+        direction,
+        ..DEFAULT_LAYOUT
+    }
+}
+
+// Who reports to whom, by lines from each manager down to their teams: a frame set to Tree
+// (docs/specs/auto-layout.md) places each under its manager
 fn organisation(sheet: &mut Sheet) {
-    // The chart in the middle of its panel's height
-    sheet.origin.1 += 120.0;
     let lead = BOX.fill(BLUE).size(L);
     let team = BOX.size(M);
-    let ceo = sheet.add(
-        775.0,
-        200.0,
-        240.0,
-        80.0,
-        "CEO",
-        BOX.fill(VIOLET).size(L).border(THICK),
-    );
-    let cto = sheet.add(260.0, 420.0, 220.0, 80.0, "CTO", lead);
-    let cpo = sheet.add(785.0, 420.0, 220.0, 80.0, "CPO", lead);
-    let design = sheet.add(1205.0, 420.0, 220.0, 80.0, "Head of Design", lead);
-
-    let teams: [(&str, f64, usize); 7] = [
-        ("Platform\n6 engineers", 70.0, cto),
-        ("Mobile\n4 engineers", 280.0, cto),
-        ("Data\n3 engineers", 490.0, cto),
-        ("Growth\n2 PMs", 700.0, cpo),
-        ("Core product\n3 PMs", 910.0, cpo),
-        ("Brand\n2 designers", 1120.0, design),
-        ("Product design\n4 designers", 1330.0, design),
+    let mut items = vec![
+        (240.0, 80.0, "CEO", BOX.fill(VIOLET).size(L).border(THICK)),
+        (220.0, 80.0, "CTO", lead),
+        (220.0, 80.0, "CPO", lead),
+        (220.0, 80.0, "Head of Design", lead),
     ];
+    let mut links = Vec::new();
 
-    for lead in [cto, cpo, design] {
-        sheet.link(s(ceo), n(lead), line());
+    for lead in 1..4 {
+        links.push((0, lead, line()));
     }
 
-    let mut ids = Vec::new();
+    let teams: [(&str, usize); 7] = [
+        ("Platform\n6 engineers", 1),
+        ("Mobile\n4 engineers", 1),
+        ("Data\n3 engineers", 1),
+        ("Growth\n2 PMs", 2),
+        ("Core product\n3 PMs", 2),
+        ("Brand\n2 designers", 3),
+        ("Product design\n4 designers", 3),
+    ];
 
-    for (text, x, manager) in teams {
-        let id = sheet.add(x, 660.0, 180.0, 96.0, text, team);
-        sheet.link(s(manager), n(id), line());
-        ids.push(id);
+    for (text, manager) in teams {
+        links.push((manager, items.len(), line()));
+        items.push((180.0, 96.0, text, team));
     }
 
     // A role still open, under the team it will join
-    let hiring = sheet.add(70.0, 860.0, 180.0, 96.0, "SRE\nhiring", team.dashed());
-    sheet.link(s(ids[0]), n(hiring), line().dashed());
+    links.push((4, items.len(), line().dashed()));
+    items.push((180.0, 96.0, "SRE\nhiring", team.dashed()));
+
+    // Seven teams side by side, 32 apart, the chart in the middle of the panel
+    let layout = graph_layout(LAYOUT_TREE, DIRECTION_DOWN, 2, 2);
+    let (frame, _) = sheet.graph(58.0, 280.0, "", GRAPH_FRAME, layout, &items, links);
+    let bottom = sheet.bricks.y[frame] - sheet.origin.1 + f64::from(sheet.bricks.height[frame]);
     sheet.add(
-        1120.0,
-        860.0,
+        1110.0,
+        bottom + 80.0,
         390.0,
         120.0,
         "Design reports to the CEO until the CPO's team doubles.",
@@ -1064,81 +1179,67 @@ fn organisation(sheet: &mut Sheet) {
     );
 }
 
-// A branch of the mind map: its text, fill, colour, corner and leaves
-type Branch = (&'static str, u8, u8, f64, f64, [&'static str; 3]);
+// A branch of the mind map: its text, fill, colour and leaves
+type Branch = (&'static str, u8, u8, [&'static str; 3]);
 
-// A launch's work, in four branches out of its centre, each in its own colour, curved
+// A launch's work, in four branches out of its centre, each in its own colour: a frame set to
+// Radial (docs/specs/auto-layout.md) puts the centre in the middle and the branches and their
+// leaves on rings around it
 fn launch_mind_map(sheet: &mut Sheet) {
-    let centre = sheet.add(
-        660.0,
-        640.0,
-        280.0,
-        120.0,
-        "Product launch",
-        BOX.fill(ORANGE).ellipse().size(XL).border(THICK),
-    );
     let branches: [Branch; 4] = [
         (
             "Marketing",
             PINK,
             colour::RED,
-            370.0,
-            330.0,
             ["Launch blog post", "Newsletter", "Social campaign"],
         ),
         (
             "Engineering",
             BLUE,
             colour::BLUE,
-            1010.0,
-            330.0,
             ["Feature freeze", "Load testing", "Rollback plan"],
         ),
         (
             "Support",
             GREEN,
             colour::GREEN,
-            370.0,
-            1000.0,
             ["Help centre articles", "Replies for agents", "On-call rota"],
         ),
         (
             "Sales",
             VIOLET,
             colour::VIOLET,
-            1010.0,
-            1000.0,
             ["Pricing page", "Demo script", "Partner briefing"],
         ),
     ];
+    let mut items = vec![(
+        280.0,
+        120.0,
+        "Product launch",
+        BOX.fill(ORANGE).ellipse().size(XL).border(THICK),
+    )];
+    let mut links = Vec::new();
 
-    for (text, fill, ink, x, y, leaves) in branches {
-        let left = x < 700.0;
-        let branch = sheet.add(
-            x,
-            y,
+    // The branches first, then the leaves, so each ring is read in the order given
+    for (text, fill, ink, _) in branches {
+        links.push((0, items.len(), line().thick().color(ink)));
+        items.push((
             220.0,
             72.0,
             text,
             BOX.fill(fill).size(L).border(THICK).color(ink),
-        );
-        sheet.link(
-            if left { w(centre) } else { e(centre) },
-            if left { e(branch) } else { w(branch) },
-            line().curved().thick().color(ink),
-        );
+        ));
+    }
 
-        for (i, leaf) in leaves.into_iter().enumerate() {
-            let leaf_x = if left { 50.0 } else { 1310.0 };
-            let leaf_y = y - 104.0 + i as f64 * 104.0;
-            let id = sheet.add(leaf_x, leaf_y + 8.0, 240.0, 56.0, leaf, BOX.color(ink));
-            sheet.link(
-                if left { w(branch) } else { e(branch) },
-                if left { e(id) } else { w(id) },
-                line().curved().color(ink),
-            );
+    for (branch, (_, _, ink, leaves)) in branches.into_iter().enumerate() {
+        for leaf in leaves {
+            links.push((1 + branch, items.len(), line().color(ink)));
+            items.push((240.0, 56.0, leaf, BOX.color(ink)));
         }
     }
+
+    let layout = graph_layout(LAYOUT_RADIAL, DIRECTION_DOWN, 2, 2);
+    sheet.graph(138.0, 150.0, "", GRAPH_FRAME, layout, &items, links);
 }
 
 // Three services as compact frames (docs/specs/insides.md): zoomed into, each shows how it is
@@ -1420,6 +1521,7 @@ fn data_model(sheet: &mut Sheet) {
         padding: 1,
         columns: 2,
         children: CHILDREN_FILL,
+        direction: DIRECTION_DOWN,
     };
     let mut add = |x: f64, y: f64, name: &str, fields: &[&str], fill: u8| {
         let look = BOX.frame().fill(fill).border(THICK).size(L);
@@ -1564,6 +1666,7 @@ fn sprint_board(sheet: &mut Sheet) {
         padding: 2,
         columns: 2,
         children: CHILDREN_FILL,
+        direction: DIRECTION_DOWN,
     };
     let mut tickets = Vec::new();
 
@@ -2076,6 +2179,74 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn leaves_each_graph_as_the_front_would_arrange_it_again() {
+        use applied_contracts::graph::{GraphLink, arrange_graph};
+        use applied_contracts::layout::{is_graph_mode, read_order, unpack_layout};
+
+        let board = diagram_board();
+        let bricks = &board.bricks;
+        let box_of = |i: usize| LayoutBox {
+            x: bricks.x[i],
+            y: bricks.y[i],
+            width: f64::from(bricks.width[i]),
+            height: f64::from(bricks.height[i]),
+        };
+        let mut graphs = 0;
+
+        for frame in 0..bricks.len() {
+            let layout = unpack_layout(bricks.layout[frame]);
+
+            if !is_graph_mode(layout.mode) {
+                continue;
+            }
+
+            graphs += 1;
+
+            // Its children: the bricks within it, as the front finds them
+            let f = box_of(frame);
+            let children: Vec<usize> = (0..bricks.len())
+                .filter(|&i| {
+                    let b = box_of(i);
+                    i != frame
+                        && !board.containers[i]
+                        && b.x >= f.x
+                        && b.y >= f.y
+                        && b.x + b.width <= f.x + f.width
+                        && b.y + b.height <= f.y + f.height
+                })
+                .collect();
+            let order = read_order(
+                layout.mode,
+                &children
+                    .iter()
+                    .map(|&i| (box_of(i), i as u32 + 1))
+                    .collect::<Vec<_>>(),
+            );
+            let ordered: Vec<usize> = order.iter().map(|&k| children[k]).collect();
+            let index = |brick: Option<u64>| {
+                brick.and_then(|id| ordered.iter().position(|&i| i as u64 + 1 == id))
+            };
+            let links: Vec<GraphLink> = board
+                .arrows
+                .iter()
+                .filter_map(|arrow| {
+                    Some(GraphLink {
+                        from: index(arrow.start.brick)?,
+                        to: index(arrow.end.brick)?,
+                    })
+                })
+                .collect();
+            let boxes: Vec<LayoutBox> = ordered.iter().map(|&i| box_of(i)).collect();
+            let placed = arrange_graph(f, layout, &boxes, &links);
+
+            assert_eq!(placed.frame, f, "frame {frame}");
+            assert_eq!(placed.children, boxes, "frame {frame}");
+        }
+
+        assert_eq!(graphs, 3);
     }
 
     #[test]

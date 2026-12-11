@@ -11,6 +11,7 @@ import { encodeArrows } from '../dist/board.arrow.js';
 import { allocateBricks } from '../dist/board.brick.js';
 import { parseChanges } from '../dist/board.change.js';
 import { encodeChunk } from '../dist/board.chunk.js';
+import { arrangeGraph } from '../dist/board.graph.js';
 import { packLayout, placeChildren, readingOrder, slotAt } from '../dist/board.layout.js';
 import { encodeStroke } from '../dist/board.stroke.js';
 import { parseTitle } from '../dist/board.title.js';
@@ -502,6 +503,10 @@ const bodies = [
   update({ layout: 1 | (5 << 2) }),
   update({ layout: 3 | (11 << 7) }),
   update({ layout: 1 << 13 }),
+  // The graph modes (docs/specs/auto-layout.md): Radial growing right; no seventh mode, no bit 15
+  update({ layout: 2 | (1 << 13) | (1 << 14) | (4 << 2) }),
+  update({ layout: 3 | (1 << 13) }),
+  update({ layout: 1 << 15 }),
   update({ layout: 1.5 }),
   update({ layout: '1' }),
   update({ x: 2 ** 30 + 0.01, y: 2 ** 30 + 2 ** 20 }),
@@ -666,6 +671,105 @@ const slots = [1, 2, 3].flatMap((mode) =>
 );
 const layouts = { places: layoutCases, orders, slots };
 
-for (const [name, cases] of Object.entries({ chunks, arrows, changes, titles, layouts })) {
+// The graph layouts' cases (docs/specs/auto-layout.md): a frame, its layout, its children's boxes
+// in their reading order and the links between them, and what arrangeGraph gives
+const sized = (width, height) => ({ x: 0, y: 0, width, height });
+const nodes = [
+  sized(120, 40),
+  sized(96.5, 64),
+  sized(160, 40),
+  sized(80, 80),
+  sized(140.25, 52),
+  sized(100, 40),
+  sized(72, 72),
+  sized(200, 48),
+];
+const graphLink = (from, to) => ({ from, to });
+const tree = [
+  graphLink(0, 1),
+  graphLink(0, 2),
+  graphLink(0, 3),
+  graphLink(1, 4),
+  graphLink(1, 5),
+  graphLink(3, 6),
+];
+const graph = (mode, gap, padding, direction) => ({
+  mode,
+  gap,
+  padding,
+  columns: 2,
+  children: 0,
+  direction,
+});
+const graphCases = [
+  ['a tree going down, gap 16', graph(4, 0, 2, 0), nodes, tree],
+  [
+    'a tree going right, gap 48, two roots and a lone child',
+    graph(4, 3, 1, 1),
+    nodes,
+    [graphLink(0, 1), graphLink(0, 2), graphLink(3, 4), graphLink(3, 5), graphLink(4, 6)],
+  ],
+  [
+    'a tree on a loop with no root',
+    graph(4, 1, 0, 0),
+    nodes.slice(0, 4),
+    [graphLink(0, 1), graphLink(1, 2), graphLink(2, 3), graphLink(3, 0)],
+  ],
+  [
+    'layers going right, a link back',
+    graph(5, 2, 2, 1),
+    nodes,
+    [
+      graphLink(0, 1),
+      graphLink(0, 2),
+      graphLink(1, 3),
+      graphLink(2, 3),
+      graphLink(3, 4),
+      graphLink(4, 1),
+      graphLink(2, 5),
+      graphLink(5, 6),
+    ],
+  ],
+  [
+    'layers going down, crossings reduced',
+    graph(5, 1, 0, 0),
+    nodes.slice(0, 6),
+    [graphLink(0, 5), graphLink(1, 3), graphLink(2, 4), graphLink(0, 4), graphLink(1, 5)],
+  ],
+  ['a radial graph, gap 32', graph(6, 2, 2, 0), nodes, tree],
+  [
+    'a radial graph, a second root and a lone child',
+    graph(6, 4, 0, 0),
+    nodes,
+    [graphLink(0, 1), graphLink(0, 2), graphLink(0, 3), graphLink(4, 5)],
+  ],
+  ['no link: a row', graph(4, 0, 1, 0), nodes.slice(0, 3), []],
+  [
+    'a link to itself and one out of range',
+    graph(4, 0, 0, 0),
+    nodes.slice(0, 2),
+    [graphLink(0, 0), graphLink(0, 1), graphLink(1, 7)],
+  ],
+  ['an empty frame keeps its box', graph(5, 0, 0, 0), [], []],
+].map(([name, layout, children, links]) => {
+  const frame = { x: -40.4, y: 120.6, width: 300, height: 200 };
+  return {
+    name,
+    frame,
+    layout: packLayout(layout),
+    children,
+    links,
+    placed: arrangeGraph(frame, layout, children, links),
+  };
+});
+
+for (const [name, cases] of Object.entries({
+  chunks,
+  arrows,
+  changes,
+  titles,
+  layouts,
+  'graph-layouts': graphCases,
+})) {
   writeFileSync(new URL(`${name}.json`, FIXTURES), `${JSON.stringify(cases, null, 2)}\n`);
 }

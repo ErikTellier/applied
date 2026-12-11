@@ -6,6 +6,7 @@ import { encodeArrows, type ArrowFields } from '../src/board.arrow.js';
 import { allocateBricks, type Bricks } from '../src/board.brick.js';
 import { parseChanges } from '../src/board.change.js';
 import { decodeChunk, encodeChunk } from '../src/board.chunk.js';
+import { arrangeGraph, type GraphLink, type GraphPlaced } from '../src/board.graph.js';
 import {
   type LayoutBox,
   type LayoutChild,
@@ -151,6 +152,23 @@ describe('the shared fixtures', () => {
 
     for (const { mode, x, y, children, slot } of layouts.slots) {
       expect(slotAt(mode, children, x, y)).toEqual(slot);
+    }
+  });
+
+  it('arranges each graph as recorded', () => {
+    const graphs = read<{
+      name: string;
+      frame: LayoutBox;
+      layout: number;
+      children: LayoutBox[];
+      links: GraphLink[];
+      placed: GraphPlaced;
+    }>('graph-layouts');
+
+    expect(graphs.length).toBeGreaterThan(5);
+
+    for (const { name, frame, layout, children, links, placed } of graphs) {
+      expect(arrangeGraph(frame, unpackLayout(layout), children, links), name).toEqual(placed);
     }
   });
 

@@ -88,6 +88,17 @@ interface ResolvedArrow {
   fields: PageArrow | null;
 }
 
+// How long the bricks a graph layout moves glide to their places, in ms
+// (docs/specs/auto-layout.md, item 10)
+const GLIDE_MS = 200;
+
+// A glide: its start (set at its first frame), the bricks' saved states and where they were
+interface Glide {
+  start: number | undefined;
+  items: Map<string, BrickFields>;
+  from: Map<string, { x: number; y: number }>;
+}
+
 // A brick's state before its first change not saved yet: its baked copy (no live brick then),
 // nothing (a brick created), or its live state
 type Base = { kind: 'baked' } | { kind: 'none' } | { kind: 'live'; fields: BrickFields | null };
@@ -113,6 +124,8 @@ export class BoardEditor {
   readonly arrows: ArrowStore;
   /** The frames' layouts (docs/specs/container-layout.md): every batch laid out as it is applied. */
   readonly layouts = new Layouts();
+  // The bricks gliding to the places a graph layout gave them, while it lasts
+  private glide: Glide | undefined;
   // The frames with a layout the loaded chunks hold, and the chunks' version they were read at
   private chunkFrames: string[] = [];
   private chunkFramesAt = -1;
@@ -122,6 +135,10 @@ export class BoardEditor {
     meeting: (rect) => bricksMeeting(this.layer, rect),
     layoutFrames: () => this.layoutFrames(),
     anyLayoutFrame: () => this.layer.chunkLayouts > 0 || this.layer.layoutKeys.size > 0,
+    // A graph's links (docs/specs/auto-layout.md)
+    arrowsOf: (brick) => this.brickKeys(brick).flatMap((one) => this.arrows.anchoredTo(one)),
+    keysOf: (brick) => this.brickKeys(brick),
+    arrowOf: (key) => this.arrowOf(key),
   };
   /**
    * The pictures' average colours known, 0xRRGGBB by hash (docs/specs/images.md): the chunks',
@@ -155,7 +172,9 @@ export class BoardEditor {
       {
         stateOf: (key) => {
           const brick = this.layer.get(key);
-          return brick ? { id: brick.id, fields: brick.fields } : undefined;
+          // A brick gliding is saved at its place, not where it is drawn
+          const final = this.glide?.items.get(key);
+          return brick ? { id: brick.id, fields: final ?? brick.fields } : undefined;
         },
         arrowChangeOf: (key) => this.arrowChangeOf(key),
         saved: (keys, seq, ids) => {
@@ -363,6 +382,9 @@ export class BoardEditor {
    * expands its changes itself, the history reads this to record them in the same step
    */
   expand(changes: EditChange[]): EditChange[] {
+    // A change during a glide ends it: the batch reads the bricks where they are saved
+    this.endGlide();
+
     const deleted = new Set<string>();
     const deletedArrows = new Set<string>();
     const touched = new Set<string>();
@@ -705,6 +727,106 @@ export class BoardEditor {
       this.queue.mark(key);
     }
 
+    this.startGlide();
+    this.onChange();
+  }
+
+  /**
+   * glideTo
+   *
+   * Args:    now: the frame's time, in ms
+   * Returns: whether a glide goes on, so another frame is wanted
+   * Purpose: the bricks a graph layout moved drawn eased from their old places to their new ones
+   *          over GLIDE_MS (docs/specs/auto-layout.md, item 10), on screen only: the change was
+   *          saved with the new places, the queue reads those
+   */
+  glideTo(now: number): boolean {
+    const glide = this.glide;
+
+    if (!glide) {
+      return false;
+    }
+
+    glide.start ??= now;
+    const t = Math.min(1, (now - glide.start) / GLIDE_MS);
+
+    if (t >= 1) {
+      this.endGlide();
+      return false;
+    }
+
+    // Ease out: fast at first, settling on the place
+    const eased = 1 - (1 - t) * (1 - t) * (1 - t);
+
+    for (const [key, final] of glide.items) {
+      const from = glide.from.get(key);
+      const brick = this.layer.get(key);
+
+      if (!from || !brick?.fields) {
+        continue;
+      }
+
+      this.layer.put(
+        key,
+        brick.id,
+        {
+          ...final,
+          x: from.x + (final.x - from.x) * eased,
+          y: from.y + (final.y - from.y) * eased,
+        },
+        0,
+      );
+      this.touch(key);
+    }
+
+    return true;
+  }
+
+  // The glide the last batch's graph layouts call for started: each brick drawn where it was
+  private startGlide(): void {
+    const moved = this.layouts.takeGlides();
+
+    if (moved.size === 0) {
+      return;
+    }
+
+    const items = new Map<string, BrickFields>();
+    const from = new Map<string, { x: number; y: number }>();
+
+    for (const [key, was] of moved) {
+      const brick = this.layer.get(key);
+
+      if (brick?.fields) {
+        items.set(key, brick.fields);
+        from.set(key, was);
+        this.layer.put(key, brick.id, { ...brick.fields, x: was.x, y: was.y }, 0);
+        this.touch(key);
+      }
+    }
+
+    this.glide = items.size > 0 ? { start: undefined, items, from } : undefined;
+  }
+
+  // The glide ended: every brick drawn at its place
+  private endGlide(): void {
+    const glide = this.glide;
+
+    if (!glide) {
+      return;
+    }
+
+    this.glide = undefined;
+
+    for (const [key, final] of glide.items) {
+      const brick = this.layer.get(key);
+
+      // A brick changed meanwhile (deleted, or by another page) keeps that change
+      if (brick?.fields) {
+        this.layer.put(key, brick.id, final, 0);
+        this.touch(key);
+      }
+    }
+
     this.onChange();
   }
 
@@ -835,6 +957,17 @@ export class BoardEditor {
   }
 
   // The keys a brick may go by: the one given, its key in the live layer, `#id` once it has one
+  /**
+   * keysOf
+   *
+   * Args:    key: a brick's key, its reference or keyOf(its id)
+   * Returns: every key the page knows it by: a brick created here keeps its reference in the live
+   *          layer while arrows saved since name it by its id
+   */
+  keysOf(key: string): string[] {
+    return this.brickKeys(key);
+  }
+
   private brickKeys(key: string): string[] {
     const brick = key.startsWith('#')
       ? this.layer.byIdOf(Number(key.slice(1)))

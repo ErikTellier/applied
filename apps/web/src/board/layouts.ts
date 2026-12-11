@@ -10,11 +10,17 @@
 // slot for them, the slot nearest the pointer (`target`). `land()` gives the moves that drop them
 // into that slot, in the drag's step.
 //
+// The graph modes (docs/specs/auto-layout.md) place a frame's children from the arrows between
+// them (the contracts' arrangeGraph): an arrow drawn, deleted or reversed between two children
+// lays their frame out again, and the links' sides and routes are set in the same batch.
+//
 // Pure but for what `LayoutWorld` reads, so it is unit tested without a page.
 import { BORDER_WIDTHS, MAX_BRICK_SIDE, SHAPE_FRAME, SHAPE_STROKE } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
+import { arrangeGraph, graphRoute, type GraphLink } from '@applied/contracts/graph';
 import {
   CHILDREN_FILL,
+  isGraphMode,
   LAYOUT_COLUMN,
   LAYOUT_NONE,
   LAYOUT_ROW,
@@ -26,7 +32,8 @@ import {
   slotAt,
   unpackLayout,
 } from '@applied/contracts/layout';
-import type { EditChange } from './board-editor.js';
+import { arrowKeyOf, type PageArrow } from './arrows.js';
+import type { ArrowEdit, EditChange } from './board-editor.js';
 import { keyOf } from './live-layer.js';
 import type { Rect } from './rect.js';
 
@@ -43,6 +50,15 @@ export interface LayoutWorld {
   layoutFrames: () => readonly string[];
   /** Whether the page holds any frame with a layout, asked of every batch: in constant time. */
   anyLayoutFrame: () => boolean;
+  /** The arrows anchored to a brick now, by key (docs/specs/auto-layout.md: a graph's links). */
+  arrowsOf?: (brick: string) => readonly string[];
+  /** An arrow's fields now, undefined for none. */
+  arrowOf?: (key: string) => PageArrow | undefined;
+  /**
+   * The keys a brick is known by: a brick created on the page keeps its reference in the live
+   * layer while the arrows and the chunks may name it by its id. None given: its key alone.
+   */
+  keysOf?: (brick: string) => readonly string[];
 }
 
 /**
@@ -88,6 +104,13 @@ const SAME = 1 / 64;
 // A state of the batch: a brick's fields after it, null once deleted
 type States = Map<string, BrickFields | null>;
 
+// The arrows as the batch leaves them, null once deleted, and the arrows' updates the graph
+// layouts add, by key
+interface Links {
+  states: Map<string, PageArrow | null>;
+  updates: Map<string, Partial<PageArrow>>;
+}
+
 /**
  * Layouts
  *
@@ -105,6 +128,26 @@ export class Layouts {
   private adopted: Map<string, string> | undefined;
   // The batch the last expand gave
   private last: EditChange[] | undefined;
+  // Where the children a graph layout moved were before the batch, for their glide
+  // (docs/specs/auto-layout.md, item 10): kept until takeGlides()
+  private glides = new Map<string, { x: number; y: number }>();
+
+  /**
+   * takeGlides
+   *
+   * Returns: the bricks the last batch's graph layouts moved, with their places before it; none
+   *          after this call
+   */
+  takeGlides(): Map<string, { x: number; y: number }> {
+    const glides = this.glides;
+
+    // None: nothing allocated, as a drag's batches each ask
+    if (glides.size > 0) {
+      this.glides = new Map();
+    }
+
+    return glides;
+  }
 
   /**
    * adopt
@@ -198,6 +241,9 @@ export class Layouts {
       meeting: (rect) => world.meeting(rect),
       layoutFrames: () => world.layoutFrames(),
       anyLayoutFrame: () => world.anyLayoutFrame(),
+      ...(world.arrowsOf ? { arrowsOf: world.arrowsOf } : {}),
+      ...(world.arrowOf ? { arrowOf: world.arrowOf } : {}),
+      ...(world.keysOf ? { keysOf: world.keysOf } : {}),
     };
     const expanded = this.expandWith(changes, read);
     this.last = expanded;
@@ -206,12 +252,40 @@ export class Layouts {
 
   // expand's work, the page read through a memo
   private expandWith(changes: EditChange[], world: LayoutWorld): EditChange[] {
+    if (this.glides.size > 0) {
+      this.glides = new Map();
+    }
+
     const states: States = new Map();
     const touched: string[] = [];
+    const links: Links = { states: new Map(), updates: new Map() };
+    // The bricks at the ends of the arrows the batch changes: their graph frames are laid out
+    const linked: string[] = [];
 
     for (const change of changes) {
-      // An arrow's change moves no brick ('kind' marks one, as isArrowEdit reads it)
+      // An arrow's change moves no brick ('kind' marks one, as isArrowEdit reads it), but may
+      // link two children of a graph
       if ('kind' in change) {
+        const key = arrowChangeKey(change);
+        const was = links.states.has(key) ? links.states.get(key) : world.arrowOf?.(key);
+        const now =
+          change.op === 'delete'
+            ? null
+            : change.op === 'create'
+              ? change.arrow
+              : was
+                ? { ...was, ...change.fields }
+                : null;
+        links.states.set(key, now);
+
+        for (const arrow of [was, now]) {
+          for (const end of arrow ? [arrow.start, arrow.end] : []) {
+            if (end.brick !== null) {
+              linked.push(end.brick);
+            }
+          }
+        }
+
         continue;
       }
 
@@ -268,6 +342,19 @@ export class Layouts {
       }
     }
 
+    // An arrow changed between children of a graph frame lays that frame out (item 9)
+    for (const key of linked) {
+      const box = stateOf(states, world, key);
+
+      if (box) {
+        for (const frame of containing(frames, states, world, key, box)) {
+          if (isGraphMode(unpackLayout(stateOf(states, world, frame)?.layout ?? 0).mode)) {
+            affected.add(frame);
+          }
+        }
+      }
+    }
+
     this.target = undefined;
     const floating = this.floating;
     const under = floating ? this.frameUnder(frames, states, world, floating) : undefined;
@@ -294,7 +381,7 @@ export class Layouts {
         const joining = adopted
           ? [...adopted].filter(([, frame]) => frame === key).map(([child]) => child)
           : [];
-        this.place(key, states, world, floating, joining, key === under, remember, moved);
+        this.place(key, states, world, floating, joining, key === under, remember, moved, links);
       }
 
       affected = new Set();
@@ -332,6 +419,11 @@ export class Layouts {
       if (Object.keys(fields).length > 0) {
         extra.push({ op: 'update', id: key.startsWith('#') ? Number(key.slice(1)) : key, fields });
       }
+    }
+
+    // The links' sides and routes the graph layouts set (item 8)
+    for (const [key, fields] of links.updates) {
+      extra.push({ op: 'update', kind: 'arrow', id: key, fields });
     }
 
     return extra.length > 0 ? [...changes, ...extra] : changes;
@@ -415,6 +507,9 @@ export class Layouts {
 
       if (
         frame &&
+        // A graph has no slot: a child dropped in it is placed back (docs/specs/auto-layout.md,
+        // item 12)
+        !isGraphMode(unpackLayout(frame.layout ?? 0).mode) &&
         floating.x >= frame.x &&
         floating.x <= frame.x + frame.width &&
         floating.y >= frame.y &&
@@ -443,6 +538,7 @@ export class Layouts {
     open: boolean,
     remember: (key: string) => void,
     moved: Set<string>,
+    links: Links = { states: new Map(), updates: new Map() },
   ): void {
     const frame = stateOf(states, world, key);
 
@@ -453,6 +549,11 @@ export class Layouts {
     const layout = unpackLayout(frame.layout ?? 0);
 
     if (layout.mode === LAYOUT_NONE) {
+      return;
+    }
+
+    if (isGraphMode(layout.mode)) {
+      this.arrange(key, frame, layout, states, world, floating, joining, remember, moved, links);
       return;
     }
 
@@ -511,6 +612,115 @@ export class Layouts {
     this.write(key, frame, placed.frame, states, world, remember, moved, false);
   }
 
+  // A graph frame's children placed from the links between them (docs/specs/auto-layout.md), the
+  // frame fitted both ways, the links' sides and routes set
+  private arrange(
+    key: string,
+    frame: BrickFields,
+    layout: Layout,
+    states: States,
+    world: LayoutWorld,
+    floating: Floating | undefined,
+    joining: readonly string[],
+    remember: (key: string) => void,
+    moved: Set<string>,
+    links: Links,
+  ): void {
+    const keys = childrenOf(key, frame, states, world, floating?.keys, joining);
+    const children = keys.flatMap((child) => {
+      const fields = stateOf(states, world, child);
+      return fields ? [{ key: child, fields }] : [];
+    });
+    const ordered = readingOrder(
+      layout.mode,
+      children.map(({ key: child, fields }) => ({ ...fields, id: idOf(child) })),
+    ).flatMap((i) => children.slice(i, i + 1));
+    // Each child under every key it is known by: an arrow may name it by its reference or its id
+    const index = new Map<string, number>();
+
+    ordered.forEach(({ key: child }, i) => {
+      for (const one of world.keysOf?.(child) ?? [child]) {
+        index.set(one, i);
+      }
+    });
+    // The arrows from a child to a child, each once, in the order of their keys
+    const found = new Set<string>();
+
+    for (const { key: child } of ordered) {
+      for (const arrow of world.arrowsOf?.(child) ?? []) {
+        found.add(arrow);
+      }
+    }
+
+    for (const arrow of links.states.keys()) {
+      found.add(arrow);
+    }
+
+    const graphLinks: { key: string; fields: PageArrow; link: GraphLink }[] = [];
+
+    for (const arrow of [...found].sort()) {
+      const fields = links.states.has(arrow) ? links.states.get(arrow) : world.arrowOf?.(arrow);
+      const from = fields?.start.brick === null ? undefined : index.get(fields?.start.brick ?? '');
+      const to = fields?.end.brick === null ? undefined : index.get(fields?.end.brick ?? '');
+
+      if (fields && from !== undefined && to !== undefined && from !== to) {
+        graphLinks.push({ key: arrow, fields, link: { from, to } });
+      }
+    }
+
+    const placed = arrangeGraph(
+      frame,
+      layout,
+      ordered.map(({ fields }) => fields),
+      graphLinks.map(({ link }) => link),
+    );
+
+    if (placed.frame.width > MAX_BRICK_SIDE || placed.frame.height > MAX_BRICK_SIDE) {
+      throw new LayoutOverflow();
+    }
+
+    ordered.forEach((child, i) => {
+      const box = placed.children[i] ?? child.fields;
+      const was = world.fieldsOf(child.key);
+
+      // A brick that was on the page glides from where it was; a new one shows at its place
+      if (was && (Math.abs(was.x - box.x) >= SAME || Math.abs(was.y - box.y) >= SAME)) {
+        this.glides.set(child.key, { x: was.x, y: was.y });
+      }
+
+      this.write(child.key, child.fields, box, states, world, remember, moved);
+    });
+    this.write(key, frame, placed.frame, states, world, remember, moved, false);
+
+    // The links' sides and routes, where they differ; a locked arrow is left as it is
+    const route = graphRoute(layout.mode);
+
+    graphLinks.forEach(({ key: arrow, fields }, i) => {
+      const [start, end] = placed.sides[i] ?? [fields.start.side, fields.end.side];
+
+      if (
+        fields.locked ||
+        (fields.start.side === start &&
+          fields.end.side === end &&
+          fields.start.at === 0.5 &&
+          fields.end.at === 0.5 &&
+          fields.route === route &&
+          fields.bends.length === 0)
+      ) {
+        return;
+      }
+
+      const update: Partial<PageArrow> = {
+        start: { ...fields.start, side: start, at: 0.5 },
+        end: { ...fields.end, side: end, at: 0.5 },
+        route,
+        bends: [],
+      };
+      links.updates.set(arrow, update);
+      links.states.set(arrow, { ...fields, ...update });
+    });
+  }
+
   // A brick given a new box, if it differs: a frame moved carries its contents along
   private write(
     key: string,
@@ -553,6 +763,15 @@ export class Layouts {
     states.set(key, { ...fields, ...box });
     moved.add(key);
   }
+}
+
+// The key of the arrow an arrow's change names
+function arrowChangeKey(change: ArrowEdit): string {
+  if (change.op === 'create') {
+    return change.ref;
+  }
+
+  return typeof change.id === 'number' ? arrowKeyOf(change.id) : change.id;
 }
 
 // Whether a change gives a brick a layout
@@ -601,6 +820,11 @@ function alongIsWidth(fields: BrickFields): boolean | undefined {
 function keepAcross(box: LayoutBox, fields: BrickFields, layout: Layout): LayoutBox {
   if (layout.children !== CHILDREN_FILL) {
     return box;
+  }
+
+  // A graph frame fits itself both ways: its parent never sizes it
+  if (fields.shape === SHAPE_FRAME && isGraphMode(unpackLayout(fields.layout ?? 0).mode)) {
+    return { ...box, width: fields.width, height: fields.height };
   }
 
   const along = alongIsWidth(fields);

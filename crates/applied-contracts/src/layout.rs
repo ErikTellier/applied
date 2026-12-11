@@ -5,12 +5,35 @@
 // written once in each language so the page that edits a board and the server that seeds one place
 // a table the same way. The shared fixtures (packages/contracts/fixtures/layouts.json) hold both
 // sides to the same boxes.
+//
+// The graph modes (docs/specs/auto-layout.md): Tree, Layers and Radial place the children from the
+// arrows between them (graph.rs). They take the mode's high bit (13) and a direction (14).
 
 /// The layouts a frame may have: none (as every frame before), a column, a row or a grid.
 pub const LAYOUT_NONE: u32 = 0;
 pub const LAYOUT_COLUMN: u32 = 1;
 pub const LAYOUT_ROW: u32 = 2;
 pub const LAYOUT_GRID: u32 = 3;
+
+/// The graph modes (docs/specs/auto-layout.md): a tree, layers, rings around a centre.
+pub const LAYOUT_TREE: u32 = 4;
+pub const LAYOUT_LAYERS: u32 = 5;
+pub const LAYOUT_RADIAL: u32 = 6;
+
+/// The directions a Tree and Layers grow in: down, or right.
+pub const DIRECTION_DOWN: u32 = 0;
+pub const DIRECTION_RIGHT: u32 = 1;
+
+/// The gaps of the graph modes, in board units, by the same index as LAYOUT_GAPS.
+pub const GRAPH_GAPS: [f64; 5] = [16.0, 24.0, 32.0, 48.0, 64.0];
+
+/// is_graph_mode
+///
+/// Args:    mode: a layout's mode
+/// Returns: whether it places the children from their links: Tree, Layers or Radial
+pub fn is_graph_mode(mode: u32) -> bool {
+    (LAYOUT_TREE..=LAYOUT_RADIAL).contains(&mode)
+}
 
 /// The gaps between children, in board units, by index.
 pub const LAYOUT_GAPS: [f64; 5] = [0.0, 8.0, 16.0, 24.0, 32.0];
@@ -33,14 +56,17 @@ pub const CHILDREN_END: u32 = 3;
 pub const NO_LAYOUT: u32 = 0;
 
 /// The largest value a packed layout may have.
-pub const MAX_LAYOUT_VALUE: u32 = (1 << 13) - 1;
+pub const MAX_LAYOUT_VALUE: u32 = (1 << 15) - 1;
 
-// The bits of a packed layout: the mode (0–1), the gap (2–4), the padding (5–6), the columns less
-// MIN_LAYOUT_COLUMNS (7–10) and the children (11–12)
+// The bits of a packed layout: the mode's low bits (0–1), the gap (2–4), the padding (5–6), the
+// columns less MIN_LAYOUT_COLUMNS (7–10), the children (11–12), the mode's high bit (13) and the
+// direction (14)
 const GAP_SHIFT: u32 = 2;
 const PADDING_SHIFT: u32 = 5;
 const COLUMNS_SHIFT: u32 = 7;
 const CHILDREN_SHIFT: u32 = 11;
+const MODE_HIGH_SHIFT: u32 = 13;
+const DIRECTION_SHIFT: u32 = 14;
 
 // The smallest side a layout gives its frame, in board units: a brick's (MIN_BRICK_SIDE)
 const MIN_FRAME_SIDE: f64 = 40.0;
@@ -48,7 +74,8 @@ const MIN_FRAME_SIDE: f64 = 40.0;
 /// Layout
 ///
 /// Usage:  a frame's layout, unpacked: its mode, the index of its gap and of its padding, a grid's
-/// columns (kept for the others) and how its children are sized.
+/// columns (kept for the others), how its children are sized, and the direction a Tree and Layers
+/// grow in (DIRECTION_DOWN or DIRECTION_RIGHT, kept for the others).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Layout {
     pub mode: u32,
@@ -56,6 +83,7 @@ pub struct Layout {
     pub padding: u32,
     pub columns: u32,
     pub children: u32,
+    pub direction: u32,
 }
 
 /// The layout a frame gets when one is set with nothing else said: a column, gap 0, padding 16.
@@ -65,6 +93,7 @@ pub const DEFAULT_LAYOUT: Layout = Layout {
     padding: 2,
     columns: MIN_LAYOUT_COLUMNS,
     children: CHILDREN_FILL,
+    direction: DIRECTION_DOWN,
 };
 
 /// pack_layout
@@ -76,7 +105,9 @@ pub fn pack_layout(layout: Layout) -> u32 {
         return NO_LAYOUT;
     }
 
-    layout.mode
+    (layout.mode & 3)
+        | ((layout.mode >> 2) << MODE_HIGH_SHIFT)
+        | (layout.direction << DIRECTION_SHIFT)
         | (layout.gap << GAP_SHIFT)
         | (layout.padding << PADDING_SHIFT)
         | ((layout.columns - MIN_LAYOUT_COLUMNS) << COLUMNS_SHIFT)
@@ -96,19 +127,20 @@ pub fn unpack_layout(value: u32) -> Layout {
     }
 
     Layout {
-        mode: value & 3,
+        mode: (value & 3) | (((value >> MODE_HIGH_SHIFT) & 1) << 2),
         gap: (value >> GAP_SHIFT) & 7,
         padding: (value >> PADDING_SHIFT) & 3,
         columns: ((value >> COLUMNS_SHIFT) & 15) + MIN_LAYOUT_COLUMNS,
         children: (value >> CHILDREN_SHIFT) & 3,
+        direction: (value >> DIRECTION_SHIFT) & 1,
     }
 }
 
 /// is_layout
 ///
 /// Args:    value: a number
-/// Returns: whether it is a packed layout: NO_LAYOUT, or a value whose mode is not none and whose
-/// gap and columns are within their ranges
+/// Returns: whether it is a packed layout: NO_LAYOUT, or a value whose mode is one of the six and
+/// whose gap and columns are within their ranges
 pub fn is_layout(value: u32) -> bool {
     if value == NO_LAYOUT {
         return true;
@@ -120,6 +152,7 @@ pub fn is_layout(value: u32) -> bool {
 
     let layout = unpack_layout(value);
     layout.mode != LAYOUT_NONE
+        && layout.mode <= LAYOUT_RADIAL
         && (layout.gap as usize) < LAYOUT_GAPS.len()
         && layout.columns <= MAX_LAYOUT_COLUMNS
 }
@@ -441,8 +474,15 @@ mod tests {
     };
 
     #[test]
-    fn packs_every_layout_and_back() {
-        for mode in [LAYOUT_COLUMN, LAYOUT_ROW, LAYOUT_GRID] {
+    fn packs_every_layout_in_15_bits_and_back_the_graph_modes_and_their_direction_too() {
+        for mode in [
+            LAYOUT_COLUMN,
+            LAYOUT_ROW,
+            LAYOUT_GRID,
+            LAYOUT_TREE,
+            LAYOUT_LAYERS,
+            LAYOUT_RADIAL,
+        ] {
             for gap in 0..5 {
                 for padding in 0..4 {
                     for columns in [2, 7, 12] {
@@ -453,6 +493,7 @@ mod tests {
                                 padding,
                                 columns,
                                 children,
+                                direction: children % 2,
                             };
                             let packed = pack_layout(layout);
                             assert!(packed > 0 && packed <= MAX_LAYOUT_VALUE);
@@ -475,6 +516,9 @@ mod tests {
             1 << 2,
             LAYOUT_COLUMN | (5 << 2),
             LAYOUT_GRID | (11 << 7),
+            // A seventh mode, a sixteenth bit
+            LAYOUT_GRID | (1 << 13),
+            1 << 15,
         ] {
             assert!(!is_layout(value), "{value}");
         }
@@ -509,6 +553,7 @@ mod tests {
             gap: 2,
             padding: 1,
             children: CHILDREN_FILL,
+            direction: DIRECTION_DOWN,
         };
         let frame = LayoutBox {
             x: 0.0,
@@ -535,5 +580,26 @@ mod tests {
     fn keeps_an_empty_frame_and_rounds_half_away_from_zero() {
         assert_eq!(place_children(FRAME, DEFAULT_LAYOUT, &[]).frame, FRAME);
         assert_eq!(round32(-12.3), -12.3125);
+    }
+
+    #[test]
+    fn reads_the_graph_modes_bits_as_the_typescript_does() {
+        // 1 << 13 alone: a Tree going down, gap 16, no padding
+        let tree = unpack_layout(1 << 13);
+        assert_eq!(tree.mode, LAYOUT_TREE);
+        assert_eq!(tree.direction, DIRECTION_DOWN);
+        assert!(is_layout(1 << 13));
+        assert!(is_graph_mode(tree.mode));
+        assert!(!is_graph_mode(LAYOUT_GRID) && !is_graph_mode(7));
+
+        // A Radial going right: the mode's high bit and the direction's
+        let radial = Layout {
+            mode: LAYOUT_RADIAL,
+            direction: DIRECTION_RIGHT,
+            ..DEFAULT_LAYOUT
+        };
+        assert_eq!(pack_layout(radial), 2 | (1 << 13) | (1 << 14) | (2 << 5));
+        assert_eq!(unpack_layout(pack_layout(radial)), radial);
+        assert_eq!(MAX_LAYOUT_VALUE, 32767);
     }
 }

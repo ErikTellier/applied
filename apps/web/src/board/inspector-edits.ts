@@ -84,7 +84,12 @@ export type InspectorProperty =
 /** A frame's layout settings the inspector sets (docs/specs/container-layout.md, item 9): the
  * mode, and the indexes of the gap, the padding and the children's alignment; the columns, 2 to 12. */
 export type LayoutProperty =
-  'layoutMode' | 'layoutGap' | 'layoutPadding' | 'layoutColumns' | 'layoutChildren';
+  | 'layoutMode'
+  | 'layoutGap'
+  | 'layoutPadding'
+  | 'layoutColumns'
+  | 'layoutChildren'
+  | 'layoutDirection';
 
 const LAYOUT_FIELDS: Record<LayoutProperty, keyof Layout> = {
   layoutMode: 'mode',
@@ -92,6 +97,7 @@ const LAYOUT_FIELDS: Record<LayoutProperty, keyof Layout> = {
   layoutPadding: 'padding',
   layoutColumns: 'columns',
   layoutChildren: 'children',
+  layoutDirection: 'direction',
 };
 
 /**

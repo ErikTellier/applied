@@ -82,9 +82,10 @@ fn keeps_hosted_and_carried_ends_sends_them_live_and_bakes_them() {
     with_board(async |app, version, board| {
         // Two lifelines carried under their bricks, and a message between them, its ends on
         // the lifelines by their references
-        let answer = post_changes(
-            &app,
-            &version,
+        // Saved as the route saves it, the baker not told, so the batch is still live when read
+        let alone = Alone::new(&app, board);
+        let saved = alone.save(
+            version.parse().expect("a version"),
             json!([
                 create("life1", arrow(on_brick(1), free(300, true))),
                 create("life2", arrow(on_brick(2), free(300, true))),
@@ -98,15 +99,15 @@ fn keeps_hosted_and_carried_ends_sends_them_live_and_bakes_them() {
                 // A carried end given as false is not carried
                 create("plain", arrow(on_brick(3), free(40, false))),
             ]),
-        )
-        .await;
-        assert_eq!(answer.status, StatusCode::OK, "{}", answer.json());
+        );
         assert_eq!(
-            answer.json()["ids"],
-            json!({ "life1": 1, "life2": 2, "message": 3, "plain": 4 })
+            saved.ids,
+            [("life1", 1), ("life2", 2), ("message", 3), ("plain", 4)]
+                .map(|(key, id)| (key.to_owned(), id))
         );
 
         let live = describe(&app).await;
+        drop(alone);
         let arrows = &live["liveArrows"];
         assert_eq!(arrows[0]["arrow"]["end"]["carried"], json!(true), "{live}");
         assert_eq!(arrows[0]["arrow"]["end"]["y"], json!(300));

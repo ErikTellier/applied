@@ -33,12 +33,19 @@ import {
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
 import {
+  DIRECTION_DOWN,
+  DIRECTION_RIGHT,
+  GRAPH_GAPS,
+  isGraphMode,
   LAYOUT_COLUMN,
   LAYOUT_GAPS,
   LAYOUT_GRID,
+  LAYOUT_LAYERS,
   LAYOUT_NONE,
   LAYOUT_PADDINGS,
+  LAYOUT_RADIAL,
   LAYOUT_ROW,
+  LAYOUT_TREE,
   MAX_LAYOUT_COLUMNS,
   MIN_LAYOUT_COLUMNS,
   unpackLayout,
@@ -994,6 +1001,14 @@ const LAYOUT_MODES = [
   { name: 'Column', value: LAYOUT_COLUMN },
   { name: 'Row', value: LAYOUT_ROW },
   { name: 'Grid', value: LAYOUT_GRID },
+  // The graph modes (docs/specs/auto-layout.md, item 14)
+  { name: 'Tree', value: LAYOUT_TREE },
+  { name: 'Layers', value: LAYOUT_LAYERS },
+  { name: 'Radial', value: LAYOUT_RADIAL },
+];
+const LAYOUT_DIRECTIONS = [
+  { name: 'Down', value: DIRECTION_DOWN },
+  { name: 'Right', value: DIRECTION_RIGHT },
 ];
 const LAYOUT_CHILDREN = ['Fill', 'Start', 'Middle', 'End'];
 const LAYOUT_COLUMN_COUNTS = Array.from(
@@ -1003,10 +1018,13 @@ const LAYOUT_COLUMN_COUNTS = Array.from(
 
 // The Layout section (docs/specs/container-layout.md, item 9): the mode; with one, the gap, the
 // padding, a grid's columns and the children's alignment across the layout. Frames whose layouts
-// differ show no setting pressed
+// differ show no setting pressed. A graph mode (docs/specs/auto-layout.md, item 14) shows its own
+// gaps and, for Tree and Layers, its direction; its children are never stretched
 function LayoutSection({ layout, set }: { layout: Common<number>; set: Setter }): ReactElement {
   const shown = layout === 'mixed' ? undefined : unpackLayout(layout);
   const mode = shown?.mode;
+  const graph = mode !== undefined && isGraphMode(mode);
+  const gaps: readonly number[] = graph ? GRAPH_GAPS : LAYOUT_GAPS;
 
   return (
     <Section title="Layout" label={named('Layout', layout)}>
@@ -1025,7 +1043,7 @@ function LayoutSection({ layout, set }: { layout: Common<number>; set: Setter })
           <ButtonGroup
             label="Gap"
             kind="segments"
-            buttons={LAYOUT_GAPS.map((gap, index) => ({
+            buttons={gaps.map((gap, index) => ({
               label: `Gap ${String(gap)}`,
               text: String(gap),
               pressed: shown.gap === index,
@@ -1063,16 +1081,30 @@ function LayoutSection({ layout, set }: { layout: Common<number>; set: Setter })
               </select>
             </label>
           )}
-          <ButtonGroup
-            label="Children"
-            kind="segments"
-            buttons={LAYOUT_CHILDREN.map((name, value) => ({
-              label: `Children ${name}`,
-              text: name,
-              pressed: shown.children === value,
-              press: set('layoutChildren', value),
-            }))}
-          />
+          {(mode === LAYOUT_TREE || mode === LAYOUT_LAYERS) && (
+            <ButtonGroup
+              label="Direction"
+              kind="segments"
+              buttons={LAYOUT_DIRECTIONS.map(({ name, value }) => ({
+                label: `Direction ${name}`,
+                text: name,
+                pressed: shown.direction === value,
+                press: set('layoutDirection', value),
+              }))}
+            />
+          )}
+          {!graph && (
+            <ButtonGroup
+              label="Children"
+              kind="segments"
+              buttons={LAYOUT_CHILDREN.map((name, value) => ({
+                label: `Children ${name}`,
+                text: name,
+                pressed: shown.children === value,
+                press: set('layoutChildren', value),
+              }))}
+            />
+          )}
         </>
       )}
     </Section>

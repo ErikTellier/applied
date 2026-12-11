@@ -5,12 +5,37 @@
 // (crates/applied-contracts/src/layout.rs), so the page that edits a board and the server that
 // seeds one place a table the same way. The shared fixtures (fixtures/layouts.json) hold the cases
 // both test suites check.
+//
+// The graph modes (docs/specs/auto-layout.md): Tree, Layers and Radial place the children from the
+// arrows between them (board.graph.ts). They take the mode's high bit (13) and a direction (14).
 
 /** The layouts a frame may have: none (as every frame before), a column, a row or a grid. */
 export const LAYOUT_NONE = 0;
 export const LAYOUT_COLUMN = 1;
 export const LAYOUT_ROW = 2;
 export const LAYOUT_GRID = 3;
+
+/** The graph modes (docs/specs/auto-layout.md): a tree, layers, rings around a centre. */
+export const LAYOUT_TREE = 4;
+export const LAYOUT_LAYERS = 5;
+export const LAYOUT_RADIAL = 6;
+
+/** The directions a Tree and Layers grow in: down, or right. */
+export const DIRECTION_DOWN = 0;
+export const DIRECTION_RIGHT = 1;
+
+/** The gaps of the graph modes, in board units, by the same index as LAYOUT_GAPS. */
+export const GRAPH_GAPS = [16, 24, 32, 48, 64] as const;
+
+/**
+ * isGraphMode
+ *
+ * Args:    mode: a layout's mode
+ * Returns: whether it places the children from their links: Tree, Layers or Radial
+ */
+export function isGraphMode(mode: number): boolean {
+  return mode >= LAYOUT_TREE && mode <= LAYOUT_RADIAL;
+}
 
 /** The gaps between children, in board units, by index. */
 export const LAYOUT_GAPS = [0, 8, 16, 24, 32] as const;
@@ -44,6 +69,7 @@ export const NO_LAYOUT = 0;
  *   - padding:  the index of the padding in LAYOUT_PADDINGS
  *   - columns:  a grid's columns, MIN_LAYOUT_COLUMNS to MAX_LAYOUT_COLUMNS (kept for the others)
  *   - children: CHILDREN_FILL, CHILDREN_START, CHILDREN_MIDDLE or CHILDREN_END
+ *   - direction: DIRECTION_DOWN or DIRECTION_RIGHT, for Tree and Layers (kept for the others)
  */
 export interface Layout {
   readonly mode: number;
@@ -51,6 +77,7 @@ export interface Layout {
   readonly padding: number;
   readonly columns: number;
   readonly children: number;
+  readonly direction: number;
 }
 
 /** The layout a frame gets when one is set with nothing else said: a column, gap 0, padding 16. */
@@ -60,17 +87,21 @@ export const DEFAULT_LAYOUT: Layout = {
   padding: 2,
   columns: MIN_LAYOUT_COLUMNS,
   children: CHILDREN_FILL,
+  direction: DIRECTION_DOWN,
 };
 
-// The bits of a packed layout: the mode (0–1), the gap (2–4), the padding (5–6), the columns less
-// MIN_LAYOUT_COLUMNS (7–10) and the children (11–12)
+// The bits of a packed layout: the mode's low bits (0–1), the gap (2–4), the padding (5–6), the
+// columns less MIN_LAYOUT_COLUMNS (7–10), the children (11–12), the mode's high bit (13) and the
+// direction (14)
 const GAP_SHIFT = 2;
 const PADDING_SHIFT = 5;
 const COLUMNS_SHIFT = 7;
 const CHILDREN_SHIFT = 11;
+const MODE_HIGH_SHIFT = 13;
+const DIRECTION_SHIFT = 14;
 
 /** The largest value a packed layout may have. */
-export const MAX_LAYOUT_VALUE = (1 << 13) - 1;
+export const MAX_LAYOUT_VALUE = (1 << 15) - 1;
 
 /**
  * packLayout
@@ -85,7 +116,9 @@ export function packLayout(layout: Layout): number {
   }
 
   return (
-    layout.mode |
+    (layout.mode & 3) |
+    ((layout.mode >>> 2) << MODE_HIGH_SHIFT) |
+    (layout.direction << DIRECTION_SHIFT) |
     (layout.gap << GAP_SHIFT) |
     (layout.padding << PADDING_SHIFT) |
     ((layout.columns - MIN_LAYOUT_COLUMNS) << COLUMNS_SHIFT) |
@@ -106,11 +139,12 @@ export function unpackLayout(value: number): Layout {
   }
 
   return {
-    mode: value & 3,
+    mode: (value & 3) | (((value >>> MODE_HIGH_SHIFT) & 1) << 2),
     gap: (value >>> GAP_SHIFT) & 7,
     padding: (value >>> PADDING_SHIFT) & 3,
     columns: ((value >>> COLUMNS_SHIFT) & 15) + MIN_LAYOUT_COLUMNS,
     children: (value >>> CHILDREN_SHIFT) & 3,
+    direction: (value >>> DIRECTION_SHIFT) & 1,
   };
 }
 
@@ -118,8 +152,8 @@ export function unpackLayout(value: number): Layout {
  * isLayout
  *
  * Args:    value: anything
- * Returns: whether it is a packed layout: NO_LAYOUT, or an integer whose mode is not none and whose
- *          gap and columns are within their ranges
+ * Returns: whether it is a packed layout: NO_LAYOUT, or an integer whose mode is one of the six
+ *          and whose gap and columns are within their ranges
  */
 export function isLayout(value: unknown): value is number {
   if (typeof value !== 'number' || !Number.isInteger(value)) {
@@ -137,6 +171,7 @@ export function isLayout(value: unknown): value is number {
   const layout = unpackLayout(value);
   return (
     layout.mode !== LAYOUT_NONE &&
+    layout.mode <= LAYOUT_RADIAL &&
     layout.gap < LAYOUT_GAPS.length &&
     layout.columns <= MAX_LAYOUT_COLUMNS
   );

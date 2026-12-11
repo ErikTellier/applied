@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { ARROWS_VERSION } from '@applied/contracts/arrow';
 import { CHUNK_SIZE, CHUNK_VERSION } from '@applied/contracts/chunk';
+import { DEFAULT_LAYOUT, LAYOUT_TREE, packLayout } from '@applied/contracts/layout';
 import {
   chromium,
   expect,
@@ -3431,6 +3432,222 @@ test('container-layout.md: Ctrl+Right on the last cell of a grid of 500 on 1 000
     );
   } finally {
     await removeLayoutGrid(page, bricks);
+  }
+});
+
+// The tree scenario (docs/specs/auto-layout.md, Performance): a Tree frame left of the board
+// holding a root and TREE_BRANCHES branches of TREE_DEPTH bricks each, TREE_BOX square (a box's
+// least), an arrow from each brick to the next. A frame is 2 047 units at most and the gap 16 at
+// least, so a tree of 300 fits only this lean: 30 leaves side by side, 11 levels deep
+const TREE_BRANCHES = 30;
+const TREE_DEPTH = 10;
+const TREE_BOX = 40;
+const TREE_TEXT = 'Bench tree';
+// The Ctrl+Down presses timed, each undone before the next
+const TREE_PRESSES = 10;
+
+// The bench's tree deleted, its changes all saved first: the arrows from or to its bricks, then
+// the bricks and the frames
+async function removeTree(page: Page): Promise<void> {
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as LayoutHooks).__board.pending), {
+      timeout: 30_000,
+    })
+    .toBe(0);
+  const bricks = await query<{ id: number }>(
+    'SELECT id FROM brick WHERE text = ?1 OR shape = 5',
+    [TREE_TEXT],
+    BENCH_1M.database,
+  );
+  const arrows = await query<{ id: number }>(
+    `SELECT id FROM arrow WHERE start_brick IN (SELECT value FROM json_each(?1))
+      OR end_brick IN (SELECT value FROM json_each(?1))`,
+    [bricks.map(({ id }) => id)],
+    BENCH_1M.database,
+  );
+
+  if (bricks.length === 0) {
+    return;
+  }
+
+  await page.evaluate(
+    ({ arrows, bricks }) => {
+      const editor = (window as unknown as LayoutHooks).__board;
+      editor.apply(arrows.map(({ id }) => ({ op: 'delete', kind: 'arrow', id })));
+      editor.apply(bricks.map(({ id }) => ({ op: 'delete', id })));
+    },
+    { arrows, bricks },
+  );
+  await putBack(page, BENCH_1M, []);
+}
+
+test('auto-layout.md: Ctrl+Down on a leaf of a Tree of 300 on 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+  // A tree left by a run that failed, deleted first
+  await removeTree(page);
+  const [bounds] = await query<{ x: number; y: number }>(
+    'SELECT min(x) AS x, min(y) AS y FROM brick',
+    [],
+    BENCH_1M.database,
+  );
+  const corner = { x: Math.round((bounds?.x ?? 0) - 3_000), y: Math.round(bounds?.y ?? 0) };
+  const times: number[] = [];
+
+  await page.evaluate(
+    ({ corner, branches, depth, box, text, layout }) => {
+      const hooks = window as unknown as LayoutHooks;
+      const brick = (ref: string, x: number, y: number) => ({
+        op: 'create',
+        ref,
+        brick: {
+          x,
+          y,
+          width: box,
+          height: box,
+          fill: 2,
+          color: 0,
+          border: 1,
+          dashed: false,
+          text,
+          textSize: 1,
+          align: 1,
+          shape: 0,
+          handSized: false,
+        },
+      });
+      const link = (i: number, from: string, to: string) => ({
+        op: 'create',
+        kind: 'arrow',
+        ref: `a:bench-t${String(i)}`,
+        arrow: {
+          start: { brick: from, side: 2, at: 0.5, x: 0, y: 0 },
+          end: { brick: to, side: 0, at: 0.5, x: 0, y: 0 },
+          width: 1,
+          dashed: false,
+          startHead: 0,
+          endHead: 1,
+          route: 0,
+          bends: [],
+        },
+      });
+      // The bricks scattered on a grid, the tree's order only in its links
+      const changes: unknown[] = [brick('bench-root', corner.x, corner.y)];
+      let links = 0;
+
+      for (let b = 0; b < branches; b += 1) {
+        for (let d = 0; d < depth; d += 1) {
+          const ref = `bench-t${String(b)}-${String(d)}`;
+          changes.push(
+            brick(ref, corner.x + ((b * 7 + d * 13) % 30) * 64, corner.y + 64 * (d + 1)),
+          );
+          changes.push(
+            link(
+              (links += 1),
+              d === 0 ? 'bench-root' : `bench-t${String(b)}-${String(d - 1)}`,
+              ref,
+            ),
+          );
+        }
+      }
+
+      changes.push({
+        op: 'create',
+        ref: 'bench-tree',
+        brick: {
+          x: corner.x - 16,
+          y: corner.y - 16,
+          width: 2_000,
+          height: 800,
+          fill: 0,
+          color: 1,
+          border: 1,
+          dashed: false,
+          text: '',
+          textSize: 1,
+          align: 1,
+          shape: 5,
+          handSized: false,
+        },
+      });
+      hooks.__board.apply(changes);
+      hooks.__board.apply([{ op: 'update', id: 'bench-tree', fields: { layout } }]);
+      hooks.__selection.selectOnly(['bench-tree']);
+    },
+    {
+      corner,
+      branches: TREE_BRANCHES,
+      depth: TREE_DEPTH,
+      box: TREE_BOX,
+      text: TREE_TEXT,
+      layout: packLayout({ ...DEFAULT_LAYOUT, mode: LAYOUT_TREE, gap: 0, padding: 0 }),
+    },
+  );
+  // The view on the tree, then nothing selected
+  await page.keyboard.press('Shift+2');
+  await page.waitForTimeout(800);
+  await page.keyboard.press('Escape');
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as LayoutHooks).__board.pending), {
+      timeout: 30_000,
+    })
+    .toBe(0);
+
+  try {
+    // The leaves, saved: the bricks of the tree no arrow leaves
+    const leaves = await query<{ id: number }>(
+      `SELECT id FROM brick WHERE text = ?1
+        AND id NOT IN (SELECT start_brick FROM arrow WHERE start_brick IS NOT NULL) ORDER BY id`,
+      [TREE_TEXT],
+      BENCH_1M.database,
+    );
+    expect(leaves).toHaveLength(TREE_BRANCHES);
+
+    for (let press = 0; press < TREE_PRESSES; press += 1) {
+      // A different leaf each time
+      await page.evaluate(
+        (id) => {
+          const hooks = window as unknown as LayoutHooks & {
+            __board: { keysOf: (key: string) => string[] };
+          };
+          // The page's key for it: its reference while it is live, keyOf(id) once baked
+          const keys = hooks.__board.keysOf(`#${String(id)}`);
+          hooks.__selection.selectOnly([
+            keys.find((key) => !key.startsWith('#')) ?? `#${String(id)}`,
+          ]);
+        },
+        leaves[press * 3]?.id ?? 0,
+      );
+      const start = Date.now();
+      await page.keyboard.press('Control+ArrowDown');
+      await page.waitForFunction(
+        () => {
+          const hooks = window as unknown as LayoutHooks;
+          return (
+            hooks.__selection.editing !== undefined &&
+            hooks.__board.drawnEdits >= hooks.__board.edits
+          );
+        },
+        undefined,
+        { polling: 'raf', timeout: 10_000 },
+      );
+      times.push(Date.now() - start);
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Control+z');
+      await page.waitForTimeout(300);
+    }
+
+    record(
+      testInfo,
+      'auto layout: 1 000 000, Ctrl+Down on a leaf of a Tree of 300, the child drawn',
+      describeTimes(times),
+      timesOf('graph-child', times),
+    );
+  } finally {
+    await removeTree(page);
   }
 });
 

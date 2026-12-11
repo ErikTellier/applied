@@ -45,6 +45,7 @@ fn keeps_a_frames_layout_sends_it_live_bakes_it_and_refuses_it_elsewhere() {
         padding: 3,
         columns: 12,
         children: 3,
+        direction: 0,
     });
 
     serve(&board, async |app| {
@@ -61,10 +62,12 @@ fn keeps_a_frames_layout_sends_it_live_bakes_it_and_refuses_it_elsewhere() {
         .await;
         assert_eq!(refused.status, StatusCode::BAD_REQUEST);
 
-        // Refused: a value no layout packs to, past the range, or not a whole number
+        // Refused: a value no layout packs to (a seventh mode among them), past the range, or not
+        // a whole number
         for wrong in [
             json!(1 | (5 << 2)),
-            json!(8192),
+            json!(3 | (1 << 13)),
+            json!(1 << 15),
             json!(-1),
             json!(1.5),
             json!((11 << 7) | 1),

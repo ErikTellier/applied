@@ -26,10 +26,17 @@ import {
 import {
   DEFAULT_LAYOUT,
   LAYOUT_COLUMN,
+  LAYOUT_LAYERS,
   LAYOUT_PADDINGS,
+  LAYOUT_RADIAL,
   LAYOUT_ROW,
+  LAYOUT_TREE,
+  DIRECTION_RIGHT,
+  isGraphMode,
   packLayout,
+  unpackLayout,
 } from '@applied/contracts/layout';
+import { graphRoute } from '@applied/contracts/graph';
 import type { BrickFields } from '@applied/contracts/change';
 import { toBase64 } from '@applied/contracts/stroke';
 import { LayoutOverflow } from './layouts.js';
@@ -108,6 +115,7 @@ import {
 } from './inspector-state.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
 import {
+  connectArrow,
   copyOf,
   droppedPlace,
   handleCentre,
@@ -138,6 +146,13 @@ const FRAME_AROUND_MARGIN = 40;
 // in LAYOUT_GAPS and LAYOUT_PADDINGS
 const WRAP_GAP = 1;
 const WRAP_PADDING = 2;
+// The graph modes' keys, with Shift, by the key's code (docs/specs/auto-layout.md, item 13)
+const GRAPH_KEYS: Partial<Record<string, number>> = {
+  KeyT: LAYOUT_TREE,
+  KeyY: LAYOUT_LAYERS,
+  KeyR: LAYOUT_RADIAL,
+};
+
 // How long Unpack waits for a portal's contents to load (docs/specs/portal-zoom.md, item 9)
 const UNPACK_WAIT_MS = 10_000;
 
@@ -1343,8 +1358,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // Shift+A (docs/specs/container-layout.md, item 8): the bricks selected wrapped in a frame
   // with a layout, padding 16 and gap 8, a column when they spread more down than across and a row
   // otherwise, laid out as they read; a frame selected alone with no layout given a column. The
-  // frame goes under the frames selected, so they stay its contents
-  const wrapInLayout = (): void => {
+  // frame goes under the frames selected, so they stay its contents. Shift+T, Shift+Y and Shift+R
+  // (docs/specs/auto-layout.md, item 13) do the same with a Tree, Layers or Radial, and set a
+  // frame selected alone to it, whatever layout it had
+  const wrapInLayout = (graph?: number): void => {
     if (shell.get().tool !== 'select' || selection.busy || selection.locked) {
       return;
     }
@@ -1355,7 +1372,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     selection.close();
 
     if (only !== undefined && single?.shape === SHAPE_FRAME && (single.inside ?? 0) === 0) {
-      if ((single.layout ?? 0) === 0) {
+      if (graph !== undefined) {
+        const now = unpackLayout(single.layout ?? 0);
+        const fields = { layout: packLayout({ ...now, mode: graph }) };
+        refusing(() => {
+          history.apply([{ op: 'update', id: target(only), fields }]);
+        });
+      } else if ((single.layout ?? 0) === 0) {
         refusing(() => {
           history.apply([
             { op: 'update', id: target(only), fields: { layout: packLayout(DEFAULT_LAYOUT) } },
@@ -1384,7 +1407,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       ...DEFAULT_LAYOUT,
       // Several bricks keep the axis they are spread along; one alone starts a column, the
       // default layout, as a list or a kanban's column does
-      mode: rects.length === 1 || maxY - minY >= maxX - minX ? LAYOUT_COLUMN : LAYOUT_ROW,
+      mode:
+        graph ?? (rects.length === 1 || maxY - minY >= maxX - minX ? LAYOUT_COLUMN : LAYOUT_ROW),
       gap: WRAP_GAP,
       padding: WRAP_PADDING,
     });
@@ -1673,6 +1697,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return false;
     }
 
+    if (isGraphMode(parent.mode)) {
+      return graphChild(key, fields, side, parent.frame);
+    }
+
     const column = parent.mode === LAYOUT_COLUMN;
     const along = column ? side === SIDE_N || side === SIDE_S : side === SIDE_E || side === SIDE_W;
 
@@ -1701,6 +1729,78 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     selection.openNew(ref);
+    return true;
+  };
+
+  // Ctrl+Arrow in a graph frame (docs/specs/auto-layout.md, item 11): along the graph's direction
+  // (any way around a centre, and back up the direction too), a copy of the brick linked from it;
+  // across it, a copy linked from the brick's parent, after it (Right, Down) or before it (Left,
+  // Up). The copy is put half a unit past the brick, so it reads right after (or before) it, then
+  // is placed by the graph; its text opened, one step with the text typed
+  const graphChild = (key: string, fields: BrickFields, side: number, frame: string): boolean => {
+    const layout = unpackLayout(editor.fieldsOf(frame)?.layout ?? 0);
+    const right = layout.mode !== LAYOUT_RADIAL && layout.direction === DIRECTION_RIGHT;
+    const horizontal = side === SIDE_E || side === SIDE_W;
+    const across = layout.mode !== LAYOUT_RADIAL && horizontal !== right;
+    const route = graphRoute(layout.mode);
+    // The arrow reaching the brick from another child of the frame: its parent's, under any key
+    // the brick is known by
+    const keys = editor.keysOf(key);
+    const from = across
+      ? keys
+          .flatMap((one) => editor.arrows.anchoredTo(one))
+          .map((arrow) => editor.arrowOf(arrow))
+          .find(
+            (arrow) =>
+              arrow !== undefined &&
+              keys.includes(arrow.end.brick ?? '') &&
+              arrow.start.brick !== null &&
+              !keys.includes(arrow.start.brick) &&
+              editor.layoutParentOf(arrow.start.brick)?.frame === frame,
+          )?.start.brick
+      : undefined;
+    const source = from ?? key;
+    const sourceFields = editor.fieldsOf(source);
+
+    if (!sourceFields) {
+      return false;
+    }
+
+    const step = side === SIDE_S || side === SIDE_E ? 0.5 : -0.5;
+    const ref = nextRef();
+    const arrowRef = `a:${nextRef()}`;
+    // Down the graph's direction for a child; across it, beside the brick, for a sibling
+    const alongX = from === undefined ? right : !right;
+    const copy = copyOf(fields, fields.x + (alongX ? step : 0), fields.y + (alongX ? 0 : step));
+    const startSide = right ? SIDE_E : SIDE_S;
+    const endSide = right ? SIDE_W : SIDE_N;
+    selection.close();
+    history.begin();
+    editor.adoptInLayout(ref, frame);
+
+    try {
+      history.apply([
+        { op: 'create', ref, brick: copy },
+        {
+          op: 'create',
+          kind: 'arrow',
+          ref: arrowRef,
+          arrow: connectArrow(source, sourceFields, startSide, ref, copy, endSide, route),
+        },
+      ]);
+    } catch (error) {
+      history.end();
+
+      if (error instanceof LayoutOverflow) {
+        renderer.uploads.notice(error.message);
+        return true;
+      }
+
+      throw error;
+    }
+
+    selection.openNew(ref);
+    selection.connected = { brick: ref, arrow: arrowRef };
     return true;
   };
 
@@ -2196,6 +2296,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     // Shift+A: the selection wrapped in a layout (docs/specs/container-layout.md, item 8)
     if (pressed.shift && (letter === 'a' || pressed.code === 'KeyA') && tool === 'select') {
       wrapInLayout();
+      return true;
+    }
+
+    // Shift+T, Shift+Y, Shift+R: in a Tree, Layers or Radial (docs/specs/auto-layout.md, item 13)
+    const graph = pressed.shift && tool === 'select' ? GRAPH_KEYS[pressed.code] : undefined;
+
+    if (graph !== undefined) {
+      wrapInLayout(graph);
       return true;
     }
 

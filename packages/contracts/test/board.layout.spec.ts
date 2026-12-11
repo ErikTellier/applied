@@ -11,8 +11,11 @@ import {
   isLayout,
   LAYOUT_COLUMN,
   LAYOUT_GRID,
+  LAYOUT_LAYERS,
   LAYOUT_NONE,
+  LAYOUT_RADIAL,
   LAYOUT_ROW,
+  LAYOUT_TREE,
   type Layout,
   type LayoutChild,
   MAX_LAYOUT_VALUE,
@@ -35,13 +38,20 @@ const layout = (fields: Partial<Layout>): Layout => ({ ...DEFAULT_LAYOUT, ...fie
 const frame = { x: 100, y: 200, width: 300, height: 50 };
 
 describe('packing', () => {
-  it('packs every layout in 13 bits and back', () => {
-    for (const mode of [LAYOUT_COLUMN, LAYOUT_ROW, LAYOUT_GRID]) {
+  it('packs every layout in 15 bits and back, the graph modes and their direction too', () => {
+    for (const mode of [
+      LAYOUT_COLUMN,
+      LAYOUT_ROW,
+      LAYOUT_GRID,
+      LAYOUT_TREE,
+      LAYOUT_LAYERS,
+      LAYOUT_RADIAL,
+    ]) {
       for (let gap = 0; gap < 5; gap++) {
         for (let padding = 0; padding < 4; padding++) {
           for (const columns of [2, 7, 12]) {
             for (let children = 0; children < 4; children++) {
-              const fields = { mode, gap, padding, columns, children };
+              const fields = { mode, gap, padding, columns, children, direction: children % 2 };
               const packed = packLayout(fields);
 
               expect(packed).toBeGreaterThan(0);
@@ -72,6 +82,9 @@ describe('packing', () => {
       1 << 2,
       LAYOUT_COLUMN | (5 << 2),
       LAYOUT_GRID | (11 << 7),
+      // A seventh mode, a sixteenth bit
+      LAYOUT_GRID | (1 << 13),
+      1 << 15,
     ]) {
       expect(isLayout(value), String(value)).toBe(false);
     }

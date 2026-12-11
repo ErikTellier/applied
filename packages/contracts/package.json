@@ -25,6 +25,11 @@
       "types": "./dist/board.chunk.d.ts",
       "default": "./dist/board.chunk.js"
     },
+    "./graph": {
+      "@applied/source": "./src/board.graph.ts",
+      "types": "./dist/board.graph.d.ts",
+      "default": "./dist/board.graph.js"
+    },
     "./layout": {
       "@applied/source": "./src/board.layout.ts",
       "types": "./dist/board.layout.d.ts",
