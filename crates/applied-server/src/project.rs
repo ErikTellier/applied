@@ -14,6 +14,8 @@ use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
 use crate::db::DbError;
+use crate::diagrams::welcome_board;
+use crate::store::{replace_bricks, write_title};
 
 /// ProjectAction
 ///
@@ -54,6 +56,21 @@ pub fn project_name(path: &Path) -> String {
     path.file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+/// write_new_project
+///
+/// Args:    connection: a new project's file, migrated; name: the project's (its file's)
+/// Returns: once it holds the board of a new project: named `name`, its first page "Welcome",
+///          showing how the notebook works (diagrams.rs, welcome_board)
+/// Purpose: a new project opens on how to use it rather than on an empty page
+pub fn write_new_project(connection: &mut Connection, name: &str) -> Result<(), DbError> {
+    let welcome = welcome_board();
+    replace_bricks(connection, &welcome.bricks, &welcome.arrows, &mut |_, _| {})?;
+    write_title(connection, name)?;
+    connection.execute("UPDATE page SET title = 'Welcome' WHERE region = 0", [])?;
+
+    Ok(())
 }
 
 /// check_project_file

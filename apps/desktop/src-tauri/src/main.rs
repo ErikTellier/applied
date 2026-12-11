@@ -26,10 +26,9 @@ use std::sync::{Arc, Mutex};
 
 use applied_server::db::{migrate, open};
 use applied_server::project::{
-    Desktop, ProjectAction, RecentProject, check_project_file, project_name,
+    Desktop, ProjectAction, RecentProject, check_project_file, project_name, write_new_project,
 };
 use applied_server::site::{OPEN_PATH, Server, ServerOptions, new_token, start};
-use applied_server::store::{ensure_board, write_title};
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
@@ -353,12 +352,12 @@ fn first_project() -> Result<PathBuf, Failure> {
     Ok(path)
 }
 
-// A new project's file: migrated, holding a board named after the file
+// A new project's file: migrated, holding a board named after the file, its first page the
+// welcome page
 fn make_project(path: &Path) -> Result<(), Failure> {
     let mut connection = open(path)?;
     migrate(&mut connection)?;
-    ensure_board(&mut connection)?;
-    write_title(&connection, &project_name(path))?;
+    write_new_project(&mut connection, &project_name(path))?;
 
     Ok(())
 }

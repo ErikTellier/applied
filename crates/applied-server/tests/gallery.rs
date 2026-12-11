@@ -1,7 +1,9 @@
 // The gallery kept current on the development board (src/gallery.rs): a board seeded with the
 // gallery keeps its fingerprint and is left as it is while the code draws the same gallery; one
 // holding an older gallery (another fingerprint, or none but the gallery's title) is seeded
-// again; any other board is never touched.
+// again; any other board is never touched. Its notebook: each diagram a subpage of the gallery's
+// page, the pages lifted past the depth listed after the page holding their card, and a Notes
+// section of its own.
 
 mod common;
 
@@ -119,4 +121,47 @@ fn never_touches_a_board_that_is_not_the_gallery() {
         keep_gallery_current(&mut connection, &mut |_, _| {}).expect("keep"),
         Gallery::NotGallery
     ));
+}
+
+#[test]
+fn makes_each_diagram_a_subpage_and_lists_a_lifted_page_after_its_holder() {
+    let board = TempBoard::new();
+    let mut connection = board.migrated();
+    seed_gallery(&mut connection, &mut |_, _| {}).expect("seeded");
+
+    // The pages as the lists show them: by section, then in their order, each with its depth
+    let pages: Vec<(String, String, i64)> = connection
+        .prepare(
+            "SELECT s.name, p.title, p.parent FROM page p JOIN section s ON s.id = p.section
+             ORDER BY s.ord, p.ord",
+        )
+        .expect("prepared")
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .expect("read")
+        .collect::<Result<_, _>>()
+        .expect("rows");
+    let titles: Vec<&str> = pages.iter().map(|page| page.1.as_str()).collect();
+    let after = |title: &str| titles[titles.iter().position(|&t| t == title).expect(title) + 1];
+
+    assert_eq!(titles[0], DIAGRAMS_TITLE);
+    assert_eq!(after(DIAGRAMS_TITLE), "Checkout flow");
+    assert_eq!(after("Order service"), "orders table");
+    assert_eq!(after("Shop platform"), "API");
+    assert_eq!(after("API"), "Pricing");
+    assert_eq!(
+        pages
+            .iter()
+            .filter(|page| page.0 == "Diagrams" && page.2 == 1)
+            .count(),
+        14,
+        "a subpage a diagram"
+    );
+    assert_eq!(
+        pages
+            .iter()
+            .filter(|page| page.0 == "Notes")
+            .map(|page| page.1.as_str())
+            .collect::<Vec<_>>(),
+        ["Welcome", "Meeting notes", "Sketchbook"]
+    );
 }

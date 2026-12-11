@@ -361,3 +361,18 @@ come later without changing the shell.
   debugging port does not answer on this machine (the bench's desktop scenario fails the same way),
   so the window could not be driven. The first start was checked: the first project and
   `recent.json` are made.
+
+### After step 4: the page's view and the lists (2026-12-12)
+
+- **A page opens below its header:** the opening view, and the fit of a page, keep its contents
+  out of the screen its header, its buttons and the zoom menu cover (`PAGE_INSETS`: 104 px at the
+  top, 40 at the sides, 80 at the bottom; `fitView` and `openingView` take insets).
+- **A card whose thumbnail has not come** (still baked, or on its way) says "Preparing the
+  preview…" in its middle, rather than showing a blank box.
+- **A kept view is used only while it shows some of the page:** a view kept on contents since
+  moved or replaced (another program, a seed) opens the page whole instead.
+- **A page lifted past the depth** (MAX_PAGE_DEPTH, by a seed's cards) is listed right after the
+  page holding its card.
+- **A name cut by the lists' width** shows whole in its tooltip.
+- **A new project opens on a Welcome page** (`write_new_project`): how the notebook works in rich
+  text, and two notes. The gallery's Welcome page is the same, with words to search for.

@@ -1,7 +1,8 @@
 // The project's commands and the search (docs/specs/notebook.md, step 4): without the desktop app
 // the commands answer 404 and the project says so; with it, each is handed to the app at once,
 // a recent one with its file; a file of another program is refused untouched; the search finds
-// pages by title and bricks by text, each brick with its page.
+// pages by title and bricks by text, each brick with its page. A new project opens on its welcome
+// page.
 
 mod common;
 
@@ -10,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use applied_contracts::brick::inside_origin;
 use applied_server::http::App;
-use applied_server::project::{Desktop, ProjectAction, RecentProject};
+use applied_server::project::{Desktop, ProjectAction, RecentProject, write_new_project};
 use axum::http::StatusCode;
 use common::{TempBoard, describe, get, post_changes, send_json, serve, serve_with};
 use serde_json::json;
@@ -194,4 +195,34 @@ fn lets_go_of_its_file_once_its_app_is_dropped() {
 
         assert!(renamed, "the file is still held");
     });
+}
+
+#[test]
+fn writes_a_new_project_named_after_its_file_its_first_page_the_welcome_page() {
+    let board = TempBoard::new();
+    let mut connection = board.migrated();
+    write_new_project(&mut connection, "Garden").expect("written");
+
+    let title: String = connection
+        .query_row("SELECT title FROM board", [], |row| row.get(0))
+        .expect("title");
+    let pages: Vec<(String, i64)> = connection
+        .prepare("SELECT title, region FROM page")
+        .expect("prepared")
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .expect("read")
+        .collect::<Result<_, _>>()
+        .expect("rows");
+    let texts: Vec<String> = connection
+        .prepare("SELECT text FROM brick ORDER BY id")
+        .expect("prepared")
+        .query_map([], |row| row.get(0))
+        .expect("read")
+        .collect::<Result<_, _>>()
+        .expect("rows");
+
+    assert_eq!(title, "Garden");
+    assert_eq!(pages, [("Welcome".to_owned(), 0)]);
+    assert_eq!(texts.len(), 3);
+    assert!(texts[0].starts_with("# How it works"), "{}", texts[0]);
 }

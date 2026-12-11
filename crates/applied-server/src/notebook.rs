@@ -902,8 +902,8 @@ pub fn title_from_card(connection: &Connection, id: i64) -> Result<Option<i64>, 
 /// Args:    connection: in the transaction seeding the board, its notebook a new project's
 /// Returns: once every inside a frame shows is a page of the first section (docs/specs/notebook.md,
 ///          item 4): titled as its first card, under the page holding that card (or that page's
-///          parent, past MAX_PAGE_DEPTH), each listed after its parent. The frames are then its
-///          cards, their titles its
+///          parent, past MAX_PAGE_DEPTH, then listed right after the page holding it), each listed
+///          after its parent. The frames are then its cards, their titles its
 /// Purpose: a seed draws portals as frames with an inside; this makes them pages and cards
 pub fn pages_for_cards(connection: &Connection) -> Result<(), DbError> {
     let section: i64 = connection.query_row("SELECT min(id) FROM section", [], |row| row.get(0))?;
@@ -917,8 +917,10 @@ pub fn pages_for_cards(connection: &Connection) -> Result<(), DbError> {
     cards.retain(|card| seen.insert(card.0));
 
     // Parents first: a card waits until the page holding it is made; what is left (a loop, or a
-    // card on a region no page shows) goes under the first page
+    // card on a region no page shows) goes under the first page. A page lifted past the depth
+    // keeps the page holding its card, to be listed after it
     let mut left = cards;
+    let mut lifted_from = std::collections::HashMap::new();
 
     while !left.is_empty() {
         let pages = all_pages(connection)?;
@@ -927,7 +929,7 @@ pub fn pages_for_cards(connection: &Connection) -> Result<(), DbError> {
 
         for (region, text, x, y) in left {
             let holder = i64::from(inside_at(x, y));
-            let Some(mut parent) = pages
+            let Some(holding) = pages
                 .iter()
                 .find(|page| page.region == holder)
                 .map(|page| page.id)
@@ -935,6 +937,7 @@ pub fn pages_for_cards(connection: &Connection) -> Result<(), DbError> {
                 waiting.push((region, text, x, y));
                 continue;
             };
+            let mut parent = holding;
 
             while depth_of(&pages, parent) >= MAX_PAGE_DEPTH {
                 parent = pages
@@ -943,7 +946,11 @@ pub fn pages_for_cards(connection: &Connection) -> Result<(), DbError> {
                     .map_or(0, |page| page.parent);
             }
 
-            add_card_page(connection, section, parent, region, &text)?;
+            let made = add_card_page(connection, section, parent, region, &text)?;
+
+            if parent != holding {
+                lifted_from.insert(made, holding);
+            }
         }
 
         if waiting.len() == before {
@@ -957,7 +964,15 @@ pub fn pages_for_cards(connection: &Connection) -> Result<(), DbError> {
         left = waiting;
     }
 
-    // Each page listed after its parent, in the order they were made
+    // Each page listed after its parent, in the order they were made; a lifted page after the
+    // page holding its card (that page's own anchor first, when it was lifted too)
+    let anchor = |mut id: i64| {
+        while let Some(&holding) = lifted_from.get(&id) {
+            id = holding;
+        }
+
+        id
+    };
     let pages = read_pages(connection, "section = ?1", section)?;
     let mut order = Vec::new();
     let mut stack: Vec<i64> = pages
@@ -974,7 +989,7 @@ pub fn pages_for_cards(connection: &Connection) -> Result<(), DbError> {
             .filter(|page| page.parent == id)
             .map(|page| page.id)
             .collect();
-        children.sort_unstable();
+        children.sort_unstable_by_key(|&child| (anchor(child), child));
         stack.extend(children.into_iter().rev());
     }
 
@@ -982,14 +997,14 @@ pub fn pages_for_cards(connection: &Connection) -> Result<(), DbError> {
     bump(connection)
 }
 
-// A page made for a card's inside, its cards titled as it is
+// A page made for a card's inside, its cards titled as it is; its id
 fn add_card_page(
     connection: &Connection,
     section: i64,
     parent: i64,
     region: i64,
     text: &str,
-) -> Result<(), DbError> {
+) -> Result<i64, DbError> {
     let trimmed = text.trim();
     let title: String = if trimmed.is_empty() {
         DEFAULT_PAGE_TITLE.to_owned()
@@ -1000,7 +1015,8 @@ fn add_card_page(
         "INSERT INTO page (section, parent, ord, title, region) VALUES (?1, ?2, 0, ?3, ?4)",
         params![section, parent, title, region],
     )?;
+    let id = connection.last_insert_rowid();
     retitle_cards(connection, region, &title, 0)?;
 
-    Ok(())
+    Ok(id)
 }

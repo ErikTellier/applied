@@ -1810,41 +1810,7 @@ fn notebook_pages(sheet: &mut Sheet) {
     // Welcome: what the notebook is and how to move in it, under the page's own header, which
     // titles it
     sheet.origin = inside_origin(WELCOME_INSIDE);
-    sheet.card(
-        80.0,
-        200.0,
-        820.0,
-        &[
-            "# How it works",
-            "- Sections on the left, their pages beside them",
-            "- Drag a page under another to make it a subpage",
-            "- A page card shows a page: zoom into it to open it",
-            "- Back, or Alt+Left, returns to the page you left",
-            "---",
-            "**Search from the title bar**",
-            "_It finds the pages' titles and every brick's text._",
-            "`discount · orders · pricing`",
-        ],
-        TEXT.size(L),
-    );
-    let tip = sheet.add(
-        1040.0,
-        220.0,
-        280.0,
-        220.0,
-        "Rename a page in its header, or here on its card.",
-        BOX.note(),
-    );
-    sheet.turn(tip, 3.0);
-    let file = sheet.add(
-        1040.0,
-        500.0,
-        280.0,
-        220.0,
-        "One file a project: File, then Save a copy.",
-        BOX.note().fill(GREEN),
-    );
-    sheet.turn(file, -2.0);
+    welcome(sheet, Some("`discount · orders · pricing`"));
     sheet.aside(
         80.0,
         760.0,
@@ -1980,6 +1946,57 @@ fn notebook_pages(sheet: &mut Sheet) {
         "The three circles are a group: they move as one.",
         TEXT.size(L).color(colour::GREY),
     );
+}
+
+// The welcome text and its two notes at the sheet's origin (docs/specs/notebook.md): how the
+// notebook works in rich text, then how to search, with words to try when given
+fn welcome(sheet: &mut Sheet, examples: Option<&str>) {
+    let mut lines = vec![
+        "# How it works",
+        "- Sections on the left, their pages beside them",
+        "- Drag a page under another to make it a subpage",
+        "- A page card shows a page: zoom into it to open it",
+        "- Back, or Alt+Left, returns to the page you left",
+        "---",
+        "**Search from the title bar**",
+        "_It finds the pages' titles and every brick's text._",
+    ];
+    lines.extend(examples);
+    sheet.card(80.0, 200.0, 820.0, &lines, TEXT.size(L));
+    let tip = sheet.add(
+        1040.0,
+        220.0,
+        280.0,
+        220.0,
+        "Click a page's title to rename it.",
+        BOX.note(),
+    );
+    sheet.turn(tip, 3.0);
+    let file = sheet.add(
+        1040.0,
+        500.0,
+        280.0,
+        220.0,
+        "One file a project: File, then Save a copy.",
+        BOX.note().fill(GREEN),
+    );
+    sheet.turn(file, -2.0);
+}
+
+/// welcome_board
+///
+/// Returns: a new project's first page: the welcome text and its notes, on the board's own region
+/// Purpose: a new project opens on how the notebook works rather than on an empty page
+pub fn welcome_board() -> Diagrams {
+    let mut sheet = Sheet::new();
+    welcome(&mut sheet, None);
+
+    Diagrams {
+        bricks: sheet.bricks,
+        arrows: sheet.arrows,
+        containers: sheet.containers,
+        pictures: sheet.pictures,
+    }
 }
 
 fn data_model(sheet: &mut Sheet) {

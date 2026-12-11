@@ -544,7 +544,8 @@ function PageRow({
   );
 }
 
-// A row's name: a click opens, a double click (or F2) renames
+// A row's name: a click opens, a double click (or F2) renames; a name cut by the list's width shows
+// whole in its tooltip
 function RowButton({
   label,
   onOpen,
@@ -559,6 +560,10 @@ function RowButton({
       type="button"
       className="notebook-name"
       onClick={onOpen}
+      onPointerEnter={(event) => {
+        const name = event.currentTarget;
+        name.title = name.scrollWidth > name.clientWidth ? label : '';
+      }}
       onDoubleClick={onStartRename}
       onKeyDown={(event) => {
         if (event.key === 'F2') {
