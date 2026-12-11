@@ -87,21 +87,42 @@ export interface TextLayout {
 export const TITLE_REACH =
   Math.ceil(Math.max(...TEXT_SIZES) * LINE_HEIGHT_RATIO + FRAME_TITLE_GAP) + 1;
 
+/** A frame's title is drawn at least this high on the screen, in CSS pixels (docs/specs/text-sharpness.md). */
+export const TITLE_MIN_PX = 11;
+
+/** The most a frame's title grows to stay TITLE_MIN_PX high: further out, it shrinks again. */
+export const TITLE_MAX_GROWTH = 4;
+
+/**
+ * titleGrowth
+ *
+ * Args:    textSize: a frame's title's size, an index in TEXT_SIZES; scale: the view's zoom
+ * Returns: how much its title is drawn larger than its size, about its bottom-left corner, so
+ *          that it stays TITLE_MIN_PX high on the screen: 1 when it is already, TITLE_MAX_GROWTH
+ *          at most (docs/specs/text-sharpness.md)
+ */
+export function titleGrowth(textSize: number, scale: number): number {
+  const shown = textSizeOf(textSize) * scale;
+
+  return shown <= 0 ? 1 : Math.min(Math.max(TITLE_MIN_PX / shown, 1), TITLE_MAX_GROWTH);
+}
+
 /**
  * titleBox
  *
  * Args:    x, y, width: a frame's top-left corner and width; textSize: its title's size, an index
- *          in TEXT_SIZES
- * Returns: the box its title's line lies in, in board units: as wide as the frame, one line high,
- * ending FRAME_TITLE_GAP above it (docs/specs/frames.md)
+ *          in TEXT_SIZES; growth: how much the title is drawn larger (titleGrowth), 1 by default
+ * Returns: the box its title's line lies in, in board units: as wide as the frame, one line high
+ * (grown), ending FRAME_TITLE_GAP above it (docs/specs/frames.md)
  */
 export function titleBox(
   x: number,
   y: number,
   width: number,
   textSize: number,
+  growth = 1,
 ): { x: number; y: number; width: number; height: number } {
-  const height = textSizeOf(textSize) * LINE_HEIGHT_RATIO;
+  const height = textSizeOf(textSize) * LINE_HEIGHT_RATIO * growth;
 
   return { x, y: y - FRAME_TITLE_GAP - height, width, height };
 }

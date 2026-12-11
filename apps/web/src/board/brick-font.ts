@@ -56,9 +56,10 @@ export async function installBrickFont(): Promise<BrickFont> {
   const capHeight = glyphContext.measureText('H').actualBoundingBoxAscent / GLYPH_PX;
   const atlas = new ImageSource({
     resource: page,
+    // No mipmaps: averaging the field erodes the thin strokes; the shader samples a small glyph
+    // at several points instead (board-glyphs.ts)
     scaleMode: 'linear',
-    autoGenerateMipmaps: true,
-    mipmapFilter: 'linear',
+    autoGenerateMipmaps: false,
   });
   const glyphs = new Map<string, Glyph | undefined>();
   const advances = new Map<string, number>();

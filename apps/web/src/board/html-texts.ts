@@ -29,7 +29,7 @@ import { colorAt, letteringAt } from './gpu-layout.js';
 import { bricksMeeting, type HitSource, type Met } from './hit-test.js';
 import type { Rect } from './rect.js';
 import { corners, turnedBox, unturned } from './rotation.js';
-import { layoutText, TITLE_REACH, titleBox, type Measure } from './text-layout.js';
+import { layoutText, TITLE_REACH, titleBox, titleGrowth, type Measure } from './text-layout.js';
 
 // A colour of a palette, as CSS
 const css = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
@@ -175,6 +175,8 @@ export class HtmlTexts {
   private readonly labels: ShownLabel[] = [];
   private signature = '';
   private frame = 0;
+  // The view's zoom at the last update: a frame's title grows by it (titleGrowth)
+  private scale = 1;
 
   constructor(host: HTMLElement, before: Node | null) {
     this.layer = document.createElement('div');
@@ -231,6 +233,7 @@ export class HtmlTexts {
     const originX = Math.floor(view.centerX / CHUNK_SIZE) * CHUNK_SIZE;
     const originY = Math.floor(view.centerY / CHUNK_SIZE) * CHUNK_SIZE;
     const s = view.scale;
+    this.scale = s;
     this.layer.style.transform = `matrix(${String(s)}, 0, 0, ${String(s)}, ${String(
       (originX - view.centerX) * s + viewport.width / 2,
     )}, ${String((originY - view.centerY) * s + viewport.height / 2)})`;
@@ -365,14 +368,17 @@ export class HtmlTexts {
     // The box the text lies in: its brick's, or a frame's title line above it
     const box = textRectOf(brick);
     // Turned about the box's centre, the element's transform origin (docs/specs/rotation.md)
+    // A frame's title grown about its bottom-left corner, as the GPU grows it
+    // (docs/specs/text-sharpness.md); a frame is never turned
+    const growth = brick.shape === SHAPE_FRAME ? titleGrowth(textSize, this.scale) : 1;
     const place = `translate(${String(box.minX - originX)}px, ${String(box.minY - originY)}px)${
       brick.angle === 0 ? '' : ` rotate(${String(brick.angle)}turn)`
-    }`;
+    }${growth === 1 ? '' : ` scale(${String(growth)})`}`;
     let shown = this.shown.get(brick.key);
 
     if (!shown) {
       const element = document.createElement('div');
-      element.className = 'brick-text';
+      element.className = brick.shape === SHAPE_FRAME ? 'brick-text brick-title' : 'brick-text';
       // Its brick, for the tests
       element.dataset['key'] = brick.key;
       this.layer.appendChild(element);

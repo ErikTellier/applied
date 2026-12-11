@@ -192,6 +192,8 @@ export class BoardRenderer {
   // Once PixiJS is initialised: frames are drawn, the host's size followed
   private ready = false;
   private observer: ResizeObserver | undefined;
+  // Stops following the screen's density (followDensity)
+  private stopDensity: (() => void) | undefined;
   private readonly stage = new Container();
   // The portals the page knows (docs/specs/portals.md), built again when the description or the
   // frames change; their thumbnails
@@ -513,6 +515,7 @@ export class BoardRenderer {
     this.editor.stop();
     window.clearInterval(this.syncTimer);
     this.observer?.disconnect();
+    this.stopDensity?.();
 
     if (this.frame !== undefined) {
       cancelAnimationFrame(this.frame);
@@ -578,6 +581,7 @@ export class BoardRenderer {
       this.resize();
     });
     this.observer.observe(this.host);
+    this.followDensity();
     this.ready = true;
     this.syncTimer = window.setInterval(() => {
       void this.syncBoard();
@@ -1639,6 +1643,35 @@ export class BoardRenderer {
       this.squareLayer.addChild(mesh);
       return [mesh];
     });
+  }
+
+  // The canvas drawn again at the screen's density when it changes: a window moved to another
+  // screen, or the page zoomed by the browser (docs/specs/text-sharpness.md). A media query
+  // matches the current ratio alone, so it is asked again at each change.
+  private followDensity(): void {
+    const ratio = window.devicePixelRatio;
+    const query = window.matchMedia(`(resolution: ${String(ratio)}dppx)`);
+    const changed = (): void => {
+      query.removeEventListener('change', changed);
+      this.setResolution(window.devicePixelRatio);
+      this.followDensity();
+    };
+    query.addEventListener('change', changed);
+    this.stopDensity = () => {
+      query.removeEventListener('change', changed);
+    };
+  }
+
+  // Every layer drawn in device pixels set to the new ratio, the canvas resized to it
+  private setResolution(ratio: number): void {
+    if (ratio === this.gl.resolution || ratio <= 0) {
+      return;
+    }
+
+    this.gl.resolution = ratio;
+    this.grid?.setResolution(ratio);
+    this.overlay.setRatio(ratio);
+    this.resize();
   }
 
   // The canvas follows the host; the owner is told, so its view keeps its centre

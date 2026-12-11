@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 applied-contracts = { path = "../applied-contracts" }
 axum = "0.8"
+ab_glyph = { version = "0.2", default-features = false, features = ["std"] }
 crc32fast = "1"
 getrandom = "0.3"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }

@@ -27,6 +27,9 @@ import {
   TEXT_PADDING,
   textHeight,
   titleBox,
+  titleGrowth,
+  TITLE_MAX_GROWTH,
+  TITLE_MIN_PX,
 } from '../../src/board/text-layout.js';
 
 // A monospaced font: every character half the font size wide
@@ -280,6 +283,19 @@ describe("a frame's title (docs/specs/frames.md)", () => {
       width: 800,
       height: 20,
     });
+  });
+
+  it('grows to stay TITLE_MIN_PX high as the zoom shrinks it, at most TITLE_MAX_GROWTH times', () => {
+    // M is 14: 14 px at 100 %, drawn as it is
+    expect(titleGrowth(M, 1)).toBe(1);
+    // 7 px at 50 %: grown to TITLE_MIN_PX
+    expect(titleGrowth(M, 0.5) * 14 * 0.5).toBeCloseTo(TITLE_MIN_PX);
+    // Very far, no more than TITLE_MAX_GROWTH
+    expect(titleGrowth(M, 0.01)).toBe(TITLE_MAX_GROWTH);
+    // Its box grown upward from the same bottom, FRAME_TITLE_GAP above the frame
+    const grown = titleBox(100, 200, 800, M, 2);
+    expect(grown.height).toBe(40);
+    expect(grown.y + grown.height).toBe(200 - FRAME_TITLE_GAP);
   });
 
   it('is cut with an ellipsis at the frame’s width, a line break read as a space', () => {

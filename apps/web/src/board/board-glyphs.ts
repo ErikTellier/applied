@@ -1,7 +1,10 @@
 // The texts drawn by instancing (docs/specs/brick.md, Front): a cell's glyphs, one quad each,
 // drawn once a glyph by the GPU in one draw call. The atlas holds each glyph's signed distance
 // field (brick-font.ts): the shader finds the outline where the field crosses SDF_EDGE and
-// smooths it over one screen pixel, so a text is sharp at any zoom and clean when small. Each
+// smooths it over one screen pixel, so a text is sharp at any zoom. The atlas has no mipmaps: an
+// average of the field erodes thin strokes (an "i" vanished at 38 %). A glyph drawn smaller than
+// its field is instead sampled at several points of the pixel, its outline pushed out a little,
+// so a small text keeps every letter, without shimmer (docs/specs/text-sharpness.md). Each
 // glyph sits just in front of its brick in the depth buffer and is tested against it
 // (depth.ts): it shows where its brick is on top, and is hidden where a later brick covers it.
 // Each glyph carries its brick's or its arrow's colour (docs/specs/diamond-and-colours.md) in its
@@ -9,7 +12,11 @@
 // from the texts' shades, from the lines' colours, or in one colour of its own. The arrows' labels
 // (docs/specs/arrow-text.md) are drawn by the same program in their lines' colours, over every
 // brick as their arrows are: not depth-tested. A glyph of a turned brick (docs/specs/rotation.md)
-// is turned about its brick's centre by the vertex shader.
+// is turned about its brick's centre by the vertex shader. A frame's title is grown about its
+// bottom-left corner as the zoom shrinks it, so it stays TITLE_MIN_PX high on the screen
+// (docs/specs/text-sharpness.md); its glyphs carry that corner, its size and its frame's width
+// in place of the turn (text-glyphs.ts, titleTurn).
+import { TEXT_SIZES } from '@applied/contracts/brick';
 import {
   Buffer,
   BufferUsage,
@@ -24,12 +31,16 @@ import {
 import { DEPTH_GLSL } from './depth.js';
 import { PALETTES_GLSL } from './palette-glsl.js';
 import { COLOR_STEP, GLYPH_FLOATS, GLYPH_RANK } from './text-glyphs.js';
+import { TITLE_MAX_GROWTH, TITLE_MIN_PX } from './text-layout.js';
 
 // The quad's corners (a unit square) and its two triangles
 const QUAD_CORNERS = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
 const QUAD_TRIANGLES = Uint16Array.of(0, 1, 2, 0, 2, 3);
 
 const GLYPH_BYTES = GLYPH_FLOATS * 4;
+
+// The title sizes, for the vertex shader
+const TEXT_SIZES_GLSL = TEXT_SIZES.map((size) => size.toFixed(1)).join(', ');
 
 const VERTEX = /* glsl */ `#version 300 es
 in vec2 aPosition;
@@ -45,6 +56,10 @@ uniform mat3 uTransformMatrix;
 // Where a glyph's colour comes from: 0 the texts' shades, 1 the lines' colours, 2 uColor
 uniform float uPalette;
 uniform vec3 uColor;
+// The view's zoom, CSS pixels a board unit: a frame's title grows as it shrinks
+uniform float uZoom;
+
+const float TEXT_SIZES[8] = float[8](${TEXT_SIZES_GLSL});
 
 ${DEPTH_GLSL}
 
@@ -61,11 +76,28 @@ void main() {
   vInk = uPalette < 0.5 ? TEXT_COLORS[index] : (uPalette < 1.5 ? COLORS[index] : uColor);
   mat3 model = uWorldTransformMatrix * uTransformMatrix;
   vec2 corner = aGlyph.xy + aPosition * aGlyph.zw;
-  float turn = aTurn.z * 6.28318531;
-  float c = cos(turn);
-  float s = sin(turn);
-  vec2 d = corner - aTurn.xy;
-  corner = aTurn.xy + vec2(d.x * c - d.y * s, d.x * s + d.y * c);
+
+  if (aTurn.z < -0.5) {
+    // A frame's title: its size and its frame's width packed as -(1 + size + 8 × width)
+    float packed = -aTurn.z - 1.0;
+    float size = mod(packed, 8.0);
+    float frameWidth = (packed - size) / 8.0;
+    float shown = TEXT_SIZES[int(size + 0.5) & 7] * uZoom;
+    float growth = clamp(${TITLE_MIN_PX.toFixed(1)} / max(shown, 1e-6), 1.0, ${TITLE_MAX_GROWTH.toFixed(1)});
+
+    // A glyph that would end past its frame's width once grown is not drawn
+    if ((aGlyph.x + aGlyph.z - aTurn.x) * growth > frameWidth + 0.5) {
+      corner = aTurn.xy;
+    } else {
+      corner = aTurn.xy + (corner - aTurn.xy) * growth;
+    }
+  } else {
+    float turn = aTurn.z * 6.28318531;
+    float c = cos(turn);
+    float s = sin(turn);
+    vec2 d = corner - aTurn.xy;
+    corner = aTurn.xy + vec2(d.x * c - d.y * s, d.x * s + d.y * c);
+  }
   gl_Position = vec4(
     (uProjectionMatrix * model * vec3(corner, 1.0)).xy,
     textDepth(aRank),
@@ -88,16 +120,57 @@ out vec4 finalColor;
 
 const float SDF_EDGE = 0.75;
 
+// The field's step a texel (its radius, SDF_RADIUS texels from saturated to the edge: 1/8)
+const float FIELD_PER_TEXEL = 0.125;
+// The curve of the outline's coverage: above 1, the edges lighter, as the browser draws them
+const float TEXT_GAMMA = 1.55;
+
+// The coverage of the outline at a point of the atlas, at the edge given, smoothed over smoothing
+float coverageAt(vec2 uv, float edge, float smoothing) {
+  return smoothstep(edge - smoothing, edge + smoothing, texture(uAtlas, uv).r);
+}
+
 void main() {
-  float distance = texture(uAtlas, vUv).r;
+  vec2 dx = dFdx(vUv);
+  vec2 dy = dFdy(vUv);
+  // Atlas texels a screen pixel spans: above 1 the glyph is drawn smaller than its field
+  float texels = max(length(dx), length(dy)) * float(textureSize(uAtlas, 0).x);
   // Half a screen pixel of the field, either side of the outline
-  float smoothing = max(fwidth(distance) * 0.5, 1e-4);
-  float coverage = smoothstep(SDF_EDGE - smoothing, SDF_EDGE + smoothing, distance);
+  float smoothing = max(texels * FIELD_PER_TEXEL * 0.5, 1e-4);
+  float coverage;
+
+  if (texels <= 1.5) {
+    coverage = coverageAt(vUv, SDF_EDGE, max(fwidth(texture(uAtlas, vUv).r) * 0.5, 1e-4));
+  } else {
+    // Small: the outline pushed out by a tenth of a pixel, so stems thinner than a
+    // pixel still show; the pixel sampled at four points of a rotated grid, eight when tiny
+    float edge = SDF_EDGE - min(texels * FIELD_PER_TEXEL * 0.1, 0.1);
+    float sharp = smoothing * 0.5;
+    coverage = 0.25 * (
+      coverageAt(vUv + dx * 0.125 + dy * 0.375, edge, sharp) +
+      coverageAt(vUv - dx * 0.375 + dy * 0.125, edge, sharp) +
+      coverageAt(vUv - dx * 0.125 - dy * 0.375, edge, sharp) +
+      coverageAt(vUv + dx * 0.375 - dy * 0.125, edge, sharp)
+    );
+
+    if (texels > 6.0) {
+      coverage = 0.5 * coverage + 0.125 * (
+        coverageAt(vUv + dx * 0.375 + dy * 0.375, edge, sharp) +
+        coverageAt(vUv - dx * 0.375 + dy * 0.375, edge, sharp) +
+        coverageAt(vUv - dx * 0.375 - dy * 0.375, edge, sharp) +
+        coverageAt(vUv + dx * 0.375 - dy * 0.375, edge, sharp)
+      );
+    }
+  }
 
   if (coverage <= 0.0) {
     discard;
   }
 
+  // The edge's coverage blended as the browser blends its texts' (its gamma): a text keeps its
+  // weight when the browser takes it over (docs/specs/text-sharpness.md). A small text, sampled
+  // over many texels a pixel, keeps its full coverage: it is thin enough already
+  coverage = pow(coverage, mix(TEXT_GAMMA, 1.0, smoothstep(4.0, 8.0, texels)));
   finalColor = vec4(vInk * coverage, coverage);
 }
 `;
@@ -113,6 +186,8 @@ export interface GlyphsKit {
   corners: Buffer;
   triangles: Buffer;
   colour: UniformGroup;
+  /** The view's zoom, set at each frame (setGlyphsZoom). */
+  zoom: UniformGroup;
 }
 
 /**
@@ -126,7 +201,18 @@ export function createGlyphsKit(): GlyphsKit {
     corners: new Buffer({ data: QUAD_CORNERS, usage: BufferUsage.VERTEX }),
     triangles: new Buffer({ data: QUAD_TRIANGLES, usage: BufferUsage.INDEX }),
     colour: colourGroup(0, 0),
+    zoom: new UniformGroup({ uZoom: { value: 1, type: 'f32' } }),
   };
+}
+
+/**
+ * setGlyphsZoom
+ *
+ * Args:    kit: the shared program; scale: the view's zoom
+ * Purpose: the zoom every glyph mesh of the kit grows the frames' titles by
+ */
+export function setGlyphsZoom(kit: GlyphsKit, scale: number): void {
+  kit.zoom.uniforms['uZoom'] = scale;
 }
 
 /**
@@ -199,7 +285,7 @@ export function createGlyphMesh(
   });
   const shader = new Shader({
     glProgram: kit.program,
-    resources: { uAtlas: atlas, uSampler: atlas.style, text: kit.colour },
+    resources: { uAtlas: atlas, uSampler: atlas.style, text: kit.colour, zoom: kit.zoom },
   });
   const state = State.for2d();
   state.depthTest = depthTest;

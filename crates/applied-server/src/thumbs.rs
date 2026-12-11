@@ -11,15 +11,19 @@
 // As the chunks' bake (rebake.rs), a bake reads in a snapshot and paints off any lock, then writes
 // in one short write transaction, after checking that the board is still the version it read and
 // that no other bake numbered thumbnails meanwhile. The seed paints them in its own transaction.
+//
+// The bricks' texts are painted in Inter where they stand at least TEXT_MIN_PX high, laid out as
+// the board lays them out (lettering.rs; docs/specs/text-sharpness.md); smaller, a free text and
+// a frame's title are a grey bar, as on the board's tiles.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use applied_contracts::arrow::{ArrowFields, ROUTE_ELBOW, SIDE_E, SIDE_N, SIDE_S, SIDE_W};
 use applied_contracts::brick::{
-    BRICK_COLORS, BRICK_FILLS, Brick, Bricks, INSIDE_ORIGIN, INSIDE_PAD, INSIDE_SIDE,
-    SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TEXT,
-    TEXT_SIZES, angle_of, angle_step, inside_at, inside_origin, turned_box,
+    BRICK_COLORS, BRICK_FILLS, BRICK_TEXT_COLORS, Brick, Bricks, INSIDE_ORIGIN, INSIDE_PAD,
+    INSIDE_SIDE, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE,
+    SHAPE_TEXT, TEXT_SIZES, angle_of, angle_step, inside_at, inside_origin, turned_box,
 };
 use applied_contracts::chunk::{CHUNK_SIZE, cell_of};
 use applied_contracts::stroke::{STROKE_HIGHLIGHTER, stroke_points};
@@ -27,6 +31,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::arrows::{ARROW_COLUMNS, fields_of};
 use crate::db::DbError;
+use crate::lettering::{layout_text, paint_text};
 use crate::palette::{PaletteImage, to_palette_image};
 use crate::png::{FAST, decode_png, encode_png};
 use crate::raster::{HIGHLIGHTER_TINT, ICON_TINT, TEXT_BAR, tint, title_bar};
@@ -54,6 +59,14 @@ const OUTLINE_PX: f64 = 1.0;
 const ARROW_PX: f64 = 1.5;
 
 const CHANNELS: usize = 4;
+
+// Below this height in a thumbnail's pixels a text is not written: a free text and a frame's
+// title are a bar instead, a box's text left out
+const TEXT_MIN_PX: f64 = 3.0;
+
+// The way thumbnails are painted: a change of it paints every inside again, as their sources
+// have not changed (2: the bricks' texts written)
+const PAINT_VERSION: u32 = 2;
 
 /// Portal
 ///
@@ -584,7 +597,7 @@ fn signature(
         .collect();
 
     Ok(format!(
-        "c{chunks}.{rev}.{bricks};a{}.{hash:016x};f{fill};k{}",
+        "p{PAINT_VERSION};c{chunks}.{rev}.{bricks};a{}.{hash:016x};f{fill};k{}",
         arrows.len(),
         children.join(",")
     ))
@@ -627,7 +640,7 @@ fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bric
     );
     let mut statement = connection.prepare_cached(
         "SELECT id, x, y, width, height, fill, text, text_size, shape, color, points, angle,
-         (SELECT average FROM image WHERE image.hash = brick.image), inside FROM brick
+         (SELECT average FROM image WHERE image.hash = brick.image), inside, align FROM brick
          WHERE cell_y BETWEEN ?1 AND ?2 AND cell_x BETWEEN ?3 AND ?4 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![y0, y1, x0, x1])?;
@@ -650,6 +663,7 @@ fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bric
             angle: angle_step(row.get(11)?),
             image_average: row.get::<_, Option<i64>>(12)?.unwrap_or(0) as u32,
             inside: row.get(13)?,
+            align: row.get(14)?,
             ..Brick::default()
         });
     }
@@ -791,10 +805,12 @@ fn paint_inside(
                     canvas.line(&turned, (line * scale).max(SUPERSAMPLE as f64), ink);
                 }
                 SHAPE_TEXT => {
-                    let size =
-                        TEXT_SIZES[usize::from(bricks.text_size[i]).min(TEXT_SIZES.len() - 1)];
-                    let bar = (x, y, width, height.min(size * scale));
-                    canvas.shape(bar, 0.0, SHAPE_TEXT, TEXT_BAR, None);
+                    if !canvas.text(bricks, i, place, scale, angle) {
+                        let size =
+                            TEXT_SIZES[usize::from(bricks.text_size[i]).min(TEXT_SIZES.len() - 1)];
+                        let bar = (x, y, width, height.min(size * scale));
+                        canvas.shape(bar, 0.0, SHAPE_TEXT, TEXT_BAR, None);
+                    }
                 }
                 SHAPE_IMAGE => {
                     canvas.shape(place, angle, shape, bricks.image_average[i], None);
@@ -811,6 +827,10 @@ fn paint_inside(
                         fill_of(bricks.fill[i]),
                         Some((OUTLINE, outline)),
                     );
+
+                    if shape != SHAPE_FRAME {
+                        canvas.text(bricks, i, place, scale, angle);
+                    }
                 }
             }
 
@@ -818,7 +838,9 @@ fn paint_inside(
                 continue;
             }
 
-            if let Some((dx, dy, bar_width, bar_height)) = title_bar(bricks, i) {
+            if canvas.text(bricks, i, place, scale, angle) {
+                // Its title written
+            } else if let Some((dx, dy, bar_width, bar_height)) = title_bar(bricks, i) {
                 let bar = (
                     x + dx * scale,
                     y + dy * scale,
@@ -1044,6 +1066,63 @@ impl Canvas {
                 self.set(column, row, outline.map_or(fill_rgba, |_| outline_rgba));
             }
         }
+    }
+
+    // A brick's text written in its box (place, in canvas pixels; scale: canvas pixels a board
+    // unit), in its colour's text shade; false when it is not: too small, turned, or empty
+    fn text(
+        &mut self,
+        bricks: &Bricks,
+        i: usize,
+        place: (f64, f64, f64, f64),
+        scale: f64,
+        angle: f64,
+    ) -> bool {
+        let text = bricks.text.get(i).map_or("", String::as_str);
+        let size = TEXT_SIZES[usize::from(bricks.text_size[i]).min(TEXT_SIZES.len() - 1)];
+
+        // A turned text is left to the bar: its glyphs are painted upright
+        if text.trim().is_empty() || angle != 0.0 || size * scale < TEXT_MIN_PX * SUPERSAMPLE as f64
+        {
+            return false;
+        }
+
+        let (x, y, width, height) = place;
+        let Some(layout) = layout_text(
+            text,
+            bricks.text_size[i],
+            width / scale,
+            height / scale,
+            bricks.shape[i],
+            bricks.align[i],
+        ) else {
+            return false;
+        };
+        let ink =
+            rgba_of(BRICK_TEXT_COLORS[usize::from(bricks.color[i]) % BRICK_TEXT_COLORS.len()]);
+        let (columns, rows) = (self.width as i64, self.height as i64);
+
+        paint_text(
+            &layout,
+            (x + width / 2.0, y + height / 2.0),
+            scale,
+            |column, row, coverage| {
+                if column < 0 || row < 0 || column >= columns || row >= rows {
+                    return;
+                }
+
+                let at = (row as usize * self.width + column as usize) * CHANNELS;
+                let share = coverage.clamp(0.0, 1.0);
+
+                for c in 0..3 {
+                    let under = f32::from(self.pixels[at + c]);
+                    self.pixels[at + c] =
+                        (under + (f32::from(ink[c]) - under) * share).round() as u8;
+                }
+            },
+        );
+
+        !layout.lines.is_empty()
     }
 
     // A polyline, each segment stamped every half pixel with a square as wide as the line

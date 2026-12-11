@@ -178,6 +178,7 @@ export class OverlayShapes {
   private data = new Float32Array(16 * FLOATS);
   private count = 0;
   private readonly buffer: Buffer;
+  private readonly overlay: UniformGroup;
 
   constructor(program: GlProgram, corners: Buffer, triangles: Buffer, ratio: number) {
     this.buffer = new Buffer({
@@ -202,12 +203,15 @@ export class OverlayShapes {
       indexBuffer: triangles,
       instanceCount: 0,
     });
-    const shader = new Shader({
-      glProgram: program,
-      resources: { overlay: new UniformGroup({ uRatio: { value: ratio, type: 'f32' } }) },
-    });
+    this.overlay = new UniformGroup({ uRatio: { value: ratio, type: 'f32' } });
+    const shader = new Shader({ glProgram: program, resources: { overlay: this.overlay } });
     this.mesh = new Mesh({ geometry, shader, state: State.for2d() });
     this.mesh.renderable = false;
+  }
+
+  /** setRatio: the device pixels per CSS pixel, when the screen's density changed. */
+  setRatio(ratio: number): void {
+    this.overlay.uniforms['uRatio'] = ratio;
   }
 
   /** begin: the shapes to be written again from none. */

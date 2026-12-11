@@ -169,6 +169,10 @@ export class BoardGrid {
     this.mesh = new Mesh({ geometry, shader, state });
   }
 
+  /** setResolution: the dots smoothed over one device pixel, when the screen's density changed. */
+  setResolution(resolution: number): void {
+    this.uniforms.uniforms.uDevicePixel = 1 / resolution;
+  }
   /**
    * update
    *

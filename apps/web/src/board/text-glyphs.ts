@@ -55,6 +55,31 @@ export const COLOR_STEP = 2;
 export const GLYPH_U0 = 4;
 
 /**
+ * TitleAnchor
+ *
+ * Usage:  a frame's title as the glyph shader grows it (docs/specs/text-sharpness.md): the corner
+ *         it grows about (the frame's left, FRAME_TITLE_GAP above it), its size, an index in
+ *         TEXT_SIZES, and the frame's width, past which its grown glyphs are not drawn.
+ */
+export interface TitleAnchor {
+  x: number;
+  y: number;
+  textSize: number;
+  width: number;
+}
+
+/**
+ * titleTurn
+ *
+ * Args:    title: a frame's title
+ * Returns: the value a title's glyphs carry in place of an angle: negative (an angle is not), its
+ *          size and its frame's width packed, -(1 + size + 8 × width) (board-glyphs.ts)
+ */
+export function titleTurn(title: TitleAnchor): number {
+  return -(1 + title.textSize + 8 * Math.round(Math.max(title.width, 0)));
+}
+
+/**
  * writeGlyphs
  *
  * Args:
@@ -66,6 +91,7 @@ export const GLYPH_U0 = 4;
  *   - font:     the font's glyphs
  *   - color:    the text's colour, an index in BRICK_COLORS, carried in each glyph's u0
  *   - angle:    how far the brick is turned about its centre, in turns (docs/specs/rotation.md)
+ *   - title:    a frame's title: its glyphs carry its anchor, grown by the shader
  *
  * Returns: the glyphs written
  */
@@ -78,6 +104,7 @@ export function writeGlyphs(
   font: GlyphFont,
   color = 0,
   angle = 0,
+  title?: TitleAnchor,
 ): number {
   const { lines, fontSize, lineHeight } = layout;
   // The baseline of the first line: its capitals centred in its height (a frame's title moved
@@ -113,9 +140,9 @@ export function writeGlyphs(
           glyph.u1,
           glyph.v1,
           rank,
-          centreX,
-          centreY,
-          angle,
+          title ? title.x : centreX,
+          title ? title.y : centreY,
+          title ? titleTurn(title) : angle,
         );
         written += 1;
       }

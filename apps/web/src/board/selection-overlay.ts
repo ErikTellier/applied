@@ -156,13 +156,14 @@ export class SelectionOverlay {
    */
   constructor(
     onFont: () => void,
-    private readonly ratio: number,
+    private ratio: number,
   ) {
     const { program, corners, triangles } = createOverlayProgram();
     this.guides = new OverlayShapes(program, corners, triangles, ratio);
     this.frames = new OverlayShapes(program, corners, triangles, ratio);
     this.shapes = new OverlayShapes(program, corners, triangles, ratio);
     this.layer.addChild(this.guides.mesh, this.frames.mesh, this.shapes.mesh, this.labelText);
+    this.labelText.resolution = ratio;
     this.labelText.visible = false;
     // The label in Inter once loaded (the bricks load it too)
     void document.fonts.load(`${String(LABEL_FONT_PX)}px Inter`).then(() => {
@@ -172,6 +173,20 @@ export class SelectionOverlay {
     });
   }
 
+  /**
+   * setRatio
+   *
+   * Args:    ratio: device pixels per CSS pixel, the renderer's new resolution
+   * Purpose: the outlines and the label drawn at the screen's density once it changed
+   */
+  setRatio(ratio: number): void {
+    this.ratio = ratio;
+    this.guides.setRatio(ratio);
+    this.frames.setRatio(ratio);
+    this.shapes.setRatio(ratio);
+    this.labelText.resolution = ratio;
+    this.drawn = '';
+  }
   /**
    * update
    *

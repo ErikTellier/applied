@@ -29,7 +29,7 @@ import { keyOf, type BakedChunk } from './live-layer.js';
 import type { Rect } from './rect.js';
 import { turnedBox, unturned, type Box } from './rotation.js';
 import { pointsOf, strokeDistance } from './stroke-shape.js';
-import { TITLE_REACH, titleBox, type Measure } from './text-layout.js';
+import { TITLE_REACH, titleBox, titleGrowth, type Measure } from './text-layout.js';
 
 /** The most bricks a selection holds (docs/specs/selection.md, Open questions 1). */
 export const MAX_SELECTED = 1_000;
@@ -49,6 +49,8 @@ export const FRAME_REACH_PX = 8;
 export interface FrameReach {
   band: number;
   measure?: Measure | undefined;
+  /** The view's zoom: a title is met where it is drawn, grown (titleGrowth). */
+  scale?: number | undefined;
 }
 
 // No band: a frame met on its title or its very border alone
@@ -115,9 +117,10 @@ export function frameHolds(
     return false;
   }
 
-  const box = titleBox(left, top, width, textSize);
+  const growth = reach.scale === undefined ? 1 : titleGrowth(textSize, reach.scale);
+  const box = titleBox(left, top, width, textSize, growth);
   const wide = reach.measure
-    ? Math.min(width, reach.measure(line) * (TEXT_SIZES[textSize] ?? TEXT_SIZES[1]))
+    ? Math.min(width, reach.measure(line) * (TEXT_SIZES[textSize] ?? TEXT_SIZES[1]) * growth)
     : width;
 
   return x >= box.x && x <= box.x + wide && y >= box.y && y <= box.y + box.height;

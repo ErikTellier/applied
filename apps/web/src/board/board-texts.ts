@@ -12,10 +12,16 @@
 // width do not change, so a brick dragged costs a copy of its glyphs a frame, not a layout
 // (docs/specs/live-layer.md). A frame's title is written in the frames' depth band (depth.ts),
 // above its frame (docs/specs/frames.md).
-import { SHAPE_FRAME, SHAPE_ICON } from '@applied/contracts/brick';
+import { FRAME_TITLE_GAP, SHAPE_FRAME, SHAPE_ICON } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { Container, type Geometry, type Mesh, type Shader } from 'pixi.js';
-import { createGlyphMesh, createGlyphsKit, setGlyphs, type GlyphsKit } from './board-glyphs.js';
+import {
+  createGlyphMesh,
+  createGlyphsKit,
+  setGlyphs,
+  setGlyphsZoom,
+  type GlyphsKit,
+} from './board-glyphs.js';
 import type { BrickFont } from './brick-font.js';
 import { depthRank } from './depth.js';
 import { hasText, textAt, type TextBlock } from './chunk-load.js';
@@ -32,7 +38,14 @@ import type { Place } from './levels.js';
 import type { Rect } from './rect.js';
 import { cellInView, textCells } from './text-cells.js';
 import type { LiveLayer } from './live-layer.js';
-import { COLOR_STEP, GLYPH_FLOATS, GLYPH_RANK, GLYPH_U0, writeGlyphs } from './text-glyphs.js';
+import {
+  COLOR_STEP,
+  GLYPH_FLOATS,
+  GLYPH_RANK,
+  GLYPH_U0,
+  titleTurn,
+  writeGlyphs,
+} from './text-glyphs.js';
 import { layoutText, readable } from './text-layout.js';
 
 // The time a frame may spend building texts, as it may uploading chunks
@@ -229,6 +242,10 @@ export class BoardTexts {
   ): number {
     const { font, kit } = this;
 
+    if (kit) {
+      setGlyphsZoom(kit, scale);
+    }
+
     if (!font || !kit || !readable(LARGEST, scale) || layer.count === 0) {
       this.live.visible = false;
       return 0;
@@ -424,6 +441,7 @@ export class BoardTexts {
         font,
         colorAt(bytes, i),
         floats[at + ANGLE_FLOAT] ?? 0,
+        shape === SHAPE_FRAME ? { x, y: y - FRAME_TITLE_GAP, textSize: size, width } : undefined,
       );
 
       if (written > 0) {
@@ -521,10 +539,15 @@ export class BoardTexts {
           (glyphs.glyphs[at + GLYPH_U0] ?? 0) + shade,
           ...glyphs.glyphs.subarray(at + GLYPH_U0 + 1, at + GLYPH_RANK),
           depthRank(brick.rank, fields.shape === SHAPE_FRAME),
-          // Turned about the brick's centre (docs/specs/rotation.md)
-          centreX,
-          centreY,
-          fields.angle,
+          // Turned about the brick's centre (docs/specs/rotation.md); a frame's title grown
+          // about its corner (docs/specs/text-sharpness.md)
+          ...(fields.shape === SHAPE_FRAME
+            ? [
+                centreX - fields.width / 2,
+                centreY - fields.height / 2 - FRAME_TITLE_GAP,
+                titleTurn({ x: 0, y: 0, textSize: fields.textSize, width: fields.width }),
+              ]
+            : [centreX, centreY, fields.angle]),
         );
       }
 

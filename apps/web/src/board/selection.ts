@@ -1925,7 +1925,7 @@ export class Selection {
 
   // How a frame is met at this zoom: near its border, or on its title as wide as it is drawn
   private reachOf(input: PointerInput): FrameReach {
-    return { band: FRAME_REACH_PX / input.scale, measure: this.measure() };
+    return { band: FRAME_REACH_PX / input.scale, measure: this.measure(), scale: input.scale };
   }
 
   // Whether a press is on what is being written: the brick, or the arrow's label (or its line)

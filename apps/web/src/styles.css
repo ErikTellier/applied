@@ -420,6 +420,11 @@ body {
   pointer-events: none;
 }
 
+/* A frame's title grows about its bottom-left corner (docs/specs/text-sharpness.md) */
+.brick-title {
+  transform-origin: 0 100%;
+}
+
 .brick-text {
   position: absolute;
   top: 0;
