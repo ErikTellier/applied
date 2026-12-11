@@ -14,6 +14,7 @@ import { encodeChunk } from '../dist/board.chunk.js';
 import { arrangeGraph } from '../dist/board.graph.js';
 import { packLayout, placeChildren, readingOrder, slotAt } from '../dist/board.layout.js';
 import { anchorOn, lookDistance, outline, packLook } from '../dist/board.look.js';
+import { parseLines, richPlain, writeLines } from '../dist/board.rich-text.js';
 import { encodeStroke } from '../dist/board.stroke.js';
 import { parseTitle } from '../dist/board.title.js';
 
@@ -53,7 +54,8 @@ function strokeOf(next, count) {
 // stroke (docs/specs/pencil.md), none when 0; with `insides`, every frame has one
 // (docs/specs/insides.md); with `layouts`, every other frame has a layout
 // (docs/specs/container-layout.md); with `looks`, the rectangles have corners, slants and points
-// and the other filled shapes an opacity, one in two (docs/specs/shape-settings.md)
+// and the other filled shapes an opacity, one in two (docs/specs/shape-settings.md); with `rich`,
+// one brick in two with a text is rich (docs/specs/rich-text.md)
 function chunkCase(
   name,
   cx,
@@ -64,6 +66,7 @@ function chunkCase(
   insides = false,
   layouts = false,
   looks = false,
+  rich = false,
 ) {
   const next = random(seed);
   const size = 32768;
@@ -144,6 +147,11 @@ function chunkCase(
         : 0;
     // Its look, drawn from its place rather than the generator, so the other cases keep theirs
     row.look = !looks || i % 2 === 1 ? 0 : lookOf(row.shape, i);
+
+    // The rich flag, written only in the case of rich texts so the other cases keep their rows
+    if (rich) {
+      row.rich = row.shape <= 5 && i % 2 === 0 ? 1 : 0;
+    }
   });
   // In drawing order: by order, then by id
   rows.sort((a, b) => a.order - b.order || a.id - b.id);
@@ -176,6 +184,7 @@ function chunkCase(
     }
 
     bricks.image[i] = row.image;
+    bricks.rich[i] = row.rich ?? 0;
 
     bricks.text[i] = row.text;
     bricks.points[i] = Buffer.from(row.points, 'base64');
@@ -218,6 +227,8 @@ const chunks = [
   // Rectangles with corners, slants and points, filled shapes seen through
   // (docs/specs/shape-settings.md)
   chunkCase('bricks with looks', -2, 4, 50, 7, 0, false, false, true),
+  // Rich texts among strokes and images: the style's bit 3 (docs/specs/rich-text.md)
+  chunkCase('rich texts', 3, -4, 40, 8, 5, false, false, false, true),
 ];
 
 // The labels the arrows' cases draw from: none, short, accented, wrapped, beyond the BMP
@@ -567,6 +578,37 @@ const bodies = [
   update({ look: 4 << 2 }),
   update({ look: -1 }),
   update({ look: 1.5 }),
+  // Rich texts (docs/specs/rich-text.md): any brick with a text may be rich, a stroke may not;
+  // the flag is a boolean
+  {
+    changes: [
+      {
+        op: 'create',
+        ref: 'a',
+        brick: {
+          ...brick,
+          rich: true,
+          text: ['# Order', '---', '- `id`'].join(String.fromCharCode(10)),
+        },
+      },
+      {
+        op: 'create',
+        ref: 't',
+        brick: { ...brick, shape: 4, fill: 0, border: 0, width: 160, height: 25, rich: true },
+      },
+      {
+        op: 'create',
+        ref: 'f',
+        brick: { ...brick, shape: 5, width: 800, height: 600, rich: true },
+      },
+      { op: 'create', ref: 'p', brick: { ...brick, rich: false } },
+    ],
+  },
+  { changes: [{ op: 'create', ref: 'p', brick: { ...stroke, rich: true } }] },
+  { changes: [{ op: 'create', ref: 'p', brick: { ...stroke, rich: false } }] },
+  update({ rich: true }),
+  update({ rich: 1 }),
+  update({ rich: 'true' }),
   { changes: [{ op: 'create', ref: 'a', brick: { ...brick, width: 8, height: 8, text: '' } }] },
   {
     changes: [
@@ -893,6 +935,72 @@ const lookCases = [
   };
 });
 
+// The rich texts' cases (docs/specs/rich-text.md): a text, its lines, the text they are written
+// back as (the text itself: every text reads and writes back alike) and its plain words; then lines
+// that do not read back as themselves (a marker typed in a plain line's text, a style on an empty
+// text, a divider's text), with the text they write and the lines that text reads as
+const NL = String.fromCharCode(10);
+const plain = (text) => ({ kind: 0, bold: false, italic: false, mono: false, text });
+const richTexts = [
+  ['an empty text', ''],
+  ['a plain line', 'Order service'],
+  ['a title', '# Order'],
+  ['a title written bold', '# **Order**'],
+  ['a bullet', '- item'],
+  ['a bullet in mono', '- `id: int`'],
+  ['a divider', '---'],
+  ['a divider with a space after is not one', '--- '],
+  ['a dash before a word is no bullet', '-x'],
+  ['a hash before a word is no title', '#Order'],
+  ['bold', '**Total**'],
+  ['italic', '_pay()_'],
+  ['mono', '`total: Money`'],
+  ['bold italic', '**_note_**'],
+  ['italic mono', '_`pay()`_'],
+  ['bold italic mono', '**_`all`_**'],
+  ['a title in bold italic mono', '# **_`Order`_**'],
+  ['bold inside italic is italic, its stars kept', '_**x**_'],
+  ['mono around italic markers', '`_x_`'],
+  ['a lone asterisk', 'a * b'],
+  ['four asterisks', '****'],
+  ['two of each marker', `**${NL}__${NL}\`\``],
+  ['an unclosed wrapper', '**bold'],
+  ['a wrapper inside a line', 'a **bold** word'],
+  ['a title with nothing after it', '# '],
+  ['a bullet with nothing after it', '- '],
+  ['trailing spaces', 'Order  '],
+  ['a bullet with trailing spaces', '- item '],
+  ['bold with trailing spaces outside', '**x** '],
+  ['an empty line between two', `one${NL}${NL}two`],
+  [
+    'a UML class',
+    ['# Order', '---', '`id: UUID`', '`total: Money`', '---', '`pay(): void`', '_cancel()_'].join(
+      NL,
+    ),
+  ],
+  ['a note with bullets', ['**Next steps**', '- `deploy`', '- ask _Ana_', '- 🔑 keys'].join(NL)],
+].map(([name, text]) => ({
+  name,
+  text,
+  lines: parseLines(text),
+  written: writeLines(parseLines(text)),
+  plain: richPlain(text),
+}));
+const unstable = [
+  ['a marker typed in a plain line', [plain('# not a title')]],
+  ['a dash and a space in a plain line', [plain('- not a bullet')]],
+  ['a plain line of three dashes', [plain('---')]],
+  ['bold on an empty text', [{ ...plain(''), bold: true }]],
+  [
+    'a divider with a text and a face',
+    [{ kind: 3, bold: true, italic: false, mono: false, text: 'x' }],
+  ],
+  ['bold on a text wrapped in underscores', [{ ...plain('_x_'), bold: true }]],
+].map(([name, lines]) => {
+  const written = writeLines(lines);
+  return { name, lines, written, reads: parseLines(written) };
+});
+
 for (const [name, cases] of Object.entries({
   chunks,
   arrows,
@@ -901,6 +1009,7 @@ for (const [name, cases] of Object.entries({
   layouts,
   'graph-layouts': graphCases,
   looks: lookCases,
+  'rich-text': [...richTexts, ...unstable],
 })) {
   writeFileSync(new URL(`${name}.json`, FIXTURES), `${JSON.stringify(cases, null, 2)}\n`);
 }

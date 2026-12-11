@@ -84,6 +84,8 @@ import {
   inspectorEdits,
   isLayoutProperty,
   isLookProperty,
+  lineEdits,
+  lineStyleOf,
   layoutEdits,
   lookEdits,
   type InspectorProperty,
@@ -408,9 +410,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
             pickedArrows().map((arrow) => arrow.fields),
           )
         : arrowInspectorStateOf(pickedArrows().map((arrow) => arrow.fields));
+    // While a text is written, the Lines row shows the lines under its caret
+    const covered = renderer.textField?.covered();
     inspector.set(
       shown && {
         ...shown,
+        ...(covered && 'lineStyles' in shown && shown.lineStyles ? { lineStyles: covered } : {}),
         ...('portal' in shown && shown.portal > 0
           ? { unpackRefused: unpackRefusal(shown.portal) }
           : {}),
@@ -934,6 +939,26 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     // past a layout's bound
     if (isLayoutProperty(property)) {
       const changes = layoutEdits(picked(), property, Number(value));
+
+      if (changes.length > 0) {
+        refusing(() => {
+          history.apply(changes);
+        });
+      }
+
+      return;
+    }
+
+    // A line style (docs/specs/rich-text.md, item 5): on the lines under the caret while a text
+    // is written, on every line of the bricks selected otherwise
+    const lineStyle = lineStyleOf(property);
+
+    if (lineStyle) {
+      if (renderer.textField?.applyStyle(lineStyle) === true) {
+        return;
+      }
+
+      const changes = lineEdits(picked(), lineStyle, renderer.measure);
 
       if (changes.length > 0) {
         refusing(() => {

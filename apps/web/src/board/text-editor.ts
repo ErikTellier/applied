@@ -6,7 +6,13 @@
 // at every frame, its styles written only when they change. On an arrow (docs/specs/arrow-text.md)
 // it is the label's box, centred on its place on the route, as wide as the label's lines and the
 // caret, in the line's ink. On a frame (docs/specs/frames.md) it is the title's line above the
-// frame, left-aligned, one line: Enter closes it as Escape does.
+// frame, left-aligned, one line: Enter closes it as Escape does. A rich text
+// (docs/specs/rich-text.md) is written as its Markdown: a layer under the field draws the same
+// text with its markers dimmed, the field's own letters transparent over it, so the caret, the
+// selection, the input methods and the undo stay the browser's. Its keys toggle a style on the
+// lines the caret covers, and Enter continues a list; a style applied or a marker typed makes the
+// brick rich.
+import { isRichMarker } from '@applied/contracts/rich-text';
 import {
   BRICK_COLORS,
   BRICK_TEXT_COLOR,
@@ -15,6 +21,14 @@ import {
 } from '@applied/contracts/brick';
 import { isArrowKey, type ArrowStore } from './arrows.js';
 import { boardToScreen, type View, type Viewport } from './camera.js';
+import {
+  coveredStyles,
+  enterInList,
+  markerSpans,
+  toggleCovered,
+  type LineStyle,
+  type TextSelection,
+} from './rich-edits.js';
 import type { Selection, SelectionEditor } from './selection.js';
 import {
   LINE_HEIGHT_RATIO,
@@ -29,6 +43,42 @@ import {
 const CSS_ALIGN = ['center', 'left', 'right'];
 
 /**
+ * styleKey
+ *
+ * Args:    event: a key pressed in the field
+ * Returns: the line style it toggles (docs/specs/rich-text.md, Key functionality 4): Ctrl+B bold,
+ *          Ctrl+I italic, Ctrl+E mono, Ctrl+Alt+1 title, Ctrl+Shift+8 bullet; undefined for
+ *          another key. The digits are read by their place on the keyboard, so a layout whose
+ *          digits need Shift still has them
+ */
+export function styleKey(
+  event: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>,
+): LineStyle | undefined {
+  if (!event.ctrlKey && !event.metaKey) {
+    return undefined;
+  }
+
+  if (event.altKey && !event.shiftKey && event.code === 'Digit1') {
+    return 'title';
+  }
+
+  if (event.shiftKey && !event.altKey && event.code === 'Digit8') {
+    return 'bullet';
+  }
+
+  if (event.altKey || event.shiftKey) {
+    return undefined;
+  }
+
+  const key = event.key.toLowerCase();
+  return key === 'b' ? 'bold' : key === 'i' ? 'italic' : key === 'e' ? 'mono' : undefined;
+}
+
+// How many lines start with a marker (a title, a bullet, a divider)
+const markedLines = (text: string): number =>
+  text.split('\n').filter((line) => isRichMarker(line)).length;
+
+/**
  * TextEditor
  *
  * Usage:  `new TextEditor(host, canvas, selection, editor, labels, measure)`; update() before
@@ -39,6 +89,16 @@ export class TextEditor {
   field: HTMLTextAreaElement | undefined;
   private key: string | undefined;
   private placed = '';
+  // A rich text's layer under the field, its markers dimmed; the text it shows
+  private mirror: HTMLDivElement | undefined;
+  private mirrored = '';
+  // The text as last written, to tell a marker typed from one already there
+  private last = '';
+  // The next write makes the brick rich: a style was applied
+  private styling = false;
+
+  /** Told when the caret or the selection moves in the field: the Lines row follows it. */
+  onCaret: (() => void) | undefined;
 
   constructor(
     private readonly host: HTMLElement,
@@ -103,9 +163,13 @@ export class TextEditor {
       height: Math.max(fields.height * view.scale - 2 * inset.y, 0),
     };
     const align = CSS_ALIGN[fields.align] ?? 'center';
-    const state = [box.x, box.y, box.width, box.height, fontSize, align, field.value].join(' ');
+    const rich = fields.rich === true;
+    const state = [box.x, box.y, box.width, box.height, fontSize, align, rich, field.value].join(
+      ' ',
+    );
 
     if (state === this.placed) {
+      this.follow(field);
       return;
     }
 
@@ -119,6 +183,153 @@ export class TextEditor {
     const height = Math.min(Math.max(field.scrollHeight, lineHeight), box.height);
     field.style.height = `${String(height)}px`;
     field.style.top = `${String(box.y + (box.height - height) / 2)}px`;
+    this.mirrorField(field, rich);
+  }
+
+  // The rich text's layer set on the field: the same box, font and text, its markers dimmed, the
+  // field's letters transparent over it; gone for a plain text
+  private mirrorField(field: HTMLTextAreaElement, rich: boolean): void {
+    if (!rich) {
+      if (this.mirror) {
+        this.mirror.remove();
+        this.mirror = undefined;
+        this.mirrored = '';
+        field.style.removeProperty('-webkit-text-fill-color');
+        field.classList.remove('brick-text-rich');
+      }
+
+      return;
+    }
+
+    let mirror = this.mirror;
+
+    if (!mirror) {
+      mirror = document.createElement('div');
+      mirror.className = 'brick-text-mirror';
+      mirror.setAttribute('aria-hidden', 'true');
+      mirror.style.color = field.style.color;
+      this.host.insertBefore(mirror, field);
+      this.mirror = mirror;
+      field.style.setProperty('-webkit-text-fill-color', 'transparent');
+      // Its selection translucent, so the layer's letters show through it
+      field.classList.add('brick-text-rich');
+    }
+
+    for (const property of ['font', 'textAlign', 'left', 'top', 'width', 'height', 'whiteSpace']) {
+      mirror.style.setProperty(
+        property.replace(/[A-Z]/gu, (c) => `-${c.toLowerCase()}`),
+        field.style.getPropertyValue(property.replace(/[A-Z]/gu, (c) => `-${c.toLowerCase()}`)),
+      );
+    }
+
+    if (this.mirrored !== field.value) {
+      this.mirrored = field.value;
+      const parts: Node[] = [];
+
+      field.value.split('\n').forEach((line, i) => {
+        if (i > 0) {
+          parts.push(document.createTextNode('\n'));
+        }
+
+        let at = 0;
+
+        for (const [start, end] of markerSpans(line)) {
+          if (start > at) {
+            parts.push(document.createTextNode(line.slice(at, start)));
+          }
+
+          const marker = document.createElement('span');
+          marker.className = 'brick-text-marker';
+          marker.textContent = line.slice(start, end);
+          parts.push(marker);
+          at = end;
+        }
+
+        parts.push(document.createTextNode(line.slice(at)));
+      });
+
+      // A last empty line still takes its height, as the field gives it one
+      parts.push(document.createTextNode('\u200b'));
+      mirror.replaceChildren(...parts);
+    }
+
+    this.follow(field);
+  }
+
+  // The layer scrolled as the field is
+  private follow(field: HTMLTextAreaElement): void {
+    if (this.mirror && this.mirror.scrollTop !== field.scrollTop) {
+      this.mirror.scrollTop = field.scrollTop;
+    }
+  }
+
+  /**
+   * covered
+   *
+   * Returns: the styles of the lines the caret or the selection covers in the open text, or
+   *          undefined when no brick's text is open
+   * Purpose: the inspector's Lines row while a text is written (docs/specs/rich-text.md)
+   */
+  covered(): Record<LineStyle, boolean> | undefined {
+    const field = this.field;
+
+    if (!field || this.key === undefined || isArrowKey(this.key)) {
+      return undefined;
+    }
+
+    return coveredStyles({
+      text: field.value,
+      start: field.selectionStart,
+      end: field.selectionEnd,
+    });
+  }
+
+  /**
+   * applyStyle
+   *
+   * Args:    style: a line style
+   * Returns: whether a brick's text was open to take it
+   * Purpose: the style toggled on the lines the caret covers, the brick made rich: the keys, and
+   *          the inspector's Lines row while a text is written
+   */
+  applyStyle(style: LineStyle): boolean {
+    const field = this.field;
+
+    if (!field || this.key === undefined || isArrowKey(this.key)) {
+      return false;
+    }
+
+    this.replace(
+      field,
+      toggleCovered(
+        { text: field.value, start: field.selectionStart, end: field.selectionEnd },
+        style,
+      ),
+    );
+    return true;
+  }
+
+  // The field's text replaced as one edit the browser can undo, the selection set, and the text
+  // written with the brick made rich
+  private replace(field: HTMLTextAreaElement, next: TextSelection): void {
+    field.focus({ preventScroll: true });
+    this.styling = true;
+    field.setSelectionRange(0, field.value.length);
+    // An edit the field's own undo takes back; set by hand where the browser has no such command
+    // execCommand is deprecated, yet the only way to edit a field the browser's own undo takes back
+    /* eslint-disable @typescript-eslint/no-deprecated */
+    const inserted =
+      typeof document.execCommand === 'function' &&
+      document.execCommand('insertText', false, next.text);
+    /* eslint-enable @typescript-eslint/no-deprecated */
+
+    if (!inserted || field.value !== next.text) {
+      field.value = next.text;
+      this.onInput();
+    }
+
+    this.styling = false;
+    field.setSelectionRange(next.start, next.end);
   }
 
   // The field on an arrow's label: centred on its place on the route, as wide as its lines (and
@@ -212,10 +423,12 @@ export class TextEditor {
     field.addEventListener('keydown', this.onKeyDown);
     field.addEventListener('blur', this.onBlur);
     field.addEventListener('wheel', this.onWheel, { passive: false });
+    document.addEventListener('selectionchange', this.onSelectionChange);
     this.host.appendChild(field);
     this.field = field;
     this.key = key;
     this.placed = '';
+    this.last = fields.text;
     field.focus({ preventScroll: true });
     field.select();
   }
@@ -234,8 +447,12 @@ export class TextEditor {
     field.removeEventListener('keydown', this.onKeyDown);
     field.removeEventListener('blur', this.onBlur);
     field.removeEventListener('wheel', this.onWheel);
+    document.removeEventListener('selectionchange', this.onSelectionChange);
     const focused = document.activeElement === field;
     field.remove();
+    this.mirror?.remove();
+    this.mirror = undefined;
+    this.mirrored = '';
 
     if (focused) {
       this.canvas.focus({ preventScroll: true });
@@ -249,7 +466,12 @@ export class TextEditor {
       return;
     }
 
-    const kept = this.selection.write(field.value, this.measure());
+    // A style applied, or a marker typed at a line's start, makes a brick's text rich; a marker
+    // that was there before does not (docs/specs/rich-text.md, Key functionality 3)
+    const brick = this.key !== undefined && !isArrowKey(this.key);
+    const rich = brick && (this.styling || markedLines(field.value) > markedLines(this.last));
+    const kept = this.selection.write(field.value, this.measure(), rich);
+    this.last = kept;
 
     if (kept !== field.value) {
       field.value = kept;
@@ -272,6 +494,47 @@ export class TextEditor {
       event.preventDefault();
       this.canvas.focus({ preventScroll: true });
       this.selection.close();
+      return;
+    }
+
+    const field = this.field;
+
+    if (!field || this.key === undefined || isArrowKey(this.key)) {
+      return;
+    }
+
+    const style = styleKey(event);
+
+    if (style) {
+      event.preventDefault();
+      this.applyStyle(style);
+      return;
+    }
+
+    // Enter on a bullet of a rich text continues the list, or ends it on an empty bullet
+    if (
+      event.key === 'Enter' &&
+      !event.shiftKey &&
+      !event.altKey &&
+      this.bricks.fieldsOf(this.key)?.rich === true
+    ) {
+      const next = enterInList({
+        text: field.value,
+        start: field.selectionStart,
+        end: field.selectionEnd,
+      });
+
+      if (next) {
+        event.preventDefault();
+        this.replace(field, next);
+      }
+    }
+  };
+
+  // The caret moved in the field: whoever follows it told
+  private readonly onSelectionChange = (): void => {
+    if (this.field && document.activeElement === this.field) {
+      this.onCaret?.();
     }
   };
 

@@ -12,6 +12,7 @@ use applied_contracts::layout::{
 };
 use applied_contracts::look::{LookBox, LookPoint, anchor_on, look_distance, outline};
 use applied_contracts::numbers::json_number;
+use applied_contracts::rich_text::{RichLine, parse_lines, rich_plain, write_lines};
 use applied_contracts::stroke::to_base64;
 use applied_contracts::title::parse_title;
 use serde_json::{Map, Value, json};
@@ -106,6 +107,7 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 inside_scale: number(&row["insideScale"]) as f32,
                 layout: number(&row["layout"]) as u32,
                 look: row["look"].as_f64().unwrap_or_default() as u16,
+                rich: row["rich"].as_f64().unwrap_or_default() as u8,
             });
         }
 
@@ -255,6 +257,10 @@ fn change_json(change: &BoardChange) -> Value {
             if let Some(look) = brick.look {
                 fields.insert("look".into(), json!(look));
             }
+            // The rich flag only when the change gives it (docs/specs/rich-text.md)
+            if let Some(rich) = brick.rich {
+                fields.insert("rich".into(), json!(rich));
+            }
             Value::Object(change)
         })
         .unwrap(),
@@ -294,6 +300,7 @@ fn change_json(change: &BoardChange) -> Value {
             );
             put("layout", fields.layout.map(|v| json!(v)));
             put("look", fields.look.map(|v| json!(v)));
+            put("rich", fields.rich.map(|v| json!(v)));
 
             json!({ "op": "update", "id": id, "fields": patch })
         }
@@ -563,5 +570,44 @@ fn gives_each_looks_outline_distances_and_anchors_as_recorded() {
             assert_near(got.x, recorded.x, &what);
             assert_near(got.y, recorded.y, &what);
         }
+    }
+}
+
+// A rich text's lines as the fixtures record them
+fn rich_lines(value: &Value) -> Vec<RichLine> {
+    value
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| RichLine {
+            kind: small(&line["kind"]),
+            bold: line["bold"].as_bool().unwrap(),
+            italic: line["italic"].as_bool().unwrap(),
+            mono: line["mono"].as_bool().unwrap(),
+            text: line["text"].as_str().unwrap().to_owned(),
+        })
+        .collect()
+}
+
+#[test]
+fn reads_each_rich_text_as_recorded_and_writes_its_lines_back() {
+    let cases = read("rich-text");
+    assert!(cases.len() > 20);
+
+    for case in cases {
+        let name = &case["name"];
+        let lines = rich_lines(&case["lines"]);
+        let written = case["written"].as_str().unwrap();
+        assert_eq!(write_lines(&lines), written, "{name}");
+
+        let Some(text) = case["text"].as_str() else {
+            // Lines that do not read back as themselves: what their text reads as
+            assert_eq!(parse_lines(written), rich_lines(&case["reads"]), "{name}");
+            continue;
+        };
+
+        assert_eq!(parse_lines(text), lines, "{name}");
+        assert_eq!(written, text, "{name}");
+        assert_eq!(rich_plain(text), case["plain"].as_str().unwrap(), "{name}");
     }
 }

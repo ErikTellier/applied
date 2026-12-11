@@ -8,6 +8,7 @@ import {
   SHAPE_ELLIPSE,
   SHAPE_FRAME,
   SHAPE_IMAGE,
+  SHAPE_STROKE,
   SHAPE_TEXT,
 } from '../src/board.brick.js';
 import {
@@ -526,6 +527,38 @@ describe('looks', () => {
   });
 });
 
+describe('rich texts', () => {
+  it("keeps a rich text in the style's bit 3, with no other byte changed", () => {
+    const bricks = bricksOf([ONE, ONE, ONE]);
+    bricks.rich[1] = 1;
+    bricks.shape[2] = SHAPE_FRAME;
+    bricks.rich[2] = 1;
+    const plain = new Uint8Array(encode(0, 0, bricksOf([ONE, ONE, ONE])));
+    bricks.shape[2] = 0;
+    bricks.rich[2] = 0;
+    const rich = new Uint8Array(encode(0, 0, bricks));
+    const differ = Array.from(rich.keys()).filter((i) => rich[i] !== plain[i]);
+
+    expect(differ.length).toBe(1);
+    expect((rich[differ[0] ?? 0] ?? 0) ^ (plain[differ[0] ?? 0] ?? 0)).toBe(0b1000);
+    expect(Array.from(chunkBricks(decodeChunk(rich.buffer)).rich)).toEqual([0, 1, 0]);
+  });
+
+  it('keeps a frame rich, and refuses a rich stroke or a flag past 1', () => {
+    const frame = bricksOf([[1, 2, 800, 600, 0, 0, 0, 0, '# Services']]);
+    frame.shape[0] = SHAPE_FRAME;
+    frame.rich[0] = 1;
+    expect(Array.from(chunkBricks(decodeChunk(encode(0, 0, frame))).rich)).toEqual([1]);
+
+    const wrong = bricksOf([ONE]);
+    wrong.rich[0] = 2;
+    expect(() => encode(0, 0, wrong)).toThrow(/no such rich flag/);
+    wrong.rich[0] = 1;
+    wrong.shape[0] = SHAPE_STROKE;
+    expect(() => encode(0, 0, wrong)).toThrow(/no such rich flag/);
+  });
+});
+
 describe('lettering', () => {
   it('packs the text size, the alignment, the free-text and the frame flags in one byte', () => {
     for (const parts of [
@@ -635,6 +668,13 @@ describe('lettering', () => {
     expect(Array.from(bricks.align)).toEqual([0]);
     expect(Array.from(bricks.shape)).toEqual([1]);
     expect(bricks.text).toEqual(['Hi']);
+
+    // A size whose low bit is set, in bit 3, is no rich flag in a chunk before version 7
+    view.setUint8(42, styleOf(1, 0, 3, 1));
+    const sized = decodeChunk(buffer);
+    expect(Array.from(chunkBricks(sized).textSize)).toEqual([3]);
+    expect(Array.from(chunkBricks(sized).rich)).toEqual([0]);
+    expect(styleParts(sized.style[0] ?? 0).rich).toBe(0);
   });
 });
 
@@ -645,12 +685,24 @@ describe('style', () => {
       { border: 2, dashed: 1, textSize: 3, shape: 1, handSized: 1 },
       { border: 1, dashed: 0, textSize: 2, shape: 2, handSized: 0 },
     ]) {
+      // The text size's low bit is the rich flag's (docs/specs/rich-text.md): a chunk from
+      // version 7 writes no size in its style
       expect(
         styleParts(
           styleOf(parts.border, parts.dashed, parts.textSize, parts.shape, parts.handSized),
         ),
-      ).toEqual(parts);
+      ).toEqual({ ...parts, rich: parts.textSize & 1 });
     }
+
+    expect(styleOf(0, 0, 0, 0, 0, 1)).toBe(0b1000);
+    expect(styleParts(styleOf(2, 1, 0, 3, 1, 1))).toEqual({
+      border: 2,
+      dashed: 1,
+      textSize: 1,
+      shape: 3,
+      handSized: 1,
+      rich: 1,
+    });
 
     expect(styleOf(2, 1, 3)).toBe(0b11110);
     expect(styleOf(2, 1, 3, 1)).toBe(0b111110);

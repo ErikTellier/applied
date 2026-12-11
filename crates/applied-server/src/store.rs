@@ -179,7 +179,8 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
              coalesce(inside, 0), -- and one before the insides has none
              coalesce(inside_scale, 1),
              coalesce(layout, 0), -- and one before the layouts has none
-             look -- 0, today's look, for one before the looks
+             look, -- 0, today's look, for one before the looks
+             rich -- 0, a text drawn as typed, for one before the rich texts
              FROM brick_change WHERE seq > ?1 GROUP BY brick_id ORDER BY brick_id",
         )?
         .query_map([baked], |row| {
@@ -230,6 +231,13 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
                 && row.get::<_, i64>(26)? != 0
             {
                 fields.insert("look".into(), json!(row.get::<_, i64>(26)?));
+            }
+
+            // A rich text's flag, only when it is rich (docs/specs/rich-text.md)
+            if let Some(fields) = brick.as_object_mut()
+                && row.get::<_, i64>(27)? != 0
+            {
+                fields.insert("rich".into(), json!(true));
             }
 
             // An image's average colour beside it, drawn while its picture loads
@@ -555,8 +563,8 @@ pub fn replace_bricks(
 
     {
         let mut insert = transaction.prepare(
-            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, cell_x, cell_y)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
+            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, cell_x, cell_y)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
         )?;
 
         for i in 0..bricks.len() {
@@ -587,6 +595,7 @@ pub fn replace_bricks(
                 f64::from(bricks.inside_scale[i]),
                 bricks.layout[i],
                 bricks.look[i],
+                bricks.rich[i],
                 cell_of(x),
                 cell_of(y),
             ])?;

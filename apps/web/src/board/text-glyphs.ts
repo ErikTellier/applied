@@ -4,8 +4,17 @@
 // glyph a quad of the font's atlas. Written once, when the text's cell is built; drawn
 // instanced, one draw a cell and a size (board-glyphs.ts). A turned brick's text
 // (docs/specs/rotation.md) is laid out unturned; each glyph carries the brick's centre and angle,
-// and the vertex shader turns it about that centre.
-import { lineStart, type TextLayout } from './text-layout.js';
+// and the vertex shader turns it about that centre. A rich text's rows (docs/specs/rich-text.md)
+// are written each in its face and size, a bullet's mark before its text, a divider as the font's
+// solid patch stretched across the room.
+import {
+  BULLET,
+  DIVIDER_THICKNESS,
+  lineStart,
+  rowStart,
+  type TextLayout,
+  type TextRow,
+} from './text-layout.js';
 
 /**
  * Glyph
@@ -33,8 +42,10 @@ export interface Glyph {
  * cannot draw), and the height of its capitals, at a font size of 1.
  */
 export interface GlyphFont {
-  glyphOf(character: string): Glyph | undefined;
+  glyphOf(character: string, face?: number): Glyph | undefined;
   capHeight: number;
+  /** A patch of the atlas that reads as inside everywhere: a divider's rule (rich-text.md). */
+  solid?: { u0: number; v0: number; u1: number; v1: number } | undefined;
 }
 
 /**
@@ -106,6 +117,10 @@ export function writeGlyphs(
   angle = 0,
   title?: TitleAnchor,
 ): number {
+  if (layout.rows) {
+    return writeRows(out, layout, layout.rows, centreX, centreY, rank, font, color, angle, title);
+  }
+
   const { lines, fontSize, lineHeight } = layout;
   // The baseline of the first line: its capitals centred in its height (a frame's title moved
   // above its frame)
@@ -151,6 +166,97 @@ export function writeGlyphs(
     }
 
     baseline += lineHeight;
+  }
+
+  return written;
+}
+
+// A rich text's rows written: the block's middle on the brick's centre, each row's capitals
+// centred in its height, its characters in its face from its start (a bullet's mark first), a
+// divider a rule across the room in the text's colour
+function writeRows(
+  out: number[],
+  layout: TextLayout,
+  rows: readonly TextRow[],
+  centreX: number,
+  centreY: number,
+  rank: number,
+  font: GlyphFont,
+  color: number,
+  angle: number,
+  title: TitleAnchor | undefined,
+): number {
+  const last = rows[rows.length - 1];
+  const top = centreY + layout.offsetY - (last ? last.top + last.height : 0) / 2;
+  const anchorX = title ? title.x : centreX;
+  const anchorY = title ? title.y : centreY;
+  const turn = title ? titleTurn(title) : angle;
+  let written = 0;
+
+  const quad = (
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    u: { u0: number; v0: number; u1: number; v1: number },
+  ): void => {
+    out.push(x, y, width, height, u.u0 + color * COLOR_STEP, u.v0, u.u1, u.v1, rank);
+    out.push(anchorX, anchorY, turn);
+    written += 1;
+  };
+
+  for (const row of rows) {
+    if (row.divider) {
+      // The room's width, or the row's when the text is not in a room (a label)
+      const width = layout.room > 0 ? layout.room : row.width;
+      const start = layout.room > 0 ? centreX - layout.room / 2 : centreX - width / 2;
+
+      if (font.solid) {
+        quad(
+          start,
+          top + row.top + (row.height - DIVIDER_THICKNESS) / 2,
+          width,
+          DIVIDER_THICKNESS,
+          font.solid,
+        );
+      }
+
+      continue;
+    }
+
+    const size = row.fontSize;
+    const baseline = top + row.top + (row.height + font.capHeight * size) / 2;
+    const start = rowStart(row, centreX, layout);
+
+    const writeText = (text: string, from: number): void => {
+      let pen = from;
+
+      for (const character of text) {
+        const glyph = font.glyphOf(character, row.face);
+
+        if (!glyph) {
+          continue;
+        }
+
+        if (glyph.width > 0 && glyph.height > 0) {
+          quad(
+            pen + glyph.x * size,
+            baseline + glyph.y * size,
+            glyph.width * size,
+            glyph.height * size,
+            glyph,
+          );
+        }
+
+        pen += glyph.advance * size;
+      }
+    };
+
+    if (row.bullet) {
+      writeText(BULLET, start);
+    }
+
+    writeText(row.text, start + row.indent);
   }
 
   return written;

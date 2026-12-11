@@ -27,7 +27,10 @@
 // frame that has one (u32), then its layout, packed (u32, layout.rs). From version 17
 // (docs/specs/shape-settings.md) the layouts are followed by the bricks' looks: their count (u32),
 // the index in the chunk of each brick whose look is not 0 (u32), then its look, packed (u16,
-// look.rs), then zero or two bytes so the chunk ends on a multiple of 4.
+// look.rs), then zero or two bytes so the chunk ends on a multiple of 4. The style's bit 3, written
+// 0 from version 7 to the first chunks of version 17, marks a rich text (docs/specs/rich-text.md):
+// a chunk written before reads as plain texts, so the version did not change; before version 7
+// that bit was the text size's, and is read as no rich text.
 
 use crate::brick::{
     BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks, MAX_ALIGN, MAX_BRICK_SIDE, MAX_INSIDE_ID,
@@ -38,6 +41,7 @@ use crate::brick::{
 use crate::layout::{NO_LAYOUT, is_layout};
 use crate::look::{NO_LOOK, is_look, look_rule};
 use crate::numbers::js_round;
+use crate::rich_text::has_rich_text;
 
 /// The first four bytes of a chunk.
 pub const CHUNK_MAGIC: &[u8; 4] = b"BRK1";
@@ -175,12 +179,15 @@ pub fn paint_of(fill: u8, color: u8, locked: u8) -> u8 {
 
 /// style_of
 ///
-/// Args:    border, dashed, text_size, shape, hand_sized: a brick's
-/// Returns: them packed in one byte (hand_sized in bit 7, docs/specs/note.md)
-pub fn style_of(border: u8, dashed: u8, text_size: u8, shape: u8, hand_sized: u8) -> u8 {
+/// Args:    border, dashed, text_size, shape, hand_sized, rich: a brick's
+/// Returns: them packed in one byte (hand_sized in bit 7, docs/specs/note.md; rich in bit 3,
+/// docs/specs/rich-text.md, which held the text size's low bit before version 7: a chunk of a
+/// version before the lettering column is read as no rich text)
+pub fn style_of(border: u8, dashed: u8, text_size: u8, shape: u8, hand_sized: u8, rich: u8) -> u8 {
     (border & 0b11)
         | ((dashed & 1) << 2)
         | ((text_size & 0b11) << 3)
+        | ((rich & 1) << 3)
         | ((shape & 0b11) << 5)
         | ((hand_sized & 1) << 7)
 }
@@ -375,6 +382,7 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         let align = bricks.align[i];
         let shape = bricks.shape[i];
         let hand_sized = bricks.hand_sized[i];
+        let rich = bricks.rich[i];
 
         if usize::from(fill) >= BRICK_FILLS.len()
             || usize::from(color) >= BRICK_COLORS.len()
@@ -396,6 +404,11 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
             return Err(ChunkError(format!(
                 "Brick {i}: no such shape or hand-sized flag."
             )));
+        }
+
+        // A rich text is a text's: a stroke, an image and an icon have none (docs/specs/rich-text.md)
+        if rich > 1 || (rich == 1 && !has_rich_text(shape)) {
+            return Err(ChunkError(format!("Brick {i}: no such rich flag.")));
         }
 
         put_u16(&mut out, wide(0) + i * 2, (x & CELL_MASK) as u16);
@@ -424,7 +437,7 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         } else {
             shape
         };
-        out[narrow(2) + i] = style_of(border, dashed, 0, styled, hand_sized);
+        out[narrow(2) + i] = style_of(border, dashed, 0, styled, hand_sized, rich);
         out[narrow(3) + i] = lettering_of(text_size, align, free, frame, apart);
         put_u32(&mut out, offsets_at + i * 4, offset as u32);
         let text = bricks.text[i].as_bytes();
@@ -711,6 +724,10 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         bricks.locked.push((paint >> 6) & 1);
         bricks.border.push(style & 0b11);
         bricks.dashed.push((style >> 2) & 1);
+        // Bit 3 is the rich flag from version 7, the text size's low bit before
+        bricks
+            .rich
+            .push(if lettered { (style >> 3) & 1 } else { 0 });
         if lettered {
             let lettering = bytes[narrow(3) + i];
             bricks.text_size.push(lettering & 0b111);
@@ -917,6 +934,7 @@ mod tests {
             inside_scale: 1.0,
             layout: 0,
             look: 0,
+            rich: 0,
         });
         bricks.push(&Brick {
             x: 32767.5,
@@ -943,6 +961,7 @@ mod tests {
             inside_scale: 1.0,
             layout: 0,
             look: 0,
+            rich: 0,
         });
         bricks.push(&Brick {
             x: 5000.0,
@@ -1064,7 +1083,7 @@ mod tests {
 
         bytes.extend_from_slice(&0u32.to_le_bytes());
         bytes.extend_from_slice(&2u32.to_le_bytes());
-        bytes.extend_from_slice(&[0, paint_of(1, 2, 0), style_of(1, 0, 2, 1, 0)]);
+        bytes.extend_from_slice(&[0, paint_of(1, 2, 0), style_of(1, 0, 2, 1, 0, 0)]);
         bytes.extend_from_slice(b"Hi");
         let chunk = decode_chunk(&bytes).unwrap();
         assert_eq!(chunk.ids, vec![5]);
@@ -1072,6 +1091,34 @@ mod tests {
         assert_eq!(chunk.bricks.align, vec![0]);
         assert_eq!(chunk.bricks.shape, vec![1]);
         assert_eq!(chunk.bricks.text, vec!["Hi".to_string()]);
+
+        // A size whose low bit is set, in bit 3, is no rich flag in a chunk before version 7
+        let at = bytes.len() - 3;
+        bytes[at] = style_of(1, 0, 3, 1, 0, 0);
+        let chunk = decode_chunk(&bytes).unwrap();
+        assert_eq!(chunk.bricks.text_size, vec![3]);
+        assert_eq!(chunk.bricks.rich, vec![0]);
+    }
+
+    #[test]
+    fn keeps_a_rich_text_in_the_styles_bit_3() {
+        let mut bricks = two();
+        bricks.rich[0] = 1;
+        let bytes = encode_chunk(0, 0, &bricks, &[11, 3, 10]).unwrap();
+        // The same bytes as a plain text's but the first style's bit 3: no version, no column
+        let plain = encode_chunk(0, 0, &two(), &[11, 3, 10]).unwrap();
+        let differ: Vec<usize> = (0..bytes.len()).filter(|&i| bytes[i] != plain[i]).collect();
+        assert_eq!(differ.len(), 1);
+        assert_eq!(bytes[differ[0]] ^ plain[differ[0]], 0b1000);
+        assert_eq!(decode_chunk(&bytes).unwrap().bricks, bricks);
+
+        // A stroke has no rich text, nor is a flag more than 1
+        let mut wrong = two();
+        wrong.rich[2] = 1;
+        assert!(encode_chunk(0, 0, &wrong, &[11, 3, 10]).is_err());
+        wrong = two();
+        wrong.rich[0] = 2;
+        assert!(encode_chunk(0, 0, &wrong, &[11, 3, 10]).is_err());
     }
 
     #[test]

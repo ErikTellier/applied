@@ -16,6 +16,7 @@
     "@applied/contracts": "workspace:*",
     "@applied/icons": "workspace:*",
     "@fontsource/inter": "^5.3.1",
+    "@fontsource/jetbrains-mono": "^5.3.1",
     "pixi.js": "^8.23.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

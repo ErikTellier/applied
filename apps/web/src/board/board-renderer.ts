@@ -474,6 +474,11 @@ export class BoardRenderer {
     return this.board;
   }
 
+  /** The field a brick's text is written in: the Lines row styles its lines (rich-text.md). */
+  get textField(): TextEditor | undefined {
+    return this.textEditor;
+  }
+
   /** The font's widths, once loaded: a larger text size grows its brick (the inspector). */
   get measure(): Measure | undefined {
     return this.brickFont?.measure;
@@ -573,6 +578,10 @@ export class BoardRenderer {
       this.editor.arrows,
       () => this.brickFont?.measure,
     );
+    // The Lines row follows the caret in the text written (docs/specs/rich-text.md, item 5)
+    this.textEditor.onCaret = () => {
+      this.onSelection();
+    };
     // The depth test passes when nearer or equal: each brick over those before it, each text over
     // its own brick (depth.ts); PixiJS never sets the function itself
     const context = this.gl.gl;

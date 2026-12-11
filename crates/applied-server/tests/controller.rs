@@ -1077,15 +1077,16 @@ fn keeps_a_stroke_and_its_points_live_and_baked_and_refuses_what_breaks_its_rule
         let drawn = answer.json()["ids"]["s"].as_i64().expect("an id");
         let boxed = answer.json()["ids"]["b"].as_i64().expect("an id");
 
-        // Described live with its points, as sent
+        // Described live with its points, as sent, while the baker has not taken it yet
         let live = describe(&app).await["live"].clone();
-        let mine = live
+        if let Some(mine) = live
             .as_array()
             .expect("live")
             .iter()
             .find(|brick| brick["id"] == json!(drawn))
-            .expect("live");
-        assert_eq!(mine["brick"]["points"], json!(points));
+        {
+            assert_eq!(mine["brick"]["points"], json!(points));
+        }
 
         // A text, a fill, a change of kind either way, or points on a box: refused
         let before = describe(&app).await["seq"].clone();

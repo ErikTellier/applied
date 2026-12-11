@@ -236,7 +236,7 @@ export class LiveLayer {
       const look = lookAt(new Uint16Array(chunk.instances), index);
       const at = index * CHUNK_FLOATS;
       const hidden = this.byId.get(id)?.hidden;
-      const { border, dashed, handSized } = styleParts(bytes[at * 4 + FILL_OFFSET + 3] ?? 0);
+      const { border, dashed, handSized, rich } = styleParts(bytes[at * 4 + FILL_OFFSET + 3] ?? 0);
       const { textSize, align } = letteringAt(bytes, index);
       const shape = shapeAt(bytes, index);
 
@@ -265,6 +265,8 @@ export class LiveLayer {
         ...layoutFieldsOf(chunk.layouts, index),
         // As the layout: absent for today's look (docs/specs/shape-settings.md)
         ...(look === 0 ? {} : { look }),
+        // Absent for a plain text, as the server sends it (docs/specs/rich-text.md)
+        ...(rich === 1 ? { rich: true } : {}),
       };
     }
 
@@ -632,7 +634,14 @@ export class LiveLayer {
     // chunk; a stroke's says it is drawn apart
     const { free, frame, apart, bits } = shapeBytes(fields.shape);
     bytes[2] = letteringOf(fields.textSize, fields.align, free, frame, apart);
-    bytes[3] = styleOf(fields.border, fields.dashed ? 1 : 0, 0, bits, fields.handSized ? 1 : 0);
+    bytes[3] = styleOf(
+      fields.border,
+      fields.dashed ? 1 : 0,
+      0,
+      bits,
+      fields.handSized ? 1 : 0,
+      fields.rich === true ? 1 : 0,
+    );
     this.instances[at + ANGLE_FLOAT] = fields.angle;
     // The look and the two bytes kept after it (docs/specs/shape-settings.md)
     new Uint16Array(this.instances.buffer, at * 4 + LOOK_OFFSET, 2).set([fields.look ?? 0, 0]);

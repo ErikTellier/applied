@@ -40,10 +40,10 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::arrows::{ARROW_COLUMNS, fields_of};
 use crate::db::DbError;
-use crate::lettering::{layout_text, paint_text};
+use crate::lettering::{layout_rich, layout_text, paint_rich, paint_text};
 use crate::palette::{PaletteImage, to_palette_image};
 use crate::png::{FAST, decode_png, encode_png};
-use crate::raster::{HIGHLIGHTER_TINT, ICON_TINT, TEXT_BAR, tint, title_bar};
+use crate::raster::{HIGHLIGHTER_TINT, ICON_TINT, TEXT_BAR, is_rich, rich_bars, tint, title_bar};
 
 /// A thumbnail's long side, in pixels.
 pub const THUMB_SIDE: usize = 384;
@@ -650,7 +650,7 @@ fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bric
     );
     let mut statement = connection.prepare_cached(
         "SELECT id, x, y, width, height, fill, text, text_size, shape, color, points, angle,
-         (SELECT average FROM image WHERE image.hash = brick.image), inside, align, look FROM brick
+         (SELECT average FROM image WHERE image.hash = brick.image), inside, align, look, rich FROM brick
          WHERE cell_y BETWEEN ?1 AND ?2 AND cell_x BETWEEN ?3 AND ?4 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![y0, y1, x0, x1])?;
@@ -675,6 +675,7 @@ fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bric
             inside: row.get(13)?,
             align: row.get(14)?,
             look: row.get(15)?,
+            rich: row.get(16)?,
             ..Brick::default()
         });
     }
@@ -816,7 +817,20 @@ fn paint_inside(
                     canvas.line(&turned, (line * scale).max(SUPERSAMPLE as f64), ink);
                 }
                 SHAPE_TEXT => {
-                    if !canvas.text(bricks, i, place, scale, angle) {
+                    if canvas.text(bricks, i, place, scale, angle) {
+                        // Its text written
+                    } else if angle == 0.0 && is_rich(bricks, i) {
+                        // A rich text's lines as their bars (docs/specs/rich-text.md)
+                        for (dx, dy, bar_width, bar_height) in rich_bars(bricks, i) {
+                            let bar = (
+                                x + dx * scale,
+                                y + dy * scale,
+                                bar_width * scale,
+                                bar_height * scale,
+                            );
+                            canvas.shape(bar, 0.0, SHAPE_FRAME, TEXT_BAR, None, None);
+                        }
+                    } else {
                         let size =
                             TEXT_SIZES[usize::from(bricks.text_size[i]).min(TEXT_SIZES.len() - 1)];
                         let bar = (x, y, width, height.min(size * scale));
@@ -1213,6 +1227,41 @@ impl Canvas {
         }
 
         let (x, y, width, height) = place;
+        let ink =
+            rgba_of(BRICK_TEXT_COLORS[usize::from(bricks.color[i]) % BRICK_TEXT_COLORS.len()]);
+        let (columns, rows) = (self.width as i64, self.height as i64);
+        let plot = |column: i64, row: i64, coverage: f32| {
+            if column < 0 || row < 0 || column >= columns || row >= rows {
+                return;
+            }
+
+            let at = (row as usize * self.width + column as usize) * CHANNELS;
+            let share = coverage.clamp(0.0, 1.0);
+
+            for c in 0..3 {
+                let under = f32::from(self.pixels[at + c]);
+                self.pixels[at + c] = (under + (f32::from(ink[c]) - under) * share).round() as u8;
+            }
+        };
+
+        // A rich text a line at a time, each in its face and size (docs/specs/rich-text.md)
+        if is_rich(bricks, i) {
+            let Some(layout) = layout_rich(
+                text,
+                bricks.text_size[i],
+                width / scale,
+                height / scale,
+                bricks.shape[i],
+                bricks.align[i],
+            ) else {
+                return false;
+            };
+
+            paint_rich(&layout, (x + width / 2.0, y + height / 2.0), scale, plot);
+
+            return !layout.rows.is_empty();
+        }
+
         let Some(layout) = layout_text(
             text,
             bricks.text_size[i],
@@ -1223,29 +1272,8 @@ impl Canvas {
         ) else {
             return false;
         };
-        let ink =
-            rgba_of(BRICK_TEXT_COLORS[usize::from(bricks.color[i]) % BRICK_TEXT_COLORS.len()]);
-        let (columns, rows) = (self.width as i64, self.height as i64);
 
-        paint_text(
-            &layout,
-            (x + width / 2.0, y + height / 2.0),
-            scale,
-            |column, row, coverage| {
-                if column < 0 || row < 0 || column >= columns || row >= rows {
-                    return;
-                }
-
-                let at = (row as usize * self.width + column as usize) * CHANNELS;
-                let share = coverage.clamp(0.0, 1.0);
-
-                for c in 0..3 {
-                    let under = f32::from(self.pixels[at + c]);
-                    self.pixels[at + c] =
-                        (under + (f32::from(ink[c]) - under) * share).round() as u8;
-                }
-            },
-        );
+        paint_text(&layout, (x + width / 2.0, y + height / 2.0), scale, plot);
 
         !layout.lines.is_empty()
     }

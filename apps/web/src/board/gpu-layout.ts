@@ -173,6 +173,19 @@ export function holds(
   return shape === SHAPE_DIAMOND ? Math.abs(dx) + Math.abs(dy) <= 1 : dx * dx + dy * dy <= 1;
 }
 
+// The rich flag's bit in the style (docs/specs/rich-text.md)
+const RICH_BIT = 0b1000;
+
+/**
+ * richAt
+ *
+ * Args:    bytes: a chunk's instances, as bytes; i: a brick of it
+ * Returns: whether its text is rich, read as Markdown line by line (docs/specs/rich-text.md)
+ */
+export function richAt(bytes: Uint8Array, i: number): boolean {
+  return ((bytes[i * INSTANCE_BYTES + STYLE_OFFSET] ?? 0) & RICH_BIT) !== 0;
+}
+
 /**
  * lookAt
  *

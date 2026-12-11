@@ -52,6 +52,7 @@ import {
 } from '@applied/contracts/layout';
 import { STROKE_HIGHLIGHTER, STROKE_PEN } from '@applied/contracts/stroke';
 import { LOOK_PRESETS, type InspectorProperty } from '../board/inspector-edits.js';
+import type { LineStyle } from '../board/rich-edits.js';
 import { packLook, unpackLook } from '@applied/contracts/look';
 import type { StackCommand } from '../board/stacking.js';
 import { fetchImageInfo, originalUrl, type ImageInfo } from '../board/images.js';
@@ -145,10 +146,13 @@ function ButtonGroup({
   label,
   kind,
   buttons,
+  keepFocus = false,
 }: {
   label: string;
   kind: 'swatches' | 'dots' | 'segments' | 'chips';
   buttons: ButtonSpec[];
+  /** A press leaves the keyboard where it was: a text being written stays open. */
+  keepFocus?: boolean;
 }): ReactElement {
   const [focused, setFocused] = useState<number | undefined>(undefined);
   const stop =
@@ -204,6 +208,13 @@ function ButtonGroup({
           onFocus={() => {
             setFocused(i);
           }}
+          onMouseDown={
+            keepFocus
+              ? (event) => {
+                  event.preventDefault();
+                }
+              : undefined
+          }
           onClick={button.press}
         >
           {button.icon ?? button.text}
@@ -993,10 +1004,34 @@ function BrickSections({ state, set }: { state: InspectorState; set: Setter }): 
             }))}
           />
         )}
+        {/* The lines' styles (docs/specs/rich-text.md, item 5): every line of the bricks
+            selected, or those under the caret of the text written */}
+        {state.lineStyles && (
+          <ButtonGroup
+            label="Lines"
+            kind="segments"
+            keepFocus
+            buttons={LINE_BUTTONS.map(({ style, text, property }) => ({
+              label: `Line ${text.toLowerCase()}`,
+              text,
+              pressed: state.lineStyles?.[style] ?? false,
+              press: set(property, true),
+            }))}
+          />
+        )}
       </Section>
     </>
   );
 }
+
+// The Lines row's buttons, a style each (docs/specs/rich-text.md, item 5)
+const LINE_BUTTONS: { style: LineStyle; text: string; property: InspectorProperty }[] = [
+  { style: 'title', text: 'Title', property: 'lineTitle' },
+  { style: 'bold', text: 'Bold', property: 'lineBold' },
+  { style: 'italic', text: 'Italic', property: 'lineItalic' },
+  { style: 'mono', text: 'Mono', property: 'lineMono' },
+  { style: 'bullet', text: 'Bullet', property: 'lineBullet' },
+];
 
 /** A rectangle's corners, slants and points, by their index in the look (docs/specs/shape-settings.md). */
 const LOOK_CORNERS = ['Default', 'Square', 'Large', 'Pill'];

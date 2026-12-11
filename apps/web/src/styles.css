@@ -1488,3 +1488,24 @@ body {
   background: var(--color-board);
   font: inherit;
 }
+
+/* A rich text's layer under its field (docs/specs/rich-text.md): the same text in the same box,
+   its markers dimmed, the field's letters transparent over it */
+.brick-text-mirror {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  pointer-events: none;
+}
+
+.brick-text-marker {
+  opacity: 0.4;
+}
+
+.brick-text-field.brick-text-rich::selection {
+  background: rgb(37 99 235 / 22%);
+}

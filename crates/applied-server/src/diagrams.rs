@@ -8,9 +8,11 @@
 // each drawn with what the tools draw today, aligned on a grid. It is the board to look at a feature on, so it grows with them: when a shape or a
 // link's look lands (the diamond, colours, heads and curves), the panels that want it take it, as
 // the comments marked "Later" say. The board's and the panels' titles, the groups' headings and the
-// side notes are free texts (docs/specs/free-text.md). The data model's tables and the sprint's
-// columns are frames that lay out what they hold (docs/specs/container-layout.md), placed here as
-// the front places them. The checkout flow, the organisation chart and the mind map are frames
+// side notes are free texts (docs/specs/free-text.md). The sprint's columns are frames that lay out
+// what they hold (docs/specs/container-layout.md), placed here as the front places them. The data
+// model's classes and the C4 cards of the system's levels are one brick each of styled lines, a
+// title, dividers, mono and italic lines (docs/specs/rich-text.md), sized by the server's layout of
+// their text. The checkout flow, the organisation chart and the mind map are frames
 // that arrange their linked bricks in layers, as a tree and around a centre
 // (docs/specs/auto-layout.md), arranged by the contracts' copy of the front's rule. The checkout
 // flow's start and end are pills, its input a parallelogram and its preparation a hexagon, the
@@ -23,9 +25,9 @@ use applied_contracts::arrow::{
     ROUTE_CURVED, ROUTE_ELBOW, ROUTE_STRAIGHT, SIDE_E, SIDE_N, SIDE_S, SIDE_W,
 };
 use applied_contracts::brick::{
-    ALIGN_CENTER, ALIGN_LEFT, BORDER_WIDTHS, Bricks, INSIDE_ORIGIN, SHAPE_DIAMOND, SHAPE_ELLIPSE,
-    SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT,
-    TEXT_SIZES, angle_step, inside_origin, numbered_order,
+    ALIGN_CENTER, ALIGN_LEFT, BORDER_WIDTHS, Bricks, INSIDE_ORIGIN, MAX_BRICK_SIDE, SHAPE_DIAMOND,
+    SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE,
+    SHAPE_TEXT, TEXT_SIZES, angle_step, inside_origin, numbered_order,
 };
 use applied_contracts::graph::{GraphLink, arrange_graph, graph_route};
 use applied_contracts::layout::{
@@ -39,6 +41,7 @@ use applied_contracts::look::{
 use applied_contracts::stroke::{STROKE_FORMAT, STROKE_HIGHLIGHTER, STROKE_PEN};
 
 use crate::images::decode_picture;
+use crate::lettering::{TEXT_PADDING, layout_rich};
 
 // The fills, by their index in BRICK_FILLS
 const WHITE: u8 = 0;
@@ -155,6 +158,31 @@ pub fn diagram_board() -> Diagrams {
 // A panel's drawing, on the sheet placed at its corner
 type Draw = fn(&mut Sheet);
 
+// The height a rich brick of the look and width given needs for its text: its rows as the server
+// lays them out, its padding, and a line of the text's size to spare, which a wrap the browser
+// makes and the server does not takes; read through the shape's share of its box (an ellipse
+// writes in its inscribed square), rounded up to the unit
+fn rich_height(text: &str, look: Look, width: f64) -> f64 {
+    let layout = layout_rich(
+        text,
+        look.text_size,
+        width,
+        MAX_BRICK_SIDE,
+        look.shape,
+        look.align,
+    )
+    .expect("the fonts are built in");
+    let share = match look.shape {
+        SHAPE_ELLIPSE => std::f64::consts::FRAC_1_SQRT_2,
+        SHAPE_DIAMOND => 0.5,
+        _ => 1.0,
+    };
+    let rows: f64 = layout.rows.iter().map(|row| row.height).sum();
+    let spare = TEXT_SIZES[usize::from(look.text_size)] * LINE_HEIGHT_RATIO;
+
+    ((rows + 2.0 * TEXT_PADDING + spare) / share).ceil()
+}
+
 // A brick's look, its shape's settings among it (docs/specs/shape-settings.md: corners, slant,
 // points and fill opacity, packed)
 #[derive(Clone, Copy)]
@@ -167,6 +195,8 @@ struct Look {
     shape: u8,
     color: u8,
     settings: u16,
+    // Whether its text is read as rich text (docs/specs/rich-text.md)
+    rich: bool,
 }
 
 const BOX: Look = Look {
@@ -178,6 +208,7 @@ const BOX: Look = Look {
     shape: SHAPE_RECTANGLE,
     color: colour::INK,
     settings: NO_LOOK,
+    rich: false,
 };
 
 // A free text: no fill, no border, left-aligned
@@ -190,6 +221,7 @@ const TEXT: Look = Look {
     shape: SHAPE_TEXT,
     color: colour::INK,
     settings: NO_LOOK,
+    rich: false,
 };
 
 impl Look {
@@ -302,6 +334,11 @@ impl Look {
             opacity: 2,
             ..unpack_look(self.settings)
         })
+    }
+
+    // A text of styled lines: a title, dividers, mono and italic lines (docs/specs/rich-text.md)
+    const fn rich(self) -> Self {
+        Self { rich: true, ..self }
     }
 
     const fn note(self) -> Self {
@@ -510,6 +547,7 @@ impl Sheet {
         bricks.inside_scale.push(1.0);
         bricks.layout.push(0);
         bricks.look.push(look.settings);
+        bricks.rich.push(u8::from(look.rich));
         self.containers.push(container);
 
         bricks.len() - 1
@@ -634,6 +672,35 @@ impl Sheet {
         );
         self.bricks.points[i] = bytes;
         i
+    }
+
+    // A brick of styled lines (docs/specs/rich-text.md) at (x, y), `width` wide, as tall as the
+    // server's layout of its text needs and a line more, so that the front's layout of the same
+    // text, measured by the browser, fits it too; its index
+    fn card(&mut self, x: f64, y: f64, width: f64, lines: &[&str], look: Look) -> usize {
+        let text = lines.join("\n");
+        let look = look.rich();
+        let height = rich_height(&text, look, width);
+        self.add(x, y, width, height, &text, look)
+    }
+
+    // Where along a rich brick's side the middle of one of its lines lies, from 0 at the top to 1:
+    // its lines centred on the box as a whole, each its own height (no line of the gallery's wraps)
+    fn line_at(&self, brick: usize, line: usize) -> f64 {
+        let height = f64::from(self.bricks.height[brick]);
+        let layout = layout_rich(
+            &self.bricks.text[brick],
+            self.bricks.text_size[brick],
+            f64::from(self.bricks.width[brick]),
+            height,
+            self.bricks.shape[brick],
+            self.bricks.align[brick],
+        )
+        .expect("the fonts are built in");
+        let total: f64 = layout.rows.iter().map(|row| row.height).sum();
+        let above: f64 = layout.rows[..line].iter().map(|row| row.height).sum();
+
+        ((height - total) / 2.0 + above + layout.rows[line].height / 2.0) / height
     }
 
     // A frame at (x, y), `width` wide, laying out the bricks given (each its height, text and
@@ -1517,17 +1584,18 @@ fn insides(sheet: &mut Sheet) {
 
 // One system drawn at four levels, each a compact frame inside the one above
 // (docs/specs/insides.md): who uses the shop, then its parts, then the API's components, then how
-// a price is worked out. Plain bricks and links at every level: no kind of diagram is needed.
+// a price is worked out. Plain bricks and links at every level: no kind of diagram is needed. The
+// people, systems, containers and components are C4's cards, one brick each of styled lines
+// (docs/specs/rich-text.md): the name a title, the kind and technology in italic, then what it does.
 fn system_levels(sheet: &mut Sheet) {
     let panel = sheet.origin;
 
     // The context: the people and systems around the shop, the shop one compact frame
-    let customer = sheet.add(
+    let customer = sheet.card(
         80.0,
         300.0,
         260.0,
-        120.0,
-        "Customer",
+        &["# Customer", "_[Person]_", "Buys from the shop on the web."],
         BOX.ellipse().fill(YELLOW),
     );
     let shop = sheet.add(
@@ -1540,12 +1608,15 @@ fn system_levels(sheet: &mut Sheet) {
     );
     sheet.bricks.inside[shop] = SYSTEM_INSIDE;
     sheet.bricks.inside_scale[shop] = 0.25;
-    let provider = sheet.add(
+    let provider = sheet.card(
         1240.0,
         300.0,
         280.0,
-        120.0,
-        "Payment provider",
+        &[
+            "# Payment provider",
+            "_[External system]_",
+            "Charges the customer's card.",
+        ],
         BOX.fill(GREY).dashed(),
     );
     sheet.link(e(customer), w(shop), arrow().label("buys"));
@@ -1561,12 +1632,15 @@ fn system_levels(sheet: &mut Sheet) {
 
     // The platform's parts; the API a compact frame of its own
     sheet.origin = inside_origin(SYSTEM_INSIDE);
-    let web = sheet.add(
+    let web = sheet.card(
         120.0,
         200.0,
         420.0,
-        200.0,
-        "Web app\nReact",
+        &[
+            "# Web app",
+            "_[Container: React]_",
+            "The shop's pages, in the customer's browser.",
+        ],
         BOX.fill(GREEN),
     );
     let api = sheet.add(
@@ -1579,24 +1653,63 @@ fn system_levels(sheet: &mut Sheet) {
     );
     sheet.bricks.inside[api] = API_INSIDE;
     sheet.bricks.inside_scale[api] = 0.25;
-    let database = sheet.add(
+    let database = sheet.card(
         860.0,
         900.0,
         380.0,
-        220.0,
-        "Database\nSQLite",
+        &[
+            "# Database",
+            "_[Container: SQLite]_",
+            "Orders, customers and the catalogue.",
+        ],
         BOX.fill(VIOLET),
     );
-    let worker = sheet.add(1700.0, 200.0, 420.0, 200.0, "Mailer\nqueue worker", BOX);
+    let worker = sheet.card(
+        1700.0,
+        200.0,
+        420.0,
+        &[
+            "# Mailer",
+            "_[Container: queue worker]_",
+            "Sends the order's e-mails.",
+        ],
+        BOX,
+    );
     sheet.link(e(web), w(api), arrow().label("JSON over HTTPS"));
     sheet.link(s(api), n(database), arrow().label("reads and writes"));
     sheet.link(e(api), w(worker), arrow().dashed().label("order placed"));
 
     // The API's components; Pricing a compact frame again
     sheet.origin = inside_origin(API_INSIDE);
-    let router = sheet.add(120.0, 500.0, 360.0, 160.0, "Router", BOX.fill(GREEN));
-    let auth = sheet.add(720.0, 140.0, 360.0, 160.0, "Auth", BOX.fill(ORANGE));
-    let orders = sheet.add(720.0, 500.0, 360.0, 160.0, "Orders controller", BOX);
+    let router = sheet.card(
+        120.0,
+        500.0,
+        360.0,
+        &[
+            "# Router",
+            "_[Component: axum]_",
+            "Sends each request to its controller.",
+        ],
+        BOX.fill(GREEN),
+    );
+    let auth = sheet.card(
+        720.0,
+        140.0,
+        360.0,
+        &["# Auth", "_[Component]_", "Checks the session's token."],
+        BOX.fill(ORANGE),
+    );
+    let orders = sheet.card(
+        720.0,
+        500.0,
+        360.0,
+        &[
+            "# Orders controller",
+            "_[Component]_",
+            "Places, reads and cancels orders.",
+        ],
+        BOX,
+    );
     let pricing = sheet.add(
         1320.0,
         440.0,
@@ -1607,7 +1720,17 @@ fn system_levels(sheet: &mut Sheet) {
     );
     sheet.bricks.inside[pricing] = PRICING_INSIDE;
     sheet.bricks.inside_scale[pricing] = 0.5;
-    let repository = sheet.add(720.0, 880.0, 360.0, 160.0, "Order repository", BOX);
+    let repository = sheet.card(
+        720.0,
+        880.0,
+        360.0,
+        &[
+            "# Order repository",
+            "_[Component: rusqlite]_",
+            "Reads and writes the orders.",
+        ],
+        BOX,
+    );
     sheet.link(e(router), w(orders), arrow());
     sheet.link(n(orders), s(auth), arrow().label("checks"));
     sheet.link(e(orders), w(pricing), arrow().label("prices"));
@@ -1644,74 +1767,117 @@ const PAYMENT_INSIDE: u32 = 2;
 const CATALOGUE_INSIDE: u32 = 3;
 const TABLE_INSIDE: u32 = 4;
 
-// The shop's entities as tables (docs/specs/container-layout.md): each a frame titled by its name,
-// its fields one row each, stacked by the frame's column. The links join the rows that hold the
-// keys, and say how many of each the others hold with the crow's feet at their ends
-// (docs/specs/arrow-heads-and-curves.md).
+// The shop's classes, one brick each of styled lines (docs/specs/rich-text.md): the class's name
+// a title, a divider, its fields in mono, then the methods of those that have some, an abstract
+// one in italic. The links join the lines that hold the keys, and say how many of each the others
+// hold with the crow's feet at their ends (docs/specs/arrow-heads-and-curves.md).
 fn data_model(sheet: &mut Sheet) {
-    // A column of rows that touch, their borders shared, a little of the table's fill around them
-    let table = Layout {
-        mode: LAYOUT_COLUMN,
-        gap: 0,
-        padding: 1,
-        columns: 2,
-        children: CHILDREN_FILL,
-        direction: DIRECTION_DOWN,
+    let mut add = |x: f64, y: f64, lines: &[&str], fill: u8| {
+        sheet.card(
+            x,
+            y,
+            300.0,
+            lines,
+            BOX.fill(fill).border(THICK).left().size(M),
+        )
     };
-    let mut add = |x: f64, y: f64, name: &str, fields: &[&str], fill: u8| {
-        let look = BOX.frame().fill(fill).border(THICK).size(L);
-        let row = BOX.left().size(M);
-        let rows: Vec<(f64, &str, Look)> = fields.iter().map(|&field| (40.0, field, row)).collect();
-        sheet.laid_out(x, y, 300.0, name, look, table, &rows).1
-    };
-    let customer = add(120.0, 220.0, "Customer", &["id", "name", "email"], BLUE);
+    let customer = add(
+        120.0,
+        180.0,
+        &["# Customer", "---", "`id`", "`name`", "`email`"],
+        BLUE,
+    );
     let order = add(
         650.0,
-        220.0,
-        "Order",
-        &["id", "customer_id", "placed_at", "status"],
+        180.0,
+        &[
+            "# Order",
+            "---",
+            "`id`",
+            "`customer_id`",
+            "`placed_at`",
+            "`status`",
+            "---",
+            "`place()`",
+            "_cancel()_",
+        ],
         BLUE,
     );
     let line_item = add(
         1180.0,
-        220.0,
-        "Order line",
-        &["order_id", "product_id", "quantity", "unit_price"],
+        180.0,
+        &[
+            "# Order line",
+            "---",
+            "`order_id`",
+            "`product_id`",
+            "`quantity`",
+            "`unit_price`",
+        ],
         GREY,
     );
     let address = add(
         120.0,
         600.0,
-        "Address",
-        &["id", "customer_id", "street", "city", "country"],
+        &[
+            "# Address",
+            "---",
+            "`id`",
+            "`customer_id`",
+            "`street`",
+            "`city`",
+            "`country`",
+        ],
         GREY,
     );
     let payment = add(
         650.0,
         600.0,
-        "Payment",
-        &["id", "order_id", "amount", "method", "state"],
+        &[
+            "# Payment",
+            "---",
+            "`id`",
+            "`order_id`",
+            "`amount`",
+            "`method`",
+            "`state`",
+            "---",
+            "`refund(amount)`",
+        ],
         GREEN,
     );
     let product = add(
         1180.0,
         600.0,
-        "Product",
-        &["id", "category_id", "sku", "name", "price"],
+        &[
+            "# Product",
+            "---",
+            "`id`",
+            "`category_id`",
+            "`sku`",
+            "`name`",
+            "`price`",
+        ],
         YELLOW,
     );
     let shipment = add(
         650.0,
         1000.0,
-        "Shipment",
-        &["id", "address_id", "carrier", "tracking", "sent_at"],
+        &[
+            "# Shipment",
+            "---",
+            "`id`",
+            "`address_id`",
+            "`carrier`",
+            "`tracking`",
+            "`sent_at`",
+        ],
         GREY,
     );
     let category = add(
         1180.0,
         1000.0,
-        "Category",
-        &["id", "parent_id", "name"],
+        &["# Category", "---", "`id`", "`parent_id`", "`name`"],
         YELLOW,
     );
     sheet.add(
@@ -1723,41 +1889,58 @@ fn data_model(sheet: &mut Sheet) {
         BOX.note(),
     );
 
+    // A class's side at one of its lines (its first field is line 2, under the title and divider)
+    let at = |sheet: &Sheet, brick: usize, side: u8, line: usize| -> Port {
+        (brick, side, sheet.line_at(brick, line))
+    };
     let one_to = |many: u8| line().heads(HEAD_ONE, many);
     let to_one = line().heads(HEAD_MANY, HEAD_ONE);
-    sheet.link(
-        e(customer[0]),
-        w(order[1]),
-        one_to(HEAD_ZERO_OR_MANY).label("places"),
-    );
-    sheet.link(
-        e(order[0]),
-        w(line_item[0]),
-        one_to(HEAD_ONE_OR_MANY).label("holds"),
-    );
-    sheet.link(e(line_item[1]), e(product[0]), to_one.clone().label("is"));
-    sheet.link(
-        w(order[0]),
-        w(payment[1]),
-        one_to(HEAD_ZERO_OR_MANY).label("paid by"),
-    );
-    sheet.link(
-        w(customer[0]),
-        w(address[1]),
-        one_to(HEAD_ONE_OR_MANY).label("ships to"),
-    );
-    sheet.link(
-        e(address[0]),
-        w(shipment[1]),
-        one_to(HEAD_ZERO_OR_MANY).label("receives"),
-    );
-    sheet.link(e(product[1]), e(category[0]), to_one.label("filed in"));
+    let links = [
+        (
+            at(sheet, customer, SIDE_E, 2),
+            at(sheet, order, SIDE_W, 3),
+            one_to(HEAD_ZERO_OR_MANY).label("places"),
+        ),
+        (
+            at(sheet, order, SIDE_E, 2),
+            at(sheet, line_item, SIDE_W, 2),
+            one_to(HEAD_ONE_OR_MANY).label("holds"),
+        ),
+        (
+            at(sheet, line_item, SIDE_E, 3),
+            at(sheet, product, SIDE_E, 2),
+            to_one.clone().label("is"),
+        ),
+        (
+            at(sheet, order, SIDE_W, 2),
+            at(sheet, payment, SIDE_W, 3),
+            one_to(HEAD_ZERO_OR_MANY).label("paid by"),
+        ),
+        (
+            at(sheet, customer, SIDE_W, 2),
+            at(sheet, address, SIDE_W, 3),
+            one_to(HEAD_ONE_OR_MANY).label("ships to"),
+        ),
+        (
+            at(sheet, address, SIDE_E, 2),
+            at(sheet, shipment, SIDE_W, 3),
+            one_to(HEAD_ZERO_OR_MANY).label("receives"),
+        ),
+        (
+            at(sheet, product, SIDE_E, 3),
+            at(sheet, category, SIDE_E, 2),
+            to_one.label("filed in"),
+        ),
+    ];
+
+    for (from, to, link) in links {
+        sheet.link(from, to, link);
+    }
 }
 
 // A sprint's tickets in three columns, frames filled in grey (docs/specs/frames.md) titled above
 // them, each stacking its tickets (docs/specs/container-layout.md), one ticket blocking another,
 // its link in red.
-// Later: the notes tagged by their kind.
 fn sprint_board(sheet: &mut Sheet) {
     let column = BOX.frame().fill(GREY).color(colour::GREY).size(XL);
     let columns: [(&str, &[&str]); 3] = [
@@ -2429,6 +2612,69 @@ mod tests {
             .filter(|&i| bricks.shape[i] == SHAPE_ELLIPSE && opacity_of(bricks.look[i]) == 0.5)
             .collect();
         assert_eq!(seen.len(), 3);
+    }
+
+    #[test]
+    fn draws_the_classes_and_the_c4_cards_as_rich_bricks_whose_lines_fit() {
+        use applied_contracts::rich_text::{LINE_DIVIDER, LINE_TITLE, parse_lines};
+
+        let board = diagram_board();
+        let bricks = &board.bricks;
+        let rich: Vec<usize> = (0..bricks.len()).filter(|&i| bricks.rich[i] == 1).collect();
+        // The data model's eight classes, the system's two context cards, three containers and
+        // four components
+        assert_eq!(rich.len(), 17);
+
+        for &i in &rich {
+            let lines = parse_lines(&bricks.text[i]);
+            assert_eq!(lines[0].kind, LINE_TITLE, "brick {i}");
+            // Every row written, none cut: as many as in a box as tall as a brick may be, and a
+            // class's lines (the links meet them) not wrapped
+            let layout = |height: f64| {
+                layout_rich(
+                    &bricks.text[i],
+                    bricks.text_size[i],
+                    f64::from(bricks.width[i]),
+                    height,
+                    bricks.shape[i],
+                    bricks.align[i],
+                )
+                .expect("the fonts are built in")
+            };
+            let rows = layout(f64::from(bricks.height[i])).rows;
+            assert_eq!(rows, layout(MAX_BRICK_SIDE).rows, "brick {i}");
+
+            if lines.iter().any(|line| line.mono) {
+                assert_eq!(rows.len(), lines.len(), "brick {i}");
+            }
+        }
+
+        // A class's fields in mono under a divider; the links on the lines of their keys
+        let order = rich
+            .iter()
+            .copied()
+            .find(|&i| bricks.text[i].starts_with("# Order\n"))
+            .expect("the order class");
+        let lines = parse_lines(&bricks.text[order]);
+        assert_eq!(lines[1].kind, LINE_DIVIDER);
+        assert!(lines[2].mono && lines[2].text == "id");
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.italic && line.text == "cancel()")
+        );
+        let on_order: Vec<f64> = board
+            .arrows
+            .iter()
+            .flat_map(|arrow| [&arrow.start, &arrow.end])
+            .filter(|end| end.brick == Some(order as u64 + 1))
+            .map(|end| end.at)
+            .collect();
+        assert_eq!(on_order.len(), 3);
+        assert!(
+            on_order.iter().all(|&at| at > 0.2 && at < 0.6),
+            "{on_order:?}"
+        );
     }
 
     #[test]

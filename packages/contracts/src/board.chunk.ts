@@ -46,7 +46,10 @@
 // From version 17 (docs/specs/shape-settings.md) the layouts are followed by the bricks' looks:
 // their count (uint32), the index in the chunk of each brick whose look is not 0 (uint32), then its
 // look, packed (uint16, board.look.ts), then zero or two bytes so the chunk ends on a multiple of 4;
-// a brick with today's look is not listed.
+// a brick with today's look is not listed. The style's bit 3, written 0 from version 7 to the first
+// chunks of version 17, marks a rich text (docs/specs/rich-text.md): a chunk written before reads
+// as plain texts, so the version did not change. Before version 7 that bit was the text size's,
+// and the style is read with bits 3–4 cleared.
 import {
   ALIGN_CENTER,
   allocateBricks,
@@ -76,6 +79,7 @@ import {
 } from './board.brick.js';
 import { isLayout, NO_LAYOUT } from './board.layout.js';
 import { isLook, lookRule, NO_LOOK } from './board.look.js';
+import { hasRichText } from './board.rich-text.js';
 
 /** The first four bytes of a chunk: "BRK1" in ASCII. */
 export const CHUNK_MAGIC = 'BRK1';
@@ -227,6 +231,7 @@ const TEXT_SIZE_MASK = 0b11;
 const SHAPE_SHIFT = 5;
 const SHAPE_MASK = 0b11;
 const HAND_SIZED_BIT = 7;
+const RICH_BIT = 3;
 
 // The bits of `lettering`
 export const LETTERING_SIZE_MASK = 0b111;
@@ -363,8 +368,11 @@ export function paintParts(paint: number): { fill: number; color: number; locked
 /**
  * styleOf, styleParts
  *
- * Usage:  a brick's border, dashed, text size, shape and hand-sized flag packed in one byte, and
- * back.
+ * Usage:  a brick's border, dashed, text size, shape, hand-sized flag and rich flag packed in one
+ * byte, and back. The rich flag (docs/specs/rich-text.md) is bit 3, the text size's low bit before
+ * version 7: a chunk of a version before the lettering column has its style read with the size's
+ * bits cleared, so it holds no rich text; from version 7 the text size is the lettering's and
+ * styleParts' textSize is not read.
  */
 export function styleOf(
   border: number,
@@ -372,11 +380,13 @@ export function styleOf(
   textSize: number,
   shape = 0,
   handSized = 0,
+  rich = 0,
 ): number {
   return (
     (border & BORDER_MASK) |
     ((dashed & 1) << DASHED_BIT) |
     ((textSize & TEXT_SIZE_MASK) << TEXT_SIZE_SHIFT) |
+    ((rich & 1) << RICH_BIT) |
     ((shape & SHAPE_MASK) << SHAPE_SHIFT) |
     ((handSized & 1) << HAND_SIZED_BIT)
   );
@@ -388,6 +398,7 @@ export function styleParts(style: number): {
   textSize: number;
   shape: number;
   handSized: number;
+  rich: number;
 } {
   return {
     border: style & BORDER_MASK,
@@ -395,6 +406,7 @@ export function styleParts(style: number): {
     textSize: (style >>> TEXT_SIZE_SHIFT) & TEXT_SIZE_MASK,
     shape: (style >>> SHAPE_SHIFT) & SHAPE_MASK,
     handSized: (style >>> HAND_SIZED_BIT) & 1,
+    rich: (style >>> RICH_BIT) & 1,
   };
 }
 
@@ -677,6 +689,7 @@ export function encodeChunk(
     const shape = at(bricks.shape, i);
     const handSized = at(bricks.handSized, i);
     const locked = at(bricks.locked, i);
+    const rich = at(bricks.rich, i);
 
     if (
       fill >= BRICK_FILLS.length ||
@@ -695,6 +708,11 @@ export function encodeChunk(
       throw new RangeError(`Brick ${String(i)}: no such shape or hand-sized flag.`);
     }
 
+    // A rich text is a text's: a stroke, an image and an icon have none (docs/specs/rich-text.md)
+    if (rich > 1 || (rich === 1 && !hasRichText(shape))) {
+      throw new RangeError(`Brick ${String(i)}: no such rich flag.`);
+    }
+
     chunk.x[i] = x & CELL_MASK;
     chunk.y[i] = y & CELL_MASK;
     chunk.cell[i] = (y >>> CELL_BITS) * CHUNK_CELLS + (x >>> CELL_BITS);
@@ -704,7 +722,7 @@ export function encodeChunk(
     // A free text's or a frame's style holds a rectangle (the shape's two bits are full): its
     // lettering says what it is; a stroke's says it is drawn apart
     const { free, frame, apart, bits } = shapeBytes(shape);
-    chunk.style[i] = styleOf(border, dashed, 0, bits, handSized);
+    chunk.style[i] = styleOf(border, dashed, 0, bits, handSized, rich);
     chunk.lettering[i] = letteringOf(textSize, align, free, frame, apart);
     chunk.textOffsets[i] = offset;
     // i is within the texts (the loop's bound): the fallback is never taken
@@ -921,7 +939,7 @@ export function chunkBricks(chunk: Chunk): Bricks {
 
   for (let i = 0; i < chunk.count; i++) {
     const cell = at(chunk.cell, i);
-    const { border, dashed, handSized } = styleParts(at(chunk.style, i));
+    const { border, dashed, handSized, rich } = styleParts(at(chunk.style, i));
     const { textSize, align } = letteringParts(at(chunk.lettering, i));
     bricks.x[i] = originX + (cell % CHUNK_CELLS) * CELL_SIZE + at(chunk.x, i) * CHUNK_STEP;
     bricks.y[i] =
@@ -938,6 +956,7 @@ export function chunkBricks(chunk: Chunk): Bricks {
     bricks.align[i] = align;
     bricks.shape[i] = letteringShape(at(chunk.lettering, i), at(chunk.style, i));
     bricks.handSized[i] = handSized;
+    bricks.rich[i] = rich;
     bricks.order[i] = at(chunk.order, i);
     bricks.groups[i] = chunkGroups(chunk, i);
     bricks.angle[i] = at(chunk.angle, i);
@@ -1135,7 +1154,7 @@ function columns(
   const offsets = textOffsetsAt(count);
   const narrow = (index: number): number => offsets + (count + 1) * 4 + index * count;
 
-  const style = new Uint8Array(buffer, narrow(2), count);
+  let style = new Uint8Array(buffer, narrow(2), count);
   const orderAt = orderOffsetAt(pointOffsetsAt(count, textLength), count, pointLength);
   let lettering: Uint8Array<ArrayBuffer>;
 
@@ -1143,9 +1162,14 @@ function columns(
     lettering = new Uint8Array(buffer, narrow(3), count);
   } else {
     lettering = new Uint8Array(count);
+    // The size moved to the lettering, its bits cleared from a copy of the style: its bit 3 is
+    // the rich flag now (docs/specs/rich-text.md), and these texts are plain
+    const stored = style;
+    style = new Uint8Array(count);
 
     for (let i = 0; i < count; i++) {
-      lettering[i] = letteringOf(styleParts(at(style, i)).textSize, ALIGN_CENTER, 0);
+      lettering[i] = letteringOf(styleParts(at(stored, i)).textSize, ALIGN_CENTER, 0);
+      style[i] = at(stored, i) & ~(TEXT_SIZE_MASK << TEXT_SIZE_SHIFT);
     }
   }
 

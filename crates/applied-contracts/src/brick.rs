@@ -351,6 +351,9 @@ pub struct Bricks {
     /// Its look, packed (look.rs, docs/specs/shape-settings.md): a rectangle's corners, slant and
     /// points, a filled shape's fill opacity; 0 for today's look.
     pub look: Vec<u16>,
+    /// 1 for a brick whose text is read as rich text (rich_text.rs, docs/specs/rich-text.md), 0
+    /// for a text drawn as typed.
+    pub rich: Vec<u8>,
 }
 
 impl Bricks {
@@ -384,6 +387,7 @@ impl Bricks {
             inside_scale: Vec::with_capacity(count),
             layout: Vec::with_capacity(count),
             look: Vec::with_capacity(count),
+            rich: Vec::with_capacity(count),
         }
     }
 
@@ -430,13 +434,15 @@ impl Bricks {
         self.inside_scale.push(brick.inside_scale);
         self.layout.push(brick.layout);
         self.look.push(brick.look);
+        self.rich.push(brick.rich);
     }
 
     /// subset_shapes
     ///
     /// Args:    indices: bricks of these columns, in the order wanted
     /// Returns: those bricks' places, sizes and fills, in that order, their texts left empty but a
-    /// frame's title, whose bar the preview paints (what the preview paints, copying no other text)
+    /// frame's title and a rich free text's, whose bars the preview paints (docs/specs/rich-text.md;
+    /// what the preview paints, copying no other text)
     pub fn subset_shapes(&self, indices: &[u32]) -> Bricks {
         let mut picked = Bricks::with_capacity(indices.len());
 
@@ -454,11 +460,15 @@ impl Bricks {
             picked.align.push(self.align[i]);
             picked.shape.push(self.shape[i]);
             picked.hand_sized.push(self.hand_sized[i]);
-            picked.text.push(if self.shape[i] == SHAPE_FRAME {
-                self.text[i].clone()
-            } else {
-                String::new()
-            });
+            picked.text.push(
+                if self.shape[i] == SHAPE_FRAME
+                    || (self.shape[i] == SHAPE_TEXT && self.rich[i] != 0)
+                {
+                    self.text[i].clone()
+                } else {
+                    String::new()
+                },
+            );
             // A stroke's line the preview paints too
             picked.points.push(self.points[i].clone());
             picked.order.push(self.order[i]);
@@ -472,6 +482,7 @@ impl Bricks {
             picked.inside_scale.push(self.inside_scale[i]);
             picked.layout.push(self.layout[i]);
             picked.look.push(self.look[i]);
+            picked.rich.push(self.rich[i]);
         }
 
         picked
@@ -510,6 +521,7 @@ impl Bricks {
             picked.inside_scale.push(self.inside_scale[i]);
             picked.layout.push(self.layout[i]);
             picked.look.push(self.look[i]);
+            picked.rich.push(self.rich[i]);
         }
 
         picked
@@ -546,6 +558,7 @@ pub struct Brick {
     pub inside_scale: f32,
     pub layout: u32,
     pub look: u16,
+    pub rich: u8,
 }
 
 impl Default for Brick {
@@ -575,6 +588,7 @@ impl Default for Brick {
             inside_scale: 1.0,
             layout: 0,
             look: 0,
+            rich: 0,
         }
     }
 }

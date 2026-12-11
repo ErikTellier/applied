@@ -325,6 +325,8 @@ export const MAX_TEXT_LENGTH = 500;
  *                    shape (docs/specs/container-layout.md)
  *   - look:          its look, packed (board.look.ts): a rectangle's corners, slant and points, a
  *                    filled shape's fill opacity; 0 for today's look (docs/specs/shape-settings.md)
+ *   - rich:          1 for a brick whose text is read as rich text (board.rich-text.ts,
+ *                    docs/specs/rich-text.md), 0 for a text drawn as typed
  *
  * x and y are float64: a brick in an inside lies past INSIDE_ORIGIN, where a float32 no longer
  * holds a 1/32 unit.
@@ -355,6 +357,7 @@ export interface Bricks {
   readonly insideScale: Float32Array<ArrayBuffer>;
   readonly layout: Uint32Array<ArrayBuffer>;
   readonly look: Uint16Array<ArrayBuffer>;
+  readonly rich: Uint8Array<ArrayBuffer>;
 }
 
 // The points of a brick that is not a stroke, shared
@@ -400,5 +403,6 @@ export function allocateBricks(count: number): Bricks {
     insideScale: new Float32Array(count).fill(1),
     layout: new Uint32Array(count),
     look: new Uint16Array(count),
+    rich: new Uint8Array(count),
   };
 }

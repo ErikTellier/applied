@@ -12,7 +12,8 @@
 // those that are not frames, and the frames after it. A turned brick's text
 // (docs/specs/rotation.md) is turned about its box's centre; when it or a brick over it is turned,
 // what covers it is cut out by a mask drawn in the text's own frame, the covers' turned outlines
-// in black over its box in white, so overlapping covers cut as their union.
+// in black over its box in white, so overlapping covers cut as their union. A rich text
+// (docs/specs/rich-text.md) is its rows, each an element in its face and size, a divider a rule.
 import {
   BRICK_COLORS,
   BRICK_TEXT_COLORS,
@@ -25,11 +26,21 @@ import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { visibleRect, type View, type Viewport } from './camera.js';
 import { hasText, textAt } from './chunk-load.js';
 import { depthRank } from './depth.js';
-import { colorAt, letteringAt } from './gpu-layout.js';
+import { colorAt, letteringAt, richAt } from './gpu-layout.js';
 import { bricksMeeting, type HitSource, type Met } from './hit-test.js';
 import type { Rect } from './rect.js';
 import { corners, turnedBox, unturned } from './rotation.js';
-import { layoutText, TITLE_REACH, titleBox, titleGrowth, type Measure } from './text-layout.js';
+import { faceFont } from './text-faces.js';
+import {
+  BULLET,
+  DIVIDER_THICKNESS,
+  layoutText,
+  TITLE_REACH,
+  titleBox,
+  titleGrowth,
+  type Measure,
+  type TextRow,
+} from './text-layout.js';
 
 // A colour of a palette, as CSS
 const css = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
@@ -363,8 +374,9 @@ export class HtmlTexts {
     measure: Measure,
   ): void {
     const { textSize, align } = letteringOfBrick(brick);
+    const rich = richOfBrick(brick);
     const color = colorOfBrick(brick);
-    const content = `${String(textSize)}|${String(align)}|${String(brick.shape)}|${String(color)}|${String(brick.width)}|${String(brick.height)}|${text}`;
+    const content = `${rich ? 'r' : ''}${String(textSize)}|${String(align)}|${String(brick.shape)}|${String(color)}|${String(brick.width)}|${String(brick.height)}|${text}`;
     // The box the text lies in: its brick's, or a frame's title line above it
     const box = textRectOf(brick);
     // Turned about the box's centre, the element's transform origin (docs/specs/rotation.md)
@@ -399,6 +411,7 @@ export class HtmlTexts {
         measure,
         brick.shape,
         align,
+        rich,
       );
       element.style.width = `${String(box.maxX - box.minX)}px`;
       element.style.height = `${String(box.maxY - box.minY)}px`;
@@ -408,14 +421,17 @@ export class HtmlTexts {
       element.style.fontSize = `${String(layout.fontSize)}px`;
       element.style.lineHeight = `${String(layout.lineHeight)}px`;
       element.style.color = TEXT_CSS[color] ?? '';
+      const rows = layout.rows;
       element.replaceChildren(
-        ...layout.lines.map((line) => {
-          const row = document.createElement('div');
-          // An empty line keeps its height through a non-breaking space, written as an escape so
-          // no editor's encoding can turn it into other characters
-          row.textContent = line === '' ? '\u00a0' : line;
-          return row;
-        }),
+        ...(rows
+          ? rows.map(richRow)
+          : layout.lines.map((line) => {
+              const row = document.createElement('div');
+              // An empty line keeps its height through a non-breaking space, written as an escape
+              // so no editor's encoding can turn it into other characters
+              row.textContent = line === '' ? '\u00a0' : line;
+              return row;
+            })),
       );
     }
 
@@ -462,6 +478,49 @@ function letteringOfBrick(brick: Met): { textSize: number; align: number } {
   }
 
   return letteringAt(new Uint8Array(brick.chunk?.instances ?? new ArrayBuffer(0)), brick.index);
+}
+
+// Whether a brick's text is rich: from its chunk's style byte, or its live fields
+function richOfBrick(brick: Met): boolean {
+  if (brick.fields) {
+    return brick.fields.rich === true;
+  }
+
+  return richAt(new Uint8Array(brick.chunk?.instances ?? new ArrayBuffer(0)), brick.index);
+}
+
+// A rich text's row as an element (docs/specs/rich-text.md): its face, size and height; a bullet
+// its mark and a space before its text (their width is its indent), a wrapped row of a bullet its
+// indent as padding, a title centred, a divider a rule across the room in the text's colour
+function richRow(row: TextRow): HTMLElement {
+  const element = document.createElement('div');
+  element.style.height = `${String(row.height)}px`;
+
+  if (row.divider) {
+    const rule = document.createElement('div');
+    element.style.display = 'flex';
+    element.style.alignItems = 'center';
+    rule.style.flex = '1';
+    rule.style.height = `${String(DIVIDER_THICKNESS)}px`;
+    rule.style.background = 'currentColor';
+    element.appendChild(rule);
+    return element;
+  }
+
+  element.style.font = faceFont(row.face, row.fontSize);
+  element.style.lineHeight = `${String(row.height)}px`;
+
+  if (row.centred) {
+    element.style.textAlign = 'center';
+  }
+
+  if (row.indent > 0 && !row.bullet) {
+    element.style.paddingLeft = `${String(row.indent)}px`;
+  }
+
+  const text = row.bullet ? `${BULLET} ${row.text}` : row.text;
+  element.textContent = text === '' ? '\u00a0' : text;
+  return element;
 }
 
 // A brick's colour: from its chunk's instance, or its live fields

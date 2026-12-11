@@ -248,7 +248,7 @@ fn bricks_in_chunk(
 ) -> Result<(Vec<u64>, Bricks), DbError> {
     let mut statement = connection.prepare_cached(
         "SELECT id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image,
-         (SELECT average FROM image WHERE image.hash = brick.image), inside, inside_scale, layout, look FROM brick
+         (SELECT average FROM image WHERE image.hash = brick.image), inside, inside_scale, layout, look, rich FROM brick
          WHERE cell_y BETWEEN ?2 AND ?2 + ?3 - 1 AND cell_x BETWEEN ?1 AND ?1 + ?3 - 1 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![cx * CHUNK_CELLS, cy * CHUNK_CELLS, CHUNK_CELLS])?;
@@ -291,6 +291,8 @@ fn bricks_in_chunk(
         bricks.layout.push(row.get(23)?);
         // A brick's look (docs/specs/shape-settings.md)
         bricks.look.push(row.get(24)?);
+        // Whether its text is rich (docs/specs/rich-text.md)
+        bricks.rich.push(row.get(25)?);
     }
 
     Ok((ids, bricks))
@@ -388,7 +390,8 @@ fn preview_bricks_around(
 ) -> Result<Bricks, DbError> {
     let mut statement = connection.prepare_cached(
         "SELECT id, x, y, width, height, fill, shape, color, text_size,
-         CASE WHEN shape = 5 THEN text ELSE '' END, points, ord, angle, look FROM brick
+         CASE WHEN shape = 5 OR (shape = 4 AND rich = 1) THEN text ELSE '' END, points, ord, angle,
+         look, align, rich FROM brick
          WHERE cell_y BETWEEN ?2 * ?3 - 2 AND ?2 * ?3 + ?3 AND cell_x BETWEEN ?1 * ?3 - 2 AND ?1 * ?3 + ?3",
     )?;
     let mut found: HashMap<i64, PreviewRow> = HashMap::new();
@@ -413,6 +416,8 @@ fn preview_bricks_around(
                     row.get(11)?,
                     row.get(12)?,
                     row.get(13)?,
+                    row.get(14)?,
+                    row.get(15)?,
                 ),
             );
         }
@@ -423,13 +428,28 @@ fn preview_bricks_around(
     let mut bricks = Bricks::with_capacity(ids.len());
 
     for id in ids {
-        let (x, y, width, height, fill, shape, color, text_size, title, points, order, angle, look) =
-            found[id].clone();
+        let (
+            x,
+            y,
+            width,
+            height,
+            fill,
+            shape,
+            color,
+            text_size,
+            title,
+            points,
+            order,
+            angle,
+            look,
+            align,
+            rich,
+        ) = found[id].clone();
         push_shape(
             &mut bricks,
             (x, y, width, height, angle),
             (fill, shape, color, look),
-            (text_size, title, points),
+            (text_size, title, points, align, rich),
         );
         bricks.order.push(order);
         // The preview draws no group
@@ -440,12 +460,14 @@ fn preview_bricks_around(
 }
 
 // Every brick's place, size, fill, shape and colour (a free text's bar is painted in it), and a
-// frame's title and its size (its bar is painted above it), in drawing order; the board's alone,
+// frame's title and its size (its bar is painted above it), a rich free text's text, alignment
+// and flag (its lines' bars are painted in it, docs/specs/rich-text.md), in drawing order; the board's alone,
 // an inside's region aside (docs/specs/insides.md)
 fn all_preview_bricks(connection: &Connection) -> Result<Bricks, DbError> {
     let mut statement = connection.prepare(
         "SELECT x, y, width, height, fill, shape, color, text_size,
-         CASE WHEN shape = 5 THEN text ELSE '' END, points, ord, angle, look FROM brick
+         CASE WHEN shape = 5 OR (shape = 4 AND rich = 1) THEN text ELSE '' END, points, ord, angle,
+         look, align, rich FROM brick
          WHERE x < ?1 AND y < ?1 ORDER BY ord, id",
     )?;
     let mut rows = statement.query([INSIDE_ORIGIN])?;
@@ -462,7 +484,13 @@ fn all_preview_bricks(connection: &Connection) -> Result<Bricks, DbError> {
                 row.get(11)?,
             ),
             (row.get(4)?, row.get(5)?, row.get(6)?, row.get(12)?),
-            (row.get(7)?, row.get(8)?, row.get(9)?),
+            (
+                row.get(7)?,
+                row.get(8)?,
+                row.get(9)?,
+                row.get(13)?,
+                row.get(14)?,
+            ),
         );
         bricks.order.push(row.get(10)?);
         bricks.groups.push(Vec::new());
@@ -472,8 +500,9 @@ fn all_preview_bricks(connection: &Connection) -> Result<Bricks, DbError> {
 }
 
 // A brick read for the preview: its place, size, fill, shape and colour, its text's size, a
-// frame's title (empty for another brick), a stroke's points (empty for another brick), its order
-// and its angle, in turns, and its look (docs/specs/shape-settings.md)
+// frame's title or a rich free text's text (empty for another brick), a stroke's points (empty for
+// another brick), its order and its angle, in turns, its look (docs/specs/shape-settings.md), and
+// its alignment and rich flag (docs/specs/rich-text.md)
 type PreviewRow = (
     f64,
     f64,
@@ -488,17 +517,19 @@ type PreviewRow = (
     u32,
     f64,
     u16,
+    u8,
+    u8,
 );
 
 fn push_shape(
     bricks: &mut Bricks,
     place: (f64, f64, f64, f64, f64),
     paint: (u8, u8, u8, u16),
-    title: (u8, String, Vec<u8>),
+    title: (u8, String, Vec<u8>, u8, u8),
 ) {
     let (x, y, width, height, angle) = place;
     let (fill, shape, color, look) = paint;
-    let (text_size, title, points) = title;
+    let (text_size, title, points, align, rich) = title;
     bricks.x.push(x);
     bricks.y.push(y);
     bricks.width.push(width as f32);
@@ -507,7 +538,7 @@ fn push_shape(
     bricks.border.push(0);
     bricks.dashed.push(0);
     bricks.text_size.push(text_size);
-    bricks.align.push(0);
+    bricks.align.push(align);
     bricks.shape.push(shape);
     bricks.hand_sized.push(0);
     bricks.color.push(color);
@@ -523,4 +554,7 @@ fn push_shape(
     bricks.layout.push(0);
     // The outline and the fill's opacity the preview paints (docs/specs/shape-settings.md)
     bricks.look.push(look);
+    // A rich free text's lines and a rich frame's title, painted as their bars
+    // (docs/specs/rich-text.md)
+    bricks.rich.push(rich);
 }

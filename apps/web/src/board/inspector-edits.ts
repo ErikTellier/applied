@@ -42,6 +42,7 @@ import { normalAngle, turnedAbout, turnedBox } from './rotation.js';
 import { target } from './selection.js';
 import { pointsOf } from './stroke-shape.js';
 import { fitBox, fitFreeText, type Measure } from './text-layout.js';
+import { LINE_STYLES, linesOf, stylesOf, toggleAll, type LineStyle } from './rich-edits.js';
 
 /** How far a copy lies from its brick, right and down, in board units: a step of the dots. */
 export const DUPLICATE_OFFSET = 20;
@@ -89,7 +90,91 @@ export type InspectorProperty =
   | 'route'
   | 'autoRoute'
   | 'arrowTextSize'
-  | 'follows';
+  | 'follows'
+  | LineProperty;
+
+/** A line style the Lines row toggles (docs/specs/rich-text.md, item 5): 'line' and the style. */
+export type LineProperty = `line${Capitalize<LineStyle>}`;
+
+/**
+ * lineStyleOf
+ *
+ * Args:    property: an inspector's property
+ * Returns: the line style it toggles, undefined for another property
+ */
+export function lineStyleOf(property: InspectorProperty): LineStyle | undefined {
+  const style = property.startsWith('line') ? property.slice(4).toLowerCase() : '';
+  return (LINE_STYLES as readonly string[]).includes(style) ? (style as LineStyle) : undefined;
+}
+
+// The shapes with no text to style
+const TEXTLESS: ReadonlySet<number> = new Set([SHAPE_STROKE, SHAPE_IMAGE, SHAPE_ICON]);
+
+/**
+ * lineEdits
+ *
+ * Args:    bricks: the bricks selected; style: the line style; measure: the font's widths
+ * Returns: the changes that set the style on every line of every brick's text (taken away when
+ *          every line has it), each brick made rich and grown to fit its text as typing grows it
+ *          (docs/specs/rich-text.md, item 5); none for a brick with no text
+ */
+export function lineEdits(
+  bricks: readonly Picked[],
+  style: LineStyle,
+  measure: Measure | undefined,
+): BrickEdit[] {
+  const styled = bricks.filter(
+    ({ fields }) => !TEXTLESS.has(fields.shape) && fields.text.trim() !== '',
+  );
+  const on = !stylesOf(styled.flatMap(({ fields }) => linesOf(fields)))[style];
+  const changes: BrickEdit[] = [];
+
+  for (const { key, fields } of styled) {
+    // A frame's title is one line (docs/specs/frames.md)
+    const text = toggleAll(fields.text, style, on);
+    const change: Partial<BrickFields> = {};
+
+    if (text !== fields.text) {
+      change.text = text;
+    }
+
+    if (fields.rich !== true) {
+      change.rich = true;
+    }
+
+    if (Object.keys(change).length === 0) {
+      continue;
+    }
+
+    if (measure && fields.shape === SHAPE_TEXT) {
+      const box = fitFreeText(text, fields.textSize, fields.width, fields.handSized, measure, true);
+      change.width = box.width;
+      change.height = box.height;
+    } else if (measure && !fields.handSized && fields.shape !== SHAPE_FRAME) {
+      const box = fitBox(
+        text,
+        fields.textSize,
+        fields.width,
+        fields.height,
+        measure,
+        fields.shape,
+        true,
+      );
+
+      if (box.width > fields.width) {
+        change.width = box.width;
+      }
+
+      if (box.height > fields.height) {
+        change.height = box.height;
+      }
+    }
+
+    changes.push({ op: 'update', id: target(key), fields: change });
+  }
+
+  return changes;
+}
 
 /** A brick's look settings the inspector sets (docs/specs/shape-settings.md, item 8): a
  * rectangle's corners, slant and points, a body's fill opacity, each an index in its row; a preset
@@ -441,7 +526,14 @@ export function inspectorEdits(
 
     // A free text hugs its text at its new size, smaller as well as larger
     if (free && property === 'textSize' && typeof value === 'number' && measure) {
-      const box = fitFreeText(fields.text, value, fields.width, fields.handSized, measure);
+      const box = fitFreeText(
+        fields.text,
+        value,
+        fields.width,
+        fields.handSized,
+        measure,
+        fields.rich === true,
+      );
       change.width = box.width;
       change.height = box.height;
       changes.push({ op: 'update', id: target(key), fields: change });
@@ -461,6 +553,7 @@ export function inspectorEdits(
         fields.height,
         measure,
         property === 'shape' ? value : fields.shape,
+        fields.rich === true,
       );
 
       if (box.width > fields.width) {

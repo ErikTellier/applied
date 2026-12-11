@@ -24,6 +24,7 @@ import {
   outline,
   type Outline,
 } from '../src/board.look.js';
+import { parseLines, type RichLine, richPlain, writeLines } from '../src/board.rich-text.js';
 import { parseTitle } from '../src/board.title.js';
 
 type Row = Record<
@@ -53,6 +54,8 @@ type Row = Record<
   image: string;
   points: string;
   groups: number[];
+  // Only in the case of rich texts (docs/specs/rich-text.md)
+  rich?: number;
 };
 
 const read = <T>(name: string): T[] =>
@@ -109,7 +112,7 @@ describe('the shared fixtures', () => {
         }
 
         bricks.image[i] = row.image;
-
+        bricks.rich[i] = row.rich ?? 0;
         bricks.text[i] = row.text;
         bricks.points[i] = bytesOf(row.points);
         bricks.groups[i] = row.groups;
@@ -204,6 +207,32 @@ describe('the shared fixtures', () => {
       for (const { side, at, point } of anchors) {
         expect(anchorOn(box, look, side, at), name).toEqual(point);
       }
+    }
+  });
+
+  it('reads each rich text as recorded, and writes its lines back', () => {
+    const cases = read<{
+      name: string;
+      text?: string;
+      lines: RichLine[];
+      written: string;
+      plain?: string;
+      reads?: RichLine[];
+    }>('rich-text');
+    expect(cases.length).toBeGreaterThan(20);
+
+    for (const { name, text, lines, written, plain, reads } of cases) {
+      expect(writeLines(lines), name).toBe(written);
+
+      if (text === undefined) {
+        // Lines that do not read back as themselves: what their text reads as
+        expect(parseLines(written), name).toEqual(reads);
+        continue;
+      }
+
+      expect(parseLines(text), name).toEqual(lines);
+      expect(written, name).toBe(text);
+      expect(richPlain(text), name).toBe(plain);
     }
   });
 

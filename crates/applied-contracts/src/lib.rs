@@ -2,7 +2,7 @@
 // and the arrow's constants, the chunk and the arrows snapshot as the server writes them, the
 // changes and the title as the server checks them, a stroke's points (docs/specs/pencil.md), a
 // frame's layout and its graph layouts (docs/specs/auto-layout.md), a brick's look and its outline
-// (docs/specs/shape-settings.md). The front keeps the TypeScript
+// (docs/specs/shape-settings.md), a rich text's lines (docs/specs/rich-text.md). The front keeps the TypeScript
 // codecs; the shared fixtures (packages/contracts/fixtures) hold both sides to the same bytes and
 // answers.
 
@@ -14,5 +14,6 @@ pub mod graph;
 pub mod layout;
 pub mod look;
 pub mod numbers;
+pub mod rich_text;
 pub mod stroke;
 pub mod title;

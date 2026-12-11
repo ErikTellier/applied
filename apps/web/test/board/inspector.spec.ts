@@ -108,6 +108,7 @@ describe('inspectorStateOf', () => {
       outline: 0,
       rectangles: true,
       opacity: 0,
+      lineStyles: { title: false, bold: false, italic: false, mono: false, bullet: false },
     });
     expect(inspectorStateOf([brick({ text: '' })])?.name).toBe('');
   });
@@ -144,6 +145,7 @@ describe('inspectorStateOf', () => {
       outline: 0,
       rectangles: true,
       opacity: 0,
+      lineStyles: { title: false, bold: false, italic: false, mono: false, bullet: false },
     });
     expect(inspectorStateOf([brick({ border: BORDER_NONE })])?.bordered).toBe(false);
   });

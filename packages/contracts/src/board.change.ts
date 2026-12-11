@@ -44,6 +44,7 @@ import {
 import { CHUNK_STEP } from './board.chunk.js';
 import { isLayout, NO_LAYOUT } from './board.layout.js';
 import { isLook, lookRule, minSideOf, NO_LOOK } from './board.look.js';
+import { hasRichText } from './board.rich-text.js';
 import { fromBase64, strokeRule } from './board.stroke.js';
 import {
   MAX_BENDS,
@@ -93,7 +94,9 @@ export const BRICK_STEP = CHUNK_STEP;
  * frame's inside and its scale (docs/specs/insides.md; 0 and 1, none, for any other shape, and
  * when absent: a literal of the page may leave them out), and a frame's layout, packed
  * (docs/specs/container-layout.md, board.layout.ts; NO_LAYOUT for any other shape, and when absent),
- * and its look, packed (docs/specs/shape-settings.md, board.look.ts; NO_LOOK when absent).
+ * and its look, packed (docs/specs/shape-settings.md, board.look.ts; NO_LOOK when absent), and
+ * whether its text is rich (docs/specs/rich-text.md, board.rich-text.ts; a text drawn as typed
+ * when absent).
  *
  * A place lies on the board (within BOARD_EXTENT of its origin) or in an inside's region, from
  * INSIDE_ORIGIN to INSIDE_END_X and INSIDE_END_Y.
@@ -122,6 +125,7 @@ export interface BrickFields {
   insideScale?: number;
   layout?: number;
   look?: number;
+  rich?: boolean;
 }
 
 /**
@@ -143,16 +147,18 @@ export interface BrickFields {
  * shape an icon (docs/specs/icon-library.md); only a frame has an inside (docs/specs/insides.md)
  * or a layout (docs/specs/container-layout.md); corners, a slant and points are a rectangle's, a
  * fill opacity a filled shape's, and a rectangle or an ellipse may be 8 a side
- * (docs/specs/shape-settings.md).
- * The text, the points, the angle, the image, the inside, the layout and the look are checked only
- * when
- * given (an update
- * may leave them).
+ * (docs/specs/shape-settings.md); a stroke, an image and an icon have no rich text
+ * (docs/specs/rich-text.md).
+ * The text, the points, the angle, the image, the inside, the layout, the look and the rich flag
+ * are checked only when given (an update may leave them).
  */
 export function brickRule(
   brick: Pick<BrickFields, 'width' | 'height' | 'fill' | 'border' | 'shape'> &
     Partial<
-      Pick<BrickFields, 'text' | 'points' | 'angle' | 'image' | 'inside' | 'layout' | 'look'>
+      Pick<
+        BrickFields,
+        'text' | 'points' | 'angle' | 'image' | 'inside' | 'layout' | 'look' | 'rich'
+      >
     >,
   was?: number,
 ): string | undefined {
@@ -170,6 +176,10 @@ export function brickRule(
     if (refused !== undefined) {
       return refused;
     }
+  }
+
+  if (brick.rich === true && !hasRichText(brick.shape)) {
+    return 'this brick has no rich text';
   }
 
   const image = brick.shape === SHAPE_IMAGE;
@@ -475,6 +485,13 @@ const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => Br
 
     return value;
   },
+  rich: (value, path) => {
+    if (typeof value !== 'boolean') {
+      throw new ChangeError(path, 'not a boolean');
+    }
+
+    return value;
+  },
 };
 
 /**
@@ -629,8 +646,9 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
         continue;
       }
 
-      // Nor a look: today's look (shape-settings.md)
-      if (name === 'look') {
+      // Nor a look: today's look (shape-settings.md); nor the rich flag: a text drawn as typed
+      // (rich-text.md)
+      if (name === 'look' || name === 'rich') {
         continue;
       }
 

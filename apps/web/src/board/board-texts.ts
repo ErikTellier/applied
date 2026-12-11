@@ -31,6 +31,7 @@ import {
   colorAt,
   INSTANCE_BYTES,
   letteringAt,
+  richAt,
   shapeAt,
   textSizeAt,
 } from './gpu-layout.js';
@@ -422,6 +423,7 @@ export class BoardTexts {
         font.measure,
         shapeAt(bytes, i),
         letteringAt(bytes, i).align,
+        richAt(bytes, i),
       );
 
       if (layout.lines.length === 0) {
@@ -499,7 +501,7 @@ export class BoardTexts {
         continue;
       }
 
-      const key = `${String(fields.textSize)}|${String(fields.align)}|${String(fields.shape)}|${String(fields.width)}|${String(fields.height)}|${fields.text}`;
+      const key = `${String(fields.textSize)}|${String(fields.align)}|${String(fields.shape)}|${String(fields.width)}|${String(fields.height)}|${fields.rich === true ? 'r' : ''}|${fields.text}`;
       let glyphs = this.liveGlyphs.get(key) ?? kept.get(key);
 
       if (!glyphs) {
@@ -512,6 +514,7 @@ export class BoardTexts {
           font.measure,
           fields.shape,
           fields.align,
+          fields.rich === true,
         );
         writeGlyphs(out, layout, 0, 0, 0, font);
         glyphs = { size: fields.textSize, glyphs: Float32Array.from(out) };

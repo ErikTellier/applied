@@ -20,6 +20,7 @@ use crate::chunk::CHUNK_STEP;
 use crate::layout::{MAX_LAYOUT_VALUE, NO_LAYOUT, is_layout};
 use crate::look::{NO_LOOK, is_look, look_rule, min_side_of};
 use crate::numbers::js_round;
+use crate::rich_text::has_rich_text;
 use crate::stroke::{from_base64, stroke_rule};
 
 /// The farthest a brick's corner may lie from the origin, in board units.
@@ -38,8 +39,9 @@ pub const MAX_BATCH: usize = 500;
 /// (docs/specs/rotation.md); a frame's inside and its scale (docs/specs/insides.md), None when
 /// the change leaves them out: no inside, at scale 1; a frame's layout, packed (layout.rs,
 /// docs/specs/container-layout.md), None when the change leaves it out: none; its look, packed
-/// (look.rs, docs/specs/shape-settings.md), None when the change leaves it out: today's look. A
-/// place lies on the board (within
+/// (look.rs, docs/specs/shape-settings.md), None when the change leaves it out: today's look;
+/// whether its text is rich (rich_text.rs, docs/specs/rich-text.md), None when the change leaves
+/// it out: a text drawn as typed. A place lies on the board (within
 /// BOARD_EXTENT of its origin) or in an inside's region, from INSIDE_ORIGIN to INSIDE_END_X and
 /// INSIDE_END_Y.
 #[derive(Clone, Debug, PartialEq)]
@@ -69,6 +71,7 @@ pub struct BrickFields {
     pub inside_scale: Option<f32>,
     pub layout: Option<u32>,
     pub look: Option<u16>,
+    pub rich: Option<bool>,
 }
 
 /// brick_rule
@@ -88,7 +91,8 @@ pub struct BrickFields {
 /// another shape an icon (docs/specs/icon-library.md); only a frame has an inside
 /// (docs/specs/insides.md) or a layout (docs/specs/container-layout.md); corners, a slant and
 /// points are a rectangle's, a fill opacity a filled shape's, and a rectangle or an ellipse may be
-/// 8 a side (docs/specs/shape-settings.md)
+/// 8 a side (docs/specs/shape-settings.md); a stroke, an image and an icon have no rich text
+/// (docs/specs/rich-text.md)
 pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> {
     if brick.inside.is_some_and(|inside| inside != 0) && brick.shape != SHAPE_FRAME {
         return Some("only a frame has an inside");
@@ -104,6 +108,10 @@ pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> 
         .and_then(|look| look_rule(brick.shape, look))
     {
         return Some(refused);
+    }
+
+    if brick.rich == Some(true) && !has_rich_text(brick.shape) {
+        return Some("this brick has no rich text");
     }
 
     let image = brick.shape == SHAPE_IMAGE;
@@ -253,6 +261,7 @@ pub struct BrickPatch {
     pub inside_scale: Option<f32>,
     pub layout: Option<u32>,
     pub look: Option<u16>,
+    pub rich: Option<bool>,
 }
 
 /// BrickRef
@@ -399,7 +408,7 @@ fn parse_change(change: &Value, path: &str) -> Checked<BoardChange> {
     }
 }
 
-const BRICK_FIELDS: [&str; 23] = [
+const BRICK_FIELDS: [&str; 24] = [
     "x",
     "y",
     "width",
@@ -423,6 +432,7 @@ const BRICK_FIELDS: [&str; 23] = [
     "insideScale",
     "layout",
     "look",
+    "rich",
 ];
 
 // The brick fields present, checked in their order, after the keys are checked; `all` when every
@@ -454,7 +464,8 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             // (docs/specs/images.md); one without an inside has none, at scale 1, the fields left
             // out (docs/specs/insides.md); one without a layout has none, the field left out
             // (docs/specs/container-layout.md); nor a look: today's look
-            // (docs/specs/shape-settings.md)
+            // (docs/specs/shape-settings.md); nor the rich flag: a text drawn as typed
+            // (docs/specs/rich-text.md)
             if all
                 && ![
                     "shape",
@@ -471,6 +482,7 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
                     "insideScale",
                     "layout",
                     "look",
+                    "rich",
                 ]
                 .contains(&name)
             {
@@ -507,6 +519,7 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             "insideScale" => patch.inside_scale = Some(inside_scale_value(field, &at)?),
             "layout" => patch.layout = Some(layout_value(field, &at)?),
             "look" => patch.look = Some(look_value(field, &at)?),
+            "rich" => patch.rich = Some(boolean(field, &at)?),
             _ => patch.groups = Some(groups_value(field, &at)?),
         }
     }
@@ -544,6 +557,7 @@ fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
         inside_scale: patch.inside_scale,
         layout: patch.layout,
         look: patch.look,
+        rich: patch.rich,
     };
 
     match brick_rule(&brick, None) {

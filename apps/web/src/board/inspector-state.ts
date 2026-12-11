@@ -19,6 +19,7 @@ import { NO_LOOK, packLook, unpackLook } from '@applied/contracts/look';
 import type { BrickFields } from '@applied/contracts/change';
 import { STROKE_MEDIUM, STROKE_PEN, strokeLook } from '@applied/contracts/stroke';
 import { pointsOf } from './stroke-shape.js';
+import { linesOf, stylesOf, type LineStyle } from './rich-edits.js';
 import type { PageArrow } from './arrows.js';
 
 /** What the inspector's Diagram row asks for (docs/specs/portal-zoom.md, items 7 to 9). */
@@ -89,6 +90,10 @@ export interface InspectorState {
   rectangles: boolean;
   /** The fills' common opacity, an index in OPACITIES; undefined when some brick takes none. */
   opacity: Common<number> | undefined;
+  /** The Lines row's state (docs/specs/rich-text.md, item 5): each style pressed when every line
+   * has it; undefined when some brick has no text to style. While a text is written, its lines
+   * under the caret. */
+  lineStyles?: Record<LineStyle, boolean> | undefined;
   /** Why the portal selected cannot be unpacked, undefined when it can (docs/specs/portal-zoom.md, item 9). */
   unpackRefused?: string | undefined;
 }
@@ -141,8 +146,14 @@ export function inspectorStateOf(
       : 0,
     portal: bricks.length === 1 && bricks[0]?.shape === SHAPE_FRAME ? (bricks[0].inside ?? 0) : 0,
     ...looksOf(bricks),
+    lineStyles: bricks.some((brick) => TEXTLESS.has(brick.shape))
+      ? undefined
+      : stylesOf(bricks.flatMap((brick) => linesOf(brick))),
   };
 }
+
+// The shapes with no text to style
+const TEXTLESS: ReadonlySet<number> = new Set([SHAPE_STROKE, SHAPE_IMAGE, SHAPE_ICON]);
 
 // The shapes whose fill may be seen through (lookRule)
 const FILLED: ReadonlySet<number> = new Set([
@@ -333,16 +344,45 @@ export function sameInspectorState(
     return a === b;
   }
 
-  // Every state is flat: the same keys with the same values show the same
-  const keys = Object.keys(a) as (keyof typeof a)[];
+  // Every state is flat but for the Lines row's record of booleans: the same keys with the same
+  // values show the same
+  return sameRecord(
+    a as unknown as Record<string, unknown>,
+    b as unknown as Record<string, unknown>,
+    1,
+  );
+}
+
+// Two records with the same keys and values; a record inside compared alike, `depth` levels down
+function sameRecord(
+  a: Record<string, unknown>,
+  b: Record<string, unknown>,
+  depth: number,
+): boolean {
+  const keys = Object.keys(a);
 
   return (
     keys.length === Object.keys(b).length &&
-    keys.every(
-      (key) =>
-        (a as unknown as Record<string, unknown>)[key] ===
-        (b as unknown as Record<string, unknown>)[key],
-    )
+    keys.every((key) => {
+      const left = a[key];
+      const right = b[key];
+
+      if (
+        depth > 0 &&
+        typeof left === 'object' &&
+        left !== null &&
+        typeof right === 'object' &&
+        right !== null
+      ) {
+        return sameRecord(
+          left as Record<string, unknown>,
+          right as Record<string, unknown>,
+          depth - 1,
+        );
+      }
+
+      return left === right;
+    })
   );
 }
 

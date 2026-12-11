@@ -1233,12 +1233,14 @@ export class Selection {
   /**
    * write
    *
-   * Args:    text: the open text as typed; measure: the font's widths, once loaded
+   * Args:    text: the open text as typed; measure: the font's widths, once loaded; rich: the
+   *          brick made rich with it, its text read as Markdown (docs/specs/rich-text.md): a style
+   *          applied, or a marker typed. A rich brick stays rich
    * Returns: the text kept: cut at MAX_TEXT_LENGTH code points
    * Purpose: the text applied; a brick that follows its text grows to fit it, wider then taller
    * (never smaller than it is; docs/specs/note.md), one sized by hand keeps its size
    */
-  write(text: string, measure: Measure | undefined): string {
+  write(text: string, measure: Measure | undefined, rich = false): string {
     const key = this.editing;
     const characters = Array.from(text);
     const kept =
@@ -1264,9 +1266,16 @@ export class Selection {
     // A frame's title is one line, its box its own (docs/specs/frames.md): a line break is a space
     if (fields.shape === SHAPE_FRAME) {
       const title = kept.split(String.fromCharCode(10)).join(' ');
+      const becomes = rich && fields.rich !== true;
 
-      if (title !== fields.text) {
-        this.editor.apply([{ op: 'update', id: target(key), fields: { text: title } }]);
+      if (title !== fields.text || becomes) {
+        this.editor.apply([
+          {
+            op: 'update',
+            id: target(key),
+            fields: becomes ? { text: title, rich: true } : { text: title },
+          },
+        ]);
         this.changed();
       }
 
@@ -1274,11 +1283,23 @@ export class Selection {
     }
 
     const change: Partial<BrickFields> = { text: kept };
+    const isRich = rich || fields.rich === true;
+
+    if (rich && fields.rich !== true) {
+      change.rich = true;
+    }
 
     // A free text hugs its text, smaller as well as larger: its width follows its longest line
     // until sized by hand, its height always follows its lines (docs/specs/free-text.md)
     if (measure && fields.shape === SHAPE_TEXT) {
-      const box = fitFreeText(kept, fields.textSize, fields.width, fields.handSized, measure);
+      const box = fitFreeText(
+        kept,
+        fields.textSize,
+        fields.width,
+        fields.handSized,
+        measure,
+        isRich,
+      );
 
       if (box.width !== fields.width) {
         change.width = box.width;
@@ -1288,7 +1309,15 @@ export class Selection {
         change.height = box.height;
       }
     } else if (measure && !fields.handSized) {
-      const box = fitBox(kept, fields.textSize, fields.width, fields.height, measure, fields.shape);
+      const box = fitBox(
+        kept,
+        fields.textSize,
+        fields.width,
+        fields.height,
+        measure,
+        fields.shape,
+        isRich,
+      );
 
       if (box.width > fields.width) {
         change.width = box.width;
@@ -1299,7 +1328,12 @@ export class Selection {
       }
     }
 
-    if (kept !== fields.text || change.width !== undefined || change.height !== undefined) {
+    if (
+      kept !== fields.text ||
+      change.width !== undefined ||
+      change.height !== undefined ||
+      change.rich !== undefined
+    ) {
       try {
         this.editor.apply([{ op: 'update', id: target(key), fields: change }]);
       } catch (error) {
@@ -2173,7 +2207,14 @@ export class Selection {
         x: next.x,
         y: start.minY,
         width: next.width,
-        height: textHeight(fields.text, fields.textSize, next.width, measure, SHAPE_TEXT),
+        height: textHeight(
+          fields.text,
+          fields.textSize,
+          next.width,
+          measure,
+          SHAPE_TEXT,
+          fields.rich === true,
+        ),
       };
     }
 

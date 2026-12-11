@@ -1,0 +1,705 @@
+[
+  {
+    "name": "an empty text",
+    "text": "",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": ""
+      }
+    ],
+    "written": "",
+    "plain": ""
+  },
+  {
+    "name": "a plain line",
+    "text": "Order service",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "Order service"
+      }
+    ],
+    "written": "Order service",
+    "plain": "Order service"
+  },
+  {
+    "name": "a title",
+    "text": "# Order",
+    "lines": [
+      {
+        "kind": 1,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "Order"
+      }
+    ],
+    "written": "# Order",
+    "plain": "Order"
+  },
+  {
+    "name": "a title written bold",
+    "text": "# **Order**",
+    "lines": [
+      {
+        "kind": 1,
+        "bold": true,
+        "italic": false,
+        "mono": false,
+        "text": "Order"
+      }
+    ],
+    "written": "# **Order**",
+    "plain": "Order"
+  },
+  {
+    "name": "a bullet",
+    "text": "- item",
+    "lines": [
+      {
+        "kind": 2,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "item"
+      }
+    ],
+    "written": "- item",
+    "plain": "item"
+  },
+  {
+    "name": "a bullet in mono",
+    "text": "- `id: int`",
+    "lines": [
+      {
+        "kind": 2,
+        "bold": false,
+        "italic": false,
+        "mono": true,
+        "text": "id: int"
+      }
+    ],
+    "written": "- `id: int`",
+    "plain": "id: int"
+  },
+  {
+    "name": "a divider",
+    "text": "---",
+    "lines": [
+      {
+        "kind": 3,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": ""
+      }
+    ],
+    "written": "---",
+    "plain": ""
+  },
+  {
+    "name": "a divider with a space after is not one",
+    "text": "--- ",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "--- "
+      }
+    ],
+    "written": "--- ",
+    "plain": "--- "
+  },
+  {
+    "name": "a dash before a word is no bullet",
+    "text": "-x",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "-x"
+      }
+    ],
+    "written": "-x",
+    "plain": "-x"
+  },
+  {
+    "name": "a hash before a word is no title",
+    "text": "#Order",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "#Order"
+      }
+    ],
+    "written": "#Order",
+    "plain": "#Order"
+  },
+  {
+    "name": "bold",
+    "text": "**Total**",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": true,
+        "italic": false,
+        "mono": false,
+        "text": "Total"
+      }
+    ],
+    "written": "**Total**",
+    "plain": "Total"
+  },
+  {
+    "name": "italic",
+    "text": "_pay()_",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": true,
+        "mono": false,
+        "text": "pay()"
+      }
+    ],
+    "written": "_pay()_",
+    "plain": "pay()"
+  },
+  {
+    "name": "mono",
+    "text": "`total: Money`",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": true,
+        "text": "total: Money"
+      }
+    ],
+    "written": "`total: Money`",
+    "plain": "total: Money"
+  },
+  {
+    "name": "bold italic",
+    "text": "**_note_**",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": true,
+        "italic": true,
+        "mono": false,
+        "text": "note"
+      }
+    ],
+    "written": "**_note_**",
+    "plain": "note"
+  },
+  {
+    "name": "italic mono",
+    "text": "_`pay()`_",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": true,
+        "mono": true,
+        "text": "pay()"
+      }
+    ],
+    "written": "_`pay()`_",
+    "plain": "pay()"
+  },
+  {
+    "name": "bold italic mono",
+    "text": "**_`all`_**",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": true,
+        "italic": true,
+        "mono": true,
+        "text": "all"
+      }
+    ],
+    "written": "**_`all`_**",
+    "plain": "all"
+  },
+  {
+    "name": "a title in bold italic mono",
+    "text": "# **_`Order`_**",
+    "lines": [
+      {
+        "kind": 1,
+        "bold": true,
+        "italic": true,
+        "mono": true,
+        "text": "Order"
+      }
+    ],
+    "written": "# **_`Order`_**",
+    "plain": "Order"
+  },
+  {
+    "name": "bold inside italic is italic, its stars kept",
+    "text": "_**x**_",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": true,
+        "mono": false,
+        "text": "**x**"
+      }
+    ],
+    "written": "_**x**_",
+    "plain": "**x**"
+  },
+  {
+    "name": "mono around italic markers",
+    "text": "`_x_`",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": true,
+        "text": "_x_"
+      }
+    ],
+    "written": "`_x_`",
+    "plain": "_x_"
+  },
+  {
+    "name": "a lone asterisk",
+    "text": "a * b",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "a * b"
+      }
+    ],
+    "written": "a * b",
+    "plain": "a * b"
+  },
+  {
+    "name": "four asterisks",
+    "text": "****",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "****"
+      }
+    ],
+    "written": "****",
+    "plain": "****"
+  },
+  {
+    "name": "two of each marker",
+    "text": "**\n__\n``",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "**"
+      },
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "__"
+      },
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "``"
+      }
+    ],
+    "written": "**\n__\n``",
+    "plain": "**\n__\n``"
+  },
+  {
+    "name": "an unclosed wrapper",
+    "text": "**bold",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "**bold"
+      }
+    ],
+    "written": "**bold",
+    "plain": "**bold"
+  },
+  {
+    "name": "a wrapper inside a line",
+    "text": "a **bold** word",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "a **bold** word"
+      }
+    ],
+    "written": "a **bold** word",
+    "plain": "a **bold** word"
+  },
+  {
+    "name": "a title with nothing after it",
+    "text": "# ",
+    "lines": [
+      {
+        "kind": 1,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": ""
+      }
+    ],
+    "written": "# ",
+    "plain": ""
+  },
+  {
+    "name": "a bullet with nothing after it",
+    "text": "- ",
+    "lines": [
+      {
+        "kind": 2,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": ""
+      }
+    ],
+    "written": "- ",
+    "plain": ""
+  },
+  {
+    "name": "trailing spaces",
+    "text": "Order  ",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "Order  "
+      }
+    ],
+    "written": "Order  ",
+    "plain": "Order  "
+  },
+  {
+    "name": "a bullet with trailing spaces",
+    "text": "- item ",
+    "lines": [
+      {
+        "kind": 2,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "item "
+      }
+    ],
+    "written": "- item ",
+    "plain": "item "
+  },
+  {
+    "name": "bold with trailing spaces outside",
+    "text": "**x** ",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "**x** "
+      }
+    ],
+    "written": "**x** ",
+    "plain": "**x** "
+  },
+  {
+    "name": "an empty line between two",
+    "text": "one\n\ntwo",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "one"
+      },
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": ""
+      },
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "two"
+      }
+    ],
+    "written": "one\n\ntwo",
+    "plain": "one\n\ntwo"
+  },
+  {
+    "name": "a UML class",
+    "text": "# Order\n---\n`id: UUID`\n`total: Money`\n---\n`pay(): void`\n_cancel()_",
+    "lines": [
+      {
+        "kind": 1,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "Order"
+      },
+      {
+        "kind": 3,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": ""
+      },
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": true,
+        "text": "id: UUID"
+      },
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": true,
+        "text": "total: Money"
+      },
+      {
+        "kind": 3,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": ""
+      },
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": true,
+        "text": "pay(): void"
+      },
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": true,
+        "mono": false,
+        "text": "cancel()"
+      }
+    ],
+    "written": "# Order\n---\n`id: UUID`\n`total: Money`\n---\n`pay(): void`\n_cancel()_",
+    "plain": "Order\n\nid: UUID\ntotal: Money\n\npay(): void\ncancel()"
+  },
+  {
+    "name": "a note with bullets",
+    "text": "**Next steps**\n- `deploy`\n- ask _Ana_\n- 🔑 keys",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": true,
+        "italic": false,
+        "mono": false,
+        "text": "Next steps"
+      },
+      {
+        "kind": 2,
+        "bold": false,
+        "italic": false,
+        "mono": true,
+        "text": "deploy"
+      },
+      {
+        "kind": 2,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "ask _Ana_"
+      },
+      {
+        "kind": 2,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "🔑 keys"
+      }
+    ],
+    "written": "**Next steps**\n- `deploy`\n- ask _Ana_\n- 🔑 keys",
+    "plain": "Next steps\ndeploy\nask _Ana_\n🔑 keys"
+  },
+  {
+    "name": "a marker typed in a plain line",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "# not a title"
+      }
+    ],
+    "written": "# not a title",
+    "reads": [
+      {
+        "kind": 1,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "not a title"
+      }
+    ]
+  },
+  {
+    "name": "a dash and a space in a plain line",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "- not a bullet"
+      }
+    ],
+    "written": "- not a bullet",
+    "reads": [
+      {
+        "kind": 2,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "not a bullet"
+      }
+    ]
+  },
+  {
+    "name": "a plain line of three dashes",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": "---"
+      }
+    ],
+    "written": "---",
+    "reads": [
+      {
+        "kind": 3,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": ""
+      }
+    ]
+  },
+  {
+    "name": "bold on an empty text",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": true,
+        "italic": false,
+        "mono": false,
+        "text": ""
+      }
+    ],
+    "written": "",
+    "reads": [
+      {
+        "kind": 0,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": ""
+      }
+    ]
+  },
+  {
+    "name": "a divider with a text and a face",
+    "lines": [
+      {
+        "kind": 3,
+        "bold": true,
+        "italic": false,
+        "mono": false,
+        "text": "x"
+      }
+    ],
+    "written": "---",
+    "reads": [
+      {
+        "kind": 3,
+        "bold": false,
+        "italic": false,
+        "mono": false,
+        "text": ""
+      }
+    ]
+  },
+  {
+    "name": "bold on a text wrapped in underscores",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": true,
+        "italic": false,
+        "mono": false,
+        "text": "_x_"
+      }
+    ],
+    "written": "**_x_**",
+    "reads": [
+      {
+        "kind": 0,
+        "bold": true,
+        "italic": true,
+        "mono": false,
+        "text": "x"
+      }
+    ]
+  }
+]

@@ -10,18 +10,23 @@
 // centre, turned back about the brick's centre, lies in its shape; a turned stroke, its points
 // turned about its box's centre. A rectangle with corners, a slant or points
 // (docs/specs/shape-settings.md) paints the pixels whose centre lies in its outline (look.rs), and
-// a shape with a fill opacity blends its fill at it over what is under it.
+// a shape with a fill opacity blends its fill at it over what is under it. A rich free text
+// (docs/specs/rich-text.md) paints a bar a line instead of its box, a title's thicker, a divider's
+// thin and across it; a rich frame's title is the bar of its line, its markers not counted.
 
 use applied_contracts::brick::{
-    BRICK_COLORS, BRICK_FILLS, Bricks, FRAME_TITLE_GAP, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME,
-    SHAPE_ICON, SHAPE_IMAGE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of,
-    turned_box,
+    ALIGN_LEFT, ALIGN_RIGHT, BRICK_COLORS, BRICK_FILLS, Bricks, FRAME_TITLE_GAP, SHAPE_DIAMOND,
+    SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT,
+    TEXT_SIZES, angle_of, turned_box,
 };
 use applied_contracts::chunk::CELL_SIZE;
 use applied_contracts::look::{
     LookBox, LookPoint, Outline, has_outline, opacity_of, outline, outline_distance,
 };
 use applied_contracts::numbers::js_round;
+use applied_contracts::rich_text::{LINE_BULLET, LINE_DIVIDER, LINE_TITLE, parse_lines};
+
+use crate::lettering::{FREE_TEXT_PADDING, RULE_WIDTH, rich_line_size};
 use applied_contracts::stroke::{STROKE_HIGHLIGHTER, stroke_points};
 
 /// The side of a tile, in pixels.
@@ -116,7 +121,21 @@ pub fn paint_tile(bricks: &Bricks, origin_x: f64, origin_y: f64) -> Option<TileP
                 opacity: opacity_of(look),
             };
 
-            if angle == 0.0 {
+            // A rich free text, upright, as its lines' bars
+            let bars = (shape == SHAPE_TEXT && angle == 0.0 && is_rich(bricks, i))
+                .then(|| rich_bars(bricks, i));
+
+            if let Some(bars) = bars {
+                for (dx, dy, bar_width, bar_height) in bars {
+                    let place = (
+                        x + dx / UNITS_PER_PX,
+                        y + dy / UNITS_PER_PX,
+                        bar_width / UNITS_PER_PX,
+                        bar_height / UNITS_PER_PX,
+                    );
+                    paint_shape(&mut pixels, place, fill, SHAPE_FRAME, None);
+                }
+            } else if angle == 0.0 {
                 paint_shape(
                     &mut pixels,
                     (x, y, width, height),
@@ -161,6 +180,10 @@ pub fn paint_tile(bricks: &Bricks, origin_x: f64, origin_y: f64) -> Option<TileP
 // high as a line of its size, ending FRAME_TITLE_GAP above the frame, as wide as its characters
 // roughly are and no wider than the frame; none for an empty title
 pub(crate) fn title_bar(bricks: &Bricks, i: usize) -> Option<(f64, f64, f64, f64)> {
+    if is_rich(bricks, i) {
+        return rich_title_bar(bricks, i);
+    }
+
     let characters = bricks.text.get(i).map_or(0, |text| text.chars().count());
 
     if characters == 0 {
@@ -172,6 +195,106 @@ pub(crate) fn title_bar(bricks: &Bricks, i: usize) -> Option<(f64, f64, f64, f64
     let width = (characters as f64 * size * CHARACTER_WIDTH).min(f64::from(bricks.width[i]));
 
     Some((0.0, -FRAME_TITLE_GAP - line, width, line))
+}
+
+// Whether a brick's text is rich (docs/specs/rich-text.md)
+pub(crate) fn is_rich(bricks: &Bricks, i: usize) -> bool {
+    bricks.rich.get(i).is_some_and(|&rich| rich != 0)
+}
+
+// A rich frame's title bar: its line's, its markers not counted, as high as a line of its kind
+// (a title's one size up); a divider's a thin bar as wide as the frame; none for an empty line
+fn rich_title_bar(bricks: &Bricks, i: usize) -> Option<(f64, f64, f64, f64)> {
+    let lines = parse_lines(bricks.text.get(i).map_or("", String::as_str));
+    let line = &lines[0];
+    let (size, line_height) = rich_line_size(line.kind, bricks.text_size[i]);
+    let frame = f64::from(bricks.width[i]);
+
+    if line.kind == LINE_DIVIDER {
+        return Some((0.0, -FRAME_TITLE_GAP - RULE_WIDTH, frame, RULE_WIDTH));
+    }
+
+    if line.text.is_empty() {
+        return None;
+    }
+
+    let characters = line.text.chars().count() + bullet_characters(line.kind);
+    let width = (characters as f64 * size * CHARACTER_WIDTH).min(frame);
+
+    Some((0.0, -FRAME_TITLE_GAP - line_height, width, line_height))
+}
+
+// The characters a bullet's "• " adds before its text
+fn bullet_characters(kind: u8) -> usize {
+    if kind == LINE_BULLET { 2 } else { 0 }
+}
+
+/// rich_bars
+///
+/// Args:    bricks: with a rich free text at i (docs/specs/rich-text.md)
+/// Returns: the bars its lines are drawn as when too far to read, from its top-left corner in
+///          board units (dx, dy, width, height): each line's rows as high as its font size in the
+///          middle of its line height (a title's one size up, so thicker), as wide as its
+///          characters roughly are (the markers not counted) and no wider than the room, aligned as
+///          the brick (a title centred); a divider a bar RULE_WIDTH thick across the room; the
+///          lines centred on the box as a whole, an empty line a gap
+pub(crate) fn rich_bars(bricks: &Bricks, i: usize) -> Vec<(f64, f64, f64, f64)> {
+    let lines = parse_lines(bricks.text.get(i).map_or("", String::as_str));
+    let (width, height) = (f64::from(bricks.width[i]), f64::from(bricks.height[i]));
+    let padding = FREE_TEXT_PADDING;
+    let room = (width - 2.0 * padding).max(0.0);
+    let align = bricks.align.get(i).copied().unwrap_or(0);
+    let mut placed = Vec::new();
+    let mut top = 0.0;
+
+    for line in &lines {
+        let (size, line_height) = rich_line_size(line.kind, bricks.text_size[i]);
+
+        if line.kind == LINE_DIVIDER {
+            placed.push((
+                padding,
+                top + (line_height - RULE_WIDTH) / 2.0,
+                room,
+                RULE_WIDTH,
+            ));
+            top += line_height;
+            continue;
+        }
+
+        let characters = line.text.chars().count() + bullet_characters(line.kind);
+        let wide = characters as f64 * size * CHARACTER_WIDTH;
+        let rows = if room > 0.0 {
+            (wide / room).ceil().max(1.0)
+        } else {
+            1.0
+        };
+
+        if !line.text.is_empty() {
+            let bar = wide.min(room);
+            let dx = match if line.kind == LINE_TITLE { 0 } else { align } {
+                ALIGN_LEFT => padding,
+                ALIGN_RIGHT => width - padding - bar,
+                _ => (width - bar) / 2.0,
+            };
+            placed.push((
+                dx,
+                top + (line_height - size) / 2.0,
+                bar,
+                (rows - 1.0) * line_height + size,
+            ));
+        }
+
+        top += rows * line_height;
+    }
+
+    // The lines centred on the box, those past its bottom left out
+    let shift = (height - top) / 2.0;
+
+    placed
+        .into_iter()
+        .map(|(dx, dy, bar_width, bar_height)| (dx, dy + shift, bar_width, bar_height))
+        .filter(|&(_, dy, _, bar_height)| dy >= 0.0 && dy + bar_height <= height + 0.001)
+        .collect()
 }
 
 // An icon's share of its colour, over white: the square it is painted as
@@ -719,5 +842,44 @@ mod tests {
         );
         assert_eq!(tile[(19 * TILE_PX) * 4 + 3], 0);
         assert!(paint_tile(&bricks, 4096.0, 0.0).is_none());
+    }
+
+    #[test]
+    fn paints_a_rich_free_text_as_its_lines_bars() {
+        use applied_contracts::brick::Brick;
+
+        let mut bricks = Bricks::default();
+        bricks.push(&Brick {
+            width: 1200.0,
+            height: 400.0,
+            shape: SHAPE_TEXT,
+            text_size: 6,
+            align: ALIGN_LEFT,
+            text: "# Plan\n---\n- ship".into(),
+            rich: 1,
+            ..Brick::default()
+        });
+        let bars = rich_bars(&bricks, 0);
+        assert_eq!(bars.len(), 3, "{bars:?}");
+        // The title centred and thicker than the bullet's bar, at the left; the divider thin
+        // and across the room
+        let (title, rule, bullet) = (bars[0], bars[1], bars[2]);
+        assert!((title.0 + title.2 / 2.0 - 600.0).abs() < 0.001);
+        assert!(title.3 > bullet.3);
+        assert_eq!(bullet.0, FREE_TEXT_PADDING);
+        assert_eq!(
+            (rule.2, rule.3),
+            (1200.0 - 2.0 * FREE_TEXT_PADDING, RULE_WIDTH)
+        );
+        // The lines centred on the box, one after the other
+        assert!(title.1 < rule.1 && rule.1 < bullet.1);
+
+        // The bars painted, not the whole box: a pixel between two lines' bars is left empty
+        let tile = paint_tile(&bricks, 0.0, 0.0).expect("painted");
+        let gap = ((rule.1 + RULE_WIDTH + bullet.1) / 2.0 / UNITS_PER_PX) as usize;
+        assert_eq!(tile[(gap * TILE_PX + 25) * CHANNELS + 3], 0);
+        bricks.rich[0] = 0;
+        let plain = paint_tile(&bricks, 0.0, 0.0).expect("painted");
+        assert_ne!(plain[(gap * TILE_PX + 25) * CHANNELS + 3], 0);
     }
 }
