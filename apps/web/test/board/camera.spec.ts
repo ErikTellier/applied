@@ -204,4 +204,24 @@ describe('fitRect (zoom-menu.md, "Zoom to selection")', () => {
       fitRect({ minX: 0, minY: 0, maxX: 100, maxY: 100 }, { width: 50, height: 50 }, 48, 4).scale,
     ).toBeCloseTo(0.01, 9);
   });
+
+  describe('fitView and openingView within insets', () => {
+    const viewport = { width: 1000, height: 800 };
+    const insets = { top: 100, right: 0, bottom: 100, left: 200 };
+
+    it('fits the bounds in the room the insets leave, centred in it', () => {
+      const view = fitView({ minX: 0, minY: 0, maxX: 400, maxY: 300 }, viewport, insets);
+
+      // The room is 800 × 600: the bounds fit at 2, their middle at the room's middle
+      expect(view.scale).toBe(2);
+      expect(screenToBoard(view, viewport, { x: 600, y: 400 })).toEqual({ x: 200, y: 150 });
+    });
+
+    it('opens a small board at 100 %, still centred in the room', () => {
+      const view = openingView({ minX: 0, minY: 0, maxX: 40, maxY: 30 }, viewport, insets);
+
+      expect(view.scale).toBe(1);
+      expect(screenToBoard(view, viewport, { x: 600, y: 400 })).toEqual({ x: 20, y: 15 });
+    });
+  });
 });

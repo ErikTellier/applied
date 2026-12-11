@@ -55,6 +55,7 @@ import {
   zoomAt,
   zoomLimits,
   type Point,
+  type Insets,
   type View,
   type Viewport,
   type ZoomLimits,
@@ -109,7 +110,7 @@ import {
   uploadImage,
 } from './images.js';
 import { MAX_SELECTED } from './hit-test.js';
-import type { Rect } from './rect.js';
+import { intersects, type Rect } from './rect.js';
 import type { History } from './history.js';
 import {
   InspectorStore,
@@ -180,6 +181,11 @@ const FRAME_AROUND_MARGIN = 40;
 
 // The size of a card inserted by Page card (docs/specs/notebook.md, item 4): a thumbnail's
 const CARD_SIZE = { width: 320, height: 200 };
+
+// The screen the page's header (its title and date, at the top left), its buttons (top
+// right) and the zoom menu (bottom right) cover (styles.css, .page-header, .page-buttons,
+// .zoom-menu): a page opened or fitted shows its contents below and between them
+const PAGE_INSETS: Insets = { top: 104, right: 40, bottom: 80, left: 40 };
 
 // Shift+A's layout (docs/specs/container-layout.md, item 8): gap 8 and padding 16, by their indexes
 // in LAYOUT_GAPS and LAYOUT_PADDINGS
@@ -660,7 +666,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const bounds = pageBounds();
 
     if (bounds || page.region === 0) {
-      return openingView(bounds, renderer.viewport);
+      return openingView(bounds, renderer.viewport, PAGE_INSETS);
     }
 
     const origin = insideOrigin(page.region);
@@ -680,7 +686,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // The view showing the page whole
   const fitLevel = (): View => {
     const bounds = pageBounds();
-    return bounds ? fitView(bounds, renderer.viewport) : openingPage();
+    return bounds ? fitView(bounds, renderer.viewport, PAGE_INSETS) : openingPage();
   };
 
   // A flight under way, to stop when another begins
@@ -767,7 +773,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       const last = lastViews.get(target.region) ?? keptView(target);
       openPage(target.id, { at: openView(view, entry), left: before, via: entry });
 
-      if (last && sameLevel(last, target.region)) {
+      if (last && sameLevel(last, target.region) && showsContents(last)) {
         fly(last);
       }
     });
@@ -897,9 +903,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const last = through?.at ?? lastViews.get(next.region) ?? keptView(next);
     enter(next.region, last ?? openingPage(), through?.left);
 
-    // The page's view kept from another visit lies where its region is: one kept elsewhere is
-    // not used
-    if (last && !sameLevel(last, next.region)) {
+    // The page's view kept from another visit lies where its region is and shows some of what
+    // it holds: one kept elsewhere, or left on contents since moved or replaced, is not used
+    if (last && (!sameLevel(last, next.region) || !showsContents(last))) {
       setView(openingPage());
     }
   };
@@ -918,6 +924,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     pushAddress(through?.via ? placeOfCard(through.via, from) : undefined);
     focusBoard();
   };
+
+  // Whether a view shows some of the page's contents; an empty page's any view
+  function showsContents(of: View): boolean {
+    const bounds = pageBounds();
+    return !bounds || intersects(visibleRect(of, renderer.viewport), bounds);
+  }
 
   // The view a page was left at, as the file keeps it
   function keptView(of: NotebookPage): View | undefined {

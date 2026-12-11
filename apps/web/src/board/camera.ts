@@ -100,21 +100,55 @@ export function visibleRect(view: View, viewport: Viewport): Rect {
 }
 
 /**
+ * Insets
+ *
+ * Usage:  the screen pixels at each side of the viewport that something drawn over the board
+ * covers (the page's header, its buttons, the zoom menu): a view fitting a page keeps its contents
+ * out of them.
+ */
+export interface Insets {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+const NO_INSETS: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
+
+/**
  * fitView
  *
- * Args:    bounds: the board's bounds, undefined for an empty board; viewport: the screen
- * Returns: the view showing the whole board, centred, as large as the screen allows (never
- * beyond MAX_SCALE); for an empty board, the board's origin at DEFAULT_SCALE
+ * Args:    bounds: the board's bounds, undefined for an empty board; viewport: the screen;
+ *          insets: the screen covered at its sides, none by default
+ * Returns: the view showing the whole board, centred in the screen left free, as large as it
+ * allows (never beyond MAX_SCALE); for an empty board, the board's origin at DEFAULT_SCALE
  */
-export function fitView(bounds: Rect | undefined, viewport: Viewport): View {
+export function fitView(
+  bounds: Rect | undefined,
+  viewport: Viewport,
+  insets: Insets = NO_INSETS,
+): View {
   if (!bounds) {
     return { centerX: 0, centerY: 0, scale: DEFAULT_SCALE };
   }
 
+  // A window smaller than its insets still shows the board, at a pixel's room
+  const room = {
+    width: Math.max(viewport.width - insets.left - insets.right, 1),
+    height: Math.max(viewport.height - insets.top - insets.bottom, 1),
+  };
+  const scale = Math.min(fitScale(bounds, room), MAX_SCALE);
+
+  return centredIn(bounds, scale, insets);
+}
+
+// The view at `scale` whose free room's middle shows the bounds' middle: the screen's middle is
+// the view's centre, the room's middle half the insets' difference away from it
+function centredIn(bounds: Rect, scale: number, insets: Insets): View {
   return {
-    centerX: (bounds.minX + bounds.maxX) / 2,
-    centerY: (bounds.minY + bounds.maxY) / 2,
-    scale: Math.min(fitScale(bounds, viewport), MAX_SCALE),
+    centerX: (bounds.minX + bounds.maxX) / 2 - (insets.left - insets.right) / 2 / scale,
+    centerY: (bounds.minY + bounds.maxY) / 2 - (insets.top - insets.bottom) / 2 / scale,
+    scale,
   };
 }
 
@@ -147,16 +181,26 @@ export function fitRect(rect: Rect, viewport: Viewport, margin: number, maxScale
 /**
  * openingView
  *
- * Args:    bounds: the board's bounds, undefined for an empty board; viewport: the screen
- * Returns: the view a page opens on: the whole board, centred, but never zoomed beyond 100 %.
+ * Args:    bounds: the board's bounds, undefined for an empty board; viewport: the screen;
+ *          insets: the screen covered at its sides, none by default
+ * Returns: the view a page opens on: the whole board, centred in the screen left free, but never
+ * zoomed beyond 100 %.
  * Purpose: a board of a few bricks would otherwise open blown up to fill the window (up to
  * 10 000 %), its texts and borders huge; fitted at 100 % it opens as it was drawn. A board
  * larger than the window is still fitted whole.
  */
-export function openingView(bounds: Rect | undefined, viewport: Viewport): View {
-  const view = fitView(bounds, viewport);
+export function openingView(
+  bounds: Rect | undefined,
+  viewport: Viewport,
+  insets: Insets = NO_INSETS,
+): View {
+  const view = fitView(bounds, viewport, insets);
 
-  return { ...view, scale: Math.min(view.scale, DEFAULT_SCALE) };
+  if (!bounds || view.scale <= DEFAULT_SCALE) {
+    return view;
+  }
+
+  return centredIn(bounds, DEFAULT_SCALE, insets);
 }
 
 /**

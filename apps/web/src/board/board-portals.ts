@@ -1,6 +1,7 @@
 // The portals' thumbnails on the screen (docs/specs/portals.md): each portal of the level the view
 // is in shows the picture of its inside the server baked, fitted in its box (insides.ts,
-// thumbRect), with a badge counting what it holds; an empty one says how to open it. The
+// thumbRect), with a badge counting what it holds; an empty one says how to open it, and one whose
+// thumbnail is not there yet (still baked, or on its way) says so in its middle. The
 // thumbnails are loaded for the portals large enough on the screen, the largest first, and at
 // most THUMB_TEXTURES are held on the GPU, the least recently drawn released first. Inside a
 // portal, its own thumbnail is drawn where its contents lie while their chunks are still on their
@@ -146,9 +147,15 @@ export class BoardPortals {
         drawn.sprite.visible = false;
       }
 
-      // The badge in the box's bottom-right corner; the hint in the middle of an empty portal
+      // The badge in the box's bottom-right corner; a hint in the middle of an empty portal, and
+      // of one whose thumbnail has not come yet, so that a card never shows a blank box
       const empty = entry.count === 0 && !entry.bounds;
-      const label = empty ? 'Double-click to open' : `⊕ ${String(entry.count)}`;
+      const coming = !empty && !drawn.sprite.visible;
+      const label = empty
+        ? 'Double-click to open'
+        : coming
+          ? 'Preparing the preview…'
+          : `⊕ ${String(entry.count)}`;
       const size = Math.min(12, box.height * 0.12, box.width * 0.08);
 
       if (size >= 7) {
@@ -158,7 +165,7 @@ export class BoardPortals {
 
         drawn.badge.scale.set(size / 12);
 
-        if (empty) {
+        if (empty || coming) {
           drawn.badge.anchor.set(0.5);
           drawn.badge.position.set(box.x + box.width / 2, box.y + box.height / 2);
         } else {
