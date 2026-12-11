@@ -1,9 +1,10 @@
 // A board of real diagrams laid out by hand (`pnpm seed --kind diagrams`), where the random seed
-// (seed.rs) only measures: a gallery of ten panels (a checkout flowchart, a system's
+// (seed.rs) only measures: a gallery of panels (a checkout flowchart, a system's
 // architecture, an order's lifecycle, an organisation chart, a mind map, a data model, a sprint
 // board, a legend of every shape and link, a cloud deployment drawn with icons and a design
 // review annotated by hand, services whose frames hold their insides, revealed by zooming, and a
-// system drawn from its context down to its code in frames inside frames: docs/specs/insides.md),
+// system drawn from its context down to its code in frames inside frames: docs/specs/insides.md;
+// a sequence diagram and a Venn diagram),
 // each drawn with what the tools draw today, aligned on a grid. It is the board to look at a feature on, so it grows with them: when a shape or a
 // link's look lands (the diamond, colours, heads and curves), the panels that want it take it, as
 // the comments marked "Later" say. The board's and the panels' titles, the groups' headings and the
@@ -11,7 +12,10 @@
 // columns are frames that lay out what they hold (docs/specs/container-layout.md), placed here as
 // the front places them. The checkout flow, the organisation chart and the mind map are frames
 // that arrange their linked bricks in layers, as a tree and around a centre
-// (docs/specs/auto-layout.md), arranged by the contracts' copy of the front's rule.
+// (docs/specs/auto-layout.md), arranged by the contracts' copy of the front's rule. The checkout
+// flow's start and end are pills, its input a parallelogram and its preparation a hexagon, the
+// order's lifecycle starts and ends on dots, and a Venn diagram's circles are seen through
+// (docs/specs/shape-settings.md).
 
 use applied_contracts::arrow::{
     ARROW_TEXT_SIZE, ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_ARROW, HEAD_KINDS,
@@ -27,6 +31,10 @@ use applied_contracts::graph::{GraphLink, arrange_graph, graph_route};
 use applied_contracts::layout::{
     CHILDREN_FILL, DEFAULT_LAYOUT, DIRECTION_DOWN, LAYOUT_COLUMN, LAYOUT_LAYERS, LAYOUT_RADIAL,
     LAYOUT_TREE, Layout, LayoutBox, LayoutChild, pack_layout, place_children,
+};
+use applied_contracts::look::{
+    CORNERS_PILL, Look as ShapeLook, LookBox, NO_LOOK, anchor_on, has_outline, pack_look,
+    unpack_look,
 };
 use applied_contracts::stroke::{STROKE_FORMAT, STROKE_HIGHLIGHTER, STROKE_PEN};
 
@@ -110,7 +118,7 @@ pub fn diagram_board() -> Diagrams {
     sheet.origin = (0.0, BOARD_TITLE_Y);
     sheet.title(0.0, 0.0, DIAGRAMS_TITLE, DISPLAY);
 
-    let panels: [(&str, Draw); 13] = [
+    let panels: [(&str, Draw); 14] = [
         ("Checkout flow", checkout_flow),
         ("Web platform architecture", architecture),
         ("Order lifecycle", order_lifecycle),
@@ -124,6 +132,7 @@ pub fn diagram_board() -> Diagrams {
         ("Zoom into a service", insides),
         ("From the system to its code", system_levels),
         ("Checkout, in sequence", checkout_sequence),
+        ("What a product team knows", venn),
     ];
 
     for (i, (title, draw)) in panels.into_iter().enumerate() {
@@ -146,7 +155,8 @@ pub fn diagram_board() -> Diagrams {
 // A panel's drawing, on the sheet placed at its corner
 type Draw = fn(&mut Sheet);
 
-// A brick's look
+// A brick's look, its shape's settings among it (docs/specs/shape-settings.md: corners, slant,
+// points and fill opacity, packed)
 #[derive(Clone, Copy)]
 struct Look {
     fill: u8,
@@ -156,6 +166,7 @@ struct Look {
     align: u8,
     shape: u8,
     color: u8,
+    settings: u16,
 }
 
 const BOX: Look = Look {
@@ -166,6 +177,7 @@ const BOX: Look = Look {
     align: ALIGN_CENTER,
     shape: SHAPE_RECTANGLE,
     color: colour::INK,
+    settings: NO_LOOK,
 };
 
 // A free text: no fill, no border, left-aligned
@@ -177,6 +189,7 @@ const TEXT: Look = Look {
     align: ALIGN_LEFT,
     shape: SHAPE_TEXT,
     color: colour::INK,
+    settings: NO_LOOK,
 };
 
 impl Look {
@@ -249,6 +262,46 @@ impl Look {
             align: ALIGN_CENTER,
             ..self
         }
+    }
+
+    // The shape's settings given, packed (docs/specs/shape-settings.md)
+    const fn settings(self, settings: ShapeLook) -> Self {
+        Self {
+            settings: pack_look(settings),
+            ..self
+        }
+    }
+
+    // A terminal: a rectangle whose ends are half circles
+    const fn pill(self) -> Self {
+        self.settings(ShapeLook {
+            corners: CORNERS_PILL,
+            ..unpack_look(self.settings)
+        })
+    }
+
+    // An input or an output: a rectangle leaning right by 15 % of its height
+    const fn slanted(self) -> Self {
+        self.settings(ShapeLook {
+            slant: 1,
+            ..unpack_look(self.settings)
+        })
+    }
+
+    // A preparation: a rectangle whose ends point 25 % of its height deep, a hexagon
+    const fn pointed(self) -> Self {
+        self.settings(ShapeLook {
+            points: 2,
+            ..unpack_look(self.settings)
+        })
+    }
+
+    // A fill seen through at half its opacity
+    const fn half_seen(self) -> Self {
+        self.settings(ShapeLook {
+            opacity: 2,
+            ..unpack_look(self.settings)
+        })
     }
 
     const fn note(self) -> Self {
@@ -456,6 +509,7 @@ impl Sheet {
         bricks.inside.push(0);
         bricks.inside_scale.push(1.0);
         bricks.layout.push(0);
+        bricks.look.push(look.settings);
         self.containers.push(container);
 
         bricks.len() - 1
@@ -795,27 +849,48 @@ impl Sheet {
         });
     }
 
-    // Where a link meets a brick's side, as the front places it (arrow-route.ts)
+    // Where a link meets a brick's side, as the front places it (arrow-route.ts): on a
+    // rectangle with an outline, the side's anchor moved onto it (docs/specs/shape-settings.md)
     fn end_of(&self, (brick, side, at): Port) -> ArrowEnd {
         let left = self.bricks.x[brick];
         let top = self.bricks.y[brick];
         let width = f64::from(self.bricks.width[brick]);
         let height = f64::from(self.bricks.height[brick]);
+        let look = self.bricks.look[brick];
+        let (x, y) = if self.bricks.shape[brick] == SHAPE_RECTANGLE && has_outline(look) {
+            let point = anchor_on(
+                LookBox {
+                    x: left,
+                    y: top,
+                    width,
+                    height,
+                },
+                look,
+                side,
+                at,
+            );
+            (point.x, point.y)
+        } else {
+            (
+                match side {
+                    SIDE_E => left + width,
+                    SIDE_W => left,
+                    _ => left + at * width,
+                },
+                match side {
+                    SIDE_S => top + height,
+                    SIDE_N => top,
+                    _ => top + at * height,
+                },
+            )
+        };
 
         ArrowEnd {
             brick: Some(brick as u64 + 1),
             side,
             at,
-            x: match side {
-                SIDE_E => left + width,
-                SIDE_W => left,
-                _ => left + at * width,
-            },
-            y: match side {
-                SIDE_S => top + height,
-                SIDE_N => top,
-                _ => top + at * height,
-            },
+            x,
+            y,
             arrow: None,
             carried: false,
         }
@@ -824,7 +899,10 @@ impl Sheet {
 
 // A customer's way from the cart to the confirmation, its two decisions diamonds branching, the
 // error path in red: a frame set to Layers (docs/specs/auto-layout.md) puts each step a layer
-// after the steps before it, the two ways of a decision side by side, the retry drawn back up. The notes and the caption lie beside it.
+// after the steps before it, the two ways of a decision side by side, the retry drawn back up. The
+// notes and the caption lie beside it. As a flowchart draws them (docs/specs/shape-settings.md):
+// the start and the end are terminals (pills), the payment details an input (a parallelogram), and
+// the saved address, set up before the delivery is chosen, a preparation (a hexagon).
 fn checkout_flow(sheet: &mut Sheet) {
     let step = |text: &'static str, look: Look| (260.0, 72.0, text, look);
     // A decision: a diamond, taller, its text in the middle half
@@ -845,13 +923,13 @@ fn checkout_flow(sheet: &mut Sheet) {
     const EMAIL: usize = 10;
     const DONE: usize = 11;
     let items = [
-        step("Customer opens the cart", BOX.fill(GREEN).ellipse()),
+        step("Customer opens the cart", BOX.fill(GREEN).pill()),
         step("Review cart", BOX),
         decide("Signed in?"),
-        step("Use the saved address", BOX),
+        step("Use the saved address", BOX.pointed()),
         (280.0, 72.0, "Sign in or create an account", BOX.fill(BLUE)),
         step("Choose a delivery slot", BOX),
-        step("Enter payment details", BOX),
+        step("Enter payment details", BOX.slanted()),
         decide("Payment accepted?"),
         (
             280.0,
@@ -861,7 +939,7 @@ fn checkout_flow(sheet: &mut Sheet) {
         ),
         step("Create the order", BOX.fill(BLUE)),
         step("Send the confirmation email", BOX),
-        step("Order confirmed", BOX.fill(GREEN).ellipse().border(THICK)),
+        step("Order confirmed", BOX.fill(GREEN).pill().border(THICK)),
     ];
     let failed = arrow().color(colour::RED);
     let links = vec![
@@ -1053,18 +1131,13 @@ fn checkout_sequence(sheet: &mut Sheet) {
 }
 
 // An order's states, from the draft to its delivery, straight along the main row, the ways out
-// below curved.
-// Later: the start and end as filled dots.
+// below curved. It starts on a dot and its ways end on a ring around a dot, as a state machine
+// draws them (docs/specs/shape-settings.md): no fill is dark, so a dot is a small circle whose
+// thick border fills most of it.
 fn order_lifecycle(sheet: &mut Sheet) {
     let state = BOX.ellipse().size(L);
-    let begin = sheet.add(
-        60.0,
-        500.0,
-        48.0,
-        48.0,
-        "",
-        BOX.fill(GREY).ellipse().border(THICK),
-    );
+    let dot = BOX.fill(GREY).ellipse().border(THICK);
+    let begin = sheet.add(76.0, 516.0, 16.0, 16.0, "", dot);
     let draft = sheet.add(170.0, 484.0, 200.0, 80.0, "Draft", state);
     let placed = sheet.add(450.0, 484.0, 200.0, 80.0, "Placed", state.fill(BLUE));
     let paid = sheet.add(730.0, 484.0, 200.0, 80.0, "Paid", state.fill(BLUE));
@@ -1111,6 +1184,68 @@ fn order_lifecycle(sheet: &mut Sheet) {
     sheet.link(s(placed), n(cancelled), way_out.clone().label("cancel"));
     sheet.link(s(paid), w(refunded), way_out.clone().label("refund"));
     sheet.link(s(delivered), e(refunded), way_out.label("return"));
+
+    // The ends: a ring with a dot in it below each state that closes the order; the ring lies
+    // under the dot, which the way in reaches
+    for closing in [cancelled, refunded] {
+        let middle = sheet.bricks.x[closing] - sheet.origin.0 + 100.0;
+        sheet.container(
+            middle - 14.0,
+            956.0,
+            28.0,
+            28.0,
+            "",
+            BOX.ellipse().border(THIN),
+        );
+        let end = sheet.add(middle - 8.0, 962.0, 16.0, 16.0, "", dot);
+        sheet.link(s(closing), n(end), arrow().straight());
+    }
+}
+
+// Three skills a product team draws on, as a Venn diagram (docs/specs/shape-settings.md): three
+// circles at half their fill's opacity, so where they overlap every fill shows; each named in the
+// part that is its own, the product where all three meet.
+fn venn(sheet: &mut Sheet) {
+    let circle = |fill: u8, color: u8| BOX.ellipse().fill(fill).color(color).half_seen();
+    let side = 560.0;
+    sheet.add(340.0, 260.0, side, side, "", circle(BLUE, colour::BLUE));
+    sheet.add(700.0, 260.0, side, side, "", circle(GREEN, colour::GREEN));
+    sheet.add(520.0, 570.0, side, side, "", circle(PINK, colour::RED));
+
+    let label = TEXT.centred().size(XL);
+    sheet.aside(
+        400.0,
+        470.0,
+        220.0,
+        1.0,
+        "Design",
+        label.color(colour::BLUE),
+    );
+    sheet.aside(
+        980.0,
+        470.0,
+        220.0,
+        1.0,
+        "Engineering",
+        label.color(colour::GREEN),
+    );
+    sheet.aside(
+        690.0,
+        960.0,
+        220.0,
+        1.0,
+        "Business",
+        label.color(colour::RED),
+    );
+    sheet.aside(720.0, 640.0, 160.0, 1.0, "Product", TEXT.centred().size(L));
+    sheet.aside(
+        340.0,
+        1220.0,
+        920.0,
+        2.0,
+        "Each circle's fill is at 50 % opacity: where two or three overlap, their fills show through one another.",
+        TEXT.size(S).color(colour::GREY),
+    );
 }
 
 // A frame that arranges a graph (docs/specs/auto-layout.md): no title, the panel's own says what
@@ -2113,8 +2248,9 @@ fn home_page_mockup() -> Vec<u8> {
 mod tests {
     use super::*;
     use applied_contracts::brick::{
-        MAX_BRICK_SIDE, MAX_TEXT_LENGTH, MIN_STROKE_SIDE, MIN_TEXT_SIDE,
+        MAX_BRICK_SIDE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE, MIN_STROKE_SIDE, MIN_TEXT_SIDE,
     };
+    use applied_contracts::look::{is_look, look_rule, min_side_of, opacity_of};
 
     #[test]
     fn draws_the_same_gallery_every_time() {
@@ -2138,6 +2274,8 @@ mod tests {
                 MIN_TEXT_SIDE
             };
 
+            let least = min_side_of(bricks.shape[i]).map_or(least, |side| side.min(least));
+
             for side in [bricks.width[i], bricks.height[i]] {
                 assert!(
                     (least as f32..=MAX_BRICK_SIDE as f32).contains(&side),
@@ -2145,18 +2283,26 @@ mod tests {
                 );
             }
             assert!(bricks.text[i].chars().count() <= MAX_TEXT_LENGTH);
-            // A free text has no fill and no border; a box is 40 units a side at least; a
-            // stroke is as small as its line
+            // A free text has no fill and no border; a box is 40 units a side at least, but a
+            // rectangle or an ellipse, which may be a dot of 8 (docs/specs/shape-settings.md); a
+            // stroke is as small as its line; each brick's look is one its shape may have
             if bricks.shape[i] == SHAPE_STROKE {
                 assert!(!bricks.points[i].is_empty(), "brick {i}");
             } else if bricks.shape[i] == SHAPE_TEXT {
                 assert_eq!((bricks.fill[i], bricks.border[i]), (0, 0), "brick {i}");
             } else {
+                let least = min_side_of(bricks.shape[i]).unwrap_or(MIN_BRICK_SIDE) as f32;
                 assert!(
-                    bricks.width[i] >= 40.0 && bricks.height[i] >= 40.0,
+                    bricks.width[i] >= least && bricks.height[i] >= least,
                     "brick {i}"
                 );
             }
+            assert!(is_look(i64::from(bricks.look[i])), "brick {i}");
+            assert_eq!(
+                look_rule(bricks.shape[i], bricks.look[i]),
+                None,
+                "brick {i}"
+            );
         }
 
         for (k, arrow) in board.arrows.iter().enumerate() {
@@ -2250,12 +2396,53 @@ mod tests {
     }
 
     #[test]
+    fn draws_the_shapes_a_flowchart_a_state_machine_and_a_venn_diagram_need() {
+        use applied_contracts::look::{CORNERS_PILL, unpack_look};
+
+        let board = diagram_board();
+        let bricks = &board.bricks;
+        let find = |text: &str| {
+            (0..bricks.len())
+                .find(|&i| bricks.text[i] == text)
+                .unwrap_or_else(|| panic!("no {text}"))
+        };
+        let look_of = |text: &str| unpack_look(bricks.look[find(text)]);
+
+        // The checkout's terminals, input and preparation
+        assert_eq!(look_of("Customer opens the cart").corners, CORNERS_PILL);
+        assert_eq!(look_of("Order confirmed").corners, CORNERS_PILL);
+        assert_eq!(look_of("Enter payment details").slant, 1);
+        assert_eq!(look_of("Use the saved address").points, 2);
+
+        // The lifecycle's dots of 16, no longer a comment
+        let dots = (0..bricks.len())
+            .filter(|&i| {
+                bricks.shape[i] == SHAPE_ELLIPSE
+                    && bricks.width[i] == 16.0
+                    && bricks.height[i] == 16.0
+            })
+            .count();
+        assert_eq!(dots, 3);
+
+        // The Venn diagram's three circles, seen through at 50 %
+        let seen: Vec<usize> = (0..bricks.len())
+            .filter(|&i| bricks.shape[i] == SHAPE_ELLIPSE && opacity_of(bricks.look[i]) == 0.5)
+            .collect();
+        assert_eq!(seen.len(), 3);
+    }
+
+    #[test]
     fn lays_out_the_bricks_without_overlaps() {
         let board = diagram_board();
         let bricks = &board.bricks;
-        // A stroke is drawn over what it marks, so it may overlap it
+        // A stroke is drawn over what it marks, so it may overlap it; so may a shape seen
+        // through, as a Venn diagram's circles are (docs/specs/shape-settings.md)
         let boxes: Vec<(usize, [f64; 4])> = (0..bricks.len())
-            .filter(|&i| !board.containers[i] && bricks.shape[i] != SHAPE_STROKE)
+            .filter(|&i| {
+                !board.containers[i]
+                    && bricks.shape[i] != SHAPE_STROKE
+                    && opacity_of(bricks.look[i]) == 1.0
+            })
             .map(|i| {
                 let (x, y) = (bricks.x[i], bricks.y[i]);
                 let (width, height) = (f64::from(bricks.width[i]), f64::from(bricks.height[i]));

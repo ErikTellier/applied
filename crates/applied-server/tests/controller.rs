@@ -870,7 +870,8 @@ fn keeps_a_free_text_baked_and_refuses_what_breaks_its_rules() {
         let free = answer.json()["ids"]["t"].as_i64().expect("an id");
         let boxed = answer.json()["ids"]["b"].as_i64().expect("an id");
 
-        // A fill, a shape or a box under 40 units: refused, nothing written
+        // A fill, a shape or a box under 40 units (a diamond: a rectangle may be 8 a side,
+        // docs/specs/shape-settings.md): refused, nothing written
         // The board's sequence before: the baker may empty the change log a second after the
         // batch, so a refused change is told by the sequence, which only a write moves
         let before = describe(&app).await["seq"].clone();
@@ -892,8 +893,13 @@ fn keeps_a_free_text_baked_and_refuses_what_breaks_its_rules() {
             ),
             (
                 boxed,
-                json!({ "height": 20 }),
+                json!({ "shape": 3, "height": 20 }),
                 "a side under 40 is for a free text alone",
+            ),
+            (
+                boxed,
+                json!({ "height": 7 }),
+                "a rectangle or an ellipse is 8 a side at least",
             ),
         ] {
             assert_error(
@@ -1107,7 +1113,7 @@ fn keeps_a_stroke_and_its_points_live_and_baked_and_refuses_what_breaks_its_rule
             ),
             (
                 boxed,
-                json!({ "height": 10 }),
+                json!({ "shape": 3, "height": 10 }),
                 "a side under 16 is for a stroke alone",
             ),
         ] {

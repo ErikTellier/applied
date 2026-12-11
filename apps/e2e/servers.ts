@@ -89,6 +89,8 @@ export const BENCH_STROKES = stand('bench-strokes', '4333');
 export const BENCH_IMAGES = stand('bench-images', '4334');
 /** The million bricks again, 10 000 of them icons (docs/specs/icon-library.md). */
 export const BENCH_ICONS = stand('bench-icons', '4335');
+/** The million bricks again, one in four given a look (docs/specs/shape-settings.md). */
+export const BENCH_LOOKS = stand('bench-looks', '4336');
 
 // The server's binary and the built front it serves (turbo builds both before: @applied/server and
 // @applied/web are dependencies)
@@ -124,8 +126,11 @@ export function seedBoard(
   strokes = 0,
   images = 0,
   icons = 0,
+  looks = 0,
 ): void {
-  execFileSync(SERVER, seedArgs(on, count, arrows, strokes, images, icons), { stdio: 'ignore' });
+  execFileSync(SERVER, seedArgs(on, count, arrows, strokes, images, icons, looks), {
+    stdio: 'ignore',
+  });
 }
 
 function seedArgs(
@@ -135,6 +140,7 @@ function seedArgs(
   strokes = 0,
   images = 0,
   icons = 0,
+  looks = 0,
 ): string[] {
   return [
     'seed',
@@ -150,6 +156,8 @@ function seedArgs(
     String(images),
     '--icons',
     String(icons),
+    '--looks',
+    String(looks),
   ];
 }
 

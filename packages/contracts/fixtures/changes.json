@@ -1332,7 +1332,7 @@
           "brick": {
             "x": 100.01,
             "y": -50,
-            "width": 15,
+            "width": 7,
             "height": 60,
             "fill": 2,
             "border": 1,
@@ -1343,7 +1343,7 @@
         }
       ]
     },
-    "error": "0.brick: a side under 16 is for a stroke alone"
+    "error": "0.brick: a rectangle or an ellipse is 8 a side at least"
   },
   {
     "body": {
@@ -1393,7 +1393,33 @@
         }
       ]
     },
-    "error": "0.brick: a side under 40 is for a free text alone"
+    "result": [
+      {
+        "op": "create",
+        "ref": "a",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 39,
+          "height": 60,
+          "fill": 2,
+          "border": 1,
+          "dashed": false,
+          "text": "Requête",
+          "textSize": 0,
+          "align": 0,
+          "shape": 0,
+          "color": 0,
+          "handSized": false,
+          "points": "",
+          "order": -1,
+          "groups": [],
+          "angle": 0,
+          "locked": false,
+          "image": ""
+        }
+      }
+    ]
   },
   {
     "body": {
@@ -2867,6 +2893,449 @@
       ]
     },
     "error": "0.fields.layout: not a layout"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "look": 199
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "create",
+        "ref": "a",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 120,
+          "height": 60,
+          "fill": 2,
+          "border": 1,
+          "dashed": false,
+          "text": "Requête",
+          "textSize": 0,
+          "align": 0,
+          "shape": 0,
+          "color": 0,
+          "handSized": false,
+          "points": "",
+          "order": -1,
+          "groups": [],
+          "angle": 0,
+          "locked": false,
+          "image": "",
+          "look": 199
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "shape": 1,
+            "look": 256
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "create",
+        "ref": "a",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 120,
+          "height": 60,
+          "fill": 2,
+          "border": 1,
+          "dashed": false,
+          "text": "Requête",
+          "textSize": 0,
+          "align": 0,
+          "shape": 1,
+          "color": 0,
+          "handSized": false,
+          "points": "",
+          "order": -1,
+          "groups": [],
+          "angle": 0,
+          "locked": false,
+          "image": "",
+          "look": 256
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "shape": 3,
+            "look": 384
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "create",
+        "ref": "a",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 120,
+          "height": 60,
+          "fill": 2,
+          "border": 1,
+          "dashed": false,
+          "text": "Requête",
+          "textSize": 0,
+          "align": 0,
+          "shape": 3,
+          "color": 0,
+          "handSized": false,
+          "points": "",
+          "order": -1,
+          "groups": [],
+          "angle": 0,
+          "locked": false,
+          "image": "",
+          "look": 384
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "shape": 1,
+            "look": 3
+          }
+        }
+      ]
+    },
+    "error": "0.brick: only a rectangle has corners, a slant or points"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 160,
+            "height": 25,
+            "fill": 0,
+            "border": 0,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "shape": 4,
+            "look": 128
+          }
+        }
+      ]
+    },
+    "error": "0.brick: this shape has no fill opacity"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "look": 512
+          }
+        }
+      ]
+    },
+    "error": "0.fields.look: not a look"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "look": 20
+          }
+        }
+      ]
+    },
+    "error": "0.fields.look: not a look"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "look": 16
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "look": 16
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "look": -1
+          }
+        }
+      ]
+    },
+    "error": "0.fields.look: not a look"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "look": 1.5
+          }
+        }
+      ]
+    },
+    "error": "0.fields.look: not a look"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 8,
+            "height": 8,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "",
+            "textSize": 0
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "create",
+        "ref": "a",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 8,
+          "height": 8,
+          "fill": 2,
+          "border": 1,
+          "dashed": false,
+          "text": "",
+          "textSize": 0,
+          "align": 0,
+          "shape": 0,
+          "color": 0,
+          "handSized": false,
+          "points": "",
+          "order": -1,
+          "groups": [],
+          "angle": 0,
+          "locked": false,
+          "image": ""
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 8,
+            "height": 8,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "",
+            "textSize": 0,
+            "shape": 1
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "create",
+        "ref": "a",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 8,
+          "height": 8,
+          "fill": 2,
+          "border": 1,
+          "dashed": false,
+          "text": "",
+          "textSize": 0,
+          "align": 0,
+          "shape": 1,
+          "color": 0,
+          "handSized": false,
+          "points": "",
+          "order": -1,
+          "groups": [],
+          "angle": 0,
+          "locked": false,
+          "image": ""
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 7,
+            "height": 8,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0
+          }
+        }
+      ]
+    },
+    "error": "0.brick: a rectangle or an ellipse is 8 a side at least"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 8,
+            "height": 7.5,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "shape": 1
+          }
+        }
+      ]
+    },
+    "error": "0.brick: a rectangle or an ellipse is 8 a side at least"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 8,
+            "height": 40,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "shape": 3
+          }
+        }
+      ]
+    },
+    "error": "0.brick: a side under 16 is for a stroke alone"
   },
   {
     "body": {

@@ -48,6 +48,8 @@ import {
   LOCKED_FILL_SHIFT,
   INSTANCE_BYTES,
   letteringAt,
+  LOOK_OFFSET,
+  lookAt,
   shapeAt,
 } from './gpu-layout.js';
 import { KIND_HIDDEN, setStrokeKind, type ChunkStrokes } from './stroke-shape.js';
@@ -231,6 +233,7 @@ export class LiveLayer {
 
       const floats = new Float32Array(chunk.instances);
       const bytes = new Uint8Array(chunk.instances);
+      const look = lookAt(new Uint16Array(chunk.instances), index);
       const at = index * CHUNK_FLOATS;
       const hidden = this.byId.get(id)?.hidden;
       const { border, dashed, handSized } = styleParts(bytes[at * 4 + FILL_OFFSET + 3] ?? 0);
@@ -260,6 +263,8 @@ export class LiveLayer {
         image: imageOf(chunk.images, index),
         ...insideFieldsOf(chunk.insides, index),
         ...layoutFieldsOf(chunk.layouts, index),
+        // As the layout: absent for today's look (docs/specs/shape-settings.md)
+        ...(look === 0 ? {} : { look }),
       };
     }
 
@@ -629,6 +634,8 @@ export class LiveLayer {
     bytes[2] = letteringOf(fields.textSize, fields.align, free, frame, apart);
     bytes[3] = styleOf(fields.border, fields.dashed ? 1 : 0, 0, bits, fields.handSized ? 1 : 0);
     this.instances[at + ANGLE_FLOAT] = fields.angle;
+    // The look and the two bytes kept after it (docs/specs/shape-settings.md)
+    new Uint16Array(this.instances.buffer, at * 4 + LOOK_OFFSET, 2).set([fields.look ?? 0, 0]);
     this.instances[at + CHUNK_FLOATS] = brick.rank;
     this.dirty = true;
     this.edits += 1;

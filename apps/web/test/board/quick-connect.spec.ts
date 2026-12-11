@@ -194,7 +194,7 @@ function chunk(): BakedChunk {
   const instances = new ArrayBuffer(2 * INSTANCE_BYTES);
   const floats = new Float32Array(instances);
   floats.set([100, 100, 200, 100], 0);
-  floats.set([500, 100, 100, 100], 6);
+  floats.set([500, 100, 100, 100], INSTANCE_BYTES / 4);
 
   return {
     key: '0,0',

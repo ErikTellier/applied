@@ -26,6 +26,8 @@ import {
   BORDER_THIN,
   MAX_BRICK_SIDE,
   SHAPE_DIAMOND,
+  SHAPE_ELLIPSE,
+  SHAPE_NOTE,
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
@@ -35,9 +37,12 @@ import {
   DUPLICATE_OFFSET,
   duplicateArrows,
   duplicates,
+  DOT_PRESET,
   inspectorEdits,
+  lookEdits,
   type Picked,
 } from '../../src/board/inspector-edits.js';
+import { CORNERS_PILL, DEFAULT_LOOK, packLook } from '@applied/contracts/look';
 import {
   arrowInspectorStateOf,
   inspectorStateOf,
@@ -100,6 +105,9 @@ describe('inspectorStateOf', () => {
       icons: false,
       portal: 0,
       layout: 0,
+      outline: 0,
+      rectangles: true,
+      opacity: 0,
     });
     expect(inspectorStateOf([brick({ text: '' })])?.name).toBe('');
   });
@@ -133,6 +141,9 @@ describe('inspectorStateOf', () => {
       icons: false,
       portal: 0,
       layout: 0,
+      outline: 0,
+      rectangles: true,
+      opacity: 0,
     });
     expect(inspectorStateOf([brick({ border: BORDER_NONE })])?.bordered).toBe(false);
   });
@@ -223,6 +234,77 @@ describe('inspectorEdits', () => {
     expect(inspectorEdits([long], 'textSize', 3, undefined)).toEqual([
       { op: 'update', id: 9, fields: { textSize: 3 } },
     ]);
+  });
+});
+
+describe('the looks (docs/specs/shape-settings.md, item 8)', () => {
+  const half = packLook({ ...DEFAULT_LOOK, opacity: 2 });
+
+  it('sets the corners, slant and points on a rectangle alone, the opacity on any body', () => {
+    const picked: Picked[] = [
+      { key: '#1', fields: brick() },
+      { key: '#2', fields: brick({ shape: SHAPE_ELLIPSE }) },
+      { key: '#3', fields: brick({ shape: SHAPE_TEXT }) },
+    ];
+
+    expect(lookEdits(picked, 'lookSlant', 1)).toEqual([
+      { op: 'update', id: 1, fields: { look: packLook({ ...DEFAULT_LOOK, slant: 1 }) } },
+    ]);
+    expect(lookEdits(picked, 'lookOpacity', 2)).toEqual([
+      { op: 'update', id: 1, fields: { look: half } },
+      { op: 'update', id: 2, fields: { look: half } },
+    ]);
+  });
+
+  it('sets the four at once with a preset, the Dot one a 16 × 16 dot about its centre', () => {
+    const slanted = { key: '#1', fields: brick({ look: packLook({ ...DEFAULT_LOOK, slant: 2 }) }) };
+
+    expect(lookEdits([slanted], 'lookPreset', 0)).toEqual([
+      { op: 'update', id: 1, fields: { look: 0 } },
+    ]);
+    expect(lookEdits([slanted], 'lookPreset', DOT_PRESET)).toEqual([
+      {
+        op: 'update',
+        id: 1,
+        fields: {
+          look: packLook({ ...DEFAULT_LOOK, corners: CORNERS_PILL }),
+          x: 100 + 88 - 8,
+          y: 200 + 36 - 8,
+          width: 16,
+          height: 16,
+        },
+      },
+    ]);
+  });
+
+  it('drops a rectangle’s outline when it becomes another shape, its opacity kept', () => {
+    const hexagon = {
+      key: '#1',
+      fields: brick({ look: packLook({ ...DEFAULT_LOOK, points: 2, opacity: 2 }) }),
+    };
+
+    const [change] = inspectorEdits([hexagon], 'shape', SHAPE_ELLIPSE, measure);
+
+    expect(change?.op === 'update' && change.fields).toMatchObject({
+      shape: SHAPE_ELLIPSE,
+      look: half,
+    });
+  });
+
+  it('shows the rectangles’ outline and the bodies’ common opacity', () => {
+    const pill = packLook({ ...DEFAULT_LOOK, corners: CORNERS_PILL });
+
+    expect(inspectorStateOf([brick({ look: pill }), brick({ look: pill | half })])).toMatchObject({
+      rectangles: true,
+      outline: pill,
+      opacity: 'mixed',
+    });
+    expect(inspectorStateOf([brick(), brick({ shape: SHAPE_NOTE })])).toMatchObject({
+      rectangles: false,
+      outline: 0,
+      opacity: 0,
+    });
+    expect(inspectorStateOf([brick(), brick({ shape: SHAPE_TEXT })])?.opacity).toBeUndefined();
   });
 });
 

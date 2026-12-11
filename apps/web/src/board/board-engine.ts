@@ -83,7 +83,9 @@ import {
   duplicatePairs,
   inspectorEdits,
   isLayoutProperty,
+  isLookProperty,
   layoutEdits,
+  lookEdits,
   type InspectorProperty,
   type Picked,
 } from './inspector-edits.js';
@@ -932,6 +934,19 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     // past a layout's bound
     if (isLayoutProperty(property)) {
       const changes = layoutEdits(picked(), property, Number(value));
+
+      if (changes.length > 0) {
+        refusing(() => {
+          history.apply(changes);
+        });
+      }
+
+      return;
+    }
+
+    // A brick's look (docs/specs/shape-settings.md, item 8): those that take it
+    if (isLookProperty(property)) {
+      const changes = lookEdits(picked(), property, Number(value));
 
       if (changes.length > 0) {
         refusing(() => {

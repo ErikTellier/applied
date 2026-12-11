@@ -348,6 +348,9 @@ pub struct Bricks {
     /// A frame's layout, packed (layout.rs, docs/specs/container-layout.md), 0 for none and for any
     /// other shape.
     pub layout: Vec<u32>,
+    /// Its look, packed (look.rs, docs/specs/shape-settings.md): a rectangle's corners, slant and
+    /// points, a filled shape's fill opacity; 0 for today's look.
+    pub look: Vec<u16>,
 }
 
 impl Bricks {
@@ -380,6 +383,7 @@ impl Bricks {
             inside: Vec::with_capacity(count),
             inside_scale: Vec::with_capacity(count),
             layout: Vec::with_capacity(count),
+            look: Vec::with_capacity(count),
         }
     }
 
@@ -425,6 +429,7 @@ impl Bricks {
         self.inside.push(brick.inside);
         self.inside_scale.push(brick.inside_scale);
         self.layout.push(brick.layout);
+        self.look.push(brick.look);
     }
 
     /// subset_shapes
@@ -466,6 +471,7 @@ impl Bricks {
             picked.inside.push(self.inside[i]);
             picked.inside_scale.push(self.inside_scale[i]);
             picked.layout.push(self.layout[i]);
+            picked.look.push(self.look[i]);
         }
 
         picked
@@ -503,6 +509,7 @@ impl Bricks {
             picked.inside.push(self.inside[i]);
             picked.inside_scale.push(self.inside_scale[i]);
             picked.layout.push(self.layout[i]);
+            picked.look.push(self.look[i]);
         }
 
         picked
@@ -538,6 +545,7 @@ pub struct Brick {
     pub inside: u32,
     pub inside_scale: f32,
     pub layout: u32,
+    pub look: u16,
 }
 
 impl Default for Brick {
@@ -566,6 +574,7 @@ impl Default for Brick {
             inside: 0,
             inside_scale: 1.0,
             layout: 0,
+            look: 0,
         }
     }
 }

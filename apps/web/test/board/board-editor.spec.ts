@@ -263,9 +263,9 @@ describe('BoardEditor', () => {
     expect(() => {
       editor.apply([
         { op: 'create', ref: 'a', brick: BAKED },
-        { op: 'update', id: 'a', fields: { width: 10 } },
+        { op: 'update', id: 'a', fields: { width: 7 } },
       ]);
-    }).toThrow(/side under 16 is for a stroke alone/);
+    }).toThrow(/8 a side at least/);
     expect(() => {
       editor.apply([{ op: 'update', id: 77, fields: { x: 1 } }]);
     }).toThrow(/no brick 77/);

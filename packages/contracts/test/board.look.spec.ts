@@ -1,0 +1,156 @@
+// A brick's look (docs/specs/shape-settings.md): its packing and checks, and the outline of a
+// rectangle with corners, a slant and points: what it holds, and where an arrow's end meets it.
+import { SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_RECTANGLE, SHAPE_TEXT } from '../src/board.brick.js';
+import {
+  anchorOn,
+  CORNERS_PILL,
+  CORNERS_SQUARE,
+  DEFAULT_LOOK,
+  hasOutline,
+  holdsLook,
+  isLook,
+  lookDistance,
+  lookRule,
+  MAX_LOOK,
+  opacityOf,
+  outline,
+  packLook,
+  unpackLook,
+  type Look,
+} from '../src/board.look.js';
+
+const look = (fields: Partial<Look>): number => packLook({ ...DEFAULT_LOOK, ...fields });
+const box = { x: 100, y: 200, width: 200, height: 100 };
+
+describe('the packed look', () => {
+  it('reads back what it packs, and holds every look in 9 bits', () => {
+    for (let corners = 0; corners < 4; corners += 1) {
+      for (let slant = 0; slant < 5; slant += 1) {
+        for (let points = 0; points < 4; points += 1) {
+          for (let opacity = 0; opacity < 4; opacity += 1) {
+            const fields = { corners, slant, points, opacity };
+            const packed = packLook(fields);
+            expect(unpackLook(packed)).toEqual(fields);
+            expect(isLook(packed)).toBe(true);
+            expect(packed).toBeLessThanOrEqual(MAX_LOOK);
+          }
+        }
+      }
+    }
+  });
+
+  it('refuses a slant out of range, a value past 9 bits and what is not an integer', () => {
+    expect(isLook(5 << 2)).toBe(false);
+    expect(isLook(MAX_LOOK + 1)).toBe(false);
+    expect(isLook(1.5)).toBe(false);
+    expect(isLook(-1)).toBe(false);
+  });
+
+  it('keeps corners, a slant and points to rectangles, and an opacity to filled shapes', () => {
+    expect(lookRule(SHAPE_RECTANGLE, look({ corners: CORNERS_PILL, slant: 1, points: 2 }))).toBe(
+      undefined,
+    );
+    expect(lookRule(SHAPE_ELLIPSE, look({ corners: CORNERS_PILL }))).toBeDefined();
+    expect(lookRule(SHAPE_ELLIPSE, look({ opacity: 2 }))).toBe(undefined);
+    expect(lookRule(SHAPE_DIAMOND, look({ opacity: 3 }))).toBe(undefined);
+    expect(lookRule(SHAPE_TEXT, look({ opacity: 1 }))).toBeDefined();
+    expect(hasOutline(look({ opacity: 2 }))).toBe(false);
+    expect(hasOutline(look({ slant: 1 }))).toBe(true);
+    expect(opacityOf(look({ opacity: 2 }))).toBe(0.5);
+  });
+});
+
+describe('outline', () => {
+  it('keeps a plain rectangle in its box, its corners at 8', () => {
+    const shape = outline(box, 0);
+    expect(shape.points).toEqual([
+      { x: 100, y: 200 },
+      { x: 300, y: 200 },
+      { x: 300, y: 300 },
+      { x: 100, y: 300 },
+    ]);
+    expect(shape.radius).toBe(8);
+    expect(holdsLook(box, 0, { x: 101, y: 201 })).toBe(false);
+    expect(holdsLook(box, look({ corners: CORNERS_SQUARE }), { x: 101, y: 201 })).toBe(true);
+  });
+
+  it('rounds a pill by half its height', () => {
+    const pill = look({ corners: CORNERS_PILL });
+    expect(outline(box, pill).radius).toBe(50);
+    expect(holdsLook(box, pill, { x: 110, y: 210 })).toBe(false);
+    expect(holdsLook(box, pill, { x: 101, y: 250 })).toBe(true);
+    expect(lookDistance(box, pill, { x: 200, y: 250 })).toBeCloseTo(-50);
+  });
+
+  it('slants the top right by 15 % of the height and the bottom left, both ways', () => {
+    const right = outline(box, look({ slant: 1, corners: CORNERS_SQUARE })).points;
+    expect(right[0]).toEqual({ x: 115, y: 200 });
+    expect(right[3]).toEqual({ x: 100, y: 300 });
+    expect(right[2]).toEqual({ x: 285, y: 300 });
+    const left = outline(box, look({ slant: 3, corners: CORNERS_SQUARE })).points;
+    expect(left[0]).toEqual({ x: 100, y: 200 });
+    expect(left[3]).toEqual({ x: 115, y: 300 });
+    // Beside the slant: out of a parallelogram leaning right, in one leaning left
+    expect(holdsLook(box, look({ slant: 1 }), { x: 104, y: 210 })).toBe(false);
+    expect(holdsLook(box, look({ slant: 3, corners: CORNERS_SQUARE }), { x: 104, y: 210 })).toBe(
+      true,
+    );
+  });
+
+  it('points a hexagon 25 % of its height deep, and takes a slant with it', () => {
+    const hexagon = outline(box, look({ points: 2, corners: CORNERS_SQUARE })).points;
+    expect(hexagon).toHaveLength(6);
+    expect(hexagon[5]).toEqual({ x: 100, y: 250 });
+    expect(hexagon[0]).toEqual({ x: 125, y: 200 });
+    const both = outline(box, look({ points: 2, slant: 2 }));
+    expect(both.points).toHaveLength(6);
+    expect(both.inner).toHaveLength(6);
+  });
+
+  it('holds a dot of 8 units round', () => {
+    const dot = { x: 0, y: 0, width: 8, height: 8 };
+    const pill = look({ corners: CORNERS_PILL });
+    expect(outline(dot, pill).radius).toBe(4);
+    expect(holdsLook(dot, pill, { x: 4, y: 4 })).toBe(true);
+    expect(holdsLook(dot, pill, { x: 0.5, y: 0.5 })).toBe(false);
+  });
+
+  it('keeps a hexagon whose top is all point', () => {
+    const narrow = { x: 0, y: 0, width: 60, height: 100 };
+    const shape = outline(narrow, look({ points: 3 }));
+    expect(shape.inner).toHaveLength(6);
+    expect(holdsLook(narrow, look({ points: 3 }), { x: 30, y: 50 })).toBe(true);
+  });
+});
+
+describe('anchorOn', () => {
+  it('holds no point far from a slanted pill whose inside is a segment', () => {
+    const box = { x: -500.5, y: 30.25, width: 1800, height: 48 };
+    const look = packLook({ ...DEFAULT_LOOK, corners: CORNERS_PILL, slant: 1 });
+
+    expect(holdsLook(box, look, { x: -2000, y: 54.25 })).toBe(false);
+    expect(lookDistance(box, look, { x: -510.5, y: 54.25 })).toBeGreaterThan(0);
+    expect(holdsLook(box, look, { x: 400, y: 54.25 })).toBe(true);
+  });
+
+  it('leaves a plain side where it is', () => {
+    expect(anchorOn(box, look({ corners: CORNERS_SQUARE }), 3, 0.5)).toEqual({ x: 100, y: 250 });
+  });
+
+  it('puts a hexagon’s left anchor on its point, and its top one on its top', () => {
+    const hexagon = look({ points: 2, corners: CORNERS_SQUARE });
+    const left = anchorOn(box, hexagon, 3, 0.5);
+    expect(left.x).toBeCloseTo(100, 3);
+    const lower = anchorOn(box, hexagon, 3, 0.75);
+    expect(lower.x).toBeCloseTo(112.5, 3);
+    expect(anchorOn(box, hexagon, 0, 0.5)).toEqual({ x: 200, y: 200 });
+  });
+
+  it('moves a side’s anchor onto a parallelogram’s slant and a pill’s curve', () => {
+    const slanted = anchorOn(box, look({ slant: 2, corners: CORNERS_SQUARE }), 3, 0.5);
+    expect(slanted.x).toBeCloseTo(115, 3);
+    expect(slanted.y).toBe(250);
+    const pill = anchorOn(box, look({ corners: CORNERS_PILL }), 3, 0.1);
+    expect(pill.x).toBeCloseTo(150 - Math.sqrt(50 * 50 - 40 * 40), 3);
+  });
+});

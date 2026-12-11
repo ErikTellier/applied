@@ -24,6 +24,15 @@ import {
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
+import {
+  CORNERS_PILL,
+  DEFAULT_LOOK,
+  lookRule,
+  NO_LOOK,
+  packLook,
+  unpackLook,
+  type Look,
+} from '@applied/contracts/look';
 import { extentAt } from './insides.js';
 import { toBase64, withLook } from '@applied/contracts/stroke';
 import { arrowCopies, copiedArrows, type PickedArrow } from './arrow-copies.js';
@@ -71,6 +80,7 @@ const FOR_STROKES: readonly BrickProperty[] = ['color', 'strokeWidth', 'strokeKi
 export type InspectorProperty =
   | BrickProperty
   | LayoutProperty
+  | LookProperty
   | 'arrowWidth'
   | 'arrowDashed'
   | 'startHead'
@@ -80,6 +90,97 @@ export type InspectorProperty =
   | 'autoRoute'
   | 'arrowTextSize'
   | 'follows';
+
+/** A brick's look settings the inspector sets (docs/specs/shape-settings.md, item 8): a
+ * rectangle's corners, slant and points, a body's fill opacity, each an index in its row; a preset
+ * (an index in LOOK_PRESETS) sets the four at once. */
+export type LookProperty =
+  'lookCorners' | 'lookSlant' | 'lookPoints' | 'lookOpacity' | 'lookPreset';
+
+const LOOK_FIELDS: Record<Exclude<LookProperty, 'lookPreset'>, keyof Look> = {
+  lookCorners: 'corners',
+  lookSlant: 'slant',
+  lookPoints: 'points',
+  lookOpacity: 'opacity',
+};
+
+/** A look preset: its name, and the four settings it sets. */
+export interface LookPreset {
+  name: string;
+  look: Look;
+}
+
+/** The presets (docs/specs/shape-settings.md, item 8), in the inspector's order. */
+export const LOOK_PRESETS: readonly LookPreset[] = [
+  { name: 'Process', look: DEFAULT_LOOK },
+  { name: 'Terminal', look: { ...DEFAULT_LOOK, corners: CORNERS_PILL } },
+  { name: 'Input / output', look: { ...DEFAULT_LOOK, slant: 1 } },
+  { name: 'Preparation', look: { ...DEFAULT_LOOK, points: 2 } },
+  { name: 'Dot', look: { ...DEFAULT_LOOK, corners: CORNERS_PILL } },
+];
+
+/** The Dot preset's index, and the side it brings its brick to about its centre. */
+export const DOT_PRESET = 4;
+export const DOT_SIDE = 16;
+
+/**
+ * isLookProperty
+ *
+ * Args:    property: one the inspector sets
+ * Returns: whether it is a brick's look setting
+ */
+export function isLookProperty(property: InspectorProperty): property is LookProperty {
+  return property in LOOK_FIELDS || property === 'lookPreset';
+}
+
+/**
+ * lookEdits
+ *
+ * Args:    bricks: the bricks selected; property: a look setting; value: its index
+ * Returns: one `update` per brick whose look changes and takes that setting (lookRule: the
+ *          outline on a rectangle alone, the opacity on a body); the Dot preset also brings its
+ *          brick to DOT_SIDE a side about its centre, so it reads as a dot
+ */
+export function lookEdits(
+  bricks: readonly Picked[],
+  property: LookProperty,
+  value: number,
+): BrickEdit[] {
+  const changes: BrickEdit[] = [];
+
+  for (const { key, fields } of bricks) {
+    const now = fields.look ?? NO_LOOK;
+    const next =
+      property === 'lookPreset'
+        ? (LOOK_PRESETS[value]?.look ?? unpackLook(now))
+        : { ...unpackLook(now), [LOOK_FIELDS[property]]: value };
+    const packed = packLook(next);
+
+    if (lookRule(fields.shape, packed) !== undefined) {
+      continue;
+    }
+
+    const change: Partial<BrickFields> = packed === now ? {} : { look: packed };
+
+    if (property === 'lookPreset' && value === DOT_PRESET) {
+      const cx = fields.x + fields.width / 2;
+      const cy = fields.y + fields.height / 2;
+
+      if (fields.width !== DOT_SIDE || fields.height !== DOT_SIDE) {
+        change.x = Math.round(cx - DOT_SIDE / 2);
+        change.y = Math.round(cy - DOT_SIDE / 2);
+        change.width = DOT_SIDE;
+        change.height = DOT_SIDE;
+      }
+    }
+
+    if (Object.keys(change).length > 0) {
+      changes.push({ op: 'update', id: target(key), fields: change });
+    }
+  }
+
+  return changes;
+}
 
 /** A frame's layout settings the inspector sets (docs/specs/container-layout.md, item 9): the
  * mode, and the indexes of the gap, the padding and the children's alignment; the columns, 2 to 12. */
@@ -327,6 +428,16 @@ export function inspectorEdits(
     }
 
     const change: Partial<BrickFields> = { [property]: value };
+
+    // A rectangle's outline goes when it becomes another shape, its opacity stays
+    // (docs/specs/shape-settings.md)
+    if (property === 'shape' && typeof value === 'number' && (fields.look ?? NO_LOOK) !== NO_LOOK) {
+      const look = packLook({ ...DEFAULT_LOOK, opacity: unpackLook(fields.look ?? 0).opacity });
+
+      if (lookRule(value, look) === undefined && look !== fields.look) {
+        change.look = look;
+      }
+    }
 
     // A free text hugs its text at its new size, smaller as well as larger
     if (free && property === 'textSize' && typeof value === 'number' && measure) {

@@ -5,6 +5,7 @@ import {
   allocateBricks,
   type Bricks,
   insideOrigin,
+  SHAPE_ELLIPSE,
   SHAPE_FRAME,
   SHAPE_IMAGE,
   SHAPE_TEXT,
@@ -17,6 +18,7 @@ import {
   CHUNK_SIZE,
   CHUNK_STEP,
   CHUNK_VERSION,
+  CHUNK_VERSION_BEFORE_LOOKS,
   chunkBricks,
   chunkGroups,
   chunkImageHash,
@@ -33,6 +35,7 @@ import {
   styleParts,
 } from '../src/board.chunk.js';
 import { DEFAULT_LAYOUT, LAYOUT_GRID, packLayout, unpackLayout } from '../src/board.layout.js';
+import { CORNERS_PILL, DEFAULT_LOOK, packLook } from '../src/board.look.js';
 
 // A chunk encoded with ids 1, 2, 3… in its order
 const encode = (cx: number, cy: number, bricks: Bricks): ArrayBuffer =>
@@ -43,16 +46,20 @@ const encode = (cx: number, cy: number, bricks: Bricks): ArrayBuffer =>
     Array.from(bricks.x, (_, i) => i + 1),
   );
 
-// A chunk of version 16 without a layout cut back to version 15: the count of no layout taken off
-const beforeLayouts = (buffer: ArrayBuffer): ArrayBuffer => buffer.slice(0, buffer.byteLength - 4);
+// A chunk of version 17 without a look cut back to version 16: the count of no look taken off
+const beforeLooks = (buffer: ArrayBuffer): ArrayBuffer => buffer.slice(0, buffer.byteLength - 4);
 
-// A chunk of version 16 without a layout nor an inside cut back to version 14: its layouts, then
-// its insides (the image indexes' padding to 4 bytes, the count of none) taken off
+// A chunk of version 17 without a look nor a layout cut back to version 15: the counts of no look
+// and no layout taken off
+const beforeLayouts = (buffer: ArrayBuffer): ArrayBuffer => buffer.slice(0, buffer.byteLength - 8);
+
+// A chunk of version 17 without a look, a layout nor an inside cut back to version 14: its looks
+// and layouts, then its insides (the image indexes' padding to 4 bytes, the count of none) taken off
 const beforeInsides = (buffer: ArrayBuffer, count: number): ArrayBuffer =>
-  beforeLayouts(buffer).slice(0, buffer.byteLength - 4 - (count % 2) * 2 - 4);
+  buffer.slice(0, buffer.byteLength - 8 - (count % 2) * 2 - 4);
 
-// A chunk of version 16 without an image, an inside nor a layout cut back to version 13: its
-// layouts, its insides, then
+// A chunk of version 17 without an image, an inside, a layout nor a look cut back to version 13:
+// its looks, layouts, insides, then
 // its image table (the angles' padding to 4 bytes, no image, an index a brick) taken off
 const beforeImages = (buffer: ArrayBuffer, count: number): ArrayBuffer => {
   const v14 = beforeInsides(buffer, count);
@@ -200,10 +207,10 @@ describe('chunk codec', () => {
     // 'ab' is 2 bytes, 'été' 5; the offsets hold one more than the bricks; the points' offsets
     // start on the next multiple of 4, three of them for no point; then the two orders, the
     // groups' three offsets for no group, the two angles, then no image and the two indexes, then
-    // no inside, then no layout
+    // no inside, then no layout, then no look
     const textsEnd = CHUNK_HEADER_BYTES + 2 * CHUNK_BRICK_BYTES + 4 + 7;
     expect(buffer.byteLength).toBe(
-      Math.ceil(textsEnd / 4) * 4 + 3 * 4 + 2 * 4 + 3 * 4 + 2 * 2 + 4 + 2 * 2 + 4 + 4,
+      Math.ceil(textsEnd / 4) * 4 + 3 * 4 + 2 * 4 + 3 * 4 + 2 * 2 + 4 + 2 * 2 + 4 + 4 + 4,
     );
     expect([chunk.cx, chunk.cy, chunk.count]).toEqual([4, -1, 2]);
     expect(Array.from(chunk.textOffsets)).toEqual([0, 2, 7]);
@@ -380,7 +387,7 @@ describe('chunk codec', () => {
           header.setUint32(CHUNK_HEADER_BYTES + 12 + 4, 9, true);
         }),
       ),
-    ).toThrow(/lacks its (points|groups|images|insides)/);
+    ).toThrow(/lacks its (points|groups|images|insides|layouts|looks)/);
     expect(() =>
       decodeChunk(
         corrupted((header) => {
@@ -388,7 +395,7 @@ describe('chunk codec', () => {
           header.setUint32(CHUNK_HEADER_BYTES + CHUNK_BRICK_BYTES + 4 + 4 + 4, 1, true);
         }),
       ),
-    ).toThrow(/holds [0-9]+ bytes|lacks its (groups|images|insides)/);
+    ).toThrow(/holds [0-9]+ bytes|lacks its (groups|images|insides|layouts|looks)/);
   });
 });
 
@@ -481,6 +488,44 @@ describe('layouts', () => {
   });
 });
 
+describe('looks', () => {
+  it("keeps a brick's look, pads the looks to 4 bytes, and reads a chunk of version 16 with none", () => {
+    const bricks = bricksOf([ONE, ONE, ONE]);
+    const pill = packLook({ ...DEFAULT_LOOK, corners: CORNERS_PILL, slant: 2, points: 3 });
+    const seen = packLook({ ...DEFAULT_LOOK, opacity: 2 });
+    bricks.look[0] = pill;
+    bricks.shape[2] = SHAPE_ELLIPSE;
+    bricks.look[2] = seen;
+    const buffer = encode(0, 0, bricks);
+    const chunk = decodeChunk(buffer);
+
+    expect(buffer.byteLength % 4).toBe(0);
+    expect(Array.from(chunk.looks.index)).toEqual([0, 2]);
+    expect(Array.from(chunk.looks.look)).toEqual([pill, seen]);
+    expect(Array.from(chunkBricks(chunk).look)).toEqual([pill, 0, seen]);
+
+    // One look: its six bytes padded by two
+    const one = bricksOf([ONE]);
+    one.look[0] = pill;
+    const odd = encode(0, 0, one);
+    expect(odd.byteLength - encode(0, 0, bricksOf([ONE])).byteLength).toBe(8);
+    expect(Array.from(chunkBricks(decodeChunk(odd)).look)).toEqual([pill]);
+
+    // Version 16 ends with its layouts
+    const v16 = beforeLooks(encode(0, 0, bricksOf([ONE, ONE])));
+    new DataView(v16).setUint32(4, CHUNK_VERSION_BEFORE_LOOKS, true);
+    expect(decodeChunk(v16).looks.index.length).toBe(0);
+    expect(Array.from(chunkBricks(decodeChunk(v16)).look)).toEqual([0, 0]);
+
+    // A look a shape cannot have, or out of its ranges
+    bricks.look[2] = pill;
+    expect(() => encode(0, 0, bricks)).toThrow(/no such look/);
+    bricks.look[2] = 0;
+    bricks.look[1] = 5 << 2;
+    expect(() => encode(0, 0, bricks)).toThrow(/no such look/);
+  });
+});
+
 describe('lettering', () => {
   it('packs the text size, the alignment, the free-text and the frame flags in one byte', () => {
     for (const parts of [
@@ -538,7 +583,7 @@ describe('lettering', () => {
     new DataView(buffer).setUint32(4, 7, true);
     const back = chunkBricks(decodeChunk(buffer));
 
-    expect(CHUNK_VERSION).toBe(16);
+    expect(CHUNK_VERSION).toBe(17);
     expect(Array.from(back.shape)).toEqual([SHAPE_TEXT]);
     expect(Array.from(back.textSize)).toEqual([6]);
     expect(Array.from(back.align)).toEqual([1]);

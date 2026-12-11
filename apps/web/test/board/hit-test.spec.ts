@@ -9,7 +9,8 @@ import { SHAPE_STROKE } from '@applied/contracts/brick';
 import { STROKE_MEDIUM, STROKE_PEN, toBase64 } from '@applied/contracts/stroke';
 import { brickAt, bricksWithin, MAX_SELECTED } from '../../src/board/hit-test.js';
 import { keepStroke } from '../../src/board/stroke-shape.js';
-import { FILL_OFFSET, INSTANCE_BYTES } from '../../src/board/gpu-layout.js';
+import { FILL_OFFSET, INSTANCE_BYTES, LOOK_OFFSET } from '../../src/board/gpu-layout.js';
+import { DEFAULT_LOOK, packLook } from '@applied/contracts/look';
 import { keyOf, LiveLayer, type BakedChunk } from '../../src/board/live-layer.js';
 
 // A chunk at (cx, cy) whose bricks are given as [id, x, y, width, height, shape] from its origin
@@ -185,6 +186,38 @@ describe('brickAt', () => {
     layer.put('e', undefined, { ...fields(1_000, 1_000, 200, 100), shape: SHAPE_ELLIPSE }, 5);
     expect(brickAt(layer, 1_005, 1_005)).toBeUndefined();
     expect(brickAt(layer, 1_100, 1_050)?.key).toBe('e');
+  });
+});
+
+describe('brickAt, looks (docs/specs/shape-settings.md)', () => {
+  it('meets a hexagon inside its outline only, a baked one and a live one', () => {
+    const hexagon = packLook({ ...DEFAULT_LOOK, points: 3 });
+    const baked = chunk(0, 0, 0, [[1, 100, 100, 200, 100]]);
+    new Uint16Array(baked.instances)[LOOK_OFFSET / 2] = hexagon;
+    const layer = new LiveLayer();
+    layer.addChunk(baked);
+
+    // Its left end is a point half its height deep, its tip rounded by the default radius: beside
+    // the point, nothing
+    expect(brickAt(layer, 104, 104)).toBeUndefined();
+    expect(brickAt(layer, 106, 150)?.key).toBe(keyOf(1));
+    expect(brickAt(layer, 200, 150)?.key).toBe(keyOf(1));
+
+    layer.put('h', undefined, { ...fields(1_000, 1_000, 200, 100), look: hexagon }, 5);
+    expect(brickAt(layer, 1_004, 1_004)).toBeUndefined();
+    expect(brickAt(layer, 1_100, 1_050)?.key).toBe('h');
+  });
+
+  it('meets a brick under 12 pixels on the screen within 6 pixels of its centre', () => {
+    const layer = new LiveLayer();
+    layer.put('dot', undefined, fields(100, 100, 8, 8), 5);
+
+    // At zoom 1 the dot is 8 pixels: a press 5 pixels right of its edge, 9 from its centre, misses;
+    // one 6 from its centre meets it
+    expect(brickAt(layer, 113, 104, { band: 0, scale: 1 })).toBeUndefined();
+    expect(brickAt(layer, 110, 104, { band: 0, scale: 1 })?.key).toBe('dot');
+    // At zoom 4 it is 32 pixels: its box alone
+    expect(brickAt(layer, 109, 104, { band: 0, scale: 4 })).toBeUndefined();
   });
 });
 

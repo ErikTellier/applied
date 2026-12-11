@@ -40,6 +40,7 @@ import {
   BENCH_ARROWS,
   BENCH_ICONS,
   BENCH_IMAGES,
+  BENCH_LOOKS,
   BENCH_STROKES,
   seedBoard,
   type Stand,
@@ -74,6 +75,8 @@ const BENCH_STROKE_COUNT = 100_000;
 const BENCH_IMAGE_COUNT = 10_000;
 // The icons among the million (docs/specs/icon-library.md), and the search typed in the library
 const BENCH_ICON_COUNT = 10_000;
+// The bricks given a look on the looks' board, one in four (docs/specs/shape-settings.md)
+const BENCH_LOOK_COUNT = 250_000;
 const ICON_QUERY = 'database';
 const TEXTURE_BUDGET_BYTES = 256 * 1024 * 1024;
 const DRAWN_POINTS = 600;
@@ -192,6 +195,7 @@ async function ensureBoard(
   strokes = 0,
   images = 0,
   icons = 0,
+  looks = 0,
 ): Promise<void> {
   const response = await fetch(`${on.apiUrl}/v1/board`);
   // A board the API cannot describe (baked by an older seed) is seeded again too
@@ -210,9 +214,10 @@ async function ensureBoard(
     !(await currentFormat(on, board)) ||
     (arrows > 0 && !(await currentArrows(on, board))) ||
     (images > 0 && (await imagesOf(on)) !== images) ||
-    (icons > 0 && (await shapesOf(on, 8)) !== icons)
+    (icons > 0 && (await shapesOf(on, 8)) !== icons) ||
+    (looks > 0 && (await looksOf(on)) !== looks)
   ) {
-    seedBoard(count, on, arrows, strokes, images, icons);
+    seedBoard(count, on, arrows, strokes, images, icons, looks);
   }
 }
 
@@ -221,6 +226,16 @@ async function shapesOf(on: Stand, shape: number): Promise<number> {
   const [row] = await query<{ count: number }>(
     'SELECT count(*) AS count FROM brick WHERE shape = ?1',
     [shape],
+    on.database,
+  );
+  return row?.count ?? 0;
+}
+
+// The bricks with a look on the stand's board (docs/specs/shape-settings.md)
+async function looksOf(on: Stand): Promise<number> {
+  const [row] = await query<{ count: number }>(
+    'SELECT count(*) AS count FROM brick WHERE look != 0',
+    [],
     on.database,
   );
   return row?.count ?? 0;
@@ -4156,4 +4171,30 @@ test('icon-library.md: panning and zooming over 10 000 icons among 1 000 000; th
   );
   await expect(page.getByRole('button', { name: 'database', exact: true })).toBeVisible();
   expect.soft(longest).toBeLessThanOrEqual(MEDIAN_MAX_MS * 2);
+});
+
+test('shape-settings.md: panning and zooming over 1 000 000 bricks, one in four with a look', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_LOOKS, 1_000_000, 0, 0, 0, 0, BENCH_LOOK_COUNT);
+  await warmUp(page, BENCH_LOOKS);
+
+  // About 3 000 bricks on screen, some 750 of them pills, parallelograms, hexagons or seen
+  // through: their outlines worked out by the vertex shader, then the zoom out and in over them
+  const panned = await play(page, -Math.round(ZOOM_TEN_TIMES_PX * 1.25), false, 0);
+  record(
+    testInfo,
+    'looks: panning, about 3 000 on screen, one in four with a look',
+    describeFrames(panned),
+    framesOf('looks-pan', panned),
+  );
+  expectSmooth(panned);
+  const zoomed = await play(page, 0);
+  record(
+    testInfo,
+    'looks: zooming out and in over them',
+    describeFrames(zoomed),
+    framesOf('looks-zoom', zoomed),
+  );
+  expectSmooth(zoomed);
 });

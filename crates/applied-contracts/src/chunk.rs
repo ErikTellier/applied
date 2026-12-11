@@ -24,7 +24,10 @@
 // after the other. The bricks' corners are float64 here, so a brick of an inside's region, past
 // 2^30, comes back to its exact 1/32 step. From version 16 (docs/specs/container-layout.md) the
 // insides are followed by the frames' layouts: their count (u32), the index in the chunk of each
-// frame that has one (u32), then its layout, packed (u32, layout.rs).
+// frame that has one (u32), then its layout, packed (u32, layout.rs). From version 17
+// (docs/specs/shape-settings.md) the layouts are followed by the bricks' looks: their count (u32),
+// the index in the chunk of each brick whose look is not 0 (u32), then its look, packed (u16,
+// look.rs), then zero or two bytes so the chunk ends on a multiple of 4.
 
 use crate::brick::{
     BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks, MAX_ALIGN, MAX_BRICK_SIDE, MAX_INSIDE_ID,
@@ -33,13 +36,18 @@ use crate::brick::{
     is_image_hash,
 };
 use crate::layout::{NO_LAYOUT, is_layout};
+use crate::look::{NO_LOOK, is_look, look_rule};
 use crate::numbers::js_round;
 
 /// The first four bytes of a chunk.
 pub const CHUNK_MAGIC: &[u8; 4] = b"BRK1";
 
 /// The version of the format.
-pub const CHUNK_VERSION: u32 = 16;
+pub const CHUNK_VERSION: u32 = 17;
+
+/// The version before the looks (docs/specs/shape-settings.md): no looks after the layouts, read
+/// as bricks of today's look.
+pub const CHUNK_VERSION_BEFORE_LOOKS: u32 = 16;
 
 /// The version before the layouts (docs/specs/container-layout.md): no layouts after the insides,
 /// read as frames with none.
@@ -302,13 +310,29 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         layouts.push(i);
     }
 
+    // The bricks with a look, in the chunk's order (docs/specs/shape-settings.md)
+    let mut looks = Vec::new();
+
+    for (i, &look) in bricks.look.iter().enumerate() {
+        if look == NO_LOOK {
+            continue;
+        }
+
+        if !is_look(i64::from(look)) || look_rule(bricks.shape[i], look).is_some() {
+            return Err(ChunkError(format!("Brick {i}: no such look {look}.")));
+        }
+
+        looks.push(i);
+    }
+
     let table_at = (angles_at + count * 2).div_ceil(4) * 4;
     let hashes_at = table_at + 4;
     let averages_at = hashes_at + images.len() * 32;
     let indexes_at = averages_at + images.len() * 4;
     let insides_at = (indexes_at + count * 2).div_ceil(4) * 4;
     let layouts_at = insides_at + 4 + insides.len() * 12;
-    let mut out = vec![0u8; layouts_at + 4 + layouts.len() * 8];
+    let looks_at = layouts_at + 4 + layouts.len() * 8;
+    let mut out = vec![0u8; looks_end(looks_at, looks.len())];
     out[0..4].copy_from_slice(CHUNK_MAGIC);
     out[4..8].copy_from_slice(&CHUNK_VERSION.to_le_bytes());
     out[8..12].copy_from_slice(&(count as u32).to_le_bytes());
@@ -476,6 +500,15 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         put_u32(&mut out, layouts_at + 4 + (n + k) * 4, bricks.layout[i]);
     }
 
+    put_u32(&mut out, looks_at, looks.len() as u32);
+    let n = looks.len();
+
+    for (k, &i) in looks.iter().enumerate() {
+        put_u32(&mut out, looks_at + 4 + k * 4, i as u32);
+        out[looks_at + 4 + n * 4 + k * 2..looks_at + 4 + n * 4 + k * 2 + 2]
+            .copy_from_slice(&bricks.look[i].to_le_bytes());
+    }
+
     Ok(out)
 }
 
@@ -501,7 +534,8 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
 
     let version = get_u32(bytes, 4);
 
-    let layouted = version == CHUNK_VERSION;
+    let looked = version == CHUNK_VERSION;
+    let layouted = looked || version == CHUNK_VERSION_BEFORE_LOOKS;
     let insided = layouted || version == CHUNK_VERSION_BEFORE_LAYOUTS;
     let imaged = insided || version == CHUNK_VERSION_BEFORE_INSIDES;
     let angled =
@@ -612,6 +646,21 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
     };
     let length = if layouted {
         layouts_at + 4 + layouts * 8
+    } else {
+        length
+    };
+    let looks_at = length;
+    let looks = if looked {
+        if bytes.len() < looks_at + 4 {
+            return Err(ChunkError("A chunk without its looks.".into()));
+        }
+
+        get_u32(bytes, looks_at) as usize
+    } else {
+        0
+    };
+    let length = if looked {
+        looks_end(looks_at, looks)
     } else {
         length
     };
@@ -745,6 +794,7 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         bricks.inside.push(0);
         bricks.inside_scale.push(1.0);
         bricks.layout.push(0);
+        bricks.look.push(0);
     }
 
     for k in 0..insides {
@@ -769,12 +819,28 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         bricks.layout[i] = get_u32(bytes, layouts_at + 4 + (layouts + k) * 4);
     }
 
+    for k in 0..looks {
+        let i = get_u32(bytes, looks_at + 4 + k * 4) as usize;
+
+        if i >= count {
+            return Err(ChunkError("A look beyond the chunk's bricks.".into()));
+        }
+
+        bricks.look[i] = get_u16(bytes, looks_at + 4 + looks * 4 + k * 2);
+    }
+
     Ok(DecodedChunk {
         cx,
         cy,
         ids,
         bricks,
     })
+}
+
+// Where a chunk of version 17 ends: its looks' count, their indexes (u32), their looks (u16), then
+// two bytes when the looks are odd in number, so the chunk ends on a multiple of 4
+fn looks_end(looks_at: usize, looks: usize) -> usize {
+    (looks_at + 4 + looks * 6).div_ceil(4) * 4
 }
 
 // A coordinate in steps from the chunk's origin, rounded; an error when outside the chunk; one
@@ -850,6 +916,7 @@ mod tests {
             inside: 0,
             inside_scale: 1.0,
             layout: 0,
+            look: 0,
         });
         bricks.push(&Brick {
             x: 32767.5,
@@ -875,6 +942,7 @@ mod tests {
             inside: 0,
             inside_scale: 1.0,
             layout: 0,
+            look: 0,
         });
         bricks.push(&Brick {
             x: 5000.0,
@@ -949,10 +1017,21 @@ mod tests {
         let points_end = texts_end.div_ceil(4) * 4 + 4 * 4 + 14;
         // The orders, then the groups: four offsets and the first brick's two; the angles, two
         // bytes to the next multiple of 4, no image and the three indexes, two bytes to the next
-        // multiple of 4, no inside and no layout
+        // multiple of 4, no inside, no layout and no look
         assert_eq!(
             bytes.len(),
-            points_end.div_ceil(4) * 4 + 3 * 4 + 4 * 4 + 2 * 4 + 3 * 2 + 2 + 4 + 3 * 2 + 2 + 4 + 4
+            points_end.div_ceil(4) * 4
+                + 3 * 4
+                + 4 * 4
+                + 2 * 4
+                + 3 * 2
+                + 2
+                + 4
+                + 3 * 2
+                + 2
+                + 4
+                + 4
+                + 4
         );
         let chunk = decode_chunk(&bytes).unwrap();
         assert_eq!(chunk.ids, vec![11, 3, 10]);
@@ -1015,9 +1094,9 @@ mod tests {
         assert_eq!(back.inside_scale, vec![1.0, 1.0, 1.0, 0.125]);
 
         // Version 14 ends with its image indexes: three of them, two bytes of padding, no inside,
-        // no layout
+        // no layout, no look
         let mut v14 = encode_chunk(0, 0, &two(), &[11, 3, 10]).unwrap();
-        v14.truncate(v14.len() - 4 - 2 - 4);
+        v14.truncate(v14.len() - 4 - 4 - 2 - 4);
         v14[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_INSIDES.to_le_bytes());
         assert_eq!(decode_chunk(&v14).unwrap().bricks, two());
 
@@ -1073,9 +1152,9 @@ mod tests {
         assert_eq!(back.inside, vec![0, 0, 0, 0, 7]);
         assert_eq!(back, bricks);
 
-        // Version 15 ends with its insides
+        // Version 15 ends with its insides: no layout, no look
         let mut v15 = encode_chunk(0, 0, &two(), &[11, 3, 10]).unwrap();
-        v15.truncate(v15.len() - 4);
+        v15.truncate(v15.len() - 8);
         v15[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_LAYOUTS.to_le_bytes());
         assert_eq!(decode_chunk(&v15).unwrap().bricks, two());
 
@@ -1086,6 +1165,63 @@ mod tests {
         wrong = bricks;
         wrong.layout[3] = 1 | (5 << 2);
         assert!(encode_chunk(0, 0, &wrong, &[11, 3, 10, 12, 13]).is_err());
+    }
+
+    #[test]
+    fn keeps_a_bricks_look_and_reads_version_16_with_none() {
+        use crate::look::{CORNERS_PILL, Look, pack_look};
+
+        let pill = pack_look(Look {
+            corners: CORNERS_PILL,
+            slant: 2,
+            points: 3,
+            opacity: 0,
+        });
+        let seen = pack_look(Look {
+            corners: 0,
+            slant: 0,
+            points: 0,
+            opacity: 2,
+        });
+        let mut bricks = two();
+        // The ellipse seen through
+        bricks.look[0] = seen;
+        bricks.push(&Brick {
+            x: 900.0,
+            y: 600.0,
+            width: 8.0,
+            height: 8.0,
+            order: 9,
+            look: pill,
+            ..Brick::default()
+        });
+        let bytes = encode_chunk(0, 0, &bricks, &[11, 3, 10, 12]).unwrap();
+        assert_eq!(bytes.len() % 4, 0);
+        let back = decode_chunk(&bytes).unwrap().bricks;
+        assert_eq!(back.look, vec![seen, 0, 0, pill]);
+        assert_eq!(back, bricks);
+
+        // One look: its six bytes padded by two
+        let mut one = two();
+        one.look[0] = seen;
+        let plain = encode_chunk(0, 0, &two(), &[11, 3, 10]).unwrap();
+        let odd = encode_chunk(0, 0, &one, &[11, 3, 10]).unwrap();
+        assert_eq!(odd.len() - plain.len(), 8);
+        assert_eq!(decode_chunk(&odd).unwrap().bricks, one);
+
+        // Version 16 ends with its layouts
+        let mut v16 = plain;
+        v16.truncate(v16.len() - 4);
+        v16[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_LOOKS.to_le_bytes());
+        assert_eq!(decode_chunk(&v16).unwrap().bricks, two());
+
+        // A look a shape cannot have, or out of its ranges
+        let mut wrong = bricks.clone();
+        wrong.look[0] = pill;
+        assert!(encode_chunk(0, 0, &wrong, &[11, 3, 10, 12]).is_err());
+        wrong = bricks;
+        wrong.look[3] = 5 << 2;
+        assert!(encode_chunk(0, 0, &wrong, &[11, 3, 10, 12]).is_err());
     }
 
     #[test]

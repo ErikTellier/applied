@@ -21,7 +21,7 @@ use applied_server::db::{DbError, migrate, open};
 use applied_server::gallery::{Gallery, forget_gallery, keep_gallery_current, seed_gallery};
 use applied_server::images::{decode_picture, keep_picture};
 use applied_server::seed::{
-    add_icons, add_images, add_strokes, generate_arrows, generate_bricks, seed_pictures,
+    add_icons, add_images, add_looks, add_strokes, generate_arrows, generate_bricks, seed_pictures,
     turn_bricks,
 };
 use applied_server::site::{ServerOptions, start};
@@ -180,6 +180,11 @@ fn seed(options: HashMap<String, String>) -> Result<(), DbError> {
         add_icons(
             &mut bricks,
             usize::try_from(number(&options, "icons", Some(0))?)?,
+        );
+        // Looks when asked for (docs/specs/shape-settings.md), among the boxes left
+        add_looks(
+            &mut bricks,
+            usize::try_from(number(&options, "looks", Some(0))?)?,
         );
         let summary = replace_bricks(&mut connection, &bricks, &arrows, &mut print_step)?;
         forget_gallery(&connection)?;

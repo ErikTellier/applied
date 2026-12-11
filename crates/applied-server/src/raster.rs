@@ -8,13 +8,19 @@
 // stroke (docs/specs/pencil.md) paints its line in its colour, a pixel wide at least; a
 // highlighter's, a tint of it. A turned brick (docs/specs/rotation.md) paints the pixels whose
 // centre, turned back about the brick's centre, lies in its shape; a turned stroke, its points
-// turned about its box's centre.
+// turned about its box's centre. A rectangle with corners, a slant or points
+// (docs/specs/shape-settings.md) paints the pixels whose centre lies in its outline (look.rs), and
+// a shape with a fill opacity blends its fill at it over what is under it.
 
 use applied_contracts::brick::{
     BRICK_COLORS, BRICK_FILLS, Bricks, FRAME_TITLE_GAP, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME,
-    SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of, turned_box,
+    SHAPE_ICON, SHAPE_IMAGE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of,
+    turned_box,
 };
 use applied_contracts::chunk::CELL_SIZE;
+use applied_contracts::look::{
+    LookBox, LookPoint, Outline, has_outline, opacity_of, outline, outline_distance,
+};
 use applied_contracts::numbers::js_round;
 use applied_contracts::stroke::{STROKE_HIGHLIGHTER, stroke_points};
 
@@ -91,10 +97,41 @@ pub fn paint_tile(bricks: &Bricks, origin_x: f64, origin_y: f64) -> Option<TileP
                     .copied()
                     .unwrap_or(BRICK_FILLS[0])
             };
+            // A rectangle's outline, in board units from the tile's origin, and the fill's opacity
+            // (docs/specs/shape-settings.md)
+            let look = bricks.look.get(i).copied().unwrap_or(0);
+            let drawn = (shape == SHAPE_RECTANGLE && has_outline(look)).then(|| {
+                outline(
+                    LookBox {
+                        x: bricks.x[i] - origin_x,
+                        y: bricks.y[i] - origin_y,
+                        width: f64::from(bricks.width[i]),
+                        height: f64::from(bricks.height[i]),
+                    },
+                    look,
+                )
+            });
+            let fill = Fill {
+                color,
+                opacity: opacity_of(look),
+            };
+
             if angle == 0.0 {
-                paint_shape(&mut pixels, (x, y, width, height), color, shape);
+                paint_shape(
+                    &mut pixels,
+                    (x, y, width, height),
+                    fill,
+                    shape,
+                    drawn.as_ref(),
+                );
             } else {
-                paint_turned(&mut pixels, (x, y, width, height, angle), color, shape);
+                paint_turned(
+                    &mut pixels,
+                    (x, y, width, height, angle),
+                    fill,
+                    shape,
+                    drawn.as_ref(),
+                );
             }
 
             if let Some((dx, dy, bar_width, bar_height)) =
@@ -106,7 +143,13 @@ pub fn paint_tile(bricks: &Bricks, origin_x: f64, origin_y: f64) -> Option<TileP
                     bar_width / UNITS_PER_PX,
                     bar_height / UNITS_PER_PX,
                 );
-                paint_shape(&mut pixels, place, TEXT_BAR, SHAPE_FRAME);
+                paint_shape(
+                    &mut pixels,
+                    place,
+                    Fill::opaque(TEXT_BAR),
+                    SHAPE_FRAME,
+                    None,
+                );
             }
         }
     }
@@ -192,8 +235,9 @@ fn paint_stroke(
             paint_shape(
                 pixels,
                 (cx - half, cy - half, half * 2.0, half * 2.0),
-                ink,
+                Fill::opaque(ink),
                 SHAPE_STROKE,
+                None,
             );
         }
 
@@ -211,14 +255,76 @@ pub(crate) fn tint(color: u32, share: f64) -> u32 {
     channel(16) | channel(8) | channel(0)
 }
 
-// One shape's pixels, in tile pixels (place: x, y, width, height), in the colour given: the whole
+// A shape's fill as a tile paints it: its colour (0xRRGGBB) and its opacity, 1 for an opaque one
+// (docs/specs/shape-settings.md)
+#[derive(Clone, Copy)]
+pub(crate) struct Fill {
+    pub(crate) color: u32,
+    pub(crate) opacity: f64,
+}
+
+impl Fill {
+    pub(crate) fn opaque(color: u32) -> Self {
+        Self {
+            color,
+            opacity: 1.0,
+        }
+    }
+}
+
+// A pixel painted with a fill: set when it is opaque, else blended over what the pixel holds (the
+// "over" of two colours not premultiplied), so what lies under a see-through fill shows
+pub(crate) fn put_pixel(pixel: &mut [u8], fill: Fill) {
+    let rgba = [
+        (fill.color >> 16) as u8,
+        (fill.color >> 8) as u8,
+        fill.color as u8,
+        255,
+    ];
+
+    if fill.opacity >= 1.0 {
+        pixel.copy_from_slice(&rgba);
+        return;
+    }
+
+    let under = f64::from(pixel[3]) / 255.0;
+    let alpha = fill.opacity + under * (1.0 - fill.opacity);
+
+    for c in 0..3 {
+        pixel[c] = js_round(
+            (f64::from(rgba[c]) * fill.opacity
+                + f64::from(pixel[c]) * under * (1.0 - fill.opacity))
+                / alpha,
+        ) as u8;
+    }
+
+    pixel[3] = js_round(alpha * 255.0) as u8;
+}
+
+// Whether a pixel's centre, in tile pixels, lies in a rectangle's outline given in board units
+// from the tile's origin; every pixel does for a brick with none
+fn in_outline(drawn: Option<&Outline>, x: f64, y: f64) -> bool {
+    drawn.is_none_or(|shape| {
+        outline_distance(
+            shape,
+            LookPoint {
+                x: x * UNITS_PER_PX,
+                y: y * UNITS_PER_PX,
+            },
+        ) <= 0.0
+    })
+}
+
+// One shape's pixels, in tile pixels (place: x, y, width, height), with the fill given: the whole
 // pixels between its rounded edges, one at least; for an ellipse or a diamond, those whose centre
-// lies in the shape inscribed in these edges
+// lies in the shape inscribed in these edges; for a rectangle with an outline (drawn, in board
+// units from the tile's origin), those whose centre lies in it, when it spans two pixels at least
 fn paint_shape(
     pixels: &mut Option<TilePixels>,
     place: (f64, f64, f64, f64),
-    color: u32,
+    fill: Fill,
     shape: u8,
+    drawn: Option<&Outline>,
 ) {
     let tile = TILE_PX as f64;
     let (x, y, width, height) = place;
@@ -235,8 +341,9 @@ fn paint_shape(
         return;
     }
 
-    let rgba = [(color >> 16) as u8, (color >> 8) as u8, color as u8, 255];
     let pixels = pixels.get_or_insert_with(|| vec![0; TILE_PX * TILE_PX * CHANNELS]);
+    // A brick of a pixel or so keeps its pixel, whatever its outline
+    let drawn = drawn.filter(|_| right - left >= 2.0 && bottom - top >= 2.0);
     let ellipse = shape == SHAPE_ELLIPSE;
     let diamond = shape == SHAPE_DIAMOND;
     // The shape's centre and half axes, in pixels; its centre pixel is always inside
@@ -259,8 +366,12 @@ fn paint_shape(
                 }
             }
 
+            if !in_outline(drawn, column as f64 + 0.5, row as f64 + 0.5) {
+                continue;
+            }
+
             let at = (row * TILE_PX + column) * CHANNELS;
-            pixels[at..at + CHANNELS].copy_from_slice(&rgba);
+            put_pixel(&mut pixels[at..at + CHANNELS], fill);
         }
     }
 }
@@ -268,12 +379,14 @@ fn paint_shape(
 // One turned shape's pixels, in tile pixels (place: x, y, width, height of the shape unturned, and
 // its angle in turns), in the colour given: those of the box holding it turned whose centre,
 // turned back about the shape's centre, lies inside the rectangle, the ellipse or the diamond its
-// edges make (docs/specs/rotation.md)
+// edges make (docs/specs/rotation.md), or a rectangle's outline (drawn, in board units from the
+// tile's origin)
 fn paint_turned(
     pixels: &mut Option<TilePixels>,
     place: (f64, f64, f64, f64, f64),
-    color: u32,
+    fill: Fill,
     shape: u8,
+    drawn: Option<&Outline>,
 ) {
     let tile = TILE_PX as f64;
     let (x, y, width, height, angle) = place;
@@ -287,7 +400,6 @@ fn paint_turned(
         return;
     }
 
-    let rgba = [(color >> 16) as u8, (color >> 8) as u8, color as u8, 255];
     let ellipse = shape == SHAPE_ELLIPSE;
     let diamond = shape == SHAPE_DIAMOND;
     let (sin, cos) = (angle * std::f64::consts::TAU).sin_cos();
@@ -299,14 +411,15 @@ fn paint_turned(
         for column in x0 as usize..x1 as usize {
             let (px, py) = (column as f64 + 0.5 - center_x, row as f64 + 0.5 - center_y);
             // The pixel's centre in the shape's own frame: turned back by its angle
-            let dx = (px * cos + py * sin) / half_x;
-            let dy = (py * cos - px * sin) / half_y;
+            let (ux, uy) = (px * cos + py * sin, py * cos - px * sin);
+            let dx = ux / half_x;
+            let dy = uy / half_y;
             let outside = if diamond {
                 dx.abs() + dy.abs() > 1.0
             } else if ellipse {
                 dx * dx + dy * dy > 1.0
             } else {
-                dx.abs() > 1.0 || dy.abs() > 1.0
+                dx.abs() > 1.0 || dy.abs() > 1.0 || !in_outline(drawn, center_x + ux, center_y + uy)
             };
 
             if outside {
@@ -315,7 +428,7 @@ fn paint_turned(
 
             let pixels = pixels.get_or_insert_with(|| vec![0; TILE_PX * TILE_PX * CHANNELS]);
             let at = (row * TILE_PX + column) * CHANNELS;
-            pixels[at..at + CHANNELS].copy_from_slice(&rgba);
+            put_pixel(&mut pixels[at..at + CHANNELS], fill);
         }
     }
 }
@@ -418,6 +531,74 @@ mod tests {
         let parent = reduce_tiles([Some(&tile), None, None, None]).unwrap();
         assert_eq!(&parent[0..4], &[0xdc, 0xe8, 0xff, 255]);
         assert!(reduce_tiles([None, None, None, None]).is_none());
+    }
+
+    #[test]
+    fn paints_a_parallelogram_to_its_outline_and_a_fill_seen_through() {
+        use applied_contracts::look::{CORNERS_SQUARE, Look, pack_look};
+
+        // 20 × 10 pixels leaning right by 30 % of its height: 3 pixels
+        let slanted = pack_look(Look {
+            corners: CORNERS_SQUARE,
+            slant: 2,
+            points: 0,
+            opacity: 0,
+        });
+        let mut bricks = Bricks::default();
+        bricks.push(&Brick {
+            x: 0.0,
+            y: 0.0,
+            width: 160.0,
+            height: 80.0,
+            fill: 2,
+            look: slanted,
+            ..Brick::default()
+        });
+        let alpha =
+            |tile: &TilePixels, column: usize, row: usize| tile[(row * TILE_PX + column) * 4 + 3];
+        let tile = paint_tile(&bricks, 0.0, 0.0).unwrap();
+        // Beside the slant, at the top left and the bottom right: bare; the middle painted
+        assert_eq!(alpha(&tile, 0, 0), 0);
+        assert_eq!(alpha(&tile, 19, 9), 0);
+        assert_eq!(alpha(&tile, 10, 5), 255);
+        assert_eq!(alpha(&tile, 19, 0), 255);
+        // Turned a whole turn but a step, its outline still cut
+        bricks.angle[0] = 1;
+        let turned = paint_tile(&bricks, 0.0, 0.0).unwrap();
+        assert_eq!(alpha(&turned, 0, 0), 0);
+        assert_eq!(alpha(&turned, 10, 5), 255);
+
+        // A blue ellipse at 50 % over a white rectangle: half of each, opaque; alone, half seen
+        let mut bricks = Bricks::default();
+        bricks.push(&Brick {
+            x: 0.0,
+            y: 0.0,
+            width: 160.0,
+            height: 160.0,
+            fill: 0,
+            ..Brick::default()
+        });
+        bricks.push(&Brick {
+            x: 0.0,
+            y: 0.0,
+            width: 160.0,
+            height: 160.0,
+            fill: 2,
+            shape: SHAPE_ELLIPSE,
+            look: pack_look(Look {
+                corners: 0,
+                slant: 0,
+                points: 0,
+                opacity: 2,
+            }),
+            ..Brick::default()
+        });
+        let tile = paint_tile(&bricks, 0.0, 0.0).unwrap();
+        let at = (10 * TILE_PX + 10) * 4;
+        assert_eq!(&tile[at..at + 4], &[0xee, 0xf4, 0xff, 255]);
+        bricks.x[0] = 4000.0;
+        let tile = paint_tile(&bricks, 0.0, 0.0).unwrap();
+        assert_eq!(&tile[at..at + 4], &[0xdc, 0xe8, 0xff, 128]);
     }
 
     #[test]

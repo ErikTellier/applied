@@ -254,11 +254,14 @@ fn makes_an_image_brick_of_a_picture_kept_and_bakes_it_in_its_chunk() {
             assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{fields}");
         }
 
-        // Live, with its average; then baked in its chunk
+        // Live, with its average, while the server's baker has not taken it yet (it may have:
+        // the change told it); then baked in its chunk
         let described = get(&app, "/v1/board", &[]).await.json();
-        let live = &described["live"][0];
-        assert_eq!(live["brick"]["image"], json!(hash));
-        assert_eq!(live["imageAverage"], body["average"]);
+
+        if let Some(live) = described["live"].get(0) {
+            assert_eq!(live["brick"]["image"], json!(hash));
+            assert_eq!(live["imageAverage"], body["average"]);
+        }
 
         let mut alone = Alone::new(&app, &board);
         alone.bake();

@@ -14,6 +14,7 @@
 // dropped near the line between their neighbours; docs/specs/arrow-heads-and-curves.md, Key
 // functionality 3). The brick hovered or selected alone shows its quick-connect handles, a press
 // on one starting a quick connect that the engine carries out (docs/specs/quick-connect.md).
+import { minSideOf } from '@applied/contracts/look';
 import { LAYOUT_NONE, LAYOUT_ROW, unpackLayout } from '@applied/contracts/layout';
 import { LayoutOverflow } from './layouts.js';
 import { MIN_ICON_SIDE, SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE } from '@applied/contracts/brick';
@@ -2128,7 +2129,15 @@ export class Selection {
     const free = fields.shape === SHAPE_TEXT;
     // A picture keeps its proportions on a corner, and Shift frees them (docs/specs/images.md)
     const ratio = fields.shape === SHAPE_IMAGE ? !keepRatio : keepRatio && !free;
-    let next = resized(start, handle, dx, dy, ratio, free ? MIN_TEXT_SIDE : undefined);
+    // A rectangle or an ellipse may be a dot (docs/specs/shape-settings.md, item 5)
+    let next = resized(
+      start,
+      handle,
+      dx,
+      dy,
+      ratio,
+      free ? MIN_TEXT_SIDE : minSideOf(fields.shape),
+    );
 
     // An icon stays square (docs/specs/icon-library.md): the side moved the most leads
     if (fields.shape === SHAPE_ICON) {

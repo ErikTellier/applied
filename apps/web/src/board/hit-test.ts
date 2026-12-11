@@ -23,6 +23,7 @@ import {
   INSTANCE_BYTES,
   letteringAt,
   lockedAt,
+  lookAt,
   shapeAt,
 } from './gpu-layout.js';
 import { keyOf, type BakedChunk } from './live-layer.js';
@@ -51,6 +52,35 @@ export interface FrameReach {
   measure?: Measure | undefined;
   /** The view's zoom: a title is met where it is drawn, grown (titleGrowth). */
   scale?: number | undefined;
+}
+
+// A brick smaller than this on the screen is met within SMALL_REACH_PX of its centre, so a dot can be
+// grabbed (docs/specs/shape-settings.md, item 6)
+const SMALL_PX = 12;
+const SMALL_REACH_PX = 6;
+
+// Whether a brick's body meets a point: its shape (holds), or, smaller than SMALL_PX on the
+// screen, a disc of SMALL_REACH_PX about its centre
+function bodyHolds(
+  x: number,
+  y: number,
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+  shape: number,
+  look: number,
+  scale: number | undefined,
+): boolean {
+  if (scale !== undefined && Math.min(width, height) * scale < SMALL_PX) {
+    const reach = SMALL_REACH_PX / scale;
+
+    if (Math.hypot(x - left - width / 2, y - top - height / 2) <= reach) {
+      return true;
+    }
+  }
+
+  return holds(x, y, left, top, width, height, shape, look);
 }
 
 // No band: a frame met on its title or its very border alone
@@ -233,7 +263,17 @@ export function brickAt(
               fields.text,
               reach,
             )
-          : holds(local.x, local.y, fields.x, fields.y, fields.width, fields.height, fields.shape);
+          : bodyHolds(
+              local.x,
+              local.y,
+              fields.x,
+              fields.y,
+              fields.width,
+              fields.height,
+              fields.shape,
+              fields.look ?? 0,
+              reach.scale,
+            );
 
     if (met) {
       top = { key: brick.key, rank: brick.rank, ...rectOf(fields) };
@@ -464,9 +504,15 @@ function meetingInChunk(chunk: BakedChunk, rect: Rect, found: Met[], ranks: Rank
 function topInChunk(chunk: BakedChunk, x: number, y: number, reach: FrameReach): Hit | undefined {
   const floats = new Float32Array(chunk.instances);
   const bytes = new Uint8Array(chunk.instances);
+  const shorts = new Uint16Array(chunk.instances);
   const band = reach.band;
-  // A stroke's ink, and its reach, lie out of its box (the points' box)
-  const around = Math.max(band, STROKE_REACH + 12);
+  // A stroke's ink, and its reach, lie out of its box (the points' box); a dot's reach too, at a
+  // small zoom
+  const around = Math.max(
+    band,
+    STROKE_REACH + 12,
+    reach.scale === undefined ? 0 : SMALL_REACH_PX / reach.scale,
+  );
   let frame: Hit | undefined;
 
   for (let i = chunk.instances.byteLength / INSTANCE_BYTES - 1; i >= 0; i -= 1) {
@@ -537,7 +583,7 @@ function topInChunk(chunk: BakedChunk, x: number, y: number, reach: FrameReach):
       continue;
     }
 
-    if (holds(px, py, bx, by, width, height, shape)) {
+    if (bodyHolds(px, py, bx, by, width, height, shape, lookAt(shorts, i), reach.scale)) {
       return hit();
     }
   }

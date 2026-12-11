@@ -39,6 +39,9 @@ const ONE: InspectorState = {
   icons: false,
   portal: 0,
   layout: 0,
+  outline: 0,
+  rectangles: true,
+  opacity: 0,
 };
 
 function shown(state: ShownInspector = ONE) {
@@ -318,6 +321,9 @@ describe('Inspector of icons (docs/specs/icon-library.md)', () => {
     icons: true,
     portal: 0,
     layout: 0,
+    outline: 0,
+    rectangles: true,
+    opacity: 0,
   };
 
   it('shows its name, "Icon", its colour and Replace icon…, nothing of a box', () => {

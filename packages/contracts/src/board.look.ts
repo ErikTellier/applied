@@ -1,0 +1,498 @@
+// A brick's look (docs/specs/shape-settings.md): a rectangle's corners, slant and points, and the
+// fill's opacity of the shapes that have a fill. A pill, a parallelogram, a hexagon, a dot and a
+// see-through circle come out of the bricks that exist, drawn by the same shader. The look is a small
+// number on the brick (0 for today's look); its outline is a pure function of the brick's box and that
+// number, written once here and once in Rust (crates/applied-contracts/src/look.rs), so the page that
+// draws, hits and reaches a shape and the server that paints its pictures agree. The shared fixtures
+// (fixtures/looks.json) hold the cases both test suites check.
+//
+// The outline is a convex polygon of 4 vertices (a rectangle, slanted or not) or 6 (with points),
+// its corners rounded: the shape is every point within the corner radius of the polygon shrunk by
+// that radius. Being centrally symmetric, the polygon can always be shrunk by up to its inradius, to
+// which the radius is held.
+
+import {
+  SHAPE_DIAMOND,
+  SHAPE_ELLIPSE,
+  SHAPE_FRAME,
+  SHAPE_NOTE,
+  SHAPE_RECTANGLE,
+} from './board.brick.js';
+
+/** The look of every brick before shape settings: default corners, no slant, no points, opaque. */
+export const NO_LOOK = 0;
+
+/** The corners of a rectangle: as today (8 units), square, large (16), a pill (half its height). */
+export const CORNERS_DEFAULT = 0;
+export const CORNERS_SQUARE = 1;
+export const CORNERS_LARGE = 2;
+export const CORNERS_PILL = 3;
+
+/** The corner radius of each corners setting but the pill's, in board units. */
+export const CORNER_RADII = [8, 0, 16] as const;
+
+/**
+ * The slants by index, as a share of the height: the top edge slides right by that much and the
+ * bottom edge left (left and right for a negative slant), the brick's box kept.
+ */
+export const SLANTS = [0, 0.15, 0.3, -0.15, -0.3] as const;
+
+/** The points by index, as a share of the height: how deep the left and right ends point. */
+export const POINTS = [0, 0.15, 0.25, 0.5] as const;
+
+/** The fill's opacities by index; the border and the text stay opaque. */
+export const OPACITIES = [1, 0.75, 0.5, 0.25] as const;
+
+/** The least side of a rectangle or an ellipse (docs/specs/shape-settings.md, item 5). */
+export const MIN_SHAPE_SIDE = 8;
+
+/**
+ * Look
+ *
+ * Usage:  a look's fields, each an index: corners (CORNERS_*), slant (into SLANTS), points (into
+ *         POINTS) and opacity (into OPACITIES).
+ */
+export interface Look {
+  corners: number;
+  slant: number;
+  points: number;
+  opacity: number;
+}
+
+/** The look of every brick before: all four settings at 0. */
+export const DEFAULT_LOOK: Look = { corners: 0, slant: 0, points: 0, opacity: 0 };
+
+const CORNERS_BITS = 3;
+const SLANT_SHIFT = 2;
+const SLANT_BITS = 7;
+const POINTS_SHIFT = 5;
+const POINTS_BITS = 3;
+const OPACITY_SHIFT = 7;
+const OPACITY_BITS = 3;
+
+/** The largest packed look: 9 bits. */
+export const MAX_LOOK = (1 << 9) - 1;
+
+/**
+ * packLook
+ *
+ * Args:    look: its fields, each in its range
+ * Returns: the look packed: corners at bits 0–1, slant at 2–4, points at 5–6, opacity at 7–8
+ */
+export function packLook(look: Look): number {
+  return (
+    look.corners |
+    (look.slant << SLANT_SHIFT) |
+    (look.points << POINTS_SHIFT) |
+    (look.opacity << OPACITY_SHIFT)
+  );
+}
+
+/**
+ * unpackLook
+ *
+ * Args:    value: a packed look, as isLook accepts it
+ * Returns: its fields
+ */
+export function unpackLook(value: number): Look {
+  return {
+    corners: value & CORNERS_BITS,
+    slant: (value >>> SLANT_SHIFT) & SLANT_BITS,
+    points: (value >>> POINTS_SHIFT) & POINTS_BITS,
+    opacity: (value >>> OPACITY_SHIFT) & OPACITY_BITS,
+  };
+}
+
+/**
+ * isLook
+ *
+ * Args:    value: anything
+ * Returns: whether it is a packed look: an integer from 0 to MAX_LOOK whose slant is one of SLANTS
+ */
+export function isLook(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= MAX_LOOK &&
+    unpackLook(value).slant < SLANTS.length
+  );
+}
+
+/**
+ * lookRule
+ *
+ * Args:    shape: a brick's shape; look: its packed look, as isLook accepts it
+ * Returns: why the shape cannot have that look, or undefined when it can: corners, slant and points
+ *          only on a rectangle; an opacity only on a rectangle, an ellipse, a diamond, a note or a
+ *          frame
+ */
+export function lookRule(shape: number, look: number): string | undefined {
+  const { corners, slant, points, opacity } = unpackLook(look);
+
+  if ((corners !== 0 || slant !== 0 || points !== 0) && shape !== SHAPE_RECTANGLE) {
+    return 'only a rectangle has corners, a slant or points';
+  }
+
+  if (opacity !== 0 && !FILLED.has(shape)) {
+    return 'this shape has no fill opacity';
+  }
+
+  return undefined;
+}
+
+// The shapes whose fill may be seen through
+const FILLED = new Set([SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_DIAMOND, SHAPE_NOTE, SHAPE_FRAME]);
+
+/**
+ * minSideOf
+ *
+ * Args:    shape: a brick's shape
+ * Returns: its least side: MIN_SHAPE_SIDE for a rectangle or an ellipse, undefined for the others,
+ *          which keep the brick's (MIN_BRICK_SIDE, or none for a free text, a stroke or an icon)
+ */
+export function minSideOf(shape: number): number | undefined {
+  return shape === SHAPE_RECTANGLE || shape === SHAPE_ELLIPSE ? MIN_SHAPE_SIDE : undefined;
+}
+
+/**
+ * hasOutline
+ *
+ * Args:    look: a packed look
+ * Returns: whether a rectangle with it is drawn other than today: its corners, slant or points set
+ */
+export function hasOutline(look: number): boolean {
+  return (look & ((1 << OPACITY_SHIFT) - 1)) !== 0;
+}
+
+/**
+ * opacityOf
+ *
+ * Args:    look: a packed look
+ * Returns: the fill's opacity, from 0.25 to 1
+ */
+export function opacityOf(look: number): number {
+  return OPACITIES[(look >>> OPACITY_SHIFT) & OPACITY_BITS] ?? 1;
+}
+
+/** A point, in board units. */
+export interface LookPoint {
+  x: number;
+  y: number;
+}
+
+/** A brick's box, in board units. */
+export interface LookBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Outline
+ *
+ * Usage:  a rectangle's outline: its polygon's vertices clockwise on the screen (y down) from the
+ *         top left, 4 or 6, and the corner radius; the shape is every point within `radius` of
+ *         `inner`, the polygon shrunk by `radius` (as many vertices, some of them equal when an
+ *         edge vanishes).
+ */
+export interface Outline {
+  points: LookPoint[];
+  inner: LookPoint[];
+  radius: number;
+}
+
+/**
+ * outline
+ *
+ * Args:    box: a rectangle's box; look: its packed look
+ * Returns: its outline. The slant takes |slant| × height off the width and shears the rest, the
+ *          points are at most half the remaining width deep, the radius is held to the polygon's
+ *          inradius (a pill's is half its shorter side).
+ */
+export function outline(box: LookBox, look: number): Outline {
+  const { corners, slant, points } = unpackLook(look);
+  const { x, y, width: w, height: h } = box;
+  const share = SLANTS[slant] ?? 0;
+  const lean = Math.min(Math.abs(share) * h, w / 2);
+  const wide = w - lean;
+  const deep = Math.min((POINTS[points] ?? 0) * h, wide / 2);
+  // The polygon before the shear, in the brick's own units
+  const local: [number, number][] =
+    deep > 0
+      ? [
+          [deep, 0],
+          [wide - deep, 0],
+          [wide, h / 2],
+          [wide - deep, h],
+          [deep, h],
+          [0, h / 2],
+        ]
+      : [
+          [0, 0],
+          [wide, 0],
+          [wide, h],
+          [0, h],
+        ];
+  // A positive slant moves the top right, a negative one the bottom
+  const shear = (v: number): number =>
+    share > 0 ? lean * (1 - v / h) : share < 0 ? lean * (v / h) : 0;
+  const vertices = local.map(([u, v]) => ({ x: x + u + shear(v), y: y + v }));
+  const centre = { x: x + w / 2, y: y + h / 2 };
+  const inradius = Math.min(
+    ...vertices.map((a, i) => distanceToLine(centre, a, at(vertices, (i + 1) % vertices.length))),
+  );
+  const wanted = corners === CORNERS_PILL ? Math.min(wide, h) / 2 : (CORNER_RADII[corners] ?? 8);
+  const radius = Math.max(0, Math.min(wanted, inradius));
+
+  return { points: vertices, inner: shrunk(vertices, centre, radius), radius };
+}
+
+/**
+ * lookDistance
+ *
+ * Args:    box: a rectangle's box; look: its packed look; point: a point on the board
+ * Returns: the signed distance from the point to the rectangle's outline: negative inside, in board
+ *          units
+ */
+export function lookDistance(box: LookBox, look: number, point: LookPoint): number {
+  const { inner, radius } = outline(box, look);
+  return polygonDistance(inner, point) - radius;
+}
+
+/**
+ * holdsLook
+ *
+ * Args:    box: a rectangle's box; look: its packed look; point: a point on the board
+ * Returns: whether the point is on the rectangle's shape, its outline included
+ */
+export function holdsLook(box: LookBox, look: number, point: LookPoint): boolean {
+  return lookDistance(box, look, point) <= 0;
+}
+
+// How many steps anchorOn walks before it bisects, and how many times it halves
+const ANCHOR_STEPS = 64;
+const ANCHOR_HALVINGS = 32;
+
+/**
+ * anchorOn
+ *
+ * Args:    box: a rectangle's box; look: its packed look; side: SIDE_N, SIDE_E, SIDE_S or SIDE_W
+ *          (0 to 3); at: where along the side, 0 to 1 (left to right, top to bottom)
+ * Returns: the side's anchor moved onto the outline: the point where a line from the box's side,
+ *          going straight in, first meets the shape (a hexagon's left anchor at 0.5 is its point);
+ *          the line's nearest point to the shape when it misses it
+ */
+export function anchorOn(box: LookBox, look: number, side: number, at: number): LookPoint {
+  const { x, y, width: w, height: h } = box;
+  const start =
+    side === 0
+      ? { x: x + w * at, y }
+      : side === 1
+        ? { x: x + w, y: y + h * at }
+        : side === 2
+          ? { x: x + w * at, y: y + h }
+          : { x, y: y + h * at };
+  const step = side === 0 ? [0, 1] : side === 1 ? [-1, 0] : side === 2 ? [0, -1] : [1, 0];
+  const reach = side === 0 || side === 2 ? h : w;
+  const { inner, radius } = outline(box, look);
+  const pointAt = (t: number): LookPoint => ({
+    x: start.x + (step[0] ?? 0) * t,
+    y: start.y + (step[1] ?? 0) * t,
+  });
+  const distance = (t: number): number => polygonDistance(inner, pointAt(t)) - radius;
+
+  if (distance(0) <= 0) {
+    return start;
+  }
+
+  let before = 0;
+  let nearest = 0;
+  let least = distance(0);
+
+  for (let i = 1; i <= ANCHOR_STEPS; i += 1) {
+    const t = (reach * i) / ANCHOR_STEPS;
+    const d = distance(t);
+
+    if (d <= 0) {
+      // Between the last step outside and this one, halved down to the crossing
+      let outside = before;
+      let inside = t;
+
+      for (let k = 0; k < ANCHOR_HALVINGS; k += 1) {
+        const middle = (outside + inside) / 2;
+
+        if (distance(middle) <= 0) {
+          inside = middle;
+        } else {
+          outside = middle;
+        }
+      }
+
+      return pointAt(inside);
+    }
+
+    if (d < least) {
+      least = d;
+      nearest = t;
+    }
+
+    before = t;
+  }
+
+  return pointAt(nearest);
+}
+
+// The polygon shrunk by `by`: each edge moved in by that much, the convex region they bound cut
+// out of the polygon itself, one half-plane at a time. The vertex count is kept for the shader:
+// the clipped polygon's vertices, the last repeated when an edge vanished.
+function shrunk(vertices: readonly LookPoint[], centre: LookPoint, by: number): LookPoint[] {
+  if (by <= 0) {
+    return vertices.map((v) => ({ ...v }));
+  }
+
+  let region = vertices.map((v) => ({ ...v }));
+
+  vertices.forEach((a, i) => {
+    const b = at(vertices, (i + 1) % vertices.length);
+
+    // An edge of no length (a hexagon whose top is all point) bounds nothing
+    if (a.x === b.x && a.y === b.y) {
+      return;
+    }
+
+    const normal = inwardNormal(a, b, centre);
+    const offset = normal.x * a.x + normal.y * a.y + by;
+    region = clip(region, normal, offset);
+  });
+
+  // Held to a point at the centre when nothing is left (a radius at the inradius exactly)
+  if (region.length === 0) {
+    region = [{ ...centre }];
+  }
+
+  while (region.length < vertices.length) {
+    region.push({ ...at(region, region.length - 1) });
+  }
+
+  return region.slice(0, vertices.length);
+}
+
+// The part of a convex polygon where normal · p >= offset (Sutherland–Hodgman, one plane)
+function clip(polygon: readonly LookPoint[], normal: LookPoint, offset: number): LookPoint[] {
+  const kept: LookPoint[] = [];
+  const side = (p: LookPoint): number => normal.x * p.x + normal.y * p.y - offset;
+
+  polygon.forEach((a, i) => {
+    const b = at(polygon, (i + 1) % polygon.length);
+    const da = side(a);
+    const db = side(b);
+
+    if (da >= 0) {
+      kept.push(a);
+    }
+
+    if (da >= 0 !== db >= 0) {
+      const t = da / (da - db);
+      kept.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+    }
+  });
+
+  return kept;
+}
+
+// The unit normal of the edge a → b pointing towards the centre
+function inwardNormal(a: LookPoint, b: LookPoint, centre: LookPoint): LookPoint {
+  const length = Math.hypot(b.x - a.x, b.y - a.y);
+
+  if (length === 0) {
+    return { x: 0, y: 0 };
+  }
+
+  const normal = { x: -(b.y - a.y) / length, y: (b.x - a.x) / length };
+  const towards = normal.x * (centre.x - a.x) + normal.y * (centre.y - a.y);
+  return towards >= 0 ? normal : { x: -normal.x, y: -normal.y };
+}
+
+// The distance from a point to the line through a and b (to a itself when they are one point)
+function distanceToLine(p: LookPoint, a: LookPoint, b: LookPoint): number {
+  const length = Math.hypot(b.x - a.x, b.y - a.y);
+
+  if (length === 0) {
+    return Math.hypot(p.x - a.x, p.y - a.y);
+  }
+
+  return Math.abs((b.x - a.x) * (a.y - p.y) - (a.x - p.x) * (b.y - a.y)) / length;
+}
+
+// The signed distance from a point to a convex polygon (negative inside), its vertices in order;
+// a polygon shrunk to a segment or a point gives the distance to it
+function polygonDistance(vertices: readonly LookPoint[], p: LookPoint): number {
+  let nearest = Infinity;
+  let inside = true;
+
+  for (let i = 0; i < vertices.length; i += 1) {
+    const a = at(vertices, i);
+    const b = at(vertices, (i + 1) % vertices.length);
+    const ex = b.x - a.x;
+    const ey = b.y - a.y;
+    const length2 = ex * ex + ey * ey;
+    const t =
+      length2 === 0 ? 0 : Math.min(1, Math.max(0, ((p.x - a.x) * ex + (p.y - a.y) * ey) / length2));
+    const dx = p.x - (a.x + ex * t);
+    const dy = p.y - (a.y + ey * t);
+    nearest = Math.min(nearest, Math.hypot(dx, dy));
+
+    // Clockwise on the screen (y down): inside is where every edge's cross product is positive
+    if (length2 > 0 && ex * (p.y - a.y) - ey * (p.x - a.x) < 0) {
+      inside = false;
+    }
+  }
+
+  // A polygon with no area (a segment or a point) has no inside: rounding may leave a segment's
+  // ends a few bits apart, hence an area measured against the polygon's extent
+  return inside && area(vertices) > FLAT_SHARE * extent(vertices) ** 2 ? -nearest : nearest;
+}
+
+// The share of its extent squared under which a polygon's area is taken for none
+const FLAT_SHARE = 1e-9;
+
+// The polygon's extent: the larger side of the box around its vertices
+function extent(vertices: readonly LookPoint[]): number {
+  let left = Infinity;
+  let right = -Infinity;
+  let top = Infinity;
+  let bottom = -Infinity;
+
+  for (const v of vertices) {
+    left = Math.min(left, v.x);
+    right = Math.max(right, v.x);
+    top = Math.min(top, v.y);
+    bottom = Math.max(bottom, v.y);
+  }
+
+  return Math.max(right - left, bottom - top);
+}
+
+// The polygon's area, its vertices in order
+function area(vertices: readonly LookPoint[]): number {
+  let sum = 0;
+
+  vertices.forEach((a, i) => {
+    const b = at(vertices, (i + 1) % vertices.length);
+    sum += a.x * b.y - b.x * a.y;
+  });
+
+  return Math.abs(sum) / 2;
+}
+
+function at<T>(values: readonly T[], i: number): T {
+  const value = values[i];
+
+  if (value === undefined) {
+    throw new RangeError(`No value at ${String(i)}.`);
+  }
+
+  return value;
+}

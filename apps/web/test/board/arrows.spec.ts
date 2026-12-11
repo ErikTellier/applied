@@ -209,6 +209,7 @@ describe('ArrowStore', () => {
       height: 50,
       shape: 0,
       angle: 0,
+      look: 0,
     });
     expect(store.bakedBox(7)).toBeUndefined();
 
@@ -221,7 +222,15 @@ describe('ArrowStore', () => {
     const zero = new Float32Array(CHUNK_FLOATS);
     zero.set([10, 20, 0, 0]);
     hidden.bricksArrived(0, 0, new Uint32Array([1]), zero.buffer);
-    expect(hidden.bakedBox(1)).toEqual({ x: 5, y: 6, width: 70, height: 30, shape: 0, angle: 0 });
+    expect(hidden.bakedBox(1)).toEqual({
+      x: 5,
+      y: 6,
+      width: 70,
+      height: 30,
+      shape: 0,
+      angle: 0,
+      look: 0,
+    });
     expect(store.pending).toBe(true);
     store.update();
     expect(store.endPlace(between('#1', '#2'), 'start')).toEqual({ x: CHUNK_SIZE + 110, y: 45 });

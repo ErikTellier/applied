@@ -138,8 +138,8 @@ export class ArrowCreation {
    * starts it, a head at its end (docs/specs/quick-connect.md, Key functionality 4)
    */
   pressFrom(brick: ToolBrick, side: number, input: PointerInput): void {
-    const { x, y, width, height, shape, angle } = brick.box;
-    const place = anchorEnd(routeEnd(), x, y, width, height, side, 0.5, shape, angle);
+    const { x, y, width, height, shape, angle, look } = brick.box;
+    const place = anchorEnd(routeEnd(), x, y, width, height, side, 0.5, shape, angle, look);
     this.endHead = HEAD_ARROW;
     this.gesture = {
       start: { brick: brick.key, side, at: 0.5, x: place.x, y: place.y },
@@ -296,8 +296,19 @@ export class ArrowCreation {
     }
 
     const anchor = this.anchorOf(met, input);
-    const { x, y, width, height, shape, angle } = met.box;
-    const place = anchorEnd(routeEnd(), x, y, width, height, anchor.side, anchor.at, shape, angle);
+    const { x, y, width, height, shape, angle, look } = met.box;
+    const place = anchorEnd(
+      routeEnd(),
+      x,
+      y,
+      width,
+      height,
+      anchor.side,
+      anchor.at,
+      shape,
+      angle,
+      look,
+    );
 
     return { brick: met.key, side: anchor.side, at: anchor.at, x: place.x, y: place.y };
   }

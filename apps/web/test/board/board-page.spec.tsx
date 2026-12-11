@@ -402,6 +402,9 @@ describe('BoardPage, the shell (interface-shell.md, criterion 1)', () => {
         icons: false,
         portal: 0,
         layout: 0,
+        outline: 0,
+        rectangles: true,
+        opacity: 0,
       });
     });
 

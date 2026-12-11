@@ -10,6 +10,7 @@ use applied_contracts::graph::{GraphLink, arrange_graph};
 use applied_contracts::layout::{
     LayoutBox, LayoutChild, place_children, read_order, slot_at, unpack_layout,
 };
+use applied_contracts::look::{LookBox, LookPoint, anchor_on, look_distance, outline};
 use applied_contracts::numbers::json_number;
 use applied_contracts::stroke::to_base64;
 use applied_contracts::title::parse_title;
@@ -104,6 +105,7 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 inside: number(&row["inside"]) as u32,
                 inside_scale: number(&row["insideScale"]) as f32,
                 layout: number(&row["layout"]) as u32,
+                look: row["look"].as_f64().unwrap_or_default() as u16,
             });
         }
 
@@ -249,6 +251,10 @@ fn change_json(change: &BoardChange) -> Value {
             if let Some(layout) = brick.layout {
                 fields.insert("layout".into(), json!(layout));
             }
+            // The look only when the change gives it (docs/specs/shape-settings.md)
+            if let Some(look) = brick.look {
+                fields.insert("look".into(), json!(look));
+            }
             Value::Object(change)
         })
         .unwrap(),
@@ -287,6 +293,7 @@ fn change_json(change: &BoardChange) -> Value {
                 fields.inside_scale.map(|v| json_number(f64::from(v))),
             );
             put("layout", fields.layout.map(|v| json!(v)));
+            put("look", fields.look.map(|v| json!(v)));
 
             json!({ "op": "update", "id": id, "fields": patch })
         }
@@ -487,5 +494,74 @@ fn arranges_each_graph_as_recorded() {
             case["name"]
         );
         assert_eq!(placed.sides, sides, "{}", case["name"]);
+    }
+}
+
+// The tolerance of the looks' numbers: both sides run the same steps in float64, but their hypot
+// may differ in its last bit
+const LOOK_TOLERANCE: f64 = 1e-9;
+
+fn look_point(value: &Value) -> LookPoint {
+    LookPoint {
+        x: number(&value["x"]),
+        y: number(&value["y"]),
+    }
+}
+
+fn assert_near(got: f64, expected: f64, what: &str) {
+    assert!(
+        (got - expected).abs() <= LOOK_TOLERANCE,
+        "{what}: {got} rather than {expected}"
+    );
+}
+
+fn assert_points(got: &[LookPoint], expected: &Value, what: &str) {
+    let expected = expected.as_array().unwrap();
+    assert_eq!(got.len(), expected.len(), "{what}");
+
+    for (point, recorded) in got.iter().zip(expected) {
+        let recorded = look_point(recorded);
+        assert_near(point.x, recorded.x, what);
+        assert_near(point.y, recorded.y, what);
+    }
+}
+
+#[test]
+fn gives_each_looks_outline_distances_and_anchors_as_recorded() {
+    let looks = read("looks");
+    assert!(looks.len() > 10);
+
+    for case in looks {
+        let name = case["name"].as_str().unwrap();
+        let look_box = LookBox {
+            x: number(&case["box"]["x"]),
+            y: number(&case["box"]["y"]),
+            width: number(&case["box"]["width"]),
+            height: number(&case["box"]["height"]),
+        };
+        let look = number(&case["look"]) as u16;
+        let shape = outline(look_box, look);
+        assert_points(&shape.points, &case["outline"]["points"], name);
+        assert_points(&shape.inner, &case["outline"]["inner"], name);
+        assert_near(shape.radius, number(&case["outline"]["radius"]), name);
+
+        for probe in case["distances"].as_array().unwrap() {
+            let point = look_point(&probe["point"]);
+            assert_near(
+                look_distance(look_box, look, point),
+                number(&probe["distance"]),
+                &format!("{name}, the distance at {point:?}"),
+            );
+        }
+
+        for anchor in case["anchors"].as_array().unwrap() {
+            let side = small(&anchor["side"]);
+            let at = number(&anchor["at"]);
+            let got = anchor_on(look_box, look, side, at);
+            let recorded = look_point(&anchor["point"]);
+            let what = format!("{name}, the anchor of side {side} at {at}");
+            assert_near(got.x, recorded.x, &what);
+            assert_near(got.y, recorded.y, &what);
+        }
     }
 }

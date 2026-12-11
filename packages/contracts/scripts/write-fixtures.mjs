@@ -13,6 +13,7 @@ import { parseChanges } from '../dist/board.change.js';
 import { encodeChunk } from '../dist/board.chunk.js';
 import { arrangeGraph } from '../dist/board.graph.js';
 import { packLayout, placeChildren, readingOrder, slotAt } from '../dist/board.layout.js';
+import { anchorOn, lookDistance, outline, packLook } from '../dist/board.look.js';
 import { encodeStroke } from '../dist/board.stroke.js';
 import { parseTitle } from '../dist/board.title.js';
 
@@ -51,8 +52,19 @@ function strokeOf(next, count) {
 // A chunk of `count` bricks at (cx, cy), drawn at random inside it; every `strokes`-th brick a
 // stroke (docs/specs/pencil.md), none when 0; with `insides`, every frame has one
 // (docs/specs/insides.md); with `layouts`, every other frame has a layout
-// (docs/specs/container-layout.md)
-function chunkCase(name, cx, cy, count, seed, strokes = 0, insides = false, layouts = false) {
+// (docs/specs/container-layout.md); with `looks`, the rectangles have corners, slants and points
+// and the other filled shapes an opacity, one in two (docs/specs/shape-settings.md)
+function chunkCase(
+  name,
+  cx,
+  cy,
+  count,
+  seed,
+  strokes = 0,
+  insides = false,
+  layouts = false,
+  looks = false,
+) {
   const next = random(seed);
   const size = 32768;
   const rows = Array.from({ length: count }, (_, i) => ({
@@ -130,6 +142,8 @@ function chunkCase(name, cx, cy, count, seed, strokes = 0, insides = false, layo
             children: i % 4,
           })
         : 0;
+    // Its look, drawn from its place rather than the generator, so the other cases keep theirs
+    row.look = !looks || i % 2 === 1 ? 0 : lookOf(row.shape, i);
   });
   // In drawing order: by order, then by id
   rows.sort((a, b) => a.order - b.order || a.id - b.id);
@@ -156,6 +170,7 @@ function chunkCase(name, cx, cy, count, seed, strokes = 0, insides = false, layo
       'inside',
       'insideScale',
       'layout',
+      'look',
     ]) {
       bricks[key][i] = row[key];
     }
@@ -179,6 +194,18 @@ function chunkCase(name, cx, cy, count, seed, strokes = 0, insides = false, layo
   };
 }
 
+// A look the shape may have, from a brick's place (docs/specs/shape-settings.md): a rectangle's
+// corners, slant, points and opacity; another filled shape's opacity; none for the others
+function lookOf(shape, i) {
+  if (shape === 0) {
+    return packLook({ corners: i % 4, slant: (i >> 2) % 5, points: (i >> 1) % 4, opacity: i % 3 });
+  }
+
+  return [1, 2, 3, 5].includes(shape)
+    ? packLook({ corners: 0, slant: 0, points: 0, opacity: 1 + (i % 3) })
+    : 0;
+}
+
 const chunks = [
   chunkCase('one brick at the origin', 0, 0, 1, 1),
   chunkCase('a negative chunk', -3, -1, 12, 2),
@@ -188,6 +215,9 @@ const chunks = [
   chunkCase('frames with insides in a region', 32_800, 65_600, 40, 5, 0, true),
   // Frames with layouts among bricks (docs/specs/container-layout.md)
   chunkCase('frames with layouts', 1, 3, 60, 6, 0, false, true),
+  // Rectangles with corners, slants and points, filled shapes seen through
+  // (docs/specs/shape-settings.md)
+  chunkCase('bricks with looks', -2, 4, 50, 7, 0, false, false, true),
 ];
 
 // The labels the arrows' cases draw from: none, short, accented, wrapped, beyond the BMP
@@ -396,7 +426,7 @@ const bodies = [
   { changes: [{ op: 'create', ref: 'a', brick: { ...stroke, text: 'Hi' } }] },
   { changes: [{ op: 'create', ref: 'a', brick: { ...stroke, fill: 1 } }] },
   { changes: [{ op: 'create', ref: 'a', brick: { ...brick, points } }] },
-  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, width: 15 } }] },
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, width: 7 } }] },
   update({ align: 3 }),
   update({ align: 1.5 }),
   { changes: [{ op: 'create', ref: 'a', brick: { ...brick, width: 39 } }] },
@@ -509,6 +539,43 @@ const bodies = [
   update({ layout: 1 << 15 }),
   update({ layout: 1.5 }),
   update({ layout: '1' }),
+  // Looks (docs/specs/shape-settings.md): corners, a slant and points on a rectangle, an opacity
+  // on a filled shape, every field in its range; a rectangle or an ellipse from 8 a side
+  {
+    changes: [
+      {
+        op: 'create',
+        ref: 'a',
+        brick: { ...brick, look: packLook({ corners: 3, slant: 1, points: 2, opacity: 1 }) },
+      },
+    ],
+  },
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, shape: 1, look: 2 << 7 } }] },
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, shape: 3, look: 3 << 7 } }] },
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, shape: 1, look: 3 } }] },
+  {
+    changes: [
+      {
+        op: 'create',
+        ref: 'a',
+        brick: { ...brick, shape: 4, fill: 0, border: 0, width: 160, height: 25, look: 1 << 7 },
+      },
+    ],
+  },
+  update({ look: 1 << 9 }),
+  update({ look: 5 << 2 }),
+  update({ look: 4 << 2 }),
+  update({ look: -1 }),
+  update({ look: 1.5 }),
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, width: 8, height: 8, text: '' } }] },
+  {
+    changes: [
+      { op: 'create', ref: 'a', brick: { ...brick, shape: 1, width: 8, height: 8, text: '' } },
+    ],
+  },
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, width: 7, height: 8 } }] },
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, shape: 1, width: 8, height: 7.5 } }] },
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, shape: 3, width: 8, height: 40 } }] },
   update({ x: 2 ** 30 + 0.01, y: 2 ** 30 + 2 ** 20 }),
   update({ x: 2 ** 30 - 1 }),
   update({ x: 2 ** 31 }),
@@ -763,6 +830,69 @@ const graphCases = [
   };
 });
 
+// The looks' cases (docs/specs/shape-settings.md): a rectangle's box and look, its outline, the
+// signed distance to it from a handful of points, and each side's anchor moved onto it
+const look = (fields) => packLook({ corners: 0, slant: 0, points: 0, opacity: 0, ...fields });
+const unit = { x: 100, y: 200, width: 200, height: 100 };
+const lookCases = [
+  ['a plain rectangle', unit, look({})],
+  ['square corners', unit, look({ corners: 1 })],
+  ['large corners', unit, look({ corners: 2 })],
+  ['a pill', unit, look({ corners: 3 })],
+  ['a parallelogram leaning right, 15 %', unit, look({ slant: 1 })],
+  ['a parallelogram leaning right, 30 %', unit, look({ slant: 2, corners: 1 })],
+  ['a parallelogram leaning left, 15 %', unit, look({ slant: 3 })],
+  ['a parallelogram leaning left, 30 %', unit, look({ slant: 4, corners: 2 })],
+  ['a hexagon, 15 %', unit, look({ points: 1 })],
+  ['a hexagon, 25 %', unit, look({ points: 2, corners: 1 })],
+  ['a hexagon, 50 %', unit, look({ points: 3 })],
+  ['a slant with points', unit, look({ slant: 2, points: 2, corners: 2, opacity: 2 })],
+  ['a slant left with points, a pill', unit, look({ slant: 4, points: 1, corners: 3 })],
+  ['an 8 × 8 dot as a pill', { x: -4, y: 12.5, width: 8, height: 8 }, look({ corners: 3 })],
+  [
+    'a narrow hexagon whose top is all point',
+    { x: 0, y: 0, width: 60, height: 100 },
+    look({ points: 3 }),
+  ],
+  [
+    'a wide box, slanted, a pill',
+    { x: -500.5, y: 30.25, width: 1800, height: 48 },
+    look({ slant: 1, corners: 3 }),
+  ],
+  [
+    'a tall box, slanted and pointed',
+    { x: 7.75, y: -300, width: 40, height: 1200 },
+    look({ slant: 2, points: 1 }),
+  ],
+].map(([name, box, packed]) => {
+  const { x, y, width: w, height: h } = box;
+  const probes = [
+    { x: x + w / 2, y: y + h / 2 },
+    { x: x - 10, y: y + h / 2 },
+    { x: x + w + 3, y: y - 3 },
+    { x: x + Math.min(4, w / 4), y: y + h * 0.1 },
+    { x: x + w - Math.min(4, w / 4), y: y + h * 0.9 },
+    { x: x + Math.min(2, w / 8), y: y + Math.min(2, h / 8) },
+    { x: x + w * 0.25, y: y + h * 0.75 },
+  ];
+  const anchors = [];
+
+  for (let side = 0; side < 4; side += 1) {
+    for (const at of [0.1, 0.5, 0.9]) {
+      anchors.push({ side, at, point: anchorOn(box, packed, side, at) });
+    }
+  }
+
+  return {
+    name,
+    box,
+    look: packed,
+    outline: outline(box, packed),
+    distances: probes.map((point) => ({ point, distance: lookDistance(box, packed, point) })),
+    anchors,
+  };
+});
+
 for (const [name, cases] of Object.entries({
   chunks,
   arrows,
@@ -770,6 +900,7 @@ for (const [name, cases] of Object.entries({
   titles,
   layouts,
   'graph-layouts': graphCases,
+  looks: lookCases,
 })) {
   writeFileSync(new URL(`${name}.json`, FIXTURES), `${JSON.stringify(cases, null, 2)}\n`);
 }

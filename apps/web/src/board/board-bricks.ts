@@ -16,10 +16,13 @@
 // own rank (LIVE_INSTANCE_BYTES), from a buffer rewritten when they change. A turned brick
 // (docs/specs/rotation.md) has its quad turned about its centre by the vertex shader; the fragment
 // shader works in the brick's own frame, so its shape, border, dashes and shadow are drawn as for
-// a brick not turned.
+// a brick not turned. A brick's look (docs/specs/shape-settings.md) adds one path: a rectangle
+// whose look sets an outline (a pill, a parallelogram, a hexagon) is drawn from the distance to a
+// rounded convex polygon of 4 or 6 vertices, worked out once a vertex as board.look.ts's outline()
+// does, and any body's fill is drawn at the look's opacity, its border staying opaque.
 import { Buffer, BufferUsage, Geometry, GlProgram, Mesh, Shader, State } from 'pixi.js';
 import { DEPTH_GLSL } from './depth.js';
-import { ANGLE_OFFSET, FILL_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
+import { ANGLE_OFFSET, FILL_OFFSET, INSTANCE_BYTES, LOOK_OFFSET } from './gpu-layout.js';
 import { PALETTES_GLSL } from './palette-glsl.js';
 
 // The quad's corners (a unit square) and its two triangles
@@ -40,6 +43,8 @@ in float aAngle;
 // Each brick's rank, its order (docs/specs/stacking-order.md)
 in float aRank;
 #define RANK aRank
+// Each brick's look (docs/specs/shape-settings.md), its uint16 normalised, then two bytes kept
+in vec2 aLook;
 
 uniform mat3 uProjectionMatrix;
 uniform mat3 uWorldTransformMatrix;
@@ -58,6 +63,147 @@ flat out float vBorder;
 flat out float vDashed;
 flat out float vShape;
 flat out float vCoverage;
+// An outlined rectangle's polygon, its corners already moved in by its radius (6 vertices, the
+// last repeated for 4), in the brick's own frame from its centre
+flat out vec4 vPoly0;
+flat out vec4 vPoly1;
+flat out vec4 vPoly2;
+// Whether the brick is drawn from that polygon (1) or not (0), its corners' radius, and its
+// fill's opacity
+flat out vec3 vLook;
+
+// The look's values, as board.look.ts holds them
+const float SLANTS[5] = float[5](0.0, 0.15, 0.3, -0.15, -0.3);
+const float POINTS[4] = float[4](0.0, 0.15, 0.25, 0.5);
+const float OPACITIES[4] = float[4](1.0, 0.75, 0.5, 0.25);
+const float CORNER_RADII[3] = float[3](8.0, 0.0, 16.0);
+
+// The unit normal of the edge a → b pointing towards the centre, the origin; none for an edge of
+// no length
+vec2 inwardNormal(vec2 a, vec2 b) {
+  vec2 e = b - a;
+  float l = length(e);
+
+  if (l == 0.0) {
+    return vec2(0.0);
+  }
+
+  vec2 n = vec2(-e.y, e.x) / l;
+  return dot(n, -a) >= 0.0 ? n : -n;
+}
+
+// An outlined rectangle's polygon and radius, step by step as board.look.ts's outline() and
+// shrunk() work them out, the box centred on the origin: run for the few bricks with an outline
+void outlineOf(int look, vec2 size, out vec2 region[6], out float radius) {
+  int corners = look & 3;
+  float share = SLANTS[min((look >> 2) & 7, 4)];
+  float w = size.x;
+  float h = size.y;
+  float lean = min(abs(share) * h, w / 2.0);
+  float wide = w - lean;
+  float deep = min(POINTS[(look >> 5) & 3] * h, wide / 2.0);
+  vec2 v[6];
+  int n = deep > 0.0 ? 6 : 4;
+
+  if (n == 6) {
+    v = vec2[6](
+      vec2(deep, 0.0),
+      vec2(wide - deep, 0.0),
+      vec2(wide, h / 2.0),
+      vec2(wide - deep, h),
+      vec2(deep, h),
+      vec2(0.0, h / 2.0)
+    );
+  } else {
+    v = vec2[6](vec2(0.0), vec2(wide, 0.0), vec2(wide, h), vec2(0.0, h), vec2(0.0, h), vec2(0.0, h));
+  }
+
+  float inradius = 1e9;
+
+  for (int i = 0; i < 6; i++) {
+    // A positive slant moves the top right, a negative one the bottom
+    float shift = share > 0.0 ? lean * (1.0 - v[i].y / h) : (share < 0.0 ? lean * v[i].y / h : 0.0);
+    v[i] = vec2(v[i].x + shift, v[i].y) - size * 0.5;
+  }
+
+  for (int i = 0; i < 6; i++) {
+    if (i >= n) {
+      break;
+    }
+
+    vec2 a = v[i];
+    vec2 b = v[(i + 1) % n];
+    vec2 e = b - a;
+    float l = length(e);
+    inradius = min(inradius, l == 0.0 ? length(a) : abs(a.x * e.y - a.y * e.x) / l);
+  }
+
+  float wanted = corners == 3 ? min(wide, h) / 2.0 : CORNER_RADII[corners];
+  radius = max(0.0, min(wanted, inradius));
+
+  // The polygon moved in by the radius: clipped by each edge's line moved in (Sutherland–Hodgman)
+  vec2 kept[12];
+  int count = n;
+
+  for (int i = 0; i < 6; i++) {
+    kept[i] = v[i];
+  }
+
+  if (radius > 0.0) {
+    for (int e = 0; e < 6; e++) {
+      if (e >= n) {
+        break;
+      }
+
+      vec2 a = v[e];
+      vec2 b = v[(e + 1) % n];
+
+      // An edge of no length (a hexagon whose top is all point) bounds nothing
+      if (a == b) {
+        continue;
+      }
+
+      vec2 normal = inwardNormal(a, b);
+      float offset = dot(normal, a) + radius;
+      vec2 next[12];
+      int k = 0;
+
+      for (int i = 0; i < 12; i++) {
+        if (i >= count) {
+          break;
+        }
+
+        vec2 p = kept[i];
+        vec2 q = kept[(i + 1) % count];
+        float dp = dot(normal, p) - offset;
+        float dq = dot(normal, q) - offset;
+
+        if (dp >= 0.0 && k < 12) {
+          next[k] = p;
+          k++;
+        }
+
+        if ((dp >= 0.0) != (dq >= 0.0) && k < 12) {
+          next[k] = p + (q - p) * (dp / (dp - dq));
+          k++;
+        }
+      }
+
+      kept = next;
+      count = k;
+    }
+  }
+
+  // Held to a point at the centre when nothing is left
+  if (count == 0) {
+    kept[0] = vec2(0.0);
+    count = 1;
+  }
+
+  for (int i = 0; i < 6; i++) {
+    region[i] = kept[min(i, min(count, n) - 1)];
+  }
+}
 
 // How far a note's shadow reaches past its box, in board units (the deeper layer's offset and blur)
 const float SHADOW_REACH = 20.0;
@@ -90,6 +236,21 @@ void main() {
     brickDepth(depthRank(RANK, frame)),
     1.0
   );
+
+  // The look: an outline for a rectangle alone, an opacity for every body
+  int look = int(aLook.x * 65535.0 + 0.5);
+  vec2 region[6] = vec2[6](vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0));
+  float radius = 0.0;
+  bool outlined = shape == 0 && (look & 127) != 0;
+
+  if (outlined) {
+    outlineOf(look, aRect.zw, region, radius);
+  }
+
+  vPoly0 = vec4(region[0], region[1]);
+  vPoly1 = vec4(region[2], region[3]);
+  vPoly2 = vec4(region[4], region[5]);
+  vLook = vec3(outlined ? 1.0 : 0.0, radius, OPACITIES[(look >> 7) & 3]);
 
   // A free text (docs/specs/free-text.md, its lettering's bit 5) has no body, and a stroke
   // (docs/specs/pencil.md, bit 7) is drawn apart (board-strokes.ts): its quad is put out of the
@@ -124,6 +285,10 @@ flat in float vBorder;
 flat in float vDashed;
 flat in float vShape;
 flat in float vCoverage;
+flat in vec4 vPoly0;
+flat in vec4 vPoly1;
+flat in vec4 vPoly2;
+flat in vec3 vLook;
 
 out vec4 finalColor;
 
@@ -183,6 +348,28 @@ float ellipse(vec2 p, vec2 h) {
   return k0 < 1e-4 ? -min(h.x, h.y) : k0 * (k0 - 1.0) / k1;
 }
 
+// The signed distance from p to the convex polygon of the six vertices (Inigo Quilez's polygon),
+// an edge of no length (a repeated vertex) left out of the winding
+float polygon(vec2 p) {
+  vec2 v[6] = vec2[6](vPoly0.xy, vPoly0.zw, vPoly1.xy, vPoly1.zw, vPoly2.xy, vPoly2.zw);
+  float d = dot(p - v[0], p - v[0]);
+  float s = 1.0;
+
+  for (int i = 0, j = 5; i < 6; j = i, i++) {
+    vec2 e = v[j] - v[i];
+    vec2 w = p - v[i];
+    vec2 b = w - e * clamp(dot(w, e) / max(dot(e, e), 1e-12), 0.0, 1.0);
+    d = min(d, dot(b, b));
+    bvec3 c = bvec3(p.y >= v[i].y, p.y < v[j].y, e.x * w.y > e.y * w.x);
+
+    if (all(c) || all(not(c))) {
+      s = -s;
+    }
+  }
+
+  return s * sqrt(d);
+}
+
 // A note's shadow: the text's colour, #1D2128 (BRICK_TEXT_COLOR), and its two layers, each the
 // note's box moved down by an offset and blurred over a width, of an opacity (as CSS draws
 // "0 1px 2px" and "0 6px 14px" at 10 %)
@@ -195,7 +382,7 @@ float shadowLayer(vec2 p, vec2 h, float offset, float blur, float opacity) {
 
 void main() {
   if (vCoverage >= 0.0) {
-    finalColor = vec4(vFill * vCoverage, vCoverage);
+    finalColor = vec4(vFill * vCoverage, vCoverage) * vLook.z;
     return;
   }
 
@@ -205,7 +392,9 @@ void main() {
   // A frame's corners are square (4, as the vertex shader gives it)
   float radius = vShape > 3.5 ? 0.0 : note ? NOTE_RADIUS : RADIUS;
   // A diamond's corners rounded as a rectangle's, but a small one's by a quarter of its side
-  float d = ellipseShape
+  float d = vLook.x > 0.5
+    ? polygon(vLocal) - vLook.y
+    : ellipseShape
     ? ellipse(vLocal, vHalf)
     : diamondShape
     ? roundedDiamond(vLocal, vHalf, min(RADIUS, 0.25 * min(vHalf.x, vHalf.y)))
@@ -265,8 +454,9 @@ void main() {
     on = mix(DASH / PERIOD, dash, clamp(DASH * vScale * 0.5 - 0.5, 0.0, 1.0));
   }
 
-  // The brick over its shadow, along its smoothed edge
-  vec4 brick = vec4(vFill * (inner + ring * (1.0 - on)) + vInk * ring * on, outer);
+  // The brick over its shadow, along its smoothed edge, its fill at its opacity, its border opaque
+  float fill = (inner + ring * (1.0 - on)) * vLook.z;
+  vec4 brick = vec4(vFill * fill + vInk * ring * on, fill + ring * on);
   finalColor = brick + vec4(SHADOW * shade, shade) * (1.0 - outer);
 }
 `;
@@ -347,6 +537,13 @@ export function createChunkMesh(
         offset: ANGLE_OFFSET,
         instance: true,
       },
+      aLook: {
+        buffer,
+        format: 'unorm16x2',
+        stride: INSTANCE_BYTES,
+        offset: LOOK_OFFSET,
+        instance: true,
+      },
       aRank: { buffer: ranks, format: 'float32', stride: 4, offset: 0, instance: true },
     },
     indexBuffer: kit.triangles,
@@ -379,7 +576,10 @@ export function createLiveMesh(
     data: instances,
     usage: BufferUsage.VERTEX | BufferUsage.COPY_DST,
   });
-  const instanced = (format: 'float32x4' | 'unorm8x4' | 'float32', offset: number) => ({
+  const instanced = (
+    format: 'float32x4' | 'unorm8x4' | 'unorm16x2' | 'float32',
+    offset: number,
+  ) => ({
     buffer,
     format,
     stride: LIVE_INSTANCE_BYTES,
@@ -392,6 +592,7 @@ export function createLiveMesh(
       aRect: instanced('float32x4', 0),
       aFill: instanced('unorm8x4', FILL_OFFSET),
       aAngle: instanced('float32', ANGLE_OFFSET),
+      aLook: instanced('unorm16x2', LOOK_OFFSET),
       aRank: instanced('float32', INSTANCE_BYTES),
     },
     indexBuffer: kit.triangles,

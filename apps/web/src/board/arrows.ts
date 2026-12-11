@@ -51,7 +51,7 @@ import {
   routeWindow,
   type RouteEnd,
 } from './arrow-route.js';
-import { ANGLE_FLOAT, INSTANCE_BYTES, shapeAt } from './gpu-layout.js';
+import { ANGLE_FLOAT, INSTANCE_BYTES, lookAt, shapeAt } from './gpu-layout.js';
 import { keyOf } from './live-layer.js';
 import type { Rect } from './rect.js';
 import { layoutLabel, type LabelLayout, type Measure } from './text-layout.js';
@@ -217,6 +217,8 @@ export interface BrickBox {
   shape?: number;
   /** Its angle, in turns (docs/specs/rotation.md). */
   angle?: number;
+  /** Its look (docs/specs/shape-settings.md): an end meets a rectangle's outline. */
+  look?: number;
 }
 
 /**
@@ -239,7 +241,7 @@ export type BakedLookup = (id: number) => BrickBox | undefined;
 const CHUNK_FLOATS = INSTANCE_BYTES / 4;
 
 // A saved brick's box kept: x, y, width, height, then its shape
-const BOX_FLOATS = 6;
+const BOX_FLOATS = 7;
 
 /**
  * ArrowRoute
@@ -732,6 +734,7 @@ export class ArrowStore {
   bricksArrived(cx: number, cy: number, ids: Uint32Array, instances: ArrayBuffer): void {
     const floats = new Float32Array(instances);
     const bytes = new Uint8Array(instances);
+    const shorts = new Uint16Array(instances);
 
     for (let i = 0; i < ids.length; i += 1) {
       const id = ids[i] ?? 0;
@@ -749,7 +752,16 @@ export class ArrowStore {
         const box = this.lookup(id);
 
         if (box) {
-          this.keepBox(id, box.x, box.y, box.width, box.height, box.shape ?? 0, box.angle ?? 0);
+          this.keepBox(
+            id,
+            box.x,
+            box.y,
+            box.width,
+            box.height,
+            box.shape ?? 0,
+            box.angle ?? 0,
+            box.look ?? 0,
+          );
         }
       } else {
         this.keepBox(
@@ -760,6 +772,7 @@ export class ArrowStore {
           height,
           shapeAt(bytes, i),
           floats[at + ANGLE_FLOAT] ?? 0,
+          lookAt(shorts, i),
         );
       }
 
@@ -789,6 +802,7 @@ export class ArrowStore {
       height: this.boxes[at + 3] ?? 0,
       shape: this.boxes[at + 4] ?? 0,
       angle: this.boxes[at + 5] ?? 0,
+      look: this.boxes[at + 6] ?? 0,
     };
   }
 
@@ -2096,6 +2110,7 @@ export class ArrowStore {
         at,
         live.shape ?? 0,
         live.angle ?? 0,
+        live.look ?? 0,
       );
       return true;
     }
@@ -2117,6 +2132,7 @@ export class ArrowStore {
       at,
       this.boxes[b + 4] ?? 0,
       this.boxes[b + 5] ?? 0,
+      this.boxes[b + 6] ?? 0,
     );
     return true;
   }
@@ -2363,6 +2379,7 @@ export class ArrowStore {
     height: number,
     shape: number,
     angle = 0,
+    look = 0,
   ): void {
     let index = this.baked.get(id);
 
@@ -2382,6 +2399,7 @@ export class ArrowStore {
     this.boxes[at + 3] = height;
     this.boxes[at + 4] = shape;
     this.boxes[at + 5] = angle;
+    this.boxes[at + 6] = look;
   }
 
   // The arrows anchored to a saved brick routed again at the next update()
@@ -2449,7 +2467,16 @@ export class ArrowStore {
         const box = this.lookup(id);
 
         if (box) {
-          this.keepBox(id, box.x, box.y, box.width, box.height, box.shape ?? 0, box.angle ?? 0);
+          this.keepBox(
+            id,
+            box.x,
+            box.y,
+            box.width,
+            box.height,
+            box.shape ?? 0,
+            box.angle ?? 0,
+            box.look ?? 0,
+          );
         }
       }
     } else if (typeof anchored === 'number') {

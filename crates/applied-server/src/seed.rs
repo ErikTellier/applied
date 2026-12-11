@@ -26,6 +26,7 @@ use applied_contracts::brick::{
     MIN_BRICK_SIDE, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE,
     SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, angle_step, numbered_order,
 };
+use applied_contracts::look::{CORNERS_PILL, DEFAULT_LOOK, Look, pack_look};
 use applied_contracts::stroke::{STROKE_FORMAT, STROKE_HIGHLIGHTER, STROKE_PEN, STROKE_WIDTHS};
 
 /// The range of a generated brick's width and height, in board units.
@@ -232,6 +233,7 @@ pub fn generate_bricks(count: usize, seed: i64) -> Bricks {
         bricks.inside.push(0);
         bricks.inside_scale.push(1.0);
         bricks.layout.push(0);
+        bricks.look.push(0);
     }
 
     bricks
@@ -307,6 +309,7 @@ pub fn add_strokes(bricks: &mut Bricks, spread: usize, count: usize, seed: i64) 
         bricks.inside.push(0);
         bricks.inside_scale.push(1.0);
         bricks.layout.push(0);
+        bricks.look.push(0);
     }
 }
 
@@ -448,6 +451,70 @@ pub fn add_icons(bricks: &mut Bricks, count: usize) {
         bricks.color[i] = (n % 8) as u8;
         bricks.width[i] = bricks.width[i].round().max(MIN_BRICK_SIDE as f32);
         bricks.height[i] = bricks.width[i];
+    }
+}
+
+// The looks the bench's board gives its rectangles in turn (docs/specs/shape-settings.md): a pill,
+// a parallelogram each way, a hexagon, and a slanted hexagon seen through
+const SEED_OUTLINES: [Look; 5] = [
+    Look {
+        corners: CORNERS_PILL,
+        ..DEFAULT_LOOK
+    },
+    Look {
+        slant: 1,
+        ..DEFAULT_LOOK
+    },
+    Look {
+        slant: 3,
+        ..DEFAULT_LOOK
+    },
+    Look {
+        points: 2,
+        ..DEFAULT_LOOK
+    },
+    Look {
+        slant: 1,
+        points: 1,
+        opacity: 2,
+        ..DEFAULT_LOOK
+    },
+];
+
+// The look the bench's board gives its ellipses and diamonds: a fill at 50 %
+const SEED_SEE_THROUGH: Look = Look {
+    opacity: 2,
+    ..DEFAULT_LOOK
+};
+
+/// add_looks
+///
+/// Args:    bricks: the board's; count: the bricks given a look
+/// Purpose: `count` of the bricks that are still boxes (rectangles, ellipses, diamonds), spread
+/// evenly over them, given a look: a rectangle one of SEED_OUTLINES in turn, an ellipse or a
+/// diamond a fill at 50 % (docs/specs/shape-settings.md, the bench's board)
+pub fn add_looks(bricks: &mut Bricks, count: usize) {
+    if count == 0 {
+        return;
+    }
+
+    let boxes: Vec<usize> = (0..bricks.len())
+        .filter(|&i| {
+            matches!(
+                bricks.shape[i],
+                SHAPE_RECTANGLE | SHAPE_ELLIPSE | SHAPE_DIAMOND
+            )
+        })
+        .collect();
+    let count = count.min(boxes.len());
+
+    for n in 0..count {
+        let i = boxes[n * boxes.len() / count];
+        bricks.look[i] = pack_look(if bricks.shape[i] == SHAPE_RECTANGLE {
+            SEED_OUTLINES[n % SEED_OUTLINES.len()]
+        } else {
+            SEED_SEE_THROUGH
+        });
     }
 }
 

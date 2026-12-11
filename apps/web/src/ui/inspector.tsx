@@ -51,7 +51,8 @@ import {
   unpackLayout,
 } from '@applied/contracts/layout';
 import { STROKE_HIGHLIGHTER, STROKE_PEN } from '@applied/contracts/stroke';
-import type { InspectorProperty } from '../board/inspector-edits.js';
+import { LOOK_PRESETS, type InspectorProperty } from '../board/inspector-edits.js';
+import { packLook, unpackLook } from '@applied/contracts/look';
 import type { StackCommand } from '../board/stacking.js';
 import { fetchImageInfo, originalUrl, type ImageInfo } from '../board/images.js';
 import type {
@@ -146,7 +147,7 @@ function ButtonGroup({
   buttons,
 }: {
   label: string;
-  kind: 'swatches' | 'dots' | 'segments';
+  kind: 'swatches' | 'dots' | 'segments' | 'chips';
   buttons: ButtonSpec[];
 }): ReactElement {
   const [focused, setFocused] = useState<number | undefined>(undefined);
@@ -948,6 +949,8 @@ function BrickSections({ state, set }: { state: InspectorState; set: Setter }): 
         />
       )}
 
+      {state.rectangles && <OutlineRows outline={state.outline} set={set} />}
+
       <ColourSection color={state.color} set={set} />
 
       {!state.texts && <BoxSections state={state} set={set} />}
@@ -992,6 +995,88 @@ function BrickSections({ state, set }: { state: InspectorState; set: Setter }): 
         )}
       </Section>
     </>
+  );
+}
+
+/** A rectangle's corners, slants and points, by their index in the look (docs/specs/shape-settings.md). */
+const LOOK_CORNERS = ['Default', 'Square', 'Large', 'Pill'];
+// From the left lean to the right, the slant's index in SLANTS (0, +15, +30, -15, -30 %)
+const LOOK_SLANTS = [
+  { text: '−30', value: 4 },
+  { text: '−15', value: 3 },
+  { text: '0', value: 0 },
+  { text: '15', value: 1 },
+  { text: '30', value: 2 },
+];
+const LOOK_POINTS = ['0', '15', '25', '50'];
+const LOOK_OPACITIES = ['100', '75', '50', '25'];
+
+// A row of segments under its title
+function Titled({ title, children }: { title: string; children: ReactNode }): ReactElement {
+  return (
+    <div className="inspector-titled">
+      <span>{title}</span>
+      {children}
+    </div>
+  );
+}
+
+// A rectangle's Outline section (docs/specs/shape-settings.md, item 8), under the Shape row: the
+// presets, then the corners, the slant and the points. Rectangles whose outlines differ show no
+// setting pressed
+function OutlineRows({ outline, set }: { outline: Common<number>; set: Setter }): ReactElement {
+  const shown = outline === 'mixed' ? undefined : unpackLook(outline);
+
+  return (
+    <Section title="Outline" label={named('Outline', outline)}>
+      <ButtonGroup
+        label="Shape presets"
+        kind="chips"
+        buttons={LOOK_PRESETS.map(({ name, look }, index) => ({
+          label: name,
+          text: name,
+          // The Dot preset is Terminal's outline at a size: never shown pressed
+          pressed: index < LOOK_PRESETS.length - 1 && outline === packLook(look),
+          press: set('lookPreset', index),
+        }))}
+      />
+      <Titled title="Corners">
+        <ButtonGroup
+          label="Corners"
+          kind="segments"
+          buttons={LOOK_CORNERS.map((name, value) => ({
+            label: `Corners ${name}`,
+            text: name,
+            pressed: shown?.corners === value,
+            press: set('lookCorners', value),
+          }))}
+        />
+      </Titled>
+      <Titled title="Slant %">
+        <ButtonGroup
+          label="Slant"
+          kind="segments"
+          buttons={LOOK_SLANTS.map(({ text, value }) => ({
+            label: `Slant ${text} %`,
+            text,
+            pressed: shown?.slant === value,
+            press: set('lookSlant', value),
+          }))}
+        />
+      </Titled>
+      <Titled title="Points %">
+        <ButtonGroup
+          label="Points"
+          kind="segments"
+          buttons={LOOK_POINTS.map((text, value) => ({
+            label: `Points ${text} %`,
+            text,
+            pressed: shown?.points === value,
+            press: set('lookPoints', value),
+          }))}
+        />
+      </Titled>
+    </Section>
   );
 }
 
@@ -1192,6 +1277,22 @@ function BoxSections({ state, set }: { state: InspectorState; set: Setter }): Re
           }))}
         />
       </Section>
+
+      {/* The fill's opacity (docs/specs/shape-settings.md, item 4), on the shapes that take it */}
+      {state.opacity !== undefined && (
+        <Section title="Opacity" label={named('Opacity', state.opacity)}>
+          <ButtonGroup
+            label="Fill opacity"
+            kind="segments"
+            buttons={LOOK_OPACITIES.map((text, value) => ({
+              label: `Opacity ${text} %`,
+              text: `${text} %`,
+              pressed: state.opacity === value,
+              press: set('lookOpacity', value),
+            }))}
+          />
+        </Section>
+      )}
 
       <Section title="Border">
         <ButtonGroup

@@ -27,7 +27,8 @@ import {
   SIDE_S,
   SIDE_W,
 } from '@applied/contracts/arrow';
-import { SHAPE_DIAMOND, SHAPE_ELLIPSE } from '@applied/contracts/brick';
+import { SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_RECTANGLE } from '@applied/contracts/brick';
+import { anchorOn, hasOutline } from '@applied/contracts/look';
 
 /** How far an anchored end's route goes straight out of its side, in board units. */
 export const STUB = 16;
@@ -103,10 +104,13 @@ export function routeEnd(): RouteEnd {
  *   - left, top, width, height: its brick
  *   - side, at:             the anchor: its side, and its place along it from 0 to 1
  *   - shape:                its brick's (a rectangle when left out)
+ *   - angle:                its brick's, in turns
+ *   - look:                 its brick's (docs/specs/shape-settings.md), 0 for none
  *
  * Returns: `end`, at the anchor's place on the brick's edge: on a rectangle's side; on an
  * ellipse's outline, the point found from the side (for SIDE_N, the one at left + at × width on its
- * upper half), the middles its top, right, bottom and left points
+ * upper half), the middles its top, right, bottom and left points; on a rectangle whose look sets
+ * an outline, the point where a line from the side, going straight in, meets it (anchorOn)
  */
 export function anchorEnd(
   end: RouteEnd,
@@ -118,6 +122,7 @@ export function anchorEnd(
   at: number,
   shape = 0,
   angle = 0,
+  look = 0,
 ): RouteEnd {
   end.side = side;
   end.left = left;
@@ -140,6 +145,15 @@ export function anchorEnd(
         : half * (1 - Math.sqrt(Math.max(1 - across * across, 0)));
     end.x -= dx(side) * end.inset;
     end.y -= dy(side) * end.inset;
+  }
+
+  if (shape === SHAPE_RECTANGLE && hasOutline(look)) {
+    // A pill's, a parallelogram's or a hexagon's outline lies in from the box: the end on it, as
+    // on an ellipse, its inset the distance from the box's edge
+    const on = anchorOn({ x: left, y: top, width, height }, look, side, at);
+    end.inset = Math.abs(on.x - end.x) + Math.abs(on.y - end.y);
+    end.x = on.x;
+    end.y = on.y;
   }
 
   if (angle !== 0) {

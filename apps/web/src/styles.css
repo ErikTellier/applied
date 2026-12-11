@@ -933,6 +933,35 @@ body {
   box-shadow: 0 1px 2px rgb(29 33 40 / 12%);
 }
 
+/* The shape presets (docs/specs/shape-settings.md, item 8): named chips, wrapped */
+.inspector-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.inspector-chips button {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 13px;
+  background: var(--color-surface);
+  font-size: var(--text-xs);
+}
+
+.inspector-chips [aria-pressed='true'] {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+/* A row of segments under its title: an outline's Corners, Slant and Points */
+.inspector-titled {
+  display: grid;
+  gap: 4px;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
 /* The Angle row (docs/specs/rotation.md): a field in degrees, then the quarter turns */
 .inspector-angle {
   display: flex;

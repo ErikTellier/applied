@@ -874,7 +874,7 @@ export class SelectionOverlay {
     viewport: Viewport,
     screenRect: (fields: BrickFields) => CssRect,
   ): void {
-    const { x, y, width, height, shape, angle = 0 } = target.brick.box;
+    const { x, y, width, height, shape, angle = 0, look = 0 } = target.brick.box;
 
     if (target.ending) {
       const rect = screenRect({ ...target.brick.box } as BrickFields);
@@ -885,11 +885,11 @@ export class SelectionOverlay {
     const end = routeEnd();
 
     for (const side of [SIDE_N, SIDE_E, SIDE_S, SIDE_W]) {
-      anchorEnd(end, x, y, width, height, side, 0.5, shape, angle);
+      anchorEnd(end, x, y, width, height, side, 0.5, shape, angle, look);
       this.disc(boardToScreen(view, viewport, end), false);
     }
 
-    anchorEnd(end, x, y, width, height, target.anchor.side, target.anchor.at, shape, angle);
+    anchorEnd(end, x, y, width, height, target.anchor.side, target.anchor.at, shape, angle, look);
     this.disc(boardToScreen(view, viewport, end), true);
   }
 

@@ -1,0 +1,764 @@
+// A brick's look (docs/specs/shape-settings.md), as packages/contracts/src/board.look.ts defines it:
+// a rectangle's corners, slant and points, and the fill's opacity of the shapes that have a fill. A
+// pill, a parallelogram, a hexagon, a dot and a see-through circle come out of the bricks that exist.
+// The look is a small number on the brick (0 for today's look); its outline is a pure function of
+// the brick's box and that number, written once in each language so the page that draws, hits and
+// reaches a shape and the server that paints its pictures (raster.rs, thumbs.rs) agree. This file is
+// a step-by-step port of the TypeScript: the same constants and the same order of operations, in
+// f64, so the shared fixtures (packages/contracts/fixtures/looks.json) hold both to the same numbers.
+//
+// The outline is a convex polygon of 4 vertices (a rectangle, slanted or not) or 6 (with points),
+// its corners rounded: the shape is every point within the corner radius of the polygon shrunk by
+// that radius. Being centrally symmetric, the polygon can always be shrunk by up to its inradius, to
+// which the radius is held.
+
+use crate::brick::{SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_NOTE, SHAPE_RECTANGLE};
+
+/// The look of every brick before shape settings: default corners, no slant, no points, opaque.
+pub const NO_LOOK: u16 = 0;
+
+/// The corners of a rectangle: as today (8 units), square, large (16), a pill (half its height).
+pub const CORNERS_DEFAULT: u16 = 0;
+pub const CORNERS_SQUARE: u16 = 1;
+pub const CORNERS_LARGE: u16 = 2;
+pub const CORNERS_PILL: u16 = 3;
+
+/// The corner radius of each corners setting but the pill's, in board units.
+pub const CORNER_RADII: [f64; 3] = [8.0, 0.0, 16.0];
+
+/// The slants by index, as a share of the height: the top edge slides right by that much and the
+/// bottom edge left (left and right for a negative slant), the brick's box kept.
+pub const SLANTS: [f64; 5] = [0.0, 0.15, 0.3, -0.15, -0.3];
+
+/// The points by index, as a share of the height: how deep the left and right ends point.
+pub const POINTS: [f64; 4] = [0.0, 0.15, 0.25, 0.5];
+
+/// The fill's opacities by index; the border and the text stay opaque.
+pub const OPACITIES: [f64; 4] = [1.0, 0.75, 0.5, 0.25];
+
+/// The least side of a rectangle or an ellipse (docs/specs/shape-settings.md, item 5).
+pub const MIN_SHAPE_SIDE: f64 = 8.0;
+
+/// Look
+///
+/// Usage:  a look's fields, each an index: corners (CORNERS_*), slant (into SLANTS), points (into
+/// POINTS) and opacity (into OPACITIES).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Look {
+    pub corners: u16,
+    pub slant: u16,
+    pub points: u16,
+    pub opacity: u16,
+}
+
+/// The look of every brick before: all four settings at 0.
+pub const DEFAULT_LOOK: Look = Look {
+    corners: 0,
+    slant: 0,
+    points: 0,
+    opacity: 0,
+};
+
+const CORNERS_BITS: u16 = 3;
+const SLANT_SHIFT: u16 = 2;
+const SLANT_BITS: u16 = 7;
+const POINTS_SHIFT: u16 = 5;
+const POINTS_BITS: u16 = 3;
+const OPACITY_SHIFT: u16 = 7;
+const OPACITY_BITS: u16 = 3;
+
+/// The largest packed look: 9 bits.
+pub const MAX_LOOK: u16 = (1 << 9) - 1;
+
+/// pack_look
+///
+/// Args:    look: its fields, each in its range
+/// Returns: the look packed: corners at bits 0–1, slant at 2–4, points at 5–6, opacity at 7–8
+/// Purpose: the gallery and the tests write a look by its fields
+pub const fn pack_look(look: Look) -> u16 {
+    look.corners
+        | (look.slant << SLANT_SHIFT)
+        | (look.points << POINTS_SHIFT)
+        | (look.opacity << OPACITY_SHIFT)
+}
+
+/// unpack_look
+///
+/// Args:    value: a packed look, as is_look accepts it
+/// Returns: its fields
+/// Purpose: the checks and the outline read a look's fields
+pub const fn unpack_look(value: u16) -> Look {
+    Look {
+        corners: value & CORNERS_BITS,
+        slant: (value >> SLANT_SHIFT) & SLANT_BITS,
+        points: (value >> POINTS_SHIFT) & POINTS_BITS,
+        opacity: (value >> OPACITY_SHIFT) & OPACITY_BITS,
+    }
+}
+
+/// is_look
+///
+/// Args:    value: a whole number
+/// Returns: whether it is a packed look: from 0 to MAX_LOOK, its slant one of SLANTS
+/// Purpose: the changes' check of the field and the chunk's of a baked brick
+pub fn is_look(value: i64) -> bool {
+    (0..=i64::from(MAX_LOOK)).contains(&value)
+        && usize::from(unpack_look(value as u16).slant) < SLANTS.len()
+}
+
+// The shapes whose fill may be seen through
+const FILLED: [u8; 5] = [
+    SHAPE_RECTANGLE,
+    SHAPE_ELLIPSE,
+    SHAPE_DIAMOND,
+    SHAPE_NOTE,
+    SHAPE_FRAME,
+];
+
+/// look_rule
+///
+/// Args:    shape: a brick's shape; look: its packed look, as is_look accepts it
+/// Returns: why the shape cannot have that look, or None when it can: corners, slant and points
+///          only on a rectangle; an opacity only on a rectangle, an ellipse, a diamond, a note or a
+///          frame
+/// Purpose: the brick's rule (change.rs) and the chunk's check, with the TypeScript's messages
+pub fn look_rule(shape: u8, look: u16) -> Option<&'static str> {
+    let Look {
+        corners,
+        slant,
+        points,
+        opacity,
+    } = unpack_look(look);
+
+    if (corners != 0 || slant != 0 || points != 0) && shape != SHAPE_RECTANGLE {
+        return Some("only a rectangle has corners, a slant or points");
+    }
+
+    if opacity != 0 && !FILLED.contains(&shape) {
+        return Some("this shape has no fill opacity");
+    }
+
+    None
+}
+
+/// min_side_of
+///
+/// Args:    shape: a brick's shape
+/// Returns: its least side: MIN_SHAPE_SIDE for a rectangle or an ellipse, None for the others,
+///          which keep the brick's (MIN_BRICK_SIDE, or none for a free text, a stroke or an icon)
+/// Purpose: the brick's rule lets a rectangle or an ellipse be a dot
+pub fn min_side_of(shape: u8) -> Option<f64> {
+    if shape == SHAPE_RECTANGLE || shape == SHAPE_ELLIPSE {
+        Some(MIN_SHAPE_SIDE)
+    } else {
+        None
+    }
+}
+
+/// has_outline
+///
+/// Args:    look: a packed look
+/// Returns: whether a rectangle with it is drawn other than today: its corners, slant or points set
+/// Purpose: the pictures keep today's path for a rectangle without one
+pub fn has_outline(look: u16) -> bool {
+    look & ((1 << OPACITY_SHIFT) - 1) != 0
+}
+
+/// opacity_of
+///
+/// Args:    look: a packed look
+/// Returns: the fill's opacity, from 0.25 to 1
+/// Purpose: the pictures blend a fill at it
+pub fn opacity_of(look: u16) -> f64 {
+    OPACITIES
+        .get(usize::from((look >> OPACITY_SHIFT) & OPACITY_BITS))
+        .copied()
+        .unwrap_or(1.0)
+}
+
+/// LookPoint
+///
+/// Usage:  a point, in board units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LookPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// LookBox
+///
+/// Usage:  a brick's box, in board units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LookBox {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Outline
+///
+/// Usage:  a rectangle's outline: its polygon's vertices clockwise on the screen (y down) from the
+/// top left, 4 or 6, and the corner radius; the shape is every point within `radius` of `inner`,
+/// the polygon shrunk by `radius` (as many vertices, some of them equal when an edge vanishes).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outline {
+    pub points: Vec<LookPoint>,
+    pub inner: Vec<LookPoint>,
+    pub radius: f64,
+}
+
+/// outline
+///
+/// Args:    look_box: a rectangle's box; look: its packed look
+/// Returns: its outline. The slant takes |slant| × height off the width and shears the rest, the
+///          points are at most half the remaining width deep, the radius is held to the polygon's
+///          inradius (a pill's is half its shorter side).
+/// Purpose: what the pictures test their pixels against, through look_distance
+pub fn outline(look_box: LookBox, look: u16) -> Outline {
+    let Look {
+        corners,
+        slant,
+        points,
+        ..
+    } = unpack_look(look);
+    let LookBox {
+        x,
+        y,
+        width: w,
+        height: h,
+    } = look_box;
+    let share = SLANTS.get(usize::from(slant)).copied().unwrap_or(0.0);
+    let lean = (share.abs() * h).min(w / 2.0);
+    let wide = w - lean;
+    let deep = (POINTS.get(usize::from(points)).copied().unwrap_or(0.0) * h).min(wide / 2.0);
+    // The polygon before the shear, in the brick's own units
+    let local: Vec<(f64, f64)> = if deep > 0.0 {
+        vec![
+            (deep, 0.0),
+            (wide - deep, 0.0),
+            (wide, h / 2.0),
+            (wide - deep, h),
+            (deep, h),
+            (0.0, h / 2.0),
+        ]
+    } else {
+        vec![(0.0, 0.0), (wide, 0.0), (wide, h), (0.0, h)]
+    };
+    // A positive slant moves the top right, a negative one the bottom
+    let shear = |v: f64| -> f64 {
+        if share > 0.0 {
+            lean * (1.0 - v / h)
+        } else if share < 0.0 {
+            lean * (v / h)
+        } else {
+            0.0
+        }
+    };
+    let vertices: Vec<LookPoint> = local
+        .iter()
+        .map(|&(u, v)| LookPoint {
+            x: x + u + shear(v),
+            y: y + v,
+        })
+        .collect();
+    let centre = LookPoint {
+        x: x + w / 2.0,
+        y: y + h / 2.0,
+    };
+    let inradius = (0..vertices.len())
+        .map(|i| distance_to_line(centre, vertices[i], vertices[(i + 1) % vertices.len()]))
+        .fold(f64::INFINITY, f64::min);
+    let wanted = if corners == CORNERS_PILL {
+        wide.min(h) / 2.0
+    } else {
+        CORNER_RADII
+            .get(usize::from(corners))
+            .copied()
+            .unwrap_or(8.0)
+    };
+    let radius = wanted.min(inradius).max(0.0);
+    let inner = shrunk(&vertices, centre, radius);
+
+    Outline {
+        points: vertices,
+        inner,
+        radius,
+    }
+}
+
+/// look_distance
+///
+/// Args:    look_box: a rectangle's box; look: its packed look; point: a point on the board
+/// Returns: the signed distance from the point to the rectangle's outline: negative inside, in
+///          board units
+/// Purpose: the pictures' coverage of a pixel; a caller testing many pixels of one brick computes
+///          the outline once and calls outline_distance
+pub fn look_distance(look_box: LookBox, look: u16, point: LookPoint) -> f64 {
+    outline_distance(&outline(look_box, look), point)
+}
+
+/// outline_distance
+///
+/// Args:    shape: a rectangle's outline, as outline gives it; point: a point on the board
+/// Returns: the signed distance from the point to it: negative inside, in board units
+/// Purpose: look_distance with the outline computed once, for a picture's pixels
+pub fn outline_distance(shape: &Outline, point: LookPoint) -> f64 {
+    polygon_distance(&shape.inner, point) - shape.radius
+}
+
+/// holds_look
+///
+/// Args:    look_box: a rectangle's box; look: its packed look; point: a point on the board
+/// Returns: whether the point is on the rectangle's shape, its outline included
+/// Purpose: the thumbnails' and the tests' hit of a point
+pub fn holds_look(look_box: LookBox, look: u16, point: LookPoint) -> bool {
+    look_distance(look_box, look, point) <= 0.0
+}
+
+// How many steps anchor_on walks before it bisects, and how many times it halves
+const ANCHOR_STEPS: u32 = 64;
+const ANCHOR_HALVINGS: u32 = 32;
+
+/// anchor_on
+///
+/// Args:    look_box: a rectangle's box; look: its packed look; side: SIDE_N, SIDE_E, SIDE_S or
+///          SIDE_W (0 to 3); at: where along the side, 0 to 1 (left to right, top to bottom)
+/// Returns: the side's anchor moved onto the outline: the point where a line from the box's side,
+///          going straight in, first meets the shape (a hexagon's left anchor at 0.5 is its
+///          point); the line's nearest point to the shape when it misses it
+/// Purpose: an arrow's end meets the outline, on the server as on the page
+pub fn anchor_on(look_box: LookBox, look: u16, side: u8, at: f64) -> LookPoint {
+    let LookBox {
+        x,
+        y,
+        width: w,
+        height: h,
+    } = look_box;
+    let start = match side {
+        0 => LookPoint { x: x + w * at, y },
+        1 => LookPoint {
+            x: x + w,
+            y: y + h * at,
+        },
+        2 => LookPoint {
+            x: x + w * at,
+            y: y + h,
+        },
+        _ => LookPoint { x, y: y + h * at },
+    };
+    let step: (f64, f64) = match side {
+        0 => (0.0, 1.0),
+        1 => (-1.0, 0.0),
+        2 => (0.0, -1.0),
+        _ => (1.0, 0.0),
+    };
+    let reach = if side == 0 || side == 2 { h } else { w };
+    let shape = outline(look_box, look);
+    let point_at = |t: f64| LookPoint {
+        x: start.x + step.0 * t,
+        y: start.y + step.1 * t,
+    };
+    let distance = |t: f64| polygon_distance(&shape.inner, point_at(t)) - shape.radius;
+
+    if distance(0.0) <= 0.0 {
+        return start;
+    }
+
+    let mut before = 0.0;
+    let mut nearest = 0.0;
+    let mut least = distance(0.0);
+
+    for i in 1..=ANCHOR_STEPS {
+        let t = (reach * f64::from(i)) / f64::from(ANCHOR_STEPS);
+        let d = distance(t);
+
+        if d <= 0.0 {
+            // Between the last step outside and this one, halved down to the crossing
+            let mut outside = before;
+            let mut inside = t;
+
+            for _ in 0..ANCHOR_HALVINGS {
+                let middle = (outside + inside) / 2.0;
+
+                if distance(middle) <= 0.0 {
+                    inside = middle;
+                } else {
+                    outside = middle;
+                }
+            }
+
+            return point_at(inside);
+        }
+
+        if d < least {
+            least = d;
+            nearest = t;
+        }
+
+        before = t;
+    }
+
+    point_at(nearest)
+}
+
+// The polygon shrunk by `by`: each edge moved in by that much, the convex region they bound cut
+// out of the polygon itself, one half-plane at a time. The vertex count is kept, as the page's
+// shader needs it: the clipped polygon's vertices, the last repeated when an edge vanished.
+fn shrunk(vertices: &[LookPoint], centre: LookPoint, by: f64) -> Vec<LookPoint> {
+    if by <= 0.0 {
+        return vertices.to_vec();
+    }
+
+    let mut region = vertices.to_vec();
+
+    for i in 0..vertices.len() {
+        let a = vertices[i];
+        let b = vertices[(i + 1) % vertices.len()];
+
+        // An edge of no length (a hexagon whose top is all point) bounds nothing
+        if a.x == b.x && a.y == b.y {
+            continue;
+        }
+
+        let normal = inward_normal(a, b, centre);
+        let offset = normal.x * a.x + normal.y * a.y + by;
+        region = clip(&region, normal, offset);
+    }
+
+    // Held to a point at the centre when nothing is left (a radius at the inradius exactly)
+    if region.is_empty() {
+        region = vec![centre];
+    }
+
+    while region.len() < vertices.len() {
+        let last = region[region.len() - 1];
+        region.push(last);
+    }
+
+    region.truncate(vertices.len());
+    region
+}
+
+// The part of a convex polygon where normal · p >= offset (Sutherland–Hodgman, one plane)
+fn clip(polygon: &[LookPoint], normal: LookPoint, offset: f64) -> Vec<LookPoint> {
+    let mut kept = Vec::with_capacity(polygon.len() + 1);
+    let side = |p: LookPoint| normal.x * p.x + normal.y * p.y - offset;
+
+    for i in 0..polygon.len() {
+        let a = polygon[i];
+        let b = polygon[(i + 1) % polygon.len()];
+        let da = side(a);
+        let db = side(b);
+
+        if da >= 0.0 {
+            kept.push(a);
+        }
+
+        if (da >= 0.0) != (db >= 0.0) {
+            let t = da / (da - db);
+            kept.push(LookPoint {
+                x: a.x + (b.x - a.x) * t,
+                y: a.y + (b.y - a.y) * t,
+            });
+        }
+    }
+
+    kept
+}
+
+// The unit normal of the edge a → b pointing towards the centre
+fn inward_normal(a: LookPoint, b: LookPoint, centre: LookPoint) -> LookPoint {
+    let length = (b.x - a.x).hypot(b.y - a.y);
+
+    if length == 0.0 {
+        return LookPoint { x: 0.0, y: 0.0 };
+    }
+
+    let normal = LookPoint {
+        x: -(b.y - a.y) / length,
+        y: (b.x - a.x) / length,
+    };
+    let towards = normal.x * (centre.x - a.x) + normal.y * (centre.y - a.y);
+
+    if towards >= 0.0 {
+        normal
+    } else {
+        LookPoint {
+            x: -normal.x,
+            y: -normal.y,
+        }
+    }
+}
+
+// The distance from a point to the line through a and b (to a itself when they are one point)
+fn distance_to_line(p: LookPoint, a: LookPoint, b: LookPoint) -> f64 {
+    let length = (b.x - a.x).hypot(b.y - a.y);
+
+    if length == 0.0 {
+        return (p.x - a.x).hypot(p.y - a.y);
+    }
+
+    ((b.x - a.x) * (a.y - p.y) - (a.x - p.x) * (b.y - a.y)).abs() / length
+}
+
+// The signed distance from a point to a convex polygon (negative inside), its vertices in order;
+// a polygon shrunk to a segment or a point gives the distance to it
+fn polygon_distance(vertices: &[LookPoint], p: LookPoint) -> f64 {
+    let mut nearest = f64::INFINITY;
+    let mut inside = true;
+
+    for i in 0..vertices.len() {
+        let a = vertices[i];
+        let b = vertices[(i + 1) % vertices.len()];
+        let ex = b.x - a.x;
+        let ey = b.y - a.y;
+        let length2 = ex * ex + ey * ey;
+        let t = if length2 == 0.0 {
+            0.0
+        } else {
+            // As Math.min(1, Math.max(0, t)), NaN aside, which neither meets
+            (((p.x - a.x) * ex + (p.y - a.y) * ey) / length2).clamp(0.0, 1.0)
+        };
+        let dx = p.x - (a.x + ex * t);
+        let dy = p.y - (a.y + ey * t);
+        nearest = nearest.min(dx.hypot(dy));
+
+        // Clockwise on the screen (y down): inside is where every edge's cross product is positive
+        if length2 > 0.0 && ex * (p.y - a.y) - ey * (p.x - a.x) < 0.0 {
+            inside = false;
+        }
+    }
+
+    // A polygon with no area (a segment or a point) has no inside: rounding may leave a segment's
+    // ends a few bits apart, hence an area measured against the polygon's extent
+    if inside && area(vertices) > FLAT_SHARE * extent(vertices).powi(2) {
+        -nearest
+    } else {
+        nearest
+    }
+}
+
+// The share of its extent squared under which a polygon's area is taken for none
+const FLAT_SHARE: f64 = 1e-9;
+
+// The polygon's extent: the larger side of the box around its vertices
+fn extent(vertices: &[LookPoint]) -> f64 {
+    let (mut left, mut right) = (f64::INFINITY, f64::NEG_INFINITY);
+    let (mut top, mut bottom) = (f64::INFINITY, f64::NEG_INFINITY);
+
+    for v in vertices {
+        left = left.min(v.x);
+        right = right.max(v.x);
+        top = top.min(v.y);
+        bottom = bottom.max(v.y);
+    }
+
+    (right - left).max(bottom - top)
+}
+
+// The polygon's area, its vertices in order
+fn area(vertices: &[LookPoint]) -> f64 {
+    let mut sum = 0.0;
+
+    for i in 0..vertices.len() {
+        let a = vertices[i];
+        let b = vertices[(i + 1) % vertices.len()];
+        sum += a.x * b.y - b.x * a.y;
+    }
+
+    sum.abs() / 2.0
+}
+
+#[cfg(test)]
+mod tests {
+    // The packing and checks of a look, and the outline of a rectangle with corners, a slant and
+    // points: what it holds, and where an arrow's end meets it (as test/board.look.spec.ts).
+    use super::*;
+    use crate::brick::SHAPE_TEXT;
+
+    fn look(corners: u16, slant: u16, points: u16, opacity: u16) -> u16 {
+        pack_look(Look {
+            corners,
+            slant,
+            points,
+            opacity,
+        })
+    }
+
+    const BOX: LookBox = LookBox {
+        x: 100.0,
+        y: 200.0,
+        width: 200.0,
+        height: 100.0,
+    };
+
+    fn at(x: f64, y: f64) -> LookPoint {
+        LookPoint { x, y }
+    }
+
+    fn close(a: f64, b: f64, digits: i32) -> bool {
+        (a - b).abs() < 10f64.powi(-digits) / 2.0
+    }
+
+    #[test]
+    fn reads_back_what_it_packs_in_nine_bits() {
+        for corners in 0..4 {
+            for slant in 0..5 {
+                for points in 0..4 {
+                    for opacity in 0..4 {
+                        let fields = Look {
+                            corners,
+                            slant,
+                            points,
+                            opacity,
+                        };
+                        let packed = pack_look(fields);
+                        assert_eq!(unpack_look(packed), fields);
+                        assert!(is_look(i64::from(packed)));
+                        assert!(packed <= MAX_LOOK);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn refuses_a_slant_out_of_range_and_a_value_past_nine_bits() {
+        assert!(!is_look(5 << 2));
+        assert!(!is_look(i64::from(MAX_LOOK) + 1));
+        assert!(!is_look(-1));
+    }
+
+    #[test]
+    fn keeps_corners_slant_and_points_to_rectangles_and_opacity_to_filled_shapes() {
+        assert_eq!(
+            look_rule(SHAPE_RECTANGLE, look(CORNERS_PILL, 1, 2, 0)),
+            None
+        );
+        assert!(look_rule(SHAPE_ELLIPSE, look(CORNERS_PILL, 0, 0, 0)).is_some());
+        assert_eq!(look_rule(SHAPE_ELLIPSE, look(0, 0, 0, 2)), None);
+        assert_eq!(look_rule(SHAPE_DIAMOND, look(0, 0, 0, 3)), None);
+        assert!(look_rule(SHAPE_TEXT, look(0, 0, 0, 1)).is_some());
+        assert!(!has_outline(look(0, 0, 0, 2)));
+        assert!(has_outline(look(0, 1, 0, 0)));
+        assert_eq!(opacity_of(look(0, 0, 0, 2)), 0.5);
+        assert_eq!(min_side_of(SHAPE_ELLIPSE), Some(MIN_SHAPE_SIDE));
+        assert_eq!(min_side_of(SHAPE_DIAMOND), None);
+    }
+
+    #[test]
+    fn keeps_a_plain_rectangle_in_its_box_its_corners_at_8() {
+        let shape = outline(BOX, 0);
+        assert_eq!(
+            shape.points,
+            vec![
+                at(100.0, 200.0),
+                at(300.0, 200.0),
+                at(300.0, 300.0),
+                at(100.0, 300.0)
+            ]
+        );
+        assert_eq!(shape.radius, 8.0);
+        assert!(!holds_look(BOX, 0, at(101.0, 201.0)));
+        assert!(holds_look(
+            BOX,
+            look(CORNERS_SQUARE, 0, 0, 0),
+            at(101.0, 201.0)
+        ));
+    }
+
+    #[test]
+    fn rounds_a_pill_by_half_its_height() {
+        let pill = look(CORNERS_PILL, 0, 0, 0);
+        assert_eq!(outline(BOX, pill).radius, 50.0);
+        assert!(!holds_look(BOX, pill, at(110.0, 210.0)));
+        assert!(holds_look(BOX, pill, at(101.0, 250.0)));
+        assert!(close(look_distance(BOX, pill, at(200.0, 250.0)), -50.0, 2));
+    }
+
+    #[test]
+    fn slants_the_top_right_by_15_percent_and_the_bottom_left_both_ways() {
+        let right = outline(BOX, look(CORNERS_SQUARE, 1, 0, 0)).points;
+        assert_eq!(right[0], at(115.0, 200.0));
+        assert_eq!(right[3], at(100.0, 300.0));
+        assert_eq!(right[2], at(285.0, 300.0));
+        let left = outline(BOX, look(CORNERS_SQUARE, 3, 0, 0)).points;
+        assert_eq!(left[0], at(100.0, 200.0));
+        assert_eq!(left[3], at(115.0, 300.0));
+        // Beside the slant: out of a parallelogram leaning right, in one leaning left
+        assert!(!holds_look(BOX, look(0, 1, 0, 0), at(104.0, 210.0)));
+        assert!(holds_look(
+            BOX,
+            look(CORNERS_SQUARE, 3, 0, 0),
+            at(104.0, 210.0)
+        ));
+    }
+
+    #[test]
+    fn points_a_hexagon_25_percent_deep_and_takes_a_slant_with_it() {
+        let hexagon = outline(BOX, look(CORNERS_SQUARE, 0, 2, 0)).points;
+        assert_eq!(hexagon.len(), 6);
+        assert_eq!(hexagon[5], at(100.0, 250.0));
+        assert_eq!(hexagon[0], at(125.0, 200.0));
+        let both = outline(BOX, look(0, 2, 2, 0));
+        assert_eq!(both.points.len(), 6);
+        assert_eq!(both.inner.len(), 6);
+    }
+
+    #[test]
+    fn holds_a_dot_of_8_units_round() {
+        let dot = LookBox {
+            x: 0.0,
+            y: 0.0,
+            width: 8.0,
+            height: 8.0,
+        };
+        let pill = look(CORNERS_PILL, 0, 0, 0);
+        assert_eq!(outline(dot, pill).radius, 4.0);
+        assert!(holds_look(dot, pill, at(4.0, 4.0)));
+        assert!(!holds_look(dot, pill, at(0.5, 0.5)));
+    }
+
+    #[test]
+    fn keeps_a_hexagon_whose_top_is_all_point() {
+        let narrow = LookBox {
+            x: 0.0,
+            y: 0.0,
+            width: 60.0,
+            height: 100.0,
+        };
+        let shape = outline(narrow, look(0, 0, 3, 0));
+        assert_eq!(shape.inner.len(), 6);
+        assert!(holds_look(narrow, look(0, 0, 3, 0), at(30.0, 50.0)));
+    }
+
+    #[test]
+    fn leaves_a_plain_side_where_it_is() {
+        assert_eq!(
+            anchor_on(BOX, look(CORNERS_SQUARE, 0, 0, 0), 3, 0.5),
+            at(100.0, 250.0)
+        );
+    }
+
+    #[test]
+    fn puts_a_hexagons_left_anchor_on_its_point_and_its_top_one_on_its_top() {
+        let hexagon = look(CORNERS_SQUARE, 0, 2, 0);
+        assert!(close(anchor_on(BOX, hexagon, 3, 0.5).x, 100.0, 3));
+        assert!(close(anchor_on(BOX, hexagon, 3, 0.75).x, 112.5, 3));
+        assert_eq!(anchor_on(BOX, hexagon, 0, 0.5), at(200.0, 200.0));
+    }
+
+    #[test]
+    fn moves_a_sides_anchor_onto_a_slant_and_a_pills_curve() {
+        let slanted = anchor_on(BOX, look(CORNERS_SQUARE, 2, 0, 0), 3, 0.5);
+        assert!(close(slanted.x, 115.0, 3));
+        assert_eq!(slanted.y, 250.0);
+        let pill = anchor_on(BOX, look(CORNERS_PILL, 0, 0, 0), 3, 0.1);
+        assert!(close(
+            pill.x,
+            150.0 - (50.0f64 * 50.0 - 40.0 * 40.0).sqrt(),
+            3
+        ));
+    }
+}

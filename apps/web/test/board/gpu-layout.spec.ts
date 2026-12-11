@@ -22,8 +22,10 @@ import {
   FILL_OFFSET,
   holds,
   INSTANCE_BYTES,
+  lookAt,
   toGpuLayout,
 } from '../../src/board/gpu-layout.js';
+import { CORNERS_PILL, DEFAULT_LOOK, packLook } from '@applied/contracts/look';
 
 // A chunk encoded with ids 1, 2, 3… in its order
 const encode = (cx: number, cy: number, bricks: Bricks): ArrayBuffer =>
@@ -56,16 +58,19 @@ function bricksOf(rows: Row[]): Bricks {
   return bricks;
 }
 
+// The float32 an instance takes
+const FLOATS = INSTANCE_BYTES / 4;
+
 // The instances of a layout, as [x, y, width, height, fill, colour, spare, style]
 function instances(buffer: ArrayBuffer): number[][] {
   const floats = new Float32Array(buffer);
   const bytes = new Uint8Array(buffer);
 
   return Array.from({ length: buffer.byteLength / INSTANCE_BYTES }, (_, i) => [
-    ...floats.subarray(i * 6, i * 6 + 4),
+    ...floats.subarray(i * FLOATS, i * FLOATS + 4),
     ...bytes.subarray(i * INSTANCE_BYTES + FILL_OFFSET, i * INSTANCE_BYTES + FILL_OFFSET + 4),
     // The angle, in turns (docs/specs/rotation.md)
-    floats[i * 6 + 5] ?? 0,
+    floats[i * FLOATS + 5] ?? 0,
   ]);
 }
 
@@ -159,6 +164,36 @@ describe('toGpuLayout', () => {
     ] as const) {
       expect(holds(x, y, 0, 0, 100, 60, SHAPE_DIAMOND)).toBe(true);
     }
+  });
+
+  it('carries each brick’s look, 0 for those with none (docs/specs/shape-settings.md)', () => {
+    const bricks = bricksOf([
+      [0, 0, 100, 60, 0, 0, 0, 0, 0],
+      [200, 0, 100, 60, 0, 0, 0, 0, 0],
+      [400, 0, 100, 60, 0, 0, 0, 0, 0],
+    ]);
+    const slanted = packLook({ ...DEFAULT_LOOK, slant: 1, opacity: 2 });
+    bricks.look[1] = slanted;
+
+    const shorts = new Uint16Array(toGpuLayout(decodeChunk(encode(0, 0, bricks))));
+
+    expect([0, 1, 2].map((i) => lookAt(shorts, i))).toEqual([0, slanted, 0]);
+  });
+
+  it('holds a point within a rectangle’s outline only, when its look sets one', () => {
+    // A parallelogram of 100 × 60 leaning 15 % of its height (9 units) to the right at its top
+    const slanted = packLook({ ...DEFAULT_LOOK, slant: 1 });
+    expect(holds(2, 2, 0, 0, 100, 60, SHAPE_RECTANGLE, slanted)).toBe(false);
+    expect(holds(50, 30, 0, 0, 100, 60, SHAPE_RECTANGLE, slanted)).toBe(true);
+    expect(holds(98, 58, 0, 0, 100, 60, SHAPE_RECTANGLE, slanted)).toBe(false);
+    // A pill: outside its rounded end, inside along its middle
+    const pill = packLook({ ...DEFAULT_LOOK, corners: CORNERS_PILL });
+    expect(holds(3, 3, 0, 0, 100, 60, SHAPE_RECTANGLE, pill)).toBe(false);
+    expect(holds(1, 30, 0, 0, 100, 60, SHAPE_RECTANGLE, pill)).toBe(true);
+    // The opacity alone keeps the box
+    expect(
+      holds(1, 1, 0, 0, 100, 60, SHAPE_RECTANGLE, packLook({ ...DEFAULT_LOOK, opacity: 2 })),
+    ).toBe(true);
   });
 
   it('gives an empty layout for an empty chunk', () => {

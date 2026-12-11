@@ -66,7 +66,7 @@ describe('parseChanges', () => {
 
   it('refuses a value out of the limits, naming it', () => {
     expect(refused([{ op: 'update', id: 1, fields: { width: 0 } }])).toBe('0.fields.width');
-    expect(refused([{ op: 'create', ref: 'a', brick: { ...brick, width: 39 } }])).toBe('0.brick');
+    expect(refused([{ op: 'create', ref: 'a', brick: { ...brick, width: 7 } }])).toBe('0.brick');
     expect(refused([{ op: 'update', id: 1, fields: { height: 2048 } }])).toBe('0.fields.height');
     expect(refused([{ op: 'update', id: 1, fields: { fill: 8 } }])).toBe('0.fields.fill');
     expect(refused([{ op: 'update', id: 1, fields: { order: -1 } }])).toBe('0.fields.order');

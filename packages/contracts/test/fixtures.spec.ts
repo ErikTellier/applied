@@ -16,6 +16,14 @@ import {
   slotAt,
   unpackLayout,
 } from '../src/board.layout.js';
+import {
+  anchorOn,
+  lookDistance,
+  type LookBox,
+  type LookPoint,
+  outline,
+  type Outline,
+} from '../src/board.look.js';
 import { parseTitle } from '../src/board.title.js';
 
 type Row = Record<
@@ -37,7 +45,8 @@ type Row = Record<
   | 'imageAverage'
   | 'inside'
   | 'insideScale'
-  | 'layout',
+  | 'layout'
+  | 'look',
   number
 > & {
   text: string;
@@ -94,6 +103,7 @@ describe('the shared fixtures', () => {
           'inside',
           'insideScale',
           'layout',
+          'look',
         ] as const) {
           bricks[key][i] = row[key];
         }
@@ -169,6 +179,31 @@ describe('the shared fixtures', () => {
 
     for (const { name, frame, layout, children, links, placed } of graphs) {
       expect(arrangeGraph(frame, unpackLayout(layout), children, links), name).toEqual(placed);
+    }
+  });
+
+  it("gives each look's outline, distances and anchors as recorded", () => {
+    const looks = read<{
+      name: string;
+      box: LookBox;
+      look: number;
+      outline: Outline;
+      distances: { point: LookPoint; distance: number }[];
+      anchors: { side: number; at: number; point: LookPoint }[];
+    }>('looks');
+
+    expect(looks.length).toBeGreaterThan(10);
+
+    for (const { name, box, look, outline: recorded, distances, anchors } of looks) {
+      expect(outline(box, look), name).toEqual(recorded);
+
+      for (const { point, distance } of distances) {
+        expect(lookDistance(box, look, point), name).toBe(distance);
+      }
+
+      for (const { side, at, point } of anchors) {
+        expect(anchorOn(box, look, side, at), name).toEqual(point);
+      }
     }
   });
 

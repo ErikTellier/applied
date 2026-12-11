@@ -15,6 +15,10 @@
 // The bricks' texts are painted in Inter where they stand at least TEXT_MIN_PX high, laid out as
 // the board lays them out (lettering.rs; docs/specs/text-sharpness.md); smaller, a free text and
 // a frame's title are a grey bar, as on the board's tiles.
+//
+// A rectangle with corners, a slant or points (docs/specs/shape-settings.md) is painted to its
+// outline (look.rs), its grey border along it; a shape with a fill opacity blends its fill at it
+// over what is under it, its border kept opaque.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -22,10 +26,15 @@ use std::sync::Mutex;
 use applied_contracts::arrow::{ArrowFields, ROUTE_ELBOW, SIDE_E, SIDE_N, SIDE_S, SIDE_W};
 use applied_contracts::brick::{
     BRICK_COLORS, BRICK_FILLS, BRICK_TEXT_COLORS, Brick, Bricks, INSIDE_ORIGIN, INSIDE_PAD,
-    INSIDE_SIDE, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE,
-    SHAPE_TEXT, TEXT_SIZES, angle_of, angle_step, inside_at, inside_origin, turned_box,
+    INSIDE_SIDE, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE,
+    SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of, angle_step, inside_at,
+    inside_origin, turned_box,
 };
 use applied_contracts::chunk::{CHUNK_SIZE, cell_of};
+use applied_contracts::look::{
+    LookBox, LookPoint, Outline, anchor_on, has_outline, opacity_of, outline as look_outline,
+    outline_distance,
+};
 use applied_contracts::stroke::{STROKE_HIGHLIGHTER, stroke_points};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
@@ -65,8 +74,9 @@ const CHANNELS: usize = 4;
 const TEXT_MIN_PX: f64 = 3.0;
 
 // The way thumbnails are painted: a change of it paints every inside again, as their sources
-// have not changed (2: the bricks' texts written)
-const PAINT_VERSION: u32 = 2;
+// have not changed (2: the bricks' texts written; 3: the looks' outlines and opacities,
+// docs/specs/shape-settings.md)
+const PAINT_VERSION: u32 = 3;
 
 /// Portal
 ///
@@ -640,7 +650,7 @@ fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bric
     );
     let mut statement = connection.prepare_cached(
         "SELECT id, x, y, width, height, fill, text, text_size, shape, color, points, angle,
-         (SELECT average FROM image WHERE image.hash = brick.image), inside, align FROM brick
+         (SELECT average FROM image WHERE image.hash = brick.image), inside, align, look FROM brick
          WHERE cell_y BETWEEN ?1 AND ?2 AND cell_x BETWEEN ?3 AND ?4 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![y0, y1, x0, x1])?;
@@ -664,6 +674,7 @@ fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bric
             image_average: row.get::<_, Option<i64>>(12)?.unwrap_or(0) as u32,
             inside: row.get(13)?,
             align: row.get(14)?,
+            look: row.get(15)?,
             ..Brick::default()
         });
     }
@@ -809,23 +820,25 @@ fn paint_inside(
                         let size =
                             TEXT_SIZES[usize::from(bricks.text_size[i]).min(TEXT_SIZES.len() - 1)];
                         let bar = (x, y, width, height.min(size * scale));
-                        canvas.shape(bar, 0.0, SHAPE_TEXT, TEXT_BAR, None);
+                        canvas.shape(bar, 0.0, SHAPE_TEXT, TEXT_BAR, None, None);
                     }
                 }
                 SHAPE_IMAGE => {
-                    canvas.shape(place, angle, shape, bricks.image_average[i], None);
+                    canvas.shape(place, angle, shape, bricks.image_average[i], None, None);
                 }
                 SHAPE_ICON => {
                     let ink = tint(color_of(bricks.color[i]), ICON_TINT);
-                    canvas.shape(place, angle, shape, ink, None);
+                    canvas.shape(place, angle, shape, ink, None, None);
                 }
                 _ => {
+                    let seen = Seen::of(bricks, i, scale);
                     canvas.shape(
                         place,
                         angle,
                         shape,
                         fill_of(bricks.fill[i]),
                         Some((OUTLINE, outline)),
+                        Some(&seen),
                     );
 
                     if shape != SHAPE_FRAME {
@@ -847,7 +860,7 @@ fn paint_inside(
                     bar_width * scale,
                     bar_height * scale,
                 );
-                canvas.shape(bar, 0.0, SHAPE_FRAME, TEXT_BAR, None);
+                canvas.shape(bar, 0.0, SHAPE_FRAME, TEXT_BAR, None, None);
             }
 
             // A portal within: its own thumbnail fitted in its box, as the board shows it
@@ -951,7 +964,8 @@ fn picture_size(bounds: [f64; 4]) -> (usize, usize, [f64; 4]) {
 }
 
 // An arrow's line in board units: its start, its bends, its end. An end on a brick of the region
-// is placed on that brick's side, where it is now; a computed elbow (no bends) turns once halfway
+// is placed on that brick's side, where it is now (on a rectangle with an outline, moved onto it:
+// docs/specs/shape-settings.md); a computed elbow (no bends) turns once halfway
 fn arrow_points(
     arrow: &ArrowFields,
     bricks: &Bricks,
@@ -963,6 +977,22 @@ fn arrow_points(
         };
         let (x, y) = (bricks.x[i], bricks.y[i]);
         let (width, height) = (f64::from(bricks.width[i]), f64::from(bricks.height[i]));
+        let look = bricks.look.get(i).copied().unwrap_or(0);
+
+        if bricks.shape[i] == SHAPE_RECTANGLE && has_outline(look) && end.side <= SIDE_W {
+            let point = anchor_on(
+                LookBox {
+                    x,
+                    y,
+                    width,
+                    height,
+                },
+                look,
+                end.side,
+                end.at,
+            );
+            return (point.x, point.y);
+        }
 
         match end.side {
             SIDE_N => (x + end.at * width, y),
@@ -999,6 +1029,57 @@ fn arrow_points(
     points
 }
 
+// A brick's look as a thumbnail paints it (docs/specs/shape-settings.md): a rectangle's outline,
+// in board units with its box's top-left corner at the origin, and its box's size; the canvas
+// pixels a board unit; the fill's opacity
+struct Seen {
+    drawn: Option<Outline>,
+    width: f64,
+    height: f64,
+    scale: f64,
+    opacity: f64,
+}
+
+impl Seen {
+    fn of(bricks: &Bricks, i: usize, scale: f64) -> Self {
+        let look = bricks.look.get(i).copied().unwrap_or(0);
+        let (width, height) = (f64::from(bricks.width[i]), f64::from(bricks.height[i]));
+        let drawn = (bricks.shape[i] == SHAPE_RECTANGLE && has_outline(look)).then(|| {
+            look_outline(
+                LookBox {
+                    x: 0.0,
+                    y: 0.0,
+                    width,
+                    height,
+                },
+                look,
+            )
+        });
+
+        Self {
+            drawn,
+            width,
+            height,
+            scale,
+            opacity: opacity_of(look),
+        }
+    }
+
+    // The signed distance, in canvas pixels, from a point of the shape's own frame (from its
+    // centre, in canvas pixels) to its outline; None for a brick drawn without one
+    fn distance(&self, dx: f64, dy: f64) -> Option<f64> {
+        self.drawn.as_ref().map(|shape| {
+            outline_distance(
+                shape,
+                LookPoint {
+                    x: dx / self.scale + self.width / 2.0,
+                    y: dy / self.scale + self.height / 2.0,
+                },
+            ) * self.scale
+        })
+    }
+}
+
 // The pixels a thumbnail is painted in, at SUPERSAMPLE times its size, opaque
 struct Canvas {
     width: usize,
@@ -1025,7 +1106,8 @@ impl Canvas {
     // A shape (place: x, y, width, height unturned, in canvas pixels; angle in turns): the pixels
     // whose centre, turned back about the shape's centre, lies in it, in its fill; with an
     // outline, those within its width of the edge in the outline's colour. A shape smaller than a
-    // pixel paints the pixel under its centre
+    // pixel paints the pixel under its centre. With a look (seen), a rectangle's pixels are those
+    // in its outline, its edge along it, and the fill is blended at its opacity over the pixel
     fn shape(
         &mut self,
         place: (f64, f64, f64, f64),
@@ -1033,6 +1115,7 @@ impl Canvas {
         shape: u8,
         fill: u32,
         outline: Option<(u32, f64)>,
+        seen: Option<&Seen>,
     ) {
         let (x, y, width, height) = place;
         let (left, top, right, bottom) = turned_box(x, y, width, height, angle);
@@ -1053,15 +1136,35 @@ impl Canvas {
                 let (px, py) = (column as f64 + 0.5 - center_x, row as f64 + 0.5 - center_y);
                 let dx = px * cos + py * sin;
                 let dy = py * cos - px * sin;
+                let edge = match seen.and_then(|seen| seen.distance(dx, dy)) {
+                    // A rectangle's outline: its edge the outline's width in from it
+                    Some(distance) => {
+                        if distance > 0.0 {
+                            continue;
+                        }
 
-                if !within(shape, dx, dy, half_x, half_y) {
-                    continue;
+                        outline.is_some_and(|(_, line)| distance > -line)
+                    }
+                    None => {
+                        if !within(shape, dx, dy, half_x, half_y) {
+                            continue;
+                        }
+
+                        inner.is_some_and(|(inner_x, inner_y)| {
+                            inner_x <= 0.0
+                                || inner_y <= 0.0
+                                || !within(shape, dx, dy, inner_x, inner_y)
+                        })
+                    }
+                };
+
+                if edge {
+                    self.set(column, row, outline_rgba);
+                } else {
+                    let opacity = seen.map_or(1.0, |seen| seen.opacity);
+                    self.blend(column, row, fill_rgba, opacity);
                 }
 
-                let edge = inner.is_some_and(|(inner_x, inner_y)| {
-                    inner_x <= 0.0 || inner_y <= 0.0 || !within(shape, dx, dy, inner_x, inner_y)
-                });
-                self.set(column, row, if edge { outline_rgba } else { fill_rgba });
                 painted = true;
             }
         }
@@ -1072,6 +1175,21 @@ impl Canvas {
             if column < self.width && row < self.height {
                 self.set(column, row, outline.map_or(fill_rgba, |_| outline_rgba));
             }
+        }
+    }
+
+    // A pixel painted with a colour at an opacity over what it holds: set when opaque
+    fn blend(&mut self, column: usize, row: usize, rgba: [u8; 4], opacity: f64) {
+        if opacity >= 1.0 {
+            self.set(column, row, rgba);
+            return;
+        }
+
+        let at = (row * self.width + column) * CHANNELS;
+
+        for c in 0..3 {
+            let under = f64::from(self.pixels[at + c]);
+            self.pixels[at + c] = (under + (f64::from(rgba[c]) - under) * opacity).round() as u8;
         }
     }
 
@@ -1336,5 +1454,56 @@ mod tests {
         assert!((9..14).contains(&edge), "the outline at {edge}");
         // A region that holds nothing paints nothing
         assert!(paint_inside(1, &Bricks::default(), &[], &[], &HashMap::new(), 0, None).is_none());
+    }
+
+    #[test]
+    fn paints_a_parallelogram_to_its_outline_and_a_fill_seen_through_its_border_opaque() {
+        use applied_contracts::look::{CORNERS_SQUARE, Look, pack_look};
+
+        let look = |corners: u16, slant: u16, opacity: u16| {
+            pack_look(Look {
+                corners,
+                slant,
+                points: 0,
+                opacity,
+            })
+        };
+        let mut bricks = Bricks::default();
+        bricks.push(&Brick {
+            x: 0.0,
+            y: 0.0,
+            width: 1000.0,
+            height: 500.0,
+            fill: 2,
+            border: 1,
+            look: look(CORNERS_SQUARE, 2, 2),
+            ..Brick::default()
+        });
+        let painted = paint_inside(1, &bricks, &[1], &[], &HashMap::new(), 0xffffff, None)
+            .expect("a picture");
+        let scale = painted.width as f64 / (painted.bounds[2] - painted.bounds[0]);
+        let pixel = |x: f64, y: f64| {
+            let column = ((x - painted.bounds[0]) * scale) as usize;
+            let row = ((y - painted.bounds[1]) * scale) as usize;
+            let at = (row * painted.width + column) * CHANNELS;
+            [
+                painted.pixels[at],
+                painted.pixels[at + 1],
+                painted.pixels[at + 2],
+            ]
+        };
+        // Beside the slant, near the top-left corner: the ground; in the middle, the blue fill
+        // at 50 % over white
+        assert_eq!(pixel(40.0, 50.0), [0xff, 0xff, 0xff]);
+        assert_eq!(pixel(500.0, 250.0), [0xee, 0xf4, 0xff]);
+        // The border along the slant, grey and opaque, where the box's left side is not
+        let darkest = |from: f64| {
+            (0..40)
+                .map(|k| pixel(from + f64::from(k), 50.0)[0])
+                .min()
+                .expect("pixels")
+        };
+        assert!(darkest(115.0) < 0xd0, "{}", darkest(115.0));
+        assert_eq!(darkest(0.0), 0xff);
     }
 }

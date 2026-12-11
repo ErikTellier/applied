@@ -4,7 +4,8 @@
 // their sides, never crossing its own two bricks, with four bends at most. The anchor nearest
 // the pointer, snapped to a side's middle.
 import { SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '@applied/contracts/arrow';
-import { SHAPE_DIAMOND, SHAPE_ELLIPSE } from '@applied/contracts/brick';
+import { SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_RECTANGLE } from '@applied/contracts/brick';
+import { DEFAULT_LOOK, packLook } from '@applied/contracts/look';
 import {
   anchorEnd,
   freeEnd,
@@ -123,6 +124,25 @@ describe('routeArrow', () => {
     }
 
     expect(routes).toBe(16 * 24);
+  });
+});
+
+describe('an outline’s anchors (docs/specs/shape-settings.md, item 7)', () => {
+  it('puts a hexagon’s left middle on its point, a parallelogram’s on its slanted side', () => {
+    const hexagon = packLook({ ...DEFAULT_LOOK, corners: 1, points: 2 });
+    const left = anchorEnd(routeEnd(), 0, 0, 200, 100, SIDE_W, 0.5, SHAPE_RECTANGLE, 0, hexagon);
+    expect(left.x).toBeCloseTo(0, 6);
+    expect(left.y).toBeCloseTo(50, 6);
+    // Its top's middle stays on the box's top
+    const top = anchorEnd(routeEnd(), 0, 0, 200, 100, SIDE_N, 0.5, SHAPE_RECTANGLE, 0, hexagon);
+    expect(top.y).toBeCloseTo(0, 6);
+
+    // Leaning 15 % at its top (15 units), square-cornered: its left middle is 7.5 units in
+    const slanted = packLook({ ...DEFAULT_LOOK, corners: 1, slant: 1 });
+    const end = anchorEnd(routeEnd(), 0, 0, 200, 100, SIDE_W, 0.5, SHAPE_RECTANGLE, 0, slanted);
+    expect(end.x).toBeCloseTo(7.5, 6);
+    expect(end.y).toBeCloseTo(50, 6);
+    expect(end.inset).toBeCloseTo(7.5, 6);
   });
 });
 
