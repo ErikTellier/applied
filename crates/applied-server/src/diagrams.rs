@@ -17,7 +17,10 @@
 // (docs/specs/auto-layout.md), arranged by the contracts' copy of the front's rule. The checkout
 // flow's start and end are pills, its input a parallelogram and its preparation a hexagon, the
 // order's lifecycle starts and ends on dots, and a Venn diagram's circles are seen through
-// (docs/specs/shape-settings.md).
+// (docs/specs/shape-settings.md). A notebook's own pages follow the panels, in their regions
+// (docs/specs/notebook.md): a welcome page written in rich text with page cards, and under it a
+// meeting's notes and a sketchbook of pencil strokes, turned, grouped and locked bricks; the
+// gallery's seed puts them in a section of their own (gallery.rs).
 
 use applied_contracts::arrow::{
     ARROW_TEXT_SIZE, ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_ARROW, HEAD_KINDS,
@@ -146,6 +149,8 @@ pub fn diagram_board() -> Diagrams {
         sheet.panel(title);
         draw(&mut sheet);
     }
+
+    notebook_pages(&mut sheet);
 
     Diagrams {
         bricks: sheet.bricks,
@@ -1762,6 +1767,11 @@ const API_INSIDE: u32 = 6;
 const PRICING_INSIDE: u32 = 7;
 
 // The insides of the gallery's services (docs/specs/insides.md): their ids, past the groups'
+/// The notebook's own pages (docs/specs/notebook.md): their regions, after the panels' insides.
+pub const WELCOME_INSIDE: u32 = 8;
+pub const MEETING_INSIDE: u32 = 9;
+pub const SKETCH_INSIDE: u32 = 10;
+
 const ORDER_INSIDE: u32 = 1;
 const PAYMENT_INSIDE: u32 = 2;
 const CATALOGUE_INSIDE: u32 = 3;
@@ -1771,6 +1781,200 @@ const TABLE_INSIDE: u32 = 4;
 // a title, a divider, its fields in mono, then the methods of those that have some, an abstract
 // one in italic. The links join the lines that hold the keys, and say how many of each the others
 // hold with the crow's feet at their ends (docs/specs/arrow-heads-and-curves.md).
+// The notebook's own pages, each in its region (docs/specs/notebook.md): a welcome page saying
+// how the notebook works in rich text, its cards opening the two pages under it and a page of the
+// gallery; a meeting's notes, an agenda kept locked, decisions on linked notes and the actions;
+// a sketchbook of strokes drawn by hand, turned shapes and a group
+fn notebook_pages(sheet: &mut Sheet) {
+    // A page card: a frame showing a page's region, at the scale a 1 600-wide page fits it
+    let card = |sheet: &mut Sheet, x: f64, title: &str, region: u32| {
+        let i = sheet.add(
+            x,
+            820.0,
+            320.0,
+            200.0,
+            title,
+            BOX.frame().fill(WHITE).color(colour::GREY).size(M),
+        );
+        sheet.bricks.inside[i] = region;
+        sheet.bricks.inside_scale[i] = 0.2;
+    };
+
+    // Welcome: what the notebook is and how to move in it, under the page's own header, which
+    // titles it
+    sheet.origin = inside_origin(WELCOME_INSIDE);
+    sheet.card(
+        80.0,
+        200.0,
+        820.0,
+        &[
+            "# How it works",
+            "- Sections on the left, their pages beside them",
+            "- Drag a page under another to make it a subpage",
+            "- A page card shows a page: zoom into it to open it",
+            "- Back, or Alt+Left, returns to the page you left",
+            "---",
+            "**Search from the title bar**",
+            "_It finds the pages' titles and every brick's text._",
+            "`discount · orders · pricing`",
+        ],
+        TEXT.size(L),
+    );
+    let tip = sheet.add(
+        1040.0,
+        220.0,
+        280.0,
+        220.0,
+        "Rename a page in its header, or here on its card.",
+        BOX.note(),
+    );
+    sheet.turn(tip, 3.0);
+    let file = sheet.add(
+        1040.0,
+        500.0,
+        280.0,
+        220.0,
+        "One file a project: File, then Save a copy.",
+        BOX.note().fill(GREEN),
+    );
+    sheet.turn(file, -2.0);
+    sheet.aside(
+        80.0,
+        760.0,
+        1240.0,
+        1.0,
+        "Pages under this one, and one of the gallery's:",
+        TEXT.size(L).color(colour::GREY),
+    );
+    card(sheet, 80.0, "Meeting notes", MEETING_INSIDE);
+    card(sheet, 500.0, "Sketchbook", SKETCH_INSIDE);
+    card(sheet, 920.0, "Order service", ORDER_INSIDE);
+
+    // Meeting notes: the agenda, locked, the decisions linked in order, the actions
+    sheet.origin = inside_origin(MEETING_INSIDE);
+    sheet.title(80.0, 60.0, "Kick-off, 11 December", H1);
+    let agenda = sheet.card(
+        80.0,
+        200.0,
+        560.0,
+        &[
+            "# Agenda",
+            "- The first release's scope",
+            "- Who does what",
+            "- The dates",
+            "---",
+            "_Locked: it stays where it is._",
+        ],
+        BOX.fill(GREY).left(),
+    );
+    sheet.lock(agenda);
+    let decisions = [
+        ("Ship the notebook first", YELLOW),
+        ("Then the desktop app", GREEN),
+        ("Search comes last", PINK),
+    ];
+    let mut notes = Vec::new();
+
+    for (k, (text, fill)) in decisions.into_iter().enumerate() {
+        notes.push(sheet.add(
+            760.0 + k as f64 * 300.0,
+            200.0,
+            240.0,
+            200.0,
+            text,
+            BOX.note().fill(fill),
+        ));
+    }
+
+    sheet.link(e(notes[0]), w(notes[1]), arrow());
+    sheet.link(e(notes[1]), w(notes[2]), arrow());
+    sheet.card(
+        760.0,
+        520.0,
+        800.0,
+        &[
+            "# Actions",
+            "- Draft the spec",
+            "- Build the shell",
+            "- **Review on Friday**",
+        ],
+        BOX.fill(BLUE).left(),
+    );
+
+    // Sketchbook: strokes by hand, a highlighter over a word, turned shapes, a group
+    sheet.origin = inside_origin(SKETCH_INSIDE);
+    let wave: Vec<(f64, f64)> = (0..=48)
+        .map(|k| {
+            let t = f64::from(k) / 48.0;
+            (
+                80.0 + t * 640.0,
+                300.0 + 50.0 * (t * 4.0 * std::f64::consts::PI).sin(),
+            )
+        })
+        .collect();
+    sheet.stroke(&wave, colour::BLUE, 1, STROKE_PEN);
+    sheet.aside(840.0, 270.0, 300.0, 1.0, "A good idea", TEXT.size(XL));
+    // Across the middle of its line
+    let under = 300.0;
+    sheet.stroke(
+        &[(836.0, under), (1000.0, under + 2.0), (1140.0, under)],
+        colour::AMBER,
+        2,
+        STROKE_HIGHLIGHTER,
+    );
+    let turned = sheet.add(
+        120.0,
+        520.0,
+        240.0,
+        160.0,
+        "Turned",
+        BOX.diamond().fill(VIOLET),
+    );
+    sheet.turn(turned, 15.0);
+    let tilted = sheet.add(480.0, 520.0, 240.0, 140.0, "Tilted", BOX.fill(ORANGE));
+    sheet.turn(tilted, -8.0);
+    let step = sheet.add(
+        840.0,
+        520.0,
+        260.0,
+        120.0,
+        "Prepare",
+        BOX.pointed().fill(GREEN),
+    );
+    let input = sheet.add(
+        1180.0,
+        520.0,
+        260.0,
+        120.0,
+        "Input",
+        BOX.slanted().fill(BLUE),
+    );
+    sheet.link(e(step), w(input), arrow().curved());
+    let lights: Vec<usize> = [PINK, YELLOW, GREEN]
+        .into_iter()
+        .enumerate()
+        .map(|(k, fill)| {
+            sheet.add(
+                120.0 + k as f64 * 140.0,
+                820.0,
+                100.0,
+                100.0,
+                "",
+                BOX.ellipse().fill(fill),
+            )
+        })
+        .collect();
+    sheet.group(&lights, 301);
+    sheet.aside(
+        560.0,
+        850.0,
+        700.0,
+        1.0,
+        "The three circles are a group: they move as one.",
+        TEXT.size(L).color(colour::GREY),
+    );
+}
+
 fn data_model(sheet: &mut Sheet) {
     let mut add = |x: f64, y: f64, lines: &[&str], fill: u8| {
         sheet.card(
@@ -2622,8 +2826,8 @@ mod tests {
         let bricks = &board.bricks;
         let rich: Vec<usize> = (0..bricks.len()).filter(|&i| bricks.rich[i] == 1).collect();
         // The data model's eight classes, the system's two context cards, three containers and
-        // four components
-        assert_eq!(rich.len(), 17);
+        // four components, and the notebook's welcome text, agenda and actions
+        assert_eq!(rich.len(), 20);
 
         for &i in &rich {
             let lines = parse_lines(&bricks.text[i]);

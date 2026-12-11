@@ -8,7 +8,9 @@
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::db::DbError;
-use crate::diagrams::{DIAGRAMS_TITLE, Diagrams, diagram_board};
+use crate::diagrams::{
+    DIAGRAMS_TITLE, Diagrams, MEETING_INSIDE, SKETCH_INSIDE, WELCOME_INSIDE, diagram_board,
+};
 use crate::images::{decode_picture, keep_picture};
 use crate::notebook::pages_for_cards;
 use crate::store::{BoardSummary, replace_bricks, write_title};
@@ -57,6 +59,7 @@ pub fn seed_gallery(
     connection.execute("UPDATE page SET title = ?1", [DIAGRAMS_TITLE])?;
     connection.execute("UPDATE section SET name = 'Diagrams'", [])?;
     pages_for_cards(connection)?;
+    notes_section(connection)?;
     connection.execute(
         "INSERT INTO meta (key, value) VALUES (?1, ?2)
            ON CONFLICT (key) DO UPDATE SET value = excluded.value",
@@ -64,6 +67,32 @@ pub fn seed_gallery(
     )?;
 
     Ok(summary)
+}
+
+// The notebook's own pages (diagrams.rs) in a section of their own, "Notes", after the diagrams:
+// the welcome page, which no card shows, made here, and the two pages its cards show (made under
+// the first page by pages_for_cards, no page holding their cards then) moved under it
+fn notes_section(connection: &Connection) -> Result<(), DbError> {
+    connection.execute(
+        "INSERT INTO section (name, colour, ord)
+           VALUES ('Notes', 4, (SELECT coalesce(max(ord) + 1, 0) FROM section))",
+        [],
+    )?;
+    let section = connection.last_insert_rowid();
+    connection.execute(
+        "INSERT INTO page (section, parent, ord, title, region) VALUES (?1, 0, 0, 'Welcome', ?2)",
+        (section, WELCOME_INSIDE),
+    )?;
+    let welcome = connection.last_insert_rowid();
+
+    for (ord, region) in [(1, MEETING_INSIDE), (2, SKETCH_INSIDE)] {
+        connection.execute(
+            "UPDATE page SET section = ?1, parent = ?2, ord = ?3 WHERE region = ?4",
+            (section, welcome, ord, region),
+        )?;
+    }
+
+    Ok(())
 }
 
 /// forget_gallery
