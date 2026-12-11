@@ -1,4 +1,5 @@
-// A board of real diagrams laid out by hand (`pnpm seed --kind diagrams`), where the random seed
+// A board of real diagrams laid out by hand (`pnpm seed --kind diagrams`), each a subpage of the
+// gallery's page, which shows a card of each (docs/specs/notebook.md), where the random seed
 // (seed.rs) only measures: a gallery of panels (a checkout flowchart, a system's
 // architecture, an order's lifecycle, an organisation chart, a mind map, a data model, a sprint
 // board, a legend of every shape and link, a cloud deployment drawn with icons and a design
@@ -83,22 +84,23 @@ const XL: u8 = 3;
 const H3: u8 = 4;
 const H2: u8 = 5;
 const H1: u8 = 6;
-const DISPLAY: u8 = 7;
 
-// The panels: each the same size, four a row, a gap between them
+// The panels: each a page of its own, as large; the gallery's page shows a card of each, four a
+// row, a gap between them, each showing its page at a quarter
 const PANEL_WIDTH: f64 = 1600.0;
 const PANEL_HEIGHT: f64 = 1400.0;
-const PANEL_GAP: f64 = 200.0;
-const PANELS_A_ROW: usize = 4;
+const CARD_SCALE: f64 = 0.25;
+const CARD_GAP: f64 = 80.0;
+const CARDS_A_ROW: usize = 4;
+
+/// The first panel's region: the panels' pages follow the insides they show (1 to 10).
+pub const FIRST_PANEL_INSIDE: u32 = 11;
 
 // A free text's box: as wide as its text needs at its size, a little more so it never wraps, and
 // as high as its line, with the front's padding (text-layout.ts)
 const TITLE_CHAR_WIDTH: f64 = 0.62;
 const FREE_TEXT_PADDING: f64 = 4.0;
 const LINE_HEIGHT_RATIO: f64 = 20.0 / 14.0;
-
-// Where the board's title lies, above the panels
-const BOARD_TITLE_Y: f64 = -220.0;
 
 /// Diagrams
 ///
@@ -121,8 +123,6 @@ pub const DIAGRAMS_TITLE: &str = "Diagram gallery";
 /// Purpose: a board that looks like the work people do on it, to see a feature in use
 pub fn diagram_board() -> Diagrams {
     let mut sheet = Sheet::new();
-    sheet.origin = (0.0, BOARD_TITLE_Y);
-    sheet.title(0.0, 0.0, DIAGRAMS_TITLE, DISPLAY);
 
     let panels: [(&str, Draw); 14] = [
         ("Checkout flow", checkout_flow),
@@ -141,12 +141,27 @@ pub fn diagram_board() -> Diagrams {
         ("What a product team knows", venn),
     ];
 
+    // Each panel a subpage of the gallery's page (docs/specs/notebook.md): its card there, titled
+    // as the page, and its diagram drawn in its region
+    let (card_width, card_height) = (PANEL_WIDTH * CARD_SCALE, PANEL_HEIGHT * CARD_SCALE);
+
     for (i, (title, draw)) in panels.into_iter().enumerate() {
         sheet.origin = (
-            (i % PANELS_A_ROW) as f64 * (PANEL_WIDTH + PANEL_GAP),
-            (i / PANELS_A_ROW) as f64 * (PANEL_HEIGHT + PANEL_GAP),
+            (i % CARDS_A_ROW) as f64 * (card_width + CARD_GAP),
+            (i / CARDS_A_ROW) as f64 * (card_height + CARD_GAP),
         );
-        sheet.panel(title);
+        let card = sheet.add(
+            0.0,
+            0.0,
+            card_width,
+            card_height,
+            title,
+            BOX.frame().fill(WHITE).color(colour::GREY).size(L),
+        );
+        let region = FIRST_PANEL_INSIDE + i as u32;
+        sheet.bricks.inside[card] = region;
+        sheet.bricks.inside_scale[card] = CARD_SCALE as f32;
+        sheet.origin = inside_origin(region);
         draw(&mut sheet);
     }
 
@@ -828,14 +843,6 @@ impl Sheet {
         }
 
         (frame, members)
-    }
-
-    // The panel's ground and its title
-    fn panel(&mut self, title: &str) {
-        // A frame without a title, so that the frames a panel holds are drawn over its ground.
-        let look = BOX.frame().fill(GREY).border(NO_BORDER);
-        self.container(0.0, 0.0, PANEL_WIDTH, PANEL_HEIGHT, "", look);
-        self.title(40.0, 32.0, title, H3);
     }
 
     // A link from a brick's side to another's
