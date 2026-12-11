@@ -61,8 +61,15 @@ const between = (from: string | null, to: string | null): PageArrow => ({
 
 // The same as the API gives it, its ends' bricks by id
 const apiArrow = (from: number | null, to: number | null): ArrowFields => {
-  const arrow = between(null, null);
-  return { ...arrow, start: { ...arrow.start, brick: from }, end: { ...arrow.end, brick: to } };
+  const { start, end, ...arrow } = between(null, null);
+  const at = (e: typeof start, brick: number | null) => ({
+    brick,
+    side: e.side,
+    at: e.at,
+    x: e.x,
+    y: e.y,
+  });
+  return { ...arrow, start: at(start, from), end: at(end, to) };
 };
 
 const brick = (x: number, y: number): BrickFields => ({

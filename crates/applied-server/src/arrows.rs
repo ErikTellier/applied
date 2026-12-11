@@ -2,7 +2,9 @@
 // heads and routes, arrow-heads-and-curves.md), as apps/api's board.arrows.ts kept
 // them: an arrow's change of a batch written to `arrow` and logged in `arrow_change`, numbered
 // from the bricks' counter; the snapshot of every arrow baked into `board_arrows`; the arrows
-// changed since the last bake, read for the board's description.
+// changed since the last bake, read for the board's description. An end may sit on another arrow,
+// its host, or be carried (docs/specs/free-anchors.md): a change is refused for a host that is not
+// there, a loop of hosts or a chain too deep, as the page would draw neither.
 
 use std::collections::HashMap;
 
@@ -20,10 +22,19 @@ use crate::db::{DbError, next_value};
 
 /// The columns of an arrow, in the order they are written and read.
 pub const ARROW_COLUMNS: &str = "start_brick, start_side, start_at, start_x, start_y, end_brick, end_side, end_at, \
-     end_x, end_y, width, dashed, start_head, end_head, route, bends, text, text_size, label_at, color, groups, locked";
+     end_x, end_y, width, dashed, start_head, end_head, route, bends, text, text_size, label_at, color, groups, locked, \
+     start_arrow, end_arrow, start_carried, end_carried";
 
 // The number of ARROW_COLUMNS
-const ARROW_COLUMN_COUNT: usize = 22;
+const ARROW_COLUMN_COUNT: usize = 26;
+
+// The last ARROW_COLUMNS, the hosts and the carried flags (docs/specs/free-anchors.md), which
+// arrow_change keeps NOT NULL: a deletion's change writes them 0
+const ANCHOR_COLUMN_COUNT: usize = 4;
+
+/// The most arrows a chain of hosts holds, the arrow and those it sits on, through others
+/// (docs/specs/free-anchors.md: a note on a message on a lifeline on a frame's line).
+pub const MAX_HOST_CHAIN: usize = 4;
 
 // The placeholders ?first to ?(first + count - 1), for an INSERT's VALUES
 fn placeholders(first: usize, count: usize) -> String {
@@ -56,18 +67,20 @@ pub struct LiveArrow {
 /// save_arrow_create, save_arrow_update, save_arrow_delete
 ///
 /// Args:    connection: the batch's transaction; the change's values; ids: the ids the batch
-///          gave so far, by reference
-/// Returns: the change's number; an ArrowRefError (boxed) for an arrow gone or an unknown
-/// reference
+///          gave so far, by reference; arrows: those of them the batch's arrows have, the hosts
+///          an end may name by reference
+/// Returns: the change's number; an ArrowRefError (boxed) for an arrow gone, an unknown
+/// reference, or ends the hosts' rules refuse (check_anchors)
 pub fn save_arrow_create(
     connection: &Connection,
     reference: &str,
     arrow: &ArrowFields<BrickRef>,
     ids: &mut HashMap<String, i64>,
+    arrows: &mut HashMap<String, i64>,
 ) -> Result<i64, DbError> {
     let arrow = ArrowFields {
-        start: resolved_end(&arrow.start, ids)?,
-        end: resolved_end(&arrow.end, ids)?,
+        start: resolved_end(&arrow.start, ids, arrows)?,
+        end: resolved_end(&arrow.end, ids, arrows)?,
         width: arrow.width,
         dashed: arrow.dashed,
         start_head: arrow.start_head,
@@ -89,7 +102,9 @@ pub fn save_arrow_create(
         rusqlite::params_from_iter(values_of(&arrow)),
         |row| row.get(0),
     )?;
+    check_anchors(connection, id, &arrow, [true, true])?;
     ids.insert(reference.to_owned(), id);
+    arrows.insert(reference.to_owned(), id);
 
     log_arrow(connection, id, 0, Some(&arrow))
 }
@@ -99,6 +114,7 @@ pub fn save_arrow_update(
     id: u64,
     fields: &ArrowPatch,
     ids: &HashMap<String, i64>,
+    arrows: &HashMap<String, i64>,
 ) -> Result<i64, DbError> {
     exists(connection, id)?;
 
@@ -116,12 +132,14 @@ pub fn save_arrow_update(
 
     for (name, end) in [("start", &fields.start), ("end", &fields.end)] {
         if let Some(end) = end {
-            let end = resolved_end(end, ids)?;
+            let end = resolved_end(end, ids, arrows)?;
             set(&format!("{name}_brick"), end.brick.map(|b| b as i64).into());
             set(&format!("{name}_side"), i64::from(end.side).into());
             set(&format!("{name}_at"), f32_stored(end.at).into());
             set(&format!("{name}_x"), stored_place(end.x).into());
             set(&format!("{name}_y"), stored_place(end.y).into());
+            set(&format!("{name}_arrow"), host_value(end.arrow).into());
+            set(&format!("{name}_carried"), i64::from(end.carried).into());
         }
     }
 
@@ -191,6 +209,15 @@ pub fn save_arrow_update(
     {
         return Err(crate::changes::locked_error("Arrow", id as i64));
     }
+
+    // The hosts' rules on the arrow as it now is, its two ends merged: the transaction is dropped
+    // with the batch
+    check_anchors(
+        connection,
+        id as i64,
+        &arrow,
+        [fields.start.is_some(), fields.end.is_some()],
+    )?;
 
     log_arrow(connection, id as i64, 0, Some(&arrow))
 }
@@ -353,6 +380,17 @@ pub fn fields_of(row: &Row, first: usize) -> rusqlite::Result<ArrowFields> {
         Ok(row.get::<_, Option<i64>>(first + k)?.map(|b| b as u64))
     };
     let bends: Option<Vec<u8>> = row.get(first + 15)?;
+    // An end's host (0 for none) and its carried flag; none and false in a row written before
+    // free anchors (docs/specs/free-anchors.md)
+    let host = |k: usize| -> rusqlite::Result<Option<u64>> {
+        Ok(row
+            .get::<_, Option<i64>>(first + k)?
+            .filter(|&host| host != 0)
+            .map(|host| host as u64))
+    };
+    let flag = |k: usize| -> rusqlite::Result<bool> {
+        Ok(row.get::<_, Option<i64>>(first + k)? == Some(1))
+    };
 
     Ok(ArrowFields {
         start: ArrowEnd {
@@ -361,6 +399,8 @@ pub fn fields_of(row: &Row, first: usize) -> rusqlite::Result<ArrowFields> {
             at: real(2)?,
             x: place(3)?,
             y: place(4)?,
+            arrow: host(22)?,
+            carried: flag(24)?,
         },
         end: ArrowEnd {
             brick: brick(5)?,
@@ -368,6 +408,8 @@ pub fn fields_of(row: &Row, first: usize) -> rusqlite::Result<ArrowFields> {
             at: real(7)?,
             x: place(8)?,
             y: place(9)?,
+            arrow: host(23)?,
+            carried: flag(25)?,
         },
         width: row.get::<_, Option<i64>>(first + 10)?.unwrap_or(1) as u8,
         dashed: row.get::<_, Option<i64>>(first + 11)?.unwrap_or(0) != 0,
@@ -412,7 +454,13 @@ fn log_arrow(
 
     match arrow {
         Some(arrow) => values.extend(values_of(arrow)),
-        None => values.extend((0..ARROW_COLUMN_COUNT).map(|_| rusqlite::types::Value::Null)),
+        None => values.extend((0..ARROW_COLUMN_COUNT).map(|k| {
+            if k < ARROW_COLUMN_COUNT - ANCHOR_COLUMN_COUNT {
+                rusqlite::types::Value::Null
+            } else {
+                rusqlite::types::Value::Integer(0)
+            }
+        })),
     }
 
     connection.execute(
@@ -450,7 +498,25 @@ fn exists(connection: &Connection, id: u64) -> Result<(), DbError> {
     }
 }
 
-fn resolved_end(end: &ArrowEnd<BrickRef>, ids: &HashMap<String, i64>) -> Result<ArrowEnd, DbError> {
+// An end with its brick and its host by id: a reference names a brick, or for a host an arrow,
+// created earlier in the batch
+fn resolved_end(
+    end: &ArrowEnd<BrickRef>,
+    ids: &HashMap<String, i64>,
+    arrows: &HashMap<String, i64>,
+) -> Result<ArrowEnd, DbError> {
+    let arrow = match &end.arrow {
+        BrickRef::None => None,
+        BrickRef::Id(id) => Some(*id),
+        BrickRef::Ref(reference) => match arrows.get(reference) {
+            Some(id) => Some(*id as u64),
+            None => {
+                return Err(refused(format!(
+                    "No arrow {reference} created before in the batch."
+                )));
+            }
+        },
+    };
     let brick = match &end.brick {
         BrickRef::None => None,
         BrickRef::Id(id) => Some(*id),
@@ -471,7 +537,156 @@ fn resolved_end(end: &ArrowEnd<BrickRef>, ids: &HashMap<String, i64>) -> Result<
         at: end.at,
         x: end.x,
         y: end.y,
+        arrow,
+        carried: end.carried,
     })
+}
+
+// A refusal of the batch: 400, nothing written
+fn refused(message: String) -> DbError {
+    Box::new(ArrowRefError {
+        status: 400,
+        message,
+    })
+}
+
+// A host as the columns keep it: 0 for none
+fn host_value(host: Option<u64>) -> i64 {
+    host.map_or(0, |host| host as i64)
+}
+
+/// check_anchors
+///
+/// Args:    connection: the batch's transaction, the arrow written; id: the arrow; arrow: its
+///          fields as now stored; given: whether the change gave its start and its end
+/// Returns: an ArrowRefError (boxed, 400) for ends the free anchors' rules refuse
+///          (docs/specs/free-anchors.md), else nothing
+/// Purpose: the page draws an end on a host only if the host is there and the hosts are routed
+///          in order, so a change is refused that puts an end on an arrow that is not there or on
+///          the arrow itself, makes a loop (an arrow hosted, through others, by itself) or a
+///          chain of more than MAX_HOST_CHAIN arrows; and a carried end needs the other end
+///          anchored, so one end at most is carried. An end the change does not give keeps its
+///          host though it may be gone since (a deleted host is no longer walked), as an end keeps
+///          a brick deleted.
+pub fn check_anchors(
+    connection: &Connection,
+    id: i64,
+    arrow: &ArrowFields,
+    given: [bool; 2],
+) -> Result<(), DbError> {
+    let ends = [&arrow.start, &arrow.end];
+
+    for (end, given) in ends.into_iter().zip(given) {
+        let Some(host) = end.arrow.filter(|_| given) else {
+            continue;
+        };
+
+        if host as i64 == id {
+            return Err(refused(format!("Arrow {id}: an end on the arrow itself.")));
+        }
+
+        if !arrow_exists(connection, host as i64)? {
+            return Err(refused(format!("No arrow {host} to put an end on.")));
+        }
+    }
+
+    if arrow.start.carried && arrow.end.carried {
+        return Err(refused(format!("Arrow {id}: both ends carried.")));
+    }
+
+    for (end, other) in [(&arrow.start, &arrow.end), (&arrow.end, &arrow.start)] {
+        if end.carried && other.brick.is_none() && other.arrow.is_none() {
+            return Err(refused(format!(
+                "Arrow {id}: a carried end with the other end not anchored."
+            )));
+        }
+    }
+
+    if arrow.start.arrow.is_none() && arrow.end.arrow.is_none() {
+        return Ok(());
+    }
+
+    // The arrows above it, through its hosts, and below it, through its guests: the chain through
+    // it holds them and itself
+    let above = hosts_above(connection, id, id, 1)?;
+    let below = guests_below(connection, id, 1)?;
+
+    if above + below + 1 > MAX_HOST_CHAIN {
+        return Err(refused(format!(
+            "Arrow {id}: a chain of hosts more than {MAX_HOST_CHAIN} arrows deep."
+        )));
+    }
+
+    Ok(())
+}
+
+// The most arrows above `arrow` through its hosts, those deleted left out; a refusal when the
+// walk meets `origin` again (a loop) or goes past the deepest chain kept (level counts the
+// arrows from `origin` down to `arrow`)
+fn hosts_above(
+    connection: &Connection,
+    origin: i64,
+    arrow: i64,
+    level: usize,
+) -> Result<usize, DbError> {
+    let hosts: Option<(i64, i64)> = connection
+        .prepare_cached("SELECT start_arrow, end_arrow FROM arrow WHERE id = ?1")?
+        .query_row([arrow], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    let Some((start, end)) = hosts else {
+        return Ok(0);
+    };
+    let mut most = 0;
+
+    for host in [start, end] {
+        if host == 0 || !arrow_exists(connection, host)? {
+            continue;
+        }
+
+        if host == origin {
+            return Err(refused(format!("Arrow {origin}: its hosts make a loop.")));
+        }
+
+        if level >= MAX_HOST_CHAIN {
+            return Err(refused(format!(
+                "Arrow {origin}: a chain of hosts more than {MAX_HOST_CHAIN} arrows deep."
+            )));
+        }
+
+        most = most.max(1 + hosts_above(connection, origin, host, level + 1)?);
+    }
+
+    Ok(most)
+}
+
+// The most arrows below `arrow` through the arrows on it, its guests, walked no deeper than the
+// deepest chain kept
+fn guests_below(connection: &Connection, arrow: i64, level: usize) -> Result<usize, DbError> {
+    if level >= MAX_HOST_CHAIN {
+        return Ok(0);
+    }
+
+    let guests: Vec<i64> = connection
+        .prepare_cached(
+            "SELECT id FROM arrow WHERE start_arrow = ?1 UNION SELECT id FROM arrow WHERE end_arrow = ?1",
+        )?
+        .query_map([arrow], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut most = 0;
+
+    for guest in guests {
+        most = most.max(1 + guests_below(connection, guest, level + 1)?);
+    }
+
+    Ok(most)
+}
+
+fn arrow_exists(connection: &Connection, id: i64) -> Result<bool, DbError> {
+    Ok(connection
+        .prepare_cached("SELECT 1 FROM arrow WHERE id = ?1")?
+        .query_row([id], |_| Ok(()))
+        .optional()?
+        .is_some())
 }
 
 // A place as the table keeps it: a float32 on the board, as the `real` columns always held it; a
@@ -524,6 +739,10 @@ fn values_of(arrow: &ArrowFields) -> Vec<rusqlite::types::Value> {
         i64::from(arrow.color).into(),
         groups_to_blob(&arrow.groups).into(),
         i64::from(arrow.locked).into(),
+        host_value(arrow.start.arrow).into(),
+        host_value(arrow.end.arrow).into(),
+        i64::from(arrow.start.carried).into(),
+        i64::from(arrow.end.carried).into(),
     ]
 }
 

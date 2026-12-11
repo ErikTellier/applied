@@ -275,6 +275,12 @@ export interface ArrowEntry {
 }
 
 // The routing's ends, a route and the instances of one arrow, written in place
+// The style bits of a snapshot marking a carried start and end, and the longest chain of arrows
+// on arrows (docs/specs/free-anchors.md)
+const CARRIED_START = 64;
+const CARRIED_END = 128;
+export const MAX_HOST_DEPTH = 4;
+
 const startEnd = routeEnd();
 const endEnd = routeEnd();
 const routeScratch = new Float64Array(MAX_ANY_ROUTE_POINTS * 2);
@@ -453,6 +459,14 @@ export class ArrowStore {
   private readonly refOf = new Map<number, string>();
   // The ends naming a brick created here by its reference, by slot * 2 + end
   private readonly refBricks = new Map<number, string>();
+  // Free anchors (docs/specs/free-anchors.md): the ends on another arrow, by slot * 2 + end, the
+  // host's key; the carried ends, by slot * 2 + end; and the ends on each host, by its key. Few
+  // ends are of either kind, so not columns
+  private readonly hostOf = new Map<number, string>();
+  private readonly carriedEnds = new Set<number>();
+  private readonly guests = new Map<string, Set<number>>();
+  // Whether each hosted end of the arrow routed last meets a vertical part of its host
+  private readonly hostVertical = [false, false];
   // The arrows anchored to each brick: by id (a slot, or several), by reference
   private readonly anchorsById = new Map<number, number | number[]>();
   private readonly anchorsByRef = new Map<string, Set<number>>();
@@ -787,6 +801,23 @@ export class ArrowStore {
    */
   endPlace(fields: PageArrow, which: 'start' | 'end'): { x: number; y: number } {
     const end = fields[which];
+
+    // A carried end is saved as its offset from the other end (docs/specs/free-anchors.md)
+    if (end.carried === true) {
+      return { x: end.x, y: end.y };
+    }
+
+    // An end on a host at its point of the host as drawn
+    if (end.arrow !== undefined && end.arrow !== null) {
+      const out = which === 'start' ? startEnd : endEnd;
+
+      if (!this.hostedEnd(end.arrow, end.at, end.x, end.y, out, which === 'start' ? 0 : 1)) {
+        freeEnd(out, end.x, end.y);
+      }
+
+      return { x: out.x, y: out.y };
+    }
+
     const id = end.brick === null ? NaN : (idOfKey(end.brick) ?? NaN);
     const ref = end.brick !== null && Number.isNaN(id) ? end.brick : undefined;
     const out = which === 'start' ? startEnd : endEnd;
@@ -985,6 +1016,10 @@ export class ArrowStore {
 
     const written = this.edits;
     this.deadline = now() + (this.stale.size > 0 ? MOVING_BUDGET_MS : ROUTING_BUDGET_MS);
+
+    if (this.guests.size > 0 && this.stale.size > 0) {
+      this.orderStale();
+    }
 
     // The arrows whose ends moved, whatever it costs: they follow their bricks at this frame.
     // Around the bricks by the cheap candidates only, and within the budget: past it, today's
@@ -1306,6 +1341,60 @@ export class ArrowStore {
   }
 
   /**
+   * hostAt
+   *
+   * Args:
+   *   - x, y:   a board point (the pointer, dragging an arrow's end)
+   *   - reach:  how far from a line it may be, in board units
+   *   - except: the arrows it may not be (the arrow whose end it is, those on it)
+   *
+   * Returns: the arrow whose line passes nearest the point within `reach`, its key and the place
+   *          along it (docs/specs/free-anchors.md, item 2); undefined when none is
+   */
+  hostAt(
+    x: number,
+    y: number,
+    reach: number,
+    except: (key: string) => boolean,
+  ): { key: string; at: number; x: number; y: number } | undefined {
+    const draft = this.byRef.get(DRAFT_KEY);
+    let found: number | undefined;
+    let nearest = reach;
+
+    for (let slot = 0; slot < this.slots; slot += 1) {
+      const w = slot * 4;
+
+      // Its routing window first: most arrows lie far from the pointer
+      if (
+        this.states[slot] !== HELD ||
+        (this.counts[slot] ?? 0) < 2 ||
+        slot === draft ||
+        x < (this.windows[w] ?? 0) - reach ||
+        y < (this.windows[w + 1] ?? 0) - reach ||
+        x > (this.windows[w + 2] ?? 0) + reach ||
+        y > (this.windows[w + 3] ?? 0) + reach
+      ) {
+        continue;
+      }
+
+      const distance = this.distanceTo(slot, x, y, reach);
+
+      if (distance <= nearest && !except(this.keyOf(slot))) {
+        nearest = distance;
+        found = slot;
+      }
+    }
+
+    if (found === undefined) {
+      return undefined;
+    }
+
+    const key = this.keyOf(found);
+    const along = this.nearestAlong(key, x, y);
+    return along ? { key, ...along } : undefined;
+  }
+
+  /**
    * arrowsWithin
    *
    * Args:    rect: a rectangle of the board
@@ -1494,14 +1583,24 @@ export class ArrowStore {
   private fieldsOf(slot: number): PageArrow {
     const end = (e: number): PageArrow['start'] => {
       const brick = this.bricks[slot * 2 + e] ?? NaN;
-
-      return {
+      const fields: PageArrow['start'] = {
         brick: Number.isNaN(brick) ? (this.refBricks.get(slot * 2 + e) ?? null) : keyOf(brick),
         side: this.sides[slot * 2 + e] ?? 0,
         at: this.ats[slot * 2 + e] ?? 0,
         x: this.places[slot * 4 + e * 2] ?? 0,
         y: this.places[slot * 4 + e * 2 + 1] ?? 0,
       };
+      const host = this.hostOf.get(slot * 2 + e);
+
+      if (host !== undefined) {
+        fields.arrow = host;
+      }
+
+      if (this.carriedEnds.has(slot * 2 + e)) {
+        fields.carried = true;
+      }
+
+      return fields;
     };
 
     return {
@@ -1532,6 +1631,7 @@ export class ArrowStore {
       this.ats[slot * 2 + e] = end.at;
       this.places[slot * 4 + e * 2] = end.x;
       this.places[slot * 4 + e * 2 + 1] = end.y;
+      this.setHost(slot, e, end.arrow ?? undefined, end.carried === true);
     }
 
     this.styles[slot * STYLE_BYTES] = fields.width;
@@ -1624,6 +1724,20 @@ export class ArrowStore {
     this.styles[slot * STYLE_BYTES + END_HEAD] = heads >> 4;
     this.styles[slot * STYLE_BYTES + ROUTE] = (flags >> 6) & 3;
     const style = snapshot.styles[i] ?? ARROW_TEXT_SIZE;
+    const startHost = snapshot.startArrow[i] ?? 0;
+    const endHost = snapshot.endArrow[i] ?? 0;
+    this.setHost(
+      slot,
+      0,
+      startHost === 0 ? undefined : arrowKeyOf(startHost),
+      (style & CARRIED_START) !== 0,
+    );
+    this.setHost(
+      slot,
+      1,
+      endHost === 0 ? undefined : arrowKeyOf(endHost),
+      (style & CARRIED_END) !== 0,
+    );
     this.textSizes[slot] = style & 3;
     this.colors[slot] = (style >> 2) & 7;
     this.locks[slot] = (style >> 5) & 1;
@@ -1654,6 +1768,21 @@ export class ArrowStore {
       this.refBricks.delete(slot * 2 + end);
     } else {
       this.refBricks.set(slot * 2 + end, ref);
+    }
+  }
+
+  // An end's host and whether it is carried (docs/specs/free-anchors.md)
+  private setHost(slot: number, end: number, host: string | undefined, carried: boolean): void {
+    if (host === undefined) {
+      this.hostOf.delete(slot * 2 + end);
+    } else {
+      this.hostOf.set(slot * 2 + end, host);
+    }
+
+    if (carried) {
+      this.carriedEnds.add(slot * 2 + end);
+    } else {
+      this.carriedEnds.delete(slot * 2 + end);
     }
   }
 
@@ -1722,6 +1851,8 @@ export class ArrowStore {
 
     this.refBricks.delete(slot * 2);
     this.refBricks.delete(slot * 2 + 1);
+    this.setHost(slot, 0, undefined, false);
+    this.setHost(slot, 1, undefined, false);
     this.bends.delete(slot);
     this.texts.delete(slot);
     this.groups.delete(slot);
@@ -1750,6 +1881,7 @@ export class ArrowStore {
       return;
     }
 
+    this.carryAndFace(slot);
     const bends = this.bends.get(slot);
     const bendCount = bends ? bends.length >> 1 : 0;
     const route = this.styles[slot * STYLE_BYTES + ROUTE] ?? ROUTE_ELBOW;
@@ -1900,6 +2032,24 @@ export class ArrowStore {
   // A slot's end as the routing takes it; false while the page does not hold its brick
   private endOf(slot: number, end: number, out: RouteEnd): boolean {
     const at = slot * 2 + end;
+    const host = this.hostOf.get(at);
+
+    if (host !== undefined) {
+      return this.hostedEnd(
+        host,
+        this.ats[at] ?? 0,
+        this.places[slot * 4 + end * 2] ?? 0,
+        this.places[slot * 4 + end * 2 + 1] ?? 0,
+        out,
+        end,
+      );
+    }
+
+    // A carried end is placed once the other end is (reroute)
+    if (this.carriedEnds.has(at)) {
+      freeEnd(out, this.places[slot * 4 + end * 2] ?? 0, this.places[slot * 4 + end * 2 + 1] ?? 0);
+      return true;
+    }
 
     return this.placeEnd(
       this.bricks[at] ?? NaN,
@@ -1971,6 +2121,239 @@ export class ArrowStore {
     return true;
   }
 
+  // An end on a host arrow (docs/specs/free-anchors.md): at `at` along the host's line as drawn,
+  // as an end on a brick of no size, so an elbow leaves it square to the host (its side set once
+  // the other end is known, carryAndFace); free at its saved place once the host is deleted, and
+  // false while the host is not routed
+  private hostedEnd(
+    host: string,
+    at: number,
+    x: number,
+    y: number,
+    out: RouteEnd,
+    end: number,
+  ): boolean {
+    const hostSlot = this.slotOf(host);
+
+    if (hostSlot === undefined || this.states[hostSlot] !== HELD) {
+      freeEnd(out, x, y);
+      return true;
+    }
+
+    const count = this.counts[hostSlot] ?? 0;
+
+    if (count < 2) {
+      return false;
+    }
+
+    const points = this.pathOf(hostSlot);
+    const length = routeLength(this.pathData, this.pathBase, points);
+    this.hostVertical[end] = pointOnRoute(this.pathData, this.pathBase, points, at * length, out);
+    out.left = out.x;
+    out.top = out.y;
+    out.width = 0;
+    out.height = 0;
+    out.inset = 0;
+    out.side = SIDE_E;
+    return true;
+  }
+
+  // A slot's ends made whole once both are placed: a carried end at its offset from the other,
+  // a hosted end leaving its host square, toward the other end
+  private carryAndFace(slot: number): void {
+    if (this.hostOf.size === 0 && this.carriedEnds.size === 0) {
+      return;
+    }
+
+    for (let end = 0; end < 2; end += 1) {
+      const out = end === 0 ? startEnd : endEnd;
+      const other = end === 0 ? endEnd : startEnd;
+
+      if (this.carriedEnds.has(slot * 2 + end)) {
+        freeEnd(
+          out,
+          other.x + (this.places[slot * 4 + end * 2] ?? 0),
+          other.y + (this.places[slot * 4 + end * 2 + 1] ?? 0),
+        );
+      }
+    }
+
+    for (let end = 0; end < 2; end += 1) {
+      if (this.hostOf.has(slot * 2 + end)) {
+        const out = end === 0 ? startEnd : endEnd;
+        const other = end === 0 ? endEnd : startEnd;
+        out.side = this.hostVertical[end]
+          ? other.x >= out.x
+            ? SIDE_E
+            : SIDE_W
+          : other.y >= out.y
+            ? SIDE_S
+            : SIDE_N;
+      }
+    }
+  }
+
+  // The stale arrows with their guests, hosts first: an arrow on another is routed after it, along
+  // chains of at most MAX_HOST_DEPTH (docs/specs/free-anchors.md, item 5)
+  private orderStale(): void {
+    const all = [...this.stale];
+
+    for (let i = 0; i < all.length && all.length < this.slots + 1; i += 1) {
+      const slot = all[i] ?? 0;
+
+      for (const key of this.keysOfSlot(slot)) {
+        for (const guest of this.guests.get(key) ?? []) {
+          if (!this.stale.has(guest)) {
+            this.stale.add(guest);
+            all.push(guest);
+          }
+        }
+      }
+    }
+
+    all.sort((a, b) => this.hostDepth(a, 0) - this.hostDepth(b, 0));
+    this.stale.clear();
+
+    for (const slot of all) {
+      this.stale.add(slot);
+    }
+  }
+
+  // How many hosts an arrow sits on, one after the other (0 for none)
+  private hostDepth(slot: number, depth: number): number {
+    if (depth > MAX_HOST_DEPTH) {
+      return depth;
+    }
+
+    let deepest = 0;
+
+    for (let end = 0; end < 2; end += 1) {
+      const host = this.hostOf.get(slot * 2 + end);
+      const hostSlot = host === undefined ? undefined : this.slotOf(host);
+
+      if (hostSlot !== undefined) {
+        deepest = Math.max(deepest, this.hostDepth(hostSlot, depth + 1) + 1);
+      }
+    }
+
+    return deepest;
+  }
+
+  // The keys an arrow's guests may name it by: its reference, and `a#id` once it has one
+  private keysOfSlot(slot: number): string[] {
+    const id = this.ids[slot] ?? NaN;
+    const ref = this.refOf.get(slot);
+    const keys = Number.isNaN(id) ? [] : [arrowKeyOf(id)];
+    return ref === undefined ? keys : [...keys, ref];
+  }
+
+  /**
+   * guestsOf
+   *
+   * Args:    key: an arrow's
+   * Returns: the keys of the arrows with an end on it (docs/specs/free-anchors.md)
+   */
+  guestsOf(key: string): string[] {
+    const slot = this.slotOf(key);
+    const keys = slot === undefined ? [key] : this.keysOfSlot(slot);
+    const found = new Set<string>();
+
+    for (const own of keys) {
+      for (const guest of this.guests.get(own) ?? []) {
+        found.add(this.keyOf(guest));
+      }
+    }
+
+    return [...found];
+  }
+
+  /**
+   * hostChain
+   *
+   * Args:    key: an arrow's
+   * Returns: the arrows it sits on, one after the other, through either end, as far as
+   *          MAX_HOST_DEPTH + 1 of them (a loop shows as the arrow itself among them)
+   */
+  hostChain(key: string): string[] {
+    const chain: string[] = [];
+    const walk = (at: string, depth: number): void => {
+      const slot = this.slotOf(at);
+
+      if (slot === undefined || depth > MAX_HOST_DEPTH) {
+        return;
+      }
+
+      for (let end = 0; end < 2; end += 1) {
+        const host = this.hostOf.get(slot * 2 + end);
+
+        if (host !== undefined) {
+          chain.push(host);
+          walk(host, depth + 1);
+        }
+      }
+    };
+
+    walk(key, 0);
+    return chain;
+  }
+
+  /**
+   * nearestAlong
+   *
+   * Args:    key: an arrow's; x, y: a point
+   * Returns: the place along its line as drawn nearest the point, 0 to 1 by length, and that
+   *          point; undefined when the arrow is not drawn
+   */
+  nearestAlong(
+    key: string,
+    x: number,
+    y: number,
+  ): { at: number; x: number; y: number } | undefined {
+    const slot = this.slotOf(key);
+
+    if (slot === undefined || this.states[slot] !== HELD || (this.counts[slot] ?? 0) < 2) {
+      return undefined;
+    }
+
+    const points = this.pathOf(slot);
+    const data = this.pathData;
+    const base = this.pathBase;
+    let best = Infinity;
+    let bestAlong = 0;
+    let walked = 0;
+    let bx = 0;
+    let by = 0;
+
+    for (let i = 0; i < points - 1; i += 1) {
+      const x0 = data[base + i * 2] ?? 0;
+      const y0 = data[base + i * 2 + 1] ?? 0;
+      const x1 = data[base + i * 2 + 2] ?? 0;
+      const y1 = data[base + i * 2 + 3] ?? 0;
+      const length = Math.hypot(x1 - x0, y1 - y0);
+      const t =
+        length === 0
+          ? 0
+          : Math.min(
+              Math.max(((x - x0) * (x1 - x0) + (y - y0) * (y1 - y0)) / (length * length), 0),
+              1,
+            );
+      const px = x0 + (x1 - x0) * t;
+      const py = y0 + (y1 - y0) * t;
+      const distance = Math.hypot(x - px, y - py);
+
+      if (distance < best) {
+        best = distance;
+        bestAlong = walked + t * length;
+        bx = px;
+        by = py;
+      }
+
+      walked += length;
+    }
+
+    return { at: walked === 0 ? 0 : bestAlong / walked, x: bx, y: by };
+  }
+
   // A saved brick's rectangle kept
   private keepBox(
     id: number,
@@ -2023,6 +2406,19 @@ export class ArrowStore {
   // The slot listed under the bricks its ends are anchored to (a held arrow's only)
   private anchor(slot: number): void {
     for (let end = 0; end < 2; end += 1) {
+      const host = this.hostOf.get(slot * 2 + end);
+
+      if (host !== undefined) {
+        let slots = this.guests.get(host);
+
+        if (!slots) {
+          slots = new Set();
+          this.guests.set(host, slots);
+        }
+
+        slots.add(slot);
+      }
+
       const id = this.bricks[slot * 2 + end] ?? NaN;
       const ref = this.refBricks.get(slot * 2 + end);
 
@@ -2074,6 +2470,16 @@ export class ArrowStore {
     for (let end = 0; end < 2; end += 1) {
       const id = this.bricks[slot * 2 + end] ?? NaN;
       const ref = this.refBricks.get(slot * 2 + end);
+      const host = this.hostOf.get(slot * 2 + end);
+
+      if (host !== undefined) {
+        const slots = this.guests.get(host);
+        slots?.delete(slot);
+
+        if (slots?.size === 0) {
+          this.guests.delete(host);
+        }
+      }
 
       if (!Number.isNaN(id)) {
         const anchored = this.anchorsById.get(id);
@@ -2272,13 +2678,22 @@ function idOfKey(key: string): number | undefined {
 export function pageArrowOf(fields: ArrowFields): PageArrow {
   return {
     ...fields,
-    start: {
-      ...fields.start,
-      brick: fields.start.brick === null ? null : keyOf(fields.start.brick),
-    },
-    end: { ...fields.end, brick: fields.end.brick === null ? null : keyOf(fields.end.brick) },
+    start: pageEndOf(fields.start),
+    end: pageEndOf(fields.end),
     bends: [...fields.bends],
   };
+}
+
+// An end as the page holds it: its brick and its host (docs/specs/free-anchors.md) by key
+function pageEndOf(end: ArrowFields['start']): PageArrow['start'] {
+  const { arrow, ...rest } = end;
+  const page: PageArrow['start'] = { ...rest, brick: end.brick === null ? null : keyOf(end.brick) };
+
+  if (arrow !== undefined && arrow !== null) {
+    page.arrow = arrowKeyOf(arrow);
+  }
+
+  return page;
 }
 
 /**
@@ -2801,6 +3216,48 @@ export function routeLength(route: Float64Array, base: number, count: number): n
   }
 
   return total;
+}
+
+/**
+ * pointOnRoute
+ *
+ * Args:    route, base, count: a route's points; along: a distance along it; out: written
+ * Returns: whether the route's part there runs up and down rather than across; out set to the
+ *          point as pointAlong sets it
+ */
+export function pointOnRoute(
+  route: Float64Array,
+  base: number,
+  count: number,
+  along: number,
+  out: { x: number; y: number },
+): boolean {
+  let left = Math.max(along, 0);
+  let vertical = false;
+
+  for (let i = 0; i < count - 1; i += 1) {
+    const x0 = route[base + i * 2] ?? 0;
+    const y0 = route[base + i * 2 + 1] ?? 0;
+    const x1 = route[base + i * 2 + 2] ?? 0;
+    const y1 = route[base + i * 2 + 3] ?? 0;
+    const length = Math.hypot(x1 - x0, y1 - y0);
+
+    if (length > 0) {
+      vertical = Math.abs(y1 - y0) >= Math.abs(x1 - x0);
+    }
+
+    if (left <= length && length > 0) {
+      out.x = x0 + ((x1 - x0) * left) / length;
+      out.y = y0 + ((y1 - y0) * left) / length;
+      return vertical;
+    }
+
+    left -= length;
+  }
+
+  out.x = route[base + (count - 1) * 2] ?? 0;
+  out.y = route[base + (count - 1) * 2 + 1] ?? 0;
+  return vertical;
 }
 
 /**

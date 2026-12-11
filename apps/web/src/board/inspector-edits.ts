@@ -78,7 +78,8 @@ export type InspectorProperty =
   | 'swapHeads'
   | 'route'
   | 'autoRoute'
-  | 'arrowTextSize';
+  | 'arrowTextSize'
+  | 'follows';
 
 /** A frame's layout settings the inspector sets (docs/specs/container-layout.md, item 9): the
  * mode, and the indexes of the gap, the padding and the children's alignment; the columns, 2 to 12. */
@@ -140,6 +141,48 @@ export function layoutEdits(
   return changes;
 }
 
+// Whether an end is anchored, to a brick or to an arrow (docs/specs/free-anchors.md)
+const anchoredEnd = (end: PageArrow['start']): boolean =>
+  end.brick !== null || (end.arrow !== undefined && end.arrow !== null);
+
+/**
+ * followsChange
+ *
+ * Args:    fields: an arrow's; ends: its ends as drawn, x0, y0, x1, y1; follows: whether its free
+ *          end is to follow its anchored end
+ * Returns: the change making its free end carried at its offset as drawn, or free where it is
+ *          drawn (docs/specs/free-anchors.md, item 3); undefined for an arrow with not exactly one
+ *          end anchored, or already so
+ */
+export function followsChange(
+  fields: PageArrow,
+  ends: readonly [number, number, number, number],
+  follows: boolean,
+): Partial<PageArrow> | undefined {
+  const startHeld = anchoredEnd(fields.start);
+  const endHeld = anchoredEnd(fields.end);
+
+  if (startHeld === endHeld) {
+    return undefined;
+  }
+
+  const which = startHeld ? 'end' : 'start';
+  const free = fields[which];
+  const [x0, y0, x1, y1] = ends;
+  const place = which === 'end' ? { x: x1, y: y1 } : { x: x0, y: y0 };
+  const other = which === 'end' ? { x: x0, y: y0 } : { x: x1, y: y1 };
+
+  if (follows === (free.carried === true)) {
+    return undefined;
+  }
+
+  return {
+    [which]: follows
+      ? { brick: null, side: 0, at: 0, x: place.x - other.x, y: place.y - other.y, carried: true }
+      : { brick: null, side: free.side, at: free.at, x: place.x, y: place.y },
+  };
+}
+
 /**
  * arrowInspectorEdits
  *
@@ -153,7 +196,7 @@ export function arrowInspectorEdits(
 ): ArrowEdit[] {
   const changes: ArrowEdit[] = [];
 
-  for (const { key, fields } of arrows) {
+  for (const { key, fields, ends } of arrows) {
     let change: Partial<PageArrow> | undefined;
 
     if (property === 'arrowWidth' && fields.width !== value) {
@@ -172,6 +215,8 @@ export function arrowInspectorEdits(
       change = { textSize: Number(value) };
     } else if (property === 'color' && fields.color !== value) {
       change = { color: Number(value) };
+    } else if (property === 'follows' && ends) {
+      change = followsChange(fields, ends, Boolean(value));
     }
 
     if (change) {

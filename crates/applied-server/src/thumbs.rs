@@ -972,8 +972,15 @@ fn arrow_points(
             _ => (end.x, end.y),
         }
     };
-    let start = end_of(&arrow.start);
-    let end = end_of(&arrow.end);
+    // A carried end's place is its offset from the other end's (docs/specs/free-anchors.md)
+    let (mut start, mut end) = (end_of(&arrow.start), end_of(&arrow.end));
+
+    if arrow.start.carried {
+        start = (end.0 + arrow.start.x, end.1 + arrow.start.y);
+    } else if arrow.end.carried {
+        end = (start.0 + arrow.end.x, start.1 + arrow.end.y);
+    }
+
     let mut points = vec![start];
 
     if arrow.bends.len() >= 2 {

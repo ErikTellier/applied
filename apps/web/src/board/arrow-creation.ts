@@ -4,6 +4,10 @@
 // arrows' store's draft, routed and drawn by the same mesh as every arrow, its end anchored to the
 // brick within END_REACH_PX of the pointer or free; released, it is created. A release within the
 // drag threshold makes nothing.
+//
+// Free anchors (docs/specs/free-anchors.md): away from every brick, an end within reach of another
+// arrow's line sits on it (Alt keeps it free), the host and the point shown; a line drawn from a
+// brick out onto the empty board has its free end carried by its start.
 import {
   ARROW_TEXT_SIZE,
   ARROW_THIN,
@@ -14,7 +18,13 @@ import {
 } from '@applied/contracts/arrow';
 import { COLOR_INK, SHAPE_FRAME } from '@applied/contracts/brick';
 import { anchorEnd, nearestAnchor, routeEnd, type Anchor } from './arrow-route.js';
-import { DRAFT_KEY, type ArrowStore, type BrickBox, type PageArrow } from './arrows.js';
+import {
+  DRAFT_KEY,
+  MAX_HOST_DEPTH,
+  type ArrowStore,
+  type BrickBox,
+  type PageArrow,
+} from './arrows.js';
 import type { Point } from './camera.js';
 import { DRAG_THRESHOLD_PX, type PointerInput } from './selection.js';
 import { unturned } from './rotation.js';
@@ -24,6 +34,9 @@ export const ANCHOR_SNAP_PX = 8;
 
 /** How near a brick the end being drawn is anchored to it, in CSS pixels. */
 export const END_REACH_PX = 24;
+
+/** How near an arrow's line a press of the tool starts on it, in CSS pixels. */
+const HOST_PRESS_PX = 12;
 
 /**
  * ToolBrick
@@ -71,6 +84,8 @@ export interface ToolTarget {
 export class ArrowCreation {
   /** The brick met and the anchor under the pointer, if any. */
   target: ToolTarget | undefined;
+  /** The arrow an end sits on, and the point, while one is drawn or dragged onto it. */
+  host: { key: string; x: number; y: number } | undefined;
   /** The end's head of what the tool draws: an arrow's, or none for a line. */
   endHead = HEAD_ARROW;
   /** The route it draws: the one last chosen in the inspector on this page. */
@@ -108,7 +123,7 @@ export class ArrowCreation {
   press(input: PointerInput): void {
     const met = this.near(input.board.x, input.board.y, 0, undefined);
     this.gesture = {
-      start: this.endAt(met, input),
+      start: met ? this.endAt(met, input) : this.hostedOrFree(input, HOST_PRESS_PX, DRAFT_KEY),
       brick: met?.key,
       screen: input.screen,
       dragged: false,
@@ -186,7 +201,7 @@ export class ArrowCreation {
    * Returns: the end there: on the anchor of the brick within END_REACH_PX, snapped as when
    * drawn, or free; that brick and anchor shown (target) meanwhile
    */
-  endFor(input: PointerInput, except: string | null): PageArrow['start'] {
+  endFor(input: PointerInput, except: string | null, own = DRAFT_KEY): PageArrow['start'] {
     const met = this.near(
       input.board.x,
       input.board.y,
@@ -197,12 +212,13 @@ export class ArrowCreation {
       met ? { brick: met, anchor: this.anchorOf(met, input), ending: true } : undefined,
     );
 
-    return this.endAt(met, input);
+    return met ? this.endAt(met, input) : this.hostedOrFree(input, END_REACH_PX, own);
   }
 
   /** The anchors shown by endFor() hidden. */
   clearTarget(): void {
     this.setTarget(undefined);
+    this.setHost(undefined);
   }
 
   /** The arrow being drawn dropped (Escape, another tool), the anchors hidden. */
@@ -214,8 +230,9 @@ export class ArrowCreation {
       this.store.remove(DRAFT_KEY);
     }
 
-    if (drawing || this.target) {
+    if (drawing || this.target || this.host) {
       this.target = undefined;
+      this.host = undefined;
       this.onChange();
     }
   }
@@ -234,10 +251,30 @@ export class ArrowCreation {
       met ? { brick: met, anchor: this.anchorOf(met, input), ending: true } : undefined,
     );
 
+    const start = gesture?.start ?? this.endAt(undefined, input);
+    let end = met ? this.endAt(met, input) : this.hostedOrFree(input, END_REACH_PX, DRAFT_KEY);
+
+    // A line from a brick (or an arrow) out onto the board hangs from it: its end carried
+    if (
+      this.lines &&
+      (start.brick !== null || (start.arrow ?? null) !== null) &&
+      end.brick === null &&
+      (end.arrow ?? null) === null
+    ) {
+      end = {
+        brick: null,
+        side: 0,
+        at: 0,
+        x: end.x - start.x,
+        y: end.y - start.y,
+        carried: true,
+      };
+    }
+
     return {
       locked: false,
-      start: gesture?.start ?? this.endAt(undefined, input),
-      end: this.endAt(met, input),
+      start,
+      end,
       width: ARROW_THIN,
       dashed: false,
       startHead: HEAD_NONE,
@@ -263,6 +300,35 @@ export class ArrowCreation {
     const place = anchorEnd(routeEnd(), x, y, width, height, anchor.side, anchor.at, shape, angle);
 
     return { brick: met.key, side: anchor.side, at: anchor.at, x: place.x, y: place.y };
+  }
+
+  // An end away from every brick: on the arrow within `reach` CSS pixels of the pointer (not
+  // `own`, nor one on it, nor one at the end of a chain already MAX_HOST_DEPTH long), else free.
+  // Alt keeps it free
+  private hostedOrFree(input: PointerInput, reach: number, own: string): PageArrow['start'] {
+    const host =
+      input.alt === true
+        ? undefined
+        : this.store.hostAt(input.board.x, input.board.y, reach / input.scale, (key) => {
+            if (key === own) {
+              return true;
+            }
+
+            const chain = this.store.hostChain(key);
+            return chain.includes(own) || chain.length >= MAX_HOST_DEPTH;
+          });
+    this.setHost(host ? { key: host.key, x: host.x, y: host.y } : undefined);
+
+    return host
+      ? { brick: null, side: 0, at: host.at, x: host.x, y: host.y, arrow: host.key }
+      : this.endAt(undefined, input);
+  }
+
+  private setHost(host: { key: string; x: number; y: number } | undefined): void {
+    if (host?.key !== this.host?.key || host?.x !== this.host?.x || host?.y !== this.host?.y) {
+      this.host = host;
+      this.onChange();
+    }
   }
 
   // The anchor nearest the pointer, found in the brick's own frame when it is turned

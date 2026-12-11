@@ -756,6 +756,12 @@ fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPa
         }
     }
 
+    // Both ends given: a carried end needs the other anchored (an update of one end alone is
+    // checked by the server against the arrow it changes)
+    if let (Some(start), Some(end)) = (&patch.start, &patch.end) {
+        check_carried(start, end, path)?;
+    }
+
     if !any {
         return refuse(path, "no field");
     }
@@ -763,12 +769,48 @@ fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPa
     Ok(patch)
 }
 
+/// is_anchored
+///
+/// Args:    end: an arrow's end in a change
+/// Returns: whether it is on a brick or on another arrow (docs/specs/free-anchors.md)
+/// Purpose: a carried end keeps its offset from an anchored end, so the checks ask it of the other
+pub fn is_anchored(end: &ArrowEnd<BrickRef>) -> bool {
+    end.brick != BrickRef::None || end.arrow != BrickRef::None
+}
+
+/// check_carried
+///
+/// Args:    start, end: an arrow's two ends; path: where they are, for the error
+/// Returns: a ChangeError for a carried end whose other end is not anchored
+/// Purpose: a carried end keeps its offset from an anchored end (docs/specs/free-anchors.md), as
+///          packages/contracts' checkCarried refuses it
+pub fn check_carried(
+    start: &ArrowEnd<BrickRef>,
+    end: &ArrowEnd<BrickRef>,
+    path: &str,
+) -> Checked<()> {
+    for (carried, other, name) in [(start, end, "start"), (end, start, "end")] {
+        if carried.carried && !is_anchored(other) {
+            return refuse(
+                &format!("{path}.{name}.carried"),
+                "carried by an end not anchored",
+            );
+        }
+    }
+
+    Ok(())
+}
+
 fn parse_end(value: &Value, path: &str) -> Checked<ArrowEnd<BrickRef>> {
     let Some(record) = value.as_object() else {
         return refuse(path, "not an object");
     };
 
-    only(record, path, &["brick", "side", "at", "x", "y"])?;
+    only(
+        record,
+        path,
+        &["brick", "side", "at", "x", "y", "arrow", "carried"],
+    )?;
     let at = match record.get("at").and_then(Value::as_f64) {
         Some(at) if (0.0..=1.0).contains(&at) => at,
         _ => return refuse(&format!("{path}.at"), "not a number from 0 to 1"),
@@ -781,7 +823,7 @@ fn parse_end(value: &Value, path: &str) -> Checked<ArrowEnd<BrickRef>> {
         other => BrickRef::Id(brick_id(other, &format!("{path}.brick"))?),
     };
 
-    Ok(ArrowEnd {
+    let mut end = ArrowEnd {
         brick,
         side: integer(
             record.get("side").unwrap_or(&Value::Null),
@@ -801,7 +843,44 @@ fn parse_end(value: &Value, path: &str) -> Checked<ArrowEnd<BrickRef>> {
             0.0,
             INSIDE_END_Y,
         )?,
-    })
+        arrow: BrickRef::None,
+        carried: false,
+    };
+
+    // An end on another arrow (docs/specs/free-anchors.md): on it, not on a brick, side 0
+    match record.get("arrow") {
+        None | Some(Value::Null) => {}
+        Some(host) => {
+            if end.brick != BrickRef::None {
+                return refuse(
+                    &format!("{path}.arrow"),
+                    "an end on both a brick and an arrow",
+                );
+            }
+
+            if end.side != 0 {
+                return refuse(&format!("{path}.side"), "not 0 for an end on an arrow");
+            }
+
+            end.arrow = match host {
+                Value::String(_) => BrickRef::Ref(reference(Some(host), &format!("{path}.arrow"))?),
+                _ => BrickRef::Id(brick_id(Some(host), &format!("{path}.arrow"))?),
+            };
+        }
+    }
+
+    // A carried end is free: its place is an offset from the other end; false is not carried
+    if let Some(carried) = record.get("carried")
+        && boolean(carried, &format!("{path}.carried"))?
+    {
+        if is_anchored(&end) {
+            return refuse(&format!("{path}.carried"), "a carried end anchored");
+        }
+
+        end.carried = true;
+    }
+
+    Ok(end)
 }
 
 fn reference(value: Option<&Value>, path: &str) -> Checked<String> {

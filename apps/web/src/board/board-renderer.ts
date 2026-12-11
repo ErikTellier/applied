@@ -815,7 +815,17 @@ export class BoardRenderer {
       const at = unturned(x, y, met);
       const dx = Math.max(met.x - at.x, 0, at.x - met.x - met.width);
       const dy = Math.max(met.y - at.y, 0, at.y - met.y - met.height);
-      const distance = Math.hypot(dx, dy);
+      // A frame is met by its border, not its inside, as a press meets it: an end dropped on the
+      // empty ground of a frame stays free, or goes on an arrow there (docs/specs/free-anchors.md)
+      const distance =
+        met.shape === SHAPE_FRAME && dx === 0 && dy === 0
+          ? Math.min(
+              at.x - met.x,
+              met.x + met.width - at.x,
+              at.y - met.y,
+              met.y + met.height - at.y,
+            )
+          : Math.hypot(dx, dy);
 
       if (distance <= nearest) {
         nearest = distance;
@@ -985,6 +995,7 @@ export class BoardRenderer {
       this.creation.drawing ?? this.connectDrop,
       this.arrowCreation.target,
       this.ghostOf(),
+      this.arrowCreation.host,
     );
     this.selection.drawnVersion = this.selection.version;
     this.textEditor?.update(main, viewport);

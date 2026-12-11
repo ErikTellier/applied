@@ -339,6 +339,8 @@ describe('the arrows selected', () => {
       shaped: true,
       textSize: 1,
       color: 0,
+      // One end on a brick, the other free: whether it follows (docs/specs/free-anchors.md)
+      follows: false,
     });
   });
 

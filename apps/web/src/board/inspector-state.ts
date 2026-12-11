@@ -190,6 +190,9 @@ export interface ArrowInspectorState {
   shaped: boolean;
   textSize: Common<number>;
   color: Common<number>;
+  /** Whether the free end follows the anchored one (docs/specs/free-anchors.md, item 3); left
+   * out unless every arrow has exactly one end anchored. */
+  follows?: Common<boolean> | undefined;
 }
 
 /**
@@ -258,7 +261,23 @@ export function arrowInspectorStateOf(
     ),
     textSize: common(arrows.map((arrow) => arrow.textSize)),
     color: common(arrows.map((arrow) => arrow.color)),
+    ...followsOf(arrows),
   };
+}
+
+// The "Follows its brick" row's value, for arrows each with exactly one end anchored
+function followsOf(arrows: readonly PageArrow[]): { follows?: Common<boolean> } {
+  const held = (end: PageArrow['start']): boolean =>
+    end.brick !== null || (end.arrow !== undefined && end.arrow !== null);
+  const one = arrows.every((arrow) => held(arrow.start) !== held(arrow.end));
+
+  return one
+    ? {
+        follows: common(
+          arrows.map((arrow) => (held(arrow.start) ? arrow.end : arrow.start).carried === true),
+        ),
+      }
+    : {};
 }
 
 /**

@@ -288,6 +288,23 @@ export class BoardEditor {
       : undefined;
   }
 
+  /**
+   * slideOn
+   *
+   * Args:    host: an arrow's key; at: a place along it, 0 to 1; dx, dy: a move, in board units
+   * Returns: the place along the host nearest its point at `at` moved by (dx, dy), and that
+   *          point (docs/specs/free-anchors.md, item 4); undefined when the host is not drawn
+   */
+  slideOn(
+    host: string,
+    at: number,
+    dx: number,
+    dy: number,
+  ): { at: number; x: number; y: number } | undefined {
+    const point = this.arrows.routePoint(host, at);
+    return point ? this.arrows.nearestAlong(host, point.x + dx, point.y + dy) : undefined;
+  }
+
   /** Grows whenever an arrow is drawn again. */
   get arrowEdits(): number {
     return this.arrows.edits;
@@ -347,17 +364,24 @@ export class BoardEditor {
    */
   expand(changes: EditChange[]): EditChange[] {
     const deleted = new Set<string>();
+    const deletedArrows = new Set<string>();
     const touched = new Set<string>();
 
     for (const change of changes) {
       if (isArrowEdit(change)) {
-        touched.add(
+        const key =
           change.op === 'create'
             ? change.ref
             : typeof change.id === 'number'
               ? arrowKeyOf(change.id)
-              : change.id,
-        );
+              : change.id;
+        touched.add(key);
+
+        if (change.op === 'delete') {
+          for (const own of this.arrowKeys(key)) {
+            deletedArrows.add(own);
+          }
+        }
       } else if (change.op === 'delete') {
         for (const key of this.brickKeys(
           typeof change.id === 'number' ? keyOf(change.id) : change.id,
@@ -367,49 +391,109 @@ export class BoardEditor {
       }
     }
 
-    if (deleted.size === 0) {
+    if (deleted.size === 0 && deletedArrows.size === 0) {
       return this.layouts.expand(changes, this.layoutWorld);
+    }
+
+    // The arrows with an end on a brick deleted, or on an arrow deleted (docs/specs/free-anchors.md,
+    // item 6)
+    const anchored = new Set<string>();
+
+    for (const brick of deleted) {
+      for (const key of this.arrows.anchoredTo(brick)) {
+        anchored.add(key);
+      }
+    }
+
+    for (const host of deletedArrows) {
+      for (const key of this.arrows.guestsOf(host)) {
+        anchored.add(key);
+      }
     }
 
     const freed: EditChange[] = [];
 
-    for (const brick of deleted) {
-      for (const key of this.arrows.anchoredTo(brick)) {
-        const fields = this.arrowOf(key);
+    for (const key of anchored) {
+      const fields = this.arrowOf(key);
 
-        if (!fields || touched.has(key)) {
-          continue;
-        }
-
-        touched.add(key);
-        const free = (which: 'start' | 'end') =>
-          fields[which].brick !== null && deleted.has(fields[which].brick)
-            ? { ...fields[which], brick: null, ...this.arrows.endPlace(fields, which) }
-            : fields[which];
-        // By its key, as the selection and the history know it; a locked arrow is unlocked for
-        // it and locked again, the server taking no other change to it (docs/specs/lock.md)
-        const ends: EditChange = {
-          op: 'update',
-          kind: 'arrow',
-          id: key,
-          fields: { start: free('start'), end: free('end') },
-        };
-        freed.push(
-          ...(fields.locked
-            ? [
-                { op: 'update', kind: 'arrow', id: key, fields: { locked: false } } as const,
-                ends,
-                { op: 'update', kind: 'arrow', id: key, fields: { locked: true } } as const,
-              ]
-            : [ends]),
-        );
+      if (!fields || touched.has(key)) {
+        continue;
       }
+
+      touched.add(key);
+      const drawn = this.drawnEnds(key);
+      const gone = (end: PageArrow['start']): boolean =>
+        (end.brick !== null && deleted.has(end.brick)) ||
+        (end.arrow !== undefined && end.arrow !== null && deletedArrows.has(end.arrow));
+      const loose = (which: 'start' | 'end'): PageArrow['start'] => {
+        const place = drawn?.[which] ?? this.arrows.endPlace(fields, which);
+        return { brick: null, side: fields[which].side, at: fields[which].at, ...place };
+      };
+      let start = gone(fields.start) ? loose('start') : fields.start;
+      let end = gone(fields.end) ? loose('end') : fields.end;
+      const holds = (e: PageArrow['start']): boolean =>
+        e.brick !== null || (e.arrow !== undefined && e.arrow !== null);
+
+      // A carried end whose other end goes free is free where it is drawn
+      if (start.carried === true && !holds(end)) {
+        start = loose('start');
+      }
+
+      if (end.carried === true && !holds(start)) {
+        end = loose('end');
+      }
+
+      // By its key, as the selection and the history know it; a locked arrow is unlocked for
+      // it and locked again, the server taking no other change to it (docs/specs/lock.md)
+      const ends: EditChange = {
+        op: 'update',
+        kind: 'arrow',
+        id: key,
+        fields: { start, end },
+      };
+      freed.push(
+        ...(fields.locked
+          ? [
+              { op: 'update', kind: 'arrow', id: key, fields: { locked: false } } as const,
+              ends,
+              { op: 'update', kind: 'arrow', id: key, fields: { locked: true } } as const,
+            ]
+          : [ends]),
+      );
     }
 
+    // The ends freed before their host goes: the server never holds an end on an arrow deleted
     return this.layouts.expand(
-      freed.length > 0 ? [...changes, ...freed] : changes,
+      freed.length > 0
+        ? deletedArrows.size > 0
+          ? [...freed, ...changes]
+          : [...changes, ...freed]
+        : changes,
       this.layoutWorld,
     );
+  }
+
+  // An arrow's ends as drawn now, undefined when it is not drawn
+  private drawnEnds(
+    key: string,
+  ): { start: { x: number; y: number }; end: { x: number; y: number } } | undefined {
+    const entry = this.arrows.get(key);
+
+    if (!entry || entry.count < 2) {
+      return undefined;
+    }
+
+    const last = (entry.count - 1) * 2;
+    return {
+      start: { x: entry.route[0] ?? 0, y: entry.route[1] ?? 0 },
+      end: { x: entry.route[last] ?? 0, y: entry.route[last + 1] ?? 0 },
+    };
+  }
+
+  // The keys an arrow may go by: the one given, and `a#id` once it has one
+  private arrowKeys(key: string): string[] {
+    const id = this.arrows.get(key)?.id;
+    return id === undefined ? [key] : [...new Set([key, arrowKeyOf(id)])];
   }
 
   /**
@@ -832,8 +916,15 @@ export class BoardEditor {
       const box =
         brick === null ? null : bricks.has(brick) ? bricks.get(brick)?.fields : this.boxOf(brick);
       const known = box !== null && box !== undefined;
+      const { arrow, ...rest } = value;
+      const held: PageArrow['start'] = { ...rest, brick: known ? brick : null };
 
-      return { ...value, brick: known ? brick : null };
+      // Its host by key (docs/specs/free-anchors.md): `a#id`, or the reference it was made by
+      if (arrow !== undefined && arrow !== null) {
+        held.arrow = typeof arrow === 'number' ? arrowKeyOf(arrow) : arrow;
+      }
+
+      return held;
     };
 
     return { ...fields, start: end('start'), end: end('end'), bends: [...fields.bends] };
@@ -882,7 +973,17 @@ export class BoardEditor {
             ? Number(brick.slice(1))
             : (this.identified.get(brick) ?? this.layer.get(brick)?.id ?? brick);
 
-      return { ...fields[which], brick: saved, x: place.x, y: place.y };
+      const { arrow: host, ...rest } = fields[which];
+      const sent: ChangedArrow['start'] = { ...rest, brick: saved, x: place.x, y: place.y };
+
+      // Its host by id once saved, else by the reference it is created by in the same batch
+      if (host !== undefined && host !== null) {
+        sent.arrow = host.startsWith('a#')
+          ? Number(host.slice(2))
+          : (this.arrows.get(host)?.id ?? host);
+      }
+
+      return sent;
     };
     const arrow: ChangedArrow = { ...fields, start: end('start'), end: end('end') };
 

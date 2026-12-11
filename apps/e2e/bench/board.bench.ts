@@ -3533,6 +3533,266 @@ async function pencilFrames(page: Page): Promise<{ frames: number[]; missed: num
   }, DRAWN_POINTS);
 }
 
+// The sequence scenario (docs/specs/free-anchors.md, Performance): SEQUENCE_LIFELINES participants
+// in a row left of the board, a dashed lifeline carried below each, SEQUENCE_MESSAGES messages
+// between neighbouring lifelines, each end on its lifeline; the middle participant dragged, its
+// lifeline and the messages on it following at each frame
+const SEQUENCE_LIFELINES = 10;
+const SEQUENCE_MESSAGES = 200;
+const SEQUENCE_TEXT = 'Bench participant';
+const SEQUENCE_GAP = 280;
+const SEQUENCE_STEP = 10;
+
+test('free-anchors.md: a participant dragged across 10 lifelines and 200 messages on 1 000 000', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_1M, 1_000_000);
+  await page.goto(`${BENCH_1M.baseUrl}/?stats`);
+  await markTime(page, SQUARES_MARK);
+  const [highest] = await query<{ id: number | null }>(
+    'SELECT max(id) AS id FROM arrow',
+    [],
+    BENCH_1M.database,
+  );
+  const firstArrow = (highest?.id ?? 0) + 1;
+  const [bounds] = await query<{ x: number; y: number }>(
+    'SELECT min(x) AS x, min(y) AS y FROM brick',
+    [],
+    BENCH_1M.database,
+  );
+  // As far left of the board as the other scenarios go: further, the preview's atlas outgrows its
+  // limit
+  const corner = { x: Math.round((bounds?.x ?? 0) - 3_000), y: Math.round(bounds?.y ?? 0) };
+  const length = 100 + SEQUENCE_MESSAGES * SEQUENCE_STEP;
+
+  await page.evaluate(
+    ({ corner, count, messages, gap, step, length, text }) => {
+      const hooks = window as unknown as LayoutHooks;
+      const free = (x: number, y: number, carried = false) => ({
+        brick: null,
+        side: 0,
+        at: 0,
+        x,
+        y,
+        ...(carried ? { carried } : {}),
+      });
+      const line = (start: unknown, end: unknown, dashed: boolean, endHead: number) => ({
+        start,
+        end,
+        width: 1,
+        dashed,
+        startHead: 0,
+        endHead,
+        route: 1,
+        bends: [],
+      });
+      const changes: unknown[] = [];
+
+      for (let i = 0; i < count; i += 1) {
+        changes.push({
+          op: 'create',
+          ref: `bench-p${String(i)}`,
+          brick: {
+            x: corner.x + i * gap,
+            y: corner.y,
+            width: 160,
+            height: 60,
+            fill: 2,
+            color: 0,
+            border: 1,
+            dashed: false,
+            text: `${text} ${String(i)}`,
+            textSize: 1,
+            align: 1,
+            shape: 0,
+            handSized: false,
+          },
+        });
+        changes.push({
+          op: 'create',
+          kind: 'arrow',
+          ref: `a:bench-l${String(i)}`,
+          arrow: line(
+            { brick: `bench-p${String(i)}`, side: 2, at: 0.5, x: 0, y: 0 },
+            free(0, length, true),
+            true,
+            0,
+          ),
+        });
+      }
+
+      for (let k = 0; k < messages; k += 1) {
+        const from = k % (count - 1);
+        const down = 40 + k * step;
+        const on = (i: number) => ({
+          brick: null,
+          side: 0,
+          at: down / length,
+          x: corner.x + i * gap + 80,
+          y: corner.y + 60 + down,
+          arrow: `a:bench-l${String(i)}`,
+        });
+        changes.push({
+          op: 'create',
+          kind: 'arrow',
+          ref: `a:bench-m${String(k)}`,
+          arrow: line(on(from), on(from + 1), k % 2 === 1, 1),
+        });
+      }
+
+      hooks.__board.apply(changes);
+      hooks.__selection.selectOnly([
+        ...Array.from({ length: count }, (_, i) => `bench-p${String(i)}`),
+        ...Array.from({ length: count }, (_, i) => `a:bench-l${String(i)}`),
+      ]);
+    },
+    {
+      corner,
+      count: SEQUENCE_LIFELINES,
+      messages: SEQUENCE_MESSAGES,
+      gap: SEQUENCE_GAP,
+      step: SEQUENCE_STEP,
+      length,
+      text: SEQUENCE_TEXT,
+    },
+  );
+  // The view on the sequence, then nothing selected
+  await page.keyboard.press('Shift+2');
+  await page.waitForTimeout(800);
+  await page.keyboard.press('Escape');
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as LayoutHooks).__board.pending), {
+      timeout: 30_000,
+    })
+    .toBe(0);
+
+  try {
+    const stat = async (name: string, attribute: string): Promise<number> =>
+      Number(await page.locator(`[data-stat="${name}"]`).getAttribute(attribute));
+    const view = {
+      x: await stat('center', 'data-x'),
+      y: await stat('center', 'data-y'),
+      scale: await stat('scale', 'data-scale'),
+    };
+    const middle = Math.floor(SEQUENCE_LIFELINES / 2);
+    const measured = await page.evaluate(
+      async (options) => {
+        const hooks = window as unknown as LayoutHooks;
+        const editor = hooks.__board;
+        const canvas = document.querySelector('canvas');
+
+        if (!canvas) {
+          throw new Error('No canvas');
+        }
+
+        const rect = canvas.getBoundingClientRect();
+        const pointer = (type: string, x: number, y: number): void => {
+          canvas.dispatchEvent(
+            new PointerEvent(type, {
+              pointerId: 1,
+              button: 0,
+              clientX: x,
+              clientY: y,
+              bubbles: true,
+            }),
+          );
+        };
+        // The middle participant's centre on the screen
+        const pressed = {
+          x: rect.left + rect.width / 2 + (options.at.x - options.view.x) * options.view.scale,
+          y: rect.top + rect.height / 2 + (options.at.y - options.view.y) * options.view.scale,
+        };
+        pointer('pointermove', pressed.x, pressed.y);
+        pointer('pointerdown', pressed.x, pressed.y);
+        const [key] = [...hooks.__selection.selected];
+
+        if (key === undefined || !editor.fieldsOf(key)) {
+          pointer('pointerup', pressed.x, pressed.y);
+          throw new Error('The press missed the participant');
+        }
+
+        let missed = 0;
+        let moved: number | undefined;
+        const frames = await new Promise<number[]>((resolve) => {
+          const recorded: number[] = [];
+          requestAnimationFrame((first) => {
+            let last = first;
+            let step = 0;
+            const tick = (now: number): void => {
+              recorded.push(now - last);
+              last = now;
+
+              if (moved !== undefined && editor.drawnEdits < moved) {
+                missed += 1;
+              }
+
+              const angle = step * 0.05;
+              pointer(
+                'pointermove',
+                pressed.x + Math.sin(angle) * options.radius,
+                pressed.y + (1 - Math.cos(angle)) * options.radius,
+              );
+              moved = editor.edits;
+              step += 1;
+
+              if (now - first >= options.duration) {
+                resolve(recorded);
+              } else {
+                requestAnimationFrame(tick);
+              }
+            };
+            requestAnimationFrame(tick);
+          });
+        });
+        pointer('pointerup', pressed.x, pressed.y);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return { frames, missed };
+      },
+      {
+        radius: PAN_RADIUS_PX,
+        duration: PLAY_MS,
+        view,
+        at: { x: corner.x + middle * SEQUENCE_GAP + 80, y: corner.y + 30 },
+      },
+    );
+    const frames = summarize(measured.frames);
+    record(
+      testInfo,
+      'free anchors: 1 000 000, a participant dragged across 10 lifelines and 200 messages',
+      `${describeFrames(frames)}, ${String(measured.missed)} moves not drawn at the next frame`,
+      framesOf('sequence-drag', frames),
+    );
+    expectSmooth(frames);
+    expect.soft(measured.missed).toBe(0);
+  } finally {
+    // The arrows made deleted, messages first, then the participants
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as LayoutHooks).__board.pending), {
+        timeout: 30_000,
+      })
+      .toBe(0);
+    const made = await query<{ id: number }>(
+      'SELECT id FROM arrow WHERE id >= ?1 ORDER BY id DESC',
+      [firstArrow],
+      BENCH_1M.database,
+    );
+    const participants = await query<{ id: number }>(
+      "SELECT id FROM brick WHERE text LIKE 'Bench participant%'",
+      [],
+      BENCH_1M.database,
+    );
+    await page.evaluate(
+      ({ arrows, bricks }) => {
+        const editor = (window as unknown as LayoutHooks).__board;
+        editor.apply(arrows.map(({ id }) => ({ op: 'delete', kind: 'arrow', id })));
+        editor.apply(bricks.map(({ id }) => ({ op: 'delete', id })));
+      },
+      { arrows: made, bricks: participants },
+    );
+    await putBack(page, BENCH_1M, []);
+  }
+});
+
 test('pencil.md: a stroke of 600 points drawn on 1 000 000 bricks and 100 000 strokes', async ({
   page,
 }, testInfo) => {

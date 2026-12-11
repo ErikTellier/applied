@@ -34,6 +34,10 @@
 // the ids, the ends' bricks, at0, at1, the labels' places and the texts' offsets, then the uint8
 // columns, the texts and the groups as in version 7: 64 bytes an arrow, 16 a bend. Versions 7 and
 // before are read with their float32 places widened.
+//
+// Version 9 (docs/specs/free-anchors.md) follows the groups with the ends' hosts: two columns of
+// `count` uint32, the arrow the start and the end sit on (0 for none). The style's bit 6 marks a
+// carried start and bit 7 a carried end. Version 8 is read with no host and nothing carried.
 import { MAX_GROUP_DEPTH, MAX_GROUP_ID, NO_GROUPS } from './board.brick.js';
 
 /** The sides of a brick an end may be anchored to, by value: top, right, bottom, left. */
@@ -89,7 +93,7 @@ export const MAX_BENDS = 16;
 export const ARROWS_MAGIC = 'ARW1';
 
 /** The version of the snapshot's format this codec writes (it reads versions 4 to 1 too). */
-export const ARROWS_VERSION = 8;
+export const ARROWS_VERSION = 9;
 
 /** The size of a snapshot's header. */
 export const ARROWS_HEADER_BYTES = 16;
@@ -125,6 +129,11 @@ const V1_OFFSETS = 3;
  * the page, the brick's key), null for a free end. `side`: SIDE_N to SIDE_W; `at`: the place
  * along that side, 0 at its top or left end, 1 at the other. `x`, `y`: a free end's place on the
  * board, an anchored end's place when it was last saved (where it stays if its brick goes).
+ *
+ * Free anchors (docs/specs/free-anchors.md): `arrow`, the arrow the end sits on (its host; id,
+ * ref or key as `brick`), at `at` along the host's drawn length; its `brick` is then null and its
+ * side 0. `carried`: a free end that keeps its offset from the other end, anchored: its `x`, `y`
+ * are then that offset. Both are left out (or null and false) for an end of neither kind.
  */
 export interface ArrowEnd<B = number | null> {
   brick: B;
@@ -132,6 +141,8 @@ export interface ArrowEnd<B = number | null> {
   at: number;
   x: number;
   y: number;
+  arrow?: B | null | undefined;
+  carried?: boolean | undefined;
 }
 
 /**
@@ -199,7 +210,10 @@ export function encodeArrows(ids: readonly number[], arrows: readonly ArrowField
     return sum + arrow.groups.length;
   }, 0);
   const groupsAt = groupsOffsetAt(count, bendCount, textLength);
-  const buffer = new ArrayBuffer(groupsAt + (count + 1 + groupLength) * 4);
+  const hostsAt = groupsAt + (count + 1 + groupLength) * 4;
+  const buffer = new ArrayBuffer(hostsAt + count * 8);
+  const startArrow = new Uint32Array(buffer, hostsAt, count);
+  const endArrow = new Uint32Array(buffer, hostsAt + count * 4, count);
   const header = new DataView(buffer);
 
   for (let i = 0; i < 4; i += 1) {
@@ -237,7 +251,12 @@ export function encodeArrows(ids: readonly number[], arrows: readonly ArrowField
     columns.at1[i] = arrow.end.at;
     columns.labelAt[i] = arrow.labelAt;
     columns.styles[i] =
-      arrowStyleOf(arrow.textSize, arrow.color) | (arrow.locked ? LOCKED_STYLE : 0);
+      arrowStyleOf(arrow.textSize, arrow.color) |
+      (arrow.locked ? LOCKED_STYLE : 0) |
+      (arrow.start.carried === true ? CARRIED_START_STYLE : 0) |
+      (arrow.end.carried === true ? CARRIED_END_STYLE : 0);
+    startArrow[i] = uint32(arrow.start.arrow ?? 0);
+    endArrow[i] = uint32(arrow.end.arrow ?? 0);
     columns.heads[i] = arrowHeadsOf(arrow.startHead, arrow.endHead);
     columns.textOffsets[i] = textAt;
     const text = texts[i] ?? new Uint8Array(0);
@@ -328,6 +347,8 @@ export interface ArrowColumns {
   textBytes: Uint8Array;
   groupOffsets: Uint32Array;
   groupIds: Uint32Array;
+  startArrow: Uint32Array;
+  endArrow: Uint32Array;
 }
 
 /**
@@ -361,7 +382,9 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
       throw new RangeError('An arrows snapshot of the wrong length');
     }
 
-    return withHeadBits(widened({ ...v1ColumnsOf(buffer, count), ...noGroups(count) }));
+    return withHeadBits(
+      widened({ ...v1ColumnsOf(buffer, count), ...noGroups(count), ...noHosts(count) }),
+    );
   }
 
   const bendCount = header.getUint32(12, true);
@@ -376,7 +399,11 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
 
     return withHeadBits(
       withFirsts(
-        widened({ ...v2ColumnsOf(buffer, count, bendCount), ...noGroups(count) }),
+        widened({
+          ...v2ColumnsOf(buffer, count, bendCount),
+          ...noGroups(count),
+          ...noHosts(count),
+        }),
         bendCount,
       ),
     );
@@ -412,16 +439,30 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
     groupLength = header.getUint32(groupsAt + count * 4, true);
   }
 
+  const hosted = version >= 9;
+  const hostsAt = groupsAt + (count + 1 + groupLength) * 4;
+
   if (
-    buffer.byteLength !== (grouped ? groupsAt + (count + 1 + groupLength) * 4 : fixed + textLength)
+    buffer.byteLength !== (hosted ? hostsAt + count * 8 : grouped ? hostsAt : fixed + textLength)
   ) {
     throw new RangeError('An arrows snapshot of the wrong length');
   }
 
   const groups = grouped ? groupColumns(buffer, groupsAt, count, groupLength) : noGroups(count);
+  const hosts = hosted
+    ? {
+        startArrow: new Uint32Array(buffer, hostsAt, count),
+        endArrow: new Uint32Array(buffer, hostsAt + count * 4, count),
+      }
+    : noHosts(count);
+
   const columns = wide
-    ? { ...wideColumnsOf(buffer, count, bendCount, textLength), ...groups }
-    : widened({ ...columnsOf(buffer, count, bendCount, textLength, version >= 5), ...groups });
+    ? { ...wideColumnsOf(buffer, count, bendCount, textLength), ...groups, ...hosts }
+    : widened({
+        ...columnsOf(buffer, count, bendCount, textLength, version >= 5),
+        ...groups,
+        ...hosts,
+      });
 
   for (let i = 0; i < count; i += 1) {
     const from = columns.textOffsets[i] ?? 0;
@@ -491,22 +532,31 @@ export function arrowAt(columns: ArrowColumns, i: number): ArrowFields {
   const flags = columns.flags[i] ?? 0;
   const startBrick = columns.startBrick[i] ?? 0;
   const endBrick = columns.endBrick[i] ?? 0;
+  const style = columns.styles[i] ?? 0;
 
   return {
-    start: {
-      brick: startBrick === 0 ? null : startBrick,
-      side: flags & 3,
-      at: columns.at0[i] ?? 0,
-      x: columns.x0[i] ?? 0,
-      y: columns.y0[i] ?? 0,
-    },
-    end: {
-      brick: endBrick === 0 ? null : endBrick,
-      side: (flags >> 2) & 3,
-      at: columns.at1[i] ?? 0,
-      x: columns.x1[i] ?? 0,
-      y: columns.y1[i] ?? 0,
-    },
+    start: withAnchor(
+      {
+        brick: startBrick === 0 ? null : startBrick,
+        side: flags & 3,
+        at: columns.at0[i] ?? 0,
+        x: columns.x0[i] ?? 0,
+        y: columns.y0[i] ?? 0,
+      },
+      columns.startArrow[i] ?? 0,
+      (style & CARRIED_START_STYLE) !== 0,
+    ),
+    end: withAnchor(
+      {
+        brick: endBrick === 0 ? null : endBrick,
+        side: (flags >> 2) & 3,
+        at: columns.at1[i] ?? 0,
+        x: columns.x1[i] ?? 0,
+        y: columns.y1[i] ?? 0,
+      },
+      columns.endArrow[i] ?? 0,
+      (style & CARRIED_END_STYLE) !== 0,
+    ),
     width: flags & 16 ? ARROW_THICK : ARROW_THIN,
     dashed: (flags & 32) !== 0,
     startHead: (columns.heads[i] ?? 0) & 15,
@@ -520,6 +570,20 @@ export function arrowAt(columns: ArrowColumns, i: number): ArrowFields {
     groups: groupsOf(columns, i),
     locked: ((columns.styles[i] ?? 0) & LOCKED_STYLE) !== 0,
   };
+}
+
+// An end with its host and its carrying set only when it has them, so an end of neither kind
+// reads as it did before free anchors
+function withAnchor(end: ArrowEnd, arrow: number, carried: boolean): ArrowEnd {
+  if (arrow !== 0) {
+    end.arrow = arrow;
+  }
+
+  if (carried) {
+    end.carried = true;
+  }
+
+  return end;
 }
 
 /**
@@ -590,6 +654,11 @@ function groupColumns(
   };
 }
 
+// The hosts' columns of a snapshot before version 9: every end on no arrow
+function noHosts(count: number): Pick<ArrowColumns, 'startArrow' | 'endArrow'> {
+  return { startArrow: new Uint32Array(count), endArrow: new Uint32Array(count) };
+}
+
 // The groups' columns of a snapshot before version 6: every arrow in none
 function noGroups(count: number): Pick<ArrowColumns, 'groupOffsets' | 'groupIds'> {
   return { groupOffsets: new Uint32Array(count + 1), groupIds: new Uint32Array(0) };
@@ -601,8 +670,11 @@ function noGroups(count: number): Pick<ArrowColumns, 'groupOffsets' | 'groupIds'
  * Args:    textSize: an index in TEXT_SIZES; color: an index in BRICK_COLORS
  * Returns: the two packed in an arrow's style byte: the size in bits 0–1, the colour in bits 2–4
  */
-// The style's bit marking a locked arrow (docs/specs/lock.md)
+// The style's bit marking a locked arrow (docs/specs/lock.md), and those marking a carried start
+// and a carried end (docs/specs/free-anchors.md)
 const LOCKED_STYLE = 32;
+const CARRIED_START_STYLE = 64;
+const CARRIED_END_STYLE = 128;
 
 export function arrowStyleOf(textSize: number, color: number): number {
   return (textSize & 3) | ((color & 7) << 2);
@@ -632,7 +704,7 @@ export function bendsOf(columns: ArrowColumns, i: number): Float64Array {
 // The columns a snapshot before version 8 holds, its places and bends float32
 type NarrowColumns = Omit<
   ArrowColumns,
-  'groupOffsets' | 'groupIds' | 'x0' | 'y0' | 'x1' | 'y1' | 'bends'
+  'groupOffsets' | 'groupIds' | 'startArrow' | 'endArrow' | 'x0' | 'y0' | 'x1' | 'y1' | 'bends'
 > & {
   x0: Float32Array;
   y0: Float32Array;
@@ -648,7 +720,7 @@ function wideColumnsOf(
   count: number,
   bendCount: number,
   textLength: number,
-): Omit<ArrowColumns, 'groupOffsets' | 'groupIds'> {
+): Omit<ArrowColumns, 'groupOffsets' | 'groupIds' | 'startArrow' | 'endArrow'> {
   let offset = ARROWS_HEADER_BYTES;
   const take = <T>(make: (at: number) => T, bytes: number): T => {
     const view = make(offset);

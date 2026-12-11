@@ -789,6 +789,12 @@ function ArrowSections({ state, set }: { state: ArrowInspectorState; set: Setter
             ⇄
           </button>
         </div>
+        {/* A free end hanging from the anchored one (docs/specs/free-anchors.md, item 3) */}
+        {state.follows !== undefined &&
+          choices('Follows its brick', state.follows, 'follows', [
+            { label: 'Free', value: false },
+            { label: 'Follows', value: true },
+          ])}
         {/* A route shaped by hand given back to the router (docs/specs/arrow-shaping.md) */}
         {state.shaped && (
           <button type="button" className="inspector-wide" onClick={set('autoRoute', true)}>

@@ -59,6 +59,8 @@ fn nested_board() -> (Bricks, Vec<ArrowFields>) {
         at: 0.5,
         x,
         y,
+        arrow: None,
+        carried: false,
     };
     let arrow = ArrowFields {
         start: end(SIDE_E, x1 + 100.0, y1 + 800.0),

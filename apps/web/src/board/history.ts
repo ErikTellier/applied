@@ -180,6 +180,15 @@ export class History implements SelectionEditor {
     return this.editor.arrowRoute?.(key);
   }
 
+  slideOn(
+    host: string,
+    at: number,
+    dx: number,
+    dy: number,
+  ): { at: number; x: number; y: number } | undefined {
+    return this.editor.slideOn?.(host, at, dx, dy);
+  }
+
   arrowAt(x: number, y: number, reach: number): string | undefined {
     return this.editor.arrowAt?.(x, y, reach);
   }
@@ -359,7 +368,6 @@ export class History implements SelectionEditor {
 
     for (const entry of step) {
       if (isArrowKey(entry.key)) {
-        this.revertArrow(entry, towards, ref, arrows, keys);
         continue;
       }
 
@@ -403,6 +411,11 @@ export class History implements SelectionEditor {
       }
     }
 
+    // After the bricks, whose aliases they read
+    for (const entry of arrowOrder(step, towards)) {
+      this.revertArrow(entry, towards, ref, arrows, keys);
+    }
+
     return { changes: [...changes, ...arrows], keys };
   }
 
@@ -428,9 +441,13 @@ export class History implements SelectionEditor {
       return;
     }
 
+    // Its bricks and the arrows its ends sit on (docs/specs/free-anchors.md) as known now
     const end = (value: PageArrow['start']): PageArrow['start'] => ({
       ...value,
       brick: value.brick === null ? null : this.resolve(value.brick),
+      ...(value.arrow === undefined || value.arrow === null
+        ? {}
+        : { arrow: this.resolve(value.arrow) }),
     });
     const wanted: PageArrow = { ...goal, start: end(goal.start), end: end(goal.end) };
 
@@ -468,4 +485,41 @@ export class History implements SelectionEditor {
   private stateOf(key: string): State | undefined {
     return isArrowKey(key) ? this.editor.arrowOf?.(key) : this.editor.fieldsOf(key);
   }
+}
+
+// A step's arrows in the order they are put back: those made again first, each after the arrows
+// its ends sit on made again with it (a change names only an arrow made earlier in its batch,
+// docs/specs/free-anchors.md), then the others
+function arrowOrder(step: readonly Entry[], towards: 'before' | 'after'): Entry[] {
+  const arrows = step.filter((entry) => isArrowKey(entry.key));
+  const made = (entry: Entry): boolean =>
+    entry[towards] !== null && (towards === 'before' ? entry.after : entry.before) === null;
+  const remade = new Map(arrows.filter(made).map((entry) => [entry.key, entry]));
+  const depth = (entry: Entry, seen: number): number => {
+    const goal = entry[towards] as PageArrow | null;
+
+    if (!goal || seen > remade.size) {
+      return 0;
+    }
+
+    let deepest = 0;
+
+    for (const host of [goal.start.arrow, goal.end.arrow]) {
+      const under = host === undefined || host === null ? undefined : remade.get(host);
+
+      if (under && under !== entry) {
+        deepest = Math.max(deepest, depth(under, seen + 1) + 1);
+      }
+    }
+
+    return deepest;
+  };
+
+  return [
+    ...[...remade.values()]
+      .map((entry) => ({ entry, depth: depth(entry, 0) }))
+      .sort((a, b) => a.depth - b.depth)
+      .map(({ entry }) => entry),
+    ...arrows.filter((entry) => !remade.has(entry.key)),
+  ];
 }

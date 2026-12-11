@@ -869,6 +869,12 @@ export function parseArrowFields(
     fields.route ??= ROUTE_ELBOW;
   }
 
+  // Both ends given: a carried end needs the other anchored (an update of one end alone is
+  // checked by the server against the arrow it changes)
+  if (fields.start && fields.end) {
+    checkCarried(fields.start, fields.end, path);
+  }
+
   if (Object.keys(fields).length === 0) {
     throw new ChangeError(path, 'no field');
   }
@@ -882,7 +888,7 @@ function parseEnd(value: unknown, path: string): ArrowEnd<number | string | null
     throw new ChangeError(path, 'not an object');
   }
 
-  only(value, path, ['brick', 'side', 'at', 'x', 'y']);
+  only(value, path, ['brick', 'side', 'at', 'x', 'y', 'arrow', 'carried']);
   const brick = value.brick;
   const at = value.at;
 
@@ -890,7 +896,7 @@ function parseEnd(value: unknown, path: string): ArrowEnd<number | string | null
     throw new ChangeError(`${path}.at`, 'not a number from 0 to 1');
   }
 
-  return {
+  const end: ArrowEnd<number | string | null> = {
     brick:
       brick === null
         ? null
@@ -902,6 +908,64 @@ function parseEnd(value: unknown, path: string): ArrowEnd<number | string | null
     x: placed(value.x, `${path}.x`, 0, INSIDE_END_X),
     y: placed(value.y, `${path}.y`, 0, INSIDE_END_Y),
   };
+
+  // An end on another arrow (docs/specs/free-anchors.md): on it, not on a brick, side 0
+  if (value.arrow !== undefined && value.arrow !== null) {
+    if (end.brick !== null) {
+      throw new ChangeError(`${path}.arrow`, 'an end on both a brick and an arrow');
+    }
+
+    if (end.side !== 0) {
+      throw new ChangeError(`${path}.side`, 'not 0 for an end on an arrow');
+    }
+
+    end.arrow =
+      typeof value.arrow === 'string'
+        ? reference(value.arrow, `${path}.arrow`)
+        : brickId(value.arrow, `${path}.arrow`);
+  }
+
+  // A carried end is free: its place is an offset from the other end
+  if (value['carried'] !== undefined) {
+    if (typeof value['carried'] !== 'boolean') {
+      throw new ChangeError(`${path}.carried`, 'not a boolean');
+    }
+
+    if (value['carried']) {
+      if (end.brick !== null || end.arrow !== undefined) {
+        throw new ChangeError(`${path}.carried`, 'a carried end anchored');
+      }
+
+      end.carried = true;
+    }
+  }
+
+  return end;
+}
+
+/**
+ * checkCarried
+ *
+ * Args:    start, end: an arrow's two ends; path: where they are, for the error
+ * Returns: nothing
+ * Purpose: throws a ChangeError for two carried ends, or a carried end whose other end is free
+ *          (docs/specs/free-anchors.md): a carried end keeps its offset from an anchored end
+ */
+export function checkCarried<B>(start: ArrowEnd<B>, end: ArrowEnd<B>, path: string): void {
+  for (const [carried, other, name] of [
+    [start, end, 'start'],
+    [end, start, 'end'],
+  ] as const) {
+    if (carried.carried === true) {
+      const anchored =
+        (other.brick !== null && other.brick !== undefined) ||
+        (other.arrow !== null && other.arrow !== undefined);
+
+      if (!anchored) {
+        throw new ChangeError(`${path}.${name}.carried`, 'carried by an end not anchored');
+      }
+    }
+  }
 }
 
 function reference(value: unknown, path: string): string {

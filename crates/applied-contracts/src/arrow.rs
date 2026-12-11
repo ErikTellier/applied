@@ -16,7 +16,10 @@
 // so an arrow of an inside's region, past 2^30, keeps its 1/32 step: after the header, x0, y0, x1,
 // y1 (f64), every arrow's bends (f64 x, y), then the ids, the ends' bricks (u32), at0, at1 and
 // the labels' places (f32), the texts' offsets, and the rest as before; version 7 is read with its
-// float32 places widened.
+// float32 places widened. Version 9 (docs/specs/free-anchors.md) follows the groups with the ends'
+// hosts: two columns of `count` u32, the arrow the start and the end sit on (0 for none); the
+// style's bit 6 marks a carried start and bit 7 a carried end. Version 8 is read with no host and
+// nothing carried.
 
 use crate::brick::group_rule;
 
@@ -63,7 +66,10 @@ pub const MAX_BENDS: usize = 16;
 
 /// The snapshot's magic, version and sizes.
 pub const ARROWS_MAGIC: &[u8; 4] = b"ARW1";
-pub const ARROWS_VERSION: u32 = 8;
+pub const ARROWS_VERSION: u32 = 9;
+/// The version before the hosts (docs/specs/free-anchors.md): version 9's layout without its two
+/// columns of hosts, read with no host and nothing carried.
+pub const ARROWS_VERSION_BEFORE_HOSTS: u32 = 8;
 /// The version before the float64 places (docs/specs/insides.md): version 7's places and bends
 /// float32, after the ids and the ends' bricks.
 pub const ARROWS_VERSION_BEFORE_WIDE: u32 = 7;
@@ -87,7 +93,11 @@ const V7_BEND_BYTES: usize = 8;
 /// ArrowEnd
 ///
 /// Usage:  one end: the brick it is anchored to (its id; None for a free end), its side, its
-/// place along the side (0 to 1), and its place on the board.
+/// place along the side (0 to 1), and its place on the board. Free anchors
+/// (docs/specs/free-anchors.md): `arrow`, the arrow it sits on (its host; None, or BrickRef::None
+/// in a change, for none), at `at` along the host's drawn length, its brick then none and its
+/// side 0; `carried`, a free end that keeps its offset from the other end, anchored: its `x`, `y`
+/// are then that offset.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ArrowEnd<B = Option<u64>> {
     pub brick: B,
@@ -95,7 +105,15 @@ pub struct ArrowEnd<B = Option<u64>> {
     pub at: f64,
     pub x: f64,
     pub y: f64,
+    pub arrow: B,
+    pub carried: bool,
 }
+
+// The style's bits marking a locked arrow (docs/specs/lock.md), a carried start and a carried end
+// (docs/specs/free-anchors.md)
+const LOCKED_STYLE: u8 = 32;
+const CARRIED_START_STYLE: u8 = 64;
+const CARRIED_END_STYLE: u8 = 128;
 
 /// ArrowFields
 ///
@@ -166,7 +184,9 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
         (ARROWS_HEADER_BYTES + count * ARROW_BYTES + 4 + bend_count * BEND_BYTES + text_length)
             .div_ceil(4)
             * 4;
-    let mut out = vec![0u8; groups_at + (count + 1 + group_length) * 4];
+    // The hosts' two columns after the groups, which end on a multiple of 4
+    let hosts_at = groups_at + (count + 1 + group_length) * 4;
+    let mut out = vec![0u8; hosts_at + count * 8];
     out[0..4].copy_from_slice(ARROWS_MAGIC);
     out[4..8].copy_from_slice(&ARROWS_VERSION.to_le_bytes());
     out[8..12].copy_from_slice(&(count as u32).to_le_bytes());
@@ -233,8 +253,24 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
 
         out[groups_at + (i + 1) * 4..groups_at + (i + 1) * 4 + 4]
             .copy_from_slice(&(group_at as u32).to_le_bytes());
-        out[sizes_at + i] =
-            (arrow.text_size & 3) | ((arrow.color & 7) << 2) | (u8::from(arrow.locked) << 5);
+        out[sizes_at + i] = (arrow.text_size & 3)
+            | ((arrow.color & 7) << 2)
+            | if arrow.locked { LOCKED_STYLE } else { 0 }
+            | if arrow.start.carried {
+                CARRIED_START_STYLE
+            } else {
+                0
+            }
+            | if arrow.end.carried {
+                CARRIED_END_STYLE
+            } else {
+                0
+            };
+
+        for (k, host) in [arrow.start.arrow, arrow.end.arrow].into_iter().enumerate() {
+            let at = hosts_at + (k * count + i) * 4;
+            out[at..at + 4].copy_from_slice(&uint32(host.unwrap_or(0))?.to_le_bytes());
+        }
         out[heads_at + i] = (arrow.start_head & 15) | ((arrow.end_head & 15) << 4);
 
         let bends = arrow.bends.len() >> 1;
@@ -264,9 +300,9 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
 
 /// decode_arrows
 ///
-/// Args:    bytes: a snapshot of version 8 down to 3
-/// Returns: its ids and arrows (before version 8, the places as float32 read back); an error for
-/// other bytes
+/// Args:    bytes: a snapshot of version 9 down to 3
+/// Returns: its ids and arrows (before version 8, the places as float32 read back; before
+/// version 9, no end hosted nor carried); an error for other bytes
 pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), ArrowsError> {
     if bytes.len() < ARROWS_HEADER_BYTES
         || &bytes[0..4] != ARROWS_MAGIC
@@ -279,6 +315,7 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
     let wide = version > ARROWS_VERSION_BEFORE_WIDE;
     let with_heads = version >= ARROWS_VERSION_BEFORE_GROUPS;
     let grouped = version >= ARROWS_VERSION_BEFORE_LOCKS;
+    let hosted = version > ARROWS_VERSION_BEFORE_HOSTS;
     let count = u32_at(bytes, 8) as usize;
     let bend_count = u32_at(bytes, 12) as usize;
     let (arrow_bytes, bend_bytes) = if wide {
@@ -305,7 +342,7 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
     let text_length = u32_at(bytes, offsets_at + count * 4) as usize;
 
     let groups_at = (fixed + text_length).div_ceil(4) * 4;
-    let length = if grouped {
+    let hosts_at = if grouped {
         if bytes.len() < groups_at + (count + 1) * 4 {
             return Err(ArrowsError("An arrows snapshot of the wrong length".into()));
         }
@@ -313,6 +350,11 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
         groups_at + (count + 1 + u32_at(bytes, groups_at + count * 4) as usize) * 4
     } else {
         fixed + text_length
+    };
+    let length = if hosted {
+        hosts_at + count * 8
+    } else {
+        hosts_at
     };
 
     if bytes.len() != length {
@@ -374,6 +416,14 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
             Some(u64::from(value))
         }
     };
+    // The host of the start (k 0) or the end (k 1); none before version 9
+    let host = |k: usize, i: usize| {
+        if hosted {
+            brick(u32_at(bytes, hosts_at + (k * count + i) * 4))
+        } else {
+            None
+        }
+    };
 
     for i in 0..count {
         ids.push(u64::from(u32_at(bytes, column(0, i))));
@@ -411,6 +461,8 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
                 at: f32_at(column(7, i)),
                 x: place(0, i),
                 y: place(1, i),
+                arrow: host(0, i),
+                carried: bytes[sizes_at + i] & CARRIED_START_STYLE != 0,
             },
             end: ArrowEnd {
                 brick: brick(u32_at(bytes, column(2, i))),
@@ -418,6 +470,8 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
                 at: f32_at(column(8, i)),
                 x: place(2, i),
                 y: place(3, i),
+                arrow: host(1, i),
+                carried: bytes[sizes_at + i] & CARRIED_END_STYLE != 0,
             },
             width: if flags & 16 != 0 {
                 ARROW_THICK
@@ -433,7 +487,7 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
             text_size: bytes[sizes_at + i] & 3,
             label_at: f32_at(column(9, i)),
             color: (bytes[sizes_at + i] >> 2) & 7,
-            locked: (bytes[sizes_at + i] >> 5) & 1 == 1,
+            locked: bytes[sizes_at + i] & LOCKED_STYLE != 0,
             groups: if grouped {
                 let from = u32_at(bytes, groups_at + i * 4) as usize;
                 let to = u32_at(bytes, groups_at + (i + 1) * 4) as usize;
@@ -512,6 +566,8 @@ mod tests {
                 at: 0.5,
                 x: 10.5,
                 y: -3.0,
+                arrow: None,
+                carried: false,
             },
             end: ArrowEnd {
                 brick: None,
@@ -519,6 +575,8 @@ mod tests {
                 at: 0.25,
                 x: 400.0,
                 y: 20.0,
+                arrow: None,
+                carried: false,
             },
             width: ARROW_THICK,
             dashed: true,
@@ -537,12 +595,36 @@ mod tests {
 
     #[test]
     fn encodes_and_decodes_a_snapshot() {
-        let arrows = vec![arrow(vec![]), arrow(vec![100.0, -3.0, 100.0, 20.0])];
+        let mut hosted = arrow(vec![100.0, -3.0, 100.0, 20.0]);
+        hosted.start = ArrowEnd {
+            brick: None,
+            side: SIDE_N,
+            at: 0.25,
+            x: 10.5,
+            y: -3.0,
+            arrow: Some(1),
+            carried: false,
+        };
+        hosted.end.carried = true;
+        let arrows = vec![arrow(vec![]), hosted];
         let bytes = encode_arrows(&[1, 7], &arrows).unwrap();
-        // The groups on the next multiple of 4: three offsets, then two groups an arrow
+        // The groups on the next multiple of 4: three offsets, then two groups an arrow; then
+        // the hosts, two columns of two
         let texts_end = 16 + 2 * 64 + 4 + 2 * 16 + 2 * "Requête".len();
-        assert_eq!(bytes.len(), texts_end.div_ceil(4) * 4 + 3 * 4 + 4 * 4);
+        assert_eq!(
+            bytes.len(),
+            texts_end.div_ceil(4) * 4 + 3 * 4 + 4 * 4 + 2 * 8
+        );
         assert_eq!(decode_arrows(&bytes).unwrap(), (vec![1, 7], arrows));
+    }
+
+    #[test]
+    fn reads_a_version_8_snapshot_with_no_host_and_nothing_carried() {
+        let arrows = vec![arrow(vec![])];
+        let mut old = encode_arrows(&[1], &arrows).unwrap();
+        old.truncate(old.len() - 8);
+        old[4..8].copy_from_slice(&8u32.to_le_bytes());
+        assert_eq!(decode_arrows(&old).unwrap(), (vec![1], arrows));
     }
 
     // One arrow of no bend as version 7 laid it out: ten columns of 4 bytes, the offsets, the

@@ -138,9 +138,27 @@ describe('the arrows snapshot', () => {
     const text = new TextEncoder().encode(anchored.text).byteLength;
     const texts = ARROWS_HEADER_BYTES + 3 * ARROW_BYTES + 4 + 4 * BEND_BYTES + 2 * text;
 
-    // The groups on the next multiple of 4: 4 offsets, then the two arrows' two groups each
-    expect(bytes.byteLength).toBe(Math.ceil(texts / 4) * 4 + 4 * 4 + 4 * 4);
+    // The groups on the next multiple of 4: 4 offsets, then the two arrows' two groups each;
+    // then the hosts, two uint32 an arrow
+    expect(bytes.byteLength).toBe(Math.ceil(texts / 4) * 4 + 4 * 4 + 4 * 4 + 3 * 8);
     expect(decodeArrows(bytes)).toEqual({ ids: [3, 9, 11], arrows: [anchored, free, anchored] });
+  });
+
+  it('keeps an end on an arrow and a carried end, and reads version 8 with neither', () => {
+    const hosted: ArrowFields = {
+      ...anchored,
+      start: { brick: null, side: 0, at: 0.25, x: 10, y: 20, arrow: 3 },
+      end: { brick: null, side: 0, at: 0, x: 0, y: 120, carried: true },
+    };
+    const bytes = encodeArrows([3, 5], [anchored, hosted]);
+    expect(decodeArrows(bytes).arrows[1]).toEqual(hosted);
+
+    // Version 8: the same bytes without the hosts' columns
+    const v8 = bytes.slice(0, bytes.byteLength - 2 * 8);
+    new DataView(v8.buffer).setUint32(4, 8, true);
+    const read = decodeArrows(v8).arrows[1];
+    expect(read?.start.arrow).toBeUndefined();
+    expect(read?.start.brick).toBeNull();
   });
 
   it('reads a snapshot of version 5 as arrows in no group', () => {

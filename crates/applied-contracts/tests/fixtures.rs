@@ -138,6 +138,9 @@ fn end_of(value: &Value) -> ArrowEnd {
         at: number(&value["at"]),
         x: number(&value["x"]),
         y: number(&value["y"]),
+        // Left out for an end on no arrow and not carried (docs/specs/free-anchors.md)
+        arrow: value["arrow"].as_u64(),
+        carried: value["carried"].as_bool().unwrap_or(false),
     }
 }
 
@@ -188,14 +191,26 @@ fn encodes_each_arrows_snapshot_to_the_bytes_recorded() {
 
 // A change as the TypeScript parser gives it
 fn change_json(change: &BoardChange) -> Value {
+    let brick_json = |brick: &BrickRef| match brick {
+        BrickRef::None => Value::Null,
+        BrickRef::Id(id) => json!(id),
+        BrickRef::Ref(reference) => json!(reference),
+    };
     let end = |end: &ArrowEnd<BrickRef>| {
-        let brick = match &end.brick {
-            BrickRef::None => Value::Null,
-            BrickRef::Id(id) => json!(id),
-            BrickRef::Ref(reference) => json!(reference),
-        };
+        let mut value = json!({ "brick": brick_json(&end.brick), "side": end.side, "at": json_number(end.at), "x": json_number(end.x), "y": json_number(end.y) });
+        let fields = value.as_object_mut().unwrap();
 
-        json!({ "brick": brick, "side": end.side, "at": json_number(end.at), "x": json_number(end.x), "y": json_number(end.y) })
+        // The host only when there is one, and the flag only when carried, as parseEnd gives
+        // them (docs/specs/free-anchors.md)
+        if end.arrow != BrickRef::None {
+            fields.insert("arrow".into(), brick_json(&end.arrow));
+        }
+
+        if end.carried {
+            fields.insert("carried".into(), json!(true));
+        }
+
+        value
     };
     let bends = |bends: &[f64]| Value::Array(bends.iter().map(|&v| json_number(v)).collect());
 

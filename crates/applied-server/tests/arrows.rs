@@ -70,6 +70,8 @@ fn arrow_fields(from: Option<u64>, to: Option<u64>) -> ArrowFields {
         at: 0.5,
         x,
         y: 30.0,
+        arrow: None,
+        carried: false,
     };
 
     ArrowFields {

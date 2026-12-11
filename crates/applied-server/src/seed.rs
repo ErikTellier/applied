@@ -591,6 +591,8 @@ fn arrow_between(bricks: &Bricks, a: usize, b: usize, random: &mut Mulberry32) -
             } else {
                 y
             },
+            arrow: None,
+            carried: false,
         }
     };
     let start = end_of(a, side_a);

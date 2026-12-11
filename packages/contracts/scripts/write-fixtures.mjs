@@ -221,6 +221,18 @@ function arrowsCase(name, count, seed, origin = 0) {
   }));
   const ids = arrows.map((_, i) => 3 + i * 2);
 
+  // Free anchors (docs/specs/free-anchors.md): some starts on the arrow before, some free ends
+  // carried by an anchored start
+  arrows.forEach((arrow, i) => {
+    if (i % 7 === 2) {
+      arrow.start = { ...arrow.start, brick: null, side: 0, arrow: ids[i - 1] };
+    }
+
+    if (i % 5 === 4 && arrow.start.brick !== null) {
+      arrow.end = { ...arrow.end, brick: null, carried: true, x: 0, y: 120 };
+    }
+  });
+
   return { name, ids, arrows, bytes: base64(encodeArrows(ids, arrows)) };
 }
 
@@ -309,6 +321,67 @@ const bodies = [
       { op: 'create', kind: 'arrow', ref: 'k', arrow: { ...arrow, heads: 3, startHead: 4 } },
       { op: 'update', kind: 'arrow', id: 8, fields: { route: 1, endHead: 12 } },
       { op: 'delete', kind: 'arrow', id: 5 },
+      {
+        op: 'create',
+        kind: 'arrow',
+        ref: 'm',
+        arrow: {
+          ...arrow,
+          start: { brick: null, side: 0, at: 0.25, x: 0, y: 0, arrow: 'r' },
+          end: { brick: null, side: 0, at: 0.75, x: 0, y: 0, arrow: 9 },
+        },
+      },
+      {
+        op: 'create',
+        kind: 'arrow',
+        ref: 'l',
+        arrow: { ...arrow, end: { brick: null, side: 0, at: 0, x: 0, y: 300, carried: true } },
+      },
+      { op: 'update', kind: 'arrow', id: 9, fields: { start: { ...arrow.end, carried: false } } },
+    ],
+  },
+  {
+    changes: [
+      {
+        op: 'create',
+        kind: 'arrow',
+        ref: 'r',
+        arrow: { ...arrow, start: { ...arrow.start, arrow: 9 } },
+      },
+    ],
+  },
+  {
+    changes: [
+      {
+        op: 'create',
+        kind: 'arrow',
+        ref: 'r',
+        arrow: { ...arrow, end: { ...arrow.end, carried: true } },
+      },
+    ],
+  },
+  {
+    changes: [
+      {
+        op: 'create',
+        kind: 'arrow',
+        ref: 'r',
+        arrow: {
+          ...arrow,
+          start: { brick: null, side: 0, at: 0, x: 0, y: 0 },
+          end: { brick: null, side: 0, at: 0, x: 0, y: 30, carried: true },
+        },
+      },
+    ],
+  },
+  {
+    changes: [
+      {
+        op: 'create',
+        kind: 'arrow',
+        ref: 'r',
+        arrow: { ...arrow, start: { brick: null, side: 2, at: 0.5, x: 0, y: 0, arrow: 9 } },
+      },
     ],
   },
   update({ width: 15 }),

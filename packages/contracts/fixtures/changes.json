@@ -370,6 +370,74 @@
           "op": "delete",
           "kind": "arrow",
           "id": 5
+        },
+        {
+          "op": "create",
+          "kind": "arrow",
+          "ref": "m",
+          "arrow": {
+            "start": {
+              "brick": null,
+              "side": 0,
+              "at": 0.25,
+              "x": 0,
+              "y": 0,
+              "arrow": "r"
+            },
+            "end": {
+              "brick": null,
+              "side": 0,
+              "at": 0.75,
+              "x": 0,
+              "y": 0,
+              "arrow": 9
+            },
+            "width": 1,
+            "dashed": false,
+            "heads": 2,
+            "bends": [300, -20, 300, 15]
+          }
+        },
+        {
+          "op": "create",
+          "kind": "arrow",
+          "ref": "l",
+          "arrow": {
+            "start": {
+              "brick": "a",
+              "side": 1,
+              "at": 0.5,
+              "x": 220,
+              "y": -20
+            },
+            "end": {
+              "brick": null,
+              "side": 0,
+              "at": 0,
+              "x": 0,
+              "y": 300,
+              "carried": true
+            },
+            "width": 1,
+            "dashed": false,
+            "heads": 2,
+            "bends": [300, -20, 300, 15]
+          }
+        },
+        {
+          "op": "update",
+          "kind": "arrow",
+          "id": 9,
+          "fields": {
+            "start": {
+              "brick": 12,
+              "side": 3,
+              "at": 0.25,
+              "x": 400.004,
+              "y": 15,
+              "carried": false
+            }
+          }
         }
       ]
     },
@@ -836,8 +904,223 @@
         "op": "delete",
         "kind": "arrow",
         "id": 5
+      },
+      {
+        "op": "create",
+        "kind": "arrow",
+        "ref": "m",
+        "arrow": {
+          "start": {
+            "brick": null,
+            "side": 0,
+            "at": 0.25,
+            "x": 0,
+            "y": 0,
+            "arrow": "r"
+          },
+          "end": {
+            "brick": null,
+            "side": 0,
+            "at": 0.75,
+            "x": 0,
+            "y": 0,
+            "arrow": 9
+          },
+          "width": 1,
+          "dashed": false,
+          "startHead": 0,
+          "endHead": 1,
+          "bends": [300, -20, 300, 15],
+          "text": "",
+          "textSize": 1,
+          "labelAt": 0.5,
+          "color": 0,
+          "groups": [],
+          "locked": false,
+          "route": 0
+        }
+      },
+      {
+        "op": "create",
+        "kind": "arrow",
+        "ref": "l",
+        "arrow": {
+          "start": {
+            "brick": "a",
+            "side": 1,
+            "at": 0.5,
+            "x": 220,
+            "y": -20
+          },
+          "end": {
+            "brick": null,
+            "side": 0,
+            "at": 0,
+            "x": 0,
+            "y": 300,
+            "carried": true
+          },
+          "width": 1,
+          "dashed": false,
+          "startHead": 0,
+          "endHead": 1,
+          "bends": [300, -20, 300, 15],
+          "text": "",
+          "textSize": 1,
+          "labelAt": 0.5,
+          "color": 0,
+          "groups": [],
+          "locked": false,
+          "route": 0
+        }
+      },
+      {
+        "op": "update",
+        "kind": "arrow",
+        "id": 9,
+        "fields": {
+          "start": {
+            "brick": 12,
+            "side": 3,
+            "at": 0.25,
+            "x": 400,
+            "y": 15
+          }
+        }
       }
     ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "kind": "arrow",
+          "ref": "r",
+          "arrow": {
+            "start": {
+              "brick": "a",
+              "side": 1,
+              "at": 0.5,
+              "x": 220,
+              "y": -20,
+              "arrow": 9
+            },
+            "end": {
+              "brick": 12,
+              "side": 3,
+              "at": 0.25,
+              "x": 400.004,
+              "y": 15
+            },
+            "width": 1,
+            "dashed": false,
+            "heads": 2,
+            "bends": [300, -20, 300, 15]
+          }
+        }
+      ]
+    },
+    "error": "0.arrow.start.arrow: an end on both a brick and an arrow"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "kind": "arrow",
+          "ref": "r",
+          "arrow": {
+            "start": {
+              "brick": "a",
+              "side": 1,
+              "at": 0.5,
+              "x": 220,
+              "y": -20
+            },
+            "end": {
+              "brick": 12,
+              "side": 3,
+              "at": 0.25,
+              "x": 400.004,
+              "y": 15,
+              "carried": true
+            },
+            "width": 1,
+            "dashed": false,
+            "heads": 2,
+            "bends": [300, -20, 300, 15]
+          }
+        }
+      ]
+    },
+    "error": "0.arrow.end.carried: a carried end anchored"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "kind": "arrow",
+          "ref": "r",
+          "arrow": {
+            "start": {
+              "brick": null,
+              "side": 0,
+              "at": 0,
+              "x": 0,
+              "y": 0
+            },
+            "end": {
+              "brick": null,
+              "side": 0,
+              "at": 0,
+              "x": 0,
+              "y": 30,
+              "carried": true
+            },
+            "width": 1,
+            "dashed": false,
+            "heads": 2,
+            "bends": [300, -20, 300, 15]
+          }
+        }
+      ]
+    },
+    "error": "0.arrow.end.carried: carried by an end not anchored"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "kind": "arrow",
+          "ref": "r",
+          "arrow": {
+            "start": {
+              "brick": null,
+              "side": 2,
+              "at": 0.5,
+              "x": 0,
+              "y": 0,
+              "arrow": 9
+            },
+            "end": {
+              "brick": 12,
+              "side": 3,
+              "at": 0.25,
+              "x": 400.004,
+              "y": 15
+            },
+            "width": 1,
+            "dashed": false,
+            "heads": 2,
+            "bends": [300, -20, 300, 15]
+          }
+        }
+      ]
+    },
+    "error": "0.arrow.start.side: not 0 for an end on an arrow"
   },
   {
     "body": {

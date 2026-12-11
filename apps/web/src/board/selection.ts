@@ -134,27 +134,56 @@ const draggedBends = new Float64Array(MAX_BENDS * 2);
  *   - dx, dy: the selection's move, in board units
  *   - moves:  whether a brick (by key) moves with the selection
  *
- * Returns: its fields moved: its free ends by (dx, dy); its bends too when both its ends move
- * (free, or anchored to a brick moved); undefined when nothing of it moves
+ *   - slide:  for an end on another arrow, its place along it slid by (dx, dy); none: it stays
+ *
+ * Returns: its fields moved: its free ends by (dx, dy); an end on an arrow that does not move slid
+ * along it, a carried end kept at its offset (docs/specs/free-anchors.md, item 4); its bends too
+ * when both its ends move (free, slid, or anchored to a brick or an arrow moved); undefined when
+ * nothing of it moves
  */
 export function movedArrow(
   start: ArrowStart,
   dx: number,
   dy: number,
   moves: (brick: string) => boolean,
+  slide?: (host: string, at: number) => { at: number; x: number; y: number } | undefined,
 ): Partial<PageArrow> | undefined {
   const { fields } = start;
-  const freeStart = fields.start.brick === null;
-  const freeEnd = fields.end.brick === null;
-  const whole =
-    (freeStart || moves(fields.start.brick ?? '')) && (freeEnd || moves(fields.end.brick ?? ''));
+  const hostOf = (end: PageArrow['start']): string | undefined => end.arrow ?? undefined;
+  // Whether an end moves with the selection, a carried one as the other end does
+  const own = (end: PageArrow['start']): boolean => {
+    const host = hostOf(end);
 
-  if (!freeStart && !freeEnd && !whole) {
+    return host !== undefined
+      ? moves(host) || slide !== undefined
+      : end.brick === null || moves(end.brick);
+  };
+  const moving = (end: PageArrow['start'], other: PageArrow['start']): boolean =>
+    end.carried === true ? own(other) : own(end);
+  const whole = moving(fields.start, fields.end) && moving(fields.end, fields.start);
+  // Whether an end itself changes: a free end, or one sliding along an arrow that stays
+  const changes = (end: PageArrow['start']): boolean => {
+    const host = hostOf(end);
+
+    return host !== undefined
+      ? !moves(host) && slide !== undefined
+      : end.brick === null && end.carried !== true;
+  };
+
+  if (!changes(fields.start) && !changes(fields.end) && !whole) {
     return undefined;
   }
 
-  const shift = (end: PageArrow['start']): PageArrow['start'] =>
-    end.brick === null ? { ...end, x: end.x + dx, y: end.y + dy } : end;
+  const shift = (end: PageArrow['start']): PageArrow['start'] => {
+    const host = hostOf(end);
+
+    if (host !== undefined) {
+      const slid = changes(end) ? slide?.(host, end.at) : undefined;
+      return slid ? { ...end, at: slid.at, x: slid.x, y: slid.y } : end;
+    }
+
+    return changes(end) ? { ...end, x: end.x + dx, y: end.y + dy } : end;
+  };
 
   return {
     start: shift(fields.start),
@@ -171,7 +200,7 @@ export function movedArrow(
  * dropped.
  */
 export interface ArrowEnds {
-  endFor: (input: PointerInput, except: string | null) => PageArrow['start'];
+  endFor: (input: PointerInput, except: string | null, own?: string) => PageArrow['start'];
   clearTarget: () => void;
 }
 
@@ -245,6 +274,12 @@ export interface SelectionEditor {
   arrowOf?: (key: string) => PageArrow | undefined;
   /** An arrow's route as drawn now, and its fields. */
   arrowRoute?: (key: string) => ArrowRoute | undefined;
+  slideOn?: (
+    host: string,
+    at: number,
+    dx: number,
+    dy: number,
+  ) => { at: number; x: number; y: number } | undefined;
   arrowAt?: (x: number, y: number, reach: number) => string | undefined;
   arrowsWithin?: (rect: Rect) => string[];
   /** The arrows with an end anchored to a brick (a frame's contents, docs/specs/frames.md). */
@@ -847,7 +882,23 @@ export class Selection {
       this.connector?.drag(gesture.key, gesture.side, input);
     } else if (gesture.kind === 'arrow-end') {
       const other = gesture.which === 'start' ? gesture.start.end : gesture.start.start;
-      const end = this.arrowEnds?.endFor(input, other.brick);
+      let end = this.arrowEnds?.endFor(input, other.brick, gesture.key);
+
+      // A carried end dragged stays carried, at its new offset from the other end
+      // (docs/specs/free-anchors.md, item 3)
+      if (
+        end &&
+        gesture.start[gesture.which].carried === true &&
+        end.brick === null &&
+        (end.arrow ?? null) === null
+      ) {
+        const drawn = this.editor.arrowRoute?.(gesture.key);
+        const last = Math.max(0, (drawn?.count ?? 1) - 1) * 2;
+        const at = gesture.which === 'start' ? last : 0;
+        const ox = drawn?.route[at] ?? 0;
+        const oy = drawn?.route[at + 1] ?? 0;
+        end = { brick: null, side: 0, at: 0, x: end.x - ox, y: end.y - oy, carried: true };
+      }
 
       if (end) {
         // An end moved: an elbow's shape is forgotten (docs/specs/arrow-shaping.md,
@@ -1785,7 +1836,16 @@ export class Selection {
     // The arrows selected: their free ends moved with the selection (an end anchored to a brick
     // follows it, moved or not); when both ends move, the segments set by hand too
     for (const [key, start] of arrows) {
-      const fields = movedArrow(start, moved.x, moved.y, (brick) => starts.has(brick));
+      const fields = movedArrow(
+        start,
+        moved.x,
+        moved.y,
+        // A host arrow moved with the selection carries the ends on it
+        (key) => starts.has(key) || arrows.has(key),
+        this.editor.slideOn
+          ? (host, at) => this.editor.slideOn?.(host, at, moved.x, moved.y)
+          : undefined,
+      );
 
       if (fields) {
         changes.push({ op: 'update', kind: 'arrow', id: arrowTarget(key), fields });

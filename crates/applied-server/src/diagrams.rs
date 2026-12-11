@@ -106,7 +106,7 @@ pub fn diagram_board() -> Diagrams {
     sheet.origin = (0.0, BOARD_TITLE_Y);
     sheet.title(0.0, 0.0, DIAGRAMS_TITLE, DISPLAY);
 
-    let panels: [(&str, Draw); 12] = [
+    let panels: [(&str, Draw); 13] = [
         ("Checkout flow", checkout_flow),
         ("Web platform architecture", architecture),
         ("Order lifecycle", order_lifecycle),
@@ -119,6 +119,7 @@ pub fn diagram_board() -> Diagrams {
         ("Home page review", design_review),
         ("Zoom into a service", insides),
         ("From the system to its code", system_levels),
+        ("Checkout, in sequence", checkout_sequence),
     ];
 
     for (i, (title, draw)) in panels.into_iter().enumerate() {
@@ -644,8 +645,47 @@ impl Sheet {
             at: 0.5,
             x: self.origin.0 + x,
             y: self.origin.1 + y,
+            arrow: None,
+            carried: false,
         };
         let (start, end) = (point(from), point(to));
+        self.push_link(start, end, link);
+    }
+
+    // A lifeline (docs/specs/free-anchors.md): a dashed line from the middle of a brick's bottom,
+    // its end carried `length` below it; its index among the arrows
+    fn lifeline(&mut self, brick: usize, length: f64) -> usize {
+        let start = self.end_of(s(brick));
+        let end = ArrowEnd {
+            brick: None,
+            side: 0,
+            at: 0.0,
+            x: 0.0,
+            y: length,
+            arrow: None,
+            carried: true,
+        };
+        self.push_link(start, end, line().dashed().straight().color(colour::GREY));
+        self.arrows.len() - 1
+    }
+
+    // A message between two lifelines, `y` down the panel, each end on its lifeline
+    fn message(&mut self, from: usize, to: usize, y: f64, link: Link) {
+        let on = |sheet: &Self, lifeline: usize| {
+            let start = &sheet.arrows[lifeline].start;
+            let length = sheet.arrows[lifeline].end.y;
+            let y = sheet.origin.1 + y;
+            ArrowEnd {
+                brick: None,
+                side: 0,
+                at: ((y - start.y) / length).clamp(0.0, 1.0),
+                x: start.x,
+                y,
+                arrow: Some(lifeline as u64 + 1),
+                carried: false,
+            }
+        };
+        let (start, end) = (on(self, from), on(self, to));
         self.push_link(start, end, link);
     }
 
@@ -694,6 +734,8 @@ impl Sheet {
                 SIDE_N => top,
                 _ => top + at * height,
             },
+            arrow: None,
+            carried: false,
         }
     }
 }
@@ -862,6 +904,50 @@ fn architecture(sheet: &mut Sheet) {
     sheet.link(e(orders), w(postgres), arrow().label("writes"));
     sheet.link(s(orders), n(bus), arrow().label("order placed"));
     sheet.link(s(bus), n(notify), arrow().dashed().label("events"));
+}
+
+// The checkout as a sequence diagram (docs/specs/free-anchors.md): four participants, their
+// lifelines hanging from them, the messages between the lifelines (the answers dashed), each end
+// on its lifeline, so moving a participant takes its lifeline and the messages' ends with it.
+fn checkout_sequence(sheet: &mut Sheet) {
+    const TOP: f64 = 150.0;
+    const LENGTH: f64 = 1000.0;
+    let head = BOX.fill(BLUE).size(L);
+    let names = ["Customer", "Web app", "Payments", "Stock"];
+    let lifelines: Vec<usize> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let brick = sheet.add(120.0 + i as f64 * 360.0, TOP, 280.0, 72.0, name, head);
+            sheet.lifeline(brick, LENGTH)
+        })
+        .collect();
+    let [customer, web, payments, stock] = [lifelines[0], lifelines[1], lifelines[2], lifelines[3]];
+    let call = arrow().straight();
+    let answer = arrow().straight().dashed();
+    let messages = [
+        (customer, web, "place order", &call),
+        (web, stock, "reserve items", &call),
+        (stock, web, "reserved", &answer),
+        (web, payments, "charge card", &call),
+        (payments, web, "paid", &answer),
+        (web, stock, "commit", &call),
+        (web, customer, "confirmation", &answer),
+    ];
+
+    for (k, (from, to, text, link)) in messages.into_iter().enumerate() {
+        let y = TOP + 72.0 + 110.0 + k as f64 * 120.0;
+        sheet.message(from, to, y, (*link).clone().label(text));
+    }
+
+    sheet.add(
+        120.0,
+        TOP + 72.0 + LENGTH + 40.0,
+        640.0,
+        80.0,
+        "Drag a participant: its lifeline and the messages follow.",
+        BOX.note(),
+    );
 }
 
 // An order's states, from the draft to its delivery, straight along the main row, the ways out
@@ -1970,8 +2056,14 @@ mod tests {
             }
         }
 
-        for arrow in &board.arrows {
+        for (k, arrow) in board.arrows.iter().enumerate() {
             for end in [&arrow.start, &arrow.end] {
+                // An end on another arrow: one drawn before it, on its line
+                if let Some(host) = end.arrow {
+                    assert!((host as usize) <= k, "arrow {k} on a later arrow");
+                    assert!(end.brick.is_none());
+                }
+
                 if let Some(id) = end.brick {
                     let i = id as usize - 1;
                     assert!(i < bricks.len());

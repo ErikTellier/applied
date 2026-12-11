@@ -360,7 +360,23 @@ pub fn reserve_groups(connection: &Connection, count: u64) -> Result<Option<i64>
 /// Args:    arrow: an arrow's fields, as read back
 /// Returns: them as the description and the page carry them
 pub fn arrow_json(arrow: &ArrowFields) -> Value {
-    let end = |end: &applied_contracts::arrow::ArrowEnd| json!({ "brick": end.brick, "side": end.side, "at": json_number(end.at), "x": json_number(end.x), "y": json_number(end.y) });
+    let end = |end: &applied_contracts::arrow::ArrowEnd| {
+        let mut value = json!({ "brick": end.brick, "side": end.side, "at": json_number(end.at), "x": json_number(end.x), "y": json_number(end.y) });
+
+        // The host only when there is one and the flag only when carried, as the snapshot's
+        // decoder gives them (docs/specs/free-anchors.md)
+        if let Some(fields) = value.as_object_mut() {
+            if let Some(host) = end.arrow {
+                fields.insert("arrow".into(), json!(host));
+            }
+
+            if end.carried {
+                fields.insert("carried".into(), json!(true));
+            }
+        }
+
+        value
+    };
 
     json!({
         "start": end(&arrow.start),

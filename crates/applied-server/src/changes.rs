@@ -67,6 +67,9 @@ pub fn save_changes(
     }
 
     let mut ids: HashMap<String, i64> = HashMap::new();
+    // The arrows the batch created, by reference: the hosts an end may name before they have an
+    // id (docs/specs/free-anchors.md)
+    let mut arrows: HashMap<String, i64> = HashMap::new();
     let mut created: Vec<(String, i64)> = Vec::new();
     let mut seq = 0;
 
@@ -81,13 +84,13 @@ pub fn save_changes(
             BoardChange::UpdateBrick { id, fields } => update_brick(&transaction, *id, fields)?,
             BoardChange::DeleteBrick { id } => delete_brick(&transaction, *id)?,
             BoardChange::CreateArrow { reference, arrow } => {
-                let seq = save_arrow_create(&transaction, reference, arrow, &mut ids)
+                let seq = save_arrow_create(&transaction, reference, arrow, &mut ids, &mut arrows)
                     .map_err(as_batch)?;
                 created.push((reference.clone(), ids[reference]));
                 seq
             }
             BoardChange::UpdateArrow { id, fields } => {
-                save_arrow_update(&transaction, *id, fields, &ids).map_err(as_batch)?
+                save_arrow_update(&transaction, *id, fields, &ids, &arrows).map_err(as_batch)?
             }
             BoardChange::DeleteArrow { id } => {
                 save_arrow_delete(&transaction, *id).map_err(as_batch)?

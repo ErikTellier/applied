@@ -226,8 +226,10 @@ export class SelectionOverlay {
     drawing?: BrickFields,
     target?: ToolTarget,
     ghost?: BrickFields,
+    host?: { key: string; x: number; y: number },
   ): boolean {
     const state = [
+      host ? [host.key, host.x, host.y].join(',') : '',
       drawing ? [drawing.x, drawing.y, drawing.width, drawing.height].join(',') : '',
       selection.busy ? 'busy' : '',
       target
@@ -408,6 +410,33 @@ export class SelectionOverlay {
       stroke[2] = to.x * ratio;
       stroke[3] = to.y * ratio;
       shapes.segment(stroke, lineWidth(SLOT_LINE_PX, ratio), SELECTED);
+    }
+
+    // The arrow an end is dropped on (docs/specs/free-anchors.md, item 2): its line in the
+    // selection's colour, and the point the end sits on
+    const hosted = host ? bricks.arrowRoute?.(host.key) : undefined;
+
+    if (host && hosted) {
+      const stroke = this.stroke;
+      const line = lineWidth(SLOT_LINE_PX, ratio);
+
+      for (let i = 0; i < hosted.count - 1; i += 1) {
+        const from = boardToScreen(view, viewport, {
+          x: hosted.route[i * 2] ?? 0,
+          y: hosted.route[i * 2 + 1] ?? 0,
+        });
+        const to = boardToScreen(view, viewport, {
+          x: hosted.route[i * 2 + 2] ?? 0,
+          y: hosted.route[i * 2 + 3] ?? 0,
+        });
+        stroke[0] = from.x * ratio;
+        stroke[1] = from.y * ratio;
+        stroke[2] = to.x * ratio;
+        stroke[3] = to.y * ratio;
+        shapes.segment(stroke, line, SELECTED);
+      }
+
+      this.disc(boardToScreen(view, viewport, host), true);
     }
 
     // The rotation handle (docs/specs/rotation.md): a disc above the frame's top middle, a line
@@ -748,8 +777,8 @@ export class SelectionOverlay {
       }
     }
 
-    this.disc(at(0), fields.start.brick !== null);
-    this.disc(at(count - 1), fields.end.brick !== null);
+    this.disc(at(0), fields.start.brick !== null || (fields.start.arrow ?? null) !== null);
+    this.disc(at(count - 1), fields.end.brick !== null || (fields.end.arrow ?? null) !== null);
   }
 
   // A selected curve's grips (docs/specs/arrow-heads-and-curves.md, Key functionality 3): a pill at
