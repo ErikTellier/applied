@@ -381,3 +381,9 @@ come later without changing the shell.
   border take a multiple of 4 px (the board on a whole device pixel at 125, 150 and 175 %); the
   sections from 140 to 400 px, the pages from 151 to 499.
 - **The pages keep three levels** (the user's choice, 2026-12-12), as OneNote's.
+- **The search ignores accents** as well as case (`fold`, written in both languages,
+  `packages/contracts/fixtures/fold.json`): lower case, the Latin letters' accents taken away, æ, œ,
+  ß and þ written out, combining marks dropped. The server folds the titles in Rust and the
+  bricks' texts through a SQLite function (about 200 ms over a million texts when none matches).
+- **Ctrl+F (⌘F) goes to the search box**; each result marks the words it matched, a brick by the
+  line of its text holding them; a brick picked is selected once the view is there.

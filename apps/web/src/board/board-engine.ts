@@ -360,8 +360,15 @@ export interface NotebookActions {
   arrange: (order: NotebookOrder) => void;
   /** Page card: a card of a page (or of a new page) at the view's centre. */
   addCard: (id: number | 'new') => void;
-  /** A search's result: its page opened, and the view flown to the box found on it, if any. */
-  find: (id: number, box?: { x: number; y: number; width: number; height: number }) => void;
+  /**
+   * A search's result: its page opened, the view flown to the brick found on it, if any, and that
+   * brick selected once there.
+   */
+  find: (
+    id: number,
+    box?: { x: number; y: number; width: number; height: number },
+    brick?: number,
+  ) => void;
 }
 
 /**
@@ -1075,7 +1082,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     addCard: (id) => {
       addCard(id);
     },
-    find: (id, box) => {
+    find: (id, box, brick) => {
       openPage(id);
 
       if (page.id === id && box) {
@@ -1086,6 +1093,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
             SELECTION_MARGIN_PX,
             SELECTION_MAX_SCALE,
           ),
+          () => {
+            // Selected once there, its chunk loaded by the flight, so it shows which one it was
+            if (brick !== undefined && page.id === id) {
+              selection.selectOnly([`#${String(brick)}`]);
+            }
+          },
         );
       }
 

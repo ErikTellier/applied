@@ -10,7 +10,9 @@
 use std::path::{Path, PathBuf};
 
 use applied_contracts::brick::inside_at;
-use rusqlite::{Connection, params};
+use applied_contracts::fold::{fold, fold_into};
+use rusqlite::Connection;
+use rusqlite::functions::FunctionFlags;
 use serde_json::{Value, json};
 
 use crate::db::DbError;
@@ -153,46 +155,59 @@ pub const SEARCH_LIMIT: usize = 20;
 /// Args:    connection; query: the words typed
 /// Returns: `{ pages: [{ id, title }], bricks: [{ id, text, x, y, width, height, page }] }`: the
 ///          pages whose title holds the query, and the bricks whose text does, each with the page
-///          its region is (a brick of no page left out), SEARCH_LIMIT of each at most; the case
-///          of Latin letters ignored
+///          its region is (a brick of no page left out), SEARCH_LIMIT of each at most; both
+///          folded alike (applied_contracts::fold: case and Latin accents ignored)
 pub fn search(connection: &Connection, query: &str) -> Result<Value, DbError> {
-    let query = query.trim();
+    let wanted = fold(query.trim());
 
-    if query.is_empty() {
+    if wanted.is_empty() {
         return Ok(json!({ "pages": [], "bricks": [] }));
     }
 
-    let pattern = format!(
-        "%{}%",
-        query
-            .replace('\\', "\\\\")
-            .replace('%', "\\%")
-            .replace('_', "\\_")
-    );
-    let pages: Vec<Value> = connection
-        .prepare(
-            "SELECT id, title FROM page WHERE title LIKE ?1 ESCAPE '\\'
-             ORDER BY section, ord LIMIT ?2",
-        )?
-        .query_map(params![pattern, SEARCH_LIMIT as i64], |row| {
-            Ok(json!({ "id": row.get::<_, i64>(0)?, "title": row.get::<_, String>(1)? }))
-        })?
-        .collect::<Result<_, _>>()?;
-    let regions: Vec<(i64, i64)> = connection
-        .prepare("SELECT region, id FROM page ORDER BY section, ord")?
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<Result<_, _>>()?;
+    let mut pages = Vec::new();
+    let mut regions = Vec::new();
+    let mut statement =
+        connection.prepare("SELECT id, title, region FROM page ORDER BY section, ord")?;
+    let mut rows = statement.query([])?;
+
+    while let Some(row) = rows.next()? {
+        let (id, title, region): (i64, String, i64) = (row.get(0)?, row.get(1)?, row.get(2)?);
+        regions.push((region, id));
+
+        if pages.len() < SEARCH_LIMIT && fold(&title).contains(&wanted) {
+            pages.push(json!({ "id": id, "title": title }));
+        }
+    }
+
     let page_of = |region: i64| {
         regions
             .iter()
             .find(|(candidate, _)| *candidate == region)
             .map(|(_, id)| *id)
     };
+
+    // The bricks' texts folded by SQLite as it reads them, one buffer for them all, so a text
+    // that does not hold the words is never copied out
+    connection.create_scalar_function(
+        "holds_folded",
+        2,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |context| {
+            let text = context.get_raw(0).as_str().unwrap_or("");
+            let wanted = context.get_raw(1).as_str().unwrap_or("");
+            Ok(FOLDED.with(|folded| {
+                let mut folded = folded.borrow_mut();
+                fold_into(text, &mut folded);
+                folded.contains(wanted)
+            }))
+        },
+    )?;
     let mut bricks = Vec::new();
     let mut statement = connection.prepare(
-        "SELECT id, text, x, y, width, height FROM brick WHERE text LIKE ?1 ESCAPE '\\' ORDER BY id",
+        "SELECT id, text, x, y, width, height FROM brick
+         WHERE text <> '' AND holds_folded(text, ?1) ORDER BY id",
     )?;
-    let mut rows = statement.query([&pattern])?;
+    let mut rows = statement.query([&wanted])?;
 
     while let Some(row) = rows.next()? {
         let (x, y): (f64, f64) = (row.get(2)?, row.get(3)?);
@@ -215,4 +230,9 @@ pub fn search(connection: &Connection, query: &str) -> Result<Value, DbError> {
     }
 
     Ok(json!({ "pages": pages, "bricks": bricks }))
+}
+
+// The buffer the search folds each brick's text into
+thread_local! {
+    static FOLDED: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }

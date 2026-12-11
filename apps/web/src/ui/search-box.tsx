@@ -1,9 +1,12 @@
 // The search (docs/specs/notebook.md, use case 8): a box in the middle of the title bar that finds
 // pages by title and bricks by text in the whole project. The results show under it as the user
 // types (a search a key, the one before aborted); the arrows move through them, Enter or a click
-// picks one, Escape closes them. A page picked opens; a brick picked opens its page and the view
-// flies to it.
+// picks one, Escape closes them. A page picked opens; a brick picked opens its page, the view
+// flies to it and it is selected. Ctrl+F (⌘F) goes to the box from anywhere. Accents and case
+// are ignored (board.fold.ts); each result shows the words it matched, marked, a brick by the
+// line of its text that holds them.
 import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { foundIn } from '@applied/contracts/fold';
 import { searchProject, type Found } from '../api/project.js';
 import { SearchIcon } from './icons.js';
 
@@ -13,11 +16,36 @@ export const SEARCH_WAIT_MS = 120;
 /**
  * Pick
  *
- * Usage:  a result picked: the page to open, and the box of the brick to fly to, if one.
+ * Usage:  a result picked: the page to open, and the brick to fly to and select, if one: its id
+ * and its box.
  */
 export interface Pick {
   page: number;
+  brick?: number;
   box?: { x: number; y: number; width: number; height: number };
+}
+
+// The line of a text that holds the words, else its first
+function lineWith(text: string, words: string): string {
+  const lines = text.split('\n');
+  return lines.find((line) => foundIn(line, words) !== undefined) ?? lines[0] ?? '';
+}
+
+// A result's label, the words it matched marked
+function Marked({ text, words }: { text: string; words: string }): ReactElement {
+  const at = foundIn(text, words);
+
+  if (!at) {
+    return <>{text}</>;
+  }
+
+  return (
+    <>
+      {text.slice(0, at[0])}
+      <mark className="search-mark">{text.slice(at[0], at[1])}</mark>
+      {text.slice(at[1])}
+    </>
+  );
 }
 
 // A result as listed: what it shows and what picking it does
@@ -49,6 +77,23 @@ export function SearchBox({
   const [open, setOpen] = useState(false);
   const [current, setCurrent] = useState(0);
   const box = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+
+  // Ctrl+F (⌘F on a Mac) goes to the box, its words selected, rather than the browser's find
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        input.current?.focus();
+        input.current?.select();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, []);
 
   useEffect(() => {
     // No words, nothing searched: the results are hidden, and the box's change cleared them
@@ -101,10 +146,11 @@ export function SearchBox({
         })),
         ...found.bricks.map((brick) => ({
           key: `b${String(brick.id)}`,
-          label: brick.text.split('\n')[0] ?? '',
+          label: lineWith(brick.text, words),
           detail: pageTitle(brick.page),
           pick: {
             page: brick.page,
+            brick: brick.id,
             box: { x: brick.x, y: brick.y, width: brick.width, height: brick.height },
           },
         })),
@@ -127,9 +173,10 @@ export function SearchBox({
         <SearchIcon />
       </span>
       <input
+        ref={input}
         type="search"
         aria-label="Search"
-        placeholder="Search"
+        placeholder="Search (Ctrl+F)"
         value={words}
         aria-expanded={open && words.trim() !== ''}
         aria-controls="search-results"
@@ -177,7 +224,9 @@ export function SearchBox({
                 choose(row);
               }}
             >
-              <span className="search-label">{row.label}</span>
+              <span className="search-label">
+                <Marked text={row.label} words={words} />
+              </span>
               <span className="search-detail">{row.detail}</span>
             </li>
           ))}

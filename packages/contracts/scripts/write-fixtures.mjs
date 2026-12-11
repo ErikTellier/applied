@@ -11,6 +11,7 @@ import { encodeArrows } from '../dist/board.arrow.js';
 import { allocateBricks } from '../dist/board.brick.js';
 import { parseChanges } from '../dist/board.change.js';
 import { encodeChunk } from '../dist/board.chunk.js';
+import { foldText } from '../dist/board.fold.js';
 import { arrangeGraph } from '../dist/board.graph.js';
 import { packLayout, placeChildren, readingOrder, slotAt } from '../dist/board.layout.js';
 import { anchorOn, lookDistance, outline, packLook } from '../dist/board.look.js';
@@ -708,6 +709,25 @@ const changes = bodies.map((body) => ({
   body: JSON.parse(JSON.stringify(body)),
   ...checked(parseChanges, body),
 }));
+// Texts folded for the search (board.fold.ts): accents, cases, letters written out, marks
+const folds = [
+  'Réunion',
+  'RÉUNION du Comité',
+  'Ça marche, à côté',
+  'Straße',
+  'Œuvre et Æsir',
+  'Ørsted, Łódź, Ångström',
+  'Señor Muñoz',
+  'İstanbul',
+  'e\u0301te\u0301',
+  'naïve façade',
+  'Þór',
+  'Ελληνικά',
+  '日本語 and ASCII',
+  '😀 smile',
+  '',
+].map((text) => ({ text, folded: foldText(text) }));
+
 const titles = [
   { title: 'Plan' },
   { title: '  Espaces autour  ' },
@@ -1006,6 +1026,7 @@ for (const [name, cases] of Object.entries({
   arrows,
   changes,
   titles,
+  fold: folds,
   layouts,
   'graph-layouts': graphCases,
   looks: lookCases,

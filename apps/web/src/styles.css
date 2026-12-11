@@ -2203,3 +2203,11 @@ input.title-bar-name {
 .search-none {
   padding: 6px 10px;
 }
+
+/* The words a result matched (search-box.tsx) */
+.search-mark {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--color-accent) 22%, transparent);
+  color: inherit;
+  font-weight: 600;
+}

@@ -130,7 +130,7 @@ fn finds_pages_by_title_and_bricks_by_text_with_their_page() {
         far["y"] = json!(y + 50.0);
         far["text"] = json!("TIG weld, 2 mm");
         let mut near = common::plain(10, 10);
-        near["text"] = json!("Weld order");
+        near["text"] = json!("Weld order, réunion du Comité");
         let saved = post_changes(
             &app,
             &version,
@@ -158,10 +158,18 @@ fn finds_pages_by_title_and_bricks_by_text_with_their_page() {
         );
         let near = bricks
             .iter()
-            .find(|brick| brick["text"] == json!("Weld order"));
+            .find(|brick| brick["text"] == json!("Weld order, réunion du Comité"));
         assert_eq!(near.map(|brick| brick["page"].clone()), Some(json!(1)));
 
         // A wildcard is a character like any other
+        // Accents and case ignored, both ways
+        for words in ["REUNION%20du%20comite", "r%C3%A9union"] {
+            let found = get(&app, &format!("/v1/search?q={words}"), &[])
+                .await
+                .json();
+            assert_eq!(found["bricks"].as_array().map(Vec::len), Some(1), "{words}");
+        }
+
         let none = get(&app, "/v1/search?q=%25", &[]).await.json();
         assert_eq!(none, json!({ "pages": [], "bricks": [] }));
     });

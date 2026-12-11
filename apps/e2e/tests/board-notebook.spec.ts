@@ -8,7 +8,8 @@
 //   after its confirmation, then given back the same way;
 // - Back (its button, Alt+Left, the browser's) returns to the page left, where the view was, and
 //   Forward goes again;
-// - the search (step 4) finds a brick's text on another page, opens that page and flies to it;
+// - the search (step 4) finds a brick's text on another page, its accents aside, opens that page,
+//   flies to it and selects it;
 //   the File tab's project commands are disabled outside the desktop app.
 // Each test puts the notebook back as it found it: one section, one page.
 import { INSIDE_ORIGIN, insideAt, insideOrigin } from '@applied/contracts/brick';
@@ -16,6 +17,7 @@ import { DEFAULT_PAGE_TITLE, DEFAULT_SECTION_NAME } from '@applied/contracts/tit
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
 import { query } from '../support/board-view.js';
+import type { Hooks } from '../support/test-bricks.js';
 
 test.setTimeout(60_000);
 
@@ -271,7 +273,7 @@ test('finds a text on another page, opens it and flies to it; File offers nothin
             fill: 3,
             border: 1,
             dashed: false,
-            text: 'TIG weld, 2 mm',
+            text: 'TIG weld, 2 mm, soudé',
             textSize: 1,
             shape: 0,
             handSized: false,
@@ -284,16 +286,23 @@ test('finds a text on another page, opens it and flies to it; File offers nothin
     }),
   });
   expect(saved.status).toBe(200);
+  const { ids } = (await saved.json()) as { ids: Record<string, number> };
 
-  await page.goto('/');
+  // With the stats overlay, whose hooks show the selection
+  await page.goto('/?stats');
   const search = page.getByRole('combobox', { name: 'Search' });
   await search.click();
-  await search.fill('tig weld');
-  const result = page.getByRole('option', { name: /TIG weld, 2 mm/ });
+  await search.fill('tig weld, 2 mm, soude');
+  const result = page.getByRole('option', { name: /TIG weld, 2 mm, soudé/ });
   await expect(result).toContainText('Welds');
   await result.click();
   await expect(page).toHaveURL(new RegExp(`[?&]page=${String(made.id)}`));
   await expect(heading(page)).toHaveText('Welds');
+  await expect
+    .poll(() =>
+      page.evaluate(() => [...((window as unknown as Hooks).__selection?.selected ?? [])]),
+    )
+    .toEqual([`#${String(ids['note'])}`]);
 
   // Outside the desktop app, the project's commands are there but disabled
   await page.getByRole('tab', { name: 'File' }).click();

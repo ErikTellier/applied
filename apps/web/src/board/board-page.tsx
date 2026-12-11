@@ -379,7 +379,7 @@ function Shell({
                   shell.notebook.pages.find((candidate) => candidate.id === id)?.title ?? ''
                 }
                 onPick={(pick) => {
-                  engine.notebook.find(pick.page, pick.box);
+                  engine.notebook.find(pick.page, pick.box, pick.brick);
                 }}
               />
             )

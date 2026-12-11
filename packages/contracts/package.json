@@ -30,6 +30,11 @@
       "types": "./dist/board.look.d.ts",
       "default": "./dist/board.look.js"
     },
+    "./fold": {
+      "@applied/source": "./src/board.fold.ts",
+      "types": "./dist/board.fold.d.ts",
+      "default": "./dist/board.fold.js"
+    },
     "./graph": {
       "@applied/source": "./src/board.graph.ts",
       "types": "./dist/board.graph.d.ts",

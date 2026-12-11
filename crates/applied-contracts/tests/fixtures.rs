@@ -6,6 +6,7 @@ use applied_contracts::arrow::{ArrowEnd, ArrowFields, encode_arrows};
 use applied_contracts::brick::{Brick, Bricks};
 use applied_contracts::change::{BoardChange, BrickRef, parse_changes};
 use applied_contracts::chunk::{decode_chunk, encode_chunk};
+use applied_contracts::fold::fold;
 use applied_contracts::graph::{GraphLink, arrange_graph};
 use applied_contracts::layout::{
     LayoutBox, LayoutChild, place_children, read_order, slot_at, unpack_layout,
@@ -609,5 +610,20 @@ fn reads_each_rich_text_as_recorded_and_writes_its_lines_back() {
         assert_eq!(parse_lines(text), lines, "{name}");
         assert_eq!(written, text, "{name}");
         assert_eq!(rich_plain(text), case["plain"].as_str().unwrap(), "{name}");
+    }
+}
+
+#[test]
+fn folds_each_text_as_recorded() {
+    let cases = read("fold");
+    assert!(cases.len() >= 10);
+
+    for case in cases {
+        let text = case["text"].as_str().expect("text");
+        assert_eq!(
+            fold(text),
+            case["folded"].as_str().expect("folded"),
+            "{text}"
+        );
     }
 }
