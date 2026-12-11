@@ -214,6 +214,7 @@ function ShellOverBoard({ engine }: { engine: BoardEngine }): ReactElement {
           {shell.library !== 'closed' && (
             <IconLibrary
               title={shell.library === 'replace' ? 'Replace icon' : 'Icon library'}
+              verb={shell.library === 'replace' ? 'Replace' : 'Place'}
               onPick={(name) => {
                 if (shell.library === 'replace') {
                   engine.replaceIcon(name);

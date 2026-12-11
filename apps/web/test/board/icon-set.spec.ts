@@ -10,6 +10,8 @@ import {
   ALL,
   iconBrick,
   iconSetOf,
+  iconsNamed,
+  SUGGESTED_ICONS,
   RECENT,
   RECENT_COUNT,
   searchIcons,
@@ -125,5 +127,14 @@ describe('iconBrick', () => {
       color: 0,
     });
     expect(brickRule(brick)).toBeUndefined();
+  });
+
+  it('names the suggested icons, each in the library, in their order', () => {
+    const suggested = iconsNamed(library, SUGGESTED_ICONS);
+    expect(suggested.map((icon) => icon.n)).toEqual(SUGGESTED_ICONS);
+    expect(iconsNamed(library, ['server', 'no-such-icon', 'cloud']).map((icon) => icon.n)).toEqual([
+      'server',
+      'cloud',
+    ]);
   });
 });

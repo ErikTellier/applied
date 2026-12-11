@@ -5,6 +5,7 @@
 // across the cards (a roving tab index); the active tool pressed.
 import { Fragment, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
 import type { Tool } from '../board/shell-store.js';
+import { LIBRARY_TOGGLE } from './icon-library.js';
 import {
   AddIcon,
   DiamondIcon,
@@ -125,6 +126,8 @@ export function ToolBar({
                   className="tool-button"
                   aria-label={button.label}
                   aria-pressed={works ? pressed : undefined}
+                  // A press on it is not outside the library, which it opens and closes itself
+                  {...(button.library === true ? { [LIBRARY_TOGGLE]: '' } : {})}
                   aria-disabled={works ? undefined : true}
                   title={works ? button.label : SOON}
                   tabIndex={i === focused ? 0 : -1}

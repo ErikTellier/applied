@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 // The icon library's card (docs/specs/icon-library.md, Key functionality 1 and 2): the search
-// focused, filtering as each key is pressed and counting what it shows; the chips; a click picking
-// an icon and keeping it in Recent; the arrows and Enter picking with the keyboard; Escape
-// closing; an icon dragged carrying its name.
+// focused, opening on the suggestions, searching every icon as each key is pressed and counting
+// what it finds; the chips; a click picking an icon and keeping it in Recent; the arrows and Enter
+// picking with the keyboard; Escape, the close button and a press outside closing; an icon
+// dragged carrying its name.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { ICON_DRAG_TYPE, iconSetOf, type IconSet } from '../../src/board/icon-set.js';
-import { IconLibrary } from '../../src/ui/icon-library.js';
+import { IconLibrary, LIBRARY_TOGGLE } from '../../src/ui/icon-library.js';
 
 afterEach(() => {
   cleanup();
@@ -49,17 +50,22 @@ const cells = (): string[] =>
     .map((button) => button.getAttribute('aria-label') ?? '');
 
 describe('IconLibrary', () => {
-  it('opens on the search, every icon shown, and filters as each key is pressed', async () => {
+  it('opens on the search and the suggestions, and searches as each key is pressed', async () => {
     await shown();
     const search = screen.getByRole('textbox', { name: 'Search icons' });
     expect(document.activeElement).toBe(search);
-    expect(cells()).toEqual(['cloud', 'database', 'hard-drive', 'server', 'user', 'users']);
-    expect(screen.getByText('6 icons')).toBeTruthy();
-    expect(screen.getByText('Lucide · ISC licence').title).toBe('ISC License');
+    // In SUGGESTED_ICONS' order
+    expect(cells()).toEqual(['database', 'server', 'cloud', 'user', 'users', 'hard-drive']);
+    expect(screen.getByText('Suggested for diagrams')).toBeTruthy();
+    expect(screen.getByText('6 icons · Lucide').title).toBe('ISC License');
 
     fireEvent.change(search, { target: { value: 'stor' } });
     expect(cells()).toEqual(['database', 'hard-drive']);
-    expect(screen.getByText('2 icons')).toBeTruthy();
+    expect(screen.getByText('2 results')).toBeTruthy();
+
+    fireEvent.change(search, { target: { value: 'zebra' } });
+    expect(cells()).toEqual([]);
+    expect(screen.getByText(/No icon matches “zebra”/u)).toBeTruthy();
   });
 
   it('keeps to the chip chosen', async () => {
@@ -79,6 +85,11 @@ describe('IconLibrary', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Recent' }));
     expect(cells()).toEqual(['server']);
+
+    // Suggested: Recent first
+    fireEvent.click(screen.getByRole('button', { name: 'Suggested' }));
+    expect(cells()[0]).toBe('server');
+    expect(screen.getByText('Recent', { selector: '.icon-section' })).toBeTruthy();
   });
 
   it('moves with the arrows, picks with Enter and closes with Escape', async () => {
@@ -87,16 +98,36 @@ describe('IconLibrary', () => {
     fireEvent.keyDown(search, { key: 'ArrowRight' });
     fireEvent.keyDown(search, { key: 'ArrowRight' });
     fireEvent.keyDown(search, { key: 'ArrowLeft' });
-    expect(screen.getByRole('button', { name: 'database' }).getAttribute('aria-selected')).toBe(
+    expect(screen.getByRole('button', { name: 'server' }).getAttribute('aria-selected')).toBe(
       'true',
     );
-    expect(screen.getByText(/database · storage/u)).toBeTruthy();
+    expect(screen.getByText('server', { selector: '.icon-name' })).toBeTruthy();
 
     fireEvent.keyDown(search, { key: 'Enter' });
-    expect(calls.onPick).toHaveBeenCalledWith('database');
+    expect(calls.onPick).toHaveBeenCalledWith('server');
 
     fireEvent.keyDown(search, { key: 'Escape' });
     expect(calls.onClose).toHaveBeenCalledOnce();
+  });
+
+  it('closes on its close button and on a press outside it, not inside nor on its toggle', async () => {
+    const calls = await shown();
+    const outside = document.createElement('div');
+    const toggle = document.createElement('button');
+    toggle.setAttribute(LIBRARY_TOGGLE, '');
+    document.body.append(outside, toggle);
+
+    fireEvent.pointerDown(screen.getByRole('textbox', { name: 'Search icons' }));
+    fireEvent.pointerDown(toggle);
+    expect(calls.onClose).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(outside);
+    expect(calls.onClose).toHaveBeenCalledOnce();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(calls.onClose).toHaveBeenCalledTimes(2);
+    outside.remove();
+    toggle.remove();
   });
 
   it('gives an icon dragged its name', async () => {

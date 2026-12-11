@@ -75,6 +75,64 @@ export function iconSetOf(data: Omit<IconSet, 'byName'>): IconSet {
 export const ALL = -1;
 export const RECENT = -2;
 
+/** The chip the library opens on: the icons placed last, then SUGGESTED_ICONS. */
+export const SUGGESTED = -3;
+
+/** The icons a diagram needs most, shown first (docs/specs/icon-library.md). */
+export const SUGGESTED_ICONS: readonly string[] = [
+  'database',
+  'server',
+  'cloud',
+  'user',
+  'users',
+  'lock',
+  'globe',
+  'mail',
+  'file-text',
+  'folder',
+  'settings',
+  'cpu',
+  'smartphone',
+  'monitor',
+  'credit-card',
+  'shopping-cart',
+  'bell',
+  'message-square',
+  'chart-column',
+  'git-branch',
+  'key-round',
+  'shield',
+  'box',
+  'layers',
+  'zap',
+  'clock',
+  'calendar',
+  'search',
+  'house',
+  'map-pin',
+  'truck',
+  'package',
+  'workflow',
+  'network',
+  'webhook',
+  'hard-drive',
+  'container',
+  'router',
+];
+
+/**
+ * iconsNamed
+ *
+ * Args:    set: the library; names: icons' names
+ * Returns: the icons of those names the library holds, in that order
+ */
+export function iconsNamed(set: IconSet, names: readonly string[]): IconEntry[] {
+  return names.flatMap((name) => {
+    const icon = set.byName.get(name);
+    return icon ? [icon] : [];
+  });
+}
+
 /** The icons "Recent" holds at most. */
 export const RECENT_COUNT = 16;
 

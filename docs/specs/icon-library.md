@@ -33,11 +33,16 @@ are drawn from an atlas made on the page, a few sizes per icon, so an icon costs
 
 ## Key functionality
 
-1. **The library.** I, or the tool bar's button, opens a card above the tool bar: a search field
-   (focused), category chips (All, Recent, and Lucide's categories), and a grid of icons, eight a
-   row, scrolled; the pointer over an icon shows its name and tags under the grid. Typing filters
-   by name and tags as each key is pressed; arrows and Enter pick with the keyboard; Escape or I
-   closes it.
+1. **The library.** I, or the tool bar's button, opens a card above the tool bar (the redesign of
+   2026-12-11, canvas "Icon library popup"): a header (its title, the icons' count and Lucide's
+   credit, a close button), a search field (focused), the chips on one line that scrolls
+   (Suggested, Recent, All, and Lucide's categories), and a grid of icons, eight a row, scrolled,
+   20 px, a stroke of 1.75. Suggested, the chip it opens on, shows the icons placed last, then a
+   choice of icons for diagrams (database, server, cloud, user…), each under its title. Typing
+   searches every icon, by name and tags, as each key is pressed, the count of results as the
+   grid's title; arrows and Enter pick with the keyboard. Under the grid, the icon pointed at (or
+   chosen with the keyboard) is shown larger with its name and tags, beside "↵ Place, or drag onto
+   the board". Escape, I, the close button or a click anywhere outside the card closes it.
 2. **Placing.** A click places the icon at the view's centre and closes the library; a drag places
    it where it is dropped and leaves the library open. An icon is 64 by 64 units, Ink.
 3. **As an object:** resized square (its sides equal; 16 to 2 047), coloured (the eight colours),
@@ -154,3 +159,8 @@ Approved by the user on 2026-12-10, with the choices of the open questions as pr
   26.9 ms the longest. The medians are the screen's own frame (the pictures' scenario, run just
   after, gave the same 17.6 ms), so they fail the spec's 17 ms at that rate; the baseline was taken
   at 180 Hz and must be taken again there (`pnpm bench:baseline`).
+- **The redesign (2026-12-11):** built from the canvas "Icon library popup". Two differences: the
+  card has no point toward the I button (it stays centred over the tool bar), and an "All" chip
+  is kept after Recent so the whole set can still be browsed. Lucide's credit moved to the
+  header ("2,181 icons · Lucide", the licence as its tooltip). A press outside the card closes
+  it, but on the button marked `data-library-toggle`, which closes it itself.
