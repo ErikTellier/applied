@@ -12,6 +12,10 @@
 // app opens the last one again at start, or at the very first start makes
 // Documents\Applied\My notebook.applied.
 //
+// A project's file given as the first argument (`applied.exe "C:\...\Garden.applied"`, as Windows
+// passes a file opened with the app) is opened instead, at start or, given to a second launch, in
+// the window already open.
+//
 // The window's size and place are kept between launches; a second launch shows the first window;
 // the server stops with the app. APPLIED_BOARD opens another file, for the bench: then the window
 // opens at its first size, keeps nothing (no recent project), and runs beside the user's app.
@@ -248,10 +252,18 @@ fn run() -> Result<(), Failure> {
     // file), and the window is where it was left
     if bench.is_none() {
         builder = builder
-            .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            .plugin(tauri_plugin_single_instance::init(|app, arguments, _| {
                 if let Some(window) = app.get_webview_window(MAIN) {
                     let _ = window.unminimize();
                     let _ = window.set_focus();
+                }
+
+                // A file given to the second launch: opened as a recent project is
+                if let (Some(file), Some(projects)) = (
+                    file_argument(arguments.into_iter().skip(1)),
+                    app.try_state::<Arc<Projects>>(),
+                ) {
+                    Handle(projects.inner().clone()).act(ProjectAction::Recent(file));
                 }
             }))
             .plugin(tauri_plugin_window_state::Builder::default().build());
@@ -259,9 +271,11 @@ fn run() -> Result<(), Failure> {
 
     let app = builder
         .setup(move |app| {
-            let file = match &bench {
-                Some(file) => file.clone(),
-                None => first_project().map_err(|error| error.to_string())?,
+            let given = file_argument(std::env::args().skip(1));
+            let file = match (&bench, given) {
+                (Some(file), _) => file.clone(),
+                (None, Some(file)) if check_project_file(&file).is_ok() => file,
+                _ => first_project().map_err(|error| error.to_string())?,
             };
             let projects = Arc::new(Projects {
                 app: app.handle().clone(),
@@ -311,6 +325,14 @@ fn run() -> Result<(), Failure> {
     });
 
     Ok(())
+}
+
+// The project's file among the arguments: the first one naming a file
+fn file_argument(arguments: impl Iterator<Item = String>) -> Option<PathBuf> {
+    arguments
+        .filter(|argument| !argument.starts_with('-'))
+        .map(PathBuf::from)
+        .find(|path| path.is_file())
 }
 
 // The project opened at start: the last one still there, else Documents\Applied\My
