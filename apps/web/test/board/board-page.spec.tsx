@@ -105,7 +105,6 @@ function fakeEngine(): BoardEngine {
       hasSelection: false,
       unreadable: false,
       library: 'closed',
-      path: [],
       notebook: NOTEBOOK,
       page: 1,
       canBack: false,
@@ -145,6 +144,7 @@ function fakeEngine(): BoardEngine {
     portalAction: vi.fn(),
     notebook: {
       openPage: vi.fn(),
+      addCard: vi.fn(),
       back: vi.fn(),
       forward: vi.fn(),
       addSection: vi.fn(),
@@ -157,7 +157,6 @@ function fakeEngine(): BoardEngine {
       arrange: vi.fn(),
     },
     focus: vi.fn(),
-    goTo: vi.fn(),
     level: 0,
     stop: vi.fn(),
   };

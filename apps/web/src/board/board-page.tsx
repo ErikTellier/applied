@@ -4,6 +4,7 @@
 // description is read (the engine streams the rest); and the states where it cannot be shown: no
 // board, the API failing, a browser without WebGL 2. With `?stats`, the stats overlay.
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -14,6 +15,7 @@ import {
 } from 'react';
 import { fetchDescription, type BoardDescription } from '../api/client.js';
 import { IconLibrary } from '../ui/icon-library.js';
+import { PageCardMenu } from '../ui/page-card-menu.js';
 import { Inspector, selectionTab } from '../ui/inspector.js';
 import { NotebookLists } from '../ui/notebook-lists.js';
 import { PageHeader } from '../ui/page-header.js';
@@ -194,6 +196,8 @@ function Shell({
   const [collapsed, setCollapsed] = useState(false);
   // The notebook's lists hidden to give the page the window (docs/specs/notebook.md, item 6)
   const [listsHidden, setListsHidden] = useState(false);
+  // The Page card menu open (docs/specs/notebook.md, item 4)
+  const [cardMenu, setCardMenu] = useState(false);
   const page = shell?.notebook.pages.find((candidate) => candidate.id === shell.page);
   const hidden = shell?.uiHidden ?? false;
   const contextual = inspector ? selectionTab(inspector) : undefined;
@@ -260,6 +264,10 @@ function Shell({
       engine.focus();
     }
   };
+  const closeCardMenu = useCallback(() => {
+    setCardMenu(false);
+    engine?.focus();
+  }, [engine]);
   const run = (action: RibbonAction): void => {
     if (!engine || !shell) {
       return;
@@ -280,9 +288,12 @@ function Shell({
 
         engine.closeLibrary();
         break;
-      case 'makeDiagram':
+      case 'moveToPage':
         engine.portalAction('make');
         break;
+      case 'pageCard':
+        setCardMenu(!cardMenu);
+        return;
       case 'zoomOut':
         engine.zoomBy(1 / ZOOM_STEP);
         break;
@@ -429,11 +440,17 @@ function Shell({
                 setListsHidden(!listsHidden);
                 engine.focus();
               }}
-              path={shell.path}
-              onGo={(space) => {
-                engine.goTo(space);
-                engine.focus();
+            />
+          )}
+          {engine && shell && !hidden && cardMenu && (
+            <PageCardMenu
+              notebook={shell.notebook}
+              page={shell.page}
+              onPick={(id) => {
+                setCardMenu(false);
+                engine.notebook.addCard(id);
               }}
+              onClose={closeCardMenu}
             />
           )}
           {/* The icon library (docs/specs/icon-library.md): a pick placed at the view's centre,

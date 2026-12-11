@@ -312,6 +312,23 @@ export class History implements SelectionEditor {
     this.page = page;
   }
 
+  /**
+   * attach
+   *
+   * Args:    done: a step done elsewhere that goes with the last step on the bricks
+   * Purpose: one step of both (a page made and the bricks moved to it: docs/specs/notebook.md,
+   *          item 6): undone after its bricks are put back, redone before they are moved again
+   */
+  attach(done: Undoable): void {
+    const last = this.undoable.at(-1);
+
+    if (last) {
+      last.done = done;
+    } else {
+      this.record(done);
+    }
+  }
+
   private push(step: Step): void {
     this.undoable.push(step);
     this.redoable.length = 0;
@@ -410,11 +427,15 @@ export class History implements SelectionEditor {
       return undefined;
     }
 
-    // A step done elsewhere: put back (or done again) by its own means
+    // A step done elsewhere: put back (or done again) by its own means, with its bricks' if it
+    // has some
     if (step.done) {
-      to.push(step);
       (towards === 'before' ? step.done.undo : step.done.redo)();
-      return { changes: [], keys: [] };
+
+      if (step.length === 0) {
+        to.push(step);
+        return { changes: [], keys: [] };
+      }
     }
 
     to.push(step);

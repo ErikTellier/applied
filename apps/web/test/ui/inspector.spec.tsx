@@ -401,26 +401,20 @@ describe('Inspector of diagrams (docs/specs/portal-zoom.md, items 7 to 9)', () =
     return onPortal;
   };
 
-  it('offers Make diagram for bricks that are not a portal', () => {
+  it('offers Move to new page for bricks that are not a card', () => {
     const onPortal = withPortal(ONE);
 
-    fireEvent.click(screen.getByRole('button', { name: /Make diagram/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Move to new page/ }));
     expect(onPortal).toHaveBeenCalledWith('make');
-    expect(screen.queryByRole('button', { name: /Unpack/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Open page/ })).toBeNull();
   });
 
-  it('offers Open and Unpack for a portal alone, Unpack disabled with its reason', () => {
+  it('offers Open page for a card alone, and no Unpack', () => {
     const onPortal = withPortal({ ...ONE, shape: 5, frames: true, portal: 7 });
 
-    expect(screen.queryByRole('button', { name: /Make diagram/ })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Open/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Unpack/ }));
-    expect(onPortal.mock.calls).toEqual([['open'], ['unpack']]);
-    cleanup();
-
-    withPortal({ ...ONE, shape: 5, frames: true, portal: 7, unpackRefused: 'Too large' });
-    const unpack = screen.getByRole('button', { name: /Unpack/ });
-    expect(unpack).toHaveProperty('disabled', true);
-    expect(unpack.getAttribute('title')).toBe('Too large');
+    expect(screen.queryByRole('button', { name: /Move to new page/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Unpack/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Open page/ }));
+    expect(onPortal.mock.calls).toEqual([['open']]);
   });
 });

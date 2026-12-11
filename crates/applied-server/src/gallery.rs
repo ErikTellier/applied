@@ -10,6 +10,7 @@ use rusqlite::{Connection, OptionalExtension};
 use crate::db::DbError;
 use crate::diagrams::{DIAGRAMS_TITLE, Diagrams, diagram_board};
 use crate::images::{decode_picture, keep_picture};
+use crate::notebook::pages_for_cards;
 use crate::store::{BoardSummary, replace_bricks, write_title};
 
 /// The meta key holding the fingerprint of the gallery a board was seeded with.
@@ -55,6 +56,7 @@ pub fn seed_gallery(
     // pages of their own with the page cards
     connection.execute("UPDATE page SET title = ?1", [DIAGRAMS_TITLE])?;
     connection.execute("UPDATE section SET name = 'Diagrams'", [])?;
+    pages_for_cards(connection)?;
     connection.execute(
         "INSERT INTO meta (key, value) VALUES (?1, ?2)
            ON CONFLICT (key) DO UPDATE SET value = excluded.value",

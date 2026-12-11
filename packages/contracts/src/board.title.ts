@@ -14,6 +14,9 @@ export const DEFAULT_SECTION_NAME = 'Notes';
 /** The title of a page made without one. */
 export const DEFAULT_PAGE_TITLE = 'Untitled page';
 
+/** The title of a card whose page was deleted (docs/specs/notebook.md, item 4). */
+export const DELETED_PAGE_TITLE = 'Deleted page';
+
 /**
  * TitleError
  *

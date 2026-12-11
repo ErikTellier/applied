@@ -19,7 +19,6 @@ const initial = {
   hasSelection: false,
   unreadable: false,
   library: 'closed' as const,
-  path: [],
   notebook: boardNotebook('My notebook'),
   page: 1,
   canBack: false,

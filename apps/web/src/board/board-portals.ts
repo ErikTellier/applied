@@ -66,7 +66,8 @@ export class BoardPortals {
   onLoaded: () => void = () => undefined;
   private readonly held = new Map<number, Held>();
   private readonly sharp = new Map<number, Held>();
-  private readonly drawn = new Map<number, Drawn>();
+  // Each card's sprite and badge, by its key: several cards of one page share its texture
+  private readonly drawn = new Map<string, Drawn>();
   private readonly backdrop = new Sprite();
   private loading = 0;
   private frameCount = 0;
@@ -105,7 +106,7 @@ export class BoardPortals {
   ): number {
     this.frameCount += 1;
     let calls = 0;
-    const seen = new Set<number>();
+    const seen = new Set<string>();
     const wanted: { entry: InsideEntry; width: number }[] = [];
 
     for (const entry of table.within(level)) {
@@ -125,8 +126,8 @@ export class BoardPortals {
         continue;
       }
 
-      seen.add(entry.id);
-      const drawn = this.drawnOf(entry.id);
+      seen.add(entry.card);
+      const drawn = this.drawnOf(entry.card);
       const texture = this.textureOf(entry);
 
       if (this.stale(entry)) {
@@ -172,8 +173,8 @@ export class BoardPortals {
       }
     }
 
-    for (const [id, drawn] of this.drawn) {
-      if (!seen.has(id)) {
+    for (const [card, drawn] of this.drawn) {
+      if (!seen.has(card)) {
         drawn.sprite.visible = false;
         drawn.badge.visible = false;
       }
@@ -324,11 +325,11 @@ export class BoardPortals {
     loaded.sort((a, b) => a[1].usedAt - b[1].usedAt);
 
     for (const [id, held] of loaded.slice(0, loaded.length - most)) {
-      const drawn = this.drawn.get(id);
-
-      // Hidden until the next frame draws it again, with what is left
-      if (drawn) {
-        drawn.sprite.visible = false;
+      // Its cards hidden until the next frame draws them again, with what is left
+      for (const drawn of this.drawn.values()) {
+        if (drawn.sprite.texture === held.texture) {
+          drawn.sprite.visible = false;
+        }
       }
 
       if (this.backdrop.texture === held.texture) {
@@ -364,8 +365,8 @@ export class BoardPortals {
   }
 
   // A portal's sprite and badge, made at its first drawing
-  private drawnOf(id: number): Drawn {
-    let drawn = this.drawn.get(id);
+  private drawnOf(card: string): Drawn {
+    let drawn = this.drawn.get(card);
 
     if (!drawn) {
       const sprite = new Sprite();
@@ -374,7 +375,7 @@ export class BoardPortals {
       badge.visible = false;
       this.layer.addChild(sprite, badge);
       drawn = { sprite, badge };
-      this.drawn.set(id, drawn);
+      this.drawn.set(card, drawn);
     }
 
     return drawn;

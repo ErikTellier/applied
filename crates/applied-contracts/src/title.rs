@@ -15,6 +15,9 @@ pub const DEFAULT_SECTION_NAME: &str = "Notes";
 /// The title of a page made without one.
 pub const DEFAULT_PAGE_TITLE: &str = "Untitled page";
 
+/// The title of a card whose page was deleted (docs/specs/notebook.md, item 4).
+pub const DELETED_PAGE_TITLE: &str = "Deleted page";
+
 /// parse_title
 ///
 /// Args:    body: a request's body, `{ title }`

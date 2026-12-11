@@ -215,6 +215,8 @@ test('goes Back to the page left, where its view was, and Forward again', async 
   await page.getByRole('button', { name: '+ Add page' }).click();
   await expect(heading(page)).toHaveText(DEFAULT_PAGE_TITLE);
   await expect(pagesList(page).locator('[aria-current="page"]')).toHaveText(DEFAULT_PAGE_TITLE);
+  // Both pages are untitled: the page added is the one whose address is shown
+  await expect(page).toHaveURL(/[?&]page=\d+/);
   const added = page.url();
 
   // Back, its button: the first page, its view as left

@@ -1,12 +1,9 @@
 // The page's header (docs/specs/notebook.md, Key functionality 5 and 6): its title at the page's
-// top left, over the board, underlined as OneNote's, renamed in place. Below it, while the view is
-// in a portal, the levels it went through (docs/specs/portals.md), until page cards replace
-// portals. At the page's top right, Back (while it leads somewhere of the notebook) and the
+// top left, over the board, underlined as OneNote's, renamed in place, and its date. At the
+// page's top right, Back (while it leads somewhere of the notebook) and the
 // button showing the lists again once hidden.
 import { useState, type KeyboardEvent, type ReactElement } from 'react';
 import { DEFAULT_PAGE_TITLE, MAX_TITLE_LENGTH } from '@applied/contracts/title';
-import type { Crumb } from '../board/shell-store.js';
-import { Crumbs } from './crumbs.js';
 import { ChevronIcon } from './icons.js';
 
 /**
@@ -14,8 +11,7 @@ import { ChevronIcon } from './icons.js';
  *
  * Args:    title: the page's; created: when it was made, as the API gives it; onRename: saves a new one (rejects when refused); canBack, onBack:
  *          whether Back leads somewhere, and going there; listsHidden, onToggleLists: the lists
- *          hidden, and showing or hiding them; path: the portals the view is in; onGo: goes back
- *          to a level
+ *          hidden, and showing or hiding them
  * Returns: the header, and the page's buttons at its top right
  */
 export function PageHeader({
@@ -26,8 +22,6 @@ export function PageHeader({
   onBack,
   listsHidden,
   onToggleLists,
-  path,
-  onGo,
 }: {
   title: string;
   created: string;
@@ -36,15 +30,12 @@ export function PageHeader({
   onBack: () => void;
   listsHidden: boolean;
   onToggleLists: () => void;
-  path: Crumb[];
-  onGo: (space: number) => void;
 }): ReactElement {
   return (
     <>
       <div className="page-header">
         <BoardTitle title={title} onRename={onRename} />
         {createdOn(created) !== '' && <p className="page-date">{createdOn(created)}</p>}
-        <Crumbs path={path} onGo={onGo} />
       </div>
       <div className="page-buttons">
         <button

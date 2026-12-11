@@ -414,7 +414,7 @@ function IconButton({
  *   - onGroup: Group or Ungroup pressed (docs/specs/groups.md)
  *   - onOriginalProportions: a picture's "Original proportions" pressed (docs/specs/images.md)
  *   - onReplaceIcon: an icon's "Replace icon…" pressed (docs/specs/icon-library.md)
- *   - onPortal: Make diagram, Open or Unpack pressed (docs/specs/portal-zoom.md, items 7 to 9)
+ *   - onPortal: Move to new page or Open page pressed (docs/specs/notebook.md, items 4 and 6)
  *   - onDone: Escape pressed, the keyboard to give back to the board
  *
  * Returns: the card
@@ -615,8 +615,8 @@ function useImageInfo(hash: string | undefined): ImageInfo | undefined {
   return info && info.hash === hash ? info.info : undefined;
 }
 
-// The Diagram row (docs/specs/portal-zoom.md): Open and Unpack for a portal selected alone, Make
-// diagram for anything else, which draws a portal around it (or makes the frame one)
+// The Page row (docs/specs/notebook.md, items 4 and 6): Open for a card selected alone, Move to
+// new page for anything else, which moves it to a new page and leaves a card in its place
 function DiagramRow({
   state,
   onPortal,
@@ -626,7 +626,7 @@ function DiagramRow({
 }): ReactElement {
   if (state.portal > 0) {
     return (
-      <div role="group" aria-label="Diagram" className="inspector-diagram">
+      <div role="group" aria-label="Page" className="inspector-diagram">
         <button
           type="button"
           className="inspector-group"
@@ -634,18 +634,7 @@ function DiagramRow({
             onPortal('open');
           }}
         >
-          <span>Open</span>
-        </button>
-        <button
-          type="button"
-          className="inspector-group"
-          disabled={state.unpackRefused !== undefined}
-          title={state.unpackRefused}
-          onClick={() => {
-            onPortal('unpack');
-          }}
-        >
-          <span>Unpack</span>
+          <span>Open page</span>
         </button>
       </div>
     );
@@ -659,7 +648,7 @@ function DiagramRow({
         onPortal('make');
       }}
     >
-      <span>Make diagram</span>
+      <span>Move to new page</span>
       <kbd>Ctrl+Alt+F</kbd>
     </button>
   );

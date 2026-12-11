@@ -6,13 +6,16 @@
 // the board reads the notebook again at its next poll. Undo is the page's: a deleted page or
 // section is given back whole (its id, its region, its pages), and an arrangement written again.
 
-use applied_contracts::brick::{INSIDE_COLUMNS, INSIDE_ORIGIN, INSIDE_SIDE};
+use applied_contracts::brick::{INSIDE_COLUMNS, INSIDE_ORIGIN, INSIDE_SIDE, inside_at};
 use applied_contracts::chunk::cell_of;
 use applied_contracts::numbers::json_number;
-use applied_contracts::title::{DEFAULT_PAGE_TITLE, DEFAULT_SECTION_NAME, MAX_TITLE_LENGTH};
+use applied_contracts::title::{
+    DEFAULT_PAGE_TITLE, DEFAULT_SECTION_NAME, DELETED_PAGE_TITLE, MAX_TITLE_LENGTH,
+};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Map, Value, json};
 
+use crate::changes::{retitle_cards, set_card};
 use crate::db::DbError;
 use crate::store::reserve_groups;
 
@@ -328,6 +331,25 @@ fn restore_page(connection: &Connection, page: &Value, section: i64) -> Outcome<
         ],
     )?;
 
+    // Its cards turned back from "Deleted page" frames, those still there and still plain
+    for card in page
+        .get("cards")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(card) = card.as_i64() else { continue };
+        let plain: bool = connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM brick WHERE id = ?1 AND inside = 0)",
+            [card],
+            |row| row.get(0),
+        )?;
+
+        if plain {
+            set_card(connection, card, &title, region)?;
+        }
+    }
+
     Ok(Ok(id))
 }
 
@@ -430,10 +452,19 @@ pub fn delete_section(connection: &Connection, id: i64) -> Outcome {
     }
 
     let transaction = connection.unchecked_transaction()?;
-    let pages: Vec<Value> = read_pages(&transaction, "section = ?1", id)?
-        .iter()
-        .map(page_json)
-        .collect();
+    let mut pages: Vec<Value> = Vec::new();
+
+    for page in read_pages(&transaction, "section = ?1", id)? {
+        let cards = unbind_cards(&transaction, page.region)?;
+        let mut value = page_json(&page);
+
+        if let Some(fields) = value.as_object_mut() {
+            fields.insert("cards".into(), json!(cards));
+        }
+
+        pages.push(value);
+    }
+
     transaction.execute("DELETE FROM page WHERE section = ?1", [id])?;
     transaction.execute("DELETE FROM section WHERE id = ?1", [id])?;
     renumber_sections(&transaction)?;
@@ -622,11 +653,22 @@ pub fn update_page(connection: &Connection, id: i64, body: &Value) -> Outcome {
     }
 
     if let Some(title) = &title {
-        connection.execute(
+        let transaction = connection.unchecked_transaction()?;
+        transaction.execute(
             "UPDATE page SET title = ?2 WHERE id = ?1",
             params![id, title],
         )?;
-        bump(connection)?;
+        let region: i64 =
+            transaction.query_row("SELECT region FROM page WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })?;
+
+        if region > 0 {
+            retitle_cards(&transaction, region, title, 0)?;
+        }
+
+        bump(&transaction)?;
+        transaction.commit()?;
     }
 
     if let Some((x, y, zoom)) = view {
@@ -667,6 +709,7 @@ pub fn delete_page(connection: &Connection, id: i64) -> Outcome {
         params![id, page.parent],
     )?;
     transaction.execute("DELETE FROM page WHERE id = ?1", [id])?;
+    let cards = unbind_cards(&transaction, page.region)?;
     let order: Vec<i64> = read_pages(&transaction, "section = ?1", page.section)?
         .iter()
         .map(|page| page.id)
@@ -678,6 +721,7 @@ pub fn delete_page(connection: &Connection, id: i64) -> Outcome {
 
     if let Some(fields) = value.as_object_mut() {
         fields.insert("children".into(), json!(children));
+        fields.insert("cards".into(), json!(cards));
     }
 
     Ok(Ok(value))
@@ -784,4 +828,179 @@ pub fn write_order(connection: &Connection, body: &Value) -> Outcome {
     transaction.commit()?;
 
     Ok(Ok(notebook))
+}
+
+// A deleted page's cards turned into plain frames titled DELETED_PAGE_TITLE (docs/specs/notebook.md,
+// item 4): their ids, kept with the page so that undoing the deletion turns them back
+fn unbind_cards(connection: &Connection, region: i64) -> Result<Vec<i64>, DbError> {
+    if region <= 0 {
+        return Ok(Vec::new());
+    }
+
+    let cards: Vec<i64> = connection
+        .prepare("SELECT id FROM brick WHERE inside = ?1 ORDER BY id")?
+        .query_map([region], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+
+    for &card in &cards {
+        set_card(connection, card, DELETED_PAGE_TITLE, 0)?;
+    }
+
+    Ok(cards)
+}
+
+/// title_from_card
+///
+/// Args:    connection: in the transaction of a batch; id: a brick whose text the batch wrote
+/// Returns: the last change's number written for the page's other cards, None when none was
+/// Purpose: a card's title renames its page (docs/specs/notebook.md, item 4), and its page's
+///          other cards with it; an empty title gives the page DEFAULT_PAGE_TITLE, which the card
+///          then shows. A brick that is not a card, or a card of no page, changes nothing
+pub fn title_from_card(connection: &Connection, id: i64) -> Result<Option<i64>, DbError> {
+    let card: Option<(i64, String)> = connection
+        .query_row(
+            "SELECT inside, text FROM brick WHERE id = ?1 AND inside > 0",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((region, text)) = card else {
+        return Ok(None);
+    };
+    let page: Option<(i64, String)> = connection
+        .query_row(
+            "SELECT id, title FROM page WHERE region = ?1",
+            [region],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((page, title)) = page else {
+        return Ok(None);
+    };
+    let trimmed = text.trim();
+    let wanted: String = if trimmed.is_empty() {
+        DEFAULT_PAGE_TITLE.to_owned()
+    } else {
+        trimmed.chars().take(MAX_TITLE_LENGTH).collect()
+    };
+
+    if wanted != title {
+        connection.execute(
+            "UPDATE page SET title = ?2 WHERE id = ?1",
+            params![page, wanted],
+        )?;
+        bump(connection)?;
+    }
+
+    // The card itself too when its text is not the title as kept (empty, or with spaces around)
+    let except = if wanted == text { id } else { 0 };
+    retitle_cards(connection, region, &wanted, except)
+}
+
+/// pages_for_cards
+///
+/// Args:    connection: in the transaction seeding the board, its notebook a new project's
+/// Returns: once every inside a frame shows is a page of the first section (docs/specs/notebook.md,
+///          item 4): titled as its first card, under the page holding that card (or that page's
+///          parent, past MAX_PAGE_DEPTH), each listed after its parent. The frames are then its
+///          cards, their titles its
+/// Purpose: a seed draws portals as frames with an inside; this makes them pages and cards
+pub fn pages_for_cards(connection: &Connection) -> Result<(), DbError> {
+    let section: i64 = connection.query_row("SELECT min(id) FROM section", [], |row| row.get(0))?;
+    let mut cards: Vec<(i64, String, f64, f64)> = connection
+        .prepare("SELECT inside, text, x, y FROM brick WHERE inside > 0 ORDER BY id")?
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut seen = std::collections::HashSet::new();
+    cards.retain(|card| seen.insert(card.0));
+
+    // Parents first: a card waits until the page holding it is made; what is left (a loop, or a
+    // card on a region no page shows) goes under the first page
+    let mut left = cards;
+
+    while !left.is_empty() {
+        let pages = all_pages(connection)?;
+        let before = left.len();
+        let mut waiting = Vec::new();
+
+        for (region, text, x, y) in left {
+            let holder = i64::from(inside_at(x, y));
+            let Some(mut parent) = pages
+                .iter()
+                .find(|page| page.region == holder)
+                .map(|page| page.id)
+            else {
+                waiting.push((region, text, x, y));
+                continue;
+            };
+
+            while depth_of(&pages, parent) >= MAX_PAGE_DEPTH {
+                parent = pages
+                    .iter()
+                    .find(|page| page.id == parent)
+                    .map_or(0, |page| page.parent);
+            }
+
+            add_card_page(connection, section, parent, region, &text)?;
+        }
+
+        if waiting.len() == before {
+            for (region, text, _, _) in waiting {
+                add_card_page(connection, section, 0, region, &text)?;
+            }
+
+            break;
+        }
+
+        left = waiting;
+    }
+
+    // Each page listed after its parent, in the order they were made
+    let pages = read_pages(connection, "section = ?1", section)?;
+    let mut order = Vec::new();
+    let mut stack: Vec<i64> = pages
+        .iter()
+        .filter(|page| page.parent == 0)
+        .map(|page| page.id)
+        .rev()
+        .collect();
+
+    while let Some(id) = stack.pop() {
+        order.push(id);
+        let mut children: Vec<i64> = pages
+            .iter()
+            .filter(|page| page.parent == id)
+            .map(|page| page.id)
+            .collect();
+        children.sort_unstable();
+        stack.extend(children.into_iter().rev());
+    }
+
+    write_section_order(connection, &order)?;
+    bump(connection)
+}
+
+// A page made for a card's inside, its cards titled as it is
+fn add_card_page(
+    connection: &Connection,
+    section: i64,
+    parent: i64,
+    region: i64,
+    text: &str,
+) -> Result<(), DbError> {
+    let trimmed = text.trim();
+    let title: String = if trimmed.is_empty() {
+        DEFAULT_PAGE_TITLE.to_owned()
+    } else {
+        trimmed.chars().take(MAX_TITLE_LENGTH).collect()
+    };
+    connection.execute(
+        "INSERT INTO page (section, parent, ord, title, region) VALUES (?1, ?2, 0, ?3, ?4)",
+        params![section, parent, title, region],
+    )?;
+    retitle_cards(connection, region, &title, 0)?;
+
+    Ok(())
 }

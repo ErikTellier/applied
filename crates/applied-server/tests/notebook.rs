@@ -353,3 +353,93 @@ fn a_page_s_bounds_are_its_region_s_bricks_and_a_seed_makes_a_new_project() {
         assert!(listed["pages"][0].get("bounds").is_none());
     });
 }
+
+// A frame showing a page's region, as a batch creates it
+fn card(region: i64, title: &str) -> Value {
+    let mut brick = common::plain(0, 0);
+    brick["shape"] = json!(5);
+    brick["text"] = json!(title);
+    brick["inside"] = json!(region);
+    brick
+}
+
+// A brick's text and inside, as stored
+fn stored(board: &TempBoard, id: i64) -> (String, i64) {
+    board
+        .connect()
+        .query_row(
+            "SELECT text, inside FROM brick WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("the brick")
+}
+
+#[test]
+fn a_page_s_cards_follow_its_title_and_its_deletion() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = send_json(
+            &app,
+            "POST",
+            "/v1/pages",
+            &json!({ "section": 1, "title": "Engine" }),
+        )
+        .await
+        .json();
+        let id = page["id"].as_i64().unwrap_or(0);
+        let region = page["region"].as_i64().unwrap_or(0);
+        let version = describe(&app).await["version"].to_string();
+        let made = common::post_changes(
+            &app,
+            &version,
+            json!([
+                { "op": "create", "ref": "a", "brick": card(region, "Engine") },
+                { "op": "create", "ref": "b", "brick": card(region, "Engine") },
+            ]),
+        )
+        .await;
+        assert_eq!(made.status, StatusCode::OK);
+        let ids = made.json()["ids"].clone();
+        let (a, b) = (
+            ids["a"].as_i64().unwrap_or(0),
+            ids["b"].as_i64().unwrap_or(0),
+        );
+
+        // The page renamed: both its cards
+        send_json(
+            &app,
+            "PATCH",
+            &format!("/v1/pages/{id}"),
+            &json!({ "title": "Motor" }),
+        )
+        .await;
+        assert_eq!(stored(&board, a), ("Motor".to_owned(), region));
+        assert_eq!(stored(&board, b), ("Motor".to_owned(), region));
+
+        // A card's title written: the page and its other card take it
+        let saved = common::post_changes(
+            &app,
+            &version,
+            json!([{ "op": "update", "id": a, "fields": { "text": "Drive" } }]),
+        )
+        .await;
+        assert_eq!(saved.status, StatusCode::OK);
+        assert_eq!(stored(&board, b), ("Drive".to_owned(), region));
+        let titled = notebook(&app).await;
+        assert!(titles(&titled).contains(&("Drive".to_owned(), 0)));
+
+        // The page deleted: its cards become plain frames, given back by the undo
+        let deleted = send_json(&app, "DELETE", &format!("/v1/pages/{id}"), &json!({})).await;
+        assert_eq!(deleted.status, StatusCode::OK);
+        let mut back = deleted.json();
+        assert_eq!(back["cards"], json!([a, b]));
+        assert_eq!(stored(&board, a), ("Deleted page".to_owned(), 0));
+        back["section"] = json!(1);
+        let restored = send_json(&app, "POST", "/v1/pages", &back).await;
+        assert_eq!(restored.status, StatusCode::OK);
+        assert_eq!(stored(&board, a), ("Drive".to_owned(), region));
+        assert_eq!(stored(&board, b), ("Drive".to_owned(), region));
+    });
+}

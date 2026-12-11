@@ -30,9 +30,11 @@ export const THUMB_MIN_PX = 24;
 /**
  * InsideEntry
  *
- * Usage:  a portal, as the page holds it now.
+ * Usage:  a page card (docs/specs/notebook.md, item 4), once a portal, as the page holds it now:
+ *         a frame showing the page whose region is its inside. A page may have several cards.
  * Fields:
- *   - id:                   its inside's id (its region, insideOrigin)
+ *   - id:                   its inside's id: its page's region (insideOrigin)
+ *   - card:                 the card's own key, its frame's ('#<id>' once stored)
  *   - key:                  the frame's key in the live layer, '' when only the description has it
  *   - x, y, width, height:  the frame's box, in the units of the level holding it
  *   - title:                the frame's title
@@ -44,6 +46,7 @@ export const THUMB_MIN_PX = 24;
  */
 export interface InsideEntry {
   id: number;
+  card: string;
   key: string;
   x: number;
   y: number;
@@ -77,8 +80,8 @@ export interface InsideFrame {
 /**
  * InsideTable
  *
- * Usage:  the portals the page knows, by inside id and by the level holding them; built again
- *         when the description or the frames the page holds change.
+ * Usage:  the cards the page knows, by the level holding them and by the page (inside) they
+ *         show; built again when the description or the frames the page holds change.
  */
 export class InsideTable {
   private readonly byId = new Map<number, InsideEntry>();
@@ -89,27 +92,40 @@ export class InsideTable {
    *
    * Args:    portals: those the description lists; frames: the portals' frames the live layer
    *          holds, as they are now
-   * Purpose: the table made again: each portal the description lists, its box, title and fill
-   *          taken from the live layer when it holds its frame; a portal made since the last bake
-   *          from the live layer alone. Two frames claiming one inside (a copy not yet given its
-   *          own) keep the first
+   * Purpose: the table made again: each card the description lists, its box, title and fill
+   *          taken from the live layer when it holds its frame (a frame no longer a card left
+   *          out); a card made since the last bake from the live layer alone. The thumbnail,
+   *          its count and bounds are its page's, shared by all its cards
    */
   rebuild(portals: readonly PortalPlace[], frames: Iterable<InsideFrame>): void {
     this.byId.clear();
     this.byParent.clear();
-    const live = new Map<number, InsideFrame>();
+    const live = new Map<string, InsideFrame>();
+    const pictures = new Map<number, PortalPlace>();
 
     for (const frame of frames) {
-      if (frame.inside > 0 && !live.has(frame.inside)) {
-        live.set(frame.inside, frame);
+      live.set(frame.key, frame);
+    }
+
+    for (const portal of portals) {
+      if (!pictures.has(portal.inside)) {
+        pictures.set(portal.inside, portal);
       }
     }
 
     for (const portal of portals) {
-      const frame = live.get(portal.inside);
-      live.delete(portal.inside);
+      // The frame's key in the live layer (live-layer.ts keyOf)
+      const card = `#${String(portal.frame)}`;
+      const frame = live.get(card);
+      live.delete(card);
+
+      if (frame && frame.inside !== portal.inside) {
+        continue;
+      }
+
       this.add({
         id: portal.inside,
+        card,
         key: frame?.key ?? '',
         x: frame?.x ?? portal.x,
         y: frame?.y ?? portal.y,
@@ -125,8 +141,14 @@ export class InsideTable {
     }
 
     for (const frame of live.values()) {
+      if (frame.inside <= 0) {
+        continue;
+      }
+
+      const picture = pictures.get(frame.inside);
       this.add({
         id: frame.inside,
+        card: frame.key,
         key: frame.key,
         x: frame.x,
         y: frame.y,
@@ -135,19 +157,18 @@ export class InsideTable {
         title: frame.title,
         fill: frame.fill,
         parent: insideAt(frame.x, frame.y),
-        count: 0,
-        bounds: undefined,
-        thumb: undefined,
+        count: picture?.count ?? 0,
+        bounds: picture?.bounds ?? undefined,
+        thumb: picture?.thumb ?? undefined,
       });
     }
   }
 
   private add(entry: InsideEntry): void {
-    if (this.byId.has(entry.id)) {
-      return;
+    if (!this.byId.has(entry.id)) {
+      this.byId.set(entry.id, entry);
     }
 
-    this.byId.set(entry.id, entry);
     const siblings = this.byParent.get(entry.parent);
 
     if (siblings) {
@@ -157,12 +178,12 @@ export class InsideTable {
     }
   }
 
-  /** The portal of an inside, undefined when the page does not know it. */
+  /** A card of a page (its region), undefined when the page knows none. */
   get(id: number): InsideEntry | undefined {
     return this.byId.get(id);
   }
 
-  /** The portals lying in a level (0, the board). */
+  /** The cards lying on a page (its region, 0 for the first page). */
   within(level: number): readonly InsideEntry[] {
     return this.byParent.get(level) ?? [];
   }
@@ -512,3 +533,84 @@ export function zoomCrossing(
 
 /** How long the thumbnail fades out over the contents after a swap in by the zoom. */
 export const ENTER_FADE_MS = 150;
+
+/**
+ * CardPlace
+ *
+ * Usage:  a card a page was opened through, kept in the window's history entry of that page
+ *         (docs/specs/notebook.md, item 5): the page holding it, the page it shows (its inside),
+ *         its box and the bounds its thumbnail showed, enough to go Back through it by a zoom out.
+ */
+export interface CardPlace {
+  page: number;
+  inside: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  bounds: Rect | null;
+}
+
+/**
+ * placeOfCard
+ *
+ * Args:    entry: a card; page: the id of the page holding it
+ * Returns: what the window's history keeps of it
+ */
+export function placeOfCard(entry: InsideEntry, page: number): CardPlace {
+  return {
+    page,
+    inside: entry.id,
+    x: entry.x,
+    y: entry.y,
+    width: entry.width,
+    height: entry.height,
+    bounds: entry.bounds ?? null,
+  };
+}
+
+/**
+ * cardOf
+ *
+ * Args:    state: a window's history entry's state
+ * Returns: the card its page was opened through, undefined for none
+ */
+export function cardOf(state: unknown): CardPlace | undefined {
+  const via =
+    typeof state === 'object' && state !== null ? (state as { via?: unknown }).via : undefined;
+
+  if (typeof via !== 'object' || via === null) {
+    return undefined;
+  }
+
+  const place = via as Partial<CardPlace>;
+  const numbers = [place.page, place.inside, place.x, place.y, place.width, place.height];
+
+  return numbers.every((value) => typeof value === 'number' && Number.isFinite(value))
+    ? (place as CardPlace)
+    : undefined;
+}
+
+/**
+ * entryOfCard
+ *
+ * Args:    place: a card kept in the history; bounds: its page's contents now, when known
+ * Returns: the card as the views' mappings take it, showing those contents
+ */
+export function entryOfCard(place: CardPlace, bounds: Rect | undefined): InsideEntry {
+  return {
+    id: place.inside,
+    card: '',
+    key: '',
+    x: place.x,
+    y: place.y,
+    width: place.width,
+    height: place.height,
+    title: '',
+    fill: 0,
+    parent: 0,
+    count: 0,
+    bounds: bounds ?? place.bounds ?? undefined,
+    thumb: undefined,
+  };
+}

@@ -18,6 +18,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::arrows::{ArrowRefError, save_arrow_create, save_arrow_delete, save_arrow_update};
 use crate::db::{DbError, board_version, next_value};
+use crate::notebook::title_from_card;
 
 /// BatchError
 ///
@@ -72,6 +73,8 @@ pub fn save_changes(
     let mut arrows: HashMap<String, i64> = HashMap::new();
     let mut created: Vec<(String, i64)> = Vec::new();
     let mut seq = 0;
+    // The cards whose title the batch wrote: their pages take it (docs/specs/notebook.md, item 4)
+    let mut retitled: Vec<i64> = Vec::new();
 
     for change in changes {
         seq = match change {
@@ -81,7 +84,13 @@ pub fn save_changes(
                 created.push((reference.clone(), id));
                 seq
             }
-            BoardChange::UpdateBrick { id, fields } => update_brick(&transaction, *id, fields)?,
+            BoardChange::UpdateBrick { id, fields } => {
+                if fields.text.is_some() {
+                    retitled.push(*id as i64);
+                }
+
+                update_brick(&transaction, *id, fields)?
+            }
             BoardChange::DeleteBrick { id } => delete_brick(&transaction, *id)?,
             BoardChange::CreateArrow { reference, arrow } => {
                 let seq = save_arrow_create(&transaction, reference, arrow, &mut ids, &mut arrows)
@@ -96,6 +105,12 @@ pub fn save_changes(
                 save_arrow_delete(&transaction, *id).map_err(as_batch)?
             }
         };
+    }
+
+    for id in retitled {
+        if let Some(last) = title_from_card(&transaction, id)? {
+            seq = last;
+        }
     }
 
     transaction.commit()?;
@@ -505,4 +520,56 @@ fn log_change(
     )?;
 
     Ok(seq)
+}
+
+/// retitle_cards
+///
+/// Args:    connection: in a transaction; region: a page's; title: its title; except: a card
+///          left as it is (the one whose title was just written), 0 for none
+/// Returns: the last change's number written, None when no card needed one
+/// Purpose: every card of a page shows its title (docs/specs/notebook.md, item 4): its frames
+///          with that inside take it as plain text, logged as any change so that open pages see
+///          it; a locked card too, as its title is its page's and not its own
+pub fn retitle_cards(
+    connection: &Connection,
+    region: i64,
+    title: &str,
+    except: i64,
+) -> Result<Option<i64>, DbError> {
+    let cards: Vec<i64> = connection
+        .prepare_cached(
+            "SELECT id FROM brick WHERE inside = ?1 AND id != ?2 AND (text != ?3 OR rich != 0)",
+        )?
+        .query_map(params![region, except, title], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut seq = None;
+
+    for id in cards {
+        seq = Some(set_card(connection, id, title, region)?);
+    }
+
+    Ok(seq)
+}
+
+/// set_card
+///
+/// Args:    connection: in a transaction; id: a frame's; title: its text; inside: its inside
+///          (0 to make it a plain frame)
+/// Returns: the change's number
+/// Purpose: a card retitled, or turned into a plain frame when its page is deleted (and back
+///          when the deletion is undone), logged as any change, whether locked or not
+pub fn set_card(
+    connection: &Connection,
+    id: i64,
+    title: &str,
+    inside: i64,
+) -> Result<i64, DbError> {
+    let before = place_of(connection, id)?;
+    connection.execute(
+        "UPDATE brick SET text = ?2, rich = 0, inside = ?3 WHERE id = ?1",
+        params![id, title, inside],
+    )?;
+    let stored = read_brick(connection, id)?.ok_or("A brick written came back as nothing.")?;
+
+    log_change(connection, id, 0, Some(before), Some(&stored))
 }

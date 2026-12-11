@@ -39,10 +39,9 @@ export type SaveState = 'saved' | 'saving' | 'offline' | 'failed';
  * hidden (docs/specs/zoom-menu.md); hasSelection: some bricks selected; unreadable: part of the
  * board came in a form this front cannot read (an app older than its server, or the reverse);
  * library: the icon library's card, closed or open to add icons or to replace the one selected
- * (docs/specs/icon-library.md); path: the frames whose insides the view is in, from the
- * outermost (docs/specs/insides.md), empty on the board; notebook: the project's sections and
- * pages, page: the id of the page shown, canBack: whether Back leads to a page or level visited
- * in this window (docs/specs/notebook.md).
+ * (docs/specs/icon-library.md); notebook: the project's sections and pages, page: the id of
+ * the page shown, canBack: whether Back leads to a page visited in this window
+ * (docs/specs/notebook.md).
  */
 export interface ShellState {
   tool: Tool;
@@ -54,20 +53,9 @@ export interface ShellState {
   hasSelection: boolean;
   unreadable: boolean;
   library: 'closed' | 'add' | 'replace';
-  path: Crumb[];
   notebook: Notebook;
   page: number;
   canBack: boolean;
-}
-
-/**
- * Crumb
- *
- * Usage:  a level the view is in (docs/specs/insides.md): an inside's id and its frame's title.
- */
-export interface Crumb {
-  id: number;
-  title: string;
 }
 
 /**

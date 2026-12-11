@@ -22,8 +22,8 @@ import { pointsOf } from './stroke-shape.js';
 import { linesOf, stylesOf, type LineStyle } from './rich-edits.js';
 import type { PageArrow } from './arrows.js';
 
-/** What the inspector's Diagram row asks for (docs/specs/portal-zoom.md, items 7 to 9). */
-export type PortalAction = 'make' | 'open' | 'unpack';
+/** What the Page row asks for (docs/specs/notebook.md, item 4): Move to new page, Open. */
+export type PortalAction = 'make' | 'open';
 
 /** A property's value shared by every brick selected, or `mixed` when they differ. */
 export type Common<T> = T | 'mixed';
@@ -55,8 +55,8 @@ export type Common<T> = T | 'mixed';
  *                (docs/specs/icon-library.md: its own sections then)
  *   - angle:     the common angle of the bricks other than frames, in turns, or 'mixed'
  *                (docs/specs/rotation.md: the Angle row hidden when every brick is a frame)
- *   - portal:    the inside of the one portal selected alone, 0 otherwise: Open and Unpack in
- *                place of Make diagram (docs/specs/portal-zoom.md, items 7 to 9)
+ *   - portal:    the page (its region) of the one card selected alone, 0 otherwise: Open in
+ *                place of Move to new page (docs/specs/notebook.md, item 4)
  */
 export interface InspectorState {
   count: number;
@@ -94,8 +94,6 @@ export interface InspectorState {
    * has it; undefined when some brick has no text to style. While a text is written, its lines
    * under the caret. */
   lineStyles?: Record<LineStyle, boolean> | undefined;
-  /** Why the portal selected cannot be unpacked, undefined when it can (docs/specs/portal-zoom.md, item 9). */
-  unpackRefused?: string | undefined;
 }
 
 // The value every one has, or 'mixed'

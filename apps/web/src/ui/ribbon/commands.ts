@@ -50,7 +50,8 @@ export type RibbonAction =
   | 'undo'
   | 'redo'
   | 'library'
-  | 'makeDiagram'
+  | 'moveToPage'
+  | 'pageCard'
   | 'zoomOut'
   | 'zoomIn'
   | 'zoomActual'
@@ -119,6 +120,7 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
   tool('Home', 'Links', 'line', 'Line (L)', LineIcon),
   tool('Home', 'Insert', 'frame', 'Frame (F)', FrameIcon),
   action('Home', 'Insert', 'library', 'Icon library (I)', IconsIcon),
+  action('Home', 'Insert', 'pageCard', 'Page card', DiagramIcon),
 
   tool('Insert', 'Shapes', 'rectangle', 'Rectangle (R)', RectangleIcon),
   tool('Insert', 'Shapes', 'ellipse', 'Ellipse (O)', EllipseIcon),
@@ -127,8 +129,9 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
   tool('Insert', 'Blocks', 'text', 'Text (T)', TextIcon),
   tool('Insert', 'Blocks', 'frame', 'Frame (F)', FrameIcon),
   action('Insert', 'Blocks', 'library', 'Icon library (I)', IconsIcon, { text: 'Icons' }),
-  action('Insert', 'Diagram', 'makeDiagram', 'Make diagram (Ctrl+Alt+F)', DiagramIcon, {
-    text: 'Make diagram',
+  action('Insert', 'Pages', 'pageCard', 'Page card', DiagramIcon, { text: 'Page card' }),
+  action('Insert', 'Pages', 'moveToPage', 'Move to new page (Ctrl+Alt+F)', DiagramIcon, {
+    text: 'Move to new page',
     needs: 'selection',
   }),
 

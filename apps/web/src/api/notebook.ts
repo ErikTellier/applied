@@ -47,10 +47,10 @@ export interface Notebook {
 }
 
 /** A deleted page as the API answers it: the page, and the subpages it held (moved up). */
-export type DeletedPage = NotebookPage & { children: number[] };
+export type DeletedPage = NotebookPage & { children: number[]; cards?: number[] };
 
-/** A deleted section as the API answers it: the section, with its pages. */
-export type DeletedSection = NotebookSection & { pages: NotebookPage[] };
+/** A deleted section as the API answers it: the section, with its pages and their cards. */
+export type DeletedSection = NotebookSection & { pages: (NotebookPage & { cards?: number[] })[] };
 
 /** An arrangement: every section in order, every page in order with its section and parent. */
 export interface NotebookOrder {

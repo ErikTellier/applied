@@ -295,3 +295,38 @@ come later without changing the shell.
 - **E2E:** the suite takes about 4.4 min on this machine today, at the last commit as well as
   with this step, and `board-ellipse`'s first test overruns its 30 s there in both. The machine is
   slower, not the code.
+
+### Step 3, page cards (2026-12-11)
+
+- **A card is a frame whose `inside` is its page's region.** No new column: the portals' inside,
+  thumbnails (baked once a region, shared by every card of it) and zoom mappings are reused as
+  they were. Several frames may show one region; the front's table keeps an entry a card, keyed
+  by its frame, and draws each with its own sprite on the shared texture. The project's first page
+  lives on region 0, which is no inside: it has no card (Page card does not list it).
+- **Titles on the server.** A page renamed writes its title in all its cards; a card's title
+  written renames its page and its other cards (an empty title gives "Untitled page"). Both are
+  logged as changes of the bricks, so open pages see them through the poll, and the notebook
+  through its tag.
+- **Deleting a page** turns its cards into plain frames titled "Deleted page" (`inside` 0); the
+  `DELETE` answers their ids (`cards`), and the `POST` that gives the page back makes them its
+  cards again, if they are still plain frames. A deleted section does the same for its pages.
+- **Opening a page through a card** (a double click, its badge, Open page in the Frame tab, or
+  Ctrl+wheel past `ENTER_FILL`) is the portals' flight, then the page shown at the view mapped from
+  the card. The window's history entry keeps the card (its page, box and bounds), so a zoom out of
+  the page's contents past `LEAVE_FILL` goes Back when Back leads to the page holding it, the view
+  there set where the card shows the same.
+- **Move to new page** (Ctrl+Alt+F, Insert › Move to new page, the Frame tab) replaces Make
+  diagram: a page under the page shown (beside it at the third level), the bricks moved to its
+  region, a card where they were. A plain frame selected alone becomes the card and names the
+  page. One undo step: `History.attach` joins the page made to the bricks' step; undone, the bricks
+  come back and the page is deleted; redone, the page is given back first.
+- **Page card** (Home and Insert): a menu of the pages by section, and New page; the card is
+  320 × 200 at the view's centre.
+- **Removed:** the crumbs, the levels within a page, Escape going up a level, the `?in=` address
+  (an old one loses it), and Unpack (copy and paste, or Ctrl+Z, bring bricks back).
+- **Load:** a load opens its page whole, as before; the view kept on a page is for coming back to
+  it from another.
+- **Gallery:** its portals become pages titled after their frames, under the page holding the
+  frame (the first section's), their frames their cards (`pages_for_cards`).
+- **Kept as it was:** a page reached through a card is tinted with the card's fill, as an inside
+  was.

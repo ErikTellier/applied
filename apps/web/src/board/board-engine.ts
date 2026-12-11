@@ -47,7 +47,6 @@ import { keyOf } from './live-layer.js';
 import { BoardRenderer, boundsOf, type RenderStats } from './board-renderer.js';
 import {
   fitRect,
-  MAX_SCALE,
   fitView,
   openingView,
   pan,
@@ -67,10 +66,12 @@ import {
   fitInside,
   keepInLevel,
   LEAVE_FILL,
-  levelRect,
   openView,
-  pathTo,
+  cardOf,
+  entryOfCard,
+  placeOfCard,
   portalUnder,
+  type CardPlace,
   spaceOf,
   thumbRect,
   PREFETCH_FILL,
@@ -130,7 +131,7 @@ import {
 import { movedArrow, target, type PointerInput, type Selection } from './selection.js';
 import { newBrick } from './creation.js';
 import { stackOrders, type StackCommand, type Stacked } from './stacking.js';
-import { saveStateOf, ShellStore, zoomPercent, type Crumb, type Tool } from './shell-store.js';
+import { saveStateOf, ShellStore, zoomPercent, type Tool } from './shell-store.js';
 import type { Pencil } from './pencil.js';
 import type { RawPoint } from './stroke-shape.js';
 import { reserveGroups, saveTitle, type BoardDescription } from '../api/client.js';
@@ -153,6 +154,7 @@ import {
   arranged,
   boardNotebook,
   boardPage,
+  MAX_PAGE_DEPTH,
   orderOf,
   pageNear,
   placeOf,
@@ -176,6 +178,9 @@ const SELECTION_MAX_SCALE = 4;
 // The room left around the selection by a frame drawn around it, in board units
 const FRAME_AROUND_MARGIN = 40;
 
+// The size of a card inserted by Page card (docs/specs/notebook.md, item 4): a thumbnail's
+const CARD_SIZE = { width: 320, height: 200 };
+
 // Shift+A's layout (docs/specs/container-layout.md, item 8): gap 8 and padding 16, by their indexes
 // in LAYOUT_GAPS and LAYOUT_PADDINGS
 const WRAP_GAP = 1;
@@ -186,9 +191,6 @@ const GRAPH_KEYS: Partial<Record<string, number>> = {
   KeyY: LAYOUT_LAYERS,
   KeyR: LAYOUT_RADIAL,
 };
-
-// How long Unpack waits for a portal's contents to load (docs/specs/portal-zoom.md, item 9)
-const UNPACK_WAIT_MS = 10_000;
 
 // How long a flight into a portal or out of it takes, in ms (docs/specs/portals.md, item 5)
 const FLIGHT_MS = 250;
@@ -268,12 +270,7 @@ const drawsArrows = (tool: Tool): boolean => tool === 'arrow' || tool === 'line'
  */
 export interface BoardEngine {
   readonly view: View;
-  /**
-   * The view taken to a level (docs/specs/portals.md): into a portal opened from the level the
-   * view is in, out to a level above, or straight to any other; the board is 0.
-   */
-  goTo: (space: number) => void;
-  /** The level the view is in: 0 for the board, else the inside of the portal opened. */
+  /** The level the view is in: the region of the page shown (0 for the first page). */
   readonly level: number;
   readonly stats: RenderStats;
   readonly editor: BoardEditor;
@@ -321,7 +318,7 @@ export interface BoardEngine {
   placeIcon: (name: string, point?: Point) => void;
   /** The icon selected given another name. */
   replaceIcon: (name: string) => void;
-  /** The inspector's Make diagram, Open and Unpack (docs/specs/portal-zoom.md, items 7 to 9). */
+  /** Move to new page and Open page, from the ribbon and the inspector (docs/specs/notebook.md, items 4 and 6). */
   portalAction: (action: PortalAction) => void;
   /** The notebook's sections and pages, and the page shown (docs/specs/notebook.md). */
   readonly notebook: NotebookActions;
@@ -355,6 +352,8 @@ export interface NotebookActions {
   renamePage: (id: number, title: string) => Promise<void>;
   deletePage: (id: number) => void;
   arrange: (order: NotebookOrder) => void;
+  /** Page card: a card of a page (or of a new page) at the view's centre. */
+  addCard: (id: number | 'new') => void;
 }
 
 /**
@@ -394,7 +393,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     hasSelection: false,
     unreadable: false,
     library: 'closed',
-    path: [],
     notebook: board.notebook ?? boardNotebook(board.title),
     page: 0,
     canBack: false,
@@ -479,9 +477,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       shown && {
         ...shown,
         ...(covered && 'lineStyles' in shown && shown.lineStyles ? { lineStyles: covered } : {}),
-        ...('portal' in shown && shown.portal > 0
-          ? { unpackRefused: unpackRefusal(shown.portal) }
-          : {}),
         ...grouping(bricks),
         ...(selection.locked ? { locked: true } : {}),
       },
@@ -622,7 +617,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   // The path last shown, as a key: the shell is told only when it changed
-  let pathKey = '';
   // The keyboard given back to the board
   const focusBoard = (): void => {
     renderer.canvas.focus({ preventScroll: true });
@@ -642,8 +636,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   let depth = historyDepth();
   shell.set({ page: page.id, canBack: depth > 0 });
   history.usePage(String(page.id));
-  // The level the view is in (docs/specs/portals.md): the page's own (pageLevel), else the
-  // inside of a portal opened on it. The view never leaves it but by goTo
+  // The level the view is in: the page's region (pageLevel). A page's view never leaves it
   let level = pageLevel;
   // The last view of each level left in this session, where coming back to it lands
   const lastViews = new Map<number, View>();
@@ -653,16 +646,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     view = keepInLevel(next, level);
     renderer.setView(view);
     shell.set({ zoom: zoomPercent(view.scale) });
-    const path: Crumb[] = pathTo(level, renderer.insides).map((entry) => ({
-      id: entry.id,
-      title: entry.title,
-    }));
-    const key = JSON.stringify(path);
-
-    if (key !== pathKey) {
-      pathKey = key;
-      shell.set({ path });
-    }
   };
 
   // What the page shown holds: the board's bounds for the board's page, else its region's
@@ -686,27 +669,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     };
   };
 
-  // What the level holds: the page's bounds, or the contents of the portal opened
-  const levelBounds = (): Rect | undefined => {
-    if (level === pageLevel) {
-      return pageBounds();
-    }
-
-    const entry = renderer.insides.get(level);
-    return entry ? contentsOf(entry) : undefined;
-  };
+  // What the level holds: the page's bounds
+  const levelBounds = (): Rect | undefined => pageBounds();
 
   // The zoom's range: from the level's own bounds, as the board's from its own
   const limitsOf = (): ZoomLimits => limits;
 
-  // The view showing a level whole
-  const fitLevel = (space: number): View => {
-    const entry = space === pageLevel ? undefined : renderer.insides.get(space);
-
-    if (entry) {
-      return fitInside(entry, renderer.viewport, SELECTION_MARGIN_PX);
-    }
-
+  // The view showing the page whole
+  const fitLevel = (): View => {
     const bounds = pageBounds();
     return bounds ? fitView(bounds, renderer.viewport) : openingPage();
   };
@@ -755,119 +725,54 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     setView(next);
   };
 
-  // The address of a level: `?page=<id>` for the page shown (docs/specs/notebook.md), and
-  // `?in=<id>` for an inside of it (docs/specs/portals.md, item 8)
-  const addressOf = (space: number): string => {
+  // The page's address: `?page=<id>` (docs/specs/notebook.md, item 5)
+  const addressOf = (): string => {
     const url = new URL(window.location.href);
     url.searchParams.set('page', String(page.id));
-
-    if (space === pageLevel) {
-      url.searchParams.delete('in');
-    } else {
-      url.searchParams.set('in', String(space));
-    }
-
+    url.searchParams.delete('in');
     return url.pathname + url.search + url.hash;
   };
 
-  // The level's address pushed in the browser's history, unless the page is there already (a
-  // second double click during the flight pushes no second entry)
-  const pushAddress = (space: number): void => {
+  // The page's address pushed in the browser's history, with the card it was opened through (so
+  // a zoom out can go Back through it), unless the page is there already
+  const pushAddress = (via?: CardPlace): void => {
     const here = window.location.pathname + window.location.search + window.location.hash;
 
-    if (addressOf(space) !== here) {
+    if (addressOf() !== here) {
       depth += 1;
-      window.history.pushState({ in: space, page: page.id, depth }, '', addressOf(space));
+      window.history.pushState({ page: page.id, depth, via }, '', addressOf());
       shell.set({ canBack: true });
     }
   };
 
-  // The view taken to a level (docs/specs/portals.md, items 5 and 7). Into a portal of the level
-  // the view is in: a flight until its thumbnail fills the screen, then the swap to its inside,
-  // its contents where the thumbnail was, and on to the last view had in it. Out to a level above:
-  // the swap first, the view mapped out level by level, then a flight to the view had there.
-  // Anywhere else (a link, Back across branches): straight there. `address` pushes the level in
-  // the browser's history, so Back and Forward go through the levels
-  const goTo = (space: number, address = true): void => {
-    const entry = space === pageLevel ? undefined : renderer.insides.get(space);
+  // A page opened through one of its cards on the page shown (docs/specs/notebook.md, item 5):
+  // a flight until the card fills the screen, then the swap to the page, its contents where the
+  // thumbnail was, and on to the view last had there. A card of no page known opens nothing
+  const openThrough = (entry: InsideEntry): void => {
+    const target = notebook.pages.find((candidate) => candidate.region === entry.id);
 
-    if (space !== pageLevel && !entry) {
+    if (!target || target.id === page.id) {
       return;
     }
 
-    if (space === level) {
-      fly(fitLevel(space));
-      return;
-    }
+    const inside = fitInside(entry, renderer.viewport, 0);
+    // Its contents asked for now, so that they are there at the swap
+    renderer.prefetch = [visibleRect(inside, renderer.viewport)];
+    renderer.portals.prefetch(entry, renderer.description.version);
+    const before = view;
+    fly(fitBox(entry, renderer.viewport), () => {
+      renderer.prefetch = [];
+      const last = lastViews.get(target.region) ?? keptView(target);
+      openPage(target.id, { at: openView(view, entry), left: before, via: entry });
 
-    if (address) {
-      pushAddress(space);
-    }
-
-    const above = pathTo(level, renderer.insides);
-
-    if (entry?.parent === level) {
-      const inside = fitInside(entry, renderer.viewport, 0);
-      // Its contents asked for now, so that they are there at the swap
-      renderer.prefetch = [visibleRect(inside, renderer.viewport)];
-      renderer.portals.prefetch(entry, renderer.description.version);
-      const before = view;
-      fly(fitBox(entry, renderer.viewport), () => {
-        renderer.prefetch = [];
-        enter(space, openView(view, entry), before);
-        const last = lastViews.get(space);
-
-        if (last) {
-          fly(last);
-        }
-      });
-      return;
-    }
-
-    if (space === pageLevel || above.some((step) => step.id === space)) {
-      let out = view;
-      let at = level;
-      let left: InsideEntry | undefined;
-
-      for (let guard = 0; at !== space && guard < 256; guard += 1) {
-        left = renderer.insides.get(at);
-
-        if (!left) {
-          break;
-        }
-
-        out = closeView(out, left);
-        at = left.parent;
+      if (last && sameLevel(last, target.region)) {
+        fly(last);
       }
-
-      enter(space, out);
-      const box = left;
-      fly(
-        lastViews.get(space) ??
-          (box
-            ? fitRect(
-                {
-                  minX: box.x - box.width,
-                  minY: box.y - box.height,
-                  maxX: box.x + 2 * box.width,
-                  maxY: box.y + 2 * box.height,
-                },
-                renderer.viewport,
-                SELECTION_MARGIN_PX,
-                MAX_SCALE,
-              )
-            : fitLevel(space)),
-      );
-      return;
-    }
-
-    if (flight !== undefined) {
-      cancelAnimationFrame(flight);
-      flight = undefined;
-    }
-
-    enter(space, lastViews.get(space) ?? fitLevel(space));
+    });
   };
+
+  // Whether a zoom out is going Back through a card, until the page it leads to is shown
+  let leaving = false;
 
   // The view zoomed toward a screen point, then taken across a level when the zoom crosses one
   // (docs/specs/portal-zoom.md): into the portal under the point once its box fills ENTER_FILL of
@@ -890,20 +795,23 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         stopped,
       );
 
-      if (crossing?.kind === 'enter') {
+      const target =
+        crossing?.kind === 'enter'
+          ? notebook.pages.find((candidate) => candidate.region === crossing.entry.id)
+          : undefined;
+
+      if (crossing?.kind === 'enter' && target && target.id !== page.id) {
         const entry = crossing.entry;
-        // The level left remembers a view where the portal is small enough not to be entered
-        // again at once: Escape back up lands near it (item 6)
+        // The page left remembers a view where the card is small enough not to be entered
+        // again at once: Back lands near it
         const fill = fillOf(thumbRect(entry, contentsOf(entry)), view, viewport);
         const back = { ...view, scale: (view.scale * LEAVE_FILL) / Math.max(fill, LEAVE_FILL) };
-        pushAddress(entry.id);
         renderer.prefetch = [];
-        enter(entry.id, openView(view, entry), back);
+        openPage(target.id, { at: openView(view, entry), left: back, via: entry });
         renderer.fadeIn();
-      } else if (crossing?.kind === 'leave') {
-        const entry = crossing.entry;
-        pushAddress(entry.parent);
-        enter(entry.parent, closeView(view, entry));
+      } else if (factor < 1 && !leaving && zoomedOutOfCard(stopped)) {
+        leaving = true;
+        window.history.back();
       } else {
         prefetchUnder(point);
       }
@@ -930,22 +838,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   limits = zoomLimits(boundsOf(board), renderer.viewport);
   renderer.refreshInsides();
-  // A link or a reload in an inside opens there (docs/specs/portals.md, item 8); an inside no
-  // longer there opens the board
-  const linked = Number(new URLSearchParams(window.location.search).get('in') ?? 0);
-
-  if (linked > 0 && renderer.insides.get(linked)) {
-    level = linked;
-    limits = zoomLimits(levelBounds(), renderer.viewport);
-    setView(fitLevel(linked));
-  } else {
-    if (linked !== 0) {
-      window.history.replaceState(window.history.state, '', addressOf(pageLevel));
-    }
-
-    limits = zoomLimits(levelBounds(), renderer.viewport);
-    setView(openingPage());
+  // An address of the portals' time (`?in=<id>`) loses its inside: pages replaced them
+  if (new URLSearchParams(window.location.search).has('in')) {
+    window.history.replaceState(window.history.state, '', addressOf());
   }
+
+  limits = zoomLimits(levelBounds(), renderer.viewport);
+  // A load opens the page whole, as before pages: the view kept is for coming back to it
+  setView(openingPage());
 
   // Back and Forward go through the pages and the levels (docs/specs/notebook.md)
   const onPop = (event: PopStateEvent): void => {
@@ -953,23 +853,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     depth = historyDepth(event.state);
     shell.set({ canBack: depth > 0 });
     const asked = notebook.pages.find((candidate) => candidate.id === Number(params.get('page')));
+    leaving = false;
     showPage(asked ?? notebook.pages[0] ?? page);
-    const space = Number(params.get('in') ?? pageLevel);
-    const wanted = Number.isFinite(space) && space > 0 ? space : pageLevel;
-
-    if (wanted !== level) {
-      goTo(wanted, false);
-    }
   };
   window.addEventListener('popstate', onPop);
 
   // The view kept on the page left, in the file: it opens there next time it is opened from
   // another page
   const keepPageView = (): void => {
-    if (level !== pageLevel) {
-      return;
-    }
-
     const kept = { x: view.centerX, y: view.centerY, zoom: view.scale };
     keepView(page.id, kept);
     notebook = {
@@ -982,7 +873,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // A page shown: the view's level becomes its region, at the view last had there in this
   // window, else the view kept in the file, else its opening view; its own history in use
-  const showPage = (next: NotebookPage): void => {
+  const showPage = (next: NotebookPage, through?: Through): void => {
     if (next.id === page.id) {
       page = next;
       return;
@@ -1001,11 +892,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     pageLevel = next.region;
     history.usePage(String(next.id));
     shell.set({ page: next.id });
-    const kept = next.view
-      ? { centerX: next.view.x, centerY: next.view.y, scale: next.view.zoom }
-      : undefined;
-    const last = lastViews.get(next.region) ?? kept;
-    enter(next.region, last ?? openingPage());
+    const last = through?.at ?? lastViews.get(next.region) ?? keptView(next);
+    enter(next.region, last ?? openingPage(), through?.left);
 
     // The page's view kept from another visit lies where its region is: one kept elsewhere is
     // not used
@@ -1014,17 +902,45 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
   };
 
-  // A page opened by the user: shown, and pushed in the window's history
-  const openPage = (id: number): void => {
+  // A page opened by the user: shown, and pushed in the window's history; through a card, at
+  // the view mapped from it, the card kept for a zoom out
+  const openPage = (id: number, through?: Through): void => {
     const next = notebook.pages.find((candidate) => candidate.id === id);
 
     if (!next || next.id === page.id) {
       return;
     }
 
-    showPage(next);
-    pushAddress(pageLevel);
+    const from = page.id;
+    showPage(next, through);
+    pushAddress(through?.via ? placeOfCard(through.via, from) : undefined);
     focusBoard();
+  };
+
+  // The view a page was left at, as the file keeps it
+  function keptView(of: NotebookPage): View | undefined {
+    return of.view ? { centerX: of.view.x, centerY: of.view.y, scale: of.view.zoom } : undefined;
+  }
+
+  // Whether a zoom out leaves the page back through the card it was opened by: its contents
+  // fill less than LEAVE_FILL of the screen (or the zoom stopped at its least), and Back leads to
+  // the page holding that card. The view on that page is set where the card shows the same
+  const zoomedOutOfCard = (stopped: boolean): boolean => {
+    const via = cardOf(window.history.state);
+    const from = via && notebook.pages.find((candidate) => candidate.id === via.page);
+
+    if (!via || !from || via.inside !== page.region) {
+      return false;
+    }
+
+    const entry = entryOfCard(via, pageBounds());
+
+    if (!stopped && fillOf(contentsOf(entry), view, renderer.viewport) >= LEAVE_FILL) {
+      return false;
+    }
+
+    lastViews.set(from.region, closeView(view, entry));
+    return true;
   };
 
   // The notebook shown: the page shown followed (renamed, moved), or another shown when it is
@@ -1044,11 +960,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
       if (shown) {
         showPage(shown);
-        window.history.replaceState(
-          { in: pageLevel, page: shown.id, depth },
-          '',
-          addressOf(pageLevel),
-        );
+        window.history.replaceState({ page: shown.id, depth }, '', addressOf());
       }
     }
   };
@@ -1080,8 +992,75 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     history.record({ undo, redo });
   };
 
+  // How a page just made is undone (deleted, the page shown left for `from` if it was it) and
+  // redone (given back whole, opened when `open`)
+  const pageStep = (
+    made: NotebookPage,
+    from: number,
+    open: boolean,
+  ): [undo: () => void, redo: () => void] => {
+    let deleted: DeletedPage | undefined = { ...made, children: [] };
+    let place = placeOf(notebook, made.id);
+
+    return [
+      () => {
+        const gone = deleted;
+
+        if (!gone) {
+          return;
+        }
+
+        place = placeOf(notebook, gone.id);
+        leaveFor(from, (candidate) => candidate.id !== gone.id);
+        setNotebook(withoutPage(notebook, gone));
+        sending(async () => {
+          deleted = await deletePage(gone.id);
+        });
+      },
+      () => {
+        const back = deleted;
+
+        if (!back) {
+          return;
+        }
+
+        const restored = restoredPage(notebook, back, place);
+        setNotebook(restored);
+        sending(
+          inTurn(
+            () => createPage(back),
+            () => writeOrder(orderOf(restored)),
+          ),
+        );
+
+        if (open) {
+          openPage(back.id);
+        }
+      },
+    ];
+  };
+
+  // Where a page made from the page shown goes: under it, or beside it once it is as deep as a
+  // page may be (docs/specs/notebook.md)
+  const childPlace = (): { section: number; parent?: number } => {
+    let depthHere = 0;
+    let at: NotebookPage | undefined = page;
+
+    while (at && at.parent > 0 && depthHere < MAX_PAGE_DEPTH + 1) {
+      const parent: number = at.parent;
+      at = notebook.pages.find((candidate) => candidate.id === parent);
+      depthHere += 1;
+    }
+
+    const parent = depthHere >= MAX_PAGE_DEPTH ? page.parent : page.id;
+    return parent > 0 ? { section: page.section, parent } : { section: page.section };
+  };
+
   const notebookActions: NotebookActions = {
     openPage,
+    addCard: (id) => {
+      addCard(id);
+    },
     back: () => {
       if (depth > 0) {
         window.history.back();
@@ -1153,41 +1132,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           const made = await createPage(parent ? { section, parent } : { section });
           setNotebook(withPage(notebook, made));
           openPage(made.id);
-          let deleted: DeletedPage | undefined = { ...made, children: [] };
-          let place = placeOf(notebook, made.id);
-          recordStep(
-            () => {
-              const gone = deleted;
-
-              if (!gone) {
-                return;
-              }
-
-              place = placeOf(notebook, gone.id);
-              leaveFor(from, (candidate) => candidate.id !== gone.id);
-              setNotebook(withoutPage(notebook, gone));
-              sending(async () => {
-                deleted = await deletePage(gone.id);
-              });
-            },
-            () => {
-              const back = deleted;
-
-              if (!back) {
-                return;
-              }
-
-              const restored = restoredPage(notebook, back, place);
-              setNotebook(restored);
-              sending(
-                inTurn(
-                  () => createPage(back),
-                  () => writeOrder(orderOf(restored)),
-                ),
-              );
-              openPage(back.id);
-            },
-          );
+          recordStep(...pageStep(made, from, true));
         } catch {
           notebookSeen = undefined;
         } finally {
@@ -1842,112 +1787,176 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     return changes;
   };
 
-  // A plain frame made a portal (docs/specs/portals.md, item 2): what lies in it moved into its
-  // region, in one step. False when no id is reserved yet, or when something it holds is locked
-  const packFrame = (key: string): boolean => {
-    const fields = editor.fieldsOf(key);
-
-    if (fields?.shape !== SHAPE_FRAME || (fields.inside ?? 0) > 0) {
-      return false;
-    }
-
-    const contents = selection.contentsOf([key]);
-
-    if (contents.bricks.some((brick) => editor.fieldsOf(brick)?.locked)) {
-      return false;
-    }
-
-    const id = groupIds.take();
-
-    if (id === undefined) {
-      return false;
-    }
+  // A page made under the page shown, for a card: added to the notebook at once. Undefined when
+  // the API refused or failed, nothing changed then
+  const madePage = async (title?: string): Promise<NotebookPage | undefined> => {
+    notebookPending += 1;
 
     try {
-      history.apply([
-        ...packed(contents.bricks, contents.arrows, { x: fields.x, y: fields.y }, id),
-        { op: 'update', id: target(key), fields: { inside: id, insideScale: 1 } },
-      ]);
+      const made = await createPage({ ...childPlace(), ...(title ? { title } : {}) });
+      setNotebook(withPage(notebook, made));
+      return made;
     } catch {
-      return false;
+      notebookSeen = undefined;
+      return undefined;
+    } finally {
+      notebookPending -= 1;
     }
-
-    return true;
   };
 
-  // Ctrl+Alt+F (docs/specs/portals.md, item 2): a single plain frame selected is made a portal;
-  // anything else gets a portal drawn around it, what it holds moved into its inside, the portal
-  // no larger than a brick may be (its thumbnail shows the rest), its title opened. One step.
-  // Waits for an id when none is reserved yet
-  const frameAround = (): void => {
+  // Move to new page, Ctrl+Alt+F (docs/specs/notebook.md, item 6): the bricks selected (or what a
+  // plain frame selected alone holds) moved to a new page under this one, and a card of it in
+  // their place: the frame itself, else one drawn around them, no larger than a brick may be,
+  // its title open for typing. One step with the page made; nothing when something is locked
+  const moveToNewPage = (): void => {
     if (shell.get().tool !== 'select' || selection.busy || selection.locked) {
       return;
     }
 
     const keys = carried();
-    const bricks = keys.filter((key) => !isArrowKey(key));
     const only = selection.selected.size === 1 ? [...selection.selected][0] : undefined;
     const single = only === undefined ? undefined : editor.fieldsOf(only);
-
-    if (only !== undefined && single?.shape === SHAPE_FRAME && (single.inside ?? 0) === 0) {
-      if (!packFrame(only)) {
-        void groupIds.ready().then(
-          () => packFrame(only),
-          () => undefined,
-        );
-      }
-
-      return;
-    }
-
-    const rects = bricks.flatMap((key) => {
+    const framing =
+      only !== undefined && single?.shape === SHAPE_FRAME && (single.inside ?? 0) === 0
+        ? only
+        : undefined;
+    const contents = framing
+      ? selection.contentsOf([framing])
+      : {
+          bricks: keys.filter((key) => !isArrowKey(key)),
+          arrows: keys.filter((key) => isArrowKey(key)),
+        };
+    const rects = (framing ? [framing] : contents.bricks).flatMap((key) => {
       const fields = editor.fieldsOf(key);
       return fields ? [fields] : [];
     });
 
-    if (rects.length === 0) {
+    if (
+      rects.length === 0 ||
+      contents.bricks.some((brick) => editor.fieldsOf(brick)?.locked) ||
+      (framing === undefined && contents.bricks.length === 0)
+    ) {
       return;
     }
 
-    const id = groupIds.take();
-
-    if (id === undefined) {
-      void groupIds.ready().then(frameAround, () => undefined);
-      return;
-    }
-
-    const minX = Math.min(...rects.map((r) => r.x)) - FRAME_AROUND_MARGIN;
-    const minY = Math.min(...rects.map((r) => r.y)) - FRAME_AROUND_MARGIN;
+    const minX = framing
+      ? (single?.x ?? 0)
+      : Math.min(...rects.map((r) => r.x)) - FRAME_AROUND_MARGIN;
+    const minY = framing
+      ? (single?.y ?? 0)
+      : Math.min(...rects.map((r) => r.y)) - FRAME_AROUND_MARGIN;
     const width = Math.max(...rects.map((r) => r.x + r.width)) + FRAME_AROUND_MARGIN - minX;
     const height = Math.max(...rects.map((r) => r.y + r.height)) + FRAME_AROUND_MARGIN - minY;
-    const scale = Math.min(1, MAX_BRICK_SIDE / Math.max(width, height));
-    const frame = {
-      ...newBrick({ x: minX, y: minY }, { x: minX + 1, y: minY + 1 }, true, SHAPE_FRAME),
-      x: minX,
-      y: minY,
-      width: Math.max(Math.round(width * scale), MIN_BRICK_SIDE),
-      height: Math.max(Math.round(height * scale), MIN_BRICK_SIDE),
-      inside: id,
-      insideScale: 1,
-    };
-    const ref = nextRef();
+    const titled = framing ? (single?.text ?? '').trim() : '';
+    const from = page.id;
     selection.close();
 
-    try {
-      history.apply([
-        ...packed(
-          bricks,
-          keys.filter((key) => isArrowKey(key)),
-          { x: minX, y: minY },
-          id,
-        ),
-        { op: 'create', ref, brick: frame },
-      ]);
-    } catch {
+    void madePage(titled || undefined).then((made) => {
+      // The page left meanwhile, or a brick moved gone: the page made stays, empty
+      if (!made || page.id !== from) {
+        return;
+      }
+
+      const scale = Math.min(1, MAX_BRICK_SIDE / Math.max(width, height));
+      const ref = nextRef();
+      const card = framing
+        ? ({
+            op: 'update',
+            id: target(framing),
+            fields: { inside: made.region, insideScale: 1, text: made.title, rich: false },
+          } as const)
+        : ({
+            op: 'create',
+            ref,
+            brick: {
+              ...newBrick({ x: minX, y: minY }, { x: minX + 1, y: minY + 1 }, true, SHAPE_FRAME),
+              x: minX,
+              y: minY,
+              width: Math.max(Math.round(width * scale), MIN_BRICK_SIDE),
+              height: Math.max(Math.round(height * scale), MIN_BRICK_SIDE),
+              text: made.title,
+              inside: made.region,
+              insideScale: 1,
+            },
+          } as const);
+
+      try {
+        history.apply([
+          ...packed(
+            contents.bricks.filter((key) => editor.fieldsOf(key)),
+            contents.arrows,
+            { x: minX, y: minY },
+            made.region,
+          ),
+          card,
+        ]);
+      } catch {
+        return;
+      }
+
+      const [undo, redo] = pageStep(made, from, false);
+      history.attach({ undo, redo });
+
+      if (!framing) {
+        selection.openNew(ref);
+      }
+    });
+  };
+
+  // Page card (docs/specs/notebook.md, item 4): a card of a page drawn at the view's centre,
+  // titled as the page; for 'new', of a new page made under this one, undone with it. No card of
+  // the page shown, nor of the first page (region 0, which is no inside)
+  const addCard = (id: number | 'new'): void => {
+    const place = (shown: NotebookPage, made: boolean): void => {
+      const ref = nextRef();
+      const x = Math.round(view.centerX - CARD_SIZE.width / 2);
+      const y = Math.round(view.centerY - CARD_SIZE.height / 2);
+
+      try {
+        history.apply([
+          {
+            op: 'create',
+            ref,
+            brick: {
+              ...newBrick({ x, y }, { x: x + 1, y: y + 1 }, true, SHAPE_FRAME),
+              x,
+              y,
+              width: CARD_SIZE.width,
+              height: CARD_SIZE.height,
+              text: shown.title,
+              inside: shown.region,
+              insideScale: 1,
+            },
+          },
+        ]);
+      } catch {
+        return;
+      }
+
+      if (made) {
+        const [undo, redo] = pageStep(shown, page.id, false);
+        history.attach({ undo, redo });
+      }
+
+      selection.selectOnly([ref]);
+      focusBoard();
+    };
+
+    if (id === 'new') {
+      const from = page.id;
+      void madePage().then((made) => {
+        if (made && page.id === from) {
+          place(made, true);
+        }
+      });
       return;
     }
 
-    selection.openNew(ref);
+    const shown = notebook.pages.find((candidate) => candidate.id === id);
+
+    if (shown && shown.region > 0 && shown.id !== page.id) {
+      place(shown, false);
+    }
   };
 
   // Shift+A (docs/specs/container-layout.md, item 8): the bricks selected wrapped in a frame
@@ -2044,132 +2053,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     renderer.uploads.notice(message);
   };
 
-  // Why a portal cannot be unpacked: its contents, with Ctrl+Alt+F's margin, larger than a frame
-  // may be (docs/specs/portal-zoom.md, item 9); undefined when it can
-  const unpackRefusal = (id: number): string | undefined => {
-    const entry = renderer.insides.get(id);
-
-    if (!entry?.bounds) {
-      return undefined;
-    }
-
-    const side = Math.max(
-      entry.bounds.maxX - entry.bounds.minX,
-      entry.bounds.maxY - entry.bounds.minY,
-    );
-
-    return side + 2 * FRAME_AROUND_MARGIN > MAX_BRICK_SIDE * 1.1
-      ? 'Too large to unpack: its contents would not fit in a frame'
-      : undefined;
-  };
-
-  // A portal unpacked (docs/specs/portal-zoom.md, item 9): once its inside's chunks are loaded
-  // (asked for at once, for UNPACK_WAIT_MS at most), its bricks and arrows moved back next to
-  // the frame, its top-left corner kept, the frame grown to hold them and made a plain frame
-  // again, in one step. Refused when they would not fit in a frame
-  const unpack = (key: string, id: number): void => {
-    const entry = renderer.insides.get(id);
-
-    if (!entry) {
-      return;
-    }
-
-    const region = levelRect(id);
-    const started = performance.now();
-    renderer.prefetch = [entry.bounds ?? contentsOf(entry)];
-    moved();
-
-    const attempt = (): void => {
-      if (!renderer.loadedWithin(entry.bounds ?? contentsOf(entry))) {
-        if (performance.now() - started < UNPACK_WAIT_MS) {
-          requestAnimationFrame(attempt);
-        } else {
-          renderer.prefetch = [];
-        }
-
-        return;
-      }
-
-      renderer.prefetch = [];
-      const frame = editor.fieldsOf(key);
-
-      if ((frame?.inside ?? 0) !== id) {
-        return;
-      }
-
-      const bricks = renderer.bricksIn(region).map((hit) => hit.key);
-      const rects = bricks.flatMap((brick) => {
-        const fields = editor.fieldsOf(brick);
-        return fields ? [fields] : [];
-      });
-      const changes: EditChange[] = [];
-      let width = frame?.width ?? MIN_BRICK_SIDE;
-      let height = frame?.height ?? MIN_BRICK_SIDE;
-
-      if (rects.length > 0 && frame) {
-        const minX = Math.min(...rects.map((r) => r.x));
-        const minY = Math.min(...rects.map((r) => r.y));
-        width = Math.max(...rects.map((r) => r.x + r.width)) - minX + 2 * FRAME_AROUND_MARGIN;
-        height = Math.max(...rects.map((r) => r.y + r.height)) - minY + 2 * FRAME_AROUND_MARGIN;
-
-        if (Math.max(width, height) > MAX_BRICK_SIDE) {
-          return;
-        }
-
-        const dx = frame.x + FRAME_AROUND_MARGIN - minX;
-        const dy = frame.y + FRAME_AROUND_MARGIN - minY;
-        const moving = new Set(bricks);
-
-        for (const brick of rects.keys()) {
-          const fields = rects[brick];
-          const at = bricks[brick];
-
-          if (fields && at !== undefined) {
-            changes.push({
-              op: 'update',
-              id: target(at),
-              fields: { x: fields.x + dx, y: fields.y + dy },
-            });
-          }
-        }
-
-        for (const arrow of editor.arrowsWithin(region)) {
-          const fields = editor.arrowOf(arrow);
-          const next = fields
-            ? movedArrow({ fields }, dx, dy, (brick) => moving.has(brick))
-            : undefined;
-
-          if (next) {
-            changes.push({ op: 'update', kind: 'arrow', id: arrowTarget(arrow), fields: next });
-          }
-        }
-      }
-
-      try {
-        history.apply([
-          ...changes,
-          {
-            op: 'update',
-            id: target(key),
-            fields: {
-              inside: 0,
-              width: Math.round(Math.max(width, MIN_BRICK_SIDE)),
-              height: Math.round(Math.max(height, MIN_BRICK_SIDE)),
-            },
-          },
-        ]);
-      } catch {
-        // Refused by the editor (a locked brick, a change the server would refuse): nothing moved
-      }
-    };
-
-    attempt();
-  };
-
-  // Make diagram, Open and Unpack, from the inspector
+  // Move to new page and Open, from the ribbon
   const portalAction = (action: PortalAction): void => {
     if (action === 'make') {
-      frameAround();
+      moveToNewPage();
       return;
     }
 
@@ -2180,10 +2067,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return;
     }
 
-    if (action === 'open') {
-      goTo(id);
-    } else {
-      unpack(only, id);
+    const entry = renderer.insides
+      .within(pageLevel)
+      .find((candidate) => candidate.key === only || candidate.card === only);
+
+    if (entry) {
+      openThrough(entry);
     }
   };
 
@@ -2803,7 +2692,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
       // Ctrl+Alt+F: a frame drawn around the selection (docs/specs/insides.md)
       if (pressed.alt && (letter === 'f' || pressed.code === 'KeyF')) {
-        frameAround();
+        moveToNewPage();
         return true;
       }
 
@@ -2918,17 +2807,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return false;
     }
 
-    // Escape with nothing selected goes up a level (docs/specs/portals.md, item 7)
-    if (
-      pressed.key === 'Escape' &&
-      selection.selected.size === 0 &&
-      !selection.busy &&
-      level !== pageLevel
-    ) {
-      goTo(renderer.insides.get(level)?.parent ?? pageLevel);
-      return true;
-    }
-
     return selectionKey(pressed);
   };
 
@@ -2946,7 +2824,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   const fitAll = (): void => {
-    setView(fitLevel(level));
+    setView(fitLevel());
     moved();
   };
 
@@ -3026,11 +2904,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       } else if (drawsArrows(shell.get().tool)) {
         arrowCreation.press(input(point, shift));
       } else {
-        // A click on a portal's badge opens it (docs/specs/portals.md, item 5)
+        // A click on a card's badge opens its page (docs/specs/portals.md, item 5)
         const badged = shell.get().tool === 'select' ? portalAt(point, true) : undefined;
 
         if (badged) {
-          goTo(badged.id);
+          openThrough(badged);
           return;
         }
 
@@ -3075,7 +2953,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       const into = shell.get().tool === 'select' ? portalAt(point) : undefined;
 
       if (into) {
-        goTo(into.id);
+        openThrough(into);
         return;
       }
 
@@ -3108,7 +2986,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     get view() {
       return view;
     },
-    goTo,
     get level() {
       return level;
     },
@@ -3189,6 +3066,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       renderer.destroy();
     },
   };
+}
+
+// How a page is opened through a card: the view on it mapped from the card, the view left on
+// the page holding the card, and the card
+interface Through {
+  at: View;
+  left: View;
+  via: InsideEntry;
 }
 
 /**
