@@ -4,6 +4,7 @@
 // description is read (the engine streams the rest); and the states where it cannot be shown: no
 // board, the API failing, a browser without WebGL 2. With `?stats`, the stats overlay.
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -21,6 +22,8 @@ import {
   type ProjectCommand,
   type ProjectInfo,
 } from '../api/project.js';
+import { fetchAgents, type AgentsState } from '../api/agents.js';
+import { AgentsPanel } from '../ui/agents-panel.js';
 import { Inspector, selectionTab } from '../ui/inspector.js';
 import { NotebookLists } from '../ui/notebook-lists.js';
 import { PageHeader } from '../ui/page-header.js';
@@ -259,6 +262,26 @@ function Shell({
   const imagePicker = useRef<HTMLInputElement>(null);
   // What the desktop app offers of the project (docs/specs/notebook.md, step 4)
   const [project, setProject] = useState<ProjectInfo | undefined>(undefined);
+  // What agents may do, and File › Agents' panel open (docs/specs/mcp.md)
+  const [agents, setAgents] = useState<AgentsState | undefined>(undefined);
+  const [agentsOpen, setAgentsOpen] = useState(false);
+  const closeAgents = useCallback(() => {
+    setAgentsOpen(false);
+  }, []);
+
+  useEffect(() => {
+    let current = true;
+
+    void fetchAgents().then((state) => {
+      if (current && state) {
+        setAgents(state);
+      }
+    });
+
+    return () => {
+      current = false;
+    };
+  }, []);
   const { loadProject, sendCommand } = dependencies;
 
   useEffect(() => {
@@ -558,6 +581,9 @@ function Shell({
       case 'saveCopy':
         command('copy');
         return;
+      case 'agents':
+        setAgentsOpen(!agentsOpen);
+        return;
       case 'checkUpdates':
         command('check');
         return;
@@ -616,6 +642,11 @@ function Shell({
           desktop={project}
           onCommand={command}
           tabsRef={setTabsHost}
+          agents={agents === undefined || agents.mode === 'off' ? undefined : agents.mode}
+          onAgents={() => {
+            setTab('File');
+            setAgentsOpen(!agentsOpen);
+          }}
           search={
             engine &&
             shell && (
@@ -733,6 +764,7 @@ function Shell({
                 highlighter: engine.pencil.settings.kind === STROKE_HIGHLIGHTER,
               }}
               listsShown={!listsHidden}
+              agentsOpen={agentsOpen}
               kind={kind}
               tool={shell.tool}
               onTool={chooseTool}
@@ -755,6 +787,9 @@ function Shell({
           />
         )}
         <div className="board-area">
+          {!hidden && agentsOpen && (
+            <AgentsPanel state={agents} onState={setAgents} onClose={closeAgents} />
+          )}
           <div
             ref={host}
             className="board-host"

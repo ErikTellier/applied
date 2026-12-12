@@ -22,6 +22,12 @@
 // its signature checked against the key in tauri.conf.json, replaces the app and starts it again
 // on the same project (the last one opened). Nothing is installed unless asked.
 //
+// Agents (docs/specs/mcp.md): the person lets MCP clients in from File › Agents, a choice kept in
+// %APPDATA%\applied\settings.json; while they are in, %APPDATA%\applied\agents.json says where the
+// open project's server is and its agents' token, for `applied.exe mcp`, which an MCP client
+// starts: it relays the client's messages to that server (applied-server's agents::relay) and
+// never opens a window.
+//
 // The window's size and place are kept between launches; a second launch shows the first window;
 // the server stops with the app. APPLIED_BOARD opens another file, for the bench: then the window
 // opens at its first size, keeps nothing (no recent project), and runs beside the user's app.
@@ -32,6 +38,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use applied_server::agents::{AgentLink, AgentMode};
 use applied_server::db::{migrate, open};
 use applied_server::project::{
     Desktop, ProjectAction, RecentProject, UpdateState, check_project_file, project_name,
@@ -126,6 +133,45 @@ impl Desktop for Handle {
             .lock()
             .map(|state| state.clone())
             .unwrap_or_default()
+    }
+
+    fn agent_mode(&self) -> AgentMode {
+        if !self.0.remembers {
+            return AgentMode::Off;
+        }
+
+        read_settings()
+            .get("agents")
+            .and_then(serde_json::Value::as_str)
+            .and_then(AgentMode::named)
+            .unwrap_or(AgentMode::Off)
+    }
+
+    fn agents_changed(&self, link: &AgentLink) {
+        if !self.0.remembers {
+            return;
+        }
+
+        let mut settings = read_settings();
+
+        if let Some(record) = settings.as_object_mut() {
+            record.insert("agents".into(), serde_json::json!(link.mode.name()));
+        }
+
+        write_app_file(SETTINGS_FILE, &settings);
+
+        match link.mode {
+            AgentMode::Off => remove_app_file(AGENTS_FILE),
+            _ => write_app_file(AGENTS_FILE, &link.to_json()),
+        }
+    }
+
+    fn relay(&self) -> Option<PathBuf> {
+        if !self.0.remembers {
+            return None;
+        }
+
+        std::env::current_exe().ok()
     }
 
     fn act(&self, action: ProjectAction) {
@@ -382,6 +428,17 @@ impl Projects {
 }
 
 fn main() {
+    // An MCP client's relay (docs/specs/mcp.md): no window, no second instance's hand-over
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        let link = app_file(AGENTS_FILE).unwrap_or_else(|| PathBuf::from(AGENTS_FILE));
+        let relayed = applied_server::agents::relay::run(
+            std::io::stdin().lock(),
+            std::io::stdout().lock(),
+            &link,
+        );
+        std::process::exit(i32::from(relayed.is_err()));
+    }
+
     if let Err(error) = run() {
         eprintln!("applied: {error}");
         std::process::exit(1);
@@ -481,6 +538,14 @@ fn run() -> Result<(), Failure> {
             if let Some(server) = server {
                 tauri::async_runtime::block_on(server.stop());
             }
+
+            // Agents reach no server once the app is closed
+            if app
+                .try_state::<Arc<Projects>>()
+                .is_some_and(|projects| projects.remembers)
+            {
+                remove_app_file(AGENTS_FILE);
+            }
         }
     });
 
@@ -557,6 +622,46 @@ fn documents_folder() -> PathBuf {
 // %APPDATA%\applied\recent.json
 fn recent_file() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|data| PathBuf::from(data).join("applied").join("recent.json"))
+}
+
+/// The app's settings kept on this computer: what agents may do (docs/specs/mcp.md).
+const SETTINGS_FILE: &str = "settings.json";
+
+/// Where agents reach the open project's server, while they are in.
+const AGENTS_FILE: &str = "agents.json";
+
+// A file of %APPDATA%\applied
+fn app_file(name: &str) -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|data| PathBuf::from(data).join("applied").join(name))
+}
+
+// The settings, an empty object when the file is missing or unreadable
+fn read_settings() -> serde_json::Value {
+    app_file(SETTINGS_FILE)
+        .and_then(|file| std::fs::read(file).ok())
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}))
+}
+
+fn write_app_file(name: &str, value: &serde_json::Value) {
+    let Some(file) = app_file(name) else {
+        return;
+    };
+
+    if let Some(folder) = file.parent() {
+        let _ = std::fs::create_dir_all(folder);
+    }
+
+    if let Ok(bytes) = serde_json::to_vec_pretty(value) {
+        let _ = std::fs::write(file, bytes);
+    }
+}
+
+fn remove_app_file(name: &str) {
+    if let Some(file) = app_file(name) {
+        let _ = std::fs::remove_file(file);
+    }
 }
 
 // The recent projects, the last opened first; none when the file is missing or unreadable

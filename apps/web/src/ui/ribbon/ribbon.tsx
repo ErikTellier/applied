@@ -413,6 +413,7 @@ export function FixedBar({
  *                   (docs/specs/ribbon-unified.md, item 7), pressed by it
  *   - tool:         the tool in use, its button in Home pressed; onTool: a tool's button pressed
  *   - listsShown:   whether the notebook's lists show, View's Lists pressed then
+ *   - agentsOpen:   whether File › Agents' panel is open, its button pressed then
  *   - kind:         the kind of the page shown: its buttons alone (docs/specs/notes.md)
  *   - onAction:     a button pressed: its action, and the button (a recent project's file)
  *
@@ -427,6 +428,7 @@ export function CommandItems({
   about,
   pen,
   listsShown = true,
+  agentsOpen = false,
   kind = 'whiteboard',
   tool,
   onTool,
@@ -440,6 +442,7 @@ export function CommandItems({
   about?: { version: string; update?: AppUpdate | undefined } | undefined;
   pen?: PenState;
   listsShown?: boolean;
+  agentsOpen?: boolean;
   kind?: PageKind;
   tool?: Tool;
   onTool?: (tool: Tool) => void;
@@ -500,7 +503,7 @@ export function CommandItems({
                 command={command}
                 pressed={
                   command.tool === undefined
-                    ? pressedOf(command, { library, pen, listsShown, open })
+                    ? pressedOf(command, { library, pen, listsShown, agentsOpen, open })
                     : command.tool === tool
                 }
                 disabled={
@@ -528,7 +531,13 @@ export function CommandItems({
 // the lists shown, the project open; undefined for a button that is never pressed
 function pressedOf(
   command: RibbonCommand,
-  state: { library: boolean; pen: PenState | undefined; listsShown: boolean; open: boolean },
+  state: {
+    library: boolean;
+    pen: PenState | undefined;
+    listsShown: boolean;
+    agentsOpen: boolean;
+    open: boolean;
+  },
 ): boolean | undefined {
   const [name, value] = (command.action ?? '').split(':');
   const pen = state.pen;
@@ -538,6 +547,8 @@ function pressedOf(
       return state.library;
     case 'toggleLists':
       return state.listsShown;
+    case 'agents':
+      return state.agentsOpen;
     case 'recent':
       return state.open;
     case 'pen':
@@ -582,6 +593,8 @@ function CommandButton({
       }
       aria-pressed={pressed}
       aria-disabled={disabled ? true : undefined}
+      // The panel it opens leaves it out of the presses that close it
+      data-agents-opener={command.action === 'agents' ? '' : undefined}
       // A press on it is not outside the library, which it opens and closes itself
       onClick={disabled ? undefined : onPress}
     >

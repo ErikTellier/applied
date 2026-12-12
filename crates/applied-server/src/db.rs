@@ -116,11 +116,81 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "20270104000000_note_ink.sql",
         include_str!("../migrations/20270104000000_note_ink.sql"),
     ),
+    (
+        "20270105000000_agent_journal.sql",
+        include_str!("../migrations/20270105000000_agent_journal.sql"),
+    ),
 ];
 
 // How long a statement waits for another connection's lock, in ms: a seed of a million bricks
 // holds the write lock some seconds
 const BUSY_TIMEOUT_MS: u32 = 60_000;
+
+/// Nested
+///
+/// Usage:  a transaction that may run inside another: BEGIN on a connection outside any, a
+/// savepoint inside one (an agent's step, docs/specs/mcp.md, runs the notebook's and the notes'
+/// own writes in its transaction). Rolled back when dropped uncommitted.
+pub struct Nested<'a> {
+    connection: &'a Connection,
+    inner: bool,
+    done: bool,
+}
+
+/// nested
+///
+/// Args:    connection
+/// Returns: a transaction on it, nested in the one it is in, if one
+pub fn nested(connection: &Connection) -> Result<Nested<'_>, DbError> {
+    let inner = !connection.is_autocommit();
+    connection.execute_batch(if inner {
+        "SAVEPOINT nested"
+    } else {
+        "BEGIN DEFERRED"
+    })?;
+
+    Ok(Nested {
+        connection,
+        inner,
+        done: false,
+    })
+}
+
+impl Nested<'_> {
+    /// commit
+    ///
+    /// Returns: once its writes are kept: committed, or released into the transaction it is in
+    pub fn commit(mut self) -> Result<(), DbError> {
+        self.done = true;
+        self.connection.execute_batch(if self.inner {
+            "RELEASE nested"
+        } else {
+            "COMMIT"
+        })?;
+
+        Ok(())
+    }
+}
+
+impl std::ops::Deref for Nested<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        self.connection
+    }
+}
+
+impl Drop for Nested<'_> {
+    fn drop(&mut self) {
+        if !self.done {
+            let _ = self.connection.execute_batch(if self.inner {
+                "ROLLBACK TO nested; RELEASE nested"
+            } else {
+                "ROLLBACK"
+            });
+        }
+    }
+}
 
 /// DbError
 ///

@@ -8,7 +8,7 @@ import { useEffect, useRef, useState, type ReactElement, type ReactNode } from '
 import type { ProjectCommand, ProjectInfo } from '../api/project.js';
 import { DEFAULT_TITLE } from '@applied/contracts/title';
 import type { SaveState } from '../board/shell-store.js';
-import { ChevronIcon, LogoIcon } from './icons.js';
+import { AgentsIcon, ChevronIcon, LogoIcon } from './icons.js';
 import { BoardTitle } from './page-header.js';
 
 /** What the saving's state says. */
@@ -26,7 +26,9 @@ export const SAVE_LABELS: Record<SaveState, string> = {
  *          saving's state; ready: whether the board is shown (the name and state wait for it);
  *          onRename: saves a new name (rejects when refused), none while the board is not shown;
  *          desktop: the project's commands when the desktop app offers them (its menu then);
- *          onCommand: one picked; tabsRef: given the slot where the ribbon draws its tabs; search: the search's button
+ *          onCommand: one picked; tabsRef: given the slot where the ribbon draws its tabs; search: the search's button;
+ *          agents: whether agents are let in (docs/specs/mcp.md), a mark then that opens File ›
+ *          Agents through onAgents
  * Returns: the bar
  */
 export function TitleBar({
@@ -38,6 +40,8 @@ export function TitleBar({
   onCommand,
   tabsRef,
   search,
+  agents,
+  onAgents,
 }: {
   project: string;
   save: SaveState;
@@ -47,6 +51,8 @@ export function TitleBar({
   onCommand?: ((command: ProjectCommand, path?: string) => void) | undefined;
   tabsRef?: ((element: HTMLDivElement | null) => void) | undefined;
   search?: ReactNode;
+  agents?: 'read' | 'write' | undefined;
+  onAgents?: (() => void) | undefined;
 }): ReactElement {
   return (
     <header className="title-bar">
@@ -72,6 +78,22 @@ export function TitleBar({
       </div>
       <div ref={tabsRef} className="title-bar-tabs" />
       {ready && search}
+      {ready && agents !== undefined && (
+        <button
+          type="button"
+          className="title-bar-agents"
+          data-agents-opener=""
+          title={
+            agents === 'write'
+              ? 'Agents may read and write this notebook'
+              : 'Agents may read this notebook'
+          }
+          onClick={onAgents}
+        >
+          <AgentsIcon />
+          Agents
+        </button>
+      )}
       {/* The desktop app's update, downloaded: installed when pressed (docs/specs/releases.md) */}
       {ready && desktop?.update?.state === 'ready' && onCommand && (
         <button

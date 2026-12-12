@@ -15,6 +15,7 @@ import type { AppUpdate } from '../../api/project.js';
 import type { Tool } from '../../board/shell-store.js';
 import type { LineStyle } from '../../board/rich-edits.js';
 import {
+  AgentsIcon,
   BackIcon,
   ForwardIcon,
   BoldIcon,
@@ -114,6 +115,7 @@ export type RibbonAction =
   | 'newProject'
   | 'openProject'
   | 'saveCopy'
+  | 'agents'
   | 'recent'
   | 'back'
   | 'forward'
@@ -332,6 +334,18 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
     needs: 'desktop',
     pages: EVERY,
   }),
+  // What AI agents may do in the project (docs/specs/mcp.md): its panel opens and closes
+  action(
+    'File',
+    'Agents',
+    'agents',
+    'Agents: let AI agents read and write this notebook',
+    AgentsIcon,
+    {
+      text: 'Agents',
+      pages: EVERY,
+    },
+  ),
 
   ...TOOLS,
   action('Home', 'Media', 'library', 'Icon library (I)', IconsIcon),

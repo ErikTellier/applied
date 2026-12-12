@@ -5,7 +5,9 @@
 // window closes, each save naming the revision it was made from: one made from an older text
 // (another window saved first) is refused, and a bar over the note offers to keep this window's
 // text or take the other's. Where the note was scrolled to is kept in the browser's history
-// entry, so Back and Forward bring the note back where it was left.
+// entry, so Back and Forward bring the note back where it was left. While shown, the note reads
+// its revision every 2 s and, untouched since its last save, takes a newer text at once: an
+// agent's (docs/specs/mcp.md, Key functionality 7) or another window's.
 import type { InkTool } from '../notes/ink-view.js';
 import {
   lazy,
@@ -25,6 +27,9 @@ import { PageHeader } from './page-header.js';
 
 /** How long the text waits after the last key before it is saved, in ms. */
 export const NOTE_SAVE_WAIT_MS = 600;
+
+/** How often a note shown reads its revision, to take a newer text it has not touched, in ms. */
+export const NOTE_POLL_MS = 2000;
 
 // How long the scroll waits after it stops before it is written into the history entry: the
 // browsers limit how often an entry is replaced
@@ -168,6 +173,38 @@ export function NotePage({
       live = false;
     };
   }, [id]);
+
+  // A newer text taken while nothing typed here waits: read every 2 s while the window is seen
+  useEffect(() => {
+    if (!loaded) {
+      return undefined;
+    }
+
+    let live = true;
+    const untouched = (): boolean => !dirty.current && !sending.current && !held.current;
+    const poll = window.setInterval(() => {
+      if (document.visibilityState !== 'visible' || !untouched()) {
+        return;
+      }
+
+      readNote(id).then(
+        (note) => {
+          // Typed meanwhile: the person's text wins, and its save meets the newer one
+          if (live && untouched() && note.revision > typed.current.revision) {
+            typed.current = note;
+            setLoaded(note);
+            setGeneration((at) => at + 1);
+          }
+        },
+        () => undefined,
+      );
+    }, NOTE_POLL_MS);
+
+    return () => {
+      live = false;
+      window.clearInterval(poll);
+    };
+  }, [id, loaded]);
 
   // A save of what is typed, unless one is on its way (it saves again after, if needed)
   const save = async (keepalive = false): Promise<void> => {

@@ -439,7 +439,7 @@ pub fn create_section(connection: &Connection, body: &Value) -> Outcome {
         Ok(id) => id,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = crate::db::nested(connection)?;
 
     if let Some(id) = id
         && section_json(&transaction, id)?.is_some()
@@ -518,7 +518,7 @@ pub fn delete_section(connection: &Connection, id: i64) -> Outcome {
         return refused(409, "The last section cannot be deleted.");
     }
 
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = crate::db::nested(connection)?;
     let mut pages: Vec<Value> = Vec::new();
 
     for page in read_pages(&transaction, "section = ?1", id)? {
@@ -603,7 +603,7 @@ pub fn create_page(connection: &Connection, body: &Value) -> Outcome {
         return refused(404, "No such section.");
     }
 
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = crate::db::nested(connection)?;
 
     let id = if body.get("id").is_some() {
         match restore_page(&transaction, body, section)? {
@@ -734,7 +734,7 @@ pub fn update_page(connection: &Connection, id: i64, body: &Value) -> Outcome {
     }
 
     if let Some(title) = &title {
-        let transaction = connection.unchecked_transaction()?;
+        let transaction = crate::db::nested(connection)?;
         transaction.execute(
             "UPDATE page SET title = ?2 WHERE id = ?1",
             params![id, title],
@@ -780,7 +780,7 @@ pub fn delete_page(connection: &Connection, id: i64) -> Outcome {
         return refused(409, "The last page cannot be deleted.");
     }
 
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = crate::db::nested(connection)?;
     // Read before the row goes: a note's text is in it
     let mut value = deleted_json(&transaction, &page, &[])?;
     let children: Vec<i64> = transaction
@@ -889,7 +889,7 @@ pub fn write_order(connection: &Connection, body: &Value) -> Outcome {
         return refused(400, "pages: not every page once");
     }
 
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = crate::db::nested(connection)?;
 
     for (ord, id) in sections.iter().enumerate() {
         transaction.execute(
