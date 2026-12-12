@@ -195,3 +195,6 @@ choices as proposed.
   beside Cache, Job queue and Workers; the page arranging it again (a box nudged) changes no brick
   and no bend; set to go right by the page, the lanes run above and below. The gallery's checkout
   flow: the retry arrow goes around the diamond on the right.
+- **Bench:** `pnpm bench:quick -- -g auto-layout` (a Tree, the only graph scenario): Ctrl+Down on
+  a leaf of a Tree of 300 on 1 000 000 bricks, median 11 ms against a baseline of 18 ms. Passed;
+  the baseline is left as it is, since a Tree's placing did not change.
