@@ -26,8 +26,9 @@ import {
 import { Inspector, selectionTab } from '../ui/inspector.js';
 import { NotebookLists } from '../ui/notebook-lists.js';
 import { PageHeader } from '../ui/page-header.js';
-import type { RibbonAction, RibbonTab } from '../ui/ribbon/commands.js';
-import { CommandItems, Ribbon } from '../ui/ribbon/ribbon.js';
+import { STROKE_HIGHLIGHTER, STROKE_PEN } from '@applied/contracts/stroke';
+import type { RibbonAction, RibbonCommand, RibbonTab } from '../ui/ribbon/commands.js';
+import { CommandItems, Ribbon, ToolBar } from '../ui/ribbon/ribbon.js';
 import { TitleBar } from '../ui/title-bar.js';
 import { ZoomMenu } from '../ui/zoom-menu.js';
 import { startBoard, ZOOM_STEP, type BoardEngine } from './board-engine.js';
@@ -213,6 +214,8 @@ function Shell({
   const [listsHidden, setListsHidden] = useState(false);
   // The Page card menu open (docs/specs/notebook.md, item 4)
   const [cardMenu, setCardMenu] = useState(false);
+  // Insert's Image's file picker (docs/specs/ribbon-tools.md)
+  const imagePicker = useRef<HTMLInputElement>(null);
   // What the desktop app offers of the project (docs/specs/notebook.md, step 4)
   const [project, setProject] = useState<ProjectInfo | undefined>(undefined);
   const { loadProject, sendCommand } = dependencies;
@@ -260,7 +263,8 @@ function Shell({
   if (seen !== contextual) {
     setSeen(contextual);
 
-    if (contextual !== undefined) {
+    // The pen chosen from Draw keeps Draw shown, its buttons the pen's own (ribbon-tools.md)
+    if (contextual !== undefined && !(contextual === 'Pen' && !onSelection && tab === 'Draw')) {
       setOnSelection(true);
     }
   }
@@ -310,12 +314,75 @@ function Shell({
     setCardMenu(false);
     engine?.focus();
   }, [engine]);
-  const run = (action: RibbonAction): void => {
+  // A Draw button: the Pen tool on, then its next line's colour, kind or width set
+  const setPen = (property: 'color' | 'strokeKind' | 'strokeWidth', value: number): void => {
+    if (!engine) {
+      return;
+    }
+
+    if (engine.shell.get().tool !== 'pencil') {
+      engine.closeLibrary();
+      engine.setTool('pencil');
+    }
+
+    engine.edit(property, value);
+  };
+  const run = (action: RibbonAction, button?: RibbonCommand): void => {
     if (!engine || !shell) {
       return;
     }
 
-    switch (action) {
+    // The action's name, and its value after a colon for those that carry one
+    const [name = '', value = ''] = action.split(':');
+
+    switch (name) {
+      case 'color':
+        engine.edit('color', Number(value));
+        break;
+      case 'style':
+        engine.edit(
+          `line${value.charAt(0).toUpperCase()}${value.slice(1)}` as Parameters<
+            BoardEngine['edit']
+          >[0],
+          true,
+        );
+        break;
+      case 'pen':
+        setPen('strokeKind', STROKE_PEN);
+        setPen('color', Number(value));
+        break;
+      case 'highlighter':
+        setPen('strokeKind', STROKE_HIGHLIGHTER);
+        setPen('color', Number(value));
+        break;
+      case 'width':
+        setPen('strokeWidth', Number(value));
+        break;
+      case 'cut':
+      case 'copy': {
+        const text = action === 'cut' ? engine.cut() : engine.copy();
+
+        if (text !== undefined) {
+          void navigator.clipboard.writeText(text).catch(() => undefined);
+        }
+
+        break;
+      }
+      case 'duplicate':
+        engine.duplicate();
+        break;
+      case 'image':
+        imagePicker.current?.click();
+        return;
+      case 'recent':
+        if (button?.path !== undefined) {
+          command('recent', button.path);
+        }
+
+        return;
+      case 'toggleLists':
+        setListsHidden(!listsHidden);
+        break;
       case 'undo':
         engine.undo();
         break;
@@ -370,6 +437,24 @@ function Shell({
 
   return (
     <main className={hidden ? 'board-page board-page-bare' : 'board-page'}>
+      {/* Insert's Image: the file picker it opens, its pictures placed at the view's centre */}
+      <input
+        ref={imagePicker}
+        type="file"
+        accept="image/*"
+        multiple
+        hidden
+        aria-label="Image file"
+        onChange={(event) => {
+          const files = [...(event.target.files ?? [])];
+          event.target.value = '';
+
+          if (engine && files.length > 0) {
+            engine.addImages(files);
+            engine.focus();
+          }
+        }}
+      />
       {!hidden && (
         <TitleBar
           project={shell?.title ?? ''}
@@ -378,6 +463,20 @@ function Shell({
           onRename={engine?.rename}
           desktop={project}
           onCommand={command}
+          nav={
+            engine &&
+            shell && {
+              listsShown: !listsHidden,
+              onToggleLists: () => {
+                setListsHidden(!listsHidden);
+                engine.focus();
+              },
+              canBack: shell.canBack,
+              onBack: engine.notebook.back,
+              canForward: shell.canForward,
+              onForward: engine.notebook.forward,
+            }
+          }
           search={
             engine &&
             shell && (
@@ -409,6 +508,19 @@ function Shell({
           onCollapse={() => {
             setCollapsed(!collapsed);
           }}
+          tools={
+            engine &&
+            shell && (
+              <ToolBar
+                tool={shell.tool}
+                onTool={(tool) => {
+                  engine.closeLibrary();
+                  engine.setTool(tool);
+                  engine.focus();
+                }}
+              />
+            )
+          }
         >
           {engine && shell && active === 'context' && inspector && (
             <Inspector
@@ -461,15 +573,17 @@ function Shell({
           {engine && shell && active !== 'context' && (
             <CommandItems
               tab={active}
-              tool={shell.tool}
               library={shell.library !== 'closed'}
               hasSelection={shell.hasSelection}
               desktop={project?.desktop ?? false}
-              onTool={(tool) => {
-                engine.closeLibrary();
-                engine.setTool(tool);
-                engine.focus();
+              recent={project?.recent ?? []}
+              pen={{
+                on: shell.tool === 'pencil',
+                color: engine.pencil.settings.color,
+                width: engine.pencil.settings.width,
+                highlighter: engine.pencil.settings.kind === STROKE_HIGHLIGHTER,
               }}
+              listsShown={!listsHidden}
               onAction={run}
             />
           )}
@@ -499,13 +613,6 @@ function Shell({
                 const renamed = engine.notebook.renamePage(shell.page, title);
                 engine.focus();
                 return renamed;
-              }}
-              canBack={shell.canBack}
-              onBack={engine.notebook.back}
-              listsHidden={listsHidden}
-              onToggleLists={() => {
-                setListsHidden(!listsHidden);
-                engine.focus();
               }}
             />
           )}

@@ -208,7 +208,11 @@ test('deletes a page and a section, and gives them back with Ctrl+Z', async ({ p
 
 test('goes Back to the page left, where its view was, and Forward again', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('button', { name: 'Back' })).toBeHidden();
+  // Back and Forward in the title bar, leading nowhere yet (ribbon-tools.md)
+  const back = page.getByRole('button', { name: 'Back (Alt+Left)' });
+  const forward = page.getByRole('button', { name: 'Forward (Alt+Right)' });
+  await expect(back).toBeDisabled();
+  await expect(forward).toBeDisabled();
   const zoom = page.getByRole('button', { name: /^Zoom \d+%, menu$/ });
 
   // The first page zoomed to 200 %, then a page added
@@ -224,7 +228,8 @@ test('goes Back to the page left, where its view was, and Forward again', async 
   const added = page.url();
 
   // Back, its button: the first page, its view as left
-  await page.getByRole('button', { name: 'Back' }).click();
+  await expect(back).toBeEnabled();
+  await back.click();
   await expect(page).not.toHaveURL(added);
   await expect(pagesList(page).getByRole('listitem').first()).toHaveAttribute(
     'aria-current',
@@ -232,7 +237,13 @@ test('goes Back to the page left, where its view was, and Forward again', async 
   );
   await expect(zoom).toHaveAttribute('aria-label', zoomed ?? '');
 
-  // Alt+Right, then Alt+Left, then the browser's Forward and Back
+  // Forward, its button, then Alt+Left, Alt+Right and Alt+Left, then the browser's Forward and Back
+  await expect(forward).toBeEnabled();
+  await forward.click();
+  await expect(page).toHaveURL(added);
+  await expect(forward).toBeDisabled();
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(page).not.toHaveURL(added);
   await page.keyboard.press('Alt+ArrowRight');
   await expect(page).toHaveURL(added);
   await page.keyboard.press('Alt+ArrowLeft');

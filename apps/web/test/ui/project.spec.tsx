@@ -94,11 +94,9 @@ describe('the File tab', () => {
     render(
       <CommandItems
         tab="File"
-        tool="select"
         library={false}
         hasSelection={false}
         desktop={desktop}
-        onTool={vi.fn()}
         onAction={onAction}
       />,
     );
@@ -111,7 +109,11 @@ describe('the File tab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New project' }));
     fireEvent.click(screen.getByRole('button', { name: 'Open project' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save a copy' }));
-    expect(onAction.mock.calls).toEqual([['newProject'], ['openProject'], ['saveCopy']]);
+    expect(onAction.mock.calls.map(([action]) => action as string)).toEqual([
+      'newProject',
+      'openProject',
+      'saveCopy',
+    ]);
   });
 
   it('shows them disabled in a browser, saying where they run', () => {

@@ -133,6 +133,18 @@ test('shows the title bar, the ribbon, the lists and the zoom where the design p
     'aria-disabled',
     'true',
   );
+  // The tools in their own bar, left of the tab's line, never wrapped (ribbon-tools.md)
+  const tools = await page.getByRole('toolbar', { name: 'Tools' }).boundingBox();
+  const lineBox = await line.boundingBox();
+  expect((tools?.x ?? 0) + (tools?.width ?? 0)).toBeLessThan(lineBox?.x ?? 0);
+  expect(tools?.height).toBe(44);
+
+  // The lists hidden and shown again from the title bar's button
+  const lists = page.getByRole('button', { name: 'Hide the lists (Ctrl+Shift+H)' });
+  await expect(lists).toHaveAttribute('aria-pressed', 'true');
+  await lists.click();
+  await expect(page.getByRole('list', { name: 'Sections' })).toBeHidden();
+  await page.getByRole('button', { name: 'Show the lists (Ctrl+Shift+H)' }).click();
 
   // The lists: the one section and its one page, current; the page's title over the board
   await expect(page.getByRole('list', { name: 'Sections' }).getByRole('listitem')).toHaveText([

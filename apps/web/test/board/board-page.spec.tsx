@@ -108,6 +108,7 @@ function fakeEngine(): BoardEngine {
       notebook: NOTEBOOK,
       page: 1,
       canBack: false,
+      canForward: false,
     }),
     inspector: new InspectorStore(),
     history: new History(editor),
@@ -136,6 +137,7 @@ function fakeEngine(): BoardEngine {
     copy: vi.fn(),
     cut: vi.fn(),
     paste: vi.fn(),
+    addImages: vi.fn(),
     originalProportions: vi.fn(),
     openLibrary: vi.fn(),
     closeLibrary: vi.fn(),
@@ -382,27 +384,37 @@ describe('BoardPage, the shell (notebook.md, step 1)', () => {
     expect(engine.notebook.deletePage).toHaveBeenCalledWith(2);
   });
 
-  it('shows Back while it leads somewhere; Alt+Left, Alt+Right, Ctrl+Alt+N and Ctrl+Shift+H', async () => {
+  it('has Back, Forward and the lists in the title bar; Alt+Left, Alt+Right, Ctrl+Alt+N and Ctrl+Shift+H', async () => {
     const engine = await shown();
+    const back = screen.getByRole('button', { name: 'Back (Alt+Left)' });
+    const forward = screen.getByRole('button', { name: 'Forward (Alt+Right)' });
 
-    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+    expect((back as HTMLButtonElement).disabled).toBe(true);
+    expect((forward as HTMLButtonElement).disabled).toBe(true);
     act(() => {
-      engine.shell.set({ canBack: true });
+      engine.shell.set({ canBack: true, canForward: true });
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    await waitFor(() => {
+      expect((back as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.click(back);
     expect(engine.notebook.back).toHaveBeenCalledOnce();
+    fireEvent.click(forward);
+    expect(engine.notebook.forward).toHaveBeenCalledOnce();
 
     fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
     expect(engine.notebook.back).toHaveBeenCalledTimes(2);
     fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true });
-    expect(engine.notebook.forward).toHaveBeenCalledOnce();
+    expect(engine.notebook.forward).toHaveBeenCalledTimes(2);
     fireEvent.keyDown(window, { key: 'n', code: 'KeyN', ctrlKey: true, altKey: true });
     expect(engine.notebook.addPage).toHaveBeenCalledWith(1, 1);
 
     fireEvent.keyDown(window, { key: 'H', code: 'KeyH', ctrlKey: true, shiftKey: true });
     expect(screen.queryByRole('navigation', { name: 'Notebook' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Show lists' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show the lists (Ctrl+Shift+H)' }));
     expect(screen.getByRole('navigation', { name: 'Notebook' })).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Hide the lists (Ctrl+Shift+H)' }));
+    expect(screen.queryByRole('navigation', { name: 'Notebook' })).toBeNull();
   });
 
   it('chooses a tool through the engine, giving the keyboard back to the board', async () => {
@@ -425,7 +437,8 @@ describe('BoardPage, the shell (notebook.md, step 1)', () => {
     expect(engine.undo).toHaveBeenCalledOnce();
 
     fireEvent.click(screen.getByRole('tab', { name: 'View' }));
-    expect(screen.queryByRole('button', { name: 'Rectangle (R)' })).toBeNull();
+    // The tool bar stays on every tab (ribbon-tools.md)
+    expect(screen.getByRole('button', { name: 'Rectangle (R)' })).toBeDefined();
     const selection = screen.getByRole('button', { name: 'Zoom to selection (Shift+2)' });
     expect(selection.getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(selection);
@@ -438,6 +451,38 @@ describe('BoardPage, the shell (notebook.md, step 1)', () => {
     expect(screen.getByRole('tab', { name: 'View' })).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: 'Show the ribbon (Ctrl+F1)' }));
     expect(screen.getByRole('tabpanel', { name: 'View' })).toBeDefined();
+  });
+
+  it("applies Home's colour and text styles to the selection, disabled without one", async () => {
+    const engine = await shown();
+    const blue = screen.getByRole('button', { name: 'Blue' });
+
+    expect(blue.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(blue);
+    expect(engine.edit).not.toHaveBeenCalled();
+
+    act(() => {
+      engine.shell.set({ hasSelection: true });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Blue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Bold' }));
+    expect(vi.mocked(engine.edit).mock.calls).toEqual([
+      ['color', 2],
+      ['lineBold', true],
+    ]);
+  });
+
+  it('sets the pen from Draw, the Pen tool on and Draw kept shown', async () => {
+    const engine = await shown();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Draw' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Red pen' }));
+    expect(engine.setTool).toHaveBeenCalledWith('pencil');
+    expect(vi.mocked(engine.edit).mock.calls).toEqual([
+      ['strokeKind', 0],
+      ['color', 6],
+    ]);
+    expect(screen.getByRole('tab', { name: 'Draw' }).getAttribute('aria-selected')).toBe('true');
   });
 
   it('zooms through the menu, the percent shown following (zoom-menu.md)', async () => {

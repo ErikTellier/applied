@@ -1,8 +1,9 @@
-// The ribbon (docs/specs/notebook.md, Key functionality 6 and 7): text tabs, the fixed ones then
-// the selection's in violet, over one line of buttons in a white rounded bar. The line holds the
-// active tab's items; those that do not fit the window's width wrap out of sight and "…" shows
-// them, the bar growing under the line. The chevron at the far right hides the line, the tabs
-// staying, as Ctrl+F1 does.
+// The ribbon (docs/specs/notebook.md, Key functionality 6 and 7; docs/specs/ribbon-tools.md):
+// text tabs, the fixed ones then the selection's in violet, over a line of two white rounded
+// bars. The tool bar, at the left, is the same on every tab and never wraps; the command bar
+// beside it holds the active tab's items, and those that do not fit the window's width wrap out
+// of sight, "…" showing them, the bar growing under the line. The chevron at the far right hides
+// the line, the tabs staying, as Ctrl+F1 does.
 import {
   useLayoutEffect,
   useRef,
@@ -16,7 +17,10 @@ import { LIBRARY_TOGGLE } from '../icon-library.js';
 import { ChevronIcon, MoreIcon } from '../icons.js';
 import {
   commandsOf,
+  groupsOf,
+  recentCommands,
   RIBBON_TABS,
+  TOOLS,
   type RibbonAction,
   type RibbonCommand,
   type RibbonTab,
@@ -63,6 +67,7 @@ function itemsOf(element: Element, into: HTMLElement[] = []): HTMLElement[] {
  *   - contextual: the selection's tab's name, none without a selection
  *   - onTab:      a tab pressed
  *   - collapsed:  whether the line is hidden; onCollapse: the chevron pressed
+ *   - tools:      the tool bar, at the line's left
  *   - children:   the active tab's items
  *
  * Returns: the tabs and the line
@@ -73,6 +78,7 @@ export function Ribbon({
   onTab,
   collapsed,
   onCollapse,
+  tools,
   children,
 }: {
   active: RibbonTab | 'context';
@@ -80,6 +86,7 @@ export function Ribbon({
   onTab: (tab: RibbonTab | 'context') => void;
   collapsed: boolean;
   onCollapse: () => void;
+  tools?: ReactNode;
   children: ReactNode;
 }): ReactElement {
   const line = useRef<HTMLDivElement>(null);
@@ -168,27 +175,30 @@ export function Ribbon({
         ))}
       </div>
       {!collapsed && (
-        <div
-          ref={line}
-          role="tabpanel"
-          aria-label={active === 'context' ? contextual : active}
-          className={expanded ? 'ribbon-line ribbon-line-expanded' : 'ribbon-line'}
-        >
-          <div className="ribbon-items">{children}</div>
-          {wrapped && (
-            <button
-              type="button"
-              className="ribbon-button ribbon-more"
-              aria-label="More commands"
-              title="More commands"
-              aria-expanded={expanded}
-              onClick={() => {
-                setExpanded(!expanded);
-              }}
-            >
-              <MoreIcon />
-            </button>
-          )}
+        <div className="ribbon-row">
+          {tools}
+          <div
+            ref={line}
+            role="tabpanel"
+            aria-label={active === 'context' ? contextual : active}
+            className={expanded ? 'ribbon-line ribbon-line-expanded' : 'ribbon-line'}
+          >
+            <div className="ribbon-items">{children}</div>
+            {wrapped && (
+              <button
+                type="button"
+                className="ribbon-button ribbon-more"
+                aria-label="More commands"
+                title="More commands"
+                aria-expanded={expanded}
+                onClick={() => {
+                  setExpanded(!expanded);
+                }}
+              >
+                <MoreIcon />
+              </button>
+            )}
+          </div>
         </div>
       )}
       <button
@@ -206,71 +216,158 @@ export function Ribbon({
 }
 
 /**
- * CommandItems
+ * PenState
  *
- * Args:
- *   - tab:          the fixed tab whose buttons to draw
- *   - tool:         the active tool, its button pressed
- *   - library:      whether the icon library is open, its button pressed
- *   - hasSelection: whether something is selected (the buttons that need one disabled otherwise)
- *   - desktop:      whether the desktop app is there (the project's buttons disabled otherwise)
- *   - onTool:       a tool's button pressed; onAction: another's
- *
- * Returns: the tab's buttons, a divider between two groups
+ * Usage:  what Draw's buttons show pressed: whether the Pen tool is on, and its next line's
+ * colour's index, width's index and kind (docs/specs/pencil.md).
  */
-export function CommandItems({
-  tab,
+export interface PenState {
+  on: boolean;
+  color: number;
+  width: number;
+  highlighter: boolean;
+}
+
+/**
+ * ToolBar
+ *
+ * Args:    tool: the active tool, its button pressed; onTool: a tool's button pressed
+ * Returns: the tool bar: the tools in their three groups, the same on every tab
+ */
+export function ToolBar({
   tool,
-  library,
-  hasSelection,
-  desktop = false,
   onTool,
-  onAction,
 }: {
-  tab: RibbonTab;
   tool: Tool;
-  library: boolean;
-  hasSelection: boolean;
-  desktop?: boolean;
   onTool: (tool: Tool) => void;
-  onAction: (action: RibbonAction) => void;
 }): ReactElement {
   return (
-    <>
-      {commandsOf(tab).map((group, index) => (
+    <div className="ribbon-tools" role="toolbar" aria-label="Tools">
+      {groupsOf(TOOLS).map((group, index) => (
         <div key={group[0]?.group} className="ribbon-group">
           {index > 0 && <div aria-hidden="true" className="ribbon-divider" />}
           {group.map((command) => (
             <CommandButton
               key={command.id}
               command={command}
-              pressed={
-                command.tool !== undefined
-                  ? command.tool === tool
-                  : command.action === 'library'
-                    ? library
-                    : undefined
-              }
-              disabled={
-                (command.needs === 'selection' && !hasSelection) ||
-                (command.needs === 'desktop' && !desktop)
-              }
+              pressed={command.tool === tool}
+              disabled={false}
               onPress={() => {
                 if (command.tool !== undefined) {
                   onTool(command.tool);
-                } else if (command.action !== undefined) {
-                  onAction(command.action);
                 }
               }}
             />
           ))}
         </div>
       ))}
+    </div>
+  );
+}
+
+/**
+ * CommandItems
+ *
+ * Args:
+ *   - tab:          the fixed tab whose buttons to draw
+ *   - library:      whether the icon library is open, its button pressed
+ *   - hasSelection: whether something is selected (the buttons that need one disabled otherwise)
+ *   - desktop:      whether the desktop app is there (the project's buttons disabled otherwise)
+ *   - recent:       the desktop app's recent projects, File's Recent group (the open one marked)
+ *   - pen:          the pen's state, Draw's buttons pressed by it
+ *   - listsShown:   whether the notebook's lists show, View's Lists pressed then
+ *   - onAction:     a button pressed: its action, and the button (a recent project's file)
+ *
+ * Returns: the tab's buttons, a divider between two groups
+ */
+export function CommandItems({
+  tab,
+  library,
+  hasSelection,
+  desktop = false,
+  recent = [],
+  pen,
+  listsShown = true,
+  onAction,
+}: {
+  tab: RibbonTab;
+  library: boolean;
+  hasSelection: boolean;
+  desktop?: boolean;
+  recent?: readonly { path: string; name: string; open?: boolean }[];
+  pen?: PenState;
+  listsShown?: boolean;
+  onAction: (action: RibbonAction, command: RibbonCommand) => void;
+}): ReactElement {
+  const groups = commandsOf(tab);
+
+  if (tab === 'File' && desktop && recent.length > 0) {
+    groups.push(recentCommands(recent));
+  }
+
+  const openPath = recent.find((project) => project.open === true)?.path;
+
+  return (
+    <>
+      {groups.map((group, index) => (
+        <div key={group[0]?.group} className="ribbon-group" aria-label={group[0]?.group}>
+          {index > 0 && <div aria-hidden="true" className="ribbon-divider" />}
+          {group.map((command) => {
+            const open = command.path !== undefined && command.path === openPath;
+
+            return (
+              <CommandButton
+                key={command.id}
+                command={command}
+                pressed={pressedOf(command, { library, pen, listsShown, open })}
+                disabled={
+                  open ||
+                  (command.needs === 'selection' && !hasSelection) ||
+                  (command.needs === 'desktop' && !desktop)
+                }
+                onPress={() => {
+                  if (command.action !== undefined) {
+                    onAction(command.action, command);
+                  }
+                }}
+              />
+            );
+          })}
+        </div>
+      ))}
     </>
   );
 }
 
-// One button of a fixed tab: its icon, a word for some, pressed for the active tool
+// Whether a fixed tab's button shows pressed: the library open, the pen's colour, kind and width,
+// the lists shown, the project open; undefined for a button that is never pressed
+function pressedOf(
+  command: RibbonCommand,
+  state: { library: boolean; pen: PenState | undefined; listsShown: boolean; open: boolean },
+): boolean | undefined {
+  const [name, value] = (command.action ?? '').split(':');
+  const pen = state.pen;
+
+  switch (name ?? '') {
+    case 'library':
+      return state.library;
+    case 'toggleLists':
+      return state.listsShown;
+    case 'recent':
+      return state.open;
+    case 'pen':
+      return pen !== undefined && pen.on && !pen.highlighter && pen.color === Number(value);
+    case 'highlighter':
+      return pen !== undefined && pen.on && pen.highlighter && pen.color === Number(value);
+    case 'width':
+      return pen !== undefined && pen.on && pen.width === Number(value);
+    default:
+      return undefined;
+  }
+}
+
+// One button of the tool bar or of a fixed tab: its icon, a word for some, pressed for the active
+// tool or the state it sets
 function CommandButton({
   command,
   pressed,
@@ -290,11 +387,13 @@ function CommandButton({
       className={command.text === undefined ? 'ribbon-button' : 'ribbon-button ribbon-labelled'}
       aria-label={command.label}
       title={
-        disabled
-          ? command.needs === 'desktop'
-            ? `${command.label}: in the desktop app`
-            : `${command.label}: select something first`
-          : command.label
+        disabled && command.action === 'recent'
+          ? `${command.label}: open now`
+          : disabled
+            ? command.needs === 'desktop'
+              ? `${command.label}: in the desktop app`
+              : `${command.label}: select something first`
+            : command.label
       }
       aria-pressed={pressed}
       aria-disabled={disabled ? true : undefined}

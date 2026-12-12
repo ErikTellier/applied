@@ -1,12 +1,12 @@
-// The title bar (docs/specs/notebook.md, Key functionality 6): the app's mark and the project's
-// name at the left, renamed in place, with its menu in the desktop app (New, Open, Save a copy,
+// The title bar (docs/specs/notebook.md, Key functionality 6; docs/specs/ribbon-tools.md): at
+// its left the lists' button, Back and Forward, then the app's mark and the project's name, renamed in place, with its menu in the desktop app (New, Open, Save a copy,
 // the recent projects, the one open marked, the others each taken off the list by its ×); the search in the middle; the saving's state at the right. A quiet grey
 // strip over the ribbon.
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import type { ProjectCommand, ProjectInfo } from '../api/project.js';
 import { DEFAULT_TITLE } from '@applied/contracts/title';
 import type { SaveState } from '../board/shell-store.js';
-import { ChevronIcon, LogoIcon } from './icons.js';
+import { BackIcon, ChevronIcon, ForwardIcon, ListsIcon, LogoIcon } from './icons.js';
 import { BoardTitle } from './page-header.js';
 
 /** What the saving's state says. */
@@ -24,7 +24,8 @@ export const SAVE_LABELS: Record<SaveState, string> = {
  *          saving's state; ready: whether the board is shown (the name and state wait for it);
  *          onRename: saves a new name (rejects when refused), none while the board is not shown;
  *          desktop: the project's commands when the desktop app offers them (its menu then);
- *          onCommand: one picked; search: the search box, in the middle
+ *          onCommand: one picked; nav: the lists' button, Back and Forward, once a page is shown;
+ *          search: the search box, in the middle
  * Returns: the bar
  */
 export function TitleBar({
@@ -34,6 +35,7 @@ export function TitleBar({
   onRename,
   desktop,
   onCommand,
+  nav,
   search,
 }: {
   project: string;
@@ -42,11 +44,13 @@ export function TitleBar({
   onRename?: ((name: string) => Promise<void>) | undefined;
   desktop?: ProjectInfo | undefined;
   onCommand?: ((command: ProjectCommand, path?: string) => void) | undefined;
+  nav?: TitleNav | undefined;
   search?: ReactNode;
 }): ReactElement {
   return (
     <header className="title-bar">
       <div className="title-bar-app">
+        {nav && <NavButtons nav={nav} />}
         <span className="title-bar-logo" aria-hidden="true">
           <LogoIcon />
         </span>
@@ -76,6 +80,62 @@ export function TitleBar({
         </p>
       )}
     </header>
+  );
+}
+
+/**
+ * TitleNav
+ *
+ * Usage:  the title bar's navigation: whether the lists show and their toggle, and whether Back
+ *         and Forward lead somewhere, and going there.
+ */
+export interface TitleNav {
+  listsShown: boolean;
+  onToggleLists: () => void;
+  canBack: boolean;
+  onBack: () => void;
+  canForward: boolean;
+  onForward: () => void;
+}
+
+// The lists' button, pressed while they show, then Back and Forward, disabled when they lead
+// nowhere (docs/specs/ribbon-tools.md, item 4)
+function NavButtons({ nav }: { nav: TitleNav }): ReactElement {
+  const lists = nav.listsShown ? 'Hide the lists (Ctrl+Shift+H)' : 'Show the lists (Ctrl+Shift+H)';
+
+  return (
+    <div className="title-bar-nav" role="group" aria-label="Navigation">
+      <button
+        type="button"
+        className="title-bar-button"
+        aria-label={lists}
+        title={lists}
+        aria-pressed={nav.listsShown}
+        onClick={nav.onToggleLists}
+      >
+        <ListsIcon />
+      </button>
+      <button
+        type="button"
+        className="title-bar-button"
+        aria-label="Back (Alt+Left)"
+        title="Back (Alt+Left)"
+        disabled={!nav.canBack}
+        onClick={nav.onBack}
+      >
+        <BackIcon />
+      </button>
+      <button
+        type="button"
+        className="title-bar-button"
+        aria-label="Forward (Alt+Right)"
+        title="Forward (Alt+Right)"
+        disabled={!nav.canForward}
+        onClick={nav.onForward}
+      >
+        <ForwardIcon />
+      </button>
+    </div>
   );
 }
 

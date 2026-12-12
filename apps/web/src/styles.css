@@ -64,6 +64,51 @@ body {
   min-width: 0;
 }
 
+/* The lists' button, Back and Forward, at the title bar's left (docs/specs/ribbon-tools.md) */
+.title-bar-nav {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  margin-right: 4px;
+}
+
+.title-bar-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.title-bar-button svg {
+  width: 18px;
+  height: 18px;
+}
+
+.title-bar-button:hover:not(:disabled) {
+  background: var(--color-line);
+}
+
+.title-bar-button[aria-pressed='true'] {
+  color: var(--color-accent);
+}
+
+.title-bar-button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.title-bar-button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
 .title-bar-logo {
   display: flex;
   align-items: center;
@@ -165,10 +210,33 @@ input.title-bar-name {
   background: var(--color-context);
 }
 
-.ribbon-line {
+/* The line: the tool bar, then the command bar taking the rest (docs/specs/ribbon-tools.md) */
+.ribbon-row {
   display: flex;
+  gap: 8px;
   align-items: flex-start;
   margin-top: 2px;
+}
+
+/* The tools, the same on every tab: a bar of their own that never wraps */
+.ribbon-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 44px;
+  padding: 0 6px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 8%),
+    0 0 0 1px rgb(0 0 0 / 4%);
+}
+
+.ribbon-line {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  min-width: 0;
   padding: 0 6px;
   border-radius: var(--radius-md);
   background: var(--color-surface);
@@ -573,51 +641,6 @@ input.title-bar-name {
   margin: -4px 0 0;
   font-size: var(--text-sm);
   color: var(--color-muted);
-}
-
-/* The page's buttons at its top right: the lists hidden or shown, Back */
-.page-buttons {
-  position: absolute;
-  top: 18px;
-  right: 18px;
-  display: flex;
-  gap: 6px;
-}
-
-.page-button {
-  display: flex;
-  gap: 4px;
-  align-items: center;
-  height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface);
-  font: inherit;
-  font-size: var(--text-sm);
-  color: var(--color-text);
-  cursor: pointer;
-}
-
-.page-button:hover {
-  border-color: var(--color-line-strong);
-}
-
-.page-button:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 1px;
-}
-
-.page-back-icon {
-  display: flex;
-  width: 14px;
-  height: 14px;
-  transform: rotate(90deg);
-}
-
-.page-back-icon svg {
-  width: 14px;
-  height: 14px;
 }
 
 /* The buttons: the design's font, a visible focus ring, the work to come shown and inert */

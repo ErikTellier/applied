@@ -302,3 +302,109 @@ export const SearchIcon = (): ReactElement => (
     <path d="M12.5 12.5l4.5 4.5" />
   </Icon>
 );
+
+// The ribbon's commands (docs/specs/ribbon-tools.md): the clipboard, the texts' styles, a
+// picture, the pen's widths, the lists and the history
+
+export const CutIcon = (): ReactElement => (
+  <Icon>
+    <circle cx="6" cy="14.5" r="2.5" />
+    <circle cx="14" cy="14.5" r="2.5" />
+    <path d="M7.5 12.5L14 3.5M12.5 12.5L6 3.5" />
+  </Icon>
+);
+
+export const CopyIcon = (): ReactElement => (
+  <Icon>
+    <rect x="7" y="7" width="9.5" height="9.5" rx="1.5" />
+    <path d="M13 4.5V4a1 1 0 0 0-1-1H4.5a1 1 0 0 0-1 1v7.5a1 1 0 0 0 1 1H5" />
+  </Icon>
+);
+
+export const TitleIcon = (): ReactElement => (
+  <Icon>
+    <path d="M4 5h8M8 5v11M13 10h4M15 10v6" />
+  </Icon>
+);
+
+export const BoldIcon = (): ReactElement => (
+  <Icon width={1.8}>
+    <path d="M6 4h5a3 3 0 0 1 0 6H6zM6 10h6a3 3 0 0 1 0 6H6z" />
+  </Icon>
+);
+
+export const ItalicIcon = (): ReactElement => (
+  <Icon>
+    <path d="M9 4h6M5 16h6M12 4l-4 12" />
+  </Icon>
+);
+
+export const BulletsIcon = (): ReactElement => (
+  <Icon>
+    <path d="M8 5.5h9M8 10h9M8 14.5h9" />
+    <circle cx="4" cy="5.5" r=".6" fill="currentColor" />
+    <circle cx="4" cy="10" r=".6" fill="currentColor" />
+    <circle cx="4" cy="14.5" r=".6" fill="currentColor" />
+  </Icon>
+);
+
+export const ImageIcon = (): ReactElement => (
+  <Icon>
+    <rect x="3" y="4" width="14" height="12" rx="1.5" />
+    <circle cx="7.5" cy="8" r="1.3" />
+    <path d="M3 14l4-3.5 3 2.5 3-3 4 3.5" />
+  </Icon>
+);
+
+export const ListsIcon = (): ReactElement => (
+  <Icon>
+    <rect x="3" y="4" width="14" height="12" rx="1.5" />
+    <path d="M8 4v12" />
+  </Icon>
+);
+
+export const BackIcon = (): ReactElement => (
+  <Icon>
+    <path d="M12 4.5L6.5 10l5.5 5.5" />
+  </Icon>
+);
+
+export const ForwardIcon = (): ReactElement => (
+  <Icon>
+    <path d="M8 4.5l5.5 5.5L8 15.5" />
+  </Icon>
+);
+
+/**
+ * WidthIcon
+ *
+ * Args:    width: the line's thickness in the icon's units
+ * Returns: a line as thick as a pen's width, for its button
+ */
+export const WidthIcon = ({ width }: { width: number }): ReactElement => (
+  <Icon width={width}>
+    <path d="M4 10h12" />
+  </Icon>
+);
+
+/**
+ * SwatchIcon
+ *
+ * Args:    color: the swatch's colour, a CSS colour; wide: a highlighter's flat stroke
+ * Returns: a dot of the colour (a band for a highlighter), with a hairline so a pale one shows
+ */
+export const SwatchIcon = ({
+  color,
+  wide = false,
+}: {
+  color: string;
+  wide?: boolean;
+}): ReactElement => (
+  <svg aria-hidden="true" width={20} height={20} viewBox="0 0 20 20">
+    {wide ? (
+      <rect x="3" y="7" width="14" height="6" rx="2" fill={color} stroke="rgb(29 33 40 / 15%)" />
+    ) : (
+      <circle cx="10" cy="10" r="6.5" fill={color} stroke="rgb(29 33 40 / 15%)" />
+    )}
+  </svg>
+);

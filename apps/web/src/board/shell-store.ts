@@ -40,8 +40,8 @@ export type SaveState = 'saved' | 'saving' | 'offline' | 'failed';
  * board came in a form this front cannot read (an app older than its server, or the reverse);
  * library: the icon library's card, closed or open to add icons or to replace the one selected
  * (docs/specs/icon-library.md); notebook: the project's sections and pages, page: the id of
- * the page shown, canBack: whether Back leads to a page visited in this window
- * (docs/specs/notebook.md).
+ * the page shown, canBack: whether Back leads to a page visited in this window, canForward:
+ * whether Forward leads to one left by Back (docs/specs/notebook.md, docs/specs/ribbon-tools.md).
  */
 export interface ShellState {
   tool: Tool;
@@ -56,6 +56,7 @@ export interface ShellState {
   notebook: Notebook;
   page: number;
   canBack: boolean;
+  canForward: boolean;
 }
 
 /**

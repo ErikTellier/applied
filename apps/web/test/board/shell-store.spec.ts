@@ -22,6 +22,7 @@ const initial = {
   notebook: boardNotebook('My notebook'),
   page: 1,
   canBack: false,
+  canForward: false,
 };
 
 describe('ShellStore', () => {

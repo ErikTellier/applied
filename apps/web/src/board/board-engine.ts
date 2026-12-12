@@ -312,6 +312,8 @@ export interface BoardEngine {
   copy: () => string | undefined;
   cut: () => string | undefined;
   paste: (text: string) => boolean;
+  /** Pictures chosen in a file picker, placed at the view's centre as a drop places them. */
+  addImages: (files: readonly File[]) => void;
   /** The pictures selected given their file's proportions, their width kept (docs/specs/images.md). */
   originalProportions: () => void;
   /**
@@ -411,6 +413,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     notebook: board.notebook ?? boardNotebook(board.title),
     page: 0,
     canBack: false,
+    canForward: false,
   });
   // The title's revision last shown from the description, the title the API last gave, and
   // whether one is being saved (the description's title then waits for its new revision)
@@ -649,6 +652,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // How many entries of the window's history this board pushed before the one shown: Back
   // leads somewhere of the board while there are some
   let depth = historyDepth();
+  // The deepest entry pushed since the last page opened: Forward leads there while deeper than
+  // the one shown
+  let top = depth;
   shell.set({ page: page.id, canBack: depth > 0 });
   history.usePage(String(page.id));
   // The level the view is in: the page's region (pageLevel). A page's view never leaves it
@@ -755,8 +761,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     if (addressOf() !== here) {
       depth += 1;
+      // A new page opened drops the pages Forward led to, as the browser does
+      top = depth;
       window.history.pushState({ page: page.id, depth, via }, '', addressOf());
-      shell.set({ canBack: true });
+      shell.set({ canBack: true, canForward: false });
     }
   };
 
@@ -866,7 +874,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   const onPop = (event: PopStateEvent): void => {
     const params = new URLSearchParams(window.location.search);
     depth = historyDepth(event.state);
-    shell.set({ canBack: depth > 0 });
+    shell.set({ canBack: depth > 0, canForward: depth < top });
     const asked = notebook.pages.find((candidate) => candidate.id === Number(params.get('page')));
     leaving = false;
     showPage(asked ?? notebook.pages[0] ?? page);
@@ -3090,6 +3098,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
     redo: () => {
       revert('redo');
+    },
+    addImages: (files) => {
+      addFiles(files);
     },
     copy,
     cut,

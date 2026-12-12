@@ -1,62 +1,31 @@
-// The page's header (docs/specs/notebook.md, Key functionality 5 and 6): its title at the page's
-// top left, over the board, underlined as OneNote's, renamed in place, and its date. At the
-// page's top right, Back (while it leads somewhere of the notebook) and the
-// button showing the lists again once hidden.
+// The page's header (docs/specs/notebook.md, Key functionality 5): its title at the page's top
+// left, over the board, underlined as OneNote's, renamed in place, and its date. Back and the
+// lists' button moved to the title bar (docs/specs/ribbon-tools.md).
 import { useState, type KeyboardEvent, type ReactElement } from 'react';
 import { DEFAULT_PAGE_TITLE, MAX_TITLE_LENGTH } from '@applied/contracts/title';
-import { ChevronIcon } from './icons.js';
 
 /**
  * PageHeader
  *
- * Args:    title: the page's; created: when it was made, as the API gives it; onRename: saves a new one (rejects when refused); canBack, onBack:
- *          whether Back leads somewhere, and going there; listsHidden, onToggleLists: the lists
- *          hidden, and showing or hiding them
- * Returns: the header, and the page's buttons at its top right
+ * Args:    title: the page's; created: when it was made, as the API gives it; onRename: saves a
+ *          new one (rejects when refused)
+ * Returns: the header: the title and the date, nothing else (Back and the lists are in the title
+ *          bar, docs/specs/ribbon-tools.md)
  */
 export function PageHeader({
   title,
   created,
   onRename,
-  canBack,
-  onBack,
-  listsHidden,
-  onToggleLists,
 }: {
   title: string;
   created: string;
   onRename: (title: string) => Promise<void>;
-  canBack: boolean;
-  onBack: () => void;
-  listsHidden: boolean;
-  onToggleLists: () => void;
 }): ReactElement {
   return (
-    <>
-      <div className="page-header">
-        <BoardTitle title={title} onRename={onRename} />
-        {createdOn(created) !== '' && <p className="page-date">{createdOn(created)}</p>}
-      </div>
-      <div className="page-buttons">
-        <button
-          type="button"
-          className="page-button"
-          aria-pressed={listsHidden}
-          title={listsHidden ? 'Show the lists (Ctrl+Shift+H)' : 'Hide the lists (Ctrl+Shift+H)'}
-          onClick={onToggleLists}
-        >
-          {listsHidden ? 'Show lists' : 'Hide lists'}
-        </button>
-        {canBack && (
-          <button type="button" className="page-button" title="Back (Alt+Left)" onClick={onBack}>
-            <span className="page-back-icon" aria-hidden="true">
-              <ChevronIcon />
-            </span>
-            Back
-          </button>
-        )}
-      </div>
-    </>
+    <div className="page-header">
+      <BoardTitle title={title} onRename={onRename} />
+      {createdOn(created) !== '' && <p className="page-date">{createdOn(created)}</p>}
+    </div>
   );
 }
 

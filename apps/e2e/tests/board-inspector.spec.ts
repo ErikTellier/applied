@@ -121,6 +121,10 @@ test('shows the inspector only with a selection, as the ribbon’s selection tab
     await expect(tab).toHaveAttribute('aria-selected', 'true');
     expect(await tab.evaluate((element) => getComputedStyle(element).color)).toBe(VIOLET_TAB);
     await expect(page.getByRole('tabpanel', { name: 'Shape' }).locator('aside')).toHaveCount(1);
+    // The tool bar beside it, the same as on every tab (ribbon-tools.md)
+    await expect(
+      page.getByRole('toolbar', { name: 'Tools' }).getByRole('button', { name: 'Rectangle (R)' }),
+    ).toBeVisible();
     await expect(card.getByRole('heading', { level: 2 })).toHaveText('Passerelle');
     await expect(
       (await section(page, 'Fill')).getByRole('button', { name: 'Fill yellow' }),
