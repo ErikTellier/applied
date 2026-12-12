@@ -387,18 +387,19 @@ describe('BoardPage, the shell (notebook.md, step 1)', () => {
     expect(engine.notebook.deletePage).toHaveBeenCalledWith(2);
   });
 
-  it('has Back, Forward and the lists in the title bar; Alt+Left, Alt+Right, Ctrl+Alt+N and Ctrl+Shift+H', async () => {
+  it('has the lists, Back and Forward in the fixed bar; Alt+Left, Alt+Right, Ctrl+Alt+N and Ctrl+Shift+H', async () => {
     const engine = await shown();
-    const back = screen.getByRole('button', { name: 'Back (Alt+Left)' });
-    const forward = screen.getByRole('button', { name: 'Forward (Alt+Right)' });
+    const fixed = within(screen.getByRole('toolbar', { name: 'Always there' }));
+    const back = fixed.getByRole('button', { name: 'Back (Alt+Left)' });
+    const forward = fixed.getByRole('button', { name: 'Forward (Alt+Right)' });
 
-    expect((back as HTMLButtonElement).disabled).toBe(true);
-    expect((forward as HTMLButtonElement).disabled).toBe(true);
+    expect(back.getAttribute('aria-disabled')).toBe('true');
+    expect(forward.getAttribute('aria-disabled')).toBe('true');
     act(() => {
       engine.shell.set({ canBack: true, canForward: true });
     });
     await waitFor(() => {
-      expect((back as HTMLButtonElement).disabled).toBe(false);
+      expect(back.getAttribute('aria-disabled')).toBeNull();
     });
     fireEvent.click(back);
     expect(engine.notebook.back).toHaveBeenCalledOnce();
@@ -439,9 +440,17 @@ describe('BoardPage, the shell (notebook.md, step 1)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Undo (Ctrl+Z)' }));
     expect(engine.undo).toHaveBeenCalledOnce();
 
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      'File',
+      'Home',
+      'View',
+    ]);
     fireEvent.click(screen.getByRole('tab', { name: 'View' }));
-    // The tool bar stays on every tab (ribbon-tools.md)
-    expect(screen.getByRole('button', { name: 'Rectangle (R)' })).toBeDefined();
+    // The fixed bar stays on every tab, its tool button showing the tool (ribbon-unified.md)
+    expect(screen.getByRole('button', { name: 'Undo (Ctrl+Z)' })).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Tool in use: Select' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rectangle' }));
+    expect(engine.setTool).toHaveBeenCalledWith('rectangle');
     const selection = screen.getByRole('button', { name: 'Zoom to selection (Shift+2)' });
     expect(selection.getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(selection);
@@ -478,17 +487,22 @@ describe('BoardPage, the shell (notebook.md, step 1)', () => {
     ]);
   });
 
-  it('sets the pen from Draw, the Pen tool on and Draw kept shown', async () => {
+  it("shows the pens at Home's end while the Pencil is on, in place of the text", async () => {
     const engine = await shown();
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Draw' }));
+    expect(screen.queryByRole('button', { name: 'Red pen' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Title' })).toBeDefined();
+    act(() => {
+      engine.shell.set({ tool: 'pencil' });
+    });
+    expect(await screen.findByRole('button', { name: 'Red pen' })).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Title' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Red pen' }));
-    expect(engine.setTool).toHaveBeenCalledWith('pencil');
     expect(vi.mocked(engine.edit).mock.calls).toEqual([
       ['strokeKind', 0],
       ['color', 6],
     ]);
-    expect(screen.getByRole('tab', { name: 'Draw' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tab', { name: 'Home' }).getAttribute('aria-selected')).toBe('true');
   });
 
   it('zooms through the menu, the percent shown following (zoom-menu.md)', async () => {
@@ -629,6 +643,9 @@ describe('BoardPage, the shell (notebook.md, step 1)', () => {
       });
     });
 
+    act(() => {
+      engine.shell.set({ hasSelection: true });
+    });
     expect(await screen.findByRole('complementary', { name: 'Inspector' })).toBeDefined();
     // The selection's tab shown, in place of Home
     expect(screen.getByRole('tab', { name: 'Shape' }).getAttribute('aria-selected')).toBe('true');

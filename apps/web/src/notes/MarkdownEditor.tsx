@@ -61,7 +61,9 @@ import { lineKindAt, pasteLink, setLineKind, toggleTask, type LineKind } from '.
 import { closeLinkBubble, editLink, linkBubble } from './link-bubble.js';
 import { livePreview, setPageCards, type PageCard } from './live-preview.js';
 import { mathExtensions } from './math.js';
+import { PAGE_DRAG_TYPE } from '../board/notebook.js';
 import {
+  knownPages,
   linkMarkdown,
   linkQueryAt,
   matchPages,
@@ -94,6 +96,8 @@ export interface NoteActive {
 export interface NoteCommands {
   undo: () => void;
   redo: () => void;
+  /** The blocks picked, else the block at the cursor, copied under them (as Ctrl+D). */
+  duplicate: () => void;
   mark: (kind: MarkKind) => void;
   link: () => void;
   lineKind: (kind: NoteLineKind) => void;
@@ -690,6 +694,26 @@ export function MarkdownEditor({
               if (handlers.current?.dragging() === true) {
                 event.preventDefault();
                 handlers.current.dropBlock(target);
+                return true;
+              }
+              // A page of the lists: a link to it where it lands, as "[[" writes it
+              // (docs/specs/ribbon-unified.md, item 12)
+              const page = Number(event.dataTransfer?.getData(PAGE_DRAG_TYPE) ?? '');
+              if (Number.isInteger(page) && page > 0) {
+                event.preventDefault();
+                const pos =
+                  target.posAtCoords({ x: event.clientX, y: event.clientY }) ??
+                  target.state.selection.main.head;
+                const title = target.state.field(knownPages).get(page)?.title ?? '';
+                // Apart from a word it would touch
+                const before = pos > 0 ? target.state.sliceDoc(pos - 1, pos) : '';
+                const link = `${/\S/.test(before) ? ' ' : ''}${linkMarkdown(page, title)}`;
+                target.dispatch({
+                  changes: { from: pos, insert: link },
+                  selection: { anchor: pos + link.length },
+                  userEvent: 'input.drop',
+                });
+                target.focus();
                 return true;
               }
               const pictures = picturesOf(event.dataTransfer?.files ?? []);
@@ -1394,6 +1418,9 @@ function commandsOf(
     },
     redo: () => {
       run(redo);
+    },
+    duplicate: () => {
+      run((view) => duplicatePicked(view) || blockCommand(duplicateBlock)(view));
     },
     mark: (kind) => {
       const format = FORMATS.find((item) => item.id === kind);

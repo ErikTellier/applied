@@ -181,8 +181,11 @@ const SELECTION_MAX_SCALE = 4;
 // The room left around the selection by a frame drawn around it, in board units
 const FRAME_AROUND_MARGIN = 40;
 
-// The size of a card inserted by Page card (docs/specs/notebook.md, item 4): a thumbnail's
-const CARD_SIZE = { width: 320, height: 200 };
+/**
+ * The size of a page's card dropped from the lists (docs/specs/ribbon-unified.md, item 12), in
+ * board units: a thumbnail's.
+ */
+export const CARD_SIZE = { width: 320, height: 200 };
 
 // The screen the page's header (its title and date, at the top left), its buttons (top
 // right) and the zoom menu (bottom right) cover (styles.css, .page-header, .page-buttons,
@@ -368,8 +371,11 @@ export interface NotebookActions {
   deletePage: (id: number) => void;
   arrange: (order: NotebookOrder) => void;
   foldPage: (id: number, folded: boolean) => void;
-  /** Page card: a card of a page (or of a new page) at the view's centre. */
-  addCard: (id: number | 'new') => void;
+  /**
+   * A card of a page, centred on a point of the window (where a page of the lists was dropped,
+   * docs/specs/ribbon-unified.md, item 12), at the view's centre without one; selected.
+   */
+  addCard: (id: number, point?: Point) => void;
   /**
    * A search's result: its page opened, the view flown to the brick found on it, if any, and that
    * brick selected once there.
@@ -1109,8 +1115,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   const notebookActions: NotebookActions = {
     openPage,
-    addCard: (id) => {
-      addCard(id);
+    addCard: (id, point) => {
+      addCard(id, point);
     },
     find: (id, box, brick) => {
       openPage(id);
@@ -1992,57 +1998,45 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // Page card (docs/specs/notebook.md, item 4): a card of a page drawn at the view's centre,
   // titled as the page; for 'new', of a new page made under this one, undone with it. No card of
   // the page shown, nor of the first page (region 0, which is no inside)
-  const addCard = (id: number | 'new'): void => {
-    const place = (shown: NotebookPage, made: boolean): void => {
-      const ref = nextRef();
-      const x = Math.round(view.centerX - CARD_SIZE.width / 2);
-      const y = Math.round(view.centerY - CARD_SIZE.height / 2);
+  // A card of another whiteboard page, centred on a point of the window or on the view's centre:
+  // one step, selected (the page shown, and the project's first page, the board itself, have none)
+  const addCard = (id: number, point?: Point): void => {
+    const shown = notebook.pages.find((candidate) => candidate.id === id);
 
-      try {
-        history.apply([
-          {
-            op: 'create',
-            ref,
-            brick: {
-              ...newBrick({ x, y }, { x: x + 1, y: y + 1 }, true, SHAPE_FRAME),
-              x,
-              y,
-              width: CARD_SIZE.width,
-              height: CARD_SIZE.height,
-              text: shown.title,
-              inside: shown.region,
-              insideScale: 1,
-            },
-          },
-        ]);
-      } catch {
-        return;
-      }
-
-      if (made) {
-        const [undo, redo] = pageStep(shown, page.id, false);
-        history.attach({ undo, redo });
-      }
-
-      selection.selectOnly([ref]);
-      focusBoard();
-    };
-
-    if (id === 'new') {
-      const from = page.id;
-      void madePage().then((made) => {
-        if (made && page.id === from) {
-          place(made, true);
-        }
-      });
+    if (!shown || shown.region <= 0 || shown.id === page.id || shown.kind === 'note') {
       return;
     }
 
-    const shown = notebook.pages.find((candidate) => candidate.id === id);
+    const at = point
+      ? screenToBoard(view, renderer.viewport, point)
+      : { x: view.centerX, y: view.centerY };
+    const ref = nextRef();
+    const x = Math.round(at.x - CARD_SIZE.width / 2);
+    const y = Math.round(at.y - CARD_SIZE.height / 2);
 
-    if (shown && shown.region > 0 && shown.id !== page.id) {
-      place(shown, false);
+    try {
+      history.apply([
+        {
+          op: 'create',
+          ref,
+          brick: {
+            ...newBrick({ x, y }, { x: x + 1, y: y + 1 }, true, SHAPE_FRAME),
+            x,
+            y,
+            width: CARD_SIZE.width,
+            height: CARD_SIZE.height,
+            text: shown.title,
+            inside: shown.region,
+            insideScale: 1,
+          },
+        },
+      ]);
+    } catch {
+      return;
     }
+
+    selection.selectOnly([ref]);
+    focusBoard();
   };
 
   // Shift+A (docs/specs/container-layout.md, item 8): the bricks selected wrapped in a frame
@@ -3072,6 +3066,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     icon: (name, point) => {
       placeIcon(name, point);
       renderer.canvas.focus({ preventScroll: true });
+    },
+    page: (id, point) => {
+      addCard(id, point);
     },
   });
 

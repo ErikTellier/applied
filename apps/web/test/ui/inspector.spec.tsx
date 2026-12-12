@@ -48,7 +48,7 @@ const ONE: InspectorState = {
 function shown(state: ShownInspector = ONE) {
   const calls = {
     onEdit: vi.fn(),
-    onDuplicate: vi.fn(),
+    onMoveToPage: vi.fn(),
     onDelete: vi.fn(),
     onOrder: vi.fn(),
     orderable: vi.fn(() => ({ front: true, forward: true, backward: false, back: false })),
@@ -115,7 +115,7 @@ describe('Inspector', () => {
       <Inspector
         state={ONE}
         onEdit={vi.fn()}
-        onDuplicate={vi.fn()}
+        onMoveToPage={vi.fn()}
         onDelete={vi.fn()}
         onOrder={vi.fn()}
         orderable={vi.fn(() => ({ front: true, forward: true, backward: true, back: true }))}
@@ -150,7 +150,7 @@ describe('Inspector', () => {
       <Inspector
         state={{ ...ONE, shape: 2, notes: true }}
         onEdit={vi.fn()}
-        onDuplicate={vi.fn()}
+        onMoveToPage={vi.fn()}
         onDelete={vi.fn()}
         onOrder={vi.fn()}
         orderable={vi.fn(() => ({ front: true, forward: true, backward: true, back: true }))}
@@ -269,14 +269,15 @@ describe('Inspector', () => {
     expect(calls.onEdit).not.toHaveBeenCalled();
   });
 
-  it('duplicates and deletes from Arrange', () => {
+  it("moves to a new page and deletes from Arrange, Duplicate being the fixed bar's", () => {
     const calls = shown();
     const arrange = screen.getByRole('group', { name: 'Arrange' });
 
-    fireEvent.click(within(arrange).getByRole('button', { name: 'Duplicate (Ctrl+D)' }));
+    expect(within(arrange).queryByRole('button', { name: 'Duplicate (Ctrl+D)' })).toBeNull();
+    fireEvent.click(within(arrange).getByRole('button', { name: 'Move to new page (Ctrl+Alt+F)' }));
     fireEvent.click(within(arrange).getByRole('button', { name: 'Delete (Del)' }));
 
-    expect(calls.onDuplicate).toHaveBeenCalledOnce();
+    expect(calls.onMoveToPage).toHaveBeenCalledOnce();
     expect(calls.onDelete).toHaveBeenCalledOnce();
   });
 
@@ -387,7 +388,7 @@ describe('Inspector', () => {
       <Inspector
         state={{ ...ONE, strokes: true, shape: 7 }}
         onEdit={vi.fn()}
-        onDuplicate={vi.fn()}
+        onMoveToPage={vi.fn()}
         onDelete={vi.fn()}
         onOrder={vi.fn()}
         orderable={vi.fn(() => ({ front: true, forward: true, backward: true, back: true }))}
@@ -428,7 +429,7 @@ describe('Inspector of icons (docs/specs/icon-library.md)', () => {
       <Inspector
         state={ICON}
         onEdit={onEdit}
-        onDuplicate={vi.fn()}
+        onMoveToPage={vi.fn()}
         onDelete={vi.fn()}
         onOrder={vi.fn()}
         orderable={vi.fn(() => ({ front: true, forward: true, backward: true, back: true }))}
@@ -461,7 +462,7 @@ describe('Inspector of diagrams (docs/specs/portal-zoom.md, items 7 to 9)', () =
       <Inspector
         state={state}
         onEdit={vi.fn()}
-        onDuplicate={vi.fn()}
+        onMoveToPage={vi.fn()}
         onDelete={vi.fn()}
         onOrder={vi.fn()}
         orderable={vi.fn(() => ({ front: true, forward: true, backward: true, back: true }))}
@@ -472,17 +473,16 @@ describe('Inspector of diagrams (docs/specs/portal-zoom.md, items 7 to 9)', () =
     return onPortal;
   };
 
-  it('leaves Move to new page to Insert for bricks that are not a card', () => {
+  it('offers Move to new page in Arrange, and no Open page, for bricks that are not a card', () => {
     withPortal(ONE);
 
-    expect(screen.queryByRole('button', { name: /Move to new page/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /Move to new page/ })).toBeDefined();
     expect(screen.queryByRole('button', { name: /Open page/ })).toBeNull();
   });
 
   it('offers Open page for a card alone, and no Unpack', () => {
     const onPortal = withPortal({ ...ONE, shape: 5, frames: true, portal: 7 });
 
-    expect(screen.queryByRole('button', { name: /Move to new page/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Unpack/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Open page/ }));
     expect(onPortal.mock.calls).toEqual([['open']]);

@@ -6,6 +6,7 @@
 // its unit. The browser's copy, cut and paste on the board go to the engine
 // (docs/specs/copy-paste.md). Alt pressed or released during a drag moves it again
 // (docs/specs/snap-guides.md).
+import { PAGE_DRAG_TYPE } from '../../src/board/notebook.js';
 import {
   attachControls,
   wheelFactor,
@@ -38,6 +39,7 @@ function setup(hand = false) {
     files: vi.fn(() => true),
     dragging: vi.fn(),
     icon: vi.fn(),
+    page: vi.fn(),
   } satisfies ControlHandlers;
   const detach = attachControls(canvas, handlers);
   const pointer = (type: string, x: number, y: number, init: PointerEventInit = {}): void => {
@@ -209,6 +211,32 @@ describe('attachControls', () => {
     expect(key('keydown', 'Escape').defaultPrevented).toBe(true);
     expect(key('keydown', 'a').defaultPrevented).toBe(false);
     expect(handlers.key).toHaveBeenCalledTimes(2);
+  });
+
+  it('takes a page dragged from the lists, and drops its id where it lands', () => {
+    const { canvas, handlers } = setup();
+    // jsdom has no DataTransfer: the drag's data as the board reads it
+    const drag = (type: string): Event => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.assign(event, {
+        clientX: 40,
+        clientY: 30,
+        dataTransfer: {
+          types: [PAGE_DRAG_TYPE, 'text/plain'],
+          files: [],
+          items: [],
+          dropEffect: 'none',
+          getData: (kind: string) => (kind === PAGE_DRAG_TYPE ? '7' : 'Geometry'),
+        },
+      });
+      canvas.dispatchEvent(event);
+      return event;
+    };
+
+    expect(drag('dragover').defaultPrevented).toBe(true);
+    expect(drag('drop').defaultPrevented).toBe(true);
+    expect(handlers.page).toHaveBeenCalledWith(7, expect.objectContaining({}));
+    expect(handlers.files).not.toHaveBeenCalled();
   });
 
   it('stops listening once detached', () => {

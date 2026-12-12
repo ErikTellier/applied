@@ -57,14 +57,15 @@ const editor = (page: Page) => page.locator('.cm-content');
 test.beforeEach(resetNotebook);
 test.afterEach(resetNotebook);
 
-test("writes a note, saved and kept, with the text's tools and no Draw", async ({ page }) => {
+test("writes a note, saved and kept, with the text's tools in Home", async ({ page }) => {
   await page.goto('/');
   const id = await addNote(page);
 
-  // The text's tools in place of the board's; no Draw tab
-  await expect(page.getByRole('toolbar', { name: 'Text tools' })).toBeVisible();
-  await expect(page.getByRole('toolbar', { name: 'Tools', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('tab', { name: 'Draw' })).toHaveCount(0);
+  // The same three tabs and fixed bar as a whiteboard; Home holds the text's tools
+  await expect(page.getByRole('tab')).toHaveText(['File', 'Home', 'View']);
+  await expect(page.getByRole('toolbar', { name: 'Always there' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Heading 1 (Ctrl+Alt+1)' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Rectangle (R)' })).toHaveCount(0);
 
   await editor(page).click();
   await page.keyboard.type('# First law');
@@ -73,16 +74,15 @@ test("writes a note, saved and kept, with the text's tools and no Draw", async (
   await expect(page.getByText('Saved', { exact: true })).toBeVisible();
   await expect.poll(async () => (await noteOf(id)).text).toBe('# First law\nEnergy is kept.');
 
-  // Insert › Table, from the ribbon: a table written at the caret
+  // Home › Table: a table written at the caret
   await page.keyboard.press('Enter');
-  await page.getByRole('tab', { name: 'Insert' }).click();
-  await page.getByRole('button', { name: 'Table' }).click();
+  await page.getByRole('button', { name: 'Table', exact: true }).click();
   await expect.poll(async () => (await noteOf(id)).text).toContain('|');
 
   // After a reload: the same text, the same tools
   await page.reload();
   await expect(editor(page)).toContainText('Energy is kept.');
-  await expect(page.getByRole('toolbar', { name: 'Text tools' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Heading 1 (Ctrl+Alt+1)' })).toBeVisible();
 });
 
 test("shows another window's save, and takes it", async ({ page }) => {
@@ -127,7 +127,7 @@ test('opens a whiteboard from its card in a note, and comes Back to the note', a
   await expect(card).toBeVisible();
   await card.click();
   await expect(page.getByTestId('note-page')).toHaveCount(0);
-  await expect(page.getByRole('toolbar', { name: 'Tools', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Rectangle (R)' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Back (Alt+Left)' }).click();
   await expect(page.getByTestId('note-page')).toBeVisible();

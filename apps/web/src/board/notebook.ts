@@ -18,6 +18,12 @@ import { DEFAULT_SECTION_NAME } from '@applied/contracts/title';
 /** The deepest a page is indented: under a page under a page, three levels as OneNote's. */
 export const MAX_PAGE_DEPTH = 2;
 
+/**
+ * The drag's data type of a page of the lists, its id the value: dropped on a whiteboard it makes
+ * the page's card there, on a note a link to it (docs/specs/ribbon-unified.md, item 12).
+ */
+export const PAGE_DRAG_TYPE = 'application/x-applied-page';
+
 /** A page as a section lists it: the page and how deep it is indented (0 to MAX_PAGE_DEPTH). */
 export interface ListedPage {
   page: NotebookPage;

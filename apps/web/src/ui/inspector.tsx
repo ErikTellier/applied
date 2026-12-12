@@ -101,7 +101,7 @@ import {
   TitleIcon,
   DiamondIcon,
   DownloadIcon,
-  DuplicateIcon,
+  MoveToIcon,
   LockIcon,
   EllipseIcon,
   ChevronIcon,
@@ -437,7 +437,8 @@ function IconButton({
  * Args:
  *   - state:  what the bricks selected have
  *   - onEdit: called with the property pressed and its value
- *   - onDuplicate, onDelete: the actions pressed
+ *   - onMoveToPage, onDelete: the actions pressed (Duplicate is the fixed bar's,
+ *              docs/specs/ribbon-unified.md)
  *   - onOrder: a command of the Order menu chosen; orderable: which would change something,
  *              read when the menu opens
  *   - onGroup: Group or Ungroup pressed (docs/specs/groups.md)
@@ -452,7 +453,7 @@ function IconButton({
 export function Inspector({
   state,
   onEdit,
-  onDuplicate,
+  onMoveToPage,
   onDelete,
   onOrder,
   orderable,
@@ -465,7 +466,7 @@ export function Inspector({
 }: {
   state: ShownInspector;
   onEdit: (property: InspectorProperty, value: number | boolean) => void;
-  onDuplicate: () => void;
+  onMoveToPage: () => void;
   onDelete: () => void;
   onOrder: (command: StackCommand) => void;
   orderable: () => Record<StackCommand, boolean>;
@@ -549,7 +550,7 @@ export function Inspector({
           <Arrange
             state={state}
             locked={locked}
-            onDuplicate={onDuplicate}
+            onMoveToPage={onMoveToPage}
             onDelete={onDelete}
             onOrder={onOrder}
             orderable={orderable}
@@ -1217,12 +1218,13 @@ function ImagePlaces({
   );
 }
 
-// Arrange (docs/specs/selection-tab.md, item 1): Duplicate, Order, Group or Ungroup, Lock,
-// Delete, the same for every kind, drawn in the ribbon's pinned slot so it never wraps
+// Arrange (docs/specs/selection-tab.md, item 1; ribbon-unified.md, item 10): Group or Ungroup,
+// Order, Lock, Delete, Move to new page, the same for every kind, drawn in the ribbon's pinned
+// slot so it never wraps
 function Arrange({
   state,
   locked,
-  onDuplicate,
+  onMoveToPage,
   onDelete,
   onOrder,
   orderable,
@@ -1231,7 +1233,7 @@ function Arrange({
 }: {
   state: ShownInspector;
   locked: boolean;
-  onDuplicate: () => void;
+  onMoveToPage: () => void;
   onDelete: () => void;
   onOrder: (command: StackCommand) => void;
   orderable: () => Record<StackCommand, boolean>;
@@ -1264,7 +1266,6 @@ function Arrange({
           {grouping === 'group' ? 'Group' : 'Ungroup'}
         </button>
       )}
-      <IconButton label="Duplicate (Ctrl+D)" icon={<DuplicateIcon />} press={onDuplicate} />
       <button
         ref={setOrderButton}
         type="button"
@@ -1290,6 +1291,11 @@ function Arrange({
         press={onDelete}
         danger
         disabled={locked ? 'Locked: unlock it to delete it' : undefined}
+      />
+      <IconButton
+        label="Move to new page (Ctrl+Alt+F)"
+        icon={<MoveToIcon />}
+        press={onMoveToPage}
       />
       {ordering && (
         <Panel

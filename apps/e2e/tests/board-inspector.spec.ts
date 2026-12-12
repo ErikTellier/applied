@@ -121,9 +121,11 @@ test('shows the inspector only with a selection, as the ribbon’s selection tab
     await expect(tab).toHaveAttribute('aria-selected', 'true');
     expect(await tab.evaluate((element) => getComputedStyle(element).color)).toBe(VIOLET_TAB);
     await expect(page.getByRole('tabpanel', { name: 'Shape' }).locator('aside')).toHaveCount(1);
-    // The tool bar beside it, the same as on every tab (ribbon-tools.md)
+    // The fixed bar beside it, the same as on every tab (ribbon-unified.md)
     await expect(
-      page.getByRole('toolbar', { name: 'Tools' }).getByRole('button', { name: 'Rectangle (R)' }),
+      page
+        .getByRole('toolbar', { name: 'Always there' })
+        .getByRole('button', { name: 'Undo (Ctrl+Z)' }),
     ).toBeVisible();
     // Its fill open on the line, pressed without opening anything (selection-tab.md)
     await expect(card.getByRole('group', { name: 'Fill colors' })).toBeVisible();
@@ -134,7 +136,9 @@ test('shows the inspector only with a selection, as the ribbon’s selection tab
       await page.setViewportSize({ width, height: size?.height ?? 800 });
       const remove = await arrange.getByRole('button', { name: 'Delete (Del)' }).boundingBox();
       expect((remove?.x ?? width) + (remove?.width ?? 0)).toBeLessThanOrEqual(width);
-      await expect(arrange.getByRole('button', { name: 'Duplicate (Ctrl+D)' })).toBeVisible();
+      await expect(
+        arrange.getByRole('button', { name: 'Move to new page (Ctrl+Alt+F)' }),
+      ).toBeVisible();
     }
     if (size) {
       await page.setViewportSize(size);
@@ -276,7 +280,7 @@ test('duplicates two bricks with Ctrl+D then Dupliquer, the copies selected and 
     ]);
     await expect(inspector(page)).toBeVisible();
 
-    await page.getByRole('button', { name: 'Duplicate (Ctrl+D)' }).first().click();
+    await page.getByRole('button', { name: 'Duplicate (Ctrl+D)' }).click();
     expect(await selected(page)).toHaveLength(2);
     await savedChanges(page);
 

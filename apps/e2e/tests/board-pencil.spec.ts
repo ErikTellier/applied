@@ -73,7 +73,12 @@ test('draws a line with P, saved with its points, drawn again after a reload', a
     const screen = await viewAt(page, centre.x, centre.y, { texts: false });
     await page.keyboard.press('p');
     await expectTool(page, 'Pencil (P)');
-    await expect(page.getByRole('tab', { name: 'Pen' })).toHaveAttribute('aria-selected', 'true');
+    // Its pens at Home's end, no tab of its own (ribbon-unified.md, item 7)
+    await expect(page.getByRole('tab', { name: 'Home' })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('button', { name: 'Black pen' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
 
     // A level line, then a bend down
     await drawThrough(page, screen, [

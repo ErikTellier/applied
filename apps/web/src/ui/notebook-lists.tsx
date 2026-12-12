@@ -37,6 +37,7 @@ import {
   subtreeOf,
   visiblePages,
   MAX_PAGE_DEPTH,
+  PAGE_DRAG_TYPE,
 } from '../board/notebook.js';
 import { ColumnEdge, useListWidths } from './column-edge.js';
 import {
@@ -872,8 +873,10 @@ export function NotebookLists({
                   openMenu('page', entry.id, x, y);
                 }}
                 onDragStart={(event) => {
-                  event.dataTransfer.effectAllowed = 'move';
+                  // Moved within the lists, or copied out as a card or a link to the page
+                  event.dataTransfer.effectAllowed = 'copyMove';
                   event.dataTransfer.setData('text/plain', entry.title);
+                  event.dataTransfer.setData(PAGE_DRAG_TYPE, String(entry.id));
                   setDragged({ kind: 'page', id: entry.id });
                 }}
                 onDragOver={(event) => {

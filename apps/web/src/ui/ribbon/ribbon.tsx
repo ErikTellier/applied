@@ -1,7 +1,8 @@
-// The ribbon (docs/specs/notebook.md, Key functionality 6 and 7; docs/specs/ribbon-tools.md;
+// The ribbon (docs/specs/notebook.md, Key functionality 6 and 7; docs/specs/ribbon-unified.md;
 // docs/specs/selection-tab.md, revision 2): text tabs, the fixed ones then the selection's in
 // violet, drawn in the title bar's row when it keeps a slot for them, over a line of two white
-// rounded bars. The tool bar, at the left, is the same on every tab and never wraps; the command bar
+// rounded bars. The fixed bar, at the left, is the same on every page, tab and selection and never
+// wraps; the command bar
 // beside it holds the active tab's items, and those that do not fit the window's width wrap out
 // of sight, "…" showing them, the bar growing under the line. The chevron at the far right hides
 // the line, the tabs staying, as Ctrl+F1 does.
@@ -20,11 +21,12 @@ import type { Tool } from '../../board/shell-store.js';
 import { ChevronIcon, MoreIcon } from '../icons.js';
 import { TextColourMenu } from '../inspector.js';
 import { PinnedSlot } from './pinned.js';
+import { ListMenu, type MenuEntry } from '../list-menu.js';
 import {
   aboutCommands,
   commandsOf,
+  FIXED,
   groupsOf,
-  NOTE_TOOLS,
   recentCommands,
   RIBBON_TABS,
   TOOLS,
@@ -74,7 +76,7 @@ function itemsOf(element: Element, into: HTMLElement[] = []): HTMLElement[] {
  *   - contextual: the selection's tab's name, none without a selection
  *   - onTab:      a tab pressed
  *   - collapsed:  whether the line is hidden; onCollapse: the chevron pressed
- *   - tools:      the tool bar, at the line's left
+ *   - tools:      the fixed bar, at the line's left
  *   - tabsHost:   where to draw the tabs and the chevron (the title bar's slot), none while it
  *                 is not there yet; left out, they are drawn over the line
  *   - tabs:       the fixed tabs shown (those of the page's kind, docs/specs/notes.md)
@@ -122,7 +124,8 @@ export function Ribbon({
 
     const observed = new WeakSet<Element>();
     const measure = (): void => {
-      const row = element.firstElementChild;
+      // The items' row (the pinned slot before it never wraps)
+      const row = element.querySelector('.ribbon-items');
       const items = row ? itemsOf(row) : [];
       // The first row's top; an item is past it when it starts below its middle (the items are of
       // several heights, centred on the row)
@@ -245,7 +248,7 @@ export function Ribbon({
 /**
  * PenState
  *
- * Usage:  what Draw's buttons show pressed: whether the Pen tool is on, and its next line's
+ * Usage:  what the Pencil's buttons in Home show pressed: whether the Pen tool is on, and its next line's
  * colour's index, width's index and kind (docs/specs/pencil.md).
  */
 export interface PenState {
@@ -255,66 +258,78 @@ export interface PenState {
   highlighter: boolean;
 }
 
-/**
- * ToolBar
- *
- * Args:    tool: the active tool, its button pressed; onTool: a tool's button pressed
- * Returns: the tool bar: the tools in their three groups, the same on every tab
- */
-export function ToolBar({
-  tool,
-  onTool,
-}: {
-  tool: Tool;
-  onTool: (tool: Tool) => void;
-}): ReactElement {
-  return (
-    <div className="ribbon-tools" role="toolbar" aria-label="Tools">
-      {groupsOf(TOOLS).map((group, index) => (
-        <div key={group[0]?.group} className="ribbon-group">
-          {index > 0 && <div aria-hidden="true" className="ribbon-divider" />}
-          {group.map((command) => (
-            <CommandButton
-              key={command.id}
-              command={command}
-              pressed={command.tool === tool}
-              disabled={false}
-              onPress={() => {
-                if (command.tool !== undefined) {
-                  onTool(command.tool);
-                }
-              }}
-            />
-          ))}
-        </div>
-      ))}
-    </div>
-  );
-}
+// A tool's letter, from its label ("Rectangle (R)" gives "R")
+const letterOf = (label: string): string => /\(([^)]+)\)$/.exec(label)?.[1] ?? '';
 
 /**
- * NoteToolBar
+ * FixedBar
  *
- * Args:    onAction: a button pressed, its action (a line's kind)
- * Returns: a note's tool bar (docs/specs/notes.md, item 5), in place of the whiteboard's tools:
- *          the kinds its lines take
+ * Args:
+ *   - kind:         the kind of the page shown: a note's tools are its own (Select alone, for now)
+ *   - tool:         the tool in use, the tool button's icon; onTool: one picked from its menu
+ *   - canBack, canForward: whether Back and Forward have somewhere to go
+ *   - hasSelection: whether a whiteboard has something selected (Cut, Copy, Duplicate need it;
+ *                   a note's editor always takes them)
+ *   - listsShown:   whether the notebook's lists show, Lists pressed then
+ *   - onAction:     a button pressed: its action
+ *
+ * Returns: the fixed bar (docs/specs/ribbon-unified.md, items 1 to 3): the lists, Back and
+ *          Forward, Undo and Redo, Cut, Copy and Duplicate, then the tool button, the same on
+ *          every page, tab and selection; a button that cannot act is disabled, never hidden, so
+ *          nothing moves
  */
-export function NoteToolBar({
+export function FixedBar({
+  kind,
+  tool,
+  onTool,
+  canBack,
+  canForward,
+  hasSelection,
+  listsShown,
   onAction,
 }: {
+  kind: PageKind;
+  tool: Tool;
+  onTool: (tool: Tool) => void;
+  canBack: boolean;
+  canForward: boolean;
+  hasSelection: boolean;
+  listsShown: boolean;
   onAction: (action: RibbonAction) => void;
 }): ReactElement {
+  const [menu, setMenu] = useState<{ x: number; y: number } | undefined>(undefined);
+  // A note's text is not bricks: its tools are the caret's alone until it takes ink
+  const tools = kind === 'note' ? TOOLS.filter((command) => command.tool === 'select') : TOOLS;
+  const shown = TOOLS.find((command) => command.tool === (kind === 'note' ? 'select' : tool));
+  const ShownIcon = shown?.icon ?? TOOLS[0]?.icon;
+  const disabledOf = (command: RibbonCommand): boolean =>
+    command.action === 'back'
+      ? !canBack
+      : command.action === 'forward'
+        ? !canForward
+        : command.needs === 'selection' && kind !== 'note' && !hasSelection;
+
   return (
-    <div className="ribbon-tools" role="toolbar" aria-label="Text tools">
-      {groupsOf(NOTE_TOOLS).map((group, index) => (
+    <div className="ribbon-tools" role="toolbar" aria-label="Always there">
+      {groupsOf(FIXED).map((group, index) => (
         <div key={group[0]?.group} className="ribbon-group">
           {index > 0 && <div aria-hidden="true" className="ribbon-divider" />}
           {group.map((command) => (
             <CommandButton
               key={command.id}
-              command={command}
-              pressed={undefined}
-              disabled={false}
+              command={
+                // The lists' button says what a press does (as the title bar's said)
+                command.action === 'toggleLists'
+                  ? {
+                      ...command,
+                      label: listsShown
+                        ? 'Hide the lists (Ctrl+Shift+H)'
+                        : 'Show the lists (Ctrl+Shift+H)',
+                    }
+                  : command
+              }
+              pressed={command.action === 'toggleLists' ? listsShown : undefined}
+              disabled={disabledOf(command)}
               onPress={() => {
                 if (command.action !== undefined) {
                   onAction(command.action);
@@ -324,6 +339,60 @@ export function NoteToolBar({
           ))}
         </div>
       ))}
+      <div className="ribbon-group">
+        <div aria-hidden="true" className="ribbon-divider" />
+        <button
+          type="button"
+          className="ribbon-button ribbon-tool-button"
+          // Its name says the tool without its key, so it is not taken for the tool's own button
+          aria-label={`Tool in use: ${(shown?.label ?? '').replace(/ \([^)]*\)$/, '')}`}
+          title={`Tool in use: ${shown?.label ?? ''}`}
+          aria-haspopup="menu"
+          aria-expanded={menu !== undefined}
+          aria-disabled={tools.length < 2 ? true : undefined}
+          onMouseDown={keepFocus}
+          onClick={(event) => {
+            if (tools.length < 2) {
+              return;
+            }
+
+            const box = event.currentTarget.getBoundingClientRect();
+            setMenu(menu ? undefined : { x: box.left, y: box.bottom + 4 });
+          }}
+        >
+          {ShownIcon && <ShownIcon />}
+          <ChevronIcon up={false} />
+        </button>
+      </div>
+      {menu && (
+        <ListMenu
+          x={menu.x}
+          y={menu.y}
+          label="Tools"
+          entries={tools.flatMap((command, index): MenuEntry[] => {
+            const Icon = command.icon;
+            const item: MenuEntry = {
+              kind: 'item',
+              label: command.label.replace(/ \([^)]*\)$/, ''),
+              icon: <Icon />,
+              shortcut: letterOf(command.label),
+              keys: letterOf(command.label),
+              onPick: () => {
+                if (command.tool !== undefined) {
+                  onTool(command.tool);
+                }
+              },
+            };
+
+            return index > 0 && tools[index - 1]?.group !== command.group
+              ? [{ kind: 'separator' }, item]
+              : [item];
+          })}
+          onClose={() => {
+            setMenu(undefined);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -338,7 +407,9 @@ export function NoteToolBar({
  *   - desktop:      whether the desktop app is there (the project's buttons disabled otherwise)
  *   - recent:       the desktop app's recent projects, File's Recent group (the open one marked)
  *   - about:        the desktop app's version and update, File's About group
- *   - pen:          the pen's state, Draw's buttons pressed by it
+ *   - pen:          the pen's state: with the Pencil on, Home shows the pens in place of the text
+ *                   (docs/specs/ribbon-unified.md, item 7), pressed by it
+ *   - tool:         the tool in use, its button in Home pressed; onTool: a tool's button pressed
  *   - listsShown:   whether the notebook's lists show, View's Lists pressed then
  *   - kind:         the kind of the page shown: its buttons alone (docs/specs/notes.md)
  *   - onAction:     a button pressed: its action, and the button (a recent project's file)
@@ -355,6 +426,8 @@ export function CommandItems({
   pen,
   listsShown = true,
   kind = 'whiteboard',
+  tool,
+  onTool,
   onAction,
 }: {
   tab: RibbonTab;
@@ -366,9 +439,19 @@ export function CommandItems({
   pen?: PenState;
   listsShown?: boolean;
   kind?: PageKind;
+  tool?: Tool;
+  onTool?: (tool: Tool) => void;
   onAction: (action: RibbonAction, command: RibbonCommand) => void;
 }): ReactElement {
-  const groups = commandsOf(tab, kind);
+  // The pens while the Pencil is on, the text otherwise: the one or the other at Home's end
+  const penOn = pen?.on ?? false;
+  const groups = commandsOf(tab, kind).filter((group) => {
+    const name = group[0]?.group ?? '';
+    const pens = name === 'Pens' || name === 'Highlighters' || name === 'Width';
+    const text = group[0]?.tab === 'Home' && (name === 'Colour' || name === 'Text');
+
+    return pens ? penOn : text ? !penOn : true;
+  });
 
   if (tab === 'File' && desktop && recent.length > 0) {
     groups.push(recentCommands(recent));
@@ -409,14 +492,20 @@ export function CommandItems({
               <CommandButton
                 key={command.id}
                 command={command}
-                pressed={pressedOf(command, { library, pen, listsShown, open })}
+                pressed={
+                  command.tool === undefined
+                    ? pressedOf(command, { library, pen, listsShown, open })
+                    : command.tool === tool
+                }
                 disabled={
                   open ||
                   (command.needs === 'selection' && !hasSelection) ||
                   (command.needs === 'desktop' && !desktop)
                 }
                 onPress={() => {
-                  if (command.action !== undefined) {
+                  if (command.tool !== undefined) {
+                    onTool?.(command.tool);
+                  } else if (command.action !== undefined) {
                     onAction(command.action, command);
                   }
                 }}
@@ -456,7 +545,7 @@ function pressedOf(
   }
 }
 
-// One button of the tool bar or of a fixed tab: its icon, a word for some, pressed for the active
+// One button of the fixed bar or of a fixed tab: its icon, a word for some, pressed for the active
 // tool or the state it sets
 function CommandButton({
   command,

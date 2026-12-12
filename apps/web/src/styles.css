@@ -64,14 +64,6 @@ body {
   min-width: 0;
 }
 
-/* The lists' button, Back and Forward, at the title bar's left (docs/specs/ribbon-tools.md) */
-.title-bar-nav {
-  display: flex;
-  gap: 2px;
-  align-items: center;
-  margin-right: 4px;
-}
-
 .title-bar-button {
   display: flex;
   align-items: center;
@@ -2022,49 +2014,6 @@ button.notebook-fold:hover {
   }
 }
 
-/* The Page card menu (docs/specs/notebook.md, item 4): under the ribbon, at its left */
-.page-card-menu {
-  position: absolute;
-  top: 8px;
-  left: 12px;
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  min-width: 220px;
-  max-height: 60vh;
-  overflow-y: auto;
-  padding: 6px;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-xl);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-card);
-  font-size: var(--text-sm);
-}
-
-.page-card-menu button {
-  width: 100%;
-  padding: 6px 10px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  font: inherit;
-  color: var(--color-text);
-  text-align: left;
-  cursor: pointer;
-}
-
-.page-card-menu button:hover,
-.page-card-menu button:focus-visible {
-  background: var(--color-line);
-  outline: none;
-}
-
-.page-card-menu-section {
-  padding: 8px 10px 2px;
-  font-size: var(--text-xs);
-  color: var(--color-muted);
-}
-
 /* The project's menu, by its name in the title bar (docs/specs/notebook.md, step 4) */
 .project-menu {
   position: relative;
@@ -2619,4 +2568,20 @@ button.notebook-fold:hover {
 
 .title-bar-update:hover {
   filter: brightness(1.08);
+}
+
+/* A page of the lists dragged over the board: its card, dashed, where it would land
+   (docs/specs/ribbon-unified.md, item 12) */
+.card-drop {
+  position: absolute;
+  display: flex;
+  align-items: flex-end;
+  box-sizing: border-box;
+  padding: 10px;
+  border: 2px dashed #2563eb;
+  border-radius: 10px;
+  background: rgb(37 99 235 / 6%);
+  color: #1e40af;
+  font-size: 12px;
+  pointer-events: none;
 }
