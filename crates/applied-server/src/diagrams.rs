@@ -1778,6 +1778,9 @@ const PRICING_INSIDE: u32 = 7;
 pub const WELCOME_INSIDE: u32 = 8;
 pub const MEETING_INSIDE: u32 = 9;
 pub const SKETCH_INSIDE: u32 = 10;
+/// The gallery's note (docs/specs/notes.md), its card on the meeting's page: past the panels'
+/// insides (11 to 24), below the groups' ids (101 and up).
+pub const NOTEBOOK_INSIDE: u32 = 25;
 
 const ORDER_INSIDE: u32 = 1;
 const PAYMENT_INSIDE: u32 = 2;
@@ -1873,6 +1876,8 @@ fn notebook_pages(sheet: &mut Sheet) {
         ],
         BOX.fill(BLUE).left(),
     );
+    // The note the meeting fed (docs/specs/notes.md): its card shows its first lines, and opens it
+    card(sheet, 80.0, "Lab notebook", NOTEBOOK_INSIDE);
 
     // Sketchbook: strokes by hand, a highlighter over a word, turned shapes, a group
     sheet.origin = inside_origin(SKETCH_INSIDE);

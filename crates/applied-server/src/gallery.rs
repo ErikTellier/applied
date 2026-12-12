@@ -9,7 +9,8 @@ use rusqlite::{Connection, OptionalExtension};
 
 use crate::db::DbError;
 use crate::diagrams::{
-    DIAGRAMS_TITLE, Diagrams, MEETING_INSIDE, SKETCH_INSIDE, WELCOME_INSIDE, diagram_board,
+    DIAGRAMS_TITLE, Diagrams, MEETING_INSIDE, NOTEBOOK_INSIDE, SKETCH_INSIDE, WELCOME_INSIDE,
+    diagram_board,
 };
 use crate::images::{decode_picture, keep_picture};
 use crate::notebook::pages_for_cards;
@@ -25,10 +26,15 @@ const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 /// fingerprint
 ///
 /// Args:    diagrams: a gallery
-/// Returns: a hash of all its bricks and arrows, as SQLite stores an integer
-/// Purpose: telling the gallery a board holds from the one the code draws now
+/// Returns: a hash of all its bricks and arrows, and of its notes' texts, as SQLite stores an
+///          integer
+/// Purpose: telling the gallery a board holds from the one the code draws now: a note changed is
+///          a gallery changed
 pub fn fingerprint(diagrams: &Diagrams) -> i64 {
-    let drawn = format!("{:?}{:?}", diagrams.bricks, diagrams.arrows);
+    let drawn = format!(
+        "{:?}{:?}{LAB_NOTE}{READING_NOTE}",
+        diagrams.bricks, diagrams.arrows
+    );
     let hash = drawn.bytes().fold(FNV_OFFSET, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME)
     });
@@ -93,9 +99,10 @@ fn notes_section(connection: &Connection) -> Result<(), DbError> {
         )?;
     }
 
-    // The notes: the notebook showing every block a note holds, and a short one under it, whose
-    // card the notebook shows
-    let Some(lab_region) = reserve_groups(connection, 2)? else {
+    // The notes: the notebook showing every block a note holds (its page made by pages_for_cards,
+    // for its card on the meeting's page, then made a note of this section), and a short one
+    // under it, whose card the notebook shows
+    let Some(reading_region) = reserve_groups(connection, 1)? else {
         return Ok(());
     };
     let page_of = |region: u32| -> Result<i64, DbError> {
@@ -106,16 +113,15 @@ fn notes_section(connection: &Connection) -> Result<(), DbError> {
         )
     };
     let (meeting, sketch) = (page_of(MEETING_INSIDE)?, page_of(SKETCH_INSIDE)?);
+    let lab = page_of(NOTEBOOK_INSIDE)?;
     connection.execute(
-        "INSERT INTO page (section, parent, ord, title, region, kind)
-           VALUES (?1, 0, 3, 'Lab notebook', ?2, 'note')",
-        (section, lab_region),
+        "UPDATE page SET section = ?1, parent = 0, ord = 3, kind = 'note' WHERE id = ?2",
+        (section, lab),
     )?;
-    let lab = connection.last_insert_rowid();
     connection.execute(
         "INSERT INTO page (section, parent, ord, title, region, kind, body)
            VALUES (?1, ?2, 4, 'Reading notes', ?3, 'note', ?4)",
-        (section, lab, lab_region + 1, READING_NOTE),
+        (section, lab, reading_region, READING_NOTE),
     )?;
     let reading = connection.last_insert_rowid();
     // The gallery's mock-up, the picture its review diagram shows
