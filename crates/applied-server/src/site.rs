@@ -18,6 +18,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Redirect, Response};
 use tower_http::services::{ServeDir, ServeFile};
 
+use crate::agents::routes::MCP_PATH;
 use crate::db::DbError;
 use crate::http::{App, BODY_LIMIT, HttpError, api_routes, not_found};
 use crate::project::Desktop;
@@ -84,6 +85,7 @@ pub async fn start(options: ServerOptions) -> Result<Server, DbError> {
     let app = App::open_with(&options.db, options.desktop)?;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", options.port)).await?;
     let address = listener.local_addr()?;
+    app.listening(address);
     let site = site(
         app,
         options.front.as_deref(),
@@ -238,6 +240,11 @@ async fn guarded(State(guard): State<Arc<Guard>>, request: Request, next: Next) 
         }
 
         return response;
+    }
+
+    // The agents' server requires its own token, never the window's (docs/specs/mcp.md)
+    if request.uri().path() == MCP_PATH {
+        return next.run(request).await;
     }
 
     if !guard.holds(&request) {

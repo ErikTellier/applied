@@ -2629,3 +2629,220 @@ button.notebook-fold:hover {
   stroke-dasharray: 4 3;
   rx: 4;
 }
+
+/* The title bar's mark while agents are let in (docs/specs/mcp.md): pressed, File › Agents */
+.title-bar-agents {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+  padding: 2px 9px 2px 6px;
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--color-context);
+  white-space: nowrap;
+  cursor: pointer;
+  background: rgb(124 58 237 / 8%);
+  border: none;
+  border-radius: 999px;
+}
+
+.title-bar-agents svg {
+  width: 14px;
+  height: 14px;
+}
+
+.title-bar-agents:hover {
+  background: rgb(124 58 237 / 14%);
+}
+
+/* File › Agents' panel: under the ribbon, at the board's top left, over a note's page too */
+.agents-panel {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 10;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 400px;
+  max-height: calc(100% - 16px);
+  padding: 14px;
+  overflow: auto;
+  font-size: var(--text-sm);
+  color: var(--color-text);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-bar);
+}
+
+.agents-panel h2,
+.agents-panel h3 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.agents-panel h3 {
+  font-size: var(--text-sm);
+}
+
+.agents-panel p {
+  margin: 0;
+}
+
+.agents-panel-head p,
+.agents-panel-hint,
+.agents-panel-setup span,
+.agents-panel-empty {
+  color: var(--color-muted);
+}
+
+.agents-panel-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.agents-panel-modes {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: var(--color-segment);
+}
+
+.agents-panel-mode {
+  flex: 1;
+  padding: 5px 8px;
+  font: inherit;
+  color: var(--color-muted);
+  cursor: pointer;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+}
+
+.agents-panel-mode[aria-checked='true'] {
+  font-weight: 600;
+  color: var(--color-text);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.agents-panel-setup {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.agents-panel-setup span {
+  font-size: var(--text-xs);
+}
+
+.agents-panel-button {
+  flex: none;
+  padding: 5px 10px;
+  font: inherit;
+  color: var(--color-text);
+  cursor: pointer;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+}
+
+.agents-panel-button:hover:not(:disabled) {
+  background: var(--color-segment);
+}
+
+.agents-panel-button:disabled {
+  color: var(--color-muted);
+  cursor: default;
+  opacity: 0.6;
+}
+
+.agents-panel-code summary {
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.agents-panel-code code {
+  display: block;
+  margin-top: 6px;
+  padding: 6px 8px;
+  font-size: var(--text-xs);
+  word-break: break-all;
+  user-select: all;
+  border-radius: var(--radius-sm);
+  background: var(--color-segment);
+}
+
+.agents-panel-journal {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-line);
+}
+
+.agents-panel-journal-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.agents-panel-message {
+  font-size: var(--text-xs);
+}
+
+.agents-panel-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agents-panel-steps li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 3px 0;
+  font-size: var(--text-xs);
+}
+
+.agents-panel-steps time {
+  flex: none;
+  width: 72px;
+  color: var(--color-muted);
+}
+
+.agents-panel-tool {
+  flex: none;
+  font-weight: 600;
+}
+
+.agents-panel-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.agents-panel-undone .agents-panel-tool,
+.agents-panel-undone .agents-panel-summary {
+  color: var(--color-muted);
+  text-decoration: line-through;
+}
+
+.agents-panel-tag {
+  flex: none;
+  color: var(--color-muted);
+}

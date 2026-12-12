@@ -126,7 +126,7 @@ pub fn write_note(
     ink: Option<&str>,
     revision: i64,
 ) -> Result<NoteSave, DbError> {
-    let transaction = connection.unchecked_transaction()?;
+    let transaction = crate::db::nested(connection)?;
     let current: Option<(String, String, i64)> = transaction
         .query_row(
             "SELECT body, ink, revision FROM page WHERE id = ?1 AND kind = 'note'",

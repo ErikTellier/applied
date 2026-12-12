@@ -302,6 +302,14 @@ export const SaveCopyIcon = (): ReactElement => (
   </Icon>
 );
 
+// Two sparks: the agents that reach the notebook (docs/specs/mcp.md)
+export const AgentsIcon = (): ReactElement => (
+  <Icon>
+    <path d="M8.5 3l1.4 3.8 3.8 1.4-3.8 1.4-1.4 3.8-1.4-3.8-3.8-1.4 3.8-1.4z" />
+    <path d="M14.5 12l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" />
+  </Icon>
+);
+
 // A magnifier: the search
 export const SearchIcon = (): ReactElement => (
   <Icon size={16}>

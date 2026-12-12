@@ -17,6 +17,7 @@ use rusqlite::Connection;
 use rusqlite::functions::FunctionFlags;
 use serde_json::{Value, json};
 
+use crate::agents::{AgentLink, AgentMode};
 use crate::db::DbError;
 use crate::diagrams::welcome_board;
 use crate::store::{replace_bricks, write_title};
@@ -87,6 +88,21 @@ pub trait Desktop: Send + Sync {
     /// Where its update stands.
     fn update(&self) -> UpdateState {
         UpdateState::Unknown
+    }
+
+    /// What agents may do at start, as the person last chose on this computer
+    /// (docs/specs/mcp.md): nothing unless they chose otherwise.
+    fn agent_mode(&self) -> AgentMode {
+        AgentMode::Off
+    }
+
+    /// The agents' state changed (their mode, or the server they reach): the app keeps the mode
+    /// and writes where agents reach the server (agents.json), or removes it while they are off.
+    fn agents_changed(&self, _link: &AgentLink) {}
+
+    /// The app's own program, which relays an MCP client started by it (`applied.exe mcp`).
+    fn relay(&self) -> Option<PathBuf> {
+        None
     }
 }
 

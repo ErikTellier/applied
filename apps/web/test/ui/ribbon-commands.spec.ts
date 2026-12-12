@@ -62,7 +62,7 @@ describe('the ribbon commands', () => {
     );
 
     expect(groups).toEqual({
-      File: ['Project'],
+      File: ['Project', 'Agents'],
       Home: [
         'Move',
         'Shapes',
@@ -84,7 +84,7 @@ describe('the ribbon commands', () => {
       RIBBON_TABS.map((tab) => [tab, commandsOf(tab, 'note').map((group) => group[0]?.group)]),
     );
     expect(groups).toEqual({
-      File: ['Project'],
+      File: ['Project', 'Agents'],
       Home: [
         'Move',
         'Draw',

@@ -5,7 +5,12 @@
 // tokio's blocking threads, each kind on its own connection: one writer (batches, title), one
 // reader for the requests (a read never waits for a write, WAL), and the baker's own.
 
-use crate::project::{Desktop, action_named, check_project_file, project_json, search};
+use crate::agents::routes::{MCP_PATH, agents_get, agents_put, agents_undo, mcp_other, mcp_post};
+use crate::agents::{AgentMode, Agents};
+use crate::project::{
+    Desktop, action_named, check_project_file, project_json, project_name, search,
+};
+use crate::site::new_token;
 use std::io::Read;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -56,6 +61,8 @@ pub struct App {
     pub baker: Baker,
     // The desktop app around the server, if any (docs/specs/notebook.md, step 4)
     desktop: Option<Arc<dyn Desktop>>,
+    /// The agents' state: their mode and token (docs/specs/mcp.md).
+    pub agents: Agents,
 }
 
 // A sharp thumbnail painted: its inside and revision, its PNG
@@ -85,6 +92,13 @@ impl App {
         ensure_board(&mut writer)?;
         let writer = Arc::new(Mutex::new(writer));
         let baker = Baker::start(open(path)?, writer.clone());
+        let agents = Agents::new(
+            desktop
+                .as_ref()
+                .map_or(AgentMode::Off, |desktop| desktop.agent_mode()),
+            new_token()?,
+            project_name(path),
+        );
 
         Ok(Arc::new(App {
             writer,
@@ -94,7 +108,33 @@ impl App {
             sharp: Mutex::new(Vec::new()),
             baker,
             desktop,
+            agents,
         }))
+    }
+
+    /// listening
+    ///
+    /// Args:    address: the server's, once it listens
+    /// Returns: once agents know where it is, and the desktop app is told (docs/specs/mcp.md)
+    pub fn listening(&self, address: std::net::SocketAddr) {
+        self.agents.set_address(address);
+        self.agents_changed();
+    }
+
+    /// agents_changed
+    ///
+    /// Returns: once the desktop app knows the agents' state now, if there is one
+    pub fn agents_changed(&self) {
+        if let (Some(desktop), Some(link)) = (&self.desktop, self.agents.link()) {
+            desktop.agents_changed(&link);
+        }
+    }
+
+    /// relay
+    ///
+    /// Returns: the desktop app's own program, which relays an MCP client, None without it
+    pub fn relay(&self) -> Option<std::path::PathBuf> {
+        self.desktop.as_ref().and_then(|desktop| desktop.relay())
     }
 }
 
@@ -150,6 +190,10 @@ pub fn api_routes() -> Router<Arc<App>> {
             "/v1/images/{hash}/{level}",
             get(crate::images::picture_file),
         )
+        // The agents' way in (docs/specs/mcp.md)
+        .route(MCP_PATH, post(mcp_post).get(mcp_other).delete(mcp_other))
+        .route("/v1/agents", get(agents_get).put(agents_put))
+        .route("/v1/agents/undo", post(agents_undo))
         .route("/v1", axum::routing::any(not_found))
         .route("/v1/{*rest}", axum::routing::any(not_found))
         .method_not_allowed_fallback(not_found)
