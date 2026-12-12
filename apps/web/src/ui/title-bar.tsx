@@ -77,6 +77,19 @@ export function TitleBar({
       </div>
       <div ref={tabsRef} className="title-bar-tabs" />
       {ready && search}
+      {/* The desktop app's update, downloaded: installed when pressed (docs/specs/releases.md) */}
+      {ready && desktop?.update?.state === 'ready' && onCommand && (
+        <button
+          type="button"
+          className="title-bar-update"
+          title={desktop.update.notes ?? ''}
+          onClick={() => {
+            onCommand('update');
+          }}
+        >
+          Update {desktop.update.version} ready · Restart
+        </button>
+      )}
       {ready && (
         <p
           className={`save-state${save === 'failed' ? ' save-state-failed' : ''}`}

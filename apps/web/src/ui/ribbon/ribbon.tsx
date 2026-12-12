@@ -15,11 +15,13 @@ import {
   type ReactNode,
 } from 'react';
 import type { PageKind } from '../../api/notebook.js';
+import type { AppUpdate } from '../../api/project.js';
 import type { Tool } from '../../board/shell-store.js';
 import { ChevronIcon, MoreIcon } from '../icons.js';
 import { TextColourMenu } from '../inspector.js';
 import { PinnedSlot } from './pinned.js';
 import {
+  aboutCommands,
   commandsOf,
   groupsOf,
   NOTE_TOOLS,
@@ -335,6 +337,7 @@ export function NoteToolBar({
  *   - hasSelection: whether something is selected (the buttons that need one disabled otherwise)
  *   - desktop:      whether the desktop app is there (the project's buttons disabled otherwise)
  *   - recent:       the desktop app's recent projects, File's Recent group (the open one marked)
+ *   - about:        the desktop app's version and update, File's About group
  *   - pen:          the pen's state, Draw's buttons pressed by it
  *   - listsShown:   whether the notebook's lists show, View's Lists pressed then
  *   - kind:         the kind of the page shown: its buttons alone (docs/specs/notes.md)
@@ -348,6 +351,7 @@ export function CommandItems({
   hasSelection,
   desktop = false,
   recent = [],
+  about,
   pen,
   listsShown = true,
   kind = 'whiteboard',
@@ -358,6 +362,7 @@ export function CommandItems({
   hasSelection: boolean;
   desktop?: boolean;
   recent?: readonly { path: string; name: string; open?: boolean }[];
+  about?: { version: string; update?: AppUpdate | undefined } | undefined;
   pen?: PenState;
   listsShown?: boolean;
   kind?: PageKind;
@@ -367,6 +372,10 @@ export function CommandItems({
 
   if (tab === 'File' && desktop && recent.length > 0) {
     groups.push(recentCommands(recent));
+  }
+
+  if (tab === 'File' && desktop && about) {
+    groups.push(aboutCommands(about.version, about.update));
   }
 
   const openPath = recent.find((project) => project.open === true)?.path;

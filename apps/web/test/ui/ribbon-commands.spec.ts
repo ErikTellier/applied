@@ -3,6 +3,7 @@
 // and tabs (docs/specs/notes.md, item 5).
 import { describe, expect, it } from 'vitest';
 import {
+  aboutCommands,
   commandsOf,
   NOTE_TOOLS,
   recentCommands,
@@ -86,6 +87,20 @@ describe('the ribbon commands', () => {
         .flat()
         .some((command) => command.action?.startsWith('note:')),
     ).toBe(false);
+  });
+
+  it("says the app's version in File's About, and offers the update once downloaded", () => {
+    const checking = aboutCommands('0.2.0', { state: 'checking' });
+    expect(checking.map((command) => [command.text, command.action])).toEqual([
+      ['Version 0.2.0', 'checkUpdates'],
+    ]);
+    expect(checking[0]?.label).toBe('Applied 0.2.0: Checking for updates…');
+
+    const ready = aboutCommands('0.2.0', { state: 'ready', version: '0.2.1', notes: '- Faster' });
+    expect(ready.map((command) => [command.text, command.action])).toEqual([
+      ['Version 0.2.0', 'checkUpdates'],
+      ['Restart to update to 0.2.1', 'installUpdate'],
+    ]);
   });
 
   it("offers File's three last projects", () => {

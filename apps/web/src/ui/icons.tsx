@@ -683,3 +683,10 @@ export const PageLinkIcon = (): ReactElement => (
     <path d="M12 15.5a2 2 0 0 0 2.8 0l1.4-1.4a2 2 0 0 0-2.8-2.8M14 13.5" />
   </Icon>
 );
+
+// The app's version and its update (docs/specs/releases.md): an arrow going round
+export const UpdateIcon = (): ReactElement => (
+  <Icon>
+    <path d="M16 10a6 6 0 1 1-1.8-4.3M16 3.5v3h-3" />
+  </Icon>
+);

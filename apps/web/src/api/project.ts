@@ -1,6 +1,8 @@
 // The project's routes (docs/specs/notebook.md, step 4): what the desktop app offers the window
 // (New, Open, a recent project, Save a copy, a recent one taken off the list), and the search. In a browser, outside the app, the
-// project says `desktop: false` and its commands are not offered.
+// project says `desktop: false` and its commands are not offered. The desktop app also says its
+// version and where its update stands, and is asked to check or to install it
+// (docs/specs/releases.md).
 
 /**
  * ProjectInfo
@@ -11,10 +13,24 @@
 export interface ProjectInfo {
   desktop: boolean;
   recent: { path: string; name: string; open?: boolean }[];
+  version?: string;
+  update?: AppUpdate;
 }
 
-/** A project's command handed to the desktop app. */
-export type ProjectCommand = 'new' | 'open' | 'copy' | 'recent' | 'forget';
+/**
+ * AppUpdate
+ *
+ * Usage:  where the desktop app's update stands: not checked yet, being checked, the latest
+ * already, a newer version downloading, one ready to install with its notes, or the check failed.
+ */
+export interface AppUpdate {
+  state: 'unknown' | 'checking' | 'current' | 'downloading' | 'ready' | 'failed';
+  version?: string;
+  notes?: string;
+}
+
+/** A project's command handed to the desktop app: 'check' and 'update' are its update's. */
+export type ProjectCommand = 'new' | 'open' | 'copy' | 'recent' | 'forget' | 'check' | 'update';
 
 /**
  * fetchProject

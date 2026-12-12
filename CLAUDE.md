@@ -21,6 +21,9 @@ refactor.
 - `apps/desktop`: the desktop app, Tauri 2 (`src-tauri/`), which starts the Rust server on
   127.0.0.1 and opens one window on it. The user's board is `%APPDATA%ppliedoard.sqlite`.
 - `docs/specs/`: one spec per feature. `docs/bench/<date>.md`: the benchmark's results.
+- `.github/workflows/release.yml`: the only workflow, run by a tag `v*`: it builds, signs and
+  publishes the desktop app's release, which installed apps update themselves from
+  (`docs/specs/releases.md`). `.githooks/pre-push`: the checks run on this PC before a push.
 
 ## Commands
 
@@ -28,22 +31,23 @@ All commands run from the root. `pnpm dev`, the tests and the bench run `pnpm bo
 which creates `.env` from `.env.example` if it is missing. Nothing else needs starting: no
 database server, no Docker. The development board is `boards/dev.db`.
 
-| Need                                           | Command                                              | Time               |
-| ---------------------------------------------- | ---------------------------------------------------- | ------------------ |
-| Run the app                                    | `pnpm dev` (front http://localhost:4311, API :4310)  | ~15 s              |
-| Fast feedback after a change                   | `pnpm check` (prettier, typecheck, lint, unit tests) | ~15 s, <1 s cached |
-| Everything before a commit                     | `pnpm check:full` (check + e2e)                      | ~75 s              |
-| E2E, all                                       | `pnpm test:e2e`                                      | ~70 s              |
-| E2E, only specs touched by uncommitted changes | `pnpm test:e2e:changed`                              | less               |
-| E2E, one file                                  | `pnpm test:e2e -- tests/board-text.spec.ts`          |                    |
-| Fill the dev board (bricks, arrows and lines)  | `pnpm seed --count 100000 [--arrows n] [--seed 2]`   |                    |
-| Replace the dev board with the diagram gallery | `pnpm seed --kind diagrams`                          |                    |
-| Benchmark (Edge, headed, window visible)       | `pnpm bench`                                         | ~4 min             |
-| Benchmark, shorter plays                       | `pnpm bench:quick`                                   | ~2 min             |
-| Benchmark, some scenarios                      | `pnpm bench -- -g selection`                         |                    |
-| Keep the last bench run as the baseline        | `pnpm bench:baseline`                                | <1 s               |
-| Format                                         | `pnpm format`                                        |                    |
-| Desktop app's installer (NSIS)                 | `pnpm desktop:build`                                 | ~2 min             |
+| Need                                           | Command                                              | Time                |
+| ---------------------------------------------- | ---------------------------------------------------- | ------------------- |
+| Run the app                                    | `pnpm dev` (front http://localhost:4311, API :4310)  | ~15 s               |
+| Fast feedback after a change                   | `pnpm check` (prettier, typecheck, lint, unit tests) | ~15 s, <1 s cached  |
+| Everything before a commit                     | `pnpm check:full` (check + e2e)                      | ~75 s               |
+| E2E, all                                       | `pnpm test:e2e`                                      | ~70 s               |
+| E2E, only specs touched by uncommitted changes | `pnpm test:e2e:changed`                              | less                |
+| E2E, one file                                  | `pnpm test:e2e -- tests/board-text.spec.ts`          |                     |
+| Fill the dev board (bricks, arrows and lines)  | `pnpm seed --count 100000 [--arrows n] [--seed 2]`   |                     |
+| Replace the dev board with the diagram gallery | `pnpm seed --kind diagrams`                          |                     |
+| Benchmark (Edge, headed, window visible)       | `pnpm bench`                                         | ~4 min              |
+| Benchmark, shorter plays                       | `pnpm bench:quick`                                   | ~2 min              |
+| Benchmark, some scenarios                      | `pnpm bench -- -g selection`                         |                     |
+| Keep the last bench run as the baseline        | `pnpm bench:baseline`                                | <1 s                |
+| Format                                         | `pnpm format`                                        |                     |
+| Desktop app's installer (NSIS)                 | `pnpm desktop:build`                                 | ~2 min              |
+| Release a version (on `main`, when asked)      | `pnpm release <patch\|minor\|major> [--dry-run]`     | <1 min + ~15 min CI |
 
 - `pnpm dev` runs the server through `scripts/dev-server.mjs`: built again at each change to the
   Rust code, a migration or a Cargo file (a failed build leaves the last one running), and the
@@ -101,6 +105,12 @@ file written with Prettier (`scripts/claude-format.mjs`), so formatting never fa
 - **Performance is a feature:** no per-frame allocation on hot paths, data in typed arrays
   (columns) rather than objects, and nothing uploaded to the GPU when nothing changed. Measure
   before and after with the bench, and record the figures in the commit message.
+- **Branches:** `main` holds only what is released, `dev` gathers the work, and work happens on
+  `feature/<name>` or `fix/<name>` branches from `dev`, merged back into `dev` once the user
+  agrees. Never commit or push to `main` directly: `dev` is merged into `main` to release, then
+  `pnpm release`, only when the user asks. A push runs the checks first (`.githooks/pre-push`,
+  set by `pnpm bootstrap`): `pnpm check` for a branch, `pnpm check:full` for `dev` and `main`;
+  GitHub runs none, to keep its free minutes. Never skip the hook (`--no-verify`).
 - **Commits:** a title `Feature: what it does, in words` (for example "Copy, cut and paste:
   bricks through the system clipboard"), a list of what was built and why, the figures measured,
   then `Spec: docs/specs/<name>.md`.

@@ -1,0 +1,4 @@
+#!/bin/sh
+# The checks before a push (docs/specs/releases.md): scripts/pre-push.mjs reads the refs pushed
+# on its input and runs what they need. Set by `pnpm bootstrap` (core.hooksPath = .githooks).
+exec node scripts/pre-push.mjs "$@"

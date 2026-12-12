@@ -16,21 +16,31 @@
 // passes a file opened with the app) is opened instead, at start or, given to a second launch, in
 // the window already open.
 //
+// The app keeps itself current (docs/specs/releases.md): at start and every 6 hours it asks the
+// releases on GitHub for a newer version, downloads it quietly and tells the window, which offers
+// Restart; pressed, the page is left (its note's text sent), the server stopped, and the installer,
+// its signature checked against the key in tauri.conf.json, replaces the app and starts it again
+// on the same project (the last one opened). Nothing is installed unless asked.
+//
 // The window's size and place are kept between launches; a second launch shows the first window;
 // the server stops with the app. APPLIED_BOARD opens another file, for the bench: then the window
 // opens at its first size, keeps nothing (no recent project), and runs beside the user's app.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use applied_server::db::{migrate, open};
 use applied_server::project::{
-    Desktop, ProjectAction, RecentProject, check_project_file, project_name, write_new_project,
+    Desktop, ProjectAction, RecentProject, UpdateState, check_project_file, project_name,
+    write_new_project,
 };
 use applied_server::site::{OPEN_PATH, Server, ServerOptions, new_token, start};
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+use tauri_plugin_updater::{Update, UpdaterExt};
 
 /// The window's label.
 const MAIN: &str = "main";
@@ -47,6 +57,15 @@ const RECENT_KEPT: usize = 10;
 /// The first project's name, made at the first start.
 const FIRST_PROJECT: &str = "My notebook";
 
+/// How long after the start the first check waits, so the window opens first.
+const FIRST_CHECK: Duration = Duration::from_secs(10);
+
+/// How often the app asks for a newer version while open.
+const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// How long the page is given to send what it has not saved, once left, before the server stops.
+const LEAVE_WAIT: Duration = Duration::from_millis(800);
+
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 
 // The project open and its server, and how the window is pointed at another
@@ -54,9 +73,19 @@ struct Projects {
     app: AppHandle,
     // Built from the app's resources once: the front every server serves
     front: PathBuf,
-    // Whether the projects opened are remembered (not for the bench's file)
+    // Whether the projects opened are remembered and the app updated (not for the bench's file)
     remembers: bool,
     state: Mutex<Open>,
+    updates: Updates,
+}
+
+// The app's update: where it stands, the one downloaded waiting to be installed, and whether a
+// check is under way (one at a time)
+#[derive(Default)]
+struct Updates {
+    state: Mutex<UpdateState>,
+    ready: Mutex<Option<(Update, Vec<u8>)>>,
+    checking: AtomicBool,
 }
 
 struct Open {
@@ -84,6 +113,19 @@ impl Desktop for Handle {
                 path,
             })
             .collect()
+    }
+
+    fn version(&self) -> String {
+        self.0.app.package_info().version.to_string()
+    }
+
+    fn update(&self) -> UpdateState {
+        self.0
+            .updates
+            .state
+            .lock()
+            .map(|state| state.clone())
+            .unwrap_or_default()
     }
 
     fn act(&self, action: ProjectAction) {
@@ -159,7 +201,97 @@ impl Projects {
                 forget_recent(&path);
                 Ok(())
             }
+            ProjectAction::CheckUpdates => {
+                self.check_updates();
+                Ok(())
+            }
+            ProjectAction::InstallUpdate => self.install_update(),
         }
+    }
+
+    fn set_update(&self, state: UpdateState) {
+        if let Ok(mut current) = self.updates.state.lock() {
+            *current = state;
+        }
+    }
+
+    // A newer release asked for and, found, downloaded and kept; one already downloaded is kept
+    // (the window offers it), and a check under way is not started again. A failure (offline,
+    // the releases unreachable) is only said: the app works as before
+    fn check_updates(&self) {
+        if !self.remembers
+            || self.updates.ready.lock().is_ok_and(|ready| ready.is_some())
+            || self.updates.checking.swap(true, Ordering::SeqCst)
+        {
+            return;
+        }
+
+        self.set_update(UpdateState::Checking);
+        let found = tauri::async_runtime::block_on(async {
+            let Some(update) = self.app.updater()?.check().await? else {
+                return Ok::<_, tauri_plugin_updater::Error>(None);
+            };
+            self.set_update(UpdateState::Downloading {
+                version: update.version.clone(),
+            });
+            let bytes = update.download(|_, _| {}, || {}).await?;
+            Ok(Some((update, bytes)))
+        });
+        let state = match found {
+            Ok(None) => UpdateState::Current,
+            Ok(Some((update, bytes))) => {
+                let state = UpdateState::Ready {
+                    version: update.version.clone(),
+                    notes: update.body.clone().unwrap_or_default(),
+                };
+
+                if let Ok(mut ready) = self.updates.ready.lock() {
+                    *ready = Some((update, bytes));
+                }
+
+                state
+            }
+            Err(error) => {
+                eprintln!("applied: the update could not be checked: {error}");
+                UpdateState::Failed
+            }
+        };
+        self.set_update(state);
+        self.updates.checking.store(false, Ordering::SeqCst);
+    }
+
+    // The update downloaded installed: the page left first, so a note's text not saved yet is
+    // sent (its pagehide), the server stopped with the project's file closed, then the installer
+    // run; it ends the app and starts the new one, which opens the last project again
+    fn install_update(self: &Arc<Self>) -> Result<(), Failure> {
+        let Some((update, bytes)) = self
+            .updates
+            .ready
+            .lock()
+            .ok()
+            .and_then(|mut ready| ready.take())
+        else {
+            return Err("No update is ready to install.".into());
+        };
+
+        if let Some(window) = self.app.get_webview_window(MAIN) {
+            window.navigate("about:blank".parse()?)?;
+        }
+
+        std::thread::sleep(LEAVE_WAIT);
+        let server = self
+            .state
+            .lock()
+            .ok()
+            .and_then(|mut open| open.server.take());
+
+        if let Some(server) = server {
+            tauri::async_runtime::block_on(server.stop());
+        }
+
+        update.install(bytes)?;
+        // Past here only where the installer does not end the app itself
+        self.app.restart();
     }
 
     // A place to save a project, asked: its folder the open project's, its extension added
@@ -257,7 +389,9 @@ fn main() {
 }
 
 fn run() -> Result<(), Failure> {
-    let mut builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    let mut builder = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build());
     let bench = std::env::var_os(BOARD_VARIABLE).map(PathBuf::from);
 
     // The user's projects: a second launch shows the window already open (one server on the
@@ -297,6 +431,7 @@ fn run() -> Result<(), Failure> {
                     file: file.clone(),
                     server: None,
                 }),
+                updates: Updates::default(),
             });
             let (server, url) = projects.serve(&file).map_err(|error| error.to_string())?;
 
@@ -306,6 +441,19 @@ fn run() -> Result<(), Failure> {
 
             if projects.remembers {
                 remember(&file);
+            }
+
+            // The update asked for at start, then every CHECK_EVERY, on a thread of its own
+            if projects.remembers {
+                let checker = projects.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(FIRST_CHECK);
+
+                    loop {
+                        checker.check_updates();
+                        std::thread::sleep(CHECK_EVERY);
+                    }
+                });
             }
 
             app.manage(projects);

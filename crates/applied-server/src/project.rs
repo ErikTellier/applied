@@ -6,6 +6,8 @@
 // another project, starts another server and reloads the window. A server without one (the
 // development server, the tests, the bench) answers 404, and the front hides the commands.
 // The search (use case 8) is here too: pages by title, bricks by text, in the whole project.
+// The app's version and its update's state (docs/specs/releases.md) come with the project too, and
+// the window asks for a check or for the update's install as it asks for a project.
 
 use std::path::{Path, PathBuf};
 
@@ -23,7 +25,8 @@ use crate::store::{replace_bricks, write_title};
 ///
 /// Usage:  what the window asks the desktop app: a new project (where, asked by the app), another
 /// opened, a recent one by its file, a copy of this one saved, a recent one taken off the list
-/// (its file left as it is).
+/// (its file left as it is), a check for a newer version, the version downloaded installed (the
+/// app then starts again).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProjectAction {
     New,
@@ -31,6 +34,29 @@ pub enum ProjectAction {
     Recent(PathBuf),
     SaveCopy,
     Forget(PathBuf),
+    CheckUpdates,
+    InstallUpdate,
+}
+
+/// UpdateState
+///
+/// Usage:  where the desktop app's update stands (docs/specs/releases.md): not checked yet, being
+/// checked, the latest already, a newer version being downloaded, one ready to install (its notes),
+/// or the check failed (offline, the releases unreachable).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum UpdateState {
+    #[default]
+    Unknown,
+    Checking,
+    Current,
+    Downloading {
+        version: String,
+    },
+    Ready {
+        version: String,
+        notes: String,
+    },
+    Failed,
 }
 
 /// RecentProject
@@ -52,6 +78,16 @@ pub struct RecentProject {
 pub trait Desktop: Send + Sync {
     fn recent(&self) -> Vec<RecentProject>;
     fn act(&self, action: ProjectAction);
+
+    /// The app's version, as its installer gave it.
+    fn version(&self) -> String {
+        String::new()
+    }
+
+    /// Where its update stands.
+    fn update(&self) -> UpdateState {
+        UpdateState::Unknown
+    }
 }
 
 /// project_name
@@ -120,6 +156,8 @@ pub fn action_named(name: &str, body: &Value) -> Option<ProjectAction> {
         "new" => Some(ProjectAction::New),
         "open" => Some(ProjectAction::Open),
         "copy" => Some(ProjectAction::SaveCopy),
+        "check" => Some(ProjectAction::CheckUpdates),
+        "update" => Some(ProjectAction::InstallUpdate),
         "recent" | "forget" => body
             .get("path")
             .and_then(Value::as_str)
@@ -140,12 +178,14 @@ pub fn action_named(name: &str, body: &Value) -> Option<ProjectAction> {
 ///
 /// Args:    desktop: the app's, if any
 /// Returns: what the window shows of the project's commands: whether the app is there, its
-///          recent projects
+///          recent projects, its version and its update's state
 pub fn project_json(desktop: Option<&dyn Desktop>) -> Value {
     match desktop {
         None => json!({ "desktop": false, "recent": [] }),
         Some(desktop) => json!({
             "desktop": true,
+            "version": desktop.version(),
+            "update": update_json(&desktop.update()),
             "recent": desktop
                 .recent()
                 .iter()
@@ -156,6 +196,22 @@ pub fn project_json(desktop: Option<&dyn Desktop>) -> Value {
                 }))
                 .collect::<Vec<_>>(),
         }),
+    }
+}
+
+// An update's state as the window reads it: its name, and the version and notes it is about
+fn update_json(state: &UpdateState) -> Value {
+    match state {
+        UpdateState::Unknown => json!({ "state": "unknown" }),
+        UpdateState::Checking => json!({ "state": "checking" }),
+        UpdateState::Current => json!({ "state": "current" }),
+        UpdateState::Downloading { version } => {
+            json!({ "state": "downloading", "version": version })
+        }
+        UpdateState::Ready { version, notes } => {
+            json!({ "state": "ready", "version": version, "notes": notes })
+        }
+        UpdateState::Failed => json!({ "state": "failed" }),
     }
 }
 
