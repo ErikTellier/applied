@@ -4,7 +4,8 @@
 // not carry it. The text is saved 600 ms after the last key, when the note is left, and as the
 // window closes, each save naming the revision it was made from: one made from an older text
 // (another window saved first) is refused, and a bar over the note offers to keep this window's
-// text or take the other's.
+// text or take the other's. Where the note was scrolled to is kept in the browser's history
+// entry, so Back and Forward bring the note back where it was left.
 import {
   lazy,
   Suspense,
@@ -22,6 +23,26 @@ import { PageHeader } from './page-header.js';
 
 /** How long the text waits after the last key before it is saved, in ms. */
 export const NOTE_SAVE_WAIT_MS = 600;
+
+// How long the scroll waits after it stops before it is written into the history entry: the
+// browsers limit how often an entry is replaced
+const SCROLL_KEEP_WAIT_MS = 150;
+
+/**
+ * keptScroll
+ *
+ * Args:    id: a note's page; state: a history entry's state (the current one by default)
+ * Returns: where that note was scrolled to when its entry was left, 0 when the entry is another
+ *          page's or kept none
+ */
+export function keptScroll(id: number, state: unknown = window.history.state): number {
+  if (typeof state !== 'object' || state === null) {
+    return 0;
+  }
+
+  const { noteScroll } = state as { noteScroll?: { page?: unknown; top?: unknown } };
+  return noteScroll?.page === id && typeof noteScroll.top === 'number' ? noteScroll.top : 0;
+}
 
 // The editor, loaded with its own chunk (CodeMirror, KaTeX) when a note first opens
 const MarkdownEditor = lazy(() =>
@@ -75,7 +96,52 @@ export function NotePage({
   const held = useRef(false);
   const timer = useRef<number>(undefined);
   const sending = useRef(false);
+  const scroller = useRef<HTMLDivElement>(null);
+  const scrollTimer = useRef<number>(undefined);
   const id = page.id;
+
+  // The scroll written into the history entry once it stops, named by the note: the entry keeps
+  // what the board wrote in it (its depth)
+  const keepScroll = (): void => {
+    window.clearTimeout(scrollTimer.current);
+    scrollTimer.current = window.setTimeout(() => {
+      const state: unknown = window.history.state;
+      const top = scroller.current?.scrollTop ?? 0;
+      const kept = typeof state === 'object' && state !== null ? state : {};
+      window.history.replaceState({ ...kept, noteScroll: { page: id, top } }, '');
+    }, SCROLL_KEEP_WAIT_MS);
+  };
+
+  useEffect(
+    () => () => {
+      window.clearTimeout(scrollTimer.current);
+    },
+    [],
+  );
+
+  // Back to where the note was left, once its text is laid out; again at the next frames, as its
+  // pictures, formulas and cards take their heights
+  const restoreScroll = (): void => {
+    const top = keptScroll(id);
+
+    if (top <= 0) {
+      return;
+    }
+
+    let frames = 3;
+    const apply = (): void => {
+      if (scroller.current) {
+        scroller.current.scrollTop = top;
+      }
+
+      frames -= 1;
+
+      if (frames > 0) {
+        requestAnimationFrame(apply);
+      }
+    };
+    apply();
+  };
 
   useEffect(() => {
     let live = true;
@@ -199,7 +265,7 @@ export function NotePage({
   };
 
   return (
-    <div className="note-page" data-testid="note-page">
+    <div className="note-page" data-testid="note-page" ref={scroller} onScroll={keepScroll}>
       <div className="note-column">
         <PageHeader title={page.title} created={page.created} onRename={onRename} />
         {conflict && (
@@ -259,6 +325,8 @@ export function NotePage({
 
                 if (reveal) {
                   ready.reveal(reveal);
+                } else {
+                  restoreScroll();
                 }
               }}
               onChange={(text) => {

@@ -58,7 +58,7 @@ import { findReplace } from './find-bar.js';
 import { FORMATS, Highlight, isMarked, link, marksAt, wrap, type MarkKind } from './format.js';
 import { selectedImage, uploadingMarkdown } from './images.js';
 import { lineKindAt, pasteLink, setLineKind, toggleTask, type LineKind } from './line-kinds.js';
-import { editLink, linkBubble } from './link-bubble.js';
+import { closeLinkBubble, editLink, linkBubble } from './link-bubble.js';
 import { livePreview, setPageCards, type PageCard } from './live-preview.js';
 import { mathExtensions } from './math.js';
 import {
@@ -548,8 +548,9 @@ export function MarkdownEditor({
           Prec.highest(
             keymap.of([
               { key: 'Enter', run: leaveQuote },
-              // Blocks picked whole with Escape, then grown with Shift and the arrows
-              { key: 'Escape', run: pickBlock },
+              // Blocks picked whole with Escape, then grown with Shift and the arrows; a link's
+              // bubble open is closed first
+              { key: 'Escape', run: (target) => closeLinkBubble(target) || pickBlock(target) },
               { key: 'Shift-ArrowUp', run: extendPick(-1) },
               { key: 'Shift-ArrowDown', run: extendPick(1) },
               { key: 'Mod-Shift-ArrowUp', run: movePicked(-1) },
@@ -946,12 +947,38 @@ export function MarkdownEditor({
     });
   }
 
-  // The pages a "[[query" names; after "![[", the whiteboards whose card to show
+  // The pages a "[[query" names; after "![[", the whiteboards whose card to show. None named:
+  // the menu says so rather than leave "![[" with nothing under it; picked, the hint takes the
+  // "![[" away when the project has no whiteboard at all, and only closes the menu otherwise
   function pageChoices(query: string, embed: boolean): Choice[] {
     const all = embed
       ? pagesRef.current.filter((page) => page.kind === 'whiteboard')
       : pagesRef.current;
-    return matchPages<LinkTarget>(all, query, 10).map((page) => ({
+    const found = matchPages<LinkTarget>(all, query, 10);
+    if (found.length === 0) {
+      const none = all.length === 0;
+      return [
+        {
+          key: 'none',
+          label: none
+            ? embed
+              ? 'No whiteboard in this project yet'
+              : 'No other page in this project yet'
+            : embed
+              ? 'No whiteboard of that name'
+              : 'No page of that name',
+          icon: embed ? '◫' : '¶',
+          pick: () => {
+            if (none) {
+              dropTyped();
+            } else {
+              showPopup(null);
+            }
+          },
+        },
+      ];
+    }
+    return found.map((page) => ({
       key: String(page.id),
       label: page.title === '' ? 'Untitled' : page.title,
       icon: page.kind === 'whiteboard' ? '◫' : '¶',
@@ -959,6 +986,17 @@ export function MarkdownEditor({
         linkTo(page);
       },
     }));
+  }
+
+  // The "[[query" (or "![[query") typed taken away, the menu closed
+  function dropTyped(): void {
+    const at = popupRef.current?.at ?? null;
+    if (at === null) {
+      showPopup(null);
+      return;
+    }
+    const typed = `${at.embed === true ? '!' : ''}[[${at.query}`;
+    replaceWith([{ from: at.from, to: at.from + typed.length }], at.from);
   }
 
   // The "[[query" replaced by a link to the page picked ("![[query" by its card)
@@ -1279,8 +1317,8 @@ interface Followers {
   follow: (state: EditorState, typed: boolean, changes: ChangeDesc | null) => void;
 }
 
-// A block added under the line holding pos (an empty line takes it); a block written in the
-// line goes at pos itself. A picture asks for its files, a link or a card opens its menu
+// A block added under the line holding pos (an empty line takes it), a blank line kept between
+// two quotes; a block written in the line goes at pos itself. A picture asks for its files, a link or a card opens its menu
 function insertBlockAt(
   view: EditorView,
   block: Block,
@@ -1299,8 +1337,16 @@ function insertBlockAt(
   } else {
     const empty = line.text.trim() === '';
     const from = empty ? line.from : line.to;
-    const insert = empty ? block.text : `\n${block.text}`;
-    const start = empty ? from : from + 1;
+    // A quote or a callout under another one keeps a blank line between them, or Markdown would
+    // join them into one (as the "/" menu does)
+    const above = empty
+      ? line.number > 1
+        ? view.state.doc.line(line.number - 1).text
+        : ''
+      : line.text;
+    const gap = block.text.startsWith('>') && /^\s*>/.test(above) ? '\n' : '';
+    const insert = empty ? gap + block.text : `\n${gap}${block.text}`;
+    const start = (empty ? from : from + 1) + gap.length;
     view.dispatch({
       changes: { from, to: empty ? line.to : from, insert },
       selection: { anchor: start + (block.caret ?? block.text.length) },

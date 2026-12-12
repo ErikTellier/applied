@@ -202,7 +202,8 @@ DEFAULT ''` and `revision INTEGER NOT NULL DEFAULT 0` (a note's text and its rev
   move between matches). Alt+↑/↓ move a block. "[[" writes `[title](page:<id>)`, "![[" a
   whiteboard's card `![title](page:<id>)`. A Mermaid block shows as code. HTML pasted is turned
   into Markdown by `turndown`, a dependency added for it.
-- Not done: Back returns to the note at its top, not at its scroll. A callout inserted from the
-  ribbon right under a quote lacks the blank line between them. "/whiteboard" in a project with
-  no whiteboard leaves `![[` with no list. Escape with the link's bubble open picks the block
-  before it closes the bubble.
+- Back and Forward bring a note back where it was scrolled: the scroll is written into the
+  history entry (`noteScroll: {page, top}`) 150 ms after it stops, and set again once the editor
+  is ready. A quote or a callout inserted from the ribbon under another quote keeps a blank line
+  between them. "![[" in a project with no whiteboard lists a hint, which takes the "![[" away
+  when picked. Escape closes a link's bubble before it picks the block.

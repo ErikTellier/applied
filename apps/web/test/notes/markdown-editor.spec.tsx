@@ -3,6 +3,7 @@
 // starting text shown, each change heard, the ribbon's commands (marks, line kinds, blocks,
 // reveal, undo) and what they tell as pressed, a page link drawn with its page's title and opening
 // it, a whiteboard's card drawn from its page, and Ctrl+F left to the project's search.
+import { EditorView } from '@codemirror/view';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -25,7 +26,10 @@ const CARDS: Readonly<Record<number, PageCard>> = {
 const pageCard = (id: number): PageCard | undefined => CARDS[id];
 
 // The editor shown with this text; its commands, its changes and the pages it opened
-function editor(text: string): {
+function editor(
+  text: string,
+  pages: readonly NotePage[] = PAGES,
+): {
   commands: NoteCommands;
   changes: string[];
   opened: number[];
@@ -41,7 +45,7 @@ function editor(text: string): {
       onReady={(ready) => {
         given.commands = ready;
       }}
-      pages={PAGES}
+      pages={pages}
       onOpenPage={(id) => opened.push(id)}
       pageCard={pageCard}
       uploadImage={() => Promise.resolve('/v1/images/1')}
@@ -107,6 +111,57 @@ describe('MarkdownEditor', () => {
       commands.lineKind('task');
     });
     expect(commands.active().lineKind).toBe('task');
+  });
+
+  it('keeps a blank line between a quote and a callout inserted under it', () => {
+    const { commands, changes } = editor('> Quoted');
+    act(() => {
+      commands.insert('callout');
+    });
+    expect(changes.at(-1)).toBe('> Quoted\n\n> [!TIP] ');
+  });
+
+  it('says there is no whiteboard yet, and takes "![[" away when its hint is picked', () => {
+    const { commands, changes } = editor('Intro', [
+      { id: 2, title: 'Thermodynamics', kind: 'note' },
+    ]);
+    act(() => {
+      commands.insert('whiteboard');
+    });
+    expect(changes.at(-1)).toBe('Intro\n![[');
+    expect(document.body.textContent).toContain('No whiteboard in this project yet');
+
+    act(() => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(changes.at(-1)).toBe('Intro\n');
+    expect(document.body.textContent).not.toContain('No whiteboard in this project yet');
+  });
+
+  it("closes a link's bubble with Escape before it picks the block", () => {
+    const { host } = editor('See [the site](https://example.com) here');
+    const editorDom = host.querySelector<HTMLElement>('.cm-editor');
+    const view = editorDom ? EditorView.findFromDOM(editorDom) : null;
+    // The cursor put in the link's words, as a click would
+    act(() => {
+      view?.dispatch({ selection: { anchor: 8 } });
+    });
+    expect(document.querySelector('.cm-link-bubble')).not.toBeNull();
+
+    const escape = (): void => {
+      act(() => {
+        host
+          .querySelector('.cm-content')
+          ?.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+          );
+      });
+    };
+    escape();
+    expect(document.querySelector('.cm-link-bubble')).toBeNull();
+    expect(host.querySelector('.cm-block-picked')).toBeNull();
   });
 
   it("draws a page link with its page's title and opens the page on a click", () => {

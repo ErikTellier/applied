@@ -322,6 +322,21 @@ export function editLink(view: EditorView): void {
 }
 
 /**
+ * closeLinkBubble
+ *
+ * Args:    view: the editor
+ * Returns: whether a bubble was open, now closed
+ * Purpose: Escape's first use while a link's bubble is open, before it picks blocks
+ */
+export function closeLinkBubble(view: EditorView): boolean {
+  if ((view.state.field(bubbleField, false)?.tooltip ?? null) === null) {
+    return false;
+  }
+  view.dispatch({ effects: hideLinkEffect.of(null) });
+  return true;
+}
+
+/**
  * linkBubble
  *
  * Args:    none
@@ -342,13 +357,7 @@ export function linkBubble(): Extension {
       {
         // Escape closes the bubble, the cursor left where it is
         key: 'Escape',
-        run: (view) => {
-          if (view.state.field(bubbleField).tooltip === null) {
-            return false;
-          }
-          view.dispatch({ effects: hideLinkEffect.of(null) });
-          return true;
-        },
+        run: closeLinkBubble,
       },
     ]),
   ];
