@@ -352,6 +352,8 @@ export interface BoardEngine {
  *   - renameSection, recolourSection, renamePage: their names; deleteSection, deletePage: gone
  *     (a section with its pages), the last one refused
  *   - arrange: the notebook arranged so (a drag in the lists)
+ *   - foldPage: a page's subpages folded or unfolded in the lists, kept in the project; a view,
+ *     not a step of the history (docs/specs/page-tree.md)
  */
 export interface NotebookActions {
   openPage: (id: number) => void;
@@ -365,6 +367,7 @@ export interface NotebookActions {
   renamePage: (id: number, title: string) => Promise<void>;
   deletePage: (id: number) => void;
   arrange: (order: NotebookOrder) => void;
+  foldPage: (id: number, folded: boolean) => void;
   /** Page card: a card of a page (or of a new page) at the view's centre. */
   addCard: (id: number | 'new') => void;
   /**
@@ -1366,6 +1369,16 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         );
         openPage(back.id);
       }, remove);
+    },
+    foldPage: (id, folded) => {
+      const now = notebook.pages.find((candidate) => candidate.id === id);
+
+      if (!now || (now.folded ?? false) === folded) {
+        return;
+      }
+
+      setNotebook(withPage(notebook, { ...now, folded }));
+      sending(() => updatePage(id, { folded }));
     },
     arrange: (order) => {
       const before = orderOf(notebook);

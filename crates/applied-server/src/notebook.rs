@@ -60,13 +60,15 @@ struct PageRow {
     view: Option<(f64, f64, f64)>,
     // A note's first characters, for its cards (docs/specs/notes.md); empty for a whiteboard
     excerpt: String,
+    // Whether its subpages are folded in the pages list (docs/specs/page-tree.md)
+    folded: bool,
 }
 
 /// The kinds a page may be (docs/specs/notes.md).
 pub const PAGE_KINDS: [&str; 2] = ["whiteboard", "note"];
 
 // A note's first characters, EXCERPT_LENGTH of them, read with the page for its cards
-const PAGE_COLUMNS: &str = "id, section, parent, ord, title, created, kind, region, view_x, view_y, view_zoom, substr(body, 1, 300)";
+const PAGE_COLUMNS: &str = "id, section, parent, ord, title, created, kind, region, view_x, view_y, view_zoom, substr(body, 1, 300), folded";
 
 fn page_row(row: &Row) -> rusqlite::Result<PageRow> {
     let view = match (
@@ -89,6 +91,7 @@ fn page_row(row: &Row) -> rusqlite::Result<PageRow> {
         region: row.get(7)?,
         view,
         excerpt: row.get(11)?,
+        folded: row.get::<_, i64>(12)? != 0,
     })
 }
 
@@ -104,6 +107,7 @@ fn page_json(page: &PageRow) -> Value {
         "region": page.region,
         "view": page.view.map_or(Value::Null, |(x, y, zoom)| json!({ "x": json_number(x), "y": json_number(y), "zoom": json_number(zoom) })),
         "excerpt": page.excerpt,
+        "folded": page.folded,
     })
 }
 
@@ -672,9 +676,10 @@ fn is_under(pages: &[PageRow], id: i64, ancestor: i64) -> bool {
 
 /// update_page
 ///
-/// Args:    connection; id: the page's; body: `{ title?, view?: { x, y, zoom } }`
+/// Args:    connection; id: the page's; body: `{ title?, view?: { x, y, zoom }, folded? }`
 /// Returns: the page as it is now; 404 when there is none. A view kept changes nothing others
-///          see, so it does not change the description
+///          see, so it does not change the description; a fold (docs/specs/page-tree.md) does, as
+///          the description carries the notebook and a reload must find the tree as it was left
 pub fn update_page(connection: &Connection, id: i64, body: &Value) -> Outcome {
     let title = match text_field(body, "title", true) {
         Ok(title) => title,
@@ -696,8 +701,22 @@ pub fn update_page(connection: &Connection, id: i64, body: &Value) -> Outcome {
         }
     };
 
+    let folded = match body.get("folded") {
+        None => None,
+        Some(Value::Bool(folded)) => Some(*folded),
+        Some(_) => return refused(400, "folded: not true or false"),
+    };
+
     if read_pages(connection, "id = ?1", id)?.is_empty() {
         return refused(404, "No such page.");
+    }
+
+    if let Some(folded) = folded {
+        connection.execute(
+            "UPDATE page SET folded = ?2 WHERE id = ?1",
+            params![id, i64::from(folded)],
+        )?;
+        bump(connection)?;
     }
 
     if let Some(title) = &title {

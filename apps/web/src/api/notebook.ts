@@ -29,7 +29,8 @@ export type PageKind = 'whiteboard' | 'note';
  * Usage:  a page as the description lists it: its section, the page it is indented under (0,
  * none), its place in its section, title, creation date, kind, the region of the plane its
  * bricks live in (0, the board), the view last kept on it, for a region past the board its
- * bricks' bounds (null when it holds none), and a note's first characters for its cards.
+ * bricks' bounds (null when it holds none), a note's first characters for its cards, and
+ * whether its subpages are folded in the pages list (docs/specs/page-tree.md).
  */
 export interface NotebookPage {
   id: number;
@@ -43,6 +44,7 @@ export interface NotebookPage {
   view: PageView | null;
   bounds?: Rect | null;
   excerpt?: string;
+  folded?: boolean;
 }
 
 /** The sections in their order, the pages in theirs (section by section). */
@@ -140,7 +142,7 @@ export function createPage(
 
 export function updatePage(
   id: number,
-  body: { title?: string; view?: PageView },
+  body: { title?: string; view?: PageView; folded?: boolean },
 ): Promise<NotebookPage> {
   return send('PATCH', `/v1/pages/${String(id)}`, body);
 }

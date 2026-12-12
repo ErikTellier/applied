@@ -2,9 +2,17 @@
 // section with their depths, a page moved with its subpages (into another section, under another
 // page, three levels at most), a section moved, the notebook arranged as the API writes it, a
 // page or a section deleted and given back where it was, and the page shown instead of one gone.
+// The page tree (docs/specs/page-tree.md): folds, a page's parents, Indent, Outdent and Move to
+// section.
 import type { Notebook, NotebookPage } from '../../src/api/notebook.js';
 import {
+  ancestorsOf,
   arranged,
+  hasSubpages,
+  indentPage,
+  moveToSection,
+  outdentPage,
+  visiblePages,
   boardNotebook,
   movePage,
   moveSection,
@@ -120,5 +128,42 @@ describe('the notebook', () => {
     const notebook = boardNotebook('Plan');
     expect(notebook.sections).toHaveLength(1);
     expect(notebook.pages[0]).toMatchObject({ title: 'Plan', region: 0, section: 1 });
+  });
+
+  it('hides the subpages of a folded page, however deep', () => {
+    const folded = (ids: number[]): Notebook => ({
+      ...NOTEBOOK,
+      pages: NOTEBOOK.pages.map((entry) => ({ ...entry, folded: ids.includes(entry.id) })),
+    });
+    const shown = (notebook: Notebook): string[] =>
+      visiblePages(sectionPages(notebook, 1)).map(
+        (entry) => `${'-'.repeat(entry.depth)}${String(entry.page.id)}`,
+      );
+
+    expect(shown(NOTEBOOK)).toEqual(['1', '-2', '--3', '4']);
+    expect(shown(folded([1]))).toEqual(['1', '4']);
+    expect(shown(folded([2]))).toEqual(['1', '-2', '4']);
+    expect(shown(folded([3]))).toEqual(['1', '-2', '--3', '4']);
+    expect(hasSubpages(sectionPages(NOTEBOOK, 1), 0)).toBe(true);
+    expect(hasSubpages(sectionPages(NOTEBOOK, 1), 2)).toBe(false);
+    expect(hasSubpages(sectionPages(NOTEBOOK, 1), 3)).toBe(false);
+  });
+
+  it('finds the pages a page is under, its parent first', () => {
+    expect(ancestorsOf(NOTEBOOK, 3).map((entry) => entry.id)).toEqual([2, 1]);
+    expect(ancestorsOf(NOTEBOOK, 4)).toEqual([]);
+  });
+
+  it('indents and outdents a page with its subpages, the pages after it keeping their parent', () => {
+    const after = (order: ReturnType<typeof indentPage>, section = 1): string[] =>
+      listing(arranged(NOTEBOOK, order ?? orderOf(NOTEBOOK)), section);
+
+    expect(after(indentPage(NOTEBOOK, 4))).toEqual(['1', '-2', '--3', '-4']);
+    expect(indentPage(NOTEBOOK, 1)).toBeUndefined();
+    expect(after(outdentPage(NOTEBOOK, 3))).toEqual(['1', '-2', '-3', '4']);
+    expect(after(outdentPage(NOTEBOOK, 2))).toEqual(['1', '2', '-3', '4']);
+    expect(outdentPage(NOTEBOOK, 1)).toBeUndefined();
+    expect(after(moveToSection(NOTEBOOK, 2, 2))).toEqual(['1', '4']);
+    expect(after(moveToSection(NOTEBOOK, 2, 2), 2)).toEqual(['5', '2', '-3']);
   });
 });

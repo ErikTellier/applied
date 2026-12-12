@@ -157,6 +157,7 @@ function fakeEngine(): BoardEngine {
       recolourSection: vi.fn(),
       deleteSection: vi.fn(),
       renamePage: vi.fn(() => Promise.resolve()),
+      foldPage: vi.fn(),
       deletePage: vi.fn(),
       arrange: vi.fn(),
     },
@@ -377,8 +378,9 @@ describe('BoardPage, the shell (notebook.md, step 1)', () => {
 
     const pages = within(screen.getByRole('list', { name: 'Pages' }));
     fireEvent.contextMenu(pages.getByRole('button', { name: 'Geometry' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Add subpage' }));
-    expect(engine.notebook.addPage).toHaveBeenCalledWith(1, 1);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New subpage' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Whiteboard' }));
+    expect(engine.notebook.addPage).toHaveBeenCalledWith(1, 1, 'whiteboard');
 
     fireEvent.contextMenu(screen.getByRole('button', { name: 'Welds' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete page' }));

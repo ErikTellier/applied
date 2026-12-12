@@ -445,7 +445,7 @@ input.title-bar-name {
 .notebook-page {
   display: flex;
   flex: none;
-  gap: 10px;
+  gap: 6px;
   align-items: center;
   box-sizing: border-box;
   height: 34px;
@@ -560,8 +560,115 @@ input.title-bar-name {
 .notebook-kind {
   display: flex;
   flex: none;
-  margin-right: -4px;
   color: var(--color-muted);
+}
+
+/* The page tree (docs/specs/page-tree.md): the chevron, or its room, before the kind's icon */
+.notebook-fold {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.notebook-fold svg {
+  transition: transform 120ms ease;
+}
+
+.notebook-fold-open svg {
+  transform: rotate(90deg);
+}
+
+button.notebook-fold:hover {
+  background: var(--color-line);
+  color: var(--color-text);
+}
+
+.notebook-page[aria-current='page'] .notebook-kind {
+  color: var(--color-accent);
+}
+
+/* A folded page: how many pages it hides; lightly highlighted when the page shown is among them */
+.notebook-hides {
+  flex: none;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+
+.notebook-holds-current {
+  background: color-mix(in srgb, var(--color-line) 55%, transparent);
+}
+
+/* The lists' menu (list-menu.tsx): icon, label, shortcut or the submenu's mark */
+.list-menu {
+  min-width: 210px;
+  max-width: 300px;
+}
+
+.list-menu-item {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+}
+
+.list-menu-item:focus-visible,
+.list-menu-item[aria-expanded='true'] {
+  outline: none;
+  background: var(--color-line);
+}
+
+.list-menu-icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--color-muted);
+}
+
+.list-menu-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.notebook-menu-danger .list-menu-icon {
+  color: inherit;
+}
+
+.list-menu-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.list-menu-shortcut {
+  flex: none;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+
+.list-menu-separator {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--color-line);
+}
+
+.list-menu-bar {
+  width: 4px;
+  height: 14px;
+  border-radius: 2px;
 }
 
 /* Where a drag would drop: a line; a section a page would move into, outlined; the page dragged,
