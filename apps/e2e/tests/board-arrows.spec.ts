@@ -33,7 +33,7 @@ import {
   type Place,
   type Screen,
 } from '../support/test-bricks.js';
-import { inspector } from '../support/ribbon.js';
+import { inspector, showWrapped } from '../support/ribbon.js';
 
 // The arrows' ink (BRICK_BORDER_COLOR), the selection's colour
 const INK = rgb(0x3b4250);
@@ -507,7 +507,7 @@ test('shapes an arrow by the pill of its end segment, kept as its brick moves, u
     // Selected again by its shaped piece, then given back to the router
     const piece = again(230, -60);
     await page.mouse.click(piece.x, piece.y);
-    await inspector(page).getByRole('button', { name: 'More settings' }).click();
+    await showWrapped(page);
     await inspector(page).getByRole('button', { name: 'Auto route' }).click();
     await savedChanges(page);
     await expect.poll(bends).toEqual([]);

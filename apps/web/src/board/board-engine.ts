@@ -2872,6 +2872,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   const zoomTo = (scale: number): void => {
     zoomCentred(scale / view.scale);
+
+    // The factor's rounding can land a hair off the scale asked (0.9999999999999999 for 1): the
+    // scale set exactly, the centre unchanged, so 100 % is 100 % and the board's units fall on
+    // whole pixels
+    if (view.scale !== scale && Math.abs(view.scale - scale) < 1e-9 * scale) {
+      setView({ ...view, scale });
+    }
   };
 
   const fitAll = (): void => {

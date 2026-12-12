@@ -2,7 +2,7 @@
 
 ## Status
 
-Built (2026-12-12). Design: canvas "Top bar and ribbon redesign", artboards S2 and S3, without
+Built (2026-12-12); revision 2 built (2026-12-12), below. Design: canvas "Top bar and ribbon redesign", artboards S2 and S3, without
 the group names under the line (https://claude.ai/artifact/FogCPda9Lj5EquGENez5cb).
 
 ## Depends on
@@ -139,3 +139,68 @@ they were whatever is selected.
   text, arrow) holds on one line, Arrange at x 1123 at 1280. At 1024 px the line wraps More then
   Text, Arrange still in sight (e2e `board-inspector.spec.ts`).
 - The bench was not run: the change is in the ribbon's React, not on the board's hot paths.
+
+## Revision 2: everything on the line, one top row (built 2026-12-12)
+
+Seen in the desktop app at 2000 px: the line was half empty while More hid six settings behind a
+button. Fixed minimum widths left gaps after short places (a shape's own place, the Text place),
+and Arrange sat at the far right, a screen away from the settings. The title bar and the tabs
+took two rows for little.
+
+### Key functionality
+
+1. **No More button.** Every setting it held is drawn on the line, in places of its own, after
+   the four places: they are the first to go behind the ribbon's "…" when the window is narrow,
+   in this order (the last first):
+   - Shape: `Outline ⌄` (its corners, slant, points and presets stay a drop-down: a gallery),
+     `Angle` (the field and the two quarter turns), `Opacity` (100 75 50 25 %), `Border style`
+     (Solid Dashed Dotted), then the text's `Colour` (five dots and a chevron, as Fill),
+     `Headings` (H3 H2 H1 D) and `Lines` (Title Bold Italic Mono Bullet).
+   - Arrow: `Stroke style` (Solid Dashed), `Free end`, `Auto route` when shaped by hand.
+   - Picture: `Angle`.
+   - The others had nothing in More.
+2. **No fixed widths.** Each place is as wide as its content, the same gap and divider between
+   all of them. The "same x for every kind" criterion is dropped: an empty place (Text's own, a
+   stroke's text) is not drawn at all, "No text" included.
+3. **Arrange follows the settings**, after a divider, instead of the far right. It still never
+   goes behind "…": when the line is too narrow, the settings before it wrap, not Arrange.
+4. **One top row.** The title bar and the tabs merge: the lists' button, Back, Forward, the mark,
+   the project's name and its menu, then the tabs (File, Home, Insert, Draw, View, the
+   selection's in violet), then at the right the saving's state and the ribbon's chevron. The
+   ribbon is then this row and the line under it.
+5. **No search box, for now.** The box leaves the top row; Ctrl+F does nothing until it comes
+   back. The search's code and unit tests stay; its e2e spec is skipped with that reason.
+
+### Acceptance criteria
+
+- At 2000 px with a shape selected, every setting is on the line, no "…", Arrange right after.
+- At 1280 px, the later places go behind "…" in the order above; Arrange stays in sight.
+- No place leaves an empty gap wider than the common gap.
+- The top row holds Back, the project's name, the tabs and "Saved" on one row, 40 px high.
+- Unit and e2e tests pass (the search's e2e skipped).
+
+### Open questions
+
+- Should Ctrl+F keep opening the search, as a box floating under the top row, until the bar's
+  search returns? Proposed: no, as asked ("pour le moment").
+
+### As built (revision 2)
+
+- The extras are places of their own (`inspector-place-extra`), in the order of item 1, so the
+  ribbon's "…" takes the last first. The ribbon's items are now as wide as their content
+  (`flex: 0 1 auto`), so the pinned Arrange comes right after them.
+- To fit a shape's whole line in 2000 px: the angle's quarter turns are two arrows (↺ ↻), its
+  field 40 px; the opacities read "100%"; the border and stroke styles are short strokes of that
+  style; the lines' styles are glyphs (T, B, I, </>, •), named "Line title"… in their tooltips.
+  A button drawn by an icon is now named by its label even when it also has a word.
+- Measured at 2000 px with a rectangle: every place on the line, Arrange at x 1797, no "…". At
+  1280 px: own, look, text and Outline on the line, the other six behind "…", Arrange at x 1123.
+- The ribbon draws its tabs and chevron, through a portal, into a slot the title bar keeps after
+  the project's name (`title-bar-tabs`); without a slot (unit tests) they stay over the line. The
+  ribbon's padding under the line is 10 px, so the board starts at 96 px, a multiple of 4.
+  Collapsed, nothing is left under the title row.
+- With the search's box gone, Ctrl+F is the browser's own find again. Its e2e test is skipped;
+  a test checks that File's commands are still disabled in a browser and no search box shows.
+- Fixed on the way: Ctrl+0 (zoom to 100 %) could land on 0.9999999999999999 for some board
+  heights, the factor's rounding; the scale is now set exactly (`zoomTo`, board-engine.ts). The new
+  board height made it fail in most e2e specs.

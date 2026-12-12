@@ -186,7 +186,8 @@ test('anchors an arrow to its corner; the inspector colours both and changes its
     );
 
     // Red: the diamond and the arrow selected with it, not the other arrow
-    await colours.getByRole('button', { name: 'Colour Red' }).click();
+    // Red, beyond the five on the line: in All colours
+    await (await section(page, 'All colours')).getByRole('button', { name: 'Colour Red' }).click();
     await savedChanges(page);
     expect((await savedOf(diamond.text))[0]?.color).toBe(RED);
     expect((await arrowsFrom([id])).map((row) => row.color).sort()).toEqual([0, RED]);

@@ -1,9 +1,11 @@
-// The ribbon (docs/specs/notebook.md, Key functionality 6 and 7; docs/specs/ribbon-tools.md):
-// text tabs, the fixed ones then the selection's in violet, over a line of two white rounded
-// bars. The tool bar, at the left, is the same on every tab and never wraps; the command bar
+// The ribbon (docs/specs/notebook.md, Key functionality 6 and 7; docs/specs/ribbon-tools.md;
+// docs/specs/selection-tab.md, revision 2): text tabs, the fixed ones then the selection's in
+// violet, drawn in the title bar's row when it keeps a slot for them, over a line of two white
+// rounded bars. The tool bar, at the left, is the same on every tab and never wraps; the command bar
 // beside it holds the active tab's items, and those that do not fit the window's width wrap out
 // of sight, "…" showing them, the bar growing under the line. The chevron at the far right hides
 // the line, the tabs staying, as Ctrl+F1 does.
+import { createPortal } from 'react-dom';
 import {
   useLayoutEffect,
   useRef,
@@ -69,6 +71,8 @@ function itemsOf(element: Element, into: HTMLElement[] = []): HTMLElement[] {
  *   - onTab:      a tab pressed
  *   - collapsed:  whether the line is hidden; onCollapse: the chevron pressed
  *   - tools:      the tool bar, at the line's left
+ *   - tabsHost:   where to draw the tabs and the chevron (the title bar's slot), none while it
+ *                 is not there yet; left out, they are drawn over the line
  *   - children:   the active tab's items
  *
  * Returns: the tabs and the line
@@ -80,6 +84,7 @@ export function Ribbon({
   collapsed,
   onCollapse,
   tools,
+  tabsHost,
   children,
 }: {
   active: RibbonTab | 'context';
@@ -88,6 +93,7 @@ export function Ribbon({
   collapsed: boolean;
   onCollapse: () => void;
   tools?: ReactNode;
+  tabsHost?: HTMLElement | null;
   children: ReactNode;
 }): ReactElement {
   const line = useRef<HTMLDivElement>(null);
@@ -157,8 +163,8 @@ export function Ribbon({
     ...(contextual === undefined ? [] : [{ key: 'context' as const, name: contextual }]),
   ];
 
-  return (
-    <div className={collapsed ? 'ribbon ribbon-collapsed' : 'ribbon'}>
+  const head = (
+    <>
       <div className="ribbon-tabs" role="tablist" aria-label="Ribbon">
         {tabs.map(({ key, name }) => (
           <button
@@ -177,6 +183,22 @@ export function Ribbon({
           </button>
         ))}
       </div>
+      <button
+        type="button"
+        className="ribbon-collapse"
+        onMouseDown={keepFocus}
+        aria-label={collapsed ? 'Show the ribbon (Ctrl+F1)' : 'Hide the ribbon (Ctrl+F1)'}
+        title={collapsed ? 'Show the ribbon (Ctrl+F1)' : 'Hide the ribbon (Ctrl+F1)'}
+        onClick={onCollapse}
+      >
+        <ChevronIcon up={!collapsed} />
+      </button>
+    </>
+  );
+
+  return (
+    <div className={collapsed ? 'ribbon ribbon-collapsed' : 'ribbon'}>
+      {tabsHost === undefined ? head : tabsHost && createPortal(head, tabsHost)}
       {!collapsed && (
         <div className="ribbon-row">
           {tools}
@@ -207,16 +229,6 @@ export function Ribbon({
           </div>
         </div>
       )}
-      <button
-        type="button"
-        className="ribbon-collapse"
-        onMouseDown={keepFocus}
-        aria-label={collapsed ? 'Show the ribbon (Ctrl+F1)' : 'Hide the ribbon (Ctrl+F1)'}
-        title={collapsed ? 'Show the ribbon (Ctrl+F1)' : 'Hide the ribbon (Ctrl+F1)'}
-        onClick={onCollapse}
-      >
-        <ChevronIcon up={!collapsed} />
-      </button>
     </div>
   );
 }

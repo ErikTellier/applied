@@ -89,7 +89,7 @@ test('leans a rectangle into an input/output, sees through its fill, and meets i
       await section(page, 'Opacity')
     )
       .getByRole('group', { name: 'Fill opacity' })
-      .getByRole('button', { name: '50 %', exact: true })
+      .getByRole('button', { name: '50%', exact: true })
       .click();
     await savedChanges(page);
     expect((await saved(id))?.look).toBe(packLook({ ...DEFAULT_LOOK, slant: 1, opacity: 2 }));
@@ -122,7 +122,7 @@ test('leans a rectangle into an input/output, sees through its fill, and meets i
     await expect(
       (await section(page, 'Opacity'))
         .getByRole('group', { name: 'Fill opacity' })
-        .getByRole('button', { name: '50 %', exact: true }),
+        .getByRole('button', { name: '50%', exact: true }),
     ).toHaveAttribute('aria-pressed', 'true');
   } finally {
     await remove(page, [id]);

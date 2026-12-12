@@ -17,18 +17,19 @@ export const inspector = (page: Page): Locator =>
  * section
  *
  * Args:    page; name: a setting's group's name ("Fill", "Fill (mixed)", "Opacity", "All fills")
- * Returns: the group: on the line, or in the drop-down of that name, or in More, opened first
+ * Returns: the group: on the line, or in the drop-down of that name, the ribbon's "…" opened
+ *          first when the line's width left it out of sight
  */
 export async function section(page: Page, name: string): Promise<Locator> {
   const panel = inspector(page).getByRole('group', { name, exact: true });
+  const button = inspector(page).getByRole('button', { name, exact: true });
+
+  if (!(await panel.isVisible()) && !(await button.isVisible())) {
+    await showWrapped(page);
+  }
 
   if (!(await panel.isVisible())) {
-    const button = inspector(page).getByRole('button', { name, exact: true });
-    await (
-      (await button.count()) > 0
-        ? button
-        : inspector(page).getByRole('button', { name: 'More settings' })
-    ).click();
+    await button.click();
   }
 
   await expect(panel).toBeVisible();
@@ -67,5 +68,34 @@ export async function expectTool(page: Page, label: string): Promise<void> {
 
   if (!home) {
     await showTab(page, shown);
+  }
+}
+
+/**
+ * showWrapped
+ *
+ * Args:    page
+ * Returns: once the line's items out of sight are shown, "…" pressed when it is not
+ */
+export async function showWrapped(page: Page): Promise<void> {
+  const more = page.getByRole('button', { name: 'More commands' });
+
+  if ((await more.count()) > 0 && (await more.getAttribute('aria-expanded')) !== 'true') {
+    await more.click();
+  }
+}
+
+/**
+ * hideWrapped
+ *
+ * Args:    page
+ * Returns: once the line's items out of sight are hidden again, so the board under them takes
+ *          clicks
+ */
+export async function hideWrapped(page: Page): Promise<void> {
+  const more = page.getByRole('button', { name: 'More commands' });
+
+  if ((await more.count()) > 0 && (await more.getAttribute('aria-expanded')) === 'true') {
+    await more.click();
   }
 }

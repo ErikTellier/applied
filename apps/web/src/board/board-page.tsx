@@ -16,7 +16,6 @@ import {
 import { fetchDescription, type BoardDescription } from '../api/client.js';
 import { IconLibrary } from '../ui/icon-library.js';
 import { PageCardMenu } from '../ui/page-card-menu.js';
-import { SearchBox } from '../ui/search-box.js';
 import {
   fetchProject,
   projectCommand,
@@ -207,6 +206,8 @@ function Shell({
   const shell = useShell(engine);
   const inspector = useInspector(engine);
   const [tab, setTab] = useState<RibbonTab>('Home');
+  // The title bar's slot for the ribbon's tabs, so both take one row (selection-tab.md, revision 2)
+  const [tabsHost, setTabsHost] = useState<HTMLDivElement | null>(null);
   // Whether the selection's tab is the one shown while there is a selection
   const [onSelection, setOnSelection] = useState(true);
   const [collapsed, setCollapsed] = useState(false);
@@ -477,23 +478,12 @@ function Shell({
               onForward: engine.notebook.forward,
             }
           }
-          search={
-            engine &&
-            shell && (
-              <SearchBox
-                pageTitle={(id) =>
-                  shell.notebook.pages.find((candidate) => candidate.id === id)?.title ?? ''
-                }
-                onPick={(pick) => {
-                  engine.notebook.find(pick.page, pick.box, pick.brick);
-                }}
-              />
-            )
-          }
+          tabsRef={setTabsHost}
         />
       )}
       {!hidden && (
         <Ribbon
+          tabsHost={tabsHost}
           active={active}
           contextual={contextual}
           onTab={(next) => {

@@ -1,13 +1,14 @@
 // The inspector, drawn as the ribbon's selection tab (docs/specs/inspector.md; docs/specs/notebook.md;
-// docs/specs/selection-tab.md): four places on the line, the same for every kind of selection so
-// a setting is found where it was, then Arrange in the ribbon's pinned slot, never wrapped. Its
-// own place holds what only this kind has (a shape's Shape row, an arrow's ends and route, a
-// picture's Original proportions); the look its colours and outline, the first five of a palette
-// open and all of them in a drop-down; the text its size and alignment, or "No text"; More, one
-// panel, the rare settings (opacity, outline, angle, headings, the lines' styles). A value is
-// pressed only when every brick has it, the group saying "(mixed)" otherwise; the controls the
-// bricks cannot store yet are shown disabled. Each group of buttons is one Tab stop, the arrows
-// moving within it (a roving tab index); Escape gives the keyboard back to the board.
+// docs/specs/selection-tab.md, revision 2): its places on the line, each as wide as its content,
+// then Arrange in the ribbon's pinned slot, never wrapped. Its own place holds what only this kind
+// has (a shape's Shape row, an arrow's ends and route, a picture's Original proportions); the look
+// its colours and border, the first five of a palette open and all of them in a drop-down; the
+// text its size and alignment; then the extras (outline, angle, opacity, border style, the text's
+// colour, headings, the lines' styles), the first to go behind the ribbon's "…" on a narrow
+// window. A value is pressed only when every brick has it, the group saying "(mixed)" otherwise;
+// the controls the bricks cannot store yet are shown disabled. Each group of buttons is one Tab
+// stop, the arrows moving within it (a roving tab index); Escape gives the keyboard back to the
+// board.
 import {
   createContext,
   useContext,
@@ -84,7 +85,6 @@ import {
   ChevronIcon,
   OrderIcon,
   RectangleIcon,
-  SlidersIcon,
 } from './icons.js';
 import { CurvedIcon, ElbowIcon, HeadPicker, StraightIcon } from './head-picker.js';
 import { SOON } from './ribbon/commands.js';
@@ -203,7 +203,10 @@ function ButtonGroup({
         <button
           key={button.label}
           type="button"
-          aria-label={button.text === undefined ? button.label : undefined}
+          // A button drawn by an icon is named by its label; one with a word, by the word
+          aria-label={
+            button.icon !== undefined || button.text === undefined ? button.label : undefined
+          }
           className={button.icon === undefined ? undefined : 'inspector-icon-segment'}
           aria-pressed={button.press === undefined ? undefined : (button.pressed ?? false)}
           aria-disabled={button.press === undefined ? true : undefined}
@@ -327,7 +330,6 @@ function Section({
   label = title,
   face,
   chosen = false,
-  wide = false,
   children,
 }: {
   title: string;
@@ -336,8 +338,6 @@ function Section({
   face?: ReactNode;
   /** Whether the value is one of the panel's, the button then marked. */
   chosen?: boolean;
-  /** A wider panel, More's. */
-  wide?: boolean;
   children: ReactNode;
 }): ReactElement {
   const { open, setOpen } = useContext(OpenPanel);
@@ -365,7 +365,7 @@ function Section({
         <Panel
           anchor={button}
           label={label}
-          className={wide ? 'inspector-panel inspector-panel-wide' : 'inspector-panel'}
+          className="inspector-panel"
           onClose={() => {
             setOpen(undefined);
           }}
@@ -502,18 +502,15 @@ export function Inspector({
           <ImagePlaces state={state} set={set} onOriginal={onOriginalProportions} />
         ) : state.icons ? (
           <>
-            <Place place="own">
-              {state.count === 1 && (
+            {state.count === 1 && (
+              <Place place="own">
                 <button type="button" className="inspector-group" onClick={onReplaceIcon}>
                   Replace icon…
                 </button>
-              )}
-            </Place>
+              </Place>
+            )}
             <Place place="look">
               <Palette title="Colour" value={state.color} set={set} />
-            </Place>
-            <Place place="text">
-              <NoText />
             </Place>
           </>
         ) : state.strokes ? (
@@ -543,17 +540,28 @@ export function Inspector({
   );
 }
 
-// One of the line's four places (docs/specs/selection-tab.md, Key functionality 1): its own, the
-// look, the text, More; each as wide for every kind, so a place starts where it did whatever is
-// selected
+// One of the line's places (docs/specs/selection-tab.md, revision 2): its own, the look, the
+// text, then the extras, each as wide as its content. The line wraps place by place, the last
+// first, so the extras go behind the ribbon's "…" before the daily settings. An extra is named as
+// a group when given a name (a single row of choices is named by itself)
 function Place({
   place,
+  label,
   children,
 }: {
-  place: 'own' | 'look' | 'text' | 'more';
+  place: 'own' | 'look' | 'text' | 'extra';
+  label?: string | undefined;
   children?: ReactNode;
 }): ReactElement {
-  return <div className={`inspector-place inspector-place-${place}`}>{children}</div>;
+  return (
+    <div
+      role={label === undefined ? undefined : 'group'}
+      aria-label={label}
+      className={`inspector-place inspector-place-${place}`}
+    >
+      {children}
+    </div>
+  );
 }
 
 // Controls open on the line under one name, the name a group's ("Fill", "Border") as a section's
@@ -563,45 +571,6 @@ function Inline({ label, children }: { label: string; children: ReactNode }): Re
     <div role="group" aria-label={label} className="inspector-inline">
       {children}
     </div>
-  );
-}
-
-// The Text place of a kind without text: a greyed word holding its place, so nothing slides
-function NoText(): ReactElement {
-  return <span className="inspector-none">No text</span>;
-}
-
-// A setting of the More panel: its title, then its controls, under a name of its own when given
-// (a single row of choices is named by itself)
-function MoreGroup({
-  title,
-  label,
-  children,
-}: {
-  title: string;
-  label?: string;
-  children: ReactNode;
-}): ReactElement {
-  return (
-    <div
-      role={label === undefined ? undefined : 'group'}
-      aria-label={label}
-      className="inspector-more-group"
-    >
-      <h4>{title}</h4>
-      {children}
-    </div>
-  );
-}
-
-// The More place: one drop-down whose panel holds the rare settings
-function More({ children }: { children: ReactNode }): ReactElement {
-  return (
-    <Place place="more">
-      <Section title="More" label="More settings" face={<SlidersIcon />} wide>
-        {children}
-      </Section>
-    </Place>
   );
 }
 
@@ -666,7 +635,7 @@ function Choices<T extends number | boolean>({
   label: string;
   value: Common<T>;
   property: InspectorProperty;
-  options: readonly { label: string; text?: string; value: T | undefined }[];
+  options: readonly { label: string; text?: string; icon?: ReactElement; value: T | undefined }[];
   set: Setter;
 }): ReactElement {
   return (
@@ -676,6 +645,7 @@ function Choices<T extends number | boolean>({
       buttons={options.map((option) => ({
         label: option.label,
         text: option.text ?? option.label,
+        ...(option.icon === undefined ? {} : { icon: option.icon }),
         pressed: option.value !== undefined && value === option.value,
         press: option.value === undefined ? undefined : set(property, option.value),
       }))}
@@ -690,11 +660,16 @@ const BORDER_WIDTHS = [
   { label: 'Thick', value: BORDER_THICK },
 ];
 
-/** A box's border styles, in More (Dotted to come, shown disabled). */
+// A line's style drawn as a short stroke of that style, its name in its tooltip
+const lineStyle = (style: 'solid' | 'dashed' | 'dotted'): ReactElement => (
+  <span className={`inspector-stroke inspector-stroke-${style}`} />
+);
+
+/** A box's border styles, an extra (Dotted to come, shown disabled). */
 const BORDER_STYLES = [
-  { label: 'Solid', value: false },
-  { label: 'Dashed', value: true },
-  { label: 'Dotted', value: undefined },
+  { label: 'Solid', icon: lineStyle('solid'), value: false },
+  { label: 'Dashed', icon: lineStyle('dashed'), value: true },
+  { label: 'Dotted', icon: lineStyle('dotted'), value: undefined },
 ];
 
 // The bricks' places (docs/specs/selection-tab.md, item 2): a shape's, a note's, a free text's, a
@@ -709,38 +684,42 @@ function BrickPlaces({
   onPortal: (action: PortalAction) => void;
 }): ReactElement {
   const boxed = !state.texts;
+  const shaped = !state.notes && !state.texts && !state.frames;
+  const own = shaped || state.frames || state.portal > 0;
 
   return (
     <>
-      <Place place="own">
-        {/* Turns rectangles, ellipses and diamonds into one another; a note, a free text and a
+      {own && (
+        <Place place="own">
+          {/* Turns rectangles, ellipses and diamonds into one another; a note, a free text and a
             frame keep their shape */}
-        {!state.notes && !state.texts && !state.frames && (
-          <ButtonGroup
-            label={named('Shape', state.shape)}
-            kind="segments"
-            buttons={SHAPES.map((shape) => ({
-              label: shape.name,
-              icon: <shape.icon />,
-              pressed: state.shape === shape.value,
-              press: set('shape', shape.value),
-            }))}
-          />
-        )}
-        {state.frames && state.portal === 0 && <LayoutSection layout={state.layout} set={set} />}
-        {/* A page card alone opens its page (docs/specs/notebook.md, item 6) */}
-        {state.portal > 0 && (
-          <button
-            type="button"
-            className="inspector-group"
-            onClick={() => {
-              onPortal('open');
-            }}
-          >
-            Open page
-          </button>
-        )}
-      </Place>
+          {shaped && (
+            <ButtonGroup
+              label={named('Shape', state.shape)}
+              kind="segments"
+              buttons={SHAPES.map((shape) => ({
+                label: shape.name,
+                icon: <shape.icon />,
+                pressed: state.shape === shape.value,
+                press: set('shape', shape.value),
+              }))}
+            />
+          )}
+          {state.frames && state.portal === 0 && <LayoutSection layout={state.layout} set={set} />}
+          {/* A page card alone opens its page (docs/specs/notebook.md, item 6) */}
+          {state.portal > 0 && (
+            <button
+              type="button"
+              className="inspector-group"
+              onClick={() => {
+                onPortal('open');
+              }}
+            >
+              Open page
+            </button>
+          )}
+        </Place>
+      )}
 
       <Place place="look">
         {boxed ? (
@@ -789,99 +768,97 @@ function BrickPlaces({
         </Inline>
       </Place>
 
-      <More>
-        {/* The fill's opacity (docs/specs/shape-settings.md, item 4), on the shapes that take it */}
-        {state.opacity !== undefined && (
-          <MoreGroup title="Opacity" label={named('Opacity', state.opacity)}>
-            <ButtonGroup
-              label="Fill opacity"
-              kind="segments"
-              buttons={LOOK_OPACITIES.map((text, value) => ({
-                label: `Opacity ${text} %`,
-                text: `${text} %`,
-                pressed: state.opacity === value,
-                press: set('lookOpacity', value),
-              }))}
-            />
-          </MoreGroup>
-        )}
-        {state.rectangles && (
-          <MoreGroup title="Outline" label={named('Outline', state.outline)}>
+      {/* The extras, after the daily places: the first to wrap behind "…", the last first */}
+      {state.rectangles && (
+        <Place place="extra">
+          <Section title="Outline" label={named('Outline', state.outline)}>
             <OutlineBody outline={state.outline} set={set} />
-          </MoreGroup>
-        )}
-        {boxed && (
-          <MoreGroup title="Border style">
-            <Choices
-              label="Border style"
-              value={state.dashed}
-              property="dashed"
-              options={BORDER_STYLES}
-              set={set}
-            />
-          </MoreGroup>
-        )}
-        {!state.frames && (
-          <MoreGroup title="Angle" label={named('Angle', state.angle)}>
-            <AngleBody angle={state.angle} set={set} />
-          </MoreGroup>
-        )}
-        {/* A box's text colour: Home's swatches set it too (docs/specs/ribbon-tools.md) */}
-        {boxed && (
-          <MoreGroup title="Text colour" label={named('Colour', state.color)}>
-            <ButtonGroup
-              label="Colours"
-              kind="dots"
-              buttons={COLORS.map((entry, index) => ({
-                label: `Colour ${entry.name}`,
-                color: entry.color,
-                pressed: state.color === index,
-                press: set('color', index),
-              }))}
-            />
-          </MoreGroup>
-        )}
-        <MoreGroup title="Headings" label="Headings">
+          </Section>
+        </Place>
+      )}
+      {!state.frames && (
+        <Place place="extra" label={named('Angle', state.angle)}>
+          <AngleBody angle={state.angle} set={set} />
+        </Place>
+      )}
+      {/* The fill's opacity (docs/specs/shape-settings.md, item 4), on the shapes that take it */}
+      {state.opacity !== undefined && (
+        <Place place="extra" label={named('Opacity', state.opacity)}>
           <ButtonGroup
-            label={named('Heading size', state.textSize)}
+            label="Fill opacity"
             kind="segments"
-            buttons={HEADING_SIZES.map(({ text, label }, index) => ({
-              label,
-              text,
-              pressed: state.textSize === BODY_SIZES.length + index,
-              press: set('textSize', BODY_SIZES.length + index),
+            buttons={LOOK_OPACITIES.map((text, value) => ({
+              label: `Opacity ${text} %`,
+              text: `${text}%`,
+              pressed: state.opacity === value,
+              press: set('lookOpacity', value),
             }))}
           />
-        </MoreGroup>
-        {/* The lines' styles (docs/specs/rich-text.md, item 5): every line of the bricks
-            selected, or those under the caret of the text written; Home has the daily ones */}
-        {state.lineStyles && (
-          <MoreGroup title="Lines">
-            <ButtonGroup
-              label="Lines"
-              kind="segments"
-              keepFocus
-              buttons={LINE_BUTTONS.map(({ style, text, property }) => ({
-                label: `Line ${text.toLowerCase()}`,
-                text,
-                pressed: state.lineStyles?.[style] ?? false,
-                press: set(property, true),
-              }))}
-            />
-          </MoreGroup>
-        )}
-      </More>
+        </Place>
+      )}
+      {boxed && (
+        <Place place="extra">
+          <Choices
+            label="Border style"
+            value={state.dashed}
+            property="dashed"
+            options={BORDER_STYLES}
+            set={set}
+          />
+        </Place>
+      )}
+      {/* A box's text colour: Home's swatches set it too (docs/specs/ribbon-tools.md) */}
+      {boxed && (
+        <Place place="extra">
+          <Palette title="Colour" value={state.color} set={set} />
+        </Place>
+      )}
+      <Place place="extra" label="Headings">
+        <ButtonGroup
+          label={named('Heading size', state.textSize)}
+          kind="segments"
+          buttons={HEADING_SIZES.map(({ text, label }, index) => ({
+            label,
+            text,
+            pressed: state.textSize === BODY_SIZES.length + index,
+            press: set('textSize', BODY_SIZES.length + index),
+          }))}
+        />
+      </Place>
+      {/* The lines' styles (docs/specs/rich-text.md, item 5): every line of the bricks selected,
+          or those under the caret of the text written; Home has the daily ones */}
+      {state.lineStyles && (
+        <Place place="extra">
+          <ButtonGroup
+            label="Lines"
+            kind="segments"
+            keepFocus
+            buttons={LINE_BUTTONS.map(({ style, text, glyph, property }) => ({
+              label: `Line ${text.toLowerCase()}`,
+              icon: <span className={`inspector-glyph inspector-glyph-${style}`}>{glyph}</span>,
+              pressed: state.lineStyles?.[style] ?? false,
+              press: set(property, true),
+            }))}
+          />
+        </Place>
+      )}
     </>
   );
 }
 
 // The Lines' buttons, a style each (docs/specs/rich-text.md, item 5)
-const LINE_BUTTONS: { style: LineStyle; text: string; property: InspectorProperty }[] = [
-  { style: 'title', text: 'Title', property: 'lineTitle' },
-  { style: 'bold', text: 'Bold', property: 'lineBold' },
-  { style: 'italic', text: 'Italic', property: 'lineItalic' },
-  { style: 'mono', text: 'Mono', property: 'lineMono' },
-  { style: 'bullet', text: 'Bullet', property: 'lineBullet' },
+// shown by a glyph, as a word processor's, their names in their tooltips
+const LINE_BUTTONS: {
+  style: LineStyle;
+  text: string;
+  glyph: string;
+  property: InspectorProperty;
+}[] = [
+  { style: 'title', text: 'Title', glyph: 'T', property: 'lineTitle' },
+  { style: 'bold', text: 'Bold', glyph: 'B', property: 'lineBold' },
+  { style: 'italic', text: 'Italic', glyph: 'I', property: 'lineItalic' },
+  { style: 'mono', text: 'Mono', glyph: '</>', property: 'lineMono' },
+  { style: 'bullet', text: 'Bullet', glyph: '•', property: 'lineBullet' },
 ];
 
 /** The routes, by value: their names and icons (docs/specs/arrow-heads-and-curves.md). */
@@ -892,7 +869,7 @@ const ROUTES = [
 ] as const;
 
 // The arrows' places (docs/specs/arrows.md, docs/specs/arrow-heads-and-curves.md): their ends and
-// route, their colour and width, their labels' size; dashes, Follows and Auto route in More
+// route, their colour and width, their labels' size; then dashes, Follows and Auto route
 function ArrowPlaces({ state, set }: { state: ArrowInspectorState; set: Setter }): ReactElement {
   return (
     <>
@@ -963,43 +940,41 @@ function ArrowPlaces({ state, set }: { state: ArrowInspectorState; set: Setter }
         </Inline>
       </Place>
 
-      <More>
-        <MoreGroup title="Stroke style">
+      <Place place="extra">
+        <Choices
+          label="Stroke style"
+          value={state.dashed}
+          property="arrowDashed"
+          options={[
+            { label: 'Solid', icon: lineStyle('solid'), value: false },
+            { label: 'Dashed', icon: lineStyle('dashed'), value: true },
+          ]}
+          set={set}
+        />
+      </Place>
+      {/* A free end hanging from the anchored one (docs/specs/free-anchors.md, item 3) */}
+      {state.follows !== undefined && (
+        <Place place="extra">
           <Choices
-            label="Stroke style"
-            value={state.dashed}
-            property="arrowDashed"
+            label="Follows its brick"
+            value={state.follows}
+            property="follows"
             options={[
-              { label: 'Solid', value: false },
-              { label: 'Dashed', value: true },
+              { label: 'Free', value: false },
+              { label: 'Follows', value: true },
             ]}
             set={set}
           />
-        </MoreGroup>
-        {/* A free end hanging from the anchored one (docs/specs/free-anchors.md, item 3) */}
-        {state.follows !== undefined && (
-          <MoreGroup title="Free end">
-            <Choices
-              label="Follows its brick"
-              value={state.follows}
-              property="follows"
-              options={[
-                { label: 'Free', value: false },
-                { label: 'Follows', value: true },
-              ]}
-              set={set}
-            />
-          </MoreGroup>
-        )}
-        {/* A route shaped by hand given back to the router (docs/specs/arrow-shaping.md) */}
-        {state.shaped && (
-          <MoreGroup title="Route">
-            <button type="button" className="inspector-wide" onClick={set('autoRoute', true)}>
-              Auto route
-            </button>
-          </MoreGroup>
-        )}
-      </More>
+        </Place>
+      )}
+      {/* A route shaped by hand given back to the router (docs/specs/arrow-shaping.md) */}
+      {state.shaped && (
+        <Place place="extra">
+          <button type="button" className="inspector-group" onClick={set('autoRoute', true)}>
+            Auto route
+          </button>
+        </Place>
+      )}
     </>
   );
 }
@@ -1012,7 +987,7 @@ const STROKE_KINDS = [
 ];
 
 // The strokes' places, and the Pencil's for its next line (docs/specs/pencil.md): pen or
-// highlighter, the colour and the width; no text
+// highlighter, the colour and the width; no text, so no Text place
 function StrokePlaces({
   color,
   width,
@@ -1047,15 +1022,12 @@ function StrokePlaces({
           />
         </Inline>
       </Place>
-      <Place place="text">
-        <NoText />
-      </Place>
     </>
   );
 }
 
 // The pictures' places (docs/specs/images.md): Original proportions and the download of one, its
-// name and size in its tooltip; the border, its colour once there is one; the angle in More
+// name and size in its tooltip; the border, its colour once there is one; then the angle
 function ImagePlaces({
   state,
   set,
@@ -1102,14 +1074,9 @@ function ImagePlaces({
         </Inline>
         {state.bordered && <Palette title="Colour" value={state.color} set={set} />}
       </Place>
-      <Place place="text">
-        <NoText />
+      <Place place="extra" label={named('Angle', state.angle)}>
+        <AngleBody angle={state.angle} set={set} />
       </Place>
-      <More>
-        <MoreGroup title="Angle" label={named('Angle', state.angle)}>
-          <AngleBody angle={state.angle} set={set} />
-        </MoreGroup>
-      </More>
     </>
   );
 }
@@ -1324,7 +1291,7 @@ function Titled({ title, children }: { title: string; children: ReactNode }): Re
   );
 }
 
-// A rectangle's outline (docs/specs/shape-settings.md, item 8), in More: the presets, then the
+// A rectangle's outline (docs/specs/shape-settings.md, item 8), an extra's drop-down: the presets, then the
 // corners, the slant and the points. Rectangles whose outlines differ show no setting pressed
 function OutlineBody({ outline, set }: { outline: Common<number>; set: Setter }): ReactElement {
   const shown = outline === 'mixed' ? undefined : unpackLook(outline);
@@ -1498,7 +1465,7 @@ function LayoutSection({ layout, set }: { layout: Common<number>; set: Setter })
   );
 }
 
-// The angle (docs/specs/rotation.md, Key functionality 5), in More: a field in degrees, set on Enter or
+// The angle (docs/specs/rotation.md, Key functionality 5), an extra: a field in degrees, set on Enter or
 // when it loses the keyboard (0 straightens), and two buttons that turn the selection a quarter
 // left or right
 function AngleBody({ angle, set }: { angle: Common<number>; set: Setter }): ReactElement {
@@ -1545,7 +1512,7 @@ function AngleBody({ angle, set }: { angle: Common<number>; set: Setter }): Reac
           title="Turn 90° left"
           onClick={set('turnBy', -0.25)}
         >
-          ↺ 90°
+          ↺
         </button>
         <button
           type="button"
@@ -1553,7 +1520,7 @@ function AngleBody({ angle, set }: { angle: Common<number>; set: Setter }): Reac
           title="Turn 90° right"
           onClick={set('turnBy', 0.25)}
         >
-          ↻ 90°
+          ↻
         </button>
       </div>
     </div>

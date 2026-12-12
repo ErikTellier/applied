@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The inspector, the ribbon's selection tab (docs/specs/inspector.md, criterion 4;
-// docs/specs/selection-tab.md): four places on the line, the daily settings open in them, the
-// rare ones in More; the common values pressed, none for a value the bricks differ in and the
+// docs/specs/selection-tab.md, revision 2): its places on the line, every setting open in them,
+// the daily ones first, the rare ones after as extras; the common values pressed, none for a value the bricks differ in and the
 // group saying so; each press calling back with its property and value; the controls to come
 // disabled, "Coming soon", calling nothing; Arrange; one Tab stop per group, the arrows moving
 // within it; Escape giving the keyboard back. An icon's: its colour and Replace icon…
@@ -58,7 +58,7 @@ function shown(state: ShownInspector = ONE) {
   return calls;
 }
 
-// A setting's group: on the line, or in a drop-down (its own, or More) opened first
+// A setting's group: on the line, or in its drop-down opened first
 const panel = (section: string): HTMLElement => {
   const open = screen.queryByRole('group', { name: section });
 
@@ -66,10 +66,7 @@ const panel = (section: string): HTMLElement => {
     return open;
   }
 
-  fireEvent.click(
-    screen.queryByRole('button', { name: section }) ??
-      screen.getByRole('button', { name: 'More settings' }),
-  );
+  fireEvent.click(screen.getByRole('button', { name: section }));
   return screen.getByRole('group', { name: section });
 };
 
@@ -107,7 +104,7 @@ describe('Inspector', () => {
     expect(screen.queryByRole('menu', { name: 'Order' })).toBeNull();
   });
 
-  it('draws the four places, then Arrange, the same for a shape and a note', () => {
+  it('draws its places, the daily ones first, then Arrange; a note without the Shape row', () => {
     const { container } = render(
       <Inspector
         state={ONE}
@@ -124,7 +121,20 @@ describe('Inspector', () => {
         place.className.replace('inspector-place inspector-place-', ''),
       );
 
-    expect(places()).toEqual(['own', 'look', 'text', 'more']);
+    expect(places()).toEqual([
+      'own',
+      'look',
+      'text',
+      // Outline, Angle, Opacity, Border style, the text's Colour, Headings (no Lines: none given)
+      'extra',
+      'extra',
+      'extra',
+      'extra',
+      'extra',
+      'extra',
+    ]);
+    // Every setting on the line: no More
+    expect(screen.queryByRole('button', { name: 'More settings' })).toBeNull();
     expect(screen.getByRole('group', { name: 'Arrange' })).toBeTruthy();
     // No name on the line: the tab and the board say it
     expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
@@ -141,9 +151,10 @@ describe('Inspector', () => {
         onDone={vi.fn()}
       />,
     );
-    expect(
-      [...note.container.querySelectorAll('.inspector-place')].map((place) => place.className),
-    ).toHaveLength(4);
+    // A note keeps its shape: no own place, the look first
+    expect(note.container.querySelector('.inspector-place')?.className).toContain(
+      'inspector-place-look',
+    );
     expect(screen.queryByRole('group', { name: 'Shape' })).toBeNull();
   });
 
@@ -156,9 +167,12 @@ describe('Inspector', () => {
     expect(pressed(inPanel('Border', 'Border width'))).toEqual(['Thin']);
     expect(pressed(inPanel('Text', 'Text size'))).toEqual(['M']);
     expect(pressed(inPanel('Text', 'Text alignment'))).toEqual(['Align center']);
-    // In More
+    // The extras, on the line too
     expect(pressed(panel('Border style'))).toEqual(['Solid']);
-    expect(pressed(panel('Colour'))).toEqual(['Colour Ink']);
+    expect(pressed(within(panel('Colour')).getByRole('group', { name: 'Colours' }))).toEqual([
+      'Colour Ink',
+    ]);
+    expect(pressed(panel('Opacity'))).toEqual(['100%']);
   });
 
   it('shows a colour beyond the five on its drop-down, and all in its panel', () => {
@@ -224,7 +238,7 @@ describe('Inspector', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Thick' }));
     fireEvent.click(within(panel('Text')).getByRole('button', { name: 'XL' }));
     fireEvent.click(within(panel('Border style')).getByRole('button', { name: 'Dashed' }));
-    fireEvent.click(within(panel('Colour')).getByRole('button', { name: 'Colour Red' }));
+    fireEvent.click(within(panel('All colours')).getByRole('button', { name: 'Colour Red' }));
 
     expect(calls.onEdit.mock.calls).toEqual([
       ['shape', 3],
@@ -279,18 +293,18 @@ describe('Inspector', () => {
     expect(calls.onDone).toHaveBeenCalledOnce();
   });
 
-  it('closes More on Escape, its button taking the keyboard, before giving it back', () => {
+  it('closes a drop-down on Escape, its button taking the keyboard, before giving it back', () => {
     const calls = shown();
-    const opacity = panel('Opacity');
+    const all = panel('All fills');
 
-    fireEvent.keyDown(within(opacity).getAllByRole('button')[0] ?? document.body, {
+    fireEvent.keyDown(within(all).getAllByRole('button')[0] ?? document.body, {
       key: 'Escape',
     });
-    expect(screen.queryByRole('group', { name: 'Opacity' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'All fills' })).toBeNull();
     expect(calls.onDone).not.toHaveBeenCalled();
-    const more = screen.getByRole('button', { name: 'More settings' });
-    expect(document.activeElement).toBe(more);
-    fireEvent.keyDown(more, { key: 'Escape' });
+    const button = screen.getByRole('button', { name: 'All fills' });
+    expect(document.activeElement).toBe(button);
+    fireEvent.keyDown(button, { key: 'Escape' });
     expect(calls.onDone).toHaveBeenCalledOnce();
   });
 
@@ -341,7 +355,7 @@ describe('Inspector', () => {
     expect(calls.onDelete).toHaveBeenCalled();
   });
 
-  it('offers the router route back for an arrow shaped by hand, in More', () => {
+  it('offers the router route back for an arrow shaped by hand', () => {
     const calls = shown({
       kind: 'arrows',
       count: 1,
@@ -356,14 +370,23 @@ describe('Inspector', () => {
       color: 0,
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'More settings' }));
     fireEvent.click(screen.getByRole('button', { name: 'Auto route' }));
     expect(calls.onEdit).toHaveBeenCalledWith('autoRoute', true);
   });
 
-  it('holds the Text place of a stroke with "No text", and the Pencil has no Arrange', () => {
-    shown({ ...ONE, strokes: true, shape: 7 });
-    expect(screen.getByText('No text')).toBeTruthy();
+  it('draws no Text place for a stroke, and the Pencil has no Arrange', () => {
+    const { container } = render(
+      <Inspector
+        state={{ ...ONE, strokes: true, shape: 7 }}
+        onEdit={vi.fn()}
+        onDuplicate={vi.fn()}
+        onDelete={vi.fn()}
+        onOrder={vi.fn()}
+        orderable={vi.fn(() => ({ front: true, forward: true, backward: true, back: true }))}
+        onDone={vi.fn()}
+      />,
+    );
+    expect(container.querySelector('.inspector-place-text')).toBeNull();
     expect(screen.getByRole('group', { name: 'Arrange' })).toBeTruthy();
     cleanup();
 
@@ -409,7 +432,7 @@ describe('Inspector of icons (docs/specs/icon-library.md)', () => {
     expect(pressed(panel('Colour'))).toEqual(['Colour Blue']);
     expect(screen.queryByRole('group', { name: 'Fill' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Border' })).toBeNull();
-    expect(screen.getByText('No text')).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Text' })).toBeNull();
 
     fireEvent.click(within(panel('Colour')).getByRole('button', { name: 'Colour Green' }));
     expect(onEdit).toHaveBeenCalledWith('color', 3);
