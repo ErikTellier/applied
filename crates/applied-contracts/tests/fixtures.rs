@@ -502,6 +502,13 @@ fn arranges_each_graph_as_recorded() {
             case["name"]
         );
         assert_eq!(placed.sides, sides, "{}", case["name"]);
+        let bends: Vec<Vec<f64>> = case["placed"]["bends"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|list| list.as_array().unwrap().iter().map(number).collect())
+            .collect();
+        assert_eq!(placed.bends, bends, "{}", case["name"]);
     }
 }
 

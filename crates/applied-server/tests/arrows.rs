@@ -13,7 +13,7 @@ use applied_contracts::arrow::{
     ARROW_TEXT_SIZE, ArrowEnd, ArrowFields, HEAD_ARROW, HEAD_NONE, HEAD_ZERO_OR_MANY, LABEL_MIDDLE,
     ROUTE_CURVED, ROUTE_ELBOW, SIDE_E, SIDE_W, decode_arrows,
 };
-use applied_contracts::brick::{Bricks, angle_of};
+use applied_contracts::brick::{Bricks, INSIDE_ORIGIN, angle_of};
 use applied_server::http::App;
 use applied_server::seed::generate_bricks;
 use axum::http::StatusCode;
@@ -284,6 +284,40 @@ fn bakes_every_arrow_into_the_snapshot_served_gzipped_the_log_emptied() {
             stale.json()["message"],
             json!("Not the board’s current version.")
         );
+    });
+}
+
+// In an inside's region, past 2^30, a bend a float32 holds (a multiple of 128 there, as a layout's
+// bends often are) is read back whole, live and baked, not as the float32's shortest decimal
+// (1 074 004 480 read as 1 074 004 500: docs/specs/layers-long-edges.md, As built)
+#[test]
+fn reads_back_whole_a_bend_of_an_inside_that_a_float32_holds() {
+    with_board(&[], async |app, version, board| {
+        let place = INSIDE_ORIGIN + 262_656.0;
+        assert_eq!(f64::from(place as f32), place);
+        let bends = json!([place, place, place + 0.5, place]);
+        let mut alone = Alone::new(&app, board);
+        alone.save(
+            version,
+            json!([
+                { "op": "create", "kind": "arrow", "ref": "a1", "arrow": arrow(json!(1), json!(2)) },
+                { "op": "update", "kind": "arrow", "id": 1, "fields": { "bends": bends } },
+            ]),
+        );
+        let live = describe(&app).await;
+        let read: Vec<f64> = live["liveArrows"][0]["arrow"]["bends"]
+            .as_array()
+            .expect("bends")
+            .iter()
+            .filter_map(Value::as_f64)
+            .collect();
+        assert_eq!(read, vec![place, place, place + 0.5, place], "{live}");
+        alone.bake();
+        drop(alone);
+
+        let answer = get(&app, &format!("/v1/board/{version}/arrows/2"), &[]).await;
+        let (_, arrows) = decode_arrows(&answer.body).expect("a snapshot");
+        assert_eq!(arrows[0].bends, vec![place, place, place + 0.5, place]);
     });
 }
 

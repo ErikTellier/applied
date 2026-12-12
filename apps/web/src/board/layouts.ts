@@ -697,6 +697,8 @@ export class Layouts {
 
     graphLinks.forEach(({ key: arrow, fields }, i) => {
       const [start, end] = placed.sides[i] ?? [fields.start.side, fields.end.side];
+      // A link that skips layers runs through its lane (docs/specs/layers-long-edges.md)
+      const bends = placed.bends[i] ?? [];
 
       if (
         fields.locked ||
@@ -705,7 +707,7 @@ export class Layouts {
           fields.start.at === 0.5 &&
           fields.end.at === 0.5 &&
           fields.route === route &&
-          fields.bends.length === 0)
+          sameBends(fields.bends, bends))
       ) {
         return;
       }
@@ -714,7 +716,7 @@ export class Layouts {
         start: { ...fields.start, side: start, at: 0.5 },
         end: { ...fields.end, side: end, at: 0.5 },
         route,
-        bends: [],
+        bends,
       };
       links.updates.set(arrow, update);
       links.states.set(arrow, { ...fields, ...update });
@@ -962,4 +964,12 @@ function unionOf(boxes: readonly (BrickFields | undefined)[]): LayoutBox | undef
   return minX === Infinity
     ? undefined
     : { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+}
+
+// Whether an arrow's stored bends are the ones a layout gives, within what a float32 keeps
+function sameBends(stored: readonly number[], wanted: readonly number[]): boolean {
+  return (
+    stored.length === wanted.length &&
+    stored.every((place, k) => Math.abs(place - (wanted[k] ?? 0)) < SAME)
+  );
 }

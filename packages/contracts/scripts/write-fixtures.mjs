@@ -830,6 +830,35 @@ const graph = (mode, gap, padding, direction) => ({
   children: 0,
   direction,
 });
+// The MCP trial's graph: a browser, DNS, a CDN, a load balancer, two apps, a cache, a database, a
+// job queue and its workers, the apps reaching the database past the queue and the workers
+const system = [
+  sized(108, 44),
+  sized(88, 44),
+  sized(88, 44),
+  sized(142.5, 44),
+  sized(88, 44),
+  sized(88, 44),
+  sized(88, 52),
+  sized(100, 44),
+  sized(108.5, 44),
+  sized(91.5, 60),
+];
+const systemLinks = [
+  graphLink(0, 1),
+  graphLink(0, 2),
+  graphLink(2, 3),
+  graphLink(3, 4),
+  graphLink(3, 5),
+  graphLink(4, 6),
+  graphLink(5, 6),
+  graphLink(4, 7),
+  graphLink(5, 7),
+  graphLink(4, 8),
+  graphLink(5, 8),
+  graphLink(8, 9),
+  graphLink(9, 7),
+];
 const graphCases = [
   ['a tree going down, gap 16', graph(4, 0, 2, 0), nodes, tree],
   [
@@ -880,6 +909,16 @@ const graphCases = [
     [graphLink(0, 0), graphLink(0, 1), graphLink(1, 7)],
   ],
   ['an empty frame keeps its box', graph(5, 0, 0, 0), [], []],
+  // Links that skip layers (docs/specs/layers-long-edges.md): the MCP trial's graph, two lanes
+  // side by side, one shifting between two layers, going down then right
+  ['layers going down, two links skipping two layers', graph(5, 2, 2, 0), system, systemLinks],
+  ['layers going right, two links skipping two layers', graph(5, 1, 1, 1), system, systemLinks],
+  [
+    'layers going down, a loop back up two layers',
+    graph(5, 0, 2, 0),
+    nodes.slice(0, 5),
+    [graphLink(0, 1), graphLink(1, 2), graphLink(2, 3), graphLink(3, 4), graphLink(2, 0)],
+  ],
 ].map(([name, layout, children, links]) => {
   const frame = { x: -40.4, y: 120.6, width: 300, height: 200 };
   return {

@@ -3,11 +3,20 @@
 // function of the frame's box, its layout, the children's boxes (in their reading order) and the
 // links between them, written once here and once in Rust (crates/applied-contracts/src/graph.rs),
 // so the page that edits a board and the server that seeds the gallery arrange a graph the same
-// way. The shared fixtures (fixtures/graph-layouts.json) hold the cases both test suites check.
+// way. In Layers, a link that skips layers runs through a lane kept for it between the boxes
+// (docs/specs/layers-long-edges.md), drawn by the bends the layout gives it. The shared fixtures (fixtures/graph-layouts.json) hold the cases both test suites check.
 //
 // Every step is written to be followed the same way in both languages: the same orders, the same
 // sums in the same order, and every value rounded to 1/32 unit at the end.
-import { ROUTE_ELBOW, ROUTE_STRAIGHT, SIDE_E, SIDE_N, SIDE_S, SIDE_W } from './board.arrow.js';
+import {
+  MAX_BENDS,
+  ROUTE_ELBOW,
+  ROUTE_STRAIGHT,
+  SIDE_E,
+  SIDE_N,
+  SIDE_S,
+  SIDE_W,
+} from './board.arrow.js';
 import {
   DIRECTION_RIGHT,
   GRAPH_GAPS,
@@ -32,12 +41,20 @@ export interface GraphLink {
  * GraphPlaced
  *
  * Usage:  what a graph layout gives: the frame's box, each child's box in the children's order, and
- *         each link's start and end sides in the links' order.
+ *         in the links' order each link's start and end sides and its bends (x then y, the arrow's
+ *         stored bends): through its lane for a link that skips layers in Layers, none otherwise.
  */
 export interface GraphPlaced {
   readonly frame: LayoutBox;
   readonly children: LayoutBox[];
   readonly sides: [number, number][];
+  readonly bends: number[][];
+}
+
+// A point of a link's way through its lane, before it is moved to the frame
+interface Point {
+  x: number;
+  y: number;
 }
 
 // The smallest side a layout gives its frame, in board units: a brick's
@@ -69,8 +86,10 @@ export function graphRoute(mode: number): number {
  *   - links:    the arrows between them; a link to itself or out of range is ignored
  *
  * Returns: the frame's box, its corner kept and fitted to its children both ways (MIN_BRICK_SIDE
- *          at least), each child's box and each link's sides; every value rounded to 1/32 unit
- * Purpose: the one rule of the graph layouts (docs/specs/auto-layout.md, items 2 to 8)
+ *          at least), each child's box, each link's sides and its bends; every value rounded to
+ *          1/32 unit
+ * Purpose: the one rule of the graph layouts (docs/specs/auto-layout.md, items 2 to 8, and
+ *          docs/specs/layers-long-edges.md)
  */
 export function arrangeGraph(
   frame: LayoutBox,
@@ -96,9 +115,11 @@ export function arrangeGraph(
   // The rank of each child along the direction (its level or layer), for the links' sides
   const rank = new Array<number>(count).fill(0);
   const down = layout.direction !== DIRECTION_RIGHT;
+  // Each link's way through its lane, for a link that skips layers in Layers
+  let lanes: (Point[] | undefined)[] = [];
 
   if (layout.mode === LAYOUT_LAYERS) {
-    placeLayers(children, graph, gap, down, centres, placed, rank);
+    lanes = placeLayers(children, graph, links, gap, down, centres, placed, rank);
   } else if (layout.mode === LAYOUT_RADIAL) {
     placeRadial(children, graph, gap, centres, placed, rank);
   } else {
@@ -118,6 +139,16 @@ export function arrangeGraph(
       minY = Math.min(minY, box.y);
       maxX = Math.max(maxX, box.x + box.width);
       maxY = Math.max(maxY, box.y + box.height);
+    }
+  }
+
+  // The lanes, which may lie past the boxes
+  for (const lane of lanes) {
+    for (const point of lane ?? []) {
+      minX = Math.min(minX, point.x);
+      minY = Math.min(minY, point.y);
+      maxX = Math.max(maxX, point.x);
+      maxY = Math.max(maxY, point.y);
     }
   }
 
@@ -144,6 +175,7 @@ export function arrangeGraph(
       frame: roundBox(frame),
       children: [],
       sides: links.map(() => [SIDE_S, SIDE_N]),
+      bends: links.map(() => []),
     };
   }
 
@@ -164,6 +196,18 @@ export function arrangeGraph(
     }),
     children: boxes,
     sides: links.map((link) => sidesOf(layout.mode, down, link, centres, rank, children)),
+    bends: links.map((_, i) => {
+      const lane = lanes[i];
+      const bends: number[] = [];
+
+      if (lane && lane.length <= MAX_BENDS) {
+        for (const point of lane) {
+          bends.push(round32(point.x + dx), round32(point.y + dy));
+        }
+      }
+
+      return bends;
+    }),
   };
 }
 
@@ -319,20 +363,25 @@ function placeTree(
 }
 
 // Layers (item 5): each child one layer after the furthest child linking to it, the links closing
-// a loop reversed for this count; each layer ordered by its neighbours' places (barycentres), then
-// laid along the siblings' axis, centred on the widest layer
+// a loop reversed for this count; a link that skips layers cut into one-layer steps through a
+// virtual node on each layer it skips, which keeps it a lane (docs/specs/layers-long-edges.md);
+// each layer ordered by its neighbours' places (barycentres), virtual nodes included, then laid
+// along the siblings' axis, centred on the widest layer. Returns each link's way through its lane
 function placeLayers(
   children: readonly LayoutBox[],
   graph: Graph,
+  links: readonly GraphLink[],
   gap: number,
   down: boolean,
   centres: { x: number; y: number }[],
   placed: boolean[],
   rank: number[],
-): void {
+): (Point[] | undefined)[] {
   const count = children.length;
   const along = (i: number): number => (down ? at(children, i).height : at(children, i).width);
-  const across = (i: number): number => (down ? at(children, i).width : at(children, i).height);
+  // A virtual node takes no room across: its line runs a gap from its neighbours
+  const across = (i: number): number =>
+    i >= count ? 0 : down ? at(children, i).width : at(children, i).height;
   const { next, previous } = acyclic(count, graph);
   // The longest path from a root: Kahn's order, the children in their reading order
   const layer = new Array<number>(count).fill(0);
@@ -366,16 +415,58 @@ function placeLayers(
     }
   }
 
+  // The links in one-layer steps, from the upper layer to the lower: a link that skips layers
+  // through a virtual node on each, numbered after the children in the links' order
+  const below: number[][] = Array.from({ length: count }, () => []);
+  const above: number[][] = Array.from({ length: count }, () => []);
+  const chains: { link: number; nodes: number[] }[] = [];
+
+  links.forEach((link, i) => {
+    if (
+      link.from === link.to ||
+      link.from < 0 ||
+      link.to < 0 ||
+      link.from >= count ||
+      link.to >= count ||
+      at(layer, link.from) === at(layer, link.to)
+    ) {
+      return;
+    }
+
+    const upper = at(layer, link.from) < at(layer, link.to) ? link.from : link.to;
+    const lower = upper === link.from ? link.to : link.from;
+    const nodes: number[] = [];
+    let last = upper;
+
+    for (let k = at(layer, upper) + 1; k < at(layer, lower); k += 1) {
+      const virtual = layer.length;
+      layer.push(k);
+      below.push([]);
+      above.push([last]);
+      at(below, last).push(virtual);
+      nodes.push(virtual);
+      last = virtual;
+    }
+
+    at(below, last).push(lower);
+    at(above, lower).push(last);
+
+    if (nodes.length > 0) {
+      chains.push({ link: i, nodes });
+    }
+  });
+
+  const total = layer.length;
   const layers: number[][] = Array.from({ length: deepest + 1 }, () => []);
 
-  for (let i = 0; i < count; i += 1) {
-    if (graph.linked[i]) {
+  for (let i = 0; i < total; i += 1) {
+    if (i >= count || graph.linked[i]) {
       at(layers, at(layer, i)).push(i);
     }
   }
 
-  // The crossings reduced: a child's place in its layer, then the barycentre of its neighbours'
-  const position = new Array<number>(count).fill(0);
+  // The crossings reduced: a node's place in its layer, then the barycentre of its neighbours'
+  const position = new Array<number>(total).fill(0);
   const number = (): void => {
     for (const row of layers) {
       row.forEach((node, i) => {
@@ -392,18 +483,14 @@ function placeLayers(
     for (const index of order.slice(1)) {
       const row = at(layers, index);
       const centre = (node: number): number => {
-        const neighbours = downward ? at(previous, node) : at(next, node);
+        const neighbours = downward ? at(above, node) : at(below, node);
         let sum = 0;
-        let seen = 0;
 
         for (const neighbour of neighbours) {
-          if (at(layer, neighbour) === (downward ? index - 1 : index + 1)) {
-            sum += at(position, neighbour);
-            seen += 1;
-          }
+          sum += at(position, neighbour);
         }
 
-        return seen === 0 ? at(position, node) : sum / seen;
+        return neighbours.length === 0 ? at(position, node) : sum / neighbours.length;
       };
       const keyed = row.map((node) => ({ node, key: centre(node), was: at(position, node) }));
       keyed.sort((a, b) => a.key - b.key || a.was - b.was);
@@ -423,18 +510,75 @@ function placeLayers(
     return length;
   });
   const widest = Math.max(0, ...lengths);
+  // Each node's centre across
+  const middle = new Array<number>(total).fill(0);
 
   layers.forEach((row, index) => {
     let cursor = (widest - at(lengths, index)) / 2;
 
     for (const node of row) {
-      const centreAlong = at(levels.starts, index) + at(levels.sizes, index) / 2;
-      setCentre(at(centres, node), down, centreAlong, cursor + across(node) / 2);
+      middle[node] = cursor + across(node) / 2;
       cursor += across(node) + gap;
-      placed[node] = true;
-      rank[node] = index;
+
+      if (node < count) {
+        const centreAlong = at(levels.starts, index) + at(levels.sizes, index) / 2;
+        setCentre(at(centres, node), down, centreAlong, at(middle, node));
+        placed[node] = true;
+        rank[node] = index;
+      }
     }
   });
+
+  // Each long link's way: from its start to the middle of the gap past its layer, across to its
+  // lane, along it (across again in a gap where it shifts), across to its end in the gap before
+  // the end's layer; points in line merged
+  const gapAfter = (k: number): number =>
+    at(levels.starts, k) + at(levels.sizes, k) + (gap * LEVEL_GAPS) / 2;
+  const lanes: (Point[] | undefined)[] = links.map(() => undefined);
+
+  for (const { link: i, nodes } of chains) {
+    const link = at(links, i);
+    const forward = at(layer, link.from) < at(layer, link.to);
+    const step = forward ? 1 : -1;
+    const way = forward ? nodes : [...nodes].reverse();
+    const points: Point[] = [];
+    const add = (across: number, along: number): void => {
+      const point = down ? { x: across, y: along } : { x: along, y: across };
+      const last = points[points.length - 1];
+
+      if (last?.x === point.x && last.y === point.y) {
+        return;
+      }
+
+      const before = points[points.length - 2];
+
+      if (
+        last &&
+        before &&
+        ((before.x === last.x && last.x === point.x) || (before.y === last.y && last.y === point.y))
+      ) {
+        points[points.length - 1] = point;
+        return;
+      }
+
+      points.push(point);
+    };
+    let k = at(layer, link.from);
+    let along = gapAfter(Math.min(k, k + step));
+    add(at(middle, link.from), along);
+
+    for (const node of way) {
+      add(at(middle, node), along);
+      k = at(layer, node);
+      along = gapAfter(Math.min(k, k + step));
+      add(at(middle, node), along);
+    }
+
+    add(at(middle, link.to), along);
+    lanes[i] = points;
+  }
+
+  return lanes;
 }
 
 // The links with the ones closing a loop reversed: depth first from the roots in their order, then

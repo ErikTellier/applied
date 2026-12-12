@@ -601,3 +601,125 @@ fn lays_a_row_of_shapes_out_whole_and_fits_their_ends() {
         assert!(number(&pill["width"]) >= number(&plain["width"]) + 40.0);
     });
 }
+
+// The MCP trial's graph (docs/specs/layers-long-edges.md): in layers going down, the apps reach
+// the database past the cache, the job queue and the workers, through two lanes between them, and
+// no arrow crosses a box
+#[test]
+fn draws_layers_whose_links_that_skip_layers_run_through_lanes() {
+    use applied_contracts::arrow::{SIDE_E, SIDE_N, SIDE_S, SIDE_W};
+    use applied_contracts::brick::SHAPE_FRAME;
+    use applied_server::arrows::{ARROW_COLUMNS, fields_of};
+
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        set_mode(&app, "write").await;
+        let made = ok(
+            &app,
+            "create_page",
+            json!({ "title": "System", "kind": "whiteboard" }),
+        )
+        .await;
+        let page = made["page"].as_i64().expect("an id");
+        let node = |key: &str, text: &str| json!({ "key": key, "text": text });
+        let edge = |from: &str, to: &str| json!({ "from": from, "to": to });
+        ok(
+            &app,
+            "draw_diagram",
+            json!({
+                "page": page,
+                "layout": "layers",
+                "nodes": [
+                    node("browser", "Browser"), node("dns", "DNS"), node("cdn", "CDN"),
+                    node("lb", "Load balancer"), node("app1", "App 1"), node("app2", "App 2"),
+                    node("cache", "Cache"), node("db", "Database"), node("queue", "Job queue"),
+                    node("workers", "Workers"),
+                ],
+                "edges": [
+                    edge("browser", "dns"), edge("browser", "cdn"), edge("cdn", "lb"),
+                    edge("lb", "app1"), edge("lb", "app2"), edge("app1", "cache"),
+                    edge("app2", "cache"), edge("app1", "db"), edge("app2", "db"),
+                    edge("app1", "queue"), edge("app2", "queue"), edge("queue", "workers"),
+                    edge("workers", "db"),
+                ],
+            }),
+        )
+        .await;
+    });
+
+    let connection = board.connect();
+    let mut statement = connection
+        .prepare("SELECT id, x, y, width, height, shape FROM brick")
+        .expect("bricks");
+    let boxes: Vec<(i64, f64, f64, f64, f64)> = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, f64>(1)?,
+                row.get::<_, f64>(2)?,
+                row.get::<_, f64>(3)?,
+                row.get::<_, f64>(4)?,
+                row.get::<_, i64>(5)?,
+            ))
+        })
+        .expect("bricks")
+        .map(|row| row.expect("a brick"))
+        .filter(|row| row.5 != i64::from(SHAPE_FRAME))
+        .map(|(id, x, y, width, height, _)| (id, x, y, width, height))
+        .collect();
+    let mut statement = connection
+        .prepare(&format!("SELECT {ARROW_COLUMNS} FROM arrow"))
+        .expect("arrows");
+    let arrows: Vec<_> = statement
+        .query_map([], |row| fields_of(row, 0))
+        .expect("arrows")
+        .map(|row| row.expect("an arrow"))
+        .collect();
+    assert_eq!(boxes.len(), 10);
+    assert_eq!(arrows.len(), 13);
+
+    let box_of = |id: u64| {
+        *boxes
+            .iter()
+            .find(|b| b.0 as u64 == id)
+            .expect("an end's brick")
+    };
+    let anchor = |(_, x, y, w, h): (i64, f64, f64, f64, f64), side: u8| match side {
+        SIDE_N => (x + w / 2.0, y),
+        SIDE_S => (x + w / 2.0, y + h),
+        SIDE_E => (x + w, y + h / 2.0),
+        SIDE_W => (x, y + h / 2.0),
+        _ => unreachable!(),
+    };
+    let mut through_lanes = 0;
+
+    for arrow in &arrows {
+        if arrow.bends.is_empty() {
+            continue;
+        }
+
+        through_lanes += 1;
+        let from = box_of(arrow.start.brick.expect("a start"));
+        let to = box_of(arrow.end.brick.expect("an end"));
+        let mut route = vec![anchor(from, arrow.start.side)];
+        route.extend(arrow.bends.chunks(2).map(|pair| (pair[0], pair[1])));
+        route.push(anchor(to, arrow.end.side));
+
+        for piece in route.windows(2) {
+            let ((x0, y0), (x1, y1)) = (piece[0], piece[1]);
+            assert!(x0 == x1 || y0 == y1, "a piece along an axis");
+
+            for &(id, x, y, w, h) in &boxes {
+                if id != from.0 && id != to.0 {
+                    let dx = (x - x0.max(x1)).max(x0.min(x1) - (x + w)).max(0.0);
+                    let dy = (y - y0.max(y1)).max(y0.min(y1) - (y + h)).max(0.0);
+                    assert!(dx.max(dy) >= 12.0, "the lane clear of brick {id}");
+                }
+            }
+        }
+    }
+
+    // The two links from the apps to the database
+    assert_eq!(through_lanes, 2);
+}
