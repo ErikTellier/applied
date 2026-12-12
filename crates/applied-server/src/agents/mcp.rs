@@ -223,7 +223,7 @@ pub const TOOLS: [Tool; 13] = [
     Tool {
         name: "draw_diagram",
         title: "Draw a diagram",
-        description: "A diagram drawn on a whiteboard from nodes and edges: each node a box fitted to its text, the edges arrows, all in a frame laid out by applied (tree for hierarchies and org charts, layers for flows and dependencies, radial for mind maps, column/row/grid for lists and tables, none to place the nodes yourself). Placed after the page's content unless x and y are given. Returns the ids made.",
+        description: "A diagram drawn on a whiteboard from nodes and edges: each node a box fitted to its text, the edges arrows, all in a frame laid out by applied (tree for hierarchies and org charts, layers for flows and dependencies, radial for mind maps, column/row/grid for lists and tables, none to place the nodes yourself). Layers keeps no room for an edge that skips a layer: that arrow runs through the boxes between, so give such graphs none and your own x and y, or read the whiteboard back to check. Placed after the page's content unless x and y are given. Returns the ids made.",
         writes: true,
         schema: || {
             json!({

@@ -258,6 +258,16 @@ diagram, in a local notebook with no account.
   board has no thumbnail, so its card in a note is empty.
   A label on the middle arrow of a fan-out can sit where the other arrows split (the front places
   labels the same way); left for the label placement's own work.
+- **The trial with Claude** (Claude Code headless on the release app, an empty project, only
+  `mcp__applied` allowed, asked to document a web request's journey in a section, a note, a
+  diagram and a link): done in 20 turns, about 65 s. It read the outline, searched, made the
+  section and both pages, drew the diagram, read it back, edited it, wrote the note with a
+  link and a card, then fixed two sentences with `edit_note` at the right revision. The window
+  showed each change as it came, and the journal listed every step. It dropped its first
+  `layers` diagram after reading it back: an edge that skips a layer runs straight through the
+  boxes between (the layout keeps no room for it, in the front as on the server), so it placed
+  the nodes itself. `draw_diagram`'s description now says so; the layout's own fix is left for
+  its branch.
 - **Desktop.** The mode is kept in `%APPDATA%\applied\settings.json` (`agents`), and
   `agents.json` is written while the app is open, in every mode (so the relay says "agents are
   off" rather than "applied is not open", found in the trial), and removed at exit. In development (no desktop

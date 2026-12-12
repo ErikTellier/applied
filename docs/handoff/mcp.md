@@ -43,7 +43,14 @@ once the branch is merged and the two tasks are done.
 
 ## What is left on this branch
 
-1. **A trial with a real agent.** The trial used a scripted stdio client, because Claude Code's
+Update of 2026-12-12, evening: items 1 and 2 are done. The trial with Claude went through (spec,
+As built), `draw_diagram`'s description now warns about `layers` and edges that skip a layer, and
+`pnpm check:full` is green (125 e2e). Only the merge into `dev` waits for the user. The layers
+layout's long edges are a third fix for their own branch (`fix/layers-long-edges`): give an edge
+that skips layers room between the boxes, in `packages/contracts/src/board.graph.ts` and
+`crates/applied-contracts/src/graph.rs` alike.
+
+1. **A trial with a real agent.** The first trial used a scripted stdio client, because Claude Code's
    login had expired on this PC. To try it with Claude:
    - Build the app with `pnpm desktop:build`.
    - Open `target/release/applied.exe` on a test project, passing the file as the argument.
