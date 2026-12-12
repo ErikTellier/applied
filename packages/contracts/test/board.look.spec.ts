@@ -82,6 +82,24 @@ describe('outline', () => {
     expect(lookDistance(box, pill, { x: 200, y: 250 })).toBeCloseTo(-50);
   });
 
+  it("keeps both ends of a pill's segment, whatever its width and slant", () => {
+    // The radius at the inradius shrinks the polygon to a segment, whose ends rounding once lost
+    for (let width = 60; width <= 400; width += 1) {
+      const pillBox = { x: -150.5, y: -60, width, height: 56 };
+      const ends = outline(pillBox, look({ corners: CORNERS_PILL })).inner.map((p) => p.x);
+      expect(Math.min(...ends)).toBeCloseTo(-150.5 + 28, 9);
+      expect(Math.max(...ends)).toBeCloseTo(-150.5 + width - 28, 9);
+
+      // Slanted, its centre is still a radius deep inside it
+      for (const slant of [1, 2, 3, 4]) {
+        const slanted = look({ corners: CORNERS_PILL, slant });
+        const { radius } = outline(pillBox, slanted);
+        const centre = { x: -150.5 + width / 2, y: -32 };
+        expect(lookDistance(pillBox, slanted, centre)).toBeCloseTo(-radius, 6);
+      }
+    }
+  });
+
   it('slants the top right by 15 % of the height and the bottom left, both ways', () => {
     const right = outline(box, look({ slant: 1, corners: CORNERS_SQUARE })).points;
     expect(right[0]).toEqual({ x: 115, y: 200 });

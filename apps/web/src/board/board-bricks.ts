@@ -141,7 +141,11 @@ void outlineOf(int look, vec2 size, out vec2 region[6], out float radius) {
   float wanted = corners == 3 ? min(wide, h) / 2.0 : CORNER_RADII[corners];
   radius = max(0.0, min(wanted, inradius));
 
-  // The polygon moved in by the radius: clipped by each edge's line moved in (Sutherland–Hodgman)
+  // The polygon moved in by the radius: clipped by each edge's line moved in (Sutherland–Hodgman).
+  // A radius at the inradius (a pill's) leaves a segment whose points lie on the next lines, which
+  // float32 puts a bit either side: a point within near (a share of the box's extent, larger than
+  // outline()'s float64 one) of a line is kept as it is, and points that close are one
+  float near = 1e-4 * max(w, h);
   vec2 kept[12];
   int count = n;
 
@@ -178,13 +182,14 @@ void outlineOf(int look, vec2 size, out vec2 region[6], out float radius) {
         float dp = dot(normal, p) - offset;
         float dq = dot(normal, q) - offset;
 
-        if (dp >= 0.0 && k < 12) {
+        if (dp >= -near && k < 12) {
           next[k] = p;
           k++;
         }
 
-        if ((dp >= 0.0) != (dq >= 0.0) && k < 12) {
-          next[k] = p + (q - p) * (dp / (dp - dq));
+        // Cut where the edge crosses the line itself, between a point kept and one left out
+        if ((dp >= -near) != (dq >= -near) && k < 12) {
+          next[k] = p + (q - p) * clamp(dp / (dp - dq), 0.0, 1.0);
           k++;
         }
       }
@@ -193,6 +198,36 @@ void outlineOf(int look, vec2 size, out vec2 region[6], out float radius) {
       count = k;
     }
   }
+
+  // The points within near of the one before dropped, the last against the first too
+  vec2 distinct[12];
+  int d = 0;
+
+  for (int i = 0; i < 12; i++) {
+    if (i >= count) {
+      break;
+    }
+
+    vec2 gap = d == 0 ? vec2(1e9) : abs(kept[i] - distinct[d - 1]);
+
+    if (max(gap.x, gap.y) > near) {
+      distinct[d] = kept[i];
+      d++;
+    }
+  }
+
+  for (int i = 0; i < 12; i++) {
+    vec2 gap = abs(distinct[0] - distinct[max(d - 1, 0)]);
+
+    if (d <= 1 || max(gap.x, gap.y) > near) {
+      break;
+    }
+
+    d--;
+  }
+
+  kept = distinct;
+  count = d;
 
   // Held to a point at the centre when nothing is left
   if (count == 0) {

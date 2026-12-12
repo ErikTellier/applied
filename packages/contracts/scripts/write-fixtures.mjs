@@ -926,6 +926,18 @@ const lookCases = [
     { x: 7.75, y: -300, width: 40, height: 1200 },
     look({ slant: 2, points: 1 }),
   ],
+  // A radius at the inradius shrinks the polygon to a segment, whose ends rounding once dropped:
+  // the pill the page drew too narrow (200 × 56), its neighbours that were right, one the shader's
+  // float32 lost whole (220 × 56), and a narrow parallelogram the float64 outline lost
+  ['a pill, 120 × 56', { x: -150, y: -150, width: 120, height: 56 }, look({ corners: 3 })],
+  ['a pill, 200 × 56', { x: -150, y: -60, width: 200, height: 56 }, look({ corners: 3 })],
+  ['a pill, 220 × 56', { x: 1234.3, y: 77.7, width: 220, height: 56 }, look({ corners: 3 })],
+  ['a pill, 260 × 72', { x: -150, y: 30, width: 260, height: 72 }, look({ corners: 3 })],
+  [
+    'a narrow parallelogram shrunk to a segment',
+    { x: 100000.1, y: 7.7, width: 4, height: 56 },
+    look({ slant: 1 }),
+  ],
 ].map(([name, box, packed]) => {
   const { x, y, width: w, height: h } = box;
   const probes = [
