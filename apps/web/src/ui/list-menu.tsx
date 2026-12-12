@@ -6,6 +6,7 @@
 // leaves a submenu with ← or Escape; Escape, or a press outside, closes the menu. The browser's
 // own menu never shows over it.
 import {
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -59,6 +60,21 @@ export function ListMenu({
   entries: readonly MenuEntry[];
   onClose: () => void;
 }): ReactElement {
+  // Escape closes it wherever the keyboard is, as when a submenu left on hover took its focus
+  useEffect(() => {
+    const onKey = (event: globalThis.KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+
+    return () => {
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [onClose]);
+
   return (
     <>
       <div
@@ -220,7 +236,9 @@ function MenuPanel({
               if (hasSubmenu && entry.disabled !== true) {
                 openSubmenu(index, event.currentTarget);
               } else {
+                // The submenu left: the keyboard back on the item pointed at
                 setOpen(undefined);
+                event.currentTarget.focus();
               }
             }}
             onClick={(event) => {

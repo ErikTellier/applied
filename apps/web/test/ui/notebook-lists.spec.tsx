@@ -136,6 +136,12 @@ describe('the page tree', () => {
     fireEvent.click(document.activeElement as HTMLElement);
     expect(on.addPage).toHaveBeenCalledWith(1, 1, 'note');
     expect(screen.queryByRole('menu')).toBeNull();
+
+    // Escape closes it wherever the keyboard is
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Gallery' }));
+    (document.activeElement as HTMLElement).blur();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
   });
 
   it('moves a page to another section, and asks before deleting one with subpages', () => {
