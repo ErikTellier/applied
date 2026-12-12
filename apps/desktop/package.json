@@ -5,6 +5,7 @@
   "description": "The desktop app (docs/specs/tauri-rust-sqlite.md): a Tauri 2 window on the board, its Rust server and its SQLite file inside, packaged as a Windows installer.",
   "type": "module",
   "scripts": {
+    "tauri": "tauri",
     "desktop:build": "tauri build",
     "desktop:dev": "tauri dev",
     "icons": "tauri icon icon.svg -o src-tauri/icons"

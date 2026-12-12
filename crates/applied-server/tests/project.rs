@@ -2,7 +2,8 @@
 // the commands answer 404 and the project says so; with it, each is handed to the app at once,
 // a recent one with its file; a file of another program is refused untouched; the search finds
 // pages by title and bricks by text, each brick with its page. A new project opens on its welcome
-// page.
+// page. The app's version and its update's state come with the project, and a check and the
+// update's install are handed to it as the other commands (docs/specs/releases.md).
 
 mod common;
 
@@ -11,7 +12,9 @@ use std::sync::{Arc, Mutex};
 
 use applied_contracts::brick::inside_origin;
 use applied_server::http::App;
-use applied_server::project::{Desktop, ProjectAction, RecentProject, write_new_project};
+use applied_server::project::{
+    Desktop, ProjectAction, RecentProject, UpdateState, write_new_project,
+};
 use axum::http::StatusCode;
 use common::{TempBoard, describe, get, post_changes, send_json, serve, serve_with};
 use serde_json::json;
@@ -32,6 +35,17 @@ impl Desktop for Asked {
     fn act(&self, action: ProjectAction) {
         if let Ok(mut asked) = self.0.lock() {
             asked.push(action);
+        }
+    }
+
+    fn version(&self) -> String {
+        "0.2.0".into()
+    }
+
+    fn update(&self) -> UpdateState {
+        UpdateState::Ready {
+            version: "0.2.1".into(),
+            notes: "- Notes: faster".into(),
         }
     }
 }
@@ -59,6 +73,11 @@ fn hands_each_command_to_the_desktop_app() {
         assert_eq!(project["desktop"], json!(true));
         assert_eq!(project["recent"][0]["name"], json!("Bike frame"));
         assert_eq!(project["recent"][0]["open"], json!(true));
+        assert_eq!(project["version"], json!("0.2.0"));
+        assert_eq!(
+            project["update"],
+            json!({ "state": "ready", "version": "0.2.1", "notes": "- Notes: faster" })
+        );
 
         for (name, body) in [
             ("new", json!({})),
@@ -72,6 +91,8 @@ fn hands_each_command_to_the_desktop_app() {
                 "forget",
                 json!({ "path": "C:/Projects/Bike frame.applied" }),
             ),
+            ("check", json!({})),
+            ("update", json!({})),
         ] {
             let answer = send_json(&app, "POST", &format!("/v1/project/{name}"), &body).await;
             assert_eq!(answer.status, StatusCode::ACCEPTED, "{name}");
@@ -89,6 +110,8 @@ fn hands_each_command_to_the_desktop_app() {
             ProjectAction::SaveCopy,
             ProjectAction::Recent(PathBuf::from("C:/Projects/Bike frame.applied")),
             ProjectAction::Forget(PathBuf::from("C:/Projects/Bike frame.applied")),
+            ProjectAction::CheckUpdates,
+            ProjectAction::InstallUpdate,
         ]
     );
 }

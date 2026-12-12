@@ -1,9 +1,11 @@
 {
   "name": "applied",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
     "bootstrap": "node scripts/bootstrap.mjs",
+    "release": "node scripts/release.mjs",
     "dev": "node scripts/bootstrap.mjs && turbo run dev",
     "check": "prettier --cache --check . && turbo run typecheck lint test",
     "check:full": "node scripts/bootstrap.mjs && prettier --cache --check . && turbo run typecheck lint test test:e2e",

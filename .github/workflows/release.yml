@@ -1,0 +1,75 @@
+# Publishes a release of the desktop app (docs/specs/releases.md), the repository's only workflow:
+# GitHub runs no other checks, to keep the account's free minutes (the checks run on the
+# developer's PC before each push, .githooks/pre-push). Started by a tag v* that `pnpm release`
+# pushes from main: builds the NSIS installer on Windows, signs it with the updater's key (the
+# secrets TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD) and creates the GitHub
+# Release holding the installer, its signature and latest.json, which the apps installed read to
+# update themselves. The release's notes are the titles of the commits since the last tag.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The tags and the history, for the notes since the last release
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install
+        run: |
+          pnpm install --frozen-lockfile
+          node scripts/bootstrap.mjs
+
+      - name: Notes
+        id: notes
+        shell: bash
+        run: |
+          previous=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          range=${previous:+$previous..}${GITHUB_REF_NAME}
+          {
+            echo 'body<<NOTES'
+            git log --no-merges --format='- %s' "$range" | grep -v '^- Release: ' || true
+            echo 'NOTES'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build, sign and publish
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: apps/desktop
+          tauriScript: pnpm tauri
+          # The updater's files (the signature) only here: a build on the PC needs no key
+          args: --config src-tauri/tauri.release.conf.json
+          tagName: ${{ github.ref_name }}
+          releaseName: Applied ${{ github.ref_name }}
+          releaseBody: ${{ steps.notes.outputs.body }}
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true

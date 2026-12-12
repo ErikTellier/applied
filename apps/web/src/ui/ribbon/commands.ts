@@ -9,6 +9,7 @@ import { createElement, type ReactElement } from 'react';
 import { BRICK_COLORS, COLOR_INK } from '@applied/contracts/brick';
 import { STROKE_WIDTHS } from '@applied/contracts/stroke';
 import type { PageKind } from '../../api/notebook.js';
+import type { AppUpdate } from '../../api/project.js';
 import type { Tool } from '../../board/shell-store.js';
 import type { LineStyle } from '../../board/rich-edits.js';
 import {
@@ -60,6 +61,7 @@ import {
   TextIcon,
   TitleIcon,
   UndoIcon,
+  UpdateIcon,
   WidthIcon,
   ZoomActualIcon,
   ZoomInIcon,
@@ -127,6 +129,8 @@ export type RibbonAction =
   | 'fitSelection'
   | 'toggleLists'
   | 'hideInterface'
+  | 'checkUpdates'
+  | 'installUpdate'
   // A note's (docs/specs/notes.md): run by its editor
   | 'note:undo'
   | 'note:redo'
@@ -404,6 +408,57 @@ export function recentCommands(recent: readonly { path: string; name: string }[]
     action: 'recent',
     path: project.path,
   }));
+}
+
+// What File's About says of the update, after the version
+const UPDATE_WORDS: Record<AppUpdate['state'], string> = {
+  unknown: 'Check for updates',
+  checking: 'Checking for updates…',
+  current: 'Up to date',
+  downloading: 'Downloading the update…',
+  ready: 'Update ready',
+  failed: 'Could not check for updates: try again',
+};
+
+/**
+ * aboutCommands
+ *
+ * Args:    version: the desktop app's; update: where its update stands
+ * Returns: File's About group (docs/specs/releases.md): the version, checking for updates when
+ *          pressed, and once an update is downloaded, its button installing it
+ */
+export function aboutCommands(version: string, update: AppUpdate | undefined): RibbonCommand[] {
+  const state = update?.state ?? 'unknown';
+  const about: RibbonCommand = {
+    id: 'about-version',
+    tab: 'File',
+    group: 'About',
+    label: `Applied ${version}: ${UPDATE_WORDS[state]}`,
+    text: `Version ${version}`,
+    icon: UpdateIcon,
+    action: 'checkUpdates',
+    needs: 'desktop',
+    pages: EVERY,
+  };
+
+  if (state !== 'ready' || update?.version === undefined) {
+    return [about];
+  }
+
+  return [
+    about,
+    {
+      id: 'about-install',
+      tab: 'File',
+      group: 'About',
+      label: `Restart to update to ${update.version}${update.notes ? `\n\n${update.notes}` : ''}`,
+      text: `Restart to update to ${update.version}`,
+      icon: UpdateIcon,
+      action: 'installUpdate',
+      needs: 'desktop',
+      pages: EVERY,
+    },
+  ];
 }
 
 /**

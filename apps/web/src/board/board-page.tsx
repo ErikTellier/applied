@@ -71,6 +71,9 @@ type PageState =
   | { kind: 'failed' }
   | { kind: 'no-webgl' };
 
+// How often the desktop app's project (its update's state) is read again, in ms
+const PROJECT_POLL_MS = 30_000;
+
 const defaultDependencies: BoardPageDependencies = {
   loadBoard: fetchDescription,
   startBoard,
@@ -234,14 +237,27 @@ function Shell({
 
   useEffect(() => {
     let current = true;
-    void loadProject?.().then((info) => {
-      if (current) {
+    let timer: number | undefined;
+    const load = (): void => {
+      void loadProject?.().then((info) => {
+        if (!current) {
+          return;
+        }
+
         setProject(info);
-      }
-    });
+
+        // In the desktop app, read again now and then: its update is checked and downloaded on
+        // its own, and the window offers it once ready (docs/specs/releases.md)
+        if (info.desktop && timer === undefined) {
+          timer = window.setInterval(load, PROJECT_POLL_MS);
+        }
+      });
+    };
+    load();
 
     return () => {
       current = false;
+      window.clearInterval(timer);
     };
   }, [loadProject]);
 
@@ -251,6 +267,14 @@ function Shell({
       .then(async () => {
         if (name === 'forget' && loadProject) {
           setProject(await loadProject());
+        }
+
+        // A check under way is shown as it goes: read again as it moves on
+        if (name === 'check' && loadProject) {
+          for (const wait of [300, 2000, 8000]) {
+            await new Promise((done) => window.setTimeout(done, wait));
+            setProject(await loadProject());
+          }
         }
       })
       .catch(() => undefined);
@@ -475,6 +499,12 @@ function Shell({
       case 'saveCopy':
         command('copy');
         return;
+      case 'checkUpdates':
+        command('check');
+        return;
+      case 'installUpdate':
+        command('update');
+        return;
       case 'moveToPage':
         engine.portalAction('make');
         break;
@@ -653,6 +683,11 @@ function Shell({
               hasSelection={shell.hasSelection}
               desktop={project?.desktop ?? false}
               recent={project?.recent ?? []}
+              about={
+                project?.version === undefined
+                  ? undefined
+                  : { version: project.version, update: project.update }
+              }
               pen={{
                 on: shell.tool === 'pencil',
                 color: engine.pencil.settings.color,
