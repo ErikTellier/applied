@@ -165,15 +165,16 @@ pub const SEARCH_LIMIT: usize = 20;
 /// search
 ///
 /// Args:    connection; query: the words typed
-/// Returns: `{ pages: [{ id, title }], bricks: [{ id, text, x, y, width, height, page }] }`: the
-///          pages whose title holds the query, and the bricks whose text does, each with the page
-///          its region is (a brick of no page left out), SEARCH_LIMIT of each at most; both
+/// Returns: `{ pages: [{ id, title }], bricks: [{ id, text, x, y, width, height, page }],
+///          notes: [{ page, line, text }] }`: the pages whose title holds the query, the bricks
+///          whose text does, each with the page its region is (a brick of no page left out), and
+///          the notes whose text does with the first line holding it, SEARCH_LIMIT of each; all
 ///          folded alike (applied_contracts::fold: case and Latin accents ignored)
 pub fn search(connection: &Connection, query: &str) -> Result<Value, DbError> {
     let wanted = fold(query.trim());
 
     if wanted.is_empty() {
-        return Ok(json!({ "pages": [], "bricks": [] }));
+        return Ok(json!({ "pages": [], "bricks": [], "notes": [] }));
     }
 
     let mut pages = Vec::new();
@@ -241,7 +242,31 @@ pub fn search(connection: &Connection, query: &str) -> Result<Value, DbError> {
         }
     }
 
-    Ok(json!({ "pages": pages, "bricks": bricks }))
+    // The notes whose text holds the words, each with the line that holds them (notes.md)
+    let mut notes = Vec::new();
+    let mut statement = connection.prepare(
+        "SELECT id, body FROM page WHERE kind = 'note' AND holds_folded(body, ?1)
+         ORDER BY section, ord",
+    )?;
+    let mut rows = statement.query([&wanted])?;
+
+    while let Some(row) = rows.next()? {
+        let body: String = row.get(1)?;
+        let Some((index, line)) = body
+            .lines()
+            .enumerate()
+            .find(|(_, line)| fold(line).contains(&wanted))
+        else {
+            continue;
+        };
+        notes.push(json!({ "page": row.get::<_, i64>(0)?, "line": index, "text": line }));
+
+        if notes.len() >= SEARCH_LIMIT {
+            break;
+        }
+    }
+
+    Ok(json!({ "pages": pages, "bricks": bricks, "notes": notes }))
 }
 
 // The buffer the search folds each brick's text into

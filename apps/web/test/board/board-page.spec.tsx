@@ -65,6 +65,7 @@ function fakeEngine(): BoardEngine {
   const editor = new BoardEditor(layer, () => new Promise(() => undefined));
 
   return {
+    pageThumb: vi.fn(() => undefined),
     view: { centerX: 10, centerY: 20, scale: 0.5 },
     stats: {
       mode: 'squares',

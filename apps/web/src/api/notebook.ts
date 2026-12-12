@@ -1,7 +1,8 @@
 // The notebook's side of the API (docs/specs/notebook.md): the sections and pages the board's
 // description carries, and the routes that change them. Each change answers the section or page
 // as it is now (or the whole notebook for an arrangement); a deleted section or page is answered
-// whole, so that undo gives it back with its id and its region.
+// whole, so that undo gives it back with its id and its region. A note's text has routes of its
+// own (docs/specs/notes.md), saved with the revision it was made from.
 import type { Rect } from '../board/rect.js';
 
 /** A section: its id, name, colour (the bricks' palette, 0 to 7) and place. */
@@ -19,13 +20,16 @@ export interface PageView {
   zoom: number;
 }
 
+/** What a page is (docs/specs/notes.md): a whiteboard of bricks, or a note of Markdown. */
+export type PageKind = 'whiteboard' | 'note';
+
 /**
  * NotebookPage
  *
  * Usage:  a page as the description lists it: its section, the page it is indented under (0,
- * none), its place in its section, title, creation date, kind (`whiteboard`), the region of the
- * plane its bricks live in (0, the board), the view last kept on it, and for a region past the
- * board its bricks' bounds (null when it holds none).
+ * none), its place in its section, title, creation date, kind, the region of the plane its
+ * bricks live in (0, the board), the view last kept on it, for a region past the board its
+ * bricks' bounds (null when it holds none), and a note's first characters for its cards.
  */
 export interface NotebookPage {
   id: number;
@@ -34,10 +38,11 @@ export interface NotebookPage {
   ord: number;
   title: string;
   created: string;
-  kind: string;
+  kind: PageKind;
   region: number;
   view: PageView | null;
   bounds?: Rect | null;
+  excerpt?: string;
 }
 
 /** The sections in their order, the pages in theirs (section by section). */
@@ -47,7 +52,7 @@ export interface Notebook {
 }
 
 /** A deleted page as the API answers it: the page, and the subpages it held (moved up). */
-export type DeletedPage = NotebookPage & { children: number[]; cards?: number[] };
+export type DeletedPage = NotebookPage & { children: number[]; cards?: number[]; body?: string };
 
 /** A deleted section as the API answers it: the section, with its pages and their cards. */
 export type DeletedSection = NotebookSection & { pages: (NotebookPage & { cards?: number[] })[] };
@@ -123,12 +128,12 @@ export function deleteSection(id: number): Promise<DeletedSection> {
 /**
  * createPage, updatePage, deletePage
  *
- * Args:    a new page's section, title and parent, or a deleted page given back whole; a page's
+ * Args:    a new page's section, title, parent and kind, or a deleted page given back whole; a page's
  *          id and its new title or view
  * Returns: the page as the API wrote it; the deleted page with the subpages it held
  */
 export function createPage(
-  body: { section: number; title?: string; parent?: number } | NotebookPage,
+  body: { section: number; title?: string; parent?: number; kind?: PageKind } | NotebookPage,
 ): Promise<NotebookPage> {
   return send('POST', '/v1/pages', body);
 }
@@ -142,6 +147,54 @@ export function updatePage(
 
 export function deletePage(id: number): Promise<DeletedPage> {
   return send('DELETE', `/v1/pages/${String(id)}`);
+}
+
+/** A note's text and the revision it is at. */
+export interface NoteText {
+  text: string;
+  revision: number;
+}
+
+/**
+ * readNote
+ *
+ * Args:    id: a note's page
+ * Returns: its text and revision
+ */
+export function readNote(id: number): Promise<NoteText> {
+  return send('GET', `/v1/pages/${String(id)}/body`);
+}
+
+/**
+ * writeNote
+ *
+ * Args:    id: a note's page; note: its text and the revision it was made from; keepalive: sent
+ *          even as the window closes
+ * Returns: the new revision when it was saved, or the note as it is now when it was made from an
+ *          older revision (another window saved first); throws for any other failure
+ */
+export async function writeNote(
+  id: number,
+  note: NoteText,
+  keepalive = false,
+): Promise<{ saved: number } | { stale: NoteText }> {
+  const response = await fetch(`/v1/pages/${String(id)}/body`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(note),
+    keepalive,
+  });
+
+  if (response.status === 409) {
+    return { stale: (await response.json()) as NoteText };
+  }
+
+  if (!response.ok) {
+    throw new Error(`The note was not saved (${String(response.status)})`);
+  }
+
+  const answer = (await response.json()) as { revision: number };
+  return { saved: answer.revision };
 }
 
 /**

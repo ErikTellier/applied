@@ -162,6 +162,6 @@ fn makes_each_diagram_a_subpage_and_lists_a_lifted_page_after_its_holder() {
             .filter(|page| page.0 == "Notes")
             .map(|page| page.1.as_str())
             .collect::<Vec<_>>(),
-        ["Welcome", "Meeting notes", "Sketchbook"]
+        ["Welcome", "Meeting notes", "Sketchbook", "Lab notebook"]
     );
 }

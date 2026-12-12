@@ -537,6 +537,33 @@ input.title-bar-name {
   color: var(--color-text);
 }
 
+/* Add page and its ▾ of kinds, on one row (docs/specs/notes.md) */
+.notebook-add-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+
+.notebook-add-row .notebook-add:first-child {
+  flex: 1;
+  margin-right: 0;
+}
+
+.notebook-add-kind {
+  display: flex;
+  align-items: center;
+  margin-left: 2px;
+  padding: 8px 6px;
+}
+
+/* A note's small grey mark before its title */
+.notebook-kind {
+  display: flex;
+  flex: none;
+  margin-right: -4px;
+  color: var(--color-muted);
+}
+
 /* Where a drag would drop: a line; a section a page would move into, outlined; the page dragged,
    faded with its subpages */
 .notebook-drop {
@@ -2408,4 +2435,62 @@ input.title-bar-name {
   min-width: 18px;
   font-size: var(--text-xs);
   text-align: center;
+}
+
+/* A note's page (docs/specs/notes.md, item 2): over the board, white, scrolling; a centred column
+   720 px wide at most, its title and date at its top, then its text */
+.note-page {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  overflow-y: auto;
+  background: var(--color-surface);
+}
+
+.note-column {
+  box-sizing: border-box;
+  max-width: 784px;
+  margin: 0 auto;
+  padding: 40px 32px 160px;
+}
+
+.note-page .page-header {
+  position: static;
+  margin-bottom: 20px;
+}
+
+/* A save refused for an older revision: the choice, over the text */
+.note-conflict {
+  position: sticky;
+  top: 8px;
+  z-index: 2;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 16px;
+  padding: 8px 12px;
+  border: 1px solid #f0c9a4;
+  border-radius: var(--radius-md);
+  background: #fff6ec;
+  font-size: var(--text-sm);
+}
+
+.note-conflict span {
+  flex: 1;
+}
+
+.note-conflict button {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  font: inherit;
+  cursor: pointer;
+}
+
+.note-loading,
+.note-failed {
+  color: var(--color-muted);
+  font-size: var(--text-sm);
 }

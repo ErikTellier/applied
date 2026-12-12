@@ -1,0 +1,1379 @@
+/* The note's editor (docs/specs/notes.md, functionality 3 and 8), taken over from workbench: the
+   Markdown in live preview, its gutter and menus, the blocks drawn in place (code, formulas,
+   tables, callouts, pictures, pages' cards), the find bar and the link bubble. Its colours, radii
+   and fonts are the board's (ui/tokens.css), so a note reads as calm as the whiteboards. Imported
+   by MarkdownEditor.tsx with KaTeX's styles, so that both land in the editor's own chunk. */
+
+.note-editor {
+  /* Faint: placeholders, Markdown marks shown on the cursor's line, done tasks */
+  --note-placeholder: #9aa1ad;
+  --note-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  position: relative;
+  font-family: var(--font-ui);
+  font-size: var(--text-lg);
+  color: var(--color-text);
+}
+
+/* The file input of the pictures, never shown */
+.note-editor .note-file-input {
+  display: none;
+}
+
+/* Up to the text's edge, with no gap the pointer would leave the editor through on its way */
+.note-gutter {
+  position: absolute;
+  left: -58px;
+  width: 58px;
+  height: 26px;
+  padding-right: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+/* After the +: the handle opening the block's menu, dragged to move the block */
+.note-block-handle {
+  order: 2;
+  width: 20px !important;
+  cursor: grab !important;
+}
+
+.note-block-handle:active {
+  cursor: grabbing !important;
+}
+
+/* In the handle's menu, "Turn into …" apart from the actions above it */
+.note-block-menu[aria-label='Block actions'] > .note-block:nth-child(5) {
+  margin-top: 5px;
+  position: relative;
+}
+
+.note-block-menu[aria-label='Block actions'] > .note-block:nth-child(5)::before {
+  content: '';
+  position: absolute;
+  top: -3px;
+  right: 4px;
+  left: 4px;
+  height: 1px;
+  background: var(--color-line-strong);
+}
+
+/* Where a dragged block would land */
+.note-drop-line {
+  position: absolute;
+  z-index: 3;
+  right: 0;
+  left: 0;
+  height: 3px;
+  margin-top: -1px;
+  pointer-events: none;
+  background: var(--color-accent);
+  border-radius: 2px;
+  opacity: 0.6;
+}
+
+.note-add-block {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--note-placeholder);
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.note-add-block:hover,
+.note-add-block[aria-expanded='true'] {
+  color: var(--color-text);
+  background: var(--color-segment);
+}
+
+.note-block-menu {
+  position: absolute;
+  z-index: 4;
+  top: 28px;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  width: 220px;
+  padding: 4px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-bar);
+  outline: none;
+}
+
+.note-block {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--color-text);
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.note-block.active {
+  background: var(--color-segment);
+}
+
+.note-block-icon {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  color: var(--color-muted);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+}
+
+.note-editor .cm-md-h1 {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  color: var(--color-text);
+}
+
+.note-editor .cm-md-h1,
+.note-editor .cm-md-h2 {
+  padding-top: 14px !important;
+}
+
+.note-editor .cm-md-h2 {
+  font-size: 21px;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  color: var(--color-text);
+}
+
+.note-editor .cm-md-h3 {
+  padding-top: 8px !important;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.note-editor .cm-md-h4,
+.note-editor .cm-md-h5,
+.note-editor .cm-md-h6 {
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.note-editor .cm-md-mark,
+.note-editor .cm-md-fence {
+  font-weight: 400;
+  color: var(--note-placeholder);
+}
+
+.note-editor .cm-md-strong {
+  font-weight: 650;
+}
+
+.note-editor .cm-md-em {
+  font-style: italic;
+}
+
+.note-editor .cm-md-strike,
+.note-editor .cm-md-done {
+  color: var(--note-placeholder);
+  text-decoration: line-through;
+}
+
+.note-editor .cm-md-highlight {
+  background: rgb(255 214 102 / 45%);
+  border-radius: 2px;
+}
+
+/* Over a selection: its marks, put on or taken off */
+.note-format-bar {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-bar);
+}
+
+.note-format-button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--color-muted);
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.note-format-button:hover {
+  color: var(--color-text);
+  background: var(--color-segment);
+}
+
+.note-format-button[aria-pressed='true'] {
+  color: var(--color-accent);
+  background: var(--color-segment);
+}
+
+.note-format-highlight {
+  padding: 0 3px;
+  background: rgb(255 214 102 / 60%);
+  border-radius: 2px;
+}
+
+.note-format-code {
+  font-family: var(--note-mono);
+  font-size: var(--text-xs);
+}
+
+.note-format-gap {
+  width: 1px;
+  height: 18px;
+  margin: 0 3px;
+  background: var(--color-line-strong);
+}
+
+.note-editor .cm-md-code {
+  padding: 1px 4px;
+  font-family: var(--note-mono);
+  font-size: 13px;
+  color: var(--color-accent);
+  background: var(--color-board);
+  border-radius: 4px;
+}
+
+/* A date written "@2026-11-15" */
+.note-editor .cm-date {
+  padding: 1px 6px;
+  font-size: 13px;
+  color: var(--color-muted);
+  white-space: nowrap;
+  font-family: inherit;
+  line-height: inherit;
+  background: var(--color-segment);
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.note-editor .cm-date:hover {
+  background: var(--color-segment);
+}
+
+.note-editor .cm-date.today {
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.note-editor .cm-date.past {
+  color: var(--color-muted);
+}
+
+.note-editor .cm-md-link {
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-decoration-color: #b9cdf7;
+  text-underline-offset: 3px;
+}
+
+/* A link to a page: its icon and current title */
+.note-editor .cm-page-link {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 0 3px;
+  color: var(--color-text);
+  text-decoration: underline;
+  text-decoration-color: var(--color-line-strong);
+  text-underline-offset: 3px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.note-editor .cm-page-link:hover {
+  background: var(--color-segment);
+}
+
+.note-editor .cm-page-link-icon {
+  font-size: 0.9em;
+  color: var(--color-muted);
+}
+
+.note-editor .cm-page-link.missing {
+  color: var(--color-muted);
+  text-decoration: line-through;
+  cursor: default;
+}
+
+/* A page's card, "![title](page:7)": a whiteboard's thumbnail or a note's first lines, its title
+   under them; a click opens the page */
+.note-editor .cm-page-card {
+  display: inline-flex;
+  flex-direction: column;
+  width: min(100%, 360px);
+  margin: 4px 0;
+  overflow: hidden;
+  vertical-align: bottom;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  cursor: pointer;
+  user-select: none;
+}
+
+.note-editor .cm-page-card:hover {
+  border-color: var(--color-accent);
+}
+
+.note-editor .cm-page-card.missing {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.note-editor .cm-page-card-face {
+  display: block;
+  height: 160px;
+  overflow: hidden;
+  background: var(--color-board);
+}
+
+.note-editor .cm-page-card-face img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.note-editor .cm-page-card-face.excerpt {
+  box-sizing: border-box;
+  height: auto;
+  max-height: 120px;
+  padding: 10px 12px 0;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--color-muted);
+  white-space: pre-line;
+  background: var(--color-surface);
+}
+
+.note-editor .cm-page-card-title {
+  padding: 8px 12px;
+  overflow: hidden;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-top: 1px solid var(--color-line);
+}
+
+.note-editor .cm-page-card.note .cm-page-card-title {
+  border-top: none;
+}
+
+/* Pictures of the note in place */
+.note-editor .cm-md-image {
+  display: inline-block;
+  max-width: 100%;
+  max-height: 480px;
+  margin: 4px 0;
+  vertical-align: bottom;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
+}
+
+.note-editor .cm-md-uploading {
+  display: inline-block;
+  padding: 2px 8px;
+  font-size: 13px;
+  color: var(--color-muted);
+  background: var(--color-segment);
+  border-radius: var(--radius-sm);
+}
+
+.note-editor .cm-md-codeblock {
+  padding: 0 14px !important;
+  font-family: var(--note-mono);
+  font-size: 13px;
+  color: var(--color-text);
+  background: var(--color-board);
+}
+
+.note-editor .cm-md-codeblock-start {
+  padding-top: 8px !important;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+
+.note-editor .cm-md-codeblock-end {
+  padding-bottom: 8px !important;
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+}
+
+.note-editor .cm-md-codeblock-start.cm-md-codeblock-end {
+  border-radius: var(--radius-md);
+}
+
+/* The block's language and its copy button, at the top right */
+.note-editor .cm-md-codeblock-start {
+  position: relative;
+}
+
+.note-editor .cm-code-bar {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--color-muted);
+  user-select: none;
+}
+
+/* The block's language: a button opening the list of languages */
+.note-editor .cm-code-language {
+  padding: 1px 6px;
+  font: inherit;
+  color: var(--color-muted);
+  cursor: pointer;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+}
+
+.note-editor .cm-code-language:hover {
+  color: var(--color-muted);
+  background: var(--color-surface);
+  border-color: var(--color-line-strong);
+}
+
+/* "Plain text" shows only over the block, as the copy button does */
+.note-editor .cm-code-language.none {
+  opacity: 0;
+}
+
+.note-editor .cm-md-codeblock-start:hover .cm-code-language.none,
+.note-editor .cm-code-language.none:focus-visible {
+  opacity: 1;
+}
+
+.note-editor .cm-code-copy {
+  padding: 1px 7px;
+  font: inherit;
+  color: var(--color-muted);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+.note-editor .cm-md-codeblock-start:hover .cm-code-copy,
+.note-editor .cm-code-copy:focus-visible {
+  opacity: 1;
+}
+
+/* The code's tokens, by kind */
+.note-editor .cm-tok-keyword {
+  color: #8250df;
+}
+
+.note-editor .cm-tok-string {
+  color: #0a7f5a;
+}
+
+.note-editor .cm-tok-comment {
+  font-style: italic;
+  color: #9a9aa5;
+}
+
+.note-editor .cm-tok-literal {
+  color: #b35900;
+}
+
+.note-editor .cm-tok-type {
+  color: #0b69a3;
+}
+
+.note-editor .cm-tok-function {
+  color: #2563eb;
+}
+
+.note-editor .cm-tok-property,
+.note-editor .cm-tok-definition {
+  color: #24292f;
+}
+
+.note-editor .cm-tok-meta {
+  color: #6e7781;
+}
+
+/* A formula drawn by KaTeX; a click puts the cursor in it */
+.note-editor .cm-math {
+  padding: 0 2px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.note-editor .cm-math:hover {
+  background: var(--color-segment);
+}
+
+.note-editor .cm-math-block {
+  display: block;
+  margin: 6px 0;
+  padding: 8px 12px;
+  overflow-x: auto;
+  text-align: center;
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
+}
+
+.note-editor .cm-math-block:hover {
+  background: none;
+  border-color: var(--color-line);
+}
+
+.note-editor .cm-math-block .katex-display {
+  margin: 0;
+}
+
+.note-editor .cm-math.failed {
+  color: var(--color-danger);
+}
+
+.note-editor .cm-md-quote {
+  padding-left: 14px !important;
+  color: var(--color-muted);
+  border-left: 3px solid var(--color-line-strong);
+}
+
+/* Callouts: a quote starting "[!TIP]", tinted by its kind with the board's soft fills and their
+   colours (BRICK_FILLS and BRICK_COLORS of @applied/contracts); a toggle folds without a colour */
+.note-editor .cm-callout {
+  --callout: #3366d6;
+  --callout-bg: #dce8ff;
+  padding: 0 14px !important;
+  color: var(--color-text);
+  background: var(--callout-bg);
+  border-left: 3px solid var(--callout);
+}
+
+.note-editor .cm-callout-first {
+  padding-top: 6px !important;
+  border-top-right-radius: var(--radius-md);
+}
+
+.note-editor .cm-callout-last {
+  padding-bottom: 6px !important;
+  border-bottom-right-radius: var(--radius-md);
+}
+
+.note-editor .cm-callout-tip {
+  --callout: #2f9e5b;
+  --callout-bg: #ddf3e4;
+}
+
+.note-editor .cm-callout-important {
+  --callout: #7048e8;
+  --callout-bg: #ece3ff;
+}
+
+.note-editor .cm-callout-warning {
+  --callout: #d19a1a;
+  --callout-bg: #fff1c2;
+}
+
+.note-editor .cm-callout-caution {
+  --callout: #e03131;
+  --callout-bg: #fde0e6;
+}
+
+.note-editor .cm-callout-toggle {
+  --callout: transparent;
+  --callout-bg: transparent;
+  padding-left: 2px !important;
+}
+
+/* A toggle's body sits under its title, past the chevron */
+.note-editor .cm-callout-toggle:not(.cm-callout-first) {
+  padding-left: 24px !important;
+}
+
+.note-editor .cm-callout-first {
+  font-weight: 600;
+}
+
+.note-editor .cm-callout-toggle.cm-callout-first {
+  font-weight: inherit;
+}
+
+.note-editor .cm-callout-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 6px;
+  vertical-align: baseline;
+}
+
+.note-editor .cm-callout-label {
+  color: var(--callout);
+}
+
+.note-editor .cm-callout-chevron {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  font-size: 15px;
+  line-height: 1;
+  color: var(--color-muted);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: transform 120ms;
+}
+
+.note-editor .cm-callout-chevron:hover {
+  color: var(--color-text);
+  background: var(--color-segment);
+}
+
+.note-editor .cm-callout-chevron.open {
+  transform: rotate(90deg);
+}
+
+.note-editor .cm-md-table {
+  font-family: var(--note-mono);
+  font-size: 13px;
+}
+
+.note-editor .cm-md-grid {
+  margin: 4px 0 8px;
+  overflow-x: auto;
+}
+
+/* A table edited as a grid: each cell drawn, typed in when clicked; its menu over the page */
+.note-editor .cm-table-editor {
+  position: relative;
+  overflow: visible;
+}
+
+.note-editor .cm-table-scroll {
+  display: flex;
+  align-items: stretch;
+  overflow-x: auto;
+}
+
+.note-editor .cm-table-editor th,
+.note-editor .cm-table-editor td {
+  position: relative;
+  box-sizing: border-box;
+  min-width: 80px;
+  padding: 0;
+  vertical-align: top;
+}
+
+.note-editor .cm-table-view,
+.note-editor .cm-table-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 26px 6px 10px;
+  font: inherit;
+  line-height: 1.5;
+}
+
+.note-editor .cm-table-view {
+  overflow-wrap: anywhere;
+}
+
+/* The edge of a column's header, dragged to change its width */
+.note-editor .cm-table-resize {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  z-index: 1;
+  width: 8px;
+  cursor: col-resize;
+}
+
+.note-editor .cm-table-resize:hover,
+.note-editor .cm-table-resize:focus-visible,
+.note-editor .cm-table-resize.dragging {
+  outline: none;
+  background: linear-gradient(var(--color-accent), var(--color-accent)) center / 2px 100% no-repeat;
+}
+
+.note-editor .cm-table-input {
+  display: none;
+  color: inherit;
+  text-align: inherit;
+  background: none;
+  border: none;
+  outline: none;
+}
+
+.note-editor .cm-table-editor .editing .cm-table-view {
+  display: none;
+}
+
+.note-editor .cm-table-editor .editing .cm-table-input {
+  display: block;
+}
+
+.note-editor .cm-table-editor .editing {
+  box-shadow: inset 0 0 0 2px rgb(37 99 235 / 45%);
+}
+
+.note-editor .cm-table-menu-button {
+  position: absolute;
+  top: 6px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--color-muted);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.note-editor .cm-table-editor td:hover .cm-table-menu-button,
+.note-editor .cm-table-editor th:hover .cm-table-menu-button,
+.note-editor .cm-table-editor .editing .cm-table-menu-button {
+  opacity: 1;
+}
+
+/* + below the table for a row, at its right for a column */
+.note-editor .cm-table-add {
+  padding: 0;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--color-muted);
+  background: none;
+  border: 1px dashed transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+.note-editor .cm-table-editor:hover .cm-table-add {
+  opacity: 1;
+}
+
+.note-editor .cm-table-add:hover {
+  color: var(--color-text);
+  border-color: var(--color-line-strong);
+}
+
+.note-editor .cm-table-add-row {
+  display: block;
+  width: 100%;
+  height: 20px;
+  margin-top: 2px;
+}
+
+.note-editor .cm-table-add-column {
+  flex: 0 0 20px;
+  margin-left: 2px;
+}
+
+.cm-table-menu {
+  position: fixed;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  width: 200px;
+  padding: 4px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-bar);
+}
+
+.cm-table-menu button {
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--color-text);
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.cm-table-menu button:hover {
+  background: var(--color-segment);
+}
+
+.cm-table-menu-rule {
+  height: 1px;
+  margin: 4px;
+  background: var(--color-line-strong);
+}
+
+.note-editor .cm-md-grid table {
+  min-width: 50%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.note-editor .cm-md-grid th,
+.note-editor .cm-md-grid td {
+  padding: 0;
+  text-align: left;
+  border: 1px solid var(--color-line-strong);
+  cursor: text;
+}
+
+.note-editor .cm-md-grid th {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-muted);
+  background: var(--color-board);
+}
+
+.note-editor .cm-md-grid code {
+  padding: 1px 4px;
+  font-family: var(--note-mono);
+  font-size: 12.5px;
+  color: var(--color-accent);
+  background: var(--color-board);
+  border-radius: 4px;
+}
+
+.note-editor .cm-md-grid a {
+  color: var(--color-accent);
+  text-underline-offset: 3px;
+}
+
+.note-editor .cm-md-grid s {
+  color: var(--note-placeholder);
+}
+
+.note-editor .cm-md-bullet {
+  display: inline-block;
+  width: 0.9em;
+  color: var(--color-muted);
+}
+
+.note-editor .cm-md-task {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 15px;
+  height: 15px;
+  margin-right: 2px;
+  vertical-align: -2px;
+  border: 1.5px solid var(--color-line-strong);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.note-editor .cm-md-task.checked {
+  position: relative;
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.note-editor .cm-md-task.checked::after {
+  content: '';
+  position: absolute;
+  top: 1px;
+  left: 4px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--color-surface);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.note-editor .cm-md-rule {
+  display: inline-block;
+  width: 100%;
+  height: 1px;
+  vertical-align: middle;
+  background: var(--color-line-strong);
+}
+
+.note-editor .cm-selectionBackground,
+.note-editor .cm-focused .cm-selectionBackground {
+  background: rgb(37 99 235 / 14%) !important;
+}
+
+/* Find and replace in a note: a bar kept at the top of the note while it scrolls */
+
+.note-editor .cm-panels {
+  background: none;
+  border: none;
+}
+
+.note-editor .cm-panels-top {
+  z-index: 2;
+  top: 0 !important;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+
+.cm-find-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  margin: 4px 0 8px;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  pointer-events: auto;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-bar);
+}
+
+.cm-find-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cm-find-row[hidden] {
+  display: none;
+}
+
+.cm-find-input {
+  width: 220px;
+  height: 28px;
+  padding: 0 8px;
+  font: inherit;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+  outline: none;
+}
+
+.cm-find-input:focus {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-accent-soft);
+}
+
+.cm-find-none .cm-find-row:first-child .cm-find-input {
+  border-color: var(--color-danger);
+}
+
+.cm-find-count {
+  min-width: 74px;
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--color-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.cm-find-button,
+.cm-find-toggle,
+.cm-find-text-button {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  font: inherit;
+  color: var(--color-muted);
+  cursor: pointer;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+}
+
+.cm-find-button:hover,
+.cm-find-toggle:hover,
+.cm-find-text-button:hover {
+  background: var(--color-segment);
+}
+
+.cm-find-toggle[aria-pressed='true'] {
+  color: var(--color-accent);
+  background: rgb(37 99 235 / 8%);
+  border-color: rgb(37 99 235 / 25%);
+}
+
+.cm-find-text-button {
+  border-color: var(--color-line-strong);
+}
+
+.note-editor .cm-searchMatch {
+  background: rgb(250 204 21 / 35%);
+  border-radius: 2px;
+}
+
+.note-editor .cm-searchMatch-selected {
+  background: rgb(249 115 22 / 50%);
+}
+
+/* A web link edited without its Markdown: a bubble under it */
+
+.note-editor .cm-tooltip.cm-link-bubble,
+.cm-link-bubble {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: min(460px, calc(100vw - 32px));
+  padding: 4px;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-bar);
+}
+
+.cm-link-bubble-url {
+  overflow: hidden;
+  min-width: 0;
+  max-width: 260px;
+  padding: 0 8px;
+  color: var(--color-accent);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+a.cm-link-bubble-url:hover {
+  text-decoration: underline;
+}
+
+span.cm-link-bubble-url {
+  color: var(--color-muted);
+}
+
+.cm-link-bubble-button,
+.cm-link-bubble-save {
+  height: 26px;
+  padding: 0 8px;
+  font: inherit;
+  color: var(--color-muted);
+  white-space: nowrap;
+  cursor: pointer;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+}
+
+.cm-link-bubble-button:hover {
+  background: var(--color-segment);
+}
+
+.cm-link-bubble-form {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cm-link-bubble-input {
+  width: 150px;
+  height: 28px;
+  padding: 0 8px;
+  font: inherit;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+  outline: none;
+}
+
+.cm-link-bubble-input[aria-label='Link URL'] {
+  width: 220px;
+}
+
+.cm-link-bubble-input:focus {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-accent-soft);
+}
+
+.cm-link-bubble-save {
+  color: var(--color-surface);
+  background: var(--color-accent);
+}
+
+.cm-link-bubble-save:hover {
+  background: var(--color-accent);
+}
+
+/* Images handled with the pointer: selected by a click, their tools over them, a caption under
+   them, their width dragged from the right edge */
+
+.note-editor .cm-md-figure {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  max-width: 100%;
+  margin: 4px 0;
+  vertical-align: bottom;
+}
+
+/* Selected, an image shows its outline rather than the text selection's color */
+.note-editor .cm-md-figure,
+.note-editor .cm-md-figure * {
+  user-select: none;
+}
+
+.note-editor .cm-md-figure ::selection,
+.note-editor .cm-md-figure::selection {
+  background: transparent;
+}
+
+.note-editor .cm-md-figure .cm-md-caption-input {
+  user-select: text;
+}
+
+.note-editor .cm-md-figure .cm-md-caption-input:focus::selection {
+  background: rgb(37 99 235 / 20%);
+}
+
+.note-editor .cm-md-figure .cm-md-image {
+  margin: 0;
+  cursor: pointer;
+}
+
+.note-editor .cm-md-figure[style*='width'] .cm-md-image {
+  width: 100%;
+  max-height: none;
+}
+
+.note-editor .cm-md-figure.selected .cm-md-image {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.note-editor .cm-md-caption {
+  padding: 6px 2px 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--color-muted);
+}
+
+.note-editor .cm-md-caption-input {
+  width: 100%;
+  min-width: 120px;
+  padding: 6px 2px 0;
+  font: inherit;
+  font-size: 13px;
+  color: var(--color-muted);
+  background: none;
+  border: none;
+  outline: none;
+}
+
+/* Under the image, with its caption: nothing of a small image hidden */
+.note-editor .cm-md-image-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.note-editor .cm-md-image-tools {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  margin-top: 6px;
+}
+
+.note-editor .cm-md-image-tool {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--color-muted);
+  cursor: pointer;
+  background: none;
+  border: none;
+  border-radius: 4px;
+}
+
+.note-editor .cm-md-image-tool:hover {
+  background: var(--color-segment);
+}
+
+.note-editor .cm-md-image-resize {
+  position: absolute;
+  top: 50%;
+  right: -6px;
+  width: 8px;
+  height: 44px;
+  cursor: ew-resize;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-strong);
+  border-radius: 4px;
+  transform: translateY(-70%);
+}
+
+.note-editor .cm-md-image-resize:hover {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+/* An image seen large, over the page */
+
+.note-lightbox {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  cursor: zoom-out;
+  background: rgb(0 0 0 / 80%);
+  outline: none;
+}
+
+.note-lightbox img {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: var(--radius-md);
+  box-shadow: 0 20px 60px rgb(0 0 0 / 40%);
+}
+
+/* The languages a code block can be written in, searched */
+
+.cm-language-menu {
+  position: fixed;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  width: 220px;
+  padding: 4px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-bar);
+}
+
+.cm-date-picker {
+  position: fixed;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 260px;
+  padding: 8px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-bar);
+}
+
+.cm-date-picker-field {
+  height: 30px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--color-text);
+  background: var(--color-board);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+}
+
+.cm-date-picker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.cm-date-picker-actions button {
+  padding: 3px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--color-muted);
+  background: var(--color-segment);
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.cm-date-picker-actions button:hover {
+  color: var(--color-text);
+  background: var(--color-segment);
+}
+
+.cm-date-picker-actions button.danger {
+  color: var(--color-accent);
+}
+
+.cm-language-search {
+  height: 30px;
+  padding: 0 8px;
+  margin-bottom: 4px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+  outline: none;
+}
+
+.cm-language-search:focus {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-accent-soft);
+}
+
+.cm-language-list {
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.cm-language-option {
+  padding: 6px 8px;
+  font-size: 13px;
+  color: var(--color-text);
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+.cm-language-option:hover,
+.cm-language-option[aria-selected='true'] {
+  background: var(--color-segment);
+}
+
+.cm-language-option.current {
+  font-weight: 600;
+  color: var(--color-accent);
+}
+
+.cm-language-empty {
+  padding: 6px 8px;
+  font-size: 13px;
+  color: var(--color-muted);
+}

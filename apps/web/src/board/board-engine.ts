@@ -45,6 +45,7 @@ import type { BoardEditor, EditChange } from './board-editor.js';
 import { iconBrick } from './icon-set.js';
 import { keyOf } from './live-layer.js';
 import { BoardRenderer, boundsOf, type RenderStats } from './board-renderer.js';
+import { plainExcerpt } from './board-portals.js';
 import {
   fitRect,
   fitView,
@@ -135,7 +136,7 @@ import { stackOrders, type StackCommand, type Stacked } from './stacking.js';
 import { saveStateOf, ShellStore, zoomPercent, type Tool } from './shell-store.js';
 import type { Pencil } from './pencil.js';
 import type { RawPoint } from './stroke-shape.js';
-import { reserveGroups, saveTitle, type BoardDescription } from '../api/client.js';
+import { reserveGroups, saveTitle, thumbUrl, type BoardDescription } from '../api/client.js';
 import {
   createPage,
   createSection,
@@ -150,6 +151,7 @@ import {
   type Notebook,
   type NotebookOrder,
   type NotebookPage,
+  type PageKind,
 } from '../api/notebook.js';
 import {
   arranged,
@@ -275,6 +277,8 @@ const drawsArrows = (tool: Tool): boolean => tool === 'arrow' || tool === 'line'
  *   - stop:      removes the controls and the canvas, frees the GPU
  */
 export interface BoardEngine {
+  /** A whiteboard page's thumbnail by its region, as baked for its cards; undefined before. */
+  pageThumb: (region: number) => string | undefined;
   readonly view: View;
   /** The level the view is in: the region of the page shown (0 for the first page). */
   readonly level: number;
@@ -343,7 +347,8 @@ export interface BoardEngine {
  * deleting the page shown opens the one before it, whose step it becomes).
  *   - openPage: a page shown, its view as last left; `back`, `forward`: the window's history
  *   - addSection: a section at the end, with a first page, opened; addPage: a page at the end of
- *     a section, or under a page (after its subpages), opened
+ *     a section, or under a page (after its subpages), opened; of the kind given, else of the
+ *     page shown's (docs/specs/notes.md)
  *   - renameSection, recolourSection, renamePage: their names; deleteSection, deletePage: gone
  *     (a section with its pages), the last one refused
  *   - arrange: the notebook arranged so (a drag in the lists)
@@ -353,7 +358,7 @@ export interface NotebookActions {
   back: () => void;
   forward: () => void;
   addSection: () => void;
-  addPage: (section: number, parent?: number) => void;
+  addPage: (section: number, parent?: number, kind?: PageKind) => void;
   renameSection: (id: number, name: string) => void;
   recolourSection: (id: number, colour: number) => void;
   deleteSection: (id: number) => void;
@@ -972,9 +977,23 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     return true;
   };
 
+  // The notes' cards show their first lines (docs/specs/notes.md, item 4): read again with the
+  // notebook, which carries them
+  const showExcerpts = (next: Notebook): void => {
+    renderer.portals.excerpts = new Map(
+      next.pages
+        .filter((entry) => entry.kind === 'note')
+        .map((entry) => [entry.region, plainExcerpt(entry.excerpt ?? '')]),
+    );
+    // Drawn at the next frame, as a thumbnail arrived would be
+    renderer.portals.onLoaded();
+  };
+  showExcerpts(notebook);
+
   // The notebook shown: the page shown followed (renamed, moved), or another shown when it is
   // gone (deleted elsewhere)
   const setNotebook = (next: Notebook): void => {
+    showExcerpts(next);
     const gone = !next.pages.some((candidate) => candidate.id === page.id);
     const instead = gone ? (pageNear(notebook, page.id) ?? next.pages[0]) : undefined;
     notebook = next;
@@ -1175,12 +1194,15 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         }
       })();
     },
-    addPage: (section, parent) => {
+    addPage: (section, parent, kind) => {
       const from = page.id;
+      const madeKind = kind ?? page.kind;
       notebookPending += 1;
       void (async () => {
         try {
-          const made = await createPage(parent ? { section, parent } : { section });
+          const made = await createPage(
+            parent ? { section, parent, kind: madeKind } : { section, kind: madeKind },
+          );
           setNotebook(withPage(notebook, made));
           openPage(made.id);
           recordStep(...pageStep(made, from, true));
@@ -3115,6 +3137,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     originalProportions,
     openLibrary,
     closeLibrary,
+    // A note shows a whiteboard as its card's thumbnail (docs/specs/notes.md, item 4)
+    pageThumb: (region: number): string | undefined => {
+      const portal = renderer.description.portals.find((entry) => entry.inside === region);
+
+      return portal?.thumb
+        ? thumbUrl(renderer.description.version, region, portal.thumb.rev)
+        : undefined;
+    },
     placeIcon,
     replaceIcon,
     portalAction,

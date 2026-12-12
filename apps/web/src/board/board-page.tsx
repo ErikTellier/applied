@@ -26,14 +26,24 @@ import { Inspector, selectionTab } from '../ui/inspector.js';
 import { NotebookLists } from '../ui/notebook-lists.js';
 import { PageHeader } from '../ui/page-header.js';
 import { STROKE_HIGHLIGHTER, STROKE_PEN } from '@applied/contracts/stroke';
-import type { RibbonAction, RibbonCommand, RibbonTab } from '../ui/ribbon/commands.js';
-import { CommandItems, Ribbon, ToolBar } from '../ui/ribbon/ribbon.js';
+import {
+  tabsOf,
+  type NoteBlock,
+  type NoteLine,
+  type NoteMark,
+  type RibbonAction,
+  type RibbonCommand,
+  type RibbonTab,
+} from '../ui/ribbon/commands.js';
+import { CommandItems, NoteToolBar, Ribbon, ToolBar } from '../ui/ribbon/ribbon.js';
 import { SearchButton } from '../ui/search-box.js';
 import { TitleBar } from '../ui/title-bar.js';
+import { NotePage } from '../ui/note-page.js';
+import type { NoteCommands } from '../notes/MarkdownEditor.js';
 import { ZoomMenu } from '../ui/zoom-menu.js';
 import { startBoard, ZOOM_STEP, type BoardEngine } from './board-engine.js';
 import type { ShownInspector } from './inspector-state.js';
-import type { ShellState } from './shell-store.js';
+import type { SaveState, ShellState } from './shell-store.js';
 import { StatsOverlay } from './stats-overlay.js';
 
 /**
@@ -246,8 +256,15 @@ function Shell({
       .catch(() => undefined);
   };
   const page = shell?.notebook.pages.find((candidate) => candidate.id === shell.page);
+  // A note shows its text in place of the board (docs/specs/notes.md): its own saving's state,
+  // the words a search picked in it, and its editor's commands for the ribbon
+  const note = page?.kind === 'note';
+  const [noteSave, setNoteSave] = useState<SaveState>('saved');
+  const [noteReveal, setNoteReveal] = useState<string>();
+  const [noteCommands, setNoteCommands] = useState<NoteCommands>();
   const hidden = shell?.uiHidden ?? false;
-  const contextual = inspector ? selectionTab(inspector) : undefined;
+  // A note has no selection's tab: its text is not bricks
+  const contextual = inspector && !note ? selectionTab(inspector) : undefined;
 
   useEffect(() => {
     if (shell) {
@@ -305,7 +322,10 @@ function Shell({
     };
   }, [engine]);
 
-  const active = contextual !== undefined && onSelection ? 'context' : tab;
+  const kind = note ? 'note' : 'whiteboard';
+  // A note shows no Draw: Home in its place when Draw was the tab shown
+  const shownTab = tabsOf(kind).includes(tab) ? tab : 'Home';
+  const active = contextual !== undefined && onSelection ? 'context' : shownTab;
   // An inspector's press gives the keyboard back to the board, unless a text is open: it keeps it
   const keyboardBack = (): void => {
     if (engine && engine.selection.editing === undefined) {
@@ -329,15 +349,62 @@ function Shell({
 
     engine.edit(property, value);
   };
+  // A note's command: its editor's undo, clipboard, marks, line kinds and blocks; the keyboard
+  // stays in the text (the ribbon's buttons do not take it)
+  const runNote = (verb: string, detail: string): void => {
+    const editor = noteCommands;
+
+    if (!editor) {
+      return;
+    }
+
+    switch (verb) {
+      case 'undo':
+        editor.undo();
+        break;
+      case 'redo':
+        editor.redo();
+        break;
+      case 'cut':
+      case 'copy':
+        editor.focus();
+        // The browser's own cut and copy, through the editor's handlers: the clipboard API
+        // has no cut, and would not write the editor's Markdown as it copies it
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
+        document.execCommand(verb);
+        break;
+      case 'link':
+        editor.link();
+        break;
+      case 'mark':
+        editor.mark(detail as NoteMark);
+        break;
+      case 'line':
+        editor.lineKind(detail as NoteLine);
+        break;
+      case 'insert':
+        editor.insert(detail as NoteBlock);
+        break;
+      default:
+        break;
+    }
+
+    editor.focus();
+  };
+
   const run = (action: RibbonAction, button?: RibbonCommand): void => {
     if (!engine || !shell) {
       return;
     }
 
     // The action's name, and its value after a colon for those that carry one
-    const [name = '', value = ''] = action.split(':');
+    const [name = '', value = '', detail = ''] = action.split(':');
 
     switch (name) {
+      // A note's command, run by its editor (docs/specs/notes.md, item 5)
+      case 'note':
+        runNote(value, detail);
+        break;
       case 'color':
         engine.edit('color', Number(value));
         break;
@@ -460,7 +527,7 @@ function Shell({
       {!hidden && (
         <TitleBar
           project={shell?.title ?? ''}
-          save={shell?.save ?? 'saved'}
+          save={note ? noteSave : (shell?.save ?? 'saved')}
           ready={shell !== undefined}
           onRename={engine?.rename}
           desktop={project}
@@ -488,6 +555,7 @@ function Shell({
                   shell.notebook.pages.find((candidate) => candidate.id === id)?.title ?? ''
                 }
                 onPick={(pick) => {
+                  setNoteReveal(pick.words);
                   engine.notebook.find(pick.page, pick.box, pick.brick);
                 }}
               />
@@ -497,6 +565,7 @@ function Shell({
       )}
       {!hidden && (
         <Ribbon
+          tabs={tabsOf(kind)}
           tabsHost={tabsHost}
           active={active}
           contextual={contextual}
@@ -514,7 +583,10 @@ function Shell({
           }}
           tools={
             engine &&
-            shell && (
+            shell &&
+            (note ? (
+              <NoteToolBar onAction={run} />
+            ) : (
               <ToolBar
                 tool={shell.tool}
                 onTool={(tool) => {
@@ -523,7 +595,7 @@ function Shell({
                   engine.focus();
                 }}
               />
-            )
+            ))
           }
         >
           {engine && shell && active === 'context' && inspector && (
@@ -588,6 +660,7 @@ function Shell({
                 highlighter: engine.pencil.settings.kind === STROKE_HIGHLIGHTER,
               }}
               listsShown={!listsHidden}
+              kind={kind}
               onAction={run}
             />
           )}
@@ -608,7 +681,23 @@ function Shell({
         )}
         <div className="board-area">
           <div ref={host} className="board-host" data-testid="board-host" />
-          {engine && shell && !hidden && (
+          {engine && shell && page && note && (
+            <NotePage
+              key={page.id}
+              page={page}
+              pages={shell.notebook.pages}
+              pageThumb={engine.pageThumb}
+              reveal={noteReveal}
+              onRename={(title) => engine.notebook.renamePage(page.id, title)}
+              onOpenPage={(id) => {
+                setNoteReveal(undefined);
+                engine.notebook.openPage(id);
+              }}
+              onSave={setNoteSave}
+              onReady={setNoteCommands}
+            />
+          )}
+          {engine && shell && !hidden && !note && (
             <PageHeader
               title={page?.title ?? ''}
               created={page?.created ?? ''}
@@ -620,7 +709,7 @@ function Shell({
               }}
             />
           )}
-          {engine && shell && !hidden && cardMenu && (
+          {engine && shell && !hidden && !note && cardMenu && (
             <PageCardMenu
               notebook={shell.notebook}
               page={shell.page}
@@ -634,7 +723,7 @@ function Shell({
           {/* The icon library (docs/specs/icon-library.md; selection-tab.md, revision 3, item 7):
               a pick placed at the view's centre, or replacing the icon selected, the panel left
               open for the next */}
-          {engine && shell && !hidden && shell.library !== 'closed' && (
+          {engine && shell && !hidden && !note && shell.library !== 'closed' && (
             <IconLibrary
               title={shell.library === 'replace' ? 'Replace icon' : 'Icon library'}
               verb={shell.library === 'replace' ? 'Replace' : 'Place'}
@@ -651,7 +740,7 @@ function Shell({
               }}
             />
           )}
-          {engine && shell && (
+          {engine && shell && !note && (
             <ZoomMenu
               zoom={shell.zoom}
               hand={shell.tool === 'hand'}

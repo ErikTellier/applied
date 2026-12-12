@@ -28,6 +28,7 @@ use crate::notebook::{
     Outcome, create_page, create_section, delete_page, delete_section, update_page, update_section,
     write_order,
 };
+use crate::notes::{MAX_NOTE_BYTES, NoteSave, read_note, write_note};
 use crate::store::{
     Asset, AssetCache, KnownBoard, MAX_GROUP_BLOCK, ensure_board, read_board_since, reserve_groups,
     write_title,
@@ -127,6 +128,8 @@ pub fn api_routes() -> Router<Arc<App>> {
         )
         .route("/v1/pages", post(page_create))
         .route("/v1/pages/{id}", patch(page_update).delete(page_delete))
+        // A note's text (docs/specs/notes.md)
+        .route("/v1/pages/{id}/body", get(note_read).put(note_write))
         .route("/v1/notebook/order", put(order))
         .route("/v1/project", get(project))
         .route("/v1/project/{action}", post(project_action))
@@ -444,6 +447,55 @@ async fn page_update(
 async fn page_delete(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Answer {
     let id = integer(&id)?;
     notebook_change(&app, move |connection| delete_page(connection, id)).await
+}
+
+// A note's text and its revision (docs/specs/notes.md); 404 for a page that is not a note
+async fn note_read(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Answer {
+    let id = integer(&id)?;
+    let note = blocking(move || read_note(&*lock(&app.reader)?, id)).await?;
+    let Some(note) = note else {
+        return Err(HttpError::new(404, "No such note."));
+    };
+
+    Ok(json_response(
+        StatusCode::OK,
+        serde_json::to_vec(&note).unwrap_or_default(),
+    ))
+}
+
+// A note's text saved: `{ text, revision }`, the revision it was made from. Answers the new
+// revision; 409 with the text and revision as they are now when it was made from an older one
+async fn note_write(
+    State(app): State<Arc<App>>,
+    UrlPath(id): UrlPath<String>,
+    body: Bytes,
+) -> Answer {
+    let (id, body) = (integer(&id)?, json_body(&body)?);
+    let Some(text) = body.get("text").and_then(Value::as_str).map(str::to_owned) else {
+        return Err(HttpError::new(400, "text: not a string"));
+    };
+    let Some(revision) = body.get("revision").and_then(Value::as_i64) else {
+        return Err(HttpError::new(400, "revision: not an integer"));
+    };
+
+    if text.len() > MAX_NOTE_BYTES {
+        return Err(HttpError::new(413, "The note is too long."));
+    }
+
+    let writer = app.writer.clone();
+    let saved = blocking(move || write_note(&*lock(&writer)?, id, &text, revision)).await?;
+
+    match saved {
+        NoteSave::Saved(revision) => Ok(json_response(
+            StatusCode::OK,
+            serde_json::to_vec(&json!({ "revision": revision })).unwrap_or_default(),
+        )),
+        NoteSave::Stale(text, revision) => Ok(json_response(
+            StatusCode::CONFLICT,
+            serde_json::to_vec(&json!({ "text": text, "revision": revision })).unwrap_or_default(),
+        )),
+        NoteSave::Missing => Err(HttpError::new(404, "No such note.")),
+    }
 }
 
 async fn order(State(app): State<Arc<App>>, body: Bytes) -> Answer {

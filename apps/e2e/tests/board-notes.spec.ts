@@ -1,0 +1,156 @@
+// Notes as a person meets them (docs/specs/notes.md, use cases 1, 4, 6 and 7), with the real
+// mouse and keyboard:
+// - Add page's ▾ makes a note: its text in place of the board, the text's tools in place of the
+//   board's, no Draw tab; what is typed is saved, kept after a reload;
+// - the ribbon's Insert › Table writes a table into the text;
+// - a save from another window first: the conflict's bar, and Take theirs shows the other text;
+// - a whiteboard's card in the note opens it, and Back returns to the note;
+// - the search finds a word of the note and opens it.
+// Each test puts the notebook back as it found it: one section, one page.
+import { expect, test, type Page } from '@playwright/test';
+import { E2E } from '../servers.js';
+
+test.setTimeout(60_000);
+
+interface Listed {
+  sections: { id: number }[];
+  pages: { id: number; section: number; region: number; kind: string; title: string }[];
+}
+
+// The notebook as the API holds it
+async function notebook(): Promise<Listed> {
+  const response = await fetch(`${E2E.apiUrl}/v1/board`);
+  const body = (await response.json()) as { notebook: Listed };
+  return body.notebook;
+}
+
+// The pages and sections made by a test, deleted: the first page alone left
+async function resetNotebook(): Promise<void> {
+  const { sections, pages } = await notebook();
+
+  for (const section of sections.slice(1)) {
+    await fetch(`${E2E.apiUrl}/v1/sections/${String(section.id)}`, { method: 'DELETE' });
+  }
+
+  for (const entry of pages.filter((candidate) => candidate.region !== 0)) {
+    await fetch(`${E2E.apiUrl}/v1/pages/${String(entry.id)}`, { method: 'DELETE' });
+  }
+}
+
+// A note's text and revision, as the API holds them
+async function noteOf(id: number): Promise<{ text: string; revision: number }> {
+  const response = await fetch(`${E2E.apiUrl}/v1/pages/${String(id)}/body`);
+  return (await response.json()) as { text: string; revision: number };
+}
+
+// A note made from the lists, opened; its id
+async function addNote(page: Page): Promise<number> {
+  await page.getByRole('button', { name: 'Add a page of a kind' }).click();
+  await page.getByRole('menuitem', { name: 'Note' }).click();
+  await expect(page.getByTestId('note-page')).toBeVisible();
+  await expect(page).toHaveURL(/[?&]page=\d+/);
+  return Number(new URL(page.url()).searchParams.get('page'));
+}
+
+const editor = (page: Page) => page.locator('.cm-content');
+
+test.beforeEach(resetNotebook);
+test.afterEach(resetNotebook);
+
+test("writes a note, saved and kept, with the text's tools and no Draw", async ({ page }) => {
+  await page.goto('/');
+  const id = await addNote(page);
+
+  // The text's tools in place of the board's; no Draw tab
+  await expect(page.getByRole('toolbar', { name: 'Text tools' })).toBeVisible();
+  await expect(page.getByRole('toolbar', { name: 'Tools', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'Draw' })).toHaveCount(0);
+
+  await editor(page).click();
+  await page.keyboard.type('# First law');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Energy is kept.');
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+  await expect.poll(async () => (await noteOf(id)).text).toBe('# First law\nEnergy is kept.');
+
+  // Insert › Table, from the ribbon: a table written at the caret
+  await page.keyboard.press('Enter');
+  await page.getByRole('tab', { name: 'Insert' }).click();
+  await page.getByRole('button', { name: 'Table' }).click();
+  await expect.poll(async () => (await noteOf(id)).text).toContain('|');
+
+  // After a reload: the same text, the same tools
+  await page.reload();
+  await expect(editor(page)).toContainText('Energy is kept.');
+  await expect(page.getByRole('toolbar', { name: 'Text tools' })).toBeVisible();
+});
+
+test("shows another window's save, and takes it", async ({ page }) => {
+  await page.goto('/');
+  const id = await addNote(page);
+  await editor(page).click();
+  await page.keyboard.type('Mine');
+  await expect.poll(async () => (await noteOf(id)).text).toBe('Mine');
+
+  // Another window saves first
+  const { revision } = await noteOf(id);
+  await fetch(`${E2E.apiUrl}/v1/pages/${String(id)}/body`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: 'Theirs', revision }),
+  });
+
+  await page.keyboard.type(' again');
+  const bar = page.getByRole('alert').filter({ hasText: 'changed in another window' });
+  await expect(bar).toBeVisible();
+  await bar.getByRole('button', { name: 'Take theirs' }).click();
+  await expect(bar).toHaveCount(0);
+  await expect(editor(page)).toHaveText('Theirs');
+});
+
+test('opens a whiteboard from its card in a note, and comes Back to the note', async ({ page }) => {
+  const [board] = (await notebook()).pages;
+  await page.goto('/');
+  const id = await addNote(page);
+  const { revision } = await noteOf(id);
+  await fetch(`${E2E.apiUrl}/v1/pages/${String(id)}/body`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      text: `Drawing:\n\n![${board?.title ?? ''}](page:${String(board?.id ?? 0)})\n\nAfter`,
+      revision,
+    }),
+  });
+  await page.reload();
+
+  const card = page.locator('.cm-page-card');
+  await expect(card).toBeVisible();
+  await card.click();
+  await expect(page.getByTestId('note-page')).toHaveCount(0);
+  await expect(page.getByRole('toolbar', { name: 'Tools', exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Back (Alt+Left)' }).click();
+  await expect(page.getByTestId('note-page')).toBeVisible();
+  await expect(editor(page)).toContainText('After');
+});
+
+test('finds a word of a note and opens it', async ({ page }) => {
+  await page.goto('/');
+  const id = await addNote(page);
+  const { revision } = await noteOf(id);
+  await fetch(`${E2E.apiUrl}/v1/pages/${String(id)}/body`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: 'Parts\n- TIG weld, 2 mm, soudé', revision }),
+  });
+
+  // From the first page: the search finds the line, accents aside, and opens the note
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Search (Ctrl+F)' }).click();
+  await page.getByRole('combobox', { name: 'Search' }).fill('soude');
+  const result = page.getByRole('option', { name: /TIG weld, 2 mm, soudé/ });
+  await expect(result).toBeVisible();
+  await result.click();
+  await expect(page).toHaveURL(new RegExp(`[?&]page=${String(id)}`));
+  await expect(editor(page)).toContainText('TIG weld');
+});

@@ -13,6 +13,7 @@ pub mod http;
 pub mod images;
 pub mod lettering;
 pub mod notebook;
+pub mod notes;
 pub mod palette;
 pub mod png;
 pub mod project;

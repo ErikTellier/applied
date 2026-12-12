@@ -14,6 +14,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
+import type { PageKind } from '../../api/notebook.js';
 import type { Tool } from '../../board/shell-store.js';
 import { ChevronIcon, MoreIcon } from '../icons.js';
 import { TextColourMenu } from '../inspector.js';
@@ -21,6 +22,7 @@ import { PinnedSlot } from './pinned.js';
 import {
   commandsOf,
   groupsOf,
+  NOTE_TOOLS,
   recentCommands,
   RIBBON_TABS,
   TOOLS,
@@ -73,6 +75,7 @@ function itemsOf(element: Element, into: HTMLElement[] = []): HTMLElement[] {
  *   - tools:      the tool bar, at the line's left
  *   - tabsHost:   where to draw the tabs and the chevron (the title bar's slot), none while it
  *                 is not there yet; left out, they are drawn over the line
+ *   - tabs:       the fixed tabs shown (those of the page's kind, docs/specs/notes.md)
  *   - children:   the active tab's items
  *
  * Returns: the tabs and the line
@@ -85,6 +88,7 @@ export function Ribbon({
   onCollapse,
   tools,
   tabsHost,
+  tabs: fixed = RIBBON_TABS,
   children,
 }: {
   active: RibbonTab | 'context';
@@ -94,6 +98,7 @@ export function Ribbon({
   onCollapse: () => void;
   tools?: ReactNode;
   tabsHost?: HTMLElement | null;
+  tabs?: readonly RibbonTab[];
   children: ReactNode;
 }): ReactElement {
   const line = useRef<HTMLDivElement>(null);
@@ -159,7 +164,7 @@ export function Ribbon({
   }
 
   const tabs: { key: RibbonTab | 'context'; name: string }[] = [
-    ...RIBBON_TABS.map((tab) => ({ key: tab, name: tab })),
+    ...fixed.map((tab) => ({ key: tab, name: tab })),
     ...(contextual === undefined ? [] : [{ key: 'context' as const, name: contextual }]),
   ];
 
@@ -286,6 +291,42 @@ export function ToolBar({
 }
 
 /**
+ * NoteToolBar
+ *
+ * Args:    onAction: a button pressed, its action (a line's kind)
+ * Returns: a note's tool bar (docs/specs/notes.md, item 5), in place of the whiteboard's tools:
+ *          the kinds its lines take
+ */
+export function NoteToolBar({
+  onAction,
+}: {
+  onAction: (action: RibbonAction) => void;
+}): ReactElement {
+  return (
+    <div className="ribbon-tools" role="toolbar" aria-label="Text tools">
+      {groupsOf(NOTE_TOOLS).map((group, index) => (
+        <div key={group[0]?.group} className="ribbon-group">
+          {index > 0 && <div aria-hidden="true" className="ribbon-divider" />}
+          {group.map((command) => (
+            <CommandButton
+              key={command.id}
+              command={command}
+              pressed={undefined}
+              disabled={false}
+              onPress={() => {
+                if (command.action !== undefined) {
+                  onAction(command.action);
+                }
+              }}
+            />
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
  * CommandItems
  *
  * Args:
@@ -296,6 +337,7 @@ export function ToolBar({
  *   - recent:       the desktop app's recent projects, File's Recent group (the open one marked)
  *   - pen:          the pen's state, Draw's buttons pressed by it
  *   - listsShown:   whether the notebook's lists show, View's Lists pressed then
+ *   - kind:         the kind of the page shown: its buttons alone (docs/specs/notes.md)
  *   - onAction:     a button pressed: its action, and the button (a recent project's file)
  *
  * Returns: the tab's buttons, a divider between two groups
@@ -308,6 +350,7 @@ export function CommandItems({
   recent = [],
   pen,
   listsShown = true,
+  kind = 'whiteboard',
   onAction,
 }: {
   tab: RibbonTab;
@@ -317,9 +360,10 @@ export function CommandItems({
   recent?: readonly { path: string; name: string; open?: boolean }[];
   pen?: PenState;
   listsShown?: boolean;
+  kind?: PageKind;
   onAction: (action: RibbonAction, command: RibbonCommand) => void;
 }): ReactElement {
-  const groups = commandsOf(tab);
+  const groups = commandsOf(tab, kind);
 
   if (tab === 'File' && desktop && recent.length > 0) {
     groups.push(recentCommands(recent));

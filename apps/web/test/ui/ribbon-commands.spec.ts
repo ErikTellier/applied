@@ -1,11 +1,14 @@
 // The ribbon's table (docs/specs/ribbon-tools.md, acceptance criterion 1): every tool in the
-// tool bar and none in a tab, no command twice, each tab its own groups.
+// tool bar and none in a tab, no command twice, each tab its own groups; a note's own tool bar
+// and tabs (docs/specs/notes.md, item 5).
 import { describe, expect, it } from 'vitest';
 import {
   commandsOf,
+  NOTE_TOOLS,
   recentCommands,
   RIBBON_COMMANDS,
   RIBBON_TABS,
+  tabsOf,
   TOOLS,
 } from '../../src/ui/ribbon/commands.js';
 
@@ -48,6 +51,41 @@ describe('the ribbon commands', () => {
       Draw: ['Pens', 'Highlighters', 'Width'],
       View: ['Zoom', 'Fit', 'Show', 'Focus'],
     });
+  });
+
+  it("gives a note its own tool bar and tabs, without Draw nor the board's commands", () => {
+    expect(tabsOf('note')).toEqual(['File', 'Home', 'Insert', 'View']);
+    expect(tabsOf('whiteboard')).toEqual(RIBBON_TABS);
+    expect(NOTE_TOOLS.map((command) => command.action)).toEqual([
+      'note:line:paragraph',
+      'note:line:h1',
+      'note:line:h2',
+      'note:line:h3',
+      'note:line:bullet',
+      'note:line:numbered',
+      'note:line:task',
+    ]);
+
+    const groups = Object.fromEntries(
+      tabsOf('note').map((tab) => [tab, commandsOf(tab, 'note').map((group) => group[0]?.group)]),
+    );
+    expect(groups).toEqual({
+      File: ['Project'],
+      Home: ['History', 'Clipboard', 'Marks'],
+      Insert: ['Blocks', 'Pages', 'More'],
+      View: ['Show', 'Focus'],
+    });
+    // Every note's command runs in its editor, none of the board's shows on a note
+    expect(
+      commandsOf('Home', 'note')
+        .flat()
+        .every((command) => command.action?.startsWith('note:')),
+    ).toBe(true);
+    expect(
+      commandsOf('Home')
+        .flat()
+        .some((command) => command.action?.startsWith('note:')),
+    ).toBe(false);
   });
 
   it("offers File's three last projects", () => {

@@ -1,0 +1,280 @@
+// A note's page (docs/specs/notes.md, Key functionality 2, 6): its title and date at the top of a
+// column 720 px wide at most, then its text in the Markdown editor taken over from workbench. The
+// editor is a chunk of its own, loaded when a note first opens, so a whiteboard's first paint does
+// not carry it. The text is saved 600 ms after the last key, when the note is left, and as the
+// window closes, each save naming the revision it was made from: one made from an older text
+// (another window saved first) is refused, and a bar over the note offers to keep this window's
+// text or take the other's.
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactElement,
+} from 'react';
+import { readNote, writeNote, type NotebookPage, type NoteText } from '../api/notebook.js';
+import type { SaveState } from '../board/shell-store.js';
+import { originalUrl, uploadImage } from '../board/images.js';
+import type { NoteCommands } from '../notes/MarkdownEditor.js';
+import { PageHeader } from './page-header.js';
+
+/** How long the text waits after the last key before it is saved, in ms. */
+export const NOTE_SAVE_WAIT_MS = 600;
+
+// The editor, loaded with its own chunk (CodeMirror, KaTeX) when a note first opens
+const MarkdownEditor = lazy(() =>
+  import('../notes/MarkdownEditor.js').then((module) => ({ default: module.MarkdownEditor })),
+);
+
+/**
+ * NotePage
+ *
+ * Args:
+ *   - page:       the note's page
+ *   - pages:      every page of the project, for its links and cards
+ *   - pageThumb:  a whiteboard's thumbnail by its region, for its card
+ *   - reveal:     words to select once the text is shown (a search's result), if any
+ *   - onRename:   a new title saved (rejects when refused)
+ *   - onOpenPage: a link or a card pressed: that page opened
+ *   - onSave:     the saving's state, for the title bar
+ *   - onReady:    the editor's commands, for the ribbon; undefined as the note goes
+ *
+ * Returns: the note's page
+ */
+export function NotePage({
+  page,
+  pages,
+  pageThumb,
+  reveal,
+  onRename,
+  onOpenPage,
+  onSave,
+  onReady,
+}: {
+  page: NotebookPage;
+  pages: readonly NotebookPage[];
+  pageThumb: (region: number) => string | undefined;
+  reveal?: string | undefined;
+  onRename: (title: string) => Promise<void>;
+  onOpenPage: (id: number) => void;
+  onSave: (state: SaveState) => void;
+  onReady?: ((commands: NoteCommands | undefined) => void) | undefined;
+}): ReactElement {
+  const [loaded, setLoaded] = useState<NoteText>();
+  const [failed, setFailed] = useState(false);
+  const [conflict, setConflict] = useState<NoteText>();
+  // The editor shown again from a text (Take theirs): its key changes so it starts over
+  const [generation, setGeneration] = useState(0);
+  const commands = useRef<NoteCommands>(undefined);
+  // The text as typed, the revision it stands on, and whether it differs from the one saved
+  const typed = useRef<NoteText>({ text: '', revision: 0 });
+  const dirty = useRef(false);
+  // Refused for a newer revision: no save again until the person chooses
+  const held = useRef(false);
+  const timer = useRef<number>(undefined);
+  const sending = useRef(false);
+  const id = page.id;
+
+  useEffect(() => {
+    let live = true;
+    readNote(id).then(
+      (note) => {
+        if (live) {
+          typed.current = note;
+          setLoaded(note);
+        }
+      },
+      () => {
+        if (live) {
+          setFailed(true);
+        }
+      },
+    );
+
+    return () => {
+      live = false;
+    };
+  }, [id]);
+
+  // A save of what is typed, unless one is on its way (it saves again after, if needed)
+  const save = async (keepalive = false): Promise<void> => {
+    window.clearTimeout(timer.current);
+
+    if (!dirty.current || sending.current) {
+      return;
+    }
+
+    sending.current = true;
+    dirty.current = false;
+    const sent = typed.current;
+    onSave('saving');
+
+    try {
+      const answer = await writeNote(id, sent, keepalive);
+
+      if ('saved' in answer) {
+        typed.current = { ...typed.current, revision: answer.saved };
+        // Typed again while the save was on its way: the ref changed across the await
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+        onSave(dirty.current ? 'saving' : 'saved');
+      } else {
+        // Another window saved first: kept as typed here until the person chooses
+        dirty.current = true;
+        held.current = true;
+        setConflict(answer.stale);
+        onSave('failed');
+      }
+    } catch {
+      dirty.current = true;
+      onSave('failed');
+    } finally {
+      sending.current = false;
+    }
+
+    if (dirty.current && !keepalive && !held.current) {
+      timer.current = window.setTimeout(() => void save(), NOTE_SAVE_WAIT_MS);
+    }
+  };
+  const saveRef = useRef(save);
+
+  // The latest save, for the listeners set before it
+  useLayoutEffect(() => {
+    saveRef.current = save;
+  });
+
+  // Left (another page) or closed: what is not saved yet is sent, even as the window goes
+  useEffect(() => {
+    const onHide = (): void => {
+      void saveRef.current(true);
+    };
+    window.addEventListener('pagehide', onHide);
+
+    return () => {
+      window.removeEventListener('pagehide', onHide);
+      void saveRef.current(true);
+    };
+  }, [id]);
+
+  // The search's words selected once the editor is there
+  useEffect(() => {
+    if (reveal && loaded) {
+      commands.current?.reveal(reveal);
+    }
+  }, [reveal, loaded, generation]);
+
+  useEffect(
+    () => () => {
+      onReady?.(undefined);
+    },
+    [onReady],
+  );
+
+  const keepMine = (): void => {
+    if (!conflict) {
+      return;
+    }
+
+    // This window's text written over the other's: from the revision it is at now
+    typed.current = { ...typed.current, revision: conflict.revision };
+    setConflict(undefined);
+    held.current = false;
+    dirty.current = true;
+    void save();
+  };
+
+  const takeTheirs = (): void => {
+    if (!conflict) {
+      return;
+    }
+
+    typed.current = conflict;
+    dirty.current = false;
+    held.current = false;
+    setConflict(undefined);
+    setLoaded(conflict);
+    setGeneration((at) => at + 1);
+    onSave('saved');
+  };
+
+  return (
+    <div className="note-page" data-testid="note-page">
+      <div className="note-column">
+        <PageHeader title={page.title} created={page.created} onRename={onRename} />
+        {conflict && (
+          <div className="note-conflict" role="alert">
+            <span>This note was changed in another window.</span>
+            <button type="button" onClick={keepMine}>
+              Keep mine
+            </button>
+            <button type="button" onClick={takeTheirs}>
+              Take theirs
+            </button>
+          </div>
+        )}
+        {failed && (
+          <p className="note-failed" role="alert">
+            This note could not be read. Reload the page to try again.
+          </p>
+        )}
+        {loaded && (
+          <Suspense fallback={<p className="note-loading">Loading…</p>}>
+            <MarkdownEditor
+              key={`${String(id)}-${String(generation)}`}
+              text={loaded.text}
+              placeholder="Type / for blocks"
+              pages={pages.map((entry) => ({
+                id: entry.id,
+                title: entry.title,
+                kind: entry.kind,
+              }))}
+              pageCard={(card) => {
+                const shown = pages.find((entry) => entry.id === card);
+
+                if (!shown) {
+                  return undefined;
+                }
+
+                const thumb = shown.kind === 'whiteboard' ? pageThumb(shown.region) : undefined;
+                return {
+                  title: shown.title,
+                  kind: shown.kind,
+                  ...(thumb === undefined ? {} : { thumb }),
+                  ...(shown.excerpt === undefined ? {} : { excerpt: shown.excerpt }),
+                };
+              }}
+              onOpenPage={(target) => {
+                void save();
+                onOpenPage(target);
+              }}
+              uploadImage={async (file) => {
+                // Stored once in the project's file, as the board's pictures are (images.md)
+                const { hash } = await uploadImage(file, () => undefined);
+                return originalUrl(hash);
+              }}
+              onReady={(ready) => {
+                commands.current = ready;
+                onReady?.(ready);
+
+                if (reveal) {
+                  ready.reveal(reveal);
+                }
+              }}
+              onChange={(text) => {
+                typed.current = { ...typed.current, text };
+                dirty.current = true;
+                onSave('saving');
+                window.clearTimeout(timer.current);
+
+                if (!held.current) {
+                  timer.current = window.setTimeout(() => void save(), NOTE_SAVE_WAIT_MS);
+                }
+              }}
+            />
+          </Suspense>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -3,16 +3,35 @@
 // two tabs and no tool in a tab, so the tabs hold what only they do. The ribbon draws this table
 // and the page runs what a button names, so a tab is added (a future page kind's) by adding rows,
 // not code. The selection's own tab is not here: it is the inspector's sections, drawn beside
-// the tool bar.
+// the tool bar. A command says on which kinds of page it shows (docs/specs/notes.md, item 5): a
+// note has its own tool bar (the lines' kinds) and its own Home and Insert, and no Draw.
 import { createElement, type ReactElement } from 'react';
 import { BRICK_COLORS, COLOR_INK } from '@applied/contracts/brick';
 import { STROKE_WIDTHS } from '@applied/contracts/stroke';
+import type { PageKind } from '../../api/notebook.js';
 import type { Tool } from '../../board/shell-store.js';
 import type { LineStyle } from '../../board/rich-edits.js';
 import {
   BoldIcon,
   BulletsIcon,
+  CalloutIcon,
+  CodeBlockIcon,
   CopyIcon,
+  DateIcon,
+  DividerIcon,
+  FormulaIcon,
+  Heading1Icon,
+  Heading2Icon,
+  Heading3Icon,
+  HighlightIcon,
+  InlineCodeIcon,
+  LinkIcon,
+  NumberedIcon,
+  PageLinkIcon,
+  ParagraphIcon,
+  StrikeIcon,
+  TableIcon,
+  TaskIcon,
   CutIcon,
   DiagramIcon,
   DiamondIcon,
@@ -61,6 +80,22 @@ export type RibbonTab = 'File' | 'Home' | 'Insert' | 'Draw' | 'View';
 export const RIBBON_TABS: readonly RibbonTab[] = ['File', 'Home', 'Insert', 'Draw', 'View'];
 
 /**
+ * tabsOf
+ *
+ * Args:    kind: the kind of the page shown
+ * Returns: the fixed tabs it shows: a note has no Draw (docs/specs/notes.md, item 5)
+ */
+export function tabsOf(kind: PageKind): readonly RibbonTab[] {
+  return kind === 'note' ? RIBBON_TABS.filter((tab) => tab !== 'Draw') : RIBBON_TABS;
+}
+
+/** What a note's mark, line kind and inserted block are named, as the editor takes them. */
+export type NoteMark = 'bold' | 'italic' | 'strike' | 'highlight' | 'code';
+export type NoteLine = 'paragraph' | 'h1' | 'h2' | 'h3' | 'bullet' | 'numbered' | 'task';
+export type NoteBlock =
+  'table' | 'code' | 'math' | 'callout' | 'divider' | 'date' | 'image' | 'whiteboard' | 'pageLink';
+
+/**
  * RibbonAction
  *
  * Usage:  what a button that is not a tool runs; the page maps each to the engine. Those with a
@@ -91,7 +126,16 @@ export type RibbonAction =
   | 'fitAll'
   | 'fitSelection'
   | 'toggleLists'
-  | 'hideInterface';
+  | 'hideInterface'
+  // A note's (docs/specs/notes.md): run by its editor
+  | 'note:undo'
+  | 'note:redo'
+  | 'note:cut'
+  | 'note:copy'
+  | 'note:link'
+  | `note:mark:${NoteMark}`
+  | `note:line:${NoteLine}`
+  | `note:insert:${NoteBlock}`;
 
 /**
  * RibbonCommand
@@ -108,6 +152,7 @@ export type RibbonAction =
  *   - path:     for a recent project, its file
  *   - needs:    'selection' when it does nothing without one, 'desktop' when only the desktop app
  *               runs it (shown disabled otherwise)
+ *   - pages:    the kinds of page it shows on; a whiteboard alone when left out
  */
 export interface RibbonCommand {
   id: string;
@@ -120,7 +165,13 @@ export interface RibbonCommand {
   action?: RibbonAction;
   path?: string;
   needs?: 'selection' | 'desktop';
+  pages?: readonly PageKind[];
 }
+
+// Shown on every kind of page
+const EVERY: readonly PageKind[] = ['whiteboard', 'note'];
+// Shown on a note alone
+const NOTE: readonly PageKind[] = ['note'];
 
 // A tool's button, in the tool bar
 const tool = (
@@ -200,14 +251,17 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
   action('File', 'Project', 'newProject', 'New project', NewProjectIcon, {
     text: 'New',
     needs: 'desktop',
+    pages: EVERY,
   }),
   action('File', 'Project', 'openProject', 'Open project', OpenProjectIcon, {
     text: 'Open',
     needs: 'desktop',
+    pages: EVERY,
   }),
   action('File', 'Project', 'saveCopy', 'Save a copy', SaveCopyIcon, {
     text: 'Save a copy',
     needs: 'desktop',
+    pages: EVERY,
   }),
 
   action('Home', 'History', 'undo', 'Undo (Ctrl+Z)', UndoIcon),
@@ -266,10 +320,71 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
     text: 'Fit selection',
     needs: 'selection',
   }),
-  action('View', 'Show', 'toggleLists', 'Lists (Ctrl+Shift+H)', ListsIcon, { text: 'Lists' }),
+  action('View', 'Show', 'toggleLists', 'Lists (Ctrl+Shift+H)', ListsIcon, {
+    text: 'Lists',
+    pages: EVERY,
+  }),
   action('View', 'Focus', 'hideInterface', 'Hide interface (Ctrl+\\)', HideIcon, {
     text: 'Hide interface',
+    pages: EVERY,
   }),
+
+  // A note's Home and Insert (docs/specs/notes.md, item 5)
+  action('Home', 'History', 'note:undo', 'Undo (Ctrl+Z)', UndoIcon, { pages: NOTE }),
+  action('Home', 'History', 'note:redo', 'Redo (Ctrl+Y)', RedoIcon, { pages: NOTE }),
+  action('Home', 'Clipboard', 'note:cut', 'Cut (Ctrl+X)', CutIcon, { pages: NOTE }),
+  action('Home', 'Clipboard', 'note:copy', 'Copy (Ctrl+C)', CopyIcon, { pages: NOTE }),
+  action('Home', 'Marks', 'note:mark:bold', 'Bold (Ctrl+B)', BoldIcon, { pages: NOTE }),
+  action('Home', 'Marks', 'note:mark:italic', 'Italic (Ctrl+I)', ItalicIcon, { pages: NOTE }),
+  action('Home', 'Marks', 'note:mark:strike', 'Strikethrough', StrikeIcon, { pages: NOTE }),
+  action('Home', 'Marks', 'note:mark:highlight', 'Highlight (Ctrl+Shift+H)', HighlightIcon, {
+    pages: NOTE,
+  }),
+  action('Home', 'Marks', 'note:mark:code', 'Code (Ctrl+E)', InlineCodeIcon, { pages: NOTE }),
+  action('Home', 'Marks', 'note:link', 'Link (Ctrl+K)', LinkIcon, { pages: NOTE }),
+
+  action('Insert', 'Blocks', 'note:insert:table', 'Table', TableIcon, {
+    text: 'Table',
+    pages: NOTE,
+  }),
+  action('Insert', 'Blocks', 'note:insert:image', 'Picture from a file', ImageIcon, {
+    text: 'Picture',
+    pages: NOTE,
+  }),
+  action('Insert', 'Pages', 'note:insert:whiteboard', 'A whiteboard of the project', DiagramIcon, {
+    text: 'Whiteboard',
+    pages: NOTE,
+  }),
+  action('Insert', 'Pages', 'note:insert:pageLink', 'Link to a page ([[)', PageLinkIcon, {
+    text: 'Page link',
+    pages: NOTE,
+  }),
+  action('Insert', 'More', 'note:insert:code', 'Code block', CodeBlockIcon, { pages: NOTE }),
+  action('Insert', 'More', 'note:insert:math', 'Formula ($$)', FormulaIcon, { pages: NOTE }),
+  action('Insert', 'More', 'note:insert:callout', 'Callout', CalloutIcon, { pages: NOTE }),
+  action('Insert', 'More', 'note:insert:divider', 'Divider (---)', DividerIcon, { pages: NOTE }),
+  action('Insert', 'More', 'note:insert:date', 'Date (@today)', DateIcon, { pages: NOTE }),
+];
+
+// A line kind's button of a note's tool bar
+const noteLine = (value: NoteLine, label: string, icon: () => ReactElement): RibbonCommand => ({
+  id: `note-line-${value}`,
+  group: value.startsWith('h') || value === 'paragraph' ? 'Kinds' : 'Lists',
+  label,
+  icon,
+  action: `note:line:${value}`,
+  pages: NOTE,
+});
+
+/** A note's tool bar, in place of the whiteboard's tools: the kinds of its lines. */
+export const NOTE_TOOLS: readonly RibbonCommand[] = [
+  noteLine('paragraph', 'Text (Ctrl+Alt+0)', ParagraphIcon),
+  noteLine('h1', 'Heading 1 (Ctrl+Alt+1)', Heading1Icon),
+  noteLine('h2', 'Heading 2 (Ctrl+Alt+2)', Heading2Icon),
+  noteLine('h3', 'Heading 3 (Ctrl+Alt+3)', Heading3Icon),
+  noteLine('bullet', 'Bulleted list (- )', BulletsIcon),
+  noteLine('numbered', 'Numbered list (1. )', NumberedIcon),
+  noteLine('task', 'Task list ([] )', TaskIcon),
 ];
 
 /**
@@ -316,9 +431,13 @@ export function groupsOf(commands: readonly RibbonCommand[]): RibbonCommand[][] 
 /**
  * commandsOf
  *
- * Args:    tab: a fixed tab
- * Returns: its buttons in groups, in their order
+ * Args:    tab: a fixed tab; kind: the kind of the page shown (a whiteboard by default)
+ * Returns: its buttons for that kind of page, in groups, in their order
  */
-export function commandsOf(tab: RibbonTab): RibbonCommand[][] {
-  return groupsOf(RIBBON_COMMANDS.filter((command) => command.tab === tab));
+export function commandsOf(tab: RibbonTab, kind: PageKind = 'whiteboard'): RibbonCommand[][] {
+  return groupsOf(
+    RIBBON_COMMANDS.filter(
+      (command) => command.tab === tab && (command.pages ?? ['whiteboard']).includes(kind),
+    ),
+  );
 }

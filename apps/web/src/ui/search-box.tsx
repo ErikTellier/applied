@@ -91,13 +91,15 @@ export const SEARCH_WAIT_MS = 120;
 /**
  * Pick
  *
- * Usage:  a result picked: the page to open, and the brick to fly to and select, if one: its id
- * and its box.
+ * Usage:  a result picked: the page to open, the brick to fly to and select, if one (its id and
+ * its box), or in a note the words to select.
  */
 export interface Pick {
   page: number;
   brick?: number;
   box?: { x: number; y: number; width: number; height: number };
+  /** A note's result: the words to select in its text. */
+  words?: string;
 }
 
 // The line of a text that holds the words, else its first
@@ -264,6 +266,13 @@ export function SearchBox({
             brick: brick.id,
             box: { x: brick.x, y: brick.y, width: brick.width, height: brick.height },
           },
+        })),
+        // A note's line that holds the words (docs/specs/notes.md, item 7)
+        ...(found.notes ?? []).map((line) => ({
+          key: `n${String(line.page)}-${String(line.line)}`,
+          label: line.text,
+          detail: pageTitle(line.page),
+          pick: { page: line.page, words: words.trim() },
         })),
       ]
     : [];

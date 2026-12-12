@@ -48,8 +48,9 @@ export async function projectCommand(command: ProjectCommand, path?: string): Pr
 /**
  * Found
  *
- * Usage:  the body of GET /v1/search: the pages whose title holds the words, and the bricks whose
- * text does, each with its page and its box.
+ * Usage:  the body of GET /v1/search: the pages whose title holds the words, the bricks whose
+ * text does, each with its page and its box, and the notes whose text does, with the line that
+ * holds them (docs/specs/notes.md).
  */
 export interface Found {
   pages: { id: number; title: string }[];
@@ -62,6 +63,7 @@ export interface Found {
     height: number;
     page: number;
   }[];
+  notes?: { page: number; line: number; text: string }[];
 }
 
 /**

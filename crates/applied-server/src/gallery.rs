@@ -13,7 +13,7 @@ use crate::diagrams::{
 };
 use crate::images::{decode_picture, keep_picture};
 use crate::notebook::pages_for_cards;
-use crate::store::{BoardSummary, replace_bricks, write_title};
+use crate::store::{BoardSummary, replace_bricks, reserve_groups, write_title};
 
 /// The meta key holding the fingerprint of the gallery a board was seeded with.
 pub const GALLERY_KEY: &str = "gallery";
@@ -71,7 +71,8 @@ pub fn seed_gallery(
 
 // The notebook's own pages (diagrams.rs) in a section of their own, "Notes", after the diagrams:
 // the welcome page, which no card shows, made here, and the two pages its cards show (made under
-// the first page by pages_for_cards, no page holding their cards then) moved under it
+// the first page by pages_for_cards, no page holding their cards then) moved under it; then a
+// note (docs/specs/notes.md) showing what a note's text holds
 fn notes_section(connection: &Connection) -> Result<(), DbError> {
     connection.execute(
         "INSERT INTO section (name, colour, ord)
@@ -92,8 +93,55 @@ fn notes_section(connection: &Connection) -> Result<(), DbError> {
         )?;
     }
 
+    let Some(region) = reserve_groups(connection, 1)? else {
+        return Ok(());
+    };
+    let meeting: i64 = connection.query_row(
+        "SELECT id FROM page WHERE region = ?1",
+        [MEETING_INSIDE],
+        |row| row.get(0),
+    )?;
+    let body = LAB_NOTE.replace("{meeting}", &meeting.to_string());
+    connection.execute(
+        "INSERT INTO page (section, parent, ord, title, region, kind, body)
+           VALUES (?1, 0, 3, 'Lab notebook', ?2, 'note', ?3)",
+        (section, region, body),
+    )?;
+
     Ok(())
 }
+
+// The gallery's note: headings, a task list, a whiteboard's card ({meeting}, the meeting's page),
+// a table, a formula, a callout and code
+const LAB_NOTE: &str = "Notes beside the drawings: type `/` for blocks, `[[` to link a page.
+
+## To do
+- [x] Sketch the meeting room
+- [ ] Measure the bench, **twice**
+- [ ] Order the ==TIG== rods
+
+## The room
+![Meeting notes](page:{meeting})
+
+## Parts
+| Part | Size | Count |
+| --- | --- | --- |
+| Plate | 2 mm | 4 |
+| Rod | 1.6 mm | 20 |
+
+## Heat
+$$
+Q = m \\, c \\, \\Delta T
+$$
+
+> [!note]
+> Keep the plates flat while they cool.
+
+```python
+def heat(mass, c, delta):
+    return mass * c * delta
+```
+";
 
 /// forget_gallery
 ///

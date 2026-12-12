@@ -9,7 +9,7 @@
 import { useState, type DragEvent, type KeyboardEvent, type ReactElement } from 'react';
 import { BRICK_COLORS } from '@applied/contracts/brick';
 import { DEFAULT_PAGE_TITLE, MAX_TITLE_LENGTH } from '@applied/contracts/title';
-import type { Notebook, NotebookOrder } from '../api/notebook.js';
+import type { Notebook, NotebookOrder, PageKind } from '../api/notebook.js';
 import {
   movePage,
   moveSection,
@@ -18,7 +18,7 @@ import {
   MAX_PAGE_DEPTH,
 } from '../board/notebook.js';
 import { ColumnEdge, useListWidths } from './column-edge.js';
-import { MoreIcon } from './icons.js';
+import { ChevronIcon, MoreIcon, NoteKindIcon } from './icons.js';
 
 /** How far a page is indented a level, in pixels. */
 export const PAGE_INDENT_PX = 18;
@@ -57,7 +57,7 @@ export function cssColour(colour: number): string {
 export interface NotebookHandlers {
   openPage: (id: number) => void;
   addSection: () => void;
-  addPage: (section: number, parent?: number) => void;
+  addPage: (section: number, parent?: number, kind?: PageKind) => void;
   renameSection: (id: number, name: string) => void;
   recolourSection: (id: number, colour: number) => void;
   deleteSection: (id: number) => void;
@@ -103,6 +103,8 @@ export function NotebookLists({
   const current = notebook.pages.find((candidate) => candidate.id === page);
   const [renaming, setRenaming] = useState<{ kind: 'section' | 'page'; id: number }>();
   const [menu, setMenu] = useState<OpenMenu>();
+  // Add page's ▾: where its menu of kinds opens (docs/specs/notes.md)
+  const [kindMenu, setKindMenu] = useState<{ x: number; y: number }>();
   const [dragged, setDragged] = useState<Dragged>();
   const [dropAt, setDropAt] = useState<DropAt>();
   const [widths, resize] = useListWidths();
@@ -321,6 +323,7 @@ export function NotebookLists({
                 rest.findIndex((other) => other.page.id === entry.id),
               )}
               title={entry.title}
+              note={entry.kind === 'note'}
               depth={depth}
               current={entry.id === page}
               dragging={moving.has(entry.id)}
@@ -354,16 +357,57 @@ export function NotebookLists({
           ))}
           {marker('page', rest.length)}
         </ul>
-        <button
-          type="button"
-          className="notebook-add"
-          onClick={() => {
-            on.addPage(shown);
+        {/* Add page makes a page of the kind shown; its ▾ asks which (docs/specs/notes.md) */}
+        <div className="notebook-add-row">
+          <button
+            type="button"
+            className="notebook-add"
+            onClick={() => {
+              on.addPage(shown);
+            }}
+          >
+            + Add page
+          </button>
+          <button
+            type="button"
+            className="notebook-add notebook-add-kind"
+            aria-label="Add a page of a kind"
+            title="Add a whiteboard or a note"
+            aria-haspopup="menu"
+            onClick={(event) => {
+              const box = event.currentTarget.getBoundingClientRect();
+              setKindMenu({ x: box.left, y: box.top - 80 });
+            }}
+          >
+            <ChevronIcon up />
+          </button>
+        </div>
+      </div>
+      {kindMenu && (
+        <ListMenu
+          x={kindMenu.x}
+          y={kindMenu.y}
+          label="Add a page"
+          onClose={() => {
+            setKindMenu(undefined);
           }}
         >
-          + Add page
-        </button>
-      </div>
+          <MenuItem
+            label="Whiteboard"
+            onPick={() => {
+              setKindMenu(undefined);
+              on.addPage(shown, undefined, 'whiteboard');
+            }}
+          />
+          <MenuItem
+            label="Note"
+            onPick={() => {
+              setKindMenu(undefined);
+              on.addPage(shown, undefined, 'note');
+            }}
+          />
+        </ListMenu>
+      )}
       {menu && menuSection && (
         <ListMenu
           x={menu.x}
@@ -520,10 +564,11 @@ function SectionRow({
 
 function PageRow({
   title,
+  note,
   depth,
   dragging,
   ...row
-}: RowProps & { title: string; depth: number; dragging: boolean }): ReactElement {
+}: RowProps & { title: string; note: boolean; depth: number; dragging: boolean }): ReactElement {
   const shown = title === '' ? DEFAULT_PAGE_TITLE : title;
 
   return (
@@ -543,6 +588,12 @@ function PageRow({
           row.onMenu(event.clientX, event.clientY);
         }}
       >
+        {/* A note's small grey mark: the lists say which pages are text */}
+        {note && (
+          <span className="notebook-kind" aria-hidden="true">
+            <NoteKindIcon />
+          </span>
+        )}
         {row.renaming ? (
           <RenameField value={title} label="Page title" onDone={row.onRename} />
         ) : (

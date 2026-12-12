@@ -565,3 +565,121 @@ export const AlignEndIcon = (): ReactElement => (
     <rect x="3" y="9" width="8" height="3" rx="0.8" />
   </Icon>
 );
+
+// A note among the pages (docs/specs/notes.md): a sheet with lines of text
+export const NoteKindIcon = (): ReactElement => (
+  <Icon size={14} view={16} width={1.3}>
+    <path d="M4 2h6l3 3v9H4z" />
+    <path d="M6.5 7.5h4M6.5 10h4M6.5 12.5h2.5" />
+  </Icon>
+);
+
+// A note's commands (docs/specs/notes.md, item 5): line kinds, marks and blocks
+export const ParagraphIcon = (): ReactElement => (
+  <Icon>
+    <path d="M11 4v12M14 4v12M15.5 4H9a3.5 3.5 0 0 0 0 7h2" />
+  </Icon>
+);
+
+export const Heading1Icon = (): ReactElement => (
+  <Icon>
+    <path d="M3.5 5v10M10 5v10M3.5 10H10M14 8.5l2-1.5v8" />
+  </Icon>
+);
+
+export const Heading2Icon = (): ReactElement => (
+  <Icon>
+    <path d="M3 5v10M9 5v10M3 10h6M12.5 9a2 2 0 0 1 4 .3c0 1.7-4 3.2-4 5.7h4" />
+  </Icon>
+);
+
+export const Heading3Icon = (): ReactElement => (
+  <Icon>
+    <path d="M3 5v10M9 5v10M3 10h6M12.5 8h4l-2.2 2.6a2.2 2.2 0 1 1-1.9 3.5" />
+  </Icon>
+);
+
+export const NumberedIcon = (): ReactElement => (
+  <Icon>
+    <path d="M8 5.5h9M8 10h9M8 14.5h9M3.5 4.5l1-.5v3M3 11.3a1 1 0 0 1 2 .2c0 .8-2 1.4-2 2.5h2" />
+  </Icon>
+);
+
+export const TaskIcon = (): ReactElement => (
+  <Icon>
+    <rect x="3" y="3.5" width="5" height="5" rx="1" />
+    <path d="M4.2 6l1 1 1.7-2M11 6h6M3 11.5h5v5H3zM11 14h6" />
+  </Icon>
+);
+
+export const StrikeIcon = (): ReactElement => (
+  <Icon>
+    <path d="M3 10h14M13.5 6.5c-.4-1.4-1.8-2.5-3.5-2.5-2 0-3.5 1.1-3.5 2.6 0 1.1.8 1.9 2 2.4M7 13.5c.4 1.5 1.8 2.5 3.5 2.5 2 0 3.5-1.2 3.5-2.8" />
+  </Icon>
+);
+
+export const HighlightIcon = (): ReactElement => (
+  <Icon>
+    <path d="M12.5 3.5l4 4-7 7H5.5v-4zM3 17h14" />
+  </Icon>
+);
+
+export const InlineCodeIcon = (): ReactElement => (
+  <Icon>
+    <path d="M7.5 6l-4 4 4 4M12.5 6l4 4-4 4" />
+  </Icon>
+);
+
+export const LinkIcon = (): ReactElement => (
+  <Icon>
+    <path d="M8.5 11.5a3.5 3.5 0 0 0 5 0l2.5-2.5a3.5 3.5 0 0 0-5-5l-1 1M11.5 8.5a3.5 3.5 0 0 0-5 0L4 11a3.5 3.5 0 0 0 5 5l1-1" />
+  </Icon>
+);
+
+export const TableIcon = (): ReactElement => (
+  <Icon>
+    <rect x="3" y="4" width="14" height="12" rx="1.5" />
+    <path d="M3 8h14M3 12h14M8 4v12M12.5 4v12" />
+  </Icon>
+);
+
+export const CodeBlockIcon = (): ReactElement => (
+  <Icon>
+    <rect x="2.5" y="3.5" width="15" height="13" rx="2" />
+    <path d="M8 8l-2 2 2 2M12 8l2 2-2 2" />
+  </Icon>
+);
+
+export const FormulaIcon = (): ReactElement => (
+  <Icon>
+    <path d="M15 4H6l5 6-5 6h9" />
+  </Icon>
+);
+
+export const CalloutIcon = (): ReactElement => (
+  <Icon>
+    <rect x="2.5" y="4" width="15" height="12" rx="2" />
+    <path d="M6 7.5v5M9 8.5h5.5M9 11.5h4" />
+  </Icon>
+);
+
+export const DividerIcon = (): ReactElement => (
+  <Icon>
+    <path d="M3 10h14M5 5.5h10M5 14.5h10" strokeOpacity={0.4} />
+    <path d="M3 10h14" />
+  </Icon>
+);
+
+export const DateIcon = (): ReactElement => (
+  <Icon>
+    <rect x="3" y="4.5" width="14" height="12" rx="2" />
+    <path d="M3 8.5h14M7 3v3M13 3v3" />
+  </Icon>
+);
+
+export const PageLinkIcon = (): ReactElement => (
+  <Icon>
+    <path d="M5 2.5h6l3.5 3.5v4M5 2.5v15h4" />
+    <path d="M12 15.5a2 2 0 0 0 2.8 0l1.4-1.4a2 2 0 0 0-2.8-2.8M14 13.5" />
+  </Icon>
+);

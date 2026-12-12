@@ -58,10 +58,15 @@ struct PageRow {
     kind: String,
     region: i64,
     view: Option<(f64, f64, f64)>,
+    // A note's first characters, for its cards (docs/specs/notes.md); empty for a whiteboard
+    excerpt: String,
 }
 
-const PAGE_COLUMNS: &str =
-    "id, section, parent, ord, title, created, kind, region, view_x, view_y, view_zoom";
+/// The kinds a page may be (docs/specs/notes.md).
+pub const PAGE_KINDS: [&str; 2] = ["whiteboard", "note"];
+
+// A note's first characters, EXCERPT_LENGTH of them, read with the page for its cards
+const PAGE_COLUMNS: &str = "id, section, parent, ord, title, created, kind, region, view_x, view_y, view_zoom, substr(body, 1, 300)";
 
 fn page_row(row: &Row) -> rusqlite::Result<PageRow> {
     let view = match (
@@ -83,6 +88,7 @@ fn page_row(row: &Row) -> rusqlite::Result<PageRow> {
         kind: row.get(6)?,
         region: row.get(7)?,
         view,
+        excerpt: row.get(11)?,
     })
 }
 
@@ -97,6 +103,7 @@ fn page_json(page: &PageRow) -> Value {
         "kind": page.kind,
         "region": page.region,
         "view": page.view.map_or(Value::Null, |(x, y, zoom)| json!({ "x": json_number(x), "y": json_number(y), "zoom": json_number(zoom) })),
+        "excerpt": page.excerpt,
     })
 }
 
@@ -282,7 +289,42 @@ fn section_json(connection: &Connection, id: i64) -> Result<Option<Value>, DbErr
         .optional()?)
 }
 
-// A page given back (undo of a delete): its row as the description carried it
+// A page's kind as a body gives it: one of PAGE_KINDS, a whiteboard when it names none
+fn kind_field(body: &Value) -> Result<&'static str, Refused> {
+    match body.get("kind") {
+        None | Some(Value::Null) => Ok(PAGE_KINDS[0]),
+        Some(kind) => PAGE_KINDS
+            .iter()
+            .find(|candidate| kind.as_str() == Some(**candidate))
+            .copied()
+            .ok_or_else(|| Refused {
+                status: 400,
+                message: "kind: not \"whiteboard\" nor \"note\"".into(),
+            }),
+    }
+}
+
+// A page's description as a delete answers it, for its undo: its cards made plain, and a note's
+// text, so the page given back loses nothing
+fn deleted_json(connection: &Connection, page: &PageRow, cards: &[i64]) -> Result<Value, DbError> {
+    let body: String = connection
+        .query_row("SELECT body FROM page WHERE id = ?1", [page.id], |row| {
+            row.get(0)
+        })
+        .optional()?
+        .unwrap_or_default();
+    let mut value = page_json(page);
+
+    if let Some(fields) = value.as_object_mut() {
+        fields.insert("cards".into(), json!(cards));
+        fields.insert("body".into(), json!(body));
+    }
+
+    Ok(value)
+}
+
+// A page given back (undo of a delete): its row as the description carried it, a note with its
+// text
 fn restore_page(connection: &Connection, page: &Value, section: i64) -> Outcome<i64> {
     let id = match integer_field(page, "id", 1, i64::MAX) {
         Ok(Some(id)) => id,
@@ -298,6 +340,11 @@ fn restore_page(connection: &Connection, page: &Value, section: i64) -> Outcome<
         Ok(title) => title.unwrap_or_default(),
         Err(refusal) => return Ok(Err(refusal)),
     };
+    let kind = match kind_field(page) {
+        Ok(kind) => kind,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let body = page.get("body").and_then(Value::as_str).unwrap_or("");
     let taken: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM page WHERE id = ?1 OR region = ?2)",
         params![id, region],
@@ -315,8 +362,8 @@ fn restore_page(connection: &Connection, page: &Value, section: i64) -> Outcome<
     )?;
     let view = page.get("view").filter(|view| view.is_object());
     connection.execute(
-        "INSERT INTO page (id, section, parent, ord, title, created, kind, region, view_x, view_y, view_zoom)
-         VALUES (?1, ?2, ?3, ?4, ?5, coalesce(?6, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), 'whiteboard', ?7, ?8, ?9, ?10)",
+        "INSERT INTO page (id, section, parent, ord, title, created, kind, region, view_x, view_y, view_zoom, body)
+         VALUES (?1, ?2, ?3, ?4, ?5, coalesce(?6, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ?11, ?7, ?8, ?9, ?10, ?12)",
         params![
             id,
             section,
@@ -328,6 +375,8 @@ fn restore_page(connection: &Connection, page: &Value, section: i64) -> Outcome<
             view.and_then(|view| view.get("x")).and_then(Value::as_f64),
             view.and_then(|view| view.get("y")).and_then(Value::as_f64),
             view.and_then(|view| view.get("zoom")).and_then(Value::as_f64).filter(|zoom| *zoom > 0.0),
+            kind,
+            body,
         ],
     )?;
 
@@ -456,13 +505,7 @@ pub fn delete_section(connection: &Connection, id: i64) -> Outcome {
 
     for page in read_pages(&transaction, "section = ?1", id)? {
         let cards = unbind_cards(&transaction, page.region)?;
-        let mut value = page_json(&page);
-
-        if let Some(fields) = value.as_object_mut() {
-            fields.insert("cards".into(), json!(cards));
-        }
-
-        pages.push(value);
+        pages.push(deleted_json(&transaction, &page, &cards)?);
     }
 
     transaction.execute("DELETE FROM page WHERE section = ?1", [id])?;
@@ -525,7 +568,8 @@ fn depth_of(pages: &[PageRow], id: i64) -> usize {
 
 /// create_page
 ///
-/// Args:    connection; body: `{ section, title?, parent? }` for a new page, at the end of its
+/// Args:    connection; body: `{ section, title?, parent?, kind? }` for a new page (a whiteboard
+///          unless kind says "note"), at the end of its
 ///          section or, with a parent, after the parent's last subpage; or a page given back whole,
 ///          `{ id, region, section, ... }` (undo of a delete), at the section's end
 /// Returns: the page as the description carries it, a new one with a region of its own taken
@@ -557,6 +601,10 @@ pub fn create_page(connection: &Connection, body: &Value) -> Outcome {
             Ok(parent) => parent.unwrap_or(0),
             Err(refusal) => return Ok(Err(refusal)),
         };
+        let kind = match kind_field(body) {
+            Ok(kind) => kind,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
         let pages = read_pages(&transaction, "section = ?1", section)?;
         let mut order: Vec<i64> = pages.iter().map(|page| page.id).collect();
         // After the parent and its subpages, or at the end
@@ -583,8 +631,8 @@ pub fn create_page(connection: &Connection, body: &Value) -> Outcome {
             return refused(409, "No region left for a page.");
         };
         transaction.execute(
-            "INSERT INTO page (section, parent, ord, title, region) VALUES (?1, ?2, 0, ?3, ?4)",
-            params![section, parent, title, region],
+            "INSERT INTO page (section, parent, ord, title, region, kind) VALUES (?1, ?2, 0, ?3, ?4, ?5)",
+            params![section, parent, title, region, kind],
         )?;
         let id = transaction.last_insert_rowid();
         order.insert(at, id);
@@ -700,6 +748,8 @@ pub fn delete_page(connection: &Connection, id: i64) -> Outcome {
     }
 
     let transaction = connection.unchecked_transaction()?;
+    // Read before the row goes: a note's text is in it
+    let mut value = deleted_json(&transaction, &page, &[])?;
     let children: Vec<i64> = transaction
         .prepare("SELECT id FROM page WHERE parent = ?1 ORDER BY ord")?
         .query_map([id], |row| row.get(0))?
@@ -717,7 +767,6 @@ pub fn delete_page(connection: &Connection, id: i64) -> Outcome {
     write_section_order(&transaction, &order)?;
     bump(&transaction)?;
     transaction.commit()?;
-    let mut value = page_json(&page);
 
     if let Some(fields) = value.as_object_mut() {
         fields.insert("children".into(), json!(children));
