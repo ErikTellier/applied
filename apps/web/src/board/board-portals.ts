@@ -60,8 +60,8 @@ const EXCERPT_HEIGHT = 7 * 17;
  *
  * Args:    markdown: a note's first characters
  * Returns: them as plain text for its card: the Markdown's marks (headings, lists, quotes,
- *          emphasis, code, links' addresses) taken away, blank lines, tables' rows and blocks'
- *          fences dropped, cut to EXCERPT_CHARACTERS
+ *          callouts' types, emphasis, code, links' addresses) taken away, blank lines, tables'
+ *          rows and blocks' fences dropped, cut to EXCERPT_CHARACTERS
  */
 export function plainExcerpt(markdown: string): string {
   const lines = markdown
@@ -69,6 +69,7 @@ export function plainExcerpt(markdown: string): string {
     .map((line) =>
       line
         .replace(/^\s*(#{1,6}\s+|>\s?|[-*+]\s+\[[ xX]\]\s+|[-*+]\s+|\d+\.\s+)/, '')
+        .replace(/^\[!\w+\][+-]?\s*/, '')
         .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
         .replace(/(\*\*|__|==|~~|\*|_|`)/g, '')
         .trim(),

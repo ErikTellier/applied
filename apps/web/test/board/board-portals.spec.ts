@@ -12,6 +12,12 @@ describe('plainExcerpt', () => {
     ).toBe('First law\nEnergy is kept, never made.\nRead ch. 2\ndU = dQ - dW\nSee the course');
   });
 
+  it("drops a callout's type, keeps its title", () => {
+    expect(plainExcerpt('> [!TIP]\n> Tack the corners\n> [!WARNING]- Fumes')).toBe(
+      'Tack the corners\nFumes',
+    );
+  });
+
   it('cuts a long text short with an ellipsis', () => {
     const cut = plainExcerpt('word '.repeat(100));
 

@@ -93,54 +93,147 @@ fn notes_section(connection: &Connection) -> Result<(), DbError> {
         )?;
     }
 
-    let Some(region) = reserve_groups(connection, 1)? else {
+    // The notes: the notebook showing every block a note holds, and a short one under it, whose
+    // card the notebook shows
+    let Some(lab_region) = reserve_groups(connection, 2)? else {
         return Ok(());
     };
-    let meeting: i64 = connection.query_row(
-        "SELECT id FROM page WHERE region = ?1",
-        [MEETING_INSIDE],
-        |row| row.get(0),
+    let page_of = |region: u32| -> Result<i64, DbError> {
+        Ok(
+            connection.query_row("SELECT id FROM page WHERE region = ?1", [region], |row| {
+                row.get(0)
+            })?,
+        )
+    };
+    let (meeting, sketch) = (page_of(MEETING_INSIDE)?, page_of(SKETCH_INSIDE)?);
+    connection.execute(
+        "INSERT INTO page (section, parent, ord, title, region, kind)
+           VALUES (?1, 0, 3, 'Lab notebook', ?2, 'note')",
+        (section, lab_region),
     )?;
-    let body = LAB_NOTE.replace("{meeting}", &meeting.to_string());
+    let lab = connection.last_insert_rowid();
     connection.execute(
         "INSERT INTO page (section, parent, ord, title, region, kind, body)
-           VALUES (?1, 0, 3, 'Lab notebook', ?2, 'note', ?3)",
-        (section, region, body),
+           VALUES (?1, ?2, 4, 'Reading notes', ?3, 'note', ?4)",
+        (section, lab, lab_region + 1, READING_NOTE),
     )?;
+    let reading = connection.last_insert_rowid();
+    // The gallery's mock-up, the picture its review diagram shows
+    let picture: String = connection
+        .query_row(
+            "SELECT hash FROM image WHERE name = 'home-page-v3.png'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or_default();
+    let body = LAB_NOTE
+        .replace("{meeting}", &meeting.to_string())
+        .replace("{sketch}", &sketch.to_string())
+        .replace("{reading}", &reading.to_string())
+        .replace("{picture}", &picture);
+    connection.execute("UPDATE page SET body = ?1 WHERE id = ?2", (body, lab))?;
 
     Ok(())
 }
 
-// The gallery's note: headings, a task list, a whiteboard's card ({meeting}, the meeting's page),
-// a table, a formula, a callout and code
-const LAB_NOTE: &str = "Notes beside the drawings: type `/` for blocks, `[[` to link a page.
+// The gallery's notebook: every kind of block a note draws, in a workshop's words. {meeting},
+// {sketch} and {reading} are pages' ids, {picture} a picture's hash, filled in by notes_section
+const LAB_NOTE: &str = r#"Notes beside the drawings, for **the new welding bench**. Type `/` for a block, `[[` to link a page, `@` for a date and `:` for an emoji. Started @2026-12-12, reviewed with the team in [the kick-off](page:{meeting}) 🚀
+
+## Goals
+1. A bench that holds a **2 m** frame flat while it cools
+2. Parts ordered *before* the holidays
+   - plates and rods from the usual supplier
+   - ~~a new torch~~ the old one is fine
+3. Every weld logged, ==its current and its time==
 
 ## To do
-- [x] Sketch the meeting room
-- [ ] Measure the bench, **twice**
-- [ ] Order the ==TIG== rods
+- [x] Sketch the room — see [the sketchbook](page:{sketch})
+- [x] Measure the floor, **twice**
+- [ ] Order the TIG rods @2026-12-16
+- [ ] Book the crane for the delivery @2026-12-22
+- [ ] Read [the welding guide](https://en.wikipedia.org/wiki/Gas_tungsten_arc_welding)
+
+---
 
 ## The room
+The layout agreed at the kick-off, as a card: click it to open the whiteboard.
+
 ![Meeting notes](page:{meeting})
 
+## The mock-up
+![home-page-v3.png|520](/v1/images/{picture}/original "The bench's control screen, version 3")
+
 ## Parts
-| Part | Size | Count |
-| --- | --- | --- |
-| Plate | 2 mm | 4 |
-| Rod | 1.6 mm | 20 |
+| Part | Size | Count | Price |
+| :--- | :---: | ---: | ---: |
+| Plate | 2 mm | 4 | 120 € |
+| Rod `ER70S-2` | 1.6 mm | 20 | 36 € |
+| **Total** | | | **156 €** |
 
 ## Heat
+A plate of mass $m$ heated by $\Delta T$ takes $Q = m \, c \, \Delta T$. For steel, $c \approx 490 \ \mathrm{J\,kg^{-1}\,K^{-1}}$:
+
 $$
-Q = m \\, c \\, \\Delta T
+Q = 4 \times 7.85 \times 490 \times 300 \approx 4.6 \ \mathrm{MJ}
 $$
 
-> [!note]
-> Keep the plates flat while they cool.
+## Callouts
+> [!NOTE] Keep it flat
+> Clamp the plates every 30 cm while they cool.
+
+> [!TIP]
+> Tack the corners first, then weld from the middle out.
+
+> [!IMPORTANT]
+> The bench is earthed before the first weld.
+
+> [!WARNING] Fumes
+> Open the roller door, or run the extractor.
+
+> [!CAUTION]
+> Never weld near the solvent shelf.
+
+> [!TIP]- The settings, folded
+> 90 A for 2 mm, 110 A for 3 mm, the gas at 8 L/min.
+
+> [!TOGGLE]+ Why TIG and not MIG
+> Thin plates, clean welds, and no spatter to grind away.
+
+> The best weld is the one you do not have to grind.
+> — the workshop's saying
+
+## Code
+The current for a plate, as the log computes it:
 
 ```python
-def heat(mass, c, delta):
-    return mass * c * delta
+def current(thickness_mm: float) -> int:
+    """About 40 A a millimetre, at least 50 A."""
+    return max(50, round(40 * thickness_mm))
 ```
+
+```sql
+SELECT day, sum(minutes) AS welded
+FROM weld_log
+GROUP BY day
+ORDER BY day;
+```
+
+## Reading
+![Reading notes](page:{reading})
+"#;
+
+// The short note under the notebook, its card drawn in the notebook
+const READING_NOTE: &str = "Notes from the welding guide.
+
+## Gases
+- **Argon** for steel and aluminium
+- Argon and helium for thick aluminium
+
+## To remember
+> [!TIP]
+> A tungsten ground to a point for steel, rounded for aluminium.
 ";
 
 /// forget_gallery

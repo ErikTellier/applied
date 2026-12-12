@@ -17,6 +17,7 @@ import {
 } from 'react';
 import { readNote, writeNote, type NotebookPage, type NoteText } from '../api/notebook.js';
 import type { SaveState } from '../board/shell-store.js';
+import { plainExcerpt } from '../board/board-portals.js';
 import { originalUrl, uploadImage } from '../board/images.js';
 import type { NoteCommands } from '../notes/MarkdownEditor.js';
 import { PageHeader } from './page-header.js';
@@ -307,7 +308,8 @@ export function NotePage({
                   title: shown.title,
                   kind: shown.kind,
                   ...(thumb === undefined ? {} : { thumb }),
-                  ...(shown.excerpt === undefined ? {} : { excerpt: shown.excerpt }),
+                  // A note's first lines as plain text, as its card on a whiteboard shows them
+                  ...(shown.excerpt === undefined ? {} : { excerpt: plainExcerpt(shown.excerpt) }),
                 };
               }}
               onOpenPage={(target) => {
