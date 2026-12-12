@@ -404,12 +404,17 @@ pub fn anchor_on(look_box: LookBox, look: u16, side: u8, at: f64) -> LookPoint {
 
 // The polygon shrunk by `by`: each edge moved in by that much, the convex region they bound cut
 // out of the polygon itself, one half-plane at a time. The vertex count is kept, as the page's
-// shader needs it: the clipped polygon's vertices, the last repeated when an edge vanished.
+// shader needs it: the clipped polygon's distinct vertices, the last repeated when an edge
+// vanished. A radius at the inradius (a pill's) leaves a region of no width, a segment whose
+// points lie on the next lines to the last bit: a point within ON_LINE_SHARE of the polygon's
+// extent of a line is kept as it is, and points that close to the one before are one, so rounding
+// never drops or doubles an end.
 fn shrunk(vertices: &[LookPoint], centre: LookPoint, by: f64) -> Vec<LookPoint> {
     if by <= 0.0 {
         return vertices.to_vec();
     }
 
+    let near = ON_LINE_SHARE * extent(vertices);
     let mut region = vertices.to_vec();
 
     for i in 0..vertices.len() {
@@ -423,10 +428,12 @@ fn shrunk(vertices: &[LookPoint], centre: LookPoint, by: f64) -> Vec<LookPoint> 
 
         let normal = inward_normal(a, b, centre);
         let offset = normal.x * a.x + normal.y * a.y + by;
-        region = clip(&region, normal, offset);
+        region = clip(&region, normal, offset, near);
     }
 
-    // Held to a point at the centre when nothing is left (a radius at the inradius exactly)
+    region = distinct(&region, near);
+
+    // Held to a point at the centre when nothing is left
     if region.is_empty() {
         region = vec![centre];
     }
@@ -440,8 +447,12 @@ fn shrunk(vertices: &[LookPoint], centre: LookPoint, by: f64) -> Vec<LookPoint> 
     region
 }
 
-// The part of a convex polygon where normal · p >= offset (Sutherland–Hodgman, one plane)
-fn clip(polygon: &[LookPoint], normal: LookPoint, offset: f64) -> Vec<LookPoint> {
+// How close to a line, as a share of the polygon's extent, a point is taken to be on it
+const ON_LINE_SHARE: f64 = 1e-9;
+
+// The part of a convex polygon where normal · p >= offset - near (Sutherland–Hodgman, one plane):
+// a point that near the line is kept as it is rather than cut
+fn clip(polygon: &[LookPoint], normal: LookPoint, offset: f64, near: f64) -> Vec<LookPoint> {
     let mut kept = Vec::with_capacity(polygon.len() + 1);
     let side = |p: LookPoint| normal.x * p.x + normal.y * p.y - offset;
 
@@ -451,17 +462,36 @@ fn clip(polygon: &[LookPoint], normal: LookPoint, offset: f64) -> Vec<LookPoint>
         let da = side(a);
         let db = side(b);
 
-        if da >= 0.0 {
+        if da >= -near {
             kept.push(a);
         }
 
-        if (da >= 0.0) != (db >= 0.0) {
-            let t = da / (da - db);
+        // Cut where the edge crosses the line itself, between a point kept and one left out
+        if (da >= -near) != (db >= -near) {
+            let t = (da / (da - db)).clamp(0.0, 1.0);
             kept.push(LookPoint {
                 x: a.x + (b.x - a.x) * t,
                 y: a.y + (b.y - a.y) * t,
             });
         }
+    }
+
+    kept
+}
+
+// The polygon without the points within `near` of the one before (the last against the first too)
+fn distinct(polygon: &[LookPoint], near: f64) -> Vec<LookPoint> {
+    let apart = |p: LookPoint, q: LookPoint| (p.x - q.x).abs().max((p.y - q.y).abs()) > near;
+    let mut kept: Vec<LookPoint> = Vec::with_capacity(polygon.len());
+
+    for &p in polygon {
+        if kept.last().is_none_or(|&last| apart(p, last)) {
+            kept.push(p);
+        }
+    }
+
+    while kept.len() > 1 && !apart(kept[0], kept[kept.len() - 1]) {
+        kept.pop();
     }
 
     kept
@@ -645,6 +675,36 @@ mod tests {
         assert_eq!(opacity_of(look(0, 0, 0, 2)), 0.5);
         assert_eq!(min_side_of(SHAPE_ELLIPSE), Some(MIN_SHAPE_SIDE));
         assert_eq!(min_side_of(SHAPE_DIAMOND), None);
+    }
+
+    #[test]
+    fn keeps_both_ends_of_a_pills_segment_whatever_its_width_and_slant() {
+        // The radius at the inradius shrinks the polygon to a segment, whose ends rounding once lost
+        for width in 60..=400 {
+            let pill_box = LookBox {
+                x: -150.5,
+                y: -60.0,
+                width: f64::from(width),
+                height: 56.0,
+            };
+            let ends: Vec<f64> = outline(pill_box, look(CORNERS_PILL, 0, 0, 0))
+                .inner
+                .iter()
+                .map(|p| p.x)
+                .collect();
+            let left = ends.iter().copied().fold(f64::INFINITY, f64::min);
+            let right = ends.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            assert!((left - (-150.5 + 28.0)).abs() < 1e-9, "{width}: {left}");
+            assert!((right - (-150.5 + f64::from(width) - 28.0)).abs() < 1e-9);
+
+            // Slanted, its centre is still a radius deep inside it
+            for slant in 1..=4 {
+                let slanted = look(CORNERS_PILL, slant, 0, 0);
+                let radius = outline(pill_box, slanted).radius;
+                let centre = at(-150.5 + f64::from(width) / 2.0, -32.0);
+                assert!((look_distance(pill_box, slanted, centre) + radius).abs() < 1e-6);
+            }
+        }
     }
 
     #[test]

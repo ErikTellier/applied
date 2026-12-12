@@ -166,11 +166,17 @@ mechanisms), with the choices of the open questions as proposed.
 
 ## As built
 
-- **The look** is `board.look.ts` and `look.rs`. The shared fixtures `looks.json` hold 17 cases
+- **The look** is `board.look.ts` and `look.rs`. The shared fixtures `looks.json` hold 22 cases
   (outline, distances, anchors), matched within 1e-9: Rust's `hypot` and V8's differ in the last
   bit. A polygon whose area is under a billionth of its extent squared has no inside. Rounding
   left a slanted pill at its inradius a segment a few bits wide, which held points far along its
   line.
+- **A polygon shrunk to a segment** (a radius at the inradius, as a pill's) has its points on the
+  next edges' lines, and rounding put them a bit either side: the clip dropped an end, and the
+  page drew a 200 × 56 pill 70 units short, the float64 outline a long slanted pill as a dot. The
+  clip keeps a point within a share of the extent of a line as it is (a billionth in float64,
+  1e-4 in the shader's float32), then drops the points that close to the one before, so the
+  vertex count is held without losing an end.
 - **The shader** works the outline out in the vertex shader, for the bricks with one only. It
   builds the polygon, its inradius and its radius, clips the polygon moved in by the radius, and
   hands six vertices to the fragment shader. The fragment shader takes the distance to that

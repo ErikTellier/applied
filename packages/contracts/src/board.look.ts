@@ -346,12 +346,16 @@ export function anchorOn(box: LookBox, look: number, side: number, at: number): 
 
 // The polygon shrunk by `by`: each edge moved in by that much, the convex region they bound cut
 // out of the polygon itself, one half-plane at a time. The vertex count is kept for the shader:
-// the clipped polygon's vertices, the last repeated when an edge vanished.
+// the clipped polygon's distinct vertices, the last repeated when an edge vanished. A radius at the
+// inradius (a pill's) leaves a region of no width, a segment whose points lie on the next lines
+// to the last bit: a point within ON_LINE_SHARE of the polygon's extent of a line is kept as it
+// is, and points that close to the one before are one, so rounding never drops or doubles an end.
 function shrunk(vertices: readonly LookPoint[], centre: LookPoint, by: number): LookPoint[] {
   if (by <= 0) {
     return vertices.map((v) => ({ ...v }));
   }
 
+  const near = ON_LINE_SHARE * extent(vertices);
   let region = vertices.map((v) => ({ ...v }));
 
   vertices.forEach((a, i) => {
@@ -364,10 +368,12 @@ function shrunk(vertices: readonly LookPoint[], centre: LookPoint, by: number): 
 
     const normal = inwardNormal(a, b, centre);
     const offset = normal.x * a.x + normal.y * a.y + by;
-    region = clip(region, normal, offset);
+    region = clip(region, normal, offset, near);
   });
 
-  // Held to a point at the centre when nothing is left (a radius at the inradius exactly)
+  region = distinct(region, near);
+
+  // Held to a point at the centre when nothing is left
   if (region.length === 0) {
     region = [{ ...centre }];
   }
@@ -379,8 +385,17 @@ function shrunk(vertices: readonly LookPoint[], centre: LookPoint, by: number): 
   return region.slice(0, vertices.length);
 }
 
-// The part of a convex polygon where normal · p >= offset (Sutherland–Hodgman, one plane)
-function clip(polygon: readonly LookPoint[], normal: LookPoint, offset: number): LookPoint[] {
+// How close to a line, as a share of the polygon's extent, a point is taken to be on it
+const ON_LINE_SHARE = 1e-9;
+
+// The part of a convex polygon where normal · p >= offset - near (Sutherland–Hodgman, one plane):
+// a point that near the line is kept as it is rather than cut
+function clip(
+  polygon: readonly LookPoint[],
+  normal: LookPoint,
+  offset: number,
+  near: number,
+): LookPoint[] {
   const kept: LookPoint[] = [];
   const side = (p: LookPoint): number => normal.x * p.x + normal.y * p.y - offset;
 
@@ -389,15 +404,42 @@ function clip(polygon: readonly LookPoint[], normal: LookPoint, offset: number):
     const da = side(a);
     const db = side(b);
 
-    if (da >= 0) {
+    if (da >= -near) {
       kept.push(a);
     }
 
-    if (da >= 0 !== db >= 0) {
-      const t = da / (da - db);
+    // Cut where the edge crosses the line itself, between a point kept and one left out
+    if (da >= -near !== db >= -near) {
+      const t = Math.min(1, Math.max(0, da / (da - db)));
       kept.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
     }
   });
+
+  return kept;
+}
+
+// The polygon without the points within `near` of the one before (the last against the first too)
+function distinct(polygon: readonly LookPoint[], near: number): LookPoint[] {
+  const kept: LookPoint[] = [];
+
+  for (const p of polygon) {
+    const last = kept[kept.length - 1];
+
+    if (last === undefined || Math.max(Math.abs(p.x - last.x), Math.abs(p.y - last.y)) > near) {
+      kept.push(p);
+    }
+  }
+
+  while (kept.length > 1) {
+    const first = at(kept, 0);
+    const last = at(kept, kept.length - 1);
+
+    if (Math.max(Math.abs(first.x - last.x), Math.abs(first.y - last.y)) > near) {
+      break;
+    }
+
+    kept.pop();
+  }
 
   return kept;
 }
