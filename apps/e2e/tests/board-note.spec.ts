@@ -133,7 +133,7 @@ test('drops a yellow note with N, drawn with its shadow, kept after a reload and
     await page.mouse.click(centre.x, centre.y);
     // The note, by its id or the page's reference while it is not baked yet
     expect(await selected(page)).toHaveLength(1);
-    await expect(page.locator('.inspector')).toContainText('Note');
+    await expect(page.getByRole('tab', { name: 'Note' })).toHaveAttribute('aria-selected', 'true');
 
     // The second page shows it as a note within 3 s
     await expect

@@ -132,6 +132,11 @@ test('turns a box by its handle, by steps, by the Angle row, with another, and b
     await field.fill('0');
     await field.press('Enter');
     await savedChanges(page);
+    // More closed, so the click reaches the board under its panel
+    await page
+      .getByRole('complementary', { name: 'Inspector' })
+      .getByRole('button', { name: 'More settings' })
+      .click();
     await page.keyboard.down('Shift');
     const other = onScreen(screen, corner.x + 450, corner.y + 50);
     await page.mouse.click(other.x, other.y);

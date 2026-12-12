@@ -95,8 +95,8 @@ test('places an icon from the library, colours it, resizes it square, keeps it, 
 
     // Named in the inspector; Blue chosen
     const inspector = page.getByRole('complementary', { name: 'Inspector' });
-    await expect(inspector.getByRole('heading', { name: 'database' })).toBeVisible();
-    await expect(inspector.getByText('Icon', { exact: true })).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Icon' })).toHaveAttribute('aria-selected', 'true');
+    await expect(inspector.getByRole('button', { name: 'Replace icon…' })).toBeVisible();
     await (await section(page, 'Colour')).getByRole('button', { name: 'Colour Blue' }).click();
     await savedChanges(page);
     await expect.poll(async () => (await savedIcons(area))[0]?.color).toBe(2);

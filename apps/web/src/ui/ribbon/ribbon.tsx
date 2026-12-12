@@ -15,6 +15,7 @@ import {
 import type { Tool } from '../../board/shell-store.js';
 import { LIBRARY_TOGGLE } from '../icon-library.js';
 import { ChevronIcon, MoreIcon } from '../icons.js';
+import { PinnedSlot } from './pinned.js';
 import {
   commandsOf,
   groupsOf,
@@ -91,6 +92,8 @@ export function Ribbon({
 }): ReactElement {
   const line = useRef<HTMLDivElement>(null);
   const [wrapped, setWrapped] = useState(false);
+  // The slot after the items, never wrapped: the selection's Arrange (docs/specs/selection-tab.md)
+  const [pinned, setPinned] = useState<HTMLDivElement | null>(null);
   const [expanded, setExpanded] = useState(false);
 
   // Once a line is shown: the items past the line's first row are marked out of sight, and "…" offered when there
@@ -183,7 +186,9 @@ export function Ribbon({
             aria-label={active === 'context' ? contextual : active}
             className={expanded ? 'ribbon-line ribbon-line-expanded' : 'ribbon-line'}
           >
-            <div className="ribbon-items">{children}</div>
+            <div className="ribbon-items">
+              <PinnedSlot.Provider value={pinned}>{children}</PinnedSlot.Provider>
+            </div>
             {wrapped && (
               <button
                 type="button"
@@ -198,6 +203,7 @@ export function Ribbon({
                 <MoreIcon />
               </button>
             )}
+            <div ref={setPinned} className="ribbon-pinned" />
           </div>
         </div>
       )}

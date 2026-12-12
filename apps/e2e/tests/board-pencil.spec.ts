@@ -73,7 +73,7 @@ test('draws a line with P, saved with its points, drawn again after a reload', a
     const screen = await viewAt(page, centre.x, centre.y, { texts: false });
     await page.keyboard.press('p');
     await expectTool(page, 'Pencil (P)');
-    await expect(page.getByRole('complementary', { name: 'Inspector' })).toContainText('Pencil');
+    await expect(page.getByRole('tab', { name: 'Pen' })).toHaveAttribute('aria-selected', 'true');
 
     // A level line, then a bend down
     await drawThrough(page, screen, [
@@ -138,12 +138,13 @@ test('selects a stroke on its line, turns it Thick and Highlighter, moves it, un
     await expect(page.getByRole('complementary', { name: 'Inspector' })).toBeHidden();
     const onLine = onScreen(screen, corner.x + 200, corner.y + 200);
     await page.mouse.click(onLine.x, onLine.y);
-    const inspector = page.getByRole('complementary', { name: 'Inspector' });
-    await expect(inspector).toContainText('Stroke');
+    await expect(page.getByRole('tab', { name: 'Stroke' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
 
-    const stroke = await section(page, 'Stroke');
-    await stroke.getByRole('button', { name: 'Thick' }).click();
-    await stroke.getByRole('button', { name: 'Highlighter' }).click();
+    await (await section(page, 'Stroke')).getByRole('button', { name: 'Thick' }).click();
+    await (await section(page, 'Stroke kind')).getByRole('button', { name: 'Highlighter' }).click();
     await savedChanges(page);
     expect((await strokesAt(corner))[0]?.header).toBe('01020100');
 

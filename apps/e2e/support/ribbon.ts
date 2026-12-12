@@ -1,6 +1,7 @@
-// The ribbon as the tests drive it (docs/specs/notebook.md, Key functionality 6 and 7): its tabs,
-// and the inspector drawn on its line while something is selected, each of its sections a
-// drop-down whose panel holds the section's controls, one panel open at a time.
+// The ribbon as the tests drive it (docs/specs/notebook.md, Key functionality 6 and 7;
+// docs/specs/selection-tab.md): its tabs, and the inspector drawn on its line while something is
+// selected, its daily settings open on the line, the others in a drop-down (its own, or More),
+// one panel open at a time.
 import { expect, type Locator, type Page } from '@playwright/test';
 
 /**
@@ -15,14 +16,19 @@ export const inspector = (page: Page): Locator =>
 /**
  * section
  *
- * Args:    page; name: the section's name as its button says it ("Colour", "Fill (mixed)")
- * Returns: the section's panel, its button pressed first when it is not the one open
+ * Args:    page; name: a setting's group's name ("Fill", "Fill (mixed)", "Opacity", "All fills")
+ * Returns: the group: on the line, or in the drop-down of that name, or in More, opened first
  */
 export async function section(page: Page, name: string): Promise<Locator> {
   const panel = inspector(page).getByRole('group', { name, exact: true });
 
   if (!(await panel.isVisible())) {
-    await inspector(page).getByRole('button', { name, exact: true }).click();
+    const button = inspector(page).getByRole('button', { name, exact: true });
+    await (
+      (await button.count()) > 0
+        ? button
+        : inspector(page).getByRole('button', { name: 'More settings' })
+    ).click();
   }
 
   await expect(panel).toBeVisible();

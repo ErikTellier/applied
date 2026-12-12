@@ -97,7 +97,11 @@ test('locks a box: not moved, not taken by a marquee, not deleted, then unlocked
     expect((await saved(['Locked']))[0]?.locked).toBe(0);
 
     // The inspector's padlock locks it; Ctrl+Z undoes that
-    await inspector.getByRole('button', { name: 'Lock (Ctrl+Shift+L)' }).click();
+    // Arrange's padlock, in the ribbon's pinned slot (selection-tab.md)
+    await page
+      .getByRole('group', { name: 'Arrange' })
+      .getByRole('button', { name: 'Lock (Ctrl+Shift+L)' })
+      .click();
     await savedChanges(page);
     expect((await saved(['Locked']))[0]?.locked).toBe(1);
     await page.keyboard.press('Control+z');

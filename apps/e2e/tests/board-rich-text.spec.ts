@@ -98,7 +98,7 @@ test('makes a line bold with Ctrl+B, every line a title from the inspector, and 
 
     // Selected, not written: the Lines row makes every line a title
     await page.mouse.click(middle.x, middle.y);
-    const lines = (await section(page, 'Text')).getByRole('group', { name: 'Lines' });
+    const lines = await section(page, 'Lines');
     await expect(lines.getByRole('button', { name: 'Bold' })).toHaveAttribute(
       'aria-pressed',
       'true',

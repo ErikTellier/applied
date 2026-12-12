@@ -207,9 +207,11 @@ test('turns an arrow curved and straight from the inspector, kept and shown on a
     await expect.poll(() => inked(page, elbowOnly, true)).toBe(true);
 
     await selectAt(page, at(283, 140));
-    await (await section(page, 'Stroke')).getByRole('button', { name: 'Curved' }).click();
+    await (await section(page, 'Route')).getByRole('button', { name: 'Curved' }).click();
     await expect.poll(async () => (await saved())?.route).toBe(ROUTE_CURVED);
-    await expect(page.getByText('Curved arrow')).toBeVisible();
+    await expect(
+      (await section(page, 'Route')).getByRole('button', { name: 'Curved' }),
+    ).toHaveAttribute('aria-pressed', 'true');
     await savedChanges(page);
 
     const away = at(280, -120);
@@ -245,7 +247,7 @@ test('turns an arrow curved and straight from the inspector, kept and shown on a
     // Straight: one line from anchor to anchor, through (220, 90); undone (this page's history,
     // since the reload), curved again
     await selectAt(page, again(283, 140));
-    await (await section(page, 'Stroke')).getByRole('button', { name: 'Straight' }).click();
+    await (await section(page, 'Route')).getByRole('button', { name: 'Straight' }).click();
     await expect.poll(async () => (await saved())?.route).toBe(ROUTE_STRAIGHT);
     expect(await inked(page, again(220, 90), false, SELECTED)).toBe(true);
     await page.keyboard.press('Control+z');

@@ -623,10 +623,9 @@ describe('BoardPage, the shell (notebook.md, step 1)', () => {
       });
     });
 
-    expect(await screen.findByRole('heading', { name: '2 bricks' })).toBeDefined();
+    expect(await screen.findByRole('complementary', { name: 'Inspector' })).toBeDefined();
     // The selection's tab shown, in place of Home
     expect(screen.getByRole('tab', { name: 'Shape' }).getAttribute('aria-selected')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: 'Fill' }));
     fireEvent.click(screen.getByRole('button', { name: 'Fill yellow' }));
     fireEvent.click(screen.getByRole('button', { name: 'Duplicate (Ctrl+D)' }));
     fireEvent.click(screen.getByRole('button', { name: 'Delete (Del)' }));

@@ -316,6 +316,8 @@ test('opens a page by zooming into its card and goes Back by zooming out; two ca
     const screen = await viewAt(page, corner.x + 250, corner.y + 150);
     const title = onScreen(screen, corner.x + 12, corner.y - 16);
     await page.mouse.click(title.x, title.y);
+    // Insert's Move to new page, the selection's tab left for it (selection-tab.md, item 5)
+    await page.getByRole('tab', { name: 'Insert' }).click();
     await page.getByRole('button', { name: /Move to new page/ }).click();
     await expect
       .poll(async () => (await savedOf(texts)).find((row) => row.shape === SHAPE_FRAME)?.inside)

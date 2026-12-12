@@ -74,10 +74,11 @@ test('groups two boxes, moves them as one, edits inside, ungroups and pastes a c
     expect((await selectedOn(page)).sort()).toEqual(
       [`#${String(ids.get('A'))}`, `#${String(ids.get('B'))}`].sort(),
     );
-    const inspector = page.getByRole('complementary', { name: 'Inspector' });
-    await expect(inspector.getByRole('heading', { name: 'Group' })).toBeVisible();
-    await expect(inspector.getByText('2 boxes')).toBeVisible();
-    await expect(inspector.getByRole('button', { name: /^Ungroup/u })).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Group' })).toHaveAttribute('aria-selected', 'true');
+    const ungroup = page.getByRole('group', { name: 'Arrange' }).getByRole('button', {
+      name: /^Ungroup/u,
+    });
+    await expect(ungroup).toHaveAttribute('title', /2 boxes/u);
 
     // A drag on A moves both, saved; kept after a reload
     await page.mouse.move(at(100, 50).x, at(100, 50).y);

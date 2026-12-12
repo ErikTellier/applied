@@ -125,13 +125,26 @@ test('shows the inspector only with a selection, as the ribbon’s selection tab
     await expect(
       page.getByRole('toolbar', { name: 'Tools' }).getByRole('button', { name: 'Rectangle (R)' }),
     ).toBeVisible();
-    await expect(card.getByRole('heading', { level: 2 })).toHaveText('Passerelle');
+    // Its fill open on the line, pressed without opening anything (selection-tab.md)
+    await expect(card.getByRole('group', { name: 'Fill colors' })).toBeVisible();
+    // Arrange pinned at the line's right: in sight at 1280 and 1024 px, never behind "…"
+    const size = page.viewportSize();
+    const arrange = page.getByRole('group', { name: 'Arrange' });
+    for (const width of [1280, 1024]) {
+      await page.setViewportSize({ width, height: size?.height ?? 800 });
+      const remove = await arrange.getByRole('button', { name: 'Delete (Del)' }).boundingBox();
+      expect((remove?.x ?? width) + (remove?.width ?? 0)).toBeLessThanOrEqual(width);
+      await expect(arrange.getByRole('button', { name: 'Duplicate (Ctrl+D)' })).toBeVisible();
+    }
+    if (size) {
+      await page.setViewportSize(size);
+    }
     await expect(
       (await section(page, 'Fill')).getByRole('button', { name: 'Fill yellow' }),
     ).toHaveAttribute('aria-pressed', 'true');
 
     await pick(page, screen, second, true);
-    await expect(card.getByRole('heading', { level: 2 })).toHaveText('2 bricks');
+    await expect(card.getByRole('group', { name: 'Fill colors' })).toBeVisible();
 
     // Nothing selected: the card goes
     await page.keyboard.press('Escape');
@@ -156,13 +169,12 @@ test('sets a fill, a thick dashed border and XL, on one then two, kept and seen 
     const screen = await viewAt(page, corner.x + 200, corner.y + 40);
     await pick(page, screen, first);
 
-    await (await section(page, 'Fill')).getByRole('button', { name: 'Fill purple' }).click();
+    await (await section(page, 'All fills')).getByRole('button', { name: 'Fill purple' }).click();
     // Drawn at the next frame
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
     expect(await drawnWith(page, screen, first, VIOLET)).toBe(true);
-    const border = await section(page, 'Border');
-    await border.getByRole('button', { name: 'Thick' }).click();
-    await border.getByRole('button', { name: 'Dashed' }).click();
+    await (await section(page, 'Border')).getByRole('button', { name: 'Thick' }).click();
+    await (await section(page, 'Border style')).getByRole('button', { name: 'Dashed' }).click();
     await (await section(page, 'Text')).getByRole('button', { name: 'XL' }).click();
     const changedAt = Date.now();
 
@@ -184,7 +196,7 @@ test('sets a fill, a thick dashed border and XL, on one then two, kept and seen 
 
     // Two: one fill for both
     await pick(page, screen, second, true);
-    await (await section(page, 'Fill (mixed)')).getByRole('button', { name: 'Fill pink' }).click();
+    await (await section(page, 'All fills')).getByRole('button', { name: 'Fill pink' }).click();
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
     expect(await drawnWith(page, screen, first, PINK)).toBe(true);
     expect(await drawnWith(page, screen, second, PINK)).toBe(true);
@@ -262,9 +274,9 @@ test('duplicates two bricks with Ctrl+D then Dupliquer, the copies selected and 
       [first.x + 20, first.y + 20, first.text],
       [second.x + 20, second.y + 20, second.text],
     ]);
-    await expect(inspector(page).getByRole('heading', { level: 2 })).toHaveText('2 bricks');
+    await expect(inspector(page)).toBeVisible();
 
-    await inspector(page).getByRole('button', { name: 'Duplicate (Ctrl+D)' }).click();
+    await page.getByRole('button', { name: 'Duplicate (Ctrl+D)' }).first().click();
     expect(await selected(page)).toHaveLength(2);
     await savedChanges(page);
 
@@ -308,7 +320,10 @@ test('deletes two bricks with Supprimer, gone after a reload and on a second pag
     const screen = await viewAt(page, corner.x + 200, corner.y + 40);
     await pick(page, screen, first);
     await pick(page, screen, second, true);
-    await inspector(page).getByRole('button', { name: 'Delete (Del)' }).click();
+    await page
+      .getByRole('group', { name: 'Arrange' })
+      .getByRole('button', { name: 'Delete (Del)' })
+      .click();
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
 
     for (const made of [first, second]) {
