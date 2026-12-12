@@ -247,6 +247,18 @@ diagram, in a local notebook with no account.
 - **Left out:** a node linked to a page (bricks hold no page links; a page card is the link).
   `draw_diagram`'s and `edit_whiteboard`'s arrows take `label` as well as `text`, since agents
   name it so.
+- **The trial** (the release app on a copy of the gallery, driven through `applied.exe mcp`):
+  pills, hexagons and parallelograms are now fitted wider by their ends, whose text otherwise
+  overflowed; the instructions say not to repeat the page's title as the note's first heading.
+  A diagram in a column, row or grid starts its frame as wide or as tall as its largest node,
+  so the nodes, which fill the frame across, keep their size (they were squashed to 8 units).
+  File › Agents' panel stands over a note's page too. Found but left for their own fixes: a
+  pill whose radius is exactly half its height is sometimes drawn narrower than its brick (the
+  look's outline, `shrunk`, for people's pills as well), and a whiteboard with no card on any
+  board has no thumbnail, so its card in a note is empty.
+  A label on the middle arrow of a fan-out can sit where the other arrows split (the front places
+  labels the same way); left for the label placement's own work.
 - **Desktop.** The mode is kept in `%APPDATA%\applied\settings.json` (`agents`), and
-  `agents.json` is written while agents are in and removed at exit. In development (no desktop
+  `agents.json` is written while the app is open, in every mode (so the relay says "agents are
+  off" rather than "applied is not open", found in the trial), and removed at exit. In development (no desktop
   app) the mode starts off at each start of the server, and Copy setup gives the HTTP form.

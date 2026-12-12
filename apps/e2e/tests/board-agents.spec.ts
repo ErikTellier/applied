@@ -189,4 +189,16 @@ test('a note shown and untouched takes what an agent writes', async ({ page }) =
   await expect(page.locator('.cm-content')).toContainText('keeps the payments.', {
     timeout: 5_000,
   });
+
+  // Undone from File › Agents, opened over the note: the note as the first write left it
+  await page.getByRole('tab', { name: 'File' }).click();
+  await page.getByRole('button', { name: /^Agents:/ }).click();
+  await page
+    .getByRole('dialog', { name: 'Agents' })
+    .getByRole('button', { name: 'Undo the last agent change' })
+    .click();
+  await expect(page.locator('.cm-content')).not.toContainText('keeps the payments.', {
+    timeout: 5_000,
+  });
+  await expect(page.locator('.cm-content')).toContainText('It sends the invoices.');
 });

@@ -37,8 +37,9 @@ between its bricks. Everything you write appears live in the person's window and
 Good practice: call outline first to see the project. Search before writing, and update what exists rather than duplicate it. \
 Write prose, lists and tables in notes; draw structure (architectures, flows, org charts, mind maps, data models) with \
 draw_diagram, one diagram per idea, and let its layout place the boxes rather than giving coordinates. Keep box texts short \
-(a few words; 500 characters at most) and put the detail in a note that the diagram's page sits next to. Prefer edit_note and \
-edit_whiteboard to rewriting a page whole. Read a note before writing it, and give back the revision you read. Coordinates are a \
+(a few words; 500 characters at most) and put the detail in a note that the diagram's page sits next to. A page shows its title above \
+its note: do not repeat it as the note's first heading. Show a whiteboard in a note with ![title](page:<id>) on a line of its \
+own. Prefer edit_note and edit_whiteboard to rewriting a page whole. Read a note before writing it, and give back the revision you read. Coordinates are a \
 page's own, in units (a box is about 120 × 56); a frame is at most 2 047 units a side, so split a large diagram into several.";
 
 /// Tool

@@ -446,8 +446,13 @@ fn leaves_a_change_the_person_made_since_and_locked_bricks_alone() {
         let one = drawn["nodes"]["one"].as_i64().expect("an id");
         let two = drawn["nodes"]["two"].as_i64().expect("an id");
 
-        // A column: the second below the first, and the arrow from the first's bottom
+        // A column: the second below the first, each as tall as made and as wide as the
+        // column, and the arrow from the first's bottom
         let read = ok(&app, "read_whiteboard", json!({ "page": 1 })).await;
+        for id in [one, two] {
+            assert!(number(&brick(&read, &json!(id))["height"]) >= 56.0);
+            assert!(number(&brick(&read, &json!(id))["width"]) >= 120.0);
+        }
         assert!(number(&brick(&read, &json!(two))["y"]) > number(&brick(&read, &json!(one))["y"]));
         assert_eq!(read["arrows"][0]["from"]["side"], json!("bottom"));
 
@@ -563,5 +568,36 @@ fn makes_renames_and_moves_pages_and_places_a_card() {
             outline["sections"][1]["pages"][0]["pages"][0]["title"],
             json!("Setup")
         );
+    });
+}
+
+#[test]
+fn lays_a_row_of_shapes_out_whole_and_fits_their_ends() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        set_mode(&app, "write").await;
+        let drawn = ok(
+            &app,
+            "draw_diagram",
+            json!({
+                "page": 1,
+                "layout": "row",
+                "nodes": [
+                    { "key": "a", "text": "Payment provider", "shape": "pill" },
+                    { "key": "b", "text": "Payment provider" },
+                ],
+            }),
+        )
+        .await;
+        let read = ok(&app, "read_whiteboard", json!({ "page": 1 })).await;
+        let pill = brick(&read, &drawn["nodes"]["a"]);
+        let plain = brick(&read, &drawn["nodes"]["b"]);
+
+        // As tall as a box is made, not squashed to the new frame's height
+        assert!(number(&pill["height"]) >= 56.0, "{pill}");
+        assert!(number(&plain["height"]) >= 56.0, "{plain}");
+        // The pill wider than the rectangle by its round ends
+        assert!(number(&pill["width"]) >= number(&plain["width"]) + 40.0);
     });
 }

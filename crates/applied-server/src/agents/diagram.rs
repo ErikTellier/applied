@@ -12,6 +12,9 @@ use std::collections::HashMap;
 
 use applied_contracts::brick::{BRICK_FILLS, MAX_BRICK_SIDE, SHAPE_FRAME};
 use applied_contracts::change::BrickFields;
+use applied_contracts::layout::{
+    LAYOUT_COLUMN, LAYOUT_GRID, LAYOUT_PADDINGS, LAYOUT_ROW, unpack_layout,
+};
 use serde_json::{Value, json};
 
 use super::board::{
@@ -154,7 +157,23 @@ pub fn draw_diagram(connection: &rusqlite::Connection, args: &Value) -> ToolResu
             max_y - origin.1 + FREE_PADDING,
         )
     } else {
-        (origin.0, origin.1, 40.0, 40.0)
+        // A list's children fill the frame across: it starts as wide (a column) or as tall (a
+        // row), within its padding, as its largest node, which the layout then keeps. A grid
+        // starts as both. A graph sizes its frame itself.
+        let settings = unpack_layout(layout);
+        let padding = LAYOUT_PADDINGS
+            .get(settings.padding as usize)
+            .copied()
+            .unwrap_or(0.0);
+        let widest = boxes.iter().map(|b| b.width).fold(0.0, f64::max) + 2.0 * padding;
+        let tallest = boxes.iter().map(|b| b.height).fold(0.0, f64::max) + 2.0 * padding;
+
+        match settings.mode {
+            LAYOUT_COLUMN => (origin.0, origin.1, widest, 40.0),
+            LAYOUT_ROW => (origin.0, origin.1, 40.0, tallest),
+            LAYOUT_GRID => (origin.0, origin.1, widest, tallest),
+            _ => (origin.0, origin.1, 40.0, 40.0),
+        }
     };
 
     if frame_box.2 > MAX_BRICK_SIDE || frame_box.3 > MAX_BRICK_SIDE {

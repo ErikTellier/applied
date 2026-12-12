@@ -551,12 +551,13 @@ fn layout_view(layout: u32) -> Value {
 
 /// fit_box
 ///
-/// Args:    text, text_size: a box's text and its size (index in TEXT_SIZES); shape: its shape;
-///          least: the size it keeps at least
+/// Args:    text, text_size: a box's text and its size (index in TEXT_SIZES); shape, look: its
+///          shape and look (a pill, hexagon or parallelogram is wider by its ends); least: the
+///          size it keeps at least
 /// Returns: the size that holds its text: as wide as its longest line (up to a few words more
 ///          than a short label), then as tall as its lines at that width, on 8 units
 /// Purpose: a box an agent adds fits its text, as one a person types in grows to it
-pub fn fit_box(text: &str, text_size: u8, shape: u8, least: (f64, f64)) -> (f64, f64) {
+pub fn fit_box(text: &str, text_size: u8, shape: u8, look: u16, least: (f64, f64)) -> (f64, f64) {
     let font = TEXT_SIZES[usize::from(text_size).min(TEXT_SIZES.len() - 1)];
     let line_height = font * LINE_HEIGHT_RATIO;
 
@@ -592,8 +593,17 @@ pub fn fit_box(text: &str, text_size: u8, shape: u8, least: (f64, f64)) -> (f64,
     let lines = layout_text(text, text_size, width, MAX_BRICK_SIDE, shape, ALIGN_CENTER)
         .map_or(1, |layout| layout.lines.len().max(1)) as f64;
     let height = ((lines * line_height + 2.0 * TEXT_PADDING + line_height / 2.0) / share).ceil();
+    let height = on_eight(height.max(least.1)).min(MAX_BRICK_SIDE);
+    // A pill's round ends, a hexagon's points and a parallelogram's slant take half the height
+    // on each side, where the text is not drawn: the box is as much wider
+    let ends = unpack_look(look);
+    let width = if ends.corners == CORNERS_PILL || ends.points != 0 || ends.slant != 0 {
+        on_eight((width + height).max(least.0)).min(MAX_BRICK_SIDE)
+    } else {
+        width
+    };
 
-    (width, on_eight(height.max(least.1)).min(MAX_BRICK_SIDE))
+    (width, height)
 }
 
 // A length rounded up to 8 units
@@ -1138,7 +1148,7 @@ pub fn new_brick(args: &Value, region: &Region) -> Result<NewBrick, ToolError> {
     let fitted = if frame || note {
         least
     } else {
-        fit_box(&text, text_size, shape, least)
+        fit_box(&text, text_size, shape, look, least)
     };
     let side = |value: Option<f64>, fitted: f64| -> f64 {
         value.unwrap_or(fitted).clamp(
@@ -1248,16 +1258,18 @@ fn brick_update(
     }
 
     let mut shape = brick.shape;
+    let mut look = brick.look.unwrap_or(NO_LOOK);
 
     if let Some(name) = text_arg(args, "shape")? {
         if !matches!(brick.shape, SHAPE_RECTANGLE | SHAPE_ELLIPSE | SHAPE_DIAMOND) {
             return refuse("shape: only a box changes its shape");
         }
 
-        let (new_shape, look) = shape_named(&name)?;
+        let (new_shape, new_look) = shape_named(&name)?;
         shape = new_shape;
+        look = new_look;
         fields.insert("shape".into(), json!(new_shape));
-        fields.insert("look".into(), json!(look));
+        fields.insert("look".into(), json!(new_look));
     }
 
     // A box whose text or size changes, not sized by hand, grows to hold its text
@@ -1272,6 +1284,7 @@ fn brick_update(
             text.as_deref().unwrap_or(&brick.text),
             text_size.unwrap_or(brick.text_size),
             shape,
+            look,
             (brick.width, brick.height),
         );
         fields.insert("width".into(), json!(fit_width));

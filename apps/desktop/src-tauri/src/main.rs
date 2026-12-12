@@ -23,8 +23,8 @@
 // on the same project (the last one opened). Nothing is installed unless asked.
 //
 // Agents (docs/specs/mcp.md): the person lets MCP clients in from File › Agents, a choice kept in
-// %APPDATA%\applied\settings.json; while they are in, %APPDATA%\applied\agents.json says where the
-// open project's server is and its agents' token, for `applied.exe mcp`, which an MCP client
+// %APPDATA%\applied\settings.json; while the app is open, %APPDATA%\applied\agents.json says where
+// the open project's server is, its agents' token and their mode, for `applied.exe mcp`, which an MCP client
 // starts: it relays the client's messages to that server (applied-server's agents::relay) and
 // never opens a window.
 //
@@ -160,10 +160,9 @@ impl Desktop for Handle {
 
         write_app_file(SETTINGS_FILE, &settings);
 
-        match link.mode {
-            AgentMode::Off => remove_app_file(AGENTS_FILE),
-            _ => write_app_file(AGENTS_FILE, &link.to_json()),
-        }
+        // Written in every mode while the app is open, off included, so the relay tells agents
+        // that are off from an app that is closed; removed at exit
+        write_app_file(AGENTS_FILE, &link.to_json());
     }
 
     fn relay(&self) -> Option<PathBuf> {

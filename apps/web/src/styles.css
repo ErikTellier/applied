@@ -2657,12 +2657,12 @@ button.notebook-fold:hover {
   background: rgb(124 58 237 / 14%);
 }
 
-/* File › Agents' panel: under the ribbon, at the board's top left */
+/* File › Agents' panel: under the ribbon, at the board's top left, over a note's page too */
 .agents-panel {
   position: absolute;
   top: 8px;
   left: 8px;
-  z-index: 5;
+  z-index: 10;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
