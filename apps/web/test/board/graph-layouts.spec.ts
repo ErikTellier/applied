@@ -2,7 +2,8 @@
 // children from the arrows between them and sets the links' sides and routes in the same batch; an
 // arrow drawn between two children lays the frame out again; a child added with its link is
 // placed; the bricks moved are kept for their glide, and the editor draws them gliding while the
-// queue saves their places.
+// queue saves their places. In Layers, a link that skips a layer gets the bends of its lane
+// (docs/specs/layers-long-edges.md), and arranging the graph again leaves them.
 import {
   SIDE_E,
   SIDE_N,
@@ -13,7 +14,13 @@ import {
 } from '@applied/contracts/arrow';
 import { SHAPE_FRAME } from '@applied/contracts/brick';
 import type { BoardChange, BrickFields } from '@applied/contracts/change';
-import { DEFAULT_LAYOUT, LAYOUT_RADIAL, LAYOUT_TREE, packLayout } from '@applied/contracts/layout';
+import {
+  DEFAULT_LAYOUT,
+  LAYOUT_LAYERS,
+  LAYOUT_RADIAL,
+  LAYOUT_TREE,
+  packLayout,
+} from '@applied/contracts/layout';
 import type { PageArrow } from '../../src/board/arrows.js';
 import { BoardEditor, type EditChange } from '../../src/board/board-editor.js';
 import { SEND_EVERY_MS } from '../../src/board/change-queue.js';
@@ -200,6 +207,50 @@ describe('graph layouts', () => {
     const glides = layouts.takeGlides();
     expect(glides.get('#3')).toEqual({ x: 20, y: 30 });
     expect(layouts.takeGlides().size).toBe(0);
+  });
+});
+
+describe('graph layouts, links that skip layers', () => {
+  it('gives a link that skips a layer the bends of its lane, and keeps them when arranged again', () => {
+    const { bricks } = scattered();
+    // Root → Left → Right, and Root → Right past Left
+    const links: Record<string, PageArrow> = {
+      'a#1': arrow('#2', '#3'),
+      'a#2': arrow('#3', '#4'),
+      'a#3': arrow('#2', '#4'),
+    };
+    const layers = packLayout({ ...DEFAULT_LAYOUT, mode: LAYOUT_LAYERS, gap: 0, padding: 2 });
+    const changes = new Layouts().expand(
+      [{ op: 'update', id: 1, fields: { layout: layers } }],
+      world(bricks, links),
+    );
+
+    expect(after(changes, 'a#1')).toMatchObject({ route: ROUTE_ELBOW, bends: [] });
+    expect(after(changes, 'a#2')).toMatchObject({ route: ROUTE_ELBOW, bends: [] });
+    // Down from the root, across to the lane beside Left, down it, back across, down to Right
+    const bends = after(changes, 'a#3')['bends'] as number[];
+    expect(bends).toHaveLength(8);
+    const left = { ...bricks['#3'], ...after(changes, 3) } as BrickFields;
+    expect(bends[2]).toBe(left.x + left.width + 16);
+
+    // Arranged again from where it put them: no arrow changes
+    const placed: Record<string, BrickFields> = {};
+
+    for (const [key, fields] of Object.entries(bricks)) {
+      placed[key] = { ...fields, ...after(changes, Number(key.slice(1))) };
+    }
+
+    const kept: Record<string, PageArrow> = {};
+
+    for (const [key, fields] of Object.entries(links)) {
+      kept[key] = { ...fields, ...after(changes, key) };
+    }
+
+    const again = new Layouts().expand(
+      [{ op: 'update', id: 1, fields: { layout: layers } }],
+      world(placed, kept),
+    );
+    expect(again.filter((change) => change.op === 'update' && 'kind' in change)).toEqual([]);
   });
 });
 

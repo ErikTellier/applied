@@ -3,15 +3,16 @@
 // fits itself around them. Placing them is a pure function of the frame's box, its layout, the
 // children's boxes (in their reading order) and the links between them, written once in each
 // language so the page that edits a board and the server that seeds the gallery arrange a graph the
-// same way. The shared fixtures (packages/contracts/fixtures/graph-layouts.json) hold both sides to
-// the same boxes.
+// same way. In Layers, a link that skips layers runs through a lane kept for it between the boxes
+// (docs/specs/layers-long-edges.md), drawn by the bends the layout gives it. The shared fixtures
+// (packages/contracts/fixtures/graph-layouts.json) hold both sides to the same boxes and bends.
 //
 // Every step follows the TypeScript's: the same orders, the same sums in the same order, and every
 // value rounded to 1/32 unit at the end, so that the two give the same numbers to the bit.
 
 use std::f64::consts::PI;
 
-use crate::arrow::{ROUTE_ELBOW, ROUTE_STRAIGHT, SIDE_E, SIDE_N, SIDE_S, SIDE_W};
+use crate::arrow::{MAX_BENDS, ROUTE_ELBOW, ROUTE_STRAIGHT, SIDE_E, SIDE_N, SIDE_S, SIDE_W};
 use crate::layout::{
     DIRECTION_RIGHT, GRAPH_GAPS, LAYOUT_LAYERS, LAYOUT_PADDINGS, LAYOUT_RADIAL, Layout, LayoutBox,
 };
@@ -28,12 +29,14 @@ pub struct GraphLink {
 /// GraphPlaced
 ///
 /// Usage:  what a graph layout gives: the frame's box, each child's box in the children's order, and
-/// each link's start and end sides in the links' order.
+/// in the links' order each link's start and end sides and its bends (x then y, the arrow's stored
+/// bends): through its lane for a link that skips layers in Layers, none otherwise.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GraphPlaced {
     pub frame: LayoutBox,
     pub children: Vec<LayoutBox>,
     pub sides: Vec<(u8, u8)>,
+    pub bends: Vec<Vec<f64>>,
 }
 
 // The smallest side a layout gives its frame, in board units: a brick's
@@ -58,8 +61,9 @@ pub fn graph_route(mode: u32) -> u8 {
     }
 }
 
-// A child's centre while the graph is placed, before it is moved to the frame
-#[derive(Clone, Copy, Default)]
+// A child's centre while the graph is placed, before it is moved to the frame, or a point of a
+// link's way through its lane
+#[derive(Clone, Copy, Default, PartialEq)]
 struct Point {
     x: f64,
     y: f64,
@@ -71,8 +75,9 @@ struct Point {
 ///          boxes, in their reading order; links: the arrows between them, a link to itself or out
 ///          of range ignored
 /// Returns: the frame's box, its corner kept and fitted to its children both ways (MIN_BRICK_SIDE
-/// at least), each child's box and each link's sides; every value rounded to 1/32 unit
-/// Purpose: the one rule of the graph layouts (docs/specs/auto-layout.md, items 2 to 8)
+/// at least), each child's box, each link's sides and its bends; every value rounded to 1/32 unit
+/// Purpose: the one rule of the graph layouts (docs/specs/auto-layout.md, items 2 to 8, and
+/// docs/specs/layers-long-edges.md)
 pub fn arrange_graph(
     frame: LayoutBox,
     layout: Layout,
@@ -105,8 +110,11 @@ pub fn arrange_graph(
         rank: &mut rank,
     };
 
+    // Each link's way through its lane, for a link that skips layers in Layers
+    let mut lanes: Vec<Option<Vec<Point>>> = Vec::new();
+
     if layout.mode == LAYOUT_LAYERS {
-        place_layers(children, &graph, gap, down, &mut out);
+        lanes = place_layers(children, &graph, links, gap, down, &mut out);
     } else if layout.mode == LAYOUT_RADIAL {
         place_radial(children, &graph, gap, &mut out);
     } else {
@@ -127,6 +135,14 @@ pub fn arrange_graph(
             max_x = max_x.max(b.x + b.width);
             max_y = max_y.max(b.y + b.height);
         }
+    }
+
+    // The lanes, which may lie past the boxes
+    for point in lanes.iter().flatten().flatten() {
+        min_x = min_x.min(point.x);
+        min_y = min_y.min(point.y);
+        max_x = max_x.max(point.x);
+        max_y = max_y.max(point.y);
     }
 
     let graphed = min_x != f64::INFINITY;
@@ -151,6 +167,7 @@ pub fn arrange_graph(
             frame: round_box(frame),
             children: Vec::new(),
             sides: links.iter().map(|_| (SIDE_S, SIDE_N)).collect(),
+            bends: links.iter().map(|_| Vec::new()).collect(),
         };
     }
 
@@ -181,6 +198,15 @@ pub fn arrange_graph(
         sides: links
             .iter()
             .map(|&link| sides_of(layout.mode, down, link, &centres, &rank, children))
+            .collect(),
+        bends: (0..links.len())
+            .map(|i| match lanes.get(i) {
+                Some(Some(lane)) if lane.len() <= MAX_BENDS => lane
+                    .iter()
+                    .flat_map(|point| [round32(point.x + dx), round32(point.y + dy)])
+                    .collect(),
+                _ => Vec::new(),
+            })
             .collect(),
     }
 }
@@ -368,11 +394,27 @@ fn place_node(
 }
 
 // Layers (item 5): each child one layer after the furthest child linking to it, the links closing
-// a loop reversed for this count; each layer ordered by its neighbours' places (barycentres), then
-// laid along the siblings' axis, centred on the widest layer
-fn place_layers(children: &[LayoutBox], graph: &Graph, gap: f64, down: bool, out: &mut Out) {
+// a loop reversed for this count; a link that skips layers cut into one-layer steps through a
+// virtual node on each layer it skips, which keeps it a lane (docs/specs/layers-long-edges.md);
+// each layer ordered by its neighbours' places (barycentres), virtual nodes included, then laid
+// along the siblings' axis, centred on the widest layer. Returns each link's way through its lane
+fn place_layers(
+    children: &[LayoutBox],
+    graph: &Graph,
+    links: &[GraphLink],
+    gap: f64,
+    down: bool,
+    out: &mut Out,
+) -> Vec<Option<Vec<Point>>> {
     let count = children.len();
-    let across = |i: usize| across_of(children[i], down);
+    // A virtual node takes no room across: its line runs a gap from its neighbours
+    let across = |i: usize| {
+        if i >= count {
+            0.0
+        } else {
+            across_of(children[i], down)
+        }
+    };
     let (next, previous) = acyclic(count, graph);
     // The longest path from a root: Kahn's order, the children in their reading order
     let mut layer = vec![0usize; count];
@@ -401,16 +443,59 @@ fn place_layers(children: &[LayoutBox], graph: &Graph, gap: f64, down: bool, out
         .map(|i| layer[i] + 1)
         .max()
         .unwrap_or(0);
+
+    // The links in one-layer steps, from the upper layer to the lower: a link that skips layers
+    // through a virtual node on each, numbered after the children in the links' order
+    let mut below: Vec<Vec<usize>> = vec![Vec::new(); count];
+    let mut above: Vec<Vec<usize>> = vec![Vec::new(); count];
+    let mut chains: Vec<(usize, Vec<usize>)> = Vec::new();
+
+    for (i, link) in links.iter().enumerate() {
+        if link.from == link.to
+            || link.from >= count
+            || link.to >= count
+            || layer[link.from] == layer[link.to]
+        {
+            continue;
+        }
+
+        let (upper, lower) = if layer[link.from] < layer[link.to] {
+            (link.from, link.to)
+        } else {
+            (link.to, link.from)
+        };
+        let mut nodes = Vec::new();
+        let mut last = upper;
+
+        for k in layer[upper] + 1..layer[lower] {
+            let virtual_node = layer.len();
+            layer.push(k);
+            below.push(Vec::new());
+            above.push(vec![last]);
+            below[last].push(virtual_node);
+            nodes.push(virtual_node);
+            last = virtual_node;
+        }
+
+        below[last].push(lower);
+        above[lower].push(last);
+
+        if !nodes.is_empty() {
+            chains.push((i, nodes));
+        }
+    }
+
+    let total = layer.len();
     let mut layers: Vec<Vec<usize>> = vec![Vec::new(); deepest];
 
-    for i in 0..count {
-        if graph.linked[i] {
+    for i in 0..total {
+        if i >= count || graph.linked[i] {
             layers[layer[i]].push(i);
         }
     }
 
-    // The crossings reduced: a child's place in its layer, then the barycentre of its neighbours'
-    let mut position = vec![0usize; count];
+    // The crossings reduced: a node's place in its layer, then the barycentre of its neighbours'
+    let mut position = vec![0usize; total];
     let number = |layers: &[Vec<usize>], position: &mut [usize]| {
         for row in layers {
             for (i, &node) in row.iter().enumerate() {
@@ -428,31 +513,17 @@ fn place_layers(children: &[LayoutBox], graph: &Graph, gap: f64, down: bool, out
 
         for &index in order.iter().skip(1) {
             let centre = |node: usize| -> f64 {
-                let neighbours = if downward {
-                    &previous[node]
-                } else {
-                    &next[node]
-                };
+                let neighbours = if downward { &above[node] } else { &below[node] };
                 let mut sum = 0.0;
-                let mut seen = 0usize;
 
                 for &neighbour in neighbours {
-                    let facing = if downward {
-                        layer[neighbour] + 1 == index
-                    } else {
-                        layer[neighbour] == index + 1
-                    };
-
-                    if facing {
-                        sum += position[neighbour] as f64;
-                        seen += 1;
-                    }
+                    sum += position[neighbour] as f64;
                 }
 
-                if seen == 0 {
+                if neighbours.is_empty() {
                     position[node] as f64
                 } else {
-                    sum / seen as f64
+                    sum / neighbours.len() as f64
                 }
             };
             let mut keyed: Vec<(usize, f64, usize)> = layers[index]
@@ -489,23 +560,87 @@ fn place_layers(children: &[LayoutBox], graph: &Graph, gap: f64, down: bool, out
         })
         .collect();
     let widest = lengths.iter().copied().fold(0.0, f64::max);
+    // Each node's centre across
+    let mut middle = vec![0.0; total];
 
     for (index, row) in layers.iter().enumerate() {
         let mut cursor = (widest - lengths[index]) / 2.0;
 
         for &node in row {
-            let centre_along = levels.starts[index] + levels.sizes[index] / 2.0;
-            set_centre(
-                &mut out.centres[node],
-                down,
-                centre_along,
-                cursor + across(node) / 2.0,
-            );
+            middle[node] = cursor + across(node) / 2.0;
             cursor += across(node) + gap;
-            out.placed[node] = true;
-            out.rank[node] = index;
+
+            if node < count {
+                let centre_along = levels.starts[index] + levels.sizes[index] / 2.0;
+                set_centre(&mut out.centres[node], down, centre_along, middle[node]);
+                out.placed[node] = true;
+                out.rank[node] = index;
+            }
         }
     }
+
+    // Each long link's way: from its start to the middle of the gap past its layer, across to its
+    // lane, along it (across again in a gap where it shifts), across to its end in the gap before
+    // the end's layer; points in line merged
+    let gap_after = |k: usize| levels.starts[k] + levels.sizes[k] + (gap * LEVEL_GAPS) / 2.0;
+    // The gap a link crosses leaving layer k, going down the layers or back up them
+    let gap_from = |k: usize, forward: bool| gap_after(if forward { k } else { k - 1 });
+    let mut lanes: Vec<Option<Vec<Point>>> = vec![None; links.len()];
+
+    for (i, nodes) in chains {
+        let link = links[i];
+        let forward = layer[link.from] < layer[link.to];
+        let mut points: Vec<Point> = Vec::new();
+        let mut add = |across: f64, along: f64| {
+            let point = if down {
+                Point {
+                    x: across,
+                    y: along,
+                }
+            } else {
+                Point {
+                    x: along,
+                    y: across,
+                }
+            };
+            let n = points.len();
+
+            if n >= 1 && points[n - 1] == point {
+                return;
+            }
+
+            if n >= 2 {
+                let (before, last) = (points[n - 2], points[n - 1]);
+
+                if (before.x == last.x && last.x == point.x)
+                    || (before.y == last.y && last.y == point.y)
+                {
+                    points[n - 1] = point;
+                    return;
+                }
+            }
+
+            points.push(point);
+        };
+        let mut along = gap_from(layer[link.from], forward);
+        add(middle[link.from], along);
+        let way: Vec<usize> = if forward {
+            nodes
+        } else {
+            nodes.into_iter().rev().collect()
+        };
+
+        for node in way {
+            add(middle[node], along);
+            along = gap_from(layer[node], forward);
+            add(middle[node], along);
+        }
+
+        add(middle[link.to], along);
+        lanes[i] = Some(points);
+    }
+
+    lanes
 }
 
 // The links with the ones closing a loop reversed: depth first from the roots in their order, then
@@ -1002,7 +1137,111 @@ mod tests {
                 frame: FRAME,
                 children: Vec::new(),
                 sides: Vec::new(),
+                bends: Vec::new(),
             }
         );
+    }
+
+    // The least distance from a link's route (its start's anchor, its bends, its end's anchor, each
+    // piece along an axis) to the boxes other than its ends'
+    fn clearance(placed: &GraphPlaced, link: GraphLink, i: usize) -> f64 {
+        let anchor = |b: LayoutBox, side: u8| {
+            let x = match side {
+                SIDE_E => b.x + b.width,
+                SIDE_W => b.x,
+                _ => b.x + b.width / 2.0,
+            };
+            let y = match side {
+                SIDE_S => b.y + b.height,
+                SIDE_N => b.y,
+                _ => b.y + b.height / 2.0,
+            };
+            (x, y)
+        };
+        let (start, end) = placed.sides[i];
+        let mut route = vec![anchor(placed.children[link.from], start)];
+        route.extend(placed.bends[i].chunks(2).map(|pair| (pair[0], pair[1])));
+        route.push(anchor(placed.children[link.to], end));
+        let mut least = f64::INFINITY;
+
+        for piece in route.windows(2) {
+            let ((x0, y0), (x1, y1)) = (piece[0], piece[1]);
+            assert!(x0 == x1 || y0 == y1);
+
+            for (n, b) in placed.children.iter().enumerate() {
+                if n != link.from && n != link.to {
+                    let dx = (b.x - x0.max(x1))
+                        .max(x0.min(x1) - (b.x + b.width))
+                        .max(0.0);
+                    let dy = (b.y - y0.max(y1))
+                        .max(y0.min(y1) - (b.y + b.height))
+                        .max(0.0);
+                    least = least.min(dx.max(dy));
+                }
+            }
+        }
+
+        least
+    }
+
+    #[test]
+    fn layers_run_a_link_that_skips_layers_through_a_lane_going_down_or_right() {
+        // The MCP trial's graph: the apps (4, 5) reach the database (7) past the cache (6), the job
+        // queue (8) and the workers (9)
+        let mut system = boxes(10);
+        system[0].width = 108.0;
+        system[1].width = 88.0;
+        system[2].width = 88.0;
+        system[3].width = 142.0;
+        let pairs = links(&[
+            (0, 1),
+            (0, 2),
+            (2, 3),
+            (3, 4),
+            (3, 5),
+            (4, 6),
+            (5, 6),
+            (4, 7),
+            (5, 7),
+            (4, 8),
+            (5, 8),
+            (8, 9),
+            (9, 7),
+        ]);
+
+        for direction in [0, DIRECTION_RIGHT] {
+            let placed = arrange_graph(FRAME, layout(LAYOUT_LAYERS, direction), &system, &pairs);
+
+            // Along a lane a gap (16) from its neighbours; across, in the middle of a gap and a half
+            assert!(clearance(&placed, pairs[7], 7) >= 12.0);
+            assert!(clearance(&placed, pairs[8], 8) >= 12.0);
+            let counts: Vec<usize> = placed.bends.iter().map(|b| b.len() / 2).collect();
+            assert_eq!(counts, [0, 0, 0, 0, 0, 0, 0, 6, 6, 0, 0, 0, 0]);
+        }
+    }
+
+    #[test]
+    fn layers_run_a_link_closing_a_loop_back_up_its_own_lane() {
+        let pairs = links(&[(0, 1), (1, 2), (2, 3), (2, 0)]);
+        let placed = arrange_graph(FRAME, layout(LAYOUT_LAYERS, 0), &boxes(4), &pairs);
+
+        assert_eq!(placed.sides[3], (SIDE_N, SIDE_S));
+        assert_eq!(placed.bends[3].len(), 8);
+        assert!(clearance(&placed, pairs[3], 3) >= 12.0);
+        assert_eq!(placed.frame.width, 100.0 + 16.0);
+    }
+
+    #[test]
+    fn no_bends_for_a_link_of_one_layer_nor_in_a_tree_or_around_a_centre() {
+        let pairs = links(&[(0, 1), (1, 2), (0, 2)]);
+
+        for mode in [LAYOUT_TREE, LAYOUT_RADIAL] {
+            let placed = arrange_graph(FRAME, layout(mode, 0), &boxes(3), &pairs);
+            assert!(placed.bends.iter().all(Vec::is_empty));
+        }
+
+        let placed = arrange_graph(FRAME, layout(LAYOUT_LAYERS, 0), &boxes(3), &pairs);
+        assert!(placed.bends[0].is_empty());
+        assert!(!placed.bends[2].is_empty());
     }
 }

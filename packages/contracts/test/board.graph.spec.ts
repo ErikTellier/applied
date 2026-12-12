@@ -1,9 +1,10 @@
 // The graph layouts (docs/specs/auto-layout.md, items 2 to 8): a tree with each parent over its
 // children, several roots side by side, a loop, lone children in a row under the graph, layers
 // with a backward link and their crossings reduced, a radial graph on its rings, the frame fitted
-// with its corner kept, and the links' sides.
+// with its corner kept, and the links' sides; in layers, the lanes of the links that skip layers
+// (docs/specs/layers-long-edges.md), no route crossing a box.
 import { SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '../src/board.arrow.js';
-import { arrangeGraph, type GraphLink } from '../src/board.graph.js';
+import { arrangeGraph, type GraphLink, type GraphPlaced } from '../src/board.graph.js';
 import {
   DEFAULT_LAYOUT,
   DIRECTION_RIGHT,
@@ -118,6 +119,124 @@ describe('Layers', () => {
   });
 });
 
+// An item of an array known to hold it
+function at<T>(items: readonly T[], i: number): T {
+  const item = items[i];
+
+  if (item === undefined) {
+    throw new Error(`no item ${String(i)}`);
+  }
+
+  return item;
+}
+
+// A link's route as the layout draws it: from its start's anchor (the middle of its side) through
+// its bends to its end's anchor, each piece along an axis
+function routeOf(placed: GraphPlaced, links: readonly GraphLink[], i: number): number[][] {
+  const anchor = (b: LayoutBox, side: number): number[] => [
+    side === SIDE_E ? b.x + b.width : side === SIDE_W ? b.x : b.x + b.width / 2,
+    side === SIDE_S ? b.y + b.height : side === SIDE_N ? b.y : b.y + b.height / 2,
+  ];
+  const [start, end] = placed.sides[i] ?? [SIDE_S, SIDE_N];
+  const bends = placed.bends[i] ?? [];
+  const points = [anchor(at(placed.children, links[i]?.from ?? 0), start)];
+
+  for (let k = 0; k < bends.length; k += 2) {
+    points.push([bends[k] ?? 0, bends[k + 1] ?? 0]);
+  }
+
+  points.push(anchor(at(placed.children, links[i]?.to ?? 0), end));
+  return points;
+}
+
+// The least distance between a route and the boxes other than its ends', each piece along an axis
+function clearance(placed: GraphPlaced, links: readonly GraphLink[], i: number): number {
+  const route = routeOf(placed, links, i);
+  let least = Infinity;
+
+  for (let k = 1; k < route.length; k += 1) {
+    const [x0 = 0, y0 = 0] = route[k - 1] ?? [];
+    const [x1 = 0, y1 = 0] = route[k] ?? [];
+    expect(x0 === x1 || y0 === y1).toBe(true);
+
+    placed.children.forEach((b, n) => {
+      if (n === links[i]?.from || n === links[i]?.to) {
+        return;
+      }
+
+      const dx = Math.max(b.x - Math.max(x0, x1), Math.min(x0, x1) - (b.x + b.width), 0);
+      const dy = Math.max(b.y - Math.max(y0, y1), Math.min(y0, y1) - (b.y + b.height), 0);
+      least = Math.min(least, Math.max(dx, dy));
+    });
+  }
+
+  return least;
+}
+
+describe('Layers, links that skip layers', () => {
+  // The MCP trial's graph: the apps (4, 5) reach the database (7) past the cache (6), the job
+  // queue (8) and the workers (9)
+  const system = [box(108), box(88), box(88), box(142), ...boxes(6)];
+  const systemLinks = [
+    link(0, 1),
+    link(0, 2),
+    link(2, 3),
+    link(3, 4),
+    link(3, 5),
+    link(4, 6),
+    link(5, 6),
+    link(4, 7),
+    link(5, 7),
+    link(4, 8),
+    link(5, 8),
+    link(8, 9),
+    link(9, 7),
+  ];
+
+  it('runs each one through a lane, a gap from the boxes beside it, going down or right', () => {
+    for (const direction of [0, DIRECTION_RIGHT]) {
+      const placed = arrangeGraph(
+        frame,
+        layout({ mode: LAYOUT_LAYERS, direction }),
+        system,
+        systemLinks,
+      );
+
+      // Along a lane a gap (16) from its neighbours; across, in the middle of a gap and a half
+      expect(clearance(placed, systemLinks, 7)).toBeGreaterThanOrEqual(12);
+      expect(clearance(placed, systemLinks, 8)).toBeGreaterThanOrEqual(12);
+      // Only the two links to the database skip layers: four bends each, the lanes shifting once
+      expect(placed.bends.map((bends) => bends.length / 2)).toEqual([
+        0, 0, 0, 0, 0, 0, 0, 6, 6, 0, 0, 0, 0,
+      ]);
+    }
+  });
+
+  it('runs a link closing a loop back up its own lane', () => {
+    // 0 → 1 → 2 → 3, 2 → 0 back up past 1
+    const links = [link(0, 1), link(1, 2), link(2, 3), link(2, 0)];
+    const placed = arrangeGraph(frame, layout({ mode: LAYOUT_LAYERS }), boxes(4), links);
+
+    expect(placed.sides[3]).toEqual([SIDE_N, SIDE_S]);
+    expect(placed.bends[3]).toHaveLength(8);
+    expect(clearance(placed, links, 3)).toBeGreaterThanOrEqual(12);
+    // The frame holds the lane, a gap beside the boxes
+    expect(placed.frame.width).toBe(100 + 16);
+  });
+
+  it('gives no bends to a link of one layer, nor in a tree or around a centre', () => {
+    const links = [link(0, 1), link(1, 2), link(0, 2)];
+
+    for (const mode of [LAYOUT_TREE, LAYOUT_RADIAL]) {
+      expect(arrangeGraph(frame, layout({ mode }), boxes(3), links).bends).toEqual([[], [], []]);
+    }
+
+    expect(arrangeGraph(frame, layout({ mode: LAYOUT_LAYERS }), boxes(3), links).bends[0]).toEqual(
+      [],
+    );
+  });
+});
+
 describe('Radial', () => {
   it('puts the root in the middle and its children on a ring around it', () => {
     const placed = arrangeGraph(frame, layout({ mode: LAYOUT_RADIAL }), boxes(5), [
@@ -168,6 +287,7 @@ describe('no children', () => {
       frame,
       children: [],
       sides: [],
+      bends: [],
     });
   });
 });

@@ -266,8 +266,9 @@ diagram, in a local notebook with no account.
   showed each change as it came, and the journal listed every step. It dropped its first
   `layers` diagram after reading it back: an edge that skips a layer runs straight through the
   boxes between (the layout keeps no room for it, in the front as on the server), so it placed
-  the nodes itself. `draw_diagram`'s description now says so; the layout's own fix is left for
-  its branch.
+  the nodes itself. `draw_diagram`'s description said so until the layout's own fix
+  (`docs/specs/layers-long-edges.md`) gave such an edge a lane between the boxes; the warning is
+  gone.
 - **Desktop.** The mode is kept in `%APPDATA%\applied\settings.json` (`agents`), and
   `agents.json` is written while the app is open, in every mode (so the relay says "agents are
   off" rather than "applied is not open", found in the trial), and removed at exit. In development (no desktop

@@ -833,10 +833,16 @@ impl Sheet {
             .collect();
         let route = graph_route(layout.mode);
 
-        for ((from, to, link), &(start, end)) in links.into_iter().zip(&placed.sides) {
+        for (((from, to, link), &(start, end)), bends) in
+            links.into_iter().zip(&placed.sides).zip(&placed.bends)
+        {
+            // A link that skips layers through its lane, its bends from the panel's corner
             let link = Link {
                 route,
-                bends: Vec::new(),
+                bends: bends
+                    .chunks(2)
+                    .map(|pair| (pair[0] - self.origin.0, pair[1] - self.origin.1))
+                    .collect(),
                 ..link
             };
             self.link((members[from], start, 0.5), (members[to], end, 0.5), link);
@@ -2806,6 +2812,16 @@ mod tests {
 
             assert_eq!(placed.frame, f, "frame {frame}");
             assert_eq!(placed.children, boxes, "frame {frame}");
+            // The links' bends, through their lanes, stored as the layout gives them
+            let bends: Vec<Vec<f64>> = board
+                .arrows
+                .iter()
+                .filter(|arrow| {
+                    index(arrow.start.brick).is_some() && index(arrow.end.brick).is_some()
+                })
+                .map(|arrow| arrow.bends.clone())
+                .collect();
+            assert_eq!(placed.bends, bends, "frame {frame}");
         }
 
         assert_eq!(graphs, 3);

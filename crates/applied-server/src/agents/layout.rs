@@ -255,16 +255,19 @@ fn place(
         // The links' sides and routes, where they differ; a locked arrow is left as it is
         let route = graph_route(layout.mode);
 
-        for ((arrow, fields, _), sides) in links.iter().zip(&placed.sides) {
+        for (((arrow, fields, _), sides), bends) in
+            links.iter().zip(&placed.sides).zip(&placed.bends)
+        {
             let (start, end) = *sides;
 
+            // A link that skips layers keeps the bends of its lane (docs/specs/layers-long-edges.md)
             if fields.locked
                 || (fields.start.side == start
                     && fields.end.side == end
                     && fields.start.at == 0.5
                     && fields.end.at == 0.5
                     && fields.route == route
-                    && fields.bends.is_empty())
+                    && same_bends(&fields.bends, bends))
             {
                 continue;
             }
@@ -288,7 +291,7 @@ fn place(
                 record.insert("start".into(), start_end);
                 record.insert("end".into(), end_end);
                 record.insert("route".into(), json!(route));
-                record.insert("bends".into(), json!([]));
+                record.insert("bends".into(), json!(bends));
             }
 
             changes.push(json!({ "kind": "arrow", "op": "update", "id": arrow, "fields": value }));
@@ -381,6 +384,11 @@ fn graph_links(
     links.sort_by_key(|(id, _, _)| format!("a#{id}"));
 
     Ok(links)
+}
+
+// Whether an arrow's stored bends are the ones a layout gives, within what a float32 keeps
+fn same_bends(stored: &[f64], wanted: &[f64]) -> bool {
+    stored.len() == wanted.len() && stored.iter().zip(wanted).all(|(a, b)| (a - b).abs() < SAME)
 }
 
 // A brick given a new box when it differs: a frame moved carries its contents along

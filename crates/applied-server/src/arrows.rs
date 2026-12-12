@@ -700,9 +700,12 @@ fn stored_place(value: f64) -> f64 {
     }
 }
 
-// A place read back: as the NestJS API read a `real` when a float32 holds it, else whole
+// A place read back: on the board, as the NestJS API read a `real` when a float32 holds it; in an
+// inside's region, whole, as stored_place kept it. There a float32's shortest decimal is not the
+// place: 1 074 004 480, a float32, would read as 1 074 004 500, and a layout's bends, often on such
+// places, would move by 20 units between the server and the page
 fn read_place(value: f64) -> f64 {
-    if f64::from(value as f32) == value {
+    if value < INSIDE_ORIGIN && f64::from(value as f32) == value {
         f32_value(value)
     } else {
         value
