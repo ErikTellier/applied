@@ -6,6 +6,7 @@
 // (another window saved first) is refused, and a bar over the note offers to keep this window's
 // text or take the other's. Where the note was scrolled to is kept in the browser's history
 // entry, so Back and Forward bring the note back where it was left.
+import type { InkTool } from '../notes/ink-view.js';
 import {
   lazy,
   Suspense,
@@ -62,6 +63,7 @@ const MarkdownEditor = lazy(() =>
  *   - onOpenPage: a link or a card pressed: that page opened
  *   - onSave:     the saving's state, for the title bar
  *   - onReady:    the editor's commands, for the ribbon; undefined as the note goes
+ *   - inkTool:    what a press does on the note (select, draw, erase) and the Pencil's settings
  *
  * Returns: the note's page
  */
@@ -74,6 +76,7 @@ export function NotePage({
   onOpenPage,
   onSave,
   onReady,
+  inkTool,
 }: {
   page: NotebookPage;
   pages: readonly NotebookPage[];
@@ -83,6 +86,7 @@ export function NotePage({
   onOpenPage: (id: number) => void;
   onSave: (state: SaveState) => void;
   onReady?: ((commands: NoteCommands | undefined) => void) | undefined;
+  inkTool?: InkTool | undefined;
 }): ReactElement {
   const [loaded, setLoaded] = useState<NoteText>();
   const [failed, setFailed] = useState(false);
@@ -290,6 +294,8 @@ export function NotePage({
             <MarkdownEditor
               key={`${String(id)}-${String(generation)}`}
               text={loaded.text}
+              ink={loaded.ink ?? []}
+              inkTool={inkTool}
               placeholder="Type / for blocks"
               pages={pages.map((entry) => ({
                 id: entry.id,
@@ -331,8 +337,8 @@ export function NotePage({
                   restoreScroll();
                 }
               }}
-              onChange={(text) => {
-                typed.current = { ...typed.current, text };
+              onChange={(text, ink) => {
+                typed.current = { ...typed.current, text, ink };
                 dirty.current = true;
                 onSave('saving');
                 window.clearTimeout(timer.current);

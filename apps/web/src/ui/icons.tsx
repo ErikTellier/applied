@@ -82,6 +82,13 @@ export const PencilIcon = (): ReactElement => (
   </Icon>
 );
 
+// The Eraser (docs/specs/ribbon-unified.md, item 17): a block tipped over a line it wipes
+export const EraserIcon = (): ReactElement => (
+  <Icon>
+    <path d="M8.5 15.5l-4-4 7-7 5 5-5.5 5.5M6.5 9.5l5 5M8.5 15.5H16" />
+  </Icon>
+);
+
 export const TextIcon = (): ReactElement => (
   <Icon>
     <path d="M5 5h10M10 5v11" />
@@ -566,11 +573,71 @@ export const AlignEndIcon = (): ReactElement => (
   </Icon>
 );
 
-// A note among the pages (docs/specs/notes.md): a sheet with lines of text
+// The pages' kinds (docs/specs/page-tree.md): a note is a sheet with lines of text, a whiteboard
+// a frame holding a shape joined to a line
 export const NoteKindIcon = (): ReactElement => (
-  <Icon size={14} view={16} width={1.3}>
-    <path d="M4 2h6l3 3v9H4z" />
-    <path d="M6.5 7.5h4M6.5 10h4M6.5 12.5h2.5" />
+  <Icon size={16} view={16} width={1.3}>
+    <path d="M4 1.5h5.5l3 3v10H4z" />
+    <path d="M6 7.5h4.5M6 10h4.5M6 12.5h3" />
+  </Icon>
+);
+
+export const WhiteboardKindIcon = (): ReactElement => (
+  <Icon size={16} view={16} width={1.3}>
+    <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
+    <rect x="4.5" y="5.5" width="3.5" height="3" rx="0.6" />
+    <path d="M8 7h2.5v3.5" />
+  </Icon>
+);
+
+// The page tree's chevron: points right, turned down by its row when the page is unfolded
+export const TreeChevronIcon = (): ReactElement => (
+  <Icon size={14} view={16} width={1.7}>
+    <path d="M6 3.5l4.5 4.5L6 12.5" />
+  </Icon>
+);
+
+// The page tree's menu (docs/specs/page-tree.md): a page opened, made deeper or shallower, folded
+// or unfolded with its subpages, renamed
+export const OpenPageIcon = (): ReactElement => (
+  <Icon size={16} view={16} width={1.3}>
+    <path d="M9 2.5h4.5V7M13.5 2.5L7.5 8.5M11.5 9.5v4h-9v-9h4" />
+  </Icon>
+);
+
+export const IndentIcon = (): ReactElement => (
+  <Icon size={16} view={16} width={1.3}>
+    <path d="M2.5 3h11M7.5 6.5h6M7.5 10h6M2.5 13.5h11M2.5 6l2.5 2.2L2.5 10.4" />
+  </Icon>
+);
+
+export const OutdentIcon = (): ReactElement => (
+  <Icon size={16} view={16} width={1.3}>
+    <path d="M2.5 3h11M7.5 6.5h6M7.5 10h6M2.5 13.5h11M5 6L2.5 8.2 5 10.4" />
+  </Icon>
+);
+
+export const FoldIcon = (): ReactElement => (
+  <Icon size={16} view={16} width={1.4}>
+    <path d="M4.5 2.5L8 6l3.5-3.5M4.5 13.5L8 10l3.5 3.5" />
+  </Icon>
+);
+
+export const UnfoldIcon = (): ReactElement => (
+  <Icon size={16} view={16} width={1.4}>
+    <path d="M4.5 6L8 2.5 11.5 6M4.5 10L8 13.5l3.5-3.5" />
+  </Icon>
+);
+
+export const RenameIcon = (): ReactElement => (
+  <Icon size={16} view={16} width={1.3}>
+    <path d="M10.5 2.5l3 3-8 8H2.5v-3zM9 4l3 3" />
+  </Icon>
+);
+
+export const MoveToIcon = (): ReactElement => (
+  <Icon size={16} view={16} width={1.3}>
+    <path d="M2 5V3.5A1 1 0 0 1 3 2.5h3l1.5 1.5H13a1 1 0 0 1 1 1V12.5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V10M1.5 7.5h7M6.5 5.5l2 2-2 2" />
   </Icon>
 );
 

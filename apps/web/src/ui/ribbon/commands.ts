@@ -1,10 +1,12 @@
-// The ribbon's commands (docs/specs/ribbon-tools.md): the tool bar, always shown at the line's
-// left, and every fixed tab's groups and buttons, described once, as data. No command shows in
-// two tabs and no tool in a tab, so the tabs hold what only they do. The ribbon draws this table
-// and the page runs what a button names, so a tab is added (a future page kind's) by adding rows,
-// not code. The selection's own tab is not here: it is the inspector's sections, drawn beside
-// the tool bar. A command says on which kinds of page it shows (docs/specs/notes.md, item 5): a
-// note has its own tool bar (the lines' kinds) and its own Home and Insert, and no Draw.
+// The ribbon's commands (docs/specs/ribbon-unified.md; ribbon-tools.md before it): the fixed bar,
+// always shown at the line's left whatever the page, tab or selection (the lists, Back and
+// Forward, Undo and Redo, Cut, Copy and Duplicate, then the tool), and the three fixed tabs'
+// groups and buttons, described once, as data. No command shows in two places, so the tabs hold
+// what only they do. The ribbon draws this table and the page runs what a button names, so a tab
+// is added (a future page kind's) by adding rows, not code. The selection's own tab is not here:
+// it is the inspector's sections. A command says on which kinds of page it shows
+// (docs/specs/notes.md, item 5): a note's Home holds its line kinds, marks and blocks, a
+// whiteboard's its tools, what it inserts, and its text or, with the Pencil, the pens.
 import { createElement, type ReactElement } from 'react';
 import { BRICK_COLORS, COLOR_INK } from '@applied/contracts/brick';
 import { STROKE_WIDTHS } from '@applied/contracts/stroke';
@@ -13,6 +15,8 @@ import type { AppUpdate } from '../../api/project.js';
 import type { Tool } from '../../board/shell-store.js';
 import type { LineStyle } from '../../board/rich-edits.js';
 import {
+  BackIcon,
+  ForwardIcon,
   BoldIcon,
   BulletsIcon,
   CalloutIcon,
@@ -53,6 +57,7 @@ import {
   NoteIcon,
   OpenProjectIcon,
   PencilIcon,
+  EraserIcon,
   RectangleIcon,
   RedoIcon,
   SaveCopyIcon,
@@ -76,20 +81,13 @@ export const SOON = 'Coming soon';
  *
  * Usage:  a fixed tab of the ribbon, by its name as shown.
  */
-export type RibbonTab = 'File' | 'Home' | 'Insert' | 'Draw' | 'View';
-
-/** The fixed tabs, in their order; Home is shown at the start (docs/specs/notebook.md, decision 4). */
-export const RIBBON_TABS: readonly RibbonTab[] = ['File', 'Home', 'Insert', 'Draw', 'View'];
+export type RibbonTab = 'File' | 'Home' | 'View';
 
 /**
- * tabsOf
- *
- * Args:    kind: the kind of the page shown
- * Returns: the fixed tabs it shows: a note has no Draw (docs/specs/notes.md, item 5)
+ * The fixed tabs, in their order, the same on every kind of page (docs/specs/ribbon-unified.md);
+ * Home is shown at the start (docs/specs/notebook.md, decision 4).
  */
-export function tabsOf(kind: PageKind): readonly RibbonTab[] {
-  return kind === 'note' ? RIBBON_TABS.filter((tab) => tab !== 'Draw') : RIBBON_TABS;
-}
+export const RIBBON_TABS: readonly RibbonTab[] = ['File', 'Home', 'View'];
 
 /** What a note's mark, line kind and inserted block are named, as the editor takes them. */
 export type NoteMark = 'bold' | 'italic' | 'strike' | 'highlight' | 'code';
@@ -117,8 +115,8 @@ export type RibbonAction =
   | 'openProject'
   | 'saveCopy'
   | 'recent'
-  | 'moveToPage'
-  | 'pageCard'
+  | 'back'
+  | 'forward'
   | `pen:${number}`
   | `highlighter:${number}`
   | `width:${number}`
@@ -132,10 +130,6 @@ export type RibbonAction =
   | 'checkUpdates'
   | 'installUpdate'
   // A note's (docs/specs/notes.md): run by its editor
-  | 'note:undo'
-  | 'note:redo'
-  | 'note:cut'
-  | 'note:copy'
   | 'note:link'
   | `note:mark:${NoteMark}`
   | `note:line:${NoteLine}`
@@ -144,10 +138,10 @@ export type RibbonAction =
 /**
  * RibbonCommand
  *
- * Usage:  a button of the tool bar or of a fixed tab.
+ * Usage:  a button of the fixed bar or of a fixed tab.
  * Fields:
  *   - id:       unique in the table
- *   - tab, group: where it shows; a divider separates two groups. The tool bar's have no tab
+ *   - tab, group: where it shows; a divider separates two groups. The fixed bar's have no tab
  *   - label:    its accessible name and tooltip, with its keys ("Rectangle (R)")
  *   - text:     a word shown beside its icon, for those whose icon alone is unclear
  *   - icon:     its icon
@@ -177,13 +171,39 @@ const EVERY: readonly PageKind[] = ['whiteboard', 'note'];
 // Shown on a note alone
 const NOTE: readonly PageKind[] = ['note'];
 
-// A tool's button, in the tool bar
+// A tool's button, in Home and in the fixed bar's tool menu; a whiteboard's alone unless said
 const tool = (
   group: string,
   value: Tool,
   label: string,
   icon: () => ReactElement,
-): RibbonCommand => ({ id: `tool-${value}`, group, label, icon, tool: value });
+  pages?: readonly PageKind[],
+): RibbonCommand => ({
+  id: `tool-${value}`,
+  tab: 'Home',
+  group,
+  label,
+  icon,
+  tool: value,
+  ...(pages ? { pages } : {}),
+});
+
+// A button of the fixed bar: no tab, every kind of page
+const fixed = (
+  group: string,
+  value: RibbonAction,
+  label: string,
+  icon: () => ReactElement,
+  extra: Partial<RibbonCommand> = {},
+): RibbonCommand => ({
+  id: `fixed-${value}`,
+  group,
+  label,
+  icon,
+  action: value,
+  pages: EVERY,
+  ...extra,
+});
 
 // An action's button
 const action = (
@@ -219,14 +239,14 @@ export const HOME_COLORS: readonly { index: number; name: string }[] = [
   { index: 6, name: 'Red' },
 ];
 
-/** Draw's pens, by their colour's index. */
+/** The Pencil's pens, by their colour's index. */
 export const PEN_COLORS: readonly { index: number; name: string }[] = [
   { index: COLOR_INK, name: 'Black' },
   { index: 2, name: 'Blue' },
   { index: 6, name: 'Red' },
 ];
 
-/** Draw's highlighters, by their colour's index. */
+/** The Pencil's highlighters, by their colour's index. */
 export const HIGHLIGHTER_COLORS: readonly { index: number; name: string }[] = [
   { index: 4, name: 'Yellow' },
   { index: 3, name: 'Green' },
@@ -235,11 +255,32 @@ export const HIGHLIGHTER_COLORS: readonly { index: number; name: string }[] = [
 /** The pen's widths' names, by their index in STROKE_WIDTHS. */
 export const WIDTH_NAMES = ['Fine', 'Medium', 'Bold'] as const;
 
-/** The tool bar's buttons, in their order: always shown at the ribbon's line's left. */
+/**
+ * FIXED
+ *
+ * Usage:  the fixed bar's buttons, in their order: at the ribbon's line's left on every page, tab
+ * and selection, so the hand finds them at the same place (docs/specs/ribbon-unified.md, 1 to 4).
+ * The page runs each on what is shown: a whiteboard's history and selection, or a note's editor.
+ * The tool's button follows them, drawn by the ribbon (its icon is the tool in use).
+ */
+export const FIXED: readonly RibbonCommand[] = [
+  fixed('Pages', 'toggleLists', 'Lists (Ctrl+Shift+H)', ListsIcon),
+  fixed('Go', 'back', 'Back (Alt+Left)', BackIcon),
+  fixed('Go', 'forward', 'Forward (Alt+Right)', ForwardIcon),
+  fixed('History', 'undo', 'Undo (Ctrl+Z)', UndoIcon),
+  fixed('History', 'redo', 'Redo (Ctrl+Y)', RedoIcon),
+  fixed('Clipboard', 'cut', 'Cut (Ctrl+X)', CutIcon, { needs: 'selection' }),
+  fixed('Clipboard', 'copy', 'Copy (Ctrl+C)', CopyIcon, { needs: 'selection' }),
+  fixed('Clipboard', 'duplicate', 'Duplicate (Ctrl+D)', DuplicateIcon, { needs: 'selection' }),
+];
+
+/**
+ * The tools, in their order: Home's first groups, and the tool button's menu. On a note, Select
+ * (its text) and the ink's tools alone (docs/specs/ribbon-unified.md, items 3 and 8).
+ */
 export const TOOLS: readonly RibbonCommand[] = [
-  tool('Move', 'select', 'Select (V)', SelectIcon),
+  tool('Move', 'select', 'Select (V)', SelectIcon, EVERY),
   tool('Move', 'hand', 'Hand (H)', HandIcon),
-  tool('Move', 'pencil', 'Pencil (P)', PencilIcon),
   tool('Shapes', 'rectangle', 'Rectangle (R)', RectangleIcon),
   tool('Shapes', 'ellipse', 'Ellipse (O)', EllipseIcon),
   tool('Shapes', 'diamond', 'Diamond (D)', DiamondIcon),
@@ -248,6 +289,30 @@ export const TOOLS: readonly RibbonCommand[] = [
   tool('Links', 'arrow', 'Elbow arrow (A)', ElbowArrowIcon),
   tool('Links', 'line', 'Line (L)', LineIcon),
   tool('Links', 'frame', 'Frame (F)', FrameIcon),
+  tool('Draw', 'pencil', 'Pencil (P)', PencilIcon, EVERY),
+  tool('Draw', 'eraser', 'Eraser (E)', EraserIcon, EVERY),
+];
+
+// A line kind's button of a note's Home
+const noteLine = (value: NoteLine, label: string, icon: () => ReactElement): RibbonCommand => ({
+  id: `note-line-${value}`,
+  tab: 'Home',
+  group: value.startsWith('h') || value === 'paragraph' ? 'Kinds' : 'Lists',
+  label,
+  icon,
+  action: `note:line:${value}`,
+  pages: NOTE,
+});
+
+/** A note's line kinds, Home's first groups on a note, where a whiteboard has its tools. */
+export const NOTE_LINES: readonly RibbonCommand[] = [
+  noteLine('paragraph', 'Text (Ctrl+Alt+0)', ParagraphIcon),
+  noteLine('h1', 'Heading 1 (Ctrl+Alt+1)', Heading1Icon),
+  noteLine('h2', 'Heading 2 (Ctrl+Alt+2)', Heading2Icon),
+  noteLine('h3', 'Heading 3 (Ctrl+Alt+3)', Heading3Icon),
+  noteLine('bullet', 'Bulleted list (- )', BulletsIcon),
+  noteLine('numbered', 'Numbered list (1. )', NumberedIcon),
+  noteLine('task', 'Task list ([] )', TaskIcon),
 ];
 
 /** Every fixed tab's buttons, in the order they show. */
@@ -268,14 +333,9 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
     pages: EVERY,
   }),
 
-  action('Home', 'History', 'undo', 'Undo (Ctrl+Z)', UndoIcon),
-  action('Home', 'History', 'redo', 'Redo (Ctrl+Y)', RedoIcon),
-  action('Home', 'Clipboard', 'cut', 'Cut (Ctrl+X)', CutIcon, { needs: 'selection' }),
-  action('Home', 'Clipboard', 'copy', 'Copy (Ctrl+C)', CopyIcon, { needs: 'selection' }),
-  action('Home', 'Clipboard', 'duplicate', 'Duplicate (Ctrl+D)', DuplicateIcon, {
-    text: 'Duplicate',
-    needs: 'selection',
-  }),
+  ...TOOLS,
+  action('Home', 'Media', 'library', 'Icon library (I)', IconsIcon),
+  action('Home', 'Media', 'image', 'Image from a file', ImageIcon),
   ...HOME_COLORS.map(({ index, name }) =>
     action('Home', 'Colour', `color:${String(index)}` as RibbonAction, name, swatch(index), {
       needs: 'selection',
@@ -286,33 +346,29 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
   action('Home', 'Text', 'style:italic', 'Italic', ItalicIcon, { needs: 'selection' }),
   action('Home', 'Text', 'style:bullet', 'Bullets', BulletsIcon, { needs: 'selection' }),
 
-  action('Insert', 'Media', 'library', 'Icon library (I)', IconsIcon, { text: 'Icons' }),
-  action('Insert', 'Media', 'image', 'Image from a file', ImageIcon, { text: 'Image' }),
-  action('Insert', 'Pages', 'pageCard', 'Page card', DiagramIcon, { text: 'Page card' }),
-  action('Insert', 'Pages', 'moveToPage', 'Move to new page (Ctrl+Alt+F)', DiagramIcon, {
-    text: 'Move to new page',
-    needs: 'selection',
-  }),
-
   ...PEN_COLORS.map(({ index, name }) =>
-    action('Draw', 'Pens', `pen:${String(index)}` as RibbonAction, `${name} pen`, swatch(index)),
+    action('Home', 'Pens', `pen:${String(index)}` as RibbonAction, `${name} pen`, swatch(index), {
+      pages: EVERY,
+    }),
   ),
   ...HIGHLIGHTER_COLORS.map(({ index, name }) =>
     action(
-      'Draw',
+      'Home',
       'Highlighters',
       `highlighter:${String(index)}` as RibbonAction,
       `${name} highlighter`,
       swatch(index, true),
+      { pages: EVERY },
     ),
   ),
   ...STROKE_WIDTHS.map((_, index) =>
     action(
-      'Draw',
+      'Home',
       'Width',
       `width:${String(index)}` as RibbonAction,
       WIDTH_NAMES[index] ?? '',
       widthIcon(index),
+      { pages: EVERY },
     ),
   ),
 
@@ -324,20 +380,14 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
     text: 'Fit selection',
     needs: 'selection',
   }),
-  action('View', 'Show', 'toggleLists', 'Lists (Ctrl+Shift+H)', ListsIcon, {
-    text: 'Lists',
-    pages: EVERY,
-  }),
   action('View', 'Focus', 'hideInterface', 'Hide interface (Ctrl+\\)', HideIcon, {
     text: 'Hide interface',
     pages: EVERY,
   }),
 
-  // A note's Home and Insert (docs/specs/notes.md, item 5)
-  action('Home', 'History', 'note:undo', 'Undo (Ctrl+Z)', UndoIcon, { pages: NOTE }),
-  action('Home', 'History', 'note:redo', 'Redo (Ctrl+Y)', RedoIcon, { pages: NOTE }),
-  action('Home', 'Clipboard', 'note:cut', 'Cut (Ctrl+X)', CutIcon, { pages: NOTE }),
-  action('Home', 'Clipboard', 'note:copy', 'Copy (Ctrl+C)', CopyIcon, { pages: NOTE }),
+  // A note's Home (docs/specs/notes.md, item 5; ribbon-unified.md, item 8): its line kinds,
+  // marks and blocks
+  ...NOTE_LINES,
   action('Home', 'Marks', 'note:mark:bold', 'Bold (Ctrl+B)', BoldIcon, { pages: NOTE }),
   action('Home', 'Marks', 'note:mark:italic', 'Italic (Ctrl+I)', ItalicIcon, { pages: NOTE }),
   action('Home', 'Marks', 'note:mark:strike', 'Strikethrough', StrikeIcon, { pages: NOTE }),
@@ -347,48 +397,23 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
   action('Home', 'Marks', 'note:mark:code', 'Code (Ctrl+E)', InlineCodeIcon, { pages: NOTE }),
   action('Home', 'Marks', 'note:link', 'Link (Ctrl+K)', LinkIcon, { pages: NOTE }),
 
-  action('Insert', 'Blocks', 'note:insert:table', 'Table', TableIcon, {
-    text: 'Table',
+  action('Home', 'Blocks', 'note:insert:table', 'Table', TableIcon, {
     pages: NOTE,
   }),
-  action('Insert', 'Blocks', 'note:insert:image', 'Picture from a file', ImageIcon, {
-    text: 'Picture',
+  action('Home', 'Blocks', 'note:insert:image', 'Picture from a file', ImageIcon, {
     pages: NOTE,
   }),
-  action('Insert', 'Pages', 'note:insert:whiteboard', 'A whiteboard of the project', DiagramIcon, {
-    text: 'Whiteboard',
+  action('Home', 'Pages', 'note:insert:whiteboard', 'A whiteboard of the project', DiagramIcon, {
     pages: NOTE,
   }),
-  action('Insert', 'Pages', 'note:insert:pageLink', 'Link to a page ([[)', PageLinkIcon, {
-    text: 'Page link',
+  action('Home', 'Pages', 'note:insert:pageLink', 'Link to a page ([[)', PageLinkIcon, {
     pages: NOTE,
   }),
-  action('Insert', 'More', 'note:insert:code', 'Code block', CodeBlockIcon, { pages: NOTE }),
-  action('Insert', 'More', 'note:insert:math', 'Formula ($$)', FormulaIcon, { pages: NOTE }),
-  action('Insert', 'More', 'note:insert:callout', 'Callout', CalloutIcon, { pages: NOTE }),
-  action('Insert', 'More', 'note:insert:divider', 'Divider (---)', DividerIcon, { pages: NOTE }),
-  action('Insert', 'More', 'note:insert:date', 'Date (@today)', DateIcon, { pages: NOTE }),
-];
-
-// A line kind's button of a note's tool bar
-const noteLine = (value: NoteLine, label: string, icon: () => ReactElement): RibbonCommand => ({
-  id: `note-line-${value}`,
-  group: value.startsWith('h') || value === 'paragraph' ? 'Kinds' : 'Lists',
-  label,
-  icon,
-  action: `note:line:${value}`,
-  pages: NOTE,
-});
-
-/** A note's tool bar, in place of the whiteboard's tools: the kinds of its lines. */
-export const NOTE_TOOLS: readonly RibbonCommand[] = [
-  noteLine('paragraph', 'Text (Ctrl+Alt+0)', ParagraphIcon),
-  noteLine('h1', 'Heading 1 (Ctrl+Alt+1)', Heading1Icon),
-  noteLine('h2', 'Heading 2 (Ctrl+Alt+2)', Heading2Icon),
-  noteLine('h3', 'Heading 3 (Ctrl+Alt+3)', Heading3Icon),
-  noteLine('bullet', 'Bulleted list (- )', BulletsIcon),
-  noteLine('numbered', 'Numbered list (1. )', NumberedIcon),
-  noteLine('task', 'Task list ([] )', TaskIcon),
+  action('Home', 'More', 'note:insert:code', 'Code block', CodeBlockIcon, { pages: NOTE }),
+  action('Home', 'More', 'note:insert:math', 'Formula ($$)', FormulaIcon, { pages: NOTE }),
+  action('Home', 'More', 'note:insert:callout', 'Callout', CalloutIcon, { pages: NOTE }),
+  action('Home', 'More', 'note:insert:divider', 'Divider (---)', DividerIcon, { pages: NOTE }),
+  action('Home', 'More', 'note:insert:date', 'Date (@today)', DateIcon, { pages: NOTE }),
 ];
 
 /**

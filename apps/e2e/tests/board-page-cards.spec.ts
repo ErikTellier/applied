@@ -6,7 +6,8 @@
 //   reload stays on it;
 // - Ctrl+Alt+F on a plain frame makes it the card, and one undo takes the page away again;
 // - the inspector's Move to new page, Ctrl+wheel into the card opens its page and out of it goes
-//   Back; Page card draws a second card, a rename names both, deleting the page leaves frames
+//   Back; its page dragged from the lists draws a second card, a rename names both, deleting
+//   the page leaves frames
 //   titled "Deleted page" and its undo gives them back.
 // Each test works left of the board, where it is empty, and deletes what it made, pages included.
 import { BRICK_FILLS, INSIDE_ORIGIN, SHAPE_FRAME } from '@applied/contracts/brick';
@@ -316,9 +317,11 @@ test('opens a page by zooming into its card and goes Back by zooming out; two ca
     const screen = await viewAt(page, corner.x + 250, corner.y + 150);
     const title = onScreen(screen, corner.x + 12, corner.y - 16);
     await page.mouse.click(title.x, title.y);
-    // Insert's Move to new page, the selection's tab left for it (selection-tab.md, item 5)
-    await page.getByRole('tab', { name: 'Insert' }).click();
-    await page.getByRole('button', { name: /Move to new page/ }).click();
+    // Arrange's Move to new page, on the selection's tab (ribbon-unified.md, item 10)
+    await page
+      .getByRole('group', { name: 'Arrange' })
+      .getByRole('button', { name: /Move to new page/ })
+      .click();
     await expect
       .poll(async () => (await savedOf(texts)).find((row) => row.shape === SHAPE_FRAME)?.inside)
       .toBeGreaterThan(0);
@@ -354,13 +357,17 @@ test('opens a page by zooming into its card and goes Back by zooming out; two ca
     await expect.poll(() => inRegion(page)).toBe(false);
     await expect(page).not.toHaveURL(new RegExp(`[?&]page=${String(shown?.id)}`));
 
-    // A second card of it from Insert › Page card, at the view's centre
-    await page.getByRole('tab', { name: 'Insert' }).click();
-    await page.getByRole('button', { name: 'Page card' }).click();
+    // A second card of it, its page dragged from the lists onto the board (ribbon-unified.md,
+    // item 12), selected where it landed
+    const canvas = page.locator('canvas').first();
+    const box = await canvas.boundingBox();
     await page
-      .getByRole('menu', { name: 'Page card' })
-      .getByRole('menuitem', { name: frame.text })
-      .click();
+      .getByRole('list', { name: 'Pages' })
+      .getByRole('button', { name: frame.text, exact: true })
+      .dragTo(canvas, {
+        targetPosition: { x: (box?.width ?? 800) / 2, y: (box?.height ?? 600) / 2 },
+      });
+    await expect(page.getByRole('tab', { name: 'Frame' })).toHaveAttribute('aria-selected', 'true');
     await savedChanges(page);
     await expect
       .poll(

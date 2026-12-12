@@ -3,7 +3,8 @@
 // drag in the lists), a section moved, and the notebook changed locally as the API's answers say,
 // so the lists follow at once and the next description confirms them. A page's parent is the
 // nearest page before it one level up: depths and parents say the same thing, and moving works
-// on depths.
+// on depths. The page tree's folds, and Indent, Outdent and Move to section, are here too
+// (docs/specs/page-tree.md).
 import type {
   DeletedPage,
   DeletedSection,
@@ -16,6 +17,12 @@ import { DEFAULT_SECTION_NAME } from '@applied/contracts/title';
 
 /** The deepest a page is indented: under a page under a page, three levels as OneNote's. */
 export const MAX_PAGE_DEPTH = 2;
+
+/**
+ * The drag's data type of a page of the lists, its id the value: dropped on a whiteboard it makes
+ * the page's card there, on a note a link to it (docs/specs/ribbon-unified.md, item 12).
+ */
+export const PAGE_DRAG_TYPE = 'application/x-applied-page';
 
 /** A page as a section lists it: the page and how deep it is indented (0 to MAX_PAGE_DEPTH). */
 export interface ListedPage {
@@ -410,4 +417,127 @@ export function restoredSection(
   );
 
   return { sections, pages: sortPages(sections, [...notebook.pages, ...pages]) };
+}
+
+/**
+ * hasSubpages
+ *
+ * Args:    listed: a section's pages with their depths; index: one of them
+ * Returns: whether the page there has subpages (the next page is deeper)
+ */
+export function hasSubpages(listed: readonly ListedPage[], index: number): boolean {
+  const depth = listed[index]?.depth;
+  const next = listed[index + 1]?.depth;
+
+  return depth !== undefined && next !== undefined && next > depth;
+}
+
+/**
+ * visiblePages
+ *
+ * Args:    listed: a section's pages with their depths, in order
+ * Returns: those the pages list shows (docs/specs/page-tree.md): the subpages of a folded page
+ *          left out, however deep
+ */
+export function visiblePages(listed: readonly ListedPage[]): ListedPage[] {
+  const shown: ListedPage[] = [];
+  // The depth past which pages are hidden, under a folded page
+  let hiddenPast = Number.POSITIVE_INFINITY;
+
+  for (const entry of listed) {
+    if (entry.depth > hiddenPast) {
+      continue;
+    }
+
+    shown.push(entry);
+    hiddenPast = entry.page.folded === true ? entry.depth : Number.POSITIVE_INFINITY;
+  }
+
+  return shown;
+}
+
+/**
+ * ancestorsOf
+ *
+ * Args:    notebook; id: a page's
+ * Returns: the pages it is under, its parent first
+ */
+export function ancestorsOf(notebook: Notebook, id: number): NotebookPage[] {
+  const byId = new Map(notebook.pages.map((page) => [page.id, page]));
+  const found: NotebookPage[] = [];
+  let parent = byId.get(id)?.parent ?? 0;
+
+  // At most MAX_PAGE_DEPTH levels; the bound also stops a loop in a broken notebook
+  while (parent !== 0 && found.length <= MAX_PAGE_DEPTH) {
+    const page = byId.get(parent);
+
+    if (!page) {
+      break;
+    }
+
+    found.push(page);
+    parent = page.parent;
+  }
+
+  return found;
+}
+
+/**
+ * indentPage
+ *
+ * Args:    notebook; id: a page's
+ * Returns: the arrangement with the page (and its subpages) one level deeper, under the page
+ *          above it at its level; undefined when it cannot go deeper
+ */
+export function indentPage(notebook: Notebook, id: number): NotebookOrder | undefined {
+  const page = notebook.pages.find((candidate) => candidate.id === id);
+
+  if (!page) {
+    return undefined;
+  }
+
+  const listed = sectionPages(notebook, page.section);
+  const index = listed.findIndex((entry) => entry.page.id === id);
+  const depth = listed[index]?.depth ?? 0;
+
+  return movePage(notebook, id, { section: page.section, index, depth: depth + 1 });
+}
+
+/**
+ * outdentPage
+ *
+ * Args:    notebook; id: a page's
+ * Returns: the arrangement with the page (and its subpages) one level up, right after its
+ *          parent's other subpages, so the pages after it keep their parent; undefined at the top
+ */
+export function outdentPage(notebook: Notebook, id: number): NotebookOrder | undefined {
+  const page = notebook.pages.find((candidate) => candidate.id === id);
+
+  if (!page || page.parent === 0) {
+    return undefined;
+  }
+
+  const moved = new Set(subtreeOf(notebook, id));
+  const rest = sectionPages(notebook, page.section).filter((entry) => !moved.has(entry.page.id));
+  const parentTree = subtreeOf(notebook, page.parent).filter((other) => !moved.has(other));
+  const last = parentTree[parentTree.length - 1];
+  const index = rest.findIndex((entry) => entry.page.id === last) + 1;
+  const parentDepth = rest.find((entry) => entry.page.id === page.parent)?.depth ?? 0;
+
+  return movePage(notebook, id, { section: page.section, index, depth: parentDepth });
+}
+
+/**
+ * moveToSection
+ *
+ * Args:    notebook; id: a page's; section: another section's
+ * Returns: the arrangement with the page (and its subpages) at the end of that section, at the top
+ *          level
+ */
+export function moveToSection(
+  notebook: Notebook,
+  id: number,
+  section: number,
+): NotebookOrder | undefined {
+  return movePage(notebook, id, { section, index: Number.MAX_SAFE_INTEGER, depth: 0 });
 }

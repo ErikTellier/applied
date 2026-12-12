@@ -173,6 +173,7 @@ const TOOLS: Record<Tool, string> = {
   arrow: 'Elbow arrow',
   line: 'Line',
   pencil: 'Pencil',
+  eraser: 'Eraser',
 };
 const MODES = { tiles: 'preview', squares: 'bricks' } as const;
 

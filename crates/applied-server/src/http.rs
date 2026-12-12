@@ -28,7 +28,7 @@ use crate::notebook::{
     Outcome, create_page, create_section, delete_page, delete_section, update_page, update_section,
     write_order,
 };
-use crate::notes::{MAX_NOTE_BYTES, NoteSave, read_note, write_note};
+use crate::notes::{MAX_NOTE_BYTES, NoteSave, ink_rule, read_note, write_note};
 use crate::store::{
     Asset, AssetCache, KnownBoard, MAX_GROUP_BLOCK, ensure_board, read_board_since, reserve_groups,
     write_title,
@@ -463,8 +463,9 @@ async fn note_read(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) ->
     ))
 }
 
-// A note's text saved: `{ text, revision }`, the revision it was made from. Answers the new
-// revision; 409 with the text and revision as they are now when it was made from an older one
+// A note's text saved: `{ text, revision, ink? }`, the revision it was made from, and its ink
+// when it changed (docs/specs/ribbon-unified.md). Answers the new revision; 409 with the text,
+// ink and revision as they are now when it was made from an older one
 async fn note_write(
     State(app): State<Arc<App>>,
     UrlPath(id): UrlPath<String>,
@@ -482,17 +483,23 @@ async fn note_write(
         return Err(HttpError::new(413, "The note is too long."));
     }
 
+    let ink = match body.get("ink") {
+        None => None,
+        Some(ink) => Some(ink_rule(ink).map_err(|message| HttpError::new(400, message))?),
+    };
     let writer = app.writer.clone();
-    let saved = blocking(move || write_note(&*lock(&writer)?, id, &text, revision)).await?;
+    let saved =
+        blocking(move || write_note(&*lock(&writer)?, id, &text, ink.as_deref(), revision)).await?;
 
     match saved {
         NoteSave::Saved(revision) => Ok(json_response(
             StatusCode::OK,
             serde_json::to_vec(&json!({ "revision": revision })).unwrap_or_default(),
         )),
-        NoteSave::Stale(text, revision) => Ok(json_response(
+        NoteSave::Stale(text, ink, revision) => Ok(json_response(
             StatusCode::CONFLICT,
-            serde_json::to_vec(&json!({ "text": text, "revision": revision })).unwrap_or_default(),
+            serde_json::to_vec(&json!({ "text": text, "revision": revision, "ink": ink }))
+                .unwrap_or_default(),
         )),
         NoteSave::Missing => Err(HttpError::new(404, "No such note.")),
     }

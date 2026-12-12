@@ -172,6 +172,29 @@ fn adds_renames_arranges_and_deletes_sections_and_pages() {
                 .map(str::to_owned),
             tag
         );
+        // Folded (docs/specs/page-tree.md): kept, and given back with the notebook, whose revision
+        // it changes so that a reload reads it
+        let folded = send_json(
+            &app,
+            "PATCH",
+            &format!("/v1/pages/{}", loads["id"]),
+            &json!({ "folded": true }),
+        )
+        .await;
+        assert_eq!(folded.json()["folded"], json!(true));
+        let kept = notebook(&app).await["pages"]
+            .as_array()
+            .and_then(|pages| pages.iter().find(|page| page["id"] == loads["id"]))
+            .map(|page| page["folded"].clone());
+        assert_eq!(kept, Some(json!(true)));
+        let not_a_fold = send_json(
+            &app,
+            "PATCH",
+            &format!("/v1/pages/{}", loads["id"]),
+            &json!({ "folded": 1 }),
+        )
+        .await;
+        assert_eq!(not_a_fold.status, StatusCode::BAD_REQUEST);
         let bad = send_json(&app, "PATCH", "/v1/sections/1", &json!({ "colour": 9 })).await;
         assert_eq!(bad.status, StatusCode::BAD_REQUEST);
 

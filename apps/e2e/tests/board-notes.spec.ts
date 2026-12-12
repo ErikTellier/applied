@@ -5,7 +5,10 @@
 // - the ribbon's Insert › Table writes a table into the text;
 // - a save from another window first: the conflict's bar, and Take theirs shows the other text;
 // - a whiteboard's card in the note opens it, and Back returns to the note;
-// - the search finds a word of the note and opens it.
+// - the search finds a word of the note and opens it;
+// - the Pencil draws over the text, the stroke following its line as lines are added above it,
+//   saved with the text and drawn again after a reload; the Eraser deletes it, Undo gives it back
+//   (docs/specs/ribbon-unified.md, items 14 to 18).
 // Each test puts the notebook back as it found it: one section, one page.
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
@@ -38,9 +41,11 @@ async function resetNotebook(): Promise<void> {
 }
 
 // A note's text and revision, as the API holds them
-async function noteOf(id: number): Promise<{ text: string; revision: number }> {
+async function noteOf(
+  id: number,
+): Promise<{ text: string; revision: number; ink: { anchor: number }[] }> {
   const response = await fetch(`${E2E.apiUrl}/v1/pages/${String(id)}/body`);
-  return (await response.json()) as { text: string; revision: number };
+  return (await response.json()) as { text: string; revision: number; ink: { anchor: number }[] };
 }
 
 // A note made from the lists, opened; its id
@@ -57,14 +62,15 @@ const editor = (page: Page) => page.locator('.cm-content');
 test.beforeEach(resetNotebook);
 test.afterEach(resetNotebook);
 
-test("writes a note, saved and kept, with the text's tools and no Draw", async ({ page }) => {
+test("writes a note, saved and kept, with the text's tools in Home", async ({ page }) => {
   await page.goto('/');
   const id = await addNote(page);
 
-  // The text's tools in place of the board's; no Draw tab
-  await expect(page.getByRole('toolbar', { name: 'Text tools' })).toBeVisible();
-  await expect(page.getByRole('toolbar', { name: 'Tools', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('tab', { name: 'Draw' })).toHaveCount(0);
+  // The same three tabs and fixed bar as a whiteboard; Home holds the text's tools
+  await expect(page.getByRole('tab')).toHaveText(['File', 'Home', 'View']);
+  await expect(page.getByRole('toolbar', { name: 'Always there' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Heading 1 (Ctrl+Alt+1)' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Rectangle (R)' })).toHaveCount(0);
 
   await editor(page).click();
   await page.keyboard.type('# First law');
@@ -73,16 +79,15 @@ test("writes a note, saved and kept, with the text's tools and no Draw", async (
   await expect(page.getByText('Saved', { exact: true })).toBeVisible();
   await expect.poll(async () => (await noteOf(id)).text).toBe('# First law\nEnergy is kept.');
 
-  // Insert › Table, from the ribbon: a table written at the caret
+  // Home › Table: a table written at the caret
   await page.keyboard.press('Enter');
-  await page.getByRole('tab', { name: 'Insert' }).click();
-  await page.getByRole('button', { name: 'Table' }).click();
+  await page.getByRole('button', { name: 'Table', exact: true }).click();
   await expect.poll(async () => (await noteOf(id)).text).toContain('|');
 
   // After a reload: the same text, the same tools
   await page.reload();
   await expect(editor(page)).toContainText('Energy is kept.');
-  await expect(page.getByRole('toolbar', { name: 'Text tools' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Heading 1 (Ctrl+Alt+1)' })).toBeVisible();
 });
 
 test("shows another window's save, and takes it", async ({ page }) => {
@@ -127,7 +132,7 @@ test('opens a whiteboard from its card in a note, and comes Back to the note', a
   await expect(card).toBeVisible();
   await card.click();
   await expect(page.getByTestId('note-page')).toHaveCount(0);
-  await expect(page.getByRole('toolbar', { name: 'Tools', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Rectangle (R)' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Back (Alt+Left)' }).click();
   await expect(page.getByTestId('note-page')).toBeVisible();
@@ -153,4 +158,64 @@ test('finds a word of a note and opens it', async ({ page }) => {
   await result.click();
   await expect(page).toHaveURL(new RegExp(`[?&]page=${String(id)}`));
   await expect(editor(page)).toContainText('TIG weld');
+});
+
+test("draws over a note's text, the stroke following its line, erased and given back", async ({
+  page,
+}) => {
+  await page.goto('/');
+  const id = await addNote(page);
+  await editor(page).click();
+  await page.keyboard.type('First line');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Second line, underlined');
+  await expect.poll(async () => (await noteOf(id)).text).toContain('underlined');
+
+  // The Pencil from the fixed bar's Home: a line drawn under the second line
+  await page.getByRole('button', { name: 'Pencil (P)' }).click();
+  await expect(page.getByRole('button', { name: 'Black pen' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  const second = page.locator('.cm-line', { hasText: 'Second line' });
+  const line = await second.boundingBox();
+  const y = (line?.y ?? 0) + (line?.height ?? 0) - 2;
+  await page.mouse.move((line?.x ?? 0) + 10, y);
+  await page.mouse.down();
+  await page.mouse.move((line?.x ?? 0) + 160, y + 2, { steps: 10 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => (await noteOf(id)).ink.map((stroke) => stroke.anchor))
+    .toEqual([11]);
+  const stroke = page.locator('.cm-ink path[data-stroke]');
+  await expect(stroke).toHaveCount(1);
+  const strokeBefore = (await stroke.boundingBox())?.y ?? 0;
+
+  // Select, a line added above: the stroke goes down with its line, as far
+  await page.getByRole('button', { name: 'Select (V)' }).click();
+  await page.locator('.cm-line').first().click();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await noteOf(id)).ink.map((kept) => kept.anchor)).toEqual([12]);
+  const lineMoved = ((await second.boundingBox())?.y ?? 0) - (line?.y ?? 0);
+  expect(lineMoved).toBeGreaterThan(10);
+  await expect
+    .poll(async () => ((await stroke.boundingBox())?.y ?? 0) - strokeBefore)
+    .toBeCloseTo(lineMoved, 0);
+
+  // After a reload: drawn again on its line
+  await page.reload();
+  await expect(page.locator('.cm-ink path[data-stroke]')).toHaveCount(1);
+
+  // The Eraser across it: gone; Undo gives it back
+  await page.getByRole('button', { name: 'Eraser (E)' }).click();
+  const box = await page.locator('.cm-ink path[data-stroke]').boundingBox();
+  const x = (box?.x ?? 0) + (box?.width ?? 0) / 2;
+  await page.mouse.move(x, (box?.y ?? 0) - 10);
+  await page.mouse.down();
+  await page.mouse.move(x, (box?.y ?? 0) + (box?.height ?? 0) + 10, { steps: 10 });
+  await page.mouse.up();
+  await expect.poll(async () => (await noteOf(id)).ink).toEqual([]);
+  await page.getByRole('button', { name: 'Undo (Ctrl+Z)' }).click();
+  await expect.poll(async () => (await noteOf(id)).ink).toHaveLength(1);
 });

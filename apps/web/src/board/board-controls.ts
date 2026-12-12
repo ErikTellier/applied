@@ -6,6 +6,7 @@
 // tool. They only report what the person did; the engine applies it.
 import type { Point } from './camera.js';
 import { ICON_DRAG_TYPE } from './icon-set.js';
+import { PAGE_DRAG_TYPE } from './notebook.js';
 
 // How much one pixel of wheel zooms (with Ctrl): 100 px of wheel, a factor of e^0.2 ≈ 1.22
 const WHEEL_ZOOM_PER_PIXEL = 0.002;
@@ -95,6 +96,8 @@ export interface ControlHandlers {
   files: (files: File[], point?: Point) => boolean;
   dragging: (count: number) => void;
   icon: (name: string, point: Point) => void;
+  /** A page of the lists dropped on the board (docs/specs/ribbon-unified.md, item 12). */
+  page: (id: number, point: Point) => void;
 }
 
 /**
@@ -309,9 +312,12 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
   // An icon dragged from the library (docs/specs/icon-library.md), its name the drag's data
   const draggingIcon = (event: DragEvent): boolean =>
     event.dataTransfer?.types.includes(ICON_DRAG_TYPE) ?? false;
+  // A page dragged from the lists (docs/specs/ribbon-unified.md, item 12)
+  const draggingPage = (event: DragEvent): boolean =>
+    event.dataTransfer?.types.includes(PAGE_DRAG_TYPE) ?? false;
 
   const onDragOver = (event: DragEvent): void => {
-    if (draggingIcon(event)) {
+    if (draggingIcon(event) || draggingPage(event)) {
       event.preventDefault();
 
       if (event.dataTransfer) {
@@ -350,6 +356,17 @@ export function attachControls(canvas: HTMLCanvasElement, handlers: ControlHandl
     if (draggingIcon(event)) {
       event.preventDefault();
       handlers.icon(event.dataTransfer?.getData(ICON_DRAG_TYPE) ?? '', pointOf(event));
+      return;
+    }
+
+    if (draggingPage(event)) {
+      event.preventDefault();
+      const id = Number(event.dataTransfer?.getData(PAGE_DRAG_TYPE));
+
+      if (Number.isInteger(id) && id > 0) {
+        handlers.page(id, pointOf(event));
+      }
+
       return;
     }
 

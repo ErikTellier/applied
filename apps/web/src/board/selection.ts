@@ -1192,6 +1192,29 @@ export class Selection {
   }
 
   /**
+   * eraseAt
+   *
+   * Args:    input: a point the Eraser passes over (docs/specs/ribbon-unified.md, item 17)
+   * Returns: whether a stroke was there: deleted whole, unless locked; nothing else is erased
+   */
+  eraseAt(input: PointerInput): boolean {
+    const key = brickAt(this.source, input.board.x, input.board.y, this.reachOf(input))?.key;
+
+    if (
+      key === undefined ||
+      this.editor.fieldsOf(key)?.shape !== SHAPE_STROKE ||
+      this.isLocked(key)
+    ) {
+      return false;
+    }
+
+    this.editor.apply([{ op: 'delete', id: target(key) }]);
+    this.selected.delete(key);
+    this.changed();
+    return true;
+  }
+
+  /**
    * open
    *
    * Args:    key: a brick's

@@ -133,13 +133,19 @@ test('shows the title bar, the ribbon, the lists and the zoom where the design p
     'aria-disabled',
     'true',
   );
-  // The tools in their own bar, left of the tab's line, never wrapped (ribbon-tools.md)
-  const tools = await page.getByRole('toolbar', { name: 'Tools' }).boundingBox();
+  // The fixed bar, left of the tab's line, never wrapped, at the same place on every tab
+  // (ribbon-unified.md, item 1)
+  const fixed = page.getByRole('toolbar', { name: 'Always there' });
+  const tools = await fixed.boundingBox();
   const lineBox = await line.boundingBox();
   expect((tools?.x ?? 0) + (tools?.width ?? 0)).toBeLessThan(lineBox?.x ?? 0);
   expect(tools?.height).toBe(44);
+  const undo = await fixed.getByRole('button', { name: 'Undo (Ctrl+Z)' }).boundingBox();
+  await page.getByRole('tab', { name: 'View' }).click();
+  expect(await fixed.getByRole('button', { name: 'Undo (Ctrl+Z)' }).boundingBox()).toEqual(undo);
+  await page.getByRole('tab', { name: 'Home' }).click();
 
-  // The lists hidden and shown again from the title bar's button
+  // The lists hidden and shown again from the fixed bar's button
   const lists = page.getByRole('button', { name: 'Hide the lists (Ctrl+Shift+H)' });
   await expect(lists).toHaveAttribute('aria-pressed', 'true');
   await lists.click();

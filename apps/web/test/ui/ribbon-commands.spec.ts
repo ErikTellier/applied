@@ -1,24 +1,37 @@
-// The ribbon's table (docs/specs/ribbon-tools.md, acceptance criterion 1): every tool in the
-// tool bar and none in a tab, no command twice, each tab its own groups; a note's own tool bar
-// and tabs (docs/specs/notes.md, item 5).
+// The ribbon's table (docs/specs/ribbon-unified.md): the fixed bar the same on every kind of
+// page, the tools at Home's start, no command twice, three tabs and their groups; a note's Home
+// (docs/specs/notes.md, item 5).
 import { describe, expect, it } from 'vitest';
 import {
   aboutCommands,
   commandsOf,
-  NOTE_TOOLS,
+  FIXED,
   recentCommands,
   RIBBON_COMMANDS,
   RIBBON_TABS,
-  tabsOf,
   TOOLS,
 } from '../../src/ui/ribbon/commands.js';
 
 describe('the ribbon commands', () => {
-  it('keeps the tools in the tool bar, none in a tab', () => {
+  it('keeps the fixed bar the same on every kind of page', () => {
+    expect(FIXED.map((command) => command.action)).toEqual([
+      'toggleLists',
+      'back',
+      'forward',
+      'undo',
+      'redo',
+      'cut',
+      'copy',
+      'duplicate',
+    ]);
+    expect(FIXED.every((command) => command.tab === undefined)).toBe(true);
+    expect(FIXED.every((command) => command.pages?.includes('note') === true)).toBe(true);
+  });
+
+  it("puts the tools at Home's start, in their order", () => {
     expect(TOOLS.map((command) => command.tool)).toEqual([
       'select',
       'hand',
-      'pencil',
       'rectangle',
       'ellipse',
       'diamond',
@@ -27,60 +40,82 @@ describe('the ribbon commands', () => {
       'arrow',
       'line',
       'frame',
+      'pencil',
+      'eraser',
     ]);
-    expect(RIBBON_COMMANDS.filter((command) => command.tool !== undefined)).toEqual([]);
+    expect(TOOLS.every((command) => command.tab === 'Home')).toBe(true);
   });
 
   it('shows no command twice, by its id or by its action', () => {
-    const all = [...TOOLS, ...RIBBON_COMMANDS];
+    const all = [...FIXED, ...RIBBON_COMMANDS];
+    const actions = all.flatMap((command) => (command.action ? [command.action] : []));
 
     expect(new Set(all.map((command) => command.id)).size).toBe(all.length);
-    expect(new Set(RIBBON_COMMANDS.map((command) => command.action)).size).toBe(
-      RIBBON_COMMANDS.length,
-    );
+    expect(new Set(actions).size).toBe(actions.length);
   });
 
-  it("gives every tab its groups, in the spec's order", () => {
+  it("gives every tab its groups, in the spec's order: three tabs, Draw and Insert in Home", () => {
+    expect(RIBBON_TABS).toEqual(['File', 'Home', 'View']);
+
     const groups = Object.fromEntries(
       RIBBON_TABS.map((tab) => [tab, commandsOf(tab).map((group) => group[0]?.group)]),
     );
 
     expect(groups).toEqual({
       File: ['Project'],
-      Home: ['History', 'Clipboard', 'Colour', 'Text'],
-      Insert: ['Media', 'Pages'],
-      Draw: ['Pens', 'Highlighters', 'Width'],
-      View: ['Zoom', 'Fit', 'Show', 'Focus'],
+      Home: [
+        'Move',
+        'Shapes',
+        'Links',
+        'Draw',
+        'Media',
+        'Colour',
+        'Text',
+        'Pens',
+        'Highlighters',
+        'Width',
+      ],
+      View: ['Zoom', 'Fit', 'Focus'],
     });
   });
 
-  it("gives a note its own tool bar and tabs, without Draw nor the board's commands", () => {
-    expect(tabsOf('note')).toEqual(['File', 'Home', 'Insert', 'View']);
-    expect(tabsOf('whiteboard')).toEqual(RIBBON_TABS);
-    expect(NOTE_TOOLS.map((command) => command.action)).toEqual([
-      'note:line:paragraph',
-      'note:line:h1',
-      'note:line:h2',
-      'note:line:h3',
-      'note:line:bullet',
-      'note:line:numbered',
-      'note:line:task',
-    ]);
-
+  it("gives a note's Home its ink's tools, its line kinds, marks and blocks, none of the board's", () => {
     const groups = Object.fromEntries(
-      tabsOf('note').map((tab) => [tab, commandsOf(tab, 'note').map((group) => group[0]?.group)]),
+      RIBBON_TABS.map((tab) => [tab, commandsOf(tab, 'note').map((group) => group[0]?.group)]),
     );
     expect(groups).toEqual({
       File: ['Project'],
-      Home: ['History', 'Clipboard', 'Marks'],
-      Insert: ['Blocks', 'Pages', 'More'],
-      View: ['Show', 'Focus'],
+      Home: [
+        'Move',
+        'Draw',
+        // Shown while the Pencil is on, in place of the text's groups
+        'Pens',
+        'Highlighters',
+        'Width',
+        'Kinds',
+        'Lists',
+        'Marks',
+        'Blocks',
+        'Pages',
+        'More',
+      ],
+      View: ['Focus'],
     });
-    // Every note's command runs in its editor, none of the board's shows on a note
     expect(
       commandsOf('Home', 'note')
         .flat()
-        .every((command) => command.action?.startsWith('note:')),
+        .filter((command) => command.tool !== undefined)
+        .map((command) => command.tool),
+    ).toEqual(['select', 'pencil', 'eraser']);
+    expect(
+      commandsOf('Home', 'note')
+        .flat()
+        .every(
+          (command) =>
+            command.tool !== undefined ||
+            command.action?.startsWith('note:') === true ||
+            /^(pen|highlighter|width):/.test(command.action ?? ''),
+        ),
     ).toBe(true);
     expect(
       commandsOf('Home')

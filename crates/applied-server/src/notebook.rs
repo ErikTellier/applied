@@ -17,6 +17,7 @@ use serde_json::{Map, Value, json};
 
 use crate::changes::{retitle_cards, set_card};
 use crate::db::DbError;
+use crate::notes::ink_rule;
 use crate::store::reserve_groups;
 
 /// The deepest a page is indented: under a page under a page, three levels as OneNote's.
@@ -60,13 +61,15 @@ struct PageRow {
     view: Option<(f64, f64, f64)>,
     // A note's first characters, for its cards (docs/specs/notes.md); empty for a whiteboard
     excerpt: String,
+    // Whether its subpages are folded in the pages list (docs/specs/page-tree.md)
+    folded: bool,
 }
 
 /// The kinds a page may be (docs/specs/notes.md).
 pub const PAGE_KINDS: [&str; 2] = ["whiteboard", "note"];
 
 // A note's first characters, EXCERPT_LENGTH of them, read with the page for its cards
-const PAGE_COLUMNS: &str = "id, section, parent, ord, title, created, kind, region, view_x, view_y, view_zoom, substr(body, 1, 300)";
+const PAGE_COLUMNS: &str = "id, section, parent, ord, title, created, kind, region, view_x, view_y, view_zoom, substr(body, 1, 300), folded";
 
 fn page_row(row: &Row) -> rusqlite::Result<PageRow> {
     let view = match (
@@ -89,6 +92,7 @@ fn page_row(row: &Row) -> rusqlite::Result<PageRow> {
         region: row.get(7)?,
         view,
         excerpt: row.get(11)?,
+        folded: row.get::<_, i64>(12)? != 0,
     })
 }
 
@@ -104,6 +108,7 @@ fn page_json(page: &PageRow) -> Value {
         "region": page.region,
         "view": page.view.map_or(Value::Null, |(x, y, zoom)| json!({ "x": json_number(x), "y": json_number(y), "zoom": json_number(zoom) })),
         "excerpt": page.excerpt,
+        "folded": page.folded,
     })
 }
 
@@ -305,26 +310,33 @@ fn kind_field(body: &Value) -> Result<&'static str, Refused> {
 }
 
 // A page's description as a delete answers it, for its undo: its cards made plain, and a note's
-// text, so the page given back loses nothing
+// text and ink, so the page given back loses nothing
 fn deleted_json(connection: &Connection, page: &PageRow, cards: &[i64]) -> Result<Value, DbError> {
-    let body: String = connection
-        .query_row("SELECT body FROM page WHERE id = ?1", [page.id], |row| {
-            row.get(0)
-        })
+    let (body, ink): (String, String) = connection
+        .query_row(
+            "SELECT body, ink FROM page WHERE id = ?1",
+            [page.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
         .optional()?
-        .unwrap_or_default();
+        .unwrap_or_else(|| (String::new(), "[]".into()));
     let mut value = page_json(page);
 
     if let Some(fields) = value.as_object_mut() {
         fields.insert("cards".into(), json!(cards));
         fields.insert("body".into(), json!(body));
+        // The note's ink as kept: its rule was checked when it was saved
+        fields.insert(
+            "ink".into(),
+            serde_json::from_str(&ink).unwrap_or_else(|_| json!([])),
+        );
     }
 
     Ok(value)
 }
 
 // A page given back (undo of a delete): its row as the description carried it, a note with its
-// text
+// text and ink
 fn restore_page(connection: &Connection, page: &Value, section: i64) -> Outcome<i64> {
     let id = match integer_field(page, "id", 1, i64::MAX) {
         Ok(Some(id)) => id,
@@ -345,6 +357,11 @@ fn restore_page(connection: &Connection, page: &Value, section: i64) -> Outcome<
         Err(refusal) => return Ok(Err(refusal)),
     };
     let body = page.get("body").and_then(Value::as_str).unwrap_or("");
+    let ink = match page.get("ink").map(ink_rule) {
+        None => "[]".to_owned(),
+        Some(Ok(ink)) => ink,
+        Some(Err(message)) => return refused(400, message),
+    };
     let taken: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM page WHERE id = ?1 OR region = ?2)",
         params![id, region],
@@ -362,8 +379,8 @@ fn restore_page(connection: &Connection, page: &Value, section: i64) -> Outcome<
     )?;
     let view = page.get("view").filter(|view| view.is_object());
     connection.execute(
-        "INSERT INTO page (id, section, parent, ord, title, created, kind, region, view_x, view_y, view_zoom, body)
-         VALUES (?1, ?2, ?3, ?4, ?5, coalesce(?6, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ?11, ?7, ?8, ?9, ?10, ?12)",
+        "INSERT INTO page (id, section, parent, ord, title, created, kind, region, view_x, view_y, view_zoom, body, ink)
+         VALUES (?1, ?2, ?3, ?4, ?5, coalesce(?6, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ?11, ?7, ?8, ?9, ?10, ?12, ?13)",
         params![
             id,
             section,
@@ -377,6 +394,7 @@ fn restore_page(connection: &Connection, page: &Value, section: i64) -> Outcome<
             view.and_then(|view| view.get("zoom")).and_then(Value::as_f64).filter(|zoom| *zoom > 0.0),
             kind,
             body,
+            ink,
         ],
     )?;
 
@@ -672,9 +690,10 @@ fn is_under(pages: &[PageRow], id: i64, ancestor: i64) -> bool {
 
 /// update_page
 ///
-/// Args:    connection; id: the page's; body: `{ title?, view?: { x, y, zoom } }`
+/// Args:    connection; id: the page's; body: `{ title?, view?: { x, y, zoom }, folded? }`
 /// Returns: the page as it is now; 404 when there is none. A view kept changes nothing others
-///          see, so it does not change the description
+///          see, so it does not change the description; a fold (docs/specs/page-tree.md) does, as
+///          the description carries the notebook and a reload must find the tree as it was left
 pub fn update_page(connection: &Connection, id: i64, body: &Value) -> Outcome {
     let title = match text_field(body, "title", true) {
         Ok(title) => title,
@@ -696,8 +715,22 @@ pub fn update_page(connection: &Connection, id: i64, body: &Value) -> Outcome {
         }
     };
 
+    let folded = match body.get("folded") {
+        None => None,
+        Some(Value::Bool(folded)) => Some(*folded),
+        Some(_) => return refused(400, "folded: not true or false"),
+    };
+
     if read_pages(connection, "id = ?1", id)?.is_empty() {
         return refused(404, "No such page.");
+    }
+
+    if let Some(folded) = folded {
+        connection.execute(
+            "UPDATE page SET folded = ?2 WHERE id = ?1",
+            params![id, i64::from(folded)],
+        )?;
+        bump(connection)?;
     }
 
     if let Some(title) = &title {

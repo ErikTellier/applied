@@ -4,18 +4,17 @@
 // description is read (the engine streams the rest); and the states where it cannot be shown: no
 // board, the API failing, a browser without WebGL 2. With `?stats`, the stats overlay.
 import {
-  useCallback,
   useEffect,
   useRef,
   useState,
   useSyncExternalStore,
   type ReactElement,
+  type DragEvent,
   type ReactNode,
   type RefObject,
 } from 'react';
 import { fetchDescription, type BoardDescription } from '../api/client.js';
 import { IconLibrary } from '../ui/icon-library.js';
-import { PageCardMenu } from '../ui/page-card-menu.js';
 import {
   fetchProject,
   projectCommand,
@@ -27,7 +26,7 @@ import { NotebookLists } from '../ui/notebook-lists.js';
 import { PageHeader } from '../ui/page-header.js';
 import { STROKE_HIGHLIGHTER, STROKE_PEN } from '@applied/contracts/stroke';
 import {
-  tabsOf,
+  RIBBON_TABS,
   type NoteBlock,
   type NoteLine,
   type NoteMark,
@@ -35,15 +34,16 @@ import {
   type RibbonCommand,
   type RibbonTab,
 } from '../ui/ribbon/commands.js';
-import { CommandItems, NoteToolBar, Ribbon, ToolBar } from '../ui/ribbon/ribbon.js';
+import { CommandItems, FixedBar, Ribbon } from '../ui/ribbon/ribbon.js';
 import { SearchButton } from '../ui/search-box.js';
 import { TitleBar } from '../ui/title-bar.js';
 import { NotePage } from '../ui/note-page.js';
 import type { NoteCommands } from '../notes/MarkdownEditor.js';
 import { ZoomMenu } from '../ui/zoom-menu.js';
-import { startBoard, ZOOM_STEP, type BoardEngine } from './board-engine.js';
+import { CARD_SIZE, startBoard, ZOOM_STEP, type BoardEngine } from './board-engine.js';
+import { PAGE_DRAG_TYPE } from './notebook.js';
 import type { ShownInspector } from './inspector-state.js';
-import type { SaveState, ShellState } from './shell-store.js';
+import type { SaveState, ShellState, Tool } from './shell-store.js';
 import { StatsOverlay } from './stats-overlay.js';
 
 /**
@@ -201,6 +201,34 @@ function useInspector(engine: BoardEngine | undefined): ShownInspector | null {
   );
 }
 
+// A page's card as it would land, in pixels of the board's area
+interface CardDrop {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+// The card a drag over the board would make, centred on the pointer, sized at the zoom; none
+// for a drag that is not a page of the lists (docs/specs/ribbon-unified.md, item 12)
+function cardDropOf(event: DragEvent<HTMLElement>, zoom: number | undefined): CardDrop | undefined {
+  if (!event.dataTransfer.types.includes(PAGE_DRAG_TYPE)) {
+    return undefined;
+  }
+
+  const box = event.currentTarget.getBoundingClientRect();
+  const scale = (zoom ?? 100) / 100;
+  const width = CARD_SIZE.width * scale;
+  const height = CARD_SIZE.height * scale;
+
+  return {
+    left: Math.round(event.clientX - box.left - width / 2),
+    top: Math.round(event.clientY - box.top - height / 2),
+    width: Math.round(width),
+    height: Math.round(height),
+  };
+}
+
 // The page's frame (docs/specs/notebook.md, Key functionality 6): the title bar, the ribbon (its
 // fixed tabs, and the selection's tab while something is selected), the notebook's lists, then
 // the page: the board, its header, the zoom menu, the hint of an empty board. The interface
@@ -227,8 +255,6 @@ function Shell({
   const [collapsed, setCollapsed] = useState(false);
   // The notebook's lists hidden to give the page the window (docs/specs/notebook.md, item 6)
   const [listsHidden, setListsHidden] = useState(false);
-  // The Page card menu open (docs/specs/notebook.md, item 4)
-  const [cardMenu, setCardMenu] = useState(false);
   // Insert's Image's file picker (docs/specs/ribbon-tools.md)
   const imagePicker = useRef<HTMLInputElement>(null);
   // What the desktop app offers of the project (docs/specs/notebook.md, step 4)
@@ -287,8 +313,10 @@ function Shell({
   const [noteReveal, setNoteReveal] = useState<string>();
   const [noteCommands, setNoteCommands] = useState<NoteCommands>();
   const hidden = shell?.uiHidden ?? false;
-  // A note has no selection's tab: its text is not bricks
-  const contextual = inspector && !note ? selectionTab(inspector) : undefined;
+  // A note has no selection's tab: its text is not bricks. The Pencil has none either: its pens
+  // are in Home (docs/specs/ribbon-unified.md, item 7)
+  const tabOfSelection = inspector && !note ? selectionTab(inspector) : undefined;
+  const contextual = tabOfSelection === 'Pen' ? undefined : tabOfSelection;
 
   useEffect(() => {
     if (shell) {
@@ -306,8 +334,7 @@ function Shell({
   if (seen !== contextual) {
     setSeen(contextual);
 
-    // The pen chosen from Draw keeps Draw shown, its buttons the pen's own (ribbon-tools.md)
-    if (contextual !== undefined && !(contextual === 'Pen' && !onSelection && tab === 'Draw')) {
+    if (contextual !== undefined) {
       setOnSelection(true);
     }
   }
@@ -347,8 +374,7 @@ function Shell({
   }, [engine]);
 
   const kind = note ? 'note' : 'whiteboard';
-  // A note shows no Draw: Home in its place when Draw was the tab shown
-  const shownTab = tabsOf(kind).includes(tab) ? tab : 'Home';
+  const shownTab = tab;
   const active = contextual !== undefined && onSelection ? 'context' : shownTab;
   // An inspector's press gives the keyboard back to the board, unless a text is open: it keeps it
   const keyboardBack = (): void => {
@@ -356,11 +382,7 @@ function Shell({
       engine.focus();
     }
   };
-  const closeCardMenu = useCallback(() => {
-    setCardMenu(false);
-    engine?.focus();
-  }, [engine]);
-  // A Draw button: the Pen tool on, then its next line's colour, kind or width set
+  // A Pencil's button in Home: the Pen tool on, then its next line's colour, kind or width set
   const setPen = (property: 'color' | 'strokeKind' | 'strokeWidth', value: number): void => {
     if (!engine) {
       return;
@@ -383,6 +405,9 @@ function Shell({
     }
 
     switch (verb) {
+      case 'duplicate':
+        editor.duplicate();
+        break;
       case 'undo':
         editor.undo();
         break;
@@ -416,6 +441,27 @@ function Shell({
     editor.focus();
   };
 
+  // Where a page dragged from the lists would land as a card, in the board's area
+  const [cardDrop, setCardDrop] = useState<CardDrop | undefined>(undefined);
+
+  // A tool picked in Home or from the fixed bar's tool button
+  const chooseTool = (tool: Tool): void => {
+    if (!engine) {
+      return;
+    }
+
+    engine.closeLibrary();
+    engine.setTool(tool);
+
+    // On a note, Select gives the keyboard to its text (and the Delete of a stroke selected);
+    // the ink's tools leave it to the board's keys, so P, E and V change the tool
+    if (kind === 'note' && tool === 'select') {
+      noteCommands?.focus();
+    } else {
+      engine.focus();
+    }
+  };
+
   const run = (action: RibbonAction, button?: RibbonCommand): void => {
     if (!engine || !shell) {
       return;
@@ -423,6 +469,13 @@ function Shell({
 
     // The action's name, and its value after a colon for those that carry one
     const [name = '', value = '', detail = ''] = action.split(':');
+
+    // The fixed bar's history and clipboard act on what is shown: a note's are its editor's
+    // (docs/specs/ribbon-unified.md, item 2)
+    if (note && ['undo', 'redo', 'cut', 'copy', 'duplicate'].includes(name)) {
+      runNote(name, '');
+      return;
+    }
 
     switch (name) {
       // A note's command, run by its editor (docs/specs/notes.md, item 5)
@@ -476,6 +529,12 @@ function Shell({
       case 'toggleLists':
         setListsHidden(!listsHidden);
         break;
+      case 'back':
+        engine.notebook.back();
+        break;
+      case 'forward':
+        engine.notebook.forward();
+        break;
       case 'undo':
         engine.undo();
         break;
@@ -504,12 +563,6 @@ function Shell({
         return;
       case 'installUpdate':
         command('update');
-        return;
-      case 'moveToPage':
-        engine.portalAction('make');
-        break;
-      case 'pageCard':
-        setCardMenu(!cardMenu);
         return;
       case 'zoomOut':
         engine.zoomBy(1 / ZOOM_STEP);
@@ -562,20 +615,6 @@ function Shell({
           onRename={engine?.rename}
           desktop={project}
           onCommand={command}
-          nav={
-            engine &&
-            shell && {
-              listsShown: !listsHidden,
-              onToggleLists: () => {
-                setListsHidden(!listsHidden);
-                engine.focus();
-              },
-              canBack: shell.canBack,
-              onBack: engine.notebook.back,
-              canForward: shell.canForward,
-              onForward: engine.notebook.forward,
-            }
-          }
           tabsRef={setTabsHost}
           search={
             engine &&
@@ -595,7 +634,7 @@ function Shell({
       )}
       {!hidden && (
         <Ribbon
-          tabs={tabsOf(kind)}
+          tabs={RIBBON_TABS}
           tabsHost={tabsHost}
           active={active}
           contextual={contextual}
@@ -613,19 +652,18 @@ function Shell({
           }}
           tools={
             engine &&
-            shell &&
-            (note ? (
-              <NoteToolBar onAction={run} />
-            ) : (
-              <ToolBar
+            shell && (
+              <FixedBar
+                kind={kind}
                 tool={shell.tool}
-                onTool={(tool) => {
-                  engine.closeLibrary();
-                  engine.setTool(tool);
-                  engine.focus();
-                }}
+                onTool={chooseTool}
+                canBack={shell.canBack}
+                canForward={shell.canForward}
+                hasSelection={shell.hasSelection}
+                listsShown={!listsHidden}
+                onAction={run}
               />
-            ))
+            )
           }
         >
           {engine && shell && active === 'context' && inspector && (
@@ -636,8 +674,8 @@ function Shell({
                 engine.edit(property, value);
                 keyboardBack();
               }}
-              onDuplicate={() => {
-                engine.duplicate();
+              onMoveToPage={() => {
+                engine.portalAction('make');
                 keyboardBack();
               }}
               onLock={() => {
@@ -696,6 +734,8 @@ function Shell({
               }}
               listsShown={!listsHidden}
               kind={kind}
+              tool={shell.tool}
+              onTool={chooseTool}
               onAction={run}
             />
           )}
@@ -715,7 +755,28 @@ function Shell({
           />
         )}
         <div className="board-area">
-          <div ref={host} className="board-host" data-testid="board-host" />
+          <div
+            ref={host}
+            className="board-host"
+            data-testid="board-host"
+            onDragOver={(event) => {
+              setCardDrop(cardDropOf(event, shell?.zoom));
+            }}
+            onDragLeave={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                setCardDrop(undefined);
+              }
+            }}
+            onDrop={() => {
+              setCardDrop(undefined);
+            }}
+          />
+          {/* A page of the lists over the board: its card, dashed, where it would land */}
+          {cardDrop && !note && (
+            <div aria-hidden="true" className="card-drop" style={cardDrop}>
+              <span>Drop: a card of the page here</span>
+            </div>
+          )}
           {engine && shell && page && note && (
             <NotePage
               key={page.id}
@@ -730,6 +791,13 @@ function Shell({
               }}
               onSave={setNoteSave}
               onReady={setNoteCommands}
+              inkTool={{
+                // A note takes Select, the Pencil and the Eraser; a board's other tools select
+                tool: shell.tool === 'pencil' || shell.tool === 'eraser' ? shell.tool : 'select',
+                color: engine.pencil.settings.color,
+                width: engine.pencil.settings.width,
+                kind: engine.pencil.settings.kind,
+              }}
             />
           )}
           {engine && shell && !hidden && !note && (
@@ -742,17 +810,6 @@ function Shell({
                 engine.focus();
                 return renamed;
               }}
-            />
-          )}
-          {engine && shell && !hidden && !note && cardMenu && (
-            <PageCardMenu
-              notebook={shell.notebook}
-              page={shell.page}
-              onPick={(id) => {
-                setCardMenu(false);
-                engine.notebook.addCard(id);
-              }}
-              onClose={closeCardMenu}
             />
           )}
           {/* The icon library (docs/specs/icon-library.md; selection-tab.md, revision 3, item 7):

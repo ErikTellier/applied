@@ -10,7 +10,10 @@
 //   Forward goes again;
 // - the search (step 4) finds a brick's text on another page, its accents aside, opens that page,
 //   flies to it and selects it;
-//   the File tab's project commands are disabled outside the desktop app.
+//   the File tab's project commands are disabled outside the desktop app;
+// - the page tree (docs/specs/page-tree.md): a page folded by its chevron is folded after a
+//   reload, a page hidden in it opened by the search unfolds it, and the right-click's New
+//   subpage › Note makes a note under a page.
 // Each test puts the notebook back as it found it: one section, one page.
 import { INSIDE_ORIGIN, insideAt, insideOrigin } from '@applied/contracts/brick';
 import { DEFAULT_PAGE_TITLE, DEFAULT_SECTION_NAME } from '@applied/contracts/title';
@@ -253,6 +256,62 @@ test('goes Back to the page left, where its view was, and Forward again', async 
   await page.goBack();
   await expect(page).not.toHaveURL(added);
   await expect(zoom).toHaveAttribute('aria-label', zoomed ?? '');
+});
+
+test('folds a page, kept after a reload, unfolded by opening a page in it; New subpage from the right-click', async ({
+  page,
+}) => {
+  const make = async (body: object): Promise<{ id: number }> =>
+    (await (
+      await fetch(`${E2E.apiUrl}/v1/pages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    ).json()) as { id: number };
+  const welds = await make({ section: 1, title: 'Welds' });
+  await make({ section: 1, title: 'Seams', parent: welds.id });
+  const folded = async (): Promise<boolean | undefined> =>
+    (
+      (await notebook()).pages.find((entry) => entry.id === welds.id) as
+        { folded?: boolean } | undefined
+    )?.folded;
+
+  await page.goto('/');
+  await expect(pagesList(page).getByRole('listitem')).toHaveText([
+    DEFAULT_PAGE_TITLE,
+    'Welds',
+    'Seams',
+  ]);
+
+  // Folded by its chevron, the same after a reload
+  await page.getByRole('button', { name: 'Fold Welds' }).click();
+  await expect(pagesList(page).getByRole('listitem')).toHaveText([DEFAULT_PAGE_TITLE, /Welds/]);
+  await expect.poll(folded).toBe(true);
+  await page.reload();
+  await expect(pagesList(page).getByRole('listitem')).toHaveText([DEFAULT_PAGE_TITLE, /Welds/]);
+
+  // Seams opened by the search: Welds unfolds, Seams shown and highlighted
+  await page.getByRole('button', { name: 'Search (Ctrl+F)' }).click();
+  await page.getByRole('combobox', { name: 'Search' }).fill('Seams');
+  await page.getByRole('option', { name: /Seams/ }).first().click();
+  await expect(heading(page)).toHaveText('Seams');
+  await expect(pagesList(page).locator('[aria-current="page"]')).toHaveText('Seams');
+  await expect.poll(folded).toBe(false);
+
+  // The right-click's New subpage › Note: a note under Welds, opened
+  await pagesList(page).getByRole('button', { name: 'Welds', exact: true }).click({
+    button: 'right',
+  });
+  await page.getByRole('menuitem', { name: 'New subpage' }).click();
+  await page.getByRole('menuitem', { name: 'Note' }).click();
+  await expect
+    .poll(async () =>
+      (await notebook()).pages
+        .filter((entry) => entry.parent === welds.id)
+        .map((entry) => (entry as { kind?: string }).kind),
+    )
+    .toEqual(['whiteboard', 'note']);
 });
 
 test('finds a text on another page, opens it and flies to it', async ({ page }) => {

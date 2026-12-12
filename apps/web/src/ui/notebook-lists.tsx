@@ -6,25 +6,66 @@
 // among the pages (its subpages with it), indented by how far right it is dropped, or onto
 // another section to move it there. "Add section" and "Add page" sit under each list. Each list
 // is widened or narrowed by its right edge (column-edge.tsx).
-import { useState, type DragEvent, type KeyboardEvent, type ReactElement } from 'react';
+//
+// The pages list is a tree (docs/specs/page-tree.md): a page with subpages has a chevron that
+// folds or unfolds them (Alt with its subpages too, ← and → from the keyboard), kept in the
+// project; each page shows its kind's icon; opening a page hidden in a folded one unfolds its
+// parents, and a dragged page held over a folded one unfolds it. A right-click anywhere in the
+// lists opens the app's menu (list-menu.tsx), never the browser's: on a page, a section, or the
+// lists' empty space.
+import {
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactElement,
+} from 'react';
 import { BRICK_COLORS } from '@applied/contracts/brick';
 import { DEFAULT_PAGE_TITLE, MAX_TITLE_LENGTH } from '@applied/contracts/title';
 import type { Notebook, NotebookOrder, PageKind } from '../api/notebook.js';
 import {
+  ancestorsOf,
+  hasSubpages,
+  indentPage,
   movePage,
   moveSection,
+  moveToSection,
+  outdentPage,
   sectionPages,
   subtreeOf,
+  visiblePages,
   MAX_PAGE_DEPTH,
+  PAGE_DRAG_TYPE,
 } from '../board/notebook.js';
 import { ColumnEdge, useListWidths } from './column-edge.js';
-import { ChevronIcon, MoreIcon, NoteKindIcon } from './icons.js';
+import {
+  AddIcon,
+  ChevronIcon,
+  DeleteIcon,
+  FoldIcon,
+  IndentIcon,
+  MoreIcon,
+  MoveToIcon,
+  NoteKindIcon,
+  OpenPageIcon,
+  OutdentIcon,
+  RenameIcon,
+  TreeChevronIcon,
+  UnfoldIcon,
+  WhiteboardKindIcon,
+} from './icons.js';
+import { ListMenu, type MenuEntry } from './list-menu.js';
 
 /** How far a page is indented a level, in pixels. */
 export const PAGE_INDENT_PX = 18;
 
 // A page's row's left padding at depth 0
-const PAGE_PAD_PX = 12;
+const PAGE_PAD_PX = 8;
+
+// How long a dragged page is held over a folded one before it unfolds, in ms
+const UNFOLD_HOLD_MS = 600;
 
 /** The colour names of the palette, in its order, for the sections' swatches. */
 export const SECTION_COLOUR_NAMES = [
@@ -64,6 +105,7 @@ export interface NotebookHandlers {
   renamePage: (id: number, title: string) => Promise<void>;
   deletePage: (id: number) => void;
   arrange: (order: NotebookOrder) => void;
+  foldPage: (id: number, folded: boolean) => void;
 }
 
 // What is being dragged, and where a drop would put it
@@ -76,9 +118,10 @@ type DropAt =
   | { kind: 'page'; index: number; depth: number }
   | { kind: 'into'; section: number };
 
-// The menu open: on a section or a page, at a point of the window
+// The menu open: on a section, a page, or a list's empty space, at a point of the window; a
+// deletion asked about first
 interface OpenMenu {
-  kind: 'section' | 'page';
+  kind: 'section' | 'page' | 'sections' | 'pages';
   id: number;
   x: number;
   y: number;
@@ -103,6 +146,10 @@ export function NotebookLists({
   const current = notebook.pages.find((candidate) => candidate.id === page);
   const [renaming, setRenaming] = useState<{ kind: 'section' | 'page'; id: number }>();
   const [menu, setMenu] = useState<OpenMenu>();
+  // The folded page a dragged one is held over, unfolded after UNFOLD_HOLD_MS
+  const holding = useRef<{ id: number; timer: number } | undefined>(undefined);
+  // The page shown last: one newly shown unfolds the pages it is under (use case 5)
+  const shownLast = useRef(page);
   // Add page's ▾: where its menu of kinds opens (docs/specs/notes.md)
   const [kindMenu, setKindMenu] = useState<{ x: number; y: number }>();
   const [dragged, setDragged] = useState<Dragged>();
@@ -110,6 +157,7 @@ export function NotebookLists({
   const [widths, resize] = useListWidths();
   const shown = current?.section ?? notebook.sections[0]?.id ?? 0;
   const listed = sectionPages(notebook, shown);
+  const visible = visiblePages(listed);
   const moving = new Set(dragged?.kind === 'page' ? subtreeOf(notebook, dragged.id) : []);
   const rest = listed.filter((entry) => !moving.has(entry.page.id));
   const otherSections = notebook.sections.filter(
@@ -125,13 +173,130 @@ export function NotebookLists({
     }
   };
 
-  const openMenu = (kind: 'section' | 'page', id: number, x: number, y: number): void => {
+  const openMenu = (kind: OpenMenu['kind'], id: number, x: number, y: number): void => {
     setMenu({ kind, id, x, y, confirming: false });
   };
 
+  useEffect(() => {
+    if (shownLast.current === page) {
+      return;
+    }
+
+    shownLast.current = page;
+
+    for (const above of ancestorsOf(notebook, page)) {
+      if (above.folded === true) {
+        on.foldPage(above.id, false);
+      }
+    }
+  }, [page, notebook, on]);
+
+  const stopHolding = (): void => {
+    if (holding.current) {
+      window.clearTimeout(holding.current.timer);
+      holding.current = undefined;
+    }
+  };
+
   const endDrag = (): void => {
+    stopHolding();
     setDragged(undefined);
     setDropAt(undefined);
+  };
+
+  // A page and its subpages folded or unfolded, those of its subpages too when `deep`
+  const fold = (id: number, folded: boolean, deep: boolean): void => {
+    const tree = deep ? subtreeOf(notebook, id) : [id];
+
+    for (const each of tree) {
+      const index = listed.findIndex((entry) => entry.page.id === each);
+
+      if (hasSubpages(listed, index)) {
+        on.foldPage(each, folded);
+      }
+    }
+  };
+
+  // Every page with subpages of the section shown folded or unfolded
+  const foldAll = (folded: boolean): void => {
+    listed.forEach((entry, index) => {
+      if (hasSubpages(listed, index)) {
+        on.foldPage(entry.page.id, folded);
+      }
+    });
+  };
+
+  // Deleting a page: at once, or asked first when it holds subpages (they move up a level)
+  const askDelete = (id: number, x: number, y: number): void => {
+    if (notebook.pages.length <= 1) {
+      return;
+    }
+
+    if (notebook.pages.some((other) => other.parent === id)) {
+      setMenu({ kind: 'page', id, x, y, confirming: true });
+    } else {
+      on.deletePage(id);
+    }
+  };
+
+  // The keys of a focused page's row (Key functionality 5)
+  const pageKeys = (event: KeyboardEvent<HTMLElement>, id: number): void => {
+    const index = listed.findIndex((entry) => entry.page.id === id);
+    const entry = listed[index];
+
+    if (!entry) {
+      return;
+    }
+
+    const rows = Array.from(
+      event.currentTarget
+        .closest('.notebook-pages')
+        ?.querySelectorAll<HTMLElement>('.notebook-page .notebook-name') ?? [],
+    );
+    const at = rows.indexOf(event.currentTarget);
+    const arrange = (order: NotebookOrder | undefined): void => {
+      if (order) {
+        on.arrange(order);
+      }
+    };
+
+    switch (event.key) {
+      case 'ArrowDown':
+        rows[at + 1]?.focus();
+        break;
+      case 'ArrowUp':
+        rows[at - 1]?.focus();
+        break;
+      case 'ArrowRight':
+        if (hasSubpages(listed, index) && entry.page.folded === true) {
+          on.foldPage(id, false);
+        } else if (hasSubpages(listed, index)) {
+          rows[at + 1]?.focus();
+        }
+
+        break;
+      case 'ArrowLeft':
+        if (hasSubpages(listed, index) && entry.page.folded !== true) {
+          on.foldPage(id, true);
+        } else if (entry.page.parent !== 0) {
+          const parentRow = visible.findIndex((other) => other.page.id === entry.page.parent);
+          rows[parentRow]?.focus();
+        }
+
+        break;
+      case 'Tab':
+        arrange(event.shiftKey ? outdentPage(notebook, id) : indentPage(notebook, id));
+        break;
+      case 'Delete': {
+        const box = event.currentTarget.getBoundingClientRect();
+        askDelete(id, box.left, box.bottom);
+        break;
+      }
+      default:
+        return;
+    }
+
+    event.preventDefault();
   };
 
   const drop = (event: DragEvent): void => {
@@ -196,7 +361,26 @@ export function NotebookLists({
     event.preventDefault();
     const box = event.currentTarget.getBoundingClientRect();
     const after = event.clientY > box.top + box.height / 2;
-    const at = rest.findIndex((entry) => entry.page.id === id);
+    const over = notebook.pages.find((candidate) => candidate.id === id);
+    const hidden = over?.folded === true ? subtreeOf(notebook, id) : [id];
+    const last = hidden.filter((other) => !moving.has(other)).pop() ?? id;
+    const at = after
+      ? rest.findIndex((entry) => entry.page.id === last)
+      : rest.findIndex((entry) => entry.page.id === id);
+
+    if (over?.folded === true && hidden.length > 1 && holding.current?.id !== id) {
+      stopHolding();
+      holding.current = {
+        id,
+        timer: window.setTimeout(() => {
+          holding.current = undefined;
+          on.foldPage(id, false);
+        }, UNFOLD_HOLD_MS),
+      };
+    } else if (over?.folded !== true) {
+      stopHolding();
+    }
+
     const depth = Math.max(
       0,
       Math.min(
@@ -224,14 +408,337 @@ export function NotebookLists({
     );
   };
 
-  const menuSection =
-    menu?.kind === 'section' ? notebook.sections.find((s) => s.id === menu.id) : undefined;
-  const menuPage = menu?.kind === 'page' ? notebook.pages.find((p) => p.id === menu.id) : undefined;
-  const menuPageDepth = listed.find((entry) => entry.page.id === menuPage?.id)?.depth ?? 0;
+  const closeMenu = (): void => {
+    setMenu(undefined);
+  };
+  // An item that closes the menu, then does what it says
+  const item = (
+    label: string,
+    icon: ReactElement | undefined,
+    onPick: () => void,
+    more: Partial<Extract<MenuEntry, { kind: 'item' }>> = {},
+  ): MenuEntry => ({
+    kind: 'item',
+    label,
+    icon,
+    ...more,
+    onPick: () => {
+      closeMenu();
+      onPick();
+    },
+  });
+  const separator: MenuEntry = { kind: 'separator' };
+  const kinds = (make: (kind: PageKind) => void): MenuEntry[] => [
+    item('Whiteboard', <WhiteboardKindIcon />, () => {
+      make('whiteboard');
+    }),
+    item('Note', <NoteKindIcon />, () => {
+      make('note');
+    }),
+  ];
+  const menuEntries = (open: OpenMenu): { label: string; entries: MenuEntry[] } | undefined => {
+    if (open.kind === 'sections') {
+      return { label: 'Sections', entries: [item('New section', <AddIcon />, on.addSection)] };
+    }
+
+    if (open.kind === 'pages') {
+      const anyFold = listed.some((_, index) => hasSubpages(listed, index));
+
+      return {
+        label: 'Pages',
+        entries: [
+          item('New whiteboard', <WhiteboardKindIcon />, () => {
+            on.addPage(shown, undefined, 'whiteboard');
+          }),
+          item('New note', <NoteKindIcon />, () => {
+            on.addPage(shown, undefined, 'note');
+          }),
+          separator,
+          item(
+            'Fold all',
+            <FoldIcon />,
+            () => {
+              foldAll(true);
+            },
+            { disabled: !anyFold },
+          ),
+          item(
+            'Unfold all',
+            <UnfoldIcon />,
+            () => {
+              foldAll(false);
+            },
+            { disabled: !anyFold },
+          ),
+        ],
+      };
+    }
+
+    if (open.kind === 'section') {
+      const section = notebook.sections.find((candidate) => candidate.id === open.id);
+
+      if (!section) {
+        return undefined;
+      }
+
+      const label = `Section ${section.name}`;
+
+      if (open.confirming) {
+        return {
+          label,
+          entries: [
+            {
+              kind: 'element',
+              key: 'question',
+              element: (
+                <p className="notebook-confirm">
+                  Delete “{section.name}” and its{' '}
+                  {String(sectionPages(notebook, section.id).length)} pages?
+                </p>
+              ),
+            },
+            item(
+              'Delete',
+              <DeleteIcon />,
+              () => {
+                on.deleteSection(section.id);
+              },
+              { danger: true },
+            ),
+            item('Cancel', undefined, () => undefined),
+          ],
+        };
+      }
+
+      return {
+        label,
+        entries: [
+          item('Open', <OpenPageIcon />, () => {
+            openSection(section.id);
+          }),
+          {
+            kind: 'item',
+            label: 'New page',
+            icon: <AddIcon />,
+            submenu: kinds((kind) => {
+              on.addPage(section.id, undefined, kind);
+            }),
+          },
+          item(
+            'Rename',
+            <RenameIcon />,
+            () => {
+              setRenaming({ kind: 'section', id: section.id });
+            },
+            { shortcut: 'F2', keys: 'F2' },
+          ),
+          {
+            kind: 'element',
+            key: 'colours',
+            element: (
+              <div className="notebook-swatches" role="group" aria-label="Colour">
+                {SECTION_COLOUR_NAMES.map((name, colour) => (
+                  <button
+                    key={name}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={section.colour === colour}
+                    aria-label={`Colour ${name}`}
+                    className="notebook-swatch"
+                    style={{ background: cssColour(colour) }}
+                    onClick={() => {
+                      on.recolourSection(section.id, colour);
+                      closeMenu();
+                    }}
+                  />
+                ))}
+              </div>
+            ),
+          },
+          separator,
+          {
+            kind: 'item',
+            label: 'Delete section…',
+            icon: <DeleteIcon />,
+            danger: true,
+            disabled: notebook.sections.length <= 1,
+            onPick: () => {
+              setMenu({ ...open, confirming: true });
+            },
+          },
+        ],
+      };
+    }
+
+    const target = notebook.pages.find((candidate) => candidate.id === open.id);
+
+    if (!target) {
+      return undefined;
+    }
+
+    const name = target.title === '' ? DEFAULT_PAGE_TITLE : target.title;
+    const label = `Page ${name}`;
+    const subpages = notebook.pages.filter((other) => other.parent === target.id).length;
+
+    if (open.confirming) {
+      return {
+        label,
+        entries: [
+          {
+            kind: 'element',
+            key: 'question',
+            element: (
+              <p className="notebook-confirm">
+                Delete “{name}”? Its {String(subpages)}{' '}
+                {subpages === 1 ? 'subpage moves' : 'subpages move'} up a level. Ctrl+Z brings it
+                back.
+              </p>
+            ),
+          },
+          item(
+            'Delete',
+            <DeleteIcon />,
+            () => {
+              on.deletePage(target.id);
+            },
+            { danger: true },
+          ),
+          item('Cancel', undefined, () => undefined),
+        ],
+      };
+    }
+
+    const index = listed.findIndex((entry) => entry.page.id === target.id);
+    const depth = listed[index]?.depth ?? 0;
+    const others = notebook.sections.filter((section) => section.id !== target.section);
+    const arrange = (order: NotebookOrder | undefined): void => {
+      if (order) {
+        on.arrange(order);
+      }
+    };
+    const entries: MenuEntry[] = [
+      item(
+        'Open',
+        <OpenPageIcon />,
+        () => {
+          on.openPage(target.id);
+        },
+        { shortcut: 'Enter', keys: 'Enter' },
+      ),
+      separator,
+      {
+        kind: 'item',
+        label: 'New subpage',
+        icon: <AddIcon />,
+        disabled: depth >= MAX_PAGE_DEPTH,
+        submenu: kinds((kind) => {
+          on.addPage(target.section, target.id, kind);
+        }),
+      },
+      item(
+        'Rename',
+        <RenameIcon />,
+        () => {
+          setRenaming({ kind: 'page', id: target.id });
+        },
+        { shortcut: 'F2', keys: 'F2' },
+      ),
+      separator,
+      {
+        kind: 'item',
+        label: 'Move to section',
+        icon: <MoveToIcon />,
+        disabled: others.length === 0,
+        submenu: others.map((section) =>
+          item(
+            section.name,
+            <span className="list-menu-bar" style={{ background: cssColour(section.colour) }} />,
+            () => {
+              arrange(moveToSection(notebook, target.id, section.id));
+            },
+          ),
+        ),
+      },
+      item(
+        'Indent',
+        <IndentIcon />,
+        () => {
+          arrange(indentPage(notebook, target.id));
+        },
+        { shortcut: 'Tab', keys: 'Tab', disabled: indentPage(notebook, target.id) === undefined },
+      ),
+      item(
+        'Outdent',
+        <OutdentIcon />,
+        () => {
+          arrange(outdentPage(notebook, target.id));
+        },
+        {
+          shortcut: 'Shift+Tab',
+          keys: 'Shift+Tab',
+          disabled: outdentPage(notebook, target.id) === undefined,
+        },
+      ),
+    ];
+
+    if (hasSubpages(listed, index)) {
+      entries.push(
+        separator,
+        item(
+          'Fold all subpages',
+          <FoldIcon />,
+          () => {
+            fold(target.id, true, true);
+          },
+          { shortcut: 'Alt+click' },
+        ),
+        item('Unfold all subpages', <UnfoldIcon />, () => {
+          fold(target.id, false, true);
+        }),
+      );
+    }
+
+    entries.push(separator, {
+      kind: 'item',
+      label: subpages > 0 ? 'Delete page…' : 'Delete page',
+      icon: <DeleteIcon />,
+      shortcut: 'Del',
+      keys: 'Delete',
+      danger: true,
+      disabled: notebook.pages.length <= 1,
+      onPick: () => {
+        closeMenu();
+        askDelete(target.id, open.x, open.y);
+      },
+    });
+
+    return { label, entries };
+  };
+  const opened = menu ? menuEntries(menu) : undefined;
+  // A right-click on a list's empty space: its menu, never the browser's
+  const spaceMenu =
+    (kind: 'sections' | 'pages') =>
+    (event: MouseEvent<HTMLElement>): void => {
+      event.preventDefault();
+      openMenu(kind, 0, event.clientX, event.clientY);
+    };
 
   return (
-    <nav className="notebook-lists" aria-label="Notebook">
-      <div className="notebook-column notebook-sections-column" style={{ width: widths.sections }}>
+    <nav
+      className="notebook-lists"
+      aria-label="Notebook"
+      onContextMenu={(event) => {
+        // A name being edited keeps the browser's menu (paste); nothing else in the lists does
+        if (!(event.target instanceof HTMLInputElement)) {
+          event.preventDefault();
+        }
+      }}
+    >
+      <div
+        className="notebook-column notebook-sections-column"
+        style={{ width: widths.sections }}
+        onContextMenu={spaceMenu('sections')}
+      >
         <ColumnEdge
           list="sections"
           label="Resize the sections"
@@ -298,7 +805,11 @@ export function NotebookLists({
           + Add section
         </button>
       </div>
-      <div className="notebook-column notebook-pages-column" style={{ width: widths.pages }}>
+      <div
+        className="notebook-column notebook-pages-column"
+        style={{ width: widths.pages }}
+        onContextMenu={spaceMenu('pages')}
+      >
         <ColumnEdge list="pages" label="Resize the pages" width={widths.pages} onResize={resize} />
         <ul
           className="notebook-pages"
@@ -315,46 +826,66 @@ export function NotebookLists({
           }}
           onDrop={drop}
         >
-          {listed.map(({ page: entry, depth }) => (
-            <PageRow
-              key={entry.id}
-              before={marker(
-                'page',
-                rest.findIndex((other) => other.page.id === entry.id),
-              )}
-              title={entry.title}
-              note={entry.kind === 'note'}
-              depth={depth}
-              current={entry.id === page}
-              dragging={moving.has(entry.id)}
-              renaming={renaming?.kind === 'page' && renaming.id === entry.id}
-              onOpen={() => {
-                on.openPage(entry.id);
-              }}
-              onRename={(title) => {
-                setRenaming(undefined);
+          {visible.map(({ page: entry, depth }) => {
+            const index = listed.findIndex((other) => other.page.id === entry.id);
+            const parent = hasSubpages(listed, index);
+            const folded = parent && entry.folded === true;
+            const hides = folded ? subtreeOf(notebook, entry.id).length - 1 : 0;
 
-                if (title !== undefined) {
-                  on.renamePage(entry.id, title).catch(() => undefined);
+            return (
+              <PageRow
+                key={entry.id}
+                before={marker(
+                  'page',
+                  rest.findIndex((other) => other.page.id === entry.id),
+                )}
+                title={entry.title}
+                kind={entry.kind}
+                depth={depth}
+                fold={parent ? (folded ? 'folded' : 'open') : 'none'}
+                hides={hides}
+                holdsCurrent={
+                  folded && ancestorsOf(notebook, page).some((above) => above.id === entry.id)
                 }
-              }}
-              onStartRename={() => {
-                setRenaming({ kind: 'page', id: entry.id });
-              }}
-              onMenu={(x, y) => {
-                openMenu('page', entry.id, x, y);
-              }}
-              onDragStart={(event) => {
-                event.dataTransfer.effectAllowed = 'move';
-                event.dataTransfer.setData('text/plain', entry.title);
-                setDragged({ kind: 'page', id: entry.id });
-              }}
-              onDragOver={(event) => {
-                overPage(event, entry.id);
-              }}
-              onDragEnd={endDrag}
-            />
-          ))}
+                onFold={(deep) => {
+                  fold(entry.id, !folded, deep);
+                }}
+                onKeys={(event) => {
+                  pageKeys(event, entry.id);
+                }}
+                current={entry.id === page}
+                dragging={moving.has(entry.id)}
+                renaming={renaming?.kind === 'page' && renaming.id === entry.id}
+                onOpen={() => {
+                  on.openPage(entry.id);
+                }}
+                onRename={(title) => {
+                  setRenaming(undefined);
+
+                  if (title !== undefined) {
+                    on.renamePage(entry.id, title).catch(() => undefined);
+                  }
+                }}
+                onStartRename={() => {
+                  setRenaming({ kind: 'page', id: entry.id });
+                }}
+                onMenu={(x, y) => {
+                  openMenu('page', entry.id, x, y);
+                }}
+                onDragStart={(event) => {
+                  // Moved within the lists, or copied out as a card or a link to the page
+                  event.dataTransfer.effectAllowed = 'copyMove';
+                  event.dataTransfer.setData('text/plain', entry.title);
+                  event.dataTransfer.setData(PAGE_DRAG_TYPE, String(entry.id));
+                  setDragged({ kind: 'page', id: entry.id });
+                }}
+                onDragOver={(event) => {
+                  overPage(event, entry.id);
+                }}
+                onDragEnd={endDrag}
+              />
+            );
+          })}
           {marker('page', rest.length)}
         </ul>
         {/* Add page makes a page of the kind shown; its ▾ asks which (docs/specs/notes.md) */}
@@ -391,125 +922,36 @@ export function NotebookLists({
           onClose={() => {
             setKindMenu(undefined);
           }}
-        >
-          <MenuItem
-            label="Whiteboard"
-            onPick={() => {
-              setKindMenu(undefined);
-              on.addPage(shown, undefined, 'whiteboard');
-            }}
-          />
-          <MenuItem
-            label="Note"
-            onPick={() => {
-              setKindMenu(undefined);
-              on.addPage(shown, undefined, 'note');
-            }}
-          />
-        </ListMenu>
+          entries={[
+            {
+              kind: 'item',
+              label: 'Whiteboard',
+              icon: <WhiteboardKindIcon />,
+              onPick: () => {
+                setKindMenu(undefined);
+                on.addPage(shown, undefined, 'whiteboard');
+              },
+            },
+            {
+              kind: 'item',
+              label: 'Note',
+              icon: <NoteKindIcon />,
+              onPick: () => {
+                setKindMenu(undefined);
+                on.addPage(shown, undefined, 'note');
+              },
+            },
+          ]}
+        />
       )}
-      {menu && menuSection && (
+      {menu && opened && (
         <ListMenu
           x={menu.x}
           y={menu.y}
-          label={`Section ${menuSection.name}`}
-          onClose={() => {
-            setMenu(undefined);
-          }}
-        >
-          {menu.confirming ? (
-            <>
-              <p className="notebook-confirm">
-                Delete “{menuSection.name}” and its{' '}
-                {String(sectionPages(notebook, menuSection.id).length)} pages?
-              </p>
-              <MenuItem
-                label="Delete"
-                danger
-                onPick={() => {
-                  setMenu(undefined);
-                  on.deleteSection(menuSection.id);
-                }}
-              />
-              <MenuItem
-                label="Cancel"
-                onPick={() => {
-                  setMenu(undefined);
-                }}
-              />
-            </>
-          ) : (
-            <>
-              <MenuItem
-                label="Rename"
-                onPick={() => {
-                  setMenu(undefined);
-                  setRenaming({ kind: 'section', id: menuSection.id });
-                }}
-              />
-              <div className="notebook-swatches" role="group" aria-label="Colour">
-                {SECTION_COLOUR_NAMES.map((name, colour) => (
-                  <button
-                    key={name}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={menuSection.colour === colour}
-                    aria-label={`Colour ${name}`}
-                    className="notebook-swatch"
-                    style={{ background: cssColour(colour) }}
-                    onClick={() => {
-                      on.recolourSection(menuSection.id, colour);
-                      setMenu(undefined);
-                    }}
-                  />
-                ))}
-              </div>
-              <MenuItem
-                label="Delete section…"
-                danger
-                disabled={notebook.sections.length <= 1}
-                onPick={() => {
-                  setMenu({ ...menu, confirming: true });
-                }}
-              />
-            </>
-          )}
-        </ListMenu>
-      )}
-      {menu && menuPage && (
-        <ListMenu
-          x={menu.x}
-          y={menu.y}
-          label={`Page ${menuPage.title === '' ? DEFAULT_PAGE_TITLE : menuPage.title}`}
-          onClose={() => {
-            setMenu(undefined);
-          }}
-        >
-          <MenuItem
-            label="Rename"
-            onPick={() => {
-              setMenu(undefined);
-              setRenaming({ kind: 'page', id: menuPage.id });
-            }}
-          />
-          <MenuItem
-            label="Add subpage"
-            disabled={menuPageDepth >= MAX_PAGE_DEPTH}
-            onPick={() => {
-              setMenu(undefined);
-              on.addPage(menuPage.section, menuPage.id);
-            }}
-          />
-          <MenuItem
-            label="Delete page"
-            danger
-            disabled={notebook.pages.length <= 1}
-            onPick={() => {
-              setMenu(undefined);
-              on.deletePage(menuPage.id);
-            }}
-          />
-        </ListMenu>
+          label={opened.label}
+          entries={opened.entries}
+          onClose={closeMenu}
+        />
       )}
     </nav>
   );
@@ -547,6 +989,7 @@ function SectionRow({
         onDragEnd={row.onDragEnd}
         onContextMenu={(event) => {
           event.preventDefault();
+          event.stopPropagation();
           row.onMenu(event.clientX, event.clientY);
         }}
       >
@@ -564,20 +1007,45 @@ function SectionRow({
 
 function PageRow({
   title,
-  note,
+  kind,
   depth,
   dragging,
+  fold,
+  hides,
+  holdsCurrent,
+  onFold,
+  onKeys,
   ...row
-}: RowProps & { title: string; note: boolean; depth: number; dragging: boolean }): ReactElement {
+}: RowProps & {
+  title: string;
+  kind: PageKind;
+  depth: number;
+  dragging: boolean;
+  fold: 'none' | 'open' | 'folded';
+  hides: number;
+  holdsCurrent: boolean;
+  onFold: (deep: boolean) => void;
+  onKeys: (event: KeyboardEvent<HTMLElement>) => void;
+}): ReactElement {
   const shown = title === '' ? DEFAULT_PAGE_TITLE : title;
+  const classes = ['notebook-page'];
+
+  if (dragging) {
+    classes.push('notebook-dragging');
+  }
+
+  if (holdsCurrent) {
+    classes.push('notebook-holds-current');
+  }
 
   return (
     <>
       {row.before}
       <li
-        className={dragging ? 'notebook-page notebook-dragging' : 'notebook-page'}
+        className={classes.join(' ')}
         aria-current={row.current ? 'page' : undefined}
         aria-level={depth + 1}
+        aria-expanded={fold === 'none' ? undefined : fold === 'open'}
         style={{ paddingLeft: PAGE_PAD_PX + PAGE_INDENT_PX * depth }}
         draggable={!row.renaming}
         onDragStart={row.onDragStart}
@@ -585,19 +1053,43 @@ function PageRow({
         onDragEnd={row.onDragEnd}
         onContextMenu={(event) => {
           event.preventDefault();
+          event.stopPropagation();
           row.onMenu(event.clientX, event.clientY);
         }}
       >
-        {/* A note's small grey mark: the lists say which pages are text */}
-        {note && (
-          <span className="notebook-kind" aria-hidden="true">
-            <NoteKindIcon />
-          </span>
+        {/* The chevron, or its room kept so the titles line up (docs/specs/page-tree.md) */}
+        {fold === 'none' ? (
+          <span className="notebook-fold" aria-hidden="true" />
+        ) : (
+          <button
+            type="button"
+            className={fold === 'open' ? 'notebook-fold notebook-fold-open' : 'notebook-fold'}
+            aria-label={`${fold === 'open' ? 'Fold' : 'Unfold'} ${shown}`}
+            tabIndex={-1}
+            onClick={(event) => {
+              onFold(event.altKey);
+            }}
+          >
+            <TreeChevronIcon />
+          </button>
         )}
+        <span className="notebook-kind" aria-hidden="true">
+          {kind === 'note' ? <NoteKindIcon /> : <WhiteboardKindIcon />}
+        </span>
         {row.renaming ? (
           <RenameField value={title} label="Page title" onDone={row.onRename} />
         ) : (
-          <RowButton label={shown} onOpen={row.onOpen} onStartRename={row.onStartRename} />
+          <RowButton
+            label={shown}
+            onOpen={row.onOpen}
+            onStartRename={row.onStartRename}
+            onKeys={onKeys}
+          />
+        )}
+        {hides > 0 && (
+          <span className="notebook-hides" title={`${String(hides)} pages folded`}>
+            {hides}
+          </span>
         )}
         <MoreButton label={`More for page ${shown}`} onMenu={row.onMenu} />
       </li>
@@ -611,10 +1103,12 @@ function RowButton({
   label,
   onOpen,
   onStartRename,
+  onKeys,
 }: {
   label: string;
   onOpen: () => void;
   onStartRename: () => void;
+  onKeys?: (event: KeyboardEvent<HTMLElement>) => void;
 }): ReactElement {
   return (
     <button
@@ -630,7 +1124,10 @@ function RowButton({
         if (event.key === 'F2') {
           event.preventDefault();
           onStartRename();
+          return;
         }
+
+        onKeys?.(event);
       }}
     >
       {label}
@@ -710,71 +1207,5 @@ function RenameField({
         finish(draft);
       }}
     />
-  );
-}
-
-// The lists' menu: at the pointer, closed by Escape or a press outside it
-function ListMenu({
-  x,
-  y,
-  label,
-  onClose,
-  children,
-}: {
-  x: number;
-  y: number;
-  label: string;
-  onClose: () => void;
-  children: ReactElement | ReactElement[];
-}): ReactElement {
-  return (
-    <>
-      <div
-        className="notebook-menu-backdrop"
-        onPointerDown={onClose}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          onClose();
-        }}
-      />
-      <div
-        className="notebook-menu"
-        role="menu"
-        aria-label={label}
-        style={{ left: x, top: y }}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') {
-            event.preventDefault();
-            onClose();
-          }
-        }}
-      >
-        {children}
-      </div>
-    </>
-  );
-}
-
-function MenuItem({
-  label,
-  onPick,
-  disabled = false,
-  danger = false,
-}: {
-  label: string;
-  onPick: () => void;
-  disabled?: boolean;
-  danger?: boolean;
-}): ReactElement {
-  return (
-    <button
-      type="button"
-      role="menuitem"
-      className={danger ? 'notebook-menu-item notebook-menu-danger' : 'notebook-menu-item'}
-      disabled={disabled}
-      onClick={onPick}
-    >
-      {label}
-    </button>
   );
 }
