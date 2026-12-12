@@ -3179,13 +3179,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     originalProportions,
     openLibrary,
     closeLibrary,
-    // A note shows a whiteboard as its card's thumbnail (docs/specs/notes.md, item 4)
+    // A note shows a whiteboard as its card's thumbnail (docs/specs/notes.md, item 4), baked for
+    // every whiteboard page, shown by a portal or not (docs/specs/page-thumbs.md)
     pageThumb: (region: number): string | undefined => {
-      const portal = renderer.description.portals.find((entry) => entry.inside === region);
+      const thumb = renderer.description.pageThumbs.find((entry) => entry.region === region);
 
-      return portal?.thumb
-        ? thumbUrl(renderer.description.version, region, portal.thumb.rev)
-        : undefined;
+      return thumb ? thumbUrl(renderer.description.version, region, thumb.rev) : undefined;
     },
     placeIcon,
     replaceIcon,

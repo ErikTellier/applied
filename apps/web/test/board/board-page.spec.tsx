@@ -35,6 +35,7 @@ const BOARD: BoardDescription = {
   arrows: { rev: 0, count: 0 },
   liveArrows: [],
   portals: [],
+  pageThumbs: [],
 };
 
 // The notebook the fake engine shows: two sections, the first with a page and its subpage

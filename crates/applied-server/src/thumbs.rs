@@ -2,6 +2,8 @@
 // on its board by a picture of what its inside holds, baked here. Each inside is painted from its
 // region's bricks and arrows, the portals within it drawn with their own thumbnails, so the
 // insides are baked from the innermost outwards and the root board's portals show every level.
+// Each whiteboard page's region is baked too, shown by a portal or not, so its card in a note
+// has its picture (docs/specs/page-thumbs.md).
 //
 // A bake is cheap when nothing changed: each inside's sources are named by a signature (its
 // region's chunks, its arrows, its frame's fill, its children's thumbnails' revisions), and an
@@ -124,6 +126,35 @@ pub fn read_portals(connection: &Connection) -> Result<Vec<Portal>, DbError> {
     Ok(portals)
 }
 
+/// read_page_regions
+///
+/// Args:    connection: in the bake's snapshot
+/// Returns: each whiteboard page's region past the board (docs/specs/page-thumbs.md), as a portal
+///          of no frame lying on no board, painted on white
+/// Purpose: a page no portal shows still has its picture, for its card in a note
+pub fn read_page_regions(connection: &Connection) -> Result<Vec<Portal>, DbError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT region FROM page WHERE kind = 'whiteboard' AND region > 0 ORDER BY region",
+    )?;
+    let regions = statement
+        .query_map([], |row| {
+            Ok(Portal {
+                frame: 0,
+                inside: row.get(0)?,
+                x: 0.0,
+                y: 0.0,
+                width: 0.0,
+                height: 0.0,
+                title: String::new(),
+                fill: 0,
+                parent: 0,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+
+    Ok(regions)
+}
+
 /// thumb_rect
 ///
 /// Args:    place: a portal's box (x, y, width, height); bounds_width, bounds_height: the size of
@@ -163,8 +194,8 @@ pub fn thumb_rect(
 ///          writing connection, taken only to write what was painted
 /// Returns: the thumbnails written with a new revision (0 when nothing changed, or when the board
 /// changed under the bake: tried again at the next one)
-/// Purpose: every inside's thumbnail made current, the innermost first; the rows of insides no
-/// longer held by any frame deleted
+/// Purpose: every inside's and whiteboard page's thumbnail made current, the innermost first; the
+/// rows of insides no longer held by any frame or page deleted
 pub fn bake_thumbs(reader: &mut Connection, writer: &Mutex<Connection>) -> Result<usize, DbError> {
     let snapshot = reader.transaction_with_behavior(TransactionBehavior::Deferred)?;
     let planned = plan_thumbs(&snapshot)?;
@@ -356,7 +387,18 @@ fn plan_thumbs(connection: &Connection) -> Result<Option<ThumbBake>, DbError> {
         return Ok(None);
     };
     let portals = read_portals(connection)?;
+    let pages = read_page_regions(connection)?;
     let stored = read_stored(connection)?;
+
+    // Each inside once, shown by its first frame (a copy of a portal shares its inside: TODO.md);
+    // a whiteboard page's region no portal shows is baked as an inside lying on no board
+    // (docs/specs/page-thumbs.md)
+    let mut frames: HashMap<u32, &Portal> = HashMap::new();
+
+    for portal in portals.iter().chain(&pages) {
+        frames.entry(portal.inside).or_insert(portal);
+    }
+
     let mut bake = ThumbBake {
         version,
         seq,
@@ -364,21 +406,14 @@ fn plan_thumbs(connection: &Connection) -> Result<Option<ThumbBake>, DbError> {
         rows: Vec::new(),
         gone: stored
             .keys()
-            .filter(|inside| !portals.iter().any(|portal| portal.inside == **inside))
+            .filter(|inside| !frames.contains_key(inside))
             .copied()
             .collect(),
     };
     bake.gone.sort_unstable();
 
-    if portals.is_empty() {
+    if frames.is_empty() {
         return Ok(Some(bake));
-    }
-
-    // Each inside once, shown by its first frame (a copy of a portal shares its inside: TODO.md)
-    let mut frames: HashMap<u32, &Portal> = HashMap::new();
-
-    for portal in &portals {
-        frames.entry(portal.inside).or_insert(portal);
     }
 
     let mut insides: Vec<(usize, u32)> = frames

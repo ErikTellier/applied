@@ -5,11 +5,13 @@
 // - the ribbon's Insert › Table writes a table into the text;
 // - a save from another window first: the conflict's bar, and Take theirs shows the other text;
 // - a whiteboard's card in the note opens it, and Back returns to the note;
+// - a whiteboard no portal shows has its picture in its card (docs/specs/page-thumbs.md);
 // - the search finds a word of the note and opens it;
 // - the Pencil draws over the text, the stroke following its line as lines are added above it,
 //   saved with the text and drawn again after a reload; the Eraser deletes it, Undo gives it back
 //   (docs/specs/ribbon-unified.md, items 14 to 18).
 // Each test puts the notebook back as it found it: one section, one page.
+import { insideOrigin } from '@applied/contracts/brick';
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
 
@@ -137,6 +139,86 @@ test('opens a whiteboard from its card in a note, and comes Back to the note', a
   await page.getByRole('button', { name: 'Back (Alt+Left)' }).click();
   await expect(page.getByTestId('note-page')).toBeVisible();
   await expect(editor(page)).toContainText('After');
+});
+
+test('shows the picture of a whiteboard no portal shows in its card', async ({ page }) => {
+  // A whiteboard page made through the API, as an agent makes one: no card on any board
+  const made = (await (
+    await fetch(`${E2E.apiUrl}/v1/pages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ section: 1, title: 'Sketch' }),
+    })
+  ).json()) as { id: number; region: number };
+  const origin = insideOrigin(made.region);
+  const board = (await (await fetch(`${E2E.apiUrl}/v1/board`)).json()) as { version: number };
+  const saved = await fetch(`${E2E.apiUrl}/v1/board/${String(board.version)}/changes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      changes: [
+        {
+          op: 'create',
+          ref: 'box',
+          brick: {
+            x: origin.x + 400,
+            y: origin.y + 300,
+            width: 300,
+            height: 160,
+            fill: 2,
+            border: 1,
+            dashed: false,
+            text: 'Pump',
+            textSize: 1,
+            shape: 0,
+            handSized: false,
+            color: 0,
+            align: 0,
+            points: '',
+          },
+        },
+      ],
+    }),
+  });
+  expect(saved.status).toBe(200);
+  const { ids } = (await saved.json()) as { ids: Record<string, number> };
+
+  // Baked a moment later: the description lists its thumbnail
+  await expect
+    .poll(
+      async () => {
+        const body = (await (await fetch(`${E2E.apiUrl}/v1/board`)).json()) as {
+          pageThumbs: { region: number }[];
+        };
+        return body.pageThumbs.some((thumb) => thumb.region === made.region);
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(true);
+
+  // A note showing its card: the card's picture loads
+  await page.goto('/');
+  const id = await addNote(page);
+  const { revision } = await noteOf(id);
+  await fetch(`${E2E.apiUrl}/v1/pages/${String(id)}/body`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: `![Sketch](page:${String(made.id)})`, revision }),
+  });
+  await page.reload();
+  const picture = page.locator('.cm-page-card img');
+  await expect(picture).toHaveAttribute('src', new RegExp(`/inside/${String(made.region)}/`));
+  await expect
+    .poll(() => picture.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth))
+    .toBeGreaterThan(0);
+
+  // The box deleted, so the next pages' regions start empty
+  const now = (await (await fetch(`${E2E.apiUrl}/v1/board`)).json()) as { version: number };
+  await fetch(`${E2E.apiUrl}/v1/board/${String(now.version)}/changes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ changes: [{ op: 'delete', id: ids['box'] }] }),
+  });
 });
 
 test('finds a word of a note and opens it', async ({ page }) => {

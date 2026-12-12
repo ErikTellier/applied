@@ -83,7 +83,8 @@ export interface LiveArrowChange {
  * by row, each with its revision), orders (the highest and lowest of the bricks' orders,
  * docs/specs/stacking-order.md), preview (the atlas's place and revision),
  * live (the changes after `baked`, each brick's last), arrows (the arrows' snapshot: the last
- * change it holds, its count) and liveArrows (the arrows changed after `baked`, each its last)
+ * change it holds, its count) and liveArrows (the arrows changed after `baked`, each its last),
+ * portals, pageThumbs (each whiteboard page's thumbnail, docs/specs/page-thumbs.md) and notebook
  */
 export interface BoardDescription {
   version: number;
@@ -100,8 +101,22 @@ export interface BoardDescription {
   arrows: { rev: number; count: number };
   liveArrows: LiveArrowChange[];
   portals: PortalPlace[];
+  pageThumbs: PageThumb[];
   // The project's sections and pages (docs/specs/notebook.md); none from an older API
   notebook?: Notebook;
+}
+
+/**
+ * PageThumb
+ *
+ * Usage:  a whiteboard page's thumbnail, as the description lists it (docs/specs/page-thumbs.md):
+ * its page's region, its revision and size. Served as an inside's thumbnail is (thumbUrl).
+ */
+export interface PageThumb {
+  region: number;
+  rev: number;
+  width: number;
+  height: number;
 }
 
 /**
@@ -418,6 +433,8 @@ export function parseDescription(body: unknown): BoardDescription | null {
   const orders = body['orders'] ?? { top: ORDER_START, bottom: ORDER_START };
   // An API older than the portals sends none (docs/specs/portals.md)
   const portals = body['portals'] ?? [];
+  // An API older than the pages' thumbnails sends none (docs/specs/page-thumbs.md)
+  const pageThumbs = body['pageThumbs'] ?? [];
 
   if (
     !isInteger(version) ||
@@ -463,7 +480,13 @@ export function parseDescription(body: unknown): BoardDescription | null {
         (change['arrow'] === null || isArrow(change['arrow'])),
     ) ||
     !Array.isArray(portals) ||
-    !portals.every(isPortal)
+    !portals.every(isPortal) ||
+    !Array.isArray(pageThumbs) ||
+    !pageThumbs.every(
+      (thumb) =>
+        isRecord(thumb) &&
+        ['region', 'rev', 'width', 'height'].every((field) => isInteger(thumb[field])),
+    )
   ) {
     throw new Error('GET /v1/board answered a body of another shape.');
   }
@@ -477,6 +500,7 @@ export function parseDescription(body: unknown): BoardDescription | null {
     arrows,
     liveArrows,
     portals,
+    pageThumbs,
     notebook,
   } as unknown as BoardDescription;
 }
