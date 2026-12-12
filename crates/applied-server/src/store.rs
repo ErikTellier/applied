@@ -303,6 +303,10 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
         ),
     );
     body.insert("portals".into(), Value::Array(portals_json(&transaction)?));
+    body.insert(
+        "pageThumbs".into(),
+        Value::Array(page_thumbs_json(&transaction)?),
+    );
     // The project's sections and pages (docs/specs/notebook.md)
     body.insert("notebook".into(), notebook_json(&transaction)?);
     transaction.commit()?;
@@ -370,6 +374,30 @@ fn portals_json(connection: &Connection) -> Result<Vec<Value>, DbError> {
     }
 
     Ok(portals)
+}
+
+// The whiteboard pages' thumbnails (docs/specs/page-thumbs.md): each page past the board whose
+// region holds a picture, its revision and size, for its card in a note. Joined to the pages, so
+// a page deleted leaves the list before the bake deletes its row
+fn page_thumbs_json(connection: &Connection) -> Result<Vec<Value>, DbError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT page.region, inside_thumb.rev, inside_thumb.width, inside_thumb.height
+         FROM page JOIN inside_thumb ON inside_thumb.inside = page.region
+         WHERE page.kind = 'whiteboard' AND page.region > 0 AND inside_thumb.png IS NOT NULL
+         ORDER BY page.region",
+    )?;
+    let thumbs = statement
+        .query_map([], |row| {
+            Ok(json!({
+                "region": row.get::<_, i64>(0)?,
+                "rev": row.get::<_, i64>(1)?,
+                "width": row.get::<_, i64>(2)?,
+                "height": row.get::<_, i64>(3)?,
+            }))
+        })?
+        .collect::<Result<_, _>>()?;
+
+    Ok(thumbs)
 }
 
 /// The most group ids a page asks for at once (docs/specs/groups.md).

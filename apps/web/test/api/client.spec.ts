@@ -105,6 +105,7 @@ describe('fetchDescription', () => {
         thumb: null,
       },
     ],
+    pageThumbs: [{ region: 1, rev: 4, width: 384, height: 192 }],
   };
 
   it('reads the description of GET /v1/board, with the signal that aborts it', async () => {
@@ -184,6 +185,17 @@ describe('fetchDescription', () => {
     expect(await fetchDescription(new AbortController().signal)).toEqual({ ...older, portals: [] });
   });
 
+  it("reads an API older than the pages' thumbnails as none (docs/specs/page-thumbs.md)", async () => {
+    const older: Record<string, unknown> = { ...DESCRIPTION };
+    delete older['pageThumbs'];
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(older));
+
+    expect(await fetchDescription(new AbortController().signal)).toEqual({
+      ...older,
+      pageThumbs: [],
+    });
+  });
+
   it.each([
     ['not an object', 'board'],
     ['orders not integers', { ...DESCRIPTION, orders: { top: 1.5, bottom: 0 } }],
@@ -199,6 +211,10 @@ describe('fetchDescription', () => {
         ...DESCRIPTION,
         portals: [{ ...DESCRIPTION.portals[0], thumb: { width: 1, height: 1 } }],
       },
+    ],
+    [
+      "a page's thumbnail without its revision",
+      { ...DESCRIPTION, pageThumbs: [{ region: 1, width: 1, height: 1 }] },
     ],
     ['a chunk without count', { ...DESCRIPTION, chunks: [{ cx: 0, cy: 0 }] }],
     ['arrows without a revision', { ...DESCRIPTION, arrows: { count: 1 } }],

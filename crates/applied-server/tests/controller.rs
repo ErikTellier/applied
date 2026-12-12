@@ -148,11 +148,14 @@ fn describes_the_board_version_count_bounds_its_chunks_row_by_row() {
                 "arrows",
                 "liveArrows",
                 "portals",
+                "pageThumbs",
                 "notebook"
             ]
         );
-        // No frame has an inside: no portal (docs/specs/portals.md)
+        // No frame has an inside: no portal (docs/specs/portals.md); no page past the board: no
+        // page thumbnail (docs/specs/page-thumbs.md)
         assert_eq!(body["portals"], json!([]));
+        assert_eq!(body["pageThumbs"], json!([]));
 
         // Its ETag names the state: version.seq.baked.preview.title.thumbnail.notebook (a new
         // project's notebook written once)
