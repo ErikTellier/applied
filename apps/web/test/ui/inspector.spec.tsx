@@ -70,6 +70,12 @@ const panel = (section: string): HTMLElement => {
   return screen.getByRole('group', { name: section });
 };
 
+// The text colour's panel, its "A" drop-down opened (selection-tab.md, revision 3, item 1)
+const textColour = (): HTMLElement => {
+  fireEvent.click(screen.getByRole('button', { name: /^Text colour/ }));
+  return screen.getByRole('group', { name: /^Text colour/ });
+};
+
 // A group of buttons in a section's panel
 const inPanel = (section: string, group: string): HTMLElement =>
   within(panel(section)).getByRole('group', { name: group });
@@ -125,7 +131,7 @@ describe('Inspector', () => {
       'own',
       'look',
       'text',
-      // Outline, Angle, Opacity, Border style, the text's Colour, Headings (no Lines: none given)
+      // By use: the text's colour, Border style, Lines and Headings, Opacity, Outline, Angle
       'extra',
       'extra',
       'extra',
@@ -169,10 +175,11 @@ describe('Inspector', () => {
     expect(pressed(inPanel('Text', 'Text alignment'))).toEqual(['Align center']);
     // The extras, on the line too
     expect(pressed(panel('Border style'))).toEqual(['Solid']);
-    expect(pressed(within(panel('Colour')).getByRole('group', { name: 'Colours' }))).toEqual([
+    expect(screen.getByRole('button', { name: 'Text colour: Ink' })).toBeTruthy();
+    expect(pressed(within(textColour()).getByRole('group', { name: 'Colours' }))).toEqual([
       'Colour Ink',
     ]);
-    expect(pressed(panel('Opacity'))).toEqual(['100%']);
+    expect(pressed(panel('Opacity'))).toEqual(['100']);
   });
 
   it('shows a colour beyond the five on its drop-down, and all in its panel', () => {
@@ -226,7 +233,8 @@ describe('Inspector', () => {
     expect(pressed(inPanel('Border', 'Border width (mixed)'))).toEqual([]);
     expect(pressed(screen.getByRole('group', { name: 'Shape (mixed)' }))).toEqual([]);
     expect(pressed(inPanel('Text', 'Text size (mixed)'))).toEqual([]);
-    expect(pressed(panel('Colour (mixed)'))).toEqual([]);
+    expect(pressed(within(textColour()).getByRole('group', { name: 'Colours' }))).toEqual([]);
+    expect(screen.getAllByRole('button', { name: 'Text colour (mixed)' })).toHaveLength(1);
   });
 
   it('calls back each press with its property and value', () => {
@@ -238,7 +246,7 @@ describe('Inspector', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Thick' }));
     fireEvent.click(within(panel('Text')).getByRole('button', { name: 'XL' }));
     fireEvent.click(within(panel('Border style')).getByRole('button', { name: 'Dashed' }));
-    fireEvent.click(within(panel('All colours')).getByRole('button', { name: 'Colour Red' }));
+    fireEvent.click(within(textColour()).getByRole('button', { name: 'Colour Red' }));
 
     expect(calls.onEdit.mock.calls).toEqual([
       ['shape', 3],

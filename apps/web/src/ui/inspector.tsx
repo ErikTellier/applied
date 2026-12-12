@@ -76,7 +76,29 @@ import {
   AlignCenterIcon,
   AlignLeftIcon,
   AlignRightIcon,
+  AlignEndIcon,
+  AlignMiddleIcon,
+  AlignStartIcon,
+  AlignStretchIcon,
+  AngleIcon,
+  BoldIcon,
+  BulletsIcon,
   DeleteIcon,
+  HeadingIcon,
+  ItalicIcon,
+  LayoutColumnIcon,
+  LayoutFreeIcon,
+  LayoutGridIcon,
+  LayoutLayersIcon,
+  LayoutRadialIcon,
+  LayoutRowIcon,
+  LayoutTreeIcon,
+  MarginIcon,
+  MonoIcon,
+  OpacityIcon,
+  SpacingIcon,
+  TextColourIcon,
+  TitleIcon,
   DiamondIcon,
   DownloadIcon,
   DuplicateIcon,
@@ -547,18 +569,30 @@ export function Inspector({
 function Place({
   place,
   label,
+  lead,
+  tip,
   children,
 }: {
   place: 'own' | 'look' | 'text' | 'extra';
   label?: string | undefined;
+  /** A small grey icon before the controls, for a setting they cannot say (revision 3, item 1). */
+  lead?: ReactElement;
+  /** The setting's name and value, the place's tooltip. */
+  tip?: string;
   children?: ReactNode;
 }): ReactElement {
   return (
     <div
       role={label === undefined ? undefined : 'group'}
       aria-label={label}
+      title={tip}
       className={`inspector-place inspector-place-${place}`}
     >
+      {lead && (
+        <span className="inspector-lead" aria-hidden="true">
+          {lead}
+        </span>
+      )}
       {children}
     </div>
   );
@@ -685,7 +719,7 @@ function BrickPlaces({
 }): ReactElement {
   const boxed = !state.texts;
   const shaped = !state.notes && !state.texts && !state.frames;
-  const own = shaped || state.frames || state.portal > 0;
+  const own = shaped || state.portal > 0;
 
   return (
     <>
@@ -705,7 +739,6 @@ function BrickPlaces({
               }))}
             />
           )}
-          {state.frames && state.portal === 0 && <LayoutSection layout={state.layout} set={set} />}
           {/* A page card alone opens its page (docs/specs/notebook.md, item 6) */}
           {state.portal > 0 && (
             <button
@@ -720,6 +753,9 @@ function BrickPlaces({
           )}
         </Place>
       )}
+
+      {/* A frame's layout, its own settings (selection-tab.md, revision 3, item 6) */}
+      {state.frames && state.portal === 0 && <LayoutPlaces layout={state.layout} set={set} />}
 
       <Place place="look">
         {boxed ? (
@@ -768,31 +804,16 @@ function BrickPlaces({
         </Inline>
       </Place>
 
-      {/* The extras, after the daily places: the first to wrap behind "…", the last first */}
-      {state.rectangles && (
+      {/* The extras, after the daily places, in order of use: the first to wrap behind "…", the
+          last first (docs/specs/selection-tab.md, revision 3, item 2) */}
+      {/* A box's text colour, an "A" over its colour: Home's is the same (ribbon-tools.md) */}
+      {boxed && (
         <Place place="extra">
-          <Section title="Outline" label={named('Outline', state.outline)}>
-            <OutlineBody outline={state.outline} set={set} />
-          </Section>
-        </Place>
-      )}
-      {!state.frames && (
-        <Place place="extra" label={named('Angle', state.angle)}>
-          <AngleBody angle={state.angle} set={set} />
-        </Place>
-      )}
-      {/* The fill's opacity (docs/specs/shape-settings.md, item 4), on the shapes that take it */}
-      {state.opacity !== undefined && (
-        <Place place="extra" label={named('Opacity', state.opacity)}>
-          <ButtonGroup
-            label="Fill opacity"
-            kind="segments"
-            buttons={LOOK_OPACITIES.map((text, value) => ({
-              label: `Opacity ${text} %`,
-              text: `${text}%`,
-              pressed: state.opacity === value,
-              press: set('lookOpacity', value),
-            }))}
+          <TextColour
+            value={state.color}
+            onPick={(index) => {
+              set('color', index)();
+            }}
           />
         </Place>
       )}
@@ -807,58 +828,175 @@ function BrickPlaces({
           />
         </Place>
       )}
-      {/* A box's text colour: Home's swatches set it too (docs/specs/ribbon-tools.md) */}
-      {boxed && (
-        <Place place="extra">
-          <Palette title="Colour" value={state.color} set={set} />
-        </Place>
-      )}
-      <Place place="extra" label="Headings">
-        <ButtonGroup
-          label={named('Heading size', state.textSize)}
-          kind="segments"
-          buttons={HEADING_SIZES.map(({ text, label }, index) => ({
-            label,
-            text,
-            pressed: state.textSize === BODY_SIZES.length + index,
-            press: set('textSize', BODY_SIZES.length + index),
-          }))}
-        />
-      </Place>
-      {/* The lines' styles (docs/specs/rich-text.md, item 5): every line of the bricks selected,
-          or those under the caret of the text written; Home has the daily ones */}
-      {state.lineStyles && (
-        <Place place="extra">
+      {/* The lines' styles (docs/specs/rich-text.md, item 5), Home's icons: every line of the
+          bricks selected, or those under the caret of the text written; the headings' sizes in
+          their drop-down */}
+      <Place place="extra">
+        {state.lineStyles && (
           <ButtonGroup
             label="Lines"
             kind="segments"
             keepFocus
-            buttons={LINE_BUTTONS.map(({ style, text, glyph, property }) => ({
-              label: `Line ${text.toLowerCase()}`,
-              icon: <span className={`inspector-glyph inspector-glyph-${style}`}>{glyph}</span>,
+            buttons={LINE_BUTTONS.map(({ style, text, icon: Glyph, property }) => ({
+              label: text,
+              icon: <Glyph />,
               pressed: state.lineStyles?.[style] ?? false,
               press: set(property, true),
             }))}
           />
+        )}
+        <Section title="Headings" face={<HeadingIcon />}>
+          <ButtonGroup
+            label={named('Heading size', state.textSize)}
+            kind="segments"
+            buttons={HEADING_SIZES.map(({ text, label }, index) => ({
+              label,
+              text,
+              pressed: state.textSize === BODY_SIZES.length + index,
+              press: set('textSize', BODY_SIZES.length + index),
+            }))}
+          />
+        </Section>
+      </Place>
+      {/* The fill's opacity (docs/specs/shape-settings.md, item 4), on the shapes that take it */}
+      {state.opacity !== undefined && (
+        <Place
+          place="extra"
+          label={named('Opacity', state.opacity)}
+          lead={<OpacityIcon />}
+          tip={
+            state.opacity === 'mixed'
+              ? 'Opacity of the fill: mixed'
+              : `Opacity of the fill: ${LOOK_OPACITIES[state.opacity] ?? '100'} %`
+          }
+        >
+          <ButtonGroup
+            label="Fill opacity"
+            kind="segments"
+            buttons={LOOK_OPACITIES.map((text, value) => ({
+              label: `${text}%`,
+              text,
+              pressed: state.opacity === value,
+              press: set('lookOpacity', value),
+            }))}
+          />
         </Place>
       )}
+      {state.rectangles && (
+        <Place place="extra">
+          <Section title="Outline" label={named('Outline', state.outline)}>
+            <OutlineBody outline={state.outline} set={set} />
+          </Section>
+        </Place>
+      )}
+      {!state.frames && <AnglePlace angle={state.angle} set={set} />}
     </>
   );
 }
 
+// The angle's place: its icon, its field and quarter turns, its value in its tooltip
+function AnglePlace({ angle, set }: { angle: Common<number>; set: Setter }): ReactElement {
+  return (
+    <Place
+      place="extra"
+      label={named('Angle', angle)}
+      lead={<AngleIcon />}
+      tip={angle === 'mixed' ? 'Angle: mixed' : `Angle: ${String(Math.round(angle * 360) % 360)}°`}
+    >
+      <AngleBody angle={angle} set={set} />
+    </Place>
+  );
+}
+
+/**
+ * TextColourMenu
+ *
+ * Args:    value: the colour shown under the A (none: ink); disabled: whether it does nothing
+ *          (nothing selected); onPick: a colour picked, by its index
+ * Returns: Home's text colour (docs/specs/selection-tab.md, revision 3, item 4): the same "A"
+ *          drop-down as the selection's tab, its panel its own
+ */
+export function TextColourMenu({
+  value,
+  disabled = false,
+  onPick,
+}: {
+  value: number | undefined;
+  disabled?: boolean;
+  onPick: (index: number) => void;
+}): ReactElement {
+  const [open, setOpen] = useState<string | undefined>(undefined);
+
+  if (disabled) {
+    return (
+      <button
+        type="button"
+        className="ribbon-button ribbon-labelled ribbon-drop"
+        aria-label="Text colour"
+        title="Text colour"
+        aria-disabled="true"
+      >
+        <TextColourIcon color={COLORS[value ?? 0]?.color ?? '#1D2128'} />
+        <ChevronIcon />
+      </button>
+    );
+  }
+
+  return (
+    <OpenPanel.Provider value={{ open, setOpen }}>
+      <TextColour value={value ?? 0} onPick={onPick} />
+    </OpenPanel.Provider>
+  );
+}
+
+// The text's colour: an "A" over a bar of the colour, its eight colours in its panel; a colour
+// picked closes it
+function TextColour({
+  value,
+  onPick,
+}: {
+  value: Common<number>;
+  onPick: (index: number) => void;
+}): ReactElement {
+  const { setOpen } = useContext(OpenPanel);
+  const shown = value === 'mixed' ? undefined : COLORS[value];
+
+  return (
+    <Section
+      title="Text colour"
+      label={value === 'mixed' ? 'Text colour (mixed)' : `Text colour: ${shown?.name ?? 'Ink'}`}
+      face={<TextColourIcon color={shown?.color ?? '#FFFFFF'} />}
+    >
+      <ButtonGroup
+        label="Colours"
+        kind="dots"
+        buttons={COLORS.map((entry, index) => ({
+          label: `Colour ${entry.name}`,
+          color: entry.color,
+          pressed: value === index,
+          press: () => {
+            onPick(index);
+            setOpen(undefined);
+          },
+        }))}
+      />
+    </Section>
+  );
+}
+
 // The Lines' buttons, a style each (docs/specs/rich-text.md, item 5)
-// shown by a glyph, as a word processor's, their names in their tooltips
+// drawn by Home's icons, their names in their tooltips (revision 3, item 4)
 const LINE_BUTTONS: {
   style: LineStyle;
   text: string;
-  glyph: string;
+  icon: () => ReactElement;
   property: InspectorProperty;
 }[] = [
-  { style: 'title', text: 'Title', glyph: 'T', property: 'lineTitle' },
-  { style: 'bold', text: 'Bold', glyph: 'B', property: 'lineBold' },
-  { style: 'italic', text: 'Italic', glyph: 'I', property: 'lineItalic' },
-  { style: 'mono', text: 'Mono', glyph: '</>', property: 'lineMono' },
-  { style: 'bullet', text: 'Bullet', glyph: '•', property: 'lineBullet' },
+  { style: 'title', text: 'Title', icon: TitleIcon, property: 'lineTitle' },
+  { style: 'bold', text: 'Bold', icon: BoldIcon, property: 'lineBold' },
+  { style: 'italic', text: 'Italic', icon: ItalicIcon, property: 'lineItalic' },
+  { style: 'mono', text: 'Mono', icon: MonoIcon, property: 'lineMono' },
+  { style: 'bullet', text: 'Bullets', icon: BulletsIcon, property: 'lineBullet' },
 ];
 
 /** The routes, by value: their names and icons (docs/specs/arrow-heads-and-curves.md). */
@@ -1074,9 +1212,7 @@ function ImagePlaces({
         </Inline>
         {state.bordered && <Palette title="Colour" value={state.color} set={set} />}
       </Place>
-      <Place place="extra" label={named('Angle', state.angle)}>
-        <AngleBody angle={state.angle} set={set} />
-      </Place>
+      <AnglePlace angle={state.angle} set={set} />
     </>
   );
 }
@@ -1349,119 +1485,169 @@ function OutlineBody({ outline, set }: { outline: Common<number>; set: Setter })
   );
 }
 
-/** A layout's modes and its children's alignments, by value (docs/specs/container-layout.md). */
+/** A layout's modes, by value, drawn as what they do (docs/specs/container-layout.md). */
 const LAYOUT_MODES = [
-  { name: 'None', value: LAYOUT_NONE },
-  { name: 'Column', value: LAYOUT_COLUMN },
-  { name: 'Row', value: LAYOUT_ROW },
-  { name: 'Grid', value: LAYOUT_GRID },
+  { name: 'Free', value: LAYOUT_NONE, icon: LayoutFreeIcon },
+  { name: 'Column', value: LAYOUT_COLUMN, icon: LayoutColumnIcon },
+  { name: 'Row', value: LAYOUT_ROW, icon: LayoutRowIcon },
+  { name: 'Grid', value: LAYOUT_GRID, icon: LayoutGridIcon },
   // The graph modes (docs/specs/auto-layout.md, item 14)
-  { name: 'Tree', value: LAYOUT_TREE },
-  { name: 'Layers', value: LAYOUT_LAYERS },
-  { name: 'Radial', value: LAYOUT_RADIAL },
+  { name: 'Tree', value: LAYOUT_TREE, icon: LayoutTreeIcon },
+  { name: 'Layers', value: LAYOUT_LAYERS, icon: LayoutLayersIcon },
+  { name: 'Radial', value: LAYOUT_RADIAL, icon: LayoutRadialIcon },
 ];
 const LAYOUT_DIRECTIONS = [
-  { name: 'Down', value: DIRECTION_DOWN },
-  { name: 'Right', value: DIRECTION_RIGHT },
+  { name: 'Down', value: DIRECTION_DOWN, text: '↓' },
+  { name: 'Right', value: DIRECTION_RIGHT, text: '→' },
 ];
-const LAYOUT_CHILDREN = ['Fill', 'Start', 'Middle', 'End'];
-const LAYOUT_COLUMN_COUNTS = Array.from(
-  { length: MAX_LAYOUT_COLUMNS - MIN_LAYOUT_COLUMNS + 1 },
-  (_, i) => MIN_LAYOUT_COLUMNS + i,
-);
+const LAYOUT_CHILDREN = [
+  { name: 'Stretch', icon: AlignStretchIcon },
+  { name: 'Start', icon: AlignStartIcon },
+  { name: 'Middle', icon: AlignMiddleIcon },
+  { name: 'End', icon: AlignEndIcon },
+];
+// The spacings and margins by a size's name, the number in the tooltip (revision 3, item 6)
+const GAP_NAMES = ['0', 'S', 'M', 'L', 'XL'];
+const GRAPH_GAP_NAMES = ['XS', 'S', 'M', 'L', 'XL'];
+const PADDING_NAMES = ['0', 'S', 'M', 'L'];
 
-// The Layout section (docs/specs/container-layout.md, item 9): the mode; with one, the gap, the
-// padding, a grid's columns and the children's alignment across the layout. Frames whose layouts
-// differ show no setting pressed. A graph mode (docs/specs/auto-layout.md, item 14) shows its own
-// gaps and, for Tree and Layers, its direction; its children are never stretched
-function LayoutSection({ layout, set }: { layout: Common<number>; set: Setter }): ReactElement {
+// A frame's layout on the line (docs/specs/container-layout.md, item 9; selection-tab.md,
+// revision 3, item 6): the mode, a drop-down of pictures named under them; with one, its spacing
+// and margin, then what the mode uses: the children's alignment across a column, a row or a grid,
+// a grid's columns, a tree's or layers' direction. Frames whose layouts differ show none pressed
+function LayoutPlaces({ layout, set }: { layout: Common<number>; set: Setter }): ReactElement {
   const shown = layout === 'mixed' ? undefined : unpackLayout(layout);
   const mode = shown?.mode;
   const graph = mode !== undefined && isGraphMode(mode);
   const gaps: readonly number[] = graph ? GRAPH_GAPS : LAYOUT_GAPS;
+  const gapNames = graph ? GRAPH_GAP_NAMES : GAP_NAMES;
+  const current = LAYOUT_MODES.find((entry) => entry.value === mode);
+  const Current = current?.icon ?? LayoutFreeIcon;
+  const { setOpen } = useContext(OpenPanel);
 
   return (
-    <Section title="Layout" label={named('Layout', layout)}>
-      <ButtonGroup
-        label="Layout mode"
-        kind="segments"
-        buttons={LAYOUT_MODES.map(({ name, value }) => ({
-          label: name,
-          text: name,
-          pressed: mode === value,
-          press: set('layoutMode', value),
-        }))}
-      />
-      {mode !== undefined && mode !== LAYOUT_NONE && shown && (
-        <>
-          <ButtonGroup
-            label="Gap"
-            kind="segments"
-            buttons={gaps.map((gap, index) => ({
-              label: `Gap ${String(gap)}`,
-              text: String(gap),
-              pressed: shown.gap === index,
-              press: set('layoutGap', index),
-            }))}
-          />
-          <ButtonGroup
-            label="Padding"
-            kind="segments"
-            buttons={LAYOUT_PADDINGS.map((padding, index) => ({
-              label: `Padding ${String(padding)}`,
-              text: String(padding),
-              pressed: shown.padding === index,
-              press: set('layoutPadding', index),
-            }))}
-          />
-          {mode === LAYOUT_GRID && (
-            <label className="inspector-columns">
-              <span>Columns</span>
-              <select
-                aria-label="Columns"
-                value={shown.columns}
-                onChange={(event) => {
-                  set('layoutColumns', Number(event.target.value))();
-                }}
-                onKeyDown={(event) => {
-                  event.stopPropagation();
+    <>
+      <Place place="own">
+        <Section
+          title="Layout"
+          label={layout === 'mixed' ? 'Layout (mixed)' : `Layout: ${current?.name ?? 'Free'}`}
+          face={
+            <span className="inspector-face-mode">
+              <Current />
+              <span>{layout === 'mixed' ? 'Mixed' : (current?.name ?? 'Free')}</span>
+            </span>
+          }
+        >
+          <div role="group" aria-label="Layout mode" className="inspector-modes">
+            {LAYOUT_MODES.map((entry) => (
+              <button
+                key={entry.name}
+                type="button"
+                aria-pressed={mode === entry.value}
+                onClick={() => {
+                  set('layoutMode', entry.value)();
+                  setOpen(undefined);
                 }}
               >
-                {LAYOUT_COLUMN_COUNTS.map((count) => (
-                  <option key={count} value={count}>
-                    {count}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <entry.icon />
+                <span>{entry.name}</span>
+              </button>
+            ))}
+          </div>
+        </Section>
+      </Place>
+      {mode !== undefined && mode !== LAYOUT_NONE && shown && (
+        <>
+          <Place
+            place="own"
+            label="Spacing"
+            lead={<SpacingIcon />}
+            tip={`Spacing between the bricks: ${String(gaps[shown.gap] ?? 0)}`}
+          >
+            <ButtonGroup
+              label="Gap"
+              kind="segments"
+              buttons={gaps.map((gap, index) => ({
+                label: `Gap ${String(gap)}`,
+                text: gapNames[index] ?? String(gap),
+                pressed: shown.gap === index,
+                press: set('layoutGap', index),
+              }))}
+            />
+          </Place>
+          <Place
+            place="own"
+            label="Margin"
+            lead={<MarginIcon />}
+            tip={`Margin inside the frame's edge: ${String(LAYOUT_PADDINGS[shown.padding] ?? 0)}`}
+          >
+            <ButtonGroup
+              label="Padding"
+              kind="segments"
+              buttons={LAYOUT_PADDINGS.map((padding, index) => ({
+                label: `Padding ${String(padding)}`,
+                text: PADDING_NAMES[index] ?? String(padding),
+                pressed: shown.padding === index,
+                press: set('layoutPadding', index),
+              }))}
+            />
+          </Place>
+          {mode === LAYOUT_GRID && (
+            <Place place="own" label="Columns" tip={`Columns: ${String(shown.columns)}`}>
+              <div className="inspector-stepper">
+                <button
+                  type="button"
+                  aria-label="Fewer columns"
+                  disabled={shown.columns <= MIN_LAYOUT_COLUMNS}
+                  onClick={set('layoutColumns', shown.columns - 1)}
+                >
+                  −
+                </button>
+                <span aria-label="Columns" role="status">
+                  {shown.columns}
+                </span>
+                <button
+                  type="button"
+                  aria-label="More columns"
+                  disabled={shown.columns >= MAX_LAYOUT_COLUMNS}
+                  onClick={set('layoutColumns', shown.columns + 1)}
+                >
+                  +
+                </button>
+              </div>
+            </Place>
           )}
           {(mode === LAYOUT_TREE || mode === LAYOUT_LAYERS) && (
-            <ButtonGroup
-              label="Direction"
-              kind="segments"
-              buttons={LAYOUT_DIRECTIONS.map(({ name, value }) => ({
-                label: `Direction ${name}`,
-                text: name,
-                pressed: shown.direction === value,
-                press: set('layoutDirection', value),
-              }))}
-            />
+            <Place place="own" tip="Direction">
+              <ButtonGroup
+                label="Direction"
+                kind="segments"
+                buttons={LAYOUT_DIRECTIONS.map(({ name, value, text }) => ({
+                  label: `Direction ${name}`,
+                  text,
+                  pressed: shown.direction === value,
+                  press: set('layoutDirection', value),
+                }))}
+              />
+            </Place>
           )}
           {!graph && (
-            <ButtonGroup
-              label="Children"
-              kind="segments"
-              buttons={LAYOUT_CHILDREN.map((name, value) => ({
-                label: `Children ${name}`,
-                text: name,
-                pressed: shown.children === value,
-                press: set('layoutChildren', value),
-              }))}
-            />
+            <Place place="own" tip="The bricks aligned across the layout">
+              <ButtonGroup
+                label="Children"
+                kind="segments"
+                buttons={LAYOUT_CHILDREN.map(({ name, icon: Align }, value) => ({
+                  label: `Children ${name}`,
+                  icon: <Align />,
+                  pressed: shown.children === value,
+                  press: set('layoutChildren', value),
+                }))}
+              />
+            </Place>
           )}
         </>
       )}
-    </Section>
+    </>
   );
 }
 

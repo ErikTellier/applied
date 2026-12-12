@@ -255,9 +255,7 @@ test('goes Back to the page left, where its view was, and Forward again', async 
   await expect(zoom).toHaveAttribute('aria-label', zoomed ?? '');
 });
 
-// The search's box is not shown for now (selection-tab.md, revision 2, item 5): skipped until it
-// comes back
-test.skip('finds a text on another page, opens it and flies to it', async ({ page }) => {
+test('finds a text on another page, opens it and flies to it', async ({ page }) => {
   // A page made through the API, a note on it
   const made = (await (
     await fetch(`${E2E.apiUrl}/v1/pages`, {
@@ -301,8 +299,10 @@ test.skip('finds a text on another page, opens it and flies to it', async ({ pag
 
   // With the stats overlay, whose hooks show the selection
   await page.goto('/?stats');
+  // The title row's button opens the box (selection-tab.md, revision 3, item 5)
+  await page.getByRole('button', { name: 'Search (Ctrl+F)' }).click();
   const search = page.getByRole('combobox', { name: 'Search' });
-  await search.click();
+  await expect(search).toBeFocused();
   await search.fill('tig weld, 2 mm, soude');
   const result = page.getByRole('option', { name: /TIG weld, 2 mm, soudé/ });
   await expect(result).toContainText('Welds');
@@ -316,10 +316,18 @@ test.skip('finds a text on another page, opens it and flies to it', async ({ pag
     .toEqual([`#${String(ids['note'])}`]);
 });
 
-test('offers nothing of File in a browser, and no search box for now', async ({ page }) => {
+test('offers nothing of File in a browser; the search is a button, its box shown by Ctrl+F', async ({
+  page,
+}) => {
   await page.goto('/');
   await expect(page.getByRole('tab', { name: 'File' })).toBeVisible();
-  // The search's box is not shown for now (selection-tab.md, revision 2, item 5)
+  // The search is a button in the title row, its box shown by Ctrl+F and closed by Escape
+  // (selection-tab.md, revision 3, item 5)
+  await expect(page.getByRole('combobox', { name: 'Search' })).toHaveCount(0);
+  await page.locator('canvas').focus();
+  await page.keyboard.press('Control+f');
+  await expect(page.getByRole('combobox', { name: 'Search' })).toBeFocused();
+  await page.keyboard.press('Escape');
   await expect(page.getByRole('combobox', { name: 'Search' })).toHaveCount(0);
 
   // Outside the desktop app, the project's commands are there but disabled

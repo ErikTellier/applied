@@ -99,14 +99,14 @@ test('makes a line bold with Ctrl+B, every line a title from the inspector, and 
     // Selected, not written: the Lines row makes every line a title
     await page.mouse.click(middle.x, middle.y);
     const lines = await section(page, 'Lines');
-    await expect(lines.getByRole('button', { name: 'Line bold' })).toHaveAttribute(
+    await expect(lines.getByRole('button', { name: 'Bold' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
-    await lines.getByRole('button', { name: 'Line title' }).click();
+    await lines.getByRole('button', { name: 'Title' }).click();
     await savedChanges(page);
     expect((await saved(id))?.text).toBe('# **Order**');
-    await expect(lines.getByRole('button', { name: 'Line title' })).toHaveAttribute(
+    await expect(lines.getByRole('button', { name: 'Title' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );

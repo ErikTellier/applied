@@ -28,6 +28,7 @@ import { PageHeader } from '../ui/page-header.js';
 import { STROKE_HIGHLIGHTER, STROKE_PEN } from '@applied/contracts/stroke';
 import type { RibbonAction, RibbonCommand, RibbonTab } from '../ui/ribbon/commands.js';
 import { CommandItems, Ribbon, ToolBar } from '../ui/ribbon/ribbon.js';
+import { SearchButton } from '../ui/search-box.js';
 import { TitleBar } from '../ui/title-bar.js';
 import { ZoomMenu } from '../ui/zoom-menu.js';
 import { startBoard, ZOOM_STEP, type BoardEngine } from './board-engine.js';
@@ -479,6 +480,19 @@ function Shell({
             }
           }
           tabsRef={setTabsHost}
+          search={
+            engine &&
+            shell && (
+              <SearchButton
+                pageTitle={(id) =>
+                  shell.notebook.pages.find((candidate) => candidate.id === id)?.title ?? ''
+                }
+                onPick={(pick) => {
+                  engine.notebook.find(pick.page, pick.box, pick.brick);
+                }}
+              />
+            )
+          }
         />
       )}
       {!hidden && (
@@ -617,8 +631,9 @@ function Shell({
               onClose={closeCardMenu}
             />
           )}
-          {/* The icon library (docs/specs/icon-library.md): a pick placed at the view's centre,
-              the card then closed, or replacing the icon selected */}
+          {/* The icon library (docs/specs/icon-library.md; selection-tab.md, revision 3, item 7):
+              a pick placed at the view's centre, or replacing the icon selected, the panel left
+              open for the next */}
           {engine && shell && !hidden && shell.library !== 'closed' && (
             <IconLibrary
               title={shell.library === 'replace' ? 'Replace icon' : 'Icon library'}
@@ -629,9 +644,6 @@ function Shell({
                 } else {
                   engine.placeIcon(name);
                 }
-
-                engine.closeLibrary();
-                engine.focus();
               }}
               onClose={() => {
                 engine.closeLibrary();

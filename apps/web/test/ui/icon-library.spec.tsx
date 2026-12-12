@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
-// The icon library's card (docs/specs/icon-library.md, Key functionality 1 and 2): the search
+// The icon library's panel (docs/specs/icon-library.md, Key functionality 1 and 2; selection-tab.md,
+// revision 3, item 7): the search
 // focused, opening on the suggestions, searching every icon as each key is pressed and counting
 // what it finds; the chips; a click picking an icon and keeping it in Recent; the arrows and Enter
-// picking with the keyboard; Escape, the close button and a press outside closing; an icon
+// picking with the keyboard; Escape and the close button closing, a press outside not; an icon
 // dragged carrying its name.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { ICON_DRAG_TYPE, iconSetOf, type IconSet } from '../../src/board/icon-set.js';
-import { IconLibrary, LIBRARY_TOGGLE } from '../../src/ui/icon-library.js';
+import { IconLibrary } from '../../src/ui/icon-library.js';
 
 afterEach(() => {
   cleanup();
@@ -101,7 +102,6 @@ describe('IconLibrary', () => {
     expect(screen.getByRole('button', { name: 'server' }).getAttribute('aria-selected')).toBe(
       'true',
     );
-    expect(screen.getByText('server', { selector: '.icon-name' })).toBeTruthy();
 
     fireEvent.keyDown(search, { key: 'Enter' });
     expect(calls.onPick).toHaveBeenCalledWith('server');
@@ -110,24 +110,17 @@ describe('IconLibrary', () => {
     expect(calls.onClose).toHaveBeenCalledOnce();
   });
 
-  it('closes on its close button and on a press outside it, not inside nor on its toggle', async () => {
+  it('closes on its close button, and stays open on a press outside it', async () => {
     const calls = await shown();
     const outside = document.createElement('div');
-    const toggle = document.createElement('button');
-    toggle.setAttribute(LIBRARY_TOGGLE, '');
-    document.body.append(outside, toggle);
-
-    fireEvent.pointerDown(screen.getByRole('textbox', { name: 'Search icons' }));
-    fireEvent.pointerDown(toggle);
-    expect(calls.onClose).not.toHaveBeenCalled();
+    document.body.append(outside);
 
     fireEvent.pointerDown(outside);
-    expect(calls.onClose).toHaveBeenCalledOnce();
+    expect(calls.onClose).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(calls.onClose).toHaveBeenCalledTimes(2);
+    expect(calls.onClose).toHaveBeenCalledOnce();
     outside.remove();
-    toggle.remove();
   });
 
   it('gives an icon dragged its name', async () => {

@@ -408,3 +408,160 @@ export const SwatchIcon = ({
     )}
   </svg>
 );
+
+// A line in a monospaced font (docs/specs/rich-text.md): code's brackets
+export const MonoIcon = (): ReactElement => (
+  <Icon>
+    <path d="M7 6l-4 4 4 4M13 6l4 4-4 4" />
+  </Icon>
+);
+
+// A heading's size: an H and a small 1
+export const HeadingIcon = (): ReactElement => (
+  <Icon>
+    <path d="M4 5v10M11 5v10M4 10h7M14.5 8.5l2-1.5v8" />
+  </Icon>
+);
+
+// The fill's opacity: a disc half filled
+export const OpacityIcon = (): ReactElement => (
+  <Icon size={16} view={16} width={1.3}>
+    <circle cx="8" cy="8" r="5.5" />
+    <path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor" />
+  </Icon>
+);
+
+// The angle: a corner and its arc
+export const AngleIcon = (): ReactElement => (
+  <Icon size={16} view={16} width={1.3}>
+    <path d="M3 13h10M3 13l7-8M8 13a5 5 0 0 0-1.3-3.4" />
+  </Icon>
+);
+
+// The text's colour: an A over a bar of that colour (docs/specs/selection-tab.md, revision 3)
+export const TextColourIcon = ({ color }: { color: string }): ReactElement => (
+  <svg aria-hidden="true" width={18} height={18} viewBox="0 0 18 18">
+    <path
+      d="M5 12l4-9 4 9M6.4 9h5.2"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <rect x="3" y="14" width="12" height="3" rx="1" fill={color} stroke="rgb(29 33 40 / 15%)" />
+  </svg>
+);
+
+// The layout modes, drawn as what they do (docs/specs/container-layout.md, auto-layout.md)
+export const LayoutFreeIcon = (): ReactElement => (
+  <Icon>
+    <rect x="3" y="11" width="5" height="5" rx="1" />
+    <rect x="11" y="3" width="6" height="6" rx="1" />
+    <rect x="12" y="12.5" width="3.5" height="3.5" rx="0.8" />
+  </Icon>
+);
+
+export const LayoutColumnIcon = (): ReactElement => (
+  <Icon>
+    <rect x="5" y="3" width="10" height="3.5" rx="1" />
+    <rect x="5" y="8.25" width="10" height="3.5" rx="1" />
+    <rect x="5" y="13.5" width="10" height="3.5" rx="1" />
+  </Icon>
+);
+
+export const LayoutRowIcon = (): ReactElement => (
+  <Icon>
+    <rect x="2.5" y="6" width="4" height="8" rx="1" />
+    <rect x="8" y="6" width="4" height="8" rx="1" />
+    <rect x="13.5" y="6" width="4" height="8" rx="1" />
+  </Icon>
+);
+
+export const LayoutGridIcon = (): ReactElement => (
+  <Icon>
+    <rect x="3" y="3" width="6" height="6" rx="1" />
+    <rect x="11" y="3" width="6" height="6" rx="1" />
+    <rect x="3" y="11" width="6" height="6" rx="1" />
+    <rect x="11" y="11" width="6" height="6" rx="1" />
+  </Icon>
+);
+
+export const LayoutTreeIcon = (): ReactElement => (
+  <Icon>
+    <rect x="8" y="2.5" width="4" height="3.5" rx="0.8" />
+    <rect x="2.5" y="14" width="4" height="3.5" rx="0.8" />
+    <rect x="13.5" y="14" width="4" height="3.5" rx="0.8" />
+    <path d="M10 6v4M4.5 14v-4h11v4" />
+  </Icon>
+);
+
+export const LayoutLayersIcon = (): ReactElement => (
+  <Icon>
+    <rect x="2.5" y="3" width="3.5" height="3.5" rx="0.8" />
+    <rect x="8.25" y="3" width="3.5" height="3.5" rx="0.8" />
+    <rect x="14" y="3" width="3.5" height="3.5" rx="0.8" />
+    <rect x="5" y="13.5" width="3.5" height="3.5" rx="0.8" />
+    <rect x="11.5" y="13.5" width="3.5" height="3.5" rx="0.8" />
+    <path d="M4.5 6.5l2 7M10 6.5l-3 7M10 6.5l3 7M15.5 6.5l-2 7" />
+  </Icon>
+);
+
+export const LayoutRadialIcon = (): ReactElement => (
+  <Icon>
+    <rect x="8.25" y="8.25" width="3.5" height="3.5" rx="0.8" />
+    <rect x="8.25" y="2" width="3.5" height="3" rx="0.8" />
+    <rect x="8.25" y="15" width="3.5" height="3" rx="0.8" />
+    <rect x="2" y="8.25" width="3" height="3.5" rx="0.8" />
+    <rect x="15" y="8.25" width="3" height="3.5" rx="0.8" />
+  </Icon>
+);
+
+// A layout's spacing between its bricks, and its margin inside the frame's edge
+export const SpacingIcon = (): ReactElement => (
+  <Icon size={16} view={16} width={1.3}>
+    <rect x="2" y="4" width="4" height="8" rx="1" />
+    <rect x="10" y="4" width="4" height="8" rx="1" />
+    <path d="M7.5 8h1" />
+  </Icon>
+);
+
+export const MarginIcon = (): ReactElement => (
+  <Icon size={16} view={16} width={1.3}>
+    <rect x="2" y="2" width="12" height="12" rx="1.5" />
+    <rect x="5" y="5" width="6" height="6" rx="1" />
+  </Icon>
+);
+
+// A layout's children aligned across it: stretched, to the start, the middle, the end
+export const AlignStretchIcon = (): ReactElement => (
+  <Icon size={16} view={16} width={1.3}>
+    <path d="M3 2v12M13 2v12" />
+    <rect x="5" y="4.5" width="6" height="3" rx="0.8" />
+    <rect x="5" y="9" width="6" height="3" rx="0.8" />
+  </Icon>
+);
+
+export const AlignStartIcon = (): ReactElement => (
+  <Icon size={16} view={16} width={1.3}>
+    <path d="M3 2v12" />
+    <rect x="5" y="4.5" width="5" height="3" rx="0.8" />
+    <rect x="5" y="9" width="8" height="3" rx="0.8" />
+  </Icon>
+);
+
+export const AlignMiddleIcon = (): ReactElement => (
+  <Icon size={16} view={16} width={1.3}>
+    <path d="M8 2v12" />
+    <rect x="5.5" y="4.5" width="5" height="3" rx="0.8" />
+    <rect x="4" y="9" width="8" height="3" rx="0.8" />
+  </Icon>
+);
+
+export const AlignEndIcon = (): ReactElement => (
+  <Icon size={16} view={16} width={1.3}>
+    <path d="M13 2v12" />
+    <rect x="6" y="4.5" width="5" height="3" rx="0.8" />
+    <rect x="3" y="9" width="8" height="3" rx="0.8" />
+  </Icon>
+);

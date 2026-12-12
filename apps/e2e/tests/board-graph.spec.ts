@@ -6,7 +6,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
 import { brick, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';
-import { section } from '../support/ribbon.js';
+import { inspector } from '../support/ribbon.js';
 
 interface Row {
   id: number;
@@ -169,11 +169,13 @@ test('arranges linked boxes as a tree, adds a child with Ctrl+Down, and leaves t
       },
       `#${String(frame?.id ?? 0)}`,
     );
-    await (
-      await section(page, 'Layout')
-    )
+    // The mode's drop-down, its pictures named (selection-tab.md, revision 3, item 6)
+    await inspector(page)
+      .getByRole('button', { name: /^Layout: / })
+      .click();
+    await inspector(page)
       .getByRole('group', { name: 'Layout mode' })
-      .getByRole('button', { name: 'None', exact: true })
+      .getByRole('button', { name: 'Free', exact: true })
       .click();
     await savedChanges(page);
     expect((await frameAt(corner.x, corner.y))?.layout).toBe(0);

@@ -108,7 +108,7 @@ const LABEL_FONT_PX = 11;
 // A layout frame's badge: how far above the frame (clear of its title's line), and its modes' names
 // (docs/specs/container-layout.md, item 10); the drag's slot line's width
 const BADGE_GAP_PX = 6;
-const LAYOUT_NAMES = ['None', 'Column', 'Row', 'Grid'];
+const LAYOUT_NAMES = ['Free', 'Column', 'Row', 'Grid', 'Tree', 'Layers', 'Radial'];
 const SLOT_LINE_PX = 2;
 // The angle's label during a rotation: right of and under the pointer, in CSS pixels
 const TURN_LABEL_PX = 16;

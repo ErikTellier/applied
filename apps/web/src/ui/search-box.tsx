@@ -1,14 +1,89 @@
-// The search (docs/specs/notebook.md, use case 8): a box in the middle of the title bar that finds
+// The search (docs/specs/notebook.md, use case 8; docs/specs/selection-tab.md, revision 3, item 5):
+// a button in the title row, its box and results dropped under it while it is open, that finds
 // pages by title and bricks by text in the whole project. The results show under it as the user
 // types (a search a key, the one before aborted); the arrows move through them, Enter or a click
 // picks one, Escape closes them. A page picked opens; a brick picked opens its page, the view
-// flies to it and it is selected. Ctrl+F (⌘F) goes to the box from anywhere. Accents and case
+// flies to it and it is selected. Ctrl+F (⌘F) opens it from anywhere; Escape, a click outside or
+// a pick closes it. Accents and case
 // are ignored (board.fold.ts); each result shows the words it matched, marked, a brick by the
 // line of its text that holds them.
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { foundIn } from '@applied/contracts/fold';
 import { searchProject, type Found } from '../api/project.js';
 import { SearchIcon } from './icons.js';
+
+/** The attribute of the button that opens and closes the search: a press on it is not outside. */
+const SEARCH_TOGGLE = 'data-search-toggle';
+
+/**
+ * SearchButton
+ *
+ * Args:    pageTitle, onPick: as SearchBox's
+ * Returns: the title row's search (docs/specs/selection-tab.md, revision 3, item 5): a magnifier
+ *          and its shortcut; pressed, or Ctrl+F, the box drops under it, the keyboard in it; a
+ *          pick, Escape or a press outside closes it
+ */
+export function SearchButton({
+  pageTitle,
+  onPick,
+}: {
+  pageTitle: (id: number) => string;
+  onPick: (pick: Pick) => void;
+}): ReactElement {
+  const [open, setOpen] = useState(false);
+
+  // Ctrl+F (⌘F on a Mac) opens it rather than the browser's find; the box, once shown, selects
+  // its words on the next
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        setOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, []);
+
+  const close = (): void => {
+    setOpen(false);
+  };
+
+  return (
+    <div className="search-button-host">
+      <button
+        type="button"
+        className="title-bar-button search-button"
+        {...{ [SEARCH_TOGGLE]: '' }}
+        aria-label="Search (Ctrl+F)"
+        title="Search (Ctrl+F)"
+        aria-expanded={open}
+        onClick={() => {
+          setOpen(!open);
+        }}
+      >
+        <SearchIcon />
+        <span className="search-button-keys">Ctrl+F</span>
+      </button>
+      {open && (
+        <div className="search-pop">
+          <SearchBox
+            pageTitle={pageTitle}
+            autoFocus
+            onDismiss={close}
+            onPick={(pick) => {
+              close();
+              onPick(pick);
+            }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** How long the box waits after a key before it searches, in ms. */
 export const SEARCH_WAIT_MS = 120;
@@ -60,17 +135,22 @@ interface Row {
  * SearchBox
  *
  * Args:    pageTitle: a page's title by id (a brick's result names its page); onPick: a result
- *          picked; search: the API's search (a fake in the tests)
+ *          picked; search: the API's search (a fake in the tests); autoFocus: whether it takes
+ *          the keyboard when shown; onDismiss: Escape or a press outside it, its button aside
  * Returns: the box and, while there are words, its results
  */
 export function SearchBox({
   pageTitle,
   onPick,
   search = searchProject,
+  autoFocus = false,
+  onDismiss,
 }: {
   pageTitle: (id: number) => string;
   onPick: (pick: Pick) => void;
   search?: (words: string, signal?: AbortSignal) => Promise<Found>;
+  autoFocus?: boolean;
+  onDismiss?: () => void;
 }): ReactElement {
   const [words, setWords] = useState('');
   const [found, setFound] = useState<Found | undefined>(undefined);
@@ -94,6 +174,37 @@ export function SearchBox({
       window.removeEventListener('keydown', onKey, true);
     };
   }, []);
+
+  // Shown from its button or Ctrl+F: the keyboard in its field
+  useEffect(() => {
+    if (autoFocus) {
+      input.current?.focus();
+    }
+  }, [autoFocus]);
+
+  // Dismissed by a press outside it (its button aside: the button closes it itself)
+  useEffect(() => {
+    if (!onDismiss) {
+      return undefined;
+    }
+
+    const onDown = (event: PointerEvent): void => {
+      const target = event.target;
+
+      if (
+        target instanceof Element &&
+        !box.current?.contains(target) &&
+        target.closest(`[${SEARCH_TOGGLE}]`) === null
+      ) {
+        onDismiss();
+      }
+    };
+    window.addEventListener('pointerdown', onDown, true);
+
+    return () => {
+      window.removeEventListener('pointerdown', onDown, true);
+    };
+  }, [onDismiss]);
 
   useEffect(() => {
     // No words, nothing searched: the results are hidden, and the box's change cleared them
@@ -205,6 +316,7 @@ export function SearchBox({
           } else if (event.key === 'Escape') {
             setOpen(false);
             event.currentTarget.blur();
+            onDismiss?.();
           }
         }}
       />

@@ -2,7 +2,7 @@
 
 ## Status
 
-Built (2026-12-12); revision 2 built (2026-12-12), below. Design: canvas "Top bar and ribbon redesign", artboards S2 and S3, without
+Built (2026-12-12); revision 2 built (2026-12-12); revision 3 built (2026-12-12), below. Design: canvas "Top bar and ribbon redesign", artboards S2 and S3, without
 the group names under the line (https://claude.ai/artifact/FogCPda9Lj5EquGENez5cb).
 
 ## Depends on
@@ -204,3 +204,97 @@ took two rows for little.
 - Fixed on the way: Ctrl+0 (zoom to 100 %) could land on 0.9999999999999999 for some board
   heights, the factor's rounding; the scale is now set exactly (`zoomTo`, board-engine.ts). The new
   board height made it fail in most e2e specs.
+
+## Revision 3: the line explains itself, Layout and Icons redone (built 2026-12-12)
+
+Design: canvas "Top bar and ribbon redesign", artboards R3, R3b, L1, L2, I1 and I2
+(https://claude.ai/artifact/FogCPda9Lj5EquGENez5cb). Seen in the app after revision 2: the line
+is dense and silent, its extras in no useful order, Delete moves from kind to kind, Home and the
+tab draw the same settings two ways, the search is gone, and the frame's Layout and the icon
+library are hard to read and to use.
+
+### Key functionality
+
+1. **Each setting draws what it does** (R3), still with no names under the line:
+   - the text's colour is an "A" over a bar of its colour, its five colours in its drop-down
+     (no more dots beside the fills);
+   - border and stroke styles are short strokes of that style (as now);
+   - a setting a picture cannot say leads with a small grey icon: opacity (a half disc), angle;
+   - every group's tooltip names it with its value ("Opacity of the fill: 100 %").
+2. **The extras in order of use**: text colour, border style, lines' styles, opacity, outline,
+   angle. Headings join Lines' drop-down (H1, H2, H3, D), which Home uses too. The last go behind
+   "…" first.
+3. **Arrange first**: Duplicate, Order, Group, Lock and Delete come right after the tool bar,
+   before the selection's settings, so Delete is at the same place for every kind and never
+   wraps. Home's Duplicate stays.
+4. **One look for Home and the tab**: the lines' styles are the same icon buttons in both (Title,
+   Bold, Italic, Mono, Bullets: the icons Home has), the text colour the same "A" drop-down.
+5. **The search back as a button** (R3b): a magnifier with "Ctrl+F" in the title row, before
+   "Saved". Pressed, or Ctrl+F, it opens the search's field and results under it, over the board;
+   Escape or a pick closes it. Its behaviour (accents ignored, the page opened, the brick
+   selected) is the one built before.
+6. **Layout on the line** (L2, recommended; L1 as its panel):
+   - the mode is a drop-down of pictures named under them: Free (was None), Column, Row, Grid,
+     Tree, Layers, Radial; the ribbon's button shows the mode's icon and name;
+   - its settings on the line, each led by a small icon and named in its tooltip: Spacing (S M L
+     XL, the number in the tooltip), Margin (0 S M L), then what the mode uses: Align (Stretch,
+     Start, Middle, End) for Column and Row, Columns (− n +) for Grid, Direction (↓ →) for Tree and
+     Layers;
+   - no row of bare numbers, no scrollbar.
+7. **Icons in a panel docked at the right** (I1, recommended): the board's height, 330 px wide,
+   the diagram in sight. The search at its top, the categories wrapping on two lines, 40 px cells
+   with their names in tooltips, Recent then the suggestions. A click places the icon at the view's
+   centre (or replaces the icon selected), a drag drops it where it is released; the panel stays
+   open until × or Escape. Replace icon… opens the same panel. The footer becomes one line of how
+   to use it.
+
+### Acceptance criteria
+
+- A rectangle at 1400 px: Arrange starts right after the tool bar; Delete's x is the same for a
+  shape, a note, an arrow, a picture and a stroke.
+- No two controls of the line look alike for different settings (the fills and the text colour).
+- Home's and the tab's lines' styles are the same buttons.
+- The search opens from its button and from Ctrl+F, finds a text on another page and selects it
+  (its e2e test runs again).
+- A frame's Layout: its mode chosen from pictures; Spacing and Margin on the line; Align, Columns
+  and Direction shown only for the modes that use them.
+- The icon panel docked at the right: an icon dragged from it lands where dropped, the panel open.
+- Unit and e2e tests pass.
+
+### Open questions
+
+- Layout: L2 (on the line) or L1 (a panel)? Answered: L2.
+- Icons: I1 (docked panel) or I2 (gallery under Insert)? Answered: I1.
+
+### As built (revision 3)
+
+- **Arrange first:** the ribbon's pinned slot (`ribbon.tsx`) now sits before the items, so
+  Duplicate, Order, Group, Lock and Delete start right after the tool bar for every kind, a
+  divider after them; they never wrap.
+- **Extras by use:** a box's text colour, Border style, Lines (with Headings' sizes in their
+  drop-down beside them), Opacity, Outline, Angle. Opacity and Angle carry a small grey lead icon
+  (`inspector-lead`) and their value in the place's tooltip ("Opacity of the fill: 100 %",
+  "Angle: 0°"). Opacity's buttons read 100, 75, 50, 25 (the % in the tooltip).
+- **The text colour** of a box (`TextColour`) is an "A" over a bar of its colour; its eight
+  colours are in its drop-down, which closes on a pick. Arrows, strokes and icons keep their
+  palette of five, their colour being their only one. Home's Colour group is the same "A"
+  drop-down (`TextColourMenu`, exported from `inspector.tsx`), showing the colour picked last,
+  disabled without a selection.
+- **Lines' styles** are Home's icons (Title, Bold, Italic, Bullets) plus a new `MonoIcon`; their
+  accessible names are now "Title", "Bold", "Italic", "Mono" and "Bullets".
+- **Search:** `SearchButton` (`search-box.tsx`) in the title row, before "Saved": a magnifier and
+  "Ctrl+F". Pressed, or Ctrl+F, it drops `SearchBox` under it, the keyboard in its field; Escape,
+  a pick or a press outside closes it. The search's e2e test runs again.
+- **Layout (L2):** `LayoutPlaces` replaces the Layout drop-down. The mode is a drop-down whose
+  panel shows the seven modes as tiles, a picture named under each (new `Layout*Icon`s); its
+  button shows the mode's picture and name. Spacing (0 S M L XL, or XS–XL for the graph modes)
+  and Margin (0 S M L) follow with lead icons and the number in the tooltip; Align (Stretch,
+  Start, Middle, End, by icons) for Column, Row and Grid; Columns as − n + for Grid; Direction
+  ↓ → for Tree and Layers. "None" is now "Free", here and on the frame's badge, which also names
+  the graph modes.
+- **Icons (I1):** `IconLibrary` is a panel docked at the board's right, its full height, 330 px
+  wide: chips wrapping, 40 px cells seven a row, the grid taking the height left (measured with a
+  ResizeObserver). A pick no longer closes it, nor does a press outside; only × and Escape do.
+  The preview footer became one line of how to use it.
+- Tests: the unit tests (671) and the e2e suite (116, none skipped) pass. The bench was not run:
+  no hot path changed (the overlay's badge only gained names).

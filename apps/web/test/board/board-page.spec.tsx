@@ -455,16 +455,19 @@ describe('BoardPage, the shell (notebook.md, step 1)', () => {
 
   it("applies Home's colour and text styles to the selection, disabled without one", async () => {
     const engine = await shown();
-    const blue = screen.getByRole('button', { name: 'Blue' });
+    const colour = screen.getByRole('button', { name: 'Text colour' });
 
-    expect(blue.getAttribute('aria-disabled')).toBe('true');
-    fireEvent.click(blue);
-    expect(engine.edit).not.toHaveBeenCalled();
+    expect(colour.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(colour);
+    expect(screen.queryByRole('button', { name: 'Colour Blue' })).toBeNull();
 
     act(() => {
       engine.shell.set({ hasSelection: true });
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Blue' }));
+    // The same "A" drop-down as the selection's tab (selection-tab.md, revision 3, item 4)
+    fireEvent.click(screen.getByRole('button', { name: /^Text colour/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Colour Blue' }));
+    expect(screen.queryByRole('button', { name: 'Colour Blue' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Bold' }));
     expect(vi.mocked(engine.edit).mock.calls).toEqual([
       ['color', 2],

@@ -15,8 +15,8 @@ import {
   type ReactNode,
 } from 'react';
 import type { Tool } from '../../board/shell-store.js';
-import { LIBRARY_TOGGLE } from '../icon-library.js';
 import { ChevronIcon, MoreIcon } from '../icons.js';
+import { TextColourMenu } from '../inspector.js';
 import { PinnedSlot } from './pinned.js';
 import {
   commandsOf,
@@ -98,7 +98,7 @@ export function Ribbon({
 }): ReactElement {
   const line = useRef<HTMLDivElement>(null);
   const [wrapped, setWrapped] = useState(false);
-  // The slot after the items, never wrapped: the selection's Arrange (docs/specs/selection-tab.md)
+  // The slot before the items, never wrapped: the selection's Arrange (docs/specs/selection-tab.md)
   const [pinned, setPinned] = useState<HTMLDivElement | null>(null);
   const [expanded, setExpanded] = useState(false);
 
@@ -208,6 +208,9 @@ export function Ribbon({
             aria-label={active === 'context' ? contextual : active}
             className={expanded ? 'ribbon-line ribbon-line-expanded' : 'ribbon-line'}
           >
+            {/* Arrange, first: at the same place for every kind, never wrapped (selection-tab.md,
+                revision 3, item 3) */}
+            <div ref={setPinned} className="ribbon-pinned" />
             <div className="ribbon-items">
               <PinnedSlot.Provider value={pinned}>{children}</PinnedSlot.Provider>
             </div>
@@ -225,7 +228,6 @@ export function Ribbon({
                 <MoreIcon />
               </button>
             )}
-            <div ref={setPinned} className="ribbon-pinned" />
           </div>
         </div>
       )}
@@ -324,13 +326,30 @@ export function CommandItems({
   }
 
   const openPath = recent.find((project) => project.open === true)?.path;
+  // Home's text colour shows the colour picked last (selection-tab.md, revision 3, item 4)
+  const [lastColour, setLastColour] = useState<number | undefined>(undefined);
 
   return (
     <>
       {groups.map((group, index) => (
         <div key={group[0]?.group} className="ribbon-group" aria-label={group[0]?.group}>
           {index > 0 && <div aria-hidden="true" className="ribbon-divider" />}
-          {group.map((command) => {
+          {/* Home's colours: the same "A" drop-down as the selection's tab */}
+          {group[0]?.group === 'Colour' && group[0].tab === 'Home' && (
+            <TextColourMenu
+              value={lastColour}
+              disabled={!hasSelection}
+              onPick={(color) => {
+                const template = group[0];
+
+                setLastColour(color);
+                if (template) {
+                  onAction(`color:${String(color)}` as RibbonAction, template);
+                }
+              }}
+            />
+          )}
+          {(group[0]?.group === 'Colour' && group[0].tab === 'Home' ? [] : group).map((command) => {
             const open = command.path !== undefined && command.path === openPath;
 
             return (
@@ -416,7 +435,6 @@ function CommandButton({
       aria-pressed={pressed}
       aria-disabled={disabled ? true : undefined}
       // A press on it is not outside the library, which it opens and closes itself
-      {...(command.action === 'library' ? { [LIBRARY_TOGGLE]: '' } : {})}
       onClick={disabled ? undefined : onPress}
     >
       <Icon />

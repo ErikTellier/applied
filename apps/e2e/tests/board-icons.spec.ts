@@ -64,13 +64,17 @@ test('places an icon from the library, colours it, resizes it square, keeps it, 
     const screen = await viewAt(page, corner.x, corner.y, { texts: false });
     await page.locator('canvas').focus();
 
-    // I, "data", Enter: the database at the view's centre, the library closed
+    // I, "data", Enter: the database at the view's centre, the panel left open for the next
+    // (selection-tab.md, revision 3, item 7); Escape closes it
     await page.keyboard.press('i');
     const library = page.getByRole('dialog', { name: 'Icon library' });
     await expect(library).toBeVisible();
     await library.getByRole('textbox', { name: 'Search icons' }).fill('data');
     await expect(library.getByRole('button', { name: 'database', exact: true })).toBeVisible();
     await page.keyboard.press('Enter');
+    await expect.poll(async () => (await savedIcons(area)).length).toBe(1);
+    await expect(library).toBeVisible();
+    await page.keyboard.press('Escape');
     await expect(library).toBeHidden();
     await expect.poll(async () => (await savedIcons(area)).length).toBe(1);
     const [placed] = await savedIcons(area);

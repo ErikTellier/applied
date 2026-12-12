@@ -1,13 +1,13 @@
-// The icon library's card (docs/specs/icon-library.md, Key functionality 1 and 2; the redesign of
-// 2026-12-11, canvas "Icon library popup"): above the tool bar, a header (title, count and
-// Lucide's credit, a close button), the search field (focused), the chips on one line that
-// scrolls, and the icons' grid, eight a row, under titles: Suggested opens on the icons placed
-// last and a choice for diagrams. Only the rows in view are rendered, so the 2 000 icons cost a
-// few dozen buttons. Typing searches every icon as each key is pressed; the arrows and Enter pick
-// with the keyboard; Escape, the close button or a press anywhere outside the card closes it. A
-// click picks an icon (placed at the view's centre, or replacing the icon selected); a drag takes
-// it onto the board, where it is dropped, the card left open. The icons placed last are kept in
-// the browser for "Recent".
+// The icon library's panel (docs/specs/icon-library.md, Key functionality 1 and 2; redesigned in
+// docs/specs/selection-tab.md, revision 3, item 7): docked at the board's right, its full height,
+// so the board stays in view and the panel stays open while icons are placed. A header (title,
+// count and Lucide's credit, a close button), the search field (focused), the categories' chips
+// wrapping on as many lines as they need, and the icons' grid, seven a row, under titles: the
+// icons placed last, then a choice for diagrams. Only the rows in view are rendered, so the 2 000
+// icons cost a few dozen buttons. Typing searches every icon as each key is pressed; the arrows
+// and Enter pick with the keyboard. A click places an icon at the view's centre (or replaces the
+// icon selected); a drag drops it where it is released. Only the close button and Escape close
+// it. The icons placed last are kept in the browser for "Recent".
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import {
   ALL,
@@ -24,15 +24,13 @@ import {
 } from '../board/icon-set.js';
 
 /** The icons a row of the grid holds. */
-export const GRID_COLUMNS = 8;
+export const GRID_COLUMNS = 7;
 
-/** The attribute of the button that opens and closes the library: a press on it is not outside. */
-export const LIBRARY_TOGGLE = 'data-library-toggle';
-
-// A row of icons' height (a 44 px button and the 2 px gap), a title's, and the grid's, in pixels
-const ROW_PX = 46;
+// A row of icons' height (a 40 px button and the 2 px gap), a title's, in pixels; the grid's
+// height until it is measured (it takes what the panel leaves it)
+const ROW_PX = 42;
 const TITLE_PX = 30;
-const GRID_PX = 272;
+const GRID_START_PX = 480;
 
 // The rows rendered past the grid's edges, in pixels, so a scroll shows no gap
 const OVERSCAN_PX = 120;
@@ -147,10 +145,10 @@ function rowsOf(sections: readonly Section[]): { rows: Row[]; height: number } {
  *   - title:   the card's purpose, "Icon library" or "Replace icon"
  *   - verb:    what a pick does, "Place" or "Replace"
  *   - onPick:  an icon clicked or chosen with Enter
- *   - onClose: Escape pressed, the close button, or a press outside the card
+ *   - onClose: Escape pressed or the close button
  *   - load:    the library's loader (loadIcons; a fake in the tests)
  *
- * Returns: the card
+ * Returns: the panel
  */
 export function IconLibrary({
   title,
@@ -169,18 +167,29 @@ export function IconLibrary({
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState(SUGGESTED);
   const [active, setActive] = useState(0);
-  const [hovered, setHovered] = useState<IconEntry | undefined>(undefined);
   const [scroll, setScroll] = useState(0);
   const [recent, setRecent] = useState(readRecent);
-  const card = useRef<HTMLDivElement>(null);
+  const [gridPx, setGridPx] = useState(GRID_START_PX);
   const grid = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
-  // The latest onClose, for the press listener set once
-  const closing = useRef(onClose);
 
+  // The grid's height, what the panel leaves it, measured as the window resizes
   useEffect(() => {
-    closing.current = onClose;
-  }, [onClose]);
+    const element = grid.current;
+
+    if (!element || typeof ResizeObserver === 'undefined') {
+      return undefined;
+    }
+
+    const observer = new ResizeObserver(() => {
+      setGridPx(element.clientHeight);
+    });
+    observer.observe(element);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -194,27 +203,6 @@ export function IconLibrary({
       live = false;
     };
   }, [load]);
-
-  // A press anywhere outside the card closes it, but on the button that toggles it, which closes
-  // it itself; caught before the board takes the press
-  useEffect(() => {
-    const pressed = (event: PointerEvent): void => {
-      const target = event.target;
-
-      if (
-        target instanceof Node &&
-        !card.current?.contains(target) &&
-        !(target instanceof Element && target.closest(`[${LIBRARY_TOGGLE}]`))
-      ) {
-        closing.current();
-      }
-    };
-    document.addEventListener('pointerdown', pressed, true);
-
-    return () => {
-      document.removeEventListener('pointerdown', pressed, true);
-    };
-  }, []);
 
   const searching = query.trim() !== '';
   const sections = useMemo((): Section[] => {
@@ -251,15 +239,13 @@ export function IconLibrary({
 
   const results = useMemo(() => sections.flatMap((section) => section.icons), [sections]);
   const { rows, height } = useMemo(() => rowsOf(sections), [sections]);
-  const shown = hovered ?? results[active];
   const inView = rows.filter((row) => {
     const bottom = row.top + (row.kind === 'title' ? TITLE_PX : ROW_PX);
-    return bottom >= scroll - OVERSCAN_PX && row.top <= scroll + GRID_PX + OVERSCAN_PX;
+    return bottom >= scroll - OVERSCAN_PX && row.top <= scroll + gridPx + OVERSCAN_PX;
   });
 
   const toTop = (): void => {
     setActive(0);
-    setHovered(undefined);
 
     if (grid.current) {
       grid.current.scrollTop = 0;
@@ -284,8 +270,8 @@ export function IconLibrary({
 
     if (row.top < element.scrollTop) {
       element.scrollTop = row.top;
-    } else if (row.top + ROW_PX > element.scrollTop + GRID_PX) {
-      element.scrollTop = row.top + ROW_PX - GRID_PX;
+    } else if (row.top + ROW_PX > element.scrollTop + gridPx) {
+      element.scrollTop = row.top + ROW_PX - gridPx;
     }
   };
 
@@ -308,7 +294,6 @@ export function IconLibrary({
 
   return (
     <div
-      ref={card}
       role="dialog"
       aria-label={title}
       className="icon-library"
@@ -362,7 +347,6 @@ export function IconLibrary({
 
             if (step !== 0) {
               event.preventDefault();
-              setHovered(undefined);
               moveTo(active + step);
             } else if (event.key === 'Enter') {
               event.preventDefault();
@@ -411,12 +395,8 @@ export function IconLibrary({
       <div
         ref={grid}
         className="icon-grid"
-        style={{ height: GRID_PX }}
         onScroll={(event) => {
           setScroll(event.currentTarget.scrollTop);
-        }}
-        onMouseLeave={() => {
-          setHovered(undefined);
         }}
       >
         <div style={{ position: 'relative', height }}>
@@ -439,9 +419,6 @@ export function IconLibrary({
                       title={icon.n}
                       draggable
                       tabIndex={-1}
-                      onMouseEnter={() => {
-                        setHovered(icon);
-                      }}
                       onClick={() => {
                         pick(icon);
                       }}
@@ -477,18 +454,12 @@ export function IconLibrary({
           </p>
         )}
       </div>
-      <div className="icon-foot">
-        <div className="icon-preview" aria-hidden="true">
-          {shown && <IconGlyph icon={shown} size={22} stroke={1.75} />}
-        </div>
-        <div className="icon-info">
-          <div className="icon-name">{shown?.n ?? ' '}</div>
-          <div className="icon-tags">{shown ? shown.t.slice(0, 6).join(', ') : ' '}</div>
-        </div>
-        <div className="icon-hint">
-          <kbd>↵</kbd> {verb}, or drag onto the board
-        </div>
-      </div>
+      {/* How to use it, in one plain line */}
+      <p className="icon-foot">
+        {verb === 'Replace'
+          ? 'Click an icon to replace the one selected.'
+          : 'Click an icon to place it at the centre, or drag it onto the board.'}
+      </p>
     </div>
   );
 }

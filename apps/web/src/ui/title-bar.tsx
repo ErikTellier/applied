@@ -3,9 +3,9 @@
 // the app's mark and the project's name, renamed in place, with its menu in the desktop app (New,
 // Open, Save a copy, the recent projects, the one open marked, the others each taken off the list
 // by its ×); then the ribbon's tabs, drawn there by the ribbon into the slot this bar keeps for
-// them, so the tabs and the title take one row; the saving's state at the right. A quiet grey
-// strip over the ribbon's line. The search's box is not shown for now.
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+// them, so the tabs and the title take one row; the search's button and the saving's state at the
+// right. A quiet grey strip over the ribbon's line.
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import type { ProjectCommand, ProjectInfo } from '../api/project.js';
 import { DEFAULT_TITLE } from '@applied/contracts/title';
 import type { SaveState } from '../board/shell-store.js';
@@ -28,7 +28,7 @@ export const SAVE_LABELS: Record<SaveState, string> = {
  *          onRename: saves a new name (rejects when refused), none while the board is not shown;
  *          desktop: the project's commands when the desktop app offers them (its menu then);
  *          onCommand: one picked; nav: the lists' button, Back and Forward, once a page is shown;
- *          tabsRef: given the slot where the ribbon draws its tabs
+ *          tabsRef: given the slot where the ribbon draws its tabs; search: the search's button
  * Returns: the bar
  */
 export function TitleBar({
@@ -40,6 +40,7 @@ export function TitleBar({
   onCommand,
   nav,
   tabsRef,
+  search,
 }: {
   project: string;
   save: SaveState;
@@ -49,6 +50,7 @@ export function TitleBar({
   onCommand?: ((command: ProjectCommand, path?: string) => void) | undefined;
   nav?: TitleNav | undefined;
   tabsRef?: ((element: HTMLDivElement | null) => void) | undefined;
+  search?: ReactNode;
 }): ReactElement {
   return (
     <header className="title-bar">
@@ -74,6 +76,7 @@ export function TitleBar({
         )}
       </div>
       <div ref={tabsRef} className="title-bar-tabs" />
+      {ready && search}
       {ready && (
         <p
           className={`save-state${save === 'failed' ? ' save-state-failed' : ''}`}

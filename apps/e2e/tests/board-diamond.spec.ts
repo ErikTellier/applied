@@ -31,7 +31,7 @@ import {
   remove,
   type Hooks,
 } from '../support/test-bricks.js';
-import { expectTool, section } from '../support/ribbon.js';
+import { expectTool, inspector } from '../support/ribbon.js';
 
 // The colour Red, its index in BRICK_COLORS
 const RED = 6;
@@ -179,15 +179,16 @@ test('anchors an arrow to its corner; the inspector colours both and changes its
     await page.mouse.click(line.x, line.y + 3);
     await page.keyboard.up('Shift');
     await expect.poll(async () => (await selected(page)).length).toBe(2);
-    const colours = (await section(page, 'Colour')).getByRole('group', { name: 'Colours' });
+    // The text colour's "A" drop-down (selection-tab.md, revision 3, item 1)
+    await inspector(page).getByRole('button', { name: 'Text colour: Ink' }).click();
+    const colours = inspector(page).getByRole('group', { name: 'Colours' });
     await expect(colours.getByRole('button', { name: 'Colour Ink' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
 
     // Red: the diamond and the arrow selected with it, not the other arrow
-    // Red, beyond the five on the line: in All colours
-    await (await section(page, 'All colours')).getByRole('button', { name: 'Colour Red' }).click();
+    await colours.getByRole('button', { name: 'Colour Red' }).click();
     await savedChanges(page);
     expect((await savedOf(diamond.text))[0]?.color).toBe(RED);
     expect((await arrowsFrom([id])).map((row) => row.color).sort()).toEqual([0, RED]);
