@@ -265,7 +265,7 @@ const letterOf = (label: string): string => /\(([^)]+)\)$/.exec(label)?.[1] ?? '
  * FixedBar
  *
  * Args:
- *   - kind:         the kind of the page shown: a note's tools are its own (Select alone, for now)
+ *   - kind:         the kind of the page shown: a note's tools are its own (Select, Pencil, Eraser)
  *   - tool:         the tool in use, the tool button's icon; onTool: one picked from its menu
  *   - canBack, canForward: whether Back and Forward have somewhere to go
  *   - hasSelection: whether a whiteboard has something selected (Cut, Copy, Duplicate need it;
@@ -298,9 +298,11 @@ export function FixedBar({
   onAction: (action: RibbonAction) => void;
 }): ReactElement {
   const [menu, setMenu] = useState<{ x: number; y: number } | undefined>(undefined);
-  // A note's text is not bricks: its tools are the caret's alone until it takes ink
-  const tools = kind === 'note' ? TOOLS.filter((command) => command.tool === 'select') : TOOLS;
-  const shown = TOOLS.find((command) => command.tool === (kind === 'note' ? 'select' : tool));
+  // A note's text is not bricks: its tools are the caret's and the ink's
+  const tools = TOOLS.filter((command) => (command.pages ?? ['whiteboard']).includes(kind));
+  const shown =
+    tools.find((command) => command.tool === tool) ??
+    tools.find((command) => command.tool === 'select');
   const ShownIcon = shown?.icon ?? TOOLS[0]?.icon;
   const disabledOf = (command: RibbonCommand): boolean =>
     command.action === 'back'
@@ -446,9 +448,13 @@ export function CommandItems({
   // The pens while the Pencil is on, the text otherwise: the one or the other at Home's end
   const penOn = pen?.on ?? false;
   const groups = commandsOf(tab, kind).filter((group) => {
-    const name = group[0]?.group ?? '';
+    const first = group[0];
+    const name = first?.group ?? '';
     const pens = name === 'Pens' || name === 'Highlighters' || name === 'Width';
-    const text = group[0]?.tab === 'Home' && (name === 'Colour' || name === 'Text');
+    // The text's settings, a whiteboard's or a note's
+    const text =
+      first?.tab === 'Home' &&
+      (name === 'Colour' || name === 'Text' || first.action?.startsWith('note:') === true);
 
     return pens ? penOn : text ? !penOn : true;
   });

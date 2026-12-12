@@ -57,6 +57,7 @@ import {
   NoteIcon,
   OpenProjectIcon,
   PencilIcon,
+  EraserIcon,
   RectangleIcon,
   RedoIcon,
   SaveCopyIcon,
@@ -170,13 +171,22 @@ const EVERY: readonly PageKind[] = ['whiteboard', 'note'];
 // Shown on a note alone
 const NOTE: readonly PageKind[] = ['note'];
 
-// A tool's button, in Home and in the fixed bar's tool menu
+// A tool's button, in Home and in the fixed bar's tool menu; a whiteboard's alone unless said
 const tool = (
   group: string,
   value: Tool,
   label: string,
   icon: () => ReactElement,
-): RibbonCommand => ({ id: `tool-${value}`, tab: 'Home', group, label, icon, tool: value });
+  pages?: readonly PageKind[],
+): RibbonCommand => ({
+  id: `tool-${value}`,
+  tab: 'Home',
+  group,
+  label,
+  icon,
+  tool: value,
+  ...(pages ? { pages } : {}),
+});
 
 // A button of the fixed bar: no tab, every kind of page
 const fixed = (
@@ -264,9 +274,12 @@ export const FIXED: readonly RibbonCommand[] = [
   fixed('Clipboard', 'duplicate', 'Duplicate (Ctrl+D)', DuplicateIcon, { needs: 'selection' }),
 ];
 
-/** The tools, in their order: Home's first groups on a whiteboard, and the tool button's menu. */
+/**
+ * The tools, in their order: Home's first groups, and the tool button's menu. On a note, Select
+ * (its text) and the ink's tools alone (docs/specs/ribbon-unified.md, items 3 and 8).
+ */
 export const TOOLS: readonly RibbonCommand[] = [
-  tool('Move', 'select', 'Select (V)', SelectIcon),
+  tool('Move', 'select', 'Select (V)', SelectIcon, EVERY),
   tool('Move', 'hand', 'Hand (H)', HandIcon),
   tool('Shapes', 'rectangle', 'Rectangle (R)', RectangleIcon),
   tool('Shapes', 'ellipse', 'Ellipse (O)', EllipseIcon),
@@ -276,7 +289,8 @@ export const TOOLS: readonly RibbonCommand[] = [
   tool('Links', 'arrow', 'Elbow arrow (A)', ElbowArrowIcon),
   tool('Links', 'line', 'Line (L)', LineIcon),
   tool('Links', 'frame', 'Frame (F)', FrameIcon),
-  tool('Draw', 'pencil', 'Pencil (P)', PencilIcon),
+  tool('Draw', 'pencil', 'Pencil (P)', PencilIcon, EVERY),
+  tool('Draw', 'eraser', 'Eraser (E)', EraserIcon, EVERY),
 ];
 
 // A line kind's button of a note's Home
@@ -333,7 +347,9 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
   action('Home', 'Text', 'style:bullet', 'Bullets', BulletsIcon, { needs: 'selection' }),
 
   ...PEN_COLORS.map(({ index, name }) =>
-    action('Home', 'Pens', `pen:${String(index)}` as RibbonAction, `${name} pen`, swatch(index)),
+    action('Home', 'Pens', `pen:${String(index)}` as RibbonAction, `${name} pen`, swatch(index), {
+      pages: EVERY,
+    }),
   ),
   ...HIGHLIGHTER_COLORS.map(({ index, name }) =>
     action(
@@ -342,6 +358,7 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
       `highlighter:${String(index)}` as RibbonAction,
       `${name} highlighter`,
       swatch(index, true),
+      { pages: EVERY },
     ),
   ),
   ...STROKE_WIDTHS.map((_, index) =>
@@ -351,6 +368,7 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
       `width:${String(index)}` as RibbonAction,
       WIDTH_NAMES[index] ?? '',
       widthIcon(index),
+      { pages: EVERY },
     ),
   ),
 

@@ -155,6 +155,25 @@ export function deletePage(id: number): Promise<DeletedPage> {
 export interface NoteText {
   text: string;
   revision: number;
+  /** The ink drawn over it (docs/specs/ribbon-unified.md); none read as no stroke. */
+  ink?: NoteStroke[];
+}
+
+/**
+ * NoteStroke
+ *
+ * Usage:  a stroke drawn over a note: the line it follows (its start's offset in the text), its
+ *         box in CSS pixels from the column's left and that line's top, its colour's index and
+ *         its points (base64, as a board's stroke carries them).
+ */
+export interface NoteStroke {
+  anchor: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color: number;
+  points: string;
 }
 
 /**

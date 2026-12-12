@@ -2585,3 +2585,47 @@ button.notebook-fold:hover {
   font-size: 12px;
   pointer-events: none;
 }
+
+/* A note's ink (docs/specs/ribbon-unified.md, items 14 to 17): over the text, letting the pointer
+   through to it unless the Pencil or the Eraser is the tool */
+.cm-ink {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.cm-ink.cm-ink-drawing,
+.cm-ink.cm-ink-erasing {
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.cm-ink.cm-ink-drawing {
+  cursor: crosshair;
+}
+
+.cm-ink.cm-ink-erasing {
+  cursor: cell;
+}
+
+.cm-ink-live {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.cm-ink-erased {
+  opacity: 0.25;
+}
+
+.cm-ink-selected {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+  rx: 4;
+}

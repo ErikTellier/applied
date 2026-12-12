@@ -3,7 +3,8 @@
 ## Status
 
 Approved (2026-12-12). Step 1, the ribbon and the drag from the lists (items 1 to 13), built
-(2026-12-12); step 2, ink on every page (items 14 to 19), to build. Design: canvas "Ribbon: one fixed left bar, the tabs on
+(2026-12-12); step 2, ink on every page (items 14 to 19), built (2026-12-12) with the differences
+in As built. Design: canvas "Ribbon: one fixed left bar, the tabs on
 the right", artboards 1 to 8, variant 5 chosen
 (https://claude.ai/artifact/VDRr6UvPbyQKsUiurbAW5Z).
 
@@ -234,3 +235,41 @@ whiteboard, because writing over one's notes is the point of a notebook.
   (`ui/page-card-menu.tsx`), `addCard('new')`.
 - **Found on the way**: the line's "…" never showed on a fixed tab, the measure reading the
   pinned slot (the line's first child) instead of the items' row. Fixed.
+
+### Step 2: ink on every page (2026-12-12)
+
+- **Stored with the text, not as bricks.** A note's ink is a JSON list in a column of its page
+  (`page.ink`, migration `20270104000000_note_ink.sql`), not stroke bricks in its region with an
+  `anchor` column. Each stroke is `{ anchor, x, y, width, height, color, points }`: the anchor the
+  offset of its line's start, the box in CSS pixels from the column's left and that line's top,
+  the points a board stroke's bytes (base64), checked by the same rule (`stroke_rule`). Why: the
+  body's save already writes the text at one revision in one transaction; the ink rides in it
+  (`PUT /v1/pages/{id}/body` takes an optional `ink`), so text and ink can never disagree, a 409
+  answers and refuses both, and a deleted note comes back with its ink (`deleted_json`). The
+  board's bricks, chunks and hot paths are not touched. At most 10 000 strokes, 2 MiB.
+- **Drawn as SVG, not a Canvas 2D** (`notes/ink-view.ts`): one `<svg>` over the editor, a filled
+  path a stroke, its outline built once (`strokeOutline` in `stroke-shape.ts`, the same widths,
+  pressure and taper as the GPU's strip); a change of the text only moves the paths
+  (`lineBlockAt(anchor).top`), measured in CodeMirror's measure phase. Highlighters are seen
+  through at the board's 35 %. The live line is an SVG polyline, smoothed and tapered once kept
+  (`keepStroke`).
+- **The model** (`notes/ink.ts`) is a CodeMirror state field: anchors mapped through every change
+  and set back to their line's start; each add, removal or restyle carries its inverse
+  (`invertedEffects`), and a stroke step is isolated, so Ctrl+Z and the fixed bar's Undo order
+  text and ink as they were made.
+- **Tools on a note**: the tool button and Home offer Select, Pencil and Eraser; with the Pencil
+  on, Home shows the pens, highlighters and widths in place of the text's groups. Picking the
+  Pencil or the Eraser leaves the keyboard to the board's keys (P, E, V change the tool); Select
+  gives it to the text. Within the text, P and E type letters.
+- **Select on a note**: a click within 4 px of a stroke selects it (a dashed frame) instead of
+  placing the caret; Delete or Backspace deletes it, Escape lets it go.
+- **The Eraser** (E, `EraserIcon`): on a whiteboard a tool of the engine, deleting the strokes a
+  drag passes over (strokes only, locked ones kept), the drag one step; on a note the same on its
+  ink. Both sweep the way between two pointer events every few pixels, so a quick drag does not
+  jump over a line. A pen's eraser end (button 5) erases on a note while the Pencil is on; not yet
+  tried on a tablet (open question 2).
+- **Not built in this step**: the Stroke tab for a note's stroke (recolour, width, kind) and
+  moving a stroke on a note; the rectangle selection of ink; a note's thumbnail and card showing
+  its ink (19). The model's restyle effect is there for the first.
+- **Measured**: not the bench; the engine's pointer handlers gained one test of the tool, nothing
+  per frame. The 60 fps with 2 000 strokes on a note is not measured.

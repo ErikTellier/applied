@@ -6,6 +6,9 @@
 // (onChange) and drives it from the ribbon through NoteCommands (onReady). Ctrl+F is left to the
 // project's search; the find bar of the note opens with Ctrl+H. Its styles and KaTeX's are
 // imported here, so that they land in the editor's own chunk, loaded when a note first opens.
+import type { NoteStroke } from '../api/notebook.js';
+import { inkExtension, inkField, inkOf } from './ink.js';
+import { inkView, setInkTool, type InkTool } from './ink-view.js';
 import 'katex/dist/katex.min.css';
 import './notes.css';
 import {
@@ -118,7 +121,12 @@ export interface NotePage {
 export interface MarkdownEditorProps {
   /** The text the editor starts with; later changes of it are not read (the editor owns it). */
   text: string;
-  onChange: (text: string) => void;
+  /** The ink drawn over the text as saved (docs/specs/ribbon-unified.md); read when made. */
+  ink?: readonly NoteStroke[];
+  /** What a press does on the note: select, draw or erase, and the Pencil's settings. */
+  inkTool?: InkTool | undefined;
+  /** The text or its ink changed: both as they are now. */
+  onChange: (text: string, ink: NoteStroke[]) => void;
   /** The commands of the editor once it is made, for the ribbon. */
   onReady?: (commands: NoteCommands) => void;
   /** What is under the cursor, each time it may have changed. */
@@ -433,6 +441,8 @@ function pictureMarkdown(name: string, url: string): string {
  */
 export function MarkdownEditor({
   text,
+  ink = [],
+  inkTool,
   onChange,
   onReady,
   onActiveChange,
@@ -535,6 +545,9 @@ export function MarkdownEditor({
               ]
             : [],
           history(),
+          // The ink over the text, undone and redone with it
+          inkExtension(ink),
+          inkView(),
           // Several cursors (Alt+click, Ctrl+Alt+arrows), drawn by the editor
           EditorState.allowMultipleSelections.of(true),
           drawSelection(),
@@ -727,8 +740,11 @@ export function MarkdownEditor({
             },
           }),
           EditorView.updateListener.of((update) => {
-            if (update.docChanged) {
-              callbacks.current.onChange(update.state.doc.toString());
+            if (
+              update.docChanged ||
+              update.startState.field(inkField) !== update.state.field(inkField)
+            ) {
+              callbacks.current.onChange(update.state.doc.toString(), inkOf(update.state));
             }
             if (update.docChanged || update.selectionSet || update.focusChanged) {
               handlers.current?.select(update.view);
@@ -751,6 +767,23 @@ export function MarkdownEditor({
     // Created once per note: the owner gives each note its own editor
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // The tool the ribbon chose, given to the ink: by its parts, as the owner makes it anew each
+  // render
+  const toolName = inkTool?.tool ?? 'select';
+  const toolColor = inkTool?.color ?? 0;
+  const toolWidth = inkTool?.width ?? 1;
+  const toolKind = inkTool?.kind ?? 0;
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: setInkTool.of({
+        tool: toolName,
+        color: toolColor,
+        width: toolWidth,
+        kind: toolKind,
+      }),
+    });
+  }, [toolName, toolColor, toolWidth, toolKind]);
 
   // The links drawn with the current titles of their pages, the cards with their pages' faces
   useEffect(() => {

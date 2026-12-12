@@ -452,7 +452,14 @@ function Shell({
 
     engine.closeLibrary();
     engine.setTool(tool);
-    engine.focus();
+
+    // On a note, Select gives the keyboard to its text (and the Delete of a stroke selected);
+    // the ink's tools leave it to the board's keys, so P, E and V change the tool
+    if (kind === 'note' && tool === 'select') {
+      noteCommands?.focus();
+    } else {
+      engine.focus();
+    }
   };
 
   const run = (action: RibbonAction, button?: RibbonCommand): void => {
@@ -784,6 +791,13 @@ function Shell({
               }}
               onSave={setNoteSave}
               onReady={setNoteCommands}
+              inkTool={{
+                // A note takes Select, the Pencil and the Eraser; a board's other tools select
+                tool: shell.tool === 'pencil' || shell.tool === 'eraser' ? shell.tool : 'select',
+                color: engine.pencil.settings.color,
+                width: engine.pencil.settings.width,
+                kind: engine.pencil.settings.kind,
+              }}
             />
           )}
           {engine && shell && !hidden && !note && (

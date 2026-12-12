@@ -4,7 +4,9 @@
 //   and drawn again after a reload; the Pencil stays on until Escape;
 // - the stroke is met on its line, not elsewhere in its box; the inspector turns it Thick and
 //   Highlighter in its points' header; dragging it moves it; undo takes the move back; its corner
-//   resizes it.
+//   resizes it;
+// - E and a drag delete the strokes it passes over, whole, as one step of undo
+//   (docs/specs/ribbon-unified.md, item 17).
 // Each test works left of the board, where it is empty, and deletes what it made.
 import { BRICK_COLORS, COLOR_INK, SHAPE_STROKE } from '@applied/contracts/brick';
 import { expect, test, type Page } from '@playwright/test';
@@ -180,6 +182,47 @@ test('selects a stroke on its line, turns it Thick and Highlighter, moves it, un
     const resized = (await strokesAt(corner))[0];
     expect(resized?.width).toBeCloseTo((drawn?.width ?? 0) + 100, -1);
     expect(resized?.header).toBe('01020100');
+  } finally {
+    await remove(
+      page,
+      (await strokesAt(corner)).map((row) => row.id),
+    );
+  }
+});
+
+test('erases with E the strokes a drag passes over, whole, as one step', async ({ page }) => {
+  const corner = await emptyCorner();
+  const centre = { x: corner.x + 300, y: corner.y + 200 };
+
+  try {
+    const screen = await viewAt(page, centre.x, centre.y, { texts: false });
+    await page.keyboard.press('p');
+    // Three level lines, one under the other
+    for (const y of [100, 200, 300]) {
+      await drawThrough(page, screen, [
+        { x: corner.x + 100, y: corner.y + y },
+        { x: corner.x + 400, y: corner.y + y },
+      ]);
+    }
+    await savedChanges(page);
+    expect(await strokesAt(corner)).toHaveLength(3);
+
+    // E, and a drag down across the first two: both deleted, the third left
+    await page.keyboard.press('e');
+    await expectTool(page, 'Eraser (E)');
+    await drawThrough(page, screen, [
+      { x: corner.x + 250, y: corner.y + 60 },
+      { x: corner.x + 250, y: corner.y + 240 },
+    ]);
+    await savedChanges(page);
+    const left = await strokesAt(corner);
+    expect(left).toHaveLength(1);
+    expect(left[0]?.y).toBeGreaterThan(corner.y + 250);
+
+    // One undo gives both back
+    await page.keyboard.press('Control+z');
+    await savedChanges(page);
+    expect(await strokesAt(corner)).toHaveLength(3);
   } finally {
     await remove(
       page,

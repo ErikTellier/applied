@@ -21,7 +21,8 @@ export type Tool =
   | 'frame'
   | 'arrow'
   | 'line'
-  | 'pencil';
+  | 'pencil'
+  | 'eraser';
 
 /**
  * SaveState

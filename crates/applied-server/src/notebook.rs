@@ -17,6 +17,7 @@ use serde_json::{Map, Value, json};
 
 use crate::changes::{retitle_cards, set_card};
 use crate::db::DbError;
+use crate::notes::ink_rule;
 use crate::store::reserve_groups;
 
 /// The deepest a page is indented: under a page under a page, three levels as OneNote's.
@@ -309,26 +310,33 @@ fn kind_field(body: &Value) -> Result<&'static str, Refused> {
 }
 
 // A page's description as a delete answers it, for its undo: its cards made plain, and a note's
-// text, so the page given back loses nothing
+// text and ink, so the page given back loses nothing
 fn deleted_json(connection: &Connection, page: &PageRow, cards: &[i64]) -> Result<Value, DbError> {
-    let body: String = connection
-        .query_row("SELECT body FROM page WHERE id = ?1", [page.id], |row| {
-            row.get(0)
-        })
+    let (body, ink): (String, String) = connection
+        .query_row(
+            "SELECT body, ink FROM page WHERE id = ?1",
+            [page.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
         .optional()?
-        .unwrap_or_default();
+        .unwrap_or_else(|| (String::new(), "[]".into()));
     let mut value = page_json(page);
 
     if let Some(fields) = value.as_object_mut() {
         fields.insert("cards".into(), json!(cards));
         fields.insert("body".into(), json!(body));
+        // The note's ink as kept: its rule was checked when it was saved
+        fields.insert(
+            "ink".into(),
+            serde_json::from_str(&ink).unwrap_or_else(|_| json!([])),
+        );
     }
 
     Ok(value)
 }
 
 // A page given back (undo of a delete): its row as the description carried it, a note with its
-// text
+// text and ink
 fn restore_page(connection: &Connection, page: &Value, section: i64) -> Outcome<i64> {
     let id = match integer_field(page, "id", 1, i64::MAX) {
         Ok(Some(id)) => id,
@@ -349,6 +357,11 @@ fn restore_page(connection: &Connection, page: &Value, section: i64) -> Outcome<
         Err(refusal) => return Ok(Err(refusal)),
     };
     let body = page.get("body").and_then(Value::as_str).unwrap_or("");
+    let ink = match page.get("ink").map(ink_rule) {
+        None => "[]".to_owned(),
+        Some(Ok(ink)) => ink,
+        Some(Err(message)) => return refused(400, message),
+    };
     let taken: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM page WHERE id = ?1 OR region = ?2)",
         params![id, region],
@@ -366,8 +379,8 @@ fn restore_page(connection: &Connection, page: &Value, section: i64) -> Outcome<
     )?;
     let view = page.get("view").filter(|view| view.is_object());
     connection.execute(
-        "INSERT INTO page (id, section, parent, ord, title, created, kind, region, view_x, view_y, view_zoom, body)
-         VALUES (?1, ?2, ?3, ?4, ?5, coalesce(?6, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ?11, ?7, ?8, ?9, ?10, ?12)",
+        "INSERT INTO page (id, section, parent, ord, title, created, kind, region, view_x, view_y, view_zoom, body, ink)
+         VALUES (?1, ?2, ?3, ?4, ?5, coalesce(?6, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ?11, ?7, ?8, ?9, ?10, ?12, ?13)",
         params![
             id,
             section,
@@ -381,6 +394,7 @@ fn restore_page(connection: &Connection, page: &Value, section: i64) -> Outcome<
             view.and_then(|view| view.get("zoom")).and_then(Value::as_f64).filter(|zoom| *zoom > 0.0),
             kind,
             body,
+            ink,
         ],
     )?;
 

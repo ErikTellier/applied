@@ -82,6 +82,13 @@ export const PencilIcon = (): ReactElement => (
   </Icon>
 );
 
+// The Eraser (docs/specs/ribbon-unified.md, item 17): a block tipped over a line it wipes
+export const EraserIcon = (): ReactElement => (
+  <Icon>
+    <path d="M8.5 15.5l-4-4 7-7 5 5-5.5 5.5M6.5 9.5l5 5M8.5 15.5H16" />
+  </Icon>
+);
+
 export const TextIcon = (): ReactElement => (
   <Icon>
     <path d="M5 5h10M10 5v11" />

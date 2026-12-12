@@ -222,7 +222,11 @@ const TOOL_KEYS: Record<string, Tool> = {
   a: 'arrow',
   l: 'line',
   p: 'pencil',
+  e: 'eraser',
 };
+
+// How far apart the Eraser tests the board along a drag, in screen pixels
+const ERASE_STEP_PX = 3;
 
 // Whether a tool draws a brick (a rectangle, an ellipse, a diamond, a note, a free text or a
 // frame), and which shape
@@ -2976,6 +2980,20 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     });
   };
 
+  // Where the Eraser's drag last was, while it is under way
+  let erasing: Point | undefined;
+  // The Eraser swept from one point of the drag to the next, every few pixels, so a quick drag
+  // between two events does not jump over a line
+  const eraseAlong = (from: Point, to: Point, shift: boolean): void => {
+    const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / ERASE_STEP_PX));
+
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      selection.eraseAt(
+        input({ x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t }, shift),
+      );
+    }
+  };
   const detach = attachControls(renderer.canvas, {
     pan: (dx, dy) => {
       setView(pan(view, dx, dy));
@@ -2984,7 +3002,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     zoom: zoomed,
     leftPans: () => shell.get().tool === 'hand',
     press: (point, shift, ink) => {
-      if (shell.get().tool === 'pencil') {
+      // The Eraser: the strokes a drag passes over deleted, the drag one step
+      // (docs/specs/ribbon-unified.md, item 17)
+      if (shell.get().tool === 'eraser') {
+        history.begin();
+        erasing = point;
+        selection.eraseAt(input(point, shift));
+      } else if (shell.get().tool === 'pencil') {
         pencil.press(inkOf(ink ?? { ...point, pressure: undefined, time: performance.now() }));
       } else if (drawsBricks(shell.get().tool)) {
         creation.press(input(point, shift), shapeOf(shell.get().tool));
@@ -3005,7 +3029,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     move: (point, shift, alt, trail) => {
       pointer = { point, shift };
 
-      if (shell.get().tool === 'pencil') {
+      if (shell.get().tool === 'eraser') {
+        if (erasing) {
+          eraseAlong(erasing, point, shift);
+          erasing = point;
+        }
+      } else if (shell.get().tool === 'pencil') {
         if (pencil.busy) {
           pencil.add(
             (trail ?? [{ ...point, pressure: undefined, time: performance.now() }]).map(inkOf),
@@ -3022,7 +3051,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     release: (point, shift) => {
-      if (shell.get().tool === 'pencil') {
+      if (erasing) {
+        erasing = undefined;
+        history.end();
+      } else if (shell.get().tool === 'pencil') {
         draw();
       } else if (drawsBricks(shell.get().tool)) {
         create(input(point, shift));

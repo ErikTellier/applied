@@ -41,6 +41,7 @@ describe('the ribbon commands', () => {
       'line',
       'frame',
       'pencil',
+      'eraser',
     ]);
     expect(TOOLS.every((command) => command.tab === 'Home')).toBe(true);
   });
@@ -78,19 +79,43 @@ describe('the ribbon commands', () => {
     });
   });
 
-  it("gives a note's Home its line kinds, marks and blocks, none of the board's", () => {
+  it("gives a note's Home its ink's tools, its line kinds, marks and blocks, none of the board's", () => {
     const groups = Object.fromEntries(
       RIBBON_TABS.map((tab) => [tab, commandsOf(tab, 'note').map((group) => group[0]?.group)]),
     );
     expect(groups).toEqual({
       File: ['Project'],
-      Home: ['Kinds', 'Lists', 'Marks', 'Blocks', 'Pages', 'More'],
+      Home: [
+        'Move',
+        'Draw',
+        // Shown while the Pencil is on, in place of the text's groups
+        'Pens',
+        'Highlighters',
+        'Width',
+        'Kinds',
+        'Lists',
+        'Marks',
+        'Blocks',
+        'Pages',
+        'More',
+      ],
       View: ['Focus'],
     });
     expect(
       commandsOf('Home', 'note')
         .flat()
-        .every((command) => command.action?.startsWith('note:')),
+        .filter((command) => command.tool !== undefined)
+        .map((command) => command.tool),
+    ).toEqual(['select', 'pencil', 'eraser']);
+    expect(
+      commandsOf('Home', 'note')
+        .flat()
+        .every(
+          (command) =>
+            command.tool !== undefined ||
+            command.action?.startsWith('note:') === true ||
+            /^(pen|highlighter|width):/.test(command.action ?? ''),
+        ),
     ).toBe(true);
     expect(
       commandsOf('Home')
