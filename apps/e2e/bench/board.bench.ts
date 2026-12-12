@@ -1945,6 +1945,10 @@ interface Typed {
 const TYPED = 'Service de paiement en ligne ';
 const TYPED_MOST = 480;
 const TYPED_KEEP = 400;
+// The bricks nearest the centre tried for one to type in, and the tallest kept: the text typed
+// must make it grow
+const TYPED_CANDIDATES = 40;
+const TYPED_MOST_HEIGHT = 100;
 
 /**
  * typingFrames
@@ -2028,7 +2032,9 @@ test('text-editing.md 8: typing a character a frame on 1 000 000', async ({ page
     .poll(async () => Number(await page.locator('[data-stat="scale"]').getAttribute('data-scale')))
     .toBeCloseTo(1, 1);
 
-  // The brick nearest the view's centre, double clicked at its centre
+  // The brick nearest the view's centre that nothing covers and its text can grow, double clicked
+  // at its centre. A brick drawn above takes the click, and a large one holds the text typed
+  // without growing: the board is random, so the nearest few are tried in turn.
   const stat = async (attribute: string): Promise<number> =>
     Number(
       await page
@@ -2040,38 +2046,65 @@ test('text-editing.md 8: typing a character a frame on 1 000 000', async ({ page
     y: await stat('data-y'),
     scale: await stat('data-scale'),
   };
-  const [nearest] = await nearestBricks(BENCH_1M, view.x, view.y, 1);
-
-  if (!nearest) {
-    throw new Error('No brick on the board');
-  }
-
-  const key = `#${String(nearest.id)}`;
-  const before = await page.evaluate(
-    (asked) =>
-      (
-        window as unknown as {
-          __board: {
-            fieldsOf: (key: string) => { width: number; height: number; text: string } | undefined;
-          };
-        }
-      ).__board.fieldsOf(asked),
-    key,
-  );
-
-  if (!before) {
-    throw new Error(`No brick ${key} on the page`);
-  }
-
+  const fieldsOf = (
+    asked: string,
+  ): Promise<{ width: number; height: number; text: string } | undefined> =>
+    page.evaluate(
+      (asked) =>
+        (
+          window as unknown as {
+            __board: {
+              fieldsOf: (
+                key: string,
+              ) => { width: number; height: number; text: string } | undefined;
+            };
+          }
+        ).__board.fieldsOf(asked),
+      asked,
+    );
+  const hovered = (): Promise<string | undefined> =>
+    page.evaluate(
+      () => (window as unknown as { __selection?: { hovered?: string } }).__selection?.hovered,
+    );
   const box = await page.locator('canvas').boundingBox();
   const centre = {
     x: (box?.x ?? 0) + (box?.width ?? 0) / 2,
     y: (box?.y ?? 0) + (box?.height ?? 0) / 2,
   };
-  await page.mouse.dblclick(
-    centre.x + (nearest.x + before.width / 2 - view.x) * view.scale,
-    centre.y + (nearest.y + before.height / 2 - view.y) * view.scale,
-  );
+  let picked: { key: string; x: number; y: number; placed: Placed } | undefined;
+
+  for (const near of await nearestBricks(BENCH_1M, view.x, view.y, TYPED_CANDIDATES)) {
+    const key = `#${String(near.id)}`;
+    const fields = await fieldsOf(key);
+
+    if (!fields || fields.height > TYPED_MOST_HEIGHT) {
+      continue;
+    }
+
+    const point = {
+      x: centre.x + (near.x + fields.width / 2 - view.x) * view.scale,
+      y: centre.y + (near.y + fields.height / 2 - view.y) * view.scale,
+    };
+    await page.mouse.move(point.x, point.y);
+
+    if ((await hovered()) === key) {
+      picked = { key, ...point, placed: near };
+      break;
+    }
+  }
+
+  if (!picked) {
+    throw new Error('No brick uncovered near the centre');
+  }
+
+  const key = picked.key;
+  const before = await fieldsOf(key);
+
+  if (!before) {
+    throw new Error(`No brick ${key} on the page`);
+  }
+
+  await page.mouse.dblclick(picked.x, picked.y);
   await expect(page.locator('textarea')).toBeFocused();
 
   try {
@@ -2100,9 +2133,9 @@ test('text-editing.md 8: typing a character a frame on 1 000 000', async ({ page
           { op: 'update', id: put.id, fields: { text: put.text, height: put.height } },
         ]);
       },
-      { id: nearest.id, text: before.text, height: before.height },
+      { id: picked.placed.id, text: before.text, height: before.height },
     );
-    await putBack(page, BENCH_1M, [nearest]);
+    await putBack(page, BENCH_1M, [picked.placed]);
   }
 });
 
@@ -2828,6 +2861,69 @@ test('copy-paste.md 8: 1 000 copied and pasted on 1 000 000', async ({ page }, t
   }
 });
 
+/**
+ * firstUncovered
+ *
+ * Args:    page: a page opened with ?stats; bricks: candidates, nearest the view's centre first
+ * Returns: the first whose centre, on the screen, shows it on top (the pointer hovers it there),
+ *          far enough from the canvas's edges for htmlDragFrames to grab it
+ * Purpose: a brick to grab or open on a random board, where a larger one drawn later may cover
+ *          the nearest; the pointer is left on it
+ */
+async function firstUncovered(page: Page, bricks: Placed[]): Promise<Placed | undefined> {
+  return page.evaluate((candidates) => {
+    const hooks = window as unknown as {
+      __board: { fieldsOf: (key: string) => { width: number; height: number } | undefined };
+      __selection: { hovered?: string };
+    };
+    const canvas = document.querySelector('canvas');
+
+    if (!canvas) {
+      throw new Error('No canvas');
+    }
+
+    const rect = canvas.getBoundingClientRect();
+    const stat = (name: string, attribute: string): number =>
+      Number(document.querySelector(`[data-stat="${name}"]`)?.getAttribute(attribute));
+    const view = {
+      x: stat('center', 'data-x'),
+      y: stat('center', 'data-y'),
+      scale: stat('scale', 'data-scale'),
+    };
+
+    for (const brick of candidates) {
+      const key = `#${String(brick.id)}`;
+      const fields = hooks.__board.fieldsOf(key);
+
+      if (!fields) {
+        continue;
+      }
+
+      const x = rect.left + rect.width / 2 + (brick.x + fields.width / 2 - view.x) * view.scale;
+      const y = rect.top + rect.height / 2 + (brick.y + fields.height / 2 - view.y) * view.scale;
+
+      if (
+        x < rect.left + 150 ||
+        x > rect.right - 150 ||
+        y < rect.top + 150 ||
+        y > rect.bottom - 250
+      ) {
+        continue;
+      }
+
+      canvas.dispatchEvent(
+        new PointerEvent('pointermove', { pointerId: 1, clientX: x, clientY: y, bubbles: true }),
+      );
+
+      if (hooks.__selection.hovered === key) {
+        return brick;
+      }
+    }
+
+    return undefined;
+  }, bricks);
+}
+
 test('snap-guides.md 7: 1 000 selected dragged at zoom 100 %, snapping, on 1 000 000', async ({
   page,
 }, testInfo) => {
@@ -2848,15 +2944,21 @@ test('snap-guides.md 7: 1 000 selected dragged at zoom 100 %, snapping, on 1 000
   await page.mouse.move(0, 0);
   await page.waitForTimeout(500);
 
-  // The brick at the centre and 999 beyond the 200 nearest: the screen's other bricks are the
-  // neighbours the drag snaps to
+  // The brick nearest the centre that nothing covers (the drag grabs it), and 999 beyond the 200
+  // nearest: the screen's other bricks are the neighbours the drag snaps to
   const near = await nearestBricks(
     BENCH_1M,
     await stat('center', 'data-x'),
     await stat('center', 'data-y'),
     LIVE_BATCH + SNAP_NEIGHBOURS_LEFT,
   );
-  const dragged = [...near.slice(0, 1), ...near.slice(SNAP_NEIGHBOURS_LEFT + 1)];
+  const grabbed = await firstUncovered(page, near.slice(0, SNAP_NEIGHBOURS_LEFT));
+
+  if (!grabbed) {
+    throw new Error('No brick uncovered near the centre');
+  }
+
+  const dragged = [grabbed, ...near.slice(SNAP_NEIGHBOURS_LEFT + 1)];
   const measured = await htmlDragFrames(
     page,
     dragged.map((placed) => `#${String(placed.id)}`),
