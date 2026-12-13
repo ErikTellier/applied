@@ -2,7 +2,7 @@
 
 ## Status
 
-Draft, 2026-12-13, waiting for the user's approval. Lot 3 of the database survey (lot 1:
+Approved, 2026-12-13, with the answers below to its open questions. Lot 3 of the database survey (lot 1:
 modelling, lot 2: large schemas).
 
 ## Depends on
@@ -321,7 +321,7 @@ ignored } }`. The order: errors, warnings, hints, each in the rules' order.
 
 ## Open questions
 
-Decided here, to be confirmed by the user:
+Answered by the user on 2026-12-13 (the answers proposed here, all kept):
 
 1. **Naming defaults to Consistent** (a hint, only once the page shows a clear style), table
    number Any, FK suffix Off: gentle by default, strict when chosen. The alternative, Off by
