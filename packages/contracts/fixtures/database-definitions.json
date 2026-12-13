@@ -805,7 +805,7 @@
       "canonical": "{\"v\":1,\"name\":\"events\",\"icon\":null,\"note\":null,\"next\":8,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":2,\"name\":\"created_at\",\"type\":\"timestamptz\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":3,\"name\":\"owner_id\",\"type\":\"uuid\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}],\"indexes\":[{\"id\":6,\"name\":null,\"unique\":false,\"method\":null,\"parts\":[{\"column\":2,\"expr\":null,\"desc\":true}],\"where\":null,\"note\":null}],\"checks\":[{\"id\":7,\"name\":\"owner_set\",\"expr\":\"owner_id IS NOT NULL\",\"note\":null}],\"triggers\":[{\"id\":4,\"name\":\"events_touch\",\"timing\":\"before\",\"events\":[\"insert\",\"update\"],\"of\":[3],\"level\":\"row\",\"function\":\"touch\",\"when\":\"OLD.* IS DISTINCT FROM NEW.*\",\"note\":null}],\"partition\":{\"method\":\"range\",\"key\":[2],\"expression\":null,\"parts\":[{\"name\":\"events_2026_01\",\"default\":false,\"bounds\":[\"'2026-01-01'\",\"'2026-02-01'\"]},{\"name\":\"events_rest\",\"default\":true,\"bounds\":[]}]},\"rls\":\"forced\",\"policies\":[{\"id\":5,\"name\":\"owner_reads\",\"command\":\"select\",\"restrictive\":false,\"roles\":[\"app_user\"],\"using\":\"owner_id = current_user_id()\",\"check\":null,\"note\":null}],\"schema\":\"audit\"}"
     }
   ],
-  "aboutIgnores": "A definition's design checks ignored (docs/specs/database-design-checks.md, item 22): a sorted list of rule ids, each once, written last and only when it holds one.",
+  "aboutIgnores": "A definition's design checks ignored (docs/specs/database-design-checks.md, item 22): a sorted list of rule ids, each once, written last and only when it holds one. The last cases hold every key the other lots add: a table's parts, its detail level, its schema, then its ignore; an enum's level and schema, then its ignore; a composite relation's pairs, then its ignore.",
   "ignores": [
     {
       "kind": "table",
@@ -834,6 +834,29 @@
       "text": "{\"v\":1,\"from\":2,\"to\":1,\"onDelete\":null,\"onUpdate\":null,\"name\":null,\"ignore\":[\"many-to-many\",\"fk-cycle\"]}",
       "canonical": "{\"v\":1,\"from\":2,\"to\":1,\"onDelete\":null,\"onUpdate\":null,\"name\":null,\"ignore\":[\"fk-cycle\",\"many-to-many\"]}",
       "ignore": ["fk-cycle", "many-to-many"]
+    },
+    {
+      "kind": "table",
+      "text": "{\"v\":1,\"name\":\"events\",\"icon\":null,\"note\":null,\"next\":8,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":2,\"name\":\"created_at\",\"type\":\"timestamptz\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":3,\"name\":\"owner_id\",\"type\":\"uuid\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null,\"ignore\":[\"naming\",\"fk-index\",\"naming\"]}],\"indexes\":[{\"id\":6,\"name\":null,\"unique\":false,\"method\":null,\"parts\":[{\"column\":2,\"expr\":null,\"desc\":true}],\"where\":null,\"note\":null}],\"checks\":[{\"id\":7,\"name\":\"owner_set\",\"expr\":\"owner_id IS NOT NULL\",\"note\":null}],\"triggers\":[{\"id\":4,\"name\":\"events_touch\",\"timing\":\"before\",\"events\":[\"insert\",\"update\"],\"of\":[3],\"level\":\"row\",\"function\":\"touch\",\"when\":\"OLD.* IS DISTINCT FROM NEW.*\",\"note\":null}],\"partition\":{\"method\":\"range\",\"key\":[2],\"expression\":null,\"parts\":[{\"name\":\"events_2026_01\",\"default\":false,\"bounds\":[\"'2026-01-01'\",\"'2026-02-01'\"]},{\"name\":\"events_rest\",\"default\":true,\"bounds\":[]}]},\"rls\":\"forced\",\"policies\":[{\"id\":5,\"name\":\"owner_reads\",\"command\":\"select\",\"restrictive\":false,\"roles\":[\"app_user\"],\"using\":\"owner_id = current_user_id()\",\"check\":null,\"note\":null}],\"ignore\":[\"lone-table\",\"naming\"],\"linked\":[3,1,3],\"detail\":\"keys\",\"schema\":\"audit\"}",
+      "canonical": "{\"v\":1,\"name\":\"events\",\"icon\":null,\"note\":null,\"next\":8,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":2,\"name\":\"created_at\",\"type\":\"timestamptz\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":3,\"name\":\"owner_id\",\"type\":\"uuid\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null,\"ignore\":[\"fk-index\",\"naming\"]}],\"indexes\":[{\"id\":6,\"name\":null,\"unique\":false,\"method\":null,\"parts\":[{\"column\":2,\"expr\":null,\"desc\":true}],\"where\":null,\"note\":null}],\"checks\":[{\"id\":7,\"name\":\"owner_set\",\"expr\":\"owner_id IS NOT NULL\",\"note\":null}],\"triggers\":[{\"id\":4,\"name\":\"events_touch\",\"timing\":\"before\",\"events\":[\"insert\",\"update\"],\"of\":[3],\"level\":\"row\",\"function\":\"touch\",\"when\":\"OLD.* IS DISTINCT FROM NEW.*\",\"note\":null}],\"partition\":{\"method\":\"range\",\"key\":[2],\"expression\":null,\"parts\":[{\"name\":\"events_2026_01\",\"default\":false,\"bounds\":[\"'2026-01-01'\",\"'2026-02-01'\"]},{\"name\":\"events_rest\",\"default\":true,\"bounds\":[]}]},\"rls\":\"forced\",\"policies\":[{\"id\":5,\"name\":\"owner_reads\",\"command\":\"select\",\"restrictive\":false,\"roles\":[\"app_user\"],\"using\":\"owner_id = current_user_id()\",\"check\":null,\"note\":null}],\"detail\":\"keys\",\"linked\":[1,3],\"schema\":\"audit\",\"ignore\":[\"lone-table\",\"naming\"]}",
+      "ignore": ["lone-table", "naming"],
+      "columns": {
+        "1": [],
+        "2": [],
+        "3": ["fk-index", "naming"]
+      }
+    },
+    {
+      "kind": "enum",
+      "text": "{\"v\":1,\"name\":\"state\",\"values\":[{\"name\":\"a\",\"note\":null}],\"ignore\":[\"unused-enum\"],\"detail\":\"keys\",\"schema\":\"audit\"}",
+      "canonical": "{\"v\":1,\"name\":\"state\",\"values\":[{\"name\":\"a\",\"note\":null}],\"detail\":\"header\",\"schema\":\"audit\",\"ignore\":[\"unused-enum\"]}",
+      "ignore": ["unused-enum"]
+    },
+    {
+      "kind": "relation",
+      "text": "{\"v\":1,\"from\":2,\"to\":1,\"more\":[[3,4]],\"onDelete\":\"cascade\",\"onUpdate\":null,\"name\":null,\"ignore\":[\"fk-index\"]}",
+      "canonical": "{\"v\":1,\"from\":2,\"to\":1,\"more\":[[3,4]],\"onDelete\":\"cascade\",\"onUpdate\":null,\"name\":null,\"ignore\":[\"fk-index\"]}",
+      "ignore": ["fk-index"]
     }
   ]
 }
