@@ -54,8 +54,6 @@ import { PageTree } from '../ui/shell/page-tree.js';
 import { TopBar } from '../ui/shell/top-bar.js';
 import { Dock } from '../ui/shell/dock.js';
 import { ToolBar } from '../ui/shell/tool-bar.js';
-import { SelectionBar } from '../ui/shell/selection-bar.js';
-import { ContextMenu } from '../ui/shell/context-menu.js';
 import type { PaletteCommand } from '../ui/shell/palette-match.js';
 import { PageHeader } from '../ui/page-header.js';
 import { STROKE_HIGHLIGHTER, STROKE_PEN } from '@applied/contracts/stroke';
@@ -96,6 +94,14 @@ const InspectorPanel = lazy(() =>
 );
 const CommandPalette = lazy(() =>
   import('../ui/shell/command-palette.js').then((module) => ({ default: module.CommandPalette })),
+);
+// The selection's bar and the context menu, fetched once the board is shown, outside the first
+// script: the first selection or right-click comes later
+const SelectionBar = lazy(() =>
+  import('../ui/shell/selection-bar.js').then((module) => ({ default: module.SelectionBar })),
+);
+const ContextMenu = lazy(() =>
+  import('../ui/shell/context-menu.js').then((module) => ({ default: module.ContextMenu })),
 );
 // Where the inspector's being shown is remembered
 const INSPECTOR_KEY = 'applied.inspector';
@@ -596,6 +602,8 @@ function Shell({
     if (engine) {
       void import('../ui/shell/command-palette.js');
       void import('../ui/shell/inspector-panel.js');
+      void import('../ui/shell/selection-bar.js');
+      void import('../ui/shell/context-menu.js');
     }
   }, [engine]);
 
@@ -1326,19 +1334,23 @@ function Shell({
                     }}
                     onDone={engine.focus}
                   />
-                  <SelectionBar
-                    engine={engine}
-                    state={inspector ?? undefined}
-                    textEditing={shell.textEditing ?? false}
-                  />
+                  <Suspense fallback={null}>
+                    <SelectionBar
+                      engine={engine}
+                      state={inspector ?? undefined}
+                      textEditing={shell.textEditing ?? false}
+                    />
+                  </Suspense>
                 </>
               )}
               {engine && shell?.contextMenu && !hidden && (
-                <ContextMenu
-                  engine={engine}
-                  at={shell.contextMenu}
-                  state={inspector ?? undefined}
-                />
+                <Suspense fallback={null}>
+                  <ContextMenu
+                    engine={engine}
+                    at={shell.contextMenu}
+                    state={inspector ?? undefined}
+                  />
+                </Suspense>
               )}
               {children}
             </div>

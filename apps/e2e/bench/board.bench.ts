@@ -2332,11 +2332,15 @@ async function inspectorFrames(page: Page, mode: Restyling = 'fill'): Promise<Re
       // The ribbon's Fill panel opened, its swatches shown
       await new Promise((resolve) => setTimeout(resolve, 300));
       document
-        .querySelector<HTMLButtonElement>('.inspector [aria-haspopup][aria-label^="Fill"]')
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="Inspector"] [aria-haspopup][aria-label^="Fill"]',
+        )
         ?.click();
       await new Promise((resolve) => setTimeout(resolve, 100));
       const swatches = ['Fill blue', 'Fill green'].map((name) =>
-        document.querySelector<HTMLButtonElement>(`.inspector [aria-label="${name}"]`),
+        document.querySelector<HTMLButtonElement>(
+          `[aria-label="Inspector"] [aria-label="${name}"]`,
+        ),
       );
 
       if (swatches.some((swatch) => !swatch)) {
@@ -4461,7 +4465,8 @@ test('database-detail-levels.md: 500 tables and 700 relations at each level, foc
       });
     }
     await page.goto(`${on.baseUrl}/?page=${String(made.page)}&stats`);
-    await expect(page.getByRole('button', { name: 'Table (T)' })).toBeVisible();
+    // Its board drawn and taking keys: the shell's line of the kinds that come back later
+    await expect(page.getByText('This kind of page comes back with its own rework.')).toBeVisible();
     await page.waitForTimeout(1_000);
     const board = page.getByTestId('board-host');
     const box = await board.boundingBox();
@@ -4501,7 +4506,7 @@ test('database-detail-levels.md: 500 tables and 700 relations at each level, foc
 
     // F on one table, from the key to the frame faded; again, one relation further; Escape
     await page.keyboard.press('Control+f');
-    await page.getByRole('combobox', { name: 'Search' }).fill('t250');
+    await page.getByRole('combobox', { name: 'Search pages, texts and commands' }).fill('t250');
     await page.getByRole('option').filter({ hasText: /^t250/ }).first().click();
     await page.waitForTimeout(1_500);
     const focus = [await keyToFrame(page, 'f'), await keyToFrame(page, 'f')];
