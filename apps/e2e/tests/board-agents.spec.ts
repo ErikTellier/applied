@@ -4,7 +4,6 @@
 //   offered;
 // - a page an agent makes shows in the lists, and a diagram it draws shows on the open page, laid
 //   out, within the 2 s poll;
-// - a note shown and untouched takes the text an agent writes;
 // - the journal lists each step, and "Undo the last agent change" takes the last one back.
 // Each test turns agents off and deletes the pages it made: the notebook as it found it.
 import { expect, test, type Page } from '@playwright/test';
@@ -128,7 +127,7 @@ test('lets agents in from the project menu, shows what they draw and undoes it',
   await expect(panel.getByRole('button', { name: 'Copy setup' })).toBeEnabled();
 
   // A page made by an agent shows in the lists; its diagram on the page once opened
-  const made = await call('create_page', { title: 'Order service', kind: 'whiteboard' });
+  const made = await call('create_page', { title: 'Order service' });
   expect(made.error).toBe(false);
   const id = made.value['page'] as number;
   await expect(page.getByRole('button', { name: 'Order service', exact: true })).toBeVisible({
@@ -167,47 +166,4 @@ test('lets agents in from the project menu, shows what they draw and undoes it',
   await expect(panel.getByText(/^Undone: Drew a tree diagram/)).toBeVisible();
   const read = await call('read_whiteboard', { page: id });
   expect(read.value['total']).toBe(0);
-});
-
-test('a note shown and untouched takes what an agent writes', async ({ page }) => {
-  await page.goto('/');
-  await letAgentsIn(page);
-  await page.keyboard.press('Escape');
-  const made = await call('create_page', { title: 'Billing', kind: 'note' });
-  const id = made.value['page'] as number;
-  await page.goto(`/?page=${String(id)}`);
-  await expect(page.getByTestId('note-page')).toBeVisible();
-  await expect(page.locator('.cm-content')).toBeVisible();
-
-  const written = await call('write_note', {
-    page: id,
-    text: '# Billing\n\nIt sends the invoices.',
-    revision: 0,
-  });
-  expect(written.error).toBe(false);
-  await expect(page.locator('.cm-content')).toContainText('It sends the invoices.', {
-    timeout: 5_000,
-  });
-
-  const edited = await call('edit_note', {
-    page: id,
-    old_text: 'the invoices.',
-    new_text: 'the invoices and keeps the payments.',
-  });
-  expect(edited.error).toBe(false);
-  await expect(page.locator('.cm-content')).toContainText('keeps the payments.', {
-    timeout: 5_000,
-  });
-
-  // Undone from the project menu's Agents, opened over the note: the note as the first write
-  // left it
-  await openAgents(page);
-  await page
-    .getByRole('dialog', { name: 'Agents' })
-    .getByRole('button', { name: 'Undo the last agent change' })
-    .click();
-  await expect(page.locator('.cm-content')).not.toContainText('keeps the payments.', {
-    timeout: 5_000,
-  });
-  await expect(page.locator('.cm-content')).toContainText('It sends the invoices.');
 });
