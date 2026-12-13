@@ -23,7 +23,7 @@ fn brick(region: u32, role: u8, (x, y, width, height): (f64, f64, f64, f64), tex
 
     json!({
         "x": ox + x, "y": oy + y, "width": width, "height": height, "fill": 0, "border": 1,
-        "dashed": false, "text": text, "textSize": 0, "shape": if role == 1 { SHAPE_FRAME } else { 0 },
+        "dashed": false, "text": text, "textSize": 0, "shape": if role == 5 { SHAPE_FRAME } else { 0 },
         "handSized": true, "color": 0, "align": 1, "points": "", "role": role,
     })
 }
@@ -119,14 +119,14 @@ fn a_database_pages_problems_are_its_rules_on_what_is_saved() {
         let none = get(&app, &format!("/v1/pages/{id}/problems"), &[]).await;
         assert_eq!(none.json(), json!({ "problems": [] }));
 
-        // A table with no key, and a note beside it, which is not checked
+        // A table with no key and a column with no type, its definition its brick's text, and a
+        // note beside it, which is not checked
+        let table = r#"{"v":1,"name":"refunds","icon":null,"note":null,"next":3,"columns":[{"id":1,"name":"reason","type":"text"},{"id":2,"name":"amount"}]}"#;
         let saved = post_changes(
             &app,
             &version_of(&board),
             json!([
-                { "op": "create", "ref": "t", "brick": brick(region, 1, (0.0, 0.0, 240.0, 64.0), "") },
-                { "op": "create", "ref": "h", "brick": brick(region, 2, (0.0, 0.0, 240.0, 34.0), "**refunds**") },
-                { "op": "create", "ref": "c", "brick": brick(region, 3, (0.0, 34.0, 240.0, 30.0), "reason text") },
+                { "op": "create", "ref": "t", "brick": brick(region, 1, (0.0, 0.0, 280.0, 136.0), table) },
                 { "op": "create", "ref": "n", "brick": brick(region, 0, (400.0, 0.0, 200.0, 200.0), "who has no key") },
             ]),
         )
@@ -135,12 +135,20 @@ fn a_database_pages_problems_are_its_rules_on_what_is_saved() {
         let found = get(&app, &format!("/v1/pages/{id}/problems"), &[])
             .await
             .json();
-        assert_eq!(found["problems"].as_array().map(Vec::len), Some(1));
+        let table_id = saved.json()["ids"]["t"].clone();
+        assert_eq!(found["problems"].as_array().map(Vec::len), Some(2));
         assert_eq!(
-            found["problems"][0]["message"],
-            json!("refunds has no primary key")
+            found["problems"][0],
+            json!({ "severity": "error", "message": "refunds has no primary key",
+                    "bricks": [table_id], "arrows": [], "columns": [] })
         );
-        assert_eq!(found["problems"][0]["severity"], json!("error"));
+        // A column's problem names its table's brick and the column's id
+        assert_eq!(
+            found["problems"][1],
+            json!({ "severity": "error", "message": "refunds.amount has no type",
+                    "bricks": [table_id], "arrows": [],
+                    "columns": [{ "brick": table_id, "id": 2 }] })
+        );
 
         // A whiteboard has none; a page that is not there is 404
         let board_page = get(&app, "/v1/pages/1/problems", &[]).await;

@@ -7,6 +7,8 @@
 
 pub mod columns;
 pub mod database;
+pub mod layout;
+pub mod model;
 
 use applied_contracts::arrow::ArrowFields;
 use applied_contracts::change::BrickFields;
@@ -29,20 +31,23 @@ pub enum Severity {
 
 /// Problem
 ///
-/// Usage:  a broken rule: its severity, its message as the panel shows it, and the bricks and
-/// arrows it is about (their ids), the first being where the panel flies to.
+/// Usage:  a broken rule: its severity, its message as the panel shows it, the bricks and arrows
+/// it is about (their ids), the first being where the panel flies to, and the columns it is about
+/// (a table brick's id and a column's id in its definition), whose rows the front outlines.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Problem {
     pub severity: Severity,
     pub message: String,
     pub bricks: Vec<i64>,
     pub arrows: Vec<i64>,
+    pub columns: Vec<(i64, u32)>,
 }
 
 impl Problem {
     /// json
     ///
-    /// Returns: the problem as the API and the agents give it
+    /// Returns: the problem as the API and the agents give it; `columns` is `[{ brick, id }]`,
+    ///          empty when the problem is about no column
     pub fn json(&self) -> Value {
         json!({
             "severity": match self.severity {
@@ -52,6 +57,11 @@ impl Problem {
             "message": self.message,
             "bricks": self.bricks,
             "arrows": self.arrows,
+            "columns": self
+                .columns
+                .iter()
+                .map(|(brick, id)| json!({ "brick": brick, "id": id }))
+                .collect::<Vec<_>>(),
         })
     }
 }

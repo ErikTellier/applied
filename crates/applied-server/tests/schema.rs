@@ -175,6 +175,9 @@ fn keeps_within_a_bricks_limits() {
         .query_row("SELECT text FROM brick", [], |row| row.get(0))
         .expect("text");
     assert_eq!(text.chars().count(), 500);
+    connection
+        .execute(&insert("text", "'{\"v\":' || printf('%.19995c', 'a')"), [])
+        .expect("a definition at its limit");
 
     for (column, value, check) in [
         ("width", "0.9", "width BETWEEN 1 AND 2047"),
@@ -182,7 +185,13 @@ fn keeps_within_a_bricks_limits() {
         ("fill", "8", "fill BETWEEN 0 AND 7"),
         ("border", "3", "border BETWEEN 0 AND 2"),
         ("dashed", "2", "dashed IN (0, 1)"),
-        ("text", "printf('%.501c', 'a')", "length(text) <= 500"),
+        ("text", "printf('%.501c', 'a')", "length(text) <= CASE"),
+        // A definition may run to 20 000 (docs/specs/database-editor.md), no further
+        (
+            "text",
+            "'{\"v\":' || printf('%.19996c', 'a')",
+            "length(text) <= CASE",
+        ),
         ("text_size", "8", "text_size BETWEEN 0 AND 7"),
         ("shape", "9", "shape BETWEEN 0 AND 8"),
         ("points", "zeroblob(5125)", "length(points) <= 5124"),

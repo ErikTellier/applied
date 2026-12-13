@@ -1,160 +1,219 @@
-// The Database type's rules (docs/specs/diagram-pages.md, item 18). A table is a frame with the
-// role table; its header and its columns are the bricks of those roles inside it (as a frame
-// holds what lies within its box). An enum is the same with values. A relation is an arrow with
-// the role relation, from a column (the foreign key) to the column it refers to.
+// The Database type's rules (docs/specs/database-editor.md, item 20). A table is one brick with the
+// role table whose text is its definition (model.rs), its columns in it; an enum is the same with
+// its values; a relation is an arrow with the role relation from a table to a table, its text
+// naming the column at each end. A problem names the brick and, for a column, the column's id, so
+// the front outlines the row inside the block. A problem marks, it never refuses: many to many,
+// for one, is only a warning, an existing database being modelled as it is.
 
 use std::collections::{HashMap, HashSet};
 
-use applied_contracts::arrow::ArrowFields;
+use applied_contracts::arrow::{ArrowFields, HEAD_MANY, HEAD_ONE_OR_MANY, HEAD_ZERO_OR_MANY};
 use applied_contracts::change::BrickFields;
 
-use super::columns::{Column, base_type, dialect_name, dialect_types, parse_column, same_type};
+use super::columns::{base_type, dialect_name, dialect_types, same_type};
+use super::model::{
+    ColumnDef, EnumDef, RelationDef, TableDef, read_enum, read_relation, read_table,
+};
 use super::{Problem, Severity};
 
-/// The roles of a Database page's bricks and arrows (apps/web/src/diagrams/database.ts).
+/// The roles of a Database page's bricks and arrows (apps/web/src/diagrams/database.ts). The roles
+/// 2 (a table's name), 3 (a column) and 7 (an enum's value) are retired: those are now in the
+/// table's and the enum's definitions.
 pub const ROLE_TABLE: u8 = 1;
-pub const ROLE_TABLE_NAME: u8 = 2;
-pub const ROLE_COLUMN: u8 = 3;
 pub const ROLE_RELATION: u8 = 4;
 pub const ROLE_GROUP: u8 = 5;
 pub const ROLE_ENUM: u8 = 6;
-pub const ROLE_ENUM_VALUE: u8 = 7;
-
-// How far a row may stick out of its table and still be one of its rows, in board units
-const SAME: f64 = 0.5;
 
 /// Table
 ///
-/// Usage:  a table or an enum as the rules read it: its frame's id, its name, and its rows (their
-/// ids and their columns read, or their values for an enum), top to bottom.
-#[derive(Debug)]
+/// Usage:  a table as the rules read it: its brick's id and its definition (an empty one when
+/// the brick's text is not a definition, so it is still checked).
+#[derive(Clone, Debug)]
 pub struct Table {
     pub id: i64,
-    pub name: String,
-    pub rows: Vec<(i64, Column)>,
+    pub def: TableDef,
+}
+
+/// Enumeration
+///
+/// Usage:  an enum as the rules read it: its brick's id and its definition.
+#[derive(Clone, Debug)]
+pub struct Enumeration {
+    pub id: i64,
+    pub def: EnumDef,
 }
 
 /// tables_of
 ///
-/// Args:    bricks: a page's bricks with a role; role: ROLE_TABLE or ROLE_ENUM
-/// Returns: its tables (or enums), each with its name and its rows, by frame id
-pub fn tables_of(bricks: &[(i64, BrickFields)], role: u8) -> Vec<Table> {
-    let row_role = if role == ROLE_ENUM {
-        ROLE_ENUM_VALUE
-    } else {
-        ROLE_COLUMN
-    };
-    let mut tables = Vec::new();
-
-    for (id, frame) in bricks.iter().filter(|(_, brick)| brick.role == role) {
-        let inside = |brick: &BrickFields| {
-            brick.x >= frame.x - SAME
-                && brick.y >= frame.y - SAME
-                && brick.x + brick.width <= frame.x + frame.width + SAME
-                && brick.y + brick.height <= frame.y + frame.height + SAME
-        };
-        let name = bricks
-            .iter()
-            .find(|(_, brick)| brick.role == ROLE_TABLE_NAME && inside(brick))
-            .map(|(_, brick)| header_name(&brick.text))
-            .unwrap_or_default();
-        let mut rows: Vec<(i64, f64, Column)> = bricks
-            .iter()
-            .filter(|(_, brick)| brick.role == row_role && inside(brick))
-            .map(|(row, brick)| (*row, brick.y, parse_column(&brick.text)))
-            .collect();
-        rows.sort_by(|a, b| a.1.total_cmp(&b.1));
-        tables.push(Table {
+/// Args:    bricks: a page's bricks with a role
+/// Returns: its tables, by brick id, each with its definition read from its text
+pub fn tables_of(bricks: &[(i64, BrickFields)]) -> Vec<Table> {
+    bricks
+        .iter()
+        .filter(|(_, brick)| brick.role == ROLE_TABLE)
+        .map(|(id, brick)| Table {
             id: *id,
-            name,
-            rows: rows
-                .into_iter()
-                .map(|(id, _, column)| (id, column))
-                .collect(),
-        });
-    }
-
-    tables
+            def: read_table(&brick.text).unwrap_or(TableDef {
+                name: String::new(),
+                icon: None,
+                note: None,
+                next: 1,
+                columns: Vec::new(),
+            }),
+        })
+        .collect()
 }
 
-/// header_name
+/// enums_of
 ///
-/// Args:    text: a header's text, as kept (`**orders**`)
-/// Returns: the name, its bold markers taken off
-pub fn header_name(text: &str) -> String {
-    let trimmed = text.trim();
-    let bare = trimmed
-        .strip_prefix("**")
-        .and_then(|rest| rest.strip_suffix("**"))
-        .unwrap_or(trimmed);
+/// Args:    bricks: a page's bricks with a role
+/// Returns: its enums, by brick id, each with its definition read from its text
+pub fn enums_of(bricks: &[(i64, BrickFields)]) -> Vec<Enumeration> {
+    bricks
+        .iter()
+        .filter(|(_, brick)| brick.role == ROLE_ENUM)
+        .map(|(id, brick)| Enumeration {
+            id: *id,
+            def: read_enum(&brick.text).unwrap_or(EnumDef {
+                name: String::new(),
+                values: Vec::new(),
+            }),
+        })
+        .collect()
+}
 
-    bare.trim().to_owned()
+/// is_many
+///
+/// Args:    head: an arrow's head
+/// Returns: whether it says "many" (a crow's foot), the cardinality a relation's heads carry
+pub fn is_many(head: u8) -> bool {
+    matches!(head, HEAD_MANY | HEAD_ONE_OR_MANY | HEAD_ZERO_OR_MANY)
+}
+
+/// Relation
+///
+/// Usage:  a relation as the rules and the agents read it: its arrow's id, its tables' bricks
+/// (None for an end on no table), its definition, and whether each end is many.
+#[derive(Clone, Debug)]
+pub struct Relation {
+    pub id: i64,
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+    pub def: RelationDef,
+    pub from_many: bool,
+    pub to_many: bool,
+}
+
+/// relations_of
+///
+/// Args:    arrows: a page's arrows with a role
+/// Returns: its relations, each read from its arrow's ends, heads and text
+pub fn relations_of(arrows: &[(i64, ArrowFields)]) -> Vec<Relation> {
+    arrows
+        .iter()
+        .filter(|(_, arrow)| arrow.role == ROLE_RELATION)
+        .map(|(id, arrow)| Relation {
+            id: *id,
+            from: arrow.start.brick.map(|brick| brick as i64),
+            to: arrow.end.brick.map(|brick| brick as i64),
+            def: read_relation(&arrow.text),
+            from_many: is_many(arrow.start_head),
+            to_many: is_many(arrow.end_head),
+        })
+        .collect()
+}
+
+// How the rules word a thing with no name
+fn or_unnamed<'a>(name: &'a str, unnamed: &'a str) -> &'a str {
+    if name.is_empty() { unnamed } else { name }
 }
 
 /// problems
 ///
 /// Args:    bricks, arrows: a page's with a role; dialect: its setting
-/// Returns: its problems, as item 18 words them
+/// Returns: its problems, as item 20 words them
 pub fn problems(
     bricks: &[(i64, BrickFields)],
     arrows: &[(i64, ArrowFields)],
     dialect: &str,
 ) -> Vec<Problem> {
-    let tables = tables_of(bricks, ROLE_TABLE);
-    let enums = tables_of(bricks, ROLE_ENUM);
+    let tables = tables_of(bricks);
+    let enums = enums_of(bricks);
     let mut problems = Vec::new();
-    let error = |message: String, bricks: Vec<i64>, arrows: Vec<i64>| Problem {
-        severity: Severity::Error,
+    let problem = |severity, message: String, bricks: Vec<i64>, arrows: Vec<i64>| Problem {
+        severity,
         message,
         bricks,
         arrows,
-    };
-    let warning = |message: String, bricks: Vec<i64>, arrows: Vec<i64>| Problem {
-        severity: Severity::Warning,
-        message,
-        bricks,
-        arrows,
+        columns: Vec::new(),
     };
 
-    // Two tables, or two enums, of one name
-    for (list, what) in [(&tables, "tables"), (&enums, "enums")] {
-        let mut by_name: HashMap<String, Vec<i64>> = HashMap::new();
+    // Two tables, or two enums, of one name; or a table and an enum (an enum is a type, so its
+    // name is the tables' too)
+    let named = |list: Vec<(i64, &str)>, what: &str, problems: &mut Vec<Problem>| {
+        let mut by_name: Vec<(String, Vec<(i64, &str)>)> = Vec::new();
 
-        for table in list.iter().filter(|table| !table.name.is_empty()) {
-            by_name
-                .entry(table.name.to_lowercase())
-                .or_default()
-                .push(table.id);
+        for (id, name) in list.into_iter().filter(|(_, name)| !name.is_empty()) {
+            let lower = name.to_lowercase();
+
+            match by_name.iter_mut().find(|(key, _)| *key == lower) {
+                Some((_, ids)) => ids.push((id, name)),
+                None => by_name.push((lower, vec![(id, name)])),
+            }
         }
 
-        let mut named: Vec<_> = by_name
-            .into_iter()
-            .filter(|(_, ids)| ids.len() > 1)
-            .collect();
-        named.sort_by_key(|(_, ids)| ids[0]);
+        for (_, ids) in by_name.into_iter().filter(|(_, ids)| ids.len() > 1) {
+            problems.push(problem(
+                Severity::Error,
+                format!("Two {what} are named {}", ids[0].1),
+                ids.iter().map(|(id, _)| *id).collect(),
+                vec![],
+            ));
+        }
+    };
+    named(
+        tables
+            .iter()
+            .map(|table| (table.id, table.def.name.as_str()))
+            .collect(),
+        "tables",
+        &mut problems,
+    );
+    named(
+        enums
+            .iter()
+            .map(|item| (item.id, item.def.name.as_str()))
+            .collect(),
+        "enums",
+        &mut problems,
+    );
 
-        for (_, ids) in named {
-            let name = list
-                .iter()
-                .find(|table| table.id == ids[0])
-                .map(|table| table.name.clone())
-                .unwrap_or_default();
-            problems.push(error(format!("Two {what} are named {name}"), ids, vec![]));
+    let enum_names: HashSet<String> = enums
+        .iter()
+        .map(|item| item.def.name.to_lowercase())
+        .collect();
+
+    for table in &tables {
+        if let Some(other) = enums.iter().find(|item| {
+            !table.def.name.is_empty() && item.def.name.eq_ignore_ascii_case(&table.def.name)
+        }) {
+            problems.push(problem(
+                Severity::Error,
+                format!("A table and an enum are named {}", table.def.name),
+                vec![table.id, other.id],
+                vec![],
+            ));
         }
     }
 
-    let enum_names: HashSet<String> = enums.iter().map(|e| e.name.to_lowercase()).collect();
     let known: HashSet<&str> = dialect_types(dialect).iter().copied().collect();
 
     for table in &tables {
-        let name = if table.name.is_empty() {
-            "A table"
-        } else {
-            &table.name
-        };
+        let name = or_unnamed(&table.def.name, "A table");
 
-        if table.rows.is_empty() {
-            problems.push(warning(
+        if table.def.columns.is_empty() {
+            problems.push(problem(
+                Severity::Warning,
                 format!("{name} has no columns"),
                 vec![table.id],
                 vec![],
@@ -162,43 +221,54 @@ pub fn problems(
             continue;
         }
 
-        if !table.rows.iter().any(|(_, column)| column.pk) {
-            problems.push(error(
+        if !table.def.columns.iter().any(|column| column.pk) {
+            problems.push(problem(
+                Severity::Error,
                 format!("{name} has no primary key"),
                 vec![table.id],
                 vec![],
             ));
         }
 
-        let mut seen: HashMap<String, i64> = HashMap::new();
+        let mut seen: HashMap<String, u32> = HashMap::new();
 
-        for (row, column) in &table.rows {
+        for column in &table.def.columns {
+            let on_column = |severity, message: String, ids: Vec<u32>| Problem {
+                columns: ids.into_iter().map(|id| (table.id, id)).collect(),
+                ..problem(severity, message, vec![table.id], vec![])
+            };
+
             if column.name.is_empty() {
+                problems.push(on_column(
+                    Severity::Error,
+                    format!("A column of {name} has no name"),
+                    vec![column.id],
+                ));
                 continue;
             }
 
-            if let Some(first) = seen.insert(column.name.to_lowercase(), *row) {
-                problems.push(error(
+            if let Some(first) = seen.insert(column.name.to_lowercase(), column.id) {
+                problems.push(on_column(
+                    Severity::Error,
                     format!("{name} has two columns named {}", column.name),
-                    vec![first, *row],
-                    vec![],
+                    vec![first, column.id],
                 ));
             }
 
-            if column.kind.is_empty() {
-                problems.push(error(
+            if column.kind.trim().is_empty() {
+                problems.push(on_column(
+                    Severity::Error,
                     format!("{name}.{} has no type", column.name),
-                    vec![*row],
-                    vec![],
+                    vec![column.id],
                 ));
             } else {
                 let base = base_type(&column.kind);
 
                 if !known.contains(base.as_str()) && !enum_names.contains(&base) {
-                    problems.push(warning(
+                    problems.push(on_column(
+                        Severity::Warning,
                         format!("{} is not a {} type", column.kind, dialect_name(dialect)),
-                        vec![*row],
-                        vec![],
+                        vec![column.id],
                     ));
                 }
             }
@@ -206,85 +276,93 @@ pub fn problems(
     }
 
     for item in &enums {
-        if item.rows.is_empty() {
-            let name = if item.name.is_empty() {
-                "An enum"
-            } else {
-                &item.name
-            };
-            problems.push(warning(
-                format!("{name} has no values"),
+        if item.def.values.is_empty() {
+            problems.push(problem(
+                Severity::Warning,
+                format!("{} has no values", or_unnamed(&item.def.name, "An enum")),
                 vec![item.id],
                 vec![],
             ));
         }
     }
 
-    // The relations: from a column to a column
-    let column_of: HashMap<i64, (&Table, &Column)> = tables
-        .iter()
-        .flat_map(|table| {
-            table
-                .rows
-                .iter()
-                .map(move |(id, column)| (*id, (table, column)))
-        })
-        .collect();
-    let named = |table: &Table, column: &Column| format!("{}.{}", table.name, column.name);
+    // The relations: from a column of a table to a column of a table
+    let by_id: HashMap<i64, &Table> = tables.iter().map(|table| (table.id, table)).collect();
+    let column_at = |brick: Option<i64>, id: u32| -> Option<(&Table, &ColumnDef)> {
+        let table = by_id.get(&brick?)?;
+        let (_, column) = table.def.column(id)?;
+        Some((table, column))
+    };
+    let dotted = |table: &Table, column: &ColumnDef| format!("{}.{}", table.def.name, column.name);
 
-    for (id, arrow) in arrows
-        .iter()
-        .filter(|(_, arrow)| arrow.role == ROLE_RELATION)
-    {
-        let start = arrow
-            .start
-            .brick
-            .and_then(|brick| column_of.get(&(brick as i64)));
-        let end = arrow
-            .end
-            .brick
-            .and_then(|brick| column_of.get(&(brick as i64)));
+    for relation in relations_of(arrows) {
+        let start = column_at(relation.from, relation.def.from);
+        let end = column_at(relation.to, relation.def.to);
 
-        match (start, end) {
-            (Some((table, column)), None) => problems.push(error(
-                format!("{} refers to no column", named(table, column)),
-                vec![],
-                vec![*id],
-            )),
-            (None, _) => problems.push(error(
-                "A relation must join two columns".into(),
-                vec![],
-                vec![*id],
-            )),
-            (Some((from_table, from)), Some((to_table, to))) => {
-                let rows = vec![
-                    arrow.start.brick.unwrap_or_default() as i64,
-                    arrow.end.brick.unwrap_or_default() as i64,
-                ];
+        let (Some((from_table, from)), Some((to_table, to))) = (start, end) else {
+            let message = match start {
+                Some((table, column)) => format!("{} refers to no column", dotted(table, column)),
+                None => "A relation must join two columns".into(),
+            };
+            problems.push(Problem {
+                columns: start
+                    .map(|(table, column)| vec![(table.id, column.id)])
+                    .unwrap_or_default(),
+                ..problem(
+                    Severity::Error,
+                    message,
+                    start.map(|(table, _)| vec![table.id]).unwrap_or_default(),
+                    vec![relation.id],
+                )
+            });
+            continue;
+        };
+        let on_both = |severity, message: String| Problem {
+            columns: vec![(from_table.id, from.id), (to_table.id, to.id)],
+            ..problem(
+                severity,
+                message,
+                vec![from_table.id, to_table.id],
+                vec![relation.id],
+            )
+        };
 
-                if !from.kind.is_empty() && !to.kind.is_empty() && !same_type(&from.kind, &to.kind)
-                {
-                    problems.push(error(
-                        format!(
-                            "{} and {} do not have the same type",
-                            named(from_table, from),
-                            named(to_table, to)
-                        ),
-                        rows,
-                        vec![*id],
-                    ));
-                } else if !to.pk && !to.unique {
-                    problems.push(warning(
-                        format!(
-                            "{} refers to {}, which is not a key",
-                            named(from_table, from),
-                            named(to_table, to)
-                        ),
-                        rows,
-                        vec![*id],
-                    ));
-                }
-            }
+        if from_table.id == to_table.id && from.id == to.id {
+            problems.push(on_both(
+                Severity::Error,
+                format!("{} refers to itself", dotted(from_table, from)),
+            ));
+            continue;
+        }
+
+        if !from.kind.is_empty() && !to.kind.is_empty() && !same_type(&from.kind, &to.kind) {
+            problems.push(on_both(
+                Severity::Error,
+                format!(
+                    "{} and {} do not have the same type",
+                    dotted(from_table, from),
+                    dotted(to_table, to)
+                ),
+            ));
+        } else if !to.pk && !to.unique {
+            problems.push(on_both(
+                Severity::Warning,
+                format!(
+                    "{} refers to {}, which is not a key",
+                    dotted(from_table, from),
+                    dotted(to_table, to)
+                ),
+            ));
+        }
+
+        if relation.from_many && relation.to_many {
+            problems.push(on_both(
+                Severity::Warning,
+                format!(
+                    "{} and {} are many to many: a join table is usual",
+                    from_table.def.name, to_table.def.name
+                ),
+            ));
         }
     }
 
@@ -293,16 +371,17 @@ pub fn problems(
 
 #[cfg(test)]
 mod tests {
+    use super::super::model::{ColumnDef, write_enum, write_relation, write_table};
     use super::*;
-    use applied_contracts::arrow::ArrowEnd;
+    use applied_contracts::arrow::{ArrowEnd, HEAD_ONE};
 
-    // A brick of a role, its box and its text
-    fn brick(role: u8, x: f64, y: f64, width: f64, height: f64, text: &str) -> BrickFields {
+    // A brick of a role and its text
+    fn brick(role: u8, text: &str) -> BrickFields {
         BrickFields {
-            x,
-            y,
-            width,
-            height,
+            x: 0.0,
+            y: 0.0,
+            width: 280.0,
+            height: 100.0,
             fill: 0,
             color: 0,
             border: 0,
@@ -327,51 +406,80 @@ mod tests {
         }
     }
 
-    // A table at a place: its frame, its header and its rows, ids from `first`
-    fn table(first: i64, x: f64, name: &str, lines: &[&str]) -> Vec<(i64, BrickFields)> {
-        let height = 34.0 + 30.0 * lines.len() as f64;
-        let mut bricks = vec![
-            (first, brick(ROLE_TABLE, x, 0.0, 240.0, height, "")),
-            (
-                first + 1,
-                brick(ROLE_TABLE_NAME, x, 0.0, 240.0, 34.0, &format!("**{name}**")),
-            ),
-        ];
-
-        for (i, line) in lines.iter().enumerate() {
-            bricks.push((
-                first + 2 + i as i64,
-                brick(ROLE_COLUMN, x, 34.0 + 30.0 * i as f64, 240.0, 30.0, line),
-            ));
-        }
-
-        bricks
+    // A column from a short line: `name type [pk] [unique] [nn]`
+    fn column(id: u32, line: &str) -> ColumnDef {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let mut column = ColumnDef::blank(id, words[0], words.get(1).copied().unwrap_or(""));
+        column.pk = words.contains(&"pk");
+        column.unique = words.contains(&"unique");
+        column.not_null = column.pk || words.contains(&"nn");
+        column
     }
 
-    // A relation from a row to a row, or to nothing
-    fn relation(id: i64, from: i64, to: Option<i64>) -> (i64, ArrowFields) {
+    // A table brick, its columns' ids from 1 in order
+    fn table(id: i64, name: &str, lines: &[&str]) -> (i64, BrickFields) {
+        let columns: Vec<ColumnDef> = lines
+            .iter()
+            .enumerate()
+            .map(|(i, line)| column(i as u32 + 1, line))
+            .collect();
+        let def = TableDef {
+            name: name.into(),
+            icon: None,
+            note: None,
+            next: columns.len() as u32 + 1,
+            columns,
+        };
+
+        (id, brick(ROLE_TABLE, &write_table(&def)))
+    }
+
+    fn enumeration(id: i64, name: &str, values: &[&str]) -> (i64, BrickFields) {
+        let def = EnumDef {
+            name: name.into(),
+            values: values
+                .iter()
+                .map(|value| super::super::model::EnumValue {
+                    name: (*value).into(),
+                    note: None,
+                })
+                .collect(),
+        };
+
+        (id, brick(ROLE_ENUM, &write_enum(&def)))
+    }
+
+    // A relation from a table's column to a table's column, many to one
+    fn relation(id: i64, from: (i64, u32), to: Option<(i64, u32)>) -> (i64, ArrowFields) {
         let end = |brick: Option<i64>| ArrowEnd {
             brick: brick.map(|b| b as u64),
-            side: 0,
+            side: 1,
             at: 0.5,
             x: 0.0,
             y: 0.0,
             arrow: None,
             carried: false,
         };
+        let def = RelationDef {
+            from: from.1,
+            to: to.map_or(0, |to| to.1),
+            on_delete: None,
+            on_update: None,
+            name: None,
+        };
 
         (
             id,
             ArrowFields {
-                start: end(Some(from)),
-                end: end(to),
+                start: end(Some(from.0)),
+                end: end(to.map(|to| to.0)),
                 width: 0,
                 dashed: false,
-                start_head: 0,
-                end_head: 0,
+                start_head: HEAD_ONE_OR_MANY,
+                end_head: HEAD_ONE,
                 route: 0,
                 bends: Vec::new(),
-                text: String::new(),
+                text: write_relation(&def),
                 text_size: 0,
                 label_at: 0.5,
                 color: 0,
@@ -391,87 +499,106 @@ mod tests {
 
     #[test]
     fn a_sound_database_has_no_problem() {
-        let mut bricks = table(1, 0.0, "customers", &["id uuid pk", "email text unique"]);
-        bricks.extend(table(
-            10,
-            400.0,
-            "orders",
-            &["id uuid pk", "customer_id uuid"],
-        ));
+        let bricks = [
+            table(1, "customers", &["id uuid pk", "email text unique"]),
+            table(2, "orders", &["id uuid pk", "customer_id uuid nn"]),
+        ];
 
-        assert!(messages(&bricks, &[relation(100, 13, Some(3))]).is_empty());
+        assert!(messages(&bricks, &[relation(100, (2, 2), Some((1, 1)))]).is_empty());
     }
 
     #[test]
-    fn a_table_without_a_key_is_an_error() {
-        let bricks = table(1, 0.0, "refunds", &["reason text"]);
-
-        assert_eq!(messages(&bricks, &[]), ["refunds has no primary key"]);
+    fn a_table_without_a_key_or_columns_is_marked() {
+        assert_eq!(
+            messages(&[table(1, "refunds", &["reason text"])], &[]),
+            ["refunds has no primary key"]
+        );
+        assert_eq!(
+            messages(&[table(1, "empty", &[])], &[]),
+            ["empty has no columns"]
+        );
+        // A table brick whose text is no definition is still checked
+        assert_eq!(
+            messages(&[(1, brick(ROLE_TABLE, "orders"))], &[]),
+            ["A table has no columns"]
+        );
     }
 
     #[test]
-    fn names_twice_are_errors() {
-        let mut bricks = table(1, 0.0, "orders", &["id uuid pk", "id int"]);
-        bricks.extend(table(10, 400.0, "Orders", &["id uuid pk"]));
-        let found = messages(&bricks, &[]);
+    fn names_twice_are_errors_naming_the_columns() {
+        let bricks = [
+            table(1, "orders", &["id uuid pk", "id int"]),
+            table(2, "Orders", &["id uuid pk"]),
+        ];
+        let found = problems(&bricks, &[], "postgresql");
 
-        assert!(found.contains(&"Two tables are named orders".to_owned()));
-        assert!(found.contains(&"orders has two columns named id".to_owned()));
+        assert_eq!(found[0].message, "Two tables are named orders");
+        assert_eq!(found[0].bricks, [1, 2]);
+        assert_eq!(found[1].message, "orders has two columns named id");
+        assert_eq!(found[1].bricks, [1]);
+        assert_eq!(found[1].columns, [(1, 1), (1, 2)]);
+        assert_eq!(
+            found[1].json()["columns"],
+            serde_json::json!([{ "brick": 1, "id": 1 }, { "brick": 1, "id": 2 }])
+        );
+        assert_eq!(found[0].json()["columns"], serde_json::json!([]));
     }
 
     #[test]
     fn a_column_without_a_type_or_of_an_unknown_type_is_marked() {
-        let bricks = table(1, 0.0, "t", &["id uuid pk", "name", "size bigness"]);
+        let bricks = [table(1, "t", &["id uuid pk", "name", "size bigness"])];
         let found = problems(&bricks, &[], "postgresql");
 
         assert_eq!(found[0].message, "t.name has no type");
         assert_eq!(found[0].severity, Severity::Error);
+        assert_eq!(found[0].columns, [(1, 2)]);
         assert_eq!(found[1].message, "bigness is not a PostgreSQL type");
         assert_eq!(found[1].severity, Severity::Warning);
+        assert_eq!(found[1].columns, [(1, 3)]);
     }
 
     #[test]
-    fn an_enums_name_is_a_type() {
-        let mut bricks = table(1, 0.0, "orders", &["id uuid pk", "status order_status"]);
-        bricks.push((20, brick(ROLE_ENUM, 400.0, 0.0, 170.0, 60.0, "")));
-        bricks.push((
-            21,
-            brick(ROLE_TABLE_NAME, 400.0, 0.0, 170.0, 34.0, "**order_status**"),
-        ));
-        bricks.push((22, brick(ROLE_ENUM_VALUE, 400.0, 34.0, 170.0, 26.0, "new")));
-
-        assert!(messages(&bricks, &[]).is_empty());
-    }
-
-    #[test]
-    fn an_enum_without_values_is_a_warning() {
-        let bricks = vec![
-            (20, brick(ROLE_ENUM, 400.0, 0.0, 170.0, 34.0, "")),
-            (
-                21,
-                brick(ROLE_TABLE_NAME, 400.0, 0.0, 170.0, 34.0, "**kind**"),
-            ),
+    fn an_enums_name_is_a_type_and_an_enum_needs_values() {
+        let bricks = [
+            table(1, "orders", &["id uuid pk", "status order_status"]),
+            enumeration(2, "order_status", &["placed"]),
         ];
+        assert!(messages(&bricks, &[]).is_empty());
 
-        assert_eq!(messages(&bricks, &[]), ["kind has no values"]);
+        assert_eq!(
+            messages(&[enumeration(2, "kind", &[])], &[]),
+            ["kind has no values"]
+        );
+        assert_eq!(
+            messages(
+                &[
+                    enumeration(2, "kind", &["a"]),
+                    enumeration(3, "kind", &["b"]),
+                    table(4, "Kind", &["id uuid pk"])
+                ],
+                &[]
+            ),
+            [
+                "Two enums are named kind",
+                "A table and an enum are named Kind"
+            ]
+        );
     }
 
     #[test]
     fn relations_are_checked() {
-        let mut bricks = table(1, 0.0, "orders", &["id uuid pk", "code text unique"]);
-        bricks.extend(table(
-            10,
-            400.0,
-            "payments",
-            &["id uuid pk", "order_id text", "note text"],
-        ));
+        let bricks = [
+            table(1, "orders", &["id uuid pk", "code text unique"]),
+            table(2, "payments", &["id uuid pk", "order_id text", "note text"]),
+        ];
         let found = messages(
             &bricks,
             &[
-                relation(100, 13, Some(3)),
-                relation(101, 14, Some(4)),
-                relation(102, 13, None),
-                relation(103, 1, Some(2)),
+                relation(100, (2, 2), Some((1, 1))),
+                relation(101, (2, 2), Some((1, 2))),
+                relation(102, (2, 2), None),
+                relation(103, (2, 9), Some((1, 1))),
+                relation(104, (2, 3), Some((2, 3))),
             ],
         );
 
@@ -481,26 +608,40 @@ mod tests {
                 "payments.order_id and orders.id do not have the same type",
                 "payments.order_id refers to no column",
                 "A relation must join two columns",
+                "payments.note refers to itself",
             ]
-        );
-        assert!(
-            !messages(&bricks, &[relation(101, 14, Some(4))])
-                .iter()
-                .any(|m| m.contains("not a key"))
         );
         assert_eq!(
             messages(
-                &table(1, 0.0, "a", &["id uuid pk", "ref text", "label text"]),
-                &[relation(100, 5, Some(4))]
+                &[table(1, "a", &["id uuid pk", "ref text", "label text"])],
+                &[relation(100, (1, 3), Some((1, 2)))]
             ),
             ["a.label refers to a.ref, which is not a key"]
         );
+        let marked = problems(
+            &bricks,
+            &[relation(100, (2, 2), Some((1, 1)))],
+            "postgresql",
+        );
+        assert_eq!(marked[0].arrows, [100]);
+        assert_eq!(marked[0].columns, [(2, 2), (1, 1)]);
     }
 
     #[test]
-    fn an_empty_table_is_a_warning() {
-        let bricks = table(1, 0.0, "empty", &[]);
+    fn many_to_many_is_only_a_warning() {
+        let bricks = [
+            table(1, "students", &["id uuid pk"]),
+            table(2, "courses", &["id uuid pk"]),
+        ];
+        let mut arrow = relation(100, (1, 1), Some((2, 1)));
+        arrow.1.end_head = HEAD_ZERO_OR_MANY;
+        let found = problems(&bricks, &[arrow], "postgresql");
 
-        assert_eq!(messages(&bricks, &[]), ["empty has no columns"]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].severity, Severity::Warning);
+        assert_eq!(
+            found[0].message,
+            "students and courses are many to many: a join table is usual"
+        );
     }
 }

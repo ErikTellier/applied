@@ -7,6 +7,8 @@
 
 mod common;
 
+use applied_server::diagram_rules::layout::table_size;
+use applied_server::diagram_rules::model::{read_relation, read_table};
 use applied_server::diagrams::{DATA_MODEL_INSIDE, DIAGRAMS_TITLE, diagram_board};
 use applied_server::gallery::{
     GALLERY_KEY, Gallery, fingerprint, forget_gallery, keep_gallery_current, seed_gallery,
@@ -209,23 +211,30 @@ fn draws_the_data_model_as_a_database_page_with_no_problem() {
     assert_eq!(count("SELECT count(*) FROM arrow WHERE role = 4"), 7);
     assert_eq!(count("SELECT count(*) FROM agent_step"), 0);
 
-    // Every table has its icon (its frame's text) and the block's width; its columns say
-    // `not null` where they need a value (docs/specs/database-tables.md)
-    assert_eq!(
-        count("SELECT count(*) FROM brick WHERE role = 1 AND text <> '' AND width >= 280"),
-        8
-    );
-    assert_eq!(
-        count("SELECT count(*) FROM brick WHERE role = 3 AND text LIKE '%not null%'"),
-        23
-    );
-    let icons: Vec<String> = connection
-        .prepare("SELECT text FROM brick WHERE role = 1 ORDER BY id")
-        .expect("icons")
-        .query_map([], |row| row.get(0))
-        .expect("icons")
+    // Every table is one brick whose text is its definition (docs/specs/database-editor.md): its
+    // icon, its columns with their modifiers, and the size its definition gives; no row brick
+    let tables: Vec<(String, f64, f64)> = connection
+        .prepare("SELECT text, width, height FROM brick WHERE role = 1 ORDER BY id")
+        .expect("tables")
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .expect("tables")
         .collect::<Result<_, _>>()
-        .expect("icons");
+        .expect("tables");
+    let mut icons = Vec::new();
+    let mut not_null = 0;
+
+    for (text, width, height) in &tables {
+        let table = read_table(text).expect("a definition");
+        assert_eq!((*width, *height), table_size(&table), "{}", table.name);
+        assert!(*width >= 280.0);
+        icons.push(table.icon.clone().unwrap_or_default());
+        not_null += table
+            .columns
+            .iter()
+            .filter(|column| column.not_null && !column.pk)
+            .count();
+    }
+
     assert_eq!(
         icons,
         [
@@ -239,6 +248,23 @@ fn draws_the_data_model_as_a_database_page_with_no_problem() {
             "tag"
         ]
     );
+    assert_eq!(not_null, 23);
+    assert_eq!(
+        count("SELECT count(*) FROM brick WHERE role IN (2, 3, 7)"),
+        0
+    );
+    // Each relation names its two columns in its text
+    let texts: Vec<String> = connection
+        .prepare("SELECT text FROM arrow WHERE role = 4")
+        .expect("relations")
+        .query_map([], |row| row.get(0))
+        .expect("relations")
+        .collect::<Result<_, _>>()
+        .expect("relations");
+    assert!(texts.iter().all(|text| {
+        let relation = read_relation(text);
+        relation.from > 0 && relation.to > 0
+    }));
 
     let problems = applied_server::diagram_rules::problems_of_page(&connection, id)
         .expect("checked")
