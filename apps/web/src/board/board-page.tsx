@@ -8,7 +8,6 @@ import {
   Suspense,
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -27,28 +26,6 @@ import {
 } from '../api/project.js';
 import { fetchAgents, type AgentsState } from '../api/agents.js';
 import { AgentsPanel } from '../ui/agents-panel.js';
-import { ProblemsCount, ProblemsPanel } from '../ui/problems-panel.js';
-import type { DatabaseEditing } from '../diagrams/database-model.js';
-import { checksOf, type PageChecks } from '../diagrams/database-checks.js';
-import type {
-  ColumnFocus,
-  PartFocus,
-  DatabasePanelTab,
-  PanelFocus,
-} from '../ui/database-panel/database-panel.js';
-import {
-  databaseTabName,
-  selectionId,
-  type DatabaseActions,
-} from '../ui/database-panel/database-actions.js';
-import { devDatabase } from '../ui/database-panel/dev-database.js';
-import { useEditingVersion } from '../ui/database-panel/fields.js';
-import {
-  pageChecked,
-  type NotebookPage,
-  type PageChecked,
-  type PageProblem,
-} from '../api/notebook.js';
 import { selectionTab, type InspectorActions } from '../ui/inspector.js';
 import { PageTree } from '../ui/shell/page-tree.js';
 import { TopBar } from '../ui/shell/top-bar.js';
@@ -61,32 +38,17 @@ import {
   FIXED,
   RIBBON_COMMANDS,
   recentCommands,
-  type NoteBlock,
-  type NoteLine,
-  type NoteMark,
   type RibbonAction,
   type RibbonCommand,
-  ribbonPageOf,
-} from '../ui/ribbon/commands.js';
+} from '../ui/shell/commands.js';
 import type { Pick as Found } from '../ui/search-box.js';
-import { NotePage } from '../ui/note-page.js';
-import type { NoteCommands } from '../notes/MarkdownEditor.js';
 import { ZoomMenu } from '../ui/zoom-menu.js';
-import { ModelAsk, ModelPicker } from '../ui/model-picker.js';
 import { CARD_SIZE, startBoard, ZOOM_STEP, type BoardEngine } from './board-engine.js';
 import { PAGE_DRAG_TYPE } from './notebook.js';
 import type { ShownInspector } from './inspector-state.js';
-import type { SaveState, ShellState, Tool } from './shell-store.js';
+import type { ShellState, Tool } from './shell-store.js';
 import { StatsOverlay } from './stats-overlay.js';
-import { shownColumns } from '../diagrams/database-layout.js';
 
-// A Database page's side panel and ribbon tab, loaded only when a Database page opens, so the
-// JavaScript loaded first stays as small as other pages need (docs/specs/database-editor.md)
-const DatabasePanel = lazy(() =>
-  import('../ui/database-panel/database-panel.js').then((module) => ({
-    default: module.DatabasePanel,
-  })),
-);
 // The shell's inspector and Ctrl+K's palette, loaded on first use, so the first script does not
 // grow (docs/specs/whiteboard-shell.md, Technical requirements)
 const InspectorPanel = lazy(() =>
@@ -266,49 +228,6 @@ function useInspector(engine: BoardEngine | undefined): ShownInspector | null {
   );
 }
 
-// A diagram page's problems (docs/specs/diagram-pages.md, items 6 and 7): asked again each time
-// what it shows is saved, or its checks change (`asked`), none on another page or while the API
-// does not answer; with those ignored and the counts (docs/specs/database-design-checks.md)
-function useProblems(page: NotebookPage | undefined, saved: boolean, asked: number): PageChecked {
-  // The problems found, with the page they are of: another page's are never shown
-  const [found, setFound] = useState<{ id: number; checked: PageChecked }>();
-  const id = page?.kind === 'diagram' ? page.id : undefined;
-
-  useEffect(() => {
-    if (id === undefined || !saved) {
-      return;
-    }
-
-    let current = true;
-    pageChecked(id)
-      .then((checked) => {
-        if (current) {
-          setFound({ id, checked });
-        }
-      })
-      .catch(() => undefined);
-
-    return () => {
-      current = false;
-    };
-  }, [id, saved, asked]);
-
-  return found !== undefined && found.id === id ? found.checked : NO_PROBLEMS;
-}
-
-// A page with no problems found yet
-const NO_PROBLEMS: PageChecked = {
-  problems: [],
-  ignored: [],
-  counts: { error: 0, warning: 0, hint: 0, ignored: 0 },
-};
-
-// The problems the board marks and the pill counts: errors and warnings, hints aside
-// (docs/specs/database-design-checks.md, item 2)
-function marked(problems: readonly PageProblem[]): PageProblem[] {
-  return problems.filter((problem) => problem.severity !== 'hint');
-}
-
 // A page's card as it would land, in pixels of the board's area
 interface CardDrop {
   left: number;
@@ -382,11 +301,6 @@ function Shell({
   const closeAgents = useCallback(() => {
     setAgentsOpen(false);
   }, []);
-  // The problems' panel of a diagram page (docs/specs/diagram-pages.md, item 7)
-  const [problemsOpen, setProblemsOpen] = useState(false);
-  const closeProblems = useCallback(() => {
-    setProblemsOpen(false);
-  }, []);
 
   useEffect(() => {
     let current = true;
@@ -448,144 +362,10 @@ function Shell({
       .catch(() => undefined);
   };
   const page = shell?.notebook.pages.find((candidate) => candidate.id === shell.page);
-  // A note shows its text in place of the board (docs/specs/notes.md): its own saving's state,
-  // the words a search picked in it, and its editor's commands for the ribbon
-  const note = page?.kind === 'note';
-  const [noteSave, setNoteSave] = useState<SaveState>('saved');
-  const [noteReveal, setNoteReveal] = useState<string>();
-  const [noteCommands, setNoteCommands] = useState<NoteCommands>();
   const hidden = shell?.uiHidden ?? false;
-  // A note has no selection's tab: its text is not bricks. The Pencil has none either: its pens
-  // are in Home (docs/specs/ribbon-unified.md, item 7)
-  const tabOfSelection = inspector && !note ? selectionTab(inspector) : undefined;
-  // A Database page's editing (docs/specs/database-editor.md, item 12): the engine's, its
-  // selection, definitions and edits, and the commands beyond it. Development's fake page
-  // (?fake-database) stands in for it when asked, to look at the panel on made-up tables
-  const database = page?.diagram === 'database';
-  const fakeDatabase = database ? devDatabase() : undefined;
-  const engineEditing = database ? engine?.databaseEditing() : undefined;
-  const editing: DatabaseEditing | undefined = fakeDatabase?.editing ?? engineEditing;
-  useEditingVersion(editing);
-  // The focus and path (docs/specs/database-detail-levels.md): the ribbon and the panel drawn again
-  // when they change
-  const databaseFocus = database ? engine?.databaseFocus() : undefined;
-  const [, setFocusVersion] = useState(0);
-  useEffect(
-    () =>
-      databaseFocus?.watch(() => {
-        setFocusVersion((version) => version + 1);
-      }),
-    [databaseFocus],
-  );
-  const databaseActions: DatabaseActions = {
-    ...(engine ? { duplicate: engine.duplicate, group: engine.groupTables } : {}),
-    ...(database ? engine?.databaseGroups() : undefined),
-    ...(database && engine
-      ? {
-          detailOf: engine.detailOf,
-          setDetail: engine.setDetail,
-          show: engine.showBlock,
-          ...(databaseFocus ? { focus: databaseFocus } : {}),
-          // One model on several pages (docs/specs/database-model-pages.md, items 3, 9 and 11)
-          pagesOf: engine.model.pagesOf,
-          showOn: engine.model.showOn,
-          relatedCount: () => engine.model.related().length,
-          addRelated: engine.model.addRelated,
-          deleteFromModel: engine.model.deleteFromModel,
-          onView: shell?.model !== undefined && shell.model.id !== page.id,
-        }
-      : {}),
-    ...fakeDatabase?.actions,
-  };
-  // A Database page's selection tab (item 19), from its selection; the whiteboard's for the rest
-  const databaseTab = editing ? databaseTabName(editing.selection()) : undefined;
-  // A view's tab named apart from the fixed View tab (docs/specs/database-schemas-views.md)
-  const selected = editing?.selection();
-  const viewTab =
-    selected?.kind === 'view'
-      ? editing?.view(selected.key)?.materialized === true
-        ? 'Materialized view'
-        : 'SQL view'
-      : undefined;
-  const contextual =
-    viewTab ?? databaseTab ?? (tabOfSelection === 'Pen' ? undefined : tabOfSelection);
-  // The side panel (item 12): open on a Database page unless closed by its × or Ctrl+., open
-  // again by the next selection; its tab, and the field or the column a ribbon button asks for
-  const [panelClosed, setPanelClosed] = useState(false);
-  const [panelTab, setPanelTab] = useState<DatabasePanelTab>('selection');
-  const [panelFocus, setPanelFocus] = useState<PanelFocus | undefined>(undefined);
-  const [columnFocus, setColumnFocus] = useState<ColumnFocus | undefined>(undefined);
-  const [partFocus, setPartFocus] = useState<PartFocus | undefined>(undefined);
-  const databaseSelection = editing ? selectionId(editing.selection()) : undefined;
-  const [seenSelection, setSeenSelection] = useState(databaseSelection);
-
-  if (seenSelection !== databaseSelection) {
-    setSeenSelection(databaseSelection);
-
-    if (editing && editing.selection().kind !== 'none') {
-      setPanelClosed(false);
-      setPanelTab('selection');
-    }
-  }
-
-  const panelShown = database && !hidden && !panelClosed;
-  // A column found by the search (docs/specs/database-detail-levels.md, item 16): selected on the
-  // board when its table's level shows it, opened in the panel all the same
-  const openFound = (table: string, id: number): void => {
-    const def = engineEditing?.table(table);
-    const column = def?.columns.find((candidate) => candidate.id === id);
-
-    if (def && column && shownColumns(def).includes(column)) {
-      engineEditing?.selectColumns(table, [id]);
-    }
-
-    openColumn({ table, id });
-  };
-  const openColumn = (focus: ColumnFocus): void => {
-    setPanelClosed(false);
-    setPanelTab('selection');
-    setColumnFocus(focus);
-  };
-  // The engine's column to open (Enter, "+", a new column, a double click on a row): the panel
-  // shows it, its name selected
-  useEffect(
-    () =>
-      engineEditing?.onFocusColumn((table, id) => {
-        setPanelClosed(false);
-        setPanelTab('selection');
-        setColumnFocus({ table, id });
-      }),
-    [engineEditing],
-  );
-  // The engine's index or check to open (Enter, I, a new one): the panel shows it, focused
-  useEffect(
-    () =>
-      engineEditing?.onFocusPart((part) => {
-        setPanelClosed(false);
-        setPanelTab('selection');
-        setPartFocus({ ...part });
-      }),
-    [engineEditing],
-  );
-  // The engine's panel field to open (a new view's Query, once its name is kept)
-  useEffect(
-    () =>
-      engineEditing?.onFocusField((field) => {
-        setPanelClosed(false);
-        setPanelTab('selection');
-        setPanelFocus((last) => ({ field, n: (last?.n ?? 0) + 1 }));
-      }),
-    [engineEditing],
-  );
-  // The Problems pill or button: the panel's Problems tab, or the panel closed when it shows it
-  const toggleProblems = (): void => {
-    if (panelShown && panelTab === 'problems') {
-      setPanelClosed(true);
-    } else {
-      setPanelClosed(false);
-      setPanelTab('problems');
-    }
-  };
+  // The Pencil has no selection's tab: its pens are in Home (docs/specs/ribbon-unified.md, item 7)
+  const tabOfSelection = inspector ? selectionTab(inspector) : undefined;
+  const contextual = tabOfSelection === 'Pen' ? undefined : tabOfSelection;
 
   useEffect(() => {
     if (shell) {
@@ -614,12 +394,6 @@ function Shell({
       const key = event.key.toLowerCase();
 
       if (event.ctrlKey && !event.altKey && !event.shiftKey && (key === 'k' || key === 'f')) {
-        // The note's editor keeps its Ctrl+K, its link (docs/specs/whiteboard-shell.md, item 8)
-        // The target may be no element (the window, the document): only an element is in an editor
-        if (key === 'k' && event.target instanceof Element && event.target.closest('.cm-editor')) {
-          return;
-        }
-
         event.preventDefault();
         setPaletteOpen(true);
       } else if (event.ctrlKey && !event.altKey && !event.shiftKey && key === 'i') {
@@ -638,10 +412,6 @@ function Shell({
       } else if (event.altKey && !event.ctrlKey && event.key === 'ArrowRight') {
         event.preventDefault();
         engine?.notebook.forward();
-      } else if (event.ctrlKey && !event.altKey && event.key === '.') {
-        // A Database page's side panel closed, or open again (docs/specs/database-editor.md)
-        event.preventDefault();
-        setPanelClosed((was) => !was);
       } else if (event.ctrlKey && event.altKey && event.code === 'KeyN' && engine) {
         event.preventDefault();
         const shown = engine.shell.get();
@@ -660,63 +430,6 @@ function Shell({
     };
   }, [engine]);
 
-  // What the ribbon shows its commands for: a diagram page shows its type's
-  // (docs/specs/diagram-pages.md, item 5)
-  const kind = ribbonPageOf(page);
-  // The page's checks changed: its problems asked again (docs/specs/database-design-checks.md)
-  const [checksAsked, setChecksAsked] = useState(0);
-  const found = useProblems(page, shell?.save === 'saved', checksAsked);
-  // A model's problems on its other pages say on which (docs/specs/database-model-pages.md,
-  // item 18)
-  const model = shell?.model;
-  const checked = useMemo((): PageChecked => {
-    const named = (problem: PageProblem): PageProblem => {
-      const on = model?.pages.find((one) => one.id === problem.page);
-      return on ? { ...problem, message: `${problem.message} (on ${on.title})` } : problem;
-    };
-
-    return {
-      ...found,
-      problems: found.problems.map(named),
-      ignored: found.ignored.map(named),
-    };
-  }, [found, model]);
-  const problems = useMemo(() => marked(checked.problems), [checked]);
-  // A problem picked: framed here, or its page opened on it
-  const pickProblem = (problem: PageProblem): void => {
-    if (!engine) {
-      return;
-    }
-
-    if (problem.page !== undefined && problem.page !== page?.id) {
-      engine.model.showProblem(problem.page, problem.bricks);
-    } else {
-      engine.showProblem(problem.bricks, problem.arrows);
-    }
-
-    engine.focus();
-  };
-  const pageChecks = useMemo(() => checksOf(page?.settings), [page?.settings]);
-  const saveChecks = useCallback(
-    (next: PageChecks): void => {
-      if (page === undefined || engine?.notebook.setPageSettings === undefined) {
-        return;
-      }
-
-      void engine.notebook
-        .setPageSettings(page.id, { ...page.settings, checks: next })
-        .then(() => {
-          setChecksAsked((was) => was + 1);
-        })
-        .catch(() => undefined);
-    },
-    [engine, page],
-  );
-
-  // The problems marked on the board, red or amber (docs/specs/diagram-pages.md, items 6 and 9)
-  useEffect(() => {
-    engine?.setProblems(problems);
-  }, [engine, problems]);
   // An inspector's press gives the keyboard back to the board, unless a text is open: it keeps it
   const keyboardBack = (): void => {
     if (engine && engine.selection.editing === undefined) {
@@ -736,52 +449,6 @@ function Shell({
 
     engine.edit(property, value);
   };
-  // A note's command: its editor's undo, clipboard, marks, line kinds and blocks; the keyboard
-  // stays in the text (the ribbon's buttons do not take it)
-  const runNote = (verb: string, detail: string): void => {
-    const editor = noteCommands;
-
-    if (!editor) {
-      return;
-    }
-
-    switch (verb) {
-      case 'duplicate':
-        editor.duplicate();
-        break;
-      case 'undo':
-        editor.undo();
-        break;
-      case 'redo':
-        editor.redo();
-        break;
-      case 'cut':
-      case 'copy':
-        editor.focus();
-        // The browser's own cut and copy, through the editor's handlers: the clipboard API
-        // has no cut, and would not write the editor's Markdown as it copies it
-        // eslint-disable-next-line @typescript-eslint/no-deprecated
-        document.execCommand(verb);
-        break;
-      case 'link':
-        editor.link();
-        break;
-      case 'mark':
-        editor.mark(detail as NoteMark);
-        break;
-      case 'line':
-        editor.lineKind(detail as NoteLine);
-        break;
-      case 'insert':
-        editor.insert(detail as NoteBlock);
-        break;
-      default:
-        break;
-    }
-
-    editor.focus();
-  };
-
   // Where a page dragged from the lists would land as a card, in the board's area
   const [cardDrop, setCardDrop] = useState<CardDrop | undefined>(undefined);
 
@@ -793,14 +460,7 @@ function Shell({
 
     engine.closeLibrary();
     engine.setTool(tool);
-
-    // On a note, Select gives the keyboard to its text (and the Delete of a stroke selected);
-    // the ink's tools leave it to the board's keys, so P, E and V change the tool
-    if (kind === 'note' && tool === 'select') {
-      noteCommands?.focus();
-    } else {
-      engine.focus();
-    }
+    engine.focus();
   };
 
   const run = (action: RibbonAction, button?: RibbonCommand): void => {
@@ -809,20 +469,9 @@ function Shell({
     }
 
     // The action's name, and its value after a colon for those that carry one
-    const [name = '', value = '', detail = ''] = action.split(':');
-
-    // The fixed bar's history and clipboard act on what is shown: a note's are its editor's
-    // (docs/specs/ribbon-unified.md, item 2)
-    if (note && ['undo', 'redo', 'cut', 'copy', 'duplicate'].includes(name)) {
-      runNote(name, '');
-      return;
-    }
+    const [name = '', value = ''] = action.split(':');
 
     switch (name) {
-      // A note's command, run by its editor (docs/specs/notes.md, item 5)
-      case 'note':
-        runNote(value, detail);
-        break;
       case 'color':
         engine.edit('color', Number(value));
         break;
@@ -857,38 +506,6 @@ function Shell({
       }
       case 'duplicate':
         engine.duplicate();
-        break;
-      // A Database page's commands (docs/specs/database-editor.md, item 18)
-      case 'db':
-        if (value === 'group') {
-          (databaseActions.group ?? engine.groupTables)();
-        } else if (value === 'arrange') {
-          engine.arrangeTables();
-        } else if (value === 'detail') {
-          // Every table of the page at a level (docs/specs/database-detail-levels.md, item 5)
-          if (detail === 'full' || detail === 'keys' || detail === 'header') {
-            engine.setDetail(undefined, detail);
-          }
-        } else if (value === 'focus') {
-          const focus = engine.databaseFocus();
-
-          if (focus && !focus.press()) {
-            focus.end();
-          }
-        } else if (value === 'problems') {
-          toggleProblems();
-          return;
-        } else if (value === 'addFromModel') {
-          engine.model.openPicker(true);
-          return;
-        } else if (value === 'newView') {
-          if (page) {
-            engine.notebook.addView(page.id);
-          }
-
-          return;
-        }
-
         break;
       case 'image':
         imagePicker?.click();
@@ -963,34 +580,15 @@ function Shell({
     engine.focus();
   };
 
-  // A text found by Ctrl+K: its page opened on it, a column of a table opened in the panel
+  // A text found by Ctrl+K: its page opened on it
   const pickFound = (pick: Found): void => {
-    if (!engine) {
-      return;
-    }
-
-    setNoteReveal(pick.words);
-    const { brick, column } = pick;
-    engine.notebook.find(
-      pick.page,
-      pick.box,
-      brick,
-      brick === undefined || column === undefined
-        ? undefined
-        : () => {
-            openFound(`#${String(brick)}`, column);
-          },
-    );
+    engine?.notebook.find(pick.page, pick.box, pick.brick);
   };
   // Ctrl+K's commands: every command of a whiteboard, the tools and the actions of the table
   // the ribbon was drawn from, and the project's (docs/specs/whiteboard-shell.md, item 8)
   const paletteCommands = (on: BoardEngine): PaletteCommand[] =>
     [...FIXED, ...RIBBON_COMMANDS, ...recentCommands(project?.recent ?? [])]
-      .filter(
-        (one) =>
-          (one.pages ?? ['whiteboard']).includes(kind) &&
-          (one.needs !== 'desktop' || project?.desktop === true),
-      )
+      .filter((one) => one.needs !== 'desktop' || project?.desktop === true)
       .map((one) => {
         const named = /^(.*?) \(([^)]+)\)$/u.exec(one.label);
 
@@ -1094,7 +692,7 @@ function Shell({
                 }
               },
             }}
-            save={note ? noteSave : shell.save}
+            save={shell.save}
             project={shell.title}
             ready
             desktop={project}
@@ -1161,53 +759,13 @@ function Shell({
                   setCardDrop(undefined);
                 }}
               />
-              {engine && page?.kind === 'diagram' && !hidden && (
-                <ProblemsCount
-                  problems={problems}
-                  open={database ? panelShown && panelTab === 'problems' : problemsOpen}
-                  onToggle={() => {
-                    if (database) {
-                      toggleProblems();
-                    } else {
-                      setProblemsOpen(!problemsOpen);
-                    }
-                  }}
-                />
-              )}
-              {/* A diagram page of another type keeps its problems' panel over the board */}
-              {engine && page?.kind === 'diagram' && !database && !hidden && problemsOpen && (
-                <ProblemsPanel problems={problems} onPick={pickProblem} onClose={closeProblems} />
-              )}
               {/* A page of the lists over the board: its card, dashed, where it would land */}
-              {cardDrop && !note && (
+              {cardDrop && (
                 <div aria-hidden="true" className="card-drop" style={cardDrop}>
                   <span>Drop: a card of the page here</span>
                 </div>
               )}
-              {engine && shell && page && note && (
-                <NotePage
-                  key={page.id}
-                  page={page}
-                  pages={shell.notebook.pages}
-                  pageThumb={engine.pageThumb}
-                  reveal={noteReveal}
-                  onRename={(title) => engine.notebook.renamePage(page.id, title)}
-                  onOpenPage={(id) => {
-                    setNoteReveal(undefined);
-                    engine.notebook.openPage(id);
-                  }}
-                  onSave={setNoteSave}
-                  onReady={setNoteCommands}
-                  inkTool={{
-                    // A note takes Select and the Pencil; a board's other tools select
-                    tool: shell.tool === 'pencil' ? shell.tool : 'select',
-                    color: engine.pencil.settings.color,
-                    width: engine.pencil.settings.width,
-                    kind: engine.pencil.settings.kind,
-                  }}
-                />
-              )}
-              {engine && shell && !hidden && !note && (
+              {engine && shell && !hidden && (
                 <PageHeader
                   title={page?.title ?? ''}
                   created={page?.created ?? ''}
@@ -1222,7 +780,7 @@ function Shell({
               {/* The icon library (docs/specs/icon-library.md; selection-tab.md, revision 3, item 7):
               a pick placed at the view's centre, or replacing the icon selected, the panel left
               open for the next */}
-              {engine && shell && !hidden && !note && shell.library !== 'closed' && (
+              {engine && shell && !hidden && shell.library !== 'closed' && (
                 <IconLibrary
                   title={shell.library === 'replace' ? 'Replace icon' : 'Icon library'}
                   verb={shell.library === 'replace' ? 'Replace' : 'Place'}
@@ -1239,7 +797,7 @@ function Shell({
                   }}
                 />
               )}
-              {engine && shell && !note && (
+              {engine && shell && (
                 <ZoomMenu
                   zoom={shell.zoom}
                   hand={shell.tool === 'hand'}
@@ -1277,44 +835,13 @@ function Shell({
                   </button>
                 </div>
               )}
-              {/* A view's table picker and the question before a delete from the model */}
-              {engine && model && page && shell.picker === true && !hidden && (
-                <ModelPicker
-                  model={model}
-                  page={page.id}
-                  onAdd={(keys) => {
-                    engine.model.place(keys);
-                    engine.focus();
-                  }}
-                  onClose={() => {
-                    engine.model.openPicker(false);
-                    engine.focus();
-                  }}
-                />
-              )}
-              {engine && shell?.modelAsk !== undefined && (
-                <ModelAsk
-                  message={shell.modelAsk}
-                  onAnswer={(yes) => {
-                    engine.model.answer(yes);
-                    engine.focus();
-                  }}
-                />
-              )}
               {shell?.empty && !hidden && (
                 <p className="empty-hint">
-                  {page?.diagram === 'database'
-                    ? 'The page is empty. Choose Table (T) to place a first table.'
-                    : 'An empty whiteboard. Draw with the tools below, paste an image or a text, or press + to insert a picture, an icon or a page card.'}
+                  An empty whiteboard. Draw with the tools below, paste an image or a text, or press
+                  + to insert a picture, an icon or a page card.
                 </p>
               )}
-              {/* Another kind of page, for now (docs/specs/whiteboard-shell.md, item 10) */}
-              {engine && shell && !hidden && kind !== 'whiteboard' && (
-                <p className="shell-later" role="note">
-                  This kind of page comes back with its own rework.
-                </p>
-              )}
-              {engine && shell && !hidden && kind === 'whiteboard' && (
+              {engine && shell && !hidden && (
                 <>
                   <ToolBar
                     tool={shell.tool}
@@ -1355,7 +882,7 @@ function Shell({
               {children}
             </div>
             {/* The inspector (docs/specs/whiteboard-shell.md, item 5), loaded on first use */}
-            {engine && shell && !hidden && inspectorShown && kind === 'whiteboard' && (
+            {engine && shell && !hidden && inspectorShown && (
               <Suspense fallback={null}>
                 <InspectorPanel
                   key={contextual}
@@ -1369,31 +896,6 @@ function Shell({
                     engine.notebook.openPage(id);
                   }}
                   {...inspectorActions(engine)}
-                />
-              </Suspense>
-            )}
-            {/* A Database page's side panel, beside the board: the canvas narrower, its centre kept */}
-            {engine && panelShown && (
-              <Suspense fallback={null}>
-                <DatabasePanel
-                  editing={editing}
-                  actions={databaseActions}
-                  checked={checked}
-                  checks={pageChecks}
-                  onChecks={saveChecks}
-                  onPickProblem={pickProblem}
-                  tab={panelTab}
-                  onTab={setPanelTab}
-                  onClose={() => {
-                    setPanelClosed(true);
-                    engine.focus();
-                  }}
-                  focusColumn={columnFocus}
-                  focusPart={partFocus}
-                  focus={panelFocus}
-                  onFolded={() => {
-                    engine.focus();
-                  }}
                 />
               </Suspense>
             )}

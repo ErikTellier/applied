@@ -20,8 +20,6 @@ import type { BrickFields } from '@applied/contracts/change';
 import { STROKE_MEDIUM, STROKE_PEN, strokeLook } from '@applied/contracts/stroke';
 import { pointsOf } from './stroke-shape.js';
 import { linesOf, stylesOf, type LineStyle } from './rich-edits.js';
-import { columnFlagsOf, type ColumnFlags } from '../diagrams/database-edits.js';
-import { ROLE_COLUMN, ROLE_TABLE, tableIconOf } from '../diagrams/database.js';
 import type { PageArrow } from './arrows.js';
 
 /** What the Page row asks for (docs/specs/notebook.md, item 4): Move to new page, Open. */
@@ -96,13 +94,6 @@ export interface InspectorState {
    * has it; undefined when some brick has no text to style. While a text is written, its lines
    * under the caret. */
   lineStyles?: Record<LineStyle, boolean> | undefined;
-  /** The bricks' role on a diagram page, 0 for annotations (docs/specs/diagram-pages.md). */
-  role: Common<number>;
-  /** The columns' flags, when every brick is a Database page's column. */
-  columnFlags?: ColumnFlags | undefined;
-  /** The tables' icon (docs/specs/database-tables.md, item 2), when every brick is a table's
-   * frame. */
-  tableIcon?: Common<string> | undefined;
 }
 
 // The value every one has, or 'mixed'
@@ -153,13 +144,6 @@ export function inspectorStateOf(
       : 0,
     portal: bricks.length === 1 && bricks[0]?.shape === SHAPE_FRAME ? (bricks[0].inside ?? 0) : 0,
     ...looksOf(bricks),
-    role: common(bricks.map((brick) => brick.role)),
-    columnFlags: bricks.every((brick) => brick.role === ROLE_COLUMN)
-      ? columnFlagsOf(bricks.map((brick) => brick.text))
-      : undefined,
-    tableIcon: bricks.every((brick) => brick.role === ROLE_TABLE)
-      ? common(bricks.map(tableIconOf))
-      : undefined,
     lineStyles: bricks.some((brick) => TEXTLESS.has(brick.shape))
       ? undefined
       : stylesOf(bricks.flatMap((brick) => linesOf(brick))),
@@ -254,8 +238,6 @@ export interface ArrowInspectorState {
   shaped: boolean;
   textSize: Common<number>;
   color: Common<number>;
-  /** The arrows' role on a diagram page, 0 for annotations (docs/specs/diagram-pages.md). */
-  role: Common<number>;
   /** Whether the free end follows the anchored one (docs/specs/free-anchors.md, item 3); left
    * out unless every arrow has exactly one end anchored. */
   follows?: Common<boolean> | undefined;
@@ -327,7 +309,6 @@ export function arrowInspectorStateOf(
     ),
     textSize: common(arrows.map((arrow) => arrow.textSize)),
     color: common(arrows.map((arrow) => arrow.color)),
-    role: common(arrows.map((arrow) => arrow.role)),
     ...followsOf(arrows),
   };
 }

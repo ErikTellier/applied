@@ -3,12 +3,12 @@
 // objects and the pages its cards lead to, then "On this page", the frames in order, a press
 // flying to one. With a selection it shows every setting of the ribbon's selection tab, the same
 // Inspector drawn one setting a row (layout "panel"), so its logic and its names stay one. It is
-// loaded on first use, outside the first script (React.lazy, as the Database panel is).
+// loaded on first use, outside the first script (React.lazy).
 import type { ReactElement } from 'react';
 import type { Notebook, NotebookPage } from '../../api/notebook.js';
 import type { ShownInspector } from '../../board/inspector-state.js';
 import { Inspector, selectionTab, type InspectorActions } from '../inspector.js';
-import { PageTypeIcon } from '../page-type-icons.js';
+import { PageIcon } from '../page-icon.js';
 import { pageInfo, type PageFacts } from './page-info.js';
 import { BrickIcon, FrameIcon, SelectionIcon } from './panel-icons.js';
 import './inspector-panel.css';
@@ -113,7 +113,7 @@ export function InspectorPanel({
       {info && (
         <>
           <div className="shell-insp-head">
-            <PageTypeIcon id={info.icon} size={15} />
+            <PageIcon size={15} />
             <h2 className="shell-insp-name">{info.title === '' ? 'Untitled' : info.title}</h2>
             <span className="shell-insp-kind">{info.kind}</span>
           </div>

@@ -59,7 +59,6 @@ function page(id: number, section: number, parent: number, title: string, ord: n
     ord,
     title,
     created: '2026-12-11T09:30:00.000Z',
-    kind: 'whiteboard' as const,
     region: id === 1 ? 0 : id,
     view: null,
   };
@@ -70,7 +69,6 @@ function fakeEngine(): BoardEngine {
   const editor = new BoardEditor(layer, () => new Promise(() => undefined));
 
   return {
-    pageThumb: vi.fn(() => undefined),
     view: { centerX: 10, centerY: 20, scale: 0.5 },
     stats: {
       mode: 'squares',
@@ -134,28 +132,7 @@ function fakeEngine(): BoardEngine {
     rename: vi.fn(() => Promise.resolve()),
     edit: vi.fn(),
     duplicate: vi.fn(),
-    groupTables: vi.fn(),
-    showProblem: vi.fn(),
-    setProblems: vi.fn(),
-    arrangeTables: vi.fn(),
-    databaseEditing: vi.fn(() => undefined),
-    databaseGroups: vi.fn(() => undefined),
-    databaseFocus: vi.fn(() => undefined),
     showBlock: vi.fn(),
-    detailOf: vi.fn(() => undefined),
-    setDetail: vi.fn(),
-    model: {
-      openPicker: vi.fn(),
-      place: vi.fn(),
-      related: vi.fn(() => []),
-      addRelated: vi.fn(),
-      pagesOf: vi.fn(() => []),
-      showOn: vi.fn(),
-      showProblem: vi.fn(),
-      deleteFromModel: vi.fn(),
-      answer: vi.fn(),
-    },
-    database: vi.fn(),
     stack: vi.fn(),
     stackable: vi.fn(() => ({ front: false, forward: false, backward: false, back: false })),
     group: vi.fn(),
@@ -183,7 +160,6 @@ function fakeEngine(): BoardEngine {
     notebook: {
       openPage: vi.fn(),
       addCard: vi.fn(),
-      addView: vi.fn(),
       find: vi.fn(),
       back: vi.fn(),
       forward: vi.fn(),
@@ -401,7 +377,7 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     expect(within(pages).queryByRole('button', { name: 'Floor' })).toBeNull();
 
     fireEvent.click(within(pages).getByRole('button', { name: 'New whiteboard in Notes' }));
-    expect(engine.notebook.addPage).toHaveBeenCalledWith(1, undefined, 'whiteboard');
+    expect(engine.notebook.addPage).toHaveBeenCalledWith(1, undefined);
     fireEvent.click(tree().getByRole('button', { name: 'New page' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Folder' }));
     expect(engine.notebook.addSection).toHaveBeenCalled();
@@ -430,7 +406,7 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
 
     fireEvent.contextMenu(pages().getByRole('button', { name: 'Geometry' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'New subpage' }));
-    expect(engine.notebook.addPage).toHaveBeenCalledWith(1, 1, 'whiteboard');
+    expect(engine.notebook.addPage).toHaveBeenCalledWith(1, 1);
 
     fireEvent.contextMenu(pages().getByRole('button', { name: 'Floor' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete page' }));
@@ -665,7 +641,6 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
 
     act(() => {
       engine.inspector.set({
-        role: 0,
         count: 2,
         name: undefined,
         fill: 0,

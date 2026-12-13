@@ -19,7 +19,6 @@ afterEach(() => {
 });
 
 const ONE: InspectorState = {
-  role: 0,
   count: 1,
   name: 'Pay',
   fill: 2,
@@ -54,7 +53,6 @@ const PAGE: NotebookPage = {
   ord: 0,
   title: 'Checkout flow',
   created: new Date(2026, 11, 2, 9, 30).toISOString(),
-  kind: 'whiteboard',
   region: 0,
   view: null,
 };

@@ -12,8 +12,8 @@
 // their names, which are taken out of its texts: an icon's name is never drawn as a text. Its
 // frames' insides (docs/specs/insides.md) are copied apart, for the page to find each compact
 // frame and its region, and so are their layouts (docs/specs/container-layout.md), for the edits
-// to place a frame's children. Its bricks' roles (docs/specs/diagram-pages.md) are spread into one
-// byte a brick, for an edit to read a brick's role at once; a chunk of no role keeps none.
+// to place a frame's children. Its bricks' roles, which the format still carries, are spread into
+// one byte a brick, so an edit writes a brick's role back unchanged; a chunk of no role keeps none.
 import { SHAPE_ICON } from '@applied/contracts/brick';
 import {
   type Chunk,
@@ -266,7 +266,7 @@ export interface TextBlock {
  * strokes' points (as TextBlock holds texts) and orders in the same order, the drawing order (by
  * order, then id; docs/specs/stacking-order.md), the bricks' indices by increasing id, and its
  * strokes' strips, if it holds any; its bricks' roles, one byte each in the same order, if one has
- * a role (docs/specs/diagram-pages.md).
+ * a role (still in the format, written back unchanged).
  */
 export interface LoadedChunk {
   instances: ArrayBuffer;

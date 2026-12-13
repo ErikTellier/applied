@@ -2,7 +2,7 @@
 // The shell's page tree (docs/specs/whiteboard-shell.md, §2): its rows built from the sections
 // (folders) and pages, in order, with their depths and folds; where a new page goes (the current
 // page's folder, right after it); the tree drawn, a folder folded by its name, + making a
-// whiteboard whose title is then ready to type, the other kinds greyed; the folder's menu; and the
+// whiteboard whose title is then ready to type, or a folder; the folder's menu; and the
 // project's menu (rename in place, the desktop's commands, Agents, About).
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -34,7 +34,6 @@ function page(
     ord: id,
     title,
     created: '',
-    kind: 'whiteboard',
     region: id,
     view: null,
     ...more,
@@ -53,7 +52,7 @@ function notebook(folded: number[] = []): Notebook {
       page(2, 1, 'Service'),
       page(3, 2, 'Orders'),
       page(4, 2, 'Payments'),
-      page(5, 0, 'Retro', { kind: 'note' }),
+      page(5, 0, 'Retro'),
       page(6, 0, 'Meeting', { section: 2 }),
     ].map((entry) => ({ ...entry, folded: folded.includes(entry.id) })),
   };
@@ -188,16 +187,10 @@ describe('the page tree', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'New page' }));
     const menu = screen.getByRole('menu', { name: 'New page' });
-    expect(within(menu).getByRole('menuitem', { name: 'Note page' })).toHaveProperty(
-      'disabled',
-      true,
-    );
-    expect(within(menu).getByRole('menuitem', { name: 'Database' })).toHaveProperty(
-      'disabled',
-      true,
-    );
+    expect(within(menu).queryByRole('menuitem', { name: 'Note page' })).toBeNull();
+    expect(within(menu).queryByRole('menuitem', { name: 'Database' })).toBeNull();
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Whiteboard' }));
-    expect(on.addPage).toHaveBeenCalledWith(1, undefined, 'whiteboard');
+    expect(on.addPage).toHaveBeenCalledWith(1, undefined);
 
     // The API's page comes, at the folder's end: moved after Service, its title being typed
     const after = withPage(before, page(7, 0, 'Untitled', { ord: 99 }));
@@ -232,7 +225,7 @@ describe('the page tree', () => {
     expect(on.deleteSection).toHaveBeenCalledWith(2);
 
     fireEvent.click(screen.getByRole('button', { name: 'New whiteboard in Notes' }));
-    expect(on.addPage).toHaveBeenCalledWith(2, undefined, 'whiteboard');
+    expect(on.addPage).toHaveBeenCalledWith(2, undefined);
   });
 });
 

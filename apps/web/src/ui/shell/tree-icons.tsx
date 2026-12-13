@@ -87,20 +87,6 @@ export const BoardKindIcon = (): ReactElement => (
   </TreeIcon>
 );
 
-/** The New page menu's note page, 15 px. */
-export const NoteKindMenuIcon = (): ReactElement => (
-  <TreeIcon size={15} width={1.8}>
-    <path d="M6 3h9l4 4v14H6zM9 12h7M9 16h5" />
-  </TreeIcon>
-);
-
-/** The New page menu's database, 15 px. */
-export const DatabaseKindIcon = (): ReactElement => (
-  <TreeIcon size={15} width={1.8}>
-    <path d="M4 5h16v14H4zM4 10h16M10 10v9" />
-  </TreeIcon>
-);
-
 /** The New page menu's folder, 15 px, in the current colour. */
 export const NewFolderIcon = (): ReactElement => (
   <TreeIcon size={15} width={1.8}>

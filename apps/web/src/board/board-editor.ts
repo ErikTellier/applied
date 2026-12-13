@@ -34,10 +34,6 @@ import { bricksMeeting } from './hit-test.js';
 import type { LayoutBox } from '@applied/contracts/layout';
 import { Layouts, type LayoutWorld } from './layouts.js';
 import { keyOf, type LiveLayer } from './live-layer.js';
-import { followRelations, type RelationWorld } from '../diagrams/database-relations.js';
-import { followViews } from '../diagrams/database-view-links.js';
-import type { ViewDef } from '../diagrams/database-views.js';
-import { BLOCK_FONTS, viewSize } from '../diagrams/database-layout.js';
 import type { Rect } from './rect.js';
 
 /**
@@ -197,12 +193,6 @@ export class BoardEditor {
       },
       timers,
     );
-  }
-
-  /** Whether the page is a Database page (docs/specs/database-tables.md): its relations are
-   * hovered, and their rows lit, as its bricks are. */
-  get database(): boolean {
-    return this.arrows.database;
   }
 
   /** Whether a request failed for the network or the API and will be tried again. */
@@ -388,41 +378,14 @@ export class BoardEditor {
    * Args:    changes: the page's
    * Returns: the same, followed by the arrows' ends anchored to a brick they delete freed where
    * they are (docs/specs/arrows.md, Key functionality 8), a locked arrow unlocked around it, then
-   * by the moves the layout frames it touches call for (docs/specs/container-layout.md), then on
-   * a Database page by the relations' ends kept on their columns (database-relations.ts); apply()
+   * by the moves the layout frames it touches call for (docs/specs/container-layout.md); apply()
    * expands its changes itself, the history reads this to record them in the same step
    */
   expand(changes: EditChange[]): EditChange[] {
-    const all = this.expandAnchors(changes);
-
-    // Database editor (docs/specs/database-editor.md, item 3): relations follow their columns
-    if (!this.arrows.database) {
-      return all;
-    }
-
-    const follow = followRelations(all, this.relationWorld);
-    const related = follow.length > 0 ? [...all, ...follow] : all;
-    // Views follow what they read (docs/specs/database-schemas-views.md, items 9 and 12)
-    const views = followViews(related, this.relationWorld, this.viewSize);
-    return views.length > 0 ? [...related, ...views] : related;
+    return this.expandAnchors(changes);
   }
 
-  /** A view's block size (database-layout.ts's viewSize with the board's font), set by the
-   * engine once the font is known; an estimate until then. */
-  viewSize: (view: ViewDef) => { width: number; height: number } = (view) =>
-    viewSize(view, (text, font) => Array.from(text).length * BLOCK_FONTS[font].size * 0.56);
-
-  // The page as followRelations() reads it
-  private readonly relationWorld: RelationWorld = {
-    fieldsOf: (key) => this.fieldsOf(key),
-    keysOf: (key) => this.brickKeys(key),
-    arrowOf: (key) => this.arrowOf(key),
-    arrowsOf: (brick) => this.arrows.anchoredTo(brick),
-    brickKey: (id) => (typeof id === 'number' ? keyOf(id) : id),
-    arrowKey: (id) => (typeof id === 'number' ? arrowKeyOf(id) : id),
-  };
-
-  // expand() but the relations: the freed ends, then the layouts' moves
+  // The freed ends, then the layouts' moves
   private expandAnchors(changes: EditChange[]): EditChange[] {
     // A change during a glide ends it: the batch reads the bricks where they are saved
     this.endGlide();
@@ -971,17 +934,6 @@ export class BoardEditor {
    */
   idOf(key: string): number | undefined {
     return key.startsWith('#') ? Number(key.slice(1)) : this.identified.get(key);
-  }
-
-  /**
-   * keyOfId
-   *
-   * Args:    id: a saved brick's
-   * Returns: the key the page knows it by: its live key (a reference, for a brick created here)
-   *          while the live layer holds it, else `#id`
-   */
-  keyOfId(id: number): string {
-    return this.layer.byIdOf(id)?.key ?? keyOf(id);
   }
 
   /** Sends nothing more (the page goes). */

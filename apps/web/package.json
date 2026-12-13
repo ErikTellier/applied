@@ -15,22 +15,11 @@
   "dependencies": {
     "@applied/contracts": "workspace:*",
     "@applied/icons": "workspace:*",
-    "@codemirror/commands": "^6.11.1",
-    "@codemirror/lang-markdown": "^6.5.2",
-    "@codemirror/language": "^6.13.1",
-    "@codemirror/language-data": "^6.5.2",
-    "@codemirror/search": "^6.7.2",
-    "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.43.15",
     "@fontsource/inter": "^5.3.1",
     "@fontsource/jetbrains-mono": "^5.3.1",
-    "@lezer/highlight": "^1.2.5",
-    "@lezer/markdown": "^1.8.1",
-    "katex": "^0.18.10",
     "pixi.js": "^8.23.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "turndown": "^7.2.4"
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@applied/eslint-config": "workspace:*",
@@ -40,7 +29,6 @@
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "@types/turndown": "^5.0.6",
     "@vitejs/plugin-react": "^6.3.0",
     "@vitest/coverage-v8": "^5.1.0",
     "eslint": "^10.15.0",

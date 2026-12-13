@@ -173,12 +173,6 @@ const TOOLS: Record<Tool, string> = {
   arrow: 'Elbow arrow',
   line: 'Line',
   pencil: 'Pencil',
-  table: 'Table',
-  enum: 'Enum',
-  relation: 'Relation',
-  view: 'View',
-  sequence: 'Sequence',
-  routine: 'Function',
 };
 const MODES = { tiles: 'preview', squares: 'bricks' } as const;
 

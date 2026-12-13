@@ -31,9 +31,6 @@ import {
 } from './rich-edits.js';
 import type { Selection, SelectionEditor } from './selection.js';
 
-// The rows of a Database page's tables that are one line each: a header, a column, an enum's value
-// (docs/specs/diagram-pages.md: ROLE_TABLE_NAME, ROLE_COLUMN, ROLE_ENUM_VALUE)
-const ROW_ROLES: ReadonlySet<number> = new Set([2, 3, 7]);
 import {
   LINE_HEIGHT_RATIO,
   paddingOf,
@@ -103,12 +100,6 @@ export class TextEditor {
 
   /** Told when the caret or the selection moves in the field: the Lines row follows it. */
   onCaret: (() => void) | undefined;
-
-  /**
-   * Told when Enter ends a row of a Database page's table (its header, a column or an enum's
-   * value): the text is closed, and the next row is added (docs/specs/diagram-pages.md, item 11).
-   */
-  onRowEnd: (() => void) | undefined;
 
   constructor(
     private readonly host: HTMLElement,
@@ -489,28 +480,6 @@ export class TextEditor {
   };
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
-    // A table's row is one line: Enter closes it and starts the next
-    const role =
-      this.key === undefined || isArrowKey(this.key)
-        ? undefined
-        : this.bricks.fieldsOf(this.key)?.role;
-
-    if (
-      event.key === 'Enter' &&
-      !event.shiftKey &&
-      !event.ctrlKey &&
-      !event.metaKey &&
-      role !== undefined &&
-      ROW_ROLES.has(role) &&
-      this.onRowEnd
-    ) {
-      event.preventDefault();
-      this.canvas.focus({ preventScroll: true });
-      this.selection.close();
-      this.onRowEnd();
-      return;
-    }
-
     // A frame's title is one line: Enter closes it
     const title =
       event.key === 'Enter' &&

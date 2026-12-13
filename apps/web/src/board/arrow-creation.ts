@@ -97,9 +97,6 @@ export class ArrowCreation {
   color = COLOR_INK;
   /** Called when the target or the arrow drawn changed, for a frame to be drawn. */
   onChange: () => void = () => undefined;
-  /** On a Database page, the anchor on a table's row for an end at a board point (undefined:
-   * the brick's own anchors), so a relation's end lands on a column (relation-links.ts). */
-  rowAnchor: ((met: ToolBrick, x: number, y: number) => Anchor | undefined) | undefined;
 
   // A quick connect's drag (pressFrom) ends on a brick, never on a frame: dropped in a frame, it
   // makes its copy there (docs/specs/quick-connect.md)
@@ -357,12 +354,6 @@ export class ArrowCreation {
   // The anchor nearest the pointer, found in the brick's own frame when it is turned
   // (docs/specs/rotation.md)
   private anchorOf(met: ToolBrick, input: PointerInput): Anchor {
-    const row = this.rowAnchor?.(met, input.board.x, input.board.y);
-
-    if (row) {
-      return row;
-    }
-
     const { x, y, width, height, shape, angle = 0 } = met.box;
     const at = unturned(input.board.x, input.board.y, { x, y, width, height, angle });
 

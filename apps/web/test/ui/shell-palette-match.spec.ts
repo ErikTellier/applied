@@ -35,7 +35,6 @@ const page = (id: number, section: number, title: string) => ({
   ord: id,
   title,
   created: '2026-12-01T10:00:00.000Z',
-  kind: 'whiteboard' as const,
   region: id,
   view: null,
 });
@@ -94,9 +93,9 @@ describe('palettePagesMatch', () => {
   it('finds the pages by title with their folder, best first, none while nothing is typed', () => {
     expect(palettePagesMatch('', NOTEBOOK)).toEqual([]);
     expect(palettePagesMatch('check', NOTEBOOK)).toEqual([
-      { id: 10, title: 'Checkout flow', folder: 'Shop', kind: 'whiteboard' },
-      { id: 11, title: 'Checkout prototype', folder: 'Shop', kind: 'whiteboard' },
-      { id: 13, title: 'Flow check', folder: 'Notes', kind: 'whiteboard' },
+      { id: 10, title: 'Checkout flow', folder: 'Shop' },
+      { id: 11, title: 'Checkout prototype', folder: 'Shop' },
+      { id: 13, title: 'Flow check', folder: 'Notes' },
     ]);
   });
 });
@@ -108,7 +107,6 @@ describe('paletteTexts', () => {
       { id: 1, text: 'Pay\nCard valid?', x: 0, y: 0, width: 10, height: 10, page: 10 },
       { id: 2, text: 'Card number', x: 5, y: 5, width: 10, height: 10, page: 11 },
     ],
-    notes: [{ page: 12, line: 3, text: 'The card is kept' }],
   };
 
   it('parts the texts into this page and the others, each by its line', () => {
@@ -128,7 +126,6 @@ describe('paletteTexts', () => {
         'Page 11',
         { page: 11, brick: 2, box: { x: 5, y: 5, width: 10, height: 10 } },
       ],
-      ['The card is kept', 'Page 12', { page: 12, words: 'card' }],
     ]);
   });
 });

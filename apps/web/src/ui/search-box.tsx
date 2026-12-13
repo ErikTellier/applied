@@ -96,16 +96,12 @@ export const SEARCH_WAIT_MS = 120;
  * Pick
  *
  * Usage:  a result picked: the page to open, the brick to fly to and select, if one (its id and
- * its box), or in a note the words to select.
+ * its box).
  */
 export interface Pick {
   page: number;
   brick?: number;
   box?: { x: number; y: number; width: number; height: number };
-  /** A note's result: the words to select in its text. */
-  words?: string;
-  /** A Database page's column found by its name: its id, to open in the side panel. */
-  column?: number;
 }
 
 // The line of a text that holds the words, else its first
@@ -266,25 +262,14 @@ export function SearchBox({
           pick: { page: page.id },
         })),
         ...found.bricks.map((brick) => ({
-          // A table's several names found are several results: the key tells them apart
-          key: `b${String(brick.id)}${brick.kind === undefined ? '' : `-${brick.kind}-${String(brick.column ?? brick.value ?? '')}`}`,
-          label: brick.label ?? lineWith(brick.text, words),
-          detail: [brick.kind, brick.type, pageTitle(brick.page)]
-            .filter((part) => part !== undefined && part !== '')
-            .join(' · '),
+          key: `b${String(brick.id)}`,
+          label: lineWith(brick.text, words),
+          detail: pageTitle(brick.page),
           pick: {
             page: brick.page,
             brick: brick.id,
             box: { x: brick.x, y: brick.y, width: brick.width, height: brick.height },
-            ...(brick.column === undefined ? {} : { column: brick.column }),
           },
-        })),
-        // A note's line that holds the words (docs/specs/notes.md, item 7)
-        ...(found.notes ?? []).map((line) => ({
-          key: `n${String(line.page)}-${String(line.line)}`,
-          label: line.text,
-          detail: pageTitle(line.page),
-          pick: { page: line.page, words: words.trim() },
         })),
       ]
     : [];

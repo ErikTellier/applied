@@ -3,7 +3,6 @@
 // store the components read with useSyncExternalStore: it notifies only when a value changed, so
 // a zoom at 60 frames a second re-renders the percent when its rounded value changes, never the
 // board.
-import type { Model } from '../api/models.js';
 import type { Notebook } from '../api/notebook.js';
 
 /**
@@ -22,16 +21,7 @@ export type Tool =
   | 'frame'
   | 'arrow'
   | 'line'
-  | 'pencil'
-  // A Database page's (docs/specs/diagram-pages.md, item 17)
-  | 'table'
-  | 'enum'
-  | 'relation'
-  // A Database page's view (docs/specs/database-schemas-views.md, item 15)
-  | 'view'
-  // A Database page's sequence and function (docs/specs/database-routines.md)
-  | 'sequence'
-  | 'routine';
+  | 'pencil';
 
 /**
  * SaveState
@@ -67,14 +57,6 @@ export interface ShellState {
   page: number;
   canBack: boolean;
   canForward: boolean;
-  /**
-   * The model of the Database page shown (docs/specs/database-model-pages.md), as last read;
-   * undefined on another page or before it is read.
-   */
-  model?: Model | undefined;
-  /** The table picker open (item 8), and the question asked before a delete from the model. */
-  picker?: boolean | undefined;
-  modelAsk?: string | undefined;
   /**
    * Whether a text is being written on the board (docs/specs/whiteboard-shell.md, item 5): the
    * selection's bar then offers the text's own settings.

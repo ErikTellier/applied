@@ -26,7 +26,6 @@ import type { Rect } from './rect.js';
 import { corners, turnedBox, unturned } from './rotation.js';
 import { faceFont } from './text-faces.js';
 import { TEXT_TONES } from './palette-glsl.js';
-import { isCardRole } from './table-blocks.js';
 import {
   BULLET,
   DIVIDER_THICKNESS,
@@ -43,10 +42,7 @@ const css = (color: number): string => `#${color.toString(16).padStart(6, '0')}`
 
 // The labels' colours: the lines', and the selection's; the texts' shades
 const LINE_CSS = BRICK_COLORS.map(css);
-// A faded block's texts, as faint as the GPU's veil leaves them (board-blocks.ts VEIL_ALPHA)
-const FADED_TEXT_OPACITY = '0.3';
-
-// The texts' tones: the colours' shades, then the blocks' own (palette-glsl.ts)
+// The texts' shades (palette-glsl.ts)
 const TEXT_CSS = TEXT_TONES.map(css);
 const LABEL_SELECTED = '#2563eb';
 
@@ -188,21 +184,6 @@ export class HtmlTexts {
   private frame = 0;
   // The view's zoom at the last update: a frame's title grows by it (titleGrowth)
   private scale = 1;
-  // The Database blocks a focus or a path fades (docs/specs/database-detail-levels.md, item 9):
-  // their texts drawn faint, as the GPU's veil fades them further out
-  private faded: ReadonlySet<string> | undefined;
-
-  /**
-   * setFaded
-   *
-   * Args:    keys: the bricks whose texts to draw faint (every key each goes by), or undefined
-   * Purpose: a focus's faded blocks shown so in HTML too, from the next update
-   */
-  setFaded(keys: ReadonlySet<string> | undefined): void {
-    this.faded = keys !== undefined && keys.size > 0 ? keys : undefined;
-    this.signature = '';
-  }
-
   constructor(host: HTMLElement, before: Node | null) {
     this.layer = document.createElement('div');
     this.layer.className = 'brick-texts';
@@ -390,8 +371,7 @@ export class HtmlTexts {
     const { textSize, align } = letteringOfBrick(brick);
     const rich = richOfBrick(brick);
     const color = colorOfBrick(brick);
-    const role = roleOfBrick(brick);
-    const content = `${String(role)}|${rich ? 'r' : ''}${String(textSize)}|${String(align)}|${String(brick.shape)}|${String(color)}|${String(brick.width)}|${String(brick.height)}|${text}`;
+    const content = `${rich ? 'r' : ''}${String(textSize)}|${String(align)}|${String(brick.shape)}|${String(color)}|${String(brick.width)}|${String(brick.height)}|${text}`;
     // The box the text lies in: its brick's, or a frame's title line above it
     const box = textRectOf(brick);
     // Turned about the box's centre, the element's transform origin (docs/specs/rotation.md)
@@ -415,11 +395,6 @@ export class HtmlTexts {
     }
 
     shown.seen = this.frame;
-    const opacity = this.faded?.has(brick.key) === true ? FADED_TEXT_OPACITY : '';
-
-    if (shown.element.style.opacity !== opacity) {
-      shown.element.style.opacity = opacity;
-    }
     const { element } = shown;
 
     if (shown.content !== content) {
@@ -433,7 +408,6 @@ export class HtmlTexts {
         brick.shape,
         align,
         rich,
-        role,
       );
       element.style.width = `${String(box.maxX - box.minX)}px`;
       element.style.height = `${String(box.maxY - box.minY)}px`;
@@ -445,17 +419,15 @@ export class HtmlTexts {
       element.style.color = TEXT_CSS[color] ?? '';
       const rows = layout.rows;
       element.replaceChildren(
-        ...(rows && layout.columns === true
-          ? [columnRow(rows, layout.blockHeight ?? layout.lineHeight, titled ? 0 : layout.offsetY)]
-          : rows
-            ? rows.map(richRow)
-            : layout.lines.map((line) => {
-                const row = document.createElement('div');
-                // An empty line keeps its height through a non-breaking space, written as an escape
-                // so no editor's encoding can turn it into other characters
-                row.textContent = line === '' ? '\u00a0' : line;
-                return row;
-              })),
+        ...(rows
+          ? rows.map(richRow)
+          : layout.lines.map((line) => {
+              const row = document.createElement('div');
+              // An empty line keeps its height through a non-breaking space, written as an escape
+              // so no editor's encoding can turn it into other characters
+              row.textContent = line === '' ? '\u00a0' : line;
+              return row;
+            })),
       );
     }
 
@@ -547,49 +519,6 @@ function richRow(row: TextRow): HTMLElement {
   return element;
 }
 
-// A block's texts (docs/specs/database-editor.md): its parts, each at its own place from the
-// room's left edge and the block's top (a header's name, a column's badge letter, name, flags and
-// type), in its own face, size and tone, as the board's glyphs draw them; the block `height`
-// high, centred in the brick and moved down by `offsetY`
-function columnRow(rows: readonly TextRow[], height: number, offsetY: number): HTMLElement {
-  const element = document.createElement('div');
-  element.style.position = 'relative';
-  element.style.top = `${String(offsetY)}px`;
-  element.style.whiteSpace = 'nowrap';
-  element.style.height = `${String(height)}px`;
-  element.style.flexShrink = '0';
-
-  for (const row of rows) {
-    const part = document.createElement('span');
-    part.style.font = faceFont(row.face, row.fontSize);
-    part.style.lineHeight = `${String(row.height)}px`;
-    part.style.position = 'absolute';
-    part.style.top = `${String(row.top)}px`;
-
-    if (row.x !== undefined) {
-      part.style.left = `${String(row.x)}px`;
-    } else if (row.right === true) {
-      part.style.right = '0';
-    } else {
-      part.style.left = '0';
-    }
-
-    if (row.tone !== undefined) {
-      part.style.color = TEXT_CSS[row.tone] ?? '';
-    }
-
-    part.textContent = row.text;
-    element.appendChild(part);
-  }
-
-  return element;
-}
-
-// A brick's role on a diagram page: from its live fields, or its chunk's roles
-function roleOfBrick(brick: Met): number {
-  return brick.fields ? brick.fields.role : (brick.chunk?.roles?.[brick.index] ?? 0);
-}
-
 // A brick's colour: from its chunk's instance, or its live fields
 function colorOfBrick(brick: Met): number {
   if (brick.fields) {
@@ -676,10 +605,9 @@ function textBoxOf(brick: Met): { x: number; y: number; width: number; height: n
   return { x: box.minX, y: box.minY, width: box.maxX - box.minX, height: box.maxY - box.minY };
 }
 
-// Whether a brick's text is a frame's title, above it: a frame's, but a Database block's (a
-// table's or an enum's text is its definition, drawn in its box)
+// Whether a brick's text is a frame's title, above it
 function isTitled(brick: Met): boolean {
-  return brick.shape === SHAPE_FRAME && !isCardRole(roleOfBrick(brick));
+  return brick.shape === SHAPE_FRAME;
 }
 
 // The box a brick's text lies in, unturned: the brick's, or for a frame its title's line above it

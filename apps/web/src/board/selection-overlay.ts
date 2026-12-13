@@ -8,26 +8,12 @@
 // (docs/specs/arrow-text.md), and the anchors the A and L tools show on the brick under
 // the pointer (docs/specs/arrows.md); the quick-connect handles of the brick hovered or selected
 // alone, and the ghost of the copy a click on the one under the pointer makes
-// (docs/specs/quick-connect.md); on a Database page, the hover band on the two rows of the
-// relations hovered or selected (docs/specs/database-tables.md, item 9). In screen pixels over the board, the same at any
+// (docs/specs/quick-connect.md). In screen pixels over the board, the same at any
 // zoom, drawn by the overlay's shader (docs/specs/overlay-lines.md): smooth, each line a whole
 // number of device pixels on the pixel grid, the frame square cornered (selection-frame.md). Three
 // instanced meshes (the guides, the frames, the rest over them), written again only when the
 // selection, the bricks or the view changed; the size label a Text in Inter.
-import {
-  BADGE_RADIUS,
-  BADGE_SIZE,
-  BLOCK_COLUMN,
-  BLOCK_ENUM_VALUE,
-  CARD_LINE,
-  CARD_RADIUS,
-  MUTED,
-  PILL_HEIGHT,
-  UNIQUE_BADGE,
-} from './table-blocks.js';
-import { BLOCK_FONTS, FOOTER_ROW, ROW_PADDING } from '../diagrams/database-layout.js';
 import { Container, Text } from 'pixi.js';
-import { PLUS_PX, type DatabaseDecor, type DatabaseSheet } from './database-interaction.js';
 import {
   BORDER_WIDTHS,
   BRICK_COLORS,
@@ -63,20 +49,9 @@ import {
   segmentGrip,
   type SegmentGrip,
 } from './arrow-route.js';
-import {
-  arrowKeyOf,
-  isArrowKey,
-  LABEL_GAP,
-  labelBox,
-  type Label,
-  type PageArrow,
-} from './arrows.js';
-import { keyOf } from './live-layer.js';
-import type { RowHandles } from './relation-links.js';
-import { BLOCK_BORDER, BODY_PADDING_X, ROW_HEIGHT, rowTop } from '../diagrams/database-layout.js';
+import { isArrowKey, LABEL_GAP, labelBox, type Label, type PageArrow } from './arrows.js';
 import { boardToScreen, type View, type Viewport } from './camera.js';
 import { SQUARES_MIN_SCALE } from './levels.js';
-import { ROLE_RELATION } from '../diagrams/database.js';
 import {
   brickRadius,
   crossSegments,
@@ -95,11 +70,8 @@ import {
 import { createOverlayProgram, NONE, OverlayShapes, type Rgba } from './overlay-shapes.js';
 import { HANDLE_SIZE_PX, handleCentre, SIDES, showsHandles } from './quick-connect.js';
 import { turnedBox, turnPoint } from './rotation.js';
-import { isBlock, TURN_HANDLE_PX, type Selection } from './selection.js';
+import { TURN_HANDLE_PX, type Selection } from './selection.js';
 import { GUIDE_COLOR, type Guide } from './snap.js';
-import { pairsOf } from '../diagrams/database-model.js';
-import { relationOfText, tableOfText } from '../diagrams/database-relations.js';
-import { rowMiddles } from '../diagrams/relation-ends.js';
 
 // The design's colours
 const SELECTED: Rgba = { color: 0x2563eb, alpha: 1 };
@@ -159,66 +131,7 @@ export interface OverlayBricks {
   inGroup?: (group: number) => string[];
   /** The slot a drag would land in (docs/specs/container-layout.md, item 6), for its line. */
   layoutTarget?: () => { box: LayoutBox; mode: number } | undefined;
-  /** The key a saved brick goes by on the page (a reference while it is live), for its marks. */
-  keyOfId?: (id: number) => string;
-  /** Whether the page is a Database page: its relations light their rows. */
-  readonly database?: boolean;
 }
-
-/**
- * ProblemMarks
- *
- * Usage:  the bricks and arrows a diagram page's rules found a problem on, by id, each with its
- *         worst severity (MARK_ERROR or MARK_WARNING) (docs/specs/diagram-pages.md, items 6 and
- *         9). A diagram's container (a frame with a role: a table, an enum, a group) also gets a
- *         disc at its top right. A new object each time the problems change: the overlay draws
- *         again when it is another one.
- */
-export interface ProblemMarks {
-  bricks: ReadonlyMap<number, number>;
-  arrows: ReadonlyMap<number, number>;
-}
-
-/** A problem's severities, as marks: an error is red, a warning amber. */
-export const MARK_WARNING = 1;
-export const MARK_ERROR = 2;
-
-// The marks' colours (the board's red, the warning's amber), the outline's width and its gap
-// outside the brick, the table's disc's diameter, in CSS pixels (docs/specs/diagram-pages.md,
-// item 9)
-const MARK_RED: Rgba = { color: 0xe5484d, alpha: 1 };
-const MARK_AMBER: Rgba = { color: 0xf5a524, alpha: 1 };
-const MARK_WHITE: Rgba = { color: 0xffffff, alpha: 1 };
-const MARK_LINE_PX = 2;
-const MARK_GAP_PX = 2;
-const MARK_DISC_PX = 12;
-const MARK_ARROW_PX = 3;
-const MARK_ARROW: Rgba[] = [
-  { color: 0xf5a524, alpha: 0.7 },
-  { color: 0xe5484d, alpha: 0.7 },
-];
-
-// A row's hover band (docs/specs/database-tables.md, items 4 and 9): #F4F4F5 on the white card,
-// drawn over the row as the ink faint enough to give that colour; its corners, in board units
-const ROW_BAND: Rgba = { color: 0x18181b, alpha: 0.048 };
-const ROW_BAND_RADIUS = 6;
-// A selected column's row: the accent, faint (database-interaction.ts)
-const COLUMN_SELECTED: Rgba = { color: 0x2563eb, alpha: 0.1 };
-// A row's relation handle (docs/specs/database-editor.md, item 17): a disc on the card's edge, in
-// CSS pixels, white ringed with the accent, filled with it under the pointer
-const ROW_HANDLE_PX = 9;
-const ROW_HANDLE_FILL: Rgba = { color: 0xffffff, alpha: 1 };
-const ROW_HANDLE_SIDES = [SIDE_W, SIDE_E] as const;
-
-// A table's unfolded footer (docs/specs/database-indexes.md, item 12): the card's white and line,
-// its badges' grey (the key's ink for a unique index), its pills' grey, its texts' inks
-const SHEET_FILL: Rgba = { color: 0xffffff, alpha: 1 };
-const SHEET_LINE: Rgba = { color: CARD_LINE, alpha: 1 };
-const SHEET_BADGE: Rgba = { color: UNIQUE_BADGE, alpha: 1 };
-const SHEET_KEY: Rgba = { color: 0x18181b, alpha: 1 };
-const SHEET_PILL: Rgba = { color: MUTED, alpha: 1 };
-const SHEET_INK = 0x18181b;
-const SHEET_MUTED = 0x71717a;
 
 // An anchor's disc, and an arrow's end's, in CSS pixels
 const ANCHOR_PX = 8;
@@ -244,15 +157,6 @@ export class SelectionOverlay {
   private readonly stroke = [0, 0, 0, 0];
   private readonly frames: OverlayShapes;
   private readonly shapes: OverlayShapes;
-  // Under the frames: the problems' marks of a diagram page
-  private readonly marks: OverlayShapes;
-  private problems: ProblemMarks | undefined;
-  // A Database page's columns selected, row hovered, "+" and reorder line
-  private decor: DatabaseDecor | undefined;
-  // The unfolded footer's texts, a pool over the marks: shown as many as its lines need
-  private readonly sheetTexts = new Container<Text>();
-  // Which problems' marks were drawn: a count bumped each time they change
-  private problemsVersion = 0;
   private readonly labelText = new Text({
     text: '',
     style: { fontFamily: 'Inter', fontSize: LABEL_FONT_PX, fill: WHITE },
@@ -262,8 +166,6 @@ export class SelectionOverlay {
     style: { fontFamily: 'Inter', fontSize: LABEL_FONT_PX, fill: SELECTED.color },
   });
   private drawn = '';
-  /** On a Database page, the handles of the row hovered (relation-links.ts), drawn when set. */
-  rowHandles: RowHandles | undefined;
 
   /**
    * constructor
@@ -279,15 +181,7 @@ export class SelectionOverlay {
     this.guides = new OverlayShapes(program, corners, triangles, ratio);
     this.frames = new OverlayShapes(program, corners, triangles, ratio);
     this.shapes = new OverlayShapes(program, corners, triangles, ratio);
-    this.marks = new OverlayShapes(program, corners, triangles, ratio);
-    this.layer.addChild(
-      this.marks.mesh,
-      this.sheetTexts,
-      this.guides.mesh,
-      this.frames.mesh,
-      this.shapes.mesh,
-      this.labelText,
-    );
+    this.layer.addChild(this.guides.mesh, this.frames.mesh, this.shapes.mesh, this.labelText);
     this.labelText.resolution = ratio;
     this.labelText.visible = false;
     this.badgeText.resolution = ratio;
@@ -313,42 +207,11 @@ export class SelectionOverlay {
     this.guides.setRatio(ratio);
     this.frames.setRatio(ratio);
     this.shapes.setRatio(ratio);
-    this.marks.setRatio(ratio);
     this.labelText.resolution = ratio;
     this.badgeText.resolution = ratio;
-
-    for (const text of this.sheetTexts.children) {
-      text.resolution = ratio;
-    }
-
     this.drawn = '';
   }
 
-  /**
-   * setMarks
-   *
-   * Args:    marks: a diagram page's problems, as marks; undefined on another page
-   * Purpose: the marks drawn at the next update, over the bricks and arrows they are about
-   */
-  setMarks(marks: ProblemMarks | undefined): void {
-    if (marks !== this.problems) {
-      this.problems = marks;
-      this.problemsVersion += 1;
-    }
-  }
-
-  /**
-   * setDecor
-   *
-   * Args:    decor: a Database page's interaction drawn over its tables (database-interaction.ts):
-   *          the selected columns' rows, the row hovered, the "+" and the reorder line; undefined
-   *          on another page
-   * Purpose: drawn at the next update, with the marks
-   */
-  setDecor(decor: DatabaseDecor | undefined): void {
-    this.decor = decor;
-    this.problemsVersion += 1;
-  }
   /**
    * update
    *
@@ -374,9 +237,7 @@ export class SelectionOverlay {
         ? [target.brick.key, target.anchor.side, target.anchor.at, target.ending].join(',')
         : '',
       ghost ? [ghost.x, ghost.y].join(',') : '',
-      this.rowHandles?.version ?? 0,
       selection.version,
-      this.problemsVersion,
       bricks.edits,
       bricks.arrowEdits ?? 0,
       view.centerX,
@@ -410,8 +271,7 @@ export class SelectionOverlay {
       };
     };
 
-    // The guides, under the frames, over the problems' marks
-    this.drawMarks(bricks, view, viewport, screenRect, selection);
+    // The guides, under the frames
     this.drawGuides(selection.guides, view, viewport);
 
     // The brick whose text is open (text-editing.md): its border in the selection's colour, at
@@ -491,14 +351,7 @@ export class SelectionOverlay {
     const hovered =
       selection.hovered === undefined ? undefined : bricks.fieldsOf(selection.hovered);
 
-    // A Database page's row shows its hover band instead (board-blocks.ts)
-    if (
-      hovered &&
-      detailed &&
-      !selection.busy &&
-      hovered.role !== BLOCK_COLUMN &&
-      hovered.role !== BLOCK_ENUM_VALUE
-    ) {
+    if (hovered && detailed && !selection.busy) {
       const rect = screenRect(hovered);
       const halo = haloOutline(rect, brickRadius(rect, view.scale, hovered.shape), ratio);
       haloShape(shapes, halo, hovered.shape, hovered.angle);
@@ -514,9 +367,8 @@ export class SelectionOverlay {
     const single = selection.alone === undefined ? undefined : bricks.fieldsOf(selection.alone);
 
     if (single && frames.size === 1 && alone && detailed) {
-      // A locked one has neither (docs/specs/lock.md), nor a Database page's table, sized by its
-      // definition (docs/specs/database-editor.md, item 1)
-      if (!single.locked && !isBlock(single)) {
+      // A locked one has neither (docs/specs/lock.md)
+      if (!single.locked) {
         this.drawHandles(alone, single.angle);
         const bottom = boardToScreen(view, viewport, { x: 0, y: turnedBox(single).maxY }).y;
         this.sizeLabel(single, alone.x + alone.width / 2, bottom);
@@ -705,11 +557,6 @@ export class SelectionOverlay {
       }
     }
 
-    // The relation handles of the row hovered on a Database page
-    if (detailed && !selection.busy) {
-      this.drawRowHandles(view, viewport);
-    }
-
     // The A and L tools: the brick's side middles, the anchor under the pointer, the halo of the
     // brick an end being drawn snaps to
     if (target && detailed) {
@@ -737,475 +584,9 @@ export class SelectionOverlay {
     }
 
     shapes.end();
-    const any = shapes.size + frames.size + this.guides.size + this.marks.size > 0;
+    const any = shapes.size + frames.size + this.guides.size > 0;
     this.layer.visible = any;
     return any;
-  }
-
-  // The problems' marks (docs/specs/diagram-pages.md, items 6 and 9): each brick with a problem
-  // outlined outside, red or amber; a table's disc with "!" at its top right; each arrow with a
-  // problem drawn over in the colour. Only those on the screen, and only when something changed.
-  private drawMarks(
-    bricks: OverlayBricks,
-    view: View,
-    viewport: Viewport,
-    screenRect: (fields: BrickFields) => CssRect,
-    selection: Selection,
-  ): void {
-    const marks = this.marks;
-    const problems = this.problems;
-    marks.begin();
-    this.drawRelationRows(selection, bricks, view, screenRect);
-    this.drawDecor(view, viewport);
-
-    if (!problems || view.scale < SQUARES_MIN_SCALE) {
-      marks.end();
-      return;
-    }
-
-    const ratio = this.ratio;
-    const line = lineWidth(MARK_LINE_PX, ratio);
-    const gap = MARK_GAP_PX + MARK_LINE_PX / 2;
-    const keyOfId = (id: number): string => bricks.keyOfId?.(id) ?? keyOf(id);
-    const onScreen = (rect: CssRect): boolean =>
-      rect.x + rect.width >= -MARK_DISC_PX &&
-      rect.y + rect.height >= -MARK_DISC_PX &&
-      rect.x <= viewport.width + MARK_DISC_PX &&
-      rect.y <= viewport.height + MARK_DISC_PX;
-
-    for (const [id, severity] of problems.bricks) {
-      const fields = bricks.fieldsOf(keyOfId(id));
-
-      if (!fields) {
-        continue;
-      }
-
-      const rect = screenRect(fields);
-
-      if (!onScreen(rect)) {
-        continue;
-      }
-
-      const color = severity >= MARK_ERROR ? MARK_RED : MARK_AMBER;
-      const outer = {
-        x: rect.x - gap,
-        y: rect.y - gap,
-        width: rect.width + gap * 2,
-        height: rect.height + gap * 2,
-      };
-      marks.rounded(
-        exactBox(outer, ratio),
-        (brickRadius(rect, view.scale, fields.shape) + gap) * ratio,
-        line,
-        color,
-        NONE,
-        fields.angle,
-      );
-
-      if (fields.shape === SHAPE_FRAME && fields.role !== 0) {
-        this.drawMarkDisc(rect.x + rect.width, rect.y, color);
-      }
-    }
-
-    if (bricks.arrowRoute) {
-      const width = lineWidth(MARK_ARROW_PX, ratio);
-
-      for (const [id, severity] of problems.arrows) {
-        const arrow = bricks.arrowRoute(arrowKeyOf(id));
-
-        if (!arrow) {
-          continue;
-        }
-
-        const color = MARK_ARROW[severity >= MARK_ERROR ? 1 : 0] ?? MARK_RED;
-        const { route, count } = arrow;
-
-        for (let i = 0; i + 1 < count; i += 1) {
-          const from = boardToScreen(view, viewport, {
-            x: route[i * 2] ?? 0,
-            y: route[i * 2 + 1] ?? 0,
-          });
-          const to = boardToScreen(view, viewport, {
-            x: route[i * 2 + 2] ?? 0,
-            y: route[i * 2 + 3] ?? 0,
-          });
-          marks.segment([from.x * ratio, from.y * ratio, to.x * ratio, to.y * ratio], width, color);
-        }
-      }
-    }
-
-    marks.end();
-  }
-
-  // The rows of the relations hovered and selected on a Database page, under the marks: the hover
-  // band on each (docs/specs/database-tables.md, item 9)
-  private drawRelationRows(
-    selection: Selection,
-    bricks: OverlayBricks,
-    view: View,
-    screenRect: (fields: BrickFields) => CssRect,
-  ): void {
-    if (bricks.database !== true || !bricks.arrowRoute || view.scale < SQUARES_MIN_SCALE) {
-      return;
-    }
-
-    const ratio = this.ratio;
-    const marks = this.marks;
-    // The band of an end's row: across the table's body, at the end's `at` (its row's middle); a
-    // composite end's on each of its rows (docs/specs/database-relations-plus.md, item 2)
-    const band = (end: PageArrow['start'], columns: readonly number[]): void => {
-      const fields = end.brick === null ? undefined : bricks.fieldsOf(end.brick);
-      const table = columns.length > 1 && fields ? tableOfText(fields.text) : undefined;
-
-      if (fields && table) {
-        for (const at of rowMiddles(table, columns, fields.height)) {
-          band({ ...end, at }, []);
-        }
-      } else if (fields) {
-        const inset = BLOCK_BORDER + BODY_PADDING_X;
-        const rect = screenRect({
-          ...fields,
-          x: fields.x + inset,
-          y: fields.y + end.at * fields.height - ROW_HEIGHT / 2,
-          width: fields.width - inset * 2,
-          height: ROW_HEIGHT,
-        });
-        marks.rounded(
-          exactBox(rect, ratio),
-          ROW_BAND_RADIUS * view.scale * ratio,
-          0,
-          NONE,
-          ROW_BAND,
-        );
-      }
-    };
-    const light = (key: string): void => {
-      const arrow = isArrowKey(key) ? bricks.arrowRoute?.(key) : undefined;
-
-      if (arrow?.fields.role === ROLE_RELATION) {
-        const pairs = pairsOf(relationOfText(arrow.fields.text));
-        band(
-          arrow.fields.start,
-          pairs.map(([from]) => from),
-        );
-        band(
-          arrow.fields.end,
-          pairs.map(([, to]) => to),
-        );
-      }
-    };
-
-    if (selection.hovered !== undefined) {
-      light(selection.hovered);
-    }
-
-    for (const key of selection.selected) {
-      light(key);
-    }
-  }
-
-  // A Database page's interaction (database-interaction.ts): the selected columns' rows tinted in
-  // the accent, the row hovered in the hover band, the "+" under a table (a disc with a cross),
-  // the line where a row dragged goes
-  private drawDecor(view: View, viewport: Viewport): void {
-    const decor = this.decor;
-
-    for (const text of this.sheetTexts.children) {
-      text.visible = false;
-    }
-
-    if (!decor || view.scale < SQUARES_MIN_SCALE) {
-      return;
-    }
-
-    const ratio = this.ratio;
-    const marks = this.marks;
-    const box = (rect: { x: number; y: number; width: number; height: number }): CssRect => {
-      const topLeft = boardToScreen(view, viewport, rect);
-      return {
-        x: topLeft.x,
-        y: topLeft.y,
-        width: rect.width * view.scale,
-        height: rect.height * view.scale,
-      };
-    };
-
-    if (decor.sheet) {
-      this.drawSheet(decor.sheet, view, box);
-    }
-
-    if (decor.hovered) {
-      marks.rounded(
-        exactBox(box(decor.hovered), ratio),
-        ROW_BAND_RADIUS * view.scale * ratio,
-        0,
-        NONE,
-        ROW_BAND,
-      );
-    }
-
-    for (const row of decor.selected) {
-      marks.rounded(
-        exactBox(box(row), ratio),
-        ROW_BAND_RADIUS * view.scale * ratio,
-        lineWidth(1, ratio),
-        SELECTED,
-        COLUMN_SELECTED,
-      );
-    }
-
-    if (decor.line) {
-      const from = boardToScreen(view, viewport, { x: decor.line.x0, y: decor.line.y });
-      const to = boardToScreen(view, viewport, { x: decor.line.x1, y: decor.line.y });
-      marks.segment(
-        [from.x * ratio, from.y * ratio, to.x * ratio, to.y * ratio],
-        lineWidth(2, ratio),
-        SELECTED,
-      );
-    }
-
-    if (decor.plus) {
-      const centre = boardToScreen(view, viewport, decor.plus);
-      const half = PLUS_PX / 2;
-      marks.rounded(
-        {
-          x0: (centre.x - half) * ratio,
-          y0: (centre.y - half) * ratio,
-          x1: (centre.x + half) * ratio,
-          y1: (centre.y + half) * ratio,
-        },
-        half * ratio,
-        lineWidth(1, ratio),
-        SELECTED,
-        SELECTED,
-      );
-      const arm = 4.5 * ratio;
-      const stem = lineWidth(1.6, ratio);
-      const cx = centre.x * ratio;
-      const cy = centre.y * ratio;
-      marks.segment([cx - arm, cy, cx + arm, cy], stem, MARK_WHITE);
-      marks.segment([cx, cy - arm, cx, cy + arm], stem, MARK_WHITE);
-    }
-  }
-
-  // A table's unfolded footer: a sheet in the card's white and line from its footer's line down,
-  // a line per index and check (its band when hovered, the accent when selected, its badge and
-  // glyph, its name, pills and text). Drawn only while a table shows it, so it costs no frame.
-  private drawSheet(
-    sheet: DatabaseSheet,
-    view: View,
-    box: (rect: { x: number; y: number; width: number; height: number }) => CssRect,
-  ): void {
-    const ratio = this.ratio;
-    const marks = this.marks;
-    const scale = view.scale;
-    const card = box(sheet);
-    marks.rounded(
-      exactBox(card, ratio),
-      CARD_RADIUS * scale * ratio,
-      lineWidth(Math.max(1, scale), ratio),
-      SHEET_LINE,
-      SHEET_FILL,
-    );
-    // The texts drawn at a power of two of their size, so a zoom rasterizes them again only when
-    // it crosses one
-    const level = 2 ** Math.ceil(Math.log2(Math.max(scale, 0.5)));
-    let used = 0;
-    const text = (
-      shown: string,
-      font: 'name' | 'type' | 'flag',
-      fill: number,
-      x: number,
-      middle: number,
-    ): Text | undefined => {
-      if (shown === '') {
-        return undefined;
-      }
-
-      let item: Text | undefined = this.sheetTexts.children[used];
-
-      if (!item) {
-        item = new Text({ text: '', style: { fontFamily: 'Inter', fontSize: 12, fill } });
-        item.resolution = ratio;
-        this.sheetTexts.addChild(item);
-      }
-
-      used += 1;
-      const size = BLOCK_FONTS[font].size * level;
-      const weight = font === 'flag' ? '600' : '400';
-
-      if (item.style.fontSize !== size) {
-        item.style.fontSize = size;
-      }
-
-      if (item.style.fontWeight !== weight) {
-        item.style.fontWeight = weight;
-      }
-
-      if (item.style.fill !== fill) {
-        item.style.fill = fill;
-      }
-
-      if (item.text !== shown) {
-        item.text = shown;
-      }
-
-      item.scale.set(scale / level);
-      item.position.set(x, middle - item.height / 2);
-      item.visible = true;
-      return item;
-    };
-
-    sheet.lines.forEach((line, index) => {
-      const row = {
-        x: sheet.x + sheet.rowX,
-        y: sheet.lineTop + index * FOOTER_ROW,
-        width: sheet.width - 2 * sheet.rowX,
-        height: FOOTER_ROW,
-      };
-
-      if (index === sheet.selected) {
-        marks.rounded(
-          exactBox(box(row), ratio),
-          ROW_BAND_RADIUS * scale * ratio,
-          lineWidth(1, ratio),
-          SELECTED,
-          COLUMN_SELECTED,
-        );
-      } else if (index === sheet.hovered) {
-        marks.rounded(
-          exactBox(box(row), ratio),
-          ROW_BAND_RADIUS * scale * ratio,
-          0,
-          NONE,
-          ROW_BAND,
-        );
-      }
-
-      const middle = row.y + FOOTER_ROW / 2;
-      const badge = box({
-        x: row.x + ROW_PADDING,
-        y: middle - BADGE_SIZE / 2,
-        width: BADGE_SIZE,
-        height: BADGE_SIZE,
-      });
-      marks.rounded(
-        exactBox(badge, ratio),
-        BADGE_RADIUS * scale * ratio,
-        0,
-        NONE,
-        line.kind === 'index' && line.pills.some((pill) => pill.label === 'UQ')
-          ? SHEET_KEY
-          : SHEET_BADGE,
-      );
-      // Its glyph: three bars narrowing for an index, a check mark for a check
-      const cx = (badge.x + badge.width / 2) * ratio;
-      const cy = (badge.y + badge.height / 2) * ratio;
-      const unit = badge.width * ratio;
-      const stroke = lineWidth(Math.max(1, 1.6 * scale), ratio);
-
-      if (line.kind === 'check') {
-        marks.segment(
-          [cx - unit * 0.24, cy, cx - unit * 0.06, cy + unit * 0.18],
-          stroke,
-          MARK_WHITE,
-        );
-        marks.segment(
-          [cx - unit * 0.06, cy + unit * 0.18, cx + unit * 0.26, cy - unit * 0.18],
-          stroke,
-          MARK_WHITE,
-        );
-      } else {
-        [0.5, 0.36, 0.22].forEach((width, bar) => {
-          const y = cy + (bar - 1) * unit * 0.2;
-          const left = cx - unit * 0.25;
-          marks.segment([left, y, left + unit * width, y], stroke, MARK_WHITE);
-        });
-      }
-
-      const left = card.x + sheet.rowX * scale;
-      const centre = box({ x: 0, y: middle, width: 0, height: 0 }).y;
-      text(
-        line.name,
-        'name',
-        line.auto ? SHEET_MUTED : SHEET_INK,
-        left + line.nameX * scale,
-        centre,
-      );
-
-      for (const pill of line.pills) {
-        const rect = box({
-          x: row.x + pill.x,
-          y: middle - PILL_HEIGHT / 2,
-          width: pill.width,
-          height: PILL_HEIGHT,
-        });
-        marks.rounded(exactBox(rect, ratio), 4 * scale * ratio, 0, NONE, SHEET_PILL);
-        // Its label centred on it
-        const label = text(pill.label, 'flag', WHITE, rect.x, centre);
-
-        if (label) {
-          label.x = rect.x + (rect.width - label.width) / 2;
-        }
-      }
-
-      text(line.text, 'type', SHEET_MUTED, left + line.textX * scale, centre);
-    });
-  }
-
-  // The handles of the row hovered: a disc on each side of the card at the row's middle, the one
-  // under the pointer filled
-  private drawRowHandles(view: View, viewport: Viewport): void {
-    const handles = this.rowHandles;
-
-    if (!handles || handles.index < 0) {
-      return;
-    }
-
-    const ratio = this.ratio;
-    const half = ROW_HANDLE_PX / 2;
-    const y = handles.y + rowTop(handles.index) + ROW_HEIGHT / 2;
-
-    for (const side of ROW_HANDLE_SIDES) {
-      const at = boardToScreen(view, viewport, {
-        x: side === SIDE_E ? handles.x + handles.width : handles.x,
-        y,
-      });
-      this.shapes.rounded(
-        {
-          x0: (at.x - half) * ratio,
-          y0: (at.y - half) * ratio,
-          x1: (at.x + half) * ratio,
-          y1: (at.y + half) * ratio,
-        },
-        half * ratio,
-        lineWidth(1.5, ratio),
-        SELECTED,
-        side === handles.side ? SELECTED : ROW_HANDLE_FILL,
-      );
-    }
-  }
-
-  // A table's mark: a disc of the colour centred on its top right corner, a white "!" in it
-  private drawMarkDisc(x: number, y: number, color: Rgba): void {
-    const ratio = this.ratio;
-    const marks = this.marks;
-    const half = MARK_DISC_PX / 2;
-    marks.rounded(
-      {
-        x0: (x - half) * ratio,
-        y0: (y - half) * ratio,
-        x1: (x + half) * ratio,
-        y1: (y + half) * ratio,
-      },
-      half * ratio,
-      lineWidth(1, ratio),
-      color,
-      color,
-    );
-    const stem = lineWidth(1.6, ratio);
-    marks.segment([x * ratio, (y - 3.5) * ratio, x * ratio, (y + 1) * ratio], stem, MARK_WHITE);
-    marks.segment([x * ratio, (y + 2.6) * ratio, x * ratio, (y + 3.4) * ratio], stem, MARK_WHITE);
   }
 
   // Each guide: a thin line on the pixel grid along the line shared, a cross at each end of

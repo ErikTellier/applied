@@ -6,25 +6,13 @@
 // (docs/specs/inspector.md); undo and redo of the page's own changes (docs/specs/undo-redo.md);
 // the zoom menu's commands: zoom on the selection, the interface hidden (docs/specs/zoom-menu.md);
 // the arrows and lines drawn with the A and L tools (docs/specs/arrows.md).
-import {
-  HEAD_ARROW,
-  HEAD_NONE,
-  HEAD_ONE,
-  HEAD_ONE_OR_MANY,
-  SIDE_E,
-  SIDE_N,
-  SIDE_S,
-  SIDE_W,
-} from '@applied/contracts/arrow';
+import { HEAD_ARROW, HEAD_NONE, SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '@applied/contracts/arrow';
 import {
   COLOR_INK,
-  INSIDE_PAD,
-  INSIDE_SIDE,
   insideOrigin,
   isIconName,
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
-  ORDER_STEP,
   ORDER_TOP,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
@@ -59,9 +47,7 @@ import type { BoardEditor, EditChange } from './board-editor.js';
 import { iconBrick } from './icon-set.js';
 import { keyOf } from './live-layer.js';
 import { BoardRenderer, boundsOf, type RenderStats } from './board-renderer.js';
-import { plainExcerpt } from './board-portals.js';
 import {
-  boardToScreen,
   fitRect,
   fitView,
   openingView,
@@ -159,25 +145,7 @@ import {
   type ToolSettings,
 } from './tool-settings.js';
 import type { RawPoint } from './stroke-shape.js';
-import { reserveGroups, saveTitle, thumbUrl, type BoardDescription } from '../api/client.js';
-import { PAGE_TYPES, pageTypeOf, untitled } from '../diagrams/types.js';
-import { arrangedTables, editId, relationEnds } from '../diagrams/database-edits.js';
-import type { ColumnFlag } from '../diagrams/columns.js';
-import { ROLE_COLUMN, ROLE_ENUM, ROLE_RELATION, ROLE_TABLE } from '../diagrams/database.js';
-import { relationNullable, tableOfText } from '../diagrams/database-relations.js';
-import { writeTable, type Detail } from '../diagrams/database-model.js';
-import { RelationLinks } from './relation-links.js';
-import { DatabaseFocus } from './database-focus-view.js';
-import {
-  blockMeasureOf,
-  DatabaseInteraction,
-  type DatabaseEditor,
-  type DatabaseGroups,
-  type DatabaseHost,
-} from './database-interaction.js';
-import { viewSize } from '../diagrams/database-layout.js';
-import { DomNameField } from './database-name-field.js';
-import { ModelViews, type ModelCommands } from './model-views.js';
+import { reserveGroups, saveTitle, type BoardDescription } from '../api/client.js';
 import {
   createPage,
   createSection,
@@ -192,10 +160,7 @@ import {
   type Notebook,
   type NotebookOrder,
   type NotebookPage,
-  type PageProblem,
-  type PageSettings,
 } from '../api/notebook.js';
-import { MARK_ERROR, MARK_WARNING } from './selection-overlay.js';
 import {
   arranged,
   boardNotebook,
@@ -255,13 +220,6 @@ const FLIGHT_MS = 250;
 // The badge's corner of a portal, in screen pixels: a click there opens it (docs/specs/portals.md)
 const BADGE_PX = { width: 48, height: 22 };
 
-// A Database page's detail levels by Alt and a digit (docs/specs/database-detail-levels.md, item 5)
-const ALT_LEVELS: Record<string, Detail | undefined> = {
-  Digit1: 'full',
-  Digit2: 'keys',
-  Digit3: 'header',
-};
-
 // The tools' shortcuts (letters, any case, without Ctrl)
 const TOOL_KEYS: Record<string, Tool> = {
   v: 'select',
@@ -275,29 +233,6 @@ const TOOL_KEYS: Record<string, Tool> = {
   a: 'arrow',
   l: 'line',
   p: 'pencil',
-};
-
-// A Database page's keys, over the board's (docs/specs/diagram-pages.md, item 17): its tools take
-// T, R and E, so its Text is X; the shapes and links of a whiteboard are not offered there
-const DATABASE_KEYS: Record<string, Tool | undefined> = {
-  t: 'table',
-  r: 'relation',
-  e: 'enum',
-  w: 'view',
-  // docs/specs/database-routines.md: S a sequence, U a function (F is the focus's)
-  s: 'sequence',
-  u: 'routine',
-  x: 'text',
-  o: undefined,
-  d: undefined,
-  f: undefined,
-  l: undefined,
-};
-
-// A Database page's key on a selection of tables: G groups them (docs/specs/database-editor.md,
-// item 16); its other keys are the interaction's (database-interaction.ts)
-const DATABASE_SELECTION_KEYS: Record<string, 'group' | undefined> = {
-  g: 'group',
 };
 
 // Whether a tool draws a brick (a rectangle, an ellipse, a diamond, a note, a free text or a
@@ -319,33 +254,7 @@ const TOOL_SHAPES: Partial<Record<Tool, number>> = {
 const shapeOf = (tool: Tool): number => TOOL_SHAPES[tool] ?? SHAPE_RECTANGLE;
 
 // Whether a tool draws an arrow or a line
-const drawsArrows = (tool: Tool): boolean =>
-  tool === 'arrow' || tool === 'line' || tool === 'relation';
-
-// Whether a tool places a table or an enum where it is clicked (docs/specs/diagram-pages.md)
-const placesTables = (tool: Tool): boolean =>
-  tool === 'table' ||
-  tool === 'enum' ||
-  tool === 'view' ||
-  tool === 'sequence' ||
-  tool === 'routine';
-
-/**
- * DatabaseCommand
- *
- * Usage:  a command of a Database page's selection tabs (docs/specs/database-editor.md, item 19):
- * a column added to the table selected (after the column selected), a column's switch toggled,
- * the columns selected moved, a table's colour or icon set (an icon library's name), a group's
- * frame taken off its tables.
- */
-export type DatabaseCommand =
-  | 'addRow'
-  | `flag:${ColumnFlag}`
-  | 'moveUp'
-  | 'moveDown'
-  | `color:${number}`
-  | `icon:${string}`
-  | 'ungroup';
+const drawsArrows = (tool: Tool): boolean => tool === 'arrow' || tool === 'line';
 
 /**
  * BoardEngine
@@ -382,8 +291,6 @@ export type DatabaseCommand =
  *   - stop:      removes the controls and the canvas, frees the GPU
  */
 export interface BoardEngine {
-  /** A whiteboard page's thumbnail by its region, as baked for its cards; undefined before. */
-  pageThumb: (region: number) => string | undefined;
   readonly view: View;
   /** The level the view is in: the region of the page shown (0 for the first page). */
   readonly level: number;
@@ -419,41 +326,8 @@ export interface BoardEngine {
   rename: (title: string) => Promise<void>;
   edit: (property: InspectorProperty, value: number | boolean) => void;
   duplicate: () => void;
-  /** The tables selected gathered in a table group (docs/specs/diagram-pages.md, item 17). */
-  groupTables: () => void;
-  /**
-   * The bricks and arrows a problem is about selected and framed (docs/specs/diagram-pages.md,
-   * item 7): ids as the API gives them.
-   */
-  showProblem: (bricks: readonly number[], arrows: readonly number[]) => void;
-  /** A brick selected alone and the view flown to it (a path's table, a search's pick). */
+  /** A brick selected alone and the view flown to it (a frame of the inspector, a search's pick). */
   showBlock: (key: string) => void;
-  /**
-   * A diagram page's problems, marked on the board (docs/specs/diagram-pages.md, items 6 and 9):
-   * an empty list on another page.
-   */
-  setProblems: (problems: readonly PageProblem[]) => void;
-  /** A command of a Database page's selection tab (docs/specs/diagram-pages.md, item 17). */
-  database: (command: DatabaseCommand) => void;
-  /** Arrange every table of a Database page (Shift+A), in layers by their relations. */
-  arrangeTables: () => void;
-  /**
-   * The side panel's API on a Database page (docs/specs/database-editor.md, item 12): what is
-   * selected, the definitions, their edits, and `onFocusColumn` for the column to open; undefined
-   * on another page.
-   */
-  databaseEditing: () => DatabaseEditor | undefined;
-  /** A Database page's groups for the side panel: their names, tables and commands (item 16). */
-  databaseGroups: () => DatabaseGroups | undefined;
-  /** A Database page's focus and path (docs/specs/database-detail-levels.md); undefined on
-   * another page. */
-  databaseFocus: () => DatabaseFocus | undefined;
-  /** The detail level the tables and enums given share (undefined: the page's), if one. */
-  detailOf: (keys?: readonly string[]) => Detail | undefined;
-  /** A detail level set on tables and enums (undefined: every one of the page), one step. */
-  setDetail: (keys: readonly string[] | undefined, level: Detail) => void;
-  /** A Database page's model on several pages (docs/specs/database-model-pages.md). */
-  model: ModelCommands;
   stack: (command: StackCommand) => void;
   stackable: () => Record<StackCommand, boolean>;
   /** Ctrl+G and Ctrl+Shift+G (docs/specs/groups.md). */
@@ -510,25 +384,19 @@ export interface BoardEngine {
  * deleting the page shown opens the one before it, whose step it becomes).
  *   - openPage: a page shown, its view as last left; `back`, `forward`: the window's history
  *   - addSection: a section at the end, with a first page, opened; addPage: a page at the end of
- *     a section, or under a page (after its subpages), opened; of the type given (a page type's
- *     id: `whiteboard`, `note`, or a diagram's, `database`), else of the page shown's
- *     (docs/specs/notes.md, diagram-pages.md)
+ *     a section, or under a page (after its subpages), opened
  *   - renameSection, recolourSection, renamePage: their names; deleteSection, deletePage: gone
  *     (a section with its pages), the last one refused
  *   - arrange: the notebook arranged so (a drag in the lists)
  *   - foldPage: a page's subpages folded or unfolded in the lists, kept in the project; a view,
  *     not a step of the history (docs/specs/page-tree.md)
- *   - setPageSettings: a diagram page's settings (its design checks,
- *     docs/specs/database-design-checks.md, item 21), saved; not a step of the history
  */
 export interface NotebookActions {
   openPage: (id: number) => void;
   back: () => void;
   forward: () => void;
   addSection: () => void;
-  addPage: (section: number, parent?: number, type?: string) => void;
-  /** A view of a Database page's model, opened with the table picker (database-model-pages.md). */
-  addView: (main: number) => void;
+  addPage: (section: number, parent?: number) => void;
   renameSection: (id: number, name: string) => void;
   recolourSection: (id: number, colour: number) => void;
   deleteSection: (id: number) => void;
@@ -536,7 +404,6 @@ export interface NotebookActions {
   deletePage: (id: number) => void;
   arrange: (order: NotebookOrder) => void;
   foldPage: (id: number, folded: boolean) => void;
-  setPageSettings?: (id: number, settings: PageSettings) => Promise<void>;
   /**
    * A card of a page, centred on a point of the window (where a page of the lists was dropped,
    * docs/specs/ribbon-unified.md, item 12), at the view's centre without one; selected.
@@ -550,7 +417,6 @@ export interface NotebookActions {
     id: number,
     box?: { x: number; y: number; width: number; height: number },
     brick?: number,
-    then?: () => void,
   ) => void;
 }
 
@@ -657,13 +523,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // functionality 6): what a copy, a cut or a duplicate takes
   const carried = (): string[] => {
     const contents = selection.contentsOf(selection.selected);
-    // On a Database page, with the relations between the tables taken
-    // (docs/specs/database-editor.md, item 10)
-    return databaseUi.withRelations([
-      ...selection.selected,
-      ...contents.bricks,
-      ...contents.arrows,
-    ]);
+    return [...selection.selected, ...contents.bricks, ...contents.arrows];
   };
 
   // The inspector shown for the bricks selected with the Selection tool (for the arrows when no
@@ -851,26 +711,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   let notebook = shell.get().notebook;
   let page = pageAsked(notebook);
   let pageLevel = page.region;
-  // Relations (docs/specs/database-editor.md, item 3): whether a table's column may be null, and
-  // a table's definition (its relations' ends' minimums and composite rows, docs/specs/
-  // database-relations-plus.md); the definition read once per text
-  const databaseRows = {
-    nullable: (brick: number | string, column: number): boolean =>
-      relationNullable(editor.fieldsOf(typeof brick === 'number' ? keyOf(brick) : brick), column),
-    table: (brick: number | string) => {
-      const fields = editor.fieldsOf(typeof brick === 'number' ? keyOf(brick) : brick);
-      return fields?.role === ROLE_TABLE ? tableOfText(fields.text) : undefined;
-    },
-  };
-  // A focus is the page's: another page ends it (docs/specs/database-detail-levels.md, item 9).
-  // Set once the focus exists, which is made after the first page is followed.
-  const endFocus: { current?: () => void } = {};
-  // The arrows told whether the page shown is a Database page: its relations drawn as such
-  const followPage = (): void => {
-    editor.arrows.setDatabase(page.diagram === 'database' ? databaseRows : undefined);
-    endFocus.current?.();
-  };
-  followPage();
   let notebookPending = 0;
   let notebookSeen = board.notebook;
   // How many entries of the window's history this board pushed before the one shown: Back
@@ -886,133 +726,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // The last view of each level left in this session, where coming back to it lands
   const lastViews = new Map<number, View>();
 
-  // A Database page's interaction (docs/specs/database-editor.md, items 7 to 16 and 22): its
-  // tables, enums and groups one brick each, the columns selected, the keys, the header's name
-  // written in place, and the side panel's API (DatabaseEditing)
-  const nameField = new DomNameField(renderer.canvas, focusBoard);
-  const databaseHost: DatabaseHost = {
-    active: () => page.diagram === 'database' && shell.get().tool === 'select',
-    page: () => page.diagram === 'database',
-    fieldsOf: (key) => editor.fieldsOf(key),
-    arrowOf: (key) => editor.arrowOf(key),
-    bricks: () => {
-      const bounds = diagramArea();
-      return bounds ? renderer.bricksIn(bounds).map((hit) => hit.key) : [];
-    },
-    bricksNear: (x, y) => renderer.bricksAt(x, y),
-    anchoredTo: (key) => editor.arrows.anchoredTo(key),
-    renamed: (key) => editor.renamed(key),
-    apply: (changes) => {
-      try {
-        history.apply(changes);
-        modelViews.applied(changes);
-        return true;
-      } catch {
-        // Refused (out of the board's extent): nothing changed
-        return false;
-      }
-    },
-    nextRef: () => nextRef(),
-    measure: () => renderer.measure,
-    selected: () => selection.selected,
-    selectOnly: (keys) => {
-      selection.selectOnly(keys);
-    },
-    busy: () => selection.busy || selection.editing !== undefined,
-    bottomOrder: () => Math.max(1, editor.orders().bottom - ORDER_STEP),
-    toScreen: (x, y) => boardToScreen(view, renderer.viewport, { x, y }),
-    scale: () => view.scale,
-    editId: (key) => editId(key),
-    arrowId: (key) => arrowTarget(key),
-    reveal: (box) => {
-      const topLeft = boardToScreen(view, renderer.viewport, box);
-      const { width, height } = renderer.viewport;
-
-      if (
-        topLeft.x < 40 ||
-        topLeft.y < 80 ||
-        topLeft.x + box.width * view.scale > width - 40 ||
-        topLeft.y + box.height * view.scale > height - 100
-      ) {
-        setView({ ...view, centerX: box.x + box.width / 2, centerY: box.y + box.height / 2 });
-        moved();
-      }
-    },
-    openTitle: (key) => {
-      selection.openNew(key);
-    },
-    // One model on several pages (docs/specs/database-model-pages.md)
-    modelNames: () => modelViews.names(),
-    modelEnums: () => modelViews.enums(),
-    modelDelete: (texts, fromModel) => modelViews.deleteOf(texts, fromModel),
-    confirm: (message, yes) => {
-      modelViews.confirm(message, yes);
-    },
-    removedFromModel: (keys) => {
-      modelViews.removed(keys);
-    },
-  };
-  const databaseUi = new DatabaseInteraction(databaseHost, nameField, (decor) => {
-    renderer.setDatabaseDecor(decor);
-  });
-  // A view's size, for the views kept in step with what they read (the editor's expand), in the
-  // board's font once it is loaded (docs/specs/database-schemas-views.md, item 12)
-  editor.viewSize = (definition) => viewSize(definition, blockMeasureOf(renderer.measure));
-
-  // A Database page's focus on a table's neighbours and path between two tables
-  // (docs/specs/database-detail-levels.md, items 9 to 13): a view, drawn by the renderer
-  const databaseFocus = new DatabaseFocus({
-    page: () => page.diagram === 'database',
-    bricks: () => databaseHost.bricks(),
-    fieldsOf: (key) => editor.fieldsOf(key),
-    arrowOf: (key) => editor.arrowOf(key),
-    anchoredTo: (key) => editor.arrows.anchoredTo(key),
-    keysOf: (key) => editor.keysOf(key),
-    selected: () => selection.selected,
-    show: (bricks, faded, lit) => {
-      renderer.setFocus(bricks, faded, lit);
-    },
-    reveal: (boxes) => {
-      revealBoxes(boxes);
-    },
-    notice: (text) => {
-      renderer.uploads.notice(text);
-    },
-  });
-  endFocus.current = () => {
-    databaseFocus.end();
-  };
-  // The model of a Database page shown and its other pages (docs/specs/database-model-pages.md)
-  const modelViews = new ModelViews({
-    page: () => page,
-    seq: () => renderer.description.seq,
-    pending: () => editor.pending,
-    shell,
-    history,
-    ui: () => databaseUi,
-    fieldsOf: (key) => editor.fieldsOf(key),
-    keyOfId: (id) => editor.keyOfId(id),
-    idOf: (key) => editor.idOf(key),
-    selected: () => selection.selected,
-    center: () => ({ x: view.centerX, y: view.centerY }),
-    scale: () => view.scale,
-    toScreen: (x, y) => boardToScreen(view, renderer.viewport, { x, y }),
-    canvas: renderer.canvas,
-    show: (shown, id) => {
-      openPage(shown);
-      showBrickWhenLoaded(id);
-    },
-  });
-
   // The view set, kept within its level, the zoom and the path shown
   const setView = (next: View): void => {
     view = keepInLevel(next, level);
     renderer.setView(view);
     shell.set({ zoom: zoomPercent(view.scale) });
     tools.place();
-    // A table's name being written follows its header, a model's hints their tables
-    databaseUi.follow();
-    modelViews.follow();
   };
 
   // What the page shown holds: the board's bounds for the board's page, else its region's
@@ -1258,11 +977,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     selection.selectOnly([]);
     renderer.prefetch = [];
     page = next;
-    followPage();
     pageLevel = next.region;
     history.usePage(String(next.id));
     shell.set({ page: next.id });
-    modelViews.poll();
     const last = through?.at ?? lastViews.get(next.region) ?? keptView(next);
     enter(next.region, last ?? openingPage(), through?.left);
 
@@ -1320,23 +1037,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     return true;
   };
 
-  // The notes' cards show their first lines (docs/specs/notes.md, item 4): read again with the
-  // notebook, which carries them
-  const showExcerpts = (next: Notebook): void => {
-    renderer.portals.excerpts = new Map(
-      next.pages
-        .filter((entry) => entry.kind === 'note')
-        .map((entry) => [entry.region, plainExcerpt(entry.excerpt ?? '')]),
-    );
-    // Drawn at the next frame, as a thumbnail arrived would be
-    renderer.portals.onLoaded();
-  };
-  showExcerpts(notebook);
-
   // The notebook shown: the page shown followed (renamed, moved), or another shown when it is
   // gone (deleted elsewhere)
   const setNotebook = (next: Notebook): void => {
-    showExcerpts(next);
     const gone = !next.pages.some((candidate) => candidate.id === page.id);
     const instead = gone ? (pageNear(notebook, page.id) ?? next.pages[0]) : undefined;
     notebook = next;
@@ -1452,7 +1155,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     addCard: (id, point) => {
       addCard(id, point);
     },
-    find: (id, box, brick, then) => {
+    find: (id, box, brick) => {
       openPage(id);
 
       if (page.id === id && box) {
@@ -1467,7 +1170,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
             // Selected once there, its chunk loaded by the flight, so it shows which one it was
             if (brick !== undefined && page.id === id) {
               selection.selectOnly([`#${String(brick)}`]);
-              then?.();
             }
           },
         );
@@ -1538,47 +1240,15 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         }
       })();
     },
-    addPage: (section, parent, typeId) => {
+    addPage: (section, parent) => {
       const from = page.id;
-      const type =
-        PAGE_TYPES.find((candidate) => candidate.id === typeId && candidate.ready) ??
-        pageTypeOf(page) ??
-        PAGE_TYPES[0];
-
-      if (!type?.ready) {
-        return;
-      }
-
-      const body = {
-        section,
-        kind: type.kind,
-        title: untitled(type),
-        ...(parent ? { parent } : {}),
-        ...(type.kind === 'diagram' ? { diagram: type.id } : {}),
-      };
+      const body = { section, title: 'Untitled page', ...(parent ? { parent } : {}) };
       notebookPending += 1;
       void (async () => {
         try {
           const made = await createPage(body);
           setNotebook(withPage(notebook, made));
           openPage(made.id);
-          recordStep(...pageStep(made, from, true));
-        } catch {
-          notebookSeen = undefined;
-        } finally {
-          notebookPending -= 1;
-        }
-      })();
-    },
-    addView: (main) => {
-      const from = page.id;
-      notebookPending += 1;
-      void (async () => {
-        try {
-          const made = await createPage({ view_of: main });
-          setNotebook(withPage(notebook, made));
-          openPage(made.id);
-          modelViews.pickerOnRead();
           recordStep(...pageStep(made, from, true));
         } catch {
           notebookSeen = undefined;
@@ -1714,60 +1384,27 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return;
       }
 
-      // A main page's views go with it (docs/specs/database-model-pages.md, item 21)
-      const viewsOf = (): NotebookPage[] =>
-        notebook.pages.filter((candidate) => candidate.settings?.['model'] === id);
-      const gone = new Set([id, ...viewsOf().map((view) => view.id)]);
-
-      if (gone.size >= notebook.pages.length) {
-        return;
-      }
-
       const children = notebook.pages
         .filter((candidate) => candidate.parent === id)
         .map((candidate) => candidate.id);
       let deleted: DeletedPage = { ...doomed, children };
       let place = placeOf(notebook, id);
-      let views: { page: DeletedPage; place: number }[] = [];
       const remove = (): void => {
         place = placeOf(notebook, id);
-        const shownViews = viewsOf();
-        views = shownViews.map((view) => ({
-          page: { ...view, children: [] },
-          place: placeOf(notebook, view.id),
-        }));
-        leaveFor(undefined, (candidate) => !gone.has(candidate.id));
-        setNotebook(
-          shownViews.reduce(
-            (without, view) => withoutPage(without, view),
-            withoutPage(notebook, deleted),
-          ),
-        );
+        leaveFor(undefined, (candidate) => candidate.id !== id);
+        setNotebook(withoutPage(notebook, deleted));
         sending(async () => {
-          deleted = await deletePage(id, shownViews.length > 0);
-          // Each view as the API answered it, to be given back whole
-          views = views.map((view) => ({
-            ...view,
-            page: deleted.views?.find((one) => one.id === view.page.id) ?? view.page,
-          }));
+          deleted = await deletePage(id);
         });
       };
       remove();
       recordStep(() => {
-        // The main page first, its views under it after
-        let restored = restoredPage(notebook, deleted, place);
-
-        for (const view of views) {
-          restored = restoredPage(restored, view.page, view.place);
-        }
-
+        const restored = restoredPage(notebook, deleted, place);
         setNotebook(restored);
         const back = deleted;
-        const backViews = views.map((view) => view.page);
         sending(
           inTurn(
             () => createPage(back),
-            ...backViews.map((view) => () => createPage(view)),
             () => writeOrder(orderOf(restored)),
           ),
         );
@@ -1783,23 +1420,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
       setNotebook(withPage(notebook, { ...now, folded }));
       sending(() => updatePage(id, { folded }));
-    },
-    setPageSettings: async (id, settings) => {
-      const now = notebook.pages.find((candidate) => candidate.id === id);
-
-      if (!now) {
-        return;
-      }
-
-      setNotebook(withPage(notebook, { ...now, settings }));
-      const request = updatePage(id, { settings });
-      sending(() => request);
-      const saved = await request;
-      const after = notebook.pages.find((candidate) => candidate.id === id);
-
-      if (after) {
-        setNotebook(withPage(notebook, { ...after, settings: saved.settings ?? settings }));
-      }
     },
     arrange: (order) => {
       const before = orderOf(notebook);
@@ -1869,18 +1489,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       unreadable: renderer.unreadable,
     });
     refreshInspector();
-    // The side panel follows its objects' edits (undo, another page)
-    databaseUi.notify();
-    // A focus drawn again from the page as the edit left it
-    databaseFocus.refresh();
-    // The model read again once what changed is saved
-    modelViews.poll();
   };
   renderer.onSelection = () => {
     shell.set({ hasSelection: selection.selected.size > 0 });
     tools.refresh();
     refreshInspector();
-    databaseUi.notify();
   };
   renderer.onShell();
 
@@ -1917,7 +1530,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     creation.cancel();
     arrowCreation.cancel();
-    relationLinks.cancel();
     pencil.cancel();
     applyArrowStyle(tool);
     selection.connectable = tool === 'select';
@@ -1929,14 +1541,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   // The tools' settings (docs/specs/whiteboard-shell.md, §4): the Arrow's taken by the A and L
-  // tools (L with no head), a relation's and a quick connect's own look otherwise
+  // tools (L with no head), a quick connect's own look otherwise
   const applyArrowStyle = (tool: Tool): void => {
     if (tool === 'arrow' || tool === 'line') {
       Object.assign(arrowCreation, arrowStyleOf(tool, toolSettings.get()));
       return;
     }
 
-    arrowCreation.endHead = tool === 'relation' ? HEAD_ONE : HEAD_ARROW;
+    arrowCreation.endHead = HEAD_ARROW;
     arrowCreation.startHead = HEAD_NONE;
     arrowCreation.dashed = false;
     arrowCreation.color = COLOR_INK;
@@ -2088,12 +1700,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     try {
-      // A table copied whose name is taken gets `_2` (docs/specs/database-editor.md, item 10)
-      const made = databaseUi.renamedCopies(
-        freshGroups<EditChange & { op: 'create' }>([...copies, ...arrows]),
-      );
-      history.apply(made);
-      modelViews.applied(made);
+      history.apply(freshGroups<EditChange & { op: 'create' }>([...copies, ...arrows]));
     } catch {
       // Out of the board's extent: nothing copied
       return;
@@ -2228,118 +1835,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
   };
 
-  // Where a diagram page's bricks may be: its whole region (the bounds the page opened with miss
-  // what was made since), or the board's bounds for the first page
-  const diagramArea = (): Rect | undefined => {
-    if (page.region === 0) {
-      return pageBounds();
-    }
-
-    const origin = insideOrigin(page.region);
-    const minX = origin.x - INSIDE_PAD;
-    const minY = origin.y - INSIDE_PAD;
-    return { minX, minY, maxX: minX + INSIDE_SIDE, maxY: minY + INSIDE_SIDE };
-  };
-
-  // A table or an enum placed with its tool, its top-left corner where it was clicked: one brick,
-  // its name being written (docs/specs/database-editor.md, items 1 and 15)
-  const placeTable = (
-    at: { x: number; y: number },
-    enumeration: boolean | 'sequence' | 'routine',
-  ): void => {
-    const view = shell.get().tool === 'view';
-    setTool('select');
-
-    // A view (docs/specs/database-schemas-views.md, item 15)
-    if (view) {
-      databaseUi.placeView(at);
-      return;
-    }
-
-    databaseUi.place(at, enumeration);
-  };
-
-  // Every table in layers by its relations, left to right, a group's inside it, one step
-  // (docs/specs/database-editor.md, item 22); the relations' ends follow their tables
-  const arrangeTables = (): void => {
-    const changes = databaseUi.arranged(arrangedTables);
-
-    if (changes.length === 0) {
-      return;
-    }
-
-    try {
-      history.apply(changes);
-    } catch {
-      return;
-    }
-
-    fitAll();
-  };
-
-  // A Database page's command of the ribbon's tabs on the selection (docs/specs/database-editor.md,
-  // item 19), each one step
-  const database = (command: DatabaseCommand): void => {
-    const selected = databaseUi.selection();
-
-    if (command === 'addRow') {
-      const table =
-        selected.kind === 'columns'
-          ? selected.table
-          : selected.kind === 'tables' && selected.keys.length === 1
-            ? selected.keys[0]
-            : undefined;
-
-      if (table !== undefined) {
-        databaseUi.addColumn(table, selected.kind === 'columns' ? selected.ids.at(-1) : undefined);
-      }
-    } else if (command.startsWith('flag:')) {
-      const flag = command.slice(5);
-
-      if (flag === 'pk' || flag === 'notNull' || flag === 'unique') {
-        databaseUi.toggleFlags(flag);
-      }
-    } else if (command === 'moveUp' || command === 'moveDown') {
-      databaseUi.moveSelected(command === 'moveUp' ? -1 : 1);
-    } else if (command.startsWith('color:')) {
-      const color = Number(command.slice(6));
-
-      for (const key of selection.selected) {
-        databaseUi.setColor(key, color);
-      }
-    } else if (command.startsWith('icon:')) {
-      const icon = command.slice(5);
-      const keys =
-        selected.kind === 'columns'
-          ? [selected.table]
-          : selected.kind === 'tables'
-            ? selected.keys
-            : [];
-
-      for (const key of keys) {
-        const table = databaseUi.editing.table(key);
-
-        if (table && table.icon !== icon) {
-          databaseUi.setTable(key, { ...table, icon: icon === 'table' ? null : icon });
-        }
-      }
-    } else if (command === 'ungroup') {
-      if (selected.kind === 'group') {
-        databaseUi.deleteSelection();
-      }
-    }
-
-    refreshInspector();
-  };
-
-  // The tables selected gathered in a group, its name being written (item 16)
-  // The side panel's view of the groups, made once (its functions read the page as it is)
-  const databaseGroups = databaseUi.groupActions();
-
-  const groupTables = (): void => {
-    databaseUi.group();
-  };
-
   // A line drawn with the Pencil: its strokes created, one step of the history, the Pencil left
   // on for the next line (docs/specs/pencil.md)
   const draw = (): void => {
@@ -2405,25 +1900,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return;
     }
 
-    // A relation: from the many side's row to the one side's, its heads its cardinality
-    const rowOf = (key: string | null): BrickFields | undefined => {
-      const fields = key === null ? undefined : editor.fieldsOf(key);
-      return fields?.role === ROLE_COLUMN ? fields : undefined;
-    };
-    const arrow =
-      shell.get().tool === 'relation'
-        ? {
-            ...made,
-            ...relationEnds(made.start, made.end, rowOf(made.start.brick), rowOf(made.end.brick)),
-            role: ROLE_RELATION,
-            startHead: HEAD_ONE_OR_MANY,
-            endHead: HEAD_ONE,
-          }
-        : made;
     const ref = `a:${nextRef()}`;
 
     try {
-      history.apply([{ op: 'create', kind: 'arrow', ref, arrow }]);
+      history.apply([{ op: 'create', kind: 'arrow', ref, arrow: made }]);
     } catch {
       // Out of the board's extent: nothing created
       return;
@@ -2432,46 +1912,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     setTool('select');
     selection.selectOnly([ref]);
   };
-
-  // Relations (docs/specs/database-editor.md, item 17): made by dragging from a row's handles,
-  // or with the Relation tool by two clicks; the handles drawn by the overlay
-  const relationLinks = new RelationLinks(
-    {
-      database: () => editor.arrows.database,
-      brickAt: (x, y) => renderer.bricksNear(x, y, 0, undefined)?.key,
-      fieldsOf: (key) => editor.fieldsOf(key),
-      apply: (changes) => {
-        try {
-          history.apply(changes);
-          return true;
-        } catch {
-          // Out of the board's extent: nothing made
-          return false;
-        }
-      },
-      tableEdit: (key, table) => ({
-        op: 'update',
-        id: editId(key),
-        fields: { text: writeTable(table) },
-      }),
-      nextRef,
-      selectedColumns: (key) => {
-        const now = databaseUi.selection();
-        return now.kind === 'columns' && editor.keysOf(now.table).includes(key) ? now.ids : [];
-      },
-      made: (key) => {
-        setTool('select');
-        selection.selectOnly([key]);
-      },
-      onChange: () => {
-        // The arrow tool's own call for a frame
-        arrowCreation.onChange();
-      },
-    },
-    editor.arrows,
-    arrowCreation,
-  );
-  renderer.rowHandles = relationLinks.handles;
 
   // A quick connect (docs/specs/quick-connect.md): the copy of a brick at a place and the arrow
   // to it created in one batch, the copy selected alone and its text opened, all one step with
@@ -2660,7 +2100,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   const addCard = (id: number, point?: Point): void => {
     const shown = notebook.pages.find((candidate) => candidate.id === id);
 
-    if (!shown || shown.region <= 0 || shown.id === page.id || shown.kind === 'note') {
+    if (!shown || shown.region <= 0 || shown.id === page.id) {
       return;
     }
 
@@ -3154,11 +2594,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const text = copy();
 
     if (text !== undefined) {
-      if (page.diagram === 'database') {
-        databaseUi.deleteSelection();
-      } else {
-        selection.deleteSelected();
-      }
+      selection.deleteSelected();
     }
 
     return text;
@@ -3186,9 +2622,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         )
       : undefined;
     const changes: (EditChange & { op: 'create' })[] = made
-      ? databaseUi.renamedCopies(
-          freshGroups<EditChange & { op: 'create' }>([...made.bricks, ...made.arrows]),
-        )
+      ? freshGroups<EditChange & { op: 'create' }>([...made.bricks, ...made.arrows])
       : [pastedText(text, at, nextRef, renderer.measure)].flatMap((one) => (one ? [one] : []));
 
     if (changes.length === 0) {
@@ -3201,7 +2635,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
       try {
         history.apply(landed);
-        modelViews.applied(landed);
       } catch {
         // Refused: nothing pasted
         return false;
@@ -3408,106 +2841,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   const key = (pressed: KeyInput): boolean => {
-    // A relation being drawn dropped
-    if (pressed.key === 'Escape' && relationLinks.busy) {
-      relationLinks.cancel();
-      return true;
-    }
-
     const tool = shell.get().tool;
     const letter = pressed.key.toLowerCase();
-
-    // A Database page's focus, path and detail levels (docs/specs/database-detail-levels.md):
-    // Escape ends a focus before anything else; F focuses on the tables selected (the path
-    // between two); Alt+1, 2, 3 set Full, Keys, Header on those selected, or on the page's
-    if (page.diagram === 'database' && !selection.busy && selection.editing === undefined) {
-      if (pressed.key === 'Escape' && databaseFocus.end()) {
-        return true;
-      }
-
-      if (
-        tool === 'select' &&
-        !pressed.ctrl &&
-        pressed.alt !== true &&
-        !pressed.shift &&
-        (letter === 'f' || pressed.code === 'KeyF') &&
-        databaseFocus.press()
-      ) {
-        return true;
-      }
-
-      const level = pressed.alt === true && !pressed.ctrl ? ALT_LEVELS[pressed.code] : undefined;
-
-      if (level !== undefined) {
-        setDetail(level);
-        return true;
-      }
-    }
-
-    // A Database page's keys on its tables and columns (docs/specs/database-editor.md, item 13):
-    // Enter, F2, Delete, Alt+↑ ↓, K N U, Tab, the arrows, a letter writing a name; the board's own
-    // keys (a tool's letter, G, I) keep their meaning
-    if (
-      page.diagram === 'database' &&
-      databaseUi.key(
-        pressed,
-        (typed) =>
-          (typed in DATABASE_KEYS ? DATABASE_KEYS[typed] : TOOL_KEYS[typed]) !== undefined ||
-          typed === 'g' ||
-          typed === 'i' ||
-          typed === 'f' ||
-          // M, the table picker, on a view of a model
-          (typed === 'm' && modelViews.current !== undefined && modelViews.current.id !== page.id),
-      )
-    ) {
-      return true;
-    }
-
-    // G groups the tables selected
-    const databaseCommand =
-      page.diagram === 'database' &&
-      tool === 'select' &&
-      !pressed.ctrl &&
-      !pressed.shift &&
-      !pressed.alt &&
-      selection.editing === undefined &&
-      !selection.busy &&
-      [...selection.selected].length > 0
-        ? DATABASE_SELECTION_KEYS[letter]
-        : undefined;
-
-    // Shift+A arranges every table of a Database page
-    if (
-      page.diagram === 'database' &&
-      pressed.shift &&
-      !pressed.ctrl &&
-      !pressed.alt &&
-      (letter === 'a' || pressed.code === 'KeyA') &&
-      selection.editing === undefined
-    ) {
-      arrangeTables();
-      return true;
-    }
-
-    if (databaseCommand === 'group') {
-      groupTables();
-      return true;
-    }
-
-    // M opens the table picker on a view (docs/specs/database-model-pages.md, item 8)
-    if (
-      page.diagram === 'database' &&
-      !pressed.shift &&
-      !pressed.ctrl &&
-      !pressed.alt &&
-      (letter === 'm' || pressed.code === 'KeyM') &&
-      selection.editing === undefined &&
-      modelViews.current !== undefined &&
-      modelViews.current.id !== page.id
-    ) {
-      shell.set({ picker: true });
-      return true;
-    }
 
     if (pressed.ctrl) {
       if (letter === 'd' && !pressed.shift) {
@@ -3639,8 +2974,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return true;
     }
 
-    const keys = page.diagram === 'database' && letter in DATABASE_KEYS ? DATABASE_KEYS : TOOL_KEYS;
-    const chosen = pressed.shift ? undefined : keys[letter];
+    const chosen = pressed.shift ? undefined : TOOL_KEYS[letter];
 
     if (chosen && !creation.busy && !arrowCreation.busy && !selection.busy && !pencil.busy) {
       // R, O and D choose the Shapes tool's shape too (docs/specs/whiteboard-shell.md, §3)
@@ -3689,25 +3023,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     moved();
   };
 
-  // A brick of the page just opened selected and framed once its chunk is read (a model's page
-  // opened on a table, docs/specs/database-model-pages.md), given up after a few seconds
-  const showBrickWhenLoaded = (id: number, tries = 0): void => {
-    const key = editor.keyOfId(id);
-
-    if (editor.fieldsOf(key) !== undefined) {
-      setTool('select');
-      selection.selectOnly([key]);
-      zoomToSelection();
-      return;
-    }
-
-    if (tries < 120) {
-      requestAnimationFrame(() => {
-        showBrickWhenLoaded(id, tries + 1);
-      });
-    }
-  };
-
   const zoomToSelection = (): void => {
     let frame: { minX: number; minY: number; maxX: number; maxY: number } | undefined;
 
@@ -3741,44 +3056,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       scale: Math.min(Math.max(fitted.scale, limitsOf().minScale), limitsOf().maxScale),
     });
     moved();
-  };
-
-  // The view brought to boxes when some are out of it: fitted to them all, never zooming in (a
-  // focus's tables, docs/specs/database-detail-levels.md, item 9)
-  const revealBoxes = (
-    boxes: readonly { x: number; y: number; width: number; height: number }[],
-  ): void => {
-    const frame = {
-      minX: Math.min(...boxes.map((box) => box.x)),
-      minY: Math.min(...boxes.map((box) => box.y)),
-      maxX: Math.max(...boxes.map((box) => box.x + box.width)),
-      maxY: Math.max(...boxes.map((box) => box.y + box.height)),
-    };
-    const topLeft = boardToScreen(view, renderer.viewport, { x: frame.minX, y: frame.minY });
-    const bottomRight = boardToScreen(view, renderer.viewport, { x: frame.maxX, y: frame.maxY });
-    const { width, height } = renderer.viewport;
-
-    if (topLeft.x >= 0 && topLeft.y >= 0 && bottomRight.x <= width && bottomRight.y <= height) {
-      return;
-    }
-
-    const fitted = fitRect(frame, renderer.viewport, SELECTION_MARGIN_PX, view.scale);
-    setView({
-      ...fitted,
-      scale: Math.min(Math.max(fitted.scale, limitsOf().minScale), view.scale),
-    });
-    moved();
-  };
-
-  // The detail level set on the tables and enums selected, or every one of the page when none is
-  // (docs/specs/database-detail-levels.md, item 5): one step
-  const setDetail = (level: Detail): void => {
-    const keys = [...selection.selected].filter((key) => {
-      const role = editor.fieldsOf(key)?.role;
-      return role === ROLE_TABLE || role === ROLE_ENUM;
-    });
-    databaseUi.setDetail(keys.length > 0 ? keys : undefined, level);
-    refreshInspector();
   };
 
   const setUiHidden = (hidden: boolean): void => {
@@ -3815,15 +3092,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     zoom: zoomed,
     leftPans: () => shell.get().tool === 'hand',
     press: (point, shift, ink) => {
-      // A relation drawn from a row's handle, or with the Relation tool
-      if (relationLinks.press(input(point, shift), shell.get().tool)) {
-        return;
-      }
-
       if (shell.get().tool === 'pencil') {
         pencil.press(inkOf(ink ?? { ...point, pressure: undefined, time: performance.now() }));
-      } else if (placesTables(shell.get().tool)) {
-        // Placed where the press ends (release)
       } else if (drawsBricks(shell.get().tool)) {
         const drawing = shell.get().tool;
         creation.press(
@@ -3842,23 +3112,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           return;
         }
 
-        // A Database page's "+" and rows first (docs/specs/database-editor.md, items 8 and 14)
-        const at = input(point, shift);
-
-        if (databaseUi.press({ board: at.board, screen: point, shift })) {
-          return;
-        }
-
-        databaseUi.snapshot();
-        selection.press(at);
+        selection.press(input(point, shift));
       }
     },
     move: (point, shift, alt, trail) => {
       pointer = { point, shift };
-
-      if (relationLinks.move(input(point, shift), shell.get().tool)) {
-        return;
-      }
 
       if (shell.get().tool === 'pencil') {
         if (pencil.busy) {
@@ -3866,60 +3124,25 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
             (trail ?? [{ ...point, pressure: undefined, time: performance.now() }]).map(inkOf),
           );
         }
-      } else if (placesTables(shell.get().tool)) {
-        // Nothing drawn while it moves: a table is placed whole
       } else if (drawsBricks(shell.get().tool)) {
         creation.move(input(point, shift));
       } else if (drawsArrows(shell.get().tool)) {
         arrowCreation.move(input(point, shift));
       } else {
         const at = input(point, shift, alt);
-
-        // A row dragged within its table (docs/specs/database-editor.md, item 14)
-        if (databaseUi.move({ board: at.board, screen: point, shift }, selection.busy)) {
-          return;
-        }
-
         refusing(() => {
           selection.move(at);
         });
       }
     },
     release: (point, shift) => {
-      if (relationLinks.release(input(point, shift))) {
-        return;
-      }
-
       if (shell.get().tool === 'pencil') {
         draw();
-      } else if (placesTables(shell.get().tool)) {
-        const placing = shell.get().tool;
-        placeTable(
-          input(point, shift).board,
-          placing === 'sequence' || placing === 'routine' ? placing : placing === 'enum',
-        );
       } else if (drawsBricks(shell.get().tool)) {
         create(input(point, shift));
       } else if (drawsArrows(shell.get().tool)) {
         createArrow(input(point, shift));
       } else {
-        // A Database page's drag dropped: its groups fitted to their tables, in the drag's step
-        const moving = selection.moving;
-
-        if (moving) {
-          const fitted = databaseUi.dropped();
-
-          if (fitted.length > 0) {
-            refusing(() => {
-              history.apply(fitted);
-            });
-          }
-        }
-
-        if (databaseUi.release(moving)) {
-          return;
-        }
-
         refusing(() => {
           selection.release(input(point, shift));
         });
@@ -3935,27 +3158,18 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return;
       }
 
-      // A table's header opens its name, a row its column (docs/specs/database-editor.md, item 11)
-      const at = input(point, false);
-
-      if (databaseUi.doubleClick({ board: at.board, screen: point, shift: false })) {
-        return;
-      }
-
-      selection.doubleClick(at);
+      selection.doubleClick(input(point, false));
     },
     leave: () => {
       pointer = undefined;
       selection.leave();
-      databaseUi.leave();
-      relationLinks.leave();
 
       if (!arrowCreation.busy) {
         arrowCreation.cancel();
       }
     },
     key,
-    cursor: () => relationLinks.cursor ?? cursorOf(shell.get().tool, selection.cursor),
+    cursor: () => cursorOf(shell.get().tool, selection.cursor),
     copy,
     cut,
     paste,
@@ -4026,66 +3240,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
     edit,
     duplicate,
-    groupTables,
-    database,
-    arrangeTables,
-    databaseEditing: () => (page.diagram === 'database' ? databaseUi.editing : undefined),
-    databaseGroups: () => (page.diagram === 'database' ? databaseGroups : undefined),
-    databaseFocus: () => (page.diagram === 'database' ? databaseFocus : undefined),
-    detailOf: (keys) => databaseUi.detailOf(keys),
-    setDetail: (keys, level) => {
-      databaseUi.setDetail(keys, level);
-      refreshInspector();
-    },
-    model: modelViews.commands(() => {
-      databaseUi.deleteSelection(true);
-    }),
-    setProblems: (problems) => {
-      if (problems.length === 0) {
-        renderer.setMarks(undefined);
-        return;
-      }
-
-      // Each brick and arrow with its worst severity
-      const marked = { bricks: new Map<number, number>(), arrows: new Map<number, number>() };
-
-      // A model's problems on its other pages are not this page's (database-model-pages.md)
-      for (const problem of problems.filter((one) => one.page === undefined)) {
-        // A hint is advice, listed and never drawn (docs/specs/database-design-checks.md, item 2)
-        if (problem.severity === 'hint') {
-          continue;
-        }
-
-        const severity = problem.severity === 'error' ? MARK_ERROR : MARK_WARNING;
-
-        for (const [ids, into] of [
-          [problem.bricks, marked.bricks],
-          [problem.arrows, marked.arrows],
-        ] as const) {
-          for (const id of ids) {
-            into.set(id, Math.max(into.get(id) ?? 0, severity));
-          }
-        }
-      }
-
-      renderer.setMarks(marked);
-    },
     showBlock: (key) => {
       if (editor.fieldsOf(key)) {
         setTool('select');
         selection.selectOnly([key]);
-        zoomToSelection();
-      }
-    },
-    showProblem: (bricks, arrows) => {
-      const keys = [
-        ...bricks.map((id) => editor.keyOfId(id)),
-        ...arrows.map((id) => arrowKeyOf(id)),
-      ].filter((key) => editor.fieldsOf(key) !== undefined || editor.arrowOf(key) !== undefined);
-
-      if (keys.length > 0) {
-        setTool('select');
-        selection.selectOnly(keys);
         zoomToSelection();
       }
     },
@@ -4101,11 +3259,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     openContextMenu: tools.openMenu,
     closeContextMenu: tools.closeMenu,
     removeSelected: () => {
-      if (page.diagram === 'database') {
-        databaseUi.deleteSelection();
-      } else {
-        selection.deleteSelected();
-      }
+      selection.deleteSelected();
     },
     undo: () => {
       revert('undo');
@@ -4122,21 +3276,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     originalProportions,
     openLibrary,
     closeLibrary,
-    // A note shows a whiteboard as its card's thumbnail (docs/specs/notes.md, item 4), baked for
-    // every whiteboard page, shown by a portal or not (docs/specs/page-thumbs.md)
-    pageThumb: (region: number): string | undefined => {
-      const thumb = renderer.description.pageThumbs.find((entry) => entry.region === region);
-
-      return thumb ? thumbUrl(renderer.description.version, region, thumb.rev) : undefined;
-    },
     placeIcon,
     replaceIcon,
     portalAction,
     notebook: notebookActions,
     focus: focusBoard,
     stop: () => {
-      nameField.destroy();
-      modelViews.stop();
       keepPageView();
       window.removeEventListener('popstate', onPop);
       detach();
