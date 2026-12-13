@@ -1,14 +1,17 @@
 // The interface's shell as a person meets it (criteria 8 to 12 of docs/specs/interface-shell.md,
-// its layout since docs/specs/notebook.md),
-// with the real mouse and keyboard, on the board of E2E_SQUARES bricks:
-// - the title bar, the ribbon, the notebook's lists, the page's title and the zoom at the
-//   design's places, sizes and colours (docs/specs/notebook.md, C1-Calm), the board filling the
-//   page, its dots drawn;
+// its layout since docs/specs/whiteboard-shell.md), with the real mouse and keyboard, on the
+// board of E2E_SQUARES bricks:
+// - the page tree, the top bar, the dock, the inspector, the page's title and the zoom at the
+//   design's places (whiteboard-shell.md, items 1 to 3 and 7), the board filling the rest, its
+//   dots drawn;
 // - a brick drawn with Rectangle by a click and by a drag, its text typed straight after the
 //   release, kept after a reload and shown on a second page within 3 s;
-// - the project and the page renamed, seen after a reload and by a second page;
-// - the saving's state while the API cannot be reached, then once it can;
-// - an empty page's hint and first brick.
+// - the project (from its menu) and the page renamed, seen after a reload and by a second page;
+// - the saving's state, at the tree's foot, while the API cannot be reached, then once it can;
+// - an empty page's hint and first brick;
+// - Ctrl+K finds a page and a command and runs them; Ctrl+I shows and hides the inspector,
+//   remembered; the tree's + makes a whiteboard, its title being typed (whiteboard-shell.md,
+//   acceptance criteria 7 and 8, items 2 and 5).
 // Each test works left of the board, where it is empty, and deletes the bricks it made.
 import { BOARD_BACKGROUND } from '@applied/contracts/chunk';
 import { DEFAULT_PAGE_TITLE, DEFAULT_TITLE } from '@applied/contracts/title';
@@ -34,11 +37,11 @@ import {
   type Hooks,
 } from '../support/test-bricks.js';
 import { readStats } from '../support/stats.js';
-import { expectTool } from '../support/ribbon.js';
+import { dockTool } from '../support/commands.js';
+import { folderRows, pageRows, tree } from '../support/tree.js';
 
-// The design's values (apps/web/src/ui/tokens.css, board-grid.ts)
-const SURFACE = 'rgb(255, 255, 255)';
-const ACCENT_SOFT = 'rgb(232, 239, 254)';
+// The design's values (board-grid.ts; whiteboard-shell.md, item 1: the tree 240 px wide, the top
+// bar 44 px high, the inspector 280 px wide; item 7: the zoom at the board's top right)
 const DOT = 0xd5d9df;
 const GRID_STEP = 20;
 
@@ -48,8 +51,15 @@ const CLICK_HEIGHT = 72;
 
 // How soon a second page shows a change, in ms
 const OTHER_PAGE_MS = 3_000;
+const TREE_WIDTH = 240;
+const TOP_BAR_HEIGHT = 44;
+const INSPECTOR_WIDTH = 280;
+// How far from the board's top right corner the zoom's pill may sit, in px
+const ZOOM_CORNER_PX = 40;
 
-const savedState = (page: Page) => page.locator('.save-state');
+const savedState = (page: Page) => tree(page).locator('.page-tree-save');
+const inspectorPanel = (page: Page) => page.getByRole('complementary', { name: 'Inspector' });
+const palette = (page: Page) => page.getByRole('dialog', { name: 'Command palette' });
 
 // The bricks whose text is one of these, by text
 async function bricksTexted(
@@ -92,7 +102,7 @@ async function putTitle(title: string): Promise<void> {
   expect(response.status).toBe(200);
 }
 
-test('shows the title bar, the ribbon, the lists and the zoom where the design puts them, over the dots', async ({
+test('shows the tree, the top bar, the dock, the inspector and the zoom where the design puts them, over the dots', async ({
   page,
 }) => {
   const corner = await emptyCorner();
@@ -104,68 +114,72 @@ test('shows the title bar, the ribbon, the lists and the zoom where the design p
   const screen = await viewAt(page, dot.x, dot.y, { texts: false });
   const size = screen.size;
 
-  // The board fills the page, right of the lists and under the ribbon, to the window's edges
+  // The board fills the window right of the tree, under the top bar, left of the inspector, to
+  // the window's bottom
   const window = page.viewportSize() ?? { width: 0, height: 0 };
   expect(await page.locator('canvas').boundingBox()).toEqual(size);
-  expect(size.x + size.width).toBe(window.width);
+  expect(size.x).toBe(TREE_WIDTH);
+  expect(size.y).toBe(TOP_BAR_HEIGHT);
+  expect(size.x + size.width).toBe(window.width - INSPECTOR_WIDTH);
   expect(size.y + size.height).toBe(window.height);
-  expect(size.x).toBeGreaterThan(0);
-  expect(size.y).toBeGreaterThan(0);
   // On a whole device pixel at 125, 150 and 175 % too: the canvas drawn without resampling
   expect([size.x % 4, size.y % 4]).toEqual([0, 0]);
 
-  // The title bar at the top, the project's name and the saving's state in it
-  expect(await page.locator('.title-bar').boundingBox()).toMatchObject({ x: 0, y: 0, height: 40 });
-  await expect(page.locator('.title-bar-name')).toHaveText(DEFAULT_TITLE);
-  await expect(savedState(page)).toHaveText('Saved');
-
-  // The ribbon: Home shown, one white line, its 32 px buttons, Select pressed
-  await expect(page.getByRole('tab', { name: 'Home' })).toHaveAttribute('aria-selected', 'true');
-  const line = page.getByRole('tabpanel', { name: 'Home' });
-  expect(await line.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(SURFACE);
-  const selection = page.getByRole('button', { name: 'Select (V)' });
-  await expect(selection).toHaveAttribute('aria-pressed', 'true');
-  expect(await selection.boundingBox()).toMatchObject({ width: 32, height: 32 });
-  expect(await selection.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(
-    ACCENT_SOFT,
+  // The tree at the left, the project's name at its top, the saving's state at its foot; the
+  // top bar over the board, the page's path in it; the inspector at the right, showing the page
+  expect(await tree(page).boundingBox()).toMatchObject({ x: 0, y: 0, width: TREE_WIDTH });
+  await expect(tree(page).getByRole('button', { name: `Project ${DEFAULT_TITLE}` })).toHaveText(
+    /My notebook/,
   );
-  await expect(page.getByRole('button', { name: 'Ellipse (O)' })).not.toHaveAttribute(
-    'aria-disabled',
+  await expect(savedState(page)).toHaveText('Saved');
+  expect(await page.locator('.top-bar').boundingBox()).toMatchObject({
+    x: TREE_WIDTH,
+    y: 0,
+    height: TOP_BAR_HEIGHT,
+  });
+  await expect(page.getByRole('navigation', { name: 'Path' })).toHaveText(
+    `Notes/${DEFAULT_PAGE_TITLE}`,
+  );
+  expect(await inspectorPanel(page).boundingBox()).toMatchObject({
+    x: window.width - INSPECTOR_WIDTH,
+    width: INSPECTOR_WIDTH,
+  });
+  await expect(page.getByRole('button', { name: 'Inspector (Ctrl+I)' })).toHaveAttribute(
+    'aria-pressed',
     'true',
   );
-  // The fixed bar, left of the tab's line, never wrapped, at the same place on every tab
-  // (ribbon-unified.md, item 1)
-  const fixed = page.getByRole('toolbar', { name: 'Always there' });
-  const tools = await fixed.boundingBox();
-  const lineBox = await line.boundingBox();
-  expect((tools?.x ?? 0) + (tools?.width ?? 0)).toBeLessThan(lineBox?.x ?? 0);
-  expect(tools?.height).toBe(44);
-  const undo = await fixed.getByRole('button', { name: 'Undo (Ctrl+Z)' }).boundingBox();
-  await page.getByRole('tab', { name: 'View' }).click();
-  expect(await fixed.getByRole('button', { name: 'Undo (Ctrl+Z)' }).boundingBox()).toEqual(undo);
-  await page.getByRole('tab', { name: 'Home' }).click();
 
-  // The lists hidden and shown again from the fixed bar's button
-  const lists = page.getByRole('button', { name: 'Hide the lists (Ctrl+Shift+H)' });
-  await expect(lists).toHaveAttribute('aria-pressed', 'true');
-  await lists.click();
-  await expect(page.getByRole('list', { name: 'Sections' })).toBeHidden();
-  await page.getByRole('button', { name: 'Show the lists (Ctrl+Shift+H)' }).click();
+  // No ribbon, no tab (acceptance criterion 1); the dock's four blocks, Select pressed
+  await expect(page.getByRole('tab')).toHaveCount(0);
+  for (const name of ['Insert', 'Move and draw', "The page's tools", 'Note']) {
+    await expect(page.getByRole('toolbar', { name, exact: true })).toBeVisible();
+  }
+  await expect(dockTool(page, 'Select (V)')).toHaveAttribute('aria-pressed', 'true');
+  await expect(dockTool(page, 'Shapes (R, O, D)')).toHaveAttribute('aria-pressed', 'false');
 
-  // The lists: the one section and its one page, current; the page's title over the board
-  await expect(page.getByRole('list', { name: 'Sections' }).getByRole('listitem')).toHaveText([
-    'Notes',
-  ]);
-  const pages = page.getByRole('list', { name: 'Pages' }).getByRole('listitem');
-  await expect(pages).toHaveText([DEFAULT_PAGE_TITLE]);
-  await expect(pages).toHaveAttribute('aria-current', 'page');
+  // The tree hidden and shown again from the top bar's button
+  const hide = page.getByRole('button', { name: 'Hide the tree (Ctrl+Shift+\\)' });
+  await expect(hide).toHaveAttribute('aria-pressed', 'true');
+  await hide.click();
+  await expect(tree(page)).toBeHidden();
+  await expect(hide).toHaveAttribute('aria-pressed', 'false');
+  await hide.click();
+  await expect(tree(page)).toBeVisible();
+
+  // The tree: the one folder and its one page, current; the page's title over the board
+  await expect(folderRows(page)).toHaveText(['Notes']);
+  await expect(pageRows(page)).toHaveText([DEFAULT_PAGE_TITLE]);
+  await expect(pageRows(page)).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(DEFAULT_PAGE_TITLE);
 
-  // The zoom menu's pill 16 px from the page's right, 20 px from its bottom (zoom-menu.md)
+  // The zoom's pill at the board's top right (whiteboard-shell.md, item 7)
   const pill = page.getByRole('button', { name: 'Zoom 100%, menu' });
   const zoom = await pill.boundingBox();
-  expect((zoom?.x ?? 0) + (zoom?.width ?? 0)).toBeCloseTo(size.x + size.width - 16, 0);
-  expect((zoom?.y ?? 0) + (zoom?.height ?? 0)).toBeCloseTo(size.y + size.height - 20, 0);
+  const right = (zoom?.x ?? 0) + (zoom?.width ?? 0);
+  expect(right).toBeLessThanOrEqual(size.x + size.width);
+  expect(right).toBeGreaterThan(size.x + size.width - ZOOM_CORNER_PX);
+  expect(zoom?.y ?? 0).toBeGreaterThanOrEqual(size.y);
+  expect(zoom?.y ?? 0).toBeLessThan(size.y + ZOOM_CORNER_PX);
   await expect(pill).toHaveText('100%');
 
   // At 100%, a dot on the grid's point, the board's background half a step away
@@ -195,11 +209,11 @@ test('draws a brick by a click and by a drag, its text typed at once, on every p
     // A click: a brick of 176 × 72 centred on it, selected, its text open at once
     const click = at(corner.x - 200, corner.y);
     await page.keyboard.press('r');
-    await expectTool(page, 'Rectangle (R)');
+    await expect(dockTool(page, 'Shapes (R, O, D)')).toHaveAttribute('aria-pressed', 'true');
     await page.mouse.click(click.x, click.y);
     await page.keyboard.type(texts[0] ?? '');
     await expect(page.locator('textarea.brick-text-field')).toHaveValue(texts[0] ?? '');
-    await expectTool(page, 'Select (V)');
+    await expect(dockTool(page, 'Select (V)')).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.press('Escape');
 
     // A drag, up and left: the rectangle dragged
@@ -270,27 +284,27 @@ test('renames the project and the page, both shown after a reload and by a secon
   const other = await context.newPage();
   await other.goto('/');
   const heading = (on: Page) => on.getByRole('heading', { level: 1 });
-  const projectName = (on: Page) => on.locator('.title-bar-name');
+  const projectName = (on: Page) => tree(on).locator('.page-tree-project-name');
   await expect(heading(other)).toHaveText(DEFAULT_PAGE_TITLE);
 
   try {
-    // The project, in the title bar
+    // The project, from its menu at the tree's top (whiteboard-shell.md, item 2)
     await projectName(page).click();
+    await page.getByRole('menuitem', { name: 'Rename project' }).click();
     const field = page.getByRole('textbox', { name: 'Project name' });
     await expect(field).toBeFocused();
     await page.keyboard.type(project);
     await page.keyboard.press('Enter');
     await expect(projectName(page)).toHaveText(project);
 
-    // The page, in its header: the list follows
+    // The page, in its header: the tree and the top bar's path follow
     await heading(page).getByRole('button').click();
     await expect(page.getByRole('textbox', { name: 'Page title' })).toBeFocused();
     await page.keyboard.type(title);
     await page.keyboard.press('Enter');
     await expect(heading(page)).toHaveText(title);
-    await expect(page.getByRole('list', { name: 'Pages' }).getByRole('listitem')).toHaveText([
-      title,
-    ]);
+    await expect(pageRows(page)).toHaveText([title]);
+    await expect(page.getByRole('navigation', { name: 'Path' })).toHaveText(`Notes/${title}`);
     await expect(page).toHaveTitle(`${title} – ${project}`);
 
     await expect(projectName(other)).toHaveText(project, { timeout: OTHER_PAGE_MS });
@@ -347,8 +361,8 @@ test.describe('an empty board', () => {
     await page.waitForFunction(() => (window as unknown as Hooks).__board !== undefined);
     const size = await boardFrame(page);
 
-    await expect(page.getByText(/The page is empty/)).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Rectangle (R)' })).toBeVisible();
+    await expect(page.getByText(/An empty whiteboard\. Draw with the tools below/)).toBeVisible();
+    await expect(dockTool(page, 'Shapes (R, O, D)')).toBeVisible();
     expect((await readStats(page)).scale).toBe(1);
 
     // The first brick, drawn by a click left of the hint
@@ -356,7 +370,7 @@ test.describe('an empty board', () => {
     await page.mouse.click(size.x + size.width / 4, size.y + size.height / 2);
     await page.keyboard.type('Première');
     await page.keyboard.press('Escape');
-    await expect(page.getByText(/The page is empty/)).toBeHidden();
+    await expect(page.getByText(/An empty whiteboard/)).toBeHidden();
     await savedChanges(page);
 
     const [row] = await query<{ count: number; text: string }>(
@@ -367,7 +381,121 @@ test.describe('an empty board', () => {
 
     await page.reload();
     await expect(page.locator('canvas')).toBeVisible();
-    await expect(page.getByText(/The page is empty/)).toBeHidden();
+    await expect(page.getByText(/An empty whiteboard/)).toBeHidden();
     await expect.poll(async () => (await readStats(page)).total).toBe(1);
+  });
+});
+
+test.describe('the shell', () => {
+  // The pages a test made, deleted through the API
+  const made: number[] = [];
+
+  test.afterEach(async () => {
+    for (const id of made.splice(0)) {
+      await fetch(`${E2E.apiUrl}/v1/pages/${String(id)}`, { method: 'DELETE' });
+    }
+  });
+
+  test('finds a page and a command with Ctrl+K, and Enter runs each', async ({ page }) => {
+    const gearbox = (await (
+      await fetch(`${E2E.apiUrl}/v1/pages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ section: 1, title: 'Gearbox' }),
+      })
+    ).json()) as { id: number };
+    made.push(gearbox.id);
+    await page.goto('/');
+    await page.locator('canvas').focus();
+
+    // A page, by its title: Enter opens it
+    await page.keyboard.press('Control+k');
+    const field = palette(page).getByRole('combobox');
+    await expect(field).toBeFocused();
+    await field.fill('gearb');
+    await expect(
+      palette(page)
+        .getByRole('group', { name: 'Pages' })
+        .getByRole('option', { name: /Gearbox/ }),
+    ).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(palette(page)).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`[?&]page=${String(gearbox.id)}`));
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Gearbox');
+
+    // A command, by its name: Enter runs it, the Hand then the tool in use
+    await page.keyboard.press('Control+k');
+    await field.fill('Hand');
+    await expect(
+      palette(page)
+        .getByRole('group', { name: 'Commands' })
+        .getByRole('option', { name: /^Hand/ })
+        .first(),
+    ).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(palette(page)).toHaveCount(0);
+    await expect(dockTool(page, 'Hand (H)')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('shows and hides the inspector with Ctrl+I, remembered after a reload', async ({ page }) => {
+    await page.goto('/');
+    const button = page.getByRole('button', { name: 'Inspector (Ctrl+I)' });
+    const canvas = page.locator('canvas');
+    await expect(inspectorPanel(page)).toBeVisible();
+    const narrow = (await canvas.boundingBox())?.width ?? 0;
+
+    // Hidden: the board takes its room
+    await canvas.focus();
+    await page.keyboard.press('Control+i');
+    await expect(inspectorPanel(page)).toHaveCount(0);
+    await expect(button).toHaveAttribute('aria-pressed', 'false');
+    await expect
+      .poll(async () => (await canvas.boundingBox())?.width)
+      .toBe(narrow + INSPECTOR_WIDTH);
+
+    // Still hidden after a reload, then shown again by the top bar's button
+    await page.reload();
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await expect(inspectorPanel(page)).toHaveCount(0);
+    await button.click();
+    await expect(inspectorPanel(page)).toBeVisible();
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test("makes a whiteboard from the tree's +, its title being typed", async ({ page }) => {
+    await page.goto('/');
+    await tree(page).getByRole('button', { name: 'New page', exact: true }).click();
+
+    // A whiteboard; the other kinds later (whiteboard-shell.md, items 2 and 10); a folder
+    const menu = page.getByRole('menu', { name: 'New page' });
+    await expect(menu.getByRole('menuitem')).toHaveText([
+      /Whiteboard/,
+      /Note page/,
+      /Database/,
+      /Folder/,
+    ]);
+    await expect(menu.getByRole('menuitem', { name: /Note page/ })).toBeDisabled();
+    await expect(menu.getByRole('menuitem', { name: /Database/ })).toBeDisabled();
+    await menu.getByRole('menuitem', { name: /Whiteboard/ }).click();
+
+    // Opened, its title being typed in its row, the empty board's hint shown
+    const field = tree(page).getByRole('textbox', { name: 'Page title' });
+    await expect(field).toBeFocused();
+    await expect(pageRows(page)).toHaveCount(2);
+    await expect(page.getByText(/An empty whiteboard/)).toBeVisible();
+    await page.keyboard.type('Sketches');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Sketches');
+    await expect(tree(page).locator('li[aria-current="page"]')).toHaveText('Sketches');
+
+    const id = Number(new URL(page.url()).searchParams.get('page'));
+    made.push(id);
+    const listed = (await (await fetch(`${E2E.apiUrl}/v1/board`)).json()) as {
+      notebook: { pages: { id: number; kind: string; title: string }[] };
+    };
+    expect(listed.notebook.pages.find((entry) => entry.id === id)).toMatchObject({
+      kind: 'whiteboard',
+      title: 'Sketches',
+    });
   });
 });

@@ -5,10 +5,10 @@
 // - a double click on the card opens the page (`?page=`); Back and Forward go between the two, a
 //   reload stays on it;
 // - Ctrl+Alt+F on a plain frame makes it the card, and one undo takes the page away again;
-// - the inspector's Move to new page, Ctrl+wheel into the card opens its page and out of it goes
-//   Back; its page dragged from the lists draws a second card, a rename names both, deleting
-//   the page leaves frames
-//   titled "Deleted page" and its undo gives them back.
+// - the inspector's Move to new page (the panel's Arrange, docs/specs/whiteboard-shell.md,
+//   item 5), Ctrl+wheel into the card opens its page and out of it goes Back; its page dragged
+//   from the tree draws a second card, a rename names both, deleting the page from its row's menu
+//   leaves frames titled "Deleted page" and its undo gives them back.
 // Each test works left of the board, where it is empty, and deletes what it made, pages included.
 import { BRICK_FILLS, INSIDE_ORIGIN, SHAPE_FRAME } from '@applied/contracts/brick';
 import { DELETED_PAGE_TITLE } from '@applied/contracts/title';
@@ -35,6 +35,7 @@ import {
   type Place,
   type Screen,
 } from '../support/test-bricks.js';
+import { rowMenu, treeName } from '../support/tree.js';
 
 // A card's test waits for its thumbnail's bake and goes through several pages: more than the
 // default 30 s under a full run, its cleanup included
@@ -317,8 +318,9 @@ test('opens a page by zooming into its card and goes Back by zooming out; two ca
     const screen = await viewAt(page, corner.x + 250, corner.y + 150);
     const title = onScreen(screen, corner.x + 12, corner.y - 16);
     await page.mouse.click(title.x, title.y);
-    // Arrange's Move to new page, on the selection's tab (ribbon-unified.md, item 10)
+    // Arrange's Move to new page, in the inspector (whiteboard-shell.md, item 5)
     await page
+      .getByRole('complementary', { name: 'Inspector' })
       .getByRole('group', { name: 'Arrange' })
       .getByRole('button', { name: /Move to new page/ })
       .click();
@@ -357,17 +359,14 @@ test('opens a page by zooming into its card and goes Back by zooming out; two ca
     await expect.poll(() => inRegion(page)).toBe(false);
     await expect(page).not.toHaveURL(new RegExp(`[?&]page=${String(shown?.id)}`));
 
-    // A second card of it, its page dragged from the lists onto the board (ribbon-unified.md,
-    // item 12), selected where it landed
+    // A second card of it, its page dragged from the tree onto the board (ribbon-unified.md,
+    // item 12), selected where it landed: the selection's bar shown
     const canvas = page.locator('canvas').first();
     const box = await canvas.boundingBox();
-    await page
-      .getByRole('list', { name: 'Pages' })
-      .getByRole('button', { name: frame.text, exact: true })
-      .dragTo(canvas, {
-        targetPosition: { x: (box?.width ?? 800) / 2, y: (box?.height ?? 600) / 2 },
-      });
-    await expect(page.getByRole('tab', { name: 'Frame' })).toHaveAttribute('aria-selected', 'true');
+    await treeName(page, frame.text).dragTo(canvas, {
+      targetPosition: { x: (box?.width ?? 800) / 2, y: (box?.height ?? 600) / 2 },
+    });
+    await expect(page.getByRole('toolbar', { name: 'Selection' })).toBeVisible();
     await savedChanges(page);
     await expect
       .poll(
@@ -385,8 +384,8 @@ test('opens a page by zooming into its card and goes Back by zooming out; two ca
     expect(response.status).toBe(200);
     expect((await savedOf([renamed])).length).toBe(2);
 
-    // The page deleted from its list: both cards become plain frames, given back by Ctrl+Z
-    await page.getByRole('button', { name: `More for page ${renamed}` }).click();
+    // The page deleted from its row's menu: both cards become plain frames, given back by Ctrl+Z
+    await rowMenu(page, 'page', renamed);
     await page.getByRole('menuitem', { name: 'Delete page' }).click();
     await expect.poll(async () => (await savedOf([DELETED_PAGE_TITLE])).length).toBe(2);
     expect((await savedOf([DELETED_PAGE_TITLE])).every((row) => row.inside === 0)).toBe(true);

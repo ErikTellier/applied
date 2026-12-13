@@ -1,19 +1,19 @@
 // Notes as a person meets them (docs/specs/notes.md, use cases 1, 4, 6 and 7), with the real
-// mouse and keyboard:
-// - Add page's ▾ makes a note: its text in place of the board, the text's tools in place of the
-//   board's, no Draw tab; what is typed is saved, kept after a reload;
-// - the ribbon's Insert › Table writes a table into the text;
+// mouse and keyboard. A new page is a whiteboard only (docs/specs/whiteboard-shell.md, item 10):
+// the notes are made through the API, as an agent makes one, and opened in the tree:
+// - a note opened: its text in place of the board, no dock and no inspector, the line saying its
+//   kind comes back with its own rework; what is typed is saved, kept after a reload;
 // - a save from another window first: the conflict's bar, and Take theirs shows the other text;
 // - a whiteboard's card in the note opens it, and Back returns to the note;
 // - a whiteboard no portal shows has its picture in its card (docs/specs/page-thumbs.md);
-// - the search finds a word of the note and opens it;
-// - the Pencil draws over the text, the stroke following its line as lines are added above it,
-//   saved with the text and drawn again after a reload; the Eraser deletes it, Undo gives it back
-//   (docs/specs/ribbon-unified.md, items 14 to 18).
-// Each test puts the notebook back as it found it: one section, one page.
+// - Ctrl+K finds a word of the note and opens it.
+// The note's own tools (its ribbon's Table, Pencil and Eraser) are gone with the ribbon until the
+// note's rework: their tests are skipped.
+// Each test puts the notebook back as it found it: one folder, one page.
 import { insideOrigin } from '@applied/contracts/brick';
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
+import { treeName } from '../support/tree.js';
 
 test.setTimeout(60_000);
 
@@ -50,13 +50,20 @@ async function noteOf(
   return (await response.json()) as { text: string; revision: number; ink: { anchor: number }[] };
 }
 
-// A note made from the lists, opened; its id
-async function addNote(page: Page): Promise<number> {
-  await page.getByRole('button', { name: 'Add a page of a kind' }).click();
-  await page.getByRole('menuitem', { name: 'Note' }).click();
+// A note made through the API (the tree makes whiteboards only), opened from the tree; its id
+async function addNote(page: Page, title = 'Course'): Promise<number> {
+  const made = (await (
+    await fetch(`${E2E.apiUrl}/v1/pages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ section: 1, title, kind: 'note' }),
+    })
+  ).json()) as { id: number };
+  await page.goto('/');
+  await treeName(page, title).click();
   await expect(page.getByTestId('note-page')).toBeVisible();
-  await expect(page).toHaveURL(/[?&]page=\d+/);
-  return Number(new URL(page.url()).searchParams.get('page'));
+  await expect(page).toHaveURL(new RegExp(`[?&]page=${String(made.id)}`));
+  return made.id;
 }
 
 const editor = (page: Page) => page.locator('.cm-content');
@@ -64,15 +71,16 @@ const editor = (page: Page) => page.locator('.cm-content');
 test.beforeEach(resetNotebook);
 test.afterEach(resetNotebook);
 
-test("writes a note, saved and kept, with the text's tools in Home", async ({ page }) => {
+test('writes a note, saved and kept, with the line saying its kind comes back later', async ({
+  page,
+}) => {
   await page.goto('/');
   const id = await addNote(page);
 
-  // The same three tabs and fixed bar as a whiteboard; Home holds the text's tools
-  await expect(page.getByRole('tab')).toHaveText(['File', 'Home', 'View']);
-  await expect(page.getByRole('toolbar', { name: 'Always there' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Heading 1 (Ctrl+Alt+1)' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Rectangle (R)' })).toHaveCount(0);
+  // No dock and no inspector on a note; the line of whiteboard-shell.md, item 10
+  await expect(page.getByText('This kind of page comes back with its own rework.')).toBeVisible();
+  await expect(page.getByRole('toolbar', { name: 'Move and draw' })).toHaveCount(0);
+  await expect(page.getByRole('complementary', { name: 'Inspector' })).toHaveCount(0);
 
   await editor(page).click();
   await page.keyboard.type('# First law');
@@ -81,15 +89,26 @@ test("writes a note, saved and kept, with the text's tools in Home", async ({ pa
   await expect(page.getByText('Saved', { exact: true })).toBeVisible();
   await expect.poll(async () => (await noteOf(id)).text).toBe('# First law\nEnergy is kept.');
 
-  // Home › Table: a table written at the caret
+  // After a reload: the same text
+  await page.reload();
+  await expect(editor(page)).toContainText('Energy is kept.');
+});
+
+test("writes a table with the note's tools", async ({ page }) => {
+  // The note's ribbon (Home › Table) is gone with the ribbon; its tools come back with the note's
+  // rework
+  test.skip(
+    true,
+    "The note's ribbon commands are gone until its rework: whiteboard-shell.md, item 10",
+  );
+  await page.goto('/');
+  const id = await addNote(page);
+  await expect(page.getByRole('button', { name: 'Heading 1 (Ctrl+Alt+1)' })).toBeVisible();
+  await editor(page).click();
+  await page.keyboard.type('Energy is kept.');
   await page.keyboard.press('Enter');
   await page.getByRole('button', { name: 'Table', exact: true }).click();
   await expect.poll(async () => (await noteOf(id)).text).toContain('|');
-
-  // After a reload: the same text, the same tools
-  await page.reload();
-  await expect(editor(page)).toContainText('Energy is kept.');
-  await expect(page.getByRole('button', { name: 'Heading 1 (Ctrl+Alt+1)' })).toBeVisible();
 });
 
 test("shows another window's save, and takes it", async ({ page }) => {
@@ -134,7 +153,7 @@ test('opens a whiteboard from its card in a note, and comes Back to the note', a
   await expect(card).toBeVisible();
   await card.click();
   await expect(page.getByTestId('note-page')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Rectangle (R)' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Shapes (R, O, D)' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Back (Alt+Left)' }).click();
   await expect(page.getByTestId('note-page')).toBeVisible();
@@ -231,11 +250,15 @@ test('finds a word of a note and opens it', async ({ page }) => {
     body: JSON.stringify({ text: 'Parts\n- TIG weld, 2 mm, soudé', revision }),
   });
 
-  // From the first page: the search finds the line, accents aside, and opens the note
+  // From the first page: Ctrl+K finds the line, accents aside, and opens the note
   await page.goto('/');
-  await page.getByRole('button', { name: 'Search (Ctrl+F)' }).click();
-  await page.getByRole('combobox', { name: 'Search' }).fill('soude');
-  const result = page.getByRole('option', { name: /TIG weld, 2 mm, soudé/ });
+  await page.locator('canvas').focus();
+  await page.keyboard.press('Control+k');
+  const palette = page.getByRole('dialog', { name: 'Command palette' });
+  await palette.getByRole('combobox').fill('soude');
+  const result = palette
+    .getByRole('group', { name: 'On other pages' })
+    .getByRole('option', { name: /TIG weld, 2 mm, soudé/ });
   await expect(result).toBeVisible();
   await result.click();
   await expect(page).toHaveURL(new RegExp(`[?&]page=${String(id)}`));
@@ -245,6 +268,12 @@ test('finds a word of a note and opens it', async ({ page }) => {
 test("draws over a note's text, the stroke following its line, erased and given back", async ({
   page,
 }) => {
+  // The Pencil and the Eraser were the note's ribbon's: gone until its rework (the Eraser for
+  // good on a whiteboard, whiteboard-shell.md, items 3 and 10)
+  test.skip(
+    true,
+    "The note's Pencil and Eraser are gone with the ribbon until its rework: whiteboard-shell.md, item 10",
+  );
   await page.goto('/');
   const id = await addNote(page);
   await editor(page).click();
