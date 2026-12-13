@@ -1,6 +1,7 @@
 # Whiteboard shell: one page tree, a dock of blocks, a selection bar and an inspector
 
-- **Status:** Proposed (2026-12-13), waiting for approval. Design canvas "Applied interface",
+- **Status:** Approved (Erik Tellier, 2026-12-13: "go"), the open questions answered as
+  proposed (see Open questions). Design canvas "Applied interface",
   pages "1 · Shell" and "2 · Whiteboard": https://claude.ai/artifact/3hHNpQYQxDxXHs8FDKZUMR
 - **Depends on:** `notebook.md` (sections, pages, subpages, page cards), `page-tree.md` (folds,
   kind icons, the lists' menu), `interface-shell.md`, `zoom-menu.md`, `inspector.md`,
@@ -205,6 +206,10 @@ own rework" (open question 1).
 - Play / prototype mode (dropped).
 
 ## Open questions
+
+Answered as proposed at the approval: existing note and database pages open read-only; Undo and
+Redo in the top bar; folders one level; a shape's description and the frame formats beyond a
+size preset come in their own specs (the frame formats' presets are in this one, §4).
 
 1. **Existing note and database pages:** read-only with a line (proposed), or hidden from the
    tree until their rework?
