@@ -3669,6 +3669,44 @@ button.notebook-fold:hover {
   border-color: var(--color-accent);
 }
 
+/* A relation's column pairs and ends (docs/specs/database-relations-plus.md, item 10) */
+.dbp-row.dbp-pair {
+  align-items: flex-end;
+}
+
+.dbp-row > .dbp-icon-button {
+  flex: 0 0 24px;
+  height: 30px;
+  padding: 0;
+  font: inherit;
+  color: var(--color-muted);
+  cursor: pointer;
+  background: none;
+  border: none;
+}
+
+.dbp-row > .dbp-icon-button:hover {
+  color: var(--color-text);
+}
+
+.dbp-add-pair {
+  align-self: flex-start;
+}
+
+.dbp-switch.dbp-end {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+}
+
+.dbp-hint-line {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--color-muted);
+}
+
 .dbp-switch:disabled,
 .dbp-button:disabled {
   cursor: default;

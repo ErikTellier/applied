@@ -70,7 +70,7 @@ export function headOf(many: boolean, min: number): number {
  */
 export function notationOf(head: number): string {
   const end = endOfHead(head);
-  return end.many ? `${end.min}..N` : end.min > 0 ? '1' : '0..1';
+  return end.many ? `${String(end.min)}..N` : end.min > 0 ? '1' : '0..1';
 }
 
 /**

@@ -9,7 +9,9 @@ import { useState, type ReactElement, type ReactNode } from 'react';
 import {
   addColumn,
   moveColumns,
+  pairsOf,
   updateColumn,
+  withPairs,
   type ColumnDef,
   type DatabaseEditing,
 } from '../diagrams/database-model.js';
@@ -18,12 +20,20 @@ import { databaseTabName, type DatabaseActions } from './database-panel/database
 import type { ColumnFocus, PanelFocus } from './database-panel/database-panel.js';
 import { freeValueName } from './database-panel/enum-section.js';
 import { useEditingVersion } from './database-panel/fields.js';
-import { ACTIONS, actionOf, CARDINALITIES } from './database-panel/relation-section.js';
+import {
+  ACTIONS,
+  actionOf,
+  CARDINALITIES,
+  withPairAdded,
+} from './database-panel/relation-section.js';
+import { HeadIcon } from './head-picker.js';
+import { headOf } from '../diagrams/relation-ends.js';
 import { TableIconGlyph, useIconSet } from './database-panel/table-icons.js';
 import {
   AddRowIcon,
   ArrangeTablesIcon,
   ChevronIcon,
+  ColumnPairIcon,
   DeleteIcon,
   DuplicateIcon,
   EditColumnIcon,
@@ -373,6 +383,30 @@ export function DatabaseTabPanel({
     const relation = editing.relation(key);
     const ends = editing.relationEnds(key);
     const { swapRelation, makeJoinTable } = actions;
+    const [startMany, endMany] = (ends?.cardinality ?? 'N:1')
+      .split(':')
+      .map((side) => side === 'N');
+    const startMin = ends?.startMin ?? 0;
+    const endMin = ends?.endMin ?? 0;
+    // An end's menu: the two heads its cardinality allows (docs/specs/database-relations-plus.md,
+    // item 11)
+    const endMenu =
+      (many: boolean, min: number, pick: (min: number) => void): (() => MenuEntry[]) =>
+      () =>
+        [0, 1].map((option) => ({
+          kind: 'item',
+          label: many ? `${String(option)}..N` : option > 0 ? '1' : '0..1',
+          icon: <HeadIcon head={headOf(many, option)} />,
+          onPick: () => {
+            if (option !== min) {
+              pick(option);
+            }
+
+            onDone();
+          },
+        }));
+    const name = (many: boolean, min: number): string =>
+      many ? (min > 0 ? 'one or many' : 'zero or many') : min > 0 ? 'one' : 'zero or one';
     const actionMenu =
       (which: 'onDelete' | 'onUpdate'): (() => MenuEntry[]) =>
       () =>
@@ -403,10 +437,40 @@ export function DatabaseTabPanel({
               }),
             }))}
           />
+          <MenuButton
+            label={`Foreign key's end: ${name(startMany ?? true, startMin)}`}
+            icon={<HeadIcon head={headOf(startMany ?? true, startMin)} />}
+            disabled={editing.setStartMinimum === undefined}
+            entries={endMenu(startMany ?? true, startMin, (min) => {
+              editing.setStartMinimum?.(key, min);
+            })}
+          />
+          <MenuButton
+            label={`Referenced end: ${name(endMany ?? false, endMin)} (sets Not null)`}
+            icon={<HeadIcon head={headOf(endMany ?? false, endMin)} />}
+            disabled={editing.setEndMandatory === undefined}
+            entries={endMenu(endMany ?? false, endMin, (min) => {
+              editing.setEndMandatory?.(key, min > 0);
+            })}
+          />
           <ButtonGroup
-            label="Direction"
+            label="Columns and direction"
             kind="segments"
             buttons={[
+              {
+                label: 'Add column pair',
+                icon: <ColumnPairIcon />,
+                press: done(() => {
+                  if (relation && ends) {
+                    const pairs = withPairAdded(
+                      pairsOf(relation),
+                      editing.table(ends.from),
+                      editing.table(ends.to),
+                    );
+                    editing.setRelation(key, withPairs(relation, pairs));
+                  }
+                }),
+              },
               {
                 label: 'Swap direction',
                 icon: <SwapIcon />,
@@ -421,6 +485,7 @@ export function DatabaseTabPanel({
           />
         </Place>
         <Place place="look">
+          {swatches([key])}
           <MenuButton label="On delete" icon={<OnDeleteIcon />} entries={actionMenu('onDelete')} />
           <MenuButton label="On update" icon={<OnUpdateIcon />} entries={actionMenu('onUpdate')} />
           <ButtonGroup

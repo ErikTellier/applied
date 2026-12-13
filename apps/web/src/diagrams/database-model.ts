@@ -589,15 +589,27 @@ export interface DatabaseEditing {
   relation(key: string): RelationDef | undefined;
   /** The brick's colour index (BRICK_COLORS), of a table, an enum or a group. */
   colorOf(key: string): number | undefined;
-  /** A relation's two tables' keys and its cardinality (`1:1`, `1:N`, `N:1`, `N:N`). */
-  relationEnds(key: string): { from: string; to: string; cardinality: string } | undefined;
+  /** A relation's two tables' keys and its cardinality (`1:1`, `1:N`, `N:1`, `N:N`); each end's
+   * minimum, the start's set by hand, the end's from the foreign key's not null
+   * (docs/specs/database-relations-plus.md, items 6 and 7). */
+  relationEnds(
+    key: string,
+  ):
+    | { from: string; to: string; cardinality: string; startMin?: number; endMin?: number }
+    | undefined;
   /** The page's tables and enums, by name, for the pickers. */
   tables(): { key: string; name: string }[];
   enums(): { key: string; name: string; values: string[] }[];
   setTable(key: string, table: TableDef): void;
   setEnum(key: string, enumeration: EnumDef): void;
   setRelation(key: string, relation: RelationDef, cardinality?: string): void;
+  /** A table's, an enum's, a group's or a relation's colour. */
   setColor(key: string, color: number): void;
+  /** A relation's minimum at its foreign key's end (0 or 1), one step. */
+  setStartMinimum?(key: string, min: number): void;
+  /** A relation's end made mandatory or optional: Not null set or cleared on its foreign key's
+   * columns (its keys stay not null), one step. */
+  setEndMandatory?(key: string, mandatory: boolean): void;
   /** Selects columns of a table (an empty list: the table). */
   selectColumns(table: string, ids: readonly number[]): void;
   /** Deletes what is selected, as the Delete key does. */

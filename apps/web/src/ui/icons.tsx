@@ -872,6 +872,16 @@ export const SwapIcon = (): ReactElement => (
   </Icon>
 );
 
+/** Add column pair: two columns side by side, joined at two rows (docs/specs/
+ * database-relations-plus.md, item 11). */
+export const ColumnPairIcon = (): ReactElement => (
+  <Icon>
+    <rect x="2.5" y="3" width="5.5" height="14" rx="1.2" />
+    <rect x="12" y="3" width="5.5" height="14" rx="1.2" />
+    <path d="M8 7.5h4M8 12.5h4" />
+  </Icon>
+);
+
 /** On delete: a bin, and the arrow of what follows. */
 export const OnDeleteIcon = (): ReactElement => (
   <Icon>
