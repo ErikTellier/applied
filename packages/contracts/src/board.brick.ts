@@ -292,6 +292,24 @@ export function insideAt(x: number, y: number): number {
 export const MAX_TEXT_LENGTH = 500;
 
 /**
+ * The longest definition of a Database page's object (docs/specs/database-editor.md): a table's,
+ * an enum's or a relation's text is a JSON object starting `{"v":`, about 150 characters a column,
+ * so it may be longer than a written text.
+ */
+export const MAX_DEFINITION_LENGTH = 20_000;
+
+/**
+ * maxTextLength
+ *
+ * Args:    text: a brick's or a label's text
+ * Returns: the most characters it may have: MAX_DEFINITION_LENGTH for a definition (a text
+ *          starting `{"v":`), MAX_TEXT_LENGTH otherwise
+ */
+export function maxTextLength(text: string): number {
+  return text.startsWith('{"v":') ? MAX_DEFINITION_LENGTH : MAX_TEXT_LENGTH;
+}
+
+/**
  * A brick's or an arrow's role on a diagram page (docs/specs/diagram-pages.md): NO_ROLE for none,
  * an annotation, as every brick of a whiteboard, or one of its page's type's roles, up to MAX_ROLE.
  * The contracts check only the range: a role's meaning is its type's.

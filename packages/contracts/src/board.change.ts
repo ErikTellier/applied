@@ -28,7 +28,7 @@ import {
   ORDER_TOP,
   angleOf,
   angleStep,
-  MAX_TEXT_LENGTH,
+  maxTextLength,
   MIN_BRICK_SIDE,
   MIN_ICON_SIDE,
   MIN_STROKE_SIDE,
@@ -394,8 +394,8 @@ const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => Br
     }
 
     // In code points, as the server counts (a Rust char)
-    if (Array.from(value).length > MAX_TEXT_LENGTH) {
-      throw new ChangeError(path, `longer than ${String(MAX_TEXT_LENGTH)} characters`);
+    if (Array.from(value).length > maxTextLength(value)) {
+      throw new ChangeError(path, `longer than ${String(maxTextLength(value))} characters`);
     }
 
     return value;
