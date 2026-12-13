@@ -128,7 +128,7 @@ export function DatabasePanel({
     // An index or check selected on the board opens (kept as it is when it is the one open)
     const part = partOf(selection);
     setOpenPart((was) =>
-      was && part && was.table === part.table && was.kind === part.kind && was.id === part.id
+      part && was?.table === part.table && was.kind === part.kind && was.id === part.id
         ? was
         : part,
     );

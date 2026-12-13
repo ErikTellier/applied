@@ -250,7 +250,7 @@ export class SelectionOverlay {
   // A Database page's columns selected, row hovered, "+" and reorder line
   private decor: DatabaseDecor | undefined;
   // The unfolded footer's texts, a pool over the marks: shown as many as its lines need
-  private readonly sheetTexts = new Container();
+  private readonly sheetTexts = new Container<Text>();
   // Which problems' marks were drawn: a count bumped each time they change
   private problemsVersion = 0;
   private readonly labelText = new Text({
@@ -318,7 +318,7 @@ export class SelectionOverlay {
     this.badgeText.resolution = ratio;
 
     for (const text of this.sheetTexts.children) {
-      (text as Text).resolution = ratio;
+      text.resolution = ratio;
     }
 
     this.drawn = '';
@@ -1022,7 +1022,7 @@ export class SelectionOverlay {
         return undefined;
       }
 
-      let item = this.sheetTexts.children[used] as Text | undefined;
+      let item: Text | undefined = this.sheetTexts.children[used];
 
       if (!item) {
         item = new Text({ text: '', style: { fontFamily: 'Inter', fontSize: 12, fill } });

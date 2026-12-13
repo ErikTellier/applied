@@ -237,7 +237,9 @@ export function withParts(
   indexes: readonly IndexDef[],
   checks: readonly CheckDef[],
 ): TableDef {
-  const { indexes: _indexes, checks: _checks, ...rest } = table;
+  const rest: TableDef = { ...table };
+  delete rest.indexes;
+  delete rest.checks;
   return {
     ...rest,
     ...(indexes.length > 0 ? { indexes: [...indexes] } : {}),
