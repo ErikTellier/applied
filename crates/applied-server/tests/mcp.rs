@@ -1014,3 +1014,94 @@ fn an_agent_draws_and_checks_a_database_by_name() {
         }
     });
 }
+
+// docs/specs/database-detail-levels.md: an agent sets a table's level, which keeps its key and
+// its linked columns and shrinks its height; the search finds the schema by its names only
+#[test]
+fn an_agent_compacts_a_table_and_the_search_finds_columns_by_name() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        set_mode(&app, "write").await;
+        let _held = app.baker.hold();
+        let made = ok(
+            &app,
+            "create_page",
+            json!({ "title": "Shop", "kind": "diagram", "type": "database" }),
+        )
+        .await;
+        let page = made["page"].clone();
+        let edited = ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "operations": [
+                { "op": "add_table", "name": "users", "columns": [
+                    { "name": "id", "type": "int", "pk": true },
+                    { "name": "email", "type": "text" },
+                ] },
+                { "op": "add_table", "name": "orders", "columns": [
+                    { "name": "id", "type": "int", "pk": true },
+                    { "name": "user_id", "type": "int" },
+                    { "name": "total", "type": "int" },
+                ] },
+                { "op": "relate", "from": "orders.user_id", "to": "users.id" },
+                { "op": "detail", "tables": ["orders"], "level": "keys" },
+            ] }),
+        )
+        .await;
+        let orders = edited["ids"]["orders"].clone();
+
+        // At Keys orders shows its key and the column its relation joins: 2 rows of 3, its width
+        // that of Full
+        let read = ok(&app, "read_whiteboard", json!({ "page": page })).await;
+        let orders_box = brick(&read, &orders);
+        assert_eq!(
+            number(&orders_box["height"]),
+            2.0 + 44.0 + 10.0 + 2.0 * 34.0 + 2.0 + 10.0,
+            "{orders_box}"
+        );
+        assert_eq!(number(&orders_box["width"]), 280.0, "{orders_box}");
+        let tables = read["database"]["tables"].as_array().expect("tables");
+        assert_eq!(tables[1]["detail"], "keys", "{tables:?}");
+        assert!(tables[0].get("detail").is_none(), "{tables:?}");
+        let text: String = board
+            .connect()
+            .query_row(
+                "SELECT text FROM brick WHERE id = ?1",
+                [orders.as_i64().expect("an id")],
+                |row| row.get(0),
+            )
+            .expect("orders");
+        assert!(
+            text.ends_with(r#","detail":"keys","linked":[2]}"#),
+            "{text}"
+        );
+
+        // "user" finds users and orders.user_id by their own names (not users.email by its
+        // table's), names starting with the words by label; "type" finds nothing (a JSON key)
+        let found = request(
+            &app,
+            "GET",
+            &format!("/v1/search?q=user&page={page}"),
+            &[],
+            Vec::new(),
+        )
+        .await
+        .json();
+        let labels: Vec<&str> = found["bricks"]
+            .as_array()
+            .expect("bricks")
+            .iter()
+            .filter_map(|brick| brick["label"].as_str())
+            .collect();
+        assert_eq!(labels, ["orders.user_id", "users"], "{found}");
+        assert_eq!(found["bricks"][0]["kind"], "column");
+        assert_eq!(found["bricks"][0]["column"], 2);
+        assert_eq!(found["bricks"][0]["type"], "int");
+        assert_eq!(found["bricks"][1]["kind"], "table");
+        let none = request(&app, "GET", "/v1/search?q=type", &[], Vec::new())
+            .await
+            .json();
+        assert_eq!(none["bricks"], json!([]), "{none}");
+    });
+}

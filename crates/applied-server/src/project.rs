@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 
 use crate::agents::{AgentLink, AgentMode};
 use crate::db::DbError;
+use crate::diagram_rules::model::{read_enum, read_table};
 use crate::diagrams::welcome_board;
 use crate::store::{replace_bricks, write_title};
 
@@ -243,6 +244,25 @@ pub const SEARCH_LIMIT: usize = 20;
 ///          the notes whose text does with the first line holding it, SEARCH_LIMIT of each; all
 ///          folded alike (applied_contracts::fold: case and Latin accents ignored)
 pub fn search(connection: &Connection, query: &str) -> Result<Value, DbError> {
+    search_from(connection, query, None)
+}
+
+/// search_from
+///
+/// Args:    connection; query: the words typed; open: the page open, whose results rank first
+/// Returns: as `search`, but a Database page's tables and enums matched on their names only
+///          (docs/specs/database-detail-levels.md, items 14 and 15): one entry per name found,
+///          with `kind` (table, column, enum, value), `label` (`orders.cust_id`), and `column`
+///          (its id) and `type`, or `value` (its index); a group gets `kind` group. The schema's
+///          entries come first, those of the page open first, then names starting with the
+///          words, then by label; they count with the bricks towards SEARCH_LIMIT.
+/// Purpose: "name" or "type" no longer finds every table by its JSON, and `cust_id` finds the
+///          columns of that name in a schema of 500 tables
+pub fn search_from(
+    connection: &Connection,
+    query: &str,
+    open: Option<i64>,
+) -> Result<Value, DbError> {
     let wanted = fold(query.trim());
 
     if wanted.is_empty() {
@@ -287,10 +307,12 @@ pub fn search(connection: &Connection, query: &str) -> Result<Value, DbError> {
             }))
         },
     )?;
-    let mut bricks = Vec::new();
+    // The tables and enums first: every one holding the words is read and matched on its names
+    // only, the SQL filter on the folded text kept, so a definition without them is never read
+    let mut found: Vec<(bool, bool, String, Value)> = Vec::new();
     let mut statement = connection.prepare(
-        "SELECT id, text, x, y, width, height FROM brick
-         WHERE text <> '' AND holds_folded(text, ?1) ORDER BY id",
+        "SELECT id, text, x, y, width, height, role FROM brick
+         WHERE role IN (1, 6) AND text LIKE '{\"v\":%' AND holds_folded(text, ?1) ORDER BY id",
     )?;
     let mut rows = statement.query([&wanted])?;
 
@@ -299,6 +321,70 @@ pub fn search(connection: &Connection, query: &str) -> Result<Value, DbError> {
         let Some(page) = page_of(i64::from(inside_at(x, y))) else {
             continue;
         };
+        let text: String = row.get(1)?;
+        let brick = json!({
+            "id": row.get::<_, i64>(0)?,
+            "x": x,
+            "y": y,
+            "width": row.get::<_, f64>(4)?,
+            "height": row.get::<_, f64>(5)?,
+            "page": page,
+        });
+
+        for (label, name, extra) in schema_names(&text, row.get::<_, i64>(6)?) {
+            // A column matched on its own name, not on its table's that its label starts with
+            let Some(at) = fold(&name).find(&wanted) else {
+                continue;
+            };
+            let folded = fold(&label);
+            let mut entry = brick.clone();
+            entry["text"] = json!(label);
+            entry["label"] = json!(label);
+
+            for (key, value) in extra {
+                entry[key] = value;
+            }
+
+            found.push((Some(page) != open, at != 0, folded, entry));
+        }
+    }
+
+    found.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
+    let mut bricks: Vec<Value> = found
+        .into_iter()
+        .take(SEARCH_LIMIT)
+        .map(|(_, _, _, entry)| entry)
+        .collect();
+    let mut statement = connection.prepare(
+        "SELECT id, text, x, y, width, height, role FROM brick
+         WHERE text <> '' AND role NOT IN (1, 6) AND holds_folded(text, ?1) ORDER BY id",
+    )?;
+    let mut rows = statement.query([&wanted])?;
+
+    while bricks.len() < SEARCH_LIMIT
+        && let Some(row) = rows.next()?
+    {
+        let (x, y): (f64, f64) = (row.get(2)?, row.get(3)?);
+        let Some(page) = page_of(i64::from(inside_at(x, y))) else {
+            continue;
+        };
+
+        if row.get::<_, i64>(6)? == 5 {
+            let text: String = row.get(1)?;
+            bricks.push(json!({
+                "id": row.get::<_, i64>(0)?,
+                "text": text,
+                "kind": "group",
+                "label": text,
+                "x": x,
+                "y": y,
+                "width": row.get::<_, f64>(4)?,
+                "height": row.get::<_, f64>(5)?,
+                "page": page,
+            }));
+            continue;
+        }
+
         bricks.push(json!({
             "id": row.get::<_, i64>(0)?,
             "text": row.get::<_, String>(1)?,
@@ -308,10 +394,6 @@ pub fn search(connection: &Connection, query: &str) -> Result<Value, DbError> {
             "height": row.get::<_, f64>(5)?,
             "page": page,
         }));
-
-        if bricks.len() >= SEARCH_LIMIT {
-            break;
-        }
     }
 
     // The notes whose text holds the words, each with the line that holds them (notes.md)
@@ -340,6 +422,55 @@ pub fn search(connection: &Connection, query: &str) -> Result<Value, DbError> {
 
     Ok(json!({ "pages": pages, "bricks": bricks, "notes": notes }))
 }
+
+// The names a table's or an enum's definition is found by (items 14 and 15 of
+// docs/specs/database-detail-levels.md): its own, then its columns' or its values', each with
+// what the search's entry carries for it; none when the text is not a definition
+fn schema_names(text: &str, role: i64) -> Vec<SchemaName> {
+    let mut names = Vec::new();
+
+    if role == 1 {
+        if let Some(table) = read_table(text) {
+            names.push((
+                table.name.clone(),
+                table.name.clone(),
+                vec![("kind", json!("table"))],
+            ));
+
+            for column in &table.columns {
+                names.push((
+                    format!("{}.{}", table.name, column.name),
+                    column.name.clone(),
+                    vec![
+                        ("kind", json!("column")),
+                        ("column", json!(column.id)),
+                        ("type", json!(column.kind)),
+                    ],
+                ));
+            }
+        }
+    } else if let Some(enumeration) = read_enum(text) {
+        names.push((
+            enumeration.name.clone(),
+            enumeration.name.clone(),
+            vec![("kind", json!("enum"))],
+        ));
+
+        for (index, value) in enumeration.values.iter().enumerate() {
+            names.push((
+                format!("{}.{}", enumeration.name, value.name),
+                value.name.clone(),
+                vec![("kind", json!("value")), ("value", json!(index))],
+            ));
+        }
+    }
+
+    names
+}
+
+// A name the search matches (the second, the name alone) and lists (the first, its label), with
+// the fields its entry carries
+type SchemaName = (String, String, Vec<(&'static str, Value)>);
 
 // The buffer the search folds each brick's text into
 thread_local! {

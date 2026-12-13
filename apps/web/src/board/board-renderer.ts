@@ -48,6 +48,7 @@ import {
 import { ArrowCreation, type BricksNear } from './arrow-creation.js';
 import { ArrowLabels } from './arrow-labels.js';
 import { createArrowsMesh, setArrowInstances, setArrowsOrigin } from './board-arrows.js';
+import { HEADER_ONLY_BELOW } from './table-blocks.js';
 import { BoardBlocks } from './board-blocks.js';
 import { BoardIcons } from './board-icons.js';
 import { BoardImages } from './board-images.js';
@@ -353,6 +354,27 @@ export class BoardRenderer {
   }
 
   /**
+   * setFocus
+   *
+   * Args:    bricks: the Database blocks drawn faded (every key each goes by); arrows: the
+   *          relations drawn faded; lit: those drawn in the accent (a path's); undefined or empty
+   *          for none
+   * Purpose: a focus or a path (docs/specs/database-detail-levels.md, items 9 and 11) drawn from
+   * the next frame: a view, nothing saved
+   */
+  setFocus(
+    bricks: ReadonlySet<string> | undefined,
+    arrows: Iterable<string> = [],
+    lit: Iterable<string> = [],
+  ): void {
+    this.blocks.setFaded(bricks);
+    this.fadedTexts = bricks;
+    this.htmlTexts?.setFaded(bricks);
+    this.editor.arrows.setFocus(arrows, lit);
+    this.requestFrame();
+  }
+
+  /**
    * blockMeasure
    *
    * Returns: the widths of a Database block's texts, once the font is loaded: what tableSize and
@@ -379,6 +401,8 @@ export class BoardRenderer {
   onRowEnd: (() => void) | undefined;
   // The texts the browser draws while they can be read, and a count of the chunks' changes
   private htmlTexts: HtmlTexts | undefined;
+  // The focus's faded blocks, given again to the HTML texts when they are made
+  private fadedTexts: ReadonlySet<string> | undefined;
   private chunksVersion = 0;
   // The dots under the board (docs/specs/interface-shell.md), made once PixiJS is initialised
   private grid: BoardGrid | undefined;
@@ -649,6 +673,8 @@ export class BoardRenderer {
       this.squareLayer,
       this.portals.layer,
       this.texts.layer,
+      // A focus's veils over the faded blocks and their texts, under the relations
+      this.blocks.veilLayer,
       (this.arrowsMesh = createArrowsMesh(this.editor.arrows.instances, 0)),
       (this.arrowLabels = new ArrowLabels(createGlyphsKit())).layer,
     );
@@ -656,6 +682,7 @@ export class BoardRenderer {
 
     // Over the canvas, under the text field and the cards
     this.htmlTexts = new HtmlTexts(this.host, this.gl.canvas.nextSibling);
+    this.htmlTexts.setFaded(this.fadedTexts);
     this.textEditor = new TextEditor(
       this.host,
       this.gl.canvas,
@@ -1229,6 +1256,7 @@ export class BoardRenderer {
       this.brickFont?.measure,
     );
     this.placeAt(this.blocks.layer, this.live.origin.x, this.live.origin.y, viewport, 1);
+    this.placeAt(this.blocks.veilLayer, this.live.origin.x, this.live.origin.y, viewport, 1);
     const iconDraws = this.icons.update(
       squares,
       this.live,
@@ -1503,6 +1531,9 @@ export class BoardRenderer {
     arrows.setArea(
       this.view.scale >= SQUARES_MIN_SCALE ? visibleRect(this.view, viewport) : undefined,
     );
+    // Far out, a Database page's relations join their tables' headers, as the tables are drawn
+    // (docs/specs/database-detail-levels.md, item 8)
+    arrows.setHeadersOnly(arrows.database && this.view.scale < HEADER_ONLY_BELOW);
     arrows.update();
 
     if (arrows.dirty) {

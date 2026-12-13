@@ -863,6 +863,52 @@ export const ArrangeTablesIcon = (): ReactElement => (
   </Icon>
 );
 
+// A Database page's detail levels and focus (docs/specs/database-detail-levels.md)
+
+/** Full detail: a table's header and every row. */
+export const DetailFullIcon = (): ReactElement => (
+  <Icon>
+    <rect x="3" y="2.5" width="14" height="15" rx="2" />
+    <path d="M3 6.5h14M6 9.5h8M6 12h8M6 14.5h8" />
+  </Icon>
+);
+
+/** Keys: the header, a key's row, the others gone but a count. */
+export const DetailKeysIcon = (): ReactElement => (
+  <Icon>
+    <rect x="3" y="4.5" width="14" height="11" rx="2" />
+    <path d="M3 8.5h14M6 12h8" />
+    <circle cx="6" cy="12" r="0.6" />
+  </Icon>
+);
+
+/** Header: a table's name alone. */
+export const DetailHeaderIcon = (): ReactElement => (
+  <Icon>
+    <rect x="3" y="7" width="14" height="6" rx="2" />
+    <path d="M6 10h6" />
+  </Icon>
+);
+
+/** A column hidden by its table's level: an eye struck through. */
+export const EyeOffIcon = (): ReactElement => (
+  <Icon>
+    <path d="M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5z" />
+    <circle cx="10" cy="10" r="2" />
+    <path d="M4 16 16 4" />
+  </Icon>
+);
+
+/** Focus on neighbours: a table lit among faded ones, joined to them. */
+export const FocusIcon = (): ReactElement => (
+  <Icon>
+    <rect x="7" y="7" width="6" height="6" rx="1" />
+    <path d="M7 10H4M13 10h3M10 7V4M10 13v3" />
+    <circle cx="3" cy="10" r="1" strokeDasharray="1 1" />
+    <circle cx="17" cy="10" r="1" strokeDasharray="1 1" />
+  </Icon>
+);
+
 // A Database page's selection tabs (docs/specs/database-editor.md, item 19)
 
 /** Swap direction: two arrows, one each way. */

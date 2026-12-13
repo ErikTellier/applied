@@ -78,6 +78,15 @@ export interface Found {
     width: number;
     height: number;
     page: number;
+    /** On a Database page (docs/specs/database-detail-levels.md, item 15): what was found by name. */
+    kind?: 'table' | 'column' | 'enum' | 'value' | 'group';
+    /** Its name as listed: `orders`, `orders.cust_id`. */
+    label?: string;
+    /** A column's id, and its type shown in grey. */
+    column?: number;
+    type?: string;
+    /** A value's index in its enum. */
+    value?: number;
   }[];
   notes?: { page: number; line: number; text: string }[];
 }
@@ -88,8 +97,13 @@ export interface Found {
  * Args:    words: as typed; signal: aborts a search overtaken by the next key
  * Returns: what the project holds of them
  */
-export async function searchProject(words: string, signal?: AbortSignal): Promise<Found> {
-  const response = await fetch(`/v1/search?q=${encodeURIComponent(words)}`, {
+export async function searchProject(
+  words: string,
+  signal?: AbortSignal,
+  page?: number,
+): Promise<Found> {
+  const open = page === undefined ? '' : `&page=${String(page)}`;
+  const response = await fetch(`/v1/search?q=${encodeURIComponent(words)}${open}`, {
     ...(signal ? { signal } : {}),
   });
 

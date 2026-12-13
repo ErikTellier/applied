@@ -8,7 +8,7 @@
 use crate::agents::routes::{MCP_PATH, agents_get, agents_put, agents_undo, mcp_other, mcp_post};
 use crate::agents::{AgentMode, Agents};
 use crate::project::{
-    Desktop, action_named, check_project_file, project_json, project_name, search,
+    Desktop, action_named, check_project_file, project_json, project_name, search_from,
 };
 use crate::site::new_token;
 use std::io::Read;
@@ -413,7 +413,8 @@ async fn find(
     axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Answer {
     let words = query.get("q").cloned().unwrap_or_default();
-    let found = blocking(move || search(&*lock(&app.reader)?, &words)).await?;
+    let open = query.get("page").and_then(|page| page.parse::<i64>().ok());
+    let found = blocking(move || search_from(&*lock(&app.reader)?, &words, open)).await?;
 
     Ok(json_response(
         StatusCode::OK,

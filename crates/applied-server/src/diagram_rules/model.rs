@@ -20,6 +20,54 @@ pub const ACTIONS: [&str; 5] = [
     "no action",
 ];
 
+/// Detail
+///
+/// Usage:  how much of a table or an enum its block shows (docs/specs/database-detail-levels.md,
+/// item 1): every row, its keys and its relations' columns, or its header alone. Written in the
+/// definition only when not full, as the front's `Detail`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Detail {
+    #[default]
+    Full,
+    Keys,
+    Header,
+}
+
+impl Detail {
+    /// parse
+    ///
+    /// Args:    name: `full`, `keys` or `header`
+    /// Returns: the level, None for another name
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "full" => Some(Self::Full),
+            "keys" => Some(Self::Keys),
+            "header" => Some(Self::Header),
+            _ => None,
+        }
+    }
+
+    /// name
+    ///
+    /// Returns: the level as written
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Keys => "keys",
+            Self::Header => "header",
+        }
+    }
+}
+
+// A level as written; full for anything else
+fn read_detail(value: Option<&Value>) -> Detail {
+    match value.and_then(Value::as_str) {
+        Some("keys") => Detail::Keys,
+        Some("header") => Detail::Header,
+        _ => Detail::Full,
+    }
+}
+
 /// ColumnDef
 ///
 /// Usage:  a column of a table: its id (stable within its table, never reused, so a relation
@@ -64,14 +112,17 @@ impl ColumnDef {
 ///
 /// Usage:  a table's definition, its brick's text: its name, its header's icon (None for the
 /// table icon), its note, the next column id to give, and its columns in order. Its colour is its
-/// brick's colour.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// brick's colour. Its detail level (full by default) and, at keys, the columns a relation of
+/// the page joins (`linked`, kept with the relations) close it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TableDef {
     pub name: String,
     pub icon: Option<String>,
     pub note: Option<String>,
     pub next: u32,
     pub columns: Vec<ColumnDef>,
+    pub detail: Detail,
+    pub linked: Vec<u32>,
 }
 
 impl TableDef {
@@ -111,11 +162,13 @@ pub struct EnumValue {
 
 /// EnumDef
 ///
-/// Usage:  an enum's definition, its brick's text: its name and its values in order.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Usage:  an enum's definition, its brick's text: its name and its values in order, and its
+/// detail level (full or header: an enum has no key).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EnumDef {
     pub name: String,
     pub values: Vec<EnumValue>,
+    pub detail: Detail,
 }
 
 /// RelationDef
@@ -217,12 +270,31 @@ pub fn read_table(text: &str) -> Option<TableDef> {
 
     let highest = columns.iter().map(|column| column.id).max().unwrap_or(0);
 
+    let detail = read_detail(value.get("detail"));
+    let mut linked: Vec<u32> = match detail {
+        Detail::Keys => value
+            .get("linked")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .map(|id| whole(Some(id), 0))
+                    .filter(|id| *id > 0)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    linked.sort_unstable();
+    linked.dedup();
+
     Some(TableDef {
         name: string(value.get("name")),
         icon: string_or_none(value.get("icon")),
         note: string_or_none(value.get("note")),
         next: whole(value.get("next"), 1).max(highest + 1),
         columns,
+        detail,
+        linked,
     })
 }
 
@@ -250,15 +322,33 @@ pub fn write_table(table: &TableDef) -> String {
         })
         .collect();
 
-    json!({
+    let mut written = json!({
         "v": DEFINITION_VERSION,
         "name": table.name,
         "icon": table.icon,
         "note": table.note,
         "next": table.next,
         "columns": columns,
-    })
-    .to_string()
+    });
+
+    // The detail level last, and only when not full, so a full table's text is as before
+    if let Some(object) = written.as_object_mut() {
+        match table.detail {
+            Detail::Full => {}
+            Detail::Keys => {
+                let mut linked = table.linked.clone();
+                linked.sort_unstable();
+                linked.dedup();
+                object.insert("detail".to_owned(), json!("keys"));
+                object.insert("linked".to_owned(), json!(linked));
+            }
+            Detail::Header => {
+                object.insert("detail".to_owned(), json!("header"));
+            }
+        }
+    }
+
+    written.to_string()
 }
 
 /// read_enum
@@ -281,6 +371,10 @@ pub fn read_enum(text: &str) -> Option<EnumDef> {
     Some(EnumDef {
         name: string(value.get("name")),
         values,
+        detail: match read_detail(value.get("detail")) {
+            Detail::Full => Detail::Full,
+            _ => Detail::Header,
+        },
     })
 }
 
@@ -295,7 +389,17 @@ pub fn write_enum(enumeration: &EnumDef) -> String {
         .map(|value| json!({ "name": value.name, "note": value.note }))
         .collect();
 
-    json!({ "v": DEFINITION_VERSION, "name": enumeration.name, "values": values }).to_string()
+    if enumeration.detail == Detail::Full {
+        json!({ "v": DEFINITION_VERSION, "name": enumeration.name, "values": values }).to_string()
+    } else {
+        json!({
+            "v": DEFINITION_VERSION,
+            "name": enumeration.name,
+            "values": values,
+            "detail": "header",
+        })
+        .to_string()
+    }
 }
 
 fn action(value: Option<&Value>) -> Option<String> {
@@ -355,6 +459,7 @@ pub fn new_table_def(name: &str) -> TableDef {
             increment: Some("identity".to_owned()),
             ..ColumnDef::blank(1, "id", "integer")
         }],
+        ..TableDef::default()
     }
 }
 

@@ -11,6 +11,7 @@ import type { DatabaseEditing, DatabaseSelection } from '../../diagrams/database
 import { ProblemsList } from '../problems-panel.js';
 import { databaseTabName, selectionId, type DatabaseActions } from './database-actions.js';
 import { EnumSection } from './enum-section.js';
+import { FocusSection } from './focus-section.js';
 import { useEditingVersion } from './fields.js';
 import { GroupSection, SeveralSection } from './group-section.js';
 import { RelationSection } from './relation-section.js';
@@ -178,6 +179,7 @@ export function DatabasePanel({
           <EnumSection
             key={selection.key}
             editing={editing}
+            actions={actions}
             enumKey={selection.key}
             focusName={ask('name')}
             focusLast={ask('lastValue')}
@@ -252,6 +254,7 @@ export function DatabasePanel({
           aria-labelledby="dbp-tab-selection"
           className="dbp-body"
         >
+          <FocusSection actions={actions} />
           {content()}
         </div>
       ) : (

@@ -66,6 +66,7 @@ import { PAGE_DRAG_TYPE } from './notebook.js';
 import type { ShownInspector } from './inspector-state.js';
 import type { SaveState, ShellState, Tool } from './shell-store.js';
 import { StatsOverlay } from './stats-overlay.js';
+import { shownColumns } from '../diagrams/database-layout.js';
 
 // A Database page's side panel and ribbon tab, loaded only when a Database page opens, so the
 // JavaScript loaded first stays as small as other pages need (docs/specs/database-editor.md)
@@ -413,9 +414,28 @@ function Shell({
   const engineEditing = database ? engine?.databaseEditing() : undefined;
   const editing: DatabaseEditing | undefined = fakeDatabase?.editing ?? engineEditing;
   useEditingVersion(editing);
+  // The focus and path (docs/specs/database-detail-levels.md): the ribbon and the panel drawn again
+  // when they change
+  const databaseFocus = database ? engine?.databaseFocus() : undefined;
+  const [, setFocusVersion] = useState(0);
+  useEffect(
+    () =>
+      databaseFocus?.watch(() => {
+        setFocusVersion((version) => version + 1);
+      }),
+    [databaseFocus],
+  );
   const databaseActions: DatabaseActions = {
     ...(engine ? { duplicate: engine.duplicate, group: engine.groupTables } : {}),
     ...(database ? engine?.databaseGroups() : undefined),
+    ...(database && engine
+      ? {
+          detailOf: engine.detailOf,
+          setDetail: engine.setDetail,
+          show: engine.showBlock,
+          ...(databaseFocus ? { focus: databaseFocus } : {}),
+        }
+      : {}),
     ...fakeDatabase?.actions,
   };
   // A Database page's selection tab (item 19), from its selection; the whiteboard's for the rest
@@ -445,6 +465,18 @@ function Shell({
     setPanelClosed(false);
     setPanelTab('selection');
     setPanelFocus({ field, n: (panelFocus?.n ?? 0) + 1 });
+  };
+  // A column found by the search (docs/specs/database-detail-levels.md, item 16): selected on the
+  // board when its table's level shows it, opened in the panel all the same
+  const openFound = (table: string, id: number): void => {
+    const def = engineEditing?.table(table);
+    const column = def?.columns.find((candidate) => candidate.id === id);
+
+    if (def && column && shownColumns(def).includes(column)) {
+      engineEditing?.selectColumns(table, [id]);
+    }
+
+    openColumn({ table, id });
   };
   const openColumn = (focus: ColumnFocus): void => {
     setPanelClosed(false);
@@ -689,6 +721,17 @@ function Shell({
           (databaseActions.group ?? engine.groupTables)();
         } else if (value === 'arrange') {
           engine.arrangeTables();
+        } else if (value === 'detail') {
+          // Every table of the page at a level (docs/specs/database-detail-levels.md, item 5)
+          if (detail === 'full' || detail === 'keys' || detail === 'header') {
+            engine.setDetail(undefined, detail);
+          }
+        } else if (value === 'focus') {
+          const focus = engine.databaseFocus();
+
+          if (focus && !focus.press()) {
+            focus.end();
+          }
         } else if (value === 'problems') {
           toggleProblems();
           return;
@@ -809,9 +852,20 @@ function Shell({
                 pageTitle={(id) =>
                   shell.notebook.pages.find((candidate) => candidate.id === id)?.title ?? ''
                 }
+                {...(page === undefined ? {} : { page: page.id })}
                 onPick={(pick) => {
                   setNoteReveal(pick.words);
-                  engine.notebook.find(pick.page, pick.box, pick.brick);
+                  const { brick, column } = pick;
+                  engine.notebook.find(
+                    pick.page,
+                    pick.box,
+                    brick,
+                    brick === undefined || column === undefined
+                      ? undefined
+                      : () => {
+                          openFound(`#${String(brick)}`, column);
+                        },
+                  );
                 }}
               />
             )
@@ -935,6 +989,14 @@ function Shell({
               problems={
                 database
                   ? { count: problems.length, open: panelShown && panelTab === 'problems' }
+                  : undefined
+              }
+              database={
+                database
+                  ? {
+                      detail: engine.detailOf(),
+                      focus: (engine.databaseFocus()?.state().kind ?? 'none') !== 'none',
+                    }
                   : undefined
               }
               kind={kind}

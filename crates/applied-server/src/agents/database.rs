@@ -31,10 +31,10 @@ use crate::changes::read_brick;
 use crate::diagram_rules::database::{
     ROLE_ENUM, ROLE_GROUP, ROLE_RELATION, ROLE_TABLE, enums_of, relations_of, tables_of,
 };
-use crate::diagram_rules::layout::{enum_size, row_middle, table_size};
+use crate::diagram_rules::layout::{column_at, enum_size, table_size};
 use crate::diagram_rules::model::{
-    ACTIONS, ColumnDef, EnumDef, EnumValue, RelationDef, TableDef, new_table_def, write_enum,
-    write_relation, write_table,
+    ACTIONS, ColumnDef, Detail, EnumDef, EnumValue, RelationDef, TableDef, new_table_def,
+    write_enum, write_relation, write_table,
 };
 use crate::diagram_rules::{Problem, page_contents, problems_of_page};
 
@@ -283,7 +283,8 @@ struct NewGroup {
 ///          y?), `add_column` (table, name, type?, the modifiers, after?), `update_column` (table,
 ///          column, the fields changed), `rename` (table, column?, to), `remove` (table, column?),
 ///          `relate` (from, to: "table.column", cardinality?, on_delete?, on_update?, name?),
-///          `add_enum` (name, values, color?, x?, y?), `group` (name, tables, color?)
+///          `add_enum` (name, values, color?, x?, y?), `group` (name, tables, color?), `detail`
+///          (tables: names or "all", level: full, keys or header)
 /// Returns: the ids made by name, the columns' ids by "table.column", the counts, and the page's
 ///          problems once it is saved; the step recorded in the journal
 pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
@@ -320,6 +321,7 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
         operations.len(),
         if operations.len() == 1 { "" } else { "s" }
     );
+    keep_linked(&mut objects, &links);
     let (plan, columns) = plan_of(connection, &region, &mut objects, &links, &groups)?;
     let answer = run_plan(connection, &page, &region, plan, "edit_database", &summary)?;
     let problems = problems_of_page(connection, page.id)?.unwrap_or_default();
@@ -333,6 +335,43 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
         "deleted": answer.get("deleted"),
         "problems": problems.iter().map(Problem::json).collect::<Vec<_>>(),
     }))
+}
+
+// The tables at Keys showing the columns their relations join once the call's operations are
+// applied (docs/specs/database-detail-levels.md, item 1, as the front's followRelations keeps
+// them): each one whose `linked` changes is changed, so it is fitted and its relations placed
+fn keep_linked(objects: &mut [Object], links: &[Link]) {
+    for (at, object) in objects.iter_mut().enumerate() {
+        if object.removed {
+            continue;
+        }
+
+        let Def::Table(table) = &mut object.def else {
+            continue;
+        };
+
+        if table.detail != Detail::Keys {
+            continue;
+        }
+
+        let mut linked: Vec<u32> = links
+            .iter()
+            .filter(|link| !link.removed)
+            .flat_map(|link| {
+                let from = (link.from == at).then_some(link.def.from);
+                let to = (link.to == at).then_some(link.def.to);
+                from.into_iter().chain(to)
+            })
+            .filter(|id| *id > 0 && table.column(*id).is_some())
+            .collect();
+        linked.sort_unstable();
+        linked.dedup();
+
+        if linked != table.linked {
+            table.linked = linked;
+            object.changed = true;
+        }
+    }
 }
 
 // One operation, applied to the call's objects
@@ -376,6 +415,7 @@ fn apply(
                 Def::Enum(EnumDef {
                     name,
                     values: values_arg(operation)?,
+                    ..EnumDef::default()
                 })
             } else {
                 let mut table = match operation.get("columns") {
@@ -386,6 +426,7 @@ fn apply(
                         note: None,
                         next: 1,
                         columns: Vec::new(),
+                        ..TableDef::default()
                     }
                     .with_columns(list)?,
                 };
@@ -500,6 +541,50 @@ fn apply(
             }
 
             objects[at_object].changed = true;
+        }
+        "detail" => {
+            // A level set on tables and enums by name, or on every one of the page
+            // (docs/specs/database-detail-levels.md, item 17)
+            let level = text_arg(operation, "level")?.unwrap_or_default();
+            let Some(detail) = Detail::parse(&level) else {
+                return refuse("level: full, keys or header");
+            };
+            let wanted: Vec<usize> = match operation.get("tables") {
+                Some(Value::String(all)) if all == "all" => (0..objects.len())
+                    .filter(|at| !objects[*at].removed)
+                    .collect(),
+                Some(Value::Array(names)) => {
+                    let mut found = Vec::new();
+
+                    for name in names {
+                        let name = name.as_str().unwrap_or_default();
+                        found.push(find_any(objects, name).ok_or_else(|| {
+                            ToolError(format!("There is no table nor enum named {name}."))
+                        })?);
+                    }
+
+                    found
+                }
+                _ => return refuse("tables: a list of names, or \"all\""),
+            };
+
+            for at in wanted {
+                let object = &mut objects[at];
+
+                match &mut object.def {
+                    Def::Table(table) => table.detail = detail,
+                    // An enum has no key: keys is its header
+                    Def::Enum(enumeration) => {
+                        enumeration.detail = if detail == Detail::Full {
+                            Detail::Full
+                        } else {
+                            Detail::Header
+                        };
+                    }
+                }
+
+                object.changed = true;
+            }
         }
         "remove" => {
             let wanted = name_arg(operation, "table")?;
@@ -798,11 +883,11 @@ fn ends_of(link: &Link, from: &Object, to: &Object) -> (Value, Value) {
     };
     let end = |object: &Object, column: u32, side: u8| {
         let (x, y, width, height) = object.bounds;
-        let place = object
+        // Its column's row among those its table's level shows, or its header
+        // (docs/specs/database-detail-levels.md, item 4)
+        let at = object
             .table()
-            .and_then(|table| table.column(column))
-            .map_or(0, |(place, _)| place);
-        let at = row_middle(place, height);
+            .map_or(0.5, |table| column_at(table, column, height));
 
         json!({
             "brick": object.target(),
@@ -1203,6 +1288,16 @@ pub fn database_view(connection: &Connection, page: &Page) -> Result<Value, Tool
 
         if let (Some(view), Value::Object(box_view)) = (view.as_object_mut(), placed(object)) {
             view.extend(box_view);
+        }
+
+        // Its detail level, when not full (docs/specs/database-detail-levels.md, item 17)
+        let detail = match &object.def {
+            Def::Table(table) => table.detail,
+            Def::Enum(enumeration) => enumeration.detail,
+        };
+
+        if let (Some(view), true) = (view.as_object_mut(), detail != Detail::Full) {
+            view.insert("detail".to_owned(), json!(detail.name()));
         }
 
         if object.is_table() {

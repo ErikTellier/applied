@@ -285,6 +285,20 @@ export function layoutBlock(
       true,
     );
 
+    // The count of hidden rows, in the table's colour over its white pill
+    // (docs/specs/database-detail-levels.md, item 2)
+    if (block.hidden) {
+      part(
+        block.hidden.label,
+        FACE_BOLD,
+        FLAG_FONT,
+        block.hidden.x + FLAG_PADDING,
+        headerTop() + (BLOCK_HEADER - ROW_LINE) / 2,
+        undefined,
+        true,
+      );
+    }
+
     for (const row of block.rows) {
       const parts = row.parts;
       const x = block.rowX;

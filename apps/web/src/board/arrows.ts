@@ -38,6 +38,7 @@ import {
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { ROLE_RELATION } from '../diagrams/database.js';
 import { readRelation } from '../diagrams/database-model.js';
+import { headerAt } from '../diagrams/database-layout.js';
 import { facingSides, relationOfText } from '../diagrams/database-relations.js';
 import {
   HEAD_BACK,
@@ -559,11 +560,33 @@ export class ArrowStore {
    * items 9 and 10), or as any arrow again, from the next update(); a no-op when unchanged
    */
   setDatabase(rows: DatabaseRows | undefined): void {
-    if (rows === this.rows) {
+    this.restaleRelations(rows === this.rows ? undefined : () => (this.rows = rows));
+  }
+
+  /**
+   * setHeadersOnly
+   *
+   * Args:    on: whether the view is far enough out that a table is drawn as its header alone
+   *          (under HEADER_ONLY_BELOW, table-blocks.ts)
+   * Purpose: the relations joined to their tables' headers while it is on, at their columns' rows
+   * again once off (docs/specs/database-detail-levels.md, item 8): for the drawing alone, the
+   * saved ends untouched; the relations routed again once when it changes, never per frame
+   */
+  setHeadersOnly(on: boolean): void {
+    this.restaleRelations(on === this.headersOnly ? undefined : () => (this.headersOnly = on));
+  }
+
+  // Whether relations join their tables' headers (setHeadersOnly)
+  private headersOnly = false;
+
+  // A change of how relations are drawn: made, then every relation routed again from the next
+  // update(); nothing when there is no change
+  private restaleRelations(change: (() => unknown) | undefined): void {
+    if (!change) {
       return;
     }
 
-    this.rows = rows;
+    change();
     this.lanes.clear();
 
     for (let slot = 0; slot < this.slots; slot += 1) {
@@ -1029,6 +1052,56 @@ export class ArrowStore {
     // The labels drawn in the selection's colour
     this.labelEdits += 1;
   }
+
+  /**
+   * setFocus
+   *
+   * Args:    faded: the relations drawn faded; lit: those drawn in the selection's colour (a
+   *          path's), both by key; empty for none
+   * Purpose: a Database page's focus and path (docs/specs/database-detail-levels.md, items 9 and
+   * 11): the arrows whose look changes written again from the next update(), never routed again
+   */
+  setFocus(faded: Iterable<string>, lit: Iterable<string>): void {
+    const slots = (keys: Iterable<string>): Set<number> => {
+      const found = new Set<number>();
+
+      for (const key of keys) {
+        const slot = isArrowKey(key) ? this.slotOf(key) : undefined;
+
+        if (slot !== undefined) {
+          found.add(slot);
+        }
+      }
+
+      return found;
+    };
+    const nextFaded = slots(faded);
+    const nextLit = slots(lit);
+
+    for (const [before, next] of [
+      [this.faded, nextFaded],
+      [this.lit, nextLit],
+    ] as const) {
+      for (const slot of before) {
+        if (!next.has(slot)) {
+          this.rewrite.add(slot);
+        }
+      }
+
+      for (const slot of next) {
+        if (!before.has(slot)) {
+          this.rewrite.add(slot);
+        }
+      }
+    }
+
+    this.faded = nextFaded;
+    this.lit = nextLit;
+  }
+
+  // The relations faded and lit by a focus or a path (setFocus), by slot
+  private faded = new Set<number>();
+  private lit = new Set<number>();
 
   /**
    * setMeasure
@@ -2010,6 +2083,8 @@ export class ArrowStore {
     this.queued.delete(slot);
     this.gridTake(slot);
     this.selected.delete(slot);
+    this.faded.delete(slot);
+    this.lit.delete(slot);
     this.lanes.remove(slot);
 
     if (this.hoveredSlot === slot) {
@@ -2069,8 +2144,14 @@ export class ArrowStore {
 
     // A relation's ends on the facing sides of their tables, each at its column's row (its
     // saved `at`, kept on its column by the editor, database-relations.ts)
+    // (their headers' middles when the view is far out: docs/specs/database-detail-levels.md)
     if (relation) {
-      faceRows(startEnd, endEnd, this.ats[slot * 2] ?? 0.5, this.ats[slot * 2 + 1] ?? 0.5);
+      faceRows(
+        startEnd,
+        endEnd,
+        this.headersOnly ? headerAt(startEnd.height) : (this.ats[slot * 2] ?? 0.5),
+        this.headersOnly ? headerAt(endEnd.height) : (this.ats[slot * 2 + 1] ?? 0.5),
+      );
     }
 
     routeWindow(windowScratch, startEnd, endEnd, bends, bendCount);
@@ -2762,11 +2843,14 @@ export class ArrowStore {
             this.styles[slot * STYLE_BYTES + START_HEAD] ?? 0,
             this.styles[slot * STYLE_BYTES + END_HEAD] ?? 0,
             this.styles[slot * STYLE_BYTES + ROUTE] ?? ROUTE_ELBOW,
-            this.selected.has(slot) || (relation && slot === this.hoveredSlot),
+            this.selected.has(slot) ||
+              this.lit.has(slot) ||
+              (relation && slot === this.hoveredSlot),
             cut,
             this.colors[slot] ?? 0,
             relation,
             relation && this.isOptional(slot),
+            this.faded.has(slot) && !this.selected.has(slot),
           )
         : 0;
 
@@ -2980,6 +3064,8 @@ let cornerRadius = ARROW_RADIUS;
 
 // The flag of a Database page's relation: its line grey whatever its colour (board-arrows.ts)
 const RELATION_FLAG = 32;
+// The flag of a relation faded by a focus or a path: drawn at FADED_ALPHA (board-arrows.ts)
+const FADED_FLAG = 64;
 
 // An instance written: its kind, its first and second points (a head's second is its direction,
 // not a place), its third (a corner's centre, a quadratic piece's control point), its phase (a
@@ -3035,6 +3121,7 @@ function emit(
   color: number,
   relation = false,
   optional = false,
+  faded = false,
 ): number {
   if (n < 2) {
     return 0;
@@ -3051,7 +3138,11 @@ function emit(
   lineWidth = relation ? RELATION_WIDTH : strokeWidth(width);
   cornerRadius = relation ? RELATION_RADIUS : ARROW_RADIUS;
   lineFlags =
-    (dashed ? 1 : 0) | (selected ? 2 : 0) | ((color & 7) << 2) | (relation ? RELATION_FLAG : 0);
+    (dashed ? 1 : 0) |
+    (selected ? 2 : 0) |
+    ((color & 7) << 2) |
+    (relation ? RELATION_FLAG : 0) |
+    (faded ? FADED_FLAG : 0);
   cellX = Math.floor((route[base] ?? 0) / CHUNK_SIZE);
   cellY = Math.floor((route[base + 1] ?? 0) / CHUNK_SIZE);
   originX = cellX * CHUNK_SIZE;

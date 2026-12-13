@@ -5,7 +5,7 @@
 // fixture packages/contracts/fixtures/database-sizes.json holds the sizes these give; the front
 // checks its own against them with a small tolerance (its fonts are the browser's).
 
-use super::model::{ColumnDef, EnumDef, TableDef};
+use super::model::{ColumnDef, Detail, EnumDef, TableDef};
 use crate::lettering::{face_of, measure_in};
 
 /// A table's and an enum's least width.
@@ -33,6 +33,10 @@ pub const FLAG_GAP: f64 = 4.0;
 pub const HEADER_PADDING_LEFT: f64 = 16.0;
 pub const HEADER_PADDING_RIGHT: f64 = 14.0;
 pub const HEADER_ICON: f64 = 16.0;
+/// The room kept at the header's right for the count of hidden rows (`+n`) of a block not at full
+/// detail, whatever n, so its width never depends on its level's rows
+/// (docs/specs/database-detail-levels.md; database-layout.ts's HIDDEN_PILL_ROOM).
+pub const HIDDEN_PILL_ROOM: f64 = 40.0;
 
 /// BlockFont
 ///
@@ -155,12 +159,71 @@ pub fn column_width(column: &ColumnDef) -> f64 {
         + measure_block_text(&column.kind, BlockFont::Kind)
 }
 
-fn header_width(name: &str) -> f64 {
+fn header_width(name: &str, detail: Detail) -> f64 {
     HEADER_PADDING_LEFT
         + HEADER_ICON
         + CELL_GAP
         + measure_block_text(name, BlockFont::Header)
         + HEADER_PADDING_RIGHT
+        + if detail == Detail::Full {
+            0.0
+        } else {
+            HIDDEN_PILL_ROOM
+        }
+}
+
+/// shown_columns
+///
+/// Args:    table: a definition
+/// Returns: the columns its block shows as rows, in order (docs/specs/database-detail-levels.md,
+///          item 1; database-layout.ts's shownColumns): all at full, none at header; at keys its
+///          primary keys, its unique columns and those a relation joins (`linked`)
+pub fn shown_columns(table: &TableDef) -> Vec<&ColumnDef> {
+    match table.detail {
+        Detail::Full => table.columns.iter().collect(),
+        Detail::Header => Vec::new(),
+        Detail::Keys => table
+            .columns
+            .iter()
+            .filter(|column| column.pk || column.unique || table.linked.contains(&column.id))
+            .collect(),
+    }
+}
+
+/// header_at
+///
+/// Args:    height: a block's
+/// Returns: the `at` of the header's middle on its sides, where a relation's end goes when its
+///          column's row is not shown (database-layout.ts's headerAt)
+pub fn header_at(height: f64) -> f64 {
+    if height <= 0.0 {
+        return 0.5;
+    }
+
+    ((BLOCK_BORDER + BLOCK_HEADER / 2.0) / height).min(1.0)
+}
+
+/// column_at
+///
+/// Args:    table: a definition; column: a column's id; height: its block's
+/// Returns: the `at` of a relation's end on that column: its row's middle among the rows shown,
+///          the header's middle when its row is not shown (database-relations.ts's columnAt)
+pub fn column_at(table: &TableDef, column: u32, height: f64) -> f64 {
+    match shown_columns(table)
+        .iter()
+        .position(|shown| shown.id == column)
+    {
+        Some(place) if height > 0.0 => row_middle(place, height),
+        _ => header_at(height),
+    }
+}
+
+/// table_height
+///
+/// Args:    table: a definition
+/// Returns: its block's height: its header and the rows its level shows
+pub fn table_height(table: &TableDef) -> f64 {
+    BLOCK_BORDER * 2.0 + BLOCK_HEADER + rows_height(shown_columns(table).len(), ROW_HEIGHT)
 }
 
 fn block_width(inner: f64) -> f64 {
@@ -177,7 +240,7 @@ pub fn table_content_width(table: &TableDef) -> f64 {
     let rows = table.columns.iter().map(column_width).fold(0.0, f64::max);
 
     (rows + (BODY_PADDING_X + BLOCK_BORDER) * 2.0)
-        .max(header_width(&table.name) + BLOCK_BORDER * 2.0)
+        .max(header_width(&table.name, table.detail) + BLOCK_BORDER * 2.0)
 }
 
 /// table_size
@@ -186,10 +249,7 @@ pub fn table_content_width(table: &TableDef) -> f64 {
 /// Returns: its block's width (its content's, 280 at least, on the grid of 8) and height (its
 ///          header and its rows)
 pub fn table_size(table: &TableDef) -> (f64, f64) {
-    (
-        block_width(table_content_width(table)),
-        BLOCK_BORDER * 2.0 + BLOCK_HEADER + rows_height(table.columns.len(), ROW_HEIGHT),
-    )
+    (block_width(table_content_width(table)), table_height(table))
 }
 
 /// enum_content_width
@@ -204,7 +264,7 @@ pub fn enum_content_width(enumeration: &EnumDef) -> f64 {
         .fold(0.0, f64::max);
 
     (rows + (BODY_PADDING_X + BLOCK_BORDER) * 2.0)
-        .max(header_width(&enumeration.name) + BLOCK_BORDER * 2.0)
+        .max(header_width(&enumeration.name, enumeration.detail) + BLOCK_BORDER * 2.0)
 }
 
 /// enum_size
@@ -215,7 +275,13 @@ pub fn enum_content_width(enumeration: &EnumDef) -> f64 {
 pub fn enum_size(enumeration: &EnumDef) -> (f64, f64) {
     (
         block_width(enum_content_width(enumeration)),
-        BLOCK_BORDER * 2.0 + BLOCK_HEADER + rows_height(enumeration.values.len(), VALUE_HEIGHT),
+        BLOCK_BORDER * 2.0
+            + BLOCK_HEADER
+            + if enumeration.detail == Detail::Full {
+                rows_height(enumeration.values.len(), VALUE_HEIGHT)
+            } else {
+                0.0
+            },
     )
 }
 
@@ -301,5 +367,39 @@ mod tests {
 
         // The first row's middle: 1 + 44 + 10 + 17 = 72 of a block 100 high
         assert_eq!(row_middle(0, 100.0), 0.72);
+    }
+
+    #[test]
+    fn detail_levels_show_their_rows_and_place_ends_on_them_or_the_header() {
+        let mut table = super::super::model::new_table_def("t");
+        table.columns.push(ColumnDef::blank(2, "a", "int"));
+        table.columns.push(ColumnDef::blank(3, "b", "int"));
+        let (full_width, _) = table_size(&table);
+
+        table.detail = Detail::Keys;
+        table.linked = vec![3];
+        let names: Vec<&str> = shown_columns(&table)
+            .iter()
+            .map(|column| column.name.as_str())
+            .collect();
+        assert_eq!(names, ["id", "b"]);
+        let (width, height) = table_size(&table);
+        assert_eq!(height, table_height(&table));
+        assert_eq!(height, 2.0 + 44.0 + 20.0 + 2.0 * 34.0 + 2.0);
+        assert!(width >= full_width);
+        // b is the second row shown; a, hidden, goes to the header
+        assert_eq!(column_at(&table, 3, height), row_middle(1, height));
+        assert_eq!(column_at(&table, 2, height), header_at(height));
+
+        table.detail = Detail::Header;
+        assert!(shown_columns(&table).is_empty());
+        assert_eq!(table_size(&table).1, 46.0);
+        // The level last in the text, and read back
+        let text = super::super::model::write_table(&table);
+        assert!(text.ends_with(r#"],"detail":"header"}"#), "{text}");
+        assert_eq!(
+            super::super::model::read_table(&text).map(|t| t.detail),
+            Some(Detail::Header)
+        );
     }
 }

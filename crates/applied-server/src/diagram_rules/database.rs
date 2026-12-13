@@ -59,6 +59,7 @@ pub fn tables_of(bricks: &[(i64, BrickFields)]) -> Vec<Table> {
                 note: None,
                 next: 1,
                 columns: Vec::new(),
+                ..TableDef::default()
             }),
         })
         .collect()
@@ -77,6 +78,7 @@ pub fn enums_of(bricks: &[(i64, BrickFields)]) -> Vec<Enumeration> {
             def: read_enum(&brick.text).unwrap_or(EnumDef {
                 name: String::new(),
                 values: Vec::new(),
+                ..EnumDef::default()
             }),
         })
         .collect()
@@ -425,6 +427,7 @@ mod tests {
             note: None,
             next: columns.len() as u32 + 1,
             columns,
+            ..TableDef::default()
         };
 
         (id, brick(ROLE_TABLE, &write_table(&def)))
@@ -440,6 +443,7 @@ mod tests {
                     note: None,
                 })
                 .collect(),
+            ..EnumDef::default()
         };
 
         (id, brick(ROLE_ENUM, &write_enum(&def)))

@@ -15,20 +15,30 @@ import {
   BLOCK_FONTS,
   BODY_PADDING_X,
   CELL_GAP,
+  detailOf,
   FLAG_GAP,
   FLAG_PADDING,
   flagsOf,
   HEADER_ICON,
   HEADER_PADDING_LEFT,
   HEADER_PADDING_RIGHT,
+  HIDDEN_PILL_ROOM,
+  hiddenCount,
   ROW_HEIGHT,
   ROW_PADDING,
   rowTop,
+  shownColumns,
   VALUE_HEIGHT,
   type BlockTextMeasure,
 } from '../diagrams/database-layout.js';
 import { SQL_TYPES } from '../diagrams/columns.js';
-import { readEnum, readTable, type ColumnDef } from '../diagrams/database-model.js';
+import {
+  readEnum,
+  readTable,
+  type ColumnDef,
+  type EnumDef,
+  type TableDef,
+} from '../diagrams/database-model.js';
 
 /** The roles of a Database page's bricks (diagrams/database.ts), repeated here for the engine. */
 export const BLOCK_TABLE = 1;
@@ -227,6 +237,32 @@ export interface BlockLayout {
   rowHeight: number;
   rows: BlockRow[];
   stamps: number;
+  /** The count of rows its level hides, `+n`, as a pill at the header's right (its label, its
+   * left edge and width from the block's left edge); undefined when none is hidden
+   * (docs/specs/database-detail-levels.md, item 2). */
+  hidden: HiddenPill | undefined;
+}
+
+/** The `+n` pill of a block's header: its label, its left edge and its width. */
+export interface HiddenPill {
+  label: string;
+  x: number;
+  width: number;
+}
+
+// The `+n` pill of a block hiding n rows, at the header's right, in the flags' font
+function hiddenPill(
+  count: number,
+  width: number,
+  measure: BlockTextMeasure,
+): HiddenPill | undefined {
+  if (count <= 0) {
+    return undefined;
+  }
+
+  const label = `+${String(count)}`;
+  const pillWidth = measure(label, 'flag') + FLAG_PADDING * 2;
+  return { label, x: width - BLOCK_BORDER - HEADER_PADDING_RIGHT - pillWidth, width: pillWidth };
 }
 
 // The SQL types, lower case: a type not among them names an enum
@@ -416,7 +452,8 @@ function makeLayout(
       return undefined;
     }
 
-    const rows = enumeration.values.map((value, index) => ({
+    const shown = detailOf(enumeration) === 'full' ? enumeration.values : [];
+    const rows = shown.map((value, index) => ({
       id: index + 1,
       top: rowTop(index, VALUE_HEIGHT),
       parts: valueParts(value.name, rowWidth, measure),
@@ -425,12 +462,13 @@ function makeLayout(
     return {
       enumeration: true,
       icon: ENUM_ICON,
-      header: headerParts(enumeration.name, width, measure),
+      header: headerParts(enumeration.name, headerRoom(enumeration, width), measure),
       rowX,
       rowWidth,
       rowHeight: VALUE_HEIGHT,
       rows,
       stamps: rows.length,
+      hidden: hiddenPill(hiddenCount(enumeration), width, measure),
     };
   }
 
@@ -440,7 +478,7 @@ function makeLayout(
     return undefined;
   }
 
-  const rows = table.columns.map((column, index) => ({
+  const rows = shownColumns(table).map((column, index) => ({
     id: column.id,
     top: rowTop(index, ROW_HEIGHT),
     parts: columnParts(column, rowWidth, measure),
@@ -455,13 +493,20 @@ function makeLayout(
   return {
     enumeration: false,
     icon: table.icon !== null && ICON_NAME.test(table.icon) ? table.icon : TABLE_ICON,
-    header: headerParts(table.name, width, measure),
+    header: headerParts(table.name, headerRoom(table, width), measure),
     rowX,
     rowWidth,
     rowHeight: ROW_HEIGHT,
     rows,
     stamps,
+    hidden: hiddenPill(hiddenCount(table), width, measure),
   };
+}
+
+// The width the header's name may take: the block's, less the `+n` pill's room when its level is
+// not full (database-layout.ts keeps that room in the block's width)
+function headerRoom(definition: TableDef | EnumDef, width: number): number {
+  return detailOf(definition) === 'full' ? width : width - HIDDEN_PILL_ROOM;
 }
 
 /**

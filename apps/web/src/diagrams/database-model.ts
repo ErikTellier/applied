@@ -13,6 +13,15 @@ export const DEFINITION_VERSION = 1;
 /** How an integer column makes its values: an identity column, a serial, or none. */
 export type Increment = 'identity' | 'serial' | null;
 
+/**
+ * Detail
+ *
+ * Usage:  how much of a table or an enum its block shows (docs/specs/database-detail-levels.md,
+ * item 1): every row (full), its keys and its relations' columns (keys), or its header alone.
+ * Written in the definition only when not full.
+ */
+export type Detail = 'full' | 'keys' | 'header';
+
 /** A referential action of a relation; null for the database's default (no action). */
 export type RelationAction =
   'cascade' | 'restrict' | 'set null' | 'set default' | 'no action' | null;
@@ -50,6 +59,11 @@ export interface TableDef {
   note: string | null;
   next: number;
   columns: ColumnDef[];
+  /** Its detail level; absent for full (docs/specs/database-detail-levels.md). */
+  detail?: Detail;
+  /** At Keys, the ids of its columns a relation of the page joins, kept by the engine with the
+   * relations (followRelations), so the rows shown are read from the text alone. */
+  linked?: number[];
 }
 
 /** An enum's value: its name and note (null for none). */
@@ -62,6 +76,8 @@ export interface EnumValue {
 export interface EnumDef {
   name: string;
   values: EnumValue[];
+  /** Header when its values are hidden; absent for full (an enum has no keys). */
+  detail?: Detail;
 }
 
 /**
@@ -169,14 +185,31 @@ export function readTable(text: string): TableDef | undefined {
   }
 
   const highest = columns.reduce((max, column) => Math.max(max, column.id), 0);
-
-  return {
+  const table: TableDef = {
     name: str(value['name']),
     icon: strOrNull(value['icon']),
     note: strOrNull(value['note']),
     next: Math.max(int(value['next'], 1), highest + 1),
     columns,
   };
+  const detail = readDetail(value['detail']);
+
+  if (detail === 'header') {
+    table.detail = detail;
+  } else if (detail === 'keys') {
+    table.detail = detail;
+    const linked = Array.isArray(value['linked']) ? (value['linked'] as unknown[]) : [];
+    table.linked = [...new Set(linked.map((id) => int(id)).filter((id) => id > 0))].sort(
+      (a, b) => a - b,
+    );
+  }
+
+  return table;
+}
+
+// A detail level as written; full for anything else
+function readDetail(value: unknown): Detail {
+  return value === 'keys' || value === 'header' ? value : 'full';
 }
 
 /**
@@ -204,6 +237,12 @@ export function writeTable(table: TableDef): string {
       check: column.check,
       note: column.note,
     })),
+    // The detail level last, and only when not full, so a full table's text is as before
+    ...(table.detail === 'keys'
+      ? { detail: 'keys', linked: [...new Set(table.linked ?? [])].sort((a, b) => a - b) }
+      : table.detail === 'header'
+        ? { detail: 'header' }
+        : {}),
   });
 }
 
@@ -229,7 +268,10 @@ export function readEnum(text: string): EnumDef | undefined {
     }
   }
 
-  return { name: str(value['name']), values };
+  const detail = readDetail(value['detail']);
+  return detail === 'full'
+    ? { name: str(value['name']), values }
+    : { name: str(value['name']), values, detail: 'header' };
 }
 
 /**
@@ -243,6 +285,9 @@ export function writeEnum(enumeration: EnumDef): string {
     v: DEFINITION_VERSION,
     name: enumeration.name,
     values: enumeration.values.map((value) => ({ name: value.name, note: value.note })),
+    ...(enumeration.detail === 'keys' || enumeration.detail === 'header'
+      ? { detail: 'header' }
+      : {}),
   });
 }
 

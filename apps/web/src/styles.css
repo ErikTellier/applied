@@ -3796,3 +3796,80 @@ button.notebook-fold:hover {
 .dbp-count {
   font-weight: 600;
 }
+
+/* The database panel's level and focus depth segments, its path, its hidden columns
+   (docs/specs/database-detail-levels.md) */
+.dbp-segments {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--color-segment);
+  border-radius: var(--radius-sm);
+}
+
+.dbp-segment {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 22px;
+  padding: 0 6px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--color-muted);
+  cursor: pointer;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+}
+
+.dbp-segment svg {
+  width: 16px;
+  height: 16px;
+}
+
+.dbp-segment[aria-pressed='true'] {
+  color: var(--color-text);
+  background: var(--color-surface, #fff);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+}
+
+.dbp-columns-head .dbp-levels {
+  margin-left: auto;
+  margin-right: 8px;
+}
+
+.dbp-focus {
+  border-bottom: 1px solid var(--color-border, #e5e5e5);
+}
+
+.dbp-path {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0;
+  margin: 0;
+  font-size: 12.5px;
+  list-style: none;
+}
+
+.dbp-column-hidden .dbp-column-name,
+.dbp-column-hidden .dbp-column-type {
+  opacity: 0.5;
+}
+
+.dbp-hidden-mark {
+  display: inline-flex;
+  color: var(--color-muted);
+}
+
+.dbp-hidden-mark svg {
+  width: 14px;
+  height: 14px;
+}
+
+.dbp-focus-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

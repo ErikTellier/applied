@@ -154,10 +154,11 @@ import { reserveGroups, saveTitle, thumbUrl, type BoardDescription } from '../ap
 import { PAGE_TYPES, pageTypeOf, untitled } from '../diagrams/types.js';
 import { arrangedTables, editId, relationEnds } from '../diagrams/database-edits.js';
 import type { ColumnFlag } from '../diagrams/columns.js';
-import { ROLE_COLUMN, ROLE_RELATION } from '../diagrams/database.js';
+import { ROLE_COLUMN, ROLE_ENUM, ROLE_RELATION, ROLE_TABLE } from '../diagrams/database.js';
 import { relationNullable } from '../diagrams/database-relations.js';
-import { writeTable } from '../diagrams/database-model.js';
+import { writeTable, type Detail } from '../diagrams/database-model.js';
 import { RelationLinks } from './relation-links.js';
+import { DatabaseFocus } from './database-focus-view.js';
 import {
   DatabaseInteraction,
   type DatabaseEditor,
@@ -237,6 +238,13 @@ const FLIGHT_MS = 250;
 
 // The badge's corner of a portal, in screen pixels: a click there opens it (docs/specs/portals.md)
 const BADGE_PX = { width: 48, height: 22 };
+
+// A Database page's detail levels by Alt and a digit (docs/specs/database-detail-levels.md, item 5)
+const ALT_LEVELS: Record<string, Detail | undefined> = {
+  Digit1: 'full',
+  Digit2: 'keys',
+  Digit3: 'header',
+};
 
 // The tools' shortcuts (letters, any case, without Ctrl)
 const TOOL_KEYS: Record<string, Tool> = {
@@ -386,6 +394,8 @@ export interface BoardEngine {
    * item 7): ids as the API gives them.
    */
   showProblem: (bricks: readonly number[], arrows: readonly number[]) => void;
+  /** A brick selected alone and the view flown to it (a path's table, a search's pick). */
+  showBlock: (key: string) => void;
   /**
    * A diagram page's problems, marked on the board (docs/specs/diagram-pages.md, items 6 and 9):
    * an empty list on another page.
@@ -403,6 +413,13 @@ export interface BoardEngine {
   databaseEditing: () => DatabaseEditor | undefined;
   /** A Database page's groups for the side panel: their names, tables and commands (item 16). */
   databaseGroups: () => DatabaseGroups | undefined;
+  /** A Database page's focus and path (docs/specs/database-detail-levels.md); undefined on
+   * another page. */
+  databaseFocus: () => DatabaseFocus | undefined;
+  /** The detail level the tables and enums given share (undefined: the page's), if one. */
+  detailOf: (keys?: readonly string[]) => Detail | undefined;
+  /** A detail level set on tables and enums (undefined: every one of the page), one step. */
+  setDetail: (keys: readonly string[] | undefined, level: Detail) => void;
   stack: (command: StackCommand) => void;
   stackable: () => Record<StackCommand, boolean>;
   /** Ctrl+G and Ctrl+Shift+G (docs/specs/groups.md). */
@@ -482,6 +499,7 @@ export interface NotebookActions {
     id: number,
     box?: { x: number; y: number; width: number; height: number },
     brick?: number,
+    then?: () => void,
   ) => void;
 }
 
@@ -771,9 +789,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     nullable: (brick: number | string, column: number): boolean =>
       relationNullable(editor.fieldsOf(typeof brick === 'number' ? keyOf(brick) : brick), column),
   };
+  // A focus is the page's: another page ends it (docs/specs/database-detail-levels.md, item 9).
+  // Set once the focus exists, which is made after the first page is followed.
+  const endFocus: { current?: () => void } = {};
   // The arrows told whether the page shown is a Database page: its relations drawn as such
   const followPage = (): void => {
     editor.arrows.setDatabase(page.diagram === 'database' ? databaseRows : undefined);
+    endFocus.current?.();
   };
   followPage();
   let notebookPending = 0;
@@ -849,6 +871,30 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   const databaseUi = new DatabaseInteraction(databaseHost, nameField, (decor) => {
     renderer.setDatabaseDecor(decor);
   });
+
+  // A Database page's focus on a table's neighbours and path between two tables
+  // (docs/specs/database-detail-levels.md, items 9 to 13): a view, drawn by the renderer
+  const databaseFocus = new DatabaseFocus({
+    page: () => page.diagram === 'database',
+    bricks: () => databaseHost.bricks(),
+    fieldsOf: (key) => editor.fieldsOf(key),
+    arrowOf: (key) => editor.arrowOf(key),
+    anchoredTo: (key) => editor.arrows.anchoredTo(key),
+    keysOf: (key) => editor.keysOf(key),
+    selected: () => selection.selected,
+    show: (bricks, faded, lit) => {
+      renderer.setFocus(bricks, faded, lit);
+    },
+    reveal: (boxes) => {
+      revealBoxes(boxes);
+    },
+    notice: (text) => {
+      renderer.uploads.notice(text);
+    },
+  });
+  endFocus.current = () => {
+    databaseFocus.end();
+  };
 
   // The view set, kept within its level, the zoom and the path shown
   const setView = (next: View): void => {
@@ -1295,7 +1341,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     addCard: (id, point) => {
       addCard(id, point);
     },
-    find: (id, box, brick) => {
+    find: (id, box, brick, then) => {
       openPage(id);
 
       if (page.id === id && box) {
@@ -1310,6 +1356,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
             // Selected once there, its chunk loaded by the flight, so it shows which one it was
             if (brick !== undefined && page.id === id) {
               selection.selectOnly([`#${String(brick)}`]);
+              then?.();
             }
           },
         );
@@ -1645,6 +1692,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     refreshInspector();
     // The side panel follows its objects' edits (undo, another page)
     databaseUi.notify();
+    // A focus drawn again from the page as the edit left it
+    databaseFocus.refresh();
   };
   renderer.onSelection = () => {
     shell.set({ hasSelection: selection.selected.size > 0 });
@@ -3112,6 +3161,33 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const tool = shell.get().tool;
     const letter = pressed.key.toLowerCase();
 
+    // A Database page's focus, path and detail levels (docs/specs/database-detail-levels.md):
+    // Escape ends a focus before anything else; F focuses on the tables selected (the path
+    // between two); Alt+1, 2, 3 set Full, Keys, Header on those selected, or on the page's
+    if (page.diagram === 'database' && !selection.busy && selection.editing === undefined) {
+      if (pressed.key === 'Escape' && databaseFocus.end()) {
+        return true;
+      }
+
+      if (
+        tool === 'select' &&
+        !pressed.ctrl &&
+        pressed.alt !== true &&
+        !pressed.shift &&
+        (letter === 'f' || pressed.code === 'KeyF') &&
+        databaseFocus.press()
+      ) {
+        return true;
+      }
+
+      const level = pressed.alt === true && !pressed.ctrl ? ALT_LEVELS[pressed.code] : undefined;
+
+      if (level !== undefined) {
+        setDetail(level);
+        return true;
+      }
+    }
+
     // A Database page's keys on its tables and columns (docs/specs/database-editor.md, item 13):
     // Enter, F2, Delete, Alt+↑ ↓, K N U, Tab, the arrows, a letter writing a name; the board's own
     // keys (a tool's letter, G, I) keep their meaning
@@ -3122,7 +3198,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         (typed) =>
           (typed in DATABASE_KEYS ? DATABASE_KEYS[typed] : TOOL_KEYS[typed]) !== undefined ||
           typed === 'g' ||
-          typed === 'i',
+          typed === 'i' ||
+          typed === 'f',
       )
     ) {
       return true;
@@ -3361,6 +3438,44 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       scale: Math.min(Math.max(fitted.scale, limitsOf().minScale), limitsOf().maxScale),
     });
     moved();
+  };
+
+  // The view brought to boxes when some are out of it: fitted to them all, never zooming in (a
+  // focus's tables, docs/specs/database-detail-levels.md, item 9)
+  const revealBoxes = (
+    boxes: readonly { x: number; y: number; width: number; height: number }[],
+  ): void => {
+    const frame = {
+      minX: Math.min(...boxes.map((box) => box.x)),
+      minY: Math.min(...boxes.map((box) => box.y)),
+      maxX: Math.max(...boxes.map((box) => box.x + box.width)),
+      maxY: Math.max(...boxes.map((box) => box.y + box.height)),
+    };
+    const topLeft = boardToScreen(view, renderer.viewport, { x: frame.minX, y: frame.minY });
+    const bottomRight = boardToScreen(view, renderer.viewport, { x: frame.maxX, y: frame.maxY });
+    const { width, height } = renderer.viewport;
+
+    if (topLeft.x >= 0 && topLeft.y >= 0 && bottomRight.x <= width && bottomRight.y <= height) {
+      return;
+    }
+
+    const fitted = fitRect(frame, renderer.viewport, SELECTION_MARGIN_PX, view.scale);
+    setView({
+      ...fitted,
+      scale: Math.min(Math.max(fitted.scale, limitsOf().minScale), view.scale),
+    });
+    moved();
+  };
+
+  // The detail level set on the tables and enums selected, or every one of the page when none is
+  // (docs/specs/database-detail-levels.md, item 5): one step
+  const setDetail = (level: Detail): void => {
+    const keys = [...selection.selected].filter((key) => {
+      const role = editor.fieldsOf(key)?.role;
+      return role === ROLE_TABLE || role === ROLE_ENUM;
+    });
+    databaseUi.setDetail(keys.length > 0 ? keys : undefined, level);
+    refreshInspector();
   };
 
   const setUiHidden = (hidden: boolean): void => {
@@ -3630,6 +3745,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     arrangeTables,
     databaseEditing: () => (page.diagram === 'database' ? databaseUi.editing : undefined),
     databaseGroups: () => (page.diagram === 'database' ? databaseGroups : undefined),
+    databaseFocus: () => (page.diagram === 'database' ? databaseFocus : undefined),
+    detailOf: (keys) => databaseUi.detailOf(keys),
+    setDetail: (keys, level) => {
+      databaseUi.setDetail(keys, level);
+      refreshInspector();
+    },
     setProblems: (problems) => {
       if (problems.length === 0) {
         renderer.setMarks(undefined);
@@ -3653,6 +3774,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
 
       renderer.setMarks(marked);
+    },
+    showBlock: (key) => {
+      if (editor.fieldsOf(key)) {
+        setTool('select');
+        selection.selectOnly([key]);
+        zoomToSelection();
+      }
     },
     showProblem: (bricks, arrows) => {
       const keys = [

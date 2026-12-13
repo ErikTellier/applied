@@ -2,7 +2,7 @@
 
 ## Status
 
-Draft, 2026-12-13, waiting for the user's approval. Lot 2 of the database survey (large schemas),
+Approved, 2026-12-13 (open questions answered below). Lot 2 of the database survey (large schemas),
 except "one model on several pages", which is another spec.
 
 ## Depends on
@@ -190,11 +190,11 @@ lay out by them, the relations' ends are stored, and an agent reading the page m
 the user sees. A view setting would need every one of them to know the view.
 
 - `TableDef` and `EnumDef` gain `detail: 'full' | 'keys' | 'header'`, written in the canonical
-  form **after `next`** (table) or **after `name`** (enum) as `"detail":"keys"` **only when it is
-  not full**, and read as full when absent. Every definition saved today, the fixtures and the
-  gallery stay as they are, byte for byte. The Rust model (`diagram_rules/model.rs`) mirrors it.
-  The sessions adding indexes and checks to `TableDef` (lot 1) add their keys after `columns`: no
-  clash in the canonical order.
+  form **after `columns`** (table) or **after `values`** (enum) as `"detail":"keys"` **only when
+  it is not full**, and read as full when absent. Every definition saved today, the fixtures and
+  the gallery stay as they are, byte for byte. The Rust model (`diagram_rules/model.rs`) mirrors
+  it. The sessions adding keys to `TableDef` in parallel (lot 1) also add theirs after `columns`;
+  `detail` stays last when they are merged.
 - The **page's level** is not stored: Home's Detail sets every table's.
 - **Focus and path are view state** in the engine (a `Set` of faded keys), like the hover; never
   in the history, the save or the live layer.
@@ -305,17 +305,14 @@ the user sees. A view setting would need every one of them to know the view.
 
 ## Open questions
 
-1. **Zoom under 20 %** (item 8): today a table far out hugs its header while its relations stay
-   on its rows. Proposed: join the headers, as `database-tables.md` item 11 already said. The
-   other way would keep the card at its full box far out (rows as one tint), its relations
-   unchanged, at no routing cost, but the schema would read as tall cards rather than names.
-2. **Keys** shows primary keys, unique columns and relations' columns. Should it also show the
-   columns that are not null (dbdiagram's "keys and required")? Proposed: no, to stay compact.
-3. **A column picked by the search while hidden** (item 16) opens in the panel without changing
-   the table's level. The other way: show it by setting the table to Full (a saved change from a
-   search, which the proposal avoids).
-4. **F** for the focus, rather than a letter of the word "path" for the path: one key, its
-   meaning given by the selection (one table: neighbours; two: path). Fine?
+Answered by the user on 2026-12-13:
+
+1. **Under 20 % zoom the relations join the headers** (item 8), as `database-tables.md` item 11
+   said; the card hugs its header.
+2. **Keys does not show the not-null columns**: keys, unique columns and relations' columns only.
+3. **A hidden column found by the search opens in the side panel only**: the table's level is not
+   changed by a search.
+4. **F is the one key** for the focus (one table) and the path (two tables).
 
 ## Validation
 
@@ -330,3 +327,33 @@ the user sees. A view setting would need every one of them to know the view.
 - Look at it in the running app (the `run` skill) on the gallery's Data model and on a seeded
   page of 500 tables: zoom from 10 % to 150 % at each level, as the user would, without `?stats`.
 - `pnpm bench -- -g database`, then the whole bench; `pnpm bench:baseline` if accepted.
+
+## As built
+
+- **A table's width is that of Full at every level**, computed from all its columns plus room
+  for the `+n` pill. Only the height changes, so a level change never moves a relation's side.
+- **`linked` is stored in the definition** (`"detail":"keys","linked":[ids]`, after `columns`),
+  rather than computed from the page's relations at draw time. This keeps the rows shown a pure
+  function of the text: in both languages, for the fixtures, for undo and for the chunks the
+  server bakes. It is kept up to date by the engine when relations change (`followRelations`)
+  and by `edit_database` (`keep_linked`). A table resized this way does not refit its group:
+  only `setDetail` does.
+- **An enum has two levels**: Keys is written and drawn as Name only.
+- **Ribbon**: Home's Detail is three icon buttons (Full, Keys, Name only) and a Focus toggle,
+  not a menu. The level is applied to the selection, or to the whole page when nothing is
+  selected, as with Alt+1/2/3.
+- **Fading**: blocks are veiled by a white mesh drawn at their text's depth. Faded relations
+  are drawn at 15 % opacity (arrow flag 64), and a path's relations in the accent colour. The
+  veil does not yet cover a group's tab.
+- **Panel**: the focus and path section sits above what is selected. The path lists its steps
+  as `table.column → table.column` links; a link selects its table alone and flies to it.
+- **Search**: the server's `search_from` reads the tables and enums whose text holds the words
+  and matches each name on its own (a column on its name, not on its table's). The schema's
+  results come first: the open page's, then names starting with the words, then by label.
+  A group is labelled as such. A picked value selects its enum; it does not focus the value's
+  field.
+- **E2E** is in its own file, `board-database-detail.spec.ts`, on a schema drawn by an agent,
+  so as not to add to a file other features share.
+- **Bench**: one scenario on the 10k stand. An agent draws the schema on a page made for the
+  run and deleted after it. It measures panning and zooming at each level, the level keys, F
+  twice, and the server's search for a column name held by every table.

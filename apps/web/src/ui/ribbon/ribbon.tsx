@@ -432,6 +432,7 @@ export function CommandItems({
   listsShown = true,
   agentsOpen = false,
   problems,
+  database,
   kind = 'whiteboard',
   tool,
   onTool,
@@ -448,6 +449,9 @@ export function CommandItems({
   agentsOpen?: boolean;
   /** A Database page's problems: their count, and whether the side panel shows them. */
   problems?: { count: number; open: boolean } | undefined;
+  /** A Database page's level shared by every table (undefined: they differ), and whether a focus
+   * or a path is shown (docs/specs/database-detail-levels.md): their buttons pressed then. */
+  database?: { detail: string | undefined; focus: boolean } | undefined;
   kind?: RibbonPage;
   tool?: Tool;
   onTool?: (tool: Tool) => void;
@@ -518,9 +522,13 @@ export function CommandItems({
                 pressed={
                   command.action === 'db:problems'
                     ? (problems?.open ?? false)
-                    : command.tool === undefined
-                      ? pressedOf(command, { library, pen, listsShown, agentsOpen, open })
-                      : command.tool === tool
+                    : command.action?.startsWith('db:detail:') === true
+                      ? command.action === `db:detail:${database?.detail ?? ''}`
+                      : command.action === 'db:focus'
+                        ? (database?.focus ?? false)
+                        : command.tool === undefined
+                          ? pressedOf(command, { library, pen, listsShown, agentsOpen, open })
+                          : command.tool === tool
                 }
                 disabled={
                   open ||

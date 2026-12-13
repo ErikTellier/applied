@@ -34,7 +34,9 @@ import {
   writeEnum,
   writeRelation,
   writeTable,
+  type ColumnDef,
   type DatabaseEditing,
+  type Detail,
   type DatabaseSelection,
   type EnumDef,
   type RelationDef,
@@ -53,7 +55,9 @@ import {
   ROW_HEIGHT,
   enumSize,
   rowAt,
+  detailOf,
   rowTop,
+  shownColumns,
   tableSize,
   type BlockTextMeasure,
 } from '../diagrams/database-layout.js';
@@ -875,7 +879,7 @@ export class DatabaseInteraction {
       const table = this.tableOf(columns.table);
 
       if (fields && table) {
-        table.columns.forEach((column, index) => {
+        shownColumns(table).forEach((column, index) => {
           if (columns.ids.includes(column.id)) {
             decor.selected.push(rowBox(fields, index));
           }
@@ -964,7 +968,14 @@ export class DatabaseInteraction {
   private rowUnder(table: string, point: { x: number; y: number }): number {
     const fields = this.host.fieldsOf(table);
     const def = this.tableOf(table);
-    return fields && def ? rowAt(point.y - fields.y, def.columns.length) : -1;
+    return fields && def ? rowAt(point.y - fields.y, shownColumns(def).length) : -1;
+  }
+
+  // A table's rows as its level shows them (docs/specs/database-detail-levels.md): a row's index
+  // on the board is its place among these
+  private rowsOf(key: string): ColumnDef[] {
+    const table = this.tableOf(key);
+    return table ? shownColumns(table) : [];
   }
 
   /**
@@ -993,7 +1004,7 @@ export class DatabaseInteraction {
 
     if (sole !== undefined && under === sole) {
       const index = this.rowUnder(sole, point.board);
-      const column = this.tableOf(sole)?.columns[index];
+      const column = this.rowsOf(sole)[index];
 
       if (column) {
         const columns = this.columnsNow();
@@ -1056,7 +1067,7 @@ export class DatabaseInteraction {
 
       if (fields && table) {
         press.moved = true;
-        press.index = dropIndex(point.board.y - fields.y, table.columns.length);
+        press.index = dropIndex(point.board.y - fields.y, shownColumns(table).length);
         this.showDecor();
       }
 
@@ -1115,8 +1126,18 @@ export class DatabaseInteraction {
       const from = table?.columns.findIndex((column) => column.id === press.id) ?? -1;
 
       if (table && from >= 0) {
+        // The drop's place among the rows shown, as a place among every column: before the row
+        // shown there, or after the last row shown (a level may hide columns between them)
+        const shown = shownColumns(table);
+        const before = shown[press.index];
+        const last = shown.at(-1);
+        const at = before
+          ? table.columns.indexOf(before)
+          : last
+            ? table.columns.indexOf(last) + 1
+            : table.columns.length;
         // The place among the others once it is taken out
-        const index = press.index > from ? press.index - 1 : press.index;
+        const index = at > from ? at - 1 : at;
 
         if (index !== from) {
           this.setTable(press.table, moveColumnTo(table, press.id, index));
@@ -1160,7 +1181,7 @@ export class DatabaseInteraction {
       return true;
     }
 
-    const column = this.tableOf(block)?.columns[this.rowUnder(block, point.board)];
+    const column = this.rowsOf(block)[this.rowUnder(block, point.board)];
     this.host.selectOnly([block]);
 
     if (column) {
@@ -1465,7 +1486,9 @@ export class DatabaseInteraction {
 
     const made = addColumn(def, after);
 
-    if (!this.setTable(table, made.table)) {
+    // A compact table shows all its columns again, so the new one is seen being written
+    // (docs/specs/database-detail-levels.md, item 6), in the same step
+    if (!this.setTable(table, { ...made.table, detail: 'full', linked: [] })) {
       return;
     }
 
@@ -1473,6 +1496,125 @@ export class DatabaseInteraction {
     this.columns = { table, ids: [made.id] };
     this.notify();
     this.focus(table, made.id);
+  }
+
+  /**
+   * detailOf
+   *
+   * Args:    keys: tables and enums; undefined for every one of the page
+   * Returns: their detail level when they all share one, undefined when they differ or there is
+   *          none (docs/specs/database-detail-levels.md, item 5)
+   */
+  detailOf(keys?: readonly string[]): Detail | undefined {
+    let found: Detail | undefined;
+
+    for (const key of this.detailTargets(keys)) {
+      const definition = this.tableOf(key) ?? this.enumOf(key);
+      const detail = definition ? detailOf(definition) : undefined;
+
+      if (detail === undefined || (found !== undefined && detail !== found)) {
+        return undefined;
+      }
+
+      found = detail;
+    }
+
+    return found;
+  }
+
+  /**
+   * setDetail
+   *
+   * Args:    keys: tables and enums; undefined for every one of the page; detail: the level
+   * Returns: whether it was applied: every block's definition and size, its relations' ends and
+   *          its groups fitted, in one step (docs/specs/database-detail-levels.md, item 5); an
+   *          enum at keys is at its header
+   */
+  setDetail(keys: readonly string[] | undefined, detail: Detail): boolean {
+    const measure = this.measure();
+    const changes: EditChange[] = [];
+    const boxes = new Map<string, BrickFields>();
+
+    for (const key of this.detailTargets(keys)) {
+      const fields = this.host.fieldsOf(key);
+      const table = this.tableOf(key);
+      const enumeration = table ? undefined : this.enumOf(key);
+
+      if (!fields || (!table && !enumeration)) {
+        continue;
+      }
+
+      let text: string;
+      let size: { width: number; height: number };
+
+      if (table) {
+        const next: TableDef = {
+          ...table,
+          detail,
+          linked: detail === 'keys' ? this.linkedOf(key) : [],
+        };
+        text = writeTable(next);
+        size = tableSize(next, measure);
+      } else if (enumeration) {
+        const next: EnumDef = {
+          ...enumeration,
+          detail: detail === 'full' ? 'full' : 'header',
+        };
+        text = writeEnum(next);
+        size = enumSize(next, measure);
+      } else {
+        continue;
+      }
+
+      if (text === fields.text && size.width === fields.width && size.height === fields.height) {
+        continue;
+      }
+
+      changes.push({ op: 'update', id: this.host.editId(key), fields: { text, ...size } });
+      boxes.set(key, { ...fields, ...size });
+    }
+
+    if (changes.length === 0) {
+      return true;
+    }
+
+    return this.host.apply([...changes, ...this.groupChanges(boxes)]);
+  }
+
+  // The tables and enums a level is set on: those given, else the page's
+  private detailTargets(keys: readonly string[] | undefined): string[] {
+    const all =
+      keys ?? [...this.objects(ROLE_TABLE), ...this.objects(ROLE_ENUM)].map(({ key }) => key);
+    return all.filter((key) => {
+      const role = this.host.fieldsOf(key)?.role;
+      return role === ROLE_TABLE || role === ROLE_ENUM;
+    });
+  }
+
+  // The columns of a table the page's relations join, at either end
+  private linkedOf(table: string): number[] {
+    const own = new Set([table, this.host.renamed(table) ?? table]);
+    const linked = new Set<number>();
+
+    for (const key of this.relationsOf(table)) {
+      const arrow = this.relationArrow(key);
+
+      if (!arrow) {
+        continue;
+      }
+
+      const relation = readRelation(arrow.text);
+
+      if (arrow.start.brick !== null && own.has(arrow.start.brick) && relation.from > 0) {
+        linked.add(relation.from);
+      }
+
+      if (arrow.end.brick !== null && own.has(arrow.end.brick) && relation.to > 0) {
+        linked.add(relation.to);
+      }
+    }
+
+    return [...linked];
   }
 
   // A column to open in the side panel

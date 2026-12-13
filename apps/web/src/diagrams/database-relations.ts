@@ -12,12 +12,21 @@ import type { BrickFields } from '@applied/contracts/change';
 import type { EditChange } from '../board/board-editor.js';
 import type { PageArrow } from '../board/arrows.js';
 import { ROLE_RELATION, ROLE_TABLE } from './database.js';
-import { BLOCK_BORDER, ROW_HEIGHT, rowAt, rowTop } from './database-layout.js';
+import {
+  BLOCK_BORDER,
+  ROW_HEIGHT,
+  headerAt,
+  rowAt,
+  rowTop,
+  shownColumns,
+  tableHeight,
+} from './database-layout.js';
 import {
   readRelation,
   readTable,
   updateColumn,
   writeRelation,
+  writeTable,
   type RelationDef,
   type TableDef,
 } from './database-model.js';
@@ -106,13 +115,15 @@ export interface TableBox {
  *
  * Args:    table: a definition; column: a column's id; height: its brick's height
  * Returns: the `at` of an end on that column: its row's middle over the brick's height, from 0
- *          at the top to 1 at the bottom; the middle (0.5) for a column the table does not have
+ *          at the top to 1 at the bottom; the header's middle for a column whose row is not
+ *          shown (its table's level hides it, or the table has no such column:
+ *          docs/specs/database-detail-levels.md, item 4)
  */
 export function columnAt(table: TableDef, column: number, height: number): number {
-  const index = table.columns.findIndex((item) => item.id === column);
+  const index = shownColumns(table).findIndex((item) => item.id === column);
 
   if (index < 0 || height <= 0) {
-    return 0.5;
+    return headerAt(height);
   }
 
   return (rowTop(index) + ROW_HEIGHT / 2) / height;
@@ -126,8 +137,9 @@ export function columnAt(table: TableDef, column: number, height: number): numbe
  *          or a gap
  */
 export function columnOfAt(table: TableDef, at: number, height: number): number | undefined {
-  const index = rowAt(at * height, table.columns.length);
-  return index < 0 ? undefined : table.columns[index]?.id;
+  const rows = shownColumns(table);
+  const index = rowAt(at * height, rows.length);
+  return index < 0 ? undefined : rows[index]?.id;
 }
 
 /**
@@ -216,8 +228,8 @@ export interface RowHandle {
  * rowUnder
  *
  * Args:    box: a table's rectangle; table: its definition; x, y: a board point
- * Returns: the row under the point (its index and column id), undefined outside the table or off
- *          its rows
+ * Returns: the row under the point (its index among the rows shown, and its column's id),
+ *          undefined outside the table or off its rows
  */
 export function rowUnder(
   box: TableBox,
@@ -229,8 +241,9 @@ export function rowUnder(
     return undefined;
   }
 
-  const index = rowAt(y - box.y, table.columns.length);
-  const column = index < 0 ? undefined : table.columns[index]?.id;
+  const rows = shownColumns(table);
+  const index = rowAt(y - box.y, rows.length);
+  const column = index < 0 ? undefined : rows[index]?.id;
   return column === undefined ? undefined : { index, column };
 }
 
@@ -474,6 +487,9 @@ export function followRelations(
     }
   }
 
+  const follow: EditChange[] = [];
+  keepLinked(tablesTouched, arrows, bricks, brickNow, world, follow);
+
   // The relations to follow: those the batch makes or changes, and those of its tables
   const candidates = new Set<string>();
 
@@ -490,8 +506,6 @@ export function followRelations(
       }
     }
   }
-
-  const follow: EditChange[] = [];
 
   for (const key of candidates) {
     const staged = arrows.get(key);
@@ -559,4 +573,100 @@ export function followRelations(
   }
 
   return follow;
+}
+
+// The tables at Keys whose rows shown depend on the batch (docs/specs/database-detail-levels.md,
+// item 1): those it touches, and those at an end of a relation it makes, changes or deletes. For
+// each, its `linked` (the columns its relations join) and its height made right, as updates
+// added to `follow` and staged, so the relations are then placed on the rows as they will be
+function keepLinked(
+  tablesTouched: Set<string>,
+  arrows: ReadonlyMap<string, StagedArrow>,
+  bricks: Map<string, BrickFields | null>,
+  brickNow: (key: string) => BrickFields | undefined,
+  world: RelationWorld,
+  follow: EditChange[],
+): void {
+  const tables = new Set<string>();
+
+  for (const table of tablesTouched) {
+    tables.add(table);
+  }
+
+  for (const [key, staged] of arrows) {
+    for (const arrow of [staged.fields, world.arrowOf(key)]) {
+      if (arrow?.role === ROLE_RELATION) {
+        for (const brick of [arrow.start.brick, arrow.end.brick]) {
+          if (brick !== null) {
+            tables.add(brick);
+          }
+        }
+      }
+    }
+  }
+
+  const done = new Set<string>();
+
+  for (const table of tables) {
+    const keys = world.keysOf(table);
+
+    if (keys.some((one) => done.has(one))) {
+      continue;
+    }
+
+    keys.forEach((one) => done.add(one));
+    const brick = brickNow(table);
+    const def = brick?.role === ROLE_TABLE ? tableOfText(brick.text) : undefined;
+
+    if (!brick || def?.detail !== 'keys') {
+      continue;
+    }
+
+    // The relations on the table once the batch is applied: those anchored to it, and those
+    // the batch makes or moves onto it
+    const own = new Set(keys);
+    const linked = new Set<number>();
+    const relationKeys = new Set<string>(arrows.keys());
+
+    for (const one of keys) {
+      for (const arrow of world.arrowsOf(one)) {
+        relationKeys.add(arrow);
+      }
+    }
+
+    for (const key of relationKeys) {
+      const staged = arrows.get(key);
+      const arrow = staged ? staged.fields : world.arrowOf(key);
+
+      if (arrow?.role !== ROLE_RELATION) {
+        continue;
+      }
+
+      const relation = relationOfText(arrow.text);
+
+      if (arrow.start.brick !== null && own.has(arrow.start.brick) && relation.from > 0) {
+        linked.add(relation.from);
+      }
+
+      if (arrow.end.brick !== null && own.has(arrow.end.brick) && relation.to > 0) {
+        linked.add(relation.to);
+      }
+    }
+
+    const next: TableDef = {
+      ...def,
+      linked: [...linked].filter((id) => def.columns.some((column) => column.id === id)),
+    };
+    const text = writeTable(next);
+    const height = tableHeight(next);
+
+    if (text === brick.text && near(height, brick.height)) {
+      continue;
+    }
+
+    const id = /^#\d+$/.test(table) ? Number(table.slice(1)) : table;
+    follow.push({ op: 'update', id, fields: { text, height } });
+    bricks.set(table, { ...brick, text, height });
+    tablesTouched.add(table);
+  }
 }

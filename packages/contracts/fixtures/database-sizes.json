@@ -1,5 +1,5 @@
 {
-  "about": "The size of a Database page's blocks (docs/specs/database-editor.md, \"The size of a block\"): each case's definition, laid out by crates/applied-server/src/diagram_rules/layout.rs with Inter's own widths (the header and the flags in Inter Bold), gives its block's width and height, and the width its content needs before the least width (280) and the grid of 8. The front (apps/web/src/diagrams/database-layout.ts) measures with the browser's fonts, so it compares contentWidth within a small tolerance, and height exactly.",
+  "about": "The size of a Database page's blocks (docs/specs/database-editor.md, \"The size of a block\"): each case's definition, laid out by crates/applied-server/src/diagram_rules/layout.rs with Inter's own widths (the header and the flags in Inter Bold), gives its block's width and height, and the width its content needs before the least width (280) and the grid of 8. The front (apps/web/src/diagrams/database-layout.ts) measures with the browser's fonts, so it compares contentWidth within a small tolerance, and height exactly. The cases with a `detail` are docs/specs/database-detail-levels.md's levels: at keys, the keys, the unique columns and the `linked` ones shown; at header, none; the width as at full with room for the `+n` pill.",
   "tables": [
     {
       "text": "{\"v\":1,\"name\":\"orders\",\"icon\":\"cart\",\"note\":null,\"next\":4,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":3,\"name\":\"total\",\"type\":\"numeric(10,2)\",\"pk\":false,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":\"0\",\"check\":\"total >= 0\",\"note\":\"in cents\"}]}",
@@ -24,6 +24,30 @@
       "contentWidth": 101.5,
       "width": 280,
       "height": 46
+    },
+    {
+      "text": "{\"v\":1,\"name\":\"order_lines\",\"icon\":null,\"note\":null,\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"integer\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":\"identity\",\"default\":null,\"check\":null,\"note\":null},{\"id\":2,\"name\":\"unit_price_including_every_tax\",\"type\":\"numeric(12,4)\",\"pk\":false,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":\"unit_price_including_every_tax > 0\",\"note\":null},{\"id\":3,\"name\":\"shipped_at\",\"type\":\"timestamptz\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":4,\"name\":\"tags\",\"type\":\"text[]\",\"pk\":false,\"notNull\":false,\"unique\":true,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}],\"detail\":\"keys\",\"linked\":[3]}",
+      "width": 416,
+      "contentWidth": 413.38,
+      "height": 172
+    },
+    {
+      "text": "{\"v\":1,\"name\":\"order_lines\",\"icon\":null,\"note\":null,\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"integer\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":\"identity\",\"default\":null,\"check\":null,\"note\":null},{\"id\":2,\"name\":\"unit_price_including_every_tax\",\"type\":\"numeric(12,4)\",\"pk\":false,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":\"unit_price_including_every_tax > 0\",\"note\":null},{\"id\":3,\"name\":\"shipped_at\",\"type\":\"timestamptz\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":4,\"name\":\"tags\",\"type\":\"text[]\",\"pk\":false,\"notNull\":false,\"unique\":true,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}],\"detail\":\"header\"}",
+      "width": 416,
+      "contentWidth": 413.38,
+      "height": 46
+    },
+    {
+      "text": "{\"v\":1,\"name\":\"customer_billing_addresses_by_country_and_region\",\"icon\":\"map-pin\",\"note\":null,\"next\":2,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}],\"detail\":\"header\"}",
+      "width": 464,
+      "contentWidth": 456.98,
+      "height": 46
+    },
+    {
+      "text": "{\"v\":1,\"name\":\"orders\",\"icon\":\"cart\",\"note\":null,\"next\":4,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":3,\"name\":\"total\",\"type\":\"numeric(10,2)\",\"pk\":false,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":\"0\",\"check\":\"total >= 0\",\"note\":\"in cents\"}],\"detail\":\"keys\",\"linked\":[]}",
+      "width": 280,
+      "contentWidth": 253.28,
+      "height": 100
     }
   ],
   "enums": [
@@ -43,6 +67,12 @@
       "text": "{\"v\":1,\"name\":\"nothing\",\"values\":[]}",
       "contentWidth": 110.5,
       "width": 280,
+      "height": 46
+    },
+    {
+      "text": "{\"v\":1,\"name\":\"order_status\",\"values\":[{\"name\":\"placed\",\"note\":null},{\"name\":\"paid\",\"note\":\"by card\"}],\"detail\":\"header\"}",
+      "width": 280,
+      "contentWidth": 184.6,
       "height": 46
     }
   ]

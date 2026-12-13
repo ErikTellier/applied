@@ -151,3 +151,32 @@ describe('the blocks sizes', () => {
     expect(rowAt(rowTop(3) + 1, 3)).toBe(-1);
   });
 });
+
+// The blocks' sizes the server gives (packages/contracts/fixtures/database-sizes.json): the
+// heights exactly, the content's width within the fonts' difference, at every detail level
+// (docs/specs/database-detail-levels.md)
+describe('the shared sizes', () => {
+  const sizes = JSON.parse(
+    readFileSync(
+      new URL('../../../../packages/contracts/fixtures/database-sizes.json', import.meta.url),
+      'utf8',
+    ),
+  ) as {
+    tables: { text: string; height: number }[];
+    enums: { text: string; height: number }[];
+  };
+  // An estimate of Inter's widths: the heights do not depend on them
+  const measure = (text: string): number => text.length * 7;
+
+  it('gives every case its height, the levels included', () => {
+    for (const { text, height } of sizes.tables) {
+      const table = readTable(text);
+      expect(table && tableSize(table, measure).height, text).toBe(height);
+    }
+
+    for (const { text, height } of sizes.enums) {
+      const enumeration = readEnum(text);
+      expect(enumeration && enumSize(enumeration, measure).height, text).toBe(height);
+    }
+  });
+});
