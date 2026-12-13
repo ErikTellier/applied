@@ -30,7 +30,12 @@ import {
   titleGrowth,
   TITLE_MAX_GROWTH,
   TITLE_MIN_PX,
+  COLUMN_TYPE_TONE,
+  layoutColumn,
+  ROLE_COLUMN,
+  rowStart,
 } from '../../src/board/text-layout.js';
+import { FACE_BOLD } from '../../src/board/text-faces.js';
 
 // A monospaced font: every character half the font size wide
 const measure = (text: string): number => Array.from(text).length * 0.5;
@@ -347,5 +352,46 @@ describe('fitFreeText (docs/specs/free-text.md)', () => {
     expect(fitBox('Une note', M, 37, 28, measure, SHAPE_TEXT)).toEqual(
       fitFreeText('Une note', M, 37, false, measure),
     );
+  });
+});
+
+// A Database page's column (docs/specs/diagram-pages.md, item 12)
+describe('layoutColumn', () => {
+  it('draws a column as its name at the left and its type at the right, in grey', () => {
+    const layout = layoutText('email text unique', 0, 240, 30, measure, 0, 0, false, ROLE_COLUMN);
+
+    expect(layout.columns).toBe(true);
+    expect(layout.rows?.map((row) => [row.text, row.right === true, row.tone])).toEqual([
+      ['email', false, undefined],
+      ['text', true, COLUMN_TYPE_TONE],
+    ]);
+    // One line, the type ending at the room's right end
+    expect(layout.blockHeight).toBe(layout.lineHeight);
+    const type = layout.rows?.[1];
+    expect(type && rowStart(type, 0, layout) + type.width).toBeCloseTo(layout.room / 2);
+  });
+
+  it('bolds the key, leaves the note out, and cuts a long name before the type', () => {
+    const key = layoutColumn('id uuid pk -- the key', 0, 240, 30, measure);
+    expect(key.rows?.[0]?.face).toBe(FACE_BOLD);
+    expect(key.lines).toEqual(['id', 'uuid']);
+
+    const long = layoutColumn(`${'n'.repeat(80)} varchar(255)`, 0, 240, 30, measure);
+    const [name, type] = long.rows ?? [];
+    expect(name?.text.endsWith('…')).toBe(true);
+    expect((name?.width ?? 0) + (type?.width ?? 0)).toBeLessThanOrEqual(long.room);
+  });
+
+  it('lays out any other text as before', () => {
+    expect(layoutText('email text', 0, 240, 30, measure).columns).toBeUndefined();
+  });
+});
+
+describe("a table's header", () => {
+  it('is its name, bold, with or without its markers', () => {
+    for (const text of ['**orders**', 'orders']) {
+      const layout = layoutText(text, 1, 240, 34, measure, 0, 1, true, 2);
+      expect(layout.rows?.map((row) => [row.text, row.face])).toEqual([['orders', FACE_BOLD]]);
+    }
   });
 });

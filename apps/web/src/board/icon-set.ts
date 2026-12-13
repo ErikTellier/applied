@@ -10,6 +10,7 @@ import {
   ICON_SIDE,
   ORDER_TOP,
   SHAPE_ICON,
+  NO_ROLE,
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 
@@ -242,6 +243,7 @@ export function withRecent(recent: readonly string[], name: string): string[] {
 export function iconBrick(name: string, centre: { x: number; y: number }): BrickFields {
   return {
     locked: false,
+    role: NO_ROLE,
     image: '',
     x: Math.round(centre.x - ICON_SIDE / 2),
     y: Math.round(centre.y - ICON_SIDE / 2),

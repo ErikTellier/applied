@@ -6,12 +6,24 @@
 // (docs/specs/inspector.md); undo and redo of the page's own changes (docs/specs/undo-redo.md);
 // the zoom menu's commands: zoom on the selection, the interface hidden (docs/specs/zoom-menu.md);
 // the arrows and lines drawn with the A and L tools (docs/specs/arrows.md).
-import { HEAD_ARROW, HEAD_NONE, SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '@applied/contracts/arrow';
 import {
+  HEAD_ARROW,
+  HEAD_NONE,
+  HEAD_ONE,
+  HEAD_ONE_OR_MANY,
+  SIDE_E,
+  SIDE_N,
+  SIDE_S,
+  SIDE_W,
+} from '@applied/contracts/arrow';
+import {
+  INSIDE_PAD,
+  INSIDE_SIDE,
   insideOrigin,
   isIconName,
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
+  ORDER_STEP,
   ORDER_TOP,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
@@ -22,6 +34,7 @@ import {
   SHAPE_FRAME,
   SHAPE_STROKE,
   SHAPE_TEXT,
+  NO_ROLE,
 } from '@applied/contracts/brick';
 import {
   DEFAULT_LAYOUT,
@@ -121,7 +134,8 @@ import {
   type GroupingState,
   type PortalAction,
 } from './inspector-state.js';
-import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
+import { arrowKeyOf, arrowTarget, isArrowKey, type PageArrow } from './arrows.js';
+import type { Measure } from './text-layout.js';
 import {
   connectArrow,
   copyOf,
@@ -137,6 +151,35 @@ import { saveStateOf, ShellStore, zoomPercent, type Tool } from './shell-store.j
 import type { Pencil } from './pencil.js';
 import type { RawPoint } from './stroke-shape.js';
 import { reserveGroups, saveTitle, thumbUrl, type BoardDescription } from '../api/client.js';
+import { PAGE_TYPES, pageTypeOf, untitled } from '../diagrams/types.js';
+import {
+  arrangedTables,
+  editId,
+  fittedWidth,
+  flagEdits,
+  keysFirstEdits,
+  movedRowEdit,
+  relationEnds,
+  rowWidth,
+} from '../diagrams/database-edits.js';
+import type { ColumnFlag } from '../diagrams/columns.js';
+import {
+  ENUM_WIDTH,
+  freeName,
+  headerName,
+  newEnum,
+  newGroup,
+  newRow,
+  newTable,
+  ROLE_COLUMN,
+  ROLE_ENUM_VALUE,
+  ROLE_GROUP,
+  ROLE_ENUM,
+  ROLE_RELATION,
+  ROLE_TABLE,
+  ROLE_TABLE_NAME,
+  type NewTable,
+} from '../diagrams/database.js';
 import {
   createPage,
   createSection,
@@ -151,8 +194,10 @@ import {
   type Notebook,
   type NotebookOrder,
   type NotebookPage,
-  type PageKind,
+  type PageProblem,
+  type PageSettings,
 } from '../api/notebook.js';
+import { MARK_ERROR, MARK_WARNING } from './selection-overlay.js';
 import {
   arranged,
   boardNotebook,
@@ -225,6 +270,31 @@ const TOOL_KEYS: Record<string, Tool> = {
   e: 'eraser',
 };
 
+// A Database page's keys, over the board's (docs/specs/diagram-pages.md, item 17): its tools take
+// T, R and E, so its Text is X; the shapes and links of a whiteboard are not offered there
+const DATABASE_KEYS: Record<string, Tool | undefined> = {
+  t: 'table',
+  r: 'relation',
+  e: 'enum',
+  x: 'text',
+  o: undefined,
+  d: undefined,
+  f: undefined,
+  l: undefined,
+};
+
+// A Database page's keys on a selection, with Alt and without (docs/specs/diagram-pages.md)
+const DATABASE_ALT_KEYS: Record<string, DatabaseCommand | undefined> = {
+  ArrowUp: 'moveUp',
+  ArrowDown: 'moveDown',
+};
+const DATABASE_SELECTION_KEYS: Record<string, DatabaseCommand | 'group' | undefined> = {
+  c: 'addRow',
+  k: 'flag:pk',
+  u: 'flag:unique',
+  g: 'group',
+};
+
 // How far apart the Eraser tests the board along a drag, in screen pixels
 const ERASE_STEP_PX = 3;
 
@@ -247,7 +317,30 @@ const TOOL_SHAPES: Partial<Record<Tool, number>> = {
 const shapeOf = (tool: Tool): number => TOOL_SHAPES[tool] ?? SHAPE_RECTANGLE;
 
 // Whether a tool draws an arrow or a line
-const drawsArrows = (tool: Tool): boolean => tool === 'arrow' || tool === 'line';
+const drawsArrows = (tool: Tool): boolean =>
+  tool === 'arrow' || tool === 'line' || tool === 'relation';
+
+// Whether a tool places a table or an enum where it is clicked (docs/specs/diagram-pages.md)
+const placesTables = (tool: Tool): boolean => tool === 'table' || tool === 'enum';
+
+/**
+ * DatabaseCommand
+ *
+ * Usage:  a command of a Database page's selection tabs (docs/specs/diagram-pages.md, item 17): a
+ * row added to the table or enum selected, a column's flag toggled, a row moved, a table's colour
+ * or icon set (an icon library's name, docs/specs/database-tables.md, item 2), a group's frame
+ * taken off its tables.
+ */
+export type DatabaseCommand =
+  | 'addRow'
+  | `flag:${ColumnFlag}`
+  | 'moveUp'
+  | 'moveDown'
+  | `color:${number}`
+  | `icon:${string}`
+  | 'ungroup'
+  | 'keysFirst'
+  | 'fit';
 
 /**
  * BoardEngine
@@ -310,6 +403,24 @@ export interface BoardEngine {
   rename: (title: string) => Promise<void>;
   edit: (property: InspectorProperty, value: number | boolean) => void;
   duplicate: () => void;
+  /** The tables selected gathered in a table group (docs/specs/diagram-pages.md, item 17). */
+  groupTables: () => void;
+  /**
+   * The bricks and arrows a problem is about selected and framed (docs/specs/diagram-pages.md,
+   * item 7): ids as the API gives them.
+   */
+  showProblem: (bricks: readonly number[], arrows: readonly number[]) => void;
+  /**
+   * A diagram page's problems, marked on the board (docs/specs/diagram-pages.md, items 6 and 9):
+   * an empty list on another page.
+   */
+  setProblems: (problems: readonly PageProblem[]) => void;
+  /** A command of a Database page's selection tab (docs/specs/diagram-pages.md, item 17). */
+  database: (command: DatabaseCommand) => void;
+  /** Arrange every table of a Database page (Shift+A), in layers by their relations. */
+  arrangeTables: () => void;
+  /** Every table of a Database page fitted to its columns. */
+  fitTables: () => void;
   stack: (command: StackCommand) => void;
   stackable: () => Record<StackCommand, boolean>;
   /** Ctrl+G and Ctrl+Shift+G (docs/specs/groups.md). */
@@ -354,8 +465,9 @@ export interface BoardEngine {
  * deleting the page shown opens the one before it, whose step it becomes).
  *   - openPage: a page shown, its view as last left; `back`, `forward`: the window's history
  *   - addSection: a section at the end, with a first page, opened; addPage: a page at the end of
- *     a section, or under a page (after its subpages), opened; of the kind given, else of the
- *     page shown's (docs/specs/notes.md)
+ *     a section, or under a page (after its subpages), opened; of the type given (a page type's
+ *     id: `whiteboard`, `note`, or a diagram's, `database`), else of the page shown's
+ *     (docs/specs/notes.md, diagram-pages.md)
  *   - renameSection, recolourSection, renamePage: their names; deleteSection, deletePage: gone
  *     (a section with its pages), the last one refused
  *   - arrange: the notebook arranged so (a drag in the lists)
@@ -367,11 +479,13 @@ export interface NotebookActions {
   back: () => void;
   forward: () => void;
   addSection: () => void;
-  addPage: (section: number, parent?: number, kind?: PageKind) => void;
+  addPage: (section: number, parent?: number, type?: string) => void;
   renameSection: (id: number, name: string) => void;
   recolourSection: (id: number, colour: number) => void;
   deleteSection: (id: number) => void;
   renamePage: (id: number, title: string) => Promise<void>;
+  /** A Database page's dialect, kept in its settings (docs/specs/diagram-pages.md, item 17). */
+  setDialect: (id: number, dialect: NonNullable<PageSettings['dialect']>) => void;
   deletePage: (id: number) => void;
   arrange: (order: NotebookOrder) => void;
   foldPage: (id: number, folded: boolean) => void;
@@ -1207,15 +1321,28 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         }
       })();
     },
-    addPage: (section, parent, kind) => {
+    addPage: (section, parent, typeId) => {
       const from = page.id;
-      const madeKind = kind ?? page.kind;
+      const type =
+        PAGE_TYPES.find((candidate) => candidate.id === typeId && candidate.ready) ??
+        pageTypeOf(page) ??
+        PAGE_TYPES[0];
+
+      if (!type?.ready) {
+        return;
+      }
+
+      const body = {
+        section,
+        kind: type.kind,
+        title: untitled(type),
+        ...(parent ? { parent } : {}),
+        ...(type.kind === 'diagram' ? { diagram: type.id } : {}),
+      };
       notebookPending += 1;
       void (async () => {
         try {
-          const made = await createPage(
-            parent ? { section, parent, kind: madeKind } : { section, kind: madeKind },
-          );
+          const made = await createPage(body);
           setNotebook(withPage(notebook, made));
           openPage(made.id);
           recordStep(...pageStep(made, from, true));
@@ -1309,6 +1436,17 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           ),
         );
       }, remove);
+    },
+    setDialect: (id, dialect) => {
+      const now = notebook.pages.find((candidate) => candidate.id === id);
+
+      if (!now || now.settings?.dialect === dialect) {
+        return;
+      }
+
+      const settings = { ...now.settings, dialect };
+      setNotebook(withPage(notebook, { ...now, settings }));
+      sending(() => updatePage(id, { settings }));
     },
     renamePage: async (id, title) => {
       const before = notebook.pages.find((candidate) => candidate.id === id);
@@ -1498,7 +1636,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     creation.cancel();
     arrowCreation.cancel();
     pencil.cancel();
-    arrowCreation.endHead = tool === 'line' ? HEAD_NONE : HEAD_ARROW;
+    arrowCreation.endHead =
+      tool === 'line' ? HEAD_NONE : tool === 'relation' ? HEAD_ONE : HEAD_ARROW;
     selection.connectable = tool === 'select';
     selection.leave();
     shell.set({ tool });
@@ -1743,6 +1882,412 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     selection.openNew(ref);
   };
 
+  // The names of the page's tables or enums, as their headers say them
+  const tableNames = (role: number): Set<string> => {
+    const names = new Set<string>();
+    const bounds = diagramArea();
+
+    if (!bounds) {
+      return names;
+    }
+
+    for (const hit of renderer.bricksIn(bounds)) {
+      const fields = editor.fieldsOf(hit.key);
+
+      if (fields?.role === ROLE_TABLE_NAME) {
+        const frame = editor.layoutParentOf(hit.key)?.frame;
+
+        if (frame === undefined || editor.fieldsOf(frame)?.role === role) {
+          names.add(headerName(fields.text));
+        }
+      }
+    }
+
+    return names;
+  };
+
+  // A table's or an enum's bricks created as one step: its frame, then its header and rows over
+  // it (its layout places them); it is selected, its name open to type (docs/specs/diagram-pages.md,
+  // item 11)
+  const createTable = (made: NewTable): string | undefined => {
+    const frame = nextRef();
+    const header = nextRef();
+    const changes: EditChange[] = [
+      { op: 'create', ref: frame, brick: made.frame },
+      { op: 'create', ref: header, brick: made.header },
+      ...made.rows.map((brick): EditChange => ({ op: 'create', ref: nextRef(), brick })),
+    ];
+
+    try {
+      history.apply(changes);
+    } catch {
+      // Out of the board's extent: nothing created
+      return undefined;
+    }
+
+    return header;
+  };
+
+  // A table or an enum placed with its tool, its top-left corner where it was clicked
+  const placeTable = (at: { x: number; y: number }, enumeration: boolean): void => {
+    const name = freeName(
+      tableNames(enumeration ? ROLE_ENUM : ROLE_TABLE),
+      enumeration ? 'enum' : 'table',
+    );
+    const header = createTable(
+      enumeration ? newEnum(at.x, at.y, name) : newTable(at.x, at.y, name),
+    );
+    setTool('select');
+
+    if (header !== undefined) {
+      selection.openNew(header);
+    }
+  };
+
+  // A Database page's table (or enum) a brick is part of: its frame's key
+  const tableOf = (key: string): string | undefined => {
+    const role = editor.fieldsOf(key)?.role;
+
+    if (role === ROLE_TABLE || role === ROLE_ENUM) {
+      return key;
+    }
+
+    const frame = editor.layoutParentOf(key)?.frame;
+    const frameRole = frame === undefined ? undefined : editor.fieldsOf(frame)?.role;
+
+    return frameRole === ROLE_TABLE || frameRole === ROLE_ENUM ? frame : undefined;
+  };
+
+  // A table's bricks, its header first, then its rows top to bottom, each with its fields
+  const tableBricks = (frame: string): { key: string; fields: BrickFields }[] => {
+    const box = editor.fieldsOf(frame);
+
+    if (!box) {
+      return [];
+    }
+
+    return renderer
+      .bricksIn({ minX: box.x, minY: box.y, maxX: box.x + box.width, maxY: box.y + box.height })
+      .flatMap((hit) => {
+        const fields = editor.fieldsOf(hit.key);
+        return fields && editor.layoutParentOf(hit.key)?.frame === frame
+          ? [{ key: hit.key, fields }]
+          : [];
+      })
+      .sort((a, b) =>
+        a.fields.role === ROLE_TABLE_NAME
+          ? -1
+          : b.fields.role === ROLE_TABLE_NAME
+            ? 1
+            : a.fields.y - b.fields.y,
+      );
+  };
+
+  // The width changes that fit each table to its widest row (Fit to its columns); none for a table
+  // already fitted
+  const fitEdits = (frames: readonly string[], measure: Measure): EditChange[] => {
+    return frames.flatMap((frame) => {
+      const fields = editor.fieldsOf(frame);
+      const rows = tableBricks(frame);
+      const widths = rows.map(({ fields: row }) => rowWidth(row.text, row.role, measure));
+      const width = fittedWidth(widths, fields?.role === ROLE_ENUM ? ENUM_WIDTH : undefined);
+
+      if (!fields || Math.abs(fields.width - width) < 0.5) {
+        return [];
+      }
+
+      // The frame, and its rows as wide as its inside: its layout's padding off each side (8 for a
+      // table made since docs/specs/database-tables.md, 0 before)
+      const padding = LAYOUT_PADDINGS[unpackLayout(fields.layout ?? 0).padding] ?? 0;
+      const inner = width - 2 * padding;
+
+      return [
+        { op: 'update' as const, id: editId(frame), fields: { width } },
+        ...rows.map((row) => ({
+          op: 'update' as const,
+          id: editId(row.key),
+          fields: { width: inner },
+        })),
+      ];
+    });
+  };
+
+  // Where a diagram page's bricks may be: its whole region (the bounds the page opened with miss
+  // what was made since), or the board's bounds for the first page
+  const diagramArea = (): Rect | undefined => {
+    if (page.region === 0) {
+      return pageBounds();
+    }
+
+    const origin = insideOrigin(page.region);
+    const minX = origin.x - INSIDE_PAD;
+    const minY = origin.y - INSIDE_PAD;
+    return { minX, minY, maxX: minX + INSIDE_SIDE, maxY: minY + INSIDE_SIDE };
+  };
+
+  // The page's tables and enums that are in no table group, in their reading order: what Arrange
+  // and Fit every table work on
+  const pageTables = (): { key: string; fields: BrickFields }[] => {
+    const bounds = diagramArea();
+
+    if (!bounds) {
+      return [];
+    }
+
+    const frames = renderer.bricksIn(bounds).flatMap((hit) => {
+      const fields = editor.fieldsOf(hit.key);
+      return fields ? [{ key: hit.key, fields }] : [];
+    });
+    const groups = frames.filter(({ fields }) => fields.role === ROLE_GROUP);
+    const inGroup = (fields: BrickFields): boolean =>
+      groups.some(
+        ({ fields: group }) =>
+          fields.x >= group.x &&
+          fields.y >= group.y &&
+          fields.x + fields.width <= group.x + group.width &&
+          fields.y + fields.height <= group.y + group.height,
+      );
+
+    return frames
+      .filter(
+        ({ fields }) =>
+          (fields.role === ROLE_TABLE || fields.role === ROLE_ENUM) && !inGroup(fields),
+      )
+      .sort((a, b) => a.fields.y - b.fields.y || a.fields.x - b.fields.x);
+  };
+
+  // Every table in layers by its relations, left to right, one step; each relation's ends set
+  // again on the sides of its rows that face each other (docs/specs/diagram-pages.md, use case 6)
+  const arrangeTables = (): void => {
+    const tables = pageTables();
+    const index = new Map(tables.map((table, at) => [table.key, at]));
+    const rows = new Map(tables.map((table) => [table.key, tableBricks(table.key)]));
+    const relations = new Map<string, PageArrow>();
+
+    for (const own of rows.values()) {
+      for (const row of own) {
+        for (const arrow of editor.arrows.anchoredTo(row.key)) {
+          const fields = editor.arrowOf(arrow);
+
+          if (fields?.role === ROLE_RELATION) {
+            relations.set(arrow, fields);
+          }
+        }
+      }
+    }
+
+    // From the table a relation ends on (its key's) to the one it starts from
+    const links = [...relations.values()].flatMap((arrow) => {
+      const from = arrow.end.brick === null ? undefined : tableOf(arrow.end.brick);
+      const to = arrow.start.brick === null ? undefined : tableOf(arrow.start.brick);
+      const fromAt = from === undefined ? undefined : index.get(from);
+      const toAt = to === undefined ? undefined : index.get(to);
+      return fromAt === undefined || toAt === undefined ? [] : [{ from: fromAt, to: toAt }];
+    });
+    const placed = arrangedTables(tables, links);
+    const changes: EditChange[] = [];
+    // Each row where it goes, for its relations' sides
+    const moved = new Map<string, BrickFields>();
+
+    for (const table of tables) {
+      const to = placed.get(table.key);
+      const dx = to ? to.x - table.fields.x : 0;
+      const dy = to ? to.y - table.fields.y : 0;
+
+      for (const brick of [table, ...(rows.get(table.key) ?? [])]) {
+        const x = brick.fields.x + dx;
+        const y = brick.fields.y + dy;
+        moved.set(brick.key, { ...brick.fields, x, y });
+
+        if (dx !== 0 || dy !== 0) {
+          changes.push({ op: 'update', id: editId(brick.key), fields: { x, y } });
+        }
+      }
+    }
+
+    for (const [key, arrow] of relations) {
+      const start = arrow.start.brick === null ? undefined : moved.get(arrow.start.brick);
+      const end = arrow.end.brick === null ? undefined : moved.get(arrow.end.brick);
+      const ends = relationEnds<string | null>(arrow.start, arrow.end, start, end);
+
+      if (ends.start.side !== arrow.start.side || ends.end.side !== arrow.end.side) {
+        changes.push({
+          op: 'update',
+          kind: 'arrow',
+          id: arrowTarget(key),
+          fields: { start: ends.start, end: ends.end },
+        });
+      }
+    }
+
+    if (changes.length === 0) {
+      return;
+    }
+
+    try {
+      history.apply(changes);
+    } catch {
+      return;
+    }
+
+    fitAll();
+  };
+
+  // Every table fitted to its columns, one step
+  const fitTables = (): void => {
+    void fitted(pageTables().map((table) => table.key));
+  };
+
+  // Tables fitted to their columns, one step, once the font's widths are there
+  const fitted = async (frames: readonly string[]): Promise<void> => {
+    const measure = await renderer.whenMeasure();
+    const changes = measure ? fitEdits(frames, measure) : [];
+
+    if (changes.length > 0) {
+      history.apply(changes);
+    }
+  };
+
+  // The changes of a Database page's command on the selection, one step; a row added is selected
+  // and its text opened
+  const database = (command: DatabaseCommand): void => {
+    const keys = [...selection.selected].filter((key) => !isArrowKey(key));
+    const selected = keys.flatMap((key) => {
+      const fields = editor.fieldsOf(key);
+      return fields ? [{ key, fields }] : [];
+    });
+    let changes: EditChange[] = [];
+    let opened: string | undefined;
+
+    if (command === 'addRow') {
+      const frame = keys.map(tableOf).find((key) => key !== undefined);
+      const bricks = frame === undefined ? [] : tableBricks(frame);
+      // After the row selected (the one just written), or at the table's end
+      const last =
+        bricks.find((brick) => keys.length === 1 && brick.key === keys[0]) ?? bricks.at(-1);
+
+      if (frame === undefined || !last) {
+        return;
+      }
+
+      const enumeration = editor.fieldsOf(frame)?.role === ROLE_ENUM;
+      opened = nextRef();
+      // It joins the table, which places it after its last row and grows
+      editor.adoptInLayout(opened, frame);
+      changes = [
+        {
+          op: 'create',
+          ref: opened,
+          brick: newRow(last.fields, '', enumeration ? ROLE_ENUM_VALUE : ROLE_COLUMN),
+        },
+      ];
+    } else if (command.startsWith('flag:')) {
+      changes = flagEdits(
+        selected.filter((brick) => brick.fields.role === ROLE_COLUMN),
+        command.slice(5) as ColumnFlag,
+      );
+    } else if (command === 'moveUp' || command === 'moveDown') {
+      const [row] = selected;
+      const frame = row ? tableOf(row.key) : undefined;
+
+      if (!row || frame === undefined || selected.length !== 1) {
+        return;
+      }
+
+      const rows = tableBricks(frame).filter((brick) => brick.fields.role !== ROLE_TABLE_NAME);
+      const moved = movedRowEdit(rows, row.key, command === 'moveUp' ? -1 : 1);
+      changes = moved ? [moved] : [];
+    } else if (command.startsWith('color:')) {
+      // A table's colour is its header's fill and its name's colour, and its rows' colour (an
+      // enum's name as a type is drawn in it)
+      const color = Number(command.slice(6));
+      const frames = new Set(keys.flatMap((key) => tableOf(key) ?? []));
+      changes = [...frames].flatMap((frame) =>
+        tableBricks(frame).map(({ key, fields }): EditChange => ({
+          op: 'update',
+          id: editId(key),
+          fields: fields.role === ROLE_TABLE_NAME ? { fill: color, color } : { color },
+        })),
+      );
+    } else if (command.startsWith('icon:')) {
+      // A table's icon is its frame's text (tableIconOf); an enum keeps its list
+      const icon = command.slice(5);
+      const frames = new Set(
+        keys.flatMap((key) => {
+          const frame = tableOf(key);
+          return frame !== undefined && editor.fieldsOf(frame)?.role === ROLE_TABLE ? [frame] : [];
+        }),
+      );
+      changes = [...frames]
+        .filter((frame) => editor.fieldsOf(frame)?.text !== icon)
+        .map((frame) => ({ op: 'update', id: editId(frame), fields: { text: icon } }));
+    } else if (command === 'keysFirst') {
+      const frames = new Set(keys.flatMap((key) => tableOf(key) ?? []));
+      changes = [...frames].flatMap((frame) => keysFirstEdits(tableBricks(frame)));
+    } else if (command === 'fit') {
+      void fitted([...new Set(keys.flatMap((key) => tableOf(key) ?? []))]);
+      return;
+    } else if (command === 'ungroup') {
+      // The group's frame alone goes: its tables stay where they are
+      changes = selected
+        .filter((brick) => brick.fields.role === ROLE_GROUP)
+        .map(({ key }) => ({ op: 'delete', id: editId(key) }));
+    }
+
+    if (changes.length === 0) {
+      return;
+    }
+
+    try {
+      history.apply(changes);
+    } catch {
+      return;
+    }
+
+    if (opened !== undefined) {
+      selection.openNew(opened);
+    } else if (command === 'ungroup') {
+      selection.selectOnly([]);
+    }
+
+    refreshInspector();
+  };
+
+  // Enter at the end of a table's row: the next row added after it, its text open
+  renderer.onRowEnd = () => {
+    if (page.diagram === 'database') {
+      database('addRow');
+    }
+  };
+
+  // The tables selected gathered in a table group, under them (docs/specs/diagram-pages.md)
+  const groupTables = (): void => {
+    const boxes = [...selection.selected]
+      .map((key) => editor.fieldsOf(key))
+      .filter(
+        (fields): fields is BrickFields =>
+          fields?.role === ROLE_TABLE || fields?.role === ROLE_ENUM,
+      );
+
+    if (boxes.length === 0) {
+      return;
+    }
+
+    const ref = nextRef();
+    const group = {
+      ...newGroup(boxes, 'Group'),
+      order: Math.max(1, editor.orders().bottom - ORDER_STEP),
+    };
+
+    try {
+      history.apply([{ op: 'create', ref, brick: group }]);
+    } catch {
+      return;
+    }
+
+    selection.selectOnly([ref]);
+  };
+
   // A line drawn with the Pencil: its strokes created, one step of the history, the Pencil left
   // on for the next line (docs/specs/pencil.md)
   const draw = (): void => {
@@ -1765,6 +2310,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           ref: nextRef(),
           brick: {
             locked: false,
+            role: NO_ROLE,
             image: '',
             x: stroke.x,
             y: stroke.y,
@@ -1801,12 +2347,27 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // An arrow or a line drawn with the A or L tool: created, selected alone, the tool back to
   // Sélection
   const createArrow = (released: PointerInput): void => {
-    const arrow = arrowCreation.release(released);
+    const made = arrowCreation.release(released);
 
-    if (!arrow) {
+    if (!made) {
       return;
     }
 
+    // A relation: from the many side's row to the one side's, its heads its cardinality
+    const rowOf = (key: string | null): BrickFields | undefined => {
+      const fields = key === null ? undefined : editor.fieldsOf(key);
+      return fields?.role === ROLE_COLUMN ? fields : undefined;
+    };
+    const arrow =
+      shell.get().tool === 'relation'
+        ? {
+            ...made,
+            ...relationEnds(made.start, made.end, rowOf(made.start.brick), rowOf(made.end.brick)),
+            role: ROLE_RELATION,
+            startHead: HEAD_ONE_OR_MANY,
+            endHead: HEAD_ONE,
+          }
+        : made;
     const ref = `a:${nextRef()}`;
 
     try {
@@ -2751,6 +3312,44 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const tool = shell.get().tool;
     const letter = pressed.key.toLowerCase();
 
+    // A Database page's selection keys (docs/specs/diagram-pages.md, item 17): C adds a row, K
+    // and U toggle the key and Unique, Alt+↑ and Alt+↓ move a row, G groups the tables
+    const databaseCommand =
+      page.diagram === 'database' &&
+      tool === 'select' &&
+      !pressed.ctrl &&
+      !pressed.shift &&
+      selection.editing === undefined &&
+      !selection.busy &&
+      [...selection.selected].length > 0
+        ? pressed.alt
+          ? DATABASE_ALT_KEYS[pressed.key]
+          : DATABASE_SELECTION_KEYS[letter]
+        : undefined;
+
+    // Shift+A arranges every table of a Database page
+    if (
+      page.diagram === 'database' &&
+      pressed.shift &&
+      !pressed.ctrl &&
+      !pressed.alt &&
+      (letter === 'a' || pressed.code === 'KeyA') &&
+      selection.editing === undefined
+    ) {
+      arrangeTables();
+      return true;
+    }
+
+    if (databaseCommand === 'group') {
+      groupTables();
+      return true;
+    }
+
+    if (databaseCommand !== undefined) {
+      database(databaseCommand);
+      return true;
+    }
+
     if (pressed.ctrl) {
       if (letter === 'd' && !pressed.shift) {
         duplicate();
@@ -2875,7 +3474,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return true;
     }
 
-    const chosen = pressed.shift ? undefined : TOOL_KEYS[letter];
+    const keys = page.diagram === 'database' && letter in DATABASE_KEYS ? DATABASE_KEYS : TOOL_KEYS;
+    const chosen = pressed.shift ? undefined : keys[letter];
 
     if (chosen && !creation.busy && !arrowCreation.busy && !selection.busy && !pencil.busy) {
       setTool(chosen);
@@ -3010,6 +3610,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         selection.eraseAt(input(point, shift));
       } else if (shell.get().tool === 'pencil') {
         pencil.press(inkOf(ink ?? { ...point, pressure: undefined, time: performance.now() }));
+      } else if (placesTables(shell.get().tool)) {
+        // Placed where the press ends (release)
       } else if (drawsBricks(shell.get().tool)) {
         creation.press(input(point, shift), shapeOf(shell.get().tool));
       } else if (drawsArrows(shell.get().tool)) {
@@ -3040,6 +3642,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
             (trail ?? [{ ...point, pressure: undefined, time: performance.now() }]).map(inkOf),
           );
         }
+      } else if (placesTables(shell.get().tool)) {
+        // Nothing drawn while it moves: a table is placed whole
       } else if (drawsBricks(shell.get().tool)) {
         creation.move(input(point, shift));
       } else if (drawsArrows(shell.get().tool)) {
@@ -3056,6 +3660,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         history.end();
       } else if (shell.get().tool === 'pencil') {
         draw();
+      } else if (placesTables(shell.get().tool)) {
+        placeTable(input(point, shift).board, shell.get().tool === 'enum');
       } else if (drawsBricks(shell.get().tool)) {
         create(input(point, shift));
       } else if (drawsArrows(shell.get().tool)) {
@@ -3156,6 +3762,46 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
     edit,
     duplicate,
+    groupTables,
+    database,
+    arrangeTables,
+    fitTables,
+    setProblems: (problems) => {
+      if (problems.length === 0) {
+        renderer.setMarks(undefined);
+        return;
+      }
+
+      // Each brick and arrow with its worst severity
+      const marked = { bricks: new Map<number, number>(), arrows: new Map<number, number>() };
+
+      for (const problem of problems) {
+        const severity = problem.severity === 'error' ? MARK_ERROR : MARK_WARNING;
+
+        for (const [ids, into] of [
+          [problem.bricks, marked.bricks],
+          [problem.arrows, marked.arrows],
+        ] as const) {
+          for (const id of ids) {
+            into.set(id, Math.max(into.get(id) ?? 0, severity));
+          }
+        }
+      }
+
+      renderer.setMarks(marked);
+    },
+    showProblem: (bricks, arrows) => {
+      const keys = [
+        ...bricks.map((id) => editor.keyOfId(id)),
+        ...arrows.map((id) => arrowKeyOf(id)),
+      ].filter((key) => editor.fieldsOf(key) !== undefined || editor.arrowOf(key) !== undefined);
+
+      if (keys.length > 0) {
+        setTool('select');
+        selection.selectOnly(keys);
+        zoomToSelection();
+      }
+    },
     stack,
     stackable,
     group,

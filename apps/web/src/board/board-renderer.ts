@@ -96,7 +96,7 @@ import {
   type ConnectBox,
   type Place as QuickPlace,
 } from './quick-connect.js';
-import { SelectionOverlay } from './selection-overlay.js';
+import { SelectionOverlay, type ProblemMarks } from './selection-overlay.js';
 import { History } from './history.js';
 import { HtmlTexts, type TextsMode } from './html-texts.js';
 import { TextEditor } from './text-editor.js';
@@ -297,6 +297,20 @@ export class BoardRenderer {
   // The field a brick's text is written in (docs/specs/text-editing.md), once the canvas is in
   // the page; the font that measures the texts, once loaded
   private textEditor: TextEditor | undefined;
+
+  /**
+   * setMarks
+   *
+   * Args:    marks: a diagram page's problems as marks, undefined for none
+   * Purpose: the marks drawn over the board from the next frame (docs/specs/diagram-pages.md)
+   */
+  setMarks(marks: ProblemMarks | undefined): void {
+    this.overlay.setMarks(marks);
+    this.requestFrame();
+  }
+
+  /** Told when Enter ends a Database table's row being written: the engine adds the next. */
+  onRowEnd: (() => void) | undefined;
   // The texts the browser draws while they can be read, and a count of the chunks' changes
   private htmlTexts: HtmlTexts | undefined;
   private chunksVersion = 0;
@@ -311,6 +325,8 @@ export class BoardRenderer {
   private readonly tiles = new Map<string, Sprite>();
   private previewSettled = false;
   private fontAsked = false;
+  // The font's loading, once asked: what whenMeasure waits for
+  private fontLoad: Promise<BrickFont | undefined> | undefined;
   // The marks already left
   private previewMarked = false;
   private squaresMarked = false;
@@ -581,6 +597,10 @@ export class BoardRenderer {
     // The Lines row follows the caret in the text written (docs/specs/rich-text.md, item 5)
     this.textEditor.onCaret = () => {
       this.onSelection();
+    };
+    // Enter at the end of a table's row (docs/specs/diagram-pages.md, item 11)
+    this.textEditor.onRowEnd = () => {
+      this.onRowEnd?.();
     };
     // The depth test passes when nearer or equal: each brick over those before it, each text over
     // its own brick (depth.ts); PixiJS never sets the function itself
@@ -910,8 +930,9 @@ export class BoardRenderer {
   // Loads Inter and turns it into the distance-field font, at the first frame a text may be read (none
   // can at the opening's view, which keeps it off the opening's path); the texts show once it is
   // ready, the board drawn meanwhile. A font that fails leaves the bricks without their texts
-  private askFont(): void {
-    void installBrickFont().then(
+  private askFont(): Promise<BrickFont | undefined> {
+    this.fontAsked = true;
+    this.fontLoad ??= installBrickFont().then(
       (font) => {
         if (!this.abort.signal.aborted) {
           this.brickFont = font;
@@ -920,9 +941,23 @@ export class BoardRenderer {
           this.editor.arrows.setMeasure(font.measure);
           this.requestFrame();
         }
+
+        return font;
       },
       () => undefined,
     );
+    return this.fontLoad;
+  }
+
+  /**
+   * whenMeasure
+   *
+   * Returns: the font's widths once it is loaded, asked now if no text asked for it yet (a table
+   *          fitted to its columns at 100 %, where the browser draws the texts); undefined if the
+   *          font fails
+   */
+  async whenMeasure(): Promise<Measure | undefined> {
+    return this.brickFont?.measure ?? (await this.askFont())?.measure;
   }
 
   private stopLoads(): void {
@@ -1134,8 +1169,7 @@ export class BoardRenderer {
     );
 
     if (!this.fontAsked && (this.texts.wanted(this.view.scale) || this.selection.editing)) {
-      this.fontAsked = true;
-      this.askFont();
+      void this.askFont();
     }
 
     // The browser draws the view's texts while they can be read (docs/specs/html-texts.md); the
@@ -1619,7 +1653,7 @@ export class BoardRenderer {
         // Its instances, its ranks (float32, one a brick) and its strokes
         bytes: instances.byteLength + order.byteLength + strokeBytes,
       });
-      this.texts.add(next.place, instances, texts, order);
+      this.texts.add(next.place, instances, texts, order, next.chunk.roles);
       this.chunksVersion += 1;
       // The live bricks it holds hidden in it, before its first frame
       this.live.addChunk({
@@ -1638,6 +1672,7 @@ export class BoardRenderer {
         icons: next.chunk.icons,
         insides: next.chunk.insides,
         layouts: next.chunk.layouts,
+        roles: next.chunk.roles,
       });
       // The arrows anchored to its bricks routed from them
       this.editor.arrows.bricksArrived(next.place.cx, next.place.cy, ids, instances);

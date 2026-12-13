@@ -128,6 +128,12 @@ function fakeEngine(): BoardEngine {
     rename: vi.fn(() => Promise.resolve()),
     edit: vi.fn(),
     duplicate: vi.fn(),
+    groupTables: vi.fn(),
+    showProblem: vi.fn(),
+    setProblems: vi.fn(),
+    arrangeTables: vi.fn(),
+    fitTables: vi.fn(),
+    database: vi.fn(),
     stack: vi.fn(),
     stackable: vi.fn(() => ({ front: false, forward: false, backward: false, back: false })),
     group: vi.fn(),
@@ -158,6 +164,7 @@ function fakeEngine(): BoardEngine {
       recolourSection: vi.fn(),
       deleteSection: vi.fn(),
       renamePage: vi.fn(() => Promise.resolve()),
+      setDialect: vi.fn(),
       foldPage: vi.fn(),
       deletePage: vi.fn(),
       arrange: vi.fn(),
@@ -616,6 +623,7 @@ describe('BoardPage, the shell (notebook.md, step 1)', () => {
     expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
     act(() => {
       engine.inspector.set({
+        role: 0,
         count: 2,
         name: undefined,
         fill: 0,

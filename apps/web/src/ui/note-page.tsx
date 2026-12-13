@@ -337,7 +337,8 @@ export function NotePage({
               pages={pages.map((entry) => ({
                 id: entry.id,
                 title: entry.title,
-                kind: entry.kind,
+                // A diagram page is a board: a note links to it and shows it as a whiteboard
+                kind: entry.kind === 'note' ? 'note' : 'whiteboard',
               }))}
               pageCard={(card) => {
                 const shown = pages.find((entry) => entry.id === card);
@@ -346,10 +347,10 @@ export function NotePage({
                   return undefined;
                 }
 
-                const thumb = shown.kind === 'whiteboard' ? pageThumb(shown.region) : undefined;
+                const thumb = shown.kind !== 'note' ? pageThumb(shown.region) : undefined;
                 return {
                   title: shown.title,
-                  kind: shown.kind,
+                  kind: shown.kind === 'note' ? 'note' : 'whiteboard',
                   ...(thumb === undefined ? {} : { thumb }),
                   // A note's first lines as plain text, as its card on a whiteboard shows them
                   ...(shown.excerpt === undefined ? {} : { excerpt: plainExcerpt(shown.excerpt) }),

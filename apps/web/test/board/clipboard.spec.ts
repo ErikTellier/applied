@@ -23,6 +23,7 @@ import type { Measure } from '../../src/board/text-layout.js';
 
 const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
   locked: false,
+  role: 0,
   image: '',
   x: 0,
   y: 0,
@@ -53,8 +54,8 @@ const refs = () => {
 };
 
 describe('toClipboard and fromClipboard', () => {
-  it('write the bricks in drawing order and read them back the same', () => {
-    const one = brick({ x: 100, text: 'Un' });
+  it('write the bricks in drawing order and read them back the same, their roles kept', () => {
+    const one = brick({ x: 100, text: 'Un', role: 7 });
     const two = brick({ x: 300, y: 40, text: 'Deux' });
     const three = brick({ x: 500, text: 'Trois' });
     const text = toClipboard([
@@ -165,6 +166,7 @@ describe('arrows through the clipboard', () => {
   });
   const arrow = (start: PageArrow['start'], to: PageArrow['start']): PageArrow => ({
     locked: false,
+    role: 0,
     start,
     end: to,
     width: 1,
@@ -181,7 +183,7 @@ describe('arrows through the clipboard', () => {
   });
 
   it('pastes an arrow between two bricks copied onto their copies, another free', () => {
-    const a = brick({ x: 0, y: 0 });
+    const a = brick({ x: 0, y: 0, role: 255 });
     const b = brick({ x: 400, y: 200 });
     const text = toClipboard(
       [
@@ -191,7 +193,7 @@ describe('arrows through the clipboard', () => {
       [
         {
           key: 'a#1',
-          fields: arrow(end('#1', SIDE_E), end('#2', SIDE_W)),
+          fields: { ...arrow(end('#1', SIDE_E), end('#2', SIDE_W)), role: 9 },
           ends: [100, 25, 400, 225],
         },
         // To a brick not copied: free where it was
@@ -220,6 +222,9 @@ describe('arrows through the clipboard', () => {
     const dx = (ca?.brick.x ?? 0) - a.x;
     const dy = (ca?.brick.y ?? 0) - a.y;
 
+    // Their roles kept (docs/specs/diagram-pages.md)
+    expect(ca?.brick.role).toBe(255);
+    expect([between?.arrow.role, loose?.arrow.role]).toEqual([9, 0]);
     expect(between?.arrow.start.brick).toBe(ca?.ref);
     expect(between?.arrow.end.brick).toBe(cb?.ref);
     expect(between?.arrow.bends).toEqual([250 + dx, 25 + dy, 250 + dx, 225 + dy]);

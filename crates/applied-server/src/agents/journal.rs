@@ -315,6 +315,11 @@ pub fn brick_json(brick: &BrickFields) -> Value {
         if brick.rich == Some(true) {
             record.insert("rich".into(), json!(true));
         }
+
+        // Its role on a diagram page, only when it has one (docs/specs/diagram-pages.md)
+        if brick.role != 0 {
+            record.insert("role".into(), json!(brick.role));
+        }
     }
 
     value
@@ -338,7 +343,7 @@ fn brick_difference(now: &BrickFields, before: &BrickFields) -> Map<String, Valu
             if !full.contains_key(name) {
                 let none = match name.as_str() {
                     "points" | "image" => json!(""),
-                    "inside" | "layout" | "look" => json!(0),
+                    "inside" | "layout" | "look" | "role" => json!(0),
                     "insideScale" => json!(1),
                     "rich" => json!(false),
                     _ => continue,

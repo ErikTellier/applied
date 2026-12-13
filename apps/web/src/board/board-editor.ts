@@ -921,6 +921,17 @@ export class BoardEditor {
     return id === undefined || this.layer.get(key) ? undefined : keyOf(id);
   }
 
+  /**
+   * keyOfId
+   *
+   * Args:    id: a saved brick's
+   * Returns: the key the page knows it by: its live key (a reference, for a brick created here)
+   *          while the live layer holds it, else `#id`
+   */
+  keyOfId(id: number): string {
+    return this.layer.byIdOf(id)?.key ?? keyOf(id);
+  }
+
   /** Sends nothing more (the page goes). */
   stop(): void {
     this.queue.stop();

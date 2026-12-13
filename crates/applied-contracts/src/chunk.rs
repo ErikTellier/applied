@@ -30,7 +30,10 @@
 // look.rs), then zero or two bytes so the chunk ends on a multiple of 4. The style's bit 3, written
 // 0 from version 7 to the first chunks of version 17, marks a rich text (docs/specs/rich-text.md):
 // a chunk written before reads as plain texts, so the version did not change; before version 7
-// that bit was the text size's, and is read as no rich text.
+// that bit was the text size's, and is read as no rich text. From version 18
+// (docs/specs/diagram-pages.md) the looks are followed by the bricks' roles: their count (u32),
+// the index in the chunk of each brick whose role is not 0 (u32), then its role (u8), then zero to
+// three bytes so the chunk ends on a multiple of 4.
 
 use crate::brick::{
     BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks, MAX_ALIGN, MAX_BRICK_SIDE, MAX_INSIDE_ID,
@@ -47,7 +50,11 @@ use crate::rich_text::has_rich_text;
 pub const CHUNK_MAGIC: &[u8; 4] = b"BRK1";
 
 /// The version of the format.
-pub const CHUNK_VERSION: u32 = 17;
+pub const CHUNK_VERSION: u32 = 18;
+
+/// The version before the roles (docs/specs/diagram-pages.md): no roles after the looks, read as
+/// bricks of no role.
+pub const CHUNK_VERSION_BEFORE_ROLES: u32 = 17;
 
 /// The version before the looks (docs/specs/shape-settings.md): no looks after the layouts, read
 /// as bricks of today's look.
@@ -332,6 +339,10 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         looks.push(i);
     }
 
+    // The bricks with a role, in the chunk's order (docs/specs/diagram-pages.md): any byte is one,
+    // its meaning its page's type's
+    let roles: Vec<usize> = (0..count).filter(|&i| bricks.role[i] != 0).collect();
+
     let table_at = (angles_at + count * 2).div_ceil(4) * 4;
     let hashes_at = table_at + 4;
     let averages_at = hashes_at + images.len() * 32;
@@ -339,7 +350,8 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
     let insides_at = (indexes_at + count * 2).div_ceil(4) * 4;
     let layouts_at = insides_at + 4 + insides.len() * 12;
     let looks_at = layouts_at + 4 + layouts.len() * 8;
-    let mut out = vec![0u8; looks_end(looks_at, looks.len())];
+    let roles_at = looks_end(looks_at, looks.len());
+    let mut out = vec![0u8; roles_end(roles_at, roles.len())];
     out[0..4].copy_from_slice(CHUNK_MAGIC);
     out[4..8].copy_from_slice(&CHUNK_VERSION.to_le_bytes());
     out[8..12].copy_from_slice(&(count as u32).to_le_bytes());
@@ -522,6 +534,14 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
             .copy_from_slice(&bricks.look[i].to_le_bytes());
     }
 
+    put_u32(&mut out, roles_at, roles.len() as u32);
+    let n = roles.len();
+
+    for (k, &i) in roles.iter().enumerate() {
+        put_u32(&mut out, roles_at + 4 + k * 4, i as u32);
+        out[roles_at + 4 + n * 4 + k] = bricks.role[i];
+    }
+
     Ok(out)
 }
 
@@ -547,7 +567,8 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
 
     let version = get_u32(bytes, 4);
 
-    let looked = version == CHUNK_VERSION;
+    let roled = version == CHUNK_VERSION;
+    let looked = roled || version == CHUNK_VERSION_BEFORE_ROLES;
     let layouted = looked || version == CHUNK_VERSION_BEFORE_LOOKS;
     let insided = layouted || version == CHUNK_VERSION_BEFORE_LAYOUTS;
     let imaged = insided || version == CHUNK_VERSION_BEFORE_INSIDES;
@@ -674,6 +695,21 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
     };
     let length = if looked {
         looks_end(looks_at, looks)
+    } else {
+        length
+    };
+    let roles_at = length;
+    let roles = if roled {
+        if bytes.len() < roles_at + 4 {
+            return Err(ChunkError("A chunk without its roles.".into()));
+        }
+
+        get_u32(bytes, roles_at) as usize
+    } else {
+        0
+    };
+    let length = if roled {
+        roles_end(roles_at, roles)
     } else {
         length
     };
@@ -812,6 +848,7 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         bricks.inside_scale.push(1.0);
         bricks.layout.push(0);
         bricks.look.push(0);
+        bricks.role.push(0);
     }
 
     for k in 0..insides {
@@ -846,6 +883,16 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         bricks.look[i] = get_u16(bytes, looks_at + 4 + looks * 4 + k * 2);
     }
 
+    for k in 0..roles {
+        let i = get_u32(bytes, roles_at + 4 + k * 4) as usize;
+
+        if i >= count {
+            return Err(ChunkError("A role beyond the chunk's bricks.".into()));
+        }
+
+        bricks.role[i] = bytes[roles_at + 4 + roles * 4 + k];
+    }
+
     Ok(DecodedChunk {
         cx,
         cy,
@@ -854,10 +901,16 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
     })
 }
 
-// Where a chunk of version 17 ends: its looks' count, their indexes (u32), their looks (u16), then
-// two bytes when the looks are odd in number, so the chunk ends on a multiple of 4
+// Where the looks end (and a chunk of version 17): their count, their indexes (u32), their looks
+// (u16), then two bytes when the looks are odd in number, so they end on a multiple of 4
 fn looks_end(looks_at: usize, looks: usize) -> usize {
     (looks_at + 4 + looks * 6).div_ceil(4) * 4
+}
+
+// Where a chunk of version 18 ends: its roles' count, their indexes (u32), their roles (u8), then
+// zero to three bytes, so the chunk ends on a multiple of 4
+fn roles_end(roles_at: usize, roles: usize) -> usize {
+    (roles_at + 4 + roles * 5).div_ceil(4) * 4
 }
 
 // A coordinate in steps from the chunk's origin, rounded; an error when outside the chunk; one
@@ -935,6 +988,7 @@ mod tests {
             layout: 0,
             look: 0,
             rich: 0,
+            role: 0,
         });
         bricks.push(&Brick {
             x: 32767.5,
@@ -962,6 +1016,7 @@ mod tests {
             layout: 0,
             look: 0,
             rich: 0,
+            role: 0,
         });
         bricks.push(&Brick {
             x: 5000.0,
@@ -1036,7 +1091,7 @@ mod tests {
         let points_end = texts_end.div_ceil(4) * 4 + 4 * 4 + 14;
         // The orders, then the groups: four offsets and the first brick's two; the angles, two
         // bytes to the next multiple of 4, no image and the three indexes, two bytes to the next
-        // multiple of 4, no inside, no layout and no look
+        // multiple of 4, no inside, no layout, no look and no role
         assert_eq!(
             bytes.len(),
             points_end.div_ceil(4) * 4
@@ -1048,6 +1103,7 @@ mod tests {
                 + 4
                 + 3 * 2
                 + 2
+                + 4
                 + 4
                 + 4
                 + 4
@@ -1141,9 +1197,9 @@ mod tests {
         assert_eq!(back.inside_scale, vec![1.0, 1.0, 1.0, 0.125]);
 
         // Version 14 ends with its image indexes: three of them, two bytes of padding, no inside,
-        // no layout, no look
+        // no layout, no look, no role
         let mut v14 = encode_chunk(0, 0, &two(), &[11, 3, 10]).unwrap();
-        v14.truncate(v14.len() - 4 - 4 - 2 - 4);
+        v14.truncate(v14.len() - 4 - 4 - 4 - 2 - 4);
         v14[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_INSIDES.to_le_bytes());
         assert_eq!(decode_chunk(&v14).unwrap().bricks, two());
 
@@ -1199,9 +1255,9 @@ mod tests {
         assert_eq!(back.inside, vec![0, 0, 0, 0, 7]);
         assert_eq!(back, bricks);
 
-        // Version 15 ends with its insides: no layout, no look
+        // Version 15 ends with its insides: no layout, no look, no role
         let mut v15 = encode_chunk(0, 0, &two(), &[11, 3, 10]).unwrap();
-        v15.truncate(v15.len() - 8);
+        v15.truncate(v15.len() - 12);
         v15[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_LAYOUTS.to_le_bytes());
         assert_eq!(decode_chunk(&v15).unwrap().bricks, two());
 
@@ -1258,7 +1314,7 @@ mod tests {
 
         // Version 16 ends with its layouts
         let mut v16 = plain;
-        v16.truncate(v16.len() - 4);
+        v16.truncate(v16.len() - 8);
         v16[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_LOOKS.to_le_bytes());
         assert_eq!(decode_chunk(&v16).unwrap().bricks, two());
 
@@ -1269,6 +1325,42 @@ mod tests {
         wrong = bricks;
         wrong.look[3] = 5 << 2;
         assert!(encode_chunk(0, 0, &wrong, &[11, 3, 10, 12]).is_err());
+    }
+
+    #[test]
+    fn keeps_a_bricks_role_and_reads_version_17_with_none() {
+        let mut bricks = two();
+        // Any byte is a role, whatever the shape: the stroke's too
+        bricks.role[0] = 7;
+        bricks.role[2] = 255;
+        let bytes = encode_chunk(0, 0, &bricks, &[11, 3, 10]).unwrap();
+        assert_eq!(bytes.len() % 4, 0);
+        let back = decode_chunk(&bytes).unwrap().bricks;
+        assert_eq!(back.role, vec![7, 0, 255]);
+        assert_eq!(back, bricks);
+
+        // Two roles: their indexes and their bytes, padded by two
+        let plain = encode_chunk(0, 0, &two(), &[11, 3, 10]).unwrap();
+        assert_eq!(bytes.len() - plain.len(), 12);
+
+        // One role: five bytes, padded by three
+        let mut one = two();
+        one.role[1] = 3;
+        let odd = encode_chunk(0, 0, &one, &[11, 3, 10]).unwrap();
+        assert_eq!(odd.len() - plain.len(), 8);
+        assert_eq!(decode_chunk(&odd).unwrap().bricks, one);
+
+        // Version 17 ends with its looks: read as bricks of no role
+        let mut v17 = plain;
+        v17.truncate(v17.len() - 4);
+        v17[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_ROLES.to_le_bytes());
+        assert_eq!(decode_chunk(&v17).unwrap().bricks, two());
+
+        // A role beyond the chunk's bricks: its index, after the count, before its byte and padding
+        let mut wrong = odd;
+        let at = wrong.len() - 8;
+        wrong[at..at + 4].copy_from_slice(&3u32.to_le_bytes());
+        assert!(decode_chunk(&wrong).is_err());
     }
 
     #[test]

@@ -48,15 +48,15 @@ import {
   IndentIcon,
   MoreIcon,
   MoveToIcon,
-  NoteKindIcon,
   OpenPageIcon,
   OutdentIcon,
   RenameIcon,
   TreeChevronIcon,
   UnfoldIcon,
-  WhiteboardKindIcon,
 } from './icons.js';
 import { ListMenu, type MenuEntry } from './list-menu.js';
+import { NewPageWindow, newPageEntries } from './new-page.js';
+import { PageTypeIcon } from './page-type-icons.js';
 
 /** How far a page is indented a level, in pixels. */
 export const PAGE_INDENT_PX = 18;
@@ -98,7 +98,7 @@ export function cssColour(colour: number): string {
 export interface NotebookHandlers {
   openPage: (id: number) => void;
   addSection: () => void;
-  addPage: (section: number, parent?: number, kind?: PageKind) => void;
+  addPage: (section: number, parent?: number, type?: string) => void;
   renameSection: (id: number, name: string) => void;
   recolourSection: (id: number, colour: number) => void;
   deleteSection: (id: number) => void;
@@ -152,10 +152,18 @@ export function NotebookLists({
   const shownLast = useRef(page);
   // Add page's ▾: where its menu of kinds opens (docs/specs/notes.md)
   const [kindMenu, setKindMenu] = useState<{ x: number; y: number }>();
+  // The New page window, opened by the menu's last line, and where its page goes
+  // (docs/specs/diagram-pages.md, item 2)
+  const [typeWindow, setTypeWindow] = useState<{ section: number; parent?: number }>();
   const [dragged, setDragged] = useState<Dragged>();
   const [dropAt, setDropAt] = useState<DropAt>();
   const [widths, resize] = useListWidths();
   const shown = current?.section ?? notebook.sections[0]?.id ?? 0;
+  // The window opens on the type of the page shown
+  const startType =
+    current?.kind === 'diagram'
+      ? (current.diagram ?? 'whiteboard')
+      : (current?.kind ?? 'whiteboard');
   const listed = sectionPages(notebook, shown);
   const visible = visiblePages(listed);
   const moving = new Set(dragged?.kind === 'page' ? subtreeOf(notebook, dragged.id) : []);
@@ -428,14 +436,20 @@ export function NotebookLists({
     },
   });
   const separator: MenuEntry = { kind: 'separator' };
-  const kinds = (make: (kind: PageKind) => void): MenuEntry[] => [
-    item('Whiteboard', <WhiteboardKindIcon />, () => {
-      make('whiteboard');
-    }),
-    item('Note', <NoteKindIcon />, () => {
-      make('note');
-    }),
-  ];
+  // The New page menu's lines for a page made in a section, under a parent or not: each line
+  // closes the menu it is in, then makes the page or opens the window
+  const kinds = (section: number, parent?: number, close: () => void = closeMenu): MenuEntry[] =>
+    newPageEntries(
+      notebook.pages,
+      (type) => {
+        close();
+        on.addPage(section, parent, type);
+      },
+      () => {
+        close();
+        setTypeWindow(parent === undefined ? { section } : { section, parent });
+      },
+    );
   const menuEntries = (open: OpenMenu): { label: string; entries: MenuEntry[] } | undefined => {
     if (open.kind === 'sections') {
       return { label: 'Sections', entries: [item('New section', <AddIcon />, on.addSection)] };
@@ -447,12 +461,12 @@ export function NotebookLists({
       return {
         label: 'Pages',
         entries: [
-          item('New whiteboard', <WhiteboardKindIcon />, () => {
-            on.addPage(shown, undefined, 'whiteboard');
-          }),
-          item('New note', <NoteKindIcon />, () => {
-            on.addPage(shown, undefined, 'note');
-          }),
+          {
+            kind: 'item',
+            label: 'New page',
+            icon: <AddIcon />,
+            submenu: kinds(shown),
+          },
           separator,
           item(
             'Fold all',
@@ -520,9 +534,7 @@ export function NotebookLists({
             kind: 'item',
             label: 'New page',
             icon: <AddIcon />,
-            submenu: kinds((kind) => {
-              on.addPage(section.id, undefined, kind);
-            }),
+            submenu: kinds(section.id),
           },
           item(
             'Rename',
@@ -631,9 +643,7 @@ export function NotebookLists({
         label: 'New subpage',
         icon: <AddIcon />,
         disabled: depth >= MAX_PAGE_DEPTH,
-        submenu: kinds((kind) => {
-          on.addPage(target.section, target.id, kind);
-        }),
+        submenu: kinds(target.section, target.id),
       },
       item(
         'Rename',
@@ -841,6 +851,7 @@ export function NotebookLists({
                 )}
                 title={entry.title}
                 kind={entry.kind}
+                diagram={entry.diagram ?? undefined}
                 depth={depth}
                 fold={parent ? (folded ? 'folded' : 'open') : 'none'}
                 hides={hides}
@@ -903,11 +914,12 @@ export function NotebookLists({
             type="button"
             className="notebook-add notebook-add-kind"
             aria-label="Add a page of a kind"
-            title="Add a whiteboard or a note"
+            title="New page: every type"
             aria-haspopup="menu"
             onClick={(event) => {
               const box = event.currentTarget.getBoundingClientRect();
-              setKindMenu({ x: box.left, y: box.top - 80 });
+              // Above the button: the menu is kept inside the window
+              setKindMenu({ x: box.left, y: box.top - 290 });
             }}
           >
             <ChevronIcon up />
@@ -918,30 +930,25 @@ export function NotebookLists({
         <ListMenu
           x={kindMenu.x}
           y={kindMenu.y}
-          label="Add a page"
+          label="New page"
           onClose={() => {
             setKindMenu(undefined);
           }}
-          entries={[
-            {
-              kind: 'item',
-              label: 'Whiteboard',
-              icon: <WhiteboardKindIcon />,
-              onPick: () => {
-                setKindMenu(undefined);
-                on.addPage(shown, undefined, 'whiteboard');
-              },
-            },
-            {
-              kind: 'item',
-              label: 'Note',
-              icon: <NoteKindIcon />,
-              onPick: () => {
-                setKindMenu(undefined);
-                on.addPage(shown, undefined, 'note');
-              },
-            },
-          ]}
+          entries={kinds(shown, undefined, () => {
+            setKindMenu(undefined);
+          })}
+        />
+      )}
+      {typeWindow && (
+        <NewPageWindow
+          start={startType}
+          onCreate={(type) => {
+            setTypeWindow(undefined);
+            on.addPage(typeWindow.section, typeWindow.parent, type);
+          }}
+          onClose={() => {
+            setTypeWindow(undefined);
+          }}
         />
       )}
       {menu && opened && (
@@ -1008,6 +1015,7 @@ function SectionRow({
 function PageRow({
   title,
   kind,
+  diagram,
   depth,
   dragging,
   fold,
@@ -1019,6 +1027,7 @@ function PageRow({
 }: RowProps & {
   title: string;
   kind: PageKind;
+  diagram?: string | undefined;
   depth: number;
   dragging: boolean;
   fold: 'none' | 'open' | 'folded';
@@ -1074,7 +1083,7 @@ function PageRow({
           </button>
         )}
         <span className="notebook-kind" aria-hidden="true">
-          {kind === 'note' ? <NoteKindIcon /> : <WhiteboardKindIcon />}
+          <PageTypeIcon id={kind === 'diagram' ? (diagram ?? 'whiteboard') : kind} />
         </span>
         {row.renaming ? (
           <RenameField value={title} label="Page title" onDone={row.onRename} />

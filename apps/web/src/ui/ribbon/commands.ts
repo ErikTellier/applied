@@ -10,7 +10,7 @@
 import { createElement, type ReactElement } from 'react';
 import { BRICK_COLORS, COLOR_INK } from '@applied/contracts/brick';
 import { STROKE_WIDTHS } from '@applied/contracts/stroke';
-import type { PageKind } from '../../api/notebook.js';
+import type { NotebookPage } from '../../api/notebook.js';
 import type { AppUpdate } from '../../api/project.js';
 import type { Tool } from '../../board/shell-store.js';
 import type { LineStyle } from '../../board/rich-edits.js';
@@ -72,7 +72,38 @@ import {
   ZoomActualIcon,
   ZoomInIcon,
   ZoomOutIcon,
+  DatabaseTableIcon,
+  RelationIcon,
+  EnumIcon,
+  TableGroupIcon,
+  ArrangeTablesIcon,
+  dialectIcon,
+  FitColumnsIcon,
 } from '../icons.js';
+
+/**
+ * RibbonPage
+ *
+ * Usage:  what the ribbon shows its commands for: a whiteboard, a note, or a diagram page by its
+ * type (docs/specs/diagram-pages.md, item 5), whose Home holds its type's tools in place of the
+ * shapes.
+ */
+export type RibbonPage = 'whiteboard' | 'note' | 'database';
+
+/**
+ * ribbonPageOf
+ *
+ * Args:    page: the page shown, if any
+ * Returns: what the ribbon shows its commands for: its kind, or its diagram type; a diagram of a
+ *          type this version does not know is shown as a whiteboard (opened read-only)
+ */
+export function ribbonPageOf(page: Pick<NotebookPage, 'kind' | 'diagram'> | undefined): RibbonPage {
+  if (page?.kind === 'note') {
+    return 'note';
+  }
+
+  return page?.kind === 'diagram' && page.diagram === 'database' ? 'database' : 'whiteboard';
+}
 
 /** The tooltip of a button whose work is not there yet. */
 export const SOON = 'Coming soon';
@@ -130,6 +161,11 @@ export type RibbonAction =
   | 'toggleLists'
   | 'hideInterface'
   | 'checkUpdates'
+  // A Database page's (docs/specs/diagram-pages.md, item 17)
+  | 'db:group'
+  | 'db:arrange'
+  | 'db:fit'
+  | `dialect:${string}`
   | 'installUpdate'
   // A note's (docs/specs/notes.md): run by its editor
   | 'note:link'
@@ -165,13 +201,21 @@ export interface RibbonCommand {
   action?: RibbonAction;
   path?: string;
   needs?: 'selection' | 'desktop';
-  pages?: readonly PageKind[];
+  pages?: readonly RibbonPage[];
 }
 
 // Shown on every kind of page
-const EVERY: readonly PageKind[] = ['whiteboard', 'note'];
+const EVERY: readonly RibbonPage[] = ['whiteboard', 'note', 'database'];
+// Shown on the pages that are boards: a whiteboard and a diagram page (its annotations, its
+// pictures, its zoom). A command that names no pages is one of these.
+export const BOARDS: readonly RibbonPage[] = ['whiteboard', 'database'];
+// Shown on a whiteboard alone: its shapes and links, and what styles them from Home (a diagram
+// page has its type's tools and the selection's tab)
+const WHITEBOARD: readonly RibbonPage[] = ['whiteboard'];
+// Shown on a Database page alone (docs/specs/diagram-pages.md, item 17)
+const DATABASE: readonly RibbonPage[] = ['database'];
 // Shown on a note alone
-const NOTE: readonly PageKind[] = ['note'];
+const NOTE: readonly RibbonPage[] = ['note'];
 
 // A tool's button, in Home and in the fixed bar's tool menu; a whiteboard's alone unless said
 const tool = (
@@ -179,7 +223,7 @@ const tool = (
   value: Tool,
   label: string,
   icon: () => ReactElement,
-  pages?: readonly PageKind[],
+  pages?: readonly RibbonPage[],
 ): RibbonCommand => ({
   id: `tool-${value}`,
   tab: 'Home',
@@ -276,6 +320,27 @@ export const FIXED: readonly RibbonCommand[] = [
   fixed('Clipboard', 'duplicate', 'Duplicate (Ctrl+D)', DuplicateIcon, { needs: 'selection' }),
 ];
 
+// A Database page's dialects, in their order in Home, each with its badge
+// (docs/specs/diagram-pages.md, item 17)
+const DIALECTS = [
+  { id: 'generic', name: 'Generic', badge: 'SQL' },
+  { id: 'postgresql', name: 'PostgreSQL', badge: 'PG' },
+  { id: 'mysql', name: 'MySQL', badge: 'My' },
+  { id: 'sqlite', name: 'SQLite', badge: 'Lite' },
+] as const;
+
+// A Database page's Table group: an action on the tables selected, beside its tools in Home
+const TABLE_GROUP: RibbonCommand = {
+  id: 'db-group',
+  tab: 'Home',
+  group: 'Diagram',
+  label: 'Table group (G)',
+  icon: TableGroupIcon,
+  action: 'db:group',
+  needs: 'selection',
+  pages: DATABASE,
+};
+
 /**
  * The tools, in their order: Home's first groups, and the tool button's menu. On a note, Select
  * (its text) and the ink's tools alone (docs/specs/ribbon-unified.md, items 3 and 8).
@@ -283,16 +348,23 @@ export const FIXED: readonly RibbonCommand[] = [
 export const TOOLS: readonly RibbonCommand[] = [
   tool('Move', 'select', 'Select (V)', SelectIcon, EVERY),
   tool('Move', 'hand', 'Hand (H)', HandIcon),
-  tool('Shapes', 'rectangle', 'Rectangle (R)', RectangleIcon),
-  tool('Shapes', 'ellipse', 'Ellipse (O)', EllipseIcon),
-  tool('Shapes', 'diamond', 'Diamond (D)', DiamondIcon),
+  tool('Shapes', 'rectangle', 'Rectangle (R)', RectangleIcon, WHITEBOARD),
+  tool('Shapes', 'ellipse', 'Ellipse (O)', EllipseIcon, WHITEBOARD),
+  tool('Shapes', 'diamond', 'Diamond (D)', DiamondIcon, WHITEBOARD),
+  tool('Diagram', 'table', 'Table (T)', DatabaseTableIcon, DATABASE),
+  tool('Diagram', 'relation', 'Relation (R)', RelationIcon, DATABASE),
+  tool('Diagram', 'enum', 'Enum (E)', EnumIcon, DATABASE),
   tool('Shapes', 'note', 'Note (N)', NoteIcon),
-  tool('Shapes', 'text', 'Text (T)', TextIcon),
-  tool('Links', 'arrow', 'Elbow arrow (A)', ElbowArrowIcon),
-  tool('Links', 'line', 'Line (L)', LineIcon),
-  tool('Links', 'frame', 'Frame (F)', FrameIcon),
+  tool('Shapes', 'text', 'Text (T)', TextIcon, WHITEBOARD),
+  // A Database page's Text: its T is the Table's
+  { ...tool('Shapes', 'text', 'Text (X)', TextIcon, DATABASE), id: 'tool-text-database' },
+  tool('Links', 'arrow', 'Elbow arrow (A)', ElbowArrowIcon, WHITEBOARD),
+  tool('Links', 'line', 'Line (L)', LineIcon, WHITEBOARD),
+  tool('Links', 'frame', 'Frame (F)', FrameIcon, WHITEBOARD),
   tool('Draw', 'pencil', 'Pencil (P)', PencilIcon, EVERY),
-  tool('Draw', 'eraser', 'Eraser (E)', EraserIcon, EVERY),
+  tool('Draw', 'eraser', 'Eraser (E)', EraserIcon, ['whiteboard', 'note']),
+  // A Database page's Eraser: its E is the Enum's
+  { ...tool('Draw', 'eraser', 'Eraser', EraserIcon, DATABASE), id: 'tool-eraser-database' },
 ];
 
 // A line kind's button of a note's Home
@@ -347,18 +419,42 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
     },
   ),
 
-  ...TOOLS,
+  // Home's tools, the Table group after the Enum
+  ...TOOLS.flatMap((command) => (command.tool === 'enum' ? [command, TABLE_GROUP] : [command])),
   action('Home', 'Media', 'library', 'Icon library (I)', IconsIcon),
   action('Home', 'Media', 'image', 'Image from a file', ImageIcon),
+  // A Database page's arrangements of every table (docs/specs/diagram-pages.md, item 17)
+  action('Home', 'Arrange', 'db:arrange', 'Arrange every table (Shift+A)', ArrangeTablesIcon, {
+    pages: DATABASE,
+  }),
+  action('Home', 'Arrange', 'db:fit', 'Fit every table to its columns', FitColumnsIcon, {
+    pages: DATABASE,
+  }),
+  // The page's dialect: the types its columns are offered and checked against, its badge
+  ...DIALECTS.map(({ id, name, badge }) =>
+    action('Home', 'Dialect', `dialect:${id}`, `Dialect: ${name}`, dialectIcon(badge), {
+      pages: DATABASE,
+    }),
+  ),
   ...HOME_COLORS.map(({ index, name }) =>
     action('Home', 'Colour', `color:${String(index)}` as RibbonAction, name, swatch(index), {
       needs: 'selection',
+      pages: WHITEBOARD,
     }),
   ),
-  action('Home', 'Text', 'style:title', 'Title', TitleIcon, { needs: 'selection' }),
-  action('Home', 'Text', 'style:bold', 'Bold', BoldIcon, { needs: 'selection' }),
-  action('Home', 'Text', 'style:italic', 'Italic', ItalicIcon, { needs: 'selection' }),
-  action('Home', 'Text', 'style:bullet', 'Bullets', BulletsIcon, { needs: 'selection' }),
+  action('Home', 'Text', 'style:title', 'Title', TitleIcon, {
+    needs: 'selection',
+    pages: WHITEBOARD,
+  }),
+  action('Home', 'Text', 'style:bold', 'Bold', BoldIcon, { needs: 'selection', pages: WHITEBOARD }),
+  action('Home', 'Text', 'style:italic', 'Italic', ItalicIcon, {
+    needs: 'selection',
+    pages: WHITEBOARD,
+  }),
+  action('Home', 'Text', 'style:bullet', 'Bullets', BulletsIcon, {
+    needs: 'selection',
+    pages: WHITEBOARD,
+  }),
 
   ...PEN_COLORS.map(({ index, name }) =>
     action('Home', 'Pens', `pen:${String(index)}` as RibbonAction, `${name} pen`, swatch(index), {
@@ -525,13 +621,13 @@ export function groupsOf(commands: readonly RibbonCommand[]): RibbonCommand[][] 
 /**
  * commandsOf
  *
- * Args:    tab: a fixed tab; kind: the kind of the page shown (a whiteboard by default)
+ * Args:    tab: a fixed tab; kind: what the page shown is (a whiteboard by default)
  * Returns: its buttons for that kind of page, in groups, in their order
  */
-export function commandsOf(tab: RibbonTab, kind: PageKind = 'whiteboard'): RibbonCommand[][] {
+export function commandsOf(tab: RibbonTab, kind: RibbonPage = 'whiteboard'): RibbonCommand[][] {
   return groupsOf(
     RIBBON_COMMANDS.filter(
-      (command) => command.tab === tab && (command.pages ?? ['whiteboard']).includes(kind),
+      (command) => command.tab === tab && (command.pages ?? BOARDS).includes(kind),
     ),
   );
 }

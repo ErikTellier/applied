@@ -29,6 +29,7 @@ import { LiveLayer } from '../../src/board/live-layer.js';
 
 const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
   locked: false,
+  role: 0,
   image: '',
   x: 0,
   y: 0,
@@ -52,6 +53,7 @@ const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
 
 const arrow = (from: string, to: string): PageArrow => ({
   locked: false,
+  role: 0,
   start: { brick: from, side: SIDE_E, at: 0.5, x: 0, y: 0 },
   end: { brick: to, side: SIDE_W, at: 0.5, x: 0, y: 0 },
   width: 1,

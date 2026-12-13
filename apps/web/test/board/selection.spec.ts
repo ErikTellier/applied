@@ -586,6 +586,7 @@ describe('Selection: arrows', () => {
   // An arrow from brick 1's right side, its end free at (600, 300)
   const loose = {
     locked: false,
+    role: 0,
     start: { brick: '#1', side: 1, at: 0.5, x: 0, y: 0 },
     end: { brick: null, side: 0, at: 0.5, x: 600, y: 300 },
     width: 1,

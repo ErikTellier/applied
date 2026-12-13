@@ -174,6 +174,9 @@ const TOOLS: Record<Tool, string> = {
   line: 'Line',
   pencil: 'Pencil',
   eraser: 'Eraser',
+  table: 'Table',
+  enum: 'Enum',
+  relation: 'Relation',
 };
 const MODES = { tiles: 'preview', squares: 'bricks' } as const;
 

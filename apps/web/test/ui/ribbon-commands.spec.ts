@@ -35,12 +35,17 @@ describe('the ribbon commands', () => {
       'rectangle',
       'ellipse',
       'diamond',
+      'table',
+      'relation',
+      'enum',
       'note',
+      'text',
       'text',
       'arrow',
       'line',
       'frame',
       'pencil',
+      'eraser',
       'eraser',
     ]);
     expect(TOOLS.every((command) => command.tab === 'Home')).toBe(true);

@@ -765,3 +765,136 @@ export const UpdateIcon = (): ReactElement => (
     <path d="M16 10a6 6 0 1 1-1.8-4.3M16 3.5v3h-3" />
   </Icon>
 );
+
+// A Database page's tools (docs/specs/diagram-pages.md, item 17): a table (a header over rows), a
+// relation (a crow's foot to a bar), an enum (a short list) and a table group (two tables in a
+// tinted box)
+export const DatabaseTableIcon = (): ReactElement => (
+  <Icon>
+    <rect x="3" y="3.5" width="14" height="13" rx="1.5" />
+    <path d="M3 7.5h14M3 11h14" />
+  </Icon>
+);
+
+export const RelationIcon = (): ReactElement => (
+  <Icon>
+    <path d="M3 10h14M3 6.5l3.5 3.5L3 13.5M15 6.5v7" />
+  </Icon>
+);
+
+export const EnumIcon = (): ReactElement => (
+  <Icon>
+    <rect x="4" y="3.5" width="12" height="13" rx="1.5" />
+    <path d="M7 8h6M7 11h6M7 14h4" />
+  </Icon>
+);
+
+export const TableGroupIcon = (): ReactElement => (
+  <Icon>
+    <rect x="2.5" y="2.5" width="15" height="15" rx="2" strokeDasharray="2 2" />
+    <rect x="5" y="6" width="4.5" height="8" rx="1" />
+    <rect x="11" y="6" width="4.5" height="8" rx="1" />
+  </Icon>
+);
+
+// A Database page's selection tabs (docs/specs/diagram-pages.md, item 17)
+export const AddRowIcon = (): ReactElement => (
+  <Icon>
+    <rect x="3" y="3.5" width="14" height="9" rx="1.5" />
+    <path d="M3 8h14M10 14.5v4M8 16.5h4" />
+  </Icon>
+);
+
+export const KeyIcon = (): ReactElement => (
+  <Icon>
+    <circle cx="6.5" cy="10" r="3.5" />
+    <path d="M10 10h7.5M15 10v3M17.5 10v2" />
+  </Icon>
+);
+
+export const UniqueIcon = (): ReactElement => (
+  <Icon>
+    <circle cx="10" cy="10" r="7" />
+    <path d="M9 7.5l1.5-1v7" />
+  </Icon>
+);
+
+export const NullableIcon = (): ReactElement => (
+  <Icon>
+    <circle cx="10" cy="10" r="6.5" />
+    <path d="M5.5 14.5l9-9" />
+  </Icon>
+);
+
+export const IncrementIcon = (): ReactElement => (
+  <Icon>
+    <path d="M4 15h4v-4h4V7h4M13 4h3v3" />
+  </Icon>
+);
+
+export const MoveUpIcon = (): ReactElement => (
+  <Icon>
+    <path d="M10 16V4M5.5 8.5L10 4l4.5 4.5" />
+  </Icon>
+);
+
+export const MoveDownIcon = (): ReactElement => (
+  <Icon>
+    <path d="M10 4v12M5.5 11.5L10 16l4.5-4.5" />
+  </Icon>
+);
+
+export const UngroupTablesIcon = (): ReactElement => (
+  <Icon>
+    <rect x="2.5" y="2.5" width="15" height="15" rx="2" strokeDasharray="2 2" />
+    <path d="M7 7l6 6M13 7l-6 6" />
+  </Icon>
+);
+
+// A Database page's arrangements (docs/specs/diagram-pages.md, item 17)
+
+/** Arrange every table: tables in layers, left to right, joined by their relations. */
+export const ArrangeTablesIcon = (): ReactElement => (
+  <Icon>
+    <rect x="2" y="3" width="5" height="6" rx="1" />
+    <rect x="13" y="3" width="5" height="5" rx="1" />
+    <rect x="13" y="12" width="5" height="5" rx="1" />
+    <path d="M7 6h3v8.5h3M10 5.5h3" />
+  </Icon>
+);
+
+/** Fit to its columns: a table's width drawn in to its widest row. */
+export const FitColumnsIcon = (): ReactElement => (
+  <Icon>
+    <rect x="5" y="4" width="10" height="12" rx="1" />
+    <path d="M5 8h10M1.5 10h2.5M18.5 10h-2.5M2.5 8.5L4 10l-1.5 1.5M17.5 8.5L16 10l1.5 1.5" />
+  </Icon>
+);
+
+/** Keys first: the key's row moved to the table's top. */
+export const KeysFirstIcon = (): ReactElement => (
+  <Icon>
+    <circle cx="5" cy="5.5" r="2.5" />
+    <path d="M7.5 5.5H13M10 15h7.5M10 11h7.5M15 3v6M12.5 6.5L15 9l2.5-2.5" />
+  </Icon>
+);
+
+/**
+ * dialectIcon
+ *
+ * Args:    badge: a Database page's dialect's short name (PG, My, Lite, SQL)
+ * Returns: its icon: a database's cylinder with the badge under it (docs/specs/diagram-pages.md,
+ *          item 17), the badge being the one word the ribbon shows, as the dialect is a name
+ */
+export function dialectIcon(badge: string): () => ReactElement {
+  const DialectIcon = (): ReactElement => (
+    <span className="ribbon-dialect">
+      <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true">
+        <ellipse cx="10" cy="5" rx="6" ry="2.5" fill="none" stroke="currentColor" />
+        <path d="M4 5v8c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5V5" fill="none" stroke="currentColor" />
+      </svg>
+      <span className="ribbon-dialect-badge">{badge}</span>
+    </span>
+  );
+  return DialectIcon;
+}

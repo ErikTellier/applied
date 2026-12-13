@@ -16,7 +16,7 @@ import {
   LABEL_MIDDLE,
   ROUTE_ELBOW,
 } from '@applied/contracts/arrow';
-import { COLOR_INK, SHAPE_FRAME } from '@applied/contracts/brick';
+import { COLOR_INK, SHAPE_FRAME, NO_ROLE } from '@applied/contracts/brick';
 import { anchorEnd, nearestAnchor, routeEnd, type Anchor } from './arrow-route.js';
 import {
   DRAFT_KEY,
@@ -273,6 +273,7 @@ export class ArrowCreation {
 
     return {
       locked: false,
+      role: NO_ROLE,
       start,
       end,
       width: ARROW_THIN,

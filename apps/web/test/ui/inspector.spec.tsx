@@ -18,6 +18,7 @@ afterEach(() => {
 });
 
 const ONE: InspectorState = {
+  role: 0,
   count: 1,
   name: 'API passerelle',
   fill: 2,
@@ -320,6 +321,7 @@ describe('Inspector', () => {
   it('shows an arrow selected alone: its ends and route, colour and width, label size', () => {
     const calls = shown({
       kind: 'arrows',
+      role: 0,
       count: 1,
       lines: false,
       width: ARROW_THICK,
@@ -367,6 +369,7 @@ describe('Inspector', () => {
   it('offers the router route back for an arrow shaped by hand', () => {
     const calls = shown({
       kind: 'arrows',
+      role: 0,
       count: 1,
       lines: false,
       width: ARROW_THICK,

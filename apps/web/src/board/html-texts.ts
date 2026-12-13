@@ -376,7 +376,8 @@ export class HtmlTexts {
     const { textSize, align } = letteringOfBrick(brick);
     const rich = richOfBrick(brick);
     const color = colorOfBrick(brick);
-    const content = `${rich ? 'r' : ''}${String(textSize)}|${String(align)}|${String(brick.shape)}|${String(color)}|${String(brick.width)}|${String(brick.height)}|${text}`;
+    const role = roleOfBrick(brick);
+    const content = `${String(role)}|${rich ? 'r' : ''}${String(textSize)}|${String(align)}|${String(brick.shape)}|${String(color)}|${String(brick.width)}|${String(brick.height)}|${text}`;
     // The box the text lies in: its brick's, or a frame's title line above it
     const box = textRectOf(brick);
     // Turned about the box's centre, the element's transform origin (docs/specs/rotation.md)
@@ -412,6 +413,7 @@ export class HtmlTexts {
         brick.shape,
         align,
         rich,
+        role,
       );
       element.style.width = `${String(box.maxX - box.minX)}px`;
       element.style.height = `${String(box.maxY - box.minY)}px`;
@@ -423,15 +425,17 @@ export class HtmlTexts {
       element.style.color = TEXT_CSS[color] ?? '';
       const rows = layout.rows;
       element.replaceChildren(
-        ...(rows
-          ? rows.map(richRow)
-          : layout.lines.map((line) => {
-              const row = document.createElement('div');
-              // An empty line keeps its height through a non-breaking space, written as an escape
-              // so no editor's encoding can turn it into other characters
-              row.textContent = line === '' ? '\u00a0' : line;
-              return row;
-            })),
+        ...(rows && layout.columns === true
+          ? [columnRow(rows, layout.lineHeight)]
+          : rows
+            ? rows.map(richRow)
+            : layout.lines.map((line) => {
+                const row = document.createElement('div');
+                // An empty line keeps its height through a non-breaking space, written as an escape
+                // so no editor's encoding can turn it into other characters
+                row.textContent = line === '' ? '\u00a0' : line;
+                return row;
+              })),
       );
     }
 
@@ -521,6 +525,41 @@ function richRow(row: TextRow): HTMLElement {
   const text = row.bullet ? `${BULLET} ${row.text}` : row.text;
   element.textContent = text === '' ? '\u00a0' : text;
   return element;
+}
+
+// A column's line (docs/specs/diagram-pages.md, item 12): its name at the left and its type at the
+// right, in its own colour, as the board's glyphs draw them
+function columnRow(rows: readonly TextRow[], height: number): HTMLElement {
+  const element = document.createElement('div');
+  element.style.display = 'flex';
+  element.style.justifyContent = 'space-between';
+  element.style.whiteSpace = 'nowrap';
+  element.style.height = `${String(height)}px`;
+  element.style.lineHeight = `${String(height)}px`;
+
+  for (const row of rows) {
+    const part = document.createElement('span');
+    part.style.font = faceFont(row.face, row.fontSize);
+    part.style.lineHeight = `${String(height)}px`;
+
+    if (row.right === true) {
+      part.style.marginLeft = 'auto';
+    }
+
+    if (row.tone !== undefined) {
+      part.style.color = TEXT_CSS[row.tone] ?? '';
+    }
+
+    part.textContent = row.text;
+    element.appendChild(part);
+  }
+
+  return element;
+}
+
+// A brick's role on a diagram page: from its live fields, or its chunk's roles
+function roleOfBrick(brick: Met): number {
+  return brick.fields ? brick.fields.role : (brick.chunk?.roles?.[brick.index] ?? 0);
 }
 
 // A brick's colour: from its chunk's instance, or its live fields

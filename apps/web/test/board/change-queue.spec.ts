@@ -13,6 +13,7 @@ import {
 
 const brick = (x: number): BrickFields => ({
   locked: false,
+  role: 0,
   image: '',
   x,
   y: 0,

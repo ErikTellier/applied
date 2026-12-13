@@ -21,6 +21,7 @@
 // - relay.rs:   the stdio relay `applied.exe mcp` runs
 
 pub mod board;
+pub mod database;
 pub mod diagram;
 pub mod journal;
 pub mod layout;
@@ -244,6 +245,8 @@ pub struct Page {
     pub region: u32,
     pub section: i64,
     pub parent: i64,
+    /// A diagram page's type (docs/specs/diagram-pages.md), None on the other kinds.
+    pub diagram: Option<String>,
 }
 
 /// page_of
@@ -253,7 +256,7 @@ pub struct Page {
 pub fn page_of(connection: &Connection, id: i64) -> Result<Page, ToolError> {
     let page = connection
         .query_row(
-            "SELECT id, title, kind, region, section, parent FROM page WHERE id = ?1",
+            "SELECT id, title, kind, region, section, parent, diagram FROM page WHERE id = ?1",
             [id],
             |row| {
                 Ok(Page {
@@ -263,6 +266,7 @@ pub fn page_of(connection: &Connection, id: i64) -> Result<Page, ToolError> {
                     region: row.get::<_, i64>(3)?.clamp(0, i64::from(u32::MAX)) as u32,
                     section: row.get(4)?,
                     parent: row.get(5)?,
+                    diagram: row.get(6)?,
                 })
             },
         )
@@ -283,7 +287,8 @@ pub fn page_of(connection: &Connection, id: i64) -> Result<Page, ToolError> {
 pub fn whiteboard_of(connection: &Connection, id: i64) -> Result<Page, ToolError> {
     let page = page_of(connection, id)?;
 
-    if page.kind != "whiteboard" {
+    // A diagram page is a whiteboard with a type: its annotations are drawn as on any board
+    if page.kind == "note" {
         return refuse(format!(
             "Page {id} (\"{}\") is a note: use read_note, write_note or edit_note.",
             page.title

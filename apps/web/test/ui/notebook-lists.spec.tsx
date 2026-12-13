@@ -167,7 +167,9 @@ describe('the page tree', () => {
 
     const pages = screen.getByRole('list', { name: 'Pages' });
     expect(fireEvent.contextMenu(pages)).toBe(false);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'New note' }));
+    // Its New page opens the types' menu (docs/specs/diagram-pages.md, item 2)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New page' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Note/ }));
     expect(on.addPage).toHaveBeenCalledWith(1, undefined, 'note');
 
     fireEvent.contextMenu(screen.getByRole('list', { name: 'Sections' }));

@@ -40,6 +40,7 @@ const anchored: ArrowFields = {
   color: 6,
   groups: [4, 90],
   locked: false,
+  role: 0,
 };
 
 const free: ArrowFields = {
@@ -57,6 +58,7 @@ const free: ArrowFields = {
   color: 0,
   groups: [],
   locked: true,
+  role: 0,
 };
 
 // The path of the error a batch throws, or undefined when it passes
@@ -139,8 +141,8 @@ describe('the arrows snapshot', () => {
     const texts = ARROWS_HEADER_BYTES + 3 * ARROW_BYTES + 4 + 4 * BEND_BYTES + 2 * text;
 
     // The groups on the next multiple of 4: 4 offsets, then the two arrows' two groups each;
-    // then the hosts, two uint32 an arrow
-    expect(bytes.byteLength).toBe(Math.ceil(texts / 4) * 4 + 4 * 4 + 4 * 4 + 3 * 8);
+    // then the hosts, two uint32 an arrow; then the roles, one byte an arrow, padded to 4
+    expect(bytes.byteLength).toBe(Math.ceil(texts / 4) * 4 + 4 * 4 + 4 * 4 + 3 * 8 + 4);
     expect(decodeArrows(bytes)).toEqual({ ids: [3, 9, 11], arrows: [anchored, free, anchored] });
   });
 
@@ -153,12 +155,27 @@ describe('the arrows snapshot', () => {
     const bytes = encodeArrows([3, 5], [anchored, hosted]);
     expect(decodeArrows(bytes).arrows[1]).toEqual(hosted);
 
-    // Version 8: the same bytes without the hosts' columns
-    const v8 = bytes.slice(0, bytes.byteLength - 2 * 8);
+    // Version 8: the same bytes without the hosts' columns (nor the roles, padded to 4)
+    const v8 = bytes.slice(0, bytes.byteLength - 2 * 8 - 4);
     new DataView(v8.buffer).setUint32(4, 8, true);
     const read = decodeArrows(v8).arrows[1];
     expect(read?.start.arrow).toBeUndefined();
     expect(read?.start.brick).toBeNull();
+  });
+
+  it("keeps each arrow's role, pads the roles to 4 bytes, and reads version 9 with none", () => {
+    const relation: ArrowFields = { ...anchored, role: 7 };
+    const last: ArrowFields = { ...free, role: 255 };
+    const bytes = encodeArrows([3, 5, 8], [relation, anchored, last]);
+    expect(bytes.byteLength % 4).toBe(0);
+    expect(Array.from(decodeArrowColumns(bytes).roles)).toEqual([7, 0, 255]);
+    expect(decodeArrows(bytes)).toEqual({ ids: [3, 5, 8], arrows: [relation, anchored, last] });
+
+    // Version 9: the same bytes without the roles, three of them padded by one
+    const v9 = bytes.slice(0, bytes.byteLength - 4);
+    new DataView(v9.buffer).setUint32(4, 9, true);
+    expect(decodeArrows(v9).arrows.map((arrow) => arrow.role)).toEqual([0, 0, 0]);
+    expect(() => decodeArrows(bytes.slice(0, bytes.byteLength - 1))).toThrow(/wrong length/);
   });
 
   it('reads a snapshot of version 5 as arrows in no group', () => {
