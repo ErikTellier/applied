@@ -1,14 +1,17 @@
-// The inspector as a person uses it (criteria 5 to 9 and 13 of docs/specs/inspector.md), with
-// the real mouse and keyboard, on the board of E2E_SQUARES bricks at zoom 100 %:
-// - the inspector hidden with nothing selected, shown as the ribbon's selection tab (Shape, in
-//   violet; docs/specs/notebook.md) with the brick's name, then "2 bricks";
+// The inspector as a person uses it (criteria 5 to 9 and 13 of docs/specs/inspector.md, on the
+// whiteboard shell of docs/specs/whiteboard-shell.md, item 5), with the real mouse and keyboard,
+// on the board of E2E_SQUARES bricks at zoom 100 %:
+// - the inspector panel always on the right, the page's facts in it with nothing selected, the
+//   brick's name with one, "2 objects" with two, Arrange at its foot;
 // - a fill, a thick dashed border and the size XL set on one brick, then a fill on two, drawn at
 //   the next frame, kept after a reload, seen by a second page within 3 s;
 // - a brick of three lines grown by XL;
-// - Ctrl+D and Dupliquer copying two bricks, the copies selected and saved;
-// - Supprimer deleting two bricks;
-// - the stats overlay at the bottom left, over the lists, clear of the board and the ribbon, its
-//   sections closing.
+// - Ctrl+D and the context menu's Duplicate copying two bricks, the copies selected and saved;
+// - Delete deleting two bricks;
+// - the selection bar's Align left putting the left edges of three bricks together, one undo
+//   taking it back;
+// - the stats overlay at the bottom left, over the page tree, clear of the board and the top bar,
+//   its sections closing.
 // Each test works on bricks of its own, created left of the board where it is empty, and
 // deletes those left at its end.
 import { BORDER_THICK, BRICK_FILLS } from '@applied/contracts/brick';
@@ -36,13 +39,10 @@ import {
   type Hooks,
   type Screen,
 } from '../support/test-bricks.js';
-import { inspector, section } from '../support/ribbon.js';
+import { inspector, section } from '../support/inspector.js';
 
 // How soon a second page shows a change, in ms
 const OTHER_PAGE_MS = 3_000;
-
-// The selection's tab's colour (tokens.css, --color-context)
-const VIOLET_TAB = 'rgb(124, 58, 237)';
 
 // The fills pressed, their indexes in BRICK_FILLS
 const VIOLET = 7;
@@ -101,7 +101,7 @@ async function saved(ids: number[]) {
   );
 }
 
-test('shows the inspector only with a selection, as the ribbon’s selection tab, naming the bricks', async ({
+test('shows the page with nothing selected, then the bricks selected, naming them', async ({
   page,
 }) => {
   const corner = await emptyCorner();
@@ -111,31 +111,27 @@ test('shows the inspector only with a selection, as the ribbon’s selection tab
 
   try {
     const screen = await viewAt(page, corner.x + 200, corner.y + 40);
-    await expect(inspector(page)).toHaveCount(0);
+    const card = inspector(page);
+    // Always there on a whiteboard page: the page's facts with nothing selected
+    await expect(card).toBeVisible();
+    await expect(card.getByRole('region', { name: 'Page' })).toBeVisible();
+    await expect(card.getByText('Select something to see its properties here.')).toBeVisible();
 
     await pick(page, screen, first);
-    const card = inspector(page);
-    await expect(card).toBeVisible();
-    // On the ribbon's line, under its own tab, violet, shown in place of Home
-    const tab = page.getByRole('tab', { name: 'Shape' });
-    await expect(tab).toHaveAttribute('aria-selected', 'true');
-    expect(await tab.evaluate((element) => getComputedStyle(element).color)).toBe(VIOLET_TAB);
-    await expect(page.getByRole('tabpanel', { name: 'Shape' }).locator('aside')).toHaveCount(1);
-    // The fixed bar beside it, the same as on every tab (ribbon-unified.md)
-    await expect(
-      page
-        .getByRole('toolbar', { name: 'Always there' })
-        .getByRole('button', { name: 'Undo (Ctrl+Z)' }),
-    ).toBeVisible();
-    // Its fill open on the line, pressed without opening anything (selection-tab.md)
+    // The brick named by its first line, its kind beside
+    await expect(card.getByRole('heading', { name: 'Passerelle' })).toBeVisible();
+    await expect(card.getByRole('region', { name: 'Page' })).toHaveCount(0);
+    // Its fill, every colour open, pressed without opening anything (selection-tab.md)
     await expect(card.getByRole('group', { name: 'Fill colors' })).toBeVisible();
-    // Arrange pinned at the line's right: in sight at 1280 and 1024 px, never behind "…"
+    // Arrange inside the panel, in sight at 1280 and 1024 px
     const size = page.viewportSize();
-    const arrange = page.getByRole('group', { name: 'Arrange' });
+    const arrange = card.getByRole('group', { name: 'Arrange' });
     for (const width of [1280, 1024]) {
       await page.setViewportSize({ width, height: size?.height ?? 800 });
-      const remove = await arrange.getByRole('button', { name: 'Delete (Del)' }).boundingBox();
-      expect((remove?.x ?? width) + (remove?.width ?? 0)).toBeLessThanOrEqual(width);
+      const remove = arrange.getByRole('button', { name: 'Delete (Del)' });
+      await remove.scrollIntoViewIfNeeded();
+      const box = await remove.boundingBox();
+      expect((box?.x ?? width) + (box?.width ?? 0)).toBeLessThanOrEqual(width);
       await expect(
         arrange.getByRole('button', { name: 'Move to new page (Ctrl+Alt+F)' }),
       ).toBeVisible();
@@ -148,11 +144,12 @@ test('shows the inspector only with a selection, as the ribbon’s selection tab
     ).toHaveAttribute('aria-pressed', 'true');
 
     await pick(page, screen, second, true);
+    await expect(card.getByRole('heading', { name: '2 objects' })).toBeVisible();
     await expect(card.getByRole('group', { name: 'Fill colors' })).toBeVisible();
 
-    // Nothing selected: the card goes
+    // Nothing selected: the page again
     await page.keyboard.press('Escape');
-    await expect(inspector(page)).toHaveCount(0);
+    await expect(card.getByRole('region', { name: 'Page' })).toBeVisible();
   } finally {
     await remove(page, [...ids.values()]);
   }
@@ -245,7 +242,7 @@ test('grows a brick of three lines to its text at XL, saved', async ({ page }) =
   }
 });
 
-test('duplicates two bricks with Ctrl+D then Dupliquer, the copies selected and saved', async ({
+test('duplicates two bricks with Ctrl+D then the context menu, the copies selected and saved', async ({
   page,
 }) => {
   const corner = await emptyCorner();
@@ -278,10 +275,18 @@ test('duplicates two bricks with Ctrl+D then Dupliquer, the copies selected and 
       [first.x + 20, first.y + 20, first.text],
       [second.x + 20, second.y + 20, second.text],
     ]);
-    await expect(inspector(page)).toBeVisible();
+    await expect(inspector(page).getByRole('heading', { name: '2 objects' })).toBeVisible();
 
-    await page.getByRole('button', { name: 'Duplicate (Ctrl+D)' }).click();
-    expect(await selected(page)).toHaveLength(2);
+    // A right-click on a copy keeps both selected; its menu's Duplicate copies them again
+    const copy = onScreen(screen, second.x + 20 + 80, second.y + 20 + 60);
+    await page.mouse.click(copy.x, copy.y, { button: 'right' });
+    const menu = page.getByRole('menu', { name: 'Selection' });
+    await expect(menu).toBeVisible();
+    await menu.getByRole('menuitem', { name: 'Duplicate' }).click();
+    await expect(menu).toBeHidden();
+    const again = await selected(page);
+    expect(again).toHaveLength(2);
+    expect(again).not.toEqual(copies);
     await savedChanges(page);
 
     const rows = await all();
@@ -309,7 +314,7 @@ test('duplicates two bricks with Ctrl+D then Dupliquer, the copies selected and 
   }
 });
 
-test('deletes two bricks with Supprimer, gone after a reload and on a second page', async ({
+test('deletes two bricks with Delete, gone after a reload and on a second page', async ({
   page,
   browser,
 }) => {
@@ -324,7 +329,7 @@ test('deletes two bricks with Supprimer, gone after a reload and on a second pag
     const screen = await viewAt(page, corner.x + 200, corner.y + 40);
     await pick(page, screen, first);
     await pick(page, screen, second, true);
-    await page
+    await inspector(page)
       .getByRole('group', { name: 'Arrange' })
       .getByRole('button', { name: 'Delete (Del)' })
       .click();
@@ -335,7 +340,7 @@ test('deletes two bricks with Supprimer, gone after a reload and on a second pag
       expect(isBoard(await colourAt(page, centre))).toBe(true);
     }
 
-    await expect(inspector(page)).toHaveCount(0);
+    await expect(inspector(page).getByRole('region', { name: 'Page' })).toBeVisible();
     await expect
       .poll(async () => (await fieldsOn(other, a)) ?? (await fieldsOn(other, b)), {
         timeout: OTHER_PAGE_MS,
@@ -349,7 +354,48 @@ test('deletes two bricks with Supprimer, gone after a reload and on a second pag
   }
 });
 
-test('puts the stats at the bottom left, over the lists, clear of the board, its sections closing', async ({
+test('aligns three bricks left from the selection bar, one undo taking it back', async ({
+  page,
+}) => {
+  const corner = await emptyCorner();
+  const one = brick(corner.x, corner.y, 160, 80, 'Aligne 1');
+  const two = brick(corner.x + 120, corner.y + 140, 160, 80, 'Aligne 2');
+  const three = brick(corner.x + 260, corner.y + 280, 160, 80, 'Aligne 3');
+  const ids = await create(page, [one, two, three]);
+  const keys = [one, two, three].map((made) => ids.get(made.text) ?? 0);
+  // Their left edges as saved, from the corner, in the order they were made
+  const lefts = async () =>
+    (
+      await query<{ x: number }>(
+        'SELECT x FROM brick WHERE id IN (SELECT value FROM json_each(?1)) ORDER BY id',
+        [keys],
+      )
+    ).map((row) => row.x - corner.x);
+
+  try {
+    const screen = await viewAt(page, corner.x + 210, corner.y + 180);
+    await pick(page, screen, one);
+    await pick(page, screen, two, true);
+    await pick(page, screen, three, true);
+    expect(await selected(page)).toHaveLength(3);
+
+    // The bar over the selection: its count, then Align left
+    const bar = page.getByRole('toolbar', { name: 'Selection' });
+    await expect(bar.getByLabel('3 selected')).toBeVisible();
+    await bar.getByRole('button', { name: 'Align left', exact: true }).click();
+    await savedChanges(page);
+    expect(await lefts()).toEqual([0, 0, 0]);
+
+    // One undo puts the three back
+    await page.keyboard.press('Control+z');
+    await savedChanges(page);
+    expect(await lefts()).toEqual([0, 120, 260]);
+  } finally {
+    await remove(page, keys);
+  }
+});
+
+test('puts the stats at the bottom left, over the page tree, clear of the board, its sections closing', async ({
   page,
 }) => {
   const corner = await emptyCorner();
@@ -367,12 +413,8 @@ test('puts the stats at the bottom left, over the lists, clear of the board, its
     expect((box?.y ?? 0) + (box?.height ?? 0)).toBeCloseTo(window.height - STATS_BOTTOM, 0);
     expect(screen.size).toEqual(await boardFrame(page));
 
-    // Clear of the board, the title bar and the ribbon
-    for (const other of [
-      page.getByTestId('board-host'),
-      page.locator('.title-bar'),
-      page.locator('.ribbon'),
-    ]) {
+    // Clear of the board and the top bar
+    for (const other of [page.getByTestId('board-host'), page.locator('.top-bar')]) {
       const card = await other.boundingBox();
       const apart =
         !box ||
@@ -390,14 +432,14 @@ test('puts the stats at the bottom left, over the lists, clear of the board, its
     await expect(rendu).toHaveAttribute('aria-expanded', 'false');
     await expect(stats.locator('[data-stat="drawn"]')).toBeHidden();
 
-    // The lists under the overlay's figures, its buttons the overlay's
+    // The page tree under the overlay's figures, its buttons the overlay's
     const under = await page.evaluate(() => {
       const figure = document.querySelector('[data-stat="fps"]')?.getBoundingClientRect();
       const button = document.querySelector('.stats-head button')?.getBoundingClientRect();
       const at = (rect: DOMRect | undefined) =>
         rect ? document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) : null;
       return [
-        at(figure)?.closest('.notebook-lists') !== null,
+        at(figure)?.closest('.page-tree') !== null,
         at(button)?.closest('.stats-overlay') !== null,
       ];
     });
