@@ -17,6 +17,7 @@ import {
   SIDE_W,
 } from '@applied/contracts/arrow';
 import {
+  COLOR_INK,
   INSIDE_PAD,
   INSIDE_SIDE,
   insideOrigin,
@@ -149,6 +150,14 @@ import { newBrick } from './creation.js';
 import { stackOrders, type StackCommand, type Stacked } from './stacking.js';
 import { saveStateOf, ShellStore, zoomPercent, type Tool } from './shell-store.js';
 import type { Pencil } from './pencil.js';
+import {
+  arrowStyleOf,
+  brickStyleOf,
+  shapeToolOf,
+  ToolSettingsStore,
+  type SettingTool,
+  type ToolSettings,
+} from './tool-settings.js';
 import type { RawPoint } from './stroke-shape.js';
 import { reserveGroups, saveTitle, thumbUrl, type BoardDescription } from '../api/client.js';
 import { PAGE_TYPES, pageTypeOf, untitled } from '../diagrams/types.js';
@@ -263,7 +272,6 @@ const TOOL_KEYS: Record<string, Tool> = {
   a: 'arrow',
   l: 'line',
   p: 'pencil',
-  e: 'eraser',
 };
 
 // A Database page's keys, over the board's (docs/specs/diagram-pages.md, item 17): its tools take
@@ -288,9 +296,6 @@ const DATABASE_KEYS: Record<string, Tool | undefined> = {
 const DATABASE_SELECTION_KEYS: Record<string, 'group' | undefined> = {
   g: 'group',
 };
-
-// How far apart the Eraser tests the board along a drag, in screen pixels
-const ERASE_STEP_PX = 3;
 
 // Whether a tool draws a brick (a rectangle, an ellipse, a diamond, a note, a free text or a
 // frame), and which shape
@@ -383,6 +388,17 @@ export interface BoardEngine {
   readonly editor: BoardEditor;
   readonly selection: Selection;
   readonly pencil: Pencil;
+  /** Each tool's settings, kept for its next brick (docs/specs/whiteboard-shell.md, §4). */
+  readonly toolSettings: ToolSettingsStore;
+  /**
+   * A tool's setting chosen in the tool's bar, for its next brick or arrow; a shape kind also
+   * makes its tool (the Rectangle's for an outline) the one in use.
+   */
+  setToolSetting: <T extends SettingTool, K extends keyof ToolSettings[T]>(
+    tool: T,
+    key: K,
+    value: ToolSettings[T][K],
+  ) => void;
   readonly shell: ShellStore;
   readonly inspector: InspectorStore;
   readonly history: History;
@@ -548,6 +564,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   const creation = renderer.creation;
   const arrowCreation = renderer.arrowCreation;
   const pencil = renderer.pencil;
+  const toolSettings = new ToolSettingsStore();
   const editor = renderer.editor;
   const history = renderer.history;
   const shell = new ShellStore({
@@ -1868,13 +1885,51 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     arrowCreation.cancel();
     relationLinks.cancel();
     pencil.cancel();
-    arrowCreation.endHead =
-      tool === 'line' ? HEAD_NONE : tool === 'relation' ? HEAD_ONE : HEAD_ARROW;
+    applyArrowStyle(tool);
     selection.connectable = tool === 'select';
     selection.leave();
     shell.set({ tool });
     renderer.canvas.style.cursor = cursorOf(tool, selection.cursor);
     refreshInspector();
+  };
+
+  // The tools' settings (docs/specs/whiteboard-shell.md, §4): the Arrow's taken by the A and L
+  // tools (L with no head), a relation's and a quick connect's own look otherwise
+  const applyArrowStyle = (tool: Tool): void => {
+    if (tool === 'arrow' || tool === 'line') {
+      Object.assign(arrowCreation, arrowStyleOf(tool, toolSettings.get()));
+      return;
+    }
+
+    arrowCreation.endHead = tool === 'relation' ? HEAD_ONE : HEAD_ARROW;
+    arrowCreation.startHead = HEAD_NONE;
+    arrowCreation.dashed = false;
+    arrowCreation.color = COLOR_INK;
+  };
+
+  const setToolSetting = <T extends SettingTool, K extends keyof ToolSettings[T]>(
+    tool: T,
+    key: K,
+    value: ToolSettings[T][K],
+  ): void => {
+    toolSettings.set(tool, key, value);
+    const now = toolSettings.get();
+
+    if (tool === 'draw') {
+      pencil.settings = now.draw;
+      refreshInspector();
+    }
+
+    if (tool === 'shapes' && key === 'shape') {
+      setTool(shapeToolOf(now.shapes.shape));
+    }
+
+    // The route is also the one a quick connect draws (docs/specs/arrow-heads-and-curves.md)
+    if (tool === 'arrow' && key === 'route') {
+      arrowCreation.route = now.arrow.route;
+    }
+
+    applyArrowStyle(shell.get().tool);
   };
 
   // A reference of the page for a brick it creates
@@ -1892,6 +1947,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         width: property === 'strokeWidth' ? Number(value) : settings.width,
         kind: property === 'strokeKind' ? Number(value) : settings.kind,
       };
+      toolSettings.set('draw', 'color', pencil.settings.color);
+      toolSettings.set('draw', 'width', pencil.settings.width);
+      toolSettings.set('draw', 'kind', pencil.settings.kind);
       refreshInspector();
       return;
     }
@@ -1900,6 +1958,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     // (docs/specs/arrow-heads-and-curves.md, Key functionality 5)
     if (property === 'route') {
       arrowCreation.route = Number(value);
+      toolSettings.set('arrow', 'route', Number(value));
     }
 
     // A frame's layout settings (docs/specs/container-layout.md, item 9), refused with a message
@@ -2115,8 +2174,23 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return;
     }
 
+    const { bold, italic } = toolSettings.get().text;
     setTool('select');
     selection.openNew(ref);
+
+    // The Text tool's bold and italic (docs/specs/whiteboard-shell.md, §4): the new text's first
+    // line styled as Ctrl+B and Ctrl+I would, its field opened now rather than at the next frame
+    if (brick.shape === SHAPE_TEXT && (bold || italic)) {
+      renderer.textField?.update(view, renderer.viewport);
+
+      if (bold) {
+        renderer.textField?.applyStyle('bold');
+      }
+
+      if (italic) {
+        renderer.textField?.applyStyle('italic');
+      }
+    }
   };
 
   // Where a diagram page's bricks may be: its whole region (the bounds the page opened with miss
@@ -3528,6 +3602,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const chosen = pressed.shift ? undefined : keys[letter];
 
     if (chosen && !creation.busy && !arrowCreation.busy && !selection.busy && !pencil.busy) {
+      // R, O and D choose the Shapes tool's shape too (docs/specs/whiteboard-shell.md, §3)
+      if (chosen === 'rectangle' || chosen === 'ellipse' || chosen === 'diamond') {
+        toolSettings.set('shapes', 'shape', chosen);
+      }
+
       setTool(chosen);
       return true;
     }
@@ -3687,20 +3766,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     });
   };
 
-  // Where the Eraser's drag last was, while it is under way
-  let erasing: Point | undefined;
-  // The Eraser swept from one point of the drag to the next, every few pixels, so a quick drag
-  // between two events does not jump over a line
-  const eraseAlong = (from: Point, to: Point, shift: boolean): void => {
-    const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / ERASE_STEP_PX));
-
-    for (let i = 1; i <= steps; i++) {
-      const t = i / steps;
-      selection.eraseAt(
-        input({ x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t }, shift),
-      );
-    }
-  };
   const detach = attachControls(renderer.canvas, {
     pan: (dx, dy) => {
       setView(pan(view, dx, dy));
@@ -3714,18 +3779,17 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return;
       }
 
-      // The Eraser: the strokes a drag passes over deleted, the drag one step
-      // (docs/specs/ribbon-unified.md, item 17)
-      if (shell.get().tool === 'eraser') {
-        history.begin();
-        erasing = point;
-        selection.eraseAt(input(point, shift));
-      } else if (shell.get().tool === 'pencil') {
+      if (shell.get().tool === 'pencil') {
         pencil.press(inkOf(ink ?? { ...point, pressure: undefined, time: performance.now() }));
       } else if (placesTables(shell.get().tool)) {
         // Placed where the press ends (release)
       } else if (drawsBricks(shell.get().tool)) {
-        creation.press(input(point, shift), shapeOf(shell.get().tool));
+        const drawing = shell.get().tool;
+        creation.press(
+          input(point, shift),
+          shapeOf(drawing),
+          brickStyleOf(drawing, toolSettings.get()),
+        );
       } else if (drawsArrows(shell.get().tool)) {
         arrowCreation.press(input(point, shift));
       } else {
@@ -3755,12 +3819,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return;
       }
 
-      if (shell.get().tool === 'eraser') {
-        if (erasing) {
-          eraseAlong(erasing, point, shift);
-          erasing = point;
-        }
-      } else if (shell.get().tool === 'pencil') {
+      if (shell.get().tool === 'pencil') {
         if (pencil.busy) {
           pencil.add(
             (trail ?? [{ ...point, pressure: undefined, time: performance.now() }]).map(inkOf),
@@ -3790,10 +3849,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return;
       }
 
-      if (erasing) {
-        erasing = undefined;
-        history.end();
-      } else if (shell.get().tool === 'pencil') {
+      if (shell.get().tool === 'pencil') {
         draw();
       } else if (placesTables(shell.get().tool)) {
         const placing = shell.get().tool;
@@ -3886,6 +3942,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     editor,
     selection,
     pencil,
+    toolSettings,
+    setToolSetting,
     shell,
     inspector,
     history,

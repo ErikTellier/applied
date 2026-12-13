@@ -90,6 +90,11 @@ export class ArrowCreation {
   endHead = HEAD_ARROW;
   /** The route it draws: the one last chosen in the inspector on this page. */
   route = ROUTE_ELBOW;
+  /** The start's head, the dash and the colour it draws: the Arrow tool's settings
+   * (docs/specs/whiteboard-shell.md, §4), none, solid and Ink for the other tools. */
+  startHead = HEAD_NONE;
+  dashed = false;
+  color = COLOR_INK;
   /** Called when the target or the arrow drawn changed, for a frame to be drawn. */
   onChange: () => void = () => undefined;
   /** On a Database page, the anchor on a table's row for an end at a board point (undefined:
@@ -144,6 +149,9 @@ export class ArrowCreation {
     const { x, y, width, height, shape, angle, look } = brick.box;
     const place = anchorEnd(routeEnd(), x, y, width, height, side, 0.5, shape, angle, look);
     this.endHead = HEAD_ARROW;
+    this.startHead = HEAD_NONE;
+    this.dashed = false;
+    this.color = COLOR_INK;
     this.gesture = {
       start: { brick: brick.key, side, at: 0.5, x: place.x, y: place.y },
       brick: brick.key,
@@ -280,15 +288,15 @@ export class ArrowCreation {
       start,
       end,
       width: ARROW_THIN,
-      dashed: false,
-      startHead: HEAD_NONE,
+      dashed: this.dashed,
+      startHead: this.startHead,
       endHead: this.endHead,
       route: this.route,
       bends: [],
       text: '',
       textSize: ARROW_TEXT_SIZE,
       labelAt: LABEL_MIDDLE,
-      color: COLOR_INK,
+      color: this.color,
       groups: [],
     };
   }
