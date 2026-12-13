@@ -2198,20 +2198,17 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       const moved = movedRowEdit(rows, row.key, command === 'moveUp' ? -1 : 1);
       changes = moved ? [moved] : [];
     } else if (command.startsWith('color:')) {
-      // A table's colour is its header's fill and its name's colour
+      // A table's colour is its header's fill and its name's colour, and its rows' colour (an
+      // enum's name as a type is drawn in it)
       const color = Number(command.slice(6));
-      const headers = new Set(
-        keys.flatMap((key) => {
-          const frame = tableOf(key);
-          const header = frame === undefined ? undefined : tableBricks(frame)[0];
-          return header?.fields.role === ROLE_TABLE_NAME ? [header.key] : [];
-        }),
+      const frames = new Set(keys.flatMap((key) => tableOf(key) ?? []));
+      changes = [...frames].flatMap((frame) =>
+        tableBricks(frame).map(({ key, fields }): EditChange => ({
+          op: 'update',
+          id: editId(key),
+          fields: fields.role === ROLE_TABLE_NAME ? { fill: color, color } : { color },
+        })),
       );
-      changes = [...headers].map((key) => ({
-        op: 'update',
-        id: editId(key),
-        fields: { fill: color, color },
-      }));
     } else if (command.startsWith('icon:')) {
       // A table's icon is its frame's text (tableIconOf); an enum keeps its list
       const icon = command.slice(5);

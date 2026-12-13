@@ -120,6 +120,16 @@ describe('the Database arrangements', () => {
     expect(fittedWidth([90], 200)).toBe(200);
   });
 
+  it('makes a table at the block size, its rows in its colour', () => {
+    const { frame, header, rows: made } = newTable(0, 0, 'orders', ['id uuid pk', 'n int'], 4);
+    expect([frame.width, frame.height]).toEqual([280, 8 + 46 + 2 * 36 + 8]);
+    expect([header.x, header.y, header.width, header.height]).toEqual([8, 8, 264, 46]);
+    expect(made.map((row) => [row.y, row.height, row.color])).toEqual([
+      [54, 36, 4],
+      [90, 36, 4],
+    ]);
+  });
+
   it('measures a row as the table block lays it out', () => {
     // Every character 0.5 wide at a size of 1, a bold one 0.6
     const measure = (text: string, face = 0): number => text.length * (face === 0 ? 0.5 : 0.6);

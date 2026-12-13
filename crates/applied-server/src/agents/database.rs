@@ -145,6 +145,8 @@ struct Known {
     // Each row: its name (lower case), its brick (id or reference), its id when it has one
     rows: Vec<(String, Value, Option<i64>)>,
     enumeration: bool,
+    // The table's colour, its header's: its rows take it, an enum's name as a type drawn in it
+    color: u8,
 }
 
 // The page's tables and enums as saved
@@ -158,16 +160,15 @@ fn known_of(connection: &Connection, page: &Page) -> Result<Vec<Known>, ToolErro
             let Some(frame) = by_id.get(&id) else {
                 continue;
             };
-            let header = bricks
-                .iter()
-                .find(|(_, brick)| {
-                    brick.role == ROLE_TABLE_NAME
-                        && brick.x >= frame.x - 0.5
-                        && brick.y >= frame.y - 0.5
-                        && brick.x + brick.width <= frame.x + frame.width + 0.5
-                        && brick.y + brick.height <= frame.y + frame.height + 0.5
-                })
-                .map(|(id, _)| json!(id));
+            let header_brick = bricks.iter().find(|(_, brick)| {
+                brick.role == ROLE_TABLE_NAME
+                    && brick.x >= frame.x - 0.5
+                    && brick.y >= frame.y - 0.5
+                    && brick.x + brick.width <= frame.x + frame.width + 0.5
+                    && brick.y + brick.height <= frame.y + frame.height + 0.5
+            });
+            let header = header_brick.map(|(id, _)| json!(id));
+            let color = header_brick.map_or(TABLE_COLOR, |(_, brick)| brick.color);
             known.push(Known {
                 name,
                 frame: json!(id),
@@ -179,6 +180,7 @@ fn known_of(connection: &Connection, page: &Page) -> Result<Vec<Known>, ToolErro
                     .map(|(row, column)| (column.name.to_lowercase(), json!(row), Some(row)))
                     .collect(),
                 enumeration,
+                color,
             });
         }
     }
@@ -280,7 +282,7 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
                 let mut rows = Vec::new();
 
                 for (i, line) in lines.iter().enumerate() {
-                    let row = base(
+                    let mut row = base(
                         if enumeration {
                             ROLE_ENUM_VALUE
                         } else {
@@ -294,6 +296,8 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
                         ),
                         line,
                     );
+                    // The table's colour, an enum's name as a type drawn in it
+                    row.color = color;
                     let row_name = first_word(line);
                     let key = format!("{name}.{row_name}");
                     let reference = plan.add_brick(Some(&key), row, Some(json!(frame_ref)))?;
@@ -310,6 +314,7 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
                     bounds: (x, y, width, height),
                     rows,
                     enumeration,
+                    color,
                 });
             }
             "add_column" => {
@@ -327,7 +332,7 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
                 let entry = &mut known[at_table];
                 let (x, y, width, height) = entry.bounds;
                 // At the table's foot: the layout reads the order from the rows' tops
-                let row = base(
+                let mut row = base(
                     ROLE_COLUMN,
                     (
                         x + TABLE_PADDING,
@@ -337,6 +342,7 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
                     ),
                     &line,
                 );
+                row.color = entry.color;
                 let row_name = first_word(&line);
                 let key = format!("{}.{}", entry.name, row_name);
                 let reference = plan.add_brick(Some(&key), row, Some(entry.frame.clone()))?;

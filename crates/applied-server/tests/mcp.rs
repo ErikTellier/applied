@@ -932,6 +932,8 @@ fn an_agent_draws_and_checks_a_database_by_name() {
         assert_eq!(number(&email["x"]), number(&users["x"]) + 8.0, "{email}");
         assert_eq!(number(&email["width"]), 264.0, "{email}");
         assert_eq!(number(&email["height"]), 36.0, "{email}");
+        // Its rows take the table's colour (Blue), an enum's name as a type drawn in it
+        assert_eq!(email["color"], "blue", "{email}");
         // None given: no text, read as the table's icon
         assert!(
             brick(&read, &edited["ids"]["orders"])["text"]

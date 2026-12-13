@@ -202,3 +202,8 @@ Settled when the spec was approved, as drafted:
 - **Gallery.** The Data model's tables say `not null` where a value is needed and
   `quantity … check (quantity > 0)`. They are 120 apart across and each has its icon (both
   products and shipments use the box). Its note moved under the Catalogue group.
+- **Rows carry the table's colour.** The blocks draw an enum's name, as a column's type, in the
+  row brick's own colour (the text path cannot see the table), so rows take the header's colour.
+  This covers `newTable`, `newRow` (from the row above), `edit_database`'s `add_table` and
+  `add_column`, and the Table tab's colour command, which now sets the rows too. Rows made before
+  keep ink.

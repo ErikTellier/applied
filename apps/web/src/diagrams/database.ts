@@ -257,6 +257,8 @@ function stacked(
     y: top + HEADER_BRICK_HEIGHT + i * rowHeight,
     width: inner,
     height: rowHeight,
+    // The table's colour, which an enum's name as a type is drawn in (database-tables.md, item 4)
+    color,
     text: line,
   }));
   const frame: BrickFields = {
@@ -280,12 +282,12 @@ function stacked(
 /**
  * newRow
  *
- * Args:    under: the row (or header) the new one goes under, its box; line: its text; role: a
- *          column's or an enum value's
+ * Args:    under: the row (or header) the new one goes under, its box and colour (the table's, which
+ *          the new row takes); line: its text; role: a column's or an enum value's
  * Returns: the row, placed just under the other so the table's layout puts it after it
  */
 export function newRow(
-  under: { x: number; y: number; width: number; height: number },
+  under: { x: number; y: number; width: number; height: number; color?: number },
   line = '',
   role = ROLE_COLUMN,
 ): BrickFields {
@@ -296,6 +298,7 @@ export function newRow(
     y: under.y + under.height / 2 + 0.5,
     width: under.width,
     height: role === ROLE_ENUM_VALUE ? ENUM_ROW_BRICK_HEIGHT : ROW_BRICK_HEIGHT,
+    color: under.color ?? COLOR_INK,
     text: line,
   };
 }
