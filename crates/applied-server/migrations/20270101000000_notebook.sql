@@ -21,7 +21,6 @@ CREATE TABLE page (
   ord       INTEGER NOT NULL,
   title     TEXT    NOT NULL DEFAULT '' CHECK (length(title) <= 100),
   created   TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  kind      TEXT    NOT NULL DEFAULT 'whiteboard' CHECK (kind IN ('whiteboard')),
   region    INTEGER NOT NULL UNIQUE CHECK (region >= 0),
   view_x    REAL,
   view_y    REAL,

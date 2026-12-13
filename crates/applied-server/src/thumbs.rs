@@ -133,9 +133,8 @@ pub fn read_portals(connection: &Connection) -> Result<Vec<Portal>, DbError> {
 ///          of no frame lying on no board, painted on white
 /// Purpose: a page no portal shows still has its picture
 pub fn read_page_regions(connection: &Connection) -> Result<Vec<Portal>, DbError> {
-    let mut statement = connection.prepare_cached(
-        "SELECT region FROM page WHERE kind = 'whiteboard' AND region > 0 ORDER BY region",
-    )?;
+    let mut statement =
+        connection.prepare_cached("SELECT region FROM page WHERE region > 0 ORDER BY region")?;
     let regions = statement
         .query_map([], |row| {
             Ok(Portal {
