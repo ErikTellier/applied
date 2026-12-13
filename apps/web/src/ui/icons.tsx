@@ -1029,3 +1029,51 @@ export const ProblemsIcon = (): ReactElement => (
     <path d="M10 8v4M10 14.2v.3" />
   </Icon>
 );
+
+// A Database page's sequences, functions and a table's parts (docs/specs/database-routines.md): a
+// sequence (1, 2, 3 down a list), a function (an f in a box), a trigger (a bolt), a partitioning
+// (stacked layers) and row security (a shield), as the blocks draw them
+export const SequenceIcon = (): ReactElement => (
+  <Icon>
+    <path d="M9 5h8M9 10h8M9 15h8M4 4.5h1v3M4 9.5h2l-2 2h2M4 14h1.5a.8.8 0 0 1 0 1.5H4.5h1a.8.8 0 0 1 0 1.5H4" />
+  </Icon>
+);
+
+export const FunctionIcon = (): ReactElement => (
+  <Icon>
+    <rect x="3" y="3" width="14" height="14" rx="2" />
+    <path d="M12 6.5h-.5a1.5 1.5 0 0 0-1.5 1.5v5.5a1.5 1.5 0 0 1-1.5 1.5H8M7.5 10h5" />
+  </Icon>
+);
+
+export const TriggerIcon = (): ReactElement => (
+  <Icon>
+    <path d="M11 2.5L4.5 11H10l-1 6.5L15.5 9H10z" />
+  </Icon>
+);
+
+export const PartitionIcon = (): ReactElement => (
+  <Icon>
+    <path d="M10 3l7 3.5-7 3.5-7-3.5zM3 10l7 3.5 7-3.5M3 13.5l7 3.5 7-3.5" />
+  </Icon>
+);
+
+export const RowSecurityIcon = (): ReactElement => (
+  <Icon>
+    <path d="M10 2.5l6 2.5v4.5c0 4-2.7 6.7-6 8-3.3-1.3-6-4-6-8V5z" />
+  </Icon>
+);
+
+export const PolicyIcon = (): ReactElement => (
+  <Icon>
+    <path d="M10 2.5l6 2.5v4.5c0 4-2.7 6.7-6 8-3.3-1.3-6-4-6-8V5z" />
+    <path d="M7.5 10l2 2 3.5-3.5" />
+  </Icon>
+);
+
+export const ProcedureIcon = (): ReactElement => (
+  <Icon>
+    <rect x="3" y="3" width="14" height="14" rx="2" />
+    <path d="M8.5 7v6l5-3z" />
+  </Icon>
+);

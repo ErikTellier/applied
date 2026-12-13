@@ -28,7 +28,10 @@ export type Tool =
   | 'enum'
   | 'relation'
   // A Database page's view (docs/specs/database-schemas-views.md, item 15)
-  | 'view';
+  | 'view'
+  // A Database page's sequence and function (docs/specs/database-routines.md)
+  | 'sequence'
+  | 'routine';
 
 /**
  * SaveState

@@ -23,6 +23,9 @@ import {
   BLOCK_BORDER,
   BLOCK_HEADER,
   FOOTER_ROW,
+  FOOTER_BADGE_PADDING,
+  FOOTER_HEIGHT,
+  FOOTER_ICON,
   HEADER_ICON,
   ROW_PADDING,
   type BlockTextMeasure,
@@ -45,8 +48,8 @@ import {
   BAR_GREY,
   BAR_HEIGHT,
   BARS_BELOW,
-  BLOCK_ENUM,
   BLOCK_GROUP,
+  BLOCK_TABLE,
   blockLayout,
   CARD_BORDER,
   CARD_FILL,
@@ -741,8 +744,8 @@ export class BoardBlocks {
     const layout = card.layout;
     const color = BRICK_COLORS[card.color] ?? BRICK_COLORS[2];
     const headerOnly = band === 2;
-    // A footer (docs/specs/database-indexes.md) counts as rows
-    const rows = (layout?.rows.length ?? 0) + (layout?.footer ? 1 : 0);
+    // A footer (docs/specs/database-indexes.md) or a band of badges counts as rows
+    const rows = (layout?.rows.length ?? 0) + (layout?.footer || layout?.band ? 1 : 0);
     // The card hugs its header far out, or when it has no row
     const height = headerOnly || rows === 0 ? BLOCK_BORDER * 2 + BLOCK_HEADER : card.height;
     // A view's outline in its colour, dashed; a materialized view's solid and heavier
@@ -777,7 +780,7 @@ export class BoardBlocks {
       false,
     );
     this.icon(
-      layout?.icon ?? (card.role === BLOCK_ENUM ? ENUM_ICON : TABLE_ICON),
+      layout?.icon ?? (card.role === BLOCK_TABLE ? TABLE_ICON : ENUM_ICON),
       card.x + (layout?.header.iconX ?? BLOCK_BORDER + 16),
       card.y + BLOCK_BORDER + (BLOCK_HEADER - HEADER_ICON) / 2,
       HEADER_ICON,
@@ -788,19 +791,69 @@ export class BoardBlocks {
       return;
     }
 
+    // A routine's language, a pill on its header, darker than the header's colour
+    if (layout.pill) {
+      this.box(
+        card.x + layout.pill.x,
+        card.y + BLOCK_BORDER + (BLOCK_HEADER - PILL_HEIGHT) / 2,
+        layout.pill.width,
+        PILL_HEIGHT,
+        PILL_RADIUS,
+        PILL_RADIUS,
+        shade(color, HEADER_PILL_SHADE),
+        0,
+        0,
+        card.rank,
+        false,
+      );
+    }
+
+    // A table's band of badges (docs/specs/database-routines.md, item 14), above its folded
+    // footer when it has one (docs/specs/database-indexes.md)
+    const footer = layout.band;
+
+    if (footer) {
+      this.badgeBand(card, footer.top, color, layout.footer === undefined);
+
+      for (const badge of footer.badges) {
+        const middle = card.y + footer.top + FOOTER_HEIGHT / 2;
+        this.box(
+          card.x + badge.x,
+          middle - PILL_HEIGHT / 2,
+          badge.width,
+          PILL_HEIGHT,
+          PILL_RADIUS,
+          PILL_RADIUS,
+          MUTED,
+          0,
+          0,
+          card.rank,
+          false,
+        );
+        this.icon(
+          badge.icon,
+          card.x + badge.x + FOOTER_BADGE_PADDING,
+          middle - FOOTER_ICON / 2,
+          FOOTER_ICON,
+          card.rank,
+        );
+      }
+    }
+
     // The timestamps' band and the line above it
     const firstStamp = layout.rows[layout.stamps];
 
     if (firstStamp) {
       const top = card.y + firstStamp.top - 1;
-      const bottom = card.y + card.height - BLOCK_BORDER;
+      const bottom = card.y + (footer ? footer.top : card.height - BLOCK_BORDER);
       this.box(
         card.x + BLOCK_BORDER,
         top,
         card.width - 2 * BLOCK_BORDER,
         bottom - top,
         0,
-        CARD_RADIUS - BLOCK_BORDER,
+        // Square above a footer, which rounds the card's corners
+        footer ? 0 : CARD_RADIUS - BLOCK_BORDER,
         tint(color, STAMP_TINT),
         0,
         0,
@@ -957,6 +1010,39 @@ export class BoardBlocks {
     }
   }
 
+  // A table's band of badges and the line above it: to the card's rounded bottom when it ends the
+  // card, else FOOTER_HEIGHT high and square, the folded footer under it
+  private badgeBand(card: Brick, top: number, color: number, last: boolean): void {
+    const y = card.y + top;
+    const height = last ? card.height - top - BLOCK_BORDER : FOOTER_HEIGHT;
+    this.box(
+      card.x + BLOCK_BORDER,
+      y,
+      card.width - 2 * BLOCK_BORDER,
+      height,
+      0,
+      last ? CARD_RADIUS - BLOCK_BORDER : 0,
+      tint(color, STAMP_TINT),
+      0,
+      0,
+      card.rank,
+      false,
+    );
+    this.box(
+      card.x + BLOCK_BORDER,
+      y,
+      card.width - 2 * BLOCK_BORDER,
+      1,
+      0,
+      0,
+      CARD_LINE,
+      0,
+      0,
+      card.rank,
+      false,
+    );
+  }
+
   // A row's badge and its glyph: a key on the table's colour, a link on grey, a U's ground
   private badge(badge: number, rowX: number, middle: number, color: number, rank: number): void {
     if (badge === BADGE_NONE) {
@@ -1079,6 +1165,16 @@ export class BoardBlocks {
     this.mesh.renderable = this.count > 0;
   }
 }
+
+// A colour mixed with black, `share` of it kept: a header's pill, darker than its band
+function shade(color: number, share: number): number {
+  const mix = (shift: number): number => Math.round(((color >>> shift) & 0xff) * share) << shift;
+
+  return mix(16) | mix(8) | mix(0);
+}
+
+/** The share of a header's colour its language pill keeps (the rest black). */
+const HEADER_PILL_SHADE = 0.7;
 
 // A colour written as four bytes, red first
 function writeColor(bytes: Uint8Array, at: number, color: number, alpha: number): void {

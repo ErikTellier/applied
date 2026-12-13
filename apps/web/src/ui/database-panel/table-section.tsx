@@ -15,6 +15,7 @@ import {
 import { parseType } from './column-type.js';
 import { ColumnFields } from './column-fields.js';
 import type { DatabaseActions } from './database-actions.js';
+import { TableRoutineParts } from './table-routine-parts.js';
 import { reorderIndex, Select, Swatches, TextField } from './fields.js';
 import { TableIconGrid } from './table-icons.js';
 import { TableParts, type PartOpen } from './table-parts.js';
@@ -39,6 +40,16 @@ export function nameTaken(
 ): string | undefined {
   // Unique within its schema (docs/specs/database-schemas-views.md, item 2)
   const schema = editing.objects().find((item) => item.key === self)?.schema;
+  const trimmed = name.trim();
+
+  // A sequence shares the default schema's tables' names (docs/specs/database-routines.md)
+  if (
+    schema === undefined &&
+    editing.sequences?.().some((item) => item.key !== self && item.name === trimmed) === true
+  ) {
+    return `A sequence named ${trimmed} exists`;
+  }
+
   return nameTakenIn(editing, name, self, schema);
 }
 
@@ -335,6 +346,7 @@ export function TableSection({
           onOpenPart?.(part);
         }}
       />
+      <TableRoutineParts editing={editing} tableKey={tableKey} table={table} />
     </div>
   );
 }

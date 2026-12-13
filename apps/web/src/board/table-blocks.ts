@@ -1,5 +1,5 @@
 // A Database page's blocks, their geometry (docs/specs/database-editor.md, Front: Drawing): a
-// table and an enum are each one brick whose text is its definition (diagrams/database-model.ts),
+// table and an enum (and a sequence and a routine, docs/specs/database-routines.md) are each one brick whose text is its definition (diagrams/database-model.ts),
 // drawn whole from it. This lays a block out from its definition: where its header's icon and
 // name lie, and for each of its rows where the badge, the name, the flags' pills and the type lie,
 // which rows are the timestamps kept apart, with the colours and sizes the blocks are drawn with,
@@ -13,6 +13,7 @@ import {
   BADGE_COLUMN,
   BLOCK_BORDER,
   BLOCK_FONTS,
+  BLOCK_HEADER,
   BODY_PADDING_X,
   CELL_GAP,
   FLAG_GAP,
@@ -22,11 +23,15 @@ import {
   FOOTER_PADDING_Y,
   FOOTER_ROW,
   footerTop,
+  FOOTER_GAP,
+  FOOTER_PADDING,
+  footerBadgeWidth,
   HEADER_ICON,
   HEADER_PADDING_LEFT,
   HEADER_PADDING_RIGHT,
   ROW_HEIGHT,
   ROW_PADDING,
+  rowsHeight,
   rowTop,
   VALUE_HEIGHT,
   type BlockTextMeasure,
@@ -49,6 +54,18 @@ import {
   type TableDef,
 } from '../diagrams/database-model.js';
 import { readView } from '../diagrams/database-views.js';
+import {
+  footerBadges,
+  readRoutine,
+  readSequence,
+  type FooterBadge,
+} from '../diagrams/database-routines.js';
+import {
+  languagePillWidth,
+  routineRows,
+  sequenceRows,
+  type LabelRow,
+} from '../diagrams/database-routines-layout.js';
 
 /** The roles of a Database page's bricks (diagrams/database.ts), repeated here for the engine. */
 export const BLOCK_TABLE = 1;
@@ -64,6 +81,9 @@ export const BLOCK_VIEW = 8;
 export const BLOCK_TABLE_NAME = 2;
 export const BLOCK_COLUMN = 3;
 export const BLOCK_ENUM_VALUE = 7;
+/** A sequence and a function or procedure (docs/specs/database-routines.md), blocks as an enum is. */
+export const BLOCK_SEQUENCE = 10;
+export const BLOCK_ROUTINE = 11;
 
 /**
  * isBlockRole
@@ -74,18 +94,24 @@ export const BLOCK_ENUM_VALUE = 7;
  *          arrow, drawn by the arrows)
  */
 export function isBlockRole(role: number): boolean {
-  return role === BLOCK_TABLE || role === BLOCK_GROUP || role === BLOCK_ENUM || role === BLOCK_VIEW;
+  return role === BLOCK_GROUP || isCardRole(role);
 }
 
 /**
  * isCardRole
  *
  * Args:    role: a brick's role on a diagram page
- * Returns: whether the brick is a card drawn from its definition, a table or an enum: its text
- *          is JSON, never drawn as a text, and never a frame's title
+ * Returns: whether the brick is a card drawn from its definition, a table, an enum, a sequence
+ *          or a routine: its text is JSON, never drawn as a text, and never a frame's title
  */
 export function isCardRole(role: number): boolean {
-  return role === BLOCK_TABLE || role === BLOCK_ENUM || role === BLOCK_VIEW;
+  return (
+    role === BLOCK_TABLE ||
+    role === BLOCK_ENUM ||
+    role === BLOCK_VIEW ||
+    role === BLOCK_SEQUENCE ||
+    role === BLOCK_ROUTINE
+  );
 }
 
 /** A card's corners, its border's width, and a row's band's corners, in board units. */
@@ -178,6 +204,10 @@ export const MATERIALIZED_ICON = 'layers';
 /** A view's outline: its width, dashed for a view, solid for a materialized view. */
 export const VIEW_LINE = 1.5;
 export const MATERIALIZED_LINE = 2;
+/** A sequence's, a function's and a procedure's icons (docs/specs/database-routines.md). */
+export const SEQUENCE_ICON = 'list-ordered';
+export const FUNCTION_ICON = 'square-function';
+export const PROCEDURE_ICON = 'square-play';
 
 /** A badge's kind: none, a primary key, a foreign key, a unique column. */
 export const BADGE_NONE = 0;
@@ -216,6 +246,30 @@ export interface ColumnParts {
   pills: Pill[];
   enumType: boolean;
   timestamp: boolean;
+  /** A label drawn grey rather than in ink: a default value, a function's return row. */
+  muted?: boolean;
+}
+
+/**
+ * FooterBadgeParts
+ *
+ * Usage:  a badge of a table's footer laid out (docs/specs/database-routines.md, item 14): what it
+ *         is, its icon and label, its left edge from the block's and its width.
+ */
+export interface FooterBadgeParts extends FooterBadge {
+  x: number;
+  width: number;
+}
+
+/**
+ * FooterParts
+ *
+ * Usage:  a table's footer laid out: its band's top from the block's top (FOOTER_HEIGHT high, to
+ *         the inside of the bottom border) and its badges.
+ */
+export interface FooterParts {
+  top: number;
+  badges: FooterBadgeParts[];
 }
 
 /**
@@ -316,6 +370,11 @@ export interface BlockLayout {
   stamps: number;
   /** A table's footer, when it has indexes or checks (docs/specs/database-indexes.md). */
   footer?: BlockFooter;
+  /** A routine's language, a pill against the header's right (x from the block's left). */
+  pill?: Pill;
+  /** A table's band of badges, when it has triggers, a partitioning or row security
+   * (docs/specs/database-routines.md, item 14): under its rows, above its footer. */
+  band?: FooterParts;
 }
 
 // The SQL types, lower case: a type not among them names an enum
@@ -420,6 +479,70 @@ export function valueParts(name: string, width: number, measure: BlockTextMeasur
 }
 
 /**
+ * labelParts
+ *
+ * Args:    row: a sequence's or a routine's row; width: its row's; measure: the texts' widths
+ * Returns: its parts: its label as the name, ROW_PADDING in (no badge column), its value as the
+ *          type against the right (half the room at most), its pill before the value, each cut
+ *          with "…"
+ */
+export function labelParts(row: LabelRow, width: number, measure: BlockTextMeasure): ColumnParts {
+  const nameX = ROW_PADDING;
+  const right = width - ROW_PADDING;
+  const room = Math.max(right - nameX, 0);
+  const type = cut(row.value, room / 2, measure, 'type');
+  const typeWidth = type === '' ? 0 : measure(type, 'type');
+  const typeX = right - typeWidth;
+  const pills: Pill[] = [];
+  let nameEnd = typeX - (typeWidth > 0 ? CELL_GAP : 0);
+
+  if (row.pill !== '') {
+    const pillWidth = measure(row.pill, 'flag') + FLAG_PADDING * 2;
+    pills.push({ label: row.pill, x: nameEnd - pillWidth, width: pillWidth });
+    nameEnd -= pillWidth + CELL_GAP;
+  }
+
+  const name = cut(row.label, Math.max(nameEnd - nameX, 0), measure, 'name');
+
+  return {
+    badge: BADGE_NONE,
+    name,
+    nameX,
+    nameWidth: name === '' ? 0 : measure(name, 'name'),
+    type,
+    typeX,
+    typeWidth,
+    pills,
+    enumType: false,
+    timestamp: false,
+    muted: row.muted,
+  };
+}
+
+/**
+ * footerParts
+ *
+ * Args:    badges: a table's footer's; top: its band's top from the block's top; measure: the
+ *          texts' widths
+ * Returns: the footer laid out: its badges in a line, FOOTER_PADDING in from the border
+ */
+export function footerParts(
+  badges: readonly FooterBadge[],
+  top: number,
+  measure: BlockTextMeasure,
+): FooterParts {
+  let x = BLOCK_BORDER + FOOTER_PADDING;
+  const laid = badges.map((badge): FooterBadgeParts => {
+    const width = footerBadgeWidth(badge, measure);
+    const part = { ...badge, x, width };
+    x += width + FOOTER_GAP;
+    return part;
+  });
+
+  return { top, badges: laid };
+}
+
+/**
  * headerParts
  *
  * Args:    name: a table's or an enum's name; width: its block's; measure: the texts' widths
@@ -516,6 +639,10 @@ function makeLayout(
   const rowX = BLOCK_BORDER + BODY_PADDING_X;
   const rowWidth = Math.max(width - 2 * rowX, 0);
 
+  if (role === BLOCK_SEQUENCE || role === BLOCK_ROUTINE) {
+    return labelLayout(role, text, width, measure);
+  }
+
   if (role === BLOCK_ENUM) {
     const enumeration = readEnum(text);
 
@@ -591,6 +718,16 @@ function makeLayout(
     stamps -= 1;
   }
 
+  const badges = footerBadges(table);
+  const band =
+    badges.length > 0
+      ? footerParts(
+          badges,
+          BLOCK_BORDER + BLOCK_HEADER + rowsHeight(rows.length, ROW_HEIGHT),
+          measure,
+        )
+      : undefined;
+
   return {
     enumeration: false,
     icon: table.icon !== null && ICON_NAME.test(table.icon) ? table.icon : TABLE_ICON,
@@ -601,6 +738,7 @@ function makeLayout(
     rows,
     stamps,
     ...(footer ? { footer } : {}),
+    ...(band ? { band } : {}),
   };
 }
 
@@ -711,6 +849,54 @@ function footerOf(
     summaryX,
     summaryWidth: shown === '' ? 0 : measure(shown, 'type'),
     lines,
+  };
+}
+
+// A sequence or a routine laid out: its rows a label and a value each, a routine's language a
+// pill against its header's right, its name cut to leave it room
+function labelLayout(
+  role: number,
+  text: string,
+  width: number,
+  measure: BlockTextMeasure,
+): BlockLayout | undefined {
+  const rowX = BLOCK_BORDER + BODY_PADDING_X;
+  const rowWidth = Math.max(width - 2 * rowX, 0);
+  const sequence = role === BLOCK_SEQUENCE ? readSequence(text) : undefined;
+  const routine = role === BLOCK_ROUTINE ? readRoutine(text) : undefined;
+  const def = sequence ?? routine;
+
+  if (!def) {
+    return undefined;
+  }
+
+  const labels = sequence ? sequenceRows(sequence) : routine ? routineRows(routine) : [];
+  const rows = labels.map((label, index) => ({
+    id: index + 1,
+    top: rowTop(index, VALUE_HEIGHT),
+    parts: labelParts(label, rowWidth, measure),
+  }));
+  const pillWidth = routine ? languagePillWidth(routine.language, measure) : 0;
+  const room = pillWidth > 0 ? width - pillWidth - CELL_GAP : width;
+  const pill =
+    routine && pillWidth > 0
+      ? {
+          label: routine.language,
+          x: width - BLOCK_BORDER - HEADER_PADDING_RIGHT - pillWidth,
+          width: pillWidth,
+        }
+      : undefined;
+
+  return {
+    enumeration: true,
+    icon: sequence ? SEQUENCE_ICON : routine?.kind === 'procedure' ? PROCEDURE_ICON : FUNCTION_ICON,
+    header: headerParts(def.name, room, measure),
+    rowX,
+    rowWidth,
+    rowHeight: VALUE_HEIGHT,
+    rows,
+    stamps: rows.length,
+    ...(pill ? { pill } : {}),
   };
 }
 

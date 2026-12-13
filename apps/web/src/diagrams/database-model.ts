@@ -22,6 +22,16 @@ import {
 
 import type { NamedObject, ViewDef } from './database-views.js';
 
+import {
+  prunedParts,
+  readTableParts,
+  writeTableParts,
+  type FooterBadge,
+  type RoutineDef,
+  type SequenceDef,
+  type TableParts,
+} from './database-routines.js';
+
 /** The version of the definitions' form, written as `v`. */
 export const DEFINITION_VERSION = 1;
 
@@ -59,9 +69,10 @@ export interface ColumnDef {
  *
  * Usage:  a table's definition, its brick's text: its name, its header's icon (null for the
  * table icon), its note, the next column id to give, and its columns in order. Its colour is its
- * brick's colour.
+ * brick's colour. Its triggers, partitioning, row security and policies (database-routines.ts)
+ * are present only when it has them.
  */
-export interface TableDef {
+export interface TableDef extends TableParts {
   name: string;
   /** Its schema (docs/specs/database-schemas-views.md); absent for the page's default one. */
   schema?: string;
@@ -235,8 +246,10 @@ export function readTable(text: string): TableDef | undefined {
 
   const indexes = readIndexes(value['indexes'], seen);
   const checks = readChecks(value['checks'], seen);
-  // The ids of columns, indexes and checks come from one counter
-  const highest = [...seen].reduce((max, id) => Math.max(max, id), 0);
+  const read = readTableParts(value);
+  // The ids of columns, indexes and checks come from one counter; the triggers' and policies'
+  // from the same `next`
+  const highest = [...seen].reduce((max, id) => Math.max(max, id), read.highest);
 
   return withSchema<TableDef>(
     {
@@ -247,6 +260,7 @@ export function readTable(text: string): TableDef | undefined {
       columns,
       ...(indexes.length > 0 ? { indexes } : {}),
       ...(checks.length > 0 ? { checks } : {}),
+      ...read.parts,
     },
     value['schema'],
   );
@@ -285,6 +299,7 @@ export function writeTable(table: TableDef): string {
       ? { indexes: table.indexes.map(writeIndex) }
       : {}),
     ...(table.checks && table.checks.length > 0 ? { checks: table.checks.map(writeCheck) } : {}),
+    ...writeTableParts(table),
     ...(schema === undefined ? {} : { schema }),
   });
 }
@@ -642,9 +657,12 @@ export function moveColumnTo(table: TableDef, id: number, index: number): TableD
 export function removeColumns(table: TableDef, ids: readonly number[]): TableDef {
   const removed = new Set(ids);
 
-  return withoutColumns(
-    { ...table, columns: table.columns.filter((column) => !removed.has(column.id)) },
-    ids,
+  return prunedParts(
+    withoutColumns(
+      { ...table, columns: table.columns.filter((column) => !removed.has(column.id)) },
+      ids,
+    ),
+    removed,
   );
 }
 
@@ -667,7 +685,18 @@ export type DatabaseSelection =
   | { kind: 'relation'; key: string }
   | { kind: 'view'; key: string }
   | { kind: 'read'; key: string }
+  | { kind: 'sequence'; key: string }
+  | { kind: 'routine'; key: string }
   | { kind: 'mixed'; count: number };
+
+/** A part of a table the panel opens: its triggers, partitioning or row security, and an item's
+ * id (0 for the section itself). `n` changes at every ask. */
+export interface PartFocus {
+  table: string;
+  part: FooterBadge['kind'];
+  id: number;
+  n: number;
+}
 
 /**
  * DatabaseEditing
@@ -730,4 +759,18 @@ export interface DatabaseEditing {
   setView(key: string, view: ViewDef, links?: ReadonlyMap<number, string>): void;
   /** Sets several objects' schema in one change (undefined: the default one). */
   setSchema(keys: readonly string[], schema: string | undefined): void;
+  /** A sequence's or a routine's definition, by its key (docs/specs/database-routines.md). */
+  sequence?(key: string): SequenceDef | undefined;
+  routine?(key: string): RoutineDef | undefined;
+  /** The page's sequences and routines, for the pickers. */
+  sequences?(): { key: string; name: string }[];
+  routines?(): { key: string; name: string; returns: string | null; args: number }[];
+  /** Sets a sequence or a routine, its renames followed by what refers to it (one step). */
+  setSequence?(key: string, sequence: SequenceDef): void;
+  setRoutine?(key: string, routine: RoutineDef): void;
+  /** Places a routine beside a table (a new trigger function), returning its name. */
+  placeRoutine?(beside: string, routine: RoutineDef): string | undefined;
+  /** Asks the panel to open a part of a table, and the part last asked. */
+  openPart?(table: string, part: PartFocus['part'], id: number): void;
+  partFocus?(): PartFocus | undefined;
 }

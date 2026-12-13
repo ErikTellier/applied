@@ -51,7 +51,10 @@ export type DatabaseTabName =
   | 'Group'
   | 'View'
   | 'Read'
-  | 'Selection';
+  | 'Selection'
+  // docs/specs/database-routines.md, item 19
+  | 'Sequence'
+  | 'Function';
 
 /**
  * databaseTabName
@@ -84,6 +87,10 @@ export function databaseTabName(selection: DatabaseSelection): DatabaseTabName |
       return 'View';
     case 'read':
       return 'Read';
+    case 'sequence':
+      return 'Sequence';
+    case 'routine':
+      return 'Function';
     case 'mixed':
       return 'Selection';
   }

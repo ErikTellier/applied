@@ -32,6 +32,15 @@ import {
   moveViewColumns,
   type ViewDef,
 } from '../diagrams/database-views.js';
+import {
+  addPolicy,
+  addTrigger,
+  newPartition,
+  setPartition,
+  setRowSecurity,
+  type PartitionMethod,
+} from '../diagrams/database-routines.js';
+import { freeArgName } from './database-panel/routine-section.js';
 import { databaseTabName, type DatabaseActions } from './database-panel/database-actions.js';
 import type { ColumnFocus, PanelFocus, PartFocus } from './database-panel/database-panel.js';
 import { freeValueName } from './database-panel/enum-section.js';
@@ -60,6 +69,12 @@ import {
   IndexMethodIcon,
   TableCheckIcon,
   UniqueIndexIcon,
+  FunctionIcon,
+  PartitionIcon,
+  PolicyIcon,
+  ProcedureIcon,
+  RowSecurityIcon,
+  TriggerIcon,
   JoinTableIcon,
   MaterializedIcon,
   KeyIcon,
@@ -314,6 +329,91 @@ export function DatabaseTabPanel({
                 },
               },
             ]}
+          />
+        </Place>
+        <Place place="own">
+          {/* A table's parts (docs/specs/database-routines.md, item 19) */}
+          <ButtonGroup
+            label="Parts"
+            kind="segments"
+            buttons={[
+              {
+                label: 'Add trigger',
+                icon: <TriggerIcon />,
+                press: done(() => {
+                  if (table) {
+                    const made = addTrigger(table);
+                    editing.setTable(key, made.table);
+                    editing.openPart?.(key, 'triggers', made.id);
+                  }
+                }),
+              },
+              {
+                label: 'Add policy',
+                icon: <PolicyIcon />,
+                press: done(() => {
+                  if (table) {
+                    const base = table.rls === undefined ? setRowSecurity(table, 'enabled') : table;
+                    const made = addPolicy(base);
+                    editing.setTable(key, made.table);
+                    editing.openPart?.(key, 'security', made.id);
+                  }
+                }),
+              },
+            ]}
+          />
+          <MenuButton
+            label="Partition"
+            icon={<PartitionIcon />}
+            entries={() => [
+              ...(['range', 'list', 'hash'] as const).map((method: PartitionMethod) =>
+                item(method.toUpperCase(), table?.partition?.method === method, () => {
+                  if (table) {
+                    editing.setTable(
+                      key,
+                      setPartition(
+                        table,
+                        table.partition === undefined
+                          ? newPartition(table, method)
+                          : { ...table.partition, method, parts: [] },
+                      ),
+                    );
+                    editing.openPart?.(key, 'partition', 0);
+                  }
+
+                  onDone();
+                }),
+              ),
+              ...(table?.partition === undefined
+                ? []
+                : [
+                    { kind: 'separator' as const },
+                    item('Remove partitioning', false, () => {
+                      editing.setTable(key, setPartition(table, null));
+                      onDone();
+                    }),
+                  ]),
+            ]}
+          />
+          <MenuButton
+            label="Row security"
+            icon={<RowSecurityIcon />}
+            entries={() =>
+              (['off', 'enabled', 'forced'] as const).map((mode) =>
+                item(
+                  mode === 'off' ? 'Off' : mode === 'enabled' ? 'Enabled' : 'Forced',
+                  (table?.rls ?? 'off') === mode,
+                  () => {
+                    if (table) {
+                      editing.setTable(key, setRowSecurity(table, mode === 'off' ? null : mode));
+                      editing.openPart?.(key, 'security', 0);
+                    }
+
+                    onDone();
+                  },
+                ),
+              )
+            }
           />
         </Place>
         <Place place="look">
@@ -902,6 +1002,110 @@ export function DatabaseTabPanel({
           />
         </Place>
         <Place place="extra">{remove('Delete relation (Delete)')}</Place>
+      </aside>
+    );
+  }
+
+  // A sequence's and a function's tabs (docs/specs/database-routines.md, item 19)
+  if (tab === 'Sequence' && selection.kind === 'sequence') {
+    return (
+      <aside aria-label="Sequence tab" className="inspector">
+        <Place place="own">
+          <ButtonGroup
+            label="Sequence"
+            kind="segments"
+            buttons={[
+              {
+                label: 'Edit (F2)',
+                icon: <NameIcon />,
+                press: () => {
+                  onFocus('name');
+                },
+              },
+            ]}
+          />
+        </Place>
+        <Place place="look">{swatches([selection.key])}</Place>
+        <Place place="extra">
+          <ButtonGroup label="Copy" kind="segments" buttons={[duplicate]} />
+          {remove('Delete sequence (Delete)')}
+        </Place>
+      </aside>
+    );
+  }
+
+  if (tab === 'Function' && selection.kind === 'routine') {
+    const key = selection.key;
+    const routine = editing.routine?.(key);
+    const isFunction = routine?.kind !== 'procedure';
+
+    return (
+      <aside aria-label="Function tab" className="inspector">
+        <Place place="own">
+          <ButtonGroup
+            label="Kind"
+            kind="segments"
+            buttons={[
+              {
+                label: 'Function',
+                icon: <FunctionIcon />,
+                pressed: isFunction,
+                press: done(() => {
+                  if (routine) {
+                    editing.setRoutine?.(key, {
+                      ...routine,
+                      kind: 'function',
+                      returns: routine.returns ?? 'void',
+                    });
+                  }
+                }),
+              },
+              {
+                label: 'Procedure',
+                icon: <ProcedureIcon />,
+                pressed: !isFunction,
+                press: done(() => {
+                  if (routine) {
+                    editing.setRoutine?.(key, { ...routine, kind: 'procedure', returns: null });
+                  }
+                }),
+              },
+            ]}
+          />
+          <ButtonGroup
+            label="Function"
+            kind="segments"
+            buttons={[
+              {
+                label: 'Add argument',
+                icon: <AddRowIcon />,
+                press: () => {
+                  if (routine) {
+                    editing.setRoutine?.(key, {
+                      ...routine,
+                      args: [
+                        ...routine.args,
+                        { name: freeArgName(routine), type: 'integer', mode: 'in', default: null },
+                      ],
+                    });
+                  }
+                },
+              },
+              {
+                label: 'Edit the body',
+                icon: <EditColumnIcon />,
+                press: () => {
+                  onFocus('body');
+                },
+              },
+            ]}
+          />
+        </Place>
+        <Place place="look">{swatches([key])}</Place>
+        <Place place="extra">
+          <ButtonGroup label="Copy" kind="segments" buttons={[duplicate]} />
+          {remove(`Delete ${isFunction ? 'function' : 'procedure'} (Delete)`)}
+        </Place>
       </aside>
     );
   }

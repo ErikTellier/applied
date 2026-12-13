@@ -39,6 +39,8 @@ describe('the ribbon commands', () => {
       'relation',
       'enum',
       'view',
+      'sequence',
+      'routine',
       'note',
       'text',
       'text',
@@ -56,13 +58,16 @@ describe('the ribbon commands', () => {
     const home = commandsOf('Home', 'database').flat();
     const labels = home.map((command) => command.label);
 
-    expect(labels.slice(0, 7)).toEqual([
+    // docs/specs/database-routines.md, item 19: Sequence and Function after Enum and View
+    expect(labels.slice(0, 9)).toEqual([
       'Select (V)',
       'Hand (H)',
       'Table (T)',
       'Relation (R)',
       'Enum (E)',
       'View (W)',
+      'Sequence (S)',
+      'Function (U)',
       'Group (G)',
     ]);
     expect(labels).toContain('Arrange every table (Shift+A)');

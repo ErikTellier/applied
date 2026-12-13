@@ -47,6 +47,11 @@ use crate::diagram_rules::model::{
     ACTIONS, ColumnDef, EnumDef, EnumValue, RelationDef, TableDef, end_minimum, new_table_def,
     schema_of, write_enum, write_relation, write_table,
 };
+use crate::diagram_rules::routine_rules::{routines_of, sequences_of};
+use crate::diagram_rules::routines::{
+    ROLE_ROUTINE, ROLE_SEQUENCE, RoutineDef, SequenceDef, routine_size, sequence_size,
+    write_routine, write_sequence,
+};
 use crate::diagram_rules::views::{
     MAX_QUERY_LENGTH, NamedObject, ObjectKind, Resolved, ViewColumn, ViewDef, ViewSource,
     full_name, resolve_name, split_name, write_view, write_view_link,
@@ -57,6 +62,9 @@ use super::database_parts::{
     add_check, add_index, generated_arg, generated_view, part_ids, parts_view, remove_part,
     rename_part, table_parts, update_check, update_index,
 };
+
+// Sequences, functions and a table's parts (docs/specs/database-routines.md)
+mod routines;
 
 // A brick's borders: none, thin (as board.rs names them)
 const BORDER_NONE: u8 = 0;
@@ -162,6 +170,8 @@ enum Def {
     Table(TableDef),
     Enum(EnumDef),
     View(ViewDef),
+    Sequence(SequenceDef),
+    Routine(RoutineDef),
 }
 
 #[derive(Clone)]
@@ -183,6 +193,8 @@ impl Object {
             Def::Table(table) => &table.name,
             Def::Enum(enumeration) => &enumeration.name,
             Def::View(view) => &view.name,
+            Def::Sequence(sequence) => &sequence.name,
+            Def::Routine(routine) => &routine.name,
         }
     }
 
@@ -191,6 +203,8 @@ impl Object {
             Def::Table(table) => table.schema.as_deref(),
             Def::Enum(enumeration) => enumeration.schema.as_deref(),
             Def::View(view) => view.schema.as_deref(),
+            // Sequences and functions are named apart from the schemas
+            Def::Sequence(_) | Def::Routine(_) => None,
         }
     }
 
@@ -204,6 +218,8 @@ impl Object {
             Def::Table(_) => ObjectKind::Table,
             Def::Enum(_) => ObjectKind::Enum,
             Def::View(_) => ObjectKind::View,
+            Def::Sequence(_) => ObjectKind::Sequence,
+            Def::Routine(_) => ObjectKind::Routine,
         }
     }
 
@@ -213,6 +229,8 @@ impl Object {
             Def::Table(_) => "a table",
             Def::Enum(_) => "an enum",
             Def::View(_) => "a view",
+            Def::Sequence(_) => "a sequence",
+            Def::Routine(_) => "a function",
         }
     }
 
@@ -221,6 +239,8 @@ impl Object {
             Def::Table(table) => (table.schema, table.name) = (schema, name),
             Def::Enum(enumeration) => (enumeration.schema, enumeration.name) = (schema, name),
             Def::View(view) => (view.schema, view.name) = (schema, name),
+            Def::Sequence(sequence) => sequence.name = name,
+            Def::Routine(routine) => routine.name = name,
         }
     }
 
@@ -242,7 +262,7 @@ impl Object {
                 .iter()
                 .find(|column| column.name.eq_ignore_ascii_case(name))
                 .map(|column| (column.id, column.kind.clone())),
-            Def::Enum(_) => None,
+            Def::Enum(_) | Def::Sequence(_) | Def::Routine(_) => None,
         }
     }
 
@@ -255,8 +275,12 @@ impl Object {
                 .iter()
                 .find(|column| column.id == id)
                 .map(|column| column.kind.as_str()),
-            Def::Enum(_) => None,
+            Def::Enum(_) | Def::Sequence(_) | Def::Routine(_) => None,
         }
+    }
+
+    fn is_table(&self) -> bool {
+        matches!(self.def, Def::Table(_))
     }
 
     fn table(&self) -> Option<&TableDef> {
@@ -281,6 +305,14 @@ impl Object {
             Def::Table(table) => table_size(table),
             Def::Enum(enumeration) => enum_size(enumeration),
             Def::View(view) => view_size(view),
+            Def::Sequence(sequence) => {
+                let (width, height, _) = sequence_size(sequence);
+                (width, height)
+            }
+            Def::Routine(routine) => {
+                let (width, height, _) = routine_size(routine);
+                (width, height)
+            }
         };
         self.bounds.2 = width;
         self.bounds.3 = height;
@@ -373,6 +405,28 @@ fn objects_of(connection: &Connection, page: &Page) -> Result<Saved, ToolError> 
             });
         }
     }
+
+    let saved = |def: Def, id: i64| {
+        by_id.get(&id).map(|brick| Object {
+            def,
+            id: Some(id),
+            reference: None,
+            bounds: box_of(brick),
+            color: brick.color,
+            changed: false,
+            removed: false,
+        })
+    };
+    let more: Vec<Object> = sequences_of(&bricks)
+        .into_iter()
+        .filter_map(|item| saved(Def::Sequence(item.def), item.id))
+        .chain(
+            routines_of(&bricks)
+                .into_iter()
+                .filter_map(|item| saved(Def::Routine(item.def), item.id)),
+        )
+        .collect();
+    objects.extend(more);
 
     let index_of = |brick: Option<i64>| {
         brick.and_then(|brick| objects.iter().position(|object| object.id == Some(brick)))
@@ -518,6 +572,19 @@ fn apply(
 ) -> Result<(), ToolError> {
     let op = text_arg(operation, "op")?.unwrap_or_default();
 
+    // Sequences, functions and a table's parts, and a rename or remove of one by its kind
+    if routines::OPS.contains(&op.as_str()) {
+        return routines::apply(&op, operation, region, placer, objects);
+    }
+
+    if operation.get("kind").is_some_and(|kind| !kind.is_null()) {
+        match op.as_str() {
+            "rename" => return routines::rename_kind(operation, objects),
+            "remove" => return routines::remove_kind(operation, objects),
+            _ => {}
+        }
+    }
+
     match op.as_str() {
         "add_table" | "add_enum" => {
             let enumeration = op == "add_enum";
@@ -555,6 +622,7 @@ fn apply(
                         columns: Vec::new(),
                         indexes: Vec::new(),
                         checks: Vec::new(),
+                        parts: Default::default(),
                     }
                     .with_columns(list)?,
                 };
@@ -681,6 +749,7 @@ fn apply(
                 None => {
                     let mut schema = objects[at_object].schema().map(str::to_owned);
                     let mut name = objects[at_object].name().to_owned();
+                    let before = name.clone();
 
                     if operation.get("to").is_none() && operation.get("schema").is_none() {
                         return refuse("to: the new name, or schema: the new schema");
@@ -702,6 +771,8 @@ fn apply(
 
                     free_name(objects, schema.as_deref(), &name, Some(at_object))?;
                     objects[at_object].set_name(schema, name);
+                    // What refers to it by name follows: a table's sequences, a function's triggers
+                    routines::follow_rename(objects, at_object, &before);
                 }
                 Some(column) => {
                     let to = name_arg(operation, "to")?;
@@ -709,6 +780,9 @@ fn apply(
                     match &mut objects[at_object].def {
                         Def::Enum(_) => {
                             return refuse(format!("{wanted} is an enum: it has no columns."));
+                        }
+                        Def::Sequence(_) | Def::Routine(_) => {
+                            return refuse(format!("{wanted} has no columns."));
                         }
                         Def::Table(table) => {
                             if table.column_named(&to).is_some() {
@@ -721,9 +795,13 @@ fn apply(
                             let (_, found) = table.column_named(&column).ok_or_else(|| {
                                 ToolError(format!("{} has no column {column}.", table.name))
                             })?;
-                            // Its name follows into the table's expressions
+                            // Its name follows into the table's expressions, and into
+                            // its sequences' owner
                             let id = found.id;
+                            let before = found.name.clone();
                             rename_column(table, id, &to);
+                            let table_name = table.name.clone();
+                            routines::follow_column_rename(objects, &table_name, &before, &to);
                         }
                         Def::View(view) => {
                             let place = view_column_at(view, &column)?;
@@ -768,6 +846,12 @@ fn apply(
                         link.removed = true;
                     }
 
+                    // The sequences it owns go with it, as PostgreSQL drops them
+                    if objects[at_object].is_table() {
+                        let name = objects[at_object].name().to_owned();
+                        routines::drop_owned(objects, &name, None);
+                    }
+
                     // Its relations go with it: a relation is about two tables' columns
                     for link in links
                         .iter_mut()
@@ -791,10 +875,14 @@ fn apply(
                         ToolError(format!("{} has no column {column}.", table.name))
                     })?;
                     let id = found.id;
+                    let removed = found.name.clone();
                     table.columns.remove(place);
-                    // Its indexes lose it
+                    // Its indexes lose it, and its triggers and partition key
                     without_columns(table, &[id]);
+                    routines::prune_column(table, id);
+                    let table_name = table.name.clone();
                     objects[at_object].changed = true;
+                    routines::drop_owned(objects, &table_name, Some(&removed));
 
                     for link in links.iter_mut().filter(|link| {
                         link.def.pairs().iter().any(|(from, to)| {
@@ -951,7 +1039,8 @@ fn apply(
         "" => return refuse("op: missing"),
         other => {
             return refuse(format!(
-                "op: \"{other}\" is not add_table, add_column, update_column, rename, remove, relate, update_relation, add_enum, group, add_index, update_index, add_check, update_check, add_view nor update_view"
+                "op: \"{other}\" is not add_table, add_column, update_column, rename, remove, relate, update_relation, add_enum, group, add_index, update_index, add_check, update_check, add_view, update_view, {}",
+                routines::OPS.join(", ")
             ));
         }
     }
@@ -997,6 +1086,8 @@ fn plan_of(
 
                 (ROLE_VIEW, write_view(view))
             }
+            Def::Sequence(sequence) => (ROLE_SEQUENCE, write_sequence(sequence)),
+            Def::Routine(routine) => (ROLE_ROUTINE, write_routine(routine)),
         };
 
         match object.id {
@@ -1261,7 +1352,8 @@ fn named(objects: &[Object]) -> Vec<NamedObject> {
     objects
         .iter()
         .enumerate()
-        .filter(|(_, object)| !object.removed)
+        // A function's names are its own: overloads share one
+        .filter(|(_, object)| !object.removed && !matches!(object.def, Def::Routine(_)))
         .map(|(index, object)| NamedObject {
             id: index as i64,
             kind: object.kind(),
@@ -1310,7 +1402,10 @@ fn free_name(
     let wanted = full_name(schema, name).to_lowercase();
 
     match objects.iter().enumerate().find(|(index, object)| {
-        !object.removed && Some(*index) != except && object.full().to_lowercase() == wanted
+        !object.removed
+            && !matches!(object.def, Def::Routine(_))
+            && Some(*index) != except
+            && object.full().to_lowercase() == wanted
     }) {
         Some((_, other)) => refuse(format!(
             "There is already {} named {}.",
@@ -1986,6 +2081,30 @@ fn column_fields(args: &Value, mut column: ColumnDef) -> Result<ColumnDef, ToolE
     Ok(column)
 }
 
+// A table, a view, an enum or a sequence by its name, maybe qualified, case aside (a function's
+// names are its own): the routines' operations' finder (database/routines.rs)
+fn find_any(objects: &[Object], name: &str) -> Option<usize> {
+    match resolve_name(&named(objects), name, &[]) {
+        Resolved::One(index) => Some(index as usize),
+        _ => None,
+    }
+}
+
+// A table by its name, maybe qualified, case aside
+fn find_table(objects: &[Object], name: &str) -> Option<usize> {
+    match resolve_name(&named(objects), name, &[ObjectKind::Table]) {
+        Resolved::One(index) => Some(index as usize),
+        _ => None,
+    }
+}
+
+// The table an argument names
+fn table_arg(objects: &[Object], args: &Value, name: &str) -> Result<usize, ToolError> {
+    let wanted = name_arg(args, name)?;
+
+    find(objects, &wanted, &[ObjectKind::Table], "table")
+}
+
 // A name: one word, as SQL names are
 pub(super) fn one_word(value: &str, name: &str) -> Result<String, ToolError> {
     let value = value.trim();
@@ -2359,9 +2478,26 @@ pub fn database_view(connection: &Connection, page: &Page) -> Result<Value, Tool
     let mut tables = Vec::new();
     let mut enums = Vec::new();
     let mut views = Vec::new();
+    let mut sequences = Vec::new();
+    let mut functions = Vec::new();
 
     for object in &objects {
         let id = object.id.unwrap_or_default();
+
+        if let Some(mut view) = routines::object_view(object) {
+            if let (Some(view), Value::Object(box_view)) = (view.as_object_mut(), placed(object)) {
+                view.extend(box_view);
+            }
+
+            if matches!(object.def, Def::Sequence(_)) {
+                sequences.push(view);
+            } else {
+                functions.push(view);
+            }
+
+            continue;
+        }
+
         let mut view = match &object.def {
             Def::Table(table) => json!({
                 "id": id,
@@ -2375,6 +2511,7 @@ pub fn database_view(connection: &Connection, page: &Page) -> Result<Value, Tool
                 "indexes": parts_view(table).0,
                 "checks": parts_view(table).1,
             }),
+            Def::Sequence(_) | Def::Routine(_) => unreachable!("viewed above"),
             Def::Enum(enumeration) => json!({
                 "id": id,
                 "schema": enumeration.schema,
@@ -2409,7 +2546,7 @@ pub fn database_view(connection: &Connection, page: &Page) -> Result<Value, Tool
                                 .find(|column| column.id == source.column)?
                                 .name
                         }
-                        Def::Enum(_) => return None,
+                        Def::Enum(_) | Def::Sequence(_) | Def::Routine(_) => return None,
                     };
                     Some(format!("{}.{name}", read.full()))
                 };
@@ -2441,10 +2578,15 @@ pub fn database_view(connection: &Connection, page: &Page) -> Result<Value, Tool
             view.extend(box_view);
         }
 
+        if let (Some(view), Some(table)) = (view.as_object_mut(), object.table()) {
+            routines::table_parts_view(view, table);
+        }
+
         match object.kind() {
             ObjectKind::Table => tables.push(view),
             ObjectKind::Enum => enums.push(view),
             ObjectKind::View => views.push(view),
+            ObjectKind::Sequence | ObjectKind::Routine => unreachable!("viewed above"),
         }
     }
 
@@ -2453,7 +2595,7 @@ pub fn database_view(connection: &Connection, page: &Page) -> Result<Value, Tool
         .map(|(id, group)| {
             let held: Vec<String> = objects
                 .iter()
-                .filter(|object| object.kind() != ObjectKind::Enum)
+                .filter(|object| matches!(object.kind(), ObjectKind::Table | ObjectKind::View))
                 .filter(|object| {
                     object
                         .id
@@ -2501,6 +2643,8 @@ pub fn database_view(connection: &Connection, page: &Page) -> Result<Value, Tool
         "tables": tables,
         "enums": enums,
         "views": views,
+        "sequences": sequences,
+        "functions": functions,
         "groups": groups,
         "relations": relations,
     }))

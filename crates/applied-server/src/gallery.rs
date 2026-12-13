@@ -113,7 +113,9 @@ fn data_model_page(connection: &Connection) -> Result<(), DbError> {
 // line by its two-column key (docs/specs/database-relations-plus.md). Some tables have indexes
 // (a composite, a partial, an expression), a table check and a generated column
 // (docs/specs/database-indexes.md). The payments are in a `billing` schema with their enum, and
-// two views read the tables, one materialized (docs/specs/database-schemas-views.md).
+// two views read the tables, one materialized (docs/specs/database-schemas-views.md). A sequence
+// numbers the orders, a trigger function keeps two tables' updated_at, and the orders are read
+// under a row security policy (docs/specs/database-routines.md).
 const DATA_MODEL: &str = r#"{"operations": [
   {"op": "add_table", "name": "customers", "icon": "user", "x": 40, "y": 180,
    "note": "Who orders: one row a person or a company",
@@ -121,10 +123,13 @@ const DATA_MODEL: &str = r#"{"operations": [
      {"name": "id", "type": "uuid", "pk": true, "default": "gen_random_uuid()"},
      {"name": "name", "type": "text", "not_null": true},
      {"name": "email", "type": "text", "unique": true, "not_null": true},
-     {"name": "created_at", "type": "timestamptz", "not_null": true, "default": "now()"}]},
+     {"name": "created_at", "type": "timestamptz", "not_null": true, "default": "now()"},
+     {"name": "updated_at", "type": "timestamptz", "not_null": true, "default": "now()"}]},
   {"op": "add_table", "name": "orders", "icon": "shopping-cart", "x": 440, "y": 180,
    "columns": [
      {"name": "id", "type": "uuid", "pk": true},
+     {"name": "number", "type": "bigint", "unique": true, "not_null": true,
+      "default": "nextval('order_number')"},
      {"name": "customer_id", "type": "uuid", "not_null": true},
      {"name": "placed_at", "type": "timestamptz", "not_null": true},
      {"name": "status", "type": "order_status", "not_null": true, "default": "'placed'"}],
@@ -161,7 +166,8 @@ const DATA_MODEL: &str = r#"{"operations": [
      {"name": "category_id", "type": "uuid", "not_null": true},
      {"name": "sku", "type": "text", "unique": true, "not_null": true},
      {"name": "name", "type": "text", "not_null": true},
-     {"name": "price", "type": "numeric(10,2)", "not_null": true}],
+     {"name": "price", "type": "numeric(10,2)", "not_null": true},
+     {"name": "updated_at", "type": "timestamptz", "not_null": true, "default": "now()"}],
    "indexes": [{"columns": [{"expr": "lower(name)"}], "method": "btree"}]},
   {"op": "add_table", "name": "shipments", "icon": "box", "x": 840, "y": 780, "color": "grey",
    "columns": [
@@ -188,6 +194,18 @@ const DATA_MODEL: &str = r#"{"operations": [
    "values": ["placed", "paid", "shipped", "cancelled"]},
   {"op": "add_enum", "name": "billing.payment_state", "x": 40, "y": 780,
    "values": ["pending", "captured", {"name": "refunded", "note": "in part or whole"}]},
+  {"op": "add_sequence", "name": "order_number", "owned_by": "orders.number", "start": 1000,
+   "x": 40, "y": 1040},
+  {"op": "add_function", "name": "set_updated_at", "returns": "trigger", "language": "plpgsql",
+   "body": "begin\n  new.updated_at = now();\n  return new;\nend;", "x": 440, "y": 900,
+   "note": "keeps updated_at current"},
+  {"op": "add_trigger", "table": "customers", "name": "customers_touch", "timing": "before",
+   "events": ["update"], "function": "set_updated_at"},
+  {"op": "add_trigger", "table": "products", "name": "products_touch", "timing": "before",
+   "events": ["update"], "function": "set_updated_at"},
+  {"op": "row_security", "table": "orders", "mode": "enabled"},
+  {"op": "add_policy", "table": "orders", "name": "own_orders", "command": "select",
+   "using": "customer_id = current_setting('app.customer')::uuid"},
   {"op": "group", "name": "Catalogue", "tables": ["products", "categories"], "color": "amber"},
   {"op": "relate", "from": "orders.customer_id", "to": "customers.id", "on_delete": "restrict"},
   {"op": "relate", "from": "order_lines.order_id", "to": "orders.id", "on_delete": "cascade"},

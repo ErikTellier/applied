@@ -3904,3 +3904,47 @@ button.notebook-fold:hover {
 .dbp-count {
   font-weight: 600;
 }
+
+/* A Database page's sequences, functions and a table's parts (docs/specs/database-routines.md):
+   the code fields in a monospaced font, the line of links adding a part, a part's section */
+.dbp-code {
+  height: auto;
+  min-height: 30px;
+  padding: 6px 9px;
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre;
+  resize: vertical;
+}
+
+.dbp-hint-code {
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 12px;
+  color: var(--color-muted);
+}
+
+.dbp-part-links {
+  display: flex;
+  gap: 12px;
+  margin: 4px 0 0;
+}
+
+.dbp-part {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-line);
+}
+
+.dbp-part-row .dbp-column-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dbp-arg,
+.dbp-partition {
+  flex-wrap: wrap;
+}

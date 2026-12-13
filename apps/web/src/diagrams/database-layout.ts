@@ -8,6 +8,7 @@
 import { footerSummary, isIndexed } from './database-indexes.js';
 import type { ColumnDef, EnumDef, TableDef } from './database-model.js';
 import { fullName, type ViewDef } from './database-views.js';
+import { footerBadges, type FooterBadge } from './database-routines.js';
 
 /** A table's and an enum's least width. */
 export const BLOCK_MIN_WIDTH = 280;
@@ -153,9 +154,15 @@ export function footerHeight(lines: number): number {
  *
  * Args:    table: a definition
  * Returns: the top of its footer (its line across the card) from the block's top: under its rows
+ *          and its band of badges (docs/specs/database-routines.md, item 14), when it has one
  */
 export function footerTop(table: TableDef): number {
-  return BLOCK_BORDER + BLOCK_HEADER + rowsHeight(table.columns.length, ROW_HEIGHT);
+  return (
+    BLOCK_BORDER +
+    BLOCK_HEADER +
+    rowsHeight(table.columns.length, ROW_HEIGHT) +
+    (footerBadges(table).length > 0 ? FOOTER_HEIGHT : 0)
+  );
 }
 
 /**
@@ -168,13 +175,25 @@ export function footerLineWidth(text: string, measure: BlockTextMeasure): number
   return ROW_PADDING * 2 + BADGE_COLUMN + CELL_GAP + measure(text, 'type');
 }
 
-function headerWidth(name: string, measure: BlockTextMeasure): number {
+/**
+ * headerWidth
+ *
+ * Args:    name: a block's name; measure: the font's widths
+ * Returns: the width its header needs: its padding, its icon, the gap and its name
+ */
+export function headerWidth(name: string, measure: BlockTextMeasure): number {
   return (
     HEADER_PADDING_LEFT + HEADER_ICON + CELL_GAP + measure(name, 'header') + HEADER_PADDING_RIGHT
   );
 }
 
-function blockWidth(inner: number): number {
+/**
+ * blockWidth
+ *
+ * Args:    inner: the width a block's content needs
+ * Returns: the block's width: 280 at least, on the grid of 8
+ */
+export function blockWidth(inner: number): number {
   return Math.max(BLOCK_MIN_WIDTH, Math.ceil(inner / 8) * 8);
 }
 
@@ -195,9 +214,11 @@ export function tableSize(
     (widest, column) => Math.max(widest, columnWidth(column, measure, isIndexed(table, column.id))),
     summary === '' ? 0 : footerLineWidth(summary, measure),
   );
+  const badges = footerBadges(table);
   const inner = Math.max(
     rows + (BODY_PADDING_X + BLOCK_BORDER) * 2,
     headerWidth(fullName(table.schema, table.name), measure) + BLOCK_BORDER * 2,
+    footerWidth(badges, measure),
   );
 
   return {
@@ -206,8 +227,44 @@ export function tableSize(
       BLOCK_BORDER * 2 +
       BLOCK_HEADER +
       rowsHeight(table.columns.length, ROW_HEIGHT) +
+      (badges.length > 0 ? FOOTER_HEIGHT : 0) +
       footerHeight(summary === '' ? 0 : 1),
   };
+}
+
+/** A table's footer (docs/specs/database-routines.md, item 14): its height, its padding at the
+ * sides, a badge's padding, icon and the gap after it, and the gap between two badges. */
+export const FOOTER_HEIGHT = 28;
+export const FOOTER_PADDING = 12;
+export const FOOTER_BADGE_PADDING = 6;
+export const FOOTER_ICON = 11;
+export const FOOTER_ICON_GAP = 4;
+export const FOOTER_GAP = 6;
+
+/**
+ * footerBadgeWidth
+ *
+ * Args:    badge: a footer's badge; measure: the font's widths
+ * Returns: its pill's width: its padding, its icon, the gap and its label in the flags' font
+ */
+export function footerBadgeWidth(badge: FooterBadge, measure: BlockTextMeasure): number {
+  return FOOTER_BADGE_PADDING * 2 + FOOTER_ICON + FOOTER_ICON_GAP + measure(badge.label, 'flag');
+}
+
+/**
+ * footerWidth
+ *
+ * Args:    badges: a table's footer's; measure: the font's widths
+ * Returns: the width the footer needs inside the block's border: its padding, its badges and the
+ *          gaps between them; 0 with no badge
+ */
+export function footerWidth(badges: readonly FooterBadge[], measure: BlockTextMeasure): number {
+  if (badges.length === 0) {
+    return 0;
+  }
+
+  const sum = badges.reduce((total, badge) => total + footerBadgeWidth(badge, measure), 0);
+  return BLOCK_BORDER * 2 + FOOTER_PADDING * 2 + sum + (badges.length - 1) * FOOTER_GAP;
 }
 
 /**

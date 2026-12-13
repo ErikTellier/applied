@@ -178,6 +178,8 @@ const TOOLS: Record<Tool, string> = {
   enum: 'Enum',
   relation: 'Relation',
   view: 'View',
+  sequence: 'Sequence',
+  routine: 'Function',
 };
 const MODES = { tiles: 'preview', squares: 'bricks' } as const;
 

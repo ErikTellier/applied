@@ -14,7 +14,7 @@
 // dropped near the line between their neighbours; docs/specs/arrow-heads-and-curves.md, Key
 // functionality 3). The brick hovered or selected alone shows its quick-connect handles, a press
 // on one starting a quick connect that the engine carries out (docs/specs/quick-connect.md).
-import { BLOCK_ENUM, BLOCK_VIEW, BLOCK_TABLE } from './table-blocks.js';
+import { isCardRole } from './table-blocks.js';
 import { minSideOf } from '@applied/contracts/look';
 import { LAYOUT_NONE, LAYOUT_ROW, unpackLayout } from '@applied/contracts/layout';
 import { LayoutOverflow } from './layouts.js';
@@ -456,11 +456,12 @@ export interface TurnHandle {
  * isBlock
  *
  * Args:    fields: a brick's
- * Returns: whether it is a Database page's table or enum: one brick sized by its definition,
- *          never resized nor turned by hand (docs/specs/database-editor.md, item 1)
+ * Returns: whether it is a Database page's table, enum, sequence or routine: one brick sized by
+ *          its definition, never resized nor turned by hand (docs/specs/database-editor.md, item
+ *          1; docs/specs/database-routines.md)
  */
 export function isBlock(fields: { role?: number }): boolean {
-  return fields.role === BLOCK_TABLE || fields.role === BLOCK_ENUM || fields.role === BLOCK_VIEW;
+  return isCardRole(fields.role ?? 0);
 }
 
 /**
@@ -1251,7 +1252,7 @@ export class Selection {
 
     // A Database page's table or enum frame: its text is its icon's name, chosen in the Table tab
     // (docs/specs/database-tables.md), never typed on the board
-    if (isBlock(fields ?? {})) {
+    if (fields !== undefined && isBlock(fields)) {
       return false;
     }
 

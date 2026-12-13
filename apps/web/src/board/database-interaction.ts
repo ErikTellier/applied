@@ -93,8 +93,29 @@ import {
   removeCheck,
   removeIndex,
 } from '../diagrams/database-indexes.js';
-import { FOOTER_PADDING_Y, FOOTER_ROW } from '../diagrams/database-layout.js';
+import { FOOTER_HEIGHT, FOOTER_PADDING_Y, FOOTER_ROW } from '../diagrams/database-layout.js';
 import { blockLayout, type FooterLine } from './table-blocks.js';
+import {
+  newRoutineDef,
+  newSequenceDef,
+  readRoutine,
+  readSequence,
+  ROLE_ROUTINE,
+  ROLE_SEQUENCE,
+  writeRoutine,
+  writeSequence,
+  type RoutineDef,
+  type SequenceDef,
+} from '../diagrams/database-routines.js';
+import { routineSize, sequenceSize } from '../diagrams/database-routines-layout.js';
+import type { PartFocus } from '../diagrams/database-model.js';
+import {
+  ownedSequences,
+  ownersFollowing,
+  renameFollowing,
+  routineBrick,
+  sequenceBrick,
+} from './database-routines-interaction.js';
 import type { EditChange } from './board-editor.js';
 import { isArrowKey, type PageArrow } from './arrows.js';
 import type { Rect } from './rect.js';
@@ -118,8 +139,8 @@ export const VIEW_COLOR = 5;
 
 // The roles a block of rows is: a table or a view
 const ROWED = [ROLE_TABLE, ROLE_VIEW];
-// The roles of the page's named blocks: tables, enums and views
-const BLOCKS = [ROLE_TABLE, ROLE_ENUM, ROLE_VIEW];
+// The roles of the page's blocks: tables, enums and views, sequences and routines
+const BLOCKS = [ROLE_TABLE, ROLE_ENUM, ROLE_VIEW, ROLE_SEQUENCE, ROLE_ROUTINE];
 
 /** The room a group keeps around its tables, and above them for its tab. */
 export const GROUP_MARGIN = 24;
@@ -734,6 +755,8 @@ export class DatabaseInteraction {
   private decorSeen = '';
   // The objects' boxes at the last press (snapshot)
   private before: Map<string, Box> | undefined;
+  // A table's part the panel was last asked to open (a footer's badge clicked)
+  private partFocus: PartFocus | undefined;
 
   /** The side panel's API (database-model.ts's DatabaseEditing, with the column to open). */
   readonly editing: DatabaseEditor;
@@ -838,14 +861,63 @@ export class DatabaseInteraction {
     });
   }
 
+  // The page's bricks with their fields, for the cascades (database-routines-interaction.ts)
+  private pageBricks(): { key: string; fields: BrickFields }[] {
+    return this.host.bricks().flatMap((key) => {
+      const fields = this.host.fieldsOf(key);
+      return fields ? [{ key, fields }] : [];
+    });
+  }
+
+  private sequenceOf(key: string): SequenceDef | undefined {
+    const fields = this.host.fieldsOf(key);
+    return fields?.role === ROLE_SEQUENCE ? readSequence(fields.text) : undefined;
+  }
+
+  private routineOf(key: string): RoutineDef | undefined {
+    const fields = this.host.fieldsOf(key);
+    return fields?.role === ROLE_ROUTINE ? readRoutine(fields.text) : undefined;
+  }
+
+  // A block's name and the word its messages give it
+  private nameOf(key: string): { name: string; what: string } | undefined {
+    const role = this.host.fieldsOf(key)?.role;
+    const name =
+      role === ROLE_TABLE
+        ? this.tableOf(key)?.name
+        : role === ROLE_ENUM
+          ? this.enumOf(key)?.name
+          : role === ROLE_SEQUENCE
+            ? this.sequenceOf(key)?.name
+            : role === ROLE_ROUTINE
+              ? this.routineOf(key)?.name
+              : undefined;
+    const what =
+      role === ROLE_ENUM
+        ? 'An enum'
+        : role === ROLE_SEQUENCE
+          ? 'A sequence'
+          : role === ROLE_ROUTINE
+            ? 'A function'
+            : 'A table';
+    return name === undefined ? undefined : { name, what };
+  }
+
   // The full names of the page's tables, enums and views (one space of names per schema,
-  // docs/specs/database-schemas-views.md, item 2), but one's own
+  // docs/specs/database-schemas-views.md, item 2) and its sequences, but one's own
   private names(except?: string): Set<string> {
     const names = new Set<string>();
 
     for (const named of this.namedObjects()) {
       if (named.key !== except) {
         names.add(fullName(named.schema, named.name));
+      }
+    }
+
+    // A sequence's name is in the tables' space too (docs/specs/database-routines.md)
+    for (const { key, fields } of this.objects(ROLE_SEQUENCE)) {
+      if (key !== except) {
+        names.add(readSequence(fields.text)?.name ?? '');
       }
     }
 
@@ -971,6 +1043,14 @@ export class DatabaseInteraction {
       if (roles[0] === ROLE_VIEW_READ) {
         return { kind: 'read', key: first };
       }
+
+      if (roles[0] === ROLE_SEQUENCE) {
+        return { kind: 'sequence', key: first };
+      }
+
+      if (roles[0] === ROLE_ROUTINE) {
+        return { kind: 'routine', key: first };
+      }
     }
 
     return { kind: 'mixed', count: keys.length };
@@ -993,11 +1073,16 @@ export class DatabaseInteraction {
       : undefined;
   }
 
-  // The one table, enum or view selected alone, if any
+  // The one table, enum, view, sequence or routine selected alone, if any
   private soleBlock(): string | undefined {
     const selection = this.selection();
 
-    if (selection.kind === 'enum' || selection.kind === 'view') {
+    if (
+      selection.kind === 'enum' ||
+      selection.kind === 'view' ||
+      selection.kind === 'sequence' ||
+      selection.kind === 'routine'
+    ) {
       return selection.key;
     }
 
@@ -1088,6 +1173,7 @@ export class DatabaseInteraction {
       }
     }
 
+    this.usedBy(decor);
     const hovered =
       this.hoveredTable === undefined ? undefined : this.host.fieldsOf(this.hoveredTable);
 
@@ -1258,6 +1344,95 @@ export class DatabaseInteraction {
     return found?.key;
   }
 
+  // The kind of the footer's badge of a table under a point, if any
+  private footerBadgeAt(
+    table: string,
+    point: { x: number; y: number },
+  ): 'triggers' | 'partition' | 'security' | undefined {
+    const fields = this.host.fieldsOf(table);
+    const footer = fields
+      ? blockLayout(fields.role, fields.text, fields.width, this.measure())?.band
+      : undefined;
+
+    if (!fields || !footer) {
+      return undefined;
+    }
+
+    const x = point.x - fields.x;
+    const y = point.y - fields.y;
+
+    if (y < footer.top || y > footer.top + FOOTER_HEIGHT) {
+      return undefined;
+    }
+
+    return footer.badges.find((badge) => x >= badge.x && x <= badge.x + badge.width)?.kind;
+  }
+
+  /**
+   * openPart
+   *
+   * Args:    table: a table's key; part: its triggers, partitioning or row security; id: an
+   *          item's (0 for the section)
+   * Purpose: the panel asked to open that part of the table, the watchers told
+   */
+  openPart(table: string, part: PartFocus['part'], id: number): void {
+    this.partFocus = { table, part, id, n: (this.partFocus?.n ?? 0) + 1 };
+
+    for (const listener of [...this.listeners]) {
+      listener();
+    }
+  }
+
+  // The rows outlined for a sequence or a routine selected alone: what uses it (the owner's
+  // column, the footers' trigger badges of the tables running it)
+  private usedBy(decor: DatabaseDecor): void {
+    const selection = this.selection();
+
+    if (selection.kind === 'sequence') {
+      const sequence = this.sequenceOf(selection.key);
+      const owner = sequence?.owner;
+
+      for (const { key, fields } of owner ? this.objects(ROLE_TABLE) : []) {
+        const table = this.tableOf(key);
+        const index =
+          table !== undefined && table.name === owner?.table
+            ? table.columns.findIndex((column) => column.name === owner.column)
+            : -1;
+
+        if (index >= 0) {
+          decor.selected.push({
+            x: fields.x + BLOCK_BORDER + BODY_PADDING_X,
+            y: fields.y + rowTop(index),
+            width: fields.width - 2 * (BLOCK_BORDER + BODY_PADDING_X),
+            height: ROW_HEIGHT,
+          });
+        }
+      }
+    }
+
+    if (selection.kind === 'routine') {
+      const name = this.routineOf(selection.key)?.name;
+
+      for (const { key, fields } of this.objects(ROLE_TABLE)) {
+        if (this.tableOf(key)?.triggers?.some((trigger) => trigger.function === name) !== true) {
+          continue;
+        }
+
+        const footer = blockLayout(fields.role, fields.text, fields.width, this.measure())?.band;
+        const badge = footer?.badges.find((b) => b.kind === 'triggers');
+
+        if (footer && badge) {
+          decor.selected.push({
+            x: fields.x + badge.x - 2,
+            y: fields.y + footer.top + 3,
+            width: badge.width + 4,
+            height: FOOTER_HEIGHT - 6,
+          });
+        }
+      }
+    }
+  }
+
   // The row index of a table under a point, -1 for none
   private rowUnder(table: string, point: { x: number; y: number }): number {
     const fields = this.host.fieldsOf(table);
@@ -1301,6 +1476,15 @@ export class DatabaseInteraction {
 
     const sole = this.soleTable();
     const under = this.blockAt(point.board);
+    const badge = under === undefined ? undefined : this.footerBadgeAt(under, point.board);
+
+    // A footer's badge opens its part in the panel (docs/specs/database-routines.md, item 14)
+    if (under !== undefined && badge !== undefined) {
+      this.columns = undefined;
+      this.host.selectOnly([under]);
+      this.openPart(under, badge, 0);
+      return true;
+    }
 
     if (sole !== undefined && under === sole) {
       const index = this.rowUnder(sole, point.board);
@@ -1469,7 +1653,9 @@ export class DatabaseInteraction {
       return false;
     }
 
-    const block = this.blockAt(point.board) ?? this.blockAt(point.board, [ROLE_ENUM]);
+    const block =
+      this.blockAt(point.board) ??
+      this.blockAt(point.board, [ROLE_ENUM, ROLE_SEQUENCE, ROLE_ROUTINE]);
     const fields = block === undefined ? undefined : this.host.fieldsOf(block);
 
     if (block === undefined || !fields) {
@@ -1632,7 +1818,9 @@ export class DatabaseInteraction {
         role === ROLE_GROUP ||
         role === ROLE_RELATION ||
         role === ROLE_VIEW ||
-        role === ROLE_VIEW_READ
+        role === ROLE_VIEW_READ ||
+        role === ROLE_SEQUENCE ||
+        role === ROLE_ROUTINE
       );
     });
   }
@@ -1653,21 +1841,33 @@ export class DatabaseInteraction {
   /**
    * place
    *
-   * Args:    at: the board point clicked with the Table or Enum tool; enumeration: the Enum tool
-   * Returns: the key of the table or enum made (one step), its name being written; undefined when
-   *          refused
+   * Args:    at: the board point clicked with the Table, Enum, Sequence or Function tool;
+   *          enumeration: true for the Enum tool, 'sequence' or 'routine' for the Sequence's and
+   *          the Function's (docs/specs/database-routines.md)
+   * Returns: the key of the block made (one step), its name being written; undefined when refused
    */
-  place(at: { x: number; y: number }, enumeration: boolean): string | undefined {
+  place(
+    at: { x: number; y: number },
+    enumeration: boolean | 'sequence' | 'routine',
+  ): string | undefined {
     const names = this.names();
     const measure = this.measure();
-    const brick = enumeration
-      ? enumBrick(
-          { name: freeName(names, 'enum'), values: [{ name: 'value_1', note: null }] },
-          at.x,
-          at.y,
-          measure,
-        )
-      : tableBrick(newTableDef(freeName(names, 'table')), at.x, at.y, measure);
+    const routines = new Set(
+      this.objects(ROLE_ROUTINE).map(({ fields }) => readRoutine(fields.text)?.name ?? ''),
+    );
+    const brick =
+      enumeration === 'sequence'
+        ? sequenceBrick(newSequenceDef(freeName(names, 'sequence')), at.x, at.y, measure)
+        : enumeration === 'routine'
+          ? routineBrick(newRoutineDef(freeName(routines, 'function')), at.x, at.y, measure)
+          : enumeration
+            ? enumBrick(
+                { name: freeName(names, 'enum'), values: [{ name: 'value_1', note: null }] },
+                at.x,
+                at.y,
+                measure,
+              )
+            : tableBrick(newTableDef(freeName(names, 'table')), at.x, at.y, measure);
     const ref = this.host.nextRef();
 
     if (
@@ -1751,15 +1951,25 @@ export class DatabaseInteraction {
    */
   openName(key: string, typed?: string): void {
     const named = this.namedOf(key);
+    // A sequence or a routine: named apart from the schemas
+    const plain = named === undefined ? this.nameOf(key) : undefined;
     const box = this.nameBox(key);
+    // A function's name may be another's (an overload): the rules tell twins apart
+    const shared = this.host.fieldsOf(key)?.role !== ROLE_ROUTINE;
 
-    if (named === undefined || !box) {
+    if ((named === undefined && plain === undefined) || !box) {
       return;
     }
 
-    const kind = named.kind === 'enum' ? 'An enum' : named.kind === 'view' ? 'A view' : 'A table';
+    const kind = named
+      ? named.kind === 'enum'
+        ? 'An enum'
+        : named.kind === 'view'
+          ? 'A view'
+          : 'A table'
+      : (plain?.what ?? 'A table');
     // Written whole: a dotted name moves it to that schema (item 3)
-    const name = fullName(named.schema, named.name);
+    const name = named ? fullName(named.schema, named.name) : (plain?.name ?? '');
 
     this.naming = key;
     this.showDecor();
@@ -1773,12 +1983,12 @@ export class DatabaseInteraction {
           return 'A name is needed';
         }
 
-        if (split.name.includes('.')) {
+        if (split.name.includes('.') || (named === undefined && split.schema !== undefined)) {
           return 'A name holds no dot';
         }
 
         const whole = fullName(split.schema, split.name);
-        return this.names(key).has(whole) ? `${kind} named ${whole} exists` : undefined;
+        return shared && this.names(key).has(whole) ? `${kind} named ${whole} exists` : undefined;
       },
       (kept) => {
         this.naming = undefined;
@@ -1815,6 +2025,8 @@ export class DatabaseInteraction {
       const split = splitName(name);
       const named = <T extends { name: string; schema?: string }>(def: T): T =>
         inSchema({ ...def, name: split.name }, split.schema);
+      const sequence = this.sequenceOf(live);
+      const routine = this.routineOf(live);
 
       if (table) {
         this.setTable(live, named(table));
@@ -1829,6 +2041,10 @@ export class DatabaseInteraction {
             listener('query');
           }
         }
+      } else if (sequence && sequence.name !== name) {
+        this.setSequence(live, { ...sequence, name });
+      } else if (routine && routine.name !== name) {
+        this.setRoutine(live, { ...routine, name });
       }
 
       const now = this.tableOf(live);
@@ -2170,7 +2386,76 @@ export class DatabaseInteraction {
 
     const text = writeTable(table);
     const size = tableSize(table, this.measure());
-    return this.setBlock(key, fields, text, size);
+    const before = this.tableOf(key);
+    // The sequences it owns follow its rename and its columns' (docs/specs/database-routines.md)
+    const owners = before
+      ? ownersFollowing(
+          before,
+          table,
+          this.pageBricks(),
+          (k) => this.host.editId(k),
+          this.measure(),
+        )
+      : [];
+    return this.setBlock(key, fields, text, size, owners);
+  }
+
+  /**
+   * setSequence
+   *
+   * Args:    key: a sequence's; sequence: its new definition
+   * Returns: whether it was applied: renamed, the defaults calling it follow (one step)
+   */
+  setSequence(key: string, sequence: SequenceDef): boolean {
+    const fields = this.host.fieldsOf(key);
+    const before = this.sequenceOf(key);
+
+    if (fields?.role !== ROLE_SEQUENCE || !before) {
+      return false;
+    }
+
+    const measure = this.measure();
+    const follow = renameFollowing(
+      ROLE_SEQUENCE,
+      before.name,
+      sequence.name,
+      this.pageBricks(),
+      (k) => this.host.editId(k),
+      measure,
+    );
+    return this.setBlock(
+      key,
+      fields,
+      writeSequence(sequence),
+      sequenceSize(sequence, measure),
+      follow,
+    );
+  }
+
+  /**
+   * setRoutine
+   *
+   * Args:    key: a routine's; routine: its new definition
+   * Returns: whether it was applied: renamed, the triggers running it follow (one step)
+   */
+  setRoutine(key: string, routine: RoutineDef): boolean {
+    const fields = this.host.fieldsOf(key);
+    const before = this.routineOf(key);
+
+    if (fields?.role !== ROLE_ROUTINE || !before) {
+      return false;
+    }
+
+    const measure = this.measure();
+    const follow = renameFollowing(
+      ROLE_ROUTINE,
+      before.name,
+      routine.name,
+      this.pageBricks(),
+      (k) => this.host.editId(k),
+      measure,
+    );
+    return this.setBlock(key, fields, writeRoutine(routine), routineSize(routine, measure), follow);
   }
 
   /**
@@ -2275,7 +2560,7 @@ export class DatabaseInteraction {
     fields: BrickFields,
     text: string,
     size: { width: number; height: number },
-    more: EditChange[] = [],
+    more: readonly EditChange[] = [],
   ): boolean {
     const changed: Partial<BrickFields> = {};
 
@@ -2380,6 +2665,9 @@ export class DatabaseInteraction {
 
     const taken = this.names();
     const measure = this.measure();
+    const routineNames = new Set(
+      this.objects(ROLE_ROUTINE).map(({ fields }) => readRoutine(fields.text)?.name ?? ''),
+    );
     // A copy's name free in its schema
     const free = <T extends { name: string; schema?: string }>(def: T): T => {
       const whole = copyName(taken, fullName(def.schema, def.name));
@@ -2415,6 +2703,38 @@ export class DatabaseInteraction {
         return next.name === view.name
           ? change
           : { ...change, brick: { ...brick, text: writeView(next), ...viewSize(next, measure) } };
+      }
+
+      // A sequence's name is the tables'; a function copied whole would be its own twin
+      if (brick.role === ROLE_SEQUENCE || brick.role === ROLE_ROUTINE) {
+        const sequence = brick.role === ROLE_SEQUENCE ? readSequence(brick.text) : undefined;
+        const routine = brick.role === ROLE_ROUTINE ? readRoutine(brick.text) : undefined;
+        const def = sequence ?? routine;
+
+        if (!def) {
+          return change;
+        }
+
+        const own = routine ? routineNames : taken;
+        const name = copyName(own, def.name);
+        own.add(name);
+
+        if (name === def.name) {
+          return change;
+        }
+
+        const made = sequence
+          ? {
+              text: writeSequence({ ...sequence, name }),
+              ...sequenceSize({ ...sequence, name }, measure),
+            }
+          : routine
+            ? {
+                text: writeRoutine({ ...routine, name }),
+                ...routineSize({ ...routine, name }, measure),
+              }
+            : {};
+        return { ...change, brick: { ...brick, ...made } };
       }
 
       return change;
@@ -2539,6 +2859,17 @@ export class DatabaseInteraction {
       if (fields.role === ROLE_ENUM) {
         enums.add(readEnum(fields.text)?.name ?? '');
       }
+
+      // The sequences a table owns go with it, as PostgreSQL drops them
+      if (fields.role === ROLE_TABLE) {
+        for (const owned of ownedSequences(
+          this.tableOf(key)?.name ?? '',
+          undefined,
+          this.pageBricks(),
+        )) {
+          deleted.add(owned);
+        }
+      }
     }
 
     // An enum's columns typed `text` (a problem the rules show)
@@ -2609,6 +2940,12 @@ export class DatabaseInteraction {
     const next = removeColumns(table, ids);
     const changes: EditChange[] = [];
     const size = tableSize(next, this.measure());
+    // The sequences the columns own go with them
+    const names = table.columns.filter((column) => ids.includes(column.id)).map((c) => c.name);
+
+    for (const owned of ownedSequences(table.name, names, this.pageBricks())) {
+      changes.push({ op: 'delete', id: this.host.editId(owned) });
+    }
 
     for (const relation of this.relationsOf(key)) {
       const arrow = this.relationArrow(relation);
@@ -3078,7 +3415,52 @@ export class DatabaseInteraction {
       setSchema: (keys, schema) => {
         this.setSchema(keys, schema);
       },
+      // Sequences, routines and a table's parts (docs/specs/database-routines.md)
+      sequence: (key) => this.sequenceOf(key),
+      routine: (key) => this.routineOf(key),
+      sequences: () =>
+        this.objects(ROLE_SEQUENCE).map(({ key, fields }) => ({
+          key,
+          name: readSequence(fields.text)?.name ?? '',
+        })),
+      routines: () =>
+        this.objects(ROLE_ROUTINE).flatMap(({ key, fields }) => {
+          const routine = readRoutine(fields.text);
+          return routine
+            ? [{ key, name: routine.name, returns: routine.returns, args: routine.args.length }]
+            : [];
+        }),
+      setSequence: (key, sequence) => {
+        this.setSequence(key, sequence);
+      },
+      setRoutine: (key, routine) => {
+        this.setRoutine(key, routine);
+      },
+      placeRoutine: (beside, routine) => this.placeRoutine(beside, routine),
+      openPart: (table, part, id) => {
+        this.openPart(table, part, id);
+      },
+      partFocus: () => this.partFocus,
     };
+  }
+
+  // A routine made right of a table (a trigger's new function), the table kept selected
+  private placeRoutine(beside: string, routine: RoutineDef): string | undefined {
+    const fields = this.host.fieldsOf(beside);
+
+    if (!fields) {
+      return undefined;
+    }
+
+    const brick = routineBrick(
+      routine,
+      fields.x + fields.width + TAB_GAP,
+      fields.y,
+      this.measure(),
+    );
+    return this.host.apply([{ op: 'create', ref: this.host.nextRef(), brick }])
+      ? routine.name
+      : undefined;
   }
 
   /**

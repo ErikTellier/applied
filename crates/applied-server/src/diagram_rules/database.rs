@@ -71,6 +71,7 @@ pub fn tables_of(bricks: &[(i64, BrickFields)]) -> Vec<Table> {
                 columns: Vec::new(),
                 indexes: Vec::new(),
                 checks: Vec::new(),
+                parts: Default::default(),
             }),
         })
         .collect()
@@ -563,6 +564,9 @@ pub fn problems(bricks: &[(i64, BrickFields)], arrows: &[(i64, ArrowFields)]) ->
         }
     }
 
+    // Sequences, functions and a table's parts (docs/specs/database-routines.md)
+    problems.extend(super::routine_rules::problems(bricks, &tables, &enums));
+
     problems
 }
 
@@ -952,6 +956,7 @@ mod tests {
             columns,
             indexes: Vec::new(),
             checks: Vec::new(),
+            parts: Default::default(),
         };
 
         (id, brick(ROLE_TABLE, &write_table(&def)))

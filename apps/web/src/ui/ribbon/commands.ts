@@ -76,6 +76,8 @@ import {
   RelationIcon,
   DatabaseViewIcon,
   EnumIcon,
+  FunctionIcon,
+  SequenceIcon,
   TableGroupIcon,
   ArrangeTablesIcon,
   ProblemsIcon,
@@ -348,6 +350,8 @@ export const TOOLS: readonly RibbonCommand[] = [
   tool('Diagram', 'enum', 'Enum (E)', EnumIcon, DATABASE),
   // A view (docs/specs/database-schemas-views.md, item 19): W, its V is the Select's
   tool('Diagram', 'view', 'View (W)', DatabaseViewIcon, DATABASE),
+  tool('Diagram', 'sequence', 'Sequence (S)', SequenceIcon, DATABASE),
+  tool('Diagram', 'routine', 'Function (U)', FunctionIcon, DATABASE),
   tool('Shapes', 'note', 'Note (N)', NoteIcon),
   tool('Shapes', 'text', 'Text (T)', TextIcon, WHITEBOARD),
   // A Database page's Text: its T is the Table's
@@ -412,8 +416,8 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
     },
   ),
 
-  // Home's tools, the Table group after the View
-  ...TOOLS.flatMap((command) => (command.tool === 'view' ? [command, TABLE_GROUP] : [command])),
+  // Home's tools, the Table group after the Function
+  ...TOOLS.flatMap((command) => (command.tool === 'routine' ? [command, TABLE_GROUP] : [command])),
   action('Home', 'Media', 'library', 'Icon library (I)', IconsIcon),
   action('Home', 'Media', 'image', 'Image from a file', ImageIcon),
   // A Database page's arrangement of every table (docs/specs/database-editor.md, items 18, 22)

@@ -42,6 +42,12 @@
       "contentWidth": 406.4,
       "width": 408,
       "height": 100
+    },
+    {
+      "text": "{\"v\":1,\"name\":\"events\",\"icon\":null,\"note\":null,\"next\":6,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":2,\"name\":\"created_at\",\"type\":\"timestamptz\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":3,\"name\":\"owner_id\",\"type\":\"uuid\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}],\"triggers\":[{\"id\":4,\"name\":\"events_touch\",\"timing\":\"before\",\"events\":[\"insert\",\"update\"],\"of\":[3],\"level\":\"row\",\"function\":\"touch\",\"when\":\"OLD.* IS DISTINCT FROM NEW.*\",\"note\":null}],\"partition\":{\"method\":\"range\",\"key\":[2],\"expression\":null,\"parts\":[{\"name\":\"events_2026_01\",\"default\":false,\"bounds\":[\"'2026-01-01'\",\"'2026-02-01'\"]},{\"name\":\"events_rest\",\"default\":true,\"bounds\":[]}]},\"rls\":\"forced\",\"policies\":[{\"id\":5,\"name\":\"owner_reads\",\"command\":\"select\",\"restrictive\":false,\"roles\":[\"app_user\"],\"using\":\"owner_id = current_user_id()\",\"check\":null,\"note\":null}]}",
+      "width": 280,
+      "height": 200,
+      "contentWidth": 237.09
     }
   ],
   "enums": [
@@ -88,6 +94,34 @@
       "contentWidth": 66.39,
       "width": 280,
       "height": 46
+    }
+  ],
+  "sequences": [
+    {
+      "text": "{\"v\":1,\"name\":\"invoice_number_seq\",\"type\":\"bigint\",\"start\":\"1000\",\"increment\":\"1\",\"min\":null,\"max\":\"9223372036854775807\",\"cache\":\"20\",\"cycle\":true,\"owner\":{\"table\":\"invoices\",\"column\":\"number\"},\"note\":\"per year\"}",
+      "width": 280,
+      "height": 288,
+      "contentWidth": 217.76
+    },
+    {
+      "text": "{\"v\":1,\"name\":\"s\",\"type\":null,\"start\":null,\"increment\":null,\"min\":\"-5\",\"max\":null,\"cache\":null,\"cycle\":false,\"owner\":null,\"note\":null}",
+      "width": 280,
+      "height": 160,
+      "contentWidth": 114.71
+    }
+  ],
+  "routines": [
+    {
+      "text": "{\"v\":1,\"kind\":\"function\",\"name\":\"touch\",\"args\":[{\"name\":\"at\",\"type\":\"timestamptz\",\"mode\":\"in\",\"default\":\"now()\"},{\"name\":\"n\",\"type\":\"integer\",\"mode\":\"out\",\"default\":null}],\"returns\":\"trigger\",\"language\":\"plpgsql\",\"volatility\":\"stable\",\"definer\":true,\"body\":\"BEGIN\\n  NEW.updated_at := now();\\n  RETURN NEW;\\nEND;\",\"note\":null}",
+      "width": 280,
+      "height": 160,
+      "contentWidth": 155.44
+    },
+    {
+      "text": "{\"v\":1,\"kind\":\"procedure\",\"name\":\"archive\",\"args\":[{\"name\":\"days\",\"type\":\"integer\",\"mode\":\"in\",\"default\":null}],\"returns\":null,\"language\":\"plpgsql\",\"volatility\":null,\"definer\":false,\"body\":\"\",\"note\":null}",
+      "width": 280,
+      "height": 96,
+      "contentWidth": 167.37
     }
   ]
 }

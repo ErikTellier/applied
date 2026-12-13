@@ -15,6 +15,8 @@ use super::indexes::{
     read_generated, read_indexes, without_columns,
 };
 
+use super::routines::{TableParts, read_table_parts, write_table_parts};
+
 /// The version of the definitions' form, written as `v`.
 pub const DEFINITION_VERSION: u32 = 1;
 
@@ -74,8 +76,9 @@ impl ColumnDef {
 ///
 /// Usage:  a table's definition, its brick's text: its name, its header's icon (None for the
 /// table icon), its note, the next column id to give, and its columns in order. Its colour is its
-/// brick's colour.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// brick's colour. Its triggers, partitioning, row security and policies are its `parts`
+/// (routines.rs), empty when it has none.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TableDef {
     pub name: String,
     /// Its schema (docs/specs/database-schemas-views.md); None for the page's default one.
@@ -87,6 +90,7 @@ pub struct TableDef {
     /// Its indexes and checks (docs/specs/database-indexes.md), empty when it has none.
     pub indexes: Vec<IndexDef>,
     pub checks: Vec<CheckDef>,
+    pub parts: TableParts,
 }
 
 impl TableDef {
@@ -272,11 +276,13 @@ pub fn read_table(text: &str) -> Option<TableDef> {
         }
     }
 
-    // The ids of columns, indexes and checks come from one counter
+    // The ids of columns, indexes and checks come from one counter; the triggers' and policies'
+    // from the same `next`
     let mut seen: HashSet<u32> = columns.iter().map(|column| column.id).collect();
     let indexes = read_indexes(value.get("indexes"), &mut seen);
     let checks = read_checks(value.get("checks"), &mut seen);
-    let highest = seen.iter().copied().max().unwrap_or(0);
+    let (parts, highest_part) = read_table_parts(&value);
+    let highest = seen.iter().copied().max().unwrap_or(0).max(highest_part);
 
     Some(TableDef {
         name: string(value.get("name")),
@@ -287,6 +293,7 @@ pub fn read_table(text: &str) -> Option<TableDef> {
         columns,
         indexes,
         checks,
+        parts,
     })
 }
 
@@ -347,6 +354,12 @@ pub fn write_table(table: &TableDef) -> String {
                 Value::Array(table.checks.iter().map(check_json).collect()),
             );
         }
+    }
+
+    // A trigger, a partitioning, row security and policies the same way
+    // (docs/specs/database-routines.md)
+    if let Some(map) = value.as_object_mut() {
+        write_table_parts(map, &table.parts);
     }
 
     with_schema(value, &table.schema).to_string()
@@ -527,6 +540,7 @@ pub fn new_table_def(name: &str) -> TableDef {
         }],
         indexes: Vec::new(),
         checks: Vec::new(),
+        parts: TableParts::default(),
     }
 }
 

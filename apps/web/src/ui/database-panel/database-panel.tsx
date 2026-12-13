@@ -14,6 +14,8 @@ import { EnumSection } from './enum-section.js';
 import { useEditingVersion } from './fields.js';
 import { GroupSection, SeveralSection } from './group-section.js';
 import { RelationSection } from './relation-section.js';
+import { RoutineSection } from './routine-section.js';
+import { SequenceSection } from './sequence-section.js';
 import { TableSection, type TableField } from './table-section.js';
 import type { PartOpen } from './table-parts.js';
 import { ReadSection, ViewSection, type ViewField } from './view-section.js';
@@ -29,7 +31,7 @@ export type DatabasePanelTab = 'selection' | 'problems';
  * value (just added). `n` changes at every ask, so the same field can be asked twice.
  */
 export interface PanelFocus {
-  field: TableField | ViewField | 'constraint' | 'lastValue';
+  field: TableField | ViewField | 'constraint' | 'lastValue' | 'body';
   n: number;
 }
 
@@ -291,6 +293,25 @@ export function DatabasePanel({
             groupKey={selection.key}
             focusName={ask('name')}
             focusSchema={ask('schema')}
+          />
+        );
+      case 'sequence':
+        return (
+          <SequenceSection
+            key={selection.key}
+            editing={editing}
+            sequenceKey={selection.key}
+            focusName={ask('name')}
+          />
+        );
+      case 'routine':
+        return (
+          <RoutineSection
+            key={selection.key}
+            editing={editing}
+            routineKey={selection.key}
+            focusName={ask('name')}
+            focusBody={ask('body')}
           />
         );
       case 'mixed':

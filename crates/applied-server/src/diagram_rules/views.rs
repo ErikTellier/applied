@@ -282,6 +282,10 @@ pub enum ObjectKind {
     Table,
     View,
     Enum,
+    /// A sequence and a function or procedure (docs/specs/database-routines.md): never named by a
+    /// schema; a function's names are its own (overloads), so it is never among the named objects
+    Sequence,
+    Routine,
 }
 
 /// NamedObject
