@@ -459,6 +459,7 @@ mod tests {
         let def = RelationDef {
             from: from.1,
             to: to.map_or(0, |to| to.1),
+            more: Vec::new(),
             on_delete: None,
             on_update: None,
             name: None,

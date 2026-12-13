@@ -69,11 +69,15 @@ export interface EnumDef {
  *
  * Usage:  a relation's definition, its arrow's text: the column at its start (`from`, in the
  * start's table: the foreign key) and at its end (`to`, in the end's table), its actions and its
- * constraint's name (null: automatic). 0 for a column not chosen yet.
+ * constraint's name (null: automatic). 0 for a column not chosen yet. A composite foreign key's
+ * pairs after the first are in `more` (docs/specs/database-relations-plus.md), each a column of
+ * the start's table and one of the end's, in the constraint's order; absent or empty for one pair,
+ * so a one-pair relation's text is the same as before.
  */
 export interface RelationDef {
   from: number;
   to: number;
+  more?: [number, number][];
   onDelete: RelationAction;
   onUpdate: RelationAction;
   name: string | null;
@@ -259,14 +263,98 @@ function action(value: unknown): RelationAction {
  */
 export function readRelation(text: string): RelationDef {
   const value = record(text) ?? {};
-
-  return {
+  const more = pairsIn(value['more']);
+  const relation: RelationDef = {
     from: int(value['from']),
     to: int(value['to']),
     onDelete: action(value['onDelete']),
     onUpdate: action(value['onUpdate']),
     name: strOrNull(value['name']),
   };
+
+  if (more.length > 0) {
+    relation.more = more;
+  }
+
+  return relation;
+}
+
+// A relation's further pairs: each entry two whole numbers, any other entry dropped
+function pairsIn(value: unknown): [number, number][] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  const pairs: [number, number][] = [];
+
+  for (const item of value) {
+    if (Array.isArray(item) && item.length === 2) {
+      const from = int(item[0], -1);
+      const to = int(item[1], -1);
+
+      if (from >= 0 && to >= 0) {
+        pairs.push([from, to]);
+      }
+    }
+  }
+
+  return pairs;
+}
+
+/**
+ * pairsOf
+ *
+ * Args:    relation: a definition
+ * Returns: its column pairs in order, `[from, to]` each, the first being `from` and `to`
+ */
+export function pairsOf(relation: Pick<RelationDef, 'from' | 'to' | 'more'>): [number, number][] {
+  return [[relation.from, relation.to], ...(relation.more ?? [])];
+}
+
+/**
+ * withPairs
+ *
+ * Args:    relation: a definition; pairs: its new column pairs, one at least
+ * Returns: the definition with those pairs (`from`, `to` the first, `more` the rest)
+ */
+export function withPairs(relation: RelationDef, pairs: readonly [number, number][]): RelationDef {
+  const [first, ...rest] = pairs;
+  const next: RelationDef = { ...relation, from: first?.[0] ?? 0, to: first?.[1] ?? 0 };
+  delete next.more;
+
+  if (rest.length > 0) {
+    next.more = rest.map(([from, to]) => [from, to]);
+  }
+
+  return next;
+}
+
+/**
+ * endMinimum
+ *
+ * Args:    startTable: the foreign key's table (undefined when unknown); relation: a definition
+ * Returns: the minimum at the relation's end, the referenced table (docs/specs/
+ *          database-relations-plus.md, item 6): 1 when every column of the foreign key is not null
+ *          or a primary key (SQL checks a composite key only when all its columns are set), else 0;
+ *          0 when the table or a column is unknown
+ */
+export function endMinimum(
+  startTable: TableDef | undefined,
+  relation: Pick<RelationDef, 'from' | 'to' | 'more'>,
+): 0 | 1 {
+  if (!startTable) {
+    return 0;
+  }
+
+  for (const [from] of pairsOf(relation)) {
+    const column = startTable.columns.find((item) => item.id === from);
+
+    if (!column || (!column.notNull && !column.pk)) {
+      return 0;
+    }
+  }
+
+  return 1;
 }
 
 /**
@@ -280,6 +368,7 @@ export function writeRelation(relation: RelationDef): string {
     v: DEFINITION_VERSION,
     from: relation.from,
     to: relation.to,
+    ...(relation.more && relation.more.length > 0 ? { more: relation.more } : {}),
     onDelete: relation.onDelete,
     onUpdate: relation.onUpdate,
     name: relation.name,

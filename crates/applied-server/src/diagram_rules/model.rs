@@ -122,11 +122,14 @@ pub struct EnumDef {
 ///
 /// Usage:  a relation's definition, its arrow's text: the column at its start (`from`, in the
 /// start's table: the foreign key) and at its end (`to`, in the end's table), its actions and its
-/// constraint's name (None: automatic). 0 for a column not chosen yet.
+/// constraint's name (None: automatic). 0 for a column not chosen yet. A composite foreign key's
+/// pairs after the first are in `more` (docs/specs/database-relations-plus.md), each a column of
+/// the start's table and one of the end's, in the constraint's order; empty for one pair.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RelationDef {
     pub from: u32,
     pub to: u32,
+    pub more: Vec<(u32, u32)>,
     pub on_delete: Option<String>,
     pub on_update: Option<String>,
     pub name: Option<String>,
@@ -316,26 +319,99 @@ pub fn read_relation(text: &str) -> RelationDef {
     RelationDef {
         from: whole(value.get("from"), 0),
         to: whole(value.get("to"), 0),
+        more: pairs_in(value.get("more")),
         on_delete: action(value.get("onDelete")),
         on_update: action(value.get("onUpdate")),
         name: string_or_none(value.get("name")),
     }
 }
 
+// A relation's further pairs: each entry two whole numbers, any other entry dropped (as the
+// front's pairsIn)
+fn pairs_in(value: Option<&Value>) -> Vec<(u32, u32)> {
+    let Some(Value::Array(items)) = value else {
+        return Vec::new();
+    };
+
+    items
+        .iter()
+        .filter_map(|item| match item.as_array().map(Vec::as_slice) {
+            Some([from, to]) => {
+                let from = whole(Some(from), u32::MAX);
+                let to = whole(Some(to), u32::MAX);
+                (from != u32::MAX && to != u32::MAX).then_some((from, to))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+impl RelationDef {
+    /// pairs
+    ///
+    /// Returns: its column pairs in order, (from, to) each, the first being `from` and `to`
+    pub fn pairs(&self) -> Vec<(u32, u32)> {
+        let mut pairs = Vec::with_capacity(1 + self.more.len());
+        pairs.push((self.from, self.to));
+        pairs.extend(self.more.iter().copied());
+        pairs
+    }
+
+    /// set_pairs
+    ///
+    /// Args:    pairs: its new column pairs, one at least (none: no column chosen)
+    /// Purpose: `from`, `to` the first pair, `more` the rest
+    pub fn set_pairs(&mut self, pairs: &[(u32, u32)]) {
+        let (from, to) = pairs.first().copied().unwrap_or((0, 0));
+        self.from = from;
+        self.to = to;
+        self.more = pairs.iter().skip(1).copied().collect();
+    }
+}
+
+/// end_minimum
+///
+/// Args:    start_table: the foreign key's table (None when unknown); relation: a definition
+/// Returns: the minimum at the relation's end, the referenced table (docs/specs/
+///          database-relations-plus.md, item 6): 1 when every column of the foreign key is not
+///          null or a primary key, else 0; 0 when the table or a column is unknown
+pub fn end_minimum(start_table: Option<&TableDef>, relation: &RelationDef) -> u8 {
+    let Some(table) = start_table else {
+        return 0;
+    };
+
+    let mandatory = relation.pairs().iter().all(|(from, _)| {
+        table
+            .column(*from)
+            .is_some_and(|(_, column)| column.not_null || column.pk)
+    });
+
+    u8::from(mandatory)
+}
+
 /// write_relation
 ///
 /// Args:    relation: a definition
-/// Returns: its canonical text
+/// Returns: its canonical text (`more` written only when it holds a pair, after `to`)
 pub fn write_relation(relation: &RelationDef) -> String {
-    json!({
-        "v": DEFINITION_VERSION,
-        "from": relation.from,
-        "to": relation.to,
-        "onDelete": relation.on_delete,
-        "onUpdate": relation.on_update,
-        "name": relation.name,
-    })
-    .to_string()
+    let mut value = Map::new();
+    value.insert("v".into(), json!(DEFINITION_VERSION));
+    value.insert("from".into(), json!(relation.from));
+    value.insert("to".into(), json!(relation.to));
+
+    if !relation.more.is_empty() {
+        let more: Vec<Value> = relation
+            .more
+            .iter()
+            .map(|(from, to)| json!([from, to]))
+            .collect();
+        value.insert("more".into(), Value::Array(more));
+    }
+
+    value.insert("onDelete".into(), json!(relation.on_delete));
+    value.insert("onUpdate".into(), json!(relation.on_update));
+    value.insert("name".into(), json!(relation.name));
+    Value::Object(value).to_string()
 }
 
 /// new_table_def
@@ -434,8 +510,36 @@ mod tests {
             assert_eq!(json!(relation.on_delete), want["onDelete"], "{text}");
             assert_eq!(json!(relation.on_update), want["onUpdate"], "{text}");
             assert_eq!(json!(relation.name), want["name"], "{text}");
+            let more: Vec<Value> = relation.more.iter().map(|(a, b)| json!([a, b])).collect();
+            let want_more = want.get("more").cloned().unwrap_or_else(|| json!([]));
+            assert_eq!(Value::Array(more), want_more, "{text}");
             assert_eq!(write_relation(&relation), case["canonical"], "{text}");
         }
+    }
+
+    #[test]
+    fn derives_the_end_minimum_as_the_shared_fixtures_say() {
+        let fixtures = fixtures();
+
+        for case in fixtures["endMinimums"].as_array().expect("endMinimums") {
+            let table = read_table(case["table"].as_str().expect("a text"));
+            let text = case["relation"].to_string();
+            let relation = read_relation(&text);
+            assert_eq!(
+                json!(end_minimum(table.as_ref(), &relation)),
+                case["minimum"],
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn sets_and_gives_the_pairs_in_order() {
+        let mut relation = read_relation("{\"from\":2,\"to\":1}");
+        relation.set_pairs(&[(3, 4), (5, 6)]);
+        assert_eq!(relation.pairs(), vec![(3, 4), (5, 6)]);
+        relation.set_pairs(&[(7, 8)]);
+        assert!(relation.more.is_empty());
     }
 
     #[test]

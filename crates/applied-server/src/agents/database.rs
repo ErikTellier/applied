@@ -591,6 +591,7 @@ fn apply(
                 def: RelationDef {
                     from: from_id,
                     to: to_id,
+                    more: Vec::new(),
                     on_delete: action_arg(operation, "on_delete")?,
                     on_update: action_arg(operation, "on_update")?,
                     name: optional_text(operation, "name")?,

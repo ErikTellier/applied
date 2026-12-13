@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed, 2026-12-13. Not approved yet: nothing is built before the user approves it. Lot 1
+Approved, 2026-12-13 (open questions answered below). Lot 1
 (modelling) of the survey's follow-ups, its relations' part; indexes, table checks, schemas and
 views are other specs of the same lot. The render proposals (ends, composite keys, self
 relations, colours, panel and ribbon) are drawn in the design canvas
@@ -130,7 +130,7 @@ line_no)`), as one relation, one line.
    `1` / `N` (dashed when optional) cannot say 1..N; the crow's feet say the four ends at one
    glance and are the notation the survey's tools use. They are drawn at the relation's width
    (1.5), in its colour, the line running into them as today. The pills' kinds (14–17) are
-   retired. Keeping pills as a page option is an open question.
+   retired, on every Database page, with no option to keep them (the user's answer).
 
 ### The side panel and the ribbon
 
@@ -302,14 +302,12 @@ its figures within the baseline's tolerances.
 
 ## Open questions
 
-1. **Pills or crow's feet.** This spec replaces the pills `1` / `N` (the look validated in
-   `database-tables.md`, workbench's) by the crow's feet, which can say 1..N. Keep pills as a
-   page option (Pills / Crow's foot), or drop them?
-2. **The minimum at the foreign key's end** (item 7) is a statement SQL cannot check. Keep it, or
-   always draw 0..N / 0..1 there and drop the control?
-3. **Other notations** (IDEF1X, UML associations, Chen, Bachman): a page setting later, each its
-   own spec, or never?
-4. **A colour by default**: a new relation in Ink (grey), or in its start table's colour?
+Answered by the user on 2026-12-13:
+
+1. **Pills or crow's feet**: the crow's feet replace the pills everywhere, with no page option.
+2. **The minimum at the foreign key's end**: kept, set by hand as item 7 says.
+3. **Other notations** (IDEF1X, UML, Chen, Bachman): later, each its own spec.
+4. **A colour by default**: a new relation starts in Ink, drawn grey.
 
 ## Validation
 
