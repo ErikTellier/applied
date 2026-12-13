@@ -48,6 +48,18 @@ export interface DatabaseActions {
   focus?: DatabaseFocusView;
   /** A table or an enum selected alone, the view flown to it. */
   show?: (key: string) => void;
+  /**
+   * One model on several pages (docs/specs/database-model-pages.md): the pages a table or an
+   * enum is on (none when its model has no view), one opened on it, the tables one relation away
+   * from those selected that this page lacks and their adding, and Delete from model.
+   */
+  pagesOf?: (key: string) => { id: number; title: string; here: boolean }[];
+  showOn?: (page: number, key: string) => void;
+  relatedCount?: () => number;
+  addRelated?: () => void;
+  deleteFromModel?: () => void;
+  /** Whether the page is a view of a model (Delete then removes from the page only). */
+  onView?: boolean;
 }
 
 /**

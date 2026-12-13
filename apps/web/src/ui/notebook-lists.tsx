@@ -24,7 +24,7 @@ import {
 } from 'react';
 import { BRICK_COLORS } from '@applied/contracts/brick';
 import { DEFAULT_PAGE_TITLE, MAX_TITLE_LENGTH } from '@applied/contracts/title';
-import type { Notebook, NotebookOrder, PageKind } from '../api/notebook.js';
+import type { Notebook, NotebookOrder, NotebookPage, PageKind } from '../api/notebook.js';
 import {
   ancestorsOf,
   hasSubpages,
@@ -53,6 +53,7 @@ import {
   RenameIcon,
   TreeChevronIcon,
   UnfoldIcon,
+  ViewPageIcon,
 } from './icons.js';
 import { ListMenu, type MenuEntry } from './list-menu.js';
 import { NewPageWindow, newPageEntries } from './new-page.js';
@@ -106,7 +107,15 @@ export interface NotebookHandlers {
   deletePage: (id: number) => void;
   arrange: (order: NotebookOrder) => void;
   foldPage: (id: number, folded: boolean) => void;
+  /** A view of a Database page's model (docs/specs/database-model-pages.md, item 2). */
+  addView?: (main: number) => void;
 }
+
+// The main page a view shows the model of (docs/specs/database-model-pages.md), else undefined
+const mainOf = (page: NotebookPage): number | undefined => {
+  const model = page.settings?.['model'];
+  return typeof model === 'number' ? model : undefined;
+};
 
 // What is being dragged, and where a drop would put it
 interface Dragged {
@@ -165,6 +174,12 @@ export function NotebookLists({
       ? (current.diagram ?? 'whiteboard')
       : (current?.kind ?? 'whiteboard');
   const listed = sectionPages(notebook, shown);
+  // A view's main page's title, for its mark's tooltip
+  const viewOfTitle = (entry: NotebookPage): string | undefined => {
+    const main = mainOf(entry);
+    const page = main === undefined ? undefined : notebook.pages.find((one) => one.id === main);
+    return page ? page.title || DEFAULT_PAGE_TITLE : undefined;
+  };
   const visible = visiblePages(listed);
   const moving = new Set(dragged?.kind === 'page' ? subtreeOf(notebook, dragged.id) : []);
   const rest = listed.filter((entry) => !moving.has(entry.page.id));
@@ -240,7 +255,11 @@ export function NotebookLists({
       return;
     }
 
-    if (notebook.pages.some((other) => other.parent === id)) {
+    // A main page's views go with it (database-model-pages.md, item 21): asked first too
+    if (
+      notebook.pages.some((other) => other.parent === id) ||
+      notebook.pages.some((other) => mainOf(other) === id)
+    ) {
       setMenu({ kind: 'page', id, x, y, confirming: true });
     } else {
       on.deletePage(id);
@@ -590,7 +609,11 @@ export function NotebookLists({
 
     const name = target.title === '' ? DEFAULT_PAGE_TITLE : target.title;
     const label = `Page ${name}`;
-    const subpages = notebook.pages.filter((other) => other.parent === target.id).length;
+    const views = notebook.pages.filter((other) => mainOf(other) === target.id).length;
+    // The views go with the main page: they are not among the subpages moving up a level
+    const subpages = notebook.pages.filter(
+      (other) => other.parent === target.id && mainOf(other) !== target.id,
+    ).length;
 
     if (open.confirming) {
       return {
@@ -599,13 +622,19 @@ export function NotebookLists({
           {
             kind: 'element',
             key: 'question',
-            element: (
-              <p className="notebook-confirm">
-                Delete “{name}”? Its {String(subpages)}{' '}
-                {subpages === 1 ? 'subpage moves' : 'subpages move'} up a level. Ctrl+Z brings it
-                back.
-              </p>
-            ),
+            element:
+              views > 0 ? (
+                <p className="notebook-confirm">
+                  Delete “{name}” and its {String(views)} {views === 1 ? 'view' : 'views'}? Ctrl+Z
+                  brings them back.
+                </p>
+              ) : (
+                <p className="notebook-confirm">
+                  Delete “{name}”? Its {String(subpages)}{' '}
+                  {subpages === 1 ? 'subpage moves' : 'subpages move'} up a level. Ctrl+Z brings it
+                  back.
+                </p>
+              ),
           },
           item(
             'Delete',
@@ -645,6 +674,14 @@ export function NotebookLists({
         disabled: depth >= MAX_PAGE_DEPTH,
         submenu: kinds(target.section, target.id),
       },
+      // A Database page's view (database-model-pages.md, item 2): of its main page
+      ...(target.diagram === 'database' && on.addView
+        ? [
+            item('New view', <ViewPageIcon />, () => {
+              on.addView?.(mainOf(target) ?? target.id);
+            }),
+          ]
+        : []),
       item(
         'Rename',
         <RenameIcon />,
@@ -710,7 +747,7 @@ export function NotebookLists({
 
     entries.push(separator, {
       kind: 'item',
-      label: subpages > 0 ? 'Delete page…' : 'Delete page',
+      label: subpages > 0 || views > 0 ? 'Delete page…' : 'Delete page',
       icon: <DeleteIcon />,
       shortcut: 'Del',
       keys: 'Delete',
@@ -852,6 +889,7 @@ export function NotebookLists({
                 title={entry.title}
                 kind={entry.kind}
                 diagram={entry.diagram ?? undefined}
+                viewOf={viewOfTitle(entry)}
                 depth={depth}
                 fold={parent ? (folded ? 'folded' : 'open') : 'none'}
                 hides={hides}
@@ -1016,6 +1054,7 @@ function PageRow({
   title,
   kind,
   diagram,
+  viewOf,
   depth,
   dragging,
   fold,
@@ -1028,6 +1067,8 @@ function PageRow({
   title: string;
   kind: PageKind;
   diagram?: string | undefined;
+  /** For a view of a model, its main page's title (database-model-pages.md, item 3). */
+  viewOf?: string | undefined;
   depth: number;
   dragging: boolean;
   fold: 'none' | 'open' | 'folded';
@@ -1082,8 +1123,14 @@ function PageRow({
             <TreeChevronIcon />
           </button>
         )}
-        <span className="notebook-kind" aria-hidden="true">
+        <span
+          className="notebook-kind"
+          aria-hidden={viewOf === undefined ? 'true' : undefined}
+          title={viewOf === undefined ? undefined : `View of ${viewOf}`}
+          data-testid={viewOf === undefined ? undefined : 'view-mark'}
+        >
           <PageTypeIcon id={kind === 'diagram' ? (diagram ?? 'whiteboard') : kind} />
+          {viewOf !== undefined && <ViewPageIcon />}
         </span>
         {row.renaming ? (
           <RenameField value={title} label="Page title" onDone={row.onRename} />

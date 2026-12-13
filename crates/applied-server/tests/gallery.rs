@@ -199,10 +199,63 @@ fn draws_the_data_model_as_a_database_page_with_no_problem() {
     );
     assert_eq!(settings, "{}");
 
+    // Its view Billing (docs/specs/database-model-pages.md): under it, its 4 tables the main
+    // page's, their 3 relations drawn, with no problem
+    let (view, view_region, parent): (i64, i64, i64) = connection
+        .query_row(
+            "SELECT id, region, parent FROM page WHERE title = 'Billing'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .expect("the Billing view");
+    assert_eq!(parent, id);
+    let in_region = |region: u32| {
+        let area = applied_server::agents::Region::of(region);
+        format!(
+            "x >= {} AND x < {} AND y >= {} AND y < {}",
+            area.min.0, area.max.0, area.min.1, area.max.1
+        )
+    };
+    let on_view = in_region(view_region as u32);
+    let view_tables: i64 = connection
+        .query_row(
+            &format!("SELECT count(*) FROM brick WHERE role = 1 AND {on_view}"),
+            [],
+            |row| row.get(0),
+        )
+        .expect("count");
+    assert_eq!(view_tables, 4);
+    let view_relations: i64 = connection
+        .query_row(
+            &format!(
+                "SELECT count(*) FROM arrow WHERE role = 4 AND {}",
+                on_view.replace("x ", "start_x ").replace("y ", "start_y ")
+            ),
+            [],
+            |row| row.get(0),
+        )
+        .expect("count");
+    assert_eq!(view_relations, 3);
+    let view_problems = applied_server::diagram_rules::problems_of_page(&connection, view)
+        .expect("checked")
+        .unwrap_or_default();
+    assert!(view_problems.is_empty());
+
     // Its 9 tables and 2 enums, its group, its 10 relations; no agent step left by the seed
+    let main_area = in_region(DATA_MODEL_INSIDE);
+    let main_arrows = main_area
+        .replace("x ", "start_x ")
+        .replace("y ", "start_y ");
     let count = |sql: &str| -> i64 {
+        let sql = if sql.contains("agent_step") {
+            sql.to_owned()
+        } else if sql.contains("FROM arrow") {
+            format!("{sql} AND {main_arrows}")
+        } else {
+            format!("{sql} AND {main_area}")
+        };
         connection
-            .query_row(sql, [], |row| row.get(0))
+            .query_row(&sql, [], |row| row.get(0))
             .expect("count")
     };
     assert_eq!(count("SELECT count(*) FROM brick WHERE role = 1"), 9);
@@ -220,7 +273,10 @@ fn draws_the_data_model_as_a_database_page_with_no_problem() {
     // Every table is one brick whose text is its definition (docs/specs/database-editor.md): its
     // icon, its columns with their modifiers, and the size its definition gives; no row brick
     let tables: Vec<(String, f64, f64)> = connection
-        .prepare("SELECT text, width, height FROM brick WHERE role = 1 ORDER BY id")
+        .prepare(&format!(
+            "SELECT text, width, height FROM brick WHERE role = 1 AND {} ORDER BY id",
+            in_region(DATA_MODEL_INSIDE)
+        ))
         .expect("tables")
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
         .expect("tables")

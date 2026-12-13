@@ -82,6 +82,9 @@ export interface ColumnDef {
  * are present only when it has them.
  */
 export interface TableDef extends TableParts {
+  /** Its key in its model, shared by its copies on the model's pages
+   * (docs/specs/database-model-pages.md); none before it is on a model with views. */
+  key?: number;
   name: string;
   /** Its schema (docs/specs/database-schemas-views.md); absent for the page's default one. */
   schema?: string;
@@ -107,6 +110,8 @@ export interface EnumValue {
 
 /** An enum's definition, its brick's text: its name and its values in order. */
 export interface EnumDef {
+  /** Its key in its model, as a table's. */
+  key?: number;
   name: string;
   /** Its schema; absent for the page's default one. */
   schema?: string;
@@ -126,6 +131,8 @@ export interface EnumDef {
  * so a one-pair relation's text is the same as before.
  */
 export interface RelationDef {
+  /** Its key in its model, as a table's. */
+  key?: number;
   from: number;
   to: number;
   more?: [number, number][];
@@ -202,6 +209,12 @@ function int(value: unknown, fallback = 0): number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : fallback;
 }
 
+// A definition's key in its model, when it has one (docs/specs/database-model-pages.md)
+function keyField(value: Record<string, unknown>): { key?: number } {
+  const key = value['key'];
+  return typeof key === 'number' && Number.isInteger(key) && key > 0 ? { key } : {};
+}
+
 function readColumn(value: unknown): ColumnDef | undefined {
   if (typeof value !== 'object' || value === null) {
     return undefined;
@@ -268,6 +281,7 @@ export function readTable(text: string): TableDef | undefined {
   const highest = [...seen].reduce((max, id) => Math.max(max, id), read.highest);
   const table = withSchema<TableDef>(
     {
+      ...keyField(value),
       name: str(value['name']),
       icon: strOrNull(value['icon']),
       note: strOrNull(value['note']),
@@ -311,6 +325,7 @@ export function writeTable(table: TableDef): string {
 
   return JSON.stringify({
     v: DEFINITION_VERSION,
+    ...(table.key === undefined ? {} : { key: table.key }),
     name: table.name,
     icon: table.icon,
     note: table.note,
@@ -369,8 +384,8 @@ export function readEnum(text: string): EnumDef | undefined {
   const detail = readDetail(value['detail']);
   return withSchema<EnumDef>(
     detail === 'full'
-      ? { name: str(value['name']), values }
-      : { name: str(value['name']), values, detail: 'header' },
+      ? { ...keyField(value), name: str(value['name']), values }
+      : { ...keyField(value), name: str(value['name']), values, detail: 'header' },
     value['schema'],
   );
 }
@@ -386,6 +401,7 @@ export function writeEnum(enumeration: EnumDef): string {
 
   return JSON.stringify({
     v: DEFINITION_VERSION,
+    ...(enumeration.key === undefined ? {} : { key: enumeration.key }),
     name: enumeration.name,
     values: enumeration.values.map((value) => ({ name: value.name, note: value.note })),
     ...(enumeration.detail === 'keys' || enumeration.detail === 'header'
@@ -410,6 +426,7 @@ export function readRelation(text: string): RelationDef {
   const value = record(text) ?? {};
   const more = pairsIn(value['more']);
   const relation: RelationDef = {
+    ...keyField(value),
     from: int(value['from']),
     to: int(value['to']),
     onDelete: action(value['onDelete']),
@@ -511,6 +528,7 @@ export function endMinimum(
 export function writeRelation(relation: RelationDef): string {
   return JSON.stringify({
     v: DEFINITION_VERSION,
+    ...(relation.key === undefined ? {} : { key: relation.key }),
     from: relation.from,
     to: relation.to,
     ...(relation.more && relation.more.length > 0 ? { more: relation.more } : {}),
@@ -790,8 +808,11 @@ export interface DatabaseEditing {
   selectColumns(table: string, ids: readonly number[]): void;
   /** Selects an index or a check of a table (none given: the table). */
   selectPart(table: string, kind?: 'index' | 'check', id?: number): void;
-  /** Deletes what is selected, as the Delete key does. */
-  deleteSelection(): void;
+  /**
+   * Deletes what is selected, as the Delete key does; on a view of a model, `fromModel` deletes
+   * its tables from every page (Shift+Delete, docs/specs/database-model-pages.md, item 11).
+   */
+  deleteSelection(fromModel?: boolean): void;
   /** A view's definition, by its key (docs/specs/database-schemas-views.md). */
   view(key: string): ViewDef | undefined;
   /** The page's views, by full name, for the pickers. */

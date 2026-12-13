@@ -555,6 +555,14 @@ input.title-bar-name {
   color: var(--color-muted);
 }
 
+/* A view of a model: the view's mark beside its Database icon (database-model-pages.md) */
+.notebook-kind > svg + svg {
+  width: 12px;
+  height: 12px;
+  margin-left: -3px;
+  align-self: flex-end;
+}
+
 /* The page tree (docs/specs/page-tree.md): the chevron, or its room, before the kind's icon */
 .notebook-fold {
   display: flex;
@@ -3792,6 +3800,129 @@ button.notebook-fold:hover {
   cursor: pointer;
   background: none;
   border: none;
+}
+
+/* A table's place in its model (docs/specs/database-model-pages.md, items 3 and 11) */
+.dbp-model {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+}
+
+.dbp-model-pages {
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.dbp-model-here {
+  font-weight: 500;
+}
+
+.dbp-model-deletes {
+  display: flex;
+  gap: 16px;
+}
+
+/* The table picker (item 8) and the question before a delete from the model (item 11) */
+.model-picker,
+.model-ask {
+  position: absolute;
+  z-index: 35;
+  top: 12px;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 320px;
+  padding: 12px;
+  background: var(--color-surface, #fff);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  box-shadow: 0 8px 28px rgb(0 0 0 / 16%);
+  transform: translateX(-50%);
+}
+
+.model-picker input[type='search'] {
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 13px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+}
+
+.model-picker ul {
+  max-height: 280px;
+  padding: 0;
+  margin: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.model-picker li label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 5px 6px;
+  font-size: 13px;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.model-picker li.model-picker-active label {
+  background: var(--color-hover, #f4f4f5);
+}
+
+.model-picker-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.model-picker-count {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--color-muted);
+}
+
+.model-picker-empty,
+.model-ask p {
+  margin: 0;
+  font-size: 13px;
+}
+
+.model-picker-buttons {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.model-picker-buttons button {
+  padding: 5px 12px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  background: none;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+}
+
+.model-picker-buttons button.model-primary {
+  color: #fff;
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.model-picker-buttons button.model-danger {
+  color: #fff;
+  background: var(--color-danger);
+  border-color: var(--color-danger);
+}
+
+.model-picker-buttons button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .dbp-type {

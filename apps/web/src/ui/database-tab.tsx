@@ -61,6 +61,8 @@ import {
   ChevronIcon,
   ColumnPairIcon,
   ColumnsFromIcon,
+  AddRelatedIcon,
+  RemoveFromPageIcon,
   DeleteIcon,
   DescendingIcon,
   DetailFullIcon,
@@ -218,6 +220,35 @@ export function DatabaseTabPanel({
       />
     );
   };
+  // On a view of a model (docs/specs/database-model-pages.md, item 11): Delete removes from the
+  // page, Shift+Delete deletes from the model; on a page of a model without views, as before
+  const onView = actions.onView === true;
+  const removeObjects = (label: string): ReactElement =>
+    onView ? (
+      <ButtonGroup
+        label="Delete"
+        kind="segments"
+        buttons={[
+          {
+            label: 'Remove from page (Delete)',
+            icon: <RemoveFromPageIcon />,
+            press: done(() => {
+              editing.deleteSelection();
+            }),
+          },
+          {
+            label: 'Delete from model (Shift+Delete)',
+            icon: <DeleteIcon />,
+            press: done(() => {
+              editing.deleteSelection(true);
+            }),
+          },
+        ]}
+      />
+    ) : (
+      remove(label)
+    );
+  const related = onView ? (actions.relatedCount?.() ?? 0) : 0;
   const remove = (label: string): ReactElement => (
     <ButtonGroup
       label="Delete"
@@ -520,8 +551,24 @@ export function DatabaseTabPanel({
         </Place>
         <Place place="extra">
           {details([key])}
-          <ButtonGroup label="Copy" kind="segments" buttons={[duplicate]} />
-          {remove('Delete table (Delete)')}
+          <ButtonGroup
+            label="Copy"
+            kind="segments"
+            buttons={[
+              duplicate,
+              ...(onView
+                ? [
+                    {
+                      label: `Add related tables (${String(related)})`,
+                      icon: <AddRelatedIcon />,
+                      // None to add: shown disabled
+                      press: related === 0 ? undefined : done(actions.addRelated),
+                    },
+                  ]
+                : []),
+            ]}
+          />
+          {removeObjects('Delete table (Delete)')}
         </Place>
       </aside>
     );
@@ -1209,7 +1256,7 @@ export function DatabaseTabPanel({
         </Place>
         <Place place="extra">
           {details([key], true)}
-          {remove('Delete enum (Delete)')}
+          {removeObjects('Delete enum (Delete)')}
         </Place>
       </aside>
     );
@@ -1290,7 +1337,7 @@ export function DatabaseTabPanel({
         {tables !== undefined && <Place place="look">{swatches(tables)}</Place>}
         <Place place="extra">
           {tables !== undefined && details(tables)}
-          {remove('Delete (Delete)')}
+          {removeObjects('Delete (Delete)')}
         </Place>
       </aside>
     );

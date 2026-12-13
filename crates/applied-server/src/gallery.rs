@@ -34,7 +34,7 @@ const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 ///          a gallery changed
 pub fn fingerprint(diagrams: &Diagrams) -> i64 {
     let drawn = format!(
-        "{:?}{:?}{LAB_NOTE}{READING_NOTE}{DATA_MODEL}",
+        "{:?}{:?}{LAB_NOTE}{READING_NOTE}{DATA_MODEL}{BILLING_VIEW}",
         diagrams.bricks, diagrams.arrows
     );
     let hash = drawn.bytes().fold(FNV_OFFSET, |hash, byte| {
@@ -99,10 +99,32 @@ fn data_model_page(connection: &Connection) -> Result<(), DbError> {
     let mut args: Value = serde_json::from_str(DATA_MODEL)?;
     args["page"] = json!(page);
     edit_database(connection, &args).map_err(|error| error.0)?;
+    billing_view(connection, page)?;
     connection.execute("DELETE FROM agent_step WHERE id > ?1", [before])?;
 
     Ok(())
 }
+
+// The Data model's view Billing (docs/specs/database-model-pages.md, Gallery): a page of the same
+// model holding the tables of an order's payment, placed by the agents' own tools; the relations
+// to products and addresses, not on it, are hinted
+fn billing_view(connection: &Connection, main: i64) -> Result<(), DbError> {
+    let made = crate::agents::tools::create_page_tool(
+        connection,
+        &json!({ "view_of": main, "title": "Billing" }),
+    )
+    .map_err(|error| error.0)?;
+    let mut args: Value = serde_json::from_str(BILLING_VIEW)?;
+    args["page"] = made["page"].clone();
+    edit_database(connection, &args).map_err(|error| error.0)?;
+
+    Ok(())
+}
+
+// The tables Billing places, left to right as their relations read
+const BILLING_VIEW: &str = r#"{"operations": [
+  {"op": "place", "tables": ["customers", "orders", "payments", "order_lines"]}
+]}"#;
 
 // The Data model's tables, enums, group and relations, as `edit_database`'s operations: a shop's
 // database in columns, each table right of the one it refers to, so its relations read left to

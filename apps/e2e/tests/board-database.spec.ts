@@ -15,6 +15,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
 import { pressBoardCorner, query } from '../support/board-view.js';
+import { emptyRegions } from '../support/pages.js';
 
 test.setTimeout(60_000);
 
@@ -38,6 +39,8 @@ async function notebook(): Promise<Listed> {
 // The pages made by a test, deleted: the first page alone left
 async function resetNotebook(): Promise<void> {
   const { pages } = await notebook();
+  // Their tables deleted first: a page deleted keeps them (support/pages.ts)
+  await emptyRegions(pages.map((entry) => entry.region));
 
   for (const entry of pages.filter((candidate) => candidate.region !== 0)) {
     await fetch(`${E2E.apiUrl}/v1/pages/${String(entry.id)}`, { method: 'DELETE' });

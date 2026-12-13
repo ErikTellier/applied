@@ -168,6 +168,7 @@ import {
 } from './database-interaction.js';
 import { viewSize } from '../diagrams/database-layout.js';
 import { DomNameField } from './database-name-field.js';
+import { ModelViews, type ModelCommands } from './model-views.js';
 import {
   createPage,
   createSection,
@@ -431,6 +432,8 @@ export interface BoardEngine {
   detailOf: (keys?: readonly string[]) => Detail | undefined;
   /** A detail level set on tables and enums (undefined: every one of the page), one step. */
   setDetail: (keys: readonly string[] | undefined, level: Detail) => void;
+  /** A Database page's model on several pages (docs/specs/database-model-pages.md). */
+  model: ModelCommands;
   stack: (command: StackCommand) => void;
   stackable: () => Record<StackCommand, boolean>;
   /** Ctrl+G and Ctrl+Shift+G (docs/specs/groups.md). */
@@ -490,6 +493,8 @@ export interface NotebookActions {
   forward: () => void;
   addSection: () => void;
   addPage: (section: number, parent?: number, type?: string) => void;
+  /** A view of a Database page's model, opened with the table picker (database-model-pages.md). */
+  addView: (main: number) => void;
   renameSection: (id: number, name: string) => void;
   recolourSection: (id: number, colour: number) => void;
   deleteSection: (id: number) => void;
@@ -848,6 +853,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     apply: (changes) => {
       try {
         history.apply(changes);
+        modelViews.applied(changes);
         return true;
       } catch {
         // Refused (out of the board's extent): nothing changed
@@ -883,6 +889,16 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     openTitle: (key) => {
       selection.openNew(key);
     },
+    // One model on several pages (docs/specs/database-model-pages.md)
+    modelNames: () => modelViews.names(),
+    modelEnums: () => modelViews.enums(),
+    modelDelete: (texts, fromModel) => modelViews.deleteOf(texts, fromModel),
+    confirm: (message, yes) => {
+      modelViews.confirm(message, yes);
+    },
+    removedFromModel: (keys) => {
+      modelViews.removed(keys);
+    },
   };
   const databaseUi = new DatabaseInteraction(databaseHost, nameField, (decor) => {
     renderer.setDatabaseDecor(decor);
@@ -914,14 +930,36 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   endFocus.current = () => {
     databaseFocus.end();
   };
+  // The model of a Database page shown and its other pages (docs/specs/database-model-pages.md)
+  const modelViews = new ModelViews({
+    page: () => page,
+    seq: () => renderer.description.seq,
+    pending: () => editor.pending,
+    shell,
+    history,
+    ui: () => databaseUi,
+    fieldsOf: (key) => editor.fieldsOf(key),
+    keyOfId: (id) => editor.keyOfId(id),
+    idOf: (key) => editor.idOf(key),
+    selected: () => selection.selected,
+    center: () => ({ x: view.centerX, y: view.centerY }),
+    scale: () => view.scale,
+    toScreen: (x, y) => boardToScreen(view, renderer.viewport, { x, y }),
+    canvas: renderer.canvas,
+    show: (shown, id) => {
+      openPage(shown);
+      showBrickWhenLoaded(id);
+    },
+  });
 
   // The view set, kept within its level, the zoom and the path shown
   const setView = (next: View): void => {
     view = keepInLevel(next, level);
     renderer.setView(view);
     shell.set({ zoom: zoomPercent(view.scale) });
-    // A table's name being written follows its header
+    // A table's name being written follows its header, a model's hints their tables
     databaseUi.follow();
+    modelViews.follow();
   };
 
   // What the page shown holds: the board's bounds for the board's page, else its region's
@@ -1171,6 +1209,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     pageLevel = next.region;
     history.usePage(String(next.id));
     shell.set({ page: next.id });
+    modelViews.poll();
     const last = through?.at ?? lastViews.get(next.region) ?? keptView(next);
     enter(next.region, last ?? openingPage(), through?.left);
 
@@ -1478,6 +1517,23 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         }
       })();
     },
+    addView: (main) => {
+      const from = page.id;
+      notebookPending += 1;
+      void (async () => {
+        try {
+          const made = await createPage({ view_of: main });
+          setNotebook(withPage(notebook, made));
+          openPage(made.id);
+          modelViews.pickerOnRead();
+          recordStep(...pageStep(made, from, true));
+        } catch {
+          notebookSeen = undefined;
+        } finally {
+          notebookPending -= 1;
+        }
+      })();
+    },
     renameSection: (id, name) => {
       const before = notebook.sections.find((section) => section.id === id);
       const trimmed = name.trim();
@@ -1605,27 +1661,60 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return;
       }
 
+      // A main page's views go with it (docs/specs/database-model-pages.md, item 21)
+      const viewsOf = (): NotebookPage[] =>
+        notebook.pages.filter((candidate) => candidate.settings?.['model'] === id);
+      const gone = new Set([id, ...viewsOf().map((view) => view.id)]);
+
+      if (gone.size >= notebook.pages.length) {
+        return;
+      }
+
       const children = notebook.pages
         .filter((candidate) => candidate.parent === id)
         .map((candidate) => candidate.id);
       let deleted: DeletedPage = { ...doomed, children };
       let place = placeOf(notebook, id);
+      let views: { page: DeletedPage; place: number }[] = [];
       const remove = (): void => {
         place = placeOf(notebook, id);
-        leaveFor(undefined, (candidate) => candidate.id !== id);
-        setNotebook(withoutPage(notebook, deleted));
+        const shownViews = viewsOf();
+        views = shownViews.map((view) => ({
+          page: { ...view, children: [] },
+          place: placeOf(notebook, view.id),
+        }));
+        leaveFor(undefined, (candidate) => !gone.has(candidate.id));
+        setNotebook(
+          shownViews.reduce(
+            (without, view) => withoutPage(without, view),
+            withoutPage(notebook, deleted),
+          ),
+        );
         sending(async () => {
-          deleted = await deletePage(id);
+          deleted = await deletePage(id, shownViews.length > 0);
+          // Each view as the API answered it, to be given back whole
+          views = views.map((view) => ({
+            ...view,
+            page: deleted.views?.find((one) => one.id === view.page.id) ?? view.page,
+          }));
         });
       };
       remove();
       recordStep(() => {
-        const restored = restoredPage(notebook, deleted, place);
+        // The main page first, its views under it after
+        let restored = restoredPage(notebook, deleted, place);
+
+        for (const view of views) {
+          restored = restoredPage(restored, view.page, view.place);
+        }
+
         setNotebook(restored);
         const back = deleted;
+        const backViews = views.map((view) => view.page);
         sending(
           inTurn(
             () => createPage(back),
+            ...backViews.map((view) => () => createPage(view)),
             () => writeOrder(orderOf(restored)),
           ),
         );
@@ -1713,6 +1802,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     databaseUi.notify();
     // A focus drawn again from the page as the edit left it
     databaseFocus.refresh();
+    // The model read again once what changed is saved
+    modelViews.poll();
   };
   renderer.onSelection = () => {
     shell.set({ hasSelection: selection.selected.size > 0 });
@@ -1883,11 +1974,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     try {
       // A table copied whose name is taken gets `_2` (docs/specs/database-editor.md, item 10)
-      history.apply(
-        databaseUi.renamedCopies(
-          freshGroups<EditChange & { op: 'create' }>([...copies, ...arrows]),
-        ),
+      const made = databaseUi.renamedCopies(
+        freshGroups<EditChange & { op: 'create' }>([...copies, ...arrows]),
       );
+      history.apply(made);
+      modelViews.applied(made);
     } catch {
       // Out of the board's extent: nothing copied
       return;
@@ -2980,6 +3071,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
       try {
         history.apply(landed);
+        modelViews.applied(landed);
       } catch {
         // Refused: nothing pasted
         return false;
@@ -3233,7 +3325,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           (typed in DATABASE_KEYS ? DATABASE_KEYS[typed] : TOOL_KEYS[typed]) !== undefined ||
           typed === 'g' ||
           typed === 'i' ||
-          typed === 'f',
+          typed === 'f' ||
+          // M, the table picker, on a view of a model
+          (typed === 'm' && modelViews.current !== undefined && modelViews.current.id !== page.id),
       )
     ) {
       return true;
@@ -3267,6 +3361,21 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     if (databaseCommand === 'group') {
       groupTables();
+      return true;
+    }
+
+    // M opens the table picker on a view (docs/specs/database-model-pages.md, item 8)
+    if (
+      page.diagram === 'database' &&
+      !pressed.shift &&
+      !pressed.ctrl &&
+      !pressed.alt &&
+      (letter === 'm' || pressed.code === 'KeyM') &&
+      selection.editing === undefined &&
+      modelViews.current !== undefined &&
+      modelViews.current.id !== page.id
+    ) {
+      shell.set({ picker: true });
       return true;
     }
 
@@ -3437,6 +3546,25 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   const fitAll = (): void => {
     setView(fitLevel());
     moved();
+  };
+
+  // A brick of the page just opened selected and framed once its chunk is read (a model's page
+  // opened on a table, docs/specs/database-model-pages.md), given up after a few seconds
+  const showBrickWhenLoaded = (id: number, tries = 0): void => {
+    const key = editor.keyOfId(id);
+
+    if (editor.fieldsOf(key) !== undefined) {
+      setTool('select');
+      selection.selectOnly([key]);
+      zoomToSelection();
+      return;
+    }
+
+    if (tries < 120) {
+      requestAnimationFrame(() => {
+        showBrickWhenLoaded(id, tries + 1);
+      });
+    }
   };
 
   const zoomToSelection = (): void => {
@@ -3789,6 +3917,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       databaseUi.setDetail(keys, level);
       refreshInspector();
     },
+    model: modelViews.commands(() => {
+      databaseUi.deleteSelection(true);
+    }),
     setProblems: (problems) => {
       if (problems.length === 0) {
         renderer.setMarks(undefined);
@@ -3798,7 +3929,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       // Each brick and arrow with its worst severity
       const marked = { bricks: new Map<number, number>(), arrows: new Map<number, number>() };
 
-      for (const problem of problems) {
+      // A model's problems on its other pages are not this page's (database-model-pages.md)
+      for (const problem of problems.filter((one) => one.page === undefined)) {
         const severity = problem.severity === 'error' ? MARK_ERROR : MARK_WARNING;
 
         for (const [ids, into] of [
@@ -3873,6 +4005,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     focus: focusBoard,
     stop: () => {
       nameField.destroy();
+      modelViews.stop();
       keepPageView();
       window.removeEventListener('popstate', onPop);
       detach();

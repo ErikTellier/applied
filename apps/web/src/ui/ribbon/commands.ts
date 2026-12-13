@@ -79,11 +79,13 @@ import {
   FunctionIcon,
   SequenceIcon,
   TableGroupIcon,
+  AddFromModelIcon,
   ArrangeTablesIcon,
   DetailFullIcon,
   DetailHeaderIcon,
   DetailKeysIcon,
   FocusIcon,
+  ViewPageIcon,
   ProblemsIcon,
 } from '../icons.js';
 
@@ -177,6 +179,9 @@ export type RibbonAction =
   | 'db:detail:keys'
   | 'db:detail:header'
   | 'db:focus'
+  // One model on several pages (docs/specs/database-model-pages.md, items 2 and 8)
+  | 'db:addFromModel'
+  | 'db:newView'
   | 'installUpdate'
   // A note's (docs/specs/notes.md): run by its editor
   | 'note:link'
@@ -198,7 +203,7 @@ export type RibbonAction =
  *   - action:   what it runs
  *   - path:     for a recent project, its file
  *   - needs:    'selection' when it does nothing without one, 'desktop' when only the desktop app
- *               runs it (shown disabled otherwise)
+ *               runs it, 'view' when only on a view of a database model (shown disabled otherwise)
  *   - pages:    the kinds of page it shows on; a whiteboard alone when left out
  */
 export interface RibbonCommand {
@@ -211,7 +216,7 @@ export interface RibbonCommand {
   tool?: Tool;
   action?: RibbonAction;
   path?: string;
-  needs?: 'selection' | 'desktop';
+  needs?: 'selection' | 'desktop' | 'view';
   pages?: readonly RibbonPage[];
 }
 
@@ -464,6 +469,13 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
     FocusIcon,
     { pages: DATABASE },
   ),
+  // A model's views (docs/specs/database-model-pages.md, items 2 and 8): its tables put on a view,
+  // a view made
+  action('Home', 'Model', 'db:addFromModel', 'Add from model (M)', AddFromModelIcon, {
+    needs: 'view',
+    pages: DATABASE,
+  }),
+  action('Home', 'Model', 'db:newView', 'New view', ViewPageIcon, { pages: DATABASE }),
   ...HOME_COLORS.map(({ index, name }) =>
     action('Home', 'Colour', `color:${String(index)}` as RibbonAction, name, swatch(index), {
       needs: 'selection',

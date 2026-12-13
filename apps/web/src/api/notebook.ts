@@ -66,7 +66,13 @@ export interface Notebook {
 }
 
 /** A deleted page as the API answers it: the page, and the subpages it held (moved up). */
-export type DeletedPage = NotebookPage & { children: number[]; cards?: number[]; body?: string };
+export type DeletedPage = NotebookPage & {
+  children: number[];
+  cards?: number[];
+  body?: string;
+  /** A main page's views deleted with it (docs/specs/database-model-pages.md), each whole. */
+  views?: DeletedPage[];
+};
 
 /** A deleted section as the API answers it: the section, with its pages and their cards. */
 export type DeletedSection = NotebookSection & { pages: (NotebookPage & { cards?: number[] })[] };
@@ -142,8 +148,9 @@ export function deleteSection(id: number): Promise<DeletedSection> {
 /**
  * createPage, updatePage, deletePage
  *
- * Args:    a new page's section, title, parent and kind, or a deleted page given back whole; a page's
- *          id and its new title or view
+ * Args:    a new page's section, title, parent and kind, a view of a Database page (`view_of`,
+ *          docs/specs/database-model-pages.md), or a deleted page given back whole; a page's id
+ *          and its new title or view; for a delete, whether a main page's views go with it
  * Returns: the page as the API wrote it; the deleted page with the subpages it held
  */
 export function createPage(
@@ -155,6 +162,7 @@ export function createPage(
         kind?: PageKind;
         diagram?: string;
       }
+    | { view_of: number; title?: string }
     | NotebookPage,
 ): Promise<NotebookPage> {
   return send('POST', '/v1/pages', body);
@@ -167,8 +175,9 @@ export function updatePage(
   return send('PATCH', `/v1/pages/${String(id)}`, body);
 }
 
-export function deletePage(id: number): Promise<DeletedPage> {
-  return send('DELETE', `/v1/pages/${String(id)}`);
+export function deletePage(id: number, withViews = false): Promise<DeletedPage> {
+  // A main page with views is refused (409) unless its views go with it
+  return send('DELETE', `/v1/pages/${String(id)}${withViews ? '?with_views=true' : ''}`);
 }
 
 /** A note's text and the revision it is at. */
@@ -313,6 +322,8 @@ export interface PageProblem {
   message: string;
   bricks: number[];
   arrows: number[];
+  /** The page the problem is on, when it is another page of the model (a view's main page). */
+  page?: number;
 }
 
 /**

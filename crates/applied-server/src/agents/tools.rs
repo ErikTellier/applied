@@ -129,6 +129,11 @@ pub fn create_section_tool(connection: &Connection, args: &Value) -> ToolResult 
 /// Returns: the page made, at the end of its section or after its parent's subpages; the step
 ///          recorded
 pub fn create_page_tool(connection: &Connection, args: &Value) -> ToolResult {
+    // A view of a Database page's model (docs/specs/database-model-pages.md, item 22)
+    if let Some(of) = integer_arg(args, "view_of")? {
+        return create_view_tool(connection, args, of);
+    }
+
     let title = required_text(args, "title")?;
     let kind = text_arg(args, "kind")?.unwrap_or_else(|| "note".into());
 
@@ -187,6 +192,34 @@ pub fn create_page_tool(connection: &Connection, args: &Value) -> ToolResult {
     Ok(json!({
         "page": id, "title": title, "kind": kind, "type": diagram, "section": section,
         "parent": parent,
+    }))
+}
+
+// A view made by an agent: a Database page of the model of `of`, under its main page
+fn create_view_tool(connection: &Connection, args: &Value, of: i64) -> ToolResult {
+    let mut body = json!({ "section": page_of(connection, of)?.section, "view_of": of });
+
+    if let (Some(record), Some(title)) = (body.as_object_mut(), text_arg(args, "title")?) {
+        record.insert("title".into(), json!(title));
+    }
+
+    let made = match create_page(connection, &body)? {
+        Ok(made) => made,
+        Err(refused) => return refuse(refused.message),
+    };
+    let id = made.get("id").and_then(Value::as_i64).unwrap_or(0);
+    let title = made.get("title").and_then(Value::as_str).unwrap_or("");
+    record(
+        connection,
+        "create_page",
+        Some(id),
+        &format!("Made the view “{title}”"),
+        &json!({ "pages": [{ "op": "delete_page", "id": id }] }),
+    )?;
+
+    Ok(json!({
+        "page": id, "title": title, "kind": "diagram", "type": "database",
+        "section": made.get("section"), "parent": made.get("parent"), "view_of": of,
     }))
 }
 

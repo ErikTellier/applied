@@ -80,6 +80,45 @@ pub fn problems_of_page(
     connection: &Connection,
     page: i64,
 ) -> Result<Option<Vec<Problem>>, crate::db::DbError> {
+    Ok(problems_with_pages(connection, page)?
+        .map(|problems| problems.into_iter().map(|(problem, _)| problem).collect()))
+}
+
+/// problems_with_pages
+///
+/// Args:    connection; page: a page's id
+/// Returns: as problems_of_page, each with the page whose ids it names: on a page of a model with
+///          views (docs/specs/database-model-pages.md, item 18), the model's problems, found on
+///          its main page, named by this page's copies when it holds them all, else by the main
+///          page's; and the objects on a view that are not in the model
+pub fn problems_with_pages(
+    connection: &Connection,
+    page: i64,
+) -> Result<Option<Vec<(Problem, i64)>>, crate::db::DbError> {
+    if let Some(model) =
+        crate::models::model_of_page(connection, page)?.filter(crate::models::Model::has_views)
+    {
+        return Ok(Some(crate::models::model_problems(
+            connection, &model, page,
+        )?));
+    }
+
+    Ok(page_problems(connection, page)?.map(|problems| {
+        problems
+            .into_iter()
+            .map(|problem| (problem, page))
+            .collect()
+    }))
+}
+
+/// page_problems
+///
+/// Args:    connection; page: a page's id
+/// Returns: its own problems, its type's rules run on its bricks and arrows alone
+pub fn page_problems(
+    connection: &Connection,
+    page: i64,
+) -> Result<Option<Vec<Problem>>, crate::db::DbError> {
     let Some((diagram, _, region)) = crate::notebook::diagram_of(connection, page)? else {
         return Ok(None);
     };

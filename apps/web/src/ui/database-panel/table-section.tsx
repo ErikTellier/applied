@@ -18,6 +18,7 @@ import { shownColumns } from '../../diagrams/database-layout.js';
 import type { DatabaseActions } from './database-actions.js';
 import { TableRoutineParts } from './table-routine-parts.js';
 import { DetailSegments } from './focus-section.js';
+import { ModelSection } from './model-section.js';
 import { reorderIndex, Select, Swatches, TextField } from './fields.js';
 import { TableIconGrid } from './table-icons.js';
 import { TableParts, type PartOpen } from './table-parts.js';
@@ -359,6 +360,7 @@ export function TableSection({
         }}
       />
       <TableRoutineParts editing={editing} tableKey={tableKey} table={table} />
+      <ModelSection editing={editing} actions={actions} objectKey={tableKey} />
     </div>
   );
 }

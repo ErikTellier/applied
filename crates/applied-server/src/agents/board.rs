@@ -1253,6 +1253,11 @@ pub fn read_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
             "database".into(),
             super::database::database_view(connection, &page)?,
         );
+
+        // Its model's pages, when it has views (docs/specs/database-model-pages.md, item 23)
+        if let Some(model) = super::views::model_view(connection, &page)? {
+            record.insert("model".into(), model);
+        }
     }
 
     if offset + limit < total
