@@ -1076,6 +1076,15 @@ function Shell({
               openPage: (id) => {
                 engine.notebook.openPage(id);
               },
+              // A title kept in the tree: the keyboard back to the board, its tools' letters with
+              // it, as the page's header does
+              renamePage: async (id, title) => {
+                try {
+                  await engine.notebook.renamePage(id, title);
+                } finally {
+                  engine.focus();
+                }
+              },
             }}
             save={note ? noteSave : shell.save}
             project={shell.title}
