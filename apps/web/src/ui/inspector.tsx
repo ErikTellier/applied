@@ -134,7 +134,7 @@ export const COLORS = ['Ink', 'Grey', 'Blue', 'Green', 'Amber', 'Orange', 'Red',
 );
 
 /** The text sizes, in TEXT_SIZES' order: the body's row, then the headings' (docs/specs/free-text.md). */
-const BODY_SIZES = ['S', 'M', 'L', 'XL'];
+export const BODY_SIZES = ['S', 'M', 'L', 'XL'];
 const HEADING_SIZES = [
   { text: 'H3', label: 'Heading 3' },
   { text: 'H2', label: 'Heading 2' },
@@ -143,14 +143,14 @@ const HEADING_SIZES = [
 ];
 
 /** The alignments, by value, and their icons. */
-const ALIGNS = [
+export const ALIGNS = [
   { name: 'Align left', value: ALIGN_LEFT, icon: AlignLeftIcon },
   { name: 'Align center', value: ALIGN_CENTER, icon: AlignCenterIcon },
   { name: 'Align right', value: ALIGN_RIGHT, icon: AlignRightIcon },
 ] as const;
 
 /** The shapes the Shape row turns a brick into, by value, and their icons. */
-const SHAPES = [
+export const SHAPES = [
   { name: 'Rectangle', value: SHAPE_RECTANGLE, icon: RectangleIcon },
   { name: 'Ellipse', value: SHAPE_ELLIPSE, icon: EllipseIcon },
   { name: 'Diamond', value: SHAPE_DIAMOND, icon: DiamondIcon },
@@ -690,7 +690,7 @@ function Choices<T extends number | boolean>({
 }
 
 /** A box's border widths on the line (the Medium width is not there yet: docs/specs/inspector.md). */
-const BORDER_WIDTHS = [
+export const BORDER_WIDTHS = [
   { label: 'None', value: BORDER_NONE },
   { label: 'Thin', value: BORDER_THIN },
   { label: 'Thick', value: BORDER_THICK },
@@ -1002,7 +1002,7 @@ const LINE_BUTTONS: {
 ];
 
 /** The routes, by value: their names and icons (docs/specs/arrow-heads-and-curves.md). */
-const ROUTES = [
+export const ROUTES = [
   { name: 'Elbow', value: ROUTE_ELBOW, icon: ElbowIcon },
   { name: 'Straight', value: ROUTE_STRAIGHT, icon: StraightIcon },
   { name: 'Curved', value: ROUTE_CURVED, icon: CurvedIcon },
@@ -1120,8 +1120,8 @@ function ArrowPlaces({ state, set }: { state: ArrowInspectorState; set: Setter }
 }
 
 /** The strokes' widths and kinds, by value (docs/specs/pencil.md). */
-const STROKE_WIDTH_NAMES = ['Thin', 'Medium', 'Thick'];
-const STROKE_KINDS = [
+export const STROKE_WIDTH_NAMES = ['Thin', 'Medium', 'Thick'];
+export const STROKE_KINDS = [
   { label: 'Pen', value: STROKE_PEN },
   { label: 'Highlighter', value: STROKE_HIGHLIGHTER },
 ];
@@ -1369,7 +1369,7 @@ function useImageInfo(hash: string | undefined): ImageInfo | undefined {
 const pixels = (count: number): string => String(count).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 
 // The Order menu's entries, in the design's order, with their keys
-const ORDER_ENTRIES: { command: StackCommand; label: string; keys: string }[] = [
+export const ORDER_ENTRIES: { command: StackCommand; label: string; keys: string }[] = [
   { command: 'front', label: 'Bring to front', keys: 'Ctrl+Shift+]' },
   { command: 'forward', label: 'Bring forward', keys: 'Ctrl+]' },
   { command: 'backward', label: 'Send backward', keys: 'Ctrl+[' },
@@ -1493,7 +1493,7 @@ function OutlineBody({ outline, set }: { outline: Common<number>; set: Setter })
 }
 
 /** A layout's modes, by value, drawn as what they do (docs/specs/container-layout.md). */
-const LAYOUT_MODES = [
+export const LAYOUT_MODES = [
   { name: 'Free', value: LAYOUT_NONE, icon: LayoutFreeIcon },
   { name: 'Column', value: LAYOUT_COLUMN, icon: LayoutColumnIcon },
   { name: 'Row', value: LAYOUT_ROW, icon: LayoutRowIcon },

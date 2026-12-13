@@ -76,6 +76,26 @@ export interface ShellState {
   /** The table picker open (item 8), and the question asked before a delete from the model. */
   picker?: boolean | undefined;
   modelAsk?: string | undefined;
+  /**
+   * Whether a text is being written on the board (docs/specs/whiteboard-shell.md, item 5): the
+   * selection's bar then offers the text's own settings.
+   */
+  textEditing?: boolean | undefined;
+  /** The context menu open (docs/specs/whiteboard-shell.md, item 6); undefined when closed. */
+  contextMenu?: ContextMenuAt | undefined;
+}
+
+/**
+ * ContextMenuAt
+ *
+ * Usage:  where the context menu opens, in CSS pixels of the window (a right-click's clientX and
+ *         clientY, or under the selection bar's "More"), and what it acts on: the selection, or
+ *         the empty board (Paste, Select all, Zoom to fit).
+ */
+export interface ContextMenuAt {
+  x: number;
+  y: number;
+  on: 'selection' | 'board';
 }
 
 /**

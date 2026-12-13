@@ -204,6 +204,9 @@ import {
 } from './notebook.js';
 import { GroupIds } from './group-ids.js';
 import { grouped, remapped, ungrouped, unitsOf } from './groups.js';
+import type { AlignEdge, DistributeAxis } from './align.js';
+import type { SelectionBoxStore } from './selection-box.js';
+import { selectionTools } from './selection-tools.js';
 
 /** How much − and + zoom, a press. */
 export const ZOOM_STEP = 1.25;
@@ -442,6 +445,18 @@ export interface BoardEngine {
   ungroup: () => void;
   /** Ctrl+Shift+L and the inspector's padlock (docs/specs/lock.md). */
   toggleLock: () => void;
+  /**
+   * The whiteboard shell's selection bar and context menu (docs/specs/whiteboard-shell.md, items
+   * 5 and 6): the selection's box on the screen; the objects selected lined up or spaced, one
+   * step each; Ctrl+A; the context menu opened at a point of the window (on the selection, or
+   * on the board when nothing is selected), or closed (the shell's `contextMenu`).
+   */
+  readonly selectionBox: SelectionBoxStore;
+  align: (edge: AlignEdge) => void;
+  distribute: (axis: DistributeAxis) => void;
+  selectAll: () => void;
+  openContextMenu: (x: number, y: number, on?: 'selection' | 'board') => void;
+  closeContextMenu: () => void;
   removeSelected: () => void;
   undo: () => void;
   redo: () => void;
@@ -571,6 +586,22 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   let savedTitle = board.title;
   let renaming = false;
   const inspector = new InspectorStore();
+  // The selection's bar and context menu (docs/specs/whiteboard-shell.md, items 5 and 6)
+  const tools = selectionTools({
+    selection,
+    fieldsOf: (key) => editor.fieldsOf(key),
+    arrowRoute: (key) => editor.arrowRoute(key),
+    groupsOf: (key) => editor.groupsOf(key),
+    apply: (changes) => {
+      history.apply(changes);
+    },
+    shell,
+    view: () => view,
+    viewport: () => renderer.viewport,
+    level: () => level,
+    input: (point) => input(point, false),
+    canvas: renderer.canvas,
+  });
   // The group ids this page hands out, a block reserved ahead (docs/specs/groups.md)
   const groupIds = new GroupIds(reserveGroups);
   void groupIds.ready().catch(() => undefined);
@@ -961,6 +992,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     view = keepInLevel(next, level);
     renderer.setView(view);
     shell.set({ zoom: zoomPercent(view.scale) });
+    tools.place();
     // A table's name being written follows its header, a model's hints their tables
     databaseUi.follow();
     modelViews.follow();
@@ -1795,6 +1827,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // What the shell shows, read again from the description, the editor and the poll
   renderer.onShell = () => {
+    tools.refresh();
     const description = renderer.description;
 
     if (!renaming && description.titleRev !== titleRev) {
@@ -1828,6 +1861,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
   renderer.onSelection = () => {
     shell.set({ hasSelection: selection.selected.size > 0 });
+    tools.refresh();
     refreshInspector();
     databaseUi.notify();
   };
@@ -1873,6 +1907,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     selection.connectable = tool === 'select';
     selection.leave();
     shell.set({ tool });
+    tools.refresh();
     renderer.canvas.style.cursor = cursorOf(tool, selection.cursor);
     refreshInspector();
   };
@@ -3406,6 +3441,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return true;
       }
 
+      // Ctrl+A: every object of the level shown (docs/specs/whiteboard-shell.md, item 6)
+      if ((letter === 'a' || pressed.code === 'KeyA') && !pressed.shift && tool === 'select') {
+        tools.selectAll();
+        return true;
+      }
+
       // Ctrl+] and Ctrl+[: forward and backward; with Shift, to the front and to the back
       // (docs/specs/stacking-order.md). By the key's code too: Shift makes them { and } on a
       // US keyboard
@@ -3995,6 +4036,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     group,
     ungroup,
     toggleLock,
+    selectionBox: tools.box,
+    align: tools.align,
+    distribute: tools.distribute,
+    selectAll: tools.selectAll,
+    openContextMenu: tools.openMenu,
+    closeContextMenu: tools.closeMenu,
     removeSelected: () => {
       if (page.diagram === 'database') {
         databaseUi.deleteSelection();
@@ -4035,6 +4082,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       keepPageView();
       window.removeEventListener('popstate', onPop);
       detach();
+      tools.detach();
       renderer.destroy();
     },
   };
