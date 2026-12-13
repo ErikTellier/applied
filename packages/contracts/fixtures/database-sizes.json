@@ -48,6 +48,12 @@
       "width": 280,
       "height": 200,
       "contentWidth": 237.09
+    },
+    {
+      "text": "{\"v\":1,\"name\":\"events\",\"icon\":null,\"note\":null,\"next\":8,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":2,\"name\":\"created_at\",\"type\":\"timestamptz\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":3,\"name\":\"owner_id\",\"type\":\"uuid\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}],\"indexes\":[{\"id\":6,\"name\":null,\"unique\":false,\"method\":null,\"parts\":[{\"column\":2,\"expr\":null,\"desc\":true}],\"where\":null,\"note\":null}],\"checks\":[{\"id\":7,\"name\":\"owner_set\",\"expr\":\"owner_id IS NOT NULL\",\"note\":null}],\"triggers\":[{\"id\":4,\"name\":\"events_touch\",\"timing\":\"before\",\"events\":[\"insert\",\"update\"],\"of\":[3],\"level\":\"row\",\"function\":\"touch\",\"when\":\"OLD.* IS DISTINCT FROM NEW.*\",\"note\":null}],\"partition\":{\"method\":\"range\",\"key\":[2],\"expression\":null,\"parts\":[{\"name\":\"events_2026_01\",\"default\":false,\"bounds\":[\"'2026-01-01'\",\"'2026-02-01'\"]},{\"name\":\"events_rest\",\"default\":true,\"bounds\":[]}]},\"rls\":\"forced\",\"policies\":[{\"id\":5,\"name\":\"owner_reads\",\"command\":\"select\",\"restrictive\":false,\"roles\":[\"app_user\"],\"using\":\"owner_id = current_user_id()\",\"check\":null,\"note\":null}],\"schema\":\"audit\"}",
+      "width": 280,
+      "height": 239,
+      "contentWidth": 247.83
     }
   ],
   "enums": [
