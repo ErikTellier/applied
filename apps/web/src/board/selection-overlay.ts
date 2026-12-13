@@ -60,6 +60,8 @@ import {
   type PageArrow,
 } from './arrows.js';
 import { keyOf } from './live-layer.js';
+import type { RowHandles } from './relation-links.js';
+import { BLOCK_BORDER, BODY_PADDING_X, ROW_HEIGHT, rowTop } from '../diagrams/database-layout.js';
 import { boardToScreen, type View, type Viewport } from './camera.js';
 import { SQUARES_MIN_SCALE } from './levels.js';
 import { ROLE_RELATION } from '../diagrams/database.js';
@@ -185,6 +187,11 @@ const MARK_ARROW: Rgba[] = [
 // drawn over the row as the ink faint enough to give that colour; its corners, in board units
 const ROW_BAND: Rgba = { color: 0x18181b, alpha: 0.048 };
 const ROW_BAND_RADIUS = 6;
+// A row's relation handle (docs/specs/database-editor.md, item 17): a disc on the card's edge, in
+// CSS pixels, white ringed with the accent, filled with it under the pointer
+const ROW_HANDLE_PX = 9;
+const ROW_HANDLE_FILL: Rgba = { color: 0xffffff, alpha: 1 };
+const ROW_HANDLE_SIDES = [SIDE_W, SIDE_E] as const;
 
 // An anchor's disc, and an arrow's end's, in CSS pixels
 const ANCHOR_PX = 8;
@@ -224,6 +231,8 @@ export class SelectionOverlay {
     style: { fontFamily: 'Inter', fontSize: LABEL_FONT_PX, fill: SELECTED.color },
   });
   private drawn = '';
+  /** On a Database page, the handles of the row hovered (relation-links.ts), drawn when set. */
+  rowHandles: RowHandles | undefined;
 
   /**
    * constructor
@@ -315,6 +324,7 @@ export class SelectionOverlay {
         ? [target.brick.key, target.anchor.side, target.anchor.at, target.ending].join(',')
         : '',
       ghost ? [ghost.x, ghost.y].join(',') : '',
+      this.rowHandles?.version ?? 0,
       selection.version,
       this.problemsVersion,
       bricks.edits,
@@ -644,6 +654,11 @@ export class SelectionOverlay {
       }
     }
 
+    // The relation handles of the row hovered on a Database page
+    if (detailed && !selection.busy) {
+      this.drawRowHandles(view, viewport);
+    }
+
     // The A and L tools: the brick's side middles, the anchor under the pointer, the halo of the
     // brick an end being drawn snaps to
     if (target && detailed) {
@@ -784,11 +799,19 @@ export class SelectionOverlay {
 
     const ratio = this.ratio;
     const marks = this.marks;
-    const band = (brick: string | null): void => {
-      const fields = brick === null ? undefined : bricks.fieldsOf(brick);
+    // The band of an end's row: across the table's body, at the end's `at` (its row's middle)
+    const band = (end: PageArrow['start']): void => {
+      const fields = end.brick === null ? undefined : bricks.fieldsOf(end.brick);
 
       if (fields) {
-        const rect = screenRect(fields);
+        const inset = BLOCK_BORDER + BODY_PADDING_X;
+        const rect = screenRect({
+          ...fields,
+          x: fields.x + inset,
+          y: fields.y + end.at * fields.height - ROW_HEIGHT / 2,
+          width: fields.width - inset * 2,
+          height: ROW_HEIGHT,
+        });
         marks.rounded(
           exactBox(rect, ratio),
           ROW_BAND_RADIUS * view.scale * ratio,
@@ -802,8 +825,8 @@ export class SelectionOverlay {
       const arrow = isArrowKey(key) ? bricks.arrowRoute?.(key) : undefined;
 
       if (arrow?.fields.role === ROLE_RELATION) {
-        band(arrow.fields.start.brick);
-        band(arrow.fields.end.brick);
+        band(arrow.fields.start);
+        band(arrow.fields.end);
       }
     };
 
@@ -813,6 +836,39 @@ export class SelectionOverlay {
 
     for (const key of selection.selected) {
       light(key);
+    }
+  }
+
+  // The handles of the row hovered: a disc on each side of the card at the row's middle, the one
+  // under the pointer filled
+  private drawRowHandles(view: View, viewport: Viewport): void {
+    const handles = this.rowHandles;
+
+    if (!handles || handles.index < 0) {
+      return;
+    }
+
+    const ratio = this.ratio;
+    const half = ROW_HANDLE_PX / 2;
+    const y = handles.y + rowTop(handles.index) + ROW_HEIGHT / 2;
+
+    for (const side of ROW_HANDLE_SIDES) {
+      const at = boardToScreen(view, viewport, {
+        x: side === SIDE_E ? handles.x + handles.width : handles.x,
+        y,
+      });
+      this.shapes.rounded(
+        {
+          x0: (at.x - half) * ratio,
+          y0: (at.y - half) * ratio,
+          x1: (at.x + half) * ratio,
+          y1: (at.y + half) * ratio,
+        },
+        half * ratio,
+        lineWidth(1.5, ratio),
+        SELECTED,
+        side === handles.side ? SELECTED : ROW_HANDLE_FILL,
+      );
     }
   }
 

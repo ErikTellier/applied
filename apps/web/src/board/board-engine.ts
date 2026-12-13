@@ -162,7 +162,10 @@ import {
   relationEnds,
   rowWidth,
 } from '../diagrams/database-edits.js';
-import { parseColumn, type ColumnFlag } from '../diagrams/columns.js';
+import type { ColumnFlag } from '../diagrams/columns.js';
+import { relationNullable } from '../diagrams/database-relations.js';
+import { writeTable } from '../diagrams/database-model.js';
+import { RelationLinks } from './relation-links.js';
 import {
   ENUM_WIDTH,
   freeName,
@@ -779,64 +782,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   let notebook = shell.get().notebook;
   let page = pageAsked(notebook);
   let pageLevel = page.region;
-  // Whether a row's column may be null, read from its line: a Database page's relations dash
-  // their pill when their foreign key may be (docs/specs/database-tables.md, item 9). Kept by
-  // text, the relations of a table moved asking at every frame
-  const nullByText = new Map<string, boolean>();
-  const nullableRow = (brick: number | string): boolean => {
-    const fields = editor.fieldsOf(typeof brick === 'number' ? keyOf(brick) : brick);
-
-    if (fields?.role !== ROLE_COLUMN) {
-      return false;
-    }
-
-    let nullable = nullByText.get(fields.text);
-
-    if (nullable === undefined) {
-      if (nullByText.size > 4_096) {
-        nullByText.clear();
-      }
-
-      nullable = parseColumn(fields.text).null;
-      nullByText.set(fields.text, nullable);
-    }
-
-    return nullable;
+  // Relations (docs/specs/database-editor.md, item 3): whether a table's column may be null,
+  // its relations' pills dashed at the key then; the definition read once per text
+  const databaseRows = {
+    nullable: (brick: number | string, column: number): boolean =>
+      relationNullable(editor.fieldsOf(typeof brick === 'number' ? keyOf(brick) : brick), column),
   };
-  // A row's table frame, the card its relations leave from: kept by row, found again (a costly
-  // search of the layouts) only when the row is no longer inside the frame kept
-  const tableByRow = new Map<string, string>();
-  const cardOfRow = (brick: number | string): BrickFields | undefined => {
-    const key = typeof brick === 'number' ? keyOf(brick) : brick;
-    const row = editor.fieldsOf(key);
-
-    if (row?.role !== ROLE_COLUMN) {
-      return undefined;
-    }
-
-    const kept = tableByRow.get(key);
-    let card = kept === undefined ? undefined : editor.fieldsOf(kept);
-
-    if (
-      !card ||
-      row.x < card.x ||
-      row.y < card.y ||
-      row.x + row.width > card.x + card.width ||
-      row.y + row.height > card.y + card.height
-    ) {
-      const table = tableOf(key);
-      card = table === undefined ? undefined : editor.fieldsOf(table);
-
-      if (table === undefined) {
-        tableByRow.delete(key);
-      } else {
-        tableByRow.set(key, table);
-      }
-    }
-
-    return card;
-  };
-  const databaseRows = { nullable: nullableRow, card: cardOfRow };
   // The arrows told whether the page shown is a Database page: its relations drawn as such
   const followPage = (): void => {
     editor.arrows.setDatabase(page.diagram === 'database' ? databaseRows : undefined);
@@ -1699,6 +1650,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     creation.cancel();
     arrowCreation.cancel();
+    relationLinks.cancel();
     pencil.cancel();
     arrowCreation.endHead =
       tool === 'line' ? HEAD_NONE : tool === 'relation' ? HEAD_ONE : HEAD_ARROW;
@@ -2444,6 +2396,42 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     setTool('select');
     selection.selectOnly([ref]);
   };
+
+  // Relations (docs/specs/database-editor.md, item 17): made by dragging from a row's handles,
+  // or with the Relation tool by two clicks; the handles drawn by the overlay
+  const relationLinks = new RelationLinks(
+    {
+      database: () => editor.arrows.database,
+      brickAt: (x, y) => renderer.bricksNear(x, y, 0, undefined)?.key,
+      fieldsOf: (key) => editor.fieldsOf(key),
+      apply: (changes) => {
+        try {
+          history.apply(changes);
+          return true;
+        } catch {
+          // Out of the board's extent: nothing made
+          return false;
+        }
+      },
+      tableEdit: (key, table) => ({
+        op: 'update',
+        id: editId(key),
+        fields: { text: writeTable(table) },
+      }),
+      nextRef,
+      made: (key) => {
+        setTool('select');
+        selection.selectOnly([key]);
+      },
+      onChange: () => {
+        // The arrow tool's own call for a frame
+        arrowCreation.onChange();
+      },
+    },
+    editor.arrows,
+    arrowCreation,
+  );
+  renderer.rowHandles = relationLinks.handles;
 
   // A quick connect (docs/specs/quick-connect.md): the copy of a brick at a place and the arrow
   // to it created in one batch, the copy selected alone and its text opened, all one step with
@@ -3373,6 +3361,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   const key = (pressed: KeyInput): boolean => {
+    // A relation being drawn dropped
+    if (pressed.key === 'Escape' && relationLinks.busy) {
+      relationLinks.cancel();
+      return true;
+    }
+
     const tool = shell.get().tool;
     const letter = pressed.key.toLowerCase();
 
@@ -3666,6 +3660,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     zoom: zoomed,
     leftPans: () => shell.get().tool === 'hand',
     press: (point, shift, ink) => {
+      // A relation drawn from a row's handle, or with the Relation tool
+      if (relationLinks.press(input(point, shift), shell.get().tool)) {
+        return;
+      }
+
       // The Eraser: the strokes a drag passes over deleted, the drag one step
       // (docs/specs/ribbon-unified.md, item 17)
       if (shell.get().tool === 'eraser') {
@@ -3695,6 +3694,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     move: (point, shift, alt, trail) => {
       pointer = { point, shift };
 
+      if (relationLinks.move(input(point, shift), shell.get().tool)) {
+        return;
+      }
+
       if (shell.get().tool === 'eraser') {
         if (erasing) {
           eraseAlong(erasing, point, shift);
@@ -3719,6 +3722,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     release: (point, shift) => {
+      if (relationLinks.release(input(point, shift))) {
+        return;
+      }
+
       if (erasing) {
         erasing = undefined;
         history.end();
@@ -3751,13 +3758,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     leave: () => {
       pointer = undefined;
       selection.leave();
+      relationLinks.leave();
 
       if (!arrowCreation.busy) {
         arrowCreation.cancel();
       }
     },
     key,
-    cursor: () => cursorOf(shell.get().tool, selection.cursor),
+    cursor: () => relationLinks.cursor ?? cursorOf(shell.get().tool, selection.cursor),
     copy,
     cut,
     paste,

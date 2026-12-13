@@ -37,6 +37,7 @@ import {
 } from '@applied/contracts/arrow';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { ROLE_RELATION } from '../diagrams/database.js';
+import { facingSides, relationOfText } from '../diagrams/database-relations.js';
 import {
   HEAD_BACK,
   HEAD_REACH,
@@ -221,22 +222,16 @@ export const headReach = (head: number, width: number): number =>
 /**
  * DatabaseRows
  *
- * Usage:  how the arrows read a Database page's rows, by a row's id or its reference
- * (docs/specs/database-tables.md, items 9 and 10).
+ * Usage:  how the arrows read a Database page's tables (docs/specs/database-editor.md, item 3).
  * Fields:
- *   - nullable: whether its column may be null (it does not say `not null` and is not a key)
- *   - card:     its table's frame, whose edges a relation leaves from (the rows lie inside the
- *               table's padding); undefined for a brick that is not a table's row
+ *   - nullable: whether a table's column may be null (not `notNull`, not a key), by the table
+ *               brick's id or reference and the column's id: its relations' optional pills
  */
 export interface DatabaseRows {
-  nullable: (brick: number | string) => boolean;
-  card: (brick: number | string) => BrickBox | undefined;
+  nullable: (brick: number | string, column: number) => boolean;
 }
 
-/** How far apart two rows' tables must be for their relation to join their facing sides; closer,
- * both ends leave on the side where the tables' edges line up best (workbench's
- * `ELBOW_MIN_GAP`), in board units. */
-export const FACING_GAP = 40;
+export { FACING_GAP } from '../diagrams/database-relations.js';
 
 /**
  * BrickBox
@@ -2056,10 +2051,10 @@ export class ArrowStore {
     const route = this.styles[slot * STYLE_BYTES + ROUTE] ?? ROUTE_ELBOW;
     const relation = this.isRelation(slot);
 
+    // A relation's ends on the facing sides of their tables, each at its column's row (its
+    // saved `at`, kept on its column by the editor, database-relations.ts)
     if (relation) {
-      this.onCard(slot, 0, startEnd);
-      this.onCard(slot, 1, endEnd);
-      faceRows(startEnd, endEnd);
+      faceRows(startEnd, endEnd, this.ats[slot * 2] ?? 0.5, this.ats[slot * 2 + 1] ?? 0.5);
     }
 
     routeWindow(windowScratch, startEnd, endEnd, bends, bendCount);
@@ -2141,21 +2136,8 @@ export class ArrowStore {
     return this.rows !== undefined && this.roles[slot] === ROLE_RELATION;
   }
 
-  // A relation's end on its row widened across to its table's card: it leaves from the card's
-  // edge, not from the row inside the table's padding
-  private onCard(slot: number, end: number, out: RouteEnd): void {
-    const id = this.bricks[slot * 2 + end] ?? NaN;
-    const brick = Number.isNaN(id) ? this.refBricks.get(slot * 2 + end) : id;
-    const card = brick === undefined || out.width <= 0 ? undefined : this.rows?.card(brick);
-
-    if (card) {
-      out.left = card.x;
-      out.width = card.width;
-    }
-  }
-
-  // Whether a relation is optional: its foreign key's row (the end that says many, else the
-  // start, as a relation is drawn from its foreign key) may be null
+  // Whether a relation is optional: its foreign key's column (at the end that says many, else
+  // the start, as a relation is drawn from its foreign key) may be null
   private isOptional(slot: number): boolean {
     const rows = this.rows;
 
@@ -2169,7 +2151,9 @@ export class ArrowStore {
     const id = this.bricks[slot * 2 + end] ?? NaN;
     const brick = Number.isNaN(id) ? this.refBricks.get(slot * 2 + end) : id;
 
-    return brick !== undefined && rows.nullable(brick);
+    const relation = relationOfText(this.texts.get(slot) ?? '');
+
+    return brick !== undefined && rows.nullable(brick, end === 1 ? relation.to : relation.from);
   }
 
   // An end's brick as the obstacles' query skips it: its id, its reference, NaN for a free end
@@ -2184,7 +2168,8 @@ export class ArrowStore {
     const count = this.counts[slot] ?? 0;
     const measure = this.measure;
 
-    if (text === undefined || measure === undefined || count < 2) {
+    // A relation's text is its definition, never drawn (docs/specs/database-editor.md)
+    if (text === undefined || measure === undefined || count < 2 || this.isRelation(slot)) {
       this.dropLabel(slot);
       return;
     }
@@ -2946,37 +2931,21 @@ export function sameArrow(a: PageArrow | null, b: PageArrow | null): boolean {
 /**
  * faceRows
  *
- * Args:    start, end: a relation's ends, each on its row, written in place
- * Purpose: the ends moved to the sides of their rows that face each other, at their middles
- * (docs/specs/database-tables.md, items 9 and 10): right to left when the start's row is left of
- * the other's by FACING_GAP at least, left to right when right of it; otherwise both on the side
- * where their edges line up best, the route going round. So an end changes side as its table
- * moves past the other, whatever side was saved. A free end, or one on an arrow, is left alone.
+ * Args:    start, end: a relation's ends, each on its table, written in place; startAt, endAt:
+ *          their places along their sides (their columns' rows' middles)
+ * Purpose: the ends moved to the sides of their tables that face each other (facingSides,
+ * docs/specs/database-tables.md, items 9 and 10), each kept at its row. So an end changes side
+ * as its table moves past the other, whatever side was saved, even while a drag carries the
+ * table and nothing is saved yet. A free end, or one on an arrow, is left alone.
  */
-export function faceRows(start: RouteEnd, end: RouteEnd): void {
+export function faceRows(start: RouteEnd, end: RouteEnd, startAt = 0.5, endAt = 0.5): void {
   if (start.side === FREE_END || end.side === FREE_END || start.width <= 0 || end.width <= 0) {
     return;
   }
 
-  let from: number;
-  let to: number;
-
-  if (start.left + start.width + FACING_GAP <= end.left) {
-    from = SIDE_E;
-    to = SIDE_W;
-  } else if (end.left + end.width + FACING_GAP <= start.left) {
-    from = SIDE_W;
-    to = SIDE_E;
-  } else {
-    from =
-      Math.abs(start.left - end.left) < Math.abs(start.left + start.width - end.left - end.width)
-        ? SIDE_W
-        : SIDE_E;
-    to = from;
-  }
-
-  anchorEnd(start, start.left, start.top, start.width, start.height, from, 0.5);
-  anchorEnd(end, end.left, end.top, end.width, end.height, to, 0.5);
+  const sides = facingSides(start.left, start.width, end.left, end.width);
+  anchorEnd(start, start.left, start.top, start.width, start.height, sides >> 2, startAt);
+  anchorEnd(end, end.left, end.top, end.width, end.height, sides & 3, endAt);
 }
 
 // The instance being written in `scratch`, and the arrow's place and look it takes: its chunk's

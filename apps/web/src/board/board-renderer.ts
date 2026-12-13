@@ -98,6 +98,7 @@ import {
   type Place as QuickPlace,
 } from './quick-connect.js';
 import { SelectionOverlay, type ProblemMarks } from './selection-overlay.js';
+import type { RowHandles } from './relation-links.js';
 import { History } from './history.js';
 import { HtmlTexts, type TextsMode } from './html-texts.js';
 import { TextEditor } from './text-editor.js';
@@ -275,6 +276,12 @@ export class BoardRenderer {
   /** The copy a quick connect's drag would drop on the empty board, drawn as it will be
    * (docs/specs/quick-connect.md, Key functionality 4). */
   connectDrop: BrickFields | undefined;
+
+  /** The relation handles of the row hovered on a Database page (relation-links.ts), drawn by
+   * the overlay. */
+  set rowHandles(handles: RowHandles | undefined) {
+    this.overlay.rowHandles = handles;
+  }
   // The ghost of the copy a click on the handle under the pointer makes, and what it was found
   // for (the brick, its side, the bricks' edits): found again only when one of them changes
   private connectGhost: BrickFields | undefined;
@@ -828,7 +835,8 @@ export class BoardRenderer {
 
   // The brick under a board point, or the one nearest within `reach` (the A and L tools); never a
   // stroke, which arrows do not anchor to (docs/specs/pencil.md)
-  private readonly bricksNear: BricksNear = (x, y, reach, except) => {
+  /** The brick under a board point, or the nearest within reach (the arrows' tools'). */
+  readonly bricksNear: BricksNear = (x, y, reach, except) => {
     const top = brickAt(this.live, x, y);
 
     if (top && top.key !== except && top.shape !== SHAPE_STROKE) {

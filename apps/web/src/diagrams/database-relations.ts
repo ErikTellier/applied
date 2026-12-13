@@ -1,0 +1,562 @@
+// A Database page's relations as objects (docs/specs/database-editor.md, items 3, 9 and 17, and
+// "A relation"): a relation is an arrow of the role `relation` whose two ends are anchored to two
+// table bricks, its text a RelationDef naming the column at each end. This file holds the pure
+// logic every part shares: where an end sits on its table (the facing side, and `at` at the
+// middle of its column's row), the row handles a relation is dragged from, the relation made
+// between two columns (the foreign key typed as the key when it has no type yet), the relations
+// of a table or of some of its columns (for deleting them), and the follow-up changes that keep
+// every relation's ends on their columns whenever a table moves or its definition changes, made
+// in the same change so undo takes both (followRelations, called by the editor's expand()).
+import { HEAD_ONE, HEAD_ONE_OR_MANY, SIDE_E, SIDE_W } from '@applied/contracts/arrow';
+import type { BrickFields } from '@applied/contracts/change';
+import type { EditChange } from '../board/board-editor.js';
+import type { PageArrow } from '../board/arrows.js';
+import { ROLE_RELATION, ROLE_TABLE } from './database.js';
+import { BLOCK_BORDER, ROW_HEIGHT, rowAt, rowTop } from './database-layout.js';
+import {
+  readRelation,
+  readTable,
+  updateColumn,
+  writeRelation,
+  type RelationDef,
+  type TableDef,
+} from './database-model.js';
+
+/** The strip along each side of a row where a drag starts a relation (workbench's HANDLE_ZONE),
+ * in board units. */
+export const HANDLE_ZONE = 10;
+
+/** How far apart two tables must be for their relation to join their facing sides; closer,
+ * both ends leave on the side where the tables' edges line up best (workbench's
+ * `ELBOW_MIN_GAP`), in board units. */
+export const FACING_GAP = 40;
+
+// The definitions read, by text: a definition is parsed once per text, never per frame. Kept
+// small; cleared whole when full (a page rarely holds more tables than this)
+const CACHE_SIZE = 2_048;
+const tables = new Map<string, TableDef | null>();
+const relations = new Map<string, RelationDef>();
+
+/**
+ * tableOfText
+ *
+ * Args:    text: a table brick's text
+ * Returns: its definition, read once per text and kept; undefined when it is not one. The
+ *          definition returned is shared: never changed in place
+ */
+export function tableOfText(text: string): TableDef | undefined {
+  let table = tables.get(text);
+
+  if (table === undefined) {
+    if (tables.size >= CACHE_SIZE) {
+      tables.clear();
+    }
+
+    table = readTable(text) ?? null;
+    tables.set(text, table);
+  }
+
+  return table ?? undefined;
+}
+
+/**
+ * relationOfText
+ *
+ * Args:    text: a relation arrow's text
+ * Returns: its definition, read once per text and kept (shared: never changed in place)
+ */
+export function relationOfText(text: string): RelationDef {
+  let relation = relations.get(text);
+
+  if (relation === undefined) {
+    if (relations.size >= CACHE_SIZE) {
+      relations.clear();
+    }
+
+    relation = readRelation(text);
+    relations.set(text, relation);
+  }
+
+  return relation;
+}
+
+/**
+ * relationNullable
+ *
+ * Args:    brick: a table brick's fields (undefined for none); column: a column's id
+ * Returns: whether that column may be null (neither not null nor a key): a relation from it is
+ *          optional, its pill at the key dashed (docs/specs/database-tables.md, item 9)
+ */
+export function relationNullable(brick: BrickFields | undefined, column: number): boolean {
+  const table = brick?.role === ROLE_TABLE ? tableOfText(brick.text) : undefined;
+  const found = table?.columns.find((item) => item.id === column);
+  return found !== undefined && !found.notNull && !found.pk;
+}
+
+/** A table's rectangle on the board. */
+export interface TableBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * columnAt
+ *
+ * Args:    table: a definition; column: a column's id; height: its brick's height
+ * Returns: the `at` of an end on that column: its row's middle over the brick's height, from 0
+ *          at the top to 1 at the bottom; the middle (0.5) for a column the table does not have
+ */
+export function columnAt(table: TableDef, column: number, height: number): number {
+  const index = table.columns.findIndex((item) => item.id === column);
+
+  if (index < 0 || height <= 0) {
+    return 0.5;
+  }
+
+  return (rowTop(index) + ROW_HEIGHT / 2) / height;
+}
+
+/**
+ * columnOfAt
+ *
+ * Args:    table: a definition; at: an end's place along its side, 0 to 1; height: the brick's
+ * Returns: the id of the column whose row holds that place, undefined in the header, the padding
+ *          or a gap
+ */
+export function columnOfAt(table: TableDef, at: number, height: number): number | undefined {
+  const index = rowAt(at * height, table.columns.length);
+  return index < 0 ? undefined : table.columns[index]?.id;
+}
+
+/**
+ * keyColumnOf
+ *
+ * Args:    table: a definition
+ * Returns: the column a relation dropped on the table anywhere but on a row goes to: its first
+ *          primary key's id, else its first column's; undefined with no column
+ */
+export function keyColumnOf(table: TableDef): number | undefined {
+  return (table.columns.find((column) => column.pk) ?? table.columns[0])?.id;
+}
+
+/**
+ * facingSides
+ *
+ * Args:    start, end: the left and width of a relation's two tables
+ * Returns: the sides its ends leave from (docs/specs/database-tables.md, items 9 and 10): east
+ *          then west when the start's table is left of the other's by FACING_GAP at least, west
+ *          then east when right of it; otherwise both on the side where their edges line up best,
+ *          the route going round. One number: the start's side times 4 plus the end's, so no
+ *          object is made where the arrows route every frame
+ */
+export function facingSides(
+  startLeft: number,
+  startWidth: number,
+  endLeft: number,
+  endWidth: number,
+): number {
+  if (startLeft + startWidth + FACING_GAP <= endLeft) {
+    return SIDE_E * 4 + SIDE_W;
+  }
+
+  if (endLeft + endWidth + FACING_GAP <= startLeft) {
+    return SIDE_W * 4 + SIDE_E;
+  }
+
+  const side =
+    Math.abs(startLeft - endLeft) < Math.abs(startLeft + startWidth - endLeft - endWidth)
+      ? SIDE_W
+      : SIDE_E;
+  return side * 4 + side;
+}
+
+/** An end of a relation set on its table: its side, `at`, and its place on the board. */
+export interface PlacedEnd {
+  side: number;
+  at: number;
+  x: number;
+  y: number;
+}
+
+/**
+ * placedEnds
+ *
+ * Args:    start, end: the two tables' rectangles and definitions; relation: the columns joined
+ * Returns: each end on the side of its table facing the other, at its column's row's middle
+ */
+export function placedEnds(
+  start: TableBox,
+  startTable: TableDef,
+  end: TableBox,
+  endTable: TableDef,
+  relation: Pick<RelationDef, 'from' | 'to'>,
+): { start: PlacedEnd; end: PlacedEnd } {
+  const sides = facingSides(start.x, start.width, end.x, end.width);
+  const place = (box: TableBox, table: TableDef, column: number, side: number): PlacedEnd => {
+    const at = columnAt(table, column, box.height);
+    return { side, at, x: side === SIDE_E ? box.x + box.width : box.x, y: box.y + at * box.height };
+  };
+
+  return {
+    start: place(start, startTable, relation.from, Math.floor(sides / 4)),
+    end: place(end, endTable, relation.to, sides % 4),
+  };
+}
+
+/** A row's handle under a point: the row's index and column, and the side it is on. */
+export interface RowHandle {
+  index: number;
+  column: number;
+  side: number;
+}
+
+/**
+ * rowUnder
+ *
+ * Args:    box: a table's rectangle; table: its definition; x, y: a board point
+ * Returns: the row under the point (its index and column id), undefined outside the table or off
+ *          its rows
+ */
+export function rowUnder(
+  box: TableBox,
+  table: TableDef,
+  x: number,
+  y: number,
+): { index: number; column: number } | undefined {
+  if (x < box.x || x > box.x + box.width || y < box.y || y > box.y + box.height) {
+    return undefined;
+  }
+
+  const index = rowAt(y - box.y, table.columns.length);
+  const column = index < 0 ? undefined : table.columns[index]?.id;
+  return column === undefined ? undefined : { index, column };
+}
+
+/**
+ * handleAt
+ *
+ * Args:    box: a table's rectangle; table: its definition; x, y: a board point
+ * Returns: the handle under the point: on a row, within HANDLE_ZONE of the table's left or right
+ *          edge (inside the card, as workbench's); undefined elsewhere
+ */
+export function handleAt(
+  box: TableBox,
+  table: TableDef,
+  x: number,
+  y: number,
+): RowHandle | undefined {
+  const row = rowUnder(box, table, x, y);
+
+  if (!row) {
+    return undefined;
+  }
+
+  if (x <= box.x + HANDLE_ZONE) {
+    return { ...row, side: SIDE_W };
+  }
+
+  if (x >= box.x + box.width - HANDLE_ZONE) {
+    return { ...row, side: SIDE_E };
+  }
+
+  return undefined;
+}
+
+/**
+ * handleCentre
+ *
+ * Args:    box: a table's rectangle; index: a row's; side: SIDE_W or SIDE_E
+ * Returns: where its handle's dot is drawn: on the card's edge, at the row's middle
+ */
+export function handleCentre(box: TableBox, index: number, side: number): { x: number; y: number } {
+  return {
+    x: side === SIDE_E ? box.x + box.width - BLOCK_BORDER / 2 : box.x + BLOCK_BORDER / 2,
+    y: box.y + rowTop(index) + ROW_HEIGHT / 2,
+  };
+}
+
+/**
+ * MadeRelation
+ *
+ * Usage:  what making a relation from a column to another gives: the relation's definition,
+ * its heads (many to one: the foreign key at the start), and the start table's definition when
+ * its foreign key took the key's type (undefined when unchanged).
+ */
+export interface MadeRelation {
+  relation: RelationDef;
+  startHead: number;
+  endHead: number;
+  startTable: TableDef | undefined;
+}
+
+/**
+ * makeRelation
+ *
+ * Args:
+ *   - sameTable: whether both ends are on the same table brick
+ *   - startTable, from: the foreign key's table and column
+ *   - endTable, to: the key's table and column (undefined: the table's primary key)
+ *
+ * Returns: the relation made, many to one (docs/specs/database-editor.md, item 17); undefined
+ *          when refused: onto the very same column, or a column a table does not have. Differing
+ *          types are never refused (a problem, item 20); a foreign key with no type yet takes
+ *          the key's
+ */
+export function makeRelation(
+  sameTable: boolean,
+  startTable: TableDef,
+  from: number,
+  endTable: TableDef,
+  to: number | undefined,
+): MadeRelation | undefined {
+  const target = to ?? keyColumnOf(endTable);
+  const foreign = startTable.columns.find((column) => column.id === from);
+  const key = endTable.columns.find((column) => column.id === target);
+
+  if (target === undefined || !foreign || !key || (sameTable && from === target)) {
+    return undefined;
+  }
+
+  const typed = foreign.type.trim() === '' && key.type.trim() !== '';
+
+  return {
+    relation: { from, to: target, onDelete: null, onUpdate: null, name: null },
+    startHead: HEAD_ONE_OR_MANY,
+    endHead: HEAD_ONE,
+    startTable: typed ? updateColumn(startTable, from, { type: key.type }) : undefined,
+  };
+}
+
+/**
+ * relationsOf
+ *
+ * Args:
+ *   - tableKeys: a table's keys (its reference and `#id`, as the editor's keysOf gives them)
+ *   - columnIds: the columns whose relations are wanted; undefined for all the table's
+ *   - arrows:    the page's arrows, or those anchored to the table, with their fields
+ *
+ * Returns: the keys of the relations with an end on those columns of that table: those to
+ *          delete with the columns or the table (docs/specs/database-editor.md, item 9)
+ */
+export function relationsOf(
+  tableKeys: string | readonly string[],
+  columnIds: readonly number[] | undefined,
+  arrows: Iterable<{ key: string; arrow: PageArrow }>,
+): string[] {
+  const keys = new Set(typeof tableKeys === 'string' ? [tableKeys] : tableKeys);
+  const columns = columnIds === undefined ? undefined : new Set(columnIds);
+  const found: string[] = [];
+
+  for (const { key, arrow } of arrows) {
+    if (arrow.role !== ROLE_RELATION) {
+      continue;
+    }
+
+    const relation = relationOfText(arrow.text);
+    const onStart =
+      arrow.start.brick !== null &&
+      keys.has(arrow.start.brick) &&
+      (columns === undefined || columns.has(relation.from));
+    const onEnd =
+      arrow.end.brick !== null &&
+      keys.has(arrow.end.brick) &&
+      (columns === undefined || columns.has(relation.to));
+
+    if (onStart || onEnd) {
+      found.push(key);
+    }
+  }
+
+  return found;
+}
+
+/**
+ * RelationWorld
+ *
+ * Usage:  the page as followRelations() reads it, before the batch is applied: a brick's and an
+ * arrow's fields by key, a brick's keys (its reference and `#id`), the arrows anchored to a
+ * brick, and how a change's id names a brick or an arrow.
+ */
+export interface RelationWorld {
+  fieldsOf: (key: string) => BrickFields | undefined;
+  keysOf: (key: string) => string[];
+  arrowOf: (key: string) => PageArrow | undefined;
+  arrowsOf: (brick: string) => string[];
+  brickKey: (id: number | string) => string;
+  arrowKey: (id: number | string) => string;
+}
+
+// An arrow as the batch leaves it, and whether the batch set its text, or its ends
+interface StagedArrow {
+  fields: PageArrow | null;
+  text: boolean;
+  ends: boolean;
+}
+
+const near = (a: number, b: number): boolean => Math.abs(a - b) < 1e-6;
+
+/**
+ * followRelations
+ *
+ * Args:    changes: a batch of the page's changes (already expanded); world: the page before it
+ * Returns: the arrow updates that keep each relation the batch touches on its columns: a table
+ *          moved, resized or its definition changed (columns reordered, added, removed), a
+ *          relation made or its end dragged. For each, its ends on the facing sides at their
+ *          columns' rows (placedEnds); for an end the batch moved (dragged to another row or
+ *          table) without setting the text, its column read from where it was dropped, the
+ *          table's key when off a row. Nothing for a relation already right, so a batch expanded
+ *          twice (the history, then the editor) gains nothing the second time; nothing for a
+ *          locked relation (it keeps its ends, docs/specs/lock.md)
+ */
+export function followRelations(
+  changes: readonly EditChange[],
+  world: RelationWorld,
+): EditChange[] {
+  const bricks = new Map<string, BrickFields | null>();
+  const arrows = new Map<string, StagedArrow>();
+  // A brick's state once the batch is applied, by any of its keys
+  const brickNow = (key: string): BrickFields | undefined => {
+    for (const one of world.keysOf(key)) {
+      const staged = bricks.get(one);
+
+      if (staged !== undefined) {
+        return staged ?? undefined;
+      }
+    }
+
+    return bricks.has(key) ? (bricks.get(key) ?? undefined) : world.fieldsOf(key);
+  };
+  const tablesTouched = new Set<string>();
+
+  for (const change of changes) {
+    if ('kind' in change) {
+      const key = change.op === 'create' ? change.ref : world.arrowKey(change.id);
+      const before = arrows.get(key) ?? {
+        fields: world.arrowOf(key) ?? null,
+        text: false,
+        ends: false,
+      };
+
+      if (change.op === 'create') {
+        arrows.set(key, { fields: change.arrow, text: true, ends: true });
+      } else if (change.op === 'delete') {
+        arrows.set(key, { fields: null, text: before.text, ends: before.ends });
+      } else if (before.fields) {
+        const fields = change.fields;
+        arrows.set(key, {
+          fields: { ...before.fields, ...fields },
+          text: before.text || fields.text !== undefined,
+          ends: before.ends || fields.start !== undefined || fields.end !== undefined,
+        });
+      }
+
+      continue;
+    }
+
+    const key = change.op === 'create' ? change.ref : world.brickKey(change.id);
+
+    if (change.op === 'delete') {
+      bricks.set(key, null);
+      continue;
+    }
+
+    const base = change.op === 'create' ? undefined : brickNow(key);
+    const fields = change.op === 'create' ? change.brick : base && { ...base, ...change.fields };
+
+    if (fields) {
+      bricks.set(key, fields);
+
+      if (fields.role === ROLE_TABLE) {
+        tablesTouched.add(key);
+      }
+    }
+  }
+
+  // The relations to follow: those the batch makes or changes, and those of its tables
+  const candidates = new Set<string>();
+
+  for (const [key, staged] of arrows) {
+    if (staged.fields?.role === ROLE_RELATION) {
+      candidates.add(key);
+    }
+  }
+
+  for (const table of tablesTouched) {
+    for (const one of world.keysOf(table)) {
+      for (const arrow of world.arrowsOf(one)) {
+        candidates.add(arrow);
+      }
+    }
+  }
+
+  const follow: EditChange[] = [];
+
+  for (const key of candidates) {
+    const staged = arrows.get(key);
+    const arrow = staged ? staged.fields : (world.arrowOf(key) ?? null);
+
+    if (arrow?.role !== ROLE_RELATION || arrow.locked) {
+      continue;
+    }
+
+    const startBrick = arrow.start.brick === null ? undefined : brickNow(arrow.start.brick);
+    const endBrick = arrow.end.brick === null ? undefined : brickNow(arrow.end.brick);
+    const startTable = startBrick?.role === ROLE_TABLE ? tableOfText(startBrick.text) : undefined;
+    const endTable = endBrick?.role === ROLE_TABLE ? tableOfText(endBrick.text) : undefined;
+
+    if (!startBrick || !endBrick || !startTable || !endTable) {
+      continue;
+    }
+
+    const relation = relationOfText(arrow.text);
+    let { from, to } = relation;
+
+    // An end moved by hand (dragged to another row or table): its column where it was dropped
+    if (staged?.ends === true && !staged.text) {
+      const before = world.arrowOf(key);
+      const moved = (which: 'start' | 'end'): boolean =>
+        before?.[which].brick !== arrow[which].brick || !near(before[which].at, arrow[which].at);
+
+      if (moved('start')) {
+        from =
+          columnOfAt(startTable, arrow.start.at, startBrick.height) ??
+          keyColumnOf(startTable) ??
+          from;
+      }
+
+      if (moved('end')) {
+        to = columnOfAt(endTable, arrow.end.at, endBrick.height) ?? keyColumnOf(endTable) ?? to;
+      }
+    }
+
+    const ends = placedEnds(startBrick, startTable, endBrick, endTable, { from, to });
+    const text =
+      from === relation.from && to === relation.to
+        ? arrow.text
+        : writeRelation({ ...relation, from, to });
+    const same = (end: PageArrow['start'], placed: PlacedEnd): boolean =>
+      end.side === placed.side &&
+      near(end.at, placed.at) &&
+      near(end.x, placed.x) &&
+      near(end.y, placed.y);
+
+    if (same(arrow.start, ends.start) && same(arrow.end, ends.end) && text === arrow.text) {
+      continue;
+    }
+
+    follow.push({
+      op: 'update',
+      kind: 'arrow',
+      id: key,
+      fields: {
+        start: { ...arrow.start, ...ends.start },
+        end: { ...arrow.end, ...ends.end },
+        text,
+      },
+    });
+  }
+
+  return follow;
+}
