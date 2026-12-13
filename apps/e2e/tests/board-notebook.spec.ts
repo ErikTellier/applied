@@ -307,19 +307,14 @@ test('folds a page, kept after a reload, unfolded by opening a page in it; New s
   await expect(currentRow(page)).toHaveText('Seams');
   await expect.poll(folded).toBe(false);
 
-  // The right-click's New subpage: a whiteboard under Welds (the only kind a new page is,
-  // whiteboard-shell.md, item 10), its title being typed
+  // The right-click's New subpage: a whiteboard under Welds, its title being typed
   await treeName(page, 'Welds').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'New subpage' }).click();
   await expect(tree(page).getByRole('textbox', { name: 'Page title' })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect
-    .poll(async () =>
-      (await notebook()).pages
-        .filter((entry) => entry.parent === welds.id)
-        .map((entry) => (entry as { kind?: string }).kind),
-    )
-    .toEqual(['whiteboard', 'whiteboard']);
+    .poll(async () => (await notebook()).pages.filter((entry) => entry.parent === welds.id))
+    .toHaveLength(2);
 });
 
 test('finds a text on another page, opens it and flies to it', async ({ page }) => {

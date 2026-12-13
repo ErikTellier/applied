@@ -2,7 +2,8 @@
 
 ## Status
 
-Built (2026-12-12), approved with the recommended answers to the open questions.
+Built (2026-12-12), approved with the recommended answers to the open questions. Its note and
+database tools (`write_note`, `edit_note`, the database's) are removed by `whiteboard-1-0.md`.
 
 ## Depends on
 

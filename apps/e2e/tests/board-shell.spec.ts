@@ -466,16 +466,9 @@ test.describe('the shell', () => {
     await page.goto('/');
     await tree(page).getByRole('button', { name: 'New page', exact: true }).click();
 
-    // A whiteboard; the other kinds later (whiteboard-shell.md, items 2 and 10); a folder
+    // A whiteboard or a folder, the only kinds there are (whiteboard-1-0.md, item 2)
     const menu = page.getByRole('menu', { name: 'New page' });
-    await expect(menu.getByRole('menuitem')).toHaveText([
-      /Whiteboard/,
-      /Note page/,
-      /Database/,
-      /Folder/,
-    ]);
-    await expect(menu.getByRole('menuitem', { name: /Note page/ })).toBeDisabled();
-    await expect(menu.getByRole('menuitem', { name: /Database/ })).toBeDisabled();
+    await expect(menu.getByRole('menuitem')).toHaveText([/Whiteboard/, /Folder/]);
     await menu.getByRole('menuitem', { name: /Whiteboard/ }).click();
 
     // Opened, its title being typed in its row, the empty board's hint shown
@@ -491,10 +484,9 @@ test.describe('the shell', () => {
     const id = Number(new URL(page.url()).searchParams.get('page'));
     made.push(id);
     const listed = (await (await fetch(`${E2E.apiUrl}/v1/board`)).json()) as {
-      notebook: { pages: { id: number; kind: string; title: string }[] };
+      notebook: { pages: { id: number; title: string }[] };
     };
     expect(listed.notebook.pages.find((entry) => entry.id === id)).toMatchObject({
-      kind: 'whiteboard',
       title: 'Sketches',
     });
   });

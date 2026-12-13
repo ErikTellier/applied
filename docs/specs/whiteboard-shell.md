@@ -63,7 +63,7 @@ only (today's Ctrl+Shift+H, which also clashed with a note's Highlight).
   Recent, Agents (MCP), About and updates (today's File tab).
 - At the top right of the tree: a search icon (Ctrl+K) and + (New page, N when the tree has
   the focus). + opens: Whiteboard (N), Note page and Database, both greyed "Later", then
-  Folder.
+  Folder (since the 1.0, Whiteboard and Folder only: §10).
 - Drag to arrange, F2, ←/→, Delete and the row's menu stay as `page-tree.md` built them.
 
 ### 3. The dock
@@ -146,11 +146,13 @@ The title shows "Untitled", selected for typing. In the middle of the board: "An
 whiteboard. Draw with the tools below, paste an image or a text, or press + to insert a
 picture, an icon or a page card."
 
-### 10. The other page kinds, for now
+### 10. The other page kinds, gone
 
-New page offers the whiteboard only. Existing note and database pages stay in the tree with
-their icon; opening one shows it read-only, with a line "This kind of page comes back with its
-own rework" (open question 1).
+The other page kinds are gone (`whiteboard-1-0.md`): the note pages and the database diagrams
+left the code, front and server. New page offers Whiteboard and Folder; a page has no kind, and
+no line says a kind comes back. As built here first, existing note and database pages opened
+read-only with the line "This kind of page comes back with its own rework" (open question 1);
+the 1.0 removed them.
 
 ## Technical requirements and design
 
