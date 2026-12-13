@@ -6,10 +6,10 @@
 // one definition. Its × (or Ctrl+., the page's key) closes it; the page opens it again on the next
 // selection.
 import { useState, type ReactElement } from 'react';
-import type { PageProblem } from '../../api/notebook.js';
+import type { PageChecked, PageProblem } from '../../api/notebook.js';
 import type { DatabaseEditing, DatabaseSelection } from '../../diagrams/database-model.js';
-import { ProblemsList } from '../problems-panel.js';
 import { databaseTabName, selectionId, type DatabaseActions } from './database-actions.js';
+import { DatabaseProblems } from './database-problems.js';
 import { EnumSection } from './enum-section.js';
 import { FocusSection } from './focus-section.js';
 import { useEditingVersion } from './fields.js';
@@ -17,6 +17,7 @@ import { GroupSection, SeveralSection } from './group-section.js';
 import { RelationSection } from './relation-section.js';
 import { RoutineSection } from './routine-section.js';
 import { SequenceSection } from './sequence-section.js';
+import type { PageChecks } from '../../diagrams/database-checks.js';
 import { TableSection, type TableField } from './table-section.js';
 import type { PartOpen } from './table-parts.js';
 import { ReadSection, ViewSection, type ViewField } from './view-section.js';
@@ -85,8 +86,10 @@ function tabTitle(selection: DatabaseSelection): string {
  * DatabasePanel
  *
  * Args:    editing: the engine's Database editing (undefined until the engine offers it: the
- *          panel then says what to select); actions: the engine's other commands; problems: the
- *          page's; onPickProblem: a problem clicked; tab, onTab: the tab shown; onClose: × pressed;
+ *          panel then says what to select); actions: the engine's other commands; checked: the
+ *          page's problems, those ignored and the counts; onPickProblem: a problem clicked;
+ *          checks, onChecks: the page's design checks and their change
+ *          (docs/specs/database-design-checks.md); tab, onTab: the tab shown; onClose: × pressed;
  *          focusColumn: a column to open, its name selected; focus: a field asked by the ribbon;
  *          onFolded: a column folded, the focus to give back to the board
  * Returns: the panel
@@ -94,8 +97,10 @@ function tabTitle(selection: DatabaseSelection): string {
 export function DatabasePanel({
   editing,
   actions,
-  problems,
+  checked,
   onPickProblem,
+  checks,
+  onChecks,
   tab,
   onTab,
   onClose,
@@ -106,8 +111,10 @@ export function DatabasePanel({
 }: {
   editing: DatabaseEditing | undefined;
   actions: DatabaseActions;
-  problems: readonly PageProblem[];
+  checked: PageChecked;
   onPickProblem: (problem: PageProblem) => void;
+  checks: PageChecks;
+  onChecks: (checks: PageChecks) => void;
   tab: DatabasePanelTab;
   onTab: (tab: DatabasePanelTab) => void;
   onClose: () => void;
@@ -355,7 +362,8 @@ export function DatabasePanel({
             onTab('problems');
           }}
         >
-          Problems <span className="dbp-tab-count">{problems.length}</span>
+          Problems{' '}
+          <span className="dbp-tab-count">{checked.counts.error + checked.counts.warning}</span>
         </button>
         <span className="dbp-spacer" />
         <button
@@ -385,7 +393,13 @@ export function DatabasePanel({
           aria-labelledby="dbp-tab-problems"
           className="dbp-body dbp-problems"
         >
-          <ProblemsList problems={problems} onPick={onPickProblem} />
+          <DatabaseProblems
+            checked={checked}
+            editing={editing}
+            onPick={onPickProblem}
+            checks={checks}
+            onChecks={onChecks}
+          />
         </div>
       )}
     </aside>

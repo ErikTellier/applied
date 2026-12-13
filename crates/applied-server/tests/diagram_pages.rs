@@ -28,6 +28,12 @@ fn brick(region: u32, role: u8, (x, y, width, height): (f64, f64, f64, f64), tex
     })
 }
 
+// A page's problems when it has none (docs/specs/database-design-checks.md)
+fn no_problems() -> Value {
+    json!({ "problems": [], "ignored": [],
+            "counts": { "error": 0, "warning": 0, "hint": 0, "ignored": 0 } })
+}
+
 #[test]
 fn a_database_page_keeps_its_type_and_settings() {
     let board = TempBoard::new();
@@ -115,7 +121,7 @@ fn a_database_pages_problems_are_its_rules_on_what_is_saved() {
             page["region"].as_i64().expect("a region") as u32,
         );
         let none = get(&app, &format!("/v1/pages/{id}/problems"), &[]).await;
-        assert_eq!(none.json(), json!({ "problems": [] }));
+        assert_eq!(none.json(), no_problems());
 
         // A table with no key and a column with no type, its definition its brick's text, and a
         // note beside it, which is not checked
@@ -137,20 +143,24 @@ fn a_database_pages_problems_are_its_rules_on_what_is_saved() {
         assert_eq!(found["problems"].as_array().map(Vec::len), Some(2));
         assert_eq!(
             found["problems"][0],
-            json!({ "severity": "error", "message": "refunds has no primary key",
-                    "bricks": [table_id], "arrows": [], "columns": [] })
+            json!({ "rule": "no-primary-key", "severity": "error",
+                    "message": "refunds has no primary key",
+                    "bricks": [table_id], "arrows": [], "columns": [],
+                    "owner": { "brick": table_id }, "fixes": [] })
         );
         // A column's problem names its table's brick and the column's id
         assert_eq!(
             found["problems"][1],
-            json!({ "severity": "error", "message": "refunds.amount has no type",
+            json!({ "rule": "no-type", "severity": "error",
+                    "message": "refunds.amount has no type",
                     "bricks": [table_id], "arrows": [],
-                    "columns": [{ "brick": table_id, "id": 2 }] })
+                    "columns": [{ "brick": table_id, "id": 2 }],
+                    "owner": { "brick": table_id, "column": 2 }, "fixes": [] })
         );
 
         // A whiteboard has none; a page that is not there is 404
         let board_page = get(&app, "/v1/pages/1/problems", &[]).await;
-        assert_eq!(board_page.json(), json!({ "problems": [] }));
+        assert_eq!(board_page.json(), no_problems());
         assert_eq!(
             get(&app, "/v1/pages/999/problems", &[]).await.status,
             StatusCode::NOT_FOUND

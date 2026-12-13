@@ -1160,3 +1160,13 @@ export const ProcedureIcon = (): ReactElement => (
     <path d="M8.5 7v6l5-3z" />
   </Icon>
 );
+
+// The Database Problems tab's Checks (docs/specs/database-design-checks.md, item 21): sliders
+export const ChecksIcon = (): ReactElement => (
+  <Icon size={18} view={18}>
+    <path d="M3 5h12M3 9h12M3 13h12" />
+    <circle cx="6" cy="5" r="1.6" fill="currentColor" />
+    <circle cx="12" cy="9" r="1.6" fill="currentColor" />
+    <circle cx="8" cy="13" r="1.6" fill="currentColor" />
+  </Icon>
+);

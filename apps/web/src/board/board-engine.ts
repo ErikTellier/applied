@@ -184,6 +184,7 @@ import {
   type NotebookOrder,
   type NotebookPage,
   type PageProblem,
+  type PageSettings,
 } from '../api/notebook.js';
 import { MARK_ERROR, MARK_WARNING } from './selection-overlay.js';
 import {
@@ -486,6 +487,8 @@ export interface BoardEngine {
  *   - arrange: the notebook arranged so (a drag in the lists)
  *   - foldPage: a page's subpages folded or unfolded in the lists, kept in the project; a view,
  *     not a step of the history (docs/specs/page-tree.md)
+ *   - setPageSettings: a diagram page's settings (its design checks,
+ *     docs/specs/database-design-checks.md, item 21), saved; not a step of the history
  */
 export interface NotebookActions {
   openPage: (id: number) => void;
@@ -502,6 +505,7 @@ export interface NotebookActions {
   deletePage: (id: number) => void;
   arrange: (order: NotebookOrder) => void;
   foldPage: (id: number, folded: boolean) => void;
+  setPageSettings?: (id: number, settings: PageSettings) => Promise<void>;
   /**
    * A card of a page, centred on a point of the window (where a page of the lists was dropped,
    * docs/specs/ribbon-unified.md, item 12), at the view's centre without one; selected.
@@ -1730,6 +1734,23 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
       setNotebook(withPage(notebook, { ...now, folded }));
       sending(() => updatePage(id, { folded }));
+    },
+    setPageSettings: async (id, settings) => {
+      const now = notebook.pages.find((candidate) => candidate.id === id);
+
+      if (!now) {
+        return;
+      }
+
+      setNotebook(withPage(notebook, { ...now, settings }));
+      const request = updatePage(id, { settings });
+      sending(() => request);
+      const saved = await request;
+      const after = notebook.pages.find((candidate) => candidate.id === id);
+
+      if (after) {
+        setNotebook(withPage(notebook, { ...after, settings: saved.settings ?? settings }));
+      }
     },
     arrange: (order) => {
       const before = orderOf(notebook);
@@ -3931,6 +3952,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
       // A model's problems on its other pages are not this page's (database-model-pages.md)
       for (const problem of problems.filter((one) => one.page === undefined)) {
+        // A hint is advice, listed and never drawn (docs/specs/database-design-checks.md, item 2)
+        if (problem.severity === 'hint') {
+          continue;
+        }
+
         const severity = problem.severity === 'error' ? MARK_ERROR : MARK_WARNING;
 
         for (const [ids, into] of [

@@ -623,32 +623,19 @@ async fn model_restore(
 // is saved, on the reader, so they never hold a write; none for a whiteboard or a note
 async fn page_problems(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Answer {
     let id = integer(&id)?;
-    let problems =
-        blocking(move || crate::diagram_rules::problems_with_pages(&*lock(&app.reader)?, id))
+    let checked =
+        blocking(move || crate::diagram_rules::checked_with_pages(&*lock(&app.reader)?, id))
             .await?;
-    let Some(problems) = problems else {
+    let Some(checked) = checked else {
         return Err(HttpError::new(404, "No such page."));
     };
-    // One about objects on another page of the model names that page, whose ids it gives
+
+    // Its problems, those ignored apart, and the counts (docs/specs/database-design-checks.md);
+    // one about objects on another page of the model names that page, whose ids it gives
     // (docs/specs/database-model-pages.md, item 18)
-    let list: Vec<Value> = problems
-        .iter()
-        .map(|(problem, page)| {
-            let mut value = problem.json();
-
-            if let Some(fields) = value.as_object_mut()
-                && *page != id
-            {
-                fields.insert("page".into(), json!(page));
-            }
-
-            value
-        })
-        .collect();
-
     Ok(json_response(
         StatusCode::OK,
-        serde_json::to_vec(&serde_json::json!({ "problems": list })).unwrap_or_default(),
+        serde_json::to_vec(&checked.json(id)).unwrap_or_default(),
     ))
 }
 

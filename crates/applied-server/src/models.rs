@@ -28,7 +28,7 @@ use crate::db::{DbError, next_value};
 use crate::diagram_rules::database::{ROLE_GROUP, ROLE_RELATION, ROLE_TABLE};
 use crate::diagram_rules::layout::row_middle;
 use crate::diagram_rules::model::{read_relation, read_table};
-use crate::diagram_rules::{Problem, Severity, page_contents, page_problems};
+use crate::diagram_rules::{CheckedPages, Owner, Problem, Severity, checked_page, page_contents};
 
 /// The start every definition's text has (docs/specs/database-editor.md, "Data").
 pub const DEFINITION_START: &str = "{\"v\":";
@@ -1305,17 +1305,26 @@ pub fn model_problems(
     connection: &Connection,
     model: &Model,
     page: i64,
-) -> Result<Vec<(Problem, i64)>, DbError> {
+) -> Result<CheckedPages, DbError> {
     let main = model.id;
-    let found = page_problems(connection, main)?.unwrap_or_default();
+    let found = checked_page(connection, main)?.unwrap_or_default();
+    let on_main = |list: Vec<Problem>| -> Vec<(Problem, i64)> {
+        list.into_iter().map(|problem| (problem, main)).collect()
+    };
 
     if page == main {
-        return Ok(found.into_iter().map(|problem| (problem, main)).collect());
+        return Ok(CheckedPages {
+            problems: on_main(found.problems),
+            ignored: on_main(found.ignored),
+        });
     }
 
     let loaded = Loaded::read(connection, model.clone())?;
     let Some(index) = model.pages.iter().position(|known| known.id == page) else {
-        return Ok(found.into_iter().map(|problem| (problem, main)).collect());
+        return Ok(CheckedPages {
+            problems: on_main(found.problems),
+            ignored: on_main(found.ignored),
+        });
     };
     // The view's copies by key, and the main page's keys by id
     let mut here: HashMap<u64, i64> = HashMap::new();
@@ -1348,35 +1357,65 @@ pub fn model_problems(
             .and_then(|arrow| key_of(&arrow.text))
             .and_then(|key| here_arrows.get(&key).copied())
     };
-    let mut problems: Vec<(Problem, i64)> = found
-        .into_iter()
-        .map(|problem| {
-            let bricks: Option<Vec<i64>> = problem.bricks.iter().map(brick_here).collect();
-            let arrows: Option<Vec<i64>> = problem.arrows.iter().map(arrow_here).collect();
-            let columns: Option<Vec<(i64, u32)>> = problem
-                .columns
-                .iter()
-                .map(|(brick, column)| brick_here(brick).map(|id| (id, *column)))
-                .collect();
+    // A problem named by the view's copies when it holds them all: its objects, its owner and
+    // its fixes' edits (docs/specs/database-design-checks.md, items 23 and 25); else the main
+    // page's
+    let placed = |problem: Problem| -> (Problem, i64) {
+        let bricks: Option<Vec<i64>> = problem.bricks.iter().map(brick_here).collect();
+        let arrows: Option<Vec<i64>> = problem.arrows.iter().map(arrow_here).collect();
+        let columns: Option<Vec<(i64, u32)>> = problem
+            .columns
+            .iter()
+            .map(|(brick, column)| brick_here(brick).map(|id| (id, *column)))
+            .collect();
+        let owner = match problem.owner {
+            Owner::None => Some(Owner::None),
+            Owner::Brick(brick) => brick_here(&brick).map(Owner::Brick),
+            Owner::Column(brick, column) => brick_here(&brick).map(|id| Owner::Column(id, column)),
+            Owner::Arrow(arrow) => arrow_here(&arrow).map(Owner::Arrow),
+        };
+        let fixes: Option<Vec<crate::diagram_rules::Fix>> = problem
+            .fixes
+            .iter()
+            .map(|fix| {
+                let mut edit = fix.edit.clone();
 
-            match (bricks, arrows, columns) {
-                (Some(bricks), Some(arrows), Some(columns))
-                    if !(bricks.is_empty() && arrows.is_empty()) =>
-                {
-                    (
-                        Problem {
-                            bricks,
-                            arrows,
-                            columns,
-                            ..problem
-                        },
-                        page,
-                    )
+                if let Some(id) = edit.get("brick").and_then(Value::as_i64) {
+                    edit["brick"] = json!(brick_here(&id)?);
                 }
-                _ => (problem, main),
+
+                if let Some(id) = edit.get("arrow").and_then(Value::as_i64) {
+                    edit["arrow"] = json!(arrow_here(&id)?);
+                }
+
+                Some(crate::diagram_rules::Fix {
+                    edit,
+                    ..fix.clone()
+                })
+            })
+            .collect();
+
+        match (bricks, arrows, columns, owner, fixes) {
+            (Some(bricks), Some(arrows), Some(columns), Some(owner), Some(fixes))
+                if !(bricks.is_empty() && arrows.is_empty()) =>
+            {
+                (
+                    Problem {
+                        bricks,
+                        arrows,
+                        columns,
+                        owner,
+                        fixes,
+                        ..problem
+                    },
+                    page,
+                )
             }
-        })
-        .collect();
+            _ => (problem, main),
+        }
+    };
+    let mut problems: Vec<(Problem, i64)> = found.problems.into_iter().map(placed).collect();
+    let ignored: Vec<(Problem, i64)> = found.ignored.into_iter().map(placed).collect();
     let mut strays: Vec<(&i64, &BrickFields)> = loaded.bricks[index]
         .iter()
         .filter(|(_, brick)| object_key(brick).is_some_and(|key| !copies_on(&loaded, 0, key)))
@@ -1388,21 +1427,20 @@ pub fn model_problems(
             .ok()
             .and_then(|value| value.get("name").and_then(Value::as_str).map(str::to_owned))
             .unwrap_or_default();
-        problems.push((
-            Problem {
-                severity: Severity::Warning,
-                message: format!("{name} is on this view but not in the model"),
-                bricks: vec![*id],
-                arrows: Vec::new(),
-                columns: Vec::new(),
-            },
-            page,
-        ));
+        // Owned by nothing: kept in no definition, it cannot be ignored
+        let mut stray = Problem::new(
+            "not-in-model",
+            Severity::Warning,
+            format!("{name} is on this view but not in the model"),
+        );
+        stray.bricks = vec![*id];
+        problems.push((stray, page));
     }
 
-    problems.sort_by_key(|(problem, _)| problem.severity == Severity::Warning);
+    // Errors, then warnings, then hints, each in the order found
+    problems.sort_by_key(|(problem, _)| problem.severity);
 
-    Ok(problems)
+    Ok(CheckedPages { problems, ignored })
 }
 
 #[cfg(test)]

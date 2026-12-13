@@ -14,6 +14,7 @@ use applied_contracts::arrow::{ArrowFields, HEAD_MANY, HEAD_ONE_OR_MANY, HEAD_ZE
 use applied_contracts::change::BrickFields;
 
 use super::columns::{SQL_TYPES, base_type, same_type};
+use super::database_design::{Checks, design_problems};
 use super::model::{
     ColumnDef, EnumDef, RelationDef, TableDef, read_enum, read_relation, read_table,
 };
@@ -21,7 +22,7 @@ use super::views::{
     NamedObject, ObjectKind, ViewDef, full_name, query_names, read_view, read_view_link,
     resolve_enum,
 };
-use super::{Problem, Severity};
+use super::{Checked, Owner, Problem, Severity};
 
 /// The roles of a Database page's bricks and arrows (apps/web/src/diagrams/database.ts). The roles
 /// 2 (a table's name), 3 (a column) and 7 (an enum's value) are retired: those are now in the
@@ -232,11 +233,9 @@ pub fn problems(bricks: &[(i64, BrickFields)], arrows: &[(i64, ArrowFields)]) ->
     let enums = enums_of(bricks);
     let mut problems = Vec::new();
     let problem = |severity, message: String, bricks: Vec<i64>, arrows: Vec<i64>| Problem {
-        severity,
-        message,
         bricks,
         arrows,
-        columns: Vec::new(),
+        ..Problem::new("", severity, message)
     };
 
     let known: HashSet<&str> = SQL_TYPES.iter().copied().collect();
@@ -257,22 +256,28 @@ pub fn problems(bricks: &[(i64, BrickFields)], arrows: &[(i64, ArrowFields)]) ->
     }
 
     for (_, ids) in by_name.into_iter().filter(|(_, ids)| ids.len() > 1) {
-        problems.push(problem(
-            Severity::Error,
-            format!("Two objects are named {}", full_of[&ids[0]]),
-            ids,
-            vec![],
-        ));
+        problems.push(
+            problem(
+                Severity::Error,
+                format!("Two objects are named {}", full_of[&ids[0]]),
+                ids,
+                vec![],
+            )
+            .rule("duplicate-name"),
+        );
     }
 
     // A dot is the schema's separator: a name holding one is refused where it is typed
     for item in objects.iter().filter(|item| item.name.contains('.')) {
-        problems.push(problem(
-            Severity::Error,
-            format!("{} has a dot in its name", item.name),
-            vec![item.id],
-            vec![],
-        ));
+        problems.push(
+            problem(
+                Severity::Error,
+                format!("{} has a dot in its name", item.name),
+                vec![item.id],
+                vec![],
+            )
+            .rule("name-dot"),
+        );
     }
 
     // A column's type: an SQL type, or an enum resolving from the column's schema (item 5)
@@ -286,22 +291,28 @@ pub fn problems(bricks: &[(i64, BrickFields)], arrows: &[(i64, ArrowFields)]) ->
         let name = or_unnamed(&full, "A table");
 
         if table.def.columns.is_empty() {
-            problems.push(problem(
-                Severity::Warning,
-                format!("{name} has no columns"),
-                vec![table.id],
-                vec![],
-            ));
+            problems.push(
+                problem(
+                    Severity::Warning,
+                    format!("{name} has no columns"),
+                    vec![table.id],
+                    vec![],
+                )
+                .rule("no-columns"),
+            );
             continue;
         }
 
         if !table.def.columns.iter().any(|column| column.pk) {
-            problems.push(problem(
-                Severity::Error,
-                format!("{name} has no primary key"),
-                vec![table.id],
-                vec![],
-            ));
+            problems.push(
+                problem(
+                    Severity::Error,
+                    format!("{name} has no primary key"),
+                    vec![table.id],
+                    vec![],
+                )
+                .rule("no-primary-key"),
+            );
         }
 
         let mut seen: HashMap<String, u32> = HashMap::new();
@@ -313,34 +324,46 @@ pub fn problems(bricks: &[(i64, BrickFields)], arrows: &[(i64, ArrowFields)]) ->
             };
 
             if column.name.is_empty() {
-                problems.push(on_column(
-                    Severity::Error,
-                    format!("A column of {name} has no name"),
-                    vec![column.id],
-                ));
+                problems.push(
+                    on_column(
+                        Severity::Error,
+                        format!("A column of {name} has no name"),
+                        vec![column.id],
+                    )
+                    .rule("column-name"),
+                );
                 continue;
             }
 
             if let Some(first) = seen.insert(column.name.to_lowercase(), column.id) {
-                problems.push(on_column(
-                    Severity::Error,
-                    format!("{name} has two columns named {}", column.name),
-                    vec![first, column.id],
-                ));
+                problems.push(
+                    on_column(
+                        Severity::Error,
+                        format!("{name} has two columns named {}", column.name),
+                        vec![first, column.id],
+                    )
+                    .rule("duplicate-column"),
+                );
             }
 
             if column.kind.trim().is_empty() {
-                problems.push(on_column(
-                    Severity::Error,
-                    format!("{name}.{} has no type", column.name),
-                    vec![column.id],
-                ));
+                problems.push(
+                    on_column(
+                        Severity::Error,
+                        format!("{name}.{} has no type", column.name),
+                        vec![column.id],
+                    )
+                    .rule("no-type"),
+                );
             } else if !typed(&column.kind, table.def.schema.as_deref()) {
-                problems.push(on_column(
-                    Severity::Warning,
-                    format!("{} is not an SQL type", column.kind),
-                    vec![column.id],
-                ));
+                problems.push(
+                    on_column(
+                        Severity::Warning,
+                        format!("{} is not an SQL type", column.kind),
+                        vec![column.id],
+                    )
+                    .rule("unknown-type"),
+                );
             }
         }
     }
@@ -350,12 +373,15 @@ pub fn problems(bricks: &[(i64, BrickFields)], arrows: &[(i64, ArrowFields)]) ->
 
     for item in &enums {
         if item.def.values.is_empty() {
-            problems.push(problem(
-                Severity::Warning,
-                format!("{} has no values", or_unnamed(&item.def.name, "An enum")),
-                vec![item.id],
-                vec![],
-            ));
+            problems.push(
+                problem(
+                    Severity::Warning,
+                    format!("{} has no values", or_unnamed(&item.def.name, "An enum")),
+                    vec![item.id],
+                    vec![],
+                )
+                .rule("enum-values"),
+            );
         }
     }
 
@@ -397,17 +423,20 @@ pub fn problems(bricks: &[(i64, BrickFields)], arrows: &[(i64, ArrowFields)]) ->
                 Some((table, column)) => format!("{} refers to no column", dotted(table, column)),
                 None => "A relation must join two columns".into(),
             };
-            problems.push(Problem {
-                columns: start
-                    .map(|(table, column)| vec![(table.id, column.id)])
-                    .unwrap_or_default(),
-                ..problem(
-                    Severity::Error,
-                    message,
-                    start.map(|(table, _)| vec![table.id]).unwrap_or_default(),
-                    vec![relation.id],
-                )
-            });
+            problems.push(
+                Problem {
+                    columns: start
+                        .map(|(table, column)| vec![(table.id, column.id)])
+                        .unwrap_or_default(),
+                    ..problem(
+                        Severity::Error,
+                        message,
+                        start.map(|(table, _)| vec![table.id]).unwrap_or_default(),
+                        vec![relation.id],
+                    )
+                }
+                .rule("relation-ends"),
+            );
         }
 
         let Some(&(from_table, _, to_table, _)) = joined.first() else {
@@ -430,19 +459,25 @@ pub fn problems(bricks: &[(i64, BrickFields)], arrows: &[(i64, ArrowFields)]) ->
             let earlier = &joined[..index];
 
             if earlier.iter().any(|(_, other, _, _)| other.id == from.id) {
-                problems.push(on_both(
-                    Severity::Error,
-                    format!("{} is twice in the relation", dotted(from_table, from)),
-                    vec![(from_table.id, from.id)],
-                ));
+                problems.push(
+                    on_both(
+                        Severity::Error,
+                        format!("{} is twice in the relation", dotted(from_table, from)),
+                        vec![(from_table.id, from.id)],
+                    )
+                    .rule("relation-ends"),
+                );
             }
 
             if earlier.iter().any(|(_, _, _, other)| other.id == to.id) {
-                problems.push(on_both(
-                    Severity::Error,
-                    format!("{} is twice in the relation", dotted(to_table, to)),
-                    vec![(to_table.id, to.id)],
-                ));
+                problems.push(
+                    on_both(
+                        Severity::Error,
+                        format!("{} is twice in the relation", dotted(to_table, to)),
+                        vec![(to_table.id, to.id)],
+                    )
+                    .rule("relation-ends"),
+                );
             }
         }
 
@@ -450,25 +485,31 @@ pub fn problems(bricks: &[(i64, BrickFields)], arrows: &[(i64, ArrowFields)]) ->
 
         for (_, from, _, to) in &joined {
             if from_table.id == to_table.id && from.id == to.id {
-                problems.push(on_both(
-                    Severity::Error,
-                    format!("{} refers to itself", dotted(from_table, from)),
-                    pair_columns(from, to),
-                ));
+                problems.push(
+                    on_both(
+                        Severity::Error,
+                        format!("{} refers to itself", dotted(from_table, from)),
+                        pair_columns(from, to),
+                    )
+                    .rule("relation-ends"),
+                );
                 typed = false;
             } else if !from.kind.is_empty()
                 && !to.kind.is_empty()
                 && !same_type(&from.kind, &to.kind)
             {
-                problems.push(on_both(
-                    Severity::Error,
-                    format!(
-                        "{} and {} do not have the same type",
-                        dotted(from_table, from),
-                        dotted(to_table, to)
-                    ),
-                    pair_columns(from, to),
-                ));
+                problems.push(
+                    on_both(
+                        Severity::Error,
+                        format!(
+                            "{} and {} do not have the same type",
+                            dotted(from_table, from),
+                            dotted(to_table, to)
+                        ),
+                        pair_columns(from, to),
+                    )
+                    .rule("relation-type"),
+                );
                 typed = false;
             }
         }
@@ -525,7 +566,11 @@ pub fn problems(bricks: &[(i64, BrickFields)], arrows: &[(i64, ArrowFields)]) ->
                     names(&ends)
                 )
             };
-            problems.push(on_both(Severity::Warning, message, end_columns.clone()));
+            problems.push(
+                on_both(Severity::Warning, message, end_columns.clone())
+                    .owned(Owner::Arrow(relation.id))
+                    .rule("relation-key"),
+            );
         }
 
         // Set null on a foreign key that cannot be null
@@ -540,26 +585,35 @@ pub fn problems(bricks: &[(i64, BrickFields)], arrows: &[(i64, ArrowFields)]) ->
             ("On update", &relation.def.on_update),
         ] {
             if let (Some("set null"), Some(column)) = (action.as_deref(), not_null.first()) {
-                problems.push(on_both(
-                    Severity::Error,
-                    format!("{name} set null, but {} is not null", column.name),
-                    vec![(from_table.id, column.id)],
-                ));
+                problems.push(
+                    on_both(
+                        Severity::Error,
+                        format!("{name} set null, but {} is not null", column.name),
+                        vec![(from_table.id, column.id)],
+                    )
+                    .rule("relation-set-null"),
+                );
             }
         }
 
         if relation.from_many && relation.to_many {
-            problems.push(on_both(
-                Severity::Warning,
-                format!(
-                    "{} and {} are many to many: a join table is usual",
-                    from_table.def.name, to_table.def.name
-                ),
-                joined
-                    .iter()
-                    .flat_map(|(_, from, _, to)| [(from_table.id, from.id), (to_table.id, to.id)])
-                    .collect(),
-            ));
+            problems.push(
+                on_both(
+                    Severity::Warning,
+                    format!(
+                        "{} and {} are many to many: a join table is usual",
+                        from_table.def.name, to_table.def.name
+                    ),
+                    joined
+                        .iter()
+                        .flat_map(|(_, from, _, to)| {
+                            [(from_table.id, from.id), (to_table.id, to.id)]
+                        })
+                        .collect(),
+                )
+                .owned(Owner::Arrow(relation.id))
+                .rule("many-to-many"),
+            );
         }
     }
 
@@ -567,6 +621,63 @@ pub fn problems(bricks: &[(i64, BrickFields)], arrows: &[(i64, ArrowFields)]) ->
     problems.extend(super::routine_rules::problems(bricks, &tables, &enums));
 
     problems
+}
+
+/// checked
+///
+/// Args:    bricks, arrows: a page's with a role; checks: the page's design checks
+///          (docs/specs/database-design-checks.md)
+/// Returns: its problems, the rules of item 20 then the design checks, errors then warnings then
+///          hints; a warning or a hint whose owner ignores its rule is set apart (an error is
+///          never ignored)
+pub fn checked(
+    bricks: &[(i64, BrickFields)],
+    arrows: &[(i64, ArrowFields)],
+    checks: &Checks,
+) -> Checked {
+    let tables = tables_of(bricks);
+    let enums = enums_of(bricks);
+    let relations = relations_of(arrows);
+    let mut all = problems(bricks, arrows);
+    all.extend(design_problems(&tables, &enums, &relations, checks));
+    all.sort_by_key(|problem| problem.severity);
+    // Each object's rules ignored, by its brick, its column or its arrow
+    let mut on_bricks: HashMap<i64, &[String]> = HashMap::new();
+    let mut on_columns: HashMap<(i64, u32), &[String]> = HashMap::new();
+
+    for table in &tables {
+        on_bricks.insert(table.id, &table.def.ignore);
+
+        for column in &table.def.columns {
+            on_columns.insert((table.id, column.id), &column.ignore);
+        }
+    }
+
+    for item in &enums {
+        on_bricks.insert(item.id, &item.def.ignore);
+    }
+
+    let on_arrows: HashMap<i64, &[String]> = relations
+        .iter()
+        .map(|relation| (relation.id, relation.def.ignore.as_slice()))
+        .collect();
+    let ignores = |owner: Owner| -> &[String] {
+        match owner {
+            Owner::None => None,
+            Owner::Brick(id) => on_bricks.get(&id).copied(),
+            Owner::Column(id, column) => on_columns.get(&(id, column)).copied(),
+            Owner::Arrow(id) => on_arrows.get(&id).copied(),
+        }
+        .unwrap_or(&[])
+    };
+    let (ignored, problems): (Vec<Problem>, Vec<Problem>) = all.into_iter().partition(|problem| {
+        problem.severity != Severity::Error
+            && ignores(problem.owner)
+                .iter()
+                .any(|rule| rule == problem.rule)
+    });
+
+    Checked { problems, ignored }
 }
 
 // A column of a table or a view, by brick and column id: its name and type
@@ -608,11 +719,9 @@ fn view_problems(
     problems: &mut Vec<Problem>,
 ) {
     let problem = |severity, message: String, bricks: Vec<i64>, arrows: Vec<i64>| Problem {
-        severity,
-        message,
         bricks,
         arrows,
-        columns: Vec::new(),
+        ..Problem::new("", severity, message)
     };
     let readable = |brick: i64| {
         objects.iter().any(|item| {
@@ -655,12 +764,16 @@ fn view_problems(
         };
 
         if view.def.columns.is_empty() {
-            problems.push(problem(
-                Severity::Error,
-                format!("{name} has no columns"),
-                vec![view.id],
-                vec![],
-            ));
+            problems.push(
+                problem(
+                    Severity::Error,
+                    format!("{name} has no columns"),
+                    vec![view.id],
+                    vec![],
+                )
+                .rule("no-columns")
+                .owned(Owner::None),
+            );
         }
 
         let mut seen: HashMap<String, u32> = HashMap::new();
@@ -672,34 +785,50 @@ fn view_problems(
             };
 
             if column.name.is_empty() {
-                problems.push(on_column(
-                    Severity::Error,
-                    format!("A column of {name} has no name"),
-                    vec![column.id],
-                ));
+                problems.push(
+                    on_column(
+                        Severity::Error,
+                        format!("A column of {name} has no name"),
+                        vec![column.id],
+                    )
+                    .rule("column-name")
+                    .owned(Owner::None),
+                );
                 continue;
             }
 
             if let Some(first) = seen.insert(column.name.to_lowercase(), column.id) {
-                problems.push(on_column(
-                    Severity::Error,
-                    format!("{name} has two columns named {}", column.name),
-                    vec![first, column.id],
-                ));
+                problems.push(
+                    on_column(
+                        Severity::Error,
+                        format!("{name} has two columns named {}", column.name),
+                        vec![first, column.id],
+                    )
+                    .rule("duplicate-column")
+                    .owned(Owner::None),
+                );
             }
 
             if column.kind.trim().is_empty() {
-                problems.push(on_column(
-                    Severity::Error,
-                    format!("{name}.{} has no type", column.name),
-                    vec![column.id],
-                ));
+                problems.push(
+                    on_column(
+                        Severity::Error,
+                        format!("{name}.{} has no type", column.name),
+                        vec![column.id],
+                    )
+                    .rule("no-type")
+                    .owned(Owner::None),
+                );
             } else if !typed(&column.kind, schema) {
-                problems.push(on_column(
-                    Severity::Warning,
-                    format!("{} is not an SQL type", column.kind),
-                    vec![column.id],
-                ));
+                problems.push(
+                    on_column(
+                        Severity::Warning,
+                        format!("{} is not an SQL type", column.kind),
+                        vec![column.id],
+                    )
+                    .rule("unknown-type")
+                    .owned(Owner::None),
+                );
             }
 
             let Some(source) = column.source else {
@@ -994,6 +1123,7 @@ mod tests {
             on_delete: None,
             on_update: None,
             name: None,
+            ignore: Vec::new(),
         };
 
         (

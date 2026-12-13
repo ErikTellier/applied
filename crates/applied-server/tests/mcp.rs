@@ -56,6 +56,19 @@ async fn tool(app: &Arc<App>, name: &str, arguments: Value) -> (bool, Value) {
     )
 }
 
+// A page's problems without its hints (docs/specs/database-design-checks.md): advice the tests of
+// the rules leave to their own tests
+fn not_hints(problems: &Value) -> Value {
+    json!(
+        problems
+            .as_array()
+            .expect("problems")
+            .iter()
+            .filter(|problem| problem["severity"] != "hint")
+            .collect::<Vec<_>>()
+    )
+}
+
 // A tool that must succeed: its value
 async fn ok(app: &Arc<App>, name: &str, arguments: Value) -> Value {
     let (error, value) = tool(app, name, arguments).await;
@@ -892,9 +905,11 @@ fn an_agent_draws_and_checks_a_database_by_name() {
         assert_eq!(edited["columns"]["orders.id"], json!(1));
         assert_eq!(edited["columns"]["orders.user_id"], json!(2));
         assert_eq!(
-            edited["problems"],
-            json!([{ "severity": "error", "message": "notes has no primary key",
-                     "bricks": [edited["ids"]["notes"]], "arrows": [], "columns": [] }])
+            not_hints(&edited["problems"]),
+            json!([{ "rule": "no-primary-key", "severity": "error",
+                     "message": "notes has no primary key",
+                     "bricks": [edited["ids"]["notes"]], "arrows": [], "columns": [],
+                     "owner": { "brick": edited["ids"]["notes"] }, "fixes": [] }])
         );
 
         // A later call finds them by name as saved: a column added, one changed and renamed, the
@@ -912,9 +927,11 @@ fn an_agent_draws_and_checks_a_database_by_name() {
         )
         .await;
         assert_eq!(
-            again["problems"],
-            json!([{ "severity": "warning", "message": "feeling is not an SQL type",
-                     "bricks": [users], "arrows": [], "columns": [{ "brick": users, "id": 4 }] }])
+            not_hints(&again["problems"]),
+            json!([{ "rule": "unknown-type", "severity": "warning",
+                     "message": "feeling is not an SQL type",
+                     "bricks": [users], "arrows": [], "columns": [{ "brick": users, "id": 4 }],
+                     "owner": { "brick": users, "column": 4 }, "fixes": [] }])
         );
         ok(
             &app,
@@ -923,7 +940,7 @@ fn an_agent_draws_and_checks_a_database_by_name() {
         )
         .await;
         assert_eq!(
-            ok(&app, "check_page", json!({ "page": page })).await["problems"],
+            not_hints(&ok(&app, "check_page", json!({ "page": page })).await["problems"]),
             json!([])
         );
 
@@ -955,7 +972,7 @@ fn an_agent_draws_and_checks_a_database_by_name() {
             json!([{ "id": edited["ids"]["orders.user_id -> users.id"], "from": "orders.user_id",
                      "to": "users.id", "from_end": "0..N", "to_end": "1", "color": "ink",
                      "cardinality": "many_to_one", "on_delete": "cascade",
-                     "on_update": null, "name": null }])
+                     "on_update": null, "name": null, "ignore": [] }])
         );
 
         // One brick a table, its size its definition's: users 3 rows, its relation on the rows
@@ -1057,7 +1074,7 @@ fn an_agent_adds_indexes_checks_and_generated_columns() {
             ] }),
         )
         .await;
-        assert_eq!(edited["problems"], json!([]), "{edited}");
+        assert_eq!(not_hints(&edited["problems"]), json!([]), "{edited}");
         assert_eq!(
             edited["columns"]["orders.orders_customer_id_created_at_idx"],
             json!(7)
@@ -1208,7 +1225,7 @@ fn an_agent_relates_composite_keys_and_sets_a_relation_s_ends_and_colour() {
             edited["ids"]["shipments.(order_id, line) -> order_items.(order_id, line)"].clone();
         let selfish = edited["ids"]["shipments.parent_id -> shipments.id"].clone();
         assert!(composite.is_i64() && selfish.is_i64(), "{edited}");
-        assert_eq!(edited["problems"], json!([]), "{edited}");
+        assert_eq!(not_hints(&edited["problems"]), json!([]), "{edited}");
 
         // Read back as relate takes them, the ends' notations derived: the composite's end
         // mandatory (its columns not null), the self relation's optional (parent_id nullable)
@@ -1359,7 +1376,7 @@ fn an_agent_draws_schemas_and_views_by_qualified_names() {
             ] }),
         )
         .await;
-        assert_eq!(edited["problems"], json!([]), "{edited}");
+        assert_eq!(not_hints(&edited["problems"]), json!([]), "{edited}");
         let view = edited["ids"]["billing.unpaid_invoices"].clone();
         assert!(view.is_i64(), "{edited}");
         assert_eq!(
@@ -1396,10 +1413,10 @@ fn an_agent_draws_schemas_and_views_by_qualified_names() {
         )
         .await;
         assert_eq!(
-            again["problems"],
-            json!([{ "severity": "warning",
+            not_hints(&again["problems"]),
+            json!([{ "rule": "", "severity": "warning",
                      "message": "billing.unpaid_invoices reads archive.invoices, which its query does not name",
-                     "bricks": [view], "arrows": [], "columns": [] }])
+                     "bricks": [view], "arrows": [], "columns": [], "owner": null, "fixes": [] }])
         );
 
         // Read back: schemas on tables and enums, the view with its reads and sources
@@ -1436,7 +1453,7 @@ fn an_agent_draws_schemas_and_views_by_qualified_names() {
             ] }),
         )
         .await;
-        assert_eq!(last["problems"], json!([]), "{last}");
+        assert_eq!(not_hints(&last["problems"]), json!([]), "{last}");
         let count: i64 = board
             .connect()
             .query_row("SELECT count(*) FROM arrow WHERE role = 9", [], |row| {
@@ -1490,7 +1507,7 @@ fn an_agent_writes_sequences_functions_and_a_tables_parts() {
             ] }),
         )
         .await;
-        assert_eq!(edited["problems"], json!([]), "{edited}");
+        assert_eq!(not_hints(&edited["problems"]), json!([]), "{edited}");
         assert!(edited["ids"]["invoice_number"].is_i64(), "{edited}");
         assert!(edited["ids"]["set_updated_at"].is_i64(), "{edited}");
 

@@ -273,10 +273,19 @@ fn one_model_is_shown_and_edited_on_several_pages() {
         .await
         .json();
         let notes = named(&tables(&connection, main), "notes").0;
+        // Design hints aside (docs/specs/database-design-checks.md)
+        let not_hints: Vec<&Value> = problems["problems"]
+            .as_array()
+            .expect("problems")
+            .iter()
+            .filter(|problem| problem["severity"] != "hint")
+            .collect();
         assert_eq!(
-            problems["problems"],
-            json!([{ "severity": "error", "message": "notes has no primary key", "bricks": [notes],
-                     "arrows": [], "columns": [], "page": main }])
+            json!(not_hints),
+            json!([{ "rule": "no-primary-key", "severity": "error",
+                     "message": "notes has no primary key", "bricks": [notes],
+                     "arrows": [], "columns": [], "owner": { "brick": notes }, "fixes": [],
+                     "page": main }])
         );
 
         // A view made through the API as the front makes it: no section, its main page's taken

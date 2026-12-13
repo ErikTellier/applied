@@ -13,6 +13,7 @@ import {
   readTable,
   removeColumns,
   updateColumn,
+  withRuleIgnored,
   writeEnum,
   writeRelation,
   writeTable,
@@ -32,6 +33,13 @@ interface Fixtures {
     table: string;
     relation: { from: number; to: number; more?: [number, number][] };
     minimum: number;
+  }[];
+  ignores: {
+    kind: 'table' | 'enum' | 'relation';
+    text: string;
+    canonical: string;
+    ignore: string[];
+    columns?: Record<string, string[]>;
   }[];
 }
 
@@ -99,6 +107,37 @@ describe('the definitions', () => {
     for (const { table, relation, minimum } of fixtures.endMinimums) {
       expect(endMinimum(readTable(table), relation), JSON.stringify(relation)).toBe(minimum);
     }
+  });
+});
+
+describe('the design checks ignored (docs/specs/database-design-checks.md)', () => {
+  it('reads and writes them as the fixtures say, last and only when there is one', () => {
+    for (const { kind, text, canonical, ignore, columns } of fixtures.ignores) {
+      if (kind === 'table') {
+        const table = readTable(text);
+        expect(table?.ignore ?? []).toEqual(ignore);
+
+        for (const column of table?.columns ?? []) {
+          expect(column.ignore ?? []).toEqual(columns?.[String(column.id)]);
+        }
+
+        expect(table && writeTable(table)).toBe(canonical);
+      } else if (kind === 'enum') {
+        const enumeration = readEnum(text);
+        expect(enumeration?.ignore ?? []).toEqual(ignore);
+        expect(enumeration && writeEnum(enumeration)).toBe(canonical);
+      } else {
+        const relation = readRelation(text);
+        expect(relation.ignore ?? []).toEqual(ignore);
+        expect(writeRelation(relation)).toBe(canonical);
+      }
+    }
+  });
+
+  it('adds and takes out a rule', () => {
+    expect(withRuleIgnored(undefined, 'naming', true)).toEqual(['naming']);
+    expect(withRuleIgnored(['naming'], 'fk-index', true)).toEqual(['fk-index', 'naming']);
+    expect(withRuleIgnored(['naming'], 'naming', false)).toBeUndefined();
   });
 });
 

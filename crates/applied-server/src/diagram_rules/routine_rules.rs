@@ -125,11 +125,8 @@ pub fn problems(
     let routines = routines_of(bricks);
     let mut problems = Vec::new();
     let mark = |severity, message: String, bricks: Vec<i64>| Problem {
-        severity,
-        message,
         bricks,
-        arrows: Vec::new(),
-        columns: Vec::new(),
+        ..Problem::new("", severity, message)
     };
 
     // Names: a sequence or a partition shares the tables' and enums' space

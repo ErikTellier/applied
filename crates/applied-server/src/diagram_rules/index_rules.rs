@@ -51,11 +51,9 @@ fn likeness(index: &IndexDef) -> String {
 pub fn index_problems(tables: &[Table]) -> Vec<Problem> {
     let mut problems = Vec::new();
     let on = |table: &Table, severity, message: String, ids: Vec<u32>| Problem {
-        severity,
-        message,
         bricks: vec![table.id],
-        arrows: Vec::new(),
         columns: ids.into_iter().map(|id| (table.id, id)).collect(),
+        ..Problem::new("", severity, message)
     };
 
     // Index names are the page's, as tables' are (PostgreSQL keeps them in one namespace)
@@ -79,11 +77,13 @@ pub fn index_problems(tables: &[Table]) -> Vec<Problem> {
 
     for list in taken {
         problems.push(Problem {
-            severity: Severity::Error,
-            message: format!("Two indexes are named {}", list[0].2),
             bricks: list.iter().map(|(brick, _, _)| *brick).collect(),
-            arrows: Vec::new(),
             columns: list.iter().map(|(brick, id, _)| (*brick, *id)).collect(),
+            ..Problem::new(
+                "duplicate-name",
+                Severity::Error,
+                format!("Two indexes are named {}", list[0].2),
+            )
         });
     }
 

@@ -29,6 +29,7 @@ import { fetchAgents, type AgentsState } from '../api/agents.js';
 import { AgentsPanel } from '../ui/agents-panel.js';
 import { ProblemsCount, ProblemsPanel } from '../ui/problems-panel.js';
 import type { DatabaseEditing } from '../diagrams/database-model.js';
+import { checksOf, type PageChecks } from '../diagrams/database-checks.js';
 import type {
   ColumnFocus,
   PartFocus,
@@ -42,7 +43,12 @@ import {
 } from '../ui/database-panel/database-actions.js';
 import { devDatabase } from '../ui/database-panel/dev-database.js';
 import { useEditingVersion } from '../ui/database-panel/fields.js';
-import { pageProblems, type NotebookPage, type PageProblem } from '../api/notebook.js';
+import {
+  pageChecked,
+  type NotebookPage,
+  type PageChecked,
+  type PageProblem,
+} from '../api/notebook.js';
 import { Inspector, selectionTab } from '../ui/inspector.js';
 import { NotebookLists } from '../ui/notebook-lists.js';
 import { PageHeader } from '../ui/page-header.js';
@@ -238,10 +244,11 @@ function useInspector(engine: BoardEngine | undefined): ShownInspector | null {
 }
 
 // A diagram page's problems (docs/specs/diagram-pages.md, items 6 and 7): asked again each time
-// what it shows is saved, none on another page or while the API does not answer
-function useProblems(page: NotebookPage | undefined, saved: boolean): PageProblem[] {
+// what it shows is saved, or its checks change (`asked`), none on another page or while the API
+// does not answer; with those ignored and the counts (docs/specs/database-design-checks.md)
+function useProblems(page: NotebookPage | undefined, saved: boolean, asked: number): PageChecked {
   // The problems found, with the page they are of: another page's are never shown
-  const [found, setFound] = useState<{ id: number; problems: PageProblem[] }>();
+  const [found, setFound] = useState<{ id: number; checked: PageChecked }>();
   const id = page?.kind === 'diagram' ? page.id : undefined;
 
   useEffect(() => {
@@ -250,10 +257,10 @@ function useProblems(page: NotebookPage | undefined, saved: boolean): PageProble
     }
 
     let current = true;
-    pageProblems(id)
-      .then((problems) => {
+    pageChecked(id)
+      .then((checked) => {
         if (current) {
-          setFound({ id, problems });
+          setFound({ id, checked });
         }
       })
       .catch(() => undefined);
@@ -261,13 +268,23 @@ function useProblems(page: NotebookPage | undefined, saved: boolean): PageProble
     return () => {
       current = false;
     };
-  }, [id, saved]);
+  }, [id, saved, asked]);
 
-  return found !== undefined && found.id === id ? found.problems : NO_PROBLEMS;
+  return found !== undefined && found.id === id ? found.checked : NO_PROBLEMS;
 }
 
 // A page with no problems found yet
-const NO_PROBLEMS: PageProblem[] = [];
+const NO_PROBLEMS: PageChecked = {
+  problems: [],
+  ignored: [],
+  counts: { error: 0, warning: 0, hint: 0, ignored: 0 },
+};
+
+// The problems the board marks and the pill counts: errors and warnings, hints aside
+// (docs/specs/database-design-checks.md, item 2)
+function marked(problems: readonly PageProblem[]): PageProblem[] {
+  return problems.filter((problem) => problem.severity !== 'hint');
+}
 
 // A page's card as it would land, in pixels of the board's area
 interface CardDrop {
@@ -606,18 +623,25 @@ function Shell({
   // What the ribbon shows its commands for: a diagram page shows its type's
   // (docs/specs/diagram-pages.md, item 5)
   const kind = ribbonPageOf(page);
-  const found = useProblems(page, shell?.save === 'saved');
+  // The page's checks changed: its problems asked again (docs/specs/database-design-checks.md)
+  const [checksAsked, setChecksAsked] = useState(0);
+  const found = useProblems(page, shell?.save === 'saved', checksAsked);
   // A model's problems on its other pages say on which (docs/specs/database-model-pages.md,
   // item 18)
   const model = shell?.model;
-  const problems = useMemo(
-    () =>
-      found.map((problem) => {
-        const on = model?.pages.find((one) => one.id === problem.page);
-        return on ? { ...problem, message: `${problem.message} (on ${on.title})` } : problem;
-      }),
-    [found, model],
-  );
+  const checked = useMemo((): PageChecked => {
+    const named = (problem: PageProblem): PageProblem => {
+      const on = model?.pages.find((one) => one.id === problem.page);
+      return on ? { ...problem, message: `${problem.message} (on ${on.title})` } : problem;
+    };
+
+    return {
+      ...found,
+      problems: found.problems.map(named),
+      ignored: found.ignored.map(named),
+    };
+  }, [found, model]);
+  const problems = useMemo(() => marked(checked.problems), [checked]);
   const onView = model !== undefined && page !== undefined && model.id !== page.id;
   // A problem picked: framed here, or its page opened on it
   const pickProblem = (problem: PageProblem): void => {
@@ -633,6 +657,22 @@ function Shell({
 
     engine.focus();
   };
+  const pageChecks = useMemo(() => checksOf(page?.settings), [page?.settings]);
+  const saveChecks = useCallback(
+    (next: PageChecks): void => {
+      if (page === undefined || engine?.notebook.setPageSettings === undefined) {
+        return;
+      }
+
+      void engine.notebook
+        .setPageSettings(page.id, { ...page.settings, checks: next })
+        .then(() => {
+          setChecksAsked((was) => was + 1);
+        })
+        .catch(() => undefined);
+    },
+    [engine, page],
+  );
 
   // The problems marked on the board, red or amber (docs/specs/diagram-pages.md, items 6 and 9)
   useEffect(() => {
@@ -1276,7 +1316,9 @@ function Shell({
             <DatabasePanel
               editing={editing}
               actions={databaseActions}
-              problems={problems}
+              checked={checked}
+              checks={pageChecks}
+              onChecks={saveChecks}
               onPickProblem={pickProblem}
               tab={panelTab}
               onTab={setPanelTab}

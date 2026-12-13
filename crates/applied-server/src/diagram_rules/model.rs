@@ -96,6 +96,8 @@ pub struct ColumnDef {
     pub note: Option<String>,
     /// Its generation (docs/specs/database-indexes.md), None for a plain column.
     pub generated: Option<GeneratedDef>,
+    /// The design checks ignored on it (docs/specs/database-design-checks.md, item 22)
+    pub ignore: Vec<String>,
 }
 
 impl ColumnDef {
@@ -116,6 +118,7 @@ impl ColumnDef {
             check: None,
             note: None,
             generated: None,
+            ignore: Vec::new(),
         }
     }
 }
@@ -142,6 +145,8 @@ pub struct TableDef {
     pub parts: TableParts,
     pub detail: Detail,
     pub linked: Vec<u32>,
+    /// The design checks ignored on it (docs/specs/database-design-checks.md, item 22)
+    pub ignore: Vec<String>,
 }
 
 impl TableDef {
@@ -200,6 +205,8 @@ pub struct EnumDef {
     pub schema: Option<String>,
     pub values: Vec<EnumValue>,
     pub detail: Detail,
+    /// The design checks ignored on it (docs/specs/database-design-checks.md, item 22)
+    pub ignore: Vec<String>,
 }
 
 /// RelationDef
@@ -217,6 +224,8 @@ pub struct RelationDef {
     pub on_delete: Option<String>,
     pub on_update: Option<String>,
     pub name: Option<String>,
+    /// The design checks ignored on it (docs/specs/database-design-checks.md, item 22)
+    pub ignore: Vec<String>,
 }
 
 /// The page's default schema, written whole in qualified names; an object in it stores none.
@@ -282,6 +291,39 @@ pub(crate) fn whole(value: Option<&Value>, fallback: u32) -> u32 {
     }
 }
 
+/// read_ignore
+///
+/// Args:    value: a definition's `ignore`
+/// Returns: the rule ids in it, sorted, each once; empty for a missing or malformed list (an
+///          unknown id is kept: a later rule, or one removed)
+pub fn read_ignore(value: Option<&Value>) -> Vec<String> {
+    let mut rules: Vec<String> = value
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(Value::as_str)
+                .filter(|rule| !rule.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    rules.sort();
+    rules.dedup();
+    rules
+}
+
+// A canonical object with its `ignore` written last, and only when it holds a rule, so every
+// definition written before the design checks keeps its exact text
+fn with_ignore(mut value: Value, ignore: &[String]) -> Value {
+    if !ignore.is_empty()
+        && let Value::Object(map) = &mut value
+    {
+        map.insert("ignore".into(), json!(ignore));
+    }
+
+    value
+}
+
 fn read_column(value: &Value) -> Option<ColumnDef> {
     let item = value.as_object()?;
     let id = whole(item.get("id"), 0);
@@ -310,6 +352,7 @@ fn read_column(value: &Value) -> Option<ColumnDef> {
         check: string_or_none(item.get("check")),
         note: string_or_none(item.get("note")),
         generated: read_generated(item.get("generated")),
+        ignore: read_ignore(item.get("ignore")),
     })
 }
 
@@ -366,6 +409,7 @@ pub fn read_table(text: &str) -> Option<TableDef> {
         parts,
         detail,
         linked,
+        ignore: read_ignore(value.get("ignore")),
     })
 }
 
@@ -399,7 +443,7 @@ pub fn write_table(table: &TableDef) -> String {
                 map.insert("note".into(), json!(column.note));
             }
 
-            item
+            with_ignore(item, &column.ignore)
         })
         .collect();
     let mut value = json!({
@@ -452,7 +496,7 @@ pub fn write_table(table: &TableDef) -> String {
         }
     }
 
-    with_schema(value, &table.schema).to_string()
+    with_ignore(with_schema(value, &table.schema), &table.ignore).to_string()
 }
 
 /// read_enum
@@ -480,6 +524,7 @@ pub fn read_enum(text: &str) -> Option<EnumDef> {
             Detail::Full => Detail::Full,
             _ => Detail::Header,
         },
+        ignore: read_ignore(value.get("ignore")),
     })
 }
 
@@ -502,7 +547,7 @@ pub fn write_enum(enumeration: &EnumDef) -> String {
         object.insert("detail".to_owned(), json!("header"));
     }
 
-    with_schema(value, &enumeration.schema).to_string()
+    with_ignore(with_schema(value, &enumeration.schema), &enumeration.ignore).to_string()
 }
 
 fn action(value: Option<&Value>) -> Option<String> {
@@ -527,6 +572,7 @@ pub fn read_relation(text: &str) -> RelationDef {
         on_delete: action(value.get("onDelete")),
         on_update: action(value.get("onUpdate")),
         name: string_or_none(value.get("name")),
+        ignore: read_ignore(value.get("ignore")),
     }
 }
 
@@ -615,7 +661,7 @@ pub fn write_relation(relation: &RelationDef) -> String {
     value.insert("onDelete".into(), json!(relation.on_delete));
     value.insert("onUpdate".into(), json!(relation.on_update));
     value.insert("name".into(), json!(relation.name));
-    Value::Object(value).to_string()
+    with_ignore(Value::Object(value), &relation.ignore).to_string()
 }
 
 /// new_table_def
@@ -767,6 +813,39 @@ mod tests {
         assert_eq!(relation.pairs(), vec![(3, 4), (5, 6)]);
         relation.set_pairs(&[(7, 8)]);
         assert!(relation.more.is_empty());
+    }
+
+    #[test]
+    fn reads_and_writes_the_shared_ignores() {
+        let fixtures = fixtures();
+
+        for case in fixtures["ignores"].as_array().expect("ignores") {
+            let text = case["text"].as_str().expect("a text");
+            let (ignore, canonical) = match case["kind"].as_str() {
+                Some("table") => {
+                    let table = read_table(text).expect("a table");
+                    for column in &table.columns {
+                        assert_eq!(
+                            json!(column.ignore),
+                            case["columns"][column.id.to_string()],
+                            "{text}"
+                        );
+                    }
+                    (table.ignore.clone(), write_table(&table))
+                }
+                Some("enum") => {
+                    let enumeration = read_enum(text).expect("an enum");
+                    (enumeration.ignore.clone(), write_enum(&enumeration))
+                }
+                _ => {
+                    let relation = read_relation(text);
+                    (relation.ignore.clone(), write_relation(&relation))
+                }
+            };
+
+            assert_eq!(json!(ignore), case["ignore"], "{text}");
+            assert_eq!(canonical, case["canonical"], "{text}");
+        }
     }
 
     #[test]
