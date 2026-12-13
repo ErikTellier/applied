@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   addColumn,
+  blankColumn,
   idType,
   moveColumnTo,
   moveColumns,
@@ -18,6 +19,7 @@ import {
   writeTable,
   type TableDef,
 } from '../../src/diagrams/database-model.js';
+import { enumSize, flagsOf, rowAt, rowTop, tableSize } from '../../src/diagrams/database-layout.js';
 
 interface Fixtures {
   tables: { text: string; table: unknown; canonical: string }[];
@@ -113,5 +115,35 @@ describe('the edits on a table', () => {
     expect(names(moveColumnTo(wide, 4, 0))).toEqual(['c', 'id', 'a', 'b']);
     expect(names(removeColumns(wide, [2, 3]))).toEqual(['id', 'c']);
     expect(removeColumns(wide, [4]).next).toBe(5);
+  });
+});
+
+describe('the blocks sizes', () => {
+  // Every character 7 wide, whatever the font
+  const measure = (text: string): number => text.length * 7;
+
+  it('sizes a table from its rows: 280 at least, on the grid of 8', () => {
+    const table = newTableDef('orders', 'postgresql');
+    expect(tableSize(table, measure)).toEqual({ width: 280, height: 2 + 44 + 20 + 34 });
+
+    const wide = addColumn(table, undefined, 'a_very_long_column_name_indeed', 'timestamptz').table;
+    const size = tableSize(updateColumn(wide, 2, { notNull: true, check: 'x' }), measure);
+    // 20 + 22 + 10 + 210 + 10 + (14+10 + 4 + 14+10) + 10 + 77, then 18 around, up to a multiple of 8
+    expect(size.width).toBe(432);
+    expect(size.height).toBe(2 + 44 + 20 + 34 * 2 + 2);
+  });
+
+  it('sizes an enum and finds the row under a point', () => {
+    expect(enumSize({ name: 'e', values: [{ name: 'a', note: null }] }, measure).height).toBe(
+      2 + 44 + 20 + 30,
+    );
+    expect(
+      flagsOf({ ...blankColumn(1, 'n', 'integer'), increment: 'identity', notNull: true }),
+    ).toEqual(['AI', 'NN']);
+    expect(rowAt(rowTop(0) + 1, 3)).toBe(0);
+    expect(rowAt(rowTop(2) + 33, 3)).toBe(2);
+    expect(rowAt(rowTop(1) - 1, 3)).toBe(-1);
+    expect(rowAt(10, 3)).toBe(-1);
+    expect(rowAt(rowTop(3) + 1, 3)).toBe(-1);
   });
 });
