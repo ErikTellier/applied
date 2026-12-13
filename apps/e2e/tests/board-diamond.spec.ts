@@ -31,7 +31,10 @@ import {
   remove,
   type Hooks,
 } from '../support/test-bricks.js';
-import { expectTool, inspector } from '../support/ribbon.js';
+import { dockTool } from '../support/commands.js';
+
+// The inspector panel, shown beside every whiteboard page (whiteboard-shell.md)
+const inspector = (page: Page) => page.getByRole('complementary', { name: 'Inspector' });
 
 // The colour Red, its index in BRICK_COLORS
 const RED = 6;
@@ -99,7 +102,7 @@ test('draws a diamond of 200 × 120 with D by a click, kept after a reload', asy
 
   try {
     await page.keyboard.press('d');
-    await expectTool(page, 'Diamond (D)');
+    await expect(dockTool(page, 'Diamond (D)')).toHaveAttribute('aria-pressed', 'true');
     const click = onScreen(screen, corner.x, corner.y);
     await page.mouse.click(click.x, click.y);
     await page.keyboard.type(text);
@@ -195,7 +198,7 @@ test('anchors an arrow to its corner; the inspector colours both and changes its
 
     // The diamond alone: the Shape row turns it into a rectangle, Ctrl+Z gives it back
     await page.mouse.click(centre.x, centre.y);
-    await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
+    await inspector(page).getByRole('button', { name: 'Rectangle', exact: true }).click();
     await savedChanges(page);
     expect((await savedOf(diamond.text))[0]?.shape).toBe(SHAPE_RECTANGLE);
     await page.keyboard.press('Control+z');

@@ -32,7 +32,7 @@ import {
   remove,
   type Hooks,
 } from '../support/test-bricks.js';
-import { expectTool } from '../support/ribbon.js';
+import { dockTool } from '../support/commands.js';
 
 // How soon a second page shows a change, in ms
 const OTHER_PAGE_MS = 3_000;
@@ -124,11 +124,11 @@ test('draws an ellipse with O by a click and by a drag, kept after a reload and 
   try {
     // A click: an ellipse of 160 × 100 centred on it, its text open at once, Select back
     await page.keyboard.press('o');
-    await expectTool(page, 'Ellipse (O)');
+    await expect(dockTool(page, 'Ellipse (O)')).toHaveAttribute('aria-pressed', 'true');
     const click = at(corner.x - 200, corner.y);
     await page.mouse.click(click.x, click.y);
     await page.keyboard.type(texts[0] ?? '');
-    await expectTool(page, 'Select (V)');
+    await expect(dockTool(page, 'Select (V)')).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.press('Escape');
 
     // A drag: the ellipse in the box dragged
