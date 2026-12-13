@@ -1,20 +1,31 @@
-// A Database page's blocks drawn (docs/specs/database-tables.md, items 1 to 4, 6 to 8 and 11): the
-// bricks of a role (a table's frame, its header and rows, an enum, a table group) are skipped by
-// the bricks' shader and drawn here instead, as workbench draws its database diagram: a white card
-// with its soft shadow, a header band of the table's colour with a white icon, rows with no lines
-// between them, each with its badge and its flags' pills, the timestamps on a faint band, a
-// group's tinted area and its tab. The texts over them are laid out by text-layout.ts from the
-// same places (table-blocks.ts); the icons are the icon layer's (board-icons.ts), drawn white.
-// Zoomed out, the rows' texts become bars (under 50 %) and a table its header alone (under 20 %).
-// The blocks are rounded boxes of one instance each, drawn in one instanced draw at their bricks'
-// depths (depth.ts), so a brick over a table hides it as any brick would. The model (which rows
-// a table holds, their parts, which are foreign keys) is built again only when the role bricks,
-// the relations or the font change; the instances only when the model, the hovered row or the
-// zoom's band change: a frame where nothing changed writes nothing, and a board with no role
-// costs a scan of its drawn chunks' flags.
+// A Database page's blocks drawn (docs/specs/database-editor.md, Front: Drawing; their look is
+// docs/specs/database-tables.md's, items 1 to 4, 6 to 8 and 11): a table and an enum are each one
+// brick whose text is its definition, skipped by the bricks' shader and drawn here whole from it,
+// as workbench draws its database diagram: a white card with its soft shadow, a header band of
+// the table's colour with a white icon, rows with no lines between them, each with its badge and
+// its flags' pills, the timestamps on a faint band; and a group's tinted area and its tab. The
+// texts over them are laid out by text-layout.ts from the same layout (table-blocks.ts); the icons
+// are the icon layer's (board-icons.ts), drawn white. A row is a foreign key when a relation (an
+// arrow of role 4) starts at its table from its column (the relation's `from`). The hovered row
+// and the selected columns are set by the engine (setHoveredRow, setSelectedColumns) and drawn as
+// a grey and an accent band. Zoomed out, the rows' texts become bars (under 50 %) and a block its
+// header alone (under 20 %). The blocks are rounded boxes of one instance each, drawn in one
+// instanced draw at their bricks' depths (depth.ts), so a brick over a table hides it as any brick
+// would. A block's layout is made once a definition and width (table-blocks.ts) and kept by brick;
+// the model is read again only when the blocks' bricks, the relations or the font change, the
+// instances written again only when the model, the hovered row, the selected columns or the zoom's
+// band change: a frame where nothing changed writes nothing, and a board with no block costs a
+// scan of its drawn chunks' flags.
 import { BRICK_COLORS, FRAME_TITLE_GAP } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { Buffer, BufferUsage, Container, Geometry, GlProgram, Mesh, Shader, State } from 'pixi.js';
+import {
+  BLOCK_BORDER,
+  BLOCK_HEADER,
+  HEADER_ICON,
+  ROW_PADDING,
+  type BlockTextMeasure,
+} from '../diagrams/database-layout.js';
 import type { ArrowStore } from './arrows.js';
 import type { BoardIcons } from './board-icons.js';
 import { hasText, textAt } from './chunk-load.js';
@@ -22,6 +33,7 @@ import { depthRank, DEPTH_GLSL } from './depth.js';
 import { COLOR_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
 import { keyOf, type BakedChunk, type LiveLayer } from './live-layer.js';
 import {
+  ACCENT,
   BADGE_ICON,
   BADGE_KEY,
   BADGE_LINK,
@@ -32,48 +44,41 @@ import {
   BAR_GREY,
   BAR_HEIGHT,
   BARS_BELOW,
-  BLOCK_COLUMN,
   BLOCK_ENUM,
-  BLOCK_ENUM_VALUE,
   BLOCK_GROUP,
-  BLOCK_TABLE,
-  BLOCK_TABLE_NAME,
+  blockLayout,
   CARD_BORDER,
   CARD_FILL,
   CARD_LINE,
   CARD_RADIUS,
-  columnParts,
   ENUM_ICON,
   FOREIGN_BADGE,
   GROUP_FONT,
   GROUP_LINE_TINT,
   GROUP_RADIUS,
   GROUP_TINT,
-  HEADER_ICON,
-  HEADER_BAND,
+  HEADER_FONT,
   HEADER_ONLY_BELOW,
-  headerInset,
-  ROW_DRAWN,
-  HEADER_PADDING,
   HOVER_BAND,
   isBlockRole,
+  isCardRole,
   KEY_ICON,
   LINK_ICON,
   MUTED,
   PILL_HEIGHT,
   PILL_RADIUS,
-  ROW_PADDING,
   ROW_RADIUS,
+  SELECTED_LINE_TINT,
+  SELECTED_TINT,
   STAMP_TINT,
   TAB_PADDING,
   TAB_TINT,
   TABLE_ICON,
   tint,
   UNIQUE_BADGE,
-  type BlockMeasure,
-  type ColumnParts,
+  type BlockLayout,
 } from './table-blocks.js';
-import { LINE_HEIGHT_RATIO, titleGrowth } from './text-layout.js';
+import { blockMeasure, LINE_HEIGHT_RATIO, titleGrowth, type Measure } from './text-layout.js';
 
 /** The role of a Database page's relation, an arrow (diagrams/database.ts). */
 const RELATION_ROLE = 4;
@@ -197,9 +202,10 @@ void main() {
 }
 `;
 
-// A role brick read from a chunk or the live layer, kept between rebuilds: its key, role, box
-// (from the live layer's origin), rank, colour and text; the table holding it (an index into the
-// records, -1 for none); a row's parts, once laid out
+// A block's brick read from a chunk or the live layer, kept between rebuilds: its key, role, box
+// (from the live layer's origin), rank, colour and text; a table's or an enum's layout (undefined
+// for a group, or a text that is not a definition); a group's name's width, as its tab's text is
+// laid out
 interface Brick {
   key: string;
   role: number;
@@ -210,28 +216,25 @@ interface Brick {
   rank: number;
   color: number;
   text: string;
-  table: number;
-  parts: ColumnParts | undefined;
-  foreign: boolean;
-  // A group's name's width, as its tab's text is laid out
+  layout: BlockLayout | undefined;
   nameWidth: number;
 }
 
-// A table's or an enum's model: its frame, its header (-1 for none), its rows top to bottom, its
-// colour, and the first of its last rows that are timestamps (rows.length for none)
-interface Table {
-  frame: number;
-  header: number;
-  rows: number[];
-  color: number;
-  stamps: number;
+// A block's layout kept by its brick, with what it was made from: so a rebuild (a drag elsewhere
+// on the page, say) compares a text and a width rather than laying the block out again
+interface KeptLayout {
+  text: string;
+  width: number;
+  measure: BlockTextMeasure;
+  layout: BlockLayout | undefined;
 }
 
 /**
  * BoardBlocks
  *
  * Usage:  the blocks' layer: `layer` goes in the stage with the bricks, after them; update() each
- *         frame, then hand icons() to the icon layer's update.
+ *         frame, then hand icons() to the icon layer's update. setHoveredRow() and
+ *         setSelectedColumns() say which rows the engine shows hovered and selected.
  */
 export class BoardBlocks {
   readonly layer = new Container();
@@ -239,11 +242,10 @@ export class BoardBlocks {
   private data = new Float32Array(64 * BLOCK_FLOATS);
   private bytes = new Uint8Array(this.data.buffer);
   private count = 0;
-  // The role bricks, kept between rebuilds (their objects reused), and how many are in use
+  // The blocks' bricks, kept between rebuilds (their objects reused), and how many are in use
   private readonly bricks: Brick[] = [];
   private used = 0;
-  private readonly tables: Table[] = [];
-  private tableCount = 0;
+  private readonly layouts = new Map<string, KeptLayout>();
   // The icons the blocks draw: name, x, y, side, rank
   private iconNames: string[] = [];
   private iconPlaces = new Float32Array(64 * 4);
@@ -251,13 +253,21 @@ export class BoardBlocks {
   // What the model and the instances were built from
   private dataStamp = Number.NaN;
   private drawStamp = Number.NaN;
-  private drawHovered: string | undefined;
+  private marksDrawn = -1;
   private readonly buffers = new WeakMap<ArrayBuffer, number>();
   private nextBuffer = 1;
-  private readonly foreign = new Set<string>();
+  // The foreign keys: the columns' ids relations start from, by their table's key
+  private readonly foreign = new Map<string, Set<number>>();
   private foreignHash = Number.NaN;
   // The texts decoded from each chunk, by brick, so a rebuild reads no UTF-8 again
   private readonly decoded = new WeakMap<ArrayBuffer, Map<number, string>>();
+  // The row hovered and the columns selected, as the engine set them; `marks` grows with each
+  // change, so the instances are written again
+  private hoveredKey: string | undefined;
+  private hoveredId = 0;
+  private selectedKey: string | undefined;
+  private readonly selectedIds = new Set<number>();
+  private marks = 0;
 
   constructor() {
     this.mesh = makeMesh(this.data);
@@ -270,15 +280,75 @@ export class BoardBlocks {
   }
 
   /**
+   * setHoveredRow
+   *
+   * Args:    table: the key of the table (or enum) whose row is hovered, undefined for none;
+   *          id: the row's column id (an enum's value: its place + 1)
+   * Returns: whether it changed (the caller asks for a frame)
+   * Purpose: the row drawn on a grey band, as workbench's hovered row
+   */
+  setHoveredRow(table: string | undefined, id = 0): boolean {
+    const shown = table === undefined ? 0 : id;
+
+    if (table === this.hoveredKey && shown === this.hoveredId) {
+      return false;
+    }
+
+    this.hoveredKey = table;
+    this.hoveredId = shown;
+    this.marks += 1;
+    return true;
+  }
+
+  /**
+   * setSelectedColumns
+   *
+   * Args:    table: the key of the table whose columns are selected, undefined for none; ids:
+   *          the columns' ids (none: no band, the table itself being selected)
+   * Returns: whether it changed (the caller asks for a frame)
+   * Purpose: the selected columns drawn on an accent band (docs/specs/database-editor.md, item 8)
+   */
+  setSelectedColumns(table: string | undefined, ids: readonly number[] = []): boolean {
+    const key = table === undefined || ids.length === 0 ? undefined : table;
+    let same =
+      key === this.selectedKey && (key === undefined || ids.length === this.selectedIds.size);
+
+    if (same && key !== undefined) {
+      for (const id of ids) {
+        if (!this.selectedIds.has(id)) {
+          same = false;
+          break;
+        }
+      }
+    }
+
+    if (same) {
+      return false;
+    }
+
+    this.selectedKey = key;
+    this.selectedIds.clear();
+
+    if (key !== undefined) {
+      for (const id of ids) {
+        this.selectedIds.add(id);
+      }
+    }
+
+    this.marks += 1;
+    return true;
+  }
+
+  /**
    * update
    *
    * Args:
    *   - squares: the chunks drawn this frame as squares
    *   - live:    the live layer (its chunks, its bricks; its origin is the layer's)
    *   - arrows:  the page's arrows, the relations among them making foreign keys
-   *   - hovered: the brick hovered, if any
    *   - scale:   the view's, screen pixels a board unit
-   *   - measure: the font's widths, once loaded (no row is laid out before)
+   *   - measure: the font's widths, once loaded (no block is laid out before: its card and header
+   *              are drawn alone)
    *
    * Returns: the draws made: one when some block is drawn, else none
    */
@@ -286,9 +356,8 @@ export class BoardBlocks {
     squares: readonly { cx: number; cy: number }[],
     live: LiveLayer,
     arrows: ArrowStore,
-    hovered: string | undefined,
     scale: number,
-    measure: BlockMeasure | undefined,
+    measure: Measure | undefined,
   ): number {
     const stamp = this.stampOf(squares, live, arrows, measure !== undefined);
 
@@ -298,19 +367,20 @@ export class BoardBlocks {
 
     if (stamp !== this.dataStamp) {
       this.dataStamp = stamp;
-      this.build(squares, live, measure);
+      this.build(squares, live, measure === undefined ? undefined : blockMeasure(measure));
       this.drawStamp = Number.NaN;
     }
 
-    // The instances depend on the hovered row, the zoom's band and a group's tab growth
+    // The instances depend on the zoom's band, a group's tab growth, the hovered row and the
+    // selected columns
     const band = scale < HEADER_ONLY_BELOW ? 2 : scale < BARS_BELOW ? 1 : 0;
     const growth = Math.round(titleGrowth(GROUP_TITLE_SIZE, scale) * 100);
     const draw = band * 100_000 + growth;
 
-    if (draw !== this.drawStamp || hovered !== this.drawHovered) {
+    if (draw !== this.drawStamp || this.marks !== this.marksDrawn) {
       this.drawStamp = draw;
-      this.drawHovered = hovered;
-      this.emit(hovered, band, growth / 100);
+      this.marksDrawn = this.marks;
+      this.emit(band, growth / 100);
       this.send();
     }
 
@@ -347,7 +417,7 @@ export class BoardBlocks {
 
   // A number that changes when what the model is built from does: the drawn chunks holding
   // roles (each buffer by its own number), the live layer's edits and origin, the relations and
-  // whether the font is in; 0 when no role brick is drawn
+  // whether the font is in; 0 when no block's brick is drawn
   private stampOf(
     squares: readonly { cx: number; cy: number }[],
     live: LiveLayer,
@@ -390,7 +460,7 @@ export class BoardBlocks {
 
     if (starts !== this.foreignHash) {
       this.foreignHash = starts;
-      arrows.relationStarts(RELATION_ROLE, this.foreign);
+      arrows.relationColumns(RELATION_ROLE, this.foreign);
     }
 
     hash = (Math.imul(hash, 31) + live.edits) | 0;
@@ -402,12 +472,11 @@ export class BoardBlocks {
     return (Math.imul(hash, 4) + (font ? 2 : 0)) | 1;
   }
 
-  // The model built again: the role bricks read, each row and header given its table, the rows
-  // laid out
+  // The model built again: the blocks' bricks read, each table and enum given its layout
   private build(
     squares: readonly { cx: number; cy: number }[],
     live: LiveLayer,
-    measure: BlockMeasure | undefined,
+    measure: BlockTextMeasure | undefined,
   ): void {
     this.used = 0;
     const origin = live.origin;
@@ -434,16 +503,16 @@ export class BoardBlocks {
         fields.y - origin.y,
         fields.width,
         fields.height,
-        depthRank(brick.rank, isFrameRole(fields.role)),
+        depthRank(brick.rank, true),
         fields.color,
         fields.text,
       );
     }
 
-    this.gather(measure);
+    this.layOut(measure);
   }
 
-  // A chunk's role bricks read, those the live layer hides (their width 0) left
+  // A chunk's blocks' bricks read, those the live layer hides (their width 0) left
   private readChunk(chunk: BakedChunk, roles: Uint8Array, origin: { x: number; y: number }): void {
     const floats = new Float32Array(chunk.instances);
     const bytes = new Uint8Array(chunk.instances);
@@ -484,14 +553,15 @@ export class BoardBlocks {
         chunkY + (floats[at + 1] ?? 0),
         width,
         floats[at + 3] ?? 0,
-        depthRank(chunk.order[i] ?? 0, isFrameRole(role)),
+        // A block is ranked in the frames' band, behind the bricks that are not frames
+        depthRank(chunk.order[i] ?? 0, true),
         bytes[at * 4 + COLOR_OFFSET] ?? 0,
         text,
       );
     }
   }
 
-  // A role brick kept, in an object reused from the last build
+  // A block's brick kept, in an object reused from the last build
   private take(
     key: string,
     role: number,
@@ -516,9 +586,7 @@ export class BoardBlocks {
         rank,
         color,
         text,
-        table: -1,
-        parts: undefined,
-        foreign: false,
+        layout: undefined,
         nameWidth: 0,
       };
       this.bricks.push(brick);
@@ -532,122 +600,62 @@ export class BoardBlocks {
       brick.rank = rank;
       brick.color = color;
       brick.text = text;
-      brick.table = -1;
-      brick.parts = undefined;
-      brick.foreign = false;
+      brick.layout = undefined;
       brick.nameWidth = 0;
     }
 
     this.used += 1;
   }
 
-  // Each header and row given the smallest table holding its centre; the tables' rows sorted top
-  // to bottom, laid out, their colour and timestamps found
-  private gather(measure: BlockMeasure | undefined): void {
-    this.tableCount = 0;
-    const bricks = this.bricks;
-
-    for (let t = 0; t < this.used; t += 1) {
-      const frame = bricks[t];
-
-      if (frame?.role !== BLOCK_TABLE && frame?.role !== BLOCK_ENUM) {
-        continue;
-      }
-
-      let table = this.tables[this.tableCount];
-
-      if (!table) {
-        table = { frame: t, header: -1, rows: [], color: 2, stamps: 0 };
-        this.tables.push(table);
-      }
-
-      table.frame = t;
-      table.header = -1;
-      table.rows.length = 0;
-      table.color = 2;
-      frame.table = this.tableCount;
-      this.tableCount += 1;
+  // Each table and enum given its layout, kept by its brick while its text and width stay; a
+  // group its name's width. The layouts of bricks gone are let go once they outnumber those in use.
+  private layOut(measure: BlockTextMeasure | undefined): void {
+    if (!measure) {
+      return;
     }
 
     for (let b = 0; b < this.used; b += 1) {
-      const brick = bricks[b];
+      const brick = this.bricks[b];
 
-      if (brick?.role === BLOCK_GROUP && measure) {
-        brick.nameWidth = measure(brick.text.trim(), 1) * GROUP_FONT;
-      }
-
-      if (
-        !brick ||
-        (brick.role !== BLOCK_TABLE_NAME &&
-          brick.role !== BLOCK_COLUMN &&
-          brick.role !== BLOCK_ENUM_VALUE)
-      ) {
+      if (!brick) {
         continue;
       }
 
-      const cx = brick.x + brick.width / 2;
-      const cy = brick.y + brick.height / 2;
-      let best = -1;
-      let bestArea = Infinity;
-
-      for (let t = 0; t < this.tableCount; t += 1) {
-        const frame = bricks[this.tables[t]?.frame ?? 0];
-
-        if (
-          frame &&
-          cx >= frame.x &&
-          cx <= frame.x + frame.width &&
-          cy >= frame.y &&
-          cy <= frame.y + frame.height &&
-          frame.width * frame.height < bestArea
-        ) {
-          best = t;
-          bestArea = frame.width * frame.height;
-        }
-      }
-
-      const table = this.tables[best];
-
-      if (!table) {
+      if (brick.role === BLOCK_GROUP) {
+        brick.nameWidth = measure(brick.text.trim(), 'header') * (GROUP_FONT / HEADER_FONT);
         continue;
       }
 
-      brick.table = best;
+      const kept = this.layouts.get(brick.key);
 
-      if (brick.role === BLOCK_TABLE_NAME) {
-        table.header = b;
-        table.color = brick.color;
-      } else {
-        table.rows.push(b);
-        brick.foreign = brick.role === BLOCK_COLUMN && this.foreign.has(brick.key);
-        brick.parts = measure
-          ? columnParts(brick.text, brick.width, measure, brick.role === BLOCK_ENUM_VALUE)
-          : undefined;
+      if (kept?.text === brick.text && kept.width === brick.width && kept.measure === measure) {
+        brick.layout = kept.layout;
+        continue;
       }
+
+      const layout = blockLayout(brick.role, brick.text, brick.width, measure);
+      this.layouts.set(brick.key, { text: brick.text, width: brick.width, measure, layout });
+      brick.layout = layout;
     }
 
-    for (let t = 0; t < this.tableCount; t += 1) {
-      const table = this.tables[t];
+    if (this.layouts.size > 2 * this.used + 64) {
+      const inUse = new Set<string>();
 
-      if (!table) {
-        continue;
+      for (let b = 0; b < this.used; b += 1) {
+        inUse.add(this.bricks[b]?.key ?? '');
       }
 
-      table.rows.sort((a, b) => (bricks[a]?.y ?? 0) - (bricks[b]?.y ?? 0));
-      // The timestamps kept apart: the last rows, when they all are
-      let stamps = table.rows.length;
-
-      while (stamps > 0 && bricks[table.rows[stamps - 1] ?? 0]?.parts?.timestamp === true) {
-        stamps -= 1;
+      for (const key of this.layouts.keys()) {
+        if (!inUse.has(key)) {
+          this.layouts.delete(key);
+        }
       }
-
-      table.stamps = stamps;
     }
   }
 
   // The instances and icons written from the model, for the zoom's band (0 all, 1 bars, 2 the
-  // headers alone), the hovered row and a group's tab growth
-  private emit(hovered: string | undefined, band: number, growth: number): void {
+  // headers alone) and a group's tab growth: the groups first, under the tables
+  private emit(band: number, growth: number): void {
     this.count = 0;
     this.iconCount = 0;
     const bricks = this.bricks;
@@ -660,12 +668,11 @@ export class BoardBlocks {
       }
     }
 
-    for (let t = 0; t < this.tableCount; t += 1) {
-      const table = this.tables[t];
-      const frame = table ? bricks[table.frame] : undefined;
+    for (let b = 0; b < this.used; b += 1) {
+      const card = bricks[b];
 
-      if (table && frame) {
-        this.table(table, frame, hovered, band);
+      if (card && isCardRole(card.role)) {
+        this.card(card, band);
       }
     }
   }
@@ -687,9 +694,8 @@ export class BoardBlocks {
       group.rank,
       false,
     );
-    const name = group.text.trim();
 
-    if (name === '') {
+    if (group.nameWidth <= 0) {
       return;
     }
 
@@ -712,221 +718,216 @@ export class BoardBlocks {
     );
   }
 
-  // A table or an enum: its card, its header band and icon, its rows' badges, pills, bars and
-  // bands; its header alone far out
-  private table(table: Table, frame: Brick, hovered: string | undefined, band: number): void {
-    const bricks = this.bricks;
-    const header = table.header >= 0 ? bricks[table.header] : undefined;
-    const color = BRICK_COLORS[table.color] ?? BRICK_COLORS[2];
+  // A table or an enum: its card, its header band and icon, its rows' bands, badges, pills and
+  // bars; its header alone far out
+  private card(card: Brick, band: number): void {
+    const layout = card.layout;
+    const color = BRICK_COLORS[card.color] ?? BRICK_COLORS[2];
     const headerOnly = band === 2;
-    // A padded table's band is the frame's top HEADER_BAND, its header brick lying inside it; a
-    // table made before has its header brick for its band
-    const inset = header ? headerInset(header.height) : 0;
-    const bandHeight = header ? (inset > 0 ? HEADER_BAND : header.y + header.height - frame.y) : 0;
-    const height = headerOnly && header ? bandHeight : frame.height;
+    const rows = layout?.rows.length ?? 0;
+    // The card hugs its header far out, or when it has no row
+    const height = headerOnly || rows === 0 ? BLOCK_BORDER * 2 + BLOCK_HEADER : card.height;
     this.box(
-      frame.x,
-      frame.y,
-      frame.width,
-      height,
+      card.x,
+      card.y,
+      card.width,
+      Math.min(height, card.height),
       CARD_RADIUS,
       CARD_RADIUS,
       CARD_FILL,
       CARD_LINE,
       CARD_BORDER,
-      frame.rank,
+      card.rank,
       true,
     );
+    const last = headerOnly || rows === 0;
+    this.box(
+      card.x + BLOCK_BORDER,
+      card.y + BLOCK_BORDER,
+      card.width - 2 * BLOCK_BORDER,
+      Math.min(BLOCK_HEADER, card.height - 2 * BLOCK_BORDER),
+      CARD_RADIUS - BLOCK_BORDER,
+      last ? CARD_RADIUS - BLOCK_BORDER : 0,
+      color,
+      0,
+      0,
+      card.rank,
+      false,
+    );
+    this.icon(
+      layout?.icon ?? (card.role === BLOCK_ENUM ? ENUM_ICON : TABLE_ICON),
+      card.x + (layout?.header.iconX ?? BLOCK_BORDER + 16),
+      card.y + BLOCK_BORDER + (BLOCK_HEADER - HEADER_ICON) / 2,
+      HEADER_ICON,
+      card.rank,
+    );
 
-    if (header) {
-      const last = headerOnly || table.rows.length === 0;
-      this.box(
-        frame.x + CARD_BORDER,
-        frame.y + CARD_BORDER,
-        frame.width - 2 * CARD_BORDER,
-        bandHeight - CARD_BORDER,
-        CARD_RADIUS - CARD_BORDER,
-        last ? CARD_RADIUS - CARD_BORDER : 0,
-        color,
-        0,
-        0,
-        header.rank,
-        false,
-      );
-      const icon = frame.text.trim();
-      this.icon(
-        /^[a-z0-9-]{1,64}$/.test(icon) ? icon : frame.role === BLOCK_ENUM ? ENUM_ICON : TABLE_ICON,
-        frame.x + HEADER_PADDING,
-        frame.y + (bandHeight - HEADER_ICON) / 2,
-        HEADER_ICON,
-        header.rank,
-      );
-    }
-
-    if (headerOnly) {
+    if (headerOnly || !layout) {
       return;
     }
 
     // The timestamps' band and the line above it
-    const first = bricks[table.rows[table.stamps] ?? -1];
+    const firstStamp = layout.rows[layout.stamps];
 
-    if (first) {
-      const bottom = frame.y + frame.height - CARD_BORDER;
+    if (firstStamp) {
+      const top = card.y + firstStamp.top - 1;
+      const bottom = card.y + card.height - BLOCK_BORDER;
       this.box(
-        frame.x + CARD_BORDER,
-        first.y - 1,
-        frame.width - 2 * CARD_BORDER,
-        bottom - first.y + 1,
+        card.x + BLOCK_BORDER,
+        top,
+        card.width - 2 * BLOCK_BORDER,
+        bottom - top,
         0,
-        CARD_RADIUS - CARD_BORDER,
+        CARD_RADIUS - BLOCK_BORDER,
         tint(color, STAMP_TINT),
         0,
         0,
-        frame.rank,
+        card.rank,
         false,
       );
       this.box(
-        frame.x + CARD_BORDER,
-        first.y - 1,
-        frame.width - 2 * CARD_BORDER,
+        card.x + BLOCK_BORDER,
+        top,
+        card.width - 2 * BLOCK_BORDER,
         1,
         0,
         0,
         CARD_LINE,
         0,
         0,
-        frame.rank,
+        card.rank,
         false,
       );
     }
 
-    for (const r of table.rows) {
-      const row = bricks[r];
+    const foreign = this.foreign.get(card.key);
+    const hovered = this.hoveredKey === card.key ? this.hoveredId : 0;
+    const selected = this.selectedKey === card.key;
 
-      if (row) {
-        this.row(row, color, row.key === hovered, band === 1);
+    for (const row of layout.rows) {
+      const x = card.x + layout.rowX;
+      const y = card.y + row.top;
+      const parts = row.parts;
+      const middle = y + layout.rowHeight / 2;
+
+      // The selected columns' accent band, else the hovered row's grey one
+      if (selected && this.selectedIds.has(row.id)) {
+        this.box(
+          x,
+          y,
+          layout.rowWidth,
+          layout.rowHeight,
+          ROW_RADIUS,
+          ROW_RADIUS,
+          tint(ACCENT, SELECTED_TINT),
+          tint(ACCENT, SELECTED_LINE_TINT),
+          1,
+          card.rank,
+          false,
+        );
+      } else if (row.id === hovered) {
+        this.box(
+          x,
+          y,
+          layout.rowWidth,
+          layout.rowHeight,
+          ROW_RADIUS,
+          ROW_RADIUS,
+          HOVER_BAND,
+          0,
+          0,
+          card.rank,
+          false,
+        );
+      }
+
+      const badge =
+        parts.badge === BADGE_KEY
+          ? BADGE_KEY
+          : parts.badge === BADGE_UNIQUE
+            ? BADGE_UNIQUE
+            : foreign?.has(row.id) === true && !layout.enumeration
+              ? BADGE_LINK
+              : BADGE_NONE;
+      this.badge(badge, x, middle, color, card.rank);
+
+      for (const pill of parts.pills) {
+        this.box(
+          x + pill.x,
+          middle - PILL_HEIGHT / 2,
+          pill.width,
+          PILL_HEIGHT,
+          PILL_RADIUS,
+          PILL_RADIUS,
+          MUTED,
+          0,
+          0,
+          card.rank,
+          false,
+        );
+      }
+
+      if (band === 1) {
+        this.bars(x, middle, parts.nameX, parts.nameWidth, BAR_GREY, card.rank);
+        this.bars(
+          x,
+          middle,
+          parts.typeX,
+          parts.typeWidth,
+          parts.enumType ? tint(color, 0.4) : BAR_GREY,
+          card.rank,
+        );
       }
     }
   }
 
-  // A row: its hover band, its badge and glyph, its pills, and its texts' bars when zoomed out
-  private row(row: Brick, color: number, hovered: boolean, bars: boolean): void {
-    // The row drawn in its brick's middle, ROW_DRAWN high (30 for an enum's value; a brick made
-    // before may be lower)
-    const drawn = Math.min(row.height, row.role === BLOCK_COLUMN ? ROW_DRAWN : ROW_DRAWN - 4);
-    const drawnY = row.y + (row.height - drawn) / 2;
-
-    if (hovered) {
-      this.box(
-        row.x,
-        drawnY,
-        row.width,
-        drawn,
-        ROW_RADIUS,
-        ROW_RADIUS,
-        HOVER_BAND,
-        0,
-        0,
-        row.rank,
-        false,
-      );
-    }
-
-    const parts = row.parts;
-
-    if (!parts) {
+  // A row's badge and its glyph: a key on the table's colour, a link on grey, a U's ground
+  private badge(badge: number, rowX: number, middle: number, color: number, rank: number): void {
+    if (badge === BADGE_NONE) {
       return;
     }
 
-    const middle = row.y + row.height / 2;
-    const badge =
-      parts.badge === BADGE_KEY
-        ? BADGE_KEY
-        : parts.badge === BADGE_UNIQUE
-          ? BADGE_UNIQUE
-          : row.foreign
-            ? BADGE_LINK
-            : BADGE_NONE;
+    const x = rowX + ROW_PADDING;
+    this.box(
+      x,
+      middle - BADGE_SIZE / 2,
+      BADGE_SIZE,
+      BADGE_SIZE,
+      BADGE_RADIUS,
+      BADGE_RADIUS,
+      badge === BADGE_KEY ? color : badge === BADGE_LINK ? FOREIGN_BADGE : UNIQUE_BADGE,
+      0,
+      0,
+      rank,
+      false,
+    );
 
-    if (badge !== BADGE_NONE) {
-      const x = row.x + ROW_PADDING;
-      this.box(
-        x,
-        middle - BADGE_SIZE / 2,
-        BADGE_SIZE,
-        BADGE_SIZE,
-        BADGE_RADIUS,
-        BADGE_RADIUS,
-        badge === BADGE_KEY ? color : badge === BADGE_LINK ? FOREIGN_BADGE : UNIQUE_BADGE,
-        0,
-        0,
-        row.rank,
-        false,
-      );
-
-      if (badge !== BADGE_UNIQUE) {
-        this.icon(
-          badge === BADGE_KEY ? KEY_ICON : LINK_ICON,
-          x + (BADGE_SIZE - BADGE_ICON) / 2,
-          middle - BADGE_ICON / 2,
-          BADGE_ICON,
-          row.rank,
-        );
-      }
-    }
-
-    for (const pill of parts.pills) {
-      this.box(
-        row.x + pill.x,
-        middle - PILL_HEIGHT / 2,
-        pill.width,
-        PILL_HEIGHT,
-        PILL_RADIUS,
-        PILL_RADIUS,
-        MUTED,
-        0,
-        0,
-        row.rank,
-        false,
+    if (badge !== BADGE_UNIQUE) {
+      this.icon(
+        badge === BADGE_KEY ? KEY_ICON : LINK_ICON,
+        x + (BADGE_SIZE - BADGE_ICON) / 2,
+        middle - BADGE_ICON / 2,
+        BADGE_ICON,
+        rank,
       );
     }
+  }
 
-    if (bars) {
-      const barY = middle - BAR_HEIGHT / 2;
-      const radius = BAR_HEIGHT / 2;
-
-      if (parts.nameWidth > 0) {
-        this.box(
-          row.x + parts.nameX,
-          barY,
-          parts.nameWidth,
-          BAR_HEIGHT,
-          radius,
-          radius,
-          BAR_GREY,
-          0,
-          0,
-          row.rank,
-          false,
-        );
-      }
-
-      if (parts.typeWidth > 0) {
-        this.box(
-          row.x + parts.typeX,
-          barY,
-          parts.typeWidth,
-          BAR_HEIGHT,
-          radius,
-          radius,
-          parts.enumType ? tint(color, 0.4) : BAR_GREY,
-          0,
-          0,
-          row.rank,
-          false,
-        );
-      }
+  // A text's bar when zoomed out: as wide as the text, at its place
+  private bars(
+    rowX: number,
+    middle: number,
+    x: number,
+    width: number,
+    fill: number,
+    rank: number,
+  ): void {
+    if (width <= 0) {
+      return;
     }
+
+    const radius = BAR_HEIGHT / 2;
+    this.box(rowX + x, middle - radius, width, BAR_HEIGHT, radius, radius, fill, 0, 0, rank, false);
   }
 
   // A rounded box written: its corners at the top and at the bottom, its fill and line
@@ -968,7 +969,7 @@ export class BoardBlocks {
     this.count += 1;
   }
 
-  // An icon kept for the icon layer, white
+  // An icon kept for the icon layer, white, over its block
   private icon(name: string, x: number, y: number, side: number, rank: number): void {
     if ((this.iconCount + 1) * 4 > this.iconPlaces.length) {
       const grown = new Float32Array(this.iconPlaces.length * 2);
@@ -981,7 +982,9 @@ export class BoardBlocks {
     this.iconPlaces[at] = x;
     this.iconPlaces[at + 1] = y;
     this.iconPlaces[at + 2] = side;
-    this.iconPlaces[at + 3] = rank;
+    // Half a rank in front of the card, as its texts: the card, its band and badges are all at
+    // the brick's own depth, which an icon at that depth would not pass
+    this.iconPlaces[at + 3] = rank + 0.5;
     this.iconCount += 1;
   }
 
@@ -998,12 +1001,6 @@ export class BoardBlocks {
     this.mesh.geometry.instanceCount = this.count;
     this.mesh.renderable = this.count > 0;
   }
-}
-
-// Whether a role's brick is a frame, ranked in the frames' band (depth.ts): a table, an enum, a
-// group
-function isFrameRole(role: number): boolean {
-  return role === BLOCK_TABLE || role === BLOCK_ENUM || role === BLOCK_GROUP;
 }
 
 // A colour written as four bytes, red first

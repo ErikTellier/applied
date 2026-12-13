@@ -415,7 +415,6 @@ export function FixedBar({
  *   - tool:         the tool in use, its button in Home pressed; onTool: a tool's button pressed
  *   - listsShown:   whether the notebook's lists show, View's Lists pressed then
  *   - agentsOpen:   whether File › Agents' panel is open, its button pressed then
- *   - dialect:      a Database page's dialect, its button in Home pressed
  *                   (docs/specs/diagram-pages.md, item 17)
  *   - kind:         the kind of the page shown: its buttons alone (docs/specs/notes.md)
  *   - onAction:     a button pressed: its action, and the button (a recent project's file)
@@ -432,7 +431,7 @@ export function CommandItems({
   pen,
   listsShown = true,
   agentsOpen = false,
-  dialect,
+  problems,
   kind = 'whiteboard',
   tool,
   onTool,
@@ -447,7 +446,8 @@ export function CommandItems({
   pen?: PenState;
   listsShown?: boolean;
   agentsOpen?: boolean;
-  dialect?: string | undefined;
+  /** A Database page's problems: their count, and whether the side panel shows them. */
+  problems?: { count: number; open: boolean } | undefined;
   kind?: RibbonPage;
   tool?: Tool;
   onTool?: (tool: Tool) => void;
@@ -482,7 +482,14 @@ export function CommandItems({
   return (
     <>
       {groups.map((group, index) => (
-        <div key={group[0]?.group} className="ribbon-group" aria-label={group[0]?.group}>
+        <div
+          key={group[0]?.group}
+          // A Database page's Problems at Home's right (docs/specs/database-editor.md, item 18)
+          className={
+            group[0]?.action === 'db:problems' ? 'ribbon-group ribbon-group-end' : 'ribbon-group'
+          }
+          aria-label={group[0]?.group}
+        >
           {index > 0 && <div aria-hidden="true" className="ribbon-divider" />}
           {/* Home's colours: the same "A" drop-down as the selection's tab */}
           {group[0]?.group === 'Colour' && group[0].tab === 'Home' && (
@@ -499,17 +506,21 @@ export function CommandItems({
               }}
             />
           )}
-          {(group[0]?.group === 'Colour' && group[0].tab === 'Home' ? [] : group).map((command) => {
-            const open = command.path !== undefined && command.path === openPath;
+          {(group[0]?.group === 'Colour' && group[0].tab === 'Home' ? [] : group).map((shown) => {
+            const open = shown.path !== undefined && shown.path === openPath;
+            const command =
+              shown.action === 'db:problems' ? problemsCommand(shown, problems?.count ?? 0) : shown;
 
             return (
               <CommandButton
                 key={command.id}
                 command={command}
                 pressed={
-                  command.tool === undefined
-                    ? pressedOf(command, { library, pen, listsShown, agentsOpen, open, dialect })
-                    : command.tool === tool
+                  command.action === 'db:problems'
+                    ? (problems?.open ?? false)
+                    : command.tool === undefined
+                      ? pressedOf(command, { library, pen, listsShown, agentsOpen, open })
+                      : command.tool === tool
                 }
                 disabled={
                   open ||
@@ -532,6 +543,21 @@ export function CommandItems({
   );
 }
 
+// A Database page's Problems button: its count in its name and drawn on its icon, red-free (the
+// pill at the board's foot says how grave they are)
+function problemsCommand(command: RibbonCommand, count: number): RibbonCommand {
+  const Base = command.icon;
+  const label = count === 0 ? 'Problems: none' : `Problems: ${String(count)}`;
+  const ProblemsCountIcon = (): ReactElement => (
+    <span className="ribbon-problems">
+      <Base />
+      {count > 0 && <span className="ribbon-problems-count">{count}</span>}
+    </span>
+  );
+
+  return { ...command, label, icon: ProblemsCountIcon };
+}
+
 // Whether a fixed tab's button shows pressed: the library open, the pen's colour, kind and width,
 // the lists shown, the project open; undefined for a button that is never pressed
 function pressedOf(
@@ -542,7 +568,6 @@ function pressedOf(
     listsShown: boolean;
     agentsOpen: boolean;
     open: boolean;
-    dialect?: string | undefined;
   },
 ): boolean | undefined {
   const [name, value] = (command.action ?? '').split(':');
@@ -557,8 +582,6 @@ function pressedOf(
       return state.agentsOpen;
     case 'recent':
       return state.open;
-    case 'dialect':
-      return (state.dialect ?? 'generic') === value;
     case 'pen':
       return pen !== undefined && pen.on && !pen.highlighter && pen.color === Number(value);
     case 'highlighter':

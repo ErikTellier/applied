@@ -1,0 +1,305 @@
+// The size of a Database page's blocks, from their definitions (docs/specs/database-editor.md,
+// "The size of a block"): the server's side of apps/web/src/diagrams/database-layout.ts, the same
+// geometry measured with Inter's own widths (lettering.rs), so a table an agent adds has the box
+// the front would give it, and the chunks and the preview know the block's true box. The shared
+// fixture packages/contracts/fixtures/database-sizes.json holds the sizes these give; the front
+// checks its own against them with a small tolerance (its fonts are the browser's).
+
+use super::model::{ColumnDef, EnumDef, TableDef};
+use crate::lettering::{face_of, measure_in};
+
+/// A table's and an enum's least width.
+pub const BLOCK_MIN_WIDTH: f64 = 280.0;
+/// The card's border.
+pub const BLOCK_BORDER: f64 = 1.0;
+/// The header band's height.
+pub const BLOCK_HEADER: f64 = 44.0;
+/// The body's padding above and below the rows, and at their sides.
+pub const BODY_PADDING_Y: f64 = 10.0;
+pub const BODY_PADDING_X: f64 = 8.0;
+/// A column's row, and the gap between two rows.
+pub const ROW_HEIGHT: f64 = 34.0;
+pub const ROW_GAP: f64 = 2.0;
+/// An enum value's row.
+pub const VALUE_HEIGHT: f64 = 30.0;
+/// Inside a row: its padding, the badge's column, the gap between its cells.
+pub const ROW_PADDING: f64 = 10.0;
+pub const BADGE_COLUMN: f64 = 22.0;
+pub const CELL_GAP: f64 = 10.0;
+/// A flag's pill: its padding around its label, and the gap between two pills.
+pub const FLAG_PADDING: f64 = 5.0;
+pub const FLAG_GAP: f64 = 4.0;
+/// The header: its padding at the left and the right, its icon.
+pub const HEADER_PADDING_LEFT: f64 = 16.0;
+pub const HEADER_PADDING_RIGHT: f64 = 14.0;
+pub const HEADER_ICON: f64 = 16.0;
+
+/// BlockFont
+///
+/// Usage:  the texts a block measures, each in its font (database-layout.ts's BLOCK_FONTS).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockFont {
+    Header,
+    Name,
+    Kind,
+    Flag,
+}
+
+// Each font's size and face. The header is Inter 500 and a flag 600 in the front; the server
+// bundles no Inter Medium nor SemiBold, so both are measured in Bold, the nearest wider face (a
+// block a hair too wide is drawn whole, one too narrow would cut its text)
+fn font_of(font: BlockFont) -> (f64, usize) {
+    match font {
+        BlockFont::Header => (14.0, face_of(true, false, false)),
+        BlockFont::Name => (13.0, face_of(false, false, false)),
+        BlockFont::Kind => (12.5, face_of(false, false, false)),
+        BlockFont::Flag => (10.5, face_of(true, false, false)),
+    }
+}
+
+/// measure_block_text
+///
+/// Args:    text: a line; font: the block's text it is
+/// Returns: its width in board units, in Inter at that font's size (0 when the font cannot be
+///          read, so a size is still given)
+pub fn measure_block_text(text: &str, font: BlockFont) -> f64 {
+    let (size, face) = font_of(font);
+
+    measure_in(face, text).unwrap_or(0.0) * size
+}
+
+/// flags_of
+///
+/// Args:    column: a column
+/// Returns: the short flags its row shows before its type, in order: AI (auto-increment), NN (not
+///          null, for a column that is not a key) and CK (a check)
+pub fn flags_of(column: &ColumnDef) -> Vec<&'static str> {
+    let mut flags = Vec::new();
+
+    if column.increment.is_some() {
+        flags.push("AI");
+    }
+
+    if column.not_null && !column.pk {
+        flags.push("NN");
+    }
+
+    if column.check.is_some() {
+        flags.push("CK");
+    }
+
+    flags
+}
+
+/// rows_height
+///
+/// Args:    count: the rows; row: one row's height
+/// Returns: the body's height for them: its padding, the rows and the gaps between them; 0 with no
+///          row (the block is its header alone)
+pub fn rows_height(count: usize, row: f64) -> f64 {
+    if count == 0 {
+        return 0.0;
+    }
+
+    BODY_PADDING_Y * 2.0 + count as f64 * row + (count as f64 - 1.0) * ROW_GAP
+}
+
+/// row_top
+///
+/// Args:    index: a row's place; row: the rows' height
+/// Returns: the row's top, from the block's top
+pub fn row_top(index: usize, row: f64) -> f64 {
+    BLOCK_BORDER + BLOCK_HEADER + BODY_PADDING_Y + index as f64 * (row + ROW_GAP)
+}
+
+/// row_middle
+///
+/// Args:    index: a column's place; height: its table block's height
+/// Returns: the middle of its row as a share of the block's height, where a relation's end on
+///          that column is anchored (an end's `at` on a west or east side)
+pub fn row_middle(index: usize, height: f64) -> f64 {
+    if height <= 0.0 {
+        return 0.5;
+    }
+
+    ((row_top(index, ROW_HEIGHT) + ROW_HEIGHT / 2.0) / height).clamp(0.0, 1.0)
+}
+
+/// column_width
+///
+/// Args:    column: a column
+/// Returns: the width its row needs whole: its padding, the badge's column, its name, its flags
+///          and its type, with the gaps between them
+pub fn column_width(column: &ColumnDef) -> f64 {
+    let flags = flags_of(column);
+    let flags_width: f64 = flags
+        .iter()
+        .enumerate()
+        .map(|(index, flag)| {
+            measure_block_text(flag, BlockFont::Flag)
+                + FLAG_PADDING * 2.0
+                + if index > 0 { FLAG_GAP } else { 0.0 }
+        })
+        .sum();
+
+    ROW_PADDING * 2.0
+        + BADGE_COLUMN
+        + CELL_GAP
+        + measure_block_text(&column.name, BlockFont::Name)
+        + CELL_GAP
+        + if flags.is_empty() {
+            0.0
+        } else {
+            flags_width + CELL_GAP
+        }
+        + measure_block_text(&column.kind, BlockFont::Kind)
+}
+
+fn header_width(name: &str) -> f64 {
+    HEADER_PADDING_LEFT
+        + HEADER_ICON
+        + CELL_GAP
+        + measure_block_text(name, BlockFont::Header)
+        + HEADER_PADDING_RIGHT
+}
+
+fn block_width(inner: f64) -> f64 {
+    BLOCK_MIN_WIDTH.max((inner / 8.0).ceil() * 8.0)
+}
+
+/// table_content_width
+///
+/// Args:    table: a definition
+/// Returns: the width its content needs, before the least width and the grid of 8: its widest
+///          row or its header, with the body's padding and the border (the shared fixture gives
+///          it, so the front compares its own measure with a tolerance the grid would hide)
+pub fn table_content_width(table: &TableDef) -> f64 {
+    let rows = table.columns.iter().map(column_width).fold(0.0, f64::max);
+
+    (rows + (BODY_PADDING_X + BLOCK_BORDER) * 2.0)
+        .max(header_width(&table.name) + BLOCK_BORDER * 2.0)
+}
+
+/// table_size
+///
+/// Args:    table: a definition
+/// Returns: its block's width (its content's, 280 at least, on the grid of 8) and height (its
+///          header and its rows)
+pub fn table_size(table: &TableDef) -> (f64, f64) {
+    (
+        block_width(table_content_width(table)),
+        BLOCK_BORDER * 2.0 + BLOCK_HEADER + rows_height(table.columns.len(), ROW_HEIGHT),
+    )
+}
+
+/// enum_content_width
+///
+/// Args:    enumeration: a definition
+/// Returns: the width its content needs, as table_content_width's, its rows a value's name alone
+pub fn enum_content_width(enumeration: &EnumDef) -> f64 {
+    let rows = enumeration
+        .values
+        .iter()
+        .map(|value| ROW_PADDING * 2.0 + measure_block_text(&value.name, BlockFont::Name))
+        .fold(0.0, f64::max);
+
+    (rows + (BODY_PADDING_X + BLOCK_BORDER) * 2.0)
+        .max(header_width(&enumeration.name) + BLOCK_BORDER * 2.0)
+}
+
+/// enum_size
+///
+/// Args:    enumeration: a definition
+/// Returns: its block's width and height, as a table's with rows of VALUE_HEIGHT and no badge,
+///          flag or type
+pub fn enum_size(enumeration: &EnumDef) -> (f64, f64) {
+    (
+        block_width(enum_content_width(enumeration)),
+        BLOCK_BORDER * 2.0 + BLOCK_HEADER + rows_height(enumeration.values.len(), VALUE_HEIGHT),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::model::{read_enum, read_table};
+    use super::*;
+    use serde_json::Value;
+
+    #[test]
+    fn gives_the_shared_fixtures_sizes() {
+        let fixtures: Value = serde_json::from_str(include_str!(
+            "../../../../packages/contracts/fixtures/database-sizes.json"
+        ))
+        .expect("the fixtures are JSON");
+
+        for case in fixtures["tables"].as_array().expect("tables") {
+            let table = read_table(case["text"].as_str().expect("a text")).expect("a table");
+            let (width, height) = table_size(&table);
+
+            assert_eq!(
+                width,
+                case["width"].as_f64().expect("a width"),
+                "{}",
+                table.name
+            );
+            let content = (table_content_width(&table) * 100.0).round() / 100.0;
+            assert_eq!(
+                content,
+                case["contentWidth"].as_f64().expect("a content width")
+            );
+            assert_eq!(
+                height,
+                case["height"].as_f64().expect("a height"),
+                "{}",
+                table.name
+            );
+        }
+
+        for case in fixtures["enums"].as_array().expect("enums") {
+            let enumeration = read_enum(case["text"].as_str().expect("a text")).expect("an enum");
+            let (width, height) = enum_size(&enumeration);
+
+            assert_eq!(width, case["width"].as_f64().expect("a width"));
+            let content = (enum_content_width(&enumeration) * 100.0).round() / 100.0;
+            assert_eq!(
+                content,
+                case["contentWidth"].as_f64().expect("a content width")
+            );
+            assert_eq!(height, case["height"].as_f64().expect("a height"));
+        }
+    }
+
+    #[test]
+    fn a_table_grows_with_its_rows_and_its_widest_row() {
+        let mut table = super::super::model::new_table_def("t");
+        let (width, height) = table_size(&table);
+        assert_eq!(width, BLOCK_MIN_WIDTH);
+        // Border, header, padding, one row
+        assert_eq!(height, 2.0 + 44.0 + 10.0 + 34.0 + 10.0);
+
+        table.columns.push(ColumnDef::blank(
+            2,
+            "a_rather_long_column_name_indeed",
+            "timestamp with time zone",
+        ));
+        let (wide, taller) = table_size(&table);
+        assert!(wide > BLOCK_MIN_WIDTH && wide % 8.0 == 0.0, "{wide}");
+        assert_eq!(taller, height + 36.0);
+        assert_eq!(rows_height(0, ROW_HEIGHT), 0.0);
+    }
+
+    #[test]
+    fn flags_and_row_middles() {
+        let mut column = ColumnDef::blank(1, "n", "int");
+        assert!(flags_of(&column).is_empty());
+        column.increment = Some("identity".into());
+        column.not_null = true;
+        column.check = Some("n > 0".into());
+        assert_eq!(flags_of(&column), ["AI", "NN", "CK"]);
+        column.pk = true;
+        assert_eq!(flags_of(&column), ["AI", "CK"]);
+
+        // The first row's middle: 1 + 44 + 10 + 17 = 72 of a block 100 high
+        assert_eq!(row_middle(0, 100.0), 0.72);
+    }
+}

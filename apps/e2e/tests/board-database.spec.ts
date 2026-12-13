@@ -1,20 +1,17 @@
-// Database pages as a person meets them (docs/specs/diagram-pages.md, use cases 1 to 3 and the
-// acceptance criteria 1 to 5), with the real mouse and keyboard:
+// Database pages as a person meets them (docs/specs/database-editor.md, use cases 1, 2 and 7),
+// with the real mouse and keyboard:
 // - Add page's ▾ makes a Database page through the Data family, and the window of every type
 //   makes one too; Home holds the Database tools, not a whiteboard's shapes;
-// - Table (T) and a click place a table, its name typed, Enter adding a column after another;
-// - a table without a key is a problem: the count at the board's foot, the panel's line, a click
-//   on it selecting the table; a column selected shows the Column tab, and K makes it the key,
-//   which clears the problem, its name then drawn bold as the DBML tools draw a key; the table
-//   is outlined in red while it has the problem;
-// - a table is made at the table block's size (docs/specs/database-tables.md): 280 wide, padded
-//   8, a header of 46 and rows of 36; Fit every table widens it to its widest row, its badge,
-//   pills and type measured; the Table tab sets its icon, kept as its frame's text; a dialect
-//   chosen in Home is pressed and kept in the page's settings.
+// - a table is made with the keyboard: T and a click place ONE brick, its definition as its text,
+//   its name written in place; Enter keeps it and adds the first column, N and U set its switches,
+//   Enter adds the next, Tab makes the next table to the right, a taken name is refused;
+// - a table is dragged whole by any point of it, rows included: one brick moves;
+// - three tables grouped (G): the group around them, its name written; the group dragged takes
+//   its tables; a table dragged out leaves it, the group fitting the others.
 // Each test puts the notebook back as it found it: one section, one page.
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
-import { distance, pixelsOf, pressBoardCorner, query, rgb } from '../support/board-view.js';
+import { pressBoardCorner, query } from '../support/board-view.js';
 
 test.setTimeout(60_000);
 
@@ -24,7 +21,6 @@ interface Listed {
     region: number;
     kind: string;
     diagram?: string | null;
-    settings?: { dialect?: string } | null;
     title: string;
   }[];
 }
@@ -58,52 +54,91 @@ async function openDatabase(page: Page): Promise<number> {
   return id;
 }
 
-// A row's text on the board, as the browser draws it near
-const rowText = (page: Page, text: string) =>
-  page.locator('.brick-text').filter({ hasText: new RegExp(`^${text}`) });
-
-// A click on a row where the board draws it: the texts let the pointer through to the canvas
-async function clickRow(page: Page, text: string): Promise<void> {
-  const box = await rowText(page, text).boundingBox();
-
-  if (!box) {
-    throw new Error(`No row ${text} on the board`);
-  }
-
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+interface Saved {
+  id: number;
+  role: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  text: string;
 }
 
-// The problems' red (apps/web/src/board/selection-overlay.ts, MARK_RED)
-const MARK_RED = 0xe5484d;
-
-// How many pixels of the problems' red a strip just above a row holds: a table's mark's outline
-// runs there
-async function redAbove(page: Page, text: string): Promise<number> {
-  const box = await rowText(page, text).boundingBox();
-
-  if (!box) {
-    throw new Error(`No row ${text} on the board`);
-  }
-
-  const clip = {
-    x: Math.round(box.x),
-    y: Math.round(box.y - 14),
-    width: Math.round(box.width),
-    height: 12,
-  };
-  const pixel = await pixelsOf(page, clip);
-  let red = 0;
-
-  for (let y = 0; y < clip.height; y += 1) {
-    for (let x = 0; x < clip.width; x += 1) {
-      if (distance(pixel(x, y), rgb(MARK_RED)) < 48) {
-        red += 1;
-      }
-    }
-  }
-
-  return red;
+// The newest brick id: what a test makes comes after it (the file keeps other tests' bricks)
+async function lastId(): Promise<number> {
+  const rows = await query<{ id: number | null }>('SELECT max(id) AS id FROM brick', []);
+  return rows[0]?.id ?? 0;
 }
+
+// The bricks of a role saved since a test began, oldest first
+function saved(role: number, since: number): Promise<Saved[]> {
+  return query<Saved>(
+    'SELECT id, role, x, y, width, height, text FROM brick WHERE role = ?1 AND id > ?2 ORDER BY id',
+    [role, since],
+  );
+}
+
+// A table's definition, as saved
+interface Definition {
+  name: string;
+  columns: { id: number; name: string; pk: boolean; notNull: boolean; unique: boolean }[];
+}
+const definition = (brick: Saved | undefined): Definition | undefined =>
+  brick ? (JSON.parse(brick.text) as Definition) : undefined;
+
+// The name field over a table's header (apps/web/src/board/database-name-field.ts)
+const nameField = (page: Page) => page.getByTestId('database-name');
+
+// A screen point of the board, from its centre
+async function boardPoint(page: Page, dx: number, dy: number): Promise<{ x: number; y: number }> {
+  const host = await page.getByTestId('board-host').boundingBox();
+
+  if (!host) {
+    throw new Error('The board is not shown');
+  }
+
+  return { x: host.x + host.width / 2 + dx, y: host.y + host.height / 2 + dy };
+}
+
+// A table placed with T and a click there, its name written and kept
+async function placeTable(page: Page, at: { x: number; y: number }, name: string): Promise<void> {
+  await page.keyboard.press('t');
+  await page.mouse.click(at.x, at.y);
+  await expect(nameField(page)).toBeVisible();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type(name);
+  await page.keyboard.press('Enter');
+  await expect(nameField(page)).toBeHidden();
+  await foldColumn(page);
+}
+
+// The column a new table's Enter added, open in the side panel with its name selected
+// (docs/specs/database-editor.md, item 13): Escape folds it, the focus back on the board
+async function foldColumn(page: Page): Promise<void> {
+  const name = page
+    .getByRole('complementary', { name: 'Database panel' })
+    .getByRole('textbox', { name: 'Name' })
+    .last();
+  await expect(name).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(name).not.toBeFocused();
+}
+
+// A drag with the mouse, in steps
+async function drag(
+  page: Page,
+  from: { x: number; y: number },
+  by: { x: number; y: number },
+): Promise<void> {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + by.x / 2, from.y + by.y / 2, { steps: 5 });
+  await page.mouse.move(from.x + by.x, from.y + by.y, { steps: 5 });
+  await page.mouse.up();
+}
+
+const ROLE_TABLE = 1;
+const ROLE_GROUP = 5;
 
 test.beforeEach(resetNotebook);
 test.afterEach(resetNotebook);
@@ -140,133 +175,155 @@ test('makes a Database page from the menu and from the window, its tools in Home
   ]);
 });
 
-test('types a table, marks it without a key, and K makes its key', async ({ page }) => {
+test('makes a table with the keyboard: one brick, its name, its columns', async ({ page }) => {
   await openDatabase(page);
+  const since = await lastId();
   await pressBoardCorner(page);
 
-  // Table, a click: its name open; Enter adds a column after the one written
+  // T and a click: one brick, its name `table_1` written in place
   await page.keyboard.press('t');
-  const host = await page.getByTestId('board-host').boundingBox();
-
-  if (!host) {
-    throw new Error('The board is not shown');
-  }
-
-  await page.mouse.click(host.x + host.width / 2 - 120, host.y + host.height / 2 - 80);
+  const at = await boardPoint(page, -300, -150);
+  await page.mouse.click(at.x, at.y);
+  await expect(nameField(page)).toHaveValue('table_1');
   await page.keyboard.type('customers');
+
+  // Enter: the name kept and, the table having only `id`, its first column added and selected
   await page.keyboard.press('Enter');
-  await page.keyboard.type('email text unique');
+  await expect(nameField(page)).toBeHidden();
+  const table = async () => definition((await saved(ROLE_TABLE, since))[0]);
+  await expect
+    .poll(async () => (await table())?.columns.map((column) => column.name))
+    .toEqual(['id', 'column_1']);
+  expect((await table())?.name).toBe('customers');
+
+  // The column open in the side panel, its name selected; Escape folds it, the column still
+  // selected. N and U on it; Enter adds the next after it
+  await foldColumn(page);
+  await page.keyboard.press('n');
+  await page.keyboard.press('u');
+  await page.keyboard.press('Enter');
+  await foldColumn(page);
+  await expect
+    .poll(async () =>
+      (await table())?.columns.map((column) => [column.name, column.notNull, column.unique]),
+    )
+    .toEqual([
+      ['id', true, false],
+      ['column_1', true, true],
+      ['column_2', false, false],
+    ]);
+
+  // One brick, no row bricks; its height follows its three columns: border, header, rows
+  const [brick] = await saved(ROLE_TABLE, since);
+  expect(await query('SELECT id FROM brick WHERE role IN (2, 3, 7) AND id > ?1', [since])).toEqual(
+    [],
+  );
+  expect(brick?.height).toBe(2 + 44 + 10 + 3 * 34 + 2 * 2 + 10);
+  expect((brick?.width ?? 0) % 8).toBe(0);
+
+  // Escape: the table back; Tab: the next table to its right, its name written; a name taken
+  // is refused with its reason
   await page.keyboard.press('Escape');
+  await page.keyboard.press('Tab');
+  await expect(nameField(page)).toHaveValue('table_1');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('customers');
+  await expect(page.getByRole('alert')).toHaveText('A table named customers exists');
+  await page.keyboard.press('Enter');
+  await expect(nameField(page)).toBeVisible();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('orders');
+  await page.keyboard.press('Enter');
 
-  // Its first column, `id uuid pk`, deleted: the table has no key
-  await clickRow(page, 'id');
-  await expect(page.getByRole('tab', { name: 'Column' })).toBeVisible();
-  await page.keyboard.press('Delete');
-
-  const count = page.getByRole('button', { name: '1 problem' });
-  await expect(count).toBeVisible();
-  await count.click();
-  const panel = page.getByRole('complementary', { name: 'Problems' });
-  await expect(panel).toContainText('customers has no primary key');
-
-  // The table outlined in red, above its header
-  await expect.poll(() => redAbove(page, 'customers')).toBeGreaterThan(20);
-
-  // A click on the problem selects the table
-  await panel.getByRole('button', { name: /customers has no primary key/ }).click();
-  await expect(page.getByRole('tab', { name: 'Table' })).toBeVisible();
-  await panel.getByRole('button', { name: 'Close the problems' }).click();
-
-  // The email column selected, K: the key, marked by its badge (the name stays regular,
-  // docs/specs/database-tables.md, item 4); no problem left
-  await clickRow(page, 'email');
-  await expect(page.getByRole('button', { name: 'Primary key (K)' })).toHaveAttribute(
-    'aria-pressed',
-    'false',
-  );
-  await page.keyboard.press('k');
-  await expect(page.getByRole('button', { name: 'Primary key (K)' })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
-  // A key is never null
-  await expect(page.getByRole('button', { name: 'Not null' })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
-  await expect(page.getByRole('button', { name: 'No problems' })).toBeVisible();
-  await expect(rowText(page, 'email').locator('span').first()).toHaveCSS('font-weight', '400');
-  await pressBoardCorner(page);
-  await expect.poll(() => redAbove(page, 'customers')).toBe(0);
+  await expect
+    .poll(async () => (await saved(ROLE_TABLE, since)).map((saved_) => definition(saved_)?.name))
+    .toEqual(['customers', 'orders']);
+  const [first, second] = await saved(ROLE_TABLE, since);
+  expect(second?.x).toBe((first?.x ?? 0) + (first?.width ?? 0) + 80);
+  expect(second?.y).toBe(first?.y);
 });
 
-test('makes a table at the block size, fits it, sets its icon and keeps the dialect', async ({
-  page,
-}) => {
-  const id = await openDatabase(page);
+test('drags a table whole by any point of it, a row included', async ({ page }) => {
+  await openDatabase(page);
+  const since = await lastId();
   await pressBoardCorner(page);
-  await page.keyboard.press('t');
-  const host = await page.getByTestId('board-host').boundingBox();
-
-  if (!host) {
-    throw new Error('The board is not shown');
-  }
-
-  await page.mouse.click(host.x + host.width / 2 - 120, host.y + host.height / 2 - 80);
-  await page.keyboard.type('tags');
-  await page.keyboard.press('Enter');
-  const long = 'a_long_column_name_to_be_fitted varchar(255) not null check (length(a) > 0)';
-  await page.keyboard.type(long);
-  await page.keyboard.press('Escape');
+  const at = await boardPoint(page, -300, -150);
+  await placeTable(page, at, 'orders');
+  // A second table 400 pixels right: the view's scale, from where they are saved
+  await placeTable(page, { x: at.x + 400, y: at.y }, 'customers');
+  await expect.poll(async () => (await saved(ROLE_TABLE, since)).length).toBe(2);
+  const [orders, customers] = await saved(ROLE_TABLE, since);
+  const scale = 400 / ((customers?.x ?? 0) - (orders?.x ?? 0));
   await pressBoardCorner(page);
 
-  // The frame under the header named `tags`, inside its padding of 8: the latest, as other tests'
-  // bricks stay in the file
-  const table = async (): Promise<{ width: number; height: number; text: string } | undefined> => {
-    const rows = await query<{ width: number; height: number; text: string }>(
-      `SELECT frame.width, frame.height, frame.text FROM brick frame JOIN brick header
-         ON header.role = 2 AND header.text = 'tags'
-        AND header.x = frame.x + 8 AND header.y = frame.y + 8
-       WHERE frame.role = 1 ORDER BY frame.id DESC LIMIT 1`,
-      [],
-    );
-    return rows[0];
-  };
-  const rowWidth = async (): Promise<number | undefined> => {
-    const rows = await query<{ width: number }>(
-      'SELECT width FROM brick WHERE role = 3 AND text = ?1 ORDER BY id DESC LIMIT 1',
-      [long],
-    );
-    return rows[0]?.width;
-  };
+  // From its `id` row, not selected: the whole table moves
+  const row = { x: at.x + 60 * scale, y: at.y + (1 + 44 + 10 + 17) * scale };
+  await drag(page, row, { x: 120, y: 90 });
+  const moved = async () => (await saved(ROLE_TABLE, since))[0];
+  await expect.poll(async () => (await moved())?.x).toBeCloseTo((orders?.x ?? 0) + 120 / scale, 0);
+  expect((await moved())?.y).toBeCloseTo((orders?.y ?? 0) + 90 / scale, 0);
+  // Still one brick, its definition whole (its name kept added the first column after `id`)
+  expect(definition(await moved())?.columns.map((column) => column.name)).toEqual([
+    'id',
+    'column_1',
+  ]);
+  expect(await saved(ROLE_TABLE, since)).toHaveLength(2);
 
-  // A new table: 280 wide, its two rows under its header, 8 + 46 + 2 × 36 + 8 high
-  await expect.poll(async () => (await table())?.width).toBe(280);
-  await expect.poll(async () => (await table())?.height).toBe(134);
-  await expect.poll(rowWidth).toBe(264);
+  // Selected, by its header this time: it moves again
+  const header = { x: at.x + 120 + 60 * scale, y: at.y + 90 + 20 * scale };
+  await drag(page, header, { x: -120, y: -90 });
+  await expect.poll(async () => (await moved())?.x).toBeCloseTo(orders?.x ?? 0, 0);
+});
 
-  // Fit: wider for the long column, its name, two pills and type measured, on the grid of 8;
-  // its rows as wide as its inside
-  await page.getByRole('button', { name: 'Fit every table to its columns' }).click();
-  await expect.poll(async () => (await table())?.width).toBeGreaterThan(280);
-  const fitted = (await table())?.width ?? 0;
-  expect(fitted % 8).toBe(0);
-  await expect.poll(rowWidth).toBe(fitted - 16);
+test('groups tables: the group moves them, a table dragged out leaves it', async ({ page }) => {
+  await openDatabase(page);
+  const since = await lastId();
+  await pressBoardCorner(page);
+  const at = await boardPoint(page, -350, -150);
+  await placeTable(page, at, 'invoices');
+  await placeTable(page, { x: at.x + 350, y: at.y }, 'payments');
+  await placeTable(page, { x: at.x + 700, y: at.y }, 'refunds');
+  await expect.poll(async () => (await saved(ROLE_TABLE, since)).length).toBe(3);
+  const before = await saved(ROLE_TABLE, since);
+  const scale = 350 / ((before[1]?.x ?? 0) - (before[0]?.x ?? 0));
+  const screen = (x: number, y: number) => ({
+    x: at.x + (x - (before[0]?.x ?? 0)) * scale,
+    y: at.y + (y - (before[0]?.y ?? 0)) * scale,
+  });
 
-  // The Table tab: an icon chosen, kept as the frame's text
-  await clickRow(page, 'tags');
-  await expect(page.getByRole('tab', { name: 'Table' })).toBeVisible();
-  await page.getByRole('button', { name: 'Icon: Tag' }).click();
-  await expect.poll(async () => (await table())?.text).toBe('tag');
+  // The three selected by their headers, Shift adding; G: the group around them
+  await pressBoardCorner(page);
+  await page.mouse.click(at.x + 30, at.y + 15);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(at.x + 350 + 30, at.y + 15);
+  await page.mouse.click(at.x + 700 + 30, at.y + 15);
+  await page.keyboard.up('Shift');
+  await page.keyboard.press('g');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('Billing');
   await pressBoardCorner(page);
 
-  // The dialect: Generic until another is chosen, kept in the page's settings
-  const dialect = (name: string) => page.getByRole('button', { name: `Dialect: ${name}` });
-  await expect(dialect('Generic')).toHaveAttribute('aria-pressed', 'true');
-  await dialect('PostgreSQL').click();
-  await expect(dialect('PostgreSQL')).toHaveAttribute('aria-pressed', 'true');
-  await expect(dialect('Generic')).toHaveAttribute('aria-pressed', 'false');
+  const group = async () => (await saved(ROLE_GROUP, since))[0];
+  await expect.poll(async () => (await group())?.text).toBe('Billing');
+  const made = await group();
+  const right = before[2];
+  expect(made?.x).toBe((before[0]?.x ?? 0) - 24);
+  expect(made?.width).toBe((right?.x ?? 0) + (right?.width ?? 0) + 24 - (made?.x ?? 0));
+
+  // The group dragged by its left edge: its tables with it
+  const edge = screen((made?.x ?? 0) + 1, (made?.y ?? 0) + (made?.height ?? 0) / 2);
+  await drag(page, edge, { x: 0, y: 100 });
+  await expect.poll(async () => (await group())?.y).toBeCloseTo((made?.y ?? 0) + 100 / scale, 0);
   await expect
-    .poll(async () => (await notebook()).pages.find((entry) => entry.id === id)?.settings?.dialect)
-    .toBe('postgresql');
+    .poll(async () => (await saved(ROLE_TABLE, since)).map((table) => Math.round(table.y)))
+    .toEqual(before.map((table) => Math.round(table.y + 100 / scale)));
+
+  // refunds dragged far below: it leaves, the group fits the other two
+  const refunds = (await saved(ROLE_TABLE, since))[2];
+  const header = screen((refunds?.x ?? 0) + 40, (refunds?.y ?? 0) + 20);
+  await drag(page, header, { x: 0, y: 400 });
+  const kept = (await saved(ROLE_TABLE, since)).slice(0, 2);
+  await expect
+    .poll(async () => (await group())?.width)
+    .toBe((kept[1]?.x ?? 0) + (kept[1]?.width ?? 0) + 24 - ((kept[0]?.x ?? 0) - 24));
 });

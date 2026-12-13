@@ -324,26 +324,6 @@ input.title-bar-name {
   background: var(--color-segment);
 }
 
-/* A Database page's dialect (docs/specs/diagram-pages.md, item 17): its cylinder, its badge under
-   it, in the button's height */
-.ribbon-dialect {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  line-height: 1;
-}
-
-.ribbon-button .ribbon-dialect svg {
-  width: 14px;
-  height: 14px;
-}
-
-.ribbon-dialect-badge {
-  font-size: 9px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-
 .ribbon-button[aria-pressed='true'],
 .ribbon-button[aria-expanded='true'] {
   background: var(--color-accent-soft);
@@ -3244,4 +3224,575 @@ button.notebook-fold:hover {
 
 .problems-foot {
   border-top: 1px solid var(--color-line);
+}
+
+/* A Database page's Problems in Home, at its right, its count on its icon
+   (docs/specs/database-editor.md, item 18) */
+.ribbon-items:has(.ribbon-group-end) {
+  flex: 1;
+}
+
+.ribbon-group-end {
+  margin-left: auto;
+}
+
+.ribbon-problems {
+  position: relative;
+  display: inline-flex;
+}
+
+.ribbon-problems-count {
+  position: absolute;
+  top: -5px;
+  right: -8px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  box-sizing: border-box;
+  border-radius: 7px;
+  background: var(--color-text);
+  color: var(--color-surface);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+}
+
+/* A ribbon button opening a menu: its icon and a small chevron */
+.db-menu-button {
+  display: inline-flex;
+  gap: 1px;
+  align-items: center;
+}
+
+.db-menu-button svg:last-child {
+  width: 10px;
+  height: 10px;
+}
+
+/* A Database page's side panel (docs/specs/database-editor.md, item 12): docked at the board's
+   right, 320 wide, beside the canvas; its tabs, then what is selected or the problems */
+.dbp {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 320px;
+  min-height: 0;
+  border-left: 1px solid var(--color-line);
+  background: var(--color-surface);
+  font-size: var(--text-sm);
+  color: var(--color-text);
+}
+
+.dbp-tabs {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.dbp-tab {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  font: inherit;
+  color: var(--color-muted);
+  cursor: pointer;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+}
+
+.dbp-tab[aria-selected='true'] {
+  font-weight: 600;
+  color: var(--color-text);
+  background: var(--color-segment);
+}
+
+.dbp-tab-count {
+  font-size: 11px;
+  color: var(--color-muted);
+}
+
+.dbp-spacer {
+  flex: 1;
+}
+
+.dbp-close,
+.dbp-remove {
+  width: 24px;
+  height: 24px;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--color-muted);
+  cursor: pointer;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+}
+
+.dbp-close:hover,
+.dbp-remove:hover:not(:disabled) {
+  color: var(--color-text);
+  background: var(--color-segment);
+}
+
+.dbp-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.dbp-problems {
+  display: flex;
+  flex-direction: column;
+}
+
+.dbp-empty {
+  margin: 0;
+  padding: 24px 16px;
+  color: var(--color-muted);
+  text-align: center;
+}
+
+.dbp-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 16px;
+}
+
+.dbp-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.dbp-row > * {
+  flex: 1;
+  min-width: 0;
+}
+
+.dbp-row > .dbp-narrow {
+  flex: 0 0 64px;
+}
+
+.dbp-field {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dbp-label {
+  font-size: 11.5px;
+  color: var(--color-muted);
+}
+
+.dbp-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  font: inherit;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+  outline: none;
+}
+
+.dbp-input:focus {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px rgb(37 99 235 / 15%);
+}
+
+.dbp-input:disabled {
+  color: var(--color-muted);
+  background: var(--color-segment);
+}
+
+.dbp-input[aria-invalid='true'] {
+  border-color: var(--color-danger);
+}
+
+.dbp-error {
+  font-size: 11.5px;
+  color: var(--color-danger);
+}
+
+.dbp-swatches,
+.dbp-icons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dbp-icons {
+  gap: 6px;
+}
+
+.dbp-swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  cursor: pointer;
+  border: none;
+  border-radius: var(--radius-sm);
+}
+
+.dbp-swatch[aria-pressed='true'] {
+  box-shadow:
+    0 0 0 2px var(--color-surface),
+    0 0 0 4px currentcolor;
+}
+
+.dbp-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font: inherit;
+  color: var(--color-muted);
+  cursor: pointer;
+  background: var(--color-segment);
+  border: none;
+  border-radius: var(--radius-sm);
+}
+
+.dbp-icon[aria-pressed='true'] {
+  color: var(--color-surface);
+  background: var(--color-accent);
+}
+
+.dbp-columns-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+}
+
+.dbp-heading {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+.dbp-link {
+  padding: 0;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--color-accent);
+  cursor: pointer;
+  background: none;
+  border: none;
+}
+
+.dbp-columns,
+.dbp-values,
+.dbp-links {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: -6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dbp-links {
+  margin: 0;
+}
+
+.dbp-column-row {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-sm);
+}
+
+.dbp-column-row:hover {
+  background: var(--color-segment);
+}
+
+.dbp-column-open > .dbp-column-row {
+  background: var(--color-accent-soft);
+}
+
+.dbp-column-open .dbp-column-name {
+  font-weight: 600;
+}
+
+.dbp-drop-before {
+  box-shadow: inset 0 2px 0 var(--color-accent);
+}
+
+.dbp-drop-after {
+  box-shadow: inset 0 -2px 0 var(--color-accent);
+}
+
+.dbp-handle {
+  flex: none;
+  padding: 0 2px 0 6px;
+  font-size: 11px;
+  letter-spacing: -1px;
+  color: #a1a1aa;
+  cursor: grab;
+}
+
+.dbp-column-button {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  height: 32px;
+  padding: 0 6px;
+  font: inherit;
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+  background: none;
+  border: none;
+}
+
+.dbp-column-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dbp-column-type {
+  font-size: 12px;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.dbp-chevron {
+  width: 10px;
+  color: #a1a1aa;
+}
+
+.dbp-badge,
+.dbp-badge-none {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #fff;
+  border-radius: 4px;
+}
+
+.dbp-badge {
+  background: #a1a1aa;
+}
+
+.dbp-badge-key {
+  background: var(--color-text);
+}
+
+.dbp-flags {
+  display: flex;
+  gap: 3px;
+}
+
+.dbp-flag {
+  display: flex;
+  align-items: center;
+  height: 15px;
+  padding: 0 4px;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: #fff;
+  background: #71717a;
+  border-radius: 3px;
+}
+
+.dbp-column-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 2px 0 6px;
+  padding: 12px;
+  background: #fafbff;
+  border: 1px solid #dbe6fd;
+  border-radius: var(--radius-md);
+}
+
+.dbp-switches {
+  display: flex;
+  gap: 6px;
+}
+
+.dbp-switch,
+.dbp-button {
+  flex: 1;
+  height: 28px;
+  padding: 0 6px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--color-text);
+  cursor: pointer;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+}
+
+.dbp-button {
+  flex: none;
+}
+
+.dbp-row > .dbp-button {
+  flex: 1;
+}
+
+.dbp-switch[aria-pressed='true'] {
+  color: #fff;
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.dbp-switch:disabled,
+.dbp-button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.dbp-danger {
+  align-self: flex-start;
+  padding: 0;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--color-danger);
+  cursor: pointer;
+  background: none;
+  border: none;
+}
+
+.dbp-type {
+  position: relative;
+}
+
+.dbp-options {
+  position: absolute;
+  z-index: 2;
+  top: 100%;
+  right: 0;
+  left: 0;
+  max-height: 220px;
+  margin: 2px 0 0;
+  padding: 4px;
+  overflow: auto;
+  list-style: none;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-bar);
+}
+
+.dbp-option {
+  display: flex;
+  justify-content: space-between;
+  padding: 5px 8px;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+.dbp-option[aria-selected='true'] {
+  background: var(--color-accent-soft);
+}
+
+.dbp-option-kind {
+  font-size: 11px;
+  color: var(--color-muted);
+}
+
+.dbp-enum-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: -4px 0 0;
+}
+
+.dbp-chip {
+  padding: 1px 6px;
+  font-size: 11.5px;
+  background: var(--color-segment);
+  border-radius: 4px;
+}
+
+.dbp-value {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.dbp-value .dbp-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.dbp-value-name {
+  flex: 1;
+}
+
+.dbp-value-note {
+  flex: 1;
+}
+
+.dbp-group-table {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.dbp-relation-title {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.dbp-hint {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  font-size: 12px;
+  background: #fff8e6;
+  border-radius: var(--radius-md);
+}
+
+.dbp-hint p,
+.dbp-muted,
+.dbp-count {
+  margin: 0;
+}
+
+.dbp-muted {
+  font-size: 12px;
+  color: var(--color-muted);
+}
+
+.dbp-count {
+  font-weight: 600;
 }

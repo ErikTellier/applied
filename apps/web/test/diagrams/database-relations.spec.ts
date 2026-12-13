@@ -1,0 +1,311 @@
+// A Database page's relations as objects (docs/specs/database-editor.md, items 3, 9 and 17): the
+// ends placed at their columns' rows on the facing sides and kept there through a reorder and a
+// move (followRelations, in the same batch), the row handles' hit test, the relation made between
+// two columns, and the relations of a table's columns found for deleting.
+import { HEAD_ONE, HEAD_ONE_OR_MANY, SIDE_E, SIDE_W } from '@applied/contracts/arrow';
+import type { BrickFields } from '@applied/contracts/change';
+import type { PageArrow } from '../../src/board/arrows.js';
+import type { ArrowEdit, EditChange } from '../../src/board/board-editor.js';
+import { ROLE_RELATION, ROLE_TABLE } from '../../src/diagrams/database.js';
+import { ROW_HEIGHT, rowTop } from '../../src/diagrams/database-layout.js';
+import {
+  addColumn,
+  blankColumn,
+  moveColumnTo,
+  readRelation,
+  readTable,
+  writeRelation,
+  writeTable,
+  type TableDef,
+} from '../../src/diagrams/database-model.js';
+import {
+  HANDLE_ZONE,
+  columnAt,
+  columnOfAt,
+  followRelations,
+  handleAt,
+  makeRelation,
+  relationNullable,
+  relationsOf,
+  rowUnder,
+  type RelationWorld,
+} from '../../src/diagrams/database-relations.js';
+
+// customers (id uuid, email text) and orders (id, customer_id, total)
+const customers: TableDef = {
+  name: 'customers',
+  icon: null,
+  note: null,
+  next: 3,
+  columns: [
+    { ...blankColumn(1, 'id', 'uuid'), pk: true, notNull: true },
+    { ...blankColumn(2, 'email', 'text'), notNull: true },
+  ],
+};
+const orders: TableDef = {
+  name: 'orders',
+  icon: null,
+  note: null,
+  next: 4,
+  columns: [
+    { ...blankColumn(1, 'id', 'uuid'), pk: true, notNull: true },
+    blankColumn(2, 'customer_id'),
+    blankColumn(3, 'total', 'numeric'),
+  ],
+};
+
+const HEIGHT = 200;
+const brick = (x: number, y: number, table: TableDef): BrickFields =>
+  ({ x, y, width: 280, height: HEIGHT, role: ROLE_TABLE, text: writeTable(table) }) as BrickFields;
+
+// orders.customer_id → customers.id, as made: orders (#1) left of customers (#2)
+const relation = (from = 2, to = 1): PageArrow => ({
+  locked: false,
+  role: ROLE_RELATION,
+  start: { brick: '#1', side: SIDE_E, at: columnAt(orders, from, HEIGHT), x: 280, y: 0 },
+  end: { brick: '#2', side: SIDE_W, at: columnAt(customers, to, HEIGHT), x: 600, y: 0 },
+  width: 1,
+  dashed: false,
+  startHead: HEAD_ONE_OR_MANY,
+  endHead: HEAD_ONE,
+  route: 0,
+  bends: [],
+  text: writeRelation({ from, to, onDelete: null, onUpdate: null, name: null }),
+  textSize: 1,
+  labelAt: 0.5,
+  color: 0,
+  groups: [],
+});
+
+// A page of two tables and one relation, as the editor shows it to followRelations
+const world = (
+  bricks: Map<string, BrickFields>,
+  arrows: Map<string, PageArrow>,
+): RelationWorld => ({
+  fieldsOf: (key) => bricks.get(key),
+  keysOf: (key) => [key],
+  arrowOf: (key) => arrows.get(key),
+  arrowsOf: (key) =>
+    [...arrows].flatMap(([own, arrow]) =>
+      arrow.start.brick === key || arrow.end.brick === key ? [own] : [],
+    ),
+  brickKey: (id) => (typeof id === 'number' ? `#${String(id)}` : id),
+  arrowKey: (id) => (typeof id === 'number' ? `a#${String(id)}` : id),
+});
+
+// The arrow update a batch gains, applied over the arrow
+const followed = (
+  changes: EditChange[],
+  bricks: Map<string, BrickFields>,
+  arrows: Map<string, PageArrow>,
+): PageArrow | undefined => {
+  const follow = followRelations(changes, world(bricks, arrows));
+  const update = follow.find(
+    (change): change is Extract<ArrowEdit, { op: 'update' }> =>
+      'kind' in change && change.op === 'update',
+  );
+  const arrow = arrows.get('a#1');
+  return update && arrow ? { ...arrow, ...update.fields } : undefined;
+};
+
+describe('columnAt and columnOfAt', () => {
+  it("place an end at its column's row's middle, and read the column back", () => {
+    const at = columnAt(orders, 3, HEIGHT);
+
+    expect(at * HEIGHT).toBe(rowTop(2) + ROW_HEIGHT / 2);
+    expect(columnOfAt(orders, at, HEIGHT)).toBe(3);
+    expect(columnOfAt(orders, 0.05, HEIGHT)).toBeUndefined();
+    expect(columnAt(orders, 99, HEIGHT)).toBe(0.5);
+  });
+});
+
+describe('followRelations', () => {
+  let bricks: Map<string, BrickFields>;
+  let arrows: Map<string, PageArrow>;
+
+  beforeEach(() => {
+    bricks = new Map([
+      ['#1', brick(0, 0, orders)],
+      ['#2', brick(600, 0, customers)],
+    ]);
+    arrows = new Map([['a#1', relation()]]);
+  });
+
+  it('moves an end to its column once the columns are reordered, in the same batch', () => {
+    const reordered = moveColumnTo(orders, 2, 0);
+    const arrow = followed(
+      [{ op: 'update', id: 1, fields: { text: writeTable(reordered) } }],
+      bricks,
+      arrows,
+    );
+
+    expect(arrow?.start.at).toBeCloseTo(columnAt(reordered, 2, HEIGHT));
+    expect(arrow?.start.y).toBeCloseTo(rowTop(0) + ROW_HEIGHT / 2);
+    expect(arrow?.end.at).toBeCloseTo(columnAt(customers, 1, HEIGHT));
+  });
+
+  it('keeps an end on its column when one is added before it', () => {
+    const { table } = addColumn(orders, 1, 'created_at', 'timestamp');
+    const arrow = followed(
+      [{ op: 'update', id: 1, fields: { text: writeTable(table) } }],
+      bricks,
+      arrows,
+    );
+
+    expect(columnOfAt(table, arrow?.start.at ?? 0, HEIGHT)).toBe(2);
+  });
+
+  it('turns both ends to the facing sides when a table moves past the other', () => {
+    const arrow = followed([{ op: 'update', id: 1, fields: { x: 1200 } }], bricks, arrows);
+
+    expect(arrow?.start.side).toBe(SIDE_W);
+    expect(arrow?.start.x).toBe(1200);
+    expect(arrow?.end.side).toBe(SIDE_E);
+    expect(arrow?.end.x).toBe(880);
+  });
+
+  it('adds nothing for a relation already right, so a batch expanded twice gains nothing', () => {
+    const changes: EditChange[] = [{ op: 'update', id: 1, fields: { x: 1200 } }];
+    const follow = followRelations(changes, world(bricks, arrows));
+
+    expect(follow).toHaveLength(1);
+    expect(followRelations([...changes, ...follow], world(bricks, arrows))).toEqual([]);
+  });
+
+  it('reads the column an end was dragged to from where it landed, the key off the rows', () => {
+    const onEmail = followed(
+      [
+        {
+          op: 'update',
+          kind: 'arrow',
+          id: 'a#1',
+          fields: { end: { ...relation().end, at: columnAt(customers, 2, HEIGHT) } },
+        },
+      ],
+      bricks,
+      arrows,
+    );
+    expect(readRelation(onEmail?.text ?? '').to).toBe(2);
+
+    arrows.set('a#1', relation(2, 2));
+    const onHeader = followed(
+      [
+        {
+          op: 'update',
+          kind: 'arrow',
+          id: 'a#1',
+          fields: { end: { ...relation().end, at: 0.01 } },
+        },
+      ],
+      bricks,
+      arrows,
+    );
+    expect(readRelation(onHeader?.text ?? '').to).toBe(1);
+    expect(onHeader?.end.at).toBeCloseTo(columnAt(customers, 1, HEIGHT));
+  });
+
+  it('places the ends from the text when the batch sets it (the side panel picking a column)', () => {
+    const arrow = followed(
+      [
+        {
+          op: 'update',
+          kind: 'arrow',
+          id: 'a#1',
+          fields: { text: writeRelation({ ...readRelation(relation().text), from: 3 }) },
+        },
+      ],
+      bricks,
+      arrows,
+    );
+
+    expect(arrow?.start.at).toBeCloseTo(columnAt(orders, 3, HEIGHT));
+  });
+
+  it('leaves a locked relation alone', () => {
+    arrows.set('a#1', { ...relation(), locked: true });
+
+    expect(
+      followRelations([{ op: 'update', id: 1, fields: { x: 1200 } }], world(bricks, arrows)),
+    ).toEqual([]);
+  });
+});
+
+describe('handleAt and rowUnder', () => {
+  const box = { x: 100, y: 50, width: 280, height: HEIGHT };
+  const middle = (index: number): number => 50 + rowTop(index) + ROW_HEIGHT / 2;
+
+  it('finds a handle within HANDLE_ZONE of either edge of a row, inside the card', () => {
+    expect(handleAt(box, orders, 100 + HANDLE_ZONE - 1, middle(1))).toEqual({
+      index: 1,
+      column: 2,
+      side: SIDE_W,
+    });
+    expect(handleAt(box, orders, 380 - 2, middle(2))).toEqual({
+      index: 2,
+      column: 3,
+      side: SIDE_E,
+    });
+  });
+
+  it('finds none in the middle of a row, in the header, or outside the card', () => {
+    expect(handleAt(box, orders, 240, middle(1))).toBeUndefined();
+    expect(handleAt(box, orders, 102, 60)).toBeUndefined();
+    expect(handleAt(box, orders, 98, middle(1))).toBeUndefined();
+    expect(rowUnder(box, orders, 240, middle(1))).toEqual({ index: 1, column: 2 });
+  });
+});
+
+describe('makeRelation', () => {
+  it('makes a many-to-one relation, the foreign key typed as the key when it had no type', () => {
+    const made = makeRelation(false, orders, 2, customers, 1);
+
+    expect(made?.relation).toEqual({ from: 2, to: 1, onDelete: null, onUpdate: null, name: null });
+    expect([made?.startHead, made?.endHead]).toEqual([HEAD_ONE_OR_MANY, HEAD_ONE]);
+    expect(made?.startTable?.columns.find((column) => column.id === 2)?.type).toBe('uuid');
+  });
+
+  it("goes to the table's primary key when dropped off its rows", () => {
+    expect(makeRelation(false, orders, 2, customers, undefined)?.relation.to).toBe(1);
+  });
+
+  it('refuses the very same column, never differing types', () => {
+    expect(makeRelation(true, orders, 2, orders, 2)).toBeUndefined();
+
+    const typed = makeRelation(false, orders, 3, customers, 1);
+    expect(typed?.relation.from).toBe(3);
+    expect(typed?.startTable).toBeUndefined();
+  });
+
+  it('joins two columns of one table', () => {
+    expect(makeRelation(true, orders, 2, orders, 1)?.relation).toMatchObject({ from: 2, to: 1 });
+  });
+});
+
+describe('relationsOf', () => {
+  const arrows = [
+    { key: 'a#1', arrow: relation(2, 1) },
+    { key: 'a#2', arrow: relation(3, 2) },
+    { key: 'a#3', arrow: { ...relation(2, 1), role: 0 } },
+  ];
+
+  it("finds the relations of a table's columns, at either end", () => {
+    expect(relationsOf('#1', [2], arrows)).toEqual(['a#1']);
+    expect(relationsOf('#2', [2], arrows)).toEqual(['a#2']);
+    expect(relationsOf(['#1', 'b:1'], undefined, arrows)).toEqual(['a#1', 'a#2']);
+    expect(relationsOf('#1', [1], arrows)).toEqual([]);
+  });
+});
+
+describe('relationNullable', () => {
+  it('says a column may be null when neither not null nor a key', () => {
+    expect(relationNullable(brick(0, 0, orders), 2)).toBe(true);
+    expect(relationNullable(brick(0, 0, orders), 1)).toBe(false);
+    expect(relationNullable(brick(0, 0, customers), 2)).toBe(false);
+    expect(relationNullable(undefined, 2)).toBe(false);
+  });
+});
+
+// The definitions read back as written
+it('reads a written table back', () => {
+  expect(readTable(writeTable(orders))).toEqual(orders);
+});

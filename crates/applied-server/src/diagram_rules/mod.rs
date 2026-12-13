@@ -7,6 +7,8 @@
 
 pub mod columns;
 pub mod database;
+pub mod layout;
+pub mod model;
 
 use applied_contracts::arrow::ArrowFields;
 use applied_contracts::change::BrickFields;
@@ -29,20 +31,23 @@ pub enum Severity {
 
 /// Problem
 ///
-/// Usage:  a broken rule: its severity, its message as the panel shows it, and the bricks and
-/// arrows it is about (their ids), the first being where the panel flies to.
+/// Usage:  a broken rule: its severity, its message as the panel shows it, the bricks and arrows
+/// it is about (their ids), the first being where the panel flies to, and the columns it is about
+/// (a table brick's id and a column's id in its definition), whose rows the front outlines.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Problem {
     pub severity: Severity,
     pub message: String,
     pub bricks: Vec<i64>,
     pub arrows: Vec<i64>,
+    pub columns: Vec<(i64, u32)>,
 }
 
 impl Problem {
     /// json
     ///
-    /// Returns: the problem as the API and the agents give it
+    /// Returns: the problem as the API and the agents give it; `columns` is `[{ brick, id }]`,
+    ///          empty when the problem is about no column
     pub fn json(&self) -> Value {
         json!({
             "severity": match self.severity {
@@ -52,6 +57,11 @@ impl Problem {
             "message": self.message,
             "bricks": self.bricks,
             "arrows": self.arrows,
+            "columns": self
+                .columns
+                .iter()
+                .map(|(brick, id)| json!({ "brick": brick, "id": id }))
+                .collect::<Vec<_>>(),
         })
     }
 }
@@ -65,7 +75,7 @@ pub fn problems_of_page(
     connection: &Connection,
     page: i64,
 ) -> Result<Option<Vec<Problem>>, crate::db::DbError> {
-    let Some((diagram, settings, region)) = crate::notebook::diagram_of(connection, page)? else {
+    let Some((diagram, _, region)) = crate::notebook::diagram_of(connection, page)? else {
         return Ok(None);
     };
     let Some(diagram) = diagram else {
@@ -73,13 +83,7 @@ pub fn problems_of_page(
     };
     let (bricks, arrows) = page_contents(connection, region)?;
     let mut problems = match diagram.as_str() {
-        "database" => {
-            let dialect = settings
-                .get("dialect")
-                .and_then(Value::as_str)
-                .unwrap_or("generic");
-            database::problems(&bricks, &arrows, dialect)
-        }
+        "database" => database::problems(&bricks, &arrows),
         _ => Vec::new(),
     };
     problems.sort_by_key(|problem| problem.severity == Severity::Warning);

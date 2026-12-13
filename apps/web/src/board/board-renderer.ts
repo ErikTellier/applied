@@ -98,10 +98,13 @@ import {
   type Place as QuickPlace,
 } from './quick-connect.js';
 import { SelectionOverlay, type ProblemMarks } from './selection-overlay.js';
+import type { DatabaseDecor } from './database-interaction.js';
+import type { RowHandles } from './relation-links.js';
 import { History } from './history.js';
 import { HtmlTexts, type TextsMode } from './html-texts.js';
 import { TextEditor } from './text-editor.js';
-import { readable, type Measure } from './text-layout.js';
+import { blockMeasure, readable, type Measure } from './text-layout.js';
+import type { BlockTextMeasure } from '../diagrams/database-layout.js';
 import { unturned } from './rotation.js';
 import { ENTER_FADE_MS, InsideTable, spaceOf } from './insides.js';
 import { BoardPortals } from './board-portals.js';
@@ -275,6 +278,12 @@ export class BoardRenderer {
   /** The copy a quick connect's drag would drop on the empty board, drawn as it will be
    * (docs/specs/quick-connect.md, Key functionality 4). */
   connectDrop: BrickFields | undefined;
+
+  /** The relation handles of the row hovered on a Database page (relation-links.ts), drawn by
+   * the overlay. */
+  set rowHandles(handles: RowHandles | undefined) {
+    this.overlay.rowHandles = handles;
+  }
   // The ghost of the copy a click on the handle under the pointer makes, and what it was found
   // for (the brick, its side, the bricks' edits): found again only when one of them changes
   private connectGhost: BrickFields | undefined;
@@ -313,6 +322,56 @@ export class BoardRenderer {
    */
   setMarks(marks: ProblemMarks | undefined): void {
     this.overlay.setMarks(marks);
+    this.requestFrame();
+  }
+
+  /**
+   * setHoveredRow
+   *
+   * Args:    table: the key of the Database table (or enum) whose row is hovered, undefined for
+   *          none; id: the row's column id (an enum's value: its place + 1)
+   * Purpose: the row drawn on the hover band from the next frame (board-blocks.ts)
+   */
+  setHoveredRow(table: string | undefined, id = 0): void {
+    if (this.blocks.setHoveredRow(table, id)) {
+      this.requestFrame();
+    }
+  }
+
+  /**
+   * setSelectedColumns
+   *
+   * Args:    table: the key of the Database table whose columns are selected, undefined for
+   *          none; ids: the columns' ids (none: the table itself is selected, no band)
+   * Purpose: the columns drawn on the selection's accent band from the next frame
+   *          (docs/specs/database-editor.md, item 8)
+   */
+  setSelectedColumns(table: string | undefined, ids: readonly number[] = []): void {
+    if (this.blocks.setSelectedColumns(table, ids)) {
+      this.requestFrame();
+    }
+  }
+
+  /**
+   * blockMeasure
+   *
+   * Returns: the widths of a Database block's texts, once the font is loaded: what tableSize and
+   *          enumSize (diagrams/database-layout.ts) measure a block with, as it is drawn
+   */
+  get blockMeasure(): BlockTextMeasure | undefined {
+    const measure = this.brickFont?.measure;
+    return measure === undefined ? undefined : blockMeasure(measure);
+  }
+
+  /**
+   * setDatabaseDecor
+   *
+   * Args:    decor: a Database page's selected columns, row hovered, "+" and reorder line
+   *          (database-interaction.ts); undefined on another page
+   * Purpose: drawn by the overlay from the next frame; the blocks' drawing may take the rows over
+   */
+  setDatabaseDecor(decor: DatabaseDecor | undefined): void {
+    this.overlay.setDecor(decor);
     this.requestFrame();
   }
 
@@ -828,7 +887,8 @@ export class BoardRenderer {
 
   // The brick under a board point, or the one nearest within `reach` (the A and L tools); never a
   // stroke, which arrows do not anchor to (docs/specs/pencil.md)
-  private readonly bricksNear: BricksNear = (x, y, reach, except) => {
+  /** The brick under a board point, or the nearest within reach (the arrows' tools'). */
+  readonly bricksNear: BricksNear = (x, y, reach, except) => {
     const top = brickAt(this.live, x, y);
 
     if (top && top.key !== except && top.shape !== SHAPE_STROKE) {
@@ -998,6 +1058,17 @@ export class BoardRenderer {
   }
 
   /**
+   * bricksAt
+   *
+   * Args:    x, y: a board point
+   * Returns: the keys of the bricks whose rectangles hold it, in no given order (a Database
+   *          page's interaction finds the table under the pointer among them)
+   */
+  bricksAt(x: number, y: number): string[] {
+    return bricksMeeting(this.live, { minX: x, minY: y, maxX: x, maxY: y }).map((met) => met.key);
+  }
+
+  /**
    * loadedWithin
    *
    * Args:    rect: a rectangle of the plane
@@ -1154,7 +1225,6 @@ export class BoardRenderer {
       squares,
       this.live,
       this.editor.arrows,
-      this.selection.hovered,
       this.view.scale,
       this.brickFont?.measure,
     );

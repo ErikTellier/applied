@@ -830,11 +830,11 @@ fn an_agent_draws_and_checks_a_database_by_name() {
         set_mode(&app, "write").await;
         let _held = app.baker.hold();
 
-        // A Database page, in PostgreSQL; a type on a note is refused
+        // A Database page; a type on a note is refused
         let made = ok(
             &app,
             "create_page",
-            json!({ "title": "Shop", "kind": "diagram", "type": "database", "dialect": "postgresql" }),
+            json!({ "title": "Shop", "kind": "diagram", "type": "database" }),
         )
         .await;
         assert_eq!(made["type"], json!("database"));
@@ -865,86 +865,134 @@ fn an_agent_draws_and_checks_a_database_by_name() {
             json!([])
         );
 
-        // Two tables and a relation, by name: the problems come back with the answer
+        // Two tables and a relation, by name, the columns as objects: the problems come back
+        // with the answer, a column's naming its id
         let edited = ok(
             &app,
             "edit_database",
             json!({ "page": page, "operations": [
-                { "op": "add_table", "name": "users", "icon": "user", "columns": ["id uuid pk", "email text unique"] },
-                { "op": "add_table", "name": "orders", "columns": ["id uuid pk", "user_id uuid not null", "total numeric"] },
-                { "op": "relate", "from": "orders.user_id", "to": "users.id" },
-                { "op": "add_table", "name": "notes", "columns": ["body text"] },
+                { "op": "add_table", "name": "users", "icon": "user", "columns": [
+                    { "name": "id", "type": "uuid", "pk": true },
+                    { "name": "email", "type": "text", "unique": true, "not_null": true },
+                ] },
+                { "op": "add_table", "name": "orders" },
+                { "op": "add_column", "table": "orders", "name": "user_id", "not_null": true },
+                { "op": "add_column", "table": "orders", "name": "total", "type": "numeric(10,2)",
+                  "check": "total >= 0" },
+                { "op": "relate", "from": "orders.user_id", "to": "users.id", "on_delete": "cascade" },
+                { "op": "add_table", "name": "notes", "columns": [{ "name": "body", "type": "text" }] },
             ] }),
         )
         .await;
-        assert!(edited["ids"]["users"].is_i64());
-        assert!(edited["ids"]["orders.user_id"].is_i64());
+        let users = edited["ids"]["users"].clone();
+        let orders = edited["ids"]["orders"].clone();
+        assert!(users.is_i64() && orders.is_i64());
         assert!(edited["ids"]["orders.user_id -> users.id"].is_i64());
+        // A table given no columns starts with an integer id; the foreign key took its key's type
+        assert_eq!(edited["columns"]["orders.id"], json!(1));
+        assert_eq!(edited["columns"]["orders.user_id"], json!(2));
         assert_eq!(
             edited["problems"],
             json!([{ "severity": "error", "message": "notes has no primary key",
-                     "bricks": [edited["ids"]["notes"]], "arrows": [] }])
+                     "bricks": [edited["ids"]["notes"]], "arrows": [], "columns": [] }])
         );
 
-        // A later call finds them by name as saved: a column added, the keyless table removed
+        // A later call finds them by name as saved: a column added, one changed and renamed, the
+        // keyless table removed, a column given an unknown type
         let again = ok(
             &app,
             "edit_database",
             json!({ "page": page, "operations": [
-                { "op": "add_column", "table": "Users", "line": "name text" },
+                { "op": "add_column", "table": "Users", "name": "name", "type": "text", "after": "id" },
                 { "op": "rename", "table": "orders", "column": "total", "to": "amount" },
+                { "op": "update_column", "table": "orders", "column": "amount", "not_null": true },
                 { "op": "remove", "table": "notes" },
+                { "op": "add_column", "table": "users", "name": "mood", "type": "feeling" },
             ] }),
         )
         .await;
-        assert_eq!(again["problems"], json!([]));
+        assert_eq!(
+            again["problems"],
+            json!([{ "severity": "warning", "message": "feeling is not an SQL type",
+                     "bricks": [users], "arrows": [], "columns": [{ "brick": users, "id": 4 }] }])
+        );
+        ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "operations": [{ "op": "remove", "table": "users", "column": "mood" }] }),
+        )
+        .await;
         assert_eq!(
             ok(&app, "check_page", json!({ "page": page })).await["problems"],
             json!([])
         );
 
-        // Read back: the column renamed keeps its type, the table removed is gone
+        // Read back as objects: the tables with their columns, the relation by its columns
         let read = ok(&app, "read_whiteboard", json!({ "page": page })).await;
-        let texts: Vec<&str> = read["bricks"]
+        let database = &read["database"];
+        let tables = database["tables"].as_array().expect("tables");
+        assert_eq!(tables.len(), 2, "{database}");
+        let users_view = &tables[0];
+        assert_eq!(users_view["name"], "users");
+        assert_eq!(users_view["icon"], "user");
+        assert_eq!(users_view["color"], "blue");
+        let names: Vec<&str> = users_view["columns"]
             .as_array()
-            .expect("bricks")
+            .expect("columns")
             .iter()
-            .filter_map(|brick| brick["text"].as_str())
+            .filter_map(|column| column["name"].as_str())
             .collect();
-        assert!(texts.contains(&"amount numeric"), "{texts:?}");
-        assert!(texts.contains(&"name text"), "{texts:?}");
-        assert!(
-            !texts.iter().any(|text| text.contains("notes")),
-            "{texts:?}"
+        assert_eq!(names, ["id", "name", "email"]);
+        let amount = &tables[1]["columns"][2];
+        assert_eq!(amount["name"], "amount");
+        assert_eq!(amount["type"], "numeric(10,2)");
+        assert_eq!(amount["not_null"], true);
+        assert_eq!(amount["check"], "total >= 0");
+        assert_eq!(tables[1]["columns"][1]["type"], "uuid");
+        assert_eq!(
+            database["relations"],
+            json!([{ "id": edited["ids"]["orders.user_id -> users.id"], "from": "orders.user_id",
+                     "to": "users.id", "cardinality": "many_to_one", "on_delete": "cascade",
+                     "on_update": null, "name": null }])
         );
 
-        // The table block's sizes (docs/specs/database-tables.md): 280 wide, padded 8, a header
-        // of 46 and rows of 36, users now 3 rows; its icon is its frame's text
-        let users = brick(&read, &edited["ids"]["users"]);
-        assert_eq!(number(&users["width"]), 280.0, "{users}");
+        // One brick a table, its size its definition's: users 3 rows, its relation on the rows
+        assert_eq!(read["bricks"].as_array().map(Vec::len), Some(2));
+        let users_box = brick(&read, &users);
+        assert_eq!(number(&users_box["width"]), 280.0, "{users_box}");
         assert_eq!(
-            number(&users["height"]),
-            8.0 + 46.0 + 3.0 * 36.0 + 8.0,
-            "{users}"
+            number(&users_box["height"]),
+            2.0 + 44.0 + 10.0 + 3.0 * 34.0 + 2.0 * 2.0 + 10.0,
+            "{users_box}"
         );
-        assert_eq!(users["text"], "user");
-        let email = brick(&read, &edited["ids"]["users.email"]);
-        assert_eq!(number(&email["x"]), number(&users["x"]) + 8.0, "{email}");
-        assert_eq!(number(&email["width"]), 264.0, "{email}");
-        assert_eq!(number(&email["height"]), 36.0, "{email}");
-        // Its rows take the table's colour (Blue), an enum's name as a type drawn in it
-        assert_eq!(email["color"], "blue", "{email}");
-        // None given: no text, read as the table's icon
-        assert!(
-            brick(&read, &edited["ids"]["orders"])["text"]
-                .as_str()
-                .is_none_or(str::is_empty)
+        let relation = &read["arrows"][0];
+        assert_eq!(relation["role"], json!(4), "{relation}");
+        // Its ends on the tables' facing sides (orders placed right of users), each at its
+        // column's row middle: orders.user_id the second of its 3 rows (1 + 44 + 10 + 36 + 17 = 108
+        // of 172), users.id the first (72 of 172), set again as users grew and shrank since
+        let orders_box = brick(&read, &orders);
+        assert_eq!(number(&orders_box["height"]), 172.0);
+        assert_eq!(relation["from"]["side"], "left", "{relation}");
+        assert_eq!(relation["to"]["side"], "right", "{relation}");
+        let (start_at, end_at, text): (f64, f64, String) = board
+            .connect()
+            .query_row(
+                "SELECT start_at, end_at, text FROM arrow WHERE role = 4",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("the relation");
+        assert!((start_at - 108.0 / 172.0).abs() < 1e-6, "{start_at}");
+        assert!((end_at - 72.0 / 172.0).abs() < 1e-6, "{end_at}");
+        assert_eq!(
+            text,
+            r#"{"v":1,"from":2,"to":1,"onDelete":"cascade","onUpdate":null,"name":null}"#
         );
 
         // An icon is a name of the icon library's form; an enum takes none
         for (operation, wanted) in [
             (
-                json!({ "op": "add_table", "name": "x", "icon": "Not An Icon", "columns": ["id int pk"] }),
+                json!({ "op": "add_table", "name": "x", "icon": "Not An Icon", "columns": [{ "name": "id", "type": "int", "pk": true }] }),
                 "icon library",
             ),
             (

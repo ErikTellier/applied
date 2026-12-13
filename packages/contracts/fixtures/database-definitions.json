@@ -1,0 +1,102 @@
+{
+  "about": "A Database page's definitions (docs/specs/database-editor.md): each case's text, read, gives its definition, written back in the canonical form `canonical`. Read alike by apps/web/src/diagrams/database-model.ts and crates/applied-server/src/diagram_rules/model.rs.",
+  "tables": [
+    {
+      "text": "{\"v\":1,\"name\":\"orders\",\"icon\":\"cart\",\"note\":null,\"next\":4,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":3,\"name\":\"total\",\"type\":\"numeric(10,2)\",\"pk\":false,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":\"0\",\"check\":\"total >= 0\",\"note\":\"in cents\"}]}",
+      "table": {
+        "name": "orders",
+        "icon": "cart",
+        "note": null,
+        "next": 4,
+        "columns": [
+          {
+            "id": 1,
+            "name": "id",
+            "type": "uuid",
+            "pk": true,
+            "notNull": true,
+            "unique": false,
+            "increment": null,
+            "default": null,
+            "check": null,
+            "note": null
+          },
+          {
+            "id": 3,
+            "name": "total",
+            "type": "numeric(10,2)",
+            "pk": false,
+            "notNull": true,
+            "unique": false,
+            "increment": null,
+            "default": "0",
+            "check": "total >= 0",
+            "note": "in cents"
+          }
+        ]
+      },
+      "canonical": "{\"v\":1,\"name\":\"orders\",\"icon\":\"cart\",\"note\":null,\"next\":4,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":3,\"name\":\"total\",\"type\":\"numeric(10,2)\",\"pk\":false,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":\"0\",\"check\":\"total >= 0\",\"note\":\"in cents\"}]}"
+    },
+    {
+      "text": "{\"columns\":[{\"id\":2,\"name\":\"n\",\"type\":\"int\",\"pk\":true,\"increment\":\"serial\",\"default\":\"5\"},{\"id\":2,\"name\":\"twice\"},{\"name\":\"no id\"}],\"name\":\"t\",\"next\":1,\"icon\":\"\"}",
+      "table": {
+        "name": "t",
+        "icon": null,
+        "note": null,
+        "next": 3,
+        "columns": [
+          {
+            "id": 2,
+            "name": "n",
+            "type": "int",
+            "pk": true,
+            "notNull": true,
+            "unique": false,
+            "increment": "serial",
+            "default": "5",
+            "check": null,
+            "note": null
+          }
+        ]
+      },
+      "canonical": "{\"v\":1,\"name\":\"t\",\"icon\":null,\"note\":null,\"next\":3,\"columns\":[{\"id\":2,\"name\":\"n\",\"type\":\"int\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":\"serial\",\"default\":\"5\",\"check\":null,\"note\":null}]}"
+    }
+  ],
+  "notTables": ["", "orders", "{\"name\":\"no columns\"}", "[1,2]", "{broken"],
+  "enums": [
+    {
+      "text": "{\"v\":1,\"name\":\"order_status\",\"values\":[{\"name\":\"placed\",\"note\":null},{\"name\":\"paid\",\"note\":\"by card\"}]}",
+      "enum": {
+        "name": "order_status",
+        "values": [
+          { "name": "placed", "note": null },
+          { "name": "paid", "note": "by card" }
+        ]
+      },
+      "canonical": "{\"v\":1,\"name\":\"order_status\",\"values\":[{\"name\":\"placed\",\"note\":null},{\"name\":\"paid\",\"note\":\"by card\"}]}"
+    }
+  ],
+  "relations": [
+    {
+      "text": "{\"v\":1,\"from\":2,\"to\":1,\"onDelete\":\"cascade\",\"onUpdate\":null,\"name\":\"fk_orders_customer\"}",
+      "relation": {
+        "from": 2,
+        "to": 1,
+        "onDelete": "cascade",
+        "onUpdate": null,
+        "name": "fk_orders_customer"
+      },
+      "canonical": "{\"v\":1,\"from\":2,\"to\":1,\"onDelete\":\"cascade\",\"onUpdate\":null,\"name\":\"fk_orders_customer\"}"
+    },
+    {
+      "text": "a label from before",
+      "relation": { "from": 0, "to": 0, "onDelete": null, "onUpdate": null, "name": null },
+      "canonical": "{\"v\":1,\"from\":0,\"to\":0,\"onDelete\":null,\"onUpdate\":null,\"name\":null}"
+    },
+    {
+      "text": "{\"from\":3,\"to\":1,\"onDelete\":\"explode\"}",
+      "relation": { "from": 3, "to": 1, "onDelete": null, "onUpdate": null, "name": null },
+      "canonical": "{\"v\":1,\"from\":3,\"to\":1,\"onDelete\":null,\"onUpdate\":null,\"name\":null}"
+    }
+  ]
+}

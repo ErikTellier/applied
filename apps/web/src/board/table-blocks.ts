@@ -1,17 +1,46 @@
-// A Database page's blocks, their geometry (docs/specs/database-tables.md, items 1 to 4, 6 to 8
-// and 11): where a column row's badge, name, flags and type lie, what a header holds, which rows
-// are the timestamps kept apart, and the colours and sizes the blocks are drawn with, taken from
-// workbench's database diagram (its dbml/canvas layout). Pure, and apart from PixiJS: the texts'
+// A Database page's blocks, their geometry (docs/specs/database-editor.md, Front: Drawing): a
+// table and an enum are each one brick whose text is its definition (diagrams/database-model.ts),
+// drawn whole from it. This lays a block out from its definition: where its header's icon and
+// name lie, and for each of its rows where the badge, the name, the flags' pills and the type lie,
+// which rows are the timestamps kept apart, with the colours and sizes the blocks are drawn with,
+// taken from workbench's database diagram (its dbml/canvas layout). The rows' places come from
+// diagrams/database-layout.ts (`rowTop` and its constants), which also gives the blocks' sizes, so
+// the drawing and the box the editor sets always agree. Pure, and apart from PixiJS: the texts'
 // layout (text-layout.ts) and the blocks' layer (board-blocks.ts) both read it, so a row's texts
-// and the pills and badge under them always agree, and it is unit tested without a GPU.
-import { parseColumn } from '../diagrams/columns.js';
+// and the pills and badge under them always agree, and it is unit tested without a GPU. A block's
+// layout is kept by its text and width (a small cache), so a definition is parsed once a version.
+import {
+  BADGE_COLUMN,
+  BLOCK_BORDER,
+  BLOCK_FONTS,
+  BODY_PADDING_X,
+  CELL_GAP,
+  FLAG_GAP,
+  FLAG_PADDING,
+  flagsOf,
+  HEADER_ICON,
+  HEADER_PADDING_LEFT,
+  HEADER_PADDING_RIGHT,
+  ROW_HEIGHT,
+  ROW_PADDING,
+  rowTop,
+  VALUE_HEIGHT,
+  type BlockTextMeasure,
+} from '../diagrams/database-layout.js';
+import { SQL_TYPES } from '../diagrams/columns.js';
+import { readEnum, readTable, type ColumnDef } from '../diagrams/database-model.js';
 
 /** The roles of a Database page's bricks (diagrams/database.ts), repeated here for the engine. */
 export const BLOCK_TABLE = 1;
-export const BLOCK_TABLE_NAME = 2;
-export const BLOCK_COLUMN = 3;
 export const BLOCK_GROUP = 5;
 export const BLOCK_ENUM = 6;
+/**
+ * The roles retired by docs/specs/database-editor.md (a table's header, a column and an enum's
+ * value as bricks of their own), kept as names so the code that still meets them reads; they are
+ * drawn as plain bricks, never as blocks.
+ */
+export const BLOCK_TABLE_NAME = 2;
+export const BLOCK_COLUMN = 3;
 export const BLOCK_ENUM_VALUE = 7;
 
 /**
@@ -19,70 +48,47 @@ export const BLOCK_ENUM_VALUE = 7;
  *
  * Args:    role: a brick's role on a diagram page
  * Returns: whether the brick is drawn as a block of its own rather than as its rectangle: a
- *          table, its header, a column, a group, an enum or an enum's value (a relation is an
+ *          table, an enum (each drawn whole from its definition) or a group (a relation is an
  *          arrow, drawn by the arrows)
  */
 export function isBlockRole(role: number): boolean {
-  return role === 1 || role === 2 || role === 3 || role === 5 || role === 6 || role === 7;
+  return role === BLOCK_TABLE || role === BLOCK_GROUP || role === BLOCK_ENUM;
+}
+
+/**
+ * isCardRole
+ *
+ * Args:    role: a brick's role on a diagram page
+ * Returns: whether the brick is a card drawn from its definition, a table or an enum: its text
+ *          is JSON, never drawn as a text, and never a frame's title
+ */
+export function isCardRole(role: number): boolean {
+  return role === BLOCK_TABLE || role === BLOCK_ENUM;
 }
 
 /** A card's corners, its border's width, and a row's band's corners, in board units. */
 export const CARD_RADIUS = 12;
-export const CARD_BORDER = 1;
+export const CARD_BORDER = BLOCK_BORDER;
 export const ROW_RADIUS = 6;
-
-/**
- * A table's padding around its header and rows, and its header band's height, from the frame's
- * top (docs/specs/database-tables.md, items 2 and 3): the header brick lies TABLE_INSET in and is
- * taller than the band, its last part being the body's top padding. A table made before has no
- * padding, its header brick being its band.
- */
-export const TABLE_INSET = 8;
-export const HEADER_BAND = 44;
-
-/** A row's drawn height inside its brick (2 taller, so rows are drawn 2 apart). */
-export const ROW_DRAWN = 34;
-
-/**
- * headerInset
- *
- * Args:    headerHeight: a header brick's height
- * Returns: how far its band's frame lies outside it, left and up: TABLE_INSET for a padded table
- *          (its header taller than the band), 0 for a table made before
- */
-export function headerInset(headerHeight: number): number {
-  return headerHeight > HEADER_BAND ? TABLE_INSET : 0;
-}
 
 /** A group's corners, and its tab's padding beside its name. */
 export const GROUP_RADIUS = 16;
 export const TAB_PADDING = 8;
 
-/** Inside a row: its padding, the badge's size and column, the gap between its parts. */
-export const ROW_PADDING = 10;
+/** A badge's size and corners; its glyph, drawn in its middle, in board units. */
 export const BADGE_SIZE = 18;
 export const BADGE_RADIUS = 5;
-export const BADGE_COLUMN = 22;
-export const CELL_GAP = 10;
-
-/** A badge's glyph, drawn in its middle, in board units. */
 export const BADGE_ICON = 11;
 
-/** The flags' pills: their height, the padding beside their text, the gap between two. */
+/** The flags' pills: their height and corners. */
 export const PILL_HEIGHT = 17;
-export const PILL_PADDING = 5;
-export const PILL_GAP = 4;
 export const PILL_RADIUS = 4;
 
-/** A header's icon: its size and its place from the header's left edge. */
-export const HEADER_ICON = 16;
-export const HEADER_PADDING = 16;
-
 /** The texts' sizes: a header's name, a column's name and type, a flag, the U of a badge. */
-export const HEADER_FONT = 14;
-export const NAME_FONT = 13;
-export const TYPE_FONT = 12.5;
-export const FLAG_FONT = 10.5;
+export const HEADER_FONT = BLOCK_FONTS.header.size;
+export const NAME_FONT = BLOCK_FONTS.name.size;
+export const TYPE_FONT = BLOCK_FONTS.type.size;
+export const FLAG_FONT = BLOCK_FONTS.flag.size;
 export const BADGE_FONT = 11;
 export const GROUP_FONT = 12;
 
@@ -98,7 +104,8 @@ export const BAR_HEIGHT = 6;
 
 /**
  * The colours of the blocks, 0xRRGGBB: the card and its border, the ink of a name, the grey of a
- * type and of the flags, a foreign key's badge, a unique column's badge, the hover band, a bar.
+ * type and of the flags, a foreign key's badge, a unique column's badge, the hover band, a bar,
+ * and the accent a selected column's band is tinted with (the selection's, selection-overlay.ts).
  */
 export const CARD_FILL = 0xffffff;
 export const CARD_LINE = 0xe4e4e7;
@@ -108,6 +115,11 @@ export const FOREIGN_BADGE = 0x52525b;
 export const UNIQUE_BADGE = 0xa1a1aa;
 export const HOVER_BAND = 0xf4f4f5;
 export const BAR_GREY = 0xd4d4d8;
+export const ACCENT = 0x2563eb;
+
+/** The share of the accent a selected column's band and its line take. */
+export const SELECTED_TINT = 0.12;
+export const SELECTED_LINE_TINT = 0.45;
 
 /**
  * The texts' tones past the bricks' eight colours (an index of BRICK_TEXT_COLORS below 8): white,
@@ -141,13 +153,6 @@ export const BADGE_LINK = 2;
 export const BADGE_UNIQUE = 3;
 
 /**
- * Measure
- *
- * Usage:  a string's width at a font size of 1, in a face (0 regular, 1 bold), as the font gives.
- */
-export type BlockMeasure = (text: string, face?: number) => number;
-
-/**
  * Pill
  *
  * Usage:  a flag's pill in a row: its label, its left edge from the row's and its width.
@@ -161,10 +166,10 @@ export interface Pill {
 /**
  * ColumnParts
  *
- * Usage:  a column row laid out, every place from the row's left edge in board units: the badge
- *         its line asks for (a foreign key is set by the relations, not by the line), the name
- *         and the type as shown (cut with "…" when the row is narrow) with their places and
- *         widths, the flags' pills, whether the type names an enum (not a type of any dialect)
+ * Usage:  a row laid out, every place from the row's left edge in board units: the badge its
+ *         column asks for (a foreign key is set by the relations, not by the definition), the
+ *         name and the type as shown (cut with "…" when the row is narrow) with their places and
+ *         widths, the flags' pills, whether the type names an enum (not an SQL type)
  *         and whether the column is a timestamp.
  */
 export interface ColumnParts {
@@ -180,53 +185,55 @@ export interface ColumnParts {
   timestamp: boolean;
 }
 
-// The types of every dialect, lower case: a type not among them names an enum
-const KNOWN_TYPES = new Set([
-  'int',
-  'integer',
-  'bigint',
-  'smallint',
-  'tinyint',
-  'mediumint',
-  'decimal',
-  'numeric',
-  'float',
-  'double',
-  'real',
-  'money',
-  'bool',
-  'boolean',
-  'bit',
-  'char',
-  'varchar',
-  'text',
-  'tinytext',
-  'mediumtext',
-  'longtext',
-  'date',
-  'time',
-  'timetz',
-  'timestamp',
-  'timestamptz',
-  'datetime',
-  'interval',
-  'year',
-  'uuid',
-  'json',
-  'jsonb',
-  'blob',
-  'longblob',
-  'binary',
-  'varbinary',
-  'bytea',
-  'serial',
-  'bigserial',
-  'inet',
-  'cidr',
-  'xml',
-  'enum',
-  'string',
-]);
+/**
+ * HeaderParts
+ *
+ * Usage:  a block's header laid out, from the block's left edge: its icon's left edge and its
+ *         name as shown, its start and its width.
+ */
+export interface HeaderParts {
+  iconX: number;
+  nameX: number;
+  name: string;
+  nameWidth: number;
+}
+
+/**
+ * BlockRow
+ *
+ * Usage:  a block's row: its column's id (an enum's value: its place + 1, values having no id),
+ *         its top from the block's top, and its parts.
+ */
+export interface BlockRow {
+  id: number;
+  top: number;
+  parts: ColumnParts;
+}
+
+/**
+ * BlockLayout
+ *
+ * Usage:  a table or an enum laid out from its definition in its brick's width: whether it is an
+ *         enum, its icon (the definition's, or the table's or the list by default), its header,
+ *         its rows' left edge, width and height, its rows in order, and the first of its last
+ *         rows that are timestamps (rows.length for none).
+ */
+export interface BlockLayout {
+  enumeration: boolean;
+  icon: string;
+  header: HeaderParts;
+  rowX: number;
+  rowWidth: number;
+  rowHeight: number;
+  rows: BlockRow[];
+  stamps: number;
+}
+
+// The SQL types, lower case: a type not among them names an enum
+const KNOWN_TYPES: ReadonlySet<string> = new Set(SQL_TYPES);
+
+// An icon's name as the icon library writes them (docs/specs/icon-library.md)
+const ICON_NAME = /^[a-z0-9-]{1,64}$/;
 
 /**
  * isTimestamp
@@ -240,142 +247,221 @@ export function isTimestamp(name: string): boolean {
 }
 
 /**
- * flagsOf
+ * isEnumType
  *
- * Args:    line: a column's line
- * Returns: the flags its pills say, in their order: AI (auto increment), NN (not null, for a
- *          column that is not a key), CK (a check), as workbench draws them
+ * Args:    type: a column's type as written
+ * Returns: whether it names an enum: not an SQL type, its size and an array's brackets
+ *          aside. The texts are laid out per brick, without the page, so the page's enums are
+ *          known by this rather than by name: a type that is neither is a problem of its own.
  */
-export function flagsOf(line: string): string[] {
-  const column = parseColumn(line);
-  const flags: string[] = [];
-
-  if (column.increment) {
-    flags.push('AI');
-  }
-
-  if (!column.null && !column.pk) {
-    flags.push('NN');
-  }
-
-  if (column.check !== '') {
-    flags.push('CK');
-  }
-
-  return flags;
+export function isEnumType(type: string): boolean {
+  return type !== '' && !KNOWN_TYPES.has(baseName(type));
 }
 
 /**
  * columnParts
  *
- * Args:    line: a column's line; width: its row's; measure: the font's widths; value: an enum's
- *          value, its name alone and no badge
+ * Args:    column: a column's definition; width: its row's; measure: the blocks' texts' widths
  * Returns: where each part of the row lies: the badge in its column (kept empty so the names
  *          align), the name after it, the type against the right, the flags' pills before the
  *          type; the type keeps half the room at most, the name what is left, each cut with "…"
  */
 export function columnParts(
-  line: string,
+  column: ColumnDef,
   width: number,
-  measure: BlockMeasure,
-  value = false,
+  measure: BlockTextMeasure,
 ): ColumnParts {
-  const column = parseColumn(line);
-  const nameX = value ? ROW_PADDING : ROW_PADDING + BADGE_COLUMN + CELL_GAP;
+  const nameX = ROW_PADDING + BADGE_COLUMN + CELL_GAP;
   const right = width - ROW_PADDING;
-  const type = value ? '' : column.type;
   const room = Math.max(right - nameX, 0);
-  const shownType = cut(type, room / 2, TYPE_FONT, measure, 0);
-  const typeWidth = measure(shownType) * TYPE_FONT;
+  const shownType = cut(column.type, room / 2, measure, 'type');
+  const typeWidth = shownType === '' ? 0 : measure(shownType, 'type');
   const typeX = right - typeWidth;
   const pills: Pill[] = [];
+  const flags = flagsOf(column);
   // The pills, laid from the type leftward, in their order once placed
   let pillRight = typeX - (typeWidth > 0 ? CELL_GAP : 0);
 
-  if (!value) {
-    const flags = flagsOf(line);
-
-    for (let k = flags.length - 1; k >= 0; k -= 1) {
-      const label = flags[k] ?? '';
-      const pillWidth = measure(label, 1) * FLAG_FONT + PILL_PADDING * 2;
-      pills.unshift({ label, x: pillRight - pillWidth, width: pillWidth });
-      pillRight -= pillWidth + PILL_GAP;
-    }
+  for (let k = flags.length - 1; k >= 0; k -= 1) {
+    const label = flags[k] ?? '';
+    const pillWidth = measure(label, 'flag') + FLAG_PADDING * 2;
+    pills.unshift({ label, x: pillRight - pillWidth, width: pillWidth });
+    pillRight -= pillWidth + FLAG_GAP;
   }
 
-  const nameEnd = pills.length > 0 ? pillRight + PILL_GAP - CELL_GAP : typeX - CELL_GAP;
-  const shownName = cut(column.name, Math.max(nameEnd - nameX, 0), NAME_FONT, measure, 0);
-  const badge = value
-    ? BADGE_NONE
-    : column.pk
-      ? BADGE_KEY
-      : column.unique
-        ? BADGE_UNIQUE
-        : BADGE_NONE;
+  const nameEnd = pills.length > 0 ? pillRight + FLAG_GAP - CELL_GAP : typeX - CELL_GAP;
+  const shownName = cut(column.name, Math.max(nameEnd - nameX, 0), measure, 'name');
 
   return {
-    badge,
+    badge: column.pk ? BADGE_KEY : column.unique ? BADGE_UNIQUE : BADGE_NONE,
     name: shownName,
     nameX,
-    nameWidth: measure(shownName) * NAME_FONT,
+    nameWidth: shownName === '' ? 0 : measure(shownName, 'name'),
     type: shownType,
     typeX,
     typeWidth,
     pills,
-    enumType: type !== '' && !KNOWN_TYPES.has(baseName(type)),
-    timestamp: !value && isTimestamp(column.name),
+    enumType: isEnumType(column.type),
+    timestamp: isTimestamp(column.name),
   };
 }
 
 /**
- * columnNaturalWidth
+ * valueParts
  *
- * Args:    line: a column's line; measure: the font's widths; value: an enum's value
- * Returns: the width its row needs to show every part whole: its padding, the badge's column,
- *          the name, the pills and the type, with their gaps (Fit, docs/specs/database-tables.md)
+ * Args:    name: an enum's value; width: its row's; measure: the blocks' texts' widths
+ * Returns: its row's parts: its name alone, ROW_PADDING in, cut with "…"; no badge, flag or type
  */
-export function columnNaturalWidth(line: string, measure: BlockMeasure, value = false): number {
-  const column = parseColumn(line);
-  const name = measure(column.name) * NAME_FONT;
+export function valueParts(name: string, width: number, measure: BlockTextMeasure): ColumnParts {
+  const shown = cut(name, Math.max(width - 2 * ROW_PADDING, 0), measure, 'name');
 
-  if (value) {
-    return ROW_PADDING * 2 + name;
-  }
-
-  const type = measure(column.type) * TYPE_FONT;
-  const flags = flagsOf(line);
-  const pills = flags.reduce(
-    (total, flag, k) =>
-      total + measure(flag, 1) * FLAG_FONT + PILL_PADDING * 2 + (k > 0 ? PILL_GAP : 0),
-    0,
-  );
-
-  return (
-    ROW_PADDING * 2 +
-    BADGE_COLUMN +
-    CELL_GAP +
-    name +
-    (pills > 0 ? CELL_GAP + pills : 0) +
-    (type > 0 ? CELL_GAP + type : 0)
-  );
+  return {
+    badge: BADGE_NONE,
+    name: shown,
+    nameX: ROW_PADDING,
+    nameWidth: shown === '' ? 0 : measure(shown, 'name'),
+    type: '',
+    typeX: width - ROW_PADDING,
+    typeWidth: 0,
+    pills: [],
+    enumType: false,
+    timestamp: false,
+  };
 }
 
 /**
  * headerParts
  *
- * Args:    name: a table's or an enum's name; width: its header's; measure: the font's widths
- * Returns: where its icon lies (its left edge) and its name as shown, from the header's left
- *          edge: the icon HEADER_PADDING in, the name a gap after it, cut with "…"
+ * Args:    name: a table's or an enum's name; width: its block's; measure: the texts' widths
+ * Returns: where its icon lies (its left edge) and its name as shown, from the block's left edge:
+ *          the icon HEADER_PADDING_LEFT in from the border, the name a gap after it, cut with "…"
+ *          HEADER_PADDING_RIGHT from the right border
  */
-export function headerParts(
-  name: string,
-  width: number,
-  measure: BlockMeasure,
-): { iconX: number; nameX: number; name: string; nameWidth: number } {
-  const nameX = HEADER_PADDING + HEADER_ICON + CELL_GAP;
-  const shown = cut(name, Math.max(width - nameX - HEADER_PADDING, 0), HEADER_FONT, measure, 1);
+export function headerParts(name: string, width: number, measure: BlockTextMeasure): HeaderParts {
+  const iconX = BLOCK_BORDER + HEADER_PADDING_LEFT;
+  const nameX = iconX + HEADER_ICON + CELL_GAP;
+  const room = Math.max(width - BLOCK_BORDER - HEADER_PADDING_RIGHT - nameX, 0);
+  const shown = cut(name, room, measure, 'header');
 
-  return { iconX: HEADER_PADDING, nameX, name: shown, nameWidth: measure(shown, 1) * HEADER_FONT };
+  return { iconX, nameX, name: shown, nameWidth: shown === '' ? 0 : measure(shown, 'header') };
+}
+
+/**
+ * headerTop
+ *
+ * Returns: the top of the header's band from the block's top (under the border); the band is
+ *          BLOCK_HEADER high
+ */
+export function headerTop(): number {
+  return BLOCK_BORDER;
+}
+
+// The layouts kept, by width and text; cleared whole past KEPT_LAYOUTS (a page holds far fewer
+// blocks), and when the measure changes (the font arrived)
+const KEPT_LAYOUTS = 4096;
+const layouts = new Map<string, BlockLayout | null>();
+let layoutsMeasure: BlockTextMeasure | undefined;
+
+/**
+ * blockLayout
+ *
+ * Args:    role: the brick's (BLOCK_TABLE or BLOCK_ENUM); text: its definition; width: its
+ *          brick's; measure: the blocks' texts' widths
+ * Returns: the block laid out, or undefined when the text is not a definition. Kept by role,
+ *          width and text, so a brick's definition is parsed and laid out once a version, by the
+ *          blocks and the texts alike.
+ */
+export function blockLayout(
+  role: number,
+  text: string,
+  width: number,
+  measure: BlockTextMeasure,
+): BlockLayout | undefined {
+  if (measure !== layoutsMeasure) {
+    layouts.clear();
+    layoutsMeasure = measure;
+  }
+
+  const key = `${String(role)}|${String(width)}|${text}`;
+  const kept = layouts.get(key);
+
+  if (kept !== undefined) {
+    return kept ?? undefined;
+  }
+
+  if (layouts.size >= KEPT_LAYOUTS) {
+    layouts.clear();
+  }
+
+  const made = makeLayout(role, text, width, measure);
+  layouts.set(key, made ?? null);
+
+  return made;
+}
+
+// A block laid out from its definition: a table's columns or an enum's values as rows
+function makeLayout(
+  role: number,
+  text: string,
+  width: number,
+  measure: BlockTextMeasure,
+): BlockLayout | undefined {
+  const rowX = BLOCK_BORDER + BODY_PADDING_X;
+  const rowWidth = Math.max(width - 2 * rowX, 0);
+
+  if (role === BLOCK_ENUM) {
+    const enumeration = readEnum(text);
+
+    if (!enumeration) {
+      return undefined;
+    }
+
+    const rows = enumeration.values.map((value, index) => ({
+      id: index + 1,
+      top: rowTop(index, VALUE_HEIGHT),
+      parts: valueParts(value.name, rowWidth, measure),
+    }));
+
+    return {
+      enumeration: true,
+      icon: ENUM_ICON,
+      header: headerParts(enumeration.name, width, measure),
+      rowX,
+      rowWidth,
+      rowHeight: VALUE_HEIGHT,
+      rows,
+      stamps: rows.length,
+    };
+  }
+
+  const table = role === BLOCK_TABLE ? readTable(text) : undefined;
+
+  if (!table) {
+    return undefined;
+  }
+
+  const rows = table.columns.map((column, index) => ({
+    id: column.id,
+    top: rowTop(index, ROW_HEIGHT),
+    parts: columnParts(column, rowWidth, measure),
+  }));
+  // The timestamps kept apart: the last rows, when they all are
+  let stamps = rows.length;
+
+  while (stamps > 0 && rows[stamps - 1]?.parts.timestamp === true) {
+    stamps -= 1;
+  }
+
+  return {
+    enumeration: false,
+    icon: table.icon !== null && ICON_NAME.test(table.icon) ? table.icon : TABLE_ICON,
+    header: headerParts(table.name, width, measure),
+    rowX,
+    rowWidth,
+    rowHeight: ROW_HEIGHT,
+    rows,
+    stamps,
+  };
 }
 
 /**
@@ -398,22 +484,21 @@ function baseName(type: string): string {
   return type.toLowerCase().replace(/\(.*$/, '').replace(/\[\]$/, '').replace(/\?$/, '').trim();
 }
 
-// A text cut with "…" to fit `room` board units at `size` in `face`; '' when nothing fits
+// A text cut with "…" to fit `room` board units in a block's font; '' when nothing fits
 function cut(
   text: string,
   room: number,
-  size: number,
-  measure: BlockMeasure,
-  face: number,
+  measure: BlockTextMeasure,
+  font: 'header' | 'name' | 'type' | 'flag',
 ): string {
-  if (measure(text, face) * size <= room) {
+  if (text === '' || measure(text, font) <= room) {
     return text;
   }
 
   for (let end = text.length - 1; end > 0; end -= 1) {
     const shown = `${text.slice(0, end)}…`;
 
-    if (measure(shown, face) * size <= room) {
+    if (measure(shown, font) <= room) {
       return shown;
     }
   }

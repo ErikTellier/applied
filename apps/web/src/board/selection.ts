@@ -453,6 +453,17 @@ export interface TurnHandle {
 }
 
 /**
+ * isBlock
+ *
+ * Args:    fields: a brick's
+ * Returns: whether it is a Database page's table or enum: one brick sized by its definition,
+ *          never resized nor turned by hand (docs/specs/database-editor.md, item 1)
+ */
+export function isBlock(fields: { role?: number }): boolean {
+  return fields.role === BLOCK_TABLE || fields.role === BLOCK_ENUM;
+}
+
+/**
  * Selection
  *
  * Usage:  press(), move() and release() as the pointer does; key() as the keyboard does; prune()
@@ -576,7 +587,9 @@ export class Selection {
     const single = alone === undefined ? undefined : this.editor.fieldsOf(alone);
 
     if (single) {
-      if (single.shape === SHAPE_FRAME) {
+      // A frame, and a Database page's table or enum (sized by its definition, never turned,
+      // docs/specs/database-editor.md, item 1), have none
+      if (single.shape === SHAPE_FRAME || isBlock(single)) {
         return undefined;
       }
 
@@ -1718,8 +1731,9 @@ export class Selection {
 
     if (this.axesAt !== at) {
       this.axesAt = at;
-      let x = true;
-      let y = true;
+      // A Database page's table or enum is sized by its definition alone
+      let x = !isBlock(fields);
+      let y = x;
       const own = fields.shape === SHAPE_FRAME ? unpackLayout(fields.layout ?? 0).mode : 0;
 
       if (own === LAYOUT_ROW) {

@@ -26,6 +26,7 @@ import type { Rect } from './rect.js';
 import { corners, turnedBox, unturned } from './rotation.js';
 import { faceFont } from './text-faces.js';
 import { TEXT_TONES } from './palette-glsl.js';
+import { isCardRole } from './table-blocks.js';
 import {
   BULLET,
   DIVIDER_THICKNESS,
@@ -379,7 +380,8 @@ export class HtmlTexts {
     // Turned about the box's centre, the element's transform origin (docs/specs/rotation.md)
     // A frame's title grown about its bottom-left corner, as the GPU grows it
     // (docs/specs/text-sharpness.md); a frame is never turned
-    const growth = brick.shape === SHAPE_FRAME ? titleGrowth(textSize, this.scale) : 1;
+    const titled = isTitled(brick);
+    const growth = titled ? titleGrowth(textSize, this.scale) : 1;
     const place = `translate(${String(box.minX - originX)}px, ${String(box.minY - originY)}px)${
       brick.angle === 0 ? '' : ` rotate(${String(brick.angle)}turn)`
     }${growth === 1 ? '' : ` scale(${String(growth)})`}`;
@@ -387,7 +389,7 @@ export class HtmlTexts {
 
     if (!shown) {
       const element = document.createElement('div');
-      element.className = brick.shape === SHAPE_FRAME ? 'brick-text brick-title' : 'brick-text';
+      element.className = titled ? 'brick-text brick-title' : 'brick-text';
       // Its brick, for the tests
       element.dataset['key'] = brick.key;
       this.layer.appendChild(element);
@@ -422,7 +424,7 @@ export class HtmlTexts {
       const rows = layout.rows;
       element.replaceChildren(
         ...(rows && layout.columns === true
-          ? [columnRow(rows, layout.lineHeight, brick.shape === SHAPE_FRAME ? 0 : layout.offsetY)]
+          ? [columnRow(rows, layout.blockHeight ?? layout.lineHeight, titled ? 0 : layout.offsetY)]
           : rows
             ? rows.map(richRow)
             : layout.lines.map((line) => {
@@ -523,24 +525,24 @@ function richRow(row: TextRow): HTMLElement {
   return element;
 }
 
-// A block's line (docs/specs/database-tables.md): its parts side by side, each at its own place
-// from the room's left edge (a column's badge letter, name, flags and type), in its own face,
-// size and tone, as the board's glyphs draw them; moved down by `offsetY` from the brick's middle
-// (a padded table's header, centred in its band)
+// A block's texts (docs/specs/database-editor.md): its parts, each at its own place from the
+// room's left edge and the block's top (a header's name, a column's badge letter, name, flags and
+// type), in its own face, size and tone, as the board's glyphs draw them; the block `height`
+// high, centred in the brick and moved down by `offsetY`
 function columnRow(rows: readonly TextRow[], height: number, offsetY: number): HTMLElement {
   const element = document.createElement('div');
   element.style.position = 'relative';
   element.style.top = `${String(offsetY)}px`;
   element.style.whiteSpace = 'nowrap';
   element.style.height = `${String(height)}px`;
-  element.style.lineHeight = `${String(height)}px`;
+  element.style.flexShrink = '0';
 
   for (const row of rows) {
     const part = document.createElement('span');
     part.style.font = faceFont(row.face, row.fontSize);
-    part.style.lineHeight = `${String(height)}px`;
+    part.style.lineHeight = `${String(row.height)}px`;
     part.style.position = 'absolute';
-    part.style.top = '0';
+    part.style.top = `${String(row.top)}px`;
 
     if (row.x !== undefined) {
       part.style.left = `${String(row.x)}px`;
@@ -652,9 +654,15 @@ function textBoxOf(brick: Met): { x: number; y: number; width: number; height: n
   return { x: box.minX, y: box.minY, width: box.maxX - box.minX, height: box.maxY - box.minY };
 }
 
+// Whether a brick's text is a frame's title, above it: a frame's, but a Database block's (a
+// table's or an enum's text is its definition, drawn in its box)
+function isTitled(brick: Met): boolean {
+  return brick.shape === SHAPE_FRAME && !isCardRole(roleOfBrick(brick));
+}
+
 // The box a brick's text lies in, unturned: the brick's, or for a frame its title's line above it
 function textRectOf(brick: Met): Rect {
-  if (brick.shape !== SHAPE_FRAME) {
+  if (!isTitled(brick)) {
     return {
       minX: brick.x,
       minY: brick.y,

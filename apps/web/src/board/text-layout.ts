@@ -37,29 +37,26 @@ import {
 } from '@applied/contracts/brick';
 import { FACE_BOLD, faceOf } from './text-faces.js';
 import {
+  BLOCK_FONTS,
+  BLOCK_HEADER,
+  FLAG_PADDING,
+  ROW_PADDING,
+  type BlockTextMeasure,
+} from '../diagrams/database-layout.js';
+import {
   BADGE_FONT,
   BADGE_SIZE,
   BADGE_UNIQUE,
-  BLOCK_COLUMN,
-  BLOCK_ENUM_VALUE,
   BLOCK_GROUP,
-  BLOCK_TABLE_NAME,
-  CELL_GAP,
-  columnNaturalWidth,
-  columnParts,
+  blockLayout,
   FLAG_FONT,
   GROUP_FONT,
   HEADER_FONT,
-  HEADER_ICON,
-  HEADER_BAND,
-  HEADER_PADDING,
-  headerInset,
-  headerParts,
+  headerTop,
   isBlockRole,
+  isCardRole,
   NAME_FONT,
-  PILL_PADDING,
   ROW_LINE,
-  ROW_PADDING,
   TAB_PADDING,
   TONE_INK,
   TONE_MUTED,
@@ -138,6 +135,8 @@ export interface TextRow {
   tone?: number;
   /** Its start from the room's left edge, placed there whatever the alignment (a block's part). */
   x?: number;
+  /** A block's header's text, kept when the block is zoomed out (its rows' texts are not). */
+  head?: boolean;
 }
 
 /**
@@ -192,125 +191,169 @@ export function rowStart(row: TextRow, centreX: number, layout: TextLayout): num
   return row.centred ? centreX - row.width / 2 : lineStart(row.width, centreX, layout);
 }
 
-/** A Database page's table header and column bricks (docs/specs/diagram-pages.md, item 12). */
-export const ROLE_TABLE_NAME = BLOCK_TABLE_NAME;
-export const ROLE_COLUMN = BLOCK_COLUMN;
-
 /** The colour a column's type is drawn in: a grey of its own (table-blocks.ts). */
 export const COLUMN_TYPE_TONE = TONE_MUTED;
 
+// The blocks' measures made from the board's, one per board measure, so a block's layout (kept by
+// its measure, table-blocks.ts) is not made again for a new closure
+const blockMeasures = new WeakMap<Measure, BlockTextMeasure>();
+
 /**
- * columnWidth
+ * blockMeasure
  *
- * Args:    text: a column's line, or a header's name; _textSize: its size (the blocks' texts
- *          have sizes of their own); measure: the font's widths; header: a table's header;
- *          value: an enum's value
- * Returns: the width its row needs to show every part whole, as layoutColumn lays them out (Fit
- *          to its columns, docs/specs/database-tables.md)
+ * Args:    measure: the board's font's widths (at a size of 1, in a face)
+ * Returns: the widths of a Database block's texts in their fonts, in board units (Inter at
+ *          BLOCK_FONTS' sizes, bold for a header and a flag): what tableSize and enumSize
+ *          (diagrams/database-layout.ts) measure a block with, and what it is drawn with. The
+ *          same function for the same measure.
  */
-export function columnWidth(
-  text: string,
-  _textSize: number,
-  measure: Measure,
-  header = false,
-  value = false,
-): number {
-  if (header) {
-    const name = headerNameOf(text);
-    return HEADER_PADDING * 2 + HEADER_ICON + CELL_GAP + measure(name, FACE_BOLD) * HEADER_FONT;
+export function blockMeasure(measure: Measure): BlockTextMeasure {
+  let made = blockMeasures.get(measure);
+
+  if (!made) {
+    made = (text, font) =>
+      measure(text, font === 'header' || font === 'flag' ? FACE_BOLD : 0) * BLOCK_FONTS[font].size;
+    blockMeasures.set(measure, made);
   }
 
-  return columnNaturalWidth(text, measure, value);
+  return made;
 }
 
 /**
- * layoutColumn
+ * layoutBlock
  *
- * Args:    text: a column's line (`name type [flags] [-- note]`), or a header's name; textSize;
- *          width, height: its brick's (its line centred in it, a padded header's in its band); measure: the font's
- *          widths; header: a table's header; value: an enum's value
- * Returns: one line of rows placed from the row's left edge (docs/specs/database-tables.md, item
- *          4): the badge's U for a unique column, the name in ink (grey for a timestamp), the
- *          flags' labels in white over their pills, the type at the right in grey (in the row's
- *          colour when it names an enum); a header's name in white after its icon. The pills, the
- *          badge and the icon are drawn under them by the blocks (board-blocks.ts), from the same
- *          places (table-blocks.ts).
+ * Args:    role: a table's or an enum's (table-blocks.ts); text: its definition; textSize: its
+ *          brick's; width, height: its brick's; measure: the font's widths
+ * Returns: the block's texts placed from its definition (docs/specs/database-editor.md, Front:
+ *          Drawing), every row's top from the brick's top and its start from its left edge: the
+ *          header's name in white after its icon (marked `head`, kept when zoomed out), then
+ *          for each row its name in ink (grey for a timestamp), its flags' labels in white over
+ *          their pills, its type at the right in grey (in the brick's own colour, the table's,
+ *          when it names an enum) and a unique column's badge letter. The pills, the badges and
+ *          the icons are drawn under them by the blocks (board-blocks.ts) from the same layout
+ *          (table-blocks.ts). No text for a text that is not a definition: JSON is never drawn.
  */
-export function layoutColumn(
+export function layoutBlock(
+  role: number,
   text: string,
   textSize: number,
   width: number,
   height: number,
   measure: Measure,
-  header = false,
-  value = false,
 ): TextLayout {
-  const lineHeight = ROW_LINE;
+  const block = blockLayout(role, text, width, blockMeasure(measure));
   const rows: TextRow[] = [];
-  const row = (part: string, face: number, size: number, x: number, tone?: number): void => {
-    if (part === '') {
-      return;
-    }
 
-    rows.push({
-      text: part,
-      face,
-      fontSize: size,
-      // Every part on one line, the block centred in the brick as any text
-      top: 0,
-      height: lineHeight,
-      indent: 0,
-      bullet: false,
-      divider: false,
-      centred: false,
-      width: measure(part, face) * size,
-      x,
-      ...(tone === undefined ? {} : { tone }),
-    });
-  };
+  if (block) {
+    const part = (
+      shown: string,
+      face: number,
+      size: number,
+      x: number,
+      top: number,
+      tone: number | undefined,
+      head: boolean,
+    ): void => {
+      if (shown === '') {
+        return;
+      }
 
-  // A padded table's header: its band is the frame's top HEADER_BAND, wider and higher than the
-  // brick, so the name is placed from the frame's edge and centred in the band
-  const inset = header ? headerInset(height) : 0;
+      rows.push({
+        text: shown,
+        face,
+        fontSize: size,
+        top,
+        height: ROW_LINE,
+        indent: 0,
+        bullet: false,
+        divider: false,
+        centred: false,
+        width: measure(shown, face) * size,
+        x,
+        ...(tone === undefined ? {} : { tone }),
+        ...(head ? { head } : {}),
+      });
+    };
+    const header = block.header;
+    part(
+      header.name,
+      FACE_BOLD,
+      HEADER_FONT,
+      header.nameX,
+      headerTop() + (BLOCK_HEADER - ROW_LINE) / 2,
+      TONE_WHITE,
+      true,
+    );
 
-  if (header) {
-    const parts = headerParts(headerNameOf(text), width + 2 * inset, measure);
-    row(parts.name, FACE_BOLD, HEADER_FONT, parts.nameX - inset, TONE_WHITE);
-  } else {
-    const parts = columnParts(text, width, measure, value);
+    for (const row of block.rows) {
+      const parts = row.parts;
+      const x = block.rowX;
+      const top = row.top + (block.rowHeight - ROW_LINE) / 2;
+      part(
+        parts.name,
+        0,
+        NAME_FONT,
+        x + parts.nameX,
+        top,
+        parts.timestamp ? TONE_MUTED : TONE_INK,
+        false,
+      );
 
-    row(parts.name, 0, NAME_FONT, parts.nameX, parts.timestamp ? TONE_MUTED : TONE_INK);
+      for (const pill of parts.pills) {
+        part(pill.label, FACE_BOLD, FLAG_FONT, x + pill.x + FLAG_PADDING, top, TONE_WHITE, false);
+      }
 
-    for (const pill of parts.pills) {
-      row(pill.label, FACE_BOLD, FLAG_FONT, pill.x + PILL_PADDING, TONE_WHITE);
-    }
+      // An enum's name in the brick's own colour, a type in grey
+      part(
+        parts.type,
+        0,
+        TYPE_FONT,
+        x + parts.typeX,
+        top,
+        parts.enumType ? undefined : TONE_MUTED,
+        false,
+      );
 
-    // An enum's name in the row's own colour, a type in grey
-    row(parts.type, 0, TYPE_FONT, parts.typeX, parts.enumType ? undefined : TONE_MUTED);
-
-    // The badge's letter last, so the row's text reads from its name
-    if (parts.badge === BADGE_UNIQUE) {
-      const u = measure('U', FACE_BOLD) * BADGE_FONT;
-      row('U', FACE_BOLD, BADGE_FONT, ROW_PADDING + (BADGE_SIZE - u) / 2, TONE_WHITE);
+      if (parts.badge === BADGE_UNIQUE) {
+        const u = measure('U', FACE_BOLD) * BADGE_FONT;
+        part(
+          'U',
+          FACE_BOLD,
+          BADGE_FONT,
+          x + ROW_PADDING + (BADGE_SIZE - u) / 2,
+          top,
+          TONE_WHITE,
+          false,
+        );
+      }
     }
   }
 
   return {
-    lines: rows.map((each) => each.text),
+    lines: rows.map((row) => row.text),
     fontSize: textSizeOf(textSize),
-    lineHeight,
+    lineHeight: ROW_LINE,
     align: ALIGN_LEFT,
     room: width,
-    offsetY: inset > 0 ? HEADER_BAND / 2 - inset - height / 2 : 0,
+    offsetY: 0,
     rows,
-    blockHeight: rows.length > 0 ? lineHeight : 0,
+    // The rows placed from the brick's top: the block is the brick's height, centred on it
+    blockHeight: rows.length > 0 ? height : 0,
     columns: true,
   };
 }
 
-// A header's text, its bold markers taken off
-function headerNameOf(text: string): string {
-  return text.replace(/\*\*/g, '').trim();
+/**
+ * blockPart
+ *
+ * Args:    layout: a block's texts (layoutBlock); head: the header's (true) or the rows' (false)
+ * Returns: the layout with that part's rows alone, each where it was: the header is kept when the
+ *          block is zoomed out, the rows' texts give way to bars (board-texts.ts)
+ */
+export function blockPart(layout: TextLayout, head: boolean): TextLayout {
+  const rows = (layout.rows ?? []).filter((row) => (row.head === true) === head);
+
+  return { ...layout, lines: rows.map((row) => row.text), rows };
 }
 
 /**
@@ -448,16 +491,11 @@ export function layoutText(
   rich = false,
   role = 0,
 ): TextLayout {
-  // A Database page's blocks (docs/specs/database-tables.md): a column's or an enum value's row,
-  // a header's name after its icon, no title for a table's or an enum's frame (its text is its
-  // icon's name), a group's name in its tab
+  // A Database page's blocks (docs/specs/database-editor.md): a table or an enum laid out from
+  // its definition, never as its text nor as a frame's title; a group's name in its tab
   if (isBlockRole(role)) {
-    if (role === ROLE_COLUMN || role === BLOCK_ENUM_VALUE) {
-      return layoutColumn(text, textSize, width, height, measure, false, role === BLOCK_ENUM_VALUE);
-    }
-
-    if (role === ROLE_TABLE_NAME) {
-      return layoutColumn(text, textSize, width, height, measure, true);
+    if (isCardRole(role)) {
+      return layoutBlock(role, text, textSize, width, height, measure);
     }
 
     if (role === BLOCK_GROUP && shape === SHAPE_FRAME) {
