@@ -5,6 +5,7 @@
 // workbench's (`apps/front/src/dbml/canvas/layout.ts`) and the drawing's (`board/table-blocks.ts`);
 // the server computes the same sizes with Inter's own widths (crates/applied-server/src/
 // diagram_rules/layout.rs).
+import { footerSummary, isIndexed } from './database-indexes.js';
 import type { ColumnDef, EnumDef, TableDef } from './database-model.js';
 
 /** A table's and an enum's least width. */
@@ -32,6 +33,14 @@ export const FLAG_GAP = 4;
 export const HEADER_PADDING_LEFT = 16;
 export const HEADER_PADDING_RIGHT = 14;
 export const HEADER_ICON = 16;
+/**
+ * The footer of a table with indexes or checks (docs/specs/database-indexes.md, items 11–13): its
+ * line across the card, its padding above and below its lines, and a line's height. Folded, it
+ * holds one line, its summary; unfolded (drawn by the overlay), a line per index and check.
+ */
+export const FOOTER_LINE = 1;
+export const FOOTER_PADDING_Y = 6;
+export const FOOTER_ROW = 26;
 
 /** The texts a block measures, each in its font: Inter at these sizes and weights. */
 export type BlockFont = 'header' | 'name' | 'type' | 'flag';
@@ -50,15 +59,20 @@ export type BlockTextMeasure = (text: string, font: BlockFont) => number;
 /**
  * flagsOf
  *
- * Args:    column: a column
- * Returns: the short flags its row shows before its type, in order: AI (auto-increment), NN (not
- *          null, for a column that is not a key) and CK (a check)
+ * Args:    column: a column; indexed: whether it is a part of one of its table's indexes
+ * Returns: the short flags its row shows before its type, in order: AI (auto-increment), GEN
+ *          (generated), NN (not null, for a column that is not a key), CK (a check) and IX (in an
+ *          index; docs/specs/database-indexes.md, item 10)
  */
-export function flagsOf(column: ColumnDef): string[] {
+export function flagsOf(column: ColumnDef, indexed = false): string[] {
   const flags: string[] = [];
 
   if (column.increment !== null) {
     flags.push('AI');
+  }
+
+  if (column.generated) {
+    flags.push('GEN');
   }
 
   if (column.notNull && !column.pk) {
@@ -67,6 +81,10 @@ export function flagsOf(column: ColumnDef): string[] {
 
   if (column.check !== null) {
     flags.push('CK');
+  }
+
+  if (indexed) {
+    flags.push('IX');
   }
 
   return flags;
@@ -96,12 +114,12 @@ export function rowTop(index: number, row = ROW_HEIGHT): number {
 /**
  * columnWidth
  *
- * Args:    column: a column; measure: the font's widths
+ * Args:    column: a column; measure: the font's widths; indexed: whether it is in an index
  * Returns: the width its row needs whole: its padding, the badge's column, its name, its flags
  *          and its type, with the gaps between them
  */
-export function columnWidth(column: ColumnDef, measure: BlockTextMeasure): number {
-  const flags = flagsOf(column);
+export function columnWidth(column: ColumnDef, measure: BlockTextMeasure, indexed = false): number {
+  const flags = flagsOf(column, indexed);
   const flagsWidth = flags.reduce(
     (total, flag, index) =>
       total + measure(flag, 'flag') + FLAG_PADDING * 2 + (index > 0 ? FLAG_GAP : 0),
@@ -119,6 +137,36 @@ export function columnWidth(column: ColumnDef, measure: BlockTextMeasure): numbe
   );
 }
 
+/**
+ * footerHeight
+ *
+ * Args:    lines: the footer's lines (1 folded; its indexes and checks unfolded), 0 for none
+ * Returns: its height: its line across the card, its padding and its lines; 0 with no line
+ */
+export function footerHeight(lines: number): number {
+  return lines > 0 ? FOOTER_LINE + FOOTER_PADDING_Y * 2 + lines * FOOTER_ROW : 0;
+}
+
+/**
+ * footerTop
+ *
+ * Args:    table: a definition
+ * Returns: the top of its footer (its line across the card) from the block's top: under its rows
+ */
+export function footerTop(table: TableDef): number {
+  return BLOCK_BORDER + BLOCK_HEADER + rowsHeight(table.columns.length, ROW_HEIGHT);
+}
+
+/**
+ * footerLineWidth
+ *
+ * Args:    text: a footer line's text in the type's font; measure: the font's widths
+ * Returns: the width the line needs: a row's padding, the glyph in the badge's column, the text
+ */
+export function footerLineWidth(text: string, measure: BlockTextMeasure): number {
+  return ROW_PADDING * 2 + BADGE_COLUMN + CELL_GAP + measure(text, 'type');
+}
+
 function headerWidth(name: string, measure: BlockTextMeasure): number {
   return (
     HEADER_PADDING_LEFT + HEADER_ICON + CELL_GAP + measure(name, 'header') + HEADER_PADDING_RIGHT
@@ -133,16 +181,18 @@ function blockWidth(inner: number): number {
  * tableSize
  *
  * Args:    table: a definition; measure: the font's widths
- * Returns: its block's width (its widest row or its header, with the body's padding and the
- *          border, 280 at least, on the grid of 8) and height (its header and its rows)
+ * Returns: its block's width (its widest row, its footer's summary or its header, with the
+ *          body's padding and the border, 280 at least, on the grid of 8) and height (its header,
+ *          its rows and its folded footer when it has indexes or checks)
  */
 export function tableSize(
   table: TableDef,
   measure: BlockTextMeasure,
 ): { width: number; height: number } {
+  const summary = footerSummary(table);
   const rows = table.columns.reduce(
-    (widest, column) => Math.max(widest, columnWidth(column, measure)),
-    0,
+    (widest, column) => Math.max(widest, columnWidth(column, measure, isIndexed(table, column.id))),
+    summary === '' ? 0 : footerLineWidth(summary, measure),
   );
   const inner = Math.max(
     rows + (BODY_PADDING_X + BLOCK_BORDER) * 2,
@@ -151,7 +201,11 @@ export function tableSize(
 
   return {
     width: blockWidth(inner),
-    height: BLOCK_BORDER * 2 + BLOCK_HEADER + rowsHeight(table.columns.length, ROW_HEIGHT),
+    height:
+      BLOCK_BORDER * 2 +
+      BLOCK_HEADER +
+      rowsHeight(table.columns.length, ROW_HEIGHT) +
+      footerHeight(summary === '' ? 0 : 1),
   };
 }
 

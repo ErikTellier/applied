@@ -96,7 +96,7 @@ pub const TOOLS: [Tool; 15] = [
     Tool {
         name: "read_whiteboard",
         title: "Read a whiteboard",
-        description: "A whiteboard's bricks (kind, shape, text, box, fill, the frame holding it, a frame's layout) and the arrows on them, in the page's coordinates. An arrow's path is the line applied draws for a straight arrow or an elbow with bends (a Layers lane, a route shaped by hand), its points from start to end, with crosses: the ids of the bricks read it passes through (empty when it crosses none); \"auto\" for a computed elbow or a curve, which applied routes itself around the bricks in its way as it draws it. 500 bricks at most per call: page with offset, or read one frame, or a box of the page. On a Database page, `database` gives its tables (with their columns), enums, groups and relations as objects, in edit_database's words.",
+        description: "A whiteboard's bricks (kind, shape, text, box, fill, the frame holding it, a frame's layout) and the arrows on them, in the page's coordinates. An arrow's path is the line applied draws for a straight arrow or an elbow with bends (a Layers lane, a route shaped by hand), its points from start to end, with crosses: the ids of the bricks read it passes through (empty when it crosses none); \"auto\" for a computed elbow or a curve, which applied routes itself around the bricks in its way as it draws it. 500 bricks at most per call: page with offset, or read one frame, or a box of the page. On a Database page, `database` gives its tables (with their columns, indexes and checks), enums, groups and relations as objects, in edit_database's words.",
         writes: false,
         schema: || {
             json!({
@@ -295,7 +295,7 @@ pub const TOOLS: [Tool; 15] = [
     Tool {
         name: "edit_database",
         title: "Edit a database",
-        description: "Changes to a Database page, in one step, tables and columns named rather than placed: applied sizes and places them. A table is one object with its columns; a column is an object { name, type, pk, not_null, unique, increment, default, check, note }, as { \"name\": \"email\", \"type\": \"text\", \"unique\": true, \"not_null\": true }: a column may be null unless it says not_null or is a key (pk), so set not_null wherever the column needs a value. A table given no columns starts with an id key, an integer with identity. A table may take an icon of the icon library (table by default): user, shopping-cart, box, tag, map-pin, shield, link, credit-card, chart-column, list. relate joins two columns, \"table.column\" each, from the foreign key (many to one by default) to the key it refers to; a foreign key with no type takes its key's. Many to many is allowed but warned: a join table is usual. Example: [{\"op\": \"add_table\", \"name\": \"users\", \"icon\": \"user\"}, {\"op\": \"add_table\", \"name\": \"orders\", \"columns\": [{\"name\": \"id\", \"type\": \"uuid\", \"pk\": true}, {\"name\": \"user_id\", \"not_null\": true}, {\"name\": \"total\", \"type\": \"numeric(10,2)\", \"check\": \"total >= 0\"}]}, {\"op\": \"relate\", \"from\": \"orders.user_id\", \"to\": \"users.id\", \"on_delete\": \"cascade\"}]. read_whiteboard gives the page's tables, enums, groups and relations as objects. The answer gives the ids by name, the columns' ids by \"table.column\", and the page's problems once saved; a problem never refuses an edit.",
+        description: "Changes to a Database page, in one step, tables and columns named rather than placed: applied sizes and places them. A table is one object with its columns; a column is an object { name, type, pk, not_null, unique, increment, default, check, note }, as { \"name\": \"email\", \"type\": \"text\", \"unique\": true, \"not_null\": true }: a column may be null unless it says not_null or is a key (pk), so set not_null wherever the column needs a value. A table given no columns starts with an id key, an integer with identity. A table may take an icon of the icon library (table by default): user, shopping-cart, box, tag, map-pin, shield, link, credit-card, chart-column, list. relate joins two columns, \"table.column\" each, from the foreign key (many to one by default) to the key it refers to; a foreign key with no type takes its key's. Many to many is allowed but warned: a join table is usual. Example: [{\"op\": \"add_table\", \"name\": \"users\", \"icon\": \"user\"}, {\"op\": \"add_table\", \"name\": \"orders\", \"columns\": [{\"name\": \"id\", \"type\": \"uuid\", \"pk\": true}, {\"name\": \"user_id\", \"not_null\": true}, {\"name\": \"total\", \"type\": \"numeric(10,2)\", \"check\": \"total >= 0\"}]}, {\"op\": \"relate\", \"from\": \"orders.user_id\", \"to\": \"users.id\", \"on_delete\": \"cascade\"}]. A table has indexes (add_index: columns in order, each a column's name, { \"column\": name, \"desc\": true } or { \"expr\": \"lower(email)\" }; unique, method btree/hash/gin/gist/brin/spgist/fulltext/spatial, where for a partial index, name, else automatic as <table>_<columns>_idx or _key) and checks over several columns (add_check: expr, name, else <table>_check); update_index and update_check name one by its name or automatic name; remove and rename take index or check beside table. add_table takes indexes and checks lists too. A column may be generated: \"generated\": \"quantity * unit_price\" (stored) or { \"expr\": …, \"stored\": false } (virtual); it then has no default nor increment. Renaming a column renames it in the table's expressions; removing one takes it out of its indexes. read_whiteboard gives the page's tables (with their columns, indexes and checks), enums, groups and relations as objects. The answer gives the ids by name, the columns', indexes' and checks' ids by \"table.name\", and the page's problems once saved; a problem never refuses an edit.",
         writes: true,
         schema: || {
             let column = json!({
@@ -310,11 +310,25 @@ pub const TOOLS: [Tool; 15] = [
                     "default": { "type": ["string", "null"], "description": "Its default value as SQL writes it ('placed', now()); none while auto-incremented." },
                     "check": { "type": ["string", "null"], "description": "A check, as total >= 0." },
                     "note": { "type": ["string", "null"] },
+                    "generated": { "type": ["string", "object", "null"], "description": "A generated column: its expression (stored), or { expr, stored: false } for a virtual one; null makes it plain." },
                 },
                 "required": ["name"],
             });
 
-            json!({
+            // A table's indexes, checks and generated columns (docs/specs/database-indexes.md),
+            // apart: one json! of them all would pass the macro's recursion limit
+            let parts = json!({
+                        "indexes": { "type": "array", "items": { "type": "object" }, "description": "add_table: its indexes, each as add_index takes it (columns, unique, method, where, name, note)." },
+                        "checks": { "type": "array", "items": { "type": ["object", "string"] }, "description": "add_table: its checks, each an expression or { expr, name, note }." },
+                        "index": { "type": "string", "description": "update_index, rename, remove: an index's name or automatic name." },
+                        "unique": { "type": "boolean", "description": "add_column, update_column: the column's; add_index, update_index: the index's." },
+                        "method": { "type": ["string", "null"], "enum": ["btree", "hash", "gin", "gist", "brin", "spgist", "fulltext", "spatial", null], "description": "add_index, update_index: none for the default (btree)." },
+                        "where": { "type": ["string", "null"], "description": "add_index, update_index: a partial index's condition." },
+                        "expr": { "type": "string", "description": "add_check, update_check: the condition, as ends_at > starts_at." },
+                        "generated": { "type": ["string", "object", "null"], "description": "add_column, update_column: the column's generation." },
+                        "check": { "type": ["string", "null"], "description": "add_column, update_column: the column's own check; update_check, rename, remove: a table check's name or automatic name." },
+            });
+            let mut schema = json!({
                 "type": "object",
                 "properties": {
                     "page": { "type": "integer" },
@@ -325,19 +339,19 @@ pub const TOOLS: [Tool; 15] = [
                         "items": {
                             "type": "object",
                             "properties": {
-                                "op": { "type": "string", "enum": ["add_table", "add_column", "update_column", "rename", "remove", "relate", "add_enum", "group"] },
+                                "op": { "type": "string", "enum": ["add_table", "add_column", "update_column", "rename", "remove", "relate", "add_enum", "group", "add_index", "update_index", "add_check", "update_check"] },
                                 "name": { "type": "string", "description": "add_table, add_enum, group, add_column: its name; update_column: the column's new name; relate: the constraint's name." },
-                                "columns": { "type": "array", "items": column, "description": "add_table: its columns, in order; none gives an id key." },
+                                "columns": { "type": "array", "items": { "anyOf": [column, { "type": "string" }, { "type": "object" }] }, "description": "add_table: its columns, in order (objects as { name, type… }); none gives an id key. add_index, update_index: the index's parts in order, each a column's name, { column, desc } or { expr, desc }." },
                                 "icon": { "type": "string", "description": "add_table: its icon, a name of the icon library (user, shopping-cart, box, tag, map-pin, shield, link, credit-card, chart-column, list); table when none." },
                                 "note": { "type": "string", "description": "add_table: the table's note; add_column, update_column: the column's." },
                                 "values": { "type": "array", "items": { "type": ["string", "object"] }, "description": "add_enum: its values, names or { name, note }." },
                                 "table": { "type": "string", "description": "add_column, update_column, rename, remove: the table's (or, for rename and remove, the enum's) name." },
-                                "column": { "type": "string", "description": "update_column, rename, remove: a column's name; none for the table itself." },
+                                "column": { "type": "string", "description": "update_column, rename, remove: a column's name; none for the table itself (or its index or check)." },
                                 "after": { "type": "string", "description": "add_column: the column it follows; at the end when none." },
                                 "type": { "type": "string", "description": "add_column, update_column: the column's type." },
-                                "pk": { "type": "boolean" }, "not_null": { "type": "boolean" }, "unique": { "type": "boolean" },
+                                "pk": { "type": "boolean" }, "not_null": { "type": "boolean" },
                                 "increment": { "type": ["string", "null"], "enum": ["identity", "serial", null] },
-                                "default": { "type": ["string", "null"] }, "check": { "type": ["string", "null"] },
+                                "default": { "type": ["string", "null"] },
                                 "to": { "type": "string", "description": "rename: the new name; relate: \"table.column\" referred to." },
                                 "from": { "type": "string", "description": "relate: \"table.column\" of the foreign key." },
                                 "cardinality": { "type": "string", "enum": ["many_to_one", "one_to_one", "one_to_many", "many_to_many"], "default": "many_to_one", "description": "relate: from the foreign key's side to the key's." },
@@ -353,7 +367,18 @@ pub const TOOLS: [Tool; 15] = [
                 },
                 "required": ["page", "operations"],
                 "additionalProperties": false,
-            })
+            });
+
+            if let (Some(properties), Value::Object(parts)) = (
+                schema
+                    .pointer_mut("/properties/operations/items/properties")
+                    .and_then(Value::as_object_mut),
+                parts,
+            ) {
+                properties.extend(parts);
+            }
+
+            schema
         },
     },
     Tool {

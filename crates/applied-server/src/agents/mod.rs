@@ -22,6 +22,7 @@
 
 pub mod board;
 pub mod database;
+pub mod database_parts;
 pub mod diagram;
 pub mod journal;
 pub mod layout;

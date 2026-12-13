@@ -5,6 +5,7 @@
 // fixture packages/contracts/fixtures/database-sizes.json holds the sizes these give; the front
 // checks its own against them with a small tolerance (its fonts are the browser's).
 
+use super::indexes::{footer_summary, is_indexed};
 use super::model::{ColumnDef, EnumDef, TableDef};
 use crate::lettering::{face_of, measure_in};
 
@@ -33,6 +34,11 @@ pub const FLAG_GAP: f64 = 4.0;
 pub const HEADER_PADDING_LEFT: f64 = 16.0;
 pub const HEADER_PADDING_RIGHT: f64 = 14.0;
 pub const HEADER_ICON: f64 = 16.0;
+/// The footer of a table with indexes or checks (docs/specs/database-indexes.md, items 11–13):
+/// its line across the card, its padding above and below its lines, and a line's height.
+pub const FOOTER_LINE: f64 = 1.0;
+pub const FOOTER_PADDING_Y: f64 = 6.0;
+pub const FOOTER_ROW: f64 = 26.0;
 
 /// BlockFont
 ///
@@ -70,14 +76,19 @@ pub fn measure_block_text(text: &str, font: BlockFont) -> f64 {
 
 /// flags_of
 ///
-/// Args:    column: a column
-/// Returns: the short flags its row shows before its type, in order: AI (auto-increment), NN (not
-///          null, for a column that is not a key) and CK (a check)
-pub fn flags_of(column: &ColumnDef) -> Vec<&'static str> {
+/// Args:    column: a column; indexed: whether it is a part of one of its table's indexes
+/// Returns: the short flags its row shows before its type, in order: AI (auto-increment), GEN
+///          (generated), NN (not null, for a column that is not a key), CK (a check) and IX (in
+///          an index)
+pub fn flags_of(column: &ColumnDef, indexed: bool) -> Vec<&'static str> {
     let mut flags = Vec::new();
 
     if column.increment.is_some() {
         flags.push("AI");
+    }
+
+    if column.generated.is_some() {
+        flags.push("GEN");
     }
 
     if column.not_null && !column.pk {
@@ -86,6 +97,10 @@ pub fn flags_of(column: &ColumnDef) -> Vec<&'static str> {
 
     if column.check.is_some() {
         flags.push("CK");
+    }
+
+    if indexed {
+        flags.push("IX");
     }
 
     flags
@@ -127,11 +142,11 @@ pub fn row_middle(index: usize, height: f64) -> f64 {
 
 /// column_width
 ///
-/// Args:    column: a column
+/// Args:    column: a column; indexed: whether it is in an index
 /// Returns: the width its row needs whole: its padding, the badge's column, its name, its flags
 ///          and its type, with the gaps between them
-pub fn column_width(column: &ColumnDef) -> f64 {
-    let flags = flags_of(column);
+pub fn column_width(column: &ColumnDef, indexed: bool) -> f64 {
+    let flags = flags_of(column, indexed);
     let flags_width: f64 = flags
         .iter()
         .enumerate()
@@ -155,6 +170,26 @@ pub fn column_width(column: &ColumnDef) -> f64 {
         + measure_block_text(&column.kind, BlockFont::Kind)
 }
 
+/// footer_height
+///
+/// Args:    lines: the footer's lines (1 folded), 0 for none
+/// Returns: its height: its line across the card, its padding and its lines; 0 with no line
+pub fn footer_height(lines: usize) -> f64 {
+    if lines == 0 {
+        return 0.0;
+    }
+
+    FOOTER_LINE + FOOTER_PADDING_Y * 2.0 + lines as f64 * FOOTER_ROW
+}
+
+/// footer_line_width
+///
+/// Args:    text: a footer line's text in the type's font
+/// Returns: the width the line needs: a row's padding, the glyph in the badge's column, the text
+pub fn footer_line_width(text: &str) -> f64 {
+    ROW_PADDING * 2.0 + BADGE_COLUMN + CELL_GAP + measure_block_text(text, BlockFont::Kind)
+}
+
 fn header_width(name: &str) -> f64 {
     HEADER_PADDING_LEFT
         + HEADER_ICON
@@ -171,10 +206,21 @@ fn block_width(inner: f64) -> f64 {
 ///
 /// Args:    table: a definition
 /// Returns: the width its content needs, before the least width and the grid of 8: its widest
-///          row or its header, with the body's padding and the border (the shared fixture gives
-///          it, so the front compares its own measure with a tolerance the grid would hide)
+///          row, its footer's summary or its header, with the body's padding and the border (the
+///          shared fixture gives it, so the front compares its own measure with a tolerance the
+///          grid would hide)
 pub fn table_content_width(table: &TableDef) -> f64 {
-    let rows = table.columns.iter().map(column_width).fold(0.0, f64::max);
+    let summary = footer_summary(table);
+    let footer = if summary.is_empty() {
+        0.0
+    } else {
+        footer_line_width(&summary)
+    };
+    let rows = table
+        .columns
+        .iter()
+        .map(|column| column_width(column, is_indexed(table, column.id)))
+        .fold(footer, f64::max);
 
     (rows + (BODY_PADDING_X + BLOCK_BORDER) * 2.0)
         .max(header_width(&table.name) + BLOCK_BORDER * 2.0)
@@ -184,11 +230,16 @@ pub fn table_content_width(table: &TableDef) -> f64 {
 ///
 /// Args:    table: a definition
 /// Returns: its block's width (its content's, 280 at least, on the grid of 8) and height (its
-///          header and its rows)
+///          header, its rows and its folded footer when it has indexes or checks)
 pub fn table_size(table: &TableDef) -> (f64, f64) {
+    let footer = usize::from(!table.indexes.is_empty() || !table.checks.is_empty());
+
     (
         block_width(table_content_width(table)),
-        BLOCK_BORDER * 2.0 + BLOCK_HEADER + rows_height(table.columns.len(), ROW_HEIGHT),
+        BLOCK_BORDER * 2.0
+            + BLOCK_HEADER
+            + rows_height(table.columns.len(), ROW_HEIGHT)
+            + footer_height(footer),
     )
 }
 
@@ -291,13 +342,18 @@ mod tests {
     #[test]
     fn flags_and_row_middles() {
         let mut column = ColumnDef::blank(1, "n", "int");
-        assert!(flags_of(&column).is_empty());
+        assert!(flags_of(&column, false).is_empty());
         column.increment = Some("identity".into());
         column.not_null = true;
         column.check = Some("n > 0".into());
-        assert_eq!(flags_of(&column), ["AI", "NN", "CK"]);
+        assert_eq!(flags_of(&column, false), ["AI", "NN", "CK"]);
         column.pk = true;
-        assert_eq!(flags_of(&column), ["AI", "CK"]);
+        assert_eq!(flags_of(&column, true), ["AI", "CK", "IX"]);
+        column.generated = Some(super::super::indexes::GeneratedDef {
+            expr: "1".into(),
+            stored: true,
+        });
+        assert_eq!(flags_of(&column, false), ["AI", "GEN", "CK"]);
 
         // The first row's middle: 1 + 44 + 10 + 17 = 72 of a block 100 high
         assert_eq!(row_middle(0, 100.0), 0.72);

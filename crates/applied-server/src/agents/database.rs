@@ -31,12 +31,18 @@ use crate::changes::read_brick;
 use crate::diagram_rules::database::{
     ROLE_ENUM, ROLE_GROUP, ROLE_RELATION, ROLE_TABLE, enums_of, relations_of, tables_of,
 };
+use crate::diagram_rules::indexes::{rename_column, without_columns};
 use crate::diagram_rules::layout::{enum_size, row_middle, table_size};
 use crate::diagram_rules::model::{
     ACTIONS, ColumnDef, EnumDef, EnumValue, RelationDef, TableDef, new_table_def, write_enum,
     write_relation, write_table,
 };
 use crate::diagram_rules::{Problem, page_contents, problems_of_page};
+
+use super::database_parts::{
+    add_check, add_index, generated_arg, generated_view, part_ids, parts_view, remove_part,
+    rename_part, table_parts, update_check, update_index,
+};
 
 // A brick's borders: none, thin (as board.rs names them)
 const BORDER_NONE: u8 = 0;
@@ -283,7 +289,9 @@ struct NewGroup {
 ///          y?), `add_column` (table, name, type?, the modifiers, after?), `update_column` (table,
 ///          column, the fields changed), `rename` (table, column?, to), `remove` (table, column?),
 ///          `relate` (from, to: "table.column", cardinality?, on_delete?, on_update?, name?),
-///          `add_enum` (name, values, color?, x?, y?), `group` (name, tables, color?)
+///          `add_enum` (name, values, color?, x?, y?), `group` (name, tables, color?), and a
+///          table's indexes and checks (database_parts.rs): `add_index`, `update_index`,
+///          `add_check`, `update_check`, `remove` and `rename` with `index` or `check`
 /// Returns: the ids made by name, the columns' ids by "table.column", the counts, and the page's
 ///          problems once it is saved; the step recorded in the journal
 pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
@@ -320,7 +328,18 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
         operations.len(),
         if operations.len() == 1 { "" } else { "s" }
     );
-    let (plan, columns) = plan_of(connection, &region, &mut objects, &links, &groups)?;
+    let (plan, mut columns) = plan_of(connection, &region, &mut objects, &links, &groups)?;
+
+    // The indexes' and checks' ids by "table.name", with the columns'
+    for object in objects
+        .iter()
+        .filter(|object| object.changed && !object.removed)
+    {
+        if let Some(table) = object.table() {
+            part_ids(table, &mut columns);
+        }
+    }
+
     let answer = run_plan(connection, &page, &region, plan, "edit_database", &summary)?;
     let problems = problems_of_page(connection, page.id)?.unwrap_or_default();
 
@@ -386,11 +405,14 @@ fn apply(
                         note: None,
                         next: 1,
                         columns: Vec::new(),
+                        indexes: Vec::new(),
+                        checks: Vec::new(),
                     }
                     .with_columns(list)?,
                 };
                 table.icon = icon_arg(operation)?;
                 table.note = optional_text(operation, "note")?;
+                table_parts(&mut table, operation)?;
                 Def::Table(table)
             };
             let mut object = Object {
@@ -463,7 +485,28 @@ fn apply(
                 ));
             }
 
-            table.columns[place] = column;
+            // A new name follows into the table's expressions
+            let (id, name) = (column.id, column.name.clone());
+            table.columns[place] = ColumnDef {
+                name: table.columns[place].name.clone(),
+                ..column
+            };
+            rename_column(table, id, &name);
+            objects[at_table].changed = true;
+        }
+        "add_index" | "update_index" | "add_check" | "update_check" => {
+            let at_table = table_arg(objects, operation, "table")?;
+            let Def::Table(table) = &mut objects[at_table].def else {
+                unreachable!("table_arg gives a table");
+            };
+
+            match op.as_str() {
+                "add_index" => drop(add_index(table, operation)?),
+                "update_index" => update_index(table, operation)?,
+                "add_check" => drop(add_check(table, operation)?),
+                _ => update_check(table, operation)?,
+            }
+
             objects[at_table].changed = true;
         }
         "rename" => {
@@ -471,6 +514,14 @@ fn apply(
             let to = name_arg(operation, "to")?;
             let at_object = find_any(objects, &wanted)
                 .ok_or_else(|| ToolError(format!("There is no table nor enum named {wanted}.")))?;
+
+            // An index's or a check's name
+            if let Def::Table(table) = &mut objects[at_object].def
+                && rename_part(table, operation)?
+            {
+                objects[at_object].changed = true;
+                return Ok(());
+            }
 
             match text_arg(operation, "column")? {
                 None => {
@@ -492,10 +543,12 @@ fn apply(
                         return refuse(format!("{} has a column {to} already.", table.name));
                     }
 
-                    let (place, _) = table.column_named(&column).ok_or_else(|| {
+                    let (_, found) = table.column_named(&column).ok_or_else(|| {
                         ToolError(format!("{} has no column {column}.", table.name))
                     })?;
-                    table.columns[place].name = to;
+                    // Its name follows into the table's expressions
+                    let id = found.id;
+                    rename_column(table, id, &to);
                 }
             }
 
@@ -505,6 +558,14 @@ fn apply(
             let wanted = name_arg(operation, "table")?;
             let at_object = find_any(objects, &wanted)
                 .ok_or_else(|| ToolError(format!("There is no table nor enum named {wanted}.")))?;
+
+            // An index or a check
+            if let Def::Table(table) = &mut objects[at_object].def
+                && remove_part(table, operation)?
+            {
+                objects[at_object].changed = true;
+                return Ok(());
+            }
 
             match text_arg(operation, "column")? {
                 None => {
@@ -527,6 +588,8 @@ fn apply(
                     })?;
                     let id = found.id;
                     table.columns.remove(place);
+                    // Its indexes lose it
+                    without_columns(table, &[id]);
                     objects[at_object].changed = true;
 
                     for link in links.iter_mut().filter(|link| {
@@ -638,7 +701,7 @@ fn apply(
         "" => return refuse("op: missing"),
         other => {
             return refuse(format!(
-                "op: \"{other}\" is not add_table, add_column, update_column, rename, remove, relate, add_enum nor group"
+                "op: \"{other}\" is not add_table, add_column, update_column, rename, remove, relate, add_enum, group, add_index, update_index, add_check nor update_check"
             ));
         }
     }
@@ -984,6 +1047,9 @@ fn column_fields(args: &Value, mut column: ColumnDef) -> Result<ColumnDef, ToolE
         column.default = None;
     }
 
+    // A generation (docs/specs/database-indexes.md) clears the default and the increment
+    generated_arg(args, &mut column)?;
+
     Ok(column)
 }
 
@@ -1008,7 +1074,7 @@ fn table_arg(objects: &[Object], args: &Value, name: &str) -> Result<usize, Tool
 }
 
 // A name: one word, as SQL names are
-fn one_word(value: &str, name: &str) -> Result<String, ToolError> {
+pub(super) fn one_word(value: &str, name: &str) -> Result<String, ToolError> {
     let value = value.trim();
 
     if value.is_empty() || value.contains(char::is_whitespace) || value.chars().count() > 100 {
@@ -1019,12 +1085,12 @@ fn one_word(value: &str, name: &str) -> Result<String, ToolError> {
 }
 
 // A name argument
-fn name_arg(args: &Value, name: &str) -> Result<String, ToolError> {
+pub(super) fn name_arg(args: &Value, name: &str) -> Result<String, ToolError> {
     one_word(&text_arg(args, name)?.unwrap_or_default(), name)
 }
 
 // A text that may be none: missing, null or empty are none
-fn optional_text(args: &Value, name: &str) -> Result<Option<String>, ToolError> {
+pub(super) fn optional_text(args: &Value, name: &str) -> Result<Option<String>, ToolError> {
     match args.get(name) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(text)) if text.trim().is_empty() => Ok(None),
@@ -1138,6 +1204,7 @@ fn column_view(column: &ColumnDef) -> Value {
         "default": column.default,
         "check": column.check,
         "note": column.note,
+        "generated": generated_view(column),
     })
 }
 
@@ -1188,6 +1255,8 @@ pub fn database_view(connection: &Connection, page: &Page) -> Result<Value, Tool
                 "color": color_name(object.color),
                 "group": group_of(id),
                 "columns": table.columns.iter().map(column_view).collect::<Vec<_>>(),
+                "indexes": parts_view(table).0,
+                "checks": parts_view(table).1,
             }),
             Def::Enum(enumeration) => json!({
                 "id": id,

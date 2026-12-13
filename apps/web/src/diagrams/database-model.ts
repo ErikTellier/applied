@@ -7,6 +7,19 @@
 // the shared fixtures (packages/contracts/fixtures/database-definitions.json) hold the cases both
 // test suites check.
 
+import {
+  readChecks,
+  readGenerated,
+  readIndexes,
+  withoutColumns,
+  writeCheck,
+  writeGenerated,
+  writeIndex,
+  type CheckDef,
+  type GeneratedDef,
+  type IndexDef,
+} from './database-indexes.js';
+
 /** The version of the definitions' form, written as `v`. */
 export const DEFINITION_VERSION = 1;
 
@@ -35,6 +48,8 @@ export interface ColumnDef {
   default: string | null;
   check: string | null;
   note: string | null;
+  /** Its generation (docs/specs/database-indexes.md), absent (or null) for a plain column. */
+  generated?: GeneratedDef | null;
 }
 
 /**
@@ -50,6 +65,9 @@ export interface TableDef {
   note: string | null;
   next: number;
   columns: ColumnDef[];
+  /** Its indexes and checks (docs/specs/database-indexes.md), absent when it has none. */
+  indexes?: IndexDef[];
+  checks?: CheckDef[];
 }
 
 /** An enum's value: its name and note (null for none). */
@@ -126,6 +144,7 @@ function readColumn(value: unknown): ColumnDef | undefined {
 
   const pk = bool(item['pk']);
   const increment = item['increment'];
+  const generated = readGenerated(item['generated']);
 
   return {
     id,
@@ -139,6 +158,7 @@ function readColumn(value: unknown): ColumnDef | undefined {
     default: strOrNull(item['default']),
     check: strOrNull(item['check']),
     note: strOrNull(item['note']),
+    ...(generated ? { generated } : {}),
   };
 }
 
@@ -168,7 +188,10 @@ export function readTable(text: string): TableDef | undefined {
     }
   }
 
-  const highest = columns.reduce((max, column) => Math.max(max, column.id), 0);
+  const indexes = readIndexes(value['indexes'], seen);
+  const checks = readChecks(value['checks'], seen);
+  // The ids of columns, indexes and checks come from one counter
+  const highest = [...seen].reduce((max, id) => Math.max(max, id), 0);
 
   return {
     name: str(value['name']),
@@ -176,6 +199,8 @@ export function readTable(text: string): TableDef | undefined {
     note: strOrNull(value['note']),
     next: Math.max(int(value['next'], 1), highest + 1),
     columns,
+    ...(indexes.length > 0 ? { indexes } : {}),
+    ...(checks.length > 0 ? { checks } : {}),
   };
 }
 
@@ -201,9 +226,14 @@ export function writeTable(table: TableDef): string {
       unique: column.unique,
       increment: column.increment,
       default: column.default,
+      ...(column.generated ? { generated: writeGenerated(column.generated) } : {}),
       check: column.check,
       note: column.note,
     })),
+    ...(table.indexes && table.indexes.length > 0
+      ? { indexes: table.indexes.map(writeIndex) }
+      : {}),
+    ...(table.checks && table.checks.length > 0 ? { checks: table.checks.map(writeCheck) } : {}),
   });
 }
 
@@ -368,8 +398,9 @@ export function addColumn(
  * updateColumn
  *
  * Args:    table: a definition; id: a column's; patch: the fields changed
- * Returns: the table with the column changed; a key is made not null, and an auto-increment
- *          clears the default (it makes the value)
+ * Returns: the table with the column changed; a key is made not null, an auto-increment
+ *          clears the default (it makes the value), and a generation clears both (null for
+ *          `generated` makes the column plain again)
  */
 export function updateColumn(
   table: TableDef,
@@ -391,6 +422,13 @@ export function updateColumn(
 
       if (next.increment !== null) {
         next.default = null;
+      }
+
+      if (next.generated) {
+        next.default = null;
+        next.increment = null;
+      } else if ('generated' in next) {
+        delete next.generated;
       }
 
       return next;
@@ -458,25 +496,32 @@ export function moveColumnTo(table: TableDef, id: number, index: number): TableD
  * removeColumns
  *
  * Args:    table: a definition; ids: the columns removed
- * Returns: the table without them (`next` kept, so their ids are never given again)
+ * Returns: the table without them (`next` kept, so their ids are never given again), taken out
+ *          of its indexes too (an index left with no part goes with them)
  */
 export function removeColumns(table: TableDef, ids: readonly number[]): TableDef {
   const removed = new Set(ids);
 
-  return { ...table, columns: table.columns.filter((column) => !removed.has(column.id)) };
+  return withoutColumns(
+    { ...table, columns: table.columns.filter((column) => !removed.has(column.id)) },
+    ids,
+  );
 }
 
 /**
  * DatabaseSelection
  *
  * Usage:  what is selected on a Database page, as the side panel, the ribbon's tab and the keys
- * read it: nothing, tables, columns of one table, an enum, a group, a relation, or several kinds.
+ * read it: nothing, tables, columns of one table, an index or a check of one table
+ * (docs/specs/database-indexes.md), an enum, a group, a relation, or several kinds.
  * Keys are the bricks' and arrows' live keys (`#id` once saved).
  */
 export type DatabaseSelection =
   | { kind: 'none' }
   | { kind: 'tables'; keys: string[] }
   | { kind: 'columns'; table: string; ids: number[] }
+  | { kind: 'index'; table: string; id: number }
+  | { kind: 'check'; table: string; id: number }
   | { kind: 'enum'; key: string }
   | { kind: 'group'; key: string }
   | { kind: 'relation'; key: string }
