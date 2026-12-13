@@ -1,6 +1,7 @@
 # Notebook: one file per project, sections and pages, page cards, and a calm one-line ribbon
 
-- **Status:** Approved (2026-12-11)
+- **Status:** Approved (2026-12-11). Its note pages and page kinds (the `kind` field, the typed
+  pages) are removed by `whiteboard-1-0.md`: a page is a whiteboard, with no kind.
 - **Depends on:**
   - portals and portal zoom (`docs/specs/portals.md`, `docs/specs/portal-zoom.md`, built): a
     portal's inside is already a region of its own on the same plane, in the same SQLite file,

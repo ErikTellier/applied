@@ -3,7 +3,8 @@
 ## Status
 
 Built (2026-12-12), on `feature/ui`; approved as proposed (the chevron always shown, folds kept
-in the project, the sections list flat). The first spec of the interface's overhaul.
+in the project, the sections list flat). The first spec of the interface's overhaul. The note
+kind and its icon are removed by `whiteboard-1-0.md`: every page is a whiteboard.
 
 ## Depends on
 
