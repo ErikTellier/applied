@@ -68,6 +68,8 @@ impl ColumnDef {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TableDef {
     pub name: String,
+    /// Its schema (docs/specs/database-schemas-views.md); None for the page's default one.
+    pub schema: Option<String>,
     pub icon: Option<String>,
     pub note: Option<String>,
     pub next: u32,
@@ -115,6 +117,8 @@ pub struct EnumValue {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnumDef {
     pub name: String,
+    /// Its schema; None for the page's default one.
+    pub schema: Option<String>,
     pub values: Vec<EnumValue>,
 }
 
@@ -132,8 +136,34 @@ pub struct RelationDef {
     pub name: Option<String>,
 }
 
+/// The page's default schema, written whole in qualified names; an object in it stores none.
+pub const DEFAULT_SCHEMA: &str = "public";
+
+/// schema_of
+///
+/// Args:    value: a definition's `schema`, or a schema typed
+/// Returns: the schema to keep: None for none, an empty or non-string value, a dotted one or the
+///          default schema (one form for one meaning), as the front's schemaOf
+pub fn schema_of(value: Option<&Value>) -> Option<String> {
+    let schema = value?.as_str()?.trim();
+
+    (!schema.is_empty() && !schema.contains('.') && !schema.eq_ignore_ascii_case(DEFAULT_SCHEMA))
+        .then(|| schema.to_owned())
+}
+
+// The canonical object with `schema` added last, outside the default schema only
+pub(crate) fn with_schema(mut value: Value, schema: &Option<String>) -> Value {
+    let kept = schema_of(schema.as_ref().map(|s| Value::String(s.clone())).as_ref());
+
+    if let (Some(schema), Value::Object(map)) = (kept, &mut value) {
+        map.insert("schema".into(), Value::String(schema));
+    }
+
+    value
+}
+
 // The text as a JSON object, when it is one (a text not starting with `{` is never parsed)
-fn record(text: &str) -> Option<Map<String, Value>> {
+pub(crate) fn record(text: &str) -> Option<Map<String, Value>> {
     if !text.starts_with('{') {
         return None;
     }
@@ -144,12 +174,12 @@ fn record(text: &str) -> Option<Map<String, Value>> {
     }
 }
 
-fn string(value: Option<&Value>) -> String {
+pub(crate) fn string(value: Option<&Value>) -> String {
     value.and_then(Value::as_str).unwrap_or_default().to_owned()
 }
 
 // A string, or None for a missing, empty or non-string value (as the front's strOrNull)
-fn string_or_none(value: Option<&Value>) -> Option<String> {
+pub(crate) fn string_or_none(value: Option<&Value>) -> Option<String> {
     value
         .and_then(Value::as_str)
         .filter(|text| !text.is_empty())
@@ -158,7 +188,7 @@ fn string_or_none(value: Option<&Value>) -> Option<String> {
 
 // A whole number from 0, as the front's int: a fraction, a negative or another kind is the
 // fallback
-fn whole(value: Option<&Value>, fallback: u32) -> u32 {
+pub(crate) fn whole(value: Option<&Value>, fallback: u32) -> u32 {
     match value {
         Some(Value::Number(number)) => match (number.as_u64(), number.as_f64()) {
             (Some(n), _) => u32::try_from(n).unwrap_or(fallback),
@@ -219,6 +249,7 @@ pub fn read_table(text: &str) -> Option<TableDef> {
 
     Some(TableDef {
         name: string(value.get("name")),
+        schema: schema_of(value.get("schema")),
         icon: string_or_none(value.get("icon")),
         note: string_or_none(value.get("note")),
         next: whole(value.get("next"), 1).max(highest + 1),
@@ -250,14 +281,17 @@ pub fn write_table(table: &TableDef) -> String {
         })
         .collect();
 
-    json!({
-        "v": DEFINITION_VERSION,
-        "name": table.name,
-        "icon": table.icon,
-        "note": table.note,
-        "next": table.next,
-        "columns": columns,
-    })
+    with_schema(
+        json!({
+            "v": DEFINITION_VERSION,
+            "name": table.name,
+            "icon": table.icon,
+            "note": table.note,
+            "next": table.next,
+            "columns": columns,
+        }),
+        &table.schema,
+    )
     .to_string()
 }
 
@@ -280,6 +314,7 @@ pub fn read_enum(text: &str) -> Option<EnumDef> {
 
     Some(EnumDef {
         name: string(value.get("name")),
+        schema: schema_of(value.get("schema")),
         values,
     })
 }
@@ -295,7 +330,11 @@ pub fn write_enum(enumeration: &EnumDef) -> String {
         .map(|value| json!({ "name": value.name, "note": value.note }))
         .collect();
 
-    json!({ "v": DEFINITION_VERSION, "name": enumeration.name, "values": values }).to_string()
+    with_schema(
+        json!({ "v": DEFINITION_VERSION, "name": enumeration.name, "values": values }),
+        &enumeration.schema,
+    )
+    .to_string()
 }
 
 fn action(value: Option<&Value>) -> Option<String> {
@@ -346,6 +385,7 @@ pub fn write_relation(relation: &RelationDef) -> String {
 pub fn new_table_def(name: &str) -> TableDef {
     TableDef {
         name: name.to_owned(),
+        schema: None,
         icon: None,
         note: None,
         next: 2,

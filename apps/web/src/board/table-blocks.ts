@@ -28,12 +28,15 @@ import {
   type BlockTextMeasure,
 } from '../diagrams/database-layout.js';
 import { SQL_TYPES } from '../diagrams/columns.js';
-import { readEnum, readTable, type ColumnDef } from '../diagrams/database-model.js';
+import { blankColumn, readEnum, readTable, type ColumnDef } from '../diagrams/database-model.js';
+import { readView } from '../diagrams/database-views.js';
 
 /** The roles of a Database page's bricks (diagrams/database.ts), repeated here for the engine. */
 export const BLOCK_TABLE = 1;
 export const BLOCK_GROUP = 5;
 export const BLOCK_ENUM = 6;
+/** A view (docs/specs/database-schemas-views.md): a card as a table's, drawn from its definition. */
+export const BLOCK_VIEW = 8;
 /**
  * The roles retired by docs/specs/database-editor.md (a table's header, a column and an enum's
  * value as bricks of their own), kept as names so the code that still meets them reads; they are
@@ -52,7 +55,7 @@ export const BLOCK_ENUM_VALUE = 7;
  *          arrow, drawn by the arrows)
  */
 export function isBlockRole(role: number): boolean {
-  return role === BLOCK_TABLE || role === BLOCK_GROUP || role === BLOCK_ENUM;
+  return role === BLOCK_TABLE || role === BLOCK_GROUP || role === BLOCK_ENUM || role === BLOCK_VIEW;
 }
 
 /**
@@ -63,7 +66,7 @@ export function isBlockRole(role: number): boolean {
  *          is JSON, never drawn as a text, and never a frame's title
  */
 export function isCardRole(role: number): boolean {
-  return role === BLOCK_TABLE || role === BLOCK_ENUM;
+  return role === BLOCK_TABLE || role === BLOCK_ENUM || role === BLOCK_VIEW;
 }
 
 /** A card's corners, its border's width, and a row's band's corners, in board units. */
@@ -129,7 +132,8 @@ export const SELECTED_LINE_TINT = 0.45;
 export const TONE_WHITE = 8;
 export const TONE_INK = 9;
 export const TONE_MUTED = 10;
-export const BLOCK_TONES = [0xffffff, NAME_INK, MUTED] as const;
+export const TONE_PALE = 11;
+export const BLOCK_TONES = [0xffffff, NAME_INK, MUTED, 0xe8eaee] as const;
 
 /** The columns kept apart at the end of a table, as bookkeeping. */
 const TIMESTAMPS = new Set(['created_at', 'updated_at', 'deleted_at']);
@@ -145,6 +149,13 @@ export const TABLE_ICON = 'table';
 export const ENUM_ICON = 'list';
 export const KEY_ICON = 'key-round';
 export const LINK_ICON = 'link';
+/** A view's icon and a materialized view's (docs/specs/database-schemas-views.md, item 8). */
+export const VIEW_ICON = 'eye';
+export const MATERIALIZED_ICON = 'layers';
+
+/** A view's outline: its width, dashed for a view, solid for a materialized view. */
+export const VIEW_LINE = 1.5;
+export const MATERIALIZED_LINE = 2;
 
 /** A badge's kind: none, a primary key, a foreign key, a unique column. */
 export const BADGE_NONE = 0;
@@ -196,6 +207,10 @@ export interface HeaderParts {
   nameX: number;
   name: string;
   nameWidth: number;
+  /** The schema's prefix shown before the name (`billing.`), '' for the default schema, and its
+   * left edge; the name then starts at nameX, after it. */
+  prefix: string;
+  prefixX: number;
 }
 
 /**
@@ -220,6 +235,8 @@ export interface BlockRow {
  */
 export interface BlockLayout {
   enumeration: boolean;
+  /** A view's kind, for its outline; absent for a table or an enum. */
+  view?: 'view' | 'materialized';
   icon: string;
   header: HeaderParts;
   rowX: number;
@@ -337,13 +354,30 @@ export function valueParts(name: string, width: number, measure: BlockTextMeasur
  *          the icon HEADER_PADDING_LEFT in from the border, the name a gap after it, cut with "…"
  *          HEADER_PADDING_RIGHT from the right border
  */
-export function headerParts(name: string, width: number, measure: BlockTextMeasure): HeaderParts {
+export function headerParts(
+  name: string,
+  width: number,
+  measure: BlockTextMeasure,
+  schema?: string,
+): HeaderParts {
   const iconX = BLOCK_BORDER + HEADER_PADDING_LEFT;
-  const nameX = iconX + HEADER_ICON + CELL_GAP;
-  const room = Math.max(width - BLOCK_BORDER - HEADER_PADDING_RIGHT - nameX, 0);
-  const shown = cut(name, room, measure, 'header');
+  const startX = iconX + HEADER_ICON + CELL_GAP;
+  const room = Math.max(width - BLOCK_BORDER - HEADER_PADDING_RIGHT - startX, 0);
+  const whole = schema === undefined ? name : `${schema}.${name}`;
+  const shown = cut(whole, room, measure, 'header');
+  // The schema's prefix, when it is shown whole; the name after it
+  const prefix = schema !== undefined && shown.startsWith(`${schema}.`) ? `${schema}.` : '';
+  const rest = shown.slice(prefix.length);
+  const prefixWidth = prefix === '' ? 0 : measure(prefix, 'header');
 
-  return { iconX, nameX, name: shown, nameWidth: shown === '' ? 0 : measure(shown, 'header') };
+  return {
+    iconX,
+    nameX: startX + prefixWidth,
+    name: rest,
+    nameWidth: rest === '' ? 0 : measure(rest, 'header'),
+    prefix,
+    prefixX: startX,
+  };
 }
 
 /**
@@ -425,10 +459,41 @@ function makeLayout(
     return {
       enumeration: true,
       icon: ENUM_ICON,
-      header: headerParts(enumeration.name, width, measure),
+      header: headerParts(enumeration.name, width, measure, enumeration.schema),
       rowX,
       rowWidth,
       rowHeight: VALUE_HEIGHT,
+      rows,
+      stamps: rows.length,
+    };
+  }
+
+  if (role === BLOCK_VIEW) {
+    const view = readView(text);
+
+    if (!view) {
+      return undefined;
+    }
+
+    // A view's rows: a name and a type, the link glyph on a column taken from a read
+    const rows = view.columns.map((column, index) => ({
+      id: column.id,
+      top: rowTop(index, ROW_HEIGHT),
+      parts: {
+        ...columnParts(blankColumn(column.id, column.name, column.type), rowWidth, measure),
+        badge: column.source === null ? BADGE_NONE : BADGE_LINK,
+        timestamp: false,
+      },
+    }));
+
+    return {
+      enumeration: false,
+      view: view.materialized ? 'materialized' : 'view',
+      icon: view.materialized ? MATERIALIZED_ICON : VIEW_ICON,
+      header: headerParts(view.name, width, measure, view.schema),
+      rowX,
+      rowWidth,
+      rowHeight: ROW_HEIGHT,
       rows,
       stamps: rows.length,
     };
@@ -455,7 +520,7 @@ function makeLayout(
   return {
     enumeration: false,
     icon: table.icon !== null && ICON_NAME.test(table.icon) ? table.icon : TABLE_ICON,
-    header: headerParts(table.name, width, measure),
+    header: headerParts(table.name, width, measure, table.schema),
     rowX,
     rowWidth,
     rowHeight: ROW_HEIGHT,

@@ -1,7 +1,7 @@
 // A Database page's side panel (docs/specs/database-editor.md, item 12): docked at the board's
 // right, 320 wide, beside the canvas (the canvas narrower, never covered). Its first tab shows
 // what is selected (a table and its columns, a relation, an enum, a group, several things, or
-// "Select a table, a relation, an enum or a group"), its second the page's Problems. It reads and
+// "Select a table, a view, a relation, an enum or a group"), its second the page's Problems. It reads and
 // edits through DatabaseEditing alone, and the engine's DatabaseActions for what spans more than
 // one definition. Its × (or Ctrl+., the page's key) closes it; the page opens it again on the next
 // selection.
@@ -15,6 +15,7 @@ import { useEditingVersion } from './fields.js';
 import { GroupSection, SeveralSection } from './group-section.js';
 import { RelationSection } from './relation-section.js';
 import { TableSection, type TableField } from './table-section.js';
+import { ReadSection, ViewSection, type ViewField } from './view-section.js';
 
 /** The panel's tabs: what is selected, and the page's problems. */
 export type DatabasePanelTab = 'selection' | 'problems';
@@ -27,7 +28,7 @@ export type DatabasePanelTab = 'selection' | 'problems';
  * value (just added). `n` changes at every ask, so the same field can be asked twice.
  */
 export interface PanelFocus {
-  field: TableField | 'constraint' | 'lastValue';
+  field: TableField | ViewField | 'constraint' | 'lastValue';
   n: number;
 }
 
@@ -43,14 +44,14 @@ export interface ColumnFocus {
 }
 
 /** The text shown when nothing is selected. */
-export const NOTHING_SELECTED = 'Select a table, a relation, an enum or a group';
+export const NOTHING_SELECTED = 'Select a table, a view, a relation, an enum or a group';
 
 // The selection tab's name, as the design shows it
 function tabTitle(selection: DatabaseSelection): string {
   const name = databaseTabName(selection);
 
-  // A column shows its table
-  return name === 'Column' ? 'Table' : (name ?? 'Selection');
+  // A column shows its table (or its view)
+  return name === 'Column' ? 'Table' : name === 'Read' ? 'View' : (name ?? 'Selection');
 }
 
 /**
@@ -123,7 +124,52 @@ export function DatabasePanel({
       return <p className="dbp-empty">{NOTHING_SELECTED}</p>;
     }
 
+    // A view, or its columns (docs/specs/database-schemas-views.md, item 16)
+    const viewKey =
+      selection.kind === 'view'
+        ? selection.key
+        : selection.kind === 'columns' && editing.view(selection.table) !== undefined
+          ? selection.table
+          : undefined;
+
+    if (viewKey !== undefined) {
+      return (
+        <ViewSection
+          key={viewKey}
+          editing={editing}
+          viewKey={viewKey}
+          open={open?.table === viewKey ? open.id : undefined}
+          onOpen={(column, selectName) => {
+            setOpen(column === undefined ? undefined : { table: viewKey, id: column });
+
+            if (column === undefined) {
+              onFolded?.();
+            }
+
+            if (column !== undefined && selectName === true) {
+              setNameAsk({ id: column, n: (nameAsk?.n ?? 0) + 1 });
+            }
+          }}
+          focusField={
+            focus?.field === 'name' ||
+            focus?.field === 'note' ||
+            focus?.field === 'query' ||
+            focus?.field === 'read' ||
+            focus?.field === 'from' ||
+            focus?.field === 'schema'
+              ? { field: focus.field, n: focus.n }
+              : undefined
+          }
+          focusName={nameAsk}
+        />
+      );
+    }
+
     switch (selection.kind) {
+      case 'view':
+        return <p className="dbp-empty">{NOTHING_SELECTED}</p>;
+      case 'read':
+        return <ReadSection key={selection.key} editing={editing} readKey={selection.key} />;
       case 'tables':
       case 'columns': {
         const keys = selection.kind === 'tables' ? selection.keys : [selection.table];
@@ -155,7 +201,7 @@ export function DatabasePanel({
               }
             }}
             focusField={
-              focus?.field === 'name' || focus?.field === 'note'
+              focus?.field === 'name' || focus?.field === 'note' || focus?.field === 'schema'
                 ? { field: focus.field, n: focus.n }
                 : undefined
             }
@@ -181,6 +227,7 @@ export function DatabasePanel({
             enumKey={selection.key}
             focusName={ask('name')}
             focusLast={ask('lastValue')}
+            focusSchema={ask('schema')}
           />
         );
       case 'group':
@@ -191,6 +238,7 @@ export function DatabasePanel({
             actions={actions}
             groupKey={selection.key}
             focusName={ask('name')}
+            focusSchema={ask('schema')}
           />
         );
       case 'mixed':

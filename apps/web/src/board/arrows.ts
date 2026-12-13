@@ -39,6 +39,7 @@ import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { ROLE_RELATION } from '../diagrams/database.js';
 import { readRelation } from '../diagrams/database-model.js';
 import { facingSides, relationOfText } from '../diagrams/database-relations.js';
+import { ROLE_VIEW_READ } from '../diagrams/database-view-links.js';
 import {
   HEAD_BACK,
   HEAD_REACH,
@@ -2184,8 +2185,15 @@ export class ArrowStore {
     const count = this.counts[slot] ?? 0;
     const measure = this.measure;
 
-    // A relation's text is its definition, never drawn (docs/specs/database-editor.md)
-    if (text === undefined || measure === undefined || count < 2 || this.isRelation(slot)) {
+    // A relation's text is its definition, never drawn (docs/specs/database-editor.md), nor is a
+    // view's read link's (docs/specs/database-schemas-views.md)
+    if (
+      text === undefined ||
+      measure === undefined ||
+      count < 2 ||
+      this.isRelation(slot) ||
+      this.roles[slot] === ROLE_VIEW_READ
+    ) {
       this.dropLabel(slot);
       return;
     }

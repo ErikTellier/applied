@@ -789,6 +789,53 @@ export const EnumIcon = (): ReactElement => (
   </Icon>
 );
 
+// A Database page's views (docs/specs/database-schemas-views.md, item 19): a view (a table seen
+// through an eye), a materialized one (stacked sheets), a schema (a folder tree), the query
+// (code brackets), a read (a dashed link) and the columns taken from a read (a list and a plus)
+export const DatabaseViewIcon = (): ReactElement => (
+  <Icon>
+    <rect x="3" y="3.5" width="14" height="13" rx="1.5" strokeDasharray="2.5 1.5" />
+    <path d="M5.5 11c1.2-2 2.7-3 4.5-3s3.3 1 4.5 3c-1.2 2-2.7 3-4.5 3s-3.3-1-4.5-3z" />
+    <circle cx="10" cy="11" r="1.2" />
+  </Icon>
+);
+
+export const MaterializedIcon = (): ReactElement => (
+  <Icon>
+    <path d="M10 3l7 3.5-7 3.5-7-3.5z" />
+    <path d="M3 10l7 3.5 7-3.5M3 13.5l7 3.5 7-3.5" />
+  </Icon>
+);
+
+export const SchemaIcon = (): ReactElement => (
+  <Icon>
+    <path d="M3 4.5h4l1.2 1.5H12v3H3z" />
+    <path d="M5 9.5v5.5h3M5 12h3" />
+    <rect x="8.5" y="10.5" width="8" height="3" rx="0.8" />
+    <rect x="8.5" y="14" width="8" height="3" rx="0.8" />
+  </Icon>
+);
+
+export const QueryIcon = (): ReactElement => (
+  <Icon>
+    <path d="M7 5.5L3 10l4 4.5M13 5.5l4 4.5-4 4.5M11 4.5l-2 11" />
+  </Icon>
+);
+
+export const ReadLinkIcon = (): ReactElement => (
+  <Icon>
+    <rect x="2.5" y="7" width="5" height="6" rx="1" />
+    <path d="M7.5 10h6" strokeDasharray="2 1.5" />
+    <circle cx="15.5" cy="10" r="2" />
+  </Icon>
+);
+
+export const ColumnsFromIcon = (): ReactElement => (
+  <Icon>
+    <path d="M3 5h9M3 9h9M3 13h5M14 11v6M11 14h6" />
+  </Icon>
+);
+
 export const TableGroupIcon = (): ReactElement => (
   <Icon>
     <rect x="2.5" y="2.5" width="15" height="15" rx="2" strokeDasharray="2 2" />

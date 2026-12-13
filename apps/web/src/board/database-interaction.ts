@@ -41,6 +41,29 @@ import {
   type TableDef,
 } from '../diagrams/database-model.js';
 import {
+  addViewColumn,
+  fullName,
+  moveViewColumnTo,
+  moveViewColumns,
+  newViewDef,
+  readView,
+  readViewLink,
+  refreshReadNames,
+  removeViewColumns,
+  resolveName,
+  splitName,
+  inSchema,
+  writeView,
+  type NamedObject,
+  type ViewDef,
+} from '../diagrams/database-views.js';
+import {
+  ROLE_VIEW,
+  ROLE_VIEW_READ,
+  readLinkArrow,
+  viewOfText,
+} from '../diagrams/database-view-links.js';
+import {
   BLOCK_BORDER,
   BLOCK_FONTS,
   BLOCK_HEADER,
@@ -55,6 +78,7 @@ import {
   rowAt,
   rowTop,
   tableSize,
+  viewSize,
   type BlockTextMeasure,
 } from '../diagrams/database-layout.js';
 import { arrangedTables } from '../diagrams/database-edits.js';
@@ -70,11 +94,19 @@ export const ROLE_TABLE = 1;
 export const ROLE_RELATION = 4;
 export const ROLE_GROUP = 5;
 export const ROLE_ENUM = 6;
+export { ROLE_VIEW, ROLE_VIEW_READ };
 
 /** The colours a table, an enum and a group are made with: Blue, Green and Purple. */
 export const TABLE_COLOR = 2;
 export const ENUM_COLOR = 3;
 export const GROUP_COLOR = 7;
+/** A view's colour when made: Orange (docs/specs/database-schemas-views.md). */
+export const VIEW_COLOR = 5;
+
+// The roles a block of rows is: a table or a view
+const ROWED = [ROLE_TABLE, ROLE_VIEW];
+// The roles of the page's named blocks: tables, enums and views
+const BLOCKS = [ROLE_TABLE, ROLE_ENUM, ROLE_VIEW];
 
 /** The room a group keeps around its tables, and above them for its tab. */
 export const GROUP_MARGIN = 24;
@@ -186,6 +218,23 @@ export function enumBrick(
     color,
     text: writeEnum(enumeration),
   };
+}
+
+/**
+ * viewBrick
+ *
+ * Args:    view: a definition; x, y: its top-left corner; measure; color
+ * Returns: the one brick a view is: role 8, sized by its columns
+ */
+export function viewBrick(
+  view: ViewDef,
+  x: number,
+  y: number,
+  measure: BlockTextMeasure,
+  color = VIEW_COLOR,
+): BrickFields {
+  const size = viewSize(view, measure);
+  return { ...blockBase(ROLE_VIEW), x, y, ...size, color, text: writeView(view) };
 }
 
 /**
@@ -572,6 +621,9 @@ export interface DatabaseEditor extends DatabaseEditing {
   /** Calls back with a column to open in the side panel, its name selected (Enter, "+", a new
    * column, a double click on its row); returns the unsubscribe. */
   onFocusColumn: (listener: (table: string, column: number) => void) => () => void;
+  /** Calls back with a field of the side panel to open: a new view's Query once its name is kept
+   * (docs/specs/database-schemas-views.md, item 15); returns the unsubscribe. */
+  onFocusField: (listener: (field: 'query') => void) => () => void;
 }
 
 // The row a press is on, and what it does: a click selects the column, a drag reorders it
@@ -622,6 +674,7 @@ export class DatabaseInteraction {
   private naming: string | undefined;
   private readonly listeners = new Set<() => void>();
   private readonly focusListeners = new Set<(table: string, column: number) => void>();
+  private readonly fieldListeners = new Set<(field: 'query') => void>();
   // What the watchers last saw: the selection and its objects' texts
   private seen = '';
   // The definitions read, by text: a brick's text read once, not at every frame
@@ -665,6 +718,62 @@ export class DatabaseInteraction {
     return fields?.role === ROLE_ENUM ? readEnum(fields.text) : undefined;
   }
 
+  // A view's definition by its brick's text, read once per text
+  private viewOf(key: string): ViewDef | undefined {
+    const fields = this.host.fieldsOf(key);
+    return fields?.role === ROLE_VIEW ? viewOfText(fields.text) : undefined;
+  }
+
+  // The rows of a table or a view: its columns' ids and names
+  private rowsOf(key: string): readonly { id: number; name: string; type: string }[] | undefined {
+    return this.tableOf(key)?.columns ?? this.viewOf(key)?.columns;
+  }
+
+  // The page's tables, enums and views, of the roles given (all when none)
+  private blocks(roles: readonly number[] = BLOCKS): { key: string; fields: BrickFields }[] {
+    return this.host.bricks().flatMap((key) => {
+      const fields = this.host.fieldsOf(key);
+      return fields && roles.includes(fields.role) ? [{ key, fields }] : [];
+    });
+  }
+
+  // A block's name and schema, as names are found (docs/specs/database-schemas-views.md, item 4)
+  private namedOf(key: string): NamedObject | undefined {
+    const fields = this.host.fieldsOf(key);
+    const def =
+      fields?.role === ROLE_TABLE
+        ? this.tableOf(key)
+        : fields?.role === ROLE_ENUM
+          ? this.enumOf(key)
+          : fields?.role === ROLE_VIEW
+            ? this.viewOf(key)
+            : undefined;
+
+    if (!fields || !def) {
+      return undefined;
+    }
+
+    const kind = fields.role === ROLE_TABLE ? 'table' : fields.role === ROLE_ENUM ? 'enum' : 'view';
+    return {
+      key,
+      kind,
+      name: def.name,
+      ...(def.schema === undefined ? {} : { schema: def.schema }),
+    };
+  }
+
+  /**
+   * namedObjects
+   *
+   * Returns: the page's tables, enums and views with their names and schemas
+   */
+  namedObjects(): NamedObject[] {
+    return this.blocks().flatMap(({ key }) => {
+      const named = this.namedOf(key);
+      return named ? [named] : [];
+    });
+  }
+
   private measure(): BlockTextMeasure {
     return blockMeasureOf(this.host.measure());
   }
@@ -677,21 +786,14 @@ export class DatabaseInteraction {
     });
   }
 
-  // The names of the page's tables and enums (one space of names, item 4), but one's own
+  // The full names of the page's tables, enums and views (one space of names per schema,
+  // docs/specs/database-schemas-views.md, item 2), but one's own
   private names(except?: string): Set<string> {
     const names = new Set<string>();
 
-    for (const key of this.host.bricks()) {
-      if (key === except) {
-        continue;
-      }
-
-      const fields = this.host.fieldsOf(key);
-
-      if (fields?.role === ROLE_TABLE) {
-        names.add(this.tableOf(key)?.name ?? '');
-      } else if (fields?.role === ROLE_ENUM) {
-        names.add(readEnum(fields.text)?.name ?? '');
+    for (const named of this.namedObjects()) {
+      if (named.key !== except) {
+        names.add(fullName(named.schema, named.name));
       }
     }
 
@@ -715,14 +817,14 @@ export class DatabaseInteraction {
     }
 
     const selected = this.host.selected();
-    const table = this.tableOf(columns.table);
+    const rows = this.rowsOf(columns.table);
 
-    if (selected.size !== 1 || !selected.has(columns.table) || !table) {
+    if (selected.size !== 1 || !selected.has(columns.table) || !rows) {
       this.columns = undefined;
       return undefined;
     }
 
-    const ids = columns.ids.filter((id) => table.columns.some((column) => column.id === id));
+    const ids = columns.ids.filter((id) => rows.some((column) => column.id === id));
 
     if (ids.length === 0) {
       this.columns = undefined;
@@ -771,12 +873,20 @@ export class DatabaseInteraction {
       if (roles[0] === ROLE_RELATION) {
         return { kind: 'relation', key: first };
       }
+
+      if (roles[0] === ROLE_VIEW) {
+        return { kind: 'view', key: first };
+      }
+
+      if (roles[0] === ROLE_VIEW_READ) {
+        return { kind: 'read', key: first };
+      }
     }
 
     return { kind: 'mixed', count: keys.length };
   }
 
-  // The one table selected (alone, or the columns'), if any
+  // The one table or view selected (alone, or the columns'), if any
   private soleTable(): string | undefined {
     const selection = this.selection();
 
@@ -784,16 +894,20 @@ export class DatabaseInteraction {
       return selection.table;
     }
 
+    if (selection.kind === 'view') {
+      return selection.key;
+    }
+
     return selection.kind === 'tables' && selection.keys.length === 1
       ? selection.keys[0]
       : undefined;
   }
 
-  // The one table or enum selected alone, if any
+  // The one table, enum or view selected alone, if any
   private soleBlock(): string | undefined {
     const selection = this.selection();
 
-    if (selection.kind === 'enum') {
+    if (selection.kind === 'enum' || selection.kind === 'view') {
       return selection.key;
     }
 
@@ -872,10 +986,10 @@ export class DatabaseInteraction {
 
     if (columns) {
       const fields = this.host.fieldsOf(columns.table);
-      const table = this.tableOf(columns.table);
+      const rows = this.rowsOf(columns.table);
 
-      if (fields && table) {
-        table.columns.forEach((column, index) => {
+      if (fields && rows) {
+        rows.forEach((column, index) => {
           if (columns.ids.includes(column.id)) {
             decor.selected.push(rowBox(fields, index));
           }
@@ -939,14 +1053,18 @@ export class DatabaseInteraction {
   }
 
   // The table or enum brick under a point: the topmost whose box holds it
-  private blockAt(point: { x: number; y: number }, role = ROLE_TABLE): string | undefined {
+  private blockAt(
+    point: { x: number; y: number },
+    roles: readonly number[] = ROWED,
+  ): string | undefined {
     let found: { key: string; order: number } | undefined;
 
     for (const key of this.host.bricksNear(point.x, point.y)) {
       const fields = this.host.fieldsOf(key);
 
       if (
-        fields?.role === role &&
+        fields !== undefined &&
+        roles.includes(fields.role) &&
         point.x >= fields.x &&
         point.y >= fields.y &&
         point.x <= fields.x + fields.width &&
@@ -963,8 +1081,8 @@ export class DatabaseInteraction {
   // The row index of a table under a point, -1 for none
   private rowUnder(table: string, point: { x: number; y: number }): number {
     const fields = this.host.fieldsOf(table);
-    const def = this.tableOf(table);
-    return fields && def ? rowAt(point.y - fields.y, def.columns.length) : -1;
+    const rows = this.rowsOf(table);
+    return fields && rows ? rowAt(point.y - fields.y, rows.length) : -1;
   }
 
   /**
@@ -993,7 +1111,7 @@ export class DatabaseInteraction {
 
     if (sole !== undefined && under === sole) {
       const index = this.rowUnder(sole, point.board);
-      const column = this.tableOf(sole)?.columns[index];
+      const column = this.rowsOf(sole)?.[index];
 
       if (column) {
         const columns = this.columnsNow();
@@ -1052,11 +1170,11 @@ export class DatabaseInteraction {
       }
 
       const fields = this.host.fieldsOf(press.table);
-      const table = this.tableOf(press.table);
+      const rows = this.rowsOf(press.table);
 
-      if (fields && table) {
+      if (fields && rows) {
         press.moved = true;
-        press.index = dropIndex(point.board.y - fields.y, table.columns.length);
+        press.index = dropIndex(point.board.y - fields.y, rows.length);
         this.showDecor();
       }
 
@@ -1112,14 +1230,17 @@ export class DatabaseInteraction {
 
     if (press.reorders && press.moved) {
       const table = this.tableOf(press.table);
-      const from = table?.columns.findIndex((column) => column.id === press.id) ?? -1;
+      const view = this.viewOf(press.table);
+      const from = this.rowsOf(press.table)?.findIndex((column) => column.id === press.id) ?? -1;
 
-      if (table && from >= 0) {
+      if (from >= 0) {
         // The place among the others once it is taken out
         const index = press.index > from ? press.index - 1 : press.index;
 
-        if (index !== from) {
+        if (index !== from && table) {
           this.setTable(press.table, moveColumnTo(table, press.id, index));
+        } else if (index !== from && view) {
+          this.setView(press.table, moveViewColumnTo(view, press.id, index));
         }
       }
 
@@ -1147,7 +1268,7 @@ export class DatabaseInteraction {
       return false;
     }
 
-    const block = this.blockAt(point.board) ?? this.blockAt(point.board, ROLE_ENUM);
+    const block = this.blockAt(point.board) ?? this.blockAt(point.board, [ROLE_ENUM]);
     const fields = block === undefined ? undefined : this.host.fieldsOf(block);
 
     if (block === undefined || !fields) {
@@ -1160,7 +1281,7 @@ export class DatabaseInteraction {
       return true;
     }
 
-    const column = this.tableOf(block)?.columns[this.rowUnder(block, point.board)];
+    const column = this.rowsOf(block)?.[this.rowUnder(block, point.board)];
     this.host.selectOnly([block]);
 
     if (column) {
@@ -1249,7 +1370,10 @@ export class DatabaseInteraction {
       return true;
     }
 
-    if (pressed.key.startsWith('Arrow') && (selection.kind === 'tables' || columns)) {
+    if (
+      pressed.key.startsWith('Arrow') &&
+      (selection.kind === 'tables' || selection.kind === 'view' || columns)
+    ) {
       const from = table ?? (selection.kind === 'tables' ? selection.keys[0] : undefined);
       const way = pressed.key.slice(5).toLowerCase() as Way;
 
@@ -1281,19 +1405,19 @@ export class DatabaseInteraction {
     return [...this.host.selected()].some((key) => {
       const role = isArrowKey(key) ? this.host.arrowOf(key)?.role : this.host.fieldsOf(key)?.role;
       return (
-        role === ROLE_TABLE || role === ROLE_ENUM || role === ROLE_GROUP || role === ROLE_RELATION
+        role === ROLE_TABLE ||
+        role === ROLE_ENUM ||
+        role === ROLE_GROUP ||
+        role === ROLE_RELATION ||
+        role === ROLE_VIEW ||
+        role === ROLE_VIEW_READ
       );
     });
   }
 
   // The table nearest in a direction selected, brought into view when out of it
   private selectToward(from: string, way: Way): void {
-    const boxes = new Map(
-      [...this.objects(ROLE_TABLE), ...this.objects(ROLE_ENUM)].map(({ key, fields }) => [
-        key,
-        fields,
-      ]),
-    );
+    const boxes = new Map(this.blocks().map(({ key, fields }) => [key, fields]));
     const next = towards(boxes, from, way);
     const box = next === undefined ? undefined : boxes.get(next);
 
@@ -1322,6 +1446,31 @@ export class DatabaseInteraction {
           measure,
         )
       : tableBrick(newTableDef(freeName(names, 'table')), at.x, at.y, measure);
+    const ref = this.host.nextRef();
+
+    if (
+      !this.host.apply([
+        { op: 'create', ref, brick },
+        ...this.groupChanges(new Map([[ref, brick]])),
+      ])
+    ) {
+      return undefined;
+    }
+
+    this.host.selectOnly([ref]);
+    this.openName(ref);
+    return ref;
+  }
+
+  /**
+   * placeView
+   *
+   * Args:    at: the board point clicked with the View tool
+   * Returns: the key of the view made (one step), its name being written; undefined when refused
+   *          (docs/specs/database-schemas-views.md, item 15)
+   */
+  placeView(at: { x: number; y: number }): string | undefined {
+    const brick = viewBrick(newViewDef(freeName(this.names(), 'view')), at.x, at.y, this.measure());
     const ref = this.host.nextRef();
 
     if (
@@ -1379,13 +1528,16 @@ export class DatabaseInteraction {
    *          taken is refused with its message
    */
   openName(key: string, typed?: string): void {
-    const enumeration = this.host.fieldsOf(key)?.role === ROLE_ENUM;
-    const name = enumeration ? this.enumOf(key)?.name : this.tableOf(key)?.name;
+    const named = this.namedOf(key);
     const box = this.nameBox(key);
 
-    if (name === undefined || !box) {
+    if (named === undefined || !box) {
       return;
     }
+
+    const kind = named.kind === 'enum' ? 'An enum' : named.kind === 'view' ? 'A view' : 'A table';
+    // Written whole: a dotted name moves it to that schema (item 3)
+    const name = fullName(named.schema, named.name);
 
     this.naming = key;
     this.showDecor();
@@ -1393,15 +1545,18 @@ export class DatabaseInteraction {
       box,
       typed ?? name,
       (next) => {
-        const trimmed = next.trim();
+        const split = splitName(next);
 
-        if (trimmed === '') {
+        if (split.name === '') {
           return 'A name is needed';
         }
 
-        return this.names(key).has(trimmed)
-          ? `A${enumeration ? 'n enum' : ' table'} named ${trimmed} exists`
-          : undefined;
+        if (split.name.includes('.')) {
+          return 'A name holds no dot';
+        }
+
+        const whole = fullName(split.schema, split.name);
+        return this.names(key).has(whole) ? `${kind} named ${whole} exists` : undefined;
       },
       (kept) => {
         this.naming = undefined;
@@ -1433,11 +1588,25 @@ export class DatabaseInteraction {
     if (name !== undefined) {
       const table = this.tableOf(live);
       const enumeration = this.enumOf(live);
+      const view = this.viewOf(live);
+      // `billing.payments`: the name, and its schema (docs/specs/database-schemas-views.md, item 3)
+      const split = splitName(name);
+      const named = <T extends { name: string; schema?: string }>(def: T): T =>
+        inSchema({ ...def, name: split.name }, split.schema);
 
-      if (table && table.name !== name) {
-        this.setTable(live, { ...table, name });
-      } else if (enumeration && enumeration.name !== name) {
-        this.setEnum(live, { ...enumeration, name });
+      if (table) {
+        this.setTable(live, named(table));
+      } else if (enumeration) {
+        this.setEnum(live, named(enumeration));
+      } else if (view) {
+        this.setView(live, named(view));
+
+        // A view with no query yet: its Query next, as a table's first column
+        if (view.query === '') {
+          for (const listener of [...this.fieldListeners]) {
+            listener('query');
+          }
+        }
       }
 
       const now = this.tableOf(live);
@@ -1458,16 +1627,30 @@ export class DatabaseInteraction {
    */
   addColumn(table: string, after?: number): void {
     const def = this.tableOf(table);
+    const view = this.viewOf(table);
+    let id: number;
 
-    if (!def) {
+    if (def) {
+      const made = addColumn(def, after);
+
+      if (!this.setTable(table, made.table)) {
+        return;
+      }
+
+      id = made.id;
+    } else if (view) {
+      const made = addViewColumn(view, after);
+
+      if (!this.setView(table, made.view)) {
+        return;
+      }
+
+      id = made.id;
+    } else {
       return;
     }
 
-    const made = addColumn(def, after);
-
-    if (!this.setTable(table, made.table)) {
-      return;
-    }
+    const made = { id };
 
     this.host.selectOnly([table]);
     this.columns = { table, ids: [made.id] };
@@ -1486,9 +1669,12 @@ export class DatabaseInteraction {
   private moveColumns(delta: -1 | 1): void {
     const columns = this.columnsNow();
     const table = columns ? this.tableOf(columns.table) : undefined;
+    const view = columns ? this.viewOf(columns.table) : undefined;
 
     if (columns && table) {
       this.setTable(columns.table, moveColumns(table, columns.ids, delta));
+    } else if (columns && view) {
+      this.setView(columns.table, moveViewColumns(view, columns.ids, delta));
     }
   }
 
@@ -1553,12 +1739,7 @@ export class DatabaseInteraction {
       return [];
     }
 
-    const before = new Map(
-      [...this.objects(ROLE_TABLE), ...this.objects(ROLE_ENUM)].map(({ key, fields }) => [
-        key,
-        fields,
-      ]),
-    );
+    const before = new Map(this.blocks().map(({ key, fields }) => [key, fields]));
     const fitted = fittedGroups(groups, before, after, gone);
     return [...fitted].map(([key, box]) => ({
       op: 'update' as const,
@@ -1580,12 +1761,10 @@ export class DatabaseInteraction {
     }
 
     this.before = new Map(
-      [...this.objects(ROLE_TABLE), ...this.objects(ROLE_ENUM), ...this.objects(ROLE_GROUP)].map(
-        ({ key, fields }) => [
-          key,
-          { x: fields.x, y: fields.y, width: fields.width, height: fields.height },
-        ],
-      ),
+      [...this.blocks(), ...this.objects(ROLE_GROUP)].map(({ key, fields }) => [
+        key,
+        { x: fields.x, y: fields.y, width: fields.width, height: fields.height },
+      ]),
     );
   }
 
@@ -1628,7 +1807,7 @@ export class DatabaseInteraction {
       return [];
     }
 
-    for (const { key, fields } of [...this.objects(ROLE_TABLE), ...this.objects(ROLE_ENUM)]) {
+    for (const { key, fields } of this.blocks()) {
       const was = snapshot.get(key);
       const now = { x: fields.x, y: fields.y, width: fields.width, height: fields.height };
 
@@ -1719,11 +1898,88 @@ export class DatabaseInteraction {
     );
   }
 
+  /**
+   * setView
+   *
+   * Args:    key: a view's; view: its new definition; links: the objects its reads link to, by
+   *          read id (those given are made or pointed there; a read no longer in the view loses
+   *          its link)
+   * Returns: whether it was applied, one step: its text and size, its links, its reads' last
+   *          names written again (docs/specs/database-schemas-views.md, items 9 to 11)
+   */
+  setView(key: string, view: ViewDef, links?: ReadonlyMap<number, string>): boolean {
+    const fields = this.host.fieldsOf(key);
+
+    if (fields?.role !== ROLE_VIEW) {
+      return false;
+    }
+
+    const own = new Map<number, string>();
+
+    for (const link of this.host.anchoredTo(key)) {
+      const arrow = this.host.arrowOf(link);
+
+      if (arrow?.role === ROLE_VIEW_READ && arrow.start.brick === key) {
+        own.set(readViewLink(arrow.text), link);
+      }
+    }
+
+    const reads = new Set(view.reads.map((read) => read.id));
+    const objectOf = (read: number): string | undefined => {
+      const given = links?.get(read);
+
+      if (given !== undefined) {
+        return given;
+      }
+
+      const link = own.get(read);
+      return link === undefined ? undefined : (this.host.arrowOf(link)?.end.brick ?? undefined);
+    };
+    const named = refreshReadNames(view, (read) => {
+      const object = objectOf(read);
+      const found = object === undefined ? undefined : this.namedOf(object);
+      return found ? fullName(found.schema, found.name) : undefined;
+    });
+    const arrows: EditChange[] = [];
+
+    for (const [read, link] of own) {
+      const given = links?.get(read);
+      const arrow = this.host.arrowOf(link);
+
+      if (!reads.has(read) || (given !== undefined && arrow?.end.brick !== given)) {
+        arrows.push({ op: 'delete', kind: 'arrow', id: this.host.arrowId(link) });
+      }
+    }
+
+    for (const [read, object] of links ?? []) {
+      const target = this.host.fieldsOf(object);
+      const kept = own.get(read);
+
+      if (
+        !reads.has(read) ||
+        !target ||
+        (kept !== undefined && this.host.arrowOf(kept)?.end.brick === object)
+      ) {
+        continue;
+      }
+
+      arrows.push({
+        op: 'create',
+        kind: 'arrow',
+        ref: `a:${this.host.nextRef()}`,
+        arrow: readLinkArrow({ key, ...fields }, { key: object, ...target }, read),
+      });
+    }
+
+    return this.setBlock(key, fields, writeView(named), viewSize(named, this.measure()), arrows);
+  }
+
   private setBlock(
     key: string,
     fields: BrickFields,
     text: string,
     size: { width: number; height: number },
+    more: EditChange[] = [],
   ): boolean {
     const changed: Partial<BrickFields> = {};
 
@@ -1739,7 +1995,7 @@ export class DatabaseInteraction {
       changed.height = size.height;
     }
 
-    if (Object.keys(changed).length === 0) {
+    if (Object.keys(changed).length === 0 && more.length === 0) {
       return true;
     }
 
@@ -1748,7 +2004,10 @@ export class DatabaseInteraction {
         ? this.groupChanges(new Map([[key, { ...fields, ...size }]]))
         : [];
     return this.host.apply([
-      { op: 'update', id: this.host.editId(key), fields: changed },
+      ...(Object.keys(changed).length > 0
+        ? [{ op: 'update' as const, id: this.host.editId(key), fields: changed }]
+        : []),
+      ...more,
       ...groups,
     ]);
   }
@@ -1762,6 +2021,14 @@ export class DatabaseInteraction {
   // The relations with an end on a table
   private relationsOf(table: string): string[] {
     return this.host.anchoredTo(table).filter((key) => this.relationArrow(key) !== undefined);
+  }
+
+  // The relations and the views' read links with an end on a block
+  private linksOf(block: string): string[] {
+    return this.host.anchoredTo(block).filter((key) => {
+      const role = this.host.arrowOf(key)?.role;
+      return role === ROLE_RELATION || role === ROLE_VIEW_READ;
+    });
   }
 
   /**
@@ -1779,8 +2046,8 @@ export class DatabaseInteraction {
     const added: string[] = [];
 
     for (const key of keys) {
-      for (const relation of this.relationsOf(key)) {
-        const arrow = this.relationArrow(relation);
+      for (const relation of this.linksOf(key)) {
+        const arrow = this.host.arrowOf(relation);
 
         if (
           arrow &&
@@ -1803,56 +2070,104 @@ export class DatabaseInteraction {
    * renamedCopies
    *
    * Args:    changes: the creations of a paste or a duplicate
-   * Returns: the same, each table or enum whose name is taken renamed `<name>_2` (or the next
-   *          free), its size made again (item 10)
+   * Returns: the same, each table, enum or view whose name is taken in its schema renamed
+   *          `<name>_2` (or the next free), its size made again (item 10); a view whose read's
+   *          object was not taken linked to the page's object of the read's last name, when there
+   *          is one (docs/specs/database-schemas-views.md, item 19)
    */
-  renamedCopies<C extends EditChange>(changes: readonly C[]): C[] {
+  renamedCopies(
+    changes: readonly (EditChange & { op: 'create' })[],
+  ): (EditChange & { op: 'create' })[] {
     if (!this.host.page()) {
       return [...changes];
     }
 
     const taken = this.names();
     const measure = this.measure();
-
-    return changes.map((change) => {
-      if (change.op !== 'create' || !('brick' in change)) {
+    // A copy's name free in its schema
+    const free = <T extends { name: string; schema?: string }>(def: T): T => {
+      const whole = copyName(taken, fullName(def.schema, def.name));
+      taken.add(whole);
+      return { ...def, name: splitName(whole).name };
+    };
+    const renamed = changes.map((change) => {
+      if (!('brick' in change)) {
         return change;
       }
 
       const brick = change.brick;
+      const table = brick.role === ROLE_TABLE ? readTable(brick.text) : undefined;
+      const enumeration = brick.role === ROLE_ENUM ? readEnum(brick.text) : undefined;
+      const view = brick.role === ROLE_VIEW ? readView(brick.text) : undefined;
 
-      if (brick.role === ROLE_TABLE) {
-        const table = readTable(brick.text);
-
-        if (!table) {
-          return change;
-        }
-
-        const name = copyName(taken, table.name);
-        taken.add(name);
-        const next = { ...table, name };
-        return name === table.name
+      if (table) {
+        const next = free(table);
+        return next.name === table.name
           ? change
           : { ...change, brick: { ...brick, text: writeTable(next), ...tableSize(next, measure) } };
       }
 
-      if (brick.role === ROLE_ENUM) {
-        const enumeration = readEnum(brick.text);
-
-        if (!enumeration) {
-          return change;
-        }
-
-        const name = copyName(taken, enumeration.name);
-        taken.add(name);
-        const next = { ...enumeration, name };
-        return name === enumeration.name
+      if (enumeration) {
+        const next = free(enumeration);
+        return next.name === enumeration.name
           ? change
           : { ...change, brick: { ...brick, text: writeEnum(next), ...enumSize(next, measure) } };
       }
 
+      if (view) {
+        const next = free(view);
+        return next.name === view.name
+          ? change
+          : { ...change, brick: { ...brick, text: writeView(next), ...viewSize(next, measure) } };
+      }
+
       return change;
     });
+    // The reads the copies' own links carry, by the view's ref
+    const linked = new Map<string, Set<number>>();
+
+    for (const change of renamed) {
+      if ('arrow' in change && change.arrow.role === ROLE_VIEW_READ && change.arrow.start.brick) {
+        const reads = linked.get(change.arrow.start.brick) ?? new Set<number>();
+        reads.add(readViewLink(change.arrow.text));
+        linked.set(change.arrow.start.brick, reads);
+      }
+    }
+
+    const objects = this.namedObjects();
+    const links: (EditChange & { op: 'create' })[] = [];
+
+    for (const change of renamed) {
+      if (!('brick' in change) || change.brick.role !== ROLE_VIEW) {
+        continue;
+      }
+
+      const view = readView(change.brick.text);
+
+      for (const read of view?.reads ?? []) {
+        if (linked.get(change.ref)?.has(read.id) === true) {
+          continue;
+        }
+
+        const found = resolveName(objects, read.name, ['table', 'view']);
+        const target = 'key' in found ? this.host.fieldsOf(found.key) : undefined;
+
+        if ('key' in found && target) {
+          links.push({
+            op: 'create',
+            kind: 'arrow',
+            ref: `a:${this.host.nextRef()}`,
+            arrow: readLinkArrow(
+              { key: change.ref, ...change.brick },
+              { key: found.key, ...target },
+              read.id,
+            ),
+          });
+        }
+      }
+    }
+
+    return [...renamed, ...links];
   }
 
   /**
@@ -1898,10 +2213,11 @@ export class DatabaseInteraction {
 
       deleted.add(key);
 
-      if (fields.role === ROLE_TABLE || fields.role === ROLE_ENUM) {
+      if (BLOCKS.includes(fields.role)) {
         gone.add(key);
 
-        for (const relation of this.relationsOf(key)) {
+        // Its relations and read links go with it; its readers keep the read, missing (item 19)
+        for (const relation of this.linksOf(key)) {
           arrows.add(relation);
         }
       }
@@ -1960,6 +2276,17 @@ export class DatabaseInteraction {
   private deleteColumns(key: string, ids: readonly number[]): void {
     const fields = this.host.fieldsOf(key);
     const table = this.tableOf(key);
+    const view = this.viewOf(key);
+
+    if (fields && view) {
+      if (this.setView(key, removeViewColumns(view, ids))) {
+        this.columns = undefined;
+        this.host.selectOnly([key]);
+        this.notify();
+      }
+
+      return;
+    }
 
     if (!fields || !table) {
       return;
@@ -2011,8 +2338,7 @@ export class DatabaseInteraction {
     const boxes = [...this.host.selected()]
       .map((key) => this.host.fieldsOf(key))
       .filter(
-        (fields): fields is BrickFields =>
-          fields?.role === ROLE_TABLE || fields?.role === ROLE_ENUM,
+        (fields): fields is BrickFields => fields !== undefined && BLOCKS.includes(fields.role),
       );
 
     if (boxes.length === 0) {
@@ -2091,7 +2417,7 @@ export class DatabaseInteraction {
       return [];
     }
 
-    return [...this.objects(ROLE_TABLE), ...this.objects(ROLE_ENUM)]
+    return this.blocks()
       .filter((block) => holdsBox(fields, block.fields))
       .sort((a, b) => a.fields.y - b.fields.y || a.fields.x - b.fields.x)
       .map(({ key }) => key);
@@ -2102,7 +2428,7 @@ export class DatabaseInteraction {
   private joinGroup(table: string, group: string | null): void {
     const fields = this.host.fieldsOf(table);
 
-    if (!fields || (fields.role !== ROLE_TABLE && fields.role !== ROLE_ENUM)) {
+    if (!fields || !BLOCKS.includes(fields.role)) {
       return;
     }
 
@@ -2162,12 +2488,7 @@ export class DatabaseInteraction {
       }
     }
 
-    const before = new Map<string, Box>(
-      [...this.objects(ROLE_TABLE), ...this.objects(ROLE_ENUM)].map(({ key, fields: f }) => [
-        key,
-        boxOf(f),
-      ]),
-    );
+    const before = new Map<string, Box>(this.blocks().map(({ key, fields: f }) => [key, boxOf(f)]));
     const fitted = fittedGroups(groups, before, new Map([[table, to]]));
     this.host.apply([
       { op: 'update', id: this.host.editId(table), fields: { x: to.x, y: to.y } },
@@ -2195,9 +2516,7 @@ export class DatabaseInteraction {
     only?: string,
   ): EditChange[] {
     const groups = this.objects(ROLE_GROUP);
-    const blocks = [...this.objects(ROLE_TABLE), ...this.objects(ROLE_ENUM)].sort(
-      (a, b) => a.fields.y - b.fields.y || a.fields.x - b.fields.x,
-    );
+    const blocks = this.blocks().sort((a, b) => a.fields.y - b.fields.y || a.fields.x - b.fields.x);
     const inside = (
       group: BrickFields,
       box: { x: number; y: number; width: number; height: number },
@@ -2225,8 +2544,8 @@ export class DatabaseInteraction {
       const links: { from: number; to: number }[] = [];
 
       for (const table of set.tables) {
-        for (const relation of this.relationsOf(table.key)) {
-          const arrow = this.relationArrow(relation);
+        for (const relation of this.linksOf(table.key)) {
+          const arrow = this.host.arrowOf(relation);
 
           if (arrow?.start.brick !== table.key || arrow.end.brick === null) {
             continue;
@@ -2303,6 +2622,12 @@ export class DatabaseInteraction {
           this.focusListeners.delete(listener);
         };
       },
+      onFocusField: (listener) => {
+        this.fieldListeners.add(listener);
+        return () => {
+          this.fieldListeners.delete(listener);
+        };
+      },
       table: (key) => this.tableOf(key),
       enumeration: (key) => this.enumOf(key),
       relation: (key) => {
@@ -2360,7 +2685,104 @@ export class DatabaseInteraction {
       deleteSelection: () => {
         this.deleteSelection();
       },
+      view: (key) => this.viewOf(key),
+      views: () =>
+        this.blocks([ROLE_VIEW]).flatMap(({ key }) => {
+          const named = this.namedOf(key);
+          return named ? [{ key, name: fullName(named.schema, named.name) }] : [];
+        }),
+      objects: () => this.namedObjects(),
+      schemas: () =>
+        [
+          ...new Set(
+            this.namedObjects().flatMap((named) =>
+              named.schema === undefined ? [] : [named.schema],
+            ),
+          ),
+        ].sort(),
+      readLink: (key) => {
+        const arrow = isArrowKey(key) ? this.host.arrowOf(key) : undefined;
+
+        if (arrow?.role !== ROLE_VIEW_READ || arrow.start.brick === null) {
+          return undefined;
+        }
+
+        return {
+          view: arrow.start.brick,
+          read: readViewLink(arrow.text),
+          object: arrow.end.brick ?? undefined,
+        };
+      },
+      readObject: (view, read) => {
+        for (const link of this.host.anchoredTo(view)) {
+          const arrow = this.host.arrowOf(link);
+
+          if (
+            arrow?.role === ROLE_VIEW_READ &&
+            arrow.start.brick === view &&
+            readViewLink(arrow.text) === read
+          ) {
+            return arrow.end.brick ?? undefined;
+          }
+        }
+
+        return undefined;
+      },
+      setView: (key, view, links) => {
+        this.setView(key, view, links);
+      },
+      setSchema: (keys, schema) => {
+        this.setSchema(keys, schema);
+      },
     };
+  }
+
+  /**
+   * setSchema
+   *
+   * Args:    keys: tables, enums and views; schema: the schema to put them in (undefined: the
+   *          default)
+   * Purpose: their schema set, one step (docs/specs/database-schemas-views.md, items 1 and 3:
+   *          a group's Move its tables to a schema…)
+   */
+  setSchema(keys: readonly string[], schema: string | undefined): void {
+    const measure = this.measure();
+    const changes: EditChange[] = [];
+
+    for (const key of keys) {
+      const fields = this.host.fieldsOf(key);
+      const table = this.tableOf(key);
+      const enumeration = this.enumOf(key);
+      const view = this.viewOf(key);
+      const made = table
+        ? {
+            text: writeTable(inSchema(table, schema)),
+            size: tableSize(inSchema(table, schema), measure),
+          }
+        : enumeration
+          ? {
+              text: writeEnum(inSchema(enumeration, schema)),
+              size: enumSize(inSchema(enumeration, schema), measure),
+            }
+          : view
+            ? {
+                text: writeView(inSchema(view, schema)),
+                size: viewSize(inSchema(view, schema), measure),
+              }
+            : undefined;
+
+      if (fields && made && made.text !== fields.text) {
+        changes.push({
+          op: 'update',
+          id: this.host.editId(key),
+          fields: { text: made.text, ...made.size },
+        });
+      }
+    }
+
+    if (changes.length > 0) {
+      this.host.apply(changes);
+    }
   }
 
   /**

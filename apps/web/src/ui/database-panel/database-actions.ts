@@ -41,7 +41,8 @@ export interface DatabaseActions {
 }
 
 /** A Database selection's ribbon tab, by what is selected. */
-export type DatabaseTabName = 'Table' | 'Column' | 'Relation' | 'Enum' | 'Group' | 'Selection';
+export type DatabaseTabName =
+  'Table' | 'Column' | 'Relation' | 'Enum' | 'Group' | 'View' | 'Read' | 'Selection';
 
 /**
  * databaseTabName
@@ -65,6 +66,10 @@ export function databaseTabName(selection: DatabaseSelection): DatabaseTabName |
       return 'Enum';
     case 'group':
       return 'Group';
+    case 'view':
+      return 'View';
+    case 'read':
+      return 'Read';
     case 'mixed':
       return 'Selection';
   }

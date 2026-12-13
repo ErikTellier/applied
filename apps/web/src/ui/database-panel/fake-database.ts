@@ -17,6 +17,7 @@ import {
   type RelationDef,
   type TableDef,
 } from '../../diagrams/database-model.js';
+import { inSchema } from '../../diagrams/database-views.js';
 import type { DatabaseActions } from './database-actions.js';
 
 /** An object of the fake page: its kind, its text (a definition, a group's name), its colour. */
@@ -231,6 +232,61 @@ export function fakeDatabase(): FakeDatabase {
           values: definition?.values.map((value) => value.name) ?? [],
         };
       }),
+    // The fake page holds no views (docs/specs/database-schemas-views.md): their panel is tested
+    // on the engine's own editing, end to end.
+    view: () => undefined,
+    views: () => [],
+    objects: () => [
+      ...of('table').map(([key, object]) => {
+        const definition = readTable(object.text);
+
+        return {
+          key,
+          kind: 'table' as const,
+          name: definition?.name ?? '',
+          ...(definition?.schema === undefined ? {} : { schema: definition.schema }),
+        };
+      }),
+      ...of('enum').map(([key, object]) => {
+        const definition = readEnum(object.text);
+
+        return {
+          key,
+          kind: 'enum' as const,
+          name: definition?.name ?? '',
+          ...(definition?.schema === undefined ? {} : { schema: definition.schema }),
+        };
+      }),
+    ],
+    schemas: () =>
+      [
+        ...new Set(
+          editing
+            .objects()
+            .map((object) => object.schema)
+            .filter((schema): schema is string => schema !== undefined),
+        ),
+      ].sort(),
+    readLink: () => undefined,
+    readObject: () => undefined,
+    setView: (key: string) => {
+      changed(`setView ${key}`);
+    },
+    setSchema: (keys, schema) => {
+      for (const key of keys) {
+        const object = objects.get(key);
+        const table = object?.kind === 'table' ? readTable(object.text) : undefined;
+        const enumeration = object?.kind === 'enum' ? readEnum(object.text) : undefined;
+
+        if (object && table) {
+          objects.set(key, { ...object, text: writeTable(inSchema(table, schema)) });
+        } else if (object && enumeration) {
+          objects.set(key, { ...object, text: writeEnum(inSchema(enumeration, schema)) });
+        }
+      }
+
+      changed(`setSchema ${keys.join(',')}`);
+    },
     setTable: (key: string, table: TableDef) => {
       set(key, { text: writeTable(table) }, `setTable ${key}`);
     },

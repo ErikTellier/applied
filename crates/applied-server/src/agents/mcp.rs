@@ -96,7 +96,7 @@ pub const TOOLS: [Tool; 15] = [
     Tool {
         name: "read_whiteboard",
         title: "Read a whiteboard",
-        description: "A whiteboard's bricks (kind, shape, text, box, fill, the frame holding it, a frame's layout) and the arrows on them, in the page's coordinates. An arrow's path is the line applied draws for a straight arrow or an elbow with bends (a Layers lane, a route shaped by hand), its points from start to end, with crosses: the ids of the bricks read it passes through (empty when it crosses none); \"auto\" for a computed elbow or a curve, which applied routes itself around the bricks in its way as it draws it. 500 bricks at most per call: page with offset, or read one frame, or a box of the page. On a Database page, `database` gives its tables (with their columns), enums, groups and relations as objects, in edit_database's words.",
+        description: "A whiteboard's bricks (kind, shape, text, box, fill, the frame holding it, a frame's layout) and the arrows on them, in the page's coordinates. An arrow's path is the line applied draws for a straight arrow or an elbow with bends (a Layers lane, a route shaped by hand), its points from start to end, with crosses: the ids of the bricks read it passes through (empty when it crosses none); \"auto\" for a computed elbow or a curve, which applied routes itself around the bricks in its way as it draws it. 500 bricks at most per call: page with offset, or read one frame, or a box of the page. On a Database page, `database` gives its tables (with their columns), enums, views (query, reads, columns with their source \"schema.table.column\"), groups and relations as objects, in edit_database's words; a table, an enum or a view in a schema other than the default (public) carries it, and names are written qualified (billing.invoices).",
         writes: false,
         schema: || {
             json!({
@@ -295,7 +295,7 @@ pub const TOOLS: [Tool; 15] = [
     Tool {
         name: "edit_database",
         title: "Edit a database",
-        description: "Changes to a Database page, in one step, tables and columns named rather than placed: applied sizes and places them. A table is one object with its columns; a column is an object { name, type, pk, not_null, unique, increment, default, check, note }, as { \"name\": \"email\", \"type\": \"text\", \"unique\": true, \"not_null\": true }: a column may be null unless it says not_null or is a key (pk), so set not_null wherever the column needs a value. A table given no columns starts with an id key, an integer with identity. A table may take an icon of the icon library (table by default): user, shopping-cart, box, tag, map-pin, shield, link, credit-card, chart-column, list. relate joins two columns, \"table.column\" each, from the foreign key (many to one by default) to the key it refers to; a foreign key with no type takes its key's. Many to many is allowed but warned: a join table is usual. Example: [{\"op\": \"add_table\", \"name\": \"users\", \"icon\": \"user\"}, {\"op\": \"add_table\", \"name\": \"orders\", \"columns\": [{\"name\": \"id\", \"type\": \"uuid\", \"pk\": true}, {\"name\": \"user_id\", \"not_null\": true}, {\"name\": \"total\", \"type\": \"numeric(10,2)\", \"check\": \"total >= 0\"}]}, {\"op\": \"relate\", \"from\": \"orders.user_id\", \"to\": \"users.id\", \"on_delete\": \"cascade\"}]. read_whiteboard gives the page's tables, enums, groups and relations as objects. The answer gives the ids by name, the columns' ids by \"table.column\", and the page's problems once saved; a problem never refuses an edit.",
+        description: "Changes to a Database page, in one step, tables and columns named rather than placed: applied sizes and places them. A table is one object with its columns; a column is an object { name, type, pk, not_null, unique, increment, default, check, note }, as { \"name\": \"email\", \"type\": \"text\", \"unique\": true, \"not_null\": true }: a column may be null unless it says not_null or is a key (pk), so set not_null wherever the column needs a value. A table given no columns starts with an id key, an integer with identity. A table may take an icon of the icon library (table by default): user, shopping-cart, box, tag, map-pin, shield, link, credit-card, chart-column, list. relate joins two columns, \"table.column\" each, from the foreign key (many to one by default) to the key it refers to; a foreign key with no type takes its key's. Many to many is allowed but warned: a join table is usual. Example: [{\"op\": \"add_table\", \"name\": \"users\", \"icon\": \"user\"}, {\"op\": \"add_table\", \"name\": \"orders\", \"columns\": [{\"name\": \"id\", \"type\": \"uuid\", \"pk\": true}, {\"name\": \"user_id\", \"not_null\": true}, {\"name\": \"total\", \"type\": \"numeric(10,2)\", \"check\": \"total >= 0\"}]}, {\"op\": \"relate\", \"from\": \"orders.user_id\", \"to\": \"users.id\", \"on_delete\": \"cascade\"}]. Schemas: a table, an enum or a view may be in a schema (schema, or a name written billing.invoices); names are unique per schema, and a bare name finds the only object so named, else the public one's. Views: add_view (name, schema?, materialized?, query: its SQL as text, reads: the tables and views it reads, columns: { name, type?, from?: \"table.column\", note? }, a column with from and no type taking its source's), update_view (view, query?, materialized?, note?, read?: names added, unread?: names removed); add_column, update_column (name, type, from, note), rename and remove work on a view and its columns, and a type changed on a table's column reaches the view columns taken from it. rename takes schema to move an object. read_whiteboard gives the page's tables, enums, views, groups and relations as objects. The answer gives the ids by name, the columns' ids by \"table.column\", and the page's problems once saved; a problem never refuses an edit.",
         writes: true,
         schema: || {
             let column = json!({
@@ -310,11 +310,23 @@ pub const TOOLS: [Tool; 15] = [
                     "default": { "type": ["string", "null"], "description": "Its default value as SQL writes it ('placed', now()); none while auto-incremented." },
                     "check": { "type": ["string", "null"], "description": "A check, as total >= 0." },
                     "note": { "type": ["string", "null"] },
+                    "from": { "type": "string", "description": "add_view's columns: \"table.column\" (maybe schema.table.column) the column comes from." },
                 },
                 "required": ["name"],
             });
 
-            json!({
+            // A view's and a schema's fields (docs/specs/database-schemas-views.md), apart: one
+            // json! of them all is past the macro's depth
+            let views = json!({
+                "schema": { "type": ["string", "null"], "description": "add_table, add_enum, add_view: its schema (public when none); rename: the schema it moves to." },
+                "view": { "type": "string", "description": "update_view: the view's name." },
+                "materialized": { "type": "boolean", "description": "add_view, update_view: a materialized view." },
+                "query": { "type": "string", "description": "add_view, update_view: the view's SQL, kept as written." },
+                "reads": { "type": "array", "items": { "type": "string" }, "description": "add_view: the tables and views it reads." },
+                "read": { "type": "array", "items": { "type": "string" }, "description": "update_view: tables and views it reads too." },
+                "unread": { "type": "array", "items": { "type": "string" }, "description": "update_view: reads it drops (the columns taken from them keep their type)." },
+            });
+            let mut schema = json!({
                 "type": "object",
                 "properties": {
                     "page": { "type": "integer" },
@@ -325,13 +337,13 @@ pub const TOOLS: [Tool; 15] = [
                         "items": {
                             "type": "object",
                             "properties": {
-                                "op": { "type": "string", "enum": ["add_table", "add_column", "update_column", "rename", "remove", "relate", "add_enum", "group"] },
+                                "op": { "type": "string", "enum": ["add_table", "add_column", "update_column", "rename", "remove", "relate", "add_enum", "group", "add_view", "update_view"] },
                                 "name": { "type": "string", "description": "add_table, add_enum, group, add_column: its name; update_column: the column's new name; relate: the constraint's name." },
                                 "columns": { "type": "array", "items": column, "description": "add_table: its columns, in order; none gives an id key." },
                                 "icon": { "type": "string", "description": "add_table: its icon, a name of the icon library (user, shopping-cart, box, tag, map-pin, shield, link, credit-card, chart-column, list); table when none." },
                                 "note": { "type": "string", "description": "add_table: the table's note; add_column, update_column: the column's." },
                                 "values": { "type": "array", "items": { "type": ["string", "object"] }, "description": "add_enum: its values, names or { name, note }." },
-                                "table": { "type": "string", "description": "add_column, update_column, rename, remove: the table's (or, for rename and remove, the enum's) name." },
+                                "table": { "type": "string", "description": "add_column, update_column, rename, remove: the table's or view's (or, for rename and remove, the enum's) name, maybe qualified." },
                                 "column": { "type": "string", "description": "update_column, rename, remove: a column's name; none for the table itself." },
                                 "after": { "type": "string", "description": "add_column: the column it follows; at the end when none." },
                                 "type": { "type": "string", "description": "add_column, update_column: the column's type." },
@@ -339,7 +351,7 @@ pub const TOOLS: [Tool; 15] = [
                                 "increment": { "type": ["string", "null"], "enum": ["identity", "serial", null] },
                                 "default": { "type": ["string", "null"] }, "check": { "type": ["string", "null"] },
                                 "to": { "type": "string", "description": "rename: the new name; relate: \"table.column\" referred to." },
-                                "from": { "type": "string", "description": "relate: \"table.column\" of the foreign key." },
+                                "from": { "type": "string", "description": "relate: \"table.column\" of the foreign key; add_column, update_column on a view: \"table.column\" the column comes from." },
                                 "cardinality": { "type": "string", "enum": ["many_to_one", "one_to_one", "one_to_many", "many_to_many"], "default": "many_to_one", "description": "relate: from the foreign key's side to the key's." },
                                 "on_delete": { "type": "string", "enum": ["cascade", "restrict", "set null", "set default", "no action"] },
                                 "on_update": { "type": "string", "enum": ["cascade", "restrict", "set null", "set default", "no action"] },
@@ -353,7 +365,16 @@ pub const TOOLS: [Tool; 15] = [
                 },
                 "required": ["page", "operations"],
                 "additionalProperties": false,
-            })
+            });
+
+            if let (Some(properties), Value::Object(more)) = (
+                schema["properties"]["operations"]["items"]["properties"].as_object_mut(),
+                views,
+            ) {
+                properties.extend(more);
+            }
+
+            schema
         },
     },
     Tool {

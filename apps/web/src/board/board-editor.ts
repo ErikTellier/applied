@@ -35,6 +35,9 @@ import type { LayoutBox } from '@applied/contracts/layout';
 import { Layouts, type LayoutWorld } from './layouts.js';
 import { keyOf, type LiveLayer } from './live-layer.js';
 import { followRelations, type RelationWorld } from '../diagrams/database-relations.js';
+import { followViews } from '../diagrams/database-view-links.js';
+import type { ViewDef } from '../diagrams/database-views.js';
+import { BLOCK_FONTS, viewSize } from '../diagrams/database-layout.js';
 import type { Rect } from './rect.js';
 
 /**
@@ -398,8 +401,16 @@ export class BoardEditor {
     }
 
     const follow = followRelations(all, this.relationWorld);
-    return follow.length > 0 ? [...all, ...follow] : all;
+    const related = follow.length > 0 ? [...all, ...follow] : all;
+    // Views follow what they read (docs/specs/database-schemas-views.md, items 9 and 12)
+    const views = followViews(related, this.relationWorld, this.viewSize);
+    return views.length > 0 ? [...related, ...views] : related;
   }
+
+  /** A view's block size (database-layout.ts's viewSize with the board's font), set by the
+   * engine once the font is known; an estimate until then. */
+  viewSize: (view: ViewDef) => { width: number; height: number } = (view) =>
+    viewSize(view, (text, font) => Array.from(text).length * BLOCK_FONTS[font].size * 0.56);
 
   // The page as followRelations() reads it
   private readonly relationWorld: RelationWorld = {

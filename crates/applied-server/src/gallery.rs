@@ -109,7 +109,8 @@ fn data_model_page(connection: &Connection) -> Result<(), DbError> {
 // right (x and y from the region's corner), 400 apart across for the relations' elbows. Each
 // column is an object (docs/specs/database-editor.md, item 21): its type, its key, `not_null`
 // wherever a value is needed, a check, a default, a note; each table has its icon, and some
-// relations their actions.
+// relations their actions. The payments are in a `billing` schema with their enum, and two views
+// read the tables, one materialized (docs/specs/database-schemas-views.md).
 const DATA_MODEL: &str = r#"{"operations": [
   {"op": "add_table", "name": "customers", "icon": "user", "x": 40, "y": 180,
    "note": "Who orders: one row a person or a company",
@@ -138,7 +139,7 @@ const DATA_MODEL: &str = r#"{"operations": [
      {"name": "street", "type": "text", "not_null": true},
      {"name": "city", "type": "text", "not_null": true},
      {"name": "country", "type": "char(2)", "not_null": true}]},
-  {"op": "add_table", "name": "payments", "icon": "credit-card", "x": 840, "y": 460,
+  {"op": "add_table", "name": "billing.payments", "icon": "credit-card", "x": 840, "y": 460,
    "color": "green",
    "columns": [
      {"name": "id", "type": "uuid", "pk": true},
@@ -167,17 +168,32 @@ const DATA_MODEL: &str = r#"{"operations": [
      {"name": "name", "type": "text", "not_null": true}]},
   {"op": "add_enum", "name": "order_status", "x": 40, "y": 500,
    "values": ["placed", "paid", "shipped", "cancelled"]},
-  {"op": "add_enum", "name": "payment_state", "x": 40, "y": 780,
+  {"op": "add_enum", "name": "billing.payment_state", "x": 40, "y": 780,
    "values": ["pending", "captured", {"name": "refunded", "note": "in part or whole"}]},
   {"op": "group", "name": "Catalogue", "tables": ["products", "categories"], "color": "amber"},
   {"op": "relate", "from": "orders.customer_id", "to": "customers.id", "on_delete": "restrict"},
   {"op": "relate", "from": "order_lines.order_id", "to": "orders.id", "on_delete": "cascade"},
   {"op": "relate", "from": "order_lines.product_id", "to": "products.id"},
-  {"op": "relate", "from": "payments.order_id", "to": "orders.id"},
+  {"op": "relate", "from": "billing.payments.order_id", "to": "orders.id"},
   {"op": "relate", "from": "addresses.customer_id", "to": "customers.id",
    "on_delete": "cascade"},
   {"op": "relate", "from": "shipments.address_id", "to": "addresses.id"},
-  {"op": "relate", "from": "products.category_id", "to": "categories.id"}
+  {"op": "relate", "from": "products.category_id", "to": "categories.id"},
+  {"op": "add_view", "name": "billing.unpaid_orders", "x": 1240, "y": 900,
+   "note": "Orders not paid in full yet",
+   "query": "select o.id, o.placed_at, coalesce(sum(p.amount), 0) as paid\nfrom orders o\nleft join billing.payments p on p.order_id = o.id\nwhere o.status <> 'paid'\ngroup by o.id, o.placed_at",
+   "reads": ["orders", "billing.payments"],
+   "columns": [
+     {"name": "order_id", "from": "orders.id"},
+     {"name": "placed_at", "from": "orders.placed_at"},
+     {"name": "paid", "from": "billing.payments.amount"}]},
+  {"op": "add_view", "name": "sales_by_product", "materialized": true, "x": 1640, "y": 900,
+   "query": "select p.id, p.sku, sum(l.quantity * l.unit_price) as revenue\nfrom order_lines l\njoin products p on p.id = l.product_id\ngroup by p.id, p.sku",
+   "reads": ["order_lines", "products"],
+   "columns": [
+     {"name": "product_id", "from": "products.id"},
+     {"name": "sku", "from": "products.sku"},
+     {"name": "revenue", "type": "numeric(12,2)"}]}
 ]}"#;
 
 // The notebook's own pages (diagrams.rs) in a section of their own, "Notes", after the diagrams:

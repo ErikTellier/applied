@@ -12,11 +12,18 @@
 // journal, as a person's edit is one step of the history, and answers the page's problems so the
 // agent can fix what it broke. Nothing a rule finds is refused: an edit is refused only when it
 // cannot be made (a name that is not there, a name taken).
+//
+// Schemas and views (docs/specs/database-schemas-views.md, item 23): every name is read qualified
+// (`billing.invoices`; a bare name finds the only object so named, else the default schema's), a
+// view is one brick as a table, and each table or view it reads is linked by a read arrow from it.
+// Once the operations are applied, every view's sourced columns take their sources' types and its
+// reads their objects' names, so a type changed on a table reaches the views reading it.
 
 use std::collections::{HashMap, HashSet};
 
 use applied_contracts::arrow::{
-    ArrowFields, HEAD_ONE, HEAD_ONE_OR_MANY, HEAD_ZERO_OR_MANY, HEAD_ZERO_OR_ONE, SIDE_E, SIDE_W,
+    ARROW_THIN, ArrowFields, HEAD_DOT, HEAD_NONE, HEAD_ONE, HEAD_ONE_OR_MANY, HEAD_ZERO_OR_MANY,
+    HEAD_ZERO_OR_ONE, SIDE_E, SIDE_W,
 };
 use applied_contracts::brick::{
     ALIGN_LEFT, ORDER_STEP, SHAPE_FRAME, SHAPE_RECTANGLE, is_icon_name,
@@ -29,12 +36,19 @@ use super::board::{COLOR_NAMES, Placer, Plan, Target, box_of, color_named, run_p
 use super::{Page, Region, ToolError, ToolResult, page_of, refuse, required_integer, text_arg};
 use crate::changes::read_brick;
 use crate::diagram_rules::database::{
-    ROLE_ENUM, ROLE_GROUP, ROLE_RELATION, ROLE_TABLE, enums_of, relations_of, tables_of,
+    ROLE_ENUM, ROLE_GROUP, ROLE_RELATION, ROLE_TABLE, ROLE_VIEW, ROLE_VIEW_READ, enums_of,
+    read_links_of, relations_of, tables_of, views_of,
 };
-use crate::diagram_rules::layout::{enum_size, row_middle, table_size};
+use crate::diagram_rules::layout::{
+    BLOCK_BORDER, BLOCK_HEADER, enum_size, row_middle, table_size, view_size,
+};
 use crate::diagram_rules::model::{
-    ACTIONS, ColumnDef, EnumDef, EnumValue, RelationDef, TableDef, new_table_def, write_enum,
-    write_relation, write_table,
+    ACTIONS, ColumnDef, EnumDef, EnumValue, RelationDef, TableDef, new_table_def, schema_of,
+    write_enum, write_relation, write_table,
+};
+use crate::diagram_rules::views::{
+    MAX_QUERY_LENGTH, NamedObject, ObjectKind, Resolved, ViewColumn, ViewDef, ViewSource,
+    full_name, resolve_name, split_name, write_view, write_view_link,
 };
 use crate::diagram_rules::{Problem, page_contents, problems_of_page};
 
@@ -51,6 +65,17 @@ const GROUP_TITLE_ROOM: f64 = 28.0;
 const TABLE_COLOR: u8 = 2;
 const ENUM_COLOR: u8 = 3;
 const GROUP_COLOR: u8 = 7;
+// A view's colour when none is given (Orange), and its read links' (grey), as the front's
+const VIEW_COLOR: u8 = 5;
+const READ_LINK_COLOR: u8 = 1;
+
+// The gap under which two blocks overlap in x, their links then both on one side (the front's
+// FACING_GAP), and the rounds of views following views a call makes at most
+const FACING_GAP: f64 = 40.0;
+const MAX_FOLLOW_ROUNDS: usize = 8;
+
+// The fields a table's column has and a view's has not
+const TABLE_ONLY: [&str; 6] = ["pk", "not_null", "unique", "increment", "default", "check"];
 
 // The most columns of a table and values of an enum one operation gives
 const MAX_ROWS: usize = 200;
@@ -124,12 +149,13 @@ fn block(
     }
 }
 
-// A table or an enum as the call knows it: its definition, its brick (saved, or added in this
-// call), its box and colour, and whether the call changed it
+// A table, an enum or a view as the call knows it: its definition, its brick (saved, or added in
+// this call), its box and colour, and whether the call changed it
 #[derive(Clone)]
 enum Def {
     Table(TableDef),
     Enum(EnumDef),
+    View(ViewDef),
 }
 
 #[derive(Clone)]
@@ -150,18 +176,88 @@ impl Object {
         match &self.def {
             Def::Table(table) => &table.name,
             Def::Enum(enumeration) => &enumeration.name,
+            Def::View(view) => &view.name,
+        }
+    }
+
+    fn schema(&self) -> Option<&str> {
+        match &self.def {
+            Def::Table(table) => table.schema.as_deref(),
+            Def::Enum(enumeration) => enumeration.schema.as_deref(),
+            Def::View(view) => view.schema.as_deref(),
+        }
+    }
+
+    // Its full name: `schema.name`, or its name in the default schema
+    fn full(&self) -> String {
+        full_name(self.schema(), self.name())
+    }
+
+    fn kind(&self) -> ObjectKind {
+        match &self.def {
+            Def::Table(_) => ObjectKind::Table,
+            Def::Enum(_) => ObjectKind::Enum,
+            Def::View(_) => ObjectKind::View,
+        }
+    }
+
+    // How the answers name what it is
+    fn kind_word(&self) -> &'static str {
+        match &self.def {
+            Def::Table(_) => "a table",
+            Def::Enum(_) => "an enum",
+            Def::View(_) => "a view",
+        }
+    }
+
+    fn set_name(&mut self, schema: Option<String>, name: String) {
+        match &mut self.def {
+            Def::Table(table) => (table.schema, table.name) = (schema, name),
+            Def::Enum(enumeration) => (enumeration.schema, enumeration.name) = (schema, name),
+            Def::View(view) => (view.schema, view.name) = (schema, name),
+        }
+    }
+
+    fn view(&self) -> Option<&ViewDef> {
+        match &self.def {
+            Def::View(view) => Some(view),
+            _ => None,
+        }
+    }
+
+    // A column of a table or a view by its name, case aside: its id and type
+    fn column_named(&self, name: &str) -> Option<(u32, String)> {
+        match &self.def {
+            Def::Table(table) => table
+                .column_named(name)
+                .map(|(_, column)| (column.id, column.kind.clone())),
+            Def::View(view) => view
+                .columns
+                .iter()
+                .find(|column| column.name.eq_ignore_ascii_case(name))
+                .map(|column| (column.id, column.kind.clone())),
+            Def::Enum(_) => None,
+        }
+    }
+
+    // A column of a table or a view by its id: its type
+    fn column_kind(&self, id: u32) -> Option<&str> {
+        match &self.def {
+            Def::Table(table) => table.column(id).map(|(_, column)| column.kind.as_str()),
+            Def::View(view) => view
+                .columns
+                .iter()
+                .find(|column| column.id == id)
+                .map(|column| column.kind.as_str()),
+            Def::Enum(_) => None,
         }
     }
 
     fn table(&self) -> Option<&TableDef> {
         match &self.def {
             Def::Table(table) => Some(table),
-            Def::Enum(_) => None,
+            _ => None,
         }
-    }
-
-    fn is_table(&self) -> bool {
-        matches!(self.def, Def::Table(_))
     }
 
     // Its brick as the plan names it: its id, or its reference once added
@@ -178,6 +274,7 @@ impl Object {
         let (width, height) = match &self.def {
             Def::Table(table) => table_size(table),
             Def::Enum(enumeration) => enum_size(enumeration),
+            Def::View(view) => view_size(view),
         };
         self.bounds.2 = width;
         self.bounds.3 = height;
@@ -200,8 +297,24 @@ struct Link {
     removed: bool,
 }
 
-// A page's tables and enums, its relations between them, and its groups' bricks
-type Saved = (Vec<Object>, Vec<Link>, Vec<(i64, BrickFields)>);
+// A view's read as drawn: its arrow (None for one added), its view and the object read (indexes
+// in the call's list), the read's id, and whether the call removes it
+#[derive(Clone)]
+struct ReadLink {
+    id: Option<i64>,
+    view: usize,
+    read: u32,
+    object: usize,
+    removed: bool,
+}
+
+// A page's tables, enums and views, its relations, its views' reads, and its groups' bricks
+type Saved = (
+    Vec<Object>,
+    Vec<Link>,
+    Vec<ReadLink>,
+    Vec<(i64, BrickFields)>,
+);
 
 // The page's tables, enums and relations as saved
 fn objects_of(connection: &Connection, page: &Page) -> Result<Saved, ToolError> {
@@ -237,6 +350,20 @@ fn objects_of(connection: &Connection, page: &Page) -> Result<Saved, ToolError> 
         }
     }
 
+    for view in views_of(&bricks) {
+        if let Some(brick) = by_id.get(&view.id) {
+            objects.push(Object {
+                def: Def::View(view.def),
+                id: Some(view.id),
+                reference: None,
+                bounds: box_of(brick),
+                color: brick.color,
+                changed: false,
+                removed: false,
+            });
+        }
+    }
+
     let index_of = |brick: Option<i64>| {
         brick.and_then(|brick| objects.iter().position(|object| object.id == Some(brick)))
     };
@@ -261,12 +388,24 @@ fn objects_of(connection: &Connection, page: &Page) -> Result<Saved, ToolError> 
         }
     }
 
+    let reads = read_links_of(&arrows)
+        .into_iter()
+        .filter_map(|link| {
+            Some(ReadLink {
+                id: Some(link.id),
+                view: index_of(link.view)?,
+                read: link.read,
+                object: index_of(link.object)?,
+                removed: false,
+            })
+        })
+        .collect();
     let groups = bricks
         .into_iter()
         .filter(|(_, brick)| brick.role == ROLE_GROUP)
         .collect();
 
-    Ok((objects, links, groups))
+    Ok((objects, links, reads, groups))
 }
 
 // A group being made: its name, colour and tables (indexes in the call's list)
@@ -283,7 +422,9 @@ struct NewGroup {
 ///          y?), `add_column` (table, name, type?, the modifiers, after?), `update_column` (table,
 ///          column, the fields changed), `rename` (table, column?, to), `remove` (table, column?),
 ///          `relate` (from, to: "table.column", cardinality?, on_delete?, on_update?, name?),
-///          `add_enum` (name, values, color?, x?, y?), `group` (name, tables, color?)
+///          `add_enum` (name, values, color?, x?, y?), `group` (name, tables, color?), `add_view`
+///          (name, schema?, materialized?, query?, reads?, columns?, note?, color?, x?, y?) and
+///          `update_view` (view, query?, materialized?, note?, read?, unread?); names qualified
 /// Returns: the ids made by name, the columns' ids by "table.column", the counts, and the page's
 ///          problems once it is saved; the step recorded in the journal
 pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
@@ -297,7 +438,7 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
         return refuse(format!("operations: 1 to {MAX_OPERATIONS} of them"));
     }
 
-    let (mut objects, mut links, _) = objects_of(connection, &page)?;
+    let (mut objects, mut links, mut reads, _) = objects_of(connection, &page)?;
     let mut placer = Placer::new(connection, &region)?;
     let mut groups: Vec<NewGroup> = Vec::new();
 
@@ -309,10 +450,13 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
             &mut placer,
             &mut objects,
             &mut links,
+            &mut reads,
             &mut groups,
         )
         .map_err(at)?;
     }
+
+    follow_views(&mut objects, &reads);
 
     let summary = format!(
         "Changed the database “{}” ({} operation{})",
@@ -320,7 +464,7 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
         operations.len(),
         if operations.len() == 1 { "" } else { "s" }
     );
-    let (plan, columns) = plan_of(connection, &region, &mut objects, &links, &groups)?;
+    let (plan, columns) = plan_of(connection, &region, &mut objects, &links, &reads, &groups)?;
     let answer = run_plan(connection, &page, &region, plan, "edit_database", &summary)?;
     let problems = problems_of_page(connection, page.id)?.unwrap_or_default();
 
@@ -342,6 +486,7 @@ fn apply(
     placer: &mut Placer,
     objects: &mut Vec<Object>,
     links: &mut Vec<Link>,
+    reads: &mut Vec<ReadLink>,
     groups: &mut Vec<NewGroup>,
 ) -> Result<(), ToolError> {
     let op = text_arg(operation, "op")?.unwrap_or_default();
@@ -349,19 +494,9 @@ fn apply(
     match op.as_str() {
         "add_table" | "add_enum" => {
             let enumeration = op == "add_enum";
-            let name = name_arg(operation, "name")?;
-
-            if let Some(taken) = find_any(objects, &name) {
-                return refuse(format!(
-                    "There is already a{} named {}.",
-                    if objects[taken].is_table() {
-                        " table"
-                    } else {
-                        "n enum"
-                    },
-                    objects[taken].name()
-                ));
-            }
+            let (schema, name) = qualified_arg(operation, "name")?;
+            let schema = schema_arg(operation)?.unwrap_or(schema);
+            free_name(objects, schema.as_deref(), &name, None)?;
 
             let color = match text_arg(operation, "color")? {
                 Some(color) => color_named(&color)?,
@@ -375,13 +510,18 @@ fn apply(
 
                 Def::Enum(EnumDef {
                     name,
+                    schema,
                     values: values_arg(operation)?,
                 })
             } else {
                 let mut table = match operation.get("columns") {
-                    None | Some(Value::Null) => new_table_def(&name),
+                    None | Some(Value::Null) => TableDef {
+                        schema: schema.clone(),
+                        ..new_table_def(&name)
+                    },
                     Some(list) => TableDef {
                         name,
+                        schema,
                         icon: None,
                         note: None,
                         next: 1,
@@ -414,10 +554,17 @@ fn apply(
             object.bounds.1 = y;
             objects.push(object);
         }
+        "add_view" => add_view(operation, region, placer, objects, reads)?,
+        "update_view" => update_view(operation, objects, reads)?,
+        "add_column" | "update_column"
+            if objects[rowed_arg(objects, operation)?].view().is_some() =>
+        {
+            view_column_op(&op, operation, objects, reads)?;
+        }
         "add_column" => {
-            let at_table = table_arg(objects, operation, "table")?;
+            let at_table = rowed_arg(objects, operation)?;
             let Def::Table(table) = &mut objects[at_table].def else {
-                unreachable!("table_arg gives a table");
+                unreachable!("a table: views are above");
             };
             let name = name_arg(operation, "name")?;
 
@@ -441,9 +588,9 @@ fn apply(
             objects[at_table].changed = true;
         }
         "update_column" => {
-            let at_table = table_arg(objects, operation, "table")?;
+            let at_table = rowed_arg(objects, operation)?;
             let Def::Table(table) = &mut objects[at_table].def else {
-                unreachable!("table_arg gives a table");
+                unreachable!("a table: views are above");
             };
             let wanted = name_arg(operation, "column")?;
             let (place, column) = table
@@ -468,34 +615,68 @@ fn apply(
         }
         "rename" => {
             let wanted = name_arg(operation, "table")?;
-            let to = name_arg(operation, "to")?;
-            let at_object = find_any(objects, &wanted)
-                .ok_or_else(|| ToolError(format!("There is no table nor enum named {wanted}.")))?;
+            let at_object = find(objects, &wanted, &[], "table, view nor enum")?;
 
             match text_arg(operation, "column")? {
                 None => {
-                    if find_any(objects, &to).is_some_and(|other| other != at_object) {
-                        return refuse(format!("There is already a table or an enum named {to}."));
+                    let mut schema = objects[at_object].schema().map(str::to_owned);
+                    let mut name = objects[at_object].name().to_owned();
+
+                    if operation.get("to").is_none() && operation.get("schema").is_none() {
+                        return refuse("to: the new name, or schema: the new schema");
                     }
 
-                    match &mut objects[at_object].def {
-                        Def::Table(table) => table.name = to,
-                        Def::Enum(enumeration) => enumeration.name = to,
+                    if operation.get("to").is_some() {
+                        let (to_schema, to) = qualified_arg(operation, "to")?;
+                        name = to;
+
+                        // `billing.payments` moves it too; a bare name keeps its schema
+                        if text_arg(operation, "to")?.unwrap_or_default().contains('.') {
+                            schema = to_schema;
+                        }
                     }
+
+                    if let Some(moved) = schema_arg(operation)? {
+                        schema = moved;
+                    }
+
+                    free_name(objects, schema.as_deref(), &name, Some(at_object))?;
+                    objects[at_object].set_name(schema, name);
                 }
                 Some(column) => {
-                    let Def::Table(table) = &mut objects[at_object].def else {
-                        return refuse(format!("{wanted} is an enum: it has no columns."));
-                    };
+                    let to = name_arg(operation, "to")?;
 
-                    if table.column_named(&to).is_some() {
-                        return refuse(format!("{} has a column {to} already.", table.name));
+                    match &mut objects[at_object].def {
+                        Def::Enum(_) => {
+                            return refuse(format!("{wanted} is an enum: it has no columns."));
+                        }
+                        Def::Table(table) => {
+                            if table.column_named(&to).is_some() {
+                                return refuse(format!(
+                                    "{} has a column {to} already.",
+                                    table.name
+                                ));
+                            }
+
+                            let (place, _) = table.column_named(&column).ok_or_else(|| {
+                                ToolError(format!("{} has no column {column}.", table.name))
+                            })?;
+                            table.columns[place].name = to;
+                        }
+                        Def::View(view) => {
+                            let place = view_column_at(view, &column)?;
+
+                            if view
+                                .columns
+                                .iter()
+                                .any(|other| other.name.eq_ignore_ascii_case(&to))
+                            {
+                                return refuse(format!("{} has a column {to} already.", view.name));
+                            }
+
+                            view.columns[place].name = to;
+                        }
                     }
-
-                    let (place, _) = table.column_named(&column).ok_or_else(|| {
-                        ToolError(format!("{} has no column {column}.", table.name))
-                    })?;
-                    table.columns[place].name = to;
                 }
             }
 
@@ -503,12 +684,19 @@ fn apply(
         }
         "remove" => {
             let wanted = name_arg(operation, "table")?;
-            let at_object = find_any(objects, &wanted)
-                .ok_or_else(|| ToolError(format!("There is no table nor enum named {wanted}.")))?;
+            let at_object = find(objects, &wanted, &[], "table, view nor enum")?;
 
             match text_arg(operation, "column")? {
                 None => {
                     objects[at_object].removed = true;
+
+                    // Its read links go with it; the views reading it keep the read, missing
+                    for link in reads
+                        .iter_mut()
+                        .filter(|link| link.view == at_object || link.object == at_object)
+                    {
+                        link.removed = true;
+                    }
 
                     // Its relations go with it: a relation is about two tables' columns
                     for link in links
@@ -519,6 +707,13 @@ fn apply(
                     }
                 }
                 Some(column) => {
+                    if let Def::View(view) = &mut objects[at_object].def {
+                        let place = view_column_at(view, &column)?;
+                        view.columns.remove(place);
+                        objects[at_object].changed = true;
+                        return Ok(());
+                    }
+
                     let Def::Table(table) = &mut objects[at_object].def else {
                         return refuse(format!("{wanted} is an enum: it has no columns."));
                     };
@@ -542,9 +737,8 @@ fn apply(
             let (from_table, from_column) = dotted(operation, "from")?;
             let (to_table, to_column) = dotted(operation, "to")?;
             let end = |table: &str, column: &str| -> Result<(usize, u32), ToolError> {
-                let at_table = find_table(objects, table)
-                    .ok_or_else(|| ToolError(format!("There is no table named {table}.")))?;
-                let def = objects[at_table].table().expect("find_table gives a table");
+                let at_table = find(objects, table, &[ObjectKind::Table], "table")?;
+                let def = objects[at_table].table().expect("find gives a table");
                 let (_, found) = def
                     .column_named(column)
                     .ok_or_else(|| ToolError(format!("{} has no column {column}.", def.name)))?;
@@ -616,8 +810,12 @@ fn apply(
                 .iter()
                 .map(|table| {
                     let table = table.as_str().unwrap_or_default();
-                    find_table(objects, table)
-                        .ok_or_else(|| ToolError(format!("There is no table named {table}.")))
+                    find(
+                        objects,
+                        table,
+                        &[ObjectKind::Table, ObjectKind::View],
+                        "table nor view",
+                    )
                 })
                 .collect::<Result<Vec<_>, _>>()?;
 
@@ -638,7 +836,7 @@ fn apply(
         "" => return refuse("op: missing"),
         other => {
             return refuse(format!(
-                "op: \"{other}\" is not add_table, add_column, update_column, rename, remove, relate, add_enum nor group"
+                "op: \"{other}\" is not add_table, add_column, update_column, rename, remove, relate, add_enum, group, add_view nor update_view"
             ));
         }
     }
@@ -655,6 +853,7 @@ fn plan_of(
     region: &Region,
     objects: &mut [Object],
     links: &[Link],
+    reads: &[ReadLink],
     groups: &[NewGroup],
 ) -> Result<(Plan, Map<String, Value>), ToolError> {
     let mut plan = Plan::default();
@@ -666,21 +865,29 @@ fn plan_of(
         }
 
         object.fit();
+        let full = object.full();
         let (role, text) = match &object.def {
             Def::Table(table) => {
                 for column in &table.columns {
-                    columns.insert(format!("{}.{}", table.name, column.name), json!(column.id));
+                    columns.insert(format!("{full}.{}", column.name), json!(column.id));
                 }
 
                 (ROLE_TABLE, write_table(table))
             }
             Def::Enum(enumeration) => (ROLE_ENUM, write_enum(enumeration)),
+            Def::View(view) => {
+                for column in &view.columns {
+                    columns.insert(format!("{full}.{}", column.name), json!(column.id));
+                }
+
+                (ROLE_VIEW, write_view(view))
+            }
         };
 
         match object.id {
             None => {
                 let brick = block(role, object.bounds, &text, object.color);
-                object.reference = Some(plan.add_brick(Some(object.name()), brick, None)?);
+                object.reference = Some(plan.add_brick(Some(&full), brick, None)?);
             }
             Some(id) => {
                 plan.changes
@@ -783,7 +990,656 @@ fn plan_of(
         }
     }
 
+    // The views' read links: those removed, those added, and those of a block changed placed again
+    for link in reads {
+        let (view, object) = (&objects[link.view], &objects[link.object]);
+
+        if link.removed || view.removed || object.removed {
+            if let Some(id) = link.id
+                && deleted_arrows.insert(id)
+            {
+                plan.changes
+                    .push(json!({ "kind": "arrow", "op": "delete", "id": id }));
+                plan.deleted += 1;
+            }
+
+            continue;
+        }
+
+        let (start, end) = read_ends(view, object);
+
+        match link.id {
+            None => {
+                plan.add_arrow(
+                    connection,
+                    region,
+                    None,
+                    Target::Brick(view.target()),
+                    Target::Brick(object.target()),
+                    &json!({ "route": "elbow", "dashed": true }),
+                )?;
+
+                if let Some(Value::Object(change)) = plan.changes.last_mut()
+                    && let Some(Value::Object(arrow)) = change.get_mut("arrow")
+                {
+                    arrow.insert("start".into(), start);
+                    arrow.insert("end".into(), end);
+                    arrow.insert("width".into(), json!(ARROW_THIN));
+                    arrow.insert("startHead".into(), json!(HEAD_NONE));
+                    arrow.insert("endHead".into(), json!(HEAD_DOT));
+                    arrow.insert("color".into(), json!(READ_LINK_COLOR));
+                    arrow.insert("text".into(), json!(write_view_link(link.read)));
+                    arrow.insert("role".into(), json!(ROLE_VIEW_READ));
+                }
+            }
+            Some(id) if view.changed || object.changed => {
+                plan.changes.push(json!({
+                    "kind": "arrow", "op": "update", "id": id,
+                    "fields": { "start": start, "end": end },
+                }));
+                plan.changed += 1;
+            }
+            _ => {}
+        }
+    }
+
     Ok((plan, columns))
+}
+
+// A read link's two ends: on the view's and the object's facing sides (both on one side when they
+// overlap in x), at their headers' middle, as the front's readLinkEnds
+fn read_ends(view: &Object, object: &Object) -> (Value, Value) {
+    let (vx, _, vw, _) = view.bounds;
+    let (ox, _, ow, _) = object.bounds;
+    let (view_side, object_side) = if vx + vw + FACING_GAP <= ox {
+        (SIDE_E, SIDE_W)
+    } else if ox + ow + FACING_GAP <= vx {
+        (SIDE_W, SIDE_E)
+    } else if (vx - ox).abs() < (vx + vw - ox - ow).abs() {
+        (SIDE_W, SIDE_W)
+    } else {
+        (SIDE_E, SIDE_E)
+    };
+    let end = |object: &Object, side: u8| {
+        let (x, y, width, height) = object.bounds;
+        let at = if height > 0.0 {
+            (BLOCK_BORDER + BLOCK_HEADER / 2.0) / height
+        } else {
+            0.5
+        };
+
+        json!({
+            "brick": object.target(),
+            "side": side,
+            "at": at,
+            "x": if side == SIDE_E { x + width } else { x },
+            "y": y + at * height,
+        })
+    };
+
+    (end(view, view_side), end(object, object_side))
+}
+
+// Every view's sourced columns take their sources' types and its reads their objects' full names
+// (the spec's items 11 and 12), views reading views following in turn, a few rounds at most
+fn follow_views(objects: &mut [Object], reads: &[ReadLink]) {
+    for _ in 0..MAX_FOLLOW_ROUNDS {
+        let mut changed = false;
+
+        for at in 0..objects.len() {
+            let Some(view) = objects[at].view().filter(|_| !objects[at].removed) else {
+                continue;
+            };
+            let object_of = |read: u32| {
+                reads
+                    .iter()
+                    .find(|link| !link.removed && link.view == at && link.read == read)
+                    .map(|link| link.object)
+                    .filter(|object| !objects[*object].removed)
+            };
+            let mut next = view.clone();
+
+            for read in &mut next.reads {
+                if let Some(object) = object_of(read.id) {
+                    read.name = objects[object].full();
+                }
+            }
+
+            for column in &mut next.columns {
+                if let Some(source) = column.source
+                    && let Some(object) = object_of(source.read)
+                    && let Some(kind) = objects[object].column_kind(source.column)
+                    && !kind.is_empty()
+                    && kind != column.kind
+                {
+                    column.kind = kind.to_owned();
+                }
+            }
+
+            if next != *view {
+                objects[at].def = Def::View(next);
+                objects[at].changed = true;
+                changed = true;
+            }
+        }
+
+        if !changed {
+            break;
+        }
+    }
+}
+
+// The objects as names find them, by their index in the call's list (the removed left out)
+fn named(objects: &[Object]) -> Vec<NamedObject> {
+    objects
+        .iter()
+        .enumerate()
+        .filter(|(_, object)| !object.removed)
+        .map(|(index, object)| NamedObject {
+            id: index as i64,
+            kind: object.kind(),
+            name: object.name().to_owned(),
+            schema: object.schema().map(str::to_owned),
+        })
+        .collect()
+}
+
+// The object a name written finds (the spec's item 4), of the kinds given (any when none)
+fn find(
+    objects: &[Object],
+    text: &str,
+    kinds: &[ObjectKind],
+    what: &str,
+) -> Result<usize, ToolError> {
+    match resolve_name(&named(objects), text, kinds) {
+        Resolved::One(index) => Ok(index as usize),
+        Resolved::Ambiguous(names) => {
+            let schemas: Vec<String> = names
+                .iter()
+                .map(|name| {
+                    name.split_once('.')
+                        .map_or("public", |(schema, _)| schema)
+                        .to_owned()
+                })
+                .collect();
+            refuse(format!(
+                "{} is in {}: write {}",
+                text.trim(),
+                schemas.join(" and "),
+                names.join(" or ")
+            ))
+        }
+        Resolved::None => refuse(format!("There is no {what} named {}.", text.trim())),
+    }
+}
+
+// Refuses a schema and name another object has (tables, views and enums share one namespace)
+fn free_name(
+    objects: &[Object],
+    schema: Option<&str>,
+    name: &str,
+    except: Option<usize>,
+) -> Result<(), ToolError> {
+    let wanted = full_name(schema, name).to_lowercase();
+
+    match objects.iter().enumerate().find(|(index, object)| {
+        !object.removed && Some(*index) != except && object.full().to_lowercase() == wanted
+    }) {
+        Some((_, other)) => refuse(format!(
+            "There is already {} named {}.",
+            other.kind_word(),
+            other.full()
+        )),
+        None => Ok(()),
+    }
+}
+
+// The table or view the `table` argument names
+fn rowed_arg(objects: &[Object], args: &Value) -> Result<usize, ToolError> {
+    let wanted = name_arg(args, "table")?;
+
+    find(
+        objects,
+        &wanted,
+        &[ObjectKind::Table, ObjectKind::View],
+        "table nor view",
+    )
+}
+
+// A name written maybe with its schema: the schema (None for the default) and the name, refused
+// when the name holds a dot
+fn qualified_arg(args: &Value, name: &str) -> Result<(Option<String>, String), ToolError> {
+    let text = name_arg(args, name)?;
+    let (schema, bare) = split_name(&text);
+
+    if bare.is_empty() || bare.contains('.') {
+        return refuse(format!(
+            "{name}: a name holds no dot, as invoices or billing.invoices"
+        ));
+    }
+
+    Ok((schema, bare))
+}
+
+// A `schema` argument: None when not given, Some(None) for the default one
+fn schema_arg(args: &Value) -> Result<Option<Option<String>>, ToolError> {
+    match args.get("schema") {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(Value::String(text))
+            if !text.contains('.')
+                && !text.trim().contains(char::is_whitespace)
+                && text.chars().count() <= 100 =>
+        {
+            Ok(Some(schema_of(Some(&Value::String(text.clone())))))
+        }
+        Some(_) => {
+            refuse("schema: one word with no dot, as billing; public or null for the default")
+        }
+    }
+}
+
+// A flag argument: None when not given
+fn flag(args: &Value, name: &str) -> Result<Option<bool>, ToolError> {
+    match args.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(value)) => Ok(Some(*value)),
+        Some(_) => refuse(format!("{name}: true or false")),
+    }
+}
+
+// A list of names argument (none when not given)
+fn names_arg(args: &Value, name: &str) -> Result<Vec<String>, ToolError> {
+    match args.get(name) {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(list)) => list
+            .iter()
+            .map(|item| match item.as_str() {
+                Some(text) => one_word(text, name),
+                None => refuse(format!("{name}: a list of names")),
+            })
+            .collect(),
+        Some(_) => refuse(format!("{name}: a list of names")),
+    }
+}
+
+// A view's query argument: its text as written, 8 000 characters at most
+fn query_arg(args: &Value) -> Result<Option<String>, ToolError> {
+    match args.get("query") {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(String::new())),
+        Some(Value::String(text)) if text.chars().count() <= MAX_QUERY_LENGTH => {
+            Ok(Some(text.clone()))
+        }
+        Some(_) => refuse(format!(
+            "query: the view's SQL as text, {MAX_QUERY_LENGTH} characters at most"
+        )),
+    }
+}
+
+// A column type argument
+fn type_arg(args: &Value) -> Result<Option<String>, ToolError> {
+    match text_arg(args, "type")? {
+        None => Ok(None),
+        Some(kind) if kind.trim().chars().count() > 100 || kind.contains('\n') => {
+            refuse("type: a type, as text, varchar(80) or numeric(10,2)")
+        }
+        Some(kind) => Ok(Some(kind.trim().to_owned())),
+    }
+}
+
+// A view's reads as linked now: each read's id and the object it reads (indexes)
+fn reads_now(reads: &[ReadLink], view: usize) -> Vec<(u32, usize)> {
+    reads
+        .iter()
+        .filter(|link| !link.removed && link.view == view)
+        .map(|link| (link.read, link.object))
+        .collect()
+}
+
+// The reads a view gained in the call (ids from `first` on), linked to their objects
+fn link_new_reads(reads: &mut Vec<ReadLink>, view: usize, now: &[(u32, usize)], first: u32) {
+    for &(read, object) in now.iter().filter(|(read, _)| *read >= first) {
+        reads.push(ReadLink {
+            id: None,
+            view,
+            read,
+            object,
+            removed: false,
+        });
+    }
+}
+
+// A read of the view, added when it is not read yet: its id
+fn read_of(
+    objects: &[Object],
+    view: &mut ViewDef,
+    now: &mut Vec<(u32, usize)>,
+    object: usize,
+) -> u32 {
+    if let Some((read, _)) = now.iter().find(|(_, other)| *other == object) {
+        return *read;
+    }
+
+    let read = view.add_read(&objects[object].full());
+    now.push((read, object));
+    read
+}
+
+// A view column's source written "table.column" (the table maybe qualified): the source, read
+// added when the view does not read it yet, and the source's type
+fn view_source(
+    objects: &[Object],
+    view: &mut ViewDef,
+    now: &mut Vec<(u32, usize)>,
+    text: &str,
+) -> Result<(ViewSource, String), ToolError> {
+    let Some((object_name, column)) = text.trim().rsplit_once('.') else {
+        return refuse("from: \"table.column\", as invoices.total or billing.invoices.total");
+    };
+    let object = find(
+        objects,
+        object_name,
+        &[ObjectKind::Table, ObjectKind::View],
+        "table nor view",
+    )?;
+    let (id, kind) = objects[object].column_named(column).ok_or_else(|| {
+        ToolError(format!(
+            "{} has no column {column}.",
+            objects[object].full()
+        ))
+    })?;
+    let read = read_of(objects, view, now, object);
+
+    Ok((ViewSource { read, column: id }, kind))
+}
+
+// A view's column at its name
+fn view_column_at(view: &ViewDef, name: &str) -> Result<usize, ToolError> {
+    view.columns
+        .iter()
+        .position(|column| column.name.eq_ignore_ascii_case(name))
+        .ok_or_else(|| ToolError(format!("{} has no column {name}.", view.name)))
+}
+
+// A view column's fields from an operation or a column object, over a column: name (or `to` with
+// `column`), type, from and note; a table's other fields refused
+fn view_column_fields(
+    objects: &[Object],
+    view: &mut ViewDef,
+    now: &mut Vec<(u32, usize)>,
+    args: &Value,
+    mut column: ViewColumn,
+) -> Result<ViewColumn, ToolError> {
+    if let Some(field) = TABLE_ONLY.iter().find(|field| args.get(**field).is_some()) {
+        return refuse(format!(
+            "{field}: a view's column has none, only name, type, from and note"
+        ));
+    }
+
+    if args.get("column").is_some()
+        && let Some(to) = text_arg(args, "to")?.or(text_arg(args, "name")?)
+    {
+        column.name = one_word(&to, "to")?;
+    }
+
+    let kind = type_arg(args)?;
+
+    match args.get("from") {
+        None => {}
+        Some(Value::Null) => column.source = None,
+        Some(Value::String(text)) => {
+            let (source, source_kind) = view_source(objects, view, now, text)?;
+            column.source = Some(source);
+            column.kind = source_kind;
+        }
+        Some(_) => return refuse("from: \"table.column\" the column comes from, or null"),
+    }
+
+    if let Some(kind) = kind {
+        column.kind = kind;
+    }
+
+    if args.get("note").is_some() {
+        column.note = optional_text(args, "note")?;
+    }
+
+    Ok(column)
+}
+
+// `add_view`: a view with its reads and columns, linked to what it reads
+fn add_view(
+    operation: &Value,
+    region: &Region,
+    placer: &mut Placer,
+    objects: &mut Vec<Object>,
+    reads: &mut Vec<ReadLink>,
+) -> Result<(), ToolError> {
+    let (schema, name) = qualified_arg(operation, "name")?;
+    let schema = schema_arg(operation)?.unwrap_or(schema);
+    free_name(objects, schema.as_deref(), &name, None)?;
+    let mut view = ViewDef::new(&name);
+    view.schema = schema;
+    view.materialized = flag(operation, "materialized")?.unwrap_or(false);
+    view.note = optional_text(operation, "note")?;
+    view.query = query_arg(operation)?.unwrap_or_default();
+    let mut now = Vec::new();
+
+    for read in names_arg(operation, "reads")? {
+        let object = find(
+            objects,
+            &read,
+            &[ObjectKind::Table, ObjectKind::View],
+            "table nor view",
+        )?;
+        read_of(objects, &mut view, &mut now, object);
+    }
+
+    match operation.get("columns") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(list)) if list.len() <= MAX_ROWS => {
+            for (index, item) in list.iter().enumerate() {
+                let at = |error: ToolError| ToolError(format!("columns[{index}]: {}", error.0));
+                let name = name_arg(item, "name").map_err(at)?;
+
+                if view_column_at(&view, &name).is_ok() {
+                    return Err(at(ToolError(format!("{name} is given twice"))));
+                }
+
+                let blank = ViewColumn {
+                    id: 0,
+                    name,
+                    kind: String::new(),
+                    source: None,
+                    note: None,
+                };
+                let column =
+                    view_column_fields(objects, &mut view, &mut now, item, blank).map_err(at)?;
+                let id = view.add_column(&column.name, &column.kind, column.source);
+
+                if let Some(added) = view.columns.iter_mut().find(|item| item.id == id) {
+                    added.note = column.note;
+                }
+            }
+        }
+        Some(_) => {
+            return refuse(format!(
+                "columns: {MAX_ROWS} at most, each {{ name, type?, from?: \"table.column\", note? }}"
+            ));
+        }
+    }
+
+    let color = match text_arg(operation, "color")? {
+        Some(color) => color_named(&color)?,
+        None => VIEW_COLOR,
+    };
+    let mut object = Object {
+        def: Def::View(view),
+        id: None,
+        reference: None,
+        bounds: (0.0, 0.0, 0.0, 0.0),
+        color,
+        changed: true,
+        removed: false,
+    };
+    object.fit();
+    let (x, y) = match (
+        operation.get("x").and_then(Value::as_f64),
+        operation.get("y").and_then(Value::as_f64),
+    ) {
+        (Some(x), Some(y)) => (region.origin.0 + x, region.origin.1 + y),
+        _ => placer.next(object.bounds.2),
+    };
+    object.bounds.0 = x;
+    object.bounds.1 = y;
+    let at = objects.len();
+    objects.push(object);
+    link_new_reads(reads, at, &now, 0);
+
+    Ok(())
+}
+
+// `update_view`: its query, materialized, note; reads added (`read`) and removed (`unread`)
+fn update_view(
+    operation: &Value,
+    objects: &mut [Object],
+    reads: &mut Vec<ReadLink>,
+) -> Result<(), ToolError> {
+    let at = find(
+        objects,
+        &name_arg(operation, "view")?,
+        &[ObjectKind::View],
+        "view",
+    )?;
+    let mut view = objects[at].view().cloned().expect("find gives a view");
+    let first = view.next;
+    let mut now = reads_now(reads, at);
+
+    if let Some(query) = query_arg(operation)? {
+        view.query = query;
+    }
+
+    if let Some(materialized) = flag(operation, "materialized")? {
+        view.materialized = materialized;
+    }
+
+    if operation.get("note").is_some() {
+        view.note = optional_text(operation, "note")?;
+    }
+
+    for name in names_arg(operation, "unread")? {
+        // A read by its object, or by its last name when its object is gone
+        let object = find(
+            objects,
+            &name,
+            &[ObjectKind::Table, ObjectKind::View],
+            "table nor view",
+        )
+        .ok();
+        let read = now
+            .iter()
+            .find(|(_, other)| Some(*other) == object)
+            .map(|(read, _)| *read)
+            .or_else(|| {
+                view.reads
+                    .iter()
+                    .find(|read| read.name.eq_ignore_ascii_case(&name))
+                    .map(|read| read.id)
+            })
+            .ok_or_else(|| ToolError(format!("{} does not read {name}.", view.name)))?;
+        view.reads.retain(|item| item.id != read);
+
+        for column in &mut view.columns {
+            if column.source.is_some_and(|source| source.read == read) {
+                column.source = None;
+            }
+        }
+
+        for link in reads
+            .iter_mut()
+            .filter(|link| link.view == at && link.read == read)
+        {
+            link.removed = true;
+        }
+
+        now.retain(|(item, _)| *item != read);
+    }
+
+    for name in names_arg(operation, "read")? {
+        let object = find(
+            objects,
+            &name,
+            &[ObjectKind::Table, ObjectKind::View],
+            "table nor view",
+        )?;
+        read_of(objects, &mut view, &mut now, object);
+    }
+
+    link_new_reads(reads, at, &now, first);
+    objects[at].def = Def::View(view);
+    objects[at].changed = true;
+
+    Ok(())
+}
+
+// `add_column` and `update_column` on a view: name, type, from (its source) and note
+fn view_column_op(
+    op: &str,
+    operation: &Value,
+    objects: &mut [Object],
+    reads: &mut Vec<ReadLink>,
+) -> Result<(), ToolError> {
+    let at = rowed_arg(objects, operation)?;
+    let mut view = objects[at].view().cloned().expect("a view");
+    let first = view.next;
+    let mut now = reads_now(reads, at);
+
+    if op == "add_column" {
+        let name = name_arg(operation, "name")?;
+
+        if view_column_at(&view, &name).is_ok() {
+            return refuse(format!("{} has a column {name} already.", view.name));
+        }
+
+        let blank = ViewColumn {
+            id: 0,
+            name,
+            kind: String::new(),
+            source: None,
+            note: None,
+        };
+        let column = view_column_fields(objects, &mut view, &mut now, operation, blank)?;
+        let place = match text_arg(operation, "after")? {
+            Some(after) => view_column_at(&view, &after)? + 1,
+            None => view.columns.len(),
+        };
+        let id = view.next;
+        view.next += 1;
+        view.columns.insert(place, ViewColumn { id, ..column });
+    } else {
+        let place = view_column_at(&view, &name_arg(operation, "column")?)?;
+        let column = view.columns[place].clone();
+        let column = view_column_fields(objects, &mut view, &mut now, operation, column)?;
+
+        if view
+            .columns
+            .iter()
+            .any(|other| other.id != column.id && other.name.eq_ignore_ascii_case(&column.name))
+        {
+            return refuse(format!(
+                "{} has a column {} already.",
+                view.name, column.name
+            ));
+        }
+
+        view.columns[place] = column;
+    }
+
+    link_new_reads(reads, at, &now, first);
+    objects[at].def = Def::View(view);
+    objects[at].changed = true;
+
+    Ok(())
 }
 
 // A relation's two ends: each on its table's side facing the other (both east for a table to
@@ -987,26 +1843,6 @@ fn column_fields(args: &Value, mut column: ColumnDef) -> Result<ColumnDef, ToolE
     Ok(column)
 }
 
-// A table or an enum by its name, case aside
-fn find_any(objects: &[Object], name: &str) -> Option<usize> {
-    objects
-        .iter()
-        .position(|object| !object.removed && object.name().eq_ignore_ascii_case(name))
-}
-
-// A table by its name, case aside
-fn find_table(objects: &[Object], name: &str) -> Option<usize> {
-    find_any(objects, name).filter(|&index| objects[index].is_table())
-}
-
-// The table an argument names
-fn table_arg(objects: &[Object], args: &Value, name: &str) -> Result<usize, ToolError> {
-    let wanted = name_arg(args, name)?;
-
-    find_table(objects, &wanted)
-        .ok_or_else(|| ToolError(format!("There is no table named {wanted}.")))
-}
-
 // A name: one word, as SQL names are
 fn one_word(value: &str, name: &str) -> Result<String, ToolError> {
     let value = value.trim();
@@ -1105,11 +1941,12 @@ fn cardinality_arg(args: &Value) -> Result<(bool, bool), ToolError> {
     }
 }
 
-// A "table.column" argument
+// A "table.column" argument, the table maybe qualified ("billing.payments.order_id"): split at
+// the last dot
 fn dotted(args: &Value, name: &str) -> Result<(String, String), ToolError> {
     let value = text_arg(args, name)?.unwrap_or_default();
 
-    match value.split_once('.') {
+    match value.rsplit_once('.') {
         Some((table, column)) if !table.is_empty() && !column.is_empty() => {
             Ok((table.to_owned(), column.to_owned()))
         }
@@ -1144,11 +1981,12 @@ fn column_view(column: &ColumnDef) -> Value {
 /// database_view
 ///
 /// Args:    connection; page: a Database page
-/// Returns: its tables (with their columns), enums, groups and relations as objects, in the page's
-///          coordinates and edit_database's words, as read_whiteboard gives them
+/// Returns: its tables (with their columns), enums, views, groups and relations as objects, in the
+///          page's coordinates and edit_database's words (names qualified by their schema), as
+///          read_whiteboard gives them
 pub fn database_view(connection: &Connection, page: &Page) -> Result<Value, ToolError> {
     let region = Region::of(page.region);
-    let (objects, links, groups) = objects_of(connection, page)?;
+    let (objects, links, reads, groups) = objects_of(connection, page)?;
     let bricks: HashMap<i64, BrickFields> = objects
         .iter()
         .filter_map(|object| {
@@ -1176,12 +2014,14 @@ pub fn database_view(connection: &Connection, page: &Page) -> Result<Value, Tool
     };
     let mut tables = Vec::new();
     let mut enums = Vec::new();
+    let mut views = Vec::new();
 
     for object in &objects {
         let id = object.id.unwrap_or_default();
         let mut view = match &object.def {
             Def::Table(table) => json!({
                 "id": id,
+                "schema": table.schema,
                 "name": table.name,
                 "icon": table.icon,
                 "note": table.note,
@@ -1191,6 +2031,7 @@ pub fn database_view(connection: &Connection, page: &Page) -> Result<Value, Tool
             }),
             Def::Enum(enumeration) => json!({
                 "id": id,
+                "schema": enumeration.schema,
                 "name": enumeration.name,
                 "color": color_name(object.color),
                 "values": enumeration
@@ -1199,32 +2040,81 @@ pub fn database_view(connection: &Connection, page: &Page) -> Result<Value, Tool
                     .map(|value| json!({ "name": value.name, "note": value.note }))
                     .collect::<Vec<_>>(),
             }),
+            Def::View(def) => {
+                let at = objects
+                    .iter()
+                    .position(|other| std::ptr::eq(other, object))
+                    .unwrap_or_default();
+                let object_of = |read: u32| {
+                    reads
+                        .iter()
+                        .find(|link| link.view == at && link.read == read)
+                        .map(|link| &objects[link.object])
+                };
+                let source = |column: &ViewColumn| {
+                    let source = column.source?;
+                    let read = object_of(source.read)?;
+                    let name = match &read.def {
+                        Def::Table(table) => &table.column(source.column)?.1.name,
+                        Def::View(view) => {
+                            &view
+                                .columns
+                                .iter()
+                                .find(|column| column.id == source.column)?
+                                .name
+                        }
+                        Def::Enum(_) => return None,
+                    };
+                    Some(format!("{}.{name}", read.full()))
+                };
+
+                json!({
+                    "id": id,
+                    "schema": def.schema,
+                    "name": def.name,
+                    "materialized": def.materialized,
+                    "note": def.note,
+                    "color": color_name(object.color),
+                    "query": def.query,
+                    "reads": def.reads.iter().map(|read| json!({
+                        "name": object_of(read.id).map_or(read.name.clone(), Object::full),
+                        "exists": object_of(read.id).is_some(),
+                    })).collect::<Vec<_>>(),
+                    "columns": def.columns.iter().map(|column| json!({
+                        "id": column.id,
+                        "name": column.name,
+                        "type": column.kind,
+                        "from": source(column),
+                        "note": column.note,
+                    })).collect::<Vec<_>>(),
+                })
+            }
         };
 
         if let (Some(view), Value::Object(box_view)) = (view.as_object_mut(), placed(object)) {
             view.extend(box_view);
         }
 
-        if object.is_table() {
-            tables.push(view);
-        } else {
-            enums.push(view);
+        match object.kind() {
+            ObjectKind::Table => tables.push(view),
+            ObjectKind::Enum => enums.push(view),
+            ObjectKind::View => views.push(view),
         }
     }
 
     let groups: Vec<Value> = groups
         .iter()
         .map(|(id, group)| {
-            let held: Vec<&str> = objects
+            let held: Vec<String> = objects
                 .iter()
-                .filter(|object| object.is_table())
+                .filter(|object| object.kind() != ObjectKind::Enum)
                 .filter(|object| {
                     object
                         .id
                         .and_then(|id| bricks.get(&id))
                         .is_some_and(|brick| within(group, brick))
                 })
-                .map(Object::name)
+                .map(Object::full)
                 .collect();
 
             json!({ "id": id, "name": group.text, "color": color_name(group.color), "tables": held })
@@ -1239,7 +2129,7 @@ pub fn database_view(connection: &Connection, page: &Page) -> Result<Value, Tool
                     .table()
                     .and_then(|table| table.column(column))
                     .map_or("?", |(_, column)| column.name.as_str());
-                format!("{}.{name}", object.name())
+                format!("{}.{name}", object.full())
             };
             let from_many = crate::diagram_rules::database::is_many(link.start_head);
             let to_many = crate::diagram_rules::database::is_many(link.end_head);
@@ -1261,5 +2151,11 @@ pub fn database_view(connection: &Connection, page: &Page) -> Result<Value, Tool
         })
         .collect();
 
-    Ok(json!({ "tables": tables, "enums": enums, "groups": groups, "relations": relations }))
+    Ok(json!({
+        "tables": tables,
+        "enums": enums,
+        "views": views,
+        "groups": groups,
+        "relations": relations,
+    }))
 }

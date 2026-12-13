@@ -291,11 +291,11 @@ void main() {
   // (docs/specs/pencil.md, bit 7) is drawn apart (board-strokes.ts): its quad is put out of the
   // clip space, so no fragment is drawn and no branch is added per pixel
   // A Database page's block (docs/specs/database-tables.md: a table, its header, a column, a
-  // group, an enum and its values, roles 1–3 and 5–7, the look's second short) is drawn by its
+  // group, an enum and its values, a view, roles 1–3 and 5–8, the look's second short) is drawn by its
   // role apart (board-blocks.ts), so the same: no fragment
   int role = int(aLook.y * 65535.0 + 0.5);
 
-  if ((lettering & 160) != 0 || (role >= 1 && role <= 7 && role != 4)) {
+  if ((lettering & 160) != 0 || ((role >= 1 && role <= 8) && role != 4)) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   }
 

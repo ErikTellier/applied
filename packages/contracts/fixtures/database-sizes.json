@@ -24,6 +24,12 @@
       "contentWidth": 101.5,
       "width": 280,
       "height": 46
+    },
+    {
+      "text": "{\"v\":1,\"name\":\"customer_payment_attempts\",\"icon\":null,\"note\":null,\"next\":2,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}],\"schema\":\"billing_and_invoicing\"}",
+      "contentWidth": 406.4,
+      "width": 408,
+      "height": 100
     }
   ],
   "enums": [
@@ -42,6 +48,32 @@
     {
       "text": "{\"v\":1,\"name\":\"nothing\",\"values\":[]}",
       "contentWidth": 110.5,
+      "width": 280,
+      "height": 46
+    },
+    {
+      "text": "{\"v\":1,\"name\":\"subscription_status\",\"values\":[{\"name\":\"active\",\"note\":null}],\"schema\":\"billing_and_invoicing\"}",
+      "contentWidth": 341.56,
+      "width": 344,
+      "height": 96
+    }
+  ],
+  "views": [
+    {
+      "text": "{\"v\":1,\"name\":\"unpaid_invoices\",\"materialized\":false,\"note\":null,\"query\":\"\",\"next\":4,\"reads\":[],\"columns\":[{\"id\":2,\"name\":\"id\",\"type\":\"uuid\",\"source\":{\"read\":1,\"column\":1},\"note\":null},{\"id\":3,\"name\":\"days_late\",\"type\":\"integer\",\"source\":null,\"note\":null}],\"schema\":\"reports\"}",
+      "contentWidth": 224.17,
+      "width": 280,
+      "height": 136
+    },
+    {
+      "text": "{\"v\":1,\"name\":\"revenue_by_customer_and_month\",\"materialized\":true,\"note\":null,\"query\":\"\",\"next\":3,\"reads\":[],\"columns\":[{\"id\":1,\"name\":\"customer_lifetime_value_in_cents\",\"type\":\"numeric(14,2)\",\"source\":null,\"note\":null},{\"id\":2,\"name\":\"m\",\"type\":\"date\",\"source\":null,\"note\":null}],\"schema\":\"analytics\"}",
+      "contentWidth": 365.7,
+      "width": 368,
+      "height": 136
+    },
+    {
+      "text": "{\"v\":1,\"name\":\"v\",\"materialized\":false,\"note\":null,\"query\":\"\",\"next\":1,\"reads\":[],\"columns\":[]}",
+      "contentWidth": 66.39,
       "width": 280,
       "height": 46
     }

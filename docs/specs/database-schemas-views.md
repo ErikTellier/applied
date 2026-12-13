@@ -2,7 +2,7 @@
 
 ## Status
 
-Draft, 2026-12-13, waiting for the user's approval. Part of lot 1 (modelling) of the Database
+Approved, 2026-12-13, with the proposed answers to the open questions. Part of lot 1 (modelling) of the Database
 pages' follow-ups, written beside the specs on indexes and table checks, composite foreign keys,
 and sequences, triggers and functions, each its own session.
 
@@ -88,10 +88,11 @@ SQL is parsed beyond matching the names the query mentions (item 17).
    ungrouped table without a schema. They are kept apart, with one bridge: a group's panel and tab
    have **Move its tables to a schema…** (one change), and a group's panel shows the schemas of
    its tables.
+
 4. **Qualified references.** Wherever a name is written for a reader (the panel's pickers and
    relation ends, the Problems, `read_whiteboard`, `edit_database`'s answer) it is written
    `schema.name` when the schema is not the default, `name` otherwise; a column `schema.table.
-   column` or `table.column`. Read back (in `edit_database`, Point to…, the type combobox), a
+column` or `table.column`. Read back (in `edit_database`, Point to…, the type combobox), a
    name without schema means the only object of that name if there is one, else the default
    schema's; a name matching several objects is refused, listing them ("invoices is in billing
    and archive: write billing.invoices or archive.invoices").
@@ -241,7 +242,7 @@ SQL is parsed beyond matching the names the query mentions (item 17).
       `ids` and `columns` are by qualified names.
 24. **`read_whiteboard`** on a Database page: tables and enums carry `schema` (null for the
     default); `database.views` lists `{ id, schema, name, materialized, note, query, reads:
-    [{ name, exists }], columns: [{ id, name, type, from: "schema.table.column" | null, note }] }`;
+[{ name, exists }], columns: [{ id, name, type, from: "schema.table.column" | null, note }] }`;
     relations' ends are written qualified (item 4). The MCP tool descriptions (`mcp.rs`) say so.
 
 ## Technical requirements and design
@@ -251,10 +252,11 @@ SQL is parsed beyond matching the names the query mentions (item 17).
 - **Definitions**, canonical as today (keys in a fixed order, no spaces, nulls written), `v`
   stays 1: a key missing in an older text reads as its default, so every table and enum made
   before reads unchanged, and is written with `schema` from its next edit.
-  - table: `{"v":1,"schema":null,"name":…,"icon":…,…}` (`schema` after `v`, null for the
+  - table: `{"v":1,"name":…,"icon":…,"note":…,"next":…,"columns":[…],"schema":null}`
+    (`schema` after `columns`, where the lot's sessions add the tables' new keys; null for the
     default);
-  - enum: `{"v":1,"schema":null,"name":…,"values":[…]}`;
-  - view: `{"v":1,"schema":null,"name":…,"materialized":false,"note":null,"query":"",
+  - enum: `{"v":1,"name":…,"values":[…],"schema":null}`;
+  - view: `{"v":1,"name":…,"schema":null,"materialized":false,"note":null,"query":"",
 "next":<next id>,"reads":[{"id":1,"name":"billing.invoices"}],"columns":[{"id":2,"name":…,
 "type":…,"source":{"read":1,"column":3},"note":null},…]}`; reads and columns take their ids from
     one counter `next`, never reused; `source` null for none; `name` in a read is its object's
@@ -263,7 +265,7 @@ SQL is parsed beyond matching the names the query mentions (item 17).
   - Reading is lenient as today: an invalid schema reads as null, a read with no id or a source
     to an unknown read is kept and marked by the rules.
 - **Roles**: `view` 8 (a brick, `SHAPE_RECTANGLE`, hand-sized, no layout, as a table), `view
-  read` 9 (an arrow). Written in `database-interaction.ts`, `diagrams/database.ts` and
+read` 9 (an arrow). Written in `database-interaction.ts`, `diagrams/database.ts` and
   `diagram_rules/database.rs`. The sessions of lot 1 share the numbers: this spec takes 8 and 9
   (noted in the sessions' shared notes).
 - **The model** (`database-model.ts`, Rust `model.rs`): `ViewDef`, `ViewColumn`, `ViewRead`,
@@ -305,7 +307,7 @@ SQL is parsed beyond matching the names the query mentions (item 17).
 ### Server
 
 - `model.rs`, `layout.rs` mirror the front; `database.rs` gets the rules of item 21; `agents/
-  database.rs` the operations of item 23 and the type following of item 12; `agents/board.rs` the
+database.rs` the operations of item 23 and the type following of item 12; `agents/board.rs` the
   output of item 24; `mcp.rs` the tools' descriptions. The gallery's Data model gains a `billing`
   schema and two views (one materialized), made with `edit_database`, with no problem.
 - No migration: definitions already hold 20 000 characters (`20270107000000_definition_texts.sql`).
@@ -357,15 +359,18 @@ the drawing → the interaction → the panel and ribbon → e2e and bench.
 
 ## Open questions
 
-1. **Schemas shown as a header prefix, not tied to groups** (item 3): is the bridge (Move its
-   tables to a schema…) enough, or should a group be able to be marked "the schema's group" and
-   keep its tables in it?
-2. **A view's columns sourced by id, their type following** (items 7, 12): agreed, or keep
-   columns typed by hand only, with "Add columns from…" copying once and no link kept?
-3. **Reads drawn as stored arrows** (role 9), rather than links computed from the query's names:
-   a read is the user's choice and the query's words only warn (item 17). Agreed?
-4. **The View tool's key is W** (T, R, E, G and X are taken on a Database page). Another letter?
-5. **Tables, views and enums share one namespace per schema** (item 2), as in PostgreSQL. Agreed?
+Answered by the user on 2026-12-13 (the proposed answers):
+
+1. Schemas are shown as a header prefix and are **not tied to groups**; the bridge "Move its
+   tables to a schema…" is enough.
+2. **A view's columns keep a link to their source** (by read and column id), their type following
+   it.
+3. **Reads are stored arrows** (role 9) set by the user; the query's words only warn.
+4. The View tool's key is **W**.
+5. Tables, views and enums share **one set of names per schema**.
+
+Roles shared by the lot's sessions: view 8 and view read 9 (here), sequence 10 and function 11
+(the routines' spec). New keys of a table's definition go after `columns`.
 
 ## Validation
 
@@ -379,3 +384,43 @@ the drawing → the interaction → the panel and ribbon → e2e and bench.
 - Look at the gallery's Data model in the app (memory: the real app, no `?stats`, idle,
   console), its schemas and views.
 - `pnpm bench -- -g database`, then the whole bench; `pnpm bench:baseline` if accepted.
+
+## As built
+
+Built on 2026-12-13 in one session, as specified, with these differences:
+
+- **`schema` is written only when set, as the definition's last key** (after `columns` or
+  `values`), not as a null key: a table or an enum in the default schema keeps the text it had
+  before schemas, so no saved definition changes. The schema key is read leniently: `public` in
+  any case, an empty one or a dotted one read as none.
+- **A view's header band is filled in its colour**, as a table's, not a light tint: the header's
+  icons are drawn white only. The view is told apart by its outline, 1.5 and dashed in its colour
+  (solid and 2 wide for a materialized view), and by its icon (`eye`, `layers`). Its default colour
+  is Orange.
+- **Read links are grey (colour 1), thin and dashed**, with a dot at the object read, by the
+  arrow's own fields; they do not darken while the view or its object is hovered or selected.
+- **The schema pickers are a text field with the schemas listed** (a datalist): a new schema is
+  typed there; the ribbon's Schema ▾ has the schemas in use and New schema…, which opens that
+  field.
+- **The selection kinds**: a view selected is `view`, a read link `read`; a view's columns use the
+  table's `columns` kind (the panel and the ribbon tell a view's by its key), not a kind of their
+  own.
+- **A view's ribbon tab is named "SQL view"** ("Materialized view" for one), not "View": the
+  ribbon already has a fixed View tab. The side panel's tab keeps "View".
+- **Read links found by any of a brick's keys**: a link drawn in the page holds the live keys of
+  its view and its object, while a batch names them by their saved ids, so views follow what they
+  read through every key of a brick (`followViews`).
+- **The Problems' fixes Add to Reads and Remove from Reads** are not built: the two warnings are
+  there, fixed by hand in the Reads list. A source column gone is worded "<view>.<column>'s source
+  in <read> does not exist" (the column gone has no name left to give), and a link not starting
+  on a view "A read link starts on no view".
+- **Hovering a sourced column does not band its source's row** (item 10): not built.
+- **`edit_database`**: a column's `from` on `add_view`, `add_column` and `update_column` adds the
+  table read when the view does not read it yet. `group` takes views as well as tables. A bare
+  name found in several schemas is refused as "invoices is in archive and billing: write
+  archive.invoices or billing.invoices". `rename` takes `schema` alone to move an object.
+- **The front's unit-tested fake page** (`fake-database.ts`) holds no views; the view panel is
+  tested end to end.
+- **The gallery's Data model** has its payments and their enum in `billing`, and two views:
+  `billing.unpaid_orders` and the materialized `sales_by_product`, below the tables, with no
+  problem.
