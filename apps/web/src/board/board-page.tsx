@@ -365,7 +365,9 @@ function Shell({
   // The notebook's lists hidden to give the page the window (docs/specs/notebook.md, item 6)
   const [listsHidden, setListsHidden] = useState(false);
   // Insert's Image's file picker (docs/specs/ribbon-tools.md)
-  const imagePicker = useRef<HTMLInputElement>(null);
+  // Its element is kept in state, not a ref: Ctrl+K's commands, made during the render, open it
+  // once run, and React's rules forbid a ref anywhere a render's function may reach
+  const [imagePicker, setImagePicker] = useState<HTMLInputElement | null>(null);
   // What the desktop app offers of the project (docs/specs/notebook.md, step 4)
   const [project, setProject] = useState<ProjectInfo | undefined>(undefined);
   // What agents may do, and File › Agents' panel open (docs/specs/mcp.md)
@@ -605,7 +607,8 @@ function Shell({
 
       if (event.ctrlKey && !event.altKey && !event.shiftKey && (key === 'k' || key === 'f')) {
         // The note's editor keeps its Ctrl+K, its link (docs/specs/whiteboard-shell.md, item 8)
-        if (key === 'k' && (event.target as HTMLElement | null)?.closest('.cm-editor')) {
+        // The target may be no element (the window, the document): only an element is in an editor
+        if (key === 'k' && event.target instanceof Element && event.target.closest('.cm-editor')) {
           return;
         }
 
@@ -880,7 +883,7 @@ function Shell({
 
         break;
       case 'image':
-        imagePicker.current?.click();
+        imagePicker?.click();
         return;
       case 'recent':
         if (button?.path !== undefined) {
@@ -1047,7 +1050,7 @@ function Shell({
     <main className={hidden ? 'board-page board-page-bare' : 'board-page'}>
       {/* Insert's Image: the file picker it opens, its pictures placed at the view's centre */}
       <input
-        ref={imagePicker}
+        ref={setImagePicker}
         type="file"
         accept="image/*"
         multiple
