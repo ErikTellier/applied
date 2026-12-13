@@ -30,13 +30,20 @@ import {
   titleGrowth,
   TITLE_MAX_GROWTH,
   TITLE_MIN_PX,
+  blockMeasure,
+  blockPart,
   COLUMN_TYPE_TONE,
-  layoutColumn,
-  ROLE_COLUMN,
   rowStart,
 } from '../../src/board/text-layout.js';
+import { BLOCK_HEADER, rowTop, ROW_HEIGHT } from '../../src/diagrams/database-layout.js';
+import {
+  blankColumn,
+  newTableDef,
+  writeTable,
+  type ColumnDef,
+} from '../../src/diagrams/database-model.js';
 import { FACE_BOLD } from '../../src/board/text-faces.js';
-import { TONE_INK, TONE_MUTED, TONE_WHITE } from '../../src/board/table-blocks.js';
+import { BLOCK_TABLE, TONE_INK, TONE_MUTED, TONE_WHITE } from '../../src/board/table-blocks.js';
 
 // A monospaced font: every character half the font size wide
 const measure = (text: string): number => Array.from(text).length * 0.5;
@@ -356,65 +363,80 @@ describe('fitFreeText (docs/specs/free-text.md)', () => {
   });
 });
 
-// A Database page's column (docs/specs/database-tables.md, item 4)
-describe('layoutColumn', () => {
-  it('places the name after the badge, the flags before the type, the type at the right', () => {
-    const layout = layoutText(
-      'email text unique not null',
-      0,
-      280,
-      34,
-      measure,
-      0,
-      0,
-      false,
-      ROLE_COLUMN,
+// A Database page's table, drawn from its definition (docs/specs/database-editor.md)
+describe('a table block', () => {
+  const column = (id: number, name: string, type: string, more: Partial<ColumnDef> = {}) => ({
+    ...blankColumn(id, name, type),
+    ...more,
+  });
+  const table = (columns: ColumnDef[]): string =>
+    writeTable({ ...newTableDef('orders', 'generic'), columns, next: columns.length + 1 });
+  const layoutTable = (text: string) =>
+    layoutText(text, 1, 280, 200, measure, SHAPE_FRAME, 0, false, BLOCK_TABLE);
+
+  it("lays out its header's name, then each row's name, flags, type and badge letter", () => {
+    const layout = layoutTable(
+      table([column(1, 'email', 'text', { unique: true, notNull: true })]),
     );
 
     expect(layout.columns).toBe(true);
-    expect(layout.rows?.map((row) => [row.text, row.tone])).toEqual([
-      ['email', TONE_INK],
-      ['NN', TONE_WHITE],
-      ['text', COLUMN_TYPE_TONE],
-      ['U', TONE_WHITE],
+    expect(layout.rows?.map((row) => [row.text, row.tone, row.head === true])).toEqual([
+      ['orders', TONE_WHITE, true],
+      ['email', TONE_INK, false],
+      ['NN', TONE_WHITE, false],
+      ['text', COLUMN_TYPE_TONE, false],
+      ['U', TONE_WHITE, false],
     ]);
-    const [name, flag, type] = layout.rows ?? [];
-    // The name 10 past the badge's column; the type ending 10 from the right
-    expect(name && rowStart(name, 0, layout)).toBeCloseTo(-140 + 42);
-    expect(type && rowStart(type, 0, layout) + type.width).toBeCloseTo(140 - 10);
+    const [head, name, flag, type] = layout.rows ?? [];
+    expect(head?.face).toBe(FACE_BOLD);
+    // The header's name in its band; the row's texts in its row, by rowTop
+    expect((head?.top ?? 0) + (head?.height ?? 0) / 2).toBeCloseTo(1 + BLOCK_HEADER / 2);
+    expect((name?.top ?? 0) + (name?.height ?? 0) / 2).toBeCloseTo(rowTop(0) + ROW_HEIGHT / 2);
+    // The name 10 past the badge's column, from the row's left edge 9 in; the type ending 10
+    // from the row's right
+    expect(name && rowStart(name, 0, layout)).toBeCloseTo(-140 + 9 + 42);
+    expect(type && rowStart(type, 0, layout) + type.width).toBeCloseTo(140 - 9 - 10);
     expect(flag && type && rowStart(flag, 0, layout) < rowStart(type, 0, layout)).toBe(true);
+    // The block as high as the brick, so its rows are placed from its top
+    expect(layout.blockHeight).toBe(200);
+    expect(layout.offsetY).toBe(0);
   });
 
-  it('leaves the note out, greys a timestamp, cuts a long name before the type', () => {
-    const key = layoutColumn('id uuid pk -- the key', 0, 280, 34, measure);
-    expect(key.lines).toEqual(['id', 'uuid']);
-
-    const stamp = layoutColumn('created_at timestamp', 0, 280, 34, measure);
-    expect(stamp.rows?.[0]?.tone).toBe(TONE_MUTED);
-
-    const long = layoutColumn(`${'n'.repeat(80)} varchar(255)`, 0, 280, 34, measure);
-    const [name, type] = long.rows ?? [];
-    expect(name?.text.endsWith('…')).toBe(true);
-    expect((name?.x ?? 0) + (name?.width ?? 0)).toBeLessThanOrEqual(type?.x ?? 0);
+  it('greys a timestamp, cuts a long name before the type, draws an enum type in its colour', () => {
+    const layout = layoutTable(
+      table([
+        column(1, 'n'.repeat(80), 'varchar(255)'),
+        column(2, 'state', 'order_state'),
+        column(3, 'created_at', 'timestamp'),
+      ]),
+    );
+    const [, long, longType, , stateType, stamp] = layout.rows ?? [];
+    expect(long?.text.endsWith('…')).toBe(true);
+    expect((long?.x ?? 0) + (long?.width ?? 0)).toBeLessThanOrEqual(longType?.x ?? 0);
+    expect(stateType?.tone).toBeUndefined();
+    expect(stamp?.tone).toBe(TONE_MUTED);
   });
 
-  it("draws an enum's type in the row's own colour", () => {
-    const layout = layoutColumn('state order_state', 0, 280, 34, measure);
-    expect(layout.rows?.[1]?.tone).toBeUndefined();
+  it('splits into its header and its rows, each where it was', () => {
+    const layout = layoutTable(table([column(1, 'id', 'uuid', { pk: true })]));
+    const head = blockPart(layout, true);
+    const rows = blockPart(layout, false);
+    expect(head.lines).toEqual(['orders']);
+    expect(rows.lines).toEqual(['id', 'uuid']);
+    expect(rows.blockHeight).toBe(layout.blockHeight);
+    expect(rows.rows?.[0]?.top).toBe(layout.rows?.[1]?.top);
   });
 
-  it('lays out any other text as before', () => {
+  it('draws no text for a text that is not a definition, nor for a frame title', () => {
+    expect(layoutTable('orders').lines).toEqual([]);
     expect(layoutText('email text', 0, 240, 30, measure).columns).toBeUndefined();
   });
-});
 
-describe("a table's header", () => {
-  it('is its name, bold, with or without its markers', () => {
-    for (const text of ['**orders**', 'orders']) {
-      const layout = layoutText(text, 1, 240, 34, measure, 0, 1, true, 2);
-      expect(layout.rows?.map((row) => [row.text, row.face, row.tone])).toEqual([
-        ['orders', FACE_BOLD, TONE_WHITE],
-      ]);
-    }
+  it("measures a block's texts in their fonts", () => {
+    const block = blockMeasure(measure);
+    expect(block).toBe(blockMeasure(measure));
+    expect(block('abcd', 'name')).toBeCloseTo(2 * 13);
+    expect(block('abcd', 'header')).toBeCloseTo(2 * 14);
+    expect(block('AI', 'flag')).toBeCloseTo(10.5);
   });
 });

@@ -187,7 +187,10 @@ function writeRows(
   title: TitleAnchor | undefined,
 ): number {
   const last = rows[rows.length - 1];
-  const top = centreY + layout.offsetY - (last ? last.top + last.height : 0) / 2;
+  // The block's height: the layout's (a Database block's is its brick's, its rows placed from its
+  // top, so a part of it drawn alone keeps its places), or its last row's bottom
+  const block = layout.blockHeight ?? (last ? last.top + last.height : 0);
+  const top = centreY + layout.offsetY - block / 2;
   const anchorX = title ? title.x : centreX;
   const anchorY = title ? title.y : centreY;
   const turn = title ? titleTurn(title) : angle;
