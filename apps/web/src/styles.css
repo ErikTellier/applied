@@ -868,12 +868,12 @@ button.notebook-fold:hover {
   color: var(--color-danger);
 }
 
-/* The zoom menu, at the window's bottom right (docs/specs/zoom-menu.md): the pill showing the
-   percent, the menu above it */
+/* The zoom menu, at the board's top right (docs/specs/whiteboard-shell.md, item 7): a quiet
+   percent, the menu under it */
 .zoom-menu {
   position: absolute;
-  right: var(--float-side);
-  bottom: var(--float-bottom);
+  top: 10px;
+  right: 14px;
 }
 
 .zoom-percent {
@@ -881,13 +881,12 @@ button.notebook-fold:hover {
   gap: 6px;
   align-items: center;
   box-sizing: border-box;
-  height: 44px;
-  padding: 0 12px 0 14px;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-xl);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-card);
-  font-size: var(--text-sm);
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 12px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
@@ -896,10 +895,14 @@ button.notebook-fold:hover {
   background: var(--color-segment);
 }
 
+.zoom-percent:hover {
+  background: #f1f3f5;
+}
+
 .zoom-menu-card {
   position: absolute;
   right: 0;
-  bottom: calc(100% + 8px);
+  top: calc(100% + 6px);
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -4302,4 +4305,36 @@ button.notebook-fold:hover {
   gap: 8px;
   align-items: center;
   cursor: pointer;
+}
+
+/* The shell (docs/specs/whiteboard-shell.md, item 1): the tree on the left, then a column of the
+   top bar over a row of the board and the inspector */
+.shell-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.shell-row {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Another kind of page than a whiteboard, for now (item 10) */
+.shell-later {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  margin: 0;
+  padding: 8px 14px;
+  transform: translateX(-50%);
+  border: 1px solid #e3e5e8;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 4px 16px rgb(29 33 40 / 12%);
+  font-size: 13px;
+  color: #5b6270;
 }

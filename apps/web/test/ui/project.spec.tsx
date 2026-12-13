@@ -4,127 +4,13 @@
 // its buttons disabled outside the app; the search, its results as the user types, picked by a
 // click or by the arrows and Enter, the words matched marked whatever their accents, a brick by
 // the line holding them; Ctrl+F going to the box.
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { Found } from '../../src/api/project.js';
-import { CommandItems } from '../../src/ui/ribbon/ribbon.js';
 import { SEARCH_WAIT_MS, SearchBox } from '../../src/ui/search-box.js';
-import { TitleBar } from '../../src/ui/title-bar.js';
 
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
-});
-
-const RECENT = [
-  { path: 'C:\\Projects\\Bike frame.applied', name: 'Bike frame', open: true },
-  { path: 'C:\\Projects\\Garden.applied', name: 'Garden' },
-];
-
-describe('TitleBar, the project menu', () => {
-  it('hands each command to the desktop app, a recent project with its file', () => {
-    const onCommand = vi.fn();
-    render(
-      <TitleBar
-        project="Bike frame"
-        save="saved"
-        ready
-        desktop={{ desktop: true, recent: RECENT }}
-        onCommand={onCommand}
-      />,
-    );
-
-    const open = (): HTMLElement => {
-      fireEvent.click(screen.getByRole('button', { name: 'Project menu' }));
-      return screen.getByRole('menu', { name: 'Project' });
-    };
-    fireEvent.click(within(open()).getByRole('menuitem', { name: 'New project…' }));
-    fireEvent.click(within(open()).getByRole('menuitem', { name: 'Open…' }));
-    fireEvent.click(within(open()).getByRole('menuitem', { name: 'Save a copy…' }));
-    fireEvent.click(within(open()).getByRole('menuitem', { name: 'Garden' }));
-
-    expect(onCommand.mock.calls).toEqual([
-      ['new', undefined],
-      ['open', undefined],
-      ['copy', undefined],
-      ['recent', 'C:\\Projects\\Garden.applied'],
-    ]);
-    expect(screen.queryByRole('menu', { name: 'Project' })).toBeNull();
-  });
-
-  it('marks the project open, and takes another off the list by its ×, the menu still open', () => {
-    const onCommand = vi.fn();
-    render(
-      <TitleBar
-        project="Bike frame"
-        save="saved"
-        ready
-        desktop={{ desktop: true, recent: RECENT }}
-        onCommand={onCommand}
-      />,
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Project menu' }));
-    const menu = screen.getByRole('menu', { name: 'Project' });
-
-    const open = within(menu).getByRole('menuitem', { name: /Bike frame/ });
-    expect(open.getAttribute('aria-current')).toBe('true');
-    fireEvent.click(open);
-    fireEvent.click(within(menu).getByRole('button', { name: 'Remove Garden from the list' }));
-
-    expect(onCommand.mock.calls).toEqual([['forget', 'C:\\Projects\\Garden.applied']]);
-    expect(screen.getByRole('menu', { name: 'Project' })).toBeTruthy();
-  });
-
-  it('has no project menu outside the desktop app', () => {
-    render(
-      <TitleBar
-        project="Bike frame"
-        save="saved"
-        ready
-        desktop={{ desktop: false, recent: [] }}
-        onCommand={vi.fn()}
-      />,
-    );
-
-    expect(screen.queryByRole('button', { name: 'Project menu' })).toBeNull();
-  });
-});
-
-describe('the File tab', () => {
-  const draw = (desktop: boolean, onAction = vi.fn()) => {
-    render(
-      <CommandItems
-        tab="File"
-        library={false}
-        hasSelection={false}
-        desktop={desktop}
-        onAction={onAction}
-      />,
-    );
-    return onAction;
-  };
-
-  it('runs New, Open and Save a copy in the desktop app', () => {
-    const onAction = draw(true);
-
-    fireEvent.click(screen.getByRole('button', { name: 'New project' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Open project' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save a copy' }));
-    expect(onAction.mock.calls.map(([action]) => action as string)).toEqual([
-      'newProject',
-      'openProject',
-      'saveCopy',
-    ]);
-  });
-
-  it('shows them disabled in a browser, saying where they run', () => {
-    const onAction = draw(false);
-    const button = screen.getByRole('button', { name: 'Open project' });
-
-    expect(button.getAttribute('aria-disabled')).toBe('true');
-    expect(button.getAttribute('title')).toBe('Open project: in the desktop app');
-    fireEvent.click(button);
-    expect(onAction).not.toHaveBeenCalled();
-  });
 });
 
 describe('SearchBox', () => {

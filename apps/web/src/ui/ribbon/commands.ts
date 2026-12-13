@@ -58,7 +58,6 @@ import {
   NoteIcon,
   OpenProjectIcon,
   PencilIcon,
-  EraserIcon,
   RectangleIcon,
   RedoIcon,
   SaveCopyIcon,
@@ -326,7 +325,7 @@ export const WIDTH_NAMES = ['Fine', 'Medium', 'Bold'] as const;
  * The tool's button follows them, drawn by the ribbon (its icon is the tool in use).
  */
 export const FIXED: readonly RibbonCommand[] = [
-  fixed('Pages', 'toggleLists', 'Lists (Ctrl+Shift+H)', ListsIcon),
+  fixed('Pages', 'toggleLists', 'Hide the tree (Ctrl+Shift+\\)', ListsIcon),
   fixed('Go', 'back', 'Back (Alt+Left)', BackIcon),
   fixed('Go', 'forward', 'Forward (Alt+Right)', ForwardIcon),
   fixed('History', 'undo', 'Undo (Ctrl+Z)', UndoIcon),
@@ -375,7 +374,6 @@ export const TOOLS: readonly RibbonCommand[] = [
   tool('Links', 'frame', 'Frame (F)', FrameIcon, WHITEBOARD),
   tool('Draw', 'pencil', 'Pencil (P)', PencilIcon, EVERY),
   // Not on a Database page: its E is the Enum's, and Home has none (item 18)
-  tool('Draw', 'eraser', 'Eraser (E)', EraserIcon, ['whiteboard', 'note']),
 ];
 
 // A line kind's button of a note's Home

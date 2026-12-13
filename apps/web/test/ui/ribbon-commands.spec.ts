@@ -48,7 +48,6 @@ describe('the ribbon commands', () => {
       'line',
       'frame',
       'pencil',
-      'eraser',
     ]);
     expect(TOOLS.every((command) => command.tab === 'Home')).toBe(true);
   });
@@ -136,7 +135,7 @@ describe('the ribbon commands', () => {
         .flat()
         .filter((command) => command.tool !== undefined)
         .map((command) => command.tool),
-    ).toEqual(['select', 'pencil', 'eraser']);
+    ).toEqual(['select', 'pencil']);
     expect(
       commandsOf('Home', 'note')
         .flat()

@@ -49,23 +49,28 @@ import {
   type PageChecked,
   type PageProblem,
 } from '../api/notebook.js';
-import { Inspector, selectionTab } from '../ui/inspector.js';
-import { NotebookLists } from '../ui/notebook-lists.js';
+import { selectionTab, type InspectorActions } from '../ui/inspector.js';
+import { PageTree } from '../ui/shell/page-tree.js';
+import { TopBar } from '../ui/shell/top-bar.js';
+import { Dock } from '../ui/shell/dock.js';
+import { ToolBar } from '../ui/shell/tool-bar.js';
+import { SelectionBar } from '../ui/shell/selection-bar.js';
+import { ContextMenu } from '../ui/shell/context-menu.js';
+import type { PaletteCommand } from '../ui/shell/palette-match.js';
 import { PageHeader } from '../ui/page-header.js';
 import { STROKE_HIGHLIGHTER, STROKE_PEN } from '@applied/contracts/stroke';
 import {
-  RIBBON_TABS,
+  FIXED,
+  RIBBON_COMMANDS,
+  recentCommands,
   type NoteBlock,
   type NoteLine,
   type NoteMark,
   type RibbonAction,
   type RibbonCommand,
-  type RibbonTab,
   ribbonPageOf,
 } from '../ui/ribbon/commands.js';
-import { CommandItems, FixedBar, Ribbon } from '../ui/ribbon/ribbon.js';
-import { SearchButton } from '../ui/search-box.js';
-import { TitleBar } from '../ui/title-bar.js';
+import type { Pick as Found } from '../ui/search-box.js';
 import { NotePage } from '../ui/note-page.js';
 import type { NoteCommands } from '../notes/MarkdownEditor.js';
 import { ZoomMenu } from '../ui/zoom-menu.js';
@@ -84,9 +89,21 @@ const DatabasePanel = lazy(() =>
     default: module.DatabasePanel,
   })),
 );
-const DatabaseTabPanel = lazy(() =>
-  import('../ui/database-tab.js').then((module) => ({ default: module.DatabaseTabPanel })),
+// The shell's inspector and Ctrl+K's palette, loaded on first use, so the first script does not
+// grow (docs/specs/whiteboard-shell.md, Technical requirements)
+const InspectorPanel = lazy(() =>
+  import('../ui/shell/inspector-panel.js').then((module) => ({ default: module.InspectorPanel })),
 );
+const CommandPalette = lazy(() =>
+  import('../ui/shell/command-palette.js').then((module) => ({ default: module.CommandPalette })),
+);
+// Where the inspector's being shown is remembered
+const INSPECTOR_KEY = 'applied.inspector';
+
+// Whether a key goes to a field being typed in, not to the page
+const isTyping = (target: EventTarget | null): boolean =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA');
 
 /**
  * BoardPageDependencies
@@ -332,12 +349,19 @@ function Shell({
 }): ReactElement {
   const shell = useShell(engine);
   const inspector = useInspector(engine);
-  const [tab, setTab] = useState<RibbonTab>('Home');
-  // The title bar's slot for the ribbon's tabs, so both take one row (selection-tab.md, revision 2)
-  const [tabsHost, setTabsHost] = useState<HTMLDivElement | null>(null);
-  // Whether the selection's tab is the one shown while there is a selection
-  const [onSelection, setOnSelection] = useState(true);
-  const [collapsed, setCollapsed] = useState(false);
+  // The inspector shown beside the board, remembered (docs/specs/whiteboard-shell.md, item 1)
+  const [inspectorShown, setInspectorShown] = useState(
+    () => window.localStorage.getItem(INSPECTOR_KEY) !== 'hidden',
+  );
+  useEffect(() => {
+    window.localStorage.setItem(INSPECTOR_KEY, inspectorShown ? 'shown' : 'hidden');
+  }, [inspectorShown]);
+  // Ctrl+K's palette open (item 8)
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  // Each tool's settings, for the tool's bar (item 4)
+  const toolSettings = useSyncExternalStore(engine?.toolSettings.subscribe ?? nothing, () =>
+    engine?.toolSettings.get(),
+  );
   // The notebook's lists hidden to give the page the window (docs/specs/notebook.md, item 6)
   const [listsHidden, setListsHidden] = useState(false);
   // Insert's Image's file picker (docs/specs/ribbon-tools.md)
@@ -497,12 +521,6 @@ function Shell({
   }
 
   const panelShown = database && !hidden && !panelClosed;
-  // A ribbon button that writes a text: the panel open on its field
-  const focusPanel = (field: PanelFocus['field']): void => {
-    setPanelClosed(false);
-    setPanelTab('selection');
-    setPanelFocus({ field, n: (panelFocus?.n ?? 0) + 1 });
-  };
   // A column found by the search (docs/specs/database-detail-levels.md, item 16): selected on the
   // board when its table's level shows it, opened in the panel all the same
   const openFound = (table: string, id: number): void => {
@@ -570,26 +588,37 @@ function Shell({
     }
   }, [shell, page]);
 
-  // A new selection, or one of another kind, shows its tab (set while rendering, React's way of
-  // following a value)
-  const [seen, setSeen] = useState(contextual);
-
-  if (seen !== contextual) {
-    setSeen(contextual);
-
-    if (contextual !== undefined) {
-      setOnSelection(true);
+  // The inspector's and the palette's code fetched once the board is shown, so Ctrl+K's first
+  // letters reach its field rather than the board's tool keys
+  useEffect(() => {
+    if (engine) {
+      void import('../ui/shell/command-palette.js');
+      void import('../ui/shell/inspector-panel.js');
     }
-  }
+  }, [engine]);
 
-  // Ctrl+F1 hides the ribbon's line and shows it again, Ctrl+Shift+H the lists; Alt+Left and
+  // Ctrl+K and Ctrl+F open the palette, Ctrl+I shows the inspector, Ctrl+Shift+\\ the tree; Alt+Left and
   // Alt+Right go Back and Forward, Ctrl+Alt+N adds a subpage under the page shown
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (event.ctrlKey && event.key === 'F1') {
+      const key = event.key.toLowerCase();
+
+      if (event.ctrlKey && !event.altKey && !event.shiftKey && (key === 'k' || key === 'f')) {
+        // The note's editor keeps its Ctrl+K, its link (docs/specs/whiteboard-shell.md, item 8)
+        if (key === 'k' && (event.target as HTMLElement | null)?.closest('.cm-editor')) {
+          return;
+        }
+
         event.preventDefault();
-        setCollapsed((was) => !was);
-      } else if (event.ctrlKey && event.shiftKey && !event.altKey && event.code === 'KeyH') {
+        setPaletteOpen(true);
+      } else if (event.ctrlKey && !event.altKey && !event.shiftKey && key === 'i') {
+        if (isTyping(event.target)) {
+          return;
+        }
+
+        event.preventDefault();
+        setInspectorShown((was) => !was);
+      } else if (event.ctrlKey && event.shiftKey && !event.altKey && event.code === 'Backslash') {
         event.preventDefault();
         setListsHidden((was) => !was);
       } else if (event.altKey && !event.ctrlKey && event.key === 'ArrowLeft') {
@@ -642,7 +671,6 @@ function Shell({
     };
   }, [found, model]);
   const problems = useMemo(() => marked(checked.problems), [checked]);
-  const onView = model !== undefined && page !== undefined && model.id !== page.id;
   // A problem picked: framed here, or its page opened on it
   const pickProblem = (problem: PageProblem): void => {
     if (!engine) {
@@ -678,8 +706,6 @@ function Shell({
   useEffect(() => {
     engine?.setProblems(problems);
   }, [engine, problems]);
-  const shownTab = tab;
-  const active = contextual !== undefined && onSelection ? 'context' : shownTab;
   // An inspector's press gives the keyboard back to the board, unless a text is open: it keeps it
   const keyboardBack = (): void => {
     if (engine && engine.selection.editing === undefined) {
@@ -926,6 +952,97 @@ function Shell({
     engine.focus();
   };
 
+  // A text found by Ctrl+K: its page opened on it, a column of a table opened in the panel
+  const pickFound = (pick: Found): void => {
+    if (!engine) {
+      return;
+    }
+
+    setNoteReveal(pick.words);
+    const { brick, column } = pick;
+    engine.notebook.find(
+      pick.page,
+      pick.box,
+      brick,
+      brick === undefined || column === undefined
+        ? undefined
+        : () => {
+            openFound(`#${String(brick)}`, column);
+          },
+    );
+  };
+  // Ctrl+K's commands: every command of a whiteboard, the tools and the actions of the table
+  // the ribbon was drawn from, and the project's (docs/specs/whiteboard-shell.md, item 8)
+  const paletteCommands = (on: BoardEngine): PaletteCommand[] =>
+    [...FIXED, ...RIBBON_COMMANDS, ...recentCommands(project?.recent ?? [])]
+      .filter(
+        (one) =>
+          (one.pages ?? ['whiteboard']).includes(kind) &&
+          (one.needs !== 'desktop' || project?.desktop === true),
+      )
+      .map((one) => {
+        const named = /^(.*?) \(([^)]+)\)$/u.exec(one.label);
+
+        return {
+          id: one.id,
+          label: named?.[1] ?? one.label,
+          ...(named?.[2] === undefined ? {} : { keys: named[2] }),
+          enabled: one.needs !== 'selection' || on.shell.get().hasSelection,
+          run: () => {
+            if (one.tool) {
+              chooseTool(one.tool);
+            } else if (one.action) {
+              run(one.action, one);
+            }
+          },
+        };
+      });
+  // The inspector's presses (the same as the ribbon's selection tab had)
+  const inspectorActions = (on: BoardEngine): InspectorActions => ({
+    onEdit: (property, value) => {
+      on.edit(property, value);
+      keyboardBack();
+    },
+    onMoveToPage: () => {
+      on.portalAction('make');
+      keyboardBack();
+    },
+    onLock: () => {
+      on.toggleLock();
+      keyboardBack();
+    },
+    onOriginalProportions: () => {
+      on.originalProportions();
+      keyboardBack();
+    },
+    onReplaceIcon: () => {
+      on.openLibrary('replace');
+    },
+    onPortal: (action) => {
+      on.portalAction(action);
+      keyboardBack();
+    },
+    onDelete: () => {
+      on.removeSelected();
+      keyboardBack();
+    },
+    onOrder: (order) => {
+      on.stack(order);
+      keyboardBack();
+    },
+    orderable: on.stackable,
+    onGroup: (action) => {
+      if (action === 'group') {
+        on.group();
+      } else {
+        on.ungroup();
+      }
+
+      keyboardBack();
+    },
+    onDone: on.focus,
+  });
+
   return (
     <main className={hidden ? 'board-page board-page-bare' : 'board-page'}>
       {/* Insert's Image: the file picker it opens, its pictures placed at the view's centre */}
@@ -946,191 +1063,9 @@ function Shell({
           }
         }}
       />
-      {!hidden && (
-        <TitleBar
-          project={shell?.title ?? ''}
-          save={note ? noteSave : (shell?.save ?? 'saved')}
-          ready={shell !== undefined}
-          onRename={engine?.rename}
-          desktop={project}
-          onCommand={command}
-          tabsRef={setTabsHost}
-          agents={agents === undefined || agents.mode === 'off' ? undefined : agents.mode}
-          onAgents={() => {
-            setTab('File');
-            setAgentsOpen(!agentsOpen);
-          }}
-          search={
-            engine &&
-            shell && (
-              <SearchButton
-                pageTitle={(id) =>
-                  shell.notebook.pages.find((candidate) => candidate.id === id)?.title ?? ''
-                }
-                {...(page === undefined ? {} : { page: page.id })}
-                onPick={(pick) => {
-                  setNoteReveal(pick.words);
-                  const { brick, column } = pick;
-                  engine.notebook.find(
-                    pick.page,
-                    pick.box,
-                    brick,
-                    brick === undefined || column === undefined
-                      ? undefined
-                      : () => {
-                          openFound(`#${String(brick)}`, column);
-                        },
-                  );
-                }}
-              />
-            )
-          }
-        />
-      )}
-      {!hidden && (
-        <Ribbon
-          tabs={RIBBON_TABS}
-          tabsHost={tabsHost}
-          active={active}
-          contextual={contextual}
-          onTab={(next) => {
-            if (next === 'context') {
-              setOnSelection(true);
-            } else {
-              setTab(next);
-              setOnSelection(false);
-            }
-          }}
-          collapsed={collapsed}
-          onCollapse={() => {
-            setCollapsed(!collapsed);
-          }}
-          tools={
-            engine &&
-            shell && (
-              <FixedBar
-                kind={kind}
-                tool={shell.tool}
-                onTool={chooseTool}
-                canBack={shell.canBack}
-                canForward={shell.canForward}
-                hasSelection={shell.hasSelection}
-                listsShown={!listsHidden}
-                onAction={run}
-              />
-            )
-          }
-        >
-          {engine && shell && active === 'context' && editing && databaseTab && (
-            <Suspense fallback={null}>
-              <DatabaseTabPanel
-                key={contextual}
-                editing={editing}
-                actions={databaseActions}
-                onFocus={focusPanel}
-                onOpenColumn={openColumn}
-                onOpenPart={(part) => {
-                  setPanelClosed(false);
-                  setPanelTab('selection');
-                  setPartFocus({ ...part });
-                }}
-                onDone={keyboardBack}
-              />
-            </Suspense>
-          )}
-          {engine && shell && active === 'context' && inspector && !databaseTab && (
-            <Inspector
-              key={contextual}
-              state={inspector}
-              onEdit={(property, value) => {
-                engine.edit(property, value);
-                keyboardBack();
-              }}
-              onMoveToPage={() => {
-                engine.portalAction('make');
-                keyboardBack();
-              }}
-              onLock={() => {
-                engine.toggleLock();
-                keyboardBack();
-              }}
-              onOriginalProportions={() => {
-                engine.originalProportions();
-                keyboardBack();
-              }}
-              onReplaceIcon={() => {
-                engine.openLibrary('replace');
-              }}
-              onPortal={(action) => {
-                engine.portalAction(action);
-                keyboardBack();
-              }}
-              onDelete={() => {
-                engine.removeSelected();
-                keyboardBack();
-              }}
-              onOrder={(command) => {
-                engine.stack(command);
-                keyboardBack();
-              }}
-              orderable={engine.stackable}
-              onGroup={(action) => {
-                if (action === 'group') {
-                  engine.group();
-                } else {
-                  engine.ungroup();
-                }
-
-                keyboardBack();
-              }}
-              onDone={engine.focus}
-            />
-          )}
-          {engine && shell && active !== 'context' && (
-            <CommandItems
-              tab={active}
-              library={shell.library !== 'closed'}
-              hasSelection={shell.hasSelection}
-              desktop={project?.desktop ?? false}
-              recent={project?.recent ?? []}
-              about={
-                project?.version === undefined
-                  ? undefined
-                  : { version: project.version, update: project.update }
-              }
-              pen={{
-                on: shell.tool === 'pencil',
-                color: engine.pencil.settings.color,
-                width: engine.pencil.settings.width,
-                highlighter: engine.pencil.settings.kind === STROKE_HIGHLIGHTER,
-              }}
-              listsShown={!listsHidden}
-              agentsOpen={agentsOpen}
-              problems={
-                database
-                  ? { count: problems.length, open: panelShown && panelTab === 'problems' }
-                  : undefined
-              }
-              database={
-                database
-                  ? {
-                      detail: engine.detailOf(),
-                      focus: (engine.databaseFocus()?.state().kind ?? 'none') !== 'none',
-                    }
-                  : undefined
-              }
-              kind={kind}
-              onView={onView}
-              tool={shell.tool}
-              onTool={chooseTool}
-              onAction={run}
-            />
-          )}
-        </Ribbon>
-      )}
       <div className="board-body">
         {!hidden && !listsHidden && engine && shell && (
-          <NotebookLists
+          <PageTree
             notebook={shell.notebook}
             page={shell.page}
             on={{
@@ -1139,203 +1074,329 @@ function Shell({
                 engine.notebook.openPage(id);
               },
             }}
+            save={note ? noteSave : shell.save}
+            project={shell.title}
+            ready
+            desktop={project}
+            onRenameProject={engine.rename}
+            onCommand={command}
+            agentsOpen={agentsOpen}
+            onAgents={() => {
+              setAgentsOpen(!agentsOpen);
+            }}
+            onSearch={() => {
+              setPaletteOpen(true);
+            }}
           />
         )}
-        <div className="board-area">
-          {!hidden && agentsOpen && (
-            <AgentsPanel state={agents} onState={setAgents} onClose={closeAgents} />
-          )}
-          <div
-            ref={host}
-            className="board-host"
-            data-testid="board-host"
-            onDragOver={(event) => {
-              setCardDrop(cardDropOf(event, shell?.zoom));
-            }}
-            onDragLeave={(event) => {
-              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-                setCardDrop(undefined);
+        <div className="shell-main">
+          {!hidden && engine && shell && (
+            <TopBar
+              folder={
+                shell.notebook.sections.find((section) => section.id === page?.section)?.name ?? ''
               }
-            }}
-            onDrop={() => {
-              setCardDrop(undefined);
-            }}
-          />
-          {engine && page?.kind === 'diagram' && !hidden && (
-            <ProblemsCount
-              problems={problems}
-              open={database ? panelShown && panelTab === 'problems' : problemsOpen}
-              onToggle={() => {
-                if (database) {
-                  toggleProblems();
-                } else {
-                  setProblemsOpen(!problemsOpen);
-                }
-              }}
-            />
-          )}
-          {/* A diagram page of another type keeps its problems' panel over the board */}
-          {engine && page?.kind === 'diagram' && !database && !hidden && problemsOpen && (
-            <ProblemsPanel problems={problems} onPick={pickProblem} onClose={closeProblems} />
-          )}
-          {/* A page of the lists over the board: its card, dashed, where it would land */}
-          {cardDrop && !note && (
-            <div aria-hidden="true" className="card-drop" style={cardDrop}>
-              <span>Drop: a card of the page here</span>
-            </div>
-          )}
-          {engine && shell && page && note && (
-            <NotePage
-              key={page.id}
-              page={page}
-              pages={shell.notebook.pages}
-              pageThumb={engine.pageThumb}
-              reveal={noteReveal}
-              onRename={(title) => engine.notebook.renamePage(page.id, title)}
-              onOpenPage={(id) => {
-                setNoteReveal(undefined);
-                engine.notebook.openPage(id);
-              }}
-              onSave={setNoteSave}
-              onReady={setNoteCommands}
-              inkTool={{
-                // A note takes Select, the Pencil and the Eraser; a board's other tools select
-                tool: shell.tool === 'pencil' || shell.tool === 'eraser' ? shell.tool : 'select',
-                color: engine.pencil.settings.color,
-                width: engine.pencil.settings.width,
-                kind: engine.pencil.settings.kind,
-              }}
-            />
-          )}
-          {engine && shell && !hidden && !note && (
-            <PageHeader
               title={page?.title ?? ''}
-              created={page?.created ?? ''}
-              onRename={(title) => {
-                // The title kept: the keyboard back to the board, its tools' letters with it
-                const renamed = engine.notebook.renamePage(shell.page, title);
-                engine.focus();
-                return renamed;
+              treeShown={!listsHidden}
+              inspectorShown={inspectorShown}
+              canBack={shell.canBack}
+              canForward={shell.canForward}
+              onTree={() => {
+                setListsHidden(!listsHidden);
+              }}
+              onBack={() => {
+                run('back');
+              }}
+              onForward={() => {
+                run('forward');
+              }}
+              onUndo={() => {
+                run('undo');
+              }}
+              onRedo={() => {
+                run('redo');
+              }}
+              onInspector={() => {
+                setInspectorShown(!inspectorShown);
               }}
             />
           )}
-          {/* The icon library (docs/specs/icon-library.md; selection-tab.md, revision 3, item 7):
+          <div className="shell-row">
+            <div className="board-area">
+              {!hidden && agentsOpen && (
+                <AgentsPanel state={agents} onState={setAgents} onClose={closeAgents} />
+              )}
+              <div
+                ref={host}
+                className="board-host"
+                data-testid="board-host"
+                onDragOver={(event) => {
+                  setCardDrop(cardDropOf(event, shell?.zoom));
+                }}
+                onDragLeave={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                    setCardDrop(undefined);
+                  }
+                }}
+                onDrop={() => {
+                  setCardDrop(undefined);
+                }}
+              />
+              {engine && page?.kind === 'diagram' && !hidden && (
+                <ProblemsCount
+                  problems={problems}
+                  open={database ? panelShown && panelTab === 'problems' : problemsOpen}
+                  onToggle={() => {
+                    if (database) {
+                      toggleProblems();
+                    } else {
+                      setProblemsOpen(!problemsOpen);
+                    }
+                  }}
+                />
+              )}
+              {/* A diagram page of another type keeps its problems' panel over the board */}
+              {engine && page?.kind === 'diagram' && !database && !hidden && problemsOpen && (
+                <ProblemsPanel problems={problems} onPick={pickProblem} onClose={closeProblems} />
+              )}
+              {/* A page of the lists over the board: its card, dashed, where it would land */}
+              {cardDrop && !note && (
+                <div aria-hidden="true" className="card-drop" style={cardDrop}>
+                  <span>Drop: a card of the page here</span>
+                </div>
+              )}
+              {engine && shell && page && note && (
+                <NotePage
+                  key={page.id}
+                  page={page}
+                  pages={shell.notebook.pages}
+                  pageThumb={engine.pageThumb}
+                  reveal={noteReveal}
+                  onRename={(title) => engine.notebook.renamePage(page.id, title)}
+                  onOpenPage={(id) => {
+                    setNoteReveal(undefined);
+                    engine.notebook.openPage(id);
+                  }}
+                  onSave={setNoteSave}
+                  onReady={setNoteCommands}
+                  inkTool={{
+                    // A note takes Select and the Pencil; a board's other tools select
+                    tool: shell.tool === 'pencil' ? shell.tool : 'select',
+                    color: engine.pencil.settings.color,
+                    width: engine.pencil.settings.width,
+                    kind: engine.pencil.settings.kind,
+                  }}
+                />
+              )}
+              {engine && shell && !hidden && !note && (
+                <PageHeader
+                  title={page?.title ?? ''}
+                  created={page?.created ?? ''}
+                  onRename={(title) => {
+                    // The title kept: the keyboard back to the board, its tools' letters with it
+                    const renamed = engine.notebook.renamePage(shell.page, title);
+                    engine.focus();
+                    return renamed;
+                  }}
+                />
+              )}
+              {/* The icon library (docs/specs/icon-library.md; selection-tab.md, revision 3, item 7):
               a pick placed at the view's centre, or replacing the icon selected, the panel left
               open for the next */}
-          {engine && shell && !hidden && !note && shell.library !== 'closed' && (
-            <IconLibrary
-              title={shell.library === 'replace' ? 'Replace icon' : 'Icon library'}
-              verb={shell.library === 'replace' ? 'Replace' : 'Place'}
-              onPick={(name) => {
-                if (shell.library === 'replace') {
-                  engine.replaceIcon(name);
-                } else {
-                  engine.placeIcon(name);
-                }
-              }}
-              onClose={() => {
-                engine.closeLibrary();
-                engine.focus();
-              }}
-            />
-          )}
-          {engine && shell && !note && (
-            <ZoomMenu
-              zoom={shell.zoom}
-              hand={shell.tool === 'hand'}
-              hasSelection={shell.hasSelection}
-              uiHidden={shell.uiHidden}
-              onStep={(direction) => {
-                engine.zoomBy(direction > 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
-              }}
-              onZoomTo={engine.zoomTo}
-              onHand={() => {
-                engine.setTool(shell.tool === 'hand' ? 'select' : 'hand');
-              }}
-              onFitAll={engine.fitAll}
-              onFitSelection={engine.zoomToSelection}
-              onToggleUi={() => {
-                engine.setUiHidden(!shell.uiHidden);
-              }}
-              onDone={engine.focus}
-            />
-          )}
-          {/* Part of the board the page cannot read: said, rather than left blurred */}
-          {shell?.unreadable && (
-            <div className="board-banner" role="alert">
-              <span>
-                Part of the board could not be read. Reload the page; if it stays, the app and the
-                server are not the same version.
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  window.location.reload();
-                }}
-              >
-                Reload
-              </button>
+              {engine && shell && !hidden && !note && shell.library !== 'closed' && (
+                <IconLibrary
+                  title={shell.library === 'replace' ? 'Replace icon' : 'Icon library'}
+                  verb={shell.library === 'replace' ? 'Replace' : 'Place'}
+                  onPick={(name) => {
+                    if (shell.library === 'replace') {
+                      engine.replaceIcon(name);
+                    } else {
+                      engine.placeIcon(name);
+                    }
+                  }}
+                  onClose={() => {
+                    engine.closeLibrary();
+                    engine.focus();
+                  }}
+                />
+              )}
+              {engine && shell && !note && (
+                <ZoomMenu
+                  zoom={shell.zoom}
+                  hand={shell.tool === 'hand'}
+                  hasSelection={shell.hasSelection}
+                  uiHidden={shell.uiHidden}
+                  onStep={(direction) => {
+                    engine.zoomBy(direction > 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
+                  }}
+                  onZoomTo={engine.zoomTo}
+                  onHand={() => {
+                    engine.setTool(shell.tool === 'hand' ? 'select' : 'hand');
+                  }}
+                  onFitAll={engine.fitAll}
+                  onFitSelection={engine.zoomToSelection}
+                  onToggleUi={() => {
+                    engine.setUiHidden(!shell.uiHidden);
+                  }}
+                  onDone={engine.focus}
+                />
+              )}
+              {/* Part of the board the page cannot read: said, rather than left blurred */}
+              {shell?.unreadable && (
+                <div className="board-banner" role="alert">
+                  <span>
+                    Part of the board could not be read. Reload the page; if it stays, the app and
+                    the server are not the same version.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      window.location.reload();
+                    }}
+                  >
+                    Reload
+                  </button>
+                </div>
+              )}
+              {/* A view's table picker and the question before a delete from the model */}
+              {engine && model && page && shell.picker === true && !hidden && (
+                <ModelPicker
+                  model={model}
+                  page={page.id}
+                  onAdd={(keys) => {
+                    engine.model.place(keys);
+                    engine.focus();
+                  }}
+                  onClose={() => {
+                    engine.model.openPicker(false);
+                    engine.focus();
+                  }}
+                />
+              )}
+              {engine && shell?.modelAsk !== undefined && (
+                <ModelAsk
+                  message={shell.modelAsk}
+                  onAnswer={(yes) => {
+                    engine.model.answer(yes);
+                    engine.focus();
+                  }}
+                />
+              )}
+              {shell?.empty && !hidden && (
+                <p className="empty-hint">
+                  {page?.diagram === 'database'
+                    ? 'The page is empty. Choose Table (T) to place a first table.'
+                    : 'An empty whiteboard. Draw with the tools below, paste an image or a text, or press + to insert a picture, an icon or a page card.'}
+                </p>
+              )}
+              {/* Another kind of page, for now (docs/specs/whiteboard-shell.md, item 10) */}
+              {engine && shell && !hidden && kind !== 'whiteboard' && (
+                <p className="shell-later" role="note">
+                  This kind of page comes back with its own rework.
+                </p>
+              )}
+              {engine && shell && !hidden && kind === 'whiteboard' && (
+                <>
+                  <ToolBar
+                    tool={shell.tool}
+                    settings={toolSettings ?? engine.toolSettings.get()}
+                    onSetting={engine.setToolSetting}
+                    onDone={engine.focus}
+                  />
+                  <Dock
+                    tool={shell.tool}
+                    shape={(toolSettings ?? engine.toolSettings.get()).shapes.shape}
+                    onTool={chooseTool}
+                    onImage={() => {
+                      run('image');
+                    }}
+                    onIcons={() => {
+                      run('library');
+                    }}
+                    onDone={engine.focus}
+                  />
+                  <SelectionBar
+                    engine={engine}
+                    state={inspector ?? undefined}
+                    textEditing={shell.textEditing ?? false}
+                  />
+                </>
+              )}
+              {engine && shell?.contextMenu && !hidden && (
+                <ContextMenu
+                  engine={engine}
+                  at={shell.contextMenu}
+                  state={inspector ?? undefined}
+                />
+              )}
+              {children}
             </div>
-          )}
-          {/* A view's table picker and the question before a delete from the model */}
-          {engine && model && page && shell.picker === true && !hidden && (
-            <ModelPicker
-              model={model}
-              page={page.id}
-              onAdd={(keys) => {
-                engine.model.place(keys);
-                engine.focus();
-              }}
-              onClose={() => {
-                engine.model.openPicker(false);
-                engine.focus();
-              }}
-            />
-          )}
-          {engine && shell?.modelAsk !== undefined && (
-            <ModelAsk
-              message={shell.modelAsk}
-              onAnswer={(yes) => {
-                engine.model.answer(yes);
-                engine.focus();
-              }}
-            />
-          )}
-          {shell?.empty && !hidden && (
-            <p className="empty-hint">
-              {page?.diagram === 'database'
-                ? 'The page is empty. Choose Table (T) to place a first table.'
-                : 'The page is empty. Choose Rectangle (R) to draw a first brick.'}
-            </p>
-          )}
-          {children}
+            {/* The inspector (docs/specs/whiteboard-shell.md, item 5), loaded on first use */}
+            {engine && shell && !hidden && inspectorShown && kind === 'whiteboard' && (
+              <Suspense fallback={null}>
+                <InspectorPanel
+                  key={contextual}
+                  selection={inspector}
+                  page={page}
+                  notebook={shell.notebook}
+                  onFrame={(frame) => {
+                    engine.showBlock(frame.key);
+                  }}
+                  onOpenPage={(id) => {
+                    engine.notebook.openPage(id);
+                  }}
+                  {...inspectorActions(engine)}
+                />
+              </Suspense>
+            )}
+            {/* A Database page's side panel, beside the board: the canvas narrower, its centre kept */}
+            {engine && panelShown && (
+              <Suspense fallback={null}>
+                <DatabasePanel
+                  editing={editing}
+                  actions={databaseActions}
+                  checked={checked}
+                  checks={pageChecks}
+                  onChecks={saveChecks}
+                  onPickProblem={pickProblem}
+                  tab={panelTab}
+                  onTab={setPanelTab}
+                  onClose={() => {
+                    setPanelClosed(true);
+                    engine.focus();
+                  }}
+                  focusColumn={columnFocus}
+                  focusPart={partFocus}
+                  focus={panelFocus}
+                  onFolded={() => {
+                    engine.focus();
+                  }}
+                />
+              </Suspense>
+            )}
+          </div>
         </div>
-        {/* A Database page's side panel, beside the board: the canvas narrower, its centre kept */}
-        {engine && panelShown && (
-          <Suspense fallback={null}>
-            <DatabasePanel
-              editing={editing}
-              actions={databaseActions}
-              checked={checked}
-              checks={pageChecks}
-              onChecks={saveChecks}
-              onPickProblem={pickProblem}
-              tab={panelTab}
-              onTab={setPanelTab}
-              onClose={() => {
-                setPanelClosed(true);
-                engine.focus();
-              }}
-              focusColumn={columnFocus}
-              focusPart={partFocus}
-              focus={panelFocus}
-              onFolded={() => {
-                engine.focus();
-              }}
-            />
-          </Suspense>
-        )}
       </div>
+      {/* Ctrl+K (docs/specs/whiteboard-shell.md, item 8), loaded on first use */}
+      {engine && shell && paletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            notebook={shell.notebook}
+            page={shell.page}
+            commands={paletteCommands(engine)}
+            pageTitle={(id) =>
+              shell.notebook.pages.find((candidate) => candidate.id === id)?.title ?? ''
+            }
+            onOpenPage={(id) => {
+              engine.notebook.openPage(id);
+            }}
+            onPick={pickFound}
+            onClose={() => {
+              setPaletteOpen(false);
+              engine.focus();
+            }}
+          />
+        </Suspense>
+      )}
     </main>
   );
 }

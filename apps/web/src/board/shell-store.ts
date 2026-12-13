@@ -23,7 +23,6 @@ export type Tool =
   | 'arrow'
   | 'line'
   | 'pencil'
-  | 'eraser'
   // A Database page's (docs/specs/diagram-pages.md, item 17)
   | 'table'
   | 'enum'
