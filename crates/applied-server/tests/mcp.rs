@@ -1317,3 +1317,134 @@ fn an_agent_relates_composite_keys_and_sets_a_relation_s_ends_and_colour() {
         }
     });
 }
+
+#[test]
+fn an_agent_draws_schemas_and_views_by_qualified_names() {
+    // docs/specs/database-schemas-views.md, items 4, 9, 12, 23 and 24
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        set_mode(&app, "write").await;
+        let _held = app.baker.hold();
+        let page = ok(
+            &app,
+            "create_page",
+            json!({ "title": "Billing", "kind": "diagram", "type": "database" }),
+        )
+        .await["page"]
+            .clone();
+
+        // Two invoices tables in two schemas, an enum in billing, and a view reading one,
+        // its columns taken from it by "schema.table.column"
+        let edited = ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "operations": [
+                { "op": "add_table", "name": "billing.invoices", "columns": [
+                    { "name": "id", "type": "uuid", "pk": true },
+                    { "name": "total", "type": "numeric(10,2)" },
+                    { "name": "state", "type": "status" },
+                ] },
+                { "op": "add_enum", "name": "status", "schema": "billing", "values": ["open", "paid"] },
+                { "op": "add_table", "name": "invoices", "schema": "archive", "columns": [
+                    { "name": "id", "type": "uuid", "pk": true },
+                ] },
+                { "op": "add_view", "name": "unpaid_invoices", "schema": "billing",
+                  "query": "select id, total from billing.invoices where state = 'open'",
+                  "reads": ["billing.invoices"],
+                  "columns": [
+                    { "name": "id", "from": "billing.invoices.id" },
+                    { "name": "amount", "from": "billing.invoices.total", "note": "unpaid" },
+                  ] },
+            ] }),
+        )
+        .await;
+        assert_eq!(edited["problems"], json!([]), "{edited}");
+        let view = edited["ids"]["billing.unpaid_invoices"].clone();
+        assert!(view.is_i64(), "{edited}");
+        assert_eq!(
+            edited["columns"]["billing.unpaid_invoices.amount"],
+            json!(3)
+        );
+
+        // A bare name found in two schemas is refused, naming both
+        let (refused, message) = tool(
+            &app,
+            "edit_database",
+            json!({ "page": page, "operations": [
+                { "op": "add_column", "table": "invoices", "name": "x", "type": "int" },
+            ] }),
+        )
+        .await;
+        assert!(refused);
+        assert!(
+            message.as_str().is_some_and(|text| text.contains(
+                "invoices is in archive and billing: write archive.invoices or billing.invoices"
+            )),
+            "{message}"
+        );
+
+        // A type changed on the table reaches the view's sourced column (one step); a read
+        // added that the query does not name is warned
+        let again = ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "operations": [
+                { "op": "update_column", "table": "billing.invoices", "column": "total", "type": "numeric(12,2)" },
+                { "op": "update_view", "view": "billing.unpaid_invoices", "read": ["archive.invoices"], "materialized": true },
+            ] }),
+        )
+        .await;
+        assert_eq!(
+            again["problems"],
+            json!([{ "severity": "warning",
+                     "message": "billing.unpaid_invoices reads archive.invoices, which its query does not name",
+                     "bricks": [view], "arrows": [], "columns": [] }])
+        );
+
+        // Read back: schemas on tables and enums, the view with its reads and sources
+        let read = ok(&app, "read_whiteboard", json!({ "page": page })).await;
+        let database = &read["database"];
+        assert_eq!(database["tables"][0]["schema"], "billing");
+        assert_eq!(database["enums"][0]["schema"], "billing");
+        let shown = &database["views"][0];
+        assert_eq!(shown["name"], "unpaid_invoices");
+        assert_eq!(shown["materialized"], true);
+        assert_eq!(
+            shown["reads"],
+            json!([{ "name": "billing.invoices", "exists": true },
+                   { "name": "archive.invoices", "exists": true }])
+        );
+        assert_eq!(shown["columns"][1]["type"], "numeric(12,2)");
+        assert_eq!(shown["columns"][1]["from"], "billing.invoices.total");
+        assert_eq!(shown["columns"][1]["note"], "unpaid");
+        let links: Vec<&Value> = read["arrows"]
+            .as_array()
+            .expect("arrows")
+            .iter()
+            .filter(|arrow| arrow["role"] == json!(9))
+            .collect();
+        assert_eq!(links.len(), 2, "{read}");
+
+        // The read taken off again, its link with it; the schema moved by rename
+        let last = ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "operations": [
+                { "op": "update_view", "view": "unpaid_invoices", "unread": ["archive.invoices"] },
+                { "op": "rename", "table": "archive.invoices", "schema": "old" },
+            ] }),
+        )
+        .await;
+        assert_eq!(last["problems"], json!([]), "{last}");
+        let count: i64 = board
+            .connect()
+            .query_row("SELECT count(*) FROM arrow WHERE role = 9", [], |row| {
+                row.get(0)
+            })
+            .expect("links");
+        assert_eq!(count, 1);
+        let read = ok(&app, "read_whiteboard", json!({ "page": page })).await;
+        assert_eq!(read["database"]["tables"][1]["schema"], "old");
+    });
+}

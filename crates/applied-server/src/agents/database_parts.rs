@@ -13,6 +13,7 @@ use crate::diagram_rules::indexes::{
     CheckDef, GeneratedDef, INDEX_METHODS, IndexDef, IndexPart, check_name, index_name,
 };
 use crate::diagram_rules::model::{ColumnDef, TableDef};
+use crate::diagram_rules::views::full_name;
 
 // The most indexes and checks one table takes from a call, and parts one index
 const MAX_PARTS: usize = 64;
@@ -425,16 +426,19 @@ pub fn generated_view(column: &ColumnDef) -> Value {
 /// Args:    table: a definition; ids: the answer's map
 /// Purpose: adds its indexes' and checks' ids by "table.name" (their names or automatic names)
 pub fn part_ids(table: &TableDef, ids: &mut Map<String, Value>) {
+    // Named as the columns are: the table's name qualified by its schema
+    let full = full_name(table.schema.as_deref(), &table.name);
+
     for index in &table.indexes {
         ids.insert(
-            format!("{}.{}", table.name, index_name(table, index)),
+            format!("{full}.{}", index_name(table, index)),
             json!(index.id),
         );
     }
 
     for check in &table.checks {
         ids.insert(
-            format!("{}.{}", table.name, check_name(table, check)),
+            format!("{full}.{}", check_name(table, check)),
             json!(check.id),
         );
     }

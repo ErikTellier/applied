@@ -159,11 +159,13 @@ import { relationNullable, tableOfText } from '../diagrams/database-relations.js
 import { writeTable } from '../diagrams/database-model.js';
 import { RelationLinks } from './relation-links.js';
 import {
+  blockMeasureOf,
   DatabaseInteraction,
   type DatabaseEditor,
   type DatabaseGroups,
   type DatabaseHost,
 } from './database-interaction.js';
+import { viewSize } from '../diagrams/database-layout.js';
 import { DomNameField } from './database-name-field.js';
 import {
   createPage,
@@ -260,6 +262,7 @@ const DATABASE_KEYS: Record<string, Tool | undefined> = {
   t: 'table',
   r: 'relation',
   e: 'enum',
+  w: 'view',
   x: 'text',
   o: undefined,
   d: undefined,
@@ -299,7 +302,8 @@ const drawsArrows = (tool: Tool): boolean =>
   tool === 'arrow' || tool === 'line' || tool === 'relation';
 
 // Whether a tool places a table or an enum where it is clicked (docs/specs/diagram-pages.md)
-const placesTables = (tool: Tool): boolean => tool === 'table' || tool === 'enum';
+const placesTables = (tool: Tool): boolean =>
+  tool === 'table' || tool === 'enum' || tool === 'view';
 
 /**
  * DatabaseCommand
@@ -854,6 +858,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   const databaseUi = new DatabaseInteraction(databaseHost, nameField, (decor) => {
     renderer.setDatabaseDecor(decor);
   });
+  // A view's size, for the views kept in step with what they read (the editor's expand), in the
+  // board's font once it is loaded (docs/specs/database-schemas-views.md, item 12)
+  editor.viewSize = (definition) => viewSize(definition, blockMeasureOf(renderer.measure));
 
   // The view set, kept within its level, the zoom and the path shown
   const setView = (next: View): void => {
@@ -1960,7 +1967,15 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // A table or an enum placed with its tool, its top-left corner where it was clicked: one brick,
   // its name being written (docs/specs/database-editor.md, items 1 and 15)
   const placeTable = (at: { x: number; y: number }, enumeration: boolean): void => {
+    const view = shell.get().tool === 'view';
     setTool('select');
+
+    // A view (docs/specs/database-schemas-views.md, item 15)
+    if (view) {
+      databaseUi.placeView(at);
+      return;
+    }
+
     databaseUi.place(at, enumeration);
   };
 

@@ -7,6 +7,7 @@ import type { ReactElement } from 'react';
 import type { DatabaseEditing } from '../../diagrams/database-model.js';
 import type { DatabaseActions } from './database-actions.js';
 import { Swatches, TextField } from './fields.js';
+import { GroupSchemas } from './schema-field.js';
 
 /**
  * GroupSection
@@ -20,11 +21,13 @@ export function GroupSection({
   actions,
   groupKey,
   focusName,
+  focusSchema,
 }: {
   editing: DatabaseEditing;
   actions: DatabaseActions;
   groupKey: string;
   focusName: number | undefined;
+  focusSchema?: number | undefined;
 }): ReactElement {
   const { renameGroup, joinGroup, ungroup, arrangeGroup } = actions;
   const tables = (actions.groupTables?.(groupKey) ?? []).map((key) => ({
@@ -80,6 +83,11 @@ export function GroupSection({
           ))}
         </ul>
       </div>
+      <GroupSchemas
+        editing={editing}
+        tables={tables.map((table) => table.key)}
+        select={focusSchema}
+      />
       <div className="dbp-row">
         <button
           type="button"

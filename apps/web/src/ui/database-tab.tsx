@@ -4,7 +4,8 @@
 // cardinality's `1:N` is its symbol). The commands edit through the engine's DatabaseEditing
 // (one undo step each), or its DatabaseActions for what spans more than one definition; the
 // buttons that write a text (Name, Note, Constraint name, Edit) open the side panel on that field.
-// A command the engine does not offer yet shows disabled ("Coming soon").
+// A command the engine does not offer yet shows disabled ("Coming soon"). A view's tab and a
+// read's, and the Schema menus, are docs/specs/database-schemas-views.md's item 19.
 import { useState, type ReactElement, type ReactNode } from 'react';
 import {
   addColumn,
@@ -13,6 +14,7 @@ import {
   updateColumn,
   withPairs,
   type ColumnDef,
+  DEFAULT_SCHEMA,
   type DatabaseEditing,
 } from '../diagrams/database-model.js';
 import { TABLE_ICONS } from '../diagrams/database.js';
@@ -24,6 +26,12 @@ import {
   updateIndex,
   type IndexMethod,
 } from '../diagrams/database-indexes.js';
+import {
+  addViewColumn,
+  inSchema,
+  moveViewColumns,
+  type ViewDef,
+} from '../diagrams/database-views.js';
 import { databaseTabName, type DatabaseActions } from './database-panel/database-actions.js';
 import type { ColumnFocus, PanelFocus, PartFocus } from './database-panel/database-panel.js';
 import { freeValueName } from './database-panel/enum-section.js';
@@ -42,6 +50,7 @@ import {
   ArrangeTablesIcon,
   ChevronIcon,
   ColumnPairIcon,
+  ColumnsFromIcon,
   DeleteIcon,
   DescendingIcon,
   DuplicateIcon,
@@ -52,6 +61,7 @@ import {
   TableCheckIcon,
   UniqueIndexIcon,
   JoinTableIcon,
+  MaterializedIcon,
   KeyIcon,
   MoveDownIcon,
   MoveUpIcon,
@@ -60,6 +70,9 @@ import {
   NullableIcon,
   OnDeleteIcon,
   OnUpdateIcon,
+  QueryIcon,
+  ReadLinkIcon,
+  SchemaIcon,
   SwapIcon,
   TableGroupIcon,
   UngroupTablesIcon,
@@ -212,6 +225,33 @@ export function DatabaseTabPanel({
       onOpenPart?.({ table: key, kind, id: made.id });
     }
   };
+  // The Schema menu: the default schema, the page's others, and New schema… (the panel's field)
+  const schemaMenu = (
+    schema: string | undefined,
+    onPick: (schema: string | undefined) => void,
+    label = 'Schema',
+  ): ReactElement => (
+    <MenuButton
+      label={label}
+      icon={<SchemaIcon />}
+      entries={() => [
+        item(DEFAULT_SCHEMA, schema === undefined, () => {
+          onPick(undefined);
+          onDone();
+        }),
+        ...editing.schemas().map((name) =>
+          item(name, schema === name, () => {
+            onPick(name);
+            onDone();
+          }),
+        ),
+        { kind: 'separator' },
+        item('New schema…', false, () => {
+          onFocus('schema');
+        }),
+      ]}
+    />
+  );
   const duplicate: ButtonSpec = {
     label: 'Duplicate (Ctrl+D)',
     icon: <DuplicateIcon />,
@@ -277,6 +317,11 @@ export function DatabaseTabPanel({
           />
         </Place>
         <Place place="look">
+          {schemaMenu(table?.schema, (schema) => {
+            if (table) {
+              editing.setTable(key, inSchema(table, schema));
+            }
+          })}
           {swatches([key])}
           <MenuButton
             label="Icon"
@@ -329,6 +374,162 @@ export function DatabaseTabPanel({
           <ButtonGroup label="Copy" kind="segments" buttons={[duplicate]} />
           {remove('Delete table (Delete)')}
         </Place>
+      </aside>
+    );
+  }
+
+  // A view's columns: no modifiers, their order and Edit (docs/specs/database-schemas-views.md)
+  const viewOfColumns = selection.kind === 'columns' ? editing.view(selection.table) : undefined;
+
+  if (tab === 'Column' && selection.kind === 'columns' && viewOfColumns !== undefined) {
+    const view = viewOfColumns;
+    const [first] = selection.ids;
+    const move =
+      (delta: -1 | 1): (() => void) =>
+      () => {
+        editing.setView(selection.table, moveViewColumns(view, selection.ids, delta));
+      };
+
+    return (
+      <aside aria-label="Column tab" className="inspector">
+        <Place place="own">
+          <ButtonGroup
+            label="Edit"
+            kind="segments"
+            buttons={[
+              {
+                label: 'Edit (Enter)',
+                icon: <EditColumnIcon />,
+                press: () => {
+                  if (first !== undefined) {
+                    onOpenColumn({ table: selection.table, id: first });
+                  }
+                },
+              },
+            ]}
+          />
+        </Place>
+        <Place place="look">
+          <ButtonGroup
+            label="Order"
+            kind="segments"
+            buttons={[
+              { label: 'Move up (Alt+↑)', icon: <MoveUpIcon />, press: move(-1) },
+              { label: 'Move down (Alt+↓)', icon: <MoveDownIcon />, press: move(1) },
+            ]}
+          />
+        </Place>
+        <Place place="extra">{remove('Delete column (Delete)')}</Place>
+      </aside>
+    );
+  }
+
+  if (tab === 'View' && selection.kind === 'view') {
+    const key = selection.key;
+    const view = editing.view(key);
+    const save = (next: ViewDef): void => {
+      editing.setView(key, next);
+    };
+
+    return (
+      <aside aria-label="View tab" className="inspector">
+        <Place place="own">
+          <ButtonGroup
+            label="View"
+            kind="segments"
+            buttons={[
+              {
+                label: 'Add column (Enter)',
+                icon: <AddRowIcon />,
+                press: () => {
+                  if (view) {
+                    const added = addViewColumn(view);
+                    save(added.view);
+                    editing.selectColumns(key, [added.id]);
+                    onOpenColumn({ table: key, id: added.id });
+                  }
+                },
+              },
+              {
+                label: 'Name (F2)',
+                icon: <NameIcon />,
+                press: () => {
+                  onFocus('name');
+                },
+              },
+              {
+                label: 'Materialized',
+                icon: <MaterializedIcon />,
+                pressed: view?.materialized === true,
+                press: done(() => {
+                  if (view) {
+                    save({ ...view, materialized: !view.materialized });
+                  }
+                }),
+              },
+            ]}
+          />
+          <ButtonGroup
+            label="Query"
+            kind="segments"
+            buttons={[
+              {
+                label: 'Query',
+                icon: <QueryIcon />,
+                press: () => {
+                  onFocus('query');
+                },
+              },
+              {
+                label: 'Read…',
+                icon: <ReadLinkIcon />,
+                press: () => {
+                  onFocus('read');
+                },
+              },
+              {
+                label: 'Add columns from…',
+                icon: <ColumnsFromIcon />,
+                press: () => {
+                  onFocus('from');
+                },
+              },
+            ]}
+          />
+        </Place>
+        <Place place="look">
+          {schemaMenu(view?.schema, (schema) => {
+            if (view) {
+              save(inSchema(view, schema));
+            }
+          })}
+          {swatches([key])}
+          <ButtonGroup
+            label="Note"
+            kind="segments"
+            buttons={[
+              {
+                label: 'Note',
+                icon: <NoteTextIcon />,
+                press: () => {
+                  onFocus('note');
+                },
+              },
+            ]}
+          />
+        </Place>
+        <Place place="extra">
+          <ButtonGroup label="Copy" kind="segments" buttons={[duplicate]} />
+          {remove('Delete view (Delete)')}
+        </Place>
+      </aside>
+    );
+  }
+
+  if (tab === 'Read' && selection.kind === 'read') {
+    return (
+      <aside aria-label="Read tab" className="inspector">
+        <Place place="extra">{remove('Delete read (Delete)')}</Place>
       </aside>
     );
   }
@@ -743,7 +944,16 @@ export function DatabaseTabPanel({
             ]}
           />
         </Place>
-        <Place place="look">{swatches([key])}</Place>
+        <Place place="look">
+          {schemaMenu(editing.enumeration(key)?.schema, (schema) => {
+            const enumeration = editing.enumeration(key);
+
+            if (enumeration) {
+              editing.setEnum(key, inSchema(enumeration, schema));
+            }
+          })}
+          {swatches([key])}
+        </Place>
         <Place place="extra">{remove('Delete enum (Delete)')}</Place>
       </aside>
     );
@@ -790,7 +1000,16 @@ export function DatabaseTabPanel({
             ]}
           />
         </Place>
-        <Place place="look">{swatches([key])}</Place>
+        <Place place="look">
+          {schemaMenu(
+            undefined,
+            (schema) => {
+              editing.setSchema(actions.groupTables?.(key) ?? [], schema);
+            },
+            'Move its tables to a schema',
+          )}
+          {swatches([key])}
+        </Place>
       </aside>
     );
   }

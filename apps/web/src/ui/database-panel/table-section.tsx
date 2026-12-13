@@ -19,10 +19,12 @@ import { reorderIndex, Select, Swatches, TextField } from './fields.js';
 import { TableIconGrid } from './table-icons.js';
 import { TableParts, type PartOpen } from './table-parts.js';
 import { isIndexed } from '../../diagrams/database-indexes.js';
+import { nameTakenIn, renamed, SchemaField } from './schema-field.js';
+import { inSchema } from '../../diagrams/database-views.js';
 import { COLORS } from '../inspector.js';
 
 /** Which of a table's fields a ribbon button asks the panel to focus. */
-export type TableField = 'name' | 'note';
+export type TableField = 'name' | 'note' | 'schema';
 
 /**
  * nameTaken
@@ -35,19 +37,9 @@ export function nameTaken(
   name: string,
   self: string,
 ): string | undefined {
-  const trimmed = name.trim();
-
-  if (trimmed === '') {
-    return 'A name is needed';
-  }
-
-  if (editing.tables().some((table) => table.key !== self && table.name === trimmed)) {
-    return `A table named ${trimmed} exists`;
-  }
-
-  return editing.enums().some((item) => item.key !== self && item.name === trimmed)
-    ? `An enum named ${trimmed} exists`
-    : undefined;
+  // Unique within its schema (docs/specs/database-schemas-views.md, item 2)
+  const schema = editing.objects().find((item) => item.key === self)?.schema;
+  return nameTakenIn(editing, name, self, schema);
 }
 
 // A column's badge, the block's: a key, or U for unique
@@ -166,7 +158,15 @@ export function TableSection({
         select={focusField?.field === 'name' ? focusField.n : undefined}
         validate={(text) => nameTaken(editing, text, tableKey)}
         onCommit={(text) => {
-          save({ ...table, name: text.trim() });
+          save(renamed(table, text));
+        }}
+      />
+      <SchemaField
+        editing={editing}
+        value={table.schema}
+        select={focusField?.field === 'schema' ? focusField.n : undefined}
+        onPick={(schema) => {
+          save(inSchema(table, schema));
         }}
       />
       <Swatches

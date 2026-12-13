@@ -62,6 +62,7 @@ import {
   TAB_PADDING,
   TONE_INK,
   TONE_MUTED,
+  TONE_PALE,
   TONE_WHITE,
   TYPE_FONT,
 } from './table-blocks.js';
@@ -277,6 +278,16 @@ export function layoutBlock(
       });
     };
     const header = block.header;
+    // The schema's prefix, paler than the name after it
+    part(
+      header.prefix,
+      FACE_BOLD,
+      HEADER_FONT,
+      header.prefixX,
+      headerTop() + (BLOCK_HEADER - ROW_LINE) / 2,
+      TONE_PALE,
+      true,
+    );
     part(
       header.name,
       FACE_BOLD,

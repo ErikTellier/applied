@@ -421,7 +421,16 @@ function Shell({
   };
   // A Database page's selection tab (item 19), from its selection; the whiteboard's for the rest
   const databaseTab = editing ? databaseTabName(editing.selection()) : undefined;
-  const contextual = databaseTab ?? (tabOfSelection === 'Pen' ? undefined : tabOfSelection);
+  // A view's tab named apart from the fixed View tab (docs/specs/database-schemas-views.md)
+  const selected = editing?.selection();
+  const viewTab =
+    selected?.kind === 'view'
+      ? editing?.view(selected.key)?.materialized === true
+        ? 'Materialized view'
+        : 'SQL view'
+      : undefined;
+  const contextual =
+    viewTab ?? databaseTab ?? (tabOfSelection === 'Pen' ? undefined : tabOfSelection);
   // The side panel (item 12): open on a Database page unless closed by its × or Ctrl+., open
   // again by the next selection; its tab, and the field or the column a ribbon button asks for
   const [panelClosed, setPanelClosed] = useState(false);
@@ -471,6 +480,16 @@ function Shell({
         setPanelClosed(false);
         setPanelTab('selection');
         setPartFocus({ ...part });
+      }),
+    [engineEditing],
+  );
+  // The engine's panel field to open (a new view's Query, once its name is kept)
+  useEffect(
+    () =>
+      engineEditing?.onFocusField((field) => {
+        setPanelClosed(false);
+        setPanelTab('selection');
+        setPanelFocus((last) => ({ field, n: (last?.n ?? 0) + 1 }));
       }),
     [engineEditing],
   );

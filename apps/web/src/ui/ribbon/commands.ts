@@ -74,6 +74,7 @@ import {
   ZoomOutIcon,
   DatabaseTableIcon,
   RelationIcon,
+  DatabaseViewIcon,
   EnumIcon,
   TableGroupIcon,
   ArrangeTablesIcon,
@@ -345,6 +346,8 @@ export const TOOLS: readonly RibbonCommand[] = [
   tool('Diagram', 'table', 'Table (T)', DatabaseTableIcon, DATABASE),
   tool('Diagram', 'relation', 'Relation (R)', RelationIcon, DATABASE),
   tool('Diagram', 'enum', 'Enum (E)', EnumIcon, DATABASE),
+  // A view (docs/specs/database-schemas-views.md, item 19): W, its V is the Select's
+  tool('Diagram', 'view', 'View (W)', DatabaseViewIcon, DATABASE),
   tool('Shapes', 'note', 'Note (N)', NoteIcon),
   tool('Shapes', 'text', 'Text (T)', TextIcon, WHITEBOARD),
   // A Database page's Text: its T is the Table's
@@ -409,8 +412,8 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
     },
   ),
 
-  // Home's tools, the Table group after the Enum
-  ...TOOLS.flatMap((command) => (command.tool === 'enum' ? [command, TABLE_GROUP] : [command])),
+  // Home's tools, the Table group after the View
+  ...TOOLS.flatMap((command) => (command.tool === 'view' ? [command, TABLE_GROUP] : [command])),
   action('Home', 'Media', 'library', 'Icon library (I)', IconsIcon),
   action('Home', 'Media', 'image', 'Image from a file', ImageIcon),
   // A Database page's arrangement of every table (docs/specs/database-editor.md, items 18, 22)

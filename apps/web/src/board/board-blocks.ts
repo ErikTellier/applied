@@ -66,6 +66,7 @@ import {
   isCardRole,
   KEY_ICON,
   LINK_ICON,
+  MATERIALIZED_LINE,
   MUTED,
   PILL_HEIGHT,
   PILL_RADIUS,
@@ -78,6 +79,7 @@ import {
   TABLE_ICON,
   tint,
   UNIQUE_BADGE,
+  VIEW_LINE,
   type BlockLayout,
 } from './table-blocks.js';
 import { blockMeasure, LINE_HEIGHT_RATIO, titleGrowth, type Measure } from './text-layout.js';
@@ -126,6 +128,7 @@ flat out vec4 vFill;
 flat out vec4 vLine;
 flat out float vLineWidth;
 flat out float vShadow;
+flat out float vDash;
 
 void main() {
   mat3 model = uWorldTransformMatrix * uTransformMatrix;
@@ -146,6 +149,7 @@ void main() {
   vLine = aLine;
   vLineWidth = aMeta.x;
   vShadow = aMeta.z;
+  vDash = aMeta.w;
 }
 `;
 
@@ -161,8 +165,13 @@ flat in vec4 vFill;
 flat in vec4 vLine;
 flat in float vLineWidth;
 flat in float vShadow;
+flat in float vDash;
 
 out vec4 finalColor;
+
+// A dashed line's dash and period, in board units (a view's outline)
+const float DASH = 6.0;
+const float DASH_PERIOD = 10.0;
 
 const vec3 SHADOW = vec3(29.0, 33.0, 40.0) / 255.0;
 
@@ -198,6 +207,12 @@ void main() {
 
   vec4 fill = vec4(vFill.rgb * vFill.a, vFill.a);
   vec4 line = vec4(vLine.rgb * vLine.a, vLine.a);
+
+  // Dashed: the line left out between dashes, along x on the long edges and y on the sides
+  if (vDash > 0.5 && mod(vLocal.x + vLocal.y + 4096.0, DASH_PERIOD) > DASH) {
+    line = fill;
+  }
+
   vec4 edge = line + fill * (1.0 - line.a);
   vec4 body = mix(edge, fill, inner / outer) * outer;
   finalColor = body + under * (1.0 - body.a);
@@ -730,6 +745,9 @@ export class BoardBlocks {
     const rows = (layout?.rows.length ?? 0) + (layout?.footer ? 1 : 0);
     // The card hugs its header far out, or when it has no row
     const height = headerOnly || rows === 0 ? BLOCK_BORDER * 2 + BLOCK_HEADER : card.height;
+    // A view's outline in its colour, dashed; a materialized view's solid and heavier
+    // (docs/specs/database-schemas-views.md, items 8 and 13)
+    const view = layout?.view;
     this.box(
       card.x,
       card.y,
@@ -738,10 +756,11 @@ export class BoardBlocks {
       CARD_RADIUS,
       CARD_RADIUS,
       CARD_FILL,
-      CARD_LINE,
-      CARD_BORDER,
+      view === undefined ? CARD_LINE : color,
+      view === undefined ? CARD_BORDER : view === 'view' ? VIEW_LINE : MATERIALIZED_LINE,
       card.rank,
       true,
+      view === 'view',
     );
     const last = headerOnly || rows === 0;
     this.box(
@@ -849,9 +868,11 @@ export class BoardBlocks {
           ? BADGE_KEY
           : parts.badge === BADGE_UNIQUE
             ? BADGE_UNIQUE
-            : foreign?.has(row.id) === true && !layout.enumeration
+            : parts.badge === BADGE_LINK
               ? BADGE_LINK
-              : BADGE_NONE;
+              : foreign?.has(row.id) === true && !layout.enumeration
+                ? BADGE_LINK
+                : BADGE_NONE;
       this.badge(badge, x, middle, color, card.rank);
 
       for (const pill of parts.pills) {
@@ -999,6 +1020,7 @@ export class BoardBlocks {
     lineWidth: number,
     rank: number,
     shadow: boolean,
+    dashed = false,
   ): void {
     if ((this.count + 1) * BLOCK_FLOATS > this.data.length) {
       const grown = new Float32Array(this.data.length * 2);
@@ -1020,7 +1042,7 @@ export class BoardBlocks {
     data[at + 8] = lineWidth;
     data[at + 9] = rank;
     data[at + 10] = shadow ? 1 : 0;
-    data[at + 11] = 0;
+    data[at + 11] = dashed ? 1 : 0;
     this.count += 1;
   }
 

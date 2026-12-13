@@ -7,6 +7,7 @@
 // diagram_rules/layout.rs).
 import { footerSummary, isIndexed } from './database-indexes.js';
 import type { ColumnDef, EnumDef, TableDef } from './database-model.js';
+import { fullName, type ViewDef } from './database-views.js';
 
 /** A table's and an enum's least width. */
 export const BLOCK_MIN_WIDTH = 280;
@@ -196,7 +197,7 @@ export function tableSize(
   );
   const inner = Math.max(
     rows + (BODY_PADDING_X + BLOCK_BORDER) * 2,
-    headerWidth(table.name, measure) + BLOCK_BORDER * 2,
+    headerWidth(fullName(table.schema, table.name), measure) + BLOCK_BORDER * 2,
   );
 
   return {
@@ -226,12 +227,59 @@ export function enumSize(
   );
   const inner = Math.max(
     rows + (BODY_PADDING_X + BLOCK_BORDER) * 2,
-    headerWidth(enumeration.name, measure) + BLOCK_BORDER * 2,
+    headerWidth(fullName(enumeration.schema, enumeration.name), measure) + BLOCK_BORDER * 2,
   );
 
   return {
     width: blockWidth(inner),
     height: BLOCK_BORDER * 2 + BLOCK_HEADER + rowsHeight(enumeration.values.length, VALUE_HEIGHT),
+  };
+}
+
+/**
+ * viewColumnWidth
+ *
+ * Args:    column: a view's column; measure: the font's widths
+ * Returns: the width its row needs: a table column's with no flag (the badge column holds the
+ *          source's link glyph)
+ */
+export function viewColumnWidth(
+  column: { name: string; type: string },
+  measure: BlockTextMeasure,
+): number {
+  return (
+    ROW_PADDING * 2 +
+    BADGE_COLUMN +
+    CELL_GAP +
+    measure(column.name, 'name') +
+    CELL_GAP +
+    measure(column.type, 'type')
+  );
+}
+
+/**
+ * viewSize
+ *
+ * Args:    view: a definition; measure: the font's widths
+ * Returns: its block's width and height, a table's rule with the view's rows
+ *          (docs/specs/database-schemas-views.md, "Sizes")
+ */
+export function viewSize(
+  view: ViewDef,
+  measure: BlockTextMeasure,
+): { width: number; height: number } {
+  const rows = view.columns.reduce(
+    (widest, column) => Math.max(widest, viewColumnWidth(column, measure)),
+    0,
+  );
+  const inner = Math.max(
+    rows + (BODY_PADDING_X + BLOCK_BORDER) * 2,
+    headerWidth(fullName(view.schema, view.name), measure) + BLOCK_BORDER * 2,
+  );
+
+  return {
+    width: blockWidth(inner),
+    height: BLOCK_BORDER * 2 + BLOCK_HEADER + rowsHeight(view.columns.length, ROW_HEIGHT),
   };
 }
 

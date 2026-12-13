@@ -7,6 +7,7 @@
 
 use super::indexes::{footer_summary, is_indexed};
 use super::model::{ColumnDef, EnumDef, TableDef};
+use super::views::{ViewDef, full_name};
 use crate::lettering::{face_of, measure_in};
 
 /// A table's and an enum's least width.
@@ -223,7 +224,7 @@ pub fn table_content_width(table: &TableDef) -> f64 {
         .fold(footer, f64::max);
 
     (rows + (BODY_PADDING_X + BLOCK_BORDER) * 2.0)
-        .max(header_width(&table.name) + BLOCK_BORDER * 2.0)
+        .max(header_width(&full_name(table.schema.as_deref(), &table.name)) + BLOCK_BORDER * 2.0)
 }
 
 /// table_size
@@ -254,8 +255,10 @@ pub fn enum_content_width(enumeration: &EnumDef) -> f64 {
         .map(|value| ROW_PADDING * 2.0 + measure_block_text(&value.name, BlockFont::Name))
         .fold(0.0, f64::max);
 
-    (rows + (BODY_PADDING_X + BLOCK_BORDER) * 2.0)
-        .max(header_width(&enumeration.name) + BLOCK_BORDER * 2.0)
+    (rows + (BODY_PADDING_X + BLOCK_BORDER) * 2.0).max(
+        header_width(&full_name(enumeration.schema.as_deref(), &enumeration.name))
+            + BLOCK_BORDER * 2.0,
+    )
 }
 
 /// enum_size
@@ -267,6 +270,40 @@ pub fn enum_size(enumeration: &EnumDef) -> (f64, f64) {
     (
         block_width(enum_content_width(enumeration)),
         BLOCK_BORDER * 2.0 + BLOCK_HEADER + rows_height(enumeration.values.len(), VALUE_HEIGHT),
+    )
+}
+
+/// view_content_width
+///
+/// Args:    view: a definition
+/// Returns: the width its content needs, as table_content_width's, a row its name and type with
+///          the badge column and no flag (docs/specs/database-schemas-views.md, "Sizes")
+pub fn view_content_width(view: &ViewDef) -> f64 {
+    let rows = view
+        .columns
+        .iter()
+        .map(|column| {
+            ROW_PADDING * 2.0
+                + BADGE_COLUMN
+                + CELL_GAP
+                + measure_block_text(&column.name, BlockFont::Name)
+                + CELL_GAP
+                + measure_block_text(&column.kind, BlockFont::Kind)
+        })
+        .fold(0.0, f64::max);
+
+    (rows + (BODY_PADDING_X + BLOCK_BORDER) * 2.0)
+        .max(header_width(&full_name(view.schema.as_deref(), &view.name)) + BLOCK_BORDER * 2.0)
+}
+
+/// view_size
+///
+/// Args:    view: a definition
+/// Returns: its block's width and height, a table's rule with the view's rows
+pub fn view_size(view: &ViewDef) -> (f64, f64) {
+    (
+        block_width(view_content_width(view)),
+        BLOCK_BORDER * 2.0 + BLOCK_HEADER + rows_height(view.columns.len(), ROW_HEIGHT),
     )
 }
 
@@ -304,6 +341,20 @@ mod tests {
                 "{}",
                 table.name
             );
+        }
+
+        for case in fixtures["views"].as_array().expect("views") {
+            let view = super::super::views::read_view(case["text"].as_str().expect("a text"))
+                .expect("a view");
+            let (width, height) = view_size(&view);
+
+            assert_eq!(width, case["width"].as_f64().expect("a width"));
+            let content = (view_content_width(&view) * 100.0).round() / 100.0;
+            assert_eq!(
+                content,
+                case["contentWidth"].as_f64().expect("a content width")
+            );
+            assert_eq!(height, case["height"].as_f64().expect("a height"));
         }
 
         for case in fixtures["enums"].as_array().expect("enums") {

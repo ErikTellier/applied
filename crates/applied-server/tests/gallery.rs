@@ -207,6 +207,9 @@ fn draws_the_data_model_as_a_database_page_with_no_problem() {
     };
     assert_eq!(count("SELECT count(*) FROM brick WHERE role = 1"), 9);
     assert_eq!(count("SELECT count(*) FROM brick WHERE role = 6"), 2);
+    // Its two views and their four read links (docs/specs/database-schemas-views.md)
+    assert_eq!(count("SELECT count(*) FROM brick WHERE role = 8"), 2);
+    assert_eq!(count("SELECT count(*) FROM arrow WHERE role = 9"), 4);
     assert_eq!(count("SELECT count(*) FROM brick WHERE role = 5"), 1);
     assert_eq!(count("SELECT count(*) FROM arrow WHERE role = 4"), 10);
     assert_eq!(count("SELECT count(*) FROM agent_step"), 0);

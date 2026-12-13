@@ -7,6 +7,8 @@ import type { DatabaseEditing, EnumDef, EnumValue } from '../../diagrams/databas
 import { parseType } from './column-type.js';
 import { reorderIndex, Swatches, TextField } from './fields.js';
 import { nameTaken } from './table-section.js';
+import { renamed, SchemaField } from './schema-field.js';
+import { inSchema } from '../../diagrams/database-views.js';
 
 /**
  * freeValueName
@@ -37,11 +39,14 @@ export function EnumSection({
   enumKey,
   focusName,
   focusLast,
+  focusSchema,
 }: {
   editing: DatabaseEditing;
   enumKey: string;
   focusName: number | undefined;
   focusLast: number | undefined;
+  /** A counter that changes when the ribbon asks for a new schema. */
+  focusSchema?: number | undefined;
 }): ReactElement | null {
   const enumeration = editing.enumeration(enumKey);
   const list = useRef<HTMLUListElement>(null);
@@ -138,7 +143,15 @@ export function EnumSection({
         select={focusName}
         validate={(text) => nameTaken(editing, text, enumKey)}
         onCommit={(text) => {
-          editing.setEnum(enumKey, { ...enumeration, name: text.trim() });
+          editing.setEnum(enumKey, renamed(enumeration, text));
+        }}
+      />
+      <SchemaField
+        editing={editing}
+        value={enumeration.schema}
+        select={focusSchema}
+        onPick={(schema) => {
+          editing.setEnum(enumKey, inSchema(enumeration, schema));
         }}
       />
       <Swatches

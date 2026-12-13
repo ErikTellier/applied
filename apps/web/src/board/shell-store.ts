@@ -26,7 +26,9 @@ export type Tool =
   // A Database page's (docs/specs/diagram-pages.md, item 17)
   | 'table'
   | 'enum'
-  | 'relation';
+  | 'relation'
+  // A Database page's view (docs/specs/database-schemas-views.md, item 15)
+  | 'view';
 
 /**
  * SaveState

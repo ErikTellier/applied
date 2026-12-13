@@ -20,6 +20,8 @@ import {
   type IndexDef,
 } from './database-indexes.js';
 
+import type { NamedObject, ViewDef } from './database-views.js';
+
 /** The version of the definitions' form, written as `v`. */
 export const DEFINITION_VERSION = 1;
 
@@ -61,6 +63,8 @@ export interface ColumnDef {
  */
 export interface TableDef {
   name: string;
+  /** Its schema (docs/specs/database-schemas-views.md); absent for the page's default one. */
+  schema?: string;
   icon: string | null;
   note: string | null;
   next: number;
@@ -79,6 +83,8 @@ export interface EnumValue {
 /** An enum's definition, its brick's text: its name and its values in order. */
 export interface EnumDef {
   name: string;
+  /** Its schema; absent for the page's default one. */
+  schema?: string;
   values: EnumValue[];
 }
 
@@ -124,6 +130,41 @@ function str(value: unknown, fallback = ''): string {
 
 function strOrNull(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null;
+}
+
+/**
+ * DEFAULT_SCHEMA
+ *
+ * Usage:  the page's default schema, written whole in qualified names; an object in it stores no
+ * schema (docs/specs/database-schemas-views.md, item 1).
+ */
+export const DEFAULT_SCHEMA = 'public';
+
+/**
+ * schemaOf
+ *
+ * Args:    value: a definition's `schema`, or a schema typed by hand
+ * Returns: the schema to keep: undefined for none, an empty or non-string value, a dotted one or
+ *          the default schema (one form for one meaning)
+ */
+export function schemaOf(value: unknown): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+
+  const schema = value.trim();
+
+  return schema === '' || schema.includes('.') || schema.toLowerCase() === DEFAULT_SCHEMA
+    ? undefined
+    : schema;
+}
+
+// The definition with its schema set, or without the key when it has none, so an object in the
+// default schema reads equal to one made before schemas
+function withSchema<T extends { schema?: string }>(definition: T, value: unknown): T {
+  const schema = schemaOf(value);
+
+  return schema === undefined ? definition : { ...definition, schema };
 }
 
 function bool(value: unknown): boolean {
@@ -197,24 +238,30 @@ export function readTable(text: string): TableDef | undefined {
   // The ids of columns, indexes and checks come from one counter
   const highest = [...seen].reduce((max, id) => Math.max(max, id), 0);
 
-  return {
-    name: str(value['name']),
-    icon: strOrNull(value['icon']),
-    note: strOrNull(value['note']),
-    next: Math.max(int(value['next'], 1), highest + 1),
-    columns,
-    ...(indexes.length > 0 ? { indexes } : {}),
-    ...(checks.length > 0 ? { checks } : {}),
-  };
+  return withSchema<TableDef>(
+    {
+      name: str(value['name']),
+      icon: strOrNull(value['icon']),
+      note: strOrNull(value['note']),
+      next: Math.max(int(value['next'], 1), highest + 1),
+      columns,
+      ...(indexes.length > 0 ? { indexes } : {}),
+      ...(checks.length > 0 ? { checks } : {}),
+    },
+    value['schema'],
+  );
 }
 
 /**
  * writeTable
  *
  * Args:    table: a definition
- * Returns: its canonical text: keys in a fixed order, no spaces, nulls written
+ * Returns: its canonical text: keys in a fixed order, no spaces, nulls written; `schema` last,
+ *          and only for an object outside the default schema
  */
 export function writeTable(table: TableDef): string {
+  const schema = schemaOf(table.schema);
+
   return JSON.stringify({
     v: DEFINITION_VERSION,
     name: table.name,
@@ -238,6 +285,7 @@ export function writeTable(table: TableDef): string {
       ? { indexes: table.indexes.map(writeIndex) }
       : {}),
     ...(table.checks && table.checks.length > 0 ? { checks: table.checks.map(writeCheck) } : {}),
+    ...(schema === undefined ? {} : { schema }),
   });
 }
 
@@ -263,7 +311,7 @@ export function readEnum(text: string): EnumDef | undefined {
     }
   }
 
-  return { name: str(value['name']), values };
+  return withSchema<EnumDef>({ name: str(value['name']), values }, value['schema']);
 }
 
 /**
@@ -273,10 +321,13 @@ export function readEnum(text: string): EnumDef | undefined {
  * Returns: its canonical text
  */
 export function writeEnum(enumeration: EnumDef): string {
+  const schema = schemaOf(enumeration.schema);
+
   return JSON.stringify({
     v: DEFINITION_VERSION,
     name: enumeration.name,
     values: enumeration.values.map((value) => ({ name: value.name, note: value.note })),
+    ...(schema === undefined ? {} : { schema }),
   });
 }
 
@@ -601,9 +652,9 @@ export function removeColumns(table: TableDef, ids: readonly number[]): TableDef
  * DatabaseSelection
  *
  * Usage:  what is selected on a Database page, as the side panel, the ribbon's tab and the keys
- * read it: nothing, tables, columns of one table, an index or a check of one table
- * (docs/specs/database-indexes.md), an enum, a group, a relation, or several kinds.
- * Keys are the bricks' and arrows' live keys (`#id` once saved).
+ * read it: nothing, tables, columns of one table or view, an index or a check of one table
+ * (docs/specs/database-indexes.md), an enum, a group, a relation, a view, a view's read link, or
+ * several kinds. Keys are the bricks' and arrows' live keys (`#id` once saved).
  */
 export type DatabaseSelection =
   | { kind: 'none' }
@@ -614,6 +665,8 @@ export type DatabaseSelection =
   | { kind: 'enum'; key: string }
   | { kind: 'group'; key: string }
   | { kind: 'relation'; key: string }
+  | { kind: 'view'; key: string }
+  | { kind: 'read'; key: string }
   | { kind: 'mixed'; count: number };
 
 /**
@@ -661,4 +714,20 @@ export interface DatabaseEditing {
   selectPart(table: string, kind?: 'index' | 'check', id?: number): void;
   /** Deletes what is selected, as the Delete key does. */
   deleteSelection(): void;
+  /** A view's definition, by its key (docs/specs/database-schemas-views.md). */
+  view(key: string): ViewDef | undefined;
+  /** The page's views, by full name, for the pickers. */
+  views(): { key: string; name: string }[];
+  /** The page's tables, views and enums with their schemas, for names and the query's words. */
+  objects(): NamedObject[];
+  /** The schemas the page's objects use, the default one aside, sorted. */
+  schemas(): string[];
+  /** A read link's view and read id, and the object it reads. */
+  readLink(key: string): { view: string; read: number; object: string | undefined } | undefined;
+  /** The object a view's read links to, by the read's id. */
+  readObject(view: string, read: number): string | undefined;
+  /** Sets a view's definition; the links of its reads follow (made, removed, pointed). */
+  setView(key: string, view: ViewDef, links?: ReadonlyMap<number, string>): void;
+  /** Sets several objects' schema in one change (undefined: the default one). */
+  setSchema(keys: readonly string[], schema: string | undefined): void;
 }

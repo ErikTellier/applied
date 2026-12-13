@@ -14,7 +14,7 @@
 // dropped near the line between their neighbours; docs/specs/arrow-heads-and-curves.md, Key
 // functionality 3). The brick hovered or selected alone shows its quick-connect handles, a press
 // on one starting a quick connect that the engine carries out (docs/specs/quick-connect.md).
-import { BLOCK_ENUM, BLOCK_TABLE } from './table-blocks.js';
+import { BLOCK_ENUM, BLOCK_VIEW, BLOCK_TABLE } from './table-blocks.js';
 import { minSideOf } from '@applied/contracts/look';
 import { LAYOUT_NONE, LAYOUT_ROW, unpackLayout } from '@applied/contracts/layout';
 import { LayoutOverflow } from './layouts.js';
@@ -460,7 +460,7 @@ export interface TurnHandle {
  *          never resized nor turned by hand (docs/specs/database-editor.md, item 1)
  */
 export function isBlock(fields: { role?: number }): boolean {
-  return fields.role === BLOCK_TABLE || fields.role === BLOCK_ENUM;
+  return fields.role === BLOCK_TABLE || fields.role === BLOCK_ENUM || fields.role === BLOCK_VIEW;
 }
 
 /**
@@ -1251,7 +1251,7 @@ export class Selection {
 
     // A Database page's table or enum frame: its text is its icon's name, chosen in the Table tab
     // (docs/specs/database-tables.md), never typed on the board
-    if (fields?.role === BLOCK_TABLE || fields?.role === BLOCK_ENUM) {
+    if (isBlock(fields ?? {})) {
       return false;
     }
 

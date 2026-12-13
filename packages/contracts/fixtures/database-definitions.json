@@ -1,5 +1,5 @@
 {
-  "about": "A Database page's definitions (docs/specs/database-editor.md, docs/specs/database-indexes.md): each case's text, read, gives its definition, written back in the canonical form `canonical`. Read alike by apps/web/src/diagrams/database-model.ts and crates/applied-server/src/diagram_rules/model.rs.",
+  "about": "A Database page's definitions (docs/specs/database-editor.md, docs/specs/database-indexes.md, database-schemas-views.md): each case's text, read, gives its definition, written back in the canonical form `canonical`. Read alike by apps/web/src/diagrams/database-model.ts and crates/applied-server/src/diagram_rules/model.rs.",
   "tables": [
     {
       "text": "{\"v\":1,\"name\":\"orders\",\"icon\":\"cart\",\"note\":null,\"next\":4,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":3,\"name\":\"total\",\"type\":\"numeric(10,2)\",\"pk\":false,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":\"0\",\"check\":\"total >= 0\",\"note\":\"in cents\"}]}",
@@ -157,6 +157,176 @@
         ]
       },
       "canonical": "{\"v\":1,\"name\":\"order_lines\",\"icon\":null,\"note\":null,\"next\":10,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"integer\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":\"identity\",\"default\":null,\"check\":null,\"note\":null},{\"id\":2,\"name\":\"order_id\",\"type\":\"integer\",\"pk\":false,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":3,\"name\":\"total\",\"type\":\"numeric(10,2)\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"generated\":{\"expr\":\"quantity * unit_price\",\"stored\":false},\"check\":null,\"note\":null}],\"indexes\":[{\"id\":6,\"name\":null,\"unique\":false,\"method\":\"gin\",\"parts\":[{\"column\":2,\"expr\":null,\"desc\":false},{\"column\":null,\"expr\":\"lower(sku)\",\"desc\":true}],\"where\":\"total > 0\",\"note\":null},{\"id\":7,\"name\":null,\"unique\":true,\"method\":null,\"parts\":[],\"where\":null,\"note\":null}],\"checks\":[{\"id\":8,\"name\":\"positive\",\"expr\":\"total >= 0\",\"note\":null},{\"id\":9,\"name\":null,\"expr\":\"\",\"note\":null}]}"
+    },
+    {
+      "text": "{\"v\":1,\"name\":\"invoices\",\"icon\":null,\"note\":null,\"next\":2,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}],\"schema\":\"billing\"}",
+      "table": {
+        "name": "invoices",
+        "icon": null,
+        "note": null,
+        "next": 2,
+        "columns": [
+          {
+            "id": 1,
+            "name": "id",
+            "type": "uuid",
+            "pk": true,
+            "notNull": true,
+            "unique": false,
+            "increment": null,
+            "default": null,
+            "check": null,
+            "note": null
+          }
+        ],
+        "schema": "billing"
+      },
+      "canonical": "{\"v\":1,\"name\":\"invoices\",\"icon\":null,\"note\":null,\"next\":2,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}],\"schema\":\"billing\"}"
+    },
+    {
+      "text": "{\"v\":1,\"name\":\"invoices\",\"icon\":null,\"note\":null,\"next\":2,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}],\"schema\":\"public\"}",
+      "table": {
+        "name": "invoices",
+        "icon": null,
+        "note": null,
+        "next": 2,
+        "columns": [
+          {
+            "id": 1,
+            "name": "id",
+            "type": "uuid",
+            "pk": true,
+            "notNull": true,
+            "unique": false,
+            "increment": null,
+            "default": null,
+            "check": null,
+            "note": null
+          }
+        ]
+      },
+      "canonical": "{\"v\":1,\"name\":\"invoices\",\"icon\":null,\"note\":null,\"next\":2,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}]}"
+    },
+    {
+      "text": "{\"v\":1,\"name\":\"invoices\",\"icon\":null,\"note\":null,\"next\":2,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}],\"schema\":\"PUBLIC\"}",
+      "table": {
+        "name": "invoices",
+        "icon": null,
+        "note": null,
+        "next": 2,
+        "columns": [
+          {
+            "id": 1,
+            "name": "id",
+            "type": "uuid",
+            "pk": true,
+            "notNull": true,
+            "unique": false,
+            "increment": null,
+            "default": null,
+            "check": null,
+            "note": null
+          }
+        ]
+      },
+      "canonical": "{\"v\":1,\"name\":\"invoices\",\"icon\":null,\"note\":null,\"next\":2,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}]}"
+    },
+    {
+      "text": "{\"v\":1,\"name\":\"invoices\",\"icon\":null,\"note\":null,\"next\":2,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}],\"schema\":\"a.b\"}",
+      "table": {
+        "name": "invoices",
+        "icon": null,
+        "note": null,
+        "next": 2,
+        "columns": [
+          {
+            "id": 1,
+            "name": "id",
+            "type": "uuid",
+            "pk": true,
+            "notNull": true,
+            "unique": false,
+            "increment": null,
+            "default": null,
+            "check": null,
+            "note": null
+          }
+        ]
+      },
+      "canonical": "{\"v\":1,\"name\":\"invoices\",\"icon\":null,\"note\":null,\"next\":2,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}]}"
+    },
+    {
+      "text": "{\"v\":1,\"name\":\"invoices\",\"icon\":null,\"note\":null,\"next\":2,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}],\"schema\":\"  \"}",
+      "table": {
+        "name": "invoices",
+        "icon": null,
+        "note": null,
+        "next": 2,
+        "columns": [
+          {
+            "id": 1,
+            "name": "id",
+            "type": "uuid",
+            "pk": true,
+            "notNull": true,
+            "unique": false,
+            "increment": null,
+            "default": null,
+            "check": null,
+            "note": null
+          }
+        ]
+      },
+      "canonical": "{\"v\":1,\"name\":\"invoices\",\"icon\":null,\"note\":null,\"next\":2,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}]}"
+    },
+    {
+      "text": "{\"v\":1,\"name\":\"invoices\",\"icon\":null,\"note\":null,\"next\":2,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}],\"schema\":7}",
+      "table": {
+        "name": "invoices",
+        "icon": null,
+        "note": null,
+        "next": 2,
+        "columns": [
+          {
+            "id": 1,
+            "name": "id",
+            "type": "uuid",
+            "pk": true,
+            "notNull": true,
+            "unique": false,
+            "increment": null,
+            "default": null,
+            "check": null,
+            "note": null
+          }
+        ]
+      },
+      "canonical": "{\"v\":1,\"name\":\"invoices\",\"icon\":null,\"note\":null,\"next\":2,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}]}"
+    },
+    {
+      "text": "{\"v\":1,\"name\":\"invoices\",\"icon\":null,\"note\":null,\"next\":2,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}],\"schema\":\" billing \"}",
+      "table": {
+        "name": "invoices",
+        "icon": null,
+        "note": null,
+        "next": 2,
+        "columns": [
+          {
+            "id": 1,
+            "name": "id",
+            "type": "uuid",
+            "pk": true,
+            "notNull": true,
+            "unique": false,
+            "increment": null,
+            "default": null,
+            "check": null,
+            "note": null
+          }
+        ],
+        "schema": "billing"
+      },
+      "canonical": "{\"v\":1,\"name\":\"invoices\",\"icon\":null,\"note\":null,\"next\":2,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}],\"schema\":\"billing\"}"
     }
   ],
   "notTables": ["", "orders", "{\"name\":\"no columns\"}", "[1,2]", "{broken"],
@@ -177,6 +347,20 @@
         ]
       },
       "canonical": "{\"v\":1,\"name\":\"order_status\",\"values\":[{\"name\":\"placed\",\"note\":null},{\"name\":\"paid\",\"note\":\"by card\"}]}"
+    },
+    {
+      "text": "{\"v\":1,\"name\":\"status\",\"values\":[{\"name\":\"open\",\"note\":null}],\"schema\":\"billing\"}",
+      "enum": {
+        "name": "status",
+        "values": [
+          {
+            "name": "open",
+            "note": null
+          }
+        ],
+        "schema": "billing"
+      },
+      "canonical": "{\"v\":1,\"name\":\"status\",\"values\":[{\"name\":\"open\",\"note\":null}],\"schema\":\"billing\"}"
     }
   ],
   "relations": [
@@ -308,6 +492,120 @@
         "to": 1
       },
       "minimum": 0
+    }
+  ],
+  "views": [
+    {
+      "text": "{\"v\":1,\"name\":\"unpaid_invoices\",\"materialized\":false,\"note\":null,\"query\":\"select i.id, i.total from billing.invoices i where i.paid_at is null\",\"next\":4,\"reads\":[{\"id\":1,\"name\":\"billing.invoices\"}],\"columns\":[{\"id\":2,\"name\":\"id\",\"type\":\"uuid\",\"source\":{\"read\":1,\"column\":1},\"note\":null},{\"id\":3,\"name\":\"days_late\",\"type\":\"integer\",\"source\":null,\"note\":\"since due\"}],\"schema\":\"reports\"}",
+      "view": {
+        "name": "unpaid_invoices",
+        "materialized": false,
+        "note": null,
+        "query": "select i.id, i.total from billing.invoices i where i.paid_at is null",
+        "next": 4,
+        "reads": [
+          {
+            "id": 1,
+            "name": "billing.invoices"
+          }
+        ],
+        "columns": [
+          {
+            "id": 2,
+            "name": "id",
+            "type": "uuid",
+            "source": {
+              "read": 1,
+              "column": 1
+            },
+            "note": null
+          },
+          {
+            "id": 3,
+            "name": "days_late",
+            "type": "integer",
+            "source": null,
+            "note": "since due"
+          }
+        ],
+        "schema": "reports"
+      },
+      "canonical": "{\"v\":1,\"name\":\"unpaid_invoices\",\"materialized\":false,\"note\":null,\"query\":\"select i.id, i.total from billing.invoices i where i.paid_at is null\",\"next\":4,\"reads\":[{\"id\":1,\"name\":\"billing.invoices\"}],\"columns\":[{\"id\":2,\"name\":\"id\",\"type\":\"uuid\",\"source\":{\"read\":1,\"column\":1},\"note\":null},{\"id\":3,\"name\":\"days_late\",\"type\":\"integer\",\"source\":null,\"note\":\"since due\"}],\"schema\":\"reports\"}"
+    },
+    {
+      "text": "{\"query\":\"x\",\"materialized\":true,\"next\":1,\"reads\":[{\"id\":2,\"name\":\"orders\"},{\"id\":0,\"name\":\"bad\"},{\"name\":\"noid\"}],\"columns\":[{\"id\":2,\"name\":\"dup\"},{\"id\":5,\"name\":\"total\",\"type\":\"numeric\",\"source\":{\"read\":2,\"column\":0}},{\"id\":6,\"name\":\"n\",\"source\":{\"read\":2,\"column\":3}}],\"schema\":\"public\"}",
+      "view": {
+        "name": "",
+        "materialized": true,
+        "note": null,
+        "query": "x",
+        "next": 7,
+        "reads": [
+          {
+            "id": 2,
+            "name": "orders"
+          }
+        ],
+        "columns": [
+          {
+            "id": 5,
+            "name": "total",
+            "type": "numeric",
+            "source": null,
+            "note": null
+          },
+          {
+            "id": 6,
+            "name": "n",
+            "type": "",
+            "source": {
+              "read": 2,
+              "column": 3
+            },
+            "note": null
+          }
+        ]
+      },
+      "canonical": "{\"v\":1,\"name\":\"\",\"materialized\":true,\"note\":null,\"query\":\"x\",\"next\":7,\"reads\":[{\"id\":2,\"name\":\"orders\"}],\"columns\":[{\"id\":5,\"name\":\"total\",\"type\":\"numeric\",\"source\":null,\"note\":null},{\"id\":6,\"name\":\"n\",\"type\":\"\",\"source\":{\"read\":2,\"column\":3},\"note\":null}]}"
+    },
+    {
+      "text": "{\"v\":1,\"name\":\"v\",\"query\":\"\",\"columns\":[]}",
+      "view": {
+        "name": "v",
+        "materialized": false,
+        "note": null,
+        "query": "",
+        "next": 1,
+        "reads": [],
+        "columns": []
+      },
+      "canonical": "{\"v\":1,\"name\":\"v\",\"materialized\":false,\"note\":null,\"query\":\"\",\"next\":1,\"reads\":[],\"columns\":[]}"
+    }
+  ],
+  "notViews": [
+    "",
+    "v",
+    "{\"columns\":[]}",
+    "{\"query\":\"x\"}",
+    "{\"query\":\"x\",\"columns\":{}}",
+    "[1]",
+    "{\"v\":1,\"name\":\"orders\",\"icon\":\"cart\",\"note\":null,\"next\":4,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":3,\"name\":\"total\",\"type\":\"numeric(10,2)\",\"pk\":false,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":\"0\",\"check\":\"total >= 0\",\"note\":\"in cents\"}]}"
+  ],
+  "viewLinks": [
+    {
+      "text": "{\"v\":1,\"read\":3}",
+      "read": 3,
+      "canonical": "{\"v\":1,\"read\":3}"
+    },
+    {
+      "text": "{\"read\":-1}",
+      "read": 0,
+      "canonical": null
+    },
+    {
+      "text": "x",
+      "read": 0,
+      "canonical": null
     }
   ]
 }
