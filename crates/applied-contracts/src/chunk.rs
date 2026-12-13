@@ -37,9 +37,9 @@
 
 use crate::brick::{
     BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks, MAX_ALIGN, MAX_BRICK_SIDE, MAX_INSIDE_ID,
-    MAX_INSIDE_SCALE, MAX_ORDER, MAX_SHAPE, MAX_TEXT_LENGTH, MIN_INSIDE_SCALE, MIN_STROKE_SIDE,
-    ORDER_STEP, SHAPE_FRAME, SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, group_rule,
-    is_image_hash,
+    MAX_INSIDE_SCALE, MAX_ORDER, MAX_SHAPE, MIN_INSIDE_SCALE, MIN_STROKE_SIDE, ORDER_STEP,
+    SHAPE_FRAME, SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, group_rule, is_image_hash,
+    max_text_length,
 };
 use crate::layout::{NO_LAYOUT, is_layout};
 use crate::look::{NO_LOOK, is_look, look_rule};
@@ -240,10 +240,10 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
     }
 
     for (i, text) in bricks.text.iter().enumerate() {
-        if text.chars().count() > MAX_TEXT_LENGTH {
-            return Err(ChunkError(format!(
-                "Brick {i}: a text longer than {MAX_TEXT_LENGTH}."
-            )));
+        let most = max_text_length(text);
+
+        if text.chars().count() > most {
+            return Err(ChunkError(format!("Brick {i}: a text longer than {most}.")));
         }
     }
 
