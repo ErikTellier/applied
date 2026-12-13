@@ -140,7 +140,12 @@ test('makes a Database page from the menu and from the window, its tools in Home
   ]);
 });
 
-test('types a table, marks it without a key, and K makes its key', async ({ page }) => {
+// The old Database tab (Keys first, Fit, the Column tab's flags) and the problems' panel over the
+// board are replaced by the side panel and the selection's tabs, which edit through the engine's
+// DatabaseEditing (docs/specs/database-editor.md, items 12 and 19). This test drives the old
+// engine's rows: it is rewritten with the engine's editing when the parts are merged (the spec's
+// Validation).
+test.fixme('types a table, marks it without a key, and K makes its key', async ({ page }) => {
   await openDatabase(page);
   await pressBoardCorner(page);
 
@@ -200,7 +205,12 @@ test('types a table, marks it without a key, and K makes its key', async ({ page
   await expect.poll(() => redAbove(page, 'customers')).toBe(0);
 });
 
-test('makes a table at the block size, fits it, sets its icon and keeps the dialect', async ({
+// The old Database tab (Keys first, Fit, the Column tab's flags) and the problems' panel over the
+// board are replaced by the side panel and the selection's tabs, which edit through the engine's
+// DatabaseEditing (docs/specs/database-editor.md, items 12 and 19). This test drives the old
+// engine's rows: it is rewritten with the engine's editing when the parts are merged (the spec's
+// Validation).
+test.fixme('makes a table at the block size, fits it, sets its icon and keeps the dialect', async ({
   page,
 }) => {
   const id = await openDatabase(page);

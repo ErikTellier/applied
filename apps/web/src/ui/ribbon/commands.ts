@@ -77,8 +77,8 @@ import {
   EnumIcon,
   TableGroupIcon,
   ArrangeTablesIcon,
+  ProblemsIcon,
   dialectIcon,
-  FitColumnsIcon,
 } from '../icons.js';
 
 /**
@@ -161,10 +161,11 @@ export type RibbonAction =
   | 'toggleLists'
   | 'hideInterface'
   | 'checkUpdates'
-  // A Database page's (docs/specs/diagram-pages.md, item 17)
+  // A Database page's (docs/specs/database-editor.md, item 18): a group around the tables
+  // selected, every table arranged, the side panel's Problems tab
   | 'db:group'
   | 'db:arrange'
-  | 'db:fit'
+  | 'db:problems'
   | `dialect:${string}`
   | 'installUpdate'
   // A note's (docs/specs/notes.md): run by its editor
@@ -329,12 +330,13 @@ const DIALECTS = [
   { id: 'sqlite', name: 'SQLite', badge: 'Lite' },
 ] as const;
 
-// A Database page's Table group: an action on the tables selected, beside its tools in Home
+// A Database page's Group: an action on the tables selected, beside its tools in Home
+// (docs/specs/database-editor.md, item 18)
 const TABLE_GROUP: RibbonCommand = {
   id: 'db-group',
   tab: 'Home',
   group: 'Diagram',
-  label: 'Table group (G)',
+  label: 'Group (G)',
   icon: TableGroupIcon,
   action: 'db:group',
   needs: 'selection',
@@ -362,9 +364,8 @@ export const TOOLS: readonly RibbonCommand[] = [
   tool('Links', 'line', 'Line (L)', LineIcon, WHITEBOARD),
   tool('Links', 'frame', 'Frame (F)', FrameIcon, WHITEBOARD),
   tool('Draw', 'pencil', 'Pencil (P)', PencilIcon, EVERY),
+  // Not on a Database page: its E is the Enum's, and Home has none (item 18)
   tool('Draw', 'eraser', 'Eraser (E)', EraserIcon, ['whiteboard', 'note']),
-  // A Database page's Eraser: its E is the Enum's
-  { ...tool('Draw', 'eraser', 'Eraser', EraserIcon, DATABASE), id: 'tool-eraser-database' },
 ];
 
 // A line kind's button of a note's Home
@@ -423,11 +424,8 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
   ...TOOLS.flatMap((command) => (command.tool === 'enum' ? [command, TABLE_GROUP] : [command])),
   action('Home', 'Media', 'library', 'Icon library (I)', IconsIcon),
   action('Home', 'Media', 'image', 'Image from a file', ImageIcon),
-  // A Database page's arrangements of every table (docs/specs/diagram-pages.md, item 17)
+  // A Database page's arrangement of every table (docs/specs/database-editor.md, items 18, 22)
   action('Home', 'Arrange', 'db:arrange', 'Arrange every table (Shift+A)', ArrangeTablesIcon, {
-    pages: DATABASE,
-  }),
-  action('Home', 'Arrange', 'db:fit', 'Fit every table to its columns', FitColumnsIcon, {
     pages: DATABASE,
   }),
   // The page's dialect: the types its columns are offered and checked against, its badge
@@ -481,6 +479,9 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
       { pages: EVERY },
     ),
   ),
+  // A Database page's problems, Home's last group, at its right: the side panel's Problems tab,
+  // its count drawn on the icon (docs/specs/database-editor.md, item 18)
+  action('Home', 'Problems', 'db:problems', 'Problems', ProblemsIcon, { pages: DATABASE }),
 
   action('View', 'Zoom', 'zoomOut', 'Zoom out', ZoomOutIcon),
   action('View', 'Zoom', 'zoomActual', 'Zoom to 100% (Ctrl+0)', ZoomActualIcon, { text: '100 %' }),

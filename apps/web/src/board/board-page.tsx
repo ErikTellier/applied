@@ -26,7 +26,20 @@ import { fetchAgents, type AgentsState } from '../api/agents.js';
 import { AgentsPanel } from '../ui/agents-panel.js';
 import { ProblemsCount, ProblemsPanel } from '../ui/problems-panel.js';
 import { DatabaseTabPanel } from '../ui/database-tab.js';
-import type { DatabaseTab } from '../diagrams/database-edits.js';
+import type { DatabaseEditing } from '../diagrams/database-model.js';
+import {
+  DatabasePanel,
+  type ColumnFocus,
+  type DatabasePanelTab,
+  type PanelFocus,
+} from '../ui/database-panel/database-panel.js';
+import {
+  databaseTabName,
+  selectionId,
+  type DatabaseActions,
+} from '../ui/database-panel/database-actions.js';
+import { devDatabase } from '../ui/database-panel/dev-database.js';
+import { useEditingVersion } from '../ui/database-panel/fields.js';
 import {
   pageProblems,
   type NotebookPage,
@@ -243,15 +256,6 @@ function useProblems(page: NotebookPage | undefined, saved: boolean): PageProble
   return found !== undefined && found.id === id ? found.problems : NO_PROBLEMS;
 }
 
-// The selection tabs of a Database page
-const DATABASE_TABS: ReadonlySet<string> = new Set<DatabaseTab>([
-  'Table',
-  'Column',
-  'Relation',
-  'Enum',
-  'Table group',
-]);
-
 // Whether a dialect's button names one of a Database page's dialects
 const DIALECTS: readonly string[] = ['generic', 'postgresql', 'mysql', 'sqlite'];
 const isDialect = (value: string): value is NonNullable<PageSettings['dialect']> =>
@@ -400,12 +404,59 @@ function Shell({
   // A note has no selection's tab: its text is not bricks. The Pencil has none either: its pens
   // are in Home (docs/specs/ribbon-unified.md, item 7)
   const tabOfSelection = inspector && !note ? selectionTab(inspector) : undefined;
-  const contextual = tabOfSelection === 'Pen' ? undefined : tabOfSelection;
-  // A Database page's tab (docs/specs/diagram-pages.md, item 17), on its pages alone
-  const databaseTab =
-    page?.diagram === 'database' && DATABASE_TABS.has(contextual ?? '')
-      ? (contextual as DatabaseTab)
-      : undefined;
+  // A Database page's editing (docs/specs/database-editor.md, item 12) and the engine's commands
+  // beyond it. Until the engine's interaction part offers its own, development's fake page
+  // (?fake-database) stands in: the merge puts the engine's DatabaseEditing here
+  const database = page?.diagram === 'database';
+  const fakeDatabase = database ? devDatabase() : undefined;
+  const editing: DatabaseEditing | undefined = fakeDatabase?.editing;
+  useEditingVersion(editing);
+  const databaseActions: DatabaseActions = {
+    ...(engine ? { duplicate: engine.duplicate, group: engine.groupTables } : {}),
+    ...fakeDatabase?.actions,
+  };
+  // A Database page's selection tab (item 19), from its selection; the whiteboard's for the rest
+  const databaseTab = editing ? databaseTabName(editing.selection()) : undefined;
+  const contextual = databaseTab ?? (tabOfSelection === 'Pen' ? undefined : tabOfSelection);
+  // The side panel (item 12): open on a Database page unless closed by its × or Ctrl+., open
+  // again by the next selection; its tab, and the field or the column a ribbon button asks for
+  const [panelClosed, setPanelClosed] = useState(false);
+  const [panelTab, setPanelTab] = useState<DatabasePanelTab>('selection');
+  const [panelFocus, setPanelFocus] = useState<PanelFocus | undefined>(undefined);
+  const [columnFocus, setColumnFocus] = useState<ColumnFocus | undefined>(undefined);
+  const databaseSelection = editing ? selectionId(editing.selection()) : undefined;
+  const [seenSelection, setSeenSelection] = useState(databaseSelection);
+
+  if (seenSelection !== databaseSelection) {
+    setSeenSelection(databaseSelection);
+
+    if (editing && editing.selection().kind !== 'none') {
+      setPanelClosed(false);
+      setPanelTab('selection');
+    }
+  }
+
+  const panelShown = database && !hidden && !panelClosed;
+  // A ribbon button that writes a text: the panel open on its field
+  const focusPanel = (field: PanelFocus['field']): void => {
+    setPanelClosed(false);
+    setPanelTab('selection');
+    setPanelFocus({ field, n: (panelFocus?.n ?? 0) + 1 });
+  };
+  const openColumn = (focus: ColumnFocus): void => {
+    setPanelClosed(false);
+    setPanelTab('selection');
+    setColumnFocus(focus);
+  };
+  // The Problems pill or button: the panel's Problems tab, or the panel closed when it shows it
+  const toggleProblems = (): void => {
+    if (panelShown && panelTab === 'problems') {
+      setPanelClosed(true);
+    } else {
+      setPanelClosed(false);
+      setPanelTab('problems');
+    }
+  };
 
   useEffect(() => {
     if (shell) {
@@ -444,6 +495,10 @@ function Shell({
       } else if (event.altKey && !event.ctrlKey && event.key === 'ArrowRight') {
         event.preventDefault();
         engine?.notebook.forward();
+      } else if (event.ctrlKey && !event.altKey && event.key === '.') {
+        // A Database page's side panel closed, or open again (docs/specs/database-editor.md)
+        event.preventDefault();
+        setPanelClosed((was) => !was);
       } else if (event.ctrlKey && event.altKey && event.code === 'KeyN' && engine) {
         event.preventDefault();
         const shown = engine.shell.get();
@@ -621,14 +676,15 @@ function Shell({
         }
 
         break;
-      // A Database page's commands (docs/specs/diagram-pages.md, item 17)
+      // A Database page's commands (docs/specs/database-editor.md, item 18)
       case 'db':
         if (value === 'group') {
-          engine.groupTables();
+          (databaseActions.group ?? engine.groupTables)();
         } else if (value === 'arrange') {
           engine.arrangeTables();
-        } else if (value === 'fit') {
-          engine.fitTables();
+        } else if (value === 'problems') {
+          toggleProblems();
+          return;
         }
 
         break;
@@ -789,23 +845,14 @@ function Shell({
             )
           }
         >
-          {engine && shell && active === 'context' && inspector && databaseTab && (
+          {engine && shell && active === 'context' && editing && databaseTab && (
             <DatabaseTabPanel
               key={contextual}
-              tab={databaseTab}
-              state={inspector}
-              onCommand={(command) => {
-                engine.database(command);
-                keyboardBack();
-              }}
-              onEdit={(property, value) => {
-                engine.edit(property, value);
-                keyboardBack();
-              }}
-              onDelete={() => {
-                engine.removeSelected();
-                keyboardBack();
-              }}
+              editing={editing}
+              actions={databaseActions}
+              onFocus={focusPanel}
+              onOpenColumn={openColumn}
+              onDone={keyboardBack}
             />
           )}
           {engine && shell && active === 'context' && inspector && !databaseTab && (
@@ -877,6 +924,11 @@ function Shell({
               listsShown={!listsHidden}
               agentsOpen={agentsOpen}
               dialect={page?.settings?.dialect}
+              problems={
+                database
+                  ? { count: problems.length, open: panelShown && panelTab === 'problems' }
+                  : undefined
+              }
               kind={kind}
               tool={shell.tool}
               onTool={chooseTool}
@@ -921,13 +973,18 @@ function Shell({
           {engine && page?.kind === 'diagram' && !hidden && (
             <ProblemsCount
               problems={problems}
-              open={problemsOpen}
+              open={database ? panelShown && panelTab === 'problems' : problemsOpen}
               onToggle={() => {
-                setProblemsOpen(!problemsOpen);
+                if (database) {
+                  toggleProblems();
+                } else {
+                  setProblemsOpen(!problemsOpen);
+                }
               }}
             />
           )}
-          {engine && page?.kind === 'diagram' && !hidden && problemsOpen && (
+          {/* A diagram page of another type keeps its problems' panel over the board */}
+          {engine && page?.kind === 'diagram' && !database && !hidden && problemsOpen && (
             <ProblemsPanel
               problems={problems}
               onPick={(problem) => {
@@ -1045,6 +1102,26 @@ function Shell({
           )}
           {children}
         </div>
+        {/* A Database page's side panel, beside the board: the canvas narrower, its centre kept */}
+        {engine && panelShown && (
+          <DatabasePanel
+            editing={editing}
+            actions={databaseActions}
+            problems={problems}
+            onPickProblem={(problem) => {
+              engine.showProblem(problem.bricks, problem.arrows);
+              engine.focus();
+            }}
+            tab={panelTab}
+            onTab={setPanelTab}
+            onClose={() => {
+              setPanelClosed(true);
+              engine.focus();
+            }}
+            focusColumn={columnFocus}
+            focus={panelFocus}
+          />
+        )}
       </div>
     </main>
   );
