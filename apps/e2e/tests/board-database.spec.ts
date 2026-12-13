@@ -5,11 +5,14 @@
 // - Table (T) and a click place a table, its name typed, Enter adding a column after another;
 // - a table without a key is a problem: the count at the board's foot, the panel's line, a click
 //   on it selecting the table; a column selected shows the Column tab, and K makes it the key,
-//   which clears the problem, its name then drawn bold as the DBML tools draw a key.
+//   which clears the problem, its name then drawn bold as the DBML tools draw a key; the table
+//   is outlined in red while it has the problem;
+// - Fit every table draws a table in to its widest row; a dialect chosen in Home is pressed and
+//   kept in the page's settings.
 // Each test puts the notebook back as it found it: one section, one page.
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
-import { pressBoardCorner } from '../support/board-view.js';
+import { distance, pixelsOf, pressBoardCorner, query, rgb } from '../support/board-view.js';
 
 test.setTimeout(60_000);
 
@@ -19,6 +22,7 @@ interface Listed {
     region: number;
     kind: string;
     diagram?: string | null;
+    settings?: { dialect?: string } | null;
     title: string;
   }[];
 }
@@ -65,6 +69,38 @@ async function clickRow(page: Page, text: string): Promise<void> {
   }
 
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+}
+
+// The problems' red (apps/web/src/board/selection-overlay.ts, MARK_RED)
+const MARK_RED = 0xe5484d;
+
+// How many pixels of the problems' red a strip just above a row holds: a table's mark's outline
+// runs there
+async function redAbove(page: Page, text: string): Promise<number> {
+  const box = await rowText(page, text).boundingBox();
+
+  if (!box) {
+    throw new Error(`No row ${text} on the board`);
+  }
+
+  const clip = {
+    x: Math.round(box.x),
+    y: Math.round(box.y - 14),
+    width: Math.round(box.width),
+    height: 12,
+  };
+  const pixel = await pixelsOf(page, clip);
+  let red = 0;
+
+  for (let y = 0; y < clip.height; y += 1) {
+    for (let x = 0; x < clip.width; x += 1) {
+      if (distance(pixel(x, y), rgb(MARK_RED)) < 48) {
+        red += 1;
+      }
+    }
+  }
+
+  return red;
 }
 
 test.beforeEach(resetNotebook);
@@ -131,6 +167,9 @@ test('types a table, marks it without a key, and K makes its key', async ({ page
   const panel = page.getByRole('complementary', { name: 'Problems' });
   await expect(panel).toContainText('customers has no primary key');
 
+  // The table outlined in red, above its header
+  await expect.poll(() => redAbove(page, 'customers')).toBeGreaterThan(20);
+
   // A click on the problem selects the table
   await panel.getByRole('button', { name: /customers has no primary key/ }).click();
   await expect(page.getByRole('tab', { name: 'Table' })).toBeVisible();
@@ -149,4 +188,47 @@ test('types a table, marks it without a key, and K makes its key', async ({ page
   );
   await expect(page.getByRole('button', { name: 'No problems' })).toBeVisible();
   await expect(rowText(page, 'email').locator('span').first()).toHaveCSS('font-weight', '700');
+  await pressBoardCorner(page);
+  await expect.poll(() => redAbove(page, 'customers')).toBe(0);
+});
+
+test('fits every table to its columns and keeps the dialect chosen', async ({ page }) => {
+  const id = await openDatabase(page);
+  await pressBoardCorner(page);
+  await page.keyboard.press('t');
+  const host = await page.getByTestId('board-host').boundingBox();
+
+  if (!host) {
+    throw new Error('The board is not shown');
+  }
+
+  await page.mouse.click(host.x + host.width / 2 - 120, host.y + host.height / 2 - 80);
+  await page.keyboard.type('tags');
+  await page.keyboard.press('Escape');
+  await pressBoardCorner(page);
+
+  // A new table is 240 wide; `tags` and `id uuid pk` need less: the narrowest table, 160
+  const tableWidth = async (): Promise<number | undefined> => {
+    // The frame under the header named `tags`: the latest, as other tests' bricks stay in the file
+    const rows = await query<{ width: number }>(
+      `SELECT frame.width FROM brick frame JOIN brick header
+         ON header.role = 2 AND header.text = 'tags' AND header.x = frame.x AND header.y = frame.y
+       WHERE frame.role = 1 ORDER BY frame.id DESC LIMIT 1`,
+      [],
+    );
+    return rows[0]?.width;
+  };
+  await expect.poll(tableWidth).toBe(240);
+  await page.getByRole('button', { name: 'Fit every table to its columns' }).click();
+  await expect.poll(tableWidth).toBe(160);
+
+  // The dialect: Generic until another is chosen, kept in the page's settings
+  const dialect = (name: string) => page.getByRole('button', { name: `Dialect: ${name}` });
+  await expect(dialect('Generic')).toHaveAttribute('aria-pressed', 'true');
+  await dialect('PostgreSQL').click();
+  await expect(dialect('PostgreSQL')).toHaveAttribute('aria-pressed', 'true');
+  await expect(dialect('Generic')).toHaveAttribute('aria-pressed', 'false');
+  await expect
+    .poll(async () => (await notebook()).pages.find((entry) => entry.id === id)?.settings?.dialect)
+    .toBe('postgresql');
 });

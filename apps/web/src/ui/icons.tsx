@@ -850,3 +850,51 @@ export const UngroupTablesIcon = (): ReactElement => (
     <path d="M7 7l6 6M13 7l-6 6" />
   </Icon>
 );
+
+// A Database page's arrangements (docs/specs/diagram-pages.md, item 17)
+
+/** Arrange every table: tables in layers, left to right, joined by their relations. */
+export const ArrangeTablesIcon = (): ReactElement => (
+  <Icon>
+    <rect x="2" y="3" width="5" height="6" rx="1" />
+    <rect x="13" y="3" width="5" height="5" rx="1" />
+    <rect x="13" y="12" width="5" height="5" rx="1" />
+    <path d="M7 6h3v8.5h3M10 5.5h3" />
+  </Icon>
+);
+
+/** Fit to its columns: a table's width drawn in to its widest row. */
+export const FitColumnsIcon = (): ReactElement => (
+  <Icon>
+    <rect x="5" y="4" width="10" height="12" rx="1" />
+    <path d="M5 8h10M1.5 10h2.5M18.5 10h-2.5M2.5 8.5L4 10l-1.5 1.5M17.5 8.5L16 10l1.5 1.5" />
+  </Icon>
+);
+
+/** Keys first: the key's row moved to the table's top. */
+export const KeysFirstIcon = (): ReactElement => (
+  <Icon>
+    <circle cx="5" cy="5.5" r="2.5" />
+    <path d="M7.5 5.5H13M10 15h7.5M10 11h7.5M15 3v6M12.5 6.5L15 9l2.5-2.5" />
+  </Icon>
+);
+
+/**
+ * dialectIcon
+ *
+ * Args:    badge: a Database page's dialect's short name (PG, My, Lite, SQL)
+ * Returns: its icon: a database's cylinder with the badge under it (docs/specs/diagram-pages.md,
+ *          item 17), the badge being the one word the ribbon shows, as the dialect is a name
+ */
+export function dialectIcon(badge: string): () => ReactElement {
+  const DialectIcon = (): ReactElement => (
+    <span className="ribbon-dialect">
+      <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true">
+        <ellipse cx="10" cy="5" rx="6" ry="2.5" fill="none" stroke="currentColor" />
+        <path d="M4 5v8c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5V5" fill="none" stroke="currentColor" />
+      </svg>
+      <span className="ribbon-dialect-badge">{badge}</span>
+    </span>
+  );
+  return DialectIcon;
+}

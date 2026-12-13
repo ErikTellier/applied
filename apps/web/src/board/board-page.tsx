@@ -27,7 +27,12 @@ import { AgentsPanel } from '../ui/agents-panel.js';
 import { ProblemsCount, ProblemsPanel } from '../ui/problems-panel.js';
 import { DatabaseTabPanel } from '../ui/database-tab.js';
 import type { DatabaseTab } from '../diagrams/database-edits.js';
-import { pageProblems, type NotebookPage, type PageProblem } from '../api/notebook.js';
+import {
+  pageProblems,
+  type NotebookPage,
+  type PageProblem,
+  type PageSettings,
+} from '../api/notebook.js';
 import { Inspector, selectionTab } from '../ui/inspector.js';
 import { NotebookLists } from '../ui/notebook-lists.js';
 import { PageHeader } from '../ui/page-header.js';
@@ -247,6 +252,11 @@ const DATABASE_TABS: ReadonlySet<string> = new Set<DatabaseTab>([
   'Table group',
 ]);
 
+// Whether a dialect's button names one of a Database page's dialects
+const DIALECTS: readonly string[] = ['generic', 'postgresql', 'mysql', 'sqlite'];
+const isDialect = (value: string): value is NonNullable<PageSettings['dialect']> =>
+  DIALECTS.includes(value);
+
 // A page with no problems found yet
 const NO_PROBLEMS: PageProblem[] = [];
 
@@ -456,6 +466,11 @@ function Shell({
   // (docs/specs/diagram-pages.md, item 5)
   const kind = ribbonPageOf(page);
   const problems = useProblems(page, shell?.save === 'saved');
+
+  // The problems marked on the board, red or amber (docs/specs/diagram-pages.md, items 6 and 9)
+  useEffect(() => {
+    engine?.setProblems(problems);
+  }, [engine, problems]);
   const shownTab = tab;
   const active = contextual !== undefined && onSelection ? 'context' : shownTab;
   // An inspector's press gives the keyboard back to the board, unless a text is open: it keeps it
@@ -599,8 +614,23 @@ function Shell({
       case 'duplicate':
         engine.duplicate();
         break;
-      case 'db:group':
-        engine.groupTables();
+      // A Database page's dialect, kept in its settings (docs/specs/diagram-pages.md, item 17)
+      case 'dialect':
+        if (page && isDialect(value)) {
+          engine.notebook.setDialect(page.id, value);
+        }
+
+        break;
+      // A Database page's commands (docs/specs/diagram-pages.md, item 17)
+      case 'db':
+        if (value === 'group') {
+          engine.groupTables();
+        } else if (value === 'arrange') {
+          engine.arrangeTables();
+        } else if (value === 'fit') {
+          engine.fitTables();
+        }
+
         break;
       case 'image':
         imagePicker.current?.click();
@@ -846,6 +876,7 @@ function Shell({
               }}
               listsShown={!listsHidden}
               agentsOpen={agentsOpen}
+              dialect={page?.settings?.dialect}
               kind={kind}
               tool={shell.tool}
               onTool={chooseTool}

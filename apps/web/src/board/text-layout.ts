@@ -161,6 +161,34 @@ export const ROLE_COLUMN = 3;
 export const COLUMN_TYPE_TONE = 1;
 
 /**
+ * columnWidth
+ *
+ * Args:    text: a column's line, or a header's name; textSize; measure: the font's widths;
+ *          header: a table's header
+ * Returns: the width its row needs to show its name and its type whole, as layoutColumn lays
+ *          them out (Fit to its columns, docs/specs/diagram-pages.md, item 17)
+ */
+export function columnWidth(
+  text: string,
+  textSize: number,
+  measure: Measure,
+  header = false,
+): number {
+  const fontSize = textSizeOf(textSize);
+  const words = text.replace(/\*\*/g, '').split('--')[0]?.trim().split(/\s+/) ?? [];
+  const name = words[0] ?? '';
+  const type = header ? '' : (words[1] ?? '');
+  const key = header || words.slice(2).some((word) => word.toLowerCase() === 'pk');
+  const gap = type === '' ? 0 : measure(' ') * 2;
+
+  const typeWidth = measure(type);
+  // The type keeps up to half the room: a long one needs twice its width
+  const inner = Math.max(measure(name, key ? FACE_BOLD : 0) + gap + typeWidth, typeWidth * 2);
+
+  return 2 * paddingOf(0) + inner * fontSize;
+}
+
+/**
  * layoutColumn
  *
  * Args:    text: a column's line (`name type [flags] [-- note]`); textSize; width, _height: its

@@ -1,12 +1,16 @@
 // The selection tabs' edits of a Database page (docs/specs/diagram-pages.md, item 17): the tab a
-// selection shows by its roles, the columns' flags read and toggled, a row moved in its table.
+// selection shows by its roles, the columns' flags read and toggled, a row moved in its table;
+// the keys put first, a table's fitted width, every table arranged by its relations.
 import { describe, expect, it } from 'vitest';
 import type { BrickFields } from '@applied/contracts/change';
 import {
+  arrangedTables,
   columnFlagsOf,
   databaseTabOf,
   editId,
+  fittedWidth,
   flagEdits,
+  keysFirstEdits,
   movedRowEdit,
 } from '../../src/diagrams/database-edits.js';
 import {
@@ -79,5 +83,53 @@ describe('the Database tabs', () => {
   it('names a saved brick by its id and a new one by its reference', () => {
     expect(editId('#42')).toBe(42);
     expect(editId('n3')).toBe('n3');
+  });
+});
+
+describe('the Database arrangements', () => {
+  it('puts the keys first under the header, the others in their order', () => {
+    const table = newTable(0, 0, 'lines', [
+      'note text',
+      'order_id uuid pk',
+      'qty int',
+      'product_id uuid pk',
+    ]).rows.map((fields, i) => ({ key: `#${String(20 + i)}`, fields }));
+    const slot = (i: number): number => at(table, i).fields.y;
+
+    // note (20), order_id (21), qty (22), product_id (23): the two keys first
+    expect(keysFirstEdits(table)).toEqual([
+      { op: 'update', id: 21, fields: { y: slot(0) } },
+      { op: 'update', id: 23, fields: { y: slot(1) } },
+      { op: 'update', id: 20, fields: { y: slot(2) } },
+      { op: 'update', id: 22, fields: { y: slot(3) } },
+    ]);
+    // Already first: nothing to move
+    expect(keysFirstEdits(rows())).toEqual([]);
+  });
+
+  it('fits a table to its widest row, 160 at least, on the grid of 8', () => {
+    expect(fittedWidth([90, 120])).toBe(160);
+    expect(fittedWidth([90, 201.5])).toBe(208);
+    expect(fittedWidth([])).toBe(160);
+  });
+
+  it('arranges the tables in layers, a table before those that refer to it', () => {
+    const table = (key: string, x: number, y: number): Row => ({
+      key,
+      fields: { ...at(rows(), 0).fields, x, y, width: 240, height: 94 },
+    });
+    // orders refers to customers; lines refers to orders: three layers, left to right
+    const tables = [table('lines', 0, 0), table('orders', 500, 400), table('customers', 900, 0)];
+    const placed = arrangedTables(tables, [
+      { from: 2, to: 1 },
+      { from: 1, to: 0 },
+    ]);
+    const x = (key: string): number => placed.get(key)?.x ?? Number.NaN;
+
+    expect(x('customers')).toBeLessThan(x('orders'));
+    expect(x('orders')).toBeLessThan(x('lines'));
+    // The whole kept at the tables' top left corner
+    expect(Math.min(...[...placed.values()].map((corner) => corner.x))).toBe(0);
+    expect(arrangedTables([], []).size).toBe(0);
   });
 });

@@ -17,6 +17,8 @@ import {
   SIDE_W,
 } from '@applied/contracts/arrow';
 import {
+  INSIDE_PAD,
+  INSIDE_SIDE,
   insideOrigin,
   isIconName,
   MAX_BRICK_SIDE,
@@ -132,7 +134,8 @@ import {
   type GroupingState,
   type PortalAction,
 } from './inspector-state.js';
-import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
+import { arrowKeyOf, arrowTarget, isArrowKey, type PageArrow } from './arrows.js';
+import { columnWidth, type Measure } from './text-layout.js';
 import {
   connectArrow,
   copyOf,
@@ -149,7 +152,15 @@ import type { Pencil } from './pencil.js';
 import type { RawPoint } from './stroke-shape.js';
 import { reserveGroups, saveTitle, thumbUrl, type BoardDescription } from '../api/client.js';
 import { PAGE_TYPES, pageTypeOf, untitled } from '../diagrams/types.js';
-import { editId, flagEdits, movedRowEdit, relationEnds } from '../diagrams/database-edits.js';
+import {
+  arrangedTables,
+  editId,
+  fittedWidth,
+  flagEdits,
+  keysFirstEdits,
+  movedRowEdit,
+  relationEnds,
+} from '../diagrams/database-edits.js';
 import type { ColumnFlag } from '../diagrams/columns.js';
 import {
   freeName,
@@ -181,7 +192,10 @@ import {
   type Notebook,
   type NotebookOrder,
   type NotebookPage,
+  type PageProblem,
+  type PageSettings,
 } from '../api/notebook.js';
+import { MARK_ERROR, MARK_WARNING } from './selection-overlay.js';
 import {
   arranged,
   boardNotebook,
@@ -315,7 +329,14 @@ const placesTables = (tool: Tool): boolean => tool === 'table' || tool === 'enum
  * set, a group's frame taken off its tables.
  */
 export type DatabaseCommand =
-  'addRow' | `flag:${ColumnFlag}` | 'moveUp' | 'moveDown' | `color:${number}` | 'ungroup';
+  | 'addRow'
+  | `flag:${ColumnFlag}`
+  | 'moveUp'
+  | 'moveDown'
+  | `color:${number}`
+  | 'ungroup'
+  | 'keysFirst'
+  | 'fit';
 
 /**
  * BoardEngine
@@ -385,8 +406,17 @@ export interface BoardEngine {
    * item 7): ids as the API gives them.
    */
   showProblem: (bricks: readonly number[], arrows: readonly number[]) => void;
+  /**
+   * A diagram page's problems, marked on the board (docs/specs/diagram-pages.md, items 6 and 9):
+   * an empty list on another page.
+   */
+  setProblems: (problems: readonly PageProblem[]) => void;
   /** A command of a Database page's selection tab (docs/specs/diagram-pages.md, item 17). */
   database: (command: DatabaseCommand) => void;
+  /** Arrange every table of a Database page (Shift+A), in layers by their relations. */
+  arrangeTables: () => void;
+  /** Every table of a Database page fitted to its columns. */
+  fitTables: () => void;
   stack: (command: StackCommand) => void;
   stackable: () => Record<StackCommand, boolean>;
   /** Ctrl+G and Ctrl+Shift+G (docs/specs/groups.md). */
@@ -450,6 +480,8 @@ export interface NotebookActions {
   recolourSection: (id: number, colour: number) => void;
   deleteSection: (id: number) => void;
   renamePage: (id: number, title: string) => Promise<void>;
+  /** A Database page's dialect, kept in its settings (docs/specs/diagram-pages.md, item 17). */
+  setDialect: (id: number, dialect: NonNullable<PageSettings['dialect']>) => void;
   deletePage: (id: number) => void;
   arrange: (order: NotebookOrder) => void;
   foldPage: (id: number, folded: boolean) => void;
@@ -1401,6 +1433,17 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         );
       }, remove);
     },
+    setDialect: (id, dialect) => {
+      const now = notebook.pages.find((candidate) => candidate.id === id);
+
+      if (!now || now.settings?.dialect === dialect) {
+        return;
+      }
+
+      const settings = { ...now.settings, dialect };
+      setNotebook(withPage(notebook, { ...now, settings }));
+      sending(() => updatePage(id, { settings }));
+    },
     renamePage: async (id, title) => {
       const before = notebook.pages.find((candidate) => candidate.id === id);
       const trimmed = title.trim();
@@ -1838,7 +1881,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // The names of the page's tables or enums, as their headers say them
   const tableNames = (role: number): Set<string> => {
     const names = new Set<string>();
-    const bounds = pageBounds();
+    const bounds = diagramArea();
 
     if (!bounds) {
       return names;
@@ -1936,6 +1979,164 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       );
   };
 
+  // The width changes that fit each table to its widest row (Fit to its columns); none for a table
+  // already fitted
+  const fitEdits = (frames: readonly string[], measure: Measure): EditChange[] => {
+    return frames.flatMap((frame) => {
+      const fields = editor.fieldsOf(frame);
+      const rows = tableBricks(frame);
+      const widths = rows.map(({ fields: row }) =>
+        columnWidth(row.text, row.textSize, measure, row.role === ROLE_TABLE_NAME),
+      );
+      const width = fittedWidth(widths);
+
+      // The frame and its rows: a column's layout keeps the frame as wide as its widest row
+      return fields && Math.abs(fields.width - width) >= 0.5
+        ? [frame, ...rows.map((row) => row.key)].map((key) => ({
+            op: 'update' as const,
+            id: editId(key),
+            fields: { width },
+          }))
+        : [];
+    });
+  };
+
+  // Where a diagram page's bricks may be: its whole region (the bounds the page opened with miss
+  // what was made since), or the board's bounds for the first page
+  const diagramArea = (): Rect | undefined => {
+    if (page.region === 0) {
+      return pageBounds();
+    }
+
+    const origin = insideOrigin(page.region);
+    const minX = origin.x - INSIDE_PAD;
+    const minY = origin.y - INSIDE_PAD;
+    return { minX, minY, maxX: minX + INSIDE_SIDE, maxY: minY + INSIDE_SIDE };
+  };
+
+  // The page's tables and enums that are in no table group, in their reading order: what Arrange
+  // and Fit every table work on
+  const pageTables = (): { key: string; fields: BrickFields }[] => {
+    const bounds = diagramArea();
+
+    if (!bounds) {
+      return [];
+    }
+
+    const frames = renderer.bricksIn(bounds).flatMap((hit) => {
+      const fields = editor.fieldsOf(hit.key);
+      return fields ? [{ key: hit.key, fields }] : [];
+    });
+    const groups = frames.filter(({ fields }) => fields.role === ROLE_GROUP);
+    const inGroup = (fields: BrickFields): boolean =>
+      groups.some(
+        ({ fields: group }) =>
+          fields.x >= group.x &&
+          fields.y >= group.y &&
+          fields.x + fields.width <= group.x + group.width &&
+          fields.y + fields.height <= group.y + group.height,
+      );
+
+    return frames
+      .filter(
+        ({ fields }) =>
+          (fields.role === ROLE_TABLE || fields.role === ROLE_ENUM) && !inGroup(fields),
+      )
+      .sort((a, b) => a.fields.y - b.fields.y || a.fields.x - b.fields.x);
+  };
+
+  // Every table in layers by its relations, left to right, one step; each relation's ends set
+  // again on the sides of its rows that face each other (docs/specs/diagram-pages.md, use case 6)
+  const arrangeTables = (): void => {
+    const tables = pageTables();
+    const index = new Map(tables.map((table, at) => [table.key, at]));
+    const rows = new Map(tables.map((table) => [table.key, tableBricks(table.key)]));
+    const relations = new Map<string, PageArrow>();
+
+    for (const own of rows.values()) {
+      for (const row of own) {
+        for (const arrow of editor.arrows.anchoredTo(row.key)) {
+          const fields = editor.arrowOf(arrow);
+
+          if (fields?.role === ROLE_RELATION) {
+            relations.set(arrow, fields);
+          }
+        }
+      }
+    }
+
+    // From the table a relation ends on (its key's) to the one it starts from
+    const links = [...relations.values()].flatMap((arrow) => {
+      const from = arrow.end.brick === null ? undefined : tableOf(arrow.end.brick);
+      const to = arrow.start.brick === null ? undefined : tableOf(arrow.start.brick);
+      const fromAt = from === undefined ? undefined : index.get(from);
+      const toAt = to === undefined ? undefined : index.get(to);
+      return fromAt === undefined || toAt === undefined ? [] : [{ from: fromAt, to: toAt }];
+    });
+    const placed = arrangedTables(tables, links);
+    const changes: EditChange[] = [];
+    // Each row where it goes, for its relations' sides
+    const moved = new Map<string, BrickFields>();
+
+    for (const table of tables) {
+      const to = placed.get(table.key);
+      const dx = to ? to.x - table.fields.x : 0;
+      const dy = to ? to.y - table.fields.y : 0;
+
+      for (const brick of [table, ...(rows.get(table.key) ?? [])]) {
+        const x = brick.fields.x + dx;
+        const y = brick.fields.y + dy;
+        moved.set(brick.key, { ...brick.fields, x, y });
+
+        if (dx !== 0 || dy !== 0) {
+          changes.push({ op: 'update', id: editId(brick.key), fields: { x, y } });
+        }
+      }
+    }
+
+    for (const [key, arrow] of relations) {
+      const start = arrow.start.brick === null ? undefined : moved.get(arrow.start.brick);
+      const end = arrow.end.brick === null ? undefined : moved.get(arrow.end.brick);
+      const ends = relationEnds<string | null>(arrow.start, arrow.end, start, end);
+
+      if (ends.start.side !== arrow.start.side || ends.end.side !== arrow.end.side) {
+        changes.push({
+          op: 'update',
+          kind: 'arrow',
+          id: arrowTarget(key),
+          fields: { start: ends.start, end: ends.end },
+        });
+      }
+    }
+
+    if (changes.length === 0) {
+      return;
+    }
+
+    try {
+      history.apply(changes);
+    } catch {
+      return;
+    }
+
+    fitAll();
+  };
+
+  // Every table fitted to its columns, one step
+  const fitTables = (): void => {
+    void fitted(pageTables().map((table) => table.key));
+  };
+
+  // Tables fitted to their columns, one step, once the font's widths are there
+  const fitted = async (frames: readonly string[]): Promise<void> => {
+    const measure = await renderer.whenMeasure();
+    const changes = measure ? fitEdits(frames, measure) : [];
+
+    if (changes.length > 0) {
+      history.apply(changes);
+    }
+  };
+
   // The changes of a Database page's command on the selection, one step; a row added is selected
   // and its text opened
   const database = (command: DatabaseCommand): void => {
@@ -2000,6 +2201,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         id: editId(key),
         fields: { fill: color, color },
       }));
+    } else if (command === 'keysFirst') {
+      const frames = new Set(keys.flatMap((key) => tableOf(key) ?? []));
+      changes = [...frames].flatMap((frame) => keysFirstEdits(tableBricks(frame)));
+    } else if (command === 'fit') {
+      void fitted([...new Set(keys.flatMap((key) => tableOf(key) ?? []))]);
+      return;
     } else if (command === 'ungroup') {
       // The group's frame alone goes: its tables stay where they are
       changes = selected
@@ -3100,6 +3307,19 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           : DATABASE_SELECTION_KEYS[letter]
         : undefined;
 
+    // Shift+A arranges every table of a Database page
+    if (
+      page.diagram === 'database' &&
+      pressed.shift &&
+      !pressed.ctrl &&
+      !pressed.alt &&
+      (letter === 'a' || pressed.code === 'KeyA') &&
+      selection.editing === undefined
+    ) {
+      arrangeTables();
+      return true;
+    }
+
     if (databaseCommand === 'group') {
       groupTables();
       return true;
@@ -3524,6 +3744,32 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     duplicate,
     groupTables,
     database,
+    arrangeTables,
+    fitTables,
+    setProblems: (problems) => {
+      if (problems.length === 0) {
+        renderer.setMarks(undefined);
+        return;
+      }
+
+      // Each brick and arrow with its worst severity
+      const marked = { bricks: new Map<number, number>(), arrows: new Map<number, number>() };
+
+      for (const problem of problems) {
+        const severity = problem.severity === 'error' ? MARK_ERROR : MARK_WARNING;
+
+        for (const [ids, into] of [
+          [problem.bricks, marked.bricks],
+          [problem.arrows, marked.arrows],
+        ] as const) {
+          for (const id of ids) {
+            into.set(id, Math.max(into.get(id) ?? 0, severity));
+          }
+        }
+      }
+
+      renderer.setMarks(marked);
+    },
     showProblem: (bricks, arrows) => {
       const keys = [
         ...bricks.map((id) => editor.keyOfId(id)),

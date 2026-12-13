@@ -4,6 +4,8 @@
 // table. Pure: the engine reads the bricks, applies what these give as one step of its history.
 import { SIDE_E, SIDE_W, type ArrowEnd } from '@applied/contracts/arrow';
 import type { BrickFields } from '@applied/contracts/change';
+import { arrangeGraph, type GraphLink } from '@applied/contracts/graph';
+import { DIRECTION_RIGHT, LAYOUT_LAYERS } from '@applied/contracts/layout';
 import type { BrickEdit } from '../board/board-editor.js';
 import { parseColumn, toggledLine, type ColumnFlag } from './columns.js';
 import {
@@ -157,4 +159,95 @@ export function relationEnds<B>(
     start: { ...start, ...side(startRow, rightward) },
     end: { ...end, ...side(endRow, !rightward) },
   };
+}
+
+// Arrange every table's gaps (GRAPH_GAPS' widest, 64 units): room for a relation's elbow between
+// two layers, and for a table's name to be read beside the next
+const ARRANGE_GAP = 4;
+
+/**
+ * arrangedTables
+ *
+ * Args:    tables: the page's tables and enums (their frames), in their reading order; links:
+ *          from the table a relation ends on (the one side) to the table it starts from, as
+ *          indexes into `tables`
+ * Returns: each table's new top left corner, by its key: in layers left to right, a table
+ *          before those that refer to it, the whole kept where the tables' top left corner was
+ *          (Arrange every table, docs/specs/diagram-pages.md, use case 6)
+ */
+export function arrangedTables(
+  tables: readonly { key: string; fields: BrickFields }[],
+  links: readonly GraphLink[],
+): Map<string, { x: number; y: number }> {
+  const placed = new Map<string, { x: number; y: number }>();
+
+  if (tables.length === 0) {
+    return placed;
+  }
+
+  const minX = Math.min(...tables.map((table) => table.fields.x));
+  const minY = Math.min(...tables.map((table) => table.fields.y));
+  const graph = arrangeGraph(
+    { x: minX, y: minY, width: 0, height: 0 },
+    {
+      mode: LAYOUT_LAYERS,
+      gap: ARRANGE_GAP,
+      padding: 0,
+      columns: 1,
+      children: 0,
+      direction: DIRECTION_RIGHT,
+    },
+    tables.map(({ fields }) => fields),
+    links,
+  );
+
+  tables.forEach((table, index) => {
+    const box = graph.children[index];
+
+    if (box) {
+      placed.set(table.key, { x: box.x, y: box.y });
+    }
+  });
+
+  return placed;
+}
+
+/**
+ * keysFirstEdits
+ *
+ * Args:    rows: a table's rows, its header first
+ * Returns: the moves that put its key columns (`pk`) first under its header, the others keeping
+ *          their order: each row given the place of the row its new rank takes (Keys first,
+ *          docs/specs/diagram-pages.md, item 17); none when they are first already
+ */
+export function keysFirstEdits(rows: readonly { key: string; fields: BrickFields }[]): BrickEdit[] {
+  const columns = rows
+    .filter((row) => row.fields.role === ROLE_COLUMN)
+    .sort((a, b) => a.fields.y - b.fields.y);
+  const isKey = (row: { fields: BrickFields }): boolean => parseColumn(row.fields.text).pk;
+  const wanted = [...columns.filter(isKey), ...columns.filter((row) => !isKey(row))];
+
+  return wanted.flatMap((row, index) => {
+    const slot = columns[index];
+    return slot && slot.key !== row.key
+      ? [{ op: 'update' as const, id: editId(row.key), fields: { y: slot.fields.y } }]
+      : [];
+  });
+}
+
+// A table's narrowest width when fitted, in board units: a header's name and a short column
+const MIN_TABLE_WIDTH = 160;
+// Fitted widths are rounded up to the board's grid of 8
+const FIT_STEP = 8;
+
+/**
+ * fittedWidth
+ *
+ * Args:    widths: what each of a table's rows needs (columnWidth), its header's included
+ * Returns: the table's width fitted to its widest row, at least MIN_TABLE_WIDTH, rounded up to
+ *          8 units (Fit to its columns, docs/specs/diagram-pages.md, item 17)
+ */
+export function fittedWidth(widths: readonly number[]): number {
+  const widest = Math.max(MIN_TABLE_WIDTH, ...widths);
+  return Math.ceil(widest / FIT_STEP) * FIT_STEP;
 }

@@ -19,6 +19,8 @@ import type { DatabaseTab } from '../diagrams/database-edits.js';
 import { HeadIcon } from './head-picker.js';
 import {
   AddRowIcon,
+  FitColumnsIcon,
+  KeysFirstIcon,
   DeleteIcon,
   IncrementIcon,
   KeyIcon,
@@ -94,7 +96,11 @@ export function DatabaseTabPanel({
             <ButtonGroup
               label="Columns"
               kind="segments"
-              buttons={[{ label: 'Add column (C)', icon: <AddRowIcon />, press: run('addRow') }]}
+              buttons={[
+                { label: 'Add column (C)', icon: <AddRowIcon />, press: run('addRow') },
+                { label: 'Keys first', icon: <KeysFirstIcon />, press: run('keysFirst') },
+                { label: 'Fit to its columns', icon: <FitColumnsIcon />, press: run('fit') },
+              ]}
             />
           </Place>
           <Place place="look">{swatches('Header colour')}</Place>

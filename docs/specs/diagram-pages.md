@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (2026-12-13). Awaiting approval.
+Approved (2026-12-13). Database built in part: see As built.
 
 ## Depends on
 
@@ -364,3 +364,41 @@ string`; `commandsOf(tab, kind, diagram)` filters on it, so Home on a Database p
 - In the running app: the use cases above, by hand, and a trial with Claude building a shop's
   database through MCP.
 - `pnpm bench` whole (the role column touches every chunk), then `pnpm bench:baseline` if accepted.
+
+## As built
+
+Differences from the design above, and what is not built yet:
+
+- **Rules run on demand.** `GET /v1/pages/{id}/problems` checks the page when it is asked, rather
+  than after each saved change; the page asks again each time its changes are saved. No bench
+  scenario measures the rules yet.
+- **The type catalogue is the front's** (`apps/web/src/diagrams/types.ts`): the 17 types and their
+  families, Database alone ready. The server knows the types by id only.
+- **The ribbon.** Home's Table group comes after Enum. Arrange every table (Shift+A) and Fit every
+  table to its columns are Home's Arrange group. The dialect is four buttons, each a cylinder with
+  its badge (SQL, PG, My, Lite), the page's one pressed, rather than one button and its menu.
+  Shift+A arranges the tables on a Database page, in place of wrapping the selection in a layout.
+- **The look.** A table's header is a pastel band of its colour with its name in the colour,
+  rather than white on the colour; its name is always bold, by its role, whatever its text's
+  markers. A column shows its name (bold for a key) and its type at the right in grey; the type is
+  cut only when it overflows half the row. The key, link, unique, default, increment and note
+  icons and the `?` of a nullable type are not drawn yet; the selection's tab shows the flags.
+- **Marks.** A brick with a problem is outlined 2 px outside in red or amber; a frame with a role
+  (a table, an enum, a group) gets its disc with "!" at its top right; an arrow with a problem is
+  drawn over in the colour, 3 px at 70 %. The marks are a layer of the selection overlay, drawn
+  again when the problems, the view or the bricks change.
+- **Typing.** Enter at the end of a header, a column or an enum's value adds the next row after it,
+  its text open. Tab, Shift+Tab, Enter or Backspace on an empty row, and the types' completion are
+  not built.
+- **Relations.** The Relation tool sets the two ends on the sides of their rows that face each
+  other, at their middles; Arrange every table sets them again. Moving a table by hand keeps the
+  ends on their rows but does not swap their sides. Many to many (Make a join table) and Optional
+  are not built.
+- **Arrange every table** lays the page's tables and enums in Layers, left to right, a table
+  before those that refer to it (the auto layout's rule, `arrangeGraph`), the whole kept at their
+  top left corner; tables in a table group are left where they are.
+- **Fit** draws a table in to its widest row (its name and its type whole), 160 at least, on the
+  grid of 8. **Keys first** moves the key columns under the header, the others in their order.
+- **Not built yet:** the highlight of item 14, a column's type in its enum's colour, Default value,
+  a row's note, Sort the values, a group's Arrange its tables, the name's size; the bench with the
+  role column (acceptance criterion 10) has not been run.

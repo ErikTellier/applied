@@ -76,6 +76,9 @@ import {
   RelationIcon,
   EnumIcon,
   TableGroupIcon,
+  ArrangeTablesIcon,
+  dialectIcon,
+  FitColumnsIcon,
 } from '../icons.js';
 
 /**
@@ -160,6 +163,9 @@ export type RibbonAction =
   | 'checkUpdates'
   // A Database page's (docs/specs/diagram-pages.md, item 17)
   | 'db:group'
+  | 'db:arrange'
+  | 'db:fit'
+  | `dialect:${string}`
   | 'installUpdate'
   // A note's (docs/specs/notes.md): run by its editor
   | 'note:link'
@@ -314,6 +320,15 @@ export const FIXED: readonly RibbonCommand[] = [
   fixed('Clipboard', 'duplicate', 'Duplicate (Ctrl+D)', DuplicateIcon, { needs: 'selection' }),
 ];
 
+// A Database page's dialects, in their order in Home, each with its badge
+// (docs/specs/diagram-pages.md, item 17)
+const DIALECTS = [
+  { id: 'generic', name: 'Generic', badge: 'SQL' },
+  { id: 'postgresql', name: 'PostgreSQL', badge: 'PG' },
+  { id: 'mysql', name: 'MySQL', badge: 'My' },
+  { id: 'sqlite', name: 'SQLite', badge: 'Lite' },
+] as const;
+
 // A Database page's Table group: an action on the tables selected, beside its tools in Home
 const TABLE_GROUP: RibbonCommand = {
   id: 'db-group',
@@ -408,6 +423,19 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
   ...TOOLS.flatMap((command) => (command.tool === 'enum' ? [command, TABLE_GROUP] : [command])),
   action('Home', 'Media', 'library', 'Icon library (I)', IconsIcon),
   action('Home', 'Media', 'image', 'Image from a file', ImageIcon),
+  // A Database page's arrangements of every table (docs/specs/diagram-pages.md, item 17)
+  action('Home', 'Arrange', 'db:arrange', 'Arrange every table (Shift+A)', ArrangeTablesIcon, {
+    pages: DATABASE,
+  }),
+  action('Home', 'Arrange', 'db:fit', 'Fit every table to its columns', FitColumnsIcon, {
+    pages: DATABASE,
+  }),
+  // The page's dialect: the types its columns are offered and checked against, its badge
+  ...DIALECTS.map(({ id, name, badge }) =>
+    action('Home', 'Dialect', `dialect:${id}`, `Dialect: ${name}`, dialectIcon(badge), {
+      pages: DATABASE,
+    }),
+  ),
   ...HOME_COLORS.map(({ index, name }) =>
     action('Home', 'Colour', `color:${String(index)}` as RibbonAction, name, swatch(index), {
       needs: 'selection',

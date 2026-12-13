@@ -49,7 +49,15 @@ import {
   segmentGrip,
   type SegmentGrip,
 } from './arrow-route.js';
-import { isArrowKey, LABEL_GAP, labelBox, type Label, type PageArrow } from './arrows.js';
+import {
+  arrowKeyOf,
+  isArrowKey,
+  LABEL_GAP,
+  labelBox,
+  type Label,
+  type PageArrow,
+} from './arrows.js';
+import { keyOf } from './live-layer.js';
 import { boardToScreen, type View, type Viewport } from './camera.js';
 import { SQUARES_MIN_SCALE } from './levels.js';
 import {
@@ -131,7 +139,42 @@ export interface OverlayBricks {
   inGroup?: (group: number) => string[];
   /** The slot a drag would land in (docs/specs/container-layout.md, item 6), for its line. */
   layoutTarget?: () => { box: LayoutBox; mode: number } | undefined;
+  /** The key a saved brick goes by on the page (a reference while it is live), for its marks. */
+  keyOfId?: (id: number) => string;
 }
+
+/**
+ * ProblemMarks
+ *
+ * Usage:  the bricks and arrows a diagram page's rules found a problem on, by id, each with its
+ *         worst severity (MARK_ERROR or MARK_WARNING) (docs/specs/diagram-pages.md, items 6 and
+ *         9). A diagram's container (a frame with a role: a table, an enum, a group) also gets a
+ *         disc at its top right. A new object each time the problems change: the overlay draws
+ *         again when it is another one.
+ */
+export interface ProblemMarks {
+  bricks: ReadonlyMap<number, number>;
+  arrows: ReadonlyMap<number, number>;
+}
+
+/** A problem's severities, as marks: an error is red, a warning amber. */
+export const MARK_WARNING = 1;
+export const MARK_ERROR = 2;
+
+// The marks' colours (the board's red, the warning's amber), the outline's width and its gap
+// outside the brick, the table's disc's diameter, in CSS pixels (docs/specs/diagram-pages.md,
+// item 9)
+const MARK_RED: Rgba = { color: 0xe5484d, alpha: 1 };
+const MARK_AMBER: Rgba = { color: 0xf5a524, alpha: 1 };
+const MARK_WHITE: Rgba = { color: 0xffffff, alpha: 1 };
+const MARK_LINE_PX = 2;
+const MARK_GAP_PX = 2;
+const MARK_DISC_PX = 12;
+const MARK_ARROW_PX = 3;
+const MARK_ARROW: Rgba[] = [
+  { color: 0xf5a524, alpha: 0.7 },
+  { color: 0xe5484d, alpha: 0.7 },
+];
 
 // An anchor's disc, and an arrow's end's, in CSS pixels
 const ANCHOR_PX = 8;
@@ -157,6 +200,11 @@ export class SelectionOverlay {
   private readonly stroke = [0, 0, 0, 0];
   private readonly frames: OverlayShapes;
   private readonly shapes: OverlayShapes;
+  // Under the frames: the problems' marks of a diagram page
+  private readonly marks: OverlayShapes;
+  private problems: ProblemMarks | undefined;
+  // Which problems' marks were drawn: a count bumped each time they change
+  private problemsVersion = 0;
   private readonly labelText = new Text({
     text: '',
     style: { fontFamily: 'Inter', fontSize: LABEL_FONT_PX, fill: WHITE },
@@ -181,7 +229,14 @@ export class SelectionOverlay {
     this.guides = new OverlayShapes(program, corners, triangles, ratio);
     this.frames = new OverlayShapes(program, corners, triangles, ratio);
     this.shapes = new OverlayShapes(program, corners, triangles, ratio);
-    this.layer.addChild(this.guides.mesh, this.frames.mesh, this.shapes.mesh, this.labelText);
+    this.marks = new OverlayShapes(program, corners, triangles, ratio);
+    this.layer.addChild(
+      this.marks.mesh,
+      this.guides.mesh,
+      this.frames.mesh,
+      this.shapes.mesh,
+      this.labelText,
+    );
     this.labelText.resolution = ratio;
     this.labelText.visible = false;
     this.badgeText.resolution = ratio;
@@ -207,9 +262,23 @@ export class SelectionOverlay {
     this.guides.setRatio(ratio);
     this.frames.setRatio(ratio);
     this.shapes.setRatio(ratio);
+    this.marks.setRatio(ratio);
     this.labelText.resolution = ratio;
     this.badgeText.resolution = ratio;
     this.drawn = '';
+  }
+
+  /**
+   * setMarks
+   *
+   * Args:    marks: a diagram page's problems, as marks; undefined on another page
+   * Purpose: the marks drawn at the next update, over the bricks and arrows they are about
+   */
+  setMarks(marks: ProblemMarks | undefined): void {
+    if (marks !== this.problems) {
+      this.problems = marks;
+      this.problemsVersion += 1;
+    }
   }
   /**
    * update
@@ -237,6 +306,7 @@ export class SelectionOverlay {
         : '',
       ghost ? [ghost.x, ghost.y].join(',') : '',
       selection.version,
+      this.problemsVersion,
       bricks.edits,
       bricks.arrowEdits ?? 0,
       view.centerX,
@@ -270,7 +340,8 @@ export class SelectionOverlay {
       };
     };
 
-    // The guides, under the frames
+    // The guides, under the frames, over the problems' marks
+    this.drawMarks(bricks, view, viewport, screenRect);
     this.drawGuides(selection.guides, view, viewport);
 
     // The brick whose text is open (text-editing.md): its border in the selection's colour, at
@@ -583,9 +654,123 @@ export class SelectionOverlay {
     }
 
     shapes.end();
-    const any = shapes.size + frames.size + this.guides.size > 0;
+    const any = shapes.size + frames.size + this.guides.size + this.marks.size > 0;
     this.layer.visible = any;
     return any;
+  }
+
+  // The problems' marks (docs/specs/diagram-pages.md, items 6 and 9): each brick with a problem
+  // outlined outside, red or amber; a table's disc with "!" at its top right; each arrow with a
+  // problem drawn over in the colour. Only those on the screen, and only when something changed.
+  private drawMarks(
+    bricks: OverlayBricks,
+    view: View,
+    viewport: Viewport,
+    screenRect: (fields: BrickFields) => CssRect,
+  ): void {
+    const marks = this.marks;
+    const problems = this.problems;
+    marks.begin();
+
+    if (!problems || view.scale < SQUARES_MIN_SCALE) {
+      marks.end();
+      return;
+    }
+
+    const ratio = this.ratio;
+    const line = lineWidth(MARK_LINE_PX, ratio);
+    const gap = MARK_GAP_PX + MARK_LINE_PX / 2;
+    const keyOfId = (id: number): string => bricks.keyOfId?.(id) ?? keyOf(id);
+    const onScreen = (rect: CssRect): boolean =>
+      rect.x + rect.width >= -MARK_DISC_PX &&
+      rect.y + rect.height >= -MARK_DISC_PX &&
+      rect.x <= viewport.width + MARK_DISC_PX &&
+      rect.y <= viewport.height + MARK_DISC_PX;
+
+    for (const [id, severity] of problems.bricks) {
+      const fields = bricks.fieldsOf(keyOfId(id));
+
+      if (!fields) {
+        continue;
+      }
+
+      const rect = screenRect(fields);
+
+      if (!onScreen(rect)) {
+        continue;
+      }
+
+      const color = severity >= MARK_ERROR ? MARK_RED : MARK_AMBER;
+      const outer = {
+        x: rect.x - gap,
+        y: rect.y - gap,
+        width: rect.width + gap * 2,
+        height: rect.height + gap * 2,
+      };
+      marks.rounded(
+        exactBox(outer, ratio),
+        (brickRadius(rect, view.scale, fields.shape) + gap) * ratio,
+        line,
+        color,
+        NONE,
+        fields.angle,
+      );
+
+      if (fields.shape === SHAPE_FRAME && fields.role !== 0) {
+        this.drawMarkDisc(rect.x + rect.width, rect.y, color);
+      }
+    }
+
+    if (bricks.arrowRoute) {
+      const width = lineWidth(MARK_ARROW_PX, ratio);
+
+      for (const [id, severity] of problems.arrows) {
+        const arrow = bricks.arrowRoute(arrowKeyOf(id));
+
+        if (!arrow) {
+          continue;
+        }
+
+        const color = MARK_ARROW[severity >= MARK_ERROR ? 1 : 0] ?? MARK_RED;
+        const { route, count } = arrow;
+
+        for (let i = 0; i + 1 < count; i += 1) {
+          const from = boardToScreen(view, viewport, {
+            x: route[i * 2] ?? 0,
+            y: route[i * 2 + 1] ?? 0,
+          });
+          const to = boardToScreen(view, viewport, {
+            x: route[i * 2 + 2] ?? 0,
+            y: route[i * 2 + 3] ?? 0,
+          });
+          marks.segment([from.x * ratio, from.y * ratio, to.x * ratio, to.y * ratio], width, color);
+        }
+      }
+    }
+
+    marks.end();
+  }
+
+  // A table's mark: a disc of the colour centred on its top right corner, a white "!" in it
+  private drawMarkDisc(x: number, y: number, color: Rgba): void {
+    const ratio = this.ratio;
+    const marks = this.marks;
+    const half = MARK_DISC_PX / 2;
+    marks.rounded(
+      {
+        x0: (x - half) * ratio,
+        y0: (y - half) * ratio,
+        x1: (x + half) * ratio,
+        y1: (y + half) * ratio,
+      },
+      half * ratio,
+      lineWidth(1, ratio),
+      color,
+      color,
+    );
+    const stem = lineWidth(1.6, ratio);
+    marks.segment([x * ratio, (y - 3.5) * ratio, x * ratio, (y + 1) * ratio], stem, MARK_WHITE);
+    marks.segment([x * ratio, (y + 2.6) * ratio, x * ratio, (y + 3.4) * ratio], stem, MARK_WHITE);
   }
 
   // Each guide: a thin line on the pixel grid along the line shared, a cross at each end of
