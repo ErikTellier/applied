@@ -47,6 +47,7 @@ function chunk(cx: number, cy: number, orderBase: number, bricks: number[][]): B
 
 const fields = (x: number, y: number, width = 100, height = 50): BrickFields => ({
   locked: false,
+  role: 0,
   image: '',
   x,
   y,

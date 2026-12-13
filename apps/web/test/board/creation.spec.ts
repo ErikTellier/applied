@@ -34,6 +34,7 @@ const STYLE = {
   groups: [],
   angle: 0,
   locked: false,
+  role: 0,
   image: '',
 };
 

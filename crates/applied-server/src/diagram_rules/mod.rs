@@ -1,0 +1,138 @@
+// The rules of the diagram pages (docs/specs/diagram-pages.md, item 6): a type's rules read the
+// page's bricks and arrows with their roles and give problems, each a severity, a message and the
+// bricks and arrows it is about. A problem marks, it never refuses: the page saves whatever it is
+// given, and the problems are worked out after, from what was saved. Pure functions of a page's
+// bricks and arrows, so they are tested without a server; `problems_of_page` reads a page and
+// runs its type's rules.
+
+pub mod columns;
+pub mod database;
+
+use applied_contracts::arrow::ArrowFields;
+use applied_contracts::change::BrickFields;
+use applied_contracts::chunk::cell_of;
+use rusqlite::{Connection, params};
+use serde_json::{Value, json};
+
+use crate::arrows::{ARROW_COLUMNS, fields_of};
+use crate::changes::{BRICK_COLUMNS, brick_of_row};
+
+/// Severity
+///
+/// Usage:  how bad a problem is: an error (red) breaks the diagram's meaning, a warning (amber)
+/// is likely a slip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+/// Problem
+///
+/// Usage:  a broken rule: its severity, its message as the panel shows it, and the bricks and
+/// arrows it is about (their ids), the first being where the panel flies to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Problem {
+    pub severity: Severity,
+    pub message: String,
+    pub bricks: Vec<i64>,
+    pub arrows: Vec<i64>,
+}
+
+impl Problem {
+    /// json
+    ///
+    /// Returns: the problem as the API and the agents give it
+    pub fn json(&self) -> Value {
+        json!({
+            "severity": match self.severity {
+                Severity::Error => "error",
+                Severity::Warning => "warning",
+            },
+            "message": self.message,
+            "bricks": self.bricks,
+            "arrows": self.arrows,
+        })
+    }
+}
+
+/// problems_of_page
+///
+/// Args:    connection; page: a page's id
+/// Returns: its problems, errors first, in the order its rules give them; none for a page that is
+///          not a diagram, or of a type with no rules here; None when there is no such page
+pub fn problems_of_page(
+    connection: &Connection,
+    page: i64,
+) -> Result<Option<Vec<Problem>>, crate::db::DbError> {
+    let Some((diagram, settings, region)) = crate::notebook::diagram_of(connection, page)? else {
+        return Ok(None);
+    };
+    let Some(diagram) = diagram else {
+        return Ok(Some(Vec::new()));
+    };
+    let (bricks, arrows) = page_contents(connection, region)?;
+    let mut problems = match diagram.as_str() {
+        "database" => {
+            let dialect = settings
+                .get("dialect")
+                .and_then(Value::as_str)
+                .unwrap_or("generic");
+            database::problems(&bricks, &arrows, dialect)
+        }
+        _ => Vec::new(),
+    };
+    problems.sort_by_key(|problem| problem.severity == Severity::Warning);
+
+    Ok(Some(problems))
+}
+
+/// Contents
+///
+/// Usage:  a page's bricks and arrows, by id, as the rules read them.
+pub type Contents = (Vec<(i64, BrickFields)>, Vec<(i64, ArrowFields)>);
+
+/// page_contents
+///
+/// Args:    connection; region: a page's
+/// Returns: its bricks with a role, and its arrows with one, by id: the rules read nothing else
+///          (an annotation is never checked). Read through the cells' index over the region's box
+pub fn page_contents(connection: &Connection, region: u32) -> Result<Contents, crate::db::DbError> {
+    let area = crate::agents::Region::of(region);
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT id, {BRICK_COLUMNS} FROM brick
+         WHERE cell_y BETWEEN ?1 AND ?2 AND cell_x BETWEEN ?3 AND ?4
+           AND x >= ?5 AND x < ?6 AND y >= ?7 AND y < ?8 AND role > 0
+         ORDER BY id"
+    ))?;
+    let bricks = statement
+        .query_map(
+            params![
+                cell_of(area.min.1),
+                cell_of(area.max.1),
+                cell_of(area.min.0),
+                cell_of(area.max.0),
+                area.min.0,
+                area.max.0,
+                area.min.1,
+                area.max.1
+            ],
+            |row| Ok((row.get::<_, i64>(0)?, brick_of_row(row, 1)?)),
+        )?
+        .collect::<Result<Vec<_>, _>>()?;
+    // An arrow is the page's when its start lies in the region; a diagram page is never the
+    // board's own region (its first page, a whiteboard), so the insides' index serves
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT id, {ARROW_COLUMNS} FROM arrow
+         WHERE start_x >= 1073741824.0 AND role > 0 AND start_x >= ?1 AND start_x < ?2 AND start_y >= ?3 AND start_y < ?4
+         ORDER BY id"
+    ))?;
+    let arrows = statement
+        .query_map(
+            params![area.min.0, area.max.0, area.min.1, area.max.1],
+            |row| Ok((row.get::<_, i64>(0)?, fields_of(row, 1)?)),
+        )?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    Ok((bricks, arrows))
+}

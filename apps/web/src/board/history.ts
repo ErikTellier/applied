@@ -98,6 +98,8 @@ const FIELDS: readonly (keyof BrickFields)[] = [
   'insideScale',
   // A frame's layout (docs/specs/container-layout.md): undone as any other change
   'layout',
+  // A role on a diagram page (docs/specs/diagram-pages.md): undone as any other change
+  'role',
 ];
 
 // The value a field has when a brick's fields leave it out: a brick made before the portals has
@@ -106,6 +108,7 @@ const ABSENT: Partial<Record<keyof BrickFields, unknown>> = {
   inside: 0,
   insideScale: 1,
   layout: 0,
+  role: 0,
 };
 
 const ARROW_FIELDS: readonly (keyof PageArrow)[] = [
@@ -123,6 +126,8 @@ const ARROW_FIELDS: readonly (keyof PageArrow)[] = [
   'color',
   'groups',
   'locked',
+  // A role on a diagram page (docs/specs/diagram-pages.md)
+  'role',
 ];
 
 const isArrow = (state: State): state is PageArrow => 'start' in state;

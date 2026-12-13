@@ -170,6 +170,7 @@ pub fn api_routes() -> Router<Arc<App>> {
         .route("/v1/pages/{id}", patch(page_update).delete(page_delete))
         // A note's text (docs/specs/notes.md)
         .route("/v1/pages/{id}/body", get(note_read).put(note_write))
+        .route("/v1/pages/{id}/problems", get(page_problems))
         .route("/v1/notebook/order", put(order))
         .route("/v1/project", get(project))
         .route("/v1/project/{action}", post(project_action))
@@ -491,6 +492,26 @@ async fn page_update(
 async fn page_delete(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Answer {
     let id = integer(&id)?;
     notebook_change(&app, move |connection| delete_page(connection, id)).await
+}
+
+// A diagram page's problems (docs/specs/diagram-pages.md, item 6): its type's rules run on what
+// is saved, on the reader, so they never hold a write; none for a whiteboard or a note
+async fn page_problems(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Answer {
+    let id = integer(&id)?;
+    let problems =
+        blocking(move || crate::diagram_rules::problems_of_page(&*lock(&app.reader)?, id)).await?;
+    let Some(problems) = problems else {
+        return Err(HttpError::new(404, "No such page."));
+    };
+    let list: Vec<Value> = problems
+        .iter()
+        .map(crate::diagram_rules::Problem::json)
+        .collect();
+
+    Ok(json_response(
+        StatusCode::OK,
+        serde_json::to_vec(&serde_json::json!({ "problems": list })).unwrap_or_default(),
+    ))
 }
 
 // A note's text and its revision (docs/specs/notes.md); 404 for a page that is not a note

@@ -17,6 +17,7 @@ const FLOATS = INSTANCE_BYTES / 4;
 
 const fields = (x: number, y: number, width = 100, height = 60, shape = 0): BrickFields => ({
   locked: false,
+  role: 0,
   image: '',
   x,
   y,
@@ -212,6 +213,7 @@ describe('ArrowStore around the bricks', () => {
     );
     const arrow: PageArrow = {
       locked: false,
+      role: 0,
       start: { brick: '#1', side: SIDE_E, at: 0.5, x: 0, y: 0 },
       end: { brick: '#2', side: SIDE_W, at: 0.5, x: 0, y: 0 },
       width: 1,

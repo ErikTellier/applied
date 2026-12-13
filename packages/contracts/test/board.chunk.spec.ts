@@ -5,6 +5,7 @@ import {
   allocateBricks,
   type Bricks,
   insideOrigin,
+  MAX_ROLE,
   SHAPE_ELLIPSE,
   SHAPE_FRAME,
   SHAPE_IMAGE,
@@ -20,6 +21,7 @@ import {
   CHUNK_STEP,
   CHUNK_VERSION,
   CHUNK_VERSION_BEFORE_LOOKS,
+  CHUNK_VERSION_BEFORE_ROLES,
   chunkBricks,
   chunkGroups,
   chunkImageHash,
@@ -47,20 +49,25 @@ const encode = (cx: number, cy: number, bricks: Bricks): ArrayBuffer =>
     Array.from(bricks.x, (_, i) => i + 1),
   );
 
-// A chunk of version 17 without a look cut back to version 16: the count of no look taken off
-const beforeLooks = (buffer: ArrayBuffer): ArrayBuffer => buffer.slice(0, buffer.byteLength - 4);
+// A chunk of version 18 without a role cut back to version 17: the count of no role taken off
+const beforeRoles = (buffer: ArrayBuffer): ArrayBuffer => buffer.slice(0, buffer.byteLength - 4);
 
-// A chunk of version 17 without a look nor a layout cut back to version 15: the counts of no look
-// and no layout taken off
-const beforeLayouts = (buffer: ArrayBuffer): ArrayBuffer => buffer.slice(0, buffer.byteLength - 8);
+// A chunk of version 18 without a role nor a look cut back to version 16: the counts of no role
+// and no look taken off
+const beforeLooks = (buffer: ArrayBuffer): ArrayBuffer => buffer.slice(0, buffer.byteLength - 8);
 
-// A chunk of version 17 without a look, a layout nor an inside cut back to version 14: its looks
-// and layouts, then its insides (the image indexes' padding to 4 bytes, the count of none) taken off
+// A chunk of version 18 without a role, a look nor a layout cut back to version 15: the counts of
+// no role, no look and no layout taken off
+const beforeLayouts = (buffer: ArrayBuffer): ArrayBuffer => buffer.slice(0, buffer.byteLength - 12);
+
+// A chunk of version 18 without a role, a look, a layout nor an inside cut back to version 14: its
+// roles, looks and layouts, then its insides (the image indexes' padding to 4 bytes, the count of
+// none) taken off
 const beforeInsides = (buffer: ArrayBuffer, count: number): ArrayBuffer =>
-  buffer.slice(0, buffer.byteLength - 8 - (count % 2) * 2 - 4);
+  buffer.slice(0, buffer.byteLength - 12 - (count % 2) * 2 - 4);
 
-// A chunk of version 17 without an image, an inside, a layout nor a look cut back to version 13:
-// its looks, layouts, insides, then
+// A chunk of version 18 without an image, an inside, a layout, a look nor a role cut back to
+// version 13: its roles, looks, layouts, insides, then
 // its image table (the angles' padding to 4 bytes, no image, an index a brick) taken off
 const beforeImages = (buffer: ArrayBuffer, count: number): ArrayBuffer => {
   const v14 = beforeInsides(buffer, count);
@@ -208,10 +215,10 @@ describe('chunk codec', () => {
     // 'ab' is 2 bytes, 'été' 5; the offsets hold one more than the bricks; the points' offsets
     // start on the next multiple of 4, three of them for no point; then the two orders, the
     // groups' three offsets for no group, the two angles, then no image and the two indexes, then
-    // no inside, then no layout, then no look
+    // no inside, then no layout, then no look, then no role
     const textsEnd = CHUNK_HEADER_BYTES + 2 * CHUNK_BRICK_BYTES + 4 + 7;
     expect(buffer.byteLength).toBe(
-      Math.ceil(textsEnd / 4) * 4 + 3 * 4 + 2 * 4 + 3 * 4 + 2 * 2 + 4 + 2 * 2 + 4 + 4 + 4,
+      Math.ceil(textsEnd / 4) * 4 + 3 * 4 + 2 * 4 + 3 * 4 + 2 * 2 + 4 + 2 * 2 + 4 + 4 + 4 + 4,
     );
     expect([chunk.cx, chunk.cy, chunk.count]).toEqual([4, -1, 2]);
     expect(Array.from(chunk.textOffsets)).toEqual([0, 2, 7]);
@@ -527,6 +534,34 @@ describe('looks', () => {
   });
 });
 
+describe('roles', () => {
+  it("keeps a brick's role, pads the roles to 4 bytes, and reads a chunk of version 17 with none", () => {
+    const bricks = bricksOf([ONE, ONE, ONE]);
+    bricks.role[0] = 7;
+    bricks.role[2] = MAX_ROLE;
+    const buffer = encode(0, 0, bricks);
+    const chunk = decodeChunk(buffer);
+
+    expect(buffer.byteLength % 4).toBe(0);
+    expect(Array.from(chunk.roles.index)).toEqual([0, 2]);
+    expect(Array.from(chunk.roles.role)).toEqual([7, MAX_ROLE]);
+    expect(Array.from(chunkBricks(chunk).role)).toEqual([7, 0, MAX_ROLE]);
+
+    // One role: its five bytes padded by three
+    const one = bricksOf([ONE]);
+    one.role[0] = 3;
+    const odd = encode(0, 0, one);
+    expect(odd.byteLength - encode(0, 0, bricksOf([ONE])).byteLength).toBe(8);
+    expect(Array.from(chunkBricks(decodeChunk(odd)).role)).toEqual([3]);
+
+    // Version 17 ends with its looks
+    const v17 = beforeRoles(encode(0, 0, bricksOf([ONE, ONE])));
+    new DataView(v17).setUint32(4, CHUNK_VERSION_BEFORE_ROLES, true);
+    expect(decodeChunk(v17).roles.index.length).toBe(0);
+    expect(Array.from(chunkBricks(decodeChunk(v17)).role)).toEqual([0, 0]);
+  });
+});
+
 describe('rich texts', () => {
   it("keeps a rich text in the style's bit 3, with no other byte changed", () => {
     const bricks = bricksOf([ONE, ONE, ONE]);
@@ -616,7 +651,7 @@ describe('lettering', () => {
     new DataView(buffer).setUint32(4, 7, true);
     const back = chunkBricks(decodeChunk(buffer));
 
-    expect(CHUNK_VERSION).toBe(17);
+    expect(CHUNK_VERSION).toBe(18);
     expect(Array.from(back.shape)).toEqual([SHAPE_TEXT]);
     expect(Array.from(back.textSize)).toEqual([6]);
     expect(Array.from(back.align)).toEqual([1]);

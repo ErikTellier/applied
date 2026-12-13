@@ -772,6 +772,12 @@ pub fn brick_view(
         value.insert("locked".into(), json!(true));
     }
 
+    // Its role on a diagram page, only when it has one, its meaning its page's type's
+    // (docs/specs/diagram-pages.md)
+    if brick.role != 0 {
+        value.insert("role".into(), json!(brick.role));
+    }
+
     Value::Object(value)
 }
 
@@ -997,6 +1003,11 @@ pub fn arrow_view(id: i64, arrow: &ArrowFields, region: &Region, drawn: Option<&
 
     if arrow.locked {
         value.insert("locked".into(), json!(true));
+    }
+
+    // Its role on a diagram page, only when it has one (docs/specs/diagram-pages.md)
+    if arrow.role != 0 {
+        value.insert("role".into(), json!(arrow.role));
     }
 
     Value::Object(value)
@@ -1395,6 +1406,8 @@ pub fn new_brick(args: &Value, region: &Region) -> Result<NewBrick, ToolError> {
             layout: (layout != 0).then_some(layout),
             look: (look != NO_LOOK).then_some(look),
             rich: None,
+            // An agent's box is an annotation: the diagram types give roles (diagram-pages.md)
+            role: 0,
         },
         placed,
         sized,
@@ -2109,6 +2122,7 @@ impl DefaultBrick for Option<BrickFields> {
             layout: None,
             look: None,
             rich: None,
+            role: 0,
         })
     }
 }
@@ -2207,6 +2221,7 @@ pub fn place_page_card(connection: &Connection, args: &Value) -> ToolResult {
         layout: None,
         look: None,
         rich: None,
+        role: 0,
     };
     plan.add_brick(Some("card"), card, None)?;
     let summary = format!("Placed a card of “{}” on “{}”", shown.title, page.title);

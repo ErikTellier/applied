@@ -11,7 +11,7 @@
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
-use super::{AgentMode, ToolError, ToolResult, board, diagram, notes, tools};
+use super::{AgentMode, ToolError, ToolResult, board, database, diagram, notes, tools};
 use crate::http::{App, lock};
 
 /// The protocol's revisions applied answers, the latest first.
@@ -57,7 +57,7 @@ pub struct Tool {
 /// TOOLS
 ///
 /// Usage:  every tool, in the order the list gives them: those that read, then those that write.
-pub const TOOLS: [Tool; 13] = [
+pub const TOOLS: [Tool; 15] = [
     Tool {
         name: "outline",
         title: "Project outline",
@@ -115,6 +115,20 @@ pub const TOOLS: [Tool; 13] = [
         },
     },
     Tool {
+        name: "check_page",
+        title: "Check a diagram page",
+        description: "A diagram page's problems, as applied marks them: each with its severity (error or warning), its message and the bricks and arrows it is about. Errors first. A whiteboard or a note has none. Marks never block: fix them when it makes sense.",
+        writes: false,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": { "page": { "type": "integer" } },
+                "required": ["page"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
         name: "create_section",
         title: "Make a section",
         description: "A new section at the end of the notebook.",
@@ -131,14 +145,16 @@ pub const TOOLS: [Tool; 13] = [
     Tool {
         name: "create_page",
         title: "Make a page",
-        description: "A new note or whiteboard, at the end of a section (the first one by default) or under another page (after its subpages).",
+        description: "A new note, whiteboard or diagram page, at the end of a section (the first one by default) or under another page (after its subpages). A diagram page is locked to its type (\"database\"): its tools are its type's (edit_database), and check_page gives its problems.",
         writes: true,
         schema: || {
             json!({
                 "type": "object",
                 "properties": {
                     "title": { "type": "string", "maxLength": 100 },
-                    "kind": { "type": "string", "enum": ["note", "whiteboard"], "default": "note" },
+                    "kind": { "type": "string", "enum": ["note", "whiteboard", "diagram"], "default": "note" },
+                    "type": { "type": "string", "enum": ["database"], "description": "A diagram page's type." },
+                    "dialect": { "type": "string", "enum": ["generic", "postgresql", "mysql", "sqlite"], "description": "A database's dialect (generic by default)." },
                     "section": { "type": "integer", "description": "The section's id." },
                     "parent": { "type": "integer", "description": "The page it goes under, as a subpage." },
                 },
@@ -278,6 +294,47 @@ pub const TOOLS: [Tool; 13] = [
         },
     },
     Tool {
+        name: "edit_database",
+        title: "Edit a database",
+        description: "Changes to a Database page, in one step, tables and columns named rather than placed: applied lays them out. A column is a line `name type [pk] [unique] [not null|null] [increment] [default value] [-- note]`. relate joins two columns, \"table.column\" each, from the many side (a foreign key) to the one side (a key); many to many goes through a join table. The answer gives the ids by name and the page's problems once saved.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "page": { "type": "integer" },
+                    "operations": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 200,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "op": { "type": "string", "enum": ["add_table", "add_column", "rename", "remove", "relate", "add_enum", "group"] },
+                                "name": { "type": "string", "description": "add_table, add_enum, group: its name." },
+                                "columns": { "type": "array", "items": { "type": "string" }, "description": "add_table: its columns' lines, in order." },
+                                "values": { "type": "array", "items": { "type": "string" }, "description": "add_enum: its values." },
+                                "table": { "type": "string", "description": "add_column, rename, remove: the table's (or enum's) name." },
+                                "column": { "type": "string", "description": "rename, remove: a column's name; none for the table itself." },
+                                "line": { "type": "string", "description": "add_column: the column's line." },
+                                "to": { "type": "string", "description": "rename: the new name." },
+                                "from": { "type": "string", "description": "relate: \"table.column\" of the many side." },
+                                "cardinality": { "type": "string", "enum": ["one_to_many", "one_to_one"], "default": "one_to_many" },
+                                "optional": { "type": "boolean", "description": "relate: the many side may have none (zero or many)." },
+                                "tables": { "type": "array", "items": { "type": "string" }, "description": "group: the tables it holds." },
+                                "color": { "type": "string" },
+                                "x": { "type": "number" }, "y": { "type": "number" },
+                            },
+                            "required": ["op"],
+                        },
+                    },
+                },
+                "required": ["page", "operations"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
         name: "edit_whiteboard",
         title: "Edit a whiteboard",
         description: "Changes to a whiteboard, in one step: add, update or delete bricks (a brick added into a frame with a layout by naming the frame takes its place in it), and add, update or delete arrows. Bricks and arrows are named by id (read_whiteboard) or, when added in the same call, by the key given. A frame with a layout arranges itself again. Locked bricks are left alone.",
@@ -404,7 +461,7 @@ pub fn tool_list() -> Value {
                 "annotations": {
                     "title": tool.title,
                     "readOnlyHint": !tool.writes,
-                    "destructiveHint": tool.name == "edit_whiteboard" || tool.name == "write_note",
+                    "destructiveHint": matches!(tool.name, "edit_whiteboard" | "edit_database" | "write_note"),
                     "idempotentHint": !tool.writes,
                     "openWorldHint": false,
                 },
@@ -569,7 +626,10 @@ pub fn call(app: &App, name: &str, args: &Value) -> ToolResult {
         let value = run(&transaction, name, args, &project)?;
         transaction.commit()?;
 
-        if matches!(name, "draw_diagram" | "edit_whiteboard" | "place_page_card") {
+        if matches!(
+            name,
+            "draw_diagram" | "edit_whiteboard" | "edit_database" | "place_page_card"
+        ) {
             app.baker.changed();
         }
 
@@ -601,6 +661,8 @@ fn run(connection: &Connection, name: &str, args: &Value, project: &str) -> Tool
         "edit_note" => notes::edit_note(connection, args),
         "draw_diagram" => diagram::draw_diagram(connection, args),
         "edit_whiteboard" => board::edit_whiteboard(connection, args),
+        "check_page" => database::check_page(connection, args),
+        "edit_database" => database::edit_database(connection, args),
         "place_page_card" => board::place_page_card(connection, args),
         _ => Err(ToolError(format!("Unknown tool: {name}"))),
     }

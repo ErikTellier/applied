@@ -109,6 +109,7 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 layout: number(&row["layout"]) as u32,
                 look: row["look"].as_f64().unwrap_or_default() as u16,
                 rich: row["rich"].as_f64().unwrap_or_default() as u8,
+                role: row["role"].as_f64().unwrap_or_default() as u8,
             });
         }
 
@@ -183,6 +184,7 @@ fn encodes_each_arrows_snapshot_to_the_bytes_recorded() {
                 color: small(&arrow["color"]),
                 groups: ids_of(&arrow["groups"]),
                 locked: arrow["locked"].as_bool().unwrap(),
+                role: small(&arrow["role"]),
             })
             .collect();
 
@@ -237,6 +239,8 @@ fn change_json(change: &BoardChange) -> Value {
                 "angle": json_number(brick.angle),
                 "locked": brick.locked,
                 "image": brick.image,
+                // A create without a role has none: 0 (docs/specs/diagram-pages.md)
+                "role": brick.role,
             },
         })
         .as_object()
@@ -302,6 +306,7 @@ fn change_json(change: &BoardChange) -> Value {
             put("layout", fields.layout.map(|v| json!(v)));
             put("look", fields.look.map(|v| json!(v)));
             put("rich", fields.rich.map(|v| json!(v)));
+            put("role", fields.role.map(|v| json!(v)));
 
             json!({ "op": "update", "id": id, "fields": patch })
         }
@@ -318,6 +323,7 @@ fn change_json(change: &BoardChange) -> Value {
                 "labelAt": json_number(arrow.label_at), "color": arrow.color,
                 "groups": arrow.groups,
                 "locked": arrow.locked,
+                "role": arrow.role,
             },
         }),
         BoardChange::UpdateArrow { id, fields } => {
@@ -341,6 +347,7 @@ fn change_json(change: &BoardChange) -> Value {
             put("color", fields.color.map(|v| json!(v)));
             put("groups", fields.groups.as_ref().map(|v| json!(v)));
             put("locked", fields.locked.map(|v| json!(v)));
+            put("role", fields.role.map(|v| json!(v)));
 
             json!({ "op": "update", "kind": "arrow", "id": id, "fields": patch })
         }

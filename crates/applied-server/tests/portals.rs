@@ -77,6 +77,7 @@ fn nested_board() -> (Bricks, Vec<ArrowFields>) {
         color: 2,
         groups: Vec::new(),
         locked: false,
+        role: 0,
     };
 
     (bricks, vec![arrow])

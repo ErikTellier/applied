@@ -1,7 +1,7 @@
 // Free anchors (docs/specs/free-anchors.md, Data and API): an arrow's end may sit on another
 // arrow, its host, named by id or by the reference of an arrow created earlier in the batch, and a
 // free end may be carried, keeping its offset from the other end. The server keeps both, sends
-// them live and bakes them into the arrows' snapshot (version 9); it refuses a host that is not
+// them live and bakes them into the arrows' snapshot (version 9 on); it refuses a host that is not
 // there, an end on its own arrow, a loop of hosts and a chain of more than 4 arrows. A host
 // deleted leaves its guests' ends as they are, as a brick deleted does: the page frees them in
 // the same batch.
@@ -10,7 +10,7 @@ mod common;
 
 use std::sync::Arc;
 
-use applied_contracts::arrow::{ArrowEnd, SIDE_E, SIDE_S, decode_arrows};
+use applied_contracts::arrow::{ARROWS_VERSION, ArrowEnd, SIDE_E, SIDE_S, decode_arrows};
 use applied_contracts::brick::Bricks;
 use applied_server::http::App;
 use applied_server::seed::generate_bricks;
@@ -135,7 +135,7 @@ fn keeps_hosted_and_carried_ends_sends_them_live_and_bakes_them() {
         let rev = baked["arrows"]["rev"].as_i64().expect("a revision");
         let answer = get(&app, &format!("/v1/board/{version}/arrows/{rev}"), &[]).await;
         let bytes = answer.body.clone();
-        assert_eq!(&bytes[4..8], &9u32.to_le_bytes());
+        assert_eq!(&bytes[4..8], &ARROWS_VERSION.to_le_bytes());
         let (ids, snapshot) = decode_arrows(&bytes).expect("a snapshot");
         assert_eq!(ids, [1, 2, 3, 4]);
         assert_eq!(

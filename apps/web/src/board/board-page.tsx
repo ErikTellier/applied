@@ -24,6 +24,8 @@ import {
 } from '../api/project.js';
 import { fetchAgents, type AgentsState } from '../api/agents.js';
 import { AgentsPanel } from '../ui/agents-panel.js';
+import { ProblemsCount, ProblemsPanel } from '../ui/problems-panel.js';
+import { pageProblems, type NotebookPage, type PageProblem } from '../api/notebook.js';
 import { Inspector, selectionTab } from '../ui/inspector.js';
 import { NotebookLists } from '../ui/notebook-lists.js';
 import { PageHeader } from '../ui/page-header.js';
@@ -36,6 +38,7 @@ import {
   type RibbonAction,
   type RibbonCommand,
   type RibbonTab,
+  ribbonPageOf,
 } from '../ui/ribbon/commands.js';
 import { CommandItems, FixedBar, Ribbon } from '../ui/ribbon/ribbon.js';
 import { SearchButton } from '../ui/search-box.js';
@@ -204,6 +207,38 @@ function useInspector(engine: BoardEngine | undefined): ShownInspector | null {
   );
 }
 
+// A diagram page's problems (docs/specs/diagram-pages.md, items 6 and 7): asked again each time
+// what it shows is saved, none on another page or while the API does not answer
+function useProblems(page: NotebookPage | undefined, saved: boolean): PageProblem[] {
+  // The problems found, with the page they are of: another page's are never shown
+  const [found, setFound] = useState<{ id: number; problems: PageProblem[] }>();
+  const id = page?.kind === 'diagram' ? page.id : undefined;
+
+  useEffect(() => {
+    if (id === undefined || !saved) {
+      return;
+    }
+
+    let current = true;
+    pageProblems(id)
+      .then((problems) => {
+        if (current) {
+          setFound({ id, problems });
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      current = false;
+    };
+  }, [id, saved]);
+
+  return found !== undefined && found.id === id ? found.problems : NO_PROBLEMS;
+}
+
+// A page with no problems found yet
+const NO_PROBLEMS: PageProblem[] = [];
+
 // A page's card as it would land, in pixels of the board's area
 interface CardDrop {
   left: number;
@@ -267,6 +302,11 @@ function Shell({
   const [agentsOpen, setAgentsOpen] = useState(false);
   const closeAgents = useCallback(() => {
     setAgentsOpen(false);
+  }, []);
+  // The problems' panel of a diagram page (docs/specs/diagram-pages.md, item 7)
+  const [problemsOpen, setProblemsOpen] = useState(false);
+  const closeProblems = useCallback(() => {
+    setProblemsOpen(false);
   }, []);
 
   useEffect(() => {
@@ -396,7 +436,10 @@ function Shell({
     };
   }, [engine]);
 
-  const kind = note ? 'note' : 'whiteboard';
+  // What the ribbon shows its commands for: a diagram page shows its type's
+  // (docs/specs/diagram-pages.md, item 5)
+  const kind = ribbonPageOf(page);
+  const problems = useProblems(page, shell?.save === 'saved');
   const shownTab = tab;
   const active = contextual !== undefined && onSelection ? 'context' : shownTab;
   // An inspector's press gives the keyboard back to the board, unless a text is open: it keeps it
@@ -539,6 +582,9 @@ function Shell({
       }
       case 'duplicate':
         engine.duplicate();
+        break;
+      case 'db:group':
+        engine.groupTables();
         break;
       case 'image':
         imagePicker.current?.click();
@@ -806,6 +852,25 @@ function Shell({
               setCardDrop(undefined);
             }}
           />
+          {engine && page?.kind === 'diagram' && !hidden && (
+            <ProblemsCount
+              problems={problems}
+              open={problemsOpen}
+              onToggle={() => {
+                setProblemsOpen(!problemsOpen);
+              }}
+            />
+          )}
+          {engine && page?.kind === 'diagram' && !hidden && problemsOpen && (
+            <ProblemsPanel
+              problems={problems}
+              onPick={(problem) => {
+                engine.showProblem(problem.bricks, problem.arrows);
+                engine.focus();
+              }}
+              onClose={closeProblems}
+            />
+          )}
           {/* A page of the lists over the board: its card, dashed, where it would land */}
           {cardDrop && !note && (
             <div aria-hidden="true" className="card-drop" style={cardDrop}>

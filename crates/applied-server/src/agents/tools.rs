@@ -132,9 +132,23 @@ pub fn create_page_tool(connection: &Connection, args: &Value) -> ToolResult {
     let title = required_text(args, "title")?;
     let kind = text_arg(args, "kind")?.unwrap_or_else(|| "note".into());
 
-    if kind != "note" && kind != "whiteboard" {
-        return refuse(format!("kind: \"{kind}\" is not note or whiteboard"));
+    if !matches!(kind.as_str(), "note" | "whiteboard" | "diagram") {
+        return refuse(format!(
+            "kind: \"{kind}\" is not note, whiteboard nor diagram"
+        ));
     }
+
+    // A diagram page's type, and its settings (docs/specs/diagram-pages.md)
+    let diagram = text_arg(args, "type")?;
+
+    if (kind == "diagram") != diagram.is_some() {
+        return refuse("type: given for a diagram page (\"database\"), and only for one");
+    }
+
+    let settings = match text_arg(args, "dialect")? {
+        Some(dialect) => json!({ "dialect": dialect }),
+        None => Value::Null,
+    };
 
     let parent = integer_arg(args, "parent")?.unwrap_or(0);
     let section = match integer_arg(args, "section")? {
@@ -148,7 +162,18 @@ pub fn create_page_tool(connection: &Connection, args: &Value) -> ToolResult {
             )
             .map_err(super::ToolError::from)?,
     };
-    let body = json!({ "section": section, "title": title, "kind": kind, "parent": parent });
+    let mut body = json!({ "section": section, "title": title, "kind": kind, "parent": parent });
+
+    if let Some(record) = body.as_object_mut() {
+        if let Some(diagram) = &diagram {
+            record.insert("diagram".into(), json!(diagram));
+        }
+
+        if !settings.is_null() {
+            record.insert("settings".into(), settings);
+        }
+    }
+
     let made = match create_page(connection, &body)? {
         Ok(made) => made,
         Err(refused) => return refuse(refused.message),
@@ -162,7 +187,10 @@ pub fn create_page_tool(connection: &Connection, args: &Value) -> ToolResult {
         &json!({ "pages": [{ "op": "delete_page", "id": id }] }),
     )?;
 
-    Ok(json!({ "page": id, "title": title, "kind": kind, "section": section, "parent": parent }))
+    Ok(json!({
+        "page": id, "title": title, "kind": kind, "type": diagram, "section": section,
+        "parent": parent,
+    }))
 }
 
 /// rename_page

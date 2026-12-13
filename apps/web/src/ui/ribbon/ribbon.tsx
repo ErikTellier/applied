@@ -15,7 +15,6 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
-import type { PageKind } from '../../api/notebook.js';
 import type { AppUpdate } from '../../api/project.js';
 import type { Tool } from '../../board/shell-store.js';
 import { ChevronIcon, MoreIcon } from '../icons.js';
@@ -31,7 +30,9 @@ import {
   RIBBON_TABS,
   TOOLS,
   type RibbonAction,
+  BOARDS,
   type RibbonCommand,
+  type RibbonPage,
   type RibbonTab,
 } from './commands.js';
 
@@ -288,7 +289,7 @@ export function FixedBar({
   listsShown,
   onAction,
 }: {
-  kind: PageKind;
+  kind: RibbonPage;
   tool: Tool;
   onTool: (tool: Tool) => void;
   canBack: boolean;
@@ -299,7 +300,7 @@ export function FixedBar({
 }): ReactElement {
   const [menu, setMenu] = useState<{ x: number; y: number } | undefined>(undefined);
   // A note's text is not bricks: its tools are the caret's and the ink's
-  const tools = TOOLS.filter((command) => (command.pages ?? ['whiteboard']).includes(kind));
+  const tools = TOOLS.filter((command) => (command.pages ?? BOARDS).includes(kind));
   const shown =
     tools.find((command) => command.tool === tool) ??
     tools.find((command) => command.tool === 'select');
@@ -443,7 +444,7 @@ export function CommandItems({
   pen?: PenState;
   listsShown?: boolean;
   agentsOpen?: boolean;
-  kind?: PageKind;
+  kind?: RibbonPage;
   tool?: Tool;
   onTool?: (tool: Tool) => void;
   onAction: (action: RibbonAction, command: RibbonCommand) => void;

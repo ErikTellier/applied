@@ -36,6 +36,7 @@ function chunk(): BakedChunk {
 
 const BAKED: BrickFields = {
   locked: false,
+  role: 0,
   image: '',
   x: 10,
   y: 20,

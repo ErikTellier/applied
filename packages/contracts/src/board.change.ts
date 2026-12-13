@@ -21,6 +21,8 @@ import {
   MIN_INSIDE_SCALE,
   MAX_LABEL_TEXT_SIZE,
   MAX_ORDER,
+  MAX_ROLE,
+  NO_ROLE,
   isIconName,
   MAX_SHAPE,
   ORDER_TOP,
@@ -96,7 +98,8 @@ export const BRICK_STEP = CHUNK_STEP;
  * (docs/specs/container-layout.md, board.layout.ts; NO_LAYOUT for any other shape, and when absent),
  * and its look, packed (docs/specs/shape-settings.md, board.look.ts; NO_LOOK when absent), and
  * whether its text is rich (docs/specs/rich-text.md, board.rich-text.ts; a text drawn as typed
- * when absent).
+ * when absent), and its role on a diagram page (docs/specs/diagram-pages.md; 0 to 255, its meaning
+ * its page's type's; 0, none, for a create without one).
  *
  * A place lies on the board (within BOARD_EXTENT of its origin) or in an inside's region, from
  * INSIDE_ORIGIN to INSIDE_END_X and INSIDE_END_Y.
@@ -126,6 +129,7 @@ export interface BrickFields {
   layout?: number;
   look?: number;
   rich?: boolean;
+  role: number;
 }
 
 /**
@@ -492,6 +496,7 @@ const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => Br
 
     return value;
   },
+  role: (value, path) => integer(value, path, MAX_ROLE),
 };
 
 /**
@@ -652,6 +657,12 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
         continue;
       }
 
+      // A create without a role has none, as every brick before (diagram-pages.md)
+      if (all && name === 'role') {
+        fields.role = NO_ROLE;
+        continue;
+      }
+
       if (all) {
         throw new ChangeError(`${path}.${name}`, 'missing');
       }
@@ -762,6 +773,7 @@ const ARROW_FIELDS = [
   'color',
   'groups',
   'locked',
+  'role',
 ] as const;
 
 /**
@@ -835,6 +847,12 @@ export function parseArrowFields(
         continue;
       }
 
+      // A create without a role has none (diagram-pages.md)
+      if (all && name === 'role') {
+        fields.role = NO_ROLE;
+        continue;
+      }
+
       if (all) {
         throw new ChangeError(at, 'missing');
       }
@@ -857,6 +875,9 @@ export function parseArrowFields(
         break;
       case 'locked':
         fields.locked = FIELDS.locked(received, at);
+        break;
+      case 'role':
+        fields.role = FIELDS.role(received, at);
         break;
       case 'labelAt':
         if (

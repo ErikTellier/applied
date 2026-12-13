@@ -765,3 +765,34 @@ export const UpdateIcon = (): ReactElement => (
     <path d="M16 10a6 6 0 1 1-1.8-4.3M16 3.5v3h-3" />
   </Icon>
 );
+
+// A Database page's tools (docs/specs/diagram-pages.md, item 17): a table (a header over rows), a
+// relation (a crow's foot to a bar), an enum (a short list) and a table group (two tables in a
+// tinted box)
+export const DatabaseTableIcon = (): ReactElement => (
+  <Icon>
+    <rect x="3" y="3.5" width="14" height="13" rx="1.5" />
+    <path d="M3 7.5h14M3 11h14" />
+  </Icon>
+);
+
+export const RelationIcon = (): ReactElement => (
+  <Icon>
+    <path d="M3 10h14M3 6.5l3.5 3.5L3 13.5M15 6.5v7" />
+  </Icon>
+);
+
+export const EnumIcon = (): ReactElement => (
+  <Icon>
+    <rect x="4" y="3.5" width="12" height="13" rx="1.5" />
+    <path d="M7 8h6M7 11h6M7 14h4" />
+  </Icon>
+);
+
+export const TableGroupIcon = (): ReactElement => (
+  <Icon>
+    <rect x="2.5" y="2.5" width="15" height="15" rx="2" strokeDasharray="2 2" />
+    <rect x="5" y="6" width="4.5" height="8" rx="1" />
+    <rect x="11" y="6" width="4.5" height="8" rx="1" />
+  </Icon>
+);

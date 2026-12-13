@@ -128,6 +128,8 @@ function fakeEngine(): BoardEngine {
     rename: vi.fn(() => Promise.resolve()),
     edit: vi.fn(),
     duplicate: vi.fn(),
+    groupTables: vi.fn(),
+    showProblem: vi.fn(),
     stack: vi.fn(),
     stackable: vi.fn(() => ({ front: false, forward: false, backward: false, back: false })),
     group: vi.fn(),

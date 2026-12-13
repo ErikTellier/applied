@@ -57,6 +57,8 @@ type Row = Record<
   groups: number[];
   // Only in the case of rich texts (docs/specs/rich-text.md)
   rich?: number;
+  // Only in the case of roles (docs/specs/diagram-pages.md)
+  role?: number;
 };
 
 const read = <T>(name: string): T[] =>
@@ -114,6 +116,7 @@ describe('the shared fixtures', () => {
 
         bricks.image[i] = row.image;
         bricks.rich[i] = row.rich ?? 0;
+        bricks.role[i] = row.role ?? 0;
         bricks.text[i] = row.text;
         bricks.points[i] = bytesOf(row.points);
         bricks.groups[i] = row.groups;

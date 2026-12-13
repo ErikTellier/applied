@@ -153,7 +153,8 @@ fn refuses_agents_until_let_in_and_keeps_read_only_to_reading() {
             .iter()
             .filter_map(|tool| tool["name"].as_str())
             .collect();
-        assert_eq!(names.len(), 13);
+        assert_eq!(names.len(), 15);
+        assert!(names.contains(&"edit_database"));
         assert!(names.contains(&"draw_diagram"));
 
         // Read only: reading works, writing is refused with how to allow it
@@ -818,5 +819,103 @@ fn reads_the_paths_of_arrows_and_the_bricks_they_cross() {
         assert_eq!(over["crosses"], json!([edited["ids"]["b"]]), "{over}");
         assert_eq!(over["path"], json!([[120, 2028], [400, 2028]]), "{over}");
         assert_eq!(arrow(&edited["ids"]["next"])["crosses"], json!([]));
+    });
+}
+
+#[test]
+fn an_agent_draws_and_checks_a_database_by_name() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        set_mode(&app, "write").await;
+        let _held = app.baker.hold();
+
+        // A Database page, in PostgreSQL; a type on a note is refused
+        let made = ok(
+            &app,
+            "create_page",
+            json!({ "title": "Shop", "kind": "diagram", "type": "database", "dialect": "postgresql" }),
+        )
+        .await;
+        assert_eq!(made["type"], json!("database"));
+        let page = made["page"].clone();
+        let (refused, _) = tool(
+            &app,
+            "create_page",
+            json!({ "title": "N", "type": "database" }),
+        )
+        .await;
+        assert!(refused);
+
+        // edit_database refuses a whiteboard; check_page finds nothing on it
+        let (refused, message) = tool(
+            &app,
+            "edit_database",
+            json!({ "page": 1, "operations": [{ "op": "add_table", "name": "t", "columns": [] }] }),
+        )
+        .await;
+        assert!(refused);
+        assert!(
+            message
+                .as_str()
+                .is_some_and(|text| text.contains("not a Database page"))
+        );
+        assert_eq!(
+            ok(&app, "check_page", json!({ "page": 1 })).await["problems"],
+            json!([])
+        );
+
+        // Two tables and a relation, by name: the problems come back with the answer
+        let edited = ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "operations": [
+                { "op": "add_table", "name": "users", "columns": ["id uuid pk", "email text unique"] },
+                { "op": "add_table", "name": "orders", "columns": ["id uuid pk", "user_id uuid not null", "total numeric"] },
+                { "op": "relate", "from": "orders.user_id", "to": "users.id" },
+                { "op": "add_table", "name": "notes", "columns": ["body text"] },
+            ] }),
+        )
+        .await;
+        assert!(edited["ids"]["users"].is_i64());
+        assert!(edited["ids"]["orders.user_id"].is_i64());
+        assert!(edited["ids"]["orders.user_id -> users.id"].is_i64());
+        assert_eq!(
+            edited["problems"],
+            json!([{ "severity": "error", "message": "notes has no primary key",
+                     "bricks": [edited["ids"]["notes"]], "arrows": [] }])
+        );
+
+        // A later call finds them by name as saved: a column added, the keyless table removed
+        let again = ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "operations": [
+                { "op": "add_column", "table": "Users", "line": "name text" },
+                { "op": "rename", "table": "orders", "column": "total", "to": "amount" },
+                { "op": "remove", "table": "notes" },
+            ] }),
+        )
+        .await;
+        assert_eq!(again["problems"], json!([]));
+        assert_eq!(
+            ok(&app, "check_page", json!({ "page": page })).await["problems"],
+            json!([])
+        );
+
+        // Read back: the column renamed keeps its type, the table removed is gone
+        let read = ok(&app, "read_whiteboard", json!({ "page": page })).await;
+        let texts: Vec<&str> = read["bricks"]
+            .as_array()
+            .expect("bricks")
+            .iter()
+            .filter_map(|brick| brick["text"].as_str())
+            .collect();
+        assert!(texts.contains(&"amount numeric"), "{texts:?}");
+        assert!(texts.contains(&"name text"), "{texts:?}");
+        assert!(
+            !texts.iter().any(|text| text.contains("notes")),
+            "{texts:?}"
+        );
     });
 }

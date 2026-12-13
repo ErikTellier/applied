@@ -6,12 +6,22 @@
 // (docs/specs/inspector.md); undo and redo of the page's own changes (docs/specs/undo-redo.md);
 // the zoom menu's commands: zoom on the selection, the interface hidden (docs/specs/zoom-menu.md);
 // the arrows and lines drawn with the A and L tools (docs/specs/arrows.md).
-import { HEAD_ARROW, HEAD_NONE, SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '@applied/contracts/arrow';
+import {
+  HEAD_ARROW,
+  HEAD_NONE,
+  HEAD_ONE,
+  HEAD_ONE_OR_MANY,
+  SIDE_E,
+  SIDE_N,
+  SIDE_S,
+  SIDE_W,
+} from '@applied/contracts/arrow';
 import {
   insideOrigin,
   isIconName,
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
+  ORDER_STEP,
   ORDER_TOP,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
@@ -22,6 +32,7 @@ import {
   SHAPE_FRAME,
   SHAPE_STROKE,
   SHAPE_TEXT,
+  NO_ROLE,
 } from '@applied/contracts/brick';
 import {
   DEFAULT_LAYOUT,
@@ -137,6 +148,19 @@ import { saveStateOf, ShellStore, zoomPercent, type Tool } from './shell-store.j
 import type { Pencil } from './pencil.js';
 import type { RawPoint } from './stroke-shape.js';
 import { reserveGroups, saveTitle, thumbUrl, type BoardDescription } from '../api/client.js';
+import { PAGE_TYPES, pageTypeOf, untitled } from '../diagrams/types.js';
+import {
+  freeName,
+  headerName,
+  newEnum,
+  newGroup,
+  newTable,
+  ROLE_ENUM,
+  ROLE_RELATION,
+  ROLE_TABLE,
+  ROLE_TABLE_NAME,
+  type NewTable,
+} from '../diagrams/database.js';
 import {
   createPage,
   createSection,
@@ -151,7 +175,6 @@ import {
   type Notebook,
   type NotebookOrder,
   type NotebookPage,
-  type PageKind,
 } from '../api/notebook.js';
 import {
   arranged,
@@ -225,6 +248,19 @@ const TOOL_KEYS: Record<string, Tool> = {
   e: 'eraser',
 };
 
+// A Database page's keys, over the board's (docs/specs/diagram-pages.md, item 17): its tools take
+// T, R and E, so its Text is X; the shapes and links of a whiteboard are not offered there
+const DATABASE_KEYS: Record<string, Tool | undefined> = {
+  t: 'table',
+  r: 'relation',
+  e: 'enum',
+  x: 'text',
+  o: undefined,
+  d: undefined,
+  f: undefined,
+  l: undefined,
+};
+
 // How far apart the Eraser tests the board along a drag, in screen pixels
 const ERASE_STEP_PX = 3;
 
@@ -247,7 +283,11 @@ const TOOL_SHAPES: Partial<Record<Tool, number>> = {
 const shapeOf = (tool: Tool): number => TOOL_SHAPES[tool] ?? SHAPE_RECTANGLE;
 
 // Whether a tool draws an arrow or a line
-const drawsArrows = (tool: Tool): boolean => tool === 'arrow' || tool === 'line';
+const drawsArrows = (tool: Tool): boolean =>
+  tool === 'arrow' || tool === 'line' || tool === 'relation';
+
+// Whether a tool places a table or an enum where it is clicked (docs/specs/diagram-pages.md)
+const placesTables = (tool: Tool): boolean => tool === 'table' || tool === 'enum';
 
 /**
  * BoardEngine
@@ -310,6 +350,13 @@ export interface BoardEngine {
   rename: (title: string) => Promise<void>;
   edit: (property: InspectorProperty, value: number | boolean) => void;
   duplicate: () => void;
+  /** The tables selected gathered in a table group (docs/specs/diagram-pages.md, item 17). */
+  groupTables: () => void;
+  /**
+   * The bricks and arrows a problem is about selected and framed (docs/specs/diagram-pages.md,
+   * item 7): ids as the API gives them.
+   */
+  showProblem: (bricks: readonly number[], arrows: readonly number[]) => void;
   stack: (command: StackCommand) => void;
   stackable: () => Record<StackCommand, boolean>;
   /** Ctrl+G and Ctrl+Shift+G (docs/specs/groups.md). */
@@ -354,8 +401,9 @@ export interface BoardEngine {
  * deleting the page shown opens the one before it, whose step it becomes).
  *   - openPage: a page shown, its view as last left; `back`, `forward`: the window's history
  *   - addSection: a section at the end, with a first page, opened; addPage: a page at the end of
- *     a section, or under a page (after its subpages), opened; of the kind given, else of the
- *     page shown's (docs/specs/notes.md)
+ *     a section, or under a page (after its subpages), opened; of the type given (a page type's
+ *     id: `whiteboard`, `note`, or a diagram's, `database`), else of the page shown's
+ *     (docs/specs/notes.md, diagram-pages.md)
  *   - renameSection, recolourSection, renamePage: their names; deleteSection, deletePage: gone
  *     (a section with its pages), the last one refused
  *   - arrange: the notebook arranged so (a drag in the lists)
@@ -367,7 +415,7 @@ export interface NotebookActions {
   back: () => void;
   forward: () => void;
   addSection: () => void;
-  addPage: (section: number, parent?: number, kind?: PageKind) => void;
+  addPage: (section: number, parent?: number, type?: string) => void;
   renameSection: (id: number, name: string) => void;
   recolourSection: (id: number, colour: number) => void;
   deleteSection: (id: number) => void;
@@ -1207,15 +1255,28 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         }
       })();
     },
-    addPage: (section, parent, kind) => {
+    addPage: (section, parent, typeId) => {
       const from = page.id;
-      const madeKind = kind ?? page.kind;
+      const type =
+        PAGE_TYPES.find((candidate) => candidate.id === typeId && candidate.ready) ??
+        pageTypeOf(page) ??
+        PAGE_TYPES[0];
+
+      if (!type?.ready) {
+        return;
+      }
+
+      const body = {
+        section,
+        kind: type.kind,
+        title: untitled(type),
+        ...(parent ? { parent } : {}),
+        ...(type.kind === 'diagram' ? { diagram: type.id } : {}),
+      };
       notebookPending += 1;
       void (async () => {
         try {
-          const made = await createPage(
-            parent ? { section, parent, kind: madeKind } : { section, kind: madeKind },
-          );
+          const made = await createPage(body);
           setNotebook(withPage(notebook, made));
           openPage(made.id);
           recordStep(...pageStep(made, from, true));
@@ -1498,7 +1559,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     creation.cancel();
     arrowCreation.cancel();
     pencil.cancel();
-    arrowCreation.endHead = tool === 'line' ? HEAD_NONE : HEAD_ARROW;
+    arrowCreation.endHead =
+      tool === 'line' ? HEAD_NONE : tool === 'relation' ? HEAD_ONE : HEAD_ARROW;
     selection.connectable = tool === 'select';
     selection.leave();
     shell.set({ tool });
@@ -1743,6 +1805,96 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     selection.openNew(ref);
   };
 
+  // The names of the page's tables or enums, as their headers say them
+  const tableNames = (role: number): Set<string> => {
+    const names = new Set<string>();
+    const bounds = pageBounds();
+
+    if (!bounds) {
+      return names;
+    }
+
+    for (const hit of renderer.bricksIn(bounds)) {
+      const fields = editor.fieldsOf(hit.key);
+
+      if (fields?.role === ROLE_TABLE_NAME) {
+        const frame = editor.layoutParentOf(hit.key)?.frame;
+
+        if (frame === undefined || editor.fieldsOf(frame)?.role === role) {
+          names.add(headerName(fields.text));
+        }
+      }
+    }
+
+    return names;
+  };
+
+  // A table's or an enum's bricks created as one step: its frame, then its header and rows over
+  // it (its layout places them); it is selected, its name open to type (docs/specs/diagram-pages.md,
+  // item 11)
+  const createTable = (made: NewTable): string | undefined => {
+    const frame = nextRef();
+    const header = nextRef();
+    const changes: EditChange[] = [
+      { op: 'create', ref: frame, brick: made.frame },
+      { op: 'create', ref: header, brick: made.header },
+      ...made.rows.map((brick): EditChange => ({ op: 'create', ref: nextRef(), brick })),
+    ];
+
+    try {
+      history.apply(changes);
+    } catch {
+      // Out of the board's extent: nothing created
+      return undefined;
+    }
+
+    return header;
+  };
+
+  // A table or an enum placed with its tool, its top-left corner where it was clicked
+  const placeTable = (at: { x: number; y: number }, enumeration: boolean): void => {
+    const name = freeName(
+      tableNames(enumeration ? ROLE_ENUM : ROLE_TABLE),
+      enumeration ? 'enum' : 'table',
+    );
+    const header = createTable(
+      enumeration ? newEnum(at.x, at.y, name) : newTable(at.x, at.y, name),
+    );
+    setTool('select');
+
+    if (header !== undefined) {
+      selection.openNew(header);
+    }
+  };
+
+  // The tables selected gathered in a table group, under them (docs/specs/diagram-pages.md)
+  const groupTables = (): void => {
+    const boxes = [...selection.selected]
+      .map((key) => editor.fieldsOf(key))
+      .filter(
+        (fields): fields is BrickFields =>
+          fields?.role === ROLE_TABLE || fields?.role === ROLE_ENUM,
+      );
+
+    if (boxes.length === 0) {
+      return;
+    }
+
+    const ref = nextRef();
+    const group = {
+      ...newGroup(boxes, 'Group'),
+      order: Math.max(1, editor.orders().bottom - ORDER_STEP),
+    };
+
+    try {
+      history.apply([{ op: 'create', ref, brick: group }]);
+    } catch {
+      return;
+    }
+
+    selection.selectOnly([ref]);
+  };
+
   // A line drawn with the Pencil: its strokes created, one step of the history, the Pencil left
   // on for the next line (docs/specs/pencil.md)
   const draw = (): void => {
@@ -1765,6 +1917,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           ref: nextRef(),
           brick: {
             locked: false,
+            role: NO_ROLE,
             image: '',
             x: stroke.x,
             y: stroke.y,
@@ -1801,12 +1954,17 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // An arrow or a line drawn with the A or L tool: created, selected alone, the tool back to
   // Sélection
   const createArrow = (released: PointerInput): void => {
-    const arrow = arrowCreation.release(released);
+    const made = arrowCreation.release(released);
 
-    if (!arrow) {
+    if (!made) {
       return;
     }
 
+    // A relation: from the many side's row to the one side's, its heads its cardinality
+    const arrow =
+      shell.get().tool === 'relation'
+        ? { ...made, role: ROLE_RELATION, startHead: HEAD_ONE_OR_MANY, endHead: HEAD_ONE }
+        : made;
     const ref = `a:${nextRef()}`;
 
     try {
@@ -2875,7 +3033,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return true;
     }
 
-    const chosen = pressed.shift ? undefined : TOOL_KEYS[letter];
+    const keys = page.diagram === 'database' && letter in DATABASE_KEYS ? DATABASE_KEYS : TOOL_KEYS;
+    const chosen = pressed.shift ? undefined : keys[letter];
 
     if (chosen && !creation.busy && !arrowCreation.busy && !selection.busy && !pencil.busy) {
       setTool(chosen);
@@ -3010,6 +3169,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         selection.eraseAt(input(point, shift));
       } else if (shell.get().tool === 'pencil') {
         pencil.press(inkOf(ink ?? { ...point, pressure: undefined, time: performance.now() }));
+      } else if (placesTables(shell.get().tool)) {
+        // Placed where the press ends (release)
       } else if (drawsBricks(shell.get().tool)) {
         creation.press(input(point, shift), shapeOf(shell.get().tool));
       } else if (drawsArrows(shell.get().tool)) {
@@ -3040,6 +3201,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
             (trail ?? [{ ...point, pressure: undefined, time: performance.now() }]).map(inkOf),
           );
         }
+      } else if (placesTables(shell.get().tool)) {
+        // Nothing drawn while it moves: a table is placed whole
       } else if (drawsBricks(shell.get().tool)) {
         creation.move(input(point, shift));
       } else if (drawsArrows(shell.get().tool)) {
@@ -3056,6 +3219,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         history.end();
       } else if (shell.get().tool === 'pencil') {
         draw();
+      } else if (placesTables(shell.get().tool)) {
+        placeTable(input(point, shift).board, shell.get().tool === 'enum');
       } else if (drawsBricks(shell.get().tool)) {
         create(input(point, shift));
       } else if (drawsArrows(shell.get().tool)) {
@@ -3156,6 +3321,18 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
     edit,
     duplicate,
+    groupTables,
+    showProblem: (bricks, arrows) => {
+      const keys = [...bricks.map((id) => keyOf(id)), ...arrows.map((id) => arrowKeyOf(id))].filter(
+        (key) => editor.fieldsOf(key) !== undefined || editor.arrowOf(key) !== undefined,
+      );
+
+      if (keys.length > 0) {
+        setTool('select');
+        selection.selectOnly(keys);
+        zoomToSelection();
+      }
+    },
     stack,
     stackable,
     group,

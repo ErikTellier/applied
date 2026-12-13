@@ -412,6 +412,8 @@ export class ArrowStore {
   private colors = new Uint8Array(FIRST_SLOTS);
   // 1 for a locked arrow (docs/specs/lock.md)
   private locks = new Uint8Array(FIRST_SLOTS);
+  // Each arrow's role on a diagram page, 0 for none (docs/specs/diagram-pages.md)
+  private roles = new Uint8Array(FIRST_SLOTS);
   private labelAts = new Float64Array(FIRST_SLOTS);
   private readonly texts = new Map<number, string>();
   // The groups of the arrows in some, by slot (docs/specs/groups.md): few arrows are
@@ -1632,6 +1634,7 @@ export class ArrowStore {
       color: this.colors[slot] ?? 0,
       groups: [...(this.groups.get(slot) ?? [])],
       locked: this.locks[slot] === 1,
+      role: this.roles[slot] ?? 0,
     };
   }
 
@@ -1656,6 +1659,7 @@ export class ArrowStore {
     this.textSizes[slot] = fields.textSize;
     this.colors[slot] = fields.color;
     this.locks[slot] = fields.locked ? 1 : 0;
+    this.roles[slot] = fields.role;
     this.labelAts[slot] = fields.labelAt;
     this.setText(slot, fields.text);
     this.setGroups(slot, fields.groups);
@@ -1755,6 +1759,7 @@ export class ArrowStore {
     this.textSizes[slot] = style & 3;
     this.colors[slot] = (style >> 2) & 7;
     this.locks[slot] = (style >> 5) & 1;
+    this.roles[slot] = snapshot.roles[i] ?? 0;
     this.labelAts[slot] = snapshot.labelAt[i] ?? LABEL_MIDDLE;
     // Decoded only for an arrow that has a text
     this.setText(
@@ -1818,6 +1823,7 @@ export class ArrowStore {
       this.textSizes = resized(this.textSizes, length);
       this.colors = resized(this.colors, length);
       this.locks = resized(this.locks, length);
+      this.roles = resized(this.roles, length);
       this.labelAts = resized(this.labelAts, length);
       this.routes = resized(this.routes, length * ROUTE_FLOATS);
       this.counts = resized(this.counts, length);

@@ -20,8 +20,16 @@ export interface PageView {
   zoom: number;
 }
 
-/** What a page is (docs/specs/notes.md): a whiteboard of bricks, or a note of Markdown. */
-export type PageKind = 'whiteboard' | 'note';
+/**
+ * What a page is (docs/specs/notes.md, diagram-pages.md): a whiteboard of bricks, a note of
+ * Markdown, or a diagram page, a whiteboard locked to a type of diagram (its `diagram`).
+ */
+export type PageKind = 'whiteboard' | 'note' | 'diagram';
+
+/** A diagram page's options, its type's (Database: its dialect). */
+export interface PageSettings {
+  dialect?: 'generic' | 'postgresql' | 'mysql' | 'sqlite';
+}
 
 /**
  * NotebookPage
@@ -45,6 +53,9 @@ export interface NotebookPage {
   bounds?: Rect | null;
   excerpt?: string;
   folded?: boolean;
+  /** A diagram page's type (`database`), null on the other kinds. */
+  diagram?: string | null;
+  settings?: PageSettings;
 }
 
 /** The sections in their order, the pages in theirs (section by section). */
@@ -135,14 +146,22 @@ export function deleteSection(id: number): Promise<DeletedSection> {
  * Returns: the page as the API wrote it; the deleted page with the subpages it held
  */
 export function createPage(
-  body: { section: number; title?: string; parent?: number; kind?: PageKind } | NotebookPage,
+  body:
+    | {
+        section: number;
+        title?: string;
+        parent?: number;
+        kind?: PageKind;
+        diagram?: string;
+      }
+    | NotebookPage,
 ): Promise<NotebookPage> {
   return send('POST', '/v1/pages', body);
 }
 
 export function updatePage(
   id: number,
-  body: { title?: string; view?: PageView; folded?: boolean },
+  body: { title?: string; view?: PageView; folded?: boolean; settings?: PageSettings },
 ): Promise<NotebookPage> {
   return send('PATCH', `/v1/pages/${String(id)}`, body);
 }
@@ -280,4 +299,30 @@ export function parseNotebook(value: unknown): Notebook | undefined {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
+}
+
+/**
+ * PageProblem
+ *
+ * Usage:  a broken rule of a diagram page (docs/specs/diagram-pages.md, item 6): its severity,
+ * its message, and the bricks and arrows it is about, by id (the first is where a click flies).
+ */
+export interface PageProblem {
+  severity: 'error' | 'warning';
+  message: string;
+  bricks: number[];
+  arrows: number[];
+}
+
+/**
+ * pageProblems
+ *
+ * Args:    id: a page's
+ * Returns: its problems, errors first, as its type's rules find them in what is saved; none for
+ *          a whiteboard or a note
+ */
+export async function pageProblems(id: number): Promise<PageProblem[]> {
+  const answer = await send<{ problems: PageProblem[] }>('GET', `/v1/pages/${String(id)}/problems`);
+
+  return answer.problems;
 }

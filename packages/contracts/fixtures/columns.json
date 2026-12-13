@@ -1,0 +1,109 @@
+{
+  "about": "A Database page's column lines and what they say (docs/specs/diagram-pages.md, item 11), read alike by apps/web/src/diagrams/columns.ts and crates/applied-server/src/diagram_rules/columns.rs.",
+  "cases": [
+    {
+      "line": "id uuid pk",
+      "column": {
+        "name": "id",
+        "type": "uuid",
+        "pk": true,
+        "unique": false,
+        "null": false,
+        "default": "",
+        "increment": false,
+        "note": ""
+      }
+    },
+    {
+      "line": "email text unique -- receipts",
+      "column": {
+        "name": "email",
+        "type": "text",
+        "pk": false,
+        "unique": true,
+        "null": false,
+        "default": "",
+        "increment": false,
+        "note": "receipts"
+      }
+    },
+    {
+      "line": "total numeric(10, 2) default 0 null",
+      "column": {
+        "name": "total",
+        "type": "numeric(10, 2)",
+        "pk": false,
+        "unique": false,
+        "null": true,
+        "default": "0",
+        "increment": false,
+        "note": ""
+      }
+    },
+    {
+      "line": "  n  int  increment  PK ",
+      "column": {
+        "name": "n",
+        "type": "int",
+        "pk": true,
+        "unique": false,
+        "null": false,
+        "default": "",
+        "increment": true,
+        "note": ""
+      }
+    },
+    {
+      "line": "label text default 'to do' -- shown first",
+      "column": {
+        "name": "label",
+        "type": "text",
+        "pk": false,
+        "unique": false,
+        "null": false,
+        "default": "'to do'",
+        "increment": false,
+        "note": "shown first"
+      }
+    },
+    {
+      "line": "name",
+      "column": {
+        "name": "name",
+        "type": "",
+        "pk": false,
+        "unique": false,
+        "null": false,
+        "default": "",
+        "increment": false,
+        "note": ""
+      }
+    },
+    {
+      "line": "",
+      "column": {
+        "name": "",
+        "type": "",
+        "pk": false,
+        "unique": false,
+        "null": false,
+        "default": "",
+        "increment": false,
+        "note": ""
+      }
+    },
+    {
+      "line": "status order_status\nsecond line",
+      "column": {
+        "name": "status",
+        "type": "order_status",
+        "pk": false,
+        "unique": false,
+        "null": false,
+        "default": "",
+        "increment": false,
+        "note": ""
+      }
+    }
+  ]
+}

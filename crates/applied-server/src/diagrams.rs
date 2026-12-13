@@ -568,6 +568,8 @@ impl Sheet {
         bricks.layout.push(0);
         bricks.look.push(look.settings);
         bricks.rich.push(u8::from(look.rich));
+        // The gallery's bricks are a whiteboard's: no role (docs/specs/diagram-pages.md)
+        bricks.role.push(0);
         self.containers.push(container);
 
         bricks.len() - 1
@@ -931,6 +933,7 @@ impl Sheet {
             color: link.color,
             groups: Vec::new(),
             locked: false,
+            role: 0,
         });
     }
 

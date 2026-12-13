@@ -16,7 +16,7 @@ import {
   SIDE_S,
   SIDE_W,
 } from '@applied/contracts/arrow';
-import { COLOR_INK, ORDER_TOP, SHAPE_FRAME, SHAPE_STROKE } from '@applied/contracts/brick';
+import { COLOR_INK, ORDER_TOP, SHAPE_FRAME, SHAPE_STROKE, NO_ROLE } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { anchorEnd, routeEnd } from './arrow-route.js';
 import type { PageArrow } from './arrows.js';
@@ -334,6 +334,7 @@ export function connectArrow(
 
   return {
     locked: false,
+    role: NO_ROLE,
     start,
     end: { brick: to, side: toSide, at: 0.5, x: end.x, y: end.y },
     width: ARROW_THIN,

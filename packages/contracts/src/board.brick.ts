@@ -292,6 +292,14 @@ export function insideAt(x: number, y: number): number {
 export const MAX_TEXT_LENGTH = 500;
 
 /**
+ * A brick's or an arrow's role on a diagram page (docs/specs/diagram-pages.md): NO_ROLE for none,
+ * an annotation, as every brick of a whiteboard, or one of its page's type's roles, up to MAX_ROLE.
+ * The contracts check only the range: a role's meaning is its type's.
+ */
+export const NO_ROLE = 0;
+export const MAX_ROLE = 255;
+
+/**
  * Bricks
  *
  * Usage:  the bricks of a board or a chunk, as columns of the same length, in drawing order.
@@ -327,6 +335,8 @@ export const MAX_TEXT_LENGTH = 500;
  *                    filled shape's fill opacity; 0 for today's look (docs/specs/shape-settings.md)
  *   - rich:          1 for a brick whose text is read as rich text (board.rich-text.ts,
  *                    docs/specs/rich-text.md), 0 for a text drawn as typed
+ *   - role:          its role on a diagram page, NO_ROLE to MAX_ROLE, its meaning its page's
+ *                    type's; NO_ROLE for none (docs/specs/diagram-pages.md)
  *
  * x and y are float64: a brick in an inside lies past INSIDE_ORIGIN, where a float32 no longer
  * holds a 1/32 unit.
@@ -358,6 +368,7 @@ export interface Bricks {
   readonly layout: Uint32Array<ArrayBuffer>;
   readonly look: Uint16Array<ArrayBuffer>;
   readonly rich: Uint8Array<ArrayBuffer>;
+  readonly role: Uint8Array<ArrayBuffer>;
 }
 
 // The points of a brick that is not a stroke, shared
@@ -404,5 +415,6 @@ export function allocateBricks(count: number): Bricks {
     layout: new Uint32Array(count),
     look: new Uint16Array(count),
     rich: new Uint8Array(count),
+    role: new Uint8Array(count),
   };
 }
