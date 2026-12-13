@@ -1242,6 +1242,19 @@ pub fn read_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
             .collect::<Vec<_>>(),
     });
 
+    // A Database page's objects, as edit_database names them (docs/specs/database-editor.md, item
+    // 21): its bricks' texts are definitions an agent should not have to parse
+    if page.diagram.as_deref() == Some("database")
+        && offset == 0
+        && frame.is_none()
+        && let Some(record) = answer.as_object_mut()
+    {
+        record.insert(
+            "database".into(),
+            super::database::database_view(connection, &page)?,
+        );
+    }
+
     if offset + limit < total
         && let Some(record) = answer.as_object_mut()
     {
