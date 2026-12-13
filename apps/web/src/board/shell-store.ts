@@ -3,6 +3,7 @@
 // store the components read with useSyncExternalStore: it notifies only when a value changed, so
 // a zoom at 60 frames a second re-renders the percent when its rounded value changes, never the
 // board.
+import type { Model } from '../api/models.js';
 import type { Notebook } from '../api/notebook.js';
 
 /**
@@ -62,6 +63,14 @@ export interface ShellState {
   page: number;
   canBack: boolean;
   canForward: boolean;
+  /**
+   * The model of the Database page shown (docs/specs/database-model-pages.md), as last read;
+   * undefined on another page or before it is read.
+   */
+  model?: Model | undefined;
+  /** The table picker open (item 8), and the question asked before a delete from the model. */
+  picker?: boolean | undefined;
+  modelAsk?: string | undefined;
 }
 
 /**

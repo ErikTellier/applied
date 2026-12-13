@@ -45,6 +45,9 @@ export interface ColumnDef {
  * brick's colour.
  */
 export interface TableDef {
+  /** Its key in its model, shared by its copies on the model's pages
+   * (docs/specs/database-model-pages.md); none before it is on a model with views. */
+  key?: number;
   name: string;
   icon: string | null;
   note: string | null;
@@ -60,6 +63,8 @@ export interface EnumValue {
 
 /** An enum's definition, its brick's text: its name and its values in order. */
 export interface EnumDef {
+  /** Its key in its model, as a table's. */
+  key?: number;
   name: string;
   values: EnumValue[];
 }
@@ -72,6 +77,8 @@ export interface EnumDef {
  * constraint's name (null: automatic). 0 for a column not chosen yet.
  */
 export interface RelationDef {
+  /** Its key in its model, as a table's. */
+  key?: number;
   from: number;
   to: number;
   onDelete: RelationAction;
@@ -110,6 +117,12 @@ function bool(value: unknown): boolean {
 
 function int(value: unknown, fallback = 0): number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : fallback;
+}
+
+// A definition's key in its model, when it has one (docs/specs/database-model-pages.md)
+function keyField(value: Record<string, unknown>): { key?: number } {
+  const key = value['key'];
+  return typeof key === 'number' && Number.isInteger(key) && key > 0 ? { key } : {};
 }
 
 function readColumn(value: unknown): ColumnDef | undefined {
@@ -171,6 +184,7 @@ export function readTable(text: string): TableDef | undefined {
   const highest = columns.reduce((max, column) => Math.max(max, column.id), 0);
 
   return {
+    ...keyField(value),
     name: str(value['name']),
     icon: strOrNull(value['icon']),
     note: strOrNull(value['note']),
@@ -188,6 +202,7 @@ export function readTable(text: string): TableDef | undefined {
 export function writeTable(table: TableDef): string {
   return JSON.stringify({
     v: DEFINITION_VERSION,
+    ...(table.key === undefined ? {} : { key: table.key }),
     name: table.name,
     icon: table.icon,
     note: table.note,
@@ -229,7 +244,7 @@ export function readEnum(text: string): EnumDef | undefined {
     }
   }
 
-  return { name: str(value['name']), values };
+  return { ...keyField(value), name: str(value['name']), values };
 }
 
 /**
@@ -241,6 +256,7 @@ export function readEnum(text: string): EnumDef | undefined {
 export function writeEnum(enumeration: EnumDef): string {
   return JSON.stringify({
     v: DEFINITION_VERSION,
+    ...(enumeration.key === undefined ? {} : { key: enumeration.key }),
     name: enumeration.name,
     values: enumeration.values.map((value) => ({ name: value.name, note: value.note })),
   });
@@ -261,6 +277,7 @@ export function readRelation(text: string): RelationDef {
   const value = record(text) ?? {};
 
   return {
+    ...keyField(value),
     from: int(value['from']),
     to: int(value['to']),
     onDelete: action(value['onDelete']),
@@ -278,6 +295,7 @@ export function readRelation(text: string): RelationDef {
 export function writeRelation(relation: RelationDef): string {
   return JSON.stringify({
     v: DEFINITION_VERSION,
+    ...(relation.key === undefined ? {} : { key: relation.key }),
     from: relation.from,
     to: relation.to,
     onDelete: relation.onDelete,
@@ -511,6 +529,9 @@ export interface DatabaseEditing {
   setColor(key: string, color: number): void;
   /** Selects columns of a table (an empty list: the table). */
   selectColumns(table: string, ids: readonly number[]): void;
-  /** Deletes what is selected, as the Delete key does. */
-  deleteSelection(): void;
+  /**
+   * Deletes what is selected, as the Delete key does; on a view of a model, `fromModel` deletes
+   * its tables from every page (Shift+Delete, docs/specs/database-model-pages.md, item 11).
+   */
+  deleteSelection(fromModel?: boolean): void;
 }

@@ -417,6 +417,8 @@ export function FixedBar({
  *   - agentsOpen:   whether File › Agents' panel is open, its button pressed then
  *                   (docs/specs/diagram-pages.md, item 17)
  *   - kind:         the kind of the page shown: its buttons alone (docs/specs/notes.md)
+ *   - onView:       whether the page is a view of a database model (docs/specs/database-model-
+ *                   pages.md): the buttons that need one disabled otherwise
  *   - onAction:     a button pressed: its action, and the button (a recent project's file)
  *
  * Returns: the tab's buttons, a divider between two groups
@@ -433,6 +435,7 @@ export function CommandItems({
   agentsOpen = false,
   problems,
   kind = 'whiteboard',
+  onView = false,
   tool,
   onTool,
   onAction,
@@ -449,6 +452,7 @@ export function CommandItems({
   /** A Database page's problems: their count, and whether the side panel shows them. */
   problems?: { count: number; open: boolean } | undefined;
   kind?: RibbonPage;
+  onView?: boolean;
   tool?: Tool;
   onTool?: (tool: Tool) => void;
   onAction: (action: RibbonAction, command: RibbonCommand) => void;
@@ -525,7 +529,8 @@ export function CommandItems({
                 disabled={
                   open ||
                   (command.needs === 'selection' && !hasSelection) ||
-                  (command.needs === 'desktop' && !desktop)
+                  (command.needs === 'desktop' && !desktop) ||
+                  (command.needs === 'view' && !onView)
                 }
                 onPress={() => {
                   if (command.tool !== undefined) {
@@ -619,7 +624,9 @@ function CommandButton({
           : disabled
             ? command.needs === 'desktop'
               ? `${command.label}: in the desktop app`
-              : `${command.label}: select something first`
+              : command.needs === 'view'
+                ? `${command.label}: on a view of this model`
+                : `${command.label}: select something first`
             : command.label
       }
       aria-pressed={pressed}

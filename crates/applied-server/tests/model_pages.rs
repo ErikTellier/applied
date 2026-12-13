@@ -279,6 +279,20 @@ fn one_model_is_shown_and_edited_on_several_pages() {
                      "arrows": [], "columns": [], "page": main }])
         );
 
+        // A view made through the API as the front makes it: no section, its main page's taken
+        let second = send_json(&app, "POST", "/v1/pages", &json!({ "view_of": main }))
+            .await
+            .json();
+        assert_eq!(second["parent"], json!(main));
+        assert_eq!(second["settings"], json!({ "model": main }));
+        let second = second["id"].as_i64().expect("view");
+        assert_eq!(
+            send_json(&app, "DELETE", &format!("/v1/pages/{second}"), &Value::Null)
+                .await
+                .status,
+            StatusCode::OK
+        );
+
         // The model as the front reads it
         let model = send_json(&app, "GET", &format!("/v1/models/{view}"), &Value::Null)
             .await

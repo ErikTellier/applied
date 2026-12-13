@@ -953,6 +953,16 @@ export class BoardEditor {
   }
 
   /**
+   * idOf
+   *
+   * Args:    key: a brick's key (`#id`, or the reference it was created by)
+   * Returns: its saved id, kept after the live layer dropped it; undefined before it is saved
+   */
+  idOf(key: string): number | undefined {
+    return key.startsWith('#') ? Number(key.slice(1)) : this.identified.get(key);
+  }
+
+  /**
    * keyOfId
    *
    * Args:    id: a saved brick's

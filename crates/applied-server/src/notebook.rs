@@ -696,6 +696,19 @@ fn depth_of(pages: &[PageRow], id: i64) -> usize {
 pub fn create_page(connection: &Connection, body: &Value) -> Outcome {
     let section = match integer_field(body, "section", 1, i64::MAX) {
         Ok(Some(section)) => section,
+        // A view needs none: it takes its main page's (docs/specs/database-model-pages.md, item 2)
+        Ok(None) if body.get("view_of").is_some() => {
+            let of = body.get("view_of").and_then(Value::as_i64).unwrap_or(0);
+            let found: Option<i64> = connection
+                .query_row("SELECT section FROM page WHERE id = ?1", [of], |row| {
+                    row.get(0)
+                })
+                .optional()?;
+            match found {
+                Some(section) => section,
+                None => return refused(404, "No such page."),
+            }
+        }
         Ok(None) => return refused(400, "section: missing"),
         Err(refusal) => return Ok(Err(refusal)),
     };

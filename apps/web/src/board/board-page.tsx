@@ -8,6 +8,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -61,6 +62,7 @@ import { TitleBar } from '../ui/title-bar.js';
 import { NotePage } from '../ui/note-page.js';
 import type { NoteCommands } from '../notes/MarkdownEditor.js';
 import { ZoomMenu } from '../ui/zoom-menu.js';
+import { ModelAsk, ModelPicker } from '../ui/model-picker.js';
 import { CARD_SIZE, startBoard, ZOOM_STEP, type BoardEngine } from './board-engine.js';
 import { PAGE_DRAG_TYPE } from './notebook.js';
 import type { ShownInspector } from './inspector-state.js';
@@ -416,6 +418,17 @@ function Shell({
   const databaseActions: DatabaseActions = {
     ...(engine ? { duplicate: engine.duplicate, group: engine.groupTables } : {}),
     ...(database ? engine?.databaseGroups() : undefined),
+    // One model on several pages (docs/specs/database-model-pages.md, items 3, 9 and 11)
+    ...(database && engine
+      ? {
+          pagesOf: engine.model.pagesOf,
+          showOn: engine.model.showOn,
+          relatedCount: () => engine.model.related().length,
+          addRelated: engine.model.addRelated,
+          deleteFromModel: engine.model.deleteFromModel,
+          onView: shell?.model !== undefined && shell.model.id !== page.id,
+        }
+      : {}),
     ...fakeDatabase?.actions,
   };
   // A Database page's selection tab (item 19), from its selection; the whiteboard's for the rest
@@ -534,7 +547,33 @@ function Shell({
   // What the ribbon shows its commands for: a diagram page shows its type's
   // (docs/specs/diagram-pages.md, item 5)
   const kind = ribbonPageOf(page);
-  const problems = useProblems(page, shell?.save === 'saved');
+  const found = useProblems(page, shell?.save === 'saved');
+  // A model's problems on its other pages say on which (docs/specs/database-model-pages.md,
+  // item 18)
+  const model = shell?.model;
+  const problems = useMemo(
+    () =>
+      found.map((problem) => {
+        const on = model?.pages.find((one) => one.id === problem.page);
+        return on ? { ...problem, message: `${problem.message} (on ${on.title})` } : problem;
+      }),
+    [found, model],
+  );
+  const onView = model !== undefined && page !== undefined && model.id !== page.id;
+  // A problem picked: framed here, or its page opened on it
+  const pickProblem = (problem: PageProblem): void => {
+    if (!engine) {
+      return;
+    }
+
+    if (problem.page !== undefined && problem.page !== page?.id) {
+      engine.model.showProblem(problem.page, problem.bricks);
+    } else {
+      engine.showProblem(problem.bricks, problem.arrows);
+    }
+
+    engine.focus();
+  };
 
   // The problems marked on the board, red or amber (docs/specs/diagram-pages.md, items 6 and 9)
   useEffect(() => {
@@ -691,6 +730,15 @@ function Shell({
           engine.arrangeTables();
         } else if (value === 'problems') {
           toggleProblems();
+          return;
+        } else if (value === 'addFromModel') {
+          engine.model.openPicker(true);
+          return;
+        } else if (value === 'newView') {
+          if (page) {
+            engine.notebook.addView(page.id);
+          }
+
           return;
         }
 
@@ -938,6 +986,7 @@ function Shell({
                   : undefined
               }
               kind={kind}
+              onView={onView}
               tool={shell.tool}
               onTool={chooseTool}
               onAction={run}
@@ -993,14 +1042,7 @@ function Shell({
           )}
           {/* A diagram page of another type keeps its problems' panel over the board */}
           {engine && page?.kind === 'diagram' && !database && !hidden && problemsOpen && (
-            <ProblemsPanel
-              problems={problems}
-              onPick={(problem) => {
-                engine.showProblem(problem.bricks, problem.arrows);
-                engine.focus();
-              }}
-              onClose={closeProblems}
-            />
+            <ProblemsPanel problems={problems} onPick={pickProblem} onClose={closeProblems} />
           )}
           {/* A page of the lists over the board: its card, dashed, where it would land */}
           {cardDrop && !note && (
@@ -1101,6 +1143,30 @@ function Shell({
               </button>
             </div>
           )}
+          {/* A view's table picker and the question before a delete from the model */}
+          {engine && model && page && shell.picker === true && !hidden && (
+            <ModelPicker
+              model={model}
+              page={page.id}
+              onAdd={(keys) => {
+                engine.model.place(keys);
+                engine.focus();
+              }}
+              onClose={() => {
+                engine.model.openPicker(false);
+                engine.focus();
+              }}
+            />
+          )}
+          {engine && shell?.modelAsk !== undefined && (
+            <ModelAsk
+              message={shell.modelAsk}
+              onAnswer={(yes) => {
+                engine.model.answer(yes);
+                engine.focus();
+              }}
+            />
+          )}
           {shell?.empty && !hidden && (
             <p className="empty-hint">
               {page?.diagram === 'database'
@@ -1117,10 +1183,7 @@ function Shell({
               editing={editing}
               actions={databaseActions}
               problems={problems}
-              onPickProblem={(problem) => {
-                engine.showProblem(problem.bricks, problem.arrows);
-                engine.focus();
-              }}
+              onPickProblem={pickProblem}
               tab={panelTab}
               onTab={setPanelTab}
               onClose={() => {

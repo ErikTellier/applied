@@ -2,6 +2,8 @@
 // its values (a field each: Enter adds the next one, Backspace on an empty one removes it, a
 // handle drags it to another place, a note each), the columns typed with it, and Delete. Each
 // value's field saves once (Enter or blur), as one edit of the enum through DatabaseEditing.
+import type { DatabaseActions } from './database-actions.js';
+import { ModelSection } from './model-section.js';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import type { DatabaseEditing, EnumDef, EnumValue } from '../../diagrams/database-model.js';
 import { parseType } from './column-type.js';
@@ -34,11 +36,14 @@ export function freeValueName(enumeration: EnumDef): string {
  */
 export function EnumSection({
   editing,
+  actions,
   enumKey,
   focusName,
   focusLast,
 }: {
   editing: DatabaseEditing;
+  /** The engine's commands beyond editing: the enum's place in its model (database-model-pages.md). */
+  actions?: DatabaseActions;
   enumKey: string;
   focusName: number | undefined;
   focusLast: number | undefined;
@@ -265,15 +270,19 @@ export function EnumSection({
           </ul>
         )}
       </div>
-      <button
-        type="button"
-        className="dbp-danger"
-        onClick={() => {
-          editing.deleteSelection();
-        }}
-      >
-        Delete enum
-      </button>
+      {/* On a model with views, its section's Remove from page and Delete from model instead */}
+      {actions && <ModelSection editing={editing} actions={actions} objectKey={enumKey} />}
+      {(actions?.pagesOf?.(enumKey) ?? []).length === 0 && (
+        <button
+          type="button"
+          className="dbp-danger"
+          onClick={() => {
+            editing.deleteSelection();
+          }}
+        >
+          Delete enum
+        </button>
+      )}
     </div>
   );
 }

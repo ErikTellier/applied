@@ -176,6 +176,7 @@ export function DatabasePanel({
       case 'enum':
         return (
           <EnumSection
+            actions={actions}
             key={selection.key}
             editing={editing}
             enumKey={selection.key}

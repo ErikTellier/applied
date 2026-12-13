@@ -863,6 +863,43 @@ export const ArrangeTablesIcon = (): ReactElement => (
   </Icon>
 );
 
+// A model's views (docs/specs/database-model-pages.md, items 2, 3 and 8)
+
+/** Add from model: a table, and a plus beside it. */
+export const AddFromModelIcon = (): ReactElement => (
+  <Icon>
+    <rect x="2.5" y="4" width="9" height="12" rx="1.5" />
+    <path d="M2.5 8h9M15.5 7v6M12.5 10h6" />
+  </Icon>
+);
+
+/** Remove from page: a table, and a minus beside it. */
+export const RemoveFromPageIcon = (): ReactElement => (
+  <Icon>
+    <rect x="2.5" y="4" width="9" height="12" rx="1.5" />
+    <path d="M2.5 8h9M12.5 10h6" />
+  </Icon>
+);
+
+/** Add related tables: a table, linked to two others. */
+export const AddRelatedIcon = (): ReactElement => (
+  <Icon>
+    <rect x="2" y="7" width="6" height="6" rx="1" />
+    <rect x="13" y="2.5" width="5" height="5" rx="1" />
+    <rect x="13" y="12.5" width="5" height="5" rx="1" />
+    <path d="M8 10h2.5V5h2.5M10.5 10v5h2.5" />
+  </Icon>
+);
+
+/** A view of a model: a page with an eye on it. */
+export const ViewPageIcon = (): ReactElement => (
+  <Icon>
+    <path d="M5 2.5h7l3.5 3.5v4M5 2.5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h4" />
+    <path d="M10.5 14.5c1.2-2 2.6-3 4-3s2.8 1 4 3c-1.2 2-2.6 3-4 3s-2.8-1-4-3z" />
+    <circle cx="14.5" cy="14.5" r="1" />
+  </Icon>
+);
+
 // A Database page's selection tabs (docs/specs/database-editor.md, item 19)
 
 /** Swap direction: two arrows, one each way. */

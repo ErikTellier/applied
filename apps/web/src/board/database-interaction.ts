@@ -58,6 +58,7 @@ import {
   type BlockTextMeasure,
 } from '../diagrams/database-layout.js';
 import { arrangedTables } from '../diagrams/database-edits.js';
+import { withoutKey } from '../diagrams/database-views.js';
 import type { EditChange } from './board-editor.js';
 import { isArrowKey, type PageArrow } from './arrows.js';
 import type { Rect } from './rect.js';
@@ -531,6 +532,36 @@ export interface DatabaseHost {
   reveal: (box: { x: number; y: number; width: number; height: number }) => void;
   /** The group's frame title opened for writing (a group's name, item 16). */
   openTitle: (key: string) => void;
+  /**
+   * The model's objects that are not on this page (docs/specs/database-model-pages.md, item 15):
+   * their names, taken as the page's own, and their enums, offered by the Type list.
+   */
+  modelNames?: () => string[];
+  modelEnums?: () => { key: string; name: string; values: string[] }[];
+  /**
+   * What deleting tables and enums (their definitions' texts) does to their model (item 11):
+   * undefined when nothing beyond this page; `pageOnly` on a view (Remove from page); else the
+   * keys deleted from the model's other pages, and what to ask first.
+   */
+  modelDelete?: (texts: string[], fromModel: boolean) => ModelDelete | undefined;
+  /** A question asked before a delete from the model; `yes` called once answered so. */
+  confirm?: (message: string, yes: () => void) => void;
+  /** The keys of objects deleted from this page, to delete from the model's other pages. */
+  removedFromModel?: (keys: number[]) => void;
+}
+
+/**
+ * ModelDelete
+ *
+ * Usage:  what a delete of tables and enums does beyond the page (docs/specs/database-model-
+ * pages.md, item 11): on a view, removes them from it only (`pageOnly`: the model keeps them, an
+ * enum's columns keep their type); else deletes their copies elsewhere (`keys`), once `ask` is
+ * answered.
+ */
+export interface ModelDelete {
+  pageOnly: boolean;
+  keys: number[];
+  ask?: string;
 }
 
 /**
@@ -693,6 +724,11 @@ export class DatabaseInteraction {
       } else if (fields?.role === ROLE_ENUM) {
         names.add(readEnum(fields.text)?.name ?? '');
       }
+    }
+
+    // The model's other objects too (docs/specs/database-model-pages.md, item 15)
+    for (const name of this.host.modelNames?.() ?? []) {
+      names.add(name);
     }
 
     return names;
@@ -1229,7 +1265,8 @@ export class DatabaseInteraction {
         return false;
       }
 
-      this.deleteSelection();
+      // Shift+Delete: Delete from model (docs/specs/database-model-pages.md, item 11)
+      this.deleteSelection(pressed.shift);
       return true;
     }
 
@@ -1336,6 +1373,63 @@ export class DatabaseInteraction {
     this.host.selectOnly([ref]);
     this.openName(ref);
     return ref;
+  }
+
+  /**
+   * placeCopies
+   *
+   * Args:    copies: objects of the page's model (docs/specs/database-model-pages.md, item 8):
+   *          their role, definition (with its key), colour, size as the model has it, and top
+   *          left corner
+   * Returns: their references, selected, one step; none when refused
+   * Purpose: tables and enums put on a view; the server draws their relations to those there
+   */
+  placeCopies(
+    copies: readonly {
+      role: number;
+      text: string;
+      color: number;
+      width: number;
+      height: number;
+      x: number;
+      y: number;
+    }[],
+  ): string[] {
+    const measure = this.measure();
+    const bricks = new Map<string, BrickFields>();
+
+    for (const copy of copies) {
+      const table = copy.role === ROLE_TABLE ? readTable(copy.text) : undefined;
+      const enumeration = copy.role === ROLE_ENUM ? readEnum(copy.text) : undefined;
+      // A table's and an enum's size made here; another kind's (a later role) the model's
+      const size = table
+        ? tableSize(table, measure)
+        : enumeration
+          ? enumSize(enumeration, measure)
+          : { width: copy.width, height: copy.height };
+      bricks.set(this.host.nextRef(), {
+        ...blockBase(copy.role),
+        x: copy.x,
+        y: copy.y,
+        ...size,
+        color: copy.color,
+        text: copy.text,
+      });
+    }
+
+    if (
+      bricks.size === 0 ||
+      !this.host.apply([
+        ...[...bricks].map(([ref, brick]): EditChange => ({ op: 'create', ref, brick })),
+        ...this.groupChanges(bricks),
+      ])
+    ) {
+      return [];
+    }
+
+    const refs = [...bricks.keys()];
+    this.host.selectOnly(refs);
+    return refs;
   }
 
   // Tab: a new table right of the one selected, its name being written
@@ -1806,9 +1900,27 @@ export class DatabaseInteraction {
    * Returns: the same, each table or enum whose name is taken renamed `<name>_2` (or the next
    *          free), its size made again (item 10)
    */
-  renamedCopies<C extends EditChange>(changes: readonly C[]): C[] {
+  renamedCopies<C extends EditChange>(given: readonly C[]): C[] {
+    // New objects, never copies of a model's: their keys left out (docs/specs/database-model-
+    // pages.md, item 16), the server giving them their own
+    const changes = given.map((change): C => {
+      if (change.op !== 'create') {
+        return change;
+      }
+
+      if ('brick' in change && change.brick.text.startsWith('{"v":')) {
+        return { ...change, brick: { ...change.brick, text: withoutKey(change.brick.text) } };
+      }
+
+      if ('arrow' in change && change.arrow.text.startsWith('{"v":')) {
+        return { ...change, arrow: { ...change.arrow, text: withoutKey(change.arrow.text) } };
+      }
+
+      return change;
+    });
+
     if (!this.host.page()) {
-      return [...changes];
+      return changes;
     }
 
     const taken = this.names();
@@ -1860,9 +1972,11 @@ export class DatabaseInteraction {
    *
    * Purpose: what is selected deleted, one step (item 9): columns out of their table with their
    *          relations; tables and enums with their relations (an enum's columns typed `text`);
-   *          a group alone, its tables left where they are; relations
+   *          a group alone, its tables left where they are; relations. On a page of a model with
+   *          views (docs/specs/database-model-pages.md, item 11): on a view, tables and enums
+   *          removed from it only, unless `fromModel`; else deleted from every page, asked first
    */
-  deleteSelection(): void {
+  deleteSelection(fromModel = false, confirmed = false): void {
     const selection = this.selection();
 
     if (selection.kind === 'none') {
@@ -1911,8 +2025,24 @@ export class DatabaseInteraction {
       }
     }
 
-    // An enum's columns typed `text` (a problem the rules show)
-    if (enums.size > 0) {
+    // What the delete does to the model (item 11), asked first when it reaches other pages
+    const model =
+      gone.size > 0
+        ? this.host.modelDelete?.(
+            [...gone].map((key) => this.host.fieldsOf(key)?.text ?? ''),
+            fromModel,
+          )
+        : undefined;
+
+    if (model?.ask !== undefined && !confirmed && this.host.confirm) {
+      this.host.confirm(model.ask, () => {
+        this.deleteSelection(fromModel, true);
+      });
+      return;
+    }
+
+    // An enum's columns typed `text` (a problem the rules show); not when it only leaves a view
+    if (enums.size > 0 && model?.pageOnly !== true) {
       for (const { key } of this.objects(ROLE_TABLE)) {
         const table = this.tableOf(key);
 
@@ -1953,6 +2083,10 @@ export class DatabaseInteraction {
     if (changes.length > 0 && this.host.apply(changes)) {
       this.columns = undefined;
       this.host.selectOnly([]);
+
+      if (model && !model.pageOnly && model.keys.length > 0) {
+        this.host.removedFromModel?.(model.keys);
+      }
     }
   }
 
@@ -2328,18 +2462,20 @@ export class DatabaseInteraction {
       tables: () =>
         this.objects(ROLE_TABLE).map(({ key }) => ({ key, name: this.tableOf(key)?.name ?? '' })),
       enums: () =>
-        this.objects(ROLE_ENUM).flatMap(({ key, fields }) => {
-          const enumeration = readEnum(fields.text);
-          return enumeration
-            ? [
-                {
-                  key,
-                  name: enumeration.name,
-                  values: enumeration.values.map((value) => value.name),
-                },
-              ]
-            : [];
-        }),
+        this.objects(ROLE_ENUM)
+          .flatMap(({ key, fields }) => {
+            const enumeration = readEnum(fields.text);
+            return enumeration
+              ? [
+                  {
+                    key,
+                    name: enumeration.name,
+                    values: enumeration.values.map((value) => value.name),
+                  },
+                ]
+              : [];
+          })
+          .concat(this.host.modelEnums?.() ?? []),
       setTable: (key, table) => {
         this.setTable(key, table);
       },
@@ -2357,8 +2493,8 @@ export class DatabaseInteraction {
         this.columns = ids.length > 0 ? { table, ids: [...ids] } : undefined;
         this.notify();
       },
-      deleteSelection: () => {
-        this.deleteSelection();
+      deleteSelection: (fromModel) => {
+        this.deleteSelection(fromModel);
       },
     };
   }

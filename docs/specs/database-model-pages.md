@@ -300,3 +300,32 @@ Answered by the user on 2026-12-13:
   deleted and given back; a main page deleted with its views and given back.
 - Look at the gallery's Billing view in the app.
 - `pnpm bench -- -g database`, then the whole bench; `pnpm bench:baseline` if accepted.
+
+## As built
+
+Built on 2026-12-13, on branch `claude/db-model-pages-14f509`. The differences from the design:
+
+- **Companions for fresh objects only.** The server puts a table or an enum on the main page
+  (item 14) only when it was created without a key, or with a key its page already used (a
+  paste, a duplicate, a table made on the view). A copy created with a free key (an undo, a
+  restore, the picker) never gets one, so undo and redo never duplicate a table.
+- **Delete from model** is local deletes on the page plus `POST /v1/models/{id}/remove`
+  (`keys` or `bricks`, and `except`: the page deleting its own copies in its own step), which
+  answers the `restore` changes; the step's undo sends them to `/v1/models/{id}/restore`. A new
+  table made on a view takes its main page's copy off through the same route on undo.
+- **Problems** carry `page` only when they are about another page of the model; the page's list
+  says it as "(on Shop)" after the message, and a click opens that page on the first object.
+  The stray copy's warning is there; its command "Put it back in the model" is not built.
+- **The hints** are DOM pills over the canvas, shown from 35 % of zoom: `→ table` at the right
+  of the referring column's row, `← table` (or `← n`) at the left of the referenced one. Their
+  menu has Add and Show for each table named. A pill that would fall outside the canvas (over
+  the lists or the side panel) is hidden. The board keeps the focus through the menu, so Ctrl+Z
+  undoes its Add. Placing them reads no definition while the view moves: each row's offset is
+  kept until its table's text changes, and the pills' widths are measured once.
+- **A view made over HTTP** (`POST /v1/pages` with `view_of` and no `section`) takes its main
+  page's section.
+- **The picker** adds the active line when nothing is ticked. New view is also in Home (beside
+  Add from model); made from a view, it is a view of its main page.
+- **The Type list** offers the model's enums that are not on the page, by name.
+- **The table tab** on a view shows Remove from page (Delete), Delete from model (Shift+Delete)
+  and Add related tables; the side panel's Pages line links each page holding the object.

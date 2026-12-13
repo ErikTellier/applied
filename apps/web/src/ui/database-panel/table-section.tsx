@@ -15,6 +15,7 @@ import {
 import { parseType } from './column-type.js';
 import { ColumnFields } from './column-fields.js';
 import type { DatabaseActions } from './database-actions.js';
+import { ModelSection } from './model-section.js';
 import { reorderIndex, Select, Swatches, TextField } from './fields.js';
 import { TableIconGrid } from './table-icons.js';
 import { COLORS } from '../inspector.js';
@@ -314,6 +315,7 @@ export function TableSection({
           );
         })}
       </ul>
+      <ModelSection editing={editing} actions={actions} objectKey={tableKey} />
     </div>
   );
 }
