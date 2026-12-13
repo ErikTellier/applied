@@ -404,12 +404,13 @@ function Shell({
   // A note has no selection's tab: its text is not bricks. The Pencil has none either: its pens
   // are in Home (docs/specs/ribbon-unified.md, item 7)
   const tabOfSelection = inspector && !note ? selectionTab(inspector) : undefined;
-  // A Database page's editing (docs/specs/database-editor.md, item 12) and the engine's commands
-  // beyond it. Until the engine's interaction part offers its own, development's fake page
-  // (?fake-database) stands in: the merge puts the engine's DatabaseEditing here
+  // A Database page's editing (docs/specs/database-editor.md, item 12): the engine's, its
+  // selection, definitions and edits, and the commands beyond it. Development's fake page
+  // (?fake-database) stands in for it when asked, to look at the panel on made-up tables
   const database = page?.diagram === 'database';
   const fakeDatabase = database ? devDatabase() : undefined;
-  const editing: DatabaseEditing | undefined = fakeDatabase?.editing;
+  const engineEditing = database ? engine?.databaseEditing() : undefined;
+  const editing: DatabaseEditing | undefined = fakeDatabase?.editing ?? engineEditing;
   useEditingVersion(editing);
   const databaseActions: DatabaseActions = {
     ...(engine ? { duplicate: engine.duplicate, group: engine.groupTables } : {}),
@@ -448,6 +449,17 @@ function Shell({
     setPanelTab('selection');
     setColumnFocus(focus);
   };
+  // The engine's column to open (Enter, "+", a new column, a double click on a row): the panel
+  // shows it, its name selected
+  useEffect(
+    () =>
+      engineEditing?.onFocusColumn((table, id) => {
+        setPanelClosed(false);
+        setPanelTab('selection');
+        setColumnFocus({ table, id });
+      }),
+    [engineEditing],
+  );
   // The Problems pill or button: the panel's Problems tab, or the panel closed when it shows it
   const toggleProblems = (): void => {
     if (panelShown && panelTab === 'problems') {
