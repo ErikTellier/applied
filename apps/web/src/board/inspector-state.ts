@@ -21,7 +21,7 @@ import { STROKE_MEDIUM, STROKE_PEN, strokeLook } from '@applied/contracts/stroke
 import { pointsOf } from './stroke-shape.js';
 import { linesOf, stylesOf, type LineStyle } from './rich-edits.js';
 import { columnFlagsOf, type ColumnFlags } from '../diagrams/database-edits.js';
-import { ROLE_COLUMN } from '../diagrams/database.js';
+import { ROLE_COLUMN, ROLE_TABLE, tableIconOf } from '../diagrams/database.js';
 import type { PageArrow } from './arrows.js';
 
 /** What the Page row asks for (docs/specs/notebook.md, item 4): Move to new page, Open. */
@@ -100,6 +100,9 @@ export interface InspectorState {
   role: Common<number>;
   /** The columns' flags, when every brick is a Database page's column. */
   columnFlags?: ColumnFlags | undefined;
+  /** The tables' icon (docs/specs/database-tables.md, item 2), when every brick is a table's
+   * frame. */
+  tableIcon?: Common<string> | undefined;
 }
 
 // The value every one has, or 'mixed'
@@ -153,6 +156,9 @@ export function inspectorStateOf(
     role: common(bricks.map((brick) => brick.role)),
     columnFlags: bricks.every((brick) => brick.role === ROLE_COLUMN)
       ? columnFlagsOf(bricks.map((brick) => brick.text))
+      : undefined,
+    tableIcon: bricks.every((brick) => brick.role === ROLE_TABLE)
+      ? common(bricks.map(tableIconOf))
       : undefined,
     lineStyles: bricks.some((brick) => TEXTLESS.has(brick.shape))
       ? undefined

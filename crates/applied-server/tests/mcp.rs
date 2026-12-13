@@ -870,7 +870,7 @@ fn an_agent_draws_and_checks_a_database_by_name() {
             &app,
             "edit_database",
             json!({ "page": page, "operations": [
-                { "op": "add_table", "name": "users", "columns": ["id uuid pk", "email text unique"] },
+                { "op": "add_table", "name": "users", "icon": "user", "columns": ["id uuid pk", "email text unique"] },
                 { "op": "add_table", "name": "orders", "columns": ["id uuid pk", "user_id uuid not null", "total numeric"] },
                 { "op": "relate", "from": "orders.user_id", "to": "users.id" },
                 { "op": "add_table", "name": "notes", "columns": ["body text"] },
@@ -917,5 +917,50 @@ fn an_agent_draws_and_checks_a_database_by_name() {
             !texts.iter().any(|text| text.contains("notes")),
             "{texts:?}"
         );
+
+        // The table block's sizes (docs/specs/database-tables.md): 280 wide, padded 8, a header
+        // of 46 and rows of 36, users now 3 rows; its icon is its frame's text
+        let users = brick(&read, &edited["ids"]["users"]);
+        assert_eq!(number(&users["width"]), 280.0, "{users}");
+        assert_eq!(
+            number(&users["height"]),
+            8.0 + 46.0 + 3.0 * 36.0 + 8.0,
+            "{users}"
+        );
+        assert_eq!(users["text"], "user");
+        let email = brick(&read, &edited["ids"]["users.email"]);
+        assert_eq!(number(&email["x"]), number(&users["x"]) + 8.0, "{email}");
+        assert_eq!(number(&email["width"]), 264.0, "{email}");
+        assert_eq!(number(&email["height"]), 36.0, "{email}");
+        // None given: no text, read as the table's icon
+        assert!(
+            brick(&read, &edited["ids"]["orders"])["text"]
+                .as_str()
+                .is_none_or(str::is_empty)
+        );
+
+        // An icon is a name of the icon library's form; an enum takes none
+        for (operation, wanted) in [
+            (
+                json!({ "op": "add_table", "name": "x", "icon": "Not An Icon", "columns": ["id int pk"] }),
+                "icon library",
+            ),
+            (
+                json!({ "op": "add_enum", "name": "y", "icon": "user", "values": ["a"] }),
+                "enum",
+            ),
+        ] {
+            let (refused, message) = tool(
+                &app,
+                "edit_database",
+                json!({ "page": page, "operations": [operation] }),
+            )
+            .await;
+            assert!(refused);
+            assert!(
+                message.as_str().is_some_and(|text| text.contains(wanted)),
+                "{message}"
+            );
+        }
     });
 }

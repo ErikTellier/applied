@@ -2000,11 +2000,11 @@ pub fn welcome_board() -> Diagrams {
 pub const DATA_MODEL_INSIDE: u32 = FIRST_PANEL_INSIDE + 5;
 
 // The Data model's annotation, beside its tables (gallery.rs draws them): a note, as a person
-// annotates a Database page
+// annotates a Database page, under the Catalogue group
 fn data_model(sheet: &mut Sheet) {
     sheet.add(
-        1000.0,
-        540.0,
+        1240.0,
+        560.0,
         300.0,
         120.0,
         "Prices are copied onto the order line when the order is placed.",

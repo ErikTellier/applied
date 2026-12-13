@@ -4,11 +4,19 @@
 // frame; a relation joins the rows it names. `check_page` gives a diagram page's problems. Each
 // edit is one step of the journal, as a person's would be one step of the history, and answers
 // the page's problems so the agent can fix what it broke.
+//
+// A table's sizes are the table block's (docs/specs/database-tables.md, as
+// apps/web/src/diagrams/database.ts writes them): a frame laid out in a column padded 8, a header
+// brick 46 high (the band of 44 and the body's 10, less the padding), rows 36 high (a row of 34
+// and the gap of 2), 280 wide at least. A table's icon, a name of the icon library, is its frame's
+// text.
 
 use std::collections::HashMap;
 
 use applied_contracts::arrow::{HEAD_ONE, HEAD_ONE_OR_MANY, HEAD_ZERO_OR_MANY, HEAD_ZERO_OR_ONE};
-use applied_contracts::brick::{ALIGN_LEFT, ORDER_STEP, SHAPE_FRAME, SHAPE_RECTANGLE};
+use applied_contracts::brick::{
+    ALIGN_LEFT, ORDER_STEP, SHAPE_FRAME, SHAPE_RECTANGLE, is_icon_name,
+};
 use applied_contracts::change::BrickFields;
 use applied_contracts::layout::{
     CHILDREN_FILL, DIRECTION_DOWN, LAYOUT_COLUMN, Layout, pack_layout,
@@ -25,16 +33,20 @@ use crate::diagram_rules::database::{
 };
 use crate::diagram_rules::{Problem, page_contents, problems_of_page};
 
-// A table's width, a row's height and its header's, in board units (apps/web/src/diagrams/database.ts)
 // A brick's borders: none, thin (as board.rs names them)
 const BORDER_NONE: u8 = 0;
 const BORDER_THIN: u8 = 1;
 
-const TABLE_WIDTH: f64 = 240.0;
-const ROW_HEIGHT: f64 = 30.0;
-const HEADER_HEIGHT: f64 = 34.0;
-const ENUM_WIDTH: f64 = 170.0;
-const ENUM_ROW_HEIGHT: f64 = 26.0;
+// A table's width, its layout's padding (LAYOUT_PADDINGS[1]), its header brick's height and a row
+// brick's, an enum's width and its value bricks' height, in board units
+// (apps/web/src/diagrams/database.ts)
+const TABLE_WIDTH: f64 = 280.0;
+const TABLE_PADDING: f64 = 8.0;
+const TABLE_PADDING_INDEX: u32 = 1;
+const HEADER_HEIGHT: f64 = 46.0;
+const ROW_HEIGHT: f64 = 36.0;
+const ENUM_WIDTH: f64 = 200.0;
+const ENUM_ROW_HEIGHT: f64 = 32.0;
 const GROUP_MARGIN: f64 = 24.0;
 const GROUP_TITLE_ROOM: f64 = 28.0;
 
@@ -106,12 +118,12 @@ fn base(role: u8, (x, y, width, height): (f64, f64, f64, f64), text: &str) -> Br
     }
 }
 
-// A table's or an enum's layout: a column, no gap nor padding, the rows as wide as it
+// A table's or an enum's layout: a column, no gap, padded 8, the rows as wide as its inside
 fn table_layout() -> u32 {
     pack_layout(Layout {
         mode: LAYOUT_COLUMN,
         gap: 0,
-        padding: 0,
+        padding: TABLE_PADDING_INDEX,
         columns: 2,
         children: CHILDREN_FILL,
         direction: DIRECTION_DOWN,
@@ -177,7 +189,7 @@ fn known_of(connection: &Connection, page: &Page) -> Result<Vec<Known>, ToolErro
 /// edit_database
 ///
 /// Args:    connection: the writer, in the step's transaction; args: `{ page, operations: [...] }`,
-///          each operation one of `add_table` (name, columns: lines, color?, x?, y?),
+///          each operation one of `add_table` (name, columns: lines, color?, icon?, x?, y?),
 ///          `add_column` (table, line), `rename` (table, column?, to), `remove` (table, column?),
 ///          `relate` (from: "table.column", to: "table.column", cardinality?, optional?),
 ///          `add_enum` (name, values, x?, y?), `group` (name, tables, color?)
@@ -222,6 +234,7 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
                     None if enumeration => ENUM_COLOR,
                     None => TABLE_COLOR,
                 };
+                let icon = icon_arg(operation, enumeration).map_err(at)?;
                 let (width, row_height) = if enumeration {
                     (ENUM_WIDTH, ENUM_ROW_HEIGHT)
                 } else {
@@ -234,11 +247,12 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
                     (Some(x), Some(y)) => (region.origin.0 + x, region.origin.1 + y),
                     _ => placer.next(width),
                 };
-                let height = HEADER_HEIGHT + row_height * lines.len() as f64;
+                let height = 2.0 * TABLE_PADDING + HEADER_HEIGHT + row_height * lines.len() as f64;
+                // Its icon is its frame's text: none says the table's (an enum's list)
                 let mut frame = base(
                     if enumeration { ROLE_ENUM } else { ROLE_TABLE },
                     (x, y, width, height),
-                    "",
+                    &icon,
                 );
                 frame.shape = SHAPE_FRAME;
                 frame.color = 1;
@@ -247,9 +261,15 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
                 // Hugging its rows: a row added or removed grows or shrinks it
                 frame.hand_sized = false;
                 let frame_ref = plan.add_brick(Some(&name), frame, None)?;
+                // Inside the frame's padding, where its layout places them
+                let (left, top, inner) = (
+                    x + TABLE_PADDING,
+                    y + TABLE_PADDING,
+                    width - 2.0 * TABLE_PADDING,
+                );
                 let mut header = base(
                     ROLE_TABLE_NAME,
-                    (x, y, width, HEADER_HEIGHT),
+                    (left, top, inner, HEADER_HEIGHT),
                     &format!("**{name}**"),
                 );
                 header.fill = color;
@@ -267,9 +287,9 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
                             ROLE_COLUMN
                         },
                         (
-                            x,
-                            y + HEADER_HEIGHT + row_height * i as f64,
-                            width,
+                            left,
+                            top + HEADER_HEIGHT + row_height * i as f64,
+                            inner,
                             row_height,
                         ),
                         line,
@@ -307,7 +327,16 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
                 let entry = &mut known[at_table];
                 let (x, y, width, height) = entry.bounds;
                 // At the table's foot: the layout reads the order from the rows' tops
-                let row = base(ROLE_COLUMN, (x, y + height, width, ROW_HEIGHT), &line);
+                let row = base(
+                    ROLE_COLUMN,
+                    (
+                        x + TABLE_PADDING,
+                        y + height - TABLE_PADDING,
+                        width - 2.0 * TABLE_PADDING,
+                        ROW_HEIGHT,
+                    ),
+                    &line,
+                );
                 let row_name = first_word(&line);
                 let key = format!("{}.{}", entry.name, row_name);
                 let reference = plan.add_brick(Some(&key), row, Some(entry.frame.clone()))?;
@@ -641,6 +670,25 @@ fn lines_arg(args: &Value, name: &str) -> Result<Vec<String>, ToolError> {
             )),
         })
         .collect()
+}
+
+// A table's icon argument: a name of the icon library (`user`, `shopping-cart`…), none for the
+// table's own; an enum takes none, its icon being a list
+fn icon_arg(args: &Value, enumeration: bool) -> Result<String, ToolError> {
+    let Some(icon) = text_arg(args, "icon")? else {
+        return Ok(String::new());
+    };
+    let icon = icon.trim().to_owned();
+
+    if enumeration {
+        return refuse("icon: an enum's icon is a list, it takes none");
+    }
+
+    if !is_icon_name(&icon) {
+        return refuse("icon: an icon library's name, as user, shopping-cart or credit-card");
+    }
+
+    Ok(icon)
 }
 
 // A "table.column" argument

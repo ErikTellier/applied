@@ -2,8 +2,9 @@
 // contextual tab shows for a table, columns, relations, an enum or a table group. Every button is
 // an icon, its name and key in its tooltip (memory: the ribbon has no words). The commands run
 // through the engine as one step of the history each; a relation's ends use the arrows' own
-// edits, its crow's feet among the heads.
-import type { ReactElement } from 'react';
+// edits, its crow's feet among the heads. A table's icon is chosen among a few of the icon
+// library's (docs/specs/database-tables.md, item 2), which loads when the Table tab first shows.
+import { useEffect, useState, type ReactElement } from 'react';
 import {
   HEAD_ONE,
   HEAD_ONE_OR_MANY,
@@ -15,8 +16,11 @@ import {
 import type { DatabaseCommand } from '../board/board-engine.js';
 import type { InspectorProperty } from '../board/inspector-edits.js';
 import type { ShownInspector } from '../board/inspector-state.js';
+import { loadIcons, type IconSet } from '../board/icon-set.js';
 import type { DatabaseTab } from '../diagrams/database-edits.js';
+import { TABLE_ICONS } from '../diagrams/database.js';
 import { HeadIcon } from './head-picker.js';
+import { IconGlyph } from './icon-library.js';
 import {
   AddRowIcon,
   FitColumnsIcon,
@@ -42,6 +46,55 @@ const ENDS = [
   { head: HEAD_ZERO_OR_ONE, name: 'Zero or one' },
   { head: HEAD_ZERO_OR_MANY, name: 'Zero or many' },
 ];
+
+// The icon library, once loaded; undefined until then (its buttons show their names' first letter)
+function useIconSet(): IconSet | undefined {
+  const [icons, setIcons] = useState<IconSet | undefined>(undefined);
+
+  useEffect(() => {
+    let shown = true;
+    void loadIcons().then((set) => {
+      if (shown) {
+        setIcons(set);
+      }
+    });
+
+    return () => {
+      shown = false;
+    };
+  }, []);
+
+  return icons;
+}
+
+// The Table tab's icons: the table's own pressed, each named in its tooltip
+function TableIcons({
+  pressed,
+  onPick,
+}: {
+  pressed: string | undefined;
+  onPick: (icon: string) => void;
+}): ReactElement {
+  const icons = useIconSet();
+
+  return (
+    <ButtonGroup
+      label="Icon"
+      kind="segments"
+      buttons={TABLE_ICONS.map(({ icon, name }): ButtonSpec => {
+        const entry = icons?.byName.get(icon);
+        return {
+          label: `Icon: ${name}`,
+          ...(entry ? { icon: <IconGlyph icon={entry} size={16} /> } : { text: name.slice(0, 1) }),
+          pressed: pressed === icon,
+          press: () => {
+            onPick(icon);
+          },
+        };
+      })}
+    />
+  );
+}
 
 /**
  * DatabaseTabPanel
@@ -103,7 +156,19 @@ export function DatabaseTabPanel({
               ]}
             />
           </Place>
-          <Place place="look">{swatches('Header colour')}</Place>
+          <Place place="look">
+            {swatches('Header colour')}
+            <TableIcons
+              pressed={
+                'tableIcon' in state && typeof state.tableIcon === 'string'
+                  ? state.tableIcon
+                  : undefined
+              }
+              onPick={(icon) => {
+                onCommand(`icon:${icon}`);
+              }}
+            />
+          </Place>
           <Place place="extra">{remove('Delete table (Delete)')}</Place>
         </>
       )}
@@ -140,10 +205,11 @@ export function DatabaseTabPanel({
                   press: run('flag:unique'),
                 },
                 {
-                  label: 'May be null',
+                  // Shown as NN on the row (docs/specs/database-tables.md, item 5)
+                  label: 'Not null',
                   icon: <NullableIcon />,
-                  pressed: state.columnFlags.null === true,
-                  press: run('flag:null'),
+                  pressed: state.columnFlags.notNull === true,
+                  press: run('flag:notNull'),
                 },
                 {
                   label: 'Auto increment',

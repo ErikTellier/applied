@@ -209,6 +209,37 @@ fn draws_the_data_model_as_a_database_page_with_no_problem() {
     assert_eq!(count("SELECT count(*) FROM arrow WHERE role = 4"), 7);
     assert_eq!(count("SELECT count(*) FROM agent_step"), 0);
 
+    // Every table has its icon (its frame's text) and the block's width; its columns say
+    // `not null` where they need a value (docs/specs/database-tables.md)
+    assert_eq!(
+        count("SELECT count(*) FROM brick WHERE role = 1 AND text <> '' AND width >= 280"),
+        8
+    );
+    assert_eq!(
+        count("SELECT count(*) FROM brick WHERE role = 3 AND text LIKE '%not null%'"),
+        23
+    );
+    let icons: Vec<String> = connection
+        .prepare("SELECT text FROM brick WHERE role = 1 ORDER BY id")
+        .expect("icons")
+        .query_map([], |row| row.get(0))
+        .expect("icons")
+        .collect::<Result<_, _>>()
+        .expect("icons");
+    assert_eq!(
+        icons,
+        [
+            "user",
+            "shopping-cart",
+            "list",
+            "map-pin",
+            "credit-card",
+            "box",
+            "box",
+            "tag"
+        ]
+    );
+
     let problems = applied_server::diagram_rules::problems_of_page(&connection, id)
         .expect("checked")
         .unwrap_or_default();

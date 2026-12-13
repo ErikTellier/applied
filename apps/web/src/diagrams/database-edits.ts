@@ -7,8 +7,13 @@ import type { BrickFields } from '@applied/contracts/change';
 import { arrangeGraph, type GraphLink } from '@applied/contracts/graph';
 import { DIRECTION_RIGHT, LAYOUT_LAYERS } from '@applied/contracts/layout';
 import type { BrickEdit } from '../board/board-editor.js';
+import { FACE_BOLD } from '../board/text-faces.js';
+import type { Measure } from '../board/text-layout.js';
 import { parseColumn, toggledLine, type ColumnFlag } from './columns.js';
 import {
+  BODY_PADDING_X,
+  headerName,
+  TABLE_WIDTH,
   ROLE_COLUMN,
   ROLE_ENUM,
   ROLE_ENUM_VALUE,
@@ -75,7 +80,8 @@ export function columnFlagsOf(lines: readonly string[]): ColumnFlags {
   return {
     pk: flag((column) => column.pk),
     unique: flag((column) => column.unique),
-    null: flag((column) => column.null),
+    // Said in the line (`not null`), or a key's (docs/specs/database-tables.md, item 5)
+    notNull: flag((column) => !column.null),
     increment: flag((column) => column.increment),
   };
 }
@@ -235,19 +241,113 @@ export function keysFirstEdits(rows: readonly { key: string; fields: BrickFields
   });
 }
 
-// A table's narrowest width when fitted, in board units: a header's name and a short column
-const MIN_TABLE_WIDTH = 160;
 // Fitted widths are rounded up to the board's grid of 8
 const FIT_STEP = 8;
+
+// The table block's measures across, from workbench's layout.ts (docs/specs/database-tables.md,
+// items 1 to 4), in board units: the card's border, a row's padding inside the body, the badge's
+// column, the gap between a row's parts, the header's paddings and icon, a flag's padding and the
+// gap between two flags
+const CARD_BORDER = 1;
+const ROW_PADDING = 10;
+const BADGE_COLUMN = 22;
+const CELL_GAP = 10;
+const HEADER_PADDING_LEFT = 16;
+const HEADER_PADDING_RIGHT = 14;
+const HEADER_ICON = 16;
+const FLAG_PADDING = 5;
+const FLAG_GAP = 4;
+
+// The font sizes of a header's name, a column's name, its type and its flags
+const HEADER_FONT = 14;
+const NAME_FONT = 13;
+const TYPE_FONT = 12.5;
+const FLAG_FONT = 10.5;
+
+/**
+ * columnFlagsShown
+ *
+ * Args:    line: a column's text
+ * Returns: the pills its row shows before its type, in their order: `AI` (auto increment), `NN`
+ *          (not null, for a column that is not a key) and `CK` (a check), as workbench shows them
+ *          (docs/specs/database-tables.md, item 4)
+ */
+export function columnFlagsShown(line: string): string[] {
+  const column = parseColumn(line);
+  const flags: string[] = [];
+
+  if (column.increment) {
+    flags.push('AI');
+  }
+
+  if (!column.null && !column.pk) {
+    flags.push('NN');
+  }
+
+  if (column.check !== '') {
+    flags.push('CK');
+  }
+
+  return flags;
+}
+
+/**
+ * rowWidth
+ *
+ * Args:    text: a row's text (a column's line, an enum's value, or a header's name as kept);
+ *          role: the row's (ROLE_TABLE_NAME, ROLE_COLUMN or ROLE_ENUM_VALUE); measure: the font's
+ *          widths at a size of 1, in a face
+ * Returns: the card's width this row needs to be shown whole, its borders and body's paddings
+ *          included: a header's icon and name; a column's badge, name, flags (each `measure + 10`,
+ *          4 apart) and type, 10 between them; an enum value's name alone
+ * Purpose: what Fit to its columns measures (docs/specs/database-tables.md, Sizes)
+ */
+export function rowWidth(text: string, role: number, measure: Measure): number {
+  if (role === ROLE_TABLE_NAME) {
+    const name = headerName(text);
+    return (
+      2 * CARD_BORDER +
+      HEADER_PADDING_LEFT +
+      HEADER_ICON +
+      CELL_GAP +
+      measure(name, FACE_BOLD) * HEADER_FONT +
+      HEADER_PADDING_RIGHT
+    );
+  }
+
+  const body = 2 * CARD_BORDER + 2 * BODY_PADDING_X + 2 * ROW_PADDING;
+
+  if (role === ROLE_ENUM_VALUE) {
+    return body + measure(text.trim()) * NAME_FONT;
+  }
+
+  const column = parseColumn(text);
+  const flags = columnFlagsShown(text).reduce(
+    (total, flag, index) =>
+      total + measure(flag, FACE_BOLD) * FLAG_FONT + 2 * FLAG_PADDING + (index > 0 ? FLAG_GAP : 0),
+    0,
+  );
+
+  return (
+    body +
+    BADGE_COLUMN +
+    CELL_GAP +
+    measure(column.name) * NAME_FONT +
+    CELL_GAP +
+    (flags > 0 ? flags + CELL_GAP : 0) +
+    measure(column.type) * TYPE_FONT
+  );
+}
 
 /**
  * fittedWidth
  *
- * Args:    widths: what each of a table's rows needs (columnWidth), its header's included
- * Returns: the table's width fitted to its widest row, at least MIN_TABLE_WIDTH, rounded up to
- *          8 units (Fit to its columns, docs/specs/diagram-pages.md, item 17)
+ * Args:    widths: what each of a table's rows needs (rowWidth), its header's included; least: the
+ *          narrowest the table may be (TABLE_WIDTH, an enum's ENUM_WIDTH)
+ * Returns: the table's width fitted to its widest row, at least `least`, rounded up to 8 units
+ *          (Fit to its columns, docs/specs/diagram-pages.md, item 17)
  */
-export function fittedWidth(widths: readonly number[]): number {
-  const widest = Math.max(MIN_TABLE_WIDTH, ...widths);
+export function fittedWidth(widths: readonly number[], least = TABLE_WIDTH): number {
+  const widest = Math.max(least, ...widths);
   return Math.ceil(widest / FIT_STEP) * FIT_STEP;
 }

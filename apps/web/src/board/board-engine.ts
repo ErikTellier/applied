@@ -135,7 +135,7 @@ import {
   type PortalAction,
 } from './inspector-state.js';
 import { arrowKeyOf, arrowTarget, isArrowKey, type PageArrow } from './arrows.js';
-import { columnWidth, type Measure } from './text-layout.js';
+import type { Measure } from './text-layout.js';
 import {
   connectArrow,
   copyOf,
@@ -160,9 +160,11 @@ import {
   keysFirstEdits,
   movedRowEdit,
   relationEnds,
+  rowWidth,
 } from '../diagrams/database-edits.js';
 import type { ColumnFlag } from '../diagrams/columns.js';
 import {
+  ENUM_WIDTH,
   freeName,
   headerName,
   newEnum,
@@ -326,7 +328,8 @@ const placesTables = (tool: Tool): boolean => tool === 'table' || tool === 'enum
  *
  * Usage:  a command of a Database page's selection tabs (docs/specs/diagram-pages.md, item 17): a
  * row added to the table or enum selected, a column's flag toggled, a row moved, a table's colour
- * set, a group's frame taken off its tables.
+ * or icon set (an icon library's name, docs/specs/database-tables.md, item 2), a group's frame
+ * taken off its tables.
  */
 export type DatabaseCommand =
   | 'addRow'
@@ -334,6 +337,7 @@ export type DatabaseCommand =
   | 'moveUp'
   | 'moveDown'
   | `color:${number}`
+  | `icon:${string}`
   | 'ungroup'
   | 'keysFirst'
   | 'fit';
@@ -1985,19 +1989,26 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     return frames.flatMap((frame) => {
       const fields = editor.fieldsOf(frame);
       const rows = tableBricks(frame);
-      const widths = rows.map(({ fields: row }) =>
-        columnWidth(row.text, row.textSize, measure, row.role === ROLE_TABLE_NAME),
-      );
-      const width = fittedWidth(widths);
+      const widths = rows.map(({ fields: row }) => rowWidth(row.text, row.role, measure));
+      const width = fittedWidth(widths, fields?.role === ROLE_ENUM ? ENUM_WIDTH : undefined);
 
-      // The frame and its rows: a column's layout keeps the frame as wide as its widest row
-      return fields && Math.abs(fields.width - width) >= 0.5
-        ? [frame, ...rows.map((row) => row.key)].map((key) => ({
-            op: 'update' as const,
-            id: editId(key),
-            fields: { width },
-          }))
-        : [];
+      if (!fields || Math.abs(fields.width - width) < 0.5) {
+        return [];
+      }
+
+      // The frame, and its rows as wide as its inside: its layout's padding off each side (8 for a
+      // table made since docs/specs/database-tables.md, 0 before)
+      const padding = LAYOUT_PADDINGS[unpackLayout(fields.layout ?? 0).padding] ?? 0;
+      const inner = width - 2 * padding;
+
+      return [
+        { op: 'update' as const, id: editId(frame), fields: { width } },
+        ...rows.map((row) => ({
+          op: 'update' as const,
+          id: editId(row.key),
+          fields: { width: inner },
+        })),
+      ];
     });
   };
 
@@ -2201,6 +2212,18 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         id: editId(key),
         fields: { fill: color, color },
       }));
+    } else if (command.startsWith('icon:')) {
+      // A table's icon is its frame's text (tableIconOf); an enum keeps its list
+      const icon = command.slice(5);
+      const frames = new Set(
+        keys.flatMap((key) => {
+          const frame = tableOf(key);
+          return frame !== undefined && editor.fieldsOf(frame)?.role === ROLE_TABLE ? [frame] : [];
+        }),
+      );
+      changes = [...frames]
+        .filter((frame) => editor.fieldsOf(frame)?.text !== icon)
+        .map((frame) => ({ op: 'update', id: editId(frame), fields: { text: icon } }));
     } else if (command === 'keysFirst') {
       const frames = new Set(keys.flatMap((key) => tableOf(key) ?? []));
       changes = [...frames].flatMap((frame) => keysFirstEdits(tableBricks(frame)));

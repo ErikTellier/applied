@@ -163,24 +163,35 @@ export function columnLine(column: Column): string {
   return column.note === '' ? line : `${line} -- ${column.note}`;
 }
 
-/** The flags a command of the Column tab toggles. */
-export type ColumnFlag = 'pk' | 'unique' | 'null' | 'increment';
+/**
+ * The flags a command of the Column tab toggles. `notNull` is said in the line, since a column may
+ * be null unless it says `not null` (docs/specs/database-tables.md, item 5).
+ */
+export type ColumnFlag = 'pk' | 'unique' | 'notNull' | 'increment';
 
 /**
  * toggledLine
  *
  * Args:    line: a column's text; flag: the flag toggled; on: whether it is set (else unset)
- * Returns: the line with the flag set or unset, its other words kept
+ * Returns: the line with the flag set or unset, its other words kept. A key is never null:
+ *          setting a key sets not null, and a column let be null is no key; a key that stops being
+ *          one stays not null, written so
  */
 export function toggledLine(line: string, flag: ColumnFlag, on: boolean): string {
   const column = parseColumn(line);
-  column[flag] = on;
 
-  // A key is never null: setting one unsets the other
-  if (on && flag === 'pk') {
-    column.null = false;
-  } else if (on && flag === 'null') {
-    column.pk = false;
+  if (flag === 'notNull') {
+    column.null = !on;
+
+    if (!on) {
+      column.pk = false;
+    }
+  } else {
+    column[flag] = on;
+
+    if (on && flag === 'pk') {
+      column.null = false;
+    }
   }
 
   return columnLine(column);

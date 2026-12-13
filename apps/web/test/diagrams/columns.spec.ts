@@ -37,8 +37,12 @@ describe('toggledLine', () => {
 
   it('never leaves a key that may be null', () => {
     expect(toggledLine('id uuid null', 'pk', true)).toBe('id uuid pk');
-    expect(toggledLine('id uuid pk', 'null', true)).toBe('id uuid');
-    expect(toggledLine('email text', 'null', false)).toBe('email text not null');
+    // Let be null, a key is no longer one
+    expect(toggledLine('id uuid pk', 'notNull', false)).toBe('id uuid');
+    expect(toggledLine('email text', 'notNull', true)).toBe('email text not null');
+    expect(toggledLine('email text not null', 'notNull', false)).toBe('email text');
+    // A key that stops being one stays not null
+    expect(toggledLine('id uuid pk', 'pk', false)).toBe('id uuid not null');
   });
 });
 

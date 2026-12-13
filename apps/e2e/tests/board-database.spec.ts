@@ -7,8 +7,10 @@
 //   on it selecting the table; a column selected shows the Column tab, and K makes it the key,
 //   which clears the problem, its name then drawn bold as the DBML tools draw a key; the table
 //   is outlined in red while it has the problem;
-// - Fit every table draws a table in to its widest row; a dialect chosen in Home is pressed and
-//   kept in the page's settings.
+// - a table is made at the table block's size (docs/specs/database-tables.md): 280 wide, padded
+//   8, a header of 46 and rows of 36; Fit every table widens it to its widest row, its badge,
+//   pills and type measured; the Table tab sets its icon, kept as its frame's text; a dialect
+//   chosen in Home is pressed and kept in the page's settings.
 // Each test puts the notebook back as it found it: one section, one page.
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
@@ -186,13 +188,20 @@ test('types a table, marks it without a key, and K makes its key', async ({ page
     'aria-pressed',
     'true',
   );
+  // A key is never null
+  await expect(page.getByRole('button', { name: 'Not null' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
   await expect(page.getByRole('button', { name: 'No problems' })).toBeVisible();
   await expect(rowText(page, 'email').locator('span').first()).toHaveCSS('font-weight', '700');
   await pressBoardCorner(page);
   await expect.poll(() => redAbove(page, 'customers')).toBe(0);
 });
 
-test('fits every table to its columns and keeps the dialect chosen', async ({ page }) => {
+test('makes a table at the block size, fits it, sets its icon and keeps the dialect', async ({
+  page,
+}) => {
   const id = await openDatabase(page);
   await pressBoardCorner(page);
   await page.keyboard.press('t');
@@ -204,23 +213,51 @@ test('fits every table to its columns and keeps the dialect chosen', async ({ pa
 
   await page.mouse.click(host.x + host.width / 2 - 120, host.y + host.height / 2 - 80);
   await page.keyboard.type('tags');
+  await page.keyboard.press('Enter');
+  const long = 'a_long_column_name_to_be_fitted varchar(255) not null check (length(a) > 0)';
+  await page.keyboard.type(long);
   await page.keyboard.press('Escape');
   await pressBoardCorner(page);
 
-  // A new table is 240 wide; `tags` and `id uuid pk` need less: the narrowest table, 160
-  const tableWidth = async (): Promise<number | undefined> => {
-    // The frame under the header named `tags`: the latest, as other tests' bricks stay in the file
-    const rows = await query<{ width: number }>(
-      `SELECT frame.width FROM brick frame JOIN brick header
-         ON header.role = 2 AND header.text = 'tags' AND header.x = frame.x AND header.y = frame.y
+  // The frame under the header named `tags`, inside its padding of 8: the latest, as other tests'
+  // bricks stay in the file
+  const table = async (): Promise<{ width: number; height: number; text: string } | undefined> => {
+    const rows = await query<{ width: number; height: number; text: string }>(
+      `SELECT frame.width, frame.height, frame.text FROM brick frame JOIN brick header
+         ON header.role = 2 AND header.text = 'tags'
+        AND header.x = frame.x + 8 AND header.y = frame.y + 8
        WHERE frame.role = 1 ORDER BY frame.id DESC LIMIT 1`,
       [],
     );
+    return rows[0];
+  };
+  const rowWidth = async (): Promise<number | undefined> => {
+    const rows = await query<{ width: number }>(
+      'SELECT width FROM brick WHERE role = 3 AND text = ?1 ORDER BY id DESC LIMIT 1',
+      [long],
+    );
     return rows[0]?.width;
   };
-  await expect.poll(tableWidth).toBe(240);
+
+  // A new table: 280 wide, its two rows under its header, 8 + 46 + 2 × 36 + 8 high
+  await expect.poll(async () => (await table())?.width).toBe(280);
+  await expect.poll(async () => (await table())?.height).toBe(134);
+  await expect.poll(rowWidth).toBe(264);
+
+  // Fit: wider for the long column, its name, two pills and type measured, on the grid of 8;
+  // its rows as wide as its inside
   await page.getByRole('button', { name: 'Fit every table to its columns' }).click();
-  await expect.poll(tableWidth).toBe(160);
+  await expect.poll(async () => (await table())?.width).toBeGreaterThan(280);
+  const fitted = (await table())?.width ?? 0;
+  expect(fitted % 8).toBe(0);
+  await expect.poll(rowWidth).toBe(fitted - 16);
+
+  // The Table tab: an icon chosen, kept as the frame's text
+  await clickRow(page, 'tags');
+  await expect(page.getByRole('tab', { name: 'Table' })).toBeVisible();
+  await page.getByRole('button', { name: 'Icon: Tag' }).click();
+  await expect.poll(async () => (await table())?.text).toBe('tag');
+  await pressBoardCorner(page);
 
   // The dialect: Generic until another is chosen, kept in the page's settings
   const dialect = (name: string) => page.getByRole('button', { name: `Dialect: ${name}` });

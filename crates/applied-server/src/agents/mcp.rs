@@ -296,7 +296,7 @@ pub const TOOLS: [Tool; 15] = [
     Tool {
         name: "edit_database",
         title: "Edit a database",
-        description: "Changes to a Database page, in one step, tables and columns named rather than placed: applied lays them out. A column is a line `name type [pk] [unique] [not null|null] [increment] [default value] [-- note]`. relate joins two columns, \"table.column\" each, from the many side (a foreign key) to the one side (a key); many to many goes through a join table. The answer gives the ids by name and the page's problems once saved.",
+        description: "Changes to a Database page, in one step, tables and columns named rather than placed: applied lays them out. A column is a line `name type [pk] [unique] [not null] [increment] [default value] [check (expression)] [-- note]`, as `email text unique not null` or `quantity integer not null check (quantity > 0)`: a column may be null unless it says `not null` or is a key (pk), so write `not null` wherever the column needs a value. A table may take an icon of the icon library (table by default): user, shopping-cart, box, tag, map-pin, shield, link, credit-card, chart-column, list. relate joins two columns, \"table.column\" each, from the many side (a foreign key) to the one side (a key); many to many goes through a join table. The answer gives the ids by name and the page's problems once saved.",
         writes: true,
         schema: || {
             json!({
@@ -312,7 +312,8 @@ pub const TOOLS: [Tool; 15] = [
                             "properties": {
                                 "op": { "type": "string", "enum": ["add_table", "add_column", "rename", "remove", "relate", "add_enum", "group"] },
                                 "name": { "type": "string", "description": "add_table, add_enum, group: its name." },
-                                "columns": { "type": "array", "items": { "type": "string" }, "description": "add_table: its columns' lines, in order." },
+                                "columns": { "type": "array", "items": { "type": "string" }, "description": "add_table: its columns' lines, in order, as [\"id uuid pk\", \"email text unique not null\", \"nickname text\"] (nickname may be null)." },
+                                "icon": { "type": "string", "description": "add_table: its icon, a name of the icon library (user, shopping-cart, box, tag, map-pin, shield, link, credit-card, chart-column, list); table when none." },
                                 "values": { "type": "array", "items": { "type": "string" }, "description": "add_enum: its values." },
                                 "table": { "type": "string", "description": "add_column, rename, remove: the table's (or enum's) name." },
                                 "column": { "type": "string", "description": "rename, remove: a column's name; none for the table itself." },

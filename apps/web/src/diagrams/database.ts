@@ -1,10 +1,21 @@
 // A Database page's model (docs/specs/diagram-pages.md, items 10 to 16): its roles, and the bricks
 // and arrows a table, a column, an enum, a table group and a relation are made of. A table is a
-// frame laid out in a column (gap 0, padding 0, its children as wide as it), hugging its rows: its
-// header first (the table's name, bold, on its colour's fill), then a row per column, the column's
-// line as its text. An enum is drawn the same way, its values for rows. A group is a tinted frame
-// around tables. A relation is an elbow arrow from a row to a row, its heads its cardinality. Pure:
-// the page applies what these give, as one step of its history.
+// frame laid out in a column (gap 0, padding 8, its children as wide as its inside), hugging its
+// rows: its header first (the table's name, bold, on its colour's fill), then a row per column,
+// the column's line as its text. An enum is drawn the same way, its values for rows. A group is a
+// tinted frame around tables. A relation is an elbow arrow from a row to a row, its heads its
+// cardinality. Pure: the page applies what these give, as one step of its history.
+//
+// The sizes are the table block's (docs/specs/database-tables.md, items 1 to 3, from workbench's
+// layout.ts): a header of 44, a body padded 10 above and below and 8 on the sides, rows of 34, 2
+// apart. A layout has one padding for every side and no gap of 2, so the bricks carry the rest:
+// the frame's padding (8) is the body's sides; the header brick, inset by it, is 46 high, so the
+// band drawn over the card's top 44 and the body's 10 under it end where it ends; each row brick is
+// 36 high, its row of 34 drawn in its middle, 1 kept above and below, so rows are 2 apart. A card
+// of n rows is then 8 + 46 + 36n + 8 high: 44 + 10 + 34n + 2(n - 1) + 10, workbench's own.
+//
+// A table's icon, a name of the icon library, is its frame's text (a table's frame has no title of
+// its own: its name is its header's); an empty text reads as the table icon (tableIconOf).
 import {
   ALIGN_LEFT,
   BORDER_NONE,
@@ -43,13 +54,68 @@ export const ROLE_NAMES: Readonly<Record<number, string>> = {
   [ROLE_ENUM_VALUE]: 'Enum',
 };
 
-/** A table's width when made, and a row's height, in board units. */
-export const TABLE_WIDTH = 240;
-export const ROW_HEIGHT = 30;
+/** A table's width when made, and the least Fit gives it, in board units. */
+export const TABLE_WIDTH = 280;
 
-/** An enum's width when made, and its value rows' height. */
-export const ENUM_WIDTH = 170;
-export const ENUM_ROW_HEIGHT = 26;
+/** The table block's header band, its body's paddings, a row as drawn and the space between two. */
+export const HEADER_HEIGHT = 44;
+export const BODY_PADDING_X = 8;
+export const BODY_PADDING_Y = 10;
+export const ROW_HEIGHT = 34;
+export const ROW_GAP = 2;
+
+/** The padding of a table's layout (LAYOUT_PADDINGS[1]): the body's sides. */
+export const TABLE_PADDING = BODY_PADDING_X;
+
+/** A header brick's height: the band and the body's top padding, less the layout's padding. */
+export const HEADER_BRICK_HEIGHT = HEADER_HEIGHT + BODY_PADDING_Y - TABLE_PADDING;
+
+/** A column brick's height: its row and the gap to the next, half above it and half below. */
+export const ROW_BRICK_HEIGHT = ROW_HEIGHT + ROW_GAP;
+
+/** An enum's width when made and its least when fitted; its value rows as drawn and as bricks. */
+export const ENUM_WIDTH = 200;
+export const ENUM_ROW_HEIGHT = 30;
+export const ENUM_ROW_BRICK_HEIGHT = ENUM_ROW_HEIGHT + ROW_GAP;
+
+/** A table's icon when made: the icon library's table (docs/specs/database-tables.md, item 2). */
+export const TABLE_ICON = 'table';
+
+/** An enum's icon: a list (docs/specs/database-tables.md, item 7). */
+export const ENUM_ICON = 'list';
+
+/** The icons a table may take from the Table tab, by the icon library's names, with their names. */
+export const TABLE_ICONS: readonly { icon: string; name: string }[] = [
+  { icon: 'table', name: 'Table' },
+  { icon: 'user', name: 'User' },
+  { icon: 'shopping-cart', name: 'Cart' },
+  { icon: 'box', name: 'Box' },
+  { icon: 'tag', name: 'Tag' },
+  { icon: 'map-pin', name: 'Pin' },
+  { icon: 'shield', name: 'Shield' },
+  { icon: 'link', name: 'Link' },
+  { icon: 'credit-card', name: 'Card' },
+  { icon: 'chart-column', name: 'Chart' },
+  { icon: 'list', name: 'List' },
+];
+
+/**
+ * tableIconOf
+ *
+ * Args:    frame: a table's or an enum's frame: its role and its text
+ * Returns: the icon its header shows, a name of the icon library: its text when it has one, else
+ *          the table's (an enum's list), as a table made before icons has no text
+ * Purpose: the one reading of where a table's icon lives, for the blocks, the tab and the rules
+ */
+export function tableIconOf(frame: { role: number; text: string }): string {
+  const icon = frame.text.trim();
+
+  if (icon !== '') {
+    return icon;
+  }
+
+  return frame.role === ROLE_ENUM ? ENUM_ICON : TABLE_ICON;
+}
 
 /** The space a group keeps around its tables, and above them for its name, in board units. */
 export const GROUP_MARGIN = 24;
@@ -68,11 +134,12 @@ export const GROUP_COLOR = 7;
 const ROW_TEXT_SIZE = 0;
 const HEADER_TEXT_SIZE = 1;
 
-/** A table's and an enum's layout: a column, no gap nor padding, the rows as wide as it. */
+/** A table's and an enum's layout: a column, no gap, padded 8, the rows as wide as its inside. */
 export const TABLE_LAYOUT = packLayout({
   mode: LAYOUT_COLUMN,
   gap: 0,
-  padding: 0,
+  // LAYOUT_PADDINGS[1], TABLE_PADDING
+  padding: 1,
   columns: 2,
   children: CHILDREN_FILL,
   direction: DIRECTION_DOWN,
@@ -83,7 +150,7 @@ const base = (role: number): BrickFields => ({
   x: 0,
   y: 0,
   width: TABLE_WIDTH,
-  height: ROW_HEIGHT,
+  height: ROW_BRICK_HEIGHT,
   fill: 0,
   color: COLOR_INK,
   border: BORDER_NONE,
@@ -127,7 +194,7 @@ export function newTable(
   lines: readonly string[] = ['id uuid pk'],
   color = TABLE_COLOR,
 ): NewTable {
-  return stacked(x, y, TABLE_WIDTH, ROW_HEIGHT, ROLE_TABLE, ROLE_COLUMN, name, lines, color);
+  return stacked(x, y, TABLE_WIDTH, ROW_BRICK_HEIGHT, ROLE_TABLE, ROLE_COLUMN, name, lines, color);
 }
 
 /**
@@ -147,7 +214,7 @@ export function newEnum(
     x,
     y,
     ENUM_WIDTH,
-    ENUM_ROW_HEIGHT,
+    ENUM_ROW_BRICK_HEIGHT,
     ROLE_ENUM,
     ROLE_ENUM_VALUE,
     name,
@@ -168,13 +235,16 @@ function stacked(
   lines: readonly string[],
   color: number,
 ): NewTable {
-  const headerHeight = ROW_HEIGHT + 4;
+  // Inside the frame's padding, where its layout places them
+  const left = x + TABLE_PADDING;
+  const top = y + TABLE_PADDING;
+  const inner = width - 2 * TABLE_PADDING;
   const header: BrickFields = {
     ...base(ROLE_TABLE_NAME),
-    x,
-    y,
-    width,
-    height: headerHeight,
+    x: left,
+    y: top,
+    width: inner,
+    height: HEADER_BRICK_HEIGHT,
     fill: color,
     color,
     text: `**${name}**`,
@@ -183,9 +253,9 @@ function stacked(
   };
   const rows = lines.map((line, i): BrickFields => ({
     ...base(rowRole),
-    x,
-    y: y + headerHeight + i * rowHeight,
-    width,
+    x: left,
+    y: top + HEADER_BRICK_HEIGHT + i * rowHeight,
+    width: inner,
     height: rowHeight,
     text: line,
   }));
@@ -194,7 +264,8 @@ function stacked(
     x,
     y,
     width,
-    height: headerHeight + lines.length * rowHeight,
+    height: 2 * TABLE_PADDING + HEADER_BRICK_HEIGHT + lines.length * rowHeight,
+    // No icon named: the table's, or an enum's list (tableIconOf), until one is chosen
     shape: SHAPE_FRAME,
     color: 1,
     border: BORDER_THIN,
@@ -224,7 +295,7 @@ export function newRow(
     // Half a row down: the layout reads the order from the rows' tops, so it lands right after
     y: under.y + under.height / 2 + 0.5,
     width: under.width,
-    height: role === ROLE_ENUM_VALUE ? ENUM_ROW_HEIGHT : ROW_HEIGHT,
+    height: role === ROLE_ENUM_VALUE ? ENUM_ROW_BRICK_HEIGHT : ROW_BRICK_HEIGHT,
     text: line,
   };
 }

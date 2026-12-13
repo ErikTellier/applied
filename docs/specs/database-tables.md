@@ -169,3 +169,36 @@ Settled when the spec was approved, as drafted:
 - E2E: `board-database.spec.ts` updated (sizes, badges read through the page's API), and a
   screenshot of the gallery's Data model compared by eye with workbench's sample.
 - `pnpm bench -- -g database` (new scenario), then `pnpm bench:baseline` if accepted.
+
+## As built
+
+### Part 3, Data and sizes
+
+- **Sizes through the layout.** A layout has one padding for all four sides and no gap of 2, so
+  the frame's layout is padded 8 (the body's sides) and the bricks carry the rest: the header brick,
+  inside that padding, is 46 high (the band of 44 drawn over the card's top, plus the body's 10,
+  less 8), and a row brick is 36 high (a row of 34 drawn in its middle, so rows are 2 apart). A card
+  of n rows is 8 + 46 + 36n + 8, the same as workbench's 44 + 10 + 34n + 2(n − 1) + 10; the body
+  is padded 11 above the first row and 9 under the last. Enum values are 32-high bricks (rows of
+  30). Tables are 280 wide at least, enums 200. The front's `database.ts` and the server's
+  `agents/database.rs` share these sizes. Tables made before keep their padding of 0, and Fit reads
+  each frame's own padding.
+- **Fit** measures each row as the block lays it out (`rowWidth` in `database-edits.ts`): the
+  card's borders, the body's and the row's paddings, the badge's column (22), the name, the pills
+  (`AI`, `NN`, `CK`, from `columnFlagsShown`, each `measure + 10`, 4 apart) and the type, 10
+  between each; a header is measured with its icon and paddings. Names are measured in the regular
+  face and headers and pills in bold, since only 400 and 700 are loaded. `text-layout.ts`'s
+  `columnWidth` is no longer used by Fit.
+- **The icon is the table frame's text.** A table's frame had no title of its own (its name is
+  its header's), so the icon needs no new field and no change to the contracts. An empty text reads
+  as `table`, or `list` for an enum (`tableIconOf`). The Table tab offers table, user, cart
+  (`shopping-cart`), box, tag, pin (`map-pin`), shield, link, card (`credit-card`), chart
+  (`chart-column`) and list, and loads the icon library when it first shows. `edit_database` takes
+  `icon` on `add_table`: the name must have an icon name's form, and an enum takes none.
+- **Not null.** The Column tab's "May be null" became "Not null" (flag `notNull`), pressed for a
+  key. Letting a key be null makes it no longer a key, and a key that stops being one stays
+  `not null`, written so in its line. The page's rules already read the shared parser, so they
+  needed no change.
+- **Gallery.** The Data model's tables say `not null` where a value is needed and
+  `quantity … check (quantity > 0)`. They are 120 apart across and each has its icon (both
+  products and shipments use the box). Its note moved under the Catalogue group.

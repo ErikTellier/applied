@@ -6,16 +6,19 @@ import type { BrickFields } from '@applied/contracts/change';
 import {
   arrangedTables,
   columnFlagsOf,
+  columnFlagsShown,
   databaseTabOf,
   editId,
   fittedWidth,
   flagEdits,
   keysFirstEdits,
   movedRowEdit,
+  rowWidth,
 } from '../../src/diagrams/database-edits.js';
 import {
   newTable,
   ROLE_COLUMN,
+  ROLE_ENUM_VALUE,
   ROLE_RELATION,
   ROLE_TABLE_NAME,
 } from '../../src/diagrams/database.js';
@@ -55,7 +58,7 @@ describe('the Database tabs', () => {
       pk: 'mixed',
       unique: 'mixed',
       // A key is never null; another column may be unless it says not null
-      null: 'mixed',
+      notNull: 'mixed',
       increment: false,
     });
   });
@@ -77,7 +80,7 @@ describe('the Database tabs', () => {
   it('moves a row past its neighbour, never past the table end', () => {
     const table = rows();
     const up = movedRowEdit(table, '#12', -1);
-    expect(up).toEqual({ op: 'update', id: 12, fields: { y: at(table, 1).fields.y - 15.5 } });
+    expect(up).toEqual({ op: 'update', id: 12, fields: { y: at(table, 1).fields.y - 18.5 } });
     expect(movedRowEdit(table, '#10', -1)).toBeUndefined();
     expect(movedRowEdit(table, '#12', 1)).toBeUndefined();
   });
@@ -109,10 +112,38 @@ describe('the Database arrangements', () => {
     expect(keysFirstEdits(rows())).toEqual([]);
   });
 
-  it('fits a table to its widest row, 160 at least, on the grid of 8', () => {
-    expect(fittedWidth([90, 120])).toBe(160);
-    expect(fittedWidth([90, 201.5])).toBe(208);
-    expect(fittedWidth([])).toBe(160);
+  it('fits a table to its widest row, 280 at least, on the grid of 8', () => {
+    expect(fittedWidth([90, 120])).toBe(280);
+    expect(fittedWidth([90, 281.5])).toBe(288);
+    expect(fittedWidth([])).toBe(280);
+    // An enum's least is its own
+    expect(fittedWidth([90], 200)).toBe(200);
+  });
+
+  it('measures a row as the table block lays it out', () => {
+    // Every character 0.5 wide at a size of 1, a bold one 0.6
+    const measure = (text: string, face = 0): number => text.length * (face === 0 ? 0.5 : 0.6);
+    // Borders 2, body 16, row padding 20, badge 22, then name, 10, type
+    const body = 2 + 16 + 20;
+    expect(rowWidth('email text', ROLE_COLUMN, measure)).toBe(
+      body + 22 + 10 + 5 * 0.5 * 13 + 10 + 4 * 0.5 * 12.5,
+    );
+    // Two pills, NN and CK, each its text and 10, 4 apart, then 10 before the type
+    const pill = 2 * 0.6 * 10.5 + 10;
+    expect(rowWidth('qty int not null check (qty>0)', ROLE_COLUMN, measure)).toBe(
+      body + 22 + 10 + 3 * 0.5 * 13 + 10 + (pill + 4 + pill) + 10 + 3 * 0.5 * 12.5,
+    );
+    // A header: its icon and its name, bold
+    expect(rowWidth('**orders**', ROLE_TABLE_NAME, measure)).toBe(
+      2 + 16 + 16 + 10 + 6 * 0.6 * 14 + 14,
+    );
+    expect(rowWidth('shipped', ROLE_ENUM_VALUE, measure)).toBe(body + 7 * 0.5 * 13);
+  });
+
+  it("shows a column's pills: AI, NN for a column not a key, CK", () => {
+    expect(columnFlagsShown('id int pk increment')).toEqual(['AI']);
+    expect(columnFlagsShown('qty int not null check (qty>0)')).toEqual(['NN', 'CK']);
+    expect(columnFlagsShown('note text')).toEqual([]);
   });
 
   it('arranges the tables in layers, a table before those that refer to it', () => {
