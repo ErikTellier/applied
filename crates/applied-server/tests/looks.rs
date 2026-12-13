@@ -54,6 +54,8 @@ fn keeps_a_look_sends_it_live_bakes_it_and_refuses_one_a_shape_cannot_have() {
     let seen = look(0, 0, 0, 2);
 
     serve(&board, async |app| {
+        // The baker held: what the batches leave live is read before any bake
+        let _held = app.baker.hold();
         let version = version_of(&board).to_string();
 
         // Refused with the contracts' messages: corners on an ellipse, an opacity on a free text,

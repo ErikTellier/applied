@@ -539,9 +539,11 @@ fn answers_404_as_nestjs_for_a_route_it_does_not_have() {
 // POST /v1/board/:version/changes
 
 #[test]
-#[allow(clippy::await_holding_lock)]
 fn writes_the_bricks_and_the_log_in_one_batch_the_created_ids_by_reference() {
     with_board(async |app, version, board| {
+        // The baker held from before the batch until the live description is read, however slow
+        // the machine; let go, it bakes the batch on its own
+        let held = app.baker.hold();
         let moved = id_in(0, 0);
         let deleted = id_in(1, 0);
 
@@ -557,9 +559,6 @@ fn writes_the_bricks_and_the_log_in_one_batch_the_created_ids_by_reference() {
         )
         .await;
 
-        // The baker bakes a second after the batch: the writer is held meanwhile, so the bake
-        // waits until the live description is read
-        let held = app.writer.lock().expect("the writer");
         assert_eq!(answer.status, StatusCode::OK);
         assert_eq!(
             answer.header("content-type"),
@@ -780,9 +779,11 @@ fn paints_the_tiles_of_the_chunks_baked_into_the_preview_with_the_last_bakes_rev
 
 #[test]
 // The writer is held across the description's await on purpose: the baker waits meanwhile
-#[allow(clippy::await_holding_lock)]
 fn keeps_an_ellipse_live_and_baked_and_changes_its_shape() {
     with_board(async |app, version, board| {
+        // The baker held from before the batch until the live description is read, however slow
+        // the machine; let go, it bakes the batch on its own
+        let held = app.baker.hold();
         // An ellipse created at the origin's chunk, then a brick of the seed made one
         let mut ellipse = plain(100, 200);
         ellipse["shape"] = json!(1);
@@ -799,9 +800,6 @@ fn keeps_an_ellipse_live_and_baked_and_changes_its_shape() {
         assert_eq!(answer.status, StatusCode::OK);
         let created = answer.json()["ids"]["e"].as_i64().expect("an id");
 
-        // The baker bakes a second after the batch: the writer held, the live description is
-        // read before it, however slow the machine
-        let held = app.writer.lock().expect("the writer");
         // Described live with their shape
         let live = describe(&app).await;
         let shapes: Vec<(i64, &Value)> = live["live"]
@@ -1051,6 +1049,8 @@ fn keeps_a_frame_baked_and_refuses_what_breaks_its_rules() {
 #[test]
 fn keeps_a_stroke_and_its_points_live_and_baked_and_refuses_what_breaks_its_rules() {
     with_board(async |app, version, board| {
+        // The baker held: what the batches leave live is read before any bake
+        let _held = app.baker.hold();
         // A Medium pen stroke of three points, in Blue, a straight line one unit thin
         let points = to_base64(&[
             1, 1, 0, 0, 0, 0, 0, 0, 128, 255, 127, 0, 0, 255, 255, 255, 0, 0, 64,
@@ -1166,6 +1166,8 @@ fn keeps_a_stroke_and_its_points_live_and_baked_and_refuses_what_breaks_its_rule
 #[test]
 fn hands_out_group_ids_once_and_keeps_the_members_groups_live_and_baked() {
     with_board(async |app, version, board| {
+        // The baker held: what the batches leave live is read before any bake
+        let _held = app.baker.hold();
         // Two blocks of ids: the second starts where the first ended
         let first = send_json(&app, "POST", "/v1/board/groups", &json!({ "count": 4 })).await;
         assert_eq!(first.status, StatusCode::OK);
@@ -1254,6 +1256,8 @@ fn hands_out_group_ids_once_and_keeps_the_members_groups_live_and_baked() {
 #[test]
 fn stacks_the_bricks_by_order_then_id_live_and_baked_and_tells_the_orders_ends() {
     with_board(async |app, version, board| {
+        // The baker held: the batches below stay live until this test bakes them itself
+        let _held = app.baker.hold();
         let top = describe(&app).await["orders"]["top"]
             .as_u64()
             .expect("a top");
@@ -1334,9 +1338,11 @@ fn stacks_the_bricks_by_order_then_id_live_and_baked_and_tells_the_orders_ends()
 
 #[test]
 // The writer is held across the description's await on purpose: the baker waits meanwhile
-#[allow(clippy::await_holding_lock)]
 fn keeps_a_note_and_a_brick_sized_by_hand_live_and_baked() {
     with_board(async |app, version, board| {
+        // The baker held from before the batch until the live description is read, however slow
+        // the machine; let go, it bakes the batch on its own
+        let held = app.baker.hold();
         // A note created at the origin's chunk, then a brick of the seed resized by hand
         let mut note = plain(100, 200);
         note["shape"] = json!(2);
@@ -1353,9 +1359,6 @@ fn keeps_a_note_and_a_brick_sized_by_hand_live_and_baked() {
         assert_eq!(answer.status, StatusCode::OK);
         let created = answer.json()["ids"]["n"].as_i64().expect("an id");
 
-        // The baker bakes a second after the batch: the writer held, the live description is
-        // read before it, however slow the machine
-        let held = app.writer.lock().expect("the writer");
         // Described live with their shape and flag
         let live = describe(&app).await;
         let described = |id: i64| {

@@ -30,6 +30,23 @@ pub const BETWEEN_PREVIEWS: Duration = Duration::from_millis(10_000);
 pub struct Baker {
     notify: Arc<Notify>,
     stopping: Arc<AtomicBool>,
+    held: Arc<AtomicBool>,
+}
+
+/// BakesHeld
+///
+/// Usage:  while it lives, the baker starts no bake of the chunks; dropped, the bake it put off
+/// follows a second later. A test that reads what a batch left live holds the bakes before posting
+/// it, rather than racing the second after the batch.
+pub struct BakesHeld<'a> {
+    baker: &'a Baker,
+}
+
+impl Drop for BakesHeld<'_> {
+    fn drop(&mut self) {
+        self.baker.held.store(false, Ordering::Release);
+        self.baker.notify.notify_one();
+    }
 }
 
 impl Drop for Baker {
@@ -48,9 +65,32 @@ impl Baker {
     pub fn start(reader: Connection, writer: Arc<Mutex<Connection>>) -> Self {
         let notify = Arc::new(Notify::new());
         let stopping = Arc::new(AtomicBool::new(false));
-        tokio::spawn(run(reader, writer, notify.clone(), stopping.clone()));
+        let held = Arc::new(AtomicBool::new(false));
+        tokio::spawn(run(
+            reader,
+            writer,
+            notify.clone(),
+            stopping.clone(),
+            held.clone(),
+        ));
 
-        Self { notify, stopping }
+        Self {
+            notify,
+            stopping,
+            held,
+        }
+    }
+
+    /// hold
+    ///
+    /// Returns: a guard: no bake of the chunks starts until it is dropped (one under way when it
+    ///          is taken ends, and finds the board changed by a batch saved meanwhile: it writes
+    ///          nothing)
+    /// Purpose: the server's tests that read what a batch left live, whatever the load
+    pub fn hold(&self) -> BakesHeld<'_> {
+        self.held.store(true, Ordering::Release);
+
+        BakesHeld { baker: self }
     }
 
     /// changed
@@ -67,6 +107,7 @@ async fn run(
     writer: Arc<Mutex<Connection>>,
     notify: Arc<Notify>,
     stopping: Arc<AtomicBool>,
+    held: Arc<AtomicBool>,
 ) {
     let reader = Arc::new(Mutex::new(reader));
     let mut last_bake: Option<Instant> = None;
@@ -113,6 +154,14 @@ async fn run(
         }
 
         let now = Instant::now();
+
+        // Held (a test reading what was left live): the bake waits for the hold's end, which
+        // wakes the baker
+        if chunks_due.is_some_and(|at| at <= now) && held.load(Ordering::Acquire) {
+            notify.notified().await;
+            chunks_due = Some(Instant::now() + AFTER_BATCH);
+            continue;
+        }
 
         if chunks_due.is_some_and(|at| at <= now) {
             chunks_due = None;

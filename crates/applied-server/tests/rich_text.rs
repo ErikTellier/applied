@@ -39,6 +39,8 @@ fn keeps_the_rich_flag_sends_it_live_bakes_it_and_refuses_it_on_a_stroke() {
 
     serve(&board, async |app| {
         let version = version_of(&board).to_string();
+        // The baker held: the batches below stay live until this test bakes them itself
+        let _held = app.baker.hold();
 
         // Refused with the contracts' messages: a rich stroke, a flag that is not a boolean
         let mut stroke = plain(100, 200);
