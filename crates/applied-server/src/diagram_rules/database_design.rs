@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 
 use super::columns::{base_type, same_type};
 use super::database::{Enumeration, Relation, Table};
+use super::indexes::covering_index;
 use super::model::ColumnDef;
 use super::naming::{self, Case};
 use super::reserved::is_reserved;
@@ -229,31 +230,11 @@ impl Checks {
 /// is_indexed
 ///
 /// Args:    table; columns: a foreign key's columns' ids
-/// Returns: whether an index serves them (item 6). Until the index model lands
-///          (docs/specs/database-indexes.md), a column alone is indexed when it is unique, and
-///          columns are when they are the first columns of the table's primary key; once it lands
-///          this asks `covering_index`
+/// Returns: whether an index serves them (item 6): an index leading with them, the primary key
+///          leading with them, or the one column marked unique, as the indexes' covering_index
+///          finds it (docs/specs/database-indexes.md)
 pub fn is_indexed(table: &Table, columns: &[u32]) -> bool {
-    if let [only] = columns
-        && table
-            .def
-            .column(*only)
-            .is_some_and(|(_, column)| column.unique)
-    {
-        return true;
-    }
-
-    let key: Vec<u32> = table
-        .def
-        .columns
-        .iter()
-        .filter(|column| column.pk)
-        .map(|column| column.id)
-        .collect();
-
-    !columns.is_empty()
-        && key.len() >= columns.len()
-        && key[..columns.len()].iter().all(|id| columns.contains(id))
+    covering_index(&table.def, columns).is_some()
 }
 
 // A column alone unique: marked unique, or the whole primary key
@@ -1429,6 +1410,29 @@ mod tests {
         assert!(is_indexed(&tables[2], &[1]));
         assert!(!is_indexed(&tables[2], &[2]));
         assert!(is_indexed(&tables[2], &[2, 1]));
+
+        // An index leading with the foreign key serves it; a partial one does not
+        // (docs/specs/database-indexes.md, covering_index)
+        let mut payments = tables[1].clone();
+        let index = |id, condition: Option<&str>| super::super::indexes::IndexDef {
+            id,
+            name: None,
+            unique: false,
+            method: None,
+            parts: vec![super::super::indexes::IndexPart {
+                column: Some(2),
+                expr: None,
+                desc: false,
+            }],
+            condition: condition.map(str::to_owned),
+            note: None,
+        };
+        payments.def.indexes = vec![index(3, Some("order_id IS NOT NULL"))];
+        assert!(!is_indexed(&payments, &[2]));
+        payments.def.indexes.push(index(4, None));
+        assert!(is_indexed(&payments, &[2]));
+        let problems = found(&[tables[0].clone(), payments], &[], &relations[..1]);
+        assert!(of_rule(&problems, "fk-index").is_empty());
     }
 
     #[test]

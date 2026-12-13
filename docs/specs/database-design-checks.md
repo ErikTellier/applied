@@ -362,9 +362,9 @@ Answered by the user on 2026-12-13 (the answers proposed here, all kept):
   `relation-type`, `relation-key`, `many-to-many`). `GET /v1/pages/{id}/problems` answers
   `{ problems, ignored, counts }`. The page's settings accept `checks`, written whole with every
   key.
-- **The foreign key's index** (item 6) asks `is_indexed(table, columns)`, the one place to call
-  `covering_index` once the indexes land: until then a column alone is indexed when unique, and
-  columns are when they are the first columns of the primary key.
+- **The foreign key's index** (item 6) asks `is_indexed(table, columns)`, which asks the indexes'
+  `covering_index` (`database-indexes.md`, merged with it): an index without a condition leading
+  with the columns, the primary key leading with them, or the one column marked unique.
 - **Agents**: `edit_database` gained `set_relation` and `unrelate` (the later of two relations
   alike) for the fixes, `ignore` and `checks`; `ignore` on `add_table`, the columns and `relate`.
   `check_page` and `edit_database` answer `problems`, `ignored`, `counts`; `read_whiteboard`
