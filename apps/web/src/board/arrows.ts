@@ -518,6 +518,54 @@ export class ArrowStore {
     return entries;
   }
 
+  /**
+   * startsHash
+   *
+   * Args:    role: an arrow's role on a diagram page (a Database page's relation)
+   * Returns: a number that changes when the starts of the arrows of that role change: read every
+   *          frame by the blocks (board-blocks.ts) without making a key, relationStarts() being
+   *          called only when it changed
+   */
+  startsHash(role: number): number {
+    let hash = 0;
+
+    for (let slot = 0; slot < this.slots; slot += 1) {
+      if (this.states[slot] !== HELD || this.roles[slot] !== role) {
+        continue;
+      }
+
+      const brick = this.bricks[slot * 2] ?? NaN;
+      const part = Number.isNaN(brick) ? (this.refBricks.get(slot * 2)?.length ?? 0) + 0.5 : brick;
+      hash = (Math.imul(hash, 31) + Math.round(part * 2) + slot) | 0;
+    }
+
+    return hash;
+  }
+
+  /**
+   * relationStarts
+   *
+   * Args:    role: an arrow's role; out: the set filled
+   * Purpose: the keys of the bricks the arrows of that role start from (a Database page's foreign
+   *          keys, docs/specs/database-tables.md, item 4), `out` cleared first
+   */
+  relationStarts(role: number, out: Set<string>): void {
+    out.clear();
+
+    for (let slot = 0; slot < this.slots; slot += 1) {
+      if (this.states[slot] !== HELD || this.roles[slot] !== role) {
+        continue;
+      }
+
+      const brick = this.bricks[slot * 2] ?? NaN;
+      const key = Number.isNaN(brick) ? this.refBricks.get(slot * 2) : keyOf(brick);
+
+      if (key !== undefined) {
+        out.add(key);
+      }
+    }
+  }
+
   /** The number of arrows held, deleted ones included. */
   get size(): number {
     return this.held;

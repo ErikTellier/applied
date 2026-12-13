@@ -11,7 +11,9 @@
 // the live layer's texts are laid out apart, a brick's glyphs kept while its text, size and
 // width do not change, so a brick dragged costs a copy of its glyphs a frame, not a layout
 // (docs/specs/live-layer.md). A frame's title is written in the frames' depth band (depth.ts),
-// above its frame (docs/specs/frames.md).
+// above its frame (docs/specs/frames.md). A Database page's rows (docs/specs/database-tables.md,
+// item 11) are kept apart in each layer, hidden under BARS_BELOW, where the blocks draw them as
+// bars.
 import { FRAME_TITLE_GAP, SHAPE_FRAME, SHAPE_ICON } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { Container, type Geometry, type Mesh, type Shader } from 'pixi.js';
@@ -39,15 +41,14 @@ import type { Place } from './levels.js';
 import type { Rect } from './rect.js';
 import { cellInView, textCells } from './text-cells.js';
 import type { LiveLayer } from './live-layer.js';
-import {
-  COLOR_STEP,
-  GLYPH_FLOATS,
-  GLYPH_RANK,
-  GLYPH_U0,
-  titleTurn,
-  writeGlyphs,
-} from './text-glyphs.js';
+import { GLYPH_FLOATS, GLYPH_RANK, GLYPH_U0, titleTurn, writeGlyphs } from './text-glyphs.js';
 import { layoutText, readable } from './text-layout.js';
+import { BARS_BELOW, BLOCK_COLUMN, BLOCK_ENUM_VALUE } from './table-blocks.js';
+
+// Whether a brick's role is a Database row, whose text gives way to a bar when zoomed out
+function isRow(role: number): boolean {
+  return role === BLOCK_COLUMN || role === BLOCK_ENUM_VALUE;
+}
 
 // The time a frame may spend building texts, as it may uploading chunks
 const BUILD_BUDGET_MS = 4;
@@ -102,7 +103,7 @@ function readableUpTo(largest: number, scale: number): boolean {
 // the frame it was last in view
 interface BuiltCell {
   container: Container;
-  sizes: { layer: Container; built: boolean; count: number }[];
+  sizes: { layer: Container; rows: Container; built: boolean; count: number }[];
   meshes: Mesh<Geometry, Shader>[];
   seen: number;
 }
@@ -144,6 +145,8 @@ export class BoardTexts {
   }));
   private liveGlyphs = new Map<string, { size: number; glyphs: Float32Array }>();
   private liveBuilt = false;
+  // Whether the live rows' texts were left out, the view being under BARS_BELOW
+  private liveBars = false;
 
   constructor() {
     this.live.addChild(...this.liveSizes.map(({ layer }) => layer));
@@ -264,9 +267,12 @@ export class BoardTexts {
 
     place(this.live, layer.origin.x, layer.origin.y);
 
-    if (layer.textsDirty || !this.liveBuilt) {
+    const bars = scale < BARS_BELOW;
+
+    if (layer.textsDirty || !this.liveBuilt || bars !== this.liveBars) {
       layer.textsDirty = false;
       this.liveBuilt = true;
+      this.liveBars = bars;
       this.buildLive(layer, font, kit);
     }
 
@@ -394,7 +400,12 @@ export class BoardTexts {
   // A cell met in view: an empty layer a size, built when that size is readable
   private meetCell(chunk: ChunkTexts): BuiltCell {
     const container = new Container();
-    const sizes = SIZES.map(() => ({ layer: new Container(), built: false, count: 0 }));
+    const sizes = SIZES.map(() => {
+      const layer = new Container();
+      const rows = new Container();
+      layer.addChild(rows);
+      return { layer, rows, built: false, count: 0 };
+    });
     container.addChild(...sizes.map(({ layer }) => layer));
     chunk.container.addChild(container);
     this.builtCells += 1;
@@ -415,6 +426,8 @@ export class BoardTexts {
     const floats = new Float32Array(chunk.instances);
     const bytes = new Uint8Array(chunk.instances);
     const out: number[] = [];
+    // A Database page's rows apart, hidden when zoomed out (docs/specs/database-tables.md)
+    const rowsOut: number[] = [];
     let count = 0;
 
     for (const i of bricks) {
@@ -446,7 +459,7 @@ export class BoardTexts {
       const rank = depthRank(chunk.order[i] ?? 0, shape === SHAPE_FRAME);
 
       const written = writeGlyphs(
-        out,
+        isRow(chunk.roles?.[i] ?? 0) ? rowsOut : out,
         layout,
         x + width / 2,
         y + height / 2,
@@ -478,14 +491,23 @@ export class BoardTexts {
       cell.meshes.push(mesh);
       layer.layer.addChild(mesh);
     }
+
+    if (rowsOut.length > 0) {
+      const mesh = createGlyphMesh(kit, font.atlas, Float32Array.from(rowsOut));
+      cell.meshes.push(mesh);
+      layer.rows.addChild(mesh);
+    }
   }
 
   // Shows the sizes readable at this scale; returns the texts shown
   private showSizes(cell: BuiltCell, scale: number): number {
     let shown = 0;
 
-    cell.sizes.forEach(({ layer, built, count }, size) => {
+    const rows = scale >= BARS_BELOW;
+
+    cell.sizes.forEach(({ layer, rows: rowLayer, built, count }, size) => {
       layer.visible = built && readable(size, scale);
+      rowLayer.visible = rows;
       shown += layer.visible ? count : 0;
     });
 
@@ -507,12 +529,13 @@ export class BoardTexts {
         !fields ||
         fields.text === '' ||
         fields.shape === SHAPE_ICON ||
-        brick.key === layer.edited
+        brick.key === layer.edited ||
+        (this.liveBars && isRow(fields.role))
       ) {
         continue;
       }
 
-      const key = `${String(fields.role)}|${String(fields.textSize)}|${String(fields.align)}|${String(fields.shape)}|${String(fields.width)}|${String(fields.height)}|${fields.rich === true ? 'r' : ''}|${fields.text}`;
+      const key = `${String(fields.role)}|${String(fields.color)}|${String(fields.textSize)}|${String(fields.align)}|${String(fields.shape)}|${String(fields.width)}|${String(fields.height)}|${fields.rich === true ? 'r' : ''}|${fields.text}`;
       let glyphs = this.liveGlyphs.get(key) ?? kept.get(key);
 
       if (!glyphs) {
@@ -528,7 +551,8 @@ export class BoardTexts {
           fields.rich === true,
           fields.role,
         );
-        writeGlyphs(out, layout, 0, 0, 0, font);
+        // In the brick's colour: a row's own tones (a block's white or grey) stay as they are
+        writeGlyphs(out, layout, 0, 0, 0, font, fields.color);
         glyphs = { size: fields.textSize, glyphs: Float32Array.from(out) };
       }
 
@@ -542,16 +566,13 @@ export class BoardTexts {
       const centreX = fields.x - layer.origin.x + fields.width / 2;
       const centreY = fields.y - layer.origin.y + fields.height / 2;
 
-      // Laid out in Ink, the brick's colour added to each glyph's u0 as it is placed
-      const shade = fields.color * COLOR_STEP;
-
       for (let at = 0; at < glyphs.glyphs.length; at += GLYPH_FLOATS) {
         list.push(
           (glyphs.glyphs[at] ?? 0) + centreX,
           (glyphs.glyphs[at + 1] ?? 0) + centreY,
           glyphs.glyphs[at + 2] ?? 0,
           glyphs.glyphs[at + 3] ?? 0,
-          (glyphs.glyphs[at + GLYPH_U0] ?? 0) + shade,
+          glyphs.glyphs[at + GLYPH_U0] ?? 0,
           ...glyphs.glyphs.subarray(at + GLYPH_U0 + 1, at + GLYPH_RANK),
           depthRank(brick.rank, fields.shape === SHAPE_FRAME),
           // Turned about the brick's centre (docs/specs/rotation.md); a frame's title grown

@@ -6,7 +6,8 @@
 // on the first icon met, and the atlas's cells are drawn by a worker; a frame with no new icon in
 // view does no atlas work, and the texture is sent again only when a cell was written in.
 // Positions are from the live layer's origin, so they stay small and precise; the instances are
-// sent to the GPU only when they changed.
+// sent to the GPU only when they changed. A Database page's blocks (board-blocks.ts) add their
+// own icons, a header's and a badge's, drawn white (docs/specs/database-tables.md).
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import {
   Buffer,
@@ -80,7 +81,8 @@ void main() {
   vec2 corner = centre + vec2(offset.x * c - offset.y * s, offset.x * s + offset.y * c);
   gl_Position = vec4((uProjectionMatrix * model * vec3(corner, 1.0)).xy, brickDepth(aRank), 1.0);
   vUv = mix(aCell.xy, aCell.zw, aPosition);
-  vInk = COLORS[int(aStyle.r * 255.0 + 0.5) & 7];
+  // White for a block's icon (its third byte), else its brick's colour
+  vInk = aStyle.b > 0.5 ? vec3(1.0) : COLORS[int(aStyle.r * 255.0 + 0.5) & 7];
   vSdf = aStyle.g;
 }
 `;
@@ -194,6 +196,7 @@ export class BoardIcons {
    *   - live:    the live layer (its loaded chunks; its origin is the layer's)
    *   - rect:    the board's visible rect
    *   - scale:   the view's, screen pixels a board unit; ratio: device pixels a screen pixel
+   *   - extra:   the blocks' own icons (board-blocks.ts), added through blockIcon()
    *
    * Returns: the draws made: one when some icon is drawn, else none
    */
@@ -203,6 +206,7 @@ export class BoardIcons {
     rect: Rect,
     scale: number,
     ratio: number,
+    extra?: (icons: BoardIcons) => void,
   ): number {
     const origin = live.origin;
     this.left = rect.minX - origin.x;
@@ -240,10 +244,23 @@ export class BoardIcons {
       );
     }
 
+    extra?.(this);
     this.writeCells();
     this.send();
 
     return this.count > 0 ? 1 : 0;
+  }
+
+  /**
+   * blockIcon
+   *
+   * Args:    name: a Lucide icon's name; x, y, side: its box, from the live layer's origin, in
+   *          board units; rank: its depth rank (depth.ts)
+   * Purpose: a block's icon (a header's, a badge's key or link) drawn white this frame, from
+   *          within update()'s `extra` (docs/specs/database-tables.md)
+   */
+  blockIcon(name: string, x: number, y: number, side: number, rank: number): void {
+    this.draw(name, x, y, side, side, 0, rank, 0, true);
   }
 
   /** The icons drawn on the last frame. */
@@ -311,6 +328,7 @@ export class BoardIcons {
     angle: number,
     rank: number,
     color: number,
+    white = false,
   ): void {
     // The circle holding the icon's cell turned, against the view
     const half = Math.max(width, height) / CELL_ICON_SHARE / 2;
@@ -347,7 +365,7 @@ export class BoardIcons {
     }
 
     writeIcon(this.data, this.count * ICON_FLOATS, x, y, width, height, angle, rank);
-    writeCell(this.data, this.bytes, this.count * ICON_FLOATS, cell, color);
+    writeCell(this.data, this.bytes, this.count * ICON_FLOATS, cell, color, white);
     this.count += 1;
   }
 
@@ -514,6 +532,7 @@ function writeCell(
   at: number,
   cell: AtlasCell,
   color: number,
+  white: boolean,
 ): void {
   target[at + 6] = cell.u0;
   target[at + 7] = cell.v0;
@@ -522,7 +541,7 @@ function writeCell(
   const b = (at + 10) * 4;
   bytes[b] = color;
   bytes[b + 1] = cell.sdf ? 255 : 0;
-  bytes[b + 2] = 0;
+  bytes[b + 2] = white ? 255 : 0;
   bytes[b + 3] = 0;
   target[at + 11] = 0;
 }

@@ -72,8 +72,10 @@ void main() {
   // The colour's index, whole steps above u0 (which lies within the atlas, from 0 to 1)
   float color = floor(aUv.x / ${COLOR_STEP.toFixed(1)});
   vec4 uv = vec4(aUv.x - color * ${COLOR_STEP.toFixed(1)}, aUv.yzw);
-  int index = int(color + 0.5) & 7;
-  vInk = uPalette < 0.5 ? TEXT_COLORS[index] : (uPalette < 1.5 ? COLORS[index] : uColor);
+  // A text's tone among sixteen (a block's white or grey past the eight colours); a line's colour
+  // among the eight
+  int index = int(color + 0.5);
+  vInk = uPalette < 0.5 ? TEXT_COLORS[index & 15] : (uPalette < 1.5 ? COLORS[index & 7] : uColor);
   mat3 model = uWorldTransformMatrix * uTransformMatrix;
   vec2 corner = aGlyph.xy + aPosition * aGlyph.zw;
 

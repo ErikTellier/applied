@@ -647,8 +647,12 @@ export class LiveLayer {
       fields.rich === true ? 1 : 0,
     );
     this.instances[at + ANGLE_FLOAT] = fields.angle;
-    // The look and the two bytes kept after it (docs/specs/shape-settings.md)
-    new Uint16Array(this.instances.buffer, at * 4 + LOOK_OFFSET, 2).set([fields.look ?? 0, 0]);
+    // The look (docs/specs/shape-settings.md) and the role, a Database page's block drawn apart
+    // (docs/specs/database-tables.md)
+    new Uint16Array(this.instances.buffer, at * 4 + LOOK_OFFSET, 2).set([
+      fields.look ?? 0,
+      fields.role,
+    ]);
     this.instances[at + CHUNK_FLOATS] = brick.rank;
     this.dirty = true;
     this.edits += 1;

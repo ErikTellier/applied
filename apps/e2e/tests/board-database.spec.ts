@@ -175,7 +175,8 @@ test('types a table, marks it without a key, and K makes its key', async ({ page
   await expect(page.getByRole('tab', { name: 'Table' })).toBeVisible();
   await panel.getByRole('button', { name: 'Close the problems' }).click();
 
-  // The email column selected, K: the key, drawn bold; no problem left
+  // The email column selected, K: the key, marked by its badge (the name stays regular,
+  // docs/specs/database-tables.md, item 4); no problem left
   await clickRow(page, 'email');
   await expect(page.getByRole('button', { name: 'Primary key (K)' })).toHaveAttribute(
     'aria-pressed',
@@ -187,7 +188,7 @@ test('types a table, marks it without a key, and K makes its key', async ({ page
     'true',
   );
   await expect(page.getByRole('button', { name: 'No problems' })).toBeVisible();
-  await expect(rowText(page, 'email').locator('span').first()).toHaveCSS('font-weight', '700');
+  await expect(rowText(page, 'email').locator('span').first()).toHaveCSS('font-weight', '400');
   await pressBoardCorner(page);
   await expect.poll(() => redAbove(page, 'customers')).toBe(0);
 });
