@@ -830,11 +830,11 @@ fn an_agent_draws_and_checks_a_database_by_name() {
         set_mode(&app, "write").await;
         let _held = app.baker.hold();
 
-        // A Database page, in PostgreSQL; a type on a note is refused
+        // A Database page; a type on a note is refused
         let made = ok(
             &app,
             "create_page",
-            json!({ "title": "Shop", "kind": "diagram", "type": "database", "dialect": "postgresql" }),
+            json!({ "title": "Shop", "kind": "diagram", "type": "database" }),
         )
         .await;
         assert_eq!(made["type"], json!("database"));
@@ -888,7 +888,7 @@ fn an_agent_draws_and_checks_a_database_by_name() {
         let orders = edited["ids"]["orders"].clone();
         assert!(users.is_i64() && orders.is_i64());
         assert!(edited["ids"]["orders.user_id -> users.id"].is_i64());
-        // A table given no columns starts with the dialect's id; the foreign key took its key's type
+        // A table given no columns starts with an integer id; the foreign key took its key's type
         assert_eq!(edited["columns"]["orders.id"], json!(1));
         assert_eq!(edited["columns"]["orders.user_id"], json!(2));
         assert_eq!(
@@ -913,7 +913,7 @@ fn an_agent_draws_and_checks_a_database_by_name() {
         .await;
         assert_eq!(
             again["problems"],
-            json!([{ "severity": "warning", "message": "feeling is not a PostgreSQL type",
+            json!([{ "severity": "warning", "message": "feeling is not an SQL type",
                      "bricks": [users], "arrows": [], "columns": [{ "brick": users, "id": 4 }] }])
         );
         ok(

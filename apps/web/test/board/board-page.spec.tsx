@@ -164,7 +164,6 @@ function fakeEngine(): BoardEngine {
       recolourSection: vi.fn(),
       deleteSection: vi.fn(),
       renamePage: vi.fn(() => Promise.resolve()),
-      setDialect: vi.fn(),
       foldPage: vi.fn(),
       deletePage: vi.fn(),
       arrange: vi.fn(),

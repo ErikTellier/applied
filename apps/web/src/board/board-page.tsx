@@ -40,12 +40,7 @@ import {
 } from '../ui/database-panel/database-actions.js';
 import { devDatabase } from '../ui/database-panel/dev-database.js';
 import { useEditingVersion } from '../ui/database-panel/fields.js';
-import {
-  pageProblems,
-  type NotebookPage,
-  type PageProblem,
-  type PageSettings,
-} from '../api/notebook.js';
+import { pageProblems, type NotebookPage, type PageProblem } from '../api/notebook.js';
 import { Inspector, selectionTab } from '../ui/inspector.js';
 import { NotebookLists } from '../ui/notebook-lists.js';
 import { PageHeader } from '../ui/page-header.js';
@@ -255,11 +250,6 @@ function useProblems(page: NotebookPage | undefined, saved: boolean): PageProble
 
   return found !== undefined && found.id === id ? found.problems : NO_PROBLEMS;
 }
-
-// Whether a dialect's button names one of a Database page's dialects
-const DIALECTS: readonly string[] = ['generic', 'postgresql', 'mysql', 'sqlite'];
-const isDialect = (value: string): value is NonNullable<PageSettings['dialect']> =>
-  DIALECTS.includes(value);
 
 // A page with no problems found yet
 const NO_PROBLEMS: PageProblem[] = [];
@@ -681,13 +671,6 @@ function Shell({
       case 'duplicate':
         engine.duplicate();
         break;
-      // A Database page's dialect, kept in its settings (docs/specs/diagram-pages.md, item 17)
-      case 'dialect':
-        if (page && isDialect(value)) {
-          engine.notebook.setDialect(page.id, value);
-        }
-
-        break;
       // A Database page's commands (docs/specs/database-editor.md, item 18)
       case 'db':
         if (value === 'group') {
@@ -935,7 +918,6 @@ function Shell({
               }}
               listsShown={!listsHidden}
               agentsOpen={agentsOpen}
-              dialect={page?.settings?.dialect}
               problems={
                 database
                   ? { count: problems.length, open: panelShown && panelTab === 'problems' }

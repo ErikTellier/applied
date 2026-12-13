@@ -197,7 +197,7 @@ fn draws_the_data_model_as_a_database_page_with_no_problem() {
         (kind.as_str(), diagram.as_deref()),
         ("diagram", Some("database"))
     );
-    assert!(settings.contains("postgresql"));
+    assert_eq!(settings, "{}");
 
     // Its 8 tables and 2 enums, its group, its 7 relations; no agent step left by the seed
     let count = |sql: &str| -> i64 {

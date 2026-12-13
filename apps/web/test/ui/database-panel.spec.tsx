@@ -7,7 +7,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import {
-  hasArrays,
   isIntegerType,
   parseType,
   typeOptions,
@@ -88,24 +87,22 @@ describe('column types', () => {
     );
   });
 
-  it('knows the integer types and the dialects with arrays', () => {
+  it('knows the integer types', () => {
     expect(isIntegerType('bigint')).toBe(true);
     expect(isIntegerType('uuid')).toBe(false);
     expect(isIntegerType('int[]')).toBe(false);
-    expect(hasArrays('postgresql')).toBe(true);
-    expect(hasArrays('mysql')).toBe(false);
   });
 
-  it('offers the dialect types and the enums, those starting with the text first', () => {
+  it('offers the SQL types and the enums, those starting with the text first', () => {
     const enums = [{ key: '#4', name: 'order_status' }];
     const names = (typed: string): string[] =>
-      typeOptions('postgresql', enums, typed).map((option) => option.name);
+      typeOptions(enums, typed).map((option) => option.name);
 
     expect(names('te')[0]).toBe('text');
     expect(names('te')).toContain('integer');
     expect(names('int').slice(0, 3)).toEqual(['int', 'integer', 'interval']);
     expect(names('stat')).toEqual(['order_status']);
-    expect(typeOptions('postgresql', enums, 'order')[0]?.enumKey).toBe('#4');
+    expect(typeOptions(enums, 'order')[0]?.enumKey).toBe('#4');
   });
 
   it('names the ribbon tab of each selection', () => {
@@ -186,7 +183,7 @@ describe('DatabasePanel', () => {
     fireEvent.focus(type);
     fireEvent.change(type, { target: { value: 'var' } });
     const options = within(screen.getByRole('listbox', { name: 'Types' })).getAllByRole('option');
-    expect(options.map((option) => option.textContent)).toEqual(['varchar']);
+    expect(options.map((option) => option.textContent)).toEqual(['varchar', 'varbinary']);
     fireEvent.keyDown(type, { key: 'Enter' });
     expect(columnOf(db, '#2', 'customer_id')?.type).toBe('varchar');
 

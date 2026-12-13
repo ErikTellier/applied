@@ -1,6 +1,5 @@
 // A column opened in the side panel's list (docs/specs/database-editor.md, item 12): its name
-// (selected when it opens), its type from the combobox and the type's parameters, Array for the
-// dialects that have arrays, Key, Not null and Unique, Auto-increment for integer types, Default,
+// (selected when it opens), its type from the combobox and the type's parameters, Array, Key, Not null and Unique, Auto-increment for integer types, Default,
 // Check and Note, and Delete column. Each field saves once, as one edit of the table through
 // DatabaseEditing (one undo step); Enter in the last field, or Escape, folds the column, which
 // stays selected.
@@ -13,7 +12,6 @@ import {
   type TableDef,
 } from '../../diagrams/database-model.js';
 import {
-  hasArrays,
   isIntegerType,
   LENGTH_TYPES,
   parseType,
@@ -59,7 +57,6 @@ export function ColumnFields({
   onFold: () => void;
 }): ReactElement {
   const typeRef = useRef<HTMLDivElement>(null);
-  const dialect = editing.dialect();
   const enums = editing.enums();
   const type = parseType(column.type);
   const lower = type.base.toLowerCase();
@@ -104,7 +101,6 @@ export function ColumnFields({
       <div className="dbp-row" ref={typeRef}>
         <TypeCombobox
           value={column.type}
-          dialect={dialect}
           enums={enums}
           onCommit={(next) => {
             save(isIntegerType(next) ? { type: next } : { type: next, increment: null });
@@ -182,15 +178,13 @@ export function ColumnFields({
             save({ unique: !column.unique });
           }}
         />
-        {hasArrays(dialect) && (
-          <Switch
-            label="Array"
-            on={type.array}
-            onToggle={() => {
-              saveType({ array: !type.array });
-            }}
-          />
-        )}
+        <Switch
+          label="Array"
+          on={type.array}
+          onToggle={() => {
+            saveType({ array: !type.array });
+          }}
+        />
       </div>
       <div className="dbp-row">
         {integer ? (

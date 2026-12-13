@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use applied_contracts::arrow::{ArrowFields, HEAD_MANY, HEAD_ONE_OR_MANY, HEAD_ZERO_OR_MANY};
 use applied_contracts::change::BrickFields;
 
-use super::columns::{base_type, dialect_name, dialect_types, same_type};
+use super::columns::{SQL_TYPES, base_type, same_type};
 use super::model::{
     ColumnDef, EnumDef, RelationDef, TableDef, read_enum, read_relation, read_table,
 };
@@ -130,13 +130,9 @@ fn or_unnamed<'a>(name: &'a str, unnamed: &'a str) -> &'a str {
 
 /// problems
 ///
-/// Args:    bricks, arrows: a page's with a role; dialect: its setting
+/// Args:    bricks, arrows: a page's with a role
 /// Returns: its problems, as item 20 words them
-pub fn problems(
-    bricks: &[(i64, BrickFields)],
-    arrows: &[(i64, ArrowFields)],
-    dialect: &str,
-) -> Vec<Problem> {
+pub fn problems(bricks: &[(i64, BrickFields)], arrows: &[(i64, ArrowFields)]) -> Vec<Problem> {
     let tables = tables_of(bricks);
     let enums = enums_of(bricks);
     let mut problems = Vec::new();
@@ -206,7 +202,7 @@ pub fn problems(
         }
     }
 
-    let known: HashSet<&str> = dialect_types(dialect).iter().copied().collect();
+    let known: HashSet<&str> = SQL_TYPES.iter().copied().collect();
 
     for table in &tables {
         let name = or_unnamed(&table.def.name, "A table");
@@ -267,7 +263,7 @@ pub fn problems(
                 if !known.contains(base.as_str()) && !enum_names.contains(&base) {
                     problems.push(on_column(
                         Severity::Warning,
-                        format!("{} is not a {} type", column.kind, dialect_name(dialect)),
+                        format!("{} is not an SQL type", column.kind),
                         vec![column.id],
                     ));
                 }
@@ -491,7 +487,7 @@ mod tests {
     }
 
     fn messages(bricks: &[(i64, BrickFields)], arrows: &[(i64, ArrowFields)]) -> Vec<String> {
-        problems(bricks, arrows, "postgresql")
+        problems(bricks, arrows)
             .into_iter()
             .map(|problem| problem.message)
             .collect()
@@ -530,7 +526,7 @@ mod tests {
             table(1, "orders", &["id uuid pk", "id int"]),
             table(2, "Orders", &["id uuid pk"]),
         ];
-        let found = problems(&bricks, &[], "postgresql");
+        let found = problems(&bricks, &[]);
 
         assert_eq!(found[0].message, "Two tables are named orders");
         assert_eq!(found[0].bricks, [1, 2]);
@@ -547,12 +543,12 @@ mod tests {
     #[test]
     fn a_column_without_a_type_or_of_an_unknown_type_is_marked() {
         let bricks = [table(1, "t", &["id uuid pk", "name", "size bigness"])];
-        let found = problems(&bricks, &[], "postgresql");
+        let found = problems(&bricks, &[]);
 
         assert_eq!(found[0].message, "t.name has no type");
         assert_eq!(found[0].severity, Severity::Error);
         assert_eq!(found[0].columns, [(1, 2)]);
-        assert_eq!(found[1].message, "bigness is not a PostgreSQL type");
+        assert_eq!(found[1].message, "bigness is not an SQL type");
         assert_eq!(found[1].severity, Severity::Warning);
         assert_eq!(found[1].columns, [(1, 3)]);
     }
@@ -618,11 +614,7 @@ mod tests {
             ),
             ["a.label refers to a.ref, which is not a key"]
         );
-        let marked = problems(
-            &bricks,
-            &[relation(100, (2, 2), Some((1, 1)))],
-            "postgresql",
-        );
+        let marked = problems(&bricks, &[relation(100, (2, 2), Some((1, 1)))]);
         assert_eq!(marked[0].arrows, [100]);
         assert_eq!(marked[0].columns, [(2, 2), (1, 1)]);
     }
@@ -635,7 +627,7 @@ mod tests {
         ];
         let mut arrow = relation(100, (1, 1), Some((2, 1)));
         arrow.1.end_head = HEAD_ZERO_OR_MANY;
-        let found = problems(&bricks, &[arrow], "postgresql");
+        let found = problems(&bricks, &[arrow]);
 
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].severity, Severity::Warning);

@@ -287,25 +287,6 @@ export function writeRelation(relation: RelationDef): string {
 }
 
 /**
- * idType
- *
- * Args:    dialect: the page's dialect id (generic, postgresql, mysql, sqlite)
- * Returns: the type and increment a new table's `id` gets: uuid in PostgreSQL, an integer with
- *          identity in MySQL and the generic dialect, an integer in SQLite (its rowid)
- */
-export function idType(dialect: string): { type: string; increment: Increment } {
-  if (dialect === 'postgresql') {
-    return { type: 'uuid', increment: null };
-  }
-
-  if (dialect === 'sqlite') {
-    return { type: 'integer', increment: null };
-  }
-
-  return { type: 'integer', increment: 'identity' };
-}
-
-/**
  * blankColumn
  *
  * Args:    id: its id; name: its name; type: its type ('' for none yet)
@@ -329,19 +310,19 @@ export function blankColumn(id: number, name: string, type = ''): ColumnDef {
 /**
  * newTableDef
  *
- * Args:    name: the table's name; dialect: the page's
- * Returns: a table with its `id` primary key of the dialect's usual type (the spec's open
+ * Args:    name: the table's name
+ * Returns: a table with its `id` primary key, an integer with identity (the spec's open
  *          question 2)
  */
-export function newTableDef(name: string, dialect: string): TableDef {
-  const { type, increment } = idType(dialect);
-
+export function newTableDef(name: string): TableDef {
   return {
     name,
     icon: null,
     note: null,
     next: 2,
-    columns: [{ ...blankColumn(1, 'id', type), pk: true, notNull: true, increment }],
+    columns: [
+      { ...blankColumn(1, 'id', 'integer'), pk: true, notNull: true, increment: 'identity' },
+    ],
   };
 }
 
@@ -524,8 +505,6 @@ export interface DatabaseEditing {
   /** The page's tables and enums, by name, for the pickers. */
   tables(): { key: string; name: string }[];
   enums(): { key: string; name: string; values: string[] }[];
-  /** The page's dialect id. */
-  dialect(): string;
   setTable(key: string, table: TableDef): void;
   setEnum(key: string, enumeration: EnumDef): void;
   setRelation(key: string, relation: RelationDef, cardinality?: string): void;

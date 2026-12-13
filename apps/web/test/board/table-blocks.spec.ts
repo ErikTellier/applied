@@ -87,7 +87,7 @@ describe('columnParts', () => {
 
   it('fits whole in the width tableSize gives its table', () => {
     const def = {
-      ...newTableDef('t', 'generic'),
+      ...newTableDef('t'),
       columns: [column('a_rather_long_name', 'varchar(255)', { notNull: true, unique: true })],
     };
     const { width } = tableSize(def, measure);
@@ -118,7 +118,7 @@ describe('headerParts', () => {
 
 describe('blockLayout', () => {
   const def = {
-    ...newTableDef('orders', 'postgresql'),
+    ...newTableDef('orders'),
     icon: 'cart',
     columns: [
       column('id', 'uuid', { pk: true, notNull: true }),
@@ -145,9 +145,9 @@ describe('blockLayout', () => {
   });
 
   it('gives the table icon by default, and the list to an enum', () => {
-    expect(
-      blockLayout(BLOCK_TABLE, writeTable(newTableDef('t', 'generic')), 280, measure)?.icon,
-    ).toBe('table');
+    expect(blockLayout(BLOCK_TABLE, writeTable(newTableDef('t')), 280, measure)?.icon).toBe(
+      'table',
+    );
     const enumeration = blockLayout(
       BLOCK_ENUM,
       writeEnum({

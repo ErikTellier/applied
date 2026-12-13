@@ -415,7 +415,6 @@ export function FixedBar({
  *   - tool:         the tool in use, its button in Home pressed; onTool: a tool's button pressed
  *   - listsShown:   whether the notebook's lists show, View's Lists pressed then
  *   - agentsOpen:   whether File › Agents' panel is open, its button pressed then
- *   - dialect:      a Database page's dialect, its button in Home pressed
  *                   (docs/specs/diagram-pages.md, item 17)
  *   - kind:         the kind of the page shown: its buttons alone (docs/specs/notes.md)
  *   - onAction:     a button pressed: its action, and the button (a recent project's file)
@@ -432,7 +431,6 @@ export function CommandItems({
   pen,
   listsShown = true,
   agentsOpen = false,
-  dialect,
   problems,
   kind = 'whiteboard',
   tool,
@@ -448,7 +446,6 @@ export function CommandItems({
   pen?: PenState;
   listsShown?: boolean;
   agentsOpen?: boolean;
-  dialect?: string | undefined;
   /** A Database page's problems: their count, and whether the side panel shows them. */
   problems?: { count: number; open: boolean } | undefined;
   kind?: RibbonPage;
@@ -522,7 +519,7 @@ export function CommandItems({
                   command.action === 'db:problems'
                     ? (problems?.open ?? false)
                     : command.tool === undefined
-                      ? pressedOf(command, { library, pen, listsShown, agentsOpen, open, dialect })
+                      ? pressedOf(command, { library, pen, listsShown, agentsOpen, open })
                       : command.tool === tool
                 }
                 disabled={
@@ -571,7 +568,6 @@ function pressedOf(
     listsShown: boolean;
     agentsOpen: boolean;
     open: boolean;
-    dialect?: string | undefined;
   },
 ): boolean | undefined {
   const [name, value] = (command.action ?? '').split(':');
@@ -586,8 +582,6 @@ function pressedOf(
       return state.agentsOpen;
     case 'recent':
       return state.open;
-    case 'dialect':
-      return (state.dialect ?? 'generic') === value;
     case 'pen':
       return pen !== undefined && pen.on && !pen.highlighter && pen.color === Number(value);
     case 'highlighter':

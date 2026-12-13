@@ -1,4 +1,4 @@
-// A Database page's types (docs/specs/database-editor.md): each dialect's types, a type's base
+// A Database page's types (docs/specs/database-editor.md): the SQL types, a type's base
 // name and whether two types may be joined by a relation. A column is no longer a line of text
 // (its definition is in its table's, model.rs); these helpers are what is left of that reading,
 // the same as the front's (apps/web/src/diagrams/columns.ts).
@@ -35,116 +35,54 @@ pub fn same_type(a: &str, b: &str) -> bool {
     canonical(a) == canonical(b)
 }
 
-/// dialect_types
-///
-/// Args:    dialect: a Database page's (`generic`, `postgresql`, `mysql`, `sqlite`)
-/// Returns: the types it offers and checks (apps/web/src/diagrams/columns.ts's DIALECT_TYPES)
-pub fn dialect_types(dialect: &str) -> &'static [&'static str] {
-    match dialect {
-        "postgresql" => &[
-            "smallint",
-            "integer",
-            "int",
-            "bigint",
-            "serial",
-            "bigserial",
-            "numeric",
-            "decimal",
-            "real",
-            "double",
-            "money",
-            "boolean",
-            "bool",
-            "char",
-            "varchar",
-            "text",
-            "bytea",
-            "date",
-            "time",
-            "timetz",
-            "timestamp",
-            "timestamptz",
-            "interval",
-            "uuid",
-            "json",
-            "jsonb",
-            "inet",
-            "cidr",
-            "xml",
-        ],
-        "mysql" => &[
-            "tinyint",
-            "smallint",
-            "mediumint",
-            "int",
-            "integer",
-            "bigint",
-            "decimal",
-            "numeric",
-            "float",
-            "double",
-            "bit",
-            "bool",
-            "boolean",
-            "char",
-            "varchar",
-            "tinytext",
-            "text",
-            "mediumtext",
-            "longtext",
-            "binary",
-            "varbinary",
-            "blob",
-            "longblob",
-            "date",
-            "time",
-            "datetime",
-            "timestamp",
-            "year",
-            "json",
-            "enum",
-        ],
-        "sqlite" => &[
-            "integer", "int", "real", "text", "blob", "numeric", "boolean", "date", "datetime",
-        ],
-        _ => &[
-            "int",
-            "bigint",
-            "smallint",
-            "decimal",
-            "numeric",
-            "float",
-            "double",
-            "real",
-            "bool",
-            "boolean",
-            "char",
-            "varchar",
-            "text",
-            "date",
-            "time",
-            "timestamp",
-            "datetime",
-            "uuid",
-            "json",
-            "blob",
-            "binary",
-        ],
-    }
-}
-
-/// dialect_name
-///
-/// Args:    dialect: a dialect's id
-/// Returns: its name as the problems say it
-pub fn dialect_name(dialect: &str) -> &'static str {
-    match dialect {
-        "postgresql" => "PostgreSQL",
-        "mysql" => "MySQL",
-        "sqlite" => "SQLite",
-        _ => "SQL",
-    }
-}
+/// The SQL types a column is checked against (docs/specs/database-editor.md): one list for every
+/// page, PostgreSQL's, MySQL's and SQLite's together, as the front's SQL_TYPES
+/// (apps/web/src/diagrams/columns.ts); an enum's name counts as a type too.
+pub const SQL_TYPES: [&str; 43] = [
+    "smallint",
+    "integer",
+    "int",
+    "bigint",
+    "tinyint",
+    "mediumint",
+    "serial",
+    "bigserial",
+    "decimal",
+    "numeric",
+    "real",
+    "float",
+    "double",
+    "money",
+    "boolean",
+    "bool",
+    "bit",
+    "char",
+    "varchar",
+    "text",
+    "tinytext",
+    "mediumtext",
+    "longtext",
+    "date",
+    "time",
+    "timetz",
+    "timestamp",
+    "timestamptz",
+    "datetime",
+    "year",
+    "interval",
+    "uuid",
+    "json",
+    "jsonb",
+    "xml",
+    "blob",
+    "longblob",
+    "bytea",
+    "binary",
+    "varbinary",
+    "enum",
+    "inet",
+    "cidr",
+];
 
 #[cfg(test)]
 mod tests {

@@ -2,9 +2,9 @@
 // its parameters (a length for varchar and char, a precision and scale for numeric and decimal)
 // and whether it is an array, read from the text written in the definition and written back;
 // which types are integers (auto-increment is theirs alone); and the type combobox's options,
-// the dialect's types and the page's enums filtered by what is typed. Pure, so it is tested
+// the SQL types and the page's enums filtered by what is typed. Pure, so it is tested
 // without a DOM.
-import { DIALECT_TYPES } from '../../diagrams/columns.js';
+import { SQL_TYPES } from '../../diagrams/columns.js';
 
 /**
  * ColumnType
@@ -38,9 +38,6 @@ const INTEGER_TYPES: ReadonlySet<string> = new Set([
   'serial',
   'bigserial',
 ]);
-
-/** The dialects whose columns may be arrays. */
-const ARRAY_DIALECTS: ReadonlySet<string> = new Set(['postgresql']);
 
 /**
  * parseType
@@ -96,16 +93,6 @@ export function isIntegerType(type: string): boolean {
   return !array && INTEGER_TYPES.has(base.toLowerCase());
 }
 
-/**
- * hasArrays
- *
- * Args:    dialect: the page's dialect id
- * Returns: whether its columns may be arrays (PostgreSQL's)
- */
-export function hasArrays(dialect: string): boolean {
-  return ARRAY_DIALECTS.has(dialect);
-}
-
 /** A type the combobox offers: its name, and the enum's key when it is one of the page's enums. */
 export interface TypeOption {
   name: string;
@@ -115,17 +102,16 @@ export interface TypeOption {
 /**
  * typeOptions
  *
- * Args:    dialect: the page's; enums: the page's (key, name); typed: the text in the field
- * Returns: the dialect's types then the enums: the one named exactly by what is typed, those
+ * Args:    enums: the page's (key, name); typed: the text in the field
+ * Returns: the SQL types then the enums: the one named exactly by what is typed, those
  *          starting with it, then those containing it; every one when nothing is typed
  */
 export function typeOptions(
-  dialect: string,
   enums: readonly { key: string; name: string }[],
   typed: string,
 ): TypeOption[] {
   const all: TypeOption[] = [
-    ...(DIALECT_TYPES[dialect] ?? DIALECT_TYPES['generic'] ?? []).map((name) => ({ name })),
+    ...SQL_TYPES.map((name) => ({ name })),
     ...enums.map(({ key, name }) => ({ name, enumKey: key })),
   ];
   const query = parseType(typed).base.toLowerCase();

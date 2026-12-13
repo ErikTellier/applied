@@ -154,7 +154,6 @@ pub const TOOLS: [Tool; 15] = [
                     "title": { "type": "string", "maxLength": 100 },
                     "kind": { "type": "string", "enum": ["note", "whiteboard", "diagram"], "default": "note" },
                     "type": { "type": "string", "enum": ["database"], "description": "A diagram page's type." },
-                    "dialect": { "type": "string", "enum": ["generic", "postgresql", "mysql", "sqlite"], "description": "A database's dialect (generic by default)." },
                     "section": { "type": "integer", "description": "The section's id." },
                     "parent": { "type": "integer", "description": "The page it goes under, as a subpage." },
                 },
@@ -296,14 +295,14 @@ pub const TOOLS: [Tool; 15] = [
     Tool {
         name: "edit_database",
         title: "Edit a database",
-        description: "Changes to a Database page, in one step, tables and columns named rather than placed: applied sizes and places them. A table is one object with its columns; a column is an object { name, type, pk, not_null, unique, increment, default, check, note }, as { \"name\": \"email\", \"type\": \"text\", \"unique\": true, \"not_null\": true }: a column may be null unless it says not_null or is a key (pk), so set not_null wherever the column needs a value. A table given no columns starts with an id key of the dialect's usual type. A table may take an icon of the icon library (table by default): user, shopping-cart, box, tag, map-pin, shield, link, credit-card, chart-column, list. relate joins two columns, \"table.column\" each, from the foreign key (many to one by default) to the key it refers to; a foreign key with no type takes its key's. Many to many is allowed but warned: a join table is usual. Example: [{\"op\": \"add_table\", \"name\": \"users\", \"icon\": \"user\"}, {\"op\": \"add_table\", \"name\": \"orders\", \"columns\": [{\"name\": \"id\", \"type\": \"uuid\", \"pk\": true}, {\"name\": \"user_id\", \"not_null\": true}, {\"name\": \"total\", \"type\": \"numeric(10,2)\", \"check\": \"total >= 0\"}]}, {\"op\": \"relate\", \"from\": \"orders.user_id\", \"to\": \"users.id\", \"on_delete\": \"cascade\"}]. read_whiteboard gives the page's tables, enums, groups and relations as objects. The answer gives the ids by name, the columns' ids by \"table.column\", and the page's problems once saved; a problem never refuses an edit.",
+        description: "Changes to a Database page, in one step, tables and columns named rather than placed: applied sizes and places them. A table is one object with its columns; a column is an object { name, type, pk, not_null, unique, increment, default, check, note }, as { \"name\": \"email\", \"type\": \"text\", \"unique\": true, \"not_null\": true }: a column may be null unless it says not_null or is a key (pk), so set not_null wherever the column needs a value. A table given no columns starts with an id key, an integer with identity. A table may take an icon of the icon library (table by default): user, shopping-cart, box, tag, map-pin, shield, link, credit-card, chart-column, list. relate joins two columns, \"table.column\" each, from the foreign key (many to one by default) to the key it refers to; a foreign key with no type takes its key's. Many to many is allowed but warned: a join table is usual. Example: [{\"op\": \"add_table\", \"name\": \"users\", \"icon\": \"user\"}, {\"op\": \"add_table\", \"name\": \"orders\", \"columns\": [{\"name\": \"id\", \"type\": \"uuid\", \"pk\": true}, {\"name\": \"user_id\", \"not_null\": true}, {\"name\": \"total\", \"type\": \"numeric(10,2)\", \"check\": \"total >= 0\"}]}, {\"op\": \"relate\", \"from\": \"orders.user_id\", \"to\": \"users.id\", \"on_delete\": \"cascade\"}]. read_whiteboard gives the page's tables, enums, groups and relations as objects. The answer gives the ids by name, the columns' ids by \"table.column\", and the page's problems once saved; a problem never refuses an edit.",
         writes: true,
         schema: || {
             let column = json!({
                 "type": "object",
                 "properties": {
                     "name": { "type": "string" },
-                    "type": { "type": "string", "description": "A type of the page's dialect with its parameters (varchar(80), numeric(10,2)), an array (text[]), or an enum's name." },
+                    "type": { "type": "string", "description": "An SQL type (PostgreSQL's, MySQL's or SQLite's) with its parameters (varchar(80), numeric(10,2)), an array (text[]), or an enum's name." },
                     "pk": { "type": "boolean", "description": "Part of the primary key (always not null)." },
                     "not_null": { "type": "boolean" },
                     "unique": { "type": "boolean" },

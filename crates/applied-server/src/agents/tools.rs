@@ -145,10 +145,7 @@ pub fn create_page_tool(connection: &Connection, args: &Value) -> ToolResult {
         return refuse("type: given for a diagram page (\"database\"), and only for one");
     }
 
-    let settings = match text_arg(args, "dialect")? {
-        Some(dialect) => json!({ "dialect": dialect }),
-        None => Value::Null,
-    };
+    let settings = Value::Null;
 
     let parent = integer_arg(args, "parent")?.unwrap_or(0);
     let section = match integer_arg(args, "section")? {

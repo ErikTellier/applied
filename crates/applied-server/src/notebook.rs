@@ -76,18 +76,14 @@ pub const PAGE_KINDS: [&str; 3] = ["whiteboard", "note", "diagram"];
 /// is, and the front opens it read-only.
 pub const DIAGRAM_TYPES: [&str; 1] = ["database"];
 
-/// The SQL dialects a Database page's types are offered and checked in, the first by default.
-pub const DATABASE_DIALECTS: [&str; 4] = ["generic", "postgresql", "mysql", "sqlite"];
-
-// The settings a page of a type has when it is made
-fn default_settings(diagram: &str) -> Value {
-    match diagram {
-        "database" => json!({ "dialect": DATABASE_DIALECTS[0] }),
-        _ => json!({}),
-    }
+// The settings a page of a type has when it is made: none yet for any type
+fn default_settings(_diagram: &str) -> Value {
+    json!({})
 }
 
-// A type's settings as a body gives them, checked against the type: Database's dialect only
+// A type's settings as a body gives them, checked against the type. None is offered yet; a
+// Database page's old dialect is dropped, so a page deleted before it went comes back (the
+// dialects were dropped, docs/specs/database-editor.md)
 fn settings_rule(diagram: &str, settings: &Value) -> Result<Value, Refused> {
     let refuse = |message: &str| {
         Err(Refused {
@@ -98,20 +94,11 @@ fn settings_rule(diagram: &str, settings: &Value) -> Result<Value, Refused> {
     let Some(fields) = settings.as_object() else {
         return refuse("settings: not an object");
     };
-    let mut kept = default_settings(diagram);
+    let kept = default_settings(diagram);
 
-    for (name, value) in fields {
+    for name in fields.keys() {
         match (diagram, name.as_str()) {
-            ("database", "dialect") => {
-                if !value
-                    .as_str()
-                    .is_some_and(|dialect| DATABASE_DIALECTS.contains(&dialect))
-                {
-                    return refuse("settings.dialect: not generic, postgresql, mysql nor sqlite");
-                }
-
-                kept["dialect"] = value.clone();
-            }
+            ("database", "dialect") => {}
             _ => return refuse("settings: not a setting of this page's type"),
         }
     }
@@ -867,7 +854,7 @@ pub fn update_page(connection: &Connection, id: i64, body: &Value) -> Outcome {
     }
 
     // A diagram page's options, checked against its type; they change the description, as every
-    // page open on it reads them (the dialect sets the types it offers and checks)
+    // page open on it reads them (a type's options)
     if let Some(settings) = body.get("settings") {
         let Some(diagram) = &page.diagram else {
             return refused(400, "settings: only a diagram page has them");

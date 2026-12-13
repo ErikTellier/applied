@@ -338,27 +338,12 @@ pub fn write_relation(relation: &RelationDef) -> String {
     .to_string()
 }
 
-/// id_type
-///
-/// Args:    dialect: the page's dialect id (generic, postgresql, mysql, sqlite)
-/// Returns: the type and increment a new table's `id` gets: uuid in PostgreSQL, an integer with
-///          identity in MySQL and the generic dialect, an integer in SQLite (its rowid)
-pub fn id_type(dialect: &str) -> (&'static str, Option<&'static str>) {
-    match dialect {
-        "postgresql" => ("uuid", None),
-        "sqlite" => ("integer", None),
-        _ => ("integer", Some("identity")),
-    }
-}
-
 /// new_table_def
 ///
-/// Args:    name: the table's name; dialect: the page's
-/// Returns: a table with its `id` primary key of the dialect's usual type (the spec's open
+/// Args:    name: the table's name
+/// Returns: a table with its `id` primary key, an integer with identity (the spec's open
 ///          question 2), as the front's newTableDef
-pub fn new_table_def(name: &str, dialect: &str) -> TableDef {
-    let (kind, increment) = id_type(dialect);
-
+pub fn new_table_def(name: &str) -> TableDef {
     TableDef {
         name: name.to_owned(),
         icon: None,
@@ -367,8 +352,8 @@ pub fn new_table_def(name: &str, dialect: &str) -> TableDef {
         columns: vec![ColumnDef {
             pk: true,
             not_null: true,
-            increment: increment.map(str::to_owned),
-            ..ColumnDef::blank(1, "id", kind)
+            increment: Some("identity".to_owned()),
+            ..ColumnDef::blank(1, "id", "integer")
         }],
     }
 }
@@ -454,23 +439,12 @@ mod tests {
     }
 
     #[test]
-    fn a_new_table_has_the_dialects_id() {
-        let pg = new_table_def("users", "postgresql");
-        assert_eq!(pg.next, 2);
-        assert_eq!(pg.columns[0].kind, "uuid");
-        assert!(pg.columns[0].pk && pg.columns[0].not_null);
-        assert_eq!(pg.columns[0].increment, None);
-
-        let mysql = new_table_def("users", "mysql");
-        assert_eq!(mysql.columns[0].kind, "integer");
-        assert_eq!(mysql.columns[0].increment.as_deref(), Some("identity"));
-        assert_eq!(
-            new_table_def("users", "generic").columns[0]
-                .increment
-                .as_deref(),
-            Some("identity")
-        );
-        assert_eq!(new_table_def("t", "sqlite").columns[0].increment, None);
-        assert!(write_table(&pg).starts_with(r#"{"v":1,"name":"users","icon":null"#));
+    fn a_new_table_has_an_integer_id_with_identity() {
+        let users = new_table_def("users");
+        assert_eq!(users.next, 2);
+        assert_eq!(users.columns[0].kind, "integer");
+        assert!(users.columns[0].pk && users.columns[0].not_null);
+        assert_eq!(users.columns[0].increment.as_deref(), Some("identity"));
+        assert!(write_table(&users).starts_with(r#"{"v":1,"name":"users","icon":null"#));
     }
 }

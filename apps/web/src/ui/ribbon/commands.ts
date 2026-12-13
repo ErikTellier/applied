@@ -78,7 +78,6 @@ import {
   TableGroupIcon,
   ArrangeTablesIcon,
   ProblemsIcon,
-  dialectIcon,
 } from '../icons.js';
 
 /**
@@ -166,7 +165,6 @@ export type RibbonAction =
   | 'db:group'
   | 'db:arrange'
   | 'db:problems'
-  | `dialect:${string}`
   | 'installUpdate'
   // A note's (docs/specs/notes.md): run by its editor
   | 'note:link'
@@ -321,15 +319,6 @@ export const FIXED: readonly RibbonCommand[] = [
   fixed('Clipboard', 'duplicate', 'Duplicate (Ctrl+D)', DuplicateIcon, { needs: 'selection' }),
 ];
 
-// A Database page's dialects, in their order in Home, each with its badge
-// (docs/specs/diagram-pages.md, item 17)
-const DIALECTS = [
-  { id: 'generic', name: 'Generic', badge: 'SQL' },
-  { id: 'postgresql', name: 'PostgreSQL', badge: 'PG' },
-  { id: 'mysql', name: 'MySQL', badge: 'My' },
-  { id: 'sqlite', name: 'SQLite', badge: 'Lite' },
-] as const;
-
 // A Database page's Group: an action on the tables selected, beside its tools in Home
 // (docs/specs/database-editor.md, item 18)
 const TABLE_GROUP: RibbonCommand = {
@@ -428,12 +417,6 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
   action('Home', 'Arrange', 'db:arrange', 'Arrange every table (Shift+A)', ArrangeTablesIcon, {
     pages: DATABASE,
   }),
-  // The page's dialect: the types its columns are offered and checked against, its badge
-  ...DIALECTS.map(({ id, name, badge }) =>
-    action('Home', 'Dialect', `dialect:${id}`, `Dialect: ${name}`, dialectIcon(badge), {
-      pages: DATABASE,
-    }),
-  ),
   ...HOME_COLORS.map(({ index, name }) =>
     action('Home', 'Colour', `color:${String(index)}` as RibbonAction, name, swatch(index), {
       needs: 'selection',

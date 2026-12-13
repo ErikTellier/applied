@@ -469,7 +469,6 @@ export interface DatabaseHost {
   active: () => boolean;
   /** Whether the page shown is a Database page. */
   page: () => boolean;
-  dialect: () => string;
   fieldsOf: (key: string) => BrickFields | undefined;
   arrowOf: (key: string) => PageArrow | undefined;
   /** The page's bricks' keys (its region). */
@@ -1291,7 +1290,7 @@ export class DatabaseInteraction {
           at.y,
           measure,
         )
-      : tableBrick(newTableDef(freeName(names, 'table'), this.host.dialect()), at.x, at.y, measure);
+      : tableBrick(newTableDef(freeName(names, 'table')), at.x, at.y, measure);
     const ref = this.host.nextRef();
 
     if (
@@ -2161,7 +2160,6 @@ export class DatabaseInteraction {
               ]
             : [];
         }),
-      dialect: () => this.host.dialect(),
       setTable: (key, table) => {
         this.setTable(key, table);
       },

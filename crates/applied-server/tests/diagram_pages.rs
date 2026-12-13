@@ -44,7 +44,7 @@ fn a_database_page_keeps_its_type_and_settings() {
         let page = made.json();
         assert_eq!(page["kind"], json!("diagram"));
         assert_eq!(page["diagram"], json!("database"));
-        assert_eq!(page["settings"], json!({ "dialect": "generic" }));
+        assert_eq!(page["settings"], json!({}));
         let id = page["id"].as_i64().expect("an id");
 
         // Refused: a diagram with no type, a type not built, a type on a whiteboard
@@ -52,13 +52,14 @@ fn a_database_page_keeps_its_type_and_settings() {
             json!({ "section": 1, "kind": "diagram" }),
             json!({ "section": 1, "kind": "diagram", "diagram": "flowchart" }),
             json!({ "section": 1, "diagram": "database" }),
-            json!({ "section": 1, "kind": "diagram", "diagram": "database", "settings": { "dialect": "cobol" } }),
+            json!({ "section": 1, "kind": "diagram", "diagram": "database", "settings": { "size": 2 } }),
         ] {
             let refused = send_json(&app, "POST", "/v1/pages", &body).await;
             assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{body}");
         }
 
-        // Its dialect changes; its kind and type never do
+        // An old page's dialect is dropped (the dialects were, docs/specs/database-editor.md);
+        // its kind and type never change
         let set = send_json(
             &app,
             "PATCH",
@@ -66,12 +67,12 @@ fn a_database_page_keeps_its_type_and_settings() {
             &json!({ "settings": { "dialect": "postgresql" } }),
         )
         .await;
-        assert_eq!(set.json()["settings"], json!({ "dialect": "postgresql" }));
+        assert_eq!(set.json()["settings"], json!({}));
 
         for body in [
             json!({ "kind": "whiteboard" }),
             json!({ "diagram": "class" }),
-            json!({ "settings": { "dialect": "cobol" } }),
+            json!({ "settings": { "size": 2 } }),
         ] {
             let refused = send_json(&app, "PATCH", &format!("/v1/pages/{id}"), &body).await;
             assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{body}");
@@ -91,10 +92,7 @@ fn a_database_page_keeps_its_type_and_settings() {
         let deleted = send_json(&app, "DELETE", &format!("/v1/pages/{id}"), &json!({})).await;
         let restored = send_json(&app, "POST", "/v1/pages", &deleted.json()).await;
         assert_eq!(restored.json()["diagram"], json!("database"));
-        assert_eq!(
-            restored.json()["settings"],
-            json!({ "dialect": "postgresql" })
-        );
+        assert_eq!(restored.json()["settings"], json!({}));
     });
 }
 

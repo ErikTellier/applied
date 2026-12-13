@@ -7,8 +7,7 @@
 //   Enter adds the next, Tab makes the next table to the right, a taken name is refused;
 // - a table is dragged whole by any point of it, rows included: one brick moves;
 // - three tables grouped (G): the group around them, its name written; the group dragged takes
-//   its tables; a table dragged out leaves it, the group fitting the others; a dialect chosen in
-//   Home is kept in the page's settings.
+//   its tables; a table dragged out leaves it, the group fitting the others.
 // Each test puts the notebook back as it found it: one section, one page.
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
@@ -22,7 +21,6 @@ interface Listed {
     region: number;
     kind: string;
     diagram?: string | null;
-    settings?: { dialect?: string } | null;
     title: string;
   }[];
 }
@@ -278,7 +276,7 @@ test('drags a table whole by any point of it, a row included', async ({ page }) 
 });
 
 test('groups tables: the group moves them, a table dragged out leaves it', async ({ page }) => {
-  const id = await openDatabase(page);
+  await openDatabase(page);
   const since = await lastId();
   await pressBoardCorner(page);
   const at = await boardPoint(page, -350, -150);
@@ -328,14 +326,4 @@ test('groups tables: the group moves them, a table dragged out leaves it', async
   await expect
     .poll(async () => (await group())?.width)
     .toBe((kept[1]?.x ?? 0) + (kept[1]?.width ?? 0) + 24 - ((kept[0]?.x ?? 0) - 24));
-
-  // The dialect: Generic until another is chosen, kept in the page's settings
-  const dialect = (name: string) => page.getByRole('button', { name: `Dialect: ${name}` });
-  await pressBoardCorner(page);
-  await expect(dialect('Generic')).toHaveAttribute('aria-pressed', 'true');
-  await dialect('PostgreSQL').click();
-  await expect(dialect('PostgreSQL')).toHaveAttribute('aria-pressed', 'true');
-  await expect
-    .poll(async () => (await notebook()).pages.find((entry) => entry.id === id)?.settings?.dialect)
-    .toBe('postgresql');
 });

@@ -2,13 +2,14 @@
 
 ## Status
 
-Approved, 2026-12-13. Built in parallel parts (see Built in parallel). It replaces the Database part of
+Approved, 2026-12-13. Built in parallel parts (see Built in parallel). 2026-12-13: no dialects,
+one list of SQL types for every page (the user's choice). It replaces the Database part of
 `diagram-pages.md` (items 10 to 19) and the data side of `database-tables.md`: a table is no
 longer a frame holding a brick per row, nor a column a line of text.
 
 ## Depends on
 
-- `diagram-pages.md`: a page locked to a type (Database), its dialect, its problems, its ribbon
+- `diagram-pages.md`: a page locked to a type (Database), its problems, its ribbon
   and `edit_database` for agents. Its foundation stays; its Database items are replaced here.
 - `database-tables.md` (built, on `dev`): the look of the blocks (card, header, badges, pills,
   timestamps) and of the relations (pills `1` / `N`, rounded elbows, sides that face, lanes). That
@@ -27,7 +28,7 @@ user handles, never the bricks that draw them.
 - **A table is one object.** It is selected, dragged, copied and deleted whole; nothing pulls it
   apart. Its columns are its data, shown as its rows.
 - **A column is edited through fields**, not typed as a line: its name, its type picked from the
-  dialect's types and the page's enums, its modifiers as switches (primary key, not null, unique,
+  SQL types and the page's enums, its modifiers as switches (primary key, not null, unique,
   auto-increment), its default, check and note.
 - **Making a schema is fast with the keyboard**: T places a table and its name is being written;
   Enter adds a column, its name being written; Tab goes to its type, picked from a list as it is
@@ -64,7 +65,7 @@ uuid` primary key and a new column is being named; `email`, Tab, `te` → `text`
    order. It is drawn as one block (`database-tables.md` items 1–4, 6): its header (icon, name),
    its rows. Its **size follows its content**: its height from its columns, its width from its
    widest row (280 at least); it is never resized by hand.
-2. **A column** has a name (unique in its table), a type (a dialect type with its parameters,
+2. **A column** has a name (unique in its table), a type (an SQL type with its parameters,
    `varchar(80)`, `numeric(10,2)`, an array `text[]`, or an enum of the page), and its modifiers:
    primary key, not null (always on for a key), unique, auto-increment (none, identity or serial;
    integer types only), a default value (none when auto-incremented), a check, a note. A primary
@@ -116,12 +117,12 @@ uuid` primary key and a new column is being named; `email`, Tab, `te` → `text`
       (or on its row in the diagram) **opens it in place** in the list, the others staying folded.
     - **A column open** shows its fields, each saved as it is changed (one undo step per field):
       - **Name**, selected when it opens;
-      - **Type**: a combobox of the dialect's types and the page's enums, filtered as it is
-        typed, ↑ ↓ and Enter to pick; any text is accepted (a type outside the dialect is a
-        warning); under it, the type's **parameters** when it takes some (Length for `varchar` and
+      - **Type**: a combobox of the SQL types (one list: PostgreSQL's, MySQL's and SQLite's
+        together) and the page's enums, filtered as it is typed, ↑ ↓ and Enter to pick; any
+        text is accepted (a type outside the list is a warning); under it, the type's **parameters** when it takes some (Length for `varchar` and
         `char`, Precision and Scale for `numeric` and `decimal`), and the enum's values when it is
         an enum;
-      - **Array** (a switch, for the dialects that have arrays: PostgreSQL);
+      - **Array** (a switch);
       - **Primary key**, **Not null** (on and disabled for a key), **Unique** (switches);
       - **Auto-increment**: None, Identity, Serial (enabled for integer types only, "Integer
         types only" otherwise);
@@ -164,8 +165,7 @@ uuid` primary key and a new column is being named; `email`, Tab, `te` → `text`
 ### The ribbon (icons only, names and keys in tooltips)
 
 18. **Home**: Select (V), Hand (H) · Table (T), Relation (R), Enum (E), Group (G) · Note, Text,
-    Pencil, Icon library, Image · Arrange every table (Shift+A) · the dialect (Generic, PG,
-    MySQL, SQLite) · Problems (its count), at the right.
+    Pencil, Icon library, Image · Arrange every table (Shift+A) · Problems (its count), at the right.
 19. **The selection's tab**, by what is selected:
     - **Table**: Add column (Enter), Name (F2), Colour (the palette), Icon (the database icons:
       table, user, cart, box, tag, pin, shield, link, card, chart, list), Note, Group ▾ (join a
@@ -182,7 +182,7 @@ uuid` primary key and a new column is being named; `email`, Tab, `te` → `text`
 
 20. **The rules** are those of `diagram-pages.md` item 18, now on the objects: two tables or two
     enums with the same name, two columns with the same name, a table with no primary key or no
-    column, a column with no type, a type not of the dialect (an enum counts), an enum with no
+    column, a column with no type, a type not in the SQL types (an enum counts), an enum with no
     value, a relation between columns of different types, a relation to a column that is neither
     key nor unique. A **many-to-many** relation is allowed, with a warning ("<a> and <b> are many to
     many: a join table is usual") and the command Make a join table, which makes the table and its
@@ -253,7 +253,7 @@ layout.rs`), checked by shared fixtures; the editor sets the brick's width and h
 
 ### What changes in what is built
 
-- Kept: the blocks' drawing, the relations' drawing and routing, the dialects and their types,
+- Kept: the blocks' drawing, the relations' drawing and routing, the types,
   the problems' marks and panel, Arrange, the page type, the gallery's page.
 - Removed: the row bricks and their roles, the column line (`columns.ts`'s line syntax, kept only
   as the types' helpers), Enter adding a row brick, Keys first and Fit (a table always fits its
@@ -294,7 +294,7 @@ own branch from it:
 1. A table is selected and dragged whole by any of its points; no part of it can be selected or
    moved apart from it.
 2. Use case 1 is done with the keyboard alone, in under 30 seconds for three columns.
-3. A column's type is picked from the dialect's list and the page's enums; its parameters, its
+3. A column's type is picked from the SQL types and the page's enums; its parameters, its
    modifiers, default, check and note are set from the side panel, each undone by Ctrl+Z.
 4. A relation made by dragging from a row joins the two columns; it stays on them when they are
    renamed or reordered and when the tables move.
@@ -317,8 +317,7 @@ Answered by the user on 2026-12-13:
 
 1. The columns are edited in the board's **side panel**, docked at the right (item 12), not in a
    panel beside the table.
-2. A new table starts with an **`id`** primary key of the dialect's usual type: `uuid` for
-   PostgreSQL, `integer` with identity for MySQL and the generic dialect, `integer` for SQLite.
+2. A new table starts with an **`id`** primary key, `integer` with identity.
 3. **Many to many is allowed, with a warning** (item 20): an existing database, however badly
    built, must be modelled as it is. The same holds for every rule: a problem never refuses an
    edit.

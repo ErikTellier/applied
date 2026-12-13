@@ -370,7 +370,7 @@ describe('a table block', () => {
     ...more,
   });
   const table = (columns: ColumnDef[]): string =>
-    writeTable({ ...newTableDef('orders', 'generic'), columns, next: columns.length + 1 });
+    writeTable({ ...newTableDef('orders'), columns, next: columns.length + 1 });
   const layoutTable = (text: string) =>
     layoutText(text, 1, 280, 200, measure, SHAPE_FRAME, 0, false, BLOCK_TABLE);
 

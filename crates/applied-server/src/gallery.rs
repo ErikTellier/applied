@@ -89,8 +89,8 @@ fn data_model_page(connection: &Connection) -> Result<(), DbError> {
         |row| row.get(0),
     )?;
     connection.execute(
-        "UPDATE page SET kind = 'diagram', diagram = 'database', settings = ?1 WHERE id = ?2",
-        (json!({ "dialect": "postgresql" }).to_string(), page),
+        "UPDATE page SET kind = 'diagram', diagram = 'database', settings = '{}' WHERE id = ?1",
+        [page],
     )?;
     let before: i64 =
         connection.query_row("SELECT coalesce(max(id), 0) FROM agent_step", [], |row| {

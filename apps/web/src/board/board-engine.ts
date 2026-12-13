@@ -179,7 +179,6 @@ import {
   type NotebookOrder,
   type NotebookPage,
   type PageProblem,
-  type PageSettings,
 } from '../api/notebook.js';
 import { MARK_ERROR, MARK_WARNING } from './selection-overlay.js';
 import {
@@ -464,8 +463,6 @@ export interface NotebookActions {
   recolourSection: (id: number, colour: number) => void;
   deleteSection: (id: number) => void;
   renamePage: (id: number, title: string) => Promise<void>;
-  /** A Database page's dialect, kept in its settings (docs/specs/diagram-pages.md, item 17). */
-  setDialect: (id: number, dialect: NonNullable<PageSettings['dialect']>) => void;
   deletePage: (id: number) => void;
   arrange: (order: NotebookOrder) => void;
   foldPage: (id: number, folded: boolean) => void;
@@ -798,7 +795,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   const databaseHost: DatabaseHost = {
     active: () => page.diagram === 'database' && shell.get().tool === 'select',
     page: () => page.diagram === 'database',
-    dialect: () => page.settings?.dialect ?? 'generic',
     fieldsOf: (key) => editor.fieldsOf(key),
     arrowOf: (key) => editor.arrowOf(key),
     bricks: () => {
@@ -1496,17 +1492,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           ),
         );
       }, remove);
-    },
-    setDialect: (id, dialect) => {
-      const now = notebook.pages.find((candidate) => candidate.id === id);
-
-      if (!now || now.settings?.dialect === dialect) {
-        return;
-      }
-
-      const settings = { ...now.settings, dialect };
-      setNotebook(withPage(notebook, { ...now, settings }));
-      sending(() => updatePage(id, { settings }));
     },
     renamePage: async (id, title) => {
       const before = notebook.pages.find((candidate) => candidate.id === id);

@@ -67,13 +67,12 @@ const column = (
 /**
  * fakeDatabase
  *
- * Args:    dialect: the page's (PostgreSQL by default)
  * Returns: a page with `customers` (#1), `orders` (#2), `order_lines` (#3), the enum
  *          `order_status` (#4), the group `Billing` (#5) around orders and order_lines, and the
  *          relations orders.customer_id → customers.id (#6, N:1) and order_lines.order_id →
  *          orders.id (#7, N:1); nothing selected
  */
-export function fakeDatabase(dialect = 'postgresql'): FakeDatabase {
+export function fakeDatabase(): FakeDatabase {
   const objects = new Map<string, FakeObject>([
     [
       '#1',
@@ -232,7 +231,6 @@ export function fakeDatabase(dialect = 'postgresql'): FakeDatabase {
           values: definition?.values.map((value) => value.name) ?? [],
         };
       }),
-    dialect: () => dialect,
     setTable: (key: string, table: TableDef) => {
       set(key, { text: writeTable(table) }, `setTable ${key}`);
     },

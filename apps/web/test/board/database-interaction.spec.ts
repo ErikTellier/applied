@@ -55,7 +55,6 @@ class FakeBoard {
     return {
       active: () => true,
       page: () => true,
-      dialect: () => 'postgresql',
       fieldsOf: (key) => this.bricks.get(key),
       arrowOf: (key) => this.arrows.get(key),
       bricks: () => [...this.bricks.keys()],
@@ -184,16 +183,16 @@ const made = () => {
   const board = new FakeBoard();
   const ui = new DatabaseInteraction(board.host(), board.field(), () => undefined);
   const orders = {
-    ...newTableDef('orders', 'postgresql'),
+    ...newTableDef('orders'),
     next: 4,
     columns: [
-      ...newTableDef('orders', 'postgresql').columns,
-      { ...newTableDef('x', 'postgresql').columns[0], id: 2, name: 'customer_id', pk: false },
-      { ...newTableDef('x', 'postgresql').columns[0], id: 3, name: 'total', pk: false },
+      ...newTableDef('orders').columns,
+      { ...newTableDef('x').columns[0], id: 2, name: 'customer_id', pk: false },
+      { ...newTableDef('x').columns[0], id: 3, name: 'total', pk: false },
     ],
   } as TableDef;
   board.bricks.set('#1', tableBrick(orders, 0, 0, measure));
-  board.bricks.set('#2', tableBrick(newTableDef('customers', 'postgresql'), 600, 0, measure));
+  board.bricks.set('#2', tableBrick(newTableDef('customers'), 600, 0, measure));
   return { board, ui };
 };
 
@@ -221,10 +220,10 @@ describe('the Database interaction', () => {
     expect(brick?.role).toBe(ROLE_TABLE);
     expect([brick?.x, brick?.y]).toEqual([100, 50]);
     expect(readTable(brick?.text ?? '')?.columns.map((c) => [c.name, c.type, c.pk])).toEqual([
-      ['id', 'uuid', true],
+      ['id', 'integer', true],
     ]);
     expect([brick?.width, brick?.height]).toEqual(
-      Object.values(tableSize(newTableDef('table_1', 'postgresql'), measure)),
+      Object.values(tableSize(newTableDef('table_1'), measure)),
     );
     expect(board.named[0]?.text).toBe('table_1');
     expect(ui.selection()).toEqual({ kind: 'tables', keys: [ref] });

@@ -271,7 +271,7 @@ mod tests {
 
     #[test]
     fn a_table_grows_with_its_rows_and_its_widest_row() {
-        let mut table = super::super::model::new_table_def("t", "postgresql");
+        let mut table = super::super::model::new_table_def("t");
         let (width, height) = table_size(&table);
         assert_eq!(width, BLOCK_MIN_WIDTH);
         // Border, header, padding, one row

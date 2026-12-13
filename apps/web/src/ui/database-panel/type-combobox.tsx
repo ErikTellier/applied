@@ -1,7 +1,7 @@
-// The column's Type field (docs/specs/database-editor.md, item 12): a combobox of the dialect's
+// The column's Type field (docs/specs/database-editor.md, item 12): a combobox of the SQL
 // types and the page's enums, filtered as it is typed; ↑ and ↓ move in the list, Enter or a click
 // picks, Escape closes the list (then puts the saved type back). Any text is accepted: a type
-// outside the dialect is a problem, never refused. The type is saved once, when picked or when the
+// outside them is a problem, never refused. The type is saved once, when picked or when the
 // field is left, as one undo step; its parameters stay while its name does, its array always.
 import { useEffect, useId, useRef, useState, type ReactElement } from 'react';
 import { parseType, typeOptions, writeType } from './column-type.js';
@@ -9,21 +9,19 @@ import { parseType, typeOptions, writeType } from './column-type.js';
 /**
  * TypeCombobox
  *
- * Args:    value: the column's type as written; dialect: the page's; enums: the page's (key, name);
+ * Args:    value: the column's type as written; enums: the page's (key, name);
  *          onCommit: the new type text; onEnter: Enter kept it (the next field); select: changes to
  *          focus the field
  * Returns: the labelled combobox and, while open, its list
  */
 export function TypeCombobox({
   value,
-  dialect,
   enums,
   onCommit,
   onEnter,
   select,
 }: {
   value: string;
-  dialect: string;
   enums: readonly { key: string; name: string }[];
   onCommit: (type: string) => void;
   onEnter?: () => void;
@@ -37,7 +35,7 @@ export function TypeCombobox({
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const shown = draft ?? saved.base;
-  const options = open ? typeOptions(dialect, enums, draft ?? '') : [];
+  const options = open ? typeOptions(enums, draft ?? '') : [];
 
   useEffect(() => {
     if (select !== undefined && select > 0) {
@@ -99,7 +97,7 @@ export function TypeCombobox({
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault();
             setOpen(true);
-            const count = typeOptions(dialect, enums, draft ?? '').length;
+            const count = typeOptions(enums, draft ?? '').length;
             const step = event.key === 'ArrowDown' ? 1 : -1;
 
             if (count > 0) {

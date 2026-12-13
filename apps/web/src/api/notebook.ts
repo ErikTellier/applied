@@ -26,10 +26,11 @@ export interface PageView {
  */
 export type PageKind = 'whiteboard' | 'note' | 'diagram';
 
-/** A diagram page's options, its type's (Database: its dialect). */
-export interface PageSettings {
-  dialect?: 'generic' | 'postgresql' | 'mysql' | 'sqlite';
-}
+/**
+ * A diagram page's options, its type's. No type has any yet: a Database page's dialect was dropped
+ * (docs/specs/database-editor.md), one list of SQL types serving every page.
+ */
+export type PageSettings = Record<string, unknown>;
 
 /**
  * NotebookPage

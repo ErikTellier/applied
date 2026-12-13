@@ -75,7 +75,7 @@ pub fn problems_of_page(
     connection: &Connection,
     page: i64,
 ) -> Result<Option<Vec<Problem>>, crate::db::DbError> {
-    let Some((diagram, settings, region)) = crate::notebook::diagram_of(connection, page)? else {
+    let Some((diagram, _, region)) = crate::notebook::diagram_of(connection, page)? else {
         return Ok(None);
     };
     let Some(diagram) = diagram else {
@@ -83,13 +83,7 @@ pub fn problems_of_page(
     };
     let (bricks, arrows) = page_contents(connection, region)?;
     let mut problems = match diagram.as_str() {
-        "database" => {
-            let dialect = settings
-                .get("dialect")
-                .and_then(Value::as_str)
-                .unwrap_or("generic");
-            database::problems(&bricks, &arrows, dialect)
-        }
+        "database" => database::problems(&bricks, &arrows),
         _ => Vec::new(),
     };
     problems.sort_by_key(|problem| problem.severity == Severity::Warning);

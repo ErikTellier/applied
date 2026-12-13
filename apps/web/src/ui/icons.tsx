@@ -927,23 +927,3 @@ export const ProblemsIcon = (): ReactElement => (
     <path d="M10 8v4M10 14.2v.3" />
   </Icon>
 );
-
-/**
- * dialectIcon
- *
- * Args:    badge: a Database page's dialect's short name (PG, My, Lite, SQL)
- * Returns: its icon: a database's cylinder with the badge under it (docs/specs/diagram-pages.md,
- *          item 17), the badge being the one word the ribbon shows, as the dialect is a name
- */
-export function dialectIcon(badge: string): () => ReactElement {
-  const DialectIcon = (): ReactElement => (
-    <span className="ribbon-dialect">
-      <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true">
-        <ellipse cx="10" cy="5" rx="6" ry="2.5" fill="none" stroke="currentColor" />
-        <path d="M4 5v8c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5V5" fill="none" stroke="currentColor" />
-      </svg>
-      <span className="ribbon-dialect-badge">{badge}</span>
-    </span>
-  );
-  return DialectIcon;
-}

@@ -27,6 +27,7 @@ import {
   VALUE_HEIGHT,
   type BlockTextMeasure,
 } from '../diagrams/database-layout.js';
+import { SQL_TYPES } from '../diagrams/columns.js';
 import { readEnum, readTable, type ColumnDef } from '../diagrams/database-model.js';
 
 /** The roles of a Database page's bricks (diagrams/database.ts), repeated here for the engine. */
@@ -168,7 +169,7 @@ export interface Pill {
  * Usage:  a row laid out, every place from the row's left edge in board units: the badge its
  *         column asks for (a foreign key is set by the relations, not by the definition), the
  *         name and the type as shown (cut with "…" when the row is narrow) with their places and
- *         widths, the flags' pills, whether the type names an enum (not a type of any dialect)
+ *         widths, the flags' pills, whether the type names an enum (not an SQL type)
  *         and whether the column is a timestamp.
  */
 export interface ColumnParts {
@@ -228,53 +229,8 @@ export interface BlockLayout {
   stamps: number;
 }
 
-// The types of every dialect, lower case: a type not among them names an enum
-const KNOWN_TYPES = new Set([
-  'int',
-  'integer',
-  'bigint',
-  'smallint',
-  'tinyint',
-  'mediumint',
-  'decimal',
-  'numeric',
-  'float',
-  'double',
-  'real',
-  'money',
-  'bool',
-  'boolean',
-  'bit',
-  'char',
-  'varchar',
-  'text',
-  'tinytext',
-  'mediumtext',
-  'longtext',
-  'date',
-  'time',
-  'timetz',
-  'timestamp',
-  'timestamptz',
-  'datetime',
-  'interval',
-  'year',
-  'uuid',
-  'json',
-  'jsonb',
-  'blob',
-  'longblob',
-  'binary',
-  'varbinary',
-  'bytea',
-  'serial',
-  'bigserial',
-  'inet',
-  'cidr',
-  'xml',
-  'enum',
-  'string',
-]);
+// The SQL types, lower case: a type not among them names an enum
+const KNOWN_TYPES: ReadonlySet<string> = new Set(SQL_TYPES);
 
 // An icon's name as the icon library writes them (docs/specs/icon-library.md)
 const ICON_NAME = /^[a-z0-9-]{1,64}$/;
@@ -294,7 +250,7 @@ export function isTimestamp(name: string): boolean {
  * isEnumType
  *
  * Args:    type: a column's type as written
- * Returns: whether it names an enum: a type of no dialect, its size and an array's brackets
+ * Returns: whether it names an enum: not an SQL type, its size and an array's brackets
  *          aside. The texts are laid out per brick, without the page, so the page's enums are
  *          known by this rather than by name: a type that is neither is a problem of its own.
  */

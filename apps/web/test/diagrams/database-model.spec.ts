@@ -5,7 +5,6 @@ import { describe, expect, it } from 'vitest';
 import {
   addColumn,
   blankColumn,
-  idType,
   moveColumnTo,
   moveColumns,
   newTableDef,
@@ -69,14 +68,19 @@ describe('the definitions', () => {
 });
 
 describe('the edits on a table', () => {
-  const table = newTableDef('orders', 'postgresql');
+  const table = newTableDef('orders');
 
-  it('starts a table with its id key of the dialect', () => {
+  it('starts a table with its id key, an integer with identity', () => {
     expect(table.columns).toEqual([
-      expect.objectContaining({ id: 1, name: 'id', type: 'uuid', pk: true, notNull: true }),
+      expect.objectContaining({
+        id: 1,
+        name: 'id',
+        type: 'integer',
+        pk: true,
+        notNull: true,
+        increment: 'identity',
+      }),
     ]);
-    expect(idType('mysql')).toEqual({ type: 'integer', increment: 'identity' });
-    expect(idType('sqlite')).toEqual({ type: 'integer', increment: null });
   });
 
   it('adds columns with new ids, at the end or after one', () => {
@@ -123,7 +127,7 @@ describe('the blocks sizes', () => {
   const measure = (text: string): number => text.length * 7;
 
   it('sizes a table from its rows: 280 at least, on the grid of 8', () => {
-    const table = newTableDef('orders', 'postgresql');
+    const table = newTableDef('orders');
     expect(tableSize(table, measure)).toEqual({ width: 280, height: 2 + 44 + 20 + 34 });
 
     const wide = addColumn(table, undefined, 'a_very_long_column_name_indeed', 'timestamptz').table;

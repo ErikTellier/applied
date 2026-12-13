@@ -50,7 +50,7 @@ describe('the ribbon commands', () => {
     expect(TOOLS.every((command) => command.tab === 'Home')).toBe(true);
   });
 
-  it("gives a Database page's Home its tools, Arrange, the dialects and Problems last", () => {
+  it("gives a Database page's Home its tools, Arrange and Problems last", () => {
     // docs/specs/database-editor.md, item 18
     const home = commandsOf('Home', 'database').flat();
     const labels = home.map((command) => command.label);
@@ -64,6 +64,7 @@ describe('the ribbon commands', () => {
       'Group (G)',
     ]);
     expect(labels).toContain('Arrange every table (Shift+A)');
+    expect(labels.some((label) => label.startsWith('Dialect'))).toBe(false);
     expect(labels).not.toContain('Eraser');
     expect(home.at(-1)?.action).toBe('db:problems');
   });

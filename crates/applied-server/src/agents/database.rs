@@ -87,18 +87,6 @@ pub fn check_page(connection: &Connection, args: &Value) -> ToolResult {
     Ok(json!({ "page": id, "problems": problems.iter().map(Problem::json).collect::<Vec<_>>() }))
 }
 
-// The page's dialect, from its settings (generic when none)
-fn dialect_of(connection: &Connection, page: i64) -> Result<String, ToolError> {
-    let settings = crate::notebook::diagram_of(connection, page)?.map(|(_, settings, _)| settings);
-
-    Ok(settings
-        .as_ref()
-        .and_then(|settings| settings.get("dialect"))
-        .and_then(Value::as_str)
-        .unwrap_or("generic")
-        .to_owned())
-}
-
 // The fields a table's or an enum's brick starts from: a plain brick (not a frame: it holds
 // nothing, its rows are its definition's), its colour the object's
 fn block(
@@ -301,7 +289,6 @@ struct NewGroup {
 pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
     let page = database_of(connection, required_integer(args, "page")?)?;
     let region = Region::of(page.region);
-    let dialect = dialect_of(connection, page.id)?;
     let Some(operations) = args.get("operations").and_then(Value::as_array) else {
         return refuse("operations: not a list");
     };
@@ -318,7 +305,6 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
         let at = |error: ToolError| ToolError(format!("operations[{index}]: {}", error.0));
         apply(
             operation,
-            &dialect,
             &region,
             &mut placer,
             &mut objects,
@@ -352,7 +338,6 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
 // One operation, applied to the call's objects
 fn apply(
     operation: &Value,
-    dialect: &str,
     region: &Region,
     placer: &mut Placer,
     objects: &mut Vec<Object>,
@@ -394,7 +379,7 @@ fn apply(
                 })
             } else {
                 let mut table = match operation.get("columns") {
-                    None | Some(Value::Null) => new_table_def(&name, dialect),
+                    None | Some(Value::Null) => new_table_def(&name),
                     Some(list) => TableDef {
                         name,
                         icon: None,
