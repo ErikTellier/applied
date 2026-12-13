@@ -13,6 +13,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
 import { applyChanges, pressBoardCorner, query, savedChanges } from '../support/board-view.js';
+import { expectDatabaseShown } from '../support/database-page.js';
 import { emptyRegions } from '../support/pages.js';
 
 test.setTimeout(60_000);
@@ -48,7 +49,7 @@ async function openDatabase(page: Page): Promise<void> {
   });
   const { id } = (await response.json()) as { id: number };
   await page.goto(`/?page=${String(id)}&stats`);
-  await expect(page.getByRole('button', { name: 'View (W)' })).toBeVisible();
+  await expectDatabaseShown(page);
 }
 
 interface Saved {
@@ -246,13 +247,13 @@ test('makes a view that reads a table, its columns following it', async ({ page 
     .poll(async () => (await view())?.columns.find((column) => column.name === 'column_1')?.type)
     .toBe('numeric(12,2)');
 
-  // Materialized from the ribbon's View tab, then undone
+  // Materialized from the side panel's switch, then undone
   await pressBoardCorner(page);
   const viewBrick = (await saved(ROLE_VIEW, since))[0];
   expect(viewBrick).toBeDefined();
   await page.keyboard.press('Escape');
   await page.mouse.click(at.x + 20, at.y + 10);
-  await page.getByRole('button', { name: 'Materialized' }).first().click();
+  await panel(page).getByRole('button', { name: 'Materialized' }).first().click();
   await expect.poll(async () => (await view())?.materialized).toBe(true);
   await pressBoardCorner(page);
   await page.keyboard.press('Control+z');

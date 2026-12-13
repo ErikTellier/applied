@@ -1,7 +1,7 @@
 // One database model on several pages as a person meets it (docs/specs/database-model-pages.md,
 // use cases 1, 3, 4, 5, 6 and 7), with the real mouse and keyboard on a model an agent made:
-// - New view in the page list: a view under its main page, marked, the picker open; two tables
-//   ticked and added, their relation drawn; one undo takes them off;
+// - New view in the tree's menu of the page: a view under its main page, marked, the picker open;
+//   two tables ticked and added, their relation drawn; one undo takes them off;
 // - an edit on a view is on the main page; a hint points at a table elsewhere and adds it;
 // - Delete on a view removes from the page only; Shift+Delete asks, then deletes from every
 //   page; undo gives the copies back everywhere;
@@ -11,6 +11,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
 import { boardFrame, query } from '../support/board-view.js';
+import { expectDatabaseShown } from '../support/database-page.js';
 import { emptyRegions } from '../support/pages.js';
 import { readStats } from '../support/stats.js';
 
@@ -199,7 +200,7 @@ async function tableOn(page: number, name: string): Promise<Saved> {
 // A page opened, its board drawn
 async function open(page: Page, id: number): Promise<void> {
   await page.goto(`/?page=${String(id)}&stats`);
-  await expect(page.getByRole('button', { name: 'Table (T)' })).toBeVisible();
+  await expectDatabaseShown(page);
   // The view settled on the page's contents, its bricks drawn
   let last = '';
   await expect
@@ -228,8 +229,12 @@ async function clickTable(page: Page, table: Saved): Promise<void> {
   await page.mouse.click(x, y);
 }
 
-// The page list's menu of a page opened
+// The tree's menu of a page opened: its row hovered shows its "⋯"
 async function pageMenu(page: Page, title: string): Promise<void> {
+  await page
+    .getByRole('navigation', { name: 'Notebook' })
+    .getByRole('button', { name: title, exact: true })
+    .hover();
   await page.getByRole('button', { name: `More for page ${title}` }).click();
 }
 

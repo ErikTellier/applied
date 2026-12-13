@@ -2,13 +2,15 @@
 // 1 to 6), with the real keyboard on a schema an agent drew:
 // - Alt+2 shows every table at Keys in one undo, its key and the column a relation joins kept;
 //   Alt+3 leaves the names only, the relation's ends on the headers; Ctrl+Z puts them back;
-// - Ctrl+F finds a column by its name (never by a JSON key), and the pick opens it in the panel;
+// - Ctrl+F (the palette) finds a column by its name (never by a JSON key), and the pick opens it
+//   in the panel;
 // - F focuses on the table's neighbours, F again goes one relation further, Escape ends it;
 // - two tables selected, F shows the path between them in the panel.
 // Each test puts the notebook back as it found it: one section, one page.
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
 import { boardFrame, pressBoardCorner, query } from '../support/board-view.js';
+import { expectDatabaseShown } from '../support/database-page.js';
 import { emptyRegions } from '../support/pages.js';
 
 test.setTimeout(60_000);
@@ -84,7 +86,7 @@ async function openSchema(page: Page, operations: unknown[]): Promise<void> {
   await call('edit_database', { page: made.page, operations });
   await agents('off');
   await page.goto(`/?page=${String(made.page)}`);
-  await expect(page.getByRole('button', { name: 'Table (T)' })).toBeVisible();
+  await expectDatabaseShown(page);
   await pressBoardCorner(page);
 }
 
@@ -179,9 +181,10 @@ test('compacts the page in one undo, finds a column by name and focuses on it', 
   await page.keyboard.press('Control+z');
   await expect.poll(async () => (await table('orders')).height).toBe(full.height);
 
-  // Ctrl+F: "customer_id" finds the column, by name, its type in grey; a JSON key finds nothing
+  // Ctrl+F, Ctrl+K's palette: "customer_id" finds the column, by name, its type in grey; a JSON
+  // key finds nothing
   await page.keyboard.press('Control+f');
-  const search = page.getByRole('combobox', { name: 'Search' });
+  const search = page.getByRole('combobox', { name: 'Search pages, texts and commands' });
   await search.fill('"type"');
   await expect(page.getByText('Nothing found')).toBeVisible();
   await search.fill('customer_id');
