@@ -15,6 +15,7 @@ import {
   remove,
   type Hooks,
 } from '../support/test-bricks.js';
+import { inspector } from '../support/inspector.js';
 
 interface Row {
   id: number;
@@ -60,7 +61,9 @@ test('groups two boxes, moves them as one, edits inside, ungroups and pastes a c
     await page.keyboard.down('Shift');
     await page.mouse.click(at(400, 50).x, at(400, 50).y);
     await page.keyboard.up('Shift');
-    await expect(page.getByRole('button', { name: /^Group/u })).toBeVisible();
+    await expect(
+      page.getByRole('toolbar', { name: 'Selection' }).getByRole('button', { name: /^Group/u }),
+    ).toBeVisible();
     await page.keyboard.press('Control+g');
     await savedChanges(page);
     const [a, b, c] = await saved(['A', 'B', 'C']);
@@ -74,10 +77,12 @@ test('groups two boxes, moves them as one, edits inside, ungroups and pastes a c
     expect((await selectedOn(page)).sort()).toEqual(
       [`#${String(ids.get('A'))}`, `#${String(ids.get('B'))}`].sort(),
     );
-    await expect(page.getByRole('tab', { name: 'Group' })).toHaveAttribute('aria-selected', 'true');
-    const ungroup = page.getByRole('group', { name: 'Arrange' }).getByRole('button', {
-      name: /^Ungroup/u,
-    });
+    await expect(inspector(page).locator('.shell-insp-kind')).toHaveText('Group');
+    const ungroup = inspector(page)
+      .getByRole('group', { name: 'Arrange' })
+      .getByRole('button', {
+        name: /^Ungroup/u,
+      });
     await expect(ungroup).toHaveAttribute('title', /2 boxes/u);
 
     // A drag on A moves both, saved; kept after a reload

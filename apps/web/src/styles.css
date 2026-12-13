@@ -1130,13 +1130,14 @@ button.notebook-fold:hover {
 }
 
 .stats-overlay {
-  /* Over the notebook's lists, at the window's bottom left: the board stays uncovered */
+  /* Over the page tree, at the window's bottom left, no wider than the tree (240 px, page-tree.css):
+     the board stays uncovered */
   position: fixed;
   z-index: 3;
   bottom: var(--float-side);
   left: var(--float-side);
   box-sizing: border-box;
-  width: 280px;
+  width: calc(240px - 2 * var(--float-side));
   max-height: calc(100vh - 200px);
   overflow-y: auto;
   padding: 0.5rem 0.75rem;

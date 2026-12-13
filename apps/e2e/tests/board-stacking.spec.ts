@@ -18,6 +18,7 @@ import {
   type Place,
   type Screen,
 } from '../support/test-bricks.js';
+import { inspector } from '../support/inspector.js';
 
 // The three boxes' fills, as indices in BRICK_FILLS: yellow, green and blue
 const FILLS = { A: 4, B: 3, C: 2 } as const;
@@ -70,7 +71,7 @@ test('brings a box forward past the boxes it overlaps, sends it back, and keeps 
     await expect.poll(() => topAt(page, screen, abc)).toBe('A');
 
     // On top: the menu greys what would change nothing; Send to back puts it under both
-    await page.getByRole('button', { name: 'Order', exact: true }).click();
+    await inspector(page).getByRole('button', { name: 'Order', exact: true }).click();
     const menu = page.getByRole('menu', { name: 'Order' });
     await expect(menu.getByRole('menuitem', { name: /Bring forward/u })).toHaveAttribute(
       'aria-disabled',

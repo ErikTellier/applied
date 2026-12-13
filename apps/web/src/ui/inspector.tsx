@@ -356,11 +356,16 @@ function Panel({
   useLayoutEffect(() => {
     const box = anchor?.getBoundingClientRect();
     const width = panel.current?.offsetWidth ?? 0;
+    const height = panel.current?.offsetHeight ?? 0;
 
     if (box) {
+      // Under its button, or over it when the window's bottom would cut it (the panel's Arrange,
+      // at its foot, opens its Order menu upwards)
+      const below = box.bottom + 6;
+      const room = below + height <= window.innerHeight - 8;
       setPlace({
         left: Math.max(8, Math.min(box.left, window.innerWidth - width - 8)),
-        top: box.bottom + 6,
+        top: room ? below : Math.max(8, box.top - 6 - height),
       });
     }
   }, [anchor]);

@@ -1,12 +1,13 @@
-// The Pencil as a person meets it (docs/specs/pencil.md, Validation), with the real mouse and
-// keyboard, on the board of E2E_SQUARES bricks at zoom 100 %:
+// The Pencil as a person meets it (docs/specs/pencil.md, Validation; Draw in the dock of
+// docs/specs/whiteboard-shell.md, item 3), with the real mouse and keyboard, on the board of
+// E2E_SQUARES bricks at zoom 100 %:
 // - P and a drag draw a line, saved as a brick of shape 6 with its points, drawn in its colour
 //   and drawn again after a reload; the Pencil stays on until Escape;
 // - the stroke is met on its line, not elsewhere in its box; the inspector turns it Thick and
 //   Highlighter in its points' header; dragging it moves it; undo takes the move back; its corner
-//   resizes it;
-// - E and a drag delete the strokes it passes over, whole, as one step of undo
-//   (docs/specs/ribbon-unified.md, item 17).
+//   resizes it.
+// The Eraser went with the ribbon (whiteboard-shell.md, item 3), and its test with it: a stroke
+// is deleted as any brick.
 // Each test works left of the board, where it is empty, and deletes what it made.
 import { BRICK_COLORS, COLOR_INK, SHAPE_STROKE } from '@applied/contracts/brick';
 import { expect, test, type Page } from '@playwright/test';
@@ -19,7 +20,7 @@ import {
   type Place,
   type Screen,
 } from '../support/test-bricks.js';
-import { expectTool, section } from '../support/ribbon.js';
+import { expectTool, inspector, section } from '../support/inspector.js';
 
 interface Row {
   id: number;
@@ -74,13 +75,11 @@ test('draws a line with P, saved with its points, drawn again after a reload', a
   try {
     const screen = await viewAt(page, centre.x, centre.y, { texts: false });
     await page.keyboard.press('p');
-    await expectTool(page, 'Pencil (P)');
-    // Its pens at Home's end, no tab of its own (ribbon-unified.md, item 7)
-    await expect(page.getByRole('tab', { name: 'Home' })).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByRole('button', { name: 'Black pen' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    await expectTool(page, 'Draw (P)');
+    // Its pens in the tool's bar above the dock (whiteboard-shell.md, item 4)
+    await expect(
+      page.getByRole('toolbar', { name: 'Pens' }).getByRole('button', { name: 'Black pen' }),
+    ).toHaveAttribute('aria-pressed', 'true');
 
     // A level line, then a bend down
     await drawThrough(page, screen, [
@@ -142,13 +141,10 @@ test('selects a stroke on its line, turns it Thick and Highlighter, moves it, un
     // Its box's empty corner meets nothing; its line selects it
     const emptyPoint = onScreen(screen, corner.x + 280, corner.y + 120);
     await page.mouse.click(emptyPoint.x, emptyPoint.y);
-    await expect(page.getByRole('complementary', { name: 'Inspector' })).toBeHidden();
+    await expect(inspector(page).getByRole('region', { name: 'Page' })).toBeVisible();
     const onLine = onScreen(screen, corner.x + 200, corner.y + 200);
     await page.mouse.click(onLine.x, onLine.y);
-    await expect(page.getByRole('tab', { name: 'Stroke' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    await expect(inspector(page).locator('.shell-insp-kind')).toHaveText('Stroke');
 
     await (await section(page, 'Stroke')).getByRole('button', { name: 'Thick' }).click();
     await (await section(page, 'Stroke kind')).getByRole('button', { name: 'Highlighter' }).click();
@@ -182,47 +178,6 @@ test('selects a stroke on its line, turns it Thick and Highlighter, moves it, un
     const resized = (await strokesAt(corner))[0];
     expect(resized?.width).toBeCloseTo((drawn?.width ?? 0) + 100, -1);
     expect(resized?.header).toBe('01020100');
-  } finally {
-    await remove(
-      page,
-      (await strokesAt(corner)).map((row) => row.id),
-    );
-  }
-});
-
-test('erases with E the strokes a drag passes over, whole, as one step', async ({ page }) => {
-  const corner = await emptyCorner();
-  const centre = { x: corner.x + 300, y: corner.y + 200 };
-
-  try {
-    const screen = await viewAt(page, centre.x, centre.y, { texts: false });
-    await page.keyboard.press('p');
-    // Three level lines, one under the other
-    for (const y of [100, 200, 300]) {
-      await drawThrough(page, screen, [
-        { x: corner.x + 100, y: corner.y + y },
-        { x: corner.x + 400, y: corner.y + y },
-      ]);
-    }
-    await savedChanges(page);
-    expect(await strokesAt(corner)).toHaveLength(3);
-
-    // E, and a drag down across the first two: both deleted, the third left
-    await page.keyboard.press('e');
-    await expectTool(page, 'Eraser (E)');
-    await drawThrough(page, screen, [
-      { x: corner.x + 250, y: corner.y + 60 },
-      { x: corner.x + 250, y: corner.y + 240 },
-    ]);
-    await savedChanges(page);
-    const left = await strokesAt(corner);
-    expect(left).toHaveLength(1);
-    expect(left[0]?.y).toBeGreaterThan(corner.y + 250);
-
-    // One undo gives both back
-    await page.keyboard.press('Control+z');
-    await savedChanges(page);
-    expect(await strokesAt(corner)).toHaveLength(3);
   } finally {
     await remove(
       page,
