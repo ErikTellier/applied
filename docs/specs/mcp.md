@@ -269,6 +269,15 @@ diagram, in a local notebook with no account.
   the nodes itself. `draw_diagram`'s description said so until the layout's own fix
   (`docs/specs/layers-long-edges.md`) gave such an edge a lane between the boxes; the warning is
   gone.
+- **Arrows' paths** (found by a second trial, after the three fixes): asked whether any arrow
+  crossed a box, Claude could only guess from the boxes' places, since `read_whiteboard` gave an
+  arrow's ends and not its line, and it guessed wrong. Each arrow now carries `path`: for a
+  straight arrow or an elbow with stored bends (a Layers lane, a route shaped by hand), the line
+  applied draws, its joins to the ends squared off along their sides as the page routes them, with
+  `crosses`, the bricks read that it passes through (by their boxes, 2 units in; its own two
+  bricks, frames and strokes left out). A computed elbow or a curve is `"auto"`: the page routes it
+  around the bricks in its way and the server does not hold that line. Asked again, Claude checked
+  the two lanes from their points and said what it could not check for the others.
 - **Desktop.** The mode is kept in `%APPDATA%\applied\settings.json` (`agents`), and
   `agents.json` is written while the app is open, in every mode (so the relay says "agents are
   off" rather than "applied is not open", found in the trial), and removed at exit. In development (no desktop

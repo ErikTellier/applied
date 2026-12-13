@@ -723,3 +723,100 @@ fn draws_layers_whose_links_that_skip_layers_run_through_lanes() {
     // The two links from the apps to the database
     assert_eq!(through_lanes, 2);
 }
+
+// read_whiteboard gives the line applied draws for an arrow where the server knows it, and the
+// bricks it crosses: the lanes of a Layers frame cross none, a straight arrow over a box crosses
+// it, and a computed elbow is "auto" (the page routes it around the bricks in its way)
+#[test]
+fn reads_the_paths_of_arrows_and_the_bricks_they_cross() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        set_mode(&app, "write").await;
+        let made = ok(
+            &app,
+            "create_page",
+            json!({ "title": "System", "kind": "whiteboard" }),
+        )
+        .await;
+        let page = made["page"].as_i64().expect("an id");
+        let node = |key: &str, text: &str| json!({ "key": key, "text": text });
+        let edge = |from: &str, to: &str| json!({ "from": from, "to": to });
+        ok(
+            &app,
+            "draw_diagram",
+            json!({
+                "page": page,
+                "layout": "layers",
+                "nodes": [
+                    node("lb", "Load balancer"), node("app1", "App 1"), node("app2", "App 2"),
+                    node("cache", "Cache"), node("db", "Database"), node("queue", "Job queue"),
+                    node("workers", "Workers"),
+                ],
+                "edges": [
+                    edge("lb", "app1"), edge("lb", "app2"), edge("app1", "cache"),
+                    edge("app2", "cache"), edge("app1", "db"), edge("app2", "db"),
+                    edge("app1", "queue"), edge("app2", "queue"), edge("queue", "workers"),
+                    edge("workers", "db"),
+                ],
+            }),
+        )
+        .await;
+        let read = ok(&app, "read_whiteboard", json!({ "page": page })).await;
+        let arrows = read["arrows"].as_array().expect("arrows");
+        let lanes: Vec<&Value> = arrows.iter().filter(|a| a["path"].is_array()).collect();
+
+        // The two links from the apps to the database run through lanes, past every box
+        assert_eq!(lanes.len(), 2, "{read}");
+        for lane in &lanes {
+            assert_eq!(lane["crosses"], json!([]), "{lane}");
+            let path = lane["path"].as_array().expect("points");
+            assert!(path.len() >= 4, "{lane}");
+            for pair in path.windows(2) {
+                let (a, b) = (&pair[0], &pair[1]);
+                assert!(
+                    number(&a[0]) == number(&b[0]) || number(&a[1]) == number(&b[1]),
+                    "a piece along an axis: {lane}"
+                );
+            }
+        }
+        // The others are computed elbows
+        assert!(
+            arrows
+                .iter()
+                .filter(|a| !a["path"].is_array())
+                .all(|a| a["path"] == json!("auto"))
+        );
+
+        // Three boxes in a row: a straight arrow from the first to the third crosses the second
+        let edited = ok(
+            &app,
+            "edit_whiteboard",
+            json!({
+                "page": page,
+                "changes": [
+                    { "op": "add", "key": "a", "text": "A", "x": 0, "y": 2000, "width": 120, "height": 56 },
+                    { "op": "add", "key": "b", "text": "B", "x": 200, "y": 2000, "width": 120, "height": 56 },
+                    { "op": "add", "key": "c", "text": "C", "x": 400, "y": 2000, "width": 120, "height": 56 },
+                    { "op": "add_arrow", "key": "over", "from": "a", "to": "c", "route": "straight" },
+                    { "op": "add_arrow", "key": "next", "from": "a", "to": "b", "route": "straight" },
+                ],
+            }),
+        )
+        .await;
+        let read = ok(&app, "read_whiteboard", json!({ "page": page })).await;
+        let arrow = |id: &Value| {
+            read["arrows"]
+                .as_array()
+                .expect("arrows")
+                .iter()
+                .find(|a| &a["id"] == id)
+                .expect("the arrow")
+                .clone()
+        };
+        let over = arrow(&edited["ids"]["over"]);
+        assert_eq!(over["crosses"], json!([edited["ids"]["b"]]), "{over}");
+        assert_eq!(over["path"], json!([[120, 2028], [400, 2028]]), "{over}");
+        assert_eq!(arrow(&edited["ids"]["next"])["crosses"], json!([]));
+    });
+}

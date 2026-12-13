@@ -8,8 +8,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use applied_contracts::arrow::{
-    ARROW_THIN, ArrowFields, HEAD_ARROW, HEAD_KINDS, HEAD_NONE, ROUTE_ELBOW, SIDE_E, SIDE_N,
-    SIDE_S, SIDE_W,
+    ARROW_THIN, ArrowFields, HEAD_ARROW, HEAD_KINDS, HEAD_NONE, ROUTE_ELBOW, ROUTE_STRAIGHT,
+    SIDE_E, SIDE_N, SIDE_S, SIDE_W,
 };
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, BRICK_COLORS, BRICK_FILLS, MAX_BRICK_SIDE, MAX_TEXT_LENGTH,
@@ -616,6 +616,12 @@ fn on_eight(value: f64) -> f64 {
 /// Args:    brick: a brick's values; side: one of its sides
 /// Returns: the middle of that side, on its outline, as an arrow's end anchored there lies
 pub fn anchor_point(brick: &BrickFields, side: u8) -> (f64, f64) {
+    anchor_at(brick, side, 0.5)
+}
+
+// The point at `at` (0 to 1) along one of a brick's sides, on its outline, where an arrow's end
+// anchored there lies
+fn anchor_at(brick: &BrickFields, side: u8, at: f64) -> (f64, f64) {
     let look = brick.look.unwrap_or(NO_LOOK);
 
     if brick.shape == SHAPE_RECTANGLE && has_outline(look) {
@@ -628,23 +634,17 @@ pub fn anchor_point(brick: &BrickFields, side: u8) -> (f64, f64) {
             },
             look,
             side,
-            0.5,
+            at,
         );
         return (point.x, point.y);
     }
 
-    (
-        match side {
-            SIDE_E => brick.x + brick.width,
-            SIDE_W => brick.x,
-            _ => brick.x + brick.width / 2.0,
-        },
-        match side {
-            SIDE_S => brick.y + brick.height,
-            SIDE_N => brick.y,
-            _ => brick.y + brick.height / 2.0,
-        },
-    )
+    match side {
+        SIDE_N => (brick.x + at * brick.width, brick.y),
+        SIDE_E => (brick.x + brick.width, brick.y + at * brick.height),
+        SIDE_S => (brick.x + at * brick.width, brick.y + brick.height),
+        _ => (brick.x, brick.y + at * brick.height),
+    }
 }
 
 /// facing_sides
@@ -775,12 +775,162 @@ pub fn brick_view(
     Value::Object(value)
 }
 
+// How far inside a brick's box a line must pass to count as crossing it: a line along its edge,
+// or touching its corner, does not
+const CROSS_INSET: f64 = 2.0;
+// Two coordinates this close are the same, for lines squared off
+const ALIGNED: f64 = 1e-6;
+
+// An arrow's line as applied draws it, its points, and the ids of the bricks it crosses
+type Drawn = (Vec<(f64, f64)>, Vec<i64>);
+
+// An arrow's line as applied draws it, start to end, when the server knows it: a straight
+// arrow's, or an elbow's through its stored bends (a Layers lane, a route shaped by hand), each
+// join to an end that is not in line with its bend squared off along the end's side, as the page
+// routes it (docs/specs/arrow-shaping.md). None for a computed elbow or a curve, which the page
+// routes itself around the bricks in its way (docs/specs/routing-around-bricks.md), and for an
+// end on another arrow or on a brick not found.
+fn arrow_line(
+    arrow: &ArrowFields,
+    brick_of: &mut dyn FnMut(i64) -> Option<BrickFields>,
+) -> Option<Vec<(f64, f64)>> {
+    let straight = arrow.route == ROUTE_STRAIGHT;
+
+    if !straight && !(arrow.route == ROUTE_ELBOW && arrow.bends.len() >= 2) {
+        return None;
+    }
+
+    let mut end_of = |end: &applied_contracts::arrow::ArrowEnd| -> Option<(f64, f64)> {
+        if end.arrow.is_some() {
+            return None;
+        }
+
+        match end.brick {
+            Some(id) => brick_of(id as i64).map(|brick| anchor_at(&brick, end.side, end.at)),
+            None => Some((end.x, end.y)),
+        }
+    };
+    let (mut start, mut end) = (end_of(&arrow.start)?, end_of(&arrow.end)?);
+
+    // A carried end's place is its offset from the other end's (docs/specs/free-anchors.md)
+    if arrow.start.carried {
+        start = (end.0 + arrow.start.x, end.1 + arrow.start.y);
+    } else if arrow.end.carried {
+        end = (start.0 + arrow.end.x, start.1 + arrow.end.y);
+    }
+
+    if straight {
+        return Some(vec![start, end]);
+    }
+
+    let apart =
+        |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() > ALIGNED && (a.1 - b.1).abs() > ALIGNED;
+    // An anchored end on its top or bottom leaves and arrives up and down
+    let upright = |end: &applied_contracts::arrow::ArrowEnd| {
+        end.brick.is_some() && (end.side == SIDE_N || end.side == SIDE_S)
+    };
+    let bends: Vec<(f64, f64)> = arrow
+        .bends
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[x, y]| (x, y))
+        .collect();
+    let mut line = vec![start];
+    let mut last = start;
+
+    for (k, &bend) in bends.iter().enumerate() {
+        if apart(last, bend) {
+            line.push(if k == 0 && upright(&arrow.start) {
+                (last.0, bend.1)
+            } else {
+                (bend.0, last.1)
+            });
+        }
+
+        line.push(bend);
+        last = bend;
+    }
+
+    if apart(last, end) {
+        line.push(if upright(&arrow.end) {
+            (end.0, last.1)
+        } else {
+            (last.0, end.1)
+        });
+    }
+
+    line.push(end);
+    Some(line)
+}
+
+// The bricks among `bricks` a line passes through, by their boxes: their ids, but the arrow's own
+// two bricks', frames' (containers behind it) and strokes'
+fn crossed(line: &[(f64, f64)], arrow: &ArrowFields, bricks: &[(i64, BrickFields)]) -> Vec<i64> {
+    let own = [arrow.start.brick, arrow.end.brick];
+
+    bricks
+        .iter()
+        .filter(|(id, brick)| {
+            brick.shape != SHAPE_FRAME
+                && brick.shape != SHAPE_STROKE
+                && !own.contains(&Some(*id as u64))
+                && brick.width > CROSS_INSET * 2.0
+                && brick.height > CROSS_INSET * 2.0
+        })
+        .filter(|(_, brick)| {
+            let inner = (
+                brick.x + CROSS_INSET,
+                brick.y + CROSS_INSET,
+                brick.x + brick.width - CROSS_INSET,
+                brick.y + brick.height - CROSS_INSET,
+            );
+
+            line.windows(2)
+                .any(|pair| segment_enters(pair[0], pair[1], inner))
+        })
+        .map(|(id, _)| *id)
+        .collect()
+}
+
+// Whether the segment from a to b passes through the inside of a box (left, top, right, bottom):
+// its part within the box, clipped by Liang and Barsky's method, has a length
+fn segment_enters(a: (f64, f64), b: (f64, f64), inner: (f64, f64, f64, f64)) -> bool {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let (mut low, mut high) = (0.0_f64, 1.0_f64);
+
+    for (p, q) in [
+        (-dx, a.0 - inner.0),
+        (dx, inner.2 - a.0),
+        (-dy, a.1 - inner.1),
+        (dy, inner.3 - a.1),
+    ] {
+        if p == 0.0 {
+            if q <= 0.0 {
+                return false;
+            }
+        } else {
+            let r = q / p;
+
+            if p < 0.0 {
+                low = low.max(r);
+            } else {
+                high = high.min(r);
+            }
+        }
+    }
+
+    low < high
+}
+
 /// arrow_view
 ///
-/// Args:    id, arrow: an arrow; region: its page's
+/// Args:    id, arrow: an arrow; region: its page's; drawn: the line applied draws for it and the
+///          bricks it passes through, when the server knows them (None otherwise)
 /// Returns: the arrow as agents read it: its ends (a brick and a side, another arrow, or a point
-///          of the page), its label, route, dash and heads
-pub fn arrow_view(id: i64, arrow: &ArrowFields, region: &Region) -> Value {
+///          of the page), its label, route, dash and heads, and its path: the line's points and
+///          the bricks it crosses, or "auto" for a route the page draws around the bricks itself
+pub fn arrow_view(id: i64, arrow: &ArrowFields, region: &Region, drawn: Option<&Drawn>) -> Value {
     let end = |end: &applied_contracts::arrow::ArrowEnd| -> Value {
         if let Some(brick) = end.brick {
             json!({ "brick": brick, "side": SIDE_NAMES[usize::from(end.side).min(3)] })
@@ -803,6 +953,27 @@ pub fn arrow_view(id: i64, arrow: &ArrowFields, region: &Region) -> Value {
         "route".into(),
         json!(ROUTE_NAMES[usize::from(arrow.route).min(2)]),
     );
+
+    match drawn {
+        Some((line, crosses)) => {
+            value.insert(
+                "path".into(),
+                json!(
+                    line.iter()
+                        .map(|&(x, y)| json!([
+                            number(x - region.origin.0),
+                            number(y - region.origin.1)
+                        ]))
+                        .collect::<Vec<_>>()
+                ),
+            );
+            value.insert("crosses".into(), json!(crosses));
+        }
+        None if arrow.start.arrow.is_none() && arrow.end.arrow.is_none() => {
+            value.insert("path".into(), json!("auto"));
+        }
+        None => {}
+    }
 
     if arrow.dashed {
         value.insert("dashed".into(), json!(true));
@@ -1027,6 +1198,23 @@ pub fn read_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
         arrows.extend(free_arrows_in(connection, min, max)?);
     }
 
+    // Each arrow's line, where the server knows it, and the bricks read that it crosses
+    let known: HashMap<i64, &BrickFields> = bricks.iter().map(|(id, brick)| (*id, brick)).collect();
+    let mut brick_of = |id: i64| -> Option<BrickFields> {
+        match known.get(&id) {
+            Some(brick) => Some((*brick).clone()),
+            None => read_brick(connection, id).ok().flatten(),
+        }
+    };
+    let drawn: Vec<Option<Drawn>> = arrows
+        .values()
+        .map(|arrow| {
+            arrow_line(arrow, &mut brick_of).map(|line| {
+                let crosses = crossed(&line, arrow, &bricks);
+                (line, crosses)
+            })
+        })
+        .collect();
     let shown = bricks.len() as i64;
     let mut answer = json!({
         "page": { "id": page.id, "title": page.title },
@@ -1038,7 +1226,8 @@ pub fn read_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
             .collect::<Vec<_>>(),
         "arrows": arrows
             .iter()
-            .map(|(id, arrow)| arrow_view(*id, arrow, &region))
+            .zip(&drawn)
+            .map(|((id, arrow), drawn)| arrow_view(*id, arrow, &region, drawn.as_ref()))
             .collect::<Vec<_>>(),
     });
 
