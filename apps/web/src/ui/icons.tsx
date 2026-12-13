@@ -819,6 +819,51 @@ export const UniqueIcon = (): ReactElement => (
   </Icon>
 );
 
+// A table's indexes and checks (docs/specs/database-indexes.md, item 19): bars narrowing (an
+// index), the same with a dot (unique), a shield with a tick (a check), fx (a generated column),
+// a list ticked (an index's method), an arrow down over bars (descending)
+export const IndexIcon = (): ReactElement => (
+  <Icon>
+    <path d="M4 5.5h12M4 10h8.5M4 14.5h5" />
+  </Icon>
+);
+
+export const UniqueIndexIcon = (): ReactElement => (
+  <Icon>
+    <path d="M4 5.5h7M4 10h5M4 14.5h3" />
+    <circle cx="14.5" cy="11" r="3" />
+    <path d="M14 10l.8-.5v3" />
+  </Icon>
+);
+
+export const TableCheckIcon = (): ReactElement => (
+  <Icon>
+    <path d="M10 3l6 2.5V10c0 3.5-2.6 5.8-6 7-3.4-1.2-6-3.5-6-7V5.5z" />
+    <path d="M7.3 10l2 2 3.5-3.7" />
+  </Icon>
+);
+
+export const GeneratedIcon = (): ReactElement => (
+  <Icon>
+    <path d="M9 4.5c-1.8-.4-3 .4-3.2 2.2L4.8 15.5M3.5 9h5" />
+    <path d="M11 9l5 6M16 9l-5 6" />
+  </Icon>
+);
+
+export const IndexMethodIcon = (): ReactElement => (
+  <Icon>
+    <path d="M8 5.5h8.5M8 10h8.5M8 14.5h8.5" />
+    <path d="M3.5 5.5l1 1 1.8-2" />
+  </Icon>
+);
+
+export const DescendingIcon = (): ReactElement => (
+  <Icon>
+    <path d="M5.5 4v12M3 13.5l2.5 2.5 2.5-2.5" />
+    <path d="M10.5 5.5h6M10.5 10h4.5M10.5 14.5h3" />
+  </Icon>
+);
+
 export const NullableIcon = (): ReactElement => (
   <Icon>
     <circle cx="10" cy="10" r="6.5" />

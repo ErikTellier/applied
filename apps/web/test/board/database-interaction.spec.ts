@@ -22,9 +22,11 @@ import {
   ROLE_TABLE,
   tableBrick,
   towards,
+  type DatabaseDecor,
   type DatabaseHost,
   type NameField,
 } from '../../src/board/database-interaction.js';
+import { checksOf, indexesOf } from '../../src/diagrams/database-indexes.js';
 import {
   newTableDef,
   readRelation,
@@ -32,7 +34,12 @@ import {
   writeRelation,
   type TableDef,
 } from '../../src/diagrams/database-model.js';
-import { rowTop, tableSize } from '../../src/diagrams/database-layout.js';
+import {
+  FOOTER_PADDING_Y,
+  FOOTER_ROW,
+  rowTop,
+  tableSize,
+} from '../../src/diagrams/database-layout.js';
 
 // The estimate the interaction measures with before the font is loaded
 const measure = blockMeasureOf(undefined);
@@ -480,5 +487,70 @@ describe('the Database interaction helpers', () => {
     expect(
       fittedGroups(groups, new Map([['a', a]]), new Map([['a', { ...a, x: 2000 }]])).size,
     ).toBe(0);
+  });
+});
+
+// docs/specs/database-indexes.md, items 12, 16 and 18
+describe('the Database interaction on indexes and checks', () => {
+  // A line's middle of the unfolded footer, on the board
+  const lineY = (table: TableDef, line: number): number =>
+    tableSize(table, measure).height - 1 + FOOTER_PADDING_Y + line * FOOTER_ROW + FOOTER_ROW / 2;
+
+  it('makes an index on the selected columns with I, in the table order, opened', () => {
+    const { board, ui } = made();
+    const opened: unknown[] = [];
+    ui.editing.onFocusPart((part) => opened.push(part));
+    ui.editing.selectColumns('#1', [3, 2]);
+
+    expect(ui.key(key('I', { shift: true }), none)).toBe(true);
+    const [index] = indexesOf(board.table('#1'));
+    expect(index?.parts.map((part) => part.column)).toEqual([2, 3]);
+    expect(index?.unique).toBe(true);
+    expect(ui.selection()).toEqual({ kind: 'index', table: '#1', id: index?.id });
+    expect(opened).toEqual([{ table: '#1', kind: 'index', id: index?.id }]);
+    // The block grew by its folded footer
+    expect(board.brick('#1').height).toBe(tableSize(board.table('#1'), measure).height);
+  });
+
+  it('selects an index by a click on its unfolded line, Escape the table back, Delete it', () => {
+    const { board, ui } = made();
+    const decors: (DatabaseDecor | undefined)[] = [];
+    const watched = new DatabaseInteraction(board.host(), board.field(), (decor) =>
+      decors.push(decor),
+    );
+    ui.editing.selectColumns('#1', [2]);
+    ui.key(key('i'), none);
+    ui.editing.selectPart('#1');
+    watched.notify();
+
+    const table = board.table('#1');
+    const sheet = decors.at(-1)?.sheet;
+    expect(sheet?.lines.map((line) => [line.kind, line.name.slice(0, 15)])).toEqual([
+      ['index', 'orders_customer'],
+    ]);
+
+    expect(watched.press(at(50, lineY(table, 0)))).toBe(true);
+    const id = indexesOf(table)[0]?.id;
+    expect(watched.selection()).toEqual({ kind: 'index', table: '#1', id });
+    expect(decors.at(-1)?.sheet?.selected).toBe(0);
+
+    expect(watched.key(key('Escape'), none)).toBe(true);
+    expect(watched.selection()).toEqual({ kind: 'tables', keys: ['#1'] });
+
+    watched.press(at(50, lineY(table, 0)));
+    expect(watched.key(key('Delete'), none)).toBe(true);
+    expect(indexesOf(board.table('#1'))).toEqual([]);
+    expect(watched.selection()).toEqual({ kind: 'tables', keys: ['#1'] });
+  });
+
+  it('adds a check from the ribbon, and a press elsewhere leaves it', () => {
+    const { board, ui } = made();
+    ui.addTablePart('#1', 'check');
+    const [check] = checksOf(board.table('#1'));
+
+    expect(check?.expr).toBe('');
+    expect(ui.selection()).toEqual({ kind: 'check', table: '#1', id: check?.id });
+    expect(ui.press(at(700, 20))).toBe(false);
+    expect(ui.selection().kind).not.toBe('check');
   });
 });

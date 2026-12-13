@@ -40,6 +40,7 @@ import {
   BLOCK_FONTS,
   BLOCK_HEADER,
   FLAG_PADDING,
+  FOOTER_ROW,
   ROW_PADDING,
   type BlockTextMeasure,
 } from '../diagrams/database-layout.js';
@@ -50,6 +51,7 @@ import {
   BLOCK_GROUP,
   blockLayout,
   FLAG_FONT,
+  footerRowTop,
   GROUP_FONT,
   HEADER_FONT,
   headerTop,
@@ -326,6 +328,21 @@ export function layoutBlock(
           false,
         );
       }
+    }
+
+    // A table's folded footer: its summary in grey (docs/specs/database-indexes.md, item 11)
+    const footer = block.footer;
+
+    if (footer) {
+      part(
+        footer.summary,
+        0,
+        TYPE_FONT,
+        block.rowX + footer.summaryX,
+        footerRowTop(footer, 0) + (FOOTER_ROW - ROW_LINE) / 2,
+        TONE_MUTED,
+        false,
+      );
     }
   }
 

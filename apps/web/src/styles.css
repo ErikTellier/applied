@@ -3623,6 +3623,76 @@ button.notebook-fold:hover {
   border-radius: 3px;
 }
 
+/* An index's parts, a check's or a generation's expression (docs/specs/database-indexes.md) */
+.dbp-parts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dbp-part {
+  display: flex;
+  gap: 6px;
+  align-items: flex-end;
+}
+
+.dbp-part > .dbp-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.dbp-part > .dbp-handle {
+  align-self: center;
+}
+
+.dbp-segments {
+  display: flex;
+  flex: none;
+  gap: 0;
+}
+
+.dbp-segments > .dbp-switch {
+  flex: none;
+}
+
+.dbp-segments > .dbp-switch:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.dbp-segments > .dbp-switch:last-child {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  border-left: none;
+}
+
+.dbp-expression .dbp-input,
+.dbp-part-text {
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+}
+
+.dbp-part-text {
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dbp-auto {
+  color: var(--color-muted);
+}
+
+.dbp-in-indexes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-muted);
+}
+
 .dbp-column-fields {
   display: flex;
   flex-direction: column;

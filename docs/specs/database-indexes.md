@@ -399,3 +399,27 @@ Answered by the user on 2026-12-13:
   giving them back.
 - Look at the gallery's Data model in the app, as the user opens it (no `?stats`).
 - `pnpm bench -- -g database`, then the whole bench; `pnpm bench:baseline` if accepted.
+
+## As built
+
+- **The unfolded footer** hangs under the card (its folded line stays, as the list's title) rather than
+  over the folded line: the board's texts are drawn over the overlay, so a sheet over the folded
+  line showed its summary through it. It is the overlay's (`selection-overlay.ts`, `drawSheet`), from
+  `DatabaseDecor.sheet` that `database-interaction.ts` sends: the lines are those `table-blocks.ts`
+  lays out with the folded footer (`BlockFooter.lines`), so nothing new is laid out per frame. Its
+  texts are a small pool of Pixi texts rasterized at a power of two of their size, so a zoom
+  draws them again only when it crosses one. A line's name takes up to two thirds of the row (half
+  cut the automatic names too often). The glyphs are drawn as strokes: three bars for an index (on
+  the ink's badge when it is unique, instead of a key), a tick for a check.
+- **A press on a footer line** selects its index or check and does not drag the table: the sheet
+  reaches below the card, where the selection does not know the table (item 16's "a drag from it
+  moves the table" is not built).
+- **Marks** (item 15): a problem on an index or a check outlines its table, as before; the line
+  itself is not outlined yet.
+- **Expression fields** are one-line monospace inputs; they do not grow to three lines.
+- **Keys**: I and Shift+I are the interaction's while columns are selected (the engine gives the
+  Database page's keys first); the ribbon's Column tab offers the same, and Table gains Add index
+  and Add check. The Method menu lists the methods in capitals.
+- **E2E** is in its own file, `apps/e2e/tests/board-database-indexes.spec.ts`, to keep
+  `board-database.spec.ts` free for the sessions building beside this one. A column renamed and a
+  column deleted are covered by the unit tests of both languages and the server's `mcp` test.

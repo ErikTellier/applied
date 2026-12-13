@@ -14,9 +14,20 @@
 // number of device pixels on the pixel grid, the frame square cornered (selection-frame.md). Three
 // instanced meshes (the guides, the frames, the rest over them), written again only when the
 // selection, the bricks or the view changed; the size label a Text in Inter.
-import { BLOCK_COLUMN, BLOCK_ENUM_VALUE } from './table-blocks.js';
+import {
+  BADGE_RADIUS,
+  BADGE_SIZE,
+  BLOCK_COLUMN,
+  BLOCK_ENUM_VALUE,
+  CARD_LINE,
+  CARD_RADIUS,
+  MUTED,
+  PILL_HEIGHT,
+  UNIQUE_BADGE,
+} from './table-blocks.js';
+import { BLOCK_FONTS, FOOTER_ROW, ROW_PADDING } from '../diagrams/database-layout.js';
 import { Container, Text } from 'pixi.js';
-import { PLUS_PX, type DatabaseDecor } from './database-interaction.js';
+import { PLUS_PX, type DatabaseDecor, type DatabaseSheet } from './database-interaction.js';
 import {
   BORDER_WIDTHS,
   BRICK_COLORS,
@@ -196,6 +207,16 @@ const ROW_HANDLE_PX = 9;
 const ROW_HANDLE_FILL: Rgba = { color: 0xffffff, alpha: 1 };
 const ROW_HANDLE_SIDES = [SIDE_W, SIDE_E] as const;
 
+// A table's unfolded footer (docs/specs/database-indexes.md, item 12): the card's white and line,
+// its badges' grey (the key's ink for a unique index), its pills' grey, its texts' inks
+const SHEET_FILL: Rgba = { color: 0xffffff, alpha: 1 };
+const SHEET_LINE: Rgba = { color: CARD_LINE, alpha: 1 };
+const SHEET_BADGE: Rgba = { color: UNIQUE_BADGE, alpha: 1 };
+const SHEET_KEY: Rgba = { color: 0x18181b, alpha: 1 };
+const SHEET_PILL: Rgba = { color: MUTED, alpha: 1 };
+const SHEET_INK = 0x18181b;
+const SHEET_MUTED = 0x71717a;
+
 // An anchor's disc, and an arrow's end's, in CSS pixels
 const ANCHOR_PX = 8;
 
@@ -225,6 +246,8 @@ export class SelectionOverlay {
   private problems: ProblemMarks | undefined;
   // A Database page's columns selected, row hovered, "+" and reorder line
   private decor: DatabaseDecor | undefined;
+  // The unfolded footer's texts, a pool over the marks: shown as many as its lines need
+  private readonly sheetTexts = new Container();
   // Which problems' marks were drawn: a count bumped each time they change
   private problemsVersion = 0;
   private readonly labelText = new Text({
@@ -256,6 +279,7 @@ export class SelectionOverlay {
     this.marks = new OverlayShapes(program, corners, triangles, ratio);
     this.layer.addChild(
       this.marks.mesh,
+      this.sheetTexts,
       this.guides.mesh,
       this.frames.mesh,
       this.shapes.mesh,
@@ -289,6 +313,11 @@ export class SelectionOverlay {
     this.marks.setRatio(ratio);
     this.labelText.resolution = ratio;
     this.badgeText.resolution = ratio;
+
+    for (const text of this.sheetTexts.children) {
+      (text as Text).resolution = ratio;
+    }
+
     this.drawn = '';
   }
 
@@ -865,6 +894,10 @@ export class SelectionOverlay {
   private drawDecor(view: View, viewport: Viewport): void {
     const decor = this.decor;
 
+    for (const text of this.sheetTexts.children) {
+      text.visible = false;
+    }
+
     if (!decor || view.scale < SQUARES_MIN_SCALE) {
       return;
     }
@@ -880,6 +913,10 @@ export class SelectionOverlay {
         height: rect.height * view.scale,
       };
     };
+
+    if (decor.sheet) {
+      this.drawSheet(decor.sheet, view, box);
+    }
 
     if (decor.hovered) {
       marks.rounded(
@@ -933,6 +970,171 @@ export class SelectionOverlay {
       marks.segment([cx - arm, cy, cx + arm, cy], stem, MARK_WHITE);
       marks.segment([cx, cy - arm, cx, cy + arm], stem, MARK_WHITE);
     }
+  }
+
+  // A table's unfolded footer: a sheet in the card's white and line from its footer's line down,
+  // a line per index and check (its band when hovered, the accent when selected, its badge and
+  // glyph, its name, pills and text). Drawn only while a table shows it, so it costs no frame.
+  private drawSheet(
+    sheet: DatabaseSheet,
+    view: View,
+    box: (rect: { x: number; y: number; width: number; height: number }) => CssRect,
+  ): void {
+    const ratio = this.ratio;
+    const marks = this.marks;
+    const scale = view.scale;
+    const card = box(sheet);
+    marks.rounded(
+      exactBox(card, ratio),
+      CARD_RADIUS * scale * ratio,
+      lineWidth(Math.max(1, scale), ratio),
+      SHEET_LINE,
+      SHEET_FILL,
+    );
+    // The texts drawn at a power of two of their size, so a zoom rasterizes them again only when
+    // it crosses one
+    const level = 2 ** Math.ceil(Math.log2(Math.max(scale, 0.5)));
+    let used = 0;
+    const text = (
+      shown: string,
+      font: 'name' | 'type' | 'flag',
+      fill: number,
+      x: number,
+      middle: number,
+    ): Text | undefined => {
+      if (shown === '') {
+        return undefined;
+      }
+
+      let item = this.sheetTexts.children[used] as Text | undefined;
+
+      if (!item) {
+        item = new Text({ text: '', style: { fontFamily: 'Inter', fontSize: 12, fill } });
+        item.resolution = ratio;
+        this.sheetTexts.addChild(item);
+      }
+
+      used += 1;
+      const size = BLOCK_FONTS[font].size * level;
+      const weight = font === 'flag' ? '600' : '400';
+
+      if (item.style.fontSize !== size) {
+        item.style.fontSize = size;
+      }
+
+      if (item.style.fontWeight !== weight) {
+        item.style.fontWeight = weight;
+      }
+
+      if (item.style.fill !== fill) {
+        item.style.fill = fill;
+      }
+
+      if (item.text !== shown) {
+        item.text = shown;
+      }
+
+      item.scale.set(scale / level);
+      item.position.set(x, middle - item.height / 2);
+      item.visible = true;
+      return item;
+    };
+
+    sheet.lines.forEach((line, index) => {
+      const row = {
+        x: sheet.x + sheet.rowX,
+        y: sheet.lineTop + index * FOOTER_ROW,
+        width: sheet.width - 2 * sheet.rowX,
+        height: FOOTER_ROW,
+      };
+
+      if (index === sheet.selected) {
+        marks.rounded(
+          exactBox(box(row), ratio),
+          ROW_BAND_RADIUS * scale * ratio,
+          lineWidth(1, ratio),
+          SELECTED,
+          COLUMN_SELECTED,
+        );
+      } else if (index === sheet.hovered) {
+        marks.rounded(
+          exactBox(box(row), ratio),
+          ROW_BAND_RADIUS * scale * ratio,
+          0,
+          NONE,
+          ROW_BAND,
+        );
+      }
+
+      const middle = row.y + FOOTER_ROW / 2;
+      const badge = box({
+        x: row.x + ROW_PADDING,
+        y: middle - BADGE_SIZE / 2,
+        width: BADGE_SIZE,
+        height: BADGE_SIZE,
+      });
+      marks.rounded(
+        exactBox(badge, ratio),
+        BADGE_RADIUS * scale * ratio,
+        0,
+        NONE,
+        line.kind === 'index' && line.pills.some((pill) => pill.label === 'UQ')
+          ? SHEET_KEY
+          : SHEET_BADGE,
+      );
+      // Its glyph: three bars narrowing for an index, a check mark for a check
+      const cx = (badge.x + badge.width / 2) * ratio;
+      const cy = (badge.y + badge.height / 2) * ratio;
+      const unit = badge.width * ratio;
+      const stroke = lineWidth(Math.max(1, 1.6 * scale), ratio);
+
+      if (line.kind === 'check') {
+        marks.segment(
+          [cx - unit * 0.24, cy, cx - unit * 0.06, cy + unit * 0.18],
+          stroke,
+          MARK_WHITE,
+        );
+        marks.segment(
+          [cx - unit * 0.06, cy + unit * 0.18, cx + unit * 0.26, cy - unit * 0.18],
+          stroke,
+          MARK_WHITE,
+        );
+      } else {
+        [0.5, 0.36, 0.22].forEach((width, bar) => {
+          const y = cy + (bar - 1) * unit * 0.2;
+          const left = cx - unit * 0.25;
+          marks.segment([left, y, left + unit * width, y], stroke, MARK_WHITE);
+        });
+      }
+
+      const left = card.x + sheet.rowX * scale;
+      const centre = box({ x: 0, y: middle, width: 0, height: 0 }).y;
+      text(
+        line.name,
+        'name',
+        line.auto ? SHEET_MUTED : SHEET_INK,
+        left + line.nameX * scale,
+        centre,
+      );
+
+      for (const pill of line.pills) {
+        const rect = box({
+          x: row.x + pill.x,
+          y: middle - PILL_HEIGHT / 2,
+          width: pill.width,
+          height: PILL_HEIGHT,
+        });
+        marks.rounded(exactBox(rect, ratio), 4 * scale * ratio, 0, NONE, SHEET_PILL);
+        // Its label centred on it
+        const label = text(pill.label, 'flag', WHITE, rect.x, centre);
+
+        if (label) {
+          label.x = rect.x + (rect.width - label.width) / 2;
+        }
+      }
+
+      text(line.text, 'type', SHEET_MUTED, left + line.textX * scale, centre);
+    });
   }
 
   // The handles of the row hovered: a disc on each side of the card at the row's middle, the one

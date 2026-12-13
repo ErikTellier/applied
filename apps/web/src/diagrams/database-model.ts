@@ -556,6 +556,8 @@ export interface DatabaseEditing {
   setColor(key: string, color: number): void;
   /** Selects columns of a table (an empty list: the table). */
   selectColumns(table: string, ids: readonly number[]): void;
+  /** Selects an index or a check of a table (none given: the table). */
+  selectPart(table: string, kind?: 'index' | 'check', id?: number): void;
   /** Deletes what is selected, as the Delete key does. */
   deleteSelection(): void;
 }
