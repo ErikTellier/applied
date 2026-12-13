@@ -627,8 +627,6 @@ function Shell({
           engine.groupTables();
         } else if (value === 'arrange') {
           engine.arrangeTables();
-        } else if (value === 'fit') {
-          engine.fitTables();
         }
 
         break;

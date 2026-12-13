@@ -16,6 +16,7 @@
 // selection, the bricks or the view changed; the size label a Text in Inter.
 import { BLOCK_COLUMN, BLOCK_ENUM_VALUE } from './table-blocks.js';
 import { Container, Text } from 'pixi.js';
+import { PLUS_PX, type DatabaseDecor } from './database-interaction.js';
 import {
   BORDER_WIDTHS,
   BRICK_COLORS,
@@ -81,7 +82,7 @@ import {
 import { createOverlayProgram, NONE, OverlayShapes, type Rgba } from './overlay-shapes.js';
 import { HANDLE_SIZE_PX, handleCentre, SIDES, showsHandles } from './quick-connect.js';
 import { turnedBox, turnPoint } from './rotation.js';
-import { TURN_HANDLE_PX, type Selection } from './selection.js';
+import { isBlock, TURN_HANDLE_PX, type Selection } from './selection.js';
 import { GUIDE_COLOR, type Guide } from './snap.js';
 
 // The design's colours
@@ -185,6 +186,8 @@ const MARK_ARROW: Rgba[] = [
 // drawn over the row as the ink faint enough to give that colour; its corners, in board units
 const ROW_BAND: Rgba = { color: 0x18181b, alpha: 0.048 };
 const ROW_BAND_RADIUS = 6;
+// A selected column's row: the accent, faint (database-interaction.ts)
+const COLUMN_SELECTED: Rgba = { color: 0x2563eb, alpha: 0.1 };
 
 // An anchor's disc, and an arrow's end's, in CSS pixels
 const ANCHOR_PX = 8;
@@ -213,6 +216,8 @@ export class SelectionOverlay {
   // Under the frames: the problems' marks of a diagram page
   private readonly marks: OverlayShapes;
   private problems: ProblemMarks | undefined;
+  // A Database page's columns selected, row hovered, "+" and reorder line
+  private decor: DatabaseDecor | undefined;
   // Which problems' marks were drawn: a count bumped each time they change
   private problemsVersion = 0;
   private readonly labelText = new Text({
@@ -289,6 +294,19 @@ export class SelectionOverlay {
       this.problems = marks;
       this.problemsVersion += 1;
     }
+  }
+
+  /**
+   * setDecor
+   *
+   * Args:    decor: a Database page's interaction drawn over its tables (database-interaction.ts):
+   *          the selected columns' rows, the row hovered, the "+" and the reorder line; undefined
+   *          on another page
+   * Purpose: drawn at the next update, with the marks
+   */
+  setDecor(decor: DatabaseDecor | undefined): void {
+    this.decor = decor;
+    this.problemsVersion += 1;
   }
   /**
    * update
@@ -454,8 +472,9 @@ export class SelectionOverlay {
     const single = selection.alone === undefined ? undefined : bricks.fieldsOf(selection.alone);
 
     if (single && frames.size === 1 && alone && detailed) {
-      // A locked one has neither (docs/specs/lock.md)
-      if (!single.locked) {
+      // A locked one has neither (docs/specs/lock.md), nor a Database page's table, sized by its
+      // definition (docs/specs/database-editor.md, item 1)
+      if (!single.locked && !isBlock(single)) {
         this.drawHandles(alone, single.angle);
         const bottom = boardToScreen(view, viewport, { x: 0, y: turnedBox(single).maxY }).y;
         this.sizeLabel(single, alone.x + alone.width / 2, bottom);
@@ -690,6 +709,7 @@ export class SelectionOverlay {
     const problems = this.problems;
     marks.begin();
     this.drawRelationRows(selection, bricks, view, screenRect);
+    this.drawDecor(view, viewport);
 
     if (!problems || view.scale < SQUARES_MIN_SCALE) {
       marks.end();
@@ -813,6 +833,82 @@ export class SelectionOverlay {
 
     for (const key of selection.selected) {
       light(key);
+    }
+  }
+
+  // A Database page's interaction (database-interaction.ts): the selected columns' rows tinted in
+  // the accent, the row hovered in the hover band, the "+" under a table (a disc with a cross),
+  // the line where a row dragged goes
+  private drawDecor(view: View, viewport: Viewport): void {
+    const decor = this.decor;
+
+    if (!decor || view.scale < SQUARES_MIN_SCALE) {
+      return;
+    }
+
+    const ratio = this.ratio;
+    const marks = this.marks;
+    const box = (rect: { x: number; y: number; width: number; height: number }): CssRect => {
+      const topLeft = boardToScreen(view, viewport, rect);
+      return {
+        x: topLeft.x,
+        y: topLeft.y,
+        width: rect.width * view.scale,
+        height: rect.height * view.scale,
+      };
+    };
+
+    if (decor.hovered) {
+      marks.rounded(
+        exactBox(box(decor.hovered), ratio),
+        ROW_BAND_RADIUS * view.scale * ratio,
+        0,
+        NONE,
+        ROW_BAND,
+      );
+    }
+
+    for (const row of decor.selected) {
+      marks.rounded(
+        exactBox(box(row), ratio),
+        ROW_BAND_RADIUS * view.scale * ratio,
+        lineWidth(1, ratio),
+        SELECTED,
+        COLUMN_SELECTED,
+      );
+    }
+
+    if (decor.line) {
+      const from = boardToScreen(view, viewport, { x: decor.line.x0, y: decor.line.y });
+      const to = boardToScreen(view, viewport, { x: decor.line.x1, y: decor.line.y });
+      marks.segment(
+        [from.x * ratio, from.y * ratio, to.x * ratio, to.y * ratio],
+        lineWidth(2, ratio),
+        SELECTED,
+      );
+    }
+
+    if (decor.plus) {
+      const centre = boardToScreen(view, viewport, decor.plus);
+      const half = PLUS_PX / 2;
+      marks.rounded(
+        {
+          x0: (centre.x - half) * ratio,
+          y0: (centre.y - half) * ratio,
+          x1: (centre.x + half) * ratio,
+          y1: (centre.y + half) * ratio,
+        },
+        half * ratio,
+        lineWidth(1, ratio),
+        SELECTED,
+        SELECTED,
+      );
+      const arm = 4.5 * ratio;
+      const stem = lineWidth(1.6, ratio);
+      const cx = centre.x * ratio;
+      const cy = centre.y * ratio;
+      marks.segment([cx - arm, cy, cx + arm, cy], stem, MARK_WHITE);
+      marks.segment([cx, cy - arm, cx, cy + arm], stem, MARK_WHITE);
     }
   }
 

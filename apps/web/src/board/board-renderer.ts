@@ -98,6 +98,7 @@ import {
   type Place as QuickPlace,
 } from './quick-connect.js';
 import { SelectionOverlay, type ProblemMarks } from './selection-overlay.js';
+import type { DatabaseDecor } from './database-interaction.js';
 import { History } from './history.js';
 import { HtmlTexts, type TextsMode } from './html-texts.js';
 import { TextEditor } from './text-editor.js';
@@ -313,6 +314,18 @@ export class BoardRenderer {
    */
   setMarks(marks: ProblemMarks | undefined): void {
     this.overlay.setMarks(marks);
+    this.requestFrame();
+  }
+
+  /**
+   * setDatabaseDecor
+   *
+   * Args:    decor: a Database page's selected columns, row hovered, "+" and reorder line
+   *          (database-interaction.ts); undefined on another page
+   * Purpose: drawn by the overlay from the next frame; the blocks' drawing may take the rows over
+   */
+  setDatabaseDecor(decor: DatabaseDecor | undefined): void {
+    this.overlay.setDecor(decor);
     this.requestFrame();
   }
 
