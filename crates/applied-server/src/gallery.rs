@@ -6,11 +6,13 @@
 // last until its code changes.
 
 use rusqlite::{Connection, OptionalExtension};
+use serde_json::{Value, json};
 
+use crate::agents::database::edit_database;
 use crate::db::DbError;
 use crate::diagrams::{
-    DIAGRAMS_TITLE, Diagrams, MEETING_INSIDE, NOTEBOOK_INSIDE, SKETCH_INSIDE, WELCOME_INSIDE,
-    diagram_board,
+    DATA_MODEL_INSIDE, DIAGRAMS_TITLE, Diagrams, MEETING_INSIDE, NOTEBOOK_INSIDE, SKETCH_INSIDE,
+    WELCOME_INSIDE, diagram_board,
 };
 use crate::images::{decode_picture, keep_picture};
 use crate::notebook::pages_for_cards;
@@ -32,7 +34,7 @@ const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 ///          a gallery changed
 pub fn fingerprint(diagrams: &Diagrams) -> i64 {
     let drawn = format!(
-        "{:?}{:?}{LAB_NOTE}{READING_NOTE}",
+        "{:?}{:?}{LAB_NOTE}{READING_NOTE}{DATA_MODEL}",
         diagrams.bricks, diagrams.arrows
     );
     let hash = drawn.bytes().fold(FNV_OFFSET, |hash, byte| {
@@ -66,6 +68,7 @@ pub fn seed_gallery(
     connection.execute("UPDATE section SET name = 'Diagrams'", [])?;
     pages_for_cards(connection)?;
     notes_section(connection)?;
+    data_model_page(connection)?;
     connection.execute(
         "INSERT INTO meta (key, value) VALUES (?1, ?2)
            ON CONFLICT (key) DO UPDATE SET value = excluded.value",
@@ -74,6 +77,69 @@ pub fn seed_gallery(
 
     Ok(summary)
 }
+
+// The Data model's page made a Database page (docs/specs/diagram-pages.md), in PostgreSQL, and
+// its tables, enums, group and relations made by the agents' own tool, so the gallery shows the
+// tables as a person or an agent makes them; the agent step it records is dropped, the gallery
+// being no agent's work
+fn data_model_page(connection: &Connection) -> Result<(), DbError> {
+    let page: i64 = connection.query_row(
+        "SELECT id FROM page WHERE region = ?1",
+        [DATA_MODEL_INSIDE],
+        |row| row.get(0),
+    )?;
+    connection.execute(
+        "UPDATE page SET kind = 'diagram', diagram = 'database', settings = ?1 WHERE id = ?2",
+        (json!({ "dialect": "postgresql" }).to_string(), page),
+    )?;
+    let before: i64 =
+        connection.query_row("SELECT coalesce(max(id), 0) FROM agent_step", [], |row| {
+            row.get(0)
+        })?;
+    let mut args: Value = serde_json::from_str(DATA_MODEL)?;
+    args["page"] = json!(page);
+    edit_database(connection, &args).map_err(|error| error.0)?;
+    connection.execute("DELETE FROM agent_step WHERE id > ?1", [before])?;
+
+    Ok(())
+}
+
+// The Data model's tables, enums, group and relations, as `edit_database`'s operations: a shop's
+// database in columns, each table right of the one it refers to, so its relations read left to
+// right (x and y from the region's corner)
+const DATA_MODEL: &str = r#"{"operations": [
+  {"op": "add_table", "name": "customers", "x": 40, "y": 180,
+   "columns": ["id uuid pk", "name text", "email text unique", "created_at timestamptz"]},
+  {"op": "add_table", "name": "orders", "x": 360, "y": 180,
+   "columns": ["id uuid pk", "customer_id uuid", "placed_at timestamptz", "status order_status"]},
+  {"op": "add_table", "name": "order_lines", "x": 680, "y": 180,
+   "columns": ["order_id uuid pk", "product_id uuid pk", "quantity integer",
+               "unit_price numeric -- copied when the order is placed"]},
+  {"op": "add_table", "name": "addresses", "x": 360, "y": 560, "color": "grey",
+   "columns": ["id uuid pk", "customer_id uuid", "street text", "city text", "country text"]},
+  {"op": "add_table", "name": "payments", "x": 680, "y": 480, "color": "green",
+   "columns": ["id uuid pk", "order_id uuid", "amount numeric", "method text",
+               "state payment_state"]},
+  {"op": "add_table", "name": "products", "x": 1000, "y": 230, "color": "amber",
+   "columns": ["id uuid pk", "category_id uuid", "sku text unique", "name text", "price numeric"]},
+  {"op": "add_table", "name": "shipments", "x": 680, "y": 760, "color": "grey",
+   "columns": ["id uuid pk", "address_id uuid", "carrier text", "tracking text null",
+               "sent_at timestamptz null"]},
+  {"op": "add_table", "name": "categories", "x": 1320, "y": 230, "color": "amber",
+   "columns": ["id uuid pk", "parent_id uuid null", "name text"]},
+  {"op": "add_enum", "name": "order_status", "x": 40, "y": 560,
+   "values": ["placed", "paid", "shipped", "cancelled"]},
+  {"op": "add_enum", "name": "payment_state", "x": 40, "y": 760,
+   "values": ["pending", "captured", "refunded"]},
+  {"op": "group", "name": "Catalogue", "tables": ["products", "categories"], "color": "amber"},
+  {"op": "relate", "from": "orders.customer_id", "to": "customers.id"},
+  {"op": "relate", "from": "order_lines.order_id", "to": "orders.id"},
+  {"op": "relate", "from": "order_lines.product_id", "to": "products.id"},
+  {"op": "relate", "from": "payments.order_id", "to": "orders.id"},
+  {"op": "relate", "from": "addresses.customer_id", "to": "customers.id"},
+  {"op": "relate", "from": "shipments.address_id", "to": "addresses.id"},
+  {"op": "relate", "from": "products.category_id", "to": "categories.id"}
+]}"#;
 
 // The notebook's own pages (diagrams.rs) in a section of their own, "Notes", after the diagrams:
 // the welcome page, which no card shows, made here, and the two pages its cards show (made under

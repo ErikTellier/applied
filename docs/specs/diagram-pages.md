@@ -399,6 +399,10 @@ Differences from the design above, and what is not built yet:
   top left corner; tables in a table group are left where they are.
 - **Fit** draws a table in to its widest row (its name and its type whole), 160 at least, on the
   grid of 8. **Keys first** moves the key columns under the header, the others in their order.
+- **The gallery's Data model** (`pnpm seed --kind diagrams`) is a Database page in PostgreSQL:
+  its eight tables, two enums, the Catalogue group and seven relations are made by
+  `edit_database` once the gallery is seeded (`gallery.rs`), each table right of the one it refers
+  to, with no problem; its note stays an annotation.
 - **Not built yet:** the highlight of item 14, a column's type in its enum's colour, Default value,
   a row's note, Sort the values, a group's Arrange its tables, the name's size; the bench with the
   role column (acceptance criterion 10) has not been run.

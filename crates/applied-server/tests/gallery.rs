@@ -3,11 +3,11 @@
 // holding an older gallery (another fingerprint, or none but the gallery's title) is seeded
 // again; any other board is never touched. Its notebook: each diagram a subpage of the gallery's
 // page, the pages lifted past the depth listed after the page holding their card, and a Notes
-// section of its own.
+// section of its own; its Data model a Database page made by edit_database, with no problem.
 
 mod common;
 
-use applied_server::diagrams::{DIAGRAMS_TITLE, diagram_board};
+use applied_server::diagrams::{DATA_MODEL_INSIDE, DIAGRAMS_TITLE, diagram_board};
 use applied_server::gallery::{
     GALLERY_KEY, Gallery, fingerprint, forget_gallery, keep_gallery_current, seed_gallery,
 };
@@ -71,7 +71,13 @@ fn leaves_the_latest_gallery_as_it_is_with_the_edits_made_on_it() {
 #[test]
 fn seeds_an_older_gallery_again() {
     let gallery = diagram_board();
-    let count = i64::try_from(gallery.bricks.x.len()).expect("count");
+    // The gallery's bricks as a board seeded afresh holds them: its drawing and the Data model's
+    // tables, made once it is seeded
+    let fresh = TempBoard::new();
+    let mut fresh_connection = fresh.migrated();
+    seed_gallery(&mut fresh_connection, &mut |_, _| {}).expect("seed");
+    let count = counts(&fresh_connection).0;
+    assert!(count > i64::try_from(gallery.bricks.x.len()).expect("count"));
 
     // Seeded by older code: another fingerprint
     let board = TempBoard::seeded(&generate_bricks(40, 1), &[]);
@@ -169,5 +175,49 @@ fn makes_each_diagram_a_subpage_and_lists_a_lifted_page_after_its_holder() {
             "Lab notebook",
             "Reading notes"
         ]
+    );
+}
+
+#[test]
+fn draws_the_data_model_as_a_database_page_with_no_problem() {
+    let board = TempBoard::new();
+    let mut connection = board.migrated();
+    seed_gallery(&mut connection, &mut |_, _| {}).expect("seed");
+
+    let (id, kind, diagram, settings): (i64, String, Option<String>, String) = connection
+        .query_row(
+            "SELECT id, kind, diagram, settings FROM page WHERE region = ?1",
+            [DATA_MODEL_INSIDE],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .expect("the Data model's page");
+    assert_eq!(
+        (kind.as_str(), diagram.as_deref()),
+        ("diagram", Some("database"))
+    );
+    assert!(settings.contains("postgresql"));
+
+    // Its 8 tables and 2 enums, its group, its 7 relations; no agent step left by the seed
+    let count = |sql: &str| -> i64 {
+        connection
+            .query_row(sql, [], |row| row.get(0))
+            .expect("count")
+    };
+    assert_eq!(count("SELECT count(*) FROM brick WHERE role = 1"), 8);
+    assert_eq!(count("SELECT count(*) FROM brick WHERE role = 6"), 2);
+    assert_eq!(count("SELECT count(*) FROM brick WHERE role = 5"), 1);
+    assert_eq!(count("SELECT count(*) FROM arrow WHERE role = 4"), 7);
+    assert_eq!(count("SELECT count(*) FROM agent_step"), 0);
+
+    let problems = applied_server::diagram_rules::problems_of_page(&connection, id)
+        .expect("checked")
+        .unwrap_or_default();
+    assert!(
+        problems.is_empty(),
+        "{:?}",
+        problems
+            .iter()
+            .map(|problem| &problem.message)
+            .collect::<Vec<_>>()
     );
 }
