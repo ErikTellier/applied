@@ -1,6 +1,7 @@
 // A diagram page's problems (docs/specs/diagram-pages.md, items 6 and 7): the count at the foot of
 // the board, red when there is an error, and the panel it opens at the right, listing each
-// problem; a click on one flies to what it is about and selects it. The panel closes with Escape
+// problem (on a Database page, the list is the side panel's Problems tab instead:
+// docs/specs/database-editor.md, item 12); a click on one flies to what it is about and selects it. The panel closes with Escape
 // or its ×. Marks never block: the panel says so at its foot.
 import { useEffect, type ReactElement } from 'react';
 import type { PageProblem } from '../api/notebook.js';
@@ -80,6 +81,28 @@ export function ProblemsPanel({
           ×
         </button>
       </div>
+      <ProblemsList problems={problems} onPick={onPick} />
+    </aside>
+  );
+}
+
+/**
+ * ProblemsList
+ *
+ * Args:    problems: the page's; onPick: a problem clicked (fly to it, select it)
+ * Returns: a line a problem, its severity said, "Nothing to fix." when there is none, and why
+ *          nothing is refused; the problems' panel and the Database side panel's Problems tab
+ *          show it (docs/specs/database-editor.md, item 12)
+ */
+export function ProblemsList({
+  problems,
+  onPick,
+}: {
+  problems: readonly PageProblem[];
+  onPick: (problem: PageProblem) => void;
+}): ReactElement {
+  return (
+    <>
       {problems.length === 0 && <p className="problems-empty">Nothing to fix.</p>}
       <ul className="problems-list">
         {problems.map((problem, index) => (
@@ -106,6 +129,6 @@ export function ProblemsPanel({
         Marks never block: draw on, fix when you like. Notes, texts and free shapes are annotations
         and are not checked.
       </p>
-    </aside>
+    </>
   );
 }

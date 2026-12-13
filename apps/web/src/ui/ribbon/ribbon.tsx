@@ -433,6 +433,7 @@ export function CommandItems({
   listsShown = true,
   agentsOpen = false,
   dialect,
+  problems,
   kind = 'whiteboard',
   tool,
   onTool,
@@ -448,6 +449,8 @@ export function CommandItems({
   listsShown?: boolean;
   agentsOpen?: boolean;
   dialect?: string | undefined;
+  /** A Database page's problems: their count, and whether the side panel shows them. */
+  problems?: { count: number; open: boolean } | undefined;
   kind?: RibbonPage;
   tool?: Tool;
   onTool?: (tool: Tool) => void;
@@ -482,7 +485,14 @@ export function CommandItems({
   return (
     <>
       {groups.map((group, index) => (
-        <div key={group[0]?.group} className="ribbon-group" aria-label={group[0]?.group}>
+        <div
+          key={group[0]?.group}
+          // A Database page's Problems at Home's right (docs/specs/database-editor.md, item 18)
+          className={
+            group[0]?.action === 'db:problems' ? 'ribbon-group ribbon-group-end' : 'ribbon-group'
+          }
+          aria-label={group[0]?.group}
+        >
           {index > 0 && <div aria-hidden="true" className="ribbon-divider" />}
           {/* Home's colours: the same "A" drop-down as the selection's tab */}
           {group[0]?.group === 'Colour' && group[0].tab === 'Home' && (
@@ -499,17 +509,21 @@ export function CommandItems({
               }}
             />
           )}
-          {(group[0]?.group === 'Colour' && group[0].tab === 'Home' ? [] : group).map((command) => {
-            const open = command.path !== undefined && command.path === openPath;
+          {(group[0]?.group === 'Colour' && group[0].tab === 'Home' ? [] : group).map((shown) => {
+            const open = shown.path !== undefined && shown.path === openPath;
+            const command =
+              shown.action === 'db:problems' ? problemsCommand(shown, problems?.count ?? 0) : shown;
 
             return (
               <CommandButton
                 key={command.id}
                 command={command}
                 pressed={
-                  command.tool === undefined
-                    ? pressedOf(command, { library, pen, listsShown, agentsOpen, open, dialect })
-                    : command.tool === tool
+                  command.action === 'db:problems'
+                    ? (problems?.open ?? false)
+                    : command.tool === undefined
+                      ? pressedOf(command, { library, pen, listsShown, agentsOpen, open, dialect })
+                      : command.tool === tool
                 }
                 disabled={
                   open ||
@@ -530,6 +544,21 @@ export function CommandItems({
       ))}
     </>
   );
+}
+
+// A Database page's Problems button: its count in its name and drawn on its icon, red-free (the
+// pill at the board's foot says how grave they are)
+function problemsCommand(command: RibbonCommand, count: number): RibbonCommand {
+  const Base = command.icon;
+  const label = count === 0 ? 'Problems: none' : `Problems: ${String(count)}`;
+  const ProblemsCountIcon = (): ReactElement => (
+    <span className="ribbon-problems">
+      <Base />
+      {count > 0 && <span className="ribbon-problems-count">{count}</span>}
+    </span>
+  );
+
+  return { ...command, label, icon: ProblemsCountIcon };
 }
 
 // Whether a fixed tab's button shows pressed: the library open, the pen's colour, kind and width,

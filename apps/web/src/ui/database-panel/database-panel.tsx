@@ -1,0 +1,261 @@
+// A Database page's side panel (docs/specs/database-editor.md, item 12): docked at the board's
+// right, 320 wide, beside the canvas (the canvas narrower, never covered). Its first tab shows
+// what is selected (a table and its columns, a relation, an enum, a group, several things, or
+// "Select a table, a relation, an enum or a group"), its second the page's Problems. It reads and
+// edits through DatabaseEditing alone, and the engine's DatabaseActions for what spans more than
+// one definition. Its × (or Ctrl+., the page's key) closes it; the page opens it again on the next
+// selection.
+import { useState, type ReactElement } from 'react';
+import type { PageProblem } from '../../api/notebook.js';
+import type { DatabaseEditing, DatabaseSelection } from '../../diagrams/database-model.js';
+import { ProblemsList } from '../problems-panel.js';
+import { databaseTabName, selectionId, type DatabaseActions } from './database-actions.js';
+import { EnumSection } from './enum-section.js';
+import { useEditingVersion } from './fields.js';
+import { GroupSection, SeveralSection } from './group-section.js';
+import { RelationSection } from './relation-section.js';
+import { TableSection, type TableField } from './table-section.js';
+
+/** The panel's tabs: what is selected, and the page's problems. */
+export type DatabasePanelTab = 'selection' | 'problems';
+
+/**
+ * PanelFocus
+ *
+ * Usage:  a field a ribbon button asks the panel to focus, its text selected: the name (a
+ * table's, an enum's or a group's), a table's note, a relation's constraint name, or an enum's last
+ * value (just added). `n` changes at every ask, so the same field can be asked twice.
+ */
+export interface PanelFocus {
+  field: TableField | 'constraint' | 'lastValue';
+  n: number;
+}
+
+/**
+ * ColumnFocus
+ *
+ * Usage:  a column to open with its name selected: a new column (Enter, "+") or Edit. A new object
+ * at each ask.
+ */
+export interface ColumnFocus {
+  table: string;
+  id: number;
+}
+
+/** The text shown when nothing is selected. */
+export const NOTHING_SELECTED = 'Select a table, a relation, an enum or a group';
+
+// The selection tab's name, as the design shows it
+function tabTitle(selection: DatabaseSelection): string {
+  const name = databaseTabName(selection);
+
+  // A column shows its table
+  return name === 'Column' ? 'Table' : (name ?? 'Selection');
+}
+
+/**
+ * DatabasePanel
+ *
+ * Args:    editing: the engine's Database editing (undefined until the engine offers it: the
+ *          panel then says what to select); actions: the engine's other commands; problems: the
+ *          page's; onPickProblem: a problem clicked; tab, onTab: the tab shown; onClose: × pressed;
+ *          focusColumn: a column to open, its name selected; focus: a field asked by the ribbon
+ * Returns: the panel
+ */
+export function DatabasePanel({
+  editing,
+  actions,
+  problems,
+  onPickProblem,
+  tab,
+  onTab,
+  onClose,
+  focusColumn,
+  focus,
+}: {
+  editing: DatabaseEditing | undefined;
+  actions: DatabaseActions;
+  problems: readonly PageProblem[];
+  onPickProblem: (problem: PageProblem) => void;
+  tab: DatabasePanelTab;
+  onTab: (tab: DatabasePanelTab) => void;
+  onClose: () => void;
+  focusColumn?: ColumnFocus | undefined;
+  focus?: PanelFocus | undefined;
+}): ReactElement {
+  useEditingVersion(editing);
+  const selection: DatabaseSelection = editing?.selection() ?? { kind: 'none' };
+  const id = selectionId(selection);
+  // The column open in the list, and the one whose name to select (its counter)
+  const [open, setOpen] = useState<{ table: string; id: number } | undefined>(undefined);
+  const [nameAsk, setNameAsk] = useState<{ id: number; n: number } | undefined>(undefined);
+  // The selection and the column focus last followed (React's way of following a value)
+  const [seen, setSeen] = useState<string | undefined>(undefined);
+  const [seenFocus, setSeenFocus] = useState<ColumnFocus | undefined>(undefined);
+
+  if (seen !== id) {
+    setSeen(id);
+    // A column selected on the board opens; another selection folds the list
+    setOpen(
+      selection.kind === 'columns' && selection.ids[0] !== undefined
+        ? { table: selection.table, id: selection.ids[0] }
+        : undefined,
+    );
+  }
+
+  if (seenFocus !== focusColumn) {
+    setSeenFocus(focusColumn);
+
+    if (focusColumn !== undefined) {
+      setOpen({ table: focusColumn.table, id: focusColumn.id });
+      setNameAsk({ id: focusColumn.id, n: (nameAsk?.n ?? 0) + 1 });
+    }
+  }
+
+  const ask = (field: PanelFocus['field']): number | undefined =>
+    focus?.field === field ? focus.n : undefined;
+
+  const content = (): ReactElement => {
+    if (editing === undefined || selection.kind === 'none') {
+      return <p className="dbp-empty">{NOTHING_SELECTED}</p>;
+    }
+
+    switch (selection.kind) {
+      case 'tables':
+      case 'columns': {
+        const keys = selection.kind === 'tables' ? selection.keys : [selection.table];
+        const [key] = keys;
+
+        if (keys.length > 1 || key === undefined) {
+          return (
+            <SeveralSection editing={editing} actions={actions} count={keys.length} tables={keys} />
+          );
+        }
+
+        return (
+          <TableSection
+            key={key}
+            editing={editing}
+            actions={actions}
+            tableKey={key}
+            open={open?.table === key ? open.id : undefined}
+            onOpen={(column, selectName) => {
+              setOpen(column === undefined ? undefined : { table: key, id: column });
+
+              if (column !== undefined && selectName === true) {
+                setNameAsk({ id: column, n: (nameAsk?.n ?? 0) + 1 });
+              }
+            }}
+            focusField={
+              focus?.field === 'name' || focus?.field === 'note'
+                ? { field: focus.field, n: focus.n }
+                : undefined
+            }
+            focusName={nameAsk}
+          />
+        );
+      }
+      case 'relation':
+        return (
+          <RelationSection
+            key={selection.key}
+            editing={editing}
+            actions={actions}
+            relationKey={selection.key}
+            focusName={ask('constraint')}
+          />
+        );
+      case 'enum':
+        return (
+          <EnumSection
+            key={selection.key}
+            editing={editing}
+            enumKey={selection.key}
+            focusName={ask('name')}
+            focusLast={ask('lastValue')}
+          />
+        );
+      case 'group':
+        return (
+          <GroupSection
+            key={selection.key}
+            editing={editing}
+            actions={actions}
+            groupKey={selection.key}
+            focusName={ask('name')}
+          />
+        );
+      case 'mixed':
+        return (
+          <SeveralSection
+            editing={editing}
+            actions={actions}
+            count={selection.count}
+            tables={undefined}
+          />
+        );
+    }
+  };
+
+  return (
+    <aside className="dbp" aria-label="Database panel">
+      <div className="dbp-tabs" role="tablist" aria-label="Panel">
+        <button
+          type="button"
+          role="tab"
+          id="dbp-tab-selection"
+          aria-selected={tab === 'selection'}
+          aria-controls="dbp-selection"
+          className="dbp-tab"
+          onClick={() => {
+            onTab('selection');
+          }}
+        >
+          {tabTitle(selection)}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="dbp-tab-problems"
+          aria-selected={tab === 'problems'}
+          aria-controls="problems-panel"
+          className="dbp-tab"
+          onClick={() => {
+            onTab('problems');
+          }}
+        >
+          Problems <span className="dbp-tab-count">{problems.length}</span>
+        </button>
+        <span className="dbp-spacer" />
+        <button
+          type="button"
+          className="dbp-close"
+          aria-label="Close the panel (Ctrl+.)"
+          title="Close the panel (Ctrl+.)"
+          onClick={onClose}
+        >
+          ×
+        </button>
+      </div>
+      {tab === 'selection' ? (
+        <div
+          id="dbp-selection"
+          role="tabpanel"
+          aria-labelledby="dbp-tab-selection"
+          className="dbp-body"
+        >
+          {content()}
+        </div>
+      ) : (
+        <div
+          id="problems-panel"
+          role="tabpanel"
+          aria-labelledby="dbp-tab-problems"
+          className="dbp-body dbp-problems"
+        >
+          <ProblemsList problems={problems} onPick={onPickProblem} />
+        </div>
+      )}
+    </aside>
+  );
+}

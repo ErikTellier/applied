@@ -863,6 +863,71 @@ export const ArrangeTablesIcon = (): ReactElement => (
   </Icon>
 );
 
+// A Database page's selection tabs (docs/specs/database-editor.md, item 19)
+
+/** Swap direction: two arrows, one each way. */
+export const SwapIcon = (): ReactElement => (
+  <Icon>
+    <path d="M3.5 7h13M13 3.5L16.5 7 13 10.5M16.5 13h-13M7 9.5L3.5 13 7 16.5" />
+  </Icon>
+);
+
+/** On delete: a bin, and the arrow of what follows. */
+export const OnDeleteIcon = (): ReactElement => (
+  <Icon>
+    <path d="M3 5h9M6 5V3.5h3V5M4.5 5l.7 10h4.6l.7-10M13 12h5M16 10l2 2-2 2" />
+  </Icon>
+);
+
+/** On update: a pen, and the arrow of what follows. */
+export const OnUpdateIcon = (): ReactElement => (
+  <Icon>
+    <path d="M3 15l1-3.5 7-7 2.5 2.5-7 7zM13 14h5M16 12l2 2-2 2" />
+  </Icon>
+);
+
+/** Make a join table: two tables joined through a third between them. */
+export const JoinTableIcon = (): ReactElement => (
+  <Icon>
+    <rect x="1.5" y="4" width="4.5" height="12" rx="1" />
+    <rect x="14" y="4" width="4.5" height="12" rx="1" />
+    <rect x="7.75" y="7" width="4.5" height="6" rx="1" />
+    <path d="M6 10h1.75M12.25 10H14" />
+  </Icon>
+);
+
+/** Edit: a row opened in the side panel. */
+export const EditColumnIcon = (): ReactElement => (
+  <Icon>
+    <rect x="2.5" y="4" width="15" height="12" rx="1.5" />
+    <path d="M12.5 4v12M14 8h2M14 11h2M5 10h5" />
+  </Icon>
+);
+
+/** Name, or a constraint's name: a text cursor in a field. */
+export const NameIcon = (): ReactElement => (
+  <Icon>
+    <rect x="2" y="6" width="16" height="8" rx="1.5" />
+    <path d="M10 4v12M8.5 4h3M8.5 16h3M4.5 10h3" />
+  </Icon>
+);
+
+/** A table's or a relation's note: a page with lines. */
+export const NoteTextIcon = (): ReactElement => (
+  <Icon>
+    <path d="M5 2.5h7l3.5 3.5v11.5H5z" />
+    <path d="M7.5 9h5.5M7.5 12h5.5M7.5 15h3" />
+  </Icon>
+);
+
+/** Problems: a triangle with its mark. */
+export const ProblemsIcon = (): ReactElement => (
+  <Icon>
+    <path d="M10 3L2.5 16.5h15z" />
+    <path d="M10 8v4M10 14.2v.3" />
+  </Icon>
+);
+
 /**
  * dialectIcon
  *

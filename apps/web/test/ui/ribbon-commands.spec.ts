@@ -46,9 +46,26 @@ describe('the ribbon commands', () => {
       'frame',
       'pencil',
       'eraser',
-      'eraser',
     ]);
     expect(TOOLS.every((command) => command.tab === 'Home')).toBe(true);
+  });
+
+  it("gives a Database page's Home its tools, Arrange, the dialects and Problems last", () => {
+    // docs/specs/database-editor.md, item 18
+    const home = commandsOf('Home', 'database').flat();
+    const labels = home.map((command) => command.label);
+
+    expect(labels.slice(0, 6)).toEqual([
+      'Select (V)',
+      'Hand (H)',
+      'Table (T)',
+      'Relation (R)',
+      'Enum (E)',
+      'Group (G)',
+    ]);
+    expect(labels).toContain('Arrange every table (Shift+A)');
+    expect(labels).not.toContain('Eraser');
+    expect(home.at(-1)?.action).toBe('db:problems');
   });
 
   it('shows no command twice, by its id or by its action', () => {

@@ -1,301 +1,573 @@
-// A Database page's selection tabs (docs/specs/diagram-pages.md, item 17): what the ribbon's
-// contextual tab shows for a table, columns, relations, an enum or a table group. Every button is
-// an icon, its name and key in its tooltip (memory: the ribbon has no words). The commands run
-// through the engine as one step of the history each; a relation's ends use the arrows' own
-// edits, its crow's feet among the heads. A table's icon is chosen among a few of the icon
-// library's (docs/specs/database-tables.md, item 2), which loads when the Table tab first shows.
-import { useEffect, useState, type ReactElement } from 'react';
+// A Database page's selection tabs (docs/specs/database-editor.md, item 19): what the ribbon's
+// contextual tab shows for a table, columns, a relation, an enum, a group or several things.
+// Every button is an icon, its name and key in its tooltip (memory: the ribbon has no words; a
+// cardinality's `1:N` is its symbol). The commands edit through the engine's DatabaseEditing
+// (one undo step each), or its DatabaseActions for what spans more than one definition; the
+// buttons that write a text (Name, Note, Constraint name, Edit) open the side panel on that field.
+// A command the engine does not offer yet shows disabled ("Coming soon").
+import { useState, type ReactElement, type ReactNode } from 'react';
 import {
-  HEAD_ONE,
-  HEAD_ONE_OR_MANY,
-  HEAD_ZERO_OR_MANY,
-  HEAD_ZERO_OR_ONE,
-  ROUTE_ELBOW,
-  ROUTE_STRAIGHT,
-} from '@applied/contracts/arrow';
-import type { DatabaseCommand } from '../board/board-engine.js';
-import type { InspectorProperty } from '../board/inspector-edits.js';
-import type { ShownInspector } from '../board/inspector-state.js';
-import { loadIcons, type IconSet } from '../board/icon-set.js';
-import type { DatabaseTab } from '../diagrams/database-edits.js';
+  addColumn,
+  moveColumns,
+  updateColumn,
+  type ColumnDef,
+  type DatabaseEditing,
+} from '../diagrams/database-model.js';
 import { TABLE_ICONS } from '../diagrams/database.js';
-import { HeadIcon } from './head-picker.js';
-import { IconGlyph } from './icon-library.js';
+import { databaseTabName, type DatabaseActions } from './database-panel/database-actions.js';
+import type { ColumnFocus, PanelFocus } from './database-panel/database-panel.js';
+import { freeValueName } from './database-panel/enum-section.js';
+import { useEditingVersion } from './database-panel/fields.js';
+import { ACTIONS, actionOf, CARDINALITIES } from './database-panel/relation-section.js';
+import { TableIconGlyph, useIconSet } from './database-panel/table-icons.js';
 import {
   AddRowIcon,
+  ArrangeTablesIcon,
+  ChevronIcon,
   DeleteIcon,
-  IncrementIcon,
+  DuplicateIcon,
+  EditColumnIcon,
+  JoinTableIcon,
   KeyIcon,
   MoveDownIcon,
   MoveUpIcon,
+  NameIcon,
+  NoteTextIcon,
   NullableIcon,
+  OnDeleteIcon,
+  OnUpdateIcon,
+  SwapIcon,
+  TableGroupIcon,
   UngroupTablesIcon,
   UniqueIcon,
 } from './icons.js';
 import { ButtonGroup, COLORS, Place, type ButtonSpec } from './inspector.js';
+import { ListMenu, type MenuEntry } from './list-menu.js';
+import { SOON } from './ribbon/commands.js';
 
-// The colours a table's or an enum's header takes: Blue, Green, Amber, Orange, Violet
-const HEADER_COLORS = [2, 3, 4, 5, 7];
-
-// A relation's end, as the DBML tools name them
-const ENDS = [
-  { head: HEAD_ONE, name: 'One' },
-  { head: HEAD_ONE_OR_MANY, name: 'Many' },
-  { head: HEAD_ZERO_OR_ONE, name: 'Zero or one' },
-  { head: HEAD_ZERO_OR_MANY, name: 'Zero or many' },
-];
-
-// The icon library, once loaded; undefined until then (its buttons show their names' first letter)
-function useIconSet(): IconSet | undefined {
-  const [icons, setIcons] = useState<IconSet | undefined>(undefined);
-
-  useEffect(() => {
-    let shown = true;
-    void loadIcons().then((set) => {
-      if (shown) {
-        setIcons(set);
-      }
-    });
-
-    return () => {
-      shown = false;
-    };
-  }, []);
-
-  return icons;
-}
-
-// The Table tab's icons: the table's own pressed, each named in its tooltip
-function TableIcons({
-  pressed,
-  onPick,
+// A button that opens a menu under it: its icon, a small chevron, its name in its tooltip
+function MenuButton({
+  label,
+  icon,
+  entries,
+  disabled = false,
 }: {
-  pressed: string | undefined;
-  onPick: (icon: string) => void;
+  label: string;
+  icon: ReactNode;
+  entries: () => MenuEntry[];
+  disabled?: boolean;
 }): ReactElement {
-  const icons = useIconSet();
+  const [at, setAt] = useState<{ x: number; y: number } | undefined>(undefined);
 
   return (
-    <ButtonGroup
-      label="Icon"
-      kind="segments"
-      buttons={TABLE_ICONS.map(({ icon, name }): ButtonSpec => {
-        const entry = icons?.byName.get(icon);
-        return {
-          label: `Icon: ${name}`,
-          ...(entry ? { icon: <IconGlyph icon={entry} size={16} /> } : { text: name.slice(0, 1) }),
-          pressed: pressed === icon,
-          press: () => {
-            onPick(icon);
-          },
-        };
-      })}
-    />
+    <div role="group" aria-label={label} className="inspector-segments">
+      <button
+        type="button"
+        className="inspector-icon-segment db-menu-button"
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={at !== undefined}
+        aria-disabled={disabled ? true : undefined}
+        title={disabled ? SOON : label}
+        onClick={(event) => {
+          if (disabled) {
+            return;
+          }
+
+          const box = event.currentTarget.getBoundingClientRect();
+          setAt({ x: box.left, y: box.bottom + 4 });
+        }}
+      >
+        {icon}
+        <ChevronIcon />
+      </button>
+      {at && (
+        <ListMenu
+          x={at.x}
+          y={at.y}
+          label={label}
+          entries={entries()}
+          onClose={() => {
+            setAt(undefined);
+          }}
+        />
+      )}
+    </div>
   );
 }
+
+// A menu's item, ticked when it is the one in use
+const item = (label: string, on: boolean, onPick: () => void): MenuEntry => ({
+  kind: 'item',
+  label,
+  icon: on ? '✓' : '',
+  onPick,
+});
 
 /**
  * DatabaseTabPanel
  *
- * Args:    tab: which of the Database page's tabs; state: the selection's, as the inspector reads
- *          it; onCommand: a Database command run; onEdit: an inspector's edit (a relation's ends,
- *          route and colour); onDelete: the selection deleted
- * Returns: the tab's controls, in places as the inspector's
+ * Args:    editing: the engine's Database editing; actions: its other commands; onFocus: a
+ *          field of the side panel to open and focus (Name, Note, Constraint name, an enum's new
+ *          value); onOpenColumn: a column to open in the side panel, its name selected; onDone:
+ *          a command run, the keyboard to give back to the board
+ * Returns: the tab's controls for what is selected, in places as the inspector's
  */
 export function DatabaseTabPanel({
-  tab,
-  state,
-  onCommand,
-  onEdit,
-  onDelete,
+  editing,
+  actions,
+  onFocus,
+  onOpenColumn,
+  onDone,
 }: {
-  tab: DatabaseTab;
-  state: ShownInspector;
-  onCommand: (command: DatabaseCommand) => void;
-  onEdit: (property: InspectorProperty, value: number | boolean) => void;
-  onDelete: () => void;
-}): ReactElement {
-  const run =
-    (command: DatabaseCommand): (() => void) =>
-    () => {
-      onCommand(command);
-    };
-  const swatches = (label: string): ReactElement => (
-    <ButtonGroup
-      label={label}
-      kind="swatches"
-      buttons={HEADER_COLORS.map((index): ButtonSpec => ({
-        label: COLORS[index]?.name ?? '',
-        color: COLORS[index]?.color ?? '',
-        press: run(`color:${String(index)}` as DatabaseCommand),
-      }))}
-    />
-  );
+  editing: DatabaseEditing;
+  actions: DatabaseActions;
+  onFocus: (field: PanelFocus['field']) => void;
+  onOpenColumn: (focus: ColumnFocus) => void;
+  onDone: () => void;
+}): ReactElement | null {
+  useEditingVersion(editing);
+  const icons = useIconSet();
+  const selection = editing.selection();
+  const tab = databaseTabName(selection);
+  // A command, then the keyboard back to the board
+  const done = (command: (() => void) | undefined): (() => void) | undefined =>
+    command === undefined
+      ? undefined
+      : () => {
+          command();
+          onDone();
+        };
+  const swatches = (keys: readonly string[]): ReactElement => {
+    const colors = new Set(keys.map((key) => editing.colorOf(key)));
+    const [shared] = colors.size === 1 ? colors : [undefined];
+
+    return (
+      <ButtonGroup
+        label="Colour"
+        kind="swatches"
+        buttons={COLORS.map(({ name, color }, index): ButtonSpec => ({
+          label: `Colour: ${name}`,
+          color,
+          pressed: shared === index,
+          press: done(() => {
+            for (const key of keys) {
+              editing.setColor(key, index);
+            }
+          }),
+        }))}
+      />
+    );
+  };
   const remove = (label: string): ReactElement => (
     <ButtonGroup
       label="Delete"
       kind="segments"
-      buttons={[{ label, icon: <DeleteIcon />, press: onDelete }]}
+      buttons={[
+        {
+          label,
+          icon: <DeleteIcon />,
+          press: done(() => {
+            editing.deleteSelection();
+          }),
+        },
+      ]}
     />
   );
+  const duplicate: ButtonSpec = {
+    label: 'Duplicate (Ctrl+D)',
+    icon: <DuplicateIcon />,
+    press: done(actions.duplicate),
+  };
 
-  return (
-    <aside aria-label={`${tab} tab`} className="inspector">
-      {tab === 'Table' && (
-        <>
-          <Place place="own">
-            <ButtonGroup
-              label="Columns"
-              kind="segments"
-              buttons={[
-                { label: 'Add column (Enter)', icon: <AddRowIcon />, press: run('addRow') },
-              ]}
-            />
-          </Place>
-          <Place place="look">
-            {swatches('Header colour')}
-            <TableIcons
-              pressed={
-                'tableIcon' in state && typeof state.tableIcon === 'string'
-                  ? state.tableIcon
-                  : undefined
-              }
-              onPick={(icon) => {
-                onCommand(`icon:${icon}`);
-              }}
-            />
-          </Place>
-          <Place place="extra">{remove('Delete table (Delete)')}</Place>
-        </>
-      )}
-      {tab === 'Enum' && (
-        <>
-          <Place place="own">
-            <ButtonGroup
-              label="Values"
-              kind="segments"
-              buttons={[{ label: 'Add value (C)', icon: <AddRowIcon />, press: run('addRow') }]}
-            />
-          </Place>
-          <Place place="look">{swatches('Header colour')}</Place>
-          <Place place="extra">{remove('Delete enum (Delete)')}</Place>
-        </>
-      )}
-      {tab === 'Column' && 'columnFlags' in state && state.columnFlags && (
-        <>
-          <Place place="own">
-            <ButtonGroup
-              label="Flags"
-              kind="segments"
-              buttons={[
-                {
-                  label: 'Primary key (K)',
-                  icon: <KeyIcon />,
-                  pressed: state.columnFlags.pk === true,
-                  press: run('flag:pk'),
-                },
-                {
-                  label: 'Unique (U)',
-                  icon: <UniqueIcon />,
-                  pressed: state.columnFlags.unique === true,
-                  press: run('flag:unique'),
-                },
-                {
-                  // Shown as NN on the row (docs/specs/database-tables.md, item 5)
-                  label: 'Not null',
-                  icon: <NullableIcon />,
-                  pressed: state.columnFlags.notNull === true,
-                  press: run('flag:notNull'),
-                },
-                {
-                  label: 'Auto increment',
-                  icon: <IncrementIcon />,
-                  pressed: state.columnFlags.increment === true,
-                  press: run('flag:increment'),
-                },
-              ]}
-            />
-          </Place>
-          <Place place="look">
-            <ButtonGroup
-              label="Order"
-              kind="segments"
-              buttons={[
-                { label: 'Move up (Alt+↑)', icon: <MoveUpIcon />, press: run('moveUp') },
-                { label: 'Move down (Alt+↓)', icon: <MoveDownIcon />, press: run('moveDown') },
-                { label: 'Add column (C)', icon: <AddRowIcon />, press: run('addRow') },
-              ]}
-            />
-          </Place>
-          <Place place="extra">{remove('Delete column (Delete)')}</Place>
-        </>
-      )}
-      {tab === 'Relation' && 'kind' in state && state.kind === 'arrows' && (
-        <>
-          <Place place="own">
-            {(['start', 'end'] as const).map((end) => (
-              <ButtonGroup
-                key={end}
-                label={end === 'start' ? 'Start' : 'End'}
-                kind="segments"
-                buttons={ENDS.map(({ head, name }): ButtonSpec => ({
-                  label: `${end === 'start' ? 'Start' : 'End'}: ${name}`,
-                  icon: <HeadIcon head={head} />,
-                  pressed: state[end] === head,
-                  press: () => {
-                    onEdit(end === 'start' ? 'startHead' : 'endHead', head);
-                  },
-                }))}
-              />
-            ))}
-            <ButtonGroup
-              label="Swap ends"
-              kind="segments"
-              buttons={[
-                {
-                  label: 'Swap ends',
-                  text: '⇄',
-                  press: () => {
-                    onEdit('swapHeads', true);
-                  },
-                },
-              ]}
-            />
-          </Place>
-          <Place place="look">
-            <ButtonGroup
-              label="Route"
-              kind="segments"
-              buttons={[
-                { value: ROUTE_ELBOW, name: 'Elbow' },
-                { value: ROUTE_STRAIGHT, name: 'Straight' },
-              ].map(({ value, name }): ButtonSpec => ({
-                label: `Route: ${name}`,
-                text: name === 'Elbow' ? '⌐' : '—',
-                pressed: state.route === value,
+  if (tab === 'Table' && selection.kind === 'tables') {
+    const [key = ''] = selection.keys;
+    const table = editing.table(key);
+    const groups = actions.groups?.() ?? [];
+    const group = actions.groupOf?.(key);
+    const { joinGroup } = actions;
+
+    return (
+      <aside aria-label="Table tab" className="inspector">
+        <Place place="own">
+          <ButtonGroup
+            label="Table"
+            kind="segments"
+            buttons={[
+              {
+                label: 'Add column (Enter)',
+                icon: <AddRowIcon />,
                 press: () => {
-                  onEdit('route', value);
+                  if (table) {
+                    const added = addColumn(table);
+                    editing.setTable(key, added.table);
+                    editing.selectColumns(key, [added.id]);
+                    onOpenColumn({ table: key, id: added.id });
+                  }
                 },
-              }))}
-            />
-          </Place>
-          <Place place="extra">{remove('Delete relation (Delete)')}</Place>
-        </>
-      )}
-      {tab === 'Table group' && (
-        <>
-          <Place place="own">
-            <ButtonGroup
-              label="Group"
-              kind="segments"
-              buttons={[
-                { label: 'Ungroup the tables', icon: <UngroupTablesIcon />, press: run('ungroup') },
-              ]}
-            />
-          </Place>
-          <Place place="extra">{remove('Delete the group and its tables (Delete)')}</Place>
-        </>
-      )}
-    </aside>
-  );
+              },
+              {
+                label: 'Name (F2)',
+                icon: <NameIcon />,
+                press: () => {
+                  onFocus('name');
+                },
+              },
+              {
+                label: 'Note',
+                icon: <NoteTextIcon />,
+                press: () => {
+                  onFocus('note');
+                },
+              },
+            ]}
+          />
+        </Place>
+        <Place place="look">
+          {swatches([key])}
+          <MenuButton
+            label="Icon"
+            icon={
+              <TableIconGlyph
+                icons={icons}
+                icon={table?.icon ?? 'table'}
+                name={table?.icon ?? 'Table'}
+                size={16}
+              />
+            }
+            entries={() =>
+              TABLE_ICONS.map(({ icon, name }) => ({
+                kind: 'item',
+                label: `Icon: ${name}`,
+                icon: <TableIconGlyph icons={icons} icon={icon} name={name} size={16} />,
+                onPick: () => {
+                  if (table) {
+                    editing.setTable(key, { ...table, icon: icon === 'table' ? null : icon });
+                  }
+
+                  onDone();
+                },
+              }))
+            }
+          />
+          <MenuButton
+            label="Group"
+            icon={<TableGroupIcon />}
+            disabled={joinGroup === undefined}
+            entries={() => [
+              item('No group', group === undefined, () => {
+                joinGroup?.(key, null);
+                onDone();
+              }),
+              ...groups.map(({ key: other, name }) =>
+                item(name, group === other, () => {
+                  joinGroup?.(key, other);
+                  onDone();
+                }),
+              ),
+              { kind: 'separator' },
+              item('New group…', false, () => {
+                joinGroup?.(key, 'new');
+              }),
+            ]}
+          />
+        </Place>
+        <Place place="extra">
+          <ButtonGroup label="Copy" kind="segments" buttons={[duplicate]} />
+          {remove('Delete table (Delete)')}
+        </Place>
+      </aside>
+    );
+  }
+
+  if (tab === 'Column' && selection.kind === 'columns') {
+    const table = editing.table(selection.table);
+    const ids = new Set(selection.ids);
+    const columns = table?.columns.filter((column) => ids.has(column.id)) ?? [];
+    const flag = (name: 'pk' | 'notNull' | 'unique'): boolean =>
+      columns.length > 0 && columns.every((column) => column[name]);
+    // A modifier set on every column selected, or taken off them all when they all have it
+    const toggle =
+      (name: 'pk' | 'notNull' | 'unique'): (() => void) =>
+      () => {
+        if (!table) {
+          return;
+        }
+
+        const on = !flag(name);
+        const patch: Partial<ColumnDef> = { [name]: on };
+        editing.setTable(
+          selection.table,
+          selection.ids.reduce((next, id) => updateColumn(next, id, patch), table),
+        );
+      };
+    const move =
+      (delta: -1 | 1): (() => void) =>
+      () => {
+        if (table) {
+          editing.setTable(selection.table, moveColumns(table, selection.ids, delta));
+        }
+      };
+    const [first] = selection.ids;
+
+    return (
+      <aside aria-label="Column tab" className="inspector">
+        <Place place="own">
+          <ButtonGroup
+            label="Modifiers"
+            kind="segments"
+            buttons={[
+              {
+                label: 'Primary key (K)',
+                icon: <KeyIcon />,
+                pressed: flag('pk'),
+                press: toggle('pk'),
+              },
+              {
+                label: 'Not null (N)',
+                icon: <NullableIcon />,
+                pressed: flag('pk') || flag('notNull'),
+                press: toggle('notNull'),
+              },
+              {
+                label: 'Unique (U)',
+                icon: <UniqueIcon />,
+                pressed: flag('unique'),
+                press: toggle('unique'),
+              },
+            ]}
+          />
+          <ButtonGroup
+            label="Edit"
+            kind="segments"
+            buttons={[
+              {
+                label: 'Edit (Enter)',
+                icon: <EditColumnIcon />,
+                press: () => {
+                  if (first !== undefined) {
+                    onOpenColumn({ table: selection.table, id: first });
+                  }
+                },
+              },
+            ]}
+          />
+        </Place>
+        <Place place="look">
+          <ButtonGroup
+            label="Order"
+            kind="segments"
+            buttons={[
+              { label: 'Move up (Alt+↑)', icon: <MoveUpIcon />, press: move(-1) },
+              { label: 'Move down (Alt+↓)', icon: <MoveDownIcon />, press: move(1) },
+            ]}
+          />
+        </Place>
+        <Place place="extra">{remove('Delete column (Delete)')}</Place>
+      </aside>
+    );
+  }
+
+  if (tab === 'Relation' && selection.kind === 'relation') {
+    const key = selection.key;
+    const relation = editing.relation(key);
+    const ends = editing.relationEnds(key);
+    const { swapRelation, makeJoinTable } = actions;
+    const actionMenu =
+      (which: 'onDelete' | 'onUpdate'): (() => MenuEntry[]) =>
+      () =>
+        ACTIONS.map(({ value, text }) =>
+          item(text, (relation?.[which] ?? '') === value, () => {
+            if (relation) {
+              editing.setRelation(key, { ...relation, [which]: actionOf(value) });
+            }
+
+            onDone();
+          }),
+        );
+
+    return (
+      <aside aria-label="Relation tab" className="inspector">
+        <Place place="own">
+          <ButtonGroup
+            label="Cardinality"
+            kind="segments"
+            buttons={CARDINALITIES.map((cardinality): ButtonSpec => ({
+              label: `Cardinality ${cardinality}`,
+              text: cardinality,
+              pressed: ends?.cardinality === cardinality,
+              press: done(() => {
+                if (relation) {
+                  editing.setRelation(key, relation, cardinality);
+                }
+              }),
+            }))}
+          />
+          <ButtonGroup
+            label="Direction"
+            kind="segments"
+            buttons={[
+              {
+                label: 'Swap direction',
+                icon: <SwapIcon />,
+                press: done(
+                  swapRelation &&
+                    (() => {
+                      swapRelation(key);
+                    }),
+                ),
+              },
+            ]}
+          />
+        </Place>
+        <Place place="look">
+          <MenuButton label="On delete" icon={<OnDeleteIcon />} entries={actionMenu('onDelete')} />
+          <MenuButton label="On update" icon={<OnUpdateIcon />} entries={actionMenu('onUpdate')} />
+          <ButtonGroup
+            label="Constraint"
+            kind="segments"
+            buttons={[
+              {
+                label: 'Constraint name',
+                icon: <NameIcon />,
+                press: () => {
+                  onFocus('constraint');
+                },
+              },
+              ...(ends?.cardinality === 'N:N'
+                ? [
+                    {
+                      label: 'Make a join table',
+                      icon: <JoinTableIcon />,
+                      press: done(
+                        makeJoinTable &&
+                          (() => {
+                            makeJoinTable(key);
+                          }),
+                      ),
+                    },
+                  ]
+                : []),
+            ]}
+          />
+        </Place>
+        <Place place="extra">{remove('Delete relation (Delete)')}</Place>
+      </aside>
+    );
+  }
+
+  if (tab === 'Enum' && selection.kind === 'enum') {
+    const key = selection.key;
+
+    return (
+      <aside aria-label="Enum tab" className="inspector">
+        <Place place="own">
+          <ButtonGroup
+            label="Enum"
+            kind="segments"
+            buttons={[
+              {
+                label: 'Add value',
+                icon: <AddRowIcon />,
+                press: () => {
+                  const enumeration = editing.enumeration(key);
+
+                  if (enumeration) {
+                    editing.setEnum(key, {
+                      ...enumeration,
+                      values: [
+                        ...enumeration.values,
+                        { name: freeValueName(enumeration), note: null },
+                      ],
+                    });
+                    onFocus('lastValue');
+                  }
+                },
+              },
+              {
+                label: 'Edit',
+                icon: <EditColumnIcon />,
+                press: () => {
+                  onFocus('name');
+                },
+              },
+            ]}
+          />
+        </Place>
+        <Place place="look">{swatches([key])}</Place>
+        <Place place="extra">{remove('Delete enum (Delete)')}</Place>
+      </aside>
+    );
+  }
+
+  if (tab === 'Group' && selection.kind === 'group') {
+    const key = selection.key;
+    const { ungroup, arrangeGroup } = actions;
+
+    return (
+      <aside aria-label="Group tab" className="inspector">
+        <Place place="own">
+          <ButtonGroup
+            label="Group"
+            kind="segments"
+            buttons={[
+              {
+                label: 'Name',
+                icon: <NameIcon />,
+                press: () => {
+                  onFocus('name');
+                },
+              },
+              {
+                label: 'Arrange its tables',
+                icon: <ArrangeTablesIcon />,
+                press: done(
+                  arrangeGroup &&
+                    (() => {
+                      arrangeGroup(key);
+                    }),
+                ),
+              },
+              {
+                label: 'Ungroup',
+                icon: <UngroupTablesIcon />,
+                press: done(
+                  ungroup &&
+                    (() => {
+                      ungroup(key);
+                    }),
+                ),
+              },
+            ]}
+          />
+        </Place>
+        <Place place="look">{swatches([key])}</Place>
+      </aside>
+    );
+  }
+
+  if (tab === 'Selection') {
+    const tables = selection.kind === 'tables' ? selection.keys : undefined;
+
+    return (
+      <aside aria-label="Selection tab" className="inspector">
+        <Place place="own">
+          <ButtonGroup
+            label="Selection"
+            kind="segments"
+            buttons={[
+              duplicate,
+              ...(tables === undefined
+                ? []
+                : [{ label: 'Group (G)', icon: <TableGroupIcon />, press: done(actions.group) }]),
+            ]}
+          />
+        </Place>
+        {tables !== undefined && <Place place="look">{swatches(tables)}</Place>}
+        <Place place="extra">{remove('Delete (Delete)')}</Place>
+      </aside>
+    );
+  }
+
+  return null;
 }
