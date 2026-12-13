@@ -297,6 +297,9 @@ export class BoardRenderer {
   // The field a brick's text is written in (docs/specs/text-editing.md), once the canvas is in
   // the page; the font that measures the texts, once loaded
   private textEditor: TextEditor | undefined;
+
+  /** Told when Enter ends a Database table's row being written: the engine adds the next. */
+  onRowEnd: (() => void) | undefined;
   // The texts the browser draws while they can be read, and a count of the chunks' changes
   private htmlTexts: HtmlTexts | undefined;
   private chunksVersion = 0;
@@ -581,6 +584,10 @@ export class BoardRenderer {
     // The Lines row follows the caret in the text written (docs/specs/rich-text.md, item 5)
     this.textEditor.onCaret = () => {
       this.onSelection();
+    };
+    // Enter at the end of a table's row (docs/specs/diagram-pages.md, item 11)
+    this.textEditor.onRowEnd = () => {
+      this.onRowEnd?.();
     };
     // The depth test passes when nearer or equal: each brick over those before it, each text over
     // its own brick (depth.ts); PixiJS never sets the function itself
@@ -1619,7 +1626,7 @@ export class BoardRenderer {
         // Its instances, its ranks (float32, one a brick) and its strokes
         bytes: instances.byteLength + order.byteLength + strokeBytes,
       });
-      this.texts.add(next.place, instances, texts, order);
+      this.texts.add(next.place, instances, texts, order, next.chunk.roles);
       this.chunksVersion += 1;
       // The live bricks it holds hidden in it, before its first frame
       this.live.addChunk({

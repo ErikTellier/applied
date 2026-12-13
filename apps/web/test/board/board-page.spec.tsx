@@ -130,6 +130,7 @@ function fakeEngine(): BoardEngine {
     duplicate: vi.fn(),
     groupTables: vi.fn(),
     showProblem: vi.fn(),
+    database: vi.fn(),
     stack: vi.fn(),
     stackable: vi.fn(() => ({ front: false, forward: false, backward: false, back: false })),
     group: vi.fn(),
@@ -618,6 +619,7 @@ describe('BoardPage, the shell (notebook.md, step 1)', () => {
     expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
     act(() => {
       engine.inspector.set({
+        role: 0,
         count: 2,
         name: undefined,
         fill: 0,

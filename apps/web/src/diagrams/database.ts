@@ -199,6 +199,8 @@ function stacked(
     color: 1,
     border: BORDER_THIN,
     layout: TABLE_LAYOUT,
+    // Hugging its rows: a row added or removed grows or shrinks it
+    handSized: false,
   };
 
   return { frame, header, rows };

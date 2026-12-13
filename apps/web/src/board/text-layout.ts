@@ -99,6 +99,10 @@ export interface TextRow {
   divider: boolean;
   centred: boolean;
   width: number;
+  /** Placed at the room's right end rather than by the text's alignment (a column's type). */
+  right?: boolean;
+  /** Its own colour, an index of BRICK_COLORS, over the brick's (a column's type, in grey). */
+  tone?: number;
 }
 
 /**
@@ -116,6 +120,8 @@ export interface TextLayout {
   align: number;
   room: number;
   offsetY: number;
+  /** Whether its rows are a column's name and type, side by side on one line. */
+  columns?: boolean;
   /** A rich text's rows, `lines` their texts; undefined for a plain text. */
   rows?: TextRow[] | undefined;
   /** The rows' height together, in board units: a rich text's block. */
@@ -140,7 +146,90 @@ export function blockHeightOf(layout: TextLayout): number {
  *          alignment places it
  */
 export function rowStart(row: TextRow, centreX: number, layout: TextLayout): number {
+  if (row.right === true) {
+    return centreX + layout.room / 2 - row.width;
+  }
+
   return row.centred ? centreX - row.width / 2 : lineStart(row.width, centreX, layout);
+}
+
+/** A Database page's table header and column bricks (docs/specs/diagram-pages.md, item 12). */
+export const ROLE_TABLE_NAME = 2;
+export const ROLE_COLUMN = 3;
+
+/** The colour a column's type is drawn in: Grey. */
+export const COLUMN_TYPE_TONE = 1;
+
+/**
+ * layoutColumn
+ *
+ * Args:    text: a column's line (`name type [flags] [-- note]`); textSize; width, _height: its
+ *          brick's (its line is centred as any text's); measure: the font's widths; header: a
+ *          table's header, its name alone and bold
+ * Returns: one line of two rows, as the DBML tools draw a column: its name at the left, bold when
+ *          it is the key, and its type at the right in grey; the flags and the note are not
+ *          drawn (the selection's tab shows them). Each is cut with "…" to leave the other room.
+ */
+export function layoutColumn(
+  text: string,
+  textSize: number,
+  width: number,
+  _height: number,
+  measure: Measure,
+  header = false,
+): TextLayout {
+  const fontSize = textSizeOf(textSize);
+  const lineHeight = fontSize * LINE_HEIGHT_RATIO;
+  const padding = paddingOf(0);
+  const room = Math.max(width - 2 * padding, 0);
+  const words = text.split('--')[0]?.trim().split(/\s+/) ?? [];
+  const name = words[0] ?? '';
+  // A header's line is its name alone
+  const type = header ? '' : (words[1] ?? '');
+  const key = header || words.slice(2).some((word) => word.toLowerCase() === 'pk');
+  const face = key ? FACE_BOLD : 0;
+  // The type keeps up to half the room, the name what is left, a space between them
+  const gap = measure(' ') * fontSize * 2;
+  const typeRoom = room / 2 / fontSize;
+  const shownType = measure(type) <= typeRoom ? type : fit(type, typeRoom, measure, ELLIPSIS);
+  const typeWidth = measure(shownType) * fontSize;
+  const nameRoom = Math.max(room - typeWidth - gap, 0) / fontSize;
+  const faced = (part: string): number => measure(part, face);
+  const shownName = faced(name) <= nameRoom ? name : fit(name, nameRoom, faced, ELLIPSIS);
+  const row = (part: string, rowFace: number, partWidth: number): TextRow => ({
+    text: part,
+    face: rowFace,
+    fontSize,
+    // Both on one line, the block centred in the brick as any text
+    top: 0,
+    height: lineHeight,
+    indent: 0,
+    bullet: false,
+    divider: false,
+    centred: false,
+    width: partWidth,
+  });
+  const rows: TextRow[] = [];
+
+  if (shownName !== '') {
+    rows.push(row(shownName, face, faced(shownName) * fontSize));
+  }
+
+  if (shownType !== '') {
+    rows.push({ ...row(shownType, 0, typeWidth), right: true, tone: COLUMN_TYPE_TONE });
+  }
+
+  return {
+    lines: rows.map((each) => each.text),
+    fontSize,
+    lineHeight,
+    align: ALIGN_LEFT,
+    room,
+    offsetY: 0,
+    rows,
+    blockHeight: rows.length > 0 ? lineHeight : 0,
+    columns: true,
+  };
 }
 
 /**
@@ -276,7 +365,22 @@ export function layoutText(
   shape = 0,
   align = ALIGN_CENTER,
   rich = false,
+  role = 0,
 ): TextLayout {
+  // A Database page's column: its name and its type (docs/specs/diagram-pages.md, item 12)
+  if (role === ROLE_COLUMN && shape !== SHAPE_FRAME) {
+    return layoutColumn(text, textSize, width, height, measure);
+  }
+
+  // A table's header: its name, bold, whether or not its text says so
+  if (role === ROLE_TABLE_NAME && shape !== SHAPE_FRAME) {
+    const name = text
+      .trim()
+      .replace(/^\*\*(.*)\*\*$/s, '$1')
+      .trim();
+    return layoutColumn(name, textSize, width, height, measure, true);
+  }
+
   const fontSize = textSizeOf(textSize);
   const lineHeight = fontSize * LINE_HEIGHT_RATIO;
 

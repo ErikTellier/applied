@@ -192,6 +192,8 @@ function writeRows(
   const anchorY = title ? title.y : centreY;
   const turn = title ? titleTurn(title) : angle;
   let written = 0;
+  // The colour the row being written is drawn in: its own, or the brick's
+  let tone = color;
 
   const quad = (
     x: number,
@@ -200,12 +202,14 @@ function writeRows(
     height: number,
     u: { u0: number; v0: number; u1: number; v1: number },
   ): void => {
-    out.push(x, y, width, height, u.u0 + color * COLOR_STEP, u.v0, u.u1, u.v1, rank);
+    out.push(x, y, width, height, u.u0 + tone * COLOR_STEP, u.v0, u.u1, u.v1, rank);
     out.push(anchorX, anchorY, turn);
     written += 1;
   };
 
   for (const row of rows) {
+    tone = row.tone ?? color;
+
     if (row.divider) {
       // The room's width, or the row's when the text is not in a room (a label)
       const width = layout.room > 0 ? layout.room : row.width;

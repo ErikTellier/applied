@@ -25,6 +25,8 @@ import {
 import { fetchAgents, type AgentsState } from '../api/agents.js';
 import { AgentsPanel } from '../ui/agents-panel.js';
 import { ProblemsCount, ProblemsPanel } from '../ui/problems-panel.js';
+import { DatabaseTabPanel } from '../ui/database-tab.js';
+import type { DatabaseTab } from '../diagrams/database-edits.js';
 import { pageProblems, type NotebookPage, type PageProblem } from '../api/notebook.js';
 import { Inspector, selectionTab } from '../ui/inspector.js';
 import { NotebookLists } from '../ui/notebook-lists.js';
@@ -236,6 +238,15 @@ function useProblems(page: NotebookPage | undefined, saved: boolean): PageProble
   return found !== undefined && found.id === id ? found.problems : NO_PROBLEMS;
 }
 
+// The selection tabs of a Database page
+const DATABASE_TABS: ReadonlySet<string> = new Set<DatabaseTab>([
+  'Table',
+  'Column',
+  'Relation',
+  'Enum',
+  'Table group',
+]);
+
 // A page with no problems found yet
 const NO_PROBLEMS: PageProblem[] = [];
 
@@ -380,6 +391,11 @@ function Shell({
   // are in Home (docs/specs/ribbon-unified.md, item 7)
   const tabOfSelection = inspector && !note ? selectionTab(inspector) : undefined;
   const contextual = tabOfSelection === 'Pen' ? undefined : tabOfSelection;
+  // A Database page's tab (docs/specs/diagram-pages.md, item 17), on its pages alone
+  const databaseTab =
+    page?.diagram === 'database' && DATABASE_TABS.has(contextual ?? '')
+      ? (contextual as DatabaseTab)
+      : undefined;
 
   useEffect(() => {
     if (shell) {
@@ -743,7 +759,26 @@ function Shell({
             )
           }
         >
-          {engine && shell && active === 'context' && inspector && (
+          {engine && shell && active === 'context' && inspector && databaseTab && (
+            <DatabaseTabPanel
+              key={contextual}
+              tab={databaseTab}
+              state={inspector}
+              onCommand={(command) => {
+                engine.database(command);
+                keyboardBack();
+              }}
+              onEdit={(property, value) => {
+                engine.edit(property, value);
+                keyboardBack();
+              }}
+              onDelete={() => {
+                engine.removeSelected();
+                keyboardBack();
+              }}
+            />
+          )}
+          {engine && shell && active === 'context' && inspector && !databaseTab && (
             <Inspector
               key={contextual}
               state={inspector}
@@ -972,7 +1007,9 @@ function Shell({
           )}
           {shell?.empty && !hidden && (
             <p className="empty-hint">
-              The page is empty. Choose Rectangle (R) to draw a first brick.
+              {page?.diagram === 'database'
+                ? 'The page is empty. Choose Table (T) to place a first table.'
+                : 'The page is empty. Choose Rectangle (R) to draw a first brick.'}
             </p>
           )}
           {children}

@@ -67,6 +67,8 @@ interface ChunkTexts {
   instances: ArrayBuffer;
   texts: TextBlock;
   order: Uint32Array;
+  // Its bricks' roles on a diagram page, one byte each; none for a chunk of no role
+  roles: Uint8Array | undefined;
   // Its texts by cell, a map a size, made once that size is first readable in view
   cells: (Map<number, number[]> | undefined)[];
   built: Map<number, BuiltCell>;
@@ -162,10 +164,17 @@ export class BoardTexts {
    * add
    *
    * Args:    place: the chunk; instances: its bricks in the GPU layout; texts: their texts;
-   *          order: their orders, their ranks (docs/specs/stacking-order.md)
+   *          order: their orders, their ranks (docs/specs/stacking-order.md); roles: its bricks'
+   *          on a diagram page, which lay a column's text out as its name and type
    * Purpose: keeps the chunk's texts, to build when they come into view
    */
-  add(place: Place, instances: ArrayBuffer, texts: TextBlock, order: Uint32Array): void {
+  add(
+    place: Place,
+    instances: ArrayBuffer,
+    texts: TextBlock,
+    order: Uint32Array,
+    roles?: Uint8Array,
+  ): void {
     this.remove(chunkKey(place.cx, place.cy));
     const container = new Container();
     container.visible = false;
@@ -175,6 +184,7 @@ export class BoardTexts {
       instances,
       texts,
       order,
+      roles,
       cells: SIZES.map(() => undefined),
       built: new Map(),
       largest: largestSize(instances, texts),
@@ -424,6 +434,7 @@ export class BoardTexts {
         shapeAt(bytes, i),
         letteringAt(bytes, i).align,
         richAt(bytes, i),
+        chunk.roles?.[i] ?? 0,
       );
 
       if (layout.lines.length === 0) {
@@ -501,7 +512,7 @@ export class BoardTexts {
         continue;
       }
 
-      const key = `${String(fields.textSize)}|${String(fields.align)}|${String(fields.shape)}|${String(fields.width)}|${String(fields.height)}|${fields.rich === true ? 'r' : ''}|${fields.text}`;
+      const key = `${String(fields.role)}|${String(fields.textSize)}|${String(fields.align)}|${String(fields.shape)}|${String(fields.width)}|${String(fields.height)}|${fields.rich === true ? 'r' : ''}|${fields.text}`;
       let glyphs = this.liveGlyphs.get(key) ?? kept.get(key);
 
       if (!glyphs) {
@@ -515,6 +526,7 @@ export class BoardTexts {
           fields.shape,
           fields.align,
           fields.rich === true,
+          fields.role,
         );
         writeGlyphs(out, layout, 0, 0, 0, font);
         glyphs = { size: fields.textSize, glyphs: Float32Array.from(out) };

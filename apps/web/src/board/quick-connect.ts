@@ -67,6 +67,8 @@ export interface ConnectBox {
   shape: number;
   /** Its angle, in turns (docs/specs/rotation.md): a turned brick shows no handles. */
   angle?: number;
+  /** Its role on a diagram page (docs/specs/diagram-pages.md): a table's part shows none. */
+  role?: number;
 }
 
 /**
@@ -100,13 +102,15 @@ export function opposite(side: number): number {
  *
  * Args:    box: a brick; scale: the view's
  * Returns: whether it may show its handles at that scale: not a frame nor a stroke (arrows do not
- * anchor to it, docs/specs/pencil.md), at the bricks' level, and
+ * anchor to it, docs/specs/pencil.md), no part of a diagram's type (a table's row is joined by the
+ * Relation tool, docs/specs/diagram-pages.md), at the bricks' level, and
  * its smaller side at least HANDLE_MIN_SIDE_PX on the screen
  */
 export function showsHandles(box: ConnectBox, scale: number): boolean {
   return (
     box.shape !== SHAPE_FRAME &&
     box.shape !== SHAPE_STROKE &&
+    (box.role ?? 0) === 0 &&
     (box.angle ?? 0) === 0 &&
     scale >= SQUARES_MIN_SCALE &&
     Math.min(box.width, box.height) * scale >= HANDLE_MIN_SIDE_PX

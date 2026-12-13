@@ -84,6 +84,8 @@ describe('inspectorStateOf', () => {
 
   it('names one brick by the first line of its text', () => {
     expect(inspectorStateOf([brick()])).toEqual({
+      role: 0,
+      columnFlags: undefined,
       count: 1,
       name: 'API passerelle',
       fill: 2,
@@ -121,6 +123,8 @@ describe('inspectorStateOf', () => {
     ]);
 
     expect(state).toEqual({
+      role: 0,
+      columnFlags: undefined,
       count: 2,
       name: undefined,
       fill: 'mixed',
@@ -415,6 +419,7 @@ describe('the arrows selected', () => {
       arrowInspectorStateOf([arrow(), arrow({ width: ARROW_THICK, endHead: HEAD_NONE })]),
     ).toEqual({
       kind: 'arrows',
+      role: 0,
       count: 2,
       lines: false,
       width: 'mixed',

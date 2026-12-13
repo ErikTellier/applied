@@ -244,6 +244,8 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
                 frame.color = 1;
                 frame.border = BORDER_THIN;
                 frame.layout = Some(table_layout());
+                // Hugging its rows: a row added or removed grows or shrinks it
+                frame.hand_sized = false;
                 let frame_ref = plan.add_brick(Some(&name), frame, None)?;
                 let mut header = base(
                     ROLE_TABLE_NAME,

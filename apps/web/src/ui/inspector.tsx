@@ -110,6 +110,7 @@ import {
 } from './icons.js';
 import { CurvedIcon, ElbowIcon, HeadPicker, StraightIcon } from './head-picker.js';
 import { SOON } from './ribbon/commands.js';
+import { databaseTabOf } from '../diagrams/database-edits.js';
 import { PinnedSlot } from './ribbon/pinned.js';
 
 /** The fills, in BRICK_FILLS' order: their names, colours and borders (the design's). */
@@ -157,7 +158,7 @@ const SHAPES = [
 
 // A button of a group: its name, its text or its look, whether pressed, what it does (none: to
 // come, disabled)
-interface ButtonSpec {
+export interface ButtonSpec {
   label: string;
   text?: string;
   icon?: ReactElement;
@@ -173,7 +174,7 @@ const named = (label: string, value: Common<unknown>): string =>
 
 // The buttons of one group: one Tab stop (the pressed one, else the first), the arrows, Home and
 // End moving among them
-function ButtonGroup({
+export function ButtonGroup({
   label,
   kind,
   buttons,
@@ -567,7 +568,7 @@ export function Inspector({
 // text, then the extras, each as wide as its content. The line wraps place by place, the last
 // first, so the extras go behind the ribbon's "…" before the daily settings. An extra is named as
 // a group when given a name (a single row of choices is named by itself)
-function Place({
+export function Place({
   place,
   label,
   lead,
@@ -1724,10 +1725,19 @@ function AngleBody({ angle, set }: { angle: Common<number>; set: Setter }): Reac
  *
  * Args:    state: what the selection has, as the inspector shows it
  * Returns: the name of the ribbon's tab that shows it (docs/specs/notebook.md, Key functionality
- * 7): Pen while the Pencil is held, Arrow or Line, Picture, Icon, Stroke, Frame, Text, Note, Group,
+ * 7): a Database page's Table, Column, Relation, Enum or Table group (diagram-pages.md, item 17);
+ * Pen while the Pencil is held, Arrow or Line, Picture, Icon, Stroke, Frame, Text, Note, Group,
  * else Shape
  */
 export function selectionTab(state: ShownInspector): string {
+  // A Database page's bricks or relations: their role's tab (docs/specs/diagram-pages.md, item 17)
+  const database =
+    'role' in state && state.role !== 'mixed' ? databaseTabOf([state.role]) : undefined;
+
+  if (database) {
+    return database;
+  }
+
   if ('kind' in state) {
     return state.kind === 'pencil' ? 'Pen' : state.lines ? 'Line' : 'Arrow';
   }
