@@ -10,6 +10,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
 import { boardFrame, pressBoardCorner, query } from '../support/board-view.js';
+import { emptyRegions } from '../support/pages.js';
 
 test.setTimeout(60_000);
 
@@ -23,6 +24,10 @@ async function resetNotebook(): Promise<void> {
   const { notebook } = (await response.json()) as {
     notebook: { pages: { id: number; region: number }[] };
   };
+
+  // Their bricks deleted first: a page deleted keeps them (support/pages.ts)
+
+  await emptyRegions(notebook.pages.map((entry) => entry.region));
 
   for (const entry of notebook.pages.filter((candidate) => candidate.region !== 0)) {
     await fetch(`${E2E.apiUrl}/v1/pages/${String(entry.id)}`, { method: 'DELETE' });
