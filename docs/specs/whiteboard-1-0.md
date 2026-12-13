@@ -1,6 +1,8 @@
 # Whiteboard 1.0: notes and database diagrams taken out of the code
 
-- **Status:** Proposed (2026-12-14), waiting for approval.
+- **Status:** Approved (Erik Tellier, 2026-12-14): an existing file is refused, not set aside, and
+  the existing files (the dev, e2e and bench boards, the desktop app's) are deleted; the removed
+  features' specs are deleted.
 - **Depends on:** `whiteboard-shell.md` (the shell the 1.0 keeps).
 - **Removes:** `notes.md`, `notebook.md`'s note pages, `diagram-pages.md`, and every
   `database-*.md` (editor, tables, indexes, relations plus, schemas and views, routines, detail
@@ -76,6 +78,10 @@ does).
 - The release of 1.0 itself (`pnpm release major`): when asked.
 
 ## Open questions
+
+Answered at the approval: an existing file made with the deleted migrations is refused by the
+server as today ("The applied migration … is missing"), and the existing files are deleted, as
+they are test files; the removed features' specs are deleted.
 
 1. **An existing file** (yours in `%APPDATA%\applied\board.sqlite`, the dev board) has applied
    the deleted migrations, so the server refuses it ("The applied migration … is missing").
