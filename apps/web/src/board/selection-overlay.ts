@@ -13,6 +13,7 @@
 // number of device pixels on the pixel grid, the frame square cornered (selection-frame.md). Three
 // instanced meshes (the guides, the frames, the rest over them), written again only when the
 // selection, the bricks or the view changed; the size label a Text in Inter.
+import { BLOCK_COLUMN, BLOCK_ENUM_VALUE } from './table-blocks.js';
 import { Container, Text } from 'pixi.js';
 import {
   BORDER_WIDTHS,
@@ -421,7 +422,14 @@ export class SelectionOverlay {
     const hovered =
       selection.hovered === undefined ? undefined : bricks.fieldsOf(selection.hovered);
 
-    if (hovered && detailed && !selection.busy) {
+    // A Database page's row shows its hover band instead (board-blocks.ts)
+    if (
+      hovered &&
+      detailed &&
+      !selection.busy &&
+      hovered.role !== BLOCK_COLUMN &&
+      hovered.role !== BLOCK_ENUM_VALUE
+    ) {
       const rect = screenRect(hovered);
       const halo = haloOutline(rect, brickRadius(rect, view.scale, hovered.shape), ratio);
       haloShape(shapes, halo, hovered.shape, hovered.angle);

@@ -36,6 +36,36 @@ import {
   TEXT_SIZES,
 } from '@applied/contracts/brick';
 import { FACE_BOLD, faceOf } from './text-faces.js';
+import {
+  BADGE_FONT,
+  BADGE_SIZE,
+  BADGE_UNIQUE,
+  BLOCK_COLUMN,
+  BLOCK_ENUM_VALUE,
+  BLOCK_GROUP,
+  BLOCK_TABLE_NAME,
+  CELL_GAP,
+  columnNaturalWidth,
+  columnParts,
+  FLAG_FONT,
+  GROUP_FONT,
+  HEADER_FONT,
+  HEADER_ICON,
+  HEADER_BAND,
+  HEADER_PADDING,
+  headerInset,
+  headerParts,
+  isBlockRole,
+  NAME_FONT,
+  PILL_PADDING,
+  ROW_LINE,
+  ROW_PADDING,
+  TAB_PADDING,
+  TONE_INK,
+  TONE_MUTED,
+  TONE_WHITE,
+  TYPE_FONT,
+} from './table-blocks.js';
 
 /** The space between a brick's edge and its text, in board units. */
 export const TEXT_PADDING = 12;
@@ -101,8 +131,13 @@ export interface TextRow {
   width: number;
   /** Placed at the room's right end rather than by the text's alignment (a column's type). */
   right?: boolean;
-  /** Its own colour, an index of BRICK_COLORS, over the brick's (a column's type, in grey). */
+  /**
+   * Its own colour over the brick's: an index of BRICK_TEXT_COLORS, or past them a block's tone
+   * (table-blocks.ts, a column's type in grey, a header's name in white).
+   */
   tone?: number;
+  /** Its start from the room's left edge, placed there whatever the alignment (a block's part). */
+  x?: number;
 }
 
 /**
@@ -146,6 +181,10 @@ export function blockHeightOf(layout: TextLayout): number {
  *          alignment places it
  */
 export function rowStart(row: TextRow, centreX: number, layout: TextLayout): number {
+  if (row.x !== undefined) {
+    return centreX - layout.room / 2 + row.x;
+  }
+
   if (row.right === true) {
     return centreX + layout.room / 2 - row.width;
   }
@@ -154,110 +193,124 @@ export function rowStart(row: TextRow, centreX: number, layout: TextLayout): num
 }
 
 /** A Database page's table header and column bricks (docs/specs/diagram-pages.md, item 12). */
-export const ROLE_TABLE_NAME = 2;
-export const ROLE_COLUMN = 3;
+export const ROLE_TABLE_NAME = BLOCK_TABLE_NAME;
+export const ROLE_COLUMN = BLOCK_COLUMN;
 
-/** The colour a column's type is drawn in: Grey. */
-export const COLUMN_TYPE_TONE = 1;
+/** The colour a column's type is drawn in: a grey of its own (table-blocks.ts). */
+export const COLUMN_TYPE_TONE = TONE_MUTED;
 
 /**
  * columnWidth
  *
- * Args:    text: a column's line, or a header's name; textSize; measure: the font's widths;
- *          header: a table's header
- * Returns: the width its row needs to show its name and its type whole, as layoutColumn lays
- *          them out (Fit to its columns, docs/specs/diagram-pages.md, item 17)
+ * Args:    text: a column's line, or a header's name; _textSize: its size (the blocks' texts
+ *          have sizes of their own); measure: the font's widths; header: a table's header;
+ *          value: an enum's value
+ * Returns: the width its row needs to show every part whole, as layoutColumn lays them out (Fit
+ *          to its columns, docs/specs/database-tables.md)
  */
 export function columnWidth(
   text: string,
-  textSize: number,
+  _textSize: number,
   measure: Measure,
   header = false,
+  value = false,
 ): number {
-  const fontSize = textSizeOf(textSize);
-  const words = text.replace(/\*\*/g, '').split('--')[0]?.trim().split(/\s+/) ?? [];
-  const name = words[0] ?? '';
-  const type = header ? '' : (words[1] ?? '');
-  const key = header || words.slice(2).some((word) => word.toLowerCase() === 'pk');
-  const gap = type === '' ? 0 : measure(' ') * 2;
+  if (header) {
+    const name = headerNameOf(text);
+    return HEADER_PADDING * 2 + HEADER_ICON + CELL_GAP + measure(name, FACE_BOLD) * HEADER_FONT;
+  }
 
-  const typeWidth = measure(type);
-  // The type keeps up to half the room: a long one needs twice its width
-  const inner = Math.max(measure(name, key ? FACE_BOLD : 0) + gap + typeWidth, typeWidth * 2);
-
-  return 2 * paddingOf(0) + inner * fontSize;
+  return columnNaturalWidth(text, measure, value);
 }
 
 /**
  * layoutColumn
  *
- * Args:    text: a column's line (`name type [flags] [-- note]`); textSize; width, _height: its
- *          brick's (its line is centred as any text's); measure: the font's widths; header: a
- *          table's header, its name alone and bold
- * Returns: one line of two rows, as the DBML tools draw a column: its name at the left, bold when
- *          it is the key, and its type at the right in grey; the flags and the note are not
- *          drawn (the selection's tab shows them). Each is cut with "…" to leave the other room.
+ * Args:    text: a column's line (`name type [flags] [-- note]`), or a header's name; textSize;
+ *          width, height: its brick's (its line centred in it, a padded header's in its band); measure: the font's
+ *          widths; header: a table's header; value: an enum's value
+ * Returns: one line of rows placed from the row's left edge (docs/specs/database-tables.md, item
+ *          4): the badge's U for a unique column, the name in ink (grey for a timestamp), the
+ *          flags' labels in white over their pills, the type at the right in grey (in the row's
+ *          colour when it names an enum); a header's name in white after its icon. The pills, the
+ *          badge and the icon are drawn under them by the blocks (board-blocks.ts), from the same
+ *          places (table-blocks.ts).
  */
 export function layoutColumn(
   text: string,
   textSize: number,
   width: number,
-  _height: number,
+  height: number,
   measure: Measure,
   header = false,
+  value = false,
 ): TextLayout {
-  const fontSize = textSizeOf(textSize);
-  const lineHeight = fontSize * LINE_HEIGHT_RATIO;
-  const padding = paddingOf(0);
-  const room = Math.max(width - 2 * padding, 0);
-  const words = text.split('--')[0]?.trim().split(/\s+/) ?? [];
-  const name = words[0] ?? '';
-  // A header's line is its name alone
-  const type = header ? '' : (words[1] ?? '');
-  const key = header || words.slice(2).some((word) => word.toLowerCase() === 'pk');
-  const face = key ? FACE_BOLD : 0;
-  // The type keeps up to half the room, the name what is left, a space between them
-  const gap = measure(' ') * fontSize * 2;
-  const typeRoom = room / 2 / fontSize;
-  const shownType = measure(type) <= typeRoom ? type : fit(type, typeRoom, measure, ELLIPSIS);
-  const typeWidth = measure(shownType) * fontSize;
-  const nameRoom = Math.max(room - typeWidth - gap, 0) / fontSize;
-  const faced = (part: string): number => measure(part, face);
-  const shownName = faced(name) <= nameRoom ? name : fit(name, nameRoom, faced, ELLIPSIS);
-  const row = (part: string, rowFace: number, partWidth: number): TextRow => ({
-    text: part,
-    face: rowFace,
-    fontSize,
-    // Both on one line, the block centred in the brick as any text
-    top: 0,
-    height: lineHeight,
-    indent: 0,
-    bullet: false,
-    divider: false,
-    centred: false,
-    width: partWidth,
-  });
+  const lineHeight = ROW_LINE;
   const rows: TextRow[] = [];
+  const row = (part: string, face: number, size: number, x: number, tone?: number): void => {
+    if (part === '') {
+      return;
+    }
 
-  if (shownName !== '') {
-    rows.push(row(shownName, face, faced(shownName) * fontSize));
-  }
+    rows.push({
+      text: part,
+      face,
+      fontSize: size,
+      // Every part on one line, the block centred in the brick as any text
+      top: 0,
+      height: lineHeight,
+      indent: 0,
+      bullet: false,
+      divider: false,
+      centred: false,
+      width: measure(part, face) * size,
+      x,
+      ...(tone === undefined ? {} : { tone }),
+    });
+  };
 
-  if (shownType !== '') {
-    rows.push({ ...row(shownType, 0, typeWidth), right: true, tone: COLUMN_TYPE_TONE });
+  // A padded table's header: its band is the frame's top HEADER_BAND, wider and higher than the
+  // brick, so the name is placed from the frame's edge and centred in the band
+  const inset = header ? headerInset(height) : 0;
+
+  if (header) {
+    const parts = headerParts(headerNameOf(text), width + 2 * inset, measure);
+    row(parts.name, FACE_BOLD, HEADER_FONT, parts.nameX - inset, TONE_WHITE);
+  } else {
+    const parts = columnParts(text, width, measure, value);
+
+    row(parts.name, 0, NAME_FONT, parts.nameX, parts.timestamp ? TONE_MUTED : TONE_INK);
+
+    for (const pill of parts.pills) {
+      row(pill.label, FACE_BOLD, FLAG_FONT, pill.x + PILL_PADDING, TONE_WHITE);
+    }
+
+    // An enum's name in the row's own colour, a type in grey
+    row(parts.type, 0, TYPE_FONT, parts.typeX, parts.enumType ? undefined : TONE_MUTED);
+
+    // The badge's letter last, so the row's text reads from its name
+    if (parts.badge === BADGE_UNIQUE) {
+      const u = measure('U', FACE_BOLD) * BADGE_FONT;
+      row('U', FACE_BOLD, BADGE_FONT, ROW_PADDING + (BADGE_SIZE - u) / 2, TONE_WHITE);
+    }
   }
 
   return {
     lines: rows.map((each) => each.text),
-    fontSize,
+    fontSize: textSizeOf(textSize),
     lineHeight,
     align: ALIGN_LEFT,
-    room,
-    offsetY: 0,
+    room: width,
+    offsetY: inset > 0 ? HEADER_BAND / 2 - inset - height / 2 : 0,
     rows,
     blockHeight: rows.length > 0 ? lineHeight : 0,
     columns: true,
   };
+}
+
+// A header's text, its bold markers taken off
+function headerNameOf(text: string): string {
+  return text.replace(/\*\*/g, '').trim();
 }
 
 /**
@@ -395,18 +448,23 @@ export function layoutText(
   rich = false,
   role = 0,
 ): TextLayout {
-  // A Database page's column: its name and its type (docs/specs/diagram-pages.md, item 12)
-  if (role === ROLE_COLUMN && shape !== SHAPE_FRAME) {
-    return layoutColumn(text, textSize, width, height, measure);
-  }
+  // A Database page's blocks (docs/specs/database-tables.md): a column's or an enum value's row,
+  // a header's name after its icon, no title for a table's or an enum's frame (its text is its
+  // icon's name), a group's name in its tab
+  if (isBlockRole(role)) {
+    if (role === ROLE_COLUMN || role === BLOCK_ENUM_VALUE) {
+      return layoutColumn(text, textSize, width, height, measure, false, role === BLOCK_ENUM_VALUE);
+    }
 
-  // A table's header: its name, bold, whether or not its text says so
-  if (role === ROLE_TABLE_NAME && shape !== SHAPE_FRAME) {
-    const name = text
-      .trim()
-      .replace(/^\*\*(.*)\*\*$/s, '$1')
-      .trim();
-    return layoutColumn(name, textSize, width, height, measure, true);
+    if (role === ROLE_TABLE_NAME) {
+      return layoutColumn(text, textSize, width, height, measure, true);
+    }
+
+    if (role === BLOCK_GROUP && shape === SHAPE_FRAME) {
+      return layoutGroupTab(text, width, height, measure);
+    }
+
+    return { lines: [], fontSize: textSizeOf(textSize), lineHeight: 0, align, room: 0, offsetY: 0 };
   }
 
   const fontSize = textSizeOf(textSize);
@@ -495,6 +553,57 @@ function layoutTitle(
     align: ALIGN_LEFT,
     room: width,
     offsetY: -(height / 2 + FRAME_TITLE_GAP + lineHeight / 2),
+  };
+}
+
+/**
+ * layoutGroupTab
+ *
+ * Args:    text: a table group's name; width, height: its frame's; measure: the font's widths
+ * Returns: its name as a frame's title, one line above the frame's top-left corner, TAB_PADDING
+ *          in, so the tab the blocks draw under it holds it (docs/specs/database-tables.md, item 8)
+ */
+export function layoutGroupTab(
+  text: string,
+  width: number,
+  height: number,
+  measure: Measure,
+): TextLayout {
+  const lineHeight = GROUP_FONT * LINE_HEIGHT_RATIO;
+  const room = Math.max(width - 2 * TAB_PADDING, 0) / GROUP_FONT;
+  const line = text.split(LINE_BREAK).join(' ').trim();
+  const faced = (part: string): number => measure(part, FACE_BOLD);
+  const shown = line === '' ? '' : faced(line) <= room ? line : fit(line, room, faced, ELLIPSIS);
+  const rows: TextRow[] =
+    shown === ''
+      ? []
+      : [
+          {
+            text: shown,
+            face: FACE_BOLD,
+            fontSize: GROUP_FONT,
+            top: 0,
+            height: lineHeight,
+            indent: 0,
+            bullet: false,
+            divider: false,
+            centred: false,
+            width: faced(shown) * GROUP_FONT,
+            x: TAB_PADDING,
+          },
+        ];
+
+  return {
+    lines: rows.map((row) => row.text),
+    fontSize: GROUP_FONT,
+    lineHeight,
+    align: ALIGN_LEFT,
+    room: width,
+    // Its centre half a line and the gap above the frame, as a title's
+    offsetY: -(height / 2 + FRAME_TITLE_GAP + lineHeight / 2),
+    rows,
+    blockHeight: rows.length > 0 ? lineHeight : 0,
+    columns: true,
   };
 }
 

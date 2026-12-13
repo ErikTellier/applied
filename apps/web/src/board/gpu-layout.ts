@@ -7,7 +7,9 @@
 // hand-sized), then the angle (float32, in turns, docs/specs/rotation.md: x, y, width and height
 // stay the brick's unturned, turned about its centre), then the look (uint16, packed as
 // board.look.ts holds it: a rectangle's corners, slant and points, a fill's opacity,
-// docs/specs/shape-settings.md) and two bytes kept. Positions are kept
+// docs/specs/shape-settings.md), then the brick's role on a diagram page (uint16,
+// docs/specs/database-tables.md: a Database page's block is drawn by its role, not by the
+// bricks' shader). Positions are kept
 // relative to their
 // chunk, as a game keeps them near a floating origin: small numbers keep float32's precision at
 // the largest zoom, where absolute ones would jitter. One buffer a chunk, uploaded once when it
@@ -56,6 +58,9 @@ export const LOOK_OFFSET = ANGLE_OFFSET + 4;
 
 /** The uint16 of an instance its look is, counted from the instance's first. */
 export const LOOK_SHORT = LOOK_OFFSET / 2;
+
+/** The uint16 of an instance its role is (docs/specs/database-tables.md), after its look. */
+export const ROLE_SHORT = LOOK_SHORT + 1;
 
 // The frame flag's bit in the lettering (docs/specs/frames.md)
 const FRAME_BIT = 0b1000000;
@@ -241,6 +246,13 @@ export function toGpuLayout(chunk: Chunk): ArrayBuffer {
 
   for (let n = 0; n < index.length; n += 1) {
     shorts[value(index, n) * (INSTANCE_BYTES / 2) + LOOK_SHORT] = value(look, n);
+  }
+
+  // The roles, the few bricks of a diagram page that have one (docs/specs/database-tables.md)
+  const roles = chunk.roles;
+
+  for (let n = 0; n < roles.index.length; n += 1) {
+    shorts[value(roles.index, n) * (INSTANCE_BYTES / 2) + ROLE_SHORT] = value(roles.role, n);
   }
 
   return buffer;

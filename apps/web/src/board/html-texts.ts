@@ -14,13 +14,7 @@
 // what covers it is cut out by a mask drawn in the text's own frame, the covers' turned outlines
 // in black over its box in white, so overlapping covers cut as their union. A rich text
 // (docs/specs/rich-text.md) is its rows, each an element in its face and size, a divider a rule.
-import {
-  BRICK_COLORS,
-  BRICK_TEXT_COLORS,
-  SHAPE_FRAME,
-  SHAPE_ICON,
-  TEXT_SIZES,
-} from '@applied/contracts/brick';
+import { BRICK_COLORS, SHAPE_FRAME, SHAPE_ICON, TEXT_SIZES } from '@applied/contracts/brick';
 import type { ArrowStore, ShownLabel } from './arrows.js';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { visibleRect, type View, type Viewport } from './camera.js';
@@ -31,6 +25,7 @@ import { bricksMeeting, type HitSource, type Met } from './hit-test.js';
 import type { Rect } from './rect.js';
 import { corners, turnedBox, unturned } from './rotation.js';
 import { faceFont } from './text-faces.js';
+import { TEXT_TONES } from './palette-glsl.js';
 import {
   BULLET,
   DIVIDER_THICKNESS,
@@ -47,7 +42,8 @@ const css = (color: number): string => `#${color.toString(16).padStart(6, '0')}`
 
 // The labels' colours: the lines', and the selection's; the texts' shades
 const LINE_CSS = BRICK_COLORS.map(css);
-const TEXT_CSS = BRICK_TEXT_COLORS.map(css);
+// The texts' tones: the colours' shades, then the blocks' own (palette-glsl.ts)
+const TEXT_CSS = TEXT_TONES.map(css);
 const LABEL_SELECTED = '#2563eb';
 
 /** From this height of size S on the screen, in pixels, the texts are HTML (about zoom 67 %). */
@@ -426,7 +422,7 @@ export class HtmlTexts {
       const rows = layout.rows;
       element.replaceChildren(
         ...(rows && layout.columns === true
-          ? [columnRow(rows, layout.lineHeight)]
+          ? [columnRow(rows, layout.lineHeight, brick.shape === SHAPE_FRAME ? 0 : layout.offsetY)]
           : rows
             ? rows.map(richRow)
             : layout.lines.map((line) => {
@@ -527,12 +523,14 @@ function richRow(row: TextRow): HTMLElement {
   return element;
 }
 
-// A column's line (docs/specs/diagram-pages.md, item 12): its name at the left and its type at the
-// right, in its own colour, as the board's glyphs draw them
-function columnRow(rows: readonly TextRow[], height: number): HTMLElement {
+// A block's line (docs/specs/database-tables.md): its parts side by side, each at its own place
+// from the room's left edge (a column's badge letter, name, flags and type), in its own face,
+// size and tone, as the board's glyphs draw them; moved down by `offsetY` from the brick's middle
+// (a padded table's header, centred in its band)
+function columnRow(rows: readonly TextRow[], height: number, offsetY: number): HTMLElement {
   const element = document.createElement('div');
-  element.style.display = 'flex';
-  element.style.justifyContent = 'space-between';
+  element.style.position = 'relative';
+  element.style.top = `${String(offsetY)}px`;
   element.style.whiteSpace = 'nowrap';
   element.style.height = `${String(height)}px`;
   element.style.lineHeight = `${String(height)}px`;
@@ -541,9 +539,15 @@ function columnRow(rows: readonly TextRow[], height: number): HTMLElement {
     const part = document.createElement('span');
     part.style.font = faceFont(row.face, row.fontSize);
     part.style.lineHeight = `${String(height)}px`;
+    part.style.position = 'absolute';
+    part.style.top = '0';
 
-    if (row.right === true) {
-      part.style.marginLeft = 'auto';
+    if (row.x !== undefined) {
+      part.style.left = `${String(row.x)}px`;
+    } else if (row.right === true) {
+      part.style.right = '0';
+    } else {
+      part.style.left = '0';
     }
 
     if (row.tone !== undefined) {
