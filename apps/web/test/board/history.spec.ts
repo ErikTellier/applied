@@ -10,7 +10,6 @@ import type { SelectionEditor } from '../../src/board/selection.js';
 
 const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
   locked: false,
-  role: 0,
   image: '',
   x: 0,
   y: 0,

@@ -114,7 +114,6 @@ const brick = (fields: Partial<BrickFields> = {}): BrickFields =>
     angle: 0,
     locked: false,
     groups: [],
-    role: 0,
     ...fields,
   }) as BrickFields;
 

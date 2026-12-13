@@ -23,7 +23,6 @@ import {
   SHAPE_FRAME,
   SHAPE_STROKE,
   SHAPE_TEXT,
-  NO_ROLE,
 } from '@applied/contracts/brick';
 import {
   DEFAULT_LAYOUT,
@@ -1857,7 +1856,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           ref: nextRef(),
           brick: {
             locked: false,
-            role: NO_ROLE,
             image: '',
             x: stroke.x,
             y: stroke.y,

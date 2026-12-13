@@ -44,7 +44,6 @@ const CHUNK_FLOATS = INSTANCE_BYTES / 4;
 
 const between = (from: string | null, to: string | null): PageArrow => ({
   locked: false,
-  role: 0,
   start: { brick: from, side: SIDE_E, at: 0.5, x: 0, y: 0 },
   end: { brick: to, side: SIDE_W, at: 0.5, x: 400, y: 200 },
   width: 1,
@@ -75,7 +74,6 @@ const apiArrow = (from: number | null, to: number | null): ArrowFields => {
 
 const brick = (x: number, y: number): BrickFields => ({
   locked: false,
-  role: 0,
   image: '',
   x,
   y,

@@ -29,7 +29,6 @@ import {
   SHAPE_NOTE,
   SHAPE_RECTANGLE,
   SHAPE_TEXT,
-  NO_ROLE,
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import type { Point } from './camera.js';
@@ -136,7 +135,6 @@ export function newBrick(
   if (!dragged && frame) {
     return {
       locked: false,
-      role: NO_ROLE,
       image: '',
       x: from.x,
       y: from.y,
@@ -160,7 +158,6 @@ export function newBrick(
 
     return {
       locked: false,
-      role: NO_ROLE,
       image: '',
       x: from.x - width / 2,
       y: from.y - height / 2,
@@ -185,7 +182,6 @@ export function newBrick(
 
   return {
     locked: false,
-    role: NO_ROLE,
     image: '',
     x: across.at,
     y: down.at,
@@ -212,7 +208,6 @@ function newFreeText(from: Point, to: Point, dragged: boolean, style: NewBrickSt
 
   return {
     locked: false,
-    role: NO_ROLE,
     image: '',
     x: left,
     y: dragged ? from.y : from.y - FREE_TEXT_PADDING,

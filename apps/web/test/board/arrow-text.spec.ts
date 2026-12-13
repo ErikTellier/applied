@@ -28,7 +28,6 @@ const M = 14;
 // A free arrow from (0, 0) to (400, 0), no head, with a label
 const straight = (fields: Partial<PageArrow> = {}): PageArrow => ({
   locked: false,
-  role: 0,
   start: { brick: null, side: SIDE_E, at: 0.5, x: 0, y: 0 },
   end: { brick: null, side: SIDE_W, at: 0.5, x: 400, y: 0 },
   width: 1,
