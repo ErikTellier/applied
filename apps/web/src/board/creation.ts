@@ -11,7 +11,8 @@
 // sets its width, as a resize by hand would, and it stays one line high until it is written. The
 // Frame tool (docs/specs/frames.md) makes a frame: a click puts its top-left corner at the point,
 // 800 × 600 units; a drag draws it as a box; white, a thin solid border in Grey, its title (its
-// text) of size M, empty until written.
+// text) of size M, empty until written. A tool's settings (docs/specs/whiteboard-shell.md, §4,
+// tool-settings.ts) may change that look and the click's size: a NewBrickStyle laid over it.
 import {
   ALIGN_CENTER,
   ALIGN_LEFT,
@@ -65,6 +66,28 @@ const NEW_TEXT_SIZE = 1;
 export const NOTE_FILL = 4;
 const NOTE_TEXT_SIZE = 2;
 
+// No setting: the tool's own look
+const NO_STYLE: NewBrickStyle = {};
+
+/**
+ * NewBrickStyle
+ *
+ * Usage:  what a tool's settings change in the brick it draws (tool-settings.ts), each left out
+ *         for the tool's own: its fill, colour, border, dash, text size, alignment and look; its
+ *         size for a click; `aspect`, width over height, kept by a drag (a frame's format).
+ */
+export interface NewBrickStyle {
+  fill?: number;
+  color?: number;
+  border?: number;
+  dashed?: boolean;
+  textSize?: number;
+  align?: number;
+  look?: number;
+  click?: { width: number; height: number };
+  aspect?: number;
+}
+
 /**
  * newBrick
  *
@@ -73,30 +96,33 @@ const NOTE_TEXT_SIZE = 2;
  *   - to:      the pointer, on the board
  *   - dragged: whether it went beyond the drag threshold
  *   - shape:   SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_DIAMOND, SHAPE_TEXT or SHAPE_FRAME
+ *   - style:   the tool's settings, over its own look (none: the tool's own)
  * Returns: the brick to create: centred on `from` at the click's size, or spanning from `from`
- * to `to` (its sides kept from 40 to 2 047 units, grown away from the press); a free text from
- * `from`, one line high; a frame clicked from its top-left corner at `from`
+ * to `to` (its sides kept from 40 to 2 047 units, grown away from the press, its height following
+ * its width when the style keeps an aspect); a free text from `from`, one line high; a frame
+ * clicked from its top-left corner at `from`
  */
 export function newBrick(
   from: Point,
   to: Point,
   dragged: boolean,
   shape = SHAPE_RECTANGLE,
+  style: NewBrickStyle = NO_STYLE,
 ): BrickFields {
   if (shape === SHAPE_TEXT) {
-    return newFreeText(from, to, dragged);
+    return newFreeText(from, to, dragged, style);
   }
 
   const note = shape === SHAPE_NOTE;
   const frame = shape === SHAPE_FRAME;
-  const style = {
-    fill: note ? NOTE_FILL : NEW_FILL,
-    color: frame ? FRAME_COLOR : COLOR_INK,
-    border: note ? BORDER_NONE : BORDER_THIN,
-    dashed: false,
+  const look = {
+    fill: style.fill ?? (note ? NOTE_FILL : NEW_FILL),
+    color: style.color ?? (frame ? FRAME_COLOR : COLOR_INK),
+    border: style.border ?? (note ? BORDER_NONE : BORDER_THIN),
+    dashed: style.dashed ?? false,
     text: '',
-    textSize: note ? NOTE_TEXT_SIZE : NEW_TEXT_SIZE,
-    align: frame ? ALIGN_LEFT : ALIGN_CENTER,
+    textSize: style.textSize ?? (note ? NOTE_TEXT_SIZE : NEW_TEXT_SIZE),
+    align: style.align ?? (frame ? ALIGN_LEFT : ALIGN_CENTER),
     shape,
     handSized: false,
     points: '',
@@ -104,6 +130,7 @@ export function newBrick(
     order: ORDER_TOP,
     // Not turned (docs/specs/rotation.md)
     angle: 0,
+    ...(style.look === undefined || style.look === 0 ? {} : { look: style.look }),
   };
 
   if (!dragged && frame) {
@@ -113,16 +140,17 @@ export function newBrick(
       image: '',
       x: from.x,
       y: from.y,
-      width: FRAME_CLICK_WIDTH,
-      height: FRAME_CLICK_HEIGHT,
-      ...style,
+      width: style.click?.width ?? FRAME_CLICK_WIDTH,
+      height: style.click?.height ?? FRAME_CLICK_HEIGHT,
+      ...look,
       groups: [],
     };
   }
 
   if (!dragged) {
-    const [width, height] =
-      shape === SHAPE_ELLIPSE
+    const [width, height] = style.click
+      ? [style.click.width, style.click.height]
+      : shape === SHAPE_ELLIPSE
         ? [ELLIPSE_CLICK_WIDTH, ELLIPSE_CLICK_HEIGHT]
         : shape === SHAPE_DIAMOND
           ? [DIAMOND_CLICK_WIDTH, DIAMOND_CLICK_HEIGHT]
@@ -138,7 +166,7 @@ export function newBrick(
       y: from.y - height / 2,
       width,
       height,
-      ...style,
+      ...look,
       groups: [],
     };
   }
@@ -149,7 +177,11 @@ export function newBrick(
     return { at: end < start ? start - size : start, size };
   };
   const across = side(from.x, to.x);
-  const down = side(from.y, to.y);
+  // A format's aspect: the height follows the width, on the side the drag went
+  const down =
+    style.aspect === undefined
+      ? side(from.y, to.y)
+      : side(from.y, from.y + (to.y < from.y ? -1 : 1) * Math.round(across.size / style.aspect));
 
   return {
     locked: false,
@@ -159,7 +191,7 @@ export function newBrick(
     y: down.at,
     width: across.size,
     height: down.size,
-    ...style,
+    ...look,
     groups: [],
   };
 }
@@ -167,8 +199,9 @@ export function newBrick(
 // A free text from the press: its text's top-left corner at the press, one line high; as wide as
 // a short word for a click (its width then follows its text), or as the drag for one (sized by
 // hand, its width kept)
-function newFreeText(from: Point, to: Point, dragged: boolean): BrickFields {
-  const fontSize = textSizeOf(NEW_TEXT_SIZE);
+function newFreeText(from: Point, to: Point, dragged: boolean, style: NewBrickStyle): BrickFields {
+  const textSize = style.textSize ?? NEW_TEXT_SIZE;
+  const fontSize = textSizeOf(textSize);
   const height = Math.ceil(fontSize * LINE_HEIGHT_RATIO + 2 * FREE_TEXT_PADDING);
   const clicked = Math.ceil(2 * fontSize + 2 * FREE_TEXT_PADDING + 0.01);
   const width = dragged
@@ -186,12 +219,12 @@ function newFreeText(from: Point, to: Point, dragged: boolean): BrickFields {
     width,
     height,
     fill: NEW_FILL,
-    color: COLOR_INK,
+    color: style.color ?? COLOR_INK,
     border: BORDER_NONE,
     dashed: false,
     text: '',
-    textSize: NEW_TEXT_SIZE,
-    align: ALIGN_LEFT,
+    textSize,
+    align: style.align ?? ALIGN_LEFT,
     shape: SHAPE_TEXT,
     handSized: dragged,
     points: '',
@@ -213,7 +246,9 @@ export class Creation {
   /** Called when the brick drawn changed, for a frame to be drawn. */
   onChange: () => void = () => undefined;
 
-  private gesture: { from: Point; screen: Point; dragged: boolean; shape: number } | undefined;
+  private gesture:
+    | { from: Point; screen: Point; dragged: boolean; shape: number; style: NewBrickStyle }
+    | undefined;
 
   /** Whether a press is under way. */
   get busy(): boolean {
@@ -224,10 +259,10 @@ export class Creation {
    * press
    *
    * Args:    input: the left button pressed; shape: the brick's, by the tool (a rectangle when
-   *          left out)
+   *          left out); style: the tool's settings (none: its own look)
    */
-  press(input: PointerInput, shape = SHAPE_RECTANGLE): void {
-    this.gesture = { from: input.board, screen: input.screen, dragged: false, shape };
+  press(input: PointerInput, shape = SHAPE_RECTANGLE, style: NewBrickStyle = NO_STYLE): void {
+    this.gesture = { from: input.board, screen: input.screen, dragged: false, shape, style };
   }
 
   move(input: PointerInput): void {
@@ -240,7 +275,7 @@ export class Creation {
     gesture.dragged ||= beyond(gesture.screen, input.screen);
 
     if (gesture.dragged) {
-      this.drawing = newBrick(gesture.from, input.board, true, gesture.shape);
+      this.drawing = newBrick(gesture.from, input.board, true, gesture.shape, gesture.style);
       this.onChange();
     }
   }
@@ -261,7 +296,7 @@ export class Creation {
     const dragged = gesture.dragged || beyond(gesture.screen, input.screen);
     this.cancel();
 
-    return newBrick(gesture.from, input.board, dragged, gesture.shape);
+    return newBrick(gesture.from, input.board, dragged, gesture.shape, gesture.style);
   }
 
   /** The brick being drawn dropped (Escape, another tool). */

@@ -17,6 +17,7 @@ import { LiveLayer } from '../../src/board/live-layer.js';
 import { Pencil } from '../../src/board/pencil.js';
 import { Selection } from '../../src/board/selection.js';
 import { ShellStore } from '../../src/board/shell-store.js';
+import { ToolSettingsStore } from '../../src/board/tool-settings.js';
 import { BoardPage, type BoardPageDependencies } from '../../src/board/board-page.js';
 
 // A board of 3 squares in one chunk
@@ -97,6 +98,8 @@ function fakeEngine(): BoardEngine {
     editor,
     selection: new Selection(layer, editor),
     pencil: new Pencil(),
+    toolSettings: new ToolSettingsStore(),
+    setToolSetting: vi.fn(),
     shell: new ShellStore({
       tool: 'select',
       zoom: 50,
