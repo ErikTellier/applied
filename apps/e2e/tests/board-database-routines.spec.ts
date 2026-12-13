@@ -10,6 +10,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
 import { boardFrame, pressBoardCorner, query } from '../support/board-view.js';
+import { expectDatabaseShown } from '../support/database-page.js';
 import { emptyRegions } from '../support/pages.js';
 
 test.setTimeout(60_000);
@@ -43,7 +44,7 @@ async function openDatabase(page: Page): Promise<void> {
   });
   const { id } = (await response.json()) as { id: number };
   await page.goto(`/?page=${String(id)}`);
-  await expect(page.getByRole('button', { name: 'Function (U)' })).toBeVisible();
+  await expectDatabaseShown(page);
 }
 
 interface Saved {
@@ -125,9 +126,9 @@ test('a trigger runs a function placed with U; its badge opens it, a rename foll
     .poll(async () => (await definitions<{ name: string }>(ROLE_ROUTINE, since)).map((f) => f.name))
     .toEqual(['touch']);
 
-  // The table selected by its header; its tab's Add trigger; the function picked in the panel
+  // The table selected by its header; the panel's + Trigger; the function picked in the panel
   await page.mouse.click(tableAt.x + 40, tableAt.y + 14);
-  await page.getByRole('button', { name: 'Add trigger' }).click();
+  await panel(page).getByRole('button', { name: '+ Trigger' }).click();
   await panel(page).getByRole('combobox', { name: 'Function' }).selectOption('touch');
   const triggers = async () =>
     (await definitions<Table>(ROLE_TABLE, since))[0]?.triggers?.map((t) => [t.name, t.function]);

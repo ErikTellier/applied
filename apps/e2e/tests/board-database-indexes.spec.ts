@@ -8,6 +8,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
 import { pressBoardCorner, query } from '../support/board-view.js';
+import { expectDatabaseShown } from '../support/database-page.js';
 import { emptyRegions } from '../support/pages.js';
 
 test.setTimeout(60_000);
@@ -50,7 +51,7 @@ async function openDatabase(page: Page): Promise<void> {
   });
   const { id } = (await response.json()) as { id: number };
   await page.goto(`/?page=${String(id)}`);
-  await expect(page.getByRole('button', { name: 'Table (T)' })).toBeVisible();
+  await expectDatabaseShown(page);
 }
 
 // The newest brick id: what a test makes comes after it
@@ -164,12 +165,17 @@ test('finds two indexes alike in the Problems tab', async ({ page }) => {
   const since = await lastId();
   await makeOrders(page);
 
-  // I on column_2; then column_2 picked again in the panel and the ribbon's Index (I)
+  // I on column_2; then column_2 picked again in the panel, and I again on the board
   await page.keyboard.press('i');
   await expect.poll(async () => (await table(since))?.indexes?.length).toBe(1);
   await page.keyboard.press('Escape');
   await panel(page).getByRole('list', { name: 'Columns' }).getByText('column_2').click();
-  await page.getByRole('button', { name: 'Index (I)' }).click();
+  // Its name focused in the panel: Escape folds it, the board's keys back
+  const columnName = panel(page).getByRole('textbox', { name: 'Name' }).last();
+  await expect(columnName).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(columnName).not.toBeFocused();
+  await page.keyboard.press('i');
   await expect.poll(async () => (await table(since))?.indexes?.length).toBe(2);
 
   await panel(page)

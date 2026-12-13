@@ -15,6 +15,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
 import { pressBoardCorner, query } from '../support/board-view.js';
+import { expectDatabaseShown, LATER } from '../support/database-page.js';
 import { emptyRegions } from '../support/pages.js';
 
 test.setTimeout(60_000);
@@ -56,7 +57,7 @@ async function openDatabase(page: Page): Promise<number> {
   });
   const { id } = (await response.json()) as { id: number };
   await page.goto(`/?page=${String(id)}`);
-  await expect(page.getByRole('button', { name: 'Table (T)' })).toBeVisible();
+  await expectDatabaseShown(page);
   return id;
 }
 
@@ -152,6 +153,8 @@ test.afterEach(resetNotebook);
 test('makes a Database page from the menu and from the window, its tools in Home', async ({
   page,
 }) => {
+  // The tree's New page offers the whiteboard only, Database greyed "Later"
+  test.skip(true, LATER);
   await page.goto('/');
 
   // The menu: the Data family's submenu
@@ -159,7 +162,7 @@ test('makes a Database page from the menu and from the window, its tools in Home
   await page.getByRole('menuitem', { name: 'Data' }).click();
   await page.getByRole('menuitem', { name: 'Database' }).click();
   await expect(page).toHaveURL(/[?&]page=\d+/);
-  await expect(page.getByRole('button', { name: 'Table (T)' })).toBeVisible();
+  await expectDatabaseShown(page);
   await expect(page.getByRole('button', { name: 'Relation (R)' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Text (X)' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Rectangle (R)' })).toHaveCount(0);
@@ -410,11 +413,8 @@ test('relates rows with R: crows feet, the end made mandatory and undone, a colo
     .click();
   await expect.poll(async () => (await ordersTable())?.columns[1]?.notNull).toBe(true);
   await expect.poll(async () => (await relations(arrowsSince))[0]?.end_head).toBe(HEAD_ONE);
-  // The focus in the panel, the shortcut stays the canvas': undone from the fixed bar
-  await page
-    .getByRole('toolbar', { name: 'Always there' })
-    .getByRole('button', { name: 'Undo (Ctrl+Z)' })
-    .click();
+  // The focus in the panel, the shortcut stays the canvas': undone from the top bar
+  await page.getByRole('button', { name: 'Undo (Ctrl+Z)' }).click();
   await expect.poll(async () => (await ordersTable())?.columns[1]?.notNull).toBe(false);
   await expect.poll(async () => (await relations(arrowsSince))[0]?.end_head).toBe(HEAD_ZERO_OR_ONE);
   // The colour, an earlier step, stays
