@@ -404,6 +404,7 @@ function Shell({
   useEditingVersion(editing);
   const databaseActions: DatabaseActions = {
     ...(engine ? { duplicate: engine.duplicate, group: engine.groupTables } : {}),
+    ...(database ? engine?.databaseGroups() : undefined),
     ...fakeDatabase?.actions,
   };
   // A Database page's selection tab (item 19), from its selection; the whiteboard's for the rest

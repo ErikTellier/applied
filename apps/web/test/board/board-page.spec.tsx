@@ -133,6 +133,7 @@ function fakeEngine(): BoardEngine {
     setProblems: vi.fn(),
     arrangeTables: vi.fn(),
     databaseEditing: vi.fn(() => undefined),
+    databaseGroups: vi.fn(() => undefined),
     database: vi.fn(),
     stack: vi.fn(),
     stackable: vi.fn(() => ({ front: false, forward: false, backward: false, back: false })),

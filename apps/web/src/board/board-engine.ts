@@ -161,6 +161,7 @@ import { RelationLinks } from './relation-links.js';
 import {
   DatabaseInteraction,
   type DatabaseEditor,
+  type DatabaseGroups,
   type DatabaseHost,
 } from './database-interaction.js';
 import { DomNameField } from './database-name-field.js';
@@ -400,6 +401,8 @@ export interface BoardEngine {
    * on another page.
    */
   databaseEditing: () => DatabaseEditor | undefined;
+  /** A Database page's groups for the side panel: their names, tables and commands (item 16). */
+  databaseGroups: () => DatabaseGroups | undefined;
   stack: (command: StackCommand) => void;
   stackable: () => Record<StackCommand, boolean>;
   /** Ctrl+G and Ctrl+Shift+G (docs/specs/groups.md). */
@@ -2030,6 +2033,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   // The tables selected gathered in a group, its name being written (item 16)
+  // The side panel's view of the groups, made once (its functions read the page as it is)
+  const databaseGroups = databaseUi.groupActions();
+
   const groupTables = (): void => {
     databaseUi.group();
   };
@@ -3623,6 +3629,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     database,
     arrangeTables,
     databaseEditing: () => (page.diagram === 'database' ? databaseUi.editing : undefined),
+    databaseGroups: () => (page.diagram === 'database' ? databaseGroups : undefined),
     setProblems: (problems) => {
       if (problems.length === 0) {
         renderer.setMarks(undefined);

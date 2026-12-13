@@ -366,6 +366,35 @@ export function dropIndex(y: number, count: number): number {
 }
 
 /**
+ * DatabaseGroups
+ *
+ * Usage:  a Database page's groups as the side panel reads and edits them (the panel's
+ * DatabaseActions, docs/specs/database-editor.md, items 12 and 16), by the bricks' live keys.
+ */
+export interface DatabaseGroups {
+  groups: () => { key: string; name: string }[];
+  groupOf: (table: string) => string | undefined;
+  groupName: (group: string) => string;
+  groupTables: (group: string) => string[];
+  renameGroup: (group: string, name: string) => void;
+  ungroup: (group: string) => void;
+  joinGroup: (table: string, group: string | null) => void;
+}
+
+// Whether a box lies wholly inside a group's
+function holdsBox(
+  group: { x: number; y: number; width: number; height: number },
+  box: { x: number; y: number; width: number; height: number },
+): boolean {
+  return (
+    box.x >= group.x &&
+    box.y >= group.y &&
+    box.x + box.width <= group.x + group.width &&
+    box.y + box.height <= group.y + group.height
+  );
+}
+
+/**
  * fittedGroups
  *
  * Args:    groups: the page's groups' boxes by key; before: the tables' boxes before a change;
@@ -1999,6 +2028,146 @@ export class DatabaseInteraction {
     this.host.selectOnly([ref]);
     this.host.openTitle(ref);
     return ref;
+  }
+
+  /**
+   * groupActions
+   *
+   * Returns: a group's data and commands for the side panel (docs/specs/database-editor.md,
+   *          items 12 and 16): a group's name is its brick's text, its tables those wholly
+   *          inside its box; each command is one step
+   */
+  groupActions(): DatabaseGroups {
+    return {
+      groups: () => this.objects(ROLE_GROUP).map(({ key, fields }) => ({ key, name: fields.text })),
+      groupOf: (table) => this.groupHolding(table),
+      groupName: (group) => this.host.fieldsOf(group)?.text ?? '',
+      groupTables: (group) => this.tablesIn(group),
+      renameGroup: (group, name) => {
+        const fields = this.host.fieldsOf(group);
+
+        if (fields?.role === ROLE_GROUP && name !== '' && name !== fields.text) {
+          this.host.apply([{ op: 'update', id: this.host.editId(group), fields: { text: name } }]);
+        }
+      },
+      ungroup: (group) => {
+        const tables = this.tablesIn(group);
+
+        if (this.host.apply([{ op: 'delete', id: this.host.editId(group) }])) {
+          this.host.selectOnly(tables);
+        }
+      },
+      joinGroup: (table, group) => {
+        this.joinGroup(table, group);
+      },
+    };
+  }
+
+  // The group whose box wholly holds a table or enum, if any
+  private groupHolding(table: string): string | undefined {
+    const box = this.host.fieldsOf(table);
+
+    if (!box) {
+      return undefined;
+    }
+
+    return this.objects(ROLE_GROUP).find(({ fields }) => holdsBox(fields, box))?.key;
+  }
+
+  // The tables and enums wholly inside a group's box
+  private tablesIn(group: string): string[] {
+    const fields = this.host.fieldsOf(group);
+
+    if (fields?.role !== ROLE_GROUP) {
+      return [];
+    }
+
+    return [...this.objects(ROLE_TABLE), ...this.objects(ROLE_ENUM)]
+      .filter((block) => holdsBox(fields, block.fields))
+      .sort((a, b) => a.fields.y - b.fields.y || a.fields.x - b.fields.x)
+      .map(({ key }) => key);
+  }
+
+  // A table put in a group (under its tables), in a new one (its name being written) or out of
+  // any (to the right of its group), the groups fitted to their tables again, one step
+  private joinGroup(table: string, group: string | null): void {
+    const fields = this.host.fieldsOf(table);
+
+    if (!fields || (fields.role !== ROLE_TABLE && fields.role !== ROLE_ENUM)) {
+      return;
+    }
+
+    if (group === 'new') {
+      this.host.selectOnly([table]);
+      this.group();
+      return;
+    }
+
+    const from = this.groupHolding(table);
+
+    if (from === (group ?? undefined)) {
+      return;
+    }
+
+    const boxOf = (f: BrickFields): Box => ({ x: f.x, y: f.y, width: f.width, height: f.height });
+    const groups = new Map<string, Rect>(
+      this.objects(ROLE_GROUP).map(({ key, fields: g }) => [
+        key,
+        { minX: g.x, minY: g.y, maxX: g.x + g.width, maxY: g.y + g.height },
+      ]),
+    );
+    let to: Box;
+
+    if (group === null) {
+      // Out: beside its group, at its height
+      const holder = from === undefined ? undefined : this.host.fieldsOf(from);
+      to = {
+        ...boxOf(fields),
+        x: (holder ? holder.x + holder.width : fields.x) + 2 * GROUP_MARGIN,
+      };
+    } else {
+      const target = this.host.fieldsOf(group);
+
+      if (target?.role !== ROLE_GROUP) {
+        return;
+      }
+
+      // In: under the group's lowest table, the group's box taking it in to find it there
+      const bottom = this.tablesIn(group).reduce(
+        (most, key) => {
+          const f = this.host.fieldsOf(key);
+          return f ? Math.max(most, f.y + f.height) : most;
+        },
+        target.y + 2 * GROUP_MARGIN,
+      );
+      to = { ...boxOf(fields), x: target.x + GROUP_MARGIN, y: bottom + GROUP_MARGIN };
+      const rect = groups.get(group);
+
+      if (rect) {
+        groups.set(group, {
+          minX: Math.min(rect.minX, to.x),
+          minY: Math.min(rect.minY, to.y),
+          maxX: Math.max(rect.maxX, to.x + to.width),
+          maxY: Math.max(rect.maxY, to.y + to.height),
+        });
+      }
+    }
+
+    const before = new Map<string, Box>(
+      [...this.objects(ROLE_TABLE), ...this.objects(ROLE_ENUM)].map(({ key, fields: f }) => [
+        key,
+        boxOf(f),
+      ]),
+    );
+    const fitted = fittedGroups(groups, before, new Map([[table, to]]));
+    this.host.apply([
+      { op: 'update', id: this.host.editId(table), fields: { x: to.x, y: to.y } },
+      ...[...fitted].map(([key, box]) => ({
+        op: 'update' as const,
+        id: this.host.editId(key),
+        fields: box,
+      })),
+    ]);
   }
 
   /**

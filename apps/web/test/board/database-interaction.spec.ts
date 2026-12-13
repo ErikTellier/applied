@@ -374,6 +374,39 @@ describe('the Database interaction', () => {
     expect(board.bricks.get(group)).toMatchObject(box);
   });
 
+  it('gives the side panel a group: its name, its tables, renamed, left, joined, undone', () => {
+    const { board, ui } = made();
+    board.selected.add('#1');
+    board.selected.add('#2');
+    const group = ui.group() ?? '';
+    const groups = ui.groupActions();
+    const name = board.brick(group).text;
+
+    expect(name).not.toBe('');
+    expect(groups.groupName(group)).toBe(name);
+    expect(groups.groups()).toEqual([{ key: group, name }]);
+    expect(groups.groupTables(group)).toEqual(['#1', '#2']);
+    expect(groups.groupOf('#2')).toBe(group);
+
+    groups.renameGroup(group, 'billing');
+    expect(groups.groupName(group)).toBe('billing');
+
+    // customers taken out: beside the group, which fits orders alone
+    groups.joinGroup('#2', null);
+    expect(groups.groupTables(group)).toEqual(['#1']);
+    expect(groups.groupOf('#2')).toBeUndefined();
+    expect(board.bricks.get(group)).toMatchObject(groupBox([board.brick('#1')]));
+
+    // and put back: under orders, the group grown around both
+    groups.joinGroup('#2', group);
+    expect(groups.groupTables(group)).toEqual(['#1', '#2']);
+
+    // Ungrouped: the group gone, its tables selected
+    groups.ungroup(group);
+    expect(board.bricks.has(group)).toBe(false);
+    expect([...board.selected]).toEqual(['#1', '#2']);
+  });
+
   it('writes a relation and its cardinality on its arrow', () => {
     const { board, ui } = made();
     board.relate('a:1', '#1', 2, '#2', 1);
