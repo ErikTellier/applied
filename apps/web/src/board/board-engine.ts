@@ -162,7 +162,7 @@ import {
   relationEnds,
   rowWidth,
 } from '../diagrams/database-edits.js';
-import type { ColumnFlag } from '../diagrams/columns.js';
+import { parseColumn, type ColumnFlag } from '../diagrams/columns.js';
 import {
   ENUM_WIDTH,
   freeName,
@@ -779,6 +779,69 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   let notebook = shell.get().notebook;
   let page = pageAsked(notebook);
   let pageLevel = page.region;
+  // Whether a row's column may be null, read from its line: a Database page's relations dash
+  // their pill when their foreign key may be (docs/specs/database-tables.md, item 9). Kept by
+  // text, the relations of a table moved asking at every frame
+  const nullByText = new Map<string, boolean>();
+  const nullableRow = (brick: number | string): boolean => {
+    const fields = editor.fieldsOf(typeof brick === 'number' ? keyOf(brick) : brick);
+
+    if (fields?.role !== ROLE_COLUMN) {
+      return false;
+    }
+
+    let nullable = nullByText.get(fields.text);
+
+    if (nullable === undefined) {
+      if (nullByText.size > 4_096) {
+        nullByText.clear();
+      }
+
+      nullable = parseColumn(fields.text).null;
+      nullByText.set(fields.text, nullable);
+    }
+
+    return nullable;
+  };
+  // A row's table frame, the card its relations leave from: kept by row, found again (a costly
+  // search of the layouts) only when the row is no longer inside the frame kept
+  const tableByRow = new Map<string, string>();
+  const cardOfRow = (brick: number | string): BrickFields | undefined => {
+    const key = typeof brick === 'number' ? keyOf(brick) : brick;
+    const row = editor.fieldsOf(key);
+
+    if (row?.role !== ROLE_COLUMN) {
+      return undefined;
+    }
+
+    const kept = tableByRow.get(key);
+    let card = kept === undefined ? undefined : editor.fieldsOf(kept);
+
+    if (
+      !card ||
+      row.x < card.x ||
+      row.y < card.y ||
+      row.x + row.width > card.x + card.width ||
+      row.y + row.height > card.y + card.height
+    ) {
+      const table = tableOf(key);
+      card = table === undefined ? undefined : editor.fieldsOf(table);
+
+      if (table === undefined) {
+        tableByRow.delete(key);
+      } else {
+        tableByRow.set(key, table);
+      }
+    }
+
+    return card;
+  };
+  const databaseRows = { nullable: nullableRow, card: cardOfRow };
+  // The arrows told whether the page shown is a Database page: its relations drawn as such
+  const followPage = (): void => {
+    editor.arrows.setDatabase(page.diagram === 'database' ? databaseRows : undefined);
+  };
+  followPage();
   let notebookPending = 0;
   let notebookSeen = board.notebook;
   // How many entries of the window's history this board pushed before the one shown: Back
@@ -1044,6 +1107,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     selection.selectOnly([]);
     renderer.prefetch = [];
     page = next;
+    followPage();
     pageLevel = next.region;
     history.usePage(String(next.id));
     shell.set({ page: next.id });

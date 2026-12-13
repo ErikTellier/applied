@@ -195,6 +195,12 @@ export class BoardEditor {
     );
   }
 
+  /** Whether the page is a Database page (docs/specs/database-tables.md): its relations are
+   * hovered, and their rows lit, as its bricks are. */
+  get database(): boolean {
+    return this.arrows.database;
+  }
+
   /** Whether a request failed for the network or the API and will be tried again. */
   get retrying(): boolean {
     return this.queue.retrying;

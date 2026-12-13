@@ -3,7 +3,7 @@
 // once so that the store (where the line stops, how far a label keeps clear), the shader
 // (board-arrows.ts, which draws the same numbers) and the inspector's icons (headShapes) agree.
 // A head is drawn in a frame of its own: its tip at the anchor, `u` going back along the line,
-// `v` across it.
+// `v` across it. A Database page's relations draw pills instead (the end of this file).
 import {
   HEAD_ARROW,
   HEAD_BAR,
@@ -38,11 +38,15 @@ export function headScale(width: number): number {
 /** Where the line stops under each head, from the anchor, thin: at a filled or hollow head's
  * back (never inside it); at the anchor under a stroke head, or at a compound head's circle's
  * back, the head drawing the line from there on itself. */
-export const HEAD_BACK: readonly number[] = [0, 10, 0, 15, 20, 20, 10, 10, 0, 0, 0, 25, 0, 29];
+export const HEAD_BACK: readonly number[] = [
+  0, 10, 0, 15, 20, 20, 10, 10, 0, 0, 0, 25, 0, 29, 0, 0, 0, 0,
+];
 
 /** How far each head reaches back from the anchor, thin: a label keeps clear of it, the shader's
- * quad covers it. */
-export const HEAD_REACH: readonly number[] = [0, 12, 11, 15, 20, 20, 10, 10, 7, 14, 14, 25, 18, 29];
+ * quad covers it (a pill's quad is its own square, beside the line). */
+export const HEAD_REACH: readonly number[] = [
+  0, 12, 11, 15, 20, 20, 10, 10, 7, 14, 14, 25, 18, 29, 24, 24, 24, 24,
+];
 
 /** How far any head reaches across the line on each side, thin (the crow's foot's half width). */
 export const HEAD_ACROSS = 9;
@@ -142,4 +146,66 @@ export function headShapes(head: number): HeadShape[] {
     default:
       return [];
   }
+}
+
+// A relation's pills on a Database page (docs/specs/database-tables.md, item 9): drawn kinds of
+// head, never stored. A relation keeps its cardinality heads (HEAD_ONE, HEAD_ONE_OR_MANY…), so a
+// relation saved before, or copied to another page, keeps its meaning; on a Database page the
+// arrows' store draws each as the pill it stands for, `1` or `N`, its border dashed when the
+// relation is optional. Their numbers follow the stored kinds' so one list of sizes serves both.
+
+/** The pill saying `1`, and the one saying `N`; then the same with a dashed border. */
+export const HEAD_PILL_ONE = 14;
+export const HEAD_PILL_MANY = 15;
+export const HEAD_PILL_ONE_OPTIONAL = 16;
+export const HEAD_PILL_MANY_OPTIONAL = 17;
+
+/** A pill's side, how far out of the table its middle is along the line, how far above the
+ * line, and its corners' radius, in board units (workbench's `PILL_SIZE`, `PILL_OFFSET`). */
+export const PILL_SIZE = 16;
+export const PILL_OUT = 16;
+export const PILL_ABOVE = 12;
+export const PILL_RADIUS = 4;
+
+/** A relation's line: its width and its corners' radius on a Database page. */
+export const RELATION_WIDTH = 1.5;
+export const RELATION_RADIUS = 10;
+
+/**
+ * isMany
+ *
+ * Args:    head: a stored head's kind
+ * Returns: whether it says many (a crow's foot): its pill says `N`
+ */
+export function isMany(head: number): boolean {
+  return head === HEAD_MANY || head === HEAD_ONE_OR_MANY || head === HEAD_ZERO_OR_MANY;
+}
+
+/**
+ * pillOf
+ *
+ * Args:    head: a relation's end's stored head; optional: whether its border is dashed
+ * Returns: the pill drawn there: `N` for a head that says many, `1` for any other, none for
+ *          HEAD_NONE (an end its author left bare)
+ */
+export function pillOf(head: number, optional: boolean): number {
+  if (head === HEAD_NONE) {
+    return HEAD_NONE;
+  }
+
+  if (isMany(head)) {
+    return optional ? HEAD_PILL_MANY_OPTIONAL : HEAD_PILL_MANY;
+  }
+
+  return optional ? HEAD_PILL_ONE_OPTIONAL : HEAD_PILL_ONE;
+}
+
+/**
+ * isPill
+ *
+ * Args:    head: a drawn head's kind
+ * Returns: whether it is one of a relation's pills
+ */
+export function isPill(head: number): boolean {
+  return head >= HEAD_PILL_ONE && head <= HEAD_PILL_MANY_OPTIONAL;
 }

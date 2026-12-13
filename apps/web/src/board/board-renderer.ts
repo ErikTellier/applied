@@ -1421,10 +1421,12 @@ export class BoardRenderer {
     arrows.setOrigin(this.view.centerX, this.view.centerY);
     // The labels' sizes drawn at this zoom: a line is cut around a label only while it is drawn
     arrows.setDrawnSizes(this.labelSizes());
-    // Their colour follows the selection, read again only when it changed
+    // Their colour follows the selection, and a relation's the hover, read again only when it
+    // changed
     if (this.selection.version !== this.arrowsSelection) {
       this.arrowsSelection = this.selection.version;
       arrows.select(this.selection.selected);
+      arrows.hover(this.selection.hovered);
     }
 
     // The routing area: the arrows near the view go around the bricks
