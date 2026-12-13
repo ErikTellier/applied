@@ -6,7 +6,14 @@
 // writing, so a definition written here reads the same in the front and back. Both suites check
 // the shared fixtures (packages/contracts/fixtures/database-definitions.json).
 
+use std::collections::HashSet;
+
 use serde_json::{Map, Value, json};
+
+use super::indexes::{
+    CheckDef, GeneratedDef, IndexDef, check_json, generated_json, index_json, read_checks,
+    read_generated, read_indexes, without_columns,
+};
 
 /// The version of the definitions' form, written as `v`.
 pub const DEFINITION_VERSION: u32 = 1;
@@ -37,6 +44,8 @@ pub struct ColumnDef {
     pub default: Option<String>,
     pub check: Option<String>,
     pub note: Option<String>,
+    /// Its generation (docs/specs/database-indexes.md), None for a plain column.
+    pub generated: Option<GeneratedDef>,
 }
 
 impl ColumnDef {
@@ -56,6 +65,7 @@ impl ColumnDef {
             default: None,
             check: None,
             note: None,
+            generated: None,
         }
     }
 }
@@ -72,6 +82,9 @@ pub struct TableDef {
     pub note: Option<String>,
     pub next: u32,
     pub columns: Vec<ColumnDef>,
+    /// Its indexes and checks (docs/specs/database-indexes.md), empty when it has none.
+    pub indexes: Vec<IndexDef>,
+    pub checks: Vec<CheckDef>,
 }
 
 impl TableDef {
@@ -97,6 +110,16 @@ impl TableDef {
             .iter()
             .enumerate()
             .find(|(_, column)| column.name.to_lowercase() == lower)
+    }
+
+    /// remove_columns
+    ///
+    /// Args:    ids: the columns removed
+    /// Purpose: takes them out of the table and of its indexes (an index left with no part goes
+    ///          with them); `next` is kept, so their ids are never given again
+    pub fn remove_columns(&mut self, ids: &[u32]) {
+        self.columns.retain(|column| !ids.contains(&column.id));
+        without_columns(self, ids);
     }
 }
 
@@ -149,7 +172,7 @@ fn string(value: Option<&Value>) -> String {
 }
 
 // A string, or None for a missing, empty or non-string value (as the front's strOrNull)
-fn string_or_none(value: Option<&Value>) -> Option<String> {
+pub(super) fn string_or_none(value: Option<&Value>) -> Option<String> {
     value
         .and_then(Value::as_str)
         .filter(|text| !text.is_empty())
@@ -158,7 +181,7 @@ fn string_or_none(value: Option<&Value>) -> Option<String> {
 
 // A whole number from 0, as the front's int: a fraction, a negative or another kind is the
 // fallback
-fn whole(value: Option<&Value>, fallback: u32) -> u32 {
+pub(super) fn whole(value: Option<&Value>, fallback: u32) -> u32 {
     match value {
         Some(Value::Number(number)) => match (number.as_u64(), number.as_f64()) {
             (Some(n), _) => u32::try_from(n).unwrap_or(fallback),
@@ -196,6 +219,7 @@ fn read_column(value: &Value) -> Option<ColumnDef> {
         default: string_or_none(item.get("default")),
         check: string_or_none(item.get("check")),
         note: string_or_none(item.get("note")),
+        generated: read_generated(item.get("generated")),
     })
 }
 
@@ -215,7 +239,11 @@ pub fn read_table(text: &str) -> Option<TableDef> {
         }
     }
 
-    let highest = columns.iter().map(|column| column.id).max().unwrap_or(0);
+    // The ids of columns, indexes and checks come from one counter
+    let mut seen: HashSet<u32> = columns.iter().map(|column| column.id).collect();
+    let indexes = read_indexes(value.get("indexes"), &mut seen);
+    let checks = read_checks(value.get("checks"), &mut seen);
+    let highest = seen.iter().copied().max().unwrap_or(0);
 
     Some(TableDef {
         name: string(value.get("name")),
@@ -223,6 +251,8 @@ pub fn read_table(text: &str) -> Option<TableDef> {
         note: string_or_none(value.get("note")),
         next: whole(value.get("next"), 1).max(highest + 1),
         columns,
+        indexes,
+        checks,
     })
 }
 
@@ -235,7 +265,7 @@ pub fn write_table(table: &TableDef) -> String {
         .columns
         .iter()
         .map(|column| {
-            json!({
+            let mut item = json!({
                 "id": column.id,
                 "name": column.name,
                 "type": column.kind,
@@ -244,21 +274,48 @@ pub fn write_table(table: &TableDef) -> String {
                 "unique": column.unique,
                 "increment": column.increment,
                 "default": column.default,
-                "check": column.check,
-                "note": column.note,
-            })
+            });
+
+            // A generation only when set, after the default (docs/specs/database-indexes.md)
+            if let (Some(map), Some(generated)) = (item.as_object_mut(), &column.generated) {
+                map.insert("generated".into(), generated_json(generated));
+            }
+
+            if let Some(map) = item.as_object_mut() {
+                map.insert("check".into(), json!(column.check));
+                map.insert("note".into(), json!(column.note));
+            }
+
+            item
         })
         .collect();
-
-    json!({
+    let mut value = json!({
         "v": DEFINITION_VERSION,
         "name": table.name,
         "icon": table.icon,
         "note": table.note,
         "next": table.next,
         "columns": columns,
-    })
-    .to_string()
+    });
+
+    // Indexes and checks only when the table has some, so a table without them keeps its text
+    if let Some(map) = value.as_object_mut() {
+        if !table.indexes.is_empty() {
+            map.insert(
+                "indexes".into(),
+                Value::Array(table.indexes.iter().map(index_json).collect()),
+            );
+        }
+
+        if !table.checks.is_empty() {
+            map.insert(
+                "checks".into(),
+                Value::Array(table.checks.iter().map(check_json).collect()),
+            );
+        }
+    }
+
+    value.to_string()
 }
 
 /// read_enum
@@ -355,6 +412,8 @@ pub fn new_table_def(name: &str) -> TableDef {
             increment: Some("identity".to_owned()),
             ..ColumnDef::blank(1, "id", "integer")
         }],
+        indexes: Vec::new(),
+        checks: Vec::new(),
     }
 }
 
@@ -371,11 +430,17 @@ mod tests {
 
     // A column as the fixtures write it
     fn column_json(column: &ColumnDef) -> Value {
-        json!({
+        let mut item = json!({
             "id": column.id, "name": column.name, "type": column.kind, "pk": column.pk,
             "notNull": column.not_null, "unique": column.unique, "increment": column.increment,
             "default": column.default, "check": column.check, "note": column.note,
-        })
+        });
+
+        if let (Some(map), Some(generated)) = (item.as_object_mut(), &column.generated) {
+            map.insert("generated".into(), generated_json(generated));
+        }
+
+        item
     }
 
     #[test]
@@ -394,6 +459,21 @@ mod tests {
             assert_eq!(
                 Value::Array(table.columns.iter().map(column_json).collect()),
                 want["columns"],
+                "{text}"
+            );
+            // Indexes and checks, absent from the fixture when the table has none
+            let listed = |items: Vec<Value>| match items.is_empty() {
+                true => Value::Null,
+                false => Value::Array(items),
+            };
+            assert_eq!(
+                listed(table.indexes.iter().map(index_json).collect()),
+                want["indexes"],
+                "{text}"
+            );
+            assert_eq!(
+                listed(table.checks.iter().map(check_json).collect()),
+                want["checks"],
                 "{text}"
             );
             assert_eq!(write_table(&table), case["canonical"], "{text}");

@@ -18,6 +18,10 @@ import {
   FLAG_GAP,
   FLAG_PADDING,
   flagsOf,
+  FOOTER_LINE,
+  FOOTER_PADDING_Y,
+  FOOTER_ROW,
+  footerTop,
   HEADER_ICON,
   HEADER_PADDING_LEFT,
   HEADER_PADDING_RIGHT,
@@ -28,7 +32,16 @@ import {
   type BlockTextMeasure,
 } from '../diagrams/database-layout.js';
 import { SQL_TYPES } from '../diagrams/columns.js';
-import { readEnum, readTable, type ColumnDef } from '../diagrams/database-model.js';
+import {
+  checkName,
+  checksOf,
+  footerSummary,
+  indexesOf,
+  indexName,
+  indexParts,
+  isIndexed,
+} from '../diagrams/database-indexes.js';
+import { readEnum, readTable, type ColumnDef, type TableDef } from '../diagrams/database-model.js';
 
 /** The roles of a Database page's bricks (diagrams/database.ts), repeated here for the engine. */
 export const BLOCK_TABLE = 1;
@@ -145,6 +158,9 @@ export const TABLE_ICON = 'table';
 export const ENUM_ICON = 'list';
 export const KEY_ICON = 'key-round';
 export const LINK_ICON = 'link';
+/** The footer's glyphs (docs/specs/database-indexes.md, items 11 and 12): an index, a check. */
+export const INDEX_ICON = 'arrow-down-wide-narrow';
+export const CHECK_ICON = 'shield-check';
 
 /** A badge's kind: none, a primary key, a foreign key, a unique column. */
 export const BADGE_NONE = 0;
@@ -211,6 +227,54 @@ export interface BlockRow {
 }
 
 /**
+ * FooterLine
+ *
+ * Usage:  a line of a table's unfolded footer (docs/specs/database-indexes.md, item 12), every
+ *         place from the row's left edge: an index or a check (its id), its glyph, its name as
+ *         shown (grey when automatic), its pills (UQ, a method), then its parts or its expression
+ *         as shown, each cut with "…" to the row's width.
+ */
+export interface FooterLine {
+  kind: 'index' | 'check';
+  id: number;
+  icon: string;
+  name: string;
+  auto: boolean;
+  nameX: number;
+  nameWidth: number;
+  pills: Pill[];
+  text: string;
+  textX: number;
+  textWidth: number;
+}
+
+/**
+ * BlockFooter
+ *
+ * Usage:  a table's footer: its top (its line across the card) from the block's top, its folded
+ *         line (glyph, summary `2 indexes · 1 check` as shown, its start and width), and its
+ *         unfolded lines, which the overlay draws under the card while it is hovered or selected.
+ */
+export interface BlockFooter {
+  top: number;
+  icon: string;
+  summary: string;
+  summaryX: number;
+  summaryWidth: number;
+  lines: FooterLine[];
+}
+
+/**
+ * footerRowTop
+ *
+ * Args:    footer: a table's; line: a line's place (0 for the folded one)
+ * Returns: the top of that line's row (FOOTER_ROW high) from the block's top
+ */
+export function footerRowTop(footer: BlockFooter, line: number): number {
+  return footer.top + FOOTER_LINE + FOOTER_PADDING_Y + line * FOOTER_ROW;
+}
+
+/**
  * BlockLayout
  *
  * Usage:  a table or an enum laid out from its definition in its brick's width: whether it is an
@@ -227,6 +291,8 @@ export interface BlockLayout {
   rowHeight: number;
   rows: BlockRow[];
   stamps: number;
+  /** A table's footer, when it has indexes or checks (docs/specs/database-indexes.md). */
+  footer?: BlockFooter;
 }
 
 // The SQL types, lower case: a type not among them names an enum
@@ -270,6 +336,7 @@ export function columnParts(
   column: ColumnDef,
   width: number,
   measure: BlockTextMeasure,
+  indexed = false,
 ): ColumnParts {
   const nameX = ROW_PADDING + BADGE_COLUMN + CELL_GAP;
   const right = width - ROW_PADDING;
@@ -278,7 +345,7 @@ export function columnParts(
   const typeWidth = shownType === '' ? 0 : measure(shownType, 'type');
   const typeX = right - typeWidth;
   const pills: Pill[] = [];
-  const flags = flagsOf(column);
+  const flags = flagsOf(column, indexed);
   // The pills, laid from the type leftward, in their order once placed
   let pillRight = typeX - (typeWidth > 0 ? CELL_GAP : 0);
 
@@ -443,8 +510,9 @@ function makeLayout(
   const rows = table.columns.map((column, index) => ({
     id: column.id,
     top: rowTop(index, ROW_HEIGHT),
-    parts: columnParts(column, rowWidth, measure),
+    parts: columnParts(column, rowWidth, measure, isIndexed(table, column.id)),
   }));
+  const footer = footerOf(table, rowWidth, measure);
   // The timestamps kept apart: the last rows, when they all are
   let stamps = rows.length;
 
@@ -461,6 +529,117 @@ function makeLayout(
     rowHeight: ROW_HEIGHT,
     rows,
     stamps,
+    ...(footer ? { footer } : {}),
+  };
+}
+
+/**
+ * footerLineParts
+ *
+ * Args:    line: what the line shows (its kind, id, glyph, name and whether it is automatic, its
+ *          pills' labels, its text); width: the row's; measure: the texts' widths
+ * Returns: the line laid out: its name after the badge's column (two thirds of the room at most), its
+ *          pills after it, its text after them, each cut with "…"
+ */
+export function footerLineParts(
+  line: { kind: 'index' | 'check'; id: number; icon: string; name: string; auto: boolean },
+  labels: readonly string[],
+  text: string,
+  width: number,
+  measure: BlockTextMeasure,
+): FooterLine {
+  const nameX = ROW_PADDING + BADGE_COLUMN + CELL_GAP;
+  const right = width - ROW_PADDING;
+  const name = cut(line.name, Math.max(((right - nameX) * 2) / 3, 0), measure, 'name');
+  const nameWidth = name === '' ? 0 : measure(name, 'name');
+  const pills: Pill[] = [];
+  let x = nameX + nameWidth + CELL_GAP;
+
+  for (const label of labels) {
+    const pillWidth = measure(label, 'flag') + FLAG_PADDING * 2;
+
+    if (x + pillWidth > right) {
+      break;
+    }
+
+    pills.push({ label, x, width: pillWidth });
+    x += pillWidth + FLAG_GAP;
+  }
+
+  const textX = pills.length > 0 ? x - FLAG_GAP + CELL_GAP : x;
+  const shown = cut(text, Math.max(right - textX, 0), measure, 'type');
+
+  return {
+    ...line,
+    name,
+    nameX,
+    nameWidth,
+    pills,
+    text: shown,
+    textX,
+    textWidth: shown === '' ? 0 : measure(shown, 'type'),
+  };
+}
+
+// A table's footer laid out in its rows' width, or undefined when it has no index nor check
+function footerOf(
+  table: TableDef,
+  width: number,
+  measure: BlockTextMeasure,
+): BlockFooter | undefined {
+  const summary = footerSummary(table);
+
+  if (summary === '') {
+    return undefined;
+  }
+
+  const summaryX = ROW_PADDING + BADGE_COLUMN + CELL_GAP;
+  const shown = cut(summary, Math.max(width - ROW_PADDING - summaryX, 0), measure, 'type');
+  const lines: FooterLine[] = [
+    ...indexesOf(table).map((index) =>
+      footerLineParts(
+        {
+          kind: 'index',
+          id: index.id,
+          icon: index.unique ? KEY_ICON : INDEX_ICON,
+          name: indexName(table, index),
+          auto: index.name === null,
+        },
+        [
+          ...(index.unique ? ['UQ'] : []),
+          ...(index.method !== null && index.method !== 'btree'
+            ? [index.method.toUpperCase()]
+            : []),
+        ],
+        indexParts(table, index),
+        width,
+        measure,
+      ),
+    ),
+    ...checksOf(table).map((check) =>
+      footerLineParts(
+        {
+          kind: 'check',
+          id: check.id,
+          icon: CHECK_ICON,
+          name: checkName(table, check),
+          auto: check.name === null,
+        },
+        [],
+        check.expr,
+        width,
+        measure,
+      ),
+    ),
+  ];
+
+  return {
+    top: footerTop(table),
+    icon: indexesOf(table).length > 0 ? INDEX_ICON : CHECK_ICON,
+    summary: shown,
+    summaryX,
+    summaryWidth: shown === '' ? 0 : measure(shown, 'type'),
+    lines,
   };
 }
 

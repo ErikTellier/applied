@@ -58,6 +58,16 @@ import {
   type BlockTextMeasure,
 } from '../diagrams/database-layout.js';
 import { arrangedTables } from '../diagrams/database-edits.js';
+import {
+  addCheck,
+  addIndex,
+  checksOf,
+  indexesOf,
+  removeCheck,
+  removeIndex,
+} from '../diagrams/database-indexes.js';
+import { FOOTER_PADDING_Y, FOOTER_ROW } from '../diagrams/database-layout.js';
+import { blockLayout, type FooterLine } from './table-blocks.js';
 import type { EditChange } from './board-editor.js';
 import { isArrowKey, type PageArrow } from './arrows.js';
 import type { Rect } from './rect.js';
@@ -82,6 +92,9 @@ export const GROUP_TITLE_ROOM = 28;
 
 /** How far right of a table Tab places the next one (workbench's 80). */
 export const TAB_GAP = 80;
+
+/** The zoom from which a table's footer unfolds (docs/specs/database-indexes.md, item 14). */
+export const SHEET_MIN_SCALE = 0.5;
 
 /** The "+" under a table: its diameter, and how far a press reaches it, in CSS pixels. */
 export const PLUS_PX = 18;
@@ -545,6 +558,34 @@ export interface DatabaseDecor {
   hovered: { x: number; y: number; width: number; height: number } | undefined;
   plus: { x: number; y: number } | undefined;
   line: { x0: number; x1: number; y: number } | undefined;
+  /** A table's unfolded footer (docs/specs/database-indexes.md, item 12), while it shows. */
+  sheet?: DatabaseSheet;
+}
+
+/**
+ * DatabaseSheet
+ *
+ * Usage:  a table's footer unfolded: its box on the board (hung under the card, whose folded
+ *         line stays as its title), its lines' left edge from the box's (`rowX`), its first line's top, its lines
+ *         (laid out by table-blocks.ts), the one hovered and the one selected (-1 for none).
+ */
+export interface DatabaseSheet {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rowX: number;
+  lineTop: number;
+  lines: FooterLine[];
+  hovered: number;
+  selected: number;
+}
+
+/** An index or a check of a table, as the interaction selects it. */
+export interface TablePart {
+  table: string;
+  kind: 'index' | 'check';
+  id: number;
 }
 
 /** A board point under the pointer, its screen point, and the keys held. */
@@ -572,6 +613,9 @@ export interface DatabaseEditor extends DatabaseEditing {
   /** Calls back with a column to open in the side panel, its name selected (Enter, "+", a new
    * column, a double click on its row); returns the unsubscribe. */
   onFocusColumn: (listener: (table: string, column: number) => void) => () => void;
+  /** Calls back with an index or a check to open in the side panel, its first field focused
+   * (Enter, I, a new one); returns the unsubscribe. */
+  onFocusPart: (listener: (part: TablePart) => void) => () => void;
 }
 
 // The row a press is on, and what it does: a click selects the column, a drag reorders it
@@ -617,6 +661,11 @@ export class DatabaseInteraction {
   private columns: { table: string; ids: number[] } | undefined;
   private hoveredTable: string | undefined;
   private hoveredRow = -1;
+  // The line of the unfolded footer under the pointer, -1 for none
+  private hoveredLine = -1;
+  // The index or check selected: of the table selected alone; cleared as the columns are
+  private part: TablePart | undefined;
+  private readonly partListeners = new Set<(part: TablePart) => void>();
   private press_: RowPress | undefined;
   // The table whose name is being written, if any
   private naming: string | undefined;
@@ -732,6 +781,36 @@ export class DatabaseInteraction {
     return { table: columns.table, ids };
   }
 
+  // The index or check selected, still valid: its table is the selection alone and holds it
+  private partNow(): TablePart | undefined {
+    let part = this.part;
+
+    if (!part) {
+      return undefined;
+    }
+
+    const renamed = this.host.renamed(part.table);
+
+    if (renamed !== undefined) {
+      part = { ...part, table: renamed };
+      this.part = part;
+    }
+
+    const { kind, id } = part;
+    const selected = this.host.selected();
+    const table = this.tableOf(part.table);
+    const held =
+      table !== undefined &&
+      (kind === 'index' ? indexesOf(table) : checksOf(table)).some((one) => one.id === id);
+
+    if (selected.size !== 1 || !selected.has(part.table) || !held) {
+      this.part = undefined;
+      return undefined;
+    }
+
+    return part;
+  }
+
   /**
    * selection
    *
@@ -742,6 +821,14 @@ export class DatabaseInteraction {
 
     if (columns) {
       return { kind: 'columns', table: columns.table, ids: columns.ids };
+    }
+
+    const part = this.partNow();
+
+    if (part) {
+      return part.kind === 'index'
+        ? { kind: 'index', table: part.table, id: part.id }
+        : { kind: 'check', table: part.table, id: part.id };
     }
 
     const keys = [...this.host.selected()];
@@ -780,7 +867,7 @@ export class DatabaseInteraction {
   private soleTable(): string | undefined {
     const selection = this.selection();
 
-    if (selection.kind === 'columns') {
+    if (selection.kind === 'columns' || selection.kind === 'index' || selection.kind === 'check') {
       return selection.table;
     }
 
@@ -813,6 +900,7 @@ export class DatabaseInteraction {
     if (!this.host.page()) {
       this.seen = '';
       this.columns = undefined;
+      this.part = undefined;
       this.showDecor();
       return;
     }
@@ -821,7 +909,7 @@ export class DatabaseInteraction {
     const keys =
       selection.kind === 'tables'
         ? selection.keys
-        : selection.kind === 'columns'
+        : selection.kind === 'columns' || selection.kind === 'index' || selection.kind === 'check'
           ? [selection.table]
           : 'key' in selection
             ? [selection.key]
@@ -890,11 +978,24 @@ export class DatabaseInteraction {
       decor.hovered = rowBox(hovered, this.hoveredRow);
     }
 
-    const plusOn = this.plusTable();
-    const plusFields = plusOn === undefined ? undefined : this.host.fieldsOf(plusOn);
+    const owner = this.sheetTable();
+    const sheet = owner === undefined ? undefined : this.sheetOf(owner);
 
-    if (plusFields && this.host.active() && !this.press_?.moved) {
-      decor.plus = { x: plusFields.x + plusFields.width / 2, y: plusFields.y + plusFields.height };
+    if (sheet && !this.press_?.moved) {
+      const part = this.partNow();
+      const kind = part && part.table === owner ? part.kind : undefined;
+      decor.sheet = {
+        ...sheet,
+        hovered: owner === this.hoveredTable ? this.hoveredLine : -1,
+        selected: sheet.lines.findIndex((line) => line.kind === kind && line.id === part?.id),
+      };
+    }
+
+    const plusOn = this.plusTable();
+    const plusAt = plusOn === undefined ? undefined : this.plusAt(plusOn);
+
+    if (plusAt && this.host.active() && !this.press_?.moved) {
+      decor.plus = plusAt;
     }
 
     const pressed = this.press_;
@@ -926,15 +1027,91 @@ export class DatabaseInteraction {
     return this.hoveredTable ?? this.soleTable();
   }
 
-  // Whether a point is on a table's "+"
-  private onPlus(table: string, point: DatabasePointer): boolean {
+  // The table whose footer unfolds (docs/specs/database-indexes.md, item 12): the one hovered,
+  // else the one selected alone, when it has indexes or checks, from 50 % of zoom, not while a
+  // name is written
+  private sheetTable(): string | undefined {
+    if (this.naming !== undefined || this.host.scale() < SHEET_MIN_SCALE) {
+      return undefined;
+    }
+
+    const table = this.hoveredTable ?? this.soleTable();
+    return table !== undefined && this.sheetOf(table) ? table : undefined;
+  }
+
+  // A table's unfolded footer: its box hung under the card, and its lines
+  private sheetOf(table: string): Omit<DatabaseSheet, 'hovered' | 'selected'> | undefined {
+    const fields = this.host.fieldsOf(table);
+
+    if (fields?.role !== ROLE_TABLE) {
+      return undefined;
+    }
+
+    const layout = blockLayout(ROLE_TABLE, fields.text, fields.width, this.measure());
+    const footer = layout?.footer;
+
+    if (!layout || !footer || footer.lines.length === 0) {
+      return undefined;
+    }
+
+    // Hung under the card, its folded line staying as the list's title
+    const top = fields.y + fields.height - BLOCK_BORDER;
+    return {
+      x: fields.x,
+      y: top,
+      width: fields.width,
+      height: FOOTER_PADDING_Y * 2 + footer.lines.length * FOOTER_ROW,
+      rowX: layout.rowX,
+      lineTop: top + FOOTER_PADDING_Y,
+      lines: footer.lines,
+    };
+  }
+
+  // Where a point is on the unfolded footer shown: its table and the line under it (-1 for its
+  // margins), or undefined when it is not on it
+  private onSheet(point: { x: number; y: number }): { table: string; line: number } | undefined {
+    const table = this.sheetTable();
+    const sheet = table === undefined ? undefined : this.sheetOf(table);
+
+    if (
+      table === undefined ||
+      !sheet ||
+      point.x < sheet.x ||
+      point.x > sheet.x + sheet.width ||
+      point.y < sheet.y ||
+      point.y > sheet.y + sheet.height
+    ) {
+      return undefined;
+    }
+
+    const line = Math.floor((point.y - sheet.lineTop) / FOOTER_ROW);
+    return { table, line: line >= 0 && line < sheet.lines.length ? line : -1 };
+  }
+
+  // A table's "+": under its card, or under its footer while it is unfolded
+  private plusAt(table: string): { x: number; y: number } | undefined {
     const fields = this.host.fieldsOf(table);
 
     if (!fields) {
+      return undefined;
+    }
+
+    const sheet = this.sheetTable() === table ? this.sheetOf(table) : undefined;
+    return {
+      x: fields.x + fields.width / 2,
+      y: sheet ? sheet.y + sheet.height : fields.y + fields.height,
+    };
+  }
+
+  // Whether a point is on a table's "+"
+  private onPlus(table: string, point: DatabasePointer): boolean {
+    const at = this.plusAt(table);
+
+    if (!at) {
       return false;
     }
 
-    const centre = this.host.toScreen(fields.x + fields.width / 2, fields.y + fields.height);
+    const centre = this.host.toScreen(at.x, at.y);
     return Math.hypot(point.screen.x - centre.x, point.screen.y - centre.y) <= PLUS_REACH_PX;
   }
 
@@ -988,6 +1165,19 @@ export class DatabaseInteraction {
       return true;
     }
 
+    // A line of the unfolded footer selects its index or check; its margins, the table
+    const sheet = this.onSheet(point.board);
+
+    if (sheet) {
+      const line = this.sheetOf(sheet.table)?.lines[sheet.line];
+      this.press_ = undefined;
+      this.columns = undefined;
+      this.host.selectOnly([sheet.table]);
+      this.part = line ? { table: sheet.table, kind: line.kind, id: line.id } : undefined;
+      this.notify();
+      return true;
+    }
+
     const sole = this.soleTable();
     const under = this.blockAt(point.board);
 
@@ -1004,6 +1194,7 @@ export class DatabaseInteraction {
           const current = columns?.ids ?? [];
           const ids = selected ? current.filter((id) => id !== column.id) : [...current, column.id];
           this.columns = ids.length > 0 ? { table: sole, ids } : undefined;
+          this.part = undefined;
           this.notify();
           return true;
         }
@@ -1025,6 +1216,7 @@ export class DatabaseInteraction {
 
     this.press_ = undefined;
     this.columns = undefined;
+    this.part = undefined;
     return false;
   }
 
@@ -1071,19 +1263,23 @@ export class DatabaseInteraction {
   }
 
   // The table and row under the pointer, kept while it is on the table's "+" below it
+  // The pointer on the unfolded footer keeps its table hovered (over what lies under it)
   private hover(point: DatabasePointer): void {
     const kept = this.hoveredTable;
-    let table = this.blockAt(point.board);
+    const sheet = this.onSheet(point.board);
+    let table = sheet?.table ?? this.blockAt(point.board);
 
     if (table === undefined && kept !== undefined && this.onPlus(kept, point)) {
       table = kept;
     }
 
-    const row = table === undefined ? -1 : this.rowUnder(table, point.board);
+    const row = table === undefined || sheet ? -1 : this.rowUnder(table, point.board);
+    const line = sheet?.line ?? -1;
 
-    if (table !== this.hoveredTable || row !== this.hoveredRow) {
+    if (table !== this.hoveredTable || row !== this.hoveredRow || line !== this.hoveredLine) {
       this.hoveredTable = table;
       this.hoveredRow = row;
+      this.hoveredLine = line;
       this.showDecor();
     }
   }
@@ -1092,6 +1288,7 @@ export class DatabaseInteraction {
   leave(): void {
     this.hoveredTable = undefined;
     this.hoveredRow = -1;
+    this.hoveredLine = -1;
     this.showDecor();
   }
 
@@ -1129,6 +1326,7 @@ export class DatabaseInteraction {
 
     if (!moved) {
       this.columns = { table: press.table, ids: [press.id] };
+      this.part = undefined;
       this.notify();
     }
 
@@ -1165,6 +1363,7 @@ export class DatabaseInteraction {
 
     if (column) {
       this.columns = { table: block, ids: [column.id] };
+      this.part = undefined;
       this.notify();
       this.focus(block, column.id);
     }
@@ -1186,6 +1385,7 @@ export class DatabaseInteraction {
 
     const selection = this.selection();
     const columns = selection.kind === 'columns' ? selection : undefined;
+    const part = this.partNow();
     const block = this.soleBlock();
     const letter = pressed.key.toLowerCase();
 
@@ -1201,6 +1401,19 @@ export class DatabaseInteraction {
     if (pressed.key === 'Escape' && columns) {
       this.columns = undefined;
       this.notify();
+      return true;
+    }
+
+    // An index or check selected (docs/specs/database-indexes.md, item 16): Escape goes back to
+    // its table, Enter opens it in the side panel
+    if (pressed.key === 'Escape' && part) {
+      this.part = undefined;
+      this.notify();
+      return true;
+    }
+
+    if (pressed.key === 'Enter' && !pressed.shift && part) {
+      this.focusPart(part);
       return true;
     }
 
@@ -1230,6 +1443,12 @@ export class DatabaseInteraction {
       }
 
       this.deleteSelection();
+      return true;
+    }
+
+    // I: an index on the selected columns, Shift+I a unique one (item 18)
+    if (columns && letter === 'i') {
+      this.indexColumns(pressed.shift);
       return true;
     }
 
@@ -1480,6 +1699,80 @@ export class DatabaseInteraction {
     for (const listener of [...this.focusListeners]) {
       listener(table, column);
     }
+  }
+
+  // An index or a check to open in the side panel
+  private focusPart(part: TablePart): void {
+    for (const listener of [...this.partListeners]) {
+      listener(part);
+    }
+  }
+
+  /**
+   * selectPart
+   *
+   * Args:    table: a table's key; kind, id: one of its indexes or checks (undefined: the table)
+   * Purpose: the table selected alone, with that index or check
+   */
+  selectPart(table: string, kind?: 'index' | 'check', id?: number): void {
+    this.host.selectOnly([table]);
+    this.columns = undefined;
+    this.part = kind !== undefined && id !== undefined ? { table, kind, id } : undefined;
+    this.notify();
+  }
+
+  /**
+   * indexColumns
+   *
+   * Args:    unique: whether the index is unique
+   * Purpose: an index on the selected columns, in the table's order (one step), selected and
+   *          opened in the side panel (docs/specs/database-indexes.md, item 18)
+   */
+  indexColumns(unique: boolean): void {
+    const columns = this.columnsNow();
+    const table = columns ? this.tableOf(columns.table) : undefined;
+
+    if (!columns || !table) {
+      return;
+    }
+
+    const ids = table.columns
+      .filter((column) => columns.ids.includes(column.id))
+      .map((column) => column.id);
+    this.addPart(columns.table, 'index', addIndex(table, ids, unique));
+  }
+
+  /**
+   * addTablePart
+   *
+   * Args:    key: a table's; kind: an index (on its first column that is not the key, else its
+   *          first) or a check (empty)
+   * Purpose: added (one step), selected and opened in the side panel, from the ribbon
+   */
+  addTablePart(key: string, kind: 'index' | 'check'): void {
+    const table = this.tableOf(key);
+
+    if (!table) {
+      return;
+    }
+
+    if (kind === 'check') {
+      this.addPart(key, 'check', addCheck(table));
+      return;
+    }
+
+    const column = table.columns.find((one) => !one.pk) ?? table.columns[0];
+    this.addPart(key, 'index', addIndex(table, column ? [column.id] : []));
+  }
+
+  // An index or a check made: saved, selected and opened
+  private addPart(key: string, kind: 'index' | 'check', made: { table: TableDef; id: number }) {
+    if (!this.setTable(key, made.table)) {
+      return;
+    }
+
+    this.selectPart(key, kind, made.id);
+    this.focusPart({ table: key, kind, id: made.id });
   }
 
   // The selected columns moved up or down, together (Alt+↑ ↓)
@@ -1871,6 +2164,24 @@ export class DatabaseInteraction {
 
     if (selection.kind === 'columns') {
       this.deleteColumns(selection.table, selection.ids);
+      return;
+    }
+
+    // An index or a check out of its table, which stays selected
+    if (selection.kind === 'index' || selection.kind === 'check') {
+      const table = this.tableOf(selection.table);
+
+      if (table) {
+        this.part = undefined;
+        this.setTable(
+          selection.table,
+          selection.kind === 'index'
+            ? removeIndex(table, selection.id)
+            : removeCheck(table, selection.id),
+        );
+        this.notify();
+      }
+
       return;
     }
 
@@ -2302,6 +2613,15 @@ export class DatabaseInteraction {
         return () => {
           this.focusListeners.delete(listener);
         };
+      },
+      onFocusPart: (listener) => {
+        this.partListeners.add(listener);
+        return () => {
+          this.partListeners.delete(listener);
+        };
+      },
+      selectPart: (table, kind, id) => {
+        this.selectPart(table, kind, id);
       },
       table: (key) => this.tableOf(key),
       enumeration: (key) => this.enumOf(key),

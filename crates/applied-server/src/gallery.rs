@@ -109,7 +109,8 @@ fn data_model_page(connection: &Connection) -> Result<(), DbError> {
 // right (x and y from the region's corner), 400 apart across for the relations' elbows. Each
 // column is an object (docs/specs/database-editor.md, item 21): its type, its key, `not_null`
 // wherever a value is needed, a check, a default, a note; each table has its icon, and some
-// relations their actions.
+// relations their actions. Some tables have indexes (a composite, a partial, an expression), a
+// table check and a generated column (docs/specs/database-indexes.md).
 const DATA_MODEL: &str = r#"{"operations": [
   {"op": "add_table", "name": "customers", "icon": "user", "x": 40, "y": 180,
    "note": "Who orders: one row a person or a company",
@@ -123,14 +124,19 @@ const DATA_MODEL: &str = r#"{"operations": [
      {"name": "id", "type": "uuid", "pk": true},
      {"name": "customer_id", "type": "uuid", "not_null": true},
      {"name": "placed_at", "type": "timestamptz", "not_null": true},
-     {"name": "status", "type": "order_status", "not_null": true, "default": "'placed'"}]},
+     {"name": "status", "type": "order_status", "not_null": true, "default": "'placed'"}],
+   "indexes": [
+     {"columns": ["customer_id", {"column": "placed_at", "desc": true}]},
+     {"columns": ["placed_at"], "where": "status = 'placed'", "name": "orders_open_idx",
+      "note": "the orders still to pay, by date"}]},
   {"op": "add_table", "name": "order_lines", "icon": "list", "x": 840, "y": 180,
    "columns": [
      {"name": "order_id", "type": "uuid", "pk": true},
      {"name": "product_id", "type": "uuid", "pk": true},
      {"name": "quantity", "type": "integer", "not_null": true, "check": "quantity > 0"},
      {"name": "unit_price", "type": "numeric(10,2)", "not_null": true,
-      "note": "copied when the order is placed"}]},
+      "note": "copied when the order is placed"},
+     {"name": "line_total", "type": "numeric(12,2)", "generated": "quantity * unit_price"}]},
   {"op": "add_table", "name": "addresses", "icon": "map-pin", "x": 440, "y": 500, "color": "grey",
    "columns": [
      {"name": "id", "type": "uuid", "pk": true},
@@ -152,14 +158,17 @@ const DATA_MODEL: &str = r#"{"operations": [
      {"name": "category_id", "type": "uuid", "not_null": true},
      {"name": "sku", "type": "text", "unique": true, "not_null": true},
      {"name": "name", "type": "text", "not_null": true},
-     {"name": "price", "type": "numeric(10,2)", "not_null": true}]},
+     {"name": "price", "type": "numeric(10,2)", "not_null": true}],
+   "indexes": [{"columns": [{"expr": "lower(name)"}], "method": "btree"}]},
   {"op": "add_table", "name": "shipments", "icon": "box", "x": 840, "y": 780, "color": "grey",
    "columns": [
      {"name": "id", "type": "uuid", "pk": true},
      {"name": "address_id", "type": "uuid", "not_null": true},
      {"name": "carrier", "type": "text", "not_null": true},
      {"name": "tracking", "type": "text"},
-     {"name": "sent_at", "type": "timestamptz"}]},
+     {"name": "sent_at", "type": "timestamptz"}],
+   "checks": [{"expr": "tracking IS NULL OR sent_at IS NOT NULL",
+               "name": "shipments_tracked_when_sent"}]},
   {"op": "add_table", "name": "categories", "icon": "tag", "x": 1640, "y": 230, "color": "amber",
    "columns": [
      {"name": "id", "type": "uuid", "pk": true},

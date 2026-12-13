@@ -59,6 +59,8 @@ pub fn tables_of(bricks: &[(i64, BrickFields)]) -> Vec<Table> {
                 note: None,
                 next: 1,
                 columns: Vec::new(),
+                indexes: Vec::new(),
+                checks: Vec::new(),
             }),
         })
         .collect()
@@ -271,6 +273,9 @@ pub fn problems(bricks: &[(i64, BrickFields)], arrows: &[(i64, ArrowFields)]) ->
         }
     }
 
+    // The tables' indexes, checks and generated columns (docs/specs/database-indexes.md)
+    problems.extend(super::index_rules::index_problems(&tables));
+
     for item in &enums {
         if item.def.values.is_empty() {
             problems.push(problem(
@@ -425,6 +430,8 @@ mod tests {
             note: None,
             next: columns.len() as u32 + 1,
             columns,
+            indexes: Vec::new(),
+            checks: Vec::new(),
         };
 
         (id, brick(ROLE_TABLE, &write_table(&def)))

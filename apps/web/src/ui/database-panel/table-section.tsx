@@ -17,6 +17,8 @@ import { ColumnFields } from './column-fields.js';
 import type { DatabaseActions } from './database-actions.js';
 import { reorderIndex, Select, Swatches, TextField } from './fields.js';
 import { TableIconGrid } from './table-icons.js';
+import { TableParts, type PartOpen } from './table-parts.js';
+import { isIndexed } from '../../diagrams/database-indexes.js';
 import { COLORS } from '../inspector.js';
 
 /** Which of a table's fields a ribbon button asks the panel to focus. */
@@ -70,12 +72,14 @@ function Badge({ column }: { column: ColumnDef }): ReactElement {
   );
 }
 
-// A column's flags after its name: NN, CK, AI
-function Flags({ column }: { column: ColumnDef }): ReactElement {
+// A column's flags after its name: AI GEN NN CK IX, the block's order
+function Flags({ column, indexed }: { column: ColumnDef; indexed: boolean }): ReactElement {
   const flags = [
+    ...(column.increment !== null ? [['AI', `Auto-increment: ${column.increment}`]] : []),
+    ...(column.generated ? [['GEN', `Generated: ${column.generated.expr}`]] : []),
     ...(column.notNull && !column.pk ? [['NN', 'Not null']] : []),
     ...(column.check !== null ? [['CK', `Check: ${column.check}`]] : []),
-    ...(column.increment !== null ? [['AI', `Auto-increment: ${column.increment}`]] : []),
+    ...(indexed ? [['IX', 'In an index']] : []),
   ];
 
   return (
@@ -106,6 +110,8 @@ export function TableSection({
   onOpen,
   focusField,
   focusName,
+  openPart,
+  onOpenPart,
 }: {
   editing: DatabaseEditing;
   actions: DatabaseActions;
@@ -114,6 +120,8 @@ export function TableSection({
   onOpen: (column: number | undefined, selectName?: boolean) => void;
   focusField: { field: TableField; n: number } | undefined;
   focusName: { id: number; n: number } | undefined;
+  openPart?: PartOpen | undefined;
+  onOpenPart?: (part: PartOpen | undefined) => void;
 }): ReactElement | null {
   const table = editing.table(tableKey);
   // The column dragged by its handle, and the row it is over (its lower half: after it)
@@ -283,7 +291,7 @@ export function TableSection({
                 >
                   <Badge column={column} />
                   <span className="dbp-column-name">{column.name}</span>
-                  <Flags column={column} />
+                  <Flags column={column} indexed={isIndexed(table, column.id)} />
                   <span
                     className="dbp-column-type"
                     style={
@@ -308,12 +316,25 @@ export function TableSection({
                   onFold={() => {
                     onOpen(undefined);
                   }}
+                  onOpenIndex={(id) => {
+                    editing.selectPart(tableKey, 'index', id);
+                    onOpenPart?.({ kind: 'index', id });
+                  }}
                 />
               )}
             </li>
           );
         })}
       </ul>
+      <TableParts
+        editing={editing}
+        tableKey={tableKey}
+        table={table}
+        open={openPart}
+        onOpen={(part) => {
+          onOpenPart?.(part);
+        }}
+      />
     </div>
   );
 }

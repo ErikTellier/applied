@@ -257,6 +257,15 @@ export function fakeDatabase(): FakeDatabase {
           : { kind: 'columns', table, ids: [...ids] };
       changed();
     },
+    selectPart: (table, kind, id) => {
+      selection =
+        kind === undefined || id === undefined
+          ? { kind: 'tables', keys: [table] }
+          : kind === 'index'
+            ? { kind: 'index', table, id }
+            : { kind: 'check', table, id };
+      changed();
+    },
     deleteSelection: () => {
       const keys =
         selection.kind === 'tables'

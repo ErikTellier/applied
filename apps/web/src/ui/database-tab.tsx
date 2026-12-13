@@ -14,8 +14,16 @@ import {
   type DatabaseEditing,
 } from '../diagrams/database-model.js';
 import { TABLE_ICONS } from '../diagrams/database.js';
+import {
+  addCheck,
+  addIndex,
+  indexesOf,
+  INDEX_METHODS,
+  updateIndex,
+  type IndexMethod,
+} from '../diagrams/database-indexes.js';
 import { databaseTabName, type DatabaseActions } from './database-panel/database-actions.js';
-import type { ColumnFocus, PanelFocus } from './database-panel/database-panel.js';
+import type { ColumnFocus, PanelFocus, PartFocus } from './database-panel/database-panel.js';
 import { freeValueName } from './database-panel/enum-section.js';
 import { useEditingVersion } from './database-panel/fields.js';
 import { ACTIONS, actionOf, CARDINALITIES } from './database-panel/relation-section.js';
@@ -25,8 +33,14 @@ import {
   ArrangeTablesIcon,
   ChevronIcon,
   DeleteIcon,
+  DescendingIcon,
   DuplicateIcon,
   EditColumnIcon,
+  GeneratedIcon,
+  IndexIcon,
+  IndexMethodIcon,
+  TableCheckIcon,
+  UniqueIndexIcon,
   JoinTableIcon,
   KeyIcon,
   MoveDownIcon,
@@ -118,12 +132,14 @@ export function DatabaseTabPanel({
   actions,
   onFocus,
   onOpenColumn,
+  onOpenPart,
   onDone,
 }: {
   editing: DatabaseEditing;
   actions: DatabaseActions;
   onFocus: (field: PanelFocus['field']) => void;
   onOpenColumn: (focus: ColumnFocus) => void;
+  onOpenPart?: (focus: PartFocus) => void;
   onDone: () => void;
 }): ReactElement | null {
   useEditingVersion(editing);
@@ -174,6 +190,18 @@ export function DatabaseTabPanel({
       ]}
     />
   );
+  // An index or a check made (one step), selected and opened in the side panel
+  const addPart = (
+    key: string,
+    kind: 'index' | 'check',
+    made: { table: Parameters<DatabaseEditing['setTable']>[1]; id: number } | undefined,
+  ): void => {
+    if (made) {
+      editing.setTable(key, made.table);
+      editing.selectPart(key, kind, made.id);
+      onOpenPart?.({ table: key, kind, id: made.id });
+    }
+  };
   const duplicate: ButtonSpec = {
     label: 'Duplicate (Ctrl+D)',
     icon: <DuplicateIcon />,
@@ -204,6 +232,21 @@ export function DatabaseTabPanel({
                     editing.selectColumns(key, [added.id]);
                     onOpenColumn({ table: key, id: added.id });
                   }
+                },
+              },
+              {
+                label: 'Add index',
+                icon: <IndexIcon />,
+                press: () => {
+                  const column = table?.columns.find((one) => !one.pk) ?? table?.columns[0];
+                  addPart(key, 'index', table && addIndex(table, column ? [column.id] : []));
+                },
+              },
+              {
+                label: 'Add check',
+                icon: <TableCheckIcon />,
+                press: () => {
+                  addPart(key, 'check', table && addCheck(table));
                 },
               },
               {
@@ -309,6 +352,8 @@ export function DatabaseTabPanel({
         }
       };
     const [first] = selection.ids;
+    const ordered = columns.map((column) => column.id);
+    const generated = columns.length > 0 && columns.every((column) => Boolean(column.generated));
 
     return (
       <aside aria-label="Column tab" className="inspector">
@@ -334,6 +379,51 @@ export function DatabaseTabPanel({
                 icon: <UniqueIcon />,
                 pressed: flag('unique'),
                 press: toggle('unique'),
+              },
+            ]}
+          />
+          <ButtonGroup
+            label="Indexes"
+            kind="segments"
+            buttons={[
+              {
+                label: 'Index (I)',
+                icon: <IndexIcon />,
+                press: () => {
+                  addPart(selection.table, 'index', table && addIndex(table, ordered));
+                },
+              },
+              {
+                label: 'Unique index (Shift+I)',
+                icon: <UniqueIndexIcon />,
+                press: () => {
+                  addPart(selection.table, 'index', table && addIndex(table, ordered, true));
+                },
+              },
+              {
+                label: 'Generated',
+                icon: <GeneratedIcon />,
+                pressed: generated,
+                press: () => {
+                  if (!table) {
+                    return;
+                  }
+
+                  editing.setTable(
+                    selection.table,
+                    selection.ids.reduce(
+                      (next, id) =>
+                        updateColumn(next, id, {
+                          generated: generated ? null : { expr: '', stored: true },
+                        }),
+                      table,
+                    ),
+                  );
+
+                  if (!generated && first !== undefined) {
+                    onOpenColumn({ table: selection.table, id: first });
+                  }
+                },
               },
             ]}
           />
@@ -364,6 +454,100 @@ export function DatabaseTabPanel({
           />
         </Place>
         <Place place="extra">{remove('Delete column (Delete)')}</Place>
+      </aside>
+    );
+  }
+
+  if (tab === 'Index' && selection.kind === 'index') {
+    const key = selection.table;
+    const table = editing.table(key);
+    const index = table ? indexesOf(table).find((one) => one.id === selection.id) : undefined;
+    const save = (patch: Parameters<typeof updateIndex>[2]): void => {
+      if (table) {
+        editing.setTable(key, updateIndex(table, selection.id, patch));
+      }
+    };
+    const parts = index?.parts ?? [];
+    const descending = parts.length > 0 && parts.every((part) => part.desc);
+    const mixed = !descending && parts.some((part) => part.desc);
+
+    return (
+      <aside aria-label="Index tab" className="inspector">
+        <Place place="own">
+          <ButtonGroup
+            label="Index"
+            kind="segments"
+            buttons={[
+              {
+                label: 'Unique',
+                icon: <UniqueIndexIcon />,
+                pressed: index?.unique === true,
+                press: done(() => {
+                  save({ unique: index?.unique !== true });
+                }),
+              },
+              {
+                label: mixed ? 'Descending (mixed)' : 'Descending',
+                icon: <DescendingIcon />,
+                pressed: descending,
+                press: done(() => {
+                  save({ parts: parts.map((part) => ({ ...part, desc: !descending })) });
+                }),
+              },
+              {
+                label: 'Edit (Enter)',
+                icon: <EditColumnIcon />,
+                press: () => {
+                  onOpenPart?.({ table: key, kind: 'index', id: selection.id });
+                },
+              },
+            ]}
+          />
+        </Place>
+        <Place place="look">
+          <MenuButton
+            label="Method"
+            icon={<IndexMethodIcon />}
+            entries={() => [
+              item('Default', (index?.method ?? null) === null, () => {
+                save({ method: null });
+                onDone();
+              }),
+              ...INDEX_METHODS.map((method: IndexMethod) =>
+                item(method.toUpperCase(), index?.method === method, () => {
+                  save({ method });
+                  onDone();
+                }),
+              ),
+            ]}
+          />
+        </Place>
+        <Place place="extra">{remove('Delete index (Delete)')}</Place>
+      </aside>
+    );
+  }
+
+  if (tab === 'Check' && selection.kind === 'check') {
+    const key = selection.table;
+
+    return (
+      <aside aria-label="Check tab" className="inspector">
+        <Place place="own">
+          <ButtonGroup
+            label="Check"
+            kind="segments"
+            buttons={[
+              {
+                label: 'Edit (Enter)',
+                icon: <EditColumnIcon />,
+                press: () => {
+                  onOpenPart?.({ table: key, kind: 'check', id: selection.id });
+                },
+              },
+            ]}
+          />
+        </Place>
+        <Place place="extra">{remove('Delete check (Delete)')}</Place>
       </aside>
     );
   }

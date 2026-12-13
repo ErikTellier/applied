@@ -947,7 +947,8 @@ fn an_agent_draws_and_checks_a_database_by_name() {
         assert_eq!(amount["name"], "amount");
         assert_eq!(amount["type"], "numeric(10,2)");
         assert_eq!(amount["not_null"], true);
-        assert_eq!(amount["check"], "total >= 0");
+        // Its check followed the rename (docs/specs/database-indexes.md, item 5)
+        assert_eq!(amount["check"], "amount >= 0");
         assert_eq!(tables[1]["columns"][1]["type"], "uuid");
         assert_eq!(
             database["relations"],
@@ -1007,6 +1008,156 @@ fn an_agent_draws_and_checks_a_database_by_name() {
             )
             .await;
             assert!(refused);
+            assert!(
+                message.as_str().is_some_and(|text| text.contains(wanted)),
+                "{message}"
+            );
+        }
+    });
+}
+
+#[test]
+fn an_agent_adds_indexes_checks_and_generated_columns() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        set_mode(&app, "write").await;
+        let _held = app.baker.hold();
+        let page = ok(
+            &app,
+            "create_page",
+            json!({ "title": "Shop", "kind": "diagram", "type": "database" }),
+        )
+        .await["page"]
+            .clone();
+
+        // A table with its indexes and checks given at once, then more by operation
+        let edited = ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "operations": [
+                { "op": "add_table", "name": "orders", "columns": [
+                    { "name": "id", "type": "integer", "pk": true },
+                    { "name": "customer_id", "type": "integer", "not_null": true },
+                    { "name": "created_at", "type": "timestamptz", "default": "now()" },
+                    { "name": "quantity", "type": "integer" },
+                    { "name": "unit_price", "type": "numeric(10,2)" },
+                    { "name": "total", "type": "numeric(10,2)", "default": "0",
+                      "generated": "quantity * unit_price" },
+                ], "indexes": [
+                    { "columns": ["customer_id", { "column": "created_at", "desc": true }] },
+                ], "checks": ["quantity > 0"] },
+                { "op": "add_index", "table": "orders", "columns": [{ "expr": "lower(total::text)" }],
+                  "unique": true, "name": "orders_total_key", "where": "quantity > 1" },
+                { "op": "add_check", "table": "orders", "name": "orders_price_check",
+                  "expr": "unit_price >= 0" },
+                { "op": "update_index", "table": "orders",
+                  "index": "orders_customer_id_created_at_idx", "method": "brin" },
+            ] }),
+        )
+        .await;
+        assert_eq!(edited["problems"], json!([]), "{edited}");
+        assert_eq!(
+            edited["columns"]["orders.orders_customer_id_created_at_idx"],
+            json!(7)
+        );
+        assert_eq!(edited["columns"]["orders.orders_check"], json!(8));
+        assert_eq!(edited["columns"]["orders.orders_total_key"], json!(9));
+
+        // Read back: the indexes by their columns' names, the checks, the generation
+        let read = ok(&app, "read_whiteboard", json!({ "page": page })).await;
+        let orders = &read["database"]["tables"][0];
+        assert_eq!(
+            orders["indexes"][0],
+            json!({ "id": 7, "name": null, "auto_name": "orders_customer_id_created_at_idx",
+                    "unique": false, "method": "brin",
+                    "columns": [{ "column": "customer_id", "desc": false },
+                                { "column": "created_at", "desc": true }],
+                    "where": null, "note": null })
+        );
+        assert_eq!(
+            orders["indexes"][1]["columns"],
+            json!([{ "expr": "lower(total::text)", "desc": false }])
+        );
+        assert_eq!(orders["checks"][1]["auto_name"], "orders_price_check");
+        let total = &orders["columns"][5];
+        assert_eq!(
+            total["generated"],
+            json!({ "expr": "quantity * unit_price", "stored": true })
+        );
+        // A generated column takes no default
+        assert_eq!(total["default"], json!(null));
+        // The folded footer counts in the block's height: 6 rows and one line
+        let height = number(&brick(&read, &edited["ids"]["orders"])["height"]);
+        assert_eq!(
+            height,
+            2.0 + 44.0 + 10.0 + 6.0 * 34.0 + 5.0 * 2.0 + 10.0 + 39.0
+        );
+
+        // A rename follows into the expressions; a column removed leaves its indexes; two
+        // indexes alike are warned, never refused
+        let again = ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "operations": [
+                { "op": "rename", "table": "orders", "column": "quantity", "to": "qty" },
+                { "op": "remove", "table": "orders", "column": "customer_id" },
+                { "op": "add_index", "table": "orders", "columns": [{ "column": "created_at", "desc": true }], "method": "brin" },
+                { "op": "rename", "table": "orders", "check": "orders_check", "to": "qty_positive" },
+                { "op": "remove", "table": "orders", "check": "orders_price_check" },
+            ] }),
+        )
+        .await;
+        let read = ok(&app, "read_whiteboard", json!({ "page": page })).await;
+        let orders = &read["database"]["tables"][0];
+        assert_eq!(
+            orders["checks"],
+            json!([{ "id": 8, "name": "qty_positive",
+            "auto_name": "qty_positive", "expr": "qty > 0", "note": null }])
+        );
+        assert_eq!(
+            orders["columns"][4]["generated"]["expr"],
+            "qty * unit_price"
+        );
+        assert_eq!(
+            orders["indexes"][0]["columns"],
+            json!([{ "column": "created_at", "desc": true }])
+        );
+        assert_eq!(orders["indexes"][1]["where"], "qty > 1");
+        let messages: Vec<&str> = again["problems"]
+            .as_array()
+            .expect("problems")
+            .iter()
+            .filter_map(|problem| problem["message"].as_str())
+            .collect();
+        assert_eq!(
+            messages,
+            ["orders has two indexes alike: orders_created_at_idx and orders_created_at_idx"]
+        );
+
+        // What cannot be made is refused
+        for (operation, wanted) in [
+            (
+                json!({ "op": "add_index", "table": "orders", "columns": ["nope"] }),
+                "no column nope",
+            ),
+            (
+                json!({ "op": "add_index", "table": "orders", "columns": ["qty"], "method": "magic" }),
+                "method",
+            ),
+            (
+                json!({ "op": "update_index", "table": "orders", "index": "missing", "unique": true }),
+                "no index named missing",
+            ),
+            (json!({ "op": "add_check", "table": "orders" }), "expr"),
+        ] {
+            let (refused, message) = tool(
+                &app,
+                "edit_database",
+                json!({ "page": page, "operations": [operation] }),
+            )
+            .await;
+            assert!(refused, "{message}");
             assert!(
                 message.as_str().is_some_and(|text| text.contains(wanted)),
                 "{message}"

@@ -22,6 +22,7 @@ import { Buffer, BufferUsage, Container, Geometry, GlProgram, Mesh, Shader, Stat
 import {
   BLOCK_BORDER,
   BLOCK_HEADER,
+  FOOTER_ROW,
   HEADER_ICON,
   ROW_PADDING,
   type BlockTextMeasure,
@@ -52,6 +53,7 @@ import {
   CARD_LINE,
   CARD_RADIUS,
   ENUM_ICON,
+  footerRowTop,
   FOREIGN_BADGE,
   GROUP_FONT,
   GROUP_LINE_TINT,
@@ -724,7 +726,8 @@ export class BoardBlocks {
     const layout = card.layout;
     const color = BRICK_COLORS[card.color] ?? BRICK_COLORS[2];
     const headerOnly = band === 2;
-    const rows = layout?.rows.length ?? 0;
+    // A footer (docs/specs/database-indexes.md) counts as rows
+    const rows = (layout?.rows.length ?? 0) + (layout?.footer ? 1 : 0);
     // The card hugs its header far out, or when it has no row
     const height = headerOnly || rows === 0 ? BLOCK_BORDER * 2 + BLOCK_HEADER : card.height;
     this.box(
@@ -878,6 +881,58 @@ export class BoardBlocks {
           card.rank,
         );
       }
+    }
+
+    this.footer(card, band);
+  }
+
+  // A table's folded footer (docs/specs/database-indexes.md, item 11): its line across the card,
+  // its glyph on a grey badge and, zoomed out, its summary's bar (its text is text-layout.ts's)
+  private footer(card: Brick, band: number): void {
+    const footer = card.layout?.footer;
+
+    if (!footer) {
+      return;
+    }
+
+    this.box(
+      card.x + BLOCK_BORDER,
+      card.y + footer.top,
+      card.width - 2 * BLOCK_BORDER,
+      1,
+      0,
+      0,
+      CARD_LINE,
+      0,
+      0,
+      card.rank,
+      false,
+    );
+    const x = card.x + (card.layout?.rowX ?? 0);
+    const middle = card.y + footerRowTop(footer, 0) + FOOTER_ROW / 2;
+    this.box(
+      x + ROW_PADDING,
+      middle - BADGE_SIZE / 2,
+      BADGE_SIZE,
+      BADGE_SIZE,
+      BADGE_RADIUS,
+      BADGE_RADIUS,
+      UNIQUE_BADGE,
+      0,
+      0,
+      card.rank,
+      false,
+    );
+    this.icon(
+      footer.icon,
+      x + ROW_PADDING + (BADGE_SIZE - BADGE_ICON) / 2,
+      middle - BADGE_ICON / 2,
+      BADGE_ICON,
+      card.rank,
+    );
+
+    if (band === 1) {
+      this.bars(x, middle, footer.summaryX, footer.summaryWidth, BAR_GREY, card.rank);
     }
   }
 

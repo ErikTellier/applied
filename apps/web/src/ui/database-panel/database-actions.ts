@@ -41,14 +41,16 @@ export interface DatabaseActions {
 }
 
 /** A Database selection's ribbon tab, by what is selected. */
-export type DatabaseTabName = 'Table' | 'Column' | 'Relation' | 'Enum' | 'Group' | 'Selection';
+export type DatabaseTabName =
+  'Table' | 'Column' | 'Index' | 'Check' | 'Relation' | 'Enum' | 'Group' | 'Selection';
 
 /**
  * databaseTabName
  *
  * Args:    selection: what is selected on a Database page
- * Returns: the ribbon's tab it shows (item 19): one table a Table, columns a Column, a relation, an
- *          enum or a group theirs, several tables or several kinds a Selection; undefined for none
+ * Returns: the ribbon's tab it shows (item 19): one table a Table, columns a Column, an index or
+ *          a check theirs (docs/specs/database-indexes.md, item 19), a relation, an enum or a
+ *          group theirs, several tables or several kinds a Selection; undefined for none
  *          (the whiteboard's tabs then show an annotation's)
  */
 export function databaseTabName(selection: DatabaseSelection): DatabaseTabName | undefined {
@@ -59,6 +61,10 @@ export function databaseTabName(selection: DatabaseSelection): DatabaseTabName |
       return selection.keys.length === 1 ? 'Table' : 'Selection';
     case 'columns':
       return 'Column';
+    case 'index':
+      return 'Index';
+    case 'check':
+      return 'Check';
     case 'relation':
       return 'Relation';
     case 'enum':

@@ -1,5 +1,5 @@
 {
-  "about": "The size of a Database page's blocks (docs/specs/database-editor.md, \"The size of a block\"): each case's definition, laid out by crates/applied-server/src/diagram_rules/layout.rs with Inter's own widths (the header and the flags in Inter Bold), gives its block's width and height, and the width its content needs before the least width (280) and the grid of 8. The front (apps/web/src/diagrams/database-layout.ts) measures with the browser's fonts, so it compares contentWidth within a small tolerance, and height exactly.",
+  "about": "The size of a Database page's blocks (docs/specs/database-editor.md, \"The size of a block\"; docs/specs/database-indexes.md, items 10–13): each case's definition, laid out by crates/applied-server/src/diagram_rules/layout.rs with Inter's own widths (the header and the flags in Inter Bold), gives its block's width and height, and the width its content needs before the least width (280) and the grid of 8. The front (apps/web/src/diagrams/database-layout.ts) measures with the browser's fonts, so it compares contentWidth within a small tolerance, and height exactly.",
   "tables": [
     {
       "text": "{\"v\":1,\"name\":\"orders\",\"icon\":\"cart\",\"note\":null,\"next\":4,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":3,\"name\":\"total\",\"type\":\"numeric(10,2)\",\"pk\":false,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":\"0\",\"check\":\"total >= 0\",\"note\":\"in cents\"}]}",
@@ -24,6 +24,18 @@
       "contentWidth": 101.5,
       "width": 280,
       "height": 46
+    },
+    {
+      "text": "{\"v\":1,\"name\":\"invoices\",\"icon\":null,\"note\":null,\"next\":7,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"integer\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":\"identity\",\"default\":null,\"check\":null,\"note\":null},{\"id\":2,\"name\":\"customer_reference_number\",\"type\":\"varchar(80)\",\"pk\":false,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":3,\"name\":\"total\",\"type\":\"numeric(10,2)\",\"pk\":false,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"generated\":{\"expr\":\"quantity * unit_price\",\"stored\":true},\"check\":\"total >= 0\",\"note\":null}],\"indexes\":[{\"id\":4,\"name\":null,\"unique\":false,\"method\":null,\"parts\":[{\"column\":2,\"expr\":null,\"desc\":false},{\"column\":3,\"expr\":null,\"desc\":true}],\"where\":null,\"note\":null},{\"id\":5,\"name\":null,\"unique\":true,\"method\":null,\"parts\":[{\"column\":null,\"expr\":\"lower(customer_reference_number)\",\"desc\":false}],\"where\":null,\"note\":null}],\"checks\":[{\"id\":6,\"name\":null,\"expr\":\"total < 1000000\",\"note\":null}]}",
+      "contentWidth": 387.4,
+      "width": 392,
+      "height": 211
+    },
+    {
+      "text": "{\"v\":1,\"name\":\"t\",\"icon\":null,\"note\":null,\"next\":3,\"columns\":[],\"checks\":[{\"id\":1,\"name\":null,\"expr\":\"a > 0\",\"note\":null},{\"id\":2,\"name\":null,\"expr\":\"b > 0\",\"note\":null}]}",
+      "contentWidth": 123.56,
+      "width": 280,
+      "height": 85
     }
   ],
   "enums": [

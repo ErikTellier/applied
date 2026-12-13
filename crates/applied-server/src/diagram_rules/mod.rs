@@ -7,6 +7,8 @@
 
 pub mod columns;
 pub mod database;
+pub mod index_rules;
+pub mod indexes;
 pub mod layout;
 pub mod model;
 

@@ -20,6 +20,7 @@ import {
   type ColumnType,
 } from './column-type.js';
 import { Select, Switch, TextField } from './fields.js';
+import { indexesOf, indexName } from '../../diagrams/database-indexes.js';
 import { TypeCombobox } from './type-combobox.js';
 
 // Auto-increment's choices, as the definition writes them ('' for none)
@@ -38,7 +39,8 @@ const parameterError = (text: string): string | undefined =>
  * ColumnFields
  *
  * Args:    editing: the engine's; tableKey, table: the column's table; column: the one open;
- *          select: changes to focus and select its name; onFold: Escape, or Enter in the last field
+ *          select: changes to focus and select its name; onFold: Escape, or Enter in the last
+ *          field; onOpenIndex: an index it is part of clicked (docs/specs/database-indexes.md)
  * Returns: the column's fields, in the list under its row
  */
 export function ColumnFields({
@@ -48,6 +50,7 @@ export function ColumnFields({
   column,
   select,
   onFold,
+  onOpenIndex,
 }: {
   editing: DatabaseEditing;
   tableKey: string;
@@ -55,7 +58,12 @@ export function ColumnFields({
   column: ColumnDef;
   select: number | undefined;
   onFold: () => void;
+  onOpenIndex?: (id: number) => void;
 }): ReactElement {
+  const generated = column.generated ?? null;
+  const inIndexes = indexesOf(table).filter((index) =>
+    index.parts.some((part) => part.column === column.id),
+  );
   const typeRef = useRef<HTMLDivElement>(null);
   const enums = editing.enums();
   const type = parseType(column.type);
@@ -187,7 +195,7 @@ export function ColumnFields({
         />
       </div>
       <div className="dbp-row">
-        {integer ? (
+        {integer && generated === null ? (
           <Select
             label="Auto-increment"
             value={column.increment ?? ''}
@@ -200,22 +208,72 @@ export function ColumnFields({
           <Select
             label="Auto-increment"
             value=""
-            options={[{ value: '', text: 'Integer types only' }]}
+            options={[
+              { value: '', text: generated === null ? 'Integer types only' : 'Generated column' },
+            ]}
             disabled
             onPick={() => undefined}
           />
         )}
         <TextField
           label="Default"
-          value={column.default ?? ''}
-          disabled={column.increment !== null}
-          placeholder={column.increment !== null ? 'Made by the database' : undefined}
+          value={generated === null ? (column.default ?? '') : ''}
+          disabled={column.increment !== null || generated !== null}
+          placeholder={
+            generated !== null
+              ? 'Generated column'
+              : column.increment !== null
+                ? 'Made by the database'
+                : undefined
+          }
           onCommit={(text) => {
             save({ default: nullable(text) });
           }}
           onEscape={onFold}
         />
       </div>
+      <div className="dbp-row">
+        <div className="dbp-switches" role="group" aria-label="Generation">
+          <Switch
+            label="Generated"
+            title="Generated column: computed from an expression"
+            on={generated !== null}
+            onToggle={() => {
+              save({ generated: generated === null ? { expr: '', stored: true } : null });
+            }}
+          />
+        </div>
+        {generated !== null && (
+          <div className="dbp-segments" role="group" aria-label="Stored or virtual">
+            <Switch
+              label="Stored"
+              on={generated.stored}
+              onToggle={() => {
+                save({ generated: { ...generated, stored: true } });
+              }}
+            />
+            <Switch
+              label="Virtual"
+              on={!generated.stored}
+              onToggle={() => {
+                save({ generated: { ...generated, stored: false } });
+              }}
+            />
+          </div>
+        )}
+      </div>
+      {generated !== null && (
+        <TextField
+          className="dbp-expression"
+          label="Expression"
+          value={generated.expr}
+          placeholder="e.g. quantity * unit_price"
+          onCommit={(text) => {
+            save({ generated: { ...generated, expr: text.trim() } });
+          }}
+          onEscape={onFold}
+        />
+      )}
       <TextField
         label="Check"
         value={column.check ?? ''}
@@ -233,6 +291,23 @@ export function ColumnFields({
         onEnter={onFold}
         onEscape={onFold}
       />
+      {inIndexes.length > 0 && (
+        <p className="dbp-in-indexes">
+          In indexes:{' '}
+          {inIndexes.map((index) => (
+            <button
+              key={index.id}
+              type="button"
+              className="dbp-link"
+              onClick={() => {
+                onOpenIndex?.(index.id);
+              }}
+            >
+              {indexName(table, index)}
+            </button>
+          ))}
+        </p>
+      )}
       <button
         type="button"
         className="dbp-danger"

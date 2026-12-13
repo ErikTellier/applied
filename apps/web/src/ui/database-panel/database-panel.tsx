@@ -15,6 +15,7 @@ import { useEditingVersion } from './fields.js';
 import { GroupSection, SeveralSection } from './group-section.js';
 import { RelationSection } from './relation-section.js';
 import { TableSection, type TableField } from './table-section.js';
+import type { PartOpen } from './table-parts.js';
 
 /** The panel's tabs: what is selected, and the page's problems. */
 export type DatabasePanelTab = 'selection' | 'problems';
@@ -42,6 +43,25 @@ export interface ColumnFocus {
   id: number;
 }
 
+/**
+ * PartFocus
+ *
+ * Usage:  an index or a check to open with its first field focused (Enter, I, a new one), from
+ * the engine. A new object at each ask.
+ */
+export interface PartFocus {
+  table: string;
+  kind: 'index' | 'check';
+  id: number;
+}
+
+// The index or check a selection names, if any
+function partOf(selection: DatabaseSelection): (PartOpen & { table: string }) | undefined {
+  return selection.kind === 'index' || selection.kind === 'check'
+    ? { table: selection.table, kind: selection.kind, id: selection.id }
+    : undefined;
+}
+
 /** The text shown when nothing is selected. */
 export const NOTHING_SELECTED = 'Select a table, a relation, an enum or a group';
 
@@ -49,8 +69,10 @@ export const NOTHING_SELECTED = 'Select a table, a relation, an enum or a group'
 function tabTitle(selection: DatabaseSelection): string {
   const name = databaseTabName(selection);
 
-  // A column shows its table
-  return name === 'Column' ? 'Table' : (name ?? 'Selection');
+  // A column, an index or a check shows its table
+  return name === 'Column' || name === 'Index' || name === 'Check'
+    ? 'Table'
+    : (name ?? 'Selection');
 }
 
 /**
@@ -72,6 +94,7 @@ export function DatabasePanel({
   onTab,
   onClose,
   focusColumn,
+  focusPart,
   focus,
   onFolded,
 }: {
@@ -83,6 +106,7 @@ export function DatabasePanel({
   onTab: (tab: DatabasePanelTab) => void;
   onClose: () => void;
   focusColumn?: ColumnFocus | undefined;
+  focusPart?: PartFocus | undefined;
   focus?: PanelFocus | undefined;
   onFolded?: () => void;
 }): ReactElement {
@@ -95,9 +119,19 @@ export function DatabasePanel({
   // The selection and the column focus last followed (React's way of following a value)
   const [seen, setSeen] = useState<string | undefined>(undefined);
   const [seenFocus, setSeenFocus] = useState<ColumnFocus | undefined>(undefined);
+  // The index or check open in the lists, and the part focus last followed
+  const [openPart, setOpenPart] = useState<(PartOpen & { table: string }) | undefined>(undefined);
+  const [seenPart, setSeenPart] = useState<PartFocus | undefined>(undefined);
 
   if (seen !== id) {
     setSeen(id);
+    // An index or check selected on the board opens (kept as it is when it is the one open)
+    const part = partOf(selection);
+    setOpenPart((was) =>
+      was && part && was.table === part.table && was.kind === part.kind && was.id === part.id
+        ? was
+        : part,
+    );
     // A column selected on the board opens; another selection folds the list
     setOpen(
       selection.kind === 'columns' && selection.ids[0] !== undefined
@@ -115,6 +149,15 @@ export function DatabasePanel({
     }
   }
 
+  if (seenPart !== focusPart) {
+    setSeenPart(focusPart);
+
+    if (focusPart !== undefined) {
+      setOpen(undefined);
+      setOpenPart({ ...focusPart, n: (openPart?.n ?? 0) + 1 });
+    }
+  }
+
   const ask = (field: PanelFocus['field']): number | undefined =>
     focus?.field === field ? focus.n : undefined;
 
@@ -125,7 +168,9 @@ export function DatabasePanel({
 
     switch (selection.kind) {
       case 'tables':
-      case 'columns': {
+      case 'columns':
+      case 'index':
+      case 'check': {
         const keys = selection.kind === 'tables' ? selection.keys : [selection.table];
         const [key] = keys;
 
@@ -160,6 +205,11 @@ export function DatabasePanel({
                 : undefined
             }
             focusName={nameAsk}
+            openPart={openPart?.table === key ? openPart : undefined}
+            onOpenPart={(part) => {
+              setOpen(undefined);
+              setOpenPart(part ? { ...part, table: key } : undefined);
+            }}
           />
         );
       }

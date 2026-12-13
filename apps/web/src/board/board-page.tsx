@@ -30,6 +30,7 @@ import { ProblemsCount, ProblemsPanel } from '../ui/problems-panel.js';
 import type { DatabaseEditing } from '../diagrams/database-model.js';
 import type {
   ColumnFocus,
+  PartFocus,
   DatabasePanelTab,
   PanelFocus,
 } from '../ui/database-panel/database-panel.js';
@@ -427,6 +428,7 @@ function Shell({
   const [panelTab, setPanelTab] = useState<DatabasePanelTab>('selection');
   const [panelFocus, setPanelFocus] = useState<PanelFocus | undefined>(undefined);
   const [columnFocus, setColumnFocus] = useState<ColumnFocus | undefined>(undefined);
+  const [partFocus, setPartFocus] = useState<PartFocus | undefined>(undefined);
   const databaseSelection = editing ? selectionId(editing.selection()) : undefined;
   const [seenSelection, setSeenSelection] = useState(databaseSelection);
 
@@ -459,6 +461,16 @@ function Shell({
         setPanelClosed(false);
         setPanelTab('selection');
         setColumnFocus({ table, id });
+      }),
+    [engineEditing],
+  );
+  // The engine's index or check to open (Enter, I, a new one): the panel shows it, focused
+  useEffect(
+    () =>
+      engineEditing?.onFocusPart((part) => {
+        setPanelClosed(false);
+        setPanelTab('selection');
+        setPartFocus({ ...part });
       }),
     [engineEditing],
   );
@@ -860,6 +872,11 @@ function Shell({
                 actions={databaseActions}
                 onFocus={focusPanel}
                 onOpenColumn={openColumn}
+                onOpenPart={(part) => {
+                  setPanelClosed(false);
+                  setPanelTab('selection');
+                  setPartFocus({ ...part });
+                }}
                 onDone={keyboardBack}
               />
             </Suspense>
@@ -1128,6 +1145,7 @@ function Shell({
                 engine.focus();
               }}
               focusColumn={columnFocus}
+              focusPart={partFocus}
               focus={panelFocus}
               onFolded={() => {
                 engine.focus();
