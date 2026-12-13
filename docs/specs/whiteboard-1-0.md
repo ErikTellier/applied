@@ -1,6 +1,6 @@
 # Whiteboard 1.0: notes and database diagrams taken out of the code
 
-- **Status:** Approved (Erik Tellier, 2026-12-14): an existing file is refused, not set aside, and
+- **Status:** Built; approved (Erik Tellier, 2026-12-14): an existing file is refused, not set aside, and
   the existing files (the dev, e2e and bench boards, the desktop app's) are deleted; the removed
   features' specs are deleted.
 - **Depends on:** `whiteboard-shell.md` (the shell the 1.0 keeps).
@@ -96,3 +96,21 @@ they are test files; the removed features' specs are deleted.
 - `pnpm check` after each commit, `pnpm check:full` at the end.
 - `pnpm bench:quick`, then `pnpm bench:baseline` once the figures are accepted.
 - The app looked at as you use it: a new project, the gallery, an agent's drawing.
+
+## As built
+
+- **Kind column:** the notebook's migration was edited to make the page table without `kind`, so
+  a file made before the 1.0 is refused either way: "The applied migration … is missing" or "… was
+  edited".
+- **`draw_diagram` kept:** the agents' `diagram.rs` is a whiteboard tool, not a database one.
+- **Gallery:** its Data model panel is again the whiteboard class diagram it was before the
+  database pages; the Lab notebook and Reading notes pages are gone.
+- **Formats:** chunks are back to version 17 and the arrows' snapshot to version 9; a text is again
+  at most 500 characters.
+- **Desktop app:** a last project the server refuses makes the app stop at start without a word
+  (it reopens the last project). Deleting the old project files, or picking another one, gets past
+  it.
+- **Figures (bench:quick, Edge, 180 Hz):** first script 349.7 kB gzipped (408 kB with the shell,
+  baseline 379.8 kB); installer 7.5 MiB (10.8 MiB); the chunk bake 697 ms, over its 500 ms limit
+  already on dev (684 ms); to the front and a grid cell dragged on 1 000 000: median 5.6 ms, p95
+  11.2 ms (a frame missed now and then at 180 Hz, none dropped).
