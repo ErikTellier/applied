@@ -82,6 +82,26 @@ pub fn apply_changes(
     transaction: &Connection,
     changes: &[BoardChange],
 ) -> Result<SavedBatch, DbError> {
+    let mut touched = crate::models::Touched::default();
+    let mut saved = apply_list(transaction, changes, Some(&mut touched))?;
+    // The models the batch touched kept whole (docs/specs/database-model-pages.md): their copies
+    // written by follow-up changes of the same transaction, followed no further
+    let follow = crate::models::follow_batch(transaction, &touched)?;
+
+    if !follow.is_empty() {
+        saved.seq = apply_list(transaction, &follow, None)?.seq.max(saved.seq);
+    }
+
+    Ok(saved)
+}
+
+// A batch's changes applied in order; `touched` notes what they did to the objects of Database
+// pages, for the models to follow
+fn apply_list(
+    transaction: &Connection,
+    changes: &[BoardChange],
+    mut touched: Option<&mut crate::models::Touched>,
+) -> Result<SavedBatch, DbError> {
     let mut ids: HashMap<String, i64> = HashMap::new();
     // The arrows the batch created, by reference: the hosts an end may name before they have an
     // id (docs/specs/free-anchors.md)
@@ -97,6 +117,13 @@ pub fn apply_changes(
                 let (id, seq) = create_brick(transaction, brick)?;
                 ids.insert(reference.clone(), id);
                 created.push((reference.clone(), id));
+
+                if let Some(touched) = touched.as_deref_mut()
+                    && brick.role > 0
+                {
+                    touched.created.push(id);
+                }
+
                 seq
             }
             BoardChange::UpdateBrick { id, fields } => {
@@ -104,19 +131,67 @@ pub fn apply_changes(
                     retitled.push(*id as i64);
                 }
 
+                if let Some(touched) = touched.as_deref_mut()
+                    && (fields.text.is_some()
+                        || fields.color.is_some()
+                        || fields.width.is_some()
+                        || fields.height.is_some())
+                {
+                    let before = read_brick(transaction, *id as i64)?;
+
+                    if before.as_ref().is_some_and(|brick| brick.role > 0) {
+                        let text = fields.text.as_ref().and(before.map(|brick| brick.text));
+                        touched.updated.push((*id as i64, text));
+                    }
+                }
+
                 update_brick(transaction, *id, fields)?
             }
-            BoardChange::DeleteBrick { id } => delete_brick(transaction, *id)?,
+            BoardChange::DeleteBrick { id } => {
+                if let Some(touched) = touched.as_deref_mut()
+                    && let Some(before) = read_brick(transaction, *id as i64)?
+                    && before.role > 0
+                {
+                    touched.deleted.push((*id as i64, before));
+                }
+
+                delete_brick(transaction, *id)?
+            }
             BoardChange::CreateArrow { reference, arrow } => {
                 let seq = save_arrow_create(transaction, reference, arrow, &mut ids, &mut arrows)
                     .map_err(as_batch)?;
                 created.push((reference.clone(), ids[reference]));
+
+                if let Some(touched) = touched.as_deref_mut()
+                    && arrow.role > 0
+                {
+                    touched.arrows_created.push(ids[reference]);
+                }
+
                 seq
             }
             BoardChange::UpdateArrow { id, fields } => {
+                if let Some(touched) = touched.as_deref_mut()
+                    && (fields.text.is_some()
+                        || fields.start_head.is_some()
+                        || fields.end_head.is_some())
+                    && let Some(before) = crate::models::read_arrow(transaction, *id as i64)?
+                    && before.role > 0
+                {
+                    let text = fields.text.as_ref().map(|_| before.text);
+                    touched.arrows_updated.push((*id as i64, text));
+                }
+
                 save_arrow_update(transaction, *id, fields, &ids, &arrows).map_err(as_batch)?
             }
             BoardChange::DeleteArrow { id } => {
+                if let Some(touched) = touched.as_deref_mut()
+                    && let Some(before) = crate::models::read_arrow(transaction, *id as i64)?
+                    && before.role > 0
+                {
+                    touched.arrows_deleted.push((*id as i64, before));
+                }
+
                 save_arrow_delete(transaction, *id).map_err(as_batch)?
             }
         };

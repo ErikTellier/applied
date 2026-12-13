@@ -297,11 +297,17 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
         return refuse(format!("operations: 1 to {MAX_OPERATIONS} of them"));
     }
 
+    super::views::check_names(connection, &page, operations)?;
     let (mut objects, mut links, _) = objects_of(connection, &page)?;
     let mut placer = Placer::new(connection, &region)?;
     let mut groups: Vec<NewGroup> = Vec::new();
 
     for (index, operation) in operations.iter().enumerate() {
+        // A view's own operations, planned after the others (agents/views.rs)
+        if super::views::is_view_operation(operation) {
+            continue;
+        }
+
         let at = |error: ToolError| ToolError(format!("operations[{index}]: {}", error.0));
         apply(
             operation,
@@ -320,8 +326,22 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
         operations.len(),
         if operations.len() == 1 { "" } else { "s" }
     );
-    let (plan, columns) = plan_of(connection, &region, &mut objects, &links, &groups)?;
+    // The tables removed whole leave the model (docs/specs/database-model-pages.md, item 23)
+    let removed: Vec<i64> = objects
+        .iter()
+        .filter(|object| object.removed)
+        .filter_map(|object| object.id)
+        .collect();
+    let removed = super::views::keys_of_ids(connection, &removed)?;
+    let (mut plan, columns) = plan_of(connection, &region, &mut objects, &links, &groups)?;
+    let view_operations: Vec<Value> = operations
+        .iter()
+        .filter(|operation| super::views::is_view_operation(operation))
+        .cloned()
+        .collect();
+    super::views::plan_views(connection, &page, &mut placer, &mut plan, &view_operations)?;
     let answer = run_plan(connection, &page, &region, plan, "edit_database", &summary)?;
+    super::views::remove_elsewhere(connection, &page, &removed)?;
     let problems = problems_of_page(connection, page.id)?.unwrap_or_default();
 
     Ok(json!({

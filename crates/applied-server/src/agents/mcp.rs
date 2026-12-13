@@ -145,7 +145,7 @@ pub const TOOLS: [Tool; 15] = [
     Tool {
         name: "create_page",
         title: "Make a page",
-        description: "A new note, whiteboard or diagram page, at the end of a section (the first one by default) or under another page (after its subpages). A diagram page is locked to its type (\"database\"): its tools are its type's (edit_database), and check_page gives its problems.",
+        description: "A new note, whiteboard or diagram page, at the end of a section (the first one by default) or under another page (after its subpages). A diagram page is locked to its type (\"database\"): its tools are its type's (edit_database), and check_page gives its problems. view_of makes a view of a Database page's model: another page showing some of its tables, each the same table (edited once, on every page), laid out apart.",
         writes: true,
         schema: || {
             json!({
@@ -156,8 +156,9 @@ pub const TOOLS: [Tool; 15] = [
                     "type": { "type": "string", "enum": ["database"], "description": "A diagram page's type." },
                     "section": { "type": "integer", "description": "The section's id." },
                     "parent": { "type": "integer", "description": "The page it goes under, as a subpage." },
+                    "view_of": { "type": "integer", "description": "A Database page: the page made is a view of its model, under its main page, holding the tables edit_database places on it (title optional)." },
                 },
-                "required": ["title"],
+                "required": [],
                 "additionalProperties": false,
             })
         },
@@ -295,7 +296,7 @@ pub const TOOLS: [Tool; 15] = [
     Tool {
         name: "edit_database",
         title: "Edit a database",
-        description: "Changes to a Database page, in one step, tables and columns named rather than placed: applied sizes and places them. A table is one object with its columns; a column is an object { name, type, pk, not_null, unique, increment, default, check, note }, as { \"name\": \"email\", \"type\": \"text\", \"unique\": true, \"not_null\": true }: a column may be null unless it says not_null or is a key (pk), so set not_null wherever the column needs a value. A table given no columns starts with an id key, an integer with identity. A table may take an icon of the icon library (table by default): user, shopping-cart, box, tag, map-pin, shield, link, credit-card, chart-column, list. relate joins two columns, \"table.column\" each, from the foreign key (many to one by default) to the key it refers to; a foreign key with no type takes its key's. Many to many is allowed but warned: a join table is usual. Example: [{\"op\": \"add_table\", \"name\": \"users\", \"icon\": \"user\"}, {\"op\": \"add_table\", \"name\": \"orders\", \"columns\": [{\"name\": \"id\", \"type\": \"uuid\", \"pk\": true}, {\"name\": \"user_id\", \"not_null\": true}, {\"name\": \"total\", \"type\": \"numeric(10,2)\", \"check\": \"total >= 0\"}]}, {\"op\": \"relate\", \"from\": \"orders.user_id\", \"to\": \"users.id\", \"on_delete\": \"cascade\"}]. read_whiteboard gives the page's tables, enums, groups and relations as objects. The answer gives the ids by name, the columns' ids by \"table.column\", and the page's problems once saved; a problem never refuses an edit.",
+        description: "Changes to a Database page, in one step, tables and columns named rather than placed: applied sizes and places them. A table is one object with its columns; a column is an object { name, type, pk, not_null, unique, increment, default, check, note }, as { \"name\": \"email\", \"type\": \"text\", \"unique\": true, \"not_null\": true }: a column may be null unless it says not_null or is a key (pk), so set not_null wherever the column needs a value. A table given no columns starts with an id key, an integer with identity. A table may take an icon of the icon library (table by default): user, shopping-cart, box, tag, map-pin, shield, link, credit-card, chart-column, list. relate joins two columns, \"table.column\" each, from the foreign key (many to one by default) to the key it refers to; a foreign key with no type takes its key's. Many to many is allowed but warned: a join table is usual. Example: [{\"op\": \"add_table\", \"name\": \"users\", \"icon\": \"user\"}, {\"op\": \"add_table\", \"name\": \"orders\", \"columns\": [{\"name\": \"id\", \"type\": \"uuid\", \"pk\": true}, {\"name\": \"user_id\", \"not_null\": true}, {\"name\": \"total\", \"type\": \"numeric(10,2)\", \"check\": \"total >= 0\"}]}, {\"op\": \"relate\", \"from\": \"orders.user_id\", \"to\": \"users.id\", \"on_delete\": \"cascade\"}]. read_whiteboard gives the page's tables, enums, groups and relations as objects. A model may be shown on several pages (create_page view_of): on a view, place puts tables of the model on it by name ({\"op\": \"place\", \"tables\": [\"orders\"], \"related\": true}), unplace takes them off it, and remove of a table deletes it from the model, on every page; an edit of a table shows on every page holding it. The answer gives the ids by name, the columns' ids by \"table.column\", and the page's problems once saved; a problem never refuses an edit.",
         writes: true,
         schema: || {
             let column = json!({
@@ -325,7 +326,7 @@ pub const TOOLS: [Tool; 15] = [
                         "items": {
                             "type": "object",
                             "properties": {
-                                "op": { "type": "string", "enum": ["add_table", "add_column", "update_column", "rename", "remove", "relate", "add_enum", "group"] },
+                                "op": { "type": "string", "enum": ["add_table", "add_column", "update_column", "rename", "remove", "relate", "add_enum", "group", "place", "unplace"] },
                                 "name": { "type": "string", "description": "add_table, add_enum, group, add_column: its name; update_column: the column's new name; relate: the constraint's name." },
                                 "columns": { "type": "array", "items": column, "description": "add_table: its columns, in order; none gives an id key." },
                                 "icon": { "type": "string", "description": "add_table: its icon, a name of the icon library (user, shopping-cart, box, tag, map-pin, shield, link, credit-card, chart-column, list); table when none." },
@@ -343,7 +344,8 @@ pub const TOOLS: [Tool; 15] = [
                                 "cardinality": { "type": "string", "enum": ["many_to_one", "one_to_one", "one_to_many", "many_to_many"], "default": "many_to_one", "description": "relate: from the foreign key's side to the key's." },
                                 "on_delete": { "type": "string", "enum": ["cascade", "restrict", "set null", "set default", "no action"] },
                                 "on_update": { "type": "string", "enum": ["cascade", "restrict", "set null", "set default", "no action"] },
-                                "tables": { "type": "array", "items": { "type": "string" }, "description": "group: the tables it holds." },
+                                "tables": { "type": "array", "items": { "type": "string" }, "description": "group: the tables it holds; place, unplace: the model's tables and enums put on this view or taken off it." },
+                                "related": { "type": "boolean", "description": "place: also the tables the placed ones refer to and those referring to them." },
                                 "color": { "type": "string" },
                                 "x": { "type": "number" }, "y": { "type": "number" },
                             },

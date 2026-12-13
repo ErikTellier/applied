@@ -708,6 +708,17 @@ pub fn create_page(connection: &Connection, body: &Value) -> Outcome {
 
     let id = if body.get("id").is_some() {
         match restore_page(&transaction, body, section)? {
+            Ok(id) => {
+                // A view given back takes its model's definitions as they are now
+                // (docs/specs/database-model-pages.md, item 20)
+                let follow = crate::models::follow_restored(&transaction, id)?;
+                crate::changes::apply_changes(&transaction, &follow)?;
+                id
+            }
+            Err(refusal) => return Ok(Err(refusal)),
+        }
+    } else if let Some(of) = body.get("view_of") {
+        match create_view(&transaction, body, of)? {
             Ok(id) => id,
             Err(refusal) => return Ok(Err(refusal)),
         }
@@ -786,6 +797,71 @@ pub fn create_page(connection: &Connection, body: &Value) -> Outcome {
     transaction.commit()?;
 
     Ok(Ok(made.first().map_or(Value::Null, page_json)))
+}
+
+// A view of a Database page's model (docs/specs/database-model-pages.md, item 2): a Database page
+// whose settings name the model's main page, indented under it after its subpages (beside it when
+// it is at the deepest level), titled "<main page> – view" unless a title is given. The model's
+// first view gives every object of the main page a key, so the copies made from them carry it.
+fn create_view(connection: &Connection, body: &Value, of: &Value) -> Outcome<i64> {
+    let Some(of) = of.as_i64() else {
+        return refused(400, "view_of: not a page's id");
+    };
+    let Some(model) = crate::models::model_of_page(connection, of)? else {
+        return refused(400, "view_of: not a Database page");
+    };
+    let Some(main) = read_pages(connection, "id = ?1", model.id)?.pop() else {
+        return refused(404, "No such page.");
+    };
+    let title = match text_field(body, "title", true) {
+        Ok(Some(title)) => title,
+        Ok(None) => {
+            let made = format!("{} – view", main.title);
+            made.chars().take(MAX_TITLE_LENGTH).collect()
+        }
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let pages = read_pages(connection, "section = ?1", main.section)?;
+    let mut order: Vec<i64> = pages.iter().map(|page| page.id).collect();
+    let parent = if depth_of(&pages, main.id) < MAX_PAGE_DEPTH {
+        main.id
+    } else {
+        main.parent
+    };
+    let Some(start) = order.iter().position(|&id| id == main.id) else {
+        return refused(404, "No such page.");
+    };
+    let mut at = start + 1;
+
+    while at < pages.len() && is_under(&pages, pages[at].id, main.id) {
+        at += 1;
+    }
+
+    let Some(region) = reserve_groups(connection, 1)? else {
+        return refused(409, "No region left for a page.");
+    };
+
+    if !model.has_views() {
+        let keys = crate::models::key_page(connection, &model.pages[0])?;
+        crate::changes::apply_changes(connection, &keys)?;
+    }
+
+    connection.execute(
+        "INSERT INTO page (section, parent, ord, title, region, kind, diagram, settings)
+         VALUES (?1, ?2, 0, ?3, ?4, 'diagram', 'database', ?5)",
+        params![
+            main.section,
+            parent,
+            title,
+            region,
+            json!({ "model": main.id }).to_string()
+        ],
+    )?;
+    let id = connection.last_insert_rowid();
+    order.insert(at, id);
+    write_section_order(connection, &order)?;
+
+    Ok(Ok(id))
 }
 
 // Whether a page lies under another, at any depth
@@ -916,6 +992,62 @@ pub fn update_page(connection: &Connection, id: i64, body: &Value) -> Outcome {
 ///          level); 404 when there is none, 409 for the project's last page. Its bricks stay in
 ///          its region, unseen
 pub fn delete_page(connection: &Connection, id: i64) -> Outcome {
+    delete_page_with(connection, id, false)
+}
+
+/// delete_page_with
+///
+/// Args:    connection; id: the page's; with_views: whether a main page's views go with it
+/// Returns: as delete_page; for the main page of a model with views
+///          (docs/specs/database-model-pages.md, item 21), 409 unless `with_views`, else the page
+///          with `views`, each view deleted as delete_page answers it, to be given back after it
+pub fn delete_page_with(connection: &Connection, id: i64, with_views: bool) -> Outcome {
+    let views: Vec<i64> = match crate::models::model_of_page(connection, id)? {
+        Some(model) if model.id == id && model.has_views() => {
+            model.pages.iter().skip(1).map(|page| page.id).collect()
+        }
+        _ => Vec::new(),
+    };
+
+    if views.is_empty() {
+        return delete_one_page(connection, id);
+    }
+
+    if !with_views {
+        return refused(409, "This page has views: delete them with it.");
+    }
+
+    let count: i64 = connection.query_row("SELECT count(*) FROM page", [], |row| row.get(0))?;
+
+    if count <= views.len() as i64 + 1 {
+        return refused(409, "The last page cannot be deleted.");
+    }
+
+    let transaction = crate::db::nested(connection)?;
+    let mut deleted = Vec::new();
+
+    for view in views {
+        match delete_one_page(&transaction, view)? {
+            Ok(value) => deleted.push(value),
+            Err(refusal) => return Ok(Err(refusal)),
+        }
+    }
+
+    let mut value = match delete_one_page(&transaction, id)? {
+        Ok(value) => value,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    transaction.commit()?;
+
+    if let Some(fields) = value.as_object_mut() {
+        fields.insert("views".into(), json!(deleted));
+    }
+
+    Ok(Ok(value))
+}
+
+// One page deleted, its subpages moved up a level
+fn delete_one_page(connection: &Connection, id: i64) -> Outcome {
     let Some(page) = read_pages(connection, "id = ?1", id)?.pop() else {
         return refused(404, "No such page.");
     };

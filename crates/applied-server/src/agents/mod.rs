@@ -30,6 +30,7 @@ pub mod notes;
 pub mod relay;
 pub mod routes;
 pub mod tools;
+pub mod views;
 
 use std::net::SocketAddr;
 use std::sync::{Mutex, OnceLock};

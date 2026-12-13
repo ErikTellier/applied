@@ -2,7 +2,7 @@
 
 ## Status
 
-Draft, 2026-12-13, waiting for the user's approval. Lot 2 (large schemas) of the database survey;
+Approved, 2026-12-13, with the answers recorded in Open questions. Lot 2 (large schemas) of the database survey;
 detail levels, focus, paths and search are another session's spec.
 
 ## Depends on
@@ -65,8 +65,9 @@ model (erwin's "Main Subject Area", dbdiagram's "All tables"). A view holds a su
 1. **A model** is a main page and its views. Every Database page that exists today is the main
    page of a model of its own, with no view: nothing about it changes.
 2. **New view** (the page list's menu on a Database page, and the Database ribbon's Home) makes a
-   Database page titled `<main page's title> – view`, placed right after the last page of the
-   model in the same section, opened with the picker open. A view of a view is a view of its main
+   Database page titled `<main page's title> – view`, indented under the main page in the
+   notebook's list, after its last subpage (beside it when the main page is already at the
+   deepest level), opened with the picker open. A view of a view is a view of its main
    page. A view may be moved to any section, like any page; it stays in its model.
 3. The **page list** marks a view with the view icon beside the Database icon; its tooltip says
    "View of <main page>". The side panel of a table lists the pages it is on, each a link
@@ -200,7 +201,9 @@ thumbnailed with no knowledge of models.
 - **The copies kept equal** (`changes.rs`, after a batch is applied): for every keyed table or
   enum whose text or colour the batch wrote, every other copy of its key in the model gets the same
   `text`, `width`, `height` and `color`; for a keyed relation, the same `text`, `start_head` and
-  `end_head`. These updates are logged in the change log like any (so every window, the chunks and
+  `end_head`. The copy is generic: whatever the role (tables, enums, and the views, sequences and
+  functions other specs add) and whatever the definition holds, a brick or an arrow whose text is a
+  definition (`{"v":`) with a key is kept equal, its whole text copied. These updates are logged in the change log like any (so every window, the chunks and
   the thumbnails get them) and returned with the batch's answer. The copies in a deleted page's
   region are kept equal too, so a page given back by undo is up to date.
 - **Structural steps are written by their maker, in one batch**: putting copies on pages (the
@@ -278,14 +281,14 @@ thumbnailed with no knowledge of models.
 
 ## Open questions
 
-1. **Delete on a view**: Remove from page (as proposed, as dbdiagram does) or Delete from model,
-   with Remove from page its own command?
-2. **Deleting a main page with views**: deleting the views too (proposed), or making the first
-   view the main page (it would receive the tables it lacks, placed to the right)?
-3. **Groups**: each page's own (proposed), or the model's (a group's tables on a view would then be
-   grouped there too)?
-4. **A view's place in the list**: after the model's last page in the same section (proposed), or
-   indented under the main page?
+Answered by the user on 2026-12-13:
+
+1. **Delete on a view** removes the table from that page only; Delete from model deletes it
+   everywhere (item 11, as proposed).
+2. **Deleting a main page** deletes its views too, after a confirmation (item 21, as proposed).
+3. **Groups** are each page's own (item 6, as proposed).
+4. **A view** is indented under its main page in the notebook's list (item 2), not placed after
+   the model's pages.
 
 ## Validation
 
