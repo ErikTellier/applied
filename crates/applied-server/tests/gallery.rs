@@ -209,6 +209,9 @@ fn draws_the_data_model_as_a_database_page_with_no_problem() {
     assert_eq!(count("SELECT count(*) FROM brick WHERE role = 6"), 2);
     assert_eq!(count("SELECT count(*) FROM brick WHERE role = 5"), 1);
     assert_eq!(count("SELECT count(*) FROM arrow WHERE role = 4"), 7);
+    // Its sequence and its trigger function (docs/specs/database-routines.md)
+    assert_eq!(count("SELECT count(*) FROM brick WHERE role = 10"), 1);
+    assert_eq!(count("SELECT count(*) FROM brick WHERE role = 11"), 1);
     assert_eq!(count("SELECT count(*) FROM agent_step"), 0);
 
     // Every table is one brick whose text is its definition (docs/specs/database-editor.md): its
@@ -248,7 +251,7 @@ fn draws_the_data_model_as_a_database_page_with_no_problem() {
             "tag"
         ]
     );
-    assert_eq!(not_null, 23);
+    assert_eq!(not_null, 26);
     assert_eq!(
         count("SELECT count(*) FROM brick WHERE role IN (2, 3, 7)"),
         0

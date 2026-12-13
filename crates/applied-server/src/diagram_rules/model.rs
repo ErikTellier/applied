@@ -8,6 +8,8 @@
 
 use serde_json::{Map, Value, json};
 
+use super::routines::{TableParts, read_table_parts, write_table_parts};
+
 /// The version of the definitions' form, written as `v`.
 pub const DEFINITION_VERSION: u32 = 1;
 
@@ -64,14 +66,16 @@ impl ColumnDef {
 ///
 /// Usage:  a table's definition, its brick's text: its name, its header's icon (None for the
 /// table icon), its note, the next column id to give, and its columns in order. Its colour is its
-/// brick's colour.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// brick's colour. Its triggers, partitioning, row security and policies are its `parts`
+/// (routines.rs), empty when it has none.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TableDef {
     pub name: String,
     pub icon: Option<String>,
     pub note: Option<String>,
     pub next: u32,
     pub columns: Vec<ColumnDef>,
+    pub parts: TableParts,
 }
 
 impl TableDef {
@@ -215,7 +219,13 @@ pub fn read_table(text: &str) -> Option<TableDef> {
         }
     }
 
-    let highest = columns.iter().map(|column| column.id).max().unwrap_or(0);
+    let (parts, highest_part) = read_table_parts(&value);
+    let highest = columns
+        .iter()
+        .map(|column| column.id)
+        .max()
+        .unwrap_or(0)
+        .max(highest_part);
 
     Some(TableDef {
         name: string(value.get("name")),
@@ -223,6 +233,7 @@ pub fn read_table(text: &str) -> Option<TableDef> {
         note: string_or_none(value.get("note")),
         next: whole(value.get("next"), 1).max(highest + 1),
         columns,
+        parts,
     })
 }
 
@@ -250,15 +261,16 @@ pub fn write_table(table: &TableDef) -> String {
         })
         .collect();
 
-    json!({
-        "v": DEFINITION_VERSION,
-        "name": table.name,
-        "icon": table.icon,
-        "note": table.note,
-        "next": table.next,
-        "columns": columns,
-    })
-    .to_string()
+    let mut out = Map::new();
+    out.insert("v".into(), json!(DEFINITION_VERSION));
+    out.insert("name".into(), json!(table.name));
+    out.insert("icon".into(), json!(table.icon));
+    out.insert("note".into(), json!(table.note));
+    out.insert("next".into(), json!(table.next));
+    out.insert("columns".into(), Value::Array(columns));
+    write_table_parts(&mut out, &table.parts);
+
+    Value::Object(out).to_string()
 }
 
 /// read_enum
@@ -355,6 +367,7 @@ pub fn new_table_def(name: &str) -> TableDef {
             increment: Some("identity".to_owned()),
             ..ColumnDef::blank(1, "id", "integer")
         }],
+        parts: TableParts::default(),
     }
 }
 

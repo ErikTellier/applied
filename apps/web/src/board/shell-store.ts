@@ -26,7 +26,10 @@ export type Tool =
   // A Database page's (docs/specs/diagram-pages.md, item 17)
   | 'table'
   | 'enum'
-  | 'relation';
+  | 'relation'
+  // A Database page's sequence and function (docs/specs/database-routines.md)
+  | 'sequence'
+  | 'routine';
 
 /**
  * SaveState

@@ -96,7 +96,7 @@ pub const TOOLS: [Tool; 15] = [
     Tool {
         name: "read_whiteboard",
         title: "Read a whiteboard",
-        description: "A whiteboard's bricks (kind, shape, text, box, fill, the frame holding it, a frame's layout) and the arrows on them, in the page's coordinates. An arrow's path is the line applied draws for a straight arrow or an elbow with bends (a Layers lane, a route shaped by hand), its points from start to end, with crosses: the ids of the bricks read it passes through (empty when it crosses none); \"auto\" for a computed elbow or a curve, which applied routes itself around the bricks in its way as it draws it. 500 bricks at most per call: page with offset, or read one frame, or a box of the page. On a Database page, `database` gives its tables (with their columns), enums, groups and relations as objects, in edit_database's words.",
+        description: "A whiteboard's bricks (kind, shape, text, box, fill, the frame holding it, a frame's layout) and the arrows on them, in the page's coordinates. An arrow's path is the line applied draws for a straight arrow or an elbow with bends (a Layers lane, a route shaped by hand), its points from start to end, with crosses: the ids of the bricks read it passes through (empty when it crosses none); \"auto\" for a computed elbow or a curve, which applied routes itself around the bricks in its way as it draws it. 500 bricks at most per call: page with offset, or read one frame, or a box of the page. On a Database page, `database` gives its tables (with their columns, and their triggers, partitioning, row_security and policies when they have some), enums, sequences, functions, groups and relations as objects, in edit_database's words.",
         writes: false,
         schema: || {
             json!({
@@ -295,7 +295,7 @@ pub const TOOLS: [Tool; 15] = [
     Tool {
         name: "edit_database",
         title: "Edit a database",
-        description: "Changes to a Database page, in one step, tables and columns named rather than placed: applied sizes and places them. A table is one object with its columns; a column is an object { name, type, pk, not_null, unique, increment, default, check, note }, as { \"name\": \"email\", \"type\": \"text\", \"unique\": true, \"not_null\": true }: a column may be null unless it says not_null or is a key (pk), so set not_null wherever the column needs a value. A table given no columns starts with an id key, an integer with identity. A table may take an icon of the icon library (table by default): user, shopping-cart, box, tag, map-pin, shield, link, credit-card, chart-column, list. relate joins two columns, \"table.column\" each, from the foreign key (many to one by default) to the key it refers to; a foreign key with no type takes its key's. Many to many is allowed but warned: a join table is usual. Example: [{\"op\": \"add_table\", \"name\": \"users\", \"icon\": \"user\"}, {\"op\": \"add_table\", \"name\": \"orders\", \"columns\": [{\"name\": \"id\", \"type\": \"uuid\", \"pk\": true}, {\"name\": \"user_id\", \"not_null\": true}, {\"name\": \"total\", \"type\": \"numeric(10,2)\", \"check\": \"total >= 0\"}]}, {\"op\": \"relate\", \"from\": \"orders.user_id\", \"to\": \"users.id\", \"on_delete\": \"cascade\"}]. read_whiteboard gives the page's tables, enums, groups and relations as objects. The answer gives the ids by name, the columns' ids by \"table.column\", and the page's problems once saved; a problem never refuses an edit.",
+        description: "Changes to a Database page, in one step, tables and columns named rather than placed: applied sizes and places them. A table is one object with its columns; a column is an object { name, type, pk, not_null, unique, increment, default, check, note }, as { \"name\": \"email\", \"type\": \"text\", \"unique\": true, \"not_null\": true }: a column may be null unless it says not_null or is a key (pk), so set not_null wherever the column needs a value. A table given no columns starts with an id key, an integer with identity. A table may take an icon of the icon library (table by default): user, shopping-cart, box, tag, map-pin, shield, link, credit-card, chart-column, list. relate joins two columns, \"table.column\" each, from the foreign key (many to one by default) to the key it refers to; a foreign key with no type takes its key's. Many to many is allowed but warned: a join table is usual. Example: [{\"op\": \"add_table\", \"name\": \"users\", \"icon\": \"user\"}, {\"op\": \"add_table\", \"name\": \"orders\", \"columns\": [{\"name\": \"id\", \"type\": \"uuid\", \"pk\": true}, {\"name\": \"user_id\", \"not_null\": true}, {\"name\": \"total\", \"type\": \"numeric(10,2)\", \"check\": \"total >= 0\"}]}, {\"op\": \"relate\", \"from\": \"orders.user_id\", \"to\": \"users.id\", \"on_delete\": \"cascade\"}]. Less common objects, all optional: a sequence (add_sequence: start, increment, min, max, cache, cycle, owned_by \"table.column\"; a column calls it with the default nextval('name')) and a function or procedure (add_function: kind, args [{ name, type, mode? in|out|inout|variadic, default? }], returns, language (plpgsql by default), volatility, security_definer, body as text) are blocks of their own; a table's triggers (add_trigger: table, name, timing before|after, events [insert, update, delete, truncate], update_of, level row|statement, function: a function returning trigger, condition), partitioning (partition: table, method range|list|hash, key: column names or expression, partitions [{ name, from, to } | { name, values } | { name, modulus, remainder } | { name, default: true }]; add_partition) and row-level security (row_security: table, mode off|enabled|forced; add_policy: table, name, command all|select|insert|update|delete, restrictive, roles, using, check) are parts of the table. update_sequence, update_function (signature, as touch(integer), when the name is overloaded), update_trigger and update_policy change the fields given; rename and remove take kind (sequence, function, trigger, partition, policy) with name (and table for a table's part). Renaming a function, a sequence, a table or a column updates what refers to it; removing a table removes the sequences it owns. Example: [{\"op\": \"add_function\", \"name\": \"set_updated_at\", \"returns\": \"trigger\", \"body\": \"BEGIN NEW.updated_at := now(); RETURN NEW; END;\"}, {\"op\": \"add_trigger\", \"table\": \"orders\", \"name\": \"orders_touch\", \"timing\": \"before\", \"events\": [\"update\"], \"function\": \"set_updated_at\"}]. read_whiteboard gives the page's tables (with their parts), enums, sequences, functions, groups and relations as objects. The answer gives the ids by name, the columns' ids by \"table.column\", and the page's problems once saved; a problem never refuses an edit.",
         writes: true,
         schema: || {
             let column = json!({
@@ -314,7 +314,40 @@ pub const TOOLS: [Tool; 15] = [
                 "required": ["name"],
             });
 
-            json!({
+            // The routines' properties (docs/specs/database-routines.md), apart so that one json!
+            // stays under the macro's recursion limit.
+            let routines = json!({
+                "kind": { "type": "string", "enum": ["function", "procedure", "sequence", "trigger", "partition", "policy"], "description": "add_function, update_function: function or procedure; rename, remove: what is named (sequence, function, trigger, partition, policy)." },
+                "start": { "type": ["integer", "string", "null"] },
+                "min": { "type": ["integer", "string", "null"] }, "max": { "type": ["integer", "string", "null"] }, "cache": { "type": ["integer", "string", "null"] },
+                "cycle": { "type": "boolean" },
+                "owned_by": { "type": ["string", "null"], "description": "add_sequence, update_sequence: \"table.column\" owning it." },
+                "args": { "type": "array", "items": { "type": "object" }, "description": "add_function, update_function: { name, type, mode?, default? } each." },
+                "returns": { "type": "string", "description": "add_function: its return type (void by default; trigger for a trigger function)." },
+                "language": { "type": "string" },
+                "volatility": { "type": ["string", "null"], "enum": ["volatile", "stable", "immutable", null] },
+                "security_definer": { "type": "boolean" },
+                "body": { "type": "string", "description": "add_function, update_function: its body, as text." },
+                "signature": { "type": "string", "description": "update_function, rename, remove: an overloaded function's, as touch(integer)." },
+                "timing": { "type": "string", "enum": ["before", "after", "instead of"] },
+                "events": { "type": "array", "items": { "type": "string", "enum": ["insert", "update", "delete", "truncate"] } },
+                "update_of": { "type": "array", "items": { "type": "string" } },
+                "level": { "type": "string", "enum": ["row", "statement"] },
+                "function": { "type": "string", "description": "add_trigger, update_trigger: the function it runs." },
+                "condition": { "type": ["string", "null"], "description": "add_trigger: its WHEN condition." },
+                "method": { "type": ["string", "null"], "enum": ["range", "list", "hash", null], "description": "partition: its method; null removes the partitioning." },
+                "key": { "type": "array", "items": { "type": "string" }, "description": "partition: the key's columns." },
+                "expression": { "type": ["string", "null"], "description": "partition: a key's expression instead of columns." },
+                "partitions": { "type": "array", "items": { "type": "object" } },
+                "modulus": { "type": ["integer", "string"] }, "remainder": { "type": ["integer", "string"] },
+                "mode": { "type": "string", "enum": ["off", "enabled", "forced"], "description": "row_security." },
+                "command": { "type": "string", "enum": ["all", "select", "insert", "update", "delete"] },
+                "restrictive": { "type": "boolean" },
+                "roles": { "type": "array", "items": { "type": "string" } },
+                "using": { "type": ["string", "null"] },
+            });
+
+            let mut schema = json!({
                 "type": "object",
                 "properties": {
                     "page": { "type": "integer" },
@@ -325,21 +358,21 @@ pub const TOOLS: [Tool; 15] = [
                         "items": {
                             "type": "object",
                             "properties": {
-                                "op": { "type": "string", "enum": ["add_table", "add_column", "update_column", "rename", "remove", "relate", "add_enum", "group"] },
+                                "op": { "type": "string", "enum": ["add_table", "add_column", "update_column", "rename", "remove", "relate", "add_enum", "group", "add_sequence", "update_sequence", "add_function", "update_function", "add_trigger", "update_trigger", "partition", "add_partition", "row_security", "add_policy", "update_policy"] },
                                 "name": { "type": "string", "description": "add_table, add_enum, group, add_column: its name; update_column: the column's new name; relate: the constraint's name." },
                                 "columns": { "type": "array", "items": column, "description": "add_table: its columns, in order; none gives an id key." },
                                 "icon": { "type": "string", "description": "add_table: its icon, a name of the icon library (user, shopping-cart, box, tag, map-pin, shield, link, credit-card, chart-column, list); table when none." },
                                 "note": { "type": "string", "description": "add_table: the table's note; add_column, update_column: the column's." },
-                                "values": { "type": "array", "items": { "type": ["string", "object"] }, "description": "add_enum: its values, names or { name, note }." },
+                                "values": { "type": "array", "items": { "type": ["string", "object", "number"] }, "description": "add_enum: its values, names or { name, note }; add_partition: a list partition's values." },
                                 "table": { "type": "string", "description": "add_column, update_column, rename, remove: the table's (or, for rename and remove, the enum's) name." },
                                 "column": { "type": "string", "description": "update_column, rename, remove: a column's name; none for the table itself." },
                                 "after": { "type": "string", "description": "add_column: the column it follows; at the end when none." },
                                 "type": { "type": "string", "description": "add_column, update_column: the column's type." },
                                 "pk": { "type": "boolean" }, "not_null": { "type": "boolean" }, "unique": { "type": "boolean" },
-                                "increment": { "type": ["string", "null"], "enum": ["identity", "serial", null] },
-                                "default": { "type": ["string", "null"] }, "check": { "type": ["string", "null"] },
-                                "to": { "type": "string", "description": "rename: the new name; relate: \"table.column\" referred to." },
-                                "from": { "type": "string", "description": "relate: \"table.column\" of the foreign key." },
+                                "increment": { "type": ["string", "integer", "null"], "description": "add_column, update_column: identity or serial; a sequence's step." },
+                                "default": { "type": ["string", "null", "boolean"], "description": "A column's default; add_partition: true for the Default partition." }, "check": { "type": ["string", "null"], "description": "A column's check; a policy's WITH CHECK." },
+                                "to": { "type": ["string", "number"], "description": "rename: the new name; relate: \"table.column\" referred to; add_partition: a range's upper bound." },
+                                "from": { "type": ["string", "number"], "description": "relate: \"table.column\" of the foreign key; add_partition: a range's lower bound." },
                                 "cardinality": { "type": "string", "enum": ["many_to_one", "one_to_one", "one_to_many", "many_to_many"], "default": "many_to_one", "description": "relate: from the foreign key's side to the key's." },
                                 "on_delete": { "type": "string", "enum": ["cascade", "restrict", "set null", "set default", "no action"] },
                                 "on_update": { "type": "string", "enum": ["cascade", "restrict", "set null", "set default", "no action"] },
@@ -353,7 +386,14 @@ pub const TOOLS: [Tool; 15] = [
                 },
                 "required": ["page", "operations"],
                 "additionalProperties": false,
-            })
+            });
+            if let (Some(into), Some(from)) = (
+                schema["properties"]["operations"]["items"]["properties"].as_object_mut(),
+                routines.as_object(),
+            ) {
+                into.extend(from.clone());
+            }
+            schema
         },
     },
     Tool {

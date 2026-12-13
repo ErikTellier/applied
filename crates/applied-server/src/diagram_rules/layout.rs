@@ -6,6 +6,7 @@
 // checks its own against them with a small tolerance (its fonts are the browser's).
 
 use super::model::{ColumnDef, EnumDef, TableDef};
+use super::routines::{FOOTER_HEIGHT, footer_badges, footer_width};
 use crate::lettering::{face_of, measure_in};
 
 /// A table's and an enum's least width.
@@ -155,7 +156,11 @@ pub fn column_width(column: &ColumnDef) -> f64 {
         + measure_block_text(&column.kind, BlockFont::Kind)
 }
 
-fn header_width(name: &str) -> f64 {
+/// header_width
+///
+/// Args:    name: a block's name
+/// Returns: the width its header needs: its padding, its icon, the gap and its name
+pub fn header_width(name: &str) -> f64 {
     HEADER_PADDING_LEFT
         + HEADER_ICON
         + CELL_GAP
@@ -163,7 +168,11 @@ fn header_width(name: &str) -> f64 {
         + HEADER_PADDING_RIGHT
 }
 
-fn block_width(inner: f64) -> f64 {
+/// block_width
+///
+/// Args:    inner: the width a block's content needs
+/// Returns: the block's width: 280 at least, on the grid of 8
+pub fn block_width(inner: f64) -> f64 {
     BLOCK_MIN_WIDTH.max((inner / 8.0).ceil() * 8.0)
 }
 
@@ -178,6 +187,7 @@ pub fn table_content_width(table: &TableDef) -> f64 {
 
     (rows + (BODY_PADDING_X + BLOCK_BORDER) * 2.0)
         .max(header_width(&table.name) + BLOCK_BORDER * 2.0)
+        .max(footer_width(&footer_badges(table)))
 }
 
 /// table_size
@@ -188,7 +198,14 @@ pub fn table_content_width(table: &TableDef) -> f64 {
 pub fn table_size(table: &TableDef) -> (f64, f64) {
     (
         block_width(table_content_width(table)),
-        BLOCK_BORDER * 2.0 + BLOCK_HEADER + rows_height(table.columns.len(), ROW_HEIGHT),
+        BLOCK_BORDER * 2.0
+            + BLOCK_HEADER
+            + rows_height(table.columns.len(), ROW_HEIGHT)
+            + if footer_badges(table).is_empty() {
+                0.0
+            } else {
+                FOOTER_HEIGHT
+            },
     )
 }
 

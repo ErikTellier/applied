@@ -260,6 +260,9 @@ const DATABASE_KEYS: Record<string, Tool | undefined> = {
   t: 'table',
   r: 'relation',
   e: 'enum',
+  // docs/specs/database-routines.md: S a sequence, U a function (F is the focus's)
+  s: 'sequence',
+  u: 'routine',
   x: 'text',
   o: undefined,
   d: undefined,
@@ -299,7 +302,8 @@ const drawsArrows = (tool: Tool): boolean =>
   tool === 'arrow' || tool === 'line' || tool === 'relation';
 
 // Whether a tool places a table or an enum where it is clicked (docs/specs/diagram-pages.md)
-const placesTables = (tool: Tool): boolean => tool === 'table' || tool === 'enum';
+const placesTables = (tool: Tool): boolean =>
+  tool === 'table' || tool === 'enum' || tool === 'sequence' || tool === 'routine';
 
 /**
  * DatabaseCommand
@@ -1954,7 +1958,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // A table or an enum placed with its tool, its top-left corner where it was clicked: one brick,
   // its name being written (docs/specs/database-editor.md, items 1 and 15)
-  const placeTable = (at: { x: number; y: number }, enumeration: boolean): void => {
+  const placeTable = (
+    at: { x: number; y: number },
+    enumeration: boolean | 'sequence' | 'routine',
+  ): void => {
     setTool('select');
     databaseUi.place(at, enumeration);
   };
@@ -3498,7 +3505,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       } else if (shell.get().tool === 'pencil') {
         draw();
       } else if (placesTables(shell.get().tool)) {
-        placeTable(input(point, shift).board, shell.get().tool === 'enum');
+        const placing = shell.get().tool;
+        placeTable(
+          input(point, shift).board,
+          placing === 'sequence' || placing === 'routine' ? placing : placing === 'enum',
+        );
       } else if (drawsBricks(shell.get().tool)) {
         create(input(point, shift));
       } else if (drawsArrows(shell.get().tool)) {

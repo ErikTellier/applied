@@ -1014,3 +1014,141 @@ fn an_agent_draws_and_checks_a_database_by_name() {
         }
     });
 }
+
+#[test]
+fn an_agent_writes_sequences_functions_and_a_tables_parts() {
+    // docs/specs/database-routines.md: the new operations by name, read back as objects, with
+    // renames and removals followed by what refers to them
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        set_mode(&app, "write").await;
+        let _held = app.baker.hold();
+        let page = ok(
+            &app,
+            "create_page",
+            json!({ "title": "Audit", "kind": "diagram", "type": "database" }),
+        )
+        .await["page"]
+            .clone();
+
+        let edited = ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "operations": [
+                { "op": "add_table", "name": "invoices", "columns": [
+                    { "name": "id", "type": "bigint", "pk": true },
+                    { "name": "number", "type": "bigint", "not_null": true },
+                    { "name": "owner", "type": "text" },
+                    { "name": "updated_at", "type": "timestamptz" },
+                ] },
+                { "op": "add_sequence", "name": "invoice_number", "owned_by": "invoices.number",
+                  "start": 1000, "increment": 1 },
+                { "op": "update_column", "table": "invoices", "column": "number",
+                  "default": "nextval('invoice_number')" },
+                { "op": "add_function", "name": "set_updated_at", "returns": "trigger",
+                  "body": "begin new.updated_at = now(); return new; end;" },
+                { "op": "add_trigger", "table": "invoices", "name": "invoices_touch",
+                  "timing": "before", "events": ["update"], "function": "set_updated_at" },
+                { "op": "row_security", "table": "invoices", "mode": "enabled" },
+                { "op": "add_policy", "table": "invoices", "name": "own_rows",
+                  "using": "owner = current_user" },
+            ] }),
+        )
+        .await;
+        assert_eq!(edited["problems"], json!([]), "{edited}");
+        assert!(edited["ids"]["invoice_number"].is_i64(), "{edited}");
+        assert!(edited["ids"]["set_updated_at"].is_i64(), "{edited}");
+
+        // Read back: the sequence and the function as objects, the table's parts with it
+        let read = ok(&app, "read_whiteboard", json!({ "page": page })).await;
+        let database = &read["database"];
+        let sequence = &database["sequences"][0];
+        assert_eq!(sequence["name"], "invoice_number", "{database}");
+        assert_eq!(sequence["start"], "1000");
+        assert_eq!(sequence["owned_by"], "invoices.number");
+        let function = &database["functions"][0];
+        assert_eq!(function["name"], "set_updated_at", "{database}");
+        assert_eq!(function["returns"], "trigger");
+        assert_eq!(function["language"], "plpgsql");
+        let table = &database["tables"][0];
+        assert_eq!(
+            table["triggers"][0]["function"], "set_updated_at",
+            "{table}"
+        );
+        assert_eq!(table["row_security"], "enabled");
+        assert_eq!(table["policies"][0]["using"], "owner = current_user");
+        assert_eq!(read["bricks"].as_array().map(Vec::len), Some(3));
+
+        // A trigger on a missing function, a partitioned table whose key is not in its key
+        let wrong = ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "operations": [
+                { "op": "add_trigger", "table": "invoices", "name": "lost", "function": "nowhere" },
+                { "op": "partition", "table": "invoices", "method": "range", "key": ["updated_at"],
+                  "partitions": [{ "name": "invoices_2026", "from": "2026-01-01", "to": "2027-01-01" }] },
+            ] }),
+        )
+        .await;
+        let messages: Vec<&str> = wrong["problems"]
+            .as_array()
+            .expect("problems")
+            .iter()
+            .filter_map(|problem| problem["message"].as_str())
+            .collect();
+        assert!(
+            messages.iter().any(|m| m.contains("nowhere")),
+            "{messages:?}"
+        );
+        assert!(
+            messages.iter().any(|m| m.contains("primary key")),
+            "{messages:?}"
+        );
+
+        // Renames follow: the function's triggers, the sequence's defaults, the table's owners;
+        // the bad parts taken away again
+        ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "operations": [
+                { "op": "remove", "kind": "trigger", "table": "invoices", "name": "lost" },
+                { "op": "partition", "table": "invoices", "method": null },
+                { "op": "rename", "kind": "function", "name": "set_updated_at", "to": "touch" },
+                { "op": "rename", "kind": "sequence", "name": "invoice_number", "to": "invoice_no" },
+                { "op": "rename", "table": "invoices", "to": "bills" },
+            ] }),
+        )
+        .await;
+        let read = ok(&app, "read_whiteboard", json!({ "page": page })).await;
+        let database = &read["database"];
+        let table = &database["tables"][0];
+        assert_eq!(
+            table["triggers"].as_array().map(Vec::len),
+            Some(1),
+            "{table}"
+        );
+        assert_eq!(table["triggers"][0]["function"], "touch");
+        assert!(table.get("partitioning").is_none(), "{table}");
+        assert_eq!(table["columns"][1]["default"], "nextval('invoice_no')");
+        assert_eq!(database["sequences"][0]["owned_by"], "bills.number");
+        assert_eq!(
+            ok(&app, "check_page", json!({ "page": page })).await["problems"],
+            json!([])
+        );
+
+        // Removing the table takes the sequence it owns; the function stays
+        ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "operations": [{ "op": "remove", "table": "bills" }] }),
+        )
+        .await;
+        let read = ok(&app, "read_whiteboard", json!({ "page": page })).await;
+        assert_eq!(read["database"]["sequences"], json!([]), "{read}");
+        assert_eq!(
+            read["database"]["functions"].as_array().map(Vec::len),
+            Some(1)
+        );
+    });
+}

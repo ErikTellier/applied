@@ -2,7 +2,9 @@
 
 ## Status
 
-Draft, 2026-12-13, waiting for the user's approval. Lot 1 (modelling) of the database survey, the
+Approved, 2026-12-13, with two changes settling clashes with the specs written at the same
+time: the brick roles are `sequence` 10 and `routine` 11 (8 and 9 go to views), and the Function
+tool's key is U (F is the focus key of the detail levels' spec). Lot 1 (modelling) of the database survey, the
 part for the database's less common objects; indexes and table checks, composite foreign keys,
 schemas and views are their own specs, written at the same time.
 
@@ -49,7 +51,7 @@ structured editor**, never as bricks dressed up or SQL typed in a note:
 1. Someone presses S and clicks: a sequence `sequence_1` is placed, its name being written in the
    side panel; they name it `invoice_number_seq`, set Start 1000, and Owned by `invoices.number`;
    the panel offers "Set `number`'s default to nextval('invoice_number_seq')", one click.
-2. Someone presses F and clicks: a function `function_1` is placed; they name it
+2. Someone presses U and clicks: a function `function_1` is placed; they name it
    `set_updated_at`, pick Returns `trigger`, language `plpgsql`, and write its body in the code
    field. The block shows `set_updated_at()` and `→ trigger`.
 3. On `orders` selected, they click Add trigger in the ribbon: a trigger opens in the table's
@@ -192,7 +194,7 @@ created_at · 12`; a key of an expression shows `expr`);
 
 ### Ribbon (icons only, names and keys in tooltips)
 
-19. - **Home**, Diagram group: Sequence (S) and Function (F) after Enum. A click places the block,
+19. - **Home**, Diagram group: Sequence (S) and Function (U) after Enum. A click places the block,
       its name being written in the side panel, as Enum does.
     - **A table's tab**: Add trigger, Partition ▾ (Range, List, Hash; Remove partitioning when it
       has one), Row security ▾ (Off, Enabled, Forced), Add policy, after its existing buttons.
@@ -279,10 +281,8 @@ created_at · 12`; a key of an expression shows `expr`);
 
 ### Data
 
-- **Two brick roles**: `sequence` 8 and `routine` 9 (a function or a procedure). The retired roles
-  2, 3 and 7 are not reused, as development boards may still hold them. (If the schemas and views
-  spec, written at the same time, also takes 8 or 9, the first merged keeps its numbers and the
-  other takes the next free ones.)
+- **Two brick roles**: `sequence` 10 and `routine` 11 (a function or a procedure); 8 and 9 are the
+  views'. The retired roles 2, 3 and 7 are not reused, as development boards may still hold them.
 - **A sequence's text**: `{"v":1,"name":…,"type":…,"start":…,"increment":…,"min":…,"max":…,
 "cache":…,"cycle":false,"owner":{"table":…,"column":<id>},"note":…}`; `owner` null for none.
   The numbers are **strings of digits** (a sign allowed), null for the default: a `bigint`
@@ -392,13 +392,14 @@ created_at · 12`; a key of an expression shows `expr`);
 
 ## Open questions
 
-1. Should a selected function or sequence draw dotted links to what uses it (its tables, its
-   owner), rather than only outlining them? Proposed: outline only, to keep the diagram calm.
-2. Deleting a table deletes the sequences it owns (PostgreSQL's behaviour). Or should they stay,
-   their owner cleared? Proposed: deleted, undo bringing them back.
-3. Are the two keys S (Sequence) and F (Function) right? F is Frame on whiteboard pages only.
-4. Should the function's body show its first lines on the block at a close zoom (semantic zoom)?
-   Proposed: not now; the block shows the signature, the panel the body.
+Answered by the user on 2026-12-13:
+
+1. A selected function or sequence only **outlines** what uses it (its tables' trigger badges, its
+   owner's row): no dotted links.
+2. Deleting a table **deletes the sequences it owns** (PostgreSQL's behaviour), undo bringing them
+   back.
+3. The keys are **S** (Sequence) and **U** (Function).
+4. **No body preview** on a function's block: the block shows the signature, the panel the body.
 
 ## Validation
 
@@ -413,3 +414,55 @@ created_at · 12`; a key of an expression shows `expr`);
 - Look at the gallery's Data model in the app, idle and without `?stats`, beside pgModeler's
   rendering of the same objects.
 - `pnpm bench -- -g database`.
+
+## As built
+
+Built on 2026-12-13. The differences from the spec above:
+
+- **A sequence's owner** is stored by its table's name and its column's **name**
+  (`"owner":{"table":"orders","column":"number"}`), not the column's id: the block shows
+  `orders.number`, and its size then depends on its own text alone (the server and the front size
+  it without reading the table). A table's or a column's rename updates it in the same step, so it
+  never goes stale.
+- **`edit_database`**: the partition key is `key` (column names), not `columns`, which already
+  means a table's columns; `update_function`, `rename` and `remove` tell overloads apart by
+  `signature` (`touch(integer)`); `kind` serves both a routine's Function or Procedure and the
+  target of `rename` and `remove`. The schema of the operations is built in two parts, as one
+  `json!` exceeded the macro's recursion limit.
+- **A problem on a table's part** (a trigger, the partitioning, a policy) marks the table's
+  brick; its footer's badge is not outlined apart.
+- **Drawing**: a sequence's and a routine's rows are `VALUE_HEIGHT` (30) high, as an enum's; a
+  function's return row is labelled `returns`, grey. The footer's badges use the icon set's
+  `zap`, `layers`, `shield`, `shield-check` and `shield-off`; the blocks' icons are
+  `list-ordered`, `square-function` and `square-play`. The language's pill sits against the
+  header's right, darker than the header. The bricks' shader hides roles 10 and 11 as it hides
+  the tables' (`board-bricks.ts`), the blocks layer drawing them.
+- **Panel**: the three parts are one file, `table-parts.tsx`. An argument is not dragged to
+  reorder (removed and added again instead); the Returns field is a text field, not the types'
+  combobox; a policy's roles are written comma-separated rather than as chips.
+- **Ribbon**: the table's tab holds Add trigger and Add policy (a policy turns row security on
+  when it is off) beside Partition ▾ and Row security ▾. A sequence's Edit focuses its name; a
+  function's Edit focuses its body. The Home Group button now follows Function.
+- **Cascades** live in `board/database-routines-interaction.ts` (pure), applied by
+  `database-interaction.ts` in the edit's own step: a function renamed renames its triggers' calls,
+  a sequence renamed its `nextval` defaults, a table or a column renamed its sequences' owner; a
+  table or a column deleted takes the sequences it owns. A function's name is not checked against
+  the tables' (overloads are the rules' to judge).
+- **Arrange every table** lays sequences and functions out with the tables and enums, as it lays
+  out enums, rather than in a row of their own under them.
+- **The gallery's Data model** gained `customers.updated_at`, `orders.number` (its default
+  `nextval('order_number')`) and `products.updated_at`, the sequence `order_number`, the function
+  `set_updated_at`, triggers on customers and products, and row security with one policy on
+  orders. It has no problem.
+- **Tests**: Rust unit tests for the definitions, sizes and every rule family
+  (`diagram_rules/routines.rs`, `routine_rules.rs`); an MCP integration test of the new
+  operations, renames, removals and the view (`tests/mcp.rs`); the gallery test counts the new
+  blocks; front unit tests on the fixtures, sizes, edits and cascades
+  (`test/diagrams/database-routines.spec.ts`); e2e `board-database-routines.spec.ts` (use cases
+  1, 3 and 4: the U and S tools, Add trigger, the footer's badge, a function's rename and its
+  undo, a table's delete taking its sequence). The partitioning and the policies are covered by
+  the unit and server tests, not the e2e.
+- **Bench**: the bench has no Database scenario (the 200-table one this spec assumed does not
+  exist), so `pnpm bench -- -g database` measures nothing. The one change on a hot path is the
+  bricks' vertex shader hiding roles 10 and 11: two integer comparisons a vertex. The bench was not
+  run with the change: another worktree held the bench's stands (ports 4330–4336) at the time.

@@ -9,6 +9,8 @@ pub mod columns;
 pub mod database;
 pub mod layout;
 pub mod model;
+pub mod routine_rules;
+pub mod routines;
 
 use applied_contracts::arrow::ArrowFields;
 use applied_contracts::change::BrickFields;

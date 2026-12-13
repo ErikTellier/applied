@@ -7,6 +7,16 @@
 // the shared fixtures (packages/contracts/fixtures/database-definitions.json) hold the cases both
 // test suites check.
 
+import {
+  prunedParts,
+  readTableParts,
+  writeTableParts,
+  type FooterBadge,
+  type RoutineDef,
+  type SequenceDef,
+  type TableParts,
+} from './database-routines.js';
+
 /** The version of the definitions' form, written as `v`. */
 export const DEFINITION_VERSION = 1;
 
@@ -42,9 +52,10 @@ export interface ColumnDef {
  *
  * Usage:  a table's definition, its brick's text: its name, its header's icon (null for the
  * table icon), its note, the next column id to give, and its columns in order. Its colour is its
- * brick's colour.
+ * brick's colour. Its triggers, partitioning, row security and policies (database-routines.ts)
+ * are present only when it has them.
  */
-export interface TableDef {
+export interface TableDef extends TableParts {
   name: string;
   icon: string | null;
   note: string | null;
@@ -168,7 +179,8 @@ export function readTable(text: string): TableDef | undefined {
     }
   }
 
-  const highest = columns.reduce((max, column) => Math.max(max, column.id), 0);
+  const read = readTableParts(value);
+  const highest = columns.reduce((max, column) => Math.max(max, column.id), read.highest);
 
   return {
     name: str(value['name']),
@@ -176,6 +188,7 @@ export function readTable(text: string): TableDef | undefined {
     note: strOrNull(value['note']),
     next: Math.max(int(value['next'], 1), highest + 1),
     columns,
+    ...read.parts,
   };
 }
 
@@ -204,6 +217,7 @@ export function writeTable(table: TableDef): string {
       check: column.check,
       note: column.note,
     })),
+    ...writeTableParts(table),
   });
 }
 
@@ -463,7 +477,10 @@ export function moveColumnTo(table: TableDef, id: number, index: number): TableD
 export function removeColumns(table: TableDef, ids: readonly number[]): TableDef {
   const removed = new Set(ids);
 
-  return { ...table, columns: table.columns.filter((column) => !removed.has(column.id)) };
+  return prunedParts(
+    { ...table, columns: table.columns.filter((column) => !removed.has(column.id)) },
+    removed,
+  );
 }
 
 /**
@@ -480,7 +497,18 @@ export type DatabaseSelection =
   | { kind: 'enum'; key: string }
   | { kind: 'group'; key: string }
   | { kind: 'relation'; key: string }
+  | { kind: 'sequence'; key: string }
+  | { kind: 'routine'; key: string }
   | { kind: 'mixed'; count: number };
+
+/** A part of a table the panel opens: its triggers, partitioning or row security, and an item's
+ * id (0 for the section itself). `n` changes at every ask. */
+export interface PartFocus {
+  table: string;
+  part: FooterBadge['kind'];
+  id: number;
+  n: number;
+}
 
 /**
  * DatabaseEditing
@@ -513,4 +541,18 @@ export interface DatabaseEditing {
   selectColumns(table: string, ids: readonly number[]): void;
   /** Deletes what is selected, as the Delete key does. */
   deleteSelection(): void;
+  /** A sequence's or a routine's definition, by its key (docs/specs/database-routines.md). */
+  sequence?(key: string): SequenceDef | undefined;
+  routine?(key: string): RoutineDef | undefined;
+  /** The page's sequences and routines, for the pickers. */
+  sequences?(): { key: string; name: string }[];
+  routines?(): { key: string; name: string; returns: string | null; args: number }[];
+  /** Sets a sequence or a routine, its renames followed by what refers to it (one step). */
+  setSequence?(key: string, sequence: SequenceDef): void;
+  setRoutine?(key: string, routine: RoutineDef): void;
+  /** Places a routine beside a table (a new trigger function), returning its name. */
+  placeRoutine?(beside: string, routine: RoutineDef): string | undefined;
+  /** Asks the panel to open a part of a table, and the part last asked. */
+  openPart?(table: string, part: PartFocus['part'], id: number): void;
+  partFocus?(): PartFocus | undefined;
 }

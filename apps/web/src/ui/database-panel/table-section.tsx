@@ -15,6 +15,7 @@ import {
 import { parseType } from './column-type.js';
 import { ColumnFields } from './column-fields.js';
 import type { DatabaseActions } from './database-actions.js';
+import { TableParts } from './table-parts.js';
 import { reorderIndex, Select, Swatches, TextField } from './fields.js';
 import { TableIconGrid } from './table-icons.js';
 import { COLORS } from '../inspector.js';
@@ -41,6 +42,11 @@ export function nameTaken(
 
   if (editing.tables().some((table) => table.key !== self && table.name === trimmed)) {
     return `A table named ${trimmed} exists`;
+  }
+
+  // A sequence shares the tables' names (docs/specs/database-routines.md)
+  if (editing.sequences?.().some((item) => item.key !== self && item.name === trimmed) === true) {
+    return `A sequence named ${trimmed} exists`;
   }
 
   return editing.enums().some((item) => item.key !== self && item.name === trimmed)
@@ -314,6 +320,7 @@ export function TableSection({
           );
         })}
       </ul>
+      <TableParts editing={editing} tableKey={tableKey} table={table} />
     </div>
   );
 }

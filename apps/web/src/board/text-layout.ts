@@ -40,6 +40,10 @@ import {
   BLOCK_FONTS,
   BLOCK_HEADER,
   FLAG_PADDING,
+  FOOTER_BADGE_PADDING,
+  FOOTER_HEIGHT,
+  FOOTER_ICON,
+  FOOTER_ICON_GAP,
   ROW_PADDING,
   type BlockTextMeasure,
 } from '../diagrams/database-layout.js';
@@ -295,7 +299,7 @@ export function layoutBlock(
         NAME_FONT,
         x + parts.nameX,
         top,
-        parts.timestamp ? TONE_MUTED : TONE_INK,
+        parts.timestamp || parts.muted === true ? TONE_MUTED : TONE_INK,
         false,
       );
 
@@ -321,6 +325,36 @@ export function layoutBlock(
           FACE_BOLD,
           BADGE_FONT,
           x + ROW_PADDING + (BADGE_SIZE - u) / 2,
+          top,
+          TONE_WHITE,
+          false,
+        );
+      }
+    }
+
+    // A routine's language over its header's pill, kept with the header when zoomed out
+    if (block.pill) {
+      part(
+        block.pill.label,
+        FACE_BOLD,
+        FLAG_FONT,
+        block.pill.x + FLAG_PADDING,
+        headerTop() + (BLOCK_HEADER - ROW_LINE) / 2,
+        TONE_WHITE,
+        true,
+      );
+    }
+
+    // A table's footer's labels, in white over their badges after their icons
+    if (block.footer) {
+      const top = block.footer.top + (FOOTER_HEIGHT - ROW_LINE) / 2;
+
+      for (const badge of block.footer.badges) {
+        part(
+          badge.label,
+          FACE_BOLD,
+          FLAG_FONT,
+          badge.x + FOOTER_BADGE_PADDING + FOOTER_ICON + FOOTER_ICON_GAP,
           top,
           TONE_WHITE,
           false,

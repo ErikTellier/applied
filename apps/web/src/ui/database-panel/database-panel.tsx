@@ -14,6 +14,8 @@ import { EnumSection } from './enum-section.js';
 import { useEditingVersion } from './fields.js';
 import { GroupSection, SeveralSection } from './group-section.js';
 import { RelationSection } from './relation-section.js';
+import { RoutineSection } from './routine-section.js';
+import { SequenceSection } from './sequence-section.js';
 import { TableSection, type TableField } from './table-section.js';
 
 /** The panel's tabs: what is selected, and the page's problems. */
@@ -27,7 +29,7 @@ export type DatabasePanelTab = 'selection' | 'problems';
  * value (just added). `n` changes at every ask, so the same field can be asked twice.
  */
 export interface PanelFocus {
-  field: TableField | 'constraint' | 'lastValue';
+  field: TableField | 'constraint' | 'lastValue' | 'body';
   n: number;
 }
 
@@ -191,6 +193,25 @@ export function DatabasePanel({
             actions={actions}
             groupKey={selection.key}
             focusName={ask('name')}
+          />
+        );
+      case 'sequence':
+        return (
+          <SequenceSection
+            key={selection.key}
+            editing={editing}
+            sequenceKey={selection.key}
+            focusName={ask('name')}
+          />
+        );
+      case 'routine':
+        return (
+          <RoutineSection
+            key={selection.key}
+            editing={editing}
+            routineKey={selection.key}
+            focusName={ask('name')}
+            focusBody={ask('body')}
           />
         );
       case 'mixed':

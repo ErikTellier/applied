@@ -41,7 +41,16 @@ export interface DatabaseActions {
 }
 
 /** A Database selection's ribbon tab, by what is selected. */
-export type DatabaseTabName = 'Table' | 'Column' | 'Relation' | 'Enum' | 'Group' | 'Selection';
+export type DatabaseTabName =
+  | 'Table'
+  | 'Column'
+  | 'Relation'
+  | 'Enum'
+  | 'Group'
+  | 'Selection'
+  // docs/specs/database-routines.md, item 19
+  | 'Sequence'
+  | 'Function';
 
 /**
  * databaseTabName
@@ -65,6 +74,10 @@ export function databaseTabName(selection: DatabaseSelection): DatabaseTabName |
       return 'Enum';
     case 'group':
       return 'Group';
+    case 'sequence':
+      return 'Sequence';
+    case 'routine':
+      return 'Function';
     case 'mixed':
       return 'Selection';
   }
