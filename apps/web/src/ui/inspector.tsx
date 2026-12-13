@@ -9,6 +9,12 @@
 // the controls the bricks cannot store yet are shown disabled. Each group of buttons is one Tab
 // stop, the arrows moving within it (a roving tab index); Escape gives the keyboard back to the
 // board.
+//
+// The same places draw in the whiteboard shell's inspector panel (docs/specs/whiteboard-shell.md,
+// item 5) with `layout="panel"`: one under the other, each setting a row of its caption and its
+// controls (or a block, its caption above, for a palette or an outline), every drop-down open in
+// place but the long ones (the text's colour, a frame's layout). The groups and buttons keep the
+// names they have on the line, so a reader of the page, or a test, finds them by the same names.
 import {
   createContext,
   useContext,
@@ -172,6 +178,55 @@ export interface ButtonSpec {
 const named = (label: string, value: Common<unknown>): string =>
   value === 'mixed' ? `${label} (mixed)` : label;
 
+/** Where the inspector draws: on the ribbon's line, or in the shell's panel, one row a setting. */
+export type InspectorLayout = 'ribbon' | 'panel';
+
+// The layout the places draw in, the ribbon's unless the panel says otherwise
+const Layout = createContext<InspectorLayout>('ribbon');
+
+// Whether a group of buttons already sits in a captioned row or block of the panel, so it does not
+// draw a caption of its own
+const InRow = createContext(false);
+
+/** The suffix a group's name takes when the bricks differ. */
+const MIXED = ' (mixed)';
+
+// A panel's row: its caption on the left ("Mixed" under it when the bricks differ), its controls on
+// the right; or, as a block, its caption above controls as wide as the panel. Named as a group when
+// given a label (a group of buttons drawing its own row is already one)
+function Row({
+  label,
+  caption,
+  block = false,
+  tip,
+  children,
+}: {
+  label?: string | undefined;
+  caption: string;
+  block?: boolean;
+  tip?: string | undefined;
+  children: ReactNode;
+}): ReactElement {
+  const mixed = caption.endsWith(MIXED);
+
+  return (
+    <div
+      role={label === undefined ? undefined : 'group'}
+      aria-label={label}
+      title={tip}
+      className={block ? 'shell-insp-block' : 'shell-insp-row'}
+    >
+      <span className="shell-insp-label" aria-hidden="true">
+        {mixed ? caption.slice(0, -MIXED.length) : caption}
+        {mixed && <span className="shell-insp-mixed">Mixed</span>}
+      </span>
+      <div className="shell-insp-value">
+        <InRow.Provider value={true}>{children}</InRow.Provider>
+      </div>
+    </div>
+  );
+}
+
 // The buttons of one group: one Tab stop (the pressed one, else the first), the arrows, Home and
 // End moving among them
 export function ButtonGroup({
@@ -187,6 +242,10 @@ export function ButtonGroup({
   keepFocus?: boolean;
 }): ReactElement {
   const [focused, setFocused] = useState<number | undefined>(undefined);
+  // In the panel, a group alone in its place is a row of its own, captioned by its name
+  const layout = useContext(Layout);
+  const inRow = useContext(InRow);
+  const own = layout === 'panel' && !inRow;
   const stop =
     focused ??
     Math.max(
@@ -220,7 +279,7 @@ export function ButtonGroup({
     event.currentTarget.querySelectorAll('button')[next]?.focus();
   };
 
-  return (
+  const group = (
     <div role="group" aria-label={label} className={`inspector-${kind}`} onKeyDown={onKeyDown}>
       {buttons.map((button, i) => (
         <button
@@ -257,6 +316,8 @@ export function ButtonGroup({
       ))}
     </div>
   );
+
+  return own ? <Row caption={label}>{group}</Row> : group;
 }
 
 // The section whose panel is open, one at a time, and how to open another
@@ -353,6 +414,7 @@ function Section({
   label = title,
   face,
   chosen = false,
+  menu = false,
   children,
 }: {
   title: string;
@@ -361,13 +423,25 @@ function Section({
   face?: ReactNode;
   /** Whether the value is one of the panel's, the button then marked. */
   chosen?: boolean;
+  /** In the shell's panel, whether it stays a drop-down (a long list) rather than open in place. */
+  menu?: boolean;
   children: ReactNode;
 }): ReactElement {
   const { open, setOpen } = useContext(OpenPanel);
   const [button, setButton] = useState<HTMLButtonElement | null>(null);
+  const panel = useContext(Layout) === 'panel';
   const shown = open === title;
 
-  return (
+  // In the shell's panel there is room: its controls open in place, under its title
+  if (panel && !menu) {
+    return (
+      <Row label={label} caption={label} block>
+        {children}
+      </Row>
+    );
+  }
+
+  const drop = (
     <div className="inspector-section">
       <button
         ref={setButton}
@@ -399,6 +473,8 @@ function Section({
       )}
     </div>
   );
+
+  return panel ? <Row caption={title}>{drop}</Row> : drop;
 }
 
 // A 34 px icon button of the card (none: to come, disabled)
@@ -433,6 +509,36 @@ function IconButton({
 }
 
 /**
+ * InspectorActions
+ *
+ * Usage:  what the inspector's presses call, the same in the ribbon and in the shell's panel (see
+ * Inspector for each).
+ */
+export interface InspectorActions {
+  onEdit: (property: InspectorProperty, value: number | boolean) => void;
+  onMoveToPage: () => void;
+  onDelete: () => void;
+  onOrder: (command: StackCommand) => void;
+  orderable: () => Record<StackCommand, boolean>;
+  onGroup?: (action: 'group' | 'ungroup') => void;
+  onLock?: () => void;
+  onOriginalProportions?: () => void;
+  onReplaceIcon?: () => void;
+  onPortal?: (action: PortalAction) => void;
+  onDone: () => void;
+}
+
+/**
+ * InspectorProps
+ *
+ * Usage:  the inspector's props: what is selected, its actions, and where it draws.
+ */
+export interface InspectorProps extends InspectorActions {
+  state: ShownInspector;
+  layout?: InspectorLayout;
+}
+
+/**
  * Inspector
  *
  * Args:
@@ -448,8 +554,11 @@ function IconButton({
  *   - onReplaceIcon: an icon's "Replace icon…" pressed (docs/specs/icon-library.md)
  *   - onPortal: Open page pressed (docs/specs/notebook.md, item 6)
  *   - onDone: Escape pressed, the keyboard to give back to the board
+ *   - layout: 'ribbon' (the default), or 'panel' for the shell's inspector panel
+ *              (docs/specs/whiteboard-shell.md, item 5), which draws the aside around it
  *
- * Returns: the selection's tab: its four places on the line, Arrange in the ribbon's pinned slot
+ * Returns: the selection's tab: its four places on the line, Arrange in the ribbon's pinned slot;
+ *          in the panel, the same places one under the other, then Arrange
  */
 export function Inspector({
   state,
@@ -464,20 +573,8 @@ export function Inspector({
   onReplaceIcon = () => undefined,
   onPortal = () => undefined,
   onDone,
-}: {
-  state: ShownInspector;
-  onEdit: (property: InspectorProperty, value: number | boolean) => void;
-  onMoveToPage: () => void;
-  onDelete: () => void;
-  onOrder: (command: StackCommand) => void;
-  orderable: () => Record<StackCommand, boolean>;
-  onGroup?: (action: 'group' | 'ungroup') => void;
-  onLock?: () => void;
-  onOriginalProportions?: () => void;
-  onReplaceIcon?: () => void;
-  onPortal?: (action: PortalAction) => void;
-  onDone: () => void;
-}): ReactElement {
+  layout = 'ribbon',
+}: InspectorProps): ReactElement {
   // A locked selection (docs/specs/lock.md): Locked and Unlock in place of its settings
   const locked = 'locked' in state && state.locked === true;
   const set = (property: InspectorProperty, value: number | boolean) => () => {
@@ -486,81 +583,85 @@ export function Inspector({
   const [open, setOpen] = useState<string | undefined>(undefined);
   // The Pencil's settings act on its next line, not on a selection: nothing to arrange
   const pencil = 'kind' in state && state.kind === 'pencil';
+  // The panel draws the aside itself, its page's facts in it when nothing is selected
+  const Host = layout === 'panel' ? 'div' : 'aside';
 
   return (
-    <OpenPanel.Provider value={{ open, setOpen }}>
-      <aside
-        aria-label="Inspector"
-        className="inspector"
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') {
-            event.preventDefault();
-            onDone();
-          }
-        }}
-        // A press keeps the keyboard where it is: an open text stays open; a field takes it
-        onMouseDown={keepKeyboard}
-      >
-        {locked ? (
-          <Place place="own">
-            <div className="inspector-locked">
-              <LockIcon />
-              <span>Locked</span>
-              <button type="button" onClick={onLock}>
-                Unlock
-              </button>
-            </div>
-          </Place>
-        ) : 'kind' in state ? (
-          state.kind === 'arrows' ? (
-            <ArrowPlaces state={state} set={set} />
-          ) : (
+    <Layout.Provider value={layout}>
+      <OpenPanel.Provider value={{ open, setOpen }}>
+        <Host
+          {...(layout === 'panel' ? {} : { 'aria-label': 'Inspector' })}
+          className={layout === 'panel' ? 'shell-insp-body' : 'inspector'}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              onDone();
+            }
+          }}
+          // A press keeps the keyboard where it is: an open text stays open; a field takes it
+          onMouseDown={keepKeyboard}
+        >
+          {locked ? (
+            <Place place="own">
+              <div className="inspector-locked">
+                <LockIcon />
+                <span>Locked</span>
+                <button type="button" onClick={onLock}>
+                  Unlock
+                </button>
+              </div>
+            </Place>
+          ) : 'kind' in state ? (
+            state.kind === 'arrows' ? (
+              <ArrowPlaces state={state} set={set} />
+            ) : (
+              <StrokePlaces
+                color={state.color}
+                width={state.width}
+                kind={state.strokeKind}
+                set={set}
+              />
+            )
+          ) : state.images ? (
+            <ImagePlaces state={state} set={set} onOriginal={onOriginalProportions} />
+          ) : state.icons ? (
+            <>
+              {state.count === 1 && (
+                <Place place="own">
+                  <button type="button" className="inspector-group" onClick={onReplaceIcon}>
+                    Replace icon…
+                  </button>
+                </Place>
+              )}
+              <Place place="look">
+                <Palette title="Colour" value={state.color} set={set} />
+              </Place>
+            </>
+          ) : state.strokes ? (
             <StrokePlaces
               color={state.color}
-              width={state.width}
+              width={state.strokeWidth}
               kind={state.strokeKind}
               set={set}
             />
-          )
-        ) : state.images ? (
-          <ImagePlaces state={state} set={set} onOriginal={onOriginalProportions} />
-        ) : state.icons ? (
-          <>
-            {state.count === 1 && (
-              <Place place="own">
-                <button type="button" className="inspector-group" onClick={onReplaceIcon}>
-                  Replace icon…
-                </button>
-              </Place>
-            )}
-            <Place place="look">
-              <Palette title="Colour" value={state.color} set={set} />
-            </Place>
-          </>
-        ) : state.strokes ? (
-          <StrokePlaces
-            color={state.color}
-            width={state.strokeWidth}
-            kind={state.strokeKind}
-            set={set}
-          />
-        ) : (
-          <BrickPlaces state={state} set={set} onPortal={onPortal} />
-        )}
-        {!pencil && (
-          <Arrange
-            state={state}
-            locked={locked}
-            onMoveToPage={onMoveToPage}
-            onDelete={onDelete}
-            onOrder={onOrder}
-            orderable={orderable}
-            onGroup={onGroup}
-            onLock={onLock}
-          />
-        )}
-      </aside>
-    </OpenPanel.Provider>
+          ) : (
+            <BrickPlaces state={state} set={set} onPortal={onPortal} />
+          )}
+          {!pencil && (
+            <Arrange
+              state={state}
+              locked={locked}
+              onMoveToPage={onMoveToPage}
+              onDelete={onDelete}
+              onOrder={onOrder}
+              orderable={orderable}
+              onGroup={onGroup}
+              onLock={onLock}
+            />
+          )}
+        </Host>
+      </OpenPanel.Provider>
+    </Layout.Provider>
   );
 }
 
@@ -583,6 +684,20 @@ export function Place({
   tip?: string;
   children?: ReactNode;
 }): ReactElement {
+  // In the panel a named place is a row, its name the caption in place of its icon; another, a
+  // stack of its rows
+  if (useContext(Layout) === 'panel') {
+    return label === undefined ? (
+      <div title={tip} className={`shell-insp-place shell-insp-place-${place}`}>
+        {children}
+      </div>
+    ) : (
+      <Row label={label} caption={label} tip={tip}>
+        {children}
+      </Row>
+    );
+  }
+
   return (
     <div
       role={label === undefined ? undefined : 'group'}
@@ -602,7 +717,24 @@ export function Place({
 
 // Controls open on the line under one name, the name a group's ("Fill", "Border") as a section's
 // was, so a test or a reader of the page finds them by it
-function Inline({ label, children }: { label: string; children: ReactNode }): ReactElement {
+function Inline({
+  label,
+  block = false,
+  children,
+}: {
+  label: string;
+  /** In the panel, its caption above controls as wide as the panel (a palette). */
+  block?: boolean;
+  children: ReactNode;
+}): ReactElement {
+  if (useContext(Layout) === 'panel') {
+    return (
+      <Row label={label} caption={label} block={block}>
+        {children}
+      </Row>
+    );
+  }
+
   return (
     <div role="group" aria-label={label} className="inspector-inline">
       {children}
@@ -638,12 +770,24 @@ function Palette({
   const beyond = value !== 'mixed' && value >= ON_LINE ? entries[value] : undefined;
   const group = fill ? 'Fill colors' : 'Colours';
   const kind = fill ? 'swatches' : 'dots';
+  const all = fill ? 'All fills' : 'All colours';
+
+  // In the panel every colour shows, under the drop-down's name so it is found by it as well
+  if (useContext(Layout) === 'panel') {
+    return (
+      <Inline label={named(title, value)} block>
+        <div role="group" aria-label={all} className="shell-insp-palette">
+          <ButtonGroup label={group} kind={kind} buttons={buttons} />
+        </div>
+      </Inline>
+    );
+  }
 
   return (
     <Inline label={named(title, value)}>
       <ButtonGroup label={group} kind={kind} buttons={buttons.slice(0, ON_LINE)} />
       <Section
-        title={fill ? 'All fills' : 'All colours'}
+        title={all}
         face={
           beyond === undefined ? null : (
             <span
@@ -966,6 +1110,7 @@ function TextColour({
   return (
     <Section
       title="Text colour"
+      menu
       label={value === 'mixed' ? 'Text colour (mixed)' : `Text colour: ${shown?.name ?? 'Ink'}`}
       face={<TextColourIcon color={shown?.color ?? '#FFFFFF'} />}
     >
@@ -1242,6 +1387,7 @@ function Arrange({
   onLock: () => void;
 }): ReactElement {
   const slot = useContext(PinnedSlot);
+  const panel = useContext(Layout) === 'panel';
   const grouping = 'grouping' in state ? state.grouping : undefined;
   const summary = 'groupSummary' in state ? state.groupSummary : undefined;
   // The Order menu's entries while it is open, which would change something
@@ -1319,6 +1465,18 @@ function Arrange({
       )}
     </div>
   );
+
+  // In the panel, the last block, under its caption; on the line, in the ribbon's pinned slot
+  if (panel) {
+    return (
+      <div className="shell-insp-block shell-insp-arrange">
+        <span className="shell-insp-label" aria-hidden="true">
+          Arrange
+        </span>
+        {content}
+      </div>
+    );
+  }
 
   return slot ? createPortal(content, slot) : content;
 }
@@ -1537,6 +1695,7 @@ function LayoutPlaces({ layout, set }: { layout: Common<number>; set: Setter }):
       <Place place="own">
         <Section
           title="Layout"
+          menu
           label={layout === 'mixed' ? 'Layout (mixed)' : `Layout: ${current?.name ?? 'Free'}`}
           face={
             <span className="inspector-face-mode">

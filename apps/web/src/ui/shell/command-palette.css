@@ -1,0 +1,134 @@
+/* Ctrl+K (docs/specs/whiteboard-shell.md, item 8; the design canvas's palette): a 600 px dialog
+   110 px from the window's top over an 18 % dark veil, its field a 15 px row, its results in
+   groups, the current one tinted. Loaded with the palette, so the first script's styles do not
+   grow. */
+
+.palette-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgb(29 33 40 / 18%);
+}
+
+.palette {
+  position: fixed;
+  top: 110px;
+  left: 50%;
+  z-index: 61;
+  display: flex;
+  flex-direction: column;
+  width: min(600px, calc(100vw - 32px));
+  max-height: calc(100vh - 160px);
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--color-surface);
+  box-shadow: 0 18px 50px rgb(29 33 40 / 28%);
+  color: var(--color-text);
+  font-size: 13px;
+  transform: translateX(-50%);
+}
+
+.palette-field {
+  display: flex;
+  flex: none;
+  gap: 10px;
+  align-items: center;
+  padding: 14px 16px;
+  border-bottom: 1px solid #eceef1;
+  color: var(--color-muted);
+}
+
+.palette-field input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 15px;
+}
+
+.palette-field input::placeholder {
+  color: #8a909b;
+}
+
+.palette-esc {
+  padding: 1px 5px;
+  border: 1px solid #e3e5e8;
+  border-radius: 4px;
+  color: #8a909b;
+  font-family: inherit;
+  font-size: 11px;
+}
+
+.palette-results {
+  overflow-y: auto;
+  padding-bottom: 6px;
+}
+
+.palette-head {
+  padding: 10px 16px 4px;
+  color: #6b7280;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.palette-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 16px;
+  cursor: pointer;
+}
+
+.palette-row-current {
+  background: #eef3fe;
+}
+
+.palette-row[aria-disabled='true'] {
+  color: #b6bbc4;
+  cursor: default;
+}
+
+.palette-icon {
+  display: flex;
+  flex: none;
+  color: var(--color-muted);
+}
+
+.palette-icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.palette-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.palette-hint {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  color: #8a909b;
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.palette-mark {
+  background: none;
+  color: inherit;
+  font-weight: 600;
+}
+
+.palette-none {
+  margin: 0;
+  padding: 12px 16px 6px;
+  color: #8a909b;
+}
