@@ -101,7 +101,8 @@ import { SelectionOverlay, type ProblemMarks } from './selection-overlay.js';
 import { History } from './history.js';
 import { HtmlTexts, type TextsMode } from './html-texts.js';
 import { TextEditor } from './text-editor.js';
-import { readable, type Measure } from './text-layout.js';
+import { blockMeasure, readable, type Measure } from './text-layout.js';
+import type { BlockTextMeasure } from '../diagrams/database-layout.js';
 import { unturned } from './rotation.js';
 import { ENTER_FADE_MS, InsideTable, spaceOf } from './insides.js';
 import { BoardPortals } from './board-portals.js';
@@ -314,6 +315,44 @@ export class BoardRenderer {
   setMarks(marks: ProblemMarks | undefined): void {
     this.overlay.setMarks(marks);
     this.requestFrame();
+  }
+
+  /**
+   * setHoveredRow
+   *
+   * Args:    table: the key of the Database table (or enum) whose row is hovered, undefined for
+   *          none; id: the row's column id (an enum's value: its place + 1)
+   * Purpose: the row drawn on the hover band from the next frame (board-blocks.ts)
+   */
+  setHoveredRow(table: string | undefined, id = 0): void {
+    if (this.blocks.setHoveredRow(table, id)) {
+      this.requestFrame();
+    }
+  }
+
+  /**
+   * setSelectedColumns
+   *
+   * Args:    table: the key of the Database table whose columns are selected, undefined for
+   *          none; ids: the columns' ids (none: the table itself is selected, no band)
+   * Purpose: the columns drawn on the selection's accent band from the next frame
+   *          (docs/specs/database-editor.md, item 8)
+   */
+  setSelectedColumns(table: string | undefined, ids: readonly number[] = []): void {
+    if (this.blocks.setSelectedColumns(table, ids)) {
+      this.requestFrame();
+    }
+  }
+
+  /**
+   * blockMeasure
+   *
+   * Returns: the widths of a Database block's texts, once the font is loaded: what tableSize and
+   *          enumSize (diagrams/database-layout.ts) measure a block with, as it is drawn
+   */
+  get blockMeasure(): BlockTextMeasure | undefined {
+    const measure = this.brickFont?.measure;
+    return measure === undefined ? undefined : blockMeasure(measure);
   }
 
   /** Told when Enter ends a Database table's row being written: the engine adds the next. */
@@ -1154,7 +1193,6 @@ export class BoardRenderer {
       squares,
       this.live,
       this.editor.arrows,
-      this.selection.hovered,
       this.view.scale,
       this.brickFont?.measure,
     );

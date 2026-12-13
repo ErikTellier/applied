@@ -12,8 +12,10 @@
 // width do not change, so a brick dragged costs a copy of its glyphs a frame, not a layout
 // (docs/specs/live-layer.md). A frame's title is written in the frames' depth band (depth.ts),
 // above its frame (docs/specs/frames.md). A Database page's rows (docs/specs/database-tables.md,
-// item 11) are kept apart in each layer, hidden under BARS_BELOW, where the blocks draw them as
-// bars.
+// item 11; docs/specs/database-editor.md) are kept apart in each layer, hidden under BARS_BELOW,
+// where the blocks draw them as bars: a table's or an enum's texts are one brick's, its header's
+// name kept with the other texts, its rows' put in the rows' layer. A table's text is its
+// definition, never a frame's title, whatever its shape.
 import { FRAME_TITLE_GAP, SHAPE_FRAME, SHAPE_ICON } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { Container, type Geometry, type Mesh, type Shader } from 'pixi.js';
@@ -42,13 +44,8 @@ import type { Rect } from './rect.js';
 import { cellInView, textCells } from './text-cells.js';
 import type { LiveLayer } from './live-layer.js';
 import { GLYPH_FLOATS, GLYPH_RANK, GLYPH_U0, titleTurn, writeGlyphs } from './text-glyphs.js';
-import { layoutText, readable } from './text-layout.js';
-import { BARS_BELOW, BLOCK_COLUMN, BLOCK_ENUM_VALUE } from './table-blocks.js';
-
-// Whether a brick's role is a Database row, whose text gives way to a bar when zoomed out
-function isRow(role: number): boolean {
-  return role === BLOCK_COLUMN || role === BLOCK_ENUM_VALUE;
-}
+import { blockPart, layoutText, readable } from './text-layout.js';
+import { BARS_BELOW, isCardRole } from './table-blocks.js';
 
 // The time a frame may spend building texts, as it may uploading chunks
 const BUILD_BUDGET_MS = 4;
@@ -457,18 +454,46 @@ export class BoardTexts {
       // A frame's title in the frames' band, just in front of its frame (depth.ts)
       const shape = shapeAt(bytes, i);
       const rank = depthRank(chunk.order[i] ?? 0, shape === SHAPE_FRAME);
+      const color = colorAt(bytes, i);
+      const angle = floats[at + ANGLE_FLOAT] ?? 0;
+      let written: number;
 
-      const written = writeGlyphs(
-        isRow(chunk.roles?.[i] ?? 0) ? rowsOut : out,
-        layout,
-        x + width / 2,
-        y + height / 2,
-        rank,
-        font,
-        colorAt(bytes, i),
-        floats[at + ANGLE_FLOAT] ?? 0,
-        shape === SHAPE_FRAME ? { x, y: y - FRAME_TITLE_GAP, textSize: size, width } : undefined,
-      );
+      if (isCardRole(chunk.roles?.[i] ?? 0)) {
+        // A block's header with the texts, its rows apart, hidden when zoomed out
+        written =
+          writeGlyphs(
+            out,
+            blockPart(layout, true),
+            x + width / 2,
+            y + height / 2,
+            rank,
+            font,
+            color,
+            angle,
+          ) +
+          writeGlyphs(
+            rowsOut,
+            blockPart(layout, false),
+            x + width / 2,
+            y + height / 2,
+            rank,
+            font,
+            color,
+            angle,
+          );
+      } else {
+        written = writeGlyphs(
+          out,
+          layout,
+          x + width / 2,
+          y + height / 2,
+          rank,
+          font,
+          color,
+          angle,
+          shape === SHAPE_FRAME ? { x, y: y - FRAME_TITLE_GAP, textSize: size, width } : undefined,
+        );
+      }
 
       if (written > 0) {
         count += 1;
@@ -529,13 +554,15 @@ export class BoardTexts {
         !fields ||
         fields.text === '' ||
         fields.shape === SHAPE_ICON ||
-        brick.key === layer.edited ||
-        (this.liveBars && isRow(fields.role))
+        brick.key === layer.edited
       ) {
         continue;
       }
 
-      const key = `${String(fields.role)}|${String(fields.color)}|${String(fields.textSize)}|${String(fields.align)}|${String(fields.shape)}|${String(fields.width)}|${String(fields.height)}|${fields.rich === true ? 'r' : ''}|${fields.text}`;
+      // A block is drawn as a card, its text being its definition: its header alone when zoomed
+      // out, the rows' texts giving way to bars
+      const card = isCardRole(fields.role);
+      const key = `${card && this.liveBars ? 'h' : ''}${String(fields.role)}|${String(fields.color)}|${String(fields.textSize)}|${String(fields.align)}|${String(fields.shape)}|${String(fields.width)}|${String(fields.height)}|${fields.rich === true ? 'r' : ''}|${fields.text}`;
       let glyphs = this.liveGlyphs.get(key) ?? kept.get(key);
 
       if (!glyphs) {
@@ -552,7 +579,15 @@ export class BoardTexts {
           fields.role,
         );
         // In the brick's colour: a row's own tones (a block's white or grey) stay as they are
-        writeGlyphs(out, layout, 0, 0, 0, font, fields.color);
+        writeGlyphs(
+          out,
+          card && this.liveBars ? blockPart(layout, true) : layout,
+          0,
+          0,
+          0,
+          font,
+          fields.color,
+        );
         glyphs = { size: fields.textSize, glyphs: Float32Array.from(out) };
       }
 
@@ -576,8 +611,8 @@ export class BoardTexts {
           ...glyphs.glyphs.subarray(at + GLYPH_U0 + 1, at + GLYPH_RANK),
           depthRank(brick.rank, fields.shape === SHAPE_FRAME),
           // Turned about the brick's centre (docs/specs/rotation.md); a frame's title grown
-          // about its corner (docs/specs/text-sharpness.md)
-          ...(fields.shape === SHAPE_FRAME
+          // about its corner (docs/specs/text-sharpness.md); a block's texts are in its box
+          ...(fields.shape === SHAPE_FRAME && !card
             ? [
                 centreX - fields.width / 2,
                 centreY - fields.height / 2 - FRAME_TITLE_GAP,

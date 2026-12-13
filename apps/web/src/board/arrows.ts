@@ -37,6 +37,7 @@ import {
 } from '@applied/contracts/arrow';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { ROLE_RELATION } from '../diagrams/database.js';
+import { readRelation } from '../diagrams/database-model.js';
 import {
   HEAD_BACK,
   HEAD_REACH,
@@ -422,6 +423,8 @@ export class ArrowStore {
   edits = 0;
   /** Grows with every change of a label: its text, size, place or selection. */
   labelEdits = 0;
+  // Grows with every change of an arrow's text (a relation's definition, read by the blocks)
+  private textEdits = 0;
 
   // The slots used so far, those free again, and the arrows held (deleted ones included)
   private slots = 0;
@@ -617,12 +620,12 @@ export class ArrowStore {
    * startsHash
    *
    * Args:    role: an arrow's role on a diagram page (a Database page's relation)
-   * Returns: a number that changes when the starts of the arrows of that role change: read every
-   *          frame by the blocks (board-blocks.ts) without making a key, relationStarts() being
-   *          called only when it changed
+   * Returns: a number that changes when the starts or the texts of the arrows of that role
+   *          change: read every frame by the blocks (board-blocks.ts) without making a key,
+   *          relationColumns() being called only when it changed
    */
   startsHash(role: number): number {
-    let hash = 0;
+    let hash = this.textEdits;
 
     for (let slot = 0; slot < this.slots; slot += 1) {
       if (this.states[slot] !== HELD || this.roles[slot] !== role) {
@@ -638,13 +641,15 @@ export class ArrowStore {
   }
 
   /**
-   * relationStarts
+   * relationColumns
    *
-   * Args:    role: an arrow's role; out: the set filled
-   * Purpose: the keys of the bricks the arrows of that role start from (a Database page's foreign
-   *          keys, docs/specs/database-tables.md, item 4), `out` cleared first
+   * Args:    role: an arrow's role; out: the map filled
+   * Purpose: the columns the arrows of that role start from, their ids by their start brick's key
+   *          (a Database page's foreign keys: a relation's `from` in its start's table,
+   *          docs/specs/database-editor.md), `out` cleared first; a relation with no column chosen
+   *          at its start gives none
    */
-  relationStarts(role: number, out: Set<string>): void {
+  relationColumns(role: number, out: Map<string, Set<number>>): void {
     out.clear();
 
     for (let slot = 0; slot < this.slots; slot += 1) {
@@ -654,9 +659,16 @@ export class ArrowStore {
 
       const brick = this.bricks[slot * 2] ?? NaN;
       const key = Number.isNaN(brick) ? this.refBricks.get(slot * 2) : keyOf(brick);
+      const from = readRelation(this.texts.get(slot) ?? '').from;
 
-      if (key !== undefined) {
-        out.add(key);
+      if (key !== undefined && from > 0) {
+        const ids = out.get(key);
+
+        if (ids) {
+          ids.add(from);
+        } else {
+          out.set(key, new Set([from]));
+        }
       }
     }
   }
@@ -1839,6 +1851,10 @@ export class ArrowStore {
 
   // A slot's text: kept apart only when there is one
   private setText(slot: number, text: string): void {
+    if (text !== (this.texts.get(slot) ?? '')) {
+      this.textEdits += 1;
+    }
+
     if (text === '') {
       this.texts.delete(slot);
     } else {
