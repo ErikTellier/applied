@@ -863,22 +863,6 @@ export const ArrangeTablesIcon = (): ReactElement => (
   </Icon>
 );
 
-/** Fit to its columns: a table's width drawn in to its widest row. */
-export const FitColumnsIcon = (): ReactElement => (
-  <Icon>
-    <rect x="5" y="4" width="10" height="12" rx="1" />
-    <path d="M5 8h10M1.5 10h2.5M18.5 10h-2.5M2.5 8.5L4 10l-1.5 1.5M17.5 8.5L16 10l1.5 1.5" />
-  </Icon>
-);
-
-/** Keys first: the key's row moved to the table's top. */
-export const KeysFirstIcon = (): ReactElement => (
-  <Icon>
-    <circle cx="5" cy="5.5" r="2.5" />
-    <path d="M7.5 5.5H13M10 15h7.5M10 11h7.5M15 3v6M12.5 6.5L15 9l2.5-2.5" />
-  </Icon>
-);
-
 /**
  * dialectIcon
  *

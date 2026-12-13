@@ -23,8 +23,6 @@ import { HeadIcon } from './head-picker.js';
 import { IconGlyph } from './icon-library.js';
 import {
   AddRowIcon,
-  FitColumnsIcon,
-  KeysFirstIcon,
   DeleteIcon,
   IncrementIcon,
   KeyIcon,
@@ -150,9 +148,7 @@ export function DatabaseTabPanel({
               label="Columns"
               kind="segments"
               buttons={[
-                { label: 'Add column (C)', icon: <AddRowIcon />, press: run('addRow') },
-                { label: 'Keys first', icon: <KeysFirstIcon />, press: run('keysFirst') },
-                { label: 'Fit to its columns', icon: <FitColumnsIcon />, press: run('fit') },
+                { label: 'Add column (Enter)', icon: <AddRowIcon />, press: run('addRow') },
               ]}
             />
           </Place>

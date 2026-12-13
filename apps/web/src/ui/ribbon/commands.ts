@@ -78,7 +78,6 @@ import {
   TableGroupIcon,
   ArrangeTablesIcon,
   dialectIcon,
-  FitColumnsIcon,
 } from '../icons.js';
 
 /**
@@ -164,7 +163,6 @@ export type RibbonAction =
   // A Database page's (docs/specs/diagram-pages.md, item 17)
   | 'db:group'
   | 'db:arrange'
-  | 'db:fit'
   | `dialect:${string}`
   | 'installUpdate'
   // A note's (docs/specs/notes.md): run by its editor
@@ -425,9 +423,6 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
   action('Home', 'Media', 'image', 'Image from a file', ImageIcon),
   // A Database page's arrangements of every table (docs/specs/diagram-pages.md, item 17)
   action('Home', 'Arrange', 'db:arrange', 'Arrange every table (Shift+A)', ArrangeTablesIcon, {
-    pages: DATABASE,
-  }),
-  action('Home', 'Arrange', 'db:fit', 'Fit every table to its columns', FitColumnsIcon, {
     pages: DATABASE,
   }),
   // The page's dialect: the types its columns are offered and checked against, its badge
