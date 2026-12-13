@@ -322,3 +322,19 @@ Answered by the user on 2026-12-13:
 - Look at the gallery's Data model in the app (composite and self relations, colours, the four
   heads) beside the design canvas of this spec.
 - `pnpm bench -- -g database`; `pnpm bench:baseline` if accepted.
+
+## As built
+
+- **Pairs in the side panel** move up with a ↑ button on each pair after the first, not by a drag
+  handle: a pair's order is rare to change, and a button needs no drag code in the panel.
+- **The self loop's depth** comes from the number of rows its ends span (`SELF_LOOP` 40 plus
+  `SELF_LOOP_STEP` 12 a row past the first), with no order stored: two self relations of one table
+  nest because they span different rows, and the route needs no state shared between arrows. Its
+  two ends are always on the table's east side.
+- **"New column"** in a pair's start picker is two undo steps: the column added, then the pair.
+- **The pills' shader code** is left in `board-arrows.ts`, unused; it goes with the next cleanup
+  of that file.
+- **Swap and join table** for a relation are still not offered: the engine has neither yet.
+- **The gallery's Data model** gains `shipment_lines`, related to `order_lines` by its two-column
+  key (blue), and `categories.parent_id`, a self relation on a nullable column.
+- **`read_whiteboard`** gives a relation's colour by name; a new relation's is `ink`, drawn grey.

@@ -292,10 +292,20 @@ pub fn problems(bricks: &[(i64, BrickFields)], arrows: &[(i64, ArrowFields)]) ->
     let dotted = |table: &Table, column: &ColumnDef| format!("{}.{}", table.def.name, column.name);
 
     for relation in relations_of(arrows) {
-        let start = column_at(relation.from, relation.def.from);
-        let end = column_at(relation.to, relation.def.to);
+        let pairs = relation.def.pairs();
+        // The pairs whose two columns are found, the rest each a problem (per pair:
+        // docs/specs/database-relations-plus.md, item 15)
+        let mut joined: Vec<(&Table, &ColumnDef, &Table, &ColumnDef)> = Vec::new();
 
-        let (Some((from_table, from)), Some((to_table, to))) = (start, end) else {
+        for (from_id, to_id) in &pairs {
+            let start = column_at(relation.from, *from_id);
+            let end = column_at(relation.to, *to_id);
+
+            if let (Some((from_table, from)), Some((to_table, to))) = (start, end) {
+                joined.push((from_table, from, to_table, to));
+                continue;
+            }
+
             let message = match start {
                 Some((table, column)) => format!("{} refers to no column", dotted(table, column)),
                 None => "A relation must join two columns".into(),
@@ -311,10 +321,13 @@ pub fn problems(bricks: &[(i64, BrickFields)], arrows: &[(i64, ArrowFields)]) ->
                     vec![relation.id],
                 )
             });
+        }
+
+        let Some(&(from_table, _, to_table, _)) = joined.first() else {
             continue;
         };
-        let on_both = |severity, message: String| Problem {
-            columns: vec![(from_table.id, from.id), (to_table.id, to.id)],
+        let on_both = |severity, message: String, columns: Vec<(i64, u32)>| Problem {
+            columns,
             ..problem(
                 severity,
                 message,
@@ -322,33 +335,130 @@ pub fn problems(bricks: &[(i64, BrickFields)], arrows: &[(i64, ArrowFields)]) ->
                 vec![relation.id],
             )
         };
+        let pair_columns =
+            |from: &ColumnDef, to: &ColumnDef| vec![(from_table.id, from.id), (to_table.id, to.id)];
 
-        if from_table.id == to_table.id && from.id == to.id {
-            problems.push(on_both(
-                Severity::Error,
-                format!("{} refers to itself", dotted(from_table, from)),
-            ));
-            continue;
+        // A column twice at one end
+        for (index, (_, from, _, to)) in joined.iter().enumerate() {
+            let earlier = &joined[..index];
+
+            if earlier.iter().any(|(_, other, _, _)| other.id == from.id) {
+                problems.push(on_both(
+                    Severity::Error,
+                    format!("{} is twice in the relation", dotted(from_table, from)),
+                    vec![(from_table.id, from.id)],
+                ));
+            }
+
+            if earlier.iter().any(|(_, _, _, other)| other.id == to.id) {
+                problems.push(on_both(
+                    Severity::Error,
+                    format!("{} is twice in the relation", dotted(to_table, to)),
+                    vec![(to_table.id, to.id)],
+                ));
+            }
         }
 
-        if !from.kind.is_empty() && !to.kind.is_empty() && !same_type(&from.kind, &to.kind) {
-            problems.push(on_both(
-                Severity::Error,
+        let mut typed = true;
+
+        for (_, from, _, to) in &joined {
+            if from_table.id == to_table.id && from.id == to.id {
+                problems.push(on_both(
+                    Severity::Error,
+                    format!("{} refers to itself", dotted(from_table, from)),
+                    pair_columns(from, to),
+                ));
+                typed = false;
+            } else if !from.kind.is_empty()
+                && !to.kind.is_empty()
+                && !same_type(&from.kind, &to.kind)
+            {
+                problems.push(on_both(
+                    Severity::Error,
+                    format!(
+                        "{} and {} do not have the same type",
+                        dotted(from_table, from),
+                        dotted(to_table, to)
+                    ),
+                    pair_columns(from, to),
+                ));
+                typed = false;
+            }
+        }
+
+        // The end's columns: its table's primary key (all of it), or one unique column
+        let keys: Vec<&ColumnDef> = to_table
+            .def
+            .columns
+            .iter()
+            .filter(|column| column.pk)
+            .collect();
+        let ends: Vec<&ColumnDef> = joined.iter().map(|(_, _, _, to)| *to).collect();
+        let whole_key = !keys.is_empty()
+            && keys.len() == ends.len()
+            && keys
+                .iter()
+                .all(|key| ends.iter().any(|end| end.id == key.id));
+        let unique_one = ends.len() == 1 && ends.iter().all(|end| end.unique);
+        let names = |columns: &[&ColumnDef]| {
+            columns
+                .iter()
+                .map(|column| column.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let end_columns: Vec<(i64, u32)> = ends.iter().map(|end| (to_table.id, end.id)).collect();
+
+        if typed && !whole_key && !unique_one {
+            let message = if ends.iter().all(|end| end.pk) {
+                let owner = &to_table.def.name;
+                let apostrophe = if owner.ends_with('s') { "'" } else { "'s" };
                 format!(
-                    "{} and {} do not have the same type",
-                    dotted(from_table, from),
-                    dotted(to_table, to)
-                ),
-            ));
-        } else if !to.pk && !to.unique {
-            problems.push(on_both(
-                Severity::Warning,
+                    "({}) is part of {owner}{apostrophe} primary key ({})",
+                    names(&ends),
+                    names(&keys)
+                )
+            } else if let [(_, from, _, to)] = joined.as_slice() {
                 format!(
                     "{} refers to {}, which is not a key",
                     dotted(from_table, from),
                     dotted(to_table, to)
-                ),
-            ));
+                )
+            } else {
+                format!(
+                    "{}({}) refers to {}({}), which is not its primary key",
+                    from_table.def.name,
+                    names(
+                        &joined
+                            .iter()
+                            .map(|(_, from, _, _)| *from)
+                            .collect::<Vec<_>>()
+                    ),
+                    to_table.def.name,
+                    names(&ends)
+                )
+            };
+            problems.push(on_both(Severity::Warning, message, end_columns.clone()));
+        }
+
+        // Set null on a foreign key that cannot be null
+        let not_null: Vec<&ColumnDef> = joined
+            .iter()
+            .map(|(_, from, _, _)| *from)
+            .filter(|from| from.not_null || from.pk)
+            .collect();
+
+        for (name, action) in [
+            ("On delete", &relation.def.on_delete),
+            ("On update", &relation.def.on_update),
+        ] {
+            if let (Some("set null"), Some(column)) = (action.as_deref(), not_null.first()) {
+                problems.push(on_both(
+                    Severity::Error,
+                    format!("{name} set null, but {} is not null", column.name),
+                    vec![(from_table.id, column.id)],
+                ));
+            }
         }
 
         if relation.from_many && relation.to_many {
@@ -358,6 +468,10 @@ pub fn problems(bricks: &[(i64, BrickFields)], arrows: &[(i64, ArrowFields)]) ->
                     "{} and {} are many to many: a join table is usual",
                     from_table.def.name, to_table.def.name
                 ),
+                joined
+                    .iter()
+                    .flat_map(|(_, from, _, to)| [(from_table.id, from.id), (to_table.id, to.id)])
+                    .collect(),
             ));
         }
     }
@@ -618,6 +732,72 @@ mod tests {
         let marked = problems(&bricks, &[relation(100, (2, 2), Some((1, 1)))]);
         assert_eq!(marked[0].arrows, [100]);
         assert_eq!(marked[0].columns, [(2, 2), (1, 1)]);
+    }
+
+    // A relation with its pairs after the first, and its actions
+    fn composite(
+        id: i64,
+        from: (i64, u32),
+        to: (i64, u32),
+        more: &[(u32, u32)],
+        on_delete: Option<&str>,
+    ) -> (i64, ArrowFields) {
+        let mut arrow = relation(id, from, Some(to));
+        let mut def = super::super::model::read_relation(&arrow.1.text);
+        def.more = more.to_vec();
+        def.on_delete = on_delete.map(str::to_owned);
+        arrow.1.text = write_relation(&def);
+        arrow
+    }
+
+    #[test]
+    fn composite_relations_are_checked_pair_by_pair() {
+        let bricks = [
+            table(
+                1,
+                "order_items",
+                &["order_id int pk", "line_no int pk", "qty int"],
+            ),
+            table(
+                2,
+                "shipments",
+                &[
+                    "id int pk",
+                    "order_id int nn",
+                    "line_no int nn",
+                    "line_no2 text",
+                ],
+            ),
+        ];
+
+        // The whole key, in order: no problem
+        assert!(messages(&bricks, &[composite(100, (2, 2), (1, 1), &[(3, 2)], None)]).is_empty());
+        // Part of the key, a type differing, a column twice, set null on not null
+        assert_eq!(
+            messages(&bricks, &[composite(100, (2, 2), (1, 1), &[], None)]),
+            ["(order_id) is part of order_items' primary key (order_id, line_no)"]
+        );
+        assert_eq!(
+            messages(&bricks, &[composite(100, (2, 2), (1, 1), &[(4, 2)], None)]),
+            ["shipments.line_no2 and order_items.line_no do not have the same type"]
+        );
+        assert_eq!(
+            messages(
+                &bricks,
+                &[composite(100, (2, 2), (1, 1), &[(2, 2)], Some("set null"))]
+            ),
+            [
+                "shipments.order_id is twice in the relation",
+                "On delete set null, but order_id is not null",
+            ]
+        );
+        assert_eq!(
+            messages(&bricks, &[composite(100, (2, 2), (1, 1), &[(3, 9)], None)]),
+            [
+                "shipments.line_no refers to no column",
+                "(order_id) is part of order_items' primary key (order_id, line_no)",
+            ]
+        );
     }
 
     #[test]

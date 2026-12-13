@@ -16,7 +16,8 @@
 use std::collections::{HashMap, HashSet};
 
 use applied_contracts::arrow::{
-    ArrowFields, HEAD_ONE, HEAD_ONE_OR_MANY, HEAD_ZERO_OR_MANY, HEAD_ZERO_OR_ONE, SIDE_E, SIDE_W,
+    ArrowFields, HEAD_MANY, HEAD_ONE, HEAD_ONE_OR_MANY, HEAD_ZERO_OR_MANY, HEAD_ZERO_OR_ONE,
+    SIDE_E, SIDE_W,
 };
 use applied_contracts::brick::{
     ALIGN_LEFT, ORDER_STEP, SHAPE_FRAME, SHAPE_RECTANGLE, is_icon_name,
@@ -29,12 +30,12 @@ use super::board::{COLOR_NAMES, Placer, Plan, Target, box_of, color_named, run_p
 use super::{Page, Region, ToolError, ToolResult, page_of, refuse, required_integer, text_arg};
 use crate::changes::read_brick;
 use crate::diagram_rules::database::{
-    ROLE_ENUM, ROLE_GROUP, ROLE_RELATION, ROLE_TABLE, enums_of, relations_of, tables_of,
+    ROLE_ENUM, ROLE_GROUP, ROLE_RELATION, ROLE_TABLE, enums_of, is_many, relations_of, tables_of,
 };
 use crate::diagram_rules::layout::{enum_size, row_middle, table_size};
 use crate::diagram_rules::model::{
-    ACTIONS, ColumnDef, EnumDef, EnumValue, RelationDef, TableDef, new_table_def, write_enum,
-    write_relation, write_table,
+    ACTIONS, ColumnDef, EnumDef, EnumValue, RelationDef, TableDef, end_minimum, new_table_def,
+    write_enum, write_relation, write_table,
 };
 use crate::diagram_rules::{Problem, page_contents, problems_of_page};
 
@@ -198,6 +199,10 @@ struct Link {
     // A saved arrow's fields, to write its ends again when its tables change
     saved: Option<ArrowFields>,
     removed: bool,
+    // Its colour (docs/specs/database-relations-plus.md, item 12), and whether the call changed
+    // its definition, heads or colour (update_relation)
+    color: u8,
+    dirty: bool,
 }
 
 // A page's tables and enums, its relations between them, and its groups' bricks
@@ -255,8 +260,10 @@ fn objects_of(connection: &Connection, page: &Page) -> Result<Saved, ToolError> 
                 start_head: saved.as_ref().map_or(HEAD_ONE_OR_MANY, |f| f.start_head),
                 end_head: saved.as_ref().map_or(HEAD_ONE, |f| f.end_head),
                 key: None,
+                color: saved.as_ref().map_or(0, |f| f.color),
                 saved,
                 removed: false,
+                dirty: false,
             });
         }
     }
@@ -282,7 +289,9 @@ struct NewGroup {
 ///          each operation one of `add_table` (name, columns: objects, color?, icon?, note?, x?,
 ///          y?), `add_column` (table, name, type?, the modifiers, after?), `update_column` (table,
 ///          column, the fields changed), `rename` (table, column?, to), `remove` (table, column?),
-///          `relate` (from, to: "table.column", cardinality?, on_delete?, on_update?, name?),
+///          `relate` (from, to: "table.column" or {table, columns?}, cardinality?, from_min?,
+///          on_delete?, on_update?, name?, color?), `update_relation` (relation: its id, and any of
+///          relate's fields),
 ///          `add_enum` (name, values, color?, x?, y?), `group` (name, tables, color?)
 /// Returns: the ids made by name, the columns' ids by "table.column", the counts, and the page's
 ///          problems once it is saved; the step recorded in the journal
@@ -530,8 +539,10 @@ fn apply(
                     objects[at_object].changed = true;
 
                     for link in links.iter_mut().filter(|link| {
-                        (link.from == at_object && link.def.from == id)
-                            || (link.to == at_object && link.def.to == id)
+                        link.def.pairs().iter().any(|(from, to)| {
+                            (link.from == at_object && *from == id)
+                                || (link.to == at_object && *to == id)
+                        })
                     }) {
                         link.removed = true;
                     }
@@ -539,71 +550,110 @@ fn apply(
             }
         }
         "relate" => {
-            let (from_table, from_column) = dotted(operation, "from")?;
-            let (to_table, to_column) = dotted(operation, "to")?;
-            let end = |table: &str, column: &str| -> Result<(usize, u32), ToolError> {
-                let at_table = find_table(objects, table)
-                    .ok_or_else(|| ToolError(format!("There is no table named {table}.")))?;
-                let def = objects[at_table].table().expect("find_table gives a table");
-                let (_, found) = def
-                    .column_named(column)
-                    .ok_or_else(|| ToolError(format!("{} has no column {column}.", def.name)))?;
-
-                Ok((at_table, found.id))
+            let Some((from_table, Some(from_columns))) = end_arg(operation, "from")? else {
+                return refuse(
+                    "from: \"table.column\", or {\"table\", \"columns\"} naming the foreign key's columns",
+                );
             };
-            let (from, from_id) = end(&from_table, &from_column)?;
-            let (to, to_id) = end(&to_table, &to_column)?;
-
-            if from == to && from_id == to_id {
-                return refuse("A relation joins two columns: from and to are the same.");
-            }
-
+            let Some((to_table, to_columns)) = end_arg(operation, "to")? else {
+                return refuse("to: \"table.column\", or {\"table\", \"columns\"?}");
+            };
+            let (from, from_ids) = resolve_end(objects, &from_table, Some(&from_columns))?;
+            let (to, to_ids) = resolve_end(objects, &to_table, to_columns.as_deref())?;
+            let pairs = paired(&from_ids, &to_ids, from == to)?;
             let (from_many, to_many) = cardinality_arg(operation)?;
-            // The foreign key with no type yet takes its key's (item 17)
-            let key_kind = objects[to]
-                .table()
-                .and_then(|table| table.column(to_id))
-                .map(|(_, column)| column.kind.clone())
-                .unwrap_or_default();
-            let Def::Table(table) = &mut objects[from].def else {
-                unreachable!("find_table gives a table");
+            let from_min = min_arg(operation)?.unwrap_or(0);
+            let color = match text_arg(operation, "color")? {
+                Some(color) => color_named(&color)?,
+                None => 0,
             };
-            let (place, foreign) = table.column(from_id).expect("found above");
-            let nullable = !foreign.not_null;
-
-            if foreign.kind.is_empty() && !key_kind.is_empty() {
-                table.columns[place].kind = key_kind;
-                objects[from].changed = true;
-            }
-
-            // The heads say the cardinality, the foreign key's side optional when it may be null
-            let start_head = match (from_many, nullable) {
-                (true, true) => HEAD_ZERO_OR_MANY,
-                (true, false) => HEAD_ONE_OR_MANY,
-                (false, true) => HEAD_ZERO_OR_ONE,
-                (false, false) => HEAD_ONE,
+            type_foreign_key(objects, from, to, &pairs);
+            let mut def = RelationDef {
+                from: 0,
+                to: 0,
+                more: Vec::new(),
+                on_delete: action_arg(operation, "on_delete")?,
+                on_update: action_arg(operation, "on_update")?,
+                name: optional_text(operation, "name")?,
             };
-            let end_head = if to_many { HEAD_ONE_OR_MANY } else { HEAD_ONE };
+            def.set_pairs(&pairs);
+            let key = format!(
+                "{} -> {}",
+                end_name(&objects[from], pairs.iter().map(|pair| pair.0)),
+                end_name(&objects[to], pairs.iter().map(|pair| pair.1)),
+            );
+            // The heads say the cardinality; the start's minimum is the agent's, the end's follows
+            // the foreign key's not null (plan_of)
             links.push(Link {
                 id: None,
                 from,
                 to,
-                def: RelationDef {
-                    from: from_id,
-                    to: to_id,
-                    more: Vec::new(),
-                    on_delete: action_arg(operation, "on_delete")?,
-                    on_update: action_arg(operation, "on_update")?,
-                    name: optional_text(operation, "name")?,
-                },
-                start_head,
-                end_head,
-                key: Some(format!(
-                    "{from_table}.{from_column} -> {to_table}.{to_column}"
-                )),
+                def,
+                start_head: head_of(from_many, from_min),
+                end_head: head_of(to_many, 1),
+                key: Some(key),
                 saved: None,
                 removed: false,
+                color,
+                dirty: true,
             });
+        }
+        "update_relation" => {
+            let id = required_integer(operation, "relation")?;
+            let at_link = links
+                .iter()
+                .position(|link| link.id == Some(id) && !link.removed)
+                .ok_or_else(|| ToolError(format!("There is no relation {id} on this page.")))?;
+            let mut link = links[at_link].clone();
+            let current = link.def.pairs();
+            let from_spec = end_arg(operation, "from")?;
+            let to_spec = end_arg(operation, "to")?;
+
+            if from_spec.is_some() || to_spec.is_some() {
+                let (from, from_ids) = match from_spec {
+                    Some((table, Some(columns))) => resolve_end(objects, &table, Some(&columns))?,
+                    Some((_, None)) => return refuse("from: name the foreign key's columns"),
+                    None => (link.from, current.iter().map(|pair| pair.0).collect()),
+                };
+                let (to, to_ids) = match to_spec {
+                    Some((table, columns)) => resolve_end(objects, &table, columns.as_deref())?,
+                    None => (link.to, current.iter().map(|pair| pair.1).collect()),
+                };
+                let pairs = paired(&from_ids, &to_ids, from == to)?;
+                type_foreign_key(objects, from, to, &pairs);
+                link.from = from;
+                link.to = to;
+                link.def.set_pairs(&pairs);
+            }
+
+            if text_arg(operation, "cardinality")?.is_some() {
+                let (from_many, to_many) = cardinality_arg(operation)?;
+                link.start_head = head_of(from_many, min_of(link.start_head));
+                link.end_head = head_of(to_many, min_of(link.end_head));
+            }
+
+            if let Some(min) = min_arg(operation)? {
+                link.start_head = head_of(is_many(link.start_head), min);
+            }
+
+            if operation.get("on_delete").is_some() {
+                link.def.on_delete = action_arg(operation, "on_delete")?;
+            }
+
+            if operation.get("on_update").is_some() {
+                link.def.on_update = action_arg(operation, "on_update")?;
+            }
+
+            if operation.get("name").is_some() {
+                link.def.name = optional_text(operation, "name")?;
+            }
+
+            if let Some(color) = text_arg(operation, "color")? {
+                link.color = color_named(&color)?;
+            }
+
+            link.dirty = true;
+            links[at_link] = link;
         }
         "group" => {
             let name = text_arg(operation, "name")?
@@ -639,7 +689,7 @@ fn apply(
         "" => return refuse("op: missing"),
         other => {
             return refuse(format!(
-                "op: \"{other}\" is not add_table, add_column, update_column, rename, remove, relate, add_enum nor group"
+                "op: \"{other}\" is not add_table, add_column, update_column, rename, remove, relate, update_relation, add_enum nor group"
             ));
         }
     }
@@ -743,6 +793,10 @@ fn plan_of(
         }
 
         let (start, end) = ends_of(link, from, to);
+        // The end's minimum follows the foreign key's not null, as the front keeps it
+        // (docs/specs/database-relations-plus.md, item 8)
+        let end_head = head_of(is_many(link.end_head), end_minimum(from.table(), &link.def));
+        let start_head = head_of(is_many(link.start_head), min_of(link.start_head));
 
         match (link.id, &link.saved) {
             (None, _) => {
@@ -761,19 +815,27 @@ fn plan_of(
                 {
                     arrow.insert("start".into(), start);
                     arrow.insert("end".into(), end);
-                    arrow.insert("startHead".into(), json!(link.start_head));
-                    arrow.insert("endHead".into(), json!(link.end_head));
+                    arrow.insert("startHead".into(), json!(start_head));
+                    arrow.insert("endHead".into(), json!(end_head));
                     arrow.insert("text".into(), json!(write_relation(&link.def)));
                     arrow.insert("role".into(), json!(ROLE_RELATION));
+                    arrow.insert("color".into(), json!(link.color));
                 }
             }
-            (Some(id), Some(saved)) if from.changed || to.changed => {
+            (Some(id), Some(saved)) if from.changed || to.changed || link.dirty => {
                 let mut fields = crate::store::arrow_json(saved);
 
                 if let Some(record) = fields.as_object_mut() {
                     record.retain(|key, _| key == "start" || key == "end");
                     record.insert("start".into(), start);
                     record.insert("end".into(), end);
+                    record.insert("startHead".into(), json!(start_head));
+                    record.insert("endHead".into(), json!(end_head));
+
+                    if link.dirty {
+                        record.insert("text".into(), json!(write_relation(&link.def)));
+                        record.insert("color".into(), json!(link.color));
+                    }
                 }
 
                 plan.changes
@@ -788,8 +850,9 @@ fn plan_of(
 }
 
 // A relation's two ends: each on its table's side facing the other (both east for a table to
-// itself), at its column's row middle
+// itself), at its column's row middle; a composite end at the middle of its rows' span
 fn ends_of(link: &Link, from: &Object, to: &Object) -> (Value, Value) {
+    let pairs = link.def.pairs();
     let (from_side, to_side) = if link.from == link.to {
         (SIDE_E, SIDE_E)
     } else if from.bounds.0 + from.bounds.2 / 2.0 <= to.bounds.0 + to.bounds.2 / 2.0 {
@@ -797,13 +860,25 @@ fn ends_of(link: &Link, from: &Object, to: &Object) -> (Value, Value) {
     } else {
         (SIDE_W, SIDE_E)
     };
-    let end = |object: &Object, column: u32, side: u8| {
+    let end = |object: &Object, columns: Vec<u32>, side: u8| {
         let (x, y, width, height) = object.bounds;
-        let place = object
-            .table()
-            .and_then(|table| table.column(column))
-            .map_or(0, |(place, _)| place);
-        let at = row_middle(place, height);
+        let ats: Vec<f64> = columns
+            .iter()
+            .map(|column| {
+                let place = object
+                    .table()
+                    .and_then(|table| table.column(*column))
+                    .map_or(0, |(place, _)| place);
+                row_middle(place, height)
+            })
+            .collect();
+        let top = ats.iter().copied().fold(f64::INFINITY, f64::min);
+        let bottom = ats.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let at = if ats.is_empty() {
+            0.5
+        } else {
+            (top + bottom) / 2.0
+        };
 
         json!({
             "brick": object.target(),
@@ -815,8 +890,8 @@ fn ends_of(link: &Link, from: &Object, to: &Object) -> (Value, Value) {
     };
 
     (
-        end(from, link.def.from, from_side),
-        end(to, link.def.to, to_side),
+        end(from, pairs.iter().map(|pair| pair.0).collect(), from_side),
+        end(to, pairs.iter().map(|pair| pair.1).collect(), to_side),
     )
 }
 
@@ -1106,6 +1181,207 @@ fn cardinality_arg(args: &Value) -> Result<(bool, bool), ToolError> {
     }
 }
 
+// A relation end's head from what it says: many or one, and its minimum
+fn head_of(many: bool, min: u8) -> u8 {
+    match (many, min > 0) {
+        (true, true) => HEAD_ONE_OR_MANY,
+        (true, false) => HEAD_ZERO_OR_MANY,
+        (false, true) => HEAD_ONE,
+        (false, false) => HEAD_ZERO_OR_ONE,
+    }
+}
+
+// An end's minimum from its stored head: HEAD_MANY reads as 0..N, HEAD_NONE (or any other) as 1
+fn min_of(head: u8) -> u8 {
+    match head {
+        HEAD_ZERO_OR_ONE | HEAD_ZERO_OR_MANY | HEAD_MANY => 0,
+        _ => 1,
+    }
+}
+
+// An end's notation, as read_whiteboard gives it: 0..1, 1, 0..N or 1..N
+fn notation_of(head: u8) -> &'static str {
+    match (is_many(head), min_of(head)) {
+        (true, 0) => "0..N",
+        (true, _) => "1..N",
+        (false, 0) => "0..1",
+        (false, _) => "1",
+    }
+}
+
+// The `from_min` argument: the minimum at the foreign key's end, 0 or 1
+fn min_arg(args: &Value) -> Result<Option<u8>, ToolError> {
+    match args.get("from_min") {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => match value.as_u64() {
+            Some(0) => Ok(Some(0)),
+            Some(1) => Ok(Some(1)),
+            _ => refuse("from_min: 0 or 1"),
+        },
+    }
+}
+
+// An end as an argument gives: its table, and its columns when named
+type EndArg = (String, Option<Vec<String>>);
+
+// A relation's end as an argument: "table.column", or {"table", "columns"?} for a composite one
+// (docs/specs/database-relations-plus.md, item 16); no columns: the table's primary key
+fn end_arg(args: &Value, name: &str) -> Result<Option<EndArg>, ToolError> {
+    match args.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(_)) => {
+            let (table, column) = dotted(args, name)?;
+            Ok(Some((table, Some(vec![column]))))
+        }
+        Some(Value::Object(end)) => {
+            let table = end
+                .get("table")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|table| !table.is_empty())
+                .ok_or_else(|| ToolError(format!("{name}.table: a table's name")))?;
+            let columns = match end.get("columns") {
+                None | Some(Value::Null) => None,
+                Some(Value::Array(items)) if !items.is_empty() => Some(
+                    items
+                        .iter()
+                        .map(|item| {
+                            item.as_str().map(str::to_owned).ok_or_else(|| {
+                                ToolError(format!("{name}.columns: the columns' names"))
+                            })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?,
+                ),
+                Some(_) => return refuse(format!("{name}.columns: a list of columns' names")),
+            };
+
+            Ok(Some((table.to_owned(), columns)))
+        }
+        Some(_) => refuse(format!(
+            "{name}: \"table.column\", or {{\"table\", \"columns\"}}"
+        )),
+    }
+}
+
+// An end's table and its columns' ids: the columns named, or the table's primary key in order
+fn resolve_end(
+    objects: &[Object],
+    table: &str,
+    columns: Option<&[String]>,
+) -> Result<(usize, Vec<u32>), ToolError> {
+    let at = find_table(objects, table)
+        .ok_or_else(|| ToolError(format!("There is no table named {table}.")))?;
+    let def = objects[at].table().expect("find_table gives a table");
+    let ids = match columns {
+        Some(names) => names
+            .iter()
+            .map(|column| {
+                def.column_named(column)
+                    .map(|(_, found)| found.id)
+                    .ok_or_else(|| ToolError(format!("{} has no column {column}.", def.name)))
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        None => {
+            let keys: Vec<u32> = def
+                .columns
+                .iter()
+                .filter(|column| column.pk)
+                .map(|column| column.id)
+                .collect();
+
+            if keys.is_empty() {
+                return refuse(format!(
+                    "{} has no primary key: name its columns.",
+                    def.name
+                ));
+            }
+
+            keys
+        }
+    };
+
+    Ok((at, ids))
+}
+
+// A relation's pairs from its two ends' columns, in order: as many at each end, and no column
+// joined to itself
+fn paired(from: &[u32], to: &[u32], same_table: bool) -> Result<Vec<(u32, u32)>, ToolError> {
+    if from.len() != to.len() {
+        return refuse(format!(
+            "from names {} column{} and to {}: they pair in order.",
+            from.len(),
+            if from.len() == 1 { "" } else { "s" },
+            to.len()
+        ));
+    }
+
+    let pairs: Vec<(u32, u32)> = from.iter().copied().zip(to.iter().copied()).collect();
+
+    if same_table && pairs.iter().any(|(a, b)| a == b) {
+        return refuse("A relation joins two columns: from and to are the same.");
+    }
+
+    Ok(pairs)
+}
+
+// The foreign key's columns with no type yet take their pairs' (item 17)
+fn type_foreign_key(objects: &mut [Object], from: usize, to: usize, pairs: &[(u32, u32)]) {
+    for (from_id, to_id) in pairs {
+        let kind = objects[to]
+            .table()
+            .and_then(|table| table.column(*to_id))
+            .map(|(_, column)| column.kind.clone())
+            .unwrap_or_default();
+        let Def::Table(table) = &mut objects[from].def else {
+            return;
+        };
+
+        if let Some((place, column)) = table.column(*from_id)
+            && column.kind.is_empty()
+            && !kind.is_empty()
+        {
+            table.columns[place].kind = kind;
+            objects[from].changed = true;
+        }
+    }
+}
+
+// An end's name: "table.column", or "table.(a, b)" for a composite one
+fn end_name(object: &Object, columns: impl Iterator<Item = u32>) -> String {
+    let names: Vec<&str> = columns
+        .map(|id| {
+            object
+                .table()
+                .and_then(|table| table.column(id))
+                .map_or("?", |(_, column)| column.name.as_str())
+        })
+        .collect();
+
+    match names.as_slice() {
+        [one] => format!("{}.{one}", object.name()),
+        _ => format!("{}.({})", object.name(), names.join(", ")),
+    }
+}
+
+// An end as read_whiteboard gives it: "table.column", or {table, columns} for a composite one, the
+// shape relate takes
+fn end_view(object: &Object, columns: &[u32]) -> Value {
+    let names: Vec<&str> = columns
+        .iter()
+        .map(|id| {
+            object
+                .table()
+                .and_then(|table| table.column(*id))
+                .map_or("?", |(_, column)| column.name.as_str())
+        })
+        .collect();
+
+    match names.as_slice() {
+        [one] => json!(format!("{}.{one}", object.name())),
+        _ => json!({ "table": object.name(), "columns": names }),
+    }
+}
+
 // A "table.column" argument
 fn dotted(args: &Value, name: &str) -> Result<(String, String), ToolError> {
     let value = text_arg(args, name)?.unwrap_or_default();
@@ -1234,21 +1510,21 @@ pub fn database_view(connection: &Connection, page: &Page) -> Result<Value, Tool
     let relations: Vec<Value> = links
         .iter()
         .map(|link| {
-            let end = |index: usize, column: u32| {
-                let object = &objects[index];
-                let name = object
-                    .table()
-                    .and_then(|table| table.column(column))
-                    .map_or("?", |(_, column)| column.name.as_str());
-                format!("{}.{name}", object.name())
-            };
-            let from_many = crate::diagram_rules::database::is_many(link.start_head);
-            let to_many = crate::diagram_rules::database::is_many(link.end_head);
+            let pairs = link.def.pairs();
+            let from_columns: Vec<u32> = pairs.iter().map(|pair| pair.0).collect();
+            let to_columns: Vec<u32> = pairs.iter().map(|pair| pair.1).collect();
+            let from_many = is_many(link.start_head);
+            let to_many = is_many(link.end_head);
+            // The end's minimum read from the foreign key, whatever was stored (item 8)
+            let to_head = head_of(to_many, end_minimum(objects[link.from].table(), &link.def));
 
             json!({
                 "id": link.id,
-                "from": end(link.from, link.def.from),
-                "to": end(link.to, link.def.to),
+                "from": end_view(&objects[link.from], &from_columns),
+                "to": end_view(&objects[link.to], &to_columns),
+                "from_end": notation_of(link.start_head),
+                "to_end": notation_of(to_head),
+                "color": color_name(link.color),
                 "cardinality": match (from_many, to_many) {
                     (true, false) => "many_to_one",
                     (false, false) => "one_to_one",
