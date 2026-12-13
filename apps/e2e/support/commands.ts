@@ -1,7 +1,7 @@
 // Commands as the tests run them (docs/specs/whiteboard-shell.md, Technical requirements): through
 // Ctrl+K's palette, by the command's name, so a spec does not depend on where a button sits in
 // the dock, a bar or a menu.
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 /**
  * runCommand
@@ -30,7 +30,7 @@ export async function runCommand(page: Page, name: string): Promise<void> {
  * Args:    page; label: a tool's button's name in the dock ("Select (V)", "Arrow (A)")
  * Returns: the button, its aria-pressed saying whether its tool is the one in use
  */
-export const dockTool = (page: Page, label: string) =>
+export const dockTool = (page: Page, label: string): Locator =>
   page.getByRole('toolbar').getByRole('button', { name: label, exact: true });
 
 // A name as a regular expression's literal text
