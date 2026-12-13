@@ -219,12 +219,19 @@ export const headReach = (head: number, width: number): number =>
   (HEAD_REACH[head] ?? 0) * headScale(width);
 
 /**
- * NullableRow
+ * DatabaseRows
  *
- * Usage:  on a Database page, whether a row's column may be null (it does not say `not null` and
- * is not a key), by the row's id or its reference (docs/specs/database-tables.md, item 9).
+ * Usage:  how the arrows read a Database page's rows, by a row's id or its reference
+ * (docs/specs/database-tables.md, items 9 and 10).
+ * Fields:
+ *   - nullable: whether its column may be null (it does not say `not null` and is not a key)
+ *   - card:     its table's frame, whose edges a relation leaves from (the rows lie inside the
+ *               table's padding); undefined for a brick that is not a table's row
  */
-export type NullableRow = (brick: number | string) => boolean;
+export interface DatabaseRows {
+  nullable: (brick: number | string) => boolean;
+  card: (brick: number | string) => BrickBox | undefined;
+}
 
 /** How far apart two rows' tables must be for their relation to join their facing sides; closer,
  * both ends leave on the side where the tables' edges line up best (workbench's
@@ -517,7 +524,7 @@ export class ArrowStore {
   private hoveredSlot = -1;
   // On a Database page: whether a row's column may be null (its relations' optional pills);
   // undefined on any other page, where a relation is drawn as any arrow
-  private nullable: NullableRow | undefined;
+  private rows: DatabaseRows | undefined;
   // The relations' inner segments in their lanes, on a Database page
   private readonly lanes = new Lanes();
   // The instances no arrow uses
@@ -542,23 +549,23 @@ export class ArrowStore {
 
   /** Whether the page is a Database page: its relations drawn as such (setDatabase). */
   get database(): boolean {
-    return this.nullable !== undefined;
+    return this.rows !== undefined;
   }
 
   /**
    * setDatabase
    *
-   * Args:    nullable: on a Database page, whether a row's column may be null, by the row's id
-   *          or reference; undefined on any other page
+   * Args:    rows: on a Database page, how its rows are read (their columns, their tables);
+   *          undefined on any other page
    * Purpose: the relations drawn as a Database page draws them (docs/specs/database-tables.md,
    * items 9 and 10), or as any arrow again, from the next update(); a no-op when unchanged
    */
-  setDatabase(nullable: NullableRow | undefined): void {
-    if (nullable === this.nullable) {
+  setDatabase(rows: DatabaseRows | undefined): void {
+    if (rows === this.rows) {
       return;
     }
 
-    this.nullable = nullable;
+    this.rows = rows;
     this.lanes.clear();
 
     for (let slot = 0; slot < this.slots; slot += 1) {
@@ -2002,6 +2009,8 @@ export class ArrowStore {
     const relation = this.isRelation(slot);
 
     if (relation) {
+      this.onCard(slot, 0, startEnd);
+      this.onCard(slot, 1, endEnd);
       faceRows(startEnd, endEnd);
     }
 
@@ -2081,15 +2090,28 @@ export class ArrowStore {
 
   // Whether a slot's arrow is drawn as a relation: one on a Database page
   private isRelation(slot: number): boolean {
-    return this.nullable !== undefined && this.roles[slot] === ROLE_RELATION;
+    return this.rows !== undefined && this.roles[slot] === ROLE_RELATION;
+  }
+
+  // A relation's end on its row widened across to its table's card: it leaves from the card's
+  // edge, not from the row inside the table's padding
+  private onCard(slot: number, end: number, out: RouteEnd): void {
+    const id = this.bricks[slot * 2 + end] ?? NaN;
+    const brick = Number.isNaN(id) ? this.refBricks.get(slot * 2 + end) : id;
+    const card = brick === undefined || out.width <= 0 ? undefined : this.rows?.card(brick);
+
+    if (card) {
+      out.left = card.x;
+      out.width = card.width;
+    }
   }
 
   // Whether a relation is optional: its foreign key's row (the end that says many, else the
   // start, as a relation is drawn from its foreign key) may be null
   private isOptional(slot: number): boolean {
-    const nullable = this.nullable;
+    const rows = this.rows;
 
-    if (!nullable) {
+    if (!rows) {
       return false;
     }
 
@@ -2099,7 +2121,7 @@ export class ArrowStore {
     const id = this.bricks[slot * 2 + end] ?? NaN;
     const brick = Number.isNaN(id) ? this.refBricks.get(slot * 2 + end) : id;
 
-    return brick !== undefined && nullable(brick);
+    return brick !== undefined && rows.nullable(brick);
   }
 
   // An end's brick as the obstacles' query skips it: its id, its reference, NaN for a free end

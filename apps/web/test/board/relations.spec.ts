@@ -82,10 +82,16 @@ describe('ArrowStore on a Database page', () => {
   const live = (brick: number | string) =>
     boxes.get(typeof brick === 'number' ? `#${String(brick)}` : brick);
   let nullable = false;
-  const isNull = () => nullable;
+  // The rows #1 and #2 are inside cards 8 wider on each side (a table's padding)
+  const cards = new Map<string, BrickBox>();
+  const isNull = {
+    nullable: () => nullable,
+    card: (brick: number | string) => cards.get(String(brick)),
+  };
 
   beforeEach(() => {
     nullable = false;
+    cards.clear();
     boxes.clear();
     boxes.set('#1', { x: 0, y: 0, width: 240, height: 30 });
     boxes.set('#2', { x: 400, y: 200, width: 240, height: 30 });
@@ -144,6 +150,20 @@ describe('ArrowStore on a Database page', () => {
     const last = ((entry?.count ?? 0) - 1) * 2;
     expect([...(entry?.route.subarray(0, 2) ?? [])]).toEqual([900, 15]);
     expect([...(entry?.route.subarray(last, last + 2) ?? [])]).toEqual([640, 215]);
+  });
+
+  it("leaves from its table card's edge, not from the row inside the table's padding", () => {
+    cards.set('1', { x: -8, y: -50, width: 256, height: 100 });
+    cards.set('2', { x: 392, y: 150, width: 256, height: 100 });
+    const store = new ArrowStore(live);
+    store.setDatabase(isNull);
+    store.put('a#1', 1, relation(), 1);
+    store.update();
+    const entry = store.get('a#1');
+    const last = ((entry?.count ?? 0) - 1) * 2;
+
+    expect([...(entry?.route.subarray(0, 2) ?? [])]).toEqual([248, 15]);
+    expect([...(entry?.route.subarray(last, last + 2) ?? [])]).toEqual([392, 215]);
   });
 
   it('leaves both rows on the same side when their tables overlap across', () => {

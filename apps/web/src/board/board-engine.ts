@@ -799,9 +799,43 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     return nullable;
   };
+  // A row's table frame, the card its relations leave from: kept by row, found again (a costly
+  // search of the layouts) only when the row is no longer inside the frame kept
+  const tableByRow = new Map<string, string>();
+  const cardOfRow = (brick: number | string): BrickFields | undefined => {
+    const key = typeof brick === 'number' ? keyOf(brick) : brick;
+    const row = editor.fieldsOf(key);
+
+    if (row?.role !== ROLE_COLUMN) {
+      return undefined;
+    }
+
+    const kept = tableByRow.get(key);
+    let card = kept === undefined ? undefined : editor.fieldsOf(kept);
+
+    if (
+      !card ||
+      row.x < card.x ||
+      row.y < card.y ||
+      row.x + row.width > card.x + card.width ||
+      row.y + row.height > card.y + card.height
+    ) {
+      const table = tableOf(key);
+      card = table === undefined ? undefined : editor.fieldsOf(table);
+
+      if (table === undefined) {
+        tableByRow.delete(key);
+      } else {
+        tableByRow.set(key, table);
+      }
+    }
+
+    return card;
+  };
+  const databaseRows = { nullable: nullableRow, card: cardOfRow };
   // The arrows told whether the page shown is a Database page: its relations drawn as such
   const followPage = (): void => {
-    editor.arrows.setDatabase(page.diagram === 'database' ? nullableRow : undefined);
+    editor.arrows.setDatabase(page.diagram === 'database' ? databaseRows : undefined);
   };
   followPage();
   let notebookPending = 0;
