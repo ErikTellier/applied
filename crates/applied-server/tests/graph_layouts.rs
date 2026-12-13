@@ -60,6 +60,8 @@ fn keeps_a_graph_layout_with_its_direction_and_refuses_a_seventh_mode() {
     let seventh = 3 | (1 << 13);
 
     serve(&board, async |app| {
+        // The baker held: what the batches leave live is read before any bake
+        let _held = app.baker.hold();
         let version = version_of(&board).to_string();
 
         for wrong in [json!(seventh), json!(1 << 15)] {

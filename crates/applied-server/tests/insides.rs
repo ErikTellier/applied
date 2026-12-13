@@ -26,6 +26,8 @@ fn keeps_a_frames_inside_and_a_brick_of_its_region_to_the_step_out_of_bounds_and
     let (x, y) = (origin_x + 7.03125, origin_y + 1.5);
 
     serve(&board, async |app| {
+        // The baker held: what the batches leave live is read before any bake
+        let _held = app.baker.hold();
         let version = version_of(&board).to_string();
         let frame = json!({
             "x": 100, "y": 200, "width": 800, "height": 600, "fill": 0, "border": 1,

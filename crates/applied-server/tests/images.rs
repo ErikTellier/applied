@@ -210,6 +210,8 @@ fn makes_an_image_brick_of_a_picture_kept_and_bakes_it_in_its_chunk() {
     let board = TempBoard::new();
 
     serve(&board, async |app| {
+        // The baker held: what the batches leave live is read before any bake
+        let _held = app.baker.hold();
         let version = version_of(&board);
         let image_brick = |hash: &str| -> Value {
             json!({

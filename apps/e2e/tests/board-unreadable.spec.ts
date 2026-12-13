@@ -30,9 +30,12 @@ test('says when a chunk cannot be read, offers a reload, and does not ask for it
   await expect(banner).toContainText('Part of the board could not be read.');
   await expect(banner.getByRole('button', { name: 'Reload' })).toBeVisible();
 
-  const first = new Map(asked);
-  expect(first.size).toBeGreaterThan(0);
+  expect(asked.size).toBeGreaterThan(0);
   await page.waitForTimeout(WATCH_MS);
-  expect(asked).toEqual(first);
-  expect(Math.max(...asked.values())).toBe(1);
+  // Each chunk once: a chunk's URL holds its revision, so asking it again repeats its URL. A
+  // chunk first asked meanwhile is not one asked again: the worker's board, shared with the
+  // other specs, may be baked during the watch and give a chunk a new revision
+  for (const [url, times] of asked) {
+    expect(times, url).toBe(1);
+  }
 });

@@ -49,6 +49,8 @@ fn keeps_a_frames_layout_sends_it_live_bakes_it_and_refuses_it_elsewhere() {
     });
 
     serve(&board, async |app| {
+        // The baker held: what the batches leave live is read before any bake
+        let _held = app.baker.hold();
         let version = version_of(&board).to_string();
 
         // Refused: a layout on a brick that is not a frame

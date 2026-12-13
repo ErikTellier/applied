@@ -106,9 +106,10 @@ fn counted(board: &TempBoard) -> (i64, i64) {
 // Arrows in a batch
 
 #[test]
-#[allow(clippy::await_holding_lock)]
 fn saves_a_brick_and_an_arrow_anchored_to_it_by_reference_numbered_with_the_bricks() {
     with_board(&[], async |app, version, _| {
+        // The baker would bake a second after the batch: held off until the live arrows are read
+        let held = app.baker.hold();
         let answer = post_changes(
             &app,
             &version.to_string(),
@@ -121,8 +122,6 @@ fn saves_a_brick_and_an_arrow_anchored_to_it_by_reference_numbered_with_the_bric
             ]),
         )
         .await;
-        // The baker bakes a second after the batch: held off until the live arrows are read
-        let held = app.writer.lock().expect("the writer");
 
         assert_eq!(answer.status, StatusCode::OK);
         assert_eq!(
