@@ -1,5 +1,5 @@
 // A Database page's column line, read (docs/specs/diagram-pages.md, item 11): `name type [flags]
-// [-- note]`. The same reading as the front's (apps/web/src/diagrams/columns.ts), checked by both
+// [-- note]`; a column may be null unless it says `not null` (docs/specs/database-tables.md). The same reading as the front's (apps/web/src/diagrams/columns.ts), checked by both
 // test suites against the shared fixtures (packages/contracts/fixtures/columns.json).
 
 /// Column
@@ -15,6 +15,7 @@ pub struct Column {
     pub null: bool,
     pub default: String,
     pub increment: bool,
+    pub check: String,
     pub note: String,
 }
 
@@ -22,8 +23,9 @@ pub struct Column {
 ///
 /// Args:    line: a column's text, as typed
 /// Returns: the column it says: the first word its name, the second its type (parentheses may
-///          hold spaces), then the flags in any order (a word not a flag ignored), `default`
-///          taking the word after it, `--` starting the note
+///          hold spaces), then the flags in any order (a word not a flag ignored), `default` and
+///          `check` taking the word after them, `null` true unless the column is a key or says
+///          `not null`, `--` starting the note
 pub fn parse_column(line: &str) -> Column {
     let first = line.split('\n').next().unwrap_or("");
     let (body, note) = match first.find("--") {
@@ -38,12 +40,25 @@ pub fn parse_column(line: &str) -> Column {
         ..Column::default()
     };
     let mut i = 2;
+    let mut null_written: Option<bool> = None;
 
     while i < words.len() {
         match words[i].to_lowercase().as_str() {
             "pk" | "primary" => column.pk = true,
             "unique" => column.unique = true,
-            "null" => column.null = true,
+            "null" => null_written = Some(true),
+            "not"
+                if words
+                    .get(i + 1)
+                    .is_some_and(|next| next.eq_ignore_ascii_case("null")) =>
+            {
+                null_written = Some(false);
+                i += 1;
+            }
+            "check" => {
+                column.check = words.get(i + 1).cloned().unwrap_or_default();
+                i += 1;
+            }
             "increment" => column.increment = true,
             "default" => {
                 column.default = words.get(i + 1).cloned().unwrap_or_default();
@@ -54,6 +69,9 @@ pub fn parse_column(line: &str) -> Column {
 
         i += 1;
     }
+
+    // A key is never null; another column may be, unless its line says `not null`
+    column.null = !column.pk && null_written.unwrap_or(true);
 
     column
 }
@@ -262,6 +280,7 @@ mod tests {
             assert_eq!(column.null, want["null"], "{line}");
             assert_eq!(column.default, want["default"], "{line}");
             assert_eq!(column.increment, want["increment"], "{line}");
+            assert_eq!(column.check, want["check"], "{line}");
             assert_eq!(column.note, want["note"], "{line}");
         }
     }

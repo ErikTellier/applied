@@ -1,7 +1,8 @@
 // A Database page's column line (docs/specs/diagram-pages.md, item 11): written as text, so it is
 // typed fast and read alike by people and agents: `name type [flags] [-- note]`, separated by
-// spaces. The flags are `pk`, `unique`, `null` (a column is not null unless it says so),
-// `default <value>` and `increment`. The same reading is written in Rust for the page's rules
+// spaces. The flags are `pk`, `unique`, `not null` (a column may be null unless it says so or is
+// a key; `null` says the default), `default <value>`, `increment` and `check <expression>`
+// (docs/specs/database-tables.md, item 5). The same reading is written in Rust for the page's rules
 // (crates/applied-server/src/diagram_rules/columns.rs); the shared fixtures
 // (packages/contracts/fixtures/columns.json) hold the cases both test suites check.
 
@@ -19,6 +20,7 @@ export interface Column {
   null: boolean;
   default: string;
   increment: boolean;
+  check: string;
   note: string;
 }
 
@@ -28,8 +30,9 @@ export interface Column {
  * Args:    line: a column's text, as typed
  * Returns: the column it says. The first word is the name, the second the type (a type with
  *          parentheses, `numeric(10, 2)`, may hold spaces inside them); then the flags, in any
- *          order, a word not a flag being ignored; `default` takes the word after it (a quoted
- *          value may hold spaces); `--` starts the note, the rest of the line
+ *          order, a word not a flag being ignored; `default` and `check` take the word after
+ *          them (a quoted value or a parenthesised expression may hold spaces); `null` is true
+ *          unless the column is a key or says `not null`; `--` starts the note
  */
 export function parseColumn(line: string): Column {
   const column: Column = {
@@ -40,8 +43,10 @@ export function parseColumn(line: string): Column {
     null: false,
     default: '',
     increment: false,
+    check: '',
     note: '',
   };
+  let nullWritten: boolean | undefined;
   const firstLine = line.split('\n')[0] ?? '';
   const noteAt = firstLine.indexOf('--');
   const body = noteAt >= 0 ? firstLine.slice(0, noteAt) : firstLine;
@@ -58,7 +63,13 @@ export function parseColumn(line: string): Column {
     } else if (word === 'unique') {
       column.unique = true;
     } else if (word === 'null') {
-      column.null = true;
+      nullWritten = true;
+    } else if (word === 'not' && (words[i + 1] ?? '').toLowerCase() === 'null') {
+      nullWritten = false;
+      i += 1;
+    } else if (word === 'check') {
+      column.check = words[i + 1] ?? '';
+      i += 1;
     } else if (word === 'increment') {
       column.increment = true;
     } else if (word === 'default') {
@@ -66,6 +77,9 @@ export function parseColumn(line: string): Column {
       i += 1;
     }
   }
+
+  // A key is never null; another column may be, unless its line says `not null`
+  column.null = column.pk ? false : (nullWritten ?? true);
 
   return column;
 }
@@ -128,8 +142,8 @@ export function columnLine(column: Column): string {
     parts.push('unique');
   }
 
-  if (column.null) {
-    parts.push('null');
+  if (!column.null && !column.pk) {
+    parts.push('not', 'null');
   }
 
   if (column.increment) {
@@ -138,6 +152,10 @@ export function columnLine(column: Column): string {
 
   if (column.default !== '') {
     parts.push('default', column.default);
+  }
+
+  if (column.check !== '') {
+    parts.push('check', column.check);
   }
 
   const line = parts.filter((part) => part !== '').join(' ');

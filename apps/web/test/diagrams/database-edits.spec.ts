@@ -54,7 +54,8 @@ describe('the Database tabs', () => {
     expect(columnFlagsOf(['id uuid pk', 'email text unique'])).toEqual({
       pk: 'mixed',
       unique: 'mixed',
-      null: false,
+      // A key is never null; another column may be unless it says not null
+      null: 'mixed',
       increment: false,
     });
   });
@@ -68,7 +69,8 @@ describe('the Database tabs', () => {
 
     const keyed = { ...customer, fields: { ...customer.fields, text: 'customer_id uuid pk' } };
     expect(flagEdits([id, keyed], 'pk').map((edit) => edit.op === 'update' && edit.fields)).toEqual(
-      [{ text: 'id uuid' }, { text: 'customer_id uuid' }],
+      // A column that was a key stays not null
+      [{ text: 'id uuid not null' }, { text: 'customer_id uuid not null' }],
     );
   });
 

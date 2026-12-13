@@ -1,5 +1,5 @@
 {
-  "about": "A Database page's column lines and what they say (docs/specs/diagram-pages.md, item 11), read alike by apps/web/src/diagrams/columns.ts and crates/applied-server/src/diagram_rules/columns.rs.",
+  "about": "A Database page's column lines and what they say (docs/specs/diagram-pages.md, item 11; not null and check from docs/specs/database-tables.md), read alike by apps/web/src/diagrams/columns.ts and crates/applied-server/src/diagram_rules/columns.rs.",
   "cases": [
     {
       "line": "id uuid pk",
@@ -11,6 +11,7 @@
         "null": false,
         "default": "",
         "increment": false,
+        "check": "",
         "note": ""
       }
     },
@@ -21,9 +22,10 @@
         "type": "text",
         "pk": false,
         "unique": true,
-        "null": false,
+        "null": true,
         "default": "",
         "increment": false,
+        "check": "",
         "note": "receipts"
       }
     },
@@ -37,6 +39,7 @@
         "null": true,
         "default": "0",
         "increment": false,
+        "check": "",
         "note": ""
       }
     },
@@ -50,6 +53,7 @@
         "null": false,
         "default": "",
         "increment": true,
+        "check": "",
         "note": ""
       }
     },
@@ -60,9 +64,10 @@
         "type": "text",
         "pk": false,
         "unique": false,
-        "null": false,
+        "null": true,
         "default": "'to do'",
         "increment": false,
+        "check": "",
         "note": "shown first"
       }
     },
@@ -73,9 +78,10 @@
         "type": "",
         "pk": false,
         "unique": false,
-        "null": false,
+        "null": true,
         "default": "",
         "increment": false,
+        "check": "",
         "note": ""
       }
     },
@@ -86,9 +92,10 @@
         "type": "",
         "pk": false,
         "unique": false,
-        "null": false,
+        "null": true,
         "default": "",
         "increment": false,
+        "check": "",
         "note": ""
       }
     },
@@ -99,9 +106,52 @@
         "type": "order_status",
         "pk": false,
         "unique": false,
+        "null": true,
+        "default": "",
+        "increment": false,
+        "check": "",
+        "note": ""
+      }
+    },
+    {
+      "line": "email text unique not null",
+      "column": {
+        "name": "email",
+        "type": "text",
+        "pk": false,
+        "unique": true,
         "null": false,
         "default": "",
         "increment": false,
+        "check": "",
+        "note": ""
+      }
+    },
+    {
+      "line": "qty integer NOT NULL check (qty > 0) -- at least one",
+      "column": {
+        "name": "qty",
+        "type": "integer",
+        "pk": false,
+        "unique": false,
+        "null": false,
+        "default": "",
+        "increment": false,
+        "check": "(qty > 0)",
+        "note": "at least one"
+      }
+    },
+    {
+      "line": "id uuid pk null",
+      "column": {
+        "name": "id",
+        "type": "uuid",
+        "pk": true,
+        "unique": false,
+        "null": false,
+        "default": "",
+        "increment": false,
+        "check": "",
         "note": ""
       }
     }
