@@ -288,10 +288,42 @@ export class BoardBlocks {
   private selectedKey: string | undefined;
   private readonly selectedIds = new Set<number>();
   private marks = 0;
+  // The blocks faded by a focus or a path, by key (undefined: none), and their veils: white boxes
+  // drawn over each one's card and texts, in `veilLayer` (docs/specs/database-detail-levels.md)
+  private faded: ReadonlySet<string> | undefined;
+  /** The veils' layer: goes in the stage after the texts, before the arrows. */
+  readonly veilLayer = new Container();
+  private readonly veilMesh: Mesh<Geometry, Shader>;
+  private veilData = new Float32Array(16 * BLOCK_FLOATS);
+  private veilBytes = new Uint8Array(this.veilData.buffer);
+  private veilCount = 0;
 
   constructor() {
     this.mesh = makeMesh(this.data);
     this.layer.addChild(this.mesh);
+    this.veilMesh = makeMesh(this.veilData, false);
+    this.veilLayer.addChild(this.veilMesh);
+  }
+
+  /**
+   * setFaded
+   *
+   * Args:    keys: the tables', enums' and groups' keys drawn faded (every key a brick goes by),
+   *          undefined for none
+   * Returns: whether it changed (the caller asks for a frame)
+   * Purpose: a focus or a path (docs/specs/database-detail-levels.md, items 9 and 11): a white
+   * veil over each faded block, its card, rows, icons and texts, under the bricks over it
+   */
+  setFaded(keys: ReadonlySet<string> | undefined): boolean {
+    const next = keys && keys.size > 0 ? keys : undefined;
+
+    if (next === this.faded) {
+      return false;
+    }
+
+    this.faded = next;
+    this.marks += 1;
+    return true;
   }
 
   /** The blocks drawn on the last frame. */
@@ -433,6 +465,7 @@ export class BoardBlocks {
    */
   destroy(): void {
     this.layer.destroy({ children: true });
+    this.veilLayer.destroy({ children: true });
   }
 
   // A number that changes when what the model is built from does: the drawn chunks holding
@@ -695,6 +728,58 @@ export class BoardBlocks {
         this.card(card, band);
       }
     }
+
+    this.veils(band);
+  }
+
+  // The veils over the faded blocks, written in the veils' buffer: each one's box, at the depth of
+  // its texts (half a rank in front of it), so it covers them and the bricks above still cover it
+  private veils(band: number): void {
+    const faded = this.faded;
+    const main = { data: this.data, bytes: this.bytes, count: this.count };
+    this.data = this.veilData;
+    this.bytes = this.veilBytes;
+    this.count = 0;
+
+    if (faded) {
+      for (let b = 0; b < this.used; b += 1) {
+        const brick = this.bricks[b];
+
+        if (!brick || !faded.has(brick.key)) {
+          continue;
+        }
+
+        const card = isCardRole(brick.role);
+        const rows = brick.layout?.rows.length ?? 0;
+        const height =
+          card && (band === 2 || rows === 0)
+            ? Math.min(BLOCK_BORDER * 2 + BLOCK_HEADER, brick.height)
+            : brick.height;
+        const radius = card ? CARD_RADIUS : GROUP_RADIUS;
+        this.box(
+          brick.x,
+          brick.y,
+          brick.width,
+          height,
+          radius,
+          radius,
+          VEIL_COLOR,
+          0,
+          0,
+          brick.rank + 0.5,
+          false,
+          false,
+          VEIL_ALPHA,
+        );
+      }
+    }
+
+    this.veilData = this.data;
+    this.veilBytes = this.bytes;
+    this.veilCount = this.count;
+    this.data = main.data;
+    this.bytes = main.bytes;
+    this.count = main.count;
   }
 
   // A group: its tinted area and line, its tab above its top-left corner holding its name (laid
@@ -786,6 +871,24 @@ export class BoardBlocks {
       HEADER_ICON,
       card.rank,
     );
+
+    // The count of the rows its level hides: a white pill at the header's right, its label in
+    // the table's colour (docs/specs/database-detail-levels.md, item 2)
+    if (layout?.hidden) {
+      this.box(
+        card.x + layout.hidden.x,
+        card.y + BLOCK_BORDER + (BLOCK_HEADER - PILL_HEIGHT) / 2,
+        layout.hidden.width,
+        PILL_HEIGHT,
+        PILL_RADIUS,
+        PILL_RADIUS,
+        0xffffff,
+        0,
+        0,
+        card.rank,
+        false,
+      );
+    }
 
     if (headerOnly || !layout) {
       return;
@@ -1093,7 +1196,8 @@ export class BoardBlocks {
   }
 
   // A rounded box written: its corners at the top and at the bottom, its fill and line
-  // (0xRRGGBB, opaque; a line of width 0 for none), its rank, whether it casts the card's shadow
+  // (0xRRGGBB; a line of width 0 for none), its rank, whether it casts the card's shadow, whether
+  // its line is dashed, and its fill's alpha (opaque unless a veil)
   private box(
     x: number,
     y: number,
@@ -1107,6 +1211,7 @@ export class BoardBlocks {
     rank: number,
     shadow: boolean,
     dashed = false,
+    alpha = 255,
   ): void {
     if ((this.count + 1) * BLOCK_FLOATS > this.data.length) {
       const grown = new Float32Array(this.data.length * 2);
@@ -1123,7 +1228,7 @@ export class BoardBlocks {
     data[at + 3] = height;
     data[at + 4] = top;
     data[at + 5] = bottom;
-    writeColor(this.bytes, (at + 6) * 4, fill, 255);
+    writeColor(this.bytes, (at + 6) * 4, fill, alpha);
     writeColor(this.bytes, (at + 7) * 4, line, lineWidth > 0 ? 255 : 0);
     data[at + 8] = lineWidth;
     data[at + 9] = rank;
@@ -1163,6 +1268,17 @@ export class BoardBlocks {
 
     this.mesh.geometry.instanceCount = this.count;
     this.mesh.renderable = this.count > 0;
+
+    const veils = this.veilMesh.geometry.getBuffer('aRect');
+
+    if (veils.data !== this.veilData) {
+      veils.data = this.veilData;
+    } else if (this.veilCount > 0) {
+      veils.update();
+    }
+
+    this.veilMesh.geometry.instanceCount = this.veilCount;
+    this.veilMesh.renderable = this.veilCount > 0;
   }
 }
 
@@ -1176,6 +1292,10 @@ function shade(color: number, share: number): number {
 /** The share of a header's colour its language pill keeps (the rest black). */
 const HEADER_PILL_SHADE = 0.7;
 
+// A faded block's veil: white, at this share (its block seen at about a quarter)
+const VEIL_COLOR = 0xffffff;
+const VEIL_ALPHA = 190;
+
 // A colour written as four bytes, red first
 function writeColor(bytes: Uint8Array, at: number, color: number, alpha: number): void {
   bytes[at] = (color >>> 16) & 0xff;
@@ -1185,7 +1305,8 @@ function writeColor(bytes: Uint8Array, at: number, color: number, alpha: number)
 }
 
 // The blocks' mesh: one quad instanced a block, tested and written in the depth buffer as a brick
-function makeMesh(data: Float32Array): Mesh<Geometry, Shader> {
+// (a veil's tested only: docs/specs/database-detail-levels.md)
+function makeMesh(data: Float32Array, writesDepth = true): Mesh<Geometry, Shader> {
   const buffer = new Buffer({ data, usage: BufferUsage.VERTEX | BufferUsage.COPY_DST });
   const instanced = (format: 'float32x4' | 'float32x2' | 'unorm8x4', offset: number) => ({
     buffer,
@@ -1212,7 +1333,7 @@ function makeMesh(data: Float32Array): Mesh<Geometry, Shader> {
   const shader = new Shader({ glProgram: GlProgram.from({ vertex: VERTEX, fragment: FRAGMENT }) });
   const state = State.for2d();
   state.depthTest = true;
-  state.depthMask = true;
+  state.depthMask = writesDepth;
   const mesh = new Mesh({ geometry, shader, state });
   mesh.renderable = false;
 

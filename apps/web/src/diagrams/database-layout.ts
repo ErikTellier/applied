@@ -6,7 +6,7 @@
 // the server computes the same sizes with Inter's own widths (crates/applied-server/src/
 // diagram_rules/layout.rs).
 import { footerSummary, isIndexed } from './database-indexes.js';
-import type { ColumnDef, EnumDef, TableDef } from './database-model.js';
+import type { ColumnDef, Detail, EnumDef, TableDef } from './database-model.js';
 import { fullName, type ViewDef } from './database-views.js';
 import { footerBadges, type FooterBadge } from './database-routines.js';
 
@@ -43,6 +43,11 @@ export const HEADER_ICON = 16;
 export const FOOTER_LINE = 1;
 export const FOOTER_PADDING_Y = 6;
 export const FOOTER_ROW = 26;
+
+/** The room kept at the header's right for the count of hidden rows (`+n`) on a table or an
+ * enum that is not at full detail, whatever n: so a block's width never depends on its level's
+ * rows, and a change of level never moves its right edge (docs/specs/database-detail-levels.md). */
+export const HIDDEN_PILL_ROOM = 40;
 
 /** The texts a block measures, each in its font: Inter at these sizes and weights. */
 export type BlockFont = 'header' | 'name' | 'type' | 'flag';
@@ -160,8 +165,8 @@ export function footerTop(table: TableDef): number {
   return (
     BLOCK_BORDER +
     BLOCK_HEADER +
-    rowsHeight(table.columns.length, ROW_HEIGHT) +
-    (footerBadges(table).length > 0 ? FOOTER_HEIGHT : 0)
+    rowsHeight(shownColumns(table).length, ROW_HEIGHT) +
+    (shownBadges(table).length > 0 ? FOOTER_HEIGHT : 0)
   );
 }
 
@@ -178,13 +183,131 @@ export function footerLineWidth(text: string, measure: BlockTextMeasure): number
 /**
  * headerWidth
  *
- * Args:    name: a block's name; measure: the font's widths
- * Returns: the width its header needs: its padding, its icon, the gap and its name
+ * Args:    name: a block's name; measure: the font's widths; detail: its level
+ * Returns: the width its header needs: its padding, its icon, the gap and its name, and the room
+ *          of its `+n` pill below full
  */
-export function headerWidth(name: string, measure: BlockTextMeasure): number {
+export function headerWidth(
+  name: string,
+  measure: BlockTextMeasure,
+  detail: Detail = 'full',
+): number {
   return (
-    HEADER_PADDING_LEFT + HEADER_ICON + CELL_GAP + measure(name, 'header') + HEADER_PADDING_RIGHT
+    HEADER_PADDING_LEFT +
+    HEADER_ICON +
+    CELL_GAP +
+    measure(name, 'header') +
+    HEADER_PADDING_RIGHT +
+    (detail === 'full' ? 0 : HIDDEN_PILL_ROOM)
   );
+}
+
+/**
+ * detailOf
+ *
+ * Args:    definition: a table's or an enum's
+ * Returns: its detail level (docs/specs/database-detail-levels.md, item 1): full when unset; an
+ *          enum's keys is its header (an enum has no key)
+ */
+export function detailOf(definition: TableDef | EnumDef): Detail {
+  const detail = definition.detail ?? 'full';
+  return 'values' in definition && detail === 'keys' ? 'header' : detail;
+}
+
+// The rows shown of each definition read, kept with it (definitions are shared, never changed)
+const shownKept = new WeakMap<TableDef, ColumnDef[]>();
+
+/**
+ * shownColumns
+ *
+ * Args:    table: a definition
+ * Returns: the columns its block shows as rows, in order (docs/specs/database-detail-levels.md,
+ *          item 1): all at full, none at header; at keys its primary keys, its unique columns and
+ *          those a relation joins (`linked`). Kept by definition: never computed twice for one
+ */
+export function shownColumns(table: TableDef): ColumnDef[] {
+  const detail = table.detail ?? 'full';
+
+  if (detail === 'full') {
+    return table.columns;
+  }
+
+  let shown = shownKept.get(table);
+
+  if (shown === undefined) {
+    const linked = new Set(table.linked ?? []);
+    shown =
+      detail === 'header'
+        ? []
+        : table.columns.filter((column) => column.pk || column.unique || linked.has(column.id));
+    shownKept.set(table, shown);
+  }
+
+  return shown;
+}
+
+/**
+ * hiddenCount
+ *
+ * Args:    definition: a table's or an enum's
+ * Returns: how many of its columns or values its level hides: the `+n` of its header
+ */
+export function hiddenCount(definition: TableDef | EnumDef): number {
+  if ('values' in definition) {
+    return detailOf(definition) === 'full' ? 0 : definition.values.length;
+  }
+
+  return definition.columns.length - shownColumns(definition).length;
+}
+
+/**
+ * headerAt
+ *
+ * Args:    height: a block's
+ * Returns: the `at` of the header's middle on its sides: where a relation's end goes when its
+ *          column's row is not shown (docs/specs/database-detail-levels.md, item 4)
+ */
+export function headerAt(height: number): number {
+  return height > 0 ? Math.min((BLOCK_BORDER + BLOCK_HEADER / 2) / height, 1) : 0.5;
+}
+
+/**
+ * tableHeight
+ *
+ * Args:    table: a definition
+ * Returns: its block's height: its header, the rows its level shows and, at full, its band of
+ *          badges and its folded footer
+ */
+export function tableHeight(table: TableDef): number {
+  return (
+    BLOCK_BORDER * 2 +
+    BLOCK_HEADER +
+    rowsHeight(shownColumns(table).length, ROW_HEIGHT) +
+    (shownBadges(table).length > 0 ? FOOTER_HEIGHT : 0) +
+    footerHeight(shownSummary(table) === '' ? 0 : 1)
+  );
+}
+
+/**
+ * shownBadges
+ *
+ * Args:    table: a definition
+ * Returns: the badges of its band (docs/specs/database-routines.md, item 14) its level shows:
+ *          all at full, none below (Keys and Name only show their rows alone)
+ */
+export function shownBadges(table: TableDef): FooterBadge[] {
+  return (table.detail ?? 'full') === 'full' ? footerBadges(table) : [];
+}
+
+/**
+ * shownSummary
+ *
+ * Args:    table: a definition
+ * Returns: its folded footer's summary (docs/specs/database-indexes.md, item 11) its level
+ *          shows: at full, else '' (no footer)
+ */
+export function shownSummary(table: TableDef): string {
+  return (table.detail ?? 'full') === 'full' ? footerSummary(table) : '';
 }
 
 /**
@@ -215,21 +338,14 @@ export function tableSize(
     summary === '' ? 0 : footerLineWidth(summary, measure),
   );
   const badges = footerBadges(table);
+  // The width of every column, whatever the level: a level changes the height alone
   const inner = Math.max(
     rows + (BODY_PADDING_X + BLOCK_BORDER) * 2,
-    headerWidth(fullName(table.schema, table.name), measure) + BLOCK_BORDER * 2,
+    headerWidth(fullName(table.schema, table.name), measure, detailOf(table)) + BLOCK_BORDER * 2,
     footerWidth(badges, measure),
   );
 
-  return {
-    width: blockWidth(inner),
-    height:
-      BLOCK_BORDER * 2 +
-      BLOCK_HEADER +
-      rowsHeight(table.columns.length, ROW_HEIGHT) +
-      (badges.length > 0 ? FOOTER_HEIGHT : 0) +
-      footerHeight(summary === '' ? 0 : 1),
-  };
+  return { width: blockWidth(inner), height: tableHeight(table) };
 }
 
 /** A table's footer (docs/specs/database-routines.md, item 14): its height, its padding at the
@@ -284,12 +400,14 @@ export function enumSize(
   );
   const inner = Math.max(
     rows + (BODY_PADDING_X + BLOCK_BORDER) * 2,
-    headerWidth(fullName(enumeration.schema, enumeration.name), measure) + BLOCK_BORDER * 2,
+    headerWidth(fullName(enumeration.schema, enumeration.name), measure, detailOf(enumeration)) +
+      BLOCK_BORDER * 2,
   );
+  const shown = detailOf(enumeration) === 'full' ? enumeration.values.length : 0;
 
   return {
     width: blockWidth(inner),
-    height: BLOCK_BORDER * 2 + BLOCK_HEADER + rowsHeight(enumeration.values.length, VALUE_HEIGHT),
+    height: BLOCK_BORDER * 2 + BLOCK_HEADER + rowsHeight(shown, VALUE_HEIGHT),
   };
 }
 

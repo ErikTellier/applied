@@ -5,7 +5,8 @@
 // is optional, so a control whose command is not there yet shows disabled ("Coming soon") instead
 // of doing nothing. Also the panel's view of a selection: which tab of the ribbon it shows, and
 // how a selection is told from another.
-import type { DatabaseSelection } from '../../diagrams/database-model.js';
+import type { DatabaseSelection, Detail } from '../../diagrams/database-model.js';
+import type { FocusState, PathStep } from '../../board/database-focus-view.js';
 
 /**
  * DatabaseActions
@@ -38,6 +39,30 @@ export interface DatabaseActions {
   swapRelation?: (relation: string) => void;
   /** Makes the join table of a many-to-many relation, and its two relations, in its place. */
   makeJoinTable?: (relation: string) => void;
+  /** The detail level the tables and enums given share (none given: the page's), if one
+   * (docs/specs/database-detail-levels.md). */
+  detailOf?: (keys?: readonly string[]) => Detail | undefined;
+  /** Sets a detail level on tables and enums (undefined: every one of the page), one step. */
+  setDetail?: (keys: readonly string[] | undefined, level: Detail) => void;
+  /** The focus on neighbours and the path between two tables: a view, nothing saved. */
+  focus?: DatabaseFocusView;
+  /** A table or an enum selected alone, the view flown to it. */
+  show?: (key: string) => void;
+}
+
+/**
+ * DatabaseFocusView
+ *
+ * Usage:  the focus as the ribbon and the panel use it (board/database-focus-view.ts): its state,
+ * F's press, a depth, its end, and the path's steps for the panel.
+ */
+export interface DatabaseFocusView {
+  state: () => FocusState;
+  press: () => boolean;
+  setDepth: (depth: number) => void;
+  end: () => boolean;
+  watch: (listener: () => void) => () => void;
+  pathSteps: () => PathStep[];
 }
 
 /** A Database selection's ribbon tab, by what is selected. */

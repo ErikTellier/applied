@@ -14,8 +14,10 @@ import {
 } from '../../diagrams/database-model.js';
 import { parseType } from './column-type.js';
 import { ColumnFields } from './column-fields.js';
+import { shownColumns } from '../../diagrams/database-layout.js';
 import type { DatabaseActions } from './database-actions.js';
 import { TableRoutineParts } from './table-routine-parts.js';
+import { DetailSegments } from './focus-section.js';
 import { reorderIndex, Select, Swatches, TextField } from './fields.js';
 import { TableIconGrid } from './table-icons.js';
 import { TableParts, type PartOpen } from './table-parts.js';
@@ -23,6 +25,7 @@ import { isIndexed } from '../../diagrams/database-indexes.js';
 import { nameTakenIn, renamed, SchemaField } from './schema-field.js';
 import { inSchema } from '../../diagrams/database-views.js';
 import { COLORS } from '../inspector.js';
+import { EyeOffIcon } from '../icons.js';
 
 /** Which of a table's fields a ribbon button asks the panel to focus. */
 export type TableField = 'name' | 'note' | 'schema';
@@ -141,6 +144,7 @@ export function TableSection({
   const enumColors = new Map(
     editing.enums().map((item) => [item.name, editing.colorOf(item.key)] as const),
   );
+  const shown = new Set(shownColumns(table));
   const groups = actions.groups?.() ?? [];
   const group = actions.groupOf?.(tableKey);
   const joinGroup = actions.joinGroup;
@@ -218,6 +222,7 @@ export function TableSection({
       </div>
       <div className="dbp-columns-head">
         <h3 className="dbp-heading">Columns · {table.columns.length}</h3>
+        <DetailSegments actions={actions} blockKey={tableKey} detail={table.detail ?? 'full'} />
         <button
           type="button"
           className="dbp-link"
@@ -234,6 +239,8 @@ export function TableSection({
       <ul className="dbp-columns" aria-label="Columns">
         {table.columns.map((column, index) => {
           const isOpen = open === column.id;
+          // A column the table's level hides on the board: greyed here, still edited here
+          const hidden = !shown.has(column);
           const type = parseType(column.type);
           const color = enumColors.get(type.base);
           const line =
@@ -246,7 +253,7 @@ export function TableSection({
           return (
             <li
               key={column.id}
-              className={`dbp-column${isOpen ? ' dbp-column-open' : ''}${line}`}
+              className={`dbp-column${isOpen ? ' dbp-column-open' : ''}${hidden ? ' dbp-column-hidden' : ''}${line}`}
               onDragOver={(event) => {
                 if (dragged === undefined) {
                   return;
@@ -302,6 +309,11 @@ export function TableSection({
                 >
                   <Badge column={column} />
                   <span className="dbp-column-name">{column.name}</span>
+                  {hidden && (
+                    <span className="dbp-hidden-mark" title="Hidden on the board at this level">
+                      <EyeOffIcon />
+                    </span>
+                  )}
                   <Flags column={column} indexed={isIndexed(table, column.id)} />
                   <span
                     className="dbp-column-type"

@@ -26,9 +26,12 @@ const SEARCH_TOGGLE = 'data-search-toggle';
 export function SearchButton({
   pageTitle,
   onPick,
+  page,
 }: {
   pageTitle: (id: number) => string;
   onPick: (pick: Pick) => void;
+  /** The page open, whose results the search ranks first. */
+  page?: number;
 }): ReactElement {
   const [open, setOpen] = useState(false);
 
@@ -72,6 +75,7 @@ export function SearchButton({
         <div className="search-pop">
           <SearchBox
             pageTitle={pageTitle}
+            {...(page === undefined ? {} : { page })}
             autoFocus
             onDismiss={close}
             onPick={(pick) => {
@@ -100,6 +104,8 @@ export interface Pick {
   box?: { x: number; y: number; width: number; height: number };
   /** A note's result: the words to select in its text. */
   words?: string;
+  /** A Database page's column found by its name: its id, to open in the side panel. */
+  column?: number;
 }
 
 // The line of a text that holds the words, else its first
@@ -147,10 +153,12 @@ export function SearchBox({
   search = searchProject,
   autoFocus = false,
   onDismiss,
+  page,
 }: {
   pageTitle: (id: number) => string;
   onPick: (pick: Pick) => void;
-  search?: (words: string, signal?: AbortSignal) => Promise<Found>;
+  search?: (words: string, signal?: AbortSignal, page?: number) => Promise<Found>;
+  page?: number;
   autoFocus?: boolean;
   onDismiss?: () => void;
 }): ReactElement {
@@ -216,7 +224,7 @@ export function SearchBox({
 
     const aborted = new AbortController();
     const timer = window.setTimeout(() => {
-      search(words, aborted.signal).then(
+      search(words, aborted.signal, page).then(
         (answer) => {
           setFound(answer);
           setCurrent(0);
@@ -229,7 +237,7 @@ export function SearchBox({
       window.clearTimeout(timer);
       aborted.abort();
     };
-  }, [words, search]);
+  }, [words, search, page]);
 
   // A click outside closes the results
   useEffect(() => {
@@ -258,13 +266,17 @@ export function SearchBox({
           pick: { page: page.id },
         })),
         ...found.bricks.map((brick) => ({
-          key: `b${String(brick.id)}`,
-          label: lineWith(brick.text, words),
-          detail: pageTitle(brick.page),
+          // A table's several names found are several results: the key tells them apart
+          key: `b${String(brick.id)}${brick.kind === undefined ? '' : `-${brick.kind}-${String(brick.column ?? brick.value ?? '')}`}`,
+          label: brick.label ?? lineWith(brick.text, words),
+          detail: [brick.kind, brick.type, pageTitle(brick.page)]
+            .filter((part) => part !== undefined && part !== '')
+            .join(' · '),
           pick: {
             page: brick.page,
             brick: brick.id,
             box: { x: brick.x, y: brick.y, width: brick.width, height: brick.height },
+            ...(brick.column === undefined ? {} : { column: brick.column }),
           },
         })),
         // A note's line that holds the words (docs/specs/notes.md, item 7)

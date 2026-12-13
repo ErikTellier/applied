@@ -5,6 +5,8 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import type { DatabaseEditing, EnumDef, EnumValue } from '../../diagrams/database-model.js';
 import { parseType } from './column-type.js';
+import type { DatabaseActions } from './database-actions.js';
+import { DetailSegments } from './focus-section.js';
 import { reorderIndex, Swatches, TextField } from './fields.js';
 import { nameTaken } from './table-section.js';
 import { renamed, SchemaField } from './schema-field.js';
@@ -36,12 +38,14 @@ export function freeValueName(enumeration: EnumDef): string {
  */
 export function EnumSection({
   editing,
+  actions,
   enumKey,
   focusName,
   focusLast,
   focusSchema,
 }: {
   editing: DatabaseEditing;
+  actions?: DatabaseActions;
   enumKey: string;
   focusName: number | undefined;
   focusLast: number | undefined;
@@ -162,6 +166,14 @@ export function EnumSection({
       />
       <div className="dbp-columns-head">
         <h3 className="dbp-heading">Values · {enumeration.values.length}</h3>
+        {actions && (
+          <DetailSegments
+            actions={actions}
+            blockKey={enumKey}
+            detail={enumeration.detail ?? 'full'}
+            enumeration
+          />
+        )}
         <button
           type="button"
           className="dbp-link"

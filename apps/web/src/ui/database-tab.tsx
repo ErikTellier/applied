@@ -16,6 +16,7 @@ import {
   type ColumnDef,
   DEFAULT_SCHEMA,
   type DatabaseEditing,
+  type Detail,
 } from '../diagrams/database-model.js';
 import { TABLE_ICONS } from '../diagrams/database.js';
 import {
@@ -62,7 +63,11 @@ import {
   ColumnsFromIcon,
   DeleteIcon,
   DescendingIcon,
+  DetailFullIcon,
+  DetailHeaderIcon,
+  DetailKeysIcon,
   DuplicateIcon,
+  FocusIcon,
   EditColumnIcon,
   GeneratedIcon,
   IndexIcon,
@@ -272,6 +277,49 @@ export function DatabaseTabPanel({
     icon: <DuplicateIcon />,
     press: done(actions.duplicate),
   };
+  // The detail levels of the tables or enums selected, the one they share pressed, and the focus
+  // on them (docs/specs/database-detail-levels.md, items 5 and 10)
+  const { setDetail, focus } = actions;
+  const details = (keys: readonly string[], enumeration = false): ReactElement => {
+    const shared = actions.detailOf?.(keys);
+    const level = (detail: Detail, label: string, icon: ReactElement): ButtonSpec => ({
+      label,
+      icon,
+      pressed: shared === detail,
+      press: done(
+        setDetail &&
+          (() => {
+            setDetail(keys, detail);
+          }),
+      ),
+    });
+
+    return (
+      <ButtonGroup
+        label="Detail"
+        kind="segments"
+        buttons={[
+          level('full', 'Full (Alt+1)', <DetailFullIcon />),
+          ...(enumeration ? [] : [level('keys', 'Keys and relations (Alt+2)', <DetailKeysIcon />)]),
+          level('header', 'Name only (Alt+3)', <DetailHeaderIcon />),
+          {
+            label:
+              keys.length === 2
+                ? 'Path between them (F)'
+                : 'Focus on neighbours (F, again: one relation further)',
+            icon: <FocusIcon />,
+            pressed: (focus?.state().kind ?? 'none') !== 'none',
+            press: done(
+              focus &&
+                (() => {
+                  focus.press();
+                }),
+            ),
+          },
+        ]}
+      />
+    );
+  };
 
   if (tab === 'Table' && selection.kind === 'tables') {
     const [key = ''] = selection.keys;
@@ -471,6 +519,7 @@ export function DatabaseTabPanel({
           />
         </Place>
         <Place place="extra">
+          {details([key])}
           <ButtonGroup label="Copy" kind="segments" buttons={[duplicate]} />
           {remove('Delete table (Delete)')}
         </Place>
@@ -1158,7 +1207,10 @@ export function DatabaseTabPanel({
           })}
           {swatches([key])}
         </Place>
-        <Place place="extra">{remove('Delete enum (Delete)')}</Place>
+        <Place place="extra">
+          {details([key], true)}
+          {remove('Delete enum (Delete)')}
+        </Place>
       </aside>
     );
   }
@@ -1236,7 +1288,10 @@ export function DatabaseTabPanel({
           />
         </Place>
         {tables !== undefined && <Place place="look">{swatches(tables)}</Place>}
-        <Place place="extra">{remove('Delete (Delete)')}</Place>
+        <Place place="extra">
+          {tables !== undefined && details(tables)}
+          {remove('Delete (Delete)')}
+        </Place>
       </aside>
     );
   }

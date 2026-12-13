@@ -14,7 +14,7 @@ import {
   HEAD_ZERO_OR_ONE,
   SIDE_E,
 } from '@applied/contracts/arrow';
-import { ROW_GAP, ROW_HEIGHT, rowTop } from './database-layout.js';
+import { headerAt, ROW_GAP, ROW_HEIGHT, rowTop, shownColumns } from './database-layout.js';
 import type { TableDef } from './database-model.js';
 
 /** A self relation's C: how far out of its table it goes at least, and how much farther for each
@@ -89,8 +89,9 @@ export function normalHead(head: number): number {
  * rowsSpan
  *
  * Args:    table: a definition; columns: some of its columns' ids; height: its brick's height
- * Returns: the `at`s of the middles of the highest and the lowest of those columns' rows; both the
- *          middle (0.5) when none is found
+ * Returns: the `at`s of the middles of the highest and the lowest of those columns' rows among
+ *          the rows its level shows, a column not shown at the header's middle
+ *          (docs/specs/database-detail-levels.md, item 4); both the middle (0.5) when none is found
  */
 export function rowsSpan(
   table: TableDef,
@@ -100,14 +101,18 @@ export function rowsSpan(
   let top = Infinity;
   let bottom = -Infinity;
 
-  for (const id of columns) {
-    const index = table.columns.findIndex((column) => column.id === id);
+  const shown = shownColumns(table);
 
-    if (index >= 0 && height > 0) {
-      const at = (rowTop(index) + ROW_HEIGHT / 2) / height;
-      top = Math.min(top, at);
-      bottom = Math.max(bottom, at);
+  for (const id of columns) {
+    if (!table.columns.some((column) => column.id === id)) {
+      continue;
     }
+
+    const index = shown.findIndex((column) => column.id === id);
+    const at =
+      index >= 0 && height > 0 ? (rowTop(index) + ROW_HEIGHT / 2) / height : headerAt(height);
+    top = Math.min(top, at);
+    bottom = Math.max(bottom, at);
   }
 
   return top === Infinity ? { top: 0.5, bottom: 0.5 } : { top, bottom };

@@ -4314,3 +4314,226 @@ test('shape-settings.md: panning and zooming over 1 000 000 bricks, one in four 
   );
   expectSmooth(zoomed);
 });
+
+// A large schema (docs/specs/database-detail-levels.md, Validation): 500 tables of 12 columns,
+// 700 relations, 30 enums typed by a column of each table, 20 groups of 3 tables
+const SCHEMA_TABLES = 500;
+const SCHEMA_RELATIONS = 700;
+const SCHEMA_ENUMS = 30;
+const SCHEMA_GROUPS = 20;
+
+/**
+ * schemaOperations
+ *
+ * Returns: the edit_database operations drawing the bench's schema: table i's ref columns joined
+ *          to tables spread over the schema, so that relations cross it as in a real one
+ */
+function schemaOperations(): unknown[] {
+  const operations: unknown[] = [];
+  const name = (i: number): string => `t${String(i).padStart(3, '0')}`;
+
+  for (let e = 0; e < SCHEMA_ENUMS; e++) {
+    operations.push({ op: 'add_enum', name: `state_${String(e)}`, values: ['a', 'b', 'c', 'd'] });
+  }
+
+  for (let i = 0; i < SCHEMA_TABLES; i++) {
+    const refs = i < SCHEMA_RELATIONS - SCHEMA_TABLES ? 2 : 1;
+    const columns: unknown[] = [{ name: 'id', type: 'int', pk: true }];
+
+    for (let k = 0; k < refs; k++) {
+      columns.push({ name: `ref${String(k)}_id`, type: 'int' });
+    }
+
+    columns.push({ name: 'state', type: `state_${String(i % SCHEMA_ENUMS)}` });
+    columns.push({ name: 'code', type: 'text', unique: true });
+
+    while (columns.length < 12) {
+      columns.push({ name: `field_${String(columns.length)}`, type: 'text' });
+    }
+
+    operations.push({ op: 'add_table', name: name(i), columns });
+  }
+
+  for (let j = 0; j < SCHEMA_RELATIONS; j++) {
+    const from = j % SCHEMA_TABLES;
+    const ref = Math.floor(j / SCHEMA_TABLES);
+    const to = (from * 37 + ref * 101 + 11) % SCHEMA_TABLES;
+    operations.push({
+      op: 'relate',
+      from: `${name(from)}.ref${String(ref)}_id`,
+      to: `${name(to === from ? (to + 1) % SCHEMA_TABLES : to)}.id`,
+    });
+  }
+
+  // Three neighbouring tables a group: a group fits its tables, and a brick is 2 047 wide at most
+  const size = 3;
+
+  for (let g = 0; g < SCHEMA_GROUPS; g++) {
+    operations.push({
+      op: 'group',
+      name: `Group ${String(g)}`,
+      tables: Array.from({ length: size }, (_, k) => name(g * size + k)),
+    });
+  }
+
+  return operations;
+}
+
+/**
+ * agentCall
+ *
+ * Args:    on: the stand, its agents let in to write; name, args: an MCP tool and its arguments
+ * Returns: the tool's answer, read as JSON
+ */
+async function agentCall(on: Stand, name: string, args: Record<string, unknown>): Promise<unknown> {
+  const state = (await (await fetch(`${on.apiUrl}/v1/agents`)).json()) as {
+    setup: { config: string };
+  };
+  const { Authorization } = (
+    JSON.parse(state.setup.config) as {
+      mcpServers: { applied: { headers: { Authorization: string } } };
+    }
+  ).mcpServers.applied.headers;
+  const response = await fetch(`${on.apiUrl}/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name, arguments: args },
+    }),
+  });
+  const body = (await response.json()) as {
+    result: { isError?: boolean; content: { text: string }[] };
+  };
+  const text = body.result.content[0]?.text ?? '';
+
+  if (body.result.isError === true) {
+    throw new Error(text);
+  }
+
+  return JSON.parse(text);
+}
+
+/**
+ * keyToFrame
+ *
+ * Args:    page; key: pressed on the board
+ * Returns: the ms from the key sent to the second frame after it, its change drawn
+ */
+async function keyToFrame(page: Page, key: string): Promise<number> {
+  const start = await page.evaluate(() => performance.now());
+  await page.keyboard.press(key);
+  return page.evaluate(async (from) => {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    return performance.now() - from;
+  }, start);
+}
+
+test('database-detail-levels.md: 500 tables and 700 relations at each level, focus and search', async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(10 * 60_000);
+  const on = BENCH_10K;
+  await ensureBoard(on, 10_000);
+  await fetch(`${on.apiUrl}/v1/agents`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'write' }),
+  });
+  const made = (await agentCall(on, 'create_page', {
+    title: 'Bench schema',
+    kind: 'diagram',
+    type: 'database',
+  })) as { page: number };
+
+  try {
+    // edit_database takes 200 operations a call at most: the enums and tables come before the
+    // relations and groups that name them
+    const operations = schemaOperations();
+
+    for (let at = 0; at < operations.length; at += 200) {
+      await agentCall(on, 'edit_database', {
+        page: made.page,
+        operations: operations.slice(at, at + 200),
+      });
+    }
+    await page.goto(`${on.baseUrl}/?page=${String(made.page)}&stats`);
+    await expect(page.getByRole('button', { name: 'Table (T)' })).toBeVisible();
+    await page.waitForTimeout(1_000);
+    const board = page.getByTestId('board-host');
+    const box = await board.boundingBox();
+    // The board's corner pressed: nothing selected, the keyboard on the board
+    await page.mouse.click((box?.x ?? 0) + 5, (box?.y ?? 0) + 5);
+
+    // Panning and zooming at each level, the page's level set by its key in between
+    const levels: [string, string][] = [
+      ['full', 'Alt+1'],
+      ['keys', 'Alt+2'],
+      ['header', 'Alt+3'],
+    ];
+
+    for (const [level, key] of levels) {
+      const changed = await keyToFrame(page, key);
+      await page.waitForTimeout(500);
+      const frames = await play(page, 0);
+      record(
+        testInfo,
+        `database: 500 tables, 700 relations at ${level}: panning and zooming (${key} drawn in ${changed.toFixed(0)} ms)`,
+        describeFrames(frames),
+        framesOf(`database-${level}`, frames),
+      );
+      expectSmooth(frames);
+
+      if (level !== 'full') {
+        record(
+          testInfo,
+          `database: the page set to ${level} (${key}), from the key to its frame`,
+          `${changed.toFixed(1)} ms`,
+          timesOf(`database-${level}-set`, [changed]),
+        );
+      }
+    }
+
+    await keyToFrame(page, 'Alt+1');
+
+    // F on one table, from the key to the frame faded; again, one relation further; Escape
+    await page.keyboard.press('Control+f');
+    await page.getByRole('combobox', { name: 'Search' }).fill('t250');
+    await page.getByRole('option').filter({ hasText: /^t250/ }).first().click();
+    await page.waitForTimeout(1_500);
+    const focus = [await keyToFrame(page, 'f'), await keyToFrame(page, 'f')];
+    await keyToFrame(page, 'Escape');
+    record(
+      testInfo,
+      'database: F on one table of 500, then F again, from the key to the frame faded',
+      `${(focus[0] ?? 0).toFixed(1)} ms, ${(focus[1] ?? 0).toFixed(1)} ms`,
+      timesOf('database-focus', focus),
+    );
+
+    // The search for a column name held by every table, at the server
+    const searches: number[] = [];
+
+    for (let sample = 0; sample < 5; sample++) {
+      const start = performance.now();
+      await fetch(`${on.apiUrl}/v1/search?q=code&page=${String(made.page)}`);
+      searches.push(performance.now() - start);
+    }
+
+    record(
+      testInfo,
+      'database: GET /v1/search for a column name held by all 500 tables',
+      describeTimes(searches),
+      timesOf('database-search', searches),
+    );
+  } finally {
+    await fetch(`${on.apiUrl}/v1/pages/${String(made.page)}`, { method: 'DELETE' });
+    await fetch(`${on.apiUrl}/v1/agents`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'off' }),
+    });
+  }
+});

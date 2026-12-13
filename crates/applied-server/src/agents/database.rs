@@ -40,12 +40,11 @@ use crate::diagram_rules::database::{
     read_links_of, relations_of, tables_of, views_of,
 };
 use crate::diagram_rules::indexes::{rename_column, without_columns};
-use crate::diagram_rules::layout::{
-    BLOCK_BORDER, BLOCK_HEADER, enum_size, row_middle, table_size, view_size,
-};
+use crate::diagram_rules::layout::column_at;
+use crate::diagram_rules::layout::{BLOCK_BORDER, BLOCK_HEADER, enum_size, table_size, view_size};
 use crate::diagram_rules::model::{
-    ACTIONS, ColumnDef, EnumDef, EnumValue, RelationDef, TableDef, end_minimum, new_table_def,
-    schema_of, write_enum, write_relation, write_table,
+    ACTIONS, ColumnDef, Detail, EnumDef, EnumValue, RelationDef, TableDef, end_minimum,
+    new_table_def, schema_of, write_enum, write_relation, write_table,
 };
 use crate::diagram_rules::routine_rules::{routines_of, sequences_of};
 use crate::diagram_rules::routines::{
@@ -494,7 +493,8 @@ struct NewGroup {
 ///          indexes and checks (database_parts.rs): `add_index`, `update_index`, `add_check`,
 ///          `update_check`, `remove` and `rename` with `index` or `check`, `add_view`
 ///          (name, schema?, materialized?, query?, reads?, columns?, note?, color?, x?, y?) and
-///          `update_view` (view, query?, materialized?, note?, read?, unread?); names qualified
+///          `update_view` (view, query?, materialized?, note?, read?, unread?), `detail` (tables:
+///          names or "all", level: full, keys or header); names qualified
 /// Returns: the ids made by name, the columns' ids by "table.column", the counts, and the page's
 ///          problems once it is saved; the step recorded in the journal
 pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
@@ -534,6 +534,7 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
         operations.len(),
         if operations.len() == 1 { "" } else { "s" }
     );
+    keep_linked(&mut objects, &links);
     let (plan, mut columns) = plan_of(connection, &region, &mut objects, &links, &reads, &groups)?;
 
     // The indexes' and checks' ids by "table.name", with the columns'
@@ -558,6 +559,46 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
         "deleted": answer.get("deleted"),
         "problems": problems.iter().map(Problem::json).collect::<Vec<_>>(),
     }))
+}
+
+// The tables at Keys showing the columns their relations join once the call's operations are
+// applied (docs/specs/database-detail-levels.md, item 1, as the front's followRelations keeps
+// them): each one whose `linked` changes is changed, so it is fitted and its relations placed
+fn keep_linked(objects: &mut [Object], links: &[Link]) {
+    for (at, object) in objects.iter_mut().enumerate() {
+        if object.removed {
+            continue;
+        }
+
+        let Def::Table(table) = &mut object.def else {
+            continue;
+        };
+
+        if table.detail != Detail::Keys {
+            continue;
+        }
+
+        let mut linked: Vec<u32> = links
+            .iter()
+            .filter(|link| !link.removed)
+            // Every pair of a composite relation (docs/specs/database-relations-plus.md)
+            .flat_map(|link| {
+                link.def.pairs().into_iter().flat_map(move |(from, to)| {
+                    let from = (link.from == at).then_some(from);
+                    let to = (link.to == at).then_some(to);
+                    from.into_iter().chain(to)
+                })
+            })
+            .filter(|id| *id > 0 && table.column(*id).is_some())
+            .collect();
+        linked.sort_unstable();
+        linked.dedup();
+
+        if linked != table.linked {
+            table.linked = linked;
+            object.changed = true;
+        }
+    }
 }
 
 // One operation, applied to the call's objects
@@ -606,6 +647,7 @@ fn apply(
                     name,
                     schema,
                     values: values_arg(operation)?,
+                    ..EnumDef::default()
                 })
             } else {
                 let mut table = match operation.get("columns") {
@@ -620,9 +662,7 @@ fn apply(
                         note: None,
                         next: 1,
                         columns: Vec::new(),
-                        indexes: Vec::new(),
-                        checks: Vec::new(),
-                        parts: Default::default(),
+                        ..TableDef::default()
                     }
                     .with_columns(list)?,
                 };
@@ -821,6 +861,58 @@ fn apply(
             }
 
             objects[at_object].changed = true;
+        }
+        "detail" => {
+            // A level set on tables and enums by name, or on every one of the page
+            // (docs/specs/database-detail-levels.md, item 17)
+            let level = text_arg(operation, "level")?.unwrap_or_default();
+            let Some(detail) = Detail::parse(&level) else {
+                return refuse("level: full, keys or header");
+            };
+            let wanted: Vec<usize> = match operation.get("tables") {
+                Some(Value::String(all)) if all == "all" => (0..objects.len())
+                    .filter(|at| {
+                        !objects[*at].removed
+                            && matches!(objects[*at].def, Def::Table(_) | Def::Enum(_))
+                    })
+                    .collect(),
+                Some(Value::Array(names)) => {
+                    let mut found = Vec::new();
+
+                    for name in names {
+                        let name = name.as_str().unwrap_or_default();
+                        found.push(find(
+                            objects,
+                            name,
+                            &[ObjectKind::Table, ObjectKind::Enum],
+                            "table nor enum",
+                        )?);
+                    }
+
+                    found
+                }
+                _ => return refuse("tables: a list of names, or \"all\""),
+            };
+
+            for at in wanted {
+                let object = &mut objects[at];
+
+                match &mut object.def {
+                    Def::Table(table) => table.detail = detail,
+                    // An enum has no key: keys is its header
+                    Def::Enum(enumeration) => {
+                        enumeration.detail = if detail == Detail::Full {
+                            Detail::Full
+                        } else {
+                            Detail::Header
+                        };
+                    }
+                    // A view, a sequence and a routine have no level
+                    Def::View(_) | Def::Sequence(_) | Def::Routine(_) => continue,
+                }
+
+                object.changed = true;
+            }
         }
         "remove" => {
             let wanted = name_arg(operation, "table")?;
@@ -1877,14 +1969,21 @@ fn ends_of(link: &Link, from: &Object, to: &Object) -> (Value, Value) {
     };
     let end = |object: &Object, columns: Vec<u32>, side: u8| {
         let (x, y, width, height) = object.bounds;
+        // Each column's row among those its table's level shows, or its header
+        // (docs/specs/database-detail-levels.md, item 4); a composite end's unknown columns left
+        // out, as the front's rowsSpan
         let ats: Vec<f64> = columns
             .iter()
+            .filter(|column| {
+                columns.len() == 1
+                    || object
+                        .table()
+                        .is_some_and(|table| table.column(**column).is_some())
+            })
             .map(|column| {
-                let place = object
+                object
                     .table()
-                    .and_then(|table| table.column(*column))
-                    .map_or(0, |(place, _)| place);
-                row_middle(place, height)
+                    .map_or(0.5, |table| column_at(table, *column, height))
             })
             .collect();
         let top = ats.iter().copied().fold(f64::INFINITY, f64::min);
@@ -2576,6 +2675,17 @@ pub fn database_view(connection: &Connection, page: &Page) -> Result<Value, Tool
 
         if let (Some(view), Value::Object(box_view)) = (view.as_object_mut(), placed(object)) {
             view.extend(box_view);
+        }
+
+        // Its detail level, when not full (docs/specs/database-detail-levels.md, item 17)
+        let detail = match &object.def {
+            Def::Table(table) => table.detail,
+            Def::Enum(enumeration) => enumeration.detail,
+            Def::View(_) | Def::Sequence(_) | Def::Routine(_) => Detail::Full,
+        };
+
+        if let (Some(view), true) = (view.as_object_mut(), detail != Detail::Full) {
+            view.insert("detail".to_owned(), json!(detail.name()));
         }
 
         if let (Some(view), Some(table)) = (view.as_object_mut(), object.table()) {

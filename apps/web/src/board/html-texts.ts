@@ -43,6 +43,9 @@ const css = (color: number): string => `#${color.toString(16).padStart(6, '0')}`
 
 // The labels' colours: the lines', and the selection's; the texts' shades
 const LINE_CSS = BRICK_COLORS.map(css);
+// A faded block's texts, as faint as the GPU's veil leaves them (board-blocks.ts VEIL_ALPHA)
+const FADED_TEXT_OPACITY = '0.3';
+
 // The texts' tones: the colours' shades, then the blocks' own (palette-glsl.ts)
 const TEXT_CSS = TEXT_TONES.map(css);
 const LABEL_SELECTED = '#2563eb';
@@ -185,6 +188,20 @@ export class HtmlTexts {
   private frame = 0;
   // The view's zoom at the last update: a frame's title grows by it (titleGrowth)
   private scale = 1;
+  // The Database blocks a focus or a path fades (docs/specs/database-detail-levels.md, item 9):
+  // their texts drawn faint, as the GPU's veil fades them further out
+  private faded: ReadonlySet<string> | undefined;
+
+  /**
+   * setFaded
+   *
+   * Args:    keys: the bricks whose texts to draw faint (every key each goes by), or undefined
+   * Purpose: a focus's faded blocks shown so in HTML too, from the next update
+   */
+  setFaded(keys: ReadonlySet<string> | undefined): void {
+    this.faded = keys !== undefined && keys.size > 0 ? keys : undefined;
+    this.signature = '';
+  }
 
   constructor(host: HTMLElement, before: Node | null) {
     this.layer = document.createElement('div');
@@ -398,6 +415,11 @@ export class HtmlTexts {
     }
 
     shown.seen = this.frame;
+    const opacity = this.faded?.has(brick.key) === true ? FADED_TEXT_OPACITY : '';
+
+    if (shown.element.style.opacity !== opacity) {
+      shown.element.style.opacity = opacity;
+    }
     const { element } = shown;
 
     if (shown.content !== content) {

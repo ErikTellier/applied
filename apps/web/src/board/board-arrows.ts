@@ -156,6 +156,9 @@ flat in float vAlpha;
 
 out vec4 finalColor;
 
+// A relation faded by a focus or a path: its share of its colour
+const float FADED_ALPHA = 0.15;
+
 // The colours, and the selection's, #2563EB; the bricks' dash and its period, in board units
 ${PALETTES_GLSL}
 const vec3 SELECTED = vec3(37.0, 99.0, 235.0) / 255.0;
@@ -355,6 +358,8 @@ void main() {
 
     if (pillHead >= PILL_FIRST) {
       finalColor = pill(pillHead, vPoint - pillCentre(vEnds.xy, dir), (flags & 2) != 0);
+      // Faded by a focus or a path (flag 64, docs/specs/database-detail-levels.md)
+      finalColor *= (flags & 64) != 0 ? FADED_ALPHA : 1.0;
 
       if (finalColor.a <= 0.0) {
         discard;
@@ -408,6 +413,7 @@ void main() {
   float alpha = cover * on * (filled ? 1.0 : vAlpha);
   // A Database page's relation is grey, whatever its colour (flag 32)
   vec3 color = (flags & 2) != 0 ? SELECTED : (flags & 32) != 0 ? RELATION : COLORS[(flags >> 2) & 7];
+  alpha *= (flags & 64) != 0 ? FADED_ALPHA : 1.0;
   finalColor = vec4(color * alpha, alpha);
 }
 `;

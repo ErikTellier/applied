@@ -80,6 +80,10 @@ import {
   SequenceIcon,
   TableGroupIcon,
   ArrangeTablesIcon,
+  DetailFullIcon,
+  DetailHeaderIcon,
+  DetailKeysIcon,
+  FocusIcon,
   ProblemsIcon,
 } from '../icons.js';
 
@@ -168,6 +172,11 @@ export type RibbonAction =
   | 'db:group'
   | 'db:arrange'
   | 'db:problems'
+  // Its detail levels on every table and its focus (docs/specs/database-detail-levels.md)
+  | 'db:detail:full'
+  | 'db:detail:keys'
+  | 'db:detail:header'
+  | 'db:focus'
   | 'installUpdate'
   // A note's (docs/specs/notes.md): run by its editor
   | 'note:link'
@@ -424,6 +433,37 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
   action('Home', 'Arrange', 'db:arrange', 'Arrange every table (Shift+A)', ArrangeTablesIcon, {
     pages: DATABASE,
   }),
+  // A Database page's detail levels on every table, and the focus on the tables selected
+  // (docs/specs/database-detail-levels.md, items 5 and 10)
+  action('Home', 'Detail', 'db:detail:full', 'Every table in full (Alt+1)', DetailFullIcon, {
+    pages: DATABASE,
+  }),
+  action(
+    'Home',
+    'Detail',
+    'db:detail:keys',
+    'Every table: keys and relations (Alt+2)',
+    DetailKeysIcon,
+    { pages: DATABASE },
+  ),
+  action(
+    'Home',
+    'Detail',
+    'db:detail:header',
+    'Every table: names only (Alt+3)',
+    DetailHeaderIcon,
+    {
+      pages: DATABASE,
+    },
+  ),
+  action(
+    'Home',
+    'Detail',
+    'db:focus',
+    'Focus on neighbours (F); two tables: the path between them',
+    FocusIcon,
+    { pages: DATABASE },
+  ),
   ...HOME_COLORS.map(({ index, name }) =>
     action('Home', 'Colour', `color:${String(index)}` as RibbonAction, name, swatch(index), {
       needs: 'selection',

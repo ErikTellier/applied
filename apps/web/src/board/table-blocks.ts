@@ -16,6 +16,7 @@ import {
   BLOCK_HEADER,
   BODY_PADDING_X,
   CELL_GAP,
+  detailOf,
   FLAG_GAP,
   FLAG_PADDING,
   flagsOf,
@@ -29,10 +30,15 @@ import {
   HEADER_ICON,
   HEADER_PADDING_LEFT,
   HEADER_PADDING_RIGHT,
+  HIDDEN_PILL_ROOM,
+  hiddenCount,
   ROW_HEIGHT,
   ROW_PADDING,
   rowsHeight,
   rowTop,
+  shownBadges,
+  shownColumns,
+  shownSummary,
   VALUE_HEIGHT,
   type BlockTextMeasure,
 } from '../diagrams/database-layout.js';
@@ -40,7 +46,6 @@ import { SQL_TYPES } from '../diagrams/columns.js';
 import {
   checkName,
   checksOf,
-  footerSummary,
   indexesOf,
   indexName,
   indexParts,
@@ -51,15 +56,11 @@ import {
   readEnum,
   readTable,
   type ColumnDef,
+  type EnumDef,
   type TableDef,
 } from '../diagrams/database-model.js';
 import { readView } from '../diagrams/database-views.js';
-import {
-  footerBadges,
-  readRoutine,
-  readSequence,
-  type FooterBadge,
-} from '../diagrams/database-routines.js';
+import { readRoutine, readSequence, type FooterBadge } from '../diagrams/database-routines.js';
 import {
   languagePillWidth,
   routineRows,
@@ -375,6 +376,32 @@ export interface BlockLayout {
   /** A table's band of badges, when it has triggers, a partitioning or row security
    * (docs/specs/database-routines.md, item 14): under its rows, above its footer. */
   band?: FooterParts;
+  /** The count of rows its level hides, `+n`, as a pill at the header's right (its label, its
+   * left edge and width from the block's left edge); undefined when none is hidden
+   * (docs/specs/database-detail-levels.md, item 2). */
+  hidden?: HiddenPill | undefined;
+}
+
+/** The `+n` pill of a block's header: its label, its left edge and its width. */
+export interface HiddenPill {
+  label: string;
+  x: number;
+  width: number;
+}
+
+// The `+n` pill of a block hiding n rows, at the header's right, in the flags' font
+function hiddenPill(
+  count: number,
+  width: number,
+  measure: BlockTextMeasure,
+): HiddenPill | undefined {
+  if (count <= 0) {
+    return undefined;
+  }
+
+  const label = `+${String(count)}`;
+  const pillWidth = measure(label, 'flag') + FLAG_PADDING * 2;
+  return { label, x: width - BLOCK_BORDER - HEADER_PADDING_RIGHT - pillWidth, width: pillWidth };
 }
 
 // The SQL types, lower case: a type not among them names an enum
@@ -650,7 +677,8 @@ function makeLayout(
       return undefined;
     }
 
-    const rows = enumeration.values.map((value, index) => ({
+    const shown = detailOf(enumeration) === 'full' ? enumeration.values : [];
+    const rows = shown.map((value, index) => ({
       id: index + 1,
       top: rowTop(index, VALUE_HEIGHT),
       parts: valueParts(value.name, rowWidth, measure),
@@ -659,12 +687,18 @@ function makeLayout(
     return {
       enumeration: true,
       icon: ENUM_ICON,
-      header: headerParts(enumeration.name, width, measure, enumeration.schema),
+      header: headerParts(
+        enumeration.name,
+        headerRoom(enumeration, width),
+        measure,
+        enumeration.schema,
+      ),
       rowX,
       rowWidth,
       rowHeight: VALUE_HEIGHT,
       rows,
       stamps: rows.length,
+      hidden: hiddenPill(hiddenCount(enumeration), width, measure),
     };
   }
 
@@ -705,7 +739,7 @@ function makeLayout(
     return undefined;
   }
 
-  const rows = table.columns.map((column, index) => ({
+  const rows = shownColumns(table).map((column, index) => ({
     id: column.id,
     top: rowTop(index, ROW_HEIGHT),
     parts: columnParts(column, rowWidth, measure, isIndexed(table, column.id)),
@@ -718,7 +752,8 @@ function makeLayout(
     stamps -= 1;
   }
 
-  const badges = footerBadges(table);
+  // The band and the footer at full only (Keys and Name only show their rows alone)
+  const badges = shownBadges(table);
   const band =
     badges.length > 0
       ? footerParts(
@@ -731,7 +766,7 @@ function makeLayout(
   return {
     enumeration: false,
     icon: table.icon !== null && ICON_NAME.test(table.icon) ? table.icon : TABLE_ICON,
-    header: headerParts(table.name, width, measure, table.schema),
+    header: headerParts(table.name, headerRoom(table, width), measure, table.schema),
     rowX,
     rowWidth,
     rowHeight: ROW_HEIGHT,
@@ -739,6 +774,7 @@ function makeLayout(
     stamps,
     ...(footer ? { footer } : {}),
     ...(band ? { band } : {}),
+    hidden: hiddenPill(hiddenCount(table), width, measure),
   };
 }
 
@@ -796,7 +832,7 @@ function footerOf(
   width: number,
   measure: BlockTextMeasure,
 ): BlockFooter | undefined {
-  const summary = footerSummary(table);
+  const summary = shownSummary(table);
 
   if (summary === '') {
     return undefined;
@@ -898,6 +934,12 @@ function labelLayout(
     stamps: rows.length,
     ...(pill ? { pill } : {}),
   };
+}
+
+// The width the header's name may take: the block's, less the `+n` pill's room when its level is
+// not full (database-layout.ts keeps that room in the block's width)
+function headerRoom(definition: TableDef | EnumDef, width: number): number {
+  return detailOf(definition) === 'full' ? width : width - HIDDEN_PILL_ROOM;
 }
 
 /**

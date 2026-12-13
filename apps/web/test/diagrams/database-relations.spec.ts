@@ -14,7 +14,15 @@ import type { BrickFields } from '@applied/contracts/change';
 import type { PageArrow } from '../../src/board/arrows.js';
 import type { ArrowEdit, EditChange } from '../../src/board/board-editor.js';
 import { ROLE_RELATION, ROLE_TABLE } from '../../src/diagrams/database.js';
-import { ROW_HEIGHT, rowTop } from '../../src/diagrams/database-layout.js';
+import {
+  headerAt,
+  hiddenCount,
+  ROW_HEIGHT,
+  rowTop,
+  shownColumns,
+  tableHeight,
+  tableSize,
+} from '../../src/diagrams/database-layout.js';
 import {
   addColumn,
   blankColumn,
@@ -146,7 +154,8 @@ describe('columnAt and columnOfAt', () => {
     expect(at * HEIGHT).toBe(rowTop(2) + ROW_HEIGHT / 2);
     expect(columnOfAt(orders, at, HEIGHT)).toBe(3);
     expect(columnOfAt(orders, 0.05, HEIGHT)).toBeUndefined();
-    expect(columnAt(orders, 99, HEIGHT)).toBe(0.5);
+    // A column not shown (or not there): the header's middle (database-detail-levels.md, item 4)
+    expect(columnAt(orders, 99, HEIGHT)).toBe(headerAt(HEIGHT));
   });
 });
 
@@ -419,4 +428,85 @@ describe('relationNullable', () => {
 // The definitions read back as written
 it('reads a written table back', () => {
   expect(readTable(writeTable(orders))).toEqual(orders);
+});
+
+// docs/specs/database-detail-levels.md, items 1 to 4
+describe('detail levels', () => {
+  const atKeys: TableDef = { ...orders, detail: 'keys', linked: [] };
+
+  it('shows a table at Keys its keys and the columns its relations join, in order', () => {
+    expect(shownColumns(atKeys).map((column) => column.name)).toEqual(['id']);
+    expect(shownColumns({ ...atKeys, linked: [3] }).map((column) => column.name)).toEqual([
+      'id',
+      'total',
+    ]);
+    expect(shownColumns({ ...orders, detail: 'header' })).toEqual([]);
+    expect(hiddenCount({ ...orders, detail: 'header' })).toBe(3);
+  });
+
+  it('sizes a block from the rows its level shows, its width as at full', () => {
+    const measure = (text: string): number => text.length * 7;
+    const full = tableSize(orders, measure);
+    const keys = tableSize({ ...atKeys, linked: [2] }, measure);
+    const header = tableSize({ ...orders, detail: 'header' }, measure);
+
+    expect(keys.height).toBe(tableHeight({ ...atKeys, linked: [2] }));
+    expect(full.height - keys.height).toBe(ROW_HEIGHT + 2);
+    expect(header.height).toBe(46);
+    expect(header.width).toBe(full.width);
+  });
+
+  it('writes the level last, and only when not full, so a full table reads as before', () => {
+    expect(writeTable(orders)).not.toContain('detail');
+    expect(writeTable({ ...orders, linked: [2] })).not.toContain('linked');
+    expect(writeTable({ ...atKeys, linked: [3, 2, 3] })).toMatch(
+      /"columns":\[.*\],"detail":"keys","linked":\[2,3\]\}$/,
+    );
+    expect(readTable(writeTable({ ...orders, detail: 'header' }))?.detail).toBe('header');
+    expect(readTable(writeTable({ ...atKeys, linked: [2] }))?.linked).toEqual([2]);
+  });
+
+  it('puts an end on the header when its row is hidden, and reads rows among those shown', () => {
+    const header = { ...orders, detail: 'header' as const };
+    expect(columnAt(header, 2, 46)).toBe(headerAt(46));
+
+    const keys = { ...atKeys, linked: [3] };
+    const height = tableHeight(keys);
+    expect(columnAt(keys, 3, height) * height).toBe(rowTop(1) + ROW_HEIGHT / 2);
+    expect(columnOfAt(keys, columnAt(keys, 3, height), height)).toBe(3);
+  });
+
+  it('keeps a table at Keys showing the columns its relations join, in the same batch', () => {
+    const bricks = new Map([
+      ['#1', { ...brick(0, 0, atKeys), height: tableHeight(atKeys) }],
+      ['#2', brick(600, 0, customers)],
+    ]);
+    const arrows = new Map<string, PageArrow>();
+    const made = relation();
+    const follow = followRelations(
+      [{ op: 'create', kind: 'arrow', ref: 'a:1', arrow: made }],
+      world(bricks, arrows),
+    );
+    const update = follow.find((change) => !('kind' in change) && change.op === 'update');
+    const fields = update && !('kind' in update) && update.op === 'update' ? update.fields : {};
+    const table = readTable(fields.text ?? '');
+
+    expect(table?.linked).toEqual([2]);
+    expect(fields.height).toBe(tableHeight({ ...atKeys, linked: [2] }));
+    // The relation then on customer_id's row, the table's second row shown
+    const placed = follow.find((change) => 'kind' in change && change.op === 'update');
+    expect(placed && 'kind' in placed && placed.fields.start?.y).toBe(rowTop(1) + ROW_HEIGHT / 2);
+
+    // Its relation deleted: the column hidden again
+    bricks.set('#1', { ...brick(0, 0, { ...atKeys, linked: [2] }), height: fields.height ?? 0 });
+    arrows.set('a#1', made);
+    const back = followRelations(
+      [{ op: 'delete', kind: 'arrow', id: 'a#1' }],
+      world(bricks, arrows),
+    );
+    const gone = back.find((change) => !('kind' in change) && change.op === 'update');
+    expect(gone && !('kind' in gone) && gone.op === 'update' && gone.fields.height).toBe(
+      tableHeight(atKeys),
+    );
+  });
 });
