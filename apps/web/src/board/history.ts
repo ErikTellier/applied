@@ -214,6 +214,10 @@ export class History implements SelectionEditor {
     return this.editor.arrowAt?.(x, y, reach);
   }
 
+  get database(): boolean {
+    return this.editor.database === true;
+  }
+
   arrowsWithin(rect: Rect): string[] {
     return this.editor.arrowsWithin?.(rect) ?? [];
   }

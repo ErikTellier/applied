@@ -1,0 +1,251 @@
+// A Database page's relations as the arrows' store draws them (docs/specs/database-tables.md,
+// items 9 and 10): their cardinality heads drawn as the pills `1` and `N`, dashed at the key when
+// the foreign key may be null; grey and thin, in the accent when hovered; their ends on the sides
+// of their rows that face each other whatever was saved; and their inner segments in lanes.
+import {
+  HEAD_ARROW,
+  HEAD_ONE,
+  HEAD_ONE_OR_MANY,
+  HEAD_ZERO_OR_MANY,
+  SIDE_E,
+  SIDE_W,
+} from '@applied/contracts/arrow';
+import {
+  HEAD_PILL_MANY,
+  HEAD_PILL_MANY_OPTIONAL,
+  HEAD_PILL_ONE,
+  HEAD_PILL_ONE_OPTIONAL,
+  pillOf,
+} from '../../src/board/arrow-heads.js';
+import { LANE_GAP, Lanes } from '../../src/board/arrow-lanes.js';
+import {
+  ARROW_INSTANCE_FLOATS,
+  ArrowStore,
+  KIND_HEAD,
+  type BrickBox,
+  type PageArrow,
+} from '../../src/board/arrows.js';
+import { ROLE_RELATION } from '../../src/diagrams/database.js';
+
+// A relation from row #1 (the foreign key, many) to row #2 (the key, one), saved from #1's right
+// side to #2's left
+const relation = (startHead = HEAD_ONE_OR_MANY, endHead = HEAD_ONE): PageArrow => ({
+  locked: false,
+  role: ROLE_RELATION,
+  start: { brick: '#1', side: SIDE_E, at: 0.5, x: 0, y: 0 },
+  end: { brick: '#2', side: SIDE_W, at: 0.5, x: 0, y: 0 },
+  width: 1,
+  dashed: false,
+  startHead,
+  endHead,
+  route: 0,
+  bends: [],
+  text: '',
+  textSize: 1,
+  labelAt: 0.5,
+  color: 0,
+  groups: [],
+});
+
+// An arrow's instances: each head's kind (its phase), and the flags of its first instance
+const heads = (store: ArrowStore, key: string): number[] => {
+  const entry = store.get(key);
+  const found: number[] = [];
+
+  for (let i = 0; i < (entry?.capacity ?? 0); i += 1) {
+    const at = ((entry?.first ?? 0) + i) * ARROW_INSTANCE_FLOATS;
+
+    if (store.instances[at + 8] === KIND_HEAD) {
+      found.push(store.instances[at + 6] ?? -1);
+    }
+  }
+
+  return found;
+};
+const flagsOf = (store: ArrowStore, key: string): number =>
+  store.instances[(store.get(key)?.first ?? 0) * ARROW_INSTANCE_FLOATS + 9] ?? 0;
+const widthOf = (store: ArrowStore, key: string): number =>
+  store.instances[(store.get(key)?.first ?? 0) * ARROW_INSTANCE_FLOATS + 7] ?? 0;
+
+describe('pillOf', () => {
+  it('says N for the heads that say many, 1 for the others, nothing for none', () => {
+    expect(pillOf(HEAD_ONE_OR_MANY, false)).toBe(HEAD_PILL_MANY);
+    expect(pillOf(HEAD_ZERO_OR_MANY, true)).toBe(HEAD_PILL_MANY_OPTIONAL);
+    expect(pillOf(HEAD_ONE, false)).toBe(HEAD_PILL_ONE);
+    expect(pillOf(HEAD_ONE, true)).toBe(HEAD_PILL_ONE_OPTIONAL);
+    expect(pillOf(0, false)).toBe(0);
+  });
+});
+
+describe('ArrowStore on a Database page', () => {
+  const boxes = new Map<string, BrickBox>();
+  const live = (brick: number | string) =>
+    boxes.get(typeof brick === 'number' ? `#${String(brick)}` : brick);
+  let nullable = false;
+  const isNull = () => nullable;
+
+  beforeEach(() => {
+    nullable = false;
+    boxes.clear();
+    boxes.set('#1', { x: 0, y: 0, width: 240, height: 30 });
+    boxes.set('#2', { x: 400, y: 200, width: 240, height: 30 });
+  });
+
+  it('draws the cardinality heads as pills, the line grey and 1.5 thick', () => {
+    const store = new ArrowStore(live);
+    store.setDatabase(isNull);
+    store.put('a#1', 1, relation(), 1);
+    store.update();
+
+    expect(heads(store, 'a#1')).toEqual([HEAD_PILL_MANY, HEAD_PILL_ONE]);
+    expect(flagsOf(store, 'a#1') & 32).toBe(32);
+    expect(widthOf(store, 'a#1')).toBe(1.5);
+  });
+
+  it('dashes the pill at the key when the foreign key may be null', () => {
+    nullable = true;
+    const store = new ArrowStore(live);
+    store.setDatabase(isNull);
+    store.put('a#1', 1, relation(), 1);
+    store.update();
+
+    expect(heads(store, 'a#1')).toEqual([HEAD_PILL_MANY, HEAD_PILL_ONE_OPTIONAL]);
+  });
+
+  it('draws the stored heads on any other page, and again once it leaves the Database page', () => {
+    const store = new ArrowStore(live);
+    store.put('a#1', 1, relation(HEAD_ONE_OR_MANY, HEAD_ARROW), 1);
+    store.update();
+    expect(heads(store, 'a#1')).toEqual([HEAD_ONE_OR_MANY, HEAD_ARROW]);
+    expect(flagsOf(store, 'a#1') & 32).toBe(0);
+
+    store.setDatabase(isNull);
+    store.update();
+    expect(heads(store, 'a#1')).toEqual([HEAD_PILL_MANY, HEAD_PILL_ONE]);
+
+    store.setDatabase(undefined);
+    store.update();
+    expect(heads(store, 'a#1')).toEqual([HEAD_ONE_OR_MANY, HEAD_ARROW]);
+  });
+
+  it('leaves each row from the side facing the other, whatever side was saved', () => {
+    const store = new ArrowStore(live);
+    store.setDatabase(isNull);
+    store.put('a#1', 1, relation(), 1);
+    store.update();
+    expect([...(store.get('a#1')?.route.subarray(0, 2) ?? [])]).toEqual([240, 15]);
+
+    // The foreign key's table moved past the other: its end goes to its left side, the key's to
+    // its right
+    boxes.set('#1', { x: 900, y: 0, width: 240, height: 30 });
+    store.touchBrick('#1');
+    store.update();
+    const entry = store.get('a#1');
+    const last = ((entry?.count ?? 0) - 1) * 2;
+    expect([...(entry?.route.subarray(0, 2) ?? [])]).toEqual([900, 15]);
+    expect([...(entry?.route.subarray(last, last + 2) ?? [])]).toEqual([640, 215]);
+  });
+
+  it('leaves both rows on the same side when their tables overlap across', () => {
+    boxes.set('#2', { x: 20, y: 200, width: 300, height: 30 });
+    const store = new ArrowStore(live);
+    store.setDatabase(isNull);
+    store.put('a#1', 1, relation(), 1);
+    store.update();
+    const entry = store.get('a#1');
+    const last = ((entry?.count ?? 0) - 1) * 2;
+
+    // The left edges are closer than the right ones: both leave on the left
+    expect(entry?.route[0]).toBe(0);
+    expect(entry?.route[last]).toBe(20);
+  });
+
+  it('draws a relation hovered in the accent, not another arrow', () => {
+    const store = new ArrowStore(live);
+    store.setDatabase(isNull);
+    store.put('a#1', 1, relation(), 1);
+    store.put('a#2', 2, { ...relation(), role: 0 }, 1);
+    store.update();
+
+    store.hover('a#1');
+    store.update();
+    expect(flagsOf(store, 'a#1') & 2).toBe(2);
+
+    store.hover('a#2');
+    store.update();
+    expect(flagsOf(store, 'a#1') & 2).toBe(0);
+    expect(flagsOf(store, 'a#2') & 2).toBe(0);
+  });
+
+  it('puts two relations from one table to another in lanes LANE_GAP apart', () => {
+    boxes.set('#3', { x: 0, y: 30, width: 240, height: 30 });
+    boxes.set('#4', { x: 400, y: 230, width: 240, height: 30 });
+    const store = new ArrowStore(live);
+    store.setDatabase(isNull);
+    store.put('a#1', 1, relation(), 1);
+    store.put(
+      'a#2',
+      2,
+      {
+        ...relation(),
+        start: { ...relation().start, brick: '#3' },
+        end: { ...relation().end, brick: '#4' },
+      },
+      1,
+    );
+    store.update();
+    const first = store.get('a#1')?.route[2] ?? 0;
+    const second = store.get('a#2')?.route[2] ?? 0;
+
+    expect(Math.abs(second - first)).toBe(LANE_GAP);
+  });
+});
+
+describe('Lanes', () => {
+  // A Z from (0, top) to (200, bottom) through x = 100
+  const zed = (top: number, bottom: number) =>
+    Float64Array.of(0, top, 100, top, 100, bottom, 200, bottom);
+
+  it('moves a segment over the same heights of another source to the next lane', () => {
+    const lanes = new Lanes();
+    const a = zed(0, 100);
+    const b = zed(50, 150);
+    lanes.place(0, 1, a, 4);
+    lanes.place(1, 2, b, 4);
+
+    expect(a[2]).toBe(100);
+    expect([b[2], b[4]]).toEqual([100 + LANE_GAP, 100 + LANE_GAP]);
+  });
+
+  it('shares the lane of its own source, and leaves apart heights alone', () => {
+    const lanes = new Lanes();
+    const a = zed(0, 100);
+    const b = zed(50, 150);
+    const c = zed(200, 300);
+    lanes.place(0, 1, a, 4);
+    lanes.place(1, 1, b, 4);
+    lanes.place(2, 2, c, 4);
+
+    expect(b[2]).toBe(100);
+    expect(c[2]).toBe(100);
+  });
+
+  it('gives a lane back once its route is removed', () => {
+    const lanes = new Lanes();
+    lanes.place(0, 1, zed(0, 100), 4);
+    lanes.remove(0);
+    const b = zed(50, 150);
+    lanes.place(1, 2, b, 4);
+
+    expect(b[2]).toBe(100);
+  });
+
+  it('grows past its first slots', () => {
+    const lanes = new Lanes();
+    lanes.place(0, 1, zed(0, 100), 4);
+    const far = zed(50, 150);
+    lanes.place(100, 2, far, 4);
+
+    expect(far[2]).toBe(100 + LANE_GAP);
+  });
+});

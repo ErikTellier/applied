@@ -8,7 +8,8 @@
 // (docs/specs/arrow-text.md), and the anchors the A and L tools show on the brick under
 // the pointer (docs/specs/arrows.md); the quick-connect handles of the brick hovered or selected
 // alone, and the ghost of the copy a click on the one under the pointer makes
-// (docs/specs/quick-connect.md). In screen pixels over the board, the same at any
+// (docs/specs/quick-connect.md); on a Database page, the hover band on the two rows of the
+// relations hovered or selected (docs/specs/database-tables.md, item 9). In screen pixels over the board, the same at any
 // zoom, drawn by the overlay's shader (docs/specs/overlay-lines.md): smooth, each line a whole
 // number of device pixels on the pixel grid, the frame square cornered (selection-frame.md). Three
 // instanced meshes (the guides, the frames, the rest over them), written again only when the
@@ -60,6 +61,7 @@ import {
 import { keyOf } from './live-layer.js';
 import { boardToScreen, type View, type Viewport } from './camera.js';
 import { SQUARES_MIN_SCALE } from './levels.js';
+import { ROLE_RELATION } from '../diagrams/database.js';
 import {
   brickRadius,
   crossSegments,
@@ -141,6 +143,8 @@ export interface OverlayBricks {
   layoutTarget?: () => { box: LayoutBox; mode: number } | undefined;
   /** The key a saved brick goes by on the page (a reference while it is live), for its marks. */
   keyOfId?: (id: number) => string;
+  /** Whether the page is a Database page: its relations light their rows. */
+  readonly database?: boolean;
 }
 
 /**
@@ -175,6 +179,11 @@ const MARK_ARROW: Rgba[] = [
   { color: 0xf5a524, alpha: 0.7 },
   { color: 0xe5484d, alpha: 0.7 },
 ];
+
+// A row's hover band (docs/specs/database-tables.md, items 4 and 9): #F4F4F5 on the white card,
+// drawn over the row as the ink faint enough to give that colour; its corners, in board units
+const ROW_BAND: Rgba = { color: 0x18181b, alpha: 0.048 };
+const ROW_BAND_RADIUS = 6;
 
 // An anchor's disc, and an arrow's end's, in CSS pixels
 const ANCHOR_PX = 8;
@@ -341,7 +350,7 @@ export class SelectionOverlay {
     };
 
     // The guides, under the frames, over the problems' marks
-    this.drawMarks(bricks, view, viewport, screenRect);
+    this.drawMarks(bricks, view, viewport, screenRect, selection);
     this.drawGuides(selection.guides, view, viewport);
 
     // The brick whose text is open (text-editing.md): its border in the selection's colour, at
@@ -667,10 +676,12 @@ export class SelectionOverlay {
     view: View,
     viewport: Viewport,
     screenRect: (fields: BrickFields) => CssRect,
+    selection: Selection,
   ): void {
     const marks = this.marks;
     const problems = this.problems;
     marks.begin();
+    this.drawRelationRows(selection, bricks, view, screenRect);
 
     if (!problems || view.scale < SQUARES_MIN_SCALE) {
       marks.end();
@@ -749,6 +760,52 @@ export class SelectionOverlay {
     }
 
     marks.end();
+  }
+
+  // The rows of the relations hovered and selected on a Database page, under the marks: the hover
+  // band on each (docs/specs/database-tables.md, item 9)
+  private drawRelationRows(
+    selection: Selection,
+    bricks: OverlayBricks,
+    view: View,
+    screenRect: (fields: BrickFields) => CssRect,
+  ): void {
+    if (bricks.database !== true || !bricks.arrowRoute || view.scale < SQUARES_MIN_SCALE) {
+      return;
+    }
+
+    const ratio = this.ratio;
+    const marks = this.marks;
+    const band = (brick: string | null): void => {
+      const fields = brick === null ? undefined : bricks.fieldsOf(brick);
+
+      if (fields) {
+        const rect = screenRect(fields);
+        marks.rounded(
+          exactBox(rect, ratio),
+          ROW_BAND_RADIUS * view.scale * ratio,
+          0,
+          NONE,
+          ROW_BAND,
+        );
+      }
+    };
+    const light = (key: string): void => {
+      const arrow = isArrowKey(key) ? bricks.arrowRoute?.(key) : undefined;
+
+      if (arrow?.fields.role === ROLE_RELATION) {
+        band(arrow.fields.start.brick);
+        band(arrow.fields.end.brick);
+      }
+    };
+
+    if (selection.hovered !== undefined) {
+      light(selection.hovered);
+    }
+
+    for (const key of selection.selected) {
+      light(key);
+    }
   }
 
   // A table's mark: a disc of the colour centred on its top right corner, a white "!" in it

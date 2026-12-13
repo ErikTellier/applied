@@ -71,6 +71,7 @@ import {
   RankRange,
 } from './hit-test.js';
 import { SQUARES_MIN_SCALE } from './levels.js';
+import { ROLE_RELATION } from '../diagrams/database.js';
 import { soleGroup, unitOf, within } from './groups.js';
 import type { Rect } from './rect.js';
 import {
@@ -283,6 +284,9 @@ export interface SelectionEditor {
   ) => { at: number; x: number; y: number } | undefined;
   arrowAt?: (x: number, y: number, reach: number) => string | undefined;
   arrowsWithin?: (rect: Rect) => string[];
+  /** Whether the page is a Database page: its relations are hovered as its bricks are
+   * (docs/specs/database-tables.md, item 9). */
+  readonly database?: boolean;
   /** The arrows with an end anchored to a brick (a frame's contents, docs/specs/frames.md). */
   arrowsAnchoredTo?: (key: string) => string[];
   /** An arrow's label as drawn now, and the place along its route nearest a point
@@ -1635,7 +1639,12 @@ export class Selection {
       }
     }
 
-    if (this.hovered !== undefined && !this.editor.fieldsOf(this.hovered)) {
+    if (
+      this.hovered !== undefined &&
+      !(isArrowKey(this.hovered)
+        ? this.editor.arrowOf?.(this.hovered)
+        : this.editor.fieldsOf(this.hovered))
+    ) {
       this.hovered = undefined;
       left = true;
     }
@@ -1784,6 +1793,17 @@ export class Selection {
       return;
     }
 
+    // A Database page's relation under the pointer, over the bricks as it is drawn: hovered, its
+    // line and its rows lit (docs/specs/database-tables.md, item 9)
+    const relation = this.relationAt(input);
+
+    if (relation !== undefined) {
+      this.setHovered(this.selected.has(relation) ? undefined : relation);
+      this.setConnecting(this.connector ? this.alone : undefined, -1);
+      this.setCursor('default');
+      return;
+    }
+
     const hit = brickAt(this.source, input.board.x, input.board.y, this.reachOf(input));
     let hovered = hit && !this.selected.has(hit.key) ? hit.key : undefined;
 
@@ -1804,6 +1824,20 @@ export class Selection {
     this.setHovered(hovered);
     this.setConnecting(this.connector ? (hovered ?? this.alone) : undefined, -1);
     this.setCursor('default');
+  }
+
+  // The relation whose line is under the pointer on a Database page, undefined for none (or on
+  // any other page, whose arrows are not hovered)
+  private relationAt(input: PointerInput): string | undefined {
+    if (this.editor.database !== true) {
+      return undefined;
+    }
+
+    const key = this.editor.arrowAt?.(input.board.x, input.board.y, ARROW_REACH_PX / input.scale);
+
+    return key !== undefined && this.editor.arrowOf?.(key)?.role === ROLE_RELATION
+      ? key
+      : undefined;
   }
 
   /**

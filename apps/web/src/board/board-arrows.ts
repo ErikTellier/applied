@@ -7,7 +7,9 @@
 // piece, smoothed over one pixel; a dashed line takes the bricks' dash along the whole route. The
 // line keeps one pixel at least, fainter as it gets thinner; it is drawn in its arrow's colour
 // (docs/specs/diamond-and-colours.md), or in the selection's when its arrow is selected, the same
-// shape. Drawn over every brick and text,
+// shape. On a Database page a relation is drawn grey and thin, its heads the pills `1` and `N`
+// beside the line, each in a square of its own (docs/specs/database-tables.md, item 9); hovered or
+// selected, line and pills take the accent. Drawn over every brick and text,
 // under the overlay, without the depth test. The arrow being drawn is one of these (Key
 // functionality 5): what is drawn is the final arrow.
 import {
@@ -22,13 +24,34 @@ import {
   type WebGLRenderer,
 } from 'pixi.js';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
-import { HEAD_ACROSS } from './arrow-heads.js';
+import {
+  HEAD_ACROSS,
+  HEAD_PILL_ONE,
+  PILL_ABOVE,
+  PILL_OUT,
+  PILL_RADIUS,
+  PILL_SIZE,
+} from './arrow-heads.js';
 import { ARROW_INSTANCE_FLOATS, type ArrowStore } from './arrows.js';
 import { PALETTES_GLSL } from './palette-glsl.js';
 
 const QUAD_CORNERS = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
 const QUAD_TRIANGLES = Uint16Array.of(0, 1, 2, 0, 2, 3);
 const INSTANCE_BYTES = ARROW_INSTANCE_FLOATS * 4;
+
+// A relation's pills, for both shaders: the first pill's kind, the pill's half side and corners,
+// and its middle from its end's tip and the way the head points (into the table): out along the
+// line, then above it (beside it for a line leaving a top or a bottom)
+const PILL_GLSL = /* glsl */ `
+const int PILL_FIRST = ${String(HEAD_PILL_ONE)};
+const float PILL_HALF = ${(PILL_SIZE / 2).toFixed(1)};
+const float PILL_CORNER = ${PILL_RADIUS.toFixed(1)};
+
+vec2 pillCentre(vec2 tip, vec2 dir) {
+  vec2 aside = abs(dir.x) >= abs(dir.y) ? vec2(0.0, -${PILL_ABOVE.toFixed(1)}) : vec2(${PILL_ABOVE.toFixed(1)}, 0.0);
+  return tip - dir * ${PILL_OUT.toFixed(1)} + aside;
+}
+`;
 
 const VERTEX = /* glsl */ `#version 300 es
 in vec2 aPosition;
@@ -53,6 +76,7 @@ flat out float vAlpha;
 
 const float CHUNK = ${CHUNK_SIZE.toFixed(1)};
 const float ACROSS = ${HEAD_ACROSS.toFixed(1)};
+${PILL_GLSL}
 
 void main() {
   mat3 model = uWorldTransformMatrix * uTransformMatrix;
@@ -76,9 +100,17 @@ void main() {
     vec2 dir = ends.zw;
     vec2 across = vec2(-dir.y, dir.x);
     float pad = margin + 1.0 / scale;
-    float back = mix(-pad, aKind.w + pad, aPosition.x);
-    float side = mix(-1.0, 1.0, aPosition.y) * (ACROSS * aKind.z + pad);
-    vec2 corner = tip - dir * back + across * side;
+    vec2 corner;
+
+    if (int(aMore.z + 0.5) >= PILL_FIRST) {
+      // A relation's pill: its own square, beside the line
+      corner = pillCentre(tip, dir) + (aPosition * 2.0 - 1.0) * (PILL_HALF + pad);
+    } else {
+      float back = mix(-pad, aKind.w + pad, aPosition.x);
+      float side = mix(-1.0, 1.0, aPosition.y) * (ACROSS * aKind.z + pad);
+      corner = tip - dir * back + across * side;
+    }
+
     gl_Position = vec4((uProjectionMatrix * model * vec3(corner, 1.0)).xy, 0.0, 1.0);
     vPoint = corner;
     vEnds = ends;
@@ -127,6 +159,11 @@ out vec4 finalColor;
 // The colours, and the selection's, #2563EB; the bricks' dash and its period, in board units
 ${PALETTES_GLSL}
 const vec3 SELECTED = vec3(37.0, 99.0, 235.0) / 255.0;
+// A Database page's relation: its line, #A1A1AA; its pills' fill, #E4E4E7, and text, #52525B
+const vec3 RELATION = vec3(161.0, 161.0, 170.0) / 255.0;
+const vec3 PILL_FILL = vec3(228.0, 228.0, 231.0) / 255.0;
+const vec3 PILL_INK = vec3(82.0, 82.0, 91.0) / 255.0;
+${PILL_GLSL}
 const float DASH = 8.0;
 const float PERIOD = 14.0;
 const float QUARTER = 1.5707963;
@@ -193,6 +230,45 @@ float headDistance(int head, vec2 p, float w) {
   }
 
   return 1e6;
+}
+
+// The signed distance from p to a square of half side h, its corners rounded by r
+float roundedBox(vec2 p, float h, float r) {
+  vec2 q = abs(p) - vec2(h - r);
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+// The distance to a pill's text from p, its middle: \`N\` or \`1\` in strokes, as Inter's semi-bold
+// at 10.5 draws them (7.6 high, stems 1.3 wide)
+float pillText(bool many, vec2 p) {
+  if (many) {
+    vec2 q = vec2(abs(p.x), p.y);
+    return min(segment(q, vec2(2.4, -3.8), vec2(2.4, 3.8)), segment(p, vec2(-2.4, -3.8), vec2(2.4, 3.8)));
+  }
+
+  return min(segment(p, vec2(0.5, -3.8), vec2(0.5, 3.8)), segment(p, vec2(0.5, -3.8), vec2(-1.9, -2.2)));
+}
+
+// A relation's pill (docs/specs/database-tables.md, item 9), p from its middle: its square filled,
+// its text, its border dashed when optional; in the accent when its relation is hovered or
+// selected. Premultiplied
+vec4 pill(int head, vec2 p, bool lit) {
+  float box = roundedBox(p, PILL_HALF, PILL_CORNER);
+  float alpha = clamp(0.5 - box * vScale, 0.0, 1.0);
+  bool many = head == PILL_FIRST + 1 || head == PILL_FIRST + 3;
+  float ink = clamp(0.5 - (pillText(many, p) - 0.65) * vScale, 0.0, 1.0);
+  vec3 text = lit ? vec3(1.0) : PILL_INK;
+  vec3 color = mix(lit ? SELECTED : PILL_FILL, text, ink);
+
+  if (head >= PILL_FIRST + 2) {
+    // A line of one unit inside the edge, in eight dashes around
+    float edge = abs(box + 0.5) - 0.5;
+    float dash = step(0.5, fract(atan(p.y, p.x) / 6.2831853 * 8.0));
+    float line = clamp(0.5 - edge * vScale, 0.0, 1.0) * dash;
+    color = mix(color, lit ? vec3(1.0) : RELATION * 0.8, line);
+  }
+
+  return vec4(color * alpha, alpha);
 }
 
 // The distance from p to the quadratic piece from a to c through the control b, and the place
@@ -275,6 +351,18 @@ void main() {
   } else if (kind == 2) {
     // A head, in its frame: back from the tip along its direction, across it; at its scale
     vec2 dir = vEnds.zw;
+    int pillHead = int(vMore.z + 0.5);
+
+    if (pillHead >= PILL_FIRST) {
+      finalColor = pill(pillHead, vPoint - pillCentre(vEnds.xy, dir), (flags & 2) != 0);
+
+      if (finalColor.a <= 0.0) {
+        discard;
+      }
+
+      return;
+    }
+
     vec2 p = vEnds.xy - vPoint;
     float headScale = vKind.z;
     vec2 local = vec2(dot(p, dir), dot(p, vec2(-dir.y, dir.x))) / headScale;
@@ -318,7 +406,9 @@ void main() {
   int head = int(vMore.z + 0.5);
   bool filled = kind == 2 && (head == 1 || head == 4 || head == 6);
   float alpha = cover * on * (filled ? 1.0 : vAlpha);
-  finalColor = vec4(((flags & 2) != 0 ? SELECTED : COLORS[(flags >> 2) & 7]) * alpha, alpha);
+  // A Database page's relation is grey, whatever its colour (flag 32)
+  vec3 color = (flags & 2) != 0 ? SELECTED : (flags & 32) != 0 ? RELATION : COLORS[(flags >> 2) & 7];
+  finalColor = vec4(color * alpha, alpha);
 }
 `;
 

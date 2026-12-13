@@ -11,7 +11,11 @@
 // CPU, unit tested; the renderer sends `instances` to the GPU when `dirty`. The elbows near the
 // view go around the bricks in their way (docs/specs/routing-around-bricks.md): each one's search
 // window kept and listed in a grid, so a brick moved routes again the arrows it may block or free,
-// within a budget per update, the others waiting on their route.
+// within a budget per update, the others waiting on their route. On a Database page a relation
+// is drawn as workbench's (docs/specs/database-tables.md, items 9 and 10): grey and thin, its
+// corners rounder, its heads the pills `1` and `N`, its ends on the sides of their rows that face
+// each other whatever the sides saved, its inner segments in lanes (arrow-lanes.ts); hovered or
+// selected, in the accent.
 import { BORDER_WIDTHS, NO_GROUPS } from '@applied/contracts/brick';
 import {
   ARROW_TEXT_SIZE,
@@ -32,13 +36,24 @@ import {
   type ArrowFields,
 } from '@applied/contracts/arrow';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
-import { HEAD_BACK, HEAD_REACH, headScale } from './arrow-heads.js';
+import { ROLE_RELATION } from '../diagrams/database.js';
+import {
+  HEAD_BACK,
+  HEAD_REACH,
+  headScale,
+  isMany,
+  pillOf,
+  RELATION_RADIUS,
+  RELATION_WIDTH,
+} from './arrow-heads.js';
+import { Lanes } from './arrow-lanes.js';
 import type { Obstacles } from './arrow-obstacles.js';
 import {
   anchorEnd,
   curvePoint,
   curveTangent,
   flattenCurve,
+  FREE as FREE_END,
   freeEnd,
   MAX_ANY_ROUTE_POINTS,
   MAX_BENDS_PIECES,
@@ -202,6 +217,19 @@ export const strokeWidth = (width: number): number => BORDER_WIDTHS[width] ?? 1.
  */
 export const headReach = (head: number, width: number): number =>
   (HEAD_REACH[head] ?? 0) * headScale(width);
+
+/**
+ * NullableRow
+ *
+ * Usage:  on a Database page, whether a row's column may be null (it does not say `not null` and
+ * is not a key), by the row's id or its reference (docs/specs/database-tables.md, item 9).
+ */
+export type NullableRow = (brick: number | string) => boolean;
+
+/** How far apart two rows' tables must be for their relation to join their facing sides; closer,
+ * both ends leave on the side where the tables' edges line up best (workbench's
+ * `ELBOW_MIN_GAP`), in board units. */
+export const FACING_GAP = 40;
 
 /**
  * BrickBox
@@ -485,6 +513,13 @@ export class ArrowStore {
   // The arrows written again without being routed again (their labels' cut changed)
   private readonly rewrite = new Set<number>();
   private selected = new Set<number>();
+  // The arrow hovered, -1 for none: a relation's is drawn in the accent
+  private hoveredSlot = -1;
+  // On a Database page: whether a row's column may be null (its relations' optional pills);
+  // undefined on any other page, where a relation is drawn as any arrow
+  private nullable: NullableRow | undefined;
+  // The relations' inner segments in their lanes, on a Database page
+  private readonly lanes = new Lanes();
   // The instances no arrow uses
   private unused = 0;
   // While a snapshot loads: no brick looked up one by one, its chunks given after
@@ -504,6 +539,59 @@ export class ArrowStore {
     private readonly lookup: BakedLookup = () => undefined,
     private readonly obstacles?: Obstacles,
   ) {}
+
+  /** Whether the page is a Database page: its relations drawn as such (setDatabase). */
+  get database(): boolean {
+    return this.nullable !== undefined;
+  }
+
+  /**
+   * setDatabase
+   *
+   * Args:    nullable: on a Database page, whether a row's column may be null, by the row's id
+   *          or reference; undefined on any other page
+   * Purpose: the relations drawn as a Database page draws them (docs/specs/database-tables.md,
+   * items 9 and 10), or as any arrow again, from the next update(); a no-op when unchanged
+   */
+  setDatabase(nullable: NullableRow | undefined): void {
+    if (nullable === this.nullable) {
+      return;
+    }
+
+    this.nullable = nullable;
+    this.lanes.clear();
+
+    for (let slot = 0; slot < this.slots; slot += 1) {
+      if (this.states[slot] === HELD && this.roles[slot] === ROLE_RELATION) {
+        this.stale.add(slot);
+      }
+    }
+  }
+
+  /**
+   * hover
+   *
+   * Args:    key: the arrow under the pointer, undefined for none (or a brick's key)
+   * Purpose: a relation hovered drawn in the accent, as one selected (docs/specs/database-tables.md,
+   * item 9); written again only when it changes
+   */
+  hover(key: string | undefined): void {
+    const slot = key !== undefined && isArrowKey(key) ? (this.slotOf(key) ?? -1) : -1;
+
+    if (slot === this.hoveredSlot) {
+      return;
+    }
+
+    if (this.hoveredSlot >= 0) {
+      this.rewrite.add(this.hoveredSlot);
+    }
+
+    if (slot >= 0) {
+      this.rewrite.add(slot);
+    }
+
+    this.hoveredSlot = slot;
+  }
 
   /** The arrows, deleted ones included, made into entries (for tests and tools, not frames). */
   get all(): ArrowEntry[] {
@@ -1856,6 +1944,12 @@ export class ArrowStore {
     this.queued.delete(slot);
     this.gridTake(slot);
     this.selected.delete(slot);
+    this.lanes.remove(slot);
+
+    if (this.hoveredSlot === slot) {
+      this.hoveredSlot = -1;
+    }
+
     const id = this.ids[slot] ?? NaN;
 
     if (!Number.isNaN(id) && this.byId.get(id) === slot) {
@@ -1905,6 +1999,12 @@ export class ArrowStore {
     const bends = this.bends.get(slot);
     const bendCount = bends ? bends.length >> 1 : 0;
     const route = this.styles[slot * STYLE_BYTES + ROUTE] ?? ROUTE_ELBOW;
+    const relation = this.isRelation(slot);
+
+    if (relation) {
+      faceRows(startEnd, endEnd);
+    }
+
     routeWindow(windowScratch, startEnd, endEnd, bends, bendCount);
     this.windows.set(windowScratch, slot * 4);
     // Around the bricks when an elbow near the view (docs/specs/routing-around-bricks.md)
@@ -1949,6 +2049,14 @@ export class ArrowStore {
       this.queued.add(slot);
     }
 
+    // A relation's inner segments in their lanes, apart from the other relations'
+    if (relation && route === ROUTE_ELBOW && bendCount === 0 && count <= MAX_ROUTE_POINTS) {
+      const source = this.bricks[slot * 2] ?? NaN;
+      this.lanes.place(slot, Number.isNaN(source) ? -1 - slot : source, routeScratch, count);
+    } else {
+      this.lanes.remove(slot);
+    }
+
     this.gridPut(slot, obstacles !== undefined);
     this.insets[slot * 2] = startEnd.inset;
     this.insets[slot * 2 + 1] = endEnd.inset;
@@ -1969,6 +2077,29 @@ export class ArrowStore {
 
     this.counts[slot] = count;
     this.placeLabel(slot);
+  }
+
+  // Whether a slot's arrow is drawn as a relation: one on a Database page
+  private isRelation(slot: number): boolean {
+    return this.nullable !== undefined && this.roles[slot] === ROLE_RELATION;
+  }
+
+  // Whether a relation is optional: its foreign key's row (the end that says many, else the
+  // start, as a relation is drawn from its foreign key) may be null
+  private isOptional(slot: number): boolean {
+    const nullable = this.nullable;
+
+    if (!nullable) {
+      return false;
+    }
+
+    const startHead = this.styles[slot * STYLE_BYTES + START_HEAD] ?? 0;
+    const endHead = this.styles[slot * STYLE_BYTES + END_HEAD] ?? 0;
+    const end = isMany(endHead) && !isMany(startHead) ? 1 : 0;
+    const id = this.bricks[slot * 2 + end] ?? NaN;
+    const brick = Number.isNaN(id) ? this.refBricks.get(slot * 2 + end) : id;
+
+    return brick !== undefined && nullable(brick);
   }
 
   // An end's brick as the obstacles' query skips it: its id, its reference, NaN for a free end
@@ -2548,6 +2679,7 @@ export class ArrowStore {
       cutBox[3] = label.y + label.layout.height / 2 + LABEL_GAP;
     }
 
+    const relation = this.isRelation(slot);
     const count =
       this.states[slot] === HELD
         ? emit(
@@ -2559,9 +2691,11 @@ export class ArrowStore {
             this.styles[slot * STYLE_BYTES + START_HEAD] ?? 0,
             this.styles[slot * STYLE_BYTES + END_HEAD] ?? 0,
             this.styles[slot * STYLE_BYTES + ROUTE] ?? ROUTE_ELBOW,
-            this.selected.has(slot),
+            this.selected.has(slot) || (relation && slot === this.hoveredSlot),
             cut,
             this.colors[slot] ?? 0,
+            relation,
+            relation && this.isOptional(slot),
           )
         : 0;
 
@@ -2739,6 +2873,42 @@ export function sameArrow(a: PageArrow | null, b: PageArrow | null): boolean {
   return a === null || b === null ? a === b : JSON.stringify(a) === JSON.stringify(b);
 }
 
+/**
+ * faceRows
+ *
+ * Args:    start, end: a relation's ends, each on its row, written in place
+ * Purpose: the ends moved to the sides of their rows that face each other, at their middles
+ * (docs/specs/database-tables.md, items 9 and 10): right to left when the start's row is left of
+ * the other's by FACING_GAP at least, left to right when right of it; otherwise both on the side
+ * where their edges line up best, the route going round. So an end changes side as its table
+ * moves past the other, whatever side was saved. A free end, or one on an arrow, is left alone.
+ */
+export function faceRows(start: RouteEnd, end: RouteEnd): void {
+  if (start.side === FREE_END || end.side === FREE_END || start.width <= 0 || end.width <= 0) {
+    return;
+  }
+
+  let from: number;
+  let to: number;
+
+  if (start.left + start.width + FACING_GAP <= end.left) {
+    from = SIDE_E;
+    to = SIDE_W;
+  } else if (end.left + end.width + FACING_GAP <= start.left) {
+    from = SIDE_W;
+    to = SIDE_E;
+  } else {
+    from =
+      Math.abs(start.left - end.left) < Math.abs(start.left + start.width - end.left - end.width)
+        ? SIDE_W
+        : SIDE_E;
+    to = from;
+  }
+
+  anchorEnd(start, start.left, start.top, start.width, start.height, from, 0.5);
+  anchorEnd(end, end.left, end.top, end.width, end.height, to, 0.5);
+}
+
 // The instance being written in `scratch`, and the arrow's place and look it takes: its chunk's
 // corner (positions from it, exact in float32 there and the same whatever the view, the shader
 // adding the chunks between it and the view's, so a pan writes nothing), its line's width, its
@@ -2750,6 +2920,11 @@ let originX = 0;
 let originY = 0;
 let lineWidth = 0;
 let lineFlags = 0;
+// The corners' radius of the route being written
+let cornerRadius = ARROW_RADIUS;
+
+// The flag of a Database page's relation: its line grey whatever its colour (board-arrows.ts)
+const RELATION_FLAG = 32;
 
 // An instance written: its kind, its first and second points (a head's second is its direction,
 // not a place), its third (a corner's centre, a quadratic piece's control point), its phase (a
@@ -2797,20 +2972,31 @@ function emit(
   n: number,
   width: number,
   dashed: boolean,
-  startHead: number,
-  endHead: number,
+  storedStart: number,
+  storedEnd: number,
   routeKind: number,
   selected: boolean,
   cut: boolean,
   color: number,
+  relation = false,
+  optional = false,
 ): number {
   if (n < 2) {
     return 0;
   }
 
-  const scale = headScale(width);
-  lineWidth = strokeWidth(width);
-  lineFlags = (dashed ? 1 : 0) | (selected ? 2 : 0) | ((color & 7) << 2);
+  // A Database page's relation: thin and grey (flag 32), its corners rounder, its heads its
+  // pills, the line running to its ends beside them; optional, the pill at the key dashed (the
+  // foreign key's end says many, or is the start)
+  const manyAtEnd = isMany(storedEnd) && !isMany(storedStart);
+  const startHead = relation ? pillOf(storedStart, optional && manyAtEnd) : storedStart;
+  const endHead = relation ? pillOf(storedEnd, optional && !manyAtEnd) : storedEnd;
+
+  const scale = relation ? 1 : headScale(width);
+  lineWidth = relation ? RELATION_WIDTH : strokeWidth(width);
+  cornerRadius = relation ? RELATION_RADIUS : ARROW_RADIUS;
+  lineFlags =
+    (dashed ? 1 : 0) | (selected ? 2 : 0) | ((color & 7) << 2) | (relation ? RELATION_FLAG : 0);
   cellX = Math.floor((route[base] ?? 0) / CHUNK_SIZE);
   cellY = Math.floor((route[base + 1] ?? 0) / CHUNK_SIZE);
   originX = cellX * CHUNK_SIZE;
@@ -2883,7 +3069,7 @@ function emitPolyline(
   radii[n - 1] = Math.min(endBack, lengths[n - 2] ?? 0);
 
   for (let i = 1; i < n - 1; i += 1) {
-    radii[i] = Math.min(ARROW_RADIUS, (lengths[i - 1] ?? 0) / 2, (lengths[i] ?? 0) / 2);
+    radii[i] = Math.min(cornerRadius, (lengths[i - 1] ?? 0) / 2, (lengths[i] ?? 0) / 2);
   }
 
   let along = 0;
