@@ -1,0 +1,214 @@
+// The board's context menu (docs/specs/whiteboard-shell.md, Key functionality 6): opened by a
+// right-click on the board (the engine selects the object under the pointer first and sets the
+// shell's `contextMenu`) or by the selection bar's "More". On a selection: Cut, Copy, Paste,
+// Duplicate · Bring to front, Send to back and the Order submenu · Group or Ungroup, Lock or
+// Unlock · Move to a new page · Delete, in red. On the empty board: Paste, Select all, Zoom to
+// fit. Each with its key on the right, as the engine's keys have it. Drawn by the lists' menu
+// (list-menu.tsx): its keyboard, its submenus, kept inside the window, the browser's own menu
+// never shown over it.
+import type { ReactElement } from 'react';
+import type { BoardEngine } from '../../board/board-engine.js';
+import type { ShownInspector } from '../../board/inspector-state.js';
+import type { ContextMenuAt } from '../../board/shell-store.js';
+import type { StackCommand } from '../../board/stacking.js';
+import { ORDER_ENTRIES } from '../inspector.js';
+import { ListMenu, type MenuEntry } from '../list-menu.js';
+import {
+  CopyMenuIcon,
+  CutMenuIcon,
+  DeleteMenuIcon,
+  DuplicateMenuIcon,
+  FrontIcon,
+  GroupIcon,
+  LockMenuIcon,
+  NewPageMenuIcon,
+  OrderMenuIcon,
+  PasteIcon,
+  SelectAllIcon,
+  SendBackIcon,
+  UngroupIcon,
+  UnlockMenuIcon,
+  ZoomFitIcon,
+} from './selection-icons.js';
+
+/**
+ * ContextMenuEngine
+ *
+ * Usage:  what the menu uses of the engine (the engine itself fits).
+ */
+export type ContextMenuEngine = Pick<
+  BoardEngine,
+  | 'cut'
+  | 'copy'
+  | 'paste'
+  | 'duplicate'
+  | 'stack'
+  | 'stackable'
+  | 'group'
+  | 'ungroup'
+  | 'toggleLock'
+  | 'portalAction'
+  | 'removeSelected'
+  | 'selectAll'
+  | 'fitAll'
+  | 'closeContextMenu'
+  | 'focus'
+>;
+
+/**
+ * ContextMenuProps
+ *
+ * Usage:  the menu's inputs.
+ *   - engine: the board's engine (ContextMenuEngine)
+ *   - at:     where it opens and on what (the shell's `contextMenu`)
+ *   - state:  what the inspector shows (`engine.inspector`): Group or Ungroup, Lock or Unlock
+ *   - clipboard: the system clipboard, the browser's by default (a test gives its own)
+ */
+export interface ContextMenuProps {
+  engine: ContextMenuEngine;
+  at: ContextMenuAt;
+  state: ShownInspector | undefined;
+  clipboard?: Pick<Clipboard, 'readText' | 'writeText'>;
+}
+
+/**
+ * ContextMenu
+ *
+ * Args:    see ContextMenuProps
+ * Returns: the menu at its place; a pick runs its command and closes it, the keyboard back on
+ *          the board
+ */
+export function ContextMenu({
+  engine,
+  at,
+  state,
+  clipboard = navigator.clipboard,
+}: ContextMenuProps): ReactElement {
+  const close = (): void => {
+    engine.closeContextMenu();
+    engine.focus();
+  };
+  const pick = (run: () => void) => (): void => {
+    close();
+    run();
+  };
+  const item = (
+    label: string,
+    icon: ReactElement,
+    shortcut: string,
+    run: () => void,
+    more: { danger?: boolean; disabled?: boolean } = {},
+  ): MenuEntry => ({
+    kind: 'item',
+    label,
+    icon,
+    shortcut: shortcut.replaceAll('+', ' '),
+    keys: shortcut,
+    onPick: pick(run),
+    ...more,
+  });
+
+  const toClipboard = (text: string | undefined): void => {
+    if (text !== undefined) {
+      void clipboard.writeText(text).catch(() => undefined);
+    }
+  };
+  // Pasted where the right-click was: the engine pastes under the pointer
+  const paste = item('Paste', <PasteIcon />, 'Ctrl+V', () => {
+    void clipboard
+      .readText()
+      .then((text) => {
+        if (text !== '') {
+          engine.paste(text);
+        }
+      })
+      .catch(() => undefined);
+  });
+
+  const entries: MenuEntry[] =
+    at.on === 'board'
+      ? [
+          paste,
+          item('Select all', <SelectAllIcon />, 'Ctrl+A', engine.selectAll),
+          item('Zoom to fit', <ZoomFitIcon />, 'Shift+1', engine.fitAll),
+        ]
+      : selectionEntries(engine, state, item, paste, toClipboard);
+
+  return (
+    <ListMenu
+      x={at.x}
+      y={at.y}
+      label={at.on === 'board' ? 'Board' : 'Selection'}
+      entries={entries}
+      onClose={close}
+    />
+  );
+}
+
+// A menu item made: its label, icon, key, what it runs, whether it deletes or is disabled
+type Item = (
+  label: string,
+  icon: ReactElement,
+  shortcut: string,
+  run: () => void,
+  more?: { danger?: boolean; disabled?: boolean },
+) => MenuEntry;
+
+// The selection's entries: the order's read once, as the menu opens
+function selectionEntries(
+  engine: ContextMenuEngine,
+  state: ShownInspector | undefined,
+  item: Item,
+  paste: MenuEntry,
+  toClipboard: (text: string | undefined) => void,
+): MenuEntry[] {
+  const grouping = state !== undefined && 'grouping' in state ? state.grouping : undefined;
+  const locked = state !== undefined && 'locked' in state && state.locked === true;
+  const orderable = engine.stackable();
+  const order = (command: StackCommand, icon: ReactElement): MenuEntry => {
+    const entry = ORDER_ENTRIES.find((one) => one.command === command);
+
+    return item(
+      entry?.label ?? command,
+      icon,
+      entry?.keys ?? '',
+      () => {
+        engine.stack(command);
+      },
+      { disabled: !orderable[command] },
+    );
+  };
+
+  return [
+    item('Cut', <CutMenuIcon />, 'Ctrl+X', () => {
+      toClipboard(engine.cut());
+    }),
+    item('Copy', <CopyMenuIcon />, 'Ctrl+C', () => {
+      toClipboard(engine.copy());
+    }),
+    paste,
+    item('Duplicate', <DuplicateMenuIcon />, 'Ctrl+D', engine.duplicate),
+    { kind: 'separator' },
+    order('front', <FrontIcon />),
+    order('back', <SendBackIcon />),
+    {
+      kind: 'item',
+      label: 'Order',
+      icon: <OrderMenuIcon />,
+      submenu: [order('forward', <FrontIcon />), order('backward', <SendBackIcon />)],
+    },
+    { kind: 'separator' },
+    grouping === 'ungroup'
+      ? item('Ungroup', <UngroupIcon />, 'Ctrl+Shift+G', engine.ungroup)
+      : item('Group', <GroupIcon />, 'Ctrl+G', engine.group, { disabled: grouping !== 'group' }),
+    locked
+      ? item('Unlock', <UnlockMenuIcon />, 'Ctrl+Shift+L', engine.toggleLock)
+      : item('Lock', <LockMenuIcon />, 'Ctrl+Shift+L', engine.toggleLock),
+    { kind: 'separator' },
+    item('Move to a new page', <NewPageMenuIcon />, 'Ctrl+Alt+F', () => {
+      engine.portalAction('make');
+    }),
+    { kind: 'separator' },
+    item('Delete', <DeleteMenuIcon />, 'Delete', engine.removeSelected, { danger: true }),
+  ];
+}

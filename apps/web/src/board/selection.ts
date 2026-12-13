@@ -1174,6 +1174,123 @@ export class Selection {
   }
 
   /**
+   * selectWithin
+   *
+   * Args:    rect: a board rectangle (Select all: the level's)
+   * Purpose: the objects wholly within it become the selection, as a marquee over it selects
+   * them: a group met with all its members, the locked ones left out; the open text closed
+   */
+  selectWithin(rect: Rect): void {
+    this.scope = [];
+    const met = [
+      ...bricksWithin(this.source, rect).map((hit) => hit.key),
+      ...(this.editor.arrowsWithin?.(rect) ?? []),
+    ];
+    const taken = new Set<string>();
+
+    for (const key of met) {
+      if (!taken.has(key)) {
+        for (const member of this.unitKeys(key)) {
+          if (!this.isLocked(member)) {
+            taken.add(member);
+          }
+        }
+      }
+    }
+
+    this.selectOnly([...taken]);
+  }
+
+  /**
+   * pickAt
+   *
+   * Args:    input: where a right-click happened (docs/specs/whiteboard-shell.md, item 6)
+   * Returns: whether an object is there: the object under it selected first, its group with it,
+   * unless it already is; nothing changed on the empty board or during a gesture
+   */
+  pickAt(input: PointerInput): boolean {
+    if (this.gesture.kind !== 'none') {
+      return this.selected.size > 0;
+    }
+
+    const hit =
+      this.editor.arrowAt?.(input.board.x, input.board.y, ARROW_REACH_PX / input.scale) ??
+      brickAt(this.source, input.board.x, input.board.y, this.reachOf(input))?.key;
+
+    if (hit === undefined) {
+      return false;
+    }
+
+    if (!this.selected.has(hit)) {
+      this.selectOnly(this.unitKeys(hit), true);
+    }
+
+    return true;
+  }
+
+  /**
+   * shiftChanges
+   *
+   * Args:    shifts: objects of the selection (their bricks' and arrows' keys), each with its
+   *          own move in board units (align and distribute, docs/specs/whiteboard-shell.md)
+   * Returns: the changes moving each as a drag moves it: its bricks and what lies inside its
+   * frames, its arrows' free ends (an end on a brick moved follows it); a locked one left
+   */
+  shiftChanges(
+    shifts: readonly { keys: readonly string[]; dx: number; dy: number }[],
+  ): EditChange[] {
+    const moves = shifts.filter((shift) => shift.dx !== 0 || shift.dy !== 0);
+    const bricks = new Map<string, { dx: number; dy: number }>();
+    const arrows = new Map<string, { dx: number; dy: number }>();
+
+    for (const shift of moves) {
+      const contents = this.contentsOf(shift.keys);
+
+      for (const key of [...shift.keys, ...contents.bricks, ...contents.arrows]) {
+        (isArrowKey(key) ? arrows : bricks).set(key, shift);
+      }
+    }
+
+    const changes: EditChange[] = [];
+
+    for (const [key, { dx, dy }] of bricks) {
+      const fields = this.editor.fieldsOf(key);
+
+      if (fields && !fields.locked) {
+        changes.push({
+          op: 'update',
+          id: target(key),
+          fields: { x: fields.x + dx, y: fields.y + dy },
+        });
+      } else {
+        bricks.delete(key);
+      }
+    }
+
+    for (const [key, { dx, dy }] of arrows) {
+      const arrow = this.editor.arrowRoute?.(key);
+
+      if (!arrow || arrow.fields.locked) {
+        continue;
+      }
+
+      const fields = movedArrow(
+        { fields: arrow.fields },
+        dx,
+        dy,
+        (moved) => bricks.get(moved) === arrows.get(key) || arrows.get(moved) === arrows.get(key),
+        this.editor.slideOn ? (host, at) => this.editor.slideOn?.(host, at, dx, dy) : undefined,
+      );
+
+      if (fields) {
+        changes.push({ op: 'update', kind: 'arrow', id: arrowTarget(key), fields });
+      }
+    }
+
+    return changes;
+  }
+
+  /**
    * deleteSelected
    *
    * Returns: whether some were: the bricks selected deleted, the open text closed first
