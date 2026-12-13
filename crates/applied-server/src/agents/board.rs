@@ -772,12 +772,6 @@ pub fn brick_view(
         value.insert("locked".into(), json!(true));
     }
 
-    // Its role on a diagram page, only when it has one, its meaning its page's type's
-    // (docs/specs/diagram-pages.md)
-    if brick.role != 0 {
-        value.insert("role".into(), json!(brick.role));
-    }
-
     Value::Object(value)
 }
 
@@ -1003,11 +997,6 @@ pub fn arrow_view(id: i64, arrow: &ArrowFields, region: &Region, drawn: Option<&
 
     if arrow.locked {
         value.insert("locked".into(), json!(true));
-    }
-
-    // Its role on a diagram page, only when it has one (docs/specs/diagram-pages.md)
-    if arrow.role != 0 {
-        value.insert("role".into(), json!(arrow.role));
     }
 
     Value::Object(value)
@@ -1242,24 +1231,6 @@ pub fn read_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
             .collect::<Vec<_>>(),
     });
 
-    // A Database page's objects, as edit_database names them (docs/specs/database-editor.md, item
-    // 21): its bricks' texts are definitions an agent should not have to parse
-    if page.diagram.as_deref() == Some("database")
-        && offset == 0
-        && frame.is_none()
-        && let Some(record) = answer.as_object_mut()
-    {
-        record.insert(
-            "database".into(),
-            super::database::database_view(connection, &page)?,
-        );
-
-        // Its model's pages, when it has views (docs/specs/database-model-pages.md, item 23)
-        if let Some(model) = super::views::model_view(connection, &page)? {
-            record.insert("model".into(), model);
-        }
-    }
-
     if offset + limit < total
         && let Some(record) = answer.as_object_mut()
     {
@@ -1311,7 +1282,7 @@ pub fn new_brick(args: &Value, region: &Region) -> Result<NewBrick, ToolError> {
 
     if text.chars().count() > MAX_TEXT_LENGTH {
         return refuse(format!(
-            "text: {MAX_TEXT_LENGTH} characters at most on a whiteboard; write longer texts in a note"
+            "text: {MAX_TEXT_LENGTH} characters at most on a whiteboard; split longer texts into several bricks"
         ));
     }
 
@@ -1424,8 +1395,6 @@ pub fn new_brick(args: &Value, region: &Region) -> Result<NewBrick, ToolError> {
             layout: (layout != 0).then_some(layout),
             look: (look != NO_LOOK).then_some(look),
             rich: None,
-            // An agent's box is an annotation: the diagram types give roles (diagram-pages.md)
-            role: 0,
         },
         placed,
         sized,
@@ -1444,7 +1413,7 @@ fn brick_update(
     if let Some(text) = &text {
         if text.chars().count() > MAX_TEXT_LENGTH {
             return refuse(format!(
-                "text: {MAX_TEXT_LENGTH} characters at most on a whiteboard; write longer texts in a note"
+                "text: {MAX_TEXT_LENGTH} characters at most on a whiteboard; split longer texts into several bricks"
             ));
         }
 
@@ -2140,7 +2109,6 @@ impl DefaultBrick for Option<BrickFields> {
             layout: None,
             look: None,
             rich: None,
-            role: 0,
         })
     }
 }
@@ -2201,10 +2169,8 @@ pub fn place_page_card(connection: &Connection, args: &Value) -> ToolResult {
     let page = whiteboard_of(connection, required_integer(args, "page")?)?;
     let shown = super::page_of(connection, required_integer(args, "card")?)?;
 
-    if shown.kind != "whiteboard" || shown.region == 0 || shown.id == page.id {
-        return refuse(
-            "card: a page card shows another whiteboard, not the project's first page nor a note (link a note from a note with [title](page:<id>))",
-        );
+    if shown.region == 0 || shown.id == page.id {
+        return refuse("card: a page card shows another whiteboard, not the project's first page");
     }
 
     let region = Region::of(page.region);
@@ -2239,7 +2205,6 @@ pub fn place_page_card(connection: &Connection, args: &Value) -> ToolResult {
         layout: None,
         look: None,
         rich: None,
-        role: 0,
     };
     plan.add_brick(Some("card"), card, None)?;
     let summary = format!("Placed a card of “{}” on “{}”", shown.title, page.title);

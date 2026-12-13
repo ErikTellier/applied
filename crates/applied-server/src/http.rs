@@ -8,7 +8,7 @@
 use crate::agents::routes::{MCP_PATH, agents_get, agents_put, agents_undo, mcp_other, mcp_post};
 use crate::agents::{AgentMode, Agents};
 use crate::project::{
-    Desktop, action_named, check_project_file, project_json, project_name, search_from,
+    Desktop, action_named, check_project_file, project_json, project_name, search,
 };
 use crate::site::new_token;
 use std::io::Read;
@@ -30,9 +30,9 @@ use crate::baker::Baker;
 use crate::changes::{BatchError, save_changes};
 use crate::db::{DbError, migrate, open};
 use crate::notebook::{
-    Outcome, create_page, create_section, delete_section, update_page, update_section, write_order,
+    Outcome, create_page, create_section, delete_page, delete_section, update_page, update_section,
+    write_order,
 };
-use crate::notes::{MAX_NOTE_BYTES, NoteSave, ink_rule, read_note, write_note};
 use crate::store::{
     Asset, AssetCache, KnownBoard, MAX_GROUP_BLOCK, ensure_board, read_board_since, reserve_groups,
     write_title,
@@ -167,12 +167,6 @@ pub fn api_routes() -> Router<Arc<App>> {
         )
         .route("/v1/pages", post(page_create))
         .route("/v1/pages/{id}", patch(page_update).delete(page_delete))
-        // A note's text (docs/specs/notes.md)
-        .route("/v1/pages/{id}/body", get(note_read).put(note_write))
-        .route("/v1/pages/{id}/problems", get(page_problems))
-        .route("/v1/models/{id}", get(model_read))
-        .route("/v1/models/{id}/remove", post(model_remove))
-        .route("/v1/models/{id}/restore", post(model_restore))
         .route("/v1/notebook/order", put(order))
         .route("/v1/project", get(project))
         .route("/v1/project/{action}", post(project_action))
@@ -415,8 +409,7 @@ async fn find(
     axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Answer {
     let words = query.get("q").cloned().unwrap_or_default();
-    let open = query.get("page").and_then(|page| page.parse::<i64>().ok());
-    let found = blocking(move || search_from(&*lock(&app.reader)?, &words, open)).await?;
+    let found = blocking(move || search(&*lock(&app.reader)?, &words)).await?;
 
     Ok(json_response(
         StatusCode::OK,
@@ -480,10 +473,7 @@ async fn section_delete(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String
 
 async fn page_create(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     let body = json_body(&body)?;
-    let answer = notebook_change(&app, move |connection| create_page(connection, &body)).await;
-    // A view made or given back may have written its model's copies
-    app.baker.changed();
-    answer
+    notebook_change(&app, move |connection| create_page(connection, &body)).await
 }
 
 async fn page_update(
@@ -495,204 +485,9 @@ async fn page_update(
     notebook_change(&app, move |connection| update_page(connection, id, &body)).await
 }
 
-async fn page_delete(
-    State(app): State<Arc<App>>,
-    UrlPath(id): UrlPath<String>,
-    axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
-) -> Answer {
+async fn page_delete(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Answer {
     let id = integer(&id)?;
-    // A main page's views go with it when asked (docs/specs/database-model-pages.md, item 21)
-    let with_views = query.get("with_views").is_some_and(|value| value == "true");
-    notebook_change(&app, move |connection| {
-        crate::notebook::delete_page_with(connection, id, with_views)
-    })
-    .await
-}
-
-// A Database page's model (docs/specs/database-model-pages.md, API): its pages, objects and
-// relations with their copies; 404 for a page that is not a Database page
-async fn model_read(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Answer {
-    let id = integer(&id)?;
-    let model = blocking(move || -> Result<Option<Value>, DbError> {
-        let connection = lock(&app.reader)?;
-
-        match crate::models::model_of_page(&connection, id)? {
-            Some(model) => Ok(Some(crate::models::model_json(&connection, &model)?)),
-            None => Ok(None),
-        }
-    })
-    .await?;
-    let Some(model) = model else {
-        return Err(HttpError::new(404, "No such Database page."));
-    };
-
-    Ok(json_response(
-        StatusCode::OK,
-        serde_json::to_vec(&model).unwrap_or_default(),
-    ))
-}
-
-// Objects deleted from a model (item 11): every copy of the keys given, but those on `except`
-// (the page that deletes its own in its step), with the arrows on them; answers `{ restore }`, the
-// changes that make them again, for the undo
-async fn model_remove(
-    State(app): State<Arc<App>>,
-    UrlPath(id): UrlPath<String>,
-    body: Bytes,
-) -> Answer {
-    let id = integer(&id)?;
-    let body = json_body(&body)?;
-    let mut keys: Vec<u64> = body
-        .get("keys")
-        .and_then(Value::as_array)
-        .map(|keys| keys.iter().filter_map(Value::as_u64).collect())
-        .unwrap_or_default();
-    // Or the objects of bricks, by id
-    let bricks: Vec<i64> = body
-        .get("bricks")
-        .and_then(Value::as_array)
-        .map(|bricks| bricks.iter().filter_map(Value::as_i64).collect())
-        .unwrap_or_default();
-    let except = body.get("except").and_then(Value::as_i64);
-    let writer = app.writer.clone();
-    let answer = blocking(move || -> Result<Option<Value>, DbError> {
-        let mut connection = lock(&writer)?;
-        let transaction = connection.transaction()?;
-        let Some(model) = crate::models::model_of_page(&transaction, id)? else {
-            return Ok(None);
-        };
-        keys.extend(crate::models::keys_of_bricks(&transaction, &bricks)?);
-        let changes = crate::models::removed_from_model(&transaction, &model, &keys, except)?;
-        let restore = crate::models::restore_of(&transaction, &changes)?;
-
-        if !changes.is_empty() {
-            crate::changes::apply_changes(&transaction, &changes)?;
-        }
-
-        transaction.commit()?;
-
-        Ok(Some(json!({ "restore": restore })))
-    })
-    .await?;
-    let Some(answer) = answer else {
-        return Err(HttpError::new(404, "No such Database page."));
-    };
-    app.baker.changed();
-
-    Ok(json_response(
-        StatusCode::OK,
-        serde_json::to_vec(&answer).unwrap_or_default(),
-    ))
-}
-
-// Objects given back to a model (the undo of model_remove): its `restore` changes applied
-async fn model_restore(
-    State(app): State<Arc<App>>,
-    UrlPath(_id): UrlPath<String>,
-    body: Bytes,
-) -> Answer {
-    let body = json_body(&body)?;
-
-    if body
-        .get("changes")
-        .and_then(Value::as_array)
-        .is_some_and(Vec::is_empty)
-    {
-        return Ok(json_response(StatusCode::OK, b"{}".to_vec()));
-    }
-
-    let changes = parse_changes(&body).map_err(|error| HttpError::new(400, error.0))?;
-    let writer = app.writer.clone();
-    let saved = blocking(move || -> Result<i64, DbError> {
-        let mut connection = lock(&writer)?;
-        let transaction = connection.transaction()?;
-        let saved = crate::changes::apply_changes(&transaction, &changes)?;
-        transaction.commit()?;
-        Ok(saved.seq)
-    })
-    .await?;
-    app.baker.changed();
-
-    Ok(json_response(
-        StatusCode::OK,
-        serde_json::to_vec(&json!({ "seq": saved })).unwrap_or_default(),
-    ))
-}
-
-// A diagram page's problems (docs/specs/diagram-pages.md, item 6): its type's rules run on what
-// is saved, on the reader, so they never hold a write; none for a whiteboard or a note
-async fn page_problems(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Answer {
-    let id = integer(&id)?;
-    let checked =
-        blocking(move || crate::diagram_rules::checked_with_pages(&*lock(&app.reader)?, id))
-            .await?;
-    let Some(checked) = checked else {
-        return Err(HttpError::new(404, "No such page."));
-    };
-
-    // Its problems, those ignored apart, and the counts (docs/specs/database-design-checks.md);
-    // one about objects on another page of the model names that page, whose ids it gives
-    // (docs/specs/database-model-pages.md, item 18)
-    Ok(json_response(
-        StatusCode::OK,
-        serde_json::to_vec(&checked.json(id)).unwrap_or_default(),
-    ))
-}
-
-// A note's text and its revision (docs/specs/notes.md); 404 for a page that is not a note
-async fn note_read(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Answer {
-    let id = integer(&id)?;
-    let note = blocking(move || read_note(&*lock(&app.reader)?, id)).await?;
-    let Some(note) = note else {
-        return Err(HttpError::new(404, "No such note."));
-    };
-
-    Ok(json_response(
-        StatusCode::OK,
-        serde_json::to_vec(&note).unwrap_or_default(),
-    ))
-}
-
-// A note's text saved: `{ text, revision, ink? }`, the revision it was made from, and its ink
-// when it changed (docs/specs/ribbon-unified.md). Answers the new revision; 409 with the text,
-// ink and revision as they are now when it was made from an older one
-async fn note_write(
-    State(app): State<Arc<App>>,
-    UrlPath(id): UrlPath<String>,
-    body: Bytes,
-) -> Answer {
-    let (id, body) = (integer(&id)?, json_body(&body)?);
-    let Some(text) = body.get("text").and_then(Value::as_str).map(str::to_owned) else {
-        return Err(HttpError::new(400, "text: not a string"));
-    };
-    let Some(revision) = body.get("revision").and_then(Value::as_i64) else {
-        return Err(HttpError::new(400, "revision: not an integer"));
-    };
-
-    if text.len() > MAX_NOTE_BYTES {
-        return Err(HttpError::new(413, "The note is too long."));
-    }
-
-    let ink = match body.get("ink") {
-        None => None,
-        Some(ink) => Some(ink_rule(ink).map_err(|message| HttpError::new(400, message))?),
-    };
-    let writer = app.writer.clone();
-    let saved =
-        blocking(move || write_note(&*lock(&writer)?, id, &text, ink.as_deref(), revision)).await?;
-
-    match saved {
-        NoteSave::Saved(revision) => Ok(json_response(
-            StatusCode::OK,
-            serde_json::to_vec(&json!({ "revision": revision })).unwrap_or_default(),
-        )),
-        NoteSave::Stale(text, ink, revision) => Ok(json_response(
-            StatusCode::CONFLICT,
-            serde_json::to_vec(&json!({ "text": text, "revision": revision, "ink": ink }))
-                .unwrap_or_default(),
-        )),
-        NoteSave::Missing => Err(HttpError::new(404, "No such note.")),
-    }
+    notebook_change(&app, move |connection| delete_page(connection, id)).await
 }
 
 async fn order(State(app): State<Arc<App>>, body: Bytes) -> Answer {

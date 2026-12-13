@@ -1,18 +1,17 @@
 // The agents' way in (docs/specs/mcp.md): an agent (Claude Code, Claude Desktop, any MCP client)
 // reads and writes the open project through a local MCP server, as a person would, so applied
-// stays sufficient on its own and everything an AI writes lands in it as notes and diagrams the
+// stays sufficient on its own and everything an AI writes lands in it as whiteboards the
 // person can edit by hand. The server answers MCP at /mcp (Streamable HTTP, a bearer token of its
 // own), and `applied.exe mcp` relays a client that starts a command (stdio) to it.
 //
 // Agents are off until the person turns them on (File › Agents), in read-only or read-and-write
 // mode, a choice kept per computer by the desktop app. Every write goes through the same checks as
-// the page's own changes (changes.rs, notebook.rs, notes.rs), lays the frames it touches out again
+// the page's own changes (changes.rs, notebook.rs), lays the frames it touches out again
 // as the front would (layout.rs), and is one step of the agent journal (journal.rs), which the
 // person may undo.
 //
 // - mcp.rs:     the protocol (JSON-RPC), the tools' list and schemas, the guidance sent at start
 // - tools.rs:   the notebook's tools (outline, search, sections and pages)
-// - notes.rs:   the notes' tools, and the ink carried through a text change
 // - board.rs:   the whiteboards' tools (read, edit, page cards), bricks and arrows as agents see them
 // - diagram.rs: draw_diagram, a diagram from nodes and edges laid out by applied's own modes
 // - layout.rs:  the layout frames placed again after an agent's change
@@ -21,17 +20,13 @@
 // - relay.rs:   the stdio relay `applied.exe mcp` runs
 
 pub mod board;
-pub mod database;
-pub mod database_parts;
 pub mod diagram;
 pub mod journal;
 pub mod layout;
 pub mod mcp;
-pub mod notes;
 pub mod relay;
 pub mod routes;
 pub mod tools;
-pub mod views;
 
 use std::net::SocketAddr;
 use std::sync::{Mutex, OnceLock};
@@ -237,18 +232,14 @@ pub fn refuse<T>(message: impl Into<String>) -> Result<T, ToolError> {
 
 /// Page
 ///
-/// Usage:  a page as the tools need it: its id, title, kind ("whiteboard" or "note"), region,
-/// section and parent (0 for none).
+/// Usage:  a page as the tools need it: its id, title, region, section and parent (0 for none).
 #[derive(Clone, Debug)]
 pub struct Page {
     pub id: i64,
     pub title: String,
-    pub kind: String,
     pub region: u32,
     pub section: i64,
     pub parent: i64,
-    /// A diagram page's type (docs/specs/diagram-pages.md), None on the other kinds.
-    pub diagram: Option<String>,
 }
 
 /// page_of
@@ -258,17 +249,15 @@ pub struct Page {
 pub fn page_of(connection: &Connection, id: i64) -> Result<Page, ToolError> {
     let page = connection
         .query_row(
-            "SELECT id, title, kind, region, section, parent, diagram FROM page WHERE id = ?1",
+            "SELECT id, title, region, section, parent FROM page WHERE id = ?1",
             [id],
             |row| {
                 Ok(Page {
                     id: row.get(0)?,
                     title: row.get(1)?,
-                    kind: row.get(2)?,
-                    region: row.get::<_, i64>(3)?.clamp(0, i64::from(u32::MAX)) as u32,
-                    section: row.get(4)?,
-                    parent: row.get(5)?,
-                    diagram: row.get(6)?,
+                    region: row.get::<_, i64>(2)?.clamp(0, i64::from(u32::MAX)) as u32,
+                    section: row.get(3)?,
+                    parent: row.get(4)?,
                 })
             },
         )
@@ -285,19 +274,10 @@ pub fn page_of(connection: &Connection, id: i64) -> Result<Page, ToolError> {
 /// whiteboard_of
 ///
 /// Args:    connection; id: a page's
-/// Returns: the page when it is a whiteboard, a refusal otherwise
+/// Returns: the whiteboard, every page being one, or a refusal that says how to find the pages'
+///          ids
 pub fn whiteboard_of(connection: &Connection, id: i64) -> Result<Page, ToolError> {
-    let page = page_of(connection, id)?;
-
-    // A diagram page is a whiteboard with a type: its annotations are drawn as on any board
-    if page.kind == "note" {
-        return refuse(format!(
-            "Page {id} (\"{}\") is a note: use read_note, write_note or edit_note.",
-            page.title
-        ));
-    }
-
-    Ok(page)
+    page_of(connection, id)
 }
 
 /// Region

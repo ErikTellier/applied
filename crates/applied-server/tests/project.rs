@@ -201,7 +201,7 @@ fn finds_pages_by_title_and_bricks_by_text_with_their_page() {
         }
 
         let none = get(&app, "/v1/search?q=%25", &[]).await.json();
-        assert_eq!(none, json!({ "pages": [], "bricks": [], "notes": [] }));
+        assert_eq!(none, json!({ "pages": [], "bricks": [] }));
     });
 }
 

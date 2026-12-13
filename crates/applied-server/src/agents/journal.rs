@@ -4,8 +4,7 @@
 // an agent writes in the person's documents, and the person's own Ctrl+Z stays theirs.
 //
 // A step's undo is JSON: the board's bricks and arrows as they were (changes in the page's own
-// format, checked again when they are applied), the notes' texts and ink as they were, and the
-// notebook's sections and pages to delete, rename or put back in their places.
+// format, checked again when they are applied), and the notebook's sections and pages to delete, rename or put back in their places.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -21,7 +20,6 @@ use crate::arrows::{ARROW_COLUMNS, fields_of};
 use crate::changes::read_brick;
 use crate::db::{DbError, board_version};
 use crate::notebook::{delete_page, delete_section, notebook_json, update_page, write_order};
-use crate::notes::{NoteSave, write_note};
 use crate::store::arrow_json;
 
 /// How many steps the journal keeps: the older ones are forgotten.
@@ -315,11 +313,6 @@ pub fn brick_json(brick: &BrickFields) -> Value {
         if brick.rich == Some(true) {
             record.insert("rich".into(), json!(true));
         }
-
-        // Its role on a diagram page, only when it has one (docs/specs/diagram-pages.md)
-        if brick.role != 0 {
-            record.insert("role".into(), json!(brick.role));
-        }
     }
 
     value
@@ -343,7 +336,7 @@ fn brick_difference(now: &BrickFields, before: &BrickFields) -> Map<String, Valu
             if !full.contains_key(name) {
                 let none = match name.as_str() {
                     "points" | "image" => json!(""),
-                    "inside" | "layout" | "look" | "role" => json!(0),
+                    "inside" | "layout" | "look" => json!(0),
                     "insideScale" => json!(1),
                     "rich" => json!(false),
                     _ => continue,
@@ -436,15 +429,6 @@ pub fn undo_last(connection: &Connection) -> Result<Undone, ToolError> {
     if let Some(state) = undo.get("board").filter(|state| !state.is_null()) {
         undo_board(&transaction, id, state)?;
         board = true;
-    }
-
-    for note in undo
-        .get("notes")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        undo_note(&transaction, note)?;
     }
 
     for page in undo
@@ -550,26 +534,6 @@ fn undo_board(connection: &Connection, step: i64, state: &Value) -> Result<(), T
     Ok(())
 }
 
-// A note put back as a step left it, provided it was not written since
-fn undo_note(connection: &Connection, note: &Value) -> Result<(), ToolError> {
-    let (Some(page), Some(revision), Some(text)) = (
-        note.get("page").and_then(Value::as_i64),
-        note.get("revision").and_then(Value::as_i64),
-        note.get("text").and_then(Value::as_str),
-    ) else {
-        return Ok(());
-    };
-    let ink = note.get("ink").map(Value::to_string);
-
-    match write_note(connection, page, text, ink.as_deref(), revision)? {
-        NoteSave::Saved(_) => Ok(()),
-        NoteSave::Stale(..) => refuse(format!(
-            "Note {page} was written since: this change cannot be undone."
-        )),
-        NoteSave::Missing => refuse(format!("Note {page} was deleted since.")),
-    }
-}
-
 // A section or a page put back: deleted when the step made it (and it holds nothing since),
 // renamed back, or its old arrangement written again
 fn undo_page(connection: &Connection, page: &Value) -> Result<(), ToolError> {
@@ -634,23 +598,16 @@ fn undo_page(connection: &Connection, page: &Value) -> Result<(), ToolError> {
     }
 }
 
-// Whether a page holds what a person or another step put in it: a note written, or a
-// whiteboard with bricks in its region
+// Whether a page holds what a person or another step put in it: bricks in its region
 fn page_holds_work(connection: &Connection, id: i64) -> Result<bool, DbError> {
-    let found: Option<(String, i64, i64)> = connection
-        .query_row(
-            "SELECT kind, revision, region FROM page WHERE id = ?1",
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
+    let found: Option<i64> = connection
+        .query_row("SELECT region FROM page WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
         .optional()?;
-    let Some((kind, revision, region)) = found else {
+    let Some(region) = found else {
         return Ok(false);
     };
-
-    if kind == "note" {
-        return Ok(revision > 0);
-    }
 
     let region = super::Region::of(region.clamp(0, i64::from(u32::MAX)) as u32);
     let count: i64 = connection.query_row(

@@ -25,8 +25,8 @@
 
 use applied_contracts::arrow::{
     ARROW_TEXT_SIZE, ARROW_THICK, ARROW_THIN, ArrowEnd, ArrowFields, HEAD_ARROW, HEAD_KINDS,
-    HEAD_MANY, HEAD_NONE, HEAD_ONE, LABEL_MIDDLE, ROUTE_CURVED, ROUTE_ELBOW, ROUTE_STRAIGHT,
-    SIDE_E, SIDE_N, SIDE_S, SIDE_W,
+    HEAD_MANY, HEAD_NONE, HEAD_ONE, HEAD_ONE_OR_MANY, HEAD_ZERO_OR_MANY, LABEL_MIDDLE,
+    ROUTE_CURVED, ROUTE_ELBOW, ROUTE_STRAIGHT, SIDE_E, SIDE_N, SIDE_S, SIDE_W,
 };
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, BORDER_WIDTHS, Bricks, INSIDE_ORIGIN, MAX_BRICK_SIDE, SHAPE_DIAMOND,
@@ -568,8 +568,6 @@ impl Sheet {
         bricks.layout.push(0);
         bricks.look.push(look.settings);
         bricks.rich.push(u8::from(look.rich));
-        // The gallery's bricks are a whiteboard's: no role (docs/specs/diagram-pages.md)
-        bricks.role.push(0);
         self.containers.push(container);
 
         bricks.len() - 1
@@ -704,6 +702,25 @@ impl Sheet {
         let look = look.rich();
         let height = rich_height(&text, look, width);
         self.add(x, y, width, height, &text, look)
+    }
+
+    // Where along a rich brick's side the middle of one of its lines lies, from 0 at the top to 1:
+    // its lines centred on the box as a whole, each its own height (no line of the gallery's wraps)
+    fn line_at(&self, brick: usize, line: usize) -> f64 {
+        let height = f64::from(self.bricks.height[brick]);
+        let layout = layout_rich(
+            &self.bricks.text[brick],
+            self.bricks.text_size[brick],
+            f64::from(self.bricks.width[brick]),
+            height,
+            self.bricks.shape[brick],
+            self.bricks.align[brick],
+        )
+        .expect("the fonts are built in");
+        let total: f64 = layout.rows.iter().map(|row| row.height).sum();
+        let above: f64 = layout.rows[..line].iter().map(|row| row.height).sum();
+
+        ((height - total) / 2.0 + above + layout.rows[line].height / 2.0) / height
     }
 
     // A frame at (x, y), `width` wide, laying out the bricks given (each its height, text and
@@ -914,7 +931,6 @@ impl Sheet {
             color: link.color,
             groups: Vec::new(),
             locked: false,
-            role: 0,
         });
     }
 
@@ -1768,9 +1784,6 @@ const PRICING_INSIDE: u32 = 7;
 pub const WELCOME_INSIDE: u32 = 8;
 pub const MEETING_INSIDE: u32 = 9;
 pub const SKETCH_INSIDE: u32 = 10;
-/// The gallery's note (docs/specs/notes.md), its card on the meeting's page: past the panels'
-/// insides (11 to 24), below the groups' ids (101 and up).
-pub const NOTEBOOK_INSIDE: u32 = 25;
 
 const ORDER_INSIDE: u32 = 1;
 const PAYMENT_INSIDE: u32 = 2;
@@ -1866,8 +1879,6 @@ fn notebook_pages(sheet: &mut Sheet) {
         ],
         BOX.fill(BLUE).left(),
     );
-    // The note the meeting fed (docs/specs/notes.md): its card shows its first lines, and opens it
-    card(sheet, 80.0, "Lab notebook", NOTEBOOK_INSIDE);
 
     // Sketchbook: strokes by hand, a highlighter over a word, turned shapes, a group
     sheet.origin = inside_origin(SKETCH_INSIDE);
@@ -1994,22 +2005,171 @@ pub fn welcome_board() -> Diagrams {
     }
 }
 
-/// The region of the gallery's Data model page: the sixth panel's. The page is a Database page
-/// (docs/specs/diagram-pages.md), its tables made by `edit_database` once the gallery is seeded
-/// (gallery.rs); the panel draws only its annotation.
-pub const DATA_MODEL_INSIDE: u32 = FIRST_PANEL_INSIDE + 5;
-
-// The Data model's annotation, beside its tables (gallery.rs draws them): a note, as a person
-// annotates a Database page, under the Catalogue group
 fn data_model(sheet: &mut Sheet) {
+    let mut add = |x: f64, y: f64, lines: &[&str], fill: u8| {
+        sheet.card(
+            x,
+            y,
+            300.0,
+            lines,
+            BOX.fill(fill).border(THICK).left().size(M),
+        )
+    };
+    let customer = add(
+        120.0,
+        180.0,
+        &["# Customer", "---", "`id`", "`name`", "`email`"],
+        BLUE,
+    );
+    let order = add(
+        650.0,
+        180.0,
+        &[
+            "# Order",
+            "---",
+            "`id`",
+            "`customer_id`",
+            "`placed_at`",
+            "`status`",
+            "---",
+            "`place()`",
+            "_cancel()_",
+        ],
+        BLUE,
+    );
+    let line_item = add(
+        1180.0,
+        180.0,
+        &[
+            "# Order line",
+            "---",
+            "`order_id`",
+            "`product_id`",
+            "`quantity`",
+            "`unit_price`",
+        ],
+        GREY,
+    );
+    let address = add(
+        120.0,
+        600.0,
+        &[
+            "# Address",
+            "---",
+            "`id`",
+            "`customer_id`",
+            "`street`",
+            "`city`",
+            "`country`",
+        ],
+        GREY,
+    );
+    let payment = add(
+        650.0,
+        600.0,
+        &[
+            "# Payment",
+            "---",
+            "`id`",
+            "`order_id`",
+            "`amount`",
+            "`method`",
+            "`state`",
+            "---",
+            "`refund(amount)`",
+        ],
+        GREEN,
+    );
+    let product = add(
+        1180.0,
+        600.0,
+        &[
+            "# Product",
+            "---",
+            "`id`",
+            "`category_id`",
+            "`sku`",
+            "`name`",
+            "`price`",
+        ],
+        YELLOW,
+    );
+    let shipment = add(
+        650.0,
+        1000.0,
+        &[
+            "# Shipment",
+            "---",
+            "`id`",
+            "`address_id`",
+            "`carrier`",
+            "`tracking`",
+            "`sent_at`",
+        ],
+        GREY,
+    );
+    let category = add(
+        1180.0,
+        1000.0,
+        &["# Category", "---", "`id`", "`parent_id`", "`name`"],
+        YELLOW,
+    );
     sheet.add(
-        1240.0,
-        560.0,
+        120.0,
+        1020.0,
         300.0,
         120.0,
         "Prices are copied onto the order line when the order is placed.",
         BOX.note(),
     );
+
+    // A class's side at one of its lines (its first field is line 2, under the title and divider)
+    let at = |sheet: &Sheet, brick: usize, side: u8, line: usize| -> Port {
+        (brick, side, sheet.line_at(brick, line))
+    };
+    let one_to = |many: u8| line().heads(HEAD_ONE, many);
+    let to_one = line().heads(HEAD_MANY, HEAD_ONE);
+    let links = [
+        (
+            at(sheet, customer, SIDE_E, 2),
+            at(sheet, order, SIDE_W, 3),
+            one_to(HEAD_ZERO_OR_MANY).label("places"),
+        ),
+        (
+            at(sheet, order, SIDE_E, 2),
+            at(sheet, line_item, SIDE_W, 2),
+            one_to(HEAD_ONE_OR_MANY).label("holds"),
+        ),
+        (
+            at(sheet, line_item, SIDE_E, 3),
+            at(sheet, product, SIDE_E, 2),
+            to_one.clone().label("is"),
+        ),
+        (
+            at(sheet, order, SIDE_W, 2),
+            at(sheet, payment, SIDE_W, 3),
+            one_to(HEAD_ZERO_OR_MANY).label("paid by"),
+        ),
+        (
+            at(sheet, customer, SIDE_W, 2),
+            at(sheet, address, SIDE_W, 3),
+            one_to(HEAD_ONE_OR_MANY).label("ships to"),
+        ),
+        (
+            at(sheet, address, SIDE_E, 2),
+            at(sheet, shipment, SIDE_W, 3),
+            one_to(HEAD_ZERO_OR_MANY).label("receives"),
+        ),
+        (
+            at(sheet, product, SIDE_E, 3),
+            at(sheet, category, SIDE_E, 2),
+            to_one.label("filed in"),
+        ),
+    ];
+
+    for (from, to, link) in links {
+        sheet.link(from, to, link);
+    }
 }
 
 // A sprint's tickets in three columns, frames filled in grey (docs/specs/frames.md) titled above
@@ -2699,22 +2859,21 @@ mod tests {
     }
 
     #[test]
-    fn draws_the_c4_cards_as_rich_bricks_whose_lines_fit() {
-        use applied_contracts::rich_text::{LINE_TITLE, parse_lines};
+    fn draws_the_classes_and_the_c4_cards_as_rich_bricks_whose_lines_fit() {
+        use applied_contracts::rich_text::{LINE_DIVIDER, LINE_TITLE, parse_lines};
 
         let board = diagram_board();
         let bricks = &board.bricks;
         let rich: Vec<usize> = (0..bricks.len()).filter(|&i| bricks.rich[i] == 1).collect();
-        // The system's two context cards, three containers and four components, and the
-        // notebook's welcome text, agenda and actions (the data model is a Database page now,
-        // its tables made once the gallery is seeded)
-        assert_eq!(rich.len(), 12);
+        // The data model's eight classes, the system's two context cards, three containers and
+        // four components, and the notebook's welcome text, agenda and actions
+        assert_eq!(rich.len(), 20);
 
         for &i in &rich {
             let lines = parse_lines(&bricks.text[i]);
             assert_eq!(lines[0].kind, LINE_TITLE, "brick {i}");
-            // Every row written, none cut: as many as in a box as tall as a brick may be, and the
-            // mono lines not wrapped
+            // Every row written, none cut: as many as in a box as tall as a brick may be, and a
+            // class's lines (the links meet them) not wrapped
             let layout = |height: f64| {
                 layout_rich(
                     &bricks.text[i],
@@ -2733,6 +2892,33 @@ mod tests {
                 assert_eq!(rows.len(), lines.len(), "brick {i}");
             }
         }
+
+        // A class's fields in mono under a divider; the links on the lines of their keys
+        let order = rich
+            .iter()
+            .copied()
+            .find(|&i| bricks.text[i].starts_with("# Order\n"))
+            .expect("the order class");
+        let lines = parse_lines(&bricks.text[order]);
+        assert_eq!(lines[1].kind, LINE_DIVIDER);
+        assert!(lines[2].mono && lines[2].text == "id");
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.italic && line.text == "cancel()")
+        );
+        let on_order: Vec<f64> = board
+            .arrows
+            .iter()
+            .flat_map(|arrow| [&arrow.start, &arrow.end])
+            .filter(|end| end.brick == Some(order as u64 + 1))
+            .map(|end| end.at)
+            .collect();
+        assert_eq!(on_order.len(), 3);
+        assert!(
+            on_order.iter().all(|&at| at > 0.2 && at < 0.6),
+            "{on_order:?}"
+        );
     }
 
     #[test]

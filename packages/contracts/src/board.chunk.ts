@@ -50,10 +50,6 @@
 // chunks of version 17, marks a rich text (docs/specs/rich-text.md): a chunk written before reads
 // as plain texts, so the version did not change. Before version 7 that bit was the text size's,
 // and the style is read with bits 3–4 cleared.
-// From version 18 (docs/specs/diagram-pages.md) the looks are followed by the bricks' roles: their
-// count (uint32), the index in the chunk of each brick whose role is not 0 (uint32), then its role
-// (uint8), then zero to three bytes so the chunk ends on a multiple of 4; a brick of no role is not
-// listed.
 import {
   ALIGN_CENTER,
   allocateBricks,
@@ -70,11 +66,9 @@ import {
   MIN_INSIDE_SCALE,
   NO_GROUPS,
   MAX_ORDER,
-  MAX_ROLE,
   MAX_SHAPE,
-  NO_ROLE,
   ORDER_STEP,
-  maxTextLength,
+  MAX_TEXT_LENGTH,
   MIN_STROKE_SIDE,
   NO_IMAGE,
   SHAPE_FRAME,
@@ -91,13 +85,7 @@ import { hasRichText } from './board.rich-text.js';
 export const CHUNK_MAGIC = 'BRK1';
 
 /** The version of the format this codec reads and writes. */
-export const CHUNK_VERSION = 18;
-
-/**
- * The version before the roles (docs/specs/diagram-pages.md): no roles after the looks, read as
- * bricks of no role.
- */
-export const CHUNK_VERSION_BEFORE_ROLES = 17;
+export const CHUNK_VERSION = 17;
 
 /**
  * The version before the looks (docs/specs/shape-settings.md): no looks after the layouts, read as
@@ -316,21 +304,6 @@ export interface Chunk {
    * and its look, packed, one entry each, empty for a chunk with none.
    */
   readonly looks: ChunkLooks;
-  /**
-   * The bricks whose role is not 0 (docs/specs/diagram-pages.md): the brick's index in the chunk
-   * and its role, one entry each, empty for a chunk with none.
-   */
-  readonly roles: ChunkRoles;
-}
-
-/**
- * ChunkRoles
- *
- * Usage:  the roles of a chunk's bricks, as two columns of the same length.
- */
-export interface ChunkRoles {
-  readonly index: Uint32Array<ArrayBuffer>;
-  readonly role: Uint8Array<ArrayBuffer>;
 }
 
 /**
@@ -551,10 +524,8 @@ export function encodeChunk(
   const texts = bricks.text.map((text, i) => {
     // Code points, as the server counts them (a Rust char)
     // eslint-disable-next-line @typescript-eslint/no-misused-spread -- code points are what is counted
-    if ([...text].length > maxTextLength(text)) {
-      throw new RangeError(
-        `Brick ${String(i)}: a text longer than ${String(maxTextLength(text))}.`,
-      );
+    if ([...text].length > MAX_TEXT_LENGTH) {
+      throw new RangeError(`Brick ${String(i)}: a text longer than ${String(MAX_TEXT_LENGTH)}.`);
     }
 
     return encoder.encode(text);
@@ -651,29 +622,11 @@ export function encodeChunk(
     looks.push(i);
   }
 
-  // The bricks with a role, in the chunk's order: any byte is one, its meaning its page's type's
-  const roles: number[] = [];
-
-  for (let i = 0; i < count; i++) {
-    const role = at(bricks.role, i);
-
-    if (role === NO_ROLE) {
-      continue;
-    }
-
-    if (!Number.isInteger(role) || role < 0 || role > MAX_ROLE) {
-      throw new RangeError(`Brick ${String(i)}: no such role ${String(role)}.`);
-    }
-
-    roles.push(i);
-  }
-
   const tableAt = imageTableAt(orderAt, count, groupLength);
   const insidesAt = insideTableAt(imagesEnd(tableAt, count, images.size));
   const layoutsAt = insidesEnd(insidesAt, insides.length);
   const looksAt = layoutsEnd(layoutsAt, layouts.length);
-  const rolesAt = looksEnd(looksAt, looks.length);
-  const buffer = new ArrayBuffer(rolesEnd(rolesAt, roles.length));
+  const buffer = new ArrayBuffer(looksEnd(looksAt, looks.length));
   const header = new DataView(buffer);
 
   for (let i = 0; i < CHUNK_MAGIC.length; i++) {
@@ -689,7 +642,6 @@ export function encodeChunk(
   header.setUint32(insidesAt, insides.length, true);
   header.setUint32(layoutsAt, layouts.length, true);
   header.setUint32(looksAt, looks.length, true);
-  header.setUint32(rolesAt, roles.length, true);
 
   const chunk = columns(buffer, cx, cy, count, textLength, CHUNK_VERSION, pointLength, groupLength);
   const idColumn = new Uint32Array(buffer, CHUNK_HEADER_BYTES, count);
@@ -826,10 +778,6 @@ export function encodeChunk(
     chunk.looks.index[n] = i;
     chunk.looks.look[n] = at(bricks.look, i);
   });
-  roles.forEach((i, n) => {
-    chunk.roles.index[n] = i;
-    chunk.roles.role[n] = at(bricks.role, i);
-  });
 
   return buffer;
 }
@@ -857,8 +805,7 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
   const version = header.getUint32(VERSION_OFFSET, true);
 
-  const roled = version === CHUNK_VERSION;
-  const looked = roled || version === CHUNK_VERSION_BEFORE_ROLES;
+  const looked = version === CHUNK_VERSION;
   const layouted = looked || version === CHUNK_VERSION_BEFORE_LOOKS;
   const insided = layouted || version === CHUNK_VERSION_BEFORE_LAYOUTS;
   const imaged = insided || version === CHUNK_VERSION_BEFORE_INSIDES;
@@ -957,14 +904,6 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
       length = looksEnd(length, header.getUint32(length, true));
     }
-
-    if (roled) {
-      if (buffer.byteLength < length + 4) {
-        throw new RangeError(`A chunk of ${String(count)} bricks lacks its roles.`);
-      }
-
-      length = rolesEnd(length, header.getUint32(length, true));
-    }
   }
 
   if (buffer.byteLength !== length) {
@@ -1041,10 +980,6 @@ export function chunkBricks(chunk: Chunk): Bricks {
 
   for (let n = 0; n < chunk.looks.index.length; n++) {
     bricks.look[at(chunk.looks.index, n)] = at(chunk.looks.look, n);
-  }
-
-  for (let n = 0; n < chunk.roles.index.length; n++) {
-    bricks.role[at(chunk.roles.index, n)] = at(chunk.roles.role, n);
   }
 
   chunkTexts(chunk).forEach((text, i) => {
@@ -1174,17 +1109,11 @@ function layoutsEnd(layoutsAt: number, layouts: number): number {
   return layoutsAt + 4 + layouts * 8;
 }
 
-// Where the looks end (and a chunk of version 17): their count, their indexes (uint32), their
-// looks (uint16), then two bytes when the looks are odd in number, so they end on a multiple of 4;
-// they start where the layouts end, already on a multiple of 4
+// Where a chunk of version 17 ends: its looks' count, their indexes (uint32), their looks (uint16),
+// then two bytes when the looks are odd in number, so the chunk ends on a multiple of 4; they start
+// where the layouts end, already on a multiple of 4
 function looksEnd(looksAt: number, looks: number): number {
   return Math.ceil((looksAt + 4 + looks * 6) / 4) * 4;
-}
-
-// Where a chunk of version 18 ends: its roles' count, their indexes (uint32), their roles (uint8),
-// then zero to three bytes, so the chunk ends on a multiple of 4
-function rolesEnd(rolesAt: number, roles: number): number {
-  return Math.ceil((rolesAt + 4 + roles * 5) / 4) * 4;
 }
 
 // Where the orders start (version 10): after the points, on the next multiple of 4
@@ -1280,7 +1209,6 @@ function columns(
     insides: insideColumns(buffer, version, orderAt, count, groupLength),
     layouts: layoutColumns(buffer, version, orderAt, count, groupLength),
     looks: lookColumns(buffer, version, orderAt, count, groupLength),
-    roles: roleColumns(buffer, version, orderAt, count, groupLength),
   };
 }
 
@@ -1340,7 +1268,7 @@ function lookColumns(
   count: number,
   groupLength: number,
 ): ChunkLooks {
-  if (version < CHUNK_VERSION_BEFORE_ROLES) {
+  if (version < CHUNK_VERSION) {
     return { index: new Uint32Array(0), look: new Uint16Array(0) };
   }
 
@@ -1354,32 +1282,6 @@ function lookColumns(
   return {
     index: new Uint32Array(buffer, looksAt + 4, looks),
     look: new Uint16Array(buffer, looksAt + 4 + looks * 4, looks),
-  };
-}
-
-// The roles of a chunk of version 18, views on its buffer; none before
-function roleColumns(
-  buffer: ArrayBuffer,
-  version: number,
-  orderAt: number,
-  count: number,
-  groupLength: number,
-): ChunkRoles {
-  if (version < CHUNK_VERSION) {
-    return { index: new Uint32Array(0), role: new Uint8Array(0) };
-  }
-
-  const tableAt = imageTableAt(orderAt, count, groupLength);
-  const view = new DataView(buffer);
-  const insidesAt = insideTableAt(imagesEnd(tableAt, count, view.getUint32(tableAt, true)));
-  const layoutsAt = insidesEnd(insidesAt, view.getUint32(insidesAt, true));
-  const looksAt = layoutsEnd(layoutsAt, view.getUint32(layoutsAt, true));
-  const rolesAt = looksEnd(looksAt, view.getUint32(looksAt, true));
-  const roles = view.getUint32(rolesAt, true);
-
-  return {
-    index: new Uint32Array(buffer, rolesAt + 4, roles),
-    role: new Uint8Array(buffer, rolesAt + 4 + roles * 4, roles),
   };
 }
 

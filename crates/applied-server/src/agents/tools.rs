@@ -7,7 +7,7 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use super::journal::{order_of, record};
-use super::{ToolResult, integer_arg, page_of, refuse, required_integer, required_text, text_arg};
+use super::{ToolResult, integer_arg, page_of, refuse, required_integer, required_text};
 use crate::notebook::{create_page, create_section, notebook_json, update_page, write_order};
 use crate::project::search as search_project;
 
@@ -15,7 +15,7 @@ use crate::project::search as search_project;
 ///
 /// Args:    connection: the reader; project: the project's name
 /// Returns: the project's sections, each with its pages nested as the lists show them: each page's
-///          id, title and kind ("whiteboard" or "note")
+///          id and title
 pub fn outline(connection: &Connection, project: &str) -> ToolResult {
     let notebook = notebook_json(connection)?;
     let empty = Vec::new();
@@ -42,7 +42,6 @@ pub fn outline(connection: &Connection, project: &str) -> ToolResult {
                 let mut value = json!({
                     "id": id,
                     "title": page.get("title"),
-                    "kind": page.get("kind"),
                 });
                 let below = nested(pages, section, id);
 
@@ -75,8 +74,7 @@ pub fn outline(connection: &Connection, project: &str) -> ToolResult {
 /// search
 ///
 /// Args:    connection: the reader; args: `{ query }`
-/// Returns: the pages whose title holds the words, the notes' lines and the whiteboards' bricks
-///          that hold them (case and accents ignored), as the app's search finds them
+/// Returns: the pages whose title holds the words and the whiteboards' bricks that hold them (case and accents ignored), as the app's search finds them
 pub fn search(connection: &Connection, args: &Value) -> ToolResult {
     let query = required_text(args, "query")?;
 
@@ -124,34 +122,11 @@ pub fn create_section_tool(connection: &Connection, args: &Value) -> ToolResult 
 
 /// create_page_tool
 ///
-/// Args:    connection: the writer, in the step's transaction; args: `{ title, kind, section?,
-///          parent? }`
+/// Args:    connection: the writer, in the step's transaction; args: `{ title, section?, parent? }`
 /// Returns: the page made, at the end of its section or after its parent's subpages; the step
 ///          recorded
 pub fn create_page_tool(connection: &Connection, args: &Value) -> ToolResult {
-    // A view of a Database page's model (docs/specs/database-model-pages.md, item 22)
-    if let Some(of) = integer_arg(args, "view_of")? {
-        return create_view_tool(connection, args, of);
-    }
-
     let title = required_text(args, "title")?;
-    let kind = text_arg(args, "kind")?.unwrap_or_else(|| "note".into());
-
-    if !matches!(kind.as_str(), "note" | "whiteboard" | "diagram") {
-        return refuse(format!(
-            "kind: \"{kind}\" is not note, whiteboard nor diagram"
-        ));
-    }
-
-    // A diagram page's type, and its settings (docs/specs/diagram-pages.md)
-    let diagram = text_arg(args, "type")?;
-
-    if (kind == "diagram") != diagram.is_some() {
-        return refuse("type: given for a diagram page (\"database\"), and only for one");
-    }
-
-    let settings = Value::Null;
-
     let parent = integer_arg(args, "parent")?.unwrap_or(0);
     let section = match integer_arg(args, "section")? {
         Some(section) => section,
@@ -164,18 +139,7 @@ pub fn create_page_tool(connection: &Connection, args: &Value) -> ToolResult {
             )
             .map_err(super::ToolError::from)?,
     };
-    let mut body = json!({ "section": section, "title": title, "kind": kind, "parent": parent });
-
-    if let Some(record) = body.as_object_mut() {
-        if let Some(diagram) = &diagram {
-            record.insert("diagram".into(), json!(diagram));
-        }
-
-        if !settings.is_null() {
-            record.insert("settings".into(), settings);
-        }
-    }
-
+    let body = json!({ "section": section, "title": title, "parent": parent });
     let made = match create_page(connection, &body)? {
         Ok(made) => made,
         Err(refused) => return refuse(refused.message),
@@ -185,41 +149,12 @@ pub fn create_page_tool(connection: &Connection, args: &Value) -> ToolResult {
         connection,
         "create_page",
         Some(id),
-        &format!("Made the {kind} “{title}”"),
+        &format!("Made the whiteboard “{title}”"),
         &json!({ "pages": [{ "op": "delete_page", "id": id }] }),
     )?;
 
     Ok(json!({
-        "page": id, "title": title, "kind": kind, "type": diagram, "section": section,
-        "parent": parent,
-    }))
-}
-
-// A view made by an agent: a Database page of the model of `of`, under its main page
-fn create_view_tool(connection: &Connection, args: &Value, of: i64) -> ToolResult {
-    let mut body = json!({ "section": page_of(connection, of)?.section, "view_of": of });
-
-    if let (Some(record), Some(title)) = (body.as_object_mut(), text_arg(args, "title")?) {
-        record.insert("title".into(), json!(title));
-    }
-
-    let made = match create_page(connection, &body)? {
-        Ok(made) => made,
-        Err(refused) => return refuse(refused.message),
-    };
-    let id = made.get("id").and_then(Value::as_i64).unwrap_or(0);
-    let title = made.get("title").and_then(Value::as_str).unwrap_or("");
-    record(
-        connection,
-        "create_page",
-        Some(id),
-        &format!("Made the view “{title}”"),
-        &json!({ "pages": [{ "op": "delete_page", "id": id }] }),
-    )?;
-
-    Ok(json!({
-        "page": id, "title": title, "kind": "diagram", "type": "database",
-        "section": made.get("section"), "parent": made.get("parent"), "view_of": of,
+        "page": id, "title": title, "section": section, "parent": parent,
     }))
 }
 

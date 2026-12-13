@@ -19,9 +19,7 @@
 // float32 places widened. Version 9 (docs/specs/free-anchors.md) follows the groups with the ends'
 // hosts: two columns of `count` u32, the arrow the start and the end sit on (0 for none); the
 // style's bit 6 marks a carried start and bit 7 a carried end. Version 8 is read with no host and
-// nothing carried. Version 10 (docs/specs/diagram-pages.md) follows the hosts with the arrows'
-// roles (u8, one an arrow, 0 for none), then zero to three bytes so the snapshot ends on a multiple
-// of 4; version 9 is read as arrows of no role.
+// nothing carried.
 
 use crate::brick::group_rule;
 
@@ -68,10 +66,7 @@ pub const MAX_BENDS: usize = 16;
 
 /// The snapshot's magic, version and sizes.
 pub const ARROWS_MAGIC: &[u8; 4] = b"ARW1";
-pub const ARROWS_VERSION: u32 = 10;
-/// The version before the roles (docs/specs/diagram-pages.md): version 10's layout without its
-/// column of roles, read as arrows of no role.
-pub const ARROWS_VERSION_BEFORE_ROLES: u32 = 9;
+pub const ARROWS_VERSION: u32 = 9;
 /// The version before the hosts (docs/specs/free-anchors.md): version 9's layout without its two
 /// columns of hosts, read with no host and nothing carried.
 pub const ARROWS_VERSION_BEFORE_HOSTS: u32 = 8;
@@ -145,9 +140,6 @@ pub struct ArrowFields<B = Option<u64>> {
     pub groups: Vec<u32>,
     /// Whether it is locked (docs/specs/lock.md): it keeps its ends and bends.
     pub locked: bool,
-    /// Its role on a diagram page (docs/specs/diagram-pages.md), whose meaning is its page's
-    /// type's; 0 for none.
-    pub role: u8,
 }
 
 /// ArrowsError
@@ -194,9 +186,7 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
             * 4;
     // The hosts' two columns after the groups, which end on a multiple of 4
     let hosts_at = groups_at + (count + 1 + group_length) * 4;
-    // The roles after the hosts, then padding so the snapshot ends on a multiple of 4
-    let roles_at = hosts_at + count * 8;
-    let mut out = vec![0u8; (roles_at + count).div_ceil(4) * 4];
+    let mut out = vec![0u8; hosts_at + count * 8];
     out[0..4].copy_from_slice(ARROWS_MAGIC);
     out[4..8].copy_from_slice(&ARROWS_VERSION.to_le_bytes());
     out[8..12].copy_from_slice(&(count as u32).to_le_bytes());
@@ -282,7 +272,6 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
             out[at..at + 4].copy_from_slice(&uint32(host.unwrap_or(0))?.to_le_bytes());
         }
         out[heads_at + i] = (arrow.start_head & 15) | ((arrow.end_head & 15) << 4);
-        out[roles_at + i] = arrow.role;
 
         let bends = arrow.bends.len() >> 1;
 
@@ -311,9 +300,9 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
 
 /// decode_arrows
 ///
-/// Args:    bytes: a snapshot of version 10 down to 3
+/// Args:    bytes: a snapshot of version 9 down to 3
 /// Returns: its ids and arrows (before version 8, the places as float32 read back; before
-/// version 9, no end hosted nor carried; before version 10, no role); an error for other bytes
+/// version 9, no end hosted nor carried); an error for other bytes
 pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), ArrowsError> {
     if bytes.len() < ARROWS_HEADER_BYTES
         || &bytes[0..4] != ARROWS_MAGIC
@@ -327,7 +316,6 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
     let with_heads = version >= ARROWS_VERSION_BEFORE_GROUPS;
     let grouped = version >= ARROWS_VERSION_BEFORE_LOCKS;
     let hosted = version > ARROWS_VERSION_BEFORE_HOSTS;
-    let roled = version > ARROWS_VERSION_BEFORE_ROLES;
     let count = u32_at(bytes, 8) as usize;
     let bend_count = u32_at(bytes, 12) as usize;
     let (arrow_bytes, bend_bytes) = if wide {
@@ -363,11 +351,8 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
     } else {
         fixed + text_length
     };
-    let roles_at = hosts_at + count * 8;
-    let length = if roled {
-        (roles_at + count).div_ceil(4) * 4
-    } else if hosted {
-        roles_at
+    let length = if hosted {
+        hosts_at + count * 8
     } else {
         hosts_at
     };
@@ -503,7 +488,6 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
             label_at: f32_at(column(9, i)),
             color: (bytes[sizes_at + i] >> 2) & 7,
             locked: bytes[sizes_at + i] & LOCKED_STYLE != 0,
-            role: if roled { bytes[roles_at + i] } else { 0 },
             groups: if grouped {
                 let from = u32_at(bytes, groups_at + i * 4) as usize;
                 let to = u32_at(bytes, groups_at + (i + 1) * 4) as usize;
@@ -606,7 +590,6 @@ mod tests {
             color: 5,
             groups: vec![12, 7],
             locked: true,
-            role: 0,
         }
     }
 
@@ -623,35 +606,23 @@ mod tests {
             carried: false,
         };
         hosted.end.carried = true;
-        hosted.role = 7;
         let arrows = vec![arrow(vec![]), hosted];
         let bytes = encode_arrows(&[1, 7], &arrows).unwrap();
         // The groups on the next multiple of 4: three offsets, then two groups an arrow; then
-        // the hosts, two columns of two; then two roles, padded by two
+        // the hosts, two columns of two
         let texts_end = 16 + 2 * 64 + 4 + 2 * 16 + 2 * "Requête".len();
         assert_eq!(
             bytes.len(),
-            texts_end.div_ceil(4) * 4 + 3 * 4 + 4 * 4 + 2 * 8 + 4
+            texts_end.div_ceil(4) * 4 + 3 * 4 + 4 * 4 + 2 * 8
         );
         assert_eq!(decode_arrows(&bytes).unwrap(), (vec![1, 7], arrows));
-    }
-
-    #[test]
-    fn reads_a_version_9_snapshot_as_arrows_of_no_role() {
-        let mut roled = arrow(vec![]);
-        roled.role = 200;
-        let mut old = encode_arrows(&[1], &[roled]).unwrap();
-        // One role, padded by three
-        old.truncate(old.len() - 4);
-        old[4..8].copy_from_slice(&9u32.to_le_bytes());
-        assert_eq!(decode_arrows(&old).unwrap(), (vec![1], vec![arrow(vec![])]));
     }
 
     #[test]
     fn reads_a_version_8_snapshot_with_no_host_and_nothing_carried() {
         let arrows = vec![arrow(vec![])];
         let mut old = encode_arrows(&[1], &arrows).unwrap();
-        old.truncate(old.len() - 12);
+        old.truncate(old.len() - 8);
         old[4..8].copy_from_slice(&8u32.to_le_bytes());
         assert_eq!(decode_arrows(&old).unwrap(), (vec![1], arrows));
     }
@@ -764,7 +735,6 @@ mod tests {
         let (_, read) = decode_arrows(&old).unwrap();
         assert!(read[0].groups.is_empty());
         assert!(decode_arrows(&encoded[..encoded.len() - 4]).is_err());
-        assert!(decode_arrows(&encoded[..encoded.len() - 1]).is_err());
     }
 
     #[test]

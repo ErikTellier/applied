@@ -464,8 +464,7 @@
           "groups": [],
           "angle": 0,
           "locked": false,
-          "image": "",
-          "role": 0
+          "image": ""
         }
       },
       {
@@ -490,8 +489,7 @@
           "groups": [],
           "angle": 0,
           "locked": false,
-          "image": "",
-          "role": 0
+          "image": ""
         }
       },
       {
@@ -531,8 +529,7 @@
           "groups": [],
           "angle": 0,
           "locked": false,
-          "image": "",
-          "role": 0
+          "image": ""
         }
       },
       {
@@ -565,8 +562,7 @@
           "groups": [],
           "angle": 0,
           "locked": false,
-          "image": "",
-          "role": 0
+          "image": ""
         }
       },
       {
@@ -598,8 +594,7 @@
           "groups": [],
           "angle": 0,
           "locked": false,
-          "image": "",
-          "role": 0
+          "image": ""
         }
       },
       {
@@ -633,8 +628,7 @@
           "groups": [],
           "angle": 0,
           "locked": false,
-          "image": "",
-          "role": 0
+          "image": ""
         }
       },
       {
@@ -671,8 +665,7 @@
           "groups": [],
           "angle": 0,
           "locked": false,
-          "image": "",
-          "role": 0
+          "image": ""
         }
       },
       {
@@ -714,7 +707,6 @@
           "color": 0,
           "groups": [],
           "locked": false,
-          "role": 0,
           "route": 0
         }
       },
@@ -758,7 +750,6 @@
           "color": 0,
           "groups": [],
           "locked": false,
-          "role": 0,
           "route": 0
         }
       },
@@ -801,7 +792,6 @@
           "color": 3,
           "groups": [],
           "locked": false,
-          "role": 0,
           "route": 0
         }
       },
@@ -865,8 +855,7 @@
           "labelAt": 0.5,
           "color": 0,
           "groups": [],
-          "locked": false,
-          "role": 0
+          "locked": false
         }
       },
       {
@@ -899,7 +888,6 @@
           "color": 0,
           "groups": [],
           "locked": false,
-          "role": 0,
           "route": 0
         }
       },
@@ -949,7 +937,6 @@
           "color": 0,
           "groups": [],
           "locked": false,
-          "role": 0,
           "route": 0
         }
       },
@@ -984,7 +971,6 @@
           "color": 0,
           "groups": [],
           "locked": false,
-          "role": 0,
           "route": 0
         }
       },
@@ -1430,8 +1416,7 @@
           "groups": [],
           "angle": 0,
           "locked": false,
-          "image": "",
-          "role": 0
+          "image": ""
         }
       }
     ]
@@ -1503,8 +1488,7 @@
           "groups": [],
           "angle": 0,
           "locked": false,
-          "image": "",
-          "role": 0
+          "image": ""
         }
       }
     ]
@@ -1922,8 +1906,7 @@
           "groups": [],
           "angle": 0,
           "locked": false,
-          "image": "",
-          "role": 0
+          "image": ""
         }
       }
     ]
@@ -2086,8 +2069,7 @@
           "groups": [9],
           "angle": 0,
           "locked": false,
-          "image": "",
-          "role": 0
+          "image": ""
         }
       }
     ]
@@ -2222,8 +2204,7 @@
           "groups": [],
           "angle": 0.125,
           "locked": false,
-          "image": "",
-          "role": 0
+          "image": ""
         }
       }
     ]
@@ -2383,8 +2364,7 @@
           "groups": [],
           "angle": 0,
           "locked": false,
-          "image": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
-          "role": 0
+          "image": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
         }
       }
     ]
@@ -2479,8 +2459,7 @@
           "groups": [],
           "angle": 0,
           "locked": true,
-          "image": "",
-          "role": 0
+          "image": ""
         }
       }
     ]
@@ -2533,8 +2512,7 @@
           "locked": false,
           "image": "",
           "inside": 3,
-          "insideScale": 0.10000000149011612,
-          "role": 0
+          "insideScale": 0.10000000149011612
         }
       }
     ]
@@ -2702,8 +2680,7 @@
           "angle": 0,
           "locked": false,
           "image": "",
-          "layout": 65,
-          "role": 0
+          "layout": 65
         }
       }
     ]
@@ -2962,8 +2939,7 @@
           "angle": 0,
           "locked": false,
           "image": "",
-          "look": 199,
-          "role": 0
+          "look": 199
         }
       }
     ]
@@ -3014,8 +2990,7 @@
           "angle": 0,
           "locked": false,
           "image": "",
-          "look": 256,
-          "role": 0
+          "look": 256
         }
       }
     ]
@@ -3066,8 +3041,7 @@
           "angle": 0,
           "locked": false,
           "image": "",
-          "look": 384,
-          "role": 0
+          "look": 384
         }
       }
     ]
@@ -3293,8 +3267,7 @@
           "angle": 0,
           "locked": false,
           "image": "",
-          "rich": true,
-          "role": 0
+          "rich": true
         }
       },
       {
@@ -3320,8 +3293,7 @@
           "angle": 0,
           "locked": false,
           "image": "",
-          "rich": true,
-          "role": 0
+          "rich": true
         }
       },
       {
@@ -3347,8 +3319,7 @@
           "angle": 0,
           "locked": false,
           "image": "",
-          "rich": true,
-          "role": 0
+          "rich": true
         }
       },
       {
@@ -3374,8 +3345,7 @@
           "angle": 0,
           "locked": false,
           "image": "",
-          "rich": false,
-          "role": 0
+          "rich": false
         }
       }
     ]
@@ -3452,8 +3422,7 @@
           "angle": 0,
           "locked": false,
           "image": "",
-          "rich": false,
-          "role": 0
+          "rich": false
         }
       }
     ]
@@ -3517,344 +3486,6 @@
           "brick": {
             "x": 100.01,
             "y": -50,
-            "width": 120,
-            "height": 60,
-            "fill": 2,
-            "border": 1,
-            "dashed": false,
-            "text": "Requête",
-            "textSize": 0,
-            "role": 7
-          }
-        },
-        {
-          "op": "create",
-          "ref": "p",
-          "brick": {
-            "x": 100.01,
-            "y": -50,
-            "width": 1,
-            "height": 60,
-            "fill": 0,
-            "border": 0,
-            "dashed": false,
-            "text": "",
-            "textSize": 0,
-            "shape": 6,
-            "points": "AQIAAAAA//8zAIAAAP///wBAmQ==",
-            "role": 255
-          }
-        },
-        {
-          "op": "create",
-          "ref": "z",
-          "brick": {
-            "x": 100.01,
-            "y": -50,
-            "width": 120,
-            "height": 60,
-            "fill": 2,
-            "border": 1,
-            "dashed": false,
-            "text": "Requête",
-            "textSize": 0,
-            "role": 0
-          }
-        },
-        {
-          "op": "create",
-          "kind": "arrow",
-          "ref": "r",
-          "arrow": {
-            "start": {
-              "brick": "a",
-              "side": 1,
-              "at": 0.5,
-              "x": 220,
-              "y": -20
-            },
-            "end": {
-              "brick": 12,
-              "side": 3,
-              "at": 0.25,
-              "x": 400.004,
-              "y": 15
-            },
-            "width": 1,
-            "dashed": false,
-            "heads": 2,
-            "bends": [300, -20, 300, 15],
-            "role": 4
-          }
-        },
-        {
-          "op": "update",
-          "kind": "arrow",
-          "id": 3,
-          "fields": {
-            "role": 0
-          }
-        }
-      ]
-    },
-    "result": [
-      {
-        "op": "create",
-        "ref": "a",
-        "brick": {
-          "x": 100,
-          "y": -50,
-          "width": 120,
-          "height": 60,
-          "fill": 2,
-          "border": 1,
-          "dashed": false,
-          "text": "Requête",
-          "textSize": 0,
-          "align": 0,
-          "shape": 0,
-          "color": 0,
-          "handSized": false,
-          "points": "",
-          "order": -1,
-          "groups": [],
-          "angle": 0,
-          "locked": false,
-          "image": "",
-          "role": 7
-        }
-      },
-      {
-        "op": "create",
-        "ref": "p",
-        "brick": {
-          "x": 100,
-          "y": -50,
-          "width": 1,
-          "height": 60,
-          "fill": 0,
-          "border": 0,
-          "dashed": false,
-          "text": "",
-          "textSize": 0,
-          "align": 0,
-          "shape": 6,
-          "color": 0,
-          "handSized": false,
-          "points": "AQIAAAAA//8zAIAAAP///wBAmQ==",
-          "order": -1,
-          "groups": [],
-          "angle": 0,
-          "locked": false,
-          "image": "",
-          "role": 255
-        }
-      },
-      {
-        "op": "create",
-        "ref": "z",
-        "brick": {
-          "x": 100,
-          "y": -50,
-          "width": 120,
-          "height": 60,
-          "fill": 2,
-          "border": 1,
-          "dashed": false,
-          "text": "Requête",
-          "textSize": 0,
-          "align": 0,
-          "shape": 0,
-          "color": 0,
-          "handSized": false,
-          "points": "",
-          "order": -1,
-          "groups": [],
-          "angle": 0,
-          "locked": false,
-          "image": "",
-          "role": 0
-        }
-      },
-      {
-        "op": "create",
-        "kind": "arrow",
-        "ref": "r",
-        "arrow": {
-          "start": {
-            "brick": "a",
-            "side": 1,
-            "at": 0.5,
-            "x": 220,
-            "y": -20
-          },
-          "end": {
-            "brick": 12,
-            "side": 3,
-            "at": 0.25,
-            "x": 400,
-            "y": 15
-          },
-          "width": 1,
-          "dashed": false,
-          "startHead": 0,
-          "endHead": 1,
-          "bends": [300, -20, 300, 15],
-          "text": "",
-          "textSize": 1,
-          "labelAt": 0.5,
-          "color": 0,
-          "groups": [],
-          "locked": false,
-          "role": 4,
-          "route": 0
-        }
-      },
-      {
-        "op": "update",
-        "kind": "arrow",
-        "id": 3,
-        "fields": {
-          "role": 0
-        }
-      }
-    ]
-  },
-  {
-    "body": {
-      "changes": [
-        {
-          "op": "update",
-          "id": 1,
-          "fields": {
-            "role": 3
-          }
-        }
-      ]
-    },
-    "result": [
-      {
-        "op": "update",
-        "id": 1,
-        "fields": {
-          "role": 3
-        }
-      }
-    ]
-  },
-  {
-    "body": {
-      "changes": [
-        {
-          "op": "update",
-          "id": 1,
-          "fields": {
-            "role": 256
-          }
-        }
-      ]
-    },
-    "error": "0.fields.role: not an integer from 0 to 255"
-  },
-  {
-    "body": {
-      "changes": [
-        {
-          "op": "update",
-          "id": 1,
-          "fields": {
-            "role": -1
-          }
-        }
-      ]
-    },
-    "error": "0.fields.role: not an integer from 0 to 255"
-  },
-  {
-    "body": {
-      "changes": [
-        {
-          "op": "update",
-          "id": 1,
-          "fields": {
-            "role": 1.5
-          }
-        }
-      ]
-    },
-    "error": "0.fields.role: not an integer from 0 to 255"
-  },
-  {
-    "body": {
-      "changes": [
-        {
-          "op": "update",
-          "id": 1,
-          "fields": {
-            "role": "3"
-          }
-        }
-      ]
-    },
-    "error": "0.fields.role: not an integer from 0 to 255"
-  },
-  {
-    "body": {
-      "changes": [
-        {
-          "op": "update",
-          "kind": "arrow",
-          "id": 3,
-          "fields": {
-            "role": 300
-          }
-        }
-      ]
-    },
-    "error": "0.fields.role: not an integer from 0 to 255"
-  },
-  {
-    "body": {
-      "changes": [
-        {
-          "op": "create",
-          "kind": "arrow",
-          "ref": "r",
-          "arrow": {
-            "start": {
-              "brick": "a",
-              "side": 1,
-              "at": 0.5,
-              "x": 220,
-              "y": -20
-            },
-            "end": {
-              "brick": 12,
-              "side": 3,
-              "at": 0.25,
-              "x": 400.004,
-              "y": 15
-            },
-            "width": 1,
-            "dashed": false,
-            "heads": 2,
-            "bends": [300, -20, 300, 15],
-            "role": true
-          }
-        }
-      ]
-    },
-    "error": "0.arrow.role: not an integer from 0 to 255"
-  },
-  {
-    "body": {
-      "changes": [
-        {
-          "op": "create",
-          "ref": "a",
-          "brick": {
-            "x": 100.01,
-            "y": -50,
             "width": 8,
             "height": 8,
             "fill": 2,
@@ -3889,8 +3520,7 @@
           "groups": [],
           "angle": 0,
           "locked": false,
-          "image": "",
-          "role": 0
+          "image": ""
         }
       }
     ]
@@ -3939,8 +3569,7 @@
           "groups": [],
           "angle": 0,
           "locked": false,
-          "image": "",
-          "role": 0
+          "image": ""
         }
       }
     ]

@@ -56,8 +56,7 @@ function strokeOf(next, count) {
 // (docs/specs/insides.md); with `layouts`, every other frame has a layout
 // (docs/specs/container-layout.md); with `looks`, the rectangles have corners, slants and points
 // and the other filled shapes an opacity, one in two (docs/specs/shape-settings.md); with `rich`,
-// one brick in two with a text is rich (docs/specs/rich-text.md); with `roles`, one brick in
-// three has a role, any byte (docs/specs/diagram-pages.md)
+// one brick in two with a text is rich (docs/specs/rich-text.md)
 function chunkCase(
   name,
   cx,
@@ -69,7 +68,6 @@ function chunkCase(
   layouts = false,
   looks = false,
   rich = false,
-  roles = false,
 ) {
   const next = random(seed);
   const size = 32768;
@@ -155,11 +153,6 @@ function chunkCase(
     if (rich) {
       row.rich = row.shape <= 5 && i % 2 === 0 ? 1 : 0;
     }
-
-    // The role, written only in the case of roles so the other cases keep their rows
-    if (roles) {
-      row.role = i % 3 === 1 ? 1 + ((i * 37) % 255) : 0;
-    }
   });
   // In drawing order: by order, then by id
   rows.sort((a, b) => a.order - b.order || a.id - b.id);
@@ -193,7 +186,6 @@ function chunkCase(
 
     bricks.image[i] = row.image;
     bricks.rich[i] = row.rich ?? 0;
-    bricks.role[i] = row.role ?? 0;
 
     bricks.text[i] = row.text;
     bricks.points[i] = Buffer.from(row.points, 'base64');
@@ -238,8 +230,6 @@ const chunks = [
   chunkCase('bricks with looks', -2, 4, 50, 7, 0, false, false, true),
   // Rich texts among strokes and images: the style's bit 3 (docs/specs/rich-text.md)
   chunkCase('rich texts', 3, -4, 40, 8, 5, false, false, false, true),
-  // Roles among every kind of brick, up to 255 (docs/specs/diagram-pages.md)
-  chunkCase('bricks with roles', -1, 2, 45, 9, 4, false, true, true, false, true),
 ];
 
 // The labels the arrows' cases draw from: none, short, accented, wrapped, beyond the BMP
@@ -271,8 +261,6 @@ function arrowsCase(name, count, seed, origin = 0) {
     color: (i * 3) % 8,
     groups: i % 3 === 1 ? [7 + i, 2_147_483_647 - i].slice(0, 1 + (i % 2)) : [],
     locked: i % 4 === 3,
-    // One arrow in three with a role, up to 255 (docs/specs/diagram-pages.md)
-    role: i % 3 === 2 ? 255 - ((i * 41) % 255) : 0,
   }));
   const ids = arrows.map((_, i) => 3 + i * 2);
 
@@ -622,24 +610,6 @@ const bodies = [
   update({ rich: true }),
   update({ rich: 1 }),
   update({ rich: 'true' }),
-  // Roles (docs/specs/diagram-pages.md): a byte, on any brick and any arrow, its meaning its page's
-  // type's
-  {
-    changes: [
-      { op: 'create', ref: 'a', brick: { ...brick, role: 7 } },
-      { op: 'create', ref: 'p', brick: { ...stroke, role: 255 } },
-      { op: 'create', ref: 'z', brick: { ...brick, role: 0 } },
-      { op: 'create', kind: 'arrow', ref: 'r', arrow: { ...arrow, role: 4 } },
-      { op: 'update', kind: 'arrow', id: 3, fields: { role: 0 } },
-    ],
-  },
-  update({ role: 3 }),
-  update({ role: 256 }),
-  update({ role: -1 }),
-  update({ role: 1.5 }),
-  update({ role: '3' }),
-  { changes: [{ op: 'update', kind: 'arrow', id: 3, fields: { role: 300 } }] },
-  { changes: [{ op: 'create', kind: 'arrow', ref: 'r', arrow: { ...arrow, role: true } }] },
   { changes: [{ op: 'create', ref: 'a', brick: { ...brick, width: 8, height: 8, text: '' } }] },
   {
     changes: [

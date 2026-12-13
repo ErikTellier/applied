@@ -17,7 +17,6 @@ use serde_json::{Map, Value, json};
 
 use crate::changes::{retitle_cards, set_card};
 use crate::db::DbError;
-use crate::notes::ink_rule;
 use crate::store::reserve_groups;
 
 /// The deepest a page is indented: under a page under a page, three levels as OneNote's.
@@ -56,71 +55,20 @@ struct PageRow {
     ord: i64,
     title: String,
     created: String,
-    kind: String,
     region: i64,
     view: Option<(f64, f64, f64)>,
-    // A note's first characters, for its cards (docs/specs/notes.md); empty for a whiteboard
-    excerpt: String,
     // Whether its subpages are folded in the pages list (docs/specs/page-tree.md)
     folded: bool,
-    // A diagram page's type and its options (docs/specs/diagram-pages.md); None and {} otherwise
-    diagram: Option<String>,
-    settings: Value,
 }
 
-/// The kinds a page may be (docs/specs/notes.md).
-pub const PAGE_KINDS: [&str; 3] = ["whiteboard", "note", "diagram"];
-
-/// The types of diagram a page may be created with (docs/specs/diagram-pages.md): those built,
-/// the others listed by the front as "Soon". A page of a type a newer version made is read as it
-/// is, and the front opens it read-only.
-pub const DIAGRAM_TYPES: [&str; 1] = ["database"];
-
-// The settings a page of a type has when it is made: none yet for any type
-fn default_settings(_diagram: &str) -> Value {
-    json!({})
-}
-
-// A type's settings as a body gives them, checked against the type: a Database page's design
-// checks (docs/specs/database-design-checks.md, item 21), written whole. A Database page's old
-// dialect is dropped, so a page deleted before it went comes back (the dialects were dropped,
-// docs/specs/database-editor.md)
-fn settings_rule(diagram: &str, settings: &Value) -> Result<Value, Refused> {
-    let refuse = |message: &str| {
-        Err(Refused {
-            status: 400,
-            message: message.into(),
-        })
-    };
-    let Some(fields) = settings.as_object() else {
-        return refuse("settings: not an object");
-    };
-    let mut kept = default_settings(diagram);
-
-    for (name, value) in fields {
-        match (diagram, name.as_str()) {
-            ("database", "dialect") => {}
-            ("database", "checks") => {
-                match crate::diagram_rules::database_design::Checks::checked(value) {
-                    Ok(checks) => kept["checks"] = checks.json(),
-                    Err(message) => return refuse(&message),
-                }
-            }
-            _ => return refuse("settings: not a setting of this page's type"),
-        }
-    }
-
-    Ok(kept)
-}
-
-// A note's first characters, EXCERPT_LENGTH of them, read with the page for its cards
-const PAGE_COLUMNS: &str = "id, section, parent, ord, title, created, kind, region, view_x, view_y, view_zoom, substr(body, 1, 300), folded, diagram, settings";
+const PAGE_COLUMNS: &str =
+    "id, section, parent, ord, title, created, region, view_x, view_y, view_zoom, folded";
 
 fn page_row(row: &Row) -> rusqlite::Result<PageRow> {
     let view = match (
+        row.get::<_, Option<f64>>(7)?,
         row.get::<_, Option<f64>>(8)?,
         row.get::<_, Option<f64>>(9)?,
-        row.get::<_, Option<f64>>(10)?,
     ) {
         (Some(x), Some(y), Some(zoom)) => Some((x, y, zoom)),
         _ => None,
@@ -133,13 +81,9 @@ fn page_row(row: &Row) -> rusqlite::Result<PageRow> {
         ord: row.get(3)?,
         title: row.get(4)?,
         created: row.get(5)?,
-        kind: row.get(6)?,
-        region: row.get(7)?,
+        region: row.get(6)?,
         view,
-        excerpt: row.get(11)?,
-        folded: row.get::<_, i64>(12)? != 0,
-        diagram: row.get(13)?,
-        settings: serde_json::from_str(&row.get::<_, String>(14)?).unwrap_or_else(|_| json!({})),
+        folded: row.get::<_, i64>(10)? != 0,
     })
 }
 
@@ -151,13 +95,9 @@ fn page_json(page: &PageRow) -> Value {
         "ord": page.ord,
         "title": page.title,
         "created": page.created,
-        "kind": page.kind,
         "region": page.region,
         "view": page.view.map_or(Value::Null, |(x, y, zoom)| json!({ "x": json_number(x), "y": json_number(y), "zoom": json_number(zoom) })),
-        "excerpt": page.excerpt,
         "folded": page.folded,
-        "diagram": page.diagram,
-        "settings": page.settings,
     })
 }
 
@@ -343,97 +283,18 @@ fn section_json(connection: &Connection, id: i64) -> Result<Option<Value>, DbErr
         .optional()?)
 }
 
-/// diagram_of
-///
-/// Args:    connection; id: a page's
-/// Returns: its type of diagram (None for a whiteboard or a note), its settings and its region;
-///          None when there is no such page
-pub fn diagram_of(
-    connection: &Connection,
-    id: i64,
-) -> Result<Option<(Option<String>, Value, u32)>, DbError> {
-    Ok(connection
-        .query_row(
-            "SELECT diagram, settings, region FROM page WHERE id = ?1",
-            [id],
-            |row| {
-                let settings: String = row.get(1)?;
-                Ok((
-                    row.get::<_, Option<String>>(0)?,
-                    serde_json::from_str(&settings).unwrap_or_else(|_| json!({})),
-                    u32::try_from(row.get::<_, i64>(2)?).unwrap_or(0),
-                ))
-            },
-        )
-        .optional()?)
-}
-
-// A page's kind as a body gives it: one of PAGE_KINDS, a whiteboard when it names none
-fn kind_field(body: &Value) -> Result<&'static str, Refused> {
-    match body.get("kind") {
-        None | Some(Value::Null) => Ok(PAGE_KINDS[0]),
-        Some(kind) => PAGE_KINDS
-            .iter()
-            .find(|candidate| kind.as_str() == Some(**candidate))
-            .copied()
-            .ok_or_else(|| Refused {
-                status: 400,
-                message: "kind: not \"whiteboard\", \"note\" nor \"diagram\"".into(),
-            }),
-    }
-}
-
-// A page's type of diagram as a body gives it: one of DIAGRAM_TYPES for a diagram page, none for
-// the other kinds. A page given back (undo) may carry a type this version does not build: it was
-// made by this project, so it is kept as it was.
-fn diagram_field(body: &Value, kind: &str, restored: bool) -> Result<Option<String>, Refused> {
-    let refuse = |message: &str| {
-        Err(Refused {
-            status: 400,
-            message: message.into(),
-        })
-    };
-
-    match (kind, body.get("diagram")) {
-        ("diagram", Some(Value::String(diagram)))
-            if restored || DIAGRAM_TYPES.contains(&diagram.as_str()) =>
-        {
-            Ok(Some(diagram.clone()))
-        }
-        ("diagram", _) => refuse("diagram: not a type of diagram this version makes"),
-        (_, None | Some(Value::Null)) => Ok(None),
-        _ => refuse("diagram: only a diagram page has one"),
-    }
-}
-
-// A page's description as a delete answers it, for its undo: its cards made plain, and a note's
-// text and ink, so the page given back loses nothing
-fn deleted_json(connection: &Connection, page: &PageRow, cards: &[i64]) -> Result<Value, DbError> {
-    let (body, ink): (String, String) = connection
-        .query_row(
-            "SELECT body, ink FROM page WHERE id = ?1",
-            [page.id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?
-        .unwrap_or_else(|| (String::new(), "[]".into()));
+// A page's description as a delete answers it, for its undo: its cards made plain
+fn deleted_json(page: &PageRow, cards: &[i64]) -> Value {
     let mut value = page_json(page);
 
     if let Some(fields) = value.as_object_mut() {
         fields.insert("cards".into(), json!(cards));
-        fields.insert("body".into(), json!(body));
-        // The note's ink as kept: its rule was checked when it was saved
-        fields.insert(
-            "ink".into(),
-            serde_json::from_str(&ink).unwrap_or_else(|_| json!([])),
-        );
     }
 
-    Ok(value)
+    value
 }
 
-// A page given back (undo of a delete): its row as the description carried it, a note with its
-// text and ink
+// A page given back (undo of a delete): its row as the description carried it
 fn restore_page(connection: &Connection, page: &Value, section: i64) -> Outcome<i64> {
     let id = match integer_field(page, "id", 1, i64::MAX) {
         Ok(Some(id)) => id,
@@ -448,24 +309,6 @@ fn restore_page(connection: &Connection, page: &Value, section: i64) -> Outcome<
     let title = match text_field(page, "title", true) {
         Ok(title) => title.unwrap_or_default(),
         Err(refusal) => return Ok(Err(refusal)),
-    };
-    let kind = match kind_field(page) {
-        Ok(kind) => kind,
-        Err(refusal) => return Ok(Err(refusal)),
-    };
-    let diagram = match diagram_field(page, kind, true) {
-        Ok(diagram) => diagram,
-        Err(refusal) => return Ok(Err(refusal)),
-    };
-    let settings = page
-        .get("settings")
-        .filter(|settings| settings.is_object())
-        .map_or_else(|| "{}".to_owned(), Value::to_string);
-    let body = page.get("body").and_then(Value::as_str).unwrap_or("");
-    let ink = match page.get("ink").map(ink_rule) {
-        None => "[]".to_owned(),
-        Some(Ok(ink)) => ink,
-        Some(Err(message)) => return refused(400, message),
     };
     let taken: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM page WHERE id = ?1 OR region = ?2)",
@@ -484,8 +327,8 @@ fn restore_page(connection: &Connection, page: &Value, section: i64) -> Outcome<
     )?;
     let view = page.get("view").filter(|view| view.is_object());
     connection.execute(
-        "INSERT INTO page (id, section, parent, ord, title, created, kind, region, view_x, view_y, view_zoom, body, ink, diagram, settings)
-         VALUES (?1, ?2, ?3, ?4, ?5, coalesce(?6, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ?11, ?7, ?8, ?9, ?10, ?12, ?13, ?14, ?15)",
+        "INSERT INTO page (id, section, parent, ord, title, created, region, view_x, view_y, view_zoom)
+         VALUES (?1, ?2, ?3, ?4, ?5, coalesce(?6, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ?7, ?8, ?9, ?10)",
         params![
             id,
             section,
@@ -497,11 +340,6 @@ fn restore_page(connection: &Connection, page: &Value, section: i64) -> Outcome<
             view.and_then(|view| view.get("x")).and_then(Value::as_f64),
             view.and_then(|view| view.get("y")).and_then(Value::as_f64),
             view.and_then(|view| view.get("zoom")).and_then(Value::as_f64).filter(|zoom| *zoom > 0.0),
-            kind,
-            body,
-            ink,
-            diagram,
-            settings,
         ],
     )?;
 
@@ -630,7 +468,7 @@ pub fn delete_section(connection: &Connection, id: i64) -> Outcome {
 
     for page in read_pages(&transaction, "section = ?1", id)? {
         let cards = unbind_cards(&transaction, page.region)?;
-        pages.push(deleted_json(&transaction, &page, &cards)?);
+        pages.push(deleted_json(&page, &cards));
     }
 
     transaction.execute("DELETE FROM page WHERE section = ?1", [id])?;
@@ -693,9 +531,7 @@ fn depth_of(pages: &[PageRow], id: i64) -> usize {
 
 /// create_page
 ///
-/// Args:    connection; body: `{ section, title?, parent?, kind?, diagram?, settings? }` for a
-///          new page (a whiteboard unless kind says "note" or "diagram"; a diagram page names its
-///          type, DIAGRAM_TYPES', and may give its settings), at the end of its
+/// Args:    connection; body: `{ section, title?, parent? }` for a new page, at the end of its
 ///          section or, with a parent, after the parent's last subpage; or a page given back whole,
 ///          `{ id, region, section, ... }` (undo of a delete), at the section's end
 /// Returns: the page as the description carries it, a new one with a region of its own taken
@@ -703,19 +539,6 @@ fn depth_of(pages: &[PageRow], id: i64) -> usize {
 pub fn create_page(connection: &Connection, body: &Value) -> Outcome {
     let section = match integer_field(body, "section", 1, i64::MAX) {
         Ok(Some(section)) => section,
-        // A view needs none: it takes its main page's (docs/specs/database-model-pages.md, item 2)
-        Ok(None) if body.get("view_of").is_some() => {
-            let of = body.get("view_of").and_then(Value::as_i64).unwrap_or(0);
-            let found: Option<i64> = connection
-                .query_row("SELECT section FROM page WHERE id = ?1", [of], |row| {
-                    row.get(0)
-                })
-                .optional()?;
-            match found {
-                Some(section) => section,
-                None => return refused(404, "No such page."),
-            }
-        }
         Ok(None) => return refused(400, "section: missing"),
         Err(refusal) => return Ok(Err(refusal)),
     };
@@ -728,17 +551,6 @@ pub fn create_page(connection: &Connection, body: &Value) -> Outcome {
 
     let id = if body.get("id").is_some() {
         match restore_page(&transaction, body, section)? {
-            Ok(id) => {
-                // A view given back takes its model's definitions as they are now
-                // (docs/specs/database-model-pages.md, item 20)
-                let follow = crate::models::follow_restored(&transaction, id)?;
-                crate::changes::apply_changes(&transaction, &follow)?;
-                id
-            }
-            Err(refusal) => return Ok(Err(refusal)),
-        }
-    } else if let Some(of) = body.get("view_of") {
-        match create_view(&transaction, body, of)? {
             Ok(id) => id,
             Err(refusal) => return Ok(Err(refusal)),
         }
@@ -750,23 +562,6 @@ pub fn create_page(connection: &Connection, body: &Value) -> Outcome {
         let parent = match integer_field(body, "parent", 0, i64::MAX) {
             Ok(parent) => parent.unwrap_or(0),
             Err(refusal) => return Ok(Err(refusal)),
-        };
-        let kind = match kind_field(body) {
-            Ok(kind) => kind,
-            Err(refusal) => return Ok(Err(refusal)),
-        };
-        let diagram = match diagram_field(body, kind, false) {
-            Ok(diagram) => diagram,
-            Err(refusal) => return Ok(Err(refusal)),
-        };
-        let settings = match (&diagram, body.get("settings")) {
-            (Some(diagram), Some(settings)) => match settings_rule(diagram, settings) {
-                Ok(settings) => settings,
-                Err(refusal) => return Ok(Err(refusal)),
-            },
-            (Some(diagram), None) => default_settings(diagram),
-            (None, None | Some(Value::Null)) => json!({}),
-            (None, Some(_)) => return refused(400, "settings: only a diagram page has them"),
         };
         let pages = read_pages(&transaction, "section = ?1", section)?;
         let mut order: Vec<i64> = pages.iter().map(|page| page.id).collect();
@@ -794,17 +589,8 @@ pub fn create_page(connection: &Connection, body: &Value) -> Outcome {
             return refused(409, "No region left for a page.");
         };
         transaction.execute(
-            "INSERT INTO page (section, parent, ord, title, region, kind, diagram, settings)
-             VALUES (?1, ?2, 0, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                section,
-                parent,
-                title,
-                region,
-                kind,
-                diagram,
-                settings.to_string()
-            ],
+            "INSERT INTO page (section, parent, ord, title, region) VALUES (?1, ?2, 0, ?3, ?4)",
+            params![section, parent, title, region],
         )?;
         let id = transaction.last_insert_rowid();
         order.insert(at, id);
@@ -817,71 +603,6 @@ pub fn create_page(connection: &Connection, body: &Value) -> Outcome {
     transaction.commit()?;
 
     Ok(Ok(made.first().map_or(Value::Null, page_json)))
-}
-
-// A view of a Database page's model (docs/specs/database-model-pages.md, item 2): a Database page
-// whose settings name the model's main page, indented under it after its subpages (beside it when
-// it is at the deepest level), titled "<main page> – view" unless a title is given. The model's
-// first view gives every object of the main page a key, so the copies made from them carry it.
-fn create_view(connection: &Connection, body: &Value, of: &Value) -> Outcome<i64> {
-    let Some(of) = of.as_i64() else {
-        return refused(400, "view_of: not a page's id");
-    };
-    let Some(model) = crate::models::model_of_page(connection, of)? else {
-        return refused(400, "view_of: not a Database page");
-    };
-    let Some(main) = read_pages(connection, "id = ?1", model.id)?.pop() else {
-        return refused(404, "No such page.");
-    };
-    let title = match text_field(body, "title", true) {
-        Ok(Some(title)) => title,
-        Ok(None) => {
-            let made = format!("{} – view", main.title);
-            made.chars().take(MAX_TITLE_LENGTH).collect()
-        }
-        Err(refusal) => return Ok(Err(refusal)),
-    };
-    let pages = read_pages(connection, "section = ?1", main.section)?;
-    let mut order: Vec<i64> = pages.iter().map(|page| page.id).collect();
-    let parent = if depth_of(&pages, main.id) < MAX_PAGE_DEPTH {
-        main.id
-    } else {
-        main.parent
-    };
-    let Some(start) = order.iter().position(|&id| id == main.id) else {
-        return refused(404, "No such page.");
-    };
-    let mut at = start + 1;
-
-    while at < pages.len() && is_under(&pages, pages[at].id, main.id) {
-        at += 1;
-    }
-
-    let Some(region) = reserve_groups(connection, 1)? else {
-        return refused(409, "No region left for a page.");
-    };
-
-    if !model.has_views() {
-        let keys = crate::models::key_page(connection, &model.pages[0])?;
-        crate::changes::apply_changes(connection, &keys)?;
-    }
-
-    connection.execute(
-        "INSERT INTO page (section, parent, ord, title, region, kind, diagram, settings)
-         VALUES (?1, ?2, 0, ?3, ?4, 'diagram', 'database', ?5)",
-        params![
-            main.section,
-            parent,
-            title,
-            region,
-            json!({ "model": main.id }).to_string()
-        ],
-    )?;
-    let id = connection.last_insert_rowid();
-    order.insert(at, id);
-    write_section_order(connection, &order)?;
-
-    Ok(Ok(id))
 }
 
 // Whether a page lies under another, at any depth
@@ -909,8 +630,7 @@ fn is_under(pages: &[PageRow], id: i64, ancestor: i64) -> bool {
 
 /// update_page
 ///
-/// Args:    connection; id: the page's; body: `{ title?, view?: { x, y, zoom }, folded?,
-///          settings? }` (settings: a diagram page's, docs/specs/diagram-pages.md)
+/// Args:    connection; id: the page's; body: `{ title?, view?: { x, y, zoom }, folded? }`
 /// Returns: the page as it is now; 404 when there is none. A view kept changes nothing others
 ///          see, so it does not change the description; a fold (docs/specs/page-tree.md) does, as
 ///          the description carries the notebook and a reload must find the tree as it was left
@@ -941,29 +661,8 @@ pub fn update_page(connection: &Connection, id: i64, body: &Value) -> Outcome {
         Some(_) => return refused(400, "folded: not true or false"),
     };
 
-    let Some(page) = read_pages(connection, "id = ?1", id)?.pop() else {
+    if read_pages(connection, "id = ?1", id)?.is_empty() {
         return refused(404, "No such page.");
-    };
-
-    if body.get("kind").is_some() || body.get("diagram").is_some() {
-        return refused(400, "A page's kind and type are set when it is made.");
-    }
-
-    // A diagram page's options, checked against its type; they change the description, as every
-    // page open on it reads them (a type's options)
-    if let Some(settings) = body.get("settings") {
-        let Some(diagram) = &page.diagram else {
-            return refused(400, "settings: only a diagram page has them");
-        };
-        let settings = match settings_rule(diagram, settings) {
-            Ok(settings) => settings,
-            Err(refusal) => return Ok(Err(refusal)),
-        };
-        connection.execute(
-            "UPDATE page SET settings = ?2 WHERE id = ?1",
-            params![id, settings.to_string()],
-        )?;
-        bump(connection)?;
     }
 
     if let Some(folded) = folded {
@@ -1012,62 +711,6 @@ pub fn update_page(connection: &Connection, id: i64, body: &Value) -> Outcome {
 ///          level); 404 when there is none, 409 for the project's last page. Its bricks stay in
 ///          its region, unseen
 pub fn delete_page(connection: &Connection, id: i64) -> Outcome {
-    delete_page_with(connection, id, false)
-}
-
-/// delete_page_with
-///
-/// Args:    connection; id: the page's; with_views: whether a main page's views go with it
-/// Returns: as delete_page; for the main page of a model with views
-///          (docs/specs/database-model-pages.md, item 21), 409 unless `with_views`, else the page
-///          with `views`, each view deleted as delete_page answers it, to be given back after it
-pub fn delete_page_with(connection: &Connection, id: i64, with_views: bool) -> Outcome {
-    let views: Vec<i64> = match crate::models::model_of_page(connection, id)? {
-        Some(model) if model.id == id && model.has_views() => {
-            model.pages.iter().skip(1).map(|page| page.id).collect()
-        }
-        _ => Vec::new(),
-    };
-
-    if views.is_empty() {
-        return delete_one_page(connection, id);
-    }
-
-    if !with_views {
-        return refused(409, "This page has views: delete them with it.");
-    }
-
-    let count: i64 = connection.query_row("SELECT count(*) FROM page", [], |row| row.get(0))?;
-
-    if count <= views.len() as i64 + 1 {
-        return refused(409, "The last page cannot be deleted.");
-    }
-
-    let transaction = crate::db::nested(connection)?;
-    let mut deleted = Vec::new();
-
-    for view in views {
-        match delete_one_page(&transaction, view)? {
-            Ok(value) => deleted.push(value),
-            Err(refusal) => return Ok(Err(refusal)),
-        }
-    }
-
-    let mut value = match delete_one_page(&transaction, id)? {
-        Ok(value) => value,
-        Err(refusal) => return Ok(Err(refusal)),
-    };
-    transaction.commit()?;
-
-    if let Some(fields) = value.as_object_mut() {
-        fields.insert("views".into(), json!(deleted));
-    }
-
-    Ok(Ok(value))
-}
-
-// One page deleted, its subpages moved up a level
-fn delete_one_page(connection: &Connection, id: i64) -> Outcome {
     let Some(page) = read_pages(connection, "id = ?1", id)?.pop() else {
         return refused(404, "No such page.");
     };
@@ -1078,8 +721,7 @@ fn delete_one_page(connection: &Connection, id: i64) -> Outcome {
     }
 
     let transaction = crate::db::nested(connection)?;
-    // Read before the row goes: a note's text is in it
-    let mut value = deleted_json(&transaction, &page, &[])?;
+    let mut value = deleted_json(&page, &[]);
     let children: Vec<i64> = transaction
         .prepare("SELECT id FROM page WHERE parent = ?1 ORDER BY ord")?
         .query_map([id], |row| row.get(0))?
