@@ -57,6 +57,7 @@ import {
   tableSize,
   type BlockTextMeasure,
 } from '../diagrams/database-layout.js';
+import { arrangedTables } from '../diagrams/database-edits.js';
 import type { EditChange } from './board-editor.js';
 import { isArrowKey, type PageArrow } from './arrows.js';
 import type { Rect } from './rect.js';
@@ -379,6 +380,7 @@ export interface DatabaseGroups {
   renameGroup: (group: string, name: string) => void;
   ungroup: (group: string) => void;
   joinGroup: (table: string, group: string | null) => void;
+  arrangeGroup: (group: string) => void;
 }
 
 // Whether a box lies wholly inside a group's
@@ -2060,6 +2062,13 @@ export class DatabaseInteraction {
       joinGroup: (table, group) => {
         this.joinGroup(table, group);
       },
+      arrangeGroup: (group) => {
+        const changes = this.arranged(arrangedTables, group);
+
+        if (changes.length > 0) {
+          this.host.apply(changes);
+        }
+      },
     };
   }
 
@@ -2174,7 +2183,7 @@ export class DatabaseInteraction {
    * arranged
    *
    * Args:    place: the layered places of some tables (arrangedTables), from their boxes and
-   *          their relations' links
+   *          their relations' links; only: a group's key, to arrange its tables alone
    * Returns: the moves of Arrange every table (item 22): the tables out of groups in layers by
    *          their relations; each group's tables in layers inside it, the group fitted to them
    */
@@ -2183,6 +2192,7 @@ export class DatabaseInteraction {
       tables: readonly { key: string; fields: BrickFields }[],
       links: readonly { from: number; to: number }[],
     ) => Map<string, { x: number; y: number }>,
+    only?: string,
   ): EditChange[] {
     const groups = this.objects(ROLE_GROUP);
     const blocks = [...this.objects(ROLE_TABLE), ...this.objects(ROLE_ENUM)].sort(
@@ -2206,7 +2216,8 @@ export class DatabaseInteraction {
     const changes: EditChange[] = [];
 
     for (const set of sets) {
-      if (set.tables.length === 0) {
+      // One group's alone, when asked (its Arrange its tables)
+      if (set.tables.length === 0 || (only !== undefined && set.group?.key !== only)) {
         continue;
       }
 

@@ -401,6 +401,11 @@ describe('the Database interaction', () => {
     groups.joinGroup('#2', group);
     expect(groups.groupTables(group)).toEqual(['#1', '#2']);
 
+    // Its tables arranged inside it, the group fitted to them
+    groups.arrangeGroup(group);
+    expect(groups.groupTables(group)).toEqual(['#1', '#2']);
+    expect(board.bricks.get(group)).toMatchObject(groupBox([board.brick('#1'), board.brick('#2')]));
+
     // Ungrouped: the group gone, its tables selected
     groups.ungroup(group);
     expect(board.bricks.has(group)).toBe(false);
