@@ -154,8 +154,8 @@ import { reserveGroups, saveTitle, thumbUrl, type BoardDescription } from '../ap
 import { PAGE_TYPES, pageTypeOf, untitled } from '../diagrams/types.js';
 import { arrangedTables, editId, relationEnds } from '../diagrams/database-edits.js';
 import type { ColumnFlag } from '../diagrams/columns.js';
-import { ROLE_COLUMN, ROLE_RELATION } from '../diagrams/database.js';
-import { relationNullable } from '../diagrams/database-relations.js';
+import { ROLE_COLUMN, ROLE_RELATION, ROLE_TABLE } from '../diagrams/database.js';
+import { relationNullable, tableOfText } from '../diagrams/database-relations.js';
 import { writeTable } from '../diagrams/database-model.js';
 import { RelationLinks } from './relation-links.js';
 import {
@@ -765,11 +765,16 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   let notebook = shell.get().notebook;
   let page = pageAsked(notebook);
   let pageLevel = page.region;
-  // Relations (docs/specs/database-editor.md, item 3): whether a table's column may be null,
-  // its relations' pills dashed at the key then; the definition read once per text
+  // Relations (docs/specs/database-editor.md, item 3): whether a table's column may be null, and
+  // a table's definition (its relations' ends' minimums and composite rows, docs/specs/
+  // database-relations-plus.md); the definition read once per text
   const databaseRows = {
     nullable: (brick: number | string, column: number): boolean =>
       relationNullable(editor.fieldsOf(typeof brick === 'number' ? keyOf(brick) : brick), column),
+    table: (brick: number | string) => {
+      const fields = editor.fieldsOf(typeof brick === 'number' ? keyOf(brick) : brick);
+      return fields?.role === ROLE_TABLE ? tableOfText(fields.text) : undefined;
+    },
   };
   // The arrows told whether the page shown is a Database page: its relations drawn as such
   const followPage = (): void => {
@@ -2155,6 +2160,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         fields: { text: writeTable(table) },
       }),
       nextRef,
+      selectedColumns: (key) => {
+        const now = databaseUi.selection();
+        return now.kind === 'columns' && editor.keysOf(now.table).includes(key) ? now.ids : [];
+      },
       made: (key) => {
         setTool('select');
         selection.selectOnly([key]);

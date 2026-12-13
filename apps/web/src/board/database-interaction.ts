@@ -20,6 +20,7 @@ import {
   ALIGN_LEFT,
 } from '@applied/contracts/brick';
 import { HEAD_MANY, HEAD_ONE, HEAD_ONE_OR_MANY, HEAD_ZERO_OR_MANY } from '@applied/contracts/arrow';
+import { endOfHead, headOf } from '../diagrams/relation-ends.js';
 import type { BrickFields } from '@applied/contracts/change';
 import {
   addColumn,
@@ -2378,7 +2379,12 @@ export class DatabaseInteraction {
     }
 
     const text = writeRelation(relation);
-    const heads = cardinality === undefined ? undefined : headsOf(cardinality);
+    const many = cardinality === undefined ? undefined : headsOf(cardinality);
+    // Each end keeps its minimum (the end's follows its foreign key, database-relations.ts)
+    const heads = many && {
+      startHead: headOf(endOfHead(many.startHead).many, endOfHead(arrow.startHead).min),
+      endHead: headOf(endOfHead(many.endHead).many, endOfHead(arrow.endHead).min),
+    };
     const fields: Partial<PageArrow> = {};
 
     if (text !== arrow.text) {

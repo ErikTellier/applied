@@ -2,7 +2,14 @@
 // ends placed at their columns' rows on the facing sides and kept there through a reorder and a
 // move (followRelations, in the same batch), the row handles' hit test, the relation made between
 // two columns, and the relations of a table's columns found for deleting.
-import { HEAD_ONE, HEAD_ONE_OR_MANY, SIDE_E, SIDE_W } from '@applied/contracts/arrow';
+import {
+  HEAD_ONE,
+  HEAD_ONE_OR_MANY,
+  HEAD_ZERO_OR_MANY,
+  HEAD_ZERO_OR_ONE,
+  SIDE_E,
+  SIDE_W,
+} from '@applied/contracts/arrow';
 import type { BrickFields } from '@applied/contracts/change';
 import type { PageArrow } from '../../src/board/arrows.js';
 import type { ArrowEdit, EditChange } from '../../src/board/board-editor.js';
@@ -51,6 +58,30 @@ const orders: TableDef = {
     { ...blankColumn(1, 'id', 'uuid'), pk: true, notNull: true },
     blankColumn(2, 'customer_id'),
     blankColumn(3, 'total', 'numeric'),
+  ],
+};
+
+// shipments (id, order_id, line_no) to order_items, whose key is (order_id, line_no)
+const shipments: TableDef = {
+  name: 'shipments',
+  icon: null,
+  note: null,
+  next: 4,
+  columns: [
+    { ...blankColumn(1, 'id', 'integer'), pk: true, notNull: true },
+    { ...blankColumn(2, 'order_id', 'integer'), notNull: true },
+    { ...blankColumn(3, 'line_no', 'smallint'), notNull: true },
+  ],
+};
+const orderItems: TableDef = {
+  name: 'order_items',
+  icon: null,
+  note: null,
+  next: 4,
+  columns: [
+    { ...blankColumn(1, 'order_id', 'integer'), pk: true, notNull: true },
+    { ...blankColumn(2, 'line_no', 'smallint'), pk: true, notNull: true },
+    blankColumn(3, 'quantity', 'integer'),
   ],
 };
 
@@ -221,6 +252,42 @@ describe('followRelations', () => {
     expect(arrow?.start.at).toBeCloseTo(columnAt(orders, 3, HEIGHT));
   });
 
+  it("sets the end's minimum from the foreign key's not null, and the start's into the four", () => {
+    const nullable = followed([{ op: 'update', id: 1, fields: { x: 10 } }], bricks, arrows);
+    expect([nullable?.startHead, nullable?.endHead]).toEqual([HEAD_ONE_OR_MANY, HEAD_ZERO_OR_ONE]);
+
+    const notNull = writeTable({
+      ...orders,
+      columns: orders.columns.map((column) =>
+        column.id === 2 ? { ...column, notNull: true } : column,
+      ),
+    });
+    const mandatory = followed(
+      [{ op: 'update', id: 1, fields: { text: notNull } }],
+      bricks,
+      arrows,
+    );
+    expect(mandatory?.endHead).toBe(HEAD_ONE);
+  });
+
+  it("places a composite end at the middle of its rows' span", () => {
+    arrows.set('a#1', {
+      ...relation(),
+      text: writeRelation({
+        from: 2,
+        to: 1,
+        more: [[3, 2]],
+        onDelete: null,
+        onUpdate: null,
+        name: null,
+      }),
+    });
+    const arrow = followed([{ op: 'update', id: 1, fields: { x: 10 } }], bricks, arrows);
+    const middle = (columnAt(orders, 2, HEIGHT) + columnAt(orders, 3, HEIGHT)) / 2;
+
+    expect(arrow?.start.at).toBeCloseTo(middle);
+  });
+
   it('leaves a locked relation alone', () => {
     arrows.set('a#1', { ...relation(), locked: true });
 
@@ -260,7 +327,8 @@ describe('makeRelation', () => {
     const made = makeRelation(false, orders, 2, customers, 1);
 
     expect(made?.relation).toEqual({ from: 2, to: 1, onDelete: null, onUpdate: null, name: null });
-    expect([made?.startHead, made?.endHead]).toEqual([HEAD_ONE_OR_MANY, HEAD_ONE]);
+    // 0..N at the foreign key's end; 0..1 at the key's, customer_id being nullable
+    expect([made?.startHead, made?.endHead]).toEqual([HEAD_ZERO_OR_MANY, HEAD_ZERO_OR_ONE]);
     expect(made?.startTable?.columns.find((column) => column.id === 2)?.type).toBe('uuid');
   });
 
@@ -278,6 +346,49 @@ describe('makeRelation', () => {
 
   it('joins two columns of one table', () => {
     expect(makeRelation(true, orders, 2, orders, 1)?.relation).toMatchObject({ from: 2, to: 1 });
+  });
+
+  it('makes a composite relation from several columns, paired with the key in order', () => {
+    const made = makeRelation(false, shipments, [2, 3], orderItems, undefined);
+
+    expect(made?.relation).toEqual({
+      from: 2,
+      to: 1,
+      more: [[3, 2]],
+      onDelete: null,
+      onUpdate: null,
+      name: null,
+    });
+    // Every column of the foreign key not null: the key's end is mandatory
+    expect(made?.endHead).toBe(HEAD_ONE);
+  });
+
+  it('completes a relation dropped on a composite key with the columns of the same names', () => {
+    const made = makeRelation(false, shipments, 2, orderItems, undefined);
+    expect(made?.relation.more).toEqual([[3, 2]]);
+  });
+
+  it('pairs several columns dropped on a row with that row and the rows after it', () => {
+    const made = makeRelation(false, shipments, [2, 3], orderItems, 2);
+    expect(made?.relation).toMatchObject({ from: 2, to: 2, more: [[3, 3]] });
+  });
+});
+
+describe('relationsOf, a composite relation', () => {
+  it('finds a composite relation by any of its columns', () => {
+    const composite = {
+      ...relation(),
+      text: writeRelation({
+        from: 2,
+        to: 1,
+        more: [[3, 2]],
+        onDelete: null,
+        onUpdate: null,
+        name: null,
+      }),
+    };
+    expect(relationsOf('#1', [3], [{ key: 'a#9', arrow: composite }])).toEqual(['a#9']);
+    expect(relationsOf('#2', [2], [{ key: 'a#9', arrow: composite }])).toEqual(['a#9']);
   });
 });
 

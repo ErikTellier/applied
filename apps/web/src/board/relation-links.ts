@@ -6,12 +6,14 @@
 // (or one drag) from row to row. Made, the relation is one change with the foreign key's type
 // when it had none, so one undo takes both. The ends of a selected relation are dragged by the
 // selection as any arrow's; rowAnchor() puts them on the rows here, and the editor reads their
-// columns from where they land (followRelations, database-relations.ts).
+// columns from where they land (followRelations, database-relations.ts). With several columns of
+// a table selected, a drag from the handle of one of them makes one composite relation from all
+// of them (docs/specs/database-relations-plus.md, item 3).
 import {
   ARROW_TEXT_SIZE,
   ARROW_THIN,
   HEAD_ONE,
-  HEAD_ONE_OR_MANY,
+  HEAD_ZERO_OR_MANY,
   LABEL_MIDDLE,
   ROUTE_ELBOW,
   SIDE_E,
@@ -30,7 +32,8 @@ import {
   rowUnder,
   tableOfText,
 } from '../diagrams/database-relations.js';
-import { writeRelation, type TableDef } from '../diagrams/database-model.js';
+import { withPairs, writeRelation, type TableDef } from '../diagrams/database-model.js';
+import { pairColumns } from '../diagrams/relation-ends.js';
 import type { Anchor } from './arrow-route.js';
 import type { ArrowCreation, ToolBrick } from './arrow-creation.js';
 import { DRAFT_KEY, type ArrowStore, type PageArrow } from './arrows.js';
@@ -67,6 +70,7 @@ export interface RowHandles {
  *   - apply:     a batch applied as one step of the history; false when refused (thrown)
  *   - tableEdit: the change setting a table's definition (its text, and its size from it)
  *   - nextRef:   a new reference of the page's own
+ *   - selectedColumns: the columns selected in a table (none when it is not the one selected)
  *   - made:      called with a relation made (selected, the tool back to Select)
  *   - onChange:  called when the handles or the draft changed, for a frame to be drawn
  */
@@ -77,15 +81,18 @@ export interface LinkWorld {
   apply: (changes: EditChange[]) => boolean;
   tableEdit: (key: string, table: TableDef) => EditChange;
   nextRef: () => string;
+  selectedColumns: (key: string) => readonly number[];
   made: (key: string) => void;
   onChange: () => void;
 }
 
-// A relation being drawn: from a table's column, the press's place on the screen, whether the
-// pointer went past the drag threshold, and whether the Relation tool draws it (two clicks)
+// A relation being drawn: from a table's column (its columns, in the table's order, for a
+// composite key), the press's place on the screen, whether the pointer went past the drag
+// threshold, and whether the Relation tool draws it (two clicks)
 interface Gesture {
   key: string;
   column: number;
+  columns: number[];
   screen: Point;
   dragged: boolean;
   tool: boolean;
@@ -168,9 +175,17 @@ export class RelationLinks {
       return relationTool;
     }
 
+    // Pressed on one of several columns selected: all of them, in the table's order
+    const selected = this.world.selectedColumns(met.key);
+    const columns =
+      selected.length > 1 && selected.includes(column)
+        ? met.table.columns.filter((item) => selected.includes(item.id)).map((item) => item.id)
+        : [column];
+
     this.gesture = {
       key: met.key,
       column,
+      columns,
       screen: input.screen,
       dragged: false,
       tool: relationTool,
@@ -309,11 +324,15 @@ export class RelationLinks {
     let startEnd: PageArrow['start'];
 
     if (met) {
-      const to = columnOfAt(met.table, end.at, met.fields.height) ?? keyColumnOf(met.table) ?? 0;
-      const placed = placedEnds(start.fields, start.table, met.fields, met.table, {
-        from: gesture.column,
-        to,
-      });
+      const to = columnOfAt(met.table, end.at, met.fields.height);
+      const pairs = pairColumns(start.table, gesture.columns, met.table, to);
+      const placed = placedEnds(
+        start.fields,
+        start.table,
+        met.fields,
+        met.table,
+        withPairs({ from: 0, to: 0, onDelete: null, onUpdate: null, name: null }, pairs),
+      );
       startEnd = { brick: gesture.key, ...placed.start };
     } else {
       const side = end.x >= start.fields.x + start.fields.width / 2 ? SIDE_E : SIDE_W;
@@ -350,7 +369,7 @@ export class RelationLinks {
     }
 
     const to = columnOfAt(met.table, end.at, met.fields.height);
-    const made = makeRelation(met.key === start.key, start.table, gesture.column, met.table, to);
+    const made = makeRelation(met.key === start.key, start.table, gesture.columns, met.table, to);
 
     if (!made) {
       return;
@@ -433,7 +452,7 @@ function relationArrow(
     end,
     width: ARROW_THIN,
     dashed: false,
-    startHead: HEAD_ONE_OR_MANY,
+    startHead: HEAD_ZERO_OR_MANY,
     endHead: HEAD_ONE,
     route: ROUTE_ELBOW,
     bends: [],
