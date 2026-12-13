@@ -11,10 +11,10 @@ use crate::arrow::{
 use crate::brick::{
     BORDER_THICK, BRICK_COLORS, BRICK_FILLS, INSIDE_END_X, INSIDE_END_Y, INSIDE_ORIGIN, MAX_ALIGN,
     MAX_BRICK_SIDE, MAX_GROUP_DEPTH, MAX_GROUP_ID, MAX_INSIDE_ID, MAX_INSIDE_SCALE,
-    MAX_LABEL_TEXT_SIZE, MAX_ORDER, MAX_ROLE, MAX_SHAPE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE,
-    MIN_ICON_SIDE, MIN_INSIDE_SCALE, MIN_STROKE_SIDE, MIN_TEXT_SIDE, SHAPE_FRAME, SHAPE_ICON,
-    SHAPE_IMAGE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of, angle_step,
-    group_rule, is_icon_name, is_image_hash,
+    MAX_LABEL_TEXT_SIZE, MAX_ORDER, MAX_ROLE, MAX_SHAPE, MIN_BRICK_SIDE, MIN_ICON_SIDE,
+    MIN_INSIDE_SCALE, MIN_STROKE_SIDE, MIN_TEXT_SIDE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE,
+    SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of, angle_step, group_rule,
+    is_icon_name, is_image_hash, max_text_length,
 };
 use crate::chunk::CHUNK_STEP;
 use crate::layout::{MAX_LAYOUT_VALUE, NO_LAYOUT, is_layout};
@@ -607,14 +607,17 @@ fn image_value(field: &Value, at: &str) -> Checked<String> {
     }
 }
 
-// A text, a brick's or a label's: a string of MAX_TEXT_LENGTH characters at most
+// A text, a brick's or a label's: a string of MAX_TEXT_LENGTH characters at most, or
+// MAX_DEFINITION_LENGTH for a Database object's definition
 fn text_value(field: &Value, at: &str) -> Checked<String> {
     let Some(text) = field.as_str() else {
         return refuse(at, "not a string");
     };
 
-    if text.chars().count() > MAX_TEXT_LENGTH {
-        return refuse(at, &format!("longer than {MAX_TEXT_LENGTH} characters"));
+    let most = max_text_length(text);
+
+    if text.chars().count() > most {
+        return refuse(at, &format!("longer than {most} characters"));
     }
 
     Ok(text.to_owned())

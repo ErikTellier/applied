@@ -9,7 +9,10 @@ import {
   INSIDE_SIDE,
   insideAt,
   insideOrigin,
+  MAX_DEFINITION_LENGTH,
   MAX_INSIDE_ID,
+  MAX_TEXT_LENGTH,
+  maxTextLength,
 } from '../src/board.brick.js';
 
 describe('allocateBricks', () => {
@@ -57,5 +60,13 @@ describe("the insides' regions", () => {
     expect(insideAt(INSIDE_ORIGIN - 1, INSIDE_ORIGIN)).toBe(0);
     expect(insideAt(INSIDE_ORIGIN, -5)).toBe(0);
     expect(insideAt(INSIDE_ORIGIN + INSIDE_COLUMNS * INSIDE_SIDE, INSIDE_ORIGIN)).toBe(0);
+  });
+});
+
+describe('the texts length (docs/specs/database-editor.md)', () => {
+  it('lets a Database definition run longer than a written text', () => {
+    expect(maxTextLength('a note')).toBe(MAX_TEXT_LENGTH);
+    expect(maxTextLength('{"v":1,"name":"orders"}')).toBe(MAX_DEFINITION_LENGTH);
+    expect(maxTextLength('{"name":"orders"}')).toBe(MAX_TEXT_LENGTH);
   });
 });
