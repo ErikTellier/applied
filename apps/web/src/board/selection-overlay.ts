@@ -97,6 +97,9 @@ import { HANDLE_SIZE_PX, handleCentre, SIDES, showsHandles } from './quick-conne
 import { turnedBox, turnPoint } from './rotation.js';
 import { isBlock, TURN_HANDLE_PX, type Selection } from './selection.js';
 import { GUIDE_COLOR, type Guide } from './snap.js';
+import { pairsOf } from '../diagrams/database-model.js';
+import { relationOfText, tableOfText } from '../diagrams/database-relations.js';
+import { rowMiddles } from '../diagrams/relation-ends.js';
 
 // The design's colours
 const SELECTED: Rgba = { color: 0x2563eb, alpha: 1 };
@@ -848,11 +851,17 @@ export class SelectionOverlay {
 
     const ratio = this.ratio;
     const marks = this.marks;
-    // The band of an end's row: across the table's body, at the end's `at` (its row's middle)
-    const band = (end: PageArrow['start']): void => {
+    // The band of an end's row: across the table's body, at the end's `at` (its row's middle); a
+    // composite end's on each of its rows (docs/specs/database-relations-plus.md, item 2)
+    const band = (end: PageArrow['start'], columns: readonly number[]): void => {
       const fields = end.brick === null ? undefined : bricks.fieldsOf(end.brick);
+      const table = columns.length > 1 && fields ? tableOfText(fields.text) : undefined;
 
-      if (fields) {
+      if (fields && table) {
+        for (const at of rowMiddles(table, columns, fields.height)) {
+          band({ ...end, at }, []);
+        }
+      } else if (fields) {
         const inset = BLOCK_BORDER + BODY_PADDING_X;
         const rect = screenRect({
           ...fields,
@@ -874,8 +883,15 @@ export class SelectionOverlay {
       const arrow = isArrowKey(key) ? bricks.arrowRoute?.(key) : undefined;
 
       if (arrow?.fields.role === ROLE_RELATION) {
-        band(arrow.fields.start);
-        band(arrow.fields.end);
+        const pairs = pairsOf(relationOfText(arrow.fields.text));
+        band(
+          arrow.fields.start,
+          pairs.map(([from]) => from),
+        );
+        band(
+          arrow.fields.end,
+          pairs.map(([, to]) => to),
+        );
       }
     };
 

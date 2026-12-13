@@ -20,6 +20,7 @@ import {
   ALIGN_LEFT,
 } from '@applied/contracts/brick';
 import { HEAD_MANY, HEAD_ONE, HEAD_ONE_OR_MANY, HEAD_ZERO_OR_MANY } from '@applied/contracts/arrow';
+import { endOfHead, headOf } from '../diagrams/relation-ends.js';
 import type { BrickFields } from '@applied/contracts/change';
 import {
   addColumn,
@@ -27,6 +28,8 @@ import {
   moveColumnTo,
   newTableDef,
   readEnum,
+  endMinimum,
+  pairsOf,
   readRelation,
   readTable,
   removeColumns,
@@ -2590,6 +2593,19 @@ export class DatabaseInteraction {
    *          table's or an enum's fill stays 0, as the server's edit_database writes them.
    */
   setColor(key: string, color: number): void {
+    const arrow = this.relationArrow(key);
+
+    // A relation's colour is its arrow's (docs/specs/database-relations-plus.md, item 12)
+    if (arrow) {
+      if (arrow.color !== color) {
+        this.host.apply([
+          { op: 'update', kind: 'arrow', id: this.host.arrowId(key), fields: { color } },
+        ]);
+      }
+
+      return;
+    }
+
     const fields = this.host.fieldsOf(key);
     const fill = fields?.role === ROLE_GROUP ? color : 0;
 
@@ -2629,7 +2645,7 @@ export class DatabaseInteraction {
         const arrow = this.relationArrow(key);
         return arrow ? readRelation(arrow.text) : undefined;
       },
-      colorOf: (key) => this.host.fieldsOf(key)?.color,
+      colorOf: (key) => this.relationArrow(key)?.color ?? this.host.fieldsOf(key)?.color,
       relationEnds: (key) => {
         const arrow = this.relationArrow(key);
         const from = arrow?.start.brick ?? null;
@@ -2643,6 +2659,8 @@ export class DatabaseInteraction {
           from,
           to,
           cardinality: cardinalityOf(arrow.startHead, arrow.endHead),
+          startMin: endOfHead(arrow.startHead).min,
+          endMin: endMinimum(this.tableOf(from), readRelation(arrow.text)),
         };
       },
       tables: () =>
@@ -2672,6 +2690,12 @@ export class DatabaseInteraction {
       setColor: (key, color) => {
         this.setColor(key, color);
       },
+      setStartMinimum: (key, min) => {
+        this.setStartMinimum(key, min);
+      },
+      setEndMandatory: (key, mandatory) => {
+        this.setEndMandatory(key, mandatory);
+      },
       selectColumns: (table, ids) => {
         this.host.selectOnly([table]);
         this.columns = ids.length > 0 ? { table, ids: [...ids] } : undefined;
@@ -2681,6 +2705,59 @@ export class DatabaseInteraction {
         this.deleteSelection();
       },
     };
+  }
+
+  /**
+   * setStartMinimum
+   *
+   * Args:    key: a relation's arrow; min: its minimum at its foreign key's end, 0 or 1
+   * Purpose: its start's head set by hand (docs/specs/database-relations-plus.md, item 7), one step
+   */
+  setStartMinimum(key: string, min: number): void {
+    const arrow = this.relationArrow(key);
+
+    if (!arrow) {
+      return;
+    }
+
+    const startHead = headOf(endOfHead(arrow.startHead).many, min);
+
+    if (startHead !== arrow.startHead) {
+      this.host.apply([
+        { op: 'update', kind: 'arrow', id: this.host.arrowId(key), fields: { startHead } },
+      ]);
+    }
+  }
+
+  /**
+   * setEndMandatory
+   *
+   * Args:    key: a relation's arrow; mandatory: whether its end is to say 1 (else 0..1)
+   * Purpose: Not null set or cleared on its foreign key's columns, its keys left not null: the
+   * end's head follows in the same step (followRelations, docs/specs/database-relations-plus.md,
+   * item 6)
+   */
+  setEndMandatory(key: string, mandatory: boolean): void {
+    const arrow = this.relationArrow(key);
+    const start = arrow?.start.brick ?? null;
+    const table = start === null ? undefined : this.tableOf(start);
+
+    if (!arrow || start === null || !table) {
+      return;
+    }
+
+    const columns = new Set(pairsOf(readRelation(arrow.text)).map(([from]) => from));
+    const next = table.columns.reduce(
+      (changed, column) =>
+        columns.has(column.id) && !column.pk && column.notNull !== mandatory
+          ? updateColumn(changed, column.id, { notNull: mandatory })
+          : changed,
+      table,
+    );
+
+    if (next !== table) {
+      this.setTable(start, next);
+    }
   }
 
   /**
@@ -2698,7 +2775,12 @@ export class DatabaseInteraction {
     }
 
     const text = writeRelation(relation);
-    const heads = cardinality === undefined ? undefined : headsOf(cardinality);
+    const many = cardinality === undefined ? undefined : headsOf(cardinality);
+    // Each end keeps its minimum (the end's follows its foreign key, database-relations.ts)
+    const heads = many && {
+      startHead: headOf(endOfHead(many.startHead).many, endOfHead(arrow.startHead).min),
+      endHead: headOf(endOfHead(many.endHead).many, endOfHead(arrow.endHead).min),
+    };
     const fields: Partial<PageArrow> = {};
 
     if (text !== arrow.text) {

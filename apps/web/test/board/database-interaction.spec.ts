@@ -4,7 +4,7 @@
 // dragged to its place, deletes taking their relations, copies renamed, groups joined and left,
 // and the pure helpers (towards, copy names, cardinalities, groups' boxes).
 import { describe, expect, it } from 'vitest';
-import { HEAD_ONE, HEAD_ONE_OR_MANY } from '@applied/contracts/arrow';
+import { HEAD_ONE, HEAD_ONE_OR_MANY, HEAD_ZERO_OR_MANY } from '@applied/contracts/arrow';
 import type { BrickFields } from '@applied/contracts/change';
 import type { EditChange } from '../../src/board/board-editor.js';
 import type { PageArrow } from '../../src/board/arrows.js';
@@ -423,7 +423,11 @@ describe('the Database interaction', () => {
     const { board, ui } = made();
     board.relate('a:1', '#1', 2, '#2', 1);
 
-    expect(ui.editing.relationEnds('a:1')).toEqual({ from: '#1', to: '#2', cardinality: 'N:1' });
+    expect(ui.editing.relationEnds('a:1')).toMatchObject({
+      from: '#1',
+      to: '#2',
+      cardinality: 'N:1',
+    });
     ui.editing.setRelation(
       'a:1',
       { from: 2, to: 1, onDelete: 'cascade', onUpdate: null, name: null },
@@ -432,6 +436,32 @@ describe('the Database interaction', () => {
     const arrow = board.arrows.get('a:1');
     expect(readRelation(arrow?.text ?? '').onDelete).toBe('cascade');
     expect([arrow?.startHead, arrow?.endHead]).toEqual([HEAD_ONE, HEAD_ONE]);
+  });
+});
+
+describe("a relation's ends and colour (docs/specs/database-relations-plus.md)", () => {
+  it("sets the foreign key's end by hand, and the key's end through Not null", () => {
+    const { board, ui } = made();
+    board.relate('a:1', '#1', 2, '#2', 1);
+    // customer_id is not null in the fixture (a copy of the id column): mandatory
+    expect(ui.editing.relationEnds('a:1')).toMatchObject({ startMin: 1, endMin: 1 });
+
+    ui.editing.setStartMinimum?.('a:1', 0);
+    expect(board.arrows.get('a:1')?.startHead).toBe(HEAD_ZERO_OR_MANY);
+
+    ui.editing.setEndMandatory?.('a:1', false);
+    const orders = readTable(board.bricks.get('#1')?.text ?? '');
+    expect(orders?.columns.find((column) => column.id === 2)?.notNull).toBe(false);
+    expect(ui.editing.relationEnds('a:1')).toMatchObject({ endMin: 0 });
+  });
+
+  it('colours a relation, its arrow', () => {
+    const { board, ui } = made();
+    board.relate('a:1', '#1', 2, '#2', 1);
+    ui.editing.setColor('a:1', 5);
+
+    expect(board.arrows.get('a:1')?.color).toBe(5);
+    expect(ui.editing.colorOf('a:1')).toBe(5);
   });
 });
 

@@ -953,7 +953,8 @@ fn an_agent_draws_and_checks_a_database_by_name() {
         assert_eq!(
             database["relations"],
             json!([{ "id": edited["ids"]["orders.user_id -> users.id"], "from": "orders.user_id",
-                     "to": "users.id", "cardinality": "many_to_one", "on_delete": "cascade",
+                     "to": "users.id", "from_end": "0..N", "to_end": "1", "color": "ink",
+                     "cardinality": "many_to_one", "on_delete": "cascade",
                      "on_update": null, "name": null }])
         );
 
@@ -1150,6 +1151,157 @@ fn an_agent_adds_indexes_checks_and_generated_columns() {
                 "no index named missing",
             ),
             (json!({ "op": "add_check", "table": "orders" }), "expr"),
+        ] {
+            let (refused, message) = tool(
+                &app,
+                "edit_database",
+                json!({ "page": page, "operations": [operation] }),
+            )
+            .await;
+            assert!(refused, "{message}");
+            assert!(
+                message.as_str().is_some_and(|text| text.contains(wanted)),
+                "{message}"
+            );
+        }
+    });
+}
+
+#[test]
+fn an_agent_relates_composite_keys_and_sets_a_relation_s_ends_and_colour() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        set_mode(&app, "write").await;
+        let _held = app.baker.hold();
+        let page = ok(
+            &app,
+            "create_page",
+            json!({ "title": "Shop", "kind": "diagram", "type": "database" }),
+        )
+        .await["page"]
+            .clone();
+
+        // A composite key referred to by its table alone, the foreign key's columns typed as its
+        // key's; a self relation on a nullable column; a colour and a mandatory start
+        let edited = ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "operations": [
+                { "op": "add_table", "name": "order_items", "columns": [
+                    { "name": "order_id", "type": "uuid", "pk": true },
+                    { "name": "line", "type": "int", "pk": true },
+                ] },
+                { "op": "add_table", "name": "shipments", "columns": [
+                    { "name": "id", "type": "int", "pk": true },
+                    { "name": "order_id", "not_null": true },
+                    { "name": "line", "not_null": true },
+                    { "name": "parent_id", "type": "int" },
+                ] },
+                { "op": "relate", "from": { "table": "shipments", "columns": ["order_id", "line"] },
+                  "to": { "table": "order_items" }, "from_min": 1, "color": "red" },
+                { "op": "relate", "from": "shipments.parent_id", "to": "shipments.id" },
+            ] }),
+        )
+        .await;
+        let composite =
+            edited["ids"]["shipments.(order_id, line) -> order_items.(order_id, line)"].clone();
+        let selfish = edited["ids"]["shipments.parent_id -> shipments.id"].clone();
+        assert!(composite.is_i64() && selfish.is_i64(), "{edited}");
+        assert_eq!(edited["problems"], json!([]), "{edited}");
+
+        // Read back as relate takes them, the ends' notations derived: the composite's end
+        // mandatory (its columns not null), the self relation's optional (parent_id nullable)
+        let read = ok(&app, "read_whiteboard", json!({ "page": page })).await;
+        let relations = read["database"]["relations"]
+            .as_array()
+            .expect("relations")
+            .clone();
+        let find = |id: &Value| {
+            relations
+                .iter()
+                .find(|relation| &relation["id"] == id)
+                .cloned()
+                .expect("the relation")
+        };
+        let first = find(&composite);
+        assert_eq!(
+            first["from"],
+            json!({ "table": "shipments", "columns": ["order_id", "line"] })
+        );
+        assert_eq!(
+            first["to"],
+            json!({ "table": "order_items", "columns": ["order_id", "line"] })
+        );
+        assert_eq!(first["from_end"], "1..N", "{first}");
+        assert_eq!(first["to_end"], "1", "{first}");
+        assert_eq!(first["color"], "red", "{first}");
+        let second = find(&selfish);
+        assert_eq!(second["from"], "shipments.parent_id");
+        assert_eq!(second["to_end"], "0..1", "{second}");
+        assert_eq!(second["color"], "ink", "{second}");
+        let tables = read["database"]["tables"].as_array().expect("tables");
+        let shipments = tables
+            .iter()
+            .find(|table| table["name"] == "shipments")
+            .expect("shipments");
+        assert_eq!(shipments["columns"][1]["type"], "uuid", "{shipments}");
+        assert_eq!(shipments["columns"][2]["type"], "int", "{shipments}");
+
+        // The stored heads: the composite's, and its text's extra pair
+        let stored = |id: &Value| -> (u8, u8, u8, String) {
+            board
+                .connect()
+                .query_row(
+                    "SELECT start_head, end_head, color, text FROM arrow WHERE id = ?1",
+                    [id.as_i64().expect("an id")],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .expect("the relation")
+        };
+        let (start, end, _, text) = stored(&composite);
+        assert_eq!((start, end), (12, 10), "1..N to 1");
+        assert!(text.contains(r#""more":[[3,2]]"#), "{text}");
+
+        // update_relation: optional at the start, one to one, blue, on delete cascade; the
+        // read ends given back to relate's shape unchanged
+        ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "operations": [
+                { "op": "update_relation", "relation": composite, "from_min": 0,
+                  "cardinality": "one_to_one", "color": "blue", "on_delete": "cascade",
+                  "from": first["from"], "to": first["to"] },
+            ] }),
+        )
+        .await;
+        let (start, end, color, text) = stored(&composite);
+        assert_eq!((start, end), (11, 10), "0..1 to 1");
+        assert_ne!(color, 0);
+        assert!(text.contains(r#""onDelete":"cascade""#), "{text}");
+        let again = ok(&app, "read_whiteboard", json!({ "page": page })).await;
+        let relation = again["database"]["relations"]
+            .as_array()
+            .expect("relations")
+            .iter()
+            .find(|relation| relation["id"] == composite)
+            .cloned()
+            .expect("the relation");
+        assert_eq!(relation["cardinality"], "one_to_one");
+        assert_eq!(relation["from_end"], "0..1");
+        assert_eq!(relation["color"], "blue");
+
+        // An unknown relation and ends of different lengths are refused
+        for (operation, wanted) in [
+            (
+                json!({ "op": "update_relation", "relation": 999_999, "color": "red" }),
+                "no relation",
+            ),
+            (
+                json!({ "op": "relate", "from": { "table": "shipments", "columns": ["order_id"] },
+                        "to": { "table": "order_items" } }),
+                "",
+            ),
         ] {
             let (refused, message) = tool(
                 &app,

@@ -21,6 +21,7 @@ import {
   ARROW_TEXT_SIZE,
   ARROW_THICK,
   ARROW_THIN,
+  HEAD_DOT,
   HEAD_NONE,
   ROUTE_CURVED,
   ROUTE_ELBOW,
@@ -37,14 +38,13 @@ import {
 } from '@applied/contracts/arrow';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { ROLE_RELATION } from '../diagrams/database.js';
-import { readRelation } from '../diagrams/database-model.js';
+import { endMinimum, pairsOf, readRelation, type TableDef } from '../diagrams/database-model.js';
 import { facingSides, relationOfText } from '../diagrams/database-relations.js';
+import { endOfHead, headOf, normalHead, rowMiddles, selfLoop } from '../diagrams/relation-ends.js';
 import {
   HEAD_BACK,
   HEAD_REACH,
   headScale,
-  isMany,
-  pillOf,
   RELATION_RADIUS,
   RELATION_WIDTH,
 } from './arrow-heads.js';
@@ -226,10 +226,21 @@ export const headReach = (head: number, width: number): number =>
  * Usage:  how the arrows read a Database page's tables (docs/specs/database-editor.md, item 3).
  * Fields:
  *   - nullable: whether a table's column may be null (not `notNull`, not a key), by the table
- *               brick's id or reference and the column's id: its relations' optional pills
+ *               brick's id or reference and the column's id
+ *   - table:    a table brick's definition, by its id or reference (undefined for another
+ *               brick): a relation's end's minimum and a composite end's rows are read from it
+ *               (docs/specs/database-relations-plus.md, items 2 and 6)
  */
 export interface DatabaseRows {
   nullable: (brick: number | string, column: number) => boolean;
+  table: (brick: number | string) => TableDef | undefined;
+}
+
+// A composite relation's rows at each end, the bracket drawn along them: their middles' heights
+// on the board, from the top
+interface Bracket {
+  start: number[];
+  end: number[];
 }
 
 export { FACING_GAP } from '../diagrams/database-relations.js';
@@ -463,6 +474,9 @@ export class ArrowStore {
   // read a slot's route from
   private readonly bends = new Map<number, Float64Array>();
   private readonly longRoutes = new Map<number, Float64Array>();
+  // The brackets of the composite relations, by slot (docs/specs/database-relations-plus.md,
+  // item 2): written when such a relation is routed, so none is made per frame
+  private readonly brackets = new Map<number, Bracket>();
   private routeData: Float64Array = this.routes;
   // The polyline the last pathOf() read a slot's line from: its route, or its curve flattened
   private pathData: Float64Array = this.routes;
@@ -2038,6 +2052,7 @@ export class ArrowStore {
     this.groups.delete(slot);
     this.dropLabel(slot);
     this.longRoutes.delete(slot);
+    this.brackets.delete(slot);
     this.states[slot] = FREE;
     this.counts[slot] = 0;
     this.free.push(slot);
@@ -2100,17 +2115,30 @@ export class ArrowStore {
     }
 
     takeDeferred();
-    const count = routeArrow(
-      routeScratch,
-      startEnd,
-      endEnd,
-      bends,
-      bendCount,
-      route,
-      obstacles?.boxes,
-      obstacleCount,
-      search && now() <= this.deadline,
-    );
+    // A self relation: a C out of its table's side, deeper the more rows it spans, so the loops
+    // of one table nest (docs/specs/database-relations-plus.md, item 13)
+    const self =
+      relation &&
+      bendCount === 0 &&
+      startEnd.side === endEnd.side &&
+      this.ownBrick(slot, 0) === this.ownBrick(slot, 1);
+    const count = self
+      ? selfLoop(routeScratch, startEnd.side, startEnd.x, startEnd.y, endEnd.y)
+      : routeArrow(
+          routeScratch,
+          startEnd,
+          endEnd,
+          bends,
+          bendCount,
+          route,
+          obstacles?.boxes,
+          obstacleCount,
+          search && now() <= this.deadline,
+        );
+
+    if (relation) {
+      this.placeBracket(slot);
+    }
 
     // A search left for a later update: today's route drawn meanwhile
     if (takeDeferred()) {
@@ -2118,7 +2146,13 @@ export class ArrowStore {
     }
 
     // A relation's inner segments in their lanes, apart from the other relations'
-    if (relation && route === ROUTE_ELBOW && bendCount === 0 && count <= MAX_ROUTE_POINTS) {
+    if (
+      relation &&
+      !self &&
+      route === ROUTE_ELBOW &&
+      bendCount === 0 &&
+      count <= MAX_ROUTE_POINTS
+    ) {
       const source = this.bricks[slot * 2] ?? NaN;
       this.lanes.place(slot, Number.isNaN(source) ? -1 - slot : source, routeScratch, count);
     } else {
@@ -2152,24 +2186,39 @@ export class ArrowStore {
     return this.rows !== undefined && this.roles[slot] === ROLE_RELATION;
   }
 
-  // Whether a relation is optional: its foreign key's column (at the end that says many, else
-  // the start, as a relation is drawn from its foreign key) may be null
-  private isOptional(slot: number): boolean {
-    const rows = this.rows;
-
-    if (!rows) {
-      return false;
-    }
-
-    const startHead = this.styles[slot * STYLE_BYTES + START_HEAD] ?? 0;
-    const endHead = this.styles[slot * STYLE_BYTES + END_HEAD] ?? 0;
-    const end = isMany(endHead) && !isMany(startHead) ? 1 : 0;
+  // A relation end's table brick: its id, or its reference while unsaved
+  private tableAt(slot: number, end: number): TableDef | undefined {
     const id = this.bricks[slot * 2 + end] ?? NaN;
     const brick = Number.isNaN(id) ? this.refBricks.get(slot * 2 + end) : id;
+    return brick === undefined ? undefined : this.rows?.table(brick);
+  }
 
+  // The minimum at a relation's end, from its foreign key's not null, read live so a relation
+  // saved before its heads were kept draws right (docs/specs/database-relations-plus.md, item 8)
+  private endMinimum(slot: number): number {
+    return endMinimum(this.tableAt(slot, 0), relationOfText(this.texts.get(slot) ?? ''));
+  }
+
+  // A composite relation's bracket, from its columns' rows (none for one pair)
+  private placeBracket(slot: number): void {
     const relation = relationOfText(this.texts.get(slot) ?? '');
+    const start = this.tableAt(slot, 0);
+    const end = this.tableAt(slot, 1);
 
-    return brick !== undefined && rows.nullable(brick, end === 1 ? relation.to : relation.from);
+    if (!relation.more?.length || !start || !end) {
+      this.brackets.delete(slot);
+      return;
+    }
+
+    const pairs = pairsOf(relation);
+    const ys = (table: TableDef, routeEnd: RouteEnd, which: 0 | 1): number[] =>
+      rowMiddles(
+        table,
+        pairs.map((pair) => pair[which]),
+        routeEnd.height,
+      ).map((at) => routeEnd.top + at * routeEnd.height);
+
+    this.brackets.set(slot, { start: ys(start, startEnd, 0), end: ys(end, endEnd, 1) });
   }
 
   // An end's brick as the obstacles' query skips it: its id, its reference, NaN for a free end
@@ -2766,7 +2815,8 @@ export class ArrowStore {
             cut,
             this.colors[slot] ?? 0,
             relation,
-            relation && this.isOptional(slot),
+            relation ? this.endMinimum(slot) : 1,
+            relation ? this.brackets.get(slot) : undefined,
           )
         : 0;
 
@@ -3034,24 +3084,27 @@ function emit(
   cut: boolean,
   color: number,
   relation = false,
-  optional = false,
+  endMin = 1,
+  bracket?: Bracket,
 ): number {
   if (n < 2) {
     return 0;
   }
 
-  // A Database page's relation: thin and grey (flag 32), its corners rounder, its heads its
-  // pills, the line running to its ends beside them; optional, the pill at the key dashed (the
-  // foreign key's end says many, or is the start)
-  const manyAtEnd = isMany(storedEnd) && !isMany(storedStart);
-  const startHead = relation ? pillOf(storedStart, optional && manyAtEnd) : storedStart;
-  const endHead = relation ? pillOf(storedEnd, optional && !manyAtEnd) : storedEnd;
+  // A Database page's relation: thin, grey in Ink (flag 32) or in its colour, its corners
+  // rounder, its heads crow's feet: the start's as stored, the end's minimum from its foreign
+  // key (docs/specs/database-relations-plus.md, items 8, 9 and 12)
+  const startHead = relation ? normalHead(storedStart) : storedStart;
+  const endHead = relation ? headOf(endOfHead(storedEnd).many, endMin) : storedEnd;
 
   const scale = relation ? 1 : headScale(width);
   lineWidth = relation ? RELATION_WIDTH : strokeWidth(width);
   cornerRadius = relation ? RELATION_RADIUS : ARROW_RADIUS;
   lineFlags =
-    (dashed ? 1 : 0) | (selected ? 2 : 0) | ((color & 7) << 2) | (relation ? RELATION_FLAG : 0);
+    (dashed ? 1 : 0) |
+    (selected ? 2 : 0) |
+    ((color & 7) << 2) |
+    (relation && color === 0 ? RELATION_FLAG : 0);
   cellX = Math.floor((route[base] ?? 0) / CHUNK_SIZE);
   cellY = Math.floor((route[base + 1] ?? 0) / CHUNK_SIZE);
   originX = cellX * CHUNK_SIZE;
@@ -3091,8 +3144,41 @@ function emit(
     head(endHead, scale, px(n - 1), py(n - 1), onCurve.x, onCurve.y);
   }
 
+  if (bracket) {
+    emitBracket(px(0), px(1), bracket.start);
+    emitBracket(px(n - 1), px(n - 2), bracket.end);
+  }
+
   return emitted;
 }
+
+// A composite end's bracket (docs/specs/database-relations-plus.md, item 2): a line along the
+// table's edge at x from its highest to its lowest row, and a dot on each row, just outside the
+// edge (the line leaving towards `toward`)
+function emitBracket(x: number, toward: number, rows: readonly number[]): void {
+  if (rows.length < 2) {
+    return;
+  }
+
+  let top = Infinity;
+  let bottom = -Infinity;
+
+  for (const y of rows) {
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y);
+  }
+
+  put(KIND_SEGMENT, x, top, x, bottom, 0, 0, 0, 0, 0);
+  // A dot's tip on the edge, its circle outside it: it points into the table
+  const inward = toward >= x ? -1 : 1;
+
+  for (const y of rows) {
+    head(HEAD_DOT, BRACKET_DOT_SCALE, x, y, inward, 0);
+  }
+}
+
+// A bracket's dots: the Dot head at this scale, 5 across
+const BRACKET_DOT_SCALE = 0.5;
 
 // A head's instance: its tip, the way it points (out of the line), its kind, its scale and its
 // reach (the quad the shader draws it in); none for HEAD_NONE

@@ -199,16 +199,16 @@ fn draws_the_data_model_as_a_database_page_with_no_problem() {
     );
     assert_eq!(settings, "{}");
 
-    // Its 8 tables and 2 enums, its group, its 7 relations; no agent step left by the seed
+    // Its 9 tables and 2 enums, its group, its 10 relations; no agent step left by the seed
     let count = |sql: &str| -> i64 {
         connection
             .query_row(sql, [], |row| row.get(0))
             .expect("count")
     };
-    assert_eq!(count("SELECT count(*) FROM brick WHERE role = 1"), 8);
+    assert_eq!(count("SELECT count(*) FROM brick WHERE role = 1"), 9);
     assert_eq!(count("SELECT count(*) FROM brick WHERE role = 6"), 2);
     assert_eq!(count("SELECT count(*) FROM brick WHERE role = 5"), 1);
-    assert_eq!(count("SELECT count(*) FROM arrow WHERE role = 4"), 7);
+    assert_eq!(count("SELECT count(*) FROM arrow WHERE role = 4"), 10);
     assert_eq!(count("SELECT count(*) FROM agent_step"), 0);
 
     // Every table is one brick whose text is its definition (docs/specs/database-editor.md): its
@@ -245,10 +245,11 @@ fn draws_the_data_model_as_a_database_page_with_no_problem() {
             "credit-card",
             "box",
             "box",
-            "tag"
+            "tag",
+            "list"
         ]
     );
-    assert_eq!(not_null, 23);
+    assert_eq!(not_null, 24);
     assert_eq!(
         count("SELECT count(*) FROM brick WHERE role IN (2, 3, 7)"),
         0

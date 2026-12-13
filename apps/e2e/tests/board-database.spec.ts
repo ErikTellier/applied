@@ -8,6 +8,9 @@
 // - a table is dragged whole by any point of it, rows included: one brick moves;
 // - three tables grouped (G): the group around them, its name written; the group dragged takes
 //   its tables; a table dragged out leaves it, the group fitting the others.
+// - relations made with R from row to row (docs/specs/database-relations-plus.md): crow's feet
+//   stored, the referenced end made mandatory from the side panel (its foreign key not null) and
+//   undone, a colour, and a self relation from a table to itself.
 // Each test puts the notebook back as it found it: one section, one page.
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
@@ -326,4 +329,103 @@ test('groups tables: the group moves them, a table dragged out leaves it', async
   await expect
     .poll(async () => (await group())?.width)
     .toBe((kept[1]?.x ?? 0) + (kept[1]?.width ?? 0) + 24 - ((kept[0]?.x ?? 0) - 24));
+});
+
+// A relation as saved
+interface SavedRelation {
+  id: number;
+  start_brick: number;
+  end_brick: number;
+  start_head: number;
+  end_head: number;
+  color: number;
+}
+
+// The relations saved since a test began, oldest first
+function relations(since: number): Promise<SavedRelation[]> {
+  return query<SavedRelation>(
+    'SELECT id, start_brick, end_brick, start_head, end_head, color FROM arrow WHERE role = 4 AND id > ?1 ORDER BY id',
+    [since],
+  );
+}
+
+// The crow's-foot heads (packages/contracts/src/arrow.ts)
+const HEAD_ONE = 10;
+const HEAD_ZERO_OR_ONE = 11;
+const HEAD_ZERO_OR_MANY = 13;
+
+test('relates rows with R: crows feet, the end made mandatory and undone, a colour, a self relation', async ({
+  page,
+}) => {
+  await openDatabase(page);
+  const since = await lastId();
+  const arrowsSince =
+    (await query<{ id: number | null }>('SELECT max(id) AS id FROM arrow', []))[0]?.id ?? 0;
+  await pressBoardCorner(page);
+  const at = await boardPoint(page, -350, -150);
+  await placeTable(page, at, 'orders');
+  await placeTable(page, { x: at.x + 400, y: at.y }, 'customers');
+  await expect.poll(async () => (await saved(ROLE_TABLE, since)).length).toBe(2);
+  const [orders, customers] = await saved(ROLE_TABLE, since);
+  const scale = 400 / ((customers?.x ?? 0) - (orders?.x ?? 0));
+  // A row's middle on the screen: border, header, padding, then 36 a row
+  const row = (left: number, index: number) => ({
+    x: left + 120 * scale,
+    y: at.y + (1 + 44 + 10 + 17 + 36 * index) * scale,
+  });
+  const ordersTable = async () => definition((await saved(ROLE_TABLE, since))[0]);
+
+  // R, orders.column_1 then customers.id: many to one, the foreign key optional (0..N), the
+  // referenced end optional too as column_1 may be null (0..1), in Ink
+  await pressBoardCorner(page);
+  await page.keyboard.press('r');
+  const fk = row(at.x, 1);
+  await page.mouse.click(fk.x, fk.y);
+  const key = row(at.x + 400, 0);
+  await page.mouse.click(key.x, key.y);
+  await expect.poll(async () => (await relations(arrowsSince)).length).toBe(1);
+  const made = (await relations(arrowsSince))[0];
+  expect([made?.start_head, made?.end_head, made?.color]).toEqual([
+    HEAD_ZERO_OR_MANY,
+    HEAD_ZERO_OR_ONE,
+    0,
+  ]);
+
+  const panel = page.getByRole('complementary', { name: 'Database panel' });
+  // The relation selected, in the side panel: a colour from its swatches
+  await panel
+    .getByRole('group', { name: 'Colour' })
+    .getByRole('button', { name: 'Red', exact: true })
+    .click();
+  await expect.poll(async () => (await relations(arrowsSince))[0]?.color).toBe(6);
+
+  // Its ends in the panel: the referenced end made 1 sets column_1 not null and turns the end's
+  // head; one undo takes both back
+  await panel
+    .getByRole('group', { name: 'End at customers' })
+    .getByRole('button', { name: '1', exact: true })
+    .click();
+  await expect.poll(async () => (await ordersTable())?.columns[1]?.notNull).toBe(true);
+  await expect.poll(async () => (await relations(arrowsSince))[0]?.end_head).toBe(HEAD_ONE);
+  // The focus in the panel, the shortcut stays the canvas': undone from the fixed bar
+  await page
+    .getByRole('toolbar', { name: 'Always there' })
+    .getByRole('button', { name: 'Undo (Ctrl+Z)' })
+    .click();
+  await expect.poll(async () => (await ordersTable())?.columns[1]?.notNull).toBe(false);
+  await expect.poll(async () => (await relations(arrowsSince))[0]?.end_head).toBe(HEAD_ZERO_OR_ONE);
+  // The colour, an earlier step, stays
+  expect((await relations(arrowsSince))[0]?.color).toBe(6);
+
+  // R from orders.column_1 to orders.id: a self relation, both ends on the one table
+  await page.keyboard.press('Escape');
+  await pressBoardCorner(page);
+  await page.keyboard.press('r');
+  await page.mouse.click(fk.x, fk.y);
+  const own = row(at.x, 0);
+  await page.mouse.click(own.x, own.y);
+  await expect.poll(async () => (await relations(arrowsSince)).length).toBe(2);
+  const loop = (await relations(arrowsSince))[1];
+  expect(loop?.start_brick).toBe(orders?.id);
+  expect(loop?.end_brick).toBe(orders?.id);
 });

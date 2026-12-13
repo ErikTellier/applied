@@ -109,8 +109,10 @@ fn data_model_page(connection: &Connection) -> Result<(), DbError> {
 // right (x and y from the region's corner), 400 apart across for the relations' elbows. Each
 // column is an object (docs/specs/database-editor.md, item 21): its type, its key, `not_null`
 // wherever a value is needed, a check, a default, a note; each table has its icon, and some
-// relations their actions. Some tables have indexes (a composite, a partial, an expression), a
-// table check and a generated column (docs/specs/database-indexes.md).
+// relations their actions; categories refer to their parent, and shipment_lines to an order
+// line by its two-column key (docs/specs/database-relations-plus.md). Some tables have indexes
+// (a composite, a partial, an expression), a table check and a generated column
+// (docs/specs/database-indexes.md).
 const DATA_MODEL: &str = r#"{"operations": [
   {"op": "add_table", "name": "customers", "icon": "user", "x": 40, "y": 180,
    "note": "Who orders: one row a person or a company",
@@ -174,6 +176,13 @@ const DATA_MODEL: &str = r#"{"operations": [
      {"name": "id", "type": "uuid", "pk": true},
      {"name": "parent_id", "type": "uuid"},
      {"name": "name", "type": "text", "not_null": true}]},
+  {"op": "add_table", "name": "shipment_lines", "icon": "list", "x": 1240, "y": 780,
+   "color": "grey",
+   "columns": [
+     {"name": "shipment_id", "type": "uuid", "pk": true},
+     {"name": "order_id", "type": "uuid", "pk": true},
+     {"name": "product_id", "type": "uuid", "pk": true},
+     {"name": "quantity", "type": "integer", "not_null": true, "check": "quantity > 0"}]},
   {"op": "add_enum", "name": "order_status", "x": 40, "y": 500,
    "values": ["placed", "paid", "shipped", "cancelled"]},
   {"op": "add_enum", "name": "payment_state", "x": 40, "y": 780,
@@ -186,7 +195,13 @@ const DATA_MODEL: &str = r#"{"operations": [
   {"op": "relate", "from": "addresses.customer_id", "to": "customers.id",
    "on_delete": "cascade"},
   {"op": "relate", "from": "shipments.address_id", "to": "addresses.id"},
-  {"op": "relate", "from": "products.category_id", "to": "categories.id"}
+  {"op": "relate", "from": "products.category_id", "to": "categories.id"},
+  {"op": "relate", "from": "categories.parent_id", "to": "categories.id",
+   "on_delete": "set null", "name": "category_parent"},
+  {"op": "relate", "from": "shipment_lines.shipment_id", "to": "shipments.id",
+   "on_delete": "cascade"},
+  {"op": "relate", "from": {"table": "shipment_lines", "columns": ["order_id", "product_id"]},
+   "to": {"table": "order_lines"}, "color": "blue"}
 ]}"#;
 
 // The notebook's own pages (diagrams.rs) in a section of their own, "Notes", after the diagrams:

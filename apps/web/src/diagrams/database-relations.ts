@@ -7,20 +7,24 @@
 // of a table or of some of its columns (for deleting them), and the follow-up changes that keep
 // every relation's ends on their columns whenever a table moves or its definition changes, made
 // in the same change so undo takes both (followRelations, called by the editor's expand()).
-import { HEAD_ONE, HEAD_ONE_OR_MANY, SIDE_E, SIDE_W } from '@applied/contracts/arrow';
+import { HEAD_ZERO_OR_MANY, SIDE_E, SIDE_W } from '@applied/contracts/arrow';
 import type { BrickFields } from '@applied/contracts/change';
 import type { EditChange } from '../board/board-editor.js';
 import type { PageArrow } from '../board/arrows.js';
 import { ROLE_RELATION, ROLE_TABLE } from './database.js';
 import { BLOCK_BORDER, ROW_HEIGHT, rowAt, rowTop } from './database-layout.js';
 import {
+  endMinimum,
+  pairsOf,
   readRelation,
   readTable,
   updateColumn,
+  withPairs,
   writeRelation,
   type RelationDef,
   type TableDef,
 } from './database-model.js';
+import { endOfHead, headOf, movedEnd, normalHead, pairColumns, rowsSpan } from './relation-ends.js';
 
 /** The strip along each side of a row where a drag starts a relation (workbench's HANDLE_ZONE),
  * in board units. */
@@ -91,6 +95,18 @@ export function relationNullable(brick: BrickFields | undefined, column: number)
   const table = brick?.role === ROLE_TABLE ? tableOfText(brick.text) : undefined;
   const found = table?.columns.find((item) => item.id === column);
   return found !== undefined && !found.notNull && !found.pk;
+}
+
+/**
+ * relationEndMinimum
+ *
+ * Args:    brick: the foreign key's table brick's fields (undefined for none); relation: a
+ *          relation's definition
+ * Returns: the minimum at the relation's end, from its foreign key's columns (endMinimum,
+ *          docs/specs/database-relations-plus.md, item 6)
+ */
+export function relationEndMinimum(brick: BrickFields | undefined, relation: RelationDef): 0 | 1 {
+  return endMinimum(brick?.role === ROLE_TABLE ? tableOfText(brick.text) : undefined, relation);
 }
 
 /** A table's rectangle on the board. */
@@ -191,17 +207,38 @@ export function placedEnds(
   startTable: TableDef,
   end: TableBox,
   endTable: TableDef,
-  relation: Pick<RelationDef, 'from' | 'to'>,
+  relation: Pick<RelationDef, 'from' | 'to' | 'more'>,
 ): { start: PlacedEnd; end: PlacedEnd } {
   const sides = facingSides(start.x, start.width, end.x, end.width);
-  const place = (box: TableBox, table: TableDef, column: number, side: number): PlacedEnd => {
-    const at = columnAt(table, column, box.height);
+  const pairs = pairsOf(relation);
+  // An end's `at`: its column's row's middle, a composite end's the middle of its rows' span
+  // (docs/specs/database-relations-plus.md, item 2)
+  const atOf = (box: TableBox, table: TableDef, columns: number[]): number => {
+    if (columns.length === 1) {
+      return columnAt(table, columns[0] ?? 0, box.height);
+    }
+
+    const span = rowsSpan(table, columns, box.height);
+    return (span.top + span.bottom) / 2;
+  };
+  const place = (box: TableBox, table: TableDef, columns: number[], side: number): PlacedEnd => {
+    const at = atOf(box, table, columns);
     return { side, at, x: side === SIDE_E ? box.x + box.width : box.x, y: box.y + at * box.height };
   };
 
   return {
-    start: place(start, startTable, relation.from, Math.floor(sides / 4)),
-    end: place(end, endTable, relation.to, sides % 4),
+    start: place(
+      start,
+      startTable,
+      pairs.map(([from]) => from),
+      Math.floor(sides / 4),
+    ),
+    end: place(
+      end,
+      endTable,
+      pairs.map(([, to]) => to),
+      sides % 4,
+    ),
   };
 }
 
@@ -280,9 +317,10 @@ export function handleCentre(box: TableBox, index: number, side: number): { x: n
 /**
  * MadeRelation
  *
- * Usage:  what making a relation from a column to another gives: the relation's definition,
- * its heads (many to one: the foreign key at the start), and the start table's definition when
- * its foreign key took the key's type (undefined when unchanged).
+ * Usage:  what making a relation from columns to others gives: the relation's definition, its
+ * heads (many to one: 0..N at the foreign key's end, the other end's minimum from its not null),
+ * and the start table's definition when its foreign key took the key's types (undefined when
+ * unchanged).
  */
 export interface MadeRelation {
   relation: RelationDef;
@@ -296,36 +334,51 @@ export interface MadeRelation {
  *
  * Args:
  *   - sameTable: whether both ends are on the same table brick
- *   - startTable, from: the foreign key's table and column
- *   - endTable, to: the key's table and column (undefined: the table's primary key)
+ *   - startTable, from: the foreign key's table and its column, or its columns in order (a
+ *                       composite key, docs/specs/database-relations-plus.md, item 3)
+ *   - endTable, to: the key's table and the row dropped on (undefined: the table itself, its
+ *                   primary key)
  *
- * Returns: the relation made, many to one (docs/specs/database-editor.md, item 17); undefined
- *          when refused: onto the very same column, or a column a table does not have. Differing
- *          types are never refused (a problem, item 20); a foreign key with no type yet takes
- *          the key's
+ * Returns: the relation made, many to one (docs/specs/database-editor.md, item 17), its pairs as
+ *          pairColumns gives them; undefined when refused: its first pair not found, or a pair
+ *          onto the very same column. Differing types are never refused (a problem, item 20); a
+ *          foreign key's column with no type yet takes its pair's
  */
 export function makeRelation(
   sameTable: boolean,
   startTable: TableDef,
-  from: number,
+  from: number | readonly number[],
   endTable: TableDef,
   to: number | undefined,
 ): MadeRelation | undefined {
-  const target = to ?? keyColumnOf(endTable);
-  const foreign = startTable.columns.find((column) => column.id === from);
-  const key = endTable.columns.find((column) => column.id === target);
+  const froms = typeof from === 'number' ? [from] : from;
+  const pairs = pairColumns(startTable, froms, endTable, to);
+  const [first] = pairs;
+  const foreign = startTable.columns.find((column) => column.id === first?.[0]);
+  const key = endTable.columns.find((column) => column.id === first?.[1]);
 
-  if (target === undefined || !foreign || !key || (sameTable && from === target)) {
+  if (!foreign || !key || (sameTable && pairs.some(([a, b]) => a === b && a !== 0))) {
     return undefined;
   }
 
-  const typed = foreign.type.trim() === '' && key.type.trim() !== '';
+  let typed: TableDef | undefined;
+
+  for (const [a, b] of pairs) {
+    const column = (typed ?? startTable).columns.find((item) => item.id === a);
+    const target = endTable.columns.find((item) => item.id === b);
+
+    if (column && target && column.type.trim() === '' && target.type.trim() !== '') {
+      typed = updateColumn(typed ?? startTable, a, { type: target.type });
+    }
+  }
+
+  const relation = withPairs({ from: 0, to: 0, onDelete: null, onUpdate: null, name: null }, pairs);
 
   return {
-    relation: { from, to: target, onDelete: null, onUpdate: null, name: null },
-    startHead: HEAD_ONE_OR_MANY,
-    endHead: HEAD_ONE,
-    startTable: typed ? updateColumn(startTable, from, { type: key.type }) : undefined,
+    relation,
+    startHead: HEAD_ZERO_OR_MANY,
+    endHead: headOf(false, endMinimum(typed ?? startTable, relation)),
+    startTable: typed,
   };
 }
 
@@ -354,15 +407,15 @@ export function relationsOf(
       continue;
     }
 
-    const relation = relationOfText(arrow.text);
+    const pairs = pairsOf(relationOfText(arrow.text));
     const onStart =
       arrow.start.brick !== null &&
       keys.has(arrow.start.brick) &&
-      (columns === undefined || columns.has(relation.from));
+      (columns === undefined || pairs.some(([from]) => columns.has(from)));
     const onEnd =
       arrow.end.brick !== null &&
       keys.has(arrow.end.brick) &&
-      (columns === undefined || columns.has(relation.to));
+      (columns === undefined || pairs.some(([, to]) => columns.has(to)));
 
     if (onStart || onEnd) {
       found.push(key);
@@ -511,38 +564,76 @@ export function followRelations(
     }
 
     const relation = relationOfText(arrow.text);
-    let { from, to } = relation;
+    let pairs = pairsOf(relation);
 
-    // An end moved by hand (dragged to another row or table): its column where it was dropped
+    // An end moved by hand (dragged to another row or table): its column where it was dropped;
+    // a composite end moved to another table takes its columns there (movedEnd), and within its
+    // table stays as it is (the panel edits its pairs)
     if (staged?.ends === true && !staged.text) {
       const before = world.arrowOf(key);
       const moved = (which: 'start' | 'end'): boolean =>
         before?.[which].brick !== arrow[which].brick || !near(before[which].at, arrow[which].at);
+      const left = (which: 'start' | 'end'): TableDef | undefined => {
+        const brick = before?.[which].brick;
+        const fields = brick === null || brick === undefined ? undefined : brickNow(brick);
+        return before?.[which].brick !== arrow[which].brick && fields?.role === ROLE_TABLE
+          ? tableOfText(fields.text)
+          : undefined;
+      };
 
-      if (moved('start')) {
-        from =
-          columnOfAt(startTable, arrow.start.at, startBrick.height) ??
-          keyColumnOf(startTable) ??
-          from;
-      }
+      if (pairs.length > 1) {
+        const oldStart = left('start');
+        const oldEnd = left('end');
 
-      if (moved('end')) {
-        to = columnOfAt(endTable, arrow.end.at, endBrick.height) ?? keyColumnOf(endTable) ?? to;
+        if (oldStart) {
+          pairs = movedEnd(pairs, 0, oldStart, startTable);
+        }
+
+        if (oldEnd) {
+          pairs = movedEnd(pairs, 1, oldEnd, endTable);
+        }
+      } else {
+        let [[from, to] = [0, 0]] = pairs;
+
+        if (moved('start')) {
+          from =
+            columnOfAt(startTable, arrow.start.at, startBrick.height) ??
+            keyColumnOf(startTable) ??
+            from;
+        }
+
+        if (moved('end')) {
+          to = columnOfAt(endTable, arrow.end.at, endBrick.height) ?? keyColumnOf(endTable) ?? to;
+        }
+
+        pairs = [[from, to]];
       }
     }
 
-    const ends = placedEnds(startBrick, startTable, endBrick, endTable, { from, to });
-    const text =
-      from === relation.from && to === relation.to
-        ? arrow.text
-        : writeRelation({ ...relation, from, to });
+    const changed = pairs.some(([a, b], i) => {
+      const [c, d] = pairsOf(relation)[i] ?? [-1, -1];
+      return a !== c || b !== d;
+    });
+    const next = changed ? withPairs(relation, pairs) : relation;
+    const ends = placedEnds(startBrick, startTable, endBrick, endTable, next);
+    const text = changed ? writeRelation(next) : arrow.text;
+    // The heads: the start's as stored (folded into the four), the end's minimum from the foreign
+    // key's not null (docs/specs/database-relations-plus.md, item 8)
+    const startHead = normalHead(arrow.startHead);
+    const endHead = headOf(endOfHead(arrow.endHead).many, endMinimum(startTable, next));
     const same = (end: PageArrow['start'], placed: PlacedEnd): boolean =>
       end.side === placed.side &&
       near(end.at, placed.at) &&
       near(end.x, placed.x) &&
       near(end.y, placed.y);
 
-    if (same(arrow.start, ends.start) && same(arrow.end, ends.end) && text === arrow.text) {
+    if (
+      same(arrow.start, ends.start) &&
+      same(arrow.end, ends.end) &&
+      text === arrow.text &&
+      startHead === arrow.startHead &&
+      endHead === arrow.endHead
+    ) {
       continue;
     }
 
@@ -554,6 +645,8 @@ export function followRelations(
         start: { ...arrow.start, ...ends.start },
         end: { ...arrow.end, ...ends.end },
         text,
+        startHead,
+        endHead,
       },
     });
   }

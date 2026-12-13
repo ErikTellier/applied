@@ -17,6 +17,9 @@ import {
   writeRelation,
   writeTable,
   type TableDef,
+  endMinimum,
+  pairsOf,
+  withPairs,
 } from '../../src/diagrams/database-model.js';
 import { enumSize, flagsOf, rowAt, rowTop, tableSize } from '../../src/diagrams/database-layout.js';
 
@@ -25,6 +28,11 @@ interface Fixtures {
   notTables: string[];
   enums: { text: string; enum: unknown; canonical: string }[];
   relations: { text: string; relation: unknown; canonical: string }[];
+  endMinimums: {
+    table: string;
+    relation: { from: number; to: number; more?: [number, number][] };
+    minimum: number;
+  }[];
 }
 
 const fixtures = JSON.parse(
@@ -63,6 +71,33 @@ describe('the definitions', () => {
     for (const { text, relation, canonical } of fixtures.relations) {
       expect(readRelation(text)).toEqual(relation);
       expect(writeRelation(readRelation(text))).toBe(canonical);
+    }
+  });
+
+  it('gives the pairs of a relation in order and sets them back', () => {
+    const relation = readRelation('{"from":2,"to":1,"more":[[3,2],[4,5]]}');
+    expect(pairsOf(relation)).toEqual([
+      [2, 1],
+      [3, 2],
+      [4, 5],
+    ]);
+    expect(withPairs(relation, [[7, 8]])).toEqual({ ...relation, from: 7, to: 8, more: undefined });
+    expect(
+      pairsOf(
+        withPairs(relation, [
+          [1, 2],
+          [3, 4],
+        ]),
+      ),
+    ).toEqual([
+      [1, 2],
+      [3, 4],
+    ]);
+  });
+
+  it('derives the minimum at the end from the foreign key as the fixtures say', () => {
+    for (const { table, relation, minimum } of fixtures.endMinimums) {
+      expect(endMinimum(readTable(table), relation), JSON.stringify(relation)).toBe(minimum);
     }
   });
 });

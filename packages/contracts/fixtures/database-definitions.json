@@ -212,6 +212,102 @@
         "name": null
       },
       "canonical": "{\"v\":1,\"from\":3,\"to\":1,\"onDelete\":null,\"onUpdate\":null,\"name\":null}"
+    },
+    {
+      "text": "{\"v\":1,\"from\":2,\"to\":1,\"more\":[[3,2]],\"onDelete\":null,\"onUpdate\":null,\"name\":null}",
+      "relation": {
+        "from": 2,
+        "to": 1,
+        "more": [[3, 2]],
+        "onDelete": null,
+        "onUpdate": null,
+        "name": null
+      },
+      "canonical": "{\"v\":1,\"from\":2,\"to\":1,\"more\":[[3,2]],\"onDelete\":null,\"onUpdate\":null,\"name\":null}"
+    },
+    {
+      "text": "{\"from\":2,\"to\":1,\"more\":[[3],[4,\"x\"],[5,6],7]}",
+      "relation": {
+        "from": 2,
+        "to": 1,
+        "more": [[5, 6]],
+        "onDelete": null,
+        "onUpdate": null,
+        "name": null
+      },
+      "canonical": "{\"v\":1,\"from\":2,\"to\":1,\"more\":[[5,6]],\"onDelete\":null,\"onUpdate\":null,\"name\":null}"
+    },
+    {
+      "text": "{\"from\":2,\"to\":1,\"more\":[]}",
+      "relation": {
+        "from": 2,
+        "to": 1,
+        "onDelete": null,
+        "onUpdate": null,
+        "name": null
+      },
+      "canonical": "{\"v\":1,\"from\":2,\"to\":1,\"onDelete\":null,\"onUpdate\":null,\"name\":null}"
+    }
+  ],
+  "aboutEndMinimums": "endMinimums: the minimum at a relation's end (docs/specs/database-relations-plus.md, item 6), from its foreign key's table `table` (a table brick's text) and the relation `relation`: 1 when every start column of every pair is not null or a key, else 0.",
+  "endMinimums": [
+    {
+      "table": "{\"v\":1,\"name\":\"shipments\",\"icon\":null,\"note\":null,\"next\":9,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"integer\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":2,\"name\":\"order_id\",\"type\":\"integer\",\"pk\":false,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":3,\"name\":\"line_no\",\"type\":\"integer\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":4,\"name\":\"customer_id\",\"type\":\"integer\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}]}",
+      "relation": {
+        "from": 2,
+        "to": 1
+      },
+      "minimum": 1
+    },
+    {
+      "table": "{\"v\":1,\"name\":\"shipments\",\"icon\":null,\"note\":null,\"next\":9,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"integer\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":2,\"name\":\"order_id\",\"type\":\"integer\",\"pk\":false,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":3,\"name\":\"line_no\",\"type\":\"integer\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":4,\"name\":\"customer_id\",\"type\":\"integer\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}]}",
+      "relation": {
+        "from": 1,
+        "to": 1
+      },
+      "minimum": 1
+    },
+    {
+      "table": "{\"v\":1,\"name\":\"shipments\",\"icon\":null,\"note\":null,\"next\":9,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"integer\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":2,\"name\":\"order_id\",\"type\":\"integer\",\"pk\":false,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":3,\"name\":\"line_no\",\"type\":\"integer\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":4,\"name\":\"customer_id\",\"type\":\"integer\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}]}",
+      "relation": {
+        "from": 4,
+        "to": 1
+      },
+      "minimum": 0
+    },
+    {
+      "table": "{\"v\":1,\"name\":\"shipments\",\"icon\":null,\"note\":null,\"next\":9,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"integer\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":2,\"name\":\"order_id\",\"type\":\"integer\",\"pk\":false,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":3,\"name\":\"line_no\",\"type\":\"integer\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":4,\"name\":\"customer_id\",\"type\":\"integer\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}]}",
+      "relation": {
+        "from": 2,
+        "to": 1,
+        "more": [[3, 2]]
+      },
+      "minimum": 0
+    },
+    {
+      "table": "{\"v\":1,\"name\":\"shipments\",\"icon\":null,\"note\":null,\"next\":9,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"integer\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":2,\"name\":\"order_id\",\"type\":\"integer\",\"pk\":false,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":3,\"name\":\"line_no\",\"type\":\"integer\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":4,\"name\":\"customer_id\",\"type\":\"integer\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}]}",
+      "relation": {
+        "from": 2,
+        "to": 1,
+        "more": [[1, 2]]
+      },
+      "minimum": 1
+    },
+    {
+      "table": "{\"v\":1,\"name\":\"shipments\",\"icon\":null,\"note\":null,\"next\":9,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"integer\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":2,\"name\":\"order_id\",\"type\":\"integer\",\"pk\":false,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":3,\"name\":\"line_no\",\"type\":\"integer\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":4,\"name\":\"customer_id\",\"type\":\"integer\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null}]}",
+      "relation": {
+        "from": 9,
+        "to": 1
+      },
+      "minimum": 0
+    },
+    {
+      "table": "not a table",
+      "relation": {
+        "from": 2,
+        "to": 1
+      },
+      "minimum": 0
     }
   ]
 }

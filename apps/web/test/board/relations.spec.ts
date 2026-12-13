@@ -1,22 +1,19 @@
 // A Database page's relations as the arrows' store draws them (docs/specs/database-tables.md,
-// items 9 and 10): their cardinality heads drawn as the pills `1` and `N`, dashed at the key when
-// the foreign key may be null; grey and thin, in the accent when hovered; their ends on the sides
-// of their rows that face each other whatever was saved; and their inner segments in lanes.
+// items 9 and 10, and database-relations-plus.md): their ends drawn as crow's feet, the key's
+// minimum from the foreign key's not null; grey and thin in Ink, in their colour otherwise, in
+// the accent when hovered; a composite end's bracket; a self relation's C; their ends on the
+// sides of their rows that face each other whatever was saved; and their inner segments in lanes.
 import {
   HEAD_ARROW,
+  HEAD_DOT,
+  HEAD_MANY,
   HEAD_ONE,
   HEAD_ONE_OR_MANY,
   HEAD_ZERO_OR_MANY,
+  HEAD_ZERO_OR_ONE,
   SIDE_E,
   SIDE_W,
 } from '@applied/contracts/arrow';
-import {
-  HEAD_PILL_MANY,
-  HEAD_PILL_MANY_OPTIONAL,
-  HEAD_PILL_ONE,
-  HEAD_PILL_ONE_OPTIONAL,
-  pillOf,
-} from '../../src/board/arrow-heads.js';
 import { LANE_GAP, Lanes } from '../../src/board/arrow-lanes.js';
 import {
   ARROW_INSTANCE_FLOATS,
@@ -26,6 +23,8 @@ import {
   type PageArrow,
 } from '../../src/board/arrows.js';
 import { ROLE_RELATION } from '../../src/diagrams/database.js';
+import { blankColumn, writeRelation, type TableDef } from '../../src/diagrams/database-model.js';
+import { SELF_LOOP } from '../../src/diagrams/relation-ends.js';
 
 // A relation from row #1 (the foreign key, many) to row #2 (the key, one), saved from #1's right
 // side to #2's left
@@ -40,7 +39,7 @@ const relation = (startHead = HEAD_ONE_OR_MANY, endHead = HEAD_ONE): PageArrow =
   endHead,
   route: 0,
   bends: [],
-  text: '',
+  text: writeRelation({ from: 1, to: 1, onDelete: null, onUpdate: null, name: null }),
   textSize: 1,
   labelAt: 0.5,
   color: 0,
@@ -67,22 +66,20 @@ const flagsOf = (store: ArrowStore, key: string): number =>
 const widthOf = (store: ArrowStore, key: string): number =>
   store.instances[(store.get(key)?.first ?? 0) * ARROW_INSTANCE_FLOATS + 7] ?? 0;
 
-describe('pillOf', () => {
-  it('says N for the heads that say many, 1 for the others, nothing for none', () => {
-    expect(pillOf(HEAD_ONE_OR_MANY, false)).toBe(HEAD_PILL_MANY);
-    expect(pillOf(HEAD_ZERO_OR_MANY, true)).toBe(HEAD_PILL_MANY_OPTIONAL);
-    expect(pillOf(HEAD_ONE, false)).toBe(HEAD_PILL_ONE);
-    expect(pillOf(HEAD_ONE, true)).toBe(HEAD_PILL_ONE_OPTIONAL);
-    expect(pillOf(0, false)).toBe(0);
-  });
-});
-
 describe('ArrowStore on a Database page', () => {
   const boxes = new Map<string, BrickBox>();
   const live = (brick: number | string) =>
     boxes.get(typeof brick === 'number' ? `#${String(brick)}` : brick);
   let nullable = false;
-  const isNull = { nullable: () => nullable };
+  // Every table: its columns 1 to 3, the first not null unless `nullable`
+  const table = (): TableDef => ({
+    name: 't',
+    icon: null,
+    note: null,
+    next: 4,
+    columns: [1, 2, 3].map((id) => ({ ...blankColumn(id, `c${String(id)}`), notNull: !nullable })),
+  });
+  const isNull = { nullable: () => nullable, table };
 
   beforeEach(() => {
     nullable = false;
@@ -91,25 +88,75 @@ describe('ArrowStore on a Database page', () => {
     boxes.set('#2', { x: 400, y: 200, width: 240, height: 30 });
   });
 
-  it('draws the cardinality heads as pills, the line grey and 1.5 thick', () => {
+  it("draws the ends as crow's feet, the line grey and 1.5 thick", () => {
     const store = new ArrowStore(live);
     store.setDatabase(isNull);
     store.put('a#1', 1, relation(), 1);
     store.update();
 
-    expect(heads(store, 'a#1')).toEqual([HEAD_PILL_MANY, HEAD_PILL_ONE]);
+    expect(heads(store, 'a#1')).toEqual([HEAD_ONE_OR_MANY, HEAD_ONE]);
     expect(flagsOf(store, 'a#1') & 32).toBe(32);
     expect(widthOf(store, 'a#1')).toBe(1.5);
   });
 
-  it('dashes the pill at the key when the foreign key may be null', () => {
+  it('draws the key end 0..1 when the foreign key may be null, whatever was stored', () => {
     nullable = true;
     const store = new ArrowStore(live);
     store.setDatabase(isNull);
-    store.put('a#1', 1, relation(), 1);
+    store.put('a#1', 1, relation(HEAD_MANY, HEAD_ONE), 1);
     store.update();
 
-    expect(heads(store, 'a#1')).toEqual([HEAD_PILL_MANY, HEAD_PILL_ONE_OPTIONAL]);
+    expect(heads(store, 'a#1')).toEqual([HEAD_ZERO_OR_MANY, HEAD_ZERO_OR_ONE]);
+  });
+
+  it('draws a relation in its colour, Ink grey', () => {
+    const store = new ArrowStore(live);
+    store.setDatabase(isNull);
+    store.put('a#1', 1, { ...relation(), color: 5 }, 1);
+    store.update();
+
+    expect(flagsOf(store, 'a#1') & 32).toBe(0);
+    expect((flagsOf(store, 'a#1') >> 2) & 7).toBe(5);
+  });
+
+  it("draws a composite end's bracket: a dot on each of its rows", () => {
+    boxes.set('#1', { x: 0, y: 0, width: 240, height: 200 });
+    boxes.set('#2', { x: 400, y: 200, width: 240, height: 200 });
+    const store = new ArrowStore(live);
+    store.setDatabase(isNull);
+    const text = writeRelation({
+      from: 1,
+      to: 1,
+      more: [[3, 2]],
+      onDelete: null,
+      onUpdate: null,
+      name: null,
+    });
+    store.put('a#1', 1, { ...relation(), text }, 1);
+    store.update();
+
+    expect(heads(store, 'a#1').filter((head) => head === HEAD_DOT)).toHaveLength(4);
+  });
+
+  it('draws a self relation as a C SELF_LOOP out of its side', () => {
+    boxes.set('#1', { x: 0, y: 0, width: 240, height: 200 });
+    const store = new ArrowStore(live);
+    store.setDatabase(isNull);
+    store.put(
+      'a#1',
+      1,
+      {
+        ...relation(),
+        start: { ...relation().start, at: 0.4 },
+        end: { brick: '#1', side: SIDE_E, at: 0.6, x: 0, y: 0 },
+      },
+      1,
+    );
+    store.update();
+    const route = [...(store.get('a#1')?.route.subarray(0, 8) ?? [])];
+
+    expect(store.get('a#1')?.count).toBe(4);
+    expect(route).toEqual([240, 80, 240 + SELF_LOOP, 80, 240 + SELF_LOOP, 120, 240, 120]);
   });
 
   it('draws the stored heads on any other page, and again once it leaves the Database page', () => {
@@ -121,7 +168,7 @@ describe('ArrowStore on a Database page', () => {
 
     store.setDatabase(isNull);
     store.update();
-    expect(heads(store, 'a#1')).toEqual([HEAD_PILL_MANY, HEAD_PILL_ONE]);
+    expect(heads(store, 'a#1')).toEqual([HEAD_ONE_OR_MANY, HEAD_ONE]);
 
     store.setDatabase(undefined);
     store.update();
