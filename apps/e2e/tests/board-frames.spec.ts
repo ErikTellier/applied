@@ -31,7 +31,7 @@ import {
   type Place,
   type Screen,
 } from '../support/test-bricks.js';
-import { expectTool } from '../support/ribbon.js';
+import { dockTool } from '../support/commands.js';
 
 // A frame title's gap above the frame and its line at M, in board units: its centre lies
 // GAP + LINE / 2 above the frame's top
@@ -111,7 +111,7 @@ test('makes a frame with F and a drag, its title above it, behind the boxes it s
   try {
     const screen = await viewAt(page, corner.x + 250, corner.y + 150);
     await page.keyboard.press('f');
-    await expectTool(page, 'Frame (F)');
+    await expect(dockTool(page, 'Frame (F)')).toHaveAttribute('aria-pressed', 'true');
     await drag(page, screen, corner, { x: corner.x + 500, y: corner.y + 300 });
     await page.keyboard.type(title);
     await page.keyboard.press('Enter');

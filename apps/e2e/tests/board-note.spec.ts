@@ -28,7 +28,7 @@ import {
   rowAt,
   type Hooks,
 } from '../support/test-bricks.js';
-import { expectTool } from '../support/ribbon.js';
+import { dockTool } from '../support/commands.js';
 
 // How soon a second page shows a change, in ms
 const OTHER_PAGE_MS = 3_000;
@@ -77,11 +77,11 @@ test('drops a yellow note with N, drawn with its shadow, kept after a reload and
   try {
     // A click: a note of 200 × 200 centred on it, its text open at once, Select back
     await page.keyboard.press('n');
-    await expectTool(page, 'Note (N)');
+    await expect(dockTool(page, 'Note (N)')).toHaveAttribute('aria-pressed', 'true');
     const click = at(corner.x, corner.y);
     await page.mouse.click(click.x, click.y);
     await page.keyboard.type(text);
-    await expectTool(page, 'Select (V)');
+    await expect(dockTool(page, 'Select (V)')).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await savedChanges(page);
@@ -133,7 +133,10 @@ test('drops a yellow note with N, drawn with its shadow, kept after a reload and
     await page.mouse.click(centre.x, centre.y);
     // The note, by its id or the page's reference while it is not baked yet
     expect(await selected(page)).toHaveLength(1);
-    await expect(page.getByRole('tab', { name: 'Note' })).toHaveAttribute('aria-selected', 'true');
+    // The inspector names its kind
+    await expect(
+      page.getByRole('complementary', { name: 'Inspector' }).locator('.shell-insp-kind'),
+    ).toHaveText('Note');
 
     // The second page shows it as a note within 3 s
     await expect

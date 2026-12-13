@@ -30,7 +30,10 @@ import {
   rowAt,
   type Place,
 } from '../support/test-bricks.js';
-import { expectTool, inspector, section } from '../support/ribbon.js';
+import { dockTool } from '../support/commands.js';
+
+// The inspector panel, shown beside every whiteboard page (whiteboard-shell.md)
+const inspector = (page: Page) => page.getByRole('complementary', { name: 'Inspector' });
 
 // How soon a second page shows a change, in ms
 const OTHER_PAGE_MS = 3_000;
@@ -71,7 +74,7 @@ const count = async (): Promise<number> =>
 // T, a click at the board point, the text typed, its editor closed: the free text saved
 async function write(page: Page, at: Place, text: string): Promise<void> {
   await page.keyboard.press('t');
-  await expectTool(page, 'Text (T)');
+  await expect(dockTool(page, 'Text (T)')).toHaveAttribute('aria-pressed', 'true');
   await page.mouse.click(at.x, at.y);
   await page.keyboard.type(text);
   await page.keyboard.press('Escape');
@@ -92,7 +95,7 @@ test('writes a free text with T where it is clicked, with no box, kept, shown an
 
   try {
     await write(page, at(corner.x, corner.y), text);
-    await expectTool(page, 'Select (V)');
+    await expect(dockTool(page, 'Select (V)')).toHaveAttribute('aria-pressed', 'true');
 
     // Its text's corner at the click, one line high, as wide as its text: wider than its first
     // word, narrower than a box would be
@@ -204,7 +207,10 @@ test('grows a free text set to H1 to its text, 64 units high', async ({ page }) 
     // Only its size, alignment and colour are offered
     await expect(inspector(page).getByRole('button', { name: 'Fill', exact: true })).toHaveCount(0);
     await expect(page.getByRole('group', { name: 'Shape' })).toHaveCount(0);
-    await (await section(page, 'Headings')).getByRole('button', { name: 'H1' }).click();
+    await inspector(page)
+      .getByRole('group', { name: 'Headings', exact: true })
+      .getByRole('button', { name: 'H1' })
+      .click();
     await savedChanges(page);
 
     const [title] = await savedOf([text]);

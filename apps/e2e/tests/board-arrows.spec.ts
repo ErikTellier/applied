@@ -33,7 +33,10 @@ import {
   type Place,
   type Screen,
 } from '../support/test-bricks.js';
-import { inspector, showWrapped } from '../support/ribbon.js';
+import { dockTool } from '../support/commands.js';
+
+// The inspector panel, shown beside every whiteboard page (whiteboard-shell.md)
+const inspector = (page: Page) => page.getByRole('complementary', { name: 'Inspector' });
 
 // The arrows' ink (BRICK_BORDER_COLOR), the selection's colour
 const INK = rgb(0x3b4250);
@@ -192,7 +195,7 @@ test('draws an elbow arrow between two bricks with A, and a line with L', async 
 
   try {
     // A: pressed on A's right side, dragged near B's left side, released
-    await page.getByRole('button', { name: 'Elbow arrow (A)' }).click();
+    await dockTool(page, 'Arrow (A)').click();
     const from = at(A.width - 4, A.height / 2);
     const to = at(B.dx - 10, B.dy + B.height / 2 + 6);
     await page.mouse.move(from.x, from.y);
@@ -232,8 +235,8 @@ test('draws an elbow arrow between two bricks with A, and a line with L', async 
     await expect.poll(() => arrowsOn(other), { timeout: OTHER_PAGE_MS + 2_000 }).toBe(1);
     await other.close();
 
-    // L: from B's bottom side to the empty board below: a line, its end free, no head
-    await page.getByRole('button', { name: 'Line (L)' }).click();
+    // L (its button gone from the shell, its key kept): from B's bottom side to the empty board below: a line, its end free, no head
+    await page.keyboard.press('l');
     const bottom = at(B.dx + B.width / 2, B.dy + B.height - 4);
     const free = at(B.dx + B.width + 120, B.dy + B.height + 100);
     await page.mouse.move(bottom.x, bottom.y);
@@ -507,7 +510,6 @@ test('shapes an arrow by the pill of its end segment, kept as its brick moves, u
     // Selected again by its shaped piece, then given back to the router
     const piece = again(230, -60);
     await page.mouse.click(piece.x, piece.y);
-    await showWrapped(page);
     await inspector(page).getByRole('button', { name: 'Auto route' }).click();
     await savedChanges(page);
     await expect.poll(bends).toEqual([]);
