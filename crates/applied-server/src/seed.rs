@@ -235,7 +235,6 @@ pub fn generate_bricks(count: usize, seed: i64) -> Bricks {
         bricks.layout.push(0);
         bricks.look.push(0);
         bricks.rich.push(0);
-        bricks.role.push(0);
     }
 
     bricks
@@ -313,7 +312,6 @@ pub fn add_strokes(bricks: &mut Bricks, spread: usize, count: usize, seed: i64) 
         bricks.layout.push(0);
         bricks.look.push(0);
         bricks.rich.push(0);
-        bricks.role.push(0);
     }
 }
 
@@ -743,7 +741,6 @@ fn arrow_between(bricks: &Bricks, a: usize, b: usize, random: &mut Mulberry32) -
         color: color_of(kind),
         groups: Vec::new(),
         locked: false,
-        role: 0,
     }
 }
 

@@ -175,9 +175,6 @@ fn keeps_within_a_bricks_limits() {
         .query_row("SELECT text FROM brick", [], |row| row.get(0))
         .expect("text");
     assert_eq!(text.chars().count(), 500);
-    connection
-        .execute(&insert("text", "'{\"v\":' || printf('%.19995c', 'a')"), [])
-        .expect("a definition at its limit");
 
     for (column, value, check) in [
         ("width", "0.9", "width BETWEEN 1 AND 2047"),
@@ -185,13 +182,7 @@ fn keeps_within_a_bricks_limits() {
         ("fill", "8", "fill BETWEEN 0 AND 7"),
         ("border", "3", "border BETWEEN 0 AND 2"),
         ("dashed", "2", "dashed IN (0, 1)"),
-        ("text", "printf('%.501c', 'a')", "length(text) <= CASE"),
-        // A definition may run to 20 000 (docs/specs/database-editor.md), no further
-        (
-            "text",
-            "'{\"v\":' || printf('%.19996c', 'a')",
-            "length(text) <= CASE",
-        ),
+        ("text", "printf('%.501c', 'a')", "length(text) <= 500"),
         ("text_size", "8", "text_size BETWEEN 0 AND 7"),
         ("shape", "9", "shape BETWEEN 0 AND 8"),
         ("points", "zeroblob(5125)", "length(points) <= 5124"),
@@ -326,6 +317,71 @@ fn refuses_to_start_on_a_file_whose_applied_migration_was_edited() {
 
     let message = opened.expect_err("refused").to_string();
     assert!(message.contains("was edited"), "{message}");
+}
+
+// The whiteboard alone (docs/specs/whiteboard-1-0.md, acceptance criterion 4): a new file's pages
+// hold no note's text, ink, diagram type nor settings, and its bricks and arrows no role
+#[test]
+fn makes_a_new_file_whose_pages_bricks_and_arrows_are_the_whiteboards_alone() {
+    let board = TempBoard::new();
+    let connection = board.migrated();
+    let columns = |table: &str| -> Vec<String> {
+        connection
+            .prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))
+            .expect("prepare")
+            .query_map([], |row| row.get(0))
+            .expect("query")
+            .collect::<Result<_, _>>()
+            .expect("columns")
+    };
+
+    for (table, gone) in [
+        (
+            "page",
+            &["body", "revision", "ink", "diagram", "settings"][..],
+        ),
+        ("brick", &["role"][..]),
+        ("arrow", &["role"][..]),
+        ("brick_change", &["role"][..]),
+        ("arrow_change", &["role"][..]),
+    ] {
+        let found = columns(table);
+        assert!(!found.is_empty(), "{table}");
+
+        for column in gone {
+            assert!(!found.iter().any(|name| name == column), "{table}.{column}");
+        }
+    }
+}
+
+// A file made by a version with notes or database pages has applied migrations this one no longer
+// has: it is refused, untouched (docs/specs/whiteboard-1-0.md, Open questions)
+#[test]
+fn refuses_to_start_on_a_file_that_applied_a_migration_no_longer_here() {
+    let board = TempBoard::new();
+    let connection = board.migrated();
+    connection
+        .execute(
+            "INSERT INTO schema_migrations (version, name, checksum)
+             VALUES (20270102000000, '20270102000000_notes.sql', 'notes')",
+            [],
+        )
+        .expect("an old migration");
+    drop(connection);
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let opened = runtime.block_on(async { App::open(&board.path).map(|_| ()) });
+    drop(runtime);
+
+    let message = opened.expect_err("refused").to_string();
+    assert!(
+        message.contains("The applied migration 20270102000000_notes.sql is missing."),
+        "{message}"
+    );
 }
 
 #[test]

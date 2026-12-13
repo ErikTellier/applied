@@ -44,7 +44,7 @@ fn a_new_project_holds_one_section_and_one_page_on_the_board() {
         assert_eq!(page["title"], json!("Untitled page"));
         assert_eq!(page["region"], json!(0));
         assert_eq!(page["section"], json!(1));
-        assert_eq!(page["kind"], json!("whiteboard"));
+        assert!(page.get("kind").is_none());
         assert_eq!(page["view"], Value::Null);
         assert_eq!(describe(&app).await["title"], json!("My notebook"));
     });

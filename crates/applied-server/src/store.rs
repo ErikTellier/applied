@@ -189,8 +189,7 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
              coalesce(inside_scale, 1),
              coalesce(layout, 0), -- and one before the layouts has none
              look, -- 0, today's look, for one before the looks
-             rich, -- 0, a text drawn as typed, for one before the rich texts
-             coalesce(role, 0) -- and one before the roles is of none
+             rich -- 0, a text drawn as typed, for one before the rich texts
              FROM brick_change WHERE seq > ?1 GROUP BY brick_id ORDER BY brick_id",
         )?
         .query_map([baked], |row| {
@@ -215,8 +214,6 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
                     "angle": row.get::<_, f64>(19)?,
                     "locked": row.get::<_, i64>(20)? != 0,
                     "image": row.get::<_, String>(21)?,
-                    // Always given, as BrickFields holds it (docs/specs/diagram-pages.md)
-                    "role": row.get::<_, i64>(28)?,
                 }),
                 _ => Value::Null,
             };
@@ -380,13 +377,13 @@ fn portals_json(connection: &Connection) -> Result<Vec<Value>, DbError> {
 }
 
 // The whiteboard pages' thumbnails (docs/specs/page-thumbs.md): each page past the board whose
-// region holds a picture, its revision and size, for its card in a note. Joined to the pages, so
+// region holds a picture, its revision and size, for its cards. Joined to the pages, so
 // a page deleted leaves the list before the bake deletes its row
 fn page_thumbs_json(connection: &Connection) -> Result<Vec<Value>, DbError> {
     let mut statement = connection.prepare_cached(
         "SELECT page.region, inside_thumb.rev, inside_thumb.width, inside_thumb.height
          FROM page JOIN inside_thumb ON inside_thumb.inside = page.region
-         WHERE page.kind = 'whiteboard' AND page.region > 0 AND inside_thumb.png IS NOT NULL
+         WHERE page.region > 0 AND inside_thumb.png IS NOT NULL
          ORDER BY page.region",
     )?;
     let thumbs = statement
@@ -459,7 +456,6 @@ pub fn arrow_json(arrow: &ArrowFields) -> Value {
         "color": arrow.color,
         "groups": arrow.groups,
         "locked": arrow.locked,
-        "role": arrow.role,
     })
 }
 
@@ -612,8 +608,8 @@ pub fn replace_bricks(
 
     {
         let mut insert = transaction.prepare(
-            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, role, cell_x, cell_y)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)",
+            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, cell_x, cell_y)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
         )?;
 
         for i in 0..bricks.len() {
@@ -645,7 +641,6 @@ pub fn replace_bricks(
                 bricks.layout[i],
                 bricks.look[i],
                 bricks.rich[i],
-                bricks.role[i],
                 cell_of(x),
                 cell_of(y),
             ])?;

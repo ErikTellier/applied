@@ -22,11 +22,11 @@ use crate::db::{DbError, next_value};
 
 /// The columns of an arrow, in the order they are written and read.
 pub const ARROW_COLUMNS: &str = "start_brick, start_side, start_at, start_x, start_y, end_brick, end_side, end_at, \
-     end_x, end_y, width, dashed, start_head, end_head, route, bends, text, text_size, label_at, color, groups, locked, role, \
+     end_x, end_y, width, dashed, start_head, end_head, route, bends, text, text_size, label_at, color, groups, locked, \
      start_arrow, end_arrow, start_carried, end_carried";
 
 // The number of ARROW_COLUMNS
-const ARROW_COLUMN_COUNT: usize = 27;
+const ARROW_COLUMN_COUNT: usize = 26;
 
 // The last ARROW_COLUMNS, the hosts and the carried flags (docs/specs/free-anchors.md), which
 // arrow_change keeps NOT NULL: a deletion's change writes them 0
@@ -93,7 +93,6 @@ pub fn save_arrow_create(
         color: arrow.color,
         groups: arrow.groups.clone(),
         locked: arrow.locked,
-        role: arrow.role,
     };
     let id: i64 = connection.query_row(
         &format!(
@@ -188,10 +187,6 @@ pub fn save_arrow_update(
 
     if let Some(locked) = fields.locked {
         set("locked", i64::from(locked).into());
-    }
-
-    if let Some(role) = fields.role {
-        set("role", i64::from(role).into());
     }
 
     let arrow = connection.query_row(
@@ -404,8 +399,8 @@ pub fn fields_of(row: &Row, first: usize) -> rusqlite::Result<ArrowFields> {
             at: real(2)?,
             x: place(3)?,
             y: place(4)?,
-            arrow: host(23)?,
-            carried: flag(25)?,
+            arrow: host(22)?,
+            carried: flag(24)?,
         },
         end: ArrowEnd {
             brick: brick(5)?,
@@ -413,8 +408,8 @@ pub fn fields_of(row: &Row, first: usize) -> rusqlite::Result<ArrowFields> {
             at: real(7)?,
             x: place(8)?,
             y: place(9)?,
-            arrow: host(24)?,
-            carried: flag(26)?,
+            arrow: host(23)?,
+            carried: flag(25)?,
         },
         width: row.get::<_, Option<i64>>(first + 10)?.unwrap_or(1) as u8,
         dashed: row.get::<_, Option<i64>>(first + 11)?.unwrap_or(0) != 0,
@@ -444,8 +439,6 @@ pub fn fields_of(row: &Row, first: usize) -> rusqlite::Result<ArrowFields> {
         ),
         // One logged before the locks is unlocked (docs/specs/lock.md)
         locked: row.get::<_, Option<i64>>(first + 21)?.unwrap_or(0) != 0,
-        // One logged before the roles, or a deletion's, is of none (docs/specs/diagram-pages.md)
-        role: small(22)?,
     })
 }
 
@@ -749,7 +742,6 @@ fn values_of(arrow: &ArrowFields) -> Vec<rusqlite::types::Value> {
         i64::from(arrow.color).into(),
         groups_to_blob(&arrow.groups).into(),
         i64::from(arrow.locked).into(),
-        i64::from(arrow.role).into(),
         host_value(arrow.start.arrow).into(),
         host_value(arrow.end.arrow).into(),
         i64::from(arrow.start.carried).into(),

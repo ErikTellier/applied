@@ -595,7 +595,6 @@ fn writes_the_bricks_and_the_log_in_one_batch_the_created_ids_by_reference() {
                         "angle": 0.0,
                         "locked": false,
                         "image": "",
-                        "role": BRICKS.role[i],
                     },
                 },
                 { "id": deleted, "seq": 4, "brick": null },

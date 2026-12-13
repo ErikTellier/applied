@@ -89,7 +89,6 @@ fn arrow_fields(from: Option<u64>, to: Option<u64>) -> ArrowFields {
         color: 0,
         groups: Vec::new(),
         locked: false,
-        role: 0,
     }
 }
 
@@ -138,7 +137,6 @@ fn saves_a_brick_and_an_arrow_anchored_to_it_by_reference_numbered_with_the_bric
         expected["route"] = json!(ROUTE_CURVED);
         expected["groups"] = json!([]);
         expected["locked"] = json!(false);
-        expected["role"] = json!(0);
 
         assert_eq!(
             [&live["seq"], &live["baked"], &live["arrows"]],
