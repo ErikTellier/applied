@@ -2,7 +2,7 @@
 // on its board by a picture of what its inside holds, baked here. Each inside is painted from its
 // region's bricks and arrows, the portals within it drawn with their own thumbnails, so the
 // insides are baked from the innermost outwards and the root board's portals show every level.
-// Each whiteboard page's region is baked too, shown by a portal or not, so its card in a note
+// Each whiteboard page's region is baked too, shown by a portal or not, so a view of the page
 // has its picture (docs/specs/page-thumbs.md).
 //
 // A bake is cheap when nothing changed: each inside's sources are named by a signature (its
@@ -131,11 +131,10 @@ pub fn read_portals(connection: &Connection) -> Result<Vec<Portal>, DbError> {
 /// Args:    connection: in the bake's snapshot
 /// Returns: each whiteboard page's region past the board (docs/specs/page-thumbs.md), as a portal
 ///          of no frame lying on no board, painted on white
-/// Purpose: a page no portal shows still has its picture, for its card in a note
+/// Purpose: a page no portal shows still has its picture
 pub fn read_page_regions(connection: &Connection) -> Result<Vec<Portal>, DbError> {
-    let mut statement = connection.prepare_cached(
-        "SELECT region FROM page WHERE kind = 'whiteboard' AND region > 0 ORDER BY region",
-    )?;
+    let mut statement =
+        connection.prepare_cached("SELECT region FROM page WHERE region > 0 ORDER BY region")?;
     let regions = statement
         .query_map([], |row| {
             Ok(Portal {

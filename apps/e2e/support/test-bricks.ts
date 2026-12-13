@@ -66,7 +66,6 @@ export const brick = (
   groups: [],
   angle: 0,
   locked: false,
-  role: 0,
   image: '',
 });
 

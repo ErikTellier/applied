@@ -16,7 +16,7 @@ import {
   LABEL_MIDDLE,
   ROUTE_ELBOW,
 } from '@applied/contracts/arrow';
-import { COLOR_INK, SHAPE_FRAME, NO_ROLE } from '@applied/contracts/brick';
+import { COLOR_INK, SHAPE_FRAME } from '@applied/contracts/brick';
 import { anchorEnd, nearestAnchor, routeEnd, type Anchor } from './arrow-route.js';
 import {
   DRAFT_KEY,
@@ -90,11 +90,13 @@ export class ArrowCreation {
   endHead = HEAD_ARROW;
   /** The route it draws: the one last chosen in the inspector on this page. */
   route = ROUTE_ELBOW;
+  /** The start's head, the dash and the colour it draws: the Arrow tool's settings
+   * (docs/specs/whiteboard-shell.md, §4), none, solid and Ink for the other tools. */
+  startHead = HEAD_NONE;
+  dashed = false;
+  color = COLOR_INK;
   /** Called when the target or the arrow drawn changed, for a frame to be drawn. */
   onChange: () => void = () => undefined;
-  /** On a Database page, the anchor on a table's row for an end at a board point (undefined:
-   * the brick's own anchors), so a relation's end lands on a column (relation-links.ts). */
-  rowAnchor: ((met: ToolBrick, x: number, y: number) => Anchor | undefined) | undefined;
 
   // A quick connect's drag (pressFrom) ends on a brick, never on a frame: dropped in a frame, it
   // makes its copy there (docs/specs/quick-connect.md)
@@ -144,6 +146,9 @@ export class ArrowCreation {
     const { x, y, width, height, shape, angle, look } = brick.box;
     const place = anchorEnd(routeEnd(), x, y, width, height, side, 0.5, shape, angle, look);
     this.endHead = HEAD_ARROW;
+    this.startHead = HEAD_NONE;
+    this.dashed = false;
+    this.color = COLOR_INK;
     this.gesture = {
       start: { brick: brick.key, side, at: 0.5, x: place.x, y: place.y },
       brick: brick.key,
@@ -276,19 +281,18 @@ export class ArrowCreation {
 
     return {
       locked: false,
-      role: NO_ROLE,
       start,
       end,
       width: ARROW_THIN,
-      dashed: false,
-      startHead: HEAD_NONE,
+      dashed: this.dashed,
+      startHead: this.startHead,
       endHead: this.endHead,
       route: this.route,
       bends: [],
       text: '',
       textSize: ARROW_TEXT_SIZE,
       labelAt: LABEL_MIDDLE,
-      color: COLOR_INK,
+      color: this.color,
       groups: [],
     };
   }
@@ -349,12 +353,6 @@ export class ArrowCreation {
   // The anchor nearest the pointer, found in the brick's own frame when it is turned
   // (docs/specs/rotation.md)
   private anchorOf(met: ToolBrick, input: PointerInput): Anchor {
-    const row = this.rowAnchor?.(met, input.board.x, input.board.y);
-
-    if (row) {
-      return row;
-    }
-
     const { x, y, width, height, shape, angle = 0 } = met.box;
     const at = unturned(input.board.x, input.board.y, { x, y, width, height, angle });
 

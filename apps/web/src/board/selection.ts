@@ -14,7 +14,6 @@
 // dropped near the line between their neighbours; docs/specs/arrow-heads-and-curves.md, Key
 // functionality 3). The brick hovered or selected alone shows its quick-connect handles, a press
 // on one starting a quick connect that the engine carries out (docs/specs/quick-connect.md).
-import { isCardRole } from './table-blocks.js';
 import { minSideOf } from '@applied/contracts/look';
 import { LAYOUT_NONE, LAYOUT_ROW, unpackLayout } from '@applied/contracts/layout';
 import { LayoutOverflow } from './layouts.js';
@@ -72,7 +71,6 @@ import {
   RankRange,
 } from './hit-test.js';
 import { SQUARES_MIN_SCALE } from './levels.js';
-import { ROLE_RELATION } from '../diagrams/database.js';
 import { soleGroup, unitOf, within } from './groups.js';
 import type { Rect } from './rect.js';
 import {
@@ -285,9 +283,6 @@ export interface SelectionEditor {
   ) => { at: number; x: number; y: number } | undefined;
   arrowAt?: (x: number, y: number, reach: number) => string | undefined;
   arrowsWithin?: (rect: Rect) => string[];
-  /** Whether the page is a Database page: its relations are hovered as its bricks are
-   * (docs/specs/database-tables.md, item 9). */
-  readonly database?: boolean;
   /** The arrows with an end anchored to a brick (a frame's contents, docs/specs/frames.md). */
   arrowsAnchoredTo?: (key: string) => string[];
   /** An arrow's label as drawn now, and the place along its route nearest a point
@@ -453,18 +448,6 @@ export interface TurnHandle {
 }
 
 /**
- * isBlock
- *
- * Args:    fields: a brick's
- * Returns: whether it is a Database page's table, enum, sequence or routine: one brick sized by
- *          its definition, never resized nor turned by hand (docs/specs/database-editor.md, item
- *          1; docs/specs/database-routines.md)
- */
-export function isBlock(fields: { role?: number }): boolean {
-  return isCardRole(fields.role ?? 0);
-}
-
-/**
  * Selection
  *
  * Usage:  press(), move() and release() as the pointer does; key() as the keyboard does; prune()
@@ -588,9 +571,8 @@ export class Selection {
     const single = alone === undefined ? undefined : this.editor.fieldsOf(alone);
 
     if (single) {
-      // A frame, and a Database page's table or enum (sized by its definition, never turned,
-      // docs/specs/database-editor.md, item 1), have none
-      if (single.shape === SHAPE_FRAME || isBlock(single)) {
+      // A frame has none
+      if (single.shape === SHAPE_FRAME) {
         return undefined;
       }
 
@@ -1174,6 +1156,123 @@ export class Selection {
   }
 
   /**
+   * selectWithin
+   *
+   * Args:    rect: a board rectangle (Select all: the level's)
+   * Purpose: the objects wholly within it become the selection, as a marquee over it selects
+   * them: a group met with all its members, the locked ones left out; the open text closed
+   */
+  selectWithin(rect: Rect): void {
+    this.scope = [];
+    const met = [
+      ...bricksWithin(this.source, rect).map((hit) => hit.key),
+      ...(this.editor.arrowsWithin?.(rect) ?? []),
+    ];
+    const taken = new Set<string>();
+
+    for (const key of met) {
+      if (!taken.has(key)) {
+        for (const member of this.unitKeys(key)) {
+          if (!this.isLocked(member)) {
+            taken.add(member);
+          }
+        }
+      }
+    }
+
+    this.selectOnly([...taken]);
+  }
+
+  /**
+   * pickAt
+   *
+   * Args:    input: where a right-click happened (docs/specs/whiteboard-shell.md, item 6)
+   * Returns: whether an object is there: the object under it selected first, its group with it,
+   * unless it already is; nothing changed on the empty board or during a gesture
+   */
+  pickAt(input: PointerInput): boolean {
+    if (this.gesture.kind !== 'none') {
+      return this.selected.size > 0;
+    }
+
+    const hit =
+      this.editor.arrowAt?.(input.board.x, input.board.y, ARROW_REACH_PX / input.scale) ??
+      brickAt(this.source, input.board.x, input.board.y, this.reachOf(input))?.key;
+
+    if (hit === undefined) {
+      return false;
+    }
+
+    if (!this.selected.has(hit)) {
+      this.selectOnly(this.unitKeys(hit), true);
+    }
+
+    return true;
+  }
+
+  /**
+   * shiftChanges
+   *
+   * Args:    shifts: objects of the selection (their bricks' and arrows' keys), each with its
+   *          own move in board units (align and distribute, docs/specs/whiteboard-shell.md)
+   * Returns: the changes moving each as a drag moves it: its bricks and what lies inside its
+   * frames, its arrows' free ends (an end on a brick moved follows it); a locked one left
+   */
+  shiftChanges(
+    shifts: readonly { keys: readonly string[]; dx: number; dy: number }[],
+  ): EditChange[] {
+    const moves = shifts.filter((shift) => shift.dx !== 0 || shift.dy !== 0);
+    const bricks = new Map<string, { dx: number; dy: number }>();
+    const arrows = new Map<string, { dx: number; dy: number }>();
+
+    for (const shift of moves) {
+      const contents = this.contentsOf(shift.keys);
+
+      for (const key of [...shift.keys, ...contents.bricks, ...contents.arrows]) {
+        (isArrowKey(key) ? arrows : bricks).set(key, shift);
+      }
+    }
+
+    const changes: EditChange[] = [];
+
+    for (const [key, { dx, dy }] of bricks) {
+      const fields = this.editor.fieldsOf(key);
+
+      if (fields && !fields.locked) {
+        changes.push({
+          op: 'update',
+          id: target(key),
+          fields: { x: fields.x + dx, y: fields.y + dy },
+        });
+      } else {
+        bricks.delete(key);
+      }
+    }
+
+    for (const [key, { dx, dy }] of arrows) {
+      const arrow = this.editor.arrowRoute?.(key);
+
+      if (!arrow || arrow.fields.locked) {
+        continue;
+      }
+
+      const fields = movedArrow(
+        { fields: arrow.fields },
+        dx,
+        dy,
+        (moved) => bricks.get(moved) === arrows.get(key) || arrows.get(moved) === arrows.get(key),
+        this.editor.slideOn ? (host, at) => this.editor.slideOn?.(host, at, dx, dy) : undefined,
+      );
+
+      if (fields) {
+        changes.push({ op: 'update', kind: 'arrow', id: arrowTarget(key), fields });
+      }
+    }
+
+    return changes;
+  }
+
+  /**
    * deleteSelected
    *
    * Returns: whether some were: the bricks selected deleted, the open text closed first
@@ -1211,29 +1310,6 @@ export class Selection {
   }
 
   /**
-   * eraseAt
-   *
-   * Args:    input: a point the Eraser passes over (docs/specs/ribbon-unified.md, item 17)
-   * Returns: whether a stroke was there: deleted whole, unless locked; nothing else is erased
-   */
-  eraseAt(input: PointerInput): boolean {
-    const key = brickAt(this.source, input.board.x, input.board.y, this.reachOf(input))?.key;
-
-    if (
-      key === undefined ||
-      this.editor.fieldsOf(key)?.shape !== SHAPE_STROKE ||
-      this.isLocked(key)
-    ) {
-      return false;
-    }
-
-    this.editor.apply([{ op: 'delete', id: target(key) }]);
-    this.selected.delete(key);
-    this.changed();
-    return true;
-  }
-
-  /**
    * open
    *
    * Args:    key: a brick's
@@ -1249,12 +1325,6 @@ export class Selection {
     // (docs/specs/icon-library.md); a locked object's is not edited (docs/specs/lock.md)
     const fields = isArrowKey(key) ? undefined : this.editor.fieldsOf(key);
     const shape = fields?.shape;
-
-    // A Database page's table or enum frame: its text is its icon's name, chosen in the Table tab
-    // (docs/specs/database-tables.md), never typed on the board
-    if (fields !== undefined && isBlock(fields)) {
-      return false;
-    }
 
     if (
       shape === SHAPE_STROKE ||
@@ -1732,9 +1802,8 @@ export class Selection {
 
     if (this.axesAt !== at) {
       this.axesAt = at;
-      // A Database page's table or enum is sized by its definition alone
-      let x = !isBlock(fields);
-      let y = x;
+      let x = true;
+      let y = true;
       const own = fields.shape === SHAPE_FRAME ? unpackLayout(fields.layout ?? 0).mode : 0;
 
       if (own === LAYOUT_ROW) {
@@ -1816,17 +1885,6 @@ export class Selection {
       return;
     }
 
-    // A Database page's relation under the pointer, over the bricks as it is drawn: hovered, its
-    // line and its rows lit (docs/specs/database-tables.md, item 9)
-    const relation = this.relationAt(input);
-
-    if (relation !== undefined) {
-      this.setHovered(this.selected.has(relation) ? undefined : relation);
-      this.setConnecting(this.connector ? this.alone : undefined, -1);
-      this.setCursor('default');
-      return;
-    }
-
     const hit = brickAt(this.source, input.board.x, input.board.y, this.reachOf(input));
     let hovered = hit && !this.selected.has(hit.key) ? hit.key : undefined;
 
@@ -1847,20 +1905,6 @@ export class Selection {
     this.setHovered(hovered);
     this.setConnecting(this.connector ? (hovered ?? this.alone) : undefined, -1);
     this.setCursor('default');
-  }
-
-  // The relation whose line is under the pointer on a Database page, undefined for none (or on
-  // any other page, whose arrows are not hovered)
-  private relationAt(input: PointerInput): string | undefined {
-    if (this.editor.database !== true) {
-      return undefined;
-    }
-
-    const key = this.editor.arrowAt?.(input.board.x, input.board.y, ARROW_REACH_PX / input.scale);
-
-    return key !== undefined && this.editor.arrowOf?.(key)?.role === ROLE_RELATION
-      ? key
-      : undefined;
   }
 
   /**

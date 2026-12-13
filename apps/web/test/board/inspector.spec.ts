@@ -55,7 +55,6 @@ const measure = (text: string): number => Array.from(text).length * 0.5;
 
 const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
   locked: false,
-  role: 0,
   image: '',
   x: 100,
   y: 200,
@@ -84,8 +83,6 @@ describe('inspectorStateOf', () => {
 
   it('names one brick by the first line of its text', () => {
     expect(inspectorStateOf([brick()])).toEqual({
-      role: 0,
-      columnFlags: undefined,
       count: 1,
       name: 'API passerelle',
       fill: 2,
@@ -123,8 +120,6 @@ describe('inspectorStateOf', () => {
     ]);
 
     expect(state).toEqual({
-      role: 0,
-      columnFlags: undefined,
       count: 2,
       name: undefined,
       fill: 'mixed',
@@ -396,7 +391,6 @@ describe('duplicates', () => {
 describe('the arrows selected', () => {
   const arrow = (fields: Partial<PageArrow> = {}): PageArrow => ({
     locked: false,
-    role: 0,
     start: { brick: '#1', side: SIDE_E, at: 0.5, x: 0, y: 0 },
     end: { brick: null, side: 0, at: 0.5, x: 300, y: 100 },
     width: ARROW_THIN,
@@ -419,7 +413,6 @@ describe('the arrows selected', () => {
       arrowInspectorStateOf([arrow(), arrow({ width: ARROW_THICK, endHead: HEAD_NONE })]),
     ).toEqual({
       kind: 'arrows',
-      role: 0,
       count: 2,
       lines: false,
       width: 'mixed',

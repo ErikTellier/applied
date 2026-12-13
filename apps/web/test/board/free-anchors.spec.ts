@@ -23,7 +23,6 @@ const free = (x: number, y: number): End => ({ brick: null, side: SIDE_E, at: 0.
 
 const arrow = (start: End, end: End): PageArrow => ({
   locked: false,
-  role: 0,
   start,
   end,
   width: 1,
@@ -41,7 +40,6 @@ const arrow = (start: End, end: End): PageArrow => ({
 
 const brick = (x: number, y: number): BrickFields => ({
   locked: false,
-  role: 0,
   image: '',
   x,
   y,

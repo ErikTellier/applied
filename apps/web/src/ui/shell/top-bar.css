@@ -1,0 +1,78 @@
+/* The shell's top bar (docs/specs/whiteboard-shell.md, Key functionality 1): 44 px, white, a thin
+   line under it, grey icon buttons, the page's path in the middle. */
+.top-bar {
+  display: flex;
+  flex: 0 0 44px;
+  align-items: center;
+  gap: 2px;
+  height: 44px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  border-bottom: 1px solid #eceef1;
+  background: #fff;
+  font-size: 13px;
+  color: #1d2128;
+}
+
+.top-bar-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: #5b6270;
+  cursor: pointer;
+}
+
+.top-bar-button:hover:not(:disabled) {
+  background: #f1f3f5;
+  color: #1d2128;
+}
+
+.top-bar-button:disabled {
+  color: #c3c7cf;
+  cursor: default;
+}
+
+.top-bar-button[aria-pressed='true'] {
+  background: #e8effe;
+  color: #2563eb;
+}
+
+.top-bar-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: #e3e5e8;
+}
+
+.top-bar-path {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin-left: 8px;
+  white-space: nowrap;
+}
+
+.top-bar-folder {
+  color: #5b6270;
+}
+
+.top-bar-slash {
+  margin: 0 6px;
+  color: #b6bbc4;
+}
+
+.top-bar-title {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.top-bar-space {
+  flex: 1;
+}

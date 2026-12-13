@@ -11,10 +11,10 @@ use crate::arrow::{
 use crate::brick::{
     BORDER_THICK, BRICK_COLORS, BRICK_FILLS, INSIDE_END_X, INSIDE_END_Y, INSIDE_ORIGIN, MAX_ALIGN,
     MAX_BRICK_SIDE, MAX_GROUP_DEPTH, MAX_GROUP_ID, MAX_INSIDE_ID, MAX_INSIDE_SCALE,
-    MAX_LABEL_TEXT_SIZE, MAX_ORDER, MAX_ROLE, MAX_SHAPE, MIN_BRICK_SIDE, MIN_ICON_SIDE,
+    MAX_LABEL_TEXT_SIZE, MAX_ORDER, MAX_SHAPE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE, MIN_ICON_SIDE,
     MIN_INSIDE_SCALE, MIN_STROKE_SIDE, MIN_TEXT_SIDE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE,
     SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of, angle_step, group_rule,
-    is_icon_name, is_image_hash, max_text_length,
+    is_icon_name, is_image_hash,
 };
 use crate::chunk::CHUNK_STEP;
 use crate::layout::{MAX_LAYOUT_VALUE, NO_LAYOUT, is_layout};
@@ -41,8 +41,7 @@ pub const MAX_BATCH: usize = 500;
 /// docs/specs/container-layout.md), None when the change leaves it out: none; its look, packed
 /// (look.rs, docs/specs/shape-settings.md), None when the change leaves it out: today's look;
 /// whether its text is rich (rich_text.rs, docs/specs/rich-text.md), None when the change leaves
-/// it out: a text drawn as typed; its role on a diagram page (docs/specs/diagram-pages.md), 0 for
-/// none, the change leaving it out. A place lies on the board (within
+/// it out: a text drawn as typed. A place lies on the board (within
 /// BOARD_EXTENT of its origin) or in an inside's region, from INSIDE_ORIGIN to INSIDE_END_X and
 /// INSIDE_END_Y.
 #[derive(Clone, Debug, PartialEq)]
@@ -73,8 +72,6 @@ pub struct BrickFields {
     pub layout: Option<u32>,
     pub look: Option<u16>,
     pub rich: Option<bool>,
-    /// Its role (docs/specs/diagram-pages.md): any byte, its meaning its page's type's.
-    pub role: u8,
 }
 
 /// brick_rule
@@ -265,7 +262,6 @@ pub struct BrickPatch {
     pub layout: Option<u32>,
     pub look: Option<u16>,
     pub rich: Option<bool>,
-    pub role: Option<u8>,
 }
 
 /// BrickRef
@@ -298,7 +294,6 @@ pub struct ArrowPatch {
     pub color: Option<u8>,
     pub groups: Option<Vec<u32>>,
     pub locked: Option<bool>,
-    pub role: Option<u8>,
 }
 
 /// BoardChange
@@ -413,7 +408,7 @@ fn parse_change(change: &Value, path: &str) -> Checked<BoardChange> {
     }
 }
 
-const BRICK_FIELDS: [&str; 25] = [
+const BRICK_FIELDS: [&str; 24] = [
     "x",
     "y",
     "width",
@@ -438,7 +433,6 @@ const BRICK_FIELDS: [&str; 25] = [
     "layout",
     "look",
     "rich",
-    "role",
 ];
 
 // The brick fields present, checked in their order, after the keys are checked; `all` when every
@@ -471,7 +465,7 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             // out (docs/specs/insides.md); one without a layout has none, the field left out
             // (docs/specs/container-layout.md); nor a look: today's look
             // (docs/specs/shape-settings.md); nor the rich flag: a text drawn as typed
-            // (docs/specs/rich-text.md); nor a role: none (docs/specs/diagram-pages.md)
+            // (docs/specs/rich-text.md)
             if all
                 && ![
                     "shape",
@@ -489,7 +483,6 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
                     "layout",
                     "look",
                     "rich",
-                    "role",
                 ]
                 .contains(&name)
             {
@@ -527,7 +520,6 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             "layout" => patch.layout = Some(layout_value(field, &at)?),
             "look" => patch.look = Some(look_value(field, &at)?),
             "rich" => patch.rich = Some(boolean(field, &at)?),
-            "role" => patch.role = Some(integer(field, &at, MAX_ROLE)?),
             _ => patch.groups = Some(groups_value(field, &at)?),
         }
     }
@@ -566,7 +558,6 @@ fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
         layout: patch.layout,
         look: patch.look,
         rich: patch.rich,
-        role: patch.role.unwrap_or_default(),
     };
 
     match brick_rule(&brick, None) {
@@ -607,17 +598,14 @@ fn image_value(field: &Value, at: &str) -> Checked<String> {
     }
 }
 
-// A text, a brick's or a label's: a string of MAX_TEXT_LENGTH characters at most, or
-// MAX_DEFINITION_LENGTH for a Database object's definition
+// A text, a brick's or a label's: a string of MAX_TEXT_LENGTH characters at most
 fn text_value(field: &Value, at: &str) -> Checked<String> {
     let Some(text) = field.as_str() else {
         return refuse(at, "not a string");
     };
 
-    let most = max_text_length(text);
-
-    if text.chars().count() > most {
-        return refuse(at, &format!("longer than {most} characters"));
+    if text.chars().count() > MAX_TEXT_LENGTH {
+        return refuse(at, &format!("longer than {MAX_TEXT_LENGTH} characters"));
     }
 
     Ok(text.to_owned())
@@ -662,8 +650,6 @@ fn parse_arrow_change(change: &Map<String, Value>, path: &str) -> Checked<BoardC
                     groups: patch.groups.unwrap_or_default(),
                     // A create without the flag is not locked (docs/specs/lock.md)
                     locked: patch.locked.unwrap_or_default(),
-                    // Nor a role: none (docs/specs/diagram-pages.md)
-                    role: patch.role.unwrap_or_default(),
                 },
             })
         }
@@ -685,7 +671,7 @@ fn parse_arrow_change(change: &Map<String, Value>, path: &str) -> Checked<BoardC
     }
 }
 
-const ARROW_FIELDS: [&str; 16] = [
+const ARROW_FIELDS: [&str; 15] = [
     "start",
     "end",
     "width",
@@ -701,12 +687,11 @@ const ARROW_FIELDS: [&str; 16] = [
     "color",
     "groups",
     "locked",
-    "role",
 ];
 
 // The fields an arrow's create may leave out; "heads", a head's bit at each end, is what a page
 // opened before the heads' kinds still sends
-const ARROW_OPTIONAL: [&str; 11] = [
+const ARROW_OPTIONAL: [&str; 10] = [
     "heads",
     "startHead",
     "endHead",
@@ -717,7 +702,6 @@ const ARROW_OPTIONAL: [&str; 11] = [
     "color",
     "groups",
     "locked",
-    "role",
 ];
 
 fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPatch> {
@@ -778,7 +762,6 @@ fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPa
             }
             "groups" => patch.groups = Some(groups_value(received, &at)?),
             "locked" => patch.locked = Some(boolean(received, &at)?),
-            "role" => patch.role = Some(integer(received, &at, MAX_ROLE)?),
             "labelAt" => {
                 patch.label_at = match received.as_f64() {
                     Some(place) if (0.0..=1.0).contains(&place) => Some(place),

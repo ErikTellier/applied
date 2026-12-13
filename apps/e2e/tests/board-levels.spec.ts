@@ -110,6 +110,11 @@ test.afterAll(() => {
 test('shows the same picture on both sides of the switch to the squares', async ({ page }) => {
   await page.goto('/?stats');
   await expect.poll(async () => (await readStats(page)).total).toBe(SQUARES);
+  // The interface hidden (Ctrl+\, docs/specs/whiteboard-shell.md, item 1): the tree, the
+  // inspector, the page's title and the dock would cover the region compared in so small a window
+  await page.locator('canvas').focus();
+  await page.keyboard.press('Control+Backslash');
+  await expect(page.getByRole('navigation', { name: 'Notebook' })).toBeHidden();
   await expect
     .poll(async () => {
       const stats = await readStats(page);

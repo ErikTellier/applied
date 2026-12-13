@@ -35,7 +35,6 @@ function page(id: number, section: number, parent: number, ord: number): Noteboo
     ord,
     title: `P${String(id)}`,
     created: '',
-    kind: 'whiteboard',
     region: id,
     view: null,
   };

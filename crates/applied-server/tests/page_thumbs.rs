@@ -1,5 +1,5 @@
 // Page thumbnails (docs/specs/page-thumbs.md): every whiteboard page's region is baked as a portal's
-// inside is, shown by a portal or not, so its card in a note has its picture. The description
+// inside is, shown by a portal or not, so its page has its picture. The description
 // lists them in `pageThumbs`, served by the insides' route; a deleted page leaves the list at once
 // and its row at the next bake.
 

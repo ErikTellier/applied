@@ -174,7 +174,6 @@ describe('a locked arrow', () => {
     color: 0,
     groups: [],
     locked: true,
-    role: 0,
   };
 
   it('is unlocked, freed and locked again when a brick it is anchored to is deleted', () => {

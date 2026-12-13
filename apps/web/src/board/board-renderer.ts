@@ -48,8 +48,6 @@ import {
 import { ArrowCreation, type BricksNear } from './arrow-creation.js';
 import { ArrowLabels } from './arrow-labels.js';
 import { createArrowsMesh, setArrowInstances, setArrowsOrigin } from './board-arrows.js';
-import { HEADER_ONLY_BELOW } from './table-blocks.js';
-import { BoardBlocks } from './board-blocks.js';
 import { BoardIcons } from './board-icons.js';
 import { BoardImages } from './board-images.js';
 import { UploadsLayer } from './uploads-layer.js';
@@ -98,14 +96,11 @@ import {
   type ConnectBox,
   type Place as QuickPlace,
 } from './quick-connect.js';
-import { SelectionOverlay, type ProblemMarks } from './selection-overlay.js';
-import type { DatabaseDecor } from './database-interaction.js';
-import type { RowHandles } from './relation-links.js';
+import { SelectionOverlay } from './selection-overlay.js';
 import { History } from './history.js';
 import { HtmlTexts, type TextsMode } from './html-texts.js';
 import { TextEditor } from './text-editor.js';
-import { blockMeasure, readable, type Measure } from './text-layout.js';
-import type { BlockTextMeasure } from '../diagrams/database-layout.js';
+import { readable, type Measure } from './text-layout.js';
 import { unturned } from './rotation.js';
 import { ENTER_FADE_MS, InsideTable, spaceOf } from './insides.js';
 import { BoardPortals } from './board-portals.js';
@@ -226,12 +221,6 @@ export class BoardRenderer {
   // The pictures (docs/specs/images.md), drawn over the bricks at their depths
   private readonly images: BoardImages;
   private readonly icons: BoardIcons;
-  // A Database page's blocks (docs/specs/database-tables.md)
-  private readonly blocks = new BoardBlocks();
-  // The blocks' icons handed to the icon layer, made once (no closure a frame)
-  private readonly blockIcons = (icons: BoardIcons): void => {
-    this.blocks.icons(icons);
-  };
   /** The pictures being added: their waiting boxes, the drop outline, the messages. */
   readonly uploads: UploadsLayer;
   private readonly loader: ChunkLoader;
@@ -280,11 +269,6 @@ export class BoardRenderer {
    * (docs/specs/quick-connect.md, Key functionality 4). */
   connectDrop: BrickFields | undefined;
 
-  /** The relation handles of the row hovered on a Database page (relation-links.ts), drawn by
-   * the overlay. */
-  set rowHandles(handles: RowHandles | undefined) {
-    this.overlay.rowHandles = handles;
-  }
   // The ghost of the copy a click on the handle under the pointer makes, and what it was found
   // for (the brick, its side, the bricks' edits): found again only when one of them changes
   private connectGhost: BrickFields | undefined;
@@ -315,94 +299,8 @@ export class BoardRenderer {
   // the page; the font that measures the texts, once loaded
   private textEditor: TextEditor | undefined;
 
-  /**
-   * setMarks
-   *
-   * Args:    marks: a diagram page's problems as marks, undefined for none
-   * Purpose: the marks drawn over the board from the next frame (docs/specs/diagram-pages.md)
-   */
-  setMarks(marks: ProblemMarks | undefined): void {
-    this.overlay.setMarks(marks);
-    this.requestFrame();
-  }
-
-  /**
-   * setHoveredRow
-   *
-   * Args:    table: the key of the Database table (or enum) whose row is hovered, undefined for
-   *          none; id: the row's column id (an enum's value: its place + 1)
-   * Purpose: the row drawn on the hover band from the next frame (board-blocks.ts)
-   */
-  setHoveredRow(table: string | undefined, id = 0): void {
-    if (this.blocks.setHoveredRow(table, id)) {
-      this.requestFrame();
-    }
-  }
-
-  /**
-   * setSelectedColumns
-   *
-   * Args:    table: the key of the Database table whose columns are selected, undefined for
-   *          none; ids: the columns' ids (none: the table itself is selected, no band)
-   * Purpose: the columns drawn on the selection's accent band from the next frame
-   *          (docs/specs/database-editor.md, item 8)
-   */
-  setSelectedColumns(table: string | undefined, ids: readonly number[] = []): void {
-    if (this.blocks.setSelectedColumns(table, ids)) {
-      this.requestFrame();
-    }
-  }
-
-  /**
-   * setFocus
-   *
-   * Args:    bricks: the Database blocks drawn faded (every key each goes by); arrows: the
-   *          relations drawn faded; lit: those drawn in the accent (a path's); undefined or empty
-   *          for none
-   * Purpose: a focus or a path (docs/specs/database-detail-levels.md, items 9 and 11) drawn from
-   * the next frame: a view, nothing saved
-   */
-  setFocus(
-    bricks: ReadonlySet<string> | undefined,
-    arrows: Iterable<string> = [],
-    lit: Iterable<string> = [],
-  ): void {
-    this.blocks.setFaded(bricks);
-    this.fadedTexts = bricks;
-    this.htmlTexts?.setFaded(bricks);
-    this.editor.arrows.setFocus(arrows, lit);
-    this.requestFrame();
-  }
-
-  /**
-   * blockMeasure
-   *
-   * Returns: the widths of a Database block's texts, once the font is loaded: what tableSize and
-   *          enumSize (diagrams/database-layout.ts) measure a block with, as it is drawn
-   */
-  get blockMeasure(): BlockTextMeasure | undefined {
-    const measure = this.brickFont?.measure;
-    return measure === undefined ? undefined : blockMeasure(measure);
-  }
-
-  /**
-   * setDatabaseDecor
-   *
-   * Args:    decor: a Database page's selected columns, row hovered, "+" and reorder line
-   *          (database-interaction.ts); undefined on another page
-   * Purpose: drawn by the overlay from the next frame; the blocks' drawing may take the rows over
-   */
-  setDatabaseDecor(decor: DatabaseDecor | undefined): void {
-    this.overlay.setDecor(decor);
-    this.requestFrame();
-  }
-
-  /** Told when Enter ends a Database table's row being written: the engine adds the next. */
-  onRowEnd: (() => void) | undefined;
   // The texts the browser draws while they can be read, and a count of the chunks' changes
   private htmlTexts: HtmlTexts | undefined;
-  // The focus's faded blocks, given again to the HTML texts when they are made
-  private fadedTexts: ReadonlySet<string> | undefined;
   private chunksVersion = 0;
   // The dots under the board (docs/specs/interface-shell.md), made once PixiJS is initialised
   private grid: BoardGrid | undefined;
@@ -634,7 +532,6 @@ export class BoardRenderer {
 
     this.images.destroy();
     this.icons.destroy();
-    this.blocks.destroy();
     this.uploads.destroy();
     this.stage.destroy({ children: true, texture: true, textureSource: true });
     this.portals.destroy();
@@ -652,10 +549,6 @@ export class BoardRenderer {
     // The pictures after every brick, so one seen through shows the bricks under it
     this.images.layer.zIndex = Number.MAX_SAFE_INTEGER;
     this.squareLayer.addChild(this.images.layer);
-    // A Database page's blocks, then the icons over them (a header's, a badge's): their strokes'
-    // edges are seen through
-    this.blocks.layer.zIndex = Number.MAX_SAFE_INTEGER;
-    this.squareLayer.addChild(this.blocks.layer);
     this.icons.layer.zIndex = Number.MAX_SAFE_INTEGER;
     this.squareLayer.addChild(this.icons.layer);
     // The live strokes after the live bricks, the pens' then the highlighters'
@@ -673,8 +566,6 @@ export class BoardRenderer {
       this.squareLayer,
       this.portals.layer,
       this.texts.layer,
-      // A focus's veils over the faded blocks and their texts, under the relations
-      this.blocks.veilLayer,
       (this.arrowsMesh = createArrowsMesh(this.editor.arrows.instances, 0)),
       (this.arrowLabels = new ArrowLabels(createGlyphsKit())).layer,
     );
@@ -682,7 +573,6 @@ export class BoardRenderer {
 
     // Over the canvas, under the text field and the cards
     this.htmlTexts = new HtmlTexts(this.host, this.gl.canvas.nextSibling);
-    this.htmlTexts.setFaded(this.fadedTexts);
     this.textEditor = new TextEditor(
       this.host,
       this.gl.canvas,
@@ -694,10 +584,6 @@ export class BoardRenderer {
     // The Lines row follows the caret in the text written (docs/specs/rich-text.md, item 5)
     this.textEditor.onCaret = () => {
       this.onSelection();
-    };
-    // Enter at the end of a table's row (docs/specs/diagram-pages.md, item 11)
-    this.textEditor.onRowEnd = () => {
-      this.onRowEnd?.();
     };
     // The depth test passes when nearer or equal: each brick over those before it, each text over
     // its own brick (depth.ts); PixiJS never sets the function itself
@@ -1085,17 +971,6 @@ export class BoardRenderer {
   }
 
   /**
-   * bricksAt
-   *
-   * Args:    x, y: a board point
-   * Returns: the keys of the bricks whose rectangles hold it, in no given order (a Database
-   *          page's interaction finds the table under the pointer among them)
-   */
-  bricksAt(x: number, y: number): string[] {
-    return bricksMeeting(this.live, { minX: x, minY: y, maxX: x, maxY: y }).map((met) => met.key);
-  }
-
-  /**
    * loadedWithin
    *
    * Args:    rect: a rectangle of the plane
@@ -1248,22 +1123,12 @@ export class BoardRenderer {
     this.placeAt(this.images.layer, this.live.origin.x, this.live.origin.y, viewport, 1);
     this.stats.imageBytes = this.images.textureBytes;
     this.stats.imagesTextured = this.images.texturedDrawn;
-    const blockDraws = this.blocks.update(
-      squares,
-      this.live,
-      this.editor.arrows,
-      this.view.scale,
-      this.brickFont?.measure,
-    );
-    this.placeAt(this.blocks.layer, this.live.origin.x, this.live.origin.y, viewport, 1);
-    this.placeAt(this.blocks.veilLayer, this.live.origin.x, this.live.origin.y, viewport, 1);
     const iconDraws = this.icons.update(
       squares,
       this.live,
       rect,
       this.view.scale,
       this.gl.resolution,
-      blockDraws > 0 ? this.blockIcons : undefined,
     );
     this.placeAt(this.icons.layer, this.live.origin.x, this.live.origin.y, viewport, 1);
     this.stats.iconsDrawn = this.icons.drawn;
@@ -1287,12 +1152,7 @@ export class BoardRenderer {
       fade,
     );
 
-    // The font is asked for too when a Database page's blocks are drawn: their rows are laid out
-    // with its widths (board-blocks.ts)
-    if (
-      !this.fontAsked &&
-      (this.texts.wanted(this.view.scale) || this.selection.editing || this.blocks.drawn > 0)
-    ) {
+    if (!this.fontAsked && (this.texts.wanted(this.view.scale) || this.selection.editing)) {
       void this.askFont();
     }
 
@@ -1360,7 +1220,6 @@ export class BoardRenderer {
         liveStrokesShown +
         imageDraws +
         iconDraws +
-        blockDraws +
         portalDraws +
         (liveShown ? 1 : 0) +
         (arrowsShown ? 1 : 0) +
@@ -1519,21 +1378,16 @@ export class BoardRenderer {
     arrows.setOrigin(this.view.centerX, this.view.centerY);
     // The labels' sizes drawn at this zoom: a line is cut around a label only while it is drawn
     arrows.setDrawnSizes(this.labelSizes());
-    // Their colour follows the selection, and a relation's the hover, read again only when it
-    // changed
+    // Their colour follows the selection, read again only when it changed
     if (this.selection.version !== this.arrowsSelection) {
       this.arrowsSelection = this.selection.version;
       arrows.select(this.selection.selected);
-      arrows.hover(this.selection.hovered);
     }
 
     // The routing area: the arrows near the view go around the bricks
     arrows.setArea(
       this.view.scale >= SQUARES_MIN_SCALE ? visibleRect(this.view, viewport) : undefined,
     );
-    // Far out, a Database page's relations join their tables' headers, as the tables are drawn
-    // (docs/specs/database-detail-levels.md, item 8)
-    arrows.setHeadersOnly(arrows.database && this.view.scale < HEADER_ONLY_BELOW);
     arrows.update();
 
     if (arrows.dirty) {
@@ -1783,7 +1637,7 @@ export class BoardRenderer {
         // Its instances, its ranks (float32, one a brick) and its strokes
         bytes: instances.byteLength + order.byteLength + strokeBytes,
       });
-      this.texts.add(next.place, instances, texts, order, next.chunk.roles);
+      this.texts.add(next.place, instances, texts, order);
       this.chunksVersion += 1;
       // The live bricks it holds hidden in it, before its first frame
       this.live.addChunk({
@@ -1802,7 +1656,6 @@ export class BoardRenderer {
         icons: next.chunk.icons,
         insides: next.chunk.insides,
         layouts: next.chunk.layouts,
-        roles: next.chunk.roles,
       });
       // The arrows anchored to its bricks routed from them
       this.editor.arrows.bricksArrived(next.place.cx, next.place.cy, ids, instances);

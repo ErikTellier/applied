@@ -1,10 +1,11 @@
-// The zoom menu as a person uses it (criteria 1 to 7 of docs/specs/zoom-menu.md), with the real
-// mouse and keyboard, on the board of E2E_SQUARES bricks:
-// - the pill at its place; the menu opened, − and + keeping it open, a percent typed, Escape and
+// The zoom menu as a person uses it (criteria 1 to 7 of docs/specs/zoom-menu.md, at the board's
+// top right as docs/specs/whiteboard-shell.md, item 7, places it), with the real mouse and
+// keyboard, on the board of E2E_SQUARES bricks:
+// - the percent at its place; the menu opened, − and + keeping it open, a percent typed, Escape and
 //   a press on the board closing it;
 // - a brick selected, the view moved away, "Zoom to selection" bringing it to the middle;
-// - Ctrl+0 back to 100%, Ctrl+\ hiding the title bar, the ribbon and the lists and showing them
-//   again.
+// - Ctrl+0 back to 100%, Ctrl+\ hiding the top bar, the dock, the page tree and the inspector
+//   and showing them again.
 // The view is read from the stats overlay (`?stats`), which refreshes every 250 ms.
 import { expect, test, type Page } from '@playwright/test';
 import { dragView, viewAt, zoomWheel } from '../support/board-view.js';
@@ -24,13 +25,10 @@ test('opens the menu from the pill: − and + keep it open, a percent typed sets
   const corner = await emptyCorner();
   const screen = await viewAt(page, corner.x, corner.y, { texts: false });
 
-  // At the zoom controls' place, the page's bottom right, reading the zoom
+  // At its place, the board's top right, reading the zoom
   const box = await pill(page).boundingBox();
-  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeCloseTo(screen.size.x + screen.size.width - 16, 0);
-  expect((box?.y ?? 0) + (box?.height ?? 0)).toBeCloseTo(
-    screen.size.y + screen.size.height - 20,
-    0,
-  );
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeCloseTo(screen.size.x + screen.size.width - 14, 0);
+  expect(box?.y ?? 0).toBeCloseTo(screen.size.y + 10, 0);
   await expect(pill(page)).toHaveText('100%');
 
   await pill(page).click();
@@ -148,18 +146,25 @@ test('comes back to 100 % with Ctrl+0, hides and shows the interface with Ctrl+\
   await page.keyboard.press('Control+Digit0');
   await expect.poll(() => percent(page)).toBe(100);
 
-  const title = page.locator('.title-bar');
-  const tools = page.getByRole('tablist', { name: 'Ribbon' });
-  await expect(title).toBeVisible();
+  const shell = [
+    page.locator('.top-bar'),
+    page.getByRole('toolbar', { name: 'Move and draw' }),
+    page.getByRole('navigation', { name: 'Notebook' }),
+    page.getByRole('complementary', { name: 'Inspector' }),
+  ];
+  for (const part of shell) {
+    await expect(part).toBeVisible();
+  }
   await page.keyboard.press('Control+Backslash');
-  await expect(title).toBeHidden();
-  await expect(tools).toBeHidden();
-  await expect(page.getByRole('navigation', { name: 'Notebook' })).toBeHidden();
+  for (const part of shell) {
+    await expect(part).toBeHidden();
+  }
   await expect(pill(page)).toBeVisible();
 
   // The menu says it, and shows them again
   await pill(page).click();
   await page.getByRole('menuitem', { name: /Show interface/ }).click();
-  await expect(title).toBeVisible();
-  await expect(tools).toBeVisible();
+  for (const part of shell) {
+    await expect(part).toBeVisible();
+  }
 });

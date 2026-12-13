@@ -326,12 +326,6 @@ pub fn ordered(mut brick: Value, order: u32) -> Value {
     brick["angle"] = json!(0.0);
     brick["locked"] = json!(false);
     brick["image"] = json!("");
-
-    // Of no role unless it has one, as the description always says it (docs/specs/diagram-pages.md)
-    if brick.get("role").is_none() {
-        brick["role"] = json!(0);
-    }
-
     brick
 }
 
@@ -357,7 +351,7 @@ pub fn read_all_bricks(connection: &Connection) -> Bricks {
     let mut bricks = Bricks::default();
     let mut statement = connection
         .prepare(
-            "SELECT x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, role FROM brick ORDER BY id",
+            "SELECT x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich FROM brick ORDER BY id",
         )
         .expect("prepare");
     let mut rows = statement.query([]).expect("query");
@@ -400,7 +394,6 @@ pub fn read_all_bricks(connection: &Connection) -> Bricks {
         bricks.layout.push(row.get(21).expect("layout"));
         bricks.look.push(row.get(22).expect("look"));
         bricks.rich.push(row.get(23).expect("rich"));
-        bricks.role.push(row.get(24).expect("role"));
     }
 
     bricks

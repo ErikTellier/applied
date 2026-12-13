@@ -5,7 +5,7 @@
 import type { View } from './camera.js';
 import type { RenderStats } from './board-renderer.js';
 import type { Tool, SaveState } from './shell-store.js';
-import { SAVE_LABELS } from '../ui/title-bar.js';
+import { SAVE_WORDS as SAVE_LABELS } from '../ui/shell/page-tree.js';
 
 /** How many samples a ring keeps: 10 s at 60 images per second. */
 export const RING_SIZE = 600;
@@ -173,13 +173,6 @@ const TOOLS: Record<Tool, string> = {
   arrow: 'Elbow arrow',
   line: 'Line',
   pencil: 'Pencil',
-  eraser: 'Eraser',
-  table: 'Table',
-  enum: 'Enum',
-  relation: 'Relation',
-  view: 'View',
-  sequence: 'Sequence',
-  routine: 'Function',
 };
 const MODES = { tiles: 'preview', squares: 'bricks' } as const;
 

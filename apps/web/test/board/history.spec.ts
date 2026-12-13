@@ -10,7 +10,6 @@ import type { SelectionEditor } from '../../src/board/selection.js';
 
 const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({
   locked: false,
-  role: 0,
   image: '',
   x: 0,
   y: 0,
@@ -177,21 +176,6 @@ describe('History', () => {
 
     expect(history.undo(ref)).toEqual({
       changes: [{ op: 'update', id: 1, fields: { inside: 0 } }],
-      keys: ['#1'],
-    });
-  });
-
-  it('undoes and redoes a role, and keeps it on a brick re-created (docs/specs/diagram-pages.md)', () => {
-    const { editor, history, ref } = setUp({ '#1': brick({ role: 7 }), '#2': brick({ role: 4 }) });
-
-    history.apply([{ op: 'update', id: 1, fields: { role: 3 } }]);
-    history.apply([{ op: 'delete', id: 2 }]);
-
-    const recreated = history.undo(ref);
-    expect(recreated?.changes).toEqual([{ op: 'create', ref: 'r-1', brick: brick({ role: 4 }) }]);
-    editor.apply(recreated?.changes ?? []);
-    expect(history.undo(ref)).toEqual({
-      changes: [{ op: 'update', id: 1, fields: { role: 7 } }],
       keys: ['#1'],
     });
   });

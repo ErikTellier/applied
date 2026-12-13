@@ -12,8 +12,7 @@
 // their names, which are taken out of its texts: an icon's name is never drawn as a text. Its
 // frames' insides (docs/specs/insides.md) are copied apart, for the page to find each compact
 // frame and its region, and so are their layouts (docs/specs/container-layout.md), for the edits
-// to place a frame's children. Its bricks' roles (docs/specs/diagram-pages.md) are spread into one
-// byte a brick, for an edit to read a brick's role at once; a chunk of no role keeps none.
+// to place a frame's children.
 import { SHAPE_ICON } from '@applied/contracts/brick';
 import {
   type Chunk,
@@ -70,25 +69,7 @@ export async function loadChunk(url: string, load: typeof fetch = fetch): Promis
       chunk.layouts.index.length === 0
         ? undefined
         : { index: chunk.layouts.index.slice(), layout: chunk.layouts.layout.slice() },
-    roles: chunkRoles(chunk),
   };
-}
-
-// A chunk's roles, one byte a brick in its order; undefined for a chunk of no role
-function chunkRoles(chunk: Chunk): Uint8Array<ArrayBuffer> | undefined {
-  const { index, role } = chunk.roles;
-
-  if (index.length === 0) {
-    return undefined;
-  }
-
-  const roles = new Uint8Array(chunk.count);
-
-  for (let k = 0; k < index.length; k += 1) {
-    roles[index[k] ?? 0] = role[k] ?? 0;
-  }
-
-  return roles;
 }
 
 // A chunk's texts, copied apart from its bytes
@@ -265,8 +246,7 @@ export interface TextBlock {
  * Usage:  a chunk ready to draw: its instances in the GPU layout, and its bricks' ids, texts,
  * strokes' points (as TextBlock holds texts) and orders in the same order, the drawing order (by
  * order, then id; docs/specs/stacking-order.md), the bricks' indices by increasing id, and its
- * strokes' strips, if it holds any; its bricks' roles, one byte each in the same order, if one has
- * a role (docs/specs/diagram-pages.md).
+ * strokes' strips, if it holds any.
  */
 export interface LoadedChunk {
   instances: ArrayBuffer;
@@ -281,7 +261,6 @@ export interface LoadedChunk {
   icons: ChunkIcons | undefined;
   insides: ChunkInsides | undefined;
   layouts: ChunkLayouts | undefined;
-  roles: Uint8Array<ArrayBuffer> | undefined;
 }
 
 /**
@@ -410,7 +389,6 @@ export function transfers(chunk: LoadedChunk): ArrayBuffer[] {
     : [];
 
   const icons = chunk.icons ? [chunk.icons.bricks.buffer] : [];
-  const roles = chunk.roles ? [chunk.roles.buffer] : [];
 
   return [
     chunk.instances,
@@ -426,7 +404,6 @@ export function transfers(chunk: LoadedChunk): ArrayBuffer[] {
     ...strokes,
     ...images,
     ...icons,
-    ...roles,
   ];
 }
 

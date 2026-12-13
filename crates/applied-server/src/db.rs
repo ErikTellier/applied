@@ -105,28 +105,12 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/20270101000000_notebook.sql"),
     ),
     (
-        "20270102000000_notes.sql",
-        include_str!("../migrations/20270102000000_notes.sql"),
-    ),
-    (
         "20270103000000_page_folded.sql",
         include_str!("../migrations/20270103000000_page_folded.sql"),
     ),
     (
-        "20270104000000_note_ink.sql",
-        include_str!("../migrations/20270104000000_note_ink.sql"),
-    ),
-    (
         "20270105000000_agent_journal.sql",
         include_str!("../migrations/20270105000000_agent_journal.sql"),
-    ),
-    (
-        "20270106000000_diagram_pages.sql",
-        include_str!("../migrations/20270106000000_diagram_pages.sql"),
-    ),
-    (
-        "20270107000000_definition_texts.sql",
-        include_str!("../migrations/20270107000000_definition_texts.sql"),
     ),
 ];
 
@@ -137,8 +121,8 @@ const BUSY_TIMEOUT_MS: u32 = 60_000;
 /// Nested
 ///
 /// Usage:  a transaction that may run inside another: BEGIN on a connection outside any, a
-/// savepoint inside one (an agent's step, docs/specs/mcp.md, runs the notebook's and the notes'
-/// own writes in its transaction). Rolled back when dropped uncommitted.
+/// savepoint inside one (an agent's step, docs/specs/mcp.md, runs the notebook's own writes
+/// in its transaction). Rolled back when dropped uncommitted.
 pub struct Nested<'a> {
     connection: &'a Connection,
     inner: bool,

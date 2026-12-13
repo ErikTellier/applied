@@ -11,17 +11,12 @@
 // CPU, unit tested; the renderer sends `instances` to the GPU when `dirty`. The elbows near the
 // view go around the bricks in their way (docs/specs/routing-around-bricks.md): each one's search
 // window kept and listed in a grid, so a brick moved routes again the arrows it may block or free,
-// within a budget per update, the others waiting on their route. On a Database page a relation
-// is drawn as workbench's (docs/specs/database-tables.md, items 9 and 10): grey and thin, its
-// corners rounder, its heads the pills `1` and `N`, its ends on the sides of their rows that face
-// each other whatever the sides saved, its inner segments in lanes (arrow-lanes.ts); hovered or
-// selected, in the accent.
+// within a budget per update, the others waiting on their route.
 import { BORDER_WIDTHS, NO_GROUPS } from '@applied/contracts/brick';
 import {
   ARROW_TEXT_SIZE,
   ARROW_THICK,
   ARROW_THIN,
-  HEAD_DOT,
   HEAD_NONE,
   ROUTE_CURVED,
   ROUTE_ELBOW,
@@ -37,27 +32,13 @@ import {
   type ArrowFields,
 } from '@applied/contracts/arrow';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
-import { ROLE_RELATION } from '../diagrams/database.js';
-import { endMinimum, pairsOf, readRelation, type TableDef } from '../diagrams/database-model.js';
-import { headerAt } from '../diagrams/database-layout.js';
-import { facingSides, relationOfText } from '../diagrams/database-relations.js';
-import { endOfHead, headOf, normalHead, rowMiddles, selfLoop } from '../diagrams/relation-ends.js';
-import { ROLE_VIEW_READ } from '../diagrams/database-view-links.js';
-import {
-  HEAD_BACK,
-  HEAD_REACH,
-  headScale,
-  RELATION_RADIUS,
-  RELATION_WIDTH,
-} from './arrow-heads.js';
-import { Lanes } from './arrow-lanes.js';
+import { HEAD_BACK, HEAD_REACH, headScale } from './arrow-heads.js';
 import type { Obstacles } from './arrow-obstacles.js';
 import {
   anchorEnd,
   curvePoint,
   curveTangent,
   flattenCurve,
-  FREE as FREE_END,
   freeEnd,
   MAX_ANY_ROUTE_POINTS,
   MAX_BENDS_PIECES,
@@ -221,31 +202,6 @@ export const strokeWidth = (width: number): number => BORDER_WIDTHS[width] ?? 1.
  */
 export const headReach = (head: number, width: number): number =>
   (HEAD_REACH[head] ?? 0) * headScale(width);
-
-/**
- * DatabaseRows
- *
- * Usage:  how the arrows read a Database page's tables (docs/specs/database-editor.md, item 3).
- * Fields:
- *   - nullable: whether a table's column may be null (not `notNull`, not a key), by the table
- *               brick's id or reference and the column's id
- *   - table:    a table brick's definition, by its id or reference (undefined for another
- *               brick): a relation's end's minimum and a composite end's rows are read from it
- *               (docs/specs/database-relations-plus.md, items 2 and 6)
- */
-export interface DatabaseRows {
-  nullable: (brick: number | string, column: number) => boolean;
-  table: (brick: number | string) => TableDef | undefined;
-}
-
-// A composite relation's rows at each end, the bracket drawn along them: their middles' heights
-// on the board, from the top
-interface Bracket {
-  start: number[];
-  end: number[];
-}
-
-export { FACING_GAP } from '../diagrams/database-relations.js';
 
 /**
  * BrickBox
@@ -431,8 +387,6 @@ export class ArrowStore {
   edits = 0;
   /** Grows with every change of a label: its text, size, place or selection. */
   labelEdits = 0;
-  // Grows with every change of an arrow's text (a relation's definition, read by the blocks)
-  private textEdits = 0;
 
   // The slots used so far, those free again, and the arrows held (deleted ones included)
   private slots = 0;
@@ -458,8 +412,6 @@ export class ArrowStore {
   private colors = new Uint8Array(FIRST_SLOTS);
   // 1 for a locked arrow (docs/specs/lock.md)
   private locks = new Uint8Array(FIRST_SLOTS);
-  // Each arrow's role on a diagram page, 0 for none (docs/specs/diagram-pages.md)
-  private roles = new Uint8Array(FIRST_SLOTS);
   private labelAts = new Float64Array(FIRST_SLOTS);
   private readonly texts = new Map<number, string>();
   // The groups of the arrows in some, by slot (docs/specs/groups.md): few arrows are
@@ -476,9 +428,6 @@ export class ArrowStore {
   // read a slot's route from
   private readonly bends = new Map<number, Float64Array>();
   private readonly longRoutes = new Map<number, Float64Array>();
-  // The brackets of the composite relations, by slot (docs/specs/database-relations-plus.md,
-  // item 2): written when such a relation is routed, so none is made per frame
-  private readonly brackets = new Map<number, Bracket>();
   private routeData: Float64Array = this.routes;
   // The polyline the last pathOf() read a slot's line from: its route, or its curve flattened
   private pathData: Float64Array = this.routes;
@@ -534,13 +483,6 @@ export class ArrowStore {
   // The arrows written again without being routed again (their labels' cut changed)
   private readonly rewrite = new Set<number>();
   private selected = new Set<number>();
-  // The arrow hovered, -1 for none: a relation's is drawn in the accent
-  private hoveredSlot = -1;
-  // On a Database page: whether a row's column may be null (its relations' optional pills);
-  // undefined on any other page, where a relation is drawn as any arrow
-  private rows: DatabaseRows | undefined;
-  // The relations' inner segments in their lanes, on a Database page
-  private readonly lanes = new Lanes();
   // The instances no arrow uses
   private unused = 0;
   // While a snapshot loads: no brick looked up one by one, its chunks given after
@@ -561,81 +503,6 @@ export class ArrowStore {
     private readonly obstacles?: Obstacles,
   ) {}
 
-  /** Whether the page is a Database page: its relations drawn as such (setDatabase). */
-  get database(): boolean {
-    return this.rows !== undefined;
-  }
-
-  /**
-   * setDatabase
-   *
-   * Args:    rows: on a Database page, how its rows are read (their columns, their tables);
-   *          undefined on any other page
-   * Purpose: the relations drawn as a Database page draws them (docs/specs/database-tables.md,
-   * items 9 and 10), or as any arrow again, from the next update(); a no-op when unchanged
-   */
-  setDatabase(rows: DatabaseRows | undefined): void {
-    this.restaleRelations(rows === this.rows ? undefined : () => (this.rows = rows));
-  }
-
-  /**
-   * setHeadersOnly
-   *
-   * Args:    on: whether the view is far enough out that a table is drawn as its header alone
-   *          (under HEADER_ONLY_BELOW, table-blocks.ts)
-   * Purpose: the relations joined to their tables' headers while it is on, at their columns' rows
-   * again once off (docs/specs/database-detail-levels.md, item 8): for the drawing alone, the
-   * saved ends untouched; the relations routed again once when it changes, never per frame
-   */
-  setHeadersOnly(on: boolean): void {
-    this.restaleRelations(on === this.headersOnly ? undefined : () => (this.headersOnly = on));
-  }
-
-  // Whether relations join their tables' headers (setHeadersOnly)
-  private headersOnly = false;
-
-  // A change of how relations are drawn: made, then every relation routed again from the next
-  // update(); nothing when there is no change
-  private restaleRelations(change: (() => unknown) | undefined): void {
-    if (!change) {
-      return;
-    }
-
-    change();
-    this.lanes.clear();
-
-    for (let slot = 0; slot < this.slots; slot += 1) {
-      if (this.states[slot] === HELD && this.roles[slot] === ROLE_RELATION) {
-        this.stale.add(slot);
-      }
-    }
-  }
-
-  /**
-   * hover
-   *
-   * Args:    key: the arrow under the pointer, undefined for none (or a brick's key)
-   * Purpose: a relation hovered drawn in the accent, as one selected (docs/specs/database-tables.md,
-   * item 9); written again only when it changes
-   */
-  hover(key: string | undefined): void {
-    const slot = key !== undefined && isArrowKey(key) ? (this.slotOf(key) ?? -1) : -1;
-
-    if (slot === this.hoveredSlot) {
-      return;
-    }
-
-    if (this.hoveredSlot >= 0) {
-      this.rewrite.add(this.hoveredSlot);
-    }
-
-    if (slot >= 0) {
-      this.rewrite.add(slot);
-    }
-
-    this.hoveredSlot = slot;
-  }
-
   /** The arrows, deleted ones included, made into entries (for tests and tools, not frames). */
   get all(): ArrowEntry[] {
     const entries: ArrowEntry[] = [];
@@ -647,63 +514,6 @@ export class ArrowStore {
     }
 
     return entries;
-  }
-
-  /**
-   * startsHash
-   *
-   * Args:    role: an arrow's role on a diagram page (a Database page's relation)
-   * Returns: a number that changes when the starts or the texts of the arrows of that role
-   *          change: read every frame by the blocks (board-blocks.ts) without making a key,
-   *          relationColumns() being called only when it changed
-   */
-  startsHash(role: number): number {
-    let hash = this.textEdits;
-
-    for (let slot = 0; slot < this.slots; slot += 1) {
-      if (this.states[slot] !== HELD || this.roles[slot] !== role) {
-        continue;
-      }
-
-      const brick = this.bricks[slot * 2] ?? NaN;
-      const part = Number.isNaN(brick) ? (this.refBricks.get(slot * 2)?.length ?? 0) + 0.5 : brick;
-      hash = (Math.imul(hash, 31) + Math.round(part * 2) + slot) | 0;
-    }
-
-    return hash;
-  }
-
-  /**
-   * relationColumns
-   *
-   * Args:    role: an arrow's role; out: the map filled
-   * Purpose: the columns the arrows of that role start from, their ids by their start brick's key
-   *          (a Database page's foreign keys: a relation's `from` in its start's table,
-   *          docs/specs/database-editor.md), `out` cleared first; a relation with no column chosen
-   *          at its start gives none
-   */
-  relationColumns(role: number, out: Map<string, Set<number>>): void {
-    out.clear();
-
-    for (let slot = 0; slot < this.slots; slot += 1) {
-      if (this.states[slot] !== HELD || this.roles[slot] !== role) {
-        continue;
-      }
-
-      const brick = this.bricks[slot * 2] ?? NaN;
-      const key = Number.isNaN(brick) ? this.refBricks.get(slot * 2) : keyOf(brick);
-      const from = readRelation(this.texts.get(slot) ?? '').from;
-
-      if (key !== undefined && from > 0) {
-        const ids = out.get(key);
-
-        if (ids) {
-          ids.add(from);
-        } else {
-          out.set(key, new Set([from]));
-        }
-      }
-    }
   }
 
   /** The number of arrows held, deleted ones included. */
@@ -1067,56 +877,6 @@ export class ArrowStore {
     // The labels drawn in the selection's colour
     this.labelEdits += 1;
   }
-
-  /**
-   * setFocus
-   *
-   * Args:    faded: the relations drawn faded; lit: those drawn in the selection's colour (a
-   *          path's), both by key; empty for none
-   * Purpose: a Database page's focus and path (docs/specs/database-detail-levels.md, items 9 and
-   * 11): the arrows whose look changes written again from the next update(), never routed again
-   */
-  setFocus(faded: Iterable<string>, lit: Iterable<string>): void {
-    const slots = (keys: Iterable<string>): Set<number> => {
-      const found = new Set<number>();
-
-      for (const key of keys) {
-        const slot = isArrowKey(key) ? this.slotOf(key) : undefined;
-
-        if (slot !== undefined) {
-          found.add(slot);
-        }
-      }
-
-      return found;
-    };
-    const nextFaded = slots(faded);
-    const nextLit = slots(lit);
-
-    for (const [before, next] of [
-      [this.faded, nextFaded],
-      [this.lit, nextLit],
-    ] as const) {
-      for (const slot of before) {
-        if (!next.has(slot)) {
-          this.rewrite.add(slot);
-        }
-      }
-
-      for (const slot of next) {
-        if (!before.has(slot)) {
-          this.rewrite.add(slot);
-        }
-      }
-    }
-
-    this.faded = nextFaded;
-    this.lit = nextLit;
-  }
-
-  // The relations faded and lit by a focus or a path (setFocus), by slot
-  private faded = new Set<number>();
-  private lit = new Set<number>();
 
   /**
    * setMeasure
@@ -1872,7 +1632,6 @@ export class ArrowStore {
       color: this.colors[slot] ?? 0,
       groups: [...(this.groups.get(slot) ?? [])],
       locked: this.locks[slot] === 1,
-      role: this.roles[slot] ?? 0,
     };
   }
 
@@ -1897,7 +1656,6 @@ export class ArrowStore {
     this.textSizes[slot] = fields.textSize;
     this.colors[slot] = fields.color;
     this.locks[slot] = fields.locked ? 1 : 0;
-    this.roles[slot] = fields.role;
     this.labelAts[slot] = fields.labelAt;
     this.setText(slot, fields.text);
     this.setGroups(slot, fields.groups);
@@ -1934,10 +1692,6 @@ export class ArrowStore {
 
   // A slot's text: kept apart only when there is one
   private setText(slot: number, text: string): void {
-    if (text !== (this.texts.get(slot) ?? '')) {
-      this.textEdits += 1;
-    }
-
     if (text === '') {
       this.texts.delete(slot);
     } else {
@@ -2001,7 +1755,6 @@ export class ArrowStore {
     this.textSizes[slot] = style & 3;
     this.colors[slot] = (style >> 2) & 7;
     this.locks[slot] = (style >> 5) & 1;
-    this.roles[slot] = snapshot.roles[i] ?? 0;
     this.labelAts[slot] = snapshot.labelAt[i] ?? LABEL_MIDDLE;
     // Decoded only for an arrow that has a text
     this.setText(
@@ -2065,7 +1818,6 @@ export class ArrowStore {
       this.textSizes = resized(this.textSizes, length);
       this.colors = resized(this.colors, length);
       this.locks = resized(this.locks, length);
-      this.roles = resized(this.roles, length);
       this.labelAts = resized(this.labelAts, length);
       this.routes = resized(this.routes, length * ROUTE_FLOATS);
       this.counts = resized(this.counts, length);
@@ -2098,13 +1850,6 @@ export class ArrowStore {
     this.queued.delete(slot);
     this.gridTake(slot);
     this.selected.delete(slot);
-    this.faded.delete(slot);
-    this.lit.delete(slot);
-    this.lanes.remove(slot);
-
-    if (this.hoveredSlot === slot) {
-      this.hoveredSlot = -1;
-    }
 
     const id = this.ids[slot] ?? NaN;
 
@@ -2128,7 +1873,6 @@ export class ArrowStore {
     this.groups.delete(slot);
     this.dropLabel(slot);
     this.longRoutes.delete(slot);
-    this.brackets.delete(slot);
     this.states[slot] = FREE;
     this.counts[slot] = 0;
     this.free.push(slot);
@@ -2156,19 +1900,6 @@ export class ArrowStore {
     const bends = this.bends.get(slot);
     const bendCount = bends ? bends.length >> 1 : 0;
     const route = this.styles[slot * STYLE_BYTES + ROUTE] ?? ROUTE_ELBOW;
-    const relation = this.isRelation(slot);
-
-    // A relation's ends on the facing sides of their tables, each at its column's row (its
-    // saved `at`, kept on its column by the editor, database-relations.ts)
-    // (their headers' middles when the view is far out: docs/specs/database-detail-levels.md)
-    if (relation) {
-      faceRows(
-        startEnd,
-        endEnd,
-        this.headersOnly ? headerAt(startEnd.height) : (this.ats[slot * 2] ?? 0.5),
-        this.headersOnly ? headerAt(endEnd.height) : (this.ats[slot * 2 + 1] ?? 0.5),
-      );
-    }
 
     routeWindow(windowScratch, startEnd, endEnd, bends, bendCount);
     this.windows.set(windowScratch, slot * 4);
@@ -2197,48 +1928,21 @@ export class ArrowStore {
     }
 
     takeDeferred();
-    // A self relation: a C out of its table's side, deeper the more rows it spans, so the loops
-    // of one table nest (docs/specs/database-relations-plus.md, item 13)
-    const self =
-      relation &&
-      bendCount === 0 &&
-      startEnd.side === endEnd.side &&
-      this.ownBrick(slot, 0) === this.ownBrick(slot, 1);
-    const count = self
-      ? selfLoop(routeScratch, startEnd.side, startEnd.x, startEnd.y, endEnd.y)
-      : routeArrow(
-          routeScratch,
-          startEnd,
-          endEnd,
-          bends,
-          bendCount,
-          route,
-          obstacles?.boxes,
-          obstacleCount,
-          search && now() <= this.deadline,
-        );
-
-    if (relation) {
-      this.placeBracket(slot);
-    }
+    const count = routeArrow(
+      routeScratch,
+      startEnd,
+      endEnd,
+      bends,
+      bendCount,
+      route,
+      obstacles?.boxes,
+      obstacleCount,
+      search && now() <= this.deadline,
+    );
 
     // A search left for a later update: today's route drawn meanwhile
     if (takeDeferred()) {
       this.queued.add(slot);
-    }
-
-    // A relation's inner segments in their lanes, apart from the other relations'
-    if (
-      relation &&
-      !self &&
-      route === ROUTE_ELBOW &&
-      bendCount === 0 &&
-      count <= MAX_ROUTE_POINTS
-    ) {
-      const source = this.bricks[slot * 2] ?? NaN;
-      this.lanes.place(slot, Number.isNaN(source) ? -1 - slot : source, routeScratch, count);
-    } else {
-      this.lanes.remove(slot);
     }
 
     this.gridPut(slot, obstacles !== undefined);
@@ -2263,46 +1967,6 @@ export class ArrowStore {
     this.placeLabel(slot);
   }
 
-  // Whether a slot's arrow is drawn as a relation: one on a Database page
-  private isRelation(slot: number): boolean {
-    return this.rows !== undefined && this.roles[slot] === ROLE_RELATION;
-  }
-
-  // A relation end's table brick: its id, or its reference while unsaved
-  private tableAt(slot: number, end: number): TableDef | undefined {
-    const id = this.bricks[slot * 2 + end] ?? NaN;
-    const brick = Number.isNaN(id) ? this.refBricks.get(slot * 2 + end) : id;
-    return brick === undefined ? undefined : this.rows?.table(brick);
-  }
-
-  // The minimum at a relation's end, from its foreign key's not null, read live so a relation
-  // saved before its heads were kept draws right (docs/specs/database-relations-plus.md, item 8)
-  private endMinimum(slot: number): number {
-    return endMinimum(this.tableAt(slot, 0), relationOfText(this.texts.get(slot) ?? ''));
-  }
-
-  // A composite relation's bracket, from its columns' rows (none for one pair)
-  private placeBracket(slot: number): void {
-    const relation = relationOfText(this.texts.get(slot) ?? '');
-    const start = this.tableAt(slot, 0);
-    const end = this.tableAt(slot, 1);
-
-    if (!relation.more?.length || !start || !end) {
-      this.brackets.delete(slot);
-      return;
-    }
-
-    const pairs = pairsOf(relation);
-    const ys = (table: TableDef, routeEnd: RouteEnd, which: 0 | 1): number[] =>
-      rowMiddles(
-        table,
-        pairs.map((pair) => pair[which]),
-        routeEnd.height,
-      ).map((at) => routeEnd.top + at * routeEnd.height);
-
-    this.brackets.set(slot, { start: ys(start, startEnd, 0), end: ys(end, endEnd, 1) });
-  }
-
   // An end's brick as the obstacles' query skips it: its id, its reference, NaN for a free end
   private ownBrick(slot: number, end: number): number | string {
     return this.refBricks.get(slot * 2 + end) ?? this.bricks[slot * 2 + end] ?? NaN;
@@ -2315,15 +1979,7 @@ export class ArrowStore {
     const count = this.counts[slot] ?? 0;
     const measure = this.measure;
 
-    // A relation's text is its definition, never drawn (docs/specs/database-editor.md), nor is a
-    // view's read link's (docs/specs/database-schemas-views.md)
-    if (
-      text === undefined ||
-      measure === undefined ||
-      count < 2 ||
-      this.isRelation(slot) ||
-      this.roles[slot] === ROLE_VIEW_READ
-    ) {
+    if (text === undefined || measure === undefined || count < 2) {
       this.dropLabel(slot);
       return;
     }
@@ -2888,7 +2544,6 @@ export class ArrowStore {
       cutBox[3] = label.y + label.layout.height / 2 + LABEL_GAP;
     }
 
-    const relation = this.isRelation(slot);
     const count =
       this.states[slot] === HELD
         ? emit(
@@ -2900,15 +2555,9 @@ export class ArrowStore {
             this.styles[slot * STYLE_BYTES + START_HEAD] ?? 0,
             this.styles[slot * STYLE_BYTES + END_HEAD] ?? 0,
             this.styles[slot * STYLE_BYTES + ROUTE] ?? ROUTE_ELBOW,
-            this.selected.has(slot) ||
-              this.lit.has(slot) ||
-              (relation && slot === this.hoveredSlot),
+            this.selected.has(slot),
             cut,
             this.colors[slot] ?? 0,
-            relation,
-            relation ? this.endMinimum(slot) : 1,
-            relation ? this.brackets.get(slot) : undefined,
-            this.faded.has(slot) && !this.selected.has(slot),
           )
         : 0;
 
@@ -3086,26 +2735,6 @@ export function sameArrow(a: PageArrow | null, b: PageArrow | null): boolean {
   return a === null || b === null ? a === b : JSON.stringify(a) === JSON.stringify(b);
 }
 
-/**
- * faceRows
- *
- * Args:    start, end: a relation's ends, each on its table, written in place; startAt, endAt:
- *          their places along their sides (their columns' rows' middles)
- * Purpose: the ends moved to the sides of their tables that face each other (facingSides,
- * docs/specs/database-tables.md, items 9 and 10), each kept at its row. So an end changes side
- * as its table moves past the other, whatever side was saved, even while a drag carries the
- * table and nothing is saved yet. A free end, or one on an arrow, is left alone.
- */
-export function faceRows(start: RouteEnd, end: RouteEnd, startAt = 0.5, endAt = 0.5): void {
-  if (start.side === FREE_END || end.side === FREE_END || start.width <= 0 || end.width <= 0) {
-    return;
-  }
-
-  const sides = facingSides(start.left, start.width, end.left, end.width);
-  anchorEnd(start, start.left, start.top, start.width, start.height, sides >> 2, startAt);
-  anchorEnd(end, end.left, end.top, end.width, end.height, sides & 3, endAt);
-}
-
 // The instance being written in `scratch`, and the arrow's place and look it takes: its chunk's
 // corner (positions from it, exact in float32 there and the same whatever the view, the shader
 // adding the chunks between it and the view's, so a pan writes nothing), its line's width, its
@@ -3119,11 +2748,6 @@ let lineWidth = 0;
 let lineFlags = 0;
 // The corners' radius of the route being written
 let cornerRadius = ARROW_RADIUS;
-
-// The flag of a Database page's relation: its line grey whatever its colour (board-arrows.ts)
-const RELATION_FLAG = 32;
-// The flag of a relation faded by a focus or a path: drawn at FADED_ALPHA (board-arrows.ts)
-const FADED_FLAG = 64;
 
 // An instance written: its kind, its first and second points (a head's second is its direction,
 // not a place), its third (a corner's centre, a quadratic piece's control point), its phase (a
@@ -3171,36 +2795,21 @@ function emit(
   n: number,
   width: number,
   dashed: boolean,
-  storedStart: number,
-  storedEnd: number,
+  startHead: number,
+  endHead: number,
   routeKind: number,
   selected: boolean,
   cut: boolean,
   color: number,
-  relation = false,
-  endMin = 1,
-  bracket?: Bracket,
-  faded = false,
 ): number {
   if (n < 2) {
     return 0;
   }
 
-  // A Database page's relation: thin, grey in Ink (flag 32) or in its colour, its corners
-  // rounder, its heads crow's feet: the start's as stored, the end's minimum from its foreign
-  // key (docs/specs/database-relations-plus.md, items 8, 9 and 12)
-  const startHead = relation ? normalHead(storedStart) : storedStart;
-  const endHead = relation ? headOf(endOfHead(storedEnd).many, endMin) : storedEnd;
-
-  const scale = relation ? 1 : headScale(width);
-  lineWidth = relation ? RELATION_WIDTH : strokeWidth(width);
-  cornerRadius = relation ? RELATION_RADIUS : ARROW_RADIUS;
-  lineFlags =
-    (dashed ? 1 : 0) |
-    (selected ? 2 : 0) |
-    ((color & 7) << 2) |
-    (relation && color === 0 ? RELATION_FLAG : 0) |
-    (faded ? FADED_FLAG : 0);
+  const scale = headScale(width);
+  lineWidth = strokeWidth(width);
+  cornerRadius = ARROW_RADIUS;
+  lineFlags = (dashed ? 1 : 0) | (selected ? 2 : 0) | ((color & 7) << 2);
   cellX = Math.floor((route[base] ?? 0) / CHUNK_SIZE);
   cellY = Math.floor((route[base + 1] ?? 0) / CHUNK_SIZE);
   originX = cellX * CHUNK_SIZE;
@@ -3240,41 +2849,8 @@ function emit(
     head(endHead, scale, px(n - 1), py(n - 1), onCurve.x, onCurve.y);
   }
 
-  if (bracket) {
-    emitBracket(px(0), px(1), bracket.start);
-    emitBracket(px(n - 1), px(n - 2), bracket.end);
-  }
-
   return emitted;
 }
-
-// A composite end's bracket (docs/specs/database-relations-plus.md, item 2): a line along the
-// table's edge at x from its highest to its lowest row, and a dot on each row, just outside the
-// edge (the line leaving towards `toward`)
-function emitBracket(x: number, toward: number, rows: readonly number[]): void {
-  if (rows.length < 2) {
-    return;
-  }
-
-  let top = Infinity;
-  let bottom = -Infinity;
-
-  for (const y of rows) {
-    top = Math.min(top, y);
-    bottom = Math.max(bottom, y);
-  }
-
-  put(KIND_SEGMENT, x, top, x, bottom, 0, 0, 0, 0, 0);
-  // A dot's tip on the edge, its circle outside it: it points into the table
-  const inward = toward >= x ? -1 : 1;
-
-  for (const y of rows) {
-    head(HEAD_DOT, BRACKET_DOT_SCALE, x, y, inward, 0);
-  }
-}
-
-// A bracket's dots: the Dot head at this scale, 5 across
-const BRACKET_DOT_SCALE = 0.5;
 
 // A head's instance: its tip, the way it points (out of the line), its kind, its scale and its
 // reach (the quad the shader draws it in); none for HEAD_NONE

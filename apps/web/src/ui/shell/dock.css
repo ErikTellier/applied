@@ -1,0 +1,190 @@
+/* The dock and the tool's bar (docs/specs/whiteboard-shell.md, §3 and §4), as on the design canvas
+   ("Applied interface", page 2): detached white blocks at the board's bottom centre, the tool in
+   use filled with the accent, the Insert + dark, the page's tools' block tinted; the tool's bar
+   74px from the bottom, thinner. Both are placed in the board's own box (position: relative). */
+
+.shell-dock,
+.shell-tool-bar {
+  position: absolute;
+  left: 50%;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  transform: translateX(-50%);
+  font-family: var(--font-ui);
+}
+
+.shell-dock {
+  bottom: var(--float-bottom);
+  gap: 8px;
+}
+
+.shell-tool-bar {
+  bottom: 74px;
+  gap: 6px;
+}
+
+.shell-dock-block,
+.shell-tool-block {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+}
+
+.shell-dock-block {
+  padding: 5px;
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-bar);
+}
+
+.shell-dock-block.page-tools {
+  border-color: #c9d7f8;
+}
+
+.shell-tool-block {
+  padding: 4px;
+  border-radius: var(--radius-lg);
+  box-shadow: 0 2px 10px rgb(29 33 40 / 10%);
+}
+
+.shell-dock-button,
+.shell-tool-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  color: #3a404b;
+  background: transparent;
+  cursor: pointer;
+}
+
+.shell-dock-button {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-md);
+}
+
+.shell-dock-button:hover {
+  background: var(--color-segment);
+}
+
+.shell-dock-button[aria-pressed='true'] {
+  color: #fff;
+  background: var(--color-accent);
+}
+
+.shell-dock-button.insert {
+  color: #fff;
+  background: var(--color-text);
+}
+
+.shell-dock-button.insert[aria-expanded='true'] {
+  background: var(--color-accent);
+}
+
+.shell-tool-button {
+  width: 30px;
+  height: 28px;
+  border-radius: 7px;
+}
+
+.shell-tool-button.text {
+  min-width: 28px;
+  width: auto;
+  padding: 0 4px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.shell-tool-button:hover {
+  background: var(--color-segment);
+}
+
+.shell-tool-button[aria-pressed='true'] {
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.shell-dock-button:focus-visible,
+.shell-tool-button:focus-visible,
+.shell-dock-menu-item:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+/* A colour's dot (a band for a highlighter), with a hairline so a pale one shows; a ring when
+   it is the choice */
+.shell-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #c3c7cf;
+}
+
+.shell-swatch.wide {
+  width: 18px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.shell-tool-button[aria-pressed='true'] .shell-swatch {
+  box-shadow:
+    0 0 0 2px #fff,
+    0 0 0 3.5px var(--color-accent);
+}
+
+/* The Insert menu, above its + */
+.shell-dock-menu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  width: 230px;
+  padding: 6px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 8px 24px rgb(29 33 40 / 16%);
+}
+
+.shell-dock-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: #3a404b;
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.shell-dock-menu-item:hover:not([aria-disabled='true']) {
+  background: #eef3fe;
+}
+
+.shell-dock-menu-item[aria-disabled='true'] {
+  color: #a3a9b3;
+  cursor: default;
+}
+
+.shell-dock-menu-label {
+  flex: 1;
+  color: var(--color-text);
+}
+
+.shell-dock-menu-item[aria-disabled='true'] .shell-dock-menu-label {
+  color: inherit;
+}
+
+.shell-dock-menu-key {
+  font-size: 11px;
+  color: #8a909b;
+}

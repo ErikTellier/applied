@@ -307,30 +307,6 @@ pub fn in_inside(x: f64, y: f64) -> bool {
 /// The longest text of a brick, in characters (code points).
 pub const MAX_TEXT_LENGTH: usize = 500;
 
-/// The longest definition of a Database page's object (docs/specs/database-editor.md): a table's,
-/// an enum's or a relation's text is a JSON object starting `{"v":`, about 150 characters a
-/// column, so it may be longer than a written text.
-pub const MAX_DEFINITION_LENGTH: usize = 20_000;
-
-/// max_text_length
-///
-/// Args:    text: a brick's or a label's text
-/// Returns: the most characters it may have: MAX_DEFINITION_LENGTH for a definition (a text
-///          starting `{"v":`), MAX_TEXT_LENGTH otherwise
-pub fn max_text_length(text: &str) -> usize {
-    if text.starts_with("{\"v\":") {
-        MAX_DEFINITION_LENGTH
-    } else {
-        MAX_TEXT_LENGTH
-    }
-}
-
-/// A brick's or an arrow's role on a diagram page (docs/specs/diagram-pages.md): NO_ROLE for none,
-/// an annotation, as every brick of a whiteboard, or one of its page's type's roles, up to
-/// MAX_ROLE. The contracts check only the range: a role's meaning is its type's.
-pub const NO_ROLE: u8 = 0;
-pub const MAX_ROLE: u8 = u8::MAX;
-
 /// Bricks
 ///
 /// Usage:  the bricks of a board or a chunk, as columns of the same length, in drawing order:
@@ -378,9 +354,6 @@ pub struct Bricks {
     /// 1 for a brick whose text is read as rich text (rich_text.rs, docs/specs/rich-text.md), 0
     /// for a text drawn as typed.
     pub rich: Vec<u8>,
-    /// Its role on a diagram page (docs/specs/diagram-pages.md): a table, a column, a relation…,
-    /// whose meaning is its page's type's; 0 for none, as every brick of a whiteboard.
-    pub role: Vec<u8>,
 }
 
 impl Bricks {
@@ -415,7 +388,6 @@ impl Bricks {
             layout: Vec::with_capacity(count),
             look: Vec::with_capacity(count),
             rich: Vec::with_capacity(count),
-            role: Vec::with_capacity(count),
         }
     }
 
@@ -463,7 +435,6 @@ impl Bricks {
         self.layout.push(brick.layout);
         self.look.push(brick.look);
         self.rich.push(brick.rich);
-        self.role.push(brick.role);
     }
 
     /// subset_shapes
@@ -512,7 +483,6 @@ impl Bricks {
             picked.layout.push(self.layout[i]);
             picked.look.push(self.look[i]);
             picked.rich.push(self.rich[i]);
-            picked.role.push(self.role[i]);
         }
 
         picked
@@ -552,7 +522,6 @@ impl Bricks {
             picked.layout.push(self.layout[i]);
             picked.look.push(self.look[i]);
             picked.rich.push(self.rich[i]);
-            picked.role.push(self.role[i]);
         }
 
         picked
@@ -590,7 +559,6 @@ pub struct Brick {
     pub layout: u32,
     pub look: u16,
     pub rich: u8,
-    pub role: u8,
 }
 
 impl Default for Brick {
@@ -621,23 +589,12 @@ impl Default for Brick {
             layout: 0,
             look: 0,
             rich: 0,
-            role: 0,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-
-    #[test]
-    fn lets_a_database_definition_run_longer_than_a_written_text() {
-        assert_eq!(super::max_text_length("a note"), super::MAX_TEXT_LENGTH);
-        assert_eq!(
-            super::max_text_length("{\"v\":1,\"name\":\"orders\"}"),
-            super::MAX_DEFINITION_LENGTH
-        );
-    }
-
     use super::*;
 
     #[test]

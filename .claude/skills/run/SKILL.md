@@ -64,9 +64,9 @@ board, including anything the user drew, so ask first unless the user asked for 
 page afterwards.
 
 `pnpm seed --kind diagrams` replaces it instead with the diagram gallery
-(`crates/applied-server/src/diagrams.rs`): eight panels of real diagrams laid out by hand (a
-flowchart, an architecture, a state machine, an organisation chart, a mind map, a data model, a
-sprint board, a legend of every shape and link), titled "Diagram gallery". It is the board to look
+(`crates/applied-server/src/diagrams.rs`): panels of real diagrams laid out by hand (a
+flowchart, an architecture, a state machine, an organisation chart, a mind map, a sprint board, a
+legend of every shape and link), titled "Diagram gallery", whiteboards only. It is the board to look
 at a feature on; when a feature adds a shape or a look, the panels that want it take it. Same
 warning: it erases the dev board. Once the dev board is the gallery, `pnpm dev` keeps it current: each change
 to the Rust code rebuilds the server, and a change to the gallery's code seeds it again (edits

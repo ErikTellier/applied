@@ -10,7 +10,6 @@
 // listed from the chunks and the live bricks, for the page to find each compact frame's region.
 import {
   NO_IMAGE,
-  NO_ROLE,
   SHAPE_FRAME,
   SHAPE_ICON,
   SHAPE_IMAGE,
@@ -86,8 +85,6 @@ export interface BakedChunk {
   icons?: ChunkIcons | undefined;
   insides?: ChunkInsides | undefined;
   layouts?: ChunkLayouts | undefined;
-  /** Its bricks' roles, one byte each in its order; none for a chunk of no role. */
-  roles?: Uint8Array | undefined;
 }
 
 /**
@@ -270,7 +267,6 @@ export class LiveLayer {
         ...(look === 0 ? {} : { look }),
         // Absent for a plain text, as the server sends it (docs/specs/rich-text.md)
         ...(rich === 1 ? { rich: true } : {}),
-        role: chunk.roles?.[index] ?? NO_ROLE,
       };
     }
 
@@ -647,12 +643,8 @@ export class LiveLayer {
       fields.rich === true ? 1 : 0,
     );
     this.instances[at + ANGLE_FLOAT] = fields.angle;
-    // The look (docs/specs/shape-settings.md) and the role, a Database page's block drawn apart
-    // (docs/specs/database-tables.md)
-    new Uint16Array(this.instances.buffer, at * 4 + LOOK_OFFSET, 2).set([
-      fields.look ?? 0,
-      fields.role,
-    ]);
+    // The look (docs/specs/shape-settings.md), the short after it kept at 0
+    new Uint16Array(this.instances.buffer, at * 4 + LOOK_OFFSET, 2).set([fields.look ?? 0, 0]);
     this.instances[at + CHUNK_FLOATS] = brick.rank;
     this.dirty = true;
     this.edits += 1;

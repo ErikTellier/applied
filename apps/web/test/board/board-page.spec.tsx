@@ -3,10 +3,12 @@
 // engine-optimisation.md), the API and the engine faked: nothing over the board while its
 // description loads, the API failing and its retry, no board, a browser without WebGL 2, then
 // the board shown, its stats with ?stats, stopped when the page goes; the shell around it
-// (notebook.md): the title and the saving's state, the ribbon's tools and commands and the zoom
-// driving the engine, an empty board's hint; the inspector (inspector.md) shown from the engine's
-// store as the ribbon's selection tab.
+// (whiteboard-shell.md): the project's name and the saving's state in the page tree, the tree's
+// folders and pages, the top bar and its keys, the dock's tools, Ctrl+K's palette, the tool's bar,
+// the zoom menu, all driving the engine; an empty board's hint; the inspector panel, the page's or
+// the selection's, shown from the engine's stores.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { STROKE_PEN } from '@applied/contracts/stroke';
 import type { BoardDescription } from '../../src/api/client.js';
 import type { Notebook } from '../../src/api/notebook.js';
 import { BoardEditor } from '../../src/board/board-editor.js';
@@ -16,7 +18,9 @@ import { InspectorStore } from '../../src/board/inspector-state.js';
 import { LiveLayer } from '../../src/board/live-layer.js';
 import { Pencil } from '../../src/board/pencil.js';
 import { Selection } from '../../src/board/selection.js';
+import { SelectionBoxStore } from '../../src/board/selection-box.js';
 import { ShellStore } from '../../src/board/shell-store.js';
+import { ToolSettingsStore } from '../../src/board/tool-settings.js';
 import { BoardPage, type BoardPageDependencies } from '../../src/board/board-page.js';
 
 // A board of 3 squares in one chunk
@@ -55,7 +59,6 @@ function page(id: number, section: number, parent: number, title: string, ord: n
     ord,
     title,
     created: '2026-12-11T09:30:00.000Z',
-    kind: 'whiteboard' as const,
     region: id === 1 ? 0 : id,
     view: null,
   };
@@ -66,7 +69,6 @@ function fakeEngine(): BoardEngine {
   const editor = new BoardEditor(layer, () => new Promise(() => undefined));
 
   return {
-    pageThumb: vi.fn(() => undefined),
     view: { centerX: 10, centerY: 20, scale: 0.5 },
     stats: {
       mode: 'squares',
@@ -97,6 +99,8 @@ function fakeEngine(): BoardEngine {
     editor,
     selection: new Selection(layer, editor),
     pencil: new Pencil(),
+    toolSettings: new ToolSettingsStore(),
+    setToolSetting: vi.fn(),
     shell: new ShellStore({
       tool: 'select',
       zoom: 50,
@@ -128,33 +132,18 @@ function fakeEngine(): BoardEngine {
     rename: vi.fn(() => Promise.resolve()),
     edit: vi.fn(),
     duplicate: vi.fn(),
-    groupTables: vi.fn(),
-    showProblem: vi.fn(),
-    setProblems: vi.fn(),
-    arrangeTables: vi.fn(),
-    databaseEditing: vi.fn(() => undefined),
-    databaseGroups: vi.fn(() => undefined),
-    databaseFocus: vi.fn(() => undefined),
     showBlock: vi.fn(),
-    detailOf: vi.fn(() => undefined),
-    setDetail: vi.fn(),
-    model: {
-      openPicker: vi.fn(),
-      place: vi.fn(),
-      related: vi.fn(() => []),
-      addRelated: vi.fn(),
-      pagesOf: vi.fn(() => []),
-      showOn: vi.fn(),
-      showProblem: vi.fn(),
-      deleteFromModel: vi.fn(),
-      answer: vi.fn(),
-    },
-    database: vi.fn(),
     stack: vi.fn(),
     stackable: vi.fn(() => ({ front: false, forward: false, backward: false, back: false })),
     group: vi.fn(),
     ungroup: vi.fn(),
     toggleLock: vi.fn(),
+    selectionBox: new SelectionBoxStore(),
+    align: vi.fn(),
+    distribute: vi.fn(),
+    selectAll: vi.fn(),
+    openContextMenu: vi.fn(),
+    closeContextMenu: vi.fn(),
     removeSelected: vi.fn(),
     undo: vi.fn(),
     redo: vi.fn(),
@@ -171,7 +160,6 @@ function fakeEngine(): BoardEngine {
     notebook: {
       openPage: vi.fn(),
       addCard: vi.fn(),
-      addView: vi.fn(),
       find: vi.fn(),
       back: vi.fn(),
       forward: vi.fn(),
@@ -212,8 +200,13 @@ vi.stubGlobal(
   },
 );
 
+// jsdom scrolls nothing: the palette keeps its current entry in sight
+Element.prototype.scrollIntoView = () => undefined;
+
 afterEach(() => {
   cleanup();
+  // The inspector's being shown is remembered: each test starts with it shown
+  window.localStorage.clear();
 });
 
 describe('BoardPage (criterion 9)', () => {
@@ -311,7 +304,7 @@ describe('BoardPage (criterion 9)', () => {
   });
 });
 
-describe('BoardPage, the shell (notebook.md, step 1)', () => {
+describe('BoardPage, the shell (whiteboard-shell.md)', () => {
   // The page shown on a fake engine, once ready. Its stores' changes are awaited (findBy): under
   // load, a change may come before React has subscribed to the store
   async function shown(engine = fakeEngine()) {
@@ -322,28 +315,34 @@ describe('BoardPage, the shell (notebook.md, step 1)', () => {
     return engine;
   }
 
-  it('shows the project in the title bar, the page in its header, and the saving’s state', async () => {
+  const tree = () => within(screen.getByRole('navigation', { name: 'Notebook' }));
+  const topBar = () => within(screen.getByRole('banner'));
+
+  it("shows the project in the tree's header, the page in its header and the path, and the saving's state", async () => {
     const engine = await shown();
 
-    expect(screen.getByRole('button', { name: 'Architecture du paiement' })).toBeDefined();
+    expect(tree().getByRole('button', { name: 'Project Architecture du paiement' })).toBeDefined();
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Geometry');
     expect(screen.getByText('11 December 2026')).toBeDefined();
+    expect(screen.getByRole('navigation', { name: 'Path' }).textContent).toBe('Notes/Geometry');
     expect(document.title).toBe('Geometry – Architecture du paiement');
-    expect(screen.getByText('Saved')).toBeDefined();
+    expect(tree().getByText('Saved')).toBeDefined();
 
     act(() => {
       engine.shell.set({ save: 'offline', title: 'Flux', page: 2 });
     });
 
-    expect(await screen.findByText('Offline')).toBeDefined();
+    expect(await tree().findByText('Offline')).toBeDefined();
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Welds');
+    expect(tree().getByRole('button', { name: 'Project Flux' })).toBeDefined();
     expect(document.title).toBe('Welds – Flux');
   });
 
-  it('renames the project from the title bar and the page from its header', async () => {
+  it('renames the project from its menu and the page from its header', async () => {
     const engine = await shown();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Architecture du paiement' }));
+    fireEvent.click(tree().getByRole('button', { name: 'Project Architecture du paiement' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename project' }));
     const project = screen.getByRole('textbox', { name: 'Project name' });
     fireEvent.change(project, { target: { value: 'Flux' } });
     fireEvent.keyDown(project, { key: 'Enter' });
@@ -354,81 +353,87 @@ describe('BoardPage, the shell (notebook.md, step 1)', () => {
     fireEvent.change(title, { target: { value: 'Shapes' } });
     fireEvent.keyDown(title, { key: 'Enter' });
     expect(engine.notebook.renamePage).toHaveBeenCalledWith(1, 'Shapes');
+    expect(engine.focus).toHaveBeenCalled();
   });
 
-  it('lists the sections and the pages of the one shown, indented, and opens them', async () => {
+  it('lists the folders and their pages in one tree, indented, and opens them', async () => {
     const engine = await shown();
-
-    const sections = screen.getByRole('list', { name: 'Sections' });
     const pages = screen.getByRole('list', { name: 'Pages' });
-    expect(sections.textContent).toContain('Notes');
-    expect(sections.textContent).toContain('Plans');
-    expect(pages.querySelectorAll('li[aria-level]').length).toBe(2);
+    const levels = [...pages.querySelectorAll('li[aria-level]')].map(
+      (row) => `${row.getAttribute('aria-level') ?? ''} ${row.textContent}`,
+    );
+
+    // The sections are the folders, each with its pages under it, the subpage a level deeper
+    expect(levels).toEqual(['1 Notes', '2 Geometry', '3 Welds', '1 Plans', '2 Floor']);
     expect(pages.querySelector('[aria-current="page"]')?.textContent).toContain('Geometry');
-    expect(pages.querySelector('[aria-level="2"]')?.textContent).toContain('Welds');
 
     fireEvent.click(within(pages).getByRole('button', { name: 'Welds' }));
     expect(engine.notebook.openPage).toHaveBeenCalledWith(2);
-
-    // A section opened: its first page
-    fireEvent.click(screen.getByRole('button', { name: 'Plans' }));
+    fireEvent.click(within(pages).getByRole('button', { name: 'Floor' }));
     expect(engine.notebook.openPage).toHaveBeenCalledWith(3);
 
-    fireEvent.click(screen.getByRole('button', { name: '+ Add page' }));
-    expect(engine.notebook.addPage).toHaveBeenCalledWith(1);
-    fireEvent.click(screen.getByRole('button', { name: '+ Add section' }));
+    // A folder's name folds it, its pages out of the tree
+    fireEvent.click(within(pages).getByRole('button', { name: 'Plans' }));
+    expect(within(pages).queryByRole('button', { name: 'Floor' })).toBeNull();
+
+    fireEvent.click(within(pages).getByRole('button', { name: 'New whiteboard in Notes' }));
+    expect(engine.notebook.addPage).toHaveBeenCalledWith(1, undefined);
+    fireEvent.click(tree().getByRole('button', { name: 'New page' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Folder' }));
     expect(engine.notebook.addSection).toHaveBeenCalled();
   });
 
-  it('renames, recolours and deletes from the lists, a section after a confirmation', async () => {
+  it('renames, recolours and deletes from the tree, a folder after a confirmation', async () => {
     const engine = await shown();
+    const pages = () => within(screen.getByRole('list', { name: 'Pages' }));
 
-    fireEvent.doubleClick(screen.getByRole('button', { name: 'Welds' }));
+    fireEvent.doubleClick(pages().getByRole('button', { name: 'Welds' }));
     const field = screen.getByRole('textbox', { name: 'Page title' });
     fireEvent.change(field, { target: { value: 'Seams' } });
     fireEvent.keyDown(field, { key: 'Enter' });
     expect(engine.notebook.renamePage).toHaveBeenCalledWith(2, 'Seams');
 
-    fireEvent.click(screen.getByRole('button', { name: 'More for section Plans' }));
+    fireEvent.click(pages().getByRole('button', { name: 'More for folder Plans' }));
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Colour Red' }));
     expect(engine.notebook.recolourSection).toHaveBeenCalledWith(2, 6);
 
-    fireEvent.click(screen.getByRole('button', { name: 'More for section Plans' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete section…' }));
+    fireEvent.click(pages().getByRole('button', { name: 'More for folder Plans' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete folder…' }));
     expect(engine.notebook.deleteSection).not.toHaveBeenCalled();
     expect(screen.getByText(/Delete “Plans” and its 1 pages/)).toBeDefined();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
     expect(engine.notebook.deleteSection).toHaveBeenCalledWith(2);
 
-    const pages = within(screen.getByRole('list', { name: 'Pages' }));
-    fireEvent.contextMenu(pages.getByRole('button', { name: 'Geometry' }));
+    fireEvent.contextMenu(pages().getByRole('button', { name: 'Geometry' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'New subpage' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Whiteboard' }));
-    expect(engine.notebook.addPage).toHaveBeenCalledWith(1, 1, 'whiteboard');
+    expect(engine.notebook.addPage).toHaveBeenCalledWith(1, 1);
 
-    fireEvent.contextMenu(screen.getByRole('button', { name: 'Welds' }));
+    fireEvent.contextMenu(pages().getByRole('button', { name: 'Floor' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete page' }));
-    expect(engine.notebook.deletePage).toHaveBeenCalledWith(2);
+    expect(engine.notebook.deletePage).toHaveBeenCalledWith(3);
   });
 
-  it('has the lists, Back and Forward in the fixed bar; Alt+Left, Alt+Right, Ctrl+Alt+N and Ctrl+Shift+H', async () => {
+  it('has the tree, Back, Forward, Undo and Redo in the top bar; Alt+Left, Alt+Right, Ctrl+Alt+N and Ctrl+Shift+\\', async () => {
     const engine = await shown();
-    const fixed = within(screen.getByRole('toolbar', { name: 'Always there' }));
-    const back = fixed.getByRole('button', { name: 'Back (Alt+Left)' });
-    const forward = fixed.getByRole('button', { name: 'Forward (Alt+Right)' });
+    const back = topBar().getByRole('button', { name: 'Back (Alt+Left)' });
+    const forward = topBar().getByRole('button', { name: 'Forward (Alt+Right)' });
 
-    expect(back.getAttribute('aria-disabled')).toBe('true');
-    expect(forward.getAttribute('aria-disabled')).toBe('true');
+    expect(back.hasAttribute('disabled')).toBe(true);
+    expect(forward.hasAttribute('disabled')).toBe(true);
     act(() => {
       engine.shell.set({ canBack: true, canForward: true });
     });
     await waitFor(() => {
-      expect(back.getAttribute('aria-disabled')).toBeNull();
+      expect(back.hasAttribute('disabled')).toBe(false);
     });
     fireEvent.click(back);
     expect(engine.notebook.back).toHaveBeenCalledOnce();
     fireEvent.click(forward);
     expect(engine.notebook.forward).toHaveBeenCalledOnce();
+    fireEvent.click(topBar().getByRole('button', { name: 'Undo (Ctrl+Z)' }));
+    expect(engine.undo).toHaveBeenCalledOnce();
+    fireEvent.click(topBar().getByRole('button', { name: 'Redo (Ctrl+Y)' }));
+    expect(engine.redo).toHaveBeenCalledOnce();
 
     fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
     expect(engine.notebook.back).toHaveBeenCalledTimes(2);
@@ -437,96 +442,78 @@ describe('BoardPage, the shell (notebook.md, step 1)', () => {
     fireEvent.keyDown(window, { key: 'n', code: 'KeyN', ctrlKey: true, altKey: true });
     expect(engine.notebook.addPage).toHaveBeenCalledWith(1, 1);
 
-    fireEvent.keyDown(window, { key: 'H', code: 'KeyH', ctrlKey: true, shiftKey: true });
+    const treeButton = topBar().getByRole('button', { name: 'Hide the tree (Ctrl+Shift+\\)' });
+    expect(treeButton.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.keyDown(window, { key: '|', code: 'Backslash', ctrlKey: true, shiftKey: true });
     expect(screen.queryByRole('navigation', { name: 'Notebook' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Show the lists (Ctrl+Shift+H)' }));
+    expect(treeButton.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(treeButton);
     expect(screen.getByRole('navigation', { name: 'Notebook' })).toBeDefined();
-    fireEvent.click(screen.getByRole('button', { name: 'Hide the lists (Ctrl+Shift+H)' }));
+    fireEvent.click(treeButton);
     expect(screen.queryByRole('navigation', { name: 'Notebook' })).toBeNull();
   });
 
-  it('chooses a tool through the engine, giving the keyboard back to the board', async () => {
+  it('chooses a tool from the dock through the engine, giving the keyboard back to the board', async () => {
     const engine = await shown();
 
     expect(screen.getByRole('button', { name: 'Select (V)' }).getAttribute('aria-pressed')).toBe(
       'true',
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Rectangle (R)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Shapes (R, O, D)' }));
 
     expect(engine.setTool).toHaveBeenCalledWith('rectangle');
-    expect(engine.focus).toHaveBeenCalled();
-  });
+    expect(engine.focus).toHaveBeenCalledOnce();
 
-  it("runs the ribbon's commands, each tab its own, Ctrl+F1 hiding the line", async () => {
-    const engine = await shown();
-
-    expect(screen.getByRole('tab', { name: 'Home' }).getAttribute('aria-selected')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: 'Undo (Ctrl+Z)' }));
-    expect(engine.undo).toHaveBeenCalledOnce();
-
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
-      'File',
-      'Home',
-      'View',
-    ]);
-    fireEvent.click(screen.getByRole('tab', { name: 'View' }));
-    // The fixed bar stays on every tab, its tool button showing the tool (ribbon-unified.md)
-    expect(screen.getByRole('button', { name: 'Undo (Ctrl+Z)' })).toBeDefined();
-    fireEvent.click(screen.getByRole('button', { name: 'Tool in use: Select' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Rectangle' }));
-    expect(engine.setTool).toHaveBeenCalledWith('rectangle');
-    const selection = screen.getByRole('button', { name: 'Zoom to selection (Shift+2)' });
-    expect(selection.getAttribute('aria-disabled')).toBe('true');
-    fireEvent.click(selection);
-    expect(engine.zoomToSelection).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Zoom to fit (Shift+1)' }));
-    expect(engine.fitAll).toHaveBeenCalledOnce();
-
-    fireEvent.keyDown(window, { key: 'F1', ctrlKey: true });
-    expect(screen.queryByRole('tabpanel')).toBeNull();
-    expect(screen.getByRole('tab', { name: 'View' })).toBeDefined();
-    fireEvent.click(screen.getByRole('button', { name: 'Show the ribbon (Ctrl+F1)' }));
-    expect(screen.getByRole('tabpanel', { name: 'View' })).toBeDefined();
-  });
-
-  it("applies Home's colour and text styles to the selection, disabled without one", async () => {
-    const engine = await shown();
-    const colour = screen.getByRole('button', { name: 'Text colour' });
-
-    expect(colour.getAttribute('aria-disabled')).toBe('true');
-    fireEvent.click(colour);
-    expect(screen.queryByRole('button', { name: 'Colour Blue' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Note (N)' }));
+    expect(engine.setTool).toHaveBeenCalledWith('note');
+    expect(engine.focus).toHaveBeenCalledTimes(2);
 
     act(() => {
-      engine.shell.set({ hasSelection: true });
+      engine.shell.set({ tool: 'note' });
     });
-    // The same "A" drop-down as the selection's tab (selection-tab.md, revision 3, item 4)
-    fireEvent.click(screen.getByRole('button', { name: /^Text colour/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Colour Blue' }));
-    expect(screen.queryByRole('button', { name: 'Colour Blue' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Bold' }));
-    expect(vi.mocked(engine.edit).mock.calls).toEqual([
-      ['color', 2],
-      ['lineBold', true],
-    ]);
+    expect(
+      (await screen.findByRole('button', { name: 'Note (N)', pressed: true })).getAttribute(
+        'aria-pressed',
+      ),
+    ).toBe('true');
   });
 
-  it("shows the pens at Home's end while the Pencil is on, in place of the text", async () => {
+  it('opens the palette on Ctrl+K, Ctrl+F and the search, and runs a command through the engine', async () => {
+    const engine = await shown();
+
+    expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
+    fireEvent.keyDown(window, { key: 'k', code: 'KeyK', ctrlKey: true });
+    const field = await screen.findByRole('combobox', { name: 'Search pages, texts and commands' });
+    fireEvent.change(field, { target: { value: 'zoom to fit' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+
+    expect(engine.fitAll).toHaveBeenCalledOnce();
+    expect(engine.focus).toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
+
+    fireEvent.keyDown(window, { key: 'f', code: 'KeyF', ctrlKey: true });
+    expect(await screen.findByRole('dialog', { name: 'Command palette' })).toBeDefined();
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
+
+    fireEvent.click(tree().getByRole('button', { name: 'Search' }));
+    expect(await screen.findByRole('dialog', { name: 'Command palette' })).toBeDefined();
+  });
+
+  it("shows the Pencil's pens in the tool's bar while it is on, a pen kept through the engine", async () => {
     const engine = await shown();
 
     expect(screen.queryByRole('button', { name: 'Red pen' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Title' })).toBeDefined();
     act(() => {
       engine.shell.set({ tool: 'pencil' });
     });
-    expect(await screen.findByRole('button', { name: 'Red pen' })).toBeDefined();
-    expect(screen.queryByRole('button', { name: 'Title' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Red pen' }));
-    expect(vi.mocked(engine.edit).mock.calls).toEqual([
-      ['strokeKind', 0],
-      ['color', 6],
+    fireEvent.click(await screen.findByRole('button', { name: 'Red pen' }));
+
+    expect(vi.mocked(engine.setToolSetting).mock.calls).toEqual([
+      ['draw', 'kind', STROKE_PEN],
+      ['draw', 'color', 6],
     ]);
-    expect(screen.getByRole('tab', { name: 'Home' }).getAttribute('aria-selected')).toBe('true');
+    expect(engine.focus).toHaveBeenCalledOnce();
   });
 
   it('zooms through the menu, the percent shown following (zoom-menu.md)', async () => {
@@ -595,15 +582,19 @@ describe('BoardPage, the shell (notebook.md, step 1)', () => {
     expect(engine.zoomToSelection).toHaveBeenCalled();
   });
 
-  it('hides the title, the tools and the inspector while the interface is hidden', async () => {
+  it('hides the tree, the top bar, the dock and the inspector while the interface is hidden', async () => {
     const engine = await shown();
 
-    expect(screen.getByRole('button', { name: 'Rectangle (R)' })).toBeDefined();
+    expect(screen.getByRole('navigation', { name: 'Notebook' })).toBeDefined();
+    expect(await screen.findByRole('complementary', { name: 'Inspector' })).toBeDefined();
     act(() => {
       engine.shell.set({ uiHidden: true });
     });
 
-    expect(screen.queryByRole('button', { name: 'Rectangle (R)' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Select (V)' })).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Notebook' })).toBeNull();
+    expect(screen.queryByRole('banner')).toBeNull();
+    expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
     expect(screen.queryByText('Architecture du paiement')).toBeNull();
     expect(screen.getByRole('button', { name: 'Zoom 50%, menu' })).toBeDefined();
   });
@@ -611,12 +602,18 @@ describe('BoardPage, the shell (notebook.md, step 1)', () => {
   it('shows the hint of an empty board until a brick exists', async () => {
     const engine = await shown();
 
-    expect(screen.queryByText(/The page is empty/)).toBeNull();
+    expect(screen.queryByText(/An empty whiteboard/)).toBeNull();
     act(() => {
       engine.shell.set({ empty: true });
     });
 
-    expect(await screen.findByText(/Choose Rectangle \(R\)/)).toBeDefined();
+    expect(await screen.findByText(/^An empty whiteboard\. Draw with /)).toBeDefined();
+    act(() => {
+      engine.shell.set({ empty: false });
+    });
+    await waitFor(() => {
+      expect(screen.queryByText(/An empty whiteboard/)).toBeNull();
+    });
   });
 
   it('says when part of the board cannot be read, offering a reload', async () => {
@@ -633,13 +630,17 @@ describe('BoardPage, the shell (notebook.md, step 1)', () => {
     expect(screen.getByRole('button', { name: 'Reload' })).toBeDefined();
   });
 
-  it('shows the inspector while the engine has one, its presses through the engine', async () => {
+  it('shows the inspector, Ctrl+I toggling it: the page, else the selection, its presses through the engine', async () => {
     const engine = await shown();
+    const aside = async () =>
+      within(await screen.findByRole('complementary', { name: 'Inspector' }));
 
-    expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
+    // Nothing selected: the page shown
+    expect((await aside()).getByRole('heading', { level: 2 }).textContent).toBe('Geometry');
+    expect((await aside()).getByText('Select something to see its properties here.')).toBeDefined();
+
     act(() => {
       engine.inspector.set({
-        role: 0,
         count: 2,
         name: undefined,
         fill: 0,
@@ -666,32 +667,47 @@ describe('BoardPage, the shell (notebook.md, step 1)', () => {
         rectangles: true,
         opacity: 0,
       });
-    });
-
-    act(() => {
       engine.shell.set({ hasSelection: true });
     });
-    expect(await screen.findByRole('complementary', { name: 'Inspector' })).toBeDefined();
-    // The selection's tab shown, in place of Home
-    expect(screen.getByRole('tab', { name: 'Shape' }).getAttribute('aria-selected')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: 'Fill yellow' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Duplicate (Ctrl+D)' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Delete (Del)' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('complementary', { name: 'Inspector' }).textContent).toContain(
+        '2 objects',
+      );
+    });
+    const panel = await aside();
+    fireEvent.click(
+      within(panel.getByRole('group', { name: 'Fill' })).getByRole('button', {
+        name: 'Fill yellow',
+      }),
+    );
+    fireEvent.click(
+      within(panel.getByRole('group', { name: 'Arrange' })).getByRole('button', {
+        name: 'Delete (Del)',
+      }),
+    );
 
     expect(engine.edit).toHaveBeenCalledWith('fill', 4);
-    expect(engine.duplicate).toHaveBeenCalledOnce();
     expect(engine.removeSelected).toHaveBeenCalledOnce();
-    expect(engine.focus).toHaveBeenCalledTimes(3);
+    expect(engine.focus).toHaveBeenCalledTimes(2);
+
+    // Ctrl+I hides it, and shows it again, remembered
+    fireEvent.keyDown(window, { key: 'i', code: 'KeyI', ctrlKey: true });
+    expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
+    expect(window.localStorage.getItem('applied.inspector')).toBe('hidden');
+    fireEvent.click(screen.getByRole('button', { name: 'Inspector (Ctrl+I)' }));
+    expect(await screen.findByRole('complementary', { name: 'Inspector' })).toBeDefined();
 
     act(() => {
       engine.inspector.set(undefined);
     });
 
     await waitFor(() => {
-      expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
+      expect(
+        within(screen.getByRole('complementary', { name: 'Inspector' })).getByRole('heading', {
+          level: 2,
+        }).textContent,
+      ).toBe('Geometry');
     });
-    // No selection, no selection tab: Home again
-    expect(screen.queryByRole('tab', { name: 'Shape' })).toBeNull();
-    expect(screen.getByRole('tab', { name: 'Home' }).getAttribute('aria-selected')).toBe('true');
   });
 });

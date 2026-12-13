@@ -14,7 +14,6 @@ import {
   NO_IMAGE,
   SHAPE_IMAGE,
   SHAPE_RECTANGLE,
-  NO_ROLE,
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import type { Point } from './camera.js';
@@ -171,7 +170,6 @@ export function imageBrick(
 ): BrickFields {
   return {
     locked: false,
-    role: NO_ROLE,
     image: hash,
     x: at.x,
     y: at.y,

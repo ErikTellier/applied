@@ -290,13 +290,7 @@ void main() {
   // A free text (docs/specs/free-text.md, its lettering's bit 5) has no body, and a stroke
   // (docs/specs/pencil.md, bit 7) is drawn apart (board-strokes.ts): its quad is put out of the
   // clip space, so no fragment is drawn and no branch is added per pixel
-  // A Database page's block (docs/specs/database-tables.md: a table, its header, a column, a
-  // group, an enum and its values, a view, roles 1–3 and 5–8; a sequence and a routine, 10 and
-  // 11, docs/specs/database-routines.md; the look's second short) is drawn by its role apart
-  // (board-blocks.ts), so the same: no fragment
-  int role = int(aLook.y * 65535.0 + 0.5);
-
-  if ((lettering & 160) != 0 || ((role >= 1 && role <= 8) && role != 4) || role == 10 || role == 11) {
+  if ((lettering & 160) != 0) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   }
 

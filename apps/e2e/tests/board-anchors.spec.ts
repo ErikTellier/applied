@@ -7,6 +7,7 @@
 // Each test makes its own bricks and arrows, and deletes them at its end.
 import { expect, test, type Page } from '@playwright/test';
 import { centreOn, query, savedChanges } from '../support/board-view.js';
+import { dockTool } from '../support/commands.js';
 import {
   brick,
   create,
@@ -139,7 +140,7 @@ test('ends an arrow on another arrow, which it follows, and frees it once that o
     const lifeId = life?.id ?? 0;
 
     // A: from the brick's right side to a point 6 px beside the line
-    await page.getByRole('button', { name: 'Elbow arrow (A)' }).click();
+    await dockTool(page, 'Arrow (A)').click();
     const from = at(156, 40);
     const to = at(406, 40);
     await page.mouse.move(from.x, from.y);
@@ -197,8 +198,9 @@ test('hangs a line drawn from a brick onto the board from it, and moves it with 
   const at = (x: number, y: number) => onScreen(screen, corner.x + x, corner.y + y);
 
   try {
-    // L: from the brick's bottom side to the empty board below it
-    await page.getByRole('button', { name: 'Line (L)' }).click();
+    // L (its button gone from the shell, its key kept): from the brick's bottom side to the empty
+    // board below it
+    await page.keyboard.press('l');
     const from = at(80, 76);
     const to = at(80, 240);
     await page.mouse.move(from.x, from.y);
@@ -215,7 +217,7 @@ test('hangs a line drawn from a brick onto the board from it, and moves it with 
 
     // The brick dragged 100 right and 50 down with the Select tool: the line's end follows
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Select (V)' }).click();
+    await dockTool(page, 'Select (V)').click();
     const grab = at(40, 40);
     const drop = at(140, 90);
     await page.mouse.move(grab.x, grab.y);
