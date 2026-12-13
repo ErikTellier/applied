@@ -1132,6 +1132,9 @@ function Shell({
             }}
             focusColumn={columnFocus}
             focus={panelFocus}
+            onFolded={() => {
+              engine.focus();
+            }}
           />
         )}
       </div>

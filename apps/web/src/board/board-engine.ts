@@ -805,10 +805,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       const bounds = diagramArea();
       return bounds ? renderer.bricksIn(bounds).map((hit) => hit.key) : [];
     },
-    bricksNear: (x, y) =>
-      renderer
-        .bricksIn({ minX: x - 1, minY: y - 1, maxX: x + 1, maxY: y + 1 })
-        .map((hit) => hit.key),
+    bricksNear: (x, y) => renderer.bricksAt(x, y),
     anchoredTo: (key) => editor.arrows.anchoredTo(key),
     renamed: (key) => editor.renamed(key),
     apply: (changes) => {

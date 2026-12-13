@@ -1058,6 +1058,17 @@ export class BoardRenderer {
   }
 
   /**
+   * bricksAt
+   *
+   * Args:    x, y: a board point
+   * Returns: the keys of the bricks whose rectangles hold it, in no given order (a Database
+   *          page's interaction finds the table under the pointer among them)
+   */
+  bricksAt(x: number, y: number): string[] {
+    return bricksMeeting(this.live, { minX: x, minY: y, maxX: x, maxY: y }).map((met) => met.key);
+  }
+
+  /**
    * loadedWithin
    *
    * Args:    rect: a rectangle of the plane

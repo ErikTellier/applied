@@ -59,7 +59,8 @@ function tabTitle(selection: DatabaseSelection): string {
  * Args:    editing: the engine's Database editing (undefined until the engine offers it: the
  *          panel then says what to select); actions: the engine's other commands; problems: the
  *          page's; onPickProblem: a problem clicked; tab, onTab: the tab shown; onClose: × pressed;
- *          focusColumn: a column to open, its name selected; focus: a field asked by the ribbon
+ *          focusColumn: a column to open, its name selected; focus: a field asked by the ribbon;
+ *          onFolded: a column folded, the focus to give back to the board
  * Returns: the panel
  */
 export function DatabasePanel({
@@ -72,6 +73,7 @@ export function DatabasePanel({
   onClose,
   focusColumn,
   focus,
+  onFolded,
 }: {
   editing: DatabaseEditing | undefined;
   actions: DatabaseActions;
@@ -82,6 +84,7 @@ export function DatabasePanel({
   onClose: () => void;
   focusColumn?: ColumnFocus | undefined;
   focus?: PanelFocus | undefined;
+  onFolded?: () => void;
 }): ReactElement {
   useEditingVersion(editing);
   const selection: DatabaseSelection = editing?.selection() ?? { kind: 'none' };
@@ -141,6 +144,11 @@ export function DatabasePanel({
             open={open?.table === key ? open.id : undefined}
             onOpen={(column, selectName) => {
               setOpen(column === undefined ? undefined : { table: key, id: column });
+
+              // A column folded (Escape, Enter in its last field): the keys back to the board
+              if (column === undefined) {
+                onFolded?.();
+              }
 
               if (column !== undefined && selectName === true) {
                 setNameAsk({ id: column, n: (nameAsk?.n ?? 0) + 1 });

@@ -111,6 +111,19 @@ async function placeTable(page: Page, at: { x: number; y: number }, name: string
   await page.keyboard.type(name);
   await page.keyboard.press('Enter');
   await expect(nameField(page)).toBeHidden();
+  await foldColumn(page);
+}
+
+// The column a new table's Enter added, open in the side panel with its name selected
+// (docs/specs/database-editor.md, item 13): Escape folds it, the focus back on the board
+async function foldColumn(page: Page): Promise<void> {
+  const name = page
+    .getByRole('complementary', { name: 'Database panel' })
+    .getByRole('textbox', { name: 'Name' })
+    .last();
+  await expect(name).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(name).not.toBeFocused();
 }
 
 // A drag with the mouse, in steps
@@ -185,10 +198,13 @@ test('makes a table with the keyboard: one brick, its name, its columns', async 
     .toEqual(['id', 'column_1']);
   expect((await table())?.name).toBe('customers');
 
-  // N and U on the column selected; Enter adds the next after it
+  // The column open in the side panel, its name selected; Escape folds it, the column still
+  // selected. N and U on it; Enter adds the next after it
+  await foldColumn(page);
   await page.keyboard.press('n');
   await page.keyboard.press('u');
   await page.keyboard.press('Enter');
+  await foldColumn(page);
   await expect
     .poll(async () =>
       (await table())?.columns.map((column) => [column.name, column.notNull, column.unique]),
