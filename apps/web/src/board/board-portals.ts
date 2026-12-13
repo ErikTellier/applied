@@ -7,9 +7,8 @@
 // portal, its own thumbnail is drawn where its contents lie while their chunks are still on their
 // way, so the swap from the level above never shows an empty board. A thumbnail grown on the
 // screen past its pixels is drawn sharp, painted again by the server on demand
-// (docs/specs/portal-zoom.md), a few held at once. A note's card has no picture: it shows the
-// note's first lines (docs/specs/notes.md, item 4), laid out once at a fixed width and scaled.
-import { CanvasTextMetrics, Container, Sprite, Text, TextStyle, type Texture } from 'pixi.js';
+// (docs/specs/portal-zoom.md), a few held at once.
+import { Container, Sprite, Text, type Texture } from 'pixi.js';
 import { sharpUrl, thumbUrl } from '../api/client.js';
 import { textureOf } from './board-images.js';
 import type { View, Viewport } from './camera.js';
@@ -40,46 +39,6 @@ const MAX_LOADING = 4;
 // The badge's and the hint's look
 const BADGE_FONT = { fontFamily: 'Inter, system-ui, sans-serif', fontSize: 12, fill: 0x5c6370 };
 
-// A note's first lines on its card: laid out at this width and scaled to the card's, so zooming
-// never lays them out again; at most this many characters, so they keep within the card
-const EXCERPT_FONT = new TextStyle({
-  fontFamily: 'Inter, system-ui, sans-serif',
-  fontSize: 12,
-  lineHeight: 17,
-  fill: 0x3d434d,
-  wordWrap: true,
-  wordWrapWidth: 260,
-});
-const EXCERPT_WIDTH = 260;
-const EXCERPT_CHARACTERS = 200;
-// Its lines' height at most, laid out: past it the hint shows in its place
-const EXCERPT_HEIGHT = 7 * 17;
-
-/**
- * plainExcerpt
- *
- * Args:    markdown: a note's first characters
- * Returns: them as plain text for its card: the Markdown's marks (headings, lists, quotes,
- *          callouts' types, emphasis, code, links' addresses) taken away, blank lines, tables'
- *          rows and blocks' fences dropped, cut to EXCERPT_CHARACTERS
- */
-export function plainExcerpt(markdown: string): string {
-  const lines = markdown
-    .split('\n')
-    .map((line) =>
-      line
-        .replace(/^\s*(#{1,6}\s+|>\s?|[-*+]\s+\[[ xX]\]\s+|[-*+]\s+|\d+\.\s+)/, '')
-        .replace(/^\[!\w+\][+-]?\s*/, '')
-        .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-        .replace(/(\*\*|__|==|~~|\*|_|`)/g, '')
-        .trim(),
-    )
-    .filter((line) => line !== '' && !/^(-{3,}|```.*|\$\$|\|.*)$/.test(line));
-  const text = lines.join('\n');
-
-  return text.length > EXCERPT_CHARACTERS ? `${text.slice(0, EXCERPT_CHARACTERS - 1)}…` : text;
-}
-
 // A thumbnail held: its revision, its texture once loaded, and the frame it was last drawn at
 interface Held {
   rev: number;
@@ -88,30 +47,10 @@ interface Held {
   usedAt: number;
 }
 
-// What is drawn for one portal: its thumbnail, its badge, and a note's first lines
+// What is drawn for one portal: its thumbnail and its badge
 interface Drawn {
   sprite: Sprite;
   badge: Text;
-  excerpt: Text;
-  // The excerpt its text was fitted from, so it is laid out again only when it changes
-  shown: string;
-}
-
-// An excerpt cut to the lines that fit in EXCERPT_HEIGHT once wrapped, an ellipsis ending it when
-// lines were dropped: measured when the note's text changes, never at a frame
-function fitted(excerpt: string): string {
-  const lines = excerpt.split('\n');
-  let text = excerpt;
-
-  while (
-    lines.length > 1 &&
-    CanvasTextMetrics.measureText(text, EXCERPT_FONT).height > EXCERPT_HEIGHT
-  ) {
-    lines.pop();
-    text = `${lines.join('\n')}…`;
-  }
-
-  return text;
 }
 
 /**
@@ -126,8 +65,6 @@ export class BoardPortals {
   textureBytes = 0;
   /** Called when a thumbnail arrives, to draw it. */
   onLoaded: () => void = () => undefined;
-  /** The notes' first lines as their cards show them, by their region (docs/specs/notes.md). */
-  excerpts: ReadonlyMap<number, string> = new Map();
   private readonly held = new Map<number, Held>();
   private readonly sharp = new Map<number, Held>();
   // Each card's sprite and badge, by its key: several cards of one page share its texture
@@ -210,33 +147,9 @@ export class BoardPortals {
         drawn.sprite.visible = false;
       }
 
-      // A note's card: its first lines, scaled to the card, when they fit in it
-      const excerpt = this.excerpts.get(entry.id);
-      const excerptScale = (box.width * 0.88) / EXCERPT_WIDTH;
-      const excerptShown =
-        excerpt !== undefined &&
-        excerpt !== '' &&
-        box.width >= 80 &&
-        EXCERPT_HEIGHT * excerptScale <= box.height * 0.8;
-
-      if (excerptShown) {
-        if (drawn.shown !== excerpt) {
-          drawn.shown = excerpt;
-          drawn.excerpt.text = fitted(excerpt);
-        }
-
-        drawn.excerpt.scale.set(excerptScale);
-        drawn.excerpt.position.set(box.x + box.width * 0.06, box.y + box.height * 0.14);
-        drawn.excerpt.visible = true;
-        calls += 1;
-      } else {
-        drawn.excerpt.visible = false;
-      }
-
       // The badge in the box's bottom-right corner; a hint in the middle of an empty portal, and
       // of one whose thumbnail has not come yet, so that a card never shows a blank box
-      const empty = entry.count === 0 && !entry.bounds && !excerptShown;
-      const note = excerptShown || excerpt !== undefined;
+      const empty = entry.count === 0 && !entry.bounds;
       const coming = !empty && !drawn.sprite.visible;
       const label = empty
         ? 'Double-click to open'
@@ -245,10 +158,7 @@ export class BoardPortals {
           : `⊕ ${String(entry.count)}`;
       const size = Math.min(12, box.height * 0.12, box.width * 0.08);
 
-      // A note's card counts no bricks and waits for no picture: its lines, or its hint alone
-      if (note && !empty) {
-        drawn.badge.visible = false;
-      } else if (size >= 7) {
+      if (size >= 7) {
         if (drawn.badge.text !== label) {
           drawn.badge.text = label;
         }
@@ -274,7 +184,6 @@ export class BoardPortals {
       if (!seen.has(card)) {
         drawn.sprite.visible = false;
         drawn.badge.visible = false;
-        drawn.excerpt.visible = false;
       }
     }
 
@@ -471,14 +380,8 @@ export class BoardPortals {
       sprite.visible = false;
       const badge = new Text({ text: '', style: BADGE_FONT, resolution: this.resolution() * 2 });
       badge.visible = false;
-      const excerpt = new Text({
-        text: '',
-        style: EXCERPT_FONT,
-        resolution: this.resolution() * 2,
-      });
-      excerpt.visible = false;
-      this.layer.addChild(sprite, badge, excerpt);
-      drawn = { sprite, badge, excerpt, shown: '' };
+      this.layer.addChild(sprite, badge);
+      drawn = { sprite, badge };
       this.drawn.set(card, drawn);
     }
 

@@ -76,8 +76,6 @@ describe('quick connect: the handles', () => {
   it('shows no handles on a frame, below the bricks’ level, or on a brick under 24 px', () => {
     expect(showsHandles(brick, 1)).toBe(true);
     expect(showsHandles({ ...brick, shape: SHAPE_FRAME }, 1)).toBe(false);
-    // A table's row on a Database page is joined by the Relation tool (diagram-pages.md)
-    expect(showsHandles({ ...brick, role: 3 }, 1)).toBe(false);
     expect(showsHandles(brick, 0.01)).toBe(false);
     expect(showsHandles({ ...brick, height: 30 }, 0.7)).toBe(false);
   });

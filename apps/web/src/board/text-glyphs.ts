@@ -187,16 +187,13 @@ function writeRows(
   title: TitleAnchor | undefined,
 ): number {
   const last = rows[rows.length - 1];
-  // The block's height: the layout's (a Database block's is its brick's, its rows placed from its
-  // top, so a part of it drawn alone keeps its places), or its last row's bottom
+  // The block's height: the layout's, or its last row's bottom
   const block = layout.blockHeight ?? (last ? last.top + last.height : 0);
   const top = centreY + layout.offsetY - block / 2;
   const anchorX = title ? title.x : centreX;
   const anchorY = title ? title.y : centreY;
   const turn = title ? titleTurn(title) : angle;
   let written = 0;
-  // The colour the row being written is drawn in: its own, or the brick's
-  let tone = color;
 
   const quad = (
     x: number,
@@ -205,14 +202,12 @@ function writeRows(
     height: number,
     u: { u0: number; v0: number; u1: number; v1: number },
   ): void => {
-    out.push(x, y, width, height, u.u0 + tone * COLOR_STEP, u.v0, u.u1, u.v1, rank);
+    out.push(x, y, width, height, u.u0 + color * COLOR_STEP, u.v0, u.u1, u.v1, rank);
     out.push(anchorX, anchorY, turn);
     written += 1;
   };
 
   for (const row of rows) {
-    tone = row.tone ?? color;
-
     if (row.divider) {
       // The room's width, or the row's when the text is not in a room (a label)
       const width = layout.room > 0 ? layout.room : row.width;

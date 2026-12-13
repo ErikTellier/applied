@@ -17,7 +17,6 @@ const page = (id: number, title: string, extra: Partial<NotebookPage> = {}): Not
   ord: id,
   title,
   created: iso(2026, 11, 2, 9, 30),
-  kind: 'whiteboard',
   region: id,
   view: null,
   ...extra,
@@ -55,7 +54,6 @@ describe('pageInfo', () => {
   it('gives the kind, Folder and Created alone when the engine knows nothing more', () => {
     expect(pageInfo(page(1, 'Checkout flow'), NOTEBOOK, {}, NOW)).toEqual({
       kind: 'Whiteboard',
-      icon: 'whiteboard',
       title: 'Checkout flow',
       rows: [
         { label: 'Folder', value: 'Shop' },
@@ -86,17 +84,5 @@ describe('pageInfo', () => {
         ],
       },
     ]);
-  });
-
-  it("names a diagram page's type", () => {
-    const info = pageInfo(
-      page(4, 'Orders', { kind: 'diagram', diagram: 'database' }),
-      NOTEBOOK,
-      { objects: 0 },
-      NOW,
-    );
-
-    expect([info.kind, info.icon]).toEqual(['Database', 'database']);
-    expect(info.rows.at(-1)).toEqual({ label: 'Objects', value: '0' });
   });
 });

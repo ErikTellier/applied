@@ -215,7 +215,6 @@ describe('the tools and their settings', () => {
     expect(settingToolOf('line')).toBe('arrow');
     expect(settingToolOf('pencil')).toBe('draw');
     expect(settingToolOf('select')).toBeUndefined();
-    expect(settingToolOf('table')).toBeUndefined();
   });
 
   it("draws an outline with the Rectangle's tool", () => {

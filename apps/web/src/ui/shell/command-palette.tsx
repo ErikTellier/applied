@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { foundIn } from '@applied/contracts/fold';
 import type { Notebook } from '../../api/notebook.js';
 import { searchProject, type Found } from '../../api/project.js';
-import { PageTypeIcon } from '../page-type-icons.js';
+import { PageIcon } from '../page-icon.js';
 import { SEARCH_WAIT_MS, type Pick } from '../search-box.js';
 import {
   nextRunnable,
@@ -251,7 +251,7 @@ export function CommandPalette({
                   >
                     <span className="palette-icon">
                       {item.kind === 'page' ? (
-                        <PageTypeIcon id={item.page.kind} size={15} />
+                        <PageIcon size={15} />
                       ) : item.kind === 'text' ? (
                         <TextFoundIcon />
                       ) : (

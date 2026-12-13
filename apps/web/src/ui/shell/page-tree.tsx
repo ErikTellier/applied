@@ -1,7 +1,7 @@
 // The page tree, the shell's left column (docs/specs/whiteboard-shell.md, §1 and §2): one tree,
 // the notebook's sections as its folders (their colour the tint of their icon), each with its
 // pages and subpages under it. At its top the project's name (its menu, project-menu.tsx), the
-// search (Ctrl+K) and + (New page: Whiteboard, the other kinds greyed "Later", and Folder); at its
+// search (Ctrl+K) and + (New page: Whiteboard and Folder); at its
 // foot the saving's state. A new whiteboard goes in the current page's folder, right after the
 // current page, its title ready to type in its row.
 //
@@ -25,7 +25,7 @@ import {
   type ReactElement,
 } from 'react';
 import { DEFAULT_PAGE_TITLE, MAX_TITLE_LENGTH } from '@applied/contracts/title';
-import type { Notebook, NotebookOrder, NotebookPage } from '../../api/notebook.js';
+import type { Notebook, NotebookOrder } from '../../api/notebook.js';
 import type { ProjectCommand, ProjectInfo } from '../../api/project.js';
 import {
   ancestorsOf,
@@ -50,10 +50,9 @@ import {
   OutdentIcon,
   RenameIcon,
   UnfoldIcon,
-  ViewPageIcon,
 } from '../icons.js';
 import { ListMenu, type MenuEntry } from '../list-menu.js';
-import { PageTypeIcon } from '../page-type-icons.js';
+import { PageIcon } from '../page-icon.js';
 import {
   FOLDER_COLOUR_NAMES,
   TREE_INDENT_PX,
@@ -68,10 +67,8 @@ import {
 import { ProjectMenu } from './project-menu.js';
 import {
   BoardKindIcon,
-  DatabaseKindIcon,
   FolderIcon,
   NewFolderIcon,
-  NoteKindMenuIcon,
   TreeFoldIcon,
   TreeMoreIcon,
   TreePlusIcon,
@@ -99,7 +96,7 @@ export const SAVE_WORDS: Record<SaveState, string> = {
 export interface PageTreeHandlers {
   openPage: (id: number) => void;
   addSection: () => void;
-  addPage: (section: number, parent?: number, type?: string) => void;
+  addPage: (section: number, parent?: number) => void;
   renameSection: (id: number, name: string) => void;
   recolourSection: (id: number, colour: number) => void;
   deleteSection: (id: number) => void;
@@ -107,8 +104,6 @@ export interface PageTreeHandlers {
   deletePage: (id: number) => void;
   arrange: (order: NotebookOrder) => void;
   foldPage: (id: number, folded: boolean) => void;
-  /** A view of a Database page's model (docs/specs/database-model-pages.md, item 2). */
-  addView?: (main: number) => void;
 }
 
 /**
@@ -133,12 +128,6 @@ export interface PageTreeProps {
   onAgents?: (() => void) | undefined;
   onSearch: () => void;
 }
-
-// The main page a view shows the model of (docs/specs/database-model-pages.md), else undefined
-const mainOf = (page: NotebookPage): number | undefined => {
-  const model = page.settings?.['model'];
-  return typeof model === 'number' ? model : undefined;
-};
 
 // What is being dragged, and where a drop would put it: a folder among the others, or a page
 // among a folder's pages (counted without it), `into` when it is held over the folder's row
@@ -298,7 +287,7 @@ export function PageTree({
       on.foldPage(place.parent, false);
     }
 
-    on.addPage(section, place.parent, 'whiteboard');
+    on.addPage(section, place.parent);
   };
 
   // The header's + and N: a whiteboard in the current page's folder, right after it
@@ -368,16 +357,13 @@ export function PageTree({
     }
   };
 
-  // Deleting a page: at once, or asked first when it holds subpages or views
+  // Deleting a page: at once, or asked first when it holds subpages
   const askDelete = (id: number, x: number, y: number): void => {
     if (notebook.pages.length <= 1) {
       return;
     }
 
-    if (
-      notebook.pages.some((other) => other.parent === id) ||
-      notebook.pages.some((other) => mainOf(other) === id)
-    ) {
+    if (notebook.pages.some((other) => other.parent === id)) {
       setMenu({ kind: 'page', id, x, y, confirming: true });
     } else {
       on.deletePage(id);
@@ -706,11 +692,7 @@ export function PageTree({
 
     const name = target.title === '' ? DEFAULT_PAGE_TITLE : target.title;
     const label = `Page ${name}`;
-    const views = notebook.pages.filter((other) => mainOf(other) === target.id).length;
-    // The views go with the main page: they are not among the subpages moving up a level
-    const subpages = notebook.pages.filter(
-      (other) => other.parent === target.id && mainOf(other) !== target.id,
-    ).length;
+    const subpages = notebook.pages.filter((other) => other.parent === target.id).length;
 
     if (open.confirming) {
       return {
@@ -719,19 +701,13 @@ export function PageTree({
           {
             kind: 'element',
             key: 'question',
-            element:
-              views > 0 ? (
-                <p className="notebook-confirm">
-                  Delete “{name}” and its {String(views)} {views === 1 ? 'view' : 'views'}? Ctrl+Z
-                  brings them back.
-                </p>
-              ) : (
-                <p className="notebook-confirm">
-                  Delete “{name}”? Its {String(subpages)}{' '}
-                  {subpages === 1 ? 'subpage moves' : 'subpages move'} up a level. Ctrl+Z brings it
-                  back.
-                </p>
-              ),
+            element: (
+              <p className="notebook-confirm">
+                Delete “{name}”? Its {String(subpages)}{' '}
+                {subpages === 1 ? 'subpage moves' : 'subpages move'} up a level. Ctrl+Z brings it
+                back.
+              </p>
+            ),
           },
           item(
             'Delete',
@@ -767,14 +743,6 @@ export function PageTree({
         },
         { disabled: depth >= MAX_PAGE_DEPTH },
       ),
-      // A Database page's view (database-model-pages.md, item 2): of its main page
-      ...(target.diagram === 'database' && on.addView
-        ? [
-            item('New view', <ViewPageIcon />, () => {
-              on.addView?.(mainOf(target) ?? target.id);
-            }),
-          ]
-        : []),
       item(
         'Rename',
         <RenameIcon />,
@@ -836,7 +804,7 @@ export function PageTree({
 
     entries.push(separator, {
       kind: 'item',
-      label: subpages > 0 || views > 0 ? 'Delete page…' : 'Delete page',
+      label: subpages > 0 ? 'Delete page…' : 'Delete page',
       icon: <DeleteIcon />,
       shortcut: 'Del',
       keys: 'Delete',
@@ -880,7 +848,7 @@ export function PageTree({
           ? pageMenu(menu)
           : spaceMenu();
 
-  // The + menu: a whiteboard, the other kinds later, a folder (the canvas's New page menu)
+  // The + menu: a whiteboard or a folder
   const newEntries: MenuEntry[] = [
     {
       kind: 'item',
@@ -892,20 +860,6 @@ export function PageTree({
         setNewMenu(undefined);
         newWhiteboard();
       },
-    },
-    {
-      kind: 'item',
-      label: 'Note page',
-      icon: <NoteKindMenuIcon />,
-      shortcut: 'Later',
-      disabled: true,
-    },
-    {
-      kind: 'item',
-      label: 'Database',
-      icon: <DatabaseKindIcon />,
-      shortcut: 'Later',
-      disabled: true,
     },
     separator,
     {
@@ -988,7 +942,6 @@ export function PageTree({
           renaming?.kind === row.kind &&
           renaming.id === (row.kind === 'folder' ? row.section.id : row.page.id)
         }
-        viewOf={row.kind === 'page' ? viewOfTitle(notebook, row.page) : undefined}
         onOpen={() => {
           if (row.kind === 'folder') {
             foldFolder(row.section.id, !row.folded);
@@ -1203,13 +1156,6 @@ export function PageTree({
   );
 }
 
-// A view's main page's title, for its mark's tooltip
-function viewOfTitle(notebook: Notebook, entry: NotebookPage): string | undefined {
-  const main = mainOf(entry);
-  const page = main === undefined ? undefined : notebook.pages.find((one) => one.id === main);
-  return page ? page.title || DEFAULT_PAGE_TITLE : undefined;
-}
-
 // A row of the tree, a folder's or a page's
 function Row({
   row,
@@ -1218,7 +1164,6 @@ function Row({
   target,
   dragging,
   renaming,
-  viewOf,
   onOpen,
   onFold,
   onKeys,
@@ -1236,7 +1181,6 @@ function Row({
   target: boolean;
   dragging: boolean;
   renaming: boolean;
-  viewOf: string | undefined;
   onOpen: () => void;
   onFold: (deep: boolean) => void;
   onKeys: (event: KeyboardEvent<HTMLElement>) => void;
@@ -1307,17 +1251,8 @@ function Row({
           <FolderIcon color={folderColour(row.section.colour)} />
         </span>
       ) : (
-        <span
-          className="page-tree-kind"
-          aria-hidden={viewOf === undefined ? 'true' : undefined}
-          title={viewOf === undefined ? undefined : `View of ${viewOf}`}
-          data-testid={viewOf === undefined ? undefined : 'view-mark'}
-        >
-          <PageTypeIcon
-            id={row.page.kind === 'diagram' ? (row.page.diagram ?? 'whiteboard') : row.page.kind}
-            size={14}
-          />
-          {viewOf !== undefined && <ViewPageIcon />}
+        <span className="page-tree-kind" aria-hidden="true">
+          <PageIcon size={14} />
         </span>
       )}
       {renaming ? (

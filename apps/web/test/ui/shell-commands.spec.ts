@@ -1,6 +1,5 @@
-// The ribbon's table (docs/specs/ribbon-unified.md): the fixed bar the same on every kind of
-// page, the tools at Home's start, no command twice, three tabs and their groups; a note's Home
-// (docs/specs/notes.md, item 5).
+// The whiteboard's commands (docs/specs/ribbon-unified.md, whiteboard-shell.md, item 8): the fixed
+// ones, the tools at Home's start, no command twice, three tabs and their groups.
 import { describe, expect, it } from 'vitest';
 import {
   aboutCommands,
@@ -10,10 +9,10 @@ import {
   RIBBON_COMMANDS,
   RIBBON_TABS,
   TOOLS,
-} from '../../src/ui/ribbon/commands.js';
+} from '../../src/ui/shell/commands.js';
 
-describe('the ribbon commands', () => {
-  it('keeps the fixed bar the same on every kind of page', () => {
+describe('the shell commands', () => {
+  it('lists the fixed commands first, in their order', () => {
     expect(FIXED.map((command) => command.action)).toEqual([
       'toggleLists',
       'back',
@@ -25,7 +24,6 @@ describe('the ribbon commands', () => {
       'duplicate',
     ]);
     expect(FIXED.every((command) => command.tab === undefined)).toBe(true);
-    expect(FIXED.every((command) => command.pages?.includes('note') === true)).toBe(true);
   });
 
   it("puts the tools at Home's start, in their order", () => {
@@ -35,14 +33,7 @@ describe('the ribbon commands', () => {
       'rectangle',
       'ellipse',
       'diamond',
-      'table',
-      'relation',
-      'enum',
-      'view',
-      'sequence',
-      'routine',
       'note',
-      'text',
       'text',
       'arrow',
       'line',
@@ -50,29 +41,6 @@ describe('the ribbon commands', () => {
       'pencil',
     ]);
     expect(TOOLS.every((command) => command.tab === 'Home')).toBe(true);
-  });
-
-  it("gives a Database page's Home its tools, Arrange and Problems last", () => {
-    // docs/specs/database-editor.md, item 18
-    const home = commandsOf('Home', 'database').flat();
-    const labels = home.map((command) => command.label);
-
-    // docs/specs/database-routines.md, item 19: Sequence and Function after Enum and View
-    expect(labels.slice(0, 9)).toEqual([
-      'Select (V)',
-      'Hand (H)',
-      'Table (T)',
-      'Relation (R)',
-      'Enum (E)',
-      'View (W)',
-      'Sequence (S)',
-      'Function (U)',
-      'Group (G)',
-    ]);
-    expect(labels).toContain('Arrange every table (Shift+A)');
-    expect(labels.some((label) => label.startsWith('Dialect'))).toBe(false);
-    expect(labels).not.toContain('Eraser');
-    expect(home.at(-1)?.action).toBe('db:problems');
   });
 
   it('shows no command twice, by its id or by its action', () => {
@@ -106,51 +74,6 @@ describe('the ribbon commands', () => {
       ],
       View: ['Zoom', 'Fit', 'Focus'],
     });
-  });
-
-  it("gives a note's Home its ink's tools, its line kinds, marks and blocks, none of the board's", () => {
-    const groups = Object.fromEntries(
-      RIBBON_TABS.map((tab) => [tab, commandsOf(tab, 'note').map((group) => group[0]?.group)]),
-    );
-    expect(groups).toEqual({
-      File: ['Project', 'Agents'],
-      Home: [
-        'Move',
-        'Draw',
-        // Shown while the Pencil is on, in place of the text's groups
-        'Pens',
-        'Highlighters',
-        'Width',
-        'Kinds',
-        'Lists',
-        'Marks',
-        'Blocks',
-        'Pages',
-        'More',
-      ],
-      View: ['Focus'],
-    });
-    expect(
-      commandsOf('Home', 'note')
-        .flat()
-        .filter((command) => command.tool !== undefined)
-        .map((command) => command.tool),
-    ).toEqual(['select', 'pencil']);
-    expect(
-      commandsOf('Home', 'note')
-        .flat()
-        .every(
-          (command) =>
-            command.tool !== undefined ||
-            command.action?.startsWith('note:') === true ||
-            /^(pen|highlighter|width):/.test(command.action ?? ''),
-        ),
-    ).toBe(true);
-    expect(
-      commandsOf('Home')
-        .flat()
-        .some((command) => command.action?.startsWith('note:')),
-    ).toBe(false);
   });
 
   it("says the app's version in File's About, and offers the update once downloaded", () => {

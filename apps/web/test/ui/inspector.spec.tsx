@@ -11,14 +11,13 @@ import { BORDER_NONE, BORDER_THICK, BORDER_THIN } from '@applied/contracts/brick
 import { ARROW_THICK } from '@applied/contracts/arrow';
 import type { InspectorState, ShownInspector } from '../../src/board/inspector-state.js';
 import { Inspector } from '../../src/ui/inspector.js';
-import { SOON } from '../../src/ui/ribbon/commands.js';
+import { SOON } from '../../src/ui/shell/commands.js';
 
 afterEach(() => {
   cleanup();
 });
 
 const ONE: InspectorState = {
-  role: 0,
   count: 1,
   name: 'API passerelle',
   fill: 2,
@@ -321,7 +320,6 @@ describe('Inspector', () => {
   it('shows an arrow selected alone: its ends and route, colour and width, label size', () => {
     const calls = shown({
       kind: 'arrows',
-      role: 0,
       count: 1,
       lines: false,
       width: ARROW_THICK,
@@ -369,7 +367,6 @@ describe('Inspector', () => {
   it('offers the router route back for an arrow shaped by hand', () => {
     const calls = shown({
       kind: 'arrows',
-      role: 0,
       count: 1,
       lines: false,
       width: ARROW_THICK,

@@ -14,7 +14,6 @@
 // dropped near the line between their neighbours; docs/specs/arrow-heads-and-curves.md, Key
 // functionality 3). The brick hovered or selected alone shows its quick-connect handles, a press
 // on one starting a quick connect that the engine carries out (docs/specs/quick-connect.md).
-import { isCardRole } from './table-blocks.js';
 import { minSideOf } from '@applied/contracts/look';
 import { LAYOUT_NONE, LAYOUT_ROW, unpackLayout } from '@applied/contracts/layout';
 import { LayoutOverflow } from './layouts.js';
@@ -72,7 +71,6 @@ import {
   RankRange,
 } from './hit-test.js';
 import { SQUARES_MIN_SCALE } from './levels.js';
-import { ROLE_RELATION } from '../diagrams/database.js';
 import { soleGroup, unitOf, within } from './groups.js';
 import type { Rect } from './rect.js';
 import {
@@ -285,9 +283,6 @@ export interface SelectionEditor {
   ) => { at: number; x: number; y: number } | undefined;
   arrowAt?: (x: number, y: number, reach: number) => string | undefined;
   arrowsWithin?: (rect: Rect) => string[];
-  /** Whether the page is a Database page: its relations are hovered as its bricks are
-   * (docs/specs/database-tables.md, item 9). */
-  readonly database?: boolean;
   /** The arrows with an end anchored to a brick (a frame's contents, docs/specs/frames.md). */
   arrowsAnchoredTo?: (key: string) => string[];
   /** An arrow's label as drawn now, and the place along its route nearest a point
@@ -453,18 +448,6 @@ export interface TurnHandle {
 }
 
 /**
- * isBlock
- *
- * Args:    fields: a brick's
- * Returns: whether it is a Database page's table, enum, sequence or routine: one brick sized by
- *          its definition, never resized nor turned by hand (docs/specs/database-editor.md, item
- *          1; docs/specs/database-routines.md)
- */
-export function isBlock(fields: { role?: number }): boolean {
-  return isCardRole(fields.role ?? 0);
-}
-
-/**
  * Selection
  *
  * Usage:  press(), move() and release() as the pointer does; key() as the keyboard does; prune()
@@ -588,9 +571,8 @@ export class Selection {
     const single = alone === undefined ? undefined : this.editor.fieldsOf(alone);
 
     if (single) {
-      // A frame, and a Database page's table or enum (sized by its definition, never turned,
-      // docs/specs/database-editor.md, item 1), have none
-      if (single.shape === SHAPE_FRAME || isBlock(single)) {
+      // A frame has none
+      if (single.shape === SHAPE_FRAME) {
         return undefined;
       }
 
@@ -1344,12 +1326,6 @@ export class Selection {
     const fields = isArrowKey(key) ? undefined : this.editor.fieldsOf(key);
     const shape = fields?.shape;
 
-    // A Database page's table or enum frame: its text is its icon's name, chosen in the Table tab
-    // (docs/specs/database-tables.md), never typed on the board
-    if (fields !== undefined && isBlock(fields)) {
-      return false;
-    }
-
     if (
       shape === SHAPE_STROKE ||
       shape === SHAPE_IMAGE ||
@@ -1826,9 +1802,8 @@ export class Selection {
 
     if (this.axesAt !== at) {
       this.axesAt = at;
-      // A Database page's table or enum is sized by its definition alone
-      let x = !isBlock(fields);
-      let y = x;
+      let x = true;
+      let y = true;
       const own = fields.shape === SHAPE_FRAME ? unpackLayout(fields.layout ?? 0).mode : 0;
 
       if (own === LAYOUT_ROW) {
@@ -1910,17 +1885,6 @@ export class Selection {
       return;
     }
 
-    // A Database page's relation under the pointer, over the bricks as it is drawn: hovered, its
-    // line and its rows lit (docs/specs/database-tables.md, item 9)
-    const relation = this.relationAt(input);
-
-    if (relation !== undefined) {
-      this.setHovered(this.selected.has(relation) ? undefined : relation);
-      this.setConnecting(this.connector ? this.alone : undefined, -1);
-      this.setCursor('default');
-      return;
-    }
-
     const hit = brickAt(this.source, input.board.x, input.board.y, this.reachOf(input));
     let hovered = hit && !this.selected.has(hit.key) ? hit.key : undefined;
 
@@ -1941,20 +1905,6 @@ export class Selection {
     this.setHovered(hovered);
     this.setConnecting(this.connector ? (hovered ?? this.alone) : undefined, -1);
     this.setCursor('default');
-  }
-
-  // The relation whose line is under the pointer on a Database page, undefined for none (or on
-  // any other page, whose arrows are not hovered)
-  private relationAt(input: PointerInput): string | undefined {
-    if (this.editor.database !== true) {
-      return undefined;
-    }
-
-    const key = this.editor.arrowAt?.(input.board.x, input.board.y, ARROW_REACH_PX / input.scale);
-
-    return key !== undefined && this.editor.arrowOf?.(key)?.role === ROLE_RELATION
-      ? key
-      : undefined;
   }
 
   /**

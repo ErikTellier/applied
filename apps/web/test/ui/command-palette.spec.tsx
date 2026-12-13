@@ -33,7 +33,6 @@ const NOTEBOOK: Notebook = {
       ord: 0,
       title: 'Checkout flow',
       created: '',
-      kind: 'whiteboard',
       region: 0,
       view: null,
     },

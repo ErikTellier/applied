@@ -4,7 +4,6 @@
 // are unit tested without a page; the facts the notebook does not hold (the edit time, the count,
 // the cards' pages) are given by the caller, and a fact not given is left out rather than guessed.
 import type { Notebook, NotebookPage } from '../../api/notebook.js';
-import { pageTypeOf } from '../../diagrams/types.js';
 
 /**
  * PageFacts
@@ -33,12 +32,11 @@ export interface InfoRow {
 /**
  * PageInfo
  *
- * Usage:  the panel's head and rows for a page: its type's name ("Whiteboard"), its type's id for
- * its icon, its title, and its rows in order.
+ * Usage:  the panel's head and rows for a page: its kind's name ("Whiteboard"), its title, and
+ * its rows in order.
  */
 export interface PageInfo {
   kind: string;
-  icon: string;
   title: string;
   rows: InfoRow[];
 }
@@ -118,7 +116,6 @@ export function pageInfo(
   facts: PageFacts,
   now: Date,
 ): PageInfo {
-  const type = pageTypeOf(page);
   const rows: InfoRow[] = [];
   const folder = notebook.sections.find((section) => section.id === page.section);
 
@@ -158,8 +155,7 @@ export function pageInfo(
   }
 
   return {
-    kind: type?.name ?? 'Page',
-    icon: type?.id ?? 'whiteboard',
+    kind: 'Whiteboard',
     title: page.title,
     rows,
   };

@@ -65,8 +65,7 @@ export async function projectCommand(command: ProjectCommand, path?: string): Pr
  * Found
  *
  * Usage:  the body of GET /v1/search: the pages whose title holds the words, the bricks whose
- * text does, each with its page and its box, and the notes whose text does, with the line that
- * holds them (docs/specs/notes.md).
+ * text does, each with its page and its box.
  */
 export interface Found {
   pages: { id: number; title: string }[];
@@ -78,17 +77,7 @@ export interface Found {
     width: number;
     height: number;
     page: number;
-    /** On a Database page (docs/specs/database-detail-levels.md, item 15): what was found by name. */
-    kind?: 'table' | 'column' | 'enum' | 'value' | 'group';
-    /** Its name as listed: `orders`, `orders.cust_id`. */
-    label?: string;
-    /** A column's id, and its type shown in grey. */
-    column?: number;
-    type?: string;
-    /** A value's index in its enum. */
-    value?: number;
   }[];
-  notes?: { page: number; line: number; text: string }[];
 }
 
 /**

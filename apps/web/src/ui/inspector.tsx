@@ -115,8 +115,7 @@ import {
   RectangleIcon,
 } from './icons.js';
 import { CurvedIcon, ElbowIcon, HeadPicker, StraightIcon } from './head-picker.js';
-import { SOON } from './ribbon/commands.js';
-import { databaseTabOf } from '../diagrams/database-edits.js';
+import { SOON } from './shell/commands.js';
 import { PinnedSlot } from './ribbon/pinned.js';
 
 /** The fills, in BRICK_FILLS' order: their names, colours and borders (the design's). */
@@ -1889,19 +1888,10 @@ function AngleBody({ angle, set }: { angle: Common<number>; set: Setter }): Reac
  *
  * Args:    state: what the selection has, as the inspector shows it
  * Returns: the name of the ribbon's tab that shows it (docs/specs/notebook.md, Key functionality
- * 7): a Database page's Table, Column, Relation, Enum or Table group (diagram-pages.md, item 17);
- * Pen while the Pencil is held, Arrow or Line, Picture, Icon, Stroke, Frame, Text, Note, Group,
+ * 7): Pen while the Pencil is held, Arrow or Line, Picture, Icon, Stroke, Frame, Text, Note, Group,
  * else Shape
  */
 export function selectionTab(state: ShownInspector): string {
-  // A Database page's bricks or relations: their role's tab (docs/specs/diagram-pages.md, item 17)
-  const database =
-    'role' in state && state.role !== 'mixed' ? databaseTabOf([state.role]) : undefined;
-
-  if (database) {
-    return database;
-  }
-
   if ('kind' in state) {
     return state.kind === 'pencil' ? 'Pen' : state.lines ? 'Line' : 'Arrow';
   }

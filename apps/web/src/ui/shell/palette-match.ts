@@ -101,13 +101,12 @@ export function paletteCommandsMatch(
 /**
  * PalettePage
  *
- * Usage:  a page as the Pages group lists it: its id, title, folder's name and kind (its icon).
+ * Usage:  a page as the Pages group lists it: its id, title and folder's name.
  */
 export interface PalettePage {
   id: number;
   title: string;
   folder: string;
-  kind: string;
 }
 
 /** How many pages, and texts of each group, the palette lists at most. */
@@ -133,7 +132,6 @@ export function palettePagesMatch(query: string, notebook: Notebook): PalettePag
       id: page.id,
       title: page.title,
       folder: folders.get(page.section) ?? '',
-      kind: page.kind === 'diagram' ? (page.diagram ?? 'whiteboard') : page.kind,
     }));
 }
 
@@ -141,7 +139,7 @@ export function palettePagesMatch(query: string, notebook: Notebook): PalettePag
  * PaletteText
  *
  * Usage:  a text found on a board: its key, the line that holds the words, what it says beside it
- * (the page's title, or a table's kind and type), and what picking it does (SearchBox's Pick).
+ * (the page's title), and what picking it does (SearchBox's Pick).
  */
 export interface PaletteText {
   key: string;
@@ -161,7 +159,7 @@ function lineWith(text: string, words: string): string {
  *
  * Args:    found: the API's answer; words: the words searched; page: the page shown, if any;
  *          pageTitle: a page's title by id
- * Returns: the texts found, as SearchBox lists them (the bricks', then the notes' lines), parted
+ * Returns: the texts found, as SearchBox lists them, parted
  *          into those of the page shown and those of other pages, at most PALETTE_LIMIT each
  */
 export function paletteTexts(
@@ -172,27 +170,15 @@ export function paletteTexts(
 ): { here: PaletteText[]; elsewhere: PaletteText[] } {
   const texts: (PaletteText & { page: number })[] = [
     ...found.bricks.map((brick) => ({
-      // A table's several names found are several results: the key tells them apart
-      key: `b${String(brick.id)}${brick.kind === undefined ? '' : `-${brick.kind}-${String(brick.column ?? brick.value ?? '')}`}`,
-      label: brick.label ?? lineWith(brick.text, words),
-      detail: [brick.kind, brick.type, brick.page === page ? undefined : pageTitle(brick.page)]
-        .filter((part) => part !== undefined && part !== '')
-        .join(' · '),
+      key: `b${String(brick.id)}`,
+      label: lineWith(brick.text, words),
+      detail: brick.page === page ? '' : pageTitle(brick.page),
       page: brick.page,
       pick: {
         page: brick.page,
         brick: brick.id,
         box: { x: brick.x, y: brick.y, width: brick.width, height: brick.height },
-        ...(brick.column === undefined ? {} : { column: brick.column }),
       },
-    })),
-    // A note's line that holds the words (docs/specs/notes.md, item 7)
-    ...(found.notes ?? []).map((line) => ({
-      key: `n${String(line.page)}-${String(line.line)}`,
-      label: line.text,
-      detail: line.page === page ? '' : pageTitle(line.page),
-      page: line.page,
-      pick: { page: line.page, words: words.trim() },
     })),
   ];
   // A text as listed, its page kept in its pick

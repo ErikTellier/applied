@@ -20,7 +20,7 @@ export const MAX_PAGE_DEPTH = 2;
 
 /**
  * The drag's data type of a page of the lists, its id the value: dropped on a whiteboard it makes
- * the page's card there, on a note a link to it (docs/specs/ribbon-unified.md, item 12).
+ * the page's card there (docs/specs/ribbon-unified.md, item 12).
  */
 export const PAGE_DRAG_TYPE = 'application/x-applied-page';
 
@@ -336,7 +336,6 @@ export function boardPage(title: string): NotebookPage {
     ord: 0,
     title,
     created: '',
-    kind: 'whiteboard',
     region: 0,
     view: null,
   };
@@ -376,7 +375,6 @@ export function restoredPage(notebook: Notebook, page: DeletedPage, place: numbe
     ord: page.ord,
     title: page.title,
     created: page.created,
-    kind: page.kind,
     region: page.region,
     view: page.view,
   };
