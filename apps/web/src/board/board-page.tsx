@@ -4,6 +4,8 @@
 // description is read (the engine streams the rest); and the states where it cannot be shown: no
 // board, the API failing, a browser without WebGL 2. With `?stats`, the stats overlay.
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useRef,
@@ -25,13 +27,11 @@ import {
 import { fetchAgents, type AgentsState } from '../api/agents.js';
 import { AgentsPanel } from '../ui/agents-panel.js';
 import { ProblemsCount, ProblemsPanel } from '../ui/problems-panel.js';
-import { DatabaseTabPanel } from '../ui/database-tab.js';
 import type { DatabaseEditing } from '../diagrams/database-model.js';
-import {
-  DatabasePanel,
-  type ColumnFocus,
-  type DatabasePanelTab,
-  type PanelFocus,
+import type {
+  ColumnFocus,
+  DatabasePanelTab,
+  PanelFocus,
 } from '../ui/database-panel/database-panel.js';
 import {
   databaseTabName,
@@ -66,6 +66,17 @@ import { PAGE_DRAG_TYPE } from './notebook.js';
 import type { ShownInspector } from './inspector-state.js';
 import type { SaveState, ShellState, Tool } from './shell-store.js';
 import { StatsOverlay } from './stats-overlay.js';
+
+// A Database page's side panel and ribbon tab, loaded only when a Database page opens, so the
+// JavaScript loaded first stays as small as other pages need (docs/specs/database-editor.md)
+const DatabasePanel = lazy(() =>
+  import('../ui/database-panel/database-panel.js').then((module) => ({
+    default: module.DatabasePanel,
+  })),
+);
+const DatabaseTabPanel = lazy(() =>
+  import('../ui/database-tab.js').then((module) => ({ default: module.DatabaseTabPanel })),
+);
 
 /**
  * BoardPageDependencies
@@ -842,14 +853,16 @@ function Shell({
           }
         >
           {engine && shell && active === 'context' && editing && databaseTab && (
-            <DatabaseTabPanel
-              key={contextual}
-              editing={editing}
-              actions={databaseActions}
-              onFocus={focusPanel}
-              onOpenColumn={openColumn}
-              onDone={keyboardBack}
-            />
+            <Suspense fallback={null}>
+              <DatabaseTabPanel
+                key={contextual}
+                editing={editing}
+                actions={databaseActions}
+                onFocus={focusPanel}
+                onOpenColumn={openColumn}
+                onDone={keyboardBack}
+              />
+            </Suspense>
           )}
           {engine && shell && active === 'context' && inspector && !databaseTab && (
             <Inspector
@@ -1099,26 +1112,28 @@ function Shell({
         </div>
         {/* A Database page's side panel, beside the board: the canvas narrower, its centre kept */}
         {engine && panelShown && (
-          <DatabasePanel
-            editing={editing}
-            actions={databaseActions}
-            problems={problems}
-            onPickProblem={(problem) => {
-              engine.showProblem(problem.bricks, problem.arrows);
-              engine.focus();
-            }}
-            tab={panelTab}
-            onTab={setPanelTab}
-            onClose={() => {
-              setPanelClosed(true);
-              engine.focus();
-            }}
-            focusColumn={columnFocus}
-            focus={panelFocus}
-            onFolded={() => {
-              engine.focus();
-            }}
-          />
+          <Suspense fallback={null}>
+            <DatabasePanel
+              editing={editing}
+              actions={databaseActions}
+              problems={problems}
+              onPickProblem={(problem) => {
+                engine.showProblem(problem.bricks, problem.arrows);
+                engine.focus();
+              }}
+              tab={panelTab}
+              onTab={setPanelTab}
+              onClose={() => {
+                setPanelClosed(true);
+                engine.focus();
+              }}
+              focusColumn={columnFocus}
+              focus={panelFocus}
+              onFolded={() => {
+                engine.focus();
+              }}
+            />
+          </Suspense>
         )}
       </div>
     </main>
