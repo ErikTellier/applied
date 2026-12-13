@@ -291,6 +291,19 @@ export function fakeDatabase(): FakeDatabase {
 
       changed('deleteSelection');
     },
+    // Its keys are `#id`, an object's id the number in it (docs/specs/database-design-checks.md)
+    keyOfId: (id, arrow) => {
+      const key = `#${String(id)}`;
+      const kind = objects.get(key)?.kind;
+
+      return kind === undefined || (kind === 'relation') !== arrow ? undefined : key;
+    },
+    deleteRelation: (key) => {
+      if (objects.get(key)?.kind === 'relation') {
+        objects.delete(key);
+        changed(`deleteRelation ${key}`);
+      }
+    },
   };
 
   const actions: DatabaseActions = {

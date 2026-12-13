@@ -35,6 +35,8 @@ export interface ColumnDef {
   default: string | null;
   check: string | null;
   note: string | null;
+  /** The design checks ignored on it (docs/specs/database-design-checks.md, item 22); none when left out. */
+  ignore?: string[];
 }
 
 /**
@@ -50,6 +52,8 @@ export interface TableDef {
   note: string | null;
   next: number;
   columns: ColumnDef[];
+  /** The design checks ignored on it (docs/specs/database-design-checks.md, item 22). */
+  ignore?: string[];
 }
 
 /** An enum's value: its name and note (null for none). */
@@ -62,6 +66,8 @@ export interface EnumValue {
 export interface EnumDef {
   name: string;
   values: EnumValue[];
+  /** The design checks ignored on it (docs/specs/database-design-checks.md, item 22). */
+  ignore?: string[];
 }
 
 /**
@@ -77,6 +83,8 @@ export interface RelationDef {
   onDelete: RelationAction;
   onUpdate: RelationAction;
   name: string | null;
+  /** The design checks ignored on it (docs/specs/database-design-checks.md, item 22). */
+  ignore?: string[];
 }
 
 const ACTIONS: readonly string[] = ['cascade', 'restrict', 'set null', 'set default', 'no action'];
@@ -112,6 +120,38 @@ function int(value: unknown, fallback = 0): number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : fallback;
 }
 
+/**
+ * readIgnore
+ *
+ * Args:    value: a definition's `ignore`
+ * Returns: the rule ids in it, sorted, each once (an unknown one kept: a later rule, or one
+ *          removed); undefined for none, so a definition without it reads as before
+ */
+export function readIgnore(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+
+  const rules = [
+    ...new Set(value.filter((rule): rule is string => typeof rule === 'string' && rule !== '')),
+  ].sort();
+
+  return rules.length > 0 ? rules : undefined;
+}
+
+// An object with its `ignore` set when it holds a rule, left out otherwise
+function withIgnore<T extends object>(value: T, ignore: unknown): T {
+  const rules = readIgnore(ignore);
+
+  return rules === undefined ? value : { ...value, ignore: rules };
+}
+
+// A canonical object with its `ignore` written last, and only when it holds a rule, so every
+// definition written before the design checks keeps its exact text
+function ignoreLast<T extends object>(value: T, ignore: readonly string[] | undefined): T {
+  return ignore === undefined || ignore.length === 0 ? value : { ...value, ignore: [...ignore] };
+}
+
 function readColumn(value: unknown): ColumnDef | undefined {
   if (typeof value !== 'object' || value === null) {
     return undefined;
@@ -127,19 +167,22 @@ function readColumn(value: unknown): ColumnDef | undefined {
   const pk = bool(item['pk']);
   const increment = item['increment'];
 
-  return {
-    id,
-    name: str(item['name']),
-    type: str(item['type']),
-    pk,
-    // A key is never null
-    notNull: pk || bool(item['notNull']),
-    unique: bool(item['unique']),
-    increment: increment === 'identity' || increment === 'serial' ? increment : null,
-    default: strOrNull(item['default']),
-    check: strOrNull(item['check']),
-    note: strOrNull(item['note']),
-  };
+  return withIgnore<ColumnDef>(
+    {
+      id,
+      name: str(item['name']),
+      type: str(item['type']),
+      pk,
+      // A key is never null
+      notNull: pk || bool(item['notNull']),
+      unique: bool(item['unique']),
+      increment: increment === 'identity' || increment === 'serial' ? increment : null,
+      default: strOrNull(item['default']),
+      check: strOrNull(item['check']),
+      note: strOrNull(item['note']),
+    },
+    item['ignore'],
+  );
 }
 
 /**
@@ -170,13 +213,16 @@ export function readTable(text: string): TableDef | undefined {
 
   const highest = columns.reduce((max, column) => Math.max(max, column.id), 0);
 
-  return {
-    name: str(value['name']),
-    icon: strOrNull(value['icon']),
-    note: strOrNull(value['note']),
-    next: Math.max(int(value['next'], 1), highest + 1),
-    columns,
-  };
+  return withIgnore(
+    {
+      name: str(value['name']),
+      icon: strOrNull(value['icon']),
+      note: strOrNull(value['note']),
+      next: Math.max(int(value['next'], 1), highest + 1),
+      columns,
+    },
+    value['ignore'],
+  );
 }
 
 /**
@@ -186,25 +232,35 @@ export function readTable(text: string): TableDef | undefined {
  * Returns: its canonical text: keys in a fixed order, no spaces, nulls written
  */
 export function writeTable(table: TableDef): string {
-  return JSON.stringify({
-    v: DEFINITION_VERSION,
-    name: table.name,
-    icon: table.icon,
-    note: table.note,
-    next: table.next,
-    columns: table.columns.map((column) => ({
-      id: column.id,
-      name: column.name,
-      type: column.type,
-      pk: column.pk,
-      notNull: column.pk || column.notNull,
-      unique: column.unique,
-      increment: column.increment,
-      default: column.default,
-      check: column.check,
-      note: column.note,
-    })),
-  });
+  return JSON.stringify(
+    ignoreLast(
+      {
+        v: DEFINITION_VERSION,
+        name: table.name,
+        icon: table.icon,
+        note: table.note,
+        next: table.next,
+        columns: table.columns.map((column) =>
+          ignoreLast(
+            {
+              id: column.id,
+              name: column.name,
+              type: column.type,
+              pk: column.pk,
+              notNull: column.pk || column.notNull,
+              unique: column.unique,
+              increment: column.increment,
+              default: column.default,
+              check: column.check,
+              note: column.note,
+            },
+            column.ignore,
+          ),
+        ),
+      },
+      table.ignore,
+    ),
+  );
 }
 
 /**
@@ -229,7 +285,7 @@ export function readEnum(text: string): EnumDef | undefined {
     }
   }
 
-  return { name: str(value['name']), values };
+  return withIgnore({ name: str(value['name']), values }, value['ignore']);
 }
 
 /**
@@ -239,11 +295,16 @@ export function readEnum(text: string): EnumDef | undefined {
  * Returns: its canonical text
  */
 export function writeEnum(enumeration: EnumDef): string {
-  return JSON.stringify({
-    v: DEFINITION_VERSION,
-    name: enumeration.name,
-    values: enumeration.values.map((value) => ({ name: value.name, note: value.note })),
-  });
+  return JSON.stringify(
+    ignoreLast(
+      {
+        v: DEFINITION_VERSION,
+        name: enumeration.name,
+        values: enumeration.values.map((value) => ({ name: value.name, note: value.note })),
+      },
+      enumeration.ignore,
+    ),
+  );
 }
 
 function action(value: unknown): RelationAction {
@@ -260,13 +321,16 @@ function action(value: unknown): RelationAction {
 export function readRelation(text: string): RelationDef {
   const value = record(text) ?? {};
 
-  return {
-    from: int(value['from']),
-    to: int(value['to']),
-    onDelete: action(value['onDelete']),
-    onUpdate: action(value['onUpdate']),
-    name: strOrNull(value['name']),
-  };
+  return withIgnore<RelationDef>(
+    {
+      from: int(value['from']),
+      to: int(value['to']),
+      onDelete: action(value['onDelete']),
+      onUpdate: action(value['onUpdate']),
+      name: strOrNull(value['name']),
+    },
+    value['ignore'],
+  );
 }
 
 /**
@@ -276,14 +340,19 @@ export function readRelation(text: string): RelationDef {
  * Returns: its canonical text
  */
 export function writeRelation(relation: RelationDef): string {
-  return JSON.stringify({
-    v: DEFINITION_VERSION,
-    from: relation.from,
-    to: relation.to,
-    onDelete: relation.onDelete,
-    onUpdate: relation.onUpdate,
-    name: relation.name,
-  });
+  return JSON.stringify(
+    ignoreLast(
+      {
+        v: DEFINITION_VERSION,
+        from: relation.from,
+        to: relation.to,
+        onDelete: relation.onDelete,
+        onUpdate: relation.onUpdate,
+        name: relation.name,
+      },
+      relation.ignore,
+    ),
+  );
 }
 
 /**
@@ -467,6 +536,27 @@ export function removeColumns(table: TableDef, ids: readonly number[]): TableDef
 }
 
 /**
+ * withRuleIgnored
+ *
+ * Args:    ignore: a definition's rules ignored; rule: a rule's id; ignored: whether to ignore it
+ * Returns: the list with the rule added or taken out, sorted; undefined when it holds none
+ *          (docs/specs/database-design-checks.md, item 22)
+ */
+export function withRuleIgnored(
+  ignore: readonly string[] | undefined,
+  rule: string,
+  ignored: boolean,
+): string[] | undefined {
+  const rules = (ignore ?? []).filter((item) => item !== rule);
+
+  if (ignored) {
+    rules.push(rule);
+  }
+
+  return readIgnore(rules);
+}
+
+/**
  * DatabaseSelection
  *
  * Usage:  what is selected on a Database page, as the side panel, the ribbon's tab and the keys
@@ -513,4 +603,11 @@ export interface DatabaseEditing {
   selectColumns(table: string, ids: readonly number[]): void;
   /** Deletes what is selected, as the Delete key does. */
   deleteSelection(): void;
+  /**
+   * The key of a saved table's or enum's brick, or of a relation's arrow (`arrow` true), by its
+   * id as the page's problems name it (docs/specs/database-design-checks.md, item 25).
+   */
+  keyOfId?(id: number, arrow: boolean): string | undefined;
+  /** Deletes one relation, one step (a quick fix's Delete the copy). */
+  deleteRelation?(key: string): void;
 }

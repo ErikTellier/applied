@@ -2360,6 +2360,30 @@ export class DatabaseInteraction {
       deleteSelection: () => {
         this.deleteSelection();
       },
+      keyOfId: (id, arrow) => {
+        const owners = [...this.objects(ROLE_TABLE), ...this.objects(ROLE_ENUM)];
+
+        if (!arrow) {
+          return owners.find(({ key }) => this.host.editId(key) === id)?.key;
+        }
+
+        for (const { key } of owners) {
+          const found = this.relationsOf(key).find(
+            (relation) => this.host.arrowId(relation) === id,
+          );
+
+          if (found !== undefined) {
+            return found;
+          }
+        }
+
+        return undefined;
+      },
+      deleteRelation: (key) => {
+        if (this.relationArrow(key)) {
+          this.host.apply([{ op: 'delete', kind: 'arrow', id: this.host.arrowId(key) }]);
+        }
+      },
     };
   }
 

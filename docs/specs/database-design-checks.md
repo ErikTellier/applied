@@ -127,7 +127,7 @@ line)` serves `order_id`, not `line`. A hint, not a warning: MySQL makes that in
      `customers`, `customer` → `customer_id`); renaming keeps every relation (they hold column
      ids). A rename whose target is taken in the table or the page has no fix.
 8. **SQL reserved words**: the words reserved in PostgreSQL, MySQL or SQLite (one list for every
-   page, as the types are: no dialects), about 120 words, compared without case: `order`, `user`,
+   page, as the types are: no dialects), about 185 words, compared without case: `order`, `user`,
    `group`, `table`, `select`, `key`, `index`, `desc`, `check`, `default`, `references`, `limit`…
    Words that are only keywords, not reserved (`name`, `status`, `date`, `text`, `value`), are
    not in it: they are common column names that need no quotes.
@@ -347,3 +347,33 @@ Answered by the user on 2026-12-13 (the answers proposed here, all kept):
   turned off for the page.
 - Look at it in the app on the gallery's Data model and on a page built with mistakes.
 - `pnpm bench -- -g database`.
+
+## As built
+
+2026-12-13, on `claude/db-design-checks-661dbf`.
+
+- **Server** (`crates/applied-server/src/diagram_rules/`): `database_design.rs` (items 6 to 19, the
+  page's `Checks`, `is_indexed`, Tarjan without recursion), `naming.rs` (words, cases, the page's
+  own case, singular and plural), `reserved.rs` (185 words: PostgreSQL's and MySQL's reserved
+  words with SQLite's that need quotes). `mod.rs`: `Severity::Hint`, a problem's `rule`, `owner`
+  and `fixes`, `Checked` (the problems, those ignored, the counts, each list cut at 1 000) and
+  `checked_page`; the existing rules got ids (`duplicate-name`, `no-columns`, `no-primary-key`,
+  `column-name`, `duplicate-column`, `no-type`, `unknown-type`, `enum-values`, `relation-ends`,
+  `relation-type`, `relation-key`, `many-to-many`). `GET /v1/pages/{id}/problems` answers
+  `{ problems, ignored, counts }`. The page's settings accept `checks`, written whole with every
+  key.
+- **The foreign key's index** (item 6) asks `is_indexed(table, columns)`, the one place to call
+  `covering_index` once the indexes land: until then a column alone is indexed when unique, and
+  columns are when they are the first columns of the primary key.
+- **Agents**: `edit_database` gained `set_relation` and `unrelate` (the later of two relations
+  alike) for the fixes, `ignore` and `checks`; `ignore` on `add_table`, the columns and `relate`.
+  `check_page` and `edit_database` answer `problems`, `ignored`, `counts`; `read_whiteboard`
+  gives `checks`, each object's `ignore`, and the counts under `problems`.
+- **Front**: the definitions read and write `ignore` (`database-model.ts`, fixtures `ignores`);
+  `DatabaseEditing` gained the optional `keyOfId` and `deleteRelation`, which the fixes use; the
+  Problems tab is `database-panel/database-problems.tsx` and its edits `problem-fixes.ts`; the
+  page's checks are read by `diagrams/database-checks.ts` (outside the panel, which loads on
+  demand) and saved by the engine's `notebook.setPageSettings`. The board marks no hint; the pill
+  and the tab count errors and warnings.
+- **Measured**: the 2 000-table page (20 columns each, 3 000 relations) is checked in about 12 ms
+  in release (the best of 5 runs, `a_large_page_is_checked_quickly`).

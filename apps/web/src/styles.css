@@ -3796,3 +3796,150 @@ button.notebook-fold:hover {
 .dbp-count {
   font-weight: 600;
 }
+
+/* A Database page's Problems tab with its design checks (docs/specs/database-design-checks.md):
+   a hint's grey dot, a row's fix and ⋯ menu, the Hints and Ignored headings, the Checks */
+.problems-hint .problems-dot,
+.problems-dot.problems-hint {
+  background: #8b8d98;
+}
+
+.problems-row {
+  position: relative;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.problems-row .problems-line {
+  border-bottom: none;
+}
+
+.problems-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 0 16px 10px 34px;
+}
+
+.problems-actions .problems-fix {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.problems-more {
+  position: relative;
+  margin-left: auto;
+}
+
+.problems-more-button,
+.problems-checks-button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.problems-more-button:hover,
+.problems-checks-button:hover,
+.problems-checks-button[aria-pressed='true'] {
+  background: var(--color-segment);
+  color: var(--color-text);
+}
+
+.problems-menu {
+  position: absolute;
+  z-index: 8;
+  top: 30px;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  padding: 4px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+}
+
+.problems-menu button {
+  padding: 7px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.problems-menu button:hover {
+  background: var(--color-segment);
+}
+
+.problems-tab-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px 8px 16px;
+  border-bottom: 1px solid var(--color-line);
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.problems-group {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+  padding: 10px 16px;
+  border: none;
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-segment);
+  color: var(--color-muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+}
+
+.problems-group-count {
+  font-weight: 500;
+}
+
+.problems-list.problems-hints,
+.problems-list.problems-ignored {
+  flex: none;
+}
+
+.problems-checks-about {
+  margin: -6px 0 0;
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.problems-check-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+
+.problems-check-list label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  cursor: pointer;
+}

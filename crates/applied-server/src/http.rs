@@ -498,19 +498,16 @@ async fn page_delete(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) 
 // is saved, on the reader, so they never hold a write; none for a whiteboard or a note
 async fn page_problems(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Answer {
     let id = integer(&id)?;
-    let problems =
-        blocking(move || crate::diagram_rules::problems_of_page(&*lock(&app.reader)?, id)).await?;
-    let Some(problems) = problems else {
+    let checked =
+        blocking(move || crate::diagram_rules::checked_page(&*lock(&app.reader)?, id)).await?;
+    let Some(checked) = checked else {
         return Err(HttpError::new(404, "No such page."));
     };
-    let list: Vec<Value> = problems
-        .iter()
-        .map(crate::diagram_rules::Problem::json)
-        .collect();
 
+    // Its problems, those ignored apart, and the counts (docs/specs/database-design-checks.md)
     Ok(json_response(
         StatusCode::OK,
-        serde_json::to_vec(&serde_json::json!({ "problems": list })).unwrap_or_default(),
+        serde_json::to_vec(&checked.json()).unwrap_or_default(),
     ))
 }
 

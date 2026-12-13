@@ -117,7 +117,7 @@ pub const TOOLS: [Tool; 15] = [
     Tool {
         name: "check_page",
         title: "Check a diagram page",
-        description: "A diagram page's problems, as applied marks them: each with its severity (error or warning), its message and the bricks and arrows it is about. Errors first. A whiteboard or a note has none. Marks never block: fix them when it makes sense.",
+        description: "A diagram page's problems, as applied marks them: each with its rule (an id), its severity (error: the diagram is broken; warning: very likely a slip; hint: design advice a sound schema may go without), its message, the bricks, arrows and columns it is about, its owner (where an ignore is kept) and its fixes (each a label and the edit_database operation that applies it). Errors first, then warnings, then hints; the problems ignored on their objects are apart (ignored), and counts gives the totals. A whiteboard or a note has none. Marks never block: fix them when it makes sense, leave hints you disagree with, or ignore one on purpose with edit_database's ignore.",
         writes: false,
         schema: || {
             json!({
@@ -295,7 +295,7 @@ pub const TOOLS: [Tool; 15] = [
     Tool {
         name: "edit_database",
         title: "Edit a database",
-        description: "Changes to a Database page, in one step, tables and columns named rather than placed: applied sizes and places them. A table is one object with its columns; a column is an object { name, type, pk, not_null, unique, increment, default, check, note }, as { \"name\": \"email\", \"type\": \"text\", \"unique\": true, \"not_null\": true }: a column may be null unless it says not_null or is a key (pk), so set not_null wherever the column needs a value. A table given no columns starts with an id key, an integer with identity. A table may take an icon of the icon library (table by default): user, shopping-cart, box, tag, map-pin, shield, link, credit-card, chart-column, list. relate joins two columns, \"table.column\" each, from the foreign key (many to one by default) to the key it refers to; a foreign key with no type takes its key's. Many to many is allowed but warned: a join table is usual. Example: [{\"op\": \"add_table\", \"name\": \"users\", \"icon\": \"user\"}, {\"op\": \"add_table\", \"name\": \"orders\", \"columns\": [{\"name\": \"id\", \"type\": \"uuid\", \"pk\": true}, {\"name\": \"user_id\", \"not_null\": true}, {\"name\": \"total\", \"type\": \"numeric(10,2)\", \"check\": \"total >= 0\"}]}, {\"op\": \"relate\", \"from\": \"orders.user_id\", \"to\": \"users.id\", \"on_delete\": \"cascade\"}]. read_whiteboard gives the page's tables, enums, groups and relations as objects. The answer gives the ids by name, the columns' ids by \"table.column\", and the page's problems once saved; a problem never refuses an edit.",
+        description: "Changes to a Database page, in one step, tables and columns named rather than placed: applied sizes and places them. A table is one object with its columns; a column is an object { name, type, pk, not_null, unique, increment, default, check, note }, as { \"name\": \"email\", \"type\": \"text\", \"unique\": true, \"not_null\": true }: a column may be null unless it says not_null or is a key (pk), so set not_null wherever the column needs a value. A table given no columns starts with an id key, an integer with identity. A table may take an icon of the icon library (table by default): user, shopping-cart, box, tag, map-pin, shield, link, credit-card, chart-column, list. relate joins two columns, \"table.column\" each, from the foreign key (many to one by default) to the key it refers to; a foreign key with no type takes its key's. Many to many is allowed but warned: a join table is usual. Example: [{\"op\": \"add_table\", \"name\": \"users\", \"icon\": \"user\"}, {\"op\": \"add_table\", \"name\": \"orders\", \"columns\": [{\"name\": \"id\", \"type\": \"uuid\", \"pk\": true}, {\"name\": \"user_id\", \"not_null\": true}, {\"name\": \"total\", \"type\": \"numeric(10,2)\", \"check\": \"total >= 0\"}]}, {\"op\": \"relate\", \"from\": \"orders.user_id\", \"to\": \"users.id\", \"on_delete\": \"cascade\"}]. set_relation changes a relation named by from and to (cardinality, on_delete, on_update, name); unrelate removes one (the later of two alike). ignore keeps a warning or a hint of a rule on purpose: {\"op\": \"ignore\", \"on\": \"users.user\", \"rule\": \"reserved-word\"} (on: a table, an enum, \"table.column\" or \"table.column->table.column\" for a relation; \"ignored\": false to stop); tables and columns also take \"ignore\": [rules]. checks sets the page's design checks: {\"op\": \"checks\", \"checks\": {\"off\": [\"lone-table\"], \"naming\": {\"tables\": \"snake_case\", \"columns\": \"snake_case\", \"number\": \"plural\", \"fkSuffix\": true}}} (tables and columns: consistent, snake_case, camelCase, PascalCase or off; number: any, singular or plural). read_whiteboard gives the page's tables, enums, groups and relations as objects, its checks and its problems' counts. The answer gives the ids by name, the columns' ids by \"table.column\", and the page's problems once saved, each with its rule and fixes (edit_database operations); a problem never refuses an edit.",
         writes: true,
         schema: || {
             let column = json!({
@@ -310,11 +310,12 @@ pub const TOOLS: [Tool; 15] = [
                     "default": { "type": ["string", "null"], "description": "Its default value as SQL writes it ('placed', now()); none while auto-incremented." },
                     "check": { "type": ["string", "null"], "description": "A check, as total >= 0." },
                     "note": { "type": ["string", "null"] },
+                    "ignore": { "type": "array", "items": { "type": "string" }, "description": "The rules ignored on it (a problem's rule)." },
                 },
                 "required": ["name"],
             });
 
-            json!({
+            let mut schema = json!({
                 "type": "object",
                 "properties": {
                     "page": { "type": "integer" },
@@ -325,7 +326,7 @@ pub const TOOLS: [Tool; 15] = [
                         "items": {
                             "type": "object",
                             "properties": {
-                                "op": { "type": "string", "enum": ["add_table", "add_column", "update_column", "rename", "remove", "relate", "add_enum", "group"] },
+                                "op": { "type": "string", "enum": ["add_table", "add_column", "update_column", "rename", "remove", "relate", "set_relation", "unrelate", "add_enum", "group", "ignore", "checks"] },
                                 "name": { "type": "string", "description": "add_table, add_enum, group, add_column: its name; update_column: the column's new name; relate: the constraint's name." },
                                 "columns": { "type": "array", "items": column, "description": "add_table: its columns, in order; none gives an id key." },
                                 "icon": { "type": "string", "description": "add_table: its icon, a name of the icon library (user, shopping-cart, box, tag, map-pin, shield, link, credit-card, chart-column, list); table when none." },
@@ -339,7 +340,7 @@ pub const TOOLS: [Tool; 15] = [
                                 "increment": { "type": ["string", "null"], "enum": ["identity", "serial", null] },
                                 "default": { "type": ["string", "null"] }, "check": { "type": ["string", "null"] },
                                 "to": { "type": "string", "description": "rename: the new name; relate: \"table.column\" referred to." },
-                                "from": { "type": "string", "description": "relate: \"table.column\" of the foreign key." },
+                                "from": { "type": "string", "description": "relate, set_relation, unrelate: \"table.column\" of the foreign key." },
                                 "cardinality": { "type": "string", "enum": ["many_to_one", "one_to_one", "one_to_many", "many_to_many"], "default": "many_to_one", "description": "relate: from the foreign key's side to the key's." },
                                 "on_delete": { "type": "string", "enum": ["cascade", "restrict", "set null", "set default", "no action"] },
                                 "on_update": { "type": "string", "enum": ["cascade", "restrict", "set null", "set default", "no action"] },
@@ -353,7 +354,24 @@ pub const TOOLS: [Tool; 15] = [
                 },
                 "required": ["page", "operations"],
                 "additionalProperties": false,
-            })
+            });
+            // The design checks' arguments (docs/specs/database-design-checks.md, item 27), apart:
+            // one json! of them all passes the macro's recursion limit
+            let design = json!({
+                                "on": { "type": "string", "description": "ignore: the object, a table, an enum, \"table.column\" or \"table.column->table.column\"." },
+                                "rule": { "type": "string", "description": "ignore: the rule's id, as a problem gives it." },
+                                "ignored": { "type": "boolean", "description": "ignore: false to stop ignoring." },
+                                "ignore": { "type": "array", "items": { "type": "string" }, "description": "add_table, add_column, update_column, relate: the rules ignored on it." },
+                                "checks": { "type": "object", "description": "checks: { off: [rules], naming: { tables, columns, number, fkSuffix } }, the keys given replaced." },
+            });
+            if let (Some(properties), Value::Object(design)) = (
+                schema["properties"]["operations"]["items"]["properties"].as_object_mut(),
+                design,
+            ) {
+                properties.extend(design);
+            }
+
+            schema
         },
     },
     Tool {

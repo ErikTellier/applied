@@ -7,8 +7,11 @@
 
 pub mod columns;
 pub mod database;
+pub mod database_design;
 pub mod layout;
 pub mod model;
+pub mod naming;
+pub mod reserved;
 
 use applied_contracts::arrow::ArrowFields;
 use applied_contracts::change::BrickFields;
@@ -22,18 +25,76 @@ use crate::changes::{BRICK_COLUMNS, brick_of_row};
 /// Severity
 ///
 /// Usage:  how bad a problem is: an error (red) breaks the diagram's meaning, a warning (amber)
-/// is likely a slip.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// is likely a slip, a hint (grey) is advice a sound schema may go without
+/// (docs/specs/database-design-checks.md, item 1). In that order, the list's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
     Error,
     Warning,
+    Hint,
+}
+
+impl Severity {
+    /// name
+    ///
+    /// Returns: its name as the API and the agents give it
+    pub fn name(self) -> &'static str {
+        match self {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+            Severity::Hint => "hint",
+        }
+    }
+}
+
+/// Owner
+///
+/// Usage:  the object a problem's ignore is kept on (docs/specs/database-design-checks.md, item
+/// 23): a table's or an enum's brick, a column of a table, or a relation's arrow; None for a
+/// problem nothing owns (it cannot be ignored).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Owner {
+    None,
+    Brick(i64),
+    Column(i64, u32),
+    Arrow(i64),
+}
+
+impl Owner {
+    /// json
+    ///
+    /// Returns: the owner as the API gives it: `{ brick }`, `{ brick, column }`, `{ arrow }`, or
+    ///          null
+    pub fn json(self) -> Value {
+        match self {
+            Owner::None => Value::Null,
+            Owner::Brick(brick) => json!({ "brick": brick }),
+            Owner::Column(brick, column) => json!({ "brick": brick, "column": column }),
+            Owner::Arrow(arrow) => json!({ "arrow": arrow }),
+        }
+    }
+}
+
+/// Fix
+///
+/// Usage:  a quick fix (docs/specs/database-design-checks.md, item 25): its label as its button
+/// says it, the edit the front makes through DatabaseEditing (`{ kind, … }` by ids: `rename`,
+/// `set_column`, `set_relation`, `delete_relation`), and the `edit_database` operation an agent
+/// applies for the same edit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fix {
+    pub label: String,
+    pub edit: Value,
+    pub op: Value,
 }
 
 /// Problem
 ///
 /// Usage:  a broken rule: its severity, its message as the panel shows it, the bricks and arrows
 /// it is about (their ids), the first being where the panel flies to, and the columns it is about
-/// (a table brick's id and a column's id in its definition), whose rows the front outlines.
+/// (a table brick's id and a column's id in its definition), whose rows the front outlines. Its
+/// rule's id, the object its ignore is kept on and its quick fixes
+/// (docs/specs/database-design-checks.md, items 3, 23 and 25).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Problem {
     pub severity: Severity,
@@ -41,19 +102,81 @@ pub struct Problem {
     pub bricks: Vec<i64>,
     pub arrows: Vec<i64>,
     pub columns: Vec<(i64, u32)>,
+    pub rule: &'static str,
+    pub owner: Owner,
+    pub fixes: Vec<Fix>,
 }
 
 impl Problem {
+    /// new
+    ///
+    /// Args:    rule: its id; severity; message
+    /// Returns: a problem about nothing yet, owned by nothing, with no fix
+    pub fn new(rule: &'static str, severity: Severity, message: String) -> Self {
+        Self {
+            severity,
+            message,
+            bricks: Vec::new(),
+            arrows: Vec::new(),
+            columns: Vec::new(),
+            rule,
+            owner: Owner::None,
+            fixes: Vec::new(),
+        }
+    }
+
+    /// rule
+    ///
+    /// Args:    rule: its rule's id
+    /// Returns: the problem with it, its owner made the default one (`owned`) when it has none
+    pub fn rule(mut self, rule: &'static str) -> Self {
+        self.rule = rule;
+        if self.owner == Owner::None {
+            self.owner = self.default_owner();
+        }
+        self
+    }
+
+    /// owned
+    ///
+    /// Args:    owner: where its ignore is kept
+    /// Returns: the problem with it
+    pub fn owned(mut self, owner: Owner) -> Self {
+        self.owner = owner;
+        self
+    }
+
+    /// fix
+    ///
+    /// Args:    fix: one more quick fix
+    /// Returns: the problem with it
+    pub fn fix(mut self, fix: Fix) -> Self {
+        self.fixes.push(fix);
+        self
+    }
+
+    // Its first column, else its first relation, else its first brick: the object a problem is
+    // first about
+    fn default_owner(&self) -> Owner {
+        if let Some((brick, column)) = self.columns.first() {
+            Owner::Column(*brick, *column)
+        } else if let Some(arrow) = self.arrows.first() {
+            Owner::Arrow(*arrow)
+        } else if let Some(brick) = self.bricks.first() {
+            Owner::Brick(*brick)
+        } else {
+            Owner::None
+        }
+    }
+
     /// json
     ///
     /// Returns: the problem as the API and the agents give it; `columns` is `[{ brick, id }]`,
     ///          empty when the problem is about no column
     pub fn json(&self) -> Value {
         json!({
-            "severity": match self.severity {
-                Severity::Error => "error",
-                Severity::Warning => "warning",
-            },
+            "rule": self.rule,
+            "severity": self.severity.name(),
             "message": self.message,
             "bricks": self.bricks,
             "arrows": self.arrows,
@@ -62,6 +185,65 @@ impl Problem {
                 .iter()
                 .map(|(brick, id)| json!({ "brick": brick, "id": id }))
                 .collect::<Vec<_>>(),
+            "owner": self.owner.json(),
+            "fixes": self
+                .fixes
+                .iter()
+                .map(|fix| {
+                    let mut edit = fix.edit.clone();
+                    if let Value::Object(map) = &mut edit {
+                        map.insert("label".into(), json!(fix.label));
+                        map.insert("op".into(), fix.op.clone());
+                    }
+                    edit
+                })
+                .collect::<Vec<_>>(),
+        })
+    }
+}
+
+/// The most problems an answer lists (docs/specs/database-design-checks.md, "Performance"): the
+/// first ones, errors first; the counts stay true.
+pub const LISTED_PROBLEMS: usize = 1000;
+
+/// Checked
+///
+/// Usage:  a page's problems, errors then warnings then hints, and those ignored on their objects
+/// apart (docs/specs/database-design-checks.md, items 22 and 24).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Checked {
+    pub problems: Vec<Problem>,
+    pub ignored: Vec<Problem>,
+}
+
+impl Checked {
+    /// json
+    ///
+    /// Returns: `{ problems, ignored, counts: { error, warning, hint, ignored } }`, each list
+    ///          cut at LISTED_PROBLEMS
+    pub fn json(&self) -> Value {
+        let count = |severity| {
+            self.problems
+                .iter()
+                .filter(|problem| problem.severity == severity)
+                .count()
+        };
+        let listed = |list: &[Problem]| -> Vec<Value> {
+            list.iter()
+                .take(LISTED_PROBLEMS)
+                .map(Problem::json)
+                .collect()
+        };
+
+        json!({
+            "problems": listed(&self.problems),
+            "ignored": listed(&self.ignored),
+            "counts": {
+                "error": count(Severity::Error),
+                "warning": count(Severity::Warning),
+                "hint": count(Severity::Hint),
+                "ignored": self.ignored.len(),
+            },
         })
     }
 }
@@ -69,26 +251,39 @@ impl Problem {
 /// problems_of_page
 ///
 /// Args:    connection; page: a page's id
-/// Returns: its problems, errors first, in the order its rules give them; none for a page that is
-///          not a diagram, or of a type with no rules here; None when there is no such page
+/// Returns: its problems not ignored, errors first, in the order its rules give them; none for a
+///          page that is not a diagram, or of a type with no rules here; None when there is no
+///          such page
 pub fn problems_of_page(
     connection: &Connection,
     page: i64,
 ) -> Result<Option<Vec<Problem>>, crate::db::DbError> {
-    let Some((diagram, _, region)) = crate::notebook::diagram_of(connection, page)? else {
+    Ok(checked_page(connection, page)?.map(|checked| checked.problems))
+}
+
+/// checked_page
+///
+/// Args:    connection; page: a page's id
+/// Returns: its problems, errors then warnings then hints, in the order its rules give them, and
+///          those ignored apart; the page's settings turn design checks off
+///          (docs/specs/database-design-checks.md, item 21). None when there is no such page
+pub fn checked_page(
+    connection: &Connection,
+    page: i64,
+) -> Result<Option<Checked>, crate::db::DbError> {
+    let Some((diagram, settings, region)) = crate::notebook::diagram_of(connection, page)? else {
         return Ok(None);
     };
     let Some(diagram) = diagram else {
-        return Ok(Some(Vec::new()));
+        return Ok(Some(Checked::default()));
     };
     let (bricks, arrows) = page_contents(connection, region)?;
-    let mut problems = match diagram.as_str() {
-        "database" => database::problems(&bricks, &arrows),
-        _ => Vec::new(),
+    let checked = match diagram.as_str() {
+        "database" => database::checked(&bricks, &arrows, &database_design::Checks::of(&settings)),
+        _ => Checked::default(),
     };
-    problems.sort_by_key(|problem| problem.severity == Severity::Warning);
 
-    Ok(Some(problems))
+    Ok(Some(checked))
 }
 
 /// Contents

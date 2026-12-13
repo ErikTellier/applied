@@ -266,9 +266,14 @@ fn draws_the_data_model_as_a_database_page_with_no_problem() {
         relation.from > 0 && relation.to > 0
     }));
 
-    let problems = applied_server::diagram_rules::problems_of_page(&connection, id)
+    // No error nor warning; design hints are advice (docs/specs/database-design-checks.md,
+    // acceptance criterion 1)
+    let problems: Vec<_> = applied_server::diagram_rules::problems_of_page(&connection, id)
         .expect("checked")
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|problem| problem.severity != applied_server::diagram_rules::Severity::Hint)
+        .collect();
     assert!(
         problems.is_empty(),
         "{:?}",

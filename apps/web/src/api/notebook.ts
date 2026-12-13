@@ -303,16 +303,89 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
+ * ProblemOwner
+ *
+ * Usage:  the object a problem's ignore is kept on (docs/specs/database-design-checks.md, item
+ * 23): a table's or an enum's brick, a column of a table, or a relation's arrow.
+ */
+export type ProblemOwner = { brick: number; column?: number } | { arrow: number };
+
+/**
+ * ProblemFix
+ *
+ * Usage:  a quick fix (docs/specs/database-design-checks.md, item 25): its label, its edit by ids
+ * (a rename, a column's or a relation's fields, a relation deleted), and the edit_database
+ * operation agents apply for it.
+ */
+export type ProblemFix = { label: string; op?: unknown } & (
+  | { kind: 'rename'; brick: number; column?: number; to: string }
+  | {
+      kind: 'set_column';
+      brick: number;
+      column: number;
+      patch: { type?: string; unique?: boolean; notNull?: boolean };
+    }
+  | {
+      kind: 'set_relation';
+      arrow: number;
+      patch: { cardinality?: string; onDelete?: string; onUpdate?: string };
+    }
+  | { kind: 'delete_relation'; arrow: number }
+);
+
+/**
  * PageProblem
  *
  * Usage:  a broken rule of a diagram page (docs/specs/diagram-pages.md, item 6): its severity,
- * its message, and the bricks and arrows it is about, by id (the first is where a click flies).
+ * its message, and the bricks and arrows it is about, by id (the first is where a click flies);
+ * its rule's id, its owner and its fixes (docs/specs/database-design-checks.md).
  */
 export interface PageProblem {
-  severity: 'error' | 'warning';
+  severity: 'error' | 'warning' | 'hint';
   message: string;
   bricks: number[];
   arrows: number[];
+  rule?: string;
+  owner?: ProblemOwner | null;
+  fixes?: ProblemFix[];
+}
+
+/**
+ * PageChecked
+ *
+ * Usage:  a page's problems as its type's rules find them, errors then warnings then hints, those
+ * ignored on their objects apart, and the counts (the lists are cut at 1 000).
+ */
+export interface PageChecked {
+  problems: PageProblem[];
+  ignored: PageProblem[];
+  counts: { error: number; warning: number; hint: number; ignored: number };
+}
+
+/**
+ * pageChecked
+ *
+ * Args:    id: a page's
+ * Returns: its problems, those ignored and the counts, as its type's rules find them in what is
+ *          saved; none for a whiteboard or a note
+ */
+export async function pageChecked(id: number): Promise<PageChecked> {
+  const answer = await send<Partial<PageChecked>>('GET', `/v1/pages/${String(id)}/problems`);
+  const problems = answer.problems ?? [];
+  const ignored = answer.ignored ?? [];
+  const count = (severity: PageProblem['severity']): number =>
+    problems.filter((problem) => problem.severity === severity).length;
+
+  return {
+    problems,
+    ignored,
+    counts: answer.counts ?? {
+      error: count('error'),
+      warning: count('warning'),
+      hint: count('hint'),
+      ignored: ignored.length,
+    },
+  };
 }
 
 /**
@@ -323,7 +396,5 @@ export interface PageProblem {
  *          a whiteboard or a note
  */
 export async function pageProblems(id: number): Promise<PageProblem[]> {
-  const answer = await send<{ problems: PageProblem[] }>('GET', `/v1/pages/${String(id)}/problems`);
-
-  return answer.problems;
+  return (await pageChecked(id)).problems;
 }

@@ -98,5 +98,36 @@
       "relation": { "from": 3, "to": 1, "onDelete": null, "onUpdate": null, "name": null },
       "canonical": "{\"v\":1,\"from\":3,\"to\":1,\"onDelete\":null,\"onUpdate\":null,\"name\":null}"
     }
+  ],
+  "aboutIgnores": "A definition's design checks ignored (docs/specs/database-design-checks.md, item 22): a sorted list of rule ids, each once, written last and only when it holds one.",
+  "ignores": [
+    {
+      "kind": "table",
+      "text": "{\"v\":1,\"name\":\"user\",\"icon\":null,\"note\":null,\"next\":3,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":2,\"name\":\"order\",\"type\":\"text\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null,\"ignore\":[\"reserved-word\",\"\",7,\"reserved-word\"]}],\"ignore\":[\"reserved-word\",\"naming\",\"naming\"]}",
+      "canonical": "{\"v\":1,\"name\":\"user\",\"icon\":null,\"note\":null,\"next\":3,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"pk\":true,\"notNull\":true,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null},{\"id\":2,\"name\":\"order\",\"type\":\"text\",\"pk\":false,\"notNull\":false,\"unique\":false,\"increment\":null,\"default\":null,\"check\":null,\"note\":null,\"ignore\":[\"reserved-word\"]}],\"ignore\":[\"naming\",\"reserved-word\"]}",
+      "ignore": ["naming", "reserved-word"],
+      "columns": {
+        "1": [],
+        "2": ["reserved-word"]
+      }
+    },
+    {
+      "kind": "enum",
+      "text": "{\"v\":1,\"name\":\"kind\",\"values\":[{\"name\":\"a\",\"note\":null}],\"ignore\":\"unused-enum\"}",
+      "canonical": "{\"v\":1,\"name\":\"kind\",\"values\":[{\"name\":\"a\",\"note\":null}]}",
+      "ignore": []
+    },
+    {
+      "kind": "enum",
+      "text": "{\"v\":1,\"name\":\"kind\",\"values\":[{\"name\":\"a\",\"note\":null}],\"ignore\":[\"unused-enum\"]}",
+      "canonical": "{\"v\":1,\"name\":\"kind\",\"values\":[{\"name\":\"a\",\"note\":null}],\"ignore\":[\"unused-enum\"]}",
+      "ignore": ["unused-enum"]
+    },
+    {
+      "kind": "relation",
+      "text": "{\"v\":1,\"from\":2,\"to\":1,\"onDelete\":null,\"onUpdate\":null,\"name\":null,\"ignore\":[\"many-to-many\",\"fk-cycle\"]}",
+      "canonical": "{\"v\":1,\"from\":2,\"to\":1,\"onDelete\":null,\"onUpdate\":null,\"name\":null,\"ignore\":[\"fk-cycle\",\"many-to-many\"]}",
+      "ignore": ["fk-cycle", "many-to-many"]
+    }
   ]
 }

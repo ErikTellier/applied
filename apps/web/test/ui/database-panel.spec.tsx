@@ -20,7 +20,8 @@ import {
 } from '../../src/ui/database-panel/database-panel.js';
 import { fakeDatabase, type FakeDatabase } from '../../src/ui/database-panel/fake-database.js';
 import { DatabaseTabPanel } from '../../src/ui/database-tab.js';
-import type { PageProblem } from '../../src/api/notebook.js';
+import type { PageChecked } from '../../src/api/notebook.js';
+import { checksOf } from '../../src/diagrams/database-checks.js';
 
 afterEach(() => {
   cleanup();
@@ -34,7 +35,7 @@ function Panel({
   onClose = () => undefined,
 }: {
   db: FakeDatabase;
-  problems?: PageProblem[];
+  problems?: PageChecked['problems'];
   focusColumn?: ColumnFocus;
   onClose?: () => void;
 }): ReactElement {
@@ -42,7 +43,13 @@ function Panel({
     <DatabasePanel
       editing={db.editing}
       actions={db.actions}
-      problems={problems}
+      checked={{
+        problems,
+        ignored: [],
+        counts: { error: problems.length, warning: 0, hint: 0, ignored: 0 },
+      }}
+      checks={checksOf(undefined)}
+      onChecks={() => undefined}
       onPickProblem={() => undefined}
       tab="selection"
       onTab={() => undefined}

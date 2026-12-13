@@ -31,12 +31,13 @@ use crate::changes::read_brick;
 use crate::diagram_rules::database::{
     ROLE_ENUM, ROLE_GROUP, ROLE_RELATION, ROLE_TABLE, enums_of, relations_of, tables_of,
 };
+use crate::diagram_rules::database_design::Checks;
 use crate::diagram_rules::layout::{enum_size, row_middle, table_size};
 use crate::diagram_rules::model::{
-    ACTIONS, ColumnDef, EnumDef, EnumValue, RelationDef, TableDef, new_table_def, write_enum,
-    write_relation, write_table,
+    ACTIONS, ColumnDef, EnumDef, EnumValue, RelationDef, TableDef, new_table_def, read_ignore,
+    write_enum, write_relation, write_table,
 };
-use crate::diagram_rules::{Problem, page_contents, problems_of_page};
+use crate::diagram_rules::{checked_page, page_contents};
 
 // A brick's borders: none, thin (as board.rs names them)
 const BORDER_NONE: u8 = 0;
@@ -81,10 +82,15 @@ pub fn database_of(connection: &Connection, id: i64) -> Result<Page, ToolError> 
 /// Returns: the page's problems (a diagram page's; none for a whiteboard or a note), errors first
 pub fn check_page(connection: &Connection, args: &Value) -> ToolResult {
     let id = required_integer(args, "page")?;
-    let problems = problems_of_page(connection, id)?
+    let checked = checked_page(connection, id)?
         .ok_or_else(|| ToolError(format!("There is no page {id}.")))?;
+    let mut answer = checked.json();
 
-    Ok(json!({ "page": id, "problems": problems.iter().map(Problem::json).collect::<Vec<_>>() }))
+    if let Value::Object(map) = &mut answer {
+        map.insert("page".into(), json!(id));
+    }
+
+    Ok(answer)
 }
 
 // The fields a table's or an enum's brick starts from: a plain brick (not a frame: it holds
@@ -198,6 +204,8 @@ struct Link {
     // A saved arrow's fields, to write its ends again when its tables change
     saved: Option<ArrowFields>,
     removed: bool,
+    // Its definition or its heads changed by the call (set_relation, ignore)
+    changed: bool,
 }
 
 // A page's tables and enums, its relations between them, and its groups' bricks
@@ -257,6 +265,7 @@ fn objects_of(connection: &Connection, page: &Page) -> Result<Saved, ToolError> 
                 key: None,
                 saved,
                 removed: false,
+                changed: false,
             });
         }
     }
@@ -300,9 +309,18 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
     let (mut objects, mut links, _) = objects_of(connection, &page)?;
     let mut placer = Placer::new(connection, &region)?;
     let mut groups: Vec<NewGroup> = Vec::new();
+    // The page's design checks, when an operation sets them (docs/specs/database-design-checks.md,
+    // item 27)
+    let mut checks: Option<Checks> = None;
 
     for (index, operation) in operations.iter().enumerate() {
         let at = |error: ToolError| ToolError(format!("operations[{index}]: {}", error.0));
+
+        if operation.get("op").and_then(Value::as_str) == Some("checks") {
+            checks = Some(checks_arg(connection, &page, operation, checks.take()).map_err(at)?);
+            continue;
+        }
+
         apply(
             operation,
             &region,
@@ -321,8 +339,21 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
         if operations.len() == 1 { "" } else { "s" }
     );
     let (plan, columns) = plan_of(connection, &region, &mut objects, &links, &groups)?;
-    let answer = run_plan(connection, &page, &region, plan, "edit_database", &summary)?;
-    let problems = problems_of_page(connection, page.id)?.unwrap_or_default();
+    let answer = if plan.changes.is_empty() {
+        json!({ "added": 0, "changed": 0, "deleted": 0 })
+    } else {
+        run_plan(connection, &page, &region, plan, "edit_database", &summary)?
+    };
+
+    if let Some(checks) = &checks {
+        connection.execute(
+            "UPDATE page SET settings = json_set(settings, '$.checks', json(?2)) WHERE id = ?1",
+            rusqlite::params![page.id, checks.json().to_string()],
+        )?;
+    }
+
+    let checked = checked_page(connection, page.id)?.unwrap_or_default();
+    let found = checked.json();
 
     Ok(json!({
         "page": page.id,
@@ -331,8 +362,134 @@ pub fn edit_database(connection: &Connection, args: &Value) -> ToolResult {
         "added": answer.get("added"),
         "changed": answer.get("changed"),
         "deleted": answer.get("deleted"),
-        "problems": problems.iter().map(Problem::json).collect::<Vec<_>>(),
+        "problems": found["problems"],
+        "ignored": found["ignored"],
+        "counts": found["counts"],
     }))
+}
+
+// A `checks` operation: the page's design checks, the keys it gives replacing the saved ones (or
+// those an earlier operation of the call set)
+fn checks_arg(
+    connection: &Connection,
+    page: &Page,
+    operation: &Value,
+    before: Option<Checks>,
+) -> Result<Checks, ToolError> {
+    let saved = match before {
+        Some(checks) => checks.json(),
+        None => {
+            let settings = crate::notebook::diagram_of(connection, page.id)?
+                .map(|(_, settings, _)| settings)
+                .unwrap_or_default();
+            Checks::of(&settings).json()
+        }
+    };
+    let Some(Value::Object(given)) = operation.get("checks") else {
+        return refuse(
+            "checks: an object, as { \"off\": [\"lone-table\"], \"naming\": { \"tables\": \"snake_case\" } }",
+        );
+    };
+    let mut merged = saved;
+
+    if let Some(off) = given.get("off") {
+        merged["off"] = off.clone();
+    }
+    if let Some(Value::Object(naming)) = given.get("naming") {
+        for (key, value) in naming {
+            merged["naming"][key] = value.clone();
+        }
+    } else if given.contains_key("naming") {
+        return refuse("checks.naming: an object");
+    }
+    if let Some(other) = given.keys().find(|key| *key != "off" && *key != "naming") {
+        return refuse(format!("checks.{other}: not a setting (off, naming)"));
+    }
+
+    Checks::checked(&merged).map_err(ToolError)
+}
+
+// The link a "from" and "to" pair names, either way round: the first, or the last when asked
+fn link_arg(
+    objects: &[Object],
+    links: &[Link],
+    operation: &Value,
+    last: bool,
+) -> Result<usize, ToolError> {
+    let (from_table, from_column) = dotted(operation, "from")?;
+    let (to_table, to_column) = dotted(operation, "to")?;
+    let end = |table: &str, column: &str| -> Option<(usize, u32)> {
+        let at = find_table(objects, table)?;
+        let (_, found) = objects[at].table()?.column_named(column)?;
+        Some((at, found.id))
+    };
+    let missing = || {
+        ToolError(format!(
+            "There is no relation from {from_table}.{from_column} to {to_table}.{to_column}."
+        ))
+    };
+    let from = end(&from_table, &from_column).ok_or_else(missing)?;
+    let to = end(&to_table, &to_column).ok_or_else(missing)?;
+    let matches = |link: &&Link| {
+        !link.removed
+            && (((link.from, link.def.from) == from && (link.to, link.def.to) == to)
+                || ((link.from, link.def.from) == to && (link.to, link.def.to) == from))
+    };
+    let mut found = links
+        .iter()
+        .enumerate()
+        .filter(|(_, link)| matches(link))
+        .map(|(index, _)| index);
+    let index = if last {
+        found.next_back()
+    } else {
+        found.next()
+    };
+
+    index.ok_or_else(missing)
+}
+
+// The object an `ignore` operation names: a table, an enum, "table.column", or a relation
+// "table.column->table.column", and its list of rules ignored
+fn ignore_target<'a>(
+    objects: &'a mut [Object],
+    links: &'a mut [Link],
+    on: &str,
+) -> Result<&'a mut Vec<String>, ToolError> {
+    if let Some((from, to)) = on.split_once("->") {
+        let index = link_arg(
+            objects,
+            links,
+            &json!({ "from": from.trim(), "to": to.trim() }),
+            false,
+        )?;
+        links[index].changed = true;
+        return Ok(&mut links[index].def.ignore);
+    }
+
+    let (name, column) = match on.split_once('.') {
+        Some((name, column)) => (name, Some(column)),
+        None => (on, None),
+    };
+    let at = find_any(objects, name)
+        .ok_or_else(|| ToolError(format!("on: there is no table nor enum named {name}.")))?;
+    objects[at].changed = true;
+
+    match (&mut objects[at].def, column) {
+        (Def::Table(table), None) => Ok(&mut table.ignore),
+        (Def::Enum(enumeration), None) => Ok(&mut enumeration.ignore),
+        (Def::Table(table), Some(column)) => {
+            let wanted = column.to_lowercase();
+            let table_name = table.name.clone();
+            table
+                .columns
+                .iter_mut()
+                .find(|item| item.name.to_lowercase() == wanted)
+                .map(|item| &mut item.ignore)
+                .ok_or_else(|| ToolError(format!("on: {table_name} has no column {column}.")))
+        }
+        (Def::Enum(_), Some(_)) => refuse(format!("on: {name} is an enum: it has no columns.")),
+    }
 }
 
 // One operation, applied to the call's objects
@@ -376,6 +533,7 @@ fn apply(
                 Def::Enum(EnumDef {
                     name,
                     values: values_arg(operation)?,
+                    ignore: ignore_arg(operation)?,
                 })
             } else {
                 let mut table = match operation.get("columns") {
@@ -386,10 +544,12 @@ fn apply(
                         note: None,
                         next: 1,
                         columns: Vec::new(),
+                        ignore: Vec::new(),
                     }
                     .with_columns(list)?,
                 };
                 table.icon = icon_arg(operation)?;
+                table.ignore = ignore_arg(operation)?;
                 table.note = optional_text(operation, "note")?;
                 Def::Table(table)
             };
@@ -594,9 +754,11 @@ fn apply(
                     on_delete: action_arg(operation, "on_delete")?,
                     on_update: action_arg(operation, "on_update")?,
                     name: optional_text(operation, "name")?,
+                    ignore: ignore_arg(operation)?,
                 },
                 start_head,
                 end_head,
+                changed: false,
                 key: Some(format!(
                     "{from_table}.{from_column} -> {to_table}.{to_column}"
                 )),
@@ -635,10 +797,71 @@ fn apply(
                 tables,
             });
         }
+        "set_relation" => {
+            let index = link_arg(objects, links, operation, false)?;
+            let link = &mut links[index];
+
+            if operation.get("cardinality").is_some() {
+                let (from_many, to_many) = cardinality_arg(operation)?;
+                let optional = matches!(link.start_head, HEAD_ZERO_OR_MANY | HEAD_ZERO_OR_ONE);
+                link.start_head = match (from_many, optional) {
+                    (true, true) => HEAD_ZERO_OR_MANY,
+                    (true, false) => HEAD_ONE_OR_MANY,
+                    (false, true) => HEAD_ZERO_OR_ONE,
+                    (false, false) => HEAD_ONE,
+                };
+                link.end_head = if to_many { HEAD_ONE_OR_MANY } else { HEAD_ONE };
+            }
+            for (name, field) in [
+                ("on_delete", &mut link.def.on_delete),
+                ("on_update", &mut link.def.on_update),
+            ] {
+                if operation.get(name).is_some() {
+                    *field = action_arg(operation, name)?;
+                }
+            }
+            if operation.get("name").is_some() {
+                link.def.name = optional_text(operation, "name")?;
+            }
+            link.changed = true;
+        }
+        "unrelate" => {
+            // The later of two relations alike goes: the copy (docs/specs/database-design-checks.md,
+            // item 15)
+            let index = link_arg(objects, links, operation, true)?;
+            links[index].removed = true;
+        }
+        "ignore" => {
+            let on = text_arg(operation, "on")?
+                .filter(|on| !on.trim().is_empty())
+                .ok_or_else(|| {
+                    ToolError(
+                        "on: a table, an enum, \"table.column\" or \"table.column->table.column\""
+                            .into(),
+                    )
+                })?;
+            let rule = text_arg(operation, "rule")?.unwrap_or_default();
+            let ignored = match operation.get("ignored") {
+                None | Some(Value::Null) => true,
+                Some(Value::Bool(value)) => *value,
+                Some(_) => return refuse("ignored: true or false"),
+            };
+
+            if rule.is_empty() {
+                return refuse("rule: a rule's id, as a problem gives it");
+            }
+
+            let list = ignore_target(objects, links, on.trim())?;
+            list.retain(|item| *item != rule);
+            if ignored {
+                list.push(rule);
+                list.sort();
+            }
+        }
         "" => return refuse("op: missing"),
         other => {
             return refuse(format!(
-                "op: \"{other}\" is not add_table, add_column, update_column, rename, remove, relate, add_enum nor group"
+                "op: \"{other}\" is not add_table, add_column, update_column, rename, remove, relate, set_relation, unrelate, add_enum, group, ignore nor checks"
             ));
         }
     }
@@ -766,13 +989,19 @@ fn plan_of(
                     arrow.insert("role".into(), json!(ROLE_RELATION));
                 }
             }
-            (Some(id), Some(saved)) if from.changed || to.changed => {
+            (Some(id), Some(saved)) if from.changed || to.changed || link.changed => {
                 let mut fields = crate::store::arrow_json(saved);
 
                 if let Some(record) = fields.as_object_mut() {
                     record.retain(|key, _| key == "start" || key == "end");
                     record.insert("start".into(), start);
                     record.insert("end".into(), end);
+
+                    if link.changed {
+                        record.insert("startHead".into(), json!(link.start_head));
+                        record.insert("endHead".into(), json!(link.end_head));
+                        record.insert("text".into(), json!(write_relation(&link.def)));
+                    }
                 }
 
                 plan.changes
@@ -976,6 +1205,10 @@ fn column_fields(args: &Value, mut column: ColumnDef) -> Result<ColumnDef, ToolE
         }
     }
 
+    if args.get("ignore").is_some() {
+        column.ignore = ignore_arg(args)?;
+    }
+
     if column.pk {
         column.not_null = true;
     }
@@ -985,6 +1218,18 @@ fn column_fields(args: &Value, mut column: ColumnDef) -> Result<ColumnDef, ToolE
     }
 
     Ok(column)
+}
+
+// The rules an object ignores, as an operation gives them (docs/specs/database-design-checks.md,
+// item 27): rules' ids; an unknown one is kept, as the definitions keep it
+fn ignore_arg(args: &Value) -> Result<Vec<String>, ToolError> {
+    match args.get("ignore") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(list)) if list.iter().all(Value::is_string) => {
+            Ok(read_ignore(args.get("ignore")))
+        }
+        Some(_) => refuse("ignore: a list of rules' ids, as problems give them"),
+    }
 }
 
 // A table or an enum by its name, case aside
@@ -1138,6 +1383,7 @@ fn column_view(column: &ColumnDef) -> Value {
         "default": column.default,
         "check": column.check,
         "note": column.note,
+        "ignore": column.ignore,
     })
 }
 
@@ -1187,6 +1433,7 @@ pub fn database_view(connection: &Connection, page: &Page) -> Result<Value, Tool
                 "note": table.note,
                 "color": color_name(object.color),
                 "group": group_of(id),
+                "ignore": table.ignore,
                 "columns": table.columns.iter().map(column_view).collect::<Vec<_>>(),
             }),
             Def::Enum(enumeration) => json!({
@@ -1198,6 +1445,7 @@ pub fn database_view(connection: &Connection, page: &Page) -> Result<Value, Tool
                     .iter()
                     .map(|value| json!({ "name": value.name, "note": value.note }))
                     .collect::<Vec<_>>(),
+                "ignore": enumeration.ignore,
             }),
         };
 
@@ -1257,9 +1505,27 @@ pub fn database_view(connection: &Connection, page: &Page) -> Result<Value, Tool
                 "on_delete": link.def.on_delete,
                 "on_update": link.def.on_update,
                 "name": link.def.name,
+                "ignore": link.def.ignore,
             })
         })
         .collect();
 
-    Ok(json!({ "tables": tables, "enums": enums, "groups": groups, "relations": relations }))
+    // The page's checks and its problems' counts; the list is check_page's, so a read stays short
+    // (docs/specs/database-design-checks.md, item 28)
+    let settings = crate::notebook::diagram_of(connection, page.id)?
+        .map(|(_, settings, _)| settings)
+        .unwrap_or_default();
+    let counts = checked_page(connection, page.id)?
+        .unwrap_or_default()
+        .json()["counts"]
+        .clone();
+
+    Ok(json!({
+        "tables": tables,
+        "enums": enums,
+        "groups": groups,
+        "relations": relations,
+        "checks": Checks::of(&settings).json(),
+        "problems": counts,
+    }))
 }

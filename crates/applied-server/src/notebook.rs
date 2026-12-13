@@ -81,9 +81,10 @@ fn default_settings(_diagram: &str) -> Value {
     json!({})
 }
 
-// A type's settings as a body gives them, checked against the type. None is offered yet; a
-// Database page's old dialect is dropped, so a page deleted before it went comes back (the
-// dialects were dropped, docs/specs/database-editor.md)
+// A type's settings as a body gives them, checked against the type: a Database page's design
+// checks (docs/specs/database-design-checks.md, item 21), written whole. A Database page's old
+// dialect is dropped, so a page deleted before it went comes back (the dialects were dropped,
+// docs/specs/database-editor.md)
 fn settings_rule(diagram: &str, settings: &Value) -> Result<Value, Refused> {
     let refuse = |message: &str| {
         Err(Refused {
@@ -94,11 +95,17 @@ fn settings_rule(diagram: &str, settings: &Value) -> Result<Value, Refused> {
     let Some(fields) = settings.as_object() else {
         return refuse("settings: not an object");
     };
-    let kept = default_settings(diagram);
+    let mut kept = default_settings(diagram);
 
-    for name in fields.keys() {
+    for (name, value) in fields {
         match (diagram, name.as_str()) {
             ("database", "dialect") => {}
+            ("database", "checks") => {
+                match crate::diagram_rules::database_design::Checks::checked(value) {
+                    Ok(checks) => kept["checks"] = checks.json(),
+                    Err(message) => return refuse(&message),
+                }
+            }
             _ => return refuse("settings: not a setting of this page's type"),
         }
     }

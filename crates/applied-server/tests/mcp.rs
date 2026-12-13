@@ -56,6 +56,19 @@ async fn tool(app: &Arc<App>, name: &str, arguments: Value) -> (bool, Value) {
     )
 }
 
+// A page's problems without its hints (docs/specs/database-design-checks.md): advice the tests of
+// the rules leave to their own tests
+fn not_hints(problems: &Value) -> Value {
+    json!(
+        problems
+            .as_array()
+            .expect("problems")
+            .iter()
+            .filter(|problem| problem["severity"] != "hint")
+            .collect::<Vec<_>>()
+    )
+}
+
 // A tool that must succeed: its value
 async fn ok(app: &Arc<App>, name: &str, arguments: Value) -> Value {
     let (error, value) = tool(app, name, arguments).await;
@@ -892,9 +905,11 @@ fn an_agent_draws_and_checks_a_database_by_name() {
         assert_eq!(edited["columns"]["orders.id"], json!(1));
         assert_eq!(edited["columns"]["orders.user_id"], json!(2));
         assert_eq!(
-            edited["problems"],
-            json!([{ "severity": "error", "message": "notes has no primary key",
-                     "bricks": [edited["ids"]["notes"]], "arrows": [], "columns": [] }])
+            not_hints(&edited["problems"]),
+            json!([{ "rule": "no-primary-key", "severity": "error",
+                     "message": "notes has no primary key",
+                     "bricks": [edited["ids"]["notes"]], "arrows": [], "columns": [],
+                     "owner": { "brick": edited["ids"]["notes"] }, "fixes": [] }])
         );
 
         // A later call finds them by name as saved: a column added, one changed and renamed, the
@@ -912,9 +927,11 @@ fn an_agent_draws_and_checks_a_database_by_name() {
         )
         .await;
         assert_eq!(
-            again["problems"],
-            json!([{ "severity": "warning", "message": "feeling is not an SQL type",
-                     "bricks": [users], "arrows": [], "columns": [{ "brick": users, "id": 4 }] }])
+            not_hints(&again["problems"]),
+            json!([{ "rule": "unknown-type", "severity": "warning",
+                     "message": "feeling is not an SQL type",
+                     "bricks": [users], "arrows": [], "columns": [{ "brick": users, "id": 4 }],
+                     "owner": { "brick": users, "column": 4 }, "fixes": [] }])
         );
         ok(
             &app,
@@ -923,7 +940,7 @@ fn an_agent_draws_and_checks_a_database_by_name() {
         )
         .await;
         assert_eq!(
-            ok(&app, "check_page", json!({ "page": page })).await["problems"],
+            not_hints(&ok(&app, "check_page", json!({ "page": page })).await["problems"]),
             json!([])
         );
 
@@ -953,7 +970,7 @@ fn an_agent_draws_and_checks_a_database_by_name() {
             database["relations"],
             json!([{ "id": edited["ids"]["orders.user_id -> users.id"], "from": "orders.user_id",
                      "to": "users.id", "cardinality": "many_to_one", "on_delete": "cascade",
-                     "on_update": null, "name": null }])
+                     "on_update": null, "name": null, "ignore": [] }])
         );
 
         // One brick a table, its size its definition's: users 3 rows, its relation on the rows
