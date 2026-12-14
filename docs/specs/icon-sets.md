@@ -1,0 +1,90 @@
+# Icon sets: icons, tech logos and cloud services, inserted from the inspector
+
+- **Status:** Approved (Erik Tellier, 2026-12-14: "ok pour les icônes, écris la spec et code
+  directement"; the design: the canvas's page "3 · Insert").
+- **Depends on:** `icon-library.md` (the icon brick, the atlas, the library), `whiteboard-shell.md`
+  (the inspector panel, the dock's Insert).
+
+## Objective
+
+Insert › Icon opens the library inside the inspector, not as a panel of its own, and the library
+holds three sets: **Icons** (Lucide's line icons, as today), **Logos** (technologies' marks) and
+**Cloud** (the services of AWS, Azure, Google Cloud and Kubernetes), so an architecture diagram is
+drawn with the marks people expect, without leaving the app.
+
+## Use cases
+
+1. **An icon:** + › Icon (or I): the inspector shows Insert, the Icons tab, the search focused;
+   typing "data" shows database, server…; a click places one at the view's centre.
+2. **A logo:** the Logos tab, the chip Databases, PostgreSQL clicked: its mark in its brand colour.
+3. **A cloud service:** the Cloud tab, AWS, Compute › Lambda dragged onto the board.
+4. **Back:** ← (or Esc) brings the inspector back to the selection; placing an icon selects it and
+   the inspector stays on Insert, so several are placed in a row.
+5. **Replace:** an icon selected, a click on another icon of any set replaces it, as today.
+
+## Key functionality
+
+1. **The library in the inspector** (canvas: `InsIcons`): the inspector panel switches to Insert:
+   header (← back, "Insert", the tab's count, × close), the tabs Icons · Logos · Cloud, the search
+   field (focused), the tab's category chips, "Recent" (the last placed, all sets), then the grid,
+   six a row, under its category's title. The arrows and Enter pick with the keyboard; a drag drops
+   where released. The inspector opens if hidden, and closes again on ← if it was hidden. The old
+   docked panel is removed.
+2. **Logos** (canvas: `InsLogos`): Simple Icons (CC0, pinned), one filled mark each with its brand
+   colour, four a row with their title under. Chips: Languages, Frameworks, Databases, DevOps,
+   Tools, Services, from a map of the common ones kept in the repo; every logo is in All and in
+   search (by title and slug).
+3. **Cloud** (canvas: `InsCloud`): the provider chips (AWS, Azure, Google Cloud, Kubernetes), its
+   services under the provider's own categories, four a row with their name. Each provider's
+   official architecture icons, in full colour. Until a provider's pack is in the repo, its chip
+   says so ("Not installed") and the tab shows that empty state.
+4. **Colour:** a logo or a cloud icon placed is in its own colours; choosing a colour in the bar or
+   the inspector paints it in that one colour, and choosing Ink back gives its own colours again.
+   Lucide's icons are unchanged (Ink, tinted).
+
+## Technical requirements and design
+
+- **Names:** the brick's text stays the icon's name: Lucide's as today, `logo-<slug>` for a logo,
+  `aws-<service>`, `azure-<service>`, `gcp-<service>`, `k8s-<resource>` for cloud; all fit the
+  icon name's form (`is_icon_name`), so the formats, the server and the history do not change.
+- **Data:** `packages/icons` makes, from pinned sources, `icons.json` (Lucide, unchanged),
+  `logos.json` (`{version, licence, categories, icons:[{n, title, hex, d, c}]}`) and, per provider
+  whose pack is in `packages/icons/cloud/<provider>/`, `cloud-<provider>.json` (`{version,
+licence, categories, icons:[{n, title, c, svg}]}`, the SVG cleaned: no script, no external
+  reference). Each is a lazy chunk, loaded on the first icon of its set drawn or its tab opened.
+- **`icon-set.ts`:** `loadIconSet(set: 'icons' | 'logos' | 'cloud-aws' | …)` and `iconByName(name)`
+  find the set from the name's prefix; `searchIcons` searches one set's icons.
+- **Drawing:** the atlas keeps its three sizes; a cell is drawn by the worker as today for Lucide
+  (strokes, white), filled in its brand colour for a logo (Path2D fill), and from the SVG for a
+  cloud icon (an image decoded on the main thread, then drawn into the cell). An instance carries
+  whether it is tinted (Lucide, or a colour other than Ink) or drawn in its cell's own colours.
+- **Server:** the previews draw an icon as a light square of its colour, as today; a logo or a
+  cloud icon in Ink as a light square of grey.
+- **Performance:** no change to a board without logos or cloud icons; the sets load only when used;
+  `first-js` must not grow by more than a few kB (the library's UI moves, it is not added).
+
+## Acceptance criteria
+
+1. - › Icon and I open Insert in the inspector, the search focused; ← and Esc go back.
+2. A logo and an icon placed side by side: the logo in its brand colour, the icon in Ink; a colour
+   chosen paints the logo in it; Ink gives its brand colour back.
+3. Search, chips, Recent, the keyboard, drag and replace work in every tab.
+4. `pnpm check:full` passes; the bench's icon scenarios stay within their baseline.
+
+## Out of scope
+
+- Uploading one's own icons or packs; editing an icon's paths.
+- The cloud packs themselves until they are fetched with the user's OK (their sources, sizes and
+  terms named first).
+
+## Open questions
+
+1. **Terms:** Simple Icons' data is CC0, but each mark stays its owner's trademark; the cloud
+   providers publish their icons for architecture diagrams under their own terms. The credits go
+   in the tab's foot, as Lucide's does.
+
+## Validation
+
+- Unit tests: the sets' loading and search, the names' prefixes, the cells' kinds.
+- E2E: a logo and a Lucide icon placed from the inspector, their pixels; the tabs and Esc.
+- Bench: the icon scenarios; `first-js`.
