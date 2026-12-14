@@ -1,0 +1,131 @@
+# Figma-like POCs: the plan, and the storage they share
+
+- **Status:** Approved (2026-12-14), with the proposed answers to the open questions.
+- **Depends on:** free values (`docs/specs/free-values.md`, done), the inspector element by element
+  (`docs/specs/inspector-per-element.md`, done), the agents' MCP server (`docs/specs/mcp.md`,
+  done).
+- **Place in the plan:** asked on 2026-12-14: "écris la spec pour tous les inspecteurs + tout ça"
+  (the inspector of every element and of the page, with W / H / X / Y; free gap and padding with
+  hug and fill; the text's family, weight and line height; a shadow and an image as a fill; then
+  the MCP), "et à la fin on lance le plus possible en parallèle".
+- **Design:** the canvas "Inspector, element by element (Figma-like)",
+  https://claude.ai/artifact/LAnBfPVLjbAAKGcToJTPwW (ten panels, one per element and the page).
+
+## Objective
+
+applied stays a whiteboard. Pushed far enough, it lets an **agent** make a visual proof of concept
+on it (a screen, a card, a flow) through the MCP, and a person check and touch it up in an
+inspector shaped like Figma's. The user's words: "les humains ne se feront jamais chier pour ça,
+mais l'IA pour en jouer grâce au MCP".
+
+This document is the plan of the seven specs that make it, and the one piece of work they all
+need first: the new values' storage, written once so the pieces built in parallel never touch the
+same files.
+
+## The specs
+
+| #   | Spec                       | What it gives                                                             |
+| --- | -------------------------- | ------------------------------------------------------------------------- |
+| 0   | this one, "Storage"        | the new columns, chunk v21, the changes' fields, in both languages        |
+| 1   | `inspector-figma.md`       | every element's inspector redrawn, W / H / X / Y, the page inspector      |
+| 2   | `arrow-free-values.md`     | an arrow's free width, dotted style, free label size and opacity          |
+| 3   | `frame-sizing.md`          | free gap and padding, hug and fill on frames and their children           |
+| 4   | `typography.md`            | a text's family, weight and line height                                   |
+| 5   | `shadow-and-image-fill.md` | a drop shadow on any box, a picture as a box's fill                       |
+| 6   | `page-settings.md`         | a page's background, grid, snap, colours and text styles                  |
+| 7   | `mcp-visual-settings.md`   | every value above in `edit_whiteboard`, `draw_diagram`, `read_whiteboard` |
+
+## Use cases
+
+1. **An agent's POC:** in Claude Code, a person asks "maquette l'écran de paiement dans applied".
+   The agent sets the page's colours and text styles, draws a frame in a column with a gap of 12
+   and a padding of 20, cards with a 1 px border, 12 corners and a soft shadow, titles in Inter
+   600 at 20, a product picture as a card's fill. The person opens the page and sees a believable
+   screen, on the whiteboard, next to the flow that explains it.
+2. **A touch-up:** the person selects a card, reads W 320 H 180 in the inspector, types 340, and
+   the card and its layout follow.
+
+## Key functionality
+
+1. **Order of the work (the waves).**
+   - **Wave 1, two sessions at once:** the Storage (this spec, below) and the inspector's rework
+     (`inspector-figma.md`), which redraws today's values only and splits `inspector.tsx` into one
+     file per element.
+   - **Wave 2, five sessions at once,** once wave 1 is merged into `dev`: arrows, frame sizing,
+     typography, shadow and image fill, page settings. Each owns its renderer files, its server
+     painter and its own inspector file.
+   - **Wave 3:** the MCP, which writes every new value from the agents' side, then the gallery
+     gains a "POC" panel drawn with them.
+2. **Storage, written once (wave 1).** Every new value a brick or an arrow takes is stored now,
+   checked in both languages and carried by the chunk, even though wave 2 draws it:
+
+   | Value                         | Where                  | Type and range                                                                                                                                   |
+   | ----------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+   | `font`                        | brick                  | u8: family bits 0-1 (0 Inter, 1 Source Serif 4, 2 JetBrains Mono, 3 Caveat), weight bits 2-3 (400, 500, 600, 700), bits 4-7 free; 0 is Inter 400 |
+   | `lineHeight`                  | brick, arrow           | u8: 0 the default (20/14), else a percent of the size, 100 to 200                                                                                |
+   | `shadow`                      | brick                  | u32: x offset i8, y offset i8 (units, −64 to 63), blur u8 (0 to 64), colour u8 (a paint id, alpha in the colour); 0 is none                      |
+   | `sizing`                      | brick                  | u8: width bits 0-1, height bits 2-3, each 0 fixed, 1 hug, 2 fill                                                                                 |
+   | `imageFit`                    | brick                  | u8: 0 cover, 1 contain; only with an image on a box                                                                                              |
+   | `image` on a box              | brick (today's column) | a hash, now allowed on rectangles, ellipses and the figures, not only on a picture                                                               |
+   | layout's free gap and padding | brick's `layout`       | bit 31 set: gap in bits 15-22 and padding in 23-30, in units (0 to 255)                                                                          |
+   | `width` (stroke)              | arrow                  | u8, half units, 1 to 24 (0.5 to 12); 0 keeps Thin or Thick                                                                                       |
+   | `dashed` 2 (dotted)           | brick, arrow           | today's column, its CHECK widened to 0 to 2                                                                                                      |
+   | `textPx`                      | arrow                  | u8, 0 or 8 to 128, as a brick's                                                                                                                  |
+   | `opacity`                     | arrow                  | through its colour's alpha, as a brick's (no column)                                                                                             |
+   - One migration adds the columns to `brick`, `brick_change`, `arrow` and `arrow_change`, with
+     their CHECKs; `dashed`'s CHECK is widened by a rebuild of the tables, as
+     `free_colours.sql` did.
+   - The chunk goes to **version 21**: one sparse section `extras` (count, indexes, then per brick
+     `font` u8, `lineHeight` u8, `sizing` u8, `imageFit` u8, `shadow` u32), written only for the
+     bricks where one is not 0; the image index column now applies to any shape. Version 20 is
+     still read.
+   - The arrows' records gain `width`, `textPx` and `lineHeight` (`ARROW_BYTES` grows, the arrow
+     format's version with it).
+   - `BrickFields`, `BrickPatch`, `brickRule` / `brick_rule`, the history's `FIELDS`, the
+     live layer's `bakedFields`, the store, `rebake.rs`, the clipboard and the shared fixtures
+     carry them. The look stays as it is.
+   - The GPU instance of a brick grows from **28 to 32 bytes**: bytes 28-31 hold the shadow.
+     Nothing else goes on the GPU: the font and the line height change the glyphs' layout, built
+     on the CPU, and the sizing only the layout's placement.
+
+3. **No drawing in wave 1.** A value stored by the Storage is drawn by its wave-2 spec. Until then
+   the inspector does not offer it, and the API refuses nothing that the checks allow.
+
+## Technical requirements and design
+
+- Files of the Storage (no other session touches them in wave 1): `packages/contracts/src/`
+  (`board.brick.ts`, `board.change.ts`, `board.chunk.ts`, `board.arrow.ts`, `board.layout.ts`'s
+  pack and unpack only), `crates/applied-contracts/src/` (the same), `packages/contracts/scripts/`
+  and `fixtures/`, `crates/applied-server/migrations/`, `db.rs`, `changes.rs`, `store.rs`,
+  `rebake.rs`, `bake.rs`, `apps/web/src/board/gpu-layout.ts`, `live-layer.ts`, `history.ts`,
+  `chunk-load.ts`, `clipboard*.ts`.
+- The inspector's rework touches `apps/web/src/ui/` and `apps/web/src/board/inspector-*.ts`.
+- Wave 2's sessions start from `dev` with both merged, and each lists its files in its spec.
+
+## Acceptance criteria
+
+1. A board made before opens unchanged: every brick and arrow reads 0 for every new value.
+2. Each new value set through `/v1` is stored, sent in a chunk v21 and read back the same, in
+   both languages (fixtures).
+3. A brick of 32 instance bytes: the bench's figures stay within the baseline's tolerance at
+   1 000 000 bricks (rendering, loading, selection).
+
+## Out of scope
+
+- Components and instances, vector paths and the pen, boolean operations, several fills on one
+  box, constraints on resize, prototype links: none is needed for a POC drawn by an agent.
+- Import or export of other tools' formats (the user's rule).
+
+## Open questions
+
+1. The four families: Inter, Source Serif 4, JetBrains Mono and Caveat (a hand, for the
+   whiteboard's own look). Proposed; another set can be chosen.
+2. Should a text style stay linked to the bricks that use it, so that changing it changes them,
+   as in Figma? Proposed: no in this step (a style is a preset that copies its values); a link
+   needs a column and is a step of its own.
+
+## Validation
+
+- `pnpm check`, then `pnpm check:full` before each commit; `pnpm bench:quick` after the Storage
+  (the instance grows) and after the shadow.
+- The gallery's POC panel, drawn by an agent through the MCP, looked at in the running app.
