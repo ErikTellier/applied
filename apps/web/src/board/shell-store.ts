@@ -57,11 +57,6 @@ export interface ShellState {
   page: number;
   canBack: boolean;
   canForward: boolean;
-  /**
-   * Whether a text is being written on the board (docs/specs/whiteboard-shell.md, item 5): the
-   * selection's bar then offers the text's own settings.
-   */
-  textEditing?: boolean | undefined;
   /** The context menu open (docs/specs/whiteboard-shell.md, item 6); undefined when closed. */
   contextMenu?: ContextMenuAt | undefined;
 }

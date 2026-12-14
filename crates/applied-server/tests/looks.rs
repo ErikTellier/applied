@@ -5,7 +5,7 @@
 
 mod common;
 
-use applied_contracts::brick::{Brick, Bricks, SHAPE_ELLIPSE, SHAPE_FRAME, inside_origin};
+use applied_contracts::brick::{Brick, Bricks, SHAPE_CARD, SHAPE_ELLIPSE, inside_origin};
 use applied_contracts::chunk::decode_chunk;
 use applied_contracts::look::{CORNERS_PILL, CORNERS_SQUARE, Look, pack_look};
 use applied_server::png::decode_png;
@@ -30,7 +30,7 @@ fn stored_look(board: &TempBoard, id: i64) -> i64 {
         .expect("a look")
 }
 
-fn look(corners: u16, slant: u16, points: u16, opacity: u16) -> u16 {
+fn look(corners: u16, slant: u16, points: u16, opacity: u16) -> u32 {
     pack_look(Look {
         corners,
         slant,
@@ -40,7 +40,7 @@ fn look(corners: u16, slant: u16, points: u16, opacity: u16) -> u16 {
 }
 
 // A brick of the shape given with the look given, as a batch carries it
-fn shaped(shape: u8, settings: u16) -> Value {
+fn shaped(shape: u8, settings: u32) -> Value {
     let mut brick = plain(100, 200);
     brick["shape"] = json!(shape);
     brick["look"] = json!(settings);
@@ -245,7 +245,7 @@ fn draws_a_parallelogram_to_its_outline_in_a_portals_thumbnail() {
         y: 0.0,
         width: 800.0,
         height: 600.0,
-        shape: SHAPE_FRAME,
+        shape: SHAPE_CARD,
         text: "Input".into(),
         text_size: 1,
         inside: 1,

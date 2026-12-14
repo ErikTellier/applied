@@ -248,7 +248,7 @@ fn bricks_in_chunk(
 ) -> Result<(Vec<u64>, Bricks), DbError> {
     let mut statement = connection.prepare_cached(
         "SELECT id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image,
-         (SELECT average FROM image WHERE image.hash = brick.image), inside, inside_scale, layout, look, rich FROM brick
+         (SELECT average FROM image WHERE image.hash = brick.image), inside, inside_scale, layout, look, rich, border_width, text_px FROM brick
          WHERE cell_y BETWEEN ?2 AND ?2 + ?3 - 1 AND cell_x BETWEEN ?1 AND ?1 + ?3 - 1 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![cx * CHUNK_CELLS, cy * CHUNK_CELLS, CHUNK_CELLS])?;
@@ -293,6 +293,10 @@ fn bricks_in_chunk(
         bricks.look.push(row.get(24)?);
         // Whether its text is rich (docs/specs/rich-text.md)
         bricks.rich.push(row.get(25)?);
+        // Its border's own width (docs/specs/free-values.md)
+        bricks.border_width.push(row.get(26)?);
+        // Its text's own size (docs/specs/free-values.md)
+        bricks.text_px.push(row.get(27)?);
     }
 
     Ok((ids, bricks))
@@ -333,14 +337,20 @@ pub fn bake_preview_again(
             })
         },
     )?;
+    let paints = crate::colours::board_paints(&snapshot)?;
     let patched = if dirty.is_empty() {
         None
     } else {
-        patch_preview(&stored, &preview_bricks_around(&snapshot, &dirty)?, &dirty)?
+        patch_preview(
+            &stored,
+            &preview_bricks_around(&snapshot, &dirty)?,
+            &paints,
+            &dirty,
+        )?
     };
     let preview = match patched {
         Some(preview) => Some(preview),
-        None => bake_preview(&all_preview_bricks(&snapshot)?)?,
+        None => bake_preview(&all_preview_bricks(&snapshot)?, &paints)?,
     };
     snapshot.commit()?;
 
@@ -516,7 +526,7 @@ type PreviewRow = (
     Vec<u8>,
     u32,
     f64,
-    u16,
+    u32,
     u8,
     u8,
 );
@@ -524,7 +534,7 @@ type PreviewRow = (
 fn push_shape(
     bricks: &mut Bricks,
     place: (f64, f64, f64, f64, f64),
-    paint: (u8, u8, u8, u16),
+    paint: (u8, u8, u8, u32),
     title: (u8, String, Vec<u8>, u8, u8),
 ) {
     let (x, y, width, height, angle) = place;
@@ -557,4 +567,6 @@ fn push_shape(
     // A rich free text's lines and a rich frame's title, painted as their bars
     // (docs/specs/rich-text.md)
     bricks.rich.push(rich);
+    bricks.border_width.push(0);
+    bricks.text_px.push(0);
 }

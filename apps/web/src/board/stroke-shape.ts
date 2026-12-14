@@ -20,7 +20,7 @@ import {
   STROKE_STEPS,
   STROKE_WIDTHS,
 } from '@applied/contracts/stroke';
-import { ANGLE_FLOAT, COLOR_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
+import { angleAt, COLOR_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
 
 /** The bytes of one vertex of the strip: centre (float32 × 2), normal (snorm16 × 2), info, rank. */
 export const STROKE_VERTEX_BYTES = 20;
@@ -691,6 +691,7 @@ export function chunkStrokes(
   order: Uint32Array,
 ): ChunkStrokes | undefined {
   const floats = new Float32Array(instances);
+  const shorts = new Uint16Array(instances);
   const colors = new Uint8Array(instances);
   const count = offsets.length - 1;
   let pens = 0;
@@ -734,7 +735,7 @@ export function chunkStrokes(
       y: floats[at + 1] ?? 0,
       width: floats[at + 2] ?? 0,
       height: floats[at + 3] ?? 0,
-      angle: floats[at + ANGLE_FLOAT] ?? 0,
+      angle: angleAt(shorts, at / (INSTANCE_BYTES / 4)),
     };
     const first = next[kind] ?? 0;
     const view = views[kind];

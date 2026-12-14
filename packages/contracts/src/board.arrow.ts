@@ -38,7 +38,12 @@
 // Version 9 (docs/specs/free-anchors.md) follows the groups with the ends' hosts: two columns of
 // `count` uint32, the arrow the start and the end sit on (0 for none). The style's bit 6 marks a
 // carried start and bit 7 a carried end. Version 8 is read with no host and nothing carried.
-import { MAX_GROUP_DEPTH, MAX_GROUP_ID, NO_GROUPS } from './board.brick.js';
+//
+// Version 10 (docs/specs/free-values.md) follows the hosts with the arrows' colours, one uint8 an
+// arrow (0 to 254: the theme's 0 to 7, then the board's own), padded to a multiple of 4; the
+// style's bits 2–4 then hold the colour only when it is the theme's. Version 9 and before are read
+// with their colour from the style.
+import { FIRST_BOARD_COLOR, MAX_GROUP_DEPTH, MAX_GROUP_ID, NO_GROUPS } from './board.brick.js';
 
 /** The sides of a brick an end may be anchored to, by value: top, right, bottom, left. */
 export const SIDE_N = 0;
@@ -93,7 +98,7 @@ export const MAX_BENDS = 16;
 export const ARROWS_MAGIC = 'ARW1';
 
 /** The version of the snapshot's format this codec writes (it reads versions 4 to 1 too). */
-export const ARROWS_VERSION = 9;
+export const ARROWS_VERSION = 10;
 
 /** The size of a snapshot's header. */
 export const ARROWS_HEADER_BYTES = 16;
@@ -211,9 +216,12 @@ export function encodeArrows(ids: readonly number[], arrows: readonly ArrowField
   }, 0);
   const groupsAt = groupsOffsetAt(count, bendCount, textLength);
   const hostsAt = groupsAt + (count + 1 + groupLength) * 4;
-  const buffer = new ArrayBuffer(hostsAt + count * 8);
+  // The colours' column after the hosts, padded to a multiple of 4
+  const paintsAt = hostsAt + count * 8;
+  const buffer = new ArrayBuffer(paintsAt + Math.ceil(count / 4) * 4);
   const startArrow = new Uint32Array(buffer, hostsAt, count);
   const endArrow = new Uint32Array(buffer, hostsAt + count * 4, count);
+  const colors = new Uint8Array(buffer, paintsAt, count);
   const header = new DataView(buffer);
 
   for (let i = 0; i < 4; i += 1) {
@@ -250,8 +258,9 @@ export function encodeArrows(ids: readonly number[], arrows: readonly ArrowField
     columns.at0[i] = arrow.start.at;
     columns.at1[i] = arrow.end.at;
     columns.labelAt[i] = arrow.labelAt;
+    colors[i] = arrow.color;
     columns.styles[i] =
-      arrowStyleOf(arrow.textSize, arrow.color) |
+      arrowStyleOf(arrow.textSize, arrow.color < FIRST_BOARD_COLOR ? arrow.color : 0) |
       (arrow.locked ? LOCKED_STYLE : 0) |
       (arrow.start.carried === true ? CARRIED_START_STYLE : 0) |
       (arrow.end.carried === true ? CARRIED_END_STYLE : 0);
@@ -349,6 +358,8 @@ export interface ArrowColumns {
   groupIds: Uint32Array;
   startArrow: Uint32Array;
   endArrow: Uint32Array;
+  /** The arrows' colours, 0 to 254 (docs/specs/free-values.md) */
+  colors: Uint8Array;
 }
 
 /**
@@ -382,8 +393,15 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
       throw new RangeError('An arrows snapshot of the wrong length');
     }
 
-    return withHeadBits(
-      widened({ ...v1ColumnsOf(buffer, count), ...noGroups(count), ...noHosts(count) }),
+    return withStyleColors(
+      withHeadBits(
+        widened({
+          ...v1ColumnsOf(buffer, count),
+          ...noGroups(count),
+          ...noHosts(count),
+          colors: new Uint8Array(count),
+        }),
+      ),
     );
   }
 
@@ -397,14 +415,17 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
       throw new RangeError('An arrows snapshot of the wrong length');
     }
 
-    return withHeadBits(
-      withFirsts(
-        widened({
-          ...v2ColumnsOf(buffer, count, bendCount),
-          ...noGroups(count),
-          ...noHosts(count),
-        }),
-        bendCount,
+    return withStyleColors(
+      withHeadBits(
+        withFirsts(
+          widened({
+            ...v2ColumnsOf(buffer, count, bendCount),
+            ...noGroups(count),
+            ...noHosts(count),
+            colors: new Uint8Array(count),
+          }),
+          bendCount,
+        ),
       ),
     );
   }
@@ -440,11 +461,18 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
   }
 
   const hosted = version >= 9;
+  const painted = version >= 10;
   const hostsAt = groupsAt + (count + 1 + groupLength) * 4;
+  const paintsAt = hostsAt + count * 8;
+  const length = painted
+    ? paintsAt + Math.ceil(count / 4) * 4
+    : hosted
+      ? paintsAt
+      : grouped
+        ? hostsAt
+        : fixed + textLength;
 
-  if (
-    buffer.byteLength !== (hosted ? hostsAt + count * 8 : grouped ? hostsAt : fixed + textLength)
-  ) {
+  if (buffer.byteLength !== length) {
     throw new RangeError('An arrows snapshot of the wrong length');
   }
 
@@ -455,13 +483,15 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
         endArrow: new Uint32Array(buffer, hostsAt + count * 4, count),
       }
     : noHosts(count);
+  const colors = painted ? new Uint8Array(buffer, paintsAt, count) : new Uint8Array(count);
 
   const columns = wide
-    ? { ...wideColumnsOf(buffer, count, bendCount, textLength), ...groups, ...hosts }
+    ? { ...wideColumnsOf(buffer, count, bendCount, textLength), ...groups, ...hosts, colors }
     : widened({
         ...columnsOf(buffer, count, bendCount, textLength, version >= 5),
         ...groups,
         ...hosts,
+        colors,
       });
 
   for (let i = 0; i < count; i += 1) {
@@ -474,7 +504,17 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
   }
 
   const checked = withFirsts(columns, bendCount);
-  return version >= 5 ? checked : withHeadBits(checked);
+  const headed = version >= 5 ? checked : withHeadBits(checked);
+  return painted ? headed : withStyleColors(headed);
+}
+
+// A snapshot before version 10: its colours from the styles' bits 2–4, the theme's
+function withStyleColors(columns: ArrowColumns): ArrowColumns {
+  for (let i = 0; i < columns.count; i += 1) {
+    columns.colors[i] = ((columns.styles[i] ?? 0) >> 2) & 7;
+  }
+
+  return columns;
 }
 
 // A snapshot of version 4 or before: its flags' bits 6–7, a head at the start and at the end,
@@ -566,7 +606,7 @@ export function arrowAt(columns: ArrowColumns, i: number): ArrowFields {
     text: textOf(columns, i),
     textSize: (columns.styles[i] ?? ARROW_TEXT_SIZE) & 3,
     labelAt: columns.labelAt[i] ?? LABEL_MIDDLE,
-    color: ((columns.styles[i] ?? 0) >> 2) & 7,
+    color: columns.colors[i] ?? 0,
     groups: groupsOf(columns, i),
     locked: ((columns.styles[i] ?? 0) & LOCKED_STYLE) !== 0,
   };
@@ -704,7 +744,16 @@ export function bendsOf(columns: ArrowColumns, i: number): Float64Array {
 // The columns a snapshot before version 8 holds, its places and bends float32
 type NarrowColumns = Omit<
   ArrowColumns,
-  'groupOffsets' | 'groupIds' | 'startArrow' | 'endArrow' | 'x0' | 'y0' | 'x1' | 'y1' | 'bends'
+  | 'groupOffsets'
+  | 'groupIds'
+  | 'startArrow'
+  | 'endArrow'
+  | 'colors'
+  | 'x0'
+  | 'y0'
+  | 'x1'
+  | 'y1'
+  | 'bends'
 > & {
   x0: Float32Array;
   y0: Float32Array;
@@ -720,7 +769,7 @@ function wideColumnsOf(
   count: number,
   bendCount: number,
   textLength: number,
-): Omit<ArrowColumns, 'groupOffsets' | 'groupIds' | 'startArrow' | 'endArrow'> {
+): Omit<ArrowColumns, 'groupOffsets' | 'groupIds' | 'startArrow' | 'endArrow' | 'colors'> {
   let offset = ARROWS_HEADER_BYTES;
   const take = <T>(make: (at: number) => T, bytes: number): T => {
     const view = make(offset);

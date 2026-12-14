@@ -90,6 +90,8 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 height: number(&row["height"]) as f32,
                 fill: small(&row["fill"]),
                 border: small(&row["border"]),
+                border_width: row["borderWidth"].as_f64().unwrap_or_default() as u8,
+                text_px: row["textPx"].as_f64().unwrap_or_default() as u8,
                 dashed: small(&row["dashed"]),
                 text_size: small(&row["textSize"]),
                 align: small(&row["align"]),
@@ -107,7 +109,7 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 inside: number(&row["inside"]) as u32,
                 inside_scale: number(&row["insideScale"]) as f32,
                 layout: number(&row["layout"]) as u32,
-                look: row["look"].as_f64().unwrap_or_default() as u16,
+                look: row["look"].as_f64().unwrap_or_default() as u32,
                 rich: row["rich"].as_f64().unwrap_or_default() as u8,
             });
         }
@@ -128,9 +130,17 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
             "{}",
             fixture["name"]
         );
+        let decoded = decode_chunk(&bytes).unwrap();
+        assert_eq!(decoded.ids, ids, "{}", fixture["name"]);
+        // The borders' own widths read back (docs/specs/free-values.md)
         assert_eq!(
-            decode_chunk(&bytes).unwrap().ids,
-            ids,
+            decoded.bricks.border_width, bricks.border_width,
+            "{}",
+            fixture["name"]
+        );
+        // The texts' own sizes read back (docs/specs/free-values.md)
+        assert_eq!(
+            decoded.bricks.text_px, bricks.text_px,
             "{}",
             fixture["name"]
         );
@@ -262,6 +272,14 @@ fn change_json(change: &BoardChange) -> Value {
             if let Some(rich) = brick.rich {
                 fields.insert("rich".into(), json!(rich));
             }
+            // A border's own width only when it has one (docs/specs/free-values.md)
+            if brick.border_width != 0 {
+                fields.insert("borderWidth".into(), json!(brick.border_width));
+            }
+            // A text's own size only when it has one
+            if brick.text_px != 0 {
+                fields.insert("textPx".into(), json!(brick.text_px));
+            }
             Value::Object(change)
         })
         .unwrap(),
@@ -302,6 +320,8 @@ fn change_json(change: &BoardChange) -> Value {
             put("layout", fields.layout.map(|v| json!(v)));
             put("look", fields.look.map(|v| json!(v)));
             put("rich", fields.rich.map(|v| json!(v)));
+            put("borderWidth", fields.border_width.map(|v| json!(v)));
+            put("textPx", fields.text_px.map(|v| json!(v)));
 
             json!({ "op": "update", "id": id, "fields": patch })
         }
@@ -554,7 +574,7 @@ fn gives_each_looks_outline_distances_and_anchors_as_recorded() {
             width: number(&case["box"]["width"]),
             height: number(&case["box"]["height"]),
         };
-        let look = number(&case["look"]) as u16;
+        let look = number(&case["look"]) as u32;
         let shape = outline(look_box, look);
         assert_points(&shape.points, &case["outline"]["points"], name);
         assert_points(&shape.inner, &case["outline"]["inner"], name);

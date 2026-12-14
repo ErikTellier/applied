@@ -8,13 +8,13 @@ import { Buffer } from 'node:buffer';
 import { writeFileSync } from 'node:fs';
 import { URL } from 'node:url';
 import { encodeArrows } from '../dist/board.arrow.js';
-import { allocateBricks } from '../dist/board.brick.js';
+import { allocateBricks, borderOfWidth, textOfSize } from '../dist/board.brick.js';
 import { parseChanges } from '../dist/board.change.js';
 import { encodeChunk } from '../dist/board.chunk.js';
 import { foldText } from '../dist/board.fold.js';
 import { arrangeGraph } from '../dist/board.graph.js';
 import { packLayout, placeChildren, readingOrder, slotAt } from '../dist/board.layout.js';
-import { anchorOn, lookDistance, outline, packLook } from '../dist/board.look.js';
+import { anchorOn, lookDistance, outline, packFreeLook, packLook } from '../dist/board.look.js';
 import { parseLines, richPlain, writeLines } from '../dist/board.rich-text.js';
 import { encodeStroke } from '../dist/board.stroke.js';
 import { parseTitle } from '../dist/board.title.js';
@@ -68,6 +68,7 @@ function chunkCase(
   layouts = false,
   looks = false,
   rich = false,
+  paints = false,
 ) {
   const next = random(seed);
   const size = 32768;
@@ -96,6 +97,17 @@ function chunkCase(
     id: 1 + i * 7,
   }));
 
+  // One brick in three in a board's colour, as its fill, its colour or both
+  // (docs/specs/free-values.md)
+  rows.forEach((row, i) => {
+    if (paints && i % 3 === 0) {
+      row.fill = 8 + ((i * 37) % 247);
+    }
+
+    if (paints && i % 6 === 3) {
+      row.color = 254 - (i % 5);
+    }
+  });
   rows.forEach((row, i) => {
     if (strokes > 0 && i % strokes === 0) {
       Object.assign(row, {
@@ -128,13 +140,19 @@ function chunkCase(
       });
     }
   });
-  // One brick in three turned, never a frame (docs/specs/rotation.md)
+  // With `insides`, every frame a page card (docs/specs/page-cards-tile.md)
+  rows.forEach((row) => {
+    if (insides && row.shape === 5) {
+      row.shape = 9;
+    }
+  });
+  // One brick in three turned, never a frame nor a card (docs/specs/rotation.md)
   rows.forEach((row, i) => {
-    row.angle = row.shape !== 5 && i % 3 === 2 ? (i * 977) % 65_536 : 0;
+    row.angle = row.shape !== 5 && row.shape !== 9 && i % 3 === 2 ? (i * 977) % 65_536 : 0;
     // One brick in five locked (docs/specs/lock.md)
     row.locked = i % 5 === 4 ? 1 : 0;
-    // Its inside, a float32's scale (docs/specs/insides.md)
-    row.inside = insides && row.shape === 5 ? 1 + ((i * 7919) % 2_000_000_000) : 0;
+    // A card's inside, a float32's scale (docs/specs/insides.md)
+    row.inside = row.shape === 9 ? 1 + ((i * 7919) % 2_000_000_000) : 0;
     row.insideScale = row.inside === 0 ? 1 : Math.fround(1 / (1 + (i % 9)));
     row.layout =
       layouts && row.shape === 5 && i % 2 === 0
@@ -148,6 +166,17 @@ function chunkCase(
         : 0;
     // Its look, drawn from its place rather than the generator, so the other cases keep theirs
     row.look = !looks || i % 2 === 1 ? 0 : lookOf(row.shape, i);
+
+    // A border of its own width on a brick in four of those that have one (docs/specs/free-values.md),
+    // in the case of looks alone so the other cases keep their rows
+    if (looks && row.border !== 0 && i % 4 === 1) {
+      Object.assign(row, borderOfWidth(1 + ((i * 7) % 24)));
+    }
+
+    // A text of its own size on a brick in three, likewise (docs/specs/free-values.md)
+    if (looks && i % 3 === 2) {
+      Object.assign(row, textOfSize(8 + ((i * 13) % 121)));
+    }
 
     // The rich flag, written only in the case of rich texts so the other cases keep their rows
     if (rich) {
@@ -180,6 +209,8 @@ function chunkCase(
       'insideScale',
       'layout',
       'look',
+      'borderWidth',
+      'textPx',
     ]) {
       bricks[key][i] = row[key];
     }
@@ -207,6 +238,16 @@ function chunkCase(
 // A look the shape may have, from a brick's place (docs/specs/shape-settings.md): a rectangle's
 // corners, slant, points and opacity; another filled shape's opacity; none for the others
 function lookOf(shape, i) {
+  if (shape === 0 && i % 3 === 2) {
+    // Free values (docs/specs/free-values.md)
+    return packFreeLook({
+      radius: (i * 7) % 65,
+      slant: ((i * 11) % 81) - 40,
+      points: (i * 13) % 51,
+      opacity: 20 + ((i * 17) % 81),
+    });
+  }
+
   if (shape === 0) {
     return packLook({ corners: i % 4, slant: (i >> 2) % 5, points: (i >> 1) % 4, opacity: i % 3 });
   }
@@ -222,7 +263,7 @@ const chunks = [
   chunkCase('many bricks far away', 7, 5, 200, 3),
   chunkCase('strokes among bricks', 2, -2, 30, 4, 3),
   // In an inside's region, past 2^30, where a float32 no longer holds the step
-  chunkCase('frames with insides in a region', 32_800, 65_600, 40, 5, 0, true),
+  chunkCase('cards with insides in a region', 32_800, 65_600, 40, 5, 0, true),
   // Frames with layouts among bricks (docs/specs/container-layout.md)
   chunkCase('frames with layouts', 1, 3, 60, 6, 0, false, true),
   // Rectangles with corners, slants and points, filled shapes seen through
@@ -230,6 +271,8 @@ const chunks = [
   chunkCase('bricks with looks', -2, 4, 50, 7, 0, false, false, true),
   // Rich texts among strokes and images: the style's bit 3 (docs/specs/rich-text.md)
   chunkCase('rich texts', 3, -4, 40, 8, 5, false, false, false, true),
+  // Bricks painted in a board's own colours among the theme's (docs/specs/free-values.md)
+  chunkCase('board colours', 1, 1, 30, 9, 0, false, false, false, false, true),
 ];
 
 // The labels the arrows' cases draw from: none, short, accented, wrapped, beyond the BMP
@@ -258,7 +301,8 @@ function arrowsCase(name, count, seed, origin = 0) {
     text: LABELS[i % LABELS.length],
     textSize: i % 4,
     labelAt: Math.round(next() * 1000) / 1000,
-    color: (i * 3) % 8,
+    // The theme's colours, and every sixth arrow one of the board's own (docs/specs/free-values.md)
+    color: i % 6 === 5 ? 8 + ((i * 37) % 247) : (i * 3) % 8,
     groups: i % 3 === 1 ? [7 + i, 2_147_483_647 - i].slice(0, 1 + (i % 2)) : [],
     locked: i % 4 === 3,
   }));
@@ -521,11 +565,13 @@ const bodies = [
       {
         op: 'create',
         ref: 'a',
-        brick: { ...brick, shape: 5, fill: 0, inside: 3, insideScale: 0.1 },
+        brick: { ...brick, shape: 9, fill: 0, inside: 3, insideScale: 0.1 },
       },
     ],
   },
   { changes: [{ op: 'create', ref: 'a', brick: { ...brick, inside: 3 } }] },
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, shape: 5, fill: 0, inside: 3 } }] },
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, shape: 9, fill: 0 } }] },
   update({ inside: 2 ** 31 - 1, insideScale: 1 / 256 }),
   update({ inside: 2 ** 31 }),
   update({ inside: 1.5 }),
@@ -575,10 +621,28 @@ const bodies = [
     ],
   },
   update({ look: 1 << 9 }),
+  update({ look: packFreeLook({ radius: 20, slant: -25, points: 10, opacity: 70 }) }),
+  update({ look: (0x8000_0000 | 65) >>> 0 }),
+  update({ look: (0x8000_0000 | (81 << 7)) >>> 0 }),
+  update({ look: (0x8000_0000 | (51 << 14)) >>> 0 }),
+  update({ look: (0x8000_0000 | (1 << 27)) >>> 0 }),
   update({ look: 5 << 2 }),
   update({ look: 4 << 2 }),
   update({ look: -1 }),
   update({ look: 1.5 }),
+  // Free border widths (docs/specs/free-values.md): half units up to 24, a stroke still has none
+  update({ borderWidth: 4 }),
+  update({ borderWidth: 3 }),
+  update({ border: 2, borderWidth: 0 }),
+  update({ borderWidth: 25 }),
+  update({ borderWidth: 1.5 }),
+  update({ textPx: 20 }),
+  update({ textPx: 24 }),
+  update({ textSize: 3, textPx: 0 }),
+  update({ textSize: 2 }),
+  update({ textPx: 7 }),
+  update({ textPx: 129 }),
+  { changes: [{ op: 'create', ref: 'a', brick: { ...stroke, borderWidth: 4 } }] },
   // Rich texts (docs/specs/rich-text.md): any brick with a text may be rich, a stroke may not;
   // the flag is a boolean
   {
@@ -964,6 +1028,28 @@ const lookCases = [
     'a tall box, slanted and pointed',
     { x: 7.75, y: -300, width: 40, height: 1200 },
     look({ slant: 2, points: 1 }),
+  ],
+  // Free values (docs/specs/free-values.md)
+  ['free: corners of 12', unit, packFreeLook({ radius: 12, slant: 0, points: 0, opacity: 100 })],
+  [
+    'free: square, a slant of −10 %',
+    unit,
+    packFreeLook({ radius: 0, slant: -10, points: 0, opacity: 100 }),
+  ],
+  [
+    'free: points of 20 %, corners of 3',
+    unit,
+    packFreeLook({ radius: 3, slant: 0, points: 20, opacity: 100 }),
+  ],
+  [
+    'free: a slant of 40 % and points of 50 %, a pill',
+    unit,
+    packFreeLook({ radius: 64, slant: 40, points: 50, opacity: 35 }),
+  ],
+  [
+    'free: a wide box, corners of 63, a slant of −37 %',
+    { x: -12.5, y: 4.25, width: 900, height: 60 },
+    packFreeLook({ radius: 63, slant: -37, points: 7, opacity: 100 }),
   ],
   // A radius at the inradius shrinks the polygon to a segment, whose ends rounding once dropped:
   // the pill the page drew too narrow (200 × 56), its neighbours that were right, one the shader's

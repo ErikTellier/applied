@@ -6,8 +6,12 @@
 import {
   ALIGN_CENTER,
   BORDER_THICK,
-  BRICK_COLORS,
-  BRICK_FILLS,
+  borderOfWidth,
+  MAX_BORDER_HALVES,
+  MAX_TEXT_PX,
+  MIN_TEXT_PX,
+  textOfSize,
+  MAX_PAINT,
   COLOR_INK,
   MAX_ALIGN,
   MAX_BRICK_SIDE,
@@ -33,6 +37,7 @@ import {
   MIN_TEXT_SIDE,
   SHAPE_RECTANGLE,
   SHAPE_FRAME,
+  SHAPE_CARD,
   SHAPE_ICON,
   SHAPE_IMAGE,
   SHAPE_STROKE,
@@ -126,6 +131,12 @@ export interface BrickFields {
   layout?: number;
   look?: number;
   rich?: boolean;
+  /** The border's own width in half units (docs/specs/free-values.md), absent or 0 for its
+   * preset's: a pair borderOfWidth gives. */
+  borderWidth?: number;
+  /** The text's own size in board units (docs/specs/free-values.md), absent or 0 for its
+   * preset's: a pair textOfSize gives. */
+  textPx?: number;
 }
 
 /**
@@ -144,8 +155,9 @@ export interface BrickFields {
  * has a hash, no text and no fill, never becomes another shape nor another shape an image, and no
  * other shape has a hash (docs/specs/images.md); an icon has a name of its form, no fill and no
  * border, is square and MIN_ICON_SIDE a side at least, and never becomes another shape nor another
- * shape an icon (docs/specs/icon-library.md); only a frame has an inside (docs/specs/insides.md)
- * or a layout (docs/specs/container-layout.md); corners, a slant and points are a rectangle's, a
+ * shape an icon (docs/specs/icon-library.md); only a card has an inside, its page's region, and a
+ * card always has one (docs/specs/page-cards-tile.md); only a frame has a layout
+ * (docs/specs/container-layout.md); corners, a slant and points are a rectangle's, a
  * fill opacity a filled shape's, and a rectangle or an ellipse may be 8 a side
  * (docs/specs/shape-settings.md); a stroke, an image and an icon have no rich text
  * (docs/specs/rich-text.md).
@@ -162,8 +174,12 @@ export function brickRule(
     >,
   was?: number,
 ): string | undefined {
-  if (brick.inside !== undefined && brick.inside !== 0 && brick.shape !== SHAPE_FRAME) {
-    return 'only a frame has an inside';
+  if (brick.inside !== undefined && brick.inside !== 0 && brick.shape !== SHAPE_CARD) {
+    return 'only a card has an inside';
+  }
+
+  if (brick.shape === SHAPE_CARD && (brick.inside ?? 0) === 0) {
+    return 'a card has an inside';
   }
 
   if (brick.layout !== undefined && brick.layout !== NO_LAYOUT && brick.shape !== SHAPE_FRAME) {
@@ -274,7 +290,11 @@ export function brickRule(
     return 'a free text cannot become a shape, nor a shape a free text';
   }
 
-  if (was !== undefined && (was === SHAPE_FRAME) !== frame) {
+  // A frame and a page card turn into one another (docs/specs/page-cards-tile.md, item 9: Ctrl+Alt+F
+  // on a frame, its undo, a page deleted), into no other shape
+  const framed = (shape: number): boolean => shape === SHAPE_FRAME || shape === SHAPE_CARD;
+
+  if (was !== undefined && framed(was) !== framed(brick.shape)) {
     return 'a frame cannot become another shape, nor another shape a frame';
   }
 
@@ -375,7 +395,7 @@ const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => Br
   y: (value, path) => placed(value, path, MAX_BRICK_SIDE, INSIDE_END_Y),
   width: (value, path) => rounded(value, path, MIN_STROKE_SIDE, MAX_BRICK_SIDE),
   height: (value, path) => rounded(value, path, MIN_STROKE_SIDE, MAX_BRICK_SIDE),
-  fill: (value, path) => integer(value, path, BRICK_FILLS.length - 1),
+  fill: (value, path) => integer(value, path, MAX_PAINT),
   border: (value, path) => integer(value, path, BORDER_THICK),
   dashed: (value, path) => {
     if (typeof value !== 'boolean') {
@@ -399,7 +419,7 @@ const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => Br
   textSize: (value, path) => integer(value, path, TEXT_SIZES.length - 1),
   align: (value, path) => integer(value, path, MAX_ALIGN),
   shape: (value, path) => integer(value, path, MAX_SHAPE),
-  color: (value, path) => integer(value, path, BRICK_COLORS.length - 1),
+  color: (value, path) => integer(value, path, MAX_PAINT),
   handSized: (value, path) => {
     if (typeof value !== 'boolean') {
       throw new ChangeError(path, 'not a boolean');
@@ -491,6 +511,19 @@ const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => Br
     }
 
     return value;
+  },
+  borderWidth: (value, path) => integer(value, path, MAX_BORDER_HALVES),
+  textPx: (value, path) => {
+    const px = integer(value, path, MAX_TEXT_PX);
+
+    if (px !== 0 && px < MIN_TEXT_PX) {
+      throw new ChangeError(
+        path,
+        `not 0 nor an integer from ${String(MIN_TEXT_PX)} to ${String(MAX_TEXT_PX)}`,
+      );
+    }
+
+    return px;
   },
 };
 
@@ -648,7 +681,8 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
 
       // Nor a look: today's look (shape-settings.md); nor the rich flag: a text drawn as typed
       // (rich-text.md)
-      if (name === 'look' || name === 'rich') {
+      // nor a border's own width nor a text's own size: their preset's (free-values.md)
+      if (name === 'look' || name === 'rich' || name === 'borderWidth' || name === 'textPx') {
         continue;
       }
 
@@ -664,6 +698,22 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
 
   if (Object.keys(fields).length === 0) {
     throw new ChangeError(path, 'no field');
+  }
+
+  // A width of its own sets the border with it, a preset's as that preset; a width of 0 keeps the
+  // border given, its preset's; a border alone clears the width (docs/specs/free-values.md)
+  if (typeof fields.borderWidth === 'number' && fields.borderWidth !== 0) {
+    Object.assign(fields, borderOfWidth(fields.borderWidth));
+  } else if (fields.borderWidth === undefined && fields.border !== undefined && !all) {
+    fields.borderWidth = 0;
+  }
+
+  // As the border: a text's own size sets its band with it, a preset's as that preset; a size of
+  // 0 keeps the size given; a size alone clears its own (docs/specs/free-values.md)
+  if (typeof fields.textPx === 'number' && fields.textPx !== 0) {
+    Object.assign(fields, textOfSize(fields.textPx));
+  } else if (fields.textPx === undefined && fields.textSize !== undefined && !all) {
+    fields.textPx = 0;
   }
 
   const rule = all ? brickRule(fields as BrickFields) : undefined;
@@ -850,7 +900,8 @@ export function parseArrowFields(
         fields.textSize = integer(received, at, MAX_LABEL_TEXT_SIZE);
         break;
       case 'color':
-        fields.color = FIELDS.color(received, at);
+        // The theme's or the board's own (docs/specs/free-values.md)
+        fields.color = integer(received, at, MAX_PAINT);
         break;
       case 'groups':
         fields.groups = groupsOf(received, at);

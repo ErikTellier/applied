@@ -15,7 +15,7 @@
 // lays their frame out again, and the links' sides and routes are set in the same batch.
 //
 // Pure but for what `LayoutWorld` reads, so it is unit tested without a page.
-import { BORDER_WIDTHS, MAX_BRICK_SIDE, SHAPE_FRAME, SHAPE_STROKE } from '@applied/contracts/brick';
+import { borderHalves, MAX_BRICK_SIDE, SHAPE_FRAME, SHAPE_STROKE } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { arrangeGraph, graphRoute, type GraphLink } from '@applied/contracts/graph';
 import {
@@ -802,7 +802,8 @@ function childOf(fields: BrickFields): LayoutChild {
     y: fields.y,
     width: fields.width,
     height: fields.height,
-    border: BORDER_WIDTHS[fields.border] ?? 0,
+    // Its own width, or its preset's (docs/specs/free-values.md)
+    border: borderHalves(fields.border, fields.borderWidth) / 2,
   };
 }
 

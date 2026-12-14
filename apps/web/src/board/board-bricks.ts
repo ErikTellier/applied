@@ -23,7 +23,7 @@
 import { Buffer, BufferUsage, Geometry, GlProgram, Mesh, Shader, State } from 'pixi.js';
 import { DEPTH_GLSL } from './depth.js';
 import { ANGLE_OFFSET, FILL_OFFSET, INSTANCE_BYTES, LOOK_OFFSET } from './gpu-layout.js';
-import { PALETTES_GLSL } from './palette-glsl.js';
+import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
 
 // The quad's corners (a unit square) and its two triangles
 const QUAD_CORNERS = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
@@ -38,12 +38,15 @@ const VERTEX = /* glsl */ `#version 300 es
 in vec2 aPosition;
 in vec4 aRect;
 in vec4 aFill;
-// Each brick's angle, in turns, clockwise on the screen (docs/specs/rotation.md)
-in float aAngle;
+// Each brick's angle, a uint16 of 65536 a turn, clockwise on the screen (docs/specs/rotation.md),
+// then its sizes: its border's width in half units, and a byte kept for its text's size
+// (docs/specs/free-values.md), both normalised
+in vec2 aAngle;
 // Each brick's rank, its order (docs/specs/stacking-order.md)
 in float aRank;
 #define RANK aRank
-// Each brick's look (docs/specs/shape-settings.md), its uint16 normalised, then two bytes kept
+// Each brick's look (docs/specs/shape-settings.md, free-values.md), its uint32's two halves
+// normalised, the lock in bit 30
 in vec2 aLook;
 
 uniform mat3 uProjectionMatrix;
@@ -58,7 +61,7 @@ out vec2 vLocal;
 flat out vec2 vHalf;
 flat out float vScale;
 flat out vec3 vFill;
-flat out vec3 vInk;
+flat out vec4 vInk;
 flat out float vBorder;
 flat out float vDashed;
 flat out float vShape;
@@ -92,20 +95,49 @@ vec2 inwardNormal(vec2 a, vec2 b) {
   return dot(n, -a) >= 0.0 ? n : -n;
 }
 
+// A look's values, as board.look.ts's lookValues() reads them from its two halves: the corners'
+// radius (-1 for a pill), the slant and the points as shares of the height, the fill's opacity.
+// A look whose bit 31 is set holds its values (docs/specs/free-values.md); a smaller one indexes
+// the presets of before (docs/specs/shape-settings.md). Its figure (docs/specs/more-shapes.md), in a
+// free look's bits 27 to 30, 0 for none
+void lookValues(int lo, int hi, out float radius, out float share, out float points, out float opacity, out int figure) {
+  figure = 0;
+
+  if ((hi & 0x8000) != 0) {
+    figure = (hi >> 11) & 15;
+    int look = lo | ((hi & 0x7ff) << 16);
+    int corners = look & 127;
+    radius = corners == 64 ? -1.0 : float(corners);
+    share = float(((look >> 7) & 127) - 40) / 100.0;
+    points = float((look >> 14) & 63) / 100.0;
+    opacity = float(100 - ((look >> 20) & 127)) / 100.0;
+    return;
+  }
+
+  int corners = lo & 3;
+  radius = corners == 3 ? -1.0 : CORNER_RADII[corners];
+  share = SLANTS[min((lo >> 2) & 7, 4)];
+  points = POINTS[(lo >> 5) & 3];
+  opacity = OPACITIES[(lo >> 7) & 3];
+}
+
 // An outlined rectangle's polygon and radius, step by step as board.look.ts's outline() and
-// shrunk() work them out, the box centred on the origin: run for the few bricks with an outline
-void outlineOf(int look, vec2 size, out vec2 region[6], out float radius) {
-  int corners = look & 3;
-  float share = SLANTS[min((look >> 2) & 7, 4)];
+// shrunk() work them out, the box centred on the origin: run for the few bricks with an outline.
+// A triangle (docs/specs/more-shapes.md) is its apex at the top's middle and the bottom's corners,
+// its slant and points unused; its three vertices are padded to six with the last
+void outlineOf(float corner, float share, float pointed, int figure, vec2 size, out vec2 region[6], out float radius) {
   float w = size.x;
   float h = size.y;
+  share = figure == 0 ? share : 0.0;
   float lean = min(abs(share) * h, w / 2.0);
   float wide = w - lean;
-  float deep = min(POINTS[(look >> 5) & 3] * h, wide / 2.0);
+  float deep = figure == 0 ? min(pointed * h, wide / 2.0) : 0.0;
   vec2 v[6];
-  int n = deep > 0.0 ? 6 : 4;
+  int n = figure == 1 ? 3 : (deep > 0.0 ? 6 : 4);
 
-  if (n == 6) {
+  if (n == 3) {
+    v = vec2[6](vec2(w / 2.0, 0.0), vec2(w, h), vec2(0.0, h), vec2(0.0, h), vec2(0.0, h), vec2(0.0, h));
+  } else if (n == 6) {
     v = vec2[6](
       vec2(deep, 0.0),
       vec2(wide - deep, 0.0),
@@ -138,7 +170,7 @@ void outlineOf(int look, vec2 size, out vec2 region[6], out float radius) {
     inradius = min(inradius, l == 0.0 ? length(a) : abs(a.x * e.y - a.y * e.x) / l);
   }
 
-  float wanted = corners == 3 ? min(wide, h) / 2.0 : CORNER_RADII[corners];
+  float wanted = corner < 0.0 ? min(wide, h) / 2.0 : corner;
   radius = max(0.0, min(wanted, inradius));
 
   // The polygon moved in by the radius: clipped by each edge's line moved in (Sutherland–Hodgman).
@@ -255,14 +287,17 @@ void main() {
   // A frame (docs/specs/frames.md, its lettering's bit 6) is a box of square corners, drawn in the
   // frames' band behind every other brick
   bool frame = (lettering & 64) != 0;
-  int shape = frame ? 4 : (style >> 5) & 3;
+  // A page card (docs/specs/page-cards-tile.md) is drawn apart's last shape (bits 3): its box is a
+  // rectangle's, its icon and texts drawn over it (board-portals.ts)
+  bool card = (lettering & 128) != 0 && ((style >> 5) & 3) == 3;
+  int shape = frame ? 4 : card ? 0 : (style >> 5) & 3;
   // A note's quad holds its shadow too
   float margin = 2.0 / scale + (shape == 2 ? 2.0 * SHADOW_REACH : 0.0);
   vec2 quad = tiny ? max(sizePixels, 1.0) / scale : aRect.zw + margin;
   // The quad's corner in the brick's own frame, then turned about its centre (y points down, so
   // a positive angle turns clockwise on the screen); an angle of 0 leaves it where it was
   vec2 offset = (aPosition - 0.5) * quad;
-  float turn = aAngle * 6.28318531;
+  float turn = aAngle.x * (65535.0 / 65536.0) * 6.28318531;
   float c = cos(turn);
   float s = sin(turn);
   vec2 corner = centre + vec2(offset.x * c - offset.y * s, offset.x * s + offset.y * c);
@@ -273,35 +308,79 @@ void main() {
   );
 
   // The look: an outline for a rectangle alone, an opacity for every body
-  int look = int(aLook.x * 65535.0 + 0.5);
+  float rounding;
+  float share;
+  float pointed;
+  float opacity;
+  int figure;
+  // The look's two halves
+  lookValues(
+    int(aLook.x * 65535.0 + 0.5),
+    int(aLook.y * 65535.0 + 0.5),
+    rounding,
+    share,
+    pointed,
+    opacity,
+    figure
+  );
   vec2 region[6] = vec2[6](vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0));
   float radius = 0.0;
-  bool outlined = shape == 0 && (look & 127) != 0;
+  bool outlined = shape == 0 && (rounding != 8.0 || share != 0.0 || pointed != 0.0 || figure != 0);
 
-  if (outlined) {
-    outlineOf(look, aRect.zw, region, radius);
+  // A star (docs/specs/more-shapes.md) is no convex polygon: the fragment stage draws it from the
+  // half size of the star its radius rounds, as board.look.ts's outline() holds the radius
+  bool starred = outlined && figure == 2;
+  // A cross: its two bars' half sizes, each moved in by the radius (a sixth of the shorter side
+  // at most), as outline() holds them
+  bool crossed = outlined && figure == 3;
+  // An arrow, a callout, a document, a cylinder, a cloud: the half size of its box shrunk by the
+  // radius (none for the curved ones), and the figure, for the fragment stage's polygon
+  bool drawn = outlined && figure >= 4;
+
+  if (drawn) {
+    float least = min(aRect.z, aRect.w);
+    float most = figure < 6 ? least / 6.0 : 0.0;
+    radius = clamp(rounding < 0.0 ? least / 2.0 : rounding, 0.0, most);
+    region[0] = aRect.zw * 0.5 - radius;
+    region[1] = vec2(float(figure), 0.0);
+  } else if (crossed) {
+    float least = min(aRect.z, aRect.w);
+    radius = clamp(rounding < 0.0 ? least / 2.0 : rounding, 0.0, least / 6.0);
+    region[0] = vec2(aRect.z * 0.5 - radius, aRect.w / 6.0 - radius);
+    region[1] = vec2(aRect.z / 6.0 - radius, aRect.w * 0.5 - radius);
+  } else if (starred) {
+    float least = min(aRect.z, aRect.w);
+    radius = clamp(rounding < 0.0 ? least / 2.0 : rounding, 0.0, least / 4.0);
+    region[0] = aRect.zw * 0.5 - radius;
+  } else if (outlined) {
+    outlineOf(rounding, share, pointed, figure, aRect.zw, region, radius);
   }
 
   vPoly0 = vec4(region[0], region[1]);
   vPoly1 = vec4(region[2], region[3]);
   vPoly2 = vec4(region[4], region[5]);
-  vLook = vec3(outlined ? 1.0 : 0.0, radius, OPACITIES[(look >> 7) & 3]);
+  // The fill's own opacity (docs/specs/free-values.md) times the look's
+  vec4 fillPaint = paintAt(FILL_ROW, int(aFill.r * 255.0 + 0.5));
+  vLook = vec3(
+    drawn ? 4.0 : (crossed ? 3.0 : (starred ? 2.0 : (outlined ? 1.0 : 0.0))),
+    radius,
+    opacity * fillPaint.a
+  );
 
   // A free text (docs/specs/free-text.md, its lettering's bit 5) has no body, and a stroke
-  // (docs/specs/pencil.md, bit 7) is drawn apart (board-strokes.ts): its quad is put out of the
-  // clip space, so no fragment is drawn and no branch is added per pixel
-  if ((lettering & 160) != 0) {
+  // (docs/specs/pencil.md, bit 7), a picture or an icon is drawn apart (board-strokes.ts): its quad
+  // is put out of the clip space, so no fragment is drawn and no branch is added per pixel
+  if ((lettering & 160) != 0 && !card) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   }
 
-  int border = style & 3;
   vLocal = offset;
   vHalf = aRect.zw * 0.5;
   vScale = scale;
-  // The fill's and the colour's indices, the codec keeping each within its palette
-  vFill = FILLS[int(aFill.r * 255.0 + 0.5) & 7];
-  vInk = COLORS[int(aFill.g * 255.0 + 0.5) & 7];
-  vBorder = border == 2 ? 3.0 : (border == 1 ? 1.5 : 0.0);
+  // The fill's and the colour's paints, the theme's or the board's own
+  vFill = fillPaint.rgb;
+  vInk = paintAt(COLOR_ROW, int(aFill.g * 255.0 + 0.5));
+  vBorder = float(int(aAngle.y * 65535.0 + 0.5) & 127) * 0.5;
   vDashed = float((style >> 2) & 1);
   vShape = float(shape);
   // The share of the pixel a tiny brick covers; -1 for a brick drawn with its shape
@@ -315,7 +394,7 @@ in vec2 vLocal;
 flat in vec2 vHalf;
 flat in float vScale;
 flat in vec3 vFill;
-flat in vec3 vInk;
+flat in vec4 vInk;
 flat in float vBorder;
 flat in float vDashed;
 flat in float vShape;
@@ -405,6 +484,159 @@ float polygon(vec2 p) {
   return s * sqrt(d);
 }
 
+// A five-point star's vertices fitted to the box of half size h centred on 0, as board.look.ts's
+// starPoints(): its valleys at STAR_VALLEY of its points' reach, a point up
+const float STAR_VALLEY = 0.381966011;
+const float STAR_HALF_WIDTH = 0.951056516;
+const float STAR_BELOW = 0.809016994;
+
+// The signed distance from p to that star (docs/specs/more-shapes.md): its ten edges' nearest,
+// inside by the crossings of a ray to the right
+float star(vec2 p, vec2 h) {
+  float d = 1e20;
+  bool inside = false;
+  vec2 previous = vec2(0.0);
+
+  for (int i = 0; i <= 10; i++) {
+    float angle = -1.57079633 + float(i) * 0.628318531;
+    float reach = (i % 2 == 0) ? 1.0 : STAR_VALLEY;
+    vec2 unit = vec2(cos(angle), sin(angle)) * reach;
+    vec2 v = vec2(
+      unit.x / STAR_HALF_WIDTH * h.x,
+      ((unit.y + 1.0) / (1.0 + STAR_BELOW) * 2.0 - 1.0) * h.y
+    );
+
+    if (i > 0) {
+      vec2 e = v - previous;
+      vec2 w = p - previous;
+      vec2 b = w - e * clamp(dot(w, e) / max(dot(e, e), 1e-12), 0.0, 1.0);
+      d = min(d, dot(b, b));
+
+      if ((previous.y > p.y) != (v.y > p.y) && p.x < previous.x + (p.y - previous.y) * e.x / e.y) {
+        inside = !inside;
+      }
+    }
+
+    previous = v;
+  }
+
+  return (inside ? -1.0 : 1.0) * sqrt(d);
+}
+
+// The signed distance from p to a cross (docs/specs/more-shapes.md): its two bars' union, of half
+// sizes across and down, centred on 0: exact outside, its inner corners sharp
+float boxDistance(vec2 p, vec2 h) {
+  vec2 q = abs(p) - h;
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+}
+
+float crossShape(vec2 p, vec2 across, vec2 down) {
+  return min(boxDistance(p, across), boxDistance(p, down));
+}
+
+// The figures drawn as one polygon (docs/specs/more-shapes.md), as board.look.ts's shapePoints()
+// fits them to a box, here of half size h centred on 0: their vertex counts, and vertex i
+const float WAVE_DEPTH = 0.08;
+const int WAVE_STEPS = 24;
+const int CAP_STEPS = 16;
+const float CLOUD_BUMPS = 8.0;
+const int CLOUD_STEPS = 48;
+const float CLOUD_VALLEY = 0.82;
+
+int figureCount(int figure) {
+  return figure == 4 || figure == 5
+    ? 7
+    : figure == 6
+    ? WAVE_STEPS + 3
+    : figure == 7
+    ? 2 * (CAP_STEPS + 1)
+    : CLOUD_STEPS;
+}
+
+vec2 figureVertex(int figure, int i, vec2 h) {
+  float x = -h.x;
+  float y = -h.y;
+  float w = 2.0 * h.x;
+  float t = 2.0 * h.y;
+
+  if (figure == 4) {
+    float base = x + w - min(0.45 * w, 0.6 * t);
+    vec2 v[7] = vec2[7](
+      vec2(x, y + t * 0.25),
+      vec2(base, y + t * 0.25),
+      vec2(base, y),
+      vec2(x + w, y + t * 0.5),
+      vec2(base, y + t),
+      vec2(base, y + t * 0.75),
+      vec2(x, y + t * 0.75)
+    );
+    return v[i];
+  }
+
+  if (figure == 5) {
+    float bottom = y + 0.8 * t;
+    vec2 v[7] = vec2[7](
+      vec2(x, y),
+      vec2(x + w, y),
+      vec2(x + w, bottom),
+      vec2(x + 0.4 * w, bottom),
+      vec2(x + 0.15 * w, y + t),
+      vec2(x + 0.2 * w, bottom),
+      vec2(x, bottom)
+    );
+    return v[i];
+  }
+
+  if (figure == 6) {
+    if (i < 2) {
+      return vec2(i == 0 ? x : x + w, y);
+    }
+
+    float u = 1.0 - float(i - 2) / float(WAVE_STEPS);
+    return vec2(x + u * w, y + (1.0 - WAVE_DEPTH + WAVE_DEPTH * sin(6.28318531 * u)) * t);
+  }
+
+  if (figure == 7) {
+    float cap = min(t / 6.0, w / 4.0);
+    bool top = i <= CAP_STEPS;
+    float angle = (top ? 3.14159265 : 0.0) + 3.14159265 * float(top ? i : i - CAP_STEPS - 1) / float(CAP_STEPS);
+    return vec2(h.x * cos(angle), (top ? y + cap : y + t - cap) + cap * sin(angle));
+  }
+
+  float turn = 6.28318531 * float(i) / float(CLOUD_STEPS);
+  float reach = CLOUD_VALLEY + (1.0 - CLOUD_VALLEY) * abs(cos(CLOUD_BUMPS * 0.5 * turn));
+  float angle = turn - 1.57079633;
+  return h * reach * vec2(cos(angle), sin(angle));
+}
+
+// The signed distance from p to a figure's polygon: its edges' nearest, inside by the crossings
+float figurePolygon(vec2 p, int figure, vec2 h) {
+  int n = figureCount(figure);
+  float d = 1e20;
+  bool inside = false;
+  vec2 previous = figureVertex(figure, n - 1, h);
+
+  for (int i = 0; i < 48; i++) {
+    if (i >= n) {
+      break;
+    }
+
+    vec2 v = figureVertex(figure, i, h);
+    vec2 e = v - previous;
+    vec2 w = p - previous;
+    vec2 b = w - e * clamp(dot(w, e) / max(dot(e, e), 1e-12), 0.0, 1.0);
+    d = min(d, dot(b, b));
+
+    if ((previous.y > p.y) != (v.y > p.y) && p.x < previous.x + (p.y - previous.y) * e.x / e.y) {
+      inside = !inside;
+    }
+
+    previous = v;
+  }
+
+  return (inside ? -1.0 : 1.0) * sqrt(d);
+}
+
 // A note's shadow: the text's colour, #1D2128 (BRICK_TEXT_COLOR), and its two layers, each the
 // note's box moved down by an offset and blurred over a width, of an opacity (as CSS draws
 // "0 1px 2px" and "0 6px 14px" at 10 %)
@@ -427,7 +659,13 @@ void main() {
   // A frame's corners are square (4, as the vertex shader gives it)
   float radius = vShape > 3.5 ? 0.0 : note ? NOTE_RADIUS : RADIUS;
   // A diamond's corners rounded as a rectangle's, but a small one's by a quarter of its side
-  float d = vLook.x > 0.5
+  float d = vLook.x > 3.5
+    ? figurePolygon(vLocal, int(vPoly0.z + 0.5), vPoly0.xy) - vLook.y
+    : vLook.x > 2.5
+    ? crossShape(vLocal, vPoly0.xy, vPoly0.zw) - vLook.y
+    : vLook.x > 1.5
+    ? star(vLocal, vPoly0.xy) - vLook.y
+    : vLook.x > 0.5
     ? polygon(vLocal) - vLook.y
     : ellipseShape
     ? ellipse(vLocal, vHalf)
@@ -437,6 +675,17 @@ void main() {
   // The share of the pixel inside the brick, and inside its border's inner edge
   float outer = clamp(0.5 - d * vScale, 0.0, 1.0);
   float inner = clamp(0.5 - (d + vBorder) * vScale, 0.0, 1.0);
+
+  // A cylinder's top rim, its front half, drawn as its border (docs/specs/more-shapes.md)
+  if (vLook.x > 3.5 && int(vPoly0.z + 0.5) == 7) {
+    float cap = min(vHalf.y / 3.0, vHalf.x / 2.0);
+    vec2 rim = vLocal - vec2(0.0, -vHalf.y + cap);
+
+    if (rim.y > 0.0) {
+      float line = abs(ellipse(rim, vec2(vHalf.x, cap))) - vBorder * 0.5;
+      inner = min(inner, clamp(0.5 + line * vScale, 0.0, 1.0));
+    }
+  }
   // Under a note, its shadow; elsewhere none
   float shade = note
     ? shadowLayer(vLocal, vHalf, 1.0, 2.0, 0.1) + shadowLayer(vLocal, vHalf, 6.0, 14.0, 0.1)
@@ -491,7 +740,8 @@ void main() {
 
   // The brick over its shadow, along its smoothed edge, its fill at its opacity, its border opaque
   float fill = (inner + ring * (1.0 - on)) * vLook.z;
-  vec4 brick = vec4(vFill * fill + vInk * ring * on, fill + ring * on);
+  float inked = ring * on * vInk.a;
+  vec4 brick = vec4(vFill * fill + vInk.rgb * inked, fill + inked);
   finalColor = brick + vec4(SHADOW * shade, shade) * (1.0 - outer);
 }
 `;
@@ -567,7 +817,7 @@ export function createChunkMesh(
       },
       aAngle: {
         buffer,
-        format: 'float32',
+        format: 'unorm16x2',
         stride: INSTANCE_BYTES,
         offset: ANGLE_OFFSET,
         instance: true,
@@ -585,7 +835,10 @@ export function createChunkMesh(
     instanceCount: instances.byteLength / INSTANCE_BYTES,
   });
 
-  const shader = new Shader({ glProgram: kit.program });
+  const shader = new Shader({
+    glProgram: kit.program,
+    resources: { uPalette: boardPaints.source },
+  });
   // Tested and written: each brick passes over the ones before it (depth.ts)
   const state = State.for2d();
   state.depthTest = true;
@@ -626,7 +879,7 @@ export function createLiveMesh(
       aPosition: { buffer: kit.corners, format: 'float32x2' },
       aRect: instanced('float32x4', 0),
       aFill: instanced('unorm8x4', FILL_OFFSET),
-      aAngle: instanced('float32', ANGLE_OFFSET),
+      aAngle: instanced('unorm16x2', ANGLE_OFFSET),
       aLook: instanced('unorm16x2', LOOK_OFFSET),
       aRank: instanced('float32', INSTANCE_BYTES),
     },
@@ -637,7 +890,11 @@ export function createLiveMesh(
   state.depthTest = true;
   state.depthMask = true;
 
-  return new Mesh({ geometry, shader: new Shader({ glProgram: kit.program }), state });
+  return new Mesh({
+    geometry,
+    shader: new Shader({ glProgram: kit.program, resources: { uPalette: boardPaints.source } }),
+    state,
+  });
 }
 
 /**

@@ -29,9 +29,10 @@ use applied_contracts::arrow::{
     ROUTE_CURVED, ROUTE_ELBOW, ROUTE_STRAIGHT, SIDE_E, SIDE_N, SIDE_S, SIDE_W,
 };
 use applied_contracts::brick::{
-    ALIGN_CENTER, ALIGN_LEFT, BORDER_WIDTHS, Bricks, INSIDE_ORIGIN, MAX_BRICK_SIDE, SHAPE_DIAMOND,
-    SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE,
-    SHAPE_TEXT, TEXT_SIZES, angle_step, inside_origin, numbered_order,
+    ALIGN_CENTER, ALIGN_LEFT, BORDER_WIDTHS, Bricks, INSIDE_ORIGIN, MAX_BRICK_SIDE, SHAPE_CARD,
+    SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE,
+    SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_step, inside_origin,
+    numbered_order,
 };
 use applied_contracts::graph::{GraphLink, arrange_graph, graph_route};
 use applied_contracts::layout::{
@@ -166,6 +167,7 @@ pub fn diagram_board() -> Diagrams {
     }
 
     notebook_pages(&mut sheet);
+    cards_of_their_own(&mut sheet.bricks);
 
     Diagrams {
         bricks: sheet.bricks,
@@ -177,6 +179,33 @@ pub fn diagram_board() -> Diagrams {
 
 // A panel's drawing, on the sheet placed at its corner
 type Draw = fn(&mut Sheet);
+
+// The gallery's folder colours, as gallery.rs names its sections: Diagrams (the first section's,
+// Blue) and Notes (Amber)
+const DIAGRAMS_COLOUR: u8 = 2;
+const NOTES_COLOUR: u8 = 4;
+
+// Every frame drawn with an inside made a page card (docs/specs/page-cards-tile.md): a card of its
+// own, not turned, of no layout, look or rich title; a white one in its folder's colour, the
+// Notes' pages' cards already given theirs
+fn cards_of_their_own(bricks: &mut Bricks) {
+    for i in 0..bricks.shape.len() {
+        if bricks.inside[i] == 0 {
+            continue;
+        }
+
+        bricks.shape[i] = SHAPE_CARD;
+        bricks.hand_sized[i] = 1;
+        bricks.angle[i] = 0;
+        bricks.layout[i] = 0;
+        bricks.look[i] = 0;
+        bricks.rich[i] = 0;
+
+        if bricks.fill[i] == 0 {
+            bricks.fill[i] = DIAGRAMS_COLOUR;
+        }
+    }
+}
 
 // The height a rich brick of the look and width given needs for its text: its rows as the server
 // lays them out, its padding, and a line of the text's size to spare, which a wrap the browser
@@ -214,7 +243,7 @@ struct Look {
     align: u8,
     shape: u8,
     color: u8,
-    settings: u16,
+    settings: u32,
     // Whether its text is read as rich text (docs/specs/rich-text.md)
     rich: bool,
 }
@@ -328,7 +357,7 @@ impl Look {
     const fn pill(self) -> Self {
         self.settings(ShapeLook {
             corners: CORNERS_PILL,
-            ..unpack_look(self.settings)
+            ..unpack_look(self.settings as u16)
         })
     }
 
@@ -336,7 +365,7 @@ impl Look {
     const fn slanted(self) -> Self {
         self.settings(ShapeLook {
             slant: 1,
-            ..unpack_look(self.settings)
+            ..unpack_look(self.settings as u16)
         })
     }
 
@@ -344,7 +373,7 @@ impl Look {
     const fn pointed(self) -> Self {
         self.settings(ShapeLook {
             points: 2,
-            ..unpack_look(self.settings)
+            ..unpack_look(self.settings as u16)
         })
     }
 
@@ -352,7 +381,7 @@ impl Look {
     const fn half_seen(self) -> Self {
         self.settings(ShapeLook {
             opacity: 2,
-            ..unpack_look(self.settings)
+            ..unpack_look(self.settings as u16)
         })
     }
 
@@ -568,6 +597,8 @@ impl Sheet {
         bricks.layout.push(0);
         bricks.look.push(look.settings);
         bricks.rich.push(u8::from(look.rich));
+        bricks.border_width.push(0);
+        bricks.text_px.push(0);
         self.containers.push(container);
 
         bricks.len() - 1
@@ -1811,6 +1842,7 @@ fn notebook_pages(sheet: &mut Sheet) {
         );
         sheet.bricks.inside[i] = region;
         sheet.bricks.inside_scale[i] = 0.2;
+        sheet.bricks.fill[i] = NOTES_COLOUR;
     };
 
     // Welcome: what the notebook is and how to move in it, under the page's own header, which
@@ -2833,7 +2865,7 @@ mod tests {
                 .find(|&i| bricks.text[i] == text)
                 .unwrap_or_else(|| panic!("no {text}"))
         };
-        let look_of = |text: &str| unpack_look(bricks.look[find(text)]);
+        let look_of = |text: &str| unpack_look(bricks.look[find(text)] as u16);
 
         // The checkout's terminals, input and preparation
         assert_eq!(look_of("Customer opens the cart").corners, CORNERS_PILL);

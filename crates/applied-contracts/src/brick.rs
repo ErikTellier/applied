@@ -20,15 +20,254 @@ pub const BRICK_TEXT_COLORS: [u32; 8] = [
     0x1d2128, 0x5c6370, 0x2b57b8, 0x237a46, 0x8f6610, 0xb8460a, 0xb32525, 0x5a38c2,
 ];
 
+/// The first id of a board's own colours (docs/specs/free-values.md): 0 to 7 are the theme's fills
+/// or colours, as the field says; 8 to MAX_PAINT one of the board's colours.
+pub const FIRST_BOARD_COLOR: u8 = 8;
+
+/// The highest fill or colour a brick or an arrow may have. 255 is kept for the page's preview of a
+/// colour being picked, and is never stored.
+pub const MAX_PAINT: u8 = 254;
+
+/// The colours a board may hold of its own.
+pub const MAX_BOARD_COLORS: usize = (MAX_PAINT - FIRST_BOARD_COLOR + 1) as usize;
+
+/// parse_hex
+///
+/// Args:    text: a colour as `#RRGGBB` or `#RRGGBBAA`, either case
+/// Returns: it as 0xRRGGBBAA (opaque when no alpha is given), None when it is not one
+/// Purpose: the colours agents and the page send by their hex (docs/specs/free-values.md).
+pub fn parse_hex(text: &str) -> Option<u32> {
+    let digits = text.strip_prefix('#')?;
+
+    if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+
+    match digits.len() {
+        6 => u32::from_str_radix(digits, 16)
+            .ok()
+            .map(|rgb| (rgb << 8) | 0xff),
+        8 => u32::from_str_radix(digits, 16).ok(),
+        _ => None,
+    }
+}
+
+/// hex_of
+///
+/// Args:    rgba: a colour, 0xRRGGBBAA
+/// Returns: it as `#RRGGBB` when opaque, else `#RRGGBBAA`, in capitals
+pub fn hex_of(rgba: u32) -> String {
+    if rgba & 0xff == 0xff {
+        format!("#{:06X}", rgba >> 8)
+    } else {
+        format!("#{rgba:08X}")
+    }
+}
+
+/// Paints
+///
+/// Usage:  a board's colours by id, 0xRRGGBBAA, for painting its bricks and arrows on the server:
+/// the theme's for ids 0 to 7, the board's own above, black where an id holds none.
+#[derive(Clone, Debug)]
+pub struct Paints {
+    own: Vec<u32>,
+}
+
+impl Default for Paints {
+    fn default() -> Self {
+        Self {
+            own: vec![0x0000_00ff; 256],
+        }
+    }
+}
+
+impl Paints {
+    /// Args:    colours: the board's own colours, (id, 0xRRGGBBAA)
+    /// Returns: the paints of a board holding them
+    pub fn new(colours: &[(u8, u32)]) -> Self {
+        let mut paints = Self::default();
+
+        for &(id, rgba) in colours {
+            paints.own[usize::from(id)] = rgba;
+        }
+
+        paints
+    }
+
+    /// Returns: a fill's colour, 0xRRGGBBAA
+    pub fn fill(&self, fill: u8) -> u32 {
+        BRICK_FILLS
+            .get(usize::from(fill))
+            .map_or(self.own[usize::from(fill)], |rgb| (rgb << 8) | 0xff)
+    }
+
+    /// Returns: a line's or a border's colour, 0xRRGGBBAA
+    pub fn color(&self, color: u8) -> u32 {
+        BRICK_COLORS
+            .get(usize::from(color))
+            .map_or(self.own[usize::from(color)], |rgb| (rgb << 8) | 0xff)
+    }
+
+    /// Returns: a fill's colour without its opacity, 0xRRGGBB, for pictures painted opaque
+    pub fn fill_rgb(&self, fill: u8) -> u32 {
+        self.fill(fill) >> 8
+    }
+
+    /// Returns: a line's or a border's colour without its opacity, 0xRRGGBB
+    pub fn color_rgb(&self, color: u8) -> u32 {
+        self.color(color) >> 8
+    }
+
+    /// Returns: a text's colour, 0xRRGGBBAA: a theme colour's darker shade, a board's colour itself
+    pub fn text(&self, color: u8) -> u32 {
+        BRICK_TEXT_COLORS
+            .get(usize::from(color))
+            .map_or(self.own[usize::from(color)], |rgb| (rgb << 8) | 0xff)
+    }
+}
+
 /// The borders' widths, by value (none, thin, thick).
 pub const BORDER_WIDTHS: [f64; 3] = [0.0, 1.5, 3.0];
 
 /// The thick border's value.
 pub const BORDER_THICK: u8 = 2;
 
+/// The widest border, in half units (docs/specs/free-values.md): 12 units.
+pub const MAX_BORDER_HALVES: u8 = 24;
+
+/// The presets' widths in half units (none, thin, thick), as BORDER_WIDTHS holds them in units.
+pub const BORDER_HALVES: [u8; 3] = [0, 3, 6];
+
+/// border_of_width
+///
+/// Args:    halves: a border's width in half units, held to MAX_BORDER_HALVES
+/// Returns: the brick's border and border width for it: a preset's width as that preset and a
+///          border width of 0, as a brick made before holds it; any other as the preset it is
+///          nearest (so the border shows, and a reader of the presets alone draws one near it) and
+///          its width (docs/specs/free-values.md)
+pub fn border_of_width(halves: u8) -> (u8, u8) {
+    let halves = halves.min(MAX_BORDER_HALVES);
+
+    match BORDER_HALVES.iter().position(|&preset| preset == halves) {
+        Some(preset) => (preset as u8, 0),
+        None => (if halves < 5 { 1 } else { BORDER_THICK }, halves),
+    }
+}
+
+/// border_halves
+///
+/// Args:    border: a brick's border, a preset; border_width: its own width in half units, 0 for
+///          the preset's
+/// Returns: the border's width in half units
+pub fn border_halves(border: u8, border_width: u8) -> u8 {
+    if border_width != 0 {
+        border_width
+    } else {
+        BORDER_HALVES.get(usize::from(border)).copied().unwrap_or(0)
+    }
+}
+
+/// is_border_width
+///
+/// Args:    border: a brick's border; border_width: its own width in half units
+/// Returns: whether the pair is one border_of_width gives: no width of its own, or one within
+///          MAX_BORDER_HALVES that is no preset's, on a brick with a border
+pub fn is_border_width(border: u8, border_width: u8) -> bool {
+    border_width == 0
+        || (border_width <= MAX_BORDER_HALVES
+            && border != 0
+            && !BORDER_HALVES.contains(&border_width))
+}
+
 /// The text sizes, by value (S, M, L, XL, H3, H2, H1, Display), in board units
 /// (docs/specs/free-text.md).
 pub const TEXT_SIZES: [f64; 8] = [12.0, 14.0, 18.0, 24.0, 32.0, 48.0, 64.0, 96.0];
+
+/// The smallest text size of its own, in board units (docs/specs/free-values.md).
+pub const MIN_TEXT_PX: u8 = 8;
+
+/// The largest text size of its own, in board units (docs/specs/free-values.md).
+pub const MAX_TEXT_PX: u8 = 128;
+
+/// text_size_code
+///
+/// Args:    text_size: a brick's text size, an index in TEXT_SIZES; text_px: its own size in
+///          board units, 0 for its preset's
+/// Returns: its size code: an index in TEXT_SIZES (0 to 7), or its own size (8 to 128). The two
+///          ranges never meet, so a function that took an index takes the code
+///          (docs/specs/free-values.md)
+pub fn text_size_code(text_size: u8, text_px: u8) -> u8 {
+    if text_px != 0 { text_px } else { text_size }
+}
+
+/// text_units
+///
+/// Args:    code: a text's size code (text_size_code)
+/// Returns: its font size, in board units: its preset's (the largest past them), or its own
+pub fn text_units(code: u8) -> f64 {
+    if usize::from(code) >= TEXT_SIZES.len() {
+        f64::from(code)
+    } else {
+        TEXT_SIZES[usize::from(code)]
+    }
+}
+
+/// text_band
+///
+/// Args:    code: a text's size code (text_size_code)
+/// Returns: the preset it is drawn with on the screen, an index in TEXT_SIZES: its own, or for a
+///          size of its own the largest preset at or below it (S below S)
+pub fn text_band(code: u8) -> u8 {
+    if usize::from(code) < TEXT_SIZES.len() {
+        return code;
+    }
+
+    TEXT_SIZES
+        .iter()
+        .rposition(|&size| size <= f64::from(code))
+        .unwrap_or(0) as u8
+}
+
+/// text_size_up
+///
+/// Args:    code: a text's size code (text_size_code)
+/// Returns: the code a size up, for a rich text's title line (docs/specs/rich-text.md): the next
+///          preset, or the first preset above a size of its own; the largest stays the largest
+pub fn text_size_up(code: u8) -> u8 {
+    if usize::from(code) < TEXT_SIZES.len() {
+        return (code + 1).min(TEXT_SIZES.len() as u8 - 1);
+    }
+
+    TEXT_SIZES
+        .iter()
+        .find(|&&size| size > f64::from(code))
+        .map_or(code, |&size| size as u8)
+}
+
+/// text_of_size
+///
+/// Args:    px: a text size in board units, held to MIN_TEXT_PX to MAX_TEXT_PX
+/// Returns: the pair a brick stores, (text_size, text_px): a preset's size as that preset,
+///          another as its own with the preset of its band (docs/specs/free-values.md)
+pub fn text_of_size(px: u8) -> (u8, u8) {
+    let held = px.clamp(MIN_TEXT_PX, MAX_TEXT_PX);
+
+    match TEXT_SIZES.iter().position(|&size| size == f64::from(held)) {
+        Some(preset) => (preset as u8, 0),
+        None => (text_band(held), held),
+    }
+}
+
+/// is_text_px
+///
+/// Args:    text_px: a brick's own text size
+/// Returns: whether it may be stored: 0, or a size from MIN_TEXT_PX to MAX_TEXT_PX that is no
+///          preset's
+pub fn is_text_px(text_px: u8) -> bool {
+    text_px == 0
+        || ((MIN_TEXT_PX..=MAX_TEXT_PX).contains(&text_px)
+            && !TEXT_SIZES.contains(&f64::from(text_px)))
+}
 
 /// The largest size of an arrow's label: XL, as its two bits hold (docs/specs/free-text.md).
 pub const MAX_LABEL_TEXT_SIZE: u8 = 3;
@@ -71,6 +310,10 @@ pub const SHAPE_IMAGE: u8 = 7;
 /// its colour; no fill, no border, its sides equal.
 pub const SHAPE_ICON: u8 = 8;
 
+/// A page card (docs/specs/page-cards-tile.md): a link to a page, its `inside` the page's region
+/// and its text the page's title, drawn as a tile in its fill with the page's icon, name and type.
+pub const SHAPE_CARD: u8 = 9;
+
 /// The longest name an icon may have, in characters.
 pub const MAX_ICON_NAME: usize = 64;
 
@@ -78,7 +321,7 @@ pub const MAX_ICON_NAME: usize = 64;
 pub const MIN_ICON_SIDE: f64 = 16.0;
 
 /// The highest shape a brick may have.
-pub const MAX_SHAPE: u8 = SHAPE_ICON;
+pub const MAX_SHAPE: u8 = SHAPE_CARD;
 
 /// is_icon_name
 ///
@@ -325,7 +568,11 @@ pub struct Bricks {
     pub fill: Vec<u8>,
     pub color: Vec<u8>,
     pub border: Vec<u8>,
+    /// The border's own width in half units (docs/specs/free-values.md), 0 for its preset's.
+    pub border_width: Vec<u8>,
     pub dashed: Vec<u8>,
+    /// The text's own size in board units (docs/specs/free-values.md), 0 for its preset's.
+    pub text_px: Vec<u8>,
     pub text_size: Vec<u8>,
     pub align: Vec<u8>,
     pub shape: Vec<u8>,
@@ -350,13 +597,25 @@ pub struct Bricks {
     pub layout: Vec<u32>,
     /// Its look, packed (look.rs, docs/specs/shape-settings.md): a rectangle's corners, slant and
     /// points, a filled shape's fill opacity; 0 for today's look.
-    pub look: Vec<u16>,
+    pub look: Vec<u32>,
     /// 1 for a brick whose text is read as rich text (rich_text.rs, docs/specs/rich-text.md), 0
     /// for a text drawn as typed.
     pub rich: Vec<u8>,
 }
 
 impl Bricks {
+    /// text_code
+    ///
+    /// Args:    i: a brick
+    /// Returns: its text's size code (text_size_code): its preset's index, or its own size; a
+    ///          brick read without its own sizes has its preset's
+    pub fn text_code(&self, i: usize) -> u8 {
+        text_size_code(
+            self.text_size.get(i).copied().unwrap_or(0),
+            self.text_px.get(i).copied().unwrap_or(0),
+        )
+    }
+
     /// with_capacity
     ///
     /// Args:    count: the bricks to come
@@ -370,6 +629,8 @@ impl Bricks {
             fill: Vec::with_capacity(count),
             color: Vec::with_capacity(count),
             border: Vec::with_capacity(count),
+            border_width: Vec::with_capacity(count),
+            text_px: Vec::with_capacity(count),
             dashed: Vec::with_capacity(count),
             text_size: Vec::with_capacity(count),
             align: Vec::with_capacity(count),
@@ -417,6 +678,8 @@ impl Bricks {
         self.fill.push(brick.fill);
         self.color.push(brick.color);
         self.border.push(brick.border);
+        self.border_width.push(brick.border_width);
+        self.text_px.push(brick.text_px);
         self.dashed.push(brick.dashed);
         self.text_size.push(brick.text_size);
         self.align.push(brick.align);
@@ -455,6 +718,8 @@ impl Bricks {
             picked.fill.push(self.fill[i]);
             picked.color.push(self.color[i]);
             picked.border.push(self.border[i]);
+            picked.border_width.push(self.border_width[i]);
+            picked.text_px.push(self.text_px[i]);
             picked.dashed.push(self.dashed[i]);
             picked.text_size.push(self.text_size[i]);
             picked.align.push(self.align[i]);
@@ -504,6 +769,8 @@ impl Bricks {
             picked.fill.push(self.fill[i]);
             picked.color.push(self.color[i]);
             picked.border.push(self.border[i]);
+            picked.border_width.push(self.border_width[i]);
+            picked.text_px.push(self.text_px[i]);
             picked.dashed.push(self.dashed[i]);
             picked.text_size.push(self.text_size[i]);
             picked.align.push(self.align[i]);
@@ -541,6 +808,9 @@ pub struct Brick {
     pub fill: u8,
     pub color: u8,
     pub border: u8,
+    pub border_width: u8,
+    /// The text's own size in board units (docs/specs/free-values.md), 0 for its preset's.
+    pub text_px: u8,
     pub dashed: u8,
     pub text_size: u8,
     pub align: u8,
@@ -557,7 +827,7 @@ pub struct Brick {
     pub inside: u32,
     pub inside_scale: f32,
     pub layout: u32,
-    pub look: u16,
+    pub look: u32,
     pub rich: u8,
 }
 
@@ -571,6 +841,8 @@ impl Default for Brick {
             fill: 0,
             color: 0,
             border: 0,
+            border_width: 0,
+            text_px: 0,
             dashed: 0,
             text_size: 0,
             align: 0,
@@ -596,6 +868,29 @@ impl Default for Brick {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_and_writes_hex_colours() {
+        assert_eq!(parse_hex("#0B5FFF"), Some(0x0b5f_ffff));
+        assert_eq!(parse_hex("#0b5fff80"), Some(0x0b5f_ff80));
+        assert_eq!(parse_hex("0B5FFF"), None);
+        assert_eq!(parse_hex("#0B5FF"), None);
+        assert_eq!(parse_hex("#0B5FFG"), None);
+        assert_eq!(parse_hex("#+B5FFF"), None);
+        assert_eq!(hex_of(0x0b5f_ffff), "#0B5FFF");
+        assert_eq!(hex_of(0x0b5f_ff80), "#0B5FFF80");
+    }
+
+    #[test]
+    fn paints_the_theme_and_the_board_colours() {
+        let paints = Paints::new(&[(8, 0x0b5f_ff80)]);
+
+        assert_eq!(paints.fill(2), 0xdce8_ffff);
+        assert_eq!(paints.color(8), 0x0b5f_ff80);
+        assert_eq!(paints.text(0), 0x1d21_28ff);
+        assert_eq!(paints.text(8), 0x0b5f_ff80);
+        assert_eq!(paints.fill(9), 0x0000_00ff);
+    }
 
     #[test]
     fn places_each_inside_in_its_cell_past_its_padding() {

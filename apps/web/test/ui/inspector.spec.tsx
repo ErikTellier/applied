@@ -7,7 +7,7 @@
 // within it; Escape giving the keyboard back. An icon's: its colour and Replace icon…
 // (docs/specs/icon-library.md).
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { BORDER_NONE, BORDER_THICK, BORDER_THIN } from '@applied/contracts/brick';
+import { BORDER_NONE, BORDER_THIN } from '@applied/contracts/brick';
 import { ARROW_THICK } from '@applied/contracts/arrow';
 import type { InspectorState, ShownInspector } from '../../src/board/inspector-state.js';
 import { Inspector } from '../../src/ui/inspector.js';
@@ -22,8 +22,10 @@ const ONE: InspectorState = {
   name: 'API passerelle',
   fill: 2,
   border: BORDER_THIN,
+  borderWidth: 1.5,
   dashed: false,
   textSize: 1,
+  textPx: 14,
   align: 0,
   shape: 0,
   color: 0,
@@ -38,11 +40,16 @@ const ONE: InspectorState = {
   images: false,
   image: undefined,
   icons: false,
+  cards: false,
   portal: 0,
   layout: 0,
-  outline: 0,
+  radius: 8,
+  slant: 0,
+  points: 0,
   rectangles: true,
-  opacity: 0,
+  form: 0,
+  boxes: true,
+  opacity: 100,
 };
 
 function shown(state: ShownInspector = ONE) {
@@ -127,14 +134,15 @@ describe('Inspector', () => {
         place.className.replace('inspector-place inspector-place-', ''),
       );
 
+    // One order for every kind (docs/specs/inspector-per-element.md, item 4): Shape, Fill and its
+    // Opacity, Border and its style, Text and its colour, Lines and Headings, Angle
     expect(places()).toEqual([
       'own',
       'look',
+      'extra',
+      'look',
+      'extra',
       'text',
-      // By use: the text's colour, Border style, Lines and Headings, Opacity, Outline, Angle
-      'extra',
-      'extra',
-      'extra',
       'extra',
       'extra',
       'extra',
@@ -148,7 +156,7 @@ describe('Inspector', () => {
 
     const note = render(
       <Inspector
-        state={{ ...ONE, shape: 2, notes: true }}
+        state={{ ...ONE, shape: 2, notes: true, form: -1, boxes: false }}
         onEdit={vi.fn()}
         onMoveToPage={vi.fn()}
         onDelete={vi.fn()}
@@ -162,6 +170,20 @@ describe('Inspector', () => {
       'inspector-place-look',
     );
     expect(screen.queryByRole('group', { name: 'Shape' })).toBeNull();
+    cleanup();
+
+    // A frame: its title's size and colour, no lines' styles, headings nor angle
+    shown({ ...ONE, shape: 5, frames: true, form: -1, boxes: false });
+    expect(screen.getByRole('group', { name: 'Title' })).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Lines' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Headings' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Angle' })).toBeNull();
+    cleanup();
+
+    // An icon: its colour and its angle
+    shown({ ...ONE, shape: 8, icons: true, form: -1, boxes: false });
+    expect(screen.getByRole('group', { name: 'Colour' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Angle' })).toBeTruthy();
   });
 
   it('presses the common values, the daily ones open on the line', () => {
@@ -198,7 +220,16 @@ describe('Inspector', () => {
   });
 
   it('shows a free text its colour, size and alignment, no shape, fill nor border', () => {
-    const calls = shown({ ...ONE, shape: 4, fill: 0, border: 0, align: 1, texts: true });
+    const calls = shown({
+      ...ONE,
+      shape: 4,
+      fill: 0,
+      border: 0,
+      align: 1,
+      texts: true,
+      form: -1,
+      boxes: false,
+    });
 
     expect(screen.queryByRole('group', { name: 'Shape' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Fill' })).toBeNull();
@@ -224,15 +255,26 @@ describe('Inspector', () => {
       name: undefined,
       fill: 'mixed',
       border: 'mixed',
+      borderWidth: 'mixed',
       textSize: 'mixed',
+      textPx: 'mixed',
       color: 'mixed',
       shape: 'mixed',
+      form: 'mixed',
     });
 
     expect(pressed(panel('Fill (mixed)'))).toEqual([]);
-    expect(pressed(inPanel('Border', 'Border width (mixed)'))).toEqual([]);
+    // A border's width is a free number: no preset pressed, its field empty (free-values.md)
+    expect(pressed(inPanel('Border', 'Border width'))).toEqual([]);
+    expect(
+      screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Border width, in units' }).value,
+    ).toBe('');
     expect(pressed(screen.getByRole('group', { name: 'Shape (mixed)' }))).toEqual([]);
-    expect(pressed(inPanel('Text', 'Text size (mixed)'))).toEqual([]);
+    // A text's size is a free number too: no preset pressed, its field empty
+    expect(pressed(inPanel('Text', 'Text size'))).toEqual([]);
+    expect(
+      screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Text size, in units' }).value,
+    ).toBe('');
     expect(pressed(within(textColour()).getByRole('group', { name: 'Colours' }))).toEqual([]);
     expect(screen.getAllByRole('button', { name: 'Text colour (mixed)' })).toHaveLength(1);
   });
@@ -249,11 +291,11 @@ describe('Inspector', () => {
     fireEvent.click(within(textColour()).getByRole('button', { name: 'Colour Red' }));
 
     expect(calls.onEdit.mock.calls).toEqual([
-      ['shape', 3],
+      ['form', 2],
       ['fill', 3],
-      ['border', BORDER_NONE],
-      ['border', BORDER_THICK],
-      ['textSize', 3],
+      ['borderWidth', 0],
+      ['borderWidth', 3],
+      ['textPx', 24],
       ['dashed', true],
       ['color', 6],
     ]);
@@ -411,15 +453,20 @@ describe('Inspector of icons (docs/specs/icon-library.md)', () => {
     name: 'database',
     fill: 0,
     border: BORDER_NONE,
+    borderWidth: 0,
     bordered: false,
     shape: 8,
     color: 2,
     icons: true,
     portal: 0,
     layout: 0,
-    outline: 0,
+    radius: 8,
+    slant: 0,
+    points: 0,
     rectangles: true,
-    opacity: 0,
+    form: 0,
+    boxes: true,
+    opacity: 100,
   };
 
   it('shows its colour and Replace icon…, nothing of a box', () => {

@@ -5,8 +5,12 @@
 // settings while the tool is on.
 import { HEAD_NONE, ROUTE_CURVED, ROUTE_ELBOW } from '@applied/contracts/arrow';
 import {
+  borderHalves,
+  textSizeCode,
+  textUnits,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
+  SHAPE_CARD,
   SHAPE_FRAME,
   SHAPE_ICON,
   SHAPE_IMAGE,
@@ -15,12 +19,13 @@ import {
   SHAPE_STROKE,
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
-import { NO_LOOK, packLook, unpackLook } from '@applied/contracts/look';
+import { freeLookOf, NO_LOOK } from '@applied/contracts/look';
 import type { BrickFields } from '@applied/contracts/change';
 import { STROKE_MEDIUM, STROKE_PEN, strokeLook } from '@applied/contracts/stroke';
 import { pointsOf } from './stroke-shape.js';
 import { linesOf, stylesOf, type LineStyle } from './rich-edits.js';
 import type { PageArrow } from './arrows.js';
+import { formOf } from './inspector-edits.js';
 
 /** What the Page row asks for (docs/specs/notebook.md, item 4): Move to new page, Open. */
 export type PortalAction = 'make' | 'open';
@@ -53,6 +58,8 @@ export type Common<T> = T | 'mixed';
  *   - image:     the picture's hash when one picture alone is selected
  *   - icons:     whether every brick is an icon, which has a colour alone; its name is `name`
  *                (docs/specs/icon-library.md: its own sections then)
+ *   - cards:     whether every brick is a page card, which has a fill alone (its colour) and
+ *                opens its page (docs/specs/page-cards-tile.md)
  *   - angle:     the common angle of the bricks other than frames, in turns, or 'mixed'
  *                (docs/specs/rotation.md: the Angle row hidden when every brick is a frame)
  *   - portal:    the page (its region) of the one card selected alone, 0 otherwise: Open in
@@ -64,8 +71,13 @@ export interface InspectorState {
   fill: Common<number>;
   color: Common<number>;
   border: Common<number>;
+  /** The borders' common width, in units (docs/specs/free-values.md). */
+  borderWidth: Common<number>;
   dashed: Common<boolean>;
+  /** The texts' common size code (textSizeCode): a preset's index, or a size of its own. */
   textSize: Common<number>;
+  /** The texts' common size, in units (docs/specs/free-values.md). */
+  textPx: Common<number>;
   align: Common<number>;
   shape: Common<number>;
   notes: boolean;
@@ -79,16 +91,25 @@ export interface InspectorState {
   images: boolean;
   image: string | undefined;
   icons: boolean;
+  cards: boolean;
   portal: number;
   /** The frames' layout, packed (docs/specs/container-layout.md, item 9): 0 for none, or for
    * anything but frames. */
   layout: Common<number>;
-  /** The rectangles' outline, packed without its opacity (docs/specs/shape-settings.md, item 8):
-   * shown when every brick is a rectangle, 0 otherwise. */
-  outline: Common<number>;
+  /** The rectangles' corners' radius in units (PILL_RADIUS for a pill), slant and points in
+   * percents of the height (docs/specs/shape-settings.md, item 8; free-values.md): shown when
+   * every brick is a rectangle, today's values otherwise. */
+  radius: Common<number>;
+  slant: Common<number>;
+  points: Common<number>;
   /** Whether every brick is a rectangle, which takes corners, a slant and points. */
   rectangles: boolean;
-  /** The fills' common opacity, an index in OPACITIES; undefined when some brick takes none. */
+  /** The Shape place's choice they all have (docs/specs/inspector-per-element.md, item 2): an
+   * index in SHAPE_FORMS, -1 for an outline of its own, or 'mixed'; `boxes` whether every brick
+   * is a rectangle, an ellipse or a diamond, the only ones it turns into one another. */
+  form: Common<number>;
+  boxes: boolean;
+  /** The fills' common opacity, in percents; undefined when some brick takes none. */
   opacity: Common<number> | undefined;
   /** The Lines row's state (docs/specs/rich-text.md, item 5): each style pressed when every line
    * has it; undefined when some brick has no text to style. While a text is written, its lines
@@ -123,10 +144,17 @@ export function inspectorStateOf(
     fill: common(bricks.map((brick) => brick.fill)),
     color: common([...bricks.map((brick) => brick.color), ...arrows.map((arrow) => arrow.color)]),
     border: common(bricks.map((brick) => brick.border)),
+    // In units, a half unit apart (docs/specs/free-values.md)
+    borderWidth: common(bricks.map((brick) => borderHalves(brick.border, brick.borderWidth) / 2)),
     dashed: common(bricks.map((brick) => brick.dashed)),
-    textSize: common(bricks.map((brick) => brick.textSize)),
+    // The size code: a preset's index, or a size of its own, which presses no preset; and the
+    // size in units (docs/specs/free-values.md)
+    textSize: common(bricks.map((brick) => textSizeCode(brick.textSize, brick.textPx))),
+    textPx: common(bricks.map((brick) => textUnits(textSizeCode(brick.textSize, brick.textPx)))),
     align: common(bricks.map((brick) => brick.align)),
     shape: common(bricks.map((brick) => brick.shape)),
+    form: common(bricks.map(formOf)),
+    boxes: bricks.every((brick) => formOf({ ...brick, look: NO_LOOK }) >= 0),
     notes: bricks.some((brick) => brick.shape === SHAPE_NOTE),
     texts: bricks.every((brick) => brick.shape === SHAPE_TEXT),
     frames: bricks.every((brick) => brick.shape === SHAPE_FRAME),
@@ -139,10 +167,11 @@ export function inspectorStateOf(
     images: bricks.every((brick) => brick.shape === SHAPE_IMAGE),
     image: bricks.length === 1 && bricks[0]?.shape === SHAPE_IMAGE ? bricks[0].image : undefined,
     icons: bricks.every((brick) => brick.shape === SHAPE_ICON),
+    cards: bricks.every((brick) => brick.shape === SHAPE_CARD),
     layout: bricks.every((brick) => brick.shape === SHAPE_FRAME && (brick.inside ?? 0) === 0)
       ? common(bricks.map((brick) => brick.layout ?? 0))
       : 0,
-    portal: bricks.length === 1 && bricks[0]?.shape === SHAPE_FRAME ? (bricks[0].inside ?? 0) : 0,
+    portal: bricks.length === 1 && bricks[0]?.shape === SHAPE_CARD ? (bricks[0].inside ?? 0) : 0,
     ...looksOf(bricks),
     lineStyles: bricks.some((brick) => TEXTLESS.has(brick.shape))
       ? undefined
@@ -164,16 +193,20 @@ const FILLED: ReadonlySet<number> = new Set([
 
 // The bricks' common outline and opacity (docs/specs/shape-settings.md, item 8)
 function looksOf(bricks: readonly BrickFields[]): {
-  outline: Common<number>;
+  radius: Common<number>;
+  slant: Common<number>;
+  points: Common<number>;
   rectangles: boolean;
   opacity: Common<number> | undefined;
 } {
   const rectangles = bricks.every((brick) => brick.shape === SHAPE_RECTANGLE);
-  const looks = bricks.map((brick) => unpackLook(brick.look ?? NO_LOOK));
+  const looks = bricks.map((brick) => freeLookOf(brick.look ?? NO_LOOK));
 
   return {
     rectangles,
-    outline: rectangles ? common(looks.map((look) => packLook({ ...look, opacity: 0 }))) : 0,
+    radius: rectangles ? common(looks.map((look) => look.radius)) : 8,
+    slant: rectangles ? common(looks.map((look) => look.slant)) : 0,
+    points: rectangles ? common(looks.map((look) => look.points)) : 0,
     opacity: bricks.every((brick) => FILLED.has(brick.shape))
       ? common(looks.map((look) => look.opacity))
       : undefined,

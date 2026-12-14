@@ -57,6 +57,9 @@ type Row = Record<
   groups: number[];
   // Only in the case of rich texts (docs/specs/rich-text.md)
   rich?: number;
+  // Only in the case of looks (docs/specs/free-values.md)
+  borderWidth?: number;
+  textPx?: number;
 };
 
 const read = <T>(name: string): T[] =>
@@ -114,6 +117,8 @@ describe('the shared fixtures', () => {
 
         bricks.image[i] = row.image;
         bricks.rich[i] = row.rich ?? 0;
+        bricks.borderWidth[i] = row.borderWidth ?? 0;
+        bricks.textPx[i] = row.textPx ?? 0;
         bricks.text[i] = row.text;
         bricks.points[i] = bytesOf(row.points);
         bricks.groups[i] = row.groups;

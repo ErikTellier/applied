@@ -13,14 +13,10 @@
 // lines the caret covers, and Enter continues a list; a style applied or a marker typed makes the
 // brick rich.
 import { isRichMarker } from '@applied/contracts/rich-text';
-import {
-  BRICK_COLORS,
-  BRICK_TEXT_COLOR,
-  BRICK_TEXT_COLORS,
-  SHAPE_FRAME,
-} from '@applied/contracts/brick';
+import { SHAPE_CARD, SHAPE_FRAME, textSizeCode } from '@applied/contracts/brick';
 import { isArrowKey, type ArrowStore } from './arrows.js';
 import { boardToScreen, type View, type Viewport } from './camera.js';
+import { TILE_GAP, TILE_LINE, TILE_NAME_SIZE, TILE_PAD, tileLayout } from './card-tile.js';
 import {
   coveredStyles,
   enterInList,
@@ -29,12 +25,13 @@ import {
   type LineStyle,
   type TextSelection,
 } from './rich-edits.js';
+import { boardPaints, COLOR_ROW, TEXT_ROW } from './palette-glsl.js';
 import type { Selection, SelectionEditor } from './selection.js';
 
 import {
   LINE_HEIGHT_RATIO,
   paddingOf,
-  textBoxScale,
+  textSharesOf,
   textSizeOf,
   titleBox,
   type Measure,
@@ -140,26 +137,28 @@ export class TextEditor {
       return;
     }
 
-    const fontSize = textSizeOf(fields.textSize) * view.scale;
+    const fontSize = textSizeOf(textSizeCode(fields.textSize, fields.textPx)) * view.scale;
     const lineHeight = fontSize * LINE_HEIGHT_RATIO;
 
-    if (fields.shape === SHAPE_FRAME) {
+    if (fields.shape === SHAPE_CARD) {
+      this.placeCardName(field, fields, view, viewport);
+    } else if (fields.shape === SHAPE_FRAME) {
       this.placeTitle(field, fields, view, viewport, fontSize, lineHeight);
       return;
     }
 
     const corner = boardToScreen(view, viewport, fields);
     const padding = paddingOf(fields.shape) * view.scale;
-    // The text's box, the same centre as the brick's: the brick for a rectangle, the rectangle
-    // inscribed in an ellipse; the padding within
-    const scale = textBoxScale(fields.shape);
+    // The text's box: the brick for a rectangle, the rectangle inscribed in an ellipse, the same
+    // centre; a figure's own (docs/specs/more-shapes.md); the padding within
+    const { across, down, lower } = textSharesOf(fields.shape, fields.look ?? 0);
     const inset = {
-      x: (fields.width * view.scale * (1 - scale)) / 2 + padding,
-      y: (fields.height * view.scale * (1 - scale)) / 2 + padding,
+      x: (fields.width * view.scale * (1 - across)) / 2 + padding,
+      y: (fields.height * view.scale * (1 - down)) / 2 + padding,
     };
     const box = {
       x: corner.x + inset.x,
-      y: corner.y + inset.y,
+      y: corner.y + inset.y + lower * fields.height * view.scale,
       width: Math.max(fields.width * view.scale - 2 * inset.x, 0),
       height: Math.max(fields.height * view.scale - 2 * inset.y, 0),
     };
@@ -370,16 +369,57 @@ export class TextEditor {
     field.style.top = `${String(screen.y - height / 2)}px`;
   }
 
+  // The field on a page card's name (docs/specs/page-cards-tile.md): one line where the tile
+  // writes the name's last line, just above its type word, in the name's size
+  private placeCardName(
+    field: HTMLTextAreaElement,
+    fields: { x: number; y: number; width: number; height: number },
+    view: View,
+    viewport: Viewport,
+  ): void {
+    const layout = tileLayout(fields.width, fields.height, view.scale);
+    const size = layout.name?.size ?? TILE_NAME_SIZE;
+    const left = layout.name?.x ?? TILE_PAD;
+    const bottom = layout.type?.y ?? fields.height - TILE_PAD;
+    const line = size * TILE_LINE;
+    const corner = boardToScreen(view, viewport, {
+      x: fields.x + left,
+      y: fields.y + bottom - TILE_GAP * (size / TILE_NAME_SIZE) - line,
+    });
+    const width = Math.max(fields.width - 2 * left, 1) * view.scale;
+    const fontSize = size * view.scale;
+    const lineHeight = line * view.scale;
+    const state = [corner.x, corner.y, width, fontSize, 'card', field.value].join(' ');
+
+    if (state === this.placed) {
+      return;
+    }
+
+    this.placed = state;
+    field.style.textAlign = 'left';
+    field.style.whiteSpace = 'pre';
+    field.style.font = `600 ${String(fontSize)}px / ${String(lineHeight)}px Inter, sans-serif`;
+    field.style.left = `${String(corner.x)}px`;
+    field.style.top = `${String(corner.y)}px`;
+    field.style.width = `${String(width)}px`;
+    field.style.height = `${String(lineHeight)}px`;
+  }
+
   // The field on a frame's title: its line above the frame, as wide as the frame, left-aligned
   private placeTitle(
     field: HTMLTextAreaElement,
-    fields: { x: number; y: number; width: number; textSize: number },
+    fields: { x: number; y: number; width: number; textSize: number; textPx?: number },
     view: View,
     viewport: Viewport,
     fontSize: number,
     lineHeight: number,
   ): void {
-    const title = titleBox(fields.x, fields.y, fields.width, fields.textSize);
+    const title = titleBox(
+      fields.x,
+      fields.y,
+      fields.width,
+      textSizeCode(fields.textSize, fields.textPx),
+    );
     const corner = boardToScreen(view, viewport, title);
     const width = title.width * view.scale;
     const state = [corner.x, corner.y, width, fontSize, 'title', field.value].join(' ');
@@ -417,9 +457,8 @@ export class TextEditor {
     field.spellcheck = false;
     field.value = fields.text;
     // A label in its line's colour, a brick's text in its colour's text shade
-    // (docs/specs/diamond-and-colours.md)
-    const color = (arrow ? BRICK_COLORS : BRICK_TEXT_COLORS)[fields.color] ?? BRICK_TEXT_COLOR;
-    field.style.color = `#${color.toString(16).padStart(6, '0')}`;
+    // (docs/specs/diamond-and-colours.md), a colour of the board's own as it is (free-values.md)
+    field.style.color = boardPaints.css(arrow ? COLOR_ROW : TEXT_ROW, fields.color);
     field.addEventListener('input', this.onInput);
     field.addEventListener('keydown', this.onKeyDown);
     field.addEventListener('blur', this.onBlur);

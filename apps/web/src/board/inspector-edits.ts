@@ -15,11 +15,19 @@ import {
   type Layout,
 } from '@applied/contracts/layout';
 import {
+  borderHalves,
+  borderOfWidth,
+  textOfSize,
+  textSizeCode,
+  textUnits,
   ORDER_TOP,
+  SHAPE_DIAMOND,
+  SHAPE_ELLIPSE,
   SHAPE_FRAME,
   SHAPE_ICON,
   SHAPE_IMAGE,
   SHAPE_NOTE,
+  SHAPE_RECTANGLE,
   SHAPE_STROKE,
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
@@ -27,10 +35,22 @@ import type { BrickFields } from '@applied/contracts/change';
 import {
   CORNERS_PILL,
   DEFAULT_LOOK,
+  freeLookOf,
   lookRule,
   NO_LOOK,
+  packFreeLook,
   packLook,
-  unpackLook,
+  PILL_RADIUS,
+  FIGURE_NONE,
+  FIGURE_ARROW,
+  FIGURE_CALLOUT,
+  FIGURE_CLOUD,
+  FIGURE_CROSS,
+  FIGURE_CYLINDER,
+  FIGURE_DOCUMENT,
+  FIGURE_STAR,
+  FIGURE_TRIANGLE,
+  type FreeLook,
   type Look,
 } from '@applied/contracts/look';
 import { extentAt } from './insides.js';
@@ -42,6 +62,14 @@ import { normalAngle, turnedAbout, turnedBox } from './rotation.js';
 import { target } from './selection.js';
 import { pointsOf } from './stroke-shape.js';
 import { fitBox, fitFreeText, type Measure } from './text-layout.js';
+import {
+  CLICK_HEIGHT,
+  CLICK_WIDTH,
+  DIAMOND_CLICK_HEIGHT,
+  DIAMOND_CLICK_WIDTH,
+  ELLIPSE_CLICK_HEIGHT,
+  ELLIPSE_CLICK_WIDTH,
+} from './creation.js';
 import { LINE_STYLES, linesOf, stylesOf, toggleAll, type LineStyle } from './rich-edits.js';
 
 /** How far a copy lies from its brick, right and down, in board units: a step of the dots. */
@@ -54,13 +82,17 @@ export interface Picked {
 }
 
 /** The bricks' properties the inspector sets ('color' sets the arrows selected with them too;
- * 'strokeWidth' and 'strokeKind' a stroke's width and kind, docs/specs/pencil.md). */
+ * 'strokeWidth' and 'strokeKind' a stroke's width and kind, docs/specs/pencil.md; 'borderWidth'
+ * the border's width in units, any half unit from 0 to 12, and 'textPx' the text's size in units,
+ * 8 to 128, docs/specs/free-values.md). */
 export type BrickProperty =
   | 'fill'
   | 'color'
   | 'border'
+  | 'borderWidth'
   | 'dashed'
   | 'textSize'
+  | 'textPx'
   | 'align'
   | 'shape'
   | 'strokeWidth'
@@ -69,10 +101,19 @@ export type BrickProperty =
   | 'turnBy';
 
 // The properties a free text does not have: it keeps them at none (docs/specs/free-text.md)
-const NOT_FOR_FREE_TEXT: readonly BrickProperty[] = ['fill', 'border', 'dashed', 'shape'];
+const NOT_FOR_FREE_TEXT: readonly BrickProperty[] = [
+  'fill',
+  'border',
+  'borderWidth',
+  'dashed',
+  'shape',
+];
 
 // The properties a stroke has, its colour aside (docs/specs/pencil.md)
 const FOR_STROKES: readonly BrickProperty[] = ['color', 'strokeWidth', 'strokeKind'];
+
+// A brick's text size code: its own size, or its preset's index (docs/specs/free-values.md)
+const codeOf = (fields: BrickFields): number => textSizeCode(fields.textSize, fields.textPx);
 
 /** The properties the inspector sets: the bricks', then the arrows' ('autoRoute' forgets the
  * bends of a route shaped by hand, docs/specs/arrow-shaping.md; 'route' turns an arrow Elbow,
@@ -91,6 +132,7 @@ export type InspectorProperty =
   | 'autoRoute'
   | 'arrowTextSize'
   | 'follows'
+  | 'form'
   | LineProperty;
 
 /** A line style the Lines row toggles (docs/specs/rich-text.md, item 5): 'line' and the style. */
@@ -147,18 +189,19 @@ export function lineEdits(
     }
 
     if (measure && fields.shape === SHAPE_TEXT) {
-      const box = fitFreeText(text, fields.textSize, fields.width, fields.handSized, measure, true);
+      const box = fitFreeText(text, codeOf(fields), fields.width, fields.handSized, measure, true);
       change.width = box.width;
       change.height = box.height;
     } else if (measure && !fields.handSized && fields.shape !== SHAPE_FRAME) {
       const box = fitBox(
         text,
-        fields.textSize,
+        codeOf(fields),
         fields.width,
         fields.height,
         measure,
         fields.shape,
         true,
+        fields.look ?? 0,
       );
 
       if (box.width > fields.width) {
@@ -177,36 +220,200 @@ export function lineEdits(
 }
 
 /** A brick's look settings the inspector sets (docs/specs/shape-settings.md, item 8): a
- * rectangle's corners, slant and points, a body's fill opacity, each an index in its row; a preset
- * (an index in LOOK_PRESETS) sets the four at once. */
-export type LookProperty =
-  'lookCorners' | 'lookSlant' | 'lookPoints' | 'lookOpacity' | 'lookPreset';
+ * rectangle's corners' radius in units (PILL_RADIUS for a pill), its slant and points in percents
+ * of the height, a body's fill opacity in percents (docs/specs/free-values.md). The outlines as a
+ * whole are choices of the Shape place (SHAPE_FORMS, 'form'). */
+export type LookProperty = 'lookCorners' | 'lookSlant' | 'lookPoints' | 'lookOpacity';
 
-const LOOK_FIELDS: Record<Exclude<LookProperty, 'lookPreset'>, keyof Look> = {
-  lookCorners: 'corners',
+const LOOK_FIELDS: Record<LookProperty, keyof FreeLook> = {
+  lookCorners: 'radius',
   lookSlant: 'slant',
   lookPoints: 'points',
   lookOpacity: 'opacity',
 };
 
-/** A look preset: its name, and the four settings it sets. */
-export interface LookPreset {
+/** A choice of the Shape place (docs/specs/inspector-per-element.md, items 2 and 3): its name,
+ * and the shape it turns a box into, with the outline it gives a rectangle (the default one for
+ * an ellipse or a diamond), or its figure (docs/specs/more-shapes.md). */
+export interface ShapeForm {
   name: string;
+  shape: number;
   look: Look;
+  figure?: number;
 }
 
-/** The presets (docs/specs/shape-settings.md, item 8), in the inspector's order. */
-export const LOOK_PRESETS: readonly LookPreset[] = [
-  { name: 'Process', look: DEFAULT_LOOK },
-  { name: 'Terminal', look: { ...DEFAULT_LOOK, corners: CORNERS_PILL } },
-  { name: 'Input / output', look: { ...DEFAULT_LOOK, slant: 1 } },
-  { name: 'Preparation', look: { ...DEFAULT_LOOK, points: 2 } },
-  { name: 'Dot', look: { ...DEFAULT_LOOK, corners: CORNERS_PILL } },
+/** The Shape place's choices, in its order: the three shapes, then the outlines a rectangle takes
+ * (docs/specs/shape-settings.md, item 8) and Dot, then the figures (docs/specs/more-shapes.md). */
+export const SHAPE_FORMS: readonly ShapeForm[] = [
+  { name: 'Rectangle', shape: SHAPE_RECTANGLE, look: DEFAULT_LOOK },
+  { name: 'Ellipse', shape: SHAPE_ELLIPSE, look: DEFAULT_LOOK },
+  { name: 'Diamond', shape: SHAPE_DIAMOND, look: DEFAULT_LOOK },
+  { name: 'Terminal', shape: SHAPE_RECTANGLE, look: { ...DEFAULT_LOOK, corners: CORNERS_PILL } },
+  { name: 'Input / output', shape: SHAPE_RECTANGLE, look: { ...DEFAULT_LOOK, slant: 1 } },
+  { name: 'Preparation', shape: SHAPE_RECTANGLE, look: { ...DEFAULT_LOOK, points: 2 } },
+  { name: 'Dot', shape: SHAPE_RECTANGLE, look: { ...DEFAULT_LOOK, corners: CORNERS_PILL } },
+  // The figures (docs/specs/more-shapes.md), their corners rounded by the radius they keep
+  { name: 'Triangle', shape: SHAPE_RECTANGLE, look: DEFAULT_LOOK, figure: FIGURE_TRIANGLE },
+  { name: 'Star', shape: SHAPE_RECTANGLE, look: DEFAULT_LOOK, figure: FIGURE_STAR },
+  { name: 'Cross', shape: SHAPE_RECTANGLE, look: DEFAULT_LOOK, figure: FIGURE_CROSS },
+  { name: 'Arrow', shape: SHAPE_RECTANGLE, look: DEFAULT_LOOK, figure: FIGURE_ARROW },
+  { name: 'Callout', shape: SHAPE_RECTANGLE, look: DEFAULT_LOOK, figure: FIGURE_CALLOUT },
+  { name: 'Document', shape: SHAPE_RECTANGLE, look: DEFAULT_LOOK, figure: FIGURE_DOCUMENT },
+  { name: 'Cylinder', shape: SHAPE_RECTANGLE, look: DEFAULT_LOOK, figure: FIGURE_CYLINDER },
+  { name: 'Cloud', shape: SHAPE_RECTANGLE, look: DEFAULT_LOOK, figure: FIGURE_CLOUD },
 ];
 
-/** The Dot preset's index, and the side it brings its brick to about its centre. */
-export const DOT_PRESET = 4;
+/** The Dot's index in SHAPE_FORMS, and the side it brings its brick to about its centre. */
+export const DOT_FORM = 6;
 export const DOT_SIDE = 16;
+
+// The shapes the Shape place turns into one another; a note, a free text, a frame keep theirs
+const BOXES: ReadonlySet<number> = new Set([SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_DIAMOND]);
+
+// The size a brick leaving a dot takes: a click's, of its new shape (creation.ts)
+const CLICK_SIZES: Readonly<Record<number, { width: number; height: number }>> = {
+  [SHAPE_RECTANGLE]: { width: CLICK_WIDTH, height: CLICK_HEIGHT },
+  [SHAPE_ELLIPSE]: { width: ELLIPSE_CLICK_WIDTH, height: ELLIPSE_CLICK_HEIGHT },
+  [SHAPE_DIAMOND]: { width: DIAMOND_CLICK_WIDTH, height: DIAMOND_CLICK_HEIGHT },
+};
+
+// Whether a brick is a dot: a pill of DOT_SIDE a side
+const isDot = (fields: Pick<BrickFields, 'shape' | 'look' | 'width' | 'height'>): boolean =>
+  fields.shape === SHAPE_RECTANGLE &&
+  freeLookOf(fields.look ?? NO_LOOK).radius === PILL_RADIUS &&
+  fields.width === DOT_SIDE &&
+  fields.height === DOT_SIDE;
+
+/**
+ * formOf
+ *
+ * Args:    fields: a brick's shape, look and size
+ * Returns: its choice in SHAPE_FORMS, the Dot for a dot; -1 for a brick that is no box, or a
+ *          rectangle whose outline is its own (none pressed)
+ */
+export function formOf(fields: Pick<BrickFields, 'shape' | 'look' | 'width' | 'height'>): number {
+  if (!BOXES.has(fields.shape)) {
+    return -1;
+  }
+
+  if (isDot(fields)) {
+    return DOT_FORM;
+  }
+
+  const now = freeLookOf(fields.look ?? NO_LOOK);
+
+  const figure = now.figure ?? FIGURE_NONE;
+
+  return SHAPE_FORMS.findIndex((form, index) => {
+    const outline = freeLookOf(packLook(form.look));
+
+    // A figure is its choice whatever its corners (docs/specs/more-shapes.md)
+    if (figure !== FIGURE_NONE || form.figure !== undefined) {
+      return form.shape === fields.shape && form.figure === figure;
+    }
+
+    return (
+      index !== DOT_FORM &&
+      form.shape === fields.shape &&
+      (fields.shape !== SHAPE_RECTANGLE ||
+        (outline.radius === now.radius &&
+          outline.slant === now.slant &&
+          outline.points === now.points))
+    );
+  });
+}
+
+/**
+ * formEdits
+ *
+ * Args:    bricks: the bricks selected; index: a choice in SHAPE_FORMS; measure: the font's
+ *          widths, once loaded
+ * Returns: one `update` per box that changes: its shape and outline together, its fill's opacity
+ *          kept. The Dot brings it to DOT_SIDE a side about its centre, and any other choice on a
+ *          dot gives it back a click's size of its new shape, so the Dot is never a dead end
+ *          (docs/specs/inspector-per-element.md, item 3); a new shape grows a box that follows
+ *          its text to hold it. Notes, free texts, frames and the rest are left as they are.
+ */
+export function formEdits(
+  bricks: readonly Picked[],
+  index: number,
+  measure: Measure | undefined,
+): BrickEdit[] {
+  const form = SHAPE_FORMS[index];
+  const changes: BrickEdit[] = [];
+
+  if (form === undefined) {
+    return changes;
+  }
+
+  for (const { key, fields } of bricks) {
+    if (!BOXES.has(fields.shape)) {
+      continue;
+    }
+
+    const now = fields.look ?? NO_LOOK;
+    const look = packFreeLook({
+      ...freeLookOf(packLook(form.look)),
+      opacity: freeLookOf(now).opacity,
+      ...(form.figure === undefined ? {} : { figure: form.figure }),
+    });
+    const change: Partial<BrickFields> = {};
+
+    if (form.shape !== fields.shape) {
+      change.shape = form.shape;
+    }
+
+    if (look !== now && lookRule(form.shape, look) === undefined) {
+      change.look = look;
+    }
+
+    const size =
+      index === DOT_FORM
+        ? { width: DOT_SIDE, height: DOT_SIDE }
+        : isDot(fields)
+          ? CLICK_SIZES[form.shape]
+          : undefined;
+
+    if (size !== undefined) {
+      if (size.width !== fields.width || size.height !== fields.height) {
+        change.x = Math.round(fields.x + fields.width / 2 - size.width / 2);
+        change.y = Math.round(fields.y + fields.height / 2 - size.height / 2);
+        change.width = size.width;
+        change.height = size.height;
+      }
+    } else if (
+      (change.shape !== undefined || change.look !== undefined) &&
+      !fields.handSized &&
+      measure
+    ) {
+      // A diamond's or a figure's text box is smaller: a box that follows its text grows to hold it
+      const box = fitBox(
+        fields.text,
+        codeOf(fields),
+        fields.width,
+        fields.height,
+        measure,
+        form.shape,
+        fields.rich === true,
+        change.look ?? now,
+      );
+
+      if (box.width > fields.width) {
+        change.width = box.width;
+      }
+
+      if (box.height > fields.height) {
+        change.height = box.height;
+      }
+    }
+
+    if (Object.keys(change).length > 0) {
+      changes.push({ op: 'update', id: target(key), fields: change });
+    }
+  }
+
+  return changes;
+}
 
 /**
  * isLookProperty
@@ -215,16 +422,15 @@ export const DOT_SIDE = 16;
  * Returns: whether it is a brick's look setting
  */
 export function isLookProperty(property: InspectorProperty): property is LookProperty {
-  return property in LOOK_FIELDS || property === 'lookPreset';
+  return property in LOOK_FIELDS;
 }
 
 /**
  * lookEdits
  *
- * Args:    bricks: the bricks selected; property: a look setting; value: its index
+ * Args:    bricks: the bricks selected; property: a look setting; value: its value
  * Returns: one `update` per brick whose look changes and takes that setting (lookRule: the
- *          outline on a rectangle alone, the opacity on a body); the Dot preset also brings its
- *          brick to DOT_SIDE a side about its centre, so it reads as a dot
+ *          outline on a rectangle alone, the opacity on a body)
  */
 export function lookEdits(
   bricks: readonly Picked[],
@@ -235,33 +441,13 @@ export function lookEdits(
 
   for (const { key, fields } of bricks) {
     const now = fields.look ?? NO_LOOK;
-    const next =
-      property === 'lookPreset'
-        ? (LOOK_PRESETS[value]?.look ?? unpackLook(now))
-        : { ...unpackLook(now), [LOOK_FIELDS[property]]: value };
-    const packed = packLook(next);
+    const packed = packFreeLook({ ...freeLookOf(now), [LOOK_FIELDS[property]]: value });
 
-    if (lookRule(fields.shape, packed) !== undefined) {
+    if (lookRule(fields.shape, packed) !== undefined || packed === now) {
       continue;
     }
 
-    const change: Partial<BrickFields> = packed === now ? {} : { look: packed };
-
-    if (property === 'lookPreset' && value === DOT_PRESET) {
-      const cx = fields.x + fields.width / 2;
-      const cy = fields.y + fields.height / 2;
-
-      if (fields.width !== DOT_SIDE || fields.height !== DOT_SIDE) {
-        change.x = Math.round(cx - DOT_SIDE / 2);
-        change.y = Math.round(cy - DOT_SIDE / 2);
-        change.width = DOT_SIDE;
-        change.height = DOT_SIDE;
-      }
-    }
-
-    if (Object.keys(change).length > 0) {
-      changes.push({ op: 'update', id: target(key), fields: change });
-    }
+    changes.push({ op: 'update', id: target(key), fields: { look: packed } });
   }
 
   return changes;
@@ -497,13 +683,22 @@ export function inspectorEdits(
     }
 
     if (
-      fields[property] === value ||
+      (property === 'borderWidth'
+        ? borderHalves(fields.border, fields.borderWidth) === Math.round(Number(value) * 2)
+        : property === 'textPx'
+          ? textUnits(codeOf(fields)) === Math.round(Number(value))
+          : property === 'textSize'
+            ? codeOf(fields) === value
+            : fields[property] === value) ||
       (property === 'shape' && (fields.shape === SHAPE_NOTE || value === SHAPE_NOTE)) ||
       (property === 'shape' && (value === SHAPE_TEXT || value === SHAPE_FRAME || frame)) ||
       (property === 'align' && frame) ||
       (free && NOT_FOR_FREE_TEXT.includes(property)) ||
       // A picture takes its border, its colour and its angle alone (docs/specs/images.md)
-      (fields.shape === SHAPE_IMAGE && property !== 'border' && property !== 'color') ||
+      (fields.shape === SHAPE_IMAGE &&
+        property !== 'border' &&
+        property !== 'borderWidth' &&
+        property !== 'color') ||
       (property === 'shape' && value === SHAPE_IMAGE) ||
       // An icon takes its colour alone; no shape becomes one (docs/specs/icon-library.md)
       (fields.shape === SHAPE_ICON && property !== 'color') ||
@@ -512,12 +707,30 @@ export function inspectorEdits(
       continue;
     }
 
-    const change: Partial<BrickFields> = { [property]: value };
+    // A width in units, stored in half units with the preset nearest; a text size in units, with
+    // the preset of its band (docs/specs/free-values.md); a preset alone clears either
+    const change: Partial<BrickFields> =
+      property === 'borderWidth'
+        ? borderOfWidth(Number(value) * 2)
+        : property === 'textPx'
+          ? textOfSize(Number(value))
+          : { [property]: value };
+    // The text's size code before and after (textSizeCode)
+    const before = codeOf(fields);
+    const after =
+      property === 'textSize' || property === 'textPx'
+        ? textSizeCode(change.textSize ?? 0, change.textPx ?? 0)
+        : before;
 
     // A rectangle's outline goes when it becomes another shape, its opacity stays
     // (docs/specs/shape-settings.md)
     if (property === 'shape' && typeof value === 'number' && (fields.look ?? NO_LOOK) !== NO_LOOK) {
-      const look = packLook({ ...DEFAULT_LOOK, opacity: unpackLook(fields.look ?? 0).opacity });
+      const look = packFreeLook({
+        radius: 8,
+        slant: 0,
+        points: 0,
+        opacity: freeLookOf(fields.look ?? 0).opacity,
+      });
 
       if (lookRule(value, look) === undefined && look !== fields.look) {
         change.look = look;
@@ -525,10 +738,10 @@ export function inspectorEdits(
     }
 
     // A free text hugs its text at its new size, smaller as well as larger
-    if (free && property === 'textSize' && typeof value === 'number' && measure) {
+    if (free && after !== before && measure) {
       const box = fitFreeText(
         fields.text,
-        value,
+        after,
         fields.width,
         fields.handSized,
         measure,
@@ -540,20 +753,19 @@ export function inspectorEdits(
       continue;
     }
 
-    const grows =
-      (property === 'textSize' && typeof value === 'number' && value > fields.textSize) ||
-      property === 'shape';
+    const grows = textUnits(after) > textUnits(before) || property === 'shape';
 
     // A frame's box is its own: its title lies above it (docs/specs/frames.md)
     if (grows && typeof value === 'number' && !fields.handSized && measure && !frame) {
       const box = fitBox(
         fields.text,
-        property === 'textSize' ? value : fields.textSize,
+        after,
         fields.width,
         fields.height,
         measure,
         property === 'shape' ? value : fields.shape,
         fields.rich === true,
+        fields.look ?? 0,
       );
 
       if (box.width > fields.width) {

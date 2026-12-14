@@ -112,6 +112,26 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "20270105000000_agent_journal.sql",
         include_str!("../migrations/20270105000000_agent_journal.sql"),
     ),
+    (
+        "20270107000000_section_parent.sql",
+        include_str!("../migrations/20270107000000_section_parent.sql"),
+    ),
+    (
+        "20270109000000_page_cards.sql",
+        include_str!("../migrations/20270109000000_page_cards.sql"),
+    ),
+    (
+        "20270111000000_free_colours.sql",
+        include_str!("../migrations/20270111000000_free_colours.sql"),
+    ),
+    (
+        "20270112000000_free_border_width.sql",
+        include_str!("../migrations/20270112000000_free_border_width.sql"),
+    ),
+    (
+        "20270113000000_free_text_size.sql",
+        include_str!("../migrations/20270113000000_free_text_size.sql"),
+    ),
 ];
 
 // How long a statement waits for another connection's lock, in ms: a seed of a million bricks

@@ -5,6 +5,7 @@
 // a person could have drawn. Every write records what it touched (journal.rs) and lays the layout
 // frames it touched out again (layout.rs).
 
+use crate::colours::colour_id;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use applied_contracts::arrow::{
@@ -13,8 +14,9 @@ use applied_contracts::arrow::{
 };
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, BRICK_COLORS, BRICK_FILLS, MAX_BRICK_SIDE, MAX_TEXT_LENGTH,
-    MIN_BRICK_SIDE, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE,
-    SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES,
+    MAX_TEXT_PX, MIN_BRICK_SIDE, MIN_TEXT_PX, Paints, SHAPE_CARD, SHAPE_DIAMOND, SHAPE_ELLIPSE,
+    SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT,
+    hex_of, parse_hex, text_of_size, text_size_code, text_units,
 };
 use applied_contracts::change::{BrickFields, MAX_BATCH, parse_changes};
 use applied_contracts::chunk::cell_of;
@@ -25,8 +27,8 @@ use applied_contracts::layout::{
     unpack_layout,
 };
 use applied_contracts::look::{
-    CORNERS_LARGE, CORNERS_PILL, Look, LookBox, NO_LOOK, anchor_on, has_outline, pack_look,
-    unpack_look,
+    CORNERS_LARGE, CORNERS_PILL, DEFAULT_LOOK, FIGURE_NONE, FreeLook, Look, LookBox, NO_LOOK,
+    PILL_RADIUS, anchor_on, free_look_of, has_outline, pack_free_look, pack_look,
 };
 use rusqlite::{Connection, params};
 use serde_json::{Map, Value, json};
@@ -87,8 +89,8 @@ pub const ROUTE_NAMES: [&str; 3] = ["elbow", "straight", "curved"];
 /// The layouts' names, by their mode (LAYOUT_NONE to LAYOUT_RADIAL).
 pub const LAYOUT_NAMES: [&str; 7] = ["none", "column", "row", "grid", "tree", "layers", "radial"];
 
-/// The shapes a box may take, by name.
-pub const BOX_SHAPES: [&str; 7] = [
+/// The shapes a box may take, by name: the figures last (docs/specs/more-shapes.md).
+pub const BOX_SHAPES: [&str; 15] = [
     "rectangle",
     "rounded",
     "pill",
@@ -96,6 +98,14 @@ pub const BOX_SHAPES: [&str; 7] = [
     "hexagon",
     "ellipse",
     "diamond",
+    "triangle",
+    "star",
+    "cross",
+    "arrow",
+    "callout",
+    "document",
+    "cylinder",
+    "cloud",
 ];
 
 // A new box's size before it fits its text, and the widest it grows to by itself
@@ -328,18 +338,44 @@ impl Placer {
 
 /// fill_named
 ///
-/// Args:    name: a fill's name
-/// Returns: its index, or a refusal listing the names
-pub fn fill_named(name: &str) -> Result<u8, ToolError> {
-    named(name, &FILL_NAMES, "fill")
+/// Args:    connection: in the step's transaction; name: a fill's name, or any colour as
+///          `#RRGGBB` or `#RRGGBBAA` (docs/specs/free-values.md)
+/// Returns: its index: the theme's, or the board's own, numbered when new; or a refusal listing
+///          the names
+pub fn fill_named(connection: &Connection, name: &str) -> Result<u8, ToolError> {
+    painted(connection, name, &FILL_NAMES, &BRICK_FILLS, "fill")
 }
 
 /// color_named
 ///
-/// Args:    name: a colour's name
-/// Returns: its index, or a refusal listing the names
-pub fn color_named(name: &str) -> Result<u8, ToolError> {
-    named(name, &COLOR_NAMES, "color")
+/// Args:    connection: in the step's transaction; name: a colour's name, or any colour as a hex
+/// Returns: its index: the theme's, or the board's own, numbered when new; or a refusal listing
+///          the names
+pub fn color_named(connection: &Connection, name: &str) -> Result<u8, ToolError> {
+    painted(connection, name, &COLOR_NAMES, &BRICK_COLORS, "color")
+}
+
+// A colour by its name in the theme, or by its hex: one the theme holds keeps its index
+fn painted(
+    connection: &Connection,
+    name: &str,
+    names: &[&str],
+    theme: &[u32],
+    what: &str,
+) -> Result<u8, ToolError> {
+    if name.trim().starts_with('#') {
+        let Some(rgba) = parse_hex(name.trim()) else {
+            return refuse(format!(
+                "{what}: \"{name}\" is not a colour: give #RRGGBB, #RRGGBBAA or one of {}",
+                names.join(", ")
+            ));
+        };
+
+        return Ok(colour_id(connection, rgba, theme)?);
+    }
+
+    named(name, names, what)
+        .map_err(|refused| ToolError(format!("{}, or any colour as #RRGGBB", refused.0)))
 }
 
 /// head_named
@@ -383,26 +419,22 @@ fn named(name: &str, names: &[&str], what: &str) -> Result<u8, ToolError> {
 /// text_size_of
 ///
 /// Args:    size: a font size in board units
-/// Returns: the index in TEXT_SIZES of the nearest size
-pub fn text_size_of(size: f64) -> u8 {
-    let mut best = 0;
-
-    for (index, candidate) in TEXT_SIZES.iter().enumerate() {
-        if (candidate - size).abs() < (TEXT_SIZES[best] - size).abs() {
-            best = index;
-        }
-    }
-
-    best as u8
+/// Returns: the pair a brick stores, (text_size, text_px): the size rounded and held to 8 to 128,
+///          a preset's as that preset, another as its own (docs/specs/free-values.md)
+pub fn text_size_of(size: f64) -> (u8, u8) {
+    let held = size
+        .round()
+        .clamp(f64::from(MIN_TEXT_PX), f64::from(MAX_TEXT_PX));
+    text_of_size(held as u8)
 }
 
 /// shape_named
 ///
 /// Args:    name: one of BOX_SHAPES
 /// Returns: the brick's shape and look, or a refusal listing the names
-pub fn shape_named(name: &str) -> Result<(u8, u16), ToolError> {
+pub fn shape_named(name: &str) -> Result<(u8, u32), ToolError> {
     let look = |look: Look| pack_look(look);
-    let base = unpack_look(NO_LOOK);
+    let base = DEFAULT_LOOK;
 
     Ok(match named(name, &BOX_SHAPES, "shape")? {
         0 => (SHAPE_RECTANGLE, NO_LOOK),
@@ -423,25 +455,39 @@ pub fn shape_named(name: &str) -> Result<(u8, u16), ToolError> {
         3 => (SHAPE_RECTANGLE, look(Look { slant: 1, ..base })),
         4 => (SHAPE_RECTANGLE, look(Look { points: 2, ..base })),
         5 => (SHAPE_ELLIPSE, NO_LOOK),
-        _ => (SHAPE_DIAMOND, NO_LOOK),
+        6 => (SHAPE_DIAMOND, NO_LOOK),
+        index => (
+            SHAPE_RECTANGLE,
+            pack_free_look(FreeLook {
+                // The figures in BOX_SHAPES' order from "triangle" (docs/specs/more-shapes.md)
+                figure: index as u32 - 6,
+                ..free_look_of(NO_LOOK)
+            }),
+        ),
     })
 }
 
 // A box's shape's name, from its shape and look
-fn shape_name(shape: u8, look: u16) -> &'static str {
+fn shape_name(shape: u8, look: u32) -> &'static str {
     match shape {
         SHAPE_ELLIPSE => "ellipse",
         SHAPE_DIAMOND => "diamond",
         _ => {
-            let look = unpack_look(look);
+            // Free values (docs/specs/free-values.md) named by what they draw
+            let look = free_look_of(look);
 
-            if look.points != 0 {
+            if look.figure != FIGURE_NONE {
+                BOX_SHAPES
+                    .get(look.figure as usize + 6)
+                    .copied()
+                    .unwrap_or("rectangle")
+            } else if look.points != 0 {
                 "hexagon"
             } else if look.slant != 0 {
                 "parallelogram"
-            } else if look.corners == CORNERS_PILL {
+            } else if look.radius == PILL_RADIUS {
                 "pill"
-            } else if look.corners == CORNERS_LARGE {
+            } else if look.radius >= 16 {
                 "rounded"
             } else {
                 "rectangle"
@@ -557,8 +603,9 @@ fn layout_view(layout: u32) -> Value {
 /// Returns: the size that holds its text: as wide as its longest line (up to a few words more
 ///          than a short label), then as tall as its lines at that width, on 8 units
 /// Purpose: a box an agent adds fits its text, as one a person types in grows to it
-pub fn fit_box(text: &str, text_size: u8, shape: u8, look: u16, least: (f64, f64)) -> (f64, f64) {
-    let font = TEXT_SIZES[usize::from(text_size).min(TEXT_SIZES.len() - 1)];
+pub fn fit_box(text: &str, text_size: u8, shape: u8, look: u32, least: (f64, f64)) -> (f64, f64) {
+    // A size code: a preset's index or a size of its own (docs/specs/free-values.md)
+    let font = text_units(text_size);
     let line_height = font * LINE_HEIGHT_RATIO;
 
     if shape == SHAPE_TEXT {
@@ -596,8 +643,8 @@ pub fn fit_box(text: &str, text_size: u8, shape: u8, look: u16, least: (f64, f64
     let height = on_eight(height.max(least.1)).min(MAX_BRICK_SIDE);
     // A pill's round ends, a hexagon's points and a parallelogram's slant take half the height
     // on each side, where the text is not drawn: the box is as much wider
-    let ends = unpack_look(look);
-    let width = if ends.corners == CORNERS_PILL || ends.points != 0 || ends.slant != 0 {
+    let ends = free_look_of(look);
+    let width = if ends.radius == PILL_RADIUS || ends.points != 0 || ends.slant != 0 {
         on_eight((width + height).max(least.0)).min(MAX_BRICK_SIDE)
     } else {
         width
@@ -683,7 +730,8 @@ fn number(value: f64) -> Value {
 /// brick_view
 ///
 /// Args:    id, brick: a brick; region: its page's; frame: the frame holding it, if one; cards:
-///          the pages shown by region (a frame showing one is a page card)
+///          the pages shown by region (a frame showing one is a page card); paints: the board's
+///          colours, a colour of its own given by its hex (docs/specs/free-values.md)
 /// Returns: the brick as agents read it, in the page's coordinates
 pub fn brick_view(
     id: i64,
@@ -691,12 +739,13 @@ pub fn brick_view(
     region: &Region,
     frame: Option<i64>,
     cards: &HashMap<u32, i64>,
+    paints: &Paints,
 ) -> Value {
     let inside = brick.inside.unwrap_or(0);
     let kind = match brick.shape {
         SHAPE_NOTE => "note",
         SHAPE_TEXT => "text",
-        SHAPE_FRAME if inside != 0 => "card",
+        SHAPE_CARD => "card",
         SHAPE_FRAME => "frame",
         SHAPE_STROKE => "stroke",
         SHAPE_IMAGE => "image",
@@ -730,21 +779,27 @@ pub fn brick_view(
     if matches!(kind, "box" | "note" | "frame") {
         value.insert(
             "fill".into(),
-            json!(FILL_NAMES[usize::from(brick.fill).min(BRICK_FILLS.len() - 1)]),
+            FILL_NAMES.get(usize::from(brick.fill)).map_or_else(
+                || json!(hex_of(paints.fill(brick.fill))),
+                |name| json!(name),
+            ),
         );
     }
 
     if brick.color != 0 {
         value.insert(
             "color".into(),
-            json!(COLOR_NAMES[usize::from(brick.color).min(BRICK_COLORS.len() - 1)]),
+            COLOR_NAMES.get(usize::from(brick.color)).map_or_else(
+                || json!(hex_of(paints.color(brick.color))),
+                |name| json!(name),
+            ),
         );
     }
 
     if !matches!(kind, "stroke" | "image" | "icon") {
         value.insert(
             "textSize".into(),
-            number(TEXT_SIZES[usize::from(brick.text_size).min(TEXT_SIZES.len() - 1)]),
+            number(text_units(text_size_code(brick.text_size, brick.text_px))),
         );
     }
 
@@ -926,11 +981,18 @@ fn segment_enters(a: (f64, f64), b: (f64, f64), inner: (f64, f64, f64, f64)) -> 
 /// arrow_view
 ///
 /// Args:    id, arrow: an arrow; region: its page's; drawn: the line applied draws for it and the
-///          bricks it passes through, when the server knows them (None otherwise)
+///          bricks it passes through, when the server knows them (None otherwise); paints: the
+///          board's, to give a colour of the board's own by its hex
 /// Returns: the arrow as agents read it: its ends (a brick and a side, another arrow, or a point
 ///          of the page), its label, route, dash and heads, and its path: the line's points and
 ///          the bricks it crosses, or "auto" for a route the page draws around the bricks itself
-pub fn arrow_view(id: i64, arrow: &ArrowFields, region: &Region, drawn: Option<&Drawn>) -> Value {
+pub fn arrow_view(
+    id: i64,
+    arrow: &ArrowFields,
+    region: &Region,
+    drawn: Option<&Drawn>,
+    paints: &Paints,
+) -> Value {
     let end = |end: &applied_contracts::arrow::ArrowEnd| -> Value {
         if let Some(brick) = end.brick {
             json!({ "brick": brick, "side": SIDE_NAMES[usize::from(end.side).min(3)] })
@@ -991,7 +1053,10 @@ pub fn arrow_view(id: i64, arrow: &ArrowFields, region: &Region, drawn: Option<&
     if arrow.color != 0 {
         value.insert(
             "color".into(),
-            json!(COLOR_NAMES[usize::from(arrow.color).min(7)]),
+            COLOR_NAMES.get(usize::from(arrow.color)).map_or_else(
+                || json!(hex_of(paints.color(arrow.color))),
+                |name| json!(name),
+            ),
         );
     }
 
@@ -1076,6 +1141,7 @@ fn free_arrows_in(
 pub fn read_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
     let page = whiteboard_of(connection, required_integer(args, "page")?)?;
     let region = Region::of(page.region);
+    let paints = crate::colours::board_paints(connection)?;
     let offset = integer_arg(args, "offset")?.unwrap_or(0).max(0);
     let limit = integer_arg(args, "limit")?
         .unwrap_or(READ_LIMIT)
@@ -1222,12 +1288,12 @@ pub fn read_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
         "offset": offset,
         "bricks": bricks
             .iter()
-            .map(|(id, brick)| brick_view(*id, brick, &region, holder(*id, brick), &cards))
+            .map(|(id, brick)| brick_view(*id, brick, &region, holder(*id, brick), &cards, &paints))
             .collect::<Vec<_>>(),
         "arrows": arrows
             .iter()
             .zip(&drawn)
-            .map(|((id, arrow), drawn)| arrow_view(*id, arrow, &region, drawn.as_ref()))
+            .map(|((id, arrow), drawn)| arrow_view(*id, arrow, &region, drawn.as_ref(), &paints))
             .collect::<Vec<_>>(),
     });
 
@@ -1276,7 +1342,11 @@ pub struct NewBrick {
 /// Args:    args: `{ kind?, shape?, text?, x?, y?, width?, height?, fill?, color?, textSize?,
 ///          dashed?, layout? }`; region: the page's
 /// Returns: the brick's values, its place in the board's units when one was given
-pub fn new_brick(args: &Value, region: &Region) -> Result<NewBrick, ToolError> {
+pub fn new_brick(
+    connection: &Connection,
+    args: &Value,
+    region: &Region,
+) -> Result<NewBrick, ToolError> {
     let kind = text_arg(args, "kind")?.unwrap_or_else(|| "box".into());
     let text = text_arg(args, "text")?.unwrap_or_default();
 
@@ -1303,19 +1373,19 @@ pub fn new_brick(args: &Value, region: &Region) -> Result<NewBrick, ToolError> {
     let frame = shape == SHAPE_FRAME;
     let note = shape == SHAPE_NOTE;
     let free = shape == SHAPE_TEXT;
-    let text_size = match number_arg(args, "textSize")? {
+    let (text_size, text_px) = match number_arg(args, "textSize")? {
         Some(size) => text_size_of(size),
-        None if note => NOTE_TEXT_SIZE,
-        None => BOX_TEXT_SIZE,
+        None if note => (NOTE_TEXT_SIZE, 0),
+        None => (BOX_TEXT_SIZE, 0),
     };
     let fill = match text_arg(args, "fill")? {
-        Some(name) if !free => fill_named(&name)?,
+        Some(name) if !free => fill_named(connection, &name)?,
         Some(_) => return refuse("fill: a free text has none"),
         None if note => NOTE_FILL,
         None => 0,
     };
     let color = match text_arg(args, "color")? {
-        Some(name) => color_named(&name)?,
+        Some(name) => color_named(connection, &name)?,
         None if frame => FRAME_COLOR,
         None => 0,
     };
@@ -1337,7 +1407,13 @@ pub fn new_brick(args: &Value, region: &Region) -> Result<NewBrick, ToolError> {
     let fitted = if frame || note {
         least
     } else {
-        fit_box(&text, text_size, shape, look, least)
+        fit_box(
+            &text,
+            text_size_code(text_size, text_px),
+            shape,
+            look,
+            least,
+        )
     };
     let side = |value: Option<f64>, fitted: f64| -> f64 {
         value.unwrap_or(fitted).clamp(
@@ -1374,6 +1450,8 @@ pub fn new_brick(args: &Value, region: &Region) -> Result<NewBrick, ToolError> {
             } else {
                 BORDER_THIN
             },
+            border_width: 0,
+            text_px,
             dashed: flag_arg(args, "dashed")?.unwrap_or(false),
             text: if frame { text.replace('\n', " ") } else { text },
             text_size,
@@ -1403,6 +1481,7 @@ pub fn new_brick(args: &Value, region: &Region) -> Result<NewBrick, ToolError> {
 
 // The fields an update changes, from an agent's arguments, with the brick as it is
 fn brick_update(
+    connection: &Connection,
     args: &Value,
     brick: &BrickFields,
     region: &Region,
@@ -1442,8 +1521,9 @@ fn brick_update(
     let height = number_arg(args, "height")?;
     let text_size = number_arg(args, "textSize")?.map(text_size_of);
 
-    if let Some(size) = text_size {
+    if let Some((size, px)) = text_size {
         fields.insert("textSize".into(), json!(size));
+        fields.insert("textPx".into(), json!(px));
     }
 
     let mut shape = brick.shape;
@@ -1471,7 +1551,10 @@ fn brick_update(
     if grows {
         let (fit_width, fit_height) = fit_box(
             text.as_deref().unwrap_or(&brick.text),
-            text_size.unwrap_or(brick.text_size),
+            text_size.map_or(
+                text_size_code(brick.text_size, brick.text_px),
+                |(size, px)| text_size_code(size, px),
+            ),
             shape,
             look,
             (brick.width, brick.height),
@@ -1497,11 +1580,11 @@ fn brick_update(
     }
 
     if let Some(name) = text_arg(args, "fill")? {
-        fields.insert("fill".into(), json!(fill_named(&name)?));
+        fields.insert("fill".into(), json!(fill_named(connection, &name)?));
     }
 
     if let Some(name) = text_arg(args, "color")? {
-        fields.insert("color".into(), json!(color_named(&name)?));
+        fields.insert("color".into(), json!(color_named(connection, &name)?));
     }
 
     if let Some(dashed) = flag_arg(args, "dashed")? {
@@ -1705,7 +1788,7 @@ impl Plan {
             "bends": [],
             "text": text,
             "color": match text_arg(style, "color")? {
-                Some(name) => color_named(&name)?,
+                Some(name) => color_named(connection, &name)?,
                 None => 0,
             },
         });
@@ -1787,7 +1870,7 @@ pub fn edit_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
 
         match op.as_str() {
             "add" => {
-                let mut brick = new_brick(change, &region).map_err(at)?;
+                let mut brick = new_brick(connection, change, &region).map_err(at)?;
                 let joins = match change.get("frame").filter(|value| !value.is_null()) {
                     Some(frame) => {
                         Some(layout_frame_of(connection, &plan, &region, frame).map_err(at)?)
@@ -1829,7 +1912,7 @@ pub fn edit_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
                     continue;
                 }
 
-                let fields = brick_update(change, &brick, &region).map_err(at)?;
+                let fields = brick_update(connection, change, &brick, &region).map_err(at)?;
 
                 if fields.is_empty() {
                     continue;
@@ -1903,7 +1986,7 @@ pub fn edit_whiteboard(connection: &Connection, args: &Value) -> ToolResult {
                     continue;
                 }
 
-                let fields = arrow_update(change, &arrow).map_err(at)?;
+                let fields = arrow_update(connection, change, &arrow).map_err(at)?;
 
                 if !fields.is_empty() {
                     plan.changes.push(
@@ -2092,6 +2175,8 @@ impl DefaultBrick for Option<BrickFields> {
             fill: 0,
             color: 0,
             border: 0,
+            border_width: 0,
+            text_px: 0,
             dashed: false,
             text: String::new(),
             text_size: 0,
@@ -2114,7 +2199,11 @@ impl DefaultBrick for Option<BrickFields> {
 }
 
 // The fields an arrow's update changes, from an agent's arguments
-fn arrow_update(args: &Value, arrow: &ArrowFields) -> Result<Map<String, Value>, ToolError> {
+fn arrow_update(
+    connection: &Connection,
+    args: &Value,
+    arrow: &ArrowFields,
+) -> Result<Map<String, Value>, ToolError> {
     let mut fields = Map::new();
 
     if let Some(text) = text_arg(args, "text")? {
@@ -2143,7 +2232,7 @@ fn arrow_update(args: &Value, arrow: &ArrowFields) -> Result<Map<String, Value>,
     }
 
     if let Some(name) = text_arg(args, "color")? {
-        fields.insert("color".into(), json!(color_named(&name)?));
+        fields.insert("color".into(), json!(color_named(connection, &name)?));
     }
 
     if flag_arg(args, "reverse")? == Some(true) {
@@ -2180,20 +2269,31 @@ pub fn place_page_card(connection: &Connection, args: &Value) -> ToolResult {
         _ => return refuse("x and y: give both, or neither"),
     };
     let mut plan = Plan::default();
+    // In its page's folder colour (docs/specs/page-cards-tile.md, item 8)
+    let fill: u8 = connection
+        .query_row(
+            "SELECT section.colour FROM page JOIN section ON section.id = page.section
+             WHERE page.id = ?1",
+            [shown.id],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
     let card = BrickFields {
         x,
         y,
         width: CARD_SIZE.0,
         height: CARD_SIZE.1,
-        fill: 0,
+        fill,
         color: FRAME_COLOR,
-        border: BORDER_THIN,
+        border: BORDER_NONE,
+        border_width: 0,
+        text_px: 0,
         dashed: false,
         text: shown.title.clone(),
         text_size: BOX_TEXT_SIZE,
         align: ALIGN_LEFT,
-        shape: SHAPE_FRAME,
-        hand_sized: false,
+        shape: SHAPE_CARD,
+        hand_sized: true,
         points: Vec::new(),
         order: None,
         groups: Vec::new(),

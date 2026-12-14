@@ -235,6 +235,8 @@ pub fn generate_bricks(count: usize, seed: i64) -> Bricks {
         bricks.layout.push(0);
         bricks.look.push(0);
         bricks.rich.push(0);
+        bricks.border_width.push(0);
+        bricks.text_px.push(0);
     }
 
     bricks
@@ -312,6 +314,8 @@ pub fn add_strokes(bricks: &mut Bricks, spread: usize, count: usize, seed: i64) 
         bricks.layout.push(0);
         bricks.look.push(0);
         bricks.rich.push(0);
+        bricks.border_width.push(0);
+        bricks.text_px.push(0);
     }
 }
 

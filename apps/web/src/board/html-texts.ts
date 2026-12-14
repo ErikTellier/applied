@@ -14,18 +14,18 @@
 // what covers it is cut out by a mask drawn in the text's own frame, the covers' turned outlines
 // in black over its box in white, so overlapping covers cut as their union. A rich text
 // (docs/specs/rich-text.md) is its rows, each an element in its face and size, a divider a rule.
-import { BRICK_COLORS, SHAPE_FRAME, SHAPE_ICON, TEXT_SIZES } from '@applied/contracts/brick';
+import { SHAPE_CARD, SHAPE_FRAME, SHAPE_ICON, TEXT_SIZES } from '@applied/contracts/brick';
 import type { ArrowStore, ShownLabel } from './arrows.js';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { visibleRect, type View, type Viewport } from './camera.js';
 import { hasText, textAt } from './chunk-load.js';
 import { depthRank } from './depth.js';
-import { colorAt, letteringAt, richAt } from './gpu-layout.js';
+import { colorAt, letteringAt, lookAt, richAt } from './gpu-layout.js';
 import { bricksMeeting, type HitSource, type Met } from './hit-test.js';
 import type { Rect } from './rect.js';
 import { corners, turnedBox, unturned } from './rotation.js';
 import { faceFont } from './text-faces.js';
-import { TEXT_TONES } from './palette-glsl.js';
+import { boardPaints, COLOR_ROW, TEXT_ROW } from './palette-glsl.js';
 import {
   BULLET,
   DIVIDER_THICKNESS,
@@ -37,13 +37,8 @@ import {
   type TextRow,
 } from './text-layout.js';
 
-// A colour of a palette, as CSS
-const css = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
-
-// The labels' colours: the lines', and the selection's; the texts' shades
-const LINE_CSS = BRICK_COLORS.map(css);
+// The labels' colours: their lines' (the board's paints, palette-glsl.ts), and the selection's
 // The texts' shades (palette-glsl.ts)
-const TEXT_CSS = TEXT_TONES.map(css);
 const LABEL_SELECTED = '#2563eb';
 
 /** From this height of size S on the screen, in pixels, the texts are HTML (about zoom 67 %). */
@@ -187,7 +182,7 @@ export class HtmlTexts {
   constructor(host: HTMLElement, before: Node | null) {
     this.layer = document.createElement('div');
     this.layer.className = 'brick-texts';
-    this.layer.style.color = TEXT_CSS[0] ?? '';
+    this.layer.style.color = boardPaints.css(TEXT_ROW, 0);
     host.insertBefore(this.layer, before);
   }
 
@@ -342,7 +337,7 @@ export class HtmlTexts {
       element.style.marginLeft = '-0.5px';
       element.style.fontSize = `${String(layout.fontSize)}px`;
       element.style.lineHeight = `${String(layout.lineHeight)}px`;
-      element.style.color = selected ? LABEL_SELECTED : (LINE_CSS[label.color] ?? '');
+      element.style.color = selected ? LABEL_SELECTED : boardPaints.css(COLOR_ROW, label.color);
       element.replaceChildren(
         ...layout.lines.map((line) => {
           const row = document.createElement('div');
@@ -371,7 +366,8 @@ export class HtmlTexts {
     const { textSize, align } = letteringOfBrick(brick);
     const rich = richOfBrick(brick);
     const color = colorOfBrick(brick);
-    const content = `${rich ? 'r' : ''}${String(textSize)}|${String(align)}|${String(brick.shape)}|${String(color)}|${String(brick.width)}|${String(brick.height)}|${text}`;
+    const look = lookOfBrick(brick);
+    const content = `${rich ? 'r' : ''}${String(textSize)}|${String(align)}|${String(brick.shape)}|${String(look)}|${String(color)}|${String(brick.width)}|${String(brick.height)}|${text}`;
     // The box the text lies in: its brick's, or a frame's title line above it
     const box = textRectOf(brick);
     // Turned about the box's centre, the element's transform origin (docs/specs/rotation.md)
@@ -408,15 +404,19 @@ export class HtmlTexts {
         brick.shape,
         align,
         rich,
+        look,
       );
       element.style.width = `${String(box.maxX - box.minX)}px`;
       element.style.height = `${String(box.maxY - box.minY)}px`;
       // Its lines aligned in the room the layout gave, as the board aligns them
       element.style.paddingInline = `${String((box.maxX - box.minX - layout.room) / 2)}px`;
+      // A figure's text moved down to its own box (docs/specs/more-shapes.md): its centre
+      // offsetY below the box's, the element centring its lines in what the padding leaves
+      element.style.paddingTop = layout.offsetY > 0 ? `${String(2 * layout.offsetY)}px` : '';
       element.style.textAlign = CSS_ALIGN[layout.align] ?? 'center';
       element.style.fontSize = `${String(layout.fontSize)}px`;
       element.style.lineHeight = `${String(layout.lineHeight)}px`;
-      element.style.color = TEXT_CSS[color] ?? '';
+      element.style.color = boardPaints.css(TEXT_ROW, color);
       const rows = layout.rows;
       element.replaceChildren(
         ...(rows
@@ -450,8 +450,13 @@ export class HtmlTexts {
 // The CSS text-align of each alignment, ALIGN_CENTER to ALIGN_RIGHT
 const CSS_ALIGN = ['center', 'left', 'right'];
 
-// A brick's text: from its chunk, or its live fields
+// A brick's text: from its chunk, or its live fields. A page card's name is drawn in its tile
+// (docs/specs/page-cards-tile.md), not here
 function textOf(brick: Met): string {
+  if (brick.shape === SHAPE_CARD) {
+    return '';
+  }
+
   if (brick.fields) {
     // An icon's text is its name, never drawn (docs/specs/icon-library.md)
     return brick.fields.text.trim() === '' || brick.fields.shape === SHAPE_ICON
@@ -474,6 +479,16 @@ function letteringOfBrick(brick: Met): { textSize: number; align: number } {
   }
 
   return letteringAt(new Uint8Array(brick.chunk?.instances ?? new ArrayBuffer(0)), brick.index);
+}
+
+// A brick's look (docs/specs/more-shapes.md: a figure's text lies in its own box): from its
+// chunk's instance, or its live fields
+function lookOfBrick(brick: Met): number {
+  if (brick.fields) {
+    return brick.fields.look ?? 0;
+  }
+
+  return brick.chunk ? lookAt(new Uint16Array(brick.chunk.instances), brick.index) : 0;
 }
 
 // Whether a brick's text is rich: from its chunk's style byte, or its live fields

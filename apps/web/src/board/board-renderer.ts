@@ -14,13 +14,7 @@
 // changes and the chunks baked again, swapped in as they arrive. One level is drawn at a time
 // (docs/specs/portals.md): the board, or the inside of the portal the view is in; each portal of
 // the level shows its inside's thumbnail (board-portals.ts).
-import {
-  BRICK_FILLS,
-  MAX_ORDER,
-  SHAPE_FRAME,
-  SHAPE_STROKE,
-  TEXT_SIZES,
-} from '@applied/contracts/brick';
+import { MAX_ORDER, SHAPE_FRAME, SHAPE_STROKE, TEXT_SIZES } from '@applied/contracts/brick';
 import { STROKE_HIGHLIGHTER } from '@applied/contracts/stroke';
 import type { BrickFields } from '@applied/contracts/change';
 import { BOARD_BACKGROUND, CHUNK_SIZE } from '@applied/contracts/chunk';
@@ -52,6 +46,7 @@ import {
   updateChunkInstances,
   type BricksKit,
 } from './board-bricks.js';
+import { boardPaints, FILL_ROW } from './palette-glsl.js';
 import { ArrowCreation, type BricksNear } from './arrow-creation.js';
 import { ArrowLabels } from './arrow-labels.js';
 import { createArrowsMesh, setArrowInstances, setArrowsOrigin } from './board-arrows.js';
@@ -367,9 +362,6 @@ export class BoardRenderer {
       this.requestFrame();
     });
     this.portals = new BoardPortals(() => gl.resolution);
-    this.portals.onLoaded = () => {
-      this.requestFrame();
-    };
     this.uploads = new UploadsLayer(host, () => {
       this.requestFrame();
     });
@@ -969,8 +961,8 @@ export class BoardRenderer {
   /**
    * fadeIn
    *
-   * Purpose: the inside's own thumbnail drawn over its contents and faded out in ENTER_FADE_MS,
-   *          after a swap into it by the zoom (docs/specs/portal-zoom.md, item 5)
+   * Purpose: the card a page was entered through drawn over its contents and faded out in
+   *          ENTER_FADE_MS, after a swap into it by the zoom (docs/specs/portal-zoom.md, item 5)
    */
   fadeIn(): void {
     this.fadeStart = performance.now();
@@ -1152,8 +1144,8 @@ export class BoardRenderer {
     this.stats.iconsDrawn = this.icons.drawn;
     this.stats.iconCells = this.icons.cells;
     const arrowsShown = this.drawArrows(viewport);
-    // The portals' thumbnails, and inside a portal its own while its chunks load, or fading out
-    // after a swap in by the zoom
+    // The page cards' tiles, and inside a page the card it was entered through while its chunks
+    // load, or fading out after a swap in by the zoom (docs/specs/page-cards-tile.md)
     const fade = Math.max(0, 1 - (performance.now() - this.fadeStart) / ENTER_FADE_MS);
 
     if (fade > 0) {
@@ -1165,9 +1157,9 @@ export class BoardRenderer {
       level,
       this.view,
       viewport,
-      this.board.version,
       work.squares.some((place) => !this.meshes.has(chunkKey(place.cx, place.cy))),
       fade,
+      this.selection.editing,
     );
 
     if (!this.fontAsked && (this.texts.wanted(this.view.scale) || this.selection.editing)) {
@@ -1253,7 +1245,7 @@ export class BoardRenderer {
     const color =
       fill === undefined
         ? BOARD_BACKGROUND
-        : mix(BOARD_BACKGROUND, BRICK_FILLS[fill] ?? 0xffffff, 0.5);
+        : mix(BOARD_BACKGROUND, boardPaints.rgba(FILL_ROW, fill) >>> 8, 0.5);
 
     if (color !== this.background) {
       this.background = color;

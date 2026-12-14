@@ -12,7 +12,7 @@ mod common;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
-use applied_contracts::brick::{Bricks, ORDER_STEP};
+use applied_contracts::brick::{Bricks, ORDER_STEP, Paints};
 use applied_contracts::chunk::{CHUNK_SIZE, PREVIEW_TILE_PX, decode_chunk};
 use applied_contracts::numbers::json_f32;
 use applied_contracts::stroke::to_base64;
@@ -149,7 +149,8 @@ fn describes_the_board_version_count_bounds_its_chunks_row_by_row() {
                 "liveArrows",
                 "portals",
                 "pageThumbs",
-                "notebook"
+                "notebook",
+                "colours"
             ]
         );
         // No frame has an inside: no portal (docs/specs/portals.md); no page past the board: no
@@ -157,11 +158,11 @@ fn describes_the_board_version_count_bounds_its_chunks_row_by_row() {
         assert_eq!(body["portals"], json!([]));
         assert_eq!(body["pageThumbs"], json!([]));
 
-        // Its ETag names the state: version.seq.baked.preview.title.thumbnail.notebook (a new
-        // project's notebook written once)
+        // Its ETag names the state: version.seq.baked.preview.title.thumbnail.notebook.colours (a
+        // new project's notebook written once, no colour of its own)
         assert_eq!(
             answer.header("etag"),
-            Some(format!("\"{version}.0.0.0.0.0.1\"").as_str())
+            Some(format!("\"{version}.0.0.0.0.0.1.0\"").as_str())
         );
     });
 }
@@ -758,7 +759,7 @@ fn paints_the_tiles_of_the_chunks_baked_into_the_preview_with_the_last_bakes_rev
 
         let after = describe(&app).await;
         let connection = board.connect();
-        let whole = bake_preview(&read_all_bricks(&connection))
+        let whole = bake_preview(&read_all_bricks(&connection), &Paints::default())
             .expect("baked")
             .expect("a preview");
 
@@ -1433,7 +1434,7 @@ fn paints_again_every_tile_a_brick_covered_and_covers_moved_across_a_chunks_edge
             assert!(dirty.contains(&place), "{place:?} not in {dirty:?}");
         }
         assert!(alone.bake_preview());
-        let whole = bake_preview(&read_all_bricks(&connection))
+        let whole = bake_preview(&read_all_bricks(&connection), &Paints::default())
             .expect("baked")
             .expect("a preview");
         // The seed's ellipses fill the palette with their edges' shades: a colour the patch lacks
@@ -1492,7 +1493,7 @@ fn keeps_a_brick_turned_and_paints_again_every_tile_its_turned_box_covered() {
 
         // The patched preview is the whole one, the turned box painted where it overhangs
         assert!(alone.bake_preview());
-        let whole = bake_preview(&read_all_bricks(&connection))
+        let whole = bake_preview(&read_all_bricks(&connection), &Paints::default())
             .expect("baked")
             .expect("a preview");
         assert!(pixels_within(&stored_preview(&connection), &whole.png, 16));
@@ -1506,7 +1507,7 @@ fn keeps_a_brick_turned_and_paints_again_every_tile_its_turned_box_covered() {
         let marked = dirty(&connection);
         assert!(marked.contains(&(0, 0)), "(0, 0) not in {marked:?}");
         assert!(alone.bake_preview());
-        let whole = bake_preview(&read_all_bricks(&connection))
+        let whole = bake_preview(&read_all_bricks(&connection), &Paints::default())
             .expect("baked")
             .expect("a preview");
         assert!(pixels_within(&stored_preview(&connection), &whole.png, 16));
@@ -1552,7 +1553,7 @@ fn bakes_the_whole_preview_when_no_chunk_baked_is_recorded() {
 
         assert!(alone.bake_preview());
 
-        let whole = bake_preview(&read_all_bricks(&connection))
+        let whole = bake_preview(&read_all_bricks(&connection), &Paints::default())
             .expect("baked")
             .expect("a preview");
         assert_eq!(stored_preview(&connection), whole.png);

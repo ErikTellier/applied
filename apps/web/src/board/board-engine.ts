@@ -14,6 +14,8 @@ import {
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
   ORDER_TOP,
+  BORDER_NONE,
+  SHAPE_CARD,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_ICON,
@@ -41,6 +43,7 @@ import { graphRoute } from '@applied/contracts/graph';
 import type { BrickFields } from '@applied/contracts/change';
 import { toBase64 } from '@applied/contracts/stroke';
 import { LayoutOverflow } from './layouts.js';
+import { boardPaints } from './palette-glsl.js';
 import { attachControls, type Ink, type KeyInput } from './board-controls.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
 import { iconBrick } from './icon-set.js';
@@ -81,12 +84,14 @@ import {
   zoomCrossing,
   type InsideEntry,
 } from './insides.js';
+import { TILE_LINE, tileLayout } from './card-tile.js';
 import {
   arrowInspectorEdits,
   duplicateArrows,
   duplicatePairs,
   inspectorEdits,
   isLayoutProperty,
+  formEdits,
   isLookProperty,
   lineEdits,
   lineStyleOf,
@@ -164,12 +169,15 @@ import {
   arranged,
   boardNotebook,
   boardPage,
-  MAX_PAGE_DEPTH,
+  canDeleteSection,
+  deletedSectionOf,
   orderOf,
   pageNear,
   placeOf,
   restoredPage,
   restoredSection,
+  sectionChildren,
+  sectionSubtree,
   withoutPage,
   withoutSection,
   withPage,
@@ -178,9 +186,7 @@ import {
 import { GroupIds } from './group-ids.js';
 import { grouped, remapped, ungrouped, unitsOf } from './groups.js';
 import type { AlignEdge, DistributeAxis } from './align.js';
-import type { SelectionBoxStore } from './selection-box.js';
 import { selectionTools } from './selection-tools.js';
-import { StillViewStore } from './still-view.js';
 
 /** How much − and + zoom, a press. */
 export const ZOOM_STEP = 1.25;
@@ -198,10 +204,10 @@ const FRAME_AROUND_MARGIN = 40;
  */
 export const CARD_SIZE = { width: 320, height: 200 };
 
-// The screen the page's header (its title and date, at the top left), its buttons (top
-// right) and the zoom menu (bottom right) cover (styles.css, .page-header, .page-buttons,
-// .zoom-menu): a page opened or fitted shows its contents below and between them
-const PAGE_INSETS: Insets = { top: 104, right: 40, bottom: 80, left: 40 };
+// The screen the zoom menu (bottom right) covers (styles.css, .zoom-menu), and a margin on the
+// other sides: a page opened or fitted shows its contents between them. No title sits over the
+// board's top left any more, so the top needs no more room than the sides.
+const PAGE_INSETS: Insets = { top: 40, right: 40, bottom: 80, left: 40 };
 
 // Shift+A's layout (docs/specs/container-layout.md, item 8): gap 8 and padding 16, by their indexes
 // in LAYOUT_GAPS and LAYOUT_PADDINGS
@@ -216,9 +222,6 @@ const GRAPH_KEYS: Partial<Record<string, number>> = {
 
 // How long a flight into a portal or out of it takes, in ms (docs/specs/portals.md, item 5)
 const FLIGHT_MS = 250;
-
-// The badge's corner of a portal, in screen pixels: a click there opens it (docs/specs/portals.md)
-const BADGE_PX = { width: 48, height: 22 };
 
 // The tools' shortcuts (letters, any case, without Ctrl)
 const TOOL_KEYS: Record<string, Tool> = {
@@ -341,12 +344,6 @@ export interface BoardEngine {
    * step each; Ctrl+A; the context menu opened at a point of the window (on the selection, or
    * on the board when nothing is selected), or closed (the shell's `contextMenu`).
    */
-  readonly selectionBox: SelectionBoxStore;
-  /**
-   * Whether the view has been still long enough for the page's title to show over the board:
-   * hidden while the view or what the pointer drags moves, shown 2 s after (still-view.ts).
-   */
-  readonly stillView: StillViewStore;
   align: (edge: AlignEdge) => void;
   distribute: (axis: DistributeAxis) => void;
   selectAll: () => void;
@@ -388,10 +385,11 @@ export interface BoardEngine {
  * of the page shown once it is done (adding a page opens it, so its step is the new page's;
  * deleting the page shown opens the one before it, whose step it becomes).
  *   - openPage: a page shown, its view as last left; `back`, `forward`: the window's history
- *   - addSection: a section at the end, with a first page, opened; addPage: a page at the end of
+ *   - addSection: a section at the end, or a folder inside the folder `parent`
+ *     (docs/specs/page-tree-nesting.md), with a first page, opened; addPage: a page at the end of
  *     a section, or under a page (after its subpages), opened
  *   - renameSection, recolourSection, renamePage: their names; deleteSection, deletePage: gone
- *     (a section with its pages), the last one refused
+ *     (a section with its pages and its folders), the last one of the first level refused
  *   - arrange: the notebook arranged so (a drag in the lists)
  *   - foldPage: a page's subpages folded or unfolded in the lists, kept in the project; a view,
  *     not a step of the history (docs/specs/page-tree.md)
@@ -400,7 +398,7 @@ export interface NotebookActions {
   openPage: (id: number) => void;
   back: () => void;
   forward: () => void;
-  addSection: () => void;
+  addSection: (parent?: number) => void;
   addPage: (section: number, parent?: number) => void;
   renameSection: (id: number, name: string) => void;
   recolourSection: (id: number, colour: number) => void;
@@ -433,10 +431,9 @@ export interface NotebookActions {
  * rejects when the browser cannot draw it (no WebGL)
  */
 export async function startBoard(host: HTMLElement, board: BoardDescription): Promise<BoardEngine> {
+  boardPaints.setOwn(board.colours ?? []);
   let limits = zoomLimits(boundsOf(board), { width: 1, height: 1 });
   let view: View = { centerX: 0, centerY: 0, scale: 1 };
-  // The page's title hidden while the view moves, shown again once it is still
-  const still = new StillViewStore();
   // The page's own references for the bricks it creates: unique within the page
   const prefix = `n${Math.random().toString(36).slice(2, 8)}-`;
   let created = 0;
@@ -476,7 +473,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   let savedTitle = board.title;
   let renaming = false;
   const inspector = new InspectorStore();
-  // The selection's bar and context menu (docs/specs/whiteboard-shell.md, items 5 and 6)
+  // Align, distribute and the context menu (docs/specs/whiteboard-shell.md, item 6)
   const tools = selectionTools({
     selection,
     fieldsOf: (key) => editor.fieldsOf(key),
@@ -486,8 +483,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       history.apply(changes);
     },
     shell,
-    view: () => view,
-    viewport: () => renderer.viewport,
     level: () => level,
     input: (point) => input(point, false),
     canvas: renderer.canvas,
@@ -735,21 +730,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // The view set, kept within its level, the zoom and the path shown
   const setView = (next: View): void => {
-    const before = view;
     view = keepInLevel(next, level);
-
-    // Only a view that moved hides the title: a resize keeps the centre and the zoom
-    if (
-      view.centerX !== before.centerX ||
-      view.centerY !== before.centerY ||
-      view.scale !== before.scale
-    ) {
-      still.moved();
-    }
 
     renderer.setView(view);
     shell.set({ zoom: zoomPercent(view.scale) });
-    tools.place();
   };
 
   // What the page shown holds: the board's bounds for the board's page, else its region's
@@ -864,7 +848,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const inside = fitInside(entry, renderer.viewport, 0);
     // Its contents asked for now, so that they are there at the swap
     renderer.prefetch = [visibleRect(inside, renderer.viewport)];
-    renderer.portals.prefetch(entry, renderer.description.version);
     const before = view;
     fly(fitBox(entry, renderer.viewport), () => {
       renderer.prefetch = [];
@@ -936,7 +919,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     if (near) {
       renderer.prefetch = [visibleRect(openView(view, entry), viewport)];
-      renderer.portals.prefetch(entry, renderer.description.version);
     } else if (renderer.prefetch.length > 0 && flight === undefined) {
       renderer.prefetch = [];
     }
@@ -952,7 +934,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   limits = zoomLimits(levelBounds(), renderer.viewport);
   // A load opens the page whole, as before pages: the view kept is for coming back to it
   setView(openingPage());
-  still.show();
 
   // Back and Forward go through the pages and the levels (docs/specs/notebook.md)
   const onPop = (event: PopStateEvent): void => {
@@ -1007,9 +988,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     if (last && (!sameLevel(last, next.region) || !showsContents(last))) {
       setView(openingPage());
     }
-
-    // A page opened shows its title at once
-    still.show();
   };
 
   // A page opened by the user: shown, and pushed in the window's history; through a card, at
@@ -1156,21 +1134,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     ];
   };
 
-  // Where a page made from the page shown goes: under it, or beside it once it is as deep as a
-  // page may be (docs/specs/notebook.md)
-  const childPlace = (): { section: number; parent?: number } => {
-    let depthHere = 0;
-    let at: NotebookPage | undefined = page;
-
-    while (at && at.parent > 0 && depthHere < MAX_PAGE_DEPTH + 1) {
-      const parent: number = at.parent;
-      at = notebook.pages.find((candidate) => candidate.id === parent);
-      depthHere += 1;
-    }
-
-    const parent = depthHere >= MAX_PAGE_DEPTH ? page.parent : page.id;
-    return parent > 0 ? { section: page.section, parent } : { section: page.section };
-  };
+  // Where a page made from the page shown goes: under it, at any depth
+  // (docs/specs/page-tree-nesting.md)
+  const childPlace = (): { section: number; parent?: number } =>
+    page.id > 0 ? { section: page.section, parent: page.id } : { section: page.section };
 
   const notebookActions: NotebookActions = {
     openPage,
@@ -1207,18 +1174,23 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     forward: () => {
       window.history.forward();
     },
-    addSection: () => {
-      const colour = (notebook.sections.length + 2) % 8;
-      const name = `Section ${String(notebook.sections.length + 1)}`;
+    addSection: (parent = 0) => {
+      // A folder inside another takes its colour; one of the first level the next of the palette
+      const holder = notebook.sections.find((section) => section.id === parent);
+      const colour = holder ? holder.colour : (notebook.sections.length + 2) % 8;
+      const name = holder
+        ? `Folder ${String(sectionChildren(notebook, parent).length + 1)}`
+        : `Section ${String(sectionChildren(notebook, 0).length + 1)}`;
       const from = page.id;
       notebookPending += 1;
       void (async () => {
         try {
-          const section = await createSection({ name, colour });
+          const section = await createSection({ name, colour, ...(holder ? { parent } : {}) });
           const first = await createPage({ section: section.id });
           setNotebook(withPage(withSection(notebook, section), first));
           openPage(first.id);
           let deleted: DeletedSection | undefined = { ...section, pages: [first] };
+          let addedAt = notebook.sections.length;
           recordStep(
             () => {
               const gone = deleted;
@@ -1227,7 +1199,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
                 return;
               }
 
-              leaveFor(from, (candidate) => candidate.section !== gone.id);
+              addedAt = notebook.sections.findIndex((candidate) => candidate.id === gone.id);
+              const inside = new Set(sectionSubtree(notebook, gone.id));
+              leaveFor(from, (candidate) => !inside.has(candidate.section));
               setNotebook(withoutSection(notebook, gone));
               sending(async () => {
                 deleted = await deleteSection(gone.id);
@@ -1240,7 +1214,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
                 return;
               }
 
-              const restored = restoredSection(notebook, back, notebook.sections.length);
+              const restored = restoredSection(notebook, back, addedAt);
               setNotebook(restored);
               sending(
                 inTurn(
@@ -1331,20 +1305,18 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       );
     },
     deleteSection: (id) => {
-      const section = notebook.sections.find((candidate) => candidate.id === id);
+      const taken = deletedSectionOf(notebook, id);
 
-      if (!section || notebook.sections.length <= 1) {
+      if (!taken || !canDeleteSection(notebook, id)) {
         return;
       }
 
-      let deleted: DeletedSection = {
-        ...section,
-        pages: notebook.pages.filter((candidate) => candidate.section === id),
-      };
+      let deleted: DeletedSection = taken;
       let place = notebook.sections.findIndex((candidate) => candidate.id === id);
       const remove = (): void => {
         place = notebook.sections.findIndex((candidate) => candidate.id === id);
-        leaveFor(undefined, (candidate) => candidate.section !== id);
+        const inside = new Set(sectionSubtree(notebook, id));
+        leaveFor(undefined, (candidate) => !inside.has(candidate.section));
         setNotebook(withoutSection(notebook, deleted));
         sending(async () => {
           deleted = await deleteSection(id);
@@ -1486,8 +1458,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // What the shell shows, read again from the description, the editor and the poll
   renderer.onShell = () => {
-    tools.refresh();
     const description = renderer.description;
+    // The board's own colours, numbered by this page or another (docs/specs/free-values.md)
+    boardPaints.setOwn(description.colours ?? []);
 
     if (!renaming && description.titleRev !== titleRev) {
       titleRev = description.titleRev;
@@ -1514,7 +1487,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
   renderer.onSelection = () => {
     shell.set({ hasSelection: selection.selected.size > 0 });
-    tools.refresh();
     refreshInspector();
   };
   renderer.onShell();
@@ -1557,7 +1529,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     selection.connectable = tool === 'select';
     selection.leave();
     shell.set({ tool });
-    tools.refresh();
     renderer.canvas.style.cursor = cursorOf(tool, selection.cursor);
     refreshInspector();
   };
@@ -1664,6 +1635,19 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return;
     }
 
+    // A box's shape and outline together (docs/specs/inspector-per-element.md, items 2 and 3)
+    if (property === 'form') {
+      const changes = formEdits(picked(), Number(value), renderer.measure);
+
+      if (changes.length > 0) {
+        refusing(() => {
+          history.apply(changes);
+        });
+      }
+
+      return;
+    }
+
     // A brick's look (docs/specs/shape-settings.md, item 8): those that take it
     if (isLookProperty(property)) {
       const changes = lookEdits(picked(), property, Number(value));
@@ -1686,6 +1670,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           ]
         : property === 'fill' ||
             property === 'border' ||
+            property === 'borderWidth' ||
+            property === 'textPx' ||
             property === 'dashed' ||
             property === 'textSize' ||
             property === 'align' ||
@@ -2014,6 +2000,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
   };
 
+  // A new card's fill: its page's folder colour, a folder's colour and a fill sharing their index
+  // (docs/specs/page-cards-tile.md, item 8)
+  const folderFill = (shown: NotebookPage): number =>
+    notebook.sections.find((section) => section.id === shown.section)?.colour ?? 0;
+
   // Move to new page, Ctrl+Alt+F (docs/specs/notebook.md, item 6): the bricks selected (or what a
   // plain frame selected alone holds) moved to a new page under this one, and a card of it in
   // their place: the frame itself, else one drawn around them, no larger than a brick may be,
@@ -2073,18 +2064,31 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         ? ({
             op: 'update',
             id: target(framing),
-            fields: { inside: made.region, insideScale: 1, text: made.title, rich: false },
+            fields: {
+              shape: SHAPE_CARD,
+              inside: made.region,
+              insideScale: 1,
+              text: made.title,
+              rich: false,
+              layout: 0,
+              border: BORDER_NONE,
+              handSized: true,
+              ...(single?.fill === 0 ? { fill: folderFill(made) } : {}),
+            },
           } as const)
         : ({
             op: 'create',
             ref,
             brick: {
-              ...newBrick({ x: minX, y: minY }, { x: minX + 1, y: minY + 1 }, true, SHAPE_FRAME),
+              ...newBrick({ x: minX, y: minY }, { x: minX + 1, y: minY + 1 }, true, SHAPE_CARD),
               x: minX,
               y: minY,
               width: Math.max(Math.round(width * scale), MIN_BRICK_SIDE),
               height: Math.max(Math.round(height * scale), MIN_BRICK_SIDE),
               text: made.title,
+              fill: folderFill(made),
+              border: BORDER_NONE,
+              handSized: true,
               inside: made.region,
               insideScale: 1,
             },
@@ -2138,12 +2142,15 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           op: 'create',
           ref,
           brick: {
-            ...newBrick({ x, y }, { x: x + 1, y: y + 1 }, true, SHAPE_FRAME),
+            ...newBrick({ x, y }, { x: x + 1, y: y + 1 }, true, SHAPE_CARD),
             x,
             y,
             width: CARD_SIZE.width,
             height: CARD_SIZE.height,
             text: shown.title,
+            fill: folderFill(shown),
+            border: BORDER_NONE,
+            handSized: true,
             inside: shown.region,
             insideScale: 1,
           },
@@ -3084,35 +3091,34 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   // The portal of the level under a screen point, its box anywhere, or its badge's corner alone
-  const portalAt = (point: Point, badge = false): InsideEntry | undefined => {
+  const portalAt = (point: Point): InsideEntry | undefined => {
     const at = screenToBoard(view, renderer.viewport, point);
 
-    return renderer.insides.within(level).find((entry) => {
-      const right = entry.x + entry.width;
-      const bottom = entry.y + entry.height;
-
-      if (!badge) {
-        return at.x >= entry.x && at.x <= right && at.y >= entry.y && at.y <= bottom;
-      }
-
-      return (
-        entry.width * view.scale >= BADGE_PX.width * 2 &&
-        at.x <= right &&
-        at.y <= bottom &&
-        at.x >= right - BADGE_PX.width / view.scale &&
-        at.y >= bottom - BADGE_PX.height / view.scale
+    return renderer.insides
+      .within(level)
+      .find(
+        (entry) =>
+          at.x >= entry.x &&
+          at.x <= entry.x + entry.width &&
+          at.y >= entry.y &&
+          at.y <= entry.y + entry.height,
       );
-    });
   };
 
-  // An object dragged or a stroke drawn hides the page's title as a pan does: any move with a
-  // button held (a move without one is only the pointer passing)
-  const onDragMove = (event: PointerEvent): void => {
-    if (event.buttons !== 0) {
-      still.moved();
+  // Whether a point lies on a card's name, near the bottom of its tile
+  // (docs/specs/page-cards-tile.md): a double click there renames it, anywhere else opens its page
+  const onCardName = (entry: InsideEntry, point: Point): boolean => {
+    const at = screenToBoard(view, renderer.viewport, point);
+    const name = tileLayout(entry.width, entry.height, view.scale).name;
+
+    if (name === undefined) {
+      return false;
     }
+
+    // The name's lines alone: its type word and the tile's edge below open the page
+    const top = entry.y + name.y;
+    return at.y >= top && at.y <= top + name.lines * name.size * TILE_LINE;
   };
-  renderer.canvas.addEventListener('pointermove', onDragMove);
 
   const detach = attachControls(renderer.canvas, {
     pan: (dx, dy) => {
@@ -3134,14 +3140,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       } else if (drawsArrows(shell.get().tool)) {
         arrowCreation.press(input(point, shift));
       } else {
-        // A click on a card's badge opens its page (docs/specs/portals.md, item 5)
-        const badged = shell.get().tool === 'select' ? portalAt(point, true) : undefined;
-
-        if (badged) {
-          openThrough(badged);
-          return;
-        }
-
         selection.press(input(point, shift));
       }
     },
@@ -3179,9 +3177,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     doubleClick: (point) => {
-      // A double click on a portal's box opens it (docs/specs/portals.md, item 5); on its
-      // title, above the box, it edits the title as on any frame
+      // A double click on a card opens its page (docs/specs/portals.md, item 5); on its name, at
+      // the bottom of its tile, it edits the name (docs/specs/page-cards-tile.md)
       const into = shell.get().tool === 'select' ? portalAt(point) : undefined;
+
+      if (into && onCardName(into, point)) {
+        selection.openNew(into.key === '' ? into.card : into.key);
+        return;
+      }
 
       if (into) {
         openThrough(into);
@@ -3282,8 +3285,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     group,
     ungroup,
     toggleLock,
-    selectionBox: tools.box,
-    stillView: still,
     align: tools.align,
     distribute: tools.distribute,
     selectAll: tools.selectAll,
@@ -3317,8 +3318,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       window.removeEventListener('popstate', onPop);
       detach();
       tools.detach();
-      renderer.canvas.removeEventListener('pointermove', onDragMove);
-      still.stop();
       renderer.destroy();
     },
   };

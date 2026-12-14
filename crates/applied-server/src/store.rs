@@ -25,7 +25,8 @@ use crate::thumbs::{bake_thumbs_on, read_portals};
 /// BoardState
 ///
 /// Usage:  what changes the description: the version, the last change saved, the last baked,
-/// the preview's revision, the title's, the last thumbnail's (docs/specs/portals.md); `tag` names
+/// the preview's revision, the title's, the last thumbnail's (docs/specs/portals.md), the notebook's
+/// revision and the count of the board's own colours (docs/specs/free-values.md); `tag` names
 /// them together (the description's ETag).
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoardState {
@@ -36,10 +37,13 @@ pub struct BoardState {
     pub title_rev: i64,
     pub thumb_rev: i64,
     pub notebook_rev: i64,
+    pub colours: i64,
     pub tag: String,
 }
 
 impl BoardState {
+    // One argument a part of the tag, each read by the same query
+    #[allow(clippy::too_many_arguments)]
     fn new(
         version: i64,
         seq: i64,
@@ -48,6 +52,7 @@ impl BoardState {
         title_rev: i64,
         thumb_rev: i64,
         notebook_rev: i64,
+        colours: i64,
     ) -> Self {
         Self {
             version,
@@ -57,8 +62,9 @@ impl BoardState {
             title_rev,
             thumb_rev,
             notebook_rev,
+            colours,
             tag: format!(
-                "{version}.{seq}.{baked}.{preview_rev}.{title_rev}.{thumb_rev}.{notebook_rev}"
+                "{version}.{seq}.{baked}.{preview_rev}.{title_rev}.{thumb_rev}.{notebook_rev}.{colours}"
             ),
         }
     }
@@ -66,6 +72,10 @@ impl BoardState {
 
 // The last thumbnail's revision: a thumbnail baked again changes the description (its portals)
 const THUMB_REV_SQL: &str = "coalesce((SELECT max(rev) FROM inside_thumb), 0)";
+
+// The count of the board's own colours: a colour added changes the description
+// (docs/specs/free-values.md)
+const COLOURS_SQL: &str = "(SELECT count(*) FROM colour)";
 
 // The last change saved, counted from the logs: the last baked once they are emptied
 const SEQ_SQL: &str = "max(board.baked, coalesce((SELECT max(seq) FROM brick_change), 0),
@@ -79,10 +89,10 @@ pub fn read_state(connection: &Connection) -> Result<Option<BoardState>, DbError
     Ok(connection
         .query_row(
             &format!(
-                "SELECT version, {SEQ_SQL}, baked, coalesce((SELECT rev FROM board_preview), 0), title_rev, {THUMB_REV_SQL}, notebook_rev FROM board"
+                "SELECT version, {SEQ_SQL}, baked, coalesce((SELECT rev FROM board_preview), 0), title_rev, {THUMB_REV_SQL}, notebook_rev, {COLOURS_SQL} FROM board"
             ),
             [],
-            |row| Ok(BoardState::new(row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?)),
+            |row| Ok(BoardState::new(row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?)),
         )
         .optional()?)
 }
@@ -189,7 +199,9 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
              coalesce(inside_scale, 1),
              coalesce(layout, 0), -- and one before the layouts has none
              look, -- 0, today's look, for one before the looks
-             rich -- 0, a text drawn as typed, for one before the rich texts
+             rich, -- 0, a text drawn as typed, for one before the rich texts
+             border_width, -- 0, its preset's, for one before the free widths
+             text_px -- 0, its preset's, for one before the free text sizes
              FROM brick_change WHERE seq > ?1 GROUP BY brick_id ORDER BY brick_id",
         )?
         .query_map([baked], |row| {
@@ -247,6 +259,20 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
                 && row.get::<_, i64>(27)? != 0
             {
                 fields.insert("rich".into(), json!(true));
+            }
+
+            // A border's own width, only when it has one (docs/specs/free-values.md)
+            if let Some(fields) = brick.as_object_mut()
+                && row.get::<_, i64>(28)? != 0
+            {
+                fields.insert("borderWidth".into(), json!(row.get::<_, i64>(28)?));
+            }
+
+            // A text's own size, only when it has one (docs/specs/free-values.md)
+            if let Some(fields) = brick.as_object_mut()
+                && row.get::<_, i64>(29)? != 0
+            {
+                fields.insert("textPx".into(), json!(row.get::<_, i64>(29)?));
             }
 
             // An image's average colour beside it, drawn while its picture loads
@@ -309,6 +335,13 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
     );
     // The project's sections and pages (docs/specs/notebook.md)
     body.insert("notebook".into(), notebook_json(&transaction)?);
+    // The board's own colours (docs/specs/free-values.md)
+    body.insert(
+        "colours".into(),
+        crate::colours::colours_json(&transaction)?,
+    );
+    let colours: i64 =
+        transaction.query_row(&format!("SELECT {COLOURS_SQL}"), [], |row| row.get(0))?;
     transaction.commit()?;
 
     Ok(Some(KnownBoard {
@@ -320,6 +353,7 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
             title_rev,
             thumb_rev,
             notebook_rev,
+            colours,
         ),
         body: serde_json::to_vec(&Value::Object(body))?,
     }))
@@ -608,8 +642,8 @@ pub fn replace_bricks(
 
     {
         let mut insert = transaction.prepare(
-            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, cell_x, cell_y)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
+            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, cell_x, cell_y)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)",
         )?;
 
         for i in 0..bricks.len() {
@@ -641,6 +675,8 @@ pub fn replace_bricks(
                 bricks.layout[i],
                 bricks.look[i],
                 bricks.rich[i],
+                bricks.border_width[i],
+                bricks.text_px[i],
                 cell_of(x),
                 cell_of(y),
             ])?;

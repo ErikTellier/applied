@@ -1,5 +1,6 @@
 // The notebook's tools (docs/specs/mcp.md, Key functionality 4 and 5): the project's outline (its
-// sections and pages, nested as in the lists), the app's own search, and the sections and pages an
+// sections and pages, nested as in the lists, folders in folders as docs/specs/page-tree-nesting.md
+// has them), the app's own search, and the sections and pages an
 // agent makes, renames and moves, each through notebook.rs as the lists' own changes, each a step
 // of the journal. No tool deletes a page or a section: that stays the person's.
 
@@ -14,8 +15,8 @@ use crate::project::search as search_project;
 /// outline
 ///
 /// Args:    connection: the reader; project: the project's name
-/// Returns: the project's sections, each with its pages nested as the lists show them: each page's
-///          id and title
+/// Returns: the project's sections of the first level, each with its pages nested as the lists
+///          show them (each page's id and title) and its folders, nested the same way
 pub fn outline(connection: &Connection, project: &str) -> ToolResult {
     let notebook = notebook_json(connection)?;
     let empty = Vec::new();
@@ -56,16 +57,36 @@ pub fn outline(connection: &Connection, project: &str) -> ToolResult {
             .collect()
     }
 
+    // A folder with its pages and the folders inside it
+    fn folder(sections: &[Value], pages: &[Value], section: &Value) -> Value {
+        let id = section.get("id").and_then(Value::as_i64).unwrap_or(0);
+        let mut value = json!({
+            "id": id,
+            "name": section.get("name"),
+            "pages": nested(pages, id, 0),
+        });
+        let inner: Vec<Value> = sections
+            .iter()
+            .filter(|other| {
+                other.get("parent").and_then(Value::as_i64) == Some(id)
+                    && other.get("id").and_then(Value::as_i64) != Some(id)
+            })
+            .map(|other| folder(sections, pages, other))
+            .collect();
+
+        if !inner.is_empty()
+            && let Some(record) = value.as_object_mut()
+        {
+            record.insert("sections".into(), json!(inner));
+        }
+
+        value
+    }
+
     let sections: Vec<Value> = sections
         .iter()
-        .map(|section| {
-            let id = field(section, "id");
-            json!({
-                "id": id,
-                "name": section.get("name"),
-                "pages": nested(pages, id, 0),
-            })
-        })
+        .filter(|section| field(section, "parent") == 0)
+        .map(|section| folder(sections, pages, section))
         .collect();
 
     Ok(json!({ "project": project, "sections": sections }))
@@ -100,11 +121,13 @@ pub fn search(connection: &Connection, args: &Value) -> ToolResult {
 
 /// create_section_tool
 ///
-/// Args:    connection: the writer, in the step's transaction; args: `{ name }`
-/// Returns: the section made, at the end of the notebook; the step recorded
+/// Args:    connection: the writer, in the step's transaction; args: `{ name, parent? }`
+/// Returns: the section made, at the end of the notebook or inside the folder `parent`; the step
+///          recorded
 pub fn create_section_tool(connection: &Connection, args: &Value) -> ToolResult {
     let name = required_text(args, "name")?;
-    let made = match create_section(connection, &json!({ "name": name }))? {
+    let parent = integer_arg(args, "parent")?.unwrap_or(0);
+    let made = match create_section(connection, &json!({ "name": name, "parent": parent }))? {
         Ok(made) => made,
         Err(refused) => return refuse(refused.message),
     };
@@ -293,7 +316,7 @@ pub fn move_page(connection: &Connection, args: &Value) -> ToolResult {
                         .as_array()
                         .into_iter()
                         .flatten()
-                        .filter_map(Value::as_i64)
+                        .filter_map(|one| one.get("id").and_then(Value::as_i64).or(one.as_i64()))
                         .collect();
                     let rank = order.iter().position(|one| *one == section).unwrap_or(0);
                     pages

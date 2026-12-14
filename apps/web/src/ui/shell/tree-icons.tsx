@@ -36,12 +36,21 @@ function TreeIcon({
 /**
  * FolderIcon
  *
- * Args:    color: the folder's tint, its section's colour
- * Returns: a folder, 14 px
+ * Args:    color: the folder's tint, its section's colour; size: in pixels (14 in the menus, 16 on
+ *          a row); filled: drawn full, for a folder folded (docs/specs/page-tree-nesting.md)
+ * Returns: a folder
  */
-export const FolderIcon = ({ color }: { color: string }): ReactElement => (
-  <TreeIcon size={14} width={1.9} color={color}>
-    <path d="M3 6h6l2 2h10v11H3z" />
+export const FolderIcon = ({
+  color,
+  size = 14,
+  filled = false,
+}: {
+  color: string;
+  size?: number;
+  filled?: boolean;
+}): ReactElement => (
+  <TreeIcon size={size} width={1.9} color={color}>
+    <path d="M3 6h6l2 2h10v11H3z" fill={filled ? color : 'none'} />
   </TreeIcon>
 );
 

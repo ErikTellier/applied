@@ -1,7 +1,8 @@
-/* The page tree, the shell's left column (docs/specs/whiteboard-shell.md, §1 and §2), with the
-   design canvas's values ("Applied interface", page "1 · Shell"): 240 px wide on a light grey,
-   rows of 27 px indented 14 px a level, the current page on a darker grey and bold, a row's "⋯"
-   and + shown on hover. Its menus are the lists' (list-menu.tsx, styled in styles.css). */
+/* The page tree, the shell's left column (docs/specs/whiteboard-shell.md, §1 and §2), in sections
+   (docs/specs/page-tree-sections.md): 280 px wide on a light grey, each folder a section's title in
+   capitals with its colour and count, pages in rows of 32 px and 14 px indented 18 px a level under
+   grey guide lines, the open page on the accent's soft blue with a blue line beside it, the top
+   level pinned while it scrolls, a row's "⋯" and + shown on hover. Its menus are the lists' (list-menu.tsx, styled in styles.css). */
 
 .page-tree {
   --tree-bg: #f6f6f7;
@@ -10,12 +11,13 @@
   --tree-line: #e6e7ea;
   --tree-hover: #eeeef1;
   --tree-active: #e9eaee;
+  --tree-guide: #dcdde2;
 
   display: flex;
-  flex: 0 0 240px;
+  flex: 0 0 280px;
   flex-direction: column;
   box-sizing: border-box;
-  width: 240px;
+  width: 280px;
   min-height: 0;
   padding: 10px 8px;
   border-right: 1px solid var(--tree-line);
@@ -115,10 +117,16 @@
   overflow: hidden auto;
 }
 
+/* No scroll bar: the tree scrolls by the wheel, the touchpad and the keyboard, never by a bar
+   (docs/specs/page-tree-sections.md, revision 2) */
+.page-tree-scroll {
+  scrollbar-width: none;
+}
+
 .page-tree-list {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   min-height: 100%;
   margin: 0;
   padding: 0;
@@ -126,13 +134,131 @@
 }
 
 .page-tree-row {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   box-sizing: border-box;
-  height: 27px;
-  padding-right: 4px;
-  border-radius: 7px;
+  height: 32px;
+  padding-right: 6px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+
+/* A section's title: a folder, in capitals, its colour's square before it and its count after */
+.page-tree-folder {
+  height: 30px;
+  color: var(--tree-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+}
+
+.page-tree-folder .page-tree-name {
+  text-transform: uppercase;
+}
+
+.page-tree-swatch {
+  flex: 0 0 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+}
+
+.page-tree-count {
+  flex: 0 0 auto;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.page-tree-folder:hover .page-tree-count,
+.page-tree-folder:has(:focus-visible) .page-tree-count {
+  display: none;
+}
+
+/* A folder inside another (docs/specs/page-tree-nesting.md): a row as a page's, its folder icon in
+   its colour (filled when folded), its chevron at the end, its count only while folded */
+.page-tree-folder.page-tree-subfolder {
+  height: 32px;
+  margin-top: 0;
+  color: var(--tree-text);
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.page-tree-subfolder .page-tree-name {
+  text-transform: none;
+}
+
+.page-tree-subfolder .page-tree-count {
+  color: var(--tree-muted);
+  font-size: 12px;
+}
+
+/* The guide lines (docs/specs/page-tree-sections.md, revision 2): under each open page's icon, light
+   grey, down its subpages at every depth (page-tree-rows.ts, guideLines); beside the open page, its
+   own piece is blue. Each reaches 2 px up, over the gap between rows, so the line runs whole */
+.page-tree-guide {
+  position: absolute;
+  top: -2px;
+  bottom: 0;
+  width: 2px;
+  background: var(--tree-guide);
+  pointer-events: none;
+}
+
+.page-tree-guide-current {
+  z-index: 1;
+  background: var(--color-accent);
+}
+
+/* A top-level folder's block (page-tree.tsx): its rows, so that its pinned title and pages leave
+   the top with it when the next folder comes */
+.page-tree-block,
+.page-tree-block-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.page-tree-block:not(:first-child) {
+  margin-top: 12px;
+}
+
+/* The top level pinned while the tree scrolls (revision 2): a top-level folder's title at the top,
+   the page right in it under it, the later one over the earlier, on the tree's own colour so
+   nothing shows through; a thin line under the pinned page once rows pass beneath */
+.page-tree-pinned {
+  position: sticky;
+  z-index: 2;
+  top: 30px;
+  background: var(--tree-bg);
+  container-type: scroll-state;
+}
+
+.page-tree-folder.page-tree-pinned {
+  z-index: 3;
+  top: 0;
+}
+
+@container scroll-state(stuck: top) {
+  .page-tree-page.page-tree-pinned::after {
+    position: absolute;
+    right: 0;
+    bottom: -2px;
+    left: 0;
+    height: 1px;
+    background: var(--tree-line);
+    content: '';
+  }
+}
+
+.page-tree-above .page-tree-name {
+  font-weight: 500;
 }
 
 .page-tree-row:hover {
@@ -140,7 +266,8 @@
 }
 
 .page-tree-row[aria-current='page'] {
-  background: var(--tree-active);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
   font-weight: 600;
 }
 
@@ -159,11 +286,12 @@
 
 .page-tree-fold {
   display: flex;
-  flex: 0 0 12px;
+  flex: 0 0 20px;
   align-items: center;
   justify-content: center;
-  width: 12px;
+  width: 20px;
   height: 20px;
+  border-radius: 4px;
   padding: 0;
   border: 0;
   background: none;
@@ -188,8 +316,8 @@
 }
 
 .page-tree-kind svg {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
 }
 
 .page-tree-row[aria-current='page'] .page-tree-kind {
@@ -242,7 +370,8 @@
   font-weight: 400;
 }
 
-/* A row's "⋯" and +: shown on hover, or while the row has the keyboard */
+/* A row's "⋯" and +: shown on hover, or while the row has the keyboard (:focus-visible, so a
+   button clicked with the mouse, which keeps the focus, does not leave them shown) */
 
 .page-tree-row-actions {
   display: none;
@@ -251,7 +380,7 @@
 }
 
 .page-tree-row:hover .page-tree-row-actions,
-.page-tree-row:focus-within .page-tree-row-actions {
+.page-tree-row:has(:focus-visible) .page-tree-row-actions {
   display: flex;
 }
 

@@ -31,6 +31,7 @@ import {
   TITLE_MAX_GROWTH,
   TITLE_MIN_PX,
 } from '../../src/board/text-layout.js';
+import { FIGURE_TRIANGLE, packFreeLook } from '@applied/contracts/look';
 
 // A monospaced font: every character half the font size wide
 const measure = (text: string): number => Array.from(text).length * 0.5;
@@ -91,8 +92,9 @@ describe('layoutText', () => {
     expect([0, 1, 2, 3].map((size) => layoutText('a', size, 400, 400, measure).fontSize)).toEqual([
       12, 14, 18, 24,
     ]);
-    // An unknown size is drawn at M
-    expect(layoutText('a', 9, 400, 400, measure).fontSize).toBe(14);
+    // A code past the presets is a size of its own, in units (docs/specs/free-values.md)
+    expect(layoutText('a', 9, 400, 400, measure).fontSize).toBe(9);
+    expect(layoutText('a', 20, 400, 400, measure).fontSize).toBe(20);
   });
 });
 
@@ -347,5 +349,28 @@ describe('fitFreeText (docs/specs/free-text.md)', () => {
     expect(fitBox('Une note', M, 37, 28, measure, SHAPE_TEXT)).toEqual(
       fitFreeText('Une note', M, 37, false, measure),
     );
+  });
+});
+
+describe("a figure's text (docs/specs/more-shapes.md)", () => {
+  const triangle = packFreeLook({
+    radius: 8,
+    slant: 0,
+    points: 0,
+    opacity: 100,
+    figure: FIGURE_TRIANGLE,
+  });
+
+  it("lays a triangle's text on its base: half its width, its centre a quarter lower", () => {
+    const plain = layoutText('Go', M, 200, 120, measure);
+    const laid = layoutText('Go', M, 200, 120, measure, 0, undefined, false, triangle);
+
+    expect(laid.offsetY).toBe(30);
+    expect(laid.room).toBeCloseTo(plain.room - 100, 6);
+  });
+
+  it('grows a box that follows its text twice as tall for a triangle', () => {
+    const plain = textHeight('Go', M, 200, measure);
+    expect(textHeight('Go', M, 200, measure, 0, false, triangle)).toBeGreaterThan(plain);
   });
 });

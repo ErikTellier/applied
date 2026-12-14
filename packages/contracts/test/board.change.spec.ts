@@ -1,7 +1,7 @@
 // A batch of changes (docs/specs/live-layer.md, criterion 1): a create or update within the
 // brick's limits passes, rounded to the chunks' step; one out of them fails, naming the field.
-import { ORDER_TOP } from '../src/board.brick.js';
-import { ChangeError, MAX_BATCH, parseChanges } from '../src/board.change.js';
+import { ORDER_TOP, SHAPE_CARD, SHAPE_FRAME, SHAPE_RECTANGLE } from '../src/board.brick.js';
+import { brickRule, ChangeError, MAX_BATCH, parseChanges } from '../src/board.change.js';
 
 const brick = {
   x: 100.01,
@@ -68,7 +68,7 @@ describe('parseChanges', () => {
     expect(refused([{ op: 'update', id: 1, fields: { width: 0 } }])).toBe('0.fields.width');
     expect(refused([{ op: 'create', ref: 'a', brick: { ...brick, width: 7 } }])).toBe('0.brick');
     expect(refused([{ op: 'update', id: 1, fields: { height: 2048 } }])).toBe('0.fields.height');
-    expect(refused([{ op: 'update', id: 1, fields: { fill: 8 } }])).toBe('0.fields.fill');
+    expect(refused([{ op: 'update', id: 1, fields: { fill: 255 } }])).toBe('0.fields.fill');
     expect(refused([{ op: 'update', id: 1, fields: { order: -1 } }])).toBe('0.fields.order');
     expect(refused([{ op: 'update', id: 1, fields: { order: 2 ** 22 } }])).toBe('0.fields.order');
     expect(refused([{ op: 'update', id: 1, fields: { border: 1.5 } }])).toBe('0.fields.border');
@@ -102,9 +102,11 @@ describe('parseChanges', () => {
 describe('insides', () => {
   const frame = { ...brick, shape: 5, fill: 0 };
 
-  it("passes a frame's inside and its scale, and leaves them out of a create without them", () => {
+  it("passes a card's inside and its scale, and leaves them out of a create without them", () => {
     const [made] = parseChanges({
-      changes: [{ op: 'create', ref: 'a', brick: { ...frame, inside: 7, insideScale: 0.1 } }],
+      changes: [
+        { op: 'create', ref: 'a', brick: { ...frame, shape: 9, inside: 7, insideScale: 0.1 } },
+      ],
     });
     expect(made).toMatchObject({ brick: { inside: 7, insideScale: Math.fround(0.1) } });
 
@@ -112,14 +114,31 @@ describe('insides', () => {
     expect(plain && 'brick' in plain ? Object.keys(plain.brick) : []).not.toContain('inside');
   });
 
-  it('refuses an inside on a brick that is not a frame, out of range, or a scale out of range', () => {
+  it('refuses an inside on a brick that is not a card, a card without one, out of range, or a scale out of range', () => {
     expect(refused([{ op: 'create', ref: 'a', brick: { ...brick, inside: 3 } }])).toBe('0.brick');
+    expect(refused([{ op: 'create', ref: 'a', brick: { ...frame, inside: 3 } }])).toBe('0.brick');
+    expect(refused([{ op: 'create', ref: 'a', brick: { ...frame, shape: 9 } }])).toBe('0.brick');
     expect(refused([{ op: 'update', id: 1, fields: { inside: 2 ** 31 } }])).toBe('0.fields.inside');
     expect(refused([{ op: 'update', id: 1, fields: { insideScale: 1 / 512 } }])).toBe(
       '0.fields.insideScale',
     );
     expect(refused([{ op: 'update', id: 1, fields: { insideScale: 17 } }])).toBe(
       '0.fields.insideScale',
+    );
+  });
+
+  it('turns a frame and a page card into one another, and neither into another shape', () => {
+    const box = { width: 320, height: 200, fill: 0, border: 0 };
+    const card = { ...box, shape: SHAPE_CARD, inside: 3 };
+    const frame = { ...box, shape: SHAPE_FRAME, inside: 0 };
+
+    expect(brickRule(card, SHAPE_FRAME)).toBeUndefined();
+    expect(brickRule(frame, SHAPE_CARD)).toBeUndefined();
+    expect(brickRule({ ...box, shape: SHAPE_RECTANGLE }, SHAPE_CARD)).toBe(
+      'a frame cannot become another shape, nor another shape a frame',
+    );
+    expect(brickRule(card, SHAPE_RECTANGLE)).toBe(
+      'a frame cannot become another shape, nor another shape a frame',
     );
   });
 

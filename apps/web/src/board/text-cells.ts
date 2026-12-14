@@ -6,7 +6,7 @@
 import { MAX_REACH, TURNED_OVERHANG } from '@applied/contracts/brick';
 import { CELL_SIZE, CHUNK_CELLS } from '@applied/contracts/chunk';
 import { hasText, type TextBlock } from './chunk-load.js';
-import { INSTANCE_BYTES, textSizeAt } from './gpu-layout.js';
+import { INSTANCE_BYTES, textBandAt } from './gpu-layout.js';
 import type { Rect } from './rect.js';
 import { TITLE_REACH } from './text-layout.js';
 
@@ -32,7 +32,7 @@ export function textCells(
   const cells = new Map<number, number[]>();
 
   for (let i = 0; i < texts.offsets.length - 1; i++) {
-    if (!hasText(texts, i) || (textSize !== undefined && textSizeAt(bytes, i) !== textSize)) {
+    if (!hasText(texts, i) || (textSize !== undefined && textBandAt(bytes, i) !== textSize)) {
       continue;
     }
 

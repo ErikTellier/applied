@@ -12,7 +12,14 @@
 // width do not change, so a brick dragged costs a copy of its glyphs a frame, not a layout
 // (docs/specs/live-layer.md). A frame's title is written in the frames' depth band (depth.ts),
 // above its frame (docs/specs/frames.md).
-import { FRAME_TITLE_GAP, SHAPE_FRAME, SHAPE_ICON } from '@applied/contracts/brick';
+import {
+  FRAME_TITLE_GAP,
+  SHAPE_CARD,
+  SHAPE_FRAME,
+  SHAPE_ICON,
+  textBand,
+  textSizeCode,
+} from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { Container, type Geometry, type Mesh, type Shader } from 'pixi.js';
 import {
@@ -26,14 +33,15 @@ import type { BrickFont } from './brick-font.js';
 import { depthRank } from './depth.js';
 import { hasText, textAt, type TextBlock } from './chunk-load.js';
 import {
-  ANGLE_FLOAT,
+  angleAt,
   chunkKey,
   colorAt,
   INSTANCE_BYTES,
   letteringAt,
+  lookAt,
   richAt,
   shapeAt,
-  textSizeAt,
+  textBandAt,
 } from './gpu-layout.js';
 import type { Place } from './levels.js';
 import type { Rect } from './rect.js';
@@ -77,7 +85,7 @@ function largestSize(instances: ArrayBuffer, texts: TextBlock): number {
 
   for (let i = 0; i < texts.offsets.length - 1; i++) {
     if (hasText(texts, i)) {
-      largest = Math.max(largest, textSizeAt(bytes, i));
+      largest = Math.max(largest, textBandAt(bytes, i));
     }
   }
 
@@ -399,6 +407,7 @@ export class BoardTexts {
     kit: GlyphsKit,
   ): void {
     const floats = new Float32Array(chunk.instances);
+    const shorts = new Uint16Array(chunk.instances);
     const bytes = new Uint8Array(chunk.instances);
     const out: number[] = [];
     let count = 0;
@@ -406,20 +415,24 @@ export class BoardTexts {
     for (const i of bricks) {
       const at = (i * INSTANCE_BYTES) / 4;
       const [x = 0, y = 0, width = 0, height = 0] = floats.subarray(at, at + 4);
-      // Hidden by the live layer: drawn there
-      if (width === 0) {
+      // Hidden by the live layer: drawn there; a page card's name: in its tile
+      // (docs/specs/page-cards-tile.md)
+      if (width === 0 || shapeAt(bytes, i) === SHAPE_CARD) {
         continue;
       }
 
+      // Its own size, or its preset's; its layer is its band's (docs/specs/free-values.md)
+      const lettering = letteringAt(bytes, i);
       const layout = layoutText(
         textAt(chunk.texts, i),
-        size,
+        lettering.textSize,
         width,
         height,
         font.measure,
         shapeAt(bytes, i),
-        letteringAt(bytes, i).align,
+        lettering.align,
         richAt(bytes, i),
+        lookAt(shorts, i),
       );
 
       if (layout.lines.length === 0) {
@@ -430,7 +443,7 @@ export class BoardTexts {
       const shape = shapeAt(bytes, i);
       const rank = depthRank(chunk.order[i] ?? 0, shape === SHAPE_FRAME);
       const color = colorAt(bytes, i);
-      const angle = floats[at + ANGLE_FLOAT] ?? 0;
+      const angle = angleAt(shorts, at / (INSTANCE_BYTES / 4));
       const written = writeGlyphs(
         out,
         layout,
@@ -440,7 +453,9 @@ export class BoardTexts {
         font,
         color,
         angle,
-        shape === SHAPE_FRAME ? { x, y: y - FRAME_TITLE_GAP, textSize: size, width } : undefined,
+        shape === SHAPE_FRAME
+          ? { x, y: y - FRAME_TITLE_GAP, textSize: lettering.textSize, width }
+          : undefined,
       );
 
       if (written > 0) {
@@ -488,33 +503,38 @@ export class BoardTexts {
     for (const brick of layer.all) {
       const fields = brick.fields;
 
-      // An icon's text is its name, never drawn (docs/specs/icon-library.md)
+      // An icon's text is its name, never drawn (docs/specs/icon-library.md); a page card's is in
+      // its tile (docs/specs/page-cards-tile.md)
       if (
         !fields ||
         fields.text === '' ||
         fields.shape === SHAPE_ICON ||
+        fields.shape === SHAPE_CARD ||
         brick.key === layer.edited
       ) {
         continue;
       }
 
-      const key = `${String(fields.color)}|${String(fields.textSize)}|${String(fields.align)}|${String(fields.shape)}|${String(fields.width)}|${String(fields.height)}|${fields.rich === true ? 'r' : ''}|${fields.text}`;
+      // Its own size, or its preset's; its layer is its band's (docs/specs/free-values.md)
+      const code = textSizeCode(fields.textSize, fields.textPx);
+      const key = `${String(fields.color)}|${String(code)}|${String(fields.align)}|${String(fields.shape)}|${String(fields.look ?? 0)}|${String(fields.width)}|${String(fields.height)}|${fields.rich === true ? 'r' : ''}|${fields.text}`;
       let glyphs = this.liveGlyphs.get(key) ?? kept.get(key);
 
       if (!glyphs) {
         const out: number[] = [];
         const layout = layoutText(
           fields.text,
-          fields.textSize,
+          code,
           fields.width,
           fields.height,
           font.measure,
           fields.shape,
           fields.align,
           fields.rich === true,
+          fields.look ?? 0,
         );
         writeGlyphs(out, layout, 0, 0, 0, font, fields.color);
-        glyphs = { size: fields.textSize, glyphs: Float32Array.from(out) };
+        glyphs = { size: textBand(code), glyphs: Float32Array.from(out) };
       }
 
       kept.set(key, glyphs);
@@ -542,7 +562,7 @@ export class BoardTexts {
             ? [
                 centreX - fields.width / 2,
                 centreY - fields.height / 2 - FRAME_TITLE_GAP,
-                titleTurn({ x: 0, y: 0, textSize: fields.textSize, width: fields.width }),
+                titleTurn({ x: 0, y: 0, textSize: code, width: fields.width }),
               ]
             : [centreX, centreY, fields.angle]),
         );

@@ -2,6 +2,7 @@
 // origin, its size, fill, colour and style as encoded, 20 bytes an instance, in the chunk's order;
 // a point inside each shape (docs/specs/diamond-and-colours.md).
 import {
+  borderHalves,
   allocateBricks,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
@@ -24,6 +25,8 @@ import {
   INSTANCE_BYTES,
   lookAt,
   toGpuLayout,
+  angleAt,
+  borderHalvesAt,
 } from '../../src/board/gpu-layout.js';
 import { CORNERS_PILL, DEFAULT_LOOK, packLook } from '@applied/contracts/look';
 
@@ -65,12 +68,15 @@ const FLOATS = INSTANCE_BYTES / 4;
 function instances(buffer: ArrayBuffer): number[][] {
   const floats = new Float32Array(buffer);
   const bytes = new Uint8Array(buffer);
+  const shorts = new Uint16Array(buffer);
 
   return Array.from({ length: buffer.byteLength / INSTANCE_BYTES }, (_, i) => [
     ...floats.subarray(i * FLOATS, i * FLOATS + 4),
     ...bytes.subarray(i * INSTANCE_BYTES + FILL_OFFSET, i * INSTANCE_BYTES + FILL_OFFSET + 4),
-    // The angle, in turns (docs/specs/rotation.md)
-    floats[i * FLOATS + 5] ?? 0,
+    // The angle, in turns (docs/specs/rotation.md), then the border's width in half units
+    // (docs/specs/free-values.md)
+    angleAt(shorts, i),
+    borderHalvesAt(bytes, i),
   ]);
 }
 
@@ -108,8 +114,9 @@ describe('toGpuLayout', () => {
         letteringOf(1, 0, 0),
         styleOf(1, 0, 0),
         0,
+        3,
       ],
-      [0, 0, 40.03125, 2047, 7, 6, letteringOf(3, 0, 0), styleOf(2, 1, 0), 0],
+      [0, 0, 40.03125, 2047, 7, 6, letteringOf(3, 0, 0), styleOf(2, 1, 0), 0, 6],
     ]);
     expect(colorAt(new Uint8Array(layout), 1)).toBe(6);
   });
@@ -144,6 +151,7 @@ describe('toGpuLayout', () => {
         letteringOf(decoded.textSize[i] ?? 0, 0, 0),
         styleOf(decoded.border[i] ?? 0, decoded.dashed[i] ?? 0, 0),
         (decoded.angle[i] ?? 0) / 65_536,
+        borderHalves(decoded.border[i] ?? 0, decoded.borderWidth[i] ?? 0),
       ]),
     );
   });

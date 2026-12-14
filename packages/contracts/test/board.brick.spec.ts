@@ -3,6 +3,8 @@
 // point lies in.
 import {
   allocateBricks,
+  BRICK_TEXT_COLORS,
+  hexOf,
   INSIDE_COLUMNS,
   INSIDE_ORIGIN,
   INSIDE_PAD,
@@ -10,6 +12,8 @@ import {
   insideAt,
   insideOrigin,
   MAX_INSIDE_ID,
+  paintRgba,
+  parseHex,
 } from '../src/board.brick.js';
 
 describe('allocateBricks', () => {
@@ -26,6 +30,26 @@ describe('allocateBricks', () => {
   it('refuses a count that is not a non-negative integer', () => {
     expect(() => allocateBricks(-1)).toThrow(/count/);
     expect(() => allocateBricks(1.5)).toThrow(/count/);
+  });
+});
+
+describe('colours by their hex (docs/specs/free-values.md)', () => {
+  it('reads #RRGGBB as opaque and #RRGGBBAA as given, and writes them back', () => {
+    expect(parseHex('#0B5FFF')).toBe(0x0b5fffff);
+    expect(parseHex('#0b5fff80')).toBe(0x0b5fff80);
+    expect(parseHex('0B5FFF')).toBeUndefined();
+    expect(parseHex('#0B5FF')).toBeUndefined();
+    expect(parseHex('#0B5FFG')).toBeUndefined();
+    expect(hexOf(0x0b5fffff)).toBe('#0B5FFF');
+    expect(hexOf(0x0b5fff80)).toBe('#0B5FFF80');
+  });
+
+  it("paints the theme's colours, the board's own, and black for an id it does not hold", () => {
+    const own = new Map([[8, 0x0b5fff80]]);
+
+    expect(paintRgba(0, BRICK_TEXT_COLORS, own)).toBe(0x1d2128ff);
+    expect(paintRgba(8, BRICK_TEXT_COLORS, own)).toBe(0x0b5fff80);
+    expect(paintRgba(9, BRICK_TEXT_COLORS, own)).toBe(0xff);
   });
 });
 

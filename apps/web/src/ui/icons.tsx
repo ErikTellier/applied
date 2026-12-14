@@ -637,3 +637,95 @@ export const UpdateIcon = (): ReactElement => (
     <path d="M16 10a6 6 0 1 1-1.8-4.3M16 3.5v3h-3" />
   </Icon>
 );
+
+// The Shape place's choices, drawn as their outlines (docs/specs/more-shapes.md)
+export const FormRectangleIcon = (): ReactElement => (
+  <Icon>
+    <rect x="3" y="5" width="14" height="10" rx="1.5" />
+  </Icon>
+);
+
+export const FormEllipseIcon = (): ReactElement => (
+  <Icon>
+    <ellipse cx="10" cy="10" rx="7" ry="5" />
+  </Icon>
+);
+
+export const FormDiamondIcon = (): ReactElement => (
+  <Icon>
+    <path d="M10 3.5 17 10l-7 6.5L3 10Z" />
+  </Icon>
+);
+
+export const FormTerminalIcon = (): ReactElement => (
+  <Icon>
+    <rect x="2.5" y="6" width="15" height="8" rx="4" />
+  </Icon>
+);
+
+export const FormInputIcon = (): ReactElement => (
+  <Icon>
+    <path d="M6 5.5h11.5L14 14.5H2.5Z" />
+  </Icon>
+);
+
+export const FormPreparationIcon = (): ReactElement => (
+  <Icon>
+    <path d="M5.5 5.5h9L18 10l-3.5 4.5h-9L2 10Z" />
+  </Icon>
+);
+
+export const FormDotIcon = (): ReactElement => (
+  <Icon>
+    <circle cx="10" cy="10" r="3" fill="currentColor" />
+  </Icon>
+);
+
+export const FormTriangleIcon = (): ReactElement => (
+  <Icon>
+    <path d="M10 3.5 17 16H3Z" />
+  </Icon>
+);
+
+export const FormStarIcon = (): ReactElement => (
+  <Icon>
+    <path d="M10 3.3 11.71 8.55 17.23 8.55 12.76 11.8 14.47 17.05 10 13.8 5.53 17.05 7.24 11.8 2.77 8.55 8.29 8.55Z" />
+  </Icon>
+);
+
+export const FormCrossIcon = (): ReactElement => (
+  <Icon>
+    <path d="M7.5 3h5v4.5H17v5h-4.5V17h-5v-4.5H3v-5h4.5Z" />
+  </Icon>
+);
+
+export const FormArrowIcon = (): ReactElement => (
+  <Icon>
+    <path d="M2.5 7.5h8.5V4l6.5 6-6.5 6v-3.5H2.5Z" />
+  </Icon>
+);
+
+export const FormCalloutIcon = (): ReactElement => (
+  <Icon>
+    <path d="M3 4h14v9.5H9l-4 3 .5-3H3Z" />
+  </Icon>
+);
+
+export const FormDocumentIcon = (): ReactElement => (
+  <Icon>
+    <path d="M3 4h14v11c-2.5-1.8-4.5-1.8-7 0s-4.5 1.8-7 0Z" />
+  </Icon>
+);
+
+export const FormCylinderIcon = (): ReactElement => (
+  <Icon>
+    <ellipse cx="10" cy="5.5" rx="6" ry="2" />
+    <path d="M4 5.5v9c0 1.1 2.7 2 6 2s6-.9 6-2v-9" />
+  </Icon>
+);
+
+export const FormCloudIcon = (): ReactElement => (
+  <Icon>
+    <path d="M6 15.5a3 3 0 0 1-.6-5.9 4.2 4.2 0 0 1 8.1-1.3 3.4 3.4 0 0 1 1.3 6.6 1.5 1.5 0 0 1-.8.6Z" />
+  </Icon>
+);

@@ -179,15 +179,15 @@ fn keeps_within_a_bricks_limits() {
     for (column, value, check) in [
         ("width", "0.9", "width BETWEEN 1 AND 2047"),
         ("height", "2048", "height BETWEEN 1 AND 2047"),
-        ("fill", "8", "fill BETWEEN 0 AND 7"),
+        ("fill", "255", "fill BETWEEN 0 AND 254"),
         ("border", "3", "border BETWEEN 0 AND 2"),
         ("dashed", "2", "dashed IN (0, 1)"),
         ("text", "printf('%.501c', 'a')", "length(text) <= 500"),
         ("text_size", "8", "text_size BETWEEN 0 AND 7"),
-        ("shape", "9", "shape BETWEEN 0 AND 8"),
+        ("shape", "10", "shape BETWEEN 0 AND 9"),
         ("points", "zeroblob(5125)", "length(points) <= 5124"),
         ("hand_sized", "2", "hand_sized IN (0, 1)"),
-        ("color", "8", "color BETWEEN 0 AND 7"),
+        ("color", "255", "color BETWEEN 0 AND 254"),
         ("align", "3", "align BETWEEN 0 AND 2"),
     ] {
         let message = refused(&connection, &insert(column, value));
@@ -566,7 +566,7 @@ fn rebuilds_the_brick_table_for_the_diamond_every_brick_and_arrow_there_in_ink()
         )
         .expect("a diamond");
     assert_eq!(id, 3);
-    assert!(refused(&connection, "UPDATE arrow SET color = 8 WHERE id = 1").contains("CHECK"));
+    assert!(refused(&connection, "UPDATE arrow SET color = 255 WHERE id = 1").contains("CHECK"));
 }
 
 #[test]

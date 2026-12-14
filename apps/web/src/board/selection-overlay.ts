@@ -13,7 +13,14 @@
 // instanced meshes (the guides, the frames, the rest over them), written again only when the
 // selection, the bricks or the view changed; the size label a Text in Inter.
 import { Container, Text } from 'pixi.js';
-import { BORDER_WIDTHS, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME } from '@applied/contracts/brick';
+import {
+  borderHalves,
+  SHAPE_DIAMOND,
+  SHAPE_ELLIPSE,
+  SHAPE_FRAME,
+  SHAPE_RECTANGLE,
+} from '@applied/contracts/brick';
+import { FIGURE_NONE, figureOf } from '@applied/contracts/look';
 import {
   LAYOUT_COLUMN,
   LAYOUT_GAPS,
@@ -52,6 +59,7 @@ import {
   frameOutline,
   guideBox,
   handleBoxes,
+  figureHalo,
   haloOutline,
   type Outline,
   lineWidth,
@@ -273,7 +281,10 @@ export class SelectionOverlay {
 
     if (edited) {
       const rect = screenRect(edited);
-      const width = Math.max(FRAME_LINE_PX, (BORDER_WIDTHS[edited.border] ?? 0) * view.scale);
+      const width = Math.max(
+        FRAME_LINE_PX,
+        (borderHalves(edited.border, edited.borderWidth) / 2) * view.scale,
+      );
       shapes.rounded(
         exactBox(rect, ratio),
         brickRadius(rect, view.scale, edited.shape) * ratio,
@@ -347,7 +358,7 @@ export class SelectionOverlay {
     if (hovered && detailed && !selection.busy) {
       const rect = screenRect(hovered);
       const halo = haloOutline(rect, brickRadius(rect, view.scale, hovered.shape), ratio);
-      haloShape(shapes, halo, hovered.shape, hovered.angle);
+      haloShape(shapes, halo, hovered, rect, ratio);
 
       // A locked brick: a padlock at its top-right corner (docs/specs/lock.md)
       if (hovered.locked) {
@@ -847,7 +858,7 @@ export class SelectionOverlay {
     if (target.ending) {
       const rect = screenRect({ ...target.brick.box } as BrickFields);
       const halo = haloOutline(rect, brickRadius(rect, view.scale, shape), this.ratio);
-      haloShape(this.shapes, halo, shape ?? 0, angle);
+      haloShape(this.shapes, halo, { x, y, width, height, shape, angle, look }, rect, this.ratio);
     }
 
     const end = routeEnd();
@@ -1020,10 +1031,33 @@ function connectingOf(selection: Selection): string | undefined {
   return alone !== undefined && !isArrowKey(alone) ? alone : undefined;
 }
 
+// The fields of a brick its halo follows
+interface HaloBrick {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  shape?: number | undefined;
+  angle?: number | undefined;
+  look?: number | undefined;
+}
+
 // A halo drawn around its brick's outline: a rounded rectangle, or an ellipse around an ellipse, a
-// diamond around a diamond
-function haloShape(shapes: OverlayShapes, halo: Outline, shape: number, angle = 0): void {
-  if (shape === SHAPE_DIAMOND) {
+// diamond around a diamond, a figure's own outline around a figure (docs/specs/more-shapes.md)
+function haloShape(
+  shapes: OverlayShapes,
+  halo: Outline,
+  brick: HaloBrick,
+  rect: CssRect,
+  ratio: number,
+): void {
+  const { shape = SHAPE_RECTANGLE, angle = 0, look = 0 } = brick;
+
+  if (shape === SHAPE_RECTANGLE && figureOf(look) !== FIGURE_NONE) {
+    for (const ends of figureHalo(brick, look, rect, ratio, angle)) {
+      shapes.segment(ends, halo.line, HALO);
+    }
+  } else if (shape === SHAPE_DIAMOND) {
     shapes.diamond(halo.box, halo.radius, halo.line, HALO, NONE, angle);
   } else if (shape === SHAPE_ELLIPSE) {
     shapes.ellipse(halo.box, halo.line, HALO, NONE, angle);

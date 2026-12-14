@@ -28,6 +28,7 @@ use serde_json::{Map, Value, json};
 
 use crate::baker::Baker;
 use crate::changes::{BatchError, save_changes};
+use crate::colours::{names_colours, register_colour, resolve_colours};
 use crate::db::{DbError, migrate, open};
 use crate::notebook::{
     Outcome, create_page, create_section, delete_page, delete_section, update_page, update_section,
@@ -38,6 +39,7 @@ use crate::store::{
     write_title,
 };
 use crate::thumbs::paint_sharp;
+use applied_contracts::brick::hex_of;
 
 /// The largest body a request may carry: a batch of strokes' points, base64, fits
 /// (docs/specs/pencil.md; 500 strokes of 1 024 points take about 3.4 MiB).
@@ -89,6 +91,12 @@ impl App {
         let mut writer = open(path)?;
         migrate(&mut writer)?;
         ensure_board(&mut writer)?;
+        // The cards of before made cards of their own (docs/specs/page-cards-tile.md)
+        {
+            let transaction = writer.transaction()?;
+            crate::changes::cards_from_frames(&transaction)?;
+            transaction.commit()?;
+        }
         let writer = Arc::new(Mutex::new(writer));
         let baker = Baker::start(open(path)?, writer.clone());
         let agents = Agents::new(
@@ -160,6 +168,7 @@ pub fn api_routes() -> Router<Arc<App>> {
         .route("/v1/board", get(describe))
         .route("/v1/board/title", put(title))
         .route("/v1/board/groups", post(groups))
+        .route("/v1/board/colours", post(colour))
         .route("/v1/sections", post(section_create))
         .route(
             "/v1/sections/{id}",
@@ -339,23 +348,29 @@ async fn change(
     body: Bytes,
 ) -> Answer {
     let version = integer(&version)?;
-    let changes =
-        parse_changes(&json_body(&body)?).map_err(|error| HttpError::new(400, error.0))?;
+    let mut body = json_body(&body)?;
+
+    // The colours named by their hex numbered first (docs/specs/free-values.md): the contracts
+    // check ids. A batch in the theme's colours does not take the writer for it
+    if names_colours(&body) {
+        let writer = app.writer.clone();
+        let resolved = tokio::task::spawn_blocking(move || -> Result<_, DbError> {
+            resolve_colours(&mut *lock(&writer)?, &mut body)?;
+            Ok(body)
+        })
+        .await
+        .map_err(|error| HttpError::from(DbError::from(error.to_string())))?;
+        body = resolved.map_err(batch_error)?;
+    }
+
+    let changes = parse_changes(&body).map_err(|error| HttpError::new(400, error.0))?;
     let writer = app.writer.clone();
     let saved = tokio::task::spawn_blocking(move || -> Result<_, DbError> {
         save_changes(&mut *lock(&writer)?, version, &changes)
     })
     .await
     .map_err(|error| HttpError::from(DbError::from(error.to_string())))?;
-    let saved = match saved {
-        Ok(saved) => saved,
-        Err(error) => {
-            return Err(match error.downcast::<BatchError>() {
-                Ok(error) => HttpError::new(error.status, error.message),
-                Err(error) => HttpError::from(error),
-            });
-        }
-    };
+    let saved = saved.map_err(batch_error)?;
     app.baker.changed();
     let ids: Map<String, Value> = saved
         .ids
@@ -366,6 +381,34 @@ async fn change(
     Ok(json_response(
         StatusCode::OK,
         serde_json::to_vec(&json!({ "seq": saved.seq, "ids": ids })).unwrap_or_default(),
+    ))
+}
+
+// A batch's refusal with its status, or the store's error
+fn batch_error(error: DbError) -> HttpError {
+    match error.downcast::<BatchError>() {
+        Ok(error) => HttpError::new(error.status, error.message),
+        Err(error) => HttpError::from(error),
+    }
+}
+
+// A colour numbered on the board before the page paints with it (docs/specs/free-values.md):
+// `{ "rgba": "#RRGGBB[AA]" }` answered with its id and the colour as stored
+async fn colour(State(app): State<Arc<App>>, body: Bytes) -> Answer {
+    let body = json_body(&body)?;
+    let Some(hex) = body.get("rgba").and_then(Value::as_str).map(str::to_owned) else {
+        return Err(HttpError::new(400, "rgba: not a colour"));
+    };
+    let writer = app.writer.clone();
+    let registered =
+        tokio::task::spawn_blocking(move || register_colour(&mut *lock(&writer)?, &hex))
+            .await
+            .map_err(|error| HttpError::from(DbError::from(error.to_string())))?;
+    let (id, rgba) = registered.map_err(batch_error)?;
+
+    Ok(json_response(
+        StatusCode::OK,
+        serde_json::to_vec(&json!({ "id": id, "rgba": hex_of(rgba) })).unwrap_or_default(),
     ))
 }
 

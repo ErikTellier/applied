@@ -1,11 +1,12 @@
-// Insides (docs/specs/insides.md): a frame carries an inside, a far region of the same plane past
-// 2^30, and its scale; only a frame may. A brick of the region is a brick like any other: kept,
-// sent live and baked in its chunk to its exact 1/32 step, though a float32 no longer holds it
-// there; the board's bounds and its preview pass over it, and deleting the frame leaves it.
+// Insides (docs/specs/insides.md): a page card carries an inside, a far region of the same plane
+// past 2^30, and its scale; only a card may (docs/specs/page-cards-tile.md). A brick of the region
+// is a brick like any other: kept, sent live and baked in its chunk to its exact 1/32 step, though
+// a float32 no longer holds it there; the board's bounds and its preview pass over it, and
+// deleting the card leaves it.
 
 mod common;
 
-use applied_contracts::brick::{SHAPE_FRAME, inside_origin};
+use applied_contracts::brick::{SHAPE_CARD, inside_origin};
 use applied_contracts::chunk::{chunk_of, decode_chunk};
 use axum::http::StatusCode;
 use common::{Alone, TempBoard, describe, gunzip, plain, post_changes, serve, stored_chunk};
@@ -31,11 +32,11 @@ fn keeps_a_frames_inside_and_a_brick_of_its_region_to_the_step_out_of_bounds_and
         let version = version_of(&board).to_string();
         let frame = json!({
             "x": 100, "y": 200, "width": 800, "height": 600, "fill": 0, "border": 1,
-            "dashed": false, "text": "Service", "textSize": 1, "shape": SHAPE_FRAME,
+            "dashed": false, "text": "Service", "textSize": 1, "shape": SHAPE_CARD,
             "inside": 1, "insideScale": 0.25,
         });
 
-        // Refused: an inside on a brick that is not a frame, at creation or by an update
+        // Refused: an inside on a brick that is not a card, at creation or by an update
         let mut boxed = plain(100, 200);
         boxed["inside"] = json!(2);
         let refused = post_changes(

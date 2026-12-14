@@ -7,6 +7,7 @@ pub mod arrows;
 pub mod bake;
 pub mod baker;
 pub mod changes;
+pub mod colours;
 pub mod db;
 pub mod diagrams;
 pub mod gallery;

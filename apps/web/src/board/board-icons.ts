@@ -25,7 +25,7 @@ import {
 } from 'pixi.js';
 import type { ChunkIcons } from './chunk-load.js';
 import { depthRank, DEPTH_GLSL } from './depth.js';
-import { ANGLE_FLOAT, COLOR_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
+import { angleAt, COLOR_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
 import {
   ATLAS_SIDE,
   CELL_ICON_SHARE,
@@ -48,7 +48,7 @@ import {
   type IconSetId,
 } from './icon-set.js';
 import { isIcon, type BakedChunk, type LiveLayer } from './live-layer.js';
-import { PALETTES_GLSL } from './palette-glsl.js';
+import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
 import type { Rect } from './rect.js';
 
 /**
@@ -99,7 +99,7 @@ void main() {
   gl_Position = vec4((uProjectionMatrix * model * vec3(corner, 1.0)).xy, brickDepth(aRank), 1.0);
   vUv = mix(aCell.xy, aCell.zw, aPosition);
   // Its brick's colour
-  vInk = COLORS[int(aStyle.r * 255.0 + 0.5) & 7];
+  vInk = paintAt(COLOR_ROW, int(aStyle.r * 255.0 + 0.5)).rgb;
   vSdf = aStyle.g;
   vTint = aStyle.b;
 }
@@ -174,7 +174,10 @@ export class BoardIcons {
   private bottom = 0;
   private pixels = 1;
   // A chunk's instances as floats and bytes, made once a chunk
-  private readonly views = new WeakMap<ArrayBuffer, { floats: Float32Array; bytes: Uint8Array }>();
+  private readonly views = new WeakMap<
+    ArrayBuffer,
+    { floats: Float32Array; bytes: Uint8Array; shorts: Uint16Array }
+  >();
 
   constructor(
     private readonly requestFrame: () => void,
@@ -295,11 +298,15 @@ export class BoardIcons {
     let views = this.views.get(chunk.instances);
 
     if (!views) {
-      views = { floats: new Float32Array(chunk.instances), bytes: new Uint8Array(chunk.instances) };
+      views = {
+        floats: new Float32Array(chunk.instances),
+        bytes: new Uint8Array(chunk.instances),
+        shorts: new Uint16Array(chunk.instances),
+      };
       this.views.set(chunk.instances, views);
     }
 
-    const { floats, bytes } = views;
+    const { floats, bytes, shorts } = views;
     const chunkX = chunk.cx * CHUNK_SIZE - origin.x;
     const chunkY = chunk.cy * CHUNK_SIZE - origin.y;
 
@@ -318,7 +325,7 @@ export class BoardIcons {
         chunkY + (floats[at + 1] ?? 0),
         width,
         floats[at + 3] ?? 0,
-        floats[at + ANGLE_FLOAT] ?? 0,
+        angleAt(shorts, at / (INSTANCE_BYTES / 4)),
         depthRank(chunk.order[i] ?? 0, false),
         bytes[at * 4 + COLOR_OFFSET] ?? 0,
       );
@@ -519,7 +526,11 @@ export class BoardIcons {
     });
     const shader = new Shader({
       glProgram: GlProgram.from({ vertex: VERTEX, fragment: FRAGMENT }),
-      resources: { uAtlas: texture.source, uSampler: texture.source.style },
+      resources: {
+        uAtlas: texture.source,
+        uSampler: texture.source.style,
+        uPalette: boardPaints.source,
+      },
     });
     // Tested and written, as a brick is: an icon covers what lies under its strokes
     const state = State.for2d();

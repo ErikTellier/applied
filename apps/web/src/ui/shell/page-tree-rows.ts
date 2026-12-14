@@ -1,11 +1,14 @@
 // The page tree's rows (docs/specs/whiteboard-shell.md, §2), apart from React so they are tested
-// alone: the notebook's sections become the tree's folders, its first level, each followed by its
-// pages and subpages unless the folder is folded; a page's folded subpages are left out and
-// counted. Where a new page goes is here too: in the current page's folder, right after the
+// alone: the notebook's sections become the tree's folders, each followed by the folders inside
+// it, then its pages and subpages, unless the folder is folded (docs/specs/page-tree-nesting.md:
+// folders in folders and pages under pages without limit); a page's folded subpages are left out
+// and counted. Where a new page goes is here too: in the current page's folder, right after the
 // current page (and its subpages), at its level.
 import { BRICK_COLORS } from '@applied/contracts/brick';
 import type { Notebook, NotebookPage, NotebookSection } from '../../api/notebook.js';
 import {
+  parentOf,
+  sectionAncestors,
   sectionPages,
   subtreeOf,
   visiblePages,
@@ -13,11 +16,14 @@ import {
   type PageTarget,
 } from '../../board/notebook.js';
 
-/** How far a level of the tree is indented, in pixels (the design canvas's 14). */
-export const TREE_INDENT_PX = 14;
+/** How far a level of pages is indented, in pixels (docs/specs/page-tree-sections.md: 18). */
+export const TREE_INDENT_PX = 18;
 
-/** A row's left padding at the first level (a folder), in pixels. */
-export const TREE_PAD_PX = 4;
+/** The left padding of a section's title and of its first level of pages, in pixels. */
+export const TREE_PAD_PX = 8;
+
+// Half a page's icon (16 px) less half a guide line (2 px): the line runs under the icon's middle
+const BRANCH_LINE_OFFSET_PX = 7;
 
 /** The colour names of the palette, in its order, for the folders' swatches. */
 export const FOLDER_COLOUR_NAMES = [
@@ -45,18 +51,26 @@ export function folderColour(colour: number): string {
 /**
  * TreeRow
  *
- * Usage:  a row of the tree: a folder (a section), folded or not, with how many pages it holds;
- * or a page, with its folder, its depth under the folder (0 to MAX_PAGE_DEPTH), its place among
- * its folder's pages, whether its chevron is open, folded or absent, and how many pages its fold
- * hides.
+ * Usage:  a row of the tree, at its level (treeLevel): a folder (a section), folded or not, with
+ * how many pages it holds with its folders' and whether it holds nothing at all; or a page, with
+ * its folder, its depth under the folder (0, at its top), its place among its folder's pages,
+ * whether its chevron is open, folded or absent, and how many pages its fold hides.
  */
 export type TreeRow =
-  | { kind: 'folder'; section: NotebookSection; folded: boolean; pages: number }
+  | {
+      kind: 'folder';
+      section: NotebookSection;
+      level: number;
+      folded: boolean;
+      pages: number;
+      empty: boolean;
+    }
   | {
       kind: 'page';
       page: NotebookPage;
       section: number;
       depth: number;
+      level: number;
       index: number;
       fold: 'none' | 'open' | 'folded';
       hides: number;
@@ -66,18 +80,62 @@ export type TreeRow =
  * treeRows
  *
  * Args:    notebook; folded: the ids of the folders folded
- * Returns: the tree's rows in their order: each folder, then (unless folded) its visible pages
+ * Returns: the tree's rows in their order: each folder, then (unless folded) the folders inside
+ *          it, then its visible pages
  */
 export function treeRows(notebook: Notebook, folded: ReadonlySet<number>): TreeRow[] {
   const rows: TreeRow[] = [];
+  const known = new Set(notebook.sections.map((section) => section.id));
+  const children = new Map<number, NotebookSection[]>();
+  const own = new Map<number, number>();
 
   for (const section of notebook.sections) {
+    // A folder whose parent is gone, or itself, shows at the first level
+    const parent = parentOf(section);
+    const holder = parent !== section.id && known.has(parent) ? parent : 0;
+    children.set(holder, [...(children.get(holder) ?? []), section]);
+  }
+
+  for (const page of notebook.pages) {
+    own.set(page.section, (own.get(page.section) ?? 0) + 1);
+  }
+
+  // The pages a folder holds with its folders'; a folder met again (a loop) counts none
+  const counted = new Set<number>();
+  const total = (id: number): number => {
+    if (counted.has(id)) {
+      return 0;
+    }
+
+    counted.add(id);
+    return (children.get(id) ?? []).reduce((sum, child) => sum + total(child.id), own.get(id) ?? 0);
+  };
+  const met = new Set<number>();
+  const walk = (section: NotebookSection, level: number): void => {
+    if (met.has(section.id)) {
+      return;
+    }
+
+    met.add(section.id);
+    counted.clear();
+    const inner = children.get(section.id) ?? [];
     const listed = sectionPages(notebook, section.id);
     const isFolded = folded.has(section.id);
-    rows.push({ kind: 'folder', section, folded: isFolded, pages: listed.length });
+    rows.push({
+      kind: 'folder',
+      section,
+      level,
+      folded: isFolded,
+      pages: total(section.id),
+      empty: inner.length === 0 && listed.length === 0,
+    });
 
     if (isFolded) {
-      continue;
+      return;
+    }
+
+    for (const child of inner) {
+      walk(child, level + 1);
     }
 
     const places = new Map(listed.map((entry, index) => [entry.page.id, index]));
@@ -91,11 +149,16 @@ export function treeRows(notebook: Notebook, folded: ReadonlySet<number>): TreeR
         page: entry.page,
         section: section.id,
         depth: entry.depth,
+        level: level + 1 + entry.depth,
         index,
         fold,
         hides: fold === 'folded' ? below : 0,
       });
     }
+  };
+
+  for (const section of children.get(0) ?? []) {
+    walk(section, 0);
   }
 
   return rows;
@@ -117,10 +180,48 @@ function hiddenBelow(listed: readonly ListedPage[], index: number): number {
  * treeLevel
  *
  * Args:    row: a row of the tree
- * Returns: its level: 0 for a folder, 1 to 3 for a page
+ * Returns: its level: 0 for a folder of the first level, one more for each folder or page it
+ *          lies in or under
  */
 export function treeLevel(row: TreeRow): number {
-  return row.kind === 'folder' ? 0 : row.depth + 1;
+  return row.level;
+}
+
+/**
+ * levelIndent
+ *
+ * Args:    level: a row's level, as treeLevel gives it (0 for a section's title, 1 and more below)
+ * Returns: its left padding, in pixels
+ * Purpose: a folder is a section's title, so its pages start at its own padding, not one level in:
+ *          a page under the folder at the padding, each subpage level TREE_INDENT_PX further
+ */
+export function levelIndent(level: number): number {
+  return TREE_PAD_PX + TREE_INDENT_PX * Math.max(0, level - 1);
+}
+
+/**
+ * guideLines
+ *
+ * Args:    rows: the tree's rows, in order (treeRows)
+ * Returns: for each row, where its guide lines run on it, in pixels from the row's left edge:
+ *          one under the icon of each page above it, the outermost first; none for a folder, nor
+ *          for a page right under its folder, which has no parent page
+ * Purpose: an open page's subpages hang from a light grey line under its icon, at every depth
+ *          (docs/specs/page-tree-sections.md, revision 2); the row's own guide, the last, is the
+ *          one drawn blue beside the open page
+ */
+export function guideLines(rows: readonly TreeRow[]): number[][] {
+  return rows.map((row) => {
+    if (row.kind === 'folder') {
+      return [];
+    }
+
+    // Its parent pages are one level up each, from its folder's first level down to its own
+    return Array.from(
+      { length: row.depth },
+      (_, k) => levelIndent(row.level - row.depth + k) + BRANCH_LINE_OFFSET_PX,
+    );
+  });
 }
 
 /**
@@ -170,12 +271,13 @@ export function newPageTarget(
  *
  * Usage:  the top bar's path to a page.
  * Fields:
- *   - folder: the name of the page's folder ('' when it has none)
+ *   - folders: the names of the folders it lies in, its section first, its own folder last (none
+ *     when it has none)
  *   - ancestors: the pages above it, the top one first
  *   - title: the page's own title ('' when there is no such page)
  */
 export interface PagePath {
-  folder: string;
+  folders: string[];
   ancestors: { id: number; title: string }[];
   title: string;
 }
@@ -184,14 +286,17 @@ export interface PagePath {
  * pagePath
  *
  * Args:    notebook; id: the page shown
- * Returns: its path: its folder, every page above it (through `parent`), then its title
+ * Returns: its path: its folders, every page above it (through `parent`), then its title
  * Purpose: the top bar names where a subpage sits, not only its folder. The walk stops at a page
  *          already met, so a broken parent chain cannot loop.
  */
 export function pagePath(notebook: Notebook, id: number): PagePath {
   const byId = new Map(notebook.pages.map((page) => [page.id, page]));
   const page = byId.get(id);
-  const folder = notebook.sections.find((section) => section.id === page?.section)?.name ?? '';
+  const folder = notebook.sections.find((section) => section.id === page?.section);
+  const folders = folder
+    ? [...sectionAncestors(notebook, folder.id).map((section) => section.name), folder.name]
+    : [];
   const ancestors: { id: number; title: string }[] = [];
   const met = new Set([id]);
   let parent = page?.parent ?? 0;
@@ -208,5 +313,5 @@ export function pagePath(notebook: Notebook, id: number): PagePath {
     parent = above.parent;
   }
 
-  return { folder, ancestors, title: page?.title ?? '' };
+  return { folders, ancestors, title: page?.title ?? '' };
 }

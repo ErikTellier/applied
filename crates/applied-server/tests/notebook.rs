@@ -2,7 +2,8 @@
 // the board; sections and pages are added, renamed, recoloured, arranged and deleted through the
 // routes, each change in the description at once; a deleted section or page comes back whole (its
 // id, its region) for undo; a page's region is a far region of the plane, its bricks' bounds in
-// the description; a seed makes a new project.
+// the description; a seed makes a new project. Folders nest in folders and pages under pages
+// without limit (docs/specs/page-tree-nesting.md).
 
 mod common;
 
@@ -38,7 +39,7 @@ fn a_new_project_holds_one_section_and_one_page_on_the_board() {
         let notebook = notebook(&app).await;
         assert_eq!(
             notebook["sections"],
-            json!([{ "id": 1, "name": "Notes", "colour": 2, "ord": 0 }])
+            json!([{ "id": 1, "name": "Notes", "colour": 2, "ord": 0, "parent": 0 }])
         );
         let page = &notebook["pages"][0];
         assert_eq!(page["title"], json!("Untitled page"));
@@ -99,7 +100,7 @@ fn adds_renames_arranges_and_deletes_sections_and_pages() {
         .await
         .json();
 
-        // Each page its own region, past the board, and none deeper than three levels
+        // Each page its own region, past the board; a page goes under one three levels deep
         assert!(geometry["region"].as_i64().unwrap_or(0) > 0);
         assert_ne!(geometry["region"], welds["region"]);
         let deeper = send_json(
@@ -109,7 +110,14 @@ fn adds_renames_arranges_and_deletes_sections_and_pages() {
             &json!({ "section": frame, "parent": tacks["id"] }),
         )
         .await;
-        assert_eq!(deeper.status, StatusCode::BAD_REQUEST);
+        assert_eq!(deeper.status, StatusCode::OK);
+        send_json(
+            &app,
+            "DELETE",
+            &format!("/v1/pages/{}", deeper.json()["id"]),
+            &json!({}),
+        )
+        .await;
 
         // A subpage goes after its parent's last subpage
         let under = send_json(
@@ -377,10 +385,10 @@ fn a_page_s_bounds_are_its_region_s_bricks_and_a_seed_makes_a_new_project() {
     });
 }
 
-// A frame showing a page's region, as a batch creates it
+// A card showing a page's region, as a batch creates it
 fn card(region: i64, title: &str) -> Value {
     let mut brick = common::plain(0, 0);
-    brick["shape"] = json!(5);
+    brick["shape"] = json!(applied_contracts::brick::SHAPE_CARD);
     brick["text"] = json!(title);
     brick["inside"] = json!(region);
     brick
@@ -464,5 +472,131 @@ fn a_page_s_cards_follow_its_title_and_its_deletion() {
         assert_eq!(restored.status, StatusCode::OK);
         assert_eq!(stored(&board, a), ("Drive".to_owned(), region));
         assert_eq!(stored(&board, b), ("Drive".to_owned(), region));
+    });
+}
+
+#[test]
+fn folders_nest_in_folders_and_pages_go_as_deep_as_wanted() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let section = |name: &str, parent: i64| json!({ "name": name, "parent": parent });
+        let cloud = send_json(&app, "POST", "/v1/sections", &section("Cloud", 1))
+            .await
+            .json();
+        let cloud_id = cloud["id"].as_i64().expect("an id");
+        assert_eq!(cloud["parent"], json!(1));
+        let aws = send_json(&app, "POST", "/v1/sections", &section("AWS", cloud_id))
+            .await
+            .json();
+        let aws_id = aws["id"].as_i64().expect("an id");
+        let later = send_json(&app, "POST", "/v1/sections", &section("Later", 0))
+            .await
+            .json();
+
+        // A folder goes right after its parent's last folder: Notes, Cloud, AWS, then Later
+        let order: Vec<i64> = notebook(&app).await["sections"]
+            .as_array()
+            .expect("sections")
+            .iter()
+            .filter_map(|one| one["id"].as_i64())
+            .collect();
+        assert_eq!(
+            order,
+            vec![1, cloud_id, aws_id, later["id"].as_i64().unwrap_or(0)]
+        );
+        let nowhere = send_json(&app, "POST", "/v1/sections", &section("Lost", 999)).await;
+        assert_eq!(nowhere.status, StatusCode::NOT_FOUND);
+
+        // Five pages, each under the one before, in AWS
+        let mut parent = 0;
+
+        for level in 0..5 {
+            let page = send_json(
+                &app,
+                "POST",
+                "/v1/pages",
+                &json!({ "section": aws_id, "parent": parent, "title": format!("Level {level}") }),
+            )
+            .await;
+            assert_eq!(page.status, StatusCode::OK);
+            parent = page.json()["id"].as_i64().expect("an id");
+        }
+
+        // A folder may not go into one of its own folders, nor before the folder holding it
+        let pages: Vec<Value> = notebook(&app).await["pages"]
+            .as_array()
+            .expect("pages")
+            .iter()
+            .map(|page| json!({ "id": page["id"], "section": page["section"], "parent": page["parent"] }))
+            .collect();
+        let looped = send_json(
+            &app,
+            "PUT",
+            "/v1/notebook/order",
+            &json!({
+                "sections": [1, { "id": aws_id, "parent": 1 }, { "id": cloud_id, "parent": aws_id }, later["id"]],
+                "pages": pages,
+            }),
+        )
+        .await;
+        assert_eq!(looped.status, StatusCode::OK);
+        let into_itself = send_json(
+            &app,
+            "PUT",
+            "/v1/notebook/order",
+            &json!({
+                "sections": [1, { "id": cloud_id, "parent": aws_id }, { "id": aws_id, "parent": cloud_id }, later["id"]],
+                "pages": pages,
+            }),
+        )
+        .await;
+        assert_eq!(into_itself.status, StatusCode::BAD_REQUEST);
+
+        // AWS (now holding Cloud) deleted takes Cloud and the five pages; given back whole
+        let gone = send_json(
+            &app,
+            "DELETE",
+            &format!("/v1/sections/{aws_id}"),
+            &json!({}),
+        )
+        .await
+        .json();
+        assert_eq!(gone["pages"].as_array().map(Vec::len), Some(5));
+        assert_eq!(gone["sections"][0]["id"], json!(cloud_id));
+        assert_eq!(
+            notebook(&app).await["sections"].as_array().map(Vec::len),
+            Some(2)
+        );
+        let restored = send_json(&app, "POST", "/v1/sections", &gone).await;
+        assert_eq!(restored.status, StatusCode::OK);
+        let now = notebook(&app).await;
+        let cloud_now = now["sections"]
+            .as_array()
+            .expect("sections")
+            .iter()
+            .find(|one| one["id"] == json!(cloud_id))
+            .cloned()
+            .unwrap_or(Value::Null);
+        assert_eq!(cloud_now["parent"], json!(aws_id));
+        assert_eq!(now["pages"].as_array().map(Vec::len), Some(6));
+        let deepest = now["pages"]
+            .as_array()
+            .expect("pages")
+            .iter()
+            .find(|page| page["title"] == json!("Level 4"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        assert_ne!(deepest["parent"], json!(0));
+
+        // A folder of the first level, not the last one, may go; the last one stays
+        let sub = send_json(
+            &app,
+            "DELETE",
+            &format!("/v1/sections/{cloud_id}"),
+            &json!({}),
+        )
+        .await;
+        assert_eq!(sub.status, StatusCode::OK);
     });
 }

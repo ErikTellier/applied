@@ -29,7 +29,7 @@ import {
   UniformGroup,
 } from 'pixi.js';
 import { DEPTH_GLSL } from './depth.js';
-import { PALETTES_GLSL } from './palette-glsl.js';
+import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
 import { COLOR_STEP, GLYPH_FLOATS, GLYPH_RANK } from './text-glyphs.js';
 import { TITLE_MAX_GROWTH, TITLE_MIN_PX } from './text-layout.js';
 
@@ -54,7 +54,7 @@ uniform mat3 uProjectionMatrix;
 uniform mat3 uWorldTransformMatrix;
 uniform mat3 uTransformMatrix;
 // Where a glyph's colour comes from: 0 the texts' shades, 1 the lines' colours, 2 uColor
-uniform float uPalette;
+uniform float uInkRow;
 uniform vec3 uColor;
 // The view's zoom, CSS pixels a board unit: a frame's title grows as it shrinks
 uniform float uZoom;
@@ -66,25 +66,28 @@ ${DEPTH_GLSL}
 ${PALETTES_GLSL}
 
 out vec2 vUv;
-flat out vec3 vInk;
+flat out vec4 vInk;
 
 void main() {
   // The colour's index, whole steps above u0 (which lies within the atlas, from 0 to 1)
   float color = floor(aUv.x / ${COLOR_STEP.toFixed(1)});
   vec4 uv = vec4(aUv.x - color * ${COLOR_STEP.toFixed(1)}, aUv.yzw);
-  // A text's tone among sixteen (a block's white or grey past the eight colours); a line's colour
-  // among the eight
+  // A text's colour or a line's, the theme's or the board's own (docs/specs/free-values.md)
   int index = int(color + 0.5);
-  vInk = uPalette < 0.5 ? TEXT_COLORS[index & 15] : (uPalette < 1.5 ? COLORS[index & 7] : uColor);
+  vInk = uInkRow < 0.5
+    ? paintAt(TEXT_ROW, index)
+    : (uInkRow < 1.5 ? paintAt(COLOR_ROW, index) : vec4(uColor, 1.0));
   mat3 model = uWorldTransformMatrix * uTransformMatrix;
   vec2 corner = aGlyph.xy + aPosition * aGlyph.zw;
 
   if (aTurn.z < -0.5) {
-    // A frame's title: its size and its frame's width packed as -(1 + size + 8 × width)
+    // A frame's title: its size code and its frame's width packed as -(1 + code + 256 × width);
+    // a code past the presets is a size of its own, in units (docs/specs/free-values.md)
     float packed = -aTurn.z - 1.0;
-    float size = mod(packed, 8.0);
-    float frameWidth = (packed - size) / 8.0;
-    float shown = TEXT_SIZES[int(size + 0.5) & 7] * uZoom;
+    float code = mod(packed, 256.0);
+    float frameWidth = (packed - code) / 256.0;
+    int index = int(code + 0.5);
+    float shown = (index < 8 ? TEXT_SIZES[index & 7] : code) * uZoom;
     float growth = clamp(${TITLE_MIN_PX.toFixed(1)} / max(shown, 1e-6), 1.0, ${TITLE_MAX_GROWTH.toFixed(1)});
 
     // A glyph that would end past its frame's width once grown is not drawn
@@ -114,7 +117,7 @@ const FRAGMENT = /* glsl */ `#version 300 es
 precision highp float;
 
 in vec2 vUv;
-flat in vec3 vInk;
+flat in vec4 vInk;
 
 uniform sampler2D uAtlas;
 
@@ -173,7 +176,8 @@ void main() {
   // weight when the browser takes it over (docs/specs/text-sharpness.md). A small text, sampled
   // over many texels a pixel, keeps its full coverage: it is thin enough already
   coverage = pow(coverage, mix(TEXT_GAMMA, 1.0, smoothstep(4.0, 8.0, texels)));
-  finalColor = vec4(vInk * coverage, coverage);
+  float inked = coverage * vInk.a;
+  finalColor = vec4(vInk.rgb * inked, inked);
 }
 `;
 
@@ -247,7 +251,7 @@ function colourGroup(palette: number, color: number): UniformGroup {
   ];
 
   return new UniformGroup({
-    uPalette: { value: palette, type: 'f32' },
+    uInkRow: { value: palette, type: 'f32' },
     uColor: { value: new Float32Array(colour), type: 'vec3<f32>' },
   });
 }
@@ -287,7 +291,13 @@ export function createGlyphMesh(
   });
   const shader = new Shader({
     glProgram: kit.program,
-    resources: { uAtlas: atlas, uSampler: atlas.style, text: kit.colour, zoom: kit.zoom },
+    resources: {
+      uAtlas: atlas,
+      uSampler: atlas.style,
+      uPalette: boardPaints.source,
+      text: kit.colour,
+      zoom: kit.zoom,
+    },
   });
   const state = State.for2d();
   state.depthTest = depthTest;

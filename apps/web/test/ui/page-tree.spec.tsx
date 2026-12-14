@@ -10,6 +10,10 @@ import type { Notebook, NotebookPage } from '../../src/api/notebook.js';
 import { movePage, withPage } from '../../src/board/notebook.js';
 import { PageTree, type PageTreeHandlers } from '../../src/ui/shell/page-tree.js';
 import {
+  TREE_INDENT_PX,
+  TREE_PAD_PX,
+  guideLines,
+  levelIndent,
   newPageFolder,
   newPageTarget,
   pagePath,
@@ -56,6 +60,21 @@ function notebook(folded: number[] = []): Notebook {
       page(5, 0, 'Retro'),
       page(6, 0, 'Meeting', { section: 2 }),
     ].map((entry) => ({ ...entry, folded: folded.includes(entry.id) })),
+  };
+}
+
+// The same, with Cloud (3) in Diagrams and AWS (4) in Cloud, Lambda (7) in AWS
+function nested(): Notebook {
+  const base = notebook();
+
+  return {
+    sections: [
+      { id: 1, name: 'Diagrams', colour: 2, ord: 0, parent: 0 },
+      { id: 3, name: 'Cloud', colour: 2, ord: 1, parent: 1 },
+      { id: 4, name: 'AWS', colour: 5, ord: 2, parent: 3 },
+      { id: 2, name: 'Notes', colour: 4, ord: 3, parent: 0 },
+    ],
+    pages: [...base.pages, page(7, 0, 'Lambda', { section: 4 })],
   };
 }
 
@@ -117,18 +136,103 @@ describe('the tree’s rows', () => {
   });
 });
 
+describe('the tree in sections (docs/specs/page-tree-sections.md)', () => {
+  it('starts a folder’s pages at its own padding, each subpage level further in', () => {
+    expect(levelIndent(0)).toBe(TREE_PAD_PX);
+    expect(levelIndent(1)).toBe(TREE_PAD_PX);
+    expect(levelIndent(3)).toBe(TREE_PAD_PX + 2 * TREE_INDENT_PX);
+  });
+
+  it('draws a guide under each parent page’s icon, at every depth, and none under a folder', () => {
+    const rows = treeRows(notebook(), new Set());
+    const guides = guideLines(rows);
+
+    expect(rows.map((row, at) => [label(row).trim(), guides[at]])).toEqual([
+      ['Diagrams/', []],
+      ['Gallery:open', []],
+      ['Service:open', [levelIndent(1) + 7]],
+      ['Orders', [levelIndent(1) + 7, levelIndent(2) + 7]],
+      ['Payments', [levelIndent(1) + 7, levelIndent(2) + 7]],
+      ['Retro', []],
+      ['Notes/', []],
+      ['Meeting', []],
+    ]);
+  });
+});
+
+describe('folders in folders (docs/specs/page-tree-nesting.md)', () => {
+  it('lists a folder’s folders before its pages, each a level further in, at any depth', () => {
+    const rows = treeRows(nested(), new Set());
+
+    expect(rows.map((row) => [label(row).trim(), row.level])).toEqual([
+      ['Diagrams/', 0],
+      ['Cloud/', 1],
+      ['AWS/', 2],
+      ['Lambda', 3],
+      ['Gallery:open', 1],
+      ['Service:open', 2],
+      ['Orders', 3],
+      ['Payments', 3],
+      ['Retro', 1],
+      ['Notes/', 0],
+      ['Meeting', 1],
+    ]);
+    const diagrams = rows[0];
+    expect(diagrams?.kind === 'folder' && diagrams.pages).toBe(6);
+  });
+
+  it('hides a folded folder’s folders and pages, however deep', () => {
+    const rows = treeRows(nested(), new Set([3]));
+
+    expect(rows.map((row) => label(row).trim()).slice(0, 3)).toEqual([
+      'Diagrams/',
+      'Cloud/',
+      'Gallery:open',
+    ]);
+  });
+
+  it('opens a folder’s menu with New folder, which makes one inside it', () => {
+    const on = handlers();
+    render(
+      <PageTree
+        notebook={nested()}
+        page={1}
+        on={on}
+        save="saved"
+        project="Shop"
+        onSearch={vi.fn()}
+      />,
+    );
+
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Cloud' }));
+    const menu = screen.getByRole('menu', { name: 'Folder Cloud' });
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'New folder' }));
+    expect(on.addSection).toHaveBeenCalledWith(3);
+
+    // Deleting it asks first, counting its folders and its pages
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Cloud' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete folder…' }));
+    expect(screen.getByText(/its 1 folder and its 1 page\?/)).toBeTruthy();
+  });
+});
+
 describe('the path to a page', () => {
   it('names its folder, every page above it, the top one first, then the page', () => {
     expect(pagePath(notebook(), 3)).toEqual({
-      folder: 'Diagrams',
+      folders: ['Diagrams'],
       ancestors: [
         { id: 1, title: 'Gallery' },
         { id: 2, title: 'Service' },
       ],
       title: 'Orders',
     });
-    expect(pagePath(notebook(), 6)).toEqual({ folder: 'Notes', ancestors: [], title: 'Meeting' });
-    expect(pagePath(notebook(), 99)).toEqual({ folder: '', ancestors: [], title: '' });
+    expect(pagePath(notebook(), 6)).toEqual({
+      folders: ['Notes'],
+      ancestors: [],
+      title: 'Meeting',
+    });
+    expect(pagePath(notebook(), 99)).toEqual({ folders: [], ancestors: [], title: '' });
+    expect(pagePath(nested(), 7).folders).toEqual(['Diagrams', 'Cloud', 'AWS']);
   });
 
   it('stops at a page already met, so a broken parent chain cannot loop', () => {

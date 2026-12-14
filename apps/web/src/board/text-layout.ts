@@ -32,9 +32,14 @@ import {
   SHAPE_ELLIPSE,
   SHAPE_FRAME,
   SHAPE_NOTE,
+  SHAPE_RECTANGLE,
   SHAPE_TEXT,
+  MAX_TEXT_PX,
   TEXT_SIZES,
+  textSizeUp,
+  textUnits,
 } from '@applied/contracts/brick';
+import { FIGURE_NONE, figureOf, figureTextBox } from '@applied/contracts/look';
 import { FACE_BOLD, faceOf } from './text-faces.js';
 
 /** The space between a brick's edge and its text, in board units. */
@@ -148,7 +153,7 @@ export function rowStart(row: TextRow, centreX: number, layout: TextLayout): num
  * its gap, a unit over (docs/specs/frames.md).
  */
 export const TITLE_REACH =
-  Math.ceil(Math.max(...TEXT_SIZES) * LINE_HEIGHT_RATIO + FRAME_TITLE_GAP) + 1;
+  Math.ceil(Math.max(...TEXT_SIZES, MAX_TEXT_PX) * LINE_HEIGHT_RATIO + FRAME_TITLE_GAP) + 1;
 
 /** A frame's title is drawn at least this high on the screen, in CSS pixels (docs/specs/text-sharpness.md). */
 export const TITLE_MIN_PX = 11;
@@ -232,13 +237,43 @@ export function textBoxScale(shape: number): number {
 }
 
 /**
+ * TextShares
+ *
+ * Usage:  the room a brick's text lies in, as shares of its box: its width's and its height's, and
+ * how far its centre is below the box's, a share of the height.
+ */
+export interface TextShares {
+  across: number;
+  down: number;
+  lower: number;
+}
+
+/**
+ * textSharesOf
+ *
+ * Args:    shape: a brick's shape; look: its packed look
+ * Returns: its text's room: a figure's from its text box (docs/specs/more-shapes.md: a
+ *          triangle's on its base), another shape's from textBoxScale, the same centre
+ */
+export function textSharesOf(shape: number, look: number): TextShares {
+  if (shape === SHAPE_RECTANGLE && figureOf(look) !== FIGURE_NONE) {
+    const room = figureTextBox({ x: 0, y: 0, width: 1, height: 1 }, look);
+    return { across: room.width, down: room.height, lower: room.y + room.height / 2 - 0.5 };
+  }
+
+  const scale = textBoxScale(shape);
+  return { across: scale, down: scale, lower: 0 };
+}
+
+/**
  * textSizeOf
  *
- * Args:    textSize: an index in TEXT_SIZES
+ * Args:    textSize: a size code (textSizeCode): an index in TEXT_SIZES, or a size of its own
+ *          (docs/specs/free-values.md); every textSize below is such a code
  * Returns: the font size, in board units
  */
 export function textSizeOf(textSize: number): number {
-  return TEXT_SIZES[textSize] ?? TEXT_SIZES[1];
+  return textUnits(textSize);
 }
 
 /**
@@ -262,6 +297,7 @@ export function readable(textSize: number, scale: number): boolean {
  *   - shape:         the brick's shape (a rectangle when left out)
  *   - align:         its text's alignment (centred when left out)
  *   - rich:          whether its text is read as Markdown, line by line (docs/specs/rich-text.md)
+ *   - look:          its packed look: a figure's text lies in its own box (docs/specs/more-shapes.md)
  *
  * Returns: the lines that fit within the padding, one at least, each no wider than the room (a
  * word wider than the room cut too); a line break starts a line, an empty line kept as a gap;
@@ -276,29 +312,31 @@ export function layoutText(
   shape = 0,
   align = ALIGN_CENTER,
   rich = false,
+  look = 0,
 ): TextLayout {
   const fontSize = textSizeOf(textSize);
   const lineHeight = fontSize * LINE_HEIGHT_RATIO;
 
   if (shape === SHAPE_FRAME) {
-    return layoutTitle(text, fontSize, width, height, measure, rich);
+    return layoutTitle(text, textSize, width, height, measure, rich);
   }
 
-  const box = textBoxScale(shape);
+  const { across, down, lower } = textSharesOf(shape, look);
   const padding = paddingOf(shape);
-  const roomWidth = Math.max(width * box - 2 * padding, 0);
+  const roomWidth = Math.max(width * across - 2 * padding, 0);
+  const offsetY = lower * height;
 
   if (rich) {
-    const rows = layoutRows(text, textSize, roomWidth, height * box - 2 * padding, measure);
-    return richLayout(rows, fontSize, lineHeight, align, roomWidth);
+    const rows = layoutRows(text, textSize, roomWidth, height * down - 2 * padding, measure);
+    return { ...richLayout(rows, fontSize, lineHeight, align, roomWidth), offsetY };
   }
 
   const room = roomWidth / fontSize;
-  const most = Math.max(Math.floor((height * box - 2 * padding) / lineHeight + 0.001), 1);
+  const most = Math.max(Math.floor((height * down - 2 * padding) / lineHeight + 0.001), 1);
   const lines = wrap(text, room, measure, most + 1);
 
   if (lines.length <= most) {
-    return { lines, fontSize, lineHeight, align, room: roomWidth, offsetY: 0 };
+    return { lines, fontSize, lineHeight, align, room: roomWidth, offsetY };
   }
 
   const shown = lines.slice(0, most);
@@ -307,7 +345,7 @@ export function layoutText(
   const last = shown[most - 1] ?? '';
   shown[most - 1] = fit(last, room, measure, ELLIPSIS);
 
-  return { lines: shown, fontSize, lineHeight, align, room: roomWidth, offsetY: 0 };
+  return { lines: shown, fontSize, lineHeight, align, room: roomWidth, offsetY };
 }
 
 // A frame's title: one line (a line break read as a space), left-aligned in the frame's width,
@@ -315,22 +353,20 @@ export function layoutText(
 // line for a title of spaces alone
 function layoutTitle(
   text: string,
-  fontSize: number,
+  textSize: number,
   width: number,
   height: number,
   measure: Measure,
   rich: boolean,
 ): TextLayout {
+  const fontSize = textSizeOf(textSize);
   const lineHeight = fontSize * LINE_HEIGHT_RATIO;
   // A rich title is its first line's text, in its face (docs/specs/rich-text.md): one line
   const [first] = rich ? parseLines(text) : [];
   const face = first ? lineFace(first) : 0;
   const faced = (part: string): number => measure(part, face);
   // A title's line one size up, as in a box; a divider draws nothing
-  const size =
-    first?.kind === LINE_TITLE
-      ? textSizeOf(Math.min(TEXT_SIZES.indexOf(fontSize as never) + 1, TEXT_SIZES.length - 1))
-      : fontSize;
+  const size = first?.kind === LINE_TITLE ? textSizeOf(textSizeUp(textSize)) : fontSize;
   const line = (first ? first.text : text.split(LINE_BREAK).join(' ')).trim();
   const room = width / size;
   const lines = line === '' ? [] : [faced(line) <= room ? line : fit(line, room, faced, ELLIPSIS)];
@@ -370,7 +406,8 @@ function layoutTitle(
  * textHeight
  *
  * Args:    text, textSize: the brick's text and its size; width: the brick's width, in board
- *          units; measure: the font's widths; shape: the brick's (a rectangle when left out)
+ *          units; measure: the font's widths; shape: the brick's (a rectangle when left out);
+ *          rich: whether its text is Markdown; look: its packed look (a figure's text box)
  * Returns: the height that shows every line of the text, in board units: its lines times the line
  * height plus the padding (for an ellipse, so much for its text's box), within MIN_BRICK_SIDE and
  * MAX_BRICK_SIDE
@@ -382,28 +419,29 @@ export function textHeight(
   measure: Measure,
   shape = 0,
   rich = false,
+  look = 0,
 ): number {
   const fontSize = textSizeOf(textSize);
   const lineHeight = fontSize * LINE_HEIGHT_RATIO;
-  const box = textBoxScale(shape);
+  const { across, down } = textSharesOf(shape, look);
   const padding = paddingOf(shape);
   const least = shape === SHAPE_TEXT ? MIN_TEXT_SIDE : MIN_BRICK_SIDE;
 
   // A rich text's rows, unbounded: their heights together (docs/specs/rich-text.md)
   if (rich) {
-    const roomWidth = Math.max(width * box - 2 * padding, 0);
+    const roomWidth = Math.max(width * across - 2 * padding, 0);
     const rows = layoutRows(text, textSize, roomWidth, Infinity, measure);
     const block = Math.max(rowsHeight(rows), shape === SHAPE_TEXT ? lineHeight : 0);
-    const needed = (block + 2 * padding) / box;
+    const needed = (block + 2 * padding) / down;
     return Math.min(Math.max(Math.ceil(needed), least), MAX_BRICK_SIDE);
   }
 
-  const room = Math.max(width * box - 2 * padding, 0) / fontSize;
+  const room = Math.max(width * across - 2 * padding, 0) / fontSize;
   // No more lines than the largest brick holds, and one past
   const limit = Math.ceil(MAX_BRICK_SIDE / lineHeight) + 1;
   // A free text keeps one line's height when empty, and a box its smallest side
   const lines = Math.max(wrap(text, room, measure, limit).length, shape === SHAPE_TEXT ? 1 : 0);
-  const needed = (lines * lineHeight + 2 * padding) / box;
+  const needed = (lines * lineHeight + 2 * padding) / down;
 
   return Math.min(Math.max(Math.ceil(needed), least), MAX_BRICK_SIDE);
 }
@@ -459,6 +497,8 @@ export function fitFreeText(
  *   - width, height:  the brick's size, in board units
  *   - measure:        the font's widths
  *   - shape:          the brick's (a rectangle when left out)
+ *   - rich:           whether its text is Markdown
+ *   - look:           its packed look: a figure's text lies in its own box
  *
  * Returns: the size of a brick that follows its text, never smaller than it is: as wide as the
  * text's longest line (its longest word for a note, which keeps its width), at most FIT_MAX_WIDTH
@@ -473,9 +513,10 @@ export function fitBox(
   measure: Measure,
   shape = 0,
   rich = false,
+  look = 0,
 ): { width: number; height: number } {
   const fontSize = textSizeOf(textSize);
-  const box = textBoxScale(shape);
+  const { across } = textSharesOf(shape, look);
   const note = shape === SHAPE_NOTE;
   // A rich text's rows unwrapped, each in its face and size (docs/specs/rich-text.md)
   let longest = rich ? widestRow(text, textSize, measure) : 0;
@@ -494,13 +535,13 @@ export function fitBox(
     return fitFreeText(text, textSize, width, false, measure, rich);
   }
 
-  const wanted = longest > 0 ? Math.ceil((longest + 2 * TEXT_PADDING) / box + 0.01) : 0;
+  const wanted = longest > 0 ? Math.ceil((longest + 2 * TEXT_PADDING) / across + 0.01) : 0;
   const widest = Math.min(Math.max(FIT_MAX_WIDTH, width), MAX_BRICK_SIDE);
   const fitted = Math.max(width, Math.min(wanted, widest));
 
   return {
     width: fitted,
-    height: Math.max(height, textHeight(text, textSize, fitted, measure, shape, rich)),
+    height: Math.max(height, textHeight(text, textSize, fitted, measure, shape, rich, look)),
   };
 }
 
@@ -631,7 +672,7 @@ export function layoutRows(
     }
 
     const title = line.kind === LINE_TITLE;
-    const fontSize = title ? textSizeOf(Math.min(textSize + 1, TEXT_SIZES.length - 1)) : baseSize;
+    const fontSize = title ? textSizeOf(textSizeUp(textSize)) : baseSize;
     const height = fontSize * LINE_HEIGHT_RATIO;
     const face = lineFace(line);
     const faced = (part: string): number => measure(part, face);

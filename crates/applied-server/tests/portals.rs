@@ -1,7 +1,7 @@
-// Portals (docs/specs/portals.md): a frame with an inside is shown by a thumbnail of what its
-// inside holds, baked by the server. A seed bakes them; a change inside bakes its inside again and
-// its ancestors after it, the innermost first; an inside whose sources did not change keeps its
-// revision; a frame deleted takes its inside's thumbnail with it. The description lists the
+// Portals (docs/specs/portals.md): a page card has a thumbnail of what its inside holds, baked by
+// the server. A seed bakes them; a change inside bakes its inside again, and not the pages that
+// show its card, which is drawn as a tile there (docs/specs/page-cards-tile.md); an inside whose
+// sources did not change keeps its revision; a card deleted takes its inside's thumbnail with it. The description lists the
 // portals with their thumbnails, and the route serves a thumbnail, immutable, at its revision only,
 // and its sharp version painted on demand (docs/specs/portal-zoom.md).
 
@@ -11,7 +11,7 @@ use applied_contracts::arrow::{
     ARROW_TEXT_SIZE, ArrowEnd, ArrowFields, HEAD_ARROW, HEAD_NONE, LABEL_MIDDLE, ROUTE_STRAIGHT,
     SIDE_E, SIDE_W,
 };
-use applied_contracts::brick::{Brick, Bricks, SHAPE_FRAME, inside_origin};
+use applied_contracts::brick::{Brick, Bricks, SHAPE_CARD, inside_origin};
 use applied_server::png::decode_png;
 use applied_server::store::json_place;
 use applied_server::thumbs::{SHARP_SIDE, THUMB_SIDE};
@@ -33,7 +33,7 @@ fn nested_board() -> (Bricks, Vec<ArrowFields>) {
         width,
         height,
         fill: 0,
-        shape: SHAPE_FRAME,
+        shape: SHAPE_CARD,
         text: title.into(),
         text_size: 1,
         inside,
@@ -325,26 +325,22 @@ fn bakes_a_changed_inside_again_then_its_ancestors_and_keeps_the_others() {
             [api_rev, billing_rev, empty_rev]
         );
 
-        // Billing's box made red and larger: Billing's thumbnail first, then the API's, which
-        // shows it; the empty portal's kept
+        // Billing's box made red and larger: Billing's thumbnail alone, the API's kept, as it shows
+        // Billing's card as a tile and not its page's picture (docs/specs/page-cards-tile.md)
         alone.save(
             version,
             json!([{ "op": "update", "id": 4, "fields": { "fill": 6, "width": 800, "height": 600 } }]),
         );
         alone.bake();
-        assert_eq!(alone.bake_thumbs(), 2);
-        let (api_again, billing_again) = (rev_of(&connection, 1), rev_of(&connection, 2));
-        assert!(billing_again > api_rev);
-        assert!(api_again > billing_again);
+        assert_eq!(alone.bake_thumbs(), 1);
+        let billing_again = rev_of(&connection, 2);
+        assert!(billing_again > billing_rev);
+        assert_eq!(rev_of(&connection, 1), api_rev);
         assert_eq!(rev_of(&connection, 3), empty_rev);
         let billing_now = thumb_of(&connection, 2)
             .and_then(|t| t.1)
             .expect("a picture");
-        let api_now = thumb_of(&connection, 1)
-            .and_then(|t| t.1)
-            .expect("a picture");
         assert!(!same_pixels(&billing_now, &billing_png));
-        assert!(!same_pixels(&api_now, &api_png));
 
         // A change in the API's inside alone: its thumbnail again, Billing's kept
         alone.save(
@@ -353,8 +349,12 @@ fn bakes_a_changed_inside_again_then_its_ancestors_and_keeps_the_others() {
         );
         alone.bake();
         assert_eq!(alone.bake_thumbs(), 1);
-        assert!(rev_of(&connection, 1) > api_again);
+        assert!(rev_of(&connection, 1) > api_rev);
         assert_eq!(rev_of(&connection, 2), billing_again);
+        let api_now = thumb_of(&connection, 1)
+            .and_then(|t| t.1)
+            .expect("a picture");
+        assert!(!same_pixels(&api_now, &api_png));
 
         // The description says the new revisions, under a new ETag
         let after = describe(&app).await;

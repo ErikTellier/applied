@@ -8,6 +8,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { BORDER_THIN } from '@applied/contracts/brick';
 import type { Notebook, NotebookPage } from '../../src/api/notebook.js';
 import type { InspectorState } from '../../src/board/inspector-state.js';
+import { SHAPE_FORMS } from '../../src/board/inspector-edits.js';
 import {
   InspectorPanel,
   selectionHead,
@@ -23,8 +24,10 @@ const ONE: InspectorState = {
   name: 'Pay',
   fill: 2,
   border: BORDER_THIN,
+  borderWidth: 1.5,
   dashed: false,
   textSize: 1,
+  textPx: 14,
   align: 0,
   shape: 0,
   color: 0,
@@ -39,11 +42,16 @@ const ONE: InspectorState = {
   images: false,
   image: undefined,
   icons: false,
+  cards: false,
   portal: 0,
   layout: 0,
-  outline: 0,
+  radius: 8,
+  slant: 0,
+  points: 0,
   rectangles: true,
-  opacity: 0,
+  form: 0,
+  boxes: true,
+  opacity: 100,
 };
 
 const PAGE: NotebookPage = {
@@ -155,9 +163,11 @@ describe('InspectorPanel, a selection', () => {
     const calls = shown({ selection: ONE });
     const panel = within(aside());
 
-    // The palette open, every colour, found under "Fill" and "All fills" both
+    // The palette open, every colour, found under "Fill" and "All fills" both, then + for any
+    // colour (docs/specs/free-values.md)
     const fill = panel.getByRole('group', { name: 'Fill' });
-    expect(within(fill).getAllByRole('button')).toHaveLength(8);
+    expect(within(fill).getAllByRole('button')).toHaveLength(9);
+    expect(within(fill).getByRole('button', { name: 'Any fill' })).toBeTruthy();
     fireEvent.click(
       within(panel.getByRole('group', { name: 'All fills' })).getByRole('button', {
         name: 'Fill purple',
@@ -169,11 +179,10 @@ describe('InspectorPanel, a selection', () => {
     fireEvent.click(
       within(panel.getByRole('group', { name: 'Border' })).getByRole('button', { name: 'Thick' }),
     );
-    expect(calls.onEdit).toHaveBeenCalledWith('border', 2);
+    expect(calls.onEdit).toHaveBeenCalledWith('borderWidth', 3);
     within(panel.getByRole('group', { name: 'Opacity' })).getByRole('button', { name: '50' });
-    within(panel.getByRole('group', { name: 'Outline' })).getByRole('group', {
-      name: 'Corners',
-    });
+    within(panel.getByRole('group', { name: 'Shape' })).getByRole('button', { name: 'Terminal' });
+    panel.getByRole('group', { name: 'Corners' });
     fireEvent.click(
       within(panel.getByRole('group', { name: 'Headings' })).getByRole('button', { name: 'H1' }),
     );
@@ -203,6 +212,18 @@ describe('InspectorPanel, a selection', () => {
     expect(calls.onDelete).toHaveBeenCalled();
     fireEvent.click(panel.getByRole('button', { name: 'Order' }));
     expect(screen.getByRole('menu', { name: 'Order' })).toBeTruthy();
+  });
+
+  it('offers the fifteen forms, and no corners for a curved figure', () => {
+    shown({ selection: { ...ONE, form: SHAPE_FORMS.findIndex((form) => form.name === 'Cloud') } });
+    const panel = within(aside());
+
+    const shape = panel.getByRole('group', { name: 'Shape' });
+    expect(within(shape).getAllByRole('button')).toHaveLength(15);
+    for (const name of ['Arrow', 'Callout', 'Document', 'Cylinder', 'Cloud']) {
+      within(shape).getByRole('button', { name });
+    }
+    expect(panel.queryByRole('group', { name: 'Corners' })).toBeNull();
   });
 
   it('says Mixed where the bricks differ, the group named as on the line', () => {

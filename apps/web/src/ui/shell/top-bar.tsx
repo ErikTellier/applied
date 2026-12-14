@@ -1,11 +1,24 @@
 // The shell's top bar (docs/specs/whiteboard-shell.md, Key functionality 1): over the board and the
 // inspector, a thin quiet row that replaces the title bar and the ribbon's fixed bar. Its left
 // holds what moves between pages and through the history (hide the tree, Back, Forward, Undo,
-// Redo), its middle the path of the page shown (its folder, the pages above it, then its title,
+// Redo), its middle the path of the page shown (its folders, the pages above it, then its title,
 // the pages above clickable to open them), its right the
-// inspector's switch. Everything else lives next to what it acts on, or in Ctrl+K.
-import type { ReactElement, ReactNode } from 'react';
+// inspector's switch. Everything else lives next to what it acts on, or in Ctrl+K. A path too long
+// for the bar folds the names between its ends into "…", which lists them (docs/specs/top-bar-path.md,
+// page-tree-nesting.md).
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
+import { DEFAULT_PAGE_TITLE } from '@applied/contracts/title';
 import { BackIcon, ForwardIcon, ListsIcon, RedoIcon, UndoIcon } from '../icons.js';
+import { ListMenu } from '../list-menu.js';
+import { PageIcon } from '../page-icon.js';
+import { FolderIcon } from './tree-icons.js';
 import './top-bar.css';
 
 // The inspector's icon: a window with its right column marked
@@ -29,8 +42,8 @@ const InspectorIcon = (): ReactElement => (
  *
  * Usage:  what the top bar shows and runs.
  * Fields:
- *   - folder, ancestors, title: the path of the page shown (its section's name, the pages above it
- *     with the top one first, its title)
+ *   - folders, ancestors, title: the path of the page shown (the folders it lies in, its section
+ *     first, the pages above it with the top one first, its title)
  *   - onOpenPage: opens a page above the one shown, from its crumb
  *   - treeShown, inspectorShown: whether the tree and the inspector are shown (their buttons pressed)
  *   - canBack, canForward: whether Back and Forward lead somewhere
@@ -38,7 +51,7 @@ const InspectorIcon = (): ReactElement => (
  *   - children: extra items placed before the inspector's switch (none today)
  */
 export interface TopBarProps {
-  folder: string;
+  folders: readonly string[];
   ancestors: readonly { id: number; title: string }[];
   title: string;
   onOpenPage: (id: number) => void;
@@ -99,39 +112,178 @@ export function TopBar(props: TopBarProps): ReactElement {
       <span className="top-bar-divider" />
       {button('Undo (Ctrl+Z)', <UndoIcon />, props.onUndo)}
       {button('Redo (Ctrl+Y)', <RedoIcon />, props.onRedo)}
-      <nav className="top-bar-path" aria-label="Path">
-        {props.folder !== '' && (
-          <>
-            <span className="top-bar-folder">{props.folder}</span>
-            <span className="top-bar-slash">/</span>
-          </>
-        )}
-        {props.ancestors.map((ancestor) => (
-          <span key={ancestor.id} className="top-bar-crumb">
-            <button
-              type="button"
-              className="top-bar-ancestor"
-              title={ancestor.title}
-              // As for the buttons, the board keeps the keyboard
-              onMouseDown={(event) => {
-                event.preventDefault();
-              }}
-              onClick={() => {
-                props.onOpenPage(ancestor.id);
-              }}
-            >
-              {ancestor.title}
-            </button>
-            <span className="top-bar-slash">/</span>
-          </span>
-        ))}
-        <span className="top-bar-title">{props.title}</span>
-      </nav>
+      <PagePath
+        folders={props.folders}
+        ancestors={props.ancestors}
+        title={props.title}
+        onOpenPage={props.onOpenPage}
+      />
       <span className="top-bar-space" />
       {props.children}
       {button('Inspector (Ctrl+I)', <InspectorIcon />, props.onInspector, {
         pressed: props.inspectorShown,
       })}
     </header>
+  );
+}
+
+// A name of the path: a folder (a name, not a link) or a page above the one shown (a link)
+type Crumb =
+  { kind: 'folder'; key: string; name: string } | { kind: 'page'; id: number; title: string };
+
+/**
+ * PagePath
+ *
+ * Args:    folders, ancestors, title: the path of the page shown, as TopBarProps has them;
+ *          onOpenPage: opens a page above the one shown
+ * Returns: the path, its names after the section folded into "…" from the top down while it does
+ *          not fit in the bar (docs/specs/top-bar-path.md, page-tree-nesting.md item 7): the
+ *          section, the name right above the page and the page shown always stay
+ * Purpose: the browser's layout says whether the path fits; this only counts how many names to
+ *          fold, starting again at none when the path or the bar's width changes
+ */
+function PagePath({
+  folders,
+  ancestors,
+  title,
+  onOpenPage,
+}: {
+  folders: readonly string[];
+  ancestors: readonly { id: number; title: string }[];
+  title: string;
+  onOpenPage: (id: number) => void;
+}): ReactElement {
+  const nav = useRef<HTMLElement>(null);
+  const [width, setWidth] = useState(0);
+  const crumbs: Crumb[] = [
+    ...folders.map((name, at) => ({ kind: 'folder' as const, key: `folder-${String(at)}`, name })),
+    ...ancestors.map((ancestor) => ({ kind: 'page' as const, ...ancestor })),
+  ];
+  // The names folded, for one path at one width: another path or width starts again at none
+  const shape = `${String(width)}|${folders.join('/')}|${ancestors.map((ancestor) => ancestor.id).join(',')}|${title}`;
+  const [fold, setFold] = useState({ shape, count: 0 });
+  const folded = fold.shape === shape ? fold.count : 0;
+  const most = Math.max(0, crumbs.length - 2);
+  const [menu, setMenu] = useState<{ x: number; y: number }>();
+
+  // The bar's width, measured again when the window or the columns beside it change
+  useEffect(() => {
+    const bar = nav.current?.parentElement;
+
+    if (!bar) {
+      return;
+    }
+
+    const observer = new ResizeObserver((entries) => {
+      setWidth(Math.round(entries[0]?.contentRect.width ?? 0));
+    });
+    observer.observe(bar);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+
+  // One more name folded after each layout while the path overflows and names are left to fold
+  useLayoutEffect(() => {
+    const box = nav.current;
+
+    if (box && folded < most && box.scrollWidth > box.clientWidth) {
+      setFold({ shape, count: folded + 1 });
+    }
+  }, [folded, most, shape]);
+
+  // A crumb, as for the bar's buttons, keeps the keyboard on the board
+  const keepFocus = (event: { preventDefault: () => void }): void => {
+    event.preventDefault();
+  };
+  const first = crumbs.slice(0, 1);
+  const hidden = crumbs.slice(1, 1 + folded);
+  const shown = crumbs.slice(1 + folded);
+  const crumb = (each: Crumb): ReactElement =>
+    each.kind === 'folder' ? (
+      <span key={each.key} className="top-bar-crumb">
+        <span className="top-bar-folder" title={each.name}>
+          {each.name}
+        </span>
+        <span className="top-bar-slash">/</span>
+      </span>
+    ) : (
+      <span key={each.id} className="top-bar-crumb">
+        <button
+          type="button"
+          className="top-bar-ancestor"
+          title={each.title}
+          onMouseDown={keepFocus}
+          onClick={() => {
+            onOpenPage(each.id);
+          }}
+        >
+          {each.title}
+        </button>
+        <span className="top-bar-slash">/</span>
+      </span>
+    );
+
+  return (
+    <nav
+      ref={nav}
+      className={folded === most ? 'top-bar-path top-bar-path-tight' : 'top-bar-path'}
+      aria-label="Path"
+    >
+      {first.map(crumb)}
+      {hidden.length > 0 && (
+        <span className="top-bar-crumb top-bar-crumb-folded">
+          <button
+            type="button"
+            className="top-bar-more"
+            aria-label="Show the hidden pages"
+            aria-haspopup="menu"
+            aria-expanded={menu !== undefined}
+            onMouseDown={keepFocus}
+            onClick={(event) => {
+              const box = event.currentTarget.getBoundingClientRect();
+              setMenu({ x: box.left, y: box.bottom + 4 });
+            }}
+          >
+            …
+          </button>
+          <span className="top-bar-slash">/</span>
+        </span>
+      )}
+      {shown.map(crumb)}
+      <span className="top-bar-title" title={title}>
+        {title}
+      </span>
+      {menu && (
+        <ListMenu
+          x={menu.x}
+          y={menu.y}
+          label="Hidden pages"
+          entries={hidden.map((each) =>
+            each.kind === 'folder'
+              ? {
+                  kind: 'item' as const,
+                  label: each.name,
+                  icon: <FolderIcon color="currentColor" />,
+                  disabled: true,
+                  onPick: () => undefined,
+                }
+              : {
+                  kind: 'item' as const,
+                  label: each.title === '' ? DEFAULT_PAGE_TITLE : each.title,
+                  icon: <PageIcon size={14} />,
+                  onPick: () => {
+                    setMenu(undefined);
+                    onOpenPage(each.id);
+                  },
+                },
+          )}
+          onClose={() => {
+            setMenu(undefined);
+          }}
+        />
+      )}
+    </nav>
   );
 }

@@ -9,7 +9,12 @@
 // `strokesDirty` says a live stroke changed. The frames with an inside (docs/specs/insides.md) are
 // listed from the chunks and the live bricks, for the page to find each compact frame's region.
 import {
+  BORDER_HALVES,
+  borderHalves,
   NO_IMAGE,
+  textBand,
+  TEXT_SIZES,
+  SHAPE_CARD,
   SHAPE_FRAME,
   SHAPE_ICON,
   SHAPE_IMAGE,
@@ -41,15 +46,19 @@ import {
 } from './chunk-load.js';
 import type { InsideFrame } from './insides.js';
 import {
-  ANGLE_FLOAT,
+  ANGLE_OFFSET,
+  angleAt,
+  angleStep,
+  borderHalvesAt,
   chunkKey,
-  FILL_INDEX_MASK,
   FILL_OFFSET,
-  LOCKED_FILL_SHIFT,
+  BORDER_OFFSET,
+  LOCKED_FLAG,
   INSTANCE_BYTES,
   letteringAt,
   LOOK_OFFSET,
   lookAt,
+  lookHalves,
   shapeAt,
 } from './gpu-layout.js';
 import { KIND_HIDDEN, setStrokeKind, type ChunkStrokes } from './stroke-shape.js';
@@ -233,11 +242,14 @@ export class LiveLayer {
 
       const floats = new Float32Array(chunk.instances);
       const bytes = new Uint8Array(chunk.instances);
-      const look = lookAt(new Uint16Array(chunk.instances), index);
+      const shorts = new Uint16Array(chunk.instances);
+      const look = lookAt(shorts, index);
+      const halves = borderHalvesAt(bytes, index);
       const at = index * CHUNK_FLOATS;
       const hidden = this.byId.get(id)?.hidden;
       const { border, dashed, handSized, rich } = styleParts(bytes[at * 4 + FILL_OFFSET + 3] ?? 0);
-      const { textSize, align } = letteringAt(bytes, index);
+      // Its size code: the band its lettering holds, and its own size (docs/specs/free-values.md)
+      const { textSize: code, align } = letteringAt(bytes, index);
       const shape = shapeAt(bytes, index);
 
       return {
@@ -245,21 +257,21 @@ export class LiveLayer {
         y: chunk.cy * CHUNK_SIZE + (floats[at + 1] ?? 0),
         width: hidden?.chunk === chunk ? hidden.width : (floats[at + 2] ?? 0),
         height: hidden?.chunk === chunk ? hidden.height : (floats[at + 3] ?? 0),
-        fill: (bytes[at * 4 + FILL_OFFSET] ?? 0) & FILL_INDEX_MASK,
+        fill: bytes[at * 4 + FILL_OFFSET] ?? 0,
         color: bytes[at * 4 + FILL_OFFSET + 1] ?? 0,
         border,
         dashed: dashed === 1,
         // An icon's name is kept apart from the texts (chunk-load.ts)
         text: shape === SHAPE_ICON ? iconNameAt(chunk.icons, index) : textAt(chunk.texts, index),
-        textSize,
+        textSize: textBand(code),
         align,
         shape,
         handSized: handSized === 1,
         points: chunk.points ? toBase64(pointsAt(chunk.points, index)) : '',
         order: chunk.order[index] ?? 0,
         groups: chunk.groups ? groupsAt(chunk.groups, index) : [],
-        angle: floats[at + ANGLE_FLOAT] ?? 0,
-        locked: (bytes[at * 4 + FILL_OFFSET] ?? 0) >> LOCKED_FILL_SHIFT === 1,
+        angle: angleAt(shorts, index),
+        locked: ((bytes[at * 4 + BORDER_OFFSET] ?? 0) & LOCKED_FLAG) !== 0,
         image: imageOf(chunk.images, index),
         ...insideFieldsOf(chunk.insides, index),
         ...layoutFieldsOf(chunk.layouts, index),
@@ -267,6 +279,9 @@ export class LiveLayer {
         ...(look === 0 ? {} : { look }),
         // Absent for a plain text, as the server sends it (docs/specs/rich-text.md)
         ...(rich === 1 ? { rich: true } : {}),
+        // Absent for a preset's width, as the server sends it (docs/specs/free-values.md)
+        ...((BORDER_HALVES as readonly number[]).includes(halves) ? {} : { borderWidth: halves }),
+        ...(code >= TEXT_SIZES.length ? { textPx: code } : {}),
       };
     }
 
@@ -628,11 +643,11 @@ export class LiveLayer {
     this.frameTouched(brick);
   }
 
-  // A frame changed, shown, hidden or gone: the table of insides may change with it
-  // (docs/specs/insides.md); any other brick leaves it as it is, so an edit of 1 000 bricks a
-  // frame does not read them all again
+  // A frame or a page card changed, shown, hidden or gone: the table of cards may change with it
+  // (docs/specs/page-cards-tile.md); any other brick leaves it as it is, so an edit of 1 000
+  // bricks a frame does not read them all again
   private frameTouched(brick: LiveBrick): void {
-    if (!brick.fields || brick.fields.shape === SHAPE_FRAME) {
+    if (!brick.fields || brick.fields.shape === SHAPE_FRAME || brick.fields.shape === SHAPE_CARD) {
       this.frameEdits += 1;
     }
   }
@@ -665,7 +680,7 @@ export function writeLiveInstance(
   instances[at + 2] = fields.width;
   instances[at + 3] = fields.height;
   const bytes = new Uint8Array(instances.buffer, at * 4 + FILL_OFFSET, 4);
-  bytes[0] = fields.fill | (fields.locked ? 1 << LOCKED_FILL_SHIFT : 0);
+  bytes[0] = fields.fill;
   bytes[1] = fields.color;
   // A free text's or a frame's style holds a rectangle, its lettering says what it is, as in a
   // chunk; a stroke's says it is drawn apart
@@ -679,9 +694,16 @@ export function writeLiveInstance(
     fields.handSized ? 1 : 0,
     fields.rich === true ? 1 : 0,
   );
-  instances[at + ANGLE_FLOAT] = fields.angle;
-  // The look (docs/specs/shape-settings.md), the short after it kept at 0
-  new Uint16Array(instances.buffer, at * 4 + LOOK_OFFSET, 2).set([fields.look ?? 0, 0]);
+  // The angle, then the border's width in half units with the lock (docs/specs/lock.md) and the
+  // text's own size in units, 0 for its preset's (docs/specs/free-values.md)
+  new Uint16Array(instances.buffer, at * 4 + ANGLE_OFFSET, 2).set([
+    angleStep(fields.angle),
+    borderHalves(fields.border, fields.borderWidth) |
+      (fields.locked ? LOCKED_FLAG : 0) |
+      ((fields.textPx ?? 0) << 8),
+  ]);
+  // The look (docs/specs/shape-settings.md, more-shapes.md)
+  new Uint16Array(instances.buffer, at * 4 + LOOK_OFFSET, 2).set(lookHalves(fields.look ?? 0));
   instances[at + CHUNK_FLOATS] = rank;
 }
 

@@ -12,13 +12,19 @@
 // is met where the point, turned back about its centre, meets it unturned; it may overhang its
 // chunk left and up by TURNED_OVERHANG, so the chunks right of and below the point are scanned
 // too when it lies that near their edge.
-import { SHAPE_FRAME, SHAPE_STROKE, TEXT_SIZES, TURNED_OVERHANG } from '@applied/contracts/brick';
+import {
+  SHAPE_FRAME,
+  SHAPE_STROKE,
+  textSizeCode,
+  textUnits,
+  TURNED_OVERHANG,
+} from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import type { BrickFields } from '@applied/contracts/change';
 import { textAt, type TextBlock } from './chunk-load.js';
 import { depthRank } from './depth.js';
 import {
-  ANGLE_FLOAT,
+  angleAt,
   holds,
   INSTANCE_BYTES,
   letteringAt,
@@ -150,7 +156,7 @@ export function frameHolds(
   const growth = reach.scale === undefined ? 1 : titleGrowth(textSize, reach.scale);
   const box = titleBox(left, top, width, textSize, growth);
   const wide = reach.measure
-    ? Math.min(width, reach.measure(line) * (TEXT_SIZES[textSize] ?? TEXT_SIZES[1]) * growth)
+    ? Math.min(width, reach.measure(line) * textUnits(textSize) * growth)
     : width;
 
   return x >= box.x && x <= box.x + wide && y >= box.y && y <= box.y + box.height;
@@ -259,7 +265,7 @@ export function brickAt(
               fields.y,
               fields.width,
               fields.height,
-              fields.textSize,
+              textSizeCode(fields.textSize, fields.textPx),
               fields.text,
               reach,
             )
@@ -305,6 +311,8 @@ export function bricksWithin(source: HitSource, rect: Rect): Hit[] {
     }
 
     const floats = new Float32Array(chunk.instances);
+
+    const shorts = new Uint16Array(chunk.instances);
     const bytes = new Uint8Array(chunk.instances);
     const ox = chunk.cx * CHUNK_SIZE;
     const oy = chunk.cy * CHUNK_SIZE;
@@ -321,7 +329,7 @@ export function bricksWithin(source: HitSource, rect: Rect): Hit[] {
 
       const x = ox + (floats[at] ?? 0);
       const y = oy + (floats[at + 1] ?? 0);
-      const angle = floats[at + ANGLE_FLOAT] ?? 0;
+      const angle = angleAt(shorts, at / (INSTANCE_BYTES / 4));
 
       if (within({ x, y, width, height, angle }, rect)) {
         found.push({
@@ -453,6 +461,7 @@ function firstRank(order: Uint32Array, count: number, min: number): number {
 // The bricks of a chunk meeting a rectangle, appended to `found`
 function meetingInChunk(chunk: BakedChunk, rect: Rect, found: Met[], ranks: RankRange): void {
   const floats = new Float32Array(chunk.instances);
+  const shorts = new Uint16Array(chunk.instances);
   const bytes = new Uint8Array(chunk.instances);
   const ox = chunk.cx * CHUNK_SIZE;
   const oy = chunk.cy * CHUNK_SIZE;
@@ -474,7 +483,7 @@ function meetingInChunk(chunk: BakedChunk, rect: Rect, found: Met[], ranks: Rank
     const x = ox + (floats[at] ?? 0);
     const y = oy + (floats[at + 1] ?? 0);
     const height = floats[at + 3] ?? 0;
-    const angle = floats[at + ANGLE_FLOAT] ?? 0;
+    const angle = angleAt(shorts, at / (INSTANCE_BYTES / 4));
 
     if (
       angle === 0
@@ -521,7 +530,7 @@ function topInChunk(chunk: BakedChunk, x: number, y: number, reach: FrameReach):
     const by = floats[at + 1] ?? 0;
     const width = floats[at + 2] ?? 0;
     const height = floats[at + 3] ?? 0;
-    const angle = floats[at + ANGLE_FLOAT] ?? 0;
+    const angle = angleAt(shorts, at / (INSTANCE_BYTES / 4));
     // The point in the brick's own frame (docs/specs/rotation.md): the tests below as for a brick
     // not turned
     const local = angle === 0 ? undefined : unturned(x, y, { x: bx, y: by, width, height, angle });

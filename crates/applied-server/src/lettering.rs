@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont, point};
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, FRAME_TITLE_GAP, SHAPE_DIAMOND, SHAPE_ELLIPSE,
-    SHAPE_FRAME, SHAPE_TEXT, TEXT_SIZES,
+    SHAPE_FRAME, SHAPE_TEXT, text_size_up, text_units,
 };
 use applied_contracts::rich_text::{LINE_BULLET, LINE_DIVIDER, LINE_TITLE, RichLine, parse_lines};
 
@@ -137,8 +137,8 @@ pub struct TextLayout {
 
 /// layout_text
 ///
-/// Args:    text, text_size: the brick's text and its size, an index in TEXT_SIZES; width,
-///          height: its box; shape; align: its alignment
+/// Args:    text, text_size: the brick's text and its size code (text_size_code: a preset's
+///          index, or a size of its own); width, height: its box; shape; align: its alignment
 /// Returns: its lines as the board lays them out (text-layout.ts, layoutText), or None when the
 ///          font cannot be read
 pub fn layout_text(
@@ -149,7 +149,8 @@ pub fn layout_text(
     shape: u8,
     align: u8,
 ) -> Option<TextLayout> {
-    let font_size = TEXT_SIZES[usize::from(text_size).min(TEXT_SIZES.len() - 1)];
+    // A size code: a preset's index or a size of its own (docs/specs/free-values.md)
+    let font_size = text_units(text_size);
     let line_height = font_size * LINE_HEIGHT_RATIO;
 
     if shape == SHAPE_FRAME {
@@ -361,17 +362,16 @@ pub struct RichLayout {
 
 /// rich_line_size
 ///
-/// Args:    kind: a line's (LINE_*); text_size: its brick's, an index in TEXT_SIZES
+/// Args:    kind: a line's (LINE_*); text_size: its brick's size code (text_size_code)
 /// Returns: the line's font size and the height of each of its rows, in board units: a title's
-///          size the next in TEXT_SIZES (the largest stays the largest), a row LINE_HEIGHT_RATIO
+///          size a size up (text_size_up), a row LINE_HEIGHT_RATIO
 ///          of its size, as a plain text's; a divider half the brick's line height
 pub fn rich_line_size(kind: u8, text_size: u8) -> (f64, f64) {
-    let index = usize::from(text_size).min(TEXT_SIZES.len() - 1);
-    let size = TEXT_SIZES[index];
+    let size = text_units(text_size);
 
     match kind {
         LINE_TITLE => {
-            let up = TEXT_SIZES[(index + 1).min(TEXT_SIZES.len() - 1)];
+            let up = text_units(text_size_up(text_size));
             (up, up * LINE_HEIGHT_RATIO)
         }
         LINE_DIVIDER => (size, size * LINE_HEIGHT_RATIO / 2.0),
@@ -389,8 +389,8 @@ pub fn line_face(line: &RichLine) -> usize {
 
 /// layout_rich
 ///
-/// Args:    text, text_size: a rich brick's text and its size, an index in TEXT_SIZES; width,
-///          height: its box; shape; align: its alignment
+/// Args:    text, text_size: a rich brick's text and its size code (text_size_code: a preset's
+///          index, or a size of its own); width, height: its box; shape; align: its alignment
 /// Returns: its rows (docs/specs/rich-text.md): each line in its face, at its size, wrapped at its
 ///          words in the room as a plain text is (a bullet's under its text, past the "• "); the
 ///          rows the box cannot hold cut, the last one kept ending in "…"; a frame's title one

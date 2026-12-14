@@ -196,9 +196,9 @@ fn draws_a_tree_laid_out_by_applied_and_arranges_it_again_when_edited() {
                 "title": "Team",
                 "layout": "tree",
                 "nodes": [
-                    { "key": "lead", "text": "Lead" },
-                    { "key": "a", "text": "Front end" },
-                    { "key": "b", "text": "Back end" },
+                    { "key": "lead", "text": "Lead", "shape": "cross" },
+                    { "key": "a", "text": "Front end", "shape": "star" },
+                    { "key": "b", "text": "Back end", "shape": "triangle" },
                     { "key": "c", "text": "Design", "shape": "pill", "fill": "blue" },
                 ],
                 "edges": [
@@ -230,6 +230,13 @@ fn draws_a_tree_laid_out_by_applied_and_arranges_it_again_when_edited() {
         }
 
         assert_eq!(brick(&read, &design)["shape"], json!("pill"));
+        // A figure (docs/specs/more-shapes.md), named as it was given
+        assert_eq!(
+            brick(&read, &drawn["nodes"]["b"])["shape"],
+            json!("triangle")
+        );
+        assert_eq!(brick(&read, &drawn["nodes"]["a"])["shape"], json!("star"));
+        assert_eq!(brick(&read, &lead)["shape"], json!("cross"));
         assert_eq!(brick(&read, &design)["fill"], json!("blue"));
 
         // A label, named "label" as agents often do, is the arrow's text
@@ -486,7 +493,7 @@ fn lays_a_row_of_shapes_out_whole_and_fits_their_ends() {
 #[test]
 fn draws_layers_whose_links_that_skip_layers_run_through_lanes() {
     use applied_contracts::arrow::{SIDE_E, SIDE_N, SIDE_S, SIDE_W};
-    use applied_contracts::brick::SHAPE_FRAME;
+    use applied_contracts::brick::{SHAPE_CARD, SHAPE_FRAME};
     use applied_server::arrows::{ARROW_COLUMNS, fields_of};
 
     let board = TempBoard::new();
@@ -538,7 +545,7 @@ fn draws_layers_whose_links_that_skip_layers_run_through_lanes() {
         })
         .expect("bricks")
         .map(|row| row.expect("a brick"))
-        .filter(|row| row.5 != i64::from(SHAPE_FRAME))
+        .filter(|row| row.5 != i64::from(SHAPE_FRAME) && row.5 != i64::from(SHAPE_CARD))
         .map(|(id, x, y, width, height, _)| (id, x, y, width, height))
         .collect();
     let mut statement = connection
@@ -686,5 +693,80 @@ fn reads_the_paths_of_arrows_and_the_bricks_they_cross() {
         assert_eq!(over["crosses"], json!([edited["ids"]["b"]]), "{over}");
         assert_eq!(over["path"], json!([[120, 2028], [400, 2028]]), "{over}");
         assert_eq!(arrow(&edited["ids"]["next"])["crosses"], json!([]));
+    });
+}
+
+#[test]
+fn paints_a_box_and_an_arrow_in_any_colour_named_by_its_hex() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        set_mode(&app, "write").await;
+        let made = ok(&app, "create_page", json!({ "title": "Colours" })).await;
+        let page = made["page"].as_i64().expect("an id");
+
+        // A hex the theme holds keeps its name; any other is the board's own, given back as its hex
+        let edited = ok(
+            &app,
+            "edit_whiteboard",
+            json!({
+                "page": page,
+                "changes": [
+                    { "op": "add", "key": "a", "text": "A", "fill": "#0B5FFF80", "color": "#1F2937" },
+                    { "op": "add", "key": "b", "text": "B", "fill": "green" },
+                    { "op": "add_arrow", "key": "l", "from": "a", "to": "b", "color": "#FF6600" },
+                ],
+            }),
+        )
+        .await;
+        let read = ok(&app, "read_whiteboard", json!({ "page": page })).await;
+        let a = brick(&read, &edited["ids"]["a"]);
+        assert_eq!(a["fill"], json!("#0B5FFF80"));
+        assert_eq!(brick(&read, &edited["ids"]["b"])["fill"], json!("green"));
+        let line = read["arrows"]
+            .as_array()
+            .expect("arrows")
+            .iter()
+            .find(|arrow| arrow["id"] == edited["ids"]["l"])
+            .expect("the arrow");
+        assert_eq!(line["color"], json!("#FF6600"));
+
+        // Not a colour
+        let (error, message) = tool(
+            &app,
+            "edit_whiteboard",
+            json!({ "page": page, "changes": [{ "op": "add", "text": "C", "fill": "#12" }] }),
+        )
+        .await;
+        assert!(error);
+        assert!(
+            message
+                .as_str()
+                .is_some_and(|text| text.contains("#RRGGBB")),
+            "{message}"
+        );
+    });
+}
+
+#[test]
+fn draws_every_figure_by_its_name_and_reads_it_back() {
+    // The figures (docs/specs/more-shapes.md) given by name and read back by the same
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        set_mode(&app, "write").await;
+        let figures = ok(&app, "create_page", json!({ "title": "Figures" })).await;
+        let figures = figures["page"].as_i64().expect("an id");
+
+        for name in ["arrow", "callout", "document", "cylinder", "cloud"] {
+            let made = ok(
+                &app,
+                "draw_diagram",
+                json!({ "page": figures, "nodes": [{ "key": "n", "text": name, "shape": name }] }),
+            )
+            .await;
+            let read = ok(&app, "read_whiteboard", json!({ "page": figures })).await;
+            assert_eq!(brick(&read, &made["nodes"]["n"])["shape"], json!(name));
+        }
     });
 }

@@ -40,7 +40,7 @@ import { readStats } from '../support/stats.js';
 import { dockTool } from '../support/commands.js';
 import { folderRows, pageRows, tree } from '../support/tree.js';
 
-// The design's values (board-grid.ts; whiteboard-shell.md, item 1: the tree 240 px wide, the top
+// The design's values (board-grid.ts; whiteboard-shell.md, item 1: the tree 280 px wide, page-tree-sections.md, the top
 // bar 44 px high, the inspector 280 px wide; item 7: the zoom at the board's top right)
 const DOT = 0xd5d9df;
 const GRID_STEP = 20;
@@ -51,7 +51,7 @@ const CLICK_HEIGHT = 72;
 
 // How soon a second page shows a change, in ms
 const OTHER_PAGE_MS = 3_000;
-const TREE_WIDTH = 240;
+const TREE_WIDTH = 280;
 const TOP_BAR_HEIGHT = 44;
 const INSPECTOR_WIDTH = 280;
 // How far from the board's top right corner the zoom's pill may sit, in px
@@ -166,11 +166,13 @@ test('shows the tree, the top bar, the dock, the inspector and the zoom where th
   await hide.click();
   await expect(tree(page)).toBeVisible();
 
-  // The tree: the one folder and its one page, current; the page's title over the board
-  await expect(folderRows(page)).toHaveText(['Notes']);
+  // The tree: the one folder and its one page, current
+  await expect(folderRows(page).locator('.page-tree-name')).toHaveText(['Notes']);
   await expect(pageRows(page)).toHaveText([DEFAULT_PAGE_TITLE]);
   await expect(pageRows(page)).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(DEFAULT_PAGE_TITLE);
+  await expect(tree(page).locator('li[aria-current="page"] .page-tree-name')).toHaveText(
+    DEFAULT_PAGE_TITLE,
+  );
 
   // The zoom's pill at the board's top right (whiteboard-shell.md, item 7)
   const pill = page.getByRole('button', { name: 'Zoom 100%, menu' });
@@ -283,7 +285,7 @@ test('renames the project and the page, both shown after a reload and by a secon
   const context = await browser.newContext({ baseURL: E2E.baseUrl });
   const other = await context.newPage();
   await other.goto('/');
-  const heading = (on: Page) => on.getByRole('heading', { level: 1 });
+  const heading = (on: Page) => tree(on).locator('li[aria-current="page"]');
   const projectName = (on: Page) => tree(on).locator('.page-tree-project-name');
   await expect(heading(other)).toHaveText(DEFAULT_PAGE_TITLE);
 
@@ -297,8 +299,8 @@ test('renames the project and the page, both shown after a reload and by a secon
     await page.keyboard.press('Enter');
     await expect(projectName(page)).toHaveText(project);
 
-    // The page, in its header: the tree and the top bar's path follow
-    await heading(page).getByRole('button').click();
+    // The page, from its row in the tree: the top bar's path follows
+    await heading(page).getByRole('button').first().dblclick();
     await expect(page.getByRole('textbox', { name: 'Page title' })).toBeFocused();
     await page.keyboard.type(title);
     await page.keyboard.press('Enter');
@@ -421,7 +423,9 @@ test.describe('the shell', () => {
     await page.keyboard.press('Enter');
     await expect(palette(page)).toHaveCount(0);
     await expect(page).toHaveURL(new RegExp(`[?&]page=${String(gearbox.id)}`));
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Gearbox');
+    await expect(tree(page).locator('li[aria-current="page"] .page-tree-name')).toHaveText(
+      'Gearbox',
+    );
 
     // A command, by its name: Enter runs it, the Hand then the tool in use
     await page.keyboard.press('Control+k');
@@ -435,34 +439,6 @@ test.describe('the shell', () => {
     await page.keyboard.press('Enter');
     await expect(palette(page)).toHaveCount(0);
     await expect(dockTool(page, 'Hand (H)')).toHaveAttribute('aria-pressed', 'true');
-  });
-
-  test("shows the page's title on its card once the view is still, hidden by a pan", async ({
-    page,
-  }) => {
-    await page.goto('/');
-    const header = page.locator('.page-header');
-    const canvas = page.locator('canvas');
-
-    // Shown once the page has opened, on a card of its own: it reads over the board
-    await expect(header).toHaveAttribute('data-shown', 'true');
-    await expect(header).toHaveCSS('opacity', '1');
-    await expect(header).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-
-    // A pan hides it at once, and the pointer goes through it to the board
-    const size = await canvas.boundingBox();
-    await page.mouse.move((size?.x ?? 0) + 300, (size?.y ?? 0) + 200);
-    await page.mouse.wheel(0, 120);
-    await expect(header).toHaveAttribute('data-shown', 'false');
-    await expect(header).toHaveCSS('pointer-events', 'none');
-    await expect(header).toHaveCSS('opacity', '0');
-
-    // Back once the view has been still for STILL_MS (2 s), its title renamed by a click again
-    await expect(header).toHaveAttribute('data-shown', 'true', { timeout: 4000 });
-    await expect(header).toHaveCSS('opacity', '1');
-    await page.getByRole('heading', { level: 1 }).getByRole('button').click();
-    await expect(page.getByRole('textbox', { name: 'Page title' })).toBeFocused();
-    await page.keyboard.press('Escape');
   });
 
   test('shows and hides the inspector with Ctrl+I, remembered after a reload', async ({ page }) => {
@@ -483,7 +459,7 @@ test.describe('the shell', () => {
 
     // Still hidden after a reload, then shown again by the top bar's button
     await page.reload();
-    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await expect(tree(page).locator('li[aria-current="page"] .page-tree-name')).toBeVisible();
     await expect(inspectorPanel(page)).toHaveCount(0);
     await button.click();
     await expect(inspectorPanel(page)).toBeVisible();
@@ -506,7 +482,9 @@ test.describe('the shell', () => {
     await expect(page.getByText(/An empty whiteboard/)).toBeVisible();
     await page.keyboard.type('Sketches');
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Sketches');
+    await expect(tree(page).locator('li[aria-current="page"] .page-tree-name')).toHaveText(
+      'Sketches',
+    );
     await expect(tree(page).locator('li[aria-current="page"]')).toHaveText('Sketches');
 
     const id = Number(new URL(page.url()).searchParams.get('page'));
