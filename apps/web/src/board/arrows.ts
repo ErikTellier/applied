@@ -472,6 +472,11 @@ export class ArrowStore {
   // The arrows anchored to each brick: by id (a slot, or several), by reference
   private readonly anchorsById = new Map<number, number | number[]>();
   private readonly anchorsByRef = new Map<string, Set<number>>();
+  // The ids of the bricks created on the page and saved since, by the reference they were made
+  // by: the page goes on naming such a brick by its reference while it stays in the live layer,
+  // so an arrow drawn to it after its save is anchored by its id, which still finds it once it
+  // leaves the live layer for its chunk (renameBrick)
+  private readonly brickIds = new Map<string, number>();
   // The rectangles of the saved bricks arrows are anchored to, by id, as their chunks hold them
   // (a brick changed on the page is read from the live layer first): an index into `boxes`
   private readonly baked = new Map<number, number>();
@@ -659,9 +664,17 @@ export class ArrowStore {
    * renameBrick
    *
    * Args:    from: a brick's key (a reference); to: its key now (`#id`, once saved)
-   * Purpose: the ends anchored to it name it by its new key
+   * Purpose: the ends anchored to it name it by its new key, and so do those anchored to it by
+   * its reference later (writeFields): an end left on a reference would lose its brick once the
+   * brick leaves the live layer, the arrow not drawn until the next snapshot
    */
   renameBrick(from: string, to: string): void {
+    const renamed = idOfKey(to);
+
+    if (renamed !== undefined) {
+      this.brickIds.set(from, renamed);
+    }
+
     const slots = this.anchorsByRef.get(from);
 
     if (!slots) {
@@ -1639,7 +1652,9 @@ export class ArrowStore {
   private writeFields(slot: number, fields: PageArrow): void {
     for (let e = 0; e < 2; e += 1) {
       const end = e === 0 ? fields.start : fields.end;
-      const id = end.brick === null ? undefined : idOfKey(end.brick);
+      // A brick named by the reference it was made by, saved since: by its id
+      const id =
+        end.brick === null ? undefined : (idOfKey(end.brick) ?? this.brickIds.get(end.brick));
       this.setEndBrick(slot, e, id, id === undefined ? (end.brick ?? undefined) : undefined);
       this.sides[slot * 2 + e] = end.side;
       this.ats[slot * 2 + e] = end.at;

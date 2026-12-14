@@ -252,6 +252,34 @@ describe('ArrowStore', () => {
     expect(looked).toEqual([1, 2]);
   });
 
+  it('keeps drawing an arrow drawn to a brick saved before it, once the brick leaves the live layer', () => {
+    // A brick created on the page (`n-1`), saved as #7 before any arrow names it: the page goes
+    // on naming it by its reference, which the live layer finds while it holds the brick
+    boxes.set('n-1', { x: 0, y: 0, width: 100, height: 50 });
+    const store = new ArrowStore(live, (id) =>
+      id === 7 ? { x: 0, y: 0, width: 100, height: 50 } : undefined,
+    );
+    store.renameBrick('n-1', '#7');
+    store.put('a:draft', undefined, between('n-1', '#2'), 0);
+    store.update();
+    expect(store.get('a:draft')?.count).toBe(4);
+
+    // Baked, it leaves the live layer while the arrow is drawn, then the arrow is created: each
+    // routed from the brick's chunk, instead of vanishing until the next snapshot
+    boxes.delete('n-1');
+    store.put('a:draft', undefined, between('n-1', '#2'), 0);
+    store.update();
+    expect(store.get('a:draft')?.count).toBe(4);
+
+    store.remove('a:draft');
+    store.put('a:new', undefined, between('n-1', '#2'), 0);
+    store.update();
+    const entry = store.get('a:new');
+    expect(entry?.count).toBe(4);
+    expect([...(entry?.route.subarray(0, 2) ?? [])]).toEqual([100, 25]);
+    expect(entry?.fields?.start.brick).toBe('#7');
+  });
+
   it('writes each instance from its own chunk, and nothing when the origin moves', () => {
     const store = make();
     boxes.set('#1', { x: CHUNK_SIZE + 10, y: 0, width: 100, height: 50 });
