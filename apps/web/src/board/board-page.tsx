@@ -770,6 +770,7 @@ function Shell({
                 <PageHeader
                   title={page?.title ?? ''}
                   created={page?.created ?? ''}
+                  still={engine.stillView}
                   onRename={(title) => {
                     // The title kept: the keyboard back to the board, its tools' letters with it
                     const renamed = engine.notebook.renamePage(shell.page, title);
