@@ -19,6 +19,7 @@ import { LiveLayer } from '../../src/board/live-layer.js';
 import { Pencil } from '../../src/board/pencil.js';
 import { Selection } from '../../src/board/selection.js';
 import { SelectionBoxStore } from '../../src/board/selection-box.js';
+import { StillViewStore } from '../../src/board/still-view.js';
 import { ShellStore } from '../../src/board/shell-store.js';
 import { ToolSettingsStore } from '../../src/board/tool-settings.js';
 import { BoardPage, type BoardPageDependencies } from '../../src/board/board-page.js';
@@ -139,6 +140,7 @@ function fakeEngine(): BoardEngine {
     ungroup: vi.fn(),
     toggleLock: vi.fn(),
     selectionBox: new SelectionBoxStore(),
+    stillView: new StillViewStore(),
     align: vi.fn(),
     distribute: vi.fn(),
     selectAll: vi.fn(),

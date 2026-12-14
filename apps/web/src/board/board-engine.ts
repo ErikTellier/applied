@@ -180,6 +180,7 @@ import { grouped, remapped, ungrouped, unitsOf } from './groups.js';
 import type { AlignEdge, DistributeAxis } from './align.js';
 import type { SelectionBoxStore } from './selection-box.js';
 import { selectionTools } from './selection-tools.js';
+import { StillViewStore } from './still-view.js';
 
 /** How much − and + zoom, a press. */
 export const ZOOM_STEP = 1.25;
@@ -341,6 +342,11 @@ export interface BoardEngine {
    * on the board when nothing is selected), or closed (the shell's `contextMenu`).
    */
   readonly selectionBox: SelectionBoxStore;
+  /**
+   * Whether the view has been still long enough for the page's title to show over the board:
+   * hidden while the view or what the pointer drags moves, shown 2 s after (still-view.ts).
+   */
+  readonly stillView: StillViewStore;
   align: (edge: AlignEdge) => void;
   distribute: (axis: DistributeAxis) => void;
   selectAll: () => void;
@@ -429,6 +435,8 @@ export interface NotebookActions {
 export async function startBoard(host: HTMLElement, board: BoardDescription): Promise<BoardEngine> {
   let limits = zoomLimits(boundsOf(board), { width: 1, height: 1 });
   let view: View = { centerX: 0, centerY: 0, scale: 1 };
+  // The page's title hidden while the view moves, shown again once it is still
+  const still = new StillViewStore();
   // The page's own references for the bricks it creates: unique within the page
   const prefix = `n${Math.random().toString(36).slice(2, 8)}-`;
   let created = 0;
@@ -727,7 +735,18 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // The view set, kept within its level, the zoom and the path shown
   const setView = (next: View): void => {
+    const before = view;
     view = keepInLevel(next, level);
+
+    // Only a view that moved hides the title: a resize keeps the centre and the zoom
+    if (
+      view.centerX !== before.centerX ||
+      view.centerY !== before.centerY ||
+      view.scale !== before.scale
+    ) {
+      still.moved();
+    }
+
     renderer.setView(view);
     shell.set({ zoom: zoomPercent(view.scale) });
     tools.place();
@@ -933,6 +952,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   limits = zoomLimits(levelBounds(), renderer.viewport);
   // A load opens the page whole, as before pages: the view kept is for coming back to it
   setView(openingPage());
+  still.show();
 
   // Back and Forward go through the pages and the levels (docs/specs/notebook.md)
   const onPop = (event: PopStateEvent): void => {
@@ -987,6 +1007,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     if (last && (!sameLevel(last, next.region) || !showsContents(last))) {
       setView(openingPage());
     }
+
+    // A page opened shows its title at once
+    still.show();
   };
 
   // A page opened by the user: shown, and pushed in the window's history; through a card, at
@@ -3082,6 +3105,15 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     });
   };
 
+  // An object dragged or a stroke drawn hides the page's title as a pan does: any move with a
+  // button held (a move without one is only the pointer passing)
+  const onDragMove = (event: PointerEvent): void => {
+    if (event.buttons !== 0) {
+      still.moved();
+    }
+  };
+  renderer.canvas.addEventListener('pointermove', onDragMove);
+
   const detach = attachControls(renderer.canvas, {
     pan: (dx, dy) => {
       setView(pan(view, dx, dy));
@@ -3251,6 +3283,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     ungroup,
     toggleLock,
     selectionBox: tools.box,
+    stillView: still,
     align: tools.align,
     distribute: tools.distribute,
     selectAll: tools.selectAll,
@@ -3284,6 +3317,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       window.removeEventListener('popstate', onPop);
       detach();
       tools.detach();
+      renderer.canvas.removeEventListener('pointermove', onDragMove);
+      still.stop();
       renderer.destroy();
     },
   };
