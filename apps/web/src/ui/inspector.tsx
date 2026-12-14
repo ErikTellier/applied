@@ -70,7 +70,7 @@ import {
 import { STROKE_HIGHLIGHTER, STROKE_PEN } from '@applied/contracts/stroke';
 import { DOT_FORM, SHAPE_FORMS, type InspectorProperty } from '../board/inspector-edits.js';
 import type { LineStyle } from '../board/rich-edits.js';
-import { MAX_POINTS, MAX_SLANT, PILL_RADIUS } from '@applied/contracts/look';
+import { FIGURE_NONE, MAX_POINTS, MAX_SLANT, PILL_RADIUS } from '@applied/contracts/look';
 import type { StackCommand } from '../board/stacking.js';
 import type { AlignEdge, DistributeAxis } from '../board/align.js';
 import {
@@ -106,6 +106,14 @@ import {
   HeadingIcon,
   ItalicIcon,
   LayoutColumnIcon,
+  FormDiamondIcon,
+  FormDotIcon,
+  FormEllipseIcon,
+  FormInputIcon,
+  FormPreparationIcon,
+  FormRectangleIcon,
+  FormTerminalIcon,
+  FormTriangleIcon,
   LayoutFreeIcon,
   LayoutGridIcon,
   LayoutLayersIcon,
@@ -239,7 +247,7 @@ export function ButtonGroup({
   keepFocus = false,
 }: {
   label: string;
-  kind: 'swatches' | 'dots' | 'segments' | 'chips';
+  kind: 'swatches' | 'dots' | 'segments' | 'figures';
   buttons: ButtonSpec[];
   /** A press leaves the keyboard where it was: a text being written stays open. */
   keepFocus?: boolean;
@@ -1817,18 +1825,25 @@ function FreeNumber({
 // each any value (free-values.md), but on a dot, which has none to set
 function ShapeBody({ state, set }: { state: InspectorState; set: Setter }): ReactElement {
   const { radius, slant, points } = state;
+  // Slant and points belong to today's outline: a figure has neither (docs/specs/more-shapes.md)
+  const form = typeof state.form === 'number' ? SHAPE_FORMS[state.form] : undefined;
+  const figured = (form?.figure ?? FIGURE_NONE) !== FIGURE_NONE;
 
   return (
     <>
       <ButtonGroup
         label={named('Shape', state.form)}
-        kind="chips"
-        buttons={SHAPE_FORMS.map(({ name }, index) => ({
-          label: name,
-          text: name,
-          pressed: state.form === index,
-          press: set('form', index),
-        }))}
+        kind="figures"
+        buttons={SHAPE_FORMS.map(({ name }, index) => {
+          const Drawn = FORM_ICONS[index] ?? FormRectangleIcon;
+
+          return {
+            label: name,
+            icon: <Drawn />,
+            pressed: state.form === index,
+            press: set('form', index),
+          };
+        })}
       />
       {state.rectangles && state.form !== DOT_FORM && (
         <>
@@ -1847,41 +1862,57 @@ function ShapeBody({ state, set }: { state: InspectorState; set: Setter }): Reac
               set('lookCorners', value)();
             }}
           />
-          <FreeNumber
-            label="Slant"
-            unit="%"
-            value={slant}
-            min={-MAX_SLANT}
-            max={MAX_SLANT}
-            presets={LOOK_SLANTS.map(({ text, value }) => ({
-              label: `Slant ${text} %`,
-              text,
-              value,
-            }))}
-            set={(value) => {
-              set('lookSlant', value)();
-            }}
-          />
-          <FreeNumber
-            label="Points"
-            unit="%"
-            value={points}
-            min={0}
-            max={MAX_POINTS}
-            presets={LOOK_POINTS.map((text) => ({
-              label: `Points ${text} %`,
-              text,
-              value: Number(text),
-            }))}
-            set={(value) => {
-              set('lookPoints', value)();
-            }}
-          />
+          {!figured && (
+            <>
+              <FreeNumber
+                label="Slant"
+                unit="%"
+                value={slant}
+                min={-MAX_SLANT}
+                max={MAX_SLANT}
+                presets={LOOK_SLANTS.map(({ text, value }) => ({
+                  label: `Slant ${text} %`,
+                  text,
+                  value,
+                }))}
+                set={(value) => {
+                  set('lookSlant', value)();
+                }}
+              />
+              <FreeNumber
+                label="Points"
+                unit="%"
+                value={points}
+                min={0}
+                max={MAX_POINTS}
+                presets={LOOK_POINTS.map((text) => ({
+                  label: `Points ${text} %`,
+                  text,
+                  value: Number(text),
+                }))}
+                set={(value) => {
+                  set('lookPoints', value)();
+                }}
+              />
+            </>
+          )}
         </>
       )}
     </>
   );
 }
+
+// The Shape place's choices drawn, in SHAPE_FORMS' order
+const FORM_ICONS = [
+  FormRectangleIcon,
+  FormEllipseIcon,
+  FormDiamondIcon,
+  FormTerminalIcon,
+  FormInputIcon,
+  FormPreparationIcon,
+  FormDotIcon,
+  FormTriangleIcon,
+];
 
 /** A layout's modes, by value, drawn as what they do (docs/specs/container-layout.md). */
 export const LAYOUT_MODES = [

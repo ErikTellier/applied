@@ -637,3 +637,52 @@ export const UpdateIcon = (): ReactElement => (
     <path d="M16 10a6 6 0 1 1-1.8-4.3M16 3.5v3h-3" />
   </Icon>
 );
+
+// The Shape place's choices, drawn as their outlines (docs/specs/more-shapes.md)
+export const FormRectangleIcon = (): ReactElement => (
+  <Icon>
+    <rect x="3" y="5" width="14" height="10" rx="1.5" />
+  </Icon>
+);
+
+export const FormEllipseIcon = (): ReactElement => (
+  <Icon>
+    <ellipse cx="10" cy="10" rx="7" ry="5" />
+  </Icon>
+);
+
+export const FormDiamondIcon = (): ReactElement => (
+  <Icon>
+    <path d="M10 3.5 17 10l-7 6.5L3 10Z" />
+  </Icon>
+);
+
+export const FormTerminalIcon = (): ReactElement => (
+  <Icon>
+    <rect x="2.5" y="6" width="15" height="8" rx="4" />
+  </Icon>
+);
+
+export const FormInputIcon = (): ReactElement => (
+  <Icon>
+    <path d="M6 5.5h11.5L14 14.5H2.5Z" />
+  </Icon>
+);
+
+export const FormPreparationIcon = (): ReactElement => (
+  <Icon>
+    <path d="M5.5 5.5h9L18 10l-3.5 4.5h-9L2 10Z" />
+  </Icon>
+);
+
+export const FormDotIcon = (): ReactElement => (
+  <Icon>
+    <circle cx="10" cy="10" r="3" fill="currentColor" />
+  </Icon>
+);
+
+export const FormTriangleIcon = (): ReactElement => (
+  <Icon>
+    <path d="M10 3.5 17 16H3Z" />
+  </Icon>
+);

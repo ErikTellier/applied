@@ -38,6 +38,7 @@ import {
   colorAt,
   INSTANCE_BYTES,
   letteringAt,
+  lookAt,
   richAt,
   shapeAt,
   textBandAt,
@@ -431,6 +432,7 @@ export class BoardTexts {
         shapeAt(bytes, i),
         lettering.align,
         richAt(bytes, i),
+        lookAt(shorts, i),
       );
 
       if (layout.lines.length === 0) {
@@ -515,7 +517,7 @@ export class BoardTexts {
 
       // Its own size, or its preset's; its layer is its band's (docs/specs/free-values.md)
       const code = textSizeCode(fields.textSize, fields.textPx);
-      const key = `${String(fields.color)}|${String(code)}|${String(fields.align)}|${String(fields.shape)}|${String(fields.width)}|${String(fields.height)}|${fields.rich === true ? 'r' : ''}|${fields.text}`;
+      const key = `${String(fields.color)}|${String(code)}|${String(fields.align)}|${String(fields.shape)}|${String(fields.look ?? 0)}|${String(fields.width)}|${String(fields.height)}|${fields.rich === true ? 'r' : ''}|${fields.text}`;
       let glyphs = this.liveGlyphs.get(key) ?? kept.get(key);
 
       if (!glyphs) {
@@ -529,6 +531,7 @@ export class BoardTexts {
           fields.shape,
           fields.align,
           fields.rich === true,
+          fields.look ?? 0,
         );
         writeGlyphs(out, layout, 0, 0, 0, font, fields.color);
         glyphs = { size: textBand(code), glyphs: Float32Array.from(out) };

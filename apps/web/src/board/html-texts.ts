@@ -20,7 +20,7 @@ import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { visibleRect, type View, type Viewport } from './camera.js';
 import { hasText, textAt } from './chunk-load.js';
 import { depthRank } from './depth.js';
-import { colorAt, letteringAt, richAt } from './gpu-layout.js';
+import { colorAt, letteringAt, lookAt, richAt } from './gpu-layout.js';
 import { bricksMeeting, type HitSource, type Met } from './hit-test.js';
 import type { Rect } from './rect.js';
 import { corners, turnedBox, unturned } from './rotation.js';
@@ -366,7 +366,8 @@ export class HtmlTexts {
     const { textSize, align } = letteringOfBrick(brick);
     const rich = richOfBrick(brick);
     const color = colorOfBrick(brick);
-    const content = `${rich ? 'r' : ''}${String(textSize)}|${String(align)}|${String(brick.shape)}|${String(color)}|${String(brick.width)}|${String(brick.height)}|${text}`;
+    const look = lookOfBrick(brick);
+    const content = `${rich ? 'r' : ''}${String(textSize)}|${String(align)}|${String(brick.shape)}|${String(look)}|${String(color)}|${String(brick.width)}|${String(brick.height)}|${text}`;
     // The box the text lies in: its brick's, or a frame's title line above it
     const box = textRectOf(brick);
     // Turned about the box's centre, the element's transform origin (docs/specs/rotation.md)
@@ -403,11 +404,15 @@ export class HtmlTexts {
         brick.shape,
         align,
         rich,
+        look,
       );
       element.style.width = `${String(box.maxX - box.minX)}px`;
       element.style.height = `${String(box.maxY - box.minY)}px`;
       // Its lines aligned in the room the layout gave, as the board aligns them
       element.style.paddingInline = `${String((box.maxX - box.minX - layout.room) / 2)}px`;
+      // A figure's text moved down to its own box (docs/specs/more-shapes.md): its centre
+      // offsetY below the box's, the element centring its lines in what the padding leaves
+      element.style.paddingTop = layout.offsetY > 0 ? `${String(2 * layout.offsetY)}px` : '';
       element.style.textAlign = CSS_ALIGN[layout.align] ?? 'center';
       element.style.fontSize = `${String(layout.fontSize)}px`;
       element.style.lineHeight = `${String(layout.lineHeight)}px`;
@@ -474,6 +479,16 @@ function letteringOfBrick(brick: Met): { textSize: number; align: number } {
   }
 
   return letteringAt(new Uint8Array(brick.chunk?.instances ?? new ArrayBuffer(0)), brick.index);
+}
+
+// A brick's look (docs/specs/more-shapes.md: a figure's text lies in its own box): from its
+// chunk's instance, or its live fields
+function lookOfBrick(brick: Met): number {
+  if (brick.fields) {
+    return brick.fields.look ?? 0;
+  }
+
+  return brick.chunk ? lookAt(new Uint16Array(brick.chunk.instances), brick.index) : 0;
 }
 
 // Whether a brick's text is rich: from its chunk's style byte, or its live fields

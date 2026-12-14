@@ -7,7 +7,7 @@ import { SIDE_E, SIDE_W } from '@applied/contracts/arrow';
 import { BoardEditor, type EditChange } from '../../src/board/board-editor.js';
 import {
   FILL_OFFSET,
-  FLAGS_OFFSET,
+  BORDER_OFFSET,
   INSTANCE_BYTES,
   LOCKED_FLAG,
 } from '../../src/board/gpu-layout.js';
@@ -25,7 +25,7 @@ function chunk(): BakedChunk {
   floats.set([300, 100, 100, 100], INSTANCE_BYTES / 4);
   // Fill 2, locked
   new Uint8Array(instances)[FILL_OFFSET] = 2;
-  new Uint8Array(instances)[FLAGS_OFFSET] = LOCKED_FLAG;
+  new Uint8Array(instances)[BORDER_OFFSET] = LOCKED_FLAG;
 
   return {
     key: '0,0',

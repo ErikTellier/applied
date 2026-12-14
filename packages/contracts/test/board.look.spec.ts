@@ -88,10 +88,59 @@ describe('free looks', () => {
     expect(looks.lookRule(SHAPE_ELLIPSE, seen)).toBeUndefined();
     expect(looks.lookRule(SHAPE_TEXT, seen)).toBeDefined();
 
-    // A value out of its range, or bits 27–30 set, is no look
+    // A value out of its range, or a figure not built yet, is no look
     expect(looks.isLook((looks.FREE_LOOK | 65) >>> 0)).toBe(false);
-    expect(looks.isLook((looks.FREE_LOOK | (1 << 28)) >>> 0)).toBe(false);
+    expect(looks.isLook((looks.FREE_LOOK | ((looks.MAX_FIGURE + 1) << 27)) >>> 0)).toBe(false);
     expect(looks.isLook((looks.FREE_LOOK | (101 << 20)) >>> 0)).toBe(false);
+  });
+});
+
+describe('figures (docs/specs/more-shapes.md)', () => {
+  const triangle = looks.packFreeLook({
+    radius: 8,
+    slant: 0,
+    points: 0,
+    opacity: 100,
+    figure: looks.FIGURE_TRIANGLE,
+  });
+
+  it('holds a figure in a free look, always, and reads it back', () => {
+    expect(triangle >>> 31).toBe(1);
+    expect(looks.isLook(triangle)).toBe(true);
+    expect(looks.figureOf(triangle)).toBe(looks.FIGURE_TRIANGLE);
+    expect(looks.freeLookOf(triangle)).toEqual({
+      radius: 8,
+      slant: 0,
+      points: 0,
+      opacity: 100,
+      figure: looks.FIGURE_TRIANGLE,
+    });
+    expect(looks.hasOutline(triangle)).toBe(true);
+    expect(looks.figureOf(0)).toBe(looks.FIGURE_NONE);
+    expect(looks.lookRule(SHAPE_ELLIPSE, triangle)).toBeDefined();
+  });
+
+  it('draws a triangle from the top middle to the bottom corners, its slant and points unused', () => {
+    const slanted = looks.packFreeLook({
+      radius: 0,
+      slant: 30,
+      points: 40,
+      opacity: 100,
+      figure: looks.FIGURE_TRIANGLE,
+    });
+    expect(outline(box, slanted).points).toEqual([
+      { x: 200, y: 200 },
+      { x: 300, y: 300 },
+      { x: 100, y: 300 },
+    ]);
+    // Inside on its base, outside beside its apex
+    expect(looks.holdsLook(box, triangle, { x: 200, y: 290 })).toBe(true);
+    expect(looks.holdsLook(box, triangle, { x: 110, y: 210 })).toBe(false);
+  });
+
+  it('lays its text on its base, half its width and height', () => {
+    expect(looks.figureTextBox(box, triangle)).toEqual({ x: 150, y: 250, width: 100, height: 50 });
+    expect(looks.figureTextBox(box, 0)).toEqual(box);
   });
 });
 

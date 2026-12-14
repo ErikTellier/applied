@@ -43,11 +43,14 @@ import {
   formOf,
   inspectorEdits,
   lookEdits,
+  SHAPE_FORMS,
   type Picked,
 } from '../../src/board/inspector-edits.js';
 import {
   CORNERS_PILL,
   DEFAULT_LOOK,
+  FIGURE_TRIANGLE,
+  figureOf,
   packFreeLook,
   packLook,
   PILL_RADIUS,
@@ -354,6 +357,27 @@ describe('formEdits', () => {
       formOf(brick({ look: packFreeLook({ radius: 5, slant: 0, points: 0, opacity: 100 }) })),
     ).toBe(-1);
     expect(formOf(brick({ shape: SHAPE_NOTE }))).toBe(-1);
+  });
+
+  it('turns a box into a triangle, which stays the Triangle whatever its corners', () => {
+    const at = SHAPE_FORMS.findIndex((form) => form.name === 'Triangle');
+    const [edit] = formEdits([rect], at, undefined);
+    const look = edit?.op === 'update' ? (edit.fields.look ?? 0) : 0;
+
+    expect(figureOf(look)).toBe(FIGURE_TRIANGLE);
+    expect(formOf(brick({ look }))).toBe(at);
+    const rounder = packFreeLook({
+      radius: 20,
+      slant: 0,
+      points: 0,
+      opacity: 100,
+      figure: FIGURE_TRIANGLE,
+    });
+    expect(formOf(brick({ look: rounder }))).toBe(at);
+    // Back to a rectangle: no figure left
+    expect(formEdits([{ key: '#1', fields: brick({ look }) }], 0, undefined)).toEqual([
+      { op: 'update', id: 1, fields: { look: 0 } },
+    ]);
   });
 
   it('sets the shape and the outline in one change, the opacity kept', () => {

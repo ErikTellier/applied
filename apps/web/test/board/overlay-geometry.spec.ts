@@ -15,7 +15,9 @@ import {
   lineWidth,
   snappedBox,
   type DeviceBox,
+  figureHalo,
 } from '../../src/board/overlay-geometry.js';
+import { FIGURE_TRIANGLE, lookDistance, packFreeLook } from '@applied/contracts/look';
 // Imported up front, not in its test: under the load of a full check, loading the selection's
 // modules took longer than a test is given
 import { FRAME_OFFSET_PX } from '../../src/board/selection.js';
@@ -161,5 +163,37 @@ describe('guides', () => {
 describe('the frame’s gap', () => {
   it('is the one the handles are hit at (selection.ts)', () => {
     expect(FRAME_GAP_PX).toBe(FRAME_OFFSET_PX);
+  });
+});
+
+describe('figureHalo (docs/specs/more-shapes.md)', () => {
+  const box = { x: 100, y: 200, width: 200, height: 100 };
+  const look = packFreeLook({
+    radius: 8,
+    slant: 0,
+    points: 0,
+    opacity: 100,
+    figure: FIGURE_TRIANGLE,
+  });
+
+  it("runs its line's middle HALO_PX / 2 outside a triangle, its edges and its rounded corners", () => {
+    // At scale 1, a CSS pixel a board unit and a device pixel
+    const segments = figureHalo(box, look, box, 1);
+
+    // Three edges, each with the corner after it in six steps
+    expect(segments).toHaveLength(21);
+
+    for (const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] of segments) {
+      expect(lookDistance(box, look, { x: x0, y: y0 })).toBeCloseTo(HALO_PX / 2, 6);
+      expect(lookDistance(box, look, { x: x1, y: y1 })).toBeCloseTo(HALO_PX / 2, 6);
+    }
+  });
+
+  it('turns with its brick about its centre', () => {
+    const [still] = figureHalo(box, look, box, 1);
+    const [turned] = figureHalo(box, look, box, 1, 0.5);
+    // Half a turn: each point mirrored through the centre (200, 250)
+    expect(turned?.[0]).toBeCloseTo(400 - (still?.[0] ?? 0), 6);
+    expect(turned?.[1]).toBeCloseTo(500 - (still?.[1] ?? 0), 6);
   });
 });

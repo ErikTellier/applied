@@ -1442,6 +1442,7 @@ export class Selection {
         measure,
         fields.shape,
         isRich,
+        fields.look ?? 0,
       );
 
       if (box.width > fields.width) {

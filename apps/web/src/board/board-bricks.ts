@@ -98,9 +98,13 @@ vec2 inwardNormal(vec2 a, vec2 b) {
 // A look's values, as board.look.ts's lookValues() reads them from its two halves: the corners'
 // radius (-1 for a pill), the slant and the points as shares of the height, the fill's opacity.
 // A look whose bit 31 is set holds its values (docs/specs/free-values.md); a smaller one indexes
-// the presets of before (docs/specs/shape-settings.md)
-void lookValues(int lo, int hi, out float radius, out float share, out float points, out float opacity) {
+// the presets of before (docs/specs/shape-settings.md). Its figure (docs/specs/more-shapes.md), in a
+// free look's bits 27 to 30, 0 for none
+void lookValues(int lo, int hi, out float radius, out float share, out float points, out float opacity, out int figure) {
+  figure = 0;
+
   if ((hi & 0x8000) != 0) {
+    figure = (hi >> 11) & 15;
     int look = lo | ((hi & 0x7ff) << 16);
     int corners = look & 127;
     radius = corners == 64 ? -1.0 : float(corners);
@@ -118,17 +122,22 @@ void lookValues(int lo, int hi, out float radius, out float share, out float poi
 }
 
 // An outlined rectangle's polygon and radius, step by step as board.look.ts's outline() and
-// shrunk() work them out, the box centred on the origin: run for the few bricks with an outline
-void outlineOf(float corner, float share, float pointed, vec2 size, out vec2 region[6], out float radius) {
+// shrunk() work them out, the box centred on the origin: run for the few bricks with an outline.
+// A triangle (docs/specs/more-shapes.md) is its apex at the top's middle and the bottom's corners,
+// its slant and points unused; its three vertices are padded to six with the last
+void outlineOf(float corner, float share, float pointed, int figure, vec2 size, out vec2 region[6], out float radius) {
   float w = size.x;
   float h = size.y;
+  share = figure == 0 ? share : 0.0;
   float lean = min(abs(share) * h, w / 2.0);
   float wide = w - lean;
-  float deep = min(pointed * h, wide / 2.0);
+  float deep = figure == 0 ? min(pointed * h, wide / 2.0) : 0.0;
   vec2 v[6];
-  int n = deep > 0.0 ? 6 : 4;
+  int n = figure == 1 ? 3 : (deep > 0.0 ? 6 : 4);
 
-  if (n == 6) {
+  if (n == 3) {
+    v = vec2[6](vec2(w / 2.0, 0.0), vec2(w, h), vec2(0.0, h), vec2(0.0, h), vec2(0.0, h), vec2(0.0, h));
+  } else if (n == 6) {
     v = vec2[6](
       vec2(deep, 0.0),
       vec2(wide - deep, 0.0),
@@ -303,21 +312,23 @@ void main() {
   float share;
   float pointed;
   float opacity;
-  // The look's two halves; the lock's bit 30 left out
+  int figure;
+  // The look's two halves
   lookValues(
     int(aLook.x * 65535.0 + 0.5),
-    int(aLook.y * 65535.0 + 0.5) & 0xbfff,
+    int(aLook.y * 65535.0 + 0.5),
     rounding,
     share,
     pointed,
-    opacity
+    opacity,
+    figure
   );
   vec2 region[6] = vec2[6](vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0));
   float radius = 0.0;
-  bool outlined = shape == 0 && (rounding != 8.0 || share != 0.0 || pointed != 0.0);
+  bool outlined = shape == 0 && (rounding != 8.0 || share != 0.0 || pointed != 0.0 || figure != 0);
 
   if (outlined) {
-    outlineOf(rounding, share, pointed, aRect.zw, region, radius);
+    outlineOf(rounding, share, pointed, figure, aRect.zw, region, radius);
   }
 
   vPoly0 = vec4(region[0], region[1]);
@@ -340,7 +351,7 @@ void main() {
   // The fill's and the colour's paints, the theme's or the board's own
   vFill = fillPaint.rgb;
   vInk = paintAt(COLOR_ROW, int(aFill.g * 255.0 + 0.5));
-  vBorder = float(int(aAngle.y * 65535.0 + 0.5) & 255) * 0.5;
+  vBorder = float(int(aAngle.y * 65535.0 + 0.5) & 127) * 0.5;
   vDashed = float((style >> 2) & 1);
   vShape = float(shape);
   // The share of the pixel a tiny brick covers; -1 for a brick drawn with its shape

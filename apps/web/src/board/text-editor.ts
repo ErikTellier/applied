@@ -31,7 +31,7 @@ import type { Selection, SelectionEditor } from './selection.js';
 import {
   LINE_HEIGHT_RATIO,
   paddingOf,
-  textBoxScale,
+  textSharesOf,
   textSizeOf,
   titleBox,
   type Measure,
@@ -149,16 +149,16 @@ export class TextEditor {
 
     const corner = boardToScreen(view, viewport, fields);
     const padding = paddingOf(fields.shape) * view.scale;
-    // The text's box, the same centre as the brick's: the brick for a rectangle, the rectangle
-    // inscribed in an ellipse; the padding within
-    const scale = textBoxScale(fields.shape);
+    // The text's box: the brick for a rectangle, the rectangle inscribed in an ellipse, the same
+    // centre; a figure's own (docs/specs/more-shapes.md); the padding within
+    const { across, down, lower } = textSharesOf(fields.shape, fields.look ?? 0);
     const inset = {
-      x: (fields.width * view.scale * (1 - scale)) / 2 + padding,
-      y: (fields.height * view.scale * (1 - scale)) / 2 + padding,
+      x: (fields.width * view.scale * (1 - across)) / 2 + padding,
+      y: (fields.height * view.scale * (1 - down)) / 2 + padding,
     };
     const box = {
       x: corner.x + inset.x,
-      y: corner.y + inset.y,
+      y: corner.y + inset.y + lower * fields.height * view.scale,
       width: Math.max(fields.width * view.scale - 2 * inset.x, 0),
       height: Math.max(fields.height * view.scale - 2 * inset.y, 0),
     };

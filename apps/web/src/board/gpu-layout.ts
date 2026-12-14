@@ -7,12 +7,12 @@
 // hand-sized), then the angle (float32, in turns, docs/specs/rotation.md: x, y, width and height
 // stay the brick's unturned, turned about its centre; a uint16 of ANGLE_STEPS a turn, as the
 // chunk holds it, then the border's width in half units, its preset's or its own, and a byte kept
-// for the text's size, docs/specs/free-values.md), then the look (uint16, packed as
+// for the text's size, docs/specs/free-values.md), then the look (uint32, packed as
 // board.look.ts holds it: a rectangle's corners, slant and points, a fill's opacity,
-// docs/specs/shape-settings.md), then the flags (uint8: bit 0 a locked brick, docs/specs/lock.md)
-// and a byte kept at 0. The fill and the colour take their whole bytes, 0 to 255
-// (docs/specs/free-values.md). Positions are kept relative to their
-// chunk, as a game keeps them near a floating origin: small numbers keep float32's precision at
+// docs/specs/shape-settings.md, its figure in bits 27 to 30, docs/specs/more-shapes.md). A locked
+// brick (docs/specs/lock.md) has the border's byte's bit 7 set: a width takes at most 5 bits. The
+// fill and the colour take their whole bytes, 0 to 255 (docs/specs/free-values.md). Positions are
+// kept relative to their chunk, as a game keeps them near a floating origin: small numbers keep float32's precision at
 // the largest zoom, where absolute ones would jitter. One buffer a chunk, uploaded once when it
 // arrives.
 import {
@@ -98,12 +98,12 @@ export function angleStep(angle: number): number {
  * Returns: its border's width in half units (docs/specs/free-values.md)
  */
 export function borderHalvesAt(bytes: Uint8Array, i: number): number {
-  return bytes[i * INSTANCE_BYTES + BORDER_OFFSET] ?? 0;
+  return (bytes[i * INSTANCE_BYTES + BORDER_OFFSET] ?? 0) & BORDER_HALVES_MASK;
 }
 
 /**
  * Where an instance's look lies, a uint32 (docs/specs/shape-settings.md, free-values.md): its bit
- * 31 marks a look of free values, its bit 30 is the lock's (FLAGS_OFFSET).
+ * 31 marks a look of free values, its bits 27 to 30 a figure (docs/specs/more-shapes.md).
  */
 export const LOOK_OFFSET = ANGLE_OFFSET + 4;
 
@@ -168,14 +168,11 @@ export function textBandAt(bytes: Uint8Array, i: number): number {
   return (bytes[i * INSTANCE_BYTES + LETTERING_OFFSET] ?? 0) & LETTERING_SIZE_MASK;
 }
 
-/** Where an instance's flags lie: the look's last byte (docs/specs/free-values.md). */
-export const FLAGS_OFFSET = LOOK_OFFSET + 3;
-
-/** The bit of an instance's flags that marks a locked brick (docs/specs/lock.md): the look's 30. */
-export const LOCKED_FLAG = 0x40;
-
-// The lock's bit in the look's upper half, left out when the look is read
-const LOCKED_HALF = LOCKED_FLAG << 8;
+/** The bit of an instance's border byte that marks a locked brick (docs/specs/lock.md), and the
+ * bits that hold the width in half units (0 to MAX_BORDER_HALVES): the look's last bits hold a
+ * figure (docs/specs/more-shapes.md). */
+export const LOCKED_FLAG = 0x80;
+export const BORDER_HALVES_MASK = 0x7f;
 
 /**
  * lockedAt
@@ -184,7 +181,7 @@ const LOCKED_HALF = LOCKED_FLAG << 8;
  * Returns: whether it is locked (docs/specs/lock.md)
  */
 export function lockedAt(bytes: Uint8Array, i: number): boolean {
-  return ((bytes[i * INSTANCE_BYTES + FLAGS_OFFSET] ?? 0) & LOCKED_FLAG) !== 0;
+  return ((bytes[i * INSTANCE_BYTES + BORDER_OFFSET] ?? 0) & LOCKED_FLAG) !== 0;
 }
 
 /**
@@ -253,21 +250,21 @@ export function richAt(bytes: Uint8Array, i: number): boolean {
  * lookAt
  *
  * Args:    shorts: a chunk's instances, as uint16; i: a brick of it
- * Returns: its look (docs/specs/shape-settings.md, free-values.md), 0 for none, its lock left out
+ * Returns: its look (docs/specs/shape-settings.md, free-values.md), 0 for none
  */
 export function lookAt(shorts: Uint16Array, i: number): number {
   const at = i * (INSTANCE_BYTES / 2) + LOOK_SHORT;
-  return ((shorts[at] ?? 0) | (((shorts[at + 1] ?? 0) & ~LOCKED_HALF) << 16)) >>> 0;
+  return ((shorts[at] ?? 0) | ((shorts[at + 1] ?? 0) << 16)) >>> 0;
 }
 
 /**
  * lookHalves
  *
- * Args:    look: a packed look; locked: whether its brick is locked
- * Returns: the two uint16 an instance holds them in, the lock in the second's bit 14
+ * Args:    look: a packed look
+ * Returns: the two uint16 an instance holds it in
  */
-export function lookHalves(look: number, locked: boolean): [number, number] {
-  return [look & 0xffff, ((look >>> 16) & ~LOCKED_HALF) | (locked ? LOCKED_HALF : 0)];
+export function lookHalves(look: number): [number, number] {
+  return [look & 0xffff, look >>> 16];
 }
 
 /**
@@ -301,15 +298,15 @@ export function toGpuLayout(chunk: Chunk): ArrayBuffer {
     floats[at + 1] = Math.floor(cell / CHUNK_CELLS) * CELL_SIZE + value(chunk.y, i) * CHUNK_STEP;
     floats[at + 2] = value(chunk.width, i) * CHUNK_STEP;
     floats[at + 3] = value(chunk.height, i) * CHUNK_STEP;
-    // The theme's fill and colour; a board's own are set below. The lock goes in the flags
+    // The theme's fill and colour; a board's own are set below
     bytes[fill] = paint.fill;
     bytes[fill + 1] = paint.color;
-    bytes[i * INSTANCE_BYTES + FLAGS_OFFSET] = paint.locked === 1 ? LOCKED_FLAG : 0;
     bytes[fill + 2] = value(chunk.lettering, i);
     bytes[fill + 3] = value(chunk.style, i);
     shorts[i * (INSTANCE_BYTES / 2) + ANGLE_SHORT] = value(chunk.angle, i);
-    // The border's preset width; a width of its own is set below (docs/specs/free-values.md)
-    bytes[i * INSTANCE_BYTES + BORDER_OFFSET] = borderHalves(value(chunk.style, i) & 3);
+    // The border's preset width, a width of its own set below (docs/specs/free-values.md); the lock
+    bytes[i * INSTANCE_BYTES + BORDER_OFFSET] =
+      borderHalves(value(chunk.style, i) & 3) | (paint.locked === 1 ? LOCKED_FLAG : 0);
   });
 
   // The borders of their own width and the texts of their own size, the few bricks that have one
@@ -318,8 +315,10 @@ export function toGpuLayout(chunk: Chunk): ArrayBuffer {
 
   for (let n = 0; n < sized.length; n += 1) {
     const at = value(sized, n) * INSTANCE_BYTES;
-    // A width of 0 is the preset's, already written; the text's own size, or 0
-    bytes[at + BORDER_OFFSET] = value(sizes, n * 2) || (bytes[at + BORDER_OFFSET] ?? 0);
+    // A width of 0 is the preset's, already written; the lock kept; the text's own size, or 0
+    const now = bytes[at + BORDER_OFFSET] ?? 0;
+    bytes[at + BORDER_OFFSET] =
+      (value(sizes, n * 2) || now & BORDER_HALVES_MASK) | (now & LOCKED_FLAG);
     bytes[at + TEXT_PX_OFFSET] = value(sizes, n * 2 + 1);
   }
 
@@ -330,8 +329,7 @@ export function toGpuLayout(chunk: Chunk): ArrayBuffer {
     const at = value(index, n) * (INSTANCE_BYTES / 2) + LOOK_SHORT;
     const packed = value(look, n);
     shorts[at] = packed & 0xffff;
-    // The upper half keeps the lock, set above
-    shorts[at + 1] = ((packed >>> 16) & ~LOCKED_HALF) | ((shorts[at + 1] ?? 0) & LOCKED_HALF);
+    shorts[at + 1] = packed >>> 16;
   }
 
   // The bricks painted in the board's own colours (docs/specs/free-values.md)

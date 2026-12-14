@@ -52,7 +52,7 @@ import {
   borderHalvesAt,
   chunkKey,
   FILL_OFFSET,
-  FLAGS_OFFSET,
+  BORDER_OFFSET,
   LOCKED_FLAG,
   INSTANCE_BYTES,
   letteringAt,
@@ -271,7 +271,7 @@ export class LiveLayer {
         order: chunk.order[index] ?? 0,
         groups: chunk.groups ? groupsAt(chunk.groups, index) : [],
         angle: angleAt(shorts, index),
-        locked: ((bytes[at * 4 + FLAGS_OFFSET] ?? 0) & LOCKED_FLAG) !== 0,
+        locked: ((bytes[at * 4 + BORDER_OFFSET] ?? 0) & LOCKED_FLAG) !== 0,
         image: imageOf(chunk.images, index),
         ...insideFieldsOf(chunk.insides, index),
         ...layoutFieldsOf(chunk.layouts, index),
@@ -694,16 +694,16 @@ export function writeLiveInstance(
     fields.handSized ? 1 : 0,
     fields.rich === true ? 1 : 0,
   );
-  // The angle, then the border's width in half units and the text's own size in units, 0 for its
-  // preset's (docs/specs/free-values.md)
+  // The angle, then the border's width in half units with the lock (docs/specs/lock.md) and the
+  // text's own size in units, 0 for its preset's (docs/specs/free-values.md)
   new Uint16Array(instances.buffer, at * 4 + ANGLE_OFFSET, 2).set([
     angleStep(fields.angle),
-    borderHalves(fields.border, fields.borderWidth) | ((fields.textPx ?? 0) << 8),
+    borderHalves(fields.border, fields.borderWidth) |
+      (fields.locked ? LOCKED_FLAG : 0) |
+      ((fields.textPx ?? 0) << 8),
   ]);
-  // The look (docs/specs/shape-settings.md), then the flags: the lock (docs/specs/lock.md)
-  new Uint16Array(instances.buffer, at * 4 + LOOK_OFFSET, 2).set(
-    lookHalves(fields.look ?? 0, fields.locked),
-  );
+  // The look (docs/specs/shape-settings.md, more-shapes.md)
+  new Uint16Array(instances.buffer, at * 4 + LOOK_OFFSET, 2).set(lookHalves(fields.look ?? 0));
   instances[at + CHUNK_FLOATS] = rank;
 }
 

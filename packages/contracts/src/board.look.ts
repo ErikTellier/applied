@@ -7,15 +7,16 @@
 // (fixtures/looks.json) hold the cases both test suites check.
 //
 // The outline is a convex polygon of 4 vertices (a rectangle, slanted or not) or 6 (with points),
-// its corners rounded: the shape is every point within the corner radius of the polygon shrunk by
-// that radius. Being centrally symmetric, the polygon can always be shrunk by up to its inradius, to
-// which the radius is held.
+// or a figure's (docs/specs/more-shapes.md: 3 for a triangle), its corners rounded: the shape is
+// every point within the corner radius of the polygon shrunk by that radius. The radius is held to
+// the distance from the box's centre to the nearest edge, so the shrunk polygon is never empty.
 //
 // Free values (docs/specs/free-values.md): a look whose bit 31 is set holds its values themselves
 // rather than indexes: the corners' radius (bits 0–6: 0 to 63 units, 64 a pill), the slant (bits
 // 7–13: −40 to 40 % of the height, stored plus 40), the points (bits 14–19: 0 to 50 % of the
-// height) and the fill's transparency (bits 20–26: 0 to 100 %, so that 0 is opaque). Bits 27–30 stay
-// 0. A look of 9 bits or less is read as before, so no brick is rewritten.
+// height) and the fill's transparency (bits 20–26: 0 to 100 %, so that 0 is opaque). Bits 27–30
+// hold a figure (docs/specs/more-shapes.md), 0 for none: a figure's look is always free. A look of 9
+// bits or less is read as before, so no brick is rewritten.
 
 import {
   SHAPE_DIAMOND,
@@ -117,6 +118,25 @@ export const MAX_SLANT = 40;
 export const MAX_POINTS = 50;
 
 /**
+ * A rectangle's figures (docs/specs/more-shapes.md), in a free look's bits 27–30: none (its
+ * outline of corners, slant and points), then each figure built so far, 1 to MAX_FIGURE.
+ */
+export const FIGURE_SHIFT = 27;
+export const FIGURE_NONE = 0;
+export const FIGURE_TRIANGLE = 1;
+export const MAX_FIGURE = FIGURE_TRIANGLE;
+
+/**
+ * figureOf
+ *
+ * Args:    look: a packed look
+ * Returns: its figure, FIGURE_NONE for a look of indexes or without one
+ */
+export function figureOf(look: number): number {
+  return (look & FREE_LOOK) === 0 ? FIGURE_NONE : (look >>> FIGURE_SHIFT) & 15;
+}
+
+/**
  * LookValues
  *
  * Usage:  a look's values: the corners' radius in board units (null for a pill), the slant and
@@ -134,13 +154,15 @@ export interface LookValues {
  *
  * Usage:  a free look's values as the inspector and the agents give them: the radius in whole
  *         units (PILL_RADIUS for a pill), the slant and the points in whole percents of the
- *         height, the fill's opacity in whole percents.
+ *         height, the fill's opacity in whole percents; a figure (docs/specs/more-shapes.md),
+ *         absent for none, whose slant and points are unused.
  */
 export interface FreeLook {
   radius: number;
   slant: number;
   points: number;
   opacity: number;
+  figure?: number;
 }
 
 /**
@@ -152,11 +174,14 @@ export interface FreeLook {
  */
 export function freeLookOf(look: number): FreeLook {
   if ((look & FREE_LOOK) !== 0) {
+    const figure = figureOf(look);
+
     return {
       radius: look & 127,
       slant: ((look >>> 7) & 127) - MAX_SLANT,
       points: (look >>> 14) & 63,
       opacity: 100 - ((look >>> 20) & 127),
+      ...(figure === FIGURE_NONE ? {} : { figure }),
     };
   }
 
@@ -174,8 +199,9 @@ export function freeLookOf(look: number): FreeLook {
  * packFreeLook
  *
  * Args:    look: its values, each held to its range and rounded
- * Returns: the look packed: of indexes when every value is one of the presets (0 for today's
- *          look), so a look set from the presets is stored as it was before; else a free look
+ * Returns: the look packed: of indexes when every value is one of the presets and there is no
+ *          figure (0 for today's look), so a look set from the presets is stored as it was before;
+ *          else a free look
  */
 export function packFreeLook(look: FreeLook): number {
   const hold = (value: number, low: number, high: number): number =>
@@ -184,18 +210,24 @@ export function packFreeLook(look: FreeLook): number {
   const slant = hold(look.slant, -MAX_SLANT, MAX_SLANT);
   const points = hold(look.points, 0, MAX_POINTS);
   const opacity = hold(look.opacity, 0, 100);
+  const figure = hold(look.figure ?? FIGURE_NONE, FIGURE_NONE, MAX_FIGURE);
 
   const corners = radius === PILL_RADIUS ? CORNERS_PILL : CORNER_RADII.indexOf(radius as 8);
   const slantAt = SLANTS.findIndex((share) => Math.round(share * 100) === slant);
   const pointsAt = POINTS.findIndex((share) => Math.round(share * 100) === points);
   const opacityAt = OPACITIES.findIndex((share) => Math.round(share * 100) === opacity);
 
-  if (corners >= 0 && slantAt >= 0 && pointsAt >= 0 && opacityAt >= 0) {
+  if (figure === FIGURE_NONE && corners >= 0 && slantAt >= 0 && pointsAt >= 0 && opacityAt >= 0) {
     return packLook({ corners, slant: slantAt, points: pointsAt, opacity: opacityAt });
   }
 
   return (
-    (FREE_LOOK | radius | ((slant + MAX_SLANT) << 7) | (points << 14) | ((100 - opacity) << 20)) >>>
+    (FREE_LOOK |
+      radius |
+      ((slant + MAX_SLANT) << 7) |
+      (points << 14) |
+      ((100 - opacity) << 20) |
+      (figure << FIGURE_SHIFT)) >>>
     0
   );
 }
@@ -222,7 +254,7 @@ export function lookValues(look: number): LookValues {
  *
  * Args:    value: anything
  * Returns: whether it is a packed look: an integer from 0 to MAX_LOOK whose slant is one of SLANTS,
- *          or a free look whose values are in their ranges and whose bits 27–30 are 0
+ *          or a free look whose values are in their ranges and whose figure is one built
  */
 export function isLook(value: unknown): value is number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
@@ -233,7 +265,7 @@ export function isLook(value: unknown): value is number {
     return unpackLook(value).slant < SLANTS.length;
   }
 
-  if (value > 0xffff_ffff || value < FREE_LOOK || (value & 0x7800_0000) !== 0) {
+  if (value > 0xffff_ffff || value < FREE_LOOK || figureOf(value) > MAX_FIGURE) {
     return false;
   }
 
@@ -285,15 +317,37 @@ export function minSideOf(shape: number): number | undefined {
  * hasOutline
  *
  * Args:    look: a packed look
- * Returns: whether a rectangle with it is drawn other than today: its corners, slant or points set
+ * Returns: whether a rectangle with it is drawn other than today: its corners, slant or points set,
+ *          or a figure
  */
 export function hasOutline(look: number): boolean {
   if ((look & FREE_LOOK) === 0) {
     return (look & ((1 << OPACITY_SHIFT) - 1)) !== 0;
   }
 
-  const { radius, slant, points } = freeLookOf(look);
-  return radius !== 8 || slant !== 0 || points !== 0;
+  const { radius, slant, points, figure } = freeLookOf(look);
+  return radius !== 8 || slant !== 0 || points !== 0 || figure !== undefined;
+}
+
+/**
+ * figureTextBox
+ *
+ * Args:    box: a rectangle's box; look: its packed look
+ * Returns: the box its text lies in (docs/specs/more-shapes.md): a triangle's the largest
+ *          rectangle it holds of the box's proportions, half its width and height on its base; the
+ *          whole box for a rectangle without a figure
+ */
+export function figureTextBox(box: LookBox, look: number): LookBox {
+  if (figureOf(look) === FIGURE_TRIANGLE) {
+    return {
+      x: box.x + box.width / 4,
+      y: box.y + box.height / 2,
+      width: box.width / 2,
+      height: box.height / 2,
+    };
+  }
+
+  return { ...box };
 }
 
 /**
@@ -326,7 +380,7 @@ export interface LookBox {
  * Outline
  *
  * Usage:  a rectangle's outline: its polygon's vertices clockwise on the screen (y down) from the
- *         top left, 4 or 6, and the corner radius; the shape is every point within `radius` of
+ *         top left (a triangle's from its apex), 3, 4 or 6, and the corner radius; the shape is every point within `radius` of
  *         `inner`, the polygon shrunk by `radius` (as many vertices, some of them equal when an
  *         edge vanishes).
  */
@@ -342,32 +396,40 @@ export interface Outline {
  * Args:    box: a rectangle's box; look: its packed look
  * Returns: its outline. The slant takes |slant| × height off the width and shears the rest, the
  *          points are at most half the remaining width deep, the radius is held to the polygon's
- *          inradius (a pill's is half its shorter side).
+ *          inradius (a pill's is half its shorter side). A triangle (docs/specs/more-shapes.md) is
+ *          its apex at the top's middle and the bottom's two corners, its slant and points unused.
  */
 export function outline(box: LookBox, look: number): Outline {
   const values = lookValues(look);
   const { x, y, width: w, height: h } = box;
-  const share = values.slant;
+  const figure = figureOf(look);
+  const share = figure === FIGURE_NONE ? values.slant : 0;
   const lean = Math.min(Math.abs(share) * h, w / 2);
   const wide = w - lean;
-  const deep = Math.min(values.points * h, wide / 2);
+  const deep = figure === FIGURE_NONE ? Math.min(values.points * h, wide / 2) : 0;
   // The polygon before the shear, in the brick's own units
   const local: [number, number][] =
-    deep > 0
+    figure === FIGURE_TRIANGLE
       ? [
-          [deep, 0],
-          [wide - deep, 0],
-          [wide, h / 2],
-          [wide - deep, h],
-          [deep, h],
-          [0, h / 2],
-        ]
-      : [
-          [0, 0],
-          [wide, 0],
-          [wide, h],
+          [w / 2, 0],
+          [w, h],
           [0, h],
-        ];
+        ]
+      : deep > 0
+        ? [
+            [deep, 0],
+            [wide - deep, 0],
+            [wide, h / 2],
+            [wide - deep, h],
+            [deep, h],
+            [0, h / 2],
+          ]
+        : [
+            [0, 0],
+            [wide, 0],
+            [wide, h],
+            [0, h],
+          ];
   // A positive slant moves the top right, a negative one the bottom
   const shear = (v: number): number =>
     share > 0 ? lean * (1 - v / h) : share < 0 ? lean * (v / h) : 0;

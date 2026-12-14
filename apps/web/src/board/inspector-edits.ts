@@ -41,6 +41,8 @@ import {
   packFreeLook,
   packLook,
   PILL_RADIUS,
+  FIGURE_NONE,
+  FIGURE_TRIANGLE,
   type FreeLook,
   type Look,
 } from '@applied/contracts/look';
@@ -192,6 +194,7 @@ export function lineEdits(
         measure,
         fields.shape,
         true,
+        fields.look ?? 0,
       );
 
       if (box.width > fields.width) {
@@ -224,15 +227,16 @@ const LOOK_FIELDS: Record<LookProperty, keyof FreeLook> = {
 
 /** A choice of the Shape place (docs/specs/inspector-per-element.md, items 2 and 3): its name,
  * and the shape it turns a box into, with the outline it gives a rectangle (the default one for
- * an ellipse or a diamond). */
+ * an ellipse or a diamond), or its figure (docs/specs/more-shapes.md). */
 export interface ShapeForm {
   name: string;
   shape: number;
   look: Look;
+  figure?: number;
 }
 
 /** The Shape place's choices, in its order: the three shapes, then the outlines a rectangle takes
- * (docs/specs/shape-settings.md, item 8), Dot last. */
+ * (docs/specs/shape-settings.md, item 8) and Dot, then the figures (docs/specs/more-shapes.md). */
 export const SHAPE_FORMS: readonly ShapeForm[] = [
   { name: 'Rectangle', shape: SHAPE_RECTANGLE, look: DEFAULT_LOOK },
   { name: 'Ellipse', shape: SHAPE_ELLIPSE, look: DEFAULT_LOOK },
@@ -241,6 +245,8 @@ export const SHAPE_FORMS: readonly ShapeForm[] = [
   { name: 'Input / output', shape: SHAPE_RECTANGLE, look: { ...DEFAULT_LOOK, slant: 1 } },
   { name: 'Preparation', shape: SHAPE_RECTANGLE, look: { ...DEFAULT_LOOK, points: 2 } },
   { name: 'Dot', shape: SHAPE_RECTANGLE, look: { ...DEFAULT_LOOK, corners: CORNERS_PILL } },
+  // The figures (docs/specs/more-shapes.md), their corners rounded by the radius they keep
+  { name: 'Triangle', shape: SHAPE_RECTANGLE, look: DEFAULT_LOOK, figure: FIGURE_TRIANGLE },
 ];
 
 /** The Dot's index in SHAPE_FORMS, and the side it brings its brick to about its centre. */
@@ -282,8 +288,15 @@ export function formOf(fields: Pick<BrickFields, 'shape' | 'look' | 'width' | 'h
 
   const now = freeLookOf(fields.look ?? NO_LOOK);
 
+  const figure = now.figure ?? FIGURE_NONE;
+
   return SHAPE_FORMS.findIndex((form, index) => {
     const outline = freeLookOf(packLook(form.look));
+
+    // A figure is its choice whatever its corners (docs/specs/more-shapes.md)
+    if (figure !== FIGURE_NONE || form.figure !== undefined) {
+      return form.shape === fields.shape && form.figure === figure;
+    }
 
     return (
       index !== DOT_FORM &&
@@ -328,6 +341,7 @@ export function formEdits(
     const look = packFreeLook({
       ...freeLookOf(packLook(form.look)),
       opacity: freeLookOf(now).opacity,
+      ...(form.figure === undefined ? {} : { figure: form.figure }),
     });
     const change: Partial<BrickFields> = {};
 
@@ -353,8 +367,12 @@ export function formEdits(
         change.width = size.width;
         change.height = size.height;
       }
-    } else if (change.shape !== undefined && !fields.handSized && measure) {
-      // A diamond's text box is smaller: a box that follows its text grows to hold it
+    } else if (
+      (change.shape !== undefined || change.look !== undefined) &&
+      !fields.handSized &&
+      measure
+    ) {
+      // A diamond's or a figure's text box is smaller: a box that follows its text grows to hold it
       const box = fitBox(
         fields.text,
         codeOf(fields),
@@ -363,6 +381,7 @@ export function formEdits(
         measure,
         form.shape,
         fields.rich === true,
+        change.look ?? now,
       );
 
       if (box.width > fields.width) {
@@ -732,6 +751,7 @@ export function inspectorEdits(
         measure,
         property === 'shape' ? value : fields.shape,
         fields.rich === true,
+        fields.look ?? 0,
       );
 
       if (box.width > fields.width) {

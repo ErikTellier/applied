@@ -198,7 +198,7 @@ fn draws_a_tree_laid_out_by_applied_and_arranges_it_again_when_edited() {
                 "nodes": [
                     { "key": "lead", "text": "Lead" },
                     { "key": "a", "text": "Front end" },
-                    { "key": "b", "text": "Back end" },
+                    { "key": "b", "text": "Back end", "shape": "triangle" },
                     { "key": "c", "text": "Design", "shape": "pill", "fill": "blue" },
                 ],
                 "edges": [
@@ -230,6 +230,11 @@ fn draws_a_tree_laid_out_by_applied_and_arranges_it_again_when_edited() {
         }
 
         assert_eq!(brick(&read, &design)["shape"], json!("pill"));
+        // A figure (docs/specs/more-shapes.md), named as it was given
+        assert_eq!(
+            brick(&read, &drawn["nodes"]["b"])["shape"],
+            json!("triangle")
+        );
         assert_eq!(brick(&read, &design)["fill"], json!("blue"));
 
         // A label, named "label" as agents often do, is the arrow's text

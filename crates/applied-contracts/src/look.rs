@@ -82,16 +82,38 @@ pub const PILL_RADIUS: u32 = 64;
 pub const MAX_SLANT: i32 = 40;
 pub const MAX_POINTS: u32 = 50;
 
+/// A rectangle's figures (docs/specs/more-shapes.md), in a free look's bits 27–30: none (its
+/// outline of corners, slant and points), then each figure built so far, 1 to MAX_FIGURE.
+pub const FIGURE_SHIFT: u32 = 27;
+pub const FIGURE_NONE: u32 = 0;
+pub const FIGURE_TRIANGLE: u32 = 1;
+pub const MAX_FIGURE: u32 = FIGURE_TRIANGLE;
+
+/// figure_of
+///
+/// Args:    look: a packed look
+/// Returns: its figure, FIGURE_NONE for a look of indexes or without one
+/// Purpose: the outline's and the agents' reading of it, as board.look.ts's figureOf
+pub fn figure_of(look: u32) -> u32 {
+    if look & FREE_LOOK == 0 {
+        FIGURE_NONE
+    } else {
+        (look >> FIGURE_SHIFT) & 15
+    }
+}
+
 /// FreeLook
 ///
 /// Usage:  a free look's values in whole numbers: the radius in units (PILL_RADIUS for a pill),
-/// the slant and the points in percents of the height, the fill's opacity in percents.
+/// the slant and the points in percents of the height, the fill's opacity in percents; its figure
+/// (docs/specs/more-shapes.md), FIGURE_NONE for none, whose slant and points are unused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FreeLook {
     pub radius: u32,
     pub slant: i32,
     pub points: u32,
     pub opacity: u32,
+    pub figure: u32,
 }
 
 /// LookValues
@@ -118,6 +140,7 @@ pub fn free_look_of(look: u32) -> FreeLook {
             slant: ((look >> 7) & 127) as i32 - MAX_SLANT,
             points: (look >> 14) & 63,
             opacity: 100u32.saturating_sub((look >> 20) & 127),
+            figure: figure_of(look),
         };
     }
 
@@ -143,6 +166,7 @@ pub fn free_look_of(look: u32) -> FreeLook {
         slant: percent(&SLANTS, slant, 0.0) as i32,
         points: percent(&POINTS, points, 0.0) as u32,
         opacity: percent(&OPACITIES, opacity, 1.0) as u32,
+        figure: FIGURE_NONE,
     }
 }
 
@@ -157,6 +181,7 @@ pub fn pack_free_look(look: FreeLook) -> u32 {
     let slant = look.slant.clamp(-MAX_SLANT, MAX_SLANT);
     let points = look.points.min(MAX_POINTS);
     let opacity = look.opacity.min(100);
+    let figure = look.figure.min(MAX_FIGURE);
 
     let percent = |share: f64| (share * 100.0).round() as i64;
     let corners = if radius == PILL_RADIUS {
@@ -170,8 +195,8 @@ pub fn pack_free_look(look: FreeLook) -> u32 {
         .iter()
         .position(|&o| percent(o) == i64::from(opacity));
 
-    if let (Some(corners), Some(slant), Some(points), Some(opacity)) =
-        (corners, slant_at, points_at, opacity_at)
+    if let (FIGURE_NONE, Some(corners), Some(slant), Some(points), Some(opacity)) =
+        (figure, corners, slant_at, points_at, opacity_at)
     {
         return pack_look(Look {
             corners: corners as u16,
@@ -186,6 +211,7 @@ pub fn pack_free_look(look: FreeLook) -> u32 {
         | (((slant + MAX_SLANT) as u32) << 7)
         | (points << 14)
         | ((100 - opacity) << 20)
+        | (figure << FIGURE_SHIFT)
 }
 
 /// look_values
@@ -234,14 +260,16 @@ pub const fn unpack_look(value: u16) -> Look {
 ///
 /// Args:    value: a whole number
 /// Returns: whether it is a packed look: from 0 to MAX_LOOK, its slant one of SLANTS; or a free
-///          look whose values are in their ranges and whose bits 27–30 are 0
+///          look whose values are in their ranges and whose figure is one built
 /// Purpose: the changes' check of the field and the chunk's of a baked brick
 pub fn is_look(value: i64) -> bool {
     if (0..=i64::from(MAX_LOOK)).contains(&value) {
         return usize::from(unpack_look(value as u16).slant) < SLANTS.len();
     }
 
-    if !(i64::from(FREE_LOOK)..=i64::from(u32::MAX)).contains(&value) || value & 0x7800_0000 != 0 {
+    if !(i64::from(FREE_LOOK)..=i64::from(u32::MAX)).contains(&value)
+        || figure_of(value as u32) > MAX_FIGURE
+    {
         return false;
     }
 
@@ -299,7 +327,8 @@ pub fn min_side_of(shape: u8) -> Option<f64> {
 /// has_outline
 ///
 /// Args:    look: a packed look
-/// Returns: whether a rectangle with it is drawn other than today: its corners, slant or points set
+/// Returns: whether a rectangle with it is drawn other than today: its corners, slant or points set,
+///          or a figure
 /// Purpose: the pictures keep today's path for a rectangle without one
 pub fn has_outline(look: u32) -> bool {
     if look & FREE_LOOK == 0 {
@@ -307,7 +336,7 @@ pub fn has_outline(look: u32) -> bool {
     }
 
     let free = free_look_of(look);
-    free.radius != 8 || free.slant != 0 || free.points != 0
+    free.radius != 8 || free.slant != 0 || free.points != 0 || free.figure != FIGURE_NONE
 }
 
 /// opacity_of
@@ -349,7 +378,7 @@ pub struct LookBox {
 /// Outline
 ///
 /// Usage:  a rectangle's outline: its polygon's vertices clockwise on the screen (y down) from the
-/// top left, 4 or 6, and the corner radius; the shape is every point within `radius` of `inner`,
+/// top left (a triangle's from its apex), 3, 4 or 6, and the corner radius; the shape is every point within `radius` of `inner`,
 /// the polygon shrunk by `radius` (as many vertices, some of them equal when an edge vanishes).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outline {
@@ -363,7 +392,9 @@ pub struct Outline {
 /// Args:    look_box: a rectangle's box; look: its packed look
 /// Returns: its outline. The slant takes |slant| × height off the width and shears the rest, the
 ///          points are at most half the remaining width deep, the radius is held to the polygon's
-///          inradius (a pill's is half its shorter side).
+///          inradius (a pill's is half its shorter side). A triangle (docs/specs/more-shapes.md)
+///          is its apex at the top's middle and the bottom's two corners, its slant and points
+///          unused.
 /// Purpose: what the pictures test their pixels against, through look_distance
 pub fn outline(look_box: LookBox, look: u32) -> Outline {
     let values = look_values(look);
@@ -373,12 +404,23 @@ pub fn outline(look_box: LookBox, look: u32) -> Outline {
         width: w,
         height: h,
     } = look_box;
-    let share = values.slant;
+    let figure = figure_of(look);
+    let share = if figure == FIGURE_NONE {
+        values.slant
+    } else {
+        0.0
+    };
     let lean = (share.abs() * h).min(w / 2.0);
     let wide = w - lean;
-    let deep = (values.points * h).min(wide / 2.0);
+    let deep = if figure == FIGURE_NONE {
+        (values.points * h).min(wide / 2.0)
+    } else {
+        0.0
+    };
     // The polygon before the shear, in the brick's own units
-    let local: Vec<(f64, f64)> = if deep > 0.0 {
+    let local: Vec<(f64, f64)> = if figure == FIGURE_TRIANGLE {
+        vec![(w / 2.0, 0.0), (w, h), (0.0, h)]
+    } else if deep > 0.0 {
         vec![
             (deep, 0.0),
             (wide - deep, 0.0),
@@ -752,6 +794,7 @@ mod tests {
                 slant,
                 points,
                 opacity,
+                figure: FIGURE_NONE,
             })
         };
         assert_eq!(free(8, 0, 0, 100), 0);
@@ -774,13 +817,19 @@ mod tests {
                 slant: -10,
                 points: 20,
                 opacity: 60,
+                figure: FIGURE_NONE,
             }
         );
         assert!(has_outline(look));
         assert!(look_rule(SHAPE_ELLIPSE, look).is_some());
         assert_eq!(opacity_of(free(8, 0, 0, 33)), 0.33);
         assert!(!is_look(i64::from(FREE_LOOK | 65)));
-        assert!(!is_look(i64::from(FREE_LOOK | (1 << 28))));
+        assert!(!is_look(i64::from(
+            FREE_LOOK | ((MAX_FIGURE + 1) << FIGURE_SHIFT)
+        )));
+        assert!(is_look(i64::from(
+            FREE_LOOK | 8 | (FIGURE_TRIANGLE << FIGURE_SHIFT)
+        )));
         assert!(!is_look(i64::from(FREE_LOOK | (101 << 20))));
     }
     use crate::brick::SHAPE_TEXT;
