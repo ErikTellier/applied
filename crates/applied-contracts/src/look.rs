@@ -11,11 +11,16 @@
 // its corners rounded: the shape is every point within the corner radius of the polygon shrunk by
 // that radius. Being centrally symmetric, the polygon can always be shrunk by up to its inradius, to
 // which the radius is held.
+//
+// Free values (docs/specs/free-values.md), as board.look.ts packs them: a look whose bit 31 is set
+// holds its values themselves: the corners' radius (bits 0–6: 0 to 63 units, 64 a pill), the slant
+// (bits 7–13: −40 to 40 % of the height, plus 40), the points (bits 14–19: 0 to 50 %) and the
+// fill's transparency (bits 20–26: 0 to 100 %). A look of 9 bits or less is read as before.
 
 use crate::brick::{SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_NOTE, SHAPE_RECTANGLE};
 
 /// The look of every brick before shape settings: default corners, no slant, no points, opaque.
-pub const NO_LOOK: u16 = 0;
+pub const NO_LOOK: u32 = 0;
 
 /// The corners of a rectangle: as today (8 units), square, large (16), a pill (half its height).
 pub const CORNERS_DEFAULT: u16 = 0;
@@ -67,19 +72,148 @@ const POINTS_BITS: u16 = 3;
 const OPACITY_SHIFT: u16 = 7;
 const OPACITY_BITS: u16 = 3;
 
-/// The largest packed look: 9 bits.
-pub const MAX_LOOK: u16 = (1 << 9) - 1;
+/// The largest packed look of indexes: 9 bits.
+pub const MAX_LOOK: u32 = (1 << 9) - 1;
+
+/// The bit marking a look of free values, and the ranges of its values.
+pub const FREE_LOOK: u32 = 1 << 31;
+pub const MAX_RADIUS: u32 = 63;
+pub const PILL_RADIUS: u32 = 64;
+pub const MAX_SLANT: i32 = 40;
+pub const MAX_POINTS: u32 = 50;
+
+/// FreeLook
+///
+/// Usage:  a free look's values in whole numbers: the radius in units (PILL_RADIUS for a pill),
+/// the slant and the points in percents of the height, the fill's opacity in percents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FreeLook {
+    pub radius: u32,
+    pub slant: i32,
+    pub points: u32,
+    pub opacity: u32,
+}
+
+/// LookValues
+///
+/// Usage:  a look's values as the outline uses them: the radius in units (None for a pill), the
+/// slant and the points as shares of the height, the fill's opacity from 0 to 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LookValues {
+    pub radius: Option<f64>,
+    pub slant: f64,
+    pub points: f64,
+    pub opacity: f64,
+}
+
+/// free_look_of
+///
+/// Args:    look: a packed look, of indexes or of free values
+/// Returns: its values in whole numbers
+/// Purpose: the agents show a look as numbers; look_values reads them
+pub fn free_look_of(look: u32) -> FreeLook {
+    if look & FREE_LOOK != 0 {
+        return FreeLook {
+            radius: look & 127,
+            slant: ((look >> 7) & 127) as i32 - MAX_SLANT,
+            points: (look >> 14) & 63,
+            opacity: 100u32.saturating_sub((look >> 20) & 127),
+        };
+    }
+
+    let Look {
+        corners,
+        slant,
+        points,
+        opacity,
+    } = unpack_look(look as u16);
+    let percent = |table: &[f64], index: u16, none: f64| -> f64 {
+        (table.get(usize::from(index)).copied().unwrap_or(none) * 100.0).round()
+    };
+
+    FreeLook {
+        radius: if corners == CORNERS_PILL {
+            PILL_RADIUS
+        } else {
+            CORNER_RADII
+                .get(usize::from(corners))
+                .copied()
+                .unwrap_or(8.0) as u32
+        },
+        slant: percent(&SLANTS, slant, 0.0) as i32,
+        points: percent(&POINTS, points, 0.0) as u32,
+        opacity: percent(&OPACITIES, opacity, 1.0) as u32,
+    }
+}
+
+/// pack_free_look
+///
+/// Args:    look: its values, each held to its range
+/// Returns: the look packed: of indexes when every value is one of the presets (0 for today's
+///          look), as board.look.ts packs it; else a free look
+/// Purpose: the agents' and the tests' looks by their numbers
+pub fn pack_free_look(look: FreeLook) -> u32 {
+    let radius = look.radius.min(PILL_RADIUS);
+    let slant = look.slant.clamp(-MAX_SLANT, MAX_SLANT);
+    let points = look.points.min(MAX_POINTS);
+    let opacity = look.opacity.min(100);
+
+    let percent = |share: f64| (share * 100.0).round() as i64;
+    let corners = if radius == PILL_RADIUS {
+        Some(usize::from(CORNERS_PILL))
+    } else {
+        CORNER_RADII.iter().position(|&r| r as u32 == radius)
+    };
+    let slant_at = SLANTS.iter().position(|&s| percent(s) == i64::from(slant));
+    let points_at = POINTS.iter().position(|&p| percent(p) == i64::from(points));
+    let opacity_at = OPACITIES
+        .iter()
+        .position(|&o| percent(o) == i64::from(opacity));
+
+    if let (Some(corners), Some(slant), Some(points), Some(opacity)) =
+        (corners, slant_at, points_at, opacity_at)
+    {
+        return pack_look(Look {
+            corners: corners as u16,
+            slant: slant as u16,
+            points: points as u16,
+            opacity: opacity as u16,
+        });
+    }
+
+    FREE_LOOK
+        | radius
+        | (((slant + MAX_SLANT) as u32) << 7)
+        | (points << 14)
+        | ((100 - opacity) << 20)
+}
+
+/// look_values
+///
+/// Args:    look: a packed look, of indexes or of free values
+/// Returns: its values, as the outline and the opacity use them
+/// Purpose: one reading of both forms for the outline and the pictures
+pub fn look_values(look: u32) -> LookValues {
+    let free = free_look_of(look);
+
+    LookValues {
+        radius: (free.radius != PILL_RADIUS).then_some(f64::from(free.radius)),
+        slant: f64::from(free.slant) / 100.0,
+        points: f64::from(free.points) / 100.0,
+        opacity: f64::from(free.opacity) / 100.0,
+    }
+}
 
 /// pack_look
 ///
 /// Args:    look: its fields, each in its range
 /// Returns: the look packed: corners at bits 0–1, slant at 2–4, points at 5–6, opacity at 7–8
 /// Purpose: the gallery and the tests write a look by its fields
-pub const fn pack_look(look: Look) -> u16 {
-    look.corners
+pub const fn pack_look(look: Look) -> u32 {
+    (look.corners
         | (look.slant << SLANT_SHIFT)
         | (look.points << POINTS_SHIFT)
-        | (look.opacity << OPACITY_SHIFT)
+        | (look.opacity << OPACITY_SHIFT)) as u32
 }
 
 /// unpack_look
@@ -99,11 +233,25 @@ pub const fn unpack_look(value: u16) -> Look {
 /// is_look
 ///
 /// Args:    value: a whole number
-/// Returns: whether it is a packed look: from 0 to MAX_LOOK, its slant one of SLANTS
+/// Returns: whether it is a packed look: from 0 to MAX_LOOK, its slant one of SLANTS; or a free
+///          look whose values are in their ranges and whose bits 27–30 are 0
 /// Purpose: the changes' check of the field and the chunk's of a baked brick
 pub fn is_look(value: i64) -> bool {
-    (0..=i64::from(MAX_LOOK)).contains(&value)
-        && usize::from(unpack_look(value as u16).slant) < SLANTS.len()
+    if (0..=i64::from(MAX_LOOK)).contains(&value) {
+        return usize::from(unpack_look(value as u16).slant) < SLANTS.len();
+    }
+
+    if !(i64::from(FREE_LOOK)..=i64::from(u32::MAX)).contains(&value) || value & 0x7800_0000 != 0 {
+        return false;
+    }
+
+    let look = value as u32;
+    let free = free_look_of(look);
+
+    free.radius <= PILL_RADIUS
+        && free.slant.abs() <= MAX_SLANT
+        && free.points <= MAX_POINTS
+        && (look >> 20) & 127 <= 100
 }
 
 // The shapes whose fill may be seen through
@@ -122,19 +270,12 @@ const FILLED: [u8; 5] = [
 ///          only on a rectangle; an opacity only on a rectangle, an ellipse, a diamond, a note or a
 ///          frame
 /// Purpose: the brick's rule (change.rs) and the chunk's check, with the TypeScript's messages
-pub fn look_rule(shape: u8, look: u16) -> Option<&'static str> {
-    let Look {
-        corners,
-        slant,
-        points,
-        opacity,
-    } = unpack_look(look);
-
-    if (corners != 0 || slant != 0 || points != 0) && shape != SHAPE_RECTANGLE {
+pub fn look_rule(shape: u8, look: u32) -> Option<&'static str> {
+    if has_outline(look) && shape != SHAPE_RECTANGLE {
         return Some("only a rectangle has corners, a slant or points");
     }
 
-    if opacity != 0 && !FILLED.contains(&shape) {
+    if opacity_of(look) != 1.0 && !FILLED.contains(&shape) {
         return Some("this shape has no fill opacity");
     }
 
@@ -160,20 +301,29 @@ pub fn min_side_of(shape: u8) -> Option<f64> {
 /// Args:    look: a packed look
 /// Returns: whether a rectangle with it is drawn other than today: its corners, slant or points set
 /// Purpose: the pictures keep today's path for a rectangle without one
-pub fn has_outline(look: u16) -> bool {
-    look & ((1 << OPACITY_SHIFT) - 1) != 0
+pub fn has_outline(look: u32) -> bool {
+    if look & FREE_LOOK == 0 {
+        return look & ((1 << OPACITY_SHIFT) - 1) != 0;
+    }
+
+    let free = free_look_of(look);
+    free.radius != 8 || free.slant != 0 || free.points != 0
 }
 
 /// opacity_of
 ///
 /// Args:    look: a packed look
-/// Returns: the fill's opacity, from 0.25 to 1
+/// Returns: the fill's opacity, from 0 to 1
 /// Purpose: the pictures blend a fill at it
-pub fn opacity_of(look: u16) -> f64 {
-    OPACITIES
-        .get(usize::from((look >> OPACITY_SHIFT) & OPACITY_BITS))
-        .copied()
-        .unwrap_or(1.0)
+pub fn opacity_of(look: u32) -> f64 {
+    if look & FREE_LOOK == 0 {
+        return OPACITIES
+            .get(((look >> OPACITY_SHIFT) & u32::from(OPACITY_BITS)) as usize)
+            .copied()
+            .unwrap_or(1.0);
+    }
+
+    look_values(look).opacity
 }
 
 /// LookPoint
@@ -215,23 +365,18 @@ pub struct Outline {
 ///          points are at most half the remaining width deep, the radius is held to the polygon's
 ///          inradius (a pill's is half its shorter side).
 /// Purpose: what the pictures test their pixels against, through look_distance
-pub fn outline(look_box: LookBox, look: u16) -> Outline {
-    let Look {
-        corners,
-        slant,
-        points,
-        ..
-    } = unpack_look(look);
+pub fn outline(look_box: LookBox, look: u32) -> Outline {
+    let values = look_values(look);
     let LookBox {
         x,
         y,
         width: w,
         height: h,
     } = look_box;
-    let share = SLANTS.get(usize::from(slant)).copied().unwrap_or(0.0);
+    let share = values.slant;
     let lean = (share.abs() * h).min(w / 2.0);
     let wide = w - lean;
-    let deep = (POINTS.get(usize::from(points)).copied().unwrap_or(0.0) * h).min(wide / 2.0);
+    let deep = (values.points * h).min(wide / 2.0);
     // The polygon before the shear, in the brick's own units
     let local: Vec<(f64, f64)> = if deep > 0.0 {
         vec![
@@ -269,14 +414,7 @@ pub fn outline(look_box: LookBox, look: u16) -> Outline {
     let inradius = (0..vertices.len())
         .map(|i| distance_to_line(centre, vertices[i], vertices[(i + 1) % vertices.len()]))
         .fold(f64::INFINITY, f64::min);
-    let wanted = if corners == CORNERS_PILL {
-        wide.min(h) / 2.0
-    } else {
-        CORNER_RADII
-            .get(usize::from(corners))
-            .copied()
-            .unwrap_or(8.0)
-    };
+    let wanted = values.radius.unwrap_or(wide.min(h) / 2.0);
     let radius = wanted.min(inradius).max(0.0);
     let inner = shrunk(&vertices, centre, radius);
 
@@ -294,7 +432,7 @@ pub fn outline(look_box: LookBox, look: u16) -> Outline {
 ///          board units
 /// Purpose: the pictures' coverage of a pixel; a caller testing many pixels of one brick computes
 ///          the outline once and calls outline_distance
-pub fn look_distance(look_box: LookBox, look: u16, point: LookPoint) -> f64 {
+pub fn look_distance(look_box: LookBox, look: u32, point: LookPoint) -> f64 {
     outline_distance(&outline(look_box, look), point)
 }
 
@@ -312,7 +450,7 @@ pub fn outline_distance(shape: &Outline, point: LookPoint) -> f64 {
 /// Args:    look_box: a rectangle's box; look: its packed look; point: a point on the board
 /// Returns: whether the point is on the rectangle's shape, its outline included
 /// Purpose: the thumbnails' and the tests' hit of a point
-pub fn holds_look(look_box: LookBox, look: u16, point: LookPoint) -> bool {
+pub fn holds_look(look_box: LookBox, look: u32, point: LookPoint) -> bool {
     look_distance(look_box, look, point) <= 0.0
 }
 
@@ -328,7 +466,7 @@ const ANCHOR_HALVINGS: u32 = 32;
 ///          going straight in, first meets the shape (a hexagon's left anchor at 0.5 is its
 ///          point); the line's nearest point to the shape when it misses it
 /// Purpose: an arrow's end meets the outline, on the server as on the page
-pub fn anchor_on(look_box: LookBox, look: u16, side: u8, at: f64) -> LookPoint {
+pub fn anchor_on(look_box: LookBox, look: u32, side: u8, at: f64) -> LookPoint {
     let LookBox {
         x,
         y,
@@ -605,9 +743,49 @@ mod tests {
     // The packing and checks of a look, and the outline of a rectangle with corners, a slant and
     // points: what it holds, and where an arrow's end meets it (as test/board.look.spec.ts).
     use super::*;
+
+    #[test]
+    fn packs_preset_values_as_before_and_any_other_in_32_bits() {
+        let free = |radius, slant, points, opacity| {
+            pack_free_look(FreeLook {
+                radius,
+                slant,
+                points,
+                opacity,
+            })
+        };
+        assert_eq!(free(8, 0, 0, 100), 0);
+        assert_eq!(
+            free(64, 15, 0, 50),
+            pack_look(Look {
+                corners: CORNERS_PILL,
+                slant: 1,
+                points: 0,
+                opacity: 2,
+            })
+        );
+
+        let look = free(12, -10, 20, 60);
+        assert!(look >= FREE_LOOK && is_look(i64::from(look)));
+        assert_eq!(
+            free_look_of(look),
+            FreeLook {
+                radius: 12,
+                slant: -10,
+                points: 20,
+                opacity: 60,
+            }
+        );
+        assert!(has_outline(look));
+        assert!(look_rule(SHAPE_ELLIPSE, look).is_some());
+        assert_eq!(opacity_of(free(8, 0, 0, 33)), 0.33);
+        assert!(!is_look(i64::from(FREE_LOOK | 65)));
+        assert!(!is_look(i64::from(FREE_LOOK | (1 << 28))));
+        assert!(!is_look(i64::from(FREE_LOOK | (101 << 20))));
+    }
     use crate::brick::SHAPE_TEXT;
 
-    fn look(corners: u16, slant: u16, points: u16, opacity: u16) -> u16 {
+    fn look(corners: u16, slant: u16, points: u16, opacity: u16) -> u32 {
         pack_look(Look {
             corners,
             slant,
@@ -644,7 +822,7 @@ mod tests {
                             opacity,
                         };
                         let packed = pack_look(fields);
-                        assert_eq!(unpack_look(packed), fields);
+                        assert_eq!(unpack_look(packed as u16), fields);
                         assert!(is_look(i64::from(packed)));
                         assert!(packed <= MAX_LOOK);
                     }

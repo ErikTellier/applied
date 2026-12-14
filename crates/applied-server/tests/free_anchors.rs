@@ -10,7 +10,7 @@ mod common;
 
 use std::sync::Arc;
 
-use applied_contracts::arrow::{ArrowEnd, SIDE_E, SIDE_S, decode_arrows};
+use applied_contracts::arrow::{ARROWS_VERSION, ArrowEnd, SIDE_E, SIDE_S, decode_arrows};
 use applied_contracts::brick::Bricks;
 use applied_server::http::App;
 use applied_server::seed::generate_bricks;
@@ -135,7 +135,7 @@ fn keeps_hosted_and_carried_ends_sends_them_live_and_bakes_them() {
         let rev = baked["arrows"]["rev"].as_i64().expect("a revision");
         let answer = get(&app, &format!("/v1/board/{version}/arrows/{rev}"), &[]).await;
         let bytes = answer.body.clone();
-        assert_eq!(&bytes[4..8], &9u32.to_le_bytes());
+        assert_eq!(&bytes[4..8], &ARROWS_VERSION.to_le_bytes());
         let (ids, snapshot) = decode_arrows(&bytes).expect("a snapshot");
         assert_eq!(ids, [1, 2, 3, 4]);
         assert_eq!(

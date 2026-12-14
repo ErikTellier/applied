@@ -37,6 +37,75 @@ export const BRICK_BORDER_COLOR = BRICK_COLORS[COLOR_INK];
 /** The colour of a text in Ink, 0xRRGGBB. */
 export const BRICK_TEXT_COLOR = BRICK_TEXT_COLORS[COLOR_INK];
 
+/**
+ * The first id of a board's own colours (docs/specs/free-values.md): 0 to 7 are the theme's fills
+ * or colours, as the field says; FIRST_BOARD_COLOR to MAX_PAINT one of the board's colours.
+ */
+export const FIRST_BOARD_COLOR = 8;
+
+/** The highest fill or colour a brick or an arrow may have; PREVIEW_PAINT is never stored. */
+export const MAX_PAINT = 254;
+
+/** The paint the page draws a colour being picked in, before it is the board's (never stored). */
+export const PREVIEW_PAINT = 255;
+
+/** The colours a board may hold of its own. */
+export const MAX_BOARD_COLORS = MAX_PAINT - FIRST_BOARD_COLOR + 1;
+
+/**
+ * parseHex
+ *
+ * Args:    text: a colour as `#RRGGBB` or `#RRGGBBAA`, either case
+ * Returns: it as 0xRRGGBBAA (opaque when no alpha is given), undefined when it is not one
+ * Purpose: the colours a person types and agents send by their hex (docs/specs/free-values.md).
+ */
+export function parseHex(text: string): number | undefined {
+  const match = /^#([0-9a-f]{6}|[0-9a-f]{8})$/i.exec(text.trim());
+
+  if (match === null) {
+    return undefined;
+  }
+
+  const digits = match[1] ?? '';
+  const value = Number.parseInt(digits, 16);
+
+  return digits.length === 6 ? (value * 256 + 0xff) >>> 0 : value >>> 0;
+}
+
+/**
+ * hexOf
+ *
+ * Args:    rgba: a colour, 0xRRGGBBAA
+ * Returns: it as `#RRGGBB` when opaque, else `#RRGGBBAA`, in capitals
+ */
+export function hexOf(rgba: number): string {
+  const opaque = (rgba & 0xff) === 0xff;
+  const digits = opaque
+    ? (rgba >>> 8).toString(16).padStart(6, '0')
+    : (rgba >>> 0).toString(16).padStart(8, '0');
+
+  return `#${digits.toUpperCase()}`;
+}
+
+/**
+ * paintRgba
+ *
+ * Args:    index: a fill or a colour (0 to 255); theme: the theme's list for the field
+ *          (BRICK_FILLS, BRICK_COLORS or BRICK_TEXT_COLORS); own: the board's colours by id,
+ *          0xRRGGBBAA
+ * Returns: the colour it paints, 0xRRGGBBAA: the theme's for 0 to 7, the board's above, opaque
+ *          black for an id the board does not hold
+ */
+export function paintRgba(
+  index: number,
+  theme: readonly number[],
+  own: ReadonlyMap<number, number>,
+): number {
+  const themed = theme[index];
+
+  return themed === undefined ? (own.get(index) ?? 0xff) : (themed * 256 + 0xff) >>> 0;
+}
+
 /** The borders, by value: none, thin, thick; their widths, in board units. */
 export const BORDER_NONE = 0;
 export const BORDER_THIN = 1;
@@ -362,7 +431,7 @@ export interface Bricks {
   readonly inside: Uint32Array<ArrayBuffer>;
   readonly insideScale: Float32Array<ArrayBuffer>;
   readonly layout: Uint32Array<ArrayBuffer>;
-  readonly look: Uint16Array<ArrayBuffer>;
+  readonly look: Uint32Array<ArrayBuffer>;
   readonly rich: Uint8Array<ArrayBuffer>;
 }
 
@@ -408,7 +477,7 @@ export function allocateBricks(count: number): Bricks {
     inside: new Uint32Array(count),
     insideScale: new Float32Array(count).fill(1),
     layout: new Uint32Array(count),
-    look: new Uint16Array(count),
+    look: new Uint32Array(count),
     rich: new Uint8Array(count),
   };
 }

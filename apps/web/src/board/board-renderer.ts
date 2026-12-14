@@ -14,13 +14,7 @@
 // changes and the chunks baked again, swapped in as they arrive. One level is drawn at a time
 // (docs/specs/portals.md): the board, or the inside of the portal the view is in; each portal of
 // the level shows its inside's thumbnail (board-portals.ts).
-import {
-  BRICK_FILLS,
-  MAX_ORDER,
-  SHAPE_FRAME,
-  SHAPE_STROKE,
-  TEXT_SIZES,
-} from '@applied/contracts/brick';
+import { MAX_ORDER, SHAPE_FRAME, SHAPE_STROKE, TEXT_SIZES } from '@applied/contracts/brick';
 import { STROKE_HIGHLIGHTER } from '@applied/contracts/stroke';
 import type { BrickFields } from '@applied/contracts/change';
 import { BOARD_BACKGROUND, CHUNK_SIZE } from '@applied/contracts/chunk';
@@ -52,6 +46,7 @@ import {
   updateChunkInstances,
   type BricksKit,
 } from './board-bricks.js';
+import { boardPaints, FILL_ROW } from './palette-glsl.js';
 import { ArrowCreation, type BricksNear } from './arrow-creation.js';
 import { ArrowLabels } from './arrow-labels.js';
 import { createArrowsMesh, setArrowInstances, setArrowsOrigin } from './board-arrows.js';
@@ -1250,7 +1245,7 @@ export class BoardRenderer {
     const color =
       fill === undefined
         ? BOARD_BACKGROUND
-        : mix(BOARD_BACKGROUND, BRICK_FILLS[fill] ?? 0xffffff, 0.5);
+        : mix(BOARD_BACKGROUND, boardPaints.rgba(FILL_ROW, fill) >>> 8, 0.5);
 
     if (color !== this.background) {
       this.background = color;

@@ -25,7 +25,8 @@ use crate::thumbs::{bake_thumbs_on, read_portals};
 /// BoardState
 ///
 /// Usage:  what changes the description: the version, the last change saved, the last baked,
-/// the preview's revision, the title's, the last thumbnail's (docs/specs/portals.md); `tag` names
+/// the preview's revision, the title's, the last thumbnail's (docs/specs/portals.md), the notebook's
+/// revision and the count of the board's own colours (docs/specs/free-values.md); `tag` names
 /// them together (the description's ETag).
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoardState {
@@ -36,10 +37,13 @@ pub struct BoardState {
     pub title_rev: i64,
     pub thumb_rev: i64,
     pub notebook_rev: i64,
+    pub colours: i64,
     pub tag: String,
 }
 
 impl BoardState {
+    // One argument a part of the tag, each read by the same query
+    #[allow(clippy::too_many_arguments)]
     fn new(
         version: i64,
         seq: i64,
@@ -48,6 +52,7 @@ impl BoardState {
         title_rev: i64,
         thumb_rev: i64,
         notebook_rev: i64,
+        colours: i64,
     ) -> Self {
         Self {
             version,
@@ -57,8 +62,9 @@ impl BoardState {
             title_rev,
             thumb_rev,
             notebook_rev,
+            colours,
             tag: format!(
-                "{version}.{seq}.{baked}.{preview_rev}.{title_rev}.{thumb_rev}.{notebook_rev}"
+                "{version}.{seq}.{baked}.{preview_rev}.{title_rev}.{thumb_rev}.{notebook_rev}.{colours}"
             ),
         }
     }
@@ -66,6 +72,10 @@ impl BoardState {
 
 // The last thumbnail's revision: a thumbnail baked again changes the description (its portals)
 const THUMB_REV_SQL: &str = "coalesce((SELECT max(rev) FROM inside_thumb), 0)";
+
+// The count of the board's own colours: a colour added changes the description
+// (docs/specs/free-values.md)
+const COLOURS_SQL: &str = "(SELECT count(*) FROM colour)";
 
 // The last change saved, counted from the logs: the last baked once they are emptied
 const SEQ_SQL: &str = "max(board.baked, coalesce((SELECT max(seq) FROM brick_change), 0),
@@ -79,10 +89,10 @@ pub fn read_state(connection: &Connection) -> Result<Option<BoardState>, DbError
     Ok(connection
         .query_row(
             &format!(
-                "SELECT version, {SEQ_SQL}, baked, coalesce((SELECT rev FROM board_preview), 0), title_rev, {THUMB_REV_SQL}, notebook_rev FROM board"
+                "SELECT version, {SEQ_SQL}, baked, coalesce((SELECT rev FROM board_preview), 0), title_rev, {THUMB_REV_SQL}, notebook_rev, {COLOURS_SQL} FROM board"
             ),
             [],
-            |row| Ok(BoardState::new(row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?)),
+            |row| Ok(BoardState::new(row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?)),
         )
         .optional()?)
 }
@@ -309,6 +319,13 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
     );
     // The project's sections and pages (docs/specs/notebook.md)
     body.insert("notebook".into(), notebook_json(&transaction)?);
+    // The board's own colours (docs/specs/free-values.md)
+    body.insert(
+        "colours".into(),
+        crate::colours::colours_json(&transaction)?,
+    );
+    let colours: i64 =
+        transaction.query_row(&format!("SELECT {COLOURS_SQL}"), [], |row| row.get(0))?;
     transaction.commit()?;
 
     Ok(Some(KnownBoard {
@@ -320,6 +337,7 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
             title_rev,
             thumb_rev,
             notebook_rev,
+            colours,
         ),
         body: serde_json::to_vec(&Value::Object(body))?,
     }))

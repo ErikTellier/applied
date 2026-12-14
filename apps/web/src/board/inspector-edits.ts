@@ -27,10 +27,12 @@ import type { BrickFields } from '@applied/contracts/change';
 import {
   CORNERS_PILL,
   DEFAULT_LOOK,
+  freeLookOf,
   lookRule,
   NO_LOOK,
+  packFreeLook,
   packLook,
-  unpackLook,
+  type FreeLook,
   type Look,
 } from '@applied/contracts/look';
 import { extentAt } from './insides.js';
@@ -177,13 +179,14 @@ export function lineEdits(
 }
 
 /** A brick's look settings the inspector sets (docs/specs/shape-settings.md, item 8): a
- * rectangle's corners, slant and points, a body's fill opacity, each an index in its row; a preset
- * (an index in LOOK_PRESETS) sets the four at once. */
+ * rectangle's corners' radius in units (PILL_RADIUS for a pill), its slant and points in percents
+ * of the height, a body's fill opacity in percents (docs/specs/free-values.md); a preset (an index
+ * in LOOK_PRESETS) sets the four at once. */
 export type LookProperty =
   'lookCorners' | 'lookSlant' | 'lookPoints' | 'lookOpacity' | 'lookPreset';
 
-const LOOK_FIELDS: Record<Exclude<LookProperty, 'lookPreset'>, keyof Look> = {
-  lookCorners: 'corners',
+const LOOK_FIELDS: Record<Exclude<LookProperty, 'lookPreset'>, keyof FreeLook> = {
+  lookCorners: 'radius',
   lookSlant: 'slant',
   lookPoints: 'points',
   lookOpacity: 'opacity',
@@ -221,7 +224,8 @@ export function isLookProperty(property: InspectorProperty): property is LookPro
 /**
  * lookEdits
  *
- * Args:    bricks: the bricks selected; property: a look setting; value: its index
+ * Args:    bricks: the bricks selected; property: a look setting; value: its value, or a
+ *          preset's index
  * Returns: one `update` per brick whose look changes and takes that setting (lookRule: the
  *          outline on a rectangle alone, the opacity on a body); the Dot preset also brings its
  *          brick to DOT_SIDE a side about its centre, so it reads as a dot
@@ -235,11 +239,12 @@ export function lookEdits(
 
   for (const { key, fields } of bricks) {
     const now = fields.look ?? NO_LOOK;
-    const next =
+    const preset = property === 'lookPreset' ? LOOK_PRESETS[value] : undefined;
+    const next: FreeLook =
       property === 'lookPreset'
-        ? (LOOK_PRESETS[value]?.look ?? unpackLook(now))
-        : { ...unpackLook(now), [LOOK_FIELDS[property]]: value };
-    const packed = packLook(next);
+        ? freeLookOf(preset === undefined ? now : packLook(preset.look))
+        : { ...freeLookOf(now), [LOOK_FIELDS[property]]: value };
+    const packed = packFreeLook(next);
 
     if (lookRule(fields.shape, packed) !== undefined) {
       continue;
@@ -517,7 +522,12 @@ export function inspectorEdits(
     // A rectangle's outline goes when it becomes another shape, its opacity stays
     // (docs/specs/shape-settings.md)
     if (property === 'shape' && typeof value === 'number' && (fields.look ?? NO_LOOK) !== NO_LOOK) {
-      const look = packLook({ ...DEFAULT_LOOK, opacity: unpackLook(fields.look ?? 0).opacity });
+      const look = packFreeLook({
+        radius: 8,
+        slant: 0,
+        points: 0,
+        opacity: freeLookOf(fields.look ?? 0).opacity,
+      });
 
       if (lookRule(value, look) === undefined && look !== fields.look) {
         change.look = look;

@@ -42,7 +42,13 @@ import {
   lookEdits,
   type Picked,
 } from '../../src/board/inspector-edits.js';
-import { CORNERS_PILL, DEFAULT_LOOK, packLook } from '@applied/contracts/look';
+import {
+  CORNERS_PILL,
+  DEFAULT_LOOK,
+  packFreeLook,
+  packLook,
+  PILL_RADIUS,
+} from '@applied/contracts/look';
 import {
   arrowInspectorStateOf,
   inspectorStateOf,
@@ -106,9 +112,11 @@ describe('inspectorStateOf', () => {
       cards: false,
       portal: 0,
       layout: 0,
-      outline: 0,
+      radius: 8,
+      slant: 0,
+      points: 0,
       rectangles: true,
-      opacity: 0,
+      opacity: 100,
       lineStyles: { title: false, bold: false, italic: false, mono: false, bullet: false },
     });
     expect(inspectorStateOf([brick({ text: '' })])?.name).toBe('');
@@ -144,9 +152,11 @@ describe('inspectorStateOf', () => {
       cards: false,
       portal: 0,
       layout: 0,
-      outline: 0,
+      radius: 8,
+      slant: 0,
+      points: 0,
       rectangles: true,
-      opacity: 0,
+      opacity: 100,
       lineStyles: { title: false, bold: false, italic: false, mono: false, bullet: false },
     });
     expect(inspectorStateOf([brick({ border: BORDER_NONE })])?.bordered).toBe(false);
@@ -251,10 +261,18 @@ describe('the looks (docs/specs/shape-settings.md, item 8)', () => {
       { key: '#3', fields: brick({ shape: SHAPE_TEXT }) },
     ];
 
-    expect(lookEdits(picked, 'lookSlant', 1)).toEqual([
+    // A preset's value is packed as before; any other is a free look (docs/specs/free-values.md)
+    expect(lookEdits(picked, 'lookSlant', 15)).toEqual([
       { op: 'update', id: 1, fields: { look: packLook({ ...DEFAULT_LOOK, slant: 1 }) } },
     ]);
-    expect(lookEdits(picked, 'lookOpacity', 2)).toEqual([
+    expect(lookEdits(picked, 'lookSlant', -12)).toEqual([
+      {
+        op: 'update',
+        id: 1,
+        fields: { look: packFreeLook({ radius: 8, slant: -12, points: 0, opacity: 100 }) },
+      },
+    ]);
+    expect(lookEdits(picked, 'lookOpacity', 50)).toEqual([
       { op: 'update', id: 1, fields: { look: half } },
       { op: 'update', id: 2, fields: { look: half } },
     ]);
@@ -300,13 +318,15 @@ describe('the looks (docs/specs/shape-settings.md, item 8)', () => {
 
     expect(inspectorStateOf([brick({ look: pill }), brick({ look: pill | half })])).toMatchObject({
       rectangles: true,
-      outline: pill,
+      radius: PILL_RADIUS,
+      slant: 0,
+      points: 0,
       opacity: 'mixed',
     });
     expect(inspectorStateOf([brick(), brick({ shape: SHAPE_NOTE })])).toMatchObject({
       rectangles: false,
-      outline: 0,
-      opacity: 0,
+      radius: 8,
+      opacity: 100,
     });
     expect(inspectorStateOf([brick(), brick({ shape: SHAPE_TEXT })])?.opacity).toBeUndefined();
   });

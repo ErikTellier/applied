@@ -24,7 +24,7 @@ import { depthRank, DEPTH_GLSL } from './depth.js';
 import { ANGLE_FLOAT, COLOR_OFFSET, INSTANCE_BYTES, STYLE_OFFSET } from './gpu-layout.js';
 import { ImageCache, imageUrl, levelFor, type Loaded } from './image-cache.js';
 import { isImage, type BakedChunk, type LiveLayer } from './live-layer.js';
-import { PALETTES_GLSL } from './palette-glsl.js';
+import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
 import type { Rect } from './rect.js';
 
 /** The bytes of a picture's instance: its box, angle, rank, average colour and border. */
@@ -87,7 +87,7 @@ void main() {
   vAverage = aAverage.rgb;
   int border = int(aStyle.r * 255.0 + 0.5);
   vBorder = border == 2 ? 3.0 : (border == 1 ? 1.5 : 0.0);
-  vInk = COLORS[int(aStyle.g * 255.0 + 0.5) & 7];
+  vInk = paintAt(COLOR_ROW, int(aStyle.g * 255.0 + 0.5)).rgb;
 }
 `;
 
@@ -489,9 +489,13 @@ export class BoardImages {
     const shader = texture
       ? new Shader({
           glProgram: this.texturedProgram,
-          resources: { uImage: texture.source, uSampler: texture.source.style },
+          resources: {
+            uImage: texture.source,
+            uSampler: texture.source.style,
+            uPalette: boardPaints.source,
+          },
         })
-      : new Shader({ glProgram: this.flatProgram });
+      : new Shader({ glProgram: this.flatProgram, resources: { uPalette: boardPaints.source } });
     // Tested and written, as a brick is: a picture covers what lies under it
     const state = State.for2d();
     state.depthTest = true;

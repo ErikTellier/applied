@@ -6,8 +6,7 @@
 import {
   ALIGN_CENTER,
   BORDER_THICK,
-  BRICK_COLORS,
-  BRICK_FILLS,
+  MAX_PAINT,
   COLOR_INK,
   MAX_ALIGN,
   MAX_BRICK_SIDE,
@@ -385,7 +384,7 @@ const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => Br
   y: (value, path) => placed(value, path, MAX_BRICK_SIDE, INSIDE_END_Y),
   width: (value, path) => rounded(value, path, MIN_STROKE_SIDE, MAX_BRICK_SIDE),
   height: (value, path) => rounded(value, path, MIN_STROKE_SIDE, MAX_BRICK_SIDE),
-  fill: (value, path) => integer(value, path, BRICK_FILLS.length - 1),
+  fill: (value, path) => integer(value, path, MAX_PAINT),
   border: (value, path) => integer(value, path, BORDER_THICK),
   dashed: (value, path) => {
     if (typeof value !== 'boolean') {
@@ -409,7 +408,7 @@ const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => Br
   textSize: (value, path) => integer(value, path, TEXT_SIZES.length - 1),
   align: (value, path) => integer(value, path, MAX_ALIGN),
   shape: (value, path) => integer(value, path, MAX_SHAPE),
-  color: (value, path) => integer(value, path, BRICK_COLORS.length - 1),
+  color: (value, path) => integer(value, path, MAX_PAINT),
   handSized: (value, path) => {
     if (typeof value !== 'boolean') {
       throw new ChangeError(path, 'not a boolean');
@@ -860,7 +859,8 @@ export function parseArrowFields(
         fields.textSize = integer(received, at, MAX_LABEL_TEXT_SIZE);
         break;
       case 'color':
-        fields.color = FIELDS.color(received, at);
+        // The theme's or the board's own (docs/specs/free-values.md)
+        fields.color = integer(received, at, MAX_PAINT);
         break;
       case 'groups':
         fields.groups = groupsOf(received, at);

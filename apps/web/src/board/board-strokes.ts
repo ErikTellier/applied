@@ -9,7 +9,7 @@
 // whose kind is KIND_HIDDEN (its stroke drawn by the live layer) is put out of the clip space.
 import { Buffer, BufferUsage, Geometry, GlProgram, Mesh, Shader, State } from 'pixi.js';
 import { DEPTH_GLSL } from './depth.js';
-import { PALETTES_GLSL } from './palette-glsl.js';
+import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
 import {
   HALF_STEPS,
   INFO_OFFSET,
@@ -65,7 +65,7 @@ void main() {
   vAcross = side * (halfWidth + pixel);
   vHalf = halfWidth;
   vScale = scale;
-  vec3 ink = COLORS[int(aInfo.r * 255.0 + 0.5) & 7];
+  vec3 ink = paintAt(COLOR_ROW, int(aInfo.r * 255.0 + 0.5)).rgb;
   float alpha = kind == 1 ? HIGHLIGHTER_ALPHA : 1.0;
   vInk = vec4(ink * alpha, alpha);
 }
@@ -152,7 +152,10 @@ export function createStrokeMesh(
     },
     topology: 'triangle-strip',
   });
-  const shader = new Shader({ glProgram: kit.program });
+  const shader = new Shader({
+    glProgram: kit.program,
+    resources: { uPalette: boardPaints.source },
+  });
   // A pen's line hides what lies behind it, as a brick does; a highlighter's is seen through
   const state = State.for2d();
   state.depthTest = true;

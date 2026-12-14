@@ -43,6 +43,7 @@ import { graphRoute } from '@applied/contracts/graph';
 import type { BrickFields } from '@applied/contracts/change';
 import { toBase64 } from '@applied/contracts/stroke';
 import { LayoutOverflow } from './layouts.js';
+import { boardPaints } from './palette-glsl.js';
 import { attachControls, type Ink, type KeyInput } from './board-controls.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
 import { iconBrick } from './icon-set.js';
@@ -431,6 +432,7 @@ export interface NotebookActions {
  * rejects when the browser cannot draw it (no WebGL)
  */
 export async function startBoard(host: HTMLElement, board: BoardDescription): Promise<BoardEngine> {
+  boardPaints.setOwn(board.colours ?? []);
   let limits = zoomLimits(boundsOf(board), { width: 1, height: 1 });
   let view: View = { centerX: 0, centerY: 0, scale: 1 };
   // The page's own references for the bricks it creates: unique within the page
@@ -1462,6 +1464,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   renderer.onShell = () => {
     tools.refresh();
     const description = renderer.description;
+    // The board's own colours, numbered by this page or another (docs/specs/free-values.md)
+    boardPaints.setOwn(description.colours ?? []);
 
     if (!renaming && description.titleRev !== titleRev) {
       titleRev = description.titleRev;

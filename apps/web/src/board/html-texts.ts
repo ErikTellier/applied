@@ -14,13 +14,7 @@
 // what covers it is cut out by a mask drawn in the text's own frame, the covers' turned outlines
 // in black over its box in white, so overlapping covers cut as their union. A rich text
 // (docs/specs/rich-text.md) is its rows, each an element in its face and size, a divider a rule.
-import {
-  BRICK_COLORS,
-  SHAPE_CARD,
-  SHAPE_FRAME,
-  SHAPE_ICON,
-  TEXT_SIZES,
-} from '@applied/contracts/brick';
+import { SHAPE_CARD, SHAPE_FRAME, SHAPE_ICON, TEXT_SIZES } from '@applied/contracts/brick';
 import type { ArrowStore, ShownLabel } from './arrows.js';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { visibleRect, type View, type Viewport } from './camera.js';
@@ -31,7 +25,7 @@ import { bricksMeeting, type HitSource, type Met } from './hit-test.js';
 import type { Rect } from './rect.js';
 import { corners, turnedBox, unturned } from './rotation.js';
 import { faceFont } from './text-faces.js';
-import { TEXT_TONES } from './palette-glsl.js';
+import { boardPaints, COLOR_ROW, TEXT_ROW } from './palette-glsl.js';
 import {
   BULLET,
   DIVIDER_THICKNESS,
@@ -43,13 +37,8 @@ import {
   type TextRow,
 } from './text-layout.js';
 
-// A colour of a palette, as CSS
-const css = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
-
-// The labels' colours: the lines', and the selection's; the texts' shades
-const LINE_CSS = BRICK_COLORS.map(css);
+// The labels' colours: their lines' (the board's paints, palette-glsl.ts), and the selection's
 // The texts' shades (palette-glsl.ts)
-const TEXT_CSS = TEXT_TONES.map(css);
 const LABEL_SELECTED = '#2563eb';
 
 /** From this height of size S on the screen, in pixels, the texts are HTML (about zoom 67 %). */
@@ -193,7 +182,7 @@ export class HtmlTexts {
   constructor(host: HTMLElement, before: Node | null) {
     this.layer = document.createElement('div');
     this.layer.className = 'brick-texts';
-    this.layer.style.color = TEXT_CSS[0] ?? '';
+    this.layer.style.color = boardPaints.css(TEXT_ROW, 0);
     host.insertBefore(this.layer, before);
   }
 
@@ -348,7 +337,7 @@ export class HtmlTexts {
       element.style.marginLeft = '-0.5px';
       element.style.fontSize = `${String(layout.fontSize)}px`;
       element.style.lineHeight = `${String(layout.lineHeight)}px`;
-      element.style.color = selected ? LABEL_SELECTED : (LINE_CSS[label.color] ?? '');
+      element.style.color = selected ? LABEL_SELECTED : boardPaints.css(COLOR_ROW, label.color);
       element.replaceChildren(
         ...layout.lines.map((line) => {
           const row = document.createElement('div');
@@ -422,7 +411,7 @@ export class HtmlTexts {
       element.style.textAlign = CSS_ALIGN[layout.align] ?? 'center';
       element.style.fontSize = `${String(layout.fontSize)}px`;
       element.style.lineHeight = `${String(layout.lineHeight)}px`;
-      element.style.color = TEXT_CSS[color] ?? '';
+      element.style.color = boardPaints.css(TEXT_ROW, color);
       const rows = layout.rows;
       element.replaceChildren(
         ...(rows

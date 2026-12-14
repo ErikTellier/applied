@@ -68,7 +68,7 @@ import {
 import { STROKE_HIGHLIGHTER, STROKE_PEN } from '@applied/contracts/stroke';
 import { LOOK_PRESETS, type InspectorProperty } from '../board/inspector-edits.js';
 import type { LineStyle } from '../board/rich-edits.js';
-import { packLook, unpackLook } from '@applied/contracts/look';
+import { freeLookOf, MAX_POINTS, MAX_SLANT, packLook, PILL_RADIUS } from '@applied/contracts/look';
 import type { StackCommand } from '../board/stacking.js';
 import { fetchImageInfo, originalUrl, type ImageInfo } from '../board/images.js';
 import type {
@@ -117,6 +117,7 @@ import {
 import { CurvedIcon, ElbowIcon, HeadPicker, StraightIcon } from './head-picker.js';
 import { SOON } from './shell/commands.js';
 import { PinnedSlot } from './ribbon/pinned.js';
+import { CustomColours } from './colour-picker.js';
 
 /** The fills, in BRICK_FILLS' order: their names, colours and borders (the design's). */
 export const FILLS = [
@@ -802,6 +803,13 @@ function Palette({
       <Inline label={named(title, value)} block>
         <div role="group" aria-label={all} className="shell-insp-palette">
           <ButtonGroup label={group} kind={kind} buttons={buttons} />
+          <CustomColours
+            field={fill ? 'fill' : 'color'}
+            value={value}
+            onPick={(paint) => {
+              set(fill ? 'fill' : 'color', paint)();
+            }}
+          />
         </div>
       </Inline>
     );
@@ -1037,25 +1045,41 @@ function BrickPlaces({
           tip={
             state.opacity === 'mixed'
               ? 'Opacity of the fill: mixed'
-              : `Opacity of the fill: ${LOOK_OPACITIES[state.opacity] ?? '100'} %`
+              : `Opacity of the fill: ${String(state.opacity)} %`
           }
         >
-          <ButtonGroup
+          <FreeNumber
             label="Fill opacity"
-            kind="segments"
-            buttons={LOOK_OPACITIES.map((text, value) => ({
+            unit="%"
+            value={state.opacity}
+            min={0}
+            max={100}
+            presets={LOOK_OPACITIES.map((text) => ({
               label: `${text}%`,
               text,
-              pressed: state.opacity === value,
-              press: set('lookOpacity', value),
+              value: Number(text),
             }))}
+            set={(value) => {
+              set('lookOpacity', value)();
+            }}
           />
         </Place>
       )}
       {state.rectangles && (
         <Place place="extra">
-          <Section title="Outline" label={named('Outline', state.outline)}>
-            <OutlineBody outline={state.outline} set={set} />
+          <Section
+            title="Outline"
+            label={named(
+              'Outline',
+              [state.radius, state.slant, state.points].includes('mixed') ? 'mixed' : 0,
+            )}
+          >
+            <OutlineBody
+              radius={state.radius}
+              slant={state.slant}
+              points={state.points}
+              set={set}
+            />
           </Section>
         </Place>
       )}
@@ -1593,18 +1617,130 @@ function OrderMenu({
 // What a press of the card sets
 type Setter = (property: InspectorProperty, value: number | boolean) => () => void;
 
-/** A rectangle's corners, slants and points, by their index in the look (docs/specs/shape-settings.md). */
-const LOOK_CORNERS = ['Default', 'Square', 'Large', 'Pill'];
-// From the left lean to the right, the slant's index in SLANTS (0, +15, +30, -15, -30 %)
+/** A rectangle's corners, slants and points as presets of their free values
+ * (docs/specs/shape-settings.md, free-values.md): the corners' radius in units, a pill's
+ * PILL_RADIUS; the slant and the points in percents of the height. */
+const LOOK_CORNERS = [
+  { name: 'Default', value: 8 },
+  { name: 'Square', value: 0 },
+  { name: 'Large', value: 16 },
+  { name: 'Pill', value: PILL_RADIUS },
+];
+// From the left lean to the right
 const LOOK_SLANTS = [
-  { text: '−30', value: 4 },
-  { text: '−15', value: 3 },
+  { text: '−30', value: -30 },
+  { text: '−15', value: -15 },
   { text: '0', value: 0 },
-  { text: '15', value: 1 },
-  { text: '30', value: 2 },
+  { text: '15', value: 15 },
+  { text: '30', value: 30 },
 ];
 const LOOK_POINTS = ['0', '15', '25', '50'];
 const LOOK_OPACITIES = ['100', '75', '50', '25'];
+
+/**
+ * FreeNumber
+ *
+ * Usage:  one free value (docs/specs/free-values.md): its presets as buttons, then a slider and
+ *         its number, typed or stepped with ↑ and ↓. The value applies when the slider is let go,
+ *         the number entered or left, so a drag makes one step of the history.
+ */
+function FreeNumber({
+  label,
+  unit,
+  value,
+  min,
+  max,
+  presets,
+  set,
+}: {
+  label: string;
+  unit: string;
+  value: Common<number>;
+  min: number;
+  max: number;
+  presets: { label: string; text: string; value: number }[];
+  set: (value: number) => void;
+}): ReactElement {
+  const [draft, setDraft] = useState<number | undefined>(undefined);
+  const [typed, setTyped] = useState<string | undefined>(undefined);
+  const shown = draft ?? (value === 'mixed' ? min : value);
+  const apply = (next: number): void => {
+    setDraft(undefined);
+    setTyped(undefined);
+
+    if (Number.isFinite(next)) {
+      const held = Math.min(max, Math.max(min, Math.round(next)));
+
+      if (held !== value) {
+        set(held);
+      }
+    }
+  };
+
+  return (
+    <div className="free-number">
+      <ButtonGroup
+        label={label}
+        kind="segments"
+        buttons={presets.map((preset) => ({
+          label: preset.label,
+          text: preset.text,
+          pressed: value === preset.value,
+          press: () => {
+            apply(preset.value);
+          },
+        }))}
+      />
+      <div className="free-number-row">
+        <input
+          type="range"
+          className="free-number-slider"
+          aria-label={`${label}, any value`}
+          min={min}
+          max={max}
+          step={1}
+          value={shown}
+          onChange={(event) => {
+            setDraft(Number(event.target.value));
+          }}
+          onPointerUp={() => {
+            apply(shown);
+          }}
+          onKeyUp={() => {
+            apply(shown);
+          }}
+        />
+        <input
+          type="number"
+          className="free-number-field"
+          aria-label={`${label}, in ${unit}`}
+          min={min}
+          max={max}
+          step={1}
+          value={typed ?? (value === 'mixed' && draft === undefined ? '' : String(shown))}
+          placeholder={value === 'mixed' ? 'Mixed' : undefined}
+          onChange={(event) => {
+            setTyped(event.target.value);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              apply(Number(typed ?? shown));
+            } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+              event.preventDefault();
+              apply(Number(typed ?? shown) + (event.key === 'ArrowUp' ? 1 : -1));
+            }
+          }}
+          onBlur={() => {
+            if (typed !== undefined) {
+              apply(Number(typed));
+            }
+          }}
+        />
+        <span className="free-number-unit">{unit}</span>
+      </div>
+    </div>
+  );
+}
 
 // A row of segments under its title
 function Titled({ title, children }: { title: string; children: ReactNode }): ReactElement {
@@ -1617,9 +1753,23 @@ function Titled({ title, children }: { title: string; children: ReactNode }): Re
 }
 
 // A rectangle's outline (docs/specs/shape-settings.md, item 8), an extra's drop-down: the presets, then the
-// corners, the slant and the points. Rectangles whose outlines differ show no setting pressed
-function OutlineBody({ outline, set }: { outline: Common<number>; set: Setter }): ReactElement {
-  const shown = outline === 'mixed' ? undefined : unpackLook(outline);
+// corners, the slant and the points, each any value (free-values.md). Rectangles whose outlines
+// differ show no setting pressed
+function OutlineBody({
+  radius,
+  slant,
+  points,
+  set,
+}: {
+  radius: Common<number>;
+  slant: Common<number>;
+  points: Common<number>;
+  set: Setter;
+}): ReactElement {
+  const same = (look: number): boolean => {
+    const preset = freeLookOf(look);
+    return preset.radius === radius && preset.slant === slant && preset.points === points;
+  };
 
   return (
     <>
@@ -1630,44 +1780,59 @@ function OutlineBody({ outline, set }: { outline: Common<number>; set: Setter })
           label: name,
           text: name,
           // The Dot preset is Terminal's outline at a size: never shown pressed
-          pressed: index < LOOK_PRESETS.length - 1 && outline === packLook(look),
+          pressed: index < LOOK_PRESETS.length - 1 && same(packLook(look)),
           press: set('lookPreset', index),
         }))}
       />
       <Titled title="Corners">
-        <ButtonGroup
+        <FreeNumber
           label="Corners"
-          kind="segments"
-          buttons={LOOK_CORNERS.map((name, value) => ({
+          unit="units"
+          value={radius}
+          min={0}
+          max={PILL_RADIUS}
+          presets={LOOK_CORNERS.map(({ name, value }) => ({
             label: `Corners ${name}`,
             text: name,
-            pressed: shown?.corners === value,
-            press: set('lookCorners', value),
+            value,
           }))}
+          set={(value) => {
+            set('lookCorners', value)();
+          }}
         />
       </Titled>
       <Titled title="Slant %">
-        <ButtonGroup
+        <FreeNumber
           label="Slant"
-          kind="segments"
-          buttons={LOOK_SLANTS.map(({ text, value }) => ({
+          unit="%"
+          value={slant}
+          min={-MAX_SLANT}
+          max={MAX_SLANT}
+          presets={LOOK_SLANTS.map(({ text, value }) => ({
             label: `Slant ${text} %`,
             text,
-            pressed: shown?.slant === value,
-            press: set('lookSlant', value),
+            value,
           }))}
+          set={(value) => {
+            set('lookSlant', value)();
+          }}
         />
       </Titled>
       <Titled title="Points %">
-        <ButtonGroup
+        <FreeNumber
           label="Points"
-          kind="segments"
-          buttons={LOOK_POINTS.map((text, value) => ({
+          unit="%"
+          value={points}
+          min={0}
+          max={MAX_POINTS}
+          presets={LOOK_POINTS.map((text) => ({
             label: `Points ${text} %`,
             text,
-            pressed: shown?.points === value,
-            press: set('lookPoints', value),
+            value: Number(text),
           }))}
+          set={(value) => {
+            set('lookPoints', value)();
+          }}
         />
       </Titled>
     </>

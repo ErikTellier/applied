@@ -118,7 +118,7 @@ pub fn draw_diagram(connection: &rusqlite::Connection, args: &Value) -> ToolResu
             }
         }
 
-        let mut brick = new_brick(&spec, &region).map_err(at)?;
+        let mut brick = new_brick(connection, &spec, &region).map_err(at)?;
 
         if brick.fields.shape == SHAPE_FRAME {
             return Err(at(ToolError(
@@ -192,7 +192,7 @@ pub fn draw_diagram(connection: &rusqlite::Connection, args: &Value) -> ToolResu
         }
     }
 
-    let mut frame = new_brick(&frame_spec, &region)?.fields;
+    let mut frame = new_brick(connection, &frame_spec, &region)?.fields;
     frame.x = frame_box.0;
     frame.y = frame_box.1;
     frame.width = frame_box.2;

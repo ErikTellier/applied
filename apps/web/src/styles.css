@@ -1415,6 +1415,46 @@ button.notebook-fold:hover {
   font-size: var(--text-xs);
 }
 
+/* A free value (docs/specs/free-values.md): its presets, then a slider and its number on one line
+   that fits the panel's width, the slider taking what the number and its unit leave */
+.free-number {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.free-number-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.free-number-slider {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--color-accent);
+}
+
+.free-number-field {
+  flex: 0 0 auto;
+  width: 4.5em;
+  padding: 2px 4px;
+  border: 1px solid var(--color-line);
+  border-radius: 4px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-xs);
+}
+
+.free-number-unit {
+  flex: 0 0 auto;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
 /* The Angle row (docs/specs/rotation.md): a field in degrees, then the quarter turns */
 .inspector-angle {
   display: flex;

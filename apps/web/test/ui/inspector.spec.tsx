@@ -41,9 +41,11 @@ const ONE: InspectorState = {
   cards: false,
   portal: 0,
   layout: 0,
-  outline: 0,
+  radius: 8,
+  slant: 0,
+  points: 0,
   rectangles: true,
-  opacity: 0,
+  opacity: 100,
 };
 
 function shown(state: ShownInspector = ONE) {
@@ -418,9 +420,11 @@ describe('Inspector of icons (docs/specs/icon-library.md)', () => {
     icons: true,
     portal: 0,
     layout: 0,
-    outline: 0,
+    radius: 8,
+    slant: 0,
+    points: 0,
     rectangles: true,
-    opacity: 0,
+    opacity: 100,
   };
 
   it('shows its colour and Replace icon…, nothing of a box', () => {

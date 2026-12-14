@@ -16,7 +16,7 @@ import {
   SHAPE_STROKE,
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
-import { NO_LOOK, packLook, unpackLook } from '@applied/contracts/look';
+import { freeLookOf, NO_LOOK } from '@applied/contracts/look';
 import type { BrickFields } from '@applied/contracts/change';
 import { STROKE_MEDIUM, STROKE_PEN, strokeLook } from '@applied/contracts/stroke';
 import { pointsOf } from './stroke-shape.js';
@@ -87,12 +87,15 @@ export interface InspectorState {
   /** The frames' layout, packed (docs/specs/container-layout.md, item 9): 0 for none, or for
    * anything but frames. */
   layout: Common<number>;
-  /** The rectangles' outline, packed without its opacity (docs/specs/shape-settings.md, item 8):
-   * shown when every brick is a rectangle, 0 otherwise. */
-  outline: Common<number>;
+  /** The rectangles' corners' radius in units (PILL_RADIUS for a pill), slant and points in
+   * percents of the height (docs/specs/shape-settings.md, item 8; free-values.md): shown when
+   * every brick is a rectangle, today's values otherwise. */
+  radius: Common<number>;
+  slant: Common<number>;
+  points: Common<number>;
   /** Whether every brick is a rectangle, which takes corners, a slant and points. */
   rectangles: boolean;
-  /** The fills' common opacity, an index in OPACITIES; undefined when some brick takes none. */
+  /** The fills' common opacity, in percents; undefined when some brick takes none. */
   opacity: Common<number> | undefined;
   /** The Lines row's state (docs/specs/rich-text.md, item 5): each style pressed when every line
    * has it; undefined when some brick has no text to style. While a text is written, its lines
@@ -169,16 +172,20 @@ const FILLED: ReadonlySet<number> = new Set([
 
 // The bricks' common outline and opacity (docs/specs/shape-settings.md, item 8)
 function looksOf(bricks: readonly BrickFields[]): {
-  outline: Common<number>;
+  radius: Common<number>;
+  slant: Common<number>;
+  points: Common<number>;
   rectangles: boolean;
   opacity: Common<number> | undefined;
 } {
   const rectangles = bricks.every((brick) => brick.shape === SHAPE_RECTANGLE);
-  const looks = bricks.map((brick) => unpackLook(brick.look ?? NO_LOOK));
+  const looks = bricks.map((brick) => freeLookOf(brick.look ?? NO_LOOK));
 
   return {
     rectangles,
-    outline: rectangles ? common(looks.map((look) => packLook({ ...look, opacity: 0 }))) : 0,
+    radius: rectangles ? common(looks.map((look) => look.radius)) : 8,
+    slant: rectangles ? common(looks.map((look) => look.slant)) : 0,
+    points: rectangles ? common(looks.map((look) => look.points)) : 0,
     opacity: bricks.every((brick) => FILLED.has(brick.shape))
       ? common(looks.map((look) => look.opacity))
       : undefined,

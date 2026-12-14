@@ -21,6 +21,8 @@ import {
   CHUNK_STEP,
   CHUNK_VERSION,
   CHUNK_VERSION_BEFORE_LOOKS,
+  CHUNK_VERSION_BEFORE_PAINTS,
+  CHUNK_VERSION_BEFORE_WIDE_LOOKS,
   chunkBricks,
   chunkGroups,
   chunkImageHash,
@@ -37,7 +39,7 @@ import {
   styleParts,
 } from '../src/board.chunk.js';
 import { DEFAULT_LAYOUT, LAYOUT_GRID, packLayout, unpackLayout } from '../src/board.layout.js';
-import { CORNERS_PILL, DEFAULT_LOOK, packLook } from '../src/board.look.js';
+import { CORNERS_PILL, DEFAULT_LOOK, packFreeLook, packLook } from '../src/board.look.js';
 
 // A chunk encoded with ids 1, 2, 3… in its order
 const encode = (cx: number, cy: number, bricks: Bricks): ArrayBuffer =>
@@ -48,19 +50,24 @@ const encode = (cx: number, cy: number, bricks: Bricks): ArrayBuffer =>
     Array.from(bricks.x, (_, i) => i + 1),
   );
 
-// A chunk of version 17 without a look cut back to version 16: the count of no look taken off
-const beforeLooks = (buffer: ArrayBuffer): ArrayBuffer => buffer.slice(0, buffer.byteLength - 4);
+// A chunk of version 18 without a paint cut back to version 17: the count of no paint taken off
+const beforePaints = (buffer: ArrayBuffer): ArrayBuffer => buffer.slice(0, buffer.byteLength - 4);
 
-// A chunk of version 17 without a look nor a layout cut back to version 15: the counts of no look
-// and no layout taken off
-const beforeLayouts = (buffer: ArrayBuffer): ArrayBuffer => buffer.slice(0, buffer.byteLength - 8);
+// A chunk of version 18 without a paint nor a look cut back to version 16: the counts of no paint
+// and no look taken off
+const beforeLooks = (buffer: ArrayBuffer): ArrayBuffer => buffer.slice(0, buffer.byteLength - 8);
 
-// A chunk of version 17 without a look, a layout nor an inside cut back to version 14: its looks
-// and layouts, then its insides (the image indexes' padding to 4 bytes, the count of none) taken off
+// A chunk of version 18 without a paint, a look nor a layout cut back to version 15: the counts of
+// no paint, no look and no layout taken off
+const beforeLayouts = (buffer: ArrayBuffer): ArrayBuffer => buffer.slice(0, buffer.byteLength - 12);
+
+// A chunk of version 18 without a paint, a look, a layout nor an inside cut back to version 14: its
+// paints, looks and layouts, then its insides (the image indexes' padding to 4 bytes, the count of
+// none) taken off
 const beforeInsides = (buffer: ArrayBuffer, count: number): ArrayBuffer =>
-  buffer.slice(0, buffer.byteLength - 8 - (count % 2) * 2 - 4);
+  buffer.slice(0, buffer.byteLength - 12 - (count % 2) * 2 - 4);
 
-// A chunk of version 17 without an image, an inside, a layout nor a look cut back to version 13:
+// A chunk of version 18 without an image, an inside, a layout nor a look cut back to version 13:
 // its looks, layouts, insides, then
 // its image table (the angles' padding to 4 bytes, no image, an index a brick) taken off
 const beforeImages = (buffer: ArrayBuffer, count: number): ArrayBuffer => {
@@ -212,7 +219,7 @@ describe('chunk codec', () => {
     // no inside, then no layout, then no look
     const textsEnd = CHUNK_HEADER_BYTES + 2 * CHUNK_BRICK_BYTES + 4 + 7;
     expect(buffer.byteLength).toBe(
-      Math.ceil(textsEnd / 4) * 4 + 3 * 4 + 2 * 4 + 3 * 4 + 2 * 2 + 4 + 2 * 2 + 4 + 4 + 4,
+      Math.ceil(textsEnd / 4) * 4 + 3 * 4 + 2 * 4 + 3 * 4 + 2 * 2 + 4 + 2 * 2 + 4 + 4 + 4 + 4,
     );
     expect([chunk.cx, chunk.cy, chunk.count]).toEqual([4, -1, 2]);
     expect(Array.from(chunk.textOffsets)).toEqual([0, 2, 7]);
@@ -343,7 +350,7 @@ describe('chunk codec', () => {
     const refused: [Row, RegExp][] = [
       [[0, 0, 0.5, 40, 0, 0, 0, 0, ''], /side/],
       [[0, 0, 40, 2048, 0, 0, 0, 0, ''], /side/],
-      [[0, 0, 40, 40, 8, 0, 0, 0, ''], /fill/],
+      [[0, 0, 40, 40, 255, 0, 0, 0, ''], /fill/],
       [[0, 0, 40, 40, 0, 3, 0, 0, ''], /border/],
       [[0, 0, 40, 40, 0, 0, 2, 0, ''], /dash/],
       [[0, 0, 40, 40, 0, 0, 0, 8, ''], /text size/],
@@ -528,6 +535,59 @@ describe('looks', () => {
   });
 });
 
+describe('paints', () => {
+  it("keeps a board's colours apart, pads them to 4 bytes, and reads a chunk of version 17 with none", () => {
+    const bricks = bricksOf([ONE, ONE, ONE]);
+    bricks.fill[0] = 8;
+    bricks.color[2] = 254;
+    bricks.locked[2] = 1;
+    const buffer = encode(0, 0, bricks);
+    const chunk = decodeChunk(buffer);
+    const back = chunkBricks(chunk);
+
+    expect(buffer.byteLength % 4).toBe(0);
+    expect(Array.from(chunk.paints.index)).toEqual([0, 2]);
+    expect(Array.from(chunk.paints.pair)).toEqual([8, 0, 0, 254]);
+    expect(Array.from(back.fill)).toEqual([8, 0, 0]);
+    expect(Array.from(back.color)).toEqual([0, 0, 254]);
+    expect(Array.from(back.locked)).toEqual([0, 0, 1]);
+
+    // One paint: its six bytes padded by two
+    const one = bricksOf([ONE]);
+    one.color[0] = 100;
+    expect(encode(0, 0, one).byteLength - encode(0, 0, bricksOf([ONE])).byteLength).toBe(8);
+
+    // Version 17 ends with its looks
+    const v17 = beforePaints(encode(0, 0, bricksOf([ONE, ONE])));
+    new DataView(v17).setUint32(4, CHUNK_VERSION_BEFORE_PAINTS, true);
+    expect(decodeChunk(v17).paints.index.length).toBe(0);
+    expect(Array.from(chunkBricks(decodeChunk(v17)).fill)).toEqual([0, 0]);
+  });
+});
+
+describe('free looks', () => {
+  it('keeps a look of free values in 32 bits, and reads the 16-bit looks of version 18', () => {
+    const bricks = bricksOf([ONE, ONE]);
+    const free = packFreeLook({ radius: 12, slant: -10, points: 20, opacity: 60 });
+    bricks.look[1] = free;
+    const back = chunkBricks(decodeChunk(encode(0, 0, bricks)));
+    expect(Array.from(back.look)).toEqual([0, free]);
+
+    // Version 18: one look of 16 bits, padded by two bytes, then its paints' count
+    const pill = packLook({ ...DEFAULT_LOOK, corners: CORNERS_PILL });
+    const old = bricksOf([ONE, ONE]);
+    old.look[0] = pill;
+    const v19 = new Uint8Array(encode(0, 0, old));
+    const v18 = new Uint8Array(v19.byteLength);
+    const looksAt = v19.byteLength - 4 - 12;
+    v18.set(v19.subarray(0, looksAt + 8));
+    new DataView(v18.buffer).setUint16(looksAt + 8, pill, true);
+    v18.set(v19.subarray(looksAt + 12), looksAt + 12);
+    new DataView(v18.buffer).setUint32(4, CHUNK_VERSION_BEFORE_WIDE_LOOKS, true);
+    expect(Array.from(chunkBricks(decodeChunk(v18.buffer)).look)).toEqual([pill, 0]);
+  });
+});
+
 describe('rich texts', () => {
   it("keeps a rich text in the style's bit 3, with no other byte changed", () => {
     const bricks = bricksOf([ONE, ONE, ONE]);
@@ -617,7 +677,7 @@ describe('lettering', () => {
     new DataView(buffer).setUint32(4, 7, true);
     const back = chunkBricks(decodeChunk(buffer));
 
-    expect(CHUNK_VERSION).toBe(17);
+    expect(CHUNK_VERSION).toBe(19);
     expect(Array.from(back.shape)).toEqual([SHAPE_TEXT]);
     expect(Array.from(back.textSize)).toEqual([6]);
     expect(Array.from(back.align)).toEqual([1]);

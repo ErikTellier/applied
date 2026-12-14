@@ -9,12 +9,12 @@ use crate::arrow::{
     HEAD_NONE, LABEL_MIDDLE, MAX_BENDS, ROUTE_ELBOW, ROUTES, SIDE_W,
 };
 use crate::brick::{
-    BORDER_THICK, BRICK_COLORS, BRICK_FILLS, INSIDE_END_X, INSIDE_END_Y, INSIDE_ORIGIN, MAX_ALIGN,
-    MAX_BRICK_SIDE, MAX_GROUP_DEPTH, MAX_GROUP_ID, MAX_INSIDE_ID, MAX_INSIDE_SCALE,
-    MAX_LABEL_TEXT_SIZE, MAX_ORDER, MAX_SHAPE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE, MIN_ICON_SIDE,
-    MIN_INSIDE_SCALE, MIN_STROKE_SIDE, MIN_TEXT_SIDE, SHAPE_CARD, SHAPE_FRAME, SHAPE_ICON,
-    SHAPE_IMAGE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of, angle_step,
-    group_rule, is_icon_name, is_image_hash,
+    BORDER_THICK, INSIDE_END_X, INSIDE_END_Y, INSIDE_ORIGIN, MAX_ALIGN, MAX_BRICK_SIDE,
+    MAX_GROUP_DEPTH, MAX_GROUP_ID, MAX_INSIDE_ID, MAX_INSIDE_SCALE, MAX_LABEL_TEXT_SIZE, MAX_ORDER,
+    MAX_PAINT, MAX_SHAPE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE, MIN_ICON_SIDE, MIN_INSIDE_SCALE,
+    MIN_STROKE_SIDE, MIN_TEXT_SIDE, SHAPE_CARD, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE,
+    SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of, angle_step, group_rule,
+    is_icon_name, is_image_hash,
 };
 use crate::chunk::CHUNK_STEP;
 use crate::layout::{MAX_LAYOUT_VALUE, NO_LAYOUT, is_layout};
@@ -70,7 +70,7 @@ pub struct BrickFields {
     pub inside: Option<u32>,
     pub inside_scale: Option<f32>,
     pub layout: Option<u32>,
-    pub look: Option<u16>,
+    pub look: Option<u32>,
     pub rich: Option<bool>,
 }
 
@@ -269,7 +269,7 @@ pub struct BrickPatch {
     pub inside: Option<u32>,
     pub inside_scale: Option<f32>,
     pub layout: Option<u32>,
-    pub look: Option<u16>,
+    pub look: Option<u32>,
     pub rich: Option<bool>,
 }
 
@@ -508,7 +508,7 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             "y" => patch.y = Some(placed(field, &at, MAX_BRICK_SIDE, INSIDE_END_Y)?),
             "width" => patch.width = Some(rounded(field, &at, MIN_STROKE_SIDE, MAX_BRICK_SIDE)?),
             "height" => patch.height = Some(rounded(field, &at, MIN_STROKE_SIDE, MAX_BRICK_SIDE)?),
-            "fill" => patch.fill = Some(integer(field, &at, BRICK_FILLS.len() as u8 - 1)?),
+            "fill" => patch.fill = Some(integer(field, &at, MAX_PAINT)?),
             "border" => patch.border = Some(integer(field, &at, BORDER_THICK)?),
             "dashed" => patch.dashed = Some(boolean(field, &at)?),
             "text" => patch.text = Some(text_value(field, &at)?),
@@ -517,7 +517,7 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             }
             "align" => patch.align = Some(integer(field, &at, MAX_ALIGN)?),
             "shape" => patch.shape = Some(integer(field, &at, MAX_SHAPE)?),
-            "color" => patch.color = Some(integer(field, &at, BRICK_COLORS.len() as u8 - 1)?),
+            "color" => patch.color = Some(integer(field, &at, MAX_PAINT)?),
             "handSized" => patch.hand_sized = Some(boolean(field, &at)?),
             "points" => patch.points = Some(points_value(field, &at)?),
             "order" => patch.order = Some(order_value(field, &at)?),
@@ -767,7 +767,8 @@ fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPa
                 patch.text_size = Some(integer(received, &at, MAX_LABEL_TEXT_SIZE)?);
             }
             "color" => {
-                patch.color = Some(integer(received, &at, BRICK_COLORS.len() as u8 - 1)?);
+                // The theme's or the board's own (docs/specs/free-values.md)
+                patch.color = Some(integer(received, &at, MAX_PAINT)?);
             }
             "groups" => patch.groups = Some(groups_value(received, &at)?),
             "locked" => patch.locked = Some(boolean(received, &at)?),
@@ -1031,10 +1032,10 @@ fn layout_value(value: &Value, path: &str) -> Checked<u32> {
 }
 
 // A brick's look, packed: 0 for today's, or a value is_look accepts (docs/specs/shape-settings.md)
-fn look_value(value: &Value, path: &str) -> Checked<u16> {
+fn look_value(value: &Value, path: &str) -> Checked<u32> {
     match value.as_f64() {
-        Some(n) if n.fract() == 0.0 && n.abs() <= f64::from(u16::MAX) && is_look(n as i64) => {
-            Ok(n as u16)
+        Some(n) if n.fract() == 0.0 && n.abs() <= f64::from(u32::MAX) && is_look(n as i64) => {
+            Ok(n as u32)
         }
         _ => refuse(path, "not a look"),
     }

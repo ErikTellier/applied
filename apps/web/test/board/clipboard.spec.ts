@@ -90,7 +90,7 @@ describe('toClipboard and fromClipboard', () => {
         JSON.stringify({
           type: CLIPBOARD_TYPE,
           version: 1,
-          bricks: [brick({ fill: 99 }), brick({ text: 'Gardée' })],
+          bricks: [brick({ fill: 255 }), brick({ text: 'Gardée' })],
         }),
       ),
     ).toEqual([brick({ text: 'Gardée' })]);
@@ -232,7 +232,7 @@ describe('arrows through the clipboard', () => {
     const text = JSON.stringify({
       type: CLIPBOARD_TYPE,
       version: CLIPBOARD_VERSION,
-      bricks: [brick({ fill: 99 })],
+      bricks: [brick({ fill: 255 })],
       arrows: [
         {
           arrow: arrow(end(null, SIDE_E, 10, 20), end(null, SIDE_W, 300, 20)),

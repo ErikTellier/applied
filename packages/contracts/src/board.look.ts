@@ -10,6 +10,12 @@
 // its corners rounded: the shape is every point within the corner radius of the polygon shrunk by
 // that radius. Being centrally symmetric, the polygon can always be shrunk by up to its inradius, to
 // which the radius is held.
+//
+// Free values (docs/specs/free-values.md): a look whose bit 31 is set holds its values themselves
+// rather than indexes: the corners' radius (bits 0–6: 0 to 63 units, 64 a pill), the slant (bits
+// 7–13: −40 to 40 % of the height, stored plus 40), the points (bits 14–19: 0 to 50 % of the
+// height) and the fill's transparency (bits 20–26: 0 to 100 %, so that 0 is opaque). Bits 27–30 stay
+// 0. A look of 9 bits or less is read as before, so no brick is rewritten.
 
 import {
   SHAPE_DIAMOND,
@@ -103,19 +109,141 @@ export function unpackLook(value: number): Look {
   };
 }
 
+/** The bit marking a look of free values, and the ranges of its values. */
+export const FREE_LOOK = 0x8000_0000;
+export const MAX_RADIUS = 63;
+export const PILL_RADIUS = 64;
+export const MAX_SLANT = 40;
+export const MAX_POINTS = 50;
+
+/**
+ * LookValues
+ *
+ * Usage:  a look's values: the corners' radius in board units (null for a pill), the slant and
+ *         the points as shares of the height, the fill's opacity from 0 to 1.
+ */
+export interface LookValues {
+  radius: number | null;
+  slant: number;
+  points: number;
+  opacity: number;
+}
+
+/**
+ * FreeLook
+ *
+ * Usage:  a free look's values as the inspector and the agents give them: the radius in whole
+ *         units (PILL_RADIUS for a pill), the slant and the points in whole percents of the
+ *         height, the fill's opacity in whole percents.
+ */
+export interface FreeLook {
+  radius: number;
+  slant: number;
+  points: number;
+  opacity: number;
+}
+
+/**
+ * freeLookOf
+ *
+ * Args:    look: a packed look, of indexes or of free values
+ * Returns: its values in whole numbers, as FreeLook holds them
+ * Purpose: the inspector shows any look as numbers, the presets among them
+ */
+export function freeLookOf(look: number): FreeLook {
+  if ((look & FREE_LOOK) !== 0) {
+    return {
+      radius: look & 127,
+      slant: ((look >>> 7) & 127) - MAX_SLANT,
+      points: (look >>> 14) & 63,
+      opacity: 100 - ((look >>> 20) & 127),
+    };
+  }
+
+  const { corners, slant, points, opacity } = unpackLook(look);
+
+  return {
+    radius: corners === CORNERS_PILL ? PILL_RADIUS : (CORNER_RADII[corners] ?? 8),
+    slant: Math.round((SLANTS[slant] ?? 0) * 100),
+    points: Math.round((POINTS[points] ?? 0) * 100),
+    opacity: Math.round((OPACITIES[opacity] ?? 1) * 100),
+  };
+}
+
+/**
+ * packFreeLook
+ *
+ * Args:    look: its values, each held to its range and rounded
+ * Returns: the look packed: of indexes when every value is one of the presets (0 for today's
+ *          look), so a look set from the presets is stored as it was before; else a free look
+ */
+export function packFreeLook(look: FreeLook): number {
+  const hold = (value: number, low: number, high: number): number =>
+    Math.min(high, Math.max(low, Math.round(Number.isFinite(value) ? value : low)));
+  const radius = hold(look.radius, 0, PILL_RADIUS);
+  const slant = hold(look.slant, -MAX_SLANT, MAX_SLANT);
+  const points = hold(look.points, 0, MAX_POINTS);
+  const opacity = hold(look.opacity, 0, 100);
+
+  const corners = radius === PILL_RADIUS ? CORNERS_PILL : CORNER_RADII.indexOf(radius as 8);
+  const slantAt = SLANTS.findIndex((share) => Math.round(share * 100) === slant);
+  const pointsAt = POINTS.findIndex((share) => Math.round(share * 100) === points);
+  const opacityAt = OPACITIES.findIndex((share) => Math.round(share * 100) === opacity);
+
+  if (corners >= 0 && slantAt >= 0 && pointsAt >= 0 && opacityAt >= 0) {
+    return packLook({ corners, slant: slantAt, points: pointsAt, opacity: opacityAt });
+  }
+
+  return (
+    (FREE_LOOK | radius | ((slant + MAX_SLANT) << 7) | (points << 14) | ((100 - opacity) << 20)) >>>
+    0
+  );
+}
+
+/**
+ * lookValues
+ *
+ * Args:    look: a packed look, of indexes or of free values
+ * Returns: its values, as the outline and the opacity use them
+ */
+export function lookValues(look: number): LookValues {
+  const free = freeLookOf(look);
+
+  return {
+    radius: free.radius === PILL_RADIUS ? null : free.radius,
+    slant: free.slant / 100,
+    points: free.points / 100,
+    opacity: free.opacity / 100,
+  };
+}
+
 /**
  * isLook
  *
  * Args:    value: anything
- * Returns: whether it is a packed look: an integer from 0 to MAX_LOOK whose slant is one of SLANTS
+ * Returns: whether it is a packed look: an integer from 0 to MAX_LOOK whose slant is one of SLANTS,
+ *          or a free look whose values are in their ranges and whose bits 27–30 are 0
  */
 export function isLook(value: unknown): value is number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+    return false;
+  }
+
+  if (value <= MAX_LOOK) {
+    return unpackLook(value).slant < SLANTS.length;
+  }
+
+  if (value > 0xffff_ffff || value < FREE_LOOK || (value & 0x7800_0000) !== 0) {
+    return false;
+  }
+
+  const free = freeLookOf(value);
+
   return (
-    typeof value === 'number' &&
-    Number.isInteger(value) &&
-    value >= 0 &&
-    value <= MAX_LOOK &&
-    unpackLook(value).slant < SLANTS.length
+    free.radius <= PILL_RADIUS &&
+    Math.abs(free.slant) <= MAX_SLANT &&
+    free.points <= MAX_POINTS &&
+    free.opacity >= 0
   );
 }
 
@@ -128,13 +256,11 @@ export function isLook(value: unknown): value is number {
  *          frame
  */
 export function lookRule(shape: number, look: number): string | undefined {
-  const { corners, slant, points, opacity } = unpackLook(look);
-
-  if ((corners !== 0 || slant !== 0 || points !== 0) && shape !== SHAPE_RECTANGLE) {
+  if (hasOutline(look) && shape !== SHAPE_RECTANGLE) {
     return 'only a rectangle has corners, a slant or points';
   }
 
-  if (opacity !== 0 && !FILLED.has(shape)) {
+  if (opacityOf(look) !== 1 && !FILLED.has(shape)) {
     return 'this shape has no fill opacity';
   }
 
@@ -162,17 +288,24 @@ export function minSideOf(shape: number): number | undefined {
  * Returns: whether a rectangle with it is drawn other than today: its corners, slant or points set
  */
 export function hasOutline(look: number): boolean {
-  return (look & ((1 << OPACITY_SHIFT) - 1)) !== 0;
+  if ((look & FREE_LOOK) === 0) {
+    return (look & ((1 << OPACITY_SHIFT) - 1)) !== 0;
+  }
+
+  const { radius, slant, points } = freeLookOf(look);
+  return radius !== 8 || slant !== 0 || points !== 0;
 }
 
 /**
  * opacityOf
  *
  * Args:    look: a packed look
- * Returns: the fill's opacity, from 0.25 to 1
+ * Returns: the fill's opacity, from 0 to 1
  */
 export function opacityOf(look: number): number {
-  return OPACITIES[(look >>> OPACITY_SHIFT) & OPACITY_BITS] ?? 1;
+  return (look & FREE_LOOK) === 0
+    ? (OPACITIES[(look >>> OPACITY_SHIFT) & OPACITY_BITS] ?? 1)
+    : lookValues(look).opacity;
 }
 
 /** A point, in board units. */
@@ -212,12 +345,12 @@ export interface Outline {
  *          inradius (a pill's is half its shorter side).
  */
 export function outline(box: LookBox, look: number): Outline {
-  const { corners, slant, points } = unpackLook(look);
+  const values = lookValues(look);
   const { x, y, width: w, height: h } = box;
-  const share = SLANTS[slant] ?? 0;
+  const share = values.slant;
   const lean = Math.min(Math.abs(share) * h, w / 2);
   const wide = w - lean;
-  const deep = Math.min((POINTS[points] ?? 0) * h, wide / 2);
+  const deep = Math.min(values.points * h, wide / 2);
   // The polygon before the shear, in the brick's own units
   const local: [number, number][] =
     deep > 0
@@ -243,7 +376,7 @@ export function outline(box: LookBox, look: number): Outline {
   const inradius = Math.min(
     ...vertices.map((a, i) => distanceToLine(centre, a, at(vertices, (i + 1) % vertices.length))),
   );
-  const wanted = corners === CORNERS_PILL ? Math.min(wide, h) / 2 : (CORNER_RADII[corners] ?? 8);
+  const wanted = values.radius ?? Math.min(wide, h) / 2;
   const radius = Math.max(0, Math.min(wanted, inradius));
 
   return { points: vertices, inner: shrunk(vertices, centre, radius), radius };

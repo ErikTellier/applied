@@ -120,6 +120,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "20270109000000_page_cards.sql",
         include_str!("../migrations/20270109000000_page_cards.sql"),
     ),
+    (
+        "20270111000000_free_colours.sql",
+        include_str!("../migrations/20270111000000_free_colours.sql"),
+    ),
 ];
 
 // How long a statement waits for another connection's lock, in ms: a seed of a million bricks

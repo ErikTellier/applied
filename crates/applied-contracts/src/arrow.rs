@@ -19,9 +19,12 @@
 // float32 places widened. Version 9 (docs/specs/free-anchors.md) follows the groups with the ends'
 // hosts: two columns of `count` u32, the arrow the start and the end sit on (0 for none); the
 // style's bit 6 marks a carried start and bit 7 a carried end. Version 8 is read with no host and
-// nothing carried.
+// nothing carried. Version 10 (docs/specs/free-values.md) follows the hosts with the arrows'
+// colours, one byte an arrow (0 to 254: the theme's 0 to 7, then the board's own), padded to a
+// multiple of 4; the style's bits 2–4 then hold the colour only when it is the theme's. Version 9
+// is read with its colour from the style.
 
-use crate::brick::group_rule;
+use crate::brick::{FIRST_BOARD_COLOR, group_rule};
 
 /// The sides of a brick, by value: top, right, bottom, left.
 pub const SIDE_N: u8 = 0;
@@ -66,7 +69,10 @@ pub const MAX_BENDS: usize = 16;
 
 /// The snapshot's magic, version and sizes.
 pub const ARROWS_MAGIC: &[u8; 4] = b"ARW1";
-pub const ARROWS_VERSION: u32 = 9;
+pub const ARROWS_VERSION: u32 = 10;
+/// The version before the colours' column (docs/specs/free-values.md): version 10's layout without
+/// it, the colour read from the style's bits 2–4.
+pub const ARROWS_VERSION_BEFORE_PAINTS: u32 = 9;
 /// The version before the hosts (docs/specs/free-anchors.md): version 9's layout without its two
 /// columns of hosts, read with no host and nothing carried.
 pub const ARROWS_VERSION_BEFORE_HOSTS: u32 = 8;
@@ -186,7 +192,9 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
             * 4;
     // The hosts' two columns after the groups, which end on a multiple of 4
     let hosts_at = groups_at + (count + 1 + group_length) * 4;
-    let mut out = vec![0u8; hosts_at + count * 8];
+    // The colours' column after the hosts, padded to a multiple of 4
+    let paints_at = hosts_at + count * 8;
+    let mut out = vec![0u8; paints_at + count.div_ceil(4) * 4];
     out[0..4].copy_from_slice(ARROWS_MAGIC);
     out[4..8].copy_from_slice(&ARROWS_VERSION.to_le_bytes());
     out[8..12].copy_from_slice(&(count as u32).to_le_bytes());
@@ -253,8 +261,13 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
 
         out[groups_at + (i + 1) * 4..groups_at + (i + 1) * 4 + 4]
             .copy_from_slice(&(group_at as u32).to_le_bytes());
+        out[paints_at + i] = arrow.color;
         out[sizes_at + i] = (arrow.text_size & 3)
-            | ((arrow.color & 7) << 2)
+            | if arrow.color < FIRST_BOARD_COLOR {
+                arrow.color << 2
+            } else {
+                0
+            }
             | if arrow.locked { LOCKED_STYLE } else { 0 }
             | if arrow.start.carried {
                 CARRIED_START_STYLE
@@ -300,9 +313,10 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
 
 /// decode_arrows
 ///
-/// Args:    bytes: a snapshot of version 9 down to 3
+/// Args:    bytes: a snapshot of version 10 down to 3
 /// Returns: its ids and arrows (before version 8, the places as float32 read back; before
-/// version 9, no end hosted nor carried); an error for other bytes
+/// version 9, no end hosted nor carried; before version 10, the colour from the style); an error
+/// for other bytes
 pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), ArrowsError> {
     if bytes.len() < ARROWS_HEADER_BYTES
         || &bytes[0..4] != ARROWS_MAGIC
@@ -316,6 +330,7 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
     let with_heads = version >= ARROWS_VERSION_BEFORE_GROUPS;
     let grouped = version >= ARROWS_VERSION_BEFORE_LOCKS;
     let hosted = version > ARROWS_VERSION_BEFORE_HOSTS;
+    let painted = version > ARROWS_VERSION_BEFORE_PAINTS;
     let count = u32_at(bytes, 8) as usize;
     let bend_count = u32_at(bytes, 12) as usize;
     let (arrow_bytes, bend_bytes) = if wide {
@@ -351,8 +366,11 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
     } else {
         fixed + text_length
     };
-    let length = if hosted {
-        hosts_at + count * 8
+    let paints_at = hosts_at + count * 8;
+    let length = if painted {
+        paints_at + count.div_ceil(4) * 4
+    } else if hosted {
+        paints_at
     } else {
         hosts_at
     };
@@ -486,7 +504,11 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
             text: text.to_owned(),
             text_size: bytes[sizes_at + i] & 3,
             label_at: f32_at(column(9, i)),
-            color: (bytes[sizes_at + i] >> 2) & 7,
+            color: if painted {
+                bytes[paints_at + i]
+            } else {
+                (bytes[sizes_at + i] >> 2) & 7
+            },
             locked: bytes[sizes_at + i] & LOCKED_STYLE != 0,
             groups: if grouped {
                 let from = u32_at(bytes, groups_at + i * 4) as usize;
@@ -609,20 +631,35 @@ mod tests {
         let arrows = vec![arrow(vec![]), hosted];
         let bytes = encode_arrows(&[1, 7], &arrows).unwrap();
         // The groups on the next multiple of 4: three offsets, then two groups an arrow; then
-        // the hosts, two columns of two
+        // the hosts, two columns of two; then the colours, two bytes padded to 4
         let texts_end = 16 + 2 * 64 + 4 + 2 * 16 + 2 * "Requête".len();
         assert_eq!(
             bytes.len(),
-            texts_end.div_ceil(4) * 4 + 3 * 4 + 4 * 4 + 2 * 8
+            texts_end.div_ceil(4) * 4 + 3 * 4 + 4 * 4 + 2 * 8 + 4
         );
         assert_eq!(decode_arrows(&bytes).unwrap(), (vec![1, 7], arrows));
+    }
+
+    #[test]
+    fn keeps_a_board_colour_and_reads_version_9_from_the_style() {
+        let mut painted = arrow(vec![]);
+        painted.color = 200;
+        let bytes = encode_arrows(&[1], std::slice::from_ref(&painted)).unwrap();
+        assert_eq!(decode_arrows(&bytes).unwrap().1[0].color, 200);
+
+        // Version 9: no colours' column, the theme's colour in the style
+        let themed = arrow(vec![]);
+        let mut old = encode_arrows(&[1], std::slice::from_ref(&themed)).unwrap();
+        old.truncate(old.len() - 4);
+        old[4..8].copy_from_slice(&9u32.to_le_bytes());
+        assert_eq!(decode_arrows(&old).unwrap(), (vec![1], vec![themed]));
     }
 
     #[test]
     fn reads_a_version_8_snapshot_with_no_host_and_nothing_carried() {
         let arrows = vec![arrow(vec![])];
         let mut old = encode_arrows(&[1], &arrows).unwrap();
-        old.truncate(old.len() - 8);
+        old.truncate(old.len() - 8 - 4);
         old[4..8].copy_from_slice(&8u32.to_le_bytes());
         assert_eq!(decode_arrows(&old).unwrap(), (vec![1], arrows));
     }

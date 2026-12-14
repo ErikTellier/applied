@@ -48,7 +48,7 @@ import {
   type IconSetId,
 } from './icon-set.js';
 import { isIcon, type BakedChunk, type LiveLayer } from './live-layer.js';
-import { PALETTES_GLSL } from './palette-glsl.js';
+import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
 import type { Rect } from './rect.js';
 
 /**
@@ -99,7 +99,7 @@ void main() {
   gl_Position = vec4((uProjectionMatrix * model * vec3(corner, 1.0)).xy, brickDepth(aRank), 1.0);
   vUv = mix(aCell.xy, aCell.zw, aPosition);
   // Its brick's colour
-  vInk = COLORS[int(aStyle.r * 255.0 + 0.5) & 7];
+  vInk = paintAt(COLOR_ROW, int(aStyle.r * 255.0 + 0.5)).rgb;
   vSdf = aStyle.g;
   vTint = aStyle.b;
 }
@@ -519,7 +519,11 @@ export class BoardIcons {
     });
     const shader = new Shader({
       glProgram: GlProgram.from({ vertex: VERTEX, fragment: FRAGMENT }),
-      resources: { uAtlas: texture.source, uSampler: texture.source.style },
+      resources: {
+        uAtlas: texture.source,
+        uSampler: texture.source.style,
+        uPalette: boardPaints.source,
+      },
     });
     // Tested and written, as a brick is: an icon covers what lies under its strokes
     const state = State.for2d();

@@ -333,14 +333,20 @@ pub fn bake_preview_again(
             })
         },
     )?;
+    let paints = crate::colours::board_paints(&snapshot)?;
     let patched = if dirty.is_empty() {
         None
     } else {
-        patch_preview(&stored, &preview_bricks_around(&snapshot, &dirty)?, &dirty)?
+        patch_preview(
+            &stored,
+            &preview_bricks_around(&snapshot, &dirty)?,
+            &paints,
+            &dirty,
+        )?
     };
     let preview = match patched {
         Some(preview) => Some(preview),
-        None => bake_preview(&all_preview_bricks(&snapshot)?)?,
+        None => bake_preview(&all_preview_bricks(&snapshot)?, &paints)?,
     };
     snapshot.commit()?;
 
@@ -516,7 +522,7 @@ type PreviewRow = (
     Vec<u8>,
     u32,
     f64,
-    u16,
+    u32,
     u8,
     u8,
 );
@@ -524,7 +530,7 @@ type PreviewRow = (
 fn push_shape(
     bricks: &mut Bricks,
     place: (f64, f64, f64, f64, f64),
-    paint: (u8, u8, u8, u16),
+    paint: (u8, u8, u8, u32),
     title: (u8, String, Vec<u8>, u8, u8),
 ) {
     let (x, y, width, height, angle) = place;

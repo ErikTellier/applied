@@ -243,7 +243,7 @@ struct Look {
     align: u8,
     shape: u8,
     color: u8,
-    settings: u16,
+    settings: u32,
     // Whether its text is read as rich text (docs/specs/rich-text.md)
     rich: bool,
 }
@@ -357,7 +357,7 @@ impl Look {
     const fn pill(self) -> Self {
         self.settings(ShapeLook {
             corners: CORNERS_PILL,
-            ..unpack_look(self.settings)
+            ..unpack_look(self.settings as u16)
         })
     }
 
@@ -365,7 +365,7 @@ impl Look {
     const fn slanted(self) -> Self {
         self.settings(ShapeLook {
             slant: 1,
-            ..unpack_look(self.settings)
+            ..unpack_look(self.settings as u16)
         })
     }
 
@@ -373,7 +373,7 @@ impl Look {
     const fn pointed(self) -> Self {
         self.settings(ShapeLook {
             points: 2,
-            ..unpack_look(self.settings)
+            ..unpack_look(self.settings as u16)
         })
     }
 
@@ -381,7 +381,7 @@ impl Look {
     const fn half_seen(self) -> Self {
         self.settings(ShapeLook {
             opacity: 2,
-            ..unpack_look(self.settings)
+            ..unpack_look(self.settings as u16)
         })
     }
 
@@ -2863,7 +2863,7 @@ mod tests {
                 .find(|&i| bricks.text[i] == text)
                 .unwrap_or_else(|| panic!("no {text}"))
         };
-        let look_of = |text: &str| unpack_look(bricks.look[find(text)]);
+        let look_of = |text: &str| unpack_look(bricks.look[find(text)] as u16);
 
         // The checkout's terminals, input and preparation
         assert_eq!(look_of("Customer opens the cart").corners, CORNERS_PILL);

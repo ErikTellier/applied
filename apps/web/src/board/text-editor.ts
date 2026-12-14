@@ -13,13 +13,7 @@
 // lines the caret covers, and Enter continues a list; a style applied or a marker typed makes the
 // brick rich.
 import { isRichMarker } from '@applied/contracts/rich-text';
-import {
-  BRICK_COLORS,
-  BRICK_TEXT_COLOR,
-  BRICK_TEXT_COLORS,
-  SHAPE_CARD,
-  SHAPE_FRAME,
-} from '@applied/contracts/brick';
+import { SHAPE_CARD, SHAPE_FRAME } from '@applied/contracts/brick';
 import { isArrowKey, type ArrowStore } from './arrows.js';
 import { boardToScreen, type View, type Viewport } from './camera.js';
 import { TILE_GAP, TILE_LINE, TILE_NAME_SIZE, TILE_PAD, tileLayout } from './card-tile.js';
@@ -31,6 +25,7 @@ import {
   type LineStyle,
   type TextSelection,
 } from './rich-edits.js';
+import { boardPaints, COLOR_ROW, TEXT_ROW } from './palette-glsl.js';
 import type { Selection, SelectionEditor } from './selection.js';
 
 import {
@@ -457,9 +452,8 @@ export class TextEditor {
     field.spellcheck = false;
     field.value = fields.text;
     // A label in its line's colour, a brick's text in its colour's text shade
-    // (docs/specs/diamond-and-colours.md)
-    const color = (arrow ? BRICK_COLORS : BRICK_TEXT_COLORS)[fields.color] ?? BRICK_TEXT_COLOR;
-    field.style.color = `#${color.toString(16).padStart(6, '0')}`;
+    // (docs/specs/diamond-and-colours.md), a colour of the board's own as it is (free-values.md)
+    field.style.color = boardPaints.css(arrow ? COLOR_ROW : TEXT_ROW, fields.color);
     field.addEventListener('input', this.onInput);
     field.addEventListener('keydown', this.onKeyDown);
     field.addEventListener('blur', this.onBlur);

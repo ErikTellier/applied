@@ -139,8 +139,8 @@ describe('the arrows snapshot', () => {
     const texts = ARROWS_HEADER_BYTES + 3 * ARROW_BYTES + 4 + 4 * BEND_BYTES + 2 * text;
 
     // The groups on the next multiple of 4: 4 offsets, then the two arrows' two groups each;
-    // then the hosts, two uint32 an arrow
-    expect(bytes.byteLength).toBe(Math.ceil(texts / 4) * 4 + 4 * 4 + 4 * 4 + 3 * 8);
+    // then the hosts, two uint32 an arrow; then the colours, three bytes padded to 4
+    expect(bytes.byteLength).toBe(Math.ceil(texts / 4) * 4 + 4 * 4 + 4 * 4 + 3 * 8 + 4);
     expect(decodeArrows(bytes)).toEqual({ ids: [3, 9, 11], arrows: [anchored, free, anchored] });
   });
 
@@ -153,12 +153,23 @@ describe('the arrows snapshot', () => {
     const bytes = encodeArrows([3, 5], [anchored, hosted]);
     expect(decodeArrows(bytes).arrows[1]).toEqual(hosted);
 
-    // Version 8: the same bytes without the hosts' columns
-    const v8 = bytes.slice(0, bytes.byteLength - 2 * 8);
+    // Version 8: the same bytes without the hosts' columns nor the colours'
+    const v8 = bytes.slice(0, bytes.byteLength - 2 * 8 - 4);
     new DataView(v8.buffer).setUint32(4, 8, true);
     const read = decodeArrows(v8).arrows[1];
     expect(read?.start.arrow).toBeUndefined();
     expect(read?.start.brick).toBeNull();
+  });
+
+  it("keeps an arrow in one of the board's colours, and reads version 9's from the style", () => {
+    const painted: ArrowFields = { ...anchored, color: 200 };
+    const bytes = encodeArrows([3, 5], [painted, { ...anchored, color: 6 }]);
+    expect(decodeArrows(bytes).arrows.map((arrow) => arrow.color)).toEqual([200, 6]);
+
+    // Version 9: no colours' column, the theme's colour in the style, none for the board's own
+    const v9 = bytes.slice(0, bytes.byteLength - 4);
+    new DataView(v9.buffer).setUint32(4, 9, true);
+    expect(decodeArrows(v9).arrows.map((arrow) => arrow.color)).toEqual([0, 6]);
   });
 
   it('reads a snapshot of version 5 as arrows in no group', () => {

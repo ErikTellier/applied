@@ -688,3 +688,55 @@ fn reads_the_paths_of_arrows_and_the_bricks_they_cross() {
         assert_eq!(arrow(&edited["ids"]["next"])["crosses"], json!([]));
     });
 }
+
+#[test]
+fn paints_a_box_and_an_arrow_in_any_colour_named_by_its_hex() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        set_mode(&app, "write").await;
+        let made = ok(&app, "create_page", json!({ "title": "Colours" })).await;
+        let page = made["page"].as_i64().expect("an id");
+
+        // A hex the theme holds keeps its name; any other is the board's own, given back as its hex
+        let edited = ok(
+            &app,
+            "edit_whiteboard",
+            json!({
+                "page": page,
+                "changes": [
+                    { "op": "add", "key": "a", "text": "A", "fill": "#0B5FFF80", "color": "#1F2937" },
+                    { "op": "add", "key": "b", "text": "B", "fill": "green" },
+                    { "op": "add_arrow", "key": "l", "from": "a", "to": "b", "color": "#FF6600" },
+                ],
+            }),
+        )
+        .await;
+        let read = ok(&app, "read_whiteboard", json!({ "page": page })).await;
+        let a = brick(&read, &edited["ids"]["a"]);
+        assert_eq!(a["fill"], json!("#0B5FFF80"));
+        assert_eq!(brick(&read, &edited["ids"]["b"])["fill"], json!("green"));
+        let line = read["arrows"]
+            .as_array()
+            .expect("arrows")
+            .iter()
+            .find(|arrow| arrow["id"] == edited["ids"]["l"])
+            .expect("the arrow");
+        assert_eq!(line["color"], json!("#FF6600"));
+
+        // Not a colour
+        let (error, message) = tool(
+            &app,
+            "edit_whiteboard",
+            json!({ "page": page, "changes": [{ "op": "add", "text": "C", "fill": "#12" }] }),
+        )
+        .await;
+        assert!(error);
+        assert!(
+            message
+                .as_str()
+                .is_some_and(|text| text.contains("#RRGGBB")),
+            "{message}"
+        );
+    });
+}

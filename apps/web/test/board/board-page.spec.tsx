@@ -671,9 +671,11 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
         cards: false,
         portal: 0,
         layout: 0,
-        outline: 0,
+        radius: 8,
+        slant: 0,
+        points: 0,
         rectangles: true,
-        opacity: 0,
+        opacity: 100,
       });
       engine.shell.set({ hasSelection: true });
     });

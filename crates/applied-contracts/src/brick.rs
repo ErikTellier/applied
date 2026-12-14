@@ -20,6 +20,112 @@ pub const BRICK_TEXT_COLORS: [u32; 8] = [
     0x1d2128, 0x5c6370, 0x2b57b8, 0x237a46, 0x8f6610, 0xb8460a, 0xb32525, 0x5a38c2,
 ];
 
+/// The first id of a board's own colours (docs/specs/free-values.md): 0 to 7 are the theme's fills
+/// or colours, as the field says; 8 to MAX_PAINT one of the board's colours.
+pub const FIRST_BOARD_COLOR: u8 = 8;
+
+/// The highest fill or colour a brick or an arrow may have. 255 is kept for the page's preview of a
+/// colour being picked, and is never stored.
+pub const MAX_PAINT: u8 = 254;
+
+/// The colours a board may hold of its own.
+pub const MAX_BOARD_COLORS: usize = (MAX_PAINT - FIRST_BOARD_COLOR + 1) as usize;
+
+/// parse_hex
+///
+/// Args:    text: a colour as `#RRGGBB` or `#RRGGBBAA`, either case
+/// Returns: it as 0xRRGGBBAA (opaque when no alpha is given), None when it is not one
+/// Purpose: the colours agents and the page send by their hex (docs/specs/free-values.md).
+pub fn parse_hex(text: &str) -> Option<u32> {
+    let digits = text.strip_prefix('#')?;
+
+    if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+
+    match digits.len() {
+        6 => u32::from_str_radix(digits, 16)
+            .ok()
+            .map(|rgb| (rgb << 8) | 0xff),
+        8 => u32::from_str_radix(digits, 16).ok(),
+        _ => None,
+    }
+}
+
+/// hex_of
+///
+/// Args:    rgba: a colour, 0xRRGGBBAA
+/// Returns: it as `#RRGGBB` when opaque, else `#RRGGBBAA`, in capitals
+pub fn hex_of(rgba: u32) -> String {
+    if rgba & 0xff == 0xff {
+        format!("#{:06X}", rgba >> 8)
+    } else {
+        format!("#{rgba:08X}")
+    }
+}
+
+/// Paints
+///
+/// Usage:  a board's colours by id, 0xRRGGBBAA, for painting its bricks and arrows on the server:
+/// the theme's for ids 0 to 7, the board's own above, black where an id holds none.
+#[derive(Clone, Debug)]
+pub struct Paints {
+    own: Vec<u32>,
+}
+
+impl Default for Paints {
+    fn default() -> Self {
+        Self {
+            own: vec![0x0000_00ff; 256],
+        }
+    }
+}
+
+impl Paints {
+    /// Args:    colours: the board's own colours, (id, 0xRRGGBBAA)
+    /// Returns: the paints of a board holding them
+    pub fn new(colours: &[(u8, u32)]) -> Self {
+        let mut paints = Self::default();
+
+        for &(id, rgba) in colours {
+            paints.own[usize::from(id)] = rgba;
+        }
+
+        paints
+    }
+
+    /// Returns: a fill's colour, 0xRRGGBBAA
+    pub fn fill(&self, fill: u8) -> u32 {
+        BRICK_FILLS
+            .get(usize::from(fill))
+            .map_or(self.own[usize::from(fill)], |rgb| (rgb << 8) | 0xff)
+    }
+
+    /// Returns: a line's or a border's colour, 0xRRGGBBAA
+    pub fn color(&self, color: u8) -> u32 {
+        BRICK_COLORS
+            .get(usize::from(color))
+            .map_or(self.own[usize::from(color)], |rgb| (rgb << 8) | 0xff)
+    }
+
+    /// Returns: a fill's colour without its opacity, 0xRRGGBB, for pictures painted opaque
+    pub fn fill_rgb(&self, fill: u8) -> u32 {
+        self.fill(fill) >> 8
+    }
+
+    /// Returns: a line's or a border's colour without its opacity, 0xRRGGBB
+    pub fn color_rgb(&self, color: u8) -> u32 {
+        self.color(color) >> 8
+    }
+
+    /// Returns: a text's colour, 0xRRGGBBAA: a theme colour's darker shade, a board's colour itself
+    pub fn text(&self, color: u8) -> u32 {
+        BRICK_TEXT_COLORS
+            .get(usize::from(color))
+            .map_or(self.own[usize::from(color)], |rgb| (rgb << 8) | 0xff)
+    }
+}
+
 /// The borders' widths, by value (none, thin, thick).
 pub const BORDER_WIDTHS: [f64; 3] = [0.0, 1.5, 3.0];
 
@@ -354,7 +460,7 @@ pub struct Bricks {
     pub layout: Vec<u32>,
     /// Its look, packed (look.rs, docs/specs/shape-settings.md): a rectangle's corners, slant and
     /// points, a filled shape's fill opacity; 0 for today's look.
-    pub look: Vec<u16>,
+    pub look: Vec<u32>,
     /// 1 for a brick whose text is read as rich text (rich_text.rs, docs/specs/rich-text.md), 0
     /// for a text drawn as typed.
     pub rich: Vec<u8>,
@@ -561,7 +667,7 @@ pub struct Brick {
     pub inside: u32,
     pub inside_scale: f32,
     pub layout: u32,
-    pub look: u16,
+    pub look: u32,
     pub rich: u8,
 }
 
@@ -600,6 +706,29 @@ impl Default for Brick {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_and_writes_hex_colours() {
+        assert_eq!(parse_hex("#0B5FFF"), Some(0x0b5f_ffff));
+        assert_eq!(parse_hex("#0b5fff80"), Some(0x0b5f_ff80));
+        assert_eq!(parse_hex("0B5FFF"), None);
+        assert_eq!(parse_hex("#0B5FF"), None);
+        assert_eq!(parse_hex("#0B5FFG"), None);
+        assert_eq!(parse_hex("#+B5FFF"), None);
+        assert_eq!(hex_of(0x0b5f_ffff), "#0B5FFF");
+        assert_eq!(hex_of(0x0b5f_ff80), "#0B5FFF80");
+    }
+
+    #[test]
+    fn paints_the_theme_and_the_board_colours() {
+        let paints = Paints::new(&[(8, 0x0b5f_ff80)]);
+
+        assert_eq!(paints.fill(2), 0xdce8_ffff);
+        assert_eq!(paints.color(8), 0x0b5f_ff80);
+        assert_eq!(paints.text(0), 0x1d21_28ff);
+        assert_eq!(paints.text(8), 0x0b5f_ff80);
+        assert_eq!(paints.fill(9), 0x0000_00ff);
+    }
 
     #[test]
     fn places_each_inside_in_its_cell_past_its_padding() {

@@ -18,6 +18,7 @@ import {
   unpackLook,
   type Look,
 } from '../src/board.look.js';
+import * as looks from '../src/board.look.js';
 
 const look = (fields: Partial<Look>): number => packLook({ ...DEFAULT_LOOK, ...fields });
 const box = { x: 100, y: 200, width: 200, height: 100 };
@@ -57,6 +58,40 @@ describe('the packed look', () => {
     expect(hasOutline(look({ opacity: 2 }))).toBe(false);
     expect(hasOutline(look({ slant: 1 }))).toBe(true);
     expect(opacityOf(look({ opacity: 2 }))).toBe(0.5);
+  });
+});
+
+describe('free looks', () => {
+  it('packs preset values as before, and any other in 32 bits', () => {
+    // Presets: the packing of before, so a look set from them is stored as it was
+    expect(looks.packFreeLook({ radius: 8, slant: 0, points: 0, opacity: 100 })).toBe(0);
+    expect(looks.packFreeLook({ radius: 64, slant: 15, points: 0, opacity: 50 })).toBe(
+      looks.packLook({ corners: looks.CORNERS_PILL, slant: 1, points: 0, opacity: 2 }),
+    );
+
+    // Any other value: a free look, read back as given, its values held to their ranges
+    const free = looks.packFreeLook({ radius: 12, slant: -10, points: 20, opacity: 60 });
+    expect(free).toBeGreaterThanOrEqual(looks.FREE_LOOK);
+    expect(looks.isLook(free)).toBe(true);
+    expect(looks.freeLookOf(free)).toEqual({ radius: 12, slant: -10, points: 20, opacity: 60 });
+    expect(looks.lookValues(free)).toEqual({ radius: 12, slant: -0.1, points: 0.2, opacity: 0.6 });
+    expect(
+      looks.freeLookOf(looks.packFreeLook({ radius: 99, slant: -70, points: 80, opacity: 140 })),
+    ).toEqual({ radius: 64, slant: -40, points: 50, opacity: 100 });
+
+    // The rules: an outline on a rectangle alone, an opacity on a body
+    expect(looks.hasOutline(free)).toBe(true);
+    expect(looks.lookRule(SHAPE_ELLIPSE, free)).toBeDefined();
+    const seen = looks.packFreeLook({ radius: 8, slant: 0, points: 0, opacity: 33 });
+    expect(looks.hasOutline(seen)).toBe(false);
+    expect(looks.opacityOf(seen)).toBe(0.33);
+    expect(looks.lookRule(SHAPE_ELLIPSE, seen)).toBeUndefined();
+    expect(looks.lookRule(SHAPE_TEXT, seen)).toBeDefined();
+
+    // A value out of its range, or bits 27–30 set, is no look
+    expect(looks.isLook((looks.FREE_LOOK | 65) >>> 0)).toBe(false);
+    expect(looks.isLook((looks.FREE_LOOK | (1 << 28)) >>> 0)).toBe(false);
+    expect(looks.isLook((looks.FREE_LOOK | (101 << 20)) >>> 0)).toBe(false);
   });
 });
 

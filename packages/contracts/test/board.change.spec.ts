@@ -68,7 +68,7 @@ describe('parseChanges', () => {
     expect(refused([{ op: 'update', id: 1, fields: { width: 0 } }])).toBe('0.fields.width');
     expect(refused([{ op: 'create', ref: 'a', brick: { ...brick, width: 7 } }])).toBe('0.brick');
     expect(refused([{ op: 'update', id: 1, fields: { height: 2048 } }])).toBe('0.fields.height');
-    expect(refused([{ op: 'update', id: 1, fields: { fill: 8 } }])).toBe('0.fields.fill');
+    expect(refused([{ op: 'update', id: 1, fields: { fill: 255 } }])).toBe('0.fields.fill');
     expect(refused([{ op: 'update', id: 1, fields: { order: -1 } }])).toBe('0.fields.order');
     expect(refused([{ op: 'update', id: 1, fields: { order: 2 ** 22 } }])).toBe('0.fields.order');
     expect(refused([{ op: 'update', id: 1, fields: { border: 1.5 } }])).toBe('0.fields.border');

@@ -318,13 +318,29 @@ fn shape_schema() -> Value {
     json!({ "type": "string", "enum": board::BOX_SHAPES, "description": "A box's shape: rectangle by default." })
 }
 
+// A colour: one of the theme's by name, or any by its hex, which the board then holds
+// (docs/specs/free-values.md)
 fn fill_schema() -> Value {
-    json!({ "type": "string", "enum": board::FILL_NAMES })
+    json!({
+        "anyOf": [
+            { "type": "string", "enum": board::FILL_NAMES },
+            { "type": "string", "pattern": HEX_PATTERN },
+        ],
+        "description": "The fill: a name, or any colour as #RRGGBB or #RRGGBBAA (AA its opacity).",
+    })
 }
 
 fn color_schema() -> Value {
-    json!({ "type": "string", "enum": board::COLOR_NAMES, "description": "The line's and text's colour." })
+    json!({
+        "anyOf": [
+            { "type": "string", "enum": board::COLOR_NAMES },
+            { "type": "string", "pattern": HEX_PATTERN },
+        ],
+        "description": "The line's and text's colour: a name, or any colour as #RRGGBB or #RRGGBBAA.",
+    })
 }
+
+const HEX_PATTERN: &str = "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$";
 
 fn head_schema() -> Value {
     json!({ "type": "string", "enum": board::HEAD_NAMES })

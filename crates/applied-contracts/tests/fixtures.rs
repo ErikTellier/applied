@@ -107,7 +107,7 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 inside: number(&row["inside"]) as u32,
                 inside_scale: number(&row["insideScale"]) as f32,
                 layout: number(&row["layout"]) as u32,
-                look: row["look"].as_f64().unwrap_or_default() as u16,
+                look: row["look"].as_f64().unwrap_or_default() as u32,
                 rich: row["rich"].as_f64().unwrap_or_default() as u8,
             });
         }
@@ -554,7 +554,7 @@ fn gives_each_looks_outline_distances_and_anchors_as_recorded() {
             width: number(&case["box"]["width"]),
             height: number(&case["box"]["height"]),
         };
-        let look = number(&case["look"]) as u16;
+        let look = number(&case["look"]) as u32;
         let shape = outline(look_box, look);
         assert_points(&shape.points, &case["outline"]["points"], name);
         assert_points(&shape.inner, &case["outline"]["inner"], name);

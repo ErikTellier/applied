@@ -27,16 +27,22 @@
 // frame that has one (u32), then its layout, packed (u32, layout.rs). From version 17
 // (docs/specs/shape-settings.md) the layouts are followed by the bricks' looks: their count (u32),
 // the index in the chunk of each brick whose look is not 0 (u32), then its look, packed (u16,
-// look.rs), then zero or two bytes so the chunk ends on a multiple of 4. The style's bit 3, written
+// look.rs), then zero or two bytes so the chunk ends on a multiple of 4. From version 18
+// (docs/specs/free-values.md) the looks are followed by the bricks painted in a board's own colours:
+// their count (u32), the index in the chunk of each brick whose fill or colour is 8 or more (u32),
+// then its fill and its colour (u8 each), then zero or two bytes so the chunk ends on a multiple of
+// 4; such a brick's paint byte holds 0 in their place. From version 19 a look is a u32, as a look
+// of free values needs (docs/specs/free-values.md, look.rs), the looks then ending on a multiple of
+// 4 with no padding; version 18 is read with its u16 looks. The style's bit 3, written
 // 0 from version 7 to the first chunks of version 17, marks a rich text (docs/specs/rich-text.md):
 // a chunk written before reads as plain texts, so the version did not change; before version 7
 // that bit was the text size's, and is read as no rich text.
 
 use crate::brick::{
-    BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks, MAX_ALIGN, MAX_BRICK_SIDE, MAX_INSIDE_ID,
-    MAX_INSIDE_SCALE, MAX_ORDER, MAX_SHAPE, MAX_TEXT_LENGTH, MIN_INSIDE_SCALE, MIN_STROKE_SIDE,
-    ORDER_STEP, SHAPE_CARD, SHAPE_FRAME, SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES,
-    group_rule, is_image_hash,
+    BORDER_WIDTHS, Bricks, FIRST_BOARD_COLOR, MAX_ALIGN, MAX_BRICK_SIDE, MAX_INSIDE_ID,
+    MAX_INSIDE_SCALE, MAX_ORDER, MAX_PAINT, MAX_SHAPE, MAX_TEXT_LENGTH, MIN_INSIDE_SCALE,
+    MIN_STROKE_SIDE, ORDER_STEP, SHAPE_CARD, SHAPE_FRAME, SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TEXT,
+    TEXT_SIZES, group_rule, is_image_hash,
 };
 use crate::layout::{NO_LAYOUT, is_layout};
 use crate::look::{NO_LOOK, is_look, look_rule};
@@ -47,7 +53,14 @@ use crate::rich_text::has_rich_text;
 pub const CHUNK_MAGIC: &[u8; 4] = b"BRK1";
 
 /// The version of the format.
-pub const CHUNK_VERSION: u32 = 17;
+pub const CHUNK_VERSION: u32 = 19;
+
+/// The version before the looks of 32 bits (docs/specs/free-values.md): its looks u16.
+pub const CHUNK_VERSION_BEFORE_WIDE_LOOKS: u32 = 18;
+
+/// The version before the board's own colours (docs/specs/free-values.md): no paints after the
+/// looks, read as bricks of the theme's fills and colours.
+pub const CHUNK_VERSION_BEFORE_PAINTS: u32 = 17;
 
 /// The version before the looks (docs/specs/shape-settings.md): no looks after the layouts, read
 /// as bricks of today's look.
@@ -333,6 +346,11 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         looks.push(i);
     }
 
+    // The bricks painted in a board's own colours, in the chunk's order (docs/specs/free-values.md)
+    let painted: Vec<usize> = (0..count)
+        .filter(|&i| bricks.fill[i] >= FIRST_BOARD_COLOR || bricks.color[i] >= FIRST_BOARD_COLOR)
+        .collect();
+
     let table_at = (angles_at + count * 2).div_ceil(4) * 4;
     let hashes_at = table_at + 4;
     let averages_at = hashes_at + images.len() * 32;
@@ -340,7 +358,8 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
     let insides_at = (indexes_at + count * 2).div_ceil(4) * 4;
     let layouts_at = insides_at + 4 + insides.len() * 12;
     let looks_at = layouts_at + 4 + layouts.len() * 8;
-    let mut out = vec![0u8; looks_end(looks_at, looks.len())];
+    let paints_at = looks_end(looks_at, looks.len(), true);
+    let mut out = vec![0u8; paints_end(paints_at, painted.len())];
     out[0..4].copy_from_slice(CHUNK_MAGIC);
     out[4..8].copy_from_slice(&CHUNK_VERSION.to_le_bytes());
     out[8..12].copy_from_slice(&(count as u32).to_le_bytes());
@@ -385,8 +404,8 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         let hand_sized = bricks.hand_sized[i];
         let rich = bricks.rich[i];
 
-        if usize::from(fill) >= BRICK_FILLS.len()
-            || usize::from(color) >= BRICK_COLORS.len()
+        if fill > MAX_PAINT
+            || color > MAX_PAINT
             || usize::from(border) >= BORDER_WIDTHS.len()
             || dashed > 1
         {
@@ -425,7 +444,11 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
             side(f64::from(bricks.height[i]), i)?,
         );
         out[narrow(0) + i] = ((y >> CELL_BITS) * CHUNK_CELLS as u32 + (x >> CELL_BITS)) as u8;
-        out[narrow(1) + i] = paint_of(fill, color, bricks.locked[i]);
+        out[narrow(1) + i] = if fill >= FIRST_BOARD_COLOR || color >= FIRST_BOARD_COLOR {
+            paint_of(0, 0, bricks.locked[i])
+        } else {
+            paint_of(fill, color, bricks.locked[i])
+        };
         // A free text's or a frame's style holds a rectangle (the shape's two bits are full): its
         // lettering byte says what it is; a stroke's says it is drawn apart
         let free = shape == SHAPE_TEXT;
@@ -519,8 +542,16 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
 
     for (k, &i) in looks.iter().enumerate() {
         put_u32(&mut out, looks_at + 4 + k * 4, i as u32);
-        out[looks_at + 4 + n * 4 + k * 2..looks_at + 4 + n * 4 + k * 2 + 2]
-            .copy_from_slice(&bricks.look[i].to_le_bytes());
+        put_u32(&mut out, looks_at + 4 + (n + k) * 4, bricks.look[i]);
+    }
+
+    put_u32(&mut out, paints_at, painted.len() as u32);
+    let n = painted.len();
+
+    for (k, &i) in painted.iter().enumerate() {
+        put_u32(&mut out, paints_at + 4 + k * 4, i as u32);
+        out[paints_at + 4 + n * 4 + k * 2] = bricks.fill[i];
+        out[paints_at + 4 + n * 4 + k * 2 + 1] = bricks.color[i];
     }
 
     Ok(out)
@@ -548,7 +579,9 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
 
     let version = get_u32(bytes, 4);
 
-    let looked = version == CHUNK_VERSION;
+    let wide_looks = version == CHUNK_VERSION;
+    let painted = wide_looks || version == CHUNK_VERSION_BEFORE_WIDE_LOOKS;
+    let looked = painted || version == CHUNK_VERSION_BEFORE_PAINTS;
     let layouted = looked || version == CHUNK_VERSION_BEFORE_LOOKS;
     let insided = layouted || version == CHUNK_VERSION_BEFORE_LAYOUTS;
     let imaged = insided || version == CHUNK_VERSION_BEFORE_INSIDES;
@@ -674,7 +707,22 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         0
     };
     let length = if looked {
-        looks_end(looks_at, looks)
+        looks_end(looks_at, looks, wide_looks)
+    } else {
+        length
+    };
+    let paints_at = length;
+    let paints = if painted {
+        if bytes.len() < paints_at + 4 {
+            return Err(ChunkError("A chunk without its paints.".into()));
+        }
+
+        get_u32(bytes, paints_at) as usize
+    } else {
+        0
+    };
+    let length = if painted {
+        paints_end(paints_at, paints)
     } else {
         length
     };
@@ -844,7 +892,26 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
             return Err(ChunkError("A look beyond the chunk's bricks.".into()));
         }
 
-        bricks.look[i] = get_u16(bytes, looks_at + 4 + looks * 4 + k * 2);
+        bricks.look[i] = if wide_looks {
+            get_u32(bytes, looks_at + 4 + (looks + k) * 4)
+        } else {
+            u32::from(get_u16(bytes, looks_at + 4 + looks * 4 + k * 2))
+        };
+    }
+
+    for k in 0..paints {
+        let i = get_u32(bytes, paints_at + 4 + k * 4) as usize;
+        let fill = bytes[paints_at + 4 + paints * 4 + k * 2];
+        let color = bytes[paints_at + 4 + paints * 4 + k * 2 + 1];
+
+        if i >= count || fill > MAX_PAINT || color > MAX_PAINT {
+            return Err(ChunkError(
+                "A paint beyond the chunk's bricks or colours.".into(),
+            ));
+        }
+
+        bricks.fill[i] = fill;
+        bricks.color[i] = color;
     }
 
     Ok(DecodedChunk {
@@ -855,10 +922,20 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
     })
 }
 
-// Where a chunk of version 17 ends: its looks' count, their indexes (u32), their looks (u16), then
-// two bytes when the looks are odd in number, so the chunk ends on a multiple of 4
-fn looks_end(looks_at: usize, looks: usize) -> usize {
-    (looks_at + 4 + looks * 6).div_ceil(4) * 4
+// Where the looks end: their count, their indexes (u32), their looks (u32 from version 19; before,
+// u16 then two bytes when the looks are odd in number), so they end on a multiple of 4
+fn looks_end(looks_at: usize, looks: usize, wide: bool) -> usize {
+    if wide {
+        looks_at + 4 + looks * 8
+    } else {
+        (looks_at + 4 + looks * 6).div_ceil(4) * 4
+    }
+}
+
+// Where a chunk of version 18 ends: its paints' count, their indexes (u32), their fills and colours
+// (u8 each), then two bytes when the paints are odd in number, so the chunk ends on a multiple of 4
+fn paints_end(paints_at: usize, paints: usize) -> usize {
+    (paints_at + 4 + paints * 6).div_ceil(4) * 4
 }
 
 // A coordinate in steps from the chunk's origin, rounded; an error when outside the chunk; one
@@ -1037,7 +1114,7 @@ mod tests {
         let points_end = texts_end.div_ceil(4) * 4 + 4 * 4 + 14;
         // The orders, then the groups: four offsets and the first brick's two; the angles, two
         // bytes to the next multiple of 4, no image and the three indexes, two bytes to the next
-        // multiple of 4, no inside, no layout and no look
+        // multiple of 4, no inside, no layout, no look and no paint
         assert_eq!(
             bytes.len(),
             points_end.div_ceil(4) * 4
@@ -1049,6 +1126,7 @@ mod tests {
                 + 4
                 + 3 * 2
                 + 2
+                + 4
                 + 4
                 + 4
                 + 4
@@ -1144,7 +1222,7 @@ mod tests {
         // Version 14 ends with its image indexes: three of them, two bytes of padding, no inside,
         // no layout, no look
         let mut v14 = encode_chunk(0, 0, &two(), &[11, 3, 10]).unwrap();
-        v14.truncate(v14.len() - 4 - 4 - 2 - 4);
+        v14.truncate(v14.len() - 4 - 4 - 4 - 2 - 4);
         v14[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_INSIDES.to_le_bytes());
         assert_eq!(decode_chunk(&v14).unwrap().bricks, two());
 
@@ -1201,7 +1279,7 @@ mod tests {
 
         // Version 15 ends with its insides: no layout, no look
         let mut v15 = encode_chunk(0, 0, &two(), &[11, 3, 10]).unwrap();
-        v15.truncate(v15.len() - 8);
+        v15.truncate(v15.len() - 12);
         v15[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_LAYOUTS.to_le_bytes());
         assert_eq!(decode_chunk(&v15).unwrap().bricks, two());
 
@@ -1258,7 +1336,7 @@ mod tests {
 
         // Version 16 ends with its layouts
         let mut v16 = plain;
-        v16.truncate(v16.len() - 4);
+        v16.truncate(v16.len() - 8);
         v16[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_LOOKS.to_le_bytes());
         assert_eq!(decode_chunk(&v16).unwrap().bricks, two());
 
@@ -1269,6 +1347,37 @@ mod tests {
         wrong = bricks;
         wrong.look[3] = 5 << 2;
         assert!(encode_chunk(0, 0, &wrong, &[11, 3, 10, 12]).is_err());
+    }
+
+    #[test]
+    fn keeps_a_board_colour_and_reads_version_17_with_none() {
+        let mut painted = two();
+        painted.fill[0] = 8;
+        painted.color[1] = MAX_PAINT;
+        painted.locked[1] = 1;
+        let plain = encode_chunk(0, 0, &two(), &[11, 3, 10]).unwrap();
+        let bytes = encode_chunk(0, 0, &painted, &[11, 3, 10]).unwrap();
+        // Two paints: their indexes and their two bytes each, a multiple of 4
+        assert_eq!(bytes.len() - plain.len(), 2 * 4 + 2 * 2);
+        assert_eq!(decode_chunk(&bytes).unwrap().bricks, painted);
+
+        // One paint: its six bytes padded by two
+        let mut one = two();
+        one.color[0] = 200;
+        let odd = encode_chunk(0, 0, &one, &[11, 3, 10]).unwrap();
+        assert_eq!(odd.len() - plain.len(), 8);
+        assert_eq!(decode_chunk(&odd).unwrap().bricks, one);
+
+        // Version 17 ends with its looks
+        let mut v17 = plain;
+        v17.truncate(v17.len() - 4);
+        v17[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_PAINTS.to_le_bytes());
+        assert_eq!(decode_chunk(&v17).unwrap().bricks, two());
+
+        // 255 is the page's preview, never stored
+        let mut wrong = two();
+        wrong.fill[0] = 255;
+        assert!(encode_chunk(0, 0, &wrong, &[11, 3, 10]).is_err());
     }
 
     #[test]

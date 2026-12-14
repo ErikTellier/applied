@@ -44,13 +44,14 @@ import type { InsideFrame } from './insides.js';
 import {
   ANGLE_FLOAT,
   chunkKey,
-  FILL_INDEX_MASK,
   FILL_OFFSET,
-  LOCKED_FILL_SHIFT,
+  FLAGS_OFFSET,
+  LOCKED_FLAG,
   INSTANCE_BYTES,
   letteringAt,
   LOOK_OFFSET,
   lookAt,
+  lookHalves,
   shapeAt,
 } from './gpu-layout.js';
 import { KIND_HIDDEN, setStrokeKind, type ChunkStrokes } from './stroke-shape.js';
@@ -246,7 +247,7 @@ export class LiveLayer {
         y: chunk.cy * CHUNK_SIZE + (floats[at + 1] ?? 0),
         width: hidden?.chunk === chunk ? hidden.width : (floats[at + 2] ?? 0),
         height: hidden?.chunk === chunk ? hidden.height : (floats[at + 3] ?? 0),
-        fill: (bytes[at * 4 + FILL_OFFSET] ?? 0) & FILL_INDEX_MASK,
+        fill: bytes[at * 4 + FILL_OFFSET] ?? 0,
         color: bytes[at * 4 + FILL_OFFSET + 1] ?? 0,
         border,
         dashed: dashed === 1,
@@ -260,7 +261,7 @@ export class LiveLayer {
         order: chunk.order[index] ?? 0,
         groups: chunk.groups ? groupsAt(chunk.groups, index) : [],
         angle: floats[at + ANGLE_FLOAT] ?? 0,
-        locked: (bytes[at * 4 + FILL_OFFSET] ?? 0) >> LOCKED_FILL_SHIFT === 1,
+        locked: ((bytes[at * 4 + FLAGS_OFFSET] ?? 0) & LOCKED_FLAG) !== 0,
         image: imageOf(chunk.images, index),
         ...insideFieldsOf(chunk.insides, index),
         ...layoutFieldsOf(chunk.layouts, index),
@@ -666,7 +667,7 @@ export function writeLiveInstance(
   instances[at + 2] = fields.width;
   instances[at + 3] = fields.height;
   const bytes = new Uint8Array(instances.buffer, at * 4 + FILL_OFFSET, 4);
-  bytes[0] = fields.fill | (fields.locked ? 1 << LOCKED_FILL_SHIFT : 0);
+  bytes[0] = fields.fill;
   bytes[1] = fields.color;
   // A free text's or a frame's style holds a rectangle, its lettering says what it is, as in a
   // chunk; a stroke's says it is drawn apart
@@ -681,8 +682,10 @@ export function writeLiveInstance(
     fields.rich === true ? 1 : 0,
   );
   instances[at + ANGLE_FLOAT] = fields.angle;
-  // The look (docs/specs/shape-settings.md), the short after it kept at 0
-  new Uint16Array(instances.buffer, at * 4 + LOOK_OFFSET, 2).set([fields.look ?? 0, 0]);
+  // The look (docs/specs/shape-settings.md), then the flags: the lock (docs/specs/lock.md)
+  new Uint16Array(instances.buffer, at * 4 + LOOK_OFFSET, 2).set(
+    lookHalves(fields.look ?? 0, fields.locked),
+  );
   instances[at + CHUNK_FLOATS] = rank;
 }
 

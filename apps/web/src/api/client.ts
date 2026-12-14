@@ -1,6 +1,6 @@
 // The client of the API: the only place of the front that calls it, or names its URLs.
 import { decodeArrowColumns, type ArrowColumns, type ArrowFields } from '@applied/contracts/arrow';
-import { ORDER_START } from '@applied/contracts/brick';
+import { hexOf, ORDER_START, parseHex } from '@applied/contracts/brick';
 import {
   parseArrowFields,
   parseFields,
@@ -104,6 +104,8 @@ export interface BoardDescription {
   pageThumbs: PageThumb[];
   // The project's sections and pages (docs/specs/notebook.md); none from an older API
   notebook?: Notebook;
+  // The board's own colours, (id, 0xRRGGBBAA) (docs/specs/free-values.md); none from an older API
+  colours?: [number, number][];
 }
 
 /**
@@ -493,6 +495,8 @@ export function parseDescription(body: unknown): BoardDescription | null {
 
   // An API older than the notebook sends none: the board is then its one page
   const notebook = parseNotebook(body['notebook']);
+  // An API older than the free colours sends none; a colour it cannot read is left out
+  const colours = parseColours(body['colours']);
 
   return {
     ...body,
@@ -502,7 +506,55 @@ export function parseDescription(body: unknown): BoardDescription | null {
     portals,
     pageThumbs,
     notebook,
+    colours,
   } as unknown as BoardDescription;
+}
+
+// The board's own colours as the description lists them: `[{ id, rgba: "#…" }]`
+function parseColours(value: unknown): [number, number][] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+
+  const colours: [number, number][] = [];
+
+  for (const entry of value) {
+    const rgba =
+      isRecord(entry) && typeof entry['rgba'] === 'string' ? parseHex(entry['rgba']) : undefined;
+
+    if (isRecord(entry) && isInteger(entry['id']) && rgba !== undefined) {
+      colours.push([entry['id'], rgba]);
+    }
+  }
+
+  return colours;
+}
+
+/**
+ * registerColour
+ *
+ * Args:    rgba: a colour, 0xRRGGBBAA
+ * Returns: the board's id for it, numbered by the server when it is new (POST /v1/board/colours)
+ * Purpose: a colour is the board's before a brick is painted with it (docs/specs/free-values.md)
+ */
+export async function registerColour(rgba: number): Promise<number> {
+  const response = await fetch('/v1/board/colours', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ rgba: hexOf(rgba) }),
+  });
+  const body: unknown = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    const message = isRecord(body) && typeof body['message'] === 'string' ? body['message'] : '';
+    throw new Error(message || `POST /v1/board/colours answered ${String(response.status)}.`);
+  }
+
+  if (!isRecord(body) || !isInteger(body['id'])) {
+    throw new Error('POST /v1/board/colours answered a body of another shape.');
+  }
+
+  return body['id'];
 }
 
 // Whether a value is a portal as the description lists it (docs/specs/portals.md)

@@ -70,7 +70,7 @@ export const ARROW_RADIUS = 8;
 /** The floats of an instance of the arrows' mesh: (x0, y0, x1, y1), (cx, cy, phase, width),
  * (kind, flags, radius or head's half width, head's length), (chunk x, chunk y); the places from
  * that chunk's corner; the flags: dashed (1), selected (2, drawn in the selection's colour), the
- * colour's index in BRICK_COLORS (bits 2–4, docs/specs/diamond-and-colours.md). */
+ * colour's index in the board's paints (bits 2–9, docs/specs/free-values.md). */
 export const ARROW_INSTANCE_FLOATS = 14;
 
 /** The kinds of instances: a straight piece, a corner (a quarter circle), a head, nothing, a
@@ -110,7 +110,7 @@ export const LABEL_GAP = 4;
 export interface Label {
   text: string;
   textSize: number;
-  /** Its arrow's colour, an index in BRICK_COLORS. */
+  /** Its arrow's colour, an index in the board's paints (palette-glsl.ts). */
   color: number;
   layout: LabelLayout;
   x: number;
@@ -1753,7 +1753,7 @@ export class ArrowStore {
       (style & CARRIED_END) !== 0,
     );
     this.textSizes[slot] = style & 3;
-    this.colors[slot] = (style >> 2) & 7;
+    this.colors[slot] = snapshot.colors[i] ?? 0;
     this.locks[slot] = (style >> 5) & 1;
     this.labelAts[slot] = snapshot.labelAt[i] ?? LABEL_MIDDLE;
     // Decoded only for an arrow that has a text
@@ -2809,7 +2809,7 @@ function emit(
   const scale = headScale(width);
   lineWidth = strokeWidth(width);
   cornerRadius = ARROW_RADIUS;
-  lineFlags = (dashed ? 1 : 0) | (selected ? 2 : 0) | ((color & 7) << 2);
+  lineFlags = (dashed ? 1 : 0) | (selected ? 2 : 0) | ((color & 255) << 2);
   cellX = Math.floor((route[base] ?? 0) / CHUNK_SIZE);
   cellY = Math.floor((route[base + 1] ?? 0) / CHUNK_SIZE);
   originX = cellX * CHUNK_SIZE;

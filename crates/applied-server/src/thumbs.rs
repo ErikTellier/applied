@@ -27,10 +27,9 @@ use std::sync::Mutex;
 
 use applied_contracts::arrow::{ArrowFields, ROUTE_ELBOW, SIDE_E, SIDE_N, SIDE_S, SIDE_W};
 use applied_contracts::brick::{
-    BRICK_COLORS, BRICK_FILLS, BRICK_TEXT_COLORS, Brick, Bricks, INSIDE_ORIGIN, INSIDE_PAD,
-    INSIDE_SIDE, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE,
-    SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of, angle_step, inside_at,
-    inside_origin, turned_box,
+    Brick, Bricks, INSIDE_ORIGIN, INSIDE_PAD, INSIDE_SIDE, Paints, SHAPE_DIAMOND, SHAPE_ELLIPSE,
+    SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES,
+    angle_of, angle_step, inside_at, inside_origin, turned_box,
 };
 use applied_contracts::chunk::{CHUNK_SIZE, cell_of};
 use applied_contracts::look::{
@@ -41,6 +40,7 @@ use applied_contracts::stroke::{STROKE_HIGHLIGHTER, stroke_points};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::arrows::{ARROW_COLUMNS, fields_of};
+use crate::colours::board_paints;
 use crate::db::DbError;
 use crate::lettering::{layout_rich, layout_text, paint_rich, paint_text};
 use crate::palette::{PaletteImage, to_palette_image};
@@ -267,12 +267,14 @@ pub fn paint_sharp(
 
     let arrows = read_region_arrows(connection)?;
     let (ids, bricks) = region_bricks(connection, inside)?;
-    let background = fill_of(frame.fill);
+    let paints = board_paints(connection)?;
+    let background = paints.fill_rgb(frame.fill);
     let Some(painted) = paint_inside(
         inside,
         &bricks,
         &ids,
         arrows.get(&inside).map_or(&[][..], Vec::as_slice),
+        &paints,
         &pictures,
         background,
         Some(bounds),
@@ -370,6 +372,7 @@ fn write_thumbs(connection: &Connection, bake: &ThumbBake) -> Result<usize, DbEr
 
 // The bake read and painted on one connection; None without a board
 fn plan_thumbs(connection: &Connection) -> Result<Option<ThumbBake>, DbError> {
+    let paints = board_paints(connection)?;
     let Some((version, seq)) = connection
         .query_row(
             "SELECT version, (SELECT value FROM meta WHERE key = 'thumb_seq') FROM board",
@@ -460,12 +463,13 @@ fn plan_thumbs(connection: &Connection) -> Result<Option<ThumbBake>, DbError> {
             pictures.insert(*child, child_picture(connection, *child, level)?);
         }
 
-        let background = fill_of(frame.fill);
+        let background = paints.fill_rgb(frame.fill);
         let painted = paint_inside(
             inside,
             &bricks,
             &ids,
             region_arrows,
+            &paints,
             &pictures,
             background,
             None,
@@ -750,20 +754,6 @@ fn child_picture(
     }))
 }
 
-fn fill_of(fill: u8) -> u32 {
-    BRICK_FILLS
-        .get(usize::from(fill))
-        .copied()
-        .unwrap_or(BRICK_FILLS[0])
-}
-
-fn color_of(color: u8) -> u32 {
-    BRICK_COLORS
-        .get(usize::from(color))
-        .copied()
-        .unwrap_or(BRICK_COLORS[0])
-}
-
 // A thumbnail's pixels (RGBA, opaque), its size, and the bounds of the region it shows exactly
 struct Painted {
     pixels: Vec<u8>,
@@ -774,12 +764,15 @@ struct Painted {
 
 // An inside painted: None when its region holds nothing. `sharp`: the bounds of its stored
 // thumbnail, painted again SHARP_SIDE pixels long, its lines thicker by the root of the ratio; None
-// for the thumbnail itself, its bounds from its contents
+// for the thumbnail itself, its bounds from its contents. The board's paints come apart from its
+// bricks, as they are the board's and not the region's
+#[allow(clippy::too_many_arguments)]
 fn paint_inside(
     inside: u32,
     bricks: &Bricks,
     ids: &[i64],
     arrows: &[(i64, ArrowFields)],
+    paints: &Paints,
     children: &HashMap<u32, Option<Child>>,
     background: u32,
     sharp: Option<[f64; 4]>,
@@ -830,7 +823,7 @@ fn paint_inside(
             match shape {
                 SHAPE_STROKE => {
                     let (points, line) = stroke_points(&bricks.points[i]);
-                    let ink = color_of(bricks.color[i]);
+                    let ink = paints.color_rgb(bricks.color[i]);
                     let ink = if bricks.points[i].get(2) == Some(&STROKE_HIGHLIGHTER) {
                         tint(ink, HIGHLIGHTER_TINT)
                     } else {
@@ -851,7 +844,7 @@ fn paint_inside(
                     canvas.line(&turned, (line * scale).max(SUPERSAMPLE as f64), ink);
                 }
                 SHAPE_TEXT => {
-                    if canvas.text(bricks, i, place, scale, angle) {
+                    if canvas.text(bricks, paints, i, place, scale, angle) {
                         // Its text written
                     } else if angle == 0.0 && is_rich(bricks, i) {
                         // A rich text's lines as their bars (docs/specs/rich-text.md)
@@ -875,7 +868,7 @@ fn paint_inside(
                     canvas.shape(place, angle, shape, bricks.image_average[i], None, None);
                 }
                 SHAPE_ICON => {
-                    let ink = tint(color_of(bricks.color[i]), ICON_TINT);
+                    let ink = tint(paints.color_rgb(bricks.color[i]), ICON_TINT);
                     canvas.shape(place, angle, shape, ink, None, None);
                 }
                 _ => {
@@ -884,13 +877,13 @@ fn paint_inside(
                         place,
                         angle,
                         shape,
-                        fill_of(bricks.fill[i]),
+                        paints.fill_rgb(bricks.fill[i]),
                         Some((OUTLINE, outline)),
                         Some(&seen),
                     );
 
                     if shape != SHAPE_FRAME {
-                        canvas.text(bricks, i, place, scale, angle);
+                        canvas.text(bricks, paints, i, place, scale, angle);
                     }
                 }
             }
@@ -899,7 +892,7 @@ fn paint_inside(
                 continue;
             }
 
-            if canvas.text(bricks, i, place, scale, angle) {
+            if canvas.text(bricks, paints, i, place, scale, angle) {
                 // Its title written
             } else if let Some((dx, dy, bar_width, bar_height)) = title_bar(bricks, i) {
                 let bar = (
@@ -933,7 +926,7 @@ fn paint_inside(
         canvas.line(
             &points,
             ARROW_PX * weight * SUPERSAMPLE as f64,
-            color_of(*color),
+            paints.color_rgb(*color),
         );
     }
 
@@ -1246,6 +1239,7 @@ impl Canvas {
     fn text(
         &mut self,
         bricks: &Bricks,
+        paints: &Paints,
         i: usize,
         place: (f64, f64, f64, f64),
         scale: f64,
@@ -1261,8 +1255,7 @@ impl Canvas {
         }
 
         let (x, y, width, height) = place;
-        let ink =
-            rgba_of(BRICK_TEXT_COLORS[usize::from(bricks.color[i]) % BRICK_TEXT_COLORS.len()]);
+        let ink = rgba_of(paints.text(bricks.color[i]) >> 8);
         let (columns, rows) = (self.width as i64, self.height as i64);
         let plot = |column: i64, row: i64, coverage: f32| {
             if column < 0 || row < 0 || column >= columns || row >= rows {
@@ -1496,8 +1489,17 @@ mod tests {
             fill: 0,
             ..Brick::default()
         });
-        let painted = paint_inside(1, &bricks, &[1], &[], &HashMap::new(), 0xffffff, None)
-            .expect("a picture");
+        let painted = paint_inside(
+            1,
+            &bricks,
+            &[1],
+            &[],
+            &Paints::default(),
+            &HashMap::new(),
+            0xffffff,
+            None,
+        )
+        .expect("a picture");
         let pixel = |column: usize, row: usize| {
             let at = (row * painted.width + column) * CHANNELS;
             [
@@ -1515,7 +1517,19 @@ mod tests {
         assert!(pixel(edge, middle)[0] < 0xff);
         assert!((9..14).contains(&edge), "the outline at {edge}");
         // A region that holds nothing paints nothing
-        assert!(paint_inside(1, &Bricks::default(), &[], &[], &HashMap::new(), 0, None).is_none());
+        assert!(
+            paint_inside(
+                1,
+                &Bricks::default(),
+                &[],
+                &[],
+                &Paints::default(),
+                &HashMap::new(),
+                0,
+                None
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -1541,8 +1555,17 @@ mod tests {
             look: look(CORNERS_SQUARE, 2, 2),
             ..Brick::default()
         });
-        let painted = paint_inside(1, &bricks, &[1], &[], &HashMap::new(), 0xffffff, None)
-            .expect("a picture");
+        let painted = paint_inside(
+            1,
+            &bricks,
+            &[1],
+            &[],
+            &Paints::default(),
+            &HashMap::new(),
+            0xffffff,
+            None,
+        )
+        .expect("a picture");
         let scale = painted.width as f64 / (painted.bounds[2] - painted.bounds[0]);
         let pixel = |x: f64, y: f64| {
             let column = ((x - painted.bounds[0]) * scale) as usize;

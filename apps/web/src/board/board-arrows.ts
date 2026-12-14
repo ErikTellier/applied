@@ -24,7 +24,7 @@ import {
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { HEAD_ACROSS } from './arrow-heads.js';
 import { ARROW_INSTANCE_FLOATS, type ArrowStore } from './arrows.js';
-import { PALETTES_GLSL } from './palette-glsl.js';
+import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
 
 const QUAD_CORNERS = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
 const QUAD_TRIANGLES = Uint16Array.of(0, 1, 2, 0, 2, 3);
@@ -318,9 +318,10 @@ void main() {
   // A filled head keeps its full colour, however thin its line
   int head = int(vMore.z + 0.5);
   bool filled = kind == 2 && (head == 1 || head == 4 || head == 6);
-  float alpha = cover * on * (filled ? 1.0 : vAlpha);
-  vec3 color = (flags & 2) != 0 ? SELECTED : COLORS[(flags >> 2) & 7];
-  finalColor = vec4(color * alpha, alpha);
+  // A colour of the board's own may be see-through (docs/specs/free-values.md)
+  vec4 paint = (flags & 2) != 0 ? vec4(SELECTED, 1.0) : paintAt(COLOR_ROW, (flags >> 2) & 255);
+  float alpha = cover * on * (filled ? 1.0 : vAlpha) * paint.a;
+  finalColor = vec4(paint.rgb * alpha, alpha);
 }
 `;
 
@@ -369,7 +370,11 @@ export function createArrowsMesh(
     uOriginCell: { value: new Float32Array(2), type: 'vec2<f32>' },
   });
 
-  return new Mesh({ geometry, shader: new Shader({ glProgram, resources: { place } }), state });
+  return new Mesh({
+    geometry,
+    shader: new Shader({ glProgram, resources: { place, uPalette: boardPaints.source } }),
+    state,
+  });
 }
 
 /**

@@ -23,7 +23,7 @@
 import { Buffer, BufferUsage, Geometry, GlProgram, Mesh, Shader, State } from 'pixi.js';
 import { DEPTH_GLSL } from './depth.js';
 import { ANGLE_OFFSET, FILL_OFFSET, INSTANCE_BYTES, LOOK_OFFSET } from './gpu-layout.js';
-import { PALETTES_GLSL } from './palette-glsl.js';
+import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
 
 // The quad's corners (a unit square) and its two triangles
 const QUAD_CORNERS = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
@@ -43,7 +43,8 @@ in float aAngle;
 // Each brick's rank, its order (docs/specs/stacking-order.md)
 in float aRank;
 #define RANK aRank
-// Each brick's look (docs/specs/shape-settings.md), its uint16 normalised, then two bytes kept
+// Each brick's look (docs/specs/shape-settings.md, free-values.md), its uint32's two halves
+// normalised, the lock in bit 30
 in vec2 aLook;
 
 uniform mat3 uProjectionMatrix;
@@ -58,7 +59,7 @@ out vec2 vLocal;
 flat out vec2 vHalf;
 flat out float vScale;
 flat out vec3 vFill;
-flat out vec3 vInk;
+flat out vec4 vInk;
 flat out float vBorder;
 flat out float vDashed;
 flat out float vShape;
@@ -92,16 +93,36 @@ vec2 inwardNormal(vec2 a, vec2 b) {
   return dot(n, -a) >= 0.0 ? n : -n;
 }
 
+// A look's values, as board.look.ts's lookValues() reads them from its two halves: the corners'
+// radius (-1 for a pill), the slant and the points as shares of the height, the fill's opacity.
+// A look whose bit 31 is set holds its values (docs/specs/free-values.md); a smaller one indexes
+// the presets of before (docs/specs/shape-settings.md)
+void lookValues(int lo, int hi, out float radius, out float share, out float points, out float opacity) {
+  if ((hi & 0x8000) != 0) {
+    int look = lo | ((hi & 0x7ff) << 16);
+    int corners = look & 127;
+    radius = corners == 64 ? -1.0 : float(corners);
+    share = float(((look >> 7) & 127) - 40) / 100.0;
+    points = float((look >> 14) & 63) / 100.0;
+    opacity = float(100 - ((look >> 20) & 127)) / 100.0;
+    return;
+  }
+
+  int corners = lo & 3;
+  radius = corners == 3 ? -1.0 : CORNER_RADII[corners];
+  share = SLANTS[min((lo >> 2) & 7, 4)];
+  points = POINTS[(lo >> 5) & 3];
+  opacity = OPACITIES[(lo >> 7) & 3];
+}
+
 // An outlined rectangle's polygon and radius, step by step as board.look.ts's outline() and
 // shrunk() work them out, the box centred on the origin: run for the few bricks with an outline
-void outlineOf(int look, vec2 size, out vec2 region[6], out float radius) {
-  int corners = look & 3;
-  float share = SLANTS[min((look >> 2) & 7, 4)];
+void outlineOf(float corner, float share, float pointed, vec2 size, out vec2 region[6], out float radius) {
   float w = size.x;
   float h = size.y;
   float lean = min(abs(share) * h, w / 2.0);
   float wide = w - lean;
-  float deep = min(POINTS[(look >> 5) & 3] * h, wide / 2.0);
+  float deep = min(pointed * h, wide / 2.0);
   vec2 v[6];
   int n = deep > 0.0 ? 6 : 4;
 
@@ -138,7 +159,7 @@ void outlineOf(int look, vec2 size, out vec2 region[6], out float radius) {
     inradius = min(inradius, l == 0.0 ? length(a) : abs(a.x * e.y - a.y * e.x) / l);
   }
 
-  float wanted = corners == 3 ? min(wide, h) / 2.0 : CORNER_RADII[corners];
+  float wanted = corner < 0.0 ? min(wide, h) / 2.0 : corner;
   radius = max(0.0, min(wanted, inradius));
 
   // The polygon moved in by the radius: clipped by each edge's line moved in (Sutherland–Hodgman).
@@ -276,19 +297,33 @@ void main() {
   );
 
   // The look: an outline for a rectangle alone, an opacity for every body
-  int look = int(aLook.x * 65535.0 + 0.5);
+  float rounding;
+  float share;
+  float pointed;
+  float opacity;
+  // The look's two halves; the lock's bit 30 left out
+  lookValues(
+    int(aLook.x * 65535.0 + 0.5),
+    int(aLook.y * 65535.0 + 0.5) & 0xbfff,
+    rounding,
+    share,
+    pointed,
+    opacity
+  );
   vec2 region[6] = vec2[6](vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0));
   float radius = 0.0;
-  bool outlined = shape == 0 && (look & 127) != 0;
+  bool outlined = shape == 0 && (rounding != 8.0 || share != 0.0 || pointed != 0.0);
 
   if (outlined) {
-    outlineOf(look, aRect.zw, region, radius);
+    outlineOf(rounding, share, pointed, aRect.zw, region, radius);
   }
 
   vPoly0 = vec4(region[0], region[1]);
   vPoly1 = vec4(region[2], region[3]);
   vPoly2 = vec4(region[4], region[5]);
-  vLook = vec3(outlined ? 1.0 : 0.0, radius, OPACITIES[(look >> 7) & 3]);
+  // The fill's own opacity (docs/specs/free-values.md) times the look's
+  vec4 fillPaint = paintAt(FILL_ROW, int(aFill.r * 255.0 + 0.5));
+  vLook = vec3(outlined ? 1.0 : 0.0, radius, opacity * fillPaint.a);
 
   // A free text (docs/specs/free-text.md, its lettering's bit 5) has no body, and a stroke
   // (docs/specs/pencil.md, bit 7), a picture or an icon is drawn apart (board-strokes.ts): its quad
@@ -301,9 +336,9 @@ void main() {
   vLocal = offset;
   vHalf = aRect.zw * 0.5;
   vScale = scale;
-  // The fill's and the colour's indices, the codec keeping each within its palette
-  vFill = FILLS[int(aFill.r * 255.0 + 0.5) & 7];
-  vInk = COLORS[int(aFill.g * 255.0 + 0.5) & 7];
+  // The fill's and the colour's paints, the theme's or the board's own
+  vFill = fillPaint.rgb;
+  vInk = paintAt(COLOR_ROW, int(aFill.g * 255.0 + 0.5));
   vBorder = border == 2 ? 3.0 : (border == 1 ? 1.5 : 0.0);
   vDashed = float((style >> 2) & 1);
   vShape = float(shape);
@@ -318,7 +353,7 @@ in vec2 vLocal;
 flat in vec2 vHalf;
 flat in float vScale;
 flat in vec3 vFill;
-flat in vec3 vInk;
+flat in vec4 vInk;
 flat in float vBorder;
 flat in float vDashed;
 flat in float vShape;
@@ -494,7 +529,8 @@ void main() {
 
   // The brick over its shadow, along its smoothed edge, its fill at its opacity, its border opaque
   float fill = (inner + ring * (1.0 - on)) * vLook.z;
-  vec4 brick = vec4(vFill * fill + vInk * ring * on, fill + ring * on);
+  float inked = ring * on * vInk.a;
+  vec4 brick = vec4(vFill * fill + vInk.rgb * inked, fill + inked);
   finalColor = brick + vec4(SHADOW * shade, shade) * (1.0 - outer);
 }
 `;
@@ -588,7 +624,10 @@ export function createChunkMesh(
     instanceCount: instances.byteLength / INSTANCE_BYTES,
   });
 
-  const shader = new Shader({ glProgram: kit.program });
+  const shader = new Shader({
+    glProgram: kit.program,
+    resources: { uPalette: boardPaints.source },
+  });
   // Tested and written: each brick passes over the ones before it (depth.ts)
   const state = State.for2d();
   state.depthTest = true;
@@ -640,7 +679,11 @@ export function createLiveMesh(
   state.depthTest = true;
   state.depthMask = true;
 
-  return new Mesh({ geometry, shader: new Shader({ glProgram: kit.program }), state });
+  return new Mesh({
+    geometry,
+    shader: new Shader({ glProgram: kit.program, resources: { uPalette: boardPaints.source } }),
+    state,
+  });
 }
 
 /**
