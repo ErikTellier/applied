@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<!-- Generator: a drawing editor -->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="48" height="48" version="1.1" onload="alert(1)" inkscape:version="1.0">
+  <title>Function</title>
+  <metadata><rdf:RDF/></metadata>
+  <script>alert('script')</script>
+  <defs>
+    <linearGradient id="fade"><stop offset="0" stop-color="#ff9900"/><stop offset="1" stop-color="#cc6600"/></linearGradient>
+    <style>@import url(https://example.com/a.css); .a { fill: url(#fade); }</style>
+  </defs>
+  <rect id="unused" class="a" x="0" y="0" width="48" height="48" onclick="steal()"/>
+  <path d="M12.123456 24L36.987654 24" stroke="#ffffff" stroke-width="4" inkscape:label="arrow"/>
+  <foreignObject width="10" height="10"><div xmlns="http://www.w3.org/1999/xhtml">html</div></foreignObject>
+  <image href="https://example.com/tracker.png" width="1" height="1"/>
+  <use xlink:href="#fade"/>
+  <circle cx="24" cy="24" r="4" fill="url(https://example.com/x.svg#p)"/>
+</svg>
