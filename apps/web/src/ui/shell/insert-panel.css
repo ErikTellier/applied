@@ -1,0 +1,299 @@
+/* The inspector's Insert mode (docs/specs/icon-sets.md; the design canvas's page "3 · Insert"):
+   inside the inspector's aside, its style kept (white, 16 px padding, 12 px gaps): the header, the
+   tabs as a segmented list, the search, the chips, then the grid taking what is left and
+   scrolling alone, and the foot. Loaded with the inspector's chunk, so the first script's styles
+   do not grow. */
+
+/* The aside in Insert mode: the grid scrolls, not the whole panel */
+.shell-inspector.shell-inspector-insert {
+  overflow: hidden;
+}
+
+.shell-insert {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.shell-insert .icon-count {
+  color: #8a909b;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.insert-icon-button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+}
+
+.shell-inspector .insert-icon-button {
+  color: var(--color-muted);
+}
+
+.shell-inspector .insert-icon-button:hover {
+  background: #f3f4f6;
+  color: var(--color-text);
+}
+
+.insert-icon-button svg,
+.insert-search svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Icons · Logos · Cloud: a grey track, the tab shown white */
+.insert-tabs {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: #f1f3f5;
+}
+
+.insert-tab {
+  flex: 1;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 12px;
+}
+
+.shell-inspector .insert-tab {
+  color: var(--color-muted);
+}
+
+.shell-inspector .insert-tab[aria-selected='true'] {
+  background: var(--color-surface);
+  box-shadow: 0 1px 2px rgb(29 33 40 / 12%);
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.insert-search {
+  box-sizing: border-box;
+  display: flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid #e3e5e8;
+  border-radius: 8px;
+  color: #8a909b;
+}
+
+.insert-search:focus-within {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-accent-soft);
+}
+
+.insert-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+}
+
+/* The search field's own ring shows the focus */
+.shell-inspector .insert-search input:focus-visible {
+  outline: none;
+}
+
+/* The cloud's providers: bordered buttons, "Not installed" under a provider without its pack */
+.insert-providers {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.insert-provider {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid #e3e5e8;
+  border-radius: 6px;
+  background: var(--color-surface);
+  font-size: 12px;
+}
+
+.shell-inspector .insert-provider[aria-pressed='true'] {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.insert-missing {
+  color: #8a909b;
+  font-size: 10.5px;
+  font-weight: 400;
+}
+
+.insert-chips {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.insert-chip {
+  flex: none;
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 999px;
+  background: #f1f3f5;
+  font-size: 11.5px;
+}
+
+.shell-inspector .insert-chip:hover {
+  background: #e3e5e8;
+}
+
+.shell-inspector .insert-chip[aria-pressed='true'] {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+/* The grid: the rows in view, laid absolutely in a box as high as all of them */
+.shell-insert .icon-grid {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin: 0 -4px;
+  padding: 0 4px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
+}
+
+.shell-insert .icon-section {
+  position: absolute;
+  right: 4px;
+  left: 4px;
+  box-sizing: border-box;
+  display: flex;
+  justify-content: space-between;
+  height: 30px;
+  padding-top: 10px;
+  color: #6b7280;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.shell-insert .icon-section-count {
+  color: #8a909b;
+  font-weight: 400;
+}
+
+.shell-insert .icon-row {
+  position: absolute;
+  right: 4px;
+  left: 4px;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.shell-insert .icon-row-tiles {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.shell-insert .icon-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+}
+
+.shell-insert .icon-tile {
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  height: 58px;
+}
+
+.shell-insert .icon-cell:hover {
+  background: #f3f4f6;
+}
+
+.shell-insert .icon-cell[aria-selected='true'] {
+  background: var(--color-accent-soft);
+  box-shadow: inset 0 0 0 1px #bcd0fb;
+  color: var(--color-accent);
+}
+
+.icon-tile-mark {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid #eceef1;
+  border-radius: 8px;
+  background: var(--color-surface);
+}
+
+.icon-tile-title {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0 2px;
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.shell-insert .icon-empty {
+  margin: 0;
+  padding: 48px 12px;
+  color: #8a909b;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.insert-foot {
+  flex: none;
+  margin: 0 -16px -16px;
+  padding: 10px 16px 12px;
+  border-top: 1px solid #eceef1;
+  color: #8a909b;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.insert-credit {
+  display: block;
+  margin-top: 2px;
+}
