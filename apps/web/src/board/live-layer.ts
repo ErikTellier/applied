@@ -10,6 +10,7 @@
 // listed from the chunks and the live bricks, for the page to find each compact frame's region.
 import {
   NO_IMAGE,
+  SHAPE_CARD,
   SHAPE_FRAME,
   SHAPE_ICON,
   SHAPE_IMAGE,
@@ -628,11 +629,11 @@ export class LiveLayer {
     this.frameTouched(brick);
   }
 
-  // A frame changed, shown, hidden or gone: the table of insides may change with it
-  // (docs/specs/insides.md); any other brick leaves it as it is, so an edit of 1 000 bricks a
-  // frame does not read them all again
+  // A frame or a page card changed, shown, hidden or gone: the table of cards may change with it
+  // (docs/specs/page-cards-tile.md); any other brick leaves it as it is, so an edit of 1 000
+  // bricks a frame does not read them all again
   private frameTouched(brick: LiveBrick): void {
-    if (!brick.fields || brick.fields.shape === SHAPE_FRAME) {
+    if (!brick.fields || brick.fields.shape === SHAPE_FRAME || brick.fields.shape === SHAPE_CARD) {
       this.frameEdits += 1;
     }
   }

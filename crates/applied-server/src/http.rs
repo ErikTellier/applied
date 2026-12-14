@@ -89,6 +89,12 @@ impl App {
         let mut writer = open(path)?;
         migrate(&mut writer)?;
         ensure_board(&mut writer)?;
+        // The cards of before made cards of their own (docs/specs/page-cards-tile.md)
+        {
+            let transaction = writer.transaction()?;
+            crate::changes::cards_from_frames(&transaction)?;
+            transaction.commit()?;
+        }
         let writer = Arc::new(Mutex::new(writer));
         let baker = Baker::start(open(path)?, writer.clone());
         let agents = Agents::new(

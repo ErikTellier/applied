@@ -86,6 +86,8 @@ export interface InsideFrame {
 export class InsideTable {
   private readonly byId = new Map<number, InsideEntry>();
   private readonly byParent = new Map<number, InsideEntry[]>();
+  // Every card's keys: its frame's ('#<id>' once stored) and its live key
+  private readonly cards = new Set<string>();
 
   /**
    * rebuild
@@ -100,6 +102,7 @@ export class InsideTable {
   rebuild(portals: readonly PortalPlace[], frames: Iterable<InsideFrame>): void {
     this.byId.clear();
     this.byParent.clear();
+    this.cards.clear();
     const live = new Map<string, InsideFrame>();
     const pictures = new Map<number, PortalPlace>();
 
@@ -165,6 +168,12 @@ export class InsideTable {
   }
 
   private add(entry: InsideEntry): void {
+    this.cards.add(entry.card);
+
+    if (entry.key !== '') {
+      this.cards.add(entry.key);
+    }
+
     if (!this.byId.has(entry.id)) {
       this.byId.set(entry.id, entry);
     }
@@ -186,6 +195,17 @@ export class InsideTable {
   /** The cards lying on a page (its region, 0 for the first page). */
   within(level: number): readonly InsideEntry[] {
     return this.byParent.get(level) ?? [];
+  }
+
+  /**
+   * isCard
+   *
+   * Args:    key: a brick's key in the live layer ('#<id>' for a baked one)
+   * Returns: whether that brick is a page card, which draws its name in its tile rather than
+   *          above it (docs/specs/page-cards-tile.md)
+   */
+  isCard(key: string): boolean {
+    return this.cards.has(key);
   }
 
   /** How many portals the page knows. */
@@ -278,6 +298,23 @@ export function closeView(view: View, entry: InsideEntry): View {
     centerY: thumb.minY + (view.centerY - contents.minY) / k,
     scale: view.scale * k,
   };
+}
+
+/**
+ * cardInInside
+ *
+ * Args:    entry: a card
+ * Returns: its box as its page sees it after a swap in by the zoom: the rectangle of the page
+ *          that the card's box covers once its contents lie where openView puts them
+ */
+export function cardInInside(entry: InsideEntry): Rect {
+  const contents = contentsOf(entry);
+  const thumb = thumbRect(entry, contents);
+  const k = (contents.maxX - contents.minX) / (thumb.maxX - thumb.minX);
+  const minX = contents.minX - (thumb.minX - entry.x) * k;
+  const minY = contents.minY - (thumb.minY - entry.y) * k;
+
+  return { minX, minY, maxX: minX + entry.width * k, maxY: minY + entry.height * k };
 }
 
 /**

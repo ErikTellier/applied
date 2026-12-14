@@ -641,6 +641,26 @@ export function Inspector({
                 <Palette title="Colour" value={state.color} set={set} />
               </Place>
             </>
+          ) : state.cards ? (
+            // A page card: its colour and, alone, Open page (docs/specs/page-cards-tile.md)
+            <>
+              {state.portal > 0 && (
+                <Place place="own">
+                  <button
+                    type="button"
+                    className="inspector-group"
+                    onClick={() => {
+                      onPortal('open');
+                    }}
+                  >
+                    Open page
+                  </button>
+                </Place>
+              )}
+              <Place place="look">
+                <Palette title="Fill" value={state.fill} set={set} />
+              </Place>
+            </>
           ) : state.strokes ? (
             <StrokePlaces
               color={state.color}
@@ -1904,13 +1924,15 @@ export function selectionTab(state: ShownInspector): string {
     ? 'Picture'
     : state.icons
       ? 'Icon'
-      : state.strokes
-        ? 'Stroke'
-        : state.frames
-          ? 'Frame'
-          : state.texts
-            ? 'Text'
-            : state.notes
-              ? 'Note'
-              : 'Shape';
+      : state.cards
+        ? 'Card'
+        : state.strokes
+          ? 'Stroke'
+          : state.frames
+            ? 'Frame'
+            : state.texts
+              ? 'Text'
+              : state.notes
+                ? 'Note'
+                : 'Shape';
 }

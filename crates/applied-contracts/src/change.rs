@@ -12,9 +12,9 @@ use crate::brick::{
     BORDER_THICK, BRICK_COLORS, BRICK_FILLS, INSIDE_END_X, INSIDE_END_Y, INSIDE_ORIGIN, MAX_ALIGN,
     MAX_BRICK_SIDE, MAX_GROUP_DEPTH, MAX_GROUP_ID, MAX_INSIDE_ID, MAX_INSIDE_SCALE,
     MAX_LABEL_TEXT_SIZE, MAX_ORDER, MAX_SHAPE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE, MIN_ICON_SIDE,
-    MIN_INSIDE_SCALE, MIN_STROKE_SIDE, MIN_TEXT_SIDE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE,
-    SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of, angle_step, group_rule,
-    is_icon_name, is_image_hash,
+    MIN_INSIDE_SCALE, MIN_STROKE_SIDE, MIN_TEXT_SIDE, SHAPE_CARD, SHAPE_FRAME, SHAPE_ICON,
+    SHAPE_IMAGE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of, angle_step,
+    group_rule, is_icon_name, is_image_hash,
 };
 use crate::chunk::CHUNK_STEP;
 use crate::layout::{MAX_LAYOUT_VALUE, NO_LAYOUT, is_layout};
@@ -88,14 +88,19 @@ pub struct BrickFields {
 /// has a hash, no text and no fill, never becomes another shape nor another shape an image, and
 /// no other shape has a hash (docs/specs/images.md); an icon has a name of its form, no fill and
 /// no border, is square and MIN_ICON_SIDE a side at least, and never becomes another shape nor
-/// another shape an icon (docs/specs/icon-library.md); only a frame has an inside
-/// (docs/specs/insides.md) or a layout (docs/specs/container-layout.md); corners, a slant and
+/// another shape an icon (docs/specs/icon-library.md); only a card has an inside, its page's
+/// region, and a card always has one (docs/specs/page-cards-tile.md); only a frame has a layout
+/// (docs/specs/container-layout.md); corners, a slant and
 /// points are a rectangle's, a fill opacity a filled shape's, and a rectangle or an ellipse may be
 /// 8 a side (docs/specs/shape-settings.md); a stroke, an image and an icon have no rich text
 /// (docs/specs/rich-text.md)
 pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> {
-    if brick.inside.is_some_and(|inside| inside != 0) && brick.shape != SHAPE_FRAME {
-        return Some("only a frame has an inside");
+    if brick.inside.is_some_and(|inside| inside != 0) && brick.shape != SHAPE_CARD {
+        return Some("only a card has an inside");
+    }
+
+    if brick.shape == SHAPE_CARD && brick.inside.unwrap_or(0) == 0 {
+        return Some("a card has an inside");
     }
 
     if brick.layout.is_some_and(|layout| layout != NO_LAYOUT) && brick.shape != SHAPE_FRAME {
@@ -204,7 +209,11 @@ pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> 
         return Some("a free text cannot become a shape, nor a shape a free text");
     }
 
-    if was.is_some_and(|was| (was == SHAPE_FRAME) != frame) {
+    // A frame and a page card turn into one another (docs/specs/page-cards-tile.md, item 9:
+    // Ctrl+Alt+F on a frame, its undo, a page deleted), into no other shape
+    let framed = |shape: u8| shape == SHAPE_FRAME || shape == SHAPE_CARD;
+
+    if was.is_some_and(|was| framed(was) != framed(brick.shape)) {
         return Some("a frame cannot become another shape, nor another shape a frame");
     }
 
@@ -1136,6 +1145,34 @@ mod tests {
         };
         assert_eq!(brick.x, 10.0);
         assert_eq!(brick.text_size, 1);
+    }
+
+    #[test]
+    fn turns_a_frame_and_a_page_card_into_one_another_and_neither_into_another_shape() {
+        let card = match &parse_changes(&json!({ "changes": [{ "op": "create", "ref": "c",
+            "brick": { "x": 0, "y": 0, "width": 320, "height": 200, "fill": 0, "border": 0,
+            "dashed": false, "text": "Plans", "textSize": 1, "shape": SHAPE_CARD, "inside": 3 } }] }))
+        .unwrap()[0]
+        {
+            BoardChange::CreateBrick { brick, .. } => brick.clone(),
+            _ => panic!("not a create"),
+        };
+        let frame = BrickFields {
+            shape: SHAPE_FRAME,
+            inside: None,
+            ..card.clone()
+        };
+        let rectangle = BrickFields {
+            shape: SHAPE_RECTANGLE,
+            inside: None,
+            ..card.clone()
+        };
+        let refused = Some("a frame cannot become another shape, nor another shape a frame");
+
+        assert_eq!(brick_rule(&card, Some(SHAPE_FRAME)), None);
+        assert_eq!(brick_rule(&frame, Some(SHAPE_CARD)), None);
+        assert_eq!(brick_rule(&rectangle, Some(SHAPE_CARD)), refused);
+        assert_eq!(brick_rule(&card, Some(SHAPE_RECTANGLE)), refused);
     }
 
     #[test]

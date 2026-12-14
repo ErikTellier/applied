@@ -668,6 +668,7 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
         images: false,
         image: undefined,
         icons: false,
+        cards: false,
         portal: 0,
         layout: 0,
         outline: 0,

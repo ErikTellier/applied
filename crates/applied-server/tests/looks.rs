@@ -5,7 +5,7 @@
 
 mod common;
 
-use applied_contracts::brick::{Brick, Bricks, SHAPE_ELLIPSE, SHAPE_FRAME, inside_origin};
+use applied_contracts::brick::{Brick, Bricks, SHAPE_CARD, SHAPE_ELLIPSE, inside_origin};
 use applied_contracts::chunk::decode_chunk;
 use applied_contracts::look::{CORNERS_PILL, CORNERS_SQUARE, Look, pack_look};
 use applied_server::png::decode_png;
@@ -245,7 +245,7 @@ fn draws_a_parallelogram_to_its_outline_in_a_portals_thumbnail() {
         y: 0.0,
         width: 800.0,
         height: 600.0,
-        shape: SHAPE_FRAME,
+        shape: SHAPE_CARD,
         text: "Input".into(),
         text_size: 1,
         inside: 1,

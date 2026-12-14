@@ -128,13 +128,19 @@ function chunkCase(
       });
     }
   });
-  // One brick in three turned, never a frame (docs/specs/rotation.md)
+  // With `insides`, every frame a page card (docs/specs/page-cards-tile.md)
+  rows.forEach((row) => {
+    if (insides && row.shape === 5) {
+      row.shape = 9;
+    }
+  });
+  // One brick in three turned, never a frame nor a card (docs/specs/rotation.md)
   rows.forEach((row, i) => {
-    row.angle = row.shape !== 5 && i % 3 === 2 ? (i * 977) % 65_536 : 0;
+    row.angle = row.shape !== 5 && row.shape !== 9 && i % 3 === 2 ? (i * 977) % 65_536 : 0;
     // One brick in five locked (docs/specs/lock.md)
     row.locked = i % 5 === 4 ? 1 : 0;
-    // Its inside, a float32's scale (docs/specs/insides.md)
-    row.inside = insides && row.shape === 5 ? 1 + ((i * 7919) % 2_000_000_000) : 0;
+    // A card's inside, a float32's scale (docs/specs/insides.md)
+    row.inside = row.shape === 9 ? 1 + ((i * 7919) % 2_000_000_000) : 0;
     row.insideScale = row.inside === 0 ? 1 : Math.fround(1 / (1 + (i % 9)));
     row.layout =
       layouts && row.shape === 5 && i % 2 === 0
@@ -222,7 +228,7 @@ const chunks = [
   chunkCase('many bricks far away', 7, 5, 200, 3),
   chunkCase('strokes among bricks', 2, -2, 30, 4, 3),
   // In an inside's region, past 2^30, where a float32 no longer holds the step
-  chunkCase('frames with insides in a region', 32_800, 65_600, 40, 5, 0, true),
+  chunkCase('cards with insides in a region', 32_800, 65_600, 40, 5, 0, true),
   // Frames with layouts among bricks (docs/specs/container-layout.md)
   chunkCase('frames with layouts', 1, 3, 60, 6, 0, false, true),
   // Rectangles with corners, slants and points, filled shapes seen through
@@ -521,11 +527,13 @@ const bodies = [
       {
         op: 'create',
         ref: 'a',
-        brick: { ...brick, shape: 5, fill: 0, inside: 3, insideScale: 0.1 },
+        brick: { ...brick, shape: 9, fill: 0, inside: 3, insideScale: 0.1 },
       },
     ],
   },
   { changes: [{ op: 'create', ref: 'a', brick: { ...brick, inside: 3 } }] },
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, shape: 5, fill: 0, inside: 3 } }] },
+  { changes: [{ op: 'create', ref: 'a', brick: { ...brick, shape: 9, fill: 0 } }] },
   update({ inside: 2 ** 31 - 1, insideScale: 1 / 256 }),
   update({ inside: 2 ** 31 }),
   update({ inside: 1.5 }),

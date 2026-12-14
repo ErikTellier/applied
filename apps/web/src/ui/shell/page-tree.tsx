@@ -46,6 +46,7 @@ import {
   sectionSubtree,
   subtreeOf,
   PAGE_DRAG_TYPE,
+  pageDragType,
 } from '../../board/notebook.js';
 import type { SaveState } from '../../board/shell-store.js';
 import {
@@ -1077,6 +1078,8 @@ export function PageTree({
           event.dataTransfer.effectAllowed = 'copyMove';
           event.dataTransfer.setData('text/plain', row.page.title);
           event.dataTransfer.setData(PAGE_DRAG_TYPE, String(row.page.id));
+          // Named in the types too, so the board draws its card under the pointer
+          event.dataTransfer.setData(pageDragType(row.page.id), '');
           setDragged({ kind: 'page', id: row.page.id });
         }}
         onDragOver={(event) => {

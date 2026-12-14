@@ -12,7 +12,7 @@
 // width do not change, so a brick dragged costs a copy of its glyphs a frame, not a layout
 // (docs/specs/live-layer.md). A frame's title is written in the frames' depth band (depth.ts),
 // above its frame (docs/specs/frames.md).
-import { FRAME_TITLE_GAP, SHAPE_FRAME, SHAPE_ICON } from '@applied/contracts/brick';
+import { FRAME_TITLE_GAP, SHAPE_CARD, SHAPE_FRAME, SHAPE_ICON } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { Container, type Geometry, type Mesh, type Shader } from 'pixi.js';
 import {
@@ -406,8 +406,9 @@ export class BoardTexts {
     for (const i of bricks) {
       const at = (i * INSTANCE_BYTES) / 4;
       const [x = 0, y = 0, width = 0, height = 0] = floats.subarray(at, at + 4);
-      // Hidden by the live layer: drawn there
-      if (width === 0) {
+      // Hidden by the live layer: drawn there; a page card's name: in its tile
+      // (docs/specs/page-cards-tile.md)
+      if (width === 0 || shapeAt(bytes, i) === SHAPE_CARD) {
         continue;
       }
 
@@ -488,11 +489,13 @@ export class BoardTexts {
     for (const brick of layer.all) {
       const fields = brick.fields;
 
-      // An icon's text is its name, never drawn (docs/specs/icon-library.md)
+      // An icon's text is its name, never drawn (docs/specs/icon-library.md); a page card's is in
+      // its tile (docs/specs/page-cards-tile.md)
       if (
         !fields ||
         fields.text === '' ||
         fields.shape === SHAPE_ICON ||
+        fields.shape === SHAPE_CARD ||
         brick.key === layer.edited
       ) {
         continue;

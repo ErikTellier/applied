@@ -86,6 +86,12 @@ export const SHAPE_IMAGE = 7;
  */
 export const SHAPE_ICON = 8;
 
+/**
+ * A page card (docs/specs/page-cards-tile.md): a link to a page, its `inside` the page's region and
+ * its text the page's title, drawn as a tile in its fill with the page's icon, name and type.
+ */
+export const SHAPE_CARD = 9;
+
 /** The longest name an icon may have, in characters. */
 export const MAX_ICON_NAME = 64;
 
@@ -107,7 +113,7 @@ export function isIconName(name: string): boolean {
 }
 
 /** The highest shape a brick may have. */
-export const MAX_SHAPE = SHAPE_ICON;
+export const MAX_SHAPE = SHAPE_CARD;
 
 /** No image: the hash of a brick that is not one. */
 export const NO_IMAGE = '';

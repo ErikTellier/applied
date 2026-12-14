@@ -486,7 +486,7 @@ fn lays_a_row_of_shapes_out_whole_and_fits_their_ends() {
 #[test]
 fn draws_layers_whose_links_that_skip_layers_run_through_lanes() {
     use applied_contracts::arrow::{SIDE_E, SIDE_N, SIDE_S, SIDE_W};
-    use applied_contracts::brick::SHAPE_FRAME;
+    use applied_contracts::brick::{SHAPE_CARD, SHAPE_FRAME};
     use applied_server::arrows::{ARROW_COLUMNS, fields_of};
 
     let board = TempBoard::new();
@@ -538,7 +538,7 @@ fn draws_layers_whose_links_that_skip_layers_run_through_lanes() {
         })
         .expect("bricks")
         .map(|row| row.expect("a brick"))
-        .filter(|row| row.5 != i64::from(SHAPE_FRAME))
+        .filter(|row| row.5 != i64::from(SHAPE_FRAME) && row.5 != i64::from(SHAPE_CARD))
         .map(|(id, x, y, width, height, _)| (id, x, y, width, height))
         .collect();
     let mut statement = connection

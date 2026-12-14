@@ -385,10 +385,10 @@ fn a_page_s_bounds_are_its_region_s_bricks_and_a_seed_makes_a_new_project() {
     });
 }
 
-// A frame showing a page's region, as a batch creates it
+// A card showing a page's region, as a batch creates it
 fn card(region: i64, title: &str) -> Value {
     let mut brick = common::plain(0, 0);
-    brick["shape"] = json!(5);
+    brick["shape"] = json!(applied_contracts::brick::SHAPE_CARD);
     brick["text"] = json!(title);
     brick["inside"] = json!(region);
     brick

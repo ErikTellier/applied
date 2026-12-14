@@ -1,16 +1,18 @@
 // Page cards as a person meets them (docs/specs/notebook.md, items 4 to 6, criteria 5 and 6), with
 // the real mouse and keyboard, on the board of E2E_SQUARES bricks at zoom 100 %:
 // - Move to new page (Ctrl+Alt+F) on three boxes: a new page under the board's, the boxes moved to
-//   it, a card in their place whose title typed names the page; its thumbnail shows the boxes;
+//   it, a card in their place whose title typed names the page, drawn as a tile in its fill
+//   (docs/specs/page-cards-tile.md);
 // - a double click on the card opens the page (`?page=`); Back and Forward go between the two, a
 //   reload stays on it;
-// - Ctrl+Alt+F on a plain frame makes it the card, and one undo takes the page away again;
+// - Ctrl+Alt+F on a plain frame makes it a card, and one undo makes it the frame again, its page
+//   gone;
 // - the inspector's Move to new page (the panel's Arrange, docs/specs/whiteboard-shell.md,
 //   item 5), Ctrl+wheel into the card opens its page and out of it goes Back; its page dragged
 //   from the tree draws a second card, a rename names both, deleting the page from its row's menu
 //   leaves frames titled "Deleted page" and its undo gives them back.
 // Each test works left of the board, where it is empty, and deletes what it made, pages included.
-import { BRICK_FILLS, INSIDE_ORIGIN, SHAPE_FRAME } from '@applied/contracts/brick';
+import { BRICK_FILLS, INSIDE_ORIGIN, SHAPE_CARD, SHAPE_FRAME } from '@applied/contracts/brick';
 import { DELETED_PAGE_TITLE } from '@applied/contracts/title';
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../servers.js';
@@ -29,7 +31,6 @@ import {
   colourAt,
   create,
   emptyCorner,
-  FILL,
   onScreen,
   type Hooks,
   type Place,
@@ -37,12 +38,9 @@ import {
 } from '../support/test-bricks.js';
 import { rowMenu, tree, treeName } from '../support/tree.js';
 
-// A card's test waits for its thumbnail's bake and goes through several pages: more than the
-// default 30 s under a full run, its cleanup included
+// A card's test goes through several pages: more than the default 30 s under a full run, its
+// cleanup included
 test.setTimeout(90_000);
-
-// The share of a card's smaller side kept around its thumbnail (apps/web insides.ts)
-const THUMB_MARGIN = 0.08;
 
 interface Row {
   id: number;
@@ -51,48 +49,18 @@ interface Row {
   width: number;
   height: number;
   shape: number;
+  fill: number;
   text: string;
   inside: number;
-}
-
-interface Thumb {
-  rev: number;
-  min_x: number;
-  min_y: number;
-  max_x: number;
-  max_y: number;
 }
 
 // The bricks saved holding these texts
 const savedOf = (texts: readonly string[]): Promise<Row[]> =>
   query<Row>(
-    `SELECT id, x, y, width, height, shape, text, inside
+    `SELECT id, x, y, width, height, shape, fill, text, inside
        FROM brick WHERE text IN (SELECT value FROM json_each(?1)) ORDER BY id`,
     [texts],
   );
-
-// A page's thumbnail once baked, by its region
-async function thumbOf(inside: number): Promise<Thumb> {
-  let found: Thumb | undefined;
-  await expect
-    .poll(
-      async () => {
-        [found] = await query<Thumb>(
-          'SELECT rev, min_x, min_y, max_x, max_y FROM inside_thumb WHERE inside = ?1 AND png IS NOT NULL',
-          [inside],
-        );
-        return found !== undefined;
-      },
-      { timeout: 15_000 },
-    )
-    .toBe(true);
-
-  if (!found) {
-    throw new Error('no thumbnail');
-  }
-
-  return found;
-}
 
 // The bricks of these ids deleted, wherever they lie (a page's chunks are never all loaded)
 async function removeAll(page: Page, ids: number[]): Promise<void> {
@@ -173,11 +141,11 @@ test('moves three boxes to a new page, opens it by its card, and goes Back, Forw
     await savedChanges(page);
 
     const rows = await savedOf(texts);
-    const card = rows.find((row) => row.shape === SHAPE_FRAME);
+    const card = rows.find((row) => row.shape === SHAPE_CARD);
     expect(card?.inside).toBeGreaterThan(0);
     // Drawn 40 units around the boxes
     expect(card).toMatchObject({ x: corner.x, y: corner.y + 20, text: title });
-    for (const row of rows.filter((made) => made.shape !== SHAPE_FRAME)) {
+    for (const row of rows.filter((made) => made.shape !== SHAPE_CARD)) {
       expect(row.x).toBeGreaterThanOrEqual(INSIDE_ORIGIN);
     }
 
@@ -190,30 +158,22 @@ test('moves three boxes to a new page, opens it by its card, and goes Back, Forw
     await expect.poll(async () => (await pageOf(card.inside))?.title).toBe(title);
     const shown = await pageOf(card.inside);
 
-    // Its thumbnail baked, then shown in its box: box A's middle drawn in its fill
-    const thumb = await thumbOf(card.inside);
+    // Drawn as a tile, after a reload too: its middle in its fill's light shade, no box of its
+    // page drawn in it
     await page.reload();
     await page.waitForFunction(() => (window as unknown as Hooks).__board !== undefined);
-    const fresh = await viewAt(page, corner.x + 240, corner.y + 170);
-    const margin = Math.min(card.width, card.height) * THUMB_MARGIN;
-    const roomX = card.width - 2 * margin;
-    const roomY = card.height - 2 * margin;
-    const k = Math.min(roomX / (thumb.max_x - thumb.min_x), roomY / (thumb.max_y - thumb.min_y));
-    const left = card.x + margin + (roomX - (thumb.max_x - thumb.min_x) * k) / 2;
-    const top = card.y + margin + (roomY - (thumb.max_y - thumb.min_y) * k) / 2;
-    const a = rows.find((row) => row.text === 'Carte A');
+    // Its name drawn by its tile, not by the texts' paths: no text to wait for
+    const fresh = await viewAt(page, corner.x + 240, corner.y + 170, { texts: false });
 
-    if (!a || !shown) {
-      throw new Error('no box A, or no page');
+    if (!shown) {
+      throw new Error('no page');
     }
 
-    const middle = onScreen(
-      fresh,
-      left + (a.x + a.width / 2 - thumb.min_x) * k,
-      top + (a.y + a.height / 4 - thumb.min_y) * k,
-    );
+    const middle = onScreen(fresh, card.x + card.width / 2, card.y + card.height / 2);
     await expect
-      .poll(async () => distance(await colourAt(page, middle), rgb(BRICK_FILLS[FILL])))
+      .poll(async () =>
+        distance(await colourAt(page, middle), rgb(BRICK_FILLS[card.fill] ?? 0xffffff)),
+      )
       .toBeLessThanOrEqual(TOLERANCE);
 
     // A double click opens its page
@@ -263,14 +223,14 @@ test('makes a plain frame the card of a new page with Ctrl+Alt+F, one undo takin
     await page.mouse.click(title.x, title.y);
     await page.keyboard.press('Control+Alt+KeyF');
     await expect
-      .poll(async () => (await savedOf(texts)).find((row) => row.shape === SHAPE_FRAME)?.inside)
+      .poll(async () => (await savedOf(texts)).find((row) => row.shape === SHAPE_CARD)?.inside)
       .toBeGreaterThan(0);
     await savedChanges(page);
 
     const rows = await savedOf(texts);
-    const made = rows.find((row) => row.shape === SHAPE_FRAME);
+    const made = rows.find((row) => row.shape === SHAPE_CARD);
     expect(made).toMatchObject({ x: corner.x, y: corner.y, width: 500, height: 300 });
-    for (const row of rows.filter((held) => held.shape !== SHAPE_FRAME)) {
+    for (const row of rows.filter((held) => held.shape !== SHAPE_CARD)) {
       expect(row.x).toBeGreaterThanOrEqual(INSIDE_ORIGIN);
     }
 
@@ -287,8 +247,11 @@ test('makes a plain frame the card of a new page with Ctrl+Alt+F, one undo takin
     await savedChanges(page);
     await expect.poll(async () => pageOf(made.inside)).toBeUndefined();
     const undone = await savedOf(texts);
-    expect(undone.find((row) => row.shape === SHAPE_FRAME)?.inside).toBe(0);
-    for (const row of undone.filter((held) => held.shape !== SHAPE_FRAME)) {
+    expect(undone.find((row) => row.text === frame.text)).toMatchObject({
+      shape: SHAPE_FRAME,
+      inside: 0,
+    });
+    for (const row of undone.filter((held) => held.text !== frame.text)) {
       expect(row.x).toBeLessThan(INSIDE_ORIGIN);
     }
   } finally {
@@ -325,10 +288,10 @@ test('opens a page by zooming into its card and goes Back by zooming out; two ca
       .getByRole('button', { name: /Move to new page/ })
       .click();
     await expect
-      .poll(async () => (await savedOf(texts)).find((row) => row.shape === SHAPE_FRAME)?.inside)
+      .poll(async () => (await savedOf(texts)).find((row) => row.shape === SHAPE_CARD)?.inside)
       .toBeGreaterThan(0);
     await savedChanges(page);
-    const made = (await savedOf(texts)).find((row) => row.shape === SHAPE_FRAME);
+    const made = (await savedOf(texts)).find((row) => row.shape === SHAPE_CARD);
 
     if (!made) {
       throw new Error('no card');
@@ -371,7 +334,9 @@ test('opens a page by zooming into its card and goes Back by zooming out; two ca
     await expect
       .poll(
         async () =>
-          (await savedOf([frame.text])).filter((row) => row.inside === made.inside).length,
+          (await savedOf([frame.text])).filter(
+            (row) => row.inside === made.inside && row.shape === SHAPE_CARD,
+          ).length,
       )
       .toBe(2);
 

@@ -109,6 +109,7 @@ type BarKind =
   | 'strokes'
   | 'images'
   | 'icons'
+  | 'cards'
   | 'frames'
   | 'texts'
   | 'notes'
@@ -151,13 +152,15 @@ export function barKindOf(
       ? 'images'
       : state.icons
         ? 'icons'
-        : state.frames
-          ? 'frames'
-          : state.texts
-            ? 'texts'
-            : state.notes
-              ? 'notes'
-              : 'shapes';
+        : state.cards
+          ? 'cards'
+          : state.frames
+            ? 'frames'
+            : state.texts
+              ? 'texts'
+              : state.notes
+                ? 'notes'
+                : 'shapes';
 }
 
 // The menu of a choice open, by its name, and how to open or close one
@@ -319,6 +322,7 @@ export function SelectionBar({
       {(kind === 'strokes' ||
         kind === 'images' ||
         kind === 'icons' ||
+        kind === 'cards' ||
         kind === 'frames' ||
         kind === 'texts' ||
         kind === 'notes' ||
@@ -345,7 +349,7 @@ export function SelectionBar({
 type Set = (property: InspectorProperty, value: number | boolean) => () => void;
 
 // The bar of one kind of brick (spec §5): a shape, a note, a text, a frame, a picture, an icon,
-// a stroke
+// a page card, a stroke
 function BrickBar({
   kind,
   state,
@@ -353,7 +357,7 @@ function BrickBar({
   menus,
   onReplaceIcon,
 }: {
-  kind: 'strokes' | 'images' | 'icons' | 'frames' | 'texts' | 'notes' | 'shapes';
+  kind: 'strokes' | 'images' | 'icons' | 'cards' | 'frames' | 'texts' | 'notes' | 'shapes';
   state: InspectorState;
   set: Set;
   menus: Menus;
@@ -385,6 +389,9 @@ function BrickBar({
           <ColourChoice value={state.color} set={set} menus={menus} />
         </>
       );
+    case 'cards':
+      // A page card has its colour alone (docs/specs/page-cards-tile.md)
+      return <FillChoice label="Colour" value={state.fill} set={set} menus={menus} />;
     case 'frames':
       return (
         <>

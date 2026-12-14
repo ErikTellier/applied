@@ -23,6 +23,38 @@ import { DEFAULT_SECTION_NAME } from '@applied/contracts/title';
  */
 export const PAGE_DRAG_TYPE = 'application/x-applied-page';
 
+// The type that names the dragged page in the drag's types, which a drag over the board can read
+// (its data it can read only at the drop): PAGE_DRAG_TYPE, a dash and the page's id
+const PAGE_ID_TYPE = `${PAGE_DRAG_TYPE}-`;
+
+/**
+ * pageDragType
+ *
+ * Args:    id: a page's
+ * Returns: the drag's type that names it, set beside PAGE_DRAG_TYPE, so the board can draw the
+ *          page's card under the pointer while it is dragged (docs/specs/page-cards-tile.md)
+ */
+export function pageDragType(id: number): string {
+  return `${PAGE_ID_TYPE}${String(id)}`;
+}
+
+/**
+ * draggedPage
+ *
+ * Args:    types: a drag's types
+ * Returns: the page it carries, named by pageDragType; undefined for a drag of no page
+ */
+export function draggedPage(types: readonly string[]): number | undefined {
+  for (const type of types) {
+    if (type.startsWith(PAGE_ID_TYPE)) {
+      const id = Number(type.slice(PAGE_ID_TYPE.length));
+      return Number.isInteger(id) && id > 0 ? id : undefined;
+    }
+  }
+
+  return undefined;
+}
+
 /** A page as a section lists it: the page and how deep it is indented (0, at the top). */
 export interface ListedPage {
   page: NotebookPage;

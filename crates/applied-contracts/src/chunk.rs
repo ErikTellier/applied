@@ -35,8 +35,8 @@
 use crate::brick::{
     BORDER_WIDTHS, BRICK_COLORS, BRICK_FILLS, Bricks, MAX_ALIGN, MAX_BRICK_SIDE, MAX_INSIDE_ID,
     MAX_INSIDE_SCALE, MAX_ORDER, MAX_SHAPE, MAX_TEXT_LENGTH, MIN_INSIDE_SCALE, MIN_STROKE_SIDE,
-    ORDER_STEP, SHAPE_FRAME, SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, group_rule,
-    is_image_hash,
+    ORDER_STEP, SHAPE_CARD, SHAPE_FRAME, SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES,
+    group_rule, is_image_hash,
 };
 use crate::layout::{NO_LAYOUT, is_layout};
 use crate::look::{NO_LOOK, is_look, look_rule};
@@ -282,7 +282,8 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         return Err(ChunkError(format!("A chunk of {} images.", images.len())));
     }
 
-    // The frames with an inside, in the chunk's order (docs/specs/insides.md)
+    // The cards with an inside, their page's region, in the chunk's order
+    // (docs/specs/page-cards-tile.md)
     let mut insides = Vec::new();
 
     for (i, &inside) in bricks.inside.iter().enumerate() {
@@ -292,7 +293,7 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
 
         let scale = bricks.inside_scale[i];
 
-        if bricks.shape[i] != SHAPE_FRAME
+        if bricks.shape[i] != SHAPE_CARD
             || inside > MAX_INSIDE_ID
             || !(MIN_INSIDE_SCALE..=MAX_INSIDE_SCALE).contains(&scale)
         {
@@ -1122,14 +1123,14 @@ mod tests {
     }
 
     #[test]
-    fn keeps_a_frames_inside_and_reads_version_14_with_none() {
+    fn keeps_a_cards_inside_and_reads_version_14_with_none() {
         let mut bricks = two();
         bricks.push(&Brick {
             x: 900.0,
             y: 600.0,
             width: 800.0,
             height: 600.0,
-            shape: SHAPE_FRAME,
+            shape: SHAPE_CARD,
             order: 9,
             inside: MAX_INSIDE_ID,
             inside_scale: 0.125,
@@ -1147,7 +1148,7 @@ mod tests {
         v14[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_INSIDES.to_le_bytes());
         assert_eq!(decode_chunk(&v14).unwrap().bricks, two());
 
-        // An inside on a brick that is not a frame, or of a scale out of range
+        // An inside on a brick that is not a card, or of a scale out of range
         let mut wrong = bricks.clone();
         wrong.inside[0] = 3;
         assert!(encode_chunk(0, 0, &wrong, &[11, 3, 10, 12]).is_err());
@@ -1186,7 +1187,6 @@ mod tests {
             height: 200.0,
             shape: SHAPE_FRAME,
             order: 10,
-            inside: 7,
             layout: pack_layout(DEFAULT_LAYOUT),
             ..Brick::default()
         });
@@ -1196,7 +1196,7 @@ mod tests {
             back.layout,
             vec![0, 0, 0, grid, pack_layout(DEFAULT_LAYOUT)]
         );
-        assert_eq!(back.inside, vec![0, 0, 0, 0, 7]);
+        assert_eq!(back.inside, vec![0, 0, 0, 0, 0]);
         assert_eq!(back, bricks);
 
         // Version 15 ends with its insides: no layout, no look

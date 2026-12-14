@@ -43,7 +43,10 @@ import {
 import type { Pick as Found } from '../ui/search-box.js';
 import { ZoomMenu } from '../ui/zoom-menu.js';
 import { CARD_SIZE, startBoard, ZOOM_STEP, type BoardEngine } from './board-engine.js';
-import { PAGE_DRAG_TYPE } from './notebook.js';
+import type { Notebook } from '../api/notebook.js';
+import { PAGE_TYPES, tileColours } from './card-tile.js';
+import { draggedPage, PAGE_DRAG_TYPE } from './notebook.js';
+import { PageIcon } from '../ui/page-icon.js';
 import type { ShownInspector } from './inspector-state.js';
 import type { ShellState, Tool } from './shell-store.js';
 import { StatsOverlay } from './stats-overlay.js';
@@ -227,18 +230,38 @@ function useInspector(engine: BoardEngine | undefined): ShownInspector | null {
   );
 }
 
-// A page's card as it would land, in pixels of the board's area
+// A page's card as it would land, in pixels of the board's area: its box, the zoom it is drawn
+// at, and the page it shows (none for a drag that names no page: a box alone)
 interface CardDrop {
   left: number;
   top: number;
   width: number;
   height: number;
+  scale: number;
+  name: string | undefined;
+  fill: number;
 }
 
-// The card a drag over the board would make, centred on the pointer, sized at the zoom; none
-// for a drag that is not a page of the lists (docs/specs/ribbon-unified.md, item 12)
-function cardDropOf(event: DragEvent<HTMLElement>, zoom: number | undefined): CardDrop | undefined {
-  if (!event.dataTransfer.types.includes(PAGE_DRAG_TYPE)) {
+// The card a drag over the board would make, centred on the pointer, sized at the zoom, as the
+// page's tile (docs/specs/page-cards-tile.md); none for a drag that is not a page of the lists
+// (docs/specs/ribbon-unified.md, item 12), nor for the page shown or the project's first page,
+// which make no card
+function cardDropOf(
+  event: DragEvent<HTMLElement>,
+  zoom: number | undefined,
+  notebook: Notebook | undefined,
+  shown: number | undefined,
+): CardDrop | undefined {
+  const types = [...event.dataTransfer.types];
+
+  if (!types.includes(PAGE_DRAG_TYPE)) {
+    return undefined;
+  }
+
+  const id = draggedPage(types);
+  const page = id === undefined ? undefined : notebook?.pages.find((one) => one.id === id);
+
+  if (page && (page.id === shown || page.region <= 0)) {
     return undefined;
   }
 
@@ -252,7 +275,42 @@ function cardDropOf(event: DragEvent<HTMLElement>, zoom: number | undefined): Ca
     top: Math.round(event.clientY - box.top - height / 2),
     width: Math.round(width),
     height: Math.round(height),
+    scale,
+    name: page?.title,
+    fill: notebook?.sections.find((section) => section.id === page?.section)?.colour ?? 0,
   };
+}
+
+// A colour of the palette, 0xRRGGBB, as CSS
+const css = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
+
+// The tile a page dropped on the board will make, drawn as the board draws a card (card-tile.ts),
+// at the board's zoom
+function CardDropTile({ drop }: { drop: CardDrop }): ReactElement {
+  const colours = tileColours(drop.fill);
+
+  return (
+    <div aria-hidden="true" className="card-drop" style={{ left: drop.left, top: drop.top }}>
+      <div
+        className="card-drop-tile"
+        style={{
+          width: CARD_SIZE.width,
+          height: CARD_SIZE.height,
+          transform: `scale(${String(drop.scale)})`,
+          background: css(colours.fill),
+          borderColor: css(colours.border),
+        }}
+      >
+        <span className="card-drop-icon" style={{ color: css(colours.icon) }}>
+          <PageIcon size={28} />
+        </span>
+        <span className="card-drop-name">{drop.name ?? 'Drop: a card of the page here'}</span>
+        <span className="card-drop-type" style={{ color: css(colours.word) }}>
+          {PAGE_TYPES.whiteboard.word}
+        </span>
+      </div>
+    </div>
+  );
 }
 
 // The page's frame (docs/specs/notebook.md, Key functionality 6): the title bar, the ribbon (its
@@ -763,7 +821,7 @@ function Shell({
                 className="board-host"
                 data-testid="board-host"
                 onDragOver={(event) => {
-                  setCardDrop(cardDropOf(event, shell?.zoom));
+                  setCardDrop(cardDropOf(event, shell?.zoom, shell?.notebook, shell?.page));
                 }}
                 onDragLeave={(event) => {
                   if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
@@ -774,12 +832,8 @@ function Shell({
                   setCardDrop(undefined);
                 }}
               />
-              {/* A page of the lists over the board: its card, dashed, where it would land */}
-              {cardDrop && (
-                <div aria-hidden="true" className="card-drop" style={cardDrop}>
-                  <span>Drop: a card of the page here</span>
-                </div>
-              )}
+              {/* A page of the lists over the board: its card's tile where it would land */}
+              {cardDrop && <CardDropTile drop={cardDrop} />}
               {engine && shell && (
                 <ZoomMenu
                   zoom={shell.zoom}

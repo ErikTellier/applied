@@ -71,6 +71,10 @@ pub const SHAPE_IMAGE: u8 = 7;
 /// its colour; no fill, no border, its sides equal.
 pub const SHAPE_ICON: u8 = 8;
 
+/// A page card (docs/specs/page-cards-tile.md): a link to a page, its `inside` the page's region
+/// and its text the page's title, drawn as a tile in its fill with the page's icon, name and type.
+pub const SHAPE_CARD: u8 = 9;
+
 /// The longest name an icon may have, in characters.
 pub const MAX_ICON_NAME: usize = 64;
 
@@ -78,7 +82,7 @@ pub const MAX_ICON_NAME: usize = 64;
 pub const MIN_ICON_SIDE: f64 = 16.0;
 
 /// The highest shape a brick may have.
-pub const MAX_SHAPE: u8 = SHAPE_ICON;
+pub const MAX_SHAPE: u8 = SHAPE_CARD;
 
 /// is_icon_name
 ///

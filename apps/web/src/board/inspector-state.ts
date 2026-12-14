@@ -7,6 +7,7 @@ import { HEAD_NONE, ROUTE_CURVED, ROUTE_ELBOW } from '@applied/contracts/arrow';
 import {
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
+  SHAPE_CARD,
   SHAPE_FRAME,
   SHAPE_ICON,
   SHAPE_IMAGE,
@@ -53,6 +54,8 @@ export type Common<T> = T | 'mixed';
  *   - image:     the picture's hash when one picture alone is selected
  *   - icons:     whether every brick is an icon, which has a colour alone; its name is `name`
  *                (docs/specs/icon-library.md: its own sections then)
+ *   - cards:     whether every brick is a page card, which has a fill alone (its colour) and
+ *                opens its page (docs/specs/page-cards-tile.md)
  *   - angle:     the common angle of the bricks other than frames, in turns, or 'mixed'
  *                (docs/specs/rotation.md: the Angle row hidden when every brick is a frame)
  *   - portal:    the page (its region) of the one card selected alone, 0 otherwise: Open in
@@ -79,6 +82,7 @@ export interface InspectorState {
   images: boolean;
   image: string | undefined;
   icons: boolean;
+  cards: boolean;
   portal: number;
   /** The frames' layout, packed (docs/specs/container-layout.md, item 9): 0 for none, or for
    * anything but frames. */
@@ -139,10 +143,11 @@ export function inspectorStateOf(
     images: bricks.every((brick) => brick.shape === SHAPE_IMAGE),
     image: bricks.length === 1 && bricks[0]?.shape === SHAPE_IMAGE ? bricks[0].image : undefined,
     icons: bricks.every((brick) => brick.shape === SHAPE_ICON),
+    cards: bricks.every((brick) => brick.shape === SHAPE_CARD),
     layout: bricks.every((brick) => brick.shape === SHAPE_FRAME && (brick.inside ?? 0) === 0)
       ? common(bricks.map((brick) => brick.layout ?? 0))
       : 0,
-    portal: bricks.length === 1 && bricks[0]?.shape === SHAPE_FRAME ? (bricks[0].inside ?? 0) : 0,
+    portal: bricks.length === 1 && bricks[0]?.shape === SHAPE_CARD ? (bricks[0].inside ?? 0) : 0,
     ...looksOf(bricks),
     lineStyles: bricks.some((brick) => TEXTLESS.has(brick.shape))
       ? undefined

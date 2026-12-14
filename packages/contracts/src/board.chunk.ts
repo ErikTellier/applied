@@ -71,6 +71,7 @@ import {
   MAX_TEXT_LENGTH,
   MIN_STROKE_SIDE,
   NO_IMAGE,
+  SHAPE_CARD,
   SHAPE_FRAME,
   SHAPE_IMAGE,
   SHAPE_STROKE,
@@ -563,7 +564,8 @@ export function encodeChunk(
     throw new RangeError(`A chunk of ${String(images.size)} images.`);
   }
 
-  // The frames with an inside, in the chunk's order
+  // The cards with an inside, their page's region, in the chunk's order
+  // (docs/specs/page-cards-tile.md)
   const insides: number[] = [];
 
   for (let i = 0; i < count; i++) {
@@ -576,7 +578,7 @@ export function encodeChunk(
     const scale = at(bricks.insideScale, i);
 
     if (
-      at(bricks.shape, i) !== SHAPE_FRAME ||
+      at(bricks.shape, i) !== SHAPE_CARD ||
       !Number.isInteger(inside) ||
       inside < 0 ||
       inside > MAX_INSIDE_ID ||

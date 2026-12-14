@@ -1796,7 +1796,7 @@
         }
       ]
     },
-    "error": "0.fields.shape: not an integer from 0 to 8"
+    "error": "0.fields.shape: not an integer from 0 to 9"
   },
   {
     "body": {
@@ -2480,7 +2480,7 @@
             "dashed": false,
             "text": "Requête",
             "textSize": 0,
-            "shape": 5,
+            "shape": 9,
             "inside": 3,
             "insideScale": 0.1
           }
@@ -2502,7 +2502,7 @@
           "text": "Requête",
           "textSize": 0,
           "align": 0,
-          "shape": 5,
+          "shape": 9,
           "color": 0,
           "handSized": false,
           "points": "",
@@ -2538,7 +2538,54 @@
         }
       ]
     },
-    "error": "0.brick: only a frame has an inside"
+    "error": "0.brick: only a card has an inside"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 0,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "shape": 5,
+            "inside": 3
+          }
+        }
+      ]
+    },
+    "error": "0.brick: only a card has an inside"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 0,
+            "border": 1,
+            "dashed": false,
+            "text": "Requête",
+            "textSize": 0,
+            "shape": 9
+          }
+        }
+      ]
+    },
+    "error": "0.brick: a card has an inside"
   },
   {
     "body": {

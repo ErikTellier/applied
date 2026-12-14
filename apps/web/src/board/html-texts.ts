@@ -14,7 +14,13 @@
 // what covers it is cut out by a mask drawn in the text's own frame, the covers' turned outlines
 // in black over its box in white, so overlapping covers cut as their union. A rich text
 // (docs/specs/rich-text.md) is its rows, each an element in its face and size, a divider a rule.
-import { BRICK_COLORS, SHAPE_FRAME, SHAPE_ICON, TEXT_SIZES } from '@applied/contracts/brick';
+import {
+  BRICK_COLORS,
+  SHAPE_CARD,
+  SHAPE_FRAME,
+  SHAPE_ICON,
+  TEXT_SIZES,
+} from '@applied/contracts/brick';
 import type { ArrowStore, ShownLabel } from './arrows.js';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { visibleRect, type View, type Viewport } from './camera.js';
@@ -450,8 +456,13 @@ export class HtmlTexts {
 // The CSS text-align of each alignment, ALIGN_CENTER to ALIGN_RIGHT
 const CSS_ALIGN = ['center', 'left', 'right'];
 
-// A brick's text: from its chunk, or its live fields
+// A brick's text: from its chunk, or its live fields. A page card's name is drawn in its tile
+// (docs/specs/page-cards-tile.md), not here
 function textOf(brick: Met): string {
+  if (brick.shape === SHAPE_CARD) {
+    return '';
+  }
+
   if (brick.fields) {
     // An icon's text is its name, never drawn (docs/specs/icon-library.md)
     return brick.fields.text.trim() === '' || brick.fields.shape === SHAPE_ICON

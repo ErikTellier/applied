@@ -255,7 +255,10 @@ void main() {
   // A frame (docs/specs/frames.md, its lettering's bit 6) is a box of square corners, drawn in the
   // frames' band behind every other brick
   bool frame = (lettering & 64) != 0;
-  int shape = frame ? 4 : (style >> 5) & 3;
+  // A page card (docs/specs/page-cards-tile.md) is drawn apart's last shape (bits 3): its box is a
+  // rectangle's, its icon and texts drawn over it (board-portals.ts)
+  bool card = (lettering & 128) != 0 && ((style >> 5) & 3) == 3;
+  int shape = frame ? 4 : card ? 0 : (style >> 5) & 3;
   // A note's quad holds its shadow too
   float margin = 2.0 / scale + (shape == 2 ? 2.0 * SHADOW_REACH : 0.0);
   vec2 quad = tiny ? max(sizePixels, 1.0) / scale : aRect.zw + margin;
@@ -288,9 +291,9 @@ void main() {
   vLook = vec3(outlined ? 1.0 : 0.0, radius, OPACITIES[(look >> 7) & 3]);
 
   // A free text (docs/specs/free-text.md, its lettering's bit 5) has no body, and a stroke
-  // (docs/specs/pencil.md, bit 7) is drawn apart (board-strokes.ts): its quad is put out of the
-  // clip space, so no fragment is drawn and no branch is added per pixel
-  if ((lettering & 160) != 0) {
+  // (docs/specs/pencil.md, bit 7), a picture or an icon is drawn apart (board-strokes.ts): its quad
+  // is put out of the clip space, so no fragment is drawn and no branch is added per pixel
+  if ((lettering & 160) != 0 && !card) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   }
 

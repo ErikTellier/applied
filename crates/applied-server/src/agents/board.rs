@@ -13,8 +13,8 @@ use applied_contracts::arrow::{
 };
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, BRICK_COLORS, BRICK_FILLS, MAX_BRICK_SIDE, MAX_TEXT_LENGTH,
-    MIN_BRICK_SIDE, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE,
-    SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES,
+    MIN_BRICK_SIDE, SHAPE_CARD, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE,
+    SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES,
 };
 use applied_contracts::change::{BrickFields, MAX_BATCH, parse_changes};
 use applied_contracts::chunk::cell_of;
@@ -696,7 +696,7 @@ pub fn brick_view(
     let kind = match brick.shape {
         SHAPE_NOTE => "note",
         SHAPE_TEXT => "text",
-        SHAPE_FRAME if inside != 0 => "card",
+        SHAPE_CARD => "card",
         SHAPE_FRAME => "frame",
         SHAPE_STROKE => "stroke",
         SHAPE_IMAGE => "image",
@@ -2180,20 +2180,29 @@ pub fn place_page_card(connection: &Connection, args: &Value) -> ToolResult {
         _ => return refuse("x and y: give both, or neither"),
     };
     let mut plan = Plan::default();
+    // In its page's folder colour (docs/specs/page-cards-tile.md, item 8)
+    let fill: u8 = connection
+        .query_row(
+            "SELECT section.colour FROM page JOIN section ON section.id = page.section
+             WHERE page.id = ?1",
+            [shown.id],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
     let card = BrickFields {
         x,
         y,
         width: CARD_SIZE.0,
         height: CARD_SIZE.1,
-        fill: 0,
+        fill,
         color: FRAME_COLOR,
-        border: BORDER_THIN,
+        border: BORDER_NONE,
         dashed: false,
         text: shown.title.clone(),
         text_size: BOX_TEXT_SIZE,
         align: ALIGN_LEFT,
-        shape: SHAPE_FRAME,
-        hand_sized: false,
+        shape: SHAPE_CARD,
+        hand_sized: true,
         points: Vec::new(),
         order: None,
         groups: Vec::new(),

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use applied_contracts::brick::turned_box;
 use applied_contracts::brick::{
-    MAX_ORDER, ORDER_START, ORDER_STEP, groups_from_blob, groups_to_blob,
+    MAX_ORDER, ORDER_START, ORDER_STEP, SHAPE_CARD, SHAPE_FRAME, groups_from_blob, groups_to_blob,
 };
 use applied_contracts::change::{BoardChange, BrickFields, BrickPatch, brick_rule};
 use applied_contracts::chunk::{cell_of, chunk_of};
@@ -547,6 +547,45 @@ fn log_change(
     Ok(seq)
 }
 
+/// cards_from_frames
+///
+/// Args:    connection: in a transaction
+/// Returns: how many frames became cards
+/// Purpose: the cards of before, frames bound to a page (an inside), made cards of their own
+///          (docs/specs/page-cards-tile.md, item 9): a white one takes its page's folder colour,
+///          each keeps its size whatever its title, and none keeps a turn, a layout, a look or a
+///          rich title, which a card has not. Each is
+///          logged as any change, so its chunk is baked again. Run at every start: nothing to do
+///          once done
+pub fn cards_from_frames(connection: &Connection) -> Result<usize, DbError> {
+    let frames: Vec<(i64, i64)> = connection
+        .prepare("SELECT id, inside FROM brick WHERE inside > 0 AND shape = ?1 ORDER BY id")?
+        .query_map([SHAPE_FRAME], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+
+    for &(id, inside) in &frames {
+        let before = place_of(connection, id)?;
+        let colour: i64 = connection
+            .query_row(
+                "SELECT section.colour FROM page JOIN section ON section.id = page.section
+                 WHERE page.region = ?1",
+                [inside],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(0);
+        connection.execute(
+            "UPDATE brick SET shape = ?2, fill = CASE WHEN fill = 0 THEN ?3 ELSE fill END,
+               hand_sized = 1, angle = 0, layout = 0, look = 0, rich = 0 WHERE id = ?1",
+            params![id, SHAPE_CARD, colour],
+        )?;
+        let stored = read_brick(connection, id)?.ok_or("A brick written came back as nothing.")?;
+        log_change(connection, id, 0, Some(before), Some(&stored))?;
+    }
+
+    Ok(frames.len())
+}
+
 /// retitle_cards
 ///
 /// Args:    connection: in a transaction; region: a page's; title: its title; except: a card
@@ -578,11 +617,12 @@ pub fn retitle_cards(
 
 /// set_card
 ///
-/// Args:    connection: in a transaction; id: a frame's; title: its text; inside: its inside
-///          (0 to make it a plain frame)
+/// Args:    connection: in a transaction; id: a card's, or a frame's; title: its text; inside:
+///          its page's region (0 to make it a plain frame)
 /// Returns: the change's number
-/// Purpose: a card retitled, or turned into a plain frame when its page is deleted (and back
-///          when the deletion is undone), logged as any change, whether locked or not
+/// Purpose: a card retitled, or turned into a plain frame when its page is deleted (and back into
+///          a card when the deletion is undone, docs/specs/page-cards-tile.md), logged as any
+///          change, whether locked or not
 pub fn set_card(
     connection: &Connection,
     id: i64,
@@ -591,8 +631,9 @@ pub fn set_card(
 ) -> Result<i64, DbError> {
     let before = place_of(connection, id)?;
     connection.execute(
-        "UPDATE brick SET text = ?2, rich = 0, inside = ?3 WHERE id = ?1",
-        params![id, title, inside],
+        "UPDATE brick SET text = ?2, rich = 0, inside = ?3,
+           shape = CASE WHEN ?3 > 0 THEN ?4 ELSE ?5 END WHERE id = ?1",
+        params![id, title, inside, SHAPE_CARD, SHAPE_FRAME],
     )?;
     let stored = read_brick(connection, id)?.ok_or("A brick written came back as nothing.")?;
 

@@ -14,6 +14,8 @@ import {
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
   ORDER_TOP,
+  BORDER_NONE,
+  SHAPE_CARD,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_ICON,
@@ -81,6 +83,7 @@ import {
   zoomCrossing,
   type InsideEntry,
 } from './insides.js';
+import { TILE_LINE, tileLayout } from './card-tile.js';
 import {
   arrowInspectorEdits,
   duplicateArrows,
@@ -218,9 +221,6 @@ const GRAPH_KEYS: Partial<Record<string, number>> = {
 
 // How long a flight into a portal or out of it takes, in ms (docs/specs/portals.md, item 5)
 const FLIGHT_MS = 250;
-
-// The badge's corner of a portal, in screen pixels: a click there opens it (docs/specs/portals.md)
-const BADGE_PX = { width: 48, height: 22 };
 
 // The tools' shortcuts (letters, any case, without Ctrl)
 const TOOL_KEYS: Record<string, Tool> = {
@@ -850,7 +850,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const inside = fitInside(entry, renderer.viewport, 0);
     // Its contents asked for now, so that they are there at the swap
     renderer.prefetch = [visibleRect(inside, renderer.viewport)];
-    renderer.portals.prefetch(entry, renderer.description.version);
     const before = view;
     fly(fitBox(entry, renderer.viewport), () => {
       renderer.prefetch = [];
@@ -922,7 +921,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     if (near) {
       renderer.prefetch = [visibleRect(openView(view, entry), viewport)];
-      renderer.portals.prefetch(entry, renderer.description.version);
     } else if (renderer.prefetch.length > 0 && flight === undefined) {
       renderer.prefetch = [];
     }
@@ -1990,6 +1988,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
   };
 
+  // A new card's fill: its page's folder colour, a folder's colour and a fill sharing their index
+  // (docs/specs/page-cards-tile.md, item 8)
+  const folderFill = (shown: NotebookPage): number =>
+    notebook.sections.find((section) => section.id === shown.section)?.colour ?? 0;
+
   // Move to new page, Ctrl+Alt+F (docs/specs/notebook.md, item 6): the bricks selected (or what a
   // plain frame selected alone holds) moved to a new page under this one, and a card of it in
   // their place: the frame itself, else one drawn around them, no larger than a brick may be,
@@ -2049,18 +2052,31 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         ? ({
             op: 'update',
             id: target(framing),
-            fields: { inside: made.region, insideScale: 1, text: made.title, rich: false },
+            fields: {
+              shape: SHAPE_CARD,
+              inside: made.region,
+              insideScale: 1,
+              text: made.title,
+              rich: false,
+              layout: 0,
+              border: BORDER_NONE,
+              handSized: true,
+              ...(single?.fill === 0 ? { fill: folderFill(made) } : {}),
+            },
           } as const)
         : ({
             op: 'create',
             ref,
             brick: {
-              ...newBrick({ x: minX, y: minY }, { x: minX + 1, y: minY + 1 }, true, SHAPE_FRAME),
+              ...newBrick({ x: minX, y: minY }, { x: minX + 1, y: minY + 1 }, true, SHAPE_CARD),
               x: minX,
               y: minY,
               width: Math.max(Math.round(width * scale), MIN_BRICK_SIDE),
               height: Math.max(Math.round(height * scale), MIN_BRICK_SIDE),
               text: made.title,
+              fill: folderFill(made),
+              border: BORDER_NONE,
+              handSized: true,
               inside: made.region,
               insideScale: 1,
             },
@@ -2114,12 +2130,15 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           op: 'create',
           ref,
           brick: {
-            ...newBrick({ x, y }, { x: x + 1, y: y + 1 }, true, SHAPE_FRAME),
+            ...newBrick({ x, y }, { x: x + 1, y: y + 1 }, true, SHAPE_CARD),
             x,
             y,
             width: CARD_SIZE.width,
             height: CARD_SIZE.height,
             text: shown.title,
+            fill: folderFill(shown),
+            border: BORDER_NONE,
+            handSized: true,
             inside: shown.region,
             insideScale: 1,
           },
@@ -3060,25 +3079,33 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   // The portal of the level under a screen point, its box anywhere, or its badge's corner alone
-  const portalAt = (point: Point, badge = false): InsideEntry | undefined => {
+  const portalAt = (point: Point): InsideEntry | undefined => {
     const at = screenToBoard(view, renderer.viewport, point);
 
-    return renderer.insides.within(level).find((entry) => {
-      const right = entry.x + entry.width;
-      const bottom = entry.y + entry.height;
-
-      if (!badge) {
-        return at.x >= entry.x && at.x <= right && at.y >= entry.y && at.y <= bottom;
-      }
-
-      return (
-        entry.width * view.scale >= BADGE_PX.width * 2 &&
-        at.x <= right &&
-        at.y <= bottom &&
-        at.x >= right - BADGE_PX.width / view.scale &&
-        at.y >= bottom - BADGE_PX.height / view.scale
+    return renderer.insides
+      .within(level)
+      .find(
+        (entry) =>
+          at.x >= entry.x &&
+          at.x <= entry.x + entry.width &&
+          at.y >= entry.y &&
+          at.y <= entry.y + entry.height,
       );
-    });
+  };
+
+  // Whether a point lies on a card's name, near the bottom of its tile
+  // (docs/specs/page-cards-tile.md): a double click there renames it, anywhere else opens its page
+  const onCardName = (entry: InsideEntry, point: Point): boolean => {
+    const at = screenToBoard(view, renderer.viewport, point);
+    const name = tileLayout(entry.width, entry.height, view.scale).name;
+
+    if (name === undefined) {
+      return false;
+    }
+
+    // The name's lines alone: its type word and the tile's edge below open the page
+    const top = entry.y + name.y;
+    return at.y >= top && at.y <= top + name.lines * name.size * TILE_LINE;
   };
 
   const detach = attachControls(renderer.canvas, {
@@ -3101,14 +3128,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       } else if (drawsArrows(shell.get().tool)) {
         arrowCreation.press(input(point, shift));
       } else {
-        // A click on a card's badge opens its page (docs/specs/portals.md, item 5)
-        const badged = shell.get().tool === 'select' ? portalAt(point, true) : undefined;
-
-        if (badged) {
-          openThrough(badged);
-          return;
-        }
-
         selection.press(input(point, shift));
       }
     },
@@ -3146,9 +3165,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     doubleClick: (point) => {
-      // A double click on a portal's box opens it (docs/specs/portals.md, item 5); on its
-      // title, above the box, it edits the title as on any frame
+      // A double click on a card opens its page (docs/specs/portals.md, item 5); on its name, at
+      // the bottom of its tile, it edits the name (docs/specs/page-cards-tile.md)
       const into = shell.get().tool === 'select' ? portalAt(point) : undefined;
+
+      if (into && onCardName(into, point)) {
+        selection.openNew(into.key === '' ? into.card : into.key);
+        return;
+      }
 
       if (into) {
         openThrough(into);

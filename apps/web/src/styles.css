@@ -2191,20 +2191,48 @@ button.notebook-fold:hover {
   filter: brightness(1.08);
 }
 
-/* A page of the lists dragged over the board: its card, dashed, where it would land
-   (docs/specs/ribbon-unified.md, item 12) */
+/* A page of the lists dragged over the board: its card's tile where it would land, drawn as the
+   board draws a card (docs/specs/page-cards-tile.md), at the board's zoom */
 .card-drop {
   position: absolute;
-  display: flex;
-  align-items: flex-end;
-  box-sizing: border-box;
-  padding: 10px;
-  border: 2px dashed #2563eb;
-  border-radius: 10px;
-  background: rgb(37 99 235 / 6%);
-  color: #1e40af;
-  font-size: 12px;
   pointer-events: none;
+  opacity: 0.9;
+}
+
+.card-drop-tile {
+  display: flex;
+  box-sizing: border-box;
+  flex-direction: column;
+  padding: 18px;
+  border: 1.5px solid;
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgb(29 33 40 / 14%);
+  font-family: Inter, system-ui, sans-serif;
+  transform-origin: top left;
+}
+
+.card-drop-icon {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+}
+
+.card-drop-name {
+  display: -webkit-box;
+  overflow: hidden;
+  color: #1d2128;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.25;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.card-drop-type {
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
 }
 
 /* The title bar's mark while agents are let in (docs/specs/mcp.md): pressed, File › Agents */

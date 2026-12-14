@@ -6,6 +6,7 @@ import {
   type Bricks,
   insideOrigin,
   SHAPE_ELLIPSE,
+  SHAPE_CARD,
   SHAPE_FRAME,
   SHAPE_IMAGE,
   SHAPE_STROKE,
@@ -401,9 +402,9 @@ describe('chunk codec', () => {
 });
 
 describe('insides', () => {
-  it("keeps a frame's inside and its scale, and reads a chunk of version 14 with none", () => {
+  it("keeps a card's inside and its scale, and reads a chunk of version 14 with none", () => {
     const bricks = bricksOf([ONE, ONE, ONE]);
-    bricks.shape[1] = SHAPE_FRAME;
+    bricks.shape[1] = SHAPE_CARD;
     bricks.inside[1] = 2 ** 31 - 1;
     bricks.insideScale[1] = 0.125;
     bricks.shape[2] = SHAPE_FRAME;
@@ -423,7 +424,7 @@ describe('insides', () => {
     expect(decodeChunk(v14).insides.id.length).toBe(0);
     expect(Array.from(chunkBricks(decodeChunk(v14)).insideScale)).toEqual([1, 1, 1]);
 
-    // An inside on a brick that is not a frame, or of a scale out of range
+    // An inside on a brick that is not a card, or of a scale out of range
     bricks.inside[0] = 3;
     expect(() => encode(0, 0, bricks)).toThrow(/no such inside/);
     bricks.inside[0] = 0;
@@ -455,7 +456,7 @@ describe('layouts', () => {
     bricks.shape[0] = SHAPE_FRAME;
     bricks.layout[0] = grid;
     bricks.shape[2] = SHAPE_FRAME;
-    bricks.inside[2] = 9;
+    bricks.inside[2] = 0;
     bricks.layout[2] = packLayout({ ...DEFAULT_LAYOUT });
     const buffer = encode(0, 0, bricks);
     const chunk = decodeChunk(buffer);
@@ -464,7 +465,7 @@ describe('layouts', () => {
     expect(Array.from(chunk.layouts.layout)).toEqual([grid, packLayout(DEFAULT_LAYOUT)]);
     const back = chunkBricks(chunk);
     expect(Array.from(back.layout)).toEqual([grid, 0, packLayout(DEFAULT_LAYOUT)]);
-    expect(Array.from(back.inside)).toEqual([0, 0, 9]);
+    expect(Array.from(back.inside)).toEqual([0, 0, 0]);
     expect(unpackLayout(back.layout[0] ?? 0)).toEqual({
       mode: LAYOUT_GRID,
       gap: 2,

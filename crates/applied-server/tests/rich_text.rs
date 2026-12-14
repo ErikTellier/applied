@@ -6,7 +6,7 @@
 
 mod common;
 
-use applied_contracts::brick::{Brick, Bricks, SHAPE_FRAME, SHAPE_TEXT, inside_origin};
+use applied_contracts::brick::{Brick, Bricks, SHAPE_CARD, SHAPE_TEXT, inside_origin};
 use applied_contracts::chunk::decode_chunk;
 use applied_server::lettering::layout_rich;
 use applied_server::png::decode_png;
@@ -196,7 +196,7 @@ fn portal_of(text: &str, rich: u8) -> (Bricks, Brick) {
         y: 0.0,
         width: 800.0,
         height: 600.0,
-        shape: SHAPE_FRAME,
+        shape: SHAPE_CARD,
         text: "Classes".into(),
         text_size: 1,
         inside: 1,

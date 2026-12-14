@@ -33,6 +33,7 @@ import {
   MIN_TEXT_SIDE,
   SHAPE_RECTANGLE,
   SHAPE_FRAME,
+  SHAPE_CARD,
   SHAPE_ICON,
   SHAPE_IMAGE,
   SHAPE_STROKE,
@@ -144,8 +145,9 @@ export interface BrickFields {
  * has a hash, no text and no fill, never becomes another shape nor another shape an image, and no
  * other shape has a hash (docs/specs/images.md); an icon has a name of its form, no fill and no
  * border, is square and MIN_ICON_SIDE a side at least, and never becomes another shape nor another
- * shape an icon (docs/specs/icon-library.md); only a frame has an inside (docs/specs/insides.md)
- * or a layout (docs/specs/container-layout.md); corners, a slant and points are a rectangle's, a
+ * shape an icon (docs/specs/icon-library.md); only a card has an inside, its page's region, and a
+ * card always has one (docs/specs/page-cards-tile.md); only a frame has a layout
+ * (docs/specs/container-layout.md); corners, a slant and points are a rectangle's, a
  * fill opacity a filled shape's, and a rectangle or an ellipse may be 8 a side
  * (docs/specs/shape-settings.md); a stroke, an image and an icon have no rich text
  * (docs/specs/rich-text.md).
@@ -162,8 +164,12 @@ export function brickRule(
     >,
   was?: number,
 ): string | undefined {
-  if (brick.inside !== undefined && brick.inside !== 0 && brick.shape !== SHAPE_FRAME) {
-    return 'only a frame has an inside';
+  if (brick.inside !== undefined && brick.inside !== 0 && brick.shape !== SHAPE_CARD) {
+    return 'only a card has an inside';
+  }
+
+  if (brick.shape === SHAPE_CARD && (brick.inside ?? 0) === 0) {
+    return 'a card has an inside';
   }
 
   if (brick.layout !== undefined && brick.layout !== NO_LAYOUT && brick.shape !== SHAPE_FRAME) {
@@ -274,7 +280,11 @@ export function brickRule(
     return 'a free text cannot become a shape, nor a shape a free text';
   }
 
-  if (was !== undefined && (was === SHAPE_FRAME) !== frame) {
+  // A frame and a page card turn into one another (docs/specs/page-cards-tile.md, item 9: Ctrl+Alt+F
+  // on a frame, its undo, a page deleted), into no other shape
+  const framed = (shape: number): boolean => shape === SHAPE_FRAME || shape === SHAPE_CARD;
+
+  if (was !== undefined && framed(was) !== framed(brick.shape)) {
     return 'a frame cannot become another shape, nor another shape a frame';
   }
 

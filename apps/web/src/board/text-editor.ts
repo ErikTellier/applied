@@ -17,10 +17,12 @@ import {
   BRICK_COLORS,
   BRICK_TEXT_COLOR,
   BRICK_TEXT_COLORS,
+  SHAPE_CARD,
   SHAPE_FRAME,
 } from '@applied/contracts/brick';
 import { isArrowKey, type ArrowStore } from './arrows.js';
 import { boardToScreen, type View, type Viewport } from './camera.js';
+import { TILE_GAP, TILE_LINE, TILE_NAME_SIZE, TILE_PAD, tileLayout } from './card-tile.js';
 import {
   coveredStyles,
   enterInList,
@@ -143,7 +145,9 @@ export class TextEditor {
     const fontSize = textSizeOf(fields.textSize) * view.scale;
     const lineHeight = fontSize * LINE_HEIGHT_RATIO;
 
-    if (fields.shape === SHAPE_FRAME) {
+    if (fields.shape === SHAPE_CARD) {
+      this.placeCardName(field, fields, view, viewport);
+    } else if (fields.shape === SHAPE_FRAME) {
       this.placeTitle(field, fields, view, viewport, fontSize, lineHeight);
       return;
     }
@@ -368,6 +372,42 @@ export class TextEditor {
     const height = Math.max(field.scrollHeight, lineHeight);
     field.style.height = `${String(height)}px`;
     field.style.top = `${String(screen.y - height / 2)}px`;
+  }
+
+  // The field on a page card's name (docs/specs/page-cards-tile.md): one line where the tile
+  // writes the name's last line, just above its type word, in the name's size
+  private placeCardName(
+    field: HTMLTextAreaElement,
+    fields: { x: number; y: number; width: number; height: number },
+    view: View,
+    viewport: Viewport,
+  ): void {
+    const layout = tileLayout(fields.width, fields.height, view.scale);
+    const size = layout.name?.size ?? TILE_NAME_SIZE;
+    const left = layout.name?.x ?? TILE_PAD;
+    const bottom = layout.type?.y ?? fields.height - TILE_PAD;
+    const line = size * TILE_LINE;
+    const corner = boardToScreen(view, viewport, {
+      x: fields.x + left,
+      y: fields.y + bottom - TILE_GAP * (size / TILE_NAME_SIZE) - line,
+    });
+    const width = Math.max(fields.width - 2 * left, 1) * view.scale;
+    const fontSize = size * view.scale;
+    const lineHeight = line * view.scale;
+    const state = [corner.x, corner.y, width, fontSize, 'card', field.value].join(' ');
+
+    if (state === this.placed) {
+      return;
+    }
+
+    this.placed = state;
+    field.style.textAlign = 'left';
+    field.style.whiteSpace = 'pre';
+    field.style.font = `600 ${String(fontSize)}px / ${String(lineHeight)}px Inter, sans-serif`;
+    field.style.left = `${String(corner.x)}px`;
+    field.style.top = `${String(corner.y)}px`;
+    field.style.width = `${String(width)}px`;
+    field.style.height = `${String(lineHeight)}px`;
   }
 
   // The field on a frame's title: its line above the frame, as wide as the frame, left-aligned
