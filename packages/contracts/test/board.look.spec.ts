@@ -138,6 +138,42 @@ describe('figures (docs/specs/more-shapes.md)', () => {
     expect(looks.holdsLook(box, triangle, { x: 110, y: 210 })).toBe(false);
   });
 
+  it('draws a star of ten vertices fitted to its box, a point up, hollow between its points', () => {
+    const star = looks.packFreeLook({
+      radius: 0,
+      slant: 0,
+      points: 0,
+      opacity: 100,
+      figure: looks.FIGURE_STAR,
+    });
+    const { points } = outline(box, star);
+
+    expect(points).toHaveLength(10);
+    expect(points[0]?.x).toBeCloseTo(200, 9);
+    expect(points[0]?.y).toBeCloseTo(200, 9);
+    expect(Math.min(...points.map((p) => p.x))).toBeCloseTo(100, 9);
+    expect(Math.max(...points.map((p) => p.y))).toBeCloseTo(300, 9);
+    // Its centre inside; between its two lower points, and beside its top one, outside
+    expect(looks.holdsLook(box, star, { x: 200, y: 250 })).toBe(true);
+    expect(looks.holdsLook(box, star, { x: 200, y: 298 })).toBe(false);
+    expect(looks.holdsLook(box, star, { x: 150, y: 215 })).toBe(false);
+    // Its corners rounded by at most a quarter of its shorter side
+    const pill = looks.packFreeLook({
+      radius: looks.PILL_RADIUS,
+      slant: 0,
+      points: 0,
+      opacity: 100,
+      figure: looks.FIGURE_STAR,
+    });
+    expect(outline(box, pill).radius).toBe(25);
+    // Its text under its inner pentagon's top edge
+    const text = looks.figureTextBox(box, star);
+    expect(looks.holdsLook(box, star, { x: text.x, y: text.y })).toBe(true);
+    expect(looks.holdsLook(box, star, { x: text.x + text.width, y: text.y + text.height })).toBe(
+      true,
+    );
+  });
+
   it('lays its text on its base, half its width and height', () => {
     expect(looks.figureTextBox(box, triangle)).toEqual({ x: 150, y: 250, width: 100, height: 50 });
     expect(looks.figureTextBox(box, 0)).toEqual(box);

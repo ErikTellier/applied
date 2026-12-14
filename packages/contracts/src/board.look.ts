@@ -124,7 +124,31 @@ export const MAX_POINTS = 50;
 export const FIGURE_SHIFT = 27;
 export const FIGURE_NONE = 0;
 export const FIGURE_TRIANGLE = 1;
-export const MAX_FIGURE = FIGURE_TRIANGLE;
+export const FIGURE_STAR = 2;
+export const MAX_FIGURE = FIGURE_STAR;
+
+// A five-point star (docs/specs/more-shapes.md): its valleys at this share of its points' reach
+// from the centre (a regular star's, (3 − √5) / 2), and its box's half width and its reach below
+// the centre, as shares of that reach: a point up, so the star is less tall than its points' circle
+const STAR_VALLEY = (3 - Math.sqrt(5)) / 2;
+const STAR_HALF_WIDTH = Math.cos(Math.PI / 10);
+const STAR_BELOW = Math.sin((3 * Math.PI) / 10);
+
+// A star fitted to a box: its ten vertices clockwise on the screen from its top point, a point
+// then a valley, the star's own box stretched to the box
+function starPoints(box: LookBox): LookPoint[] {
+  return Array.from({ length: 10 }, (_, i) => {
+    const angle = -Math.PI / 2 + (i * Math.PI) / 5;
+    const reach = i % 2 === 0 ? 1 : STAR_VALLEY;
+    const u = Math.cos(angle) * reach;
+    const v = Math.sin(angle) * reach;
+
+    return {
+      x: box.x + ((u + STAR_HALF_WIDTH) / (2 * STAR_HALF_WIDTH)) * box.width,
+      y: box.y + ((v + 1) / (1 + STAR_BELOW)) * box.height,
+    };
+  });
+}
 
 /**
  * figureOf
@@ -334,10 +358,27 @@ export function hasOutline(look: number): boolean {
  *
  * Args:    box: a rectangle's box; look: its packed look
  * Returns: the box its text lies in (docs/specs/more-shapes.md): a triangle's the largest
- *          rectangle it holds of the box's proportions, half its width and height on its base; the
- *          whole box for a rectangle without a figure
+ *          rectangle it holds of the box's proportions, half its width and height on its base; a
+ *          star's from the line of its upper valleys to its lower valley, as wide as its side
+ *          valleys; the whole box for a rectangle without a figure
  */
 export function figureTextBox(box: LookBox, look: number): LookBox {
+  if (figureOf(look) === FIGURE_STAR) {
+    // From the line of its upper valleys down to its lower valley, as wide as its side valleys:
+    // the largest rectangle it holds, a share STAR_VALLEY of its box each way
+    const half = STAR_VALLEY * Math.cos(Math.PI / 10);
+    const top = -Math.sin(Math.PI / 10);
+    const across = box.width / (2 * STAR_HALF_WIDTH);
+    const down = box.height / (1 + STAR_BELOW);
+
+    return {
+      x: box.x + (STAR_HALF_WIDTH - half) * across,
+      y: box.y + (top + 1) * down,
+      width: 2 * half * across,
+      height: (STAR_VALLEY - top) * down,
+    };
+  }
+
   if (figureOf(look) === FIGURE_TRIANGLE) {
     return {
       x: box.x + box.width / 4,
@@ -403,6 +444,21 @@ export function outline(box: LookBox, look: number): Outline {
   const values = lookValues(look);
   const { x, y, width: w, height: h } = box;
   const figure = figureOf(look);
+
+  // A star: its points rounded by the radius, held to a quarter of the shorter side; the star
+  // drawn round them is its box's, shrunk by the radius on every side
+  if (figure === FIGURE_STAR) {
+    const wanted = values.radius ?? Math.min(w, h) / 2;
+    const radius = Math.max(0, Math.min(wanted, Math.min(w, h) / 4));
+    const inner = starPoints({
+      x: x + radius,
+      y: y + radius,
+      width: w - 2 * radius,
+      height: h - 2 * radius,
+    });
+    return { points: starPoints(box), inner, radius };
+  }
+
   const share = figure === FIGURE_NONE ? values.slant : 0;
   const lean = Math.min(Math.abs(share) * h, w / 2);
   const wide = w - lean;
@@ -667,7 +723,7 @@ function distanceToLine(p: LookPoint, a: LookPoint, b: LookPoint): number {
 // a polygon shrunk to a segment or a point gives the distance to it
 function polygonDistance(vertices: readonly LookPoint[], p: LookPoint): number {
   let nearest = Infinity;
-  let inside = true;
+  let inside = false;
 
   for (let i = 0; i < vertices.length; i += 1) {
     const a = at(vertices, i);
@@ -681,9 +737,10 @@ function polygonDistance(vertices: readonly LookPoint[], p: LookPoint): number {
     const dy = p.y - (a.y + ey * t);
     nearest = Math.min(nearest, Math.hypot(dx, dy));
 
-    // Clockwise on the screen (y down): inside is where every edge's cross product is positive
-    if (length2 > 0 && ex * (p.y - a.y) - ey * (p.x - a.x) < 0) {
-      inside = false;
+    // Inside when a ray to the right crosses the edges an odd number of times: a convex outline's
+    // as a star's (docs/specs/more-shapes.md)
+    if (a.y > p.y !== b.y > p.y && p.x < a.x + ((p.y - a.y) * ex) / ey) {
+      inside = !inside;
     }
   }
 

@@ -327,7 +327,15 @@ void main() {
   float radius = 0.0;
   bool outlined = shape == 0 && (rounding != 8.0 || share != 0.0 || pointed != 0.0 || figure != 0);
 
-  if (outlined) {
+  // A star (docs/specs/more-shapes.md) is no convex polygon: the fragment stage draws it from the
+  // half size of the star its radius rounds, as board.look.ts's outline() holds the radius
+  bool starred = outlined && figure == 2;
+
+  if (starred) {
+    float least = min(aRect.z, aRect.w);
+    radius = clamp(rounding < 0.0 ? least / 2.0 : rounding, 0.0, least / 4.0);
+    region[0] = aRect.zw * 0.5 - radius;
+  } else if (outlined) {
     outlineOf(rounding, share, pointed, figure, aRect.zw, region, radius);
   }
 
@@ -336,7 +344,7 @@ void main() {
   vPoly2 = vec4(region[4], region[5]);
   // The fill's own opacity (docs/specs/free-values.md) times the look's
   vec4 fillPaint = paintAt(FILL_ROW, int(aFill.r * 255.0 + 0.5));
-  vLook = vec3(outlined ? 1.0 : 0.0, radius, opacity * fillPaint.a);
+  vLook = vec3(starred ? 2.0 : (outlined ? 1.0 : 0.0), radius, opacity * fillPaint.a);
 
   // A free text (docs/specs/free-text.md, its lettering's bit 5) has no body, and a stroke
   // (docs/specs/pencil.md, bit 7), a picture or an icon is drawn apart (board-strokes.ts): its quad
@@ -455,6 +463,45 @@ float polygon(vec2 p) {
   return s * sqrt(d);
 }
 
+// A five-point star's vertices fitted to the box of half size h centred on 0, as board.look.ts's
+// starPoints(): its valleys at STAR_VALLEY of its points' reach, a point up
+const float STAR_VALLEY = 0.381966011;
+const float STAR_HALF_WIDTH = 0.951056516;
+const float STAR_BELOW = 0.809016994;
+
+// The signed distance from p to that star (docs/specs/more-shapes.md): its ten edges' nearest,
+// inside by the crossings of a ray to the right
+float star(vec2 p, vec2 h) {
+  float d = 1e20;
+  bool inside = false;
+  vec2 previous = vec2(0.0);
+
+  for (int i = 0; i <= 10; i++) {
+    float angle = -1.57079633 + float(i) * 0.628318531;
+    float reach = (i % 2 == 0) ? 1.0 : STAR_VALLEY;
+    vec2 unit = vec2(cos(angle), sin(angle)) * reach;
+    vec2 v = vec2(
+      unit.x / STAR_HALF_WIDTH * h.x,
+      ((unit.y + 1.0) / (1.0 + STAR_BELOW) * 2.0 - 1.0) * h.y
+    );
+
+    if (i > 0) {
+      vec2 e = v - previous;
+      vec2 w = p - previous;
+      vec2 b = w - e * clamp(dot(w, e) / max(dot(e, e), 1e-12), 0.0, 1.0);
+      d = min(d, dot(b, b));
+
+      if ((previous.y > p.y) != (v.y > p.y) && p.x < previous.x + (p.y - previous.y) * e.x / e.y) {
+        inside = !inside;
+      }
+    }
+
+    previous = v;
+  }
+
+  return (inside ? -1.0 : 1.0) * sqrt(d);
+}
+
 // A note's shadow: the text's colour, #1D2128 (BRICK_TEXT_COLOR), and its two layers, each the
 // note's box moved down by an offset and blurred over a width, of an opacity (as CSS draws
 // "0 1px 2px" and "0 6px 14px" at 10 %)
@@ -477,7 +524,9 @@ void main() {
   // A frame's corners are square (4, as the vertex shader gives it)
   float radius = vShape > 3.5 ? 0.0 : note ? NOTE_RADIUS : RADIUS;
   // A diamond's corners rounded as a rectangle's, but a small one's by a quarter of its side
-  float d = vLook.x > 0.5
+  float d = vLook.x > 1.5
+    ? star(vLocal, vPoly0.xy) - vLook.y
+    : vLook.x > 0.5
     ? polygon(vLocal) - vLook.y
     : ellipseShape
     ? ellipse(vLocal, vHalf)

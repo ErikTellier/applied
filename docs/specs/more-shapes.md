@@ -119,3 +119,22 @@ rounds the polygon figures.
 - **The inspector:** Shape is a grid of icons, five a row, named in tooltips; Triangle follows
   Dot. A triangle is the Triangle whatever its corners. Slant and Points are hidden for a figure.
 - **The agents:** `triangle` among the box shapes, read back by name.
+
+### 2. Star (2026-12-14)
+
+- **`FIGURE_STAR` (2):** a regular five-point star (its valleys at (3 − √5) / 2 of its points'
+  reach), a point up, its ten vertices stretched to fill the box. `outline()` gives them as its
+  points; its corners' radius rounds the points, held to a quarter of the shorter side, the star
+  drawn round them being the box's shrunk by the radius on every side. The valleys stay sharp.
+- **A concave outline:** the inside of `polygonDistance` / `polygon_distance` is now counted by
+  the crossings of a ray (even-odd), which gives the same answer for the convex outlines (all
+  the fixtures before unchanged) and the right one for a star. The changes fixture that refused
+  an unbuilt figure now uses figure 15, refused until step 5's end.
+- **The GPU:** a star is no convex polygon of six vertices: the vertex stage passes the
+  rounded star's half size, and the fragment stage's `star()` builds its ten vertices and its
+  signed distance (nearest edge, crossings for the sign). `vLook.x` is 2 for a star.
+- **Its text:** the largest rectangle the star holds, from the line of its upper valleys down to
+  its lower valley and as wide as its side valleys: 38 % of the box each way. A first try under
+  the inner pentagon's top edge gave 24 % of the width and cut a short word; dropped.
+- **The halo:** at a valley, the two edges moved out end where they meet, with no arc.
+- **The inspector and the agents:** Star after Triangle; `"star"` among the box shapes.

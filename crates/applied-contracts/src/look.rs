@@ -87,7 +87,42 @@ pub const MAX_POINTS: u32 = 50;
 pub const FIGURE_SHIFT: u32 = 27;
 pub const FIGURE_NONE: u32 = 0;
 pub const FIGURE_TRIANGLE: u32 = 1;
-pub const MAX_FIGURE: u32 = FIGURE_TRIANGLE;
+pub const FIGURE_STAR: u32 = 2;
+pub const MAX_FIGURE: u32 = FIGURE_STAR;
+
+// A five-point star (docs/specs/more-shapes.md), as board.look.ts draws it: its valleys' share of
+// its points' reach, its box's half width and its reach below the centre, shares of that reach
+fn star_valley() -> f64 {
+    (3.0 - 5.0_f64.sqrt()) / 2.0
+}
+
+fn star_half_width() -> f64 {
+    (std::f64::consts::PI / 10.0).cos()
+}
+
+fn star_below() -> f64 {
+    (3.0 * std::f64::consts::PI / 10.0).sin()
+}
+
+// A star fitted to a box: its ten vertices clockwise on the screen from its top point
+fn star_points(look_box: LookBox) -> Vec<LookPoint> {
+    let pi = std::f64::consts::PI;
+    let (valley, half, below) = (star_valley(), star_half_width(), star_below());
+
+    (0..10)
+        .map(|i| {
+            let angle = -pi / 2.0 + f64::from(i) * pi / 5.0;
+            let reach = if i % 2 == 0 { 1.0 } else { valley };
+            let u = angle.cos() * reach;
+            let v = angle.sin() * reach;
+
+            LookPoint {
+                x: look_box.x + (u + half) / (2.0 * half) * look_box.width,
+                y: look_box.y + (v + 1.0) / (1.0 + below) * look_box.height,
+            }
+        })
+        .collect()
+}
 
 /// figure_of
 ///
@@ -405,6 +440,25 @@ pub fn outline(look_box: LookBox, look: u32) -> Outline {
         height: h,
     } = look_box;
     let figure = figure_of(look);
+
+    // A star: its points rounded by the radius, held to a quarter of the shorter side
+    if figure == FIGURE_STAR {
+        let wanted = values.radius.unwrap_or(w.min(h) / 2.0);
+        let radius = wanted.min(w.min(h) / 4.0).max(0.0);
+        let inner = star_points(LookBox {
+            x: x + radius,
+            y: y + radius,
+            width: w - 2.0 * radius,
+            height: h - 2.0 * radius,
+        });
+
+        return Outline {
+            points: star_points(look_box),
+            inner,
+            radius,
+        };
+    }
+
     let share = if figure == FIGURE_NONE {
         values.slant
     } else {
@@ -716,7 +770,7 @@ fn distance_to_line(p: LookPoint, a: LookPoint, b: LookPoint) -> f64 {
 // a polygon shrunk to a segment or a point gives the distance to it
 fn polygon_distance(vertices: &[LookPoint], p: LookPoint) -> f64 {
     let mut nearest = f64::INFINITY;
-    let mut inside = true;
+    let mut inside = false;
 
     for i in 0..vertices.len() {
         let a = vertices[i];
@@ -734,9 +788,10 @@ fn polygon_distance(vertices: &[LookPoint], p: LookPoint) -> f64 {
         let dy = p.y - (a.y + ey * t);
         nearest = nearest.min(dx.hypot(dy));
 
-        // Clockwise on the screen (y down): inside is where every edge's cross product is positive
-        if length2 > 0.0 && ex * (p.y - a.y) - ey * (p.x - a.x) < 0.0 {
-            inside = false;
+        // Inside when a ray to the right crosses the edges an odd number of times: a convex
+        // outline's as a star's (docs/specs/more-shapes.md)
+        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) * ex / ey {
+            inside = !inside;
         }
     }
 

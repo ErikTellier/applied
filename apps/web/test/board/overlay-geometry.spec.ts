@@ -17,7 +17,7 @@ import {
   type DeviceBox,
   figureHalo,
 } from '../../src/board/overlay-geometry.js';
-import { FIGURE_TRIANGLE, lookDistance, packFreeLook } from '@applied/contracts/look';
+import { FIGURE_STAR, FIGURE_TRIANGLE, lookDistance, packFreeLook } from '@applied/contracts/look';
 // Imported up front, not in its test: under the load of a full check, loading the selection's
 // modules took longer than a test is given
 import { FRAME_OFFSET_PX } from '../../src/board/selection.js';
@@ -186,6 +186,24 @@ describe('figureHalo (docs/specs/more-shapes.md)', () => {
     for (const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] of segments) {
       expect(lookDistance(box, look, { x: x0, y: y0 })).toBeCloseTo(HALO_PX / 2, 6);
       expect(lookDistance(box, look, { x: x1, y: y1 })).toBeCloseTo(HALO_PX / 2, 6);
+    }
+  });
+
+  it("joins a star's edges in its valleys, its line's middle HALO_PX / 2 outside it", () => {
+    const star = packFreeLook({
+      radius: 4,
+      slant: 0,
+      points: 0,
+      opacity: 100,
+      figure: FIGURE_STAR,
+    });
+    const segments = figureHalo(box, star, box, 1);
+
+    // Ten edges, and an arc after each of the five points
+    expect(segments).toHaveLength(10 + 5 * 6);
+
+    for (const [x0 = 0, y0 = 0] of segments) {
+      expect(lookDistance(box, star, { x: x0, y: y0 })).toBeCloseTo(HALO_PX / 2, 6);
     }
   });
 

@@ -686,3 +686,9 @@ export const FormTriangleIcon = (): ReactElement => (
     <path d="M10 3.5 17 16H3Z" />
   </Icon>
 );
+
+export const FormStarIcon = (): ReactElement => (
+  <Icon>
+    <path d="M10 3.3 11.71 8.55 17.23 8.55 12.76 11.8 14.47 17.05 10 13.8 5.53 17.05 7.24 11.8 2.77 8.55 8.29 8.55Z" />
+  </Icon>
+);

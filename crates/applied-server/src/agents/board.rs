@@ -27,8 +27,8 @@ use applied_contracts::layout::{
     unpack_layout,
 };
 use applied_contracts::look::{
-    CORNERS_LARGE, CORNERS_PILL, DEFAULT_LOOK, FIGURE_TRIANGLE, FreeLook, Look, LookBox, NO_LOOK,
-    PILL_RADIUS, anchor_on, free_look_of, has_outline, pack_free_look, pack_look,
+    CORNERS_LARGE, CORNERS_PILL, DEFAULT_LOOK, FIGURE_STAR, FIGURE_TRIANGLE, FreeLook, Look,
+    LookBox, NO_LOOK, PILL_RADIUS, anchor_on, free_look_of, has_outline, pack_free_look, pack_look,
 };
 use rusqlite::{Connection, params};
 use serde_json::{Map, Value, json};
@@ -90,7 +90,7 @@ pub const ROUTE_NAMES: [&str; 3] = ["elbow", "straight", "curved"];
 pub const LAYOUT_NAMES: [&str; 7] = ["none", "column", "row", "grid", "tree", "layers", "radial"];
 
 /// The shapes a box may take, by name: the figures last (docs/specs/more-shapes.md).
-pub const BOX_SHAPES: [&str; 8] = [
+pub const BOX_SHAPES: [&str; 9] = [
     "rectangle",
     "rounded",
     "pill",
@@ -99,6 +99,7 @@ pub const BOX_SHAPES: [&str; 8] = [
     "ellipse",
     "diamond",
     "triangle",
+    "star",
 ];
 
 // A new box's size before it fits its text, and the widest it grows to by itself
@@ -449,10 +450,14 @@ pub fn shape_named(name: &str) -> Result<(u8, u32), ToolError> {
         4 => (SHAPE_RECTANGLE, look(Look { points: 2, ..base })),
         5 => (SHAPE_ELLIPSE, NO_LOOK),
         6 => (SHAPE_DIAMOND, NO_LOOK),
-        _ => (
+        index => (
             SHAPE_RECTANGLE,
             pack_free_look(FreeLook {
-                figure: FIGURE_TRIANGLE,
+                figure: if index == 7 {
+                    FIGURE_TRIANGLE
+                } else {
+                    FIGURE_STAR
+                },
                 ..free_look_of(NO_LOOK)
             }),
         ),
@@ -470,6 +475,8 @@ fn shape_name(shape: u8, look: u32) -> &'static str {
 
             if look.figure == FIGURE_TRIANGLE {
                 "triangle"
+            } else if look.figure == FIGURE_STAR {
+                "star"
             } else if look.points != 0 {
                 "hexagon"
             } else if look.slant != 0 {

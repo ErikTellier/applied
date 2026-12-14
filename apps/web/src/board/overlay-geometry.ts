@@ -251,7 +251,8 @@ const ARC_STEPS = 6;
  *          pixels per CSS pixel; angle: how far it is turned, in turns
  * Returns: the halo's segments, [x0, y0, x1, y1] in device pixels, turned: the line HALO_PX wide
  *          around the figure's own outline, its centre HALO_PX / 2 outside it, its corners
- *          rounded about the figure's (the outline's shrunk polygon grown by its radius and that)
+ *          rounded about the figure's (the outline's shrunk polygon grown by its radius and that),
+ *          a star's valleys where its edges moved out meet
  * Purpose: a triangle's halo follows the triangle rather than its box
  */
 export function figureHalo(
@@ -326,16 +327,36 @@ export function figureHalo(
     return out;
   }
 
+  // A vertex turned inward (a star's valley, docs/specs/more-shapes.md) is where its two edges'
+  // lines moved out meet: no arc there, the edges ending at that point
+  const corner = (k: number): { inward: boolean; join: [number, number] } => {
+    const a = points[(k + n - 1) % n] ?? centre;
+    const b = points[k] ?? centre;
+    const c = points[(k + 1) % n] ?? centre;
+    const inward = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) < 0;
+    const [nx, ny] = normal(a, b);
+    const [mx, my] = normal(b, c);
+    const scale = grow / (1 + nx * mx + ny * my);
+    return { inward, join: [b.x + (nx + mx) * scale, b.y + (ny + my) * scale] };
+  };
+
   for (let i = 0; i < n; i += 1) {
     const a = points[i] ?? centre;
     const b = points[(i + 1) % n] ?? centre;
     const after = points[(i + 2) % n] ?? centre;
     const [nx, ny] = normal(a, b);
+    const start = corner(i);
+    const end = corner((i + 1) % n);
     // The edge moved out, then the corner at b rounded from this edge's normal to the next's
     out.push([
-      ...turned(a.x + nx * grow, a.y + ny * grow),
-      ...turned(b.x + nx * grow, b.y + ny * grow),
+      ...(start.inward ? turned(...start.join) : turned(a.x + nx * grow, a.y + ny * grow)),
+      ...(end.inward ? turned(...end.join) : turned(b.x + nx * grow, b.y + ny * grow)),
     ]);
+
+    if (end.inward) {
+      continue;
+    }
+
     const [mx, my] = normal(b, after);
     const from = Math.atan2(ny, nx);
     let sweep = Math.atan2(my, mx) - from;

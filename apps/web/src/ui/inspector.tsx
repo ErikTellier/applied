@@ -112,6 +112,7 @@ import {
   FormInputIcon,
   FormPreparationIcon,
   FormRectangleIcon,
+  FormStarIcon,
   FormTerminalIcon,
   FormTriangleIcon,
   LayoutFreeIcon,
@@ -1912,6 +1913,7 @@ const FORM_ICONS = [
   FormPreparationIcon,
   FormDotIcon,
   FormTriangleIcon,
+  FormStarIcon,
 ];
 
 /** A layout's modes, by value, drawn as what they do (docs/specs/container-layout.md). */
