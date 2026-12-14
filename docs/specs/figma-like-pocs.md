@@ -168,9 +168,10 @@ same files.
   extras (`extraFieldsAt`), so a baked brick's fields carry its values into an edit, the history
   undoes them as any field (bricks and arrows, their absent values 0), and the clipboard carries
   them through `parseFields`. The agents' journal writes them back with a brick it recreates.
-- **Bench (`pnpm bench:quick`, 2026-12-15):** 20 passed, 8 failed against the baseline, on a
-  machine under load from another application: every frame interval doubled (5.6 ms to 11.2 ms
-  medians and p95s, as at half the display's rate), and the server's own times too (a cold open
-  of 1 000 000 bricks 842 ms against 408 ms, a live bake 940 ms against 697 ms), which the 4 bytes
-  of an instance cannot explain. To be run again on an idle machine before the merge; the
-  baseline is not updated.
+- **Bench (`pnpm bench:quick`, 2026-12-15):** a first run, on a machine loaded by another
+  application, doubled every figure (the server's own times too) and was set aside. Run again
+  with that load lower: 26 passed, 2 failed. The live bake of a chunk took 722 ms against the
+  spec's 500 ms, as the baseline does (697 ms, within its tolerance): not this change. The
+  frame drag's p95 was 11.1 ms against 5.7 ms, and passed twice when run alone (`-g frames.md`),
+  its dropped share 0.002 against 0.004. Better than the baseline: a cold open's preview 124.7 ms
+  (147.2), a paste 19.8 ms (28.8), a layout's sibling 10 ms (19). The baseline is not updated.
