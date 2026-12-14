@@ -23,7 +23,7 @@ import {
   type Hooks,
   type Screen,
 } from '../support/test-bricks.js';
-import { section } from '../support/ribbon.js';
+import { pickColour } from '../support/ribbon.js';
 
 // How soon a second page shows a change, in ms
 const OTHER_PAGE_MS = 3_000;
@@ -160,7 +160,7 @@ test('undoes then redoes a brick drawn, written, moved, filled and deleted, on e
     await page.mouse.up();
     states.push(await read());
     // Filled
-    await (await section(page, 'All fills')).getByRole('button', { name: 'Fill purple' }).click();
+    await pickColour(page, 'Fill', 'Fill purple');
     states.push(await read());
     expect(states.map((state) => state?.text)).toEqual([
       undefined,
@@ -217,7 +217,7 @@ test('undoes a fill, keeping the place a second page moved the brick to', async 
     const screen = await viewAt(page, corner.x + 100, corner.y, { texts: false });
     const centre = onScreen(screen, made.x + 20, made.y + 20);
     await page.mouse.click(centre.x, centre.y);
-    await (await section(page, 'All fills')).getByRole('button', { name: 'Fill purple' }).click();
+    await pickColour(page, 'Fill', 'Fill purple');
     await savedChanges(page);
 
     // The second page moves it 300 units right

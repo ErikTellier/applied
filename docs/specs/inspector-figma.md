@@ -1,6 +1,6 @@
 # The inspector, Figma-like: every element and the page
 
-- **Status:** Approved (2026-12-14), with the proposed answers to the open questions.
+- **Status:** Built (2026-12-14), on `feature/inspector-figma`; see As built.
 - **Depends on:** the inspector element by element (`docs/specs/inspector-per-element.md`, done),
   free values (`docs/specs/free-values.md`, done). Wave 1 of `docs/specs/figma-like-pocs.md`,
   built beside the Storage.
@@ -123,3 +123,38 @@ added to these panels by their own specs.
 - `pnpm check`, then `pnpm check:full`.
 - In the running app: select each kind, a mix and nothing; type W, H, X and Y; compare with the
   canvas.
+
+## As built
+
+- **Files:** `ui/inspector.tsx` is gone; `ui/inspector/` holds `controls.tsx` (Section, Row,
+  IconButton, Popover, Menu, MenuField, NumberField, IconChoices, Switch, Palette, ColourRow, the
+  icons), `sections.tsx` (Layout, Fill, Stroke, Text, Align and distribute, Arrange, Locked), one
+  file per panel (`box`, `note`, `text`, `frame`, `picture`, `icon`, `stroke`, `arrow`, `mixed`,
+  `card`, `page`) and `index.tsx`, which picks the panel. The ribbon layout of the old file, unused
+  since the whiteboard shell, was not carried over.
+- **X and Y are the page's**, from its region's origin, as agents see them through the MCP
+  (`board-engine.ts`'s `pageOrigin`); a typed X or Y moves each brick as a drag does, so a
+  frame's contents and the arrows follow. W and H go through `layoutBoxEdits`
+  (`inspector-edits.ts`): raised to the kind's minimum, one history step, the ratio kept when the
+  lock is pressed (pressed by default for pictures and icons). A free text's H reads "Auto" and its
+  W has an Auto preset (back to its line's width).
+- **Text:** the style menu holds Body, H3, H2, H1 and also Display (today's largest size). The
+  Lines row has Bold, Italic, Mono and Bullets; Title is the menu's H1, as the spec says, and stays
+  on Ctrl+Alt+1 in the editor. The e2e of rich text checks Bullets from the row instead of Title.
+- **Fill:** − sets the fill's opacity to 0 and + gives 100 % back; the box's Stroke has no colour
+  row, since a box's border takes its fill's ink today (a stroke colour comes with wave 2).
+- **Values of today's steps** (gap, padding, stroke width, arrow width, label size): a typed value
+  snaps to the nearest step until the free values come; the presets behind the chevron are the
+  steps. Dotted is shown, disabled ("to come").
+- **Arrow:** Path (route icons, Auto route when shaped), Ends (the two head pickers and Swap),
+  Stroke (colour, width, style), Label (size), and Free end with its switch when one end is free.
+  The label's colour row is left for wave 2.
+- **Icon:** the tile shows a generic icon beside the icon's name; Replace icon… opens the library.
+- **Page panel:** name and kind in the head, then Folder, Created, Edited, Objects and Links to
+  where they apply, the "On this page" frames, and a `pageSettings` slot left for
+  `page-settings.md`.
+- **Pencil stroke:** Kind, Stroke (colour and width), then Arrange.
+- **Figures:** no rendering path touched, so no bench run. Unit tests: the inspector's
+  (`test/ui/inspector.spec.tsx`, 23), the shell's and `test/board/inspector.spec.ts` (Layout
+  edits). The e2e specs press the new controls through `support/inspector.ts`' `pickColour`,
+  `pickPreset` and `typeInto`.

@@ -20,7 +20,7 @@ import {
   type Place,
   type Screen,
 } from '../support/test-bricks.js';
-import { expectTool, inspector, section } from '../support/inspector.js';
+import { expectTool, inspector, pickPreset, section } from '../support/inspector.js';
 
 interface Row {
   id: number;
@@ -146,7 +146,7 @@ test('selects a stroke on its line, turns it Thick and Highlighter, moves it, un
     await page.mouse.click(onLine.x, onLine.y);
     await expect(inspector(page).locator('.shell-insp-kind')).toHaveText('Stroke');
 
-    await (await section(page, 'Stroke')).getByRole('button', { name: 'Thick' }).click();
+    await pickPreset(page, 'Stroke width', 'Thick');
     await (await section(page, 'Stroke kind')).getByRole('button', { name: 'Highlighter' }).click();
     await savedChanges(page);
     expect((await strokesAt(corner))[0]?.header).toBe('01020100');

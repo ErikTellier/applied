@@ -1,23 +1,27 @@
 // @vitest-environment jsdom
-// The inspector, the ribbon's selection tab (docs/specs/inspector.md, criterion 4;
-// docs/specs/selection-tab.md, revision 2): its places on the line, every setting open in them,
-// the daily ones first, the rare ones after as extras; the common values pressed, none for a value the bricks differ in and the
-// group saying so; each press calling back with its property and value; the controls to come
-// disabled, "Coming soon", calling nothing; Arrange; one Tab stop per group, the arrows moving
-// within it; Escape giving the keyboard back. An icon's: its colour and Replace icon…
-// (docs/specs/icon-library.md).
+// The inspector, Figma-like (docs/specs/inspector-figma.md): each kind's sections in the canvas's
+// order (criterion 1), the Layout section's fields typed, stepped, given back on Escape, "Mixed"
+// where the bricks differ, the ratio lock by kind (criterion 2's inspector side), every choice an
+// icon with its name in its tooltip (criterion 3), the colours' rows and their pickers, the
+// presets behind a field's chevron, Align and Distribute first for several, Arrange last, a locked
+// selection's Unlock, and Escape giving the keyboard back.
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { BORDER_NONE, BORDER_THIN } from '@applied/contracts/brick';
 import { ARROW_THICK } from '@applied/contracts/arrow';
-import type { InspectorState, ShownInspector } from '../../src/board/inspector-state.js';
-import { Inspector } from '../../src/ui/inspector.js';
-import { SOON } from '../../src/ui/shell/commands.js';
+import { BORDER_THIN, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_RECTANGLE } from '@applied/contracts/brick';
+import { LAYOUT_COLUMN, packLayout, DEFAULT_LAYOUT } from '@applied/contracts/layout';
+import type {
+  ArrowInspectorState,
+  InspectorState,
+  ShownInspector,
+} from '../../src/board/inspector-state.js';
+import { SHAPE_FORMS } from '../../src/board/inspector-edits.js';
+import { Inspector } from '../../src/ui/inspector/index.js';
 
 afterEach(() => {
   cleanup();
 });
 
-const ONE: InspectorState = {
+const BOX: InspectorState = {
   count: 1,
   name: 'API passerelle',
   fill: 2,
@@ -27,7 +31,7 @@ const ONE: InspectorState = {
   textSize: 1,
   textPx: 14,
   align: 0,
-  shape: 0,
+  shape: SHAPE_RECTANGLE,
   color: 0,
   notes: false,
   texts: false,
@@ -50,488 +54,430 @@ const ONE: InspectorState = {
   form: 0,
   boxes: true,
   opacity: 100,
+  x: 1240,
+  y: 380,
+  width: 176,
+  height: 72,
+  ratio: false,
+  autoWidth: false,
+  lineStyles: { title: false, bold: true, italic: false, mono: false, bullet: false },
 };
 
-function shown(state: ShownInspector = ONE) {
+const ARROW: ArrowInspectorState = {
+  kind: 'arrows',
+  count: 1,
+  lines: false,
+  width: 1,
+  dashed: false,
+  start: 0,
+  end: 1,
+  route: 0,
+  shaped: false,
+  textSize: 1,
+  color: 0,
+  follows: true,
+};
+
+function shown(state: ShownInspector = BOX) {
   const calls = {
     onEdit: vi.fn(),
     onMoveToPage: vi.fn(),
     onDelete: vi.fn(),
     onOrder: vi.fn(),
     orderable: vi.fn(() => ({ front: true, forward: true, backward: false, back: false })),
+    onLock: vi.fn(),
+    onAlign: vi.fn(),
+    onOriginalProportions: vi.fn(),
+    onReplaceIcon: vi.fn(),
     onDone: vi.fn(),
   };
   render(<Inspector state={state} {...calls} />);
   return calls;
 }
 
-// A setting's group: on the line, or in its drop-down opened first
-const panel = (section: string): HTMLElement => {
-  const open = screen.queryByRole('group', { name: section });
+// The sections drawn, in order
+const sections = (): (string | null)[] =>
+  screen.getAllByRole('region').map((section) => section.getAttribute('aria-label'));
 
-  if (open) {
-    return open;
-  }
+const section = (name: string): HTMLElement => screen.getByRole('region', { name });
 
-  fireEvent.click(screen.getByRole('button', { name: section }));
-  return screen.getByRole('group', { name: section });
+// A field typed and entered
+const type = (field: HTMLElement, text: string): void => {
+  fireEvent.change(field, { target: { value: text } });
+  fireEvent.keyDown(field, { key: 'Enter' });
 };
 
-// The text colour's panel, its "A" drop-down opened (selection-tab.md, revision 3, item 1)
-const textColour = (): HTMLElement => {
-  fireEvent.click(screen.getByRole('button', { name: /^Text colour/ }));
-  return screen.getByRole('group', { name: /^Text colour/ });
-};
-
-// A group of buttons in a section's panel
-const inPanel = (section: string, group: string): HTMLElement =>
-  within(panel(section)).getByRole('group', { name: group });
-
-const pressed = (group: HTMLElement): string[] =>
-  within(group)
-    .queryAllByRole('button', { pressed: true })
-    .map((button) => button.getAttribute('aria-label') ?? button.textContent);
-
-describe('Inspector', () => {
-  it('opens the Order menu, its entries greyed when they would change nothing (stacking-order.md)', () => {
-    const calls = shown();
-    fireEvent.click(screen.getByRole('button', { name: 'Order' }));
-    const menu = screen.getByRole('menu', { name: 'Order' });
-
-    expect(
-      within(menu)
-        .getAllByRole('menuitem')
-        .map((item) => [item.textContent, item.getAttribute('aria-disabled')]),
-    ).toEqual([
-      ['Bring to frontCtrl+Shift+]', null],
-      ['Bring forwardCtrl+]', null],
-      ['Send backwardCtrl+[', 'true'],
-      ['Send to backCtrl+Shift+[', 'true'],
-    ]);
-
-    // A greyed entry does nothing; another chosen closes the menu
-    fireEvent.click(within(menu).getByRole('menuitem', { name: /Send to back/u }));
-    expect(calls.onOrder).not.toHaveBeenCalled();
-    fireEvent.click(within(menu).getByRole('menuitem', { name: /Bring forward/u }));
-    expect(calls.onOrder).toHaveBeenCalledWith('forward');
-    expect(screen.queryByRole('menu', { name: 'Order' })).toBeNull();
-  });
-
-  it('draws its places, the daily ones first, then Arrange; a note without the Shape row', () => {
-    const { container } = render(
-      <Inspector
-        state={ONE}
-        onEdit={vi.fn()}
-        onMoveToPage={vi.fn()}
-        onDelete={vi.fn()}
-        onOrder={vi.fn()}
-        orderable={vi.fn(() => ({ front: true, forward: true, backward: true, back: true }))}
-        onDone={vi.fn()}
-      />,
-    );
-    const places = (): string[] =>
-      [...container.querySelectorAll('.inspector-place')].map((place) =>
-        place.className.replace('inspector-place inspector-place-', ''),
-      );
-
-    // One order for every kind (docs/specs/inspector-per-element.md, item 4): Shape, Fill and its
-    // Opacity, Border and its style, Text and its colour, Lines and Headings, Angle
-    expect(places()).toEqual([
-      'own',
-      'look',
-      'extra',
-      'look',
-      'extra',
-      'text',
-      'extra',
-      'extra',
-      'extra',
-    ]);
-    // Every setting on the line: no More
-    expect(screen.queryByRole('button', { name: 'More settings' })).toBeNull();
-    expect(screen.getByRole('group', { name: 'Arrange' })).toBeTruthy();
-    // No name on the line: the tab and the board say it
-    expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
-    cleanup();
-
-    const note = render(
-      <Inspector
-        state={{ ...ONE, shape: 2, notes: true, form: -1, boxes: false }}
-        onEdit={vi.fn()}
-        onMoveToPage={vi.fn()}
-        onDelete={vi.fn()}
-        onOrder={vi.fn()}
-        orderable={vi.fn(() => ({ front: true, forward: true, backward: true, back: true }))}
-        onDone={vi.fn()}
-      />,
-    );
-    // A note keeps its shape: no own place, the look first
-    expect(note.container.querySelector('.inspector-place')?.className).toContain(
-      'inspector-place-look',
-    );
-    expect(screen.queryByRole('group', { name: 'Shape' })).toBeNull();
-    cleanup();
-
-    // A frame: its title's size and colour, no lines' styles, headings nor angle
-    shown({ ...ONE, shape: 5, frames: true, form: -1, boxes: false });
-    expect(screen.getByRole('group', { name: 'Title' })).toBeTruthy();
-    expect(screen.queryByRole('group', { name: 'Lines' })).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Headings' })).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Angle' })).toBeNull();
-    cleanup();
-
-    // An icon: its colour and its angle
-    shown({ ...ONE, shape: 8, icons: true, form: -1, boxes: false });
-    expect(screen.getByRole('group', { name: 'Colour' })).toBeTruthy();
-    expect(screen.getByRole('group', { name: 'Angle' })).toBeTruthy();
-  });
-
-  it('presses the common values, the daily ones open on the line', () => {
+describe('Inspector, each kind its sections (criterion 1)', () => {
+  it('draws a box: Shape, Layout, Fill, Stroke, Text, Arrange, under its name and kind', () => {
     shown();
 
-    // On the line, without opening anything
-    expect(pressed(screen.getByRole('group', { name: 'Fill' }))).toEqual(['Fill blue']);
-    expect(pressed(screen.getByRole('group', { name: 'Shape' }))).toEqual(['Rectangle']);
-    expect(pressed(inPanel('Border', 'Border width'))).toEqual(['Thin']);
-    expect(pressed(inPanel('Text', 'Text size'))).toEqual(['M']);
-    expect(pressed(inPanel('Text', 'Text alignment'))).toEqual(['Align center']);
-    // The extras, on the line too
-    expect(pressed(panel('Border style'))).toEqual(['Solid']);
-    expect(screen.getByRole('button', { name: 'Text colour: Ink' })).toBeTruthy();
-    expect(pressed(within(textColour()).getByRole('group', { name: 'Colours' }))).toEqual([
-      'Colour Ink',
-    ]);
-    expect(pressed(panel('Opacity'))).toEqual(['100']);
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('API passerelle');
+    expect(sections()).toEqual(['Shape', 'Layout', 'Fill', 'Stroke', 'Text', 'Arrange']);
   });
 
-  it('shows a colour beyond the five on its drop-down, and all in its panel', () => {
-    const calls = shown({ ...ONE, fill: 6 });
-    const fill = screen.getByRole('group', { name: 'Fill' });
+  it('draws a note without a shape, its colours as dots above its fill', () => {
+    shown({ ...BOX, shape: SHAPE_NOTE, notes: true, boxes: false, form: -1, rectangles: false });
 
-    expect(pressed(within(fill).getByRole('group', { name: 'Fill colors' }))).toEqual([]);
-    const all = within(fill).getByRole('button', { name: 'All fills' });
-    expect(all.className).toContain('inspector-drop-chosen');
-    fireEvent.click(all);
-    const shownAll = screen.getByRole('group', { name: 'All fills' });
-    expect(within(shownAll).getAllByRole('button')).toHaveLength(8);
-    expect(pressed(shownAll)).toEqual(['Fill pink']);
-    fireEvent.click(within(shownAll).getByRole('button', { name: 'Fill purple' }));
-    expect(calls.onEdit).toHaveBeenCalledWith('fill', 7);
+    expect(sections()).toEqual(['Layout', 'Fill', 'Stroke', 'Text', 'Arrange']);
+    expect(
+      within(screen.getByRole('group', { name: 'Note colours' })).getAllByRole('button'),
+    ).toHaveLength(8);
   });
 
-  it('shows a free text its colour, size and alignment, no shape, fill nor border', () => {
+  it('draws a free text: its Layout, W Auto, H its lines', () => {
     const calls = shown({
-      ...ONE,
-      shape: 4,
-      fill: 0,
-      border: 0,
-      align: 1,
+      ...BOX,
       texts: true,
-      form: -1,
       boxes: false,
+      rectangles: false,
+      opacity: undefined,
+      autoWidth: true,
     });
 
-    expect(screen.queryByRole('group', { name: 'Shape' })).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Fill' })).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Border' })).toBeNull();
-    expect(pressed(within(panel('Colour')).getByRole('group', { name: 'Colours' }))).toEqual([
-      'Colour Ink',
-    ]);
-    expect(pressed(inPanel('Text', 'Text alignment'))).toEqual(['Align left']);
+    expect(sections()).toEqual(['Layout', 'Text', 'Arrange']);
+    expect(screen.getByRole('textbox', { name: 'Width' })).toHaveProperty('value', 'Auto');
+    expect(screen.getByRole('textbox', { name: 'Height' })).toHaveProperty('value', 'Auto');
+    expect(screen.queryByRole('button', { name: 'Lock proportions' })).toBeNull();
 
-    fireEvent.click(within(panel('Headings')).getByRole('button', { name: 'H1' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Align right' }));
-
-    expect(calls.onEdit.mock.calls).toEqual([
-      ['textSize', 6],
-      ['align', 2],
-    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Width presets' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Width Auto' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('autoWidth', true);
   });
 
-  it('presses none where the bricks differ, the group saying so', () => {
-    shown({
-      ...ONE,
-      count: 2,
+  it('draws a frame: Auto layout, Layout without an angle, Fill, Stroke, Title', () => {
+    const calls = shown({
+      ...BOX,
+      frames: true,
+      boxes: false,
+      rectangles: false,
+      layout: packLayout({ ...DEFAULT_LAYOUT, mode: LAYOUT_COLUMN, gap: 2 }),
+    });
+
+    expect(sections()).toEqual(['Auto layout', 'Layout', 'Fill', 'Stroke', 'Title', 'Arrange']);
+    expect(screen.queryByRole('textbox', { name: 'Angle' })).toBeNull();
+    const modes = screen.getByRole('group', { name: 'Layout mode' });
+    expect(within(modes).getAllByRole('button')).toHaveLength(7);
+    expect(within(modes).getByRole('button', { name: 'Column' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+
+    // The gap in units, a value typed taking the nearest size
+    const gap = screen.getByRole('textbox', { name: 'Gap' });
+    expect(gap).toHaveProperty('value', '16');
+    type(gap, '23');
+    expect(calls.onEdit).toHaveBeenCalledWith('layoutGap', 3);
+    screen.getByRole('group', { name: 'Children' });
+  });
+
+  it('draws a picture: its Layout with the lock pressed and Original, its Stroke', () => {
+    const calls = shown({
+      ...BOX,
+      images: true,
+      boxes: false,
+      rectangles: false,
+      ratio: true,
+      opacity: undefined,
+    });
+
+    expect(sections()).toEqual(['Layout', 'Stroke', 'Arrange']);
+    expect(
+      screen.getByRole('button', { name: 'Lock proportions' }).getAttribute('aria-pressed'),
+    ).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Original proportions' }));
+    expect(calls.onOriginalProportions).toHaveBeenCalled();
+
+    // The lock pressed, a width keeps the ratio
+    type(screen.getByRole('textbox', { name: 'Width' }), '352');
+    expect(calls.onEdit).toHaveBeenCalledWith('widthRatio', 352);
+  });
+
+  it('draws an icon: Icon with Replace, Colour, Layout', () => {
+    const calls = shown({
+      ...BOX,
+      name: 'Lambda',
+      icons: true,
+      boxes: false,
+      rectangles: false,
+      ratio: true,
+      opacity: undefined,
+    });
+
+    expect(sections()).toEqual(['Icon', 'Colour', 'Layout', 'Arrange']);
+    fireEvent.click(screen.getByRole('button', { name: 'Replace icon…' }));
+    expect(calls.onReplaceIcon).toHaveBeenCalled();
+  });
+
+  it('draws a stroke: Kind and Stroke; the Pencil has no Arrange', () => {
+    const calls = shown({ ...BOX, strokes: true, boxes: false, rectangles: false, strokeKind: 0 });
+
+    expect(sections()).toEqual(['Kind', 'Stroke', 'Arrange']);
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Stroke kind' })).getByRole('button', {
+        name: 'Highlighter',
+      }),
+    );
+    expect(calls.onEdit).toHaveBeenCalledWith('strokeKind', 1);
+    // The widths stay three: a value typed takes the nearest
+    type(screen.getByRole('textbox', { name: 'Stroke width' }), '7');
+    expect(calls.onEdit).toHaveBeenCalledWith('strokeWidth', 2);
+
+    cleanup();
+    shown({ kind: 'pencil', color: 0, width: 1, strokeKind: 0 });
+    expect(sections()).toEqual(['Kind', 'Stroke']);
+  });
+
+  it('draws an arrow: Path, Ends, Stroke, Label, Free end, Arrange', () => {
+    const calls = shown(ARROW);
+
+    expect(sections()).toEqual(['Path', 'Ends', 'Stroke', 'Label', 'Free end', 'Arrange']);
+    // Auto route waits for a path shaped by hand
+    const auto = screen.getByRole('button', { name: 'Auto route' });
+    expect(auto.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(auto);
+    expect(calls.onEdit).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Curved' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('route', 2);
+    type(screen.getByRole('textbox', { name: 'Stroke width' }), '3');
+    expect(calls.onEdit).toHaveBeenCalledWith('arrowWidth', ARROW_THICK);
+    fireEvent.click(screen.getByRole('switch', { name: 'Follows its brick' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('follows', false);
+    fireEvent.click(screen.getByRole('button', { name: 'Swap heads' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('swapHeads', true);
+  });
+
+  it('draws several kinds: Align and Distribute first, the sections they share', () => {
+    const calls = shown({
+      ...BOX,
+      count: 3,
       name: undefined,
-      fill: 'mixed',
-      border: 'mixed',
-      borderWidth: 'mixed',
-      textSize: 'mixed',
-      textPx: 'mixed',
-      color: 'mixed',
       shape: 'mixed',
+      boxes: false,
       form: 'mixed',
+      width: 'mixed',
+      fill: 'mixed',
     });
 
-    expect(pressed(panel('Fill (mixed)'))).toEqual([]);
-    // A border's width is a free number: no preset pressed, its field empty (free-values.md)
-    expect(pressed(inPanel('Border', 'Border width'))).toEqual([]);
-    expect(
-      screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Border width, in units' }).value,
-    ).toBe('');
-    expect(pressed(screen.getByRole('group', { name: 'Shape (mixed)' }))).toEqual([]);
-    // A text's size is a free number too: no preset pressed, its field empty
-    expect(pressed(inPanel('Text', 'Text size'))).toEqual([]);
-    expect(
-      screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Text size, in units' }).value,
-    ).toBe('');
-    expect(pressed(within(textColour()).getByRole('group', { name: 'Colours' }))).toEqual([]);
-    expect(screen.getAllByRole('button', { name: 'Text colour (mixed)' })).toHaveLength(1);
-  });
-
-  it('calls back each press with its property and value', () => {
-    const calls = shown();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Diamond' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Fill green' }));
-    fireEvent.click(within(panel('Border')).getByRole('button', { name: 'None' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Thick' }));
-    fireEvent.click(within(panel('Text')).getByRole('button', { name: 'XL' }));
-    fireEvent.click(within(panel('Border style')).getByRole('button', { name: 'Dashed' }));
-    fireEvent.click(within(textColour()).getByRole('button', { name: 'Colour Red' }));
-
-    expect(calls.onEdit.mock.calls).toEqual([
-      ['form', 2],
-      ['fill', 3],
-      ['borderWidth', 0],
-      ['borderWidth', 3],
-      ['textPx', 24],
-      ['dashed', true],
-      ['color', 6],
+    expect(sections()).toEqual([
+      'Align and distribute',
+      'Layout',
+      'Fill',
+      'Stroke',
+      'Text',
+      'Arrange',
     ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Align left edges' }));
+    expect(calls.onAlign).toHaveBeenCalledWith('left');
+    // W reads Mixed; a value typed sets them all
+    const width = screen.getByRole('textbox', { name: 'Width (mixed)' });
+    expect(width.getAttribute('placeholder')).toBe('Mixed');
+    type(width, '120');
+    expect(calls.onEdit).toHaveBeenCalledWith('width', 120);
+    expect(section('Fill').textContent).toContain('Mixed');
   });
 
-  it('shows the controls to come disabled, calling nothing', () => {
-    const calls = shown();
-    const button = within(panel('Border style')).getByRole('button', { name: 'Dotted' });
+  it('shows a locked selection its Unlock and Arrange alone', () => {
+    const calls = shown({ ...BOX, locked: true });
 
-    expect(button.getAttribute('aria-disabled')).toBe('true');
-    expect(button.title).toBe(SOON);
-    fireEvent.click(button);
+    expect(sections()).toEqual(['Locked', 'Arrange']);
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock' }));
+    expect(calls.onLock).toHaveBeenCalled();
+  });
+});
+
+describe('Inspector, the Layout section (criterion 2)', () => {
+  it('reads W, H, X and Y, and sets each on Enter or on leaving the field', () => {
+    const calls = shown();
+
+    expect(screen.getByRole('textbox', { name: 'Width' })).toHaveProperty('value', '176');
+    expect(screen.getByRole('textbox', { name: 'X' })).toHaveProperty('value', '1 240');
+    type(screen.getByRole('textbox', { name: 'Width' }), '200');
+    expect(calls.onEdit).toHaveBeenCalledWith('width', 200);
+
+    const y = screen.getByRole('textbox', { name: 'Y' });
+    fireEvent.change(y, { target: { value: '1 000' } });
+    fireEvent.blur(y);
+    expect(calls.onEdit).toHaveBeenCalledWith('y', 1000);
+
+    // ↑ steps by one, Shift by ten
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Height' }), {
+      key: 'ArrowUp',
+      shiftKey: true,
+    });
+    expect(calls.onEdit).toHaveBeenCalledWith('height', 82);
+  });
+
+  it('gives the value back on Escape, setting nothing', () => {
+    const calls = shown();
+    const width = screen.getByRole('textbox', { name: 'Width' });
+
+    fireEvent.change(width, { target: { value: '999' } });
+    fireEvent.keyDown(width, { key: 'Escape' });
+    fireEvent.blur(width);
+    expect(width).toHaveProperty('value', '176');
     expect(calls.onEdit).not.toHaveBeenCalled();
   });
 
-  it("moves to a new page and deletes from Arrange, Duplicate being the fixed bar's", () => {
+  it('keeps the ratio while the lock is pressed, a box having it off', () => {
     const calls = shown();
-    const arrange = screen.getByRole('group', { name: 'Arrange' });
+    const lock = screen.getByRole('button', { name: 'Lock proportions' });
 
-    expect(within(arrange).queryByRole('button', { name: 'Duplicate (Ctrl+D)' })).toBeNull();
-    fireEvent.click(within(arrange).getByRole('button', { name: 'Move to new page (Ctrl+Alt+F)' }));
-    fireEvent.click(within(arrange).getByRole('button', { name: 'Delete (Del)' }));
-
-    expect(calls.onMoveToPage).toHaveBeenCalledOnce();
-    expect(calls.onDelete).toHaveBeenCalledOnce();
+    expect(lock.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(lock);
+    type(screen.getByRole('textbox', { name: 'Height' }), '144');
+    expect(calls.onEdit).toHaveBeenCalledWith('heightRatio', 144);
   });
 
-  it('is one Tab stop per group, the arrows moving within it, Escape giving it back', () => {
-    const calls = shown();
-    const fills = within(screen.getByRole('group', { name: 'Fill colors' })).getAllByRole('button');
-    const fill = (i: number): HTMLElement => fills[i] ?? document.body;
+  it('sets the angle in degrees and turns a quarter', () => {
+    const calls = shown({ ...BOX, angle: 0.25 });
 
-    // The pressed swatch is the stop
-    expect(fills.map((button) => button.tabIndex)).toEqual([-1, -1, 0, -1, -1]);
-
-    fills[2]?.focus();
-    fireEvent.keyDown(fill(2), { key: 'ArrowRight' });
-    expect(document.activeElement).toBe(fills[3]);
-    fireEvent.keyDown(fill(3), { key: 'End' });
-    expect(document.activeElement).toBe(fills[4]);
-    fireEvent.keyDown(fill(4), { key: 'ArrowRight' });
-    expect(document.activeElement).toBe(fills[0]);
-
-    // Escape on the line gives the keyboard to the board
-    fireEvent.keyDown(fill(0), { key: 'Escape' });
-    expect(calls.onDone).toHaveBeenCalledOnce();
+    expect(screen.getByRole('textbox', { name: 'Angle' })).toHaveProperty('value', '90°');
+    type(screen.getByRole('textbox', { name: 'Angle' }), '-90');
+    expect(calls.onEdit).toHaveBeenCalledWith('angle', 0.75);
+    fireEvent.click(screen.getByRole('button', { name: 'Turn a quarter right' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('turnBy', 0.25);
   });
 
-  it('closes a drop-down on Escape, its button taking the keyboard, before giving it back', () => {
+  it("offers a rectangle's corners as four icons and a field, its slant and points as fields", () => {
     const calls = shown();
-    const all = panel('All fills');
+    const corners = screen.getByRole('group', { name: 'Corners' });
 
-    fireEvent.keyDown(within(all).getAllByRole('button')[0] ?? document.body, {
-      key: 'Escape',
-    });
-    expect(screen.queryByRole('group', { name: 'All fills' })).toBeNull();
-    expect(calls.onDone).not.toHaveBeenCalled();
-    const button = screen.getByRole('button', { name: 'All fills' });
-    expect(document.activeElement).toBe(button);
-    fireEvent.keyDown(button, { key: 'Escape' });
-    expect(calls.onDone).toHaveBeenCalledOnce();
-  });
-
-  it('shows an arrow selected alone: its ends and route, colour and width, label size', () => {
-    const calls = shown({
-      kind: 'arrows',
-      count: 1,
-      lines: false,
-      width: ARROW_THICK,
-      dashed: 'mixed',
-      start: 0,
-      end: 1,
-      route: 0,
-      shaped: false,
-      textSize: 1,
-      color: 6,
-    });
-
-    // No route shaped by hand: nothing to give back to the router
-    expect(screen.queryByRole('button', { name: 'Auto route' })).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Fill' })).toBeNull();
-    expect(pressed(inPanel('Stroke', 'Stroke width'))).toEqual(['Thick']);
-    expect(pressed(screen.getByRole('group', { name: 'Route' }))).toEqual(['Elbow']);
-    expect(pressed(inPanel('Text', 'Text size'))).toEqual(['M']);
-    expect(within(panel('Ends')).getByRole('button', { name: 'End head: Arrow' })).toBeTruthy();
-    // Red, beyond the five: shown on the drop-down
     expect(
-      within(panel('Colour')).getByRole('button', { name: 'All colours' }).className,
-    ).toContain('inspector-drop-chosen');
-    expect(pressed(panel('Stroke style (mixed)'))).toEqual([]);
-    // An arrow has no shape to change
-    expect(screen.queryByRole('group', { name: 'Shape' })).toBeNull();
+      within(corners)
+        .getAllByRole('button')
+        .map((button) => button.title),
+    ).toEqual(['Square', 'Default', 'Large', 'Pill']);
+    expect(
+      within(corners).getByRole('button', { name: 'Default' }).getAttribute('aria-pressed'),
+    ).toBe('true');
+    fireEvent.click(within(corners).getByRole('button', { name: 'Pill' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('lookCorners', 64);
+    type(screen.getByRole('textbox', { name: 'Corners' }), '12');
+    expect(calls.onEdit).toHaveBeenCalledWith('lookCorners', 12);
 
-    // The start's picker opened, a crow's foot chosen; the heads swapped; the route set
-    fireEvent.click(within(panel('Ends')).getByRole('button', { name: 'Start head: None' }));
+    // Slant's presets behind its chevron
+    fireEvent.click(screen.getByRole('button', { name: 'Slant presets' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Slant 15 %' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('lookSlant', 15);
+    screen.getByRole('textbox', { name: 'Points' });
+  });
+
+  it('offers no corners to an ellipse nor a curved figure', () => {
+    shown({ ...BOX, shape: SHAPE_ELLIPSE, rectangles: false, form: 1 });
+    expect(screen.queryByRole('group', { name: 'Corners' })).toBeNull();
+
+    cleanup();
+    shown({ ...BOX, form: SHAPE_FORMS.findIndex((form) => form.name === 'Cloud') });
+    expect(screen.queryByRole('group', { name: 'Corners' })).toBeNull();
+  });
+});
+
+describe('Inspector, icons for choices (criterion 3) and the other controls', () => {
+  it('draws every choice as an icon, its name in its tooltip and aria-label', () => {
+    shown();
+
+    for (const group of ['Corners', 'Stroke style', 'Text alignment', 'Lines']) {
+      for (const button of within(screen.getByRole('group', { name: group })).getAllByRole(
+        'button',
+      )) {
+        expect(button.textContent === '' || button.querySelector('svg') !== null).toBe(true);
+        expect(button.getAttribute('aria-label')).toBeTruthy();
+        expect(button.title).toBeTruthy();
+      }
+    }
+  });
+
+  it('picks the shape among the fifteen in its menu', () => {
+    const calls = shown();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Shape: Rectangle' }));
+    const menu = screen.getByRole('menu', { name: 'Shape' });
+    expect(within(menu).getAllByRole('menuitemradio')).toHaveLength(15);
+    fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'Terminal' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('form', 3);
+    expect(screen.queryByRole('menu', { name: 'Shape' })).toBeNull();
+  });
+
+  it("opens today's picker from a colour's swatch; types its opacity; − takes the fill away", () => {
+    const calls = shown();
+    const fill = section('Fill');
+
+    expect(fill.textContent).toContain('DCE8FF');
+    fireEvent.click(within(fill).getByRole('button', { name: /^Fill: DCE8FF/ }));
     fireEvent.click(
-      within(screen.getByRole('group', { name: 'Start heads' })).getByRole('button', {
-        name: 'Zero or many',
+      within(screen.getByRole('group', { name: 'Fill colors' })).getByRole('button', {
+        name: 'Fill purple',
       }),
     );
-    expect(calls.onEdit).toHaveBeenCalledWith('startHead', 13);
-    expect(screen.queryByRole('group', { name: 'Start heads' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Swap heads' }));
-    expect(calls.onEdit).toHaveBeenCalledWith('swapHeads', true);
-    fireEvent.click(screen.getByRole('button', { name: 'Curved' }));
-    expect(calls.onEdit).toHaveBeenCalledWith('route', 2);
-    fireEvent.click(screen.getByRole('button', { name: 'Delete (Del)' }));
-    expect(calls.onDelete).toHaveBeenCalled();
+    expect(calls.onEdit).toHaveBeenCalledWith('fill', 7);
+    type(within(fill).getByRole('textbox', { name: 'Fill opacity' }), '50');
+    expect(calls.onEdit).toHaveBeenCalledWith('lookOpacity', 50);
+    fireEvent.click(within(fill).getByRole('button', { name: 'Remove the fill' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('lookOpacity', 0);
   });
 
-  it('offers the router route back for an arrow shaped by hand', () => {
-    const calls = shown({
-      kind: 'arrows',
-      count: 1,
-      lines: false,
-      width: ARROW_THICK,
-      dashed: false,
-      start: 0,
-      end: 1,
-      route: 0,
-      shaped: true,
-      textSize: 1,
-      color: 0,
-    });
+  it('offers + alone for a box without a stroke', () => {
+    const calls = shown({ ...BOX, borderWidth: 0, bordered: false });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Auto route' }));
-    expect(calls.onEdit).toHaveBeenCalledWith('autoRoute', true);
+    expect(screen.queryByRole('textbox', { name: 'Stroke width' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Add a stroke' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('borderWidth', 1.5);
   });
 
-  it('draws no Text place for a stroke, and the Pencil has no Arrange', () => {
-    const { container } = render(
-      <Inspector
-        state={{ ...ONE, strokes: true, shape: 7 }}
-        onEdit={vi.fn()}
-        onMoveToPage={vi.fn()}
-        onDelete={vi.fn()}
-        onOrder={vi.fn()}
-        orderable={vi.fn(() => ({ front: true, forward: true, backward: true, back: true }))}
-        onDone={vi.fn()}
-      />,
+  it("sets the text's style from its menu, its size, alignment, lines and colour", () => {
+    const calls = shown();
+    const text = section('Text');
+
+    fireEvent.click(within(text).getByRole('button', { name: 'Text style: Body' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Heading H1' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('textSize', 6);
+    fireEvent.click(within(text).getByRole('button', { name: 'Text size presets' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Text size XL' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('textPx', 24);
+    fireEvent.click(within(text).getByRole('button', { name: 'Align center' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('align', 0);
+    const lines = within(text).getByRole('group', { name: 'Lines' });
+    expect(within(lines).getByRole('button', { name: 'Bold' }).getAttribute('aria-pressed')).toBe(
+      'true',
     );
-    expect(container.querySelector('.inspector-place-text')).toBeNull();
-    expect(screen.getByRole('group', { name: 'Arrange' })).toBeTruthy();
-    cleanup();
-
-    shown({ kind: 'pencil', color: 0, width: 1, strokeKind: 0 });
-    expect(pressed(screen.getByRole('group', { name: 'Stroke kind' }))).toEqual(['Pen']);
-    expect(screen.queryByRole('group', { name: 'Arrange' })).toBeNull();
-  });
-});
-
-describe('Inspector of icons (docs/specs/icon-library.md)', () => {
-  const ICON: InspectorState = {
-    ...ONE,
-    name: 'database',
-    fill: 0,
-    border: BORDER_NONE,
-    borderWidth: 0,
-    bordered: false,
-    shape: 8,
-    color: 2,
-    icons: true,
-    portal: 0,
-    layout: 0,
-    radius: 8,
-    slant: 0,
-    points: 0,
-    rectangles: true,
-    form: 0,
-    boxes: true,
-    opacity: 100,
-  };
-
-  it('shows its colour and Replace icon…, nothing of a box', () => {
-    const onReplaceIcon = vi.fn();
-    const onEdit = vi.fn();
-    render(
-      <Inspector
-        state={ICON}
-        onEdit={onEdit}
-        onMoveToPage={vi.fn()}
-        onDelete={vi.fn()}
-        onOrder={vi.fn()}
-        orderable={vi.fn(() => ({ front: true, forward: true, backward: true, back: true }))}
-        onReplaceIcon={onReplaceIcon}
-        onDone={vi.fn()}
-      />,
+    fireEvent.click(within(lines).getByRole('button', { name: 'Italic' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('lineItalic', true);
+    fireEvent.click(within(text).getByRole('button', { name: /^Text colour: 1D2128/ }));
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Colours' })).getByRole('button', {
+        name: 'Colour Red',
+      }),
     );
-
-    expect(pressed(panel('Colour'))).toEqual(['Colour Blue']);
-    expect(screen.queryByRole('group', { name: 'Fill' })).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Border' })).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Text' })).toBeNull();
-
-    fireEvent.click(within(panel('Colour')).getByRole('button', { name: 'Colour Green' }));
-    expect(onEdit).toHaveBeenCalledWith('color', 3);
-    fireEvent.click(screen.getByRole('button', { name: 'Replace icon…' }));
-    expect(onReplaceIcon).toHaveBeenCalledOnce();
+    expect(calls.onEdit).toHaveBeenCalledWith('color', 6);
   });
 
-  it('offers no Replace icon… for several', () => {
-    shown({ ...ICON, count: 3, name: undefined });
-    expect(screen.queryByRole('button', { name: 'Replace icon…' })).toBeNull();
-  });
-});
+  it('opens the Order menu, its entries greyed when they would change nothing', () => {
+    const calls = shown();
 
-describe('Inspector of diagrams (docs/specs/portal-zoom.md, items 7 to 9)', () => {
-  const withPortal = (state: InspectorState) => {
-    const onPortal = vi.fn();
-    render(
-      <Inspector
-        state={state}
-        onEdit={vi.fn()}
-        onMoveToPage={vi.fn()}
-        onDelete={vi.fn()}
-        onOrder={vi.fn()}
-        orderable={vi.fn(() => ({ front: true, forward: true, backward: true, back: true }))}
-        onPortal={onPortal}
-        onDone={vi.fn()}
-      />,
-    );
-    return onPortal;
-  };
-
-  it('offers Move to new page in Arrange, and no Open page, for bricks that are not a card', () => {
-    withPortal(ONE);
-
-    expect(screen.getByRole('button', { name: /Move to new page/ })).toBeDefined();
-    expect(screen.queryByRole('button', { name: /Open page/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Order' }));
+    const menu = screen.getByRole('menu', { name: 'Order' });
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.getAttribute('aria-disabled')),
+    ).toEqual([null, null, 'true', 'true']);
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /Bring to front/ }));
+    expect(calls.onOrder).toHaveBeenCalledWith('front');
   });
 
-  it('offers Open page for a card alone, and no Unpack', () => {
-    const onPortal = withPortal({ ...ONE, shape: 5, frames: true, portal: 7 });
+  it('moves among a group of icons with the arrows, one Tab stop, Escape giving it back', () => {
+    const calls = shown();
+    const group = within(screen.getByRole('group', { name: 'Text alignment' }));
+    const align = group.getAllByRole('button');
+    const centre = group.getByRole('button', { name: /^Align center/u });
+    const right = group.getByRole('button', { name: /^Align right/u });
 
-    expect(screen.queryByRole('button', { name: /Unpack/ })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Open page/ }));
-    expect(onPortal.mock.calls).toEqual([['open']]);
+    // The pressed one (Align left) is the group's Tab stop
+    expect(align.map((button) => button.tabIndex)).toEqual([-1, 0, -1]);
+    centre.focus();
+    fireEvent.keyDown(centre, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(right);
+    fireEvent.keyDown(right, { key: 'Escape' });
+    expect(calls.onDone).toHaveBeenCalled();
   });
 });

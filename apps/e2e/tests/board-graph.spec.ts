@@ -169,10 +169,7 @@ test('arranges linked boxes as a tree, adds a child with Ctrl+Down, and leaves t
       },
       `#${String(frame?.id ?? 0)}`,
     );
-    // The mode's drop-down, its pictures named (selection-tab.md, revision 3, item 6)
-    await inspector(page)
-      .getByRole('button', { name: /^Layout: / })
-      .click();
+    // The mode's icons, named (inspector-figma.md)
     await inspector(page)
       .getByRole('group', { name: 'Layout mode' })
       .getByRole('button', { name: 'Free', exact: true })

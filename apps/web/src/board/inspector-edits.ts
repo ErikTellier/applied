@@ -18,6 +18,10 @@ import {
   borderHalves,
   borderOfWidth,
   textOfSize,
+  MAX_BRICK_SIDE,
+  MIN_BRICK_SIDE,
+  MIN_ICON_SIDE,
+  MIN_TEXT_SIDE,
   textSizeCode,
   textUnits,
   ORDER_TOP,
@@ -33,6 +37,7 @@ import {
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import {
+  minSideOf,
   CORNERS_PILL,
   DEFAULT_LOOK,
   freeLookOf,
@@ -61,7 +66,7 @@ import type { ArrowEdit, BrickEdit } from './board-editor.js';
 import { normalAngle, turnedAbout, turnedBox } from './rotation.js';
 import { target } from './selection.js';
 import { pointsOf } from './stroke-shape.js';
-import { fitBox, fitFreeText, type Measure } from './text-layout.js';
+import { fitBox, fitFreeText, textHeight, type Measure } from './text-layout.js';
 import {
   CLICK_HEIGHT,
   CLICK_WIDTH,
@@ -133,6 +138,7 @@ export type InspectorProperty =
   | 'arrowTextSize'
   | 'follows'
   | 'form'
+  | BoxProperty
   | LineProperty;
 
 /** A line style the Lines row toggles (docs/specs/rich-text.md, item 5): 'line' and the style. */
@@ -448,6 +454,170 @@ export function lookEdits(
     }
 
     changes.push({ op: 'update', id: target(key), fields: { look: packed } });
+  }
+
+  return changes;
+}
+
+/** The Layout section's settings (docs/specs/inspector-figma.md, item 2): the top-left corner
+ * and the size in units; 'widthRatio' and 'heightRatio' set a side keeping the ratio (the lock
+ * pressed); 'autoWidth' gives a free text's width back to its text. */
+export type BoxProperty =
+  'x' | 'y' | 'width' | 'height' | 'widthRatio' | 'heightRatio' | 'autoWidth';
+
+const BOX_PROPERTIES: ReadonlySet<string> = new Set([
+  'x',
+  'y',
+  'width',
+  'height',
+  'widthRatio',
+  'heightRatio',
+  'autoWidth',
+]);
+
+/**
+ * isBoxProperty
+ *
+ * Args:    property: one the inspector sets
+ * Returns: whether it is one of the Layout section's
+ */
+export function isBoxProperty(property: InspectorProperty): property is BoxProperty {
+  return BOX_PROPERTIES.has(property);
+}
+
+/**
+ * leastSideOf
+ *
+ * Args:    shape: a brick's
+ * Returns: the smallest side a resize gives it, as a handle's does: a free text's and an icon's
+ *          are smaller, a rectangle and an ellipse may be a dot
+ */
+export function leastSideOf(shape: number): number {
+  return shape === SHAPE_TEXT
+    ? MIN_TEXT_SIDE
+    : shape === SHAPE_ICON
+      ? MIN_ICON_SIDE
+      : (minSideOf(shape) ?? MIN_BRICK_SIDE);
+}
+
+/**
+ * boxShifts
+ *
+ * Args:    bricks: the bricks selected; property: 'x' or 'y'; value: the place typed, in units
+ * Returns: each brick's own move to that place (each moves, not the group, as Figma's do), for
+ *          the selection to apply as a drag does (its frames' contents and arrows following);
+ *          none for a stroke, a locked brick or one already there
+ */
+export function boxShifts(
+  bricks: readonly Picked[],
+  property: 'x' | 'y',
+  value: number,
+): { keys: string[]; dx: number; dy: number }[] {
+  const place = Math.round(value);
+
+  return bricks
+    .filter(({ fields }) => fields.shape !== SHAPE_STROKE && !fields.locked)
+    .map(({ key, fields }) => ({
+      keys: [key],
+      dx: property === 'x' ? place - fields.x : 0,
+      dy: property === 'y' ? place - fields.y : 0,
+    }))
+    .filter((shift) => shift.dx !== 0 || shift.dy !== 0);
+}
+
+/**
+ * layoutBoxEdits
+ *
+ * Args:
+ *   - bricks:   the bricks selected
+ *   - property: a Layout setting
+ *   - value:    the value typed, in units
+ *   - measure:  the font's widths, once loaded (a free text's height follows its width then)
+ *
+ * Returns: one `update` per brick it changes: 'x' and 'y' place each brick's top-left corner;
+ *          'width' and 'height' its size, within the brick's least side and MAX_BRICK_SIDE, sized
+ *          by hand from then on as a resize by a handle makes it, the other side kept in ratio for
+ *          'widthRatio', 'heightRatio' and an icon (always square); a free text's height follows
+ *          its width (it cannot be set), and 'autoWidth' fits its width to its text again. None
+ *          for a stroke (no Layout section) nor a locked brick.
+ */
+export function layoutBoxEdits(
+  bricks: readonly Picked[],
+  property: BoxProperty,
+  value: number,
+  measure: Measure | undefined,
+): BrickEdit[] {
+  const changes: BrickEdit[] = [];
+
+  for (const { key, fields } of bricks) {
+    if (fields.shape === SHAPE_STROKE || fields.locked) {
+      continue;
+    }
+
+    const free = fields.shape === SHAPE_TEXT;
+    const rich = fields.rich === true;
+
+    if (property === 'x' || property === 'y') {
+      const place = Math.round(value);
+
+      if (fields[property] !== place) {
+        changes.push({ op: 'update', id: target(key), fields: { [property]: place } });
+      }
+
+      continue;
+    }
+
+    if (property === 'autoWidth') {
+      if (free && fields.handSized && measure) {
+        const box = fitFreeText(fields.text, codeOf(fields), fields.width, false, measure, rich);
+        changes.push({
+          op: 'update',
+          id: target(key),
+          fields: { width: box.width, height: box.height, handSized: false },
+        });
+      }
+
+      continue;
+    }
+
+    const wide = property === 'width' || property === 'widthRatio';
+
+    // A free text's height is its text's
+    if (free && !wide) {
+      continue;
+    }
+
+    const least = leastSideOf(fields.shape);
+    const held = (side: number): number =>
+      Math.min(MAX_BRICK_SIDE, Math.max(least, Math.round(side)));
+    const side = held(value);
+    const ratio =
+      fields.shape === SHAPE_ICON ||
+      (!free && (property === 'widthRatio' || property === 'heightRatio'));
+    let width = wide ? side : fields.width;
+    let height = wide ? fields.height : side;
+
+    if (ratio) {
+      if (wide) {
+        height = held((side * fields.height) / Math.max(fields.width, 1));
+      } else {
+        width = held((side * fields.width) / Math.max(fields.height, 1));
+      }
+    }
+
+    if (free && measure) {
+      height = textHeight(fields.text, codeOf(fields), width, measure, SHAPE_TEXT, rich);
+    }
+
+    if (width === fields.width && height === fields.height) {
+      continue;
+    }
+
+    changes.push({
+      op: 'update',
+      id: target(key),
+      fields: { width, height, handSized: true },
+    });
   }
 
   return changes;

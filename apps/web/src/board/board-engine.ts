@@ -89,12 +89,15 @@ import {
   arrowInspectorEdits,
   duplicateArrows,
   duplicatePairs,
+  boxShifts,
   inspectorEdits,
+  isBoxProperty,
   isLayoutProperty,
   formEdits,
   isLookProperty,
   lineEdits,
   lineStyleOf,
+  layoutBoxEdits,
   layoutEdits,
   lookEdits,
   type InspectorProperty,
@@ -123,8 +126,10 @@ import {
   arrowInspectorStateOf,
   groupSummary,
   inspectorStateOf,
+  type Common,
   type GroupingState,
   type PortalAction,
+  type ShownInspector,
 } from './inspector-state.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
 import {
@@ -560,11 +565,28 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     inspector.set(
       shown && {
         ...shown,
+        ...pagePlace(shown),
         ...(covered && 'lineStyles' in shown && shown.lineStyles ? { lineStyles: covered } : {}),
         ...grouping(bricks),
         ...(selection.locked ? { locked: true } : {}),
       },
     );
+  };
+
+  // The page's origin: X and Y in the inspector are the page's, as the agents read them
+  // (docs/specs/inspector-figma.md, open question 1), its region far out on the board's plane
+  const pageOrigin = (): { x: number; y: number } =>
+    page.region > 0 ? insideOrigin(page.region) : { x: 0, y: 0 };
+  const pagePlace = (shown: ShownInspector): { x?: Common<number>; y?: Common<number> } => {
+    if (!('x' in shown)) {
+      return {};
+    }
+
+    const origin = pageOrigin();
+    return {
+      x: shown.x === 'mixed' ? 'mixed' : shown.x - origin.x,
+      y: shown.y === 'mixed' ? 'mixed' : shown.y - origin.y,
+    };
   };
 
   // What the inspector shows of groups: Ungroup and the count of what it holds for a group,
@@ -1599,6 +1621,27 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     if (property === 'route') {
       arrowCreation.route = Number(value);
       toolSettings.set('arrow', 'route', Number(value));
+    }
+
+    // The Layout section (docs/specs/inspector-figma.md, item 2): X and Y move each brick as a
+    // drag does, its frame's contents and arrows following; W and H size it as a handle does.
+    // One step of the history, the layouts refusing with a message past their bound
+    if (isBoxProperty(property)) {
+      const changes =
+        property === 'x' || property === 'y'
+          ? selection.shiftChanges(
+              boxShifts(picked(), property, Number(value) + pageOrigin()[property]),
+            )
+          : layoutBoxEdits(picked(), property, Number(value), renderer.measure);
+
+      if (changes.length > 0) {
+        refusing(() => {
+          history.apply(changes);
+        });
+      }
+
+      refreshInspector();
+      return;
     }
 
     // A frame's layout settings (docs/specs/container-layout.md, item 9), refused with a message

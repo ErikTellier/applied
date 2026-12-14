@@ -678,6 +678,12 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
         form: 0,
         boxes: true,
         opacity: 100,
+        x: 0,
+        y: 0,
+        width: 120,
+        height: 60,
+        ratio: false,
+        autoWidth: false,
       });
       engine.shell.set({ hasSelection: true });
     });
@@ -689,7 +695,12 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     });
     const panel = await aside();
     fireEvent.click(
-      within(panel.getByRole('group', { name: 'Fill' })).getByRole('button', {
+      within(panel.getByRole('region', { name: 'Fill' })).getByRole('button', {
+        name: /^Fill: .*choose a colour$/,
+      }),
+    );
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Fill colors' })).getByRole('button', {
         name: 'Fill yellow',
       }),
     );

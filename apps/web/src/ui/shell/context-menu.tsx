@@ -11,7 +11,7 @@ import type { BoardEngine } from '../../board/board-engine.js';
 import type { ShownInspector } from '../../board/inspector-state.js';
 import type { ContextMenuAt } from '../../board/shell-store.js';
 import type { StackCommand } from '../../board/stacking.js';
-import { ORDER_ENTRIES } from '../inspector.js';
+import { ORDER_ENTRIES } from '../inspector/index.js';
 import { ListMenu, type MenuEntry } from '../list-menu.js';
 import {
   CopyMenuIcon,

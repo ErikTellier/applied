@@ -1,6 +1,7 @@
 // What the inspector shows (docs/specs/inspector.md, Key functionality 1 to 5): from the bricks
 // selected, their count and name, and for each property the value they all have, or `mixed`. A
-// pure function, compared by value: a move or a resize of the bricks changes nothing of it. The
+// pure function, compared by value: a move or a resize of the bricks changes its Layout values
+// alone (docs/specs/inspector-figma.md, item 2: W, H, X and Y). The
 // strokes selected show their width and kind (docs/specs/pencil.md), and the Pencil's own card its
 // settings while the tool is on.
 import { HEAD_NONE, ROUTE_CURVED, ROUTE_ELBOW } from '@applied/contracts/arrow';
@@ -111,6 +112,18 @@ export interface InspectorState {
   boxes: boolean;
   /** The fills' common opacity, in percents; undefined when some brick takes none. */
   opacity: Common<number> | undefined;
+  /** The Layout section (docs/specs/inspector-figma.md, item 2): the bricks' top-left corner
+   * before their turn and their size, in units, each common or 'mixed'; a stroke's left out (it
+   * has no Layout section), 0 when every brick is one. */
+  x: Common<number>;
+  y: Common<number>;
+  width: Common<number>;
+  height: Common<number>;
+  /** Whether W and H keep their ratio by default: a picture's and an icon's do. */
+  ratio: boolean;
+  /** Whether the free texts' width follows their text (Auto) rather than being set by hand;
+   * false for anything but free texts. */
+  autoWidth: Common<boolean>;
   /** The Lines row's state (docs/specs/rich-text.md, item 5): each style pressed when every line
    * has it; undefined when some brick has no text to style. While a text is written, its lines
    * under the caret. */
@@ -173,9 +186,35 @@ export function inspectorStateOf(
       : 0,
     portal: bricks.length === 1 && bricks[0]?.shape === SHAPE_CARD ? (bricks[0].inside ?? 0) : 0,
     ...looksOf(bricks),
+    ...boxesOf(bricks),
     lineStyles: bricks.some((brick) => TEXTLESS.has(brick.shape))
       ? undefined
       : stylesOf(bricks.flatMap((brick) => linesOf(brick))),
+  };
+}
+
+// The Layout section's values: the bricks' boxes, the strokes' left out
+function boxesOf(bricks: readonly BrickFields[]): {
+  x: Common<number>;
+  y: Common<number>;
+  width: Common<number>;
+  height: Common<number>;
+  ratio: boolean;
+  autoWidth: Common<boolean>;
+} {
+  const boxed = bricks.filter((brick) => brick.shape !== SHAPE_STROKE);
+  const of = (read: (brick: BrickFields) => number): Common<number> =>
+    boxed.length === 0 ? 0 : common(boxed.map(read));
+
+  return {
+    x: of((brick) => brick.x),
+    y: of((brick) => brick.y),
+    width: of((brick) => brick.width),
+    height: of((brick) => brick.height),
+    ratio: bricks.every((brick) => brick.shape === SHAPE_IMAGE || brick.shape === SHAPE_ICON),
+    autoWidth: bricks.every((brick) => brick.shape === SHAPE_TEXT)
+      ? common(bricks.map((brick) => !brick.handSized))
+      : false,
   };
 }
 

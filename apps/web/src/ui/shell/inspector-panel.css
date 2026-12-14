@@ -1,18 +1,17 @@
-/* The shell's inspector panel (docs/specs/whiteboard-shell.md, item 5; the design canvas's
-   "2 · Whiteboard"): 280 px on the window's right, white, its settings one a row, a caption of
-   92 px and the controls beside it, or a block, its caption above. Loaded with the panel, so the
-   first script's styles do not grow. The controls themselves keep the inspector's styles
-   (styles.css: .inspector-segments, .inspector-swatches, ...). */
+/* The shell's inspector panel (docs/specs/whiteboard-shell.md, item 5) and the inspector drawn in
+   it, Figma-like (docs/specs/inspector-figma.md; the canvas's ten panels): 280 px on the window's
+   right, white, its sections one under the other, a line between them; in a section its title on
+   the left and its actions on the right, then rows of 28 px: fields on #F4F5F7 with 6 px corners,
+   an icon or a letter in front, icon buttons of 28 px, segmented rows of icons. Loaded with the
+   panel, so the first script's styles do not grow. */
 
 .shell-inspector {
   box-sizing: border-box;
   display: flex;
   flex: 0 0 280px;
   flex-direction: column;
-  gap: 12px;
   width: 280px;
   min-height: 0;
-  padding: 16px;
   overflow-y: auto;
   /* No scroll bar: the panel scrolls by the wheel, the touchpad and the keyboard, as the page
      tree does (docs/specs/inspector-per-element.md, item 5) */
@@ -20,31 +19,46 @@
   border-left: 1px solid #eceef1;
   background: var(--color-surface);
   color: var(--color-text);
-  font-size: 12.5px;
+  font-size: 11px;
 }
 
-.shell-inspector button {
+.shell-inspector button,
+.insp-popover button,
+.insp-menu button {
   font-family: inherit;
   color: var(--color-text);
   cursor: pointer;
 }
 
-.shell-inspector :focus-visible {
+.shell-inspector :focus-visible,
+.insp-popover :focus-visible,
+.insp-menu :focus-visible {
   outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
+  outline-offset: 1px;
 }
 
-.shell-inspector [aria-disabled='true'] {
-  opacity: 0.35;
+.shell-inspector [aria-disabled='true'],
+.insp-menu [aria-disabled='true'] {
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
-/* The heading: an icon, the name, and the kind in grey on the right */
+/* The head: an icon, the name, and the kind in grey on the right */
 .shell-insp-head {
   display: flex;
+  flex: none;
   gap: 8px;
   align-items: center;
-  color: var(--color-muted);
+  min-height: 28px;
+  padding: 10px 12px 10px 16px;
+  border-bottom: 1px solid #eef0f2;
+  color: #4b5563;
+}
+
+.shell-insp-head > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
 }
 
 .shell-insp-name {
@@ -53,164 +67,514 @@
   margin: 0;
   overflow: hidden;
   color: var(--color-text);
-  font-size: 15px;
+  font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
 .shell-insp-kind {
-  color: #8a909b;
+  flex: none;
+  color: #6b7280;
   font-size: 11px;
 }
 
-/* The selection's settings, one under the other */
 .shell-insp-body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
 }
 
-.shell-insp-place {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.shell-insp-place + .shell-insp-place,
-.shell-insp-body > .shell-insp-row,
-.shell-insp-arrange {
-  padding-top: 12px;
-  border-top: 1px solid #eceef1;
-}
-
-/* A row: its caption, then its controls */
-.shell-insp-row {
-  display: grid;
-  grid-template-columns: 92px minmax(0, 1fr);
-  align-items: center;
-  min-height: 30px;
-}
-
-/* A block: its caption above its controls */
-.shell-insp-block {
+/* A section: its title and actions, then its rows */
+.insp-section {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid #eef0f2;
 }
 
-.shell-insp-label {
+.insp-section:last-child {
+  border-bottom: 0;
+}
+
+.insp-section-title {
   display: flex;
-  flex-direction: column;
-  color: #6b7280;
-  font-size: 11px;
+  align-items: center;
+  justify-content: space-between;
+  height: 20px;
   font-weight: 600;
 }
 
-.shell-insp-row > .shell-insp-label {
-  color: var(--color-muted);
-  font-size: 12.5px;
-  font-weight: 400;
-}
-
-/* The bricks selected differ in this setting */
-.shell-insp-mixed {
-  color: #8a909b;
-  font-size: 11px;
-  font-style: italic;
-  font-weight: 400;
-}
-
-.shell-insp-value {
+.insp-section-actions {
   display: flex;
-  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.insp-section-actions .insp-icon-button {
+  height: 20px;
+}
+
+.insp-row {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.insp-grow {
+  flex: 1;
+}
+
+.insp-spacer {
+  flex: none;
+  width: 28px;
+}
+
+.insp-muted {
+  color: #6b7280;
+}
+
+.insp-file {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A field: on grey, an icon or a letter in front */
+.insp-field {
+  box-sizing: border-box;
+  display: flex;
+  flex: 1;
   gap: 6px;
   align-items: center;
   min-width: 0;
+  height: 28px;
+  padding: 0 4px 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: #f4f5f7;
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
 }
 
-.shell-insp-block > .shell-insp-value {
-  flex-direction: column;
-  align-items: stretch;
+.insp-field:focus-within {
+  box-shadow: inset 0 0 0 1px var(--color-accent);
 }
 
-/* The segments fill their row and never pass it: their buttons share its width, each as wide as
-   its word needs at least, the group wrapping to a second line only when they cannot (the panel's
-   value column is 156 px; docs/specs/inspector-per-element.md, item 5) */
-.shell-insp-value .inspector-segments {
-  flex: 1 1 auto;
-  flex-wrap: wrap;
+.insp-lead {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 10px;
+  color: #6b7280;
+  cursor: ew-resize;
+  user-select: none;
+}
+
+.insp-off .insp-lead,
+.insp-menu-field .insp-lead,
+.insp-button-field .insp-lead {
+  cursor: inherit;
+}
+
+.insp-field input {
+  flex: 1;
+  width: 100%;
   min-width: 0;
-  max-width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
 }
 
-.shell-insp-value .inspector-segments button {
-  flex: 1 0 auto;
-  min-width: 26px;
-  padding: 0 5px;
+.insp-field input::placeholder {
+  color: #6b7280;
+  opacity: 1;
+}
+
+.insp-off input {
+  color: #6b7280;
+}
+
+.insp-chevron-button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+}
+
+.insp-chevron-button:hover {
+  background: #e7e9ed;
+}
+
+.insp-chevron {
+  flex: none;
+  color: #9ca3af;
+}
+
+.insp-menu-field,
+.insp-button-field {
+  cursor: pointer;
+}
+
+.insp-menu-field > span:not(.insp-lead, .insp-grow) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.insp-menu-field:hover,
+.insp-button-field:hover {
+  background: #eceef1;
+}
+
+/* A field of a set width beside one that takes the rest (a stroke's width, a text's size) */
+.insp-fixed {
+  display: flex;
+  flex: 0 0 96px;
+  min-width: 0;
+}
+
+.insp-fixed-small {
+  flex-basis: 88px;
+}
+
+/* A narrow field keeps room for "Mixed" beside its icon and chevron */
+.insp-fixed .insp-field {
+  gap: 4px;
+  padding-left: 6px;
+}
+
+/* A 28 px icon button */
+.insp-icon-button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: #4b5563;
+}
+
+.shell-inspector .insp-icon-button {
+  color: #4b5563;
+}
+
+.insp-icon-button:hover {
+  background: #f3f4f6;
+}
+
+.shell-inspector .insp-icon-button[aria-pressed='true'] {
+  background: #e8f0fe;
+  color: #2563eb;
+}
+
+.shell-inspector .insp-danger:hover {
+  color: var(--color-danger, #b32525);
+}
+
+/* A segmented row of icons */
+.insp-seg {
+  display: flex;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  padding: 2px;
+  border-radius: 6px;
+  background: #f4f5f7;
+}
+
+.insp-seg button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+}
+
+.shell-inspector .insp-seg button {
+  color: #4b5563;
+}
+
+.shell-inspector .insp-seg button[aria-pressed='true'] {
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 10%);
+  color: var(--color-text);
+}
+
+.insp-seg svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* A colour's row: swatch, hex, opacity */
+.insp-colour {
+  padding-right: 8px;
+}
+
+.insp-swatch {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 1px solid rgb(0 0 0 / 15%);
+  border-radius: 3px;
+}
+
+.insp-swatch-mixed {
+  background: linear-gradient(135deg, #dbeafe 50%, #fef3c7 50%);
+}
+
+.insp-hex {
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-/* The colours: 20 px circles in a row */
-.shell-insp-palette .inspector-swatches,
-.shell-insp-palette .inspector-dots {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
+.shell-inspector .insp-opacity {
+  flex: none;
+  width: 40px;
+  color: #6b7280;
+  text-align: right;
 }
 
-.shell-insp-palette .inspector-swatches button,
-.shell-insp-palette .inspector-dots button {
-  width: 20px;
-  height: 20px;
+.insp-row-colour .insp-row {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The theme's colours: squares in a picker, a note's dots in its Fill */
+.insp-swatches,
+.insp-dots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.insp-swatches button,
+.insp-dots button {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid rgb(0 0 0 / 12%);
+  border-radius: 5px;
+}
+
+.insp-dots button {
   border-radius: 50%;
 }
 
-.shell-insp-palette .inspector-swatches button {
-  box-shadow: inset 0 0 0 1px #d5d9df;
-}
-
-.shell-insp-palette .inspector-swatches [aria-pressed='true'],
-.shell-insp-palette .inspector-dots [aria-pressed='true'] {
+.insp-swatches [aria-pressed='true'],
+.insp-dots [aria-pressed='true'] {
   box-shadow:
     0 0 0 2px #fff,
-    0 0 0 4px var(--color-accent);
+    0 0 0 3.5px var(--color-accent);
 }
 
-/* The modes' and the angle's controls keep their own sizes */
-.shell-insp-value .inspector-angle {
-  display: flex;
-  gap: 4px;
-  align-items: center;
+/* A switch, its label on the left */
+.insp-switch {
+  position: relative;
+  flex: none;
+  width: 28px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: #d1d5db;
 }
 
-.shell-insp-value .inspector-angle input {
-  width: 44px;
+.insp-switch span {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 6px;
+  background: #fff;
+  transition: left 0.12s;
+}
+
+.shell-inspector .insp-switch[aria-checked='true'] {
+  background: #2563eb;
+}
+
+.insp-switch[aria-checked='true'] span {
+  left: 14px;
+}
+
+.insp-switch[aria-checked='mixed'] span {
+  left: 8px;
+}
+
+/* An arrow's ends: two pickers and the swap; a picker's grid over the panel's width */
+.insp-ends .head-picker {
+  flex: 1;
+}
+
+.insp-ends .head-picker-button {
   height: 28px;
-  padding: 0 6px;
+  border-radius: 6px;
+  background: #f4f5f7;
 }
 
-/* Arrange: icon buttons and words in a row */
-.shell-insp-arrange .inspector-actions {
+.insp-ends .head-picker-button > span {
+  display: none;
+}
+
+.insp-ends .head-picker-grid {
+  position: absolute;
+  z-index: 5;
+  top: 32px;
+  right: 0;
+  left: 0;
+  margin: 0;
+  box-shadow: 0 8px 24px rgb(29 33 40 / 14%);
+}
+
+/* An icon's tile, name and Replace */
+.insp-tile {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+  flex: none;
   align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: #f4f5f7;
+  color: #4b5563;
 }
 
-/* Align and Distribute, two bricks or more: a line of their own above the other actions */
-.inspector-align {
-  display: flex;
-  flex-basis: 100%;
-  flex-wrap: wrap;
+.insp-icon-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Align and Distribute: eight icons across the panel */
+.insp-align {
+  justify-content: space-between;
+  gap: 0;
+}
+
+.insp-arrange {
   gap: 4px;
+}
+
+.insp-locked {
+  gap: 8px;
+  color: #4b5563;
+}
+
+.insp-text-button {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: #f4f5f7;
+  font: inherit;
+}
+
+/* A popover (a colour's picker) and a menu (presets, shapes, styles, Order), over the board */
+.insp-popover,
+.insp-menu {
+  position: fixed;
+  z-index: 20;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 70vh;
+  overflow-y: auto;
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px rgb(29 33 40 / 14%);
+  font-size: 12px;
+}
+
+.insp-popover {
+  width: 248px;
+  padding: 12px;
+}
+
+.insp-menu {
+  min-width: 140px;
+  padding: 4px;
+  gap: 0;
+}
+
+.insp-menu-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.insp-menu-item {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.insp-menu-item:hover,
+.insp-menu-item:focus-visible {
+  background: #f3f4f6;
+}
+
+.insp-menu-item[aria-checked='true'] {
+  font-weight: 600;
+}
+
+.insp-menu-item > span:first-of-type {
+  flex: 1;
+}
+
+.insp-menu-item svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.insp-menu-note {
+  color: #6b7280;
+  font-family: inherit;
+  font-size: 11px;
 }
 
 /* The page's facts: a label of 92 px and its value */
 .shell-insp-facts {
   display: grid;
-  grid-template-columns: 92px minmax(0, 1fr);
-  row-gap: 9px;
+  grid-template-columns: 64px minmax(0, 1fr);
+  column-gap: 8px;
+  row-gap: 8px;
   margin: 0;
 }
 
@@ -219,7 +583,7 @@
 }
 
 .shell-insp-fact dt {
-  color: var(--color-muted);
+  color: #6b7280;
 }
 
 .shell-insp-fact dd {
@@ -294,6 +658,10 @@
   text-overflow: ellipsis;
 }
 
+.shell-insp-hint {
+  padding: 12px 16px;
+}
+
 .shell-insp-muted {
   margin: 0;
   color: #8a909b;
@@ -308,11 +676,22 @@
   margin-top: 8px;
 }
 
-.shell-insp-palette .colour-custom .inspector-dots button {
+.insp-popover .colour-custom .inspector-dots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.insp-popover .colour-custom .inspector-dots button {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
   box-shadow: inset 0 0 0 1px rgb(0 0 0 / 12%);
 }
 
-.shell-insp-palette .colour-custom .colour-add {
+.insp-popover .colour-custom .colour-add {
   display: grid;
   place-items: center;
   color: var(--color-text-secondary, #6b7280);
