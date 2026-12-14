@@ -6,7 +6,8 @@
 //   that corner goes through to the brick under it; its text field lies in the rectangle
 //   inscribed in it;
 // - an arrow drawn with A from its top point starts on its outline, and follows it as it moves;
-// - copied and pasted, the copy is an ellipse; Ctrl+Z takes it away.
+// - copied and pasted, the copy is an ellipse; Ctrl+Z takes it away;
+// - dragged out, it is drawn as an ellipse all the drag, not as a rectangle, and stays so.
 // Each test works left of the board, where it is empty, and deletes what it made.
 import { BRICK_FILLS, SHAPE_ELLIPSE } from '@applied/contracts/brick';
 import { SIDE_N } from '@applied/contracts/arrow';
@@ -30,6 +31,7 @@ import {
   fieldsOn,
   onScreen,
   remove,
+  topEdgeOf,
   type Hooks,
 } from '../support/test-bricks.js';
 import { dockTool } from '../support/commands.js';
@@ -284,6 +286,42 @@ test('copies an ellipse as an ellipse, and Ctrl+Z takes the copy away', async ({
     await page.keyboard.press('Control+z');
     await savedChanges(page);
     expect(await savedOf([text])).toHaveLength(1);
+  } finally {
+    await remove(
+      page,
+      (await savedOf([text])).map((row) => row.id),
+    );
+  }
+});
+
+test('shows an ellipse, not a rectangle, all the drag that draws it, and the same once made', async ({
+  page,
+}) => {
+  const corner = await emptyCorner();
+  const text = 'Glissée';
+  const screen = await viewAt(page, corner.x, corner.y, { texts: false });
+  const box = { x: corner.x - 300, y: corner.y - 80, width: 240, height: 160 };
+  const from = onScreen(screen, box.x, box.y);
+  const to = onScreen(screen, box.x + box.width, box.y + box.height);
+
+  try {
+    await page.keyboard.press('o');
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 8 });
+
+    // The button still held: the box's corner shows the board, its top point the border
+    await expect.poll(() => topEdgeOf(page, screen, box)).toEqual({ corner: true, middle: true });
+
+    // Released, written and left: the ellipse made is the one shown, nothing swapped
+    await page.mouse.up();
+    await expect(page.locator('textarea.brick-text-field')).toBeFocused();
+    await page.keyboard.type(text);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await expect.poll(() => topEdgeOf(page, screen, box)).toEqual({ corner: true, middle: true });
+    await savedChanges(page);
+    expect(await savedOf([text])).toMatchObject([{ shape: SHAPE_ELLIPSE }]);
   } finally {
     await remove(
       page,
