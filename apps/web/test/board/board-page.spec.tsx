@@ -718,4 +718,54 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
       ).toBe('Geometry');
     });
   });
+
+  it('opens Insert in the inspector from + › Icon, a hidden inspector shown for it and hidden again on back', async () => {
+    // The inspector hidden, as the person left it
+    window.localStorage.setItem('applied.inspector', 'hidden');
+    const engine = await shown();
+    engine.openLibrary = vi.fn(() => {
+      engine.shell.set({ library: 'add' });
+    });
+    engine.closeLibrary = vi.fn(() => {
+      engine.shell.set({ library: 'closed' });
+    });
+    expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Icon/u }));
+    expect(engine.openLibrary).toHaveBeenCalledWith('add');
+    const aside = await screen.findByRole('complementary', { name: 'Inspector' });
+    expect(within(aside).getByRole('region', { name: 'Insert' })).toBeDefined();
+    expect(within(aside).getByRole('tab', { name: 'Icons' })).toBeDefined();
+
+    // ← back: Insert closed, the inspector hidden again, its being hidden still remembered
+    fireEvent.click(within(aside).getByRole('button', { name: 'Back to the selection' }));
+    expect(engine.closeLibrary).toHaveBeenCalledOnce();
+    expect(engine.focus).toHaveBeenCalled();
+    await waitFor(() => {
+      expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
+    });
+    expect(window.localStorage.getItem('applied.inspector')).toBe('hidden');
+  });
+
+  it('shows Insert in a shown inspector, then the page again once it closes', async () => {
+    const engine = await shown();
+    act(() => {
+      engine.shell.set({ library: 'replace' });
+    });
+    // The aside is drawn again for Insert: looked for once it is there
+    const insert = await screen.findByRole('region', { name: 'Replace icon' });
+    expect(insert.closest('aside')?.getAttribute('aria-label')).toBe('Inspector');
+
+    act(() => {
+      engine.shell.set({ library: 'closed' });
+    });
+    await waitFor(() => {
+      expect(
+        within(screen.getByRole('complementary', { name: 'Inspector' })).getByRole('heading', {
+          level: 2,
+        }).textContent,
+      ).toBe('Geometry');
+    });
+  });
 });
