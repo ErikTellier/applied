@@ -61,9 +61,7 @@ test('groups two boxes, moves them as one, edits inside, ungroups and pastes a c
     await page.keyboard.down('Shift');
     await page.mouse.click(at(400, 50).x, at(400, 50).y);
     await page.keyboard.up('Shift');
-    await expect(
-      page.getByRole('toolbar', { name: 'Selection' }).getByRole('button', { name: /^Group/u }),
-    ).toBeVisible();
+    await expect(inspector(page).getByRole('button', { name: /^Group/u })).toBeVisible();
     await page.keyboard.press('Control+g');
     await savedChanges(page);
     const [a, b, c] = await saved(['A', 'B', 'C']);

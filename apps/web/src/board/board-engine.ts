@@ -91,6 +91,7 @@ import {
   duplicatePairs,
   inspectorEdits,
   isLayoutProperty,
+  formEdits,
   isLookProperty,
   lineEdits,
   lineStyleOf,
@@ -185,7 +186,6 @@ import {
 import { GroupIds } from './group-ids.js';
 import { grouped, remapped, ungrouped, unitsOf } from './groups.js';
 import type { AlignEdge, DistributeAxis } from './align.js';
-import type { SelectionBoxStore } from './selection-box.js';
 import { selectionTools } from './selection-tools.js';
 
 /** How much − and + zoom, a press. */
@@ -344,7 +344,6 @@ export interface BoardEngine {
    * step each; Ctrl+A; the context menu opened at a point of the window (on the selection, or
    * on the board when nothing is selected), or closed (the shell's `contextMenu`).
    */
-  readonly selectionBox: SelectionBoxStore;
   align: (edge: AlignEdge) => void;
   distribute: (axis: DistributeAxis) => void;
   selectAll: () => void;
@@ -474,7 +473,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   let savedTitle = board.title;
   let renaming = false;
   const inspector = new InspectorStore();
-  // The selection's bar and context menu (docs/specs/whiteboard-shell.md, items 5 and 6)
+  // Align, distribute and the context menu (docs/specs/whiteboard-shell.md, item 6)
   const tools = selectionTools({
     selection,
     fieldsOf: (key) => editor.fieldsOf(key),
@@ -484,8 +483,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       history.apply(changes);
     },
     shell,
-    view: () => view,
-    viewport: () => renderer.viewport,
     level: () => level,
     input: (point) => input(point, false),
     canvas: renderer.canvas,
@@ -737,7 +734,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     renderer.setView(view);
     shell.set({ zoom: zoomPercent(view.scale) });
-    tools.place();
   };
 
   // What the page shown holds: the board's bounds for the board's page, else its region's
@@ -1462,7 +1458,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // What the shell shows, read again from the description, the editor and the poll
   renderer.onShell = () => {
-    tools.refresh();
     const description = renderer.description;
     // The board's own colours, numbered by this page or another (docs/specs/free-values.md)
     boardPaints.setOwn(description.colours ?? []);
@@ -1492,7 +1487,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
   renderer.onSelection = () => {
     shell.set({ hasSelection: selection.selected.size > 0 });
-    tools.refresh();
     refreshInspector();
   };
   renderer.onShell();
@@ -1535,7 +1529,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     selection.connectable = tool === 'select';
     selection.leave();
     shell.set({ tool });
-    tools.refresh();
     renderer.canvas.style.cursor = cursorOf(tool, selection.cursor);
     refreshInspector();
   };
@@ -1632,6 +1625,19 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
 
       const changes = lineEdits(picked(), lineStyle, renderer.measure);
+
+      if (changes.length > 0) {
+        refusing(() => {
+          history.apply(changes);
+        });
+      }
+
+      return;
+    }
+
+    // A box's shape and outline together (docs/specs/inspector-per-element.md, items 2 and 3)
+    if (property === 'form') {
+      const changes = formEdits(picked(), Number(value), renderer.measure);
 
       if (changes.length > 0) {
         refusing(() => {
@@ -3279,7 +3285,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     group,
     ungroup,
     toggleLock,
-    selectionBox: tools.box,
     align: tools.align,
     distribute: tools.distribute,
     selectAll: tools.selectAll,

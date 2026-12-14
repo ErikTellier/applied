@@ -48,9 +48,6 @@ import {
   MIN_TEXT_PX,
   TEXT_SIZES,
   BRICK_COLORS,
-  SHAPE_DIAMOND,
-  SHAPE_ELLIPSE,
-  SHAPE_RECTANGLE,
 } from '@applied/contracts/brick';
 import {
   DIRECTION_DOWN,
@@ -71,10 +68,21 @@ import {
   unpackLayout,
 } from '@applied/contracts/layout';
 import { STROKE_HIGHLIGHTER, STROKE_PEN } from '@applied/contracts/stroke';
-import { LOOK_PRESETS, type InspectorProperty } from '../board/inspector-edits.js';
+import { DOT_FORM, SHAPE_FORMS, type InspectorProperty } from '../board/inspector-edits.js';
 import type { LineStyle } from '../board/rich-edits.js';
-import { freeLookOf, MAX_POINTS, MAX_SLANT, packLook, PILL_RADIUS } from '@applied/contracts/look';
+import { MAX_POINTS, MAX_SLANT, PILL_RADIUS } from '@applied/contracts/look';
 import type { StackCommand } from '../board/stacking.js';
+import type { AlignEdge, DistributeAxis } from '../board/align.js';
+import {
+  AlignBottomsIcon,
+  AlignCentresIcon,
+  AlignLeftEdgesIcon,
+  AlignMiddlesIcon,
+  AlignRightEdgesIcon,
+  AlignTopsIcon,
+  DistributeAcrossIcon,
+  DistributeDownIcon,
+} from './shell/selection-icons.js';
 import { fetchImageInfo, originalUrl, type ImageInfo } from '../board/images.js';
 import type {
   ArrowInspectorState,
@@ -110,14 +118,11 @@ import {
   SpacingIcon,
   TextColourIcon,
   TitleIcon,
-  DiamondIcon,
   DownloadIcon,
   MoveToIcon,
   LockIcon,
-  EllipseIcon,
   ChevronIcon,
   OrderIcon,
-  RectangleIcon,
 } from './icons.js';
 import { CurvedIcon, ElbowIcon, HeadPicker, StraightIcon } from './head-picker.js';
 import { SOON } from './shell/commands.js';
@@ -158,13 +163,6 @@ export const ALIGNS = [
   { name: 'Align left', value: ALIGN_LEFT, icon: AlignLeftIcon },
   { name: 'Align center', value: ALIGN_CENTER, icon: AlignCenterIcon },
   { name: 'Align right', value: ALIGN_RIGHT, icon: AlignRightIcon },
-] as const;
-
-/** The shapes the Shape row turns a brick into, by value, and their icons. */
-export const SHAPES = [
-  { name: 'Rectangle', value: SHAPE_RECTANGLE, icon: RectangleIcon },
-  { name: 'Ellipse', value: SHAPE_ELLIPSE, icon: EllipseIcon },
-  { name: 'Diamond', value: SHAPE_DIAMOND, icon: DiamondIcon },
 ] as const;
 
 // A button of a group: its name, its text or its look, whether pressed, what it does (none: to
@@ -535,6 +533,8 @@ export interface InspectorActions {
   onOriginalProportions?: () => void;
   onReplaceIcon?: () => void;
   onPortal?: (action: PortalAction) => void;
+  onAlign?: (edge: AlignEdge) => void;
+  onDistribute?: (axis: DistributeAxis) => void;
   onDone: () => void;
 }
 
@@ -563,6 +563,7 @@ export interface InspectorProps extends InspectorActions {
  *   - onOriginalProportions: a picture's "Original proportions" pressed (docs/specs/images.md)
  *   - onReplaceIcon: an icon's "Replace icon…" pressed (docs/specs/icon-library.md)
  *   - onPortal: Open page pressed (docs/specs/notebook.md, item 6)
+ *   - onAlign, onDistribute: an alignment pressed, for two bricks or more (docs/specs/inspector-per-element.md)
  *   - onDone: Escape pressed, the keyboard to give back to the board
  *   - layout: 'ribbon' (the default), or 'panel' for the shell's inspector panel
  *              (docs/specs/whiteboard-shell.md, item 5), which draws the aside around it
@@ -582,6 +583,8 @@ export function Inspector({
   onOriginalProportions = () => undefined,
   onReplaceIcon = () => undefined,
   onPortal = () => undefined,
+  onAlign = () => undefined,
+  onDistribute = () => undefined,
   onDone,
   layout = 'ribbon',
 }: InspectorProps): ReactElement {
@@ -646,6 +649,7 @@ export function Inspector({
               <Place place="look">
                 <Palette title="Colour" value={state.color} set={set} />
               </Place>
+              <AnglePlace angle={state.angle} set={set} />
             </>
           ) : state.cards ? (
             // A page card: its colour and, alone, Open page (docs/specs/page-cards-tile.md)
@@ -687,6 +691,8 @@ export function Inspector({
               orderable={orderable}
               onGroup={onGroup}
               onLock={onLock}
+              onAlign={onAlign}
+              onDistribute={onDistribute}
             />
           )}
         </Host>
@@ -945,27 +951,16 @@ function BrickPlaces({
   onPortal: (action: PortalAction) => void;
 }): ReactElement {
   const boxed = !state.texts;
-  const shaped = !state.notes && !state.texts && !state.frames;
+  const shaped = state.boxes;
   const own = shaped || state.portal > 0;
 
   return (
     <>
       {own && (
         <Place place="own">
-          {/* Turns rectangles, ellipses and diamonds into one another; a note, a free text and a
-            frame keep their shape */}
-          {shaped && (
-            <ButtonGroup
-              label={named('Shape', state.shape)}
-              kind="segments"
-              buttons={SHAPES.map((shape) => ({
-                label: shape.name,
-                icon: <shape.icon />,
-                pressed: state.shape === shape.value,
-                press: set('shape', shape.value),
-              }))}
-            />
-          )}
+          {/* One place for a box's shape and outline (docs/specs/inspector-per-element.md, items
+            2 and 3); a note, a free text and a frame keep their shape */}
+          {shaped && <ShapeBody state={state} set={set} />}
           {/* A page card alone opens its page (docs/specs/notebook.md, item 6) */}
           {state.portal > 0 && (
             <button
@@ -981,95 +976,17 @@ function BrickPlaces({
         </Place>
       )}
 
+      {/* Every kind its own places, in one order (docs/specs/inspector-per-element.md, item
+          4): its shape or layout, its fill and its opacity, its border and its style, its
+          text and the text's colour, the lines' styles, its angle */}
       {/* A frame's layout, its own settings (selection-tab.md, revision 3, item 6) */}
       {state.frames && state.portal === 0 && <LayoutPlaces layout={state.layout} set={set} />}
 
-      <Place place="look">
-        {boxed ? (
-          <>
-            <Palette title="Fill" value={state.fill} set={set} />
-            <Inline label="Border">
-              <BorderWidth value={state.borderWidth} set={set} />
-            </Inline>
-          </>
-        ) : (
-          <Palette title="Colour" value={state.color} set={set} />
-        )}
-      </Place>
-
-      <Place place="text">
-        {/* A frame's text is its title, always on the left (docs/specs/frames.md) */}
-        <Inline label={state.frames ? 'Title' : 'Text'}>
-          <TextSize value={state.textPx} set={set} />
-          {!state.frames && (
-            <ButtonGroup
-              label={named('Text alignment', state.align)}
-              kind="segments"
-              buttons={ALIGNS.map((align) => ({
-                label: align.name,
-                icon: <align.icon />,
-                pressed: state.align === align.value,
-                press: set('align', align.value),
-              }))}
-            />
-          )}
-        </Inline>
-      </Place>
-
-      {/* The extras, after the daily places, in order of use: the first to wrap behind "…", the
-          last first (docs/specs/selection-tab.md, revision 3, item 2) */}
-      {/* A box's text colour, an "A" over its colour: Home's is the same (ribbon-tools.md) */}
       {boxed && (
-        <Place place="extra">
-          <TextColour
-            value={state.color}
-            onPick={(index) => {
-              set('color', index)();
-            }}
-          />
+        <Place place="look">
+          <Palette title="Fill" value={state.fill} set={set} />
         </Place>
       )}
-      {boxed && (
-        <Place place="extra">
-          <Choices
-            label="Border style"
-            value={state.dashed}
-            property="dashed"
-            options={BORDER_STYLES}
-            set={set}
-          />
-        </Place>
-      )}
-      {/* The lines' styles (docs/specs/rich-text.md, item 5), Home's icons: every line of the
-          bricks selected, or those under the caret of the text written; the headings' sizes in
-          their drop-down */}
-      <Place place="extra">
-        {state.lineStyles && (
-          <ButtonGroup
-            label="Lines"
-            kind="segments"
-            keepFocus
-            buttons={LINE_BUTTONS.map(({ style, text, icon: Glyph, property }) => ({
-              label: text,
-              icon: <Glyph />,
-              pressed: state.lineStyles?.[style] ?? false,
-              press: set(property, true),
-            }))}
-          />
-        )}
-        <Section title="Headings" face={<HeadingIcon />}>
-          <ButtonGroup
-            label={named('Heading size', state.textSize)}
-            kind="segments"
-            buttons={HEADING_SIZES.map(({ text, label }, index) => ({
-              label,
-              text,
-              pressed: state.textSize === BODY_SIZES.length + index,
-              press: set('textSize', BODY_SIZES.length + index),
-            }))}
-          />
-        </Section>
-      </Place>
       {/* The fill's opacity (docs/specs/shape-settings.md, item 4), on the shapes that take it */}
       {state.opacity !== undefined && (
         <Place
@@ -1099,20 +1016,90 @@ function BrickPlaces({
           />
         </Place>
       )}
-      {state.rectangles && (
+      {boxed && (
+        <Place place="look">
+          <Inline label="Border">
+            <BorderWidth value={state.borderWidth} set={set} />
+          </Inline>
+        </Place>
+      )}
+      {boxed && (
         <Place place="extra">
-          <Section
-            title="Outline"
-            label={named(
-              'Outline',
-              [state.radius, state.slant, state.points].includes('mixed') ? 'mixed' : 0,
-            )}
-          >
-            <OutlineBody
-              radius={state.radius}
-              slant={state.slant}
-              points={state.points}
-              set={set}
+          <Choices
+            label="Border style"
+            value={state.dashed}
+            property="dashed"
+            options={BORDER_STYLES}
+            set={set}
+          />
+        </Place>
+      )}
+
+      <Place place="text">
+        {/* A frame's text is its title, always on the left (docs/specs/frames.md) */}
+        <Inline label={state.frames ? 'Title' : 'Text'}>
+          <TextSize value={state.textPx} set={set} />
+          {!state.frames && (
+            <ButtonGroup
+              label={named('Text alignment', state.align)}
+              kind="segments"
+              buttons={ALIGNS.map((align) => ({
+                label: align.name,
+                icon: <align.icon />,
+                pressed: state.align === align.value,
+                press: set('align', align.value),
+              }))}
+            />
+          )}
+        </Inline>
+      </Place>
+
+      {/* A box's text colour, an "A" over its colour: Home's is the same (ribbon-tools.md) */}
+      {boxed && (
+        <Place place="extra">
+          <TextColour
+            value={state.color}
+            onPick={(index) => {
+              set('color', index)();
+            }}
+          />
+        </Place>
+      )}
+      {/* A free text's colour is its text's: its whole palette */}
+      {!boxed && (
+        <Place place="look">
+          <Palette title="Colour" value={state.color} set={set} />
+        </Place>
+      )}
+      {/* A frame's title is one line of its size and colour: no lines' styles, no headings */}
+      {/* The lines' styles (docs/specs/rich-text.md, item 5), Home's icons: every line of the
+          bricks selected, or those under the caret of the text written; the headings' sizes in
+          their drop-down */}
+      {!state.frames && (
+        <Place place="extra">
+          {state.lineStyles && (
+            <ButtonGroup
+              label="Lines"
+              kind="segments"
+              keepFocus
+              buttons={LINE_BUTTONS.map(({ style, text, icon: Glyph, property }) => ({
+                label: text,
+                icon: <Glyph />,
+                pressed: state.lineStyles?.[style] ?? false,
+                press: set(property, true),
+              }))}
+            />
+          )}
+          <Section title="Headings" face={<HeadingIcon />}>
+            <ButtonGroup
+              label={named('Heading size', state.textSize)}
+              kind="segments"
+              buttons={HEADING_SIZES.map(({ text, label }, index) => ({
+                label,
+                text,
+                pressed: state.textSize === BODY_SIZES.length + index,
+                press: set('textSize', BODY_SIZES.length + index),
+              }))}
             />
           </Section>
         </Place>
@@ -1452,6 +1439,8 @@ function Arrange({
   orderable,
   onGroup,
   onLock,
+  onAlign,
+  onDistribute,
 }: {
   state: ShownInspector;
   locked: boolean;
@@ -1461,6 +1450,8 @@ function Arrange({
   orderable: () => Record<StackCommand, boolean>;
   onGroup: (action: 'group' | 'ungroup') => void;
   onLock: () => void;
+  onAlign: (edge: AlignEdge) => void;
+  onDistribute: (axis: DistributeAxis) => void;
 }): ReactElement {
   const slot = useContext(PinnedSlot);
   const panel = useContext(Layout) === 'panel';
@@ -1470,8 +1461,36 @@ function Arrange({
   const [ordering, setOrdering] = useState<Record<StackCommand, boolean> | undefined>(undefined);
   const [orderButton, setOrderButton] = useState<HTMLButtonElement | null>(null);
 
+  // Two bricks or more line up (docs/specs/inspector-per-element.md, item 1): what the floating
+  // bar held, now here; arrows and a locked selection keep where they are
+  const aligned = !locked && !('kind' in state) && state.count > 1;
+
   const content = (
     <div role="group" aria-label="Arrange" className="inspector-actions">
+      {aligned && (
+        <div role="group" aria-label="Align" className="inspector-align">
+          {ALIGN_BUTTONS.map(({ label, edge, icon: Glyph }) => (
+            <IconButton
+              key={edge}
+              label={label}
+              icon={<Glyph />}
+              press={() => {
+                onAlign(edge);
+              }}
+            />
+          ))}
+          {DISTRIBUTE_BUTTONS.map(({ label, axis, icon: Glyph }) => (
+            <IconButton
+              key={axis}
+              label={label}
+              icon={<Glyph />}
+              press={() => {
+                onDistribute(axis);
+              }}
+            />
+          ))}
+        </div>
+      )}
       {/* A group (docs/specs/groups.md): Group, or Ungroup with what it holds in its tooltip */}
       {grouping && (
         <button
@@ -1556,6 +1575,25 @@ function Arrange({
 
   return slot ? createPortal(content, slot) : content;
 }
+
+// The alignments and spacings of Arrange, in the order the floating bar had them, named by their
+// edges so they are not taken for the text's alignment
+const ALIGN_BUTTONS: readonly { label: string; edge: AlignEdge; icon: () => ReactElement }[] = [
+  { label: 'Align left edges', edge: 'left', icon: AlignLeftEdgesIcon },
+  { label: 'Align centres', edge: 'centre', icon: AlignCentresIcon },
+  { label: 'Align right edges', edge: 'right', icon: AlignRightEdgesIcon },
+  { label: 'Align top edges', edge: 'top', icon: AlignTopsIcon },
+  { label: 'Align middles', edge: 'middle', icon: AlignMiddlesIcon },
+  { label: 'Align bottom edges', edge: 'bottom', icon: AlignBottomsIcon },
+];
+const DISTRIBUTE_BUTTONS: readonly {
+  label: string;
+  axis: DistributeAxis;
+  icon: () => ReactElement;
+}[] = [
+  { label: 'Distribute across', axis: 'across', icon: DistributeAcrossIcon },
+  { label: 'Distribute down', axis: 'down', icon: DistributeDownIcon },
+];
 
 // A press that downloads a picture's original file
 const download = (hash: string) => (): void => {
@@ -1773,99 +1811,74 @@ function FreeNumber({
   );
 }
 
-// A row of segments under its title
-function Titled({ title, children }: { title: string; children: ReactNode }): ReactElement {
-  return (
-    <div className="inspector-titled">
-      <span>{title}</span>
-      {children}
-    </div>
-  );
-}
-
-// A rectangle's outline (docs/specs/shape-settings.md, item 8), an extra's drop-down: the presets, then the
-// corners, the slant and the points, each any value (free-values.md). Rectangles whose outlines
-// differ show no setting pressed
-function OutlineBody({
-  radius,
-  slant,
-  points,
-  set,
-}: {
-  radius: Common<number>;
-  slant: Common<number>;
-  points: Common<number>;
-  set: Setter;
-}): ReactElement {
-  const same = (look: number): boolean => {
-    const preset = freeLookOf(look);
-    return preset.radius === radius && preset.slant === slant && preset.points === points;
-  };
+// The Shape place (docs/specs/inspector-per-element.md, items 2 and 3): Rectangle, Ellipse and
+// Diamond, then the outlines a rectangle takes, Dot last, the one the bricks have pressed (none
+// for an outline of its own or bricks that differ); then a rectangle's corners, slant and points,
+// each any value (free-values.md), but on a dot, which has none to set
+function ShapeBody({ state, set }: { state: InspectorState; set: Setter }): ReactElement {
+  const { radius, slant, points } = state;
 
   return (
     <>
       <ButtonGroup
-        label="Shape presets"
+        label={named('Shape', state.form)}
         kind="chips"
-        buttons={LOOK_PRESETS.map(({ name, look }, index) => ({
+        buttons={SHAPE_FORMS.map(({ name }, index) => ({
           label: name,
           text: name,
-          // The Dot preset is Terminal's outline at a size: never shown pressed
-          pressed: index < LOOK_PRESETS.length - 1 && same(packLook(look)),
-          press: set('lookPreset', index),
+          pressed: state.form === index,
+          press: set('form', index),
         }))}
       />
-      <Titled title="Corners">
-        <FreeNumber
-          label="Corners"
-          unit="units"
-          value={radius}
-          min={0}
-          max={PILL_RADIUS}
-          presets={LOOK_CORNERS.map(({ name, value }) => ({
-            label: `Corners ${name}`,
-            text: name,
-            value,
-          }))}
-          set={(value) => {
-            set('lookCorners', value)();
-          }}
-        />
-      </Titled>
-      <Titled title="Slant %">
-        <FreeNumber
-          label="Slant"
-          unit="%"
-          value={slant}
-          min={-MAX_SLANT}
-          max={MAX_SLANT}
-          presets={LOOK_SLANTS.map(({ text, value }) => ({
-            label: `Slant ${text} %`,
-            text,
-            value,
-          }))}
-          set={(value) => {
-            set('lookSlant', value)();
-          }}
-        />
-      </Titled>
-      <Titled title="Points %">
-        <FreeNumber
-          label="Points"
-          unit="%"
-          value={points}
-          min={0}
-          max={MAX_POINTS}
-          presets={LOOK_POINTS.map((text) => ({
-            label: `Points ${text} %`,
-            text,
-            value: Number(text),
-          }))}
-          set={(value) => {
-            set('lookPoints', value)();
-          }}
-        />
-      </Titled>
+      {state.rectangles && state.form !== DOT_FORM && (
+        <>
+          <FreeNumber
+            label="Corners"
+            unit="units"
+            value={radius}
+            min={0}
+            max={PILL_RADIUS}
+            presets={LOOK_CORNERS.map(({ name, value }) => ({
+              label: `Corners ${name}`,
+              text: name,
+              value,
+            }))}
+            set={(value) => {
+              set('lookCorners', value)();
+            }}
+          />
+          <FreeNumber
+            label="Slant"
+            unit="%"
+            value={slant}
+            min={-MAX_SLANT}
+            max={MAX_SLANT}
+            presets={LOOK_SLANTS.map(({ text, value }) => ({
+              label: `Slant ${text} %`,
+              text,
+              value,
+            }))}
+            set={(value) => {
+              set('lookSlant', value)();
+            }}
+          />
+          <FreeNumber
+            label="Points"
+            unit="%"
+            value={points}
+            min={0}
+            max={MAX_POINTS}
+            presets={LOOK_POINTS.map((text) => ({
+              label: `Points ${text} %`,
+              text,
+              value: Number(text),
+            }))}
+            set={(value) => {
+              set('lookPoints', value)();
+            }}
+          />
+        </>
+      )}
     </>
   );
 }

@@ -25,6 +25,7 @@ import { STROKE_MEDIUM, STROKE_PEN, strokeLook } from '@applied/contracts/stroke
 import { pointsOf } from './stroke-shape.js';
 import { linesOf, stylesOf, type LineStyle } from './rich-edits.js';
 import type { PageArrow } from './arrows.js';
+import { formOf } from './inspector-edits.js';
 
 /** What the Page row asks for (docs/specs/notebook.md, item 4): Move to new page, Open. */
 export type PortalAction = 'make' | 'open';
@@ -103,6 +104,11 @@ export interface InspectorState {
   points: Common<number>;
   /** Whether every brick is a rectangle, which takes corners, a slant and points. */
   rectangles: boolean;
+  /** The Shape place's choice they all have (docs/specs/inspector-per-element.md, item 2): an
+   * index in SHAPE_FORMS, -1 for an outline of its own, or 'mixed'; `boxes` whether every brick
+   * is a rectangle, an ellipse or a diamond, the only ones it turns into one another. */
+  form: Common<number>;
+  boxes: boolean;
   /** The fills' common opacity, in percents; undefined when some brick takes none. */
   opacity: Common<number> | undefined;
   /** The Lines row's state (docs/specs/rich-text.md, item 5): each style pressed when every line
@@ -147,6 +153,8 @@ export function inspectorStateOf(
     textPx: common(bricks.map((brick) => textUnits(textSizeCode(brick.textSize, brick.textPx)))),
     align: common(bricks.map((brick) => brick.align)),
     shape: common(bricks.map((brick) => brick.shape)),
+    form: common(bricks.map(formOf)),
+    boxes: bricks.every((brick) => formOf({ ...brick, look: NO_LOOK }) >= 0),
     notes: bricks.some((brick) => brick.shape === SHAPE_NOTE),
     texts: bricks.every((brick) => brick.shape === SHAPE_TEXT),
     frames: bricks.every((brick) => brick.shape === SHAPE_FRAME),

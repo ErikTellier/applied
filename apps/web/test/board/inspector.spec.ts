@@ -28,6 +28,7 @@ import {
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_NOTE,
+  SHAPE_RECTANGLE,
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
@@ -37,7 +38,9 @@ import {
   DUPLICATE_OFFSET,
   duplicateArrows,
   duplicates,
-  DOT_PRESET,
+  DOT_FORM,
+  formEdits,
+  formOf,
   inspectorEdits,
   lookEdits,
   type Picked,
@@ -118,6 +121,8 @@ describe('inspectorStateOf', () => {
       slant: 0,
       points: 0,
       rectangles: true,
+      form: 0,
+      boxes: true,
       opacity: 100,
       lineStyles: { title: false, bold: false, italic: false, mono: false, bullet: false },
     });
@@ -160,6 +165,8 @@ describe('inspectorStateOf', () => {
       slant: 0,
       points: 0,
       rectangles: true,
+      form: 0,
+      boxes: true,
       opacity: 100,
       lineStyles: { title: false, bold: false, italic: false, mono: false, bullet: false },
     });
@@ -282,25 +289,10 @@ describe('the looks (docs/specs/shape-settings.md, item 8)', () => {
     ]);
   });
 
-  it('sets the four at once with a preset, the Dot one a 16 × 16 dot about its centre', () => {
+  it('takes the opacity alone, the outline being a choice of Shape', () => {
     const slanted = { key: '#1', fields: brick({ look: packLook({ ...DEFAULT_LOOK, slant: 2 }) }) };
 
-    expect(lookEdits([slanted], 'lookPreset', 0)).toEqual([
-      { op: 'update', id: 1, fields: { look: 0 } },
-    ]);
-    expect(lookEdits([slanted], 'lookPreset', DOT_PRESET)).toEqual([
-      {
-        op: 'update',
-        id: 1,
-        fields: {
-          look: packLook({ ...DEFAULT_LOOK, corners: CORNERS_PILL }),
-          x: 100 + 88 - 8,
-          y: 200 + 36 - 8,
-          width: 16,
-          height: 16,
-        },
-      },
-    ]);
+    expect(lookEdits([slanted], 'lookSlant', 30)).toEqual([]);
   });
 
   it('drops a rectangle’s outline when it becomes another shape, its opacity kept', () => {
@@ -327,12 +319,109 @@ describe('the looks (docs/specs/shape-settings.md, item 8)', () => {
       points: 0,
       opacity: 'mixed',
     });
+    // Two pills, one faded: both Terminal in Shape (docs/specs/inspector-per-element.md, item 2)
+    expect(inspectorStateOf([brick({ look: pill }), brick({ look: pill | half })])?.form).toBe(3);
     expect(inspectorStateOf([brick(), brick({ shape: SHAPE_NOTE })])).toMatchObject({
       rectangles: false,
+      form: 'mixed',
+      boxes: false,
       radius: 8,
       opacity: 100,
     });
     expect(inspectorStateOf([brick(), brick({ shape: SHAPE_TEXT })])?.opacity).toBeUndefined();
+  });
+});
+
+describe('formEdits', () => {
+  const rect = { key: '#1', fields: brick({ look: packLook({ ...DEFAULT_LOOK, slant: 2 }) }) };
+  const dot = {
+    key: '#2',
+    fields: brick({
+      x: 180,
+      y: 228,
+      width: 16,
+      height: 16,
+      look: packLook({ ...DEFAULT_LOOK, corners: CORNERS_PILL }),
+    }),
+  };
+
+  it('names the choice a brick has, an outline of its own none, a dot the Dot', () => {
+    expect(formOf(brick())).toBe(0);
+    expect(formOf(brick({ shape: SHAPE_ELLIPSE }))).toBe(1);
+    expect(formOf(brick({ look: packLook({ ...DEFAULT_LOOK, corners: CORNERS_PILL }) }))).toBe(3);
+    expect(formOf(dot.fields)).toBe(DOT_FORM);
+    expect(
+      formOf(brick({ look: packFreeLook({ radius: 5, slant: 0, points: 0, opacity: 100 }) })),
+    ).toBe(-1);
+    expect(formOf(brick({ shape: SHAPE_NOTE }))).toBe(-1);
+  });
+
+  it('sets the shape and the outline in one change, the opacity kept', () => {
+    const faded = {
+      key: '#1',
+      fields: brick({ look: packFreeLook({ radius: 8, slant: 0, points: 0, opacity: 50 }) }),
+    };
+
+    expect(formEdits([rect], 0, undefined)).toEqual([{ op: 'update', id: 1, fields: { look: 0 } }]);
+    expect(formEdits([faded], 3, undefined)).toEqual([
+      {
+        op: 'update',
+        id: 1,
+        fields: { look: packFreeLook({ radius: PILL_RADIUS, slant: 0, points: 0, opacity: 50 }) },
+      },
+    ]);
+    // An ellipse becomes a rectangle with the outline asked
+    const ellipse = { key: '#3', fields: brick({ shape: SHAPE_ELLIPSE }) };
+    expect(formEdits([ellipse], 4, undefined)).toEqual([
+      {
+        op: 'update',
+        id: 3,
+        fields: { shape: SHAPE_RECTANGLE, look: packLook({ ...DEFAULT_LOOK, slant: 1 }) },
+      },
+    ]);
+    // A note keeps its shape
+    expect(formEdits([{ key: '#4', fields: brick({ shape: SHAPE_NOTE }) }], 1, undefined)).toEqual(
+      [],
+    );
+  });
+
+  it('brings a box to a 16 × 16 dot about its centre, and back to a new box from it', () => {
+    expect(formEdits([rect], DOT_FORM, undefined)).toEqual([
+      {
+        op: 'update',
+        id: 1,
+        fields: {
+          look: packLook({ ...DEFAULT_LOOK, corners: CORNERS_PILL }),
+          x: 100 + 88 - 8,
+          y: 200 + 36 - 8,
+          width: 16,
+          height: 16,
+        },
+      },
+    ]);
+    // Rectangle on a dot: a click's rectangle about the same centre
+    expect(formEdits([dot], 0, undefined)).toEqual([
+      {
+        op: 'update',
+        id: 2,
+        fields: { look: 0, x: 188 - 88, y: 236 - 36, width: 176, height: 72 },
+      },
+    ]);
+    // Ellipse on a dot: a click's ellipse
+    expect(formEdits([dot], 1, undefined)).toEqual([
+      {
+        op: 'update',
+        id: 2,
+        fields: {
+          shape: SHAPE_ELLIPSE,
+          look: 0,
+          x: 188 - 80,
+          y: 236 - 50,
+          width: 160,
+          height: 100,
+        },
+      },
+    ]);
   });
 });
 

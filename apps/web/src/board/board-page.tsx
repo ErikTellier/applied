@@ -59,11 +59,8 @@ const InspectorPanel = lazy(() =>
 const CommandPalette = lazy(() =>
   import('../ui/shell/command-palette.js').then((module) => ({ default: module.CommandPalette })),
 );
-// The selection's bar and the context menu, fetched once the board is shown, outside the first
-// script: the first selection or right-click comes later
-const SelectionBar = lazy(() =>
-  import('../ui/shell/selection-bar.js').then((module) => ({ default: module.SelectionBar })),
-);
+// The context menu, fetched once the board is shown, outside the first script: the first
+// right-click comes later
 const ContextMenu = lazy(() =>
   import('../ui/shell/context-menu.js').then((module) => ({ default: module.ContextMenu })),
 );
@@ -443,7 +440,6 @@ function Shell({
     if (engine) {
       void import('../ui/shell/command-palette.js');
       void import('../ui/shell/inspector-panel.js');
-      void import('../ui/shell/selection-bar.js');
       void import('../ui/shell/context-menu.js');
     }
   }, [engine]);
@@ -695,6 +691,14 @@ function Shell({
     onReplaceIcon: () => {
       on.openLibrary('replace');
     },
+    onAlign: (edge) => {
+      on.align(edge);
+      keyboardBack();
+    },
+    onDistribute: (axis) => {
+      on.distribute(axis);
+      keyboardBack();
+    },
     onPortal: (action) => {
       on.portalAction(action);
       keyboardBack();
@@ -898,13 +902,6 @@ function Shell({
                     }}
                     onDone={engine.focus}
                   />
-                  <Suspense fallback={null}>
-                    <SelectionBar
-                      engine={engine}
-                      state={inspector ?? undefined}
-                      textEditing={shell.textEditing ?? false}
-                    />
-                  </Suspense>
                 </>
               )}
               {engine && shell?.contextMenu && !hidden && (

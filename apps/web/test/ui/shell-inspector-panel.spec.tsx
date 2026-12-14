@@ -48,6 +48,8 @@ const ONE: InspectorState = {
   slant: 0,
   points: 0,
   rectangles: true,
+  form: 0,
+  boxes: true,
   opacity: 100,
 };
 
@@ -178,9 +180,8 @@ describe('InspectorPanel, a selection', () => {
     );
     expect(calls.onEdit).toHaveBeenCalledWith('borderWidth', 3);
     within(panel.getByRole('group', { name: 'Opacity' })).getByRole('button', { name: '50' });
-    within(panel.getByRole('group', { name: 'Outline' })).getByRole('group', {
-      name: 'Corners',
-    });
+    within(panel.getByRole('group', { name: 'Shape' })).getByRole('button', { name: 'Terminal' });
+    panel.getByRole('group', { name: 'Corners' });
     fireEvent.click(
       within(panel.getByRole('group', { name: 'Headings' })).getByRole('button', { name: 'H1' }),
     );

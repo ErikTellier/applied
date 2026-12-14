@@ -18,7 +18,6 @@ import { InspectorStore } from '../../src/board/inspector-state.js';
 import { LiveLayer } from '../../src/board/live-layer.js';
 import { Pencil } from '../../src/board/pencil.js';
 import { Selection } from '../../src/board/selection.js';
-import { SelectionBoxStore } from '../../src/board/selection-box.js';
 import { ShellStore } from '../../src/board/shell-store.js';
 import { ToolSettingsStore } from '../../src/board/tool-settings.js';
 import { BoardPage, type BoardPageDependencies } from '../../src/board/board-page.js';
@@ -138,7 +137,6 @@ function fakeEngine(): BoardEngine {
     group: vi.fn(),
     ungroup: vi.fn(),
     toggleLock: vi.fn(),
-    selectionBox: new SelectionBoxStore(),
     align: vi.fn(),
     distribute: vi.fn(),
     selectAll: vi.fn(),
@@ -677,6 +675,8 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
         slant: 0,
         points: 0,
         rectangles: true,
+        form: 0,
+        boxes: true,
         opacity: 100,
       });
       engine.shell.set({ hasSelection: true });

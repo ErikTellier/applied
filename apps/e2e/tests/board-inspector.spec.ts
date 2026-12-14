@@ -8,8 +8,10 @@
 // - a brick of three lines grown by XL;
 // - Ctrl+D and the context menu's Duplicate copying two bricks, the copies selected and saved;
 // - Delete deleting two bricks;
-// - the selection bar's Align left putting the left edges of three bricks together, one undo
-//   taking it back;
+// - the inspector's Align left edges putting the left edges of three bricks together, no bar over
+//   the board, one undo taking it back;
+// - in a window 600 px high, the panel scrolling with no scroll bar, nothing wider than it and
+//   no label cut (docs/specs/inspector-per-element.md, item 5);
 // - the stats overlay at the bottom left, over the page tree, clear of the board and the top bar,
 //   its sections closing.
 // Each test works on bricks of its own, created left of the board where it is empty, and
@@ -354,7 +356,7 @@ test('deletes two bricks with Delete, gone after a reload and on a second page',
   }
 });
 
-test('aligns three bricks left from the selection bar, one undo taking it back', async ({
+test('aligns three bricks left from the inspector, no bar over the board, one undo taking it back', async ({
   page,
 }) => {
   const corner = await emptyCorner();
@@ -379,10 +381,11 @@ test('aligns three bricks left from the selection bar, one undo taking it back',
     await pick(page, screen, three, true);
     expect(await selected(page)).toHaveLength(3);
 
-    // The bar over the selection: its count, then Align left
-    const bar = page.getByRole('toolbar', { name: 'Selection' });
-    await expect(bar.getByLabel('3 selected')).toBeVisible();
-    await bar.getByRole('button', { name: 'Align left', exact: true }).click();
+    // No bar over the board (docs/specs/inspector-per-element.md, item 1): Align left edges is
+    // in the inspector's Arrange
+    await expect(inspector(page).getByRole('heading', { name: '3 objects' })).toBeVisible();
+    await expect(page.getByRole('toolbar', { name: 'Selection' })).toHaveCount(0);
+    await inspector(page).getByRole('button', { name: 'Align left edges', exact: true }).click();
     await savedChanges(page);
     expect(await lefts()).toEqual([0, 0, 0]);
 
@@ -450,6 +453,53 @@ test('puts the stats at the bottom left, over the page tree, clear of the board,
     await expect(
       page.getByTestId('stats').getByRole('button', { name: 'Rendering' }),
     ).toHaveAttribute('aria-expanded', 'false');
+  } finally {
+    await remove(page, [...ids.values()]);
+  }
+});
+
+test('scrolls the panel without a bar in a short window, nothing wider than it, no label cut', async ({
+  page,
+}) => {
+  const corner = await emptyCorner();
+  const made = brick(corner.x, corner.y, 176, 72, 'Short window');
+  const ids = await create(page, [made]);
+
+  try {
+    await page.setViewportSize({ width: 1280, height: 600 });
+    const screen = await viewAt(page, made.x + 88, made.y + 36);
+    await pick(page, screen, made);
+    await expect(inspector(page).getByRole('group', { name: 'Shape' })).toBeVisible();
+
+    const panel = await page.evaluate(() => {
+      const aside = document.querySelector<HTMLElement>('.shell-inspector');
+
+      if (!aside) {
+        return undefined;
+      }
+
+      const edge = aside.getBoundingClientRect().right;
+      const before = aside.scrollTop;
+      aside.scrollTop = aside.scrollHeight;
+
+      return {
+        bar: getComputedStyle(aside).scrollbarWidth,
+        scrolls: aside.scrollHeight > aside.clientHeight && aside.scrollTop > before,
+        wide: aside.scrollWidth > aside.clientWidth,
+        past: [...aside.querySelectorAll('*')].filter(
+          (element) => element.getBoundingClientRect().right > edge + 0.5,
+        ).length,
+        cut: [...aside.querySelectorAll<HTMLElement>('button, label, span')].filter(
+          (element) =>
+            !element.closest('.shell-insp-name') &&
+            element.offsetWidth > 0 &&
+            element.scrollWidth > element.clientWidth + 1 &&
+            element.textContent.trim() !== '',
+        ).length,
+      };
+    });
+
+    expect(panel).toEqual({ bar: 'none', scrolls: true, wide: false, past: 0, cut: 0 });
   } finally {
     await remove(page, [...ids.values()]);
   }

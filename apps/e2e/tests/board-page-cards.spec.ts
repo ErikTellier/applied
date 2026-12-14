@@ -323,13 +323,17 @@ test('opens a page by zooming into its card and goes Back by zooming out; two ca
     await expect(page).not.toHaveURL(new RegExp(`[?&]page=${String(shown?.id)}`));
 
     // A second card of it, its page dragged from the tree onto the board (ribbon-unified.md,
-    // item 12), selected where it landed: the selection's bar shown
+    // item 12), selected where it landed: the inspector's Arrange shown
     const canvas = page.locator('canvas').first();
     const box = await canvas.boundingBox();
     await treeName(page, frame.text).dragTo(canvas, {
       targetPosition: { x: (box?.width ?? 800) / 2, y: (box?.height ?? 600) / 2 },
     });
-    await expect(page.getByRole('toolbar', { name: 'Selection' })).toBeVisible();
+    await expect(
+      page
+        .getByRole('complementary', { name: 'Inspector' })
+        .getByRole('group', { name: 'Arrange' }),
+    ).toBeVisible();
     await savedChanges(page);
     await expect
       .poll(

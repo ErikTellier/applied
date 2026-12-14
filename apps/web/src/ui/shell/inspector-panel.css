@@ -14,6 +14,9 @@
   min-height: 0;
   padding: 16px;
   overflow-y: auto;
+  /* No scroll bar: the panel scrolls by the wheel, the touchpad and the keyboard, as the page
+     tree does (docs/specs/inspector-per-element.md, item 5) */
+  scrollbar-width: none;
   border-left: 1px solid #eceef1;
   background: var(--color-surface);
   color: var(--color-text);
@@ -131,14 +134,21 @@
   align-items: stretch;
 }
 
-/* The segments fill their row, their buttons as wide as they need */
+/* The segments fill their row and never pass it: their buttons share its width, each as wide as
+   its word needs at least, the group wrapping to a second line only when they cannot (the panel's
+   value column is 156 px; docs/specs/inspector-per-element.md, item 5) */
 .shell-insp-value .inspector-segments {
   flex: 1 1 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .shell-insp-value .inspector-segments button {
+  flex: 1 0 auto;
   min-width: 26px;
-  padding: 0 6px;
+  padding: 0 5px;
+  white-space: nowrap;
 }
 
 /* The colours: 20 px circles in a row */
@@ -186,6 +196,14 @@
   flex-wrap: wrap;
   gap: 4px;
   align-items: center;
+}
+
+/* Align and Distribute, two bricks or more: a line of their own above the other actions */
+.inspector-align {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 /* The page's facts: a label of 92 px and its value */
