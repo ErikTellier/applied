@@ -88,3 +88,18 @@ licence, categories, icons:[{n, title, c, svg}]}`, the SVG cleaned: no script, n
 - Unit tests: the sets' loading and search, the names' prefixes, the cells' kinds.
 - E2E: a logo and a Lucide icon placed from the inspector, their pixels; the tabs and Esc.
 - Bench: the icon scenarios; `first-js`.
+
+## As built (engine)
+
+- **Data:** `logos.json` holds all 3477 marks of simple-icons 16.40.0 (16.41.0 was under the
+  workspace's one-day release age), their paths rounded to 2 decimals (1.49 MB gzipped, its own
+  chunk); the chips come from `packages/icons/logo-categories.json` (278 common marks). The cloud
+  packs are in the repo as fetched (`packages/icons/cloud/<provider>/<Category>/<slug>.svg` and a
+  `meta.json`): AWS 303 icons, Azure 644, Google Cloud 252, Kubernetes 41 (kubectl's short names
+  spelled out as titles); an icon in two categories is one icon in both. Every set's licence ends
+  with a line saying the marks stay their owners' trademarks.
+- **Terms:** Microsoft's terms for the Azure icons ask not to crop, flip, rotate, distort or change
+  them; the app does not stop a person turning one, so the Azure tab's credit line says it.
+- **Drawing:** a logo's or a cloud icon's cell is never blurred, so it is not thresholded at 512
+  (a little softer past 512 pixels on screen). A cloud SVG that cannot be decoded draws as "?".
+  The instance keeps 48 bytes: its tint flag is the style's third byte.

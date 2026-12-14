@@ -2,19 +2,25 @@
   "name": "@applied/icons",
   "version": "0.0.0",
   "private": true,
-  "description": "The icon library's icons (docs/specs/icon-library.md): Lucide's line icons, their names, tags, categories and path data, made from a pinned lucide-static by `pnpm icons`.",
+  "description": "The icon library's sets (docs/specs/icon-library.md, docs/specs/icon-sets.md): Lucide's line icons, Simple Icons' tech logos and the cloud providers' architecture icons, each a JSON made from a pinned source by `pnpm icons`.",
   "type": "module",
   "exports": {
-    "./icons.json": "./icons.json"
+    "./icons.json": "./icons.json",
+    "./logos.json": "./logos.json",
+    "./cloud-*.json": "./cloud-*.json"
   },
   "files": [
     "icons.json",
+    "logos.json",
+    "cloud-*.json",
     "LICENSE"
   ],
   "scripts": {
-    "icons": "node scripts/build-icons.mjs"
+    "icons": "node scripts/build-icons.mjs",
+    "test": "node --test \"scripts/*.test.mjs\""
   },
   "devDependencies": {
-    "lucide-static": "1.89.0"
+    "lucide-static": "1.89.0",
+    "simple-icons": "16.40.0"
   }
 }

@@ -85,11 +85,17 @@ pub fn paint_tile(bricks: &Bricks, origin_x: f64, origin_y: f64) -> Option<TileP
             }
 
             // A picture as its average colour (docs/specs/images.md); an icon as a light square
-            // of its colour (docs/specs/icon-library.md)
+            // of its colour (docs/specs/icon-library.md), a logo or a cloud icon in Ink, drawn
+            // in its own colours, as a light grey one (docs/specs/icon-sets.md)
             let color = if shape == SHAPE_TEXT {
                 TEXT_BAR
             } else if shape == SHAPE_IMAGE {
                 bricks.image_average.get(i).copied().unwrap_or(0xff_ffff)
+            } else if shape == SHAPE_ICON
+                && bricks.color[i] == 0
+                && is_own_coloured_icon(bricks.text.get(i).map_or("", String::as_str))
+            {
+                OWN_COLOURED_ICON
             } else if shape == SHAPE_ICON {
                 let ink = BRICK_COLORS
                     .get(usize::from(bricks.color[i]))
@@ -299,6 +305,19 @@ pub(crate) fn rich_bars(bricks: &Bricks, i: usize) -> Vec<(f64, f64, f64, f64)> 
 
 // An icon's share of its colour, over white: the square it is painted as
 pub(crate) const ICON_TINT: f64 = 0.3;
+
+// The light grey a logo or a cloud icon in Ink is painted as: its own colours, unknown here
+pub(crate) const OWN_COLOURED_ICON: u32 = 0xe2_e4_e8;
+
+// The prefixes of the icons drawn in their own colours in Ink (the front's icon-set.ts)
+const OWN_COLOURED_PREFIXES: [&str; 5] = ["logo-", "aws-", "azure-", "gcp-", "k8s-"];
+
+// Whether an icon's name is a logo's or a cloud icon's, drawn in its own colours in Ink
+pub(crate) fn is_own_coloured_icon(name: &str) -> bool {
+    OWN_COLOURED_PREFIXES
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
 
 // A highlighter's share of its colour, over white: the tint it paints
 pub(crate) const HIGHLIGHTER_TINT: f64 = 0.35;
@@ -634,6 +653,30 @@ fn reduce_pixel(
 mod tests {
     use super::*;
     use applied_contracts::brick::Brick;
+
+    #[test]
+    fn paints_a_logo_in_ink_grey_and_in_a_colour_as_any_icon() {
+        let icon = |text: &str, color: u8| {
+            let mut bricks = Bricks::default();
+            bricks.push(&Brick {
+                x: 0.0,
+                y: 0.0,
+                width: 80.0,
+                height: 80.0,
+                shape: SHAPE_ICON,
+                color,
+                text: text.to_owned(),
+                ..Brick::default()
+            });
+            let tile = paint_tile(&bricks, 0.0, 0.0).unwrap();
+            [tile[0], tile[1], tile[2]]
+        };
+        let grey = OWN_COLOURED_ICON.to_be_bytes();
+        assert_eq!(icon("logo-postgresql", 0), [grey[1], grey[2], grey[3]]);
+        assert_eq!(icon("aws-lambda", 0), [grey[1], grey[2], grey[3]]);
+        assert_ne!(icon("database", 0), [grey[1], grey[2], grey[3]]);
+        assert_eq!(icon("logo-postgresql", 3), icon("database", 3));
+    }
 
     #[test]
     fn paints_a_brick_and_reduces_it() {

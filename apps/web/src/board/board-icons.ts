@@ -2,8 +2,11 @@
 // (the bricks' shader skips it, as a stroke or a picture), here, at its brick's depth (depth.ts),
 // turned by its angle. Each frame the icons of the chunks drawn and of the live layer are listed,
 // those in view kept, and all drawn in one instanced draw from the atlas (icon-atlas.ts), tinted
-// by their colour in the shader: an icon costs a quad. The library itself (icon-set.ts) is loaded
-// on the first icon met, and the atlas's cells are drawn by a worker; a frame with no new icon in
+// by their colour in the shader: an icon costs a quad. Each set of the library (icon-set.ts) is
+// loaded on the first icon of it met, a set never met never loaded (docs/specs/icon-sets.md); the
+// atlas's cells of Lucide's icons and of the logos are drawn by a worker, a cloud icon's by
+// decoding its SVG on the main thread. A logo or a cloud icon in Ink is drawn in its cell's own
+// colours, in any other colour tinted as Lucide's are (the instance's tint flag); a frame with no new icon in
 // view does no atlas work, and the texture is sent again only when a cell was written in.
 // Positions are from the live layer's origin, so they stay small and precise; the instances are
 // sent to the GPU only when they changed.
@@ -26,18 +29,32 @@ import { ANGLE_FLOAT, COLOR_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
 import {
   ATLAS_SIDE,
   CELL_ICON_SHARE,
+  cellThresholded,
+  drawImageCell,
   IconAtlas,
+  iconDrawRequest,
   iconLevel,
+  sizedSvg,
   type AtlasCell,
   type IconDrawAnswer,
   type IconDrawRequest,
 } from './icon-atlas.js';
-import { loadIcons, type IconSet } from './icon-set.js';
+import {
+  iconTinted,
+  loadIconSet,
+  setOfName,
+  type IconEntry,
+  type IconSet,
+  type IconSetId,
+} from './icon-set.js';
 import { isIcon, type BakedChunk, type LiveLayer } from './live-layer.js';
 import { PALETTES_GLSL } from './palette-glsl.js';
 import type { Rect } from './rect.js';
 
-/** The bytes of an icon's instance: its box, angle, rank, its cell and its colour. */
+/**
+ * The bytes of an icon's instance: its box, angle, rank, its cell, and its style (its colour,
+ * whether its cell is thresholded, whether it is tinted, a byte spare) and a float spare.
+ */
 export const ICON_INSTANCE_BYTES = 48;
 const ICON_FLOATS = ICON_INSTANCE_BYTES / 4;
 
@@ -69,6 +86,7 @@ ${PALETTES_GLSL}
 out vec2 vUv;
 flat out vec3 vInk;
 flat out float vSdf;
+flat out float vTint;
 
 void main() {
   mat3 model = uWorldTransformMatrix * uTransformMatrix;
@@ -83,22 +101,27 @@ void main() {
   // Its brick's colour
   vInk = COLORS[int(aStyle.r * 255.0 + 0.5) & 7];
   vSdf = aStyle.g;
+  vTint = aStyle.b;
 }
 `;
 
-// The fragment shader, its colour premultiplied: the cell's coverage in the icon's colour; a cell
-// of 512 is blurred, so its coverage is thresholded at a half, over about a pixel, and stays sharp
-// however large it is drawn. A pixel wholly seen through is left out
+// The fragment shader, its colour premultiplied: a tinted icon is the cell's coverage in the
+// icon's colour, an untinted one (a logo or a cloud icon in Ink) its cell's own colours, which the
+// atlas holds premultiplied; a cell of Lucide's strokes at 512 is blurred, so its coverage is
+// thresholded at a half, over about a pixel, and stays sharp however large it is drawn. A pixel
+// wholly seen through is left out
 const FRAGMENT = /* glsl */ `#version 300 es
 in vec2 vUv;
 flat in vec3 vInk;
 flat in float vSdf;
+flat in float vTint;
 uniform sampler2D uAtlas;
 
 out vec4 finalColor;
 
 void main() {
-  float a = texture(uAtlas, vUv).a;
+  vec4 texel = texture(uAtlas, vUv);
+  float a = texel.a;
 
   if (vSdf > 0.5) {
     float w = max(fwidth(a) * 0.7, 0.004);
@@ -109,7 +132,7 @@ void main() {
     discard;
   }
 
-  finalColor = vec4(vInk * a, a);
+  finalColor = vTint > 0.5 ? vec4(vInk * a, a) : texel;
 }
 `;
 
@@ -138,9 +161,9 @@ export class BoardIcons {
   private sent = new Uint32Array(64 * ICON_FLOATS);
   private sentCount = 0;
   private count = 0;
-  // The library, once loaded; whether it was asked for
-  private set: IconSet | undefined;
-  private asked = false;
+  // The sets loaded (null: a cloud pack not built), and those asked for
+  private readonly sets = new Map<IconSetId, IconSet | null>();
+  private readonly asked = new Set<IconSetId>();
   private worker: Worker | undefined;
   private nextId = 1;
   private readonly waiting = new Map<number, Waiting>();
@@ -328,11 +351,15 @@ export class BoardIcons {
       return;
     }
 
-    if (!this.set) {
-      this.load();
+    const id = setOfName(name);
+    const set = this.sets.get(id);
+
+    if (set === undefined) {
+      this.load(id);
       return;
     }
 
+    const icon = set?.byName.get(name);
     const cell = this.atlas.want(name, iconLevel(Math.max(width, height) * this.pixels));
 
     if (!cell) {
@@ -348,38 +375,54 @@ export class BoardIcons {
     }
 
     writeIcon(this.data, this.count * ICON_FLOATS, x, y, width, height, angle, rank);
-    writeCell(this.data, this.bytes, this.count * ICON_FLOATS, cell, color);
+    writeCell(
+      this.data,
+      this.bytes,
+      this.count * ICON_FLOATS,
+      cell,
+      color,
+      cellThresholded(cell, icon?.kind ?? 'stroke'),
+      iconTinted(icon, color),
+    );
     this.count += 1;
   }
 
-  // The library asked for once, a frame asked for when it is in
-  private load(): void {
-    if (this.asked) {
+  // A set asked for once, a frame asked for when it is in
+  private load(id: IconSetId): void {
+    if (this.asked.has(id)) {
       return;
     }
 
-    this.asked = true;
-    loadIcons().then(
+    this.asked.add(id);
+    loadIconSet(id).then(
       (set) => {
-        this.set = set;
+        this.sets.set(id, set);
         this.requestFrame();
       },
       () => {
-        // Asked again at the next icon met
-        this.asked = false;
+        // Asked again at the next icon of the set met
+        this.asked.delete(id);
       },
     );
   }
 
-  // A cell drawn by the worker: the icon's paths, none for a name the library does not hold
+  // A cell drawn: a cloud icon's SVG decoded here (a "?" when it cannot be), the others by the
+  // worker (none for a name its set does not hold)
   private drawCell(name: string, level: number): Promise<ImageBitmap> {
+    const icon: IconEntry | undefined = this.sets.get(setOfName(name))?.byName.get(name);
+
+    if (icon?.kind === 'image' && icon.svg !== undefined) {
+      return decodeImageCell(icon.svg, level).catch(() => this.drawByWorker(undefined, level));
+    }
+
+    return this.drawByWorker(icon, level);
+  }
+
+  // A cell asked of the worker
+  private drawByWorker(icon: IconEntry | undefined, level: number): Promise<ImageBitmap> {
     this.worker ??= this.startWorker();
     const id = this.nextId++;
-    const request: IconDrawRequest = {
-      id,
-      paths: this.set?.byName.get(name)?.d ?? null,
-      level,
-    };
+    const request: IconDrawRequest = iconDrawRequest(id, icon, level);
 
     return new Promise((resolve, reject) => {
       this.waiting.set(id, { resolve, reject });
@@ -508,13 +551,55 @@ function writeIcon(
   target[at + 5] = rank;
 }
 
-// An icon's cell and colour written at `at`
-function writeCell(
+/**
+ * decodeImageCell
+ *
+ * Args:    svg: a cloud icon's SVG; level: the cell's size
+ * Returns: the cell's picture: the SVG decoded by an image at the size it takes in the cell (on
+ *          the main thread, as a worker has no image decoder for SVG), drawn in the cell's box
+ */
+async function decodeImageCell(svg: string, level: number): Promise<ImageBitmap> {
+  const side = Math.round(level * CELL_ICON_SHARE);
+  const url = URL.createObjectURL(new Blob([sizedSvg(svg, side)], { type: 'image/svg+xml' }));
+
+  try {
+    const image = new Image(side, side);
+    image.src = url;
+    await image.decode();
+    const canvas = new OffscreenCanvas(level, level);
+    const context = canvas.getContext('2d');
+
+    if (!context) {
+      throw new Error('No 2D context');
+    }
+
+    drawImageCell(context, image, level);
+
+    return canvas.transferToImageBitmap();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/**
+ * writeCell
+ *
+ * Args:
+ *   - target, bytes: the instances, as floats and bytes; at: the instance's first float
+ *   - cell:          its cell; color: its brick's colour
+ *   - thresholded:   whether its cell's coverage is thresholded (cellThresholded)
+ *   - tinted:        whether it is drawn in its colour, else in its cell's own colours
+ *
+ * Purpose: an icon's cell and style written into its instance (exported for its tests)
+ */
+export function writeCell(
   target: Float32Array,
   bytes: Uint8Array,
   at: number,
   cell: AtlasCell,
   color: number,
+  thresholded: boolean,
+  tinted: boolean,
 ): void {
   target[at + 6] = cell.u0;
   target[at + 7] = cell.v0;
@@ -522,8 +607,8 @@ function writeCell(
   target[at + 9] = cell.v1;
   const b = (at + 10) * 4;
   bytes[b] = color;
-  bytes[b + 1] = cell.sdf ? 255 : 0;
-  bytes[b + 2] = 0;
+  bytes[b + 1] = thresholded ? 255 : 0;
+  bytes[b + 2] = tinted ? 255 : 0;
   bytes[b + 3] = 0;
   target[at + 11] = 0;
 }
