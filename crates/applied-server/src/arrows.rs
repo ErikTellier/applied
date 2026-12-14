@@ -12,7 +12,7 @@ use applied_contracts::arrow::{
     ARROW_TEXT_SIZE, ArrowEnd, ArrowFields, LABEL_MIDDLE, bends_from_blob, bends_to_blob,
     encode_arrows,
 };
-use applied_contracts::brick::{INSIDE_ORIGIN, groups_from_blob, groups_to_blob};
+use applied_contracts::brick::{DASH_DOTTED, INSIDE_ORIGIN, groups_from_blob, groups_to_blob};
 use applied_contracts::change::{ArrowPatch, BrickRef};
 use applied_contracts::numbers::{f32_stored, f32_value};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -23,14 +23,15 @@ use crate::db::{DbError, next_value};
 /// The columns of an arrow, in the order they are written and read.
 pub const ARROW_COLUMNS: &str = "start_brick, start_side, start_at, start_x, start_y, end_brick, end_side, end_at, \
      end_x, end_y, width, dashed, start_head, end_head, route, bends, text, text_size, label_at, color, groups, locked, \
-     start_arrow, end_arrow, start_carried, end_carried";
+     start_arrow, end_arrow, start_carried, end_carried, line_width, text_px, line_height";
 
 // The number of ARROW_COLUMNS
-const ARROW_COLUMN_COUNT: usize = 26;
+const ARROW_COLUMN_COUNT: usize = 29;
 
-// The last ARROW_COLUMNS, the hosts and the carried flags (docs/specs/free-anchors.md), which
-// arrow_change keeps NOT NULL: a deletion's change writes them 0
-const ANCHOR_COLUMN_COUNT: usize = 4;
+// The last ARROW_COLUMNS, the hosts and the carried flags (docs/specs/free-anchors.md), then the
+// POCs' values (docs/specs/figma-like-pocs.md), which arrow_change keeps NOT NULL: a deletion's
+// change writes them 0
+const ANCHOR_COLUMN_COUNT: usize = 7;
 
 /// The most arrows a chain of hosts holds, the arrow and those it sits on, through others
 /// (docs/specs/free-anchors.md: a note on a message on a lifeline on a frame's line).
@@ -93,6 +94,10 @@ pub fn save_arrow_create(
         color: arrow.color,
         groups: arrow.groups.clone(),
         locked: arrow.locked,
+        line_width: arrow.line_width,
+        text_px: arrow.text_px,
+        line_height: arrow.line_height,
+        dotted: arrow.dotted,
     };
     let id: i64 = connection.query_row(
         &format!(
@@ -147,8 +152,22 @@ pub fn save_arrow_update(
         set("width", i64::from(width).into());
     }
 
-    if let Some(dashed) = fields.dashed {
-        set("dashed", i64::from(dashed).into());
+    // A dotted line is stored as dashed 2 (docs/specs/figma-like-pocs.md): a patch giving its
+    // dashes gives its dots too (change.rs), one giving its dots alone keeps its dashes
+    if fields.dashed.is_some() || fields.dotted.is_some() {
+        let dashed = fields.dashed.unwrap_or(prior.dashed);
+        let dotted = fields.dotted.unwrap_or(prior.dotted);
+        set("dashed", dash_value(dashed, dotted).into());
+    }
+
+    for (column, value) in [
+        ("line_width", fields.line_width),
+        ("text_px", fields.text_px),
+        ("line_height", fields.line_height),
+    ] {
+        if let Some(value) = value {
+            set(column, i64::from(value).into());
+        }
     }
 
     for (column, value) in [
@@ -413,6 +432,7 @@ pub fn fields_of(row: &Row, first: usize) -> rusqlite::Result<ArrowFields> {
         },
         width: row.get::<_, Option<i64>>(first + 10)?.unwrap_or(1) as u8,
         dashed: row.get::<_, Option<i64>>(first + 11)?.unwrap_or(0) != 0,
+        dotted: row.get::<_, Option<i64>>(first + 11)? == Some(i64::from(DASH_DOTTED)),
         start_head: small(12)?,
         end_head: small(13)?,
         route: small(14)?,
@@ -439,6 +459,10 @@ pub fn fields_of(row: &Row, first: usize) -> rusqlite::Result<ArrowFields> {
         ),
         // One logged before the locks is unlocked (docs/specs/lock.md)
         locked: row.get::<_, Option<i64>>(first + 21)?.unwrap_or(0) != 0,
+        // The POCs' values, 0 in a change logged before them (docs/specs/figma-like-pocs.md)
+        line_width: small(26)?,
+        text_px: small(27)?,
+        line_height: small(28)?,
     })
 }
 
@@ -731,7 +755,7 @@ fn values_of(arrow: &ArrowFields) -> Vec<rusqlite::types::Value> {
         stored_place(arrow.end.x).into(),
         stored_place(arrow.end.y).into(),
         i64::from(arrow.width).into(),
-        i64::from(arrow.dashed).into(),
+        dash_value(arrow.dashed, arrow.dotted).into(),
         i64::from(arrow.start_head).into(),
         i64::from(arrow.end_head).into(),
         i64::from(arrow.route).into(),
@@ -746,7 +770,19 @@ fn values_of(arrow: &ArrowFields) -> Vec<rusqlite::types::Value> {
         host_value(arrow.end.arrow).into(),
         i64::from(arrow.start.carried).into(),
         i64::from(arrow.end.carried).into(),
+        i64::from(arrow.line_width).into(),
+        i64::from(arrow.text_px).into(),
+        i64::from(arrow.line_height).into(),
     ]
+}
+
+// The dashed column of a line: 0 solid, 1 dashed, 2 dotted (docs/specs/figma-like-pocs.md)
+fn dash_value(dashed: bool, dotted: bool) -> i64 {
+    if dotted {
+        i64::from(DASH_DOTTED)
+    } else {
+        i64::from(dashed)
+    }
 }
 
 impl std::fmt::Display for ArrowRefError {

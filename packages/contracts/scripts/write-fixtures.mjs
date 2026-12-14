@@ -8,7 +8,14 @@ import { Buffer } from 'node:buffer';
 import { writeFileSync } from 'node:fs';
 import { URL } from 'node:url';
 import { encodeArrows } from '../dist/board.arrow.js';
-import { allocateBricks, borderOfWidth, textOfSize } from '../dist/board.brick.js';
+import {
+  allocateBricks,
+  borderOfWidth,
+  fontOf,
+  packShadow,
+  sizingOf,
+  textOfSize,
+} from '../dist/board.brick.js';
 import { parseChanges } from '../dist/board.change.js';
 import { encodeChunk } from '../dist/board.chunk.js';
 import { foldText } from '../dist/board.fold.js';
@@ -69,6 +76,7 @@ function chunkCase(
   looks = false,
   rich = false,
   paints = false,
+  extras = false,
 ) {
   const next = random(seed);
   const size = 32768;
@@ -182,6 +190,31 @@ function chunkCase(
     if (rich) {
       row.rich = row.shape <= 5 && i % 2 === 0 ? 1 : 0;
     }
+
+    // The POCs' values (docs/specs/figma-like-pocs.md), in their case alone: a font, a line
+    // height, a shadow and a sizing on some bricks, a dotted border, a picture filling a
+    // rectangle or an ellipse, contained in one of two
+    if (extras) {
+      row.font = i % 3 === 0 ? fontOf(i % 4, (i >> 2) % 4) : 0;
+      row.lineHeight = i % 4 === 1 ? 100 + ((i * 7) % 101) : 0;
+      row.shadow =
+        i % 5 === 2
+          ? packShadow({
+              x: (i % 128) - 64,
+              y: 63 - (i % 128),
+              blur: i % 65,
+              color: (i * 11) % 255,
+            })
+          : 0;
+      row.sizing = i % 6 === 3 ? sizingOf(i % 3, (i >> 1) % 3) : 0;
+      row.dashed = i % 7 === 4 ? 2 : row.dashed;
+
+      if ((row.shape === 0 || row.shape === 1) && i % 4 === 3) {
+        row.image = 'f'.repeat(62) + ['01', '02'][i % 2];
+        row.imageAverage = 0x445566;
+        row.imageFit = (i >> 2) % 2;
+      }
+    }
   });
   // In drawing order: by order, then by id
   rows.sort((a, b) => a.order - b.order || a.id - b.id);
@@ -213,6 +246,10 @@ function chunkCase(
       'textPx',
     ]) {
       bricks[key][i] = row[key];
+    }
+
+    for (const key of ['font', 'lineHeight', 'shadow', 'sizing', 'imageFit']) {
+      bricks[key][i] = row[key] ?? 0;
     }
 
     bricks.image[i] = row.image;
@@ -273,6 +310,9 @@ const chunks = [
   chunkCase('rich texts', 3, -4, 40, 8, 5, false, false, false, true),
   // Bricks painted in a board's own colours among the theme's (docs/specs/free-values.md)
   chunkCase('board colours', 1, 1, 30, 9, 0, false, false, false, false, true),
+  // Fonts, line heights, shadows, sizings, dotted borders and pictures filling boxes
+  // (docs/specs/figma-like-pocs.md)
+  chunkCase('bricks with extras', -1, 2, 60, 10, 0, false, false, false, false, false, true),
 ];
 
 // The labels the arrows' cases draw from: none, short, accented, wrapped, beyond the BMP
@@ -307,6 +347,24 @@ function arrowsCase(name, count, seed, origin = 0) {
     locked: i % 4 === 3,
   }));
   const ids = arrows.map((_, i) => 3 + i * 2);
+
+  // The POCs' values (docs/specs/figma-like-pocs.md): a line of its own width, a label of its
+  // own size and line height, dots, on some arrows
+  arrows.forEach((arrow, i) => {
+    if (i % 4 === 2) {
+      arrow.lineWidth = 1 + ((i * 5) % 24);
+      arrow.textPx = 8 + ((i * 9) % 121);
+    }
+
+    if (i % 6 === 1) {
+      arrow.lineHeight = 100 + ((i * 3) % 101);
+    }
+
+    if (i % 5 === 3) {
+      arrow.dashed = true;
+      arrow.dotted = true;
+    }
+  });
 
   // Free anchors (docs/specs/free-anchors.md): some starts on the arrow before, some free ends
   // carried by an anchored start
@@ -643,6 +701,57 @@ const bodies = [
   update({ textPx: 7 }),
   update({ textPx: 129 }),
   { changes: [{ op: 'create', ref: 'a', brick: { ...stroke, borderWidth: 4 } }] },
+  // The POCs' values (docs/specs/figma-like-pocs.md): stored as given, checked to their ranges
+  update({ font: 0b1110, lineHeight: 140, sizing: 0b1001, imageFit: 1 }),
+  update({ font: 16 }),
+  update({ lineHeight: 99 }),
+  update({ lineHeight: 201 }),
+  update({ lineHeight: 0 }),
+  update({ shadow: packShadow({ x: -64, y: 63, blur: 64, color: 254 }) }),
+  update({ shadow: packShadow({ x: 0, y: 0, blur: 65, color: 0 }) }),
+  update({ shadow: packShadow({ x: 0, y: 4, blur: 8, color: 255 }) }),
+  update({ shadow: -1 }),
+  update({ shadow: 2 ** 32 }),
+  update({ sizing: 3 }),
+  update({ sizing: 2 << 2 }),
+  update({ sizing: 16 }),
+  update({ imageFit: 2 }),
+  update({ dotted: true }),
+  update({ dashed: false }),
+  update({ dotted: 1 }),
+  update({ layout: (0x8000_0000 | 1 | (12 << 15) | (20 << 23)) >>> 0 }),
+  update({ layout: (0x8000_0000 | 3 | (255 << 15) | (255 << 23) | (10 << 7)) >>> 0 }),
+  update({ layout: (0x8000_0000 | 1 | (1 << 2)) >>> 0 }),
+  update({ layout: (0x8000_0000 | 0) >>> 0 }),
+  {
+    changes: [
+      {
+        op: 'create',
+        ref: 'a',
+        brick: { ...brick, image: 'ab'.repeat(32), imageFit: 1, dashed: true, dotted: true },
+      },
+      { op: 'create', ref: 'e', brick: { ...brick, shape: 1, image: 'cd'.repeat(32) } },
+      {
+        op: 'create',
+        ref: 'f',
+        brick: { ...brick, shape: 5, width: 800, height: 600, sizing: 0b0101, font: 7 },
+      },
+      {
+        op: 'create',
+        kind: 'arrow',
+        ref: 'r',
+        arrow: { ...arrow, lineWidth: 5, textPx: 14, lineHeight: 150, dotted: true },
+      },
+      { op: 'update', kind: 'arrow', id: 3, fields: { lineWidth: 0, dashed: true } },
+      { op: 'update', kind: 'arrow', id: 3, fields: { textPx: 128, dotted: false } },
+    ],
+  },
+  { changes: [{ op: 'create', ref: 'd', brick: { ...brick, shape: 3, image: 'ab'.repeat(32) } }] },
+  { changes: [{ op: 'create', ref: 'd', brick: { ...brick, shape: 5, imageFit: 1 } }] },
+  { changes: [{ op: 'create', kind: 'arrow', ref: 'r', arrow: { ...arrow, lineWidth: 25 } }] },
+  { changes: [{ op: 'create', kind: 'arrow', ref: 'r', arrow: { ...arrow, textPx: 7 } }] },
+  { changes: [{ op: 'create', kind: 'arrow', ref: 'r', arrow: { ...arrow, lineHeight: 50 } }] },
+  { changes: [{ op: 'create', kind: 'arrow', ref: 'r', arrow: { ...arrow, dotted: 'yes' } }] },
   // Rich texts (docs/specs/rich-text.md): any brick with a text may be rich, a stroke may not;
   // the flag is a boolean
   {
@@ -846,6 +955,31 @@ layoutCases.push(
     ]),
   },
 );
+
+// Free gaps and paddings, in board units (docs/specs/figma-like-pocs.md)
+for (const [name, layout] of [
+  [
+    'a free column, gap 12, padding 20',
+    { mode: 1, gap: 12, padding: 20, columns: 2, children: 0, free: true },
+  ],
+  [
+    'a free row, gap 5, padding 0, start',
+    { mode: 2, gap: 5, padding: 0, columns: 2, children: 1, free: true },
+  ],
+  [
+    'a free grid of 2, gap 255, padding 255',
+    { mode: 3, gap: 255, padding: 255, columns: 2, children: 2, free: true },
+  ],
+]) {
+  const frame = { x: -12.3, y: 7.7, width: 260.5, height: 180 };
+  layoutCases.push({
+    name,
+    frame,
+    layout: packLayout(layout),
+    children: rows,
+    placed: placeChildren(frame, layout, rows),
+  });
+}
 const boxes = [
   { id: 4, x: 200, y: 10, width: 80, height: 40 },
   { id: 2, x: 10, y: 12, width: 80, height: 40 },

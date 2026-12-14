@@ -9,7 +9,8 @@ use std::collections::HashMap;
 
 use applied_contracts::brick::turned_box;
 use applied_contracts::brick::{
-    MAX_ORDER, ORDER_START, ORDER_STEP, SHAPE_CARD, SHAPE_FRAME, groups_from_blob, groups_to_blob,
+    DASH_DOTTED, MAX_ORDER, ORDER_START, ORDER_STEP, SHAPE_CARD, SHAPE_FRAME, groups_from_blob,
+    groups_to_blob,
 };
 use applied_contracts::change::{BoardChange, BrickFields, BrickPatch, brick_rule};
 use applied_contracts::chunk::{cell_of, chunk_of};
@@ -147,7 +148,7 @@ fn as_batch(error: DbError) -> DbError {
 type Span = (i64, i64, i64, i64, i64, i64);
 
 /// The brick table's columns, in the order `brick_of_row` reads them.
-pub const BRICK_COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px";
+pub const BRICK_COLUMNS: &str = "x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, font, line_height, shadow, sizing, image_fit";
 
 // The order of a brick created without one: over the board's top, within the orders' range (at
 // its end, one order for every brick then created, the id deciding; docs/specs/stacking-order.md)
@@ -171,7 +172,7 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
     };
     known_image(connection, &brick.image)?;
     let id: i64 = connection.query_row(
-        &format!("INSERT INTO brick ({BRICK_COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28) RETURNING id"),
+        &format!("INSERT INTO brick ({BRICK_COLUMNS}, cell_x, cell_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33) RETURNING id"),
         params![
             x,
             y,
@@ -179,7 +180,7 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
             f32_stored(brick.height),
             brick.fill,
             brick.border,
-            brick.dashed,
+            dash_value(brick.dashed, brick.dotted),
             brick.text,
             brick.text_size,
             brick.shape,
@@ -199,6 +200,11 @@ fn create_brick(connection: &Connection, brick: &BrickFields) -> Result<(i64, i6
             brick.rich.unwrap_or(false),
             brick.border_width,
             brick.text_px,
+            brick.font,
+            brick.line_height,
+            brick.shadow,
+            brick.sizing,
+            brick.image_fit,
             cell_of(x),
             cell_of(y),
         ],
@@ -258,8 +264,32 @@ fn update_brick(connection: &Connection, id: u64, fields: &BrickPatch) -> Result
         set("text_px", i64::from(px).into());
     }
 
-    if let Some(dashed) = fields.dashed {
-        set("dashed", i64::from(dashed).into());
+    // A dotted border is stored as dashed 2 (docs/specs/figma-like-pocs.md): a patch giving its
+    // dashes gives its dots too (change.rs), one giving its dots alone keeps its dashes
+    if fields.dashed.is_some() || fields.dotted.is_some() {
+        let dashed = fields
+            .dashed
+            .unwrap_or_else(|| prior.as_ref().is_some_and(|brick| brick.dashed));
+        let dotted = fields
+            .dotted
+            .unwrap_or_else(|| prior.as_ref().is_some_and(|brick| brick.dotted));
+        set("dashed", dash_value(dashed, dotted).into());
+    }
+
+    // The POCs' values (docs/specs/figma-like-pocs.md)
+    for (column, value) in [
+        ("font", fields.font),
+        ("line_height", fields.line_height),
+        ("sizing", fields.sizing),
+        ("image_fit", fields.image_fit),
+    ] {
+        if let Some(value) = value {
+            set(column, i64::from(value).into());
+        }
+    }
+
+    if let Some(shadow) = fields.shadow {
+        set("shadow", i64::from(shadow).into());
     }
 
     if let Some(text) = &fields.text {
@@ -454,6 +484,15 @@ fn place_of(connection: &Connection, id: i64) -> Result<Span, DbError> {
     Ok((corner.0, corner.1, end.0, end.1, start.0, start.1))
 }
 
+// The dashed column of a border: 0 solid, 1 dashed, 2 dotted (docs/specs/figma-like-pocs.md)
+fn dash_value(dashed: bool, dotted: bool) -> u8 {
+    if dotted {
+        DASH_DOTTED
+    } else {
+        u8::from(dashed)
+    }
+}
+
 /// read_brick
 ///
 /// Args:    connection; id: a brick's
@@ -483,6 +522,7 @@ pub fn brick_of_row(row: &rusqlite::Row, first: usize) -> rusqlite::Result<Brick
         fill: row.get(at(4))?,
         border: row.get(at(5))?,
         dashed: row.get::<_, i64>(at(6))? != 0,
+        dotted: row.get::<_, i64>(at(6))? == i64::from(DASH_DOTTED),
         text: row.get(at(7))?,
         text_size: row.get(at(8))?,
         shape: row.get(at(9))?,
@@ -502,6 +542,11 @@ pub fn brick_of_row(row: &rusqlite::Row, first: usize) -> rusqlite::Result<Brick
         rich: Some(row.get::<_, i64>(at(23))? != 0),
         border_width: row.get(at(24))?,
         text_px: row.get(at(25))?,
+        font: row.get(at(26))?,
+        line_height: row.get(at(27))?,
+        shadow: row.get(at(28))?,
+        sizing: row.get(at(29))?,
+        image_fit: row.get(at(30))?,
     })
 }
 
@@ -517,7 +562,7 @@ fn log_change(
     connection.execute(
         &format!(
             "INSERT INTO brick_change (seq, brick_id, op, from_cx, from_cy, from_cx2, from_cy2, from_bx, from_by, {BRICK_COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35)"
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40)"
         ),
         params![
             seq,
@@ -535,7 +580,7 @@ fn log_change(
             brick.map(|b| b.height),
             brick.map(|b| b.fill),
             brick.map(|b| b.border),
-            brick.map(|b| b.dashed),
+            brick.map(|b| dash_value(b.dashed, b.dotted)),
             brick.map(|b| b.text.clone()),
             brick.map(|b| b.text_size),
             brick.map(|b| b.shape),
@@ -559,6 +604,12 @@ fn log_change(
             brick.map_or(0, |b| b.border_width),
             // NOT NULL: a deletion logs its preset's size
             brick.map_or(0, |b| b.text_px),
+            // NOT NULL: a deletion logs none of the POCs' values (docs/specs/figma-like-pocs.md)
+            brick.map_or(0, |b| b.font),
+            brick.map_or(0, |b| b.line_height),
+            brick.map_or(0, |b| b.shadow),
+            brick.map_or(0, |b| b.sizing),
+            brick.map_or(0, |b| b.image_fit),
         ],
     )?;
 

@@ -22,6 +22,7 @@ import {
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import {
+  type ChunkExtras,
   CHUNK_SIZE,
   letteringOf,
   NO_IMAGE_INDEX,
@@ -32,6 +33,7 @@ import {
 import { STROKE_HIGHLIGHTER, toBase64 } from '@applied/contracts/stroke';
 import { LIVE_INSTANCE_BYTES } from './board-bricks.js';
 import {
+  extraFieldsAt,
   groupsAt,
   iconNameAt,
   insideAtIndex,
@@ -59,6 +61,7 @@ import {
   LOOK_OFFSET,
   lookAt,
   lookHalves,
+  SHADOW_OFFSET,
   shapeAt,
 } from './gpu-layout.js';
 import { KIND_HIDDEN, setStrokeKind, type ChunkStrokes } from './stroke-shape.js';
@@ -94,6 +97,7 @@ export interface BakedChunk {
   icons?: ChunkIcons | undefined;
   insides?: ChunkInsides | undefined;
   layouts?: ChunkLayouts | undefined;
+  extras?: ChunkExtras | undefined;
 }
 
 /**
@@ -282,6 +286,8 @@ export class LiveLayer {
         // Absent for a preset's width, as the server sends it (docs/specs/free-values.md)
         ...((BORDER_HALVES as readonly number[]).includes(halves) ? {} : { borderWidth: halves }),
         ...(code >= TEXT_SIZES.length ? { textPx: code } : {}),
+        // Absent for today's values, as the server sends them (docs/specs/figma-like-pocs.md)
+        ...extraFieldsAt(chunk.extras, index),
       };
     }
 
@@ -704,6 +710,8 @@ export function writeLiveInstance(
   ]);
   // The look (docs/specs/shape-settings.md, more-shapes.md)
   new Uint16Array(instances.buffer, at * 4 + LOOK_OFFSET, 2).set(lookHalves(fields.look ?? 0));
+  // The shadow, carried and not drawn yet (docs/specs/figma-like-pocs.md)
+  new Uint32Array(instances.buffer, at * 4 + SHADOW_OFFSET, 1)[0] = fields.shadow ?? 0;
   instances[at + CHUNK_FLOATS] = rank;
 }
 

@@ -12,12 +12,17 @@
 // their names, which are taken out of its texts: an icon's name is never drawn as a text. Its
 // frames' insides (docs/specs/insides.md) are copied apart, for the page to find each compact
 // frame and its region, and so are their layouts (docs/specs/container-layout.md), for the edits
-// to place a frame's children.
+// to place a frame's children. Its bricks' extras (docs/specs/figma-like-pocs.md: a font, a line
+// height, a sizing, an image fit, a shadow or a dotted border) are copied apart too, for the page
+// to keep them when it edits a baked brick.
 import { SHAPE_ICON } from '@applied/contracts/brick';
+import type { BrickFields } from '@applied/contracts/change';
 import {
   type Chunk,
+  type ChunkExtras,
   chunkImageHash,
   decodeChunk,
+  DOTTED_FIT_BIT,
   letteringShape,
   NO_IMAGE_INDEX,
 } from '@applied/contracts/chunk';
@@ -69,6 +74,17 @@ export async function loadChunk(url: string, load: typeof fetch = fetch): Promis
       chunk.layouts.index.length === 0
         ? undefined
         : { index: chunk.layouts.index.slice(), layout: chunk.layouts.layout.slice() },
+    extras:
+      chunk.extras.index.length === 0
+        ? undefined
+        : {
+            index: chunk.extras.index.slice(),
+            font: chunk.extras.font.slice(),
+            lineHeight: chunk.extras.lineHeight.slice(),
+            sizing: chunk.extras.sizing.slice(),
+            fit: chunk.extras.fit.slice(),
+            shadow: chunk.extras.shadow.slice(),
+          },
   };
 }
 
@@ -261,6 +277,44 @@ export interface LoadedChunk {
   icons: ChunkIcons | undefined;
   insides: ChunkInsides | undefined;
   layouts: ChunkLayouts | undefined;
+  extras: ChunkExtras | undefined;
+}
+
+/**
+ * extraFieldsAt
+ *
+ * Args:    extras: a chunk's; i: a brick's index in it
+ * Returns: the brick's POCs' values (docs/specs/figma-like-pocs.md), each only when it is not 0,
+ *          as the server sends a live brick's; nothing for a brick the extras do not list
+ * Purpose: few bricks have one, so the short list is read whole
+ */
+export function extraFieldsAt(
+  extras: ChunkExtras | undefined,
+  i: number,
+): Pick<BrickFields, 'font' | 'lineHeight' | 'shadow' | 'sizing' | 'imageFit' | 'dotted'> {
+  if (extras) {
+    for (let k = 0; k < extras.index.length; k += 1) {
+      if (extras.index[k] === i) {
+        const font = extras.font[k] ?? 0;
+        const lineHeight = extras.lineHeight[k] ?? 0;
+        const shadow = extras.shadow[k] ?? 0;
+        const sizing = extras.sizing[k] ?? 0;
+        const fit = extras.fit[k] ?? 0;
+        const imageFit = fit & 1;
+
+        return {
+          ...(font === 0 ? {} : { font }),
+          ...(lineHeight === 0 ? {} : { lineHeight }),
+          ...(shadow === 0 ? {} : { shadow }),
+          ...(sizing === 0 ? {} : { sizing }),
+          ...(imageFit === 0 ? {} : { imageFit }),
+          ...((fit >>> DOTTED_FIT_BIT) & 1 ? { dotted: true } : {}),
+        };
+      }
+    }
+  }
+
+  return {};
 }
 
 /**

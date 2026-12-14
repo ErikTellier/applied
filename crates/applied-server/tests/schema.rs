@@ -142,7 +142,7 @@ fn keeps_within_a_bricks_limits() {
             ("height", "2047"),
             ("fill", "7"),
             ("border", "2"),
-            ("dashed", "1"),
+            ("dashed", "2"),
             ("text", "(SELECT replace(printf('%.500c', 'x'), 'x', 'é'))"),
             ("text_size", "7"),
             ("shape", "5"),
@@ -152,6 +152,12 @@ fn keeps_within_a_bricks_limits() {
             ("points", "zeroblob(5124)"),
             ("cell_x", "0"),
             ("cell_y", "0"),
+            // The POCs' values at their limits (docs/specs/figma-like-pocs.md)
+            ("font", "15"),
+            ("line_height", "200"),
+            ("shadow", "4294967295"),
+            ("sizing", "10"),
+            ("image_fit", "1"),
         ];
         for pair in &mut values {
             if pair.0 == column {
@@ -181,7 +187,7 @@ fn keeps_within_a_bricks_limits() {
         ("height", "2048", "height BETWEEN 1 AND 2047"),
         ("fill", "255", "fill BETWEEN 0 AND 254"),
         ("border", "3", "border BETWEEN 0 AND 2"),
-        ("dashed", "2", "dashed IN (0, 1)"),
+        ("dashed", "3", "dashed BETWEEN 0 AND 2"),
         ("text", "printf('%.501c', 'a')", "length(text) <= 500"),
         ("text_size", "8", "text_size BETWEEN 0 AND 7"),
         ("shape", "10", "shape BETWEEN 0 AND 9"),
@@ -189,6 +195,12 @@ fn keeps_within_a_bricks_limits() {
         ("hand_sized", "2", "hand_sized IN (0, 1)"),
         ("color", "255", "color BETWEEN 0 AND 254"),
         ("align", "3", "align BETWEEN 0 AND 2"),
+        ("font", "16", "font BETWEEN 0 AND 15"),
+        ("line_height", "99", "line_height = 0 OR"),
+        ("shadow", "4294967296", "shadow BETWEEN 0 AND"),
+        ("sizing", "3", "(sizing & 3) < 3"),
+        ("sizing", "11", "sizing BETWEEN 0 AND 10"),
+        ("image_fit", "2", "image_fit IN (0, 1)"),
     ] {
         let message = refused(&connection, &insert(column, value));
         assert!(message.contains(check), "{column}: {message}");

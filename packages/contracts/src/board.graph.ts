@@ -19,10 +19,10 @@ import {
 } from './board.arrow.js';
 import {
   DIRECTION_RIGHT,
-  GRAPH_GAPS,
   LAYOUT_LAYERS,
-  LAYOUT_PADDINGS,
   LAYOUT_RADIAL,
+  layoutGap,
+  layoutPadding,
   type Layout,
   type LayoutBox,
 } from './board.layout.js';
@@ -98,8 +98,8 @@ export function arrangeGraph(
   links: readonly GraphLink[],
 ): GraphPlaced {
   const count = children.length;
-  const gap = GRAPH_GAPS[layout.gap] ?? GRAPH_GAPS[0];
-  const padding = LAYOUT_PADDINGS[layout.padding] ?? 0;
+  const gap = layoutGap(layout);
+  const padding = layoutPadding(layout);
   const valid = links.filter(
     (link) =>
       link.from !== link.to &&

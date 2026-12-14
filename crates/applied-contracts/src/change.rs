@@ -10,15 +10,16 @@ use crate::arrow::{
 };
 use crate::brick::{
     BORDER_THICK, INSIDE_END_X, INSIDE_END_Y, INSIDE_ORIGIN, MAX_ALIGN, MAX_BORDER_HALVES,
-    MAX_BRICK_SIDE, MAX_GROUP_DEPTH, MAX_GROUP_ID, MAX_INSIDE_ID, MAX_INSIDE_SCALE,
-    MAX_LABEL_TEXT_SIZE, MAX_ORDER, MAX_PAINT, MAX_SHAPE, MAX_TEXT_LENGTH, MAX_TEXT_PX,
-    MIN_BRICK_SIDE, MIN_ICON_SIDE, MIN_INSIDE_SCALE, MIN_STROKE_SIDE, MIN_TEXT_PX, MIN_TEXT_SIDE,
-    SHAPE_CARD, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT,
-    TEXT_SIZES, angle_of, angle_step, border_of_width, group_rule, is_icon_name, is_image_hash,
+    MAX_BRICK_SIDE, MAX_FONT, MAX_GROUP_DEPTH, MAX_GROUP_ID, MAX_IMAGE_FIT, MAX_INSIDE_ID,
+    MAX_INSIDE_SCALE, MAX_LABEL_TEXT_SIZE, MAX_LINE_HEIGHT, MAX_ORDER, MAX_PAINT, MAX_SHAPE,
+    MAX_TEXT_LENGTH, MAX_TEXT_PX, MIN_BRICK_SIDE, MIN_ICON_SIDE, MIN_INSIDE_SCALE, MIN_LINE_HEIGHT,
+    MIN_STROKE_SIDE, MIN_TEXT_PX, MIN_TEXT_SIDE, SHAPE_CARD, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE,
+    SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of, angle_step, border_of_width,
+    group_rule, has_image_fill, is_icon_name, is_image_hash, is_line_height, is_shadow, is_sizing,
     text_of_size,
 };
 use crate::chunk::CHUNK_STEP;
-use crate::layout::{MAX_LAYOUT_VALUE, NO_LAYOUT, is_layout};
+use crate::layout::{NO_LAYOUT, is_layout};
 use crate::look::{NO_LOOK, is_look, look_rule, min_side_of};
 use crate::numbers::js_round;
 use crate::rich_text::has_rich_text;
@@ -77,6 +78,16 @@ pub struct BrickFields {
     pub layout: Option<u32>,
     pub look: Option<u32>,
     pub rich: Option<bool>,
+    /// The POCs' values (docs/specs/figma-like-pocs.md, the Storage), each 0 (false) for today's
+    /// look: the text's font (font_of), its line height in percent (100 to 200), the drop shadow
+    /// (pack_shadow), the sizing along each axis (sizing_of), how a picture fills the box, and a
+    /// dashed border's dots (the column's DASH_DOTTED).
+    pub font: u8,
+    pub line_height: u8,
+    pub shadow: u32,
+    pub sizing: u8,
+    pub image_fit: u8,
+    pub dotted: bool,
 }
 
 /// brick_rule
@@ -98,8 +109,14 @@ pub struct BrickFields {
 /// (docs/specs/container-layout.md); corners, a slant and
 /// points are a rectangle's, a fill opacity a filled shape's, and a rectangle or an ellipse may be
 /// 8 a side (docs/specs/shape-settings.md); a stroke, an image and an icon have no rich text
-/// (docs/specs/rich-text.md)
+/// (docs/specs/rich-text.md); a rectangle (its figures too) and an ellipse may hold a picture, as
+/// their fill, and its fit (docs/specs/figma-like-pocs.md)
 pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> {
+    // A picture fills a rectangle or an ellipse too (docs/specs/figma-like-pocs.md)
+    if brick.image_fit != 0 && !has_image_fill(brick.shape) {
+        return Some("only a rectangle or an ellipse has an image fit");
+    }
+
     if brick.inside.is_some_and(|inside| inside != 0) && brick.shape != SHAPE_CARD {
         return Some("only a card has an inside");
     }
@@ -151,8 +168,8 @@ pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> 
             .then_some("a side under 40 is for a free text alone");
     }
 
-    if !brick.image.is_empty() {
-        return Some("only an image has a hash");
+    if !brick.image.is_empty() && !has_image_fill(brick.shape) {
+        return Some("only an image, a rectangle or an ellipse has a hash");
     }
 
     let icon = brick.shape == SHAPE_ICON;
@@ -280,6 +297,13 @@ pub struct BrickPatch {
     pub layout: Option<u32>,
     pub look: Option<u32>,
     pub rich: Option<bool>,
+    pub font: Option<u8>,
+    pub line_height: Option<u8>,
+    pub shadow: Option<u32>,
+    pub sizing: Option<u8>,
+    pub image_fit: Option<u8>,
+    /// Set false with `dashed` whenever it is given alone: a dash clears the dots.
+    pub dotted: Option<bool>,
 }
 
 /// BrickRef
@@ -312,6 +336,11 @@ pub struct ArrowPatch {
     pub color: Option<u8>,
     pub groups: Option<Vec<u32>>,
     pub locked: Option<bool>,
+    pub line_width: Option<u8>,
+    pub text_px: Option<u8>,
+    pub line_height: Option<u8>,
+    /// Set false with `dashed` whenever it is given alone: a dash clears the dots.
+    pub dotted: Option<bool>,
 }
 
 /// BoardChange
@@ -426,7 +455,7 @@ fn parse_change(change: &Value, path: &str) -> Checked<BoardChange> {
     }
 }
 
-const BRICK_FIELDS: [&str; 26] = [
+const BRICK_FIELDS: [&str; 32] = [
     "x",
     "y",
     "width",
@@ -453,6 +482,12 @@ const BRICK_FIELDS: [&str; 26] = [
     "rich",
     "borderWidth",
     "textPx",
+    "font",
+    "lineHeight",
+    "shadow",
+    "sizing",
+    "imageFit",
+    "dotted",
 ];
 
 // The brick fields present, checked in their order, after the keys are checked; `all` when every
@@ -505,6 +540,13 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
                     "rich",
                     "borderWidth",
                     "textPx",
+                    // Nor the POCs' values: today's look (docs/specs/figma-like-pocs.md)
+                    "font",
+                    "lineHeight",
+                    "shadow",
+                    "sizing",
+                    "imageFit",
+                    "dotted",
                 ]
                 .contains(&name)
             {
@@ -546,6 +588,12 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
                 patch.border_width = Some(integer(field, &at, MAX_BORDER_HALVES)?);
             }
             "textPx" => patch.text_px = Some(text_px_value(field, &at)?),
+            "font" => patch.font = Some(integer(field, &at, MAX_FONT)?),
+            "lineHeight" => patch.line_height = Some(line_height_value(field, &at)?),
+            "shadow" => patch.shadow = Some(shadow_value(field, &at)?),
+            "sizing" => patch.sizing = Some(sizing_value(field, &at)?),
+            "imageFit" => patch.image_fit = Some(integer(field, &at, MAX_IMAGE_FIT)?),
+            "dotted" => patch.dotted = Some(boolean(field, &at)?),
             _ => patch.groups = Some(groups_value(field, &at)?),
         }
     }
@@ -575,6 +623,14 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             patch.text_px = Some(own);
         }
         None if patch.text_size.is_some() => patch.text_px = Some(0),
+        _ => {}
+    }
+
+    // Dots are a dashed line's: dotted sets the dash; a dash given alone clears the dots
+    // (docs/specs/figma-like-pocs.md)
+    match patch.dotted {
+        Some(true) => patch.dashed = Some(true),
+        None if patch.dashed.is_some() && !all => patch.dotted = Some(false),
         _ => {}
     }
 
@@ -610,6 +666,12 @@ fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
         layout: patch.layout,
         look: patch.look,
         rich: patch.rich,
+        font: patch.font.unwrap_or_default(),
+        line_height: patch.line_height.unwrap_or_default(),
+        shadow: patch.shadow.unwrap_or_default(),
+        sizing: patch.sizing.unwrap_or_default(),
+        image_fit: patch.image_fit.unwrap_or_default(),
+        dotted: patch.dotted.unwrap_or_default(),
     };
 
     match brick_rule(&brick, None) {
@@ -702,6 +764,11 @@ fn parse_arrow_change(change: &Map<String, Value>, path: &str) -> Checked<BoardC
                     groups: patch.groups.unwrap_or_default(),
                     // A create without the flag is not locked (docs/specs/lock.md)
                     locked: patch.locked.unwrap_or_default(),
+                    // Nor the POCs' values: today's look (docs/specs/figma-like-pocs.md)
+                    line_width: patch.line_width.unwrap_or_default(),
+                    text_px: patch.text_px.unwrap_or_default(),
+                    line_height: patch.line_height.unwrap_or_default(),
+                    dotted: patch.dotted.unwrap_or_default(),
                 },
             })
         }
@@ -723,7 +790,7 @@ fn parse_arrow_change(change: &Map<String, Value>, path: &str) -> Checked<BoardC
     }
 }
 
-const ARROW_FIELDS: [&str; 15] = [
+const ARROW_FIELDS: [&str; 19] = [
     "start",
     "end",
     "width",
@@ -739,11 +806,15 @@ const ARROW_FIELDS: [&str; 15] = [
     "color",
     "groups",
     "locked",
+    "lineWidth",
+    "textPx",
+    "lineHeight",
+    "dotted",
 ];
 
 // The fields an arrow's create may leave out; "heads", a head's bit at each end, is what a page
 // opened before the heads' kinds still sends
-const ARROW_OPTIONAL: [&str; 10] = [
+const ARROW_OPTIONAL: [&str; 14] = [
     "heads",
     "startHead",
     "endHead",
@@ -754,6 +825,10 @@ const ARROW_OPTIONAL: [&str; 10] = [
     "color",
     "groups",
     "locked",
+    "lineWidth",
+    "textPx",
+    "lineHeight",
+    "dotted",
 ];
 
 fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPatch> {
@@ -815,6 +890,13 @@ fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPa
             }
             "groups" => patch.groups = Some(groups_value(received, &at)?),
             "locked" => patch.locked = Some(boolean(received, &at)?),
+            // The POCs' values (docs/specs/figma-like-pocs.md): the line's own width in half units
+            // (0 keeps Thin or Thick), the label's own size (0, or any 8 to 128 units: a label's
+            // presets are its own) and line height, dots
+            "lineWidth" => patch.line_width = Some(integer(received, &at, MAX_BORDER_HALVES)?),
+            "textPx" => patch.text_px = Some(text_px_value(received, &at)?),
+            "lineHeight" => patch.line_height = Some(line_height_value(received, &at)?),
+            "dotted" => patch.dotted = Some(boolean(received, &at)?),
             "labelAt" => {
                 patch.label_at = match received.as_f64() {
                     Some(place) if (0.0..=1.0).contains(&place) => Some(place),
@@ -847,6 +929,13 @@ fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPa
                 );
             }
         }
+    }
+
+    // As a brick's border: dotted sets the dash, a dash given alone clears the dots
+    match patch.dotted {
+        Some(true) => patch.dashed = Some(true),
+        None if patch.dashed.is_some() && !all => patch.dotted = Some(false),
+        _ => {}
     }
 
     // Both ends given: a carried end needs the other anchored (an update of one end alone is
@@ -1063,10 +1152,7 @@ fn inside_value(value: &Value, path: &str) -> Checked<u32> {
 fn layout_value(value: &Value, path: &str) -> Checked<u32> {
     match value.as_f64() {
         Some(n)
-            if n.fract() == 0.0
-                && n >= 0.0
-                && n <= f64::from(MAX_LAYOUT_VALUE)
-                && is_layout(n as u32) =>
+            if n.fract() == 0.0 && n >= 0.0 && n <= f64::from(u32::MAX) && is_layout(n as u32) =>
         {
             Ok(n as u32)
         }
@@ -1159,6 +1245,42 @@ fn text_px_value(value: &Value, path: &str) -> Checked<u8> {
             path,
             &format!("not 0 nor an integer from {MIN_TEXT_PX} to {MAX_TEXT_PX}"),
         ),
+        checked => checked,
+    }
+}
+
+// A line height (docs/specs/figma-like-pocs.md): 0 for the default, else 100 to 200 percent
+fn line_height_value(value: &Value, path: &str) -> Checked<u8> {
+    match integer(value, path, MAX_LINE_HEIGHT) {
+        Ok(height) if !is_line_height(height) => refuse(
+            path,
+            &format!("not 0 nor an integer from {MIN_LINE_HEIGHT} to {MAX_LINE_HEIGHT}"),
+        ),
+        checked => checked,
+    }
+}
+
+// A drop shadow, packed (docs/specs/figma-like-pocs.md): offsets, blur and paint in their ranges
+fn shadow_value(value: &Value, path: &str) -> Checked<u32> {
+    match value.as_f64() {
+        Some(n)
+            if n.fract() == 0.0 && n >= 0.0 && n <= f64::from(u32::MAX) && is_shadow(n as u32) =>
+        {
+            Ok(n as u32)
+        }
+        _ => refuse(
+            path,
+            "not a shadow: x and y -64 to 63, a blur 0 to 64 and a paint 0 to 254, packed",
+        ),
+    }
+}
+
+// A sizing, packed (docs/specs/figma-like-pocs.md): each axis fixed, hug or fill
+fn sizing_value(value: &Value, path: &str) -> Checked<u8> {
+    match integer(value, path, u8::MAX) {
+        Ok(sizing) if !is_sizing(sizing) => {
+            refuse(path, "not a sizing: 0 to 2 a side, the width in bits 0-1")
+        }
         checked => checked,
     }
 }

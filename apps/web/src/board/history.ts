@@ -104,6 +104,14 @@ const FIELDS: readonly (keyof BrickFields)[] = [
   'rich',
   'borderWidth',
   'textPx',
+  // The POCs' values (docs/specs/figma-like-pocs.md): undone as any other change; the dots after
+  // the dashes, which a change giving them alone undoes
+  'font',
+  'lineHeight',
+  'shadow',
+  'sizing',
+  'imageFit',
+  'dotted',
 ];
 
 // The value a field has when a brick's fields leave it out: a brick made before the portals has
@@ -116,6 +124,12 @@ const ABSENT: Partial<Record<keyof BrickFields, unknown>> = {
   rich: false,
   borderWidth: 0,
   textPx: 0,
+  font: 0,
+  lineHeight: 0,
+  shadow: 0,
+  sizing: 0,
+  imageFit: 0,
+  dotted: false,
 };
 
 const ARROW_FIELDS: readonly (keyof PageArrow)[] = [
@@ -133,7 +147,21 @@ const ARROW_FIELDS: readonly (keyof PageArrow)[] = [
   'color',
   'groups',
   'locked',
+  // The POCs' values (docs/specs/figma-like-pocs.md), after the dashes as for a brick
+  'lineWidth',
+  'textPx',
+  'lineHeight',
+  'dotted',
 ];
+
+// The value an arrow's field has when its fields leave it out: an arrow made before the POCs has
+// none, and an undo must still write it back
+const ARROW_ABSENT: Partial<Record<keyof PageArrow, unknown>> = {
+  lineWidth: 0,
+  textPx: 0,
+  lineHeight: 0,
+  dotted: false,
+};
 
 const isArrow = (state: State): state is PageArrow => 'start' in state;
 
@@ -557,8 +585,14 @@ export class History implements SelectionEditor {
     const fields: Partial<PageArrow> = {};
 
     for (const field of ARROW_FIELDS) {
-      if (!sameValue(left[field], goal[field]) && !sameValue(now[field], wanted[field])) {
-        Object.assign(fields, { [field]: wanted[field] });
+      const absent = ARROW_ABSENT[field];
+      const target = wanted[field] ?? absent;
+
+      if (
+        !sameValue(left[field] ?? absent, goal[field] ?? absent) &&
+        !sameValue(now[field] ?? absent, target)
+      ) {
+        Object.assign(fields, { [field]: target });
       }
     }
 

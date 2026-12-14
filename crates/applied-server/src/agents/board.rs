@@ -559,6 +559,7 @@ pub fn layout_named(value: &Value) -> Result<u32, ToolError> {
         columns,
         children: CHILDREN_FILL,
         direction,
+        free: false,
     }))
 }
 
@@ -1473,6 +1474,12 @@ pub fn new_brick(
             layout: (layout != 0).then_some(layout),
             look: (look != NO_LOOK).then_some(look),
             rich: None,
+            font: 0,
+            line_height: 0,
+            shadow: 0,
+            sizing: 0,
+            image_fit: 0,
+            dotted: false,
         },
         placed,
         sized,
@@ -2194,6 +2201,12 @@ impl DefaultBrick for Option<BrickFields> {
             layout: None,
             look: None,
             rich: None,
+            font: 0,
+            line_height: 0,
+            shadow: 0,
+            sizing: 0,
+            image_fit: 0,
+            dotted: false,
         })
     }
 }
@@ -2305,6 +2318,12 @@ pub fn place_page_card(connection: &Connection, args: &Value) -> ToolResult {
         layout: None,
         look: None,
         rich: None,
+        font: 0,
+        line_height: 0,
+        shadow: 0,
+        sizing: 0,
+        image_fit: 0,
+        dotted: false,
     };
     plan.add_brick(Some("card"), card, None)?;
     let summary = format!("Placed a card of “{}” on “{}”", shown.title, page.title);

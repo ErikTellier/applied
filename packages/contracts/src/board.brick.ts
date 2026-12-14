@@ -353,6 +353,204 @@ export function isTextPx(textPx: number): boolean {
   );
 }
 
+/**
+ * The families a text may be set in (docs/specs/figma-like-pocs.md, the Storage), by value: a
+ * brick's `font` holds one in its bits 0-1. Inter, 0, is the face every text had before.
+ */
+export const FONT_FAMILIES = ['Inter', 'Source Serif 4', 'JetBrains Mono', 'Caveat'] as const;
+
+/** The weights a text may have, by value: a brick's `font` holds one in its bits 2-3. */
+export const FONT_WEIGHTS = [400, 500, 600, 700] as const;
+
+/** The font of every text before: Inter 400. */
+export const DEFAULT_FONT = 0;
+
+/** The highest `font`: its bits 4-7 are free, so they are 0. */
+export const MAX_FONT = 15;
+
+/**
+ * fontOf, fontFamily, fontWeight
+ *
+ * Usage:  a text's font packed in one byte from its family and weight (indexes in FONT_FAMILIES
+ *         and FONT_WEIGHTS), and back.
+ */
+export function fontOf(family: number, weight: number): number {
+  return (family & 3) | ((weight & 3) << 2);
+}
+
+export function fontFamily(font: number): number {
+  return font & 3;
+}
+
+export function fontWeight(font: number): number {
+  return (font >>> 2) & 3;
+}
+
+/**
+ * The line heights a text may have of its own, in percent of its size (docs/specs/figma-like-pocs.md):
+ * 0 is the default (20/14 of the size), else MIN_LINE_HEIGHT to MAX_LINE_HEIGHT.
+ */
+export const DEFAULT_LINE_HEIGHT = 0;
+export const MIN_LINE_HEIGHT = 100;
+export const MAX_LINE_HEIGHT = 200;
+
+/**
+ * isLineHeight
+ *
+ * Args:    value: a brick's or an arrow's line height
+ * Returns: whether it may be stored: 0, or a whole percent from MIN_LINE_HEIGHT to MAX_LINE_HEIGHT
+ */
+export function isLineHeight(value: number): boolean {
+  return (
+    value === DEFAULT_LINE_HEIGHT ||
+    (Number.isInteger(value) && value >= MIN_LINE_HEIGHT && value <= MAX_LINE_HEIGHT)
+  );
+}
+
+/**
+ * A brick's drop shadow (docs/specs/figma-like-pocs.md), packed in 32 bits: its x offset (bits
+ * 0-7) and y offset (8-15) as int8 in board units, MIN_SHADOW_OFFSET to MAX_SHADOW_OFFSET, its
+ * blur (16-23) in board units, 0 to MAX_SHADOW_BLUR, and its colour (24-31), a paint id (0 to
+ * MAX_PAINT: the theme's colours, then the board's own, its alpha in the colour). 0 is none.
+ */
+export const NO_SHADOW = 0;
+export const MIN_SHADOW_OFFSET = -64;
+export const MAX_SHADOW_OFFSET = 63;
+export const MAX_SHADOW_BLUR = 64;
+
+/**
+ * Shadow
+ *
+ * Usage:  a drop shadow, unpacked: its offsets and blur in board units, its colour a paint id.
+ */
+export interface Shadow {
+  readonly x: number;
+  readonly y: number;
+  readonly blur: number;
+  readonly color: number;
+}
+
+/**
+ * packShadow, unpackShadow
+ *
+ * Usage:  a shadow packed in the brick's 32 bits, its fields in their ranges, and back.
+ */
+export function packShadow(shadow: Shadow): number {
+  return (
+    ((shadow.x & 0xff) |
+      ((shadow.y & 0xff) << 8) |
+      ((shadow.blur & 0xff) << 16) |
+      ((shadow.color & 0xff) << 24)) >>>
+    0
+  );
+}
+
+export function unpackShadow(value: number): Shadow {
+  return {
+    x: (value << 24) >> 24,
+    y: (value << 16) >> 24,
+    blur: (value >>> 16) & 0xff,
+    color: value >>> 24,
+  };
+}
+
+/**
+ * isShadow
+ *
+ * Args:    value: anything
+ * Returns: whether it is a packed shadow: an integer of 32 bits whose offsets, blur and colour are
+ *          in their ranges (0, none, is one)
+ */
+export function isShadow(value: unknown): value is number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 0xffffffff) {
+    return false;
+  }
+
+  const shadow = unpackShadow(value);
+  return (
+    shadow.x >= MIN_SHADOW_OFFSET &&
+    shadow.x <= MAX_SHADOW_OFFSET &&
+    shadow.y >= MIN_SHADOW_OFFSET &&
+    shadow.y <= MAX_SHADOW_OFFSET &&
+    shadow.blur <= MAX_SHADOW_BLUR &&
+    shadow.color <= MAX_PAINT
+  );
+}
+
+/**
+ * How a brick is sized along an axis (docs/specs/figma-like-pocs.md): its own size (fixed), its
+ * content's (hug), or its frame's room (fill). A brick's `sizing` holds the width's in bits 0-1
+ * and the height's in bits 2-3; 0 is fixed both ways, as every brick before.
+ */
+export const SIZING_FIXED = 0;
+export const SIZING_HUG = 1;
+export const SIZING_FILL = 2;
+
+/** The highest `sizing`: fill both ways. */
+export const MAX_SIZING = SIZING_FILL | (SIZING_FILL << 2);
+
+/**
+ * sizingOf, sizingWidth, sizingHeight
+ *
+ * Usage:  a brick's sizing packed from its width's and height's (SIZING_FIXED to SIZING_FILL),
+ *         and back.
+ */
+export function sizingOf(width: number, height: number): number {
+  return (width & 3) | ((height & 3) << 2);
+}
+
+export function sizingWidth(sizing: number): number {
+  return sizing & 3;
+}
+
+export function sizingHeight(sizing: number): number {
+  return (sizing >>> 2) & 3;
+}
+
+/**
+ * isSizing
+ *
+ * Args:    value: a brick's sizing
+ * Returns: whether it may be stored: each axis SIZING_FIXED to SIZING_FILL, bits 4-7 clear
+ */
+export function isSizing(value: number): boolean {
+  return (
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= MAX_SIZING &&
+    sizingWidth(value) <= SIZING_FILL &&
+    sizingHeight(value) <= SIZING_FILL
+  );
+}
+
+/**
+ * How a picture fills a box (docs/specs/figma-like-pocs.md): cropped to cover it (0, the
+ * default), or whole inside it (1).
+ */
+export const IMAGE_FIT_COVER = 0;
+export const IMAGE_FIT_CONTAIN = 1;
+export const MAX_IMAGE_FIT = IMAGE_FIT_CONTAIN;
+
+/**
+ * The lines a border or an arrow may be drawn with, as the `dashed` column holds them: solid,
+ * dashed, dotted (docs/specs/figma-like-pocs.md). A change carries them as `dashed` (a boolean)
+ * and `dotted` (a boolean, a dashed line's dots).
+ */
+export const DASH_SOLID = 0;
+export const DASH_DASHED = 1;
+export const DASH_DOTTED = 2;
+
+/**
+ * hasImageFill
+ *
+ * Args:    shape: a brick's
+ * Returns: whether a picture may fill it (docs/specs/figma-like-pocs.md): a rectangle, its
+ *          figures (a rectangle's look) included, or an ellipse
+ */
+export function hasImageFill(shape: number): boolean {
+  return shape === SHAPE_RECTANGLE || shape === SHAPE_ELLIPSE;
+}
+
 /** The largest size of an arrow's label: XL, as its two bits hold (docs/specs/free-text.md). */
 export const MAX_LABEL_TEXT_SIZE = 3;
 
@@ -526,7 +724,7 @@ export const MAX_TEXT_LENGTH = 500;
  *   - fill:          the index of the fill in BRICK_FILLS
  *   - color:         the index of the colour in BRICK_COLORS (its border and its text)
  *   - border:        BORDER_NONE, BORDER_THIN or BORDER_THICK
- *   - dashed:        1 for a dashed border, 0 for a solid one
+ *   - dashed:        DASH_SOLID, DASH_DASHED or DASH_DOTTED: its border's line
  *   - textSize:      the index of the text's size in TEXT_SIZES
  *   - align:         ALIGN_CENTER, ALIGN_LEFT or ALIGN_RIGHT
  *   - shape:         SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_DIAMOND, SHAPE_TEXT or
@@ -556,6 +754,12 @@ export const MAX_TEXT_LENGTH = 500;
  *                    (docs/specs/free-values.md)
  *   - textPx:        its text's own size in board units, 0 for its preset's
  *                    (docs/specs/free-values.md)
+ *   - font:          its text's family and weight (fontOf), 0 for Inter 400
+ *   - lineHeight:    its text's line height in percent of its size, 0 for the default
+ *   - shadow:        its drop shadow, packed (packShadow), 0 for none
+ *   - sizing:        its sizing along each axis (sizingOf), 0 for fixed both ways
+ *   - imageFit:      how its picture fills it, IMAGE_FIT_COVER or IMAGE_FIT_CONTAIN
+ *                    (the last five: docs/specs/figma-like-pocs.md, the Storage)
  *
  * x and y are float64: a brick in an inside lies past INSIDE_ORIGIN, where a float32 no longer
  * holds a 1/32 unit.
@@ -589,6 +793,11 @@ export interface Bricks {
   readonly rich: Uint8Array<ArrayBuffer>;
   readonly borderWidth: Uint8Array<ArrayBuffer>;
   readonly textPx: Uint8Array<ArrayBuffer>;
+  readonly font: Uint8Array<ArrayBuffer>;
+  readonly lineHeight: Uint8Array<ArrayBuffer>;
+  readonly shadow: Uint32Array<ArrayBuffer>;
+  readonly sizing: Uint8Array<ArrayBuffer>;
+  readonly imageFit: Uint8Array<ArrayBuffer>;
 }
 
 // The points of a brick that is not a stroke, shared
@@ -637,5 +846,10 @@ export function allocateBricks(count: number): Bricks {
     rich: new Uint8Array(count),
     borderWidth: new Uint8Array(count),
     textPx: new Uint8Array(count),
+    font: new Uint8Array(count),
+    lineHeight: new Uint8Array(count),
+    shadow: new Uint32Array(count),
+    sizing: new Uint8Array(count),
+    imageFit: new Uint8Array(count),
   };
 }

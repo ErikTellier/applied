@@ -54,7 +54,13 @@
 // the paints are followed by the bricks of free sizes, laid out as the paints: the index of each
 // brick whose border has a width of its own or whose text a size of its own, then that width in
 // half units and that size in board units (uint8 each, 0 for the preset's); such a brick's style
-// holds the preset nearest its width, its lettering the preset of its size's band. The style's bit 3, written 0 from version 7 to the first
+// holds the preset nearest its width, its lettering the preset of its size's band. From version 21
+// (docs/specs/figma-like-pocs.md, the Storage) the sizes are followed by the bricks' extras: their
+// count (uint32), the index of each brick with a font, a line height, a sizing, an image fit, a
+// shadow or a dotted border (uint32), then four uint8 columns, its font, its line height, its
+// sizing and its fit (bit 0 the image's fit, bit 1 a dotted border, whose style then says dashed),
+// then its shadow (uint32); a brick with none is not listed. From version 21 an image index applies
+// to any shape: a rectangle or an ellipse filled with a picture has one too. The style's bit 3, written 0 from version 7 to the first
 // chunks of version 17, marks a rich text (docs/specs/rich-text.md): a chunk written before reads
 // as plain texts, so the version did not change. Before version 7 that bit was the text size's,
 // and the style is read with bits 3–4 cleared.
@@ -64,6 +70,13 @@ import {
   BORDER_WIDTHS,
   isBorderWidth,
   isTextPx,
+  DASH_DOTTED,
+  hasImageFill,
+  isLineHeight,
+  isShadow,
+  isSizing,
+  MAX_FONT,
+  MAX_IMAGE_FIT,
   MAX_ALIGN,
   FIRST_BOARD_COLOR,
   MAX_PAINT,
@@ -96,7 +109,13 @@ import { hasRichText } from './board.rich-text.js';
 export const CHUNK_MAGIC = 'BRK1';
 
 /** The version of the format this codec reads and writes. */
-export const CHUNK_VERSION = 20;
+export const CHUNK_VERSION = 21;
+
+/**
+ * The version before the extras (docs/specs/figma-like-pocs.md): no extras after the sizes, read
+ * as bricks of today's font, line height, sizing, fit and shadow, none dotted.
+ */
+export const CHUNK_VERSION_BEFORE_EXTRAS = 20;
 
 /**
  * The version before the free sizes (docs/specs/free-values.md): no sizes after the paints, read
@@ -344,7 +363,31 @@ export interface Chunk {
    * preset's (two bytes a brick), empty for a chunk with none. Laid out as the paints.
    */
   readonly sizes: ChunkPaints;
+  /**
+   * The bricks with extras (docs/specs/figma-like-pocs.md): the brick's index in the chunk, its
+   * font, line height, sizing, fit (bit 0 the image's, bit 1 a dotted border) and shadow, empty
+   * for a chunk with none.
+   */
+  readonly extras: ChunkExtras;
 }
+
+/**
+ * ChunkExtras
+ *
+ * Usage:  the extras of a chunk's bricks (version 21): their indexes, then one value each a
+ *         column, in the same order.
+ */
+export interface ChunkExtras {
+  readonly index: Uint32Array<ArrayBuffer>;
+  readonly font: Uint8Array<ArrayBuffer>;
+  readonly lineHeight: Uint8Array<ArrayBuffer>;
+  readonly sizing: Uint8Array<ArrayBuffer>;
+  readonly fit: Uint8Array<ArrayBuffer>;
+  readonly shadow: Uint32Array<ArrayBuffer>;
+}
+
+/** The bit of an extra's fit that marks a dotted border, its bit 0 the image's fit. */
+export const DOTTED_FIT_BIT = 1;
 
 /**
  * ChunkPaints
@@ -599,13 +642,20 @@ export function encodeChunk(
   const images = new Map<string, number>();
 
   bricks.image.forEach((hash, i) => {
-    const image = at(bricks.shape, i) === SHAPE_IMAGE;
+    const shape = at(bricks.shape, i);
+    const image = shape === SHAPE_IMAGE;
+    const held = hash !== NO_IMAGE;
 
-    if (image !== (hash !== NO_IMAGE) || (image && !/^[0-9a-f]{64}$/.test(hash))) {
+    // An image has a picture; a rectangle or an ellipse may (docs/specs/figma-like-pocs.md)
+    if (
+      (image && !held) ||
+      (held && !image && !hasImageFill(shape)) ||
+      (held && !/^[0-9a-f]{64}$/.test(hash))
+    ) {
       throw new RangeError(`Brick ${String(i)}: no such image ${hash}.`);
     }
 
-    if (image && !images.has(hash)) {
+    if (held && !images.has(hash)) {
       images.set(hash, at(bricks.imageAverage, i));
     }
   });
@@ -703,13 +753,47 @@ export function encodeChunk(
     }
   }
 
+  // The bricks with extras, in the chunk's order (docs/specs/figma-like-pocs.md)
+  const extras: number[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const font = at(bricks.font, i);
+    const lineHeight = at(bricks.lineHeight, i);
+    const sizing = at(bricks.sizing, i);
+    const fit = at(bricks.imageFit, i);
+    const shadow = at(bricks.shadow, i);
+
+    if (
+      font > MAX_FONT ||
+      !isLineHeight(lineHeight) ||
+      !isSizing(sizing) ||
+      fit > MAX_IMAGE_FIT ||
+      (fit !== 0 && !hasImageFill(at(bricks.shape, i))) ||
+      !isShadow(shadow)
+    ) {
+      throw new RangeError(`Brick ${String(i)}: no such font, line height, sizing, fit or shadow.`);
+    }
+
+    if (
+      font !== 0 ||
+      lineHeight !== 0 ||
+      sizing !== 0 ||
+      fit !== 0 ||
+      shadow !== 0 ||
+      at(bricks.dashed, i) === DASH_DOTTED
+    ) {
+      extras.push(i);
+    }
+  }
+
   const tableAt = imageTableAt(orderAt, count, groupLength);
   const insidesAt = insideTableAt(imagesEnd(tableAt, count, images.size));
   const layoutsAt = insidesEnd(insidesAt, insides.length);
   const looksAt = layoutsEnd(layoutsAt, layouts.length);
   const paintsAt = looksEnd(looksAt, looks.length, true);
   const sizesAt = paintsEnd(paintsAt, paints.length);
-  const buffer = new ArrayBuffer(paintsEnd(sizesAt, sizes.length));
+  const extrasAt = paintsEnd(sizesAt, sizes.length);
+  const buffer = new ArrayBuffer(extrasEnd(extrasAt, extras.length));
   const header = new DataView(buffer);
 
   for (let i = 0; i < CHUNK_MAGIC.length; i++) {
@@ -727,6 +811,7 @@ export function encodeChunk(
   header.setUint32(looksAt, looks.length, true);
   header.setUint32(paintsAt, paints.length, true);
   header.setUint32(sizesAt, sizes.length, true);
+  header.setUint32(extrasAt, extras.length, true);
 
   const chunk = columns(buffer, cx, cy, count, textLength, CHUNK_VERSION, pointLength, groupLength);
   const idColumn = new Uint32Array(buffer, CHUNK_HEADER_BYTES, count);
@@ -776,7 +861,12 @@ export function encodeChunk(
     const locked = at(bricks.locked, i);
     const rich = at(bricks.rich, i);
 
-    if (fill > MAX_PAINT || color > MAX_PAINT || border >= BORDER_WIDTHS.length || dashed > 1) {
+    if (
+      fill > MAX_PAINT ||
+      color > MAX_PAINT ||
+      border >= BORDER_WIDTHS.length ||
+      dashed > DASH_DOTTED
+    ) {
       throw new RangeError(`Brick ${String(i)}: no such fill, colour, border or dash.`);
     }
 
@@ -805,7 +895,8 @@ export function encodeChunk(
     // A free text's or a frame's style holds a rectangle (the shape's two bits are full): its
     // lettering says what it is; a stroke's says it is drawn apart
     const { free, frame, apart, bits } = shapeBytes(shape);
-    chunk.style[i] = styleOf(border, dashed, 0, bits, handSized, rich);
+    // A dotted border is dashed in the style, its dots in the extras
+    chunk.style[i] = styleOf(border, dashed === 0 ? 0 : 1, 0, bits, handSized, rich);
     chunk.lettering[i] = letteringOf(textSize, align, free, frame, apart);
     chunk.textOffsets[i] = offset;
     // i is within the texts (the loop's bound): the fallback is never taken
@@ -871,6 +962,15 @@ export function encodeChunk(
     chunk.sizes.pair[n * 2] = at(bricks.borderWidth, i);
     chunk.sizes.pair[n * 2 + 1] = at(bricks.textPx, i);
   });
+  extras.forEach((i, n) => {
+    chunk.extras.index[n] = i;
+    chunk.extras.font[n] = at(bricks.font, i);
+    chunk.extras.lineHeight[n] = at(bricks.lineHeight, i);
+    chunk.extras.sizing[n] = at(bricks.sizing, i);
+    chunk.extras.fit[n] =
+      at(bricks.imageFit, i) | (at(bricks.dashed, i) === DASH_DOTTED ? 1 << DOTTED_FIT_BIT : 0);
+    chunk.extras.shadow[n] = at(bricks.shadow, i);
+  });
 
   return buffer;
 }
@@ -898,7 +998,8 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
   const version = header.getUint32(VERSION_OFFSET, true);
 
-  const sized = version === CHUNK_VERSION;
+  const extended = version === CHUNK_VERSION;
+  const sized = extended || version === CHUNK_VERSION_BEFORE_EXTRAS;
   const wideLooks = sized || version === CHUNK_VERSION_BEFORE_SIZES;
   const painted = wideLooks || version === CHUNK_VERSION_BEFORE_WIDE_LOOKS;
   const looked = painted || version === CHUNK_VERSION_BEFORE_PAINTS;
@@ -1016,6 +1117,14 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
       length = paintsEnd(length, header.getUint32(length, true));
     }
+
+    if (extended) {
+      if (buffer.byteLength < length + 4) {
+        throw new RangeError(`A chunk of ${String(count)} bricks lacks its extras.`);
+      }
+
+      length = extrasEnd(length, header.getUint32(length, true));
+    }
   }
 
   if (buffer.byteLength !== length) {
@@ -1103,6 +1212,20 @@ export function chunkBricks(chunk: Chunk): Bricks {
   for (let n = 0; n < chunk.sizes.index.length; n++) {
     bricks.borderWidth[at(chunk.sizes.index, n)] = at(chunk.sizes.pair, n * 2);
     bricks.textPx[at(chunk.sizes.index, n)] = at(chunk.sizes.pair, n * 2 + 1);
+  }
+
+  for (let n = 0; n < chunk.extras.index.length; n++) {
+    const i = at(chunk.extras.index, n);
+    const fit = at(chunk.extras.fit, n);
+    bricks.font[i] = at(chunk.extras.font, n);
+    bricks.lineHeight[i] = at(chunk.extras.lineHeight, n);
+    bricks.sizing[i] = at(chunk.extras.sizing, n);
+    bricks.imageFit[i] = fit & 1;
+    bricks.shadow[i] = at(chunk.extras.shadow, n);
+
+    if ((fit >>> DOTTED_FIT_BIT) & 1) {
+      bricks.dashed[i] = DASH_DOTTED;
+    }
   }
 
   chunkTexts(chunk).forEach((text, i) => {
@@ -1246,6 +1369,13 @@ function paintsEnd(paintsAt: number, paints: number): number {
   return Math.ceil((paintsAt + 4 + paints * 6) / 4) * 4;
 }
 
+// Where a chunk of version 21 ends: its extras' count, their indexes (uint32), four uint8 columns
+// and their shadows (uint32), twelve bytes a brick, so it ends on a multiple of 4; they start
+// where the sizes end, already on a multiple of 4
+function extrasEnd(extrasAt: number, extras: number): number {
+  return extrasAt + 4 + extras * 12;
+}
+
 // Where the orders start (version 10): after the points, on the next multiple of 4
 function orderOffsetAt(pointsAt: number, count: number, pointLength: number): number {
   return Math.ceil((pointsAt + (count + 1) * 4 + pointLength) / 4) * 4;
@@ -1341,6 +1471,7 @@ function columns(
     looks: lookColumns(buffer, version, orderAt, count, groupLength),
     paints: paintColumns(buffer, version, orderAt, count, groupLength),
     sizes: sizeColumns(buffer, version, orderAt, count, groupLength),
+    extras: extraColumns(buffer, version, orderAt, count, groupLength),
   };
 }
 
@@ -1458,7 +1589,7 @@ function sizeColumns(
   count: number,
   groupLength: number,
 ): ChunkPaints {
-  if (version < CHUNK_VERSION) {
+  if (version < CHUNK_VERSION_BEFORE_EXTRAS) {
     return { index: new Uint32Array(0), pair: new Uint8Array(0) };
   }
 
@@ -1470,6 +1601,40 @@ function sizeColumns(
   return {
     index: new Uint32Array(buffer, sizesAt + 4, sizes),
     pair: new Uint8Array(buffer, sizesAt + 4 + sizes * 4, sizes * 2),
+  };
+}
+
+// The extras of a chunk of version 21, views on its buffer; none before
+function extraColumns(
+  buffer: ArrayBuffer,
+  version: number,
+  orderAt: number,
+  count: number,
+  groupLength: number,
+): ChunkExtras {
+  if (version < CHUNK_VERSION) {
+    return {
+      index: new Uint32Array(0),
+      font: new Uint8Array(0),
+      lineHeight: new Uint8Array(0),
+      sizing: new Uint8Array(0),
+      fit: new Uint8Array(0),
+      shadow: new Uint32Array(0),
+    };
+  }
+
+  const sizes = sizeColumns(buffer, version, orderAt, count, groupLength);
+  const extrasAt = paintsEnd(sizes.index.byteOffset - 4, sizes.index.length);
+  const extras = new DataView(buffer).getUint32(extrasAt, true);
+  const columnAt = extrasAt + 4 + extras * 4;
+
+  return {
+    index: new Uint32Array(buffer, extrasAt + 4, extras),
+    font: new Uint8Array(buffer, columnAt, extras),
+    lineHeight: new Uint8Array(buffer, columnAt + extras, extras),
+    sizing: new Uint8Array(buffer, columnAt + extras * 2, extras),
+    fit: new Uint8Array(buffer, columnAt + extras * 3, extras),
+    shadow: new Uint32Array(buffer, columnAt + extras * 4, extras),
   };
 }
 

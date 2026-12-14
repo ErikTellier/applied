@@ -3,6 +3,7 @@
 // out of them they fail, naming the field.
 import {
   ARROW_BYTES,
+  POC_ARROW_BYTES,
   ARROW_TEXT_SIZE,
   ARROW_THICK,
   ARROW_THIN,
@@ -139,8 +140,11 @@ describe('the arrows snapshot', () => {
     const texts = ARROWS_HEADER_BYTES + 3 * ARROW_BYTES + 4 + 4 * BEND_BYTES + 2 * text;
 
     // The groups on the next multiple of 4: 4 offsets, then the two arrows' two groups each;
-    // then the hosts, two uint32 an arrow; then the colours, three bytes padded to 4
-    expect(bytes.byteLength).toBe(Math.ceil(texts / 4) * 4 + 4 * 4 + 4 * 4 + 3 * 8 + 4);
+    // then the hosts, two uint32 an arrow; then the colours, three bytes padded to 4; then the
+    // POCs' four bytes an arrow (docs/specs/figma-like-pocs.md)
+    expect(bytes.byteLength).toBe(
+      Math.ceil(texts / 4) * 4 + 4 * 4 + 4 * 4 + 3 * 8 + 4 + 3 * POC_ARROW_BYTES,
+    );
     expect(decodeArrows(bytes)).toEqual({ ids: [3, 9, 11], arrows: [anchored, free, anchored] });
   });
 
@@ -153,8 +157,8 @@ describe('the arrows snapshot', () => {
     const bytes = encodeArrows([3, 5], [anchored, hosted]);
     expect(decodeArrows(bytes).arrows[1]).toEqual(hosted);
 
-    // Version 8: the same bytes without the hosts' columns nor the colours'
-    const v8 = bytes.slice(0, bytes.byteLength - 2 * 8 - 4);
+    // Version 8: the same bytes without the hosts' columns, the colours' nor the POCs'
+    const v8 = bytes.slice(0, bytes.byteLength - 2 * 8 - 4 - 2 * POC_ARROW_BYTES);
     new DataView(v8.buffer).setUint32(4, 8, true);
     const read = decodeArrows(v8).arrows[1];
     expect(read?.start.arrow).toBeUndefined();
@@ -167,9 +171,28 @@ describe('the arrows snapshot', () => {
     expect(decodeArrows(bytes).arrows.map((arrow) => arrow.color)).toEqual([200, 6]);
 
     // Version 9: no colours' column, the theme's colour in the style, none for the board's own
-    const v9 = bytes.slice(0, bytes.byteLength - 4);
+    const v9 = bytes.slice(0, bytes.byteLength - 4 - 2 * POC_ARROW_BYTES);
     new DataView(v9.buffer).setUint32(4, 9, true);
     expect(decodeArrows(v9).arrows.map((arrow) => arrow.color)).toEqual([0, 6]);
+  });
+
+  it("keeps an arrow's line width, label size and line height and dots, and reads version 10 with none", () => {
+    const styled: ArrowFields = {
+      ...anchored,
+      dashed: true,
+      lineWidth: 5,
+      textPx: 20,
+      lineHeight: 150,
+      dotted: true,
+    };
+    const bytes = encodeArrows([3, 5], [styled, anchored]);
+    expect(decodeArrows(bytes).arrows).toEqual([styled, anchored]);
+
+    // Version 10: no POCs' columns, every value 0, the fields absent
+    const v10 = bytes.slice(0, bytes.byteLength - 2 * POC_ARROW_BYTES);
+    new DataView(v10.buffer).setUint32(4, 10, true);
+    const [read] = decodeArrows(v10).arrows;
+    expect(read).toEqual({ ...anchored, dashed: true });
   });
 
   it('reads a snapshot of version 5 as arrows in no group', () => {

@@ -41,13 +41,20 @@
 // preset nearest its width, its lettering the preset of its size's band. The style's bit 3, written
 // 0 from version 7 to the first chunks of version 17, marks a rich text (docs/specs/rich-text.md):
 // a chunk written before reads as plain texts, so the version did not change; before version 7
-// that bit was the text size's, and is read as no rich text.
+// that bit was the text size's, and is read as no rich text. From version 21
+// (docs/specs/figma-like-pocs.md, the Storage) the sizes are followed by the bricks' extras: their
+// count (u32), the index of each brick with a font, a line height, a sizing, an image fit, a shadow
+// or a dotted border (u32), then four u8 columns, its font, its line height, its sizing and its fit
+// (bit 0 the image's fit, bit 1 a dotted border, whose style then says dashed), then its shadow
+// (u32); a brick with none is not listed. From version 21 an image index applies to any shape: a
+// rectangle or an ellipse filled with a picture has one too.
 
 use crate::brick::{
-    BORDER_WIDTHS, Bricks, FIRST_BOARD_COLOR, MAX_ALIGN, MAX_BRICK_SIDE, MAX_INSIDE_ID,
-    MAX_INSIDE_SCALE, MAX_ORDER, MAX_PAINT, MAX_SHAPE, MAX_TEXT_LENGTH, MIN_INSIDE_SCALE,
-    MIN_STROKE_SIDE, ORDER_STEP, SHAPE_CARD, SHAPE_FRAME, SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TEXT,
-    TEXT_SIZES, group_rule, is_border_width, is_image_hash, is_text_px,
+    BORDER_WIDTHS, Bricks, DASH_DOTTED, FIRST_BOARD_COLOR, MAX_ALIGN, MAX_BRICK_SIDE, MAX_FONT,
+    MAX_IMAGE_FIT, MAX_INSIDE_ID, MAX_INSIDE_SCALE, MAX_ORDER, MAX_PAINT, MAX_SHAPE,
+    MAX_TEXT_LENGTH, MIN_INSIDE_SCALE, MIN_STROKE_SIDE, ORDER_STEP, SHAPE_CARD, SHAPE_FRAME,
+    SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, group_rule, has_image_fill, is_border_width,
+    is_image_hash, is_line_height, is_shadow, is_sizing, is_text_px,
 };
 use crate::layout::{NO_LAYOUT, is_layout};
 use crate::look::{NO_LOOK, is_look, look_rule};
@@ -58,7 +65,13 @@ use crate::rich_text::has_rich_text;
 pub const CHUNK_MAGIC: &[u8; 4] = b"BRK1";
 
 /// The version of the format.
-pub const CHUNK_VERSION: u32 = 20;
+pub const CHUNK_VERSION: u32 = 21;
+
+/// The version before the extras (docs/specs/figma-like-pocs.md): no extras after the sizes.
+pub const CHUNK_VERSION_BEFORE_EXTRAS: u32 = 20;
+
+// The extras' fit bit marking a dotted border
+const DOTTED_FIT: u8 = 2;
 
 /// The version before the free sizes (docs/specs/free-values.md): no sizes after the paints.
 pub const CHUNK_VERSION_BEFORE_SIZES: u32 = 19;
@@ -281,12 +294,17 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
 
     for (i, hash) in bricks.image.iter().enumerate() {
         let image = bricks.shape[i] == SHAPE_IMAGE;
+        let held = !hash.is_empty();
 
-        if image != !hash.is_empty() || (image && !is_image_hash(hash)) {
+        // An image has a picture; a rectangle or an ellipse may (docs/specs/figma-like-pocs.md)
+        if (image && !held)
+            || (held && !image && !has_image_fill(bricks.shape[i]))
+            || (held && !is_image_hash(hash))
+        {
             return Err(ChunkError(format!("Brick {i}: no such image {hash}.")));
         }
 
-        indexes.push(if image {
+        indexes.push(if held {
             match images.iter().position(|(known, _)| *known == hash) {
                 Some(index) => index as u16,
                 None => {
@@ -376,6 +394,33 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         }
     }
 
+    // The bricks with extras, in the chunk's order (docs/specs/figma-like-pocs.md)
+    let mut extended = Vec::new();
+
+    for i in 0..count {
+        if bricks.font[i] > MAX_FONT
+            || !is_line_height(bricks.line_height[i])
+            || !is_sizing(bricks.sizing[i])
+            || bricks.image_fit[i] > MAX_IMAGE_FIT
+            || (bricks.image_fit[i] != 0 && !has_image_fill(bricks.shape[i]))
+            || !is_shadow(bricks.shadow[i])
+        {
+            return Err(ChunkError(format!(
+                "Brick {i}: no such font, line height, sizing, fit or shadow."
+            )));
+        }
+
+        if bricks.font[i] != 0
+            || bricks.line_height[i] != 0
+            || bricks.sizing[i] != 0
+            || bricks.image_fit[i] != 0
+            || bricks.shadow[i] != 0
+            || bricks.dashed[i] == DASH_DOTTED
+        {
+            extended.push(i);
+        }
+    }
+
     let table_at = (angles_at + count * 2).div_ceil(4) * 4;
     let hashes_at = table_at + 4;
     let averages_at = hashes_at + images.len() * 32;
@@ -385,7 +430,8 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
     let looks_at = layouts_at + 4 + layouts.len() * 8;
     let paints_at = looks_end(looks_at, looks.len(), true);
     let sizes_at = paints_end(paints_at, painted.len());
-    let mut out = vec![0u8; paints_end(sizes_at, sized.len())];
+    let extras_at = paints_end(sizes_at, sized.len());
+    let mut out = vec![0u8; extras_end(extras_at, extended.len())];
     out[0..4].copy_from_slice(CHUNK_MAGIC);
     out[4..8].copy_from_slice(&CHUNK_VERSION.to_le_bytes());
     out[8..12].copy_from_slice(&(count as u32).to_le_bytes());
@@ -433,7 +479,7 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         if fill > MAX_PAINT
             || color > MAX_PAINT
             || usize::from(border) >= BORDER_WIDTHS.len()
-            || dashed > 1
+            || dashed > DASH_DOTTED
         {
             return Err(ChunkError(format!(
                 "Brick {i}: no such fill, colour, border or dash."
@@ -487,6 +533,8 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         } else {
             shape
         };
+        // A dotted border says dashed in the style, its dots in the extras
+        let dashed = u8::from(dashed != 0);
         out[narrow(2) + i] = style_of(border, dashed, 0, styled, hand_sized, rich);
         out[narrow(3) + i] = lettering_of(text_size, align, free, frame, apart);
         put_u32(&mut out, offsets_at + i * 4, offset as u32);
@@ -590,6 +638,25 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         out[sizes_at + 4 + n * 4 + k * 2 + 1] = bricks.text_px[i];
     }
 
+    // The extras: an index, four bytes, then a shadow (docs/specs/figma-like-pocs.md)
+    put_u32(&mut out, extras_at, extended.len() as u32);
+    let n = extended.len();
+    let columns_at = extras_at + 4 + n * 4;
+
+    for (k, &i) in extended.iter().enumerate() {
+        put_u32(&mut out, extras_at + 4 + k * 4, i as u32);
+        out[columns_at + k] = bricks.font[i];
+        out[columns_at + n + k] = bricks.line_height[i];
+        out[columns_at + n * 2 + k] = bricks.sizing[i];
+        out[columns_at + n * 3 + k] = bricks.image_fit[i]
+            | if bricks.dashed[i] == DASH_DOTTED {
+                DOTTED_FIT
+            } else {
+                0
+            };
+        put_u32(&mut out, columns_at + n * 4 + k * 4, bricks.shadow[i]);
+    }
+
     Ok(out)
 }
 
@@ -615,7 +682,8 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
 
     let version = get_u32(bytes, 4);
 
-    let sized = version == CHUNK_VERSION;
+    let extended = version == CHUNK_VERSION;
+    let sized = extended || version == CHUNK_VERSION_BEFORE_EXTRAS;
     let wide_looks = sized || version == CHUNK_VERSION_BEFORE_SIZES;
     let painted = wide_looks || version == CHUNK_VERSION_BEFORE_WIDE_LOOKS;
     let looked = painted || version == CHUNK_VERSION_BEFORE_PAINTS;
@@ -778,6 +846,21 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
     } else {
         length
     };
+    let extras_at = length;
+    let extras = if extended {
+        if bytes.len() < extras_at + 4 {
+            return Err(ChunkError("A chunk without its extras.".into()));
+        }
+
+        get_u32(bytes, extras_at) as usize
+    } else {
+        0
+    };
+    let length = if extended {
+        extras_end(extras_at, extras)
+    } else {
+        length
+    };
 
     if bytes.len() != length {
         return Err(ChunkError("A chunk of the wrong length.".into()));
@@ -915,6 +998,7 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         bricks.inside_scale.push(1.0);
         bricks.layout.push(0);
         bricks.look.push(0);
+        bricks.push_extras(0, 0, 0, 0, 0);
     }
 
     for k in 0..insides {
@@ -987,6 +1071,27 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         bricks.text_px[i] = px;
     }
 
+    let columns_at = extras_at + 4 + extras * 4;
+
+    for k in 0..extras {
+        let i = get_u32(bytes, extras_at + 4 + k * 4) as usize;
+
+        if i >= count {
+            return Err(ChunkError("An extra beyond the chunk's bricks.".into()));
+        }
+
+        let fit = bytes[columns_at + extras * 3 + k];
+        bricks.font[i] = bytes[columns_at + k];
+        bricks.line_height[i] = bytes[columns_at + extras + k];
+        bricks.sizing[i] = bytes[columns_at + extras * 2 + k];
+        bricks.image_fit[i] = fit & 1;
+        bricks.shadow[i] = get_u32(bytes, columns_at + extras * 4 + k * 4);
+
+        if fit & DOTTED_FIT != 0 {
+            bricks.dashed[i] = DASH_DOTTED;
+        }
+    }
+
     Ok(DecodedChunk {
         cx,
         cy,
@@ -1009,6 +1114,12 @@ fn looks_end(looks_at: usize, looks: usize, wide: bool) -> usize {
 // (u8 each), then two bytes when the paints are odd in number, so the chunk ends on a multiple of 4
 fn paints_end(paints_at: usize, paints: usize) -> usize {
     (paints_at + 4 + paints * 6).div_ceil(4) * 4
+}
+
+// Where a chunk of version 21 ends: its extras' count, their indexes (u32), four u8 columns and
+// their shadows (u32), twelve bytes a brick, so it ends on a multiple of 4
+fn extras_end(extras_at: usize, extras: usize) -> usize {
+    extras_at + 4 + extras * 12
 }
 
 // A coordinate in steps from the chunk's origin, rounded; an error when outside the chunk; one
@@ -1088,6 +1199,11 @@ mod tests {
             layout: 0,
             look: 0,
             rich: 0,
+            font: 0,
+            line_height: 0,
+            shadow: 0,
+            sizing: 0,
+            image_fit: 0,
         });
         bricks.push(&Brick {
             x: 32767.5,
@@ -1117,6 +1233,11 @@ mod tests {
             layout: 0,
             look: 0,
             rich: 0,
+            font: 0,
+            line_height: 0,
+            shadow: 0,
+            sizing: 0,
+            image_fit: 0,
         });
         bricks.push(&Brick {
             x: 5000.0,
@@ -1174,8 +1295,19 @@ mod tests {
         assert_eq!(back.image_average, vec![0, 0, 0, 0x12_3456, 0x12_3456]);
         assert_eq!(back.shape[3], SHAPE_IMAGE);
 
-        // A hash without its image, an image without a hash
+        // A picture filling a rectangle keeps its hash (docs/specs/figma-like-pocs.md)
+        let mut filled = bricks.clone();
+        filled.image[0] = "ab".repeat(32);
+        filled.image_average[0] = 0x65_4321;
+        let bytes = encode_chunk(0, 0, &filled, &[11, 3, 10, 12, 13]).unwrap();
+        assert_eq!(
+            decode_chunk(&bytes).unwrap().bricks.image[0],
+            "ab".repeat(32)
+        );
+
+        // A hash on a shape no picture fills, an image without a hash
         let mut wrong = bricks.clone();
+        wrong.shape[0] = crate::brick::SHAPE_NOTE;
         wrong.image[0] = "ab".repeat(32);
         assert!(encode_chunk(0, 0, &wrong, &[11, 3, 10, 12, 13]).is_err());
         wrong = bricks;
@@ -1203,6 +1335,7 @@ mod tests {
                 + 4
                 + 3 * 2
                 + 2
+                + 4
                 + 4
                 + 4
                 + 4
@@ -1300,7 +1433,7 @@ mod tests {
         // Version 14 ends with its image indexes: three of them, two bytes of padding, no inside,
         // no layout, no look
         let mut v14 = encode_chunk(0, 0, &two(), &[11, 3, 10]).unwrap();
-        v14.truncate(v14.len() - 4 - 4 - 4 - 2 - 4 - 4);
+        v14.truncate(v14.len() - 4 - 4 - 4 - 4 - 2 - 4 - 4);
         v14[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_INSIDES.to_le_bytes());
         assert_eq!(decode_chunk(&v14).unwrap().bricks, two());
 
@@ -1324,6 +1457,7 @@ mod tests {
             columns: 12,
             children: 3,
             direction: 0,
+            free: false,
         });
         let mut bricks = two();
         bricks.push(&Brick {
@@ -1357,7 +1491,7 @@ mod tests {
 
         // Version 15 ends with its insides: no layout, no look
         let mut v15 = encode_chunk(0, 0, &two(), &[11, 3, 10]).unwrap();
-        v15.truncate(v15.len() - 16);
+        v15.truncate(v15.len() - 20);
         v15[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_LAYOUTS.to_le_bytes());
         assert_eq!(decode_chunk(&v15).unwrap().bricks, two());
 
@@ -1414,7 +1548,7 @@ mod tests {
 
         // Version 16 ends with its layouts
         let mut v16 = plain;
-        v16.truncate(v16.len() - 12);
+        v16.truncate(v16.len() - 16);
         v16[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_LOOKS.to_le_bytes());
         assert_eq!(decode_chunk(&v16).unwrap().bricks, two());
 
@@ -1446,9 +1580,9 @@ mod tests {
         assert_eq!(odd.len() - plain.len(), 8);
         assert_eq!(decode_chunk(&odd).unwrap().bricks, one);
 
-        // Version 19 ends with its paints: no free size
+        // Version 19 ends with its paints: no free size, no extras
         let mut v19 = plain.clone();
-        v19.truncate(v19.len() - 4);
+        v19.truncate(v19.len() - 8);
         v19[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_SIZES.to_le_bytes());
         assert_eq!(decode_chunk(&v19).unwrap().bricks, two());
 
@@ -1469,7 +1603,7 @@ mod tests {
 
         // Version 17 ends with its looks
         let mut v17 = plain;
-        v17.truncate(v17.len() - 8);
+        v17.truncate(v17.len() - 12);
         v17[4..8].copy_from_slice(&CHUNK_VERSION_BEFORE_PAINTS.to_le_bytes());
         assert_eq!(decode_chunk(&v17).unwrap().bricks, two());
 

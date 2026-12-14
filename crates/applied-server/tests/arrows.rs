@@ -89,6 +89,10 @@ fn arrow_fields(from: Option<u64>, to: Option<u64>) -> ArrowFields {
         color: 0,
         groups: Vec::new(),
         locked: false,
+        line_width: 0,
+        text_px: 0,
+        line_height: 0,
+        dotted: false,
     }
 }
 

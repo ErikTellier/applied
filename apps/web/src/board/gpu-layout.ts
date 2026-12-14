@@ -1,4 +1,4 @@
-// The bricks as the GPU reads them (docs/specs/brick.md, Front): one instance a brick, 28 bytes
+// The bricks as the GPU reads them (docs/specs/brick.md, Front): one instance a brick, 32 bytes
 // interleaved: x, y (float32, board units from the chunk's origin), width, height (float32, board
 // units), then the fill's index in BRICK_FILLS, the colour's index in BRICK_COLORS
 // (docs/specs/diamond-and-colours.md), the lettering and the style (uint8, normalised by the
@@ -9,7 +9,9 @@
 // chunk holds it, then the border's width in half units, its preset's or its own, and a byte kept
 // for the text's size, docs/specs/free-values.md), then the look (uint32, packed as
 // board.look.ts holds it: a rectangle's corners, slant and points, a fill's opacity,
-// docs/specs/shape-settings.md, its figure in bits 27 to 30, docs/specs/more-shapes.md). A locked
+// docs/specs/shape-settings.md, its figure in bits 27 to 30, docs/specs/more-shapes.md), then the
+// shadow (uint32, packed as board.brick.ts holds it, docs/specs/figma-like-pocs.md: stored and
+// carried, not drawn yet, so the shaders do not read it). A locked
 // brick (docs/specs/lock.md) has the border's byte's bit 7 set: a width takes at most 5 bits. The
 // fill and the colour take their whole bytes, 0 to 255 (docs/specs/free-values.md). Positions are
 // kept relative to their chunk, as a game keeps them near a floating origin: small numbers keep float32's precision at
@@ -36,7 +38,7 @@ import {
 } from '@applied/contracts/chunk';
 
 /** The bytes of one instance. */
-export const INSTANCE_BYTES = 28;
+export const INSTANCE_BYTES = 32;
 
 /** Where an instance's fill, colour and style start, after its four float32. */
 export const FILL_OFFSET = 16;
@@ -109,6 +111,25 @@ export const LOOK_OFFSET = ANGLE_OFFSET + 4;
 
 /** The first uint16 of an instance's look, counted from the instance's first. */
 export const LOOK_SHORT = LOOK_OFFSET / 2;
+
+/**
+ * Where an instance's shadow lies, a uint32 packed as board.brick.ts packs it
+ * (docs/specs/figma-like-pocs.md), 0 for none: the last four bytes.
+ */
+export const SHADOW_OFFSET = LOOK_OFFSET + 4;
+
+// The uint32 of an instance its shadow is, counted from the instance's first
+const SHADOW_WORD = SHADOW_OFFSET / 4;
+
+/**
+ * shadowAt
+ *
+ * Args:    words: a chunk's instances, as uint32; i: a brick of it
+ * Returns: its shadow, packed (docs/specs/figma-like-pocs.md), 0 for none
+ */
+export function shadowAt(words: Uint32Array, i: number): number {
+  return words[i * (INSTANCE_BYTES / 4) + SHADOW_WORD] ?? 0;
+}
 
 // The frame flag's bit in the lettering (docs/specs/frames.md)
 const FRAME_BIT = 0b1000000;
@@ -339,6 +360,14 @@ export function toGpuLayout(chunk: Chunk): ArrayBuffer {
     const at = value(painted, n) * INSTANCE_BYTES + FILL_OFFSET;
     bytes[at] = value(pair, n * 2);
     bytes[at + 1] = value(pair, n * 2 + 1);
+  }
+
+  // The shadows, among the few bricks with a POC's value (docs/specs/figma-like-pocs.md)
+  const { index: extra, shadow } = chunk.extras;
+  const words = new Uint32Array(buffer);
+
+  for (let n = 0; n < extra.length; n += 1) {
+    words[value(extra, n) * (INSTANCE_BYTES / 4) + SHADOW_WORD] = value(shadow, n);
   }
 
   return buffer;
