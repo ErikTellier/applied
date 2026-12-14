@@ -17,7 +17,6 @@ import {
   type RefObject,
 } from 'react';
 import { fetchDescription, type BoardDescription } from '../api/client.js';
-import { IconLibrary } from '../ui/icon-library.js';
 import {
   fetchProject,
   projectCommand,
@@ -366,6 +365,10 @@ function Shell({
   // The Pencil has no selection's tab: its pens are in Home (docs/specs/ribbon-unified.md, item 7)
   const tabOfSelection = inspector ? selectionTab(inspector) : undefined;
   const contextual = tabOfSelection === 'Pen' ? undefined : tabOfSelection;
+  // Insert (docs/specs/icon-sets.md) shows the inspector while it is open, even one hidden, which
+  // is hidden again on its close: the panel's being shown is not remembered for it
+  const inserting = shell !== undefined && shell.library !== 'closed';
+  const panelShown = inspectorShown || inserting;
 
   useEffect(() => {
     if (shell) {
@@ -402,7 +405,14 @@ function Shell({
         }
 
         event.preventDefault();
-        setInspectorShown((was) => !was);
+
+        // The panel shown only for Insert: hidden again with it
+        if (engine && engine.shell.get().library !== 'closed') {
+          engine.closeLibrary();
+          setInspectorShown(false);
+        } else {
+          setInspectorShown((was) => !was);
+        }
       } else if (event.ctrlKey && event.shiftKey && !event.altKey && event.code === 'Backslash') {
         event.preventDefault();
         setListsHidden((was) => !was);
@@ -715,7 +725,7 @@ function Shell({
               }
               title={page?.title ?? ''}
               treeShown={!listsHidden}
-              inspectorShown={inspectorShown}
+              inspectorShown={panelShown}
               canBack={shell.canBack}
               canForward={shell.canForward}
               onTree={() => {
@@ -734,7 +744,12 @@ function Shell({
                 run('redo');
               }}
               onInspector={() => {
-                setInspectorShown(!inspectorShown);
+                if (inserting) {
+                  engine.closeLibrary();
+                  setInspectorShown(false);
+                } else {
+                  setInspectorShown(!inspectorShown);
+                }
               }}
             />
           )}
@@ -774,26 +789,6 @@ function Shell({
                     const renamed = engine.notebook.renamePage(shell.page, title);
                     engine.focus();
                     return renamed;
-                  }}
-                />
-              )}
-              {/* The icon library (docs/specs/icon-library.md; selection-tab.md, revision 3, item 7):
-              a pick placed at the view's centre, or replacing the icon selected, the panel left
-              open for the next */}
-              {engine && shell && !hidden && shell.library !== 'closed' && (
-                <IconLibrary
-                  title={shell.library === 'replace' ? 'Replace icon' : 'Icon library'}
-                  verb={shell.library === 'replace' ? 'Replace' : 'Place'}
-                  onPick={(name) => {
-                    if (shell.library === 'replace') {
-                      engine.replaceIcon(name);
-                    } else {
-                      engine.placeIcon(name);
-                    }
-                  }}
-                  onClose={() => {
-                    engine.closeLibrary();
-                    engine.focus();
                   }}
                 />
               )}
@@ -857,7 +852,7 @@ function Shell({
                       run('image');
                     }}
                     onIcons={() => {
-                      run('library');
+                      engine.openLibrary('add');
                     }}
                     onDone={engine.focus}
                   />
@@ -881,11 +876,31 @@ function Shell({
               )}
               {children}
             </div>
-            {/* The inspector (docs/specs/whiteboard-shell.md, item 5), loaded on first use */}
-            {engine && shell && !hidden && inspectorShown && (
+            {/* The inspector (docs/specs/whiteboard-shell.md, item 5), loaded on first use; Insert
+            (docs/specs/icon-sets.md) shown in it while icons are inserted, kept as they are placed
+            and selected, so its tab and search stay */}
+            {engine && shell && !hidden && panelShown && (
               <Suspense fallback={null}>
                 <InspectorPanel
-                  key={contextual}
+                  key={inserting ? 'insert' : contextual}
+                  insert={
+                    inserting
+                      ? {
+                          mode: shell.library === 'replace' ? 'replace' : 'add',
+                          onPick: (name) => {
+                            if (shell.library === 'replace') {
+                              engine.replaceIcon(name);
+                            } else {
+                              engine.placeIcon(name);
+                            }
+                          },
+                          onBack: () => {
+                            engine.closeLibrary();
+                            engine.focus();
+                          },
+                        }
+                      : undefined
+                  }
                   selection={inspector}
                   page={page}
                   notebook={shell.notebook}
