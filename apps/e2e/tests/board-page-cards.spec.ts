@@ -35,7 +35,7 @@ import {
   type Place,
   type Screen,
 } from '../support/test-bricks.js';
-import { rowMenu, treeName } from '../support/tree.js';
+import { rowMenu, tree, treeName } from '../support/tree.js';
 
 // A card's test waits for its thumbnail's bake and goes through several pages: more than the
 // default 30 s under a full run, its cleanup included
@@ -221,7 +221,7 @@ test('moves three boxes to a new page, opens it by its card, and goes Back, Forw
     await page.mouse.dblclick(inside.x, inside.y);
     await expect(page).toHaveURL(new RegExp(`[?&]page=${String(shown.id)}`));
     await expect.poll(() => inRegion(page)).toBe(true);
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText(title);
+    await expect(tree(page).locator('li[aria-current="page"] .page-tree-name')).toHaveText(title);
 
     // Back and Forward go between the two pages
     await page.goBack();
@@ -233,7 +233,7 @@ test('moves three boxes to a new page, opens it by its card, and goes Back, Forw
     await page.reload();
     await page.waitForFunction(() => (window as unknown as Hooks).__board !== undefined);
     await expect.poll(() => inRegion(page)).toBe(true);
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText(title);
+    await expect(tree(page).locator('li[aria-current="page"] .page-tree-name')).toHaveText(title);
   } finally {
     await removeAll(
       page,

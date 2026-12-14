@@ -164,12 +164,15 @@ import {
   arranged,
   boardNotebook,
   boardPage,
-  MAX_PAGE_DEPTH,
+  canDeleteSection,
+  deletedSectionOf,
   orderOf,
   pageNear,
   placeOf,
   restoredPage,
   restoredSection,
+  sectionChildren,
+  sectionSubtree,
   withoutPage,
   withoutSection,
   withPage,
@@ -180,7 +183,6 @@ import { grouped, remapped, ungrouped, unitsOf } from './groups.js';
 import type { AlignEdge, DistributeAxis } from './align.js';
 import type { SelectionBoxStore } from './selection-box.js';
 import { selectionTools } from './selection-tools.js';
-import { StillViewStore } from './still-view.js';
 
 /** How much − and + zoom, a press. */
 export const ZOOM_STEP = 1.25;
@@ -198,10 +200,10 @@ const FRAME_AROUND_MARGIN = 40;
  */
 export const CARD_SIZE = { width: 320, height: 200 };
 
-// The screen the page's header (its title and date, at the top left), its buttons (top
-// right) and the zoom menu (bottom right) cover (styles.css, .page-header, .page-buttons,
-// .zoom-menu): a page opened or fitted shows its contents below and between them
-const PAGE_INSETS: Insets = { top: 104, right: 40, bottom: 80, left: 40 };
+// The screen the zoom menu (bottom right) covers (styles.css, .zoom-menu), and a margin on the
+// other sides: a page opened or fitted shows its contents between them. No title sits over the
+// board's top left any more, so the top needs no more room than the sides.
+const PAGE_INSETS: Insets = { top: 40, right: 40, bottom: 80, left: 40 };
 
 // Shift+A's layout (docs/specs/container-layout.md, item 8): gap 8 and padding 16, by their indexes
 // in LAYOUT_GAPS and LAYOUT_PADDINGS
@@ -342,11 +344,6 @@ export interface BoardEngine {
    * on the board when nothing is selected), or closed (the shell's `contextMenu`).
    */
   readonly selectionBox: SelectionBoxStore;
-  /**
-   * Whether the view has been still long enough for the page's title to show over the board:
-   * hidden while the view or what the pointer drags moves, shown 2 s after (still-view.ts).
-   */
-  readonly stillView: StillViewStore;
   align: (edge: AlignEdge) => void;
   distribute: (axis: DistributeAxis) => void;
   selectAll: () => void;
@@ -388,10 +385,11 @@ export interface BoardEngine {
  * of the page shown once it is done (adding a page opens it, so its step is the new page's;
  * deleting the page shown opens the one before it, whose step it becomes).
  *   - openPage: a page shown, its view as last left; `back`, `forward`: the window's history
- *   - addSection: a section at the end, with a first page, opened; addPage: a page at the end of
+ *   - addSection: a section at the end, or a folder inside the folder `parent`
+ *     (docs/specs/page-tree-nesting.md), with a first page, opened; addPage: a page at the end of
  *     a section, or under a page (after its subpages), opened
  *   - renameSection, recolourSection, renamePage: their names; deleteSection, deletePage: gone
- *     (a section with its pages), the last one refused
+ *     (a section with its pages and its folders), the last one of the first level refused
  *   - arrange: the notebook arranged so (a drag in the lists)
  *   - foldPage: a page's subpages folded or unfolded in the lists, kept in the project; a view,
  *     not a step of the history (docs/specs/page-tree.md)
@@ -400,7 +398,7 @@ export interface NotebookActions {
   openPage: (id: number) => void;
   back: () => void;
   forward: () => void;
-  addSection: () => void;
+  addSection: (parent?: number) => void;
   addPage: (section: number, parent?: number) => void;
   renameSection: (id: number, name: string) => void;
   recolourSection: (id: number, colour: number) => void;
@@ -435,8 +433,6 @@ export interface NotebookActions {
 export async function startBoard(host: HTMLElement, board: BoardDescription): Promise<BoardEngine> {
   let limits = zoomLimits(boundsOf(board), { width: 1, height: 1 });
   let view: View = { centerX: 0, centerY: 0, scale: 1 };
-  // The page's title hidden while the view moves, shown again once it is still
-  const still = new StillViewStore();
   // The page's own references for the bricks it creates: unique within the page
   const prefix = `n${Math.random().toString(36).slice(2, 8)}-`;
   let created = 0;
@@ -735,17 +731,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // The view set, kept within its level, the zoom and the path shown
   const setView = (next: View): void => {
-    const before = view;
     view = keepInLevel(next, level);
-
-    // Only a view that moved hides the title: a resize keeps the centre and the zoom
-    if (
-      view.centerX !== before.centerX ||
-      view.centerY !== before.centerY ||
-      view.scale !== before.scale
-    ) {
-      still.moved();
-    }
 
     renderer.setView(view);
     shell.set({ zoom: zoomPercent(view.scale) });
@@ -952,7 +938,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   limits = zoomLimits(levelBounds(), renderer.viewport);
   // A load opens the page whole, as before pages: the view kept is for coming back to it
   setView(openingPage());
-  still.show();
 
   // Back and Forward go through the pages and the levels (docs/specs/notebook.md)
   const onPop = (event: PopStateEvent): void => {
@@ -1007,9 +992,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     if (last && (!sameLevel(last, next.region) || !showsContents(last))) {
       setView(openingPage());
     }
-
-    // A page opened shows its title at once
-    still.show();
   };
 
   // A page opened by the user: shown, and pushed in the window's history; through a card, at
@@ -1156,21 +1138,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     ];
   };
 
-  // Where a page made from the page shown goes: under it, or beside it once it is as deep as a
-  // page may be (docs/specs/notebook.md)
-  const childPlace = (): { section: number; parent?: number } => {
-    let depthHere = 0;
-    let at: NotebookPage | undefined = page;
-
-    while (at && at.parent > 0 && depthHere < MAX_PAGE_DEPTH + 1) {
-      const parent: number = at.parent;
-      at = notebook.pages.find((candidate) => candidate.id === parent);
-      depthHere += 1;
-    }
-
-    const parent = depthHere >= MAX_PAGE_DEPTH ? page.parent : page.id;
-    return parent > 0 ? { section: page.section, parent } : { section: page.section };
-  };
+  // Where a page made from the page shown goes: under it, at any depth
+  // (docs/specs/page-tree-nesting.md)
+  const childPlace = (): { section: number; parent?: number } =>
+    page.id > 0 ? { section: page.section, parent: page.id } : { section: page.section };
 
   const notebookActions: NotebookActions = {
     openPage,
@@ -1207,18 +1178,23 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     forward: () => {
       window.history.forward();
     },
-    addSection: () => {
-      const colour = (notebook.sections.length + 2) % 8;
-      const name = `Section ${String(notebook.sections.length + 1)}`;
+    addSection: (parent = 0) => {
+      // A folder inside another takes its colour; one of the first level the next of the palette
+      const holder = notebook.sections.find((section) => section.id === parent);
+      const colour = holder ? holder.colour : (notebook.sections.length + 2) % 8;
+      const name = holder
+        ? `Folder ${String(sectionChildren(notebook, parent).length + 1)}`
+        : `Section ${String(sectionChildren(notebook, 0).length + 1)}`;
       const from = page.id;
       notebookPending += 1;
       void (async () => {
         try {
-          const section = await createSection({ name, colour });
+          const section = await createSection({ name, colour, ...(holder ? { parent } : {}) });
           const first = await createPage({ section: section.id });
           setNotebook(withPage(withSection(notebook, section), first));
           openPage(first.id);
           let deleted: DeletedSection | undefined = { ...section, pages: [first] };
+          let addedAt = notebook.sections.length;
           recordStep(
             () => {
               const gone = deleted;
@@ -1227,7 +1203,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
                 return;
               }
 
-              leaveFor(from, (candidate) => candidate.section !== gone.id);
+              addedAt = notebook.sections.findIndex((candidate) => candidate.id === gone.id);
+              const inside = new Set(sectionSubtree(notebook, gone.id));
+              leaveFor(from, (candidate) => !inside.has(candidate.section));
               setNotebook(withoutSection(notebook, gone));
               sending(async () => {
                 deleted = await deleteSection(gone.id);
@@ -1240,7 +1218,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
                 return;
               }
 
-              const restored = restoredSection(notebook, back, notebook.sections.length);
+              const restored = restoredSection(notebook, back, addedAt);
               setNotebook(restored);
               sending(
                 inTurn(
@@ -1331,20 +1309,18 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       );
     },
     deleteSection: (id) => {
-      const section = notebook.sections.find((candidate) => candidate.id === id);
+      const taken = deletedSectionOf(notebook, id);
 
-      if (!section || notebook.sections.length <= 1) {
+      if (!taken || !canDeleteSection(notebook, id)) {
         return;
       }
 
-      let deleted: DeletedSection = {
-        ...section,
-        pages: notebook.pages.filter((candidate) => candidate.section === id),
-      };
+      let deleted: DeletedSection = taken;
       let place = notebook.sections.findIndex((candidate) => candidate.id === id);
       const remove = (): void => {
         place = notebook.sections.findIndex((candidate) => candidate.id === id);
-        leaveFor(undefined, (candidate) => candidate.section !== id);
+        const inside = new Set(sectionSubtree(notebook, id));
+        leaveFor(undefined, (candidate) => !inside.has(candidate.section));
         setNotebook(withoutSection(notebook, deleted));
         sending(async () => {
           deleted = await deleteSection(id);
@@ -3105,15 +3081,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     });
   };
 
-  // An object dragged or a stroke drawn hides the page's title as a pan does: any move with a
-  // button held (a move without one is only the pointer passing)
-  const onDragMove = (event: PointerEvent): void => {
-    if (event.buttons !== 0) {
-      still.moved();
-    }
-  };
-  renderer.canvas.addEventListener('pointermove', onDragMove);
-
   const detach = attachControls(renderer.canvas, {
     pan: (dx, dy) => {
       setView(pan(view, dx, dy));
@@ -3283,7 +3250,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     ungroup,
     toggleLock,
     selectionBox: tools.box,
-    stillView: still,
     align: tools.align,
     distribute: tools.distribute,
     selectAll: tools.selectAll,
@@ -3317,8 +3283,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       window.removeEventListener('popstate', onPop);
       detach();
       tools.detach();
-      renderer.canvas.removeEventListener('pointermove', onDragMove);
-      still.stop();
       renderer.destroy();
     },
   };

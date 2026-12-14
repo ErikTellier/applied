@@ -4,12 +4,20 @@
 // whole, so that undo gives it back with its id and its region.
 import type { Rect } from '../board/rect.js';
 
-/** A section: its id, name, colour (the bricks' palette, 0 to 7) and place. */
+/**
+ * NotebookSection
+ *
+ * Usage:  a section (a folder of the tree): its id, name, colour (the bricks' palette, 0 to 7),
+ * place in the project's one order of sections, and the folder it lies in (0 or absent, the first
+ * level: docs/specs/page-tree-nesting.md). A folder is listed after its parent and that parent's
+ * folders before it.
+ */
 export interface NotebookSection {
   id: number;
   name: string;
   colour: number;
   ord: number;
+  parent?: number;
 }
 
 /** The view last had on a page: its centre, in the plane's units, and its zoom. */
@@ -53,12 +61,25 @@ export type DeletedPage = NotebookPage & {
   cards?: number[];
 };
 
-/** A deleted section as the API answers it: the section, with its pages and their cards. */
-export type DeletedSection = NotebookSection & { pages: (NotebookPage & { cards?: number[] })[] };
+/**
+ * DeletedSection
+ *
+ * Usage:  a deleted section as the API answers it: the section, with its pages and their cards,
+ * and the folders it held, each the same way.
+ */
+export type DeletedSection = NotebookSection & {
+  pages: (NotebookPage & { cards?: number[] })[];
+  sections?: DeletedSection[];
+};
 
-/** An arrangement: every section in order, every page in order with its section and parent. */
+/**
+ * NotebookOrder
+ *
+ * Usage:  an arrangement: every section in order with the folder it lies in, every page in order
+ * with its section and parent.
+ */
 export interface NotebookOrder {
-  sections: number[];
+  sections: { id: number; parent: number }[];
   pages: { id: number; section: number; parent: number }[];
 }
 
@@ -103,12 +124,12 @@ async function send<T>(method: string, url: string, body?: unknown): Promise<T> 
 /**
  * createSection, updateSection, deleteSection
  *
- * Args:    a new section's name and colour, or a deleted section given back whole; a section's id
- *          and what changes
- * Returns: the section as the API wrote it; the deleted section with its pages
+ * Args:    a new section's name, colour and the folder it goes in (0 or none, the first level), or
+ *          a deleted section given back whole; a section's id and what changes
+ * Returns: the section as the API wrote it; the deleted section with its pages and its folders
  */
 export function createSection(
-  body: { name: string; colour?: number } | DeletedSection,
+  body: { name: string; colour?: number; parent?: number } | DeletedSection,
 ): Promise<NotebookSection> {
   return send('POST', '/v1/sections', body);
 }

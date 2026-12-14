@@ -19,7 +19,6 @@ import { LiveLayer } from '../../src/board/live-layer.js';
 import { Pencil } from '../../src/board/pencil.js';
 import { Selection } from '../../src/board/selection.js';
 import { SelectionBoxStore } from '../../src/board/selection-box.js';
-import { StillViewStore } from '../../src/board/still-view.js';
 import { ShellStore } from '../../src/board/shell-store.js';
 import { ToolSettingsStore } from '../../src/board/tool-settings.js';
 import { BoardPage, type BoardPageDependencies } from '../../src/board/board-page.js';
@@ -140,7 +139,6 @@ function fakeEngine(): BoardEngine {
     ungroup: vi.fn(),
     toggleLock: vi.fn(),
     selectionBox: new SelectionBoxStore(),
-    stillView: new StillViewStore(),
     align: vi.fn(),
     distribute: vi.fn(),
     selectAll: vi.fn(),
@@ -320,12 +318,12 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
   const tree = () => within(screen.getByRole('navigation', { name: 'Notebook' }));
   const topBar = () => within(screen.getByRole('banner'));
 
-  it("shows the project in the tree's header, the page in its header and the path, and the saving's state", async () => {
+  it("shows the project in the tree's header, the page in the path and the window's title, and the saving's state", async () => {
     const engine = await shown();
 
     expect(tree().getByRole('button', { name: 'Project Architecture du paiement' })).toBeDefined();
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Geometry');
-    expect(screen.getByText('11 December 2026')).toBeDefined();
+    // No title over the board: the page is named by the path, the tree and the window's title
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
     expect(screen.getByRole('navigation', { name: 'Path' }).textContent).toBe('Notes/Geometry');
     expect(document.title).toBe('Geometry – Architecture du paiement');
     expect(tree().getByText('Saved')).toBeDefined();
@@ -335,7 +333,6 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     });
 
     expect(await tree().findByText('Offline')).toBeDefined();
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Welds');
     expect(tree().getByRole('button', { name: 'Project Flux' })).toBeDefined();
     expect(document.title).toBe('Welds – Flux');
 
@@ -346,7 +343,7 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     expect(engine.notebook.openPage).toHaveBeenCalledWith(1);
   });
 
-  it('renames the project from its menu and the page from its header', async () => {
+  it('renames the project from its menu and the page from its row in the tree', async () => {
     const engine = await shown();
 
     fireEvent.click(tree().getByRole('button', { name: 'Project Architecture du paiement' }));
@@ -356,19 +353,21 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     fireEvent.keyDown(project, { key: 'Enter' });
     expect(engine.rename).toHaveBeenCalledWith('Flux');
 
-    fireEvent.click(within(screen.getByRole('heading', { level: 1 })).getByRole('button'));
+    fireEvent.doubleClick(
+      within(screen.getByRole('list', { name: 'Pages' })).getByRole('button', { name: 'Geometry' }),
+    );
     const title = screen.getByRole('textbox', { name: 'Page title' });
     fireEvent.change(title, { target: { value: 'Shapes' } });
     fireEvent.keyDown(title, { key: 'Enter' });
     expect(engine.notebook.renamePage).toHaveBeenCalledWith(1, 'Shapes');
-    expect(engine.focus).toHaveBeenCalled();
   });
 
   it('lists the folders and their pages in one tree, indented, and opens them', async () => {
     const engine = await shown();
     const pages = screen.getByRole('list', { name: 'Pages' });
     const levels = [...pages.querySelectorAll('li[aria-level]')].map(
-      (row) => `${row.getAttribute('aria-level') ?? ''} ${row.textContent}`,
+      (row) =>
+        `${row.getAttribute('aria-level') ?? ''} ${row.querySelector('.page-tree-name')?.textContent ?? ''}`,
     );
 
     // The sections are the folders, each with its pages under it, the subpage a level deeper
@@ -408,7 +407,7 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     fireEvent.click(pages().getByRole('button', { name: 'More for folder Plans' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete folder…' }));
     expect(engine.notebook.deleteSection).not.toHaveBeenCalled();
-    expect(screen.getByText(/Delete “Plans” and its 1 pages/)).toBeDefined();
+    expect(screen.getByText(/Delete “Plans” and its 1 page\?/)).toBeDefined();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
     expect(engine.notebook.deleteSection).toHaveBeenCalledWith(2);
 

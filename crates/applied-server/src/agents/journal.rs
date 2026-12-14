@@ -622,8 +622,9 @@ fn page_holds_work(connection: &Connection, id: i64) -> Result<bool, DbError> {
 /// order_of
 ///
 /// Args:    connection
-/// Returns: the notebook's arrangement as write_order takes it: the sections' ids, and each page's
-///          id, section and parent, in their order
+/// Returns: the notebook's arrangement as write_order takes it: each section's id and parent (the
+///          folder it lies in, docs/specs/page-tree-nesting.md), and each page's id, section and
+///          parent, in their order
 pub fn order_of(connection: &Connection) -> Result<Value, DbError> {
     let notebook = notebook_json(connection)?;
     let sections: Vec<Value> = notebook
@@ -631,7 +632,7 @@ pub fn order_of(connection: &Connection) -> Result<Value, DbError> {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|section| section.get("id").cloned())
+        .map(|section| json!({ "id": section.get("id"), "parent": section.get("parent") }))
         .collect();
     let pages: Vec<Value> = notebook
         .get("pages")

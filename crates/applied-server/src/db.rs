@@ -112,6 +112,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "20270105000000_agent_journal.sql",
         include_str!("../migrations/20270105000000_agent_journal.sql"),
     ),
+    (
+        "20270107000000_section_parent.sql",
+        include_str!("../migrations/20270107000000_section_parent.sql"),
+    ),
 ];
 
 // How long a statement waits for another connection's lock, in ms: a seed of a million bricks

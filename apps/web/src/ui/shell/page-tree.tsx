@@ -12,7 +12,10 @@
 // right-click or the row's "⋯" opens the lists' menu (list-menu.tsx); the row's + makes a
 // whiteboard inside it. A drag arranges: a folder among the folders, a page among the pages of
 // any folder (its subpages with it), as deep as the pointer is far right, or onto a folder's row
-// (first in it). A folder or a page held under a dragged page unfolds after a moment.
+// (first in it). A folder or a page held under a dragged page unfolds after a moment. Folders nest
+// in folders and pages under pages without limit (docs/specs/page-tree-nesting.md): a folder is
+// dropped before another (the upper half of its row) or into it (the lower half), never into
+// itself or one of its own folders, and a folder's menu makes a folder inside it.
 //
 // A page's fold is kept in the project (its `folded`); a folder's lives in this component, for
 // the session only: the sections have no field for it, and the spec changes no data.
@@ -20,6 +23,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
   type DragEvent,
   type KeyboardEvent,
   type ReactElement,
@@ -30,13 +34,17 @@ import type { ProjectCommand, ProjectInfo } from '../../api/project.js';
 import {
   ancestorsOf,
   indentPage,
+  canDeleteSection,
   movePage,
   moveSection,
   moveToSection,
   outdentPage,
+  parentOf,
+  sectionAncestors,
+  sectionChildren,
   sectionPages,
+  sectionSubtree,
   subtreeOf,
-  MAX_PAGE_DEPTH,
   PAGE_DRAG_TYPE,
 } from '../../board/notebook.js';
 import type { SaveState } from '../../board/shell-store.js';
@@ -57,6 +65,8 @@ import {
   FOLDER_COLOUR_NAMES,
   TREE_INDENT_PX,
   TREE_PAD_PX,
+  branchLines,
+  levelIndent,
   folderColour,
   newPageFolder,
   newPageTarget,
@@ -95,7 +105,7 @@ export const SAVE_WORDS: Record<SaveState, string> = {
  */
 export interface PageTreeHandlers {
   openPage: (id: number) => void;
-  addSection: () => void;
+  addSection: (parent?: number) => void;
   addPage: (section: number, parent?: number) => void;
   renameSection: (id: number, name: string) => void;
   recolourSection: (id: number, colour: number) => void;
@@ -129,14 +139,16 @@ export interface PageTreeProps {
   onSearch: () => void;
 }
 
-// What is being dragged, and where a drop would put it: a folder among the others, or a page
-// among a folder's pages (counted without it), `into` when it is held over the folder's row
+// What is being dragged, and where a drop would put it: a folder among a folder's folders (counted
+// without it; `into` when held over the folder's row, `before` the row the line is drawn above),
+// or a page among a folder's pages (counted without it), `into` when it is held over the folder's
+// row
 interface Dragged {
   kind: 'folder' | 'page';
   id: number;
 }
 type DropAt =
-  | { kind: 'folder'; index: number }
+  | { kind: 'folder'; parent: number; index: number; into: boolean; before?: number }
   | { kind: 'page'; section: number; index: number; depth: number; into: boolean };
 
 // The menu open: on a folder, a page, or the tree's empty space, at a point of the window; a
@@ -192,11 +204,28 @@ export function PageTree({
   const placed = useRef<number | undefined>(undefined);
   const rows = treeRows(notebook, foldedFolders);
   const moving = new Set(dragged?.kind === 'page' ? subtreeOf(notebook, dragged.id) : []);
-  const otherSections = notebook.sections.filter(
-    (section) => dragged?.kind !== 'folder' || section.id !== dragged.id,
+  const movingFolders = new Set(
+    dragged?.kind === 'folder' ? sectionSubtree(notebook, dragged.id) : [],
   );
   const above = new Set(ancestorsOf(notebook, page).map((entry) => entry.id));
+  // The open page's branch line, row by row (docs/specs/page-tree-sections.md, item 4)
+  const lines = branchLines(rows, new Set([...above, page]));
   const currentFolder = notebook.pages.find((entry) => entry.id === page)?.section;
+  // The current page's folder and the folders it lies in
+  const currentFolders = new Set(
+    currentFolder === undefined
+      ? []
+      : [currentFolder, ...sectionAncestors(notebook, currentFolder).map((entry) => entry.id)],
+  );
+  // Each folder's level in the tree, for the drop's line
+  const folderLevels = new Map(
+    rows.flatMap((row) => (row.kind === 'folder' ? [[row.section.id, row.level] as const] : [])),
+  );
+  // A folder's folders a dragged folder would go among (without it)
+  const folderSiblings = (parent: number): number[] =>
+    sectionChildren(notebook, parent)
+      .map((section) => section.id)
+      .filter((id) => id !== dragged?.id);
 
   // A folder folded or unfolded, for the session
   const foldFolder = (id: number, folded: boolean): void => {
@@ -223,8 +252,15 @@ export function PageTree({
     setShownLast(page);
     const shown = notebook.pages.find((entry) => entry.id === page);
 
-    if (shown && foldedFolders.has(shown.section)) {
-      foldFolder(shown.section, false);
+    if (shown) {
+      for (const id of [
+        shown.section,
+        ...sectionAncestors(notebook, shown.section).map((entry) => entry.id),
+      ]) {
+        if (foldedFolders.has(id)) {
+          foldFolder(id, false);
+        }
+      }
     }
   }
 
@@ -299,12 +335,18 @@ export function PageTree({
     }
   };
 
-  const newFolder = (): void => {
+  const newFolder = (parent?: number): void => {
     setAwaited({
       kind: 'folder',
       known: new Set(notebook.sections.map((section) => section.id)),
     });
-    on.addSection();
+
+    if (parent === undefined) {
+      on.addSection();
+    } else {
+      foldFolder(parent, false);
+      on.addSection(parent);
+    }
   };
 
   const stopHolding = (): void => {
@@ -399,14 +441,20 @@ export function PageTree({
           } else {
             on.foldPage(row.page.id, false);
           }
-        } else if (row.kind === 'folder' ? row.pages > 0 : row.fold === 'open') {
+        } else if (row.kind === 'folder' ? !row.empty : row.fold === 'open') {
           list[at + 1]?.focus();
         }
 
         break;
       case 'ArrowLeft':
         if (row.kind === 'folder') {
-          foldFolder(row.section.id, true);
+          const holder = parentOf(row.section);
+
+          if (!row.folded && !row.empty) {
+            foldFolder(row.section.id, true);
+          } else if (holder !== 0) {
+            focusRow((other) => other.kind === 'folder' && other.section.id === holder);
+          }
         } else if (row.fold === 'open') {
           on.foldPage(row.page.id, true);
         } else if (row.page.parent !== 0 && row.depth > 0) {
@@ -430,7 +478,7 @@ export function PageTree({
 
         if (row.kind === 'page') {
           askDelete(row.page.id, box.left, box.bottom);
-        } else if (notebook.sections.length > 1) {
+        } else if (canDeleteSection(notebook, row.section.id)) {
           setMenu({
             kind: 'folder',
             id: row.section.id,
@@ -471,7 +519,7 @@ export function PageTree({
 
     if (dragged && dropAt) {
       if (dragged.kind === 'folder' && dropAt.kind === 'folder') {
-        arrange(moveSection(notebook, dragged.id, dropAt.index));
+        arrange(moveSection(notebook, dragged.id, { parent: dropAt.parent, index: dropAt.index }));
       } else if (dragged.kind === 'page' && dropAt.kind === 'page') {
         arrange(
           movePage(notebook, dragged.id, {
@@ -486,7 +534,8 @@ export function PageTree({
     endDrag();
   };
 
-  // Over a folder's row: a folder goes before or after it, a page into it (first)
+  // Over a folder's row: a folder goes before it (the upper half) or into it, last (the lower
+  // half); a page into it (first)
   const overFolder = (
     event: DragEvent<HTMLElement>,
     row: Extract<TreeRow, { kind: 'folder' }>,
@@ -511,14 +560,40 @@ export function PageTree({
       return;
     }
 
-    if (row.section.id === dragged.id) {
+    // Never into itself or one of its own folders
+    if (movingFolders.has(row.section.id)) {
+      setDropAt(undefined);
       return;
     }
 
     const box = event.currentTarget.getBoundingClientRect();
-    const after = event.clientY > box.top + box.height / 2;
-    const at = otherSections.findIndex((section) => section.id === row.section.id);
-    setDropAt({ kind: 'folder', index: at + (after ? 1 : 0) });
+
+    if (event.clientY > box.top + box.height / 2) {
+      setDropAt({
+        kind: 'folder',
+        parent: row.section.id,
+        index: folderSiblings(row.section.id).length,
+        into: true,
+      });
+
+      if (row.folded) {
+        hold(`folder-${String(row.section.id)}`, () => {
+          foldFolder(row.section.id, false);
+        });
+      }
+
+      return;
+    }
+
+    stopHolding();
+    const holder = parentOf(row.section);
+    setDropAt({
+      kind: 'folder',
+      parent: holder,
+      index: folderSiblings(holder).indexOf(row.section.id),
+      into: false,
+      before: row.section.id,
+    });
   };
 
   // Over a page's row: a page goes before or after it, as deep as the pointer is far right
@@ -546,13 +621,9 @@ export function PageTree({
       stopHolding();
     }
 
-    const depth = Math.max(
-      0,
-      Math.min(
-        MAX_PAGE_DEPTH,
-        Math.floor((event.clientX - box.left - TREE_PAD_PX - TREE_INDENT_PX) / TREE_INDENT_PX),
-      ),
-    );
+    // The pointer's level, less the folder's: the depth asked under the folder
+    const pointerLevel = Math.floor((event.clientX - box.left - TREE_PAD_PX) / TREE_INDENT_PX) + 1;
+    const depth = Math.max(0, pointerLevel - (row.level - row.depth));
     setDropAt({
       kind: 'page',
       section: row.section,
@@ -568,7 +639,7 @@ export function PageTree({
       key={key}
       aria-hidden="true"
       className="page-tree-drop"
-      style={{ marginLeft: TREE_PAD_PX + TREE_INDENT_PX * level }}
+      style={{ marginLeft: levelIndent(level) }}
     />
   );
 
@@ -601,6 +672,9 @@ export function PageTree({
     }
 
     const label = `Folder ${section.name}`;
+    const inside = new Set(sectionSubtree(notebook, section.id));
+    const pages = notebook.pages.filter((entry) => inside.has(entry.section)).length;
+    const folders = inside.size - 1;
 
     if (open.confirming) {
       return {
@@ -611,8 +685,11 @@ export function PageTree({
             key: 'question',
             element: (
               <p className="notebook-confirm">
-                Delete “{section.name}” and its {String(sectionPages(notebook, section.id).length)}{' '}
-                pages?
+                Delete “{section.name}”
+                {folders > 0
+                  ? `, its ${String(folders)} ${folders === 1 ? 'folder' : 'folders'}`
+                  : ''}{' '}
+                and its {String(pages)} {pages === 1 ? 'page' : 'pages'}?
               </p>
             ),
           },
@@ -634,6 +711,9 @@ export function PageTree({
       entries: [
         item('New page', <AddIcon />, () => {
           addWhiteboard(section.id, {});
+        }),
+        item('New folder', <NewFolderIcon />, () => {
+          newFolder(section.id);
         }),
         item(
           'Rename',
@@ -674,7 +754,7 @@ export function PageTree({
           shortcut: 'Del',
           keys: 'Delete',
           danger: true,
-          disabled: notebook.sections.length <= 1,
+          disabled: !canDeleteSection(notebook, section.id),
           onPick: () => {
             setMenu({ ...open, confirming: true });
           },
@@ -723,7 +803,6 @@ export function PageTree({
     }
 
     const row = rows.find((other) => other.kind === 'page' && other.page.id === target.id);
-    const depth = row?.kind === 'page' ? row.depth : 0;
     const others = notebook.sections.filter((section) => section.id !== target.section);
     const entries: MenuEntry[] = [
       item(
@@ -735,14 +814,9 @@ export function PageTree({
         { shortcut: 'Enter', keys: 'Enter' },
       ),
       separator,
-      item(
-        'New subpage',
-        <AddIcon />,
-        () => {
-          addWhiteboard(target.section, { parent: target.id });
-        },
-        { disabled: depth >= MAX_PAGE_DEPTH },
-      ),
+      item('New subpage', <AddIcon />, () => {
+        addWhiteboard(target.section, { parent: target.id });
+      }),
       item(
         'Rename',
         <RenameIcon />,
@@ -823,7 +897,9 @@ export function PageTree({
     label: 'Pages',
     entries: [
       item('New whiteboard', <BoardKindIcon />, newWhiteboard, { shortcut: 'N' }),
-      item('New folder', <NewFolderIcon />, newFolder),
+      item('New folder', <NewFolderIcon />, () => {
+        newFolder();
+      }),
       separator,
       item('Fold all folders', <FoldIcon />, () => {
         setFoldedFolders(new Set(notebook.sections.map((section) => section.id)));
@@ -876,39 +952,29 @@ export function PageTree({
   // The rows, with the drop's line where it would go
   const items: ReactElement[] = [];
   const restIndex = new Map<number, number>();
-  const restLength = new Map<number, number>();
+  // A page going last in its folder: the line after the folder's last row (its folders' too)
+  let endAfter = -1;
+  let endLevel = 0;
 
   if (dropAt?.kind === 'page' && !dropAt.into) {
     const rest = restOf(dropAt.section);
     rest.forEach((id, index) => restIndex.set(id, index));
-    restLength.set(dropAt.section, rest.length);
+
+    if (dropAt.index === rest.length) {
+      const inside = new Set(sectionSubtree(notebook, dropAt.section));
+      rows.forEach((row, at) => {
+        if (inside.has(row.kind === 'folder' ? row.section.id : row.section)) {
+          endAfter = at;
+        }
+      });
+      endLevel = (folderLevels.get(dropAt.section) ?? 0) + 1 + dropAt.depth;
+    }
   }
 
-  // The line at a folder's end, when a page would go last in it
-  const endOfFolder = (section: number): void => {
-    if (
-      dropAt?.kind === 'page' &&
-      !dropAt.into &&
-      dropAt.section === section &&
-      dropAt.index === restLength.get(section)
-    ) {
-      items.push(marker(`end-${String(section)}`, dropAt.depth + 1));
-    }
-  };
-
-  let folderOfRows: number | undefined;
-
-  for (const row of rows) {
+  for (const [place, row] of rows.entries()) {
     if (row.kind === 'folder') {
-      if (folderOfRows !== undefined) {
-        endOfFolder(folderOfRows);
-      }
-
-      folderOfRows = row.section.id;
-      const at = otherSections.findIndex((section) => section.id === row.section.id);
-
-      if (dropAt?.kind === 'folder' && dropAt.index === at) {
-        items.push(marker(`before-folder-${String(row.section.id)}`, 0));
+      if (dropAt?.kind === 'folder' && !dropAt.into && dropAt.before === row.section.id) {
+        items.push(marker(`before-folder-${String(row.section.id)}`, row.level));
       }
     } else if (
       dropAt?.kind === 'page' &&
@@ -916,7 +982,9 @@ export function PageTree({
       dropAt.section === row.section &&
       restIndex.get(row.page.id) === dropAt.index
     ) {
-      items.push(marker(`before-page-${String(row.page.id)}`, dropAt.depth + 1));
+      items.push(
+        marker(`before-page-${String(row.page.id)}`, row.level - row.depth + dropAt.depth),
+      );
     }
 
     items.push(
@@ -926,18 +994,19 @@ export function PageTree({
         }
         row={row}
         current={row.kind === 'page' && row.page.id === page}
+        above={row.kind === 'page' && above.has(row.page.id)}
+        line={lines[place]}
         holdsCurrent={
           row.kind === 'folder'
-            ? row.folded && row.section.id === currentFolder
+            ? row.folded && currentFolders.has(row.section.id)
             : row.fold === 'folded' && above.has(row.page.id)
         }
         target={
           row.kind === 'folder' &&
-          dropAt?.kind === 'page' &&
-          dropAt.into &&
-          dropAt.section === row.section.id
+          dropAt?.into === true &&
+          (dropAt.kind === 'page' ? dropAt.section : dropAt.parent) === row.section.id
         }
-        dragging={row.kind === 'page' && moving.has(row.page.id)}
+        dragging={row.kind === 'page' ? moving.has(row.page.id) : movingFolders.has(row.section.id)}
         renaming={
           renaming?.kind === row.kind &&
           renaming.id === (row.kind === 'folder' ? row.section.id : row.page.id)
@@ -992,11 +1061,9 @@ export function PageTree({
             ? () => {
                 addWhiteboard(row.section.id, {});
               }
-            : row.depth < MAX_PAGE_DEPTH
-              ? () => {
-                  addWhiteboard(row.section, { parent: row.page.id });
-                }
-              : undefined
+            : () => {
+                addWhiteboard(row.section, { parent: row.page.id });
+              }
         }
         onDragStart={(event) => {
           if (row.kind === 'folder') {
@@ -1022,13 +1089,13 @@ export function PageTree({
         onDragEnd={endDrag}
       />,
     );
+
+    if (place === endAfter) {
+      items.push(marker('folder-end', endLevel));
+    }
   }
 
-  if (folderOfRows !== undefined) {
-    endOfFolder(folderOfRows);
-  }
-
-  if (dropAt?.kind === 'folder' && dropAt.index === otherSections.length) {
+  if (dropAt?.kind === 'folder' && !dropAt.into && dropAt.before === undefined) {
     items.push(marker('folders-end', 0));
   }
 
@@ -1107,17 +1174,29 @@ export function PageTree({
               return;
             }
 
-            // Below the last row: at the end
+            // Below the last row: a folder last at the first level, a page last in the last
+            // row's folder (none when that row is a folded folder)
             event.preventDefault();
-            const last = notebook.sections[notebook.sections.length - 1];
+            const last = rows[rows.length - 1];
+            const section =
+              last?.kind === 'page'
+                ? last.section
+                : last && !last.folded
+                  ? last.section.id
+                  : undefined;
 
             if (dragged.kind === 'folder') {
-              setDropAt({ kind: 'folder', index: otherSections.length });
-            } else if (last && !foldedFolders.has(last.id)) {
+              setDropAt({
+                kind: 'folder',
+                parent: 0,
+                index: folderSiblings(0).length,
+                into: false,
+              });
+            } else if (section !== undefined) {
               setDropAt({
                 kind: 'page',
-                section: last.id,
-                index: restOf(last.id).length,
+                section,
+                index: restOf(section).length,
                 depth: 0,
                 into: false,
               });
@@ -1160,6 +1239,8 @@ export function PageTree({
 function Row({
   row,
   current,
+  above,
+  line,
   holdsCurrent,
   target,
   dragging,
@@ -1177,6 +1258,8 @@ function Row({
 }: {
   row: TreeRow;
   current: boolean;
+  above: boolean;
+  line: number | undefined;
   holdsCurrent: boolean;
   target: boolean;
   dragging: boolean;
@@ -1198,8 +1281,14 @@ function Row({
     : row.page.title === ''
       ? DEFAULT_PAGE_TITLE
       : row.page.title;
-  const fold = folder ? (row.pages === 0 ? 'none' : row.folded ? 'folded' : 'open') : row.fold;
+  const fold = folder ? (row.empty ? 'none' : row.folded ? 'folded' : 'open') : row.fold;
   const classes = ['page-tree-row', folder ? 'page-tree-folder' : 'page-tree-page'];
+  // A folder inside another (docs/specs/page-tree-nesting.md, item 1)
+  const inner = row.kind === 'folder' && row.level > 0;
+
+  if (inner) {
+    classes.push('page-tree-subfolder');
+  }
 
   if (dragging) {
     classes.push('page-tree-dragging');
@@ -1208,6 +1297,36 @@ function Row({
   if (holdsCurrent) {
     classes.push('page-tree-holds-current');
   }
+
+  if (above) {
+    classes.push('page-tree-above');
+  }
+
+  // The open page's branch (docs/specs/page-tree-sections.md, item 4): a line under the parent's icon
+  const style: CSSProperties & { '--branch-left'?: string } = {
+    paddingLeft: levelIndent(treeLevel(row)),
+  };
+
+  if (line !== undefined) {
+    classes.push('page-tree-on-branch');
+    style['--branch-left'] = `${String(line)}px`;
+  }
+
+  // The chevron after the name (item 2), or nothing when there is nothing to fold
+  const chevron =
+    fold === 'none' ? null : (
+      <button
+        type="button"
+        className={fold === 'open' ? 'page-tree-fold page-tree-fold-open' : 'page-tree-fold'}
+        aria-label={`${fold === 'open' ? 'Fold' : 'Unfold'} ${name}`}
+        tabIndex={-1}
+        onClick={(event) => {
+          onFold(event.altKey);
+        }}
+      >
+        <TreeFoldIcon />
+      </button>
+    );
 
   if (target) {
     classes.push('page-tree-target');
@@ -1219,7 +1338,7 @@ function Row({
       aria-current={current ? 'page' : undefined}
       aria-level={treeLevel(row) + 1}
       aria-expanded={fold === 'none' ? undefined : fold === 'open'}
-      style={{ paddingLeft: TREE_PAD_PX + TREE_INDENT_PX * treeLevel(row) }}
+      style={style}
       draggable={!renaming}
       onDragStart={onDragStart}
       onDragOver={onDragOver}
@@ -1230,29 +1349,21 @@ function Row({
         onMenu(event.clientX, event.clientY);
       }}
     >
-      {/* The chevron, or its room kept so the names line up (docs/specs/page-tree.md) */}
-      {fold === 'none' ? (
-        <span className="page-tree-fold" aria-hidden="true" />
-      ) : (
-        <button
-          type="button"
-          className={fold === 'open' ? 'page-tree-fold page-tree-fold-open' : 'page-tree-fold'}
-          aria-label={`${fold === 'open' ? 'Fold' : 'Unfold'} ${name}`}
-          tabIndex={-1}
-          onClick={(event) => {
-            onFold(event.altKey);
-          }}
-        >
-          <TreeFoldIcon />
-        </button>
-      )}
-      {row.kind === 'folder' ? (
+      {/* A section is a title: its colour, then its name in capitals (item 1); a folder inside
+          another, its folder icon in its colour, filled when folded */}
+      {row.kind === 'folder' && inner ? (
         <span className="page-tree-kind" aria-hidden="true">
-          <FolderIcon color={folderColour(row.section.colour)} />
+          <FolderIcon color={folderColour(row.section.colour)} size={16} filled={row.folded} />
         </span>
+      ) : row.kind === 'folder' ? (
+        <span
+          className="page-tree-swatch"
+          aria-hidden="true"
+          style={{ background: folderColour(row.section.colour) }}
+        />
       ) : (
         <span className="page-tree-kind" aria-hidden="true">
-          <PageIcon size={14} />
+          <PageIcon size={16} />
         </span>
       )}
       {renaming ? (
@@ -1290,6 +1401,11 @@ function Row({
           {row.hides}
         </span>
       )}
+      {row.kind === 'folder' && (!inner || row.folded) && (
+        <span className="page-tree-count" title={`${String(row.pages)} pages`}>
+          {row.pages}
+        </span>
+      )}
       <span className="page-tree-row-actions">
         <button
           type="button"
@@ -1317,6 +1433,7 @@ function Row({
           </button>
         )}
       </span>
+      {(row.kind === 'page' || inner) && chevron}
     </li>
   );
 }

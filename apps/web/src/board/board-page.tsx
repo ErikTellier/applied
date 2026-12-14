@@ -32,7 +32,6 @@ import { TopBar } from '../ui/shell/top-bar.js';
 import { Dock } from '../ui/shell/dock.js';
 import { ToolBar } from '../ui/shell/tool-bar.js';
 import type { PaletteCommand } from '../ui/shell/palette-match.js';
-import { PageHeader } from '../ui/page-header.js';
 import { STROKE_HIGHLIGHTER, STROKE_PEN } from '@applied/contracts/stroke';
 import {
   FIXED,
@@ -258,7 +257,7 @@ function cardDropOf(event: DragEvent<HTMLElement>, zoom: number | undefined): Ca
 
 // The page's frame (docs/specs/notebook.md, Key functionality 6): the title bar, the ribbon (its
 // fixed tabs, and the selection's tab while something is selected), the notebook's lists, then
-// the page: the board, its header, the zoom menu, the hint of an empty board. The interface
+// the page: the board, the zoom menu, the hint of an empty board. The interface
 // hidden (docs/specs/zoom-menu.md) leaves the board and the zoom menu alone. The page's title
 // follows the board's. A control pressed gives the keyboard back to the board
 function Shell({
@@ -780,19 +779,6 @@ function Shell({
                 <div aria-hidden="true" className="card-drop" style={cardDrop}>
                   <span>Drop: a card of the page here</span>
                 </div>
-              )}
-              {engine && shell && !hidden && (
-                <PageHeader
-                  title={page?.title ?? ''}
-                  created={page?.created ?? ''}
-                  still={engine.stillView}
-                  onRename={(title) => {
-                    // The title kept: the keyboard back to the board, its tools' letters with it
-                    const renamed = engine.notebook.renamePage(shell.page, title);
-                    engine.focus();
-                    return renamed;
-                  }}
-                />
               )}
               {engine && shell && (
                 <ZoomMenu

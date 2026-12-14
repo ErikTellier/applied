@@ -5,6 +5,9 @@
 // the notebook bumps `board.notebook_rev`, which changes the description's tag: every page open on
 // the board reads the notebook again at its next poll. Undo is the page's: a deleted page or
 // section is given back whole (its id, its region, its pages), and an arrangement written again.
+// Folders nest in folders and pages under pages without limit (docs/specs/page-tree-nesting.md):
+// a section's `parent` is the folder it lies in, 0 for the first level; every walk up a chain
+// stops at a row already met, so a broken chain cannot loop.
 
 use applied_contracts::brick::{INSIDE_COLUMNS, INSIDE_ORIGIN, INSIDE_SIDE, inside_at};
 use applied_contracts::chunk::cell_of;
@@ -13,14 +16,11 @@ use applied_contracts::title::{
     DEFAULT_PAGE_TITLE, DEFAULT_SECTION_NAME, DELETED_PAGE_TITLE, MAX_TITLE_LENGTH,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::changes::{retitle_cards, set_card};
 use crate::db::DbError;
 use crate::store::reserve_groups;
-
-/// The deepest a page is indented: under a page under a page, three levels as OneNote's.
-pub const MAX_PAGE_DEPTH: usize = 2;
 
 /// The colours a section may take: the bricks' palette (Ink to Violet).
 pub const SECTION_COLOURS: i64 = 8;
@@ -169,15 +169,10 @@ pub fn region_bounds(connection: &Connection, region: i64) -> Result<Option<Valu
 ///          in theirs (by section), each page of a region past the board with its bricks' bounds
 pub fn notebook_json(connection: &Connection) -> Result<Value, DbError> {
     let sections: Vec<Value> = connection
-        .prepare("SELECT id, name, colour, ord FROM section ORDER BY ord, id")?
-        .query_map([], |row| {
-            Ok(json!({
-                "id": row.get::<_, i64>(0)?,
-                "name": row.get::<_, String>(1)?,
-                "colour": row.get::<_, i64>(2)?,
-                "ord": row.get::<_, i64>(3)?,
-            }))
-        })?
+        .prepare(&format!(
+            "SELECT {SECTION_COLUMNS} FROM section ORDER BY ord, id"
+        ))?
+        .query_map([], section_row)?
         .collect::<Result<_, _>>()?;
     let mut pages = Vec::new();
 
@@ -266,21 +261,84 @@ fn integer_field(body: &Value, field: &str, min: i64, max: i64) -> Result<Option
     }
 }
 
+const SECTION_COLUMNS: &str = "id, name, colour, ord, parent";
+
+fn section_row(row: &Row) -> rusqlite::Result<Value> {
+    Ok(json!({
+        "id": row.get::<_, i64>(0)?,
+        "name": row.get::<_, String>(1)?,
+        "colour": row.get::<_, i64>(2)?,
+        "ord": row.get::<_, i64>(3)?,
+        "parent": row.get::<_, i64>(4)?,
+    }))
+}
+
 fn section_json(connection: &Connection, id: i64) -> Result<Option<Value>, DbError> {
     Ok(connection
         .query_row(
-            "SELECT id, name, colour, ord FROM section WHERE id = ?1",
+            &format!("SELECT {SECTION_COLUMNS} FROM section WHERE id = ?1"),
             [id],
-            |row| {
-                Ok(json!({
-                    "id": row.get::<_, i64>(0)?,
-                    "name": row.get::<_, String>(1)?,
-                    "colour": row.get::<_, i64>(2)?,
-                    "ord": row.get::<_, i64>(3)?,
-                }))
-            },
+            section_row,
         )
         .optional()?)
+}
+
+// Every section's id and parent, in the project's order
+fn section_parents(connection: &Connection) -> Result<Vec<(i64, i64)>, DbError> {
+    Ok(connection
+        .prepare("SELECT id, parent FROM section ORDER BY ord, id")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?)
+}
+
+// A folder and every folder inside it, at any depth, the folder first
+fn section_subtree(sections: &[(i64, i64)], id: i64) -> Vec<i64> {
+    let mut found = vec![id];
+    let mut at = 0;
+
+    while at < found.len() {
+        let holder = found[at];
+
+        for &(child, parent) in sections {
+            if parent == holder && !found.contains(&child) {
+                found.push(child);
+            }
+        }
+
+        at += 1;
+    }
+
+    found
+}
+
+// A section put right after its parent's last folder (at the project's end for the first level),
+// every section numbered again in that order
+fn place_section(connection: &Connection, id: i64, parent: i64) -> Result<(), DbError> {
+    let sections = section_parents(connection)?;
+    let mut order: Vec<i64> = sections
+        .iter()
+        .map(|&(other, _)| other)
+        .filter(|&other| other != id)
+        .collect();
+    let at = if parent == 0 {
+        order.len()
+    } else {
+        let inside = section_subtree(&sections, parent);
+        order
+            .iter()
+            .rposition(|other| inside.contains(other))
+            .map_or(order.len(), |last| last + 1)
+    };
+    order.insert(at, id);
+
+    for (ord, section) in order.iter().enumerate() {
+        connection.execute(
+            "UPDATE section SET ord = ?2 WHERE id = ?1",
+            params![section, ord as i64],
+        )?;
+    }
+
+    Ok(())
 }
 
 // A page's description as a delete answers it, for its undo: its cards made plain
@@ -367,9 +425,11 @@ fn restore_page(connection: &Connection, page: &Value, section: i64) -> Outcome<
 
 /// create_section
 ///
-/// Args:    connection; body: `{ name, colour? }` for a new section, at the end; or a section
-///          given back whole, `{ id, name, colour, pages: [...] }` (undo of a delete)
-/// Returns: the section as the description carries it
+/// Args:    connection; body: `{ name, colour?, parent? }` for a new section, after its parent's
+///          last folder (at the end for the first level); or a section given back whole,
+///          `{ id, name, colour, parent, pages: [...], sections: [...] }` (undo of a delete), its
+///          folders inside it given back the same way
+/// Returns: the section as the description carries it; 404 when its parent is not a folder
 pub fn create_section(connection: &Connection, body: &Value) -> Outcome {
     let name = match text_field(body, "name", false) {
         Ok(Some(name)) => name,
@@ -384,6 +444,10 @@ pub fn create_section(connection: &Connection, body: &Value) -> Outcome {
         Ok(id) => id,
         Err(refusal) => return Ok(Err(refusal)),
     };
+    let parent = match integer_field(body, "parent", 0, i64::MAX) {
+        Ok(parent) => parent.unwrap_or(0),
+        Err(refusal) => return Ok(Err(refusal)),
+    };
     let transaction = crate::db::nested(connection)?;
 
     if let Some(id) = id
@@ -392,15 +456,16 @@ pub fn create_section(connection: &Connection, body: &Value) -> Outcome {
         return refused(409, "That section is there already.");
     }
 
-    let ord: i64 =
-        transaction.query_row("SELECT coalesce(max(ord) + 1, 0) FROM section", [], |row| {
-            row.get(0)
-        })?;
+    if parent != 0 && section_json(&transaction, parent)?.is_none() {
+        return refused(404, "No such folder to hold it.");
+    }
+
     transaction.execute(
-        "INSERT INTO section (id, name, colour, ord) VALUES (?1, ?2, ?3, ?4)",
-        params![id, name, colour, ord],
+        "INSERT INTO section (id, name, colour, ord, parent) VALUES (?1, ?2, ?3, 0, ?4)",
+        params![id, name, colour, parent],
     )?;
     let section = transaction.last_insert_rowid();
+    place_section(&transaction, section, parent)?;
 
     for page in body
         .get("pages")
@@ -409,6 +474,24 @@ pub fn create_section(connection: &Connection, body: &Value) -> Outcome {
         .flatten()
     {
         if let Err(refusal) = restore_page(&transaction, page, section)? {
+            return Ok(Err(refusal));
+        }
+    }
+
+    // Its folders, given back inside it with theirs
+    for inner in body
+        .get("sections")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let mut inner = inner.clone();
+
+        if let Some(fields) = inner.as_object_mut() {
+            fields.insert("parent".into(), json!(section));
+        }
+
+        if let Err(refusal) = create_section(&transaction, &inner)? {
             return Ok(Err(refusal));
         }
     }
@@ -450,38 +533,71 @@ pub fn update_section(connection: &Connection, id: i64, body: &Value) -> Outcome
 /// delete_section
 ///
 /// Args:    connection; id: the section's
-/// Returns: the section deleted with its pages, as create_section takes them back; 404 when there
-///          is none, 409 for the project's last section. The pages' bricks stay in their regions,
-///          unseen, as a deleted frame's inside does
+/// Returns: the section deleted with its pages and its folders, each with theirs, as
+///          create_section takes them back; 404 when there is none, 409 for the project's last
+///          section of the first level. The pages' bricks stay in their regions, unseen, as a
+///          deleted frame's inside does
 pub fn delete_section(connection: &Connection, id: i64) -> Outcome {
-    let Some(mut section) = section_json(connection, id)? else {
+    let Some(section) = section_json(connection, id)? else {
         return refused(404, "No such section.");
     };
-    let count: i64 = connection.query_row("SELECT count(*) FROM section", [], |row| row.get(0))?;
+    let first_level: i64 =
+        connection.query_row("SELECT count(*) FROM section WHERE parent = 0", [], |row| {
+            row.get(0)
+        })?;
 
-    if count <= 1 {
+    if section["parent"] == json!(0) && first_level <= 1 {
         return refused(409, "The last section cannot be deleted.");
     }
 
     let transaction = crate::db::nested(connection)?;
-    let mut pages: Vec<Value> = Vec::new();
+    let sections = section_parents(&transaction)?;
+    let deleted = deleted_section(&transaction, section, &sections)?;
 
-    for page in read_pages(&transaction, "section = ?1", id)? {
-        let cards = unbind_cards(&transaction, page.region)?;
-        pages.push(deleted_json(&page, &cards));
+    for gone in section_subtree(&sections, id) {
+        transaction.execute("DELETE FROM page WHERE section = ?1", [gone])?;
+        transaction.execute("DELETE FROM section WHERE id = ?1", [gone])?;
     }
 
-    transaction.execute("DELETE FROM page WHERE section = ?1", [id])?;
-    transaction.execute("DELETE FROM section WHERE id = ?1", [id])?;
     renumber_sections(&transaction)?;
     bump(&transaction)?;
     transaction.commit()?;
 
-    if let Some(fields) = section.as_object_mut() {
-        fields.insert("pages".into(), Value::Array(pages));
+    Ok(Ok(deleted))
+}
+
+// A section about to be deleted, as its undo gives it back: its pages (their cards made plain) and
+// its folders, each the same way
+fn deleted_section(
+    connection: &Connection,
+    mut section: Value,
+    sections: &[(i64, i64)],
+) -> Result<Value, DbError> {
+    let id = section["id"].as_i64().unwrap_or(0);
+    let mut pages: Vec<Value> = Vec::new();
+
+    for page in read_pages(connection, "section = ?1", id)? {
+        let cards = unbind_cards(connection, page.region)?;
+        pages.push(deleted_json(&page, &cards));
     }
 
-    Ok(Ok(section))
+    let mut inner: Vec<Value> = Vec::new();
+
+    for &(child, parent) in sections {
+        if parent == id
+            && child != id
+            && let Some(found) = section_json(connection, child)?
+        {
+            inner.push(deleted_section(connection, found, sections)?);
+        }
+    }
+
+    if let Some(fields) = section.as_object_mut() {
+        fields.insert("pages".into(), Value::Array(pages));
+        fields.insert("sections".into(), Value::Array(inner));
+    }
+
+    Ok(section)
 }
 
 fn renumber_sections(connection: &Connection) -> Result<(), DbError> {
@@ -510,23 +626,6 @@ fn write_section_order(connection: &Connection, ids: &[i64]) -> Result<(), DbErr
     }
 
     Ok(())
-}
-
-// How deep a page is: 0 at the section's level, 1 under a page, 2 under a page under a page
-fn depth_of(pages: &[PageRow], id: i64) -> usize {
-    let mut depth = 0;
-    let mut at = id;
-
-    while let Some(page) = pages.iter().find(|page| page.id == at) {
-        if page.parent == 0 || depth > MAX_PAGE_DEPTH {
-            break;
-        }
-
-        depth += 1;
-        at = page.parent;
-    }
-
-    depth
 }
 
 /// create_page
@@ -573,10 +672,6 @@ pub fn create_page(connection: &Connection, body: &Value) -> Outcome {
                 return refused(400, "parent: not a page of that section");
             };
 
-            if depth_of(&pages, parent) >= MAX_PAGE_DEPTH {
-                return refused(400, "parent: a page may not be indented deeper");
-            }
-
             let mut end = start + 1;
 
             while end < pages.len() && is_under(&pages, pages[end].id, parent) {
@@ -605,11 +700,11 @@ pub fn create_page(connection: &Connection, body: &Value) -> Outcome {
     Ok(Ok(made.first().map_or(Value::Null, page_json)))
 }
 
-// Whether a page lies under another, at any depth
+// Whether a page lies under another, at any depth (a broken chain stops after every page)
 fn is_under(pages: &[PageRow], id: i64, ancestor: i64) -> bool {
     let mut at = id;
 
-    for _ in 0..=MAX_PAGE_DEPTH {
+    for _ in 0..pages.len() {
         let Some(page) = pages.iter().find(|page| page.id == at) else {
             return false;
         };
@@ -750,11 +845,13 @@ pub fn delete_page(connection: &Connection, id: i64) -> Outcome {
 
 /// write_order
 ///
-/// Args:    connection; body: `{ sections: [id...], pages: [{ id, section, parent }...] }`, every
-///          section and every page of the project, in the order they are listed
+/// Args:    connection; body: `{ sections: [{ id, parent }...], pages: [{ id, section, parent }...] }`,
+///          every section and every page of the project, in the order they are listed (a bare
+///          section id stands for `{ id, parent: 0 }`, as older callers send them)
 /// Returns: the notebook as it is now; 400 when the arrangement does not hold every section and
-///          page once, or puts a page under one that is not before it in its section, or deeper
-///          than MAX_PAGE_DEPTH. One request for every move: a drag, its undo and its redo
+///          page once, or puts a folder in one that is not before it (so never in itself or in its
+///          own folders), or a page under one that is not before it in its section. One request
+///          for every move: a drag, its undo and its redo
 pub fn write_order(connection: &Connection, body: &Value) -> Outcome {
     let Some(sections) = body.get("sections").and_then(Value::as_array) else {
         return refused(400, "sections: not a list");
@@ -762,7 +859,28 @@ pub fn write_order(connection: &Connection, body: &Value) -> Outcome {
     let Some(pages) = body.get("pages").and_then(Value::as_array) else {
         return refused(400, "pages: not a list");
     };
-    let sections: Vec<i64> = sections.iter().filter_map(Value::as_i64).collect();
+    let mut folders: Vec<(i64, i64)> = Vec::with_capacity(sections.len());
+
+    for entry in sections {
+        let (id, parent) = match entry {
+            Value::Object(_) => (
+                entry.get("id").and_then(Value::as_i64),
+                entry.get("parent").and_then(Value::as_i64).unwrap_or(0),
+            ),
+            _ => (entry.as_i64(), 0),
+        };
+        let Some(id) = id else {
+            return refused(400, "sections: an entry is not an id or { id, parent }");
+        };
+
+        if parent != 0 && !folders.iter().any(|&(before, _)| before == parent) {
+            return refused(400, "sections: a folder in one that is not before it");
+        }
+
+        folders.push((id, parent));
+    }
+
+    let sections: Vec<i64> = folders.iter().map(|&(id, _)| id).collect();
     let mut known_sections: Vec<i64> = connection
         .prepare("SELECT id FROM section")?
         .query_map([], |row| row.get(0))?
@@ -776,7 +894,6 @@ pub fn write_order(connection: &Connection, body: &Value) -> Outcome {
     }
 
     let mut placed: Vec<(i64, i64, i64)> = Vec::with_capacity(pages.len());
-    let mut depths: Map<String, Value> = Map::new();
 
     for page in pages {
         let (Some(id), Some(section), Some(parent)) = (
@@ -791,31 +908,14 @@ pub fn write_order(connection: &Connection, body: &Value) -> Outcome {
             return refused(400, "pages: a page in no section");
         }
 
-        let depth = if parent == 0 {
-            0
-        } else {
-            match placed
+        if parent != 0
+            && !placed
                 .iter()
-                .find(|(other, other_section, _)| *other == parent && *other_section == section)
-            {
-                Some(_) => {
-                    depths
-                        .get(&parent.to_string())
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0)
-                        + 1
-                }
-                None => {
-                    return refused(400, "pages: a parent is not before its page in its section");
-                }
-            }
-        };
-
-        if depth > MAX_PAGE_DEPTH as u64 {
-            return refused(400, "pages: indented deeper than three levels");
+                .any(|(other, other_section, _)| *other == parent && *other_section == section)
+        {
+            return refused(400, "pages: a parent is not before its page in its section");
         }
 
-        depths.insert(id.to_string(), json!(depth));
         placed.push((id, section, parent));
     }
 
@@ -830,10 +930,10 @@ pub fn write_order(connection: &Connection, body: &Value) -> Outcome {
 
     let transaction = crate::db::nested(connection)?;
 
-    for (ord, id) in sections.iter().enumerate() {
+    for (ord, (id, parent)) in folders.iter().enumerate() {
         transaction.execute(
-            "UPDATE section SET ord = ?2 WHERE id = ?1",
-            params![id, ord as i64],
+            "UPDATE section SET ord = ?2, parent = ?3 WHERE id = ?1",
+            params![id, ord as i64, parent],
         )?;
     }
 
@@ -922,9 +1022,9 @@ pub fn title_from_card(connection: &Connection, id: i64) -> Result<Option<i64>, 
 ///
 /// Args:    connection: in the transaction seeding the board, its notebook a new project's
 /// Returns: once every inside a frame shows is a page of the first section (docs/specs/notebook.md,
-///          item 4): titled as its first card, under the page holding that card (or that page's
-///          parent, past MAX_PAGE_DEPTH, then listed right after the page holding it), each listed
-///          after its parent. The frames are then its cards, their titles its
+///          item 4): titled as its first card, under the page holding that card, at any depth
+///          (docs/specs/page-tree-nesting.md), each listed after its parent. The frames are then
+///          its cards, their titles its
 /// Purpose: a seed draws portals as frames with an inside; this makes them pages and cards
 pub fn pages_for_cards(connection: &Connection) -> Result<(), DbError> {
     let section: i64 = connection.query_row("SELECT min(id) FROM section", [], |row| row.get(0))?;
@@ -938,10 +1038,8 @@ pub fn pages_for_cards(connection: &Connection) -> Result<(), DbError> {
     cards.retain(|card| seen.insert(card.0));
 
     // Parents first: a card waits until the page holding it is made; what is left (a loop, or a
-    // card on a region no page shows) goes under the first page. A page lifted past the depth
-    // keeps the page holding its card, to be listed after it
+    // card on a region no page shows) goes under the first page
     let mut left = cards;
-    let mut lifted_from = std::collections::HashMap::new();
 
     while !left.is_empty() {
         let pages = all_pages(connection)?;
@@ -958,20 +1056,7 @@ pub fn pages_for_cards(connection: &Connection) -> Result<(), DbError> {
                 waiting.push((region, text, x, y));
                 continue;
             };
-            let mut parent = holding;
-
-            while depth_of(&pages, parent) >= MAX_PAGE_DEPTH {
-                parent = pages
-                    .iter()
-                    .find(|page| page.id == parent)
-                    .map_or(0, |page| page.parent);
-            }
-
-            let made = add_card_page(connection, section, parent, region, &text)?;
-
-            if parent != holding {
-                lifted_from.insert(made, holding);
-            }
+            add_card_page(connection, section, holding, region, &text)?;
         }
 
         if waiting.len() == before {
@@ -985,15 +1070,7 @@ pub fn pages_for_cards(connection: &Connection) -> Result<(), DbError> {
         left = waiting;
     }
 
-    // Each page listed after its parent, in the order they were made; a lifted page after the
-    // page holding its card (that page's own anchor first, when it was lifted too)
-    let anchor = |mut id: i64| {
-        while let Some(&holding) = lifted_from.get(&id) {
-            id = holding;
-        }
-
-        id
-    };
+    // Each page listed after its parent, in the order they were made
     let pages = read_pages(connection, "section = ?1", section)?;
     let mut order = Vec::new();
     let mut stack: Vec<i64> = pages
@@ -1010,7 +1087,7 @@ pub fn pages_for_cards(connection: &Connection) -> Result<(), DbError> {
             .filter(|page| page.parent == id)
             .map(|page| page.id)
             .collect();
-        children.sort_unstable_by_key(|&child| (anchor(child), child));
+        children.sort_unstable();
         stack.extend(children.into_iter().rev());
     }
 

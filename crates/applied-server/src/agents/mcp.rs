@@ -101,12 +101,15 @@ pub const TOOLS: [Tool; 10] = [
     Tool {
         name: "create_section",
         title: "Make a section",
-        description: "A new section at the end of the notebook.",
+        description: "A new section at the end of the notebook, or a folder inside the section given as parent.",
         writes: true,
         schema: || {
             json!({
                 "type": "object",
-                "properties": { "name": { "type": "string", "maxLength": 100 } },
+                "properties": {
+                    "name": { "type": "string", "maxLength": 100 },
+                    "parent": { "type": "integer", "description": "The id of the section to make it in." },
+                },
                 "required": ["name"],
                 "additionalProperties": false,
             })
