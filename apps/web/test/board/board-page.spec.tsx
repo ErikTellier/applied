@@ -19,6 +19,7 @@ import { LiveLayer } from '../../src/board/live-layer.js';
 import { Pencil } from '../../src/board/pencil.js';
 import { Selection } from '../../src/board/selection.js';
 import { SelectionBoxStore } from '../../src/board/selection-box.js';
+import { StillViewStore } from '../../src/board/still-view.js';
 import { ShellStore } from '../../src/board/shell-store.js';
 import { ToolSettingsStore } from '../../src/board/tool-settings.js';
 import { BoardPage, type BoardPageDependencies } from '../../src/board/board-page.js';
@@ -139,6 +140,7 @@ function fakeEngine(): BoardEngine {
     ungroup: vi.fn(),
     toggleLock: vi.fn(),
     selectionBox: new SelectionBoxStore(),
+    stillView: new StillViewStore(),
     align: vi.fn(),
     distribute: vi.fn(),
     selectAll: vi.fn(),
@@ -336,6 +338,12 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Welds');
     expect(tree().getByRole('button', { name: 'Project Flux' })).toBeDefined();
     expect(document.title).toBe('Welds – Flux');
+
+    // A subpage's path names the page above it, which opens from its crumb
+    const path = screen.getByRole('navigation', { name: 'Path' });
+    expect(path.textContent).toBe('Notes/Geometry/Welds');
+    fireEvent.click(within(path).getByRole('button', { name: 'Geometry' }));
+    expect(engine.notebook.openPage).toHaveBeenCalledWith(1);
   });
 
   it('renames the project from its menu and the page from its header', async () => {

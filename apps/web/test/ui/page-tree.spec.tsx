@@ -12,6 +12,7 @@ import { PageTree, type PageTreeHandlers } from '../../src/ui/shell/page-tree.js
 import {
   newPageFolder,
   newPageTarget,
+  pagePath,
   treeRows,
   type TreeRow,
 } from '../../src/ui/shell/page-tree-rows.js';
@@ -113,6 +114,28 @@ describe('the tree’s rows', () => {
     );
 
     expect(places).toEqual([0, 1, 2, 3, 4, 0]);
+  });
+});
+
+describe('the path to a page', () => {
+  it('names its folder, every page above it, the top one first, then the page', () => {
+    expect(pagePath(notebook(), 3)).toEqual({
+      folder: 'Diagrams',
+      ancestors: [
+        { id: 1, title: 'Gallery' },
+        { id: 2, title: 'Service' },
+      ],
+      title: 'Orders',
+    });
+    expect(pagePath(notebook(), 6)).toEqual({ folder: 'Notes', ancestors: [], title: 'Meeting' });
+    expect(pagePath(notebook(), 99)).toEqual({ folder: '', ancestors: [], title: '' });
+  });
+
+  it('stops at a page already met, so a broken parent chain cannot loop', () => {
+    const looped = notebook();
+    looped.pages = looped.pages.map((entry) => (entry.id === 1 ? { ...entry, parent: 3 } : entry));
+
+    expect(pagePath(looped, 3).ancestors.map((entry) => entry.id)).toEqual([1, 2]);
   });
 });
 
