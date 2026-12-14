@@ -330,8 +330,16 @@ void main() {
   // A star (docs/specs/more-shapes.md) is no convex polygon: the fragment stage draws it from the
   // half size of the star its radius rounds, as board.look.ts's outline() holds the radius
   bool starred = outlined && figure == 2;
+  // A cross: its two bars' half sizes, each moved in by the radius (a sixth of the shorter side
+  // at most), as outline() holds them
+  bool crossed = outlined && figure == 3;
 
-  if (starred) {
+  if (crossed) {
+    float least = min(aRect.z, aRect.w);
+    radius = clamp(rounding < 0.0 ? least / 2.0 : rounding, 0.0, least / 6.0);
+    region[0] = vec2(aRect.z * 0.5 - radius, aRect.w / 6.0 - radius);
+    region[1] = vec2(aRect.z / 6.0 - radius, aRect.w * 0.5 - radius);
+  } else if (starred) {
     float least = min(aRect.z, aRect.w);
     radius = clamp(rounding < 0.0 ? least / 2.0 : rounding, 0.0, least / 4.0);
     region[0] = aRect.zw * 0.5 - radius;
@@ -344,7 +352,7 @@ void main() {
   vPoly2 = vec4(region[4], region[5]);
   // The fill's own opacity (docs/specs/free-values.md) times the look's
   vec4 fillPaint = paintAt(FILL_ROW, int(aFill.r * 255.0 + 0.5));
-  vLook = vec3(starred ? 2.0 : (outlined ? 1.0 : 0.0), radius, opacity * fillPaint.a);
+  vLook = vec3(crossed ? 3.0 : (starred ? 2.0 : (outlined ? 1.0 : 0.0)), radius, opacity * fillPaint.a);
 
   // A free text (docs/specs/free-text.md, its lettering's bit 5) has no body, and a stroke
   // (docs/specs/pencil.md, bit 7), a picture or an icon is drawn apart (board-strokes.ts): its quad
@@ -502,6 +510,17 @@ float star(vec2 p, vec2 h) {
   return (inside ? -1.0 : 1.0) * sqrt(d);
 }
 
+// The signed distance from p to a cross (docs/specs/more-shapes.md): its two bars' union, of half
+// sizes across and down, centred on 0: exact outside, its inner corners sharp
+float boxDistance(vec2 p, vec2 h) {
+  vec2 q = abs(p) - h;
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+}
+
+float crossShape(vec2 p, vec2 across, vec2 down) {
+  return min(boxDistance(p, across), boxDistance(p, down));
+}
+
 // A note's shadow: the text's colour, #1D2128 (BRICK_TEXT_COLOR), and its two layers, each the
 // note's box moved down by an offset and blurred over a width, of an opacity (as CSS draws
 // "0 1px 2px" and "0 6px 14px" at 10 %)
@@ -524,7 +543,9 @@ void main() {
   // A frame's corners are square (4, as the vertex shader gives it)
   float radius = vShape > 3.5 ? 0.0 : note ? NOTE_RADIUS : RADIUS;
   // A diamond's corners rounded as a rectangle's, but a small one's by a quarter of its side
-  float d = vLook.x > 1.5
+  float d = vLook.x > 2.5
+    ? crossShape(vLocal, vPoly0.xy, vPoly0.zw) - vLook.y
+    : vLook.x > 1.5
     ? star(vLocal, vPoly0.xy) - vLook.y
     : vLook.x > 0.5
     ? polygon(vLocal) - vLook.y

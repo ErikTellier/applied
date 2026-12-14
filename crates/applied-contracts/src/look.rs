@@ -88,7 +88,49 @@ pub const FIGURE_SHIFT: u32 = 27;
 pub const FIGURE_NONE: u32 = 0;
 pub const FIGURE_TRIANGLE: u32 = 1;
 pub const FIGURE_STAR: u32 = 2;
-pub const MAX_FIGURE: u32 = FIGURE_STAR;
+pub const FIGURE_CROSS: u32 = 3;
+pub const MAX_FIGURE: u32 = FIGURE_CROSS;
+
+// A cross (docs/specs/more-shapes.md), as board.look.ts draws it: its twelve vertices clockwise
+// on the screen from its top arm's left, each arm a third of the box across, moved in by `inset`
+fn cross_points(look_box: LookBox, inset: f64) -> Vec<LookPoint> {
+    let LookBox {
+        x,
+        y,
+        width: w,
+        height: h,
+    } = look_box;
+    let (left, a, b, right) = (
+        x + inset,
+        x + w / 3.0 + inset,
+        x + 2.0 * w / 3.0 - inset,
+        x + w - inset,
+    );
+    let (top, c, d, bottom) = (
+        y + inset,
+        y + h / 3.0 + inset,
+        y + 2.0 * h / 3.0 - inset,
+        y + h - inset,
+    );
+
+    [
+        (a, top),
+        (b, top),
+        (b, c),
+        (right, c),
+        (right, d),
+        (b, d),
+        (b, bottom),
+        (a, bottom),
+        (a, d),
+        (left, d),
+        (left, c),
+        (a, c),
+    ]
+    .iter()
+    .map(|&(x, y)| LookPoint { x, y })
+    .collect()
+}
 
 // A five-point star (docs/specs/more-shapes.md), as board.look.ts draws it: its valleys' share of
 // its points' reach, its box's half width and its reach below the centre, shares of that reach
@@ -440,6 +482,18 @@ pub fn outline(look_box: LookBox, look: u32) -> Outline {
         height: h,
     } = look_box;
     let figure = figure_of(look);
+
+    // A cross: its outer corners rounded by the radius, held to a sixth of the shorter side
+    if figure == FIGURE_CROSS {
+        let wanted = values.radius.unwrap_or(w.min(h) / 2.0);
+        let radius = wanted.min(w.min(h) / 6.0).max(0.0);
+
+        return Outline {
+            points: cross_points(look_box, 0.0),
+            inner: cross_points(look_box, radius),
+            radius,
+        };
+    }
 
     // A star: its points rounded by the radius, held to a quarter of the shorter side
     if figure == FIGURE_STAR {

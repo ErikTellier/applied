@@ -42,6 +42,7 @@ import {
   packLook,
   PILL_RADIUS,
   FIGURE_NONE,
+  FIGURE_CROSS,
   FIGURE_STAR,
   FIGURE_TRIANGLE,
   type FreeLook,
@@ -249,6 +250,7 @@ export const SHAPE_FORMS: readonly ShapeForm[] = [
   // The figures (docs/specs/more-shapes.md), their corners rounded by the radius they keep
   { name: 'Triangle', shape: SHAPE_RECTANGLE, look: DEFAULT_LOOK, figure: FIGURE_TRIANGLE },
   { name: 'Star', shape: SHAPE_RECTANGLE, look: DEFAULT_LOOK, figure: FIGURE_STAR },
+  { name: 'Cross', shape: SHAPE_RECTANGLE, look: DEFAULT_LOOK, figure: FIGURE_CROSS },
 ];
 
 /** The Dot's index in SHAPE_FORMS, and the side it brings its brick to about its centre. */

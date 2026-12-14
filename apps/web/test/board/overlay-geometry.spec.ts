@@ -17,7 +17,13 @@ import {
   type DeviceBox,
   figureHalo,
 } from '../../src/board/overlay-geometry.js';
-import { FIGURE_STAR, FIGURE_TRIANGLE, lookDistance, packFreeLook } from '@applied/contracts/look';
+import {
+  FIGURE_CROSS,
+  FIGURE_STAR,
+  FIGURE_TRIANGLE,
+  lookDistance,
+  packFreeLook,
+} from '@applied/contracts/look';
 // Imported up front, not in its test: under the load of a full check, loading the selection's
 // modules took longer than a test is given
 import { FRAME_OFFSET_PX } from '../../src/board/selection.js';
@@ -204,6 +210,24 @@ describe('figureHalo (docs/specs/more-shapes.md)', () => {
 
     for (const [x0 = 0, y0 = 0] of segments) {
       expect(lookDistance(box, star, { x: x0, y: y0 })).toBeCloseTo(HALO_PX / 2, 6);
+    }
+  });
+
+  it("joins a cross's edges at its inner corners, rounds its outer ones", () => {
+    const cross = packFreeLook({
+      radius: 4,
+      slant: 0,
+      points: 0,
+      opacity: 100,
+      figure: FIGURE_CROSS,
+    });
+    const segments = figureHalo(box, cross, box, 1);
+
+    // Twelve edges, and an arc at each of the eight outer corners
+    expect(segments).toHaveLength(12 + 8 * 6);
+
+    for (const [x0 = 0, y0 = 0] of segments) {
+      expect(lookDistance(box, cross, { x: x0, y: y0 })).toBeCloseTo(HALO_PX / 2, 6);
     }
   });
 

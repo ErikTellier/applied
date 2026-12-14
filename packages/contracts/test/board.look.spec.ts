@@ -174,6 +174,46 @@ describe('figures (docs/specs/more-shapes.md)', () => {
     );
   });
 
+  it('draws a cross of arms a third of its box, its outer corners rounded, its arms kept', () => {
+    const cross = looks.packFreeLook({
+      radius: 8,
+      slant: 0,
+      points: 0,
+      opacity: 100,
+      figure: looks.FIGURE_CROSS,
+    });
+    const shape = outline(box, cross);
+
+    expect(shape.points).toHaveLength(12);
+    expect(shape.points[0]).toEqual({ x: 100 + 200 / 3, y: 200 });
+    // Its middle and its arms' ends inside, its box's corners outside
+    expect(looks.holdsLook(box, cross, { x: 200, y: 250 })).toBe(true);
+    expect(looks.holdsLook(box, cross, { x: 102, y: 250 })).toBe(true);
+    expect(looks.holdsLook(box, cross, { x: 200, y: 202 })).toBe(true);
+    expect(looks.holdsLook(box, cross, { x: 120, y: 215 })).toBe(false);
+    // An inner corner sharp: just inside it is inside
+    expect(looks.lookDistance(box, cross, { x: 100 + 200 / 3, y: 200 + 100 / 3 })).toBeCloseTo(
+      0,
+      9,
+    );
+    // Its radius held to a sixth of its shorter side
+    const pill = looks.packFreeLook({
+      radius: looks.PILL_RADIUS,
+      slant: 0,
+      points: 0,
+      opacity: 100,
+      figure: looks.FIGURE_CROSS,
+    });
+    expect(outline(box, pill).radius).toBeCloseTo(100 / 6, 9);
+    // Its text in its bar across
+    expect(looks.figureTextBox(box, cross)).toEqual({
+      x: 100,
+      y: 200 + 100 / 3,
+      width: 200,
+      height: 100 / 3,
+    });
+  });
+
   it('lays its text on its base, half its width and height', () => {
     expect(looks.figureTextBox(box, triangle)).toEqual({ x: 150, y: 250, width: 100, height: 50 });
     expect(looks.figureTextBox(box, 0)).toEqual(box);

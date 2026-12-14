@@ -692,3 +692,9 @@ export const FormStarIcon = (): ReactElement => (
     <path d="M10 3.3 11.71 8.55 17.23 8.55 12.76 11.8 14.47 17.05 10 13.8 5.53 17.05 7.24 11.8 2.77 8.55 8.29 8.55Z" />
   </Icon>
 );
+
+export const FormCrossIcon = (): ReactElement => (
+  <Icon>
+    <path d="M7.5 3h5v4.5H17v5h-4.5V17h-5v-4.5H3v-5h4.5Z" />
+  </Icon>
+);

@@ -125,7 +125,8 @@ export const FIGURE_SHIFT = 27;
 export const FIGURE_NONE = 0;
 export const FIGURE_TRIANGLE = 1;
 export const FIGURE_STAR = 2;
-export const MAX_FIGURE = FIGURE_STAR;
+export const FIGURE_CROSS = 3;
+export const MAX_FIGURE = FIGURE_CROSS;
 
 // A five-point star (docs/specs/more-shapes.md): its valleys at this share of its points' reach
 // from the centre (a regular star's, (3 − √5) / 2), and its box's half width and its reach below
@@ -133,6 +134,40 @@ export const MAX_FIGURE = FIGURE_STAR;
 const STAR_VALLEY = (3 - Math.sqrt(5)) / 2;
 const STAR_HALF_WIDTH = Math.cos(Math.PI / 10);
 const STAR_BELOW = Math.sin((3 * Math.PI) / 10);
+
+// A cross (docs/specs/more-shapes.md): its twelve vertices clockwise on the screen from its top
+// arm's left, each arm a third of the box across, moved in by `inset` (its rounded outline's inside
+// for an inset of the radius: the arms that much narrower and shorter)
+function crossPoints(box: LookBox, inset: number): LookPoint[] {
+  const { x, y, width: w, height: h } = box;
+  const [left, a, b, right] = [
+    x + inset,
+    x + w / 3 + inset,
+    x + (2 * w) / 3 - inset,
+    x + w - inset,
+  ];
+  const [top, c, d, bottom] = [
+    y + inset,
+    y + h / 3 + inset,
+    y + (2 * h) / 3 - inset,
+    y + h - inset,
+  ];
+
+  return [
+    { x: a, y: top },
+    { x: b, y: top },
+    { x: b, y: c },
+    { x: right, y: c },
+    { x: right, y: d },
+    { x: b, y: d },
+    { x: b, y: bottom },
+    { x: a, y: bottom },
+    { x: a, y: d },
+    { x: left, y: d },
+    { x: left, y: c },
+    { x: a, y: c },
+  ];
+}
 
 // A star fitted to a box: its ten vertices clockwise on the screen from its top point, a point
 // then a valley, the star's own box stretched to the box
@@ -360,9 +395,14 @@ export function hasOutline(look: number): boolean {
  * Returns: the box its text lies in (docs/specs/more-shapes.md): a triangle's the largest
  *          rectangle it holds of the box's proportions, half its width and height on its base; a
  *          star's from the line of its upper valleys to its lower valley, as wide as its side
- *          valleys; the whole box for a rectangle without a figure
+ *          valleys; a cross's its bar across; the whole box for a rectangle without a figure
  */
 export function figureTextBox(box: LookBox, look: number): LookBox {
+  // A cross's: its bar across, the whole width and its middle third
+  if (figureOf(look) === FIGURE_CROSS) {
+    return { x: box.x, y: box.y + box.height / 3, width: box.width, height: box.height / 3 };
+  }
+
   if (figureOf(look) === FIGURE_STAR) {
     // From the line of its upper valleys down to its lower valley, as wide as its side valleys:
     // the largest rectangle it holds, a share STAR_VALLEY of its box each way
@@ -444,6 +484,14 @@ export function outline(box: LookBox, look: number): Outline {
   const values = lookValues(look);
   const { x, y, width: w, height: h } = box;
   const figure = figureOf(look);
+
+  // A cross: its outer corners rounded by the radius, held to a sixth of the shorter side so its
+  // arms keep a width; its inner corners stay sharp
+  if (figure === FIGURE_CROSS) {
+    const wanted = values.radius ?? Math.min(w, h) / 2;
+    const radius = Math.max(0, Math.min(wanted, Math.min(w, h) / 6));
+    return { points: crossPoints(box, 0), inner: crossPoints(box, radius), radius };
+  }
 
   // A star: its points rounded by the radius, held to a quarter of the shorter side; the star
   // drawn round them is its box's, shrunk by the radius on every side

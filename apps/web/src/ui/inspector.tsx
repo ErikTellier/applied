@@ -106,6 +106,7 @@ import {
   HeadingIcon,
   ItalicIcon,
   LayoutColumnIcon,
+  FormCrossIcon,
   FormDiamondIcon,
   FormDotIcon,
   FormEllipseIcon,
@@ -1914,6 +1915,7 @@ const FORM_ICONS = [
   FormDotIcon,
   FormTriangleIcon,
   FormStarIcon,
+  FormCrossIcon,
 ];
 
 /** A layout's modes, by value, drawn as what they do (docs/specs/container-layout.md). */

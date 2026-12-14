@@ -138,3 +138,17 @@ rounds the polygon figures.
   the inner pentagon's top edge gave 24 % of the width and cut a short word; dropped.
 - **The halo:** at a valley, the two edges moved out end where they meet, with no arc.
 - **The inspector and the agents:** Star after Triangle; `"star"` among the box shapes.
+
+### 3. Cross (2026-12-14)
+
+- **`FIGURE_CROSS` (3):** a plus, each arm a third of the box across, twelve vertices. Its outer
+  corners are rounded by the radius, held to a sixth of the shorter side so the arms keep a
+  width; its inner corners stay sharp (its inside is the same cross moved in by the radius).
+  The crossings' inside test and the halo's joins, built for the star, take it as they are.
+- **The GPU:** the union of its two bars moved in by the radius, `crossShape()`, the nearer of
+  two boxes' distances: exact outside, which is where the edge and the border are drawn.
+  `vLook.x` is 3. The name `cross` is GLSL's own function: redeclaring it stopped the shader
+  from compiling, and no brick was drawn until it was renamed (the unit tests cannot see it; the
+  e2e suite does).
+- **Its text:** its bar across, the whole width and the middle third.
+- **The inspector and the agents:** Cross after Star; `"cross"` among the box shapes.
