@@ -2,20 +2,18 @@
 // canvas's page "3 · Insert"): the icon library inside the inspector, not a panel of its own, so
 // the board keeps its width and the library stays open while icons are placed one after another.
 // A header (back, "Insert", the tab's count, close), the tabs Icons · Logos · Cloud, the search
-// field (focused), the tab's category chips (the cloud's providers first), "Recent" (the icons
-// placed last, from any set), then the grid under its category's title. Only the rows in view are
-// rendered, so thousands of icons cost a few dozen buttons. The arrows and Enter pick with the
+// field (focused), the cloud's providers, then the grid: "Recent" (the icons placed last, from any
+// set), "Suggested for diagrams" (Icons only), then every category under its title, one after the
+// other, and "Other" for the icons in none. There are no category chips: a chip always had to be
+// on, so the tab never showed everything and the chips of a big set (AWS's thirty) took the room
+// of the grid; the titles say where an icon belongs and the scroll goes through all of them. A
+// search filters the whole tab into one "Results" section. Only the rows in view are rendered, so
+// thousands of icons cost a few dozen buttons. The arrows and Enter pick with the
 // keyboard; a click places an icon at the view's centre (or replaces the icon selected); a drag
 // drops it where it is released. The sets come through icon-sets-source.ts, which loads each one
 // the first time its tab is opened; a set not installed shows its empty state.
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import {
-  ALL,
-  ICON_DRAG_TYPE,
-  SUGGESTED,
-  SUGGESTED_ICONS,
-  withRecent,
-} from '../../board/icon-set.js';
+import { ALL, ICON_DRAG_TYPE, SUGGESTED_ICONS, withRecent } from '../../board/icon-set.js';
 import {
   CLOUD_PROVIDERS,
   installedCloudProviders,
@@ -221,7 +219,6 @@ export function InsertPanel({
   // Each set asked for: undefined while it loads, null when it is not installed
   const [sets, setSets] = useState<Partial<Record<IconSetId, AnyIconSet | null>>>({});
   const [query, setQuery] = useState('');
-  const [category, setCategory] = useState(SUGGESTED);
   const [active, setActive] = useState(0);
   const [scroll, setScroll] = useState(0);
   const [recent, setRecent] = useState(readRecent);
@@ -308,32 +305,51 @@ export function InsertPanel({
           ];
     }
 
-    if (category === SUGGESTED) {
-      const suggested = SUGGESTED_ICONS.flatMap((name) => {
-        const icon = set.byName.get(name);
-        return icon ? [icon] : [];
-      });
-      return [
-        ...placed,
-        {
-          title: 'Suggested for diagrams',
-          count: `${counted(suggested.length)} of ${total}`,
-          icons: suggested,
-          layout,
-        },
-      ];
+    const suggested =
+      tab === 'icons'
+        ? SUGGESTED_ICONS.flatMap((name) => {
+            const icon = set.byName.get(name);
+            return icon ? [icon] : [];
+          })
+        : [];
+
+    // Each category's icons, in one pass over the set (an icon in two categories is in both),
+    // and the icons in none, which most logos are (only the common marks have a category)
+    const byCategory: SetIcon[][] = set.categories.map(() => []);
+    const other: SetIcon[] = [];
+
+    for (const icon of set.icons) {
+      const within = icon.c.filter((index) => byCategory[index] !== undefined);
+
+      if (within.length === 0) {
+        other.push(icon);
+      }
+
+      for (const index of within) {
+        byCategory[index]?.push(icon);
+      }
     }
 
-    const icons = searchIcons(set, '', category, recent);
-    const title = category === ALL ? 'All' : (set.categories[category] ?? '');
+    const categories = [
+      ...set.categories.map((title, index) => ({ title, icons: byCategory[index] ?? [] })),
+      { title: set.categories.length === 0 ? 'All' : 'Other', icons: other },
+    ];
 
     return [
       ...placed,
-      ...(icons.length === 0
+      ...(suggested.length === 0
         ? []
-        : [{ title, count: `${counted(icons.length)} of ${total}`, icons, layout }]),
+        : [{ title: 'Suggested for diagrams', icons: suggested, layout }]),
+      ...categories
+        .filter((category) => category.icons.length > 0)
+        .map((category) => ({
+          title: category.title,
+          count: counted(category.icons.length),
+          icons: category.icons,
+          layout,
+        })),
     ];
-  }, [set, tab, query, searching, category, recent, recentIcons]);
+  }, [set, tab, query, searching, recent, recentIcons]);
 
   const results = useMemo(() => sections.flatMap((section) => section.icons), [sections]);
   const { rows, height } = useMemo(() => rowsOf(sections), [sections]);
@@ -354,12 +370,11 @@ export function InsertPanel({
     }
   };
 
-  // Another tab or provider: its own search and chips, from the top, the search focused
+  // Another tab or provider: its own search, from the top, the search focused
   const show = (nextTab: InsertTab, nextProvider = provider): void => {
     setTab(nextTab);
     setProvider(nextProvider);
     setQuery('');
-    setCategory(nextTab === 'icons' ? SUGGESTED : ALL);
     toTop();
     search.current?.focus();
   };
@@ -413,18 +428,13 @@ export function InsertPanel({
   const shownTab = TABS.find((one) => one.id === tab) ?? TABS[0];
   const providerTitle = CLOUD_PROVIDERS.find((one) => one.id === provider)?.title ?? '';
   const unit = tab === 'icons' ? 'icons' : tab === 'logos' ? 'logos' : 'services';
-  const chips = [
-    ...(tab === 'icons' ? [{ title: 'Suggested', value: SUGGESTED }] : []),
-    { title: 'All', value: ALL },
-    ...(set?.categories ?? []).map((name, index) => ({ title: name, value: index })),
-  ];
   const credit =
     tab === 'icons'
       ? 'Lucide, ISC licence'
       : tab === 'logos'
         ? 'Simple Icons, CC0; marks stay their owners’ trademarks'
         : `${providerTitle} icons, under the provider’s terms`;
-  // A press on a chip or a tab keeps the keyboard in the search field
+  // A press on a tab or a provider keeps the keyboard in the search field
   const keepSearch = (event: { preventDefault: () => void }): void => {
     event.preventDefault();
   };
@@ -545,26 +555,6 @@ export function InsertPanel({
           ))}
         </div>
       )}
-      {set && (
-        <div className="insert-chips" role="group" aria-label="Categories">
-          {chips.map((chip) => (
-            <button
-              key={chip.title}
-              type="button"
-              className="insert-chip"
-              aria-pressed={!searching && category === chip.value}
-              onMouseDown={keepSearch}
-              onClick={() => {
-                setCategory(chip.value);
-                setQuery('');
-                toTop();
-              }}
-            >
-              {chip.title}
-            </button>
-          ))}
-        </div>
-      )}
       <div
         ref={grid}
         className="icon-grid"
@@ -650,7 +640,7 @@ export function InsertPanel({
           <p className="icon-empty">
             {searching
               ? `No icon matches “${query.trim()}”. Try another word, such as “storage” or “person”.`
-              : 'Nothing in this category.'}
+              : 'Nothing in this set yet.'}
           </p>
         )}
       </div>

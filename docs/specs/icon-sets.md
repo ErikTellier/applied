@@ -103,3 +103,19 @@ licence, categories, icons:[{n, title, c, svg}]}`, the SVG cleaned: no script, n
 - **Drawing:** a logo's or a cloud icon's cell is never blurred, so it is not thresholded at 512
   (a little softer past 512 pixels on screen). A cloud SVG that cannot be decoded draws as "?".
   The instance keeps 48 bytes: its tint flag is the style's third byte.
+
+## As built (Insert without category chips, 2026-12-14)
+
+- **No chips:** the category chips are gone (Key functionality 1 to 3, use case 2, acceptance
+  criterion 3). One chip always had to be on (Suggested, All or a category), so a tab never showed
+  everything at once, and a big set's chips (AWS's thirty) took the room of the grid. The person
+  chose, among a dropdown and chips that can all be off, sections without chips.
+- **Sections:** a tab shows, one under the other, "Recent" (the last placed, all sets), "Suggested
+  for diagrams" (Icons only), then every category under its title with its count, and "Other" for
+  the icons in no category (most logos: only the 278 common marks have one; a set without
+  categories has one section, "All"). An icon in two categories is in both sections. The arrows
+  and Enter go through every section, as they went through Recent and the chip's icons.
+- **Search:** unchanged, it stays within the tab (or the cloud provider) open, and its results
+  are one "Results" section counted against the tab's total.
+- **Providers:** the cloud's provider buttons stay: each provider is its own set, loaded on its
+  own.
