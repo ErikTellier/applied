@@ -1,18 +1,20 @@
 // The icon sets as the inspector's Insert mode reads them (docs/specs/icon-sets.md, Technical
 // requirements, `icon-set.ts`): one small module standing between the UI and board/icon-set.ts,
-// written against the sets' API (loadIconSet, setOfName, installedCloudProviders, the entries'
-// title, hex, svg and kind) so the UI does not change when that API lands. Until then it serves
-// Lucide's icons from loadIcons() and says every other set is not installed, so the Logos and
-// Cloud tabs show their empty states. Switching it to the real API is this file's change alone.
+// passing the sets' API through (loadIconSet, setOfName, installedCloudProviders, searchIcons)
+// with the looser shapes the Insert mode and its tests use, so a fake set in a test needs only the
+// fields the panel reads.
 import {
-  loadIcons,
+  installedCloudProviders as installedProviders,
+  loadIconSet as loadSet,
   searchIcons as searchSet,
+  setOfName as setOf,
   type IconEntry,
   type IconSet,
+  type IconSetId as SetId,
 } from '../../board/icon-set.js';
 
 /** A set of icons the library holds: Lucide's, the logos, and each cloud provider's. */
-export type IconSetId = 'icons' | 'logos' | 'cloud-aws' | 'cloud-azure' | 'cloud-gcp' | 'cloud-k8s';
+export type IconSetId = SetId;
 
 /** A cloud provider's set. */
 export type CloudSetId = Extract<IconSetId, `cloud-${string}`>;
@@ -27,7 +29,7 @@ export type IconKind = 'stroke' | 'fill' | 'image';
  *         shown under its tile), its brand colour (hex, without #), its picture (svg, already
  *         cleaned of scripts and external references) and how it is drawn.
  */
-export interface SetIcon extends Omit<IconEntry, 'd' | 't'> {
+export interface SetIcon extends Omit<IconEntry, 'd' | 't' | 'kind'> {
   t?: string[];
   d?: string[] | string;
   title?: string;
@@ -41,7 +43,7 @@ export interface SetIcon extends Omit<IconEntry, 'd' | 't'> {
  *
  * Usage:  a set as the Insert mode shows it: its version, licence, categories and icons.
  */
-export interface AnyIconSet extends Omit<IconSet, 'icons' | 'byName'> {
+export interface AnyIconSet extends Omit<IconSet, 'id' | 'icons' | 'byName'> {
   icons: SetIcon[];
   byName: Map<string, SetIcon>;
 }
@@ -54,23 +56,14 @@ export const CLOUD_PROVIDERS: readonly { id: CloudSetId; title: string }[] = [
   { id: 'cloud-k8s', title: 'Kubernetes' },
 ];
 
-// The names' prefixes of the sets other than Lucide's (docs/specs/icon-sets.md, Names)
-const PREFIXES: readonly [string, IconSetId][] = [
-  ['logo-', 'logos'],
-  ['aws-', 'cloud-aws'],
-  ['azure-', 'cloud-azure'],
-  ['gcp-', 'cloud-gcp'],
-  ['k8s-', 'cloud-k8s'],
-];
-
 /**
  * loadIconSet
  *
  * Args:    id: a set
- * Returns: the set, loaded once; null for a set not installed (today, every one but Lucide's)
+ * Returns: the set, loaded once; null for a set not installed
  */
 export function loadIconSet(id: IconSetId): Promise<AnyIconSet | null> {
-  return id === 'icons' ? loadIcons() : Promise.resolve(null);
+  return loadSet(id);
 }
 
 /**
@@ -80,16 +73,16 @@ export function loadIconSet(id: IconSetId): Promise<AnyIconSet | null> {
  * Returns: the set it belongs to, found from its prefix
  */
 export function setOfName(name: string): IconSetId {
-  return PREFIXES.find(([prefix]) => name.startsWith(prefix))?.[1] ?? 'icons';
+  return setOf(name);
 }
 
 /**
  * installedCloudProviders
  *
- * Returns: the cloud providers whose pack is in the repo (none yet)
+ * Returns: the cloud providers whose pack is in the repo, as their sets
  */
 export function installedCloudProviders(): readonly CloudSetId[] {
-  return [];
+  return installedProviders().map((provider) => `cloud-${provider}` as const);
 }
 
 /**
@@ -104,7 +97,7 @@ export function searchIcons(
   category: number,
   recent: readonly string[],
 ): SetIcon[] {
-  // Only Lucide's set loads until the sets' API lands; its searchIcons then searches every set
+  // The panel's sets are board/icon-set.ts's, loaded by loadIconSet; a test's fake has their shape
   return searchSet(set as unknown as IconSet, query, category, recent);
 }
 
