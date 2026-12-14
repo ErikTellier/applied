@@ -180,7 +180,7 @@
 }
 
 .page-tree-folder:hover .page-tree-count,
-.page-tree-folder:focus-within .page-tree-count {
+.page-tree-folder:has(:focus-visible) .page-tree-count {
   display: none;
 }
 
@@ -328,7 +328,8 @@
   font-weight: 400;
 }
 
-/* A row's "⋯" and +: shown on hover, or while the row has the keyboard */
+/* A row's "⋯" and +: shown on hover, or while the row has the keyboard (:focus-visible, so a
+   button clicked with the mouse, which keeps the focus, does not leave them shown) */
 
 .page-tree-row-actions {
   display: none;
@@ -337,7 +338,7 @@
 }
 
 .page-tree-row:hover .page-tree-row-actions,
-.page-tree-row:focus-within .page-tree-row-actions {
+.page-tree-row:has(:focus-visible) .page-tree-row-actions {
   display: flex;
 }
 
