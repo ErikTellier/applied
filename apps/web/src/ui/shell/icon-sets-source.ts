@@ -48,7 +48,7 @@ export interface AnyIconSet extends Omit<IconSet, 'id' | 'icons' | 'byName'> {
   byName: Map<string, SetIcon>;
 }
 
-/** The cloud providers, in the order of their chips, with the names the chips show. */
+/** The cloud providers, in the order of their buttons, with the names the buttons show. */
 export const CLOUD_PROVIDERS: readonly { id: CloudSetId; title: string }[] = [
   { id: 'cloud-aws', title: 'AWS' },
   { id: 'cloud-azure', title: 'Azure' },

@@ -268,12 +268,9 @@ export function iconTinted(icon: IconEntry | undefined, color: number): boolean 
   return icon === undefined || icon.kind === 'stroke' || color !== COLOR_INK;
 }
 
-/** The chip of every icon, and the chip of the icons placed last. */
+/** The category of every icon, and that of the icons placed last, for searchIcons. */
 export const ALL = -1;
 export const RECENT = -2;
-
-/** The chip the library opens on: the icons placed last, then SUGGESTED_ICONS. */
-export const SUGGESTED = -3;
 
 /** The icons a diagram needs most, shown first (docs/specs/icon-library.md). */
 export const SUGGESTED_ICONS: readonly string[] = [
@@ -382,7 +379,7 @@ function rankOf(icon: IconEntry, query: string): number {
  *   - category: a category's index, ALL or RECENT
  *   - recent:   the names placed last, the latest first
  *
- * Returns: the icons shown: those of the chip that match the query; ranked by how they match
+ * Returns: the icons shown: those of the category that match the query; ranked by how they match
  *          (the name starting with it, holding it, a tag starting with it, holding it), then by
  *          name; "Recent" in the order they were placed
  */

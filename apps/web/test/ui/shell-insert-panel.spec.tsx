@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The inspector's Insert mode (docs/specs/icon-sets.md, Key functionality 1 to 3): the search
 // focused, the Icons tab opening on the suggestions, searching as each key is pressed and counting
-// what it finds; the chips; a click picking an icon and keeping it in Recent, from any set; the
+// what it finds; every category under its title, and Other; a click picking an icon and keeping it in Recent, from any set; the
 // arrows and Enter picking with the keyboard; ←, × and Escape going back; an icon dragged carrying
 // its name; the tabs, a logo drawn filled in its colour and a cloud icon from its picture, a set
 // not installed showing its empty state; the inspector showing Insert instead of the selection.
@@ -47,6 +47,7 @@ const LOGOS = setOf({
   icons: [
     { n: 'logo-postgresql', title: 'PostgreSQL', hex: '4169E1', d: 'M1 1h22v22H1z', c: [0], t: [] },
     { n: 'logo-python', title: 'Python', hex: '3776AB', d: 'M2 2h20v20H2z', c: [1], t: [] },
+    { n: 'logo-zig', title: 'Zig', hex: 'F7A41D', d: 'M3 3h18v18H3z', c: [], t: [] },
   ],
 });
 
@@ -89,14 +90,29 @@ const cells = (): string[] =>
 
 const tab = (name: string) => screen.getByRole('tab', { name });
 
+// An icon's first button: the icons suggested are also in their category, further down
+function first(name: string): HTMLElement {
+  const [button] = screen.getAllByRole('button', { name });
+
+  if (!button) {
+    throw new Error(`No button ${name}`);
+  }
+
+  return button;
+}
+
 describe('InsertPanel', () => {
   it('opens on Icons, the search focused, the suggestions, and searches as each key is pressed', async () => {
     await shown();
     const search = screen.getByRole('textbox', { name: 'Search icons' });
     expect(document.activeElement).toBe(search);
     expect(tab('Icons').getAttribute('aria-selected')).toBe('true');
-    // In SUGGESTED_ICONS' order
-    expect(cells()).toEqual(['database', 'server', 'cloud', 'user', 'users', 'hard-drive']);
+    // In SUGGESTED_ICONS' order, then each category by name: no chip to choose first
+    expect(cells()).toEqual([
+      ...['database', 'server', 'cloud', 'user', 'users', 'hard-drive'],
+      ...['cloud', 'database', 'hard-drive', 'server'],
+      ...['user', 'users'],
+    ]);
     expect(screen.getByText('Suggested for diagrams')).toBeTruthy();
     expect(screen.getByText('6 icons').title).toBe('ISC License');
     expect(screen.getByText('Lucide, ISC licence')).toBeTruthy();
@@ -110,20 +126,19 @@ describe('InsertPanel', () => {
     expect(screen.getByText(/No icon matches “zebra”/u)).toBeTruthy();
   });
 
-  it('keeps to the chip chosen', async () => {
+  it('shows every category under its title, with its count, and no chips', async () => {
     await shown();
-    const chips = screen.getByRole('group', { name: 'Categories' });
-    fireEvent.click(within(chips).getByRole('button', { name: 'People' }));
-    expect(cells()).toEqual(['user', 'users']);
-    expect(screen.getByText('2 of 6')).toBeTruthy();
-    fireEvent.click(within(chips).getByRole('button', { name: 'All' }));
-    expect(cells()).toHaveLength(6);
+    expect(screen.queryByRole('group', { name: 'Categories' })).toBeNull();
+    const titles = [...document.querySelectorAll('.icon-section')].map(
+      (title) => title.textContent,
+    );
+    expect(titles).toEqual(['Suggested for diagrams', 'Development4', 'People2']);
   });
 
   it('picks an icon clicked, and shows it in Recent', async () => {
     const calls = await shown();
     expect(screen.queryByText('Recent')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'server' }));
+    fireEvent.click(first('server'));
     expect(calls.onPick).toHaveBeenCalledWith('server');
 
     expect(screen.getByText('Recent', { selector: '.icon-section span' })).toBeTruthy();
@@ -136,9 +151,9 @@ describe('InsertPanel', () => {
     fireEvent.keyDown(search, { key: 'ArrowRight' });
     fireEvent.keyDown(search, { key: 'ArrowRight' });
     fireEvent.keyDown(search, { key: 'ArrowLeft' });
-    expect(screen.getByRole('button', { name: 'server' }).getAttribute('aria-selected')).toBe(
-      'true',
-    );
+    expect(
+      screen.getAllByRole('button', { name: 'server' })[0]?.getAttribute('aria-selected'),
+    ).toBe('true');
 
     fireEvent.keyDown(search, { key: 'Enter' });
     expect(calls.onPick).toHaveBeenCalledWith('server');
@@ -156,7 +171,7 @@ describe('InsertPanel', () => {
       setData: (type: string, value: string) => data.set(type, value),
       effectAllowed: 'none',
     };
-    fireEvent.dragStart(screen.getByRole('button', { name: 'user' }), { dataTransfer });
+    fireEvent.dragStart(first('user'), { dataTransfer });
     expect(data.get(ICON_DRAG_TYPE)).toBe('user');
   });
 
@@ -187,9 +202,13 @@ describe('InsertPanel', () => {
     });
     fireEvent.click(tab('Logos'));
     await settle();
-    expect(screen.getByText('2 logos')).toBeTruthy();
-    const chips = screen.getByRole('group', { name: 'Categories' });
-    fireEvent.click(within(chips).getByRole('button', { name: 'Databases' }));
+    expect(screen.getByText('3 logos')).toBeTruthy();
+    // The logos in no category, most of them, come last under Other
+    const titles = [...document.querySelectorAll('.icon-section')].map(
+      (title) => title.textContent,
+    );
+    expect(titles).toEqual(['Databases1', 'Languages1', 'Other1']);
+    expect(screen.getByRole('button', { name: 'Zig' })).toBeTruthy();
     const postgres = screen.getByRole('button', { name: 'PostgreSQL' });
     expect(postgres.querySelector('path')?.closest('svg')?.getAttribute('fill')).toBe('#4169E1');
     expect(within(postgres).getByText('PostgreSQL')).toBeTruthy();
