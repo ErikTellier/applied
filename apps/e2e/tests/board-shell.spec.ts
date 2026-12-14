@@ -437,6 +437,34 @@ test.describe('the shell', () => {
     await expect(dockTool(page, 'Hand (H)')).toHaveAttribute('aria-pressed', 'true');
   });
 
+  test("shows the page's title on its card once the view is still, hidden by a pan", async ({
+    page,
+  }) => {
+    await page.goto('/');
+    const header = page.locator('.page-header');
+    const canvas = page.locator('canvas');
+
+    // Shown once the page has opened, on a card of its own: it reads over the board
+    await expect(header).toHaveAttribute('data-shown', 'true');
+    await expect(header).toHaveCSS('opacity', '1');
+    await expect(header).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+
+    // A pan hides it at once, and the pointer goes through it to the board
+    const size = await canvas.boundingBox();
+    await page.mouse.move((size?.x ?? 0) + 300, (size?.y ?? 0) + 200);
+    await page.mouse.wheel(0, 120);
+    await expect(header).toHaveAttribute('data-shown', 'false');
+    await expect(header).toHaveCSS('pointer-events', 'none');
+    await expect(header).toHaveCSS('opacity', '0');
+
+    // Back once the view has been still for STILL_MS (2 s), its title renamed by a click again
+    await expect(header).toHaveAttribute('data-shown', 'true', { timeout: 4000 });
+    await expect(header).toHaveCSS('opacity', '1');
+    await page.getByRole('heading', { level: 1 }).getByRole('button').click();
+    await expect(page.getByRole('textbox', { name: 'Page title' })).toBeFocused();
+    await page.keyboard.press('Escape');
+  });
+
   test('shows and hides the inspector with Ctrl+I, remembered after a reload', async ({ page }) => {
     await page.goto('/');
     const button = page.getByRole('button', { name: 'Inspector (Ctrl+I)' });

@@ -1,8 +1,7 @@
 // The selection drawn (docs/specs/selection.md, Key functionality 1 and 3, the design's "États"):
 // the hovered brick's halo, each selected brick's frame, the four corner handles and the size of a
 // brick selected alone, the common frame of several, the selection rectangle; the border of a
-// brick whose text is open (docs/specs/text-editing.md); the brick being drawn with the Rectangle
-// tool, as it will be (docs/specs/interface-shell.md); under them, the guides of a move or a
+// brick whose text is open (docs/specs/text-editing.md); under them, the guides of a move or a
 // resize snapped (docs/specs/snap-guides.md); a disc at each end of the arrows selected (filled
 // when anchored; the arrow itself drawn in blue by its mesh) and a thin box around their labels
 // (docs/specs/arrow-text.md), and the anchors the A and L tools show on the brick under
@@ -14,14 +13,7 @@
 // instanced meshes (the guides, the frames, the rest over them), written again only when the
 // selection, the bricks or the view changed; the size label a Text in Inter.
 import { Container, Text } from 'pixi.js';
-import {
-  BORDER_WIDTHS,
-  BRICK_COLORS,
-  BRICK_FILLS,
-  SHAPE_DIAMOND,
-  SHAPE_ELLIPSE,
-  SHAPE_FRAME,
-} from '@applied/contracts/brick';
+import { BORDER_WIDTHS, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME } from '@applied/contracts/brick';
 import {
   LAYOUT_COLUMN,
   LAYOUT_GAPS,
@@ -216,7 +208,8 @@ export class SelectionOverlay {
    * update
    *
    * Args:    selection, bricks: what to draw; view, viewport: where; drawing: the brick being
-   *          drawn with the Rectangle tool, if any
+   *          drawn with a shape's tool, if any (drawn by the bricks' shader, board-renderer.ts;
+   *          the handles hidden meanwhile)
    * Returns: whether it drew anything; written again only when one of them changed
    */
   update(
@@ -510,32 +503,6 @@ export class SelectionOverlay {
           side,
           side === selection.connectSide,
         );
-      }
-    }
-
-    // The brick being drawn, as it will be: its fill, its border in its colour, its corners (a
-    // diamond's outline its own)
-    if (drawing) {
-      const rect = screenRect(drawing);
-      const box = exactBox(rect, ratio);
-      const radius = brickRadius(rect, view.scale, drawing.shape) * ratio;
-      const line = (BORDER_WIDTHS[drawing.border] ?? 0) * view.scale * ratio;
-      const stroke = { color: BRICK_COLORS[drawing.color] ?? BRICK_COLORS[0], alpha: 1 };
-      const fill = { color: BRICK_FILLS[drawing.fill] ?? WHITE, alpha: 1 };
-
-      if (drawing.shape === SHAPE_DIAMOND) {
-        // Its border drawn inside its outline, as the bricks' shader does: a diamond that size
-        // with no line, under the line's diamond shrunk by it
-        shapes.diamond(box, radius, 0, stroke, stroke);
-        shapes.diamond(
-          { x0: box.x0 + line, y0: box.y0 + line, x1: box.x1 - line, y1: box.y1 - line },
-          radius,
-          0,
-          fill,
-          fill,
-        );
-      } else {
-        shapes.rounded(box, radius, line, stroke, fill);
       }
     }
 

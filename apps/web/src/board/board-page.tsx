@@ -28,6 +28,7 @@ import { fetchAgents, type AgentsState } from '../api/agents.js';
 import { AgentsPanel } from '../ui/agents-panel.js';
 import { selectionTab, type InspectorActions } from '../ui/inspector.js';
 import { PageTree } from '../ui/shell/page-tree.js';
+import { pagePath } from '../ui/shell/page-tree-rows.js';
 import { TopBar } from '../ui/shell/top-bar.js';
 import { Dock } from '../ui/shell/dock.js';
 import { ToolBar } from '../ui/shell/tool-bar.js';
@@ -710,10 +711,10 @@ function Shell({
         <div className="shell-main">
           {!hidden && engine && shell && (
             <TopBar
-              folder={
-                shell.notebook.sections.find((section) => section.id === page?.section)?.name ?? ''
-              }
-              title={page?.title ?? ''}
+              {...pagePath(shell.notebook, shell.page)}
+              onOpenPage={(id) => {
+                engine.notebook.openPage(id);
+              }}
               treeShown={!listsHidden}
               inspectorShown={inspectorShown}
               canBack={shell.canBack}
@@ -769,6 +770,7 @@ function Shell({
                 <PageHeader
                   title={page?.title ?? ''}
                   created={page?.created ?? ''}
+                  still={engine.stillView}
                   onRename={(title) => {
                     // The title kept: the keyboard back to the board, its tools' letters with it
                     const renamed = engine.notebook.renamePage(shell.page, title);

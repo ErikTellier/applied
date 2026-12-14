@@ -164,3 +164,49 @@ export function newPageTarget(
 
   return now === index && nowDepth === depth ? undefined : { section: page.section, index, depth };
 }
+
+/**
+ * PagePath
+ *
+ * Usage:  the top bar's path to a page.
+ * Fields:
+ *   - folder: the name of the page's folder ('' when it has none)
+ *   - ancestors: the pages above it, the top one first
+ *   - title: the page's own title ('' when there is no such page)
+ */
+export interface PagePath {
+  folder: string;
+  ancestors: { id: number; title: string }[];
+  title: string;
+}
+
+/**
+ * pagePath
+ *
+ * Args:    notebook; id: the page shown
+ * Returns: its path: its folder, every page above it (through `parent`), then its title
+ * Purpose: the top bar names where a subpage sits, not only its folder. The walk stops at a page
+ *          already met, so a broken parent chain cannot loop.
+ */
+export function pagePath(notebook: Notebook, id: number): PagePath {
+  const byId = new Map(notebook.pages.map((page) => [page.id, page]));
+  const page = byId.get(id);
+  const folder = notebook.sections.find((section) => section.id === page?.section)?.name ?? '';
+  const ancestors: { id: number; title: string }[] = [];
+  const met = new Set([id]);
+  let parent = page?.parent ?? 0;
+
+  while (parent > 0 && !met.has(parent)) {
+    const above = byId.get(parent);
+
+    if (!above) {
+      break;
+    }
+
+    met.add(parent);
+    ancestors.unshift({ id: above.id, title: above.title });
+    parent = above.parent;
+  }
+
+  return { folder, ancestors, title: page?.title ?? '' };
+}

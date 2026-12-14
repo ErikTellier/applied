@@ -622,30 +622,7 @@ export class LiveLayer {
       return;
     }
 
-    const at = brick.slot * LIVE_FLOATS;
-    this.instances[at] = fields.x - this.origin.x;
-    this.instances[at + 1] = fields.y - this.origin.y;
-    this.instances[at + 2] = fields.width;
-    this.instances[at + 3] = fields.height;
-    const bytes = new Uint8Array(this.instances.buffer, at * 4 + FILL_OFFSET, 4);
-    bytes[0] = fields.fill | (fields.locked ? 1 << LOCKED_FILL_SHIFT : 0);
-    bytes[1] = fields.color;
-    // A free text's or a frame's style holds a rectangle, its lettering says what it is, as in a
-    // chunk; a stroke's says it is drawn apart
-    const { free, frame, apart, bits } = shapeBytes(fields.shape);
-    bytes[2] = letteringOf(fields.textSize, fields.align, free, frame, apart);
-    bytes[3] = styleOf(
-      fields.border,
-      fields.dashed ? 1 : 0,
-      0,
-      bits,
-      fields.handSized ? 1 : 0,
-      fields.rich === true ? 1 : 0,
-    );
-    this.instances[at + ANGLE_FLOAT] = fields.angle;
-    // The look (docs/specs/shape-settings.md), the short after it kept at 0
-    new Uint16Array(this.instances.buffer, at * 4 + LOOK_OFFSET, 2).set([fields.look ?? 0, 0]);
-    this.instances[at + CHUNK_FLOATS] = brick.rank;
+    writeLiveInstance(this.instances, brick.slot, fields, this.origin, brick.rank);
     this.dirty = true;
     this.edits += 1;
     this.frameTouched(brick);
@@ -659,6 +636,53 @@ export class LiveLayer {
       this.frameEdits += 1;
     }
   }
+}
+
+/**
+ * writeLiveInstance
+ *
+ * Args:
+ *   - instances: live bricks, LIVE_INSTANCE_BYTES each
+ *   - slot:      the instance to write
+ *   - fields:    the brick
+ *   - origin:    the point the instances' places are taken from, on the board
+ *   - rank:      its rank in the drawing order (its order)
+ * Purpose: one brick written as the bricks' shader reads it: its place from the origin, size,
+ * fill, colour, lettering, style, angle, look and rank. The live layer writes its bricks so, and
+ * the brick being drawn with a shape's tool is shown so (board-renderer.ts), the bricks' own
+ * shader drawing it as the brick it will be, whatever its shape and look.
+ */
+export function writeLiveInstance(
+  instances: Float32Array<ArrayBuffer>,
+  slot: number,
+  fields: BrickFields,
+  origin: { x: number; y: number },
+  rank: number,
+): void {
+  const at = slot * LIVE_FLOATS;
+  instances[at] = fields.x - origin.x;
+  instances[at + 1] = fields.y - origin.y;
+  instances[at + 2] = fields.width;
+  instances[at + 3] = fields.height;
+  const bytes = new Uint8Array(instances.buffer, at * 4 + FILL_OFFSET, 4);
+  bytes[0] = fields.fill | (fields.locked ? 1 << LOCKED_FILL_SHIFT : 0);
+  bytes[1] = fields.color;
+  // A free text's or a frame's style holds a rectangle, its lettering says what it is, as in a
+  // chunk; a stroke's says it is drawn apart
+  const { free, frame, apart, bits } = shapeBytes(fields.shape);
+  bytes[2] = letteringOf(fields.textSize, fields.align, free, frame, apart);
+  bytes[3] = styleOf(
+    fields.border,
+    fields.dashed ? 1 : 0,
+    0,
+    bits,
+    fields.handSized ? 1 : 0,
+    fields.rich === true ? 1 : 0,
+  );
+  instances[at + ANGLE_FLOAT] = fields.angle;
+  // The look (docs/specs/shape-settings.md), the short after it kept at 0
+  new Uint16Array(instances.buffer, at * 4 + LOOK_OFFSET, 2).set([fields.look ?? 0, 0]);
+  instances[at + CHUNK_FLOATS] = rank;
 }
 
 /**

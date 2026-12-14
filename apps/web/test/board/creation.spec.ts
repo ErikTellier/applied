@@ -14,9 +14,20 @@ import {
   SHAPE_ELLIPSE,
   ORDER_TOP,
   SHAPE_NOTE,
+  SHAPE_RECTANGLE,
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
 import { Creation, newBrick } from '../../src/board/creation.js';
+import {
+  brickStyleOf,
+  DEFAULT_TOOL_SETTINGS,
+  SHAPE_KINDS,
+  shapeToolOf,
+  withSetting,
+} from '../../src/board/tool-settings.js';
+
+// The shape each Shapes tool draws (board-engine.ts)
+const TOOL_SHAPE = { rectangle: SHAPE_RECTANGLE, ellipse: SHAPE_ELLIPSE, diamond: SHAPE_DIAMOND };
 
 const STYLE = {
   fill: 0,
@@ -189,5 +200,53 @@ describe('Creation', () => {
 
     expect(creation.drawing).toBeUndefined();
     expect(creation.release(at(90, 90))).toBeUndefined();
+  });
+});
+
+// The bug where a shape dragged out showed a rectangle until the release: the brick shown during
+// the drag is the one the release creates, for every kind the Shapes bar offers, its fill and line
+describe('the brick shown while dragging', () => {
+  for (const kind of SHAPE_KINDS) {
+    for (const shift of [false, true]) {
+      it(`is the ${kind} the release creates${shift ? ', Shift held' : ''}`, () => {
+        const tool = shapeToolOf(kind);
+        let settings = withSetting(DEFAULT_TOOL_SETTINGS, 'shapes', 'shape', kind);
+        settings = withSetting(settings, 'shapes', 'fill', 3);
+        settings = withSetting(settings, 'shapes', 'line', 'dashed');
+        const creation = new Creation();
+        const to = { ...at(320, 210), shift };
+
+        creation.press({ ...at(100, 50), shift }, TOOL_SHAPE[tool], brickStyleOf(tool, settings));
+        creation.move({ ...at(200, 120), shift });
+        creation.move(to);
+        const shown = creation.drawing;
+
+        expect(shown).toMatchObject({
+          shape: TOOL_SHAPE[tool],
+          fill: 3,
+          border: BORDER_THIN,
+          dashed: true,
+          x: 100,
+          y: 50,
+          width: 220,
+          height: 160,
+        });
+        expect(shown?.look).toBe(brickStyleOf(tool, settings).look);
+        expect(creation.release(to)).toEqual(shown);
+      });
+    }
+  }
+
+  it('is an ellipse with the Ellipse tool, a diamond with the Diamond tool', () => {
+    const creation = new Creation();
+
+    creation.press(at(0, 0), SHAPE_ELLIPSE);
+    creation.move(at(200, 100));
+    expect(creation.drawing?.shape).toBe(SHAPE_ELLIPSE);
+    creation.cancel();
+
+    creation.press(at(0, 0), SHAPE_DIAMOND);
+    creation.move(at(200, 100));
+    expect(creation.drawing?.shape).toBe(SHAPE_DIAMOND);
   });
 });

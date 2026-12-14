@@ -1,28 +1,38 @@
 // The page's header (docs/specs/notebook.md, Key functionality 5): its title at the page's top
 // left, over the board, underlined as OneNote's, renamed in place, and its date. Back and the
-// lists' button moved to the title bar (docs/specs/ribbon-tools.md).
-import { useState, type KeyboardEvent, type ReactElement } from 'react';
+// lists' button moved to the title bar (docs/specs/ribbon-tools.md). It sits on a card of its own
+// so it reads over whatever the board draws there, and shows only once the view has been still
+// for a moment (board/still-view.ts): it would otherwise cover the board's top left while the
+// person works there.
+import { useState, useSyncExternalStore, type KeyboardEvent, type ReactElement } from 'react';
 import { DEFAULT_PAGE_TITLE, MAX_TITLE_LENGTH } from '@applied/contracts/title';
+import type { StillViewStore } from '../board/still-view.js';
 
 /**
  * PageHeader
  *
  * Args:    title: the page's; created: when it was made, as the API gives it; onRename: saves a
- *          new one (rejects when refused)
+ *          new one (rejects when refused); still: whether the view has been still long enough
+ *          for the header to show
  * Returns: the header: the title and the date, nothing else (Back and the lists are in the title
- *          bar, docs/specs/ribbon-tools.md)
+ *          bar, docs/specs/ribbon-tools.md), faded out while the view moves; only this component
+ *          renders again, and only when it is shown or hidden
  */
 export function PageHeader({
   title,
   created,
   onRename,
+  still,
 }: {
   title: string;
   created: string;
   onRename: (title: string) => Promise<void>;
+  still: StillViewStore;
 }): ReactElement {
+  const shown = useSyncExternalStore(still.subscribe, still.shown);
+
   return (
-    <div className="page-header">
+    <div className="page-header" data-shown={shown}>
       <BoardTitle title={title} onRename={onRename} />
       {createdOn(created) !== '' && <p className="page-date">{createdOn(created)}</p>}
     </div>

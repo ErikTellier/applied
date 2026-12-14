@@ -14,7 +14,13 @@
 // changes and the chunks baked again, swapped in as they arrive. One level is drawn at a time
 // (docs/specs/portals.md): the board, or the inside of the portal the view is in; each portal of
 // the level shows its inside's thumbnail (board-portals.ts).
-import { BRICK_FILLS, SHAPE_FRAME, SHAPE_STROKE, TEXT_SIZES } from '@applied/contracts/brick';
+import {
+  BRICK_FILLS,
+  MAX_ORDER,
+  SHAPE_FRAME,
+  SHAPE_STROKE,
+  TEXT_SIZES,
+} from '@applied/contracts/brick';
 import { STROKE_HIGHLIGHTER } from '@applied/contracts/stroke';
 import type { BrickFields } from '@applied/contracts/change';
 import { BOARD_BACKGROUND, CHUNK_SIZE } from '@applied/contracts/chunk';
@@ -41,6 +47,7 @@ import {
   createBricksKit,
   createChunkMesh,
   createLiveMesh,
+  LIVE_INSTANCE_BYTES,
   setLiveInstances,
   updateChunkInstances,
   type BricksKit,
@@ -86,7 +93,7 @@ import { nextChunks } from './chunk-queue.js';
 import { chunkKey, INSTANCE_BYTES } from './gpu-layout.js';
 import { frameWork, SQUARES_MIN_SCALE, type Place } from './levels.js';
 import { brickAt, bricksMeeting, bricksWithin, type Hit } from './hit-test.js';
-import { LiveLayer } from './live-layer.js';
+import { LiveLayer, writeLiveInstance } from './live-layer.js';
 import type { Rect } from './rect.js';
 import { Creation } from './creation.js';
 import { Selection } from './selection.js';
@@ -248,6 +255,12 @@ export class BoardRenderer {
   // The live layer, its mesh, and the editing API over it
   private readonly live: LiveLayer;
   private liveMesh: Mesh<Geometry, Shader> | undefined;
+  // The brick being drawn with a shape's tool (creation.ts): one instance drawn by the bricks' own
+  // shader, so it shows during the drag the shape, look, fill and border the brick takes at the
+  // release; written again only when the drag moved it
+  private readonly drawingInstance = new Float32Array(LIVE_INSTANCE_BYTES / 4);
+  private drawingMesh: Mesh<Geometry, Shader> | undefined;
+  private drawingShown: BrickFields | undefined;
   // The live strokes and the line under way: their strips (pens, highlighters), their meshes, and
   // the Pencil's version they show
   private readonly liveStrips = [new StrokeStrip(), new StrokeStrip()] as const;
@@ -546,6 +559,10 @@ export class BoardRenderer {
     this.liveMesh = createLiveMesh(this.kit, this.live.instances, 0);
     this.liveMesh.zIndex = Number.MAX_SAFE_INTEGER;
     this.squareLayer.addChild(this.liveMesh);
+    this.drawingMesh = createLiveMesh(this.kit, this.drawingInstance, 0);
+    this.drawingMesh.zIndex = Number.MAX_SAFE_INTEGER;
+    this.drawingMesh.renderable = false;
+    this.squareLayer.addChild(this.drawingMesh);
     // The pictures after every brick, so one seen through shows the bricks under it
     this.images.layer.zIndex = Number.MAX_SAFE_INTEGER;
     this.squareLayer.addChild(this.images.layer);
@@ -1110,6 +1127,7 @@ export class BoardRenderer {
 
     const gridShown = this.grid?.update(this.view, viewport) ?? false;
     const liveShown = this.drawLive(viewport);
+    const drawingShown = this.drawDrawing(viewport);
     const liveStrokesShown = this.drawLiveStrokes(viewport);
     const squares = scale >= SQUARES_MIN_SCALE ? work.squares : [];
     const imageDraws = this.images.update(
@@ -1222,6 +1240,7 @@ export class BoardRenderer {
         iconDraws +
         portalDraws +
         (liveShown ? 1 : 0) +
+        (drawingShown ? 1 : 0) +
         (arrowsShown ? 1 : 0) +
         (labelsShown > 0 ? 1 : 0),
     };
@@ -1293,6 +1312,36 @@ export class BoardRenderer {
     this.live.markSent();
 
     return this.live.count > 0;
+  }
+
+  // The brick being drawn with a shape's tool, over every brick (a frame behind them, as it will
+  // be): its instance written when the drag changed it, placed from its own corner so its floats
+  // stay small; whether it is drawn
+  private drawDrawing(viewport: Viewport): boolean {
+    const mesh = this.drawingMesh;
+    const drawing = this.creation.drawing;
+
+    if (!mesh) {
+      return false;
+    }
+
+    if (drawing !== this.drawingShown) {
+      this.drawingShown = drawing;
+
+      if (drawing) {
+        writeLiveInstance(this.drawingInstance, 0, drawing, drawing, MAX_ORDER);
+      }
+
+      setLiveInstances(mesh, this.drawingInstance, drawing ? 1 : 0);
+    }
+
+    if (!drawing) {
+      return false;
+    }
+
+    this.placeAt(mesh, drawing.x, drawing.y, viewport, 1);
+
+    return true;
   }
 
   // The live strokes and the Pencil's line under way (docs/specs/pencil.md): their strips written

@@ -4,8 +4,15 @@
 import type { BrickFields } from '@applied/contracts/change';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { LIVE_INSTANCE_BYTES } from '../../src/board/board-bricks.js';
-import { INSTANCE_BYTES } from '../../src/board/gpu-layout.js';
-import { keyOf, LiveLayer, type BakedChunk } from '../../src/board/live-layer.js';
+import { SHAPE_DIAMOND, SHAPE_ELLIPSE } from '@applied/contracts/brick';
+import { DEFAULT_LOOK, packLook } from '@applied/contracts/look';
+import { FILL_OFFSET, INSTANCE_BYTES, lookAt, shapeAt } from '../../src/board/gpu-layout.js';
+import {
+  keyOf,
+  LiveLayer,
+  writeLiveInstance,
+  type BakedChunk,
+} from '../../src/board/live-layer.js';
 
 const LIVE = LIVE_INSTANCE_BYTES / 4;
 const CHUNK = INSTANCE_BYTES / 4;
@@ -159,5 +166,26 @@ describe('LiveLayer', () => {
 
     expect(layer.count).toBe(1);
     expect(instance(layer.instances, 0, LIVE).slice(0, 2)).toEqual([30, 40]);
+  });
+});
+
+// The brick being dragged out with a shape's tool is drawn from one instance written so
+// (board-renderer.ts): the shader must read its own shape and look, not a rectangle's
+describe('writeLiveInstance', () => {
+  it('writes a brick as the shader reads it: its place from the origin, shape, look and rank', () => {
+    const instances = new Float32Array(LIVE);
+    const look = packLook({ ...DEFAULT_LOOK, points: 2 });
+
+    for (const shape of [SHAPE_ELLIPSE, SHAPE_DIAMOND]) {
+      const brick = { ...fields(500, 300), width: 220, height: 160, shape, look, fill: 3 };
+      writeLiveInstance(instances, 0, brick, { x: 500, y: 300 }, 77);
+      const bytes = new Uint8Array(instances.buffer);
+
+      expect([...instances.subarray(0, 4)]).toEqual([0, 0, 220, 160]);
+      expect(shapeAt(bytes, 0)).toBe(shape);
+      expect(lookAt(new Uint16Array(instances.buffer), 0)).toBe(look);
+      expect(bytes[FILL_OFFSET]).toBe(3);
+      expect(instances[CHUNK]).toBe(77);
+    }
   });
 });
