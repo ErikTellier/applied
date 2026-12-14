@@ -1,7 +1,8 @@
 // The shell's top bar (docs/specs/whiteboard-shell.md, Key functionality 1): over the board and the
 // inspector, a thin quiet row that replaces the title bar and the ribbon's fixed bar. Its left
 // holds what moves between pages and through the history (hide the tree, Back, Forward, Undo,
-// Redo), its middle the path of the page shown (its folder, then its title), its right the
+// Redo), its middle the path of the page shown (its folder, the pages above it, then its title,
+// the pages above clickable to open them), its right the
 // inspector's switch. Everything else lives next to what it acts on, or in Ctrl+K.
 import type { ReactElement, ReactNode } from 'react';
 import { BackIcon, ForwardIcon, ListsIcon, RedoIcon, UndoIcon } from '../icons.js';
@@ -28,7 +29,9 @@ const InspectorIcon = (): ReactElement => (
  *
  * Usage:  what the top bar shows and runs.
  * Fields:
- *   - folder, title: the path of the page shown (its section's name, its title)
+ *   - folder, ancestors, title: the path of the page shown (its section's name, the pages above it
+ *     with the top one first, its title)
+ *   - onOpenPage: opens a page above the one shown, from its crumb
  *   - treeShown, inspectorShown: whether the tree and the inspector are shown (their buttons pressed)
  *   - canBack, canForward: whether Back and Forward lead somewhere
  *   - onTree, onBack, onForward, onUndo, onRedo, onInspector: what each button runs
@@ -36,7 +39,9 @@ const InspectorIcon = (): ReactElement => (
  */
 export interface TopBarProps {
   folder: string;
+  ancestors: readonly { id: number; title: string }[];
   title: string;
+  onOpenPage: (id: number) => void;
   treeShown: boolean;
   inspectorShown: boolean;
   canBack: boolean;
@@ -101,6 +106,25 @@ export function TopBar(props: TopBarProps): ReactElement {
             <span className="top-bar-slash">/</span>
           </>
         )}
+        {props.ancestors.map((ancestor) => (
+          <span key={ancestor.id} className="top-bar-crumb">
+            <button
+              type="button"
+              className="top-bar-ancestor"
+              title={ancestor.title}
+              // As for the buttons, the board keeps the keyboard
+              onMouseDown={(event) => {
+                event.preventDefault();
+              }}
+              onClick={() => {
+                props.onOpenPage(ancestor.id);
+              }}
+            >
+              {ancestor.title}
+            </button>
+            <span className="top-bar-slash">/</span>
+          </span>
+        ))}
         <span className="top-bar-title">{props.title}</span>
       </nav>
       <span className="top-bar-space" />
