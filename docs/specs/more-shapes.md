@@ -152,3 +152,26 @@ rounds the polygon figures.
   e2e suite does).
 - **Its text:** its bar across, the whole width and the middle third.
 - **The inspector and the agents:** Cross after Star; `"cross"` among the box shapes.
+
+### 4–8. Arrow, Callout, Document, Cylinder, Cloud (2026-12-14)
+
+Built together, at the user's word, rather than one commit each.
+
+- **One polygon each:** `FIGURE_ARROW` (4) to `FIGURE_CLOUD` (8), drawn by `shapePoints()` /
+  `shape_points()` in both contracts and `figureVertex()` in the shader, the same vertices
+  everywhere. The curves are sampled: a document's wave in 24 steps (8 % of its height deep), a
+  cylinder's two ends in 16 steps each (a sixth of its height, a quarter of its width at most),
+  a cloud of 8 bumps in 48 steps (its valleys at 82 % of its half sides, a bump on each of its
+  box's sides). The arrow's head takes 45 % of its width, 60 % of its height at most; the
+  callout's tail is the bottom fifth, at its left.
+- **The radius:** it rounds the arrow and the callout (at most a sixth of the shorter side), not
+  the curved three (`figureRounds()`); the inspector hides Corners for those.
+- **The GPU:** one generic path, `figurePolygon()`: the nearest of the polygon's edges, inside by
+  the crossings, a loop of at most 48 vertices computed in the fragment stage. It costs more per
+  pixel than the other figures, only on those bricks. A cylinder's front rim is drawn as its
+  border, dashed when it is.
+- **Their text:** an arrow's in its shaft, a callout's above its tail, a document's above its
+  wave, a cylinder's under its rim, a cloud's in the rectangle its valleys hold.
+- **The inspector and the agents:** the 15 forms in rows of 5; `"arrow"`, `"callout"`,
+  `"document"`, `"cylinder"`, `"cloud"` among the box shapes, read back by the figure's index.
+- **Fixtures:** two per figure in `looks.json` (46 in all), checked by both suites.

@@ -70,7 +70,13 @@ import {
 import { STROKE_HIGHLIGHTER, STROKE_PEN } from '@applied/contracts/stroke';
 import { DOT_FORM, SHAPE_FORMS, type InspectorProperty } from '../board/inspector-edits.js';
 import type { LineStyle } from '../board/rich-edits.js';
-import { FIGURE_NONE, MAX_POINTS, MAX_SLANT, PILL_RADIUS } from '@applied/contracts/look';
+import {
+  FIGURE_NONE,
+  figureRounds,
+  MAX_POINTS,
+  MAX_SLANT,
+  PILL_RADIUS,
+} from '@applied/contracts/look';
 import type { StackCommand } from '../board/stacking.js';
 import type { AlignEdge, DistributeAxis } from '../board/align.js';
 import {
@@ -106,8 +112,13 @@ import {
   HeadingIcon,
   ItalicIcon,
   LayoutColumnIcon,
+  FormArrowIcon,
+  FormCalloutIcon,
+  FormCloudIcon,
   FormCrossIcon,
+  FormCylinderIcon,
   FormDiamondIcon,
+  FormDocumentIcon,
   FormDotIcon,
   FormEllipseIcon,
   FormInputIcon,
@@ -1830,6 +1841,8 @@ function ShapeBody({ state, set }: { state: InspectorState; set: Setter }): Reac
   // Slant and points belong to today's outline: a figure has neither (docs/specs/more-shapes.md)
   const form = typeof state.form === 'number' ? SHAPE_FORMS[state.form] : undefined;
   const figured = (form?.figure ?? FIGURE_NONE) !== FIGURE_NONE;
+  // A curved figure has no corner to round
+  const rounded = figureRounds(form?.figure ?? FIGURE_NONE);
 
   return (
     <>
@@ -1849,21 +1862,23 @@ function ShapeBody({ state, set }: { state: InspectorState; set: Setter }): Reac
       />
       {state.rectangles && state.form !== DOT_FORM && (
         <>
-          <FreeNumber
-            label="Corners"
-            unit="units"
-            value={radius}
-            min={0}
-            max={PILL_RADIUS}
-            presets={LOOK_CORNERS.map(({ name, value }) => ({
-              label: `Corners ${name}`,
-              text: name,
-              value,
-            }))}
-            set={(value) => {
-              set('lookCorners', value)();
-            }}
-          />
+          {rounded && (
+            <FreeNumber
+              label="Corners"
+              unit="units"
+              value={radius}
+              min={0}
+              max={PILL_RADIUS}
+              presets={LOOK_CORNERS.map(({ name, value }) => ({
+                label: `Corners ${name}`,
+                text: name,
+                value,
+              }))}
+              set={(value) => {
+                set('lookCorners', value)();
+              }}
+            />
+          )}
           {!figured && (
             <>
               <FreeNumber
@@ -1916,6 +1931,11 @@ const FORM_ICONS = [
   FormTriangleIcon,
   FormStarIcon,
   FormCrossIcon,
+  FormArrowIcon,
+  FormCalloutIcon,
+  FormDocumentIcon,
+  FormCylinderIcon,
+  FormCloudIcon,
 ];
 
 /** A layout's modes, by value, drawn as what they do (docs/specs/container-layout.md). */

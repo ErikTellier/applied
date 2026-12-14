@@ -89,7 +89,119 @@ pub const FIGURE_NONE: u32 = 0;
 pub const FIGURE_TRIANGLE: u32 = 1;
 pub const FIGURE_STAR: u32 = 2;
 pub const FIGURE_CROSS: u32 = 3;
-pub const MAX_FIGURE: u32 = FIGURE_CROSS;
+pub const FIGURE_ARROW: u32 = 4;
+pub const FIGURE_CALLOUT: u32 = 5;
+pub const FIGURE_DOCUMENT: u32 = 6;
+pub const FIGURE_CYLINDER: u32 = 7;
+pub const FIGURE_CLOUD: u32 = 8;
+pub const MAX_FIGURE: u32 = FIGURE_CLOUD;
+
+/// figure_rounds
+///
+/// Args:    figure: a figure, FIGURE_NONE for none
+/// Returns: whether the corners' radius rounds it: not a document, a cylinder or a cloud
+/// Purpose: the outline's and the agents' reading, as board.look.ts's figureRounds
+pub fn figure_rounds(figure: u32) -> bool {
+    figure < FIGURE_DOCUMENT
+}
+
+// The figures drawn by one polygon each, as board.look.ts samples them
+const WAVE_DEPTH: f64 = 0.08;
+const WAVE_STEPS: u32 = 24;
+const CAP_STEPS: u32 = 16;
+const CLOUD_BUMPS: f64 = 8.0;
+const CLOUD_STEPS: u32 = 48;
+const CLOUD_VALLEY: f64 = 0.82;
+
+/// cylinder_cap
+///
+/// Args:    width, height: a cylinder's box
+/// Returns: its ends' half height: a sixth of its height, a quarter of its width at most
+pub fn cylinder_cap(width: f64, height: f64) -> f64 {
+    (height / 6.0).min(width / 4.0)
+}
+
+// How far an arrow's head reaches into its box
+fn arrow_head(width: f64, height: f64) -> f64 {
+    (0.45 * width).min(0.6 * height)
+}
+
+// A figure's polygon fitted to a box, clockwise on the screen, as board.look.ts's shapePoints
+fn shape_points(figure: u32, look_box: LookBox) -> Vec<LookPoint> {
+    let LookBox {
+        x,
+        y,
+        width: w,
+        height: h,
+    } = look_box;
+    let point = |px: f64, py: f64| LookPoint { x: px, y: py };
+    let pi = std::f64::consts::PI;
+
+    match figure {
+        FIGURE_ARROW => {
+            let base = x + w - arrow_head(w, h);
+            vec![
+                point(x, y + h / 4.0),
+                point(base, y + h / 4.0),
+                point(base, y),
+                point(x + w, y + h / 2.0),
+                point(base, y + h),
+                point(base, y + 3.0 * h / 4.0),
+                point(x, y + 3.0 * h / 4.0),
+            ]
+        }
+        FIGURE_CALLOUT => {
+            let bottom = y + 0.8 * h;
+            vec![
+                point(x, y),
+                point(x + w, y),
+                point(x + w, bottom),
+                point(x + 0.4 * w, bottom),
+                point(x + 0.15 * w, y + h),
+                point(x + 0.2 * w, bottom),
+                point(x, bottom),
+            ]
+        }
+        FIGURE_DOCUMENT => {
+            let mut points = vec![point(x, y), point(x + w, y)];
+            points.extend((0..=WAVE_STEPS).map(|i| {
+                let u = 1.0 - f64::from(i) / f64::from(WAVE_STEPS);
+                let v = 1.0 - WAVE_DEPTH + WAVE_DEPTH * (2.0 * pi * u).sin();
+                point(x + u * w, y + v * h)
+            }));
+            points
+        }
+        FIGURE_CYLINDER => {
+            let cap = cylinder_cap(w, h);
+            let end = |centre_y: f64, from: f64| -> Vec<LookPoint> {
+                (0..=CAP_STEPS)
+                    .map(|i| {
+                        let angle = from + pi * f64::from(i) / f64::from(CAP_STEPS);
+                        point(
+                            x + w / 2.0 + (w / 2.0) * angle.cos(),
+                            centre_y + cap * angle.sin(),
+                        )
+                    })
+                    .collect()
+            };
+            let mut points = end(y + cap, pi);
+            points.extend(end(y + h - cap, 0.0));
+            points
+        }
+        _ => (0..CLOUD_STEPS)
+            .map(|i| {
+                let turn = 2.0 * pi * f64::from(i) / f64::from(CLOUD_STEPS);
+                let angle = turn - pi / 2.0;
+                let reach =
+                    CLOUD_VALLEY + (1.0 - CLOUD_VALLEY) * ((CLOUD_BUMPS / 2.0) * turn).cos().abs();
+                point(
+                    x + w / 2.0 + (w / 2.0) * reach * angle.cos(),
+                    y + h / 2.0 + (h / 2.0) * reach * angle.sin(),
+                )
+            })
+            .collect(),
+    }
+}
 
 // A cross (docs/specs/more-shapes.md), as board.look.ts draws it: its twelve vertices clockwise
 // on the screen from its top arm's left, each arm a third of the box across, moved in by `inset`
@@ -482,6 +594,33 @@ pub fn outline(look_box: LookBox, look: u32) -> Outline {
         height: h,
     } = look_box;
     let figure = figure_of(look);
+
+    // An arrow, a callout, a document, a cylinder, a cloud: the polygon of its box, its inside the
+    // polygon of its box shrunk by the radius (none for the curved ones)
+    if figure >= FIGURE_ARROW {
+        let wanted = values.radius.unwrap_or(w.min(h) / 2.0);
+        let most = if figure_rounds(figure) {
+            w.min(h) / 6.0
+        } else {
+            0.0
+        };
+        let radius = wanted.min(most).max(0.0);
+        let inner = shape_points(
+            figure,
+            LookBox {
+                x: x + radius,
+                y: y + radius,
+                width: w - 2.0 * radius,
+                height: h - 2.0 * radius,
+            },
+        );
+
+        return Outline {
+            points: shape_points(figure, look_box),
+            inner,
+            radius,
+        };
+    }
 
     // A cross: its outer corners rounded by the radius, held to a sixth of the shorter side
     if figure == FIGURE_CROSS {

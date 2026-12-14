@@ -698,3 +698,34 @@ export const FormCrossIcon = (): ReactElement => (
     <path d="M7.5 3h5v4.5H17v5h-4.5V17h-5v-4.5H3v-5h4.5Z" />
   </Icon>
 );
+
+export const FormArrowIcon = (): ReactElement => (
+  <Icon>
+    <path d="M2.5 7.5h8.5V4l6.5 6-6.5 6v-3.5H2.5Z" />
+  </Icon>
+);
+
+export const FormCalloutIcon = (): ReactElement => (
+  <Icon>
+    <path d="M3 4h14v9.5H9l-4 3 .5-3H3Z" />
+  </Icon>
+);
+
+export const FormDocumentIcon = (): ReactElement => (
+  <Icon>
+    <path d="M3 4h14v11c-2.5-1.8-4.5-1.8-7 0s-4.5 1.8-7 0Z" />
+  </Icon>
+);
+
+export const FormCylinderIcon = (): ReactElement => (
+  <Icon>
+    <ellipse cx="10" cy="5.5" rx="6" ry="2" />
+    <path d="M4 5.5v9c0 1.1 2.7 2 6 2s6-.9 6-2v-9" />
+  </Icon>
+);
+
+export const FormCloudIcon = (): ReactElement => (
+  <Icon>
+    <path d="M6 15.5a3 3 0 0 1-.6-5.9 4.2 4.2 0 0 1 8.1-1.3 3.4 3.4 0 0 1 1.3 6.6 1.5 1.5 0 0 1-.8.6Z" />
+  </Icon>
+);

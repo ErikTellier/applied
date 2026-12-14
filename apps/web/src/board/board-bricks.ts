@@ -333,8 +333,17 @@ void main() {
   // A cross: its two bars' half sizes, each moved in by the radius (a sixth of the shorter side
   // at most), as outline() holds them
   bool crossed = outlined && figure == 3;
+  // An arrow, a callout, a document, a cylinder, a cloud: the half size of its box shrunk by the
+  // radius (none for the curved ones), and the figure, for the fragment stage's polygon
+  bool drawn = outlined && figure >= 4;
 
-  if (crossed) {
+  if (drawn) {
+    float least = min(aRect.z, aRect.w);
+    float most = figure < 6 ? least / 6.0 : 0.0;
+    radius = clamp(rounding < 0.0 ? least / 2.0 : rounding, 0.0, most);
+    region[0] = aRect.zw * 0.5 - radius;
+    region[1] = vec2(float(figure), 0.0);
+  } else if (crossed) {
     float least = min(aRect.z, aRect.w);
     radius = clamp(rounding < 0.0 ? least / 2.0 : rounding, 0.0, least / 6.0);
     region[0] = vec2(aRect.z * 0.5 - radius, aRect.w / 6.0 - radius);
@@ -352,7 +361,11 @@ void main() {
   vPoly2 = vec4(region[4], region[5]);
   // The fill's own opacity (docs/specs/free-values.md) times the look's
   vec4 fillPaint = paintAt(FILL_ROW, int(aFill.r * 255.0 + 0.5));
-  vLook = vec3(crossed ? 3.0 : (starred ? 2.0 : (outlined ? 1.0 : 0.0)), radius, opacity * fillPaint.a);
+  vLook = vec3(
+    drawn ? 4.0 : (crossed ? 3.0 : (starred ? 2.0 : (outlined ? 1.0 : 0.0))),
+    radius,
+    opacity * fillPaint.a
+  );
 
   // A free text (docs/specs/free-text.md, its lettering's bit 5) has no body, and a stroke
   // (docs/specs/pencil.md, bit 7), a picture or an icon is drawn apart (board-strokes.ts): its quad
@@ -521,6 +534,109 @@ float crossShape(vec2 p, vec2 across, vec2 down) {
   return min(boxDistance(p, across), boxDistance(p, down));
 }
 
+// The figures drawn as one polygon (docs/specs/more-shapes.md), as board.look.ts's shapePoints()
+// fits them to a box, here of half size h centred on 0: their vertex counts, and vertex i
+const float WAVE_DEPTH = 0.08;
+const int WAVE_STEPS = 24;
+const int CAP_STEPS = 16;
+const float CLOUD_BUMPS = 8.0;
+const int CLOUD_STEPS = 48;
+const float CLOUD_VALLEY = 0.82;
+
+int figureCount(int figure) {
+  return figure == 4 || figure == 5
+    ? 7
+    : figure == 6
+    ? WAVE_STEPS + 3
+    : figure == 7
+    ? 2 * (CAP_STEPS + 1)
+    : CLOUD_STEPS;
+}
+
+vec2 figureVertex(int figure, int i, vec2 h) {
+  float x = -h.x;
+  float y = -h.y;
+  float w = 2.0 * h.x;
+  float t = 2.0 * h.y;
+
+  if (figure == 4) {
+    float base = x + w - min(0.45 * w, 0.6 * t);
+    vec2 v[7] = vec2[7](
+      vec2(x, y + t * 0.25),
+      vec2(base, y + t * 0.25),
+      vec2(base, y),
+      vec2(x + w, y + t * 0.5),
+      vec2(base, y + t),
+      vec2(base, y + t * 0.75),
+      vec2(x, y + t * 0.75)
+    );
+    return v[i];
+  }
+
+  if (figure == 5) {
+    float bottom = y + 0.8 * t;
+    vec2 v[7] = vec2[7](
+      vec2(x, y),
+      vec2(x + w, y),
+      vec2(x + w, bottom),
+      vec2(x + 0.4 * w, bottom),
+      vec2(x + 0.15 * w, y + t),
+      vec2(x + 0.2 * w, bottom),
+      vec2(x, bottom)
+    );
+    return v[i];
+  }
+
+  if (figure == 6) {
+    if (i < 2) {
+      return vec2(i == 0 ? x : x + w, y);
+    }
+
+    float u = 1.0 - float(i - 2) / float(WAVE_STEPS);
+    return vec2(x + u * w, y + (1.0 - WAVE_DEPTH + WAVE_DEPTH * sin(6.28318531 * u)) * t);
+  }
+
+  if (figure == 7) {
+    float cap = min(t / 6.0, w / 4.0);
+    bool top = i <= CAP_STEPS;
+    float angle = (top ? 3.14159265 : 0.0) + 3.14159265 * float(top ? i : i - CAP_STEPS - 1) / float(CAP_STEPS);
+    return vec2(h.x * cos(angle), (top ? y + cap : y + t - cap) + cap * sin(angle));
+  }
+
+  float turn = 6.28318531 * float(i) / float(CLOUD_STEPS);
+  float reach = CLOUD_VALLEY + (1.0 - CLOUD_VALLEY) * abs(cos(CLOUD_BUMPS * 0.5 * turn));
+  float angle = turn - 1.57079633;
+  return h * reach * vec2(cos(angle), sin(angle));
+}
+
+// The signed distance from p to a figure's polygon: its edges' nearest, inside by the crossings
+float figurePolygon(vec2 p, int figure, vec2 h) {
+  int n = figureCount(figure);
+  float d = 1e20;
+  bool inside = false;
+  vec2 previous = figureVertex(figure, n - 1, h);
+
+  for (int i = 0; i < 48; i++) {
+    if (i >= n) {
+      break;
+    }
+
+    vec2 v = figureVertex(figure, i, h);
+    vec2 e = v - previous;
+    vec2 w = p - previous;
+    vec2 b = w - e * clamp(dot(w, e) / max(dot(e, e), 1e-12), 0.0, 1.0);
+    d = min(d, dot(b, b));
+
+    if ((previous.y > p.y) != (v.y > p.y) && p.x < previous.x + (p.y - previous.y) * e.x / e.y) {
+      inside = !inside;
+    }
+
+    previous = v;
+  }
+
+  return (inside ? -1.0 : 1.0) * sqrt(d);
+}
+
 // A note's shadow: the text's colour, #1D2128 (BRICK_TEXT_COLOR), and its two layers, each the
 // note's box moved down by an offset and blurred over a width, of an opacity (as CSS draws
 // "0 1px 2px" and "0 6px 14px" at 10 %)
@@ -543,7 +659,9 @@ void main() {
   // A frame's corners are square (4, as the vertex shader gives it)
   float radius = vShape > 3.5 ? 0.0 : note ? NOTE_RADIUS : RADIUS;
   // A diamond's corners rounded as a rectangle's, but a small one's by a quarter of its side
-  float d = vLook.x > 2.5
+  float d = vLook.x > 3.5
+    ? figurePolygon(vLocal, int(vPoly0.z + 0.5), vPoly0.xy) - vLook.y
+    : vLook.x > 2.5
     ? crossShape(vLocal, vPoly0.xy, vPoly0.zw) - vLook.y
     : vLook.x > 1.5
     ? star(vLocal, vPoly0.xy) - vLook.y
@@ -557,6 +675,17 @@ void main() {
   // The share of the pixel inside the brick, and inside its border's inner edge
   float outer = clamp(0.5 - d * vScale, 0.0, 1.0);
   float inner = clamp(0.5 - (d + vBorder) * vScale, 0.0, 1.0);
+
+  // A cylinder's top rim, its front half, drawn as its border (docs/specs/more-shapes.md)
+  if (vLook.x > 3.5 && int(vPoly0.z + 0.5) == 7) {
+    float cap = min(vHalf.y / 3.0, vHalf.x / 2.0);
+    vec2 rim = vLocal - vec2(0.0, -vHalf.y + cap);
+
+    if (rim.y > 0.0) {
+      float line = abs(ellipse(rim, vec2(vHalf.x, cap))) - vBorder * 0.5;
+      inner = min(inner, clamp(0.5 + line * vScale, 0.0, 1.0));
+    }
+  }
   // Under a note, its shadow; elsewhere none
   float shade = note
     ? shadowLayer(vLocal, vHalf, 1.0, 2.0, 0.1) + shadowLayer(vLocal, vHalf, 6.0, 14.0, 0.1)

@@ -126,7 +126,117 @@ export const FIGURE_NONE = 0;
 export const FIGURE_TRIANGLE = 1;
 export const FIGURE_STAR = 2;
 export const FIGURE_CROSS = 3;
-export const MAX_FIGURE = FIGURE_CROSS;
+export const FIGURE_ARROW = 4;
+export const FIGURE_CALLOUT = 5;
+export const FIGURE_DOCUMENT = 6;
+export const FIGURE_CYLINDER = 7;
+export const FIGURE_CLOUD = 8;
+export const MAX_FIGURE = FIGURE_CLOUD;
+
+/**
+ * figureRounds
+ *
+ * Args:    figure: a figure, FIGURE_NONE for none
+ * Returns: whether the corners' radius rounds it: today's outline and the polygon figures, not
+ *          the curved ones (the document, the cylinder, the cloud), which have no corner to round
+ */
+export function figureRounds(figure: number): boolean {
+  return figure < FIGURE_DOCUMENT;
+}
+
+// The figures drawn by one polygon each (docs/specs/more-shapes.md): their curves sampled, so the
+// page, the server and the GPU share one outline. A document's bottom is a wave of this depth (a
+// share of its height) in so many steps; a cylinder's ends are half ellipses in so many steps; a
+// cloud is so many bumps, its outline sampled in so many steps, its valleys at this share of its
+// box's half sides
+const WAVE_DEPTH = 0.08;
+const WAVE_STEPS = 24;
+const CAP_STEPS = 16;
+const CLOUD_BUMPS = 8;
+const CLOUD_STEPS = 48;
+const CLOUD_VALLEY = 0.82;
+
+/**
+ * cylinderCap
+ *
+ * Args:    width, height: a cylinder's box
+ * Returns: its ends' half height: a sixth of its height, a quarter of its width at most
+ */
+export function cylinderCap(width: number, height: number): number {
+  return Math.min(height / 6, width / 4);
+}
+
+// How far an arrow's head reaches into its box: 45 % of its width, 60 % of its height at most
+function arrowHead(width: number, height: number): number {
+  return Math.min(0.45 * width, 0.6 * height);
+}
+
+// A figure's polygon fitted to a box, clockwise on the screen (y down): an arrow pointing right,
+// a callout's box with its tail down at the left, a document with its wavy bottom, a cylinder
+// with its two ends, a cloud of CLOUD_BUMPS bumps
+function shapePoints(figure: number, box: LookBox): LookPoint[] {
+  const { x, y, width: w, height: h } = box;
+  const point = (px: number, py: number): LookPoint => ({ x: px, y: py });
+
+  if (figure === FIGURE_ARROW) {
+    const base = x + w - arrowHead(w, h);
+    return [
+      point(x, y + h / 4),
+      point(base, y + h / 4),
+      point(base, y),
+      point(x + w, y + h / 2),
+      point(base, y + h),
+      point(base, y + (3 * h) / 4),
+      point(x, y + (3 * h) / 4),
+    ];
+  }
+
+  if (figure === FIGURE_CALLOUT) {
+    const bottom = y + 0.8 * h;
+    return [
+      point(x, y),
+      point(x + w, y),
+      point(x + w, bottom),
+      point(x + 0.4 * w, bottom),
+      point(x + 0.15 * w, y + h),
+      point(x + 0.2 * w, bottom),
+      point(x, bottom),
+    ];
+  }
+
+  if (figure === FIGURE_DOCUMENT) {
+    const wave = Array.from({ length: WAVE_STEPS + 1 }, (_, i) => {
+      const u = 1 - i / WAVE_STEPS;
+      const v = 1 - WAVE_DEPTH + WAVE_DEPTH * Math.sin(2 * Math.PI * u);
+      return point(x + u * w, y + v * h);
+    });
+    return [point(x, y), point(x + w, y), ...wave];
+  }
+
+  if (figure === FIGURE_CYLINDER) {
+    const cap = cylinderCap(w, h);
+    const end = (centreY: number, from: number): LookPoint[] =>
+      Array.from({ length: CAP_STEPS + 1 }, (_, i) => {
+        const angle = from + (Math.PI * i) / CAP_STEPS;
+        return point(x + w / 2 + (w / 2) * Math.cos(angle), centreY + cap * Math.sin(angle));
+      });
+    return [...end(y + cap, Math.PI), ...end(y + h - cap, 0)];
+  }
+
+  // A cloud: a bump every CLOUD_STEPS / CLOUD_BUMPS steps, from its top, so it reaches its box's
+  // four sides
+  return Array.from({ length: CLOUD_STEPS }, (_, i) => {
+    const turn = (2 * Math.PI * i) / CLOUD_STEPS;
+    const angle = turn - Math.PI / 2;
+    const reach = CLOUD_VALLEY + (1 - CLOUD_VALLEY) * Math.abs(Math.cos((CLOUD_BUMPS / 2) * turn));
+    return point(
+      x + w / 2 + (w / 2) * reach * Math.cos(angle),
+      y + h / 2 + (h / 2) * reach * Math.sin(angle),
+    );
+  });
+}
+
+// A cross (docs/specs/more-shapes.md):
 
 // A five-point star (docs/specs/more-shapes.md): its valleys at this share of its points' reach
 // from the centre (a regular star's, (3 − √5) / 2), and its box's half width and its reach below
@@ -398,6 +508,38 @@ export function hasOutline(look: number): boolean {
  *          valleys; a cross's its bar across; the whole box for a rectangle without a figure
  */
 export function figureTextBox(box: LookBox, look: number): LookBox {
+  const { x, y, width: w, height: h } = box;
+  const figure = figureOf(look);
+
+  // An arrow's: its shaft. A callout's: its box above its tail. A document's: above its wave. A
+  // cylinder's: under its top's rim, above its bottom. A cloud's: the rectangle its valleys hold
+  if (figure === FIGURE_ARROW) {
+    return { x, y: y + h / 4, width: w - arrowHead(w, h), height: h / 2 };
+  }
+
+  if (figure === FIGURE_CALLOUT) {
+    return { x, y, width: w, height: 0.8 * h };
+  }
+
+  if (figure === FIGURE_DOCUMENT) {
+    return { x, y, width: w, height: (1 - 2 * WAVE_DEPTH) * h };
+  }
+
+  if (figure === FIGURE_CYLINDER) {
+    const cap = cylinderCap(w, h);
+    return { x, y: y + 2 * cap, width: w, height: h - 3 * cap };
+  }
+
+  if (figure === FIGURE_CLOUD) {
+    const share = CLOUD_VALLEY / Math.SQRT2;
+    return {
+      x: x + (w * (1 - share)) / 2,
+      y: y + (h * (1 - share)) / 2,
+      width: w * share,
+      height: h * share,
+    };
+  }
+
   // A cross's: its bar across, the whole width and its middle third
   if (figureOf(look) === FIGURE_CROSS) {
     return { x: box.x, y: box.y + box.height / 3, width: box.width, height: box.height / 3 };
@@ -484,6 +626,22 @@ export function outline(box: LookBox, look: number): Outline {
   const values = lookValues(look);
   const { x, y, width: w, height: h } = box;
   const figure = figureOf(look);
+
+  // An arrow, a callout, a document, a cylinder, a cloud: the polygon of its box, its inside the
+  // polygon of its box shrunk by the radius on every side. The radius rounds an arrow's and a
+  // callout's corners, at most a sixth of the shorter side; the curved ones have none
+  if (figure >= FIGURE_ARROW) {
+    const wanted = values.radius ?? Math.min(w, h) / 2;
+    const most = figureRounds(figure) ? Math.min(w, h) / 6 : 0;
+    const radius = Math.max(0, Math.min(wanted, most));
+    const inner = shapePoints(figure, {
+      x: x + radius,
+      y: y + radius,
+      width: w - 2 * radius,
+      height: h - 2 * radius,
+    });
+    return { points: shapePoints(figure, box), inner, radius };
+  }
 
   // A cross: its outer corners rounded by the radius, held to a sixth of the shorter side so its
   // arms keep a width; its inner corners stay sharp

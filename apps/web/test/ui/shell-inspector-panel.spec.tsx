@@ -8,6 +8,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { BORDER_THIN } from '@applied/contracts/brick';
 import type { Notebook, NotebookPage } from '../../src/api/notebook.js';
 import type { InspectorState } from '../../src/board/inspector-state.js';
+import { SHAPE_FORMS } from '../../src/board/inspector-edits.js';
 import {
   InspectorPanel,
   selectionHead,
@@ -211,6 +212,18 @@ describe('InspectorPanel, a selection', () => {
     expect(calls.onDelete).toHaveBeenCalled();
     fireEvent.click(panel.getByRole('button', { name: 'Order' }));
     expect(screen.getByRole('menu', { name: 'Order' })).toBeTruthy();
+  });
+
+  it('offers the fifteen forms, and no corners for a curved figure', () => {
+    shown({ selection: { ...ONE, form: SHAPE_FORMS.findIndex((form) => form.name === 'Cloud') } });
+    const panel = within(aside());
+
+    const shape = panel.getByRole('group', { name: 'Shape' });
+    expect(within(shape).getAllByRole('button')).toHaveLength(15);
+    for (const name of ['Arrow', 'Callout', 'Document', 'Cylinder', 'Cloud']) {
+      within(shape).getByRole('button', { name });
+    }
+    expect(panel.queryByRole('group', { name: 'Corners' })).toBeNull();
   });
 
   it('says Mixed where the bricks differ, the group named as on the line', () => {

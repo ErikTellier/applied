@@ -747,3 +747,26 @@ fn paints_a_box_and_an_arrow_in_any_colour_named_by_its_hex() {
         );
     });
 }
+
+#[test]
+fn draws_every_figure_by_its_name_and_reads_it_back() {
+    // The figures (docs/specs/more-shapes.md) given by name and read back by the same
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        set_mode(&app, "write").await;
+        let figures = ok(&app, "create_page", json!({ "title": "Figures" })).await;
+        let figures = figures["page"].as_i64().expect("an id");
+
+        for name in ["arrow", "callout", "document", "cylinder", "cloud"] {
+            let made = ok(
+                &app,
+                "draw_diagram",
+                json!({ "page": figures, "nodes": [{ "key": "n", "text": name, "shape": name }] }),
+            )
+            .await;
+            let read = ok(&app, "read_whiteboard", json!({ "page": figures })).await;
+            assert_eq!(brick(&read, &made["nodes"]["n"])["shape"], json!(name));
+        }
+    });
+}

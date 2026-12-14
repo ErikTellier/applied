@@ -214,6 +214,51 @@ describe('figures (docs/specs/more-shapes.md)', () => {
     });
   });
 
+  it('draws the polygon figures, each inside its box, its text inside it', () => {
+    const of = (figure: number, radius = 8): number =>
+      looks.packFreeLook({ radius, slant: 0, points: 0, opacity: 100, figure });
+    const counts: [number, number][] = [
+      [looks.FIGURE_ARROW, 7],
+      [looks.FIGURE_CALLOUT, 7],
+      [looks.FIGURE_DOCUMENT, 27],
+      [looks.FIGURE_CYLINDER, 34],
+      [looks.FIGURE_CLOUD, 48],
+    ];
+
+    for (const [figure, count] of counts) {
+      const shape = outline(box, of(figure));
+      expect(shape.points).toHaveLength(count);
+      // Within its box, its middle inside, beyond its right side outside
+      for (const point of shape.points) {
+        expect(point.x).toBeGreaterThanOrEqual(100 - 1e-9);
+        expect(point.x).toBeLessThanOrEqual(300 + 1e-9);
+        expect(point.y).toBeGreaterThanOrEqual(200 - 1e-9);
+        expect(point.y).toBeLessThanOrEqual(300 + 1e-9);
+      }
+      expect(looks.holdsLook(box, of(figure), { x: 180, y: 250 })).toBe(true);
+      expect(looks.holdsLook(box, of(figure), { x: 303, y: 250 })).toBe(false);
+      // Its text box's corners inside it
+      const text = looks.figureTextBox(box, of(figure));
+      for (const corner of [
+        { x: text.x + 1, y: text.y + 1 },
+        { x: text.x + text.width - 1, y: text.y + text.height - 1 },
+      ]) {
+        expect(looks.holdsLook(box, of(figure, 0), corner)).toBe(true);
+      }
+    }
+
+    // The arrow's head and the callout's tail are theirs; the corners beside them are not
+    expect(looks.holdsLook(box, of(looks.FIGURE_ARROW, 0), { x: 296, y: 250 })).toBe(true);
+    expect(looks.holdsLook(box, of(looks.FIGURE_ARROW, 0), { x: 296, y: 205 })).toBe(false);
+    expect(looks.holdsLook(box, of(looks.FIGURE_CALLOUT, 0), { x: 134, y: 297 })).toBe(true);
+    expect(looks.holdsLook(box, of(looks.FIGURE_CALLOUT, 0), { x: 280, y: 297 })).toBe(false);
+    // The radius rounds the arrow and the callout, not the curved ones
+    expect(outline(box, of(looks.FIGURE_CALLOUT)).radius).toBe(8);
+    expect(outline(box, of(looks.FIGURE_CLOUD)).radius).toBe(0);
+    expect(looks.figureRounds(looks.FIGURE_CALLOUT)).toBe(true);
+    expect(looks.figureRounds(looks.FIGURE_DOCUMENT)).toBe(false);
+  });
+
   it('lays its text on its base, half its width and height', () => {
     expect(looks.figureTextBox(box, triangle)).toEqual({ x: 150, y: 250, width: 100, height: 50 });
     expect(looks.figureTextBox(box, 0)).toEqual(box);

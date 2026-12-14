@@ -27,9 +27,8 @@ use applied_contracts::layout::{
     unpack_layout,
 };
 use applied_contracts::look::{
-    CORNERS_LARGE, CORNERS_PILL, DEFAULT_LOOK, FIGURE_CROSS, FIGURE_STAR, FIGURE_TRIANGLE,
-    FreeLook, Look, LookBox, NO_LOOK, PILL_RADIUS, anchor_on, free_look_of, has_outline,
-    pack_free_look, pack_look,
+    CORNERS_LARGE, CORNERS_PILL, DEFAULT_LOOK, FIGURE_NONE, FreeLook, Look, LookBox, NO_LOOK,
+    PILL_RADIUS, anchor_on, free_look_of, has_outline, pack_free_look, pack_look,
 };
 use rusqlite::{Connection, params};
 use serde_json::{Map, Value, json};
@@ -91,7 +90,7 @@ pub const ROUTE_NAMES: [&str; 3] = ["elbow", "straight", "curved"];
 pub const LAYOUT_NAMES: [&str; 7] = ["none", "column", "row", "grid", "tree", "layers", "radial"];
 
 /// The shapes a box may take, by name: the figures last (docs/specs/more-shapes.md).
-pub const BOX_SHAPES: [&str; 10] = [
+pub const BOX_SHAPES: [&str; 15] = [
     "rectangle",
     "rounded",
     "pill",
@@ -102,6 +101,11 @@ pub const BOX_SHAPES: [&str; 10] = [
     "triangle",
     "star",
     "cross",
+    "arrow",
+    "callout",
+    "document",
+    "cylinder",
+    "cloud",
 ];
 
 // A new box's size before it fits its text, and the widest it grows to by itself
@@ -455,11 +459,8 @@ pub fn shape_named(name: &str) -> Result<(u8, u32), ToolError> {
         index => (
             SHAPE_RECTANGLE,
             pack_free_look(FreeLook {
-                figure: match index {
-                    7 => FIGURE_TRIANGLE,
-                    8 => FIGURE_STAR,
-                    _ => FIGURE_CROSS,
-                },
+                // The figures in BOX_SHAPES' order from "triangle" (docs/specs/more-shapes.md)
+                figure: index as u32 - 6,
                 ..free_look_of(NO_LOOK)
             }),
         ),
@@ -475,12 +476,11 @@ fn shape_name(shape: u8, look: u32) -> &'static str {
             // Free values (docs/specs/free-values.md) named by what they draw
             let look = free_look_of(look);
 
-            if look.figure == FIGURE_TRIANGLE {
-                "triangle"
-            } else if look.figure == FIGURE_STAR {
-                "star"
-            } else if look.figure == FIGURE_CROSS {
-                "cross"
+            if look.figure != FIGURE_NONE {
+                BOX_SHAPES
+                    .get(look.figure as usize + 6)
+                    .copied()
+                    .unwrap_or("rectangle")
             } else if look.points != 0 {
                 "hexagon"
             } else if look.slant != 0 {

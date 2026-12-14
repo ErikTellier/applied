@@ -42,7 +42,12 @@ import {
   packLook,
   PILL_RADIUS,
   FIGURE_NONE,
+  FIGURE_ARROW,
+  FIGURE_CALLOUT,
+  FIGURE_CLOUD,
   FIGURE_CROSS,
+  FIGURE_CYLINDER,
+  FIGURE_DOCUMENT,
   FIGURE_STAR,
   FIGURE_TRIANGLE,
   type FreeLook,
@@ -251,6 +256,11 @@ export const SHAPE_FORMS: readonly ShapeForm[] = [
   { name: 'Triangle', shape: SHAPE_RECTANGLE, look: DEFAULT_LOOK, figure: FIGURE_TRIANGLE },
   { name: 'Star', shape: SHAPE_RECTANGLE, look: DEFAULT_LOOK, figure: FIGURE_STAR },
   { name: 'Cross', shape: SHAPE_RECTANGLE, look: DEFAULT_LOOK, figure: FIGURE_CROSS },
+  { name: 'Arrow', shape: SHAPE_RECTANGLE, look: DEFAULT_LOOK, figure: FIGURE_ARROW },
+  { name: 'Callout', shape: SHAPE_RECTANGLE, look: DEFAULT_LOOK, figure: FIGURE_CALLOUT },
+  { name: 'Document', shape: SHAPE_RECTANGLE, look: DEFAULT_LOOK, figure: FIGURE_DOCUMENT },
+  { name: 'Cylinder', shape: SHAPE_RECTANGLE, look: DEFAULT_LOOK, figure: FIGURE_CYLINDER },
+  { name: 'Cloud', shape: SHAPE_RECTANGLE, look: DEFAULT_LOOK, figure: FIGURE_CLOUD },
 ];
 
 /** The Dot's index in SHAPE_FORMS, and the side it brings its brick to about its centre. */
