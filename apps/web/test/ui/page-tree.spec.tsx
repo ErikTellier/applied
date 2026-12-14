@@ -12,7 +12,7 @@ import { PageTree, type PageTreeHandlers } from '../../src/ui/shell/page-tree.js
 import {
   TREE_INDENT_PX,
   TREE_PAD_PX,
-  branchLines,
+  guideLines,
   levelIndent,
   newPageFolder,
   newPageTarget,
@@ -143,24 +143,19 @@ describe('the tree in sections (docs/specs/page-tree-sections.md)', () => {
     expect(levelIndent(3)).toBe(TREE_PAD_PX + 2 * TREE_INDENT_PX);
   });
 
-  it('runs the branch line down from each page of the branch to the next, without a gap', () => {
+  it('draws a guide under each parent page’s icon, at every depth, and none under a folder', () => {
     const rows = treeRows(notebook(), new Set());
-    const id = (title: string): number => {
-      const row = rows.find((one) => one.kind === 'page' && one.page.title === title);
-      return row?.kind === 'page' ? row.page.id : 0;
-    };
-    // Payments is open: Gallery, then Service, are above it; Orders comes between Service and it
-    const lines = branchLines(rows, new Set([id('Gallery'), id('Service'), id('Payments')]));
+    const guides = guideLines(rows);
 
-    expect(rows.map((row, at) => [label(row).trim(), lines[at]])).toEqual([
-      ['Diagrams/', undefined],
-      ['Gallery:open', undefined],
-      ['Service:open', levelIndent(1) + 7],
-      ['Orders', levelIndent(2) + 7],
-      ['Payments', levelIndent(2) + 7],
-      ['Retro', undefined],
-      ['Notes/', undefined],
-      ['Meeting', undefined],
+    expect(rows.map((row, at) => [label(row).trim(), guides[at]])).toEqual([
+      ['Diagrams/', []],
+      ['Gallery:open', []],
+      ['Service:open', [levelIndent(1) + 7]],
+      ['Orders', [levelIndent(1) + 7, levelIndent(2) + 7]],
+      ['Payments', [levelIndent(1) + 7, levelIndent(2) + 7]],
+      ['Retro', []],
+      ['Notes/', []],
+      ['Meeting', []],
     ]);
   });
 });

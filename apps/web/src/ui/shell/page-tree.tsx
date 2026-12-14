@@ -66,7 +66,7 @@ import {
   FOLDER_COLOUR_NAMES,
   TREE_INDENT_PX,
   TREE_PAD_PX,
-  branchLines,
+  guideLines,
   levelIndent,
   folderColour,
   newPageFolder,
@@ -209,8 +209,9 @@ export function PageTree({
     dragged?.kind === 'folder' ? sectionSubtree(notebook, dragged.id) : [],
   );
   const above = new Set(ancestorsOf(notebook, page).map((entry) => entry.id));
-  // The open page's branch line, row by row (docs/specs/page-tree-sections.md, item 4)
-  const lines = branchLines(rows, new Set([...above, page]));
+  // The guide lines under the pages' icons, row by row (docs/specs/page-tree-sections.md,
+  // revision 2)
+  const guides = guideLines(rows);
   const currentFolder = notebook.pages.find((entry) => entry.id === page)?.section;
   // The current page's folder and the folders it lies in
   const currentFolders = new Set(
@@ -952,6 +953,9 @@ export function PageTree({
 
   // The rows, with the drop's line where it would go
   const items: ReactElement[] = [];
+  // Where each top-level folder's rows start among the items: they are grouped by folder, so
+  // that its pinned rows leave the top with it (docs/specs/page-tree-sections.md, revision 2)
+  const starts: { at: number; folder: number }[] = [];
   const restIndex = new Map<number, number>();
   // A page going last in its folder: the line after the folder's last row (its folders' too)
   let endAfter = -1;
@@ -973,6 +977,10 @@ export function PageTree({
   }
 
   for (const [place, row] of rows.entries()) {
+    if (row.kind === 'folder' && row.level === 0) {
+      starts.push({ at: items.length, folder: row.section.id });
+    }
+
     if (row.kind === 'folder') {
       if (dropAt?.kind === 'folder' && !dropAt.into && dropAt.before === row.section.id) {
         items.push(marker(`before-folder-${String(row.section.id)}`, row.level));
@@ -996,7 +1004,7 @@ export function PageTree({
         row={row}
         current={row.kind === 'page' && row.page.id === page}
         above={row.kind === 'page' && above.has(row.page.id)}
-        line={lines[place]}
+        guides={guides[place] ?? []}
         holdsCurrent={
           row.kind === 'folder'
             ? row.folded && currentFolders.has(row.section.id)
@@ -1098,8 +1106,19 @@ export function PageTree({
     }
   }
 
+  const blocks = [
+    ...items.slice(0, starts[0]?.at ?? items.length),
+    ...starts.map((start, at) => (
+      <li key={`block-${String(start.folder)}`} role="none" className="page-tree-block">
+        <ul role="none" className="page-tree-block-rows">
+          {items.slice(start.at, starts[at + 1]?.at ?? items.length)}
+        </ul>
+      </li>
+    )),
+  ];
+
   if (dropAt?.kind === 'folder' && !dropAt.into && dropAt.before === undefined) {
-    items.push(marker('folders-end', 0));
+    blocks.push(marker('folders-end', 0));
   }
 
   return (
@@ -1207,7 +1226,7 @@ export function PageTree({
           }}
           onDrop={drop}
         >
-          {items}
+          {blocks}
         </ul>
       </div>
       <p className="page-tree-save" aria-live="polite" data-state={save}>
@@ -1243,7 +1262,7 @@ function Row({
   row,
   current,
   above,
-  line,
+  guides,
   holdsCurrent,
   target,
   dragging,
@@ -1262,7 +1281,7 @@ function Row({
   row: TreeRow;
   current: boolean;
   above: boolean;
-  line: number | undefined;
+  guides: readonly number[];
   holdsCurrent: boolean;
   target: boolean;
   dragging: boolean;
@@ -1305,14 +1324,12 @@ function Row({
     classes.push('page-tree-above');
   }
 
-  // The open page's branch (docs/specs/page-tree-sections.md, item 4): a line under the parent's icon
-  const style: CSSProperties & { '--branch-left'?: string } = {
-    paddingLeft: levelIndent(treeLevel(row)),
-  };
+  const style: CSSProperties = { paddingLeft: levelIndent(treeLevel(row)) };
 
-  if (line !== undefined) {
-    classes.push('page-tree-on-branch');
-    style['--branch-left'] = `${String(line)}px`;
+  // A top-level folder and the pages right in it stay at the top of the tree while it scrolls
+  // (docs/specs/page-tree-sections.md, revision 2)
+  if (row.kind === 'folder' ? row.level === 0 : row.level === 1) {
+    classes.push('page-tree-pinned');
   }
 
   // The chevron after the name (item 2), or nothing when there is nothing to fold
@@ -1352,6 +1369,19 @@ function Row({
         onMenu(event.clientX, event.clientY);
       }}
     >
+      {/* The guide lines under its parent pages' icons, grey; the open page's own, blue */}
+      {guides.map((left, at) => (
+        <span
+          key={left}
+          aria-hidden="true"
+          className={
+            current && at === guides.length - 1
+              ? 'page-tree-guide page-tree-guide-current'
+              : 'page-tree-guide'
+          }
+          style={{ left }}
+        />
+      ))}
       {/* A section is a title: its colour, then its name in capitals (item 1); a folder inside
           another, its folder icon in its colour, filled when folded */}
       {row.kind === 'folder' && inner ? (

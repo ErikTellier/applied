@@ -1,8 +1,8 @@
 /* The page tree, the shell's left column (docs/specs/whiteboard-shell.md, §1 and §2), in sections
    (docs/specs/page-tree-sections.md): 280 px wide on a light grey, each folder a section's title in
-   capitals with its colour and count, pages in rows of 32 px and 14 px indented 18 px a level, the
-   open page on the accent's soft blue with a blue line along its branch, a row's "⋯" and + shown on
-   hover. Its menus are the lists' (list-menu.tsx, styled in styles.css). */
+   capitals with its colour and count, pages in rows of 32 px and 14 px indented 18 px a level under
+   grey guide lines, the open page on the accent's soft blue with a blue line beside it, the top
+   level pinned while it scrolls, a row's "⋯" and + shown on hover. Its menus are the lists' (list-menu.tsx, styled in styles.css). */
 
 .page-tree {
   --tree-bg: #f6f6f7;
@@ -11,6 +11,7 @@
   --tree-line: #e6e7ea;
   --tree-hover: #eeeef1;
   --tree-active: #e9eaee;
+  --tree-guide: #dcdde2;
 
   display: flex;
   flex: 0 0 280px;
@@ -116,15 +117,10 @@
   overflow: hidden auto;
 }
 
-/* Its scroll bar stays out of sight, and shows thin and faint only while the pointer is on the
-   tree: the tree is read, not scrolled by its bar (docs/specs/page-tree-sections.md, As built) */
+/* No scroll bar: the tree scrolls by the wheel, the touchpad and the keyboard, never by a bar
+   (docs/specs/page-tree-sections.md, revision 2) */
 .page-tree-scroll {
-  scrollbar-color: transparent transparent;
-  scrollbar-width: thin;
-}
-
-.page-tree:hover .page-tree-scroll {
-  scrollbar-color: rgb(0 0 0 / 14%) transparent;
+  scrollbar-width: none;
 }
 
 .page-tree-list {
@@ -156,10 +152,6 @@
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.07em;
-}
-
-.page-tree-folder:not(:first-child) {
-  margin-top: 12px;
 }
 
 .page-tree-folder .page-tree-name {
@@ -204,15 +196,65 @@
   font-size: 12px;
 }
 
-/* The open page's branch: a line under its parent's icon (page-tree-rows.ts, branchLines) */
-.page-tree-on-branch::before {
+/* The guide lines (docs/specs/page-tree-sections.md, revision 2): under each open page's icon, light
+   grey, down its subpages at every depth (page-tree-rows.ts, guideLines); beside the open page, its
+   own piece is blue. Each reaches 2 px up, over the gap between rows, so the line runs whole */
+.page-tree-guide {
   position: absolute;
   top: -2px;
   bottom: 0;
-  left: var(--branch-left);
   width: 2px;
+  background: var(--tree-guide);
+  pointer-events: none;
+}
+
+.page-tree-guide-current {
+  z-index: 1;
   background: var(--color-accent);
-  content: '';
+}
+
+/* A top-level folder's block (page-tree.tsx): its rows, so that its pinned title and pages leave
+   the top with it when the next folder comes */
+.page-tree-block,
+.page-tree-block-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.page-tree-block:not(:first-child) {
+  margin-top: 12px;
+}
+
+/* The top level pinned while the tree scrolls (revision 2): a top-level folder's title at the top,
+   the page right in it under it, the later one over the earlier, on the tree's own colour so
+   nothing shows through; a thin line under the pinned page once rows pass beneath */
+.page-tree-pinned {
+  position: sticky;
+  z-index: 2;
+  top: 30px;
+  background: var(--tree-bg);
+  container-type: scroll-state;
+}
+
+.page-tree-folder.page-tree-pinned {
+  z-index: 3;
+  top: 0;
+}
+
+@container scroll-state(stuck: top) {
+  .page-tree-page.page-tree-pinned::after {
+    position: absolute;
+    right: 0;
+    bottom: -2px;
+    left: 0;
+    height: 1px;
+    background: var(--tree-line);
+    content: '';
+  }
 }
 
 .page-tree-above .page-tree-name {

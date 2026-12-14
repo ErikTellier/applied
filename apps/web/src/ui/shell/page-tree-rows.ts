@@ -22,7 +22,7 @@ export const TREE_INDENT_PX = 18;
 /** The left padding of a section's title and of its first level of pages, in pixels. */
 export const TREE_PAD_PX = 8;
 
-// Half a page's icon (16 px) less half the branch line (2 px): the line runs under the icon's middle
+// Half a page's icon (16 px) less half a guide line (2 px): the line runs under the icon's middle
 const BRANCH_LINE_OFFSET_PX = 7;
 
 /** The colour names of the palette, in its order, for the folders' swatches. */
@@ -200,42 +200,28 @@ export function levelIndent(level: number): number {
 }
 
 /**
- * branchLines
+ * guideLines
  *
- * Args:    rows: the tree's rows, in order (treeRows); branch: the ids of the page shown and of
- *          the pages above it
- * Returns: for each row, where the open page's branch line runs on it, in pixels from the row's
- *          left edge; undefined for a row without one
- * Purpose: the line goes down from each page of the branch to the next one, without a gap: under
- *          a parent's icon, on every row from the one after the parent to its child on the
- *          branch. A page right under its folder has no parent page, so no line leads to it.
+ * Args:    rows: the tree's rows, in order (treeRows)
+ * Returns: for each row, where its guide lines run on it, in pixels from the row's left edge:
+ *          one under the icon of each page above it, the outermost first; none for a folder, nor
+ *          for a page right under its folder, which has no parent page
+ * Purpose: an open page's subpages hang from a light grey line under its icon, at every depth
+ *          (docs/specs/page-tree-sections.md, revision 2); the row's own guide, the last, is the
+ *          one drawn blue beside the open page
  */
-export function branchLines(
-  rows: readonly TreeRow[],
-  branch: ReadonlySet<number>,
-): (number | undefined)[] {
-  const lines: (number | undefined)[] = rows.map(() => undefined);
-
-  rows.forEach((row, at) => {
-    if (row.kind === 'folder' || row.depth === 0 || !branch.has(row.page.id)) {
-      return;
+export function guideLines(rows: readonly TreeRow[]): number[][] {
+  return rows.map((row) => {
+    if (row.kind === 'folder') {
+      return [];
     }
 
-    const left = levelIndent(row.level - 1) + BRANCH_LINE_OFFSET_PX;
-
-    // Up to its parent: the rows between are the parent's other subpages, listed before it
-    for (let above = at; above >= 0; above -= 1) {
-      const passed = rows[above];
-
-      if (!passed || passed.kind === 'folder' || passed.level < row.level) {
-        break;
-      }
-
-      lines[above] = left;
-    }
+    // Its parent pages are one level up each, from its folder's first level down to its own
+    return Array.from(
+      { length: row.depth },
+      (_, k) => levelIndent(row.level - row.depth + k) + BRANCH_LINE_OFFSET_PX,
+    );
   });
-
-  return lines;
 }
 
 /**

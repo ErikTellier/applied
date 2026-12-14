@@ -96,3 +96,32 @@ without limit is a later step (`page-tree-nesting.md`), and so is the path in th
 - **The scroll bar is out of sight:** the tree's scroll bar is transparent, and shows thin and
   faint only while the pointer is over the tree (asked on 2026-12-14: "rendre la barre de scroll
   beaucoup moins visible voire la supprimer").
+
+## Revision 2: grey guides and a pinned top level
+
+Asked on 2026-12-14 ("la barre soit grise claire a part celui selectionné", "que le top level reste
+affiché quand je scroll"); design A chosen by Erik Tellier the same day ("A, blue beside it"), over
+B (the whole branch's line blue).
+
+1. **Grey guides at every depth:** under each open page's icon, a 2 px light grey line (`#dcdde2`)
+   runs down its subpages, at every depth, in place of item 4's single blue line along the branch.
+   A page right under its folder has no parent page, so no line.
+2. **Blue beside the open page alone:** on the open page's row, its own piece of guide (the one
+   under its parent's icon) is blue (`--color-accent`); every other piece stays grey.
+3. **The top level pinned:** while the tree scrolls, a top-level folder's title stays at the top,
+   and the page right in it whose rows are passing stays under it, a later one over the earlier.
+   Once rows pass under it, a thin line (`--tree-line`) shows under the pinned page. The next
+   top-level folder's title pushes the previous folder's pinned rows out as it reaches the top.
+   Deeper pages scroll as any row.
+4. **No scroll bar:** the tree has none, not even on hover; it scrolls by the wheel, the touchpad
+   and the keyboard (asked on 2026-12-14: "supprime la barre de scroll"). This replaces the As
+   built's faint bar shown on hover.
+
+As built:
+
+- **Rows grouped by top-level folder:** each top-level folder's rows are in a block of their own
+  (`page-tree.tsx`, `.page-tree-block`), the pinned rows' containing block, so that they leave
+  the top with their folder. The rows keep their classes and levels.
+- **The line under the pinned page** uses a scroll-state container query (`stuck: top`): a browser
+  without it shows no line, the rows still pinned.
+- `guideLines` (`page-tree-rows.ts`) gives each row its guides, in place of `branchLines`.
