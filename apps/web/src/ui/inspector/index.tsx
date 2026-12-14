@@ -1,0 +1,259 @@
+// The inspector (docs/specs/inspector-figma.md): the head of what is selected (its icon, its name
+// and its kind), then the panel of its kind, one file each (box.tsx, note.tsx, text.tsx,
+// frame.tsx, picture.tsx, icon.tsx, stroke.tsx, arrow.tsx, card.tsx, mixed.tsx), Align and
+// Distribute first for two bricks or more, Arrange last. Sections read as Figma's do: their
+// controls are the shared ones of controls.tsx, the sections several kinds share in sections.tsx.
+// The shell's panel (shell/inspector-panel.tsx) draws it, or the page's panel (page.tsx) when
+// nothing is selected. A press keeps the keyboard where it is (an open text stays open), but a
+// field's; Escape gives it back to the board.
+import type { ReactElement } from 'react';
+import { SHAPE_NOTE } from '@applied/contracts/brick';
+import { originalUrl } from '../../board/images.js';
+import type { ShownInspector } from '../../board/inspector-state.js';
+import {
+  DownloadIcon,
+  ElbowArrowIcon,
+  FrameIcon,
+  IconsIcon,
+  ImageIcon,
+  LineIcon,
+  NoteIcon,
+  PencilIcon,
+  TextIcon,
+} from '../icons.js';
+import { PageIcon } from '../page-icon.js';
+import { SelectionIcon } from '../shell/panel-icons.js';
+import { ArrowPanel } from './arrow.js';
+import { BoxPanel, FORM_ICONS } from './box.js';
+import { CardPanel } from './card.js';
+import { IconButton, keepKeyboard } from './controls.js';
+import { FramePanel } from './frame.js';
+import { IconPanel } from './icon.js';
+import { MixedPanel } from './mixed.js';
+import { NotePanel } from './note.js';
+import { PicturePanel } from './picture.js';
+import {
+  AlignSection,
+  ArrangeSection,
+  LockedSection,
+  type InspectorActions,
+  type PanelProps,
+} from './sections.js';
+import { StrokePanel } from './stroke.js';
+import { TextPanel } from './text.js';
+
+export type { InspectorActions } from './sections.js';
+export { ORDER_ENTRIES, FILLS, COLORS, ALIGNS, BODY_SIZES } from './sections.js';
+
+/**
+ * InspectorProps
+ *
+ * Usage:  the inspector's props: what is selected, and its actions.
+ */
+export interface InspectorProps extends InspectorActions {
+  state: ShownInspector;
+}
+
+/**
+ * selectionTab
+ *
+ * Args:    state: what the selection has, as the inspector shows it
+ * Returns: the name of its kind (docs/specs/notebook.md, Key functionality 7): Pen while the
+ *          Pencil is held, Arrow or Line, Picture, Icon, Card, Stroke, Frame, Text, Note, Group,
+ *          else Shape
+ */
+export function selectionTab(state: ShownInspector): string {
+  if ('kind' in state) {
+    return state.kind === 'pencil' ? 'Pen' : state.lines ? 'Line' : 'Arrow';
+  }
+
+  if (state.grouping === 'ungroup') {
+    return 'Group';
+  }
+
+  return state.images
+    ? 'Picture'
+    : state.icons
+      ? 'Icon'
+      : state.cards
+        ? 'Card'
+        : state.strokes
+          ? 'Stroke'
+          : state.frames
+            ? 'Frame'
+            : state.texts
+              ? 'Text'
+              : state.notes
+                ? 'Note'
+                : 'Shape';
+}
+
+/**
+ * selectionHead
+ *
+ * Args:    state: what is selected
+ * Returns: the panel's heading for it and its kind on the right: "3 objects" and "Selection" for
+ *          several, the brick's name (else its kind) and its kind ("Shape", "Arrow") for one, "Pen"
+ *          and "Next stroke" while the Pencil is held
+ */
+export function selectionHead(state: ShownInspector): { name: string; kind: string } {
+  if ('kind' in state && state.kind === 'pencil') {
+    return { name: 'Pen', kind: 'Next stroke' };
+  }
+
+  const tab = selectionTab(state);
+
+  if (state.count > 1) {
+    return {
+      name: `${String(state.count)} objects`,
+      kind: tab === 'Group' ? 'Group' : 'Selection',
+    };
+  }
+
+  const name = 'name' in state ? state.name?.split('\n')[0]?.trim() : undefined;
+  return { name: name === undefined || name === '' ? tab : name, kind: tab };
+}
+
+// The head's icon: the kind's, the shape's for a box
+function HeadIcon({ state }: { state: ShownInspector }): ReactElement {
+  if ('kind' in state) {
+    return state.kind === 'pencil' ? (
+      <PencilIcon />
+    ) : state.lines ? (
+      <LineIcon />
+    ) : (
+      <ElbowArrowIcon />
+    );
+  }
+
+  if (state.count > 1) {
+    return <SelectionIcon />;
+  }
+
+  const Form = typeof state.form === 'number' && state.form >= 0 ? FORM_ICONS[state.form] : null;
+
+  return state.images ? (
+    <ImageIcon />
+  ) : state.icons ? (
+    <IconsIcon />
+  ) : state.cards ? (
+    <PageIcon size={16} />
+  ) : state.strokes ? (
+    <PencilIcon />
+  ) : state.frames ? (
+    <FrameIcon />
+  ) : state.texts ? (
+    <TextIcon />
+  ) : state.notes ? (
+    <NoteIcon />
+  ) : Form ? (
+    <Form />
+  ) : (
+    <SelectionIcon />
+  );
+}
+
+// A press that downloads a picture's original file
+const download = (hash: string) => (): void => {
+  const link = document.createElement('a');
+  link.href = originalUrl(hash);
+  link.download = '';
+  link.click();
+};
+
+/**
+ * Inspector
+ *
+ * Args:
+ *   - state:  what the bricks selected have
+ *   - onEdit: called with the property set and its value
+ *   - onMoveToPage, onDelete: Arrange's actions (Duplicate is the fixed bar's)
+ *   - onOrder: a command of the Order menu chosen; orderable: which would change something,
+ *              read when the menu opens
+ *   - onGroup: Group or Ungroup pressed (docs/specs/groups.md)
+ *   - onLock: Lock or Unlock pressed (docs/specs/lock.md)
+ *   - onOriginalProportions: a picture's Original proportions pressed (docs/specs/images.md)
+ *   - onReplaceIcon: an icon's Replace pressed (docs/specs/icon-library.md)
+ *   - onPortal: Open page pressed (docs/specs/notebook.md, item 6)
+ *   - onAlign, onDistribute: an alignment pressed, for two bricks or more
+ *   - onDone: Escape pressed, the keyboard to give back to the board
+ *
+ * Returns: the head, then the kind's panel and Arrange
+ */
+export function Inspector({ state, ...actions }: InspectorProps): ReactElement {
+  const locked = 'locked' in state && state.locked === true;
+  const pencil = 'kind' in state && state.kind === 'pencil';
+  const head = selectionHead(state);
+  const picture = !('kind' in state) && state.images && state.image !== undefined;
+  const edit = actions.onEdit;
+  const several = !locked && !('kind' in state) && state.count > 1;
+
+  let panel: ReactElement;
+
+  if (locked) {
+    panel = <LockedSection onLock={actions.onLock} />;
+  } else if ('kind' in state) {
+    panel =
+      state.kind === 'arrows' ? (
+        <ArrowPanel state={state} edit={edit} />
+      ) : (
+        <StrokePanel color={state.color} width={state.width} kind={state.strokeKind} edit={edit} />
+      );
+  } else {
+    const props: PanelProps = { state, edit, actions };
+    panel = state.images ? (
+      <PicturePanel {...props} />
+    ) : state.icons ? (
+      <IconPanel {...props} />
+    ) : state.cards ? (
+      <CardPanel {...props} />
+    ) : state.strokes ? (
+      <StrokePanel
+        color={state.color}
+        width={state.strokeWidth}
+        kind={state.strokeKind}
+        edit={edit}
+      />
+    ) : state.frames ? (
+      <FramePanel {...props} />
+    ) : state.texts ? (
+      <TextPanel {...props} />
+    ) : state.shape === SHAPE_NOTE ? (
+      <NotePanel {...props} />
+    ) : state.boxes ? (
+      <BoxPanel {...props} />
+    ) : (
+      <MixedPanel {...props} />
+    );
+  }
+
+  return (
+    <div
+      className="shell-insp-body"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          actions.onDone();
+        }
+      }}
+      onMouseDown={keepKeyboard}
+    >
+      <div className="shell-insp-head">
+        <HeadIcon state={state} />
+        <h2 className="shell-insp-name">{head.name}</h2>
+        {picture ? (
+          <IconButton
+            label="Download the image"
+            icon={<DownloadIcon />}
+            press={download(state.image ?? '')}
+          />
+        ) : (
+          <span className="shell-insp-kind">{head.kind}</span>
+        )}
+      </div>
+      {several && <AlignSection actions={actions} />}
+      {panel}
+      {!pencil && <ArrangeSection state={state} locked={locked} actions={actions} />}
+    </div>
+  );
+}

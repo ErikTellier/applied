@@ -184,8 +184,10 @@ test('anchors an arrow to its corner; the inspector colours both and changes its
     await page.mouse.click(line.x, line.y + 3);
     await page.keyboard.up('Shift');
     await expect.poll(async () => (await selected(page)).length).toBe(2);
-    // The text colour's "A" drop-down (selection-tab.md, revision 3, item 1)
-    await inspector(page).getByRole('button', { name: 'Text colour: Ink' }).click();
+    // The text colour's row, its picker opened by its swatch (inspector-figma.md)
+    await inspector(page)
+      .getByRole('button', { name: /^Text colour: [0-9A-F]{6}, choose a colour$/u })
+      .click();
     const colours = inspector(page).getByRole('group', { name: 'Colours' });
     await expect(colours.getByRole('button', { name: 'Colour Ink' })).toHaveAttribute(
       'aria-pressed',
@@ -200,7 +202,8 @@ test('anchors an arrow to its corner; the inspector colours both and changes its
 
     // The diamond alone: the Shape row turns it into a rectangle, Ctrl+Z gives it back
     await page.mouse.click(centre.x, centre.y);
-    await inspector(page).getByRole('button', { name: 'Rectangle', exact: true }).click();
+    await inspector(page).getByRole('button', { name: 'Shape: Diamond' }).click();
+    await inspector(page).getByRole('menuitemradio', { name: 'Rectangle', exact: true }).click();
     await savedChanges(page);
     expect((await savedOf(diamond.text))[0]?.shape).toBe(SHAPE_RECTANGLE);
     await page.keyboard.press('Control+z');

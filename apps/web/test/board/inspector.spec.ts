@@ -33,6 +33,7 @@ import {
 } from '@applied/contracts/brick';
 import { BOARD_EXTENT, type BrickFields } from '@applied/contracts/change';
 import type { PageArrow } from '../../src/board/arrows.js';
+import type { BrickEdit } from '../../src/board/board-editor.js';
 import {
   arrowInspectorEdits,
   DUPLICATE_OFFSET,
@@ -40,8 +41,10 @@ import {
   duplicates,
   DOT_FORM,
   formEdits,
+  boxShifts,
   formOf,
   inspectorEdits,
+  layoutBoxEdits,
   lookEdits,
   SHAPE_FORMS,
   type Picked,
@@ -127,6 +130,12 @@ describe('inspectorStateOf', () => {
       form: 0,
       boxes: true,
       opacity: 100,
+      x: 100,
+      y: 200,
+      width: 176,
+      height: 72,
+      ratio: false,
+      autoWidth: false,
       lineStyles: { title: false, bold: false, italic: false, mono: false, bullet: false },
     });
     expect(inspectorStateOf([brick({ text: '' })])?.name).toBe('');
@@ -171,18 +180,40 @@ describe('inspectorStateOf', () => {
       form: 0,
       boxes: true,
       opacity: 100,
+      x: 100,
+      y: 200,
+      width: 176,
+      height: 72,
+      ratio: false,
+      autoWidth: false,
       lineStyles: { title: false, bold: false, italic: false, mono: false, bullet: false },
     });
     expect(inspectorStateOf([brick({ border: BORDER_NONE })])?.bordered).toBe(false);
   });
 
-  it('is the same for a brick moved or resized', () => {
-    expect(
-      sameInspectorState(
-        inspectorStateOf([brick()]),
-        inspectorStateOf([brick({ x: 500, y: -40, width: 300, height: 120 })]),
-      ),
-    ).toBe(true);
+  it('changes for a brick moved or resized in its Layout values alone (inspector-figma.md)', () => {
+    const moved = inspectorStateOf([brick({ x: 500, y: -40, width: 300, height: 120 })]);
+
+    expect(sameInspectorState(inspectorStateOf([brick()]), moved)).toBe(false);
+    expect(moved).toEqual({
+      ...inspectorStateOf([brick()]),
+      x: 500,
+      y: -40,
+      width: 300,
+      height: 120,
+    });
+    // Several: a value they share, Mixed for one they differ in; a stroke left out
+    const several = inspectorStateOf([
+      brick({ width: 120 }),
+      brick({ x: 300, width: 120 }),
+      brick({ shape: SHAPE_STROKE, x: 9, width: 9 }),
+    ]);
+    expect([several?.x, several?.y, several?.width]).toEqual(['mixed', 200, 120]);
+    // A picture and an icon keep their ratio; a free text says whether its width is Auto
+    expect(inspectorStateOf([brick({ shape: SHAPE_ICON })])?.ratio).toBe(true);
+    expect(inspectorStateOf([brick({ shape: SHAPE_TEXT, handSized: false })])?.autoWidth).toBe(
+      true,
+    );
     expect(
       sameInspectorState(inspectorStateOf([brick()]), inspectorStateOf([brick({ fill: 3 })])),
     ).toBe(false);
@@ -748,5 +779,105 @@ describe('inspectorEdits of icons (docs/specs/icon-library.md)', () => {
     expect(state?.icons).toBe(true);
     expect(state?.name).toBe('database');
     expect(inspectorStateOf([brick()])?.icons).toBe(false);
+  });
+});
+
+// The fields of the first update of some changes
+const fieldsOf = (changes: readonly BrickEdit[]): Partial<BrickFields> | undefined => {
+  const [first] = changes;
+  return first?.op === 'update' ? first.fields : undefined;
+};
+
+describe('the Layout section (docs/specs/inspector-figma.md, item 2)', () => {
+  it('sizes each brick exactly, by hand from then on, its top-left corner kept', () => {
+    const picked = [
+      { key: '#1', fields: brick() },
+      { key: '#2', fields: brick({ width: 200 }) },
+    ];
+
+    expect(layoutBoxEdits(picked, 'width', 120, measure)).toEqual([
+      { op: 'update', id: 1, fields: { width: 120, height: 72, handSized: true } },
+      { op: 'update', id: 2, fields: { width: 120, height: 72, handSized: true } },
+    ]);
+    expect(layoutBoxEdits(picked, 'height', 72, measure)).toEqual([]);
+    expect(layoutBoxEdits(picked, 'x', 1240.4, measure)).toEqual([
+      { op: 'update', id: 1, fields: { x: 1240 } },
+      { op: 'update', id: 2, fields: { x: 1240 } },
+    ]);
+  });
+
+  it("raises a value under the brick's least side to it, and holds it to MAX_BRICK_SIDE", () => {
+    const box = [{ key: '#1', fields: brick() }];
+
+    expect(fieldsOf(layoutBoxEdits(box, 'width', 2, measure))).toMatchObject({ width: 8 });
+    expect(
+      fieldsOf(
+        layoutBoxEdits(
+          [{ key: '#1', fields: brick({ shape: SHAPE_DIAMOND }) }],
+          'height',
+          2,
+          measure,
+        ),
+      ),
+    ).toMatchObject({ height: 40 });
+    expect(fieldsOf(layoutBoxEdits(box, 'height', 99_999, measure))).toMatchObject({
+      height: MAX_BRICK_SIDE,
+    });
+  });
+
+  it('keeps the ratio when asked, and always for an icon', () => {
+    const box = [{ key: '#1', fields: brick({ width: 200, height: 100 }) }];
+
+    expect(fieldsOf(layoutBoxEdits(box, 'widthRatio', 300, measure))).toEqual({
+      width: 300,
+      height: 150,
+      handSized: true,
+    });
+    expect(fieldsOf(layoutBoxEdits(box, 'heightRatio', 50, measure))).toMatchObject({
+      width: 100,
+      height: 50,
+    });
+    const icon = [{ key: '#2', fields: brick({ shape: SHAPE_ICON, width: 48, height: 48 }) }];
+    expect(fieldsOf(layoutBoxEdits(icon, 'width', 64, measure))).toMatchObject({
+      width: 64,
+      height: 64,
+    });
+  });
+
+  it("gives a free text the width alone, its height its lines', and Auto back", () => {
+    const text = brick({ shape: SHAPE_TEXT, text: 'un deux trois', handSized: false });
+    const wide = fieldsOf(layoutBoxEdits([{ key: '#1', fields: text }], 'width', 300, measure));
+
+    expect(wide).toEqual({
+      width: 300,
+      height: textHeight('un deux trois', 1, 300, measure, SHAPE_TEXT, false),
+      handSized: true,
+    });
+    expect(layoutBoxEdits([{ key: '#1', fields: text }], 'height', 300, measure)).toEqual([]);
+    const byHand = { ...text, handSized: true, width: 300 };
+    const fitted = fitFreeText('un deux trois', 1, 300, false, measure, false);
+    expect(layoutBoxEdits([{ key: '#1', fields: byHand }], 'autoWidth', 1, measure)).toEqual([
+      { op: 'update', id: 1, fields: { ...fitted, handSized: false } },
+    ]);
+  });
+
+  it('leaves a stroke and a locked brick, and moves each brick to the place typed', () => {
+    const picked = [
+      { key: '#1', fields: brick() },
+      { key: '#2', fields: brick({ x: 400 }) },
+      { key: '#3', fields: brick({ shape: SHAPE_STROKE }) },
+      { key: '#4', fields: brick({ locked: true }) },
+    ];
+
+    expect(
+      layoutBoxEdits(picked, 'width', 300, measure).map((change) =>
+        change.op === 'update' ? change.id : undefined,
+      ),
+    ).toEqual([1, 2]);
+    expect(boxShifts(picked, 'x', 400)).toEqual([{ keys: ['#1'], dx: 300, dy: 0 }]);
+    expect(boxShifts(picked, 'y', 0)).toEqual([
+      { keys: ['#1'], dx: 0, dy: -200 },
+      { keys: ['#2'], dx: 0, dy: -200 },
+    ]);
   });
 });

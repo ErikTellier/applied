@@ -1,8 +1,7 @@
 // The inspector and the tools as the tests drive them on the whiteboard shell
-// (docs/specs/whiteboard-shell.md, items 3 to 5): the panel on the window's right, its groups
-// named as the ribbon's selection tab named them, all open but "Text colour" and "Layout", which
-// stay drop-downs; the dock's tools, pressed while in use. The names are the ones the specs used
-// with the ribbon, so a test reads the same whichever shell it ran on.
+// (docs/specs/whiteboard-shell.md, items 3 to 5): the panel on the window's right, Figma-like
+// (docs/specs/inspector-figma.md), its sections and its groups of icons named; a colour chosen
+// through its row's swatch; the dock's tools, pressed while in use.
 import { expect, type Locator, type Page } from '@playwright/test';
 import { dockTool } from './commands.js';
 
@@ -19,23 +18,41 @@ export const inspector = (page: Page): Locator =>
 /**
  * section
  *
- * Args:    page; name: a setting's group's name ("Fill", "Fill (mixed)", "Opacity", "All fills")
- * Returns: the panel's group of that name, its drop-down opened first when it is one ("Text
- *          colour", "Layout")
+ * Args:    page; name: a section's name ("Fill", "Layout", "Path") or a group's of icons
+ *          ("Stroke style", "Corners", "Route")
+ * Returns: the panel's section of that name, else its group of icons of that name
  */
 export async function section(page: Page, name: string): Promise<Locator> {
-  const panel = inspector(page).getByRole('group', { name, exact: true }).first();
-
-  if (!(await panel.isVisible())) {
-    const button = inspector(page).getByRole('button', { name, exact: true });
-
-    if (await button.isVisible()) {
-      await button.click();
-    }
-  }
+  const card = inspector(page);
+  const panel = card
+    .getByRole('region', { name, exact: true })
+    .or(card.getByRole('group', { name, exact: true }))
+    .first();
 
   await expect(panel).toBeVisible();
   return panel;
+}
+
+/**
+ * pickColour
+ *
+ * Args:    page; label: the colour row's name ("Fill", "Text colour", "Colour", "Stroke");
+ *          entry: the colour's button's name in its picker ("Fill purple", "Colour Blue")
+ * Purpose: opens the row's picker by its swatch and presses the colour, as a person does
+ */
+export async function pickColour(page: Page, label: string, entry: string): Promise<void> {
+  const card = inspector(page);
+  const swatch = card
+    .getByRole('button', { name: `${label} (mixed)`, exact: true })
+    .or(
+      card.getByRole('button', {
+        name: new RegExp(`^${label}: [0-9A-F]{6}, choose a colour$`, 'u'),
+      }),
+    )
+    .first();
+
+  await swatch.click();
+  await card.getByRole('button', { name: entry, exact: true }).click();
 }
 
 /**
@@ -91,3 +108,33 @@ export const showWrapped: (page: Page) => Promise<void> = () => Promise.resolve(
  * Purpose: nothing any more, as showWrapped
  */
 export const hideWrapped: (page: Page) => Promise<void> = () => Promise.resolve();
+
+/**
+ * pickPreset
+ *
+ * Args:    page; label: a number field's name ("Text size", "Stroke width"); name: its preset's
+ *          ("XL", "Thick")
+ * Purpose: opens the field's presets by its chevron and chooses one, as a person does
+ */
+export async function pickPreset(page: Page, label: string, name: string): Promise<void> {
+  const card = inspector(page);
+
+  await card.getByRole('button', { name: `${label} presets`, exact: true }).click();
+  await card.getByRole('menuitemradio', { name: `${label} ${name}`, exact: true }).click();
+}
+
+/**
+ * typeInto
+ *
+ * Args:    page; label: a number field's name ("Width", "Angle"); value: what is typed
+ * Purpose: types a value into the field and applies it with Enter
+ */
+export async function typeInto(page: Page, label: string, value: string): Promise<void> {
+  const field = inspector(page)
+    .getByRole('textbox', { name: label, exact: true })
+    .or(inspector(page).getByRole('textbox', { name: `${label} (mixed)`, exact: true }))
+    .first();
+
+  await field.fill(value);
+  await field.press('Enter');
+}

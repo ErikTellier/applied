@@ -3,7 +3,7 @@
 // on the board of E2E_SQUARES bricks at zoom 100 %:
 // - the inspector panel always on the right, the page's facts in it with nothing selected, the
 //   brick's name with one, "2 objects" with two, Arrange at its foot;
-// - a fill, a thick dashed border and the size XL set on one brick, then a fill on two, drawn at
+// - a fill, a thick dashed stroke and the size XL set on one brick, then a fill on two, drawn at
 //   the next frame, kept after a reload, seen by a second page within 3 s;
 // - a brick of three lines grown by XL;
 // - Ctrl+D and the context menu's Duplicate copying two bricks, the copies selected and saved;
@@ -41,7 +41,7 @@ import {
   type Hooks,
   type Screen,
 } from '../support/test-bricks.js';
-import { inspector, section } from '../support/inspector.js';
+import { inspector, pickColour, pickPreset, section } from '../support/inspector.js';
 
 // How soon a second page shows a change, in ms
 const OTHER_PAGE_MS = 3_000;
@@ -123,8 +123,8 @@ test('shows the page with nothing selected, then the bricks selected, naming the
     // The brick named by its first line, its kind beside
     await expect(card.getByRole('heading', { name: 'Passerelle' })).toBeVisible();
     await expect(card.getByRole('region', { name: 'Page' })).toHaveCount(0);
-    // Its fill, every colour open, pressed without opening anything (selection-tab.md)
-    await expect(card.getByRole('group', { name: 'Fill colors' })).toBeVisible();
+    // Its fill, a colour row (docs/specs/inspector-figma.md)
+    await expect(card.getByRole('region', { name: 'Fill' })).toBeVisible();
     // Arrange inside the panel, in sight at 1280 and 1024 px
     const size = page.viewportSize();
     const arrange = card.getByRole('group', { name: 'Arrange' });
@@ -141,13 +141,20 @@ test('shows the page with nothing selected, then the bricks selected, naming the
     if (size) {
       await page.setViewportSize(size);
     }
-    await expect(
-      (await section(page, 'Fill')).getByRole('button', { name: 'Fill yellow' }),
-    ).toHaveAttribute('aria-pressed', 'true');
+    await (
+      await section(page, 'Fill')
+    )
+      .getByRole('button', { name: /^Fill: [0-9A-F]{6}, choose a colour$/u })
+      .click();
+    await expect(card.getByRole('button', { name: 'Fill yellow' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await page.keyboard.press('Escape');
 
     await pick(page, screen, second, true);
     await expect(card.getByRole('heading', { name: '2 objects' })).toBeVisible();
-    await expect(card.getByRole('group', { name: 'Fill colors' })).toBeVisible();
+    await expect(card.getByRole('region', { name: 'Fill' })).toBeVisible();
 
     // Nothing selected: the page again
     await page.keyboard.press('Escape');
@@ -172,13 +179,13 @@ test('sets a fill, a thick dashed border and XL, on one then two, kept and seen 
     const screen = await viewAt(page, corner.x + 200, corner.y + 40);
     await pick(page, screen, first);
 
-    await (await section(page, 'All fills')).getByRole('button', { name: 'Fill purple' }).click();
+    await pickColour(page, 'Fill', 'Fill purple');
     // Drawn at the next frame
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
     expect(await drawnWith(page, screen, first, VIOLET)).toBe(true);
-    await (await section(page, 'Border')).getByRole('button', { name: 'Thick' }).click();
-    await (await section(page, 'Border style')).getByRole('button', { name: 'Dashed' }).click();
-    await (await section(page, 'Text')).getByRole('button', { name: 'XL' }).click();
+    await pickPreset(page, 'Stroke width', 'Thick');
+    await (await section(page, 'Stroke style')).getByRole('button', { name: 'Dashed' }).click();
+    await pickPreset(page, 'Text size', 'XL');
     const changedAt = Date.now();
 
     expect(await fieldsOn(page, a)).toMatchObject({
@@ -199,7 +206,7 @@ test('sets a fill, a thick dashed border and XL, on one then two, kept and seen 
 
     // Two: one fill for both
     await pick(page, screen, second, true);
-    await (await section(page, 'All fills')).getByRole('button', { name: 'Fill pink' }).click();
+    await pickColour(page, 'Fill', 'Fill pink');
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
     expect(await drawnWith(page, screen, first, PINK)).toBe(true);
     expect(await drawnWith(page, screen, second, PINK)).toBe(true);
@@ -232,7 +239,7 @@ test('grows a brick of three lines to its text at XL, saved', async ({ page }) =
   try {
     const screen = await viewAt(page, made.x + 80, made.y + 30);
     await pick(page, screen, made);
-    await (await section(page, 'Text')).getByRole('button', { name: 'XL' }).click();
+    await pickPreset(page, 'Text size', 'XL');
 
     // Three lines of 24 units need more than 60
     const height = (await fieldsOn(page, id))?.height ?? 0;
@@ -469,7 +476,7 @@ test('scrolls the panel without a bar in a short window, nothing wider than it, 
     await page.setViewportSize({ width: 1280, height: 600 });
     const screen = await viewAt(page, made.x + 88, made.y + 36);
     await pick(page, screen, made);
-    await expect(inspector(page).getByRole('group', { name: 'Shape' })).toBeVisible();
+    await expect(inspector(page).getByRole('region', { name: 'Shape' })).toBeVisible();
 
     const panel = await page.evaluate(() => {
       const aside = document.querySelector<HTMLElement>('.shell-inspector');

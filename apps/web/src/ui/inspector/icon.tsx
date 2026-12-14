@@ -1,0 +1,49 @@
+// An icon's panel (docs/specs/inspector-figma.md, item 3; the canvas's "Icon";
+// docs/specs/icon-library.md): its Icon (its tile, its name and Replace, for one alone), its
+// Colour, its Layout (the ratio lock pressed: an icon stays square), then Arrange.
+import type { ReactElement } from 'react';
+import { IconsIcon } from '../icons.js';
+import { ColourRow, IconButton, ICONS, Section } from './controls.js';
+import { COLORS, LayoutSection, type PanelProps } from './sections.js';
+
+/**
+ * IconPanel
+ *
+ * Args:    see PanelProps
+ * Returns: an icon's sections in the canvas's order
+ */
+export function IconPanel({ state, edit, actions }: PanelProps): ReactElement {
+  return (
+    <>
+      {state.count === 1 && (
+        <Section title="Icon">
+          <div className="insp-row insp-icon-row">
+            <span className="insp-tile" aria-hidden="true">
+              <IconsIcon />
+            </span>
+            <span className="insp-icon-name">{state.name ?? ''}</span>
+            <IconButton
+              label="Replace icon…"
+              icon={<ICONS.replace />}
+              press={actions.onReplaceIcon}
+            />
+          </div>
+        </Section>
+      )}
+      <Section title="Colour">
+        <ColourRow
+          label="Colour"
+          field="color"
+          value={state.color}
+          entries={COLORS}
+          palette="Colours"
+          prefix="Colour"
+          set={(paint) => {
+            edit('color', paint);
+          }}
+        />
+      </Section>
+      <LayoutSection state={state} edit={edit} />
+    </>
+  );
+}

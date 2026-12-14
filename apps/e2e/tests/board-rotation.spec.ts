@@ -115,17 +115,17 @@ test('turns a box by its handle, by steps, by the Angle row, with another, and b
     expect((await saved(['Turned']))[0]?.angle).toBe(0.125);
 
     // The Angle field: 30 typed; the right quarter turn adds 90°
-    const angle = await section(page, 'Angle');
-    const field = angle.getByRole('textbox', { name: 'Angle in degrees' });
-    await expect(field).toHaveValue('45');
+    const layout = await section(page, 'Layout');
+    const field = layout.getByRole('textbox', { name: 'Angle', exact: true });
+    await expect(field).toHaveValue('45°');
     await field.fill('30');
     await field.press('Enter');
     await savedChanges(page);
     expect((await saved(['Turned']))[0]?.angle).toBeCloseTo(30 / 360, 4);
-    await (await section(page, 'Angle')).getByRole('button', { name: 'Turn 90° right' }).click();
+    await layout.getByRole('button', { name: 'Turn a quarter right' }).click();
     await savedChanges(page);
     expect((await saved(['Turned']))[0]?.angle).toBeCloseTo(120 / 360, 4);
-    await expect(field).toHaveValue('120');
+    await expect(field).toHaveValue('120°');
 
     // Straightened, then both turned a quarter right about their common centre (250, 50 from
     // the corner): Other's centre (450, 50) goes to (250, 250)
@@ -138,7 +138,11 @@ test('turns a box by its handle, by steps, by the Angle row, with another, and b
     const other = onScreen(screen, corner.x + 450, corner.y + 50);
     await page.mouse.click(other.x, other.y);
     await page.keyboard.up('Shift');
-    await (await section(page, 'Angle')).getByRole('button', { name: 'Turn 90° right' }).click();
+    await (
+      await section(page, 'Layout')
+    )
+      .getByRole('button', { name: 'Turn a quarter right' })
+      .click();
     await savedChanges(page);
     const both = await saved(TEXTS);
     expect(both.map((row) => [row.text, row.x - corner.x, row.y - corner.y, row.angle])).toEqual([

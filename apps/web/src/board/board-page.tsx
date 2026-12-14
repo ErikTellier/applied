@@ -25,7 +25,7 @@ import {
 } from '../api/project.js';
 import { fetchAgents, type AgentsState } from '../api/agents.js';
 import { AgentsPanel } from '../ui/agents-panel.js';
-import { selectionTab, type InspectorActions } from '../ui/inspector.js';
+import { selectionTab, type InspectorActions } from '../ui/inspector/index.js';
 import { PageTree } from '../ui/shell/page-tree.js';
 import { pagePath } from '../ui/shell/page-tree-rows.js';
 import { TopBar } from '../ui/shell/top-bar.js';
