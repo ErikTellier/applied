@@ -98,6 +98,12 @@ const FIELDS: readonly (keyof BrickFields)[] = [
   'insideScale',
   // A frame's layout (docs/specs/container-layout.md): undone as any other change
   'layout',
+  // A brick's look (docs/specs/shape-settings.md, free-values.md), its rich flag
+  // (docs/specs/rich-text.md) and its border's own width: undone as any other change
+  'look',
+  'rich',
+  'borderWidth',
+  'textPx',
 ];
 
 // The value a field has when a brick's fields leave it out: a brick made before the portals has
@@ -106,6 +112,10 @@ const ABSENT: Partial<Record<keyof BrickFields, unknown>> = {
   inside: 0,
   insideScale: 1,
   layout: 0,
+  look: 0,
+  rich: false,
+  borderWidth: 0,
+  textPx: 0,
 };
 
 const ARROW_FIELDS: readonly (keyof PageArrow)[] = [

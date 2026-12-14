@@ -51,7 +51,7 @@ import {
   routeWindow,
   type RouteEnd,
 } from './arrow-route.js';
-import { ANGLE_FLOAT, INSTANCE_BYTES, lookAt, shapeAt } from './gpu-layout.js';
+import { angleAt, INSTANCE_BYTES, lookAt, shapeAt } from './gpu-layout.js';
 import { keyOf } from './live-layer.js';
 import type { Rect } from './rect.js';
 import { layoutLabel, type LabelLayout, type Measure } from './text-layout.js';
@@ -771,7 +771,7 @@ export class ArrowStore {
           width,
           height,
           shapeAt(bytes, i),
-          floats[at + ANGLE_FLOAT] ?? 0,
+          angleAt(shorts, at / (INSTANCE_BYTES / 4)),
           lookAt(shorts, i),
         );
       }

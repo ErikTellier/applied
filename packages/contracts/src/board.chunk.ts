@@ -50,7 +50,11 @@
 // followed by the bricks painted in a board's own colours: their count (uint32), the index in the
 // chunk of each brick whose fill or colour is FIRST_BOARD_COLOR or more (uint32), then its fill and
 // its colour (uint8 each), then zero or two bytes so the chunk ends on a multiple of 4; such a
-// brick's paint byte holds 0 in their place. The style's bit 3, written 0 from version 7 to the first
+// brick's paint byte holds 0 in their place. From version 19 a look is a uint32. From version 20
+// the paints are followed by the bricks of free sizes, laid out as the paints: the index of each
+// brick whose border has a width of its own or whose text a size of its own, then that width in
+// half units and that size in board units (uint8 each, 0 for the preset's); such a brick's style
+// holds the preset nearest its width, its lettering the preset of its size's band. The style's bit 3, written 0 from version 7 to the first
 // chunks of version 17, marks a rich text (docs/specs/rich-text.md): a chunk written before reads
 // as plain texts, so the version did not change. Before version 7 that bit was the text size's,
 // and the style is read with bits 3–4 cleared.
@@ -58,6 +62,8 @@ import {
   ALIGN_CENTER,
   allocateBricks,
   BORDER_WIDTHS,
+  isBorderWidth,
+  isTextPx,
   MAX_ALIGN,
   FIRST_BOARD_COLOR,
   MAX_PAINT,
@@ -90,7 +96,13 @@ import { hasRichText } from './board.rich-text.js';
 export const CHUNK_MAGIC = 'BRK1';
 
 /** The version of the format this codec reads and writes. */
-export const CHUNK_VERSION = 19;
+export const CHUNK_VERSION = 20;
+
+/**
+ * The version before the free sizes (docs/specs/free-values.md): no sizes after the paints, read
+ * as bricks of the presets' border widths.
+ */
+export const CHUNK_VERSION_BEFORE_SIZES = 19;
 
 /**
  * The version before the looks of 32 bits (docs/specs/free-values.md): its looks uint16, read
@@ -326,6 +338,12 @@ export interface Chunk {
    * the chunk, and its fill and colour (two bytes a brick), empty for a chunk with none.
    */
   readonly paints: ChunkPaints;
+  /**
+   * The bricks of free sizes (docs/specs/free-values.md): the brick's index in the chunk, and its
+   * border's own width in half units and its text's own size in board units, each 0 for its
+   * preset's (two bytes a brick), empty for a chunk with none. Laid out as the paints.
+   */
+  readonly sizes: ChunkPaints;
 }
 
 /**
@@ -665,12 +683,33 @@ export function encodeChunk(
     }
   }
 
+  // The bricks of free sizes, in the chunk's order (docs/specs/free-values.md)
+  const sizes: number[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const width = at(bricks.borderWidth, i);
+    const px = at(bricks.textPx, i);
+
+    if (!isBorderWidth(at(bricks.border, i), width)) {
+      throw new RangeError(`Brick ${String(i)}: no such border width.`);
+    }
+
+    if (!isTextPx(px)) {
+      throw new RangeError(`Brick ${String(i)}: no such text size.`);
+    }
+
+    if (width !== 0 || px !== 0) {
+      sizes.push(i);
+    }
+  }
+
   const tableAt = imageTableAt(orderAt, count, groupLength);
   const insidesAt = insideTableAt(imagesEnd(tableAt, count, images.size));
   const layoutsAt = insidesEnd(insidesAt, insides.length);
   const looksAt = layoutsEnd(layoutsAt, layouts.length);
   const paintsAt = looksEnd(looksAt, looks.length, true);
-  const buffer = new ArrayBuffer(paintsEnd(paintsAt, paints.length));
+  const sizesAt = paintsEnd(paintsAt, paints.length);
+  const buffer = new ArrayBuffer(paintsEnd(sizesAt, sizes.length));
   const header = new DataView(buffer);
 
   for (let i = 0; i < CHUNK_MAGIC.length; i++) {
@@ -687,6 +726,7 @@ export function encodeChunk(
   header.setUint32(layoutsAt, layouts.length, true);
   header.setUint32(looksAt, looks.length, true);
   header.setUint32(paintsAt, paints.length, true);
+  header.setUint32(sizesAt, sizes.length, true);
 
   const chunk = columns(buffer, cx, cy, count, textLength, CHUNK_VERSION, pointLength, groupLength);
   const idColumn = new Uint32Array(buffer, CHUNK_HEADER_BYTES, count);
@@ -826,6 +866,11 @@ export function encodeChunk(
     chunk.paints.pair[n * 2] = at(bricks.fill, i);
     chunk.paints.pair[n * 2 + 1] = at(bricks.color, i);
   });
+  sizes.forEach((i, n) => {
+    chunk.sizes.index[n] = i;
+    chunk.sizes.pair[n * 2] = at(bricks.borderWidth, i);
+    chunk.sizes.pair[n * 2 + 1] = at(bricks.textPx, i);
+  });
 
   return buffer;
 }
@@ -853,7 +898,8 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
   const version = header.getUint32(VERSION_OFFSET, true);
 
-  const wideLooks = version === CHUNK_VERSION;
+  const sized = version === CHUNK_VERSION;
+  const wideLooks = sized || version === CHUNK_VERSION_BEFORE_SIZES;
   const painted = wideLooks || version === CHUNK_VERSION_BEFORE_WIDE_LOOKS;
   const looked = painted || version === CHUNK_VERSION_BEFORE_PAINTS;
   const layouted = looked || version === CHUNK_VERSION_BEFORE_LOOKS;
@@ -962,6 +1008,14 @@ export function decodeChunk(buffer: ArrayBuffer): Chunk {
 
       length = paintsEnd(length, header.getUint32(length, true));
     }
+
+    if (sized) {
+      if (buffer.byteLength < length + 4) {
+        throw new RangeError(`A chunk of ${String(count)} bricks lacks its sizes.`);
+      }
+
+      length = paintsEnd(length, header.getUint32(length, true));
+    }
   }
 
   if (buffer.byteLength !== length) {
@@ -1044,6 +1098,11 @@ export function chunkBricks(chunk: Chunk): Bricks {
     const i = at(chunk.paints.index, n);
     bricks.fill[i] = at(chunk.paints.pair, n * 2);
     bricks.color[i] = at(chunk.paints.pair, n * 2 + 1);
+  }
+
+  for (let n = 0; n < chunk.sizes.index.length; n++) {
+    bricks.borderWidth[at(chunk.sizes.index, n)] = at(chunk.sizes.pair, n * 2);
+    bricks.textPx[at(chunk.sizes.index, n)] = at(chunk.sizes.pair, n * 2 + 1);
   }
 
   chunkTexts(chunk).forEach((text, i) => {
@@ -1281,6 +1340,7 @@ function columns(
     layouts: layoutColumns(buffer, version, orderAt, count, groupLength),
     looks: lookColumns(buffer, version, orderAt, count, groupLength),
     paints: paintColumns(buffer, version, orderAt, count, groupLength),
+    sizes: sizeColumns(buffer, version, orderAt, count, groupLength),
   };
 }
 
@@ -1354,7 +1414,7 @@ function lookColumns(
   return {
     index: new Uint32Array(buffer, looksAt + 4, looks),
     look:
-      version === CHUNK_VERSION
+      version >= CHUNK_VERSION_BEFORE_SIZES
         ? new Uint32Array(buffer, looksAt + 4 + looks * 4, looks)
         : Uint32Array.from(new Uint16Array(buffer, looksAt + 4 + looks * 4, looks)),
   };
@@ -1387,6 +1447,29 @@ function paintColumns(
   return {
     index: new Uint32Array(buffer, paintsAt + 4, paints),
     pair: new Uint8Array(buffer, paintsAt + 4 + paints * 4, paints * 2),
+  };
+}
+
+// The free sizes of a chunk of version 20, views on its buffer; none before
+function sizeColumns(
+  buffer: ArrayBuffer,
+  version: number,
+  orderAt: number,
+  count: number,
+  groupLength: number,
+): ChunkPaints {
+  if (version < CHUNK_VERSION) {
+    return { index: new Uint32Array(0), pair: new Uint8Array(0) };
+  }
+
+  const paints = paintColumns(buffer, version, orderAt, count, groupLength);
+  const paintsAt = paints.index.byteOffset - 4;
+  const sizesAt = paintsEnd(paintsAt, paints.index.length);
+  const sizes = new DataView(buffer).getUint32(sizesAt, true);
+
+  return {
+    index: new Uint32Array(buffer, sizesAt + 4, sizes),
+    pair: new Uint8Array(buffer, sizesAt + 4 + sizes * 4, sizes * 2),
   };
 }
 

@@ -8,7 +8,7 @@ import { Buffer } from 'node:buffer';
 import { writeFileSync } from 'node:fs';
 import { URL } from 'node:url';
 import { encodeArrows } from '../dist/board.arrow.js';
-import { allocateBricks } from '../dist/board.brick.js';
+import { allocateBricks, borderOfWidth, textOfSize } from '../dist/board.brick.js';
 import { parseChanges } from '../dist/board.change.js';
 import { encodeChunk } from '../dist/board.chunk.js';
 import { foldText } from '../dist/board.fold.js';
@@ -167,6 +167,17 @@ function chunkCase(
     // Its look, drawn from its place rather than the generator, so the other cases keep theirs
     row.look = !looks || i % 2 === 1 ? 0 : lookOf(row.shape, i);
 
+    // A border of its own width on a brick in four of those that have one (docs/specs/free-values.md),
+    // in the case of looks alone so the other cases keep their rows
+    if (looks && row.border !== 0 && i % 4 === 1) {
+      Object.assign(row, borderOfWidth(1 + ((i * 7) % 24)));
+    }
+
+    // A text of its own size on a brick in three, likewise (docs/specs/free-values.md)
+    if (looks && i % 3 === 2) {
+      Object.assign(row, textOfSize(8 + ((i * 13) % 121)));
+    }
+
     // The rich flag, written only in the case of rich texts so the other cases keep their rows
     if (rich) {
       row.rich = row.shape <= 5 && i % 2 === 0 ? 1 : 0;
@@ -198,6 +209,8 @@ function chunkCase(
       'insideScale',
       'layout',
       'look',
+      'borderWidth',
+      'textPx',
     ]) {
       bricks[key][i] = row[key];
     }
@@ -617,6 +630,19 @@ const bodies = [
   update({ look: 4 << 2 }),
   update({ look: -1 }),
   update({ look: 1.5 }),
+  // Free border widths (docs/specs/free-values.md): half units up to 24, a stroke still has none
+  update({ borderWidth: 4 }),
+  update({ borderWidth: 3 }),
+  update({ border: 2, borderWidth: 0 }),
+  update({ borderWidth: 25 }),
+  update({ borderWidth: 1.5 }),
+  update({ textPx: 20 }),
+  update({ textPx: 24 }),
+  update({ textSize: 3, textPx: 0 }),
+  update({ textSize: 2 }),
+  update({ textPx: 7 }),
+  update({ textPx: 129 }),
+  { changes: [{ op: 'create', ref: 'a', brick: { ...stroke, borderWidth: 4 } }] },
   // Rich texts (docs/specs/rich-text.md): any brick with a text may be rich, a stroke may not;
   // the flag is a boolean
   {

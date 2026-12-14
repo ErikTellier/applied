@@ -13,7 +13,7 @@
 // instanced meshes (the guides, the frames, the rest over them), written again only when the
 // selection, the bricks or the view changed; the size label a Text in Inter.
 import { Container, Text } from 'pixi.js';
-import { BORDER_WIDTHS, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME } from '@applied/contracts/brick';
+import { borderHalves, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME } from '@applied/contracts/brick';
 import {
   LAYOUT_COLUMN,
   LAYOUT_GAPS,
@@ -273,7 +273,10 @@ export class SelectionOverlay {
 
     if (edited) {
       const rect = screenRect(edited);
-      const width = Math.max(FRAME_LINE_PX, (BORDER_WIDTHS[edited.border] ?? 0) * view.scale);
+      const width = Math.max(
+        FRAME_LINE_PX,
+        (borderHalves(edited.border, edited.borderWidth) / 2) * view.scale,
+      );
       shapes.rounded(
         exactBox(rect, ratio),
         brickRadius(rect, view.scale, edited.shape) * ratio,

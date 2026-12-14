@@ -132,9 +132,142 @@ pub const BORDER_WIDTHS: [f64; 3] = [0.0, 1.5, 3.0];
 /// The thick border's value.
 pub const BORDER_THICK: u8 = 2;
 
+/// The widest border, in half units (docs/specs/free-values.md): 12 units.
+pub const MAX_BORDER_HALVES: u8 = 24;
+
+/// The presets' widths in half units (none, thin, thick), as BORDER_WIDTHS holds them in units.
+pub const BORDER_HALVES: [u8; 3] = [0, 3, 6];
+
+/// border_of_width
+///
+/// Args:    halves: a border's width in half units, held to MAX_BORDER_HALVES
+/// Returns: the brick's border and border width for it: a preset's width as that preset and a
+///          border width of 0, as a brick made before holds it; any other as the preset it is
+///          nearest (so the border shows, and a reader of the presets alone draws one near it) and
+///          its width (docs/specs/free-values.md)
+pub fn border_of_width(halves: u8) -> (u8, u8) {
+    let halves = halves.min(MAX_BORDER_HALVES);
+
+    match BORDER_HALVES.iter().position(|&preset| preset == halves) {
+        Some(preset) => (preset as u8, 0),
+        None => (if halves < 5 { 1 } else { BORDER_THICK }, halves),
+    }
+}
+
+/// border_halves
+///
+/// Args:    border: a brick's border, a preset; border_width: its own width in half units, 0 for
+///          the preset's
+/// Returns: the border's width in half units
+pub fn border_halves(border: u8, border_width: u8) -> u8 {
+    if border_width != 0 {
+        border_width
+    } else {
+        BORDER_HALVES.get(usize::from(border)).copied().unwrap_or(0)
+    }
+}
+
+/// is_border_width
+///
+/// Args:    border: a brick's border; border_width: its own width in half units
+/// Returns: whether the pair is one border_of_width gives: no width of its own, or one within
+///          MAX_BORDER_HALVES that is no preset's, on a brick with a border
+pub fn is_border_width(border: u8, border_width: u8) -> bool {
+    border_width == 0
+        || (border_width <= MAX_BORDER_HALVES
+            && border != 0
+            && !BORDER_HALVES.contains(&border_width))
+}
+
 /// The text sizes, by value (S, M, L, XL, H3, H2, H1, Display), in board units
 /// (docs/specs/free-text.md).
 pub const TEXT_SIZES: [f64; 8] = [12.0, 14.0, 18.0, 24.0, 32.0, 48.0, 64.0, 96.0];
+
+/// The smallest text size of its own, in board units (docs/specs/free-values.md).
+pub const MIN_TEXT_PX: u8 = 8;
+
+/// The largest text size of its own, in board units (docs/specs/free-values.md).
+pub const MAX_TEXT_PX: u8 = 128;
+
+/// text_size_code
+///
+/// Args:    text_size: a brick's text size, an index in TEXT_SIZES; text_px: its own size in
+///          board units, 0 for its preset's
+/// Returns: its size code: an index in TEXT_SIZES (0 to 7), or its own size (8 to 128). The two
+///          ranges never meet, so a function that took an index takes the code
+///          (docs/specs/free-values.md)
+pub fn text_size_code(text_size: u8, text_px: u8) -> u8 {
+    if text_px != 0 { text_px } else { text_size }
+}
+
+/// text_units
+///
+/// Args:    code: a text's size code (text_size_code)
+/// Returns: its font size, in board units: its preset's (the largest past them), or its own
+pub fn text_units(code: u8) -> f64 {
+    if usize::from(code) >= TEXT_SIZES.len() {
+        f64::from(code)
+    } else {
+        TEXT_SIZES[usize::from(code)]
+    }
+}
+
+/// text_band
+///
+/// Args:    code: a text's size code (text_size_code)
+/// Returns: the preset it is drawn with on the screen, an index in TEXT_SIZES: its own, or for a
+///          size of its own the largest preset at or below it (S below S)
+pub fn text_band(code: u8) -> u8 {
+    if usize::from(code) < TEXT_SIZES.len() {
+        return code;
+    }
+
+    TEXT_SIZES
+        .iter()
+        .rposition(|&size| size <= f64::from(code))
+        .unwrap_or(0) as u8
+}
+
+/// text_size_up
+///
+/// Args:    code: a text's size code (text_size_code)
+/// Returns: the code a size up, for a rich text's title line (docs/specs/rich-text.md): the next
+///          preset, or the first preset above a size of its own; the largest stays the largest
+pub fn text_size_up(code: u8) -> u8 {
+    if usize::from(code) < TEXT_SIZES.len() {
+        return (code + 1).min(TEXT_SIZES.len() as u8 - 1);
+    }
+
+    TEXT_SIZES
+        .iter()
+        .find(|&&size| size > f64::from(code))
+        .map_or(code, |&size| size as u8)
+}
+
+/// text_of_size
+///
+/// Args:    px: a text size in board units, held to MIN_TEXT_PX to MAX_TEXT_PX
+/// Returns: the pair a brick stores, (text_size, text_px): a preset's size as that preset,
+///          another as its own with the preset of its band (docs/specs/free-values.md)
+pub fn text_of_size(px: u8) -> (u8, u8) {
+    let held = px.clamp(MIN_TEXT_PX, MAX_TEXT_PX);
+
+    match TEXT_SIZES.iter().position(|&size| size == f64::from(held)) {
+        Some(preset) => (preset as u8, 0),
+        None => (text_band(held), held),
+    }
+}
+
+/// is_text_px
+///
+/// Args:    text_px: a brick's own text size
+/// Returns: whether it may be stored: 0, or a size from MIN_TEXT_PX to MAX_TEXT_PX that is no
+///          preset's
+pub fn is_text_px(text_px: u8) -> bool {
+    text_px == 0
+        || ((MIN_TEXT_PX..=MAX_TEXT_PX).contains(&text_px)
+            && !TEXT_SIZES.contains(&f64::from(text_px)))
+}
 
 /// The largest size of an arrow's label: XL, as its two bits hold (docs/specs/free-text.md).
 pub const MAX_LABEL_TEXT_SIZE: u8 = 3;
@@ -435,7 +568,11 @@ pub struct Bricks {
     pub fill: Vec<u8>,
     pub color: Vec<u8>,
     pub border: Vec<u8>,
+    /// The border's own width in half units (docs/specs/free-values.md), 0 for its preset's.
+    pub border_width: Vec<u8>,
     pub dashed: Vec<u8>,
+    /// The text's own size in board units (docs/specs/free-values.md), 0 for its preset's.
+    pub text_px: Vec<u8>,
     pub text_size: Vec<u8>,
     pub align: Vec<u8>,
     pub shape: Vec<u8>,
@@ -467,6 +604,18 @@ pub struct Bricks {
 }
 
 impl Bricks {
+    /// text_code
+    ///
+    /// Args:    i: a brick
+    /// Returns: its text's size code (text_size_code): its preset's index, or its own size; a
+    ///          brick read without its own sizes has its preset's
+    pub fn text_code(&self, i: usize) -> u8 {
+        text_size_code(
+            self.text_size.get(i).copied().unwrap_or(0),
+            self.text_px.get(i).copied().unwrap_or(0),
+        )
+    }
+
     /// with_capacity
     ///
     /// Args:    count: the bricks to come
@@ -480,6 +629,8 @@ impl Bricks {
             fill: Vec::with_capacity(count),
             color: Vec::with_capacity(count),
             border: Vec::with_capacity(count),
+            border_width: Vec::with_capacity(count),
+            text_px: Vec::with_capacity(count),
             dashed: Vec::with_capacity(count),
             text_size: Vec::with_capacity(count),
             align: Vec::with_capacity(count),
@@ -527,6 +678,8 @@ impl Bricks {
         self.fill.push(brick.fill);
         self.color.push(brick.color);
         self.border.push(brick.border);
+        self.border_width.push(brick.border_width);
+        self.text_px.push(brick.text_px);
         self.dashed.push(brick.dashed);
         self.text_size.push(brick.text_size);
         self.align.push(brick.align);
@@ -565,6 +718,8 @@ impl Bricks {
             picked.fill.push(self.fill[i]);
             picked.color.push(self.color[i]);
             picked.border.push(self.border[i]);
+            picked.border_width.push(self.border_width[i]);
+            picked.text_px.push(self.text_px[i]);
             picked.dashed.push(self.dashed[i]);
             picked.text_size.push(self.text_size[i]);
             picked.align.push(self.align[i]);
@@ -614,6 +769,8 @@ impl Bricks {
             picked.fill.push(self.fill[i]);
             picked.color.push(self.color[i]);
             picked.border.push(self.border[i]);
+            picked.border_width.push(self.border_width[i]);
+            picked.text_px.push(self.text_px[i]);
             picked.dashed.push(self.dashed[i]);
             picked.text_size.push(self.text_size[i]);
             picked.align.push(self.align[i]);
@@ -651,6 +808,9 @@ pub struct Brick {
     pub fill: u8,
     pub color: u8,
     pub border: u8,
+    pub border_width: u8,
+    /// The text's own size in board units (docs/specs/free-values.md), 0 for its preset's.
+    pub text_px: u8,
     pub dashed: u8,
     pub text_size: u8,
     pub align: u8,
@@ -681,6 +841,8 @@ impl Default for Brick {
             fill: 0,
             color: 0,
             border: 0,
+            border_width: 0,
+            text_px: 0,
             dashed: 0,
             text_size: 0,
             align: 0,

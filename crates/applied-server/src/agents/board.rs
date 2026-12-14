@@ -14,9 +14,9 @@ use applied_contracts::arrow::{
 };
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, BRICK_COLORS, BRICK_FILLS, MAX_BRICK_SIDE, MAX_TEXT_LENGTH,
-    MIN_BRICK_SIDE, Paints, SHAPE_CARD, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON,
-    SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, hex_of,
-    parse_hex,
+    MAX_TEXT_PX, MIN_BRICK_SIDE, MIN_TEXT_PX, Paints, SHAPE_CARD, SHAPE_DIAMOND, SHAPE_ELLIPSE,
+    SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT,
+    hex_of, parse_hex, text_of_size, text_size_code, text_units,
 };
 use applied_contracts::change::{BrickFields, MAX_BATCH, parse_changes};
 use applied_contracts::chunk::cell_of;
@@ -411,17 +411,13 @@ fn named(name: &str, names: &[&str], what: &str) -> Result<u8, ToolError> {
 /// text_size_of
 ///
 /// Args:    size: a font size in board units
-/// Returns: the index in TEXT_SIZES of the nearest size
-pub fn text_size_of(size: f64) -> u8 {
-    let mut best = 0;
-
-    for (index, candidate) in TEXT_SIZES.iter().enumerate() {
-        if (candidate - size).abs() < (TEXT_SIZES[best] - size).abs() {
-            best = index;
-        }
-    }
-
-    best as u8
+/// Returns: the pair a brick stores, (text_size, text_px): the size rounded and held to 8 to 128,
+///          a preset's as that preset, another as its own (docs/specs/free-values.md)
+pub fn text_size_of(size: f64) -> (u8, u8) {
+    let held = size
+        .round()
+        .clamp(f64::from(MIN_TEXT_PX), f64::from(MAX_TEXT_PX));
+    text_of_size(held as u8)
 }
 
 /// shape_named
@@ -587,7 +583,8 @@ fn layout_view(layout: u32) -> Value {
 ///          than a short label), then as tall as its lines at that width, on 8 units
 /// Purpose: a box an agent adds fits its text, as one a person types in grows to it
 pub fn fit_box(text: &str, text_size: u8, shape: u8, look: u32, least: (f64, f64)) -> (f64, f64) {
-    let font = TEXT_SIZES[usize::from(text_size).min(TEXT_SIZES.len() - 1)];
+    // A size code: a preset's index or a size of its own (docs/specs/free-values.md)
+    let font = text_units(text_size);
     let line_height = font * LINE_HEIGHT_RATIO;
 
     if shape == SHAPE_TEXT {
@@ -781,7 +778,7 @@ pub fn brick_view(
     if !matches!(kind, "stroke" | "image" | "icon") {
         value.insert(
             "textSize".into(),
-            number(TEXT_SIZES[usize::from(brick.text_size).min(TEXT_SIZES.len() - 1)]),
+            number(text_units(text_size_code(brick.text_size, brick.text_px))),
         );
     }
 
@@ -1355,10 +1352,10 @@ pub fn new_brick(
     let frame = shape == SHAPE_FRAME;
     let note = shape == SHAPE_NOTE;
     let free = shape == SHAPE_TEXT;
-    let text_size = match number_arg(args, "textSize")? {
+    let (text_size, text_px) = match number_arg(args, "textSize")? {
         Some(size) => text_size_of(size),
-        None if note => NOTE_TEXT_SIZE,
-        None => BOX_TEXT_SIZE,
+        None if note => (NOTE_TEXT_SIZE, 0),
+        None => (BOX_TEXT_SIZE, 0),
     };
     let fill = match text_arg(args, "fill")? {
         Some(name) if !free => fill_named(connection, &name)?,
@@ -1389,7 +1386,13 @@ pub fn new_brick(
     let fitted = if frame || note {
         least
     } else {
-        fit_box(&text, text_size, shape, look, least)
+        fit_box(
+            &text,
+            text_size_code(text_size, text_px),
+            shape,
+            look,
+            least,
+        )
     };
     let side = |value: Option<f64>, fitted: f64| -> f64 {
         value.unwrap_or(fitted).clamp(
@@ -1426,6 +1429,8 @@ pub fn new_brick(
             } else {
                 BORDER_THIN
             },
+            border_width: 0,
+            text_px,
             dashed: flag_arg(args, "dashed")?.unwrap_or(false),
             text: if frame { text.replace('\n', " ") } else { text },
             text_size,
@@ -1495,8 +1500,9 @@ fn brick_update(
     let height = number_arg(args, "height")?;
     let text_size = number_arg(args, "textSize")?.map(text_size_of);
 
-    if let Some(size) = text_size {
+    if let Some((size, px)) = text_size {
         fields.insert("textSize".into(), json!(size));
+        fields.insert("textPx".into(), json!(px));
     }
 
     let mut shape = brick.shape;
@@ -1524,7 +1530,10 @@ fn brick_update(
     if grows {
         let (fit_width, fit_height) = fit_box(
             text.as_deref().unwrap_or(&brick.text),
-            text_size.unwrap_or(brick.text_size),
+            text_size.map_or(
+                text_size_code(brick.text_size, brick.text_px),
+                |(size, px)| text_size_code(size, px),
+            ),
             shape,
             look,
             (brick.width, brick.height),
@@ -2145,6 +2154,8 @@ impl DefaultBrick for Option<BrickFields> {
             fill: 0,
             color: 0,
             border: 0,
+            border_width: 0,
+            text_px: 0,
             dashed: false,
             text: String::new(),
             text_size: 0,
@@ -2254,6 +2265,8 @@ pub fn place_page_card(connection: &Connection, args: &Value) -> ToolResult {
         fill,
         color: FRAME_COLOR,
         border: BORDER_NONE,
+        border_width: 0,
+        text_px: 0,
         dashed: false,
         text: shown.title.clone(),
         text_size: BOX_TEXT_SIZE,

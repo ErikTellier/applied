@@ -248,7 +248,7 @@ fn bricks_in_chunk(
 ) -> Result<(Vec<u64>, Bricks), DbError> {
     let mut statement = connection.prepare_cached(
         "SELECT id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image,
-         (SELECT average FROM image WHERE image.hash = brick.image), inside, inside_scale, layout, look, rich FROM brick
+         (SELECT average FROM image WHERE image.hash = brick.image), inside, inside_scale, layout, look, rich, border_width, text_px FROM brick
          WHERE cell_y BETWEEN ?2 AND ?2 + ?3 - 1 AND cell_x BETWEEN ?1 AND ?1 + ?3 - 1 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![cx * CHUNK_CELLS, cy * CHUNK_CELLS, CHUNK_CELLS])?;
@@ -293,6 +293,10 @@ fn bricks_in_chunk(
         bricks.look.push(row.get(24)?);
         // Whether its text is rich (docs/specs/rich-text.md)
         bricks.rich.push(row.get(25)?);
+        // Its border's own width (docs/specs/free-values.md)
+        bricks.border_width.push(row.get(26)?);
+        // Its text's own size (docs/specs/free-values.md)
+        bricks.text_px.push(row.get(27)?);
     }
 
     Ok((ids, bricks))
@@ -563,4 +567,6 @@ fn push_shape(
     // A rich free text's lines and a rich frame's title, painted as their bars
     // (docs/specs/rich-text.md)
     bricks.rich.push(rich);
+    bricks.border_width.push(0);
+    bricks.text_px.push(0);
 }

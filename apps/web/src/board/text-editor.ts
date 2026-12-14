@@ -13,7 +13,7 @@
 // lines the caret covers, and Enter continues a list; a style applied or a marker typed makes the
 // brick rich.
 import { isRichMarker } from '@applied/contracts/rich-text';
-import { SHAPE_CARD, SHAPE_FRAME } from '@applied/contracts/brick';
+import { SHAPE_CARD, SHAPE_FRAME, textSizeCode } from '@applied/contracts/brick';
 import { isArrowKey, type ArrowStore } from './arrows.js';
 import { boardToScreen, type View, type Viewport } from './camera.js';
 import { TILE_GAP, TILE_LINE, TILE_NAME_SIZE, TILE_PAD, tileLayout } from './card-tile.js';
@@ -137,7 +137,7 @@ export class TextEditor {
       return;
     }
 
-    const fontSize = textSizeOf(fields.textSize) * view.scale;
+    const fontSize = textSizeOf(textSizeCode(fields.textSize, fields.textPx)) * view.scale;
     const lineHeight = fontSize * LINE_HEIGHT_RATIO;
 
     if (fields.shape === SHAPE_CARD) {
@@ -408,13 +408,18 @@ export class TextEditor {
   // The field on a frame's title: its line above the frame, as wide as the frame, left-aligned
   private placeTitle(
     field: HTMLTextAreaElement,
-    fields: { x: number; y: number; width: number; textSize: number },
+    fields: { x: number; y: number; width: number; textSize: number; textPx?: number },
     view: View,
     viewport: Viewport,
     fontSize: number,
     lineHeight: number,
   ): void {
-    const title = titleBox(fields.x, fields.y, fields.width, fields.textSize);
+    const title = titleBox(
+      fields.x,
+      fields.y,
+      fields.width,
+      textSizeCode(fields.textSize, fields.textPx),
+    );
     const corner = boardToScreen(view, viewport, title);
     const width = title.width * view.scale;
     const state = [corner.x, corner.y, width, fontSize, 'title', field.value].join(' ');

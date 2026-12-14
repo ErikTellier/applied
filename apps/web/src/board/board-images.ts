@@ -7,6 +7,7 @@
 // are drawn in their average colour, all in one instanced draw. Positions are from the live
 // layer's origin, a chunk's corner near the view's centre, so they stay small and precise; a
 // buffer is sent to the GPU only when what it holds changed.
+import { borderHalves } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import {
   Buffer,
@@ -21,7 +22,7 @@ import {
   Texture,
 } from 'pixi.js';
 import { depthRank, DEPTH_GLSL } from './depth.js';
-import { ANGLE_FLOAT, COLOR_OFFSET, INSTANCE_BYTES, STYLE_OFFSET } from './gpu-layout.js';
+import { angleAt, borderHalvesAt, COLOR_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
 import { ImageCache, imageUrl, levelFor, type Loaded } from './image-cache.js';
 import { isImage, type BakedChunk, type LiveLayer } from './live-layer.js';
 import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
@@ -86,7 +87,8 @@ void main() {
   vScale = scale;
   vAverage = aAverage.rgb;
   int border = int(aStyle.r * 255.0 + 0.5);
-  vBorder = border == 2 ? 3.0 : (border == 1 ? 1.5 : 0.0);
+  // The border's width, in half units (docs/specs/free-values.md)
+  vBorder = float(border) * 0.5;
   vInk = paintAt(COLOR_ROW, int(aStyle.g * 255.0 + 0.5)).rgb;
 }
 `;
@@ -135,6 +137,7 @@ interface ImageItem {
   height: number;
   angle: number;
   rank: number;
+  /** Its border's width, in half units (docs/specs/free-values.md). */
   border: number;
   color: number;
   hash: string;
@@ -199,7 +202,10 @@ export class BoardImages {
   private centreX = 0;
   private centreY = 0;
   // A chunk's instances as floats and bytes, made once a chunk
-  private readonly views = new WeakMap<ArrayBuffer, { floats: Float32Array; bytes: Uint8Array }>();
+  private readonly views = new WeakMap<
+    ArrayBuffer,
+    { floats: Float32Array; bytes: Uint8Array; shorts: Uint16Array }
+  >();
 
   constructor(
     requestFrame: () => void,
@@ -272,7 +278,7 @@ export class BoardImages {
       item.height = fields.height;
       item.angle = fields.angle;
       item.rank = depthRank(fields.order, false);
-      item.border = fields.border;
+      item.border = borderHalves(fields.border, fields.borderWidth);
       item.color = fields.color;
       item.hash = fields.image;
       item.average = this.averages.get(fields.image) ?? 0xdde1e6;
@@ -324,11 +330,15 @@ export class BoardImages {
     let views = this.views.get(chunk.instances);
 
     if (!views) {
-      views = { floats: new Float32Array(chunk.instances), bytes: new Uint8Array(chunk.instances) };
+      views = {
+        floats: new Float32Array(chunk.instances),
+        bytes: new Uint8Array(chunk.instances),
+        shorts: new Uint16Array(chunk.instances),
+      };
       this.views.set(chunk.instances, views);
     }
 
-    const { floats, bytes } = views;
+    const { floats, bytes, shorts } = views;
     const chunkX = chunk.cx * CHUNK_SIZE - origin.x;
     const chunkY = chunk.cy * CHUNK_SIZE - origin.y;
     const item = this.item;
@@ -346,9 +356,10 @@ export class BoardImages {
       item.y = chunkY + (floats[at + 1] ?? 0);
       item.width = width;
       item.height = floats[at + 3] ?? 0;
-      item.angle = floats[at + ANGLE_FLOAT] ?? 0;
+      item.angle = angleAt(shorts, at / (INSTANCE_BYTES / 4));
       item.rank = depthRank(chunk.order[i] ?? 0, false);
-      item.border = (bytes[at * 4 + STYLE_OFFSET] ?? 0) & 3;
+      // Its border's width in half units (docs/specs/free-values.md)
+      item.border = borderHalvesAt(bytes, i);
       item.color = bytes[at * 4 + COLOR_OFFSET] ?? 0;
       item.hash = images.hashes[picture] ?? '';
       item.average = images.averages[picture] ?? 0;

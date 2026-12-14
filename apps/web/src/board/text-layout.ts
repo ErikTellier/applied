@@ -33,7 +33,10 @@ import {
   SHAPE_FRAME,
   SHAPE_NOTE,
   SHAPE_TEXT,
+  MAX_TEXT_PX,
   TEXT_SIZES,
+  textSizeUp,
+  textUnits,
 } from '@applied/contracts/brick';
 import { FACE_BOLD, faceOf } from './text-faces.js';
 
@@ -148,7 +151,7 @@ export function rowStart(row: TextRow, centreX: number, layout: TextLayout): num
  * its gap, a unit over (docs/specs/frames.md).
  */
 export const TITLE_REACH =
-  Math.ceil(Math.max(...TEXT_SIZES) * LINE_HEIGHT_RATIO + FRAME_TITLE_GAP) + 1;
+  Math.ceil(Math.max(...TEXT_SIZES, MAX_TEXT_PX) * LINE_HEIGHT_RATIO + FRAME_TITLE_GAP) + 1;
 
 /** A frame's title is drawn at least this high on the screen, in CSS pixels (docs/specs/text-sharpness.md). */
 export const TITLE_MIN_PX = 11;
@@ -234,11 +237,12 @@ export function textBoxScale(shape: number): number {
 /**
  * textSizeOf
  *
- * Args:    textSize: an index in TEXT_SIZES
+ * Args:    textSize: a size code (textSizeCode): an index in TEXT_SIZES, or a size of its own
+ *          (docs/specs/free-values.md); every textSize below is such a code
  * Returns: the font size, in board units
  */
 export function textSizeOf(textSize: number): number {
-  return TEXT_SIZES[textSize] ?? TEXT_SIZES[1];
+  return textUnits(textSize);
 }
 
 /**
@@ -281,7 +285,7 @@ export function layoutText(
   const lineHeight = fontSize * LINE_HEIGHT_RATIO;
 
   if (shape === SHAPE_FRAME) {
-    return layoutTitle(text, fontSize, width, height, measure, rich);
+    return layoutTitle(text, textSize, width, height, measure, rich);
   }
 
   const box = textBoxScale(shape);
@@ -315,22 +319,20 @@ export function layoutText(
 // line for a title of spaces alone
 function layoutTitle(
   text: string,
-  fontSize: number,
+  textSize: number,
   width: number,
   height: number,
   measure: Measure,
   rich: boolean,
 ): TextLayout {
+  const fontSize = textSizeOf(textSize);
   const lineHeight = fontSize * LINE_HEIGHT_RATIO;
   // A rich title is its first line's text, in its face (docs/specs/rich-text.md): one line
   const [first] = rich ? parseLines(text) : [];
   const face = first ? lineFace(first) : 0;
   const faced = (part: string): number => measure(part, face);
   // A title's line one size up, as in a box; a divider draws nothing
-  const size =
-    first?.kind === LINE_TITLE
-      ? textSizeOf(Math.min(TEXT_SIZES.indexOf(fontSize as never) + 1, TEXT_SIZES.length - 1))
-      : fontSize;
+  const size = first?.kind === LINE_TITLE ? textSizeOf(textSizeUp(textSize)) : fontSize;
   const line = (first ? first.text : text.split(LINE_BREAK).join(' ')).trim();
   const room = width / size;
   const lines = line === '' ? [] : [faced(line) <= room ? line : fit(line, room, faced, ELLIPSIS)];
@@ -631,7 +633,7 @@ export function layoutRows(
     }
 
     const title = line.kind === LINE_TITLE;
-    const fontSize = title ? textSizeOf(Math.min(textSize + 1, TEXT_SIZES.length - 1)) : baseSize;
+    const fontSize = title ? textSizeOf(textSizeUp(textSize)) : baseSize;
     const height = fontSize * LINE_HEIGHT_RATIO;
     const face = lineFace(line);
     const faced = (part: string): number => measure(part, face);

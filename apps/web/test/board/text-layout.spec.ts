@@ -91,8 +91,9 @@ describe('layoutText', () => {
     expect([0, 1, 2, 3].map((size) => layoutText('a', size, 400, 400, measure).fontSize)).toEqual([
       12, 14, 18, 24,
     ]);
-    // An unknown size is drawn at M
-    expect(layoutText('a', 9, 400, 400, measure).fontSize).toBe(14);
+    // A code past the presets is a size of its own, in units (docs/specs/free-values.md)
+    expect(layoutText('a', 9, 400, 400, measure).fontSize).toBe(9);
+    expect(layoutText('a', 20, 400, 400, measure).fontSize).toBe(20);
   });
 });
 

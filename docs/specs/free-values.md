@@ -1,8 +1,8 @@
 # Free values: any colour, free sizes and shape settings
 
 - **Status:** Approved (2026-12-14). Steps 1 and 2 of 3 built: any colour for a brick and an
-  arrow, from the page and the agents. Step 3 under way: free corners, slant, points and opacity
-  built; next the border's width, then the text's size.
+  arrow, from the page and the agents. Step 3 built: free corners, slant, points, opacity, border
+  width and text size.
 - **Depends on:**
   - the brick and its colours (`docs/specs/brick.md`, `docs/specs/diamond-and-colours.md`, done):
     a fill out of 8 and a colour out of 8, as indexes;
@@ -227,3 +227,58 @@ rgba INTEGER NOT NULL UNIQUE)`, its rows sent with the board's description (`col
 - **Agents:** a shape is named by what its values draw (`rounded` from a radius of 16).
 - **Not changed:** the Lines row of the panel still overflows its width at the panel's narrowest;
   the inspector per element (step 4 of the plan) takes it.
+
+### Step 3, second piece: free border width (2026-12-14)
+
+- **The width, in half units:** a border takes any width from 0 to 12 units by half units
+  (`borderWidth`, 0 to 24 half units, `MAX_BORDER_HALVES`). The presets stay: None, Thin
+  (1.5 units) and Thick (3 units) are `border` 0, 1 and 2 with `borderWidth` 0. A width of its own
+  is stored with the preset nearest in `border` (Thin under 2.5 units, Thick from it), so what
+  reads only `border` still draws a border close to it. `borderOfWidth` / `border_of_width`
+  give the pair from a width, `borderHalves` / `border_halves` the width from the pair.
+- **Changes:** `borderWidth` is a new field, optional on create. A width other than 0 sets both
+  fields; a `border` sent alone sets `borderWidth` back to 0, so a preset always means its own
+  width. The page and the server apply the same rule.
+- **The store:** the `brick` and `brick_change` tables have a `border_width` column (migration
+  `20270112000000_free_border_width.sql`, CHECK 0 to 24).
+- **The chunk, version 20:** after the paints, a sizes column laid out like them: the bricks
+  with a width of their own, two bytes each (the width in half units, then the text's own size,
+  below). Version 19 is still read.
+- **The GPU:** an instance keeps 28 bytes. Its angle is now a uint16 of 65 536 a turn, as the
+  chunk already held it (no precision lost), which frees two bytes: the border's width in half
+  units, always written (its preset's or its own), and the text's own size (the next piece). The
+  shaders of bricks and pictures read the width from it; the frame layouts and the selection's
+  outline use it too, on the page and on the server.
+- **The inspector:** Border keeps None, Thin and Thick, then a slider and a field in units, by
+  half units. The history undoes a width as any other field (and now the look and the rich flag,
+  which it left out).
+- **Agents:** they still set the presets only.
+
+### Step 3, third piece: free text size (2026-12-14)
+
+- **The size, in units:** a text takes any whole size from 8 to 128 units (`textPx`, 0 for its
+  preset's), as the spec planned. The presets stay: S to XL and H3 to Display are `textSize` 0 to
+  7 with `textPx` 0. A size of its own is stored with the preset of its band in `textSize`: the
+  largest preset at or below it, S below S (20 is stored with L, 18). A preset's size is stored as
+  that preset; a `textSize` sent alone sets `textPx` back to 0. The page and the server apply the
+  same rule (`textOfSize` / `text_of_size`, `isTextPx` / `is_text_px`).
+- **A size code:** the functions that took a size's index (the layout of texts, titles, the hit
+  test, the server's lettering, thumbnails and raster) now take a code: 0 to 7 is a preset's
+  index, 8 to 128 a size of its own in units. The two ranges never meet, so their signatures did
+  not change; `textSizeCode` / `text_size_code` makes it from the pair, `textUnits` /
+  `text_units` gives its size. A rich text's title line is a size up: the next preset, or the
+  first preset above a size of its own (`textSizeUp`).
+- **The store and the chunk:** a `text_px` column on `brick` and `brick_change` (migration
+  `20270113000000_free_text_size.sql`, CHECK 0 or 8 to 128). The chunk stays version 20: the
+  sizes column's second byte, kept until now, holds it, and a brick with only a size of its own
+  is listed there too.
+- **The GPU:** the instance's byte kept for it (offset 23) holds the size of its own. The texts
+  are still drawn in a layer a preset, shown once that preset is readable: a size of its own goes
+  in its band's layer, so a text from 8 to 11 units shows with S, a little before it is readable.
+  A frame's title packs its code and its frame's width as -(1 + code + 256 × width), exact in a
+  float32 since a frame is 2047 wide at most.
+- **The inspector:** the Text (or Title) row keeps S, M, L and XL, then a slider and a field in
+  units; the Headings row keeps its four presets. A size of its own presses no preset. A box not
+  sized by hand grows to its text when its size grows, as with a preset.
+- **Agents:** a `textSize` given in units is kept as given (8 to 128) instead of rounded to the
+  nearest preset; a brick's size is read back in units.

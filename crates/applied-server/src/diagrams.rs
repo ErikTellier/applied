@@ -597,6 +597,8 @@ impl Sheet {
         bricks.layout.push(0);
         bricks.look.push(look.settings);
         bricks.rich.push(u8::from(look.rich));
+        bricks.border_width.push(0);
+        bricks.text_px.push(0);
         self.containers.push(container);
 
         bricks.len() - 1

@@ -5,6 +5,9 @@
 // settings while the tool is on.
 import { HEAD_NONE, ROUTE_CURVED, ROUTE_ELBOW } from '@applied/contracts/arrow';
 import {
+  borderHalves,
+  textSizeCode,
+  textUnits,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_CARD,
@@ -67,8 +70,13 @@ export interface InspectorState {
   fill: Common<number>;
   color: Common<number>;
   border: Common<number>;
+  /** The borders' common width, in units (docs/specs/free-values.md). */
+  borderWidth: Common<number>;
   dashed: Common<boolean>;
+  /** The texts' common size code (textSizeCode): a preset's index, or a size of its own. */
   textSize: Common<number>;
+  /** The texts' common size, in units (docs/specs/free-values.md). */
+  textPx: Common<number>;
   align: Common<number>;
   shape: Common<number>;
   notes: boolean;
@@ -130,8 +138,13 @@ export function inspectorStateOf(
     fill: common(bricks.map((brick) => brick.fill)),
     color: common([...bricks.map((brick) => brick.color), ...arrows.map((arrow) => arrow.color)]),
     border: common(bricks.map((brick) => brick.border)),
+    // In units, a half unit apart (docs/specs/free-values.md)
+    borderWidth: common(bricks.map((brick) => borderHalves(brick.border, brick.borderWidth) / 2)),
     dashed: common(bricks.map((brick) => brick.dashed)),
-    textSize: common(bricks.map((brick) => brick.textSize)),
+    // The size code: a preset's index, or a size of its own, which presses no preset; and the
+    // size in units (docs/specs/free-values.md)
+    textSize: common(bricks.map((brick) => textSizeCode(brick.textSize, brick.textPx))),
+    textPx: common(bricks.map((brick) => textUnits(textSizeCode(brick.textSize, brick.textPx)))),
     align: common(bricks.map((brick) => brick.align)),
     shape: common(bricks.map((brick) => brick.shape)),
     notes: bricks.some((brick) => brick.shape === SHAPE_NOTE),

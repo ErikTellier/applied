@@ -17,7 +17,7 @@
 use applied_contracts::brick::{
     ALIGN_LEFT, ALIGN_RIGHT, BRICK_FILLS, Bricks, FRAME_TITLE_GAP, Paints, SHAPE_DIAMOND,
     SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT,
-    TEXT_SIZES, angle_of, turned_box,
+    angle_of, text_units, turned_box,
 };
 use applied_contracts::chunk::CELL_SIZE;
 use applied_contracts::look::{
@@ -196,7 +196,7 @@ pub(crate) fn title_bar(bricks: &Bricks, i: usize) -> Option<(f64, f64, f64, f64
         return None;
     }
 
-    let size = TEXT_SIZES[usize::from(bricks.text_size[i]).min(TEXT_SIZES.len() - 1)];
+    let size = text_units(bricks.text_code(i));
     let line = size * 20.0 / 14.0;
     let width = (characters as f64 * size * CHARACTER_WIDTH).min(f64::from(bricks.width[i]));
 
@@ -213,7 +213,7 @@ pub(crate) fn is_rich(bricks: &Bricks, i: usize) -> bool {
 fn rich_title_bar(bricks: &Bricks, i: usize) -> Option<(f64, f64, f64, f64)> {
     let lines = parse_lines(bricks.text.get(i).map_or("", String::as_str));
     let line = &lines[0];
-    let (size, line_height) = rich_line_size(line.kind, bricks.text_size[i]);
+    let (size, line_height) = rich_line_size(line.kind, bricks.text_code(i));
     let frame = f64::from(bricks.width[i]);
 
     if line.kind == LINE_DIVIDER {
@@ -254,7 +254,7 @@ pub(crate) fn rich_bars(bricks: &Bricks, i: usize) -> Vec<(f64, f64, f64, f64)> 
     let mut top = 0.0;
 
     for line in &lines {
-        let (size, line_height) = rich_line_size(line.kind, bricks.text_size[i]);
+        let (size, line_height) = rich_line_size(line.kind, bricks.text_code(i));
 
         if line.kind == LINE_DIVIDER {
             placed.push((

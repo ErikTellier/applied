@@ -193,7 +193,7 @@ pub const TOOLS: [Tool; 10] = [
                                 "shape": shape_schema(),
                                 "fill": fill_schema(),
                                 "color": color_schema(),
-                                "textSize": { "type": "number", "description": "In units: 12, 14 (default), 18, 24, 32, 48, 64 or 96." },
+                                "textSize": { "type": "number", "description": "In units, 8 to 128: 12, 14 (default), 18, 24, 32, 48, 64 or 96, or any size between." },
                                 "x": { "type": "number", "description": "Only with layout none: within the diagram." },
                                 "y": { "type": "number" },
                             },

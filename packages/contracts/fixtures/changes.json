@@ -603,7 +603,8 @@
         "fields": {
           "height": 16,
           "textSize": 7,
-          "align": 2
+          "align": 2,
+          "textPx": 0
         }
       },
       {
@@ -3312,6 +3313,250 @@
       ]
     },
     "error": "0.fields.look: not a look"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "borderWidth": 4
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "borderWidth": 4,
+          "border": 1
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "borderWidth": 3
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "borderWidth": 0,
+          "border": 1
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "border": 2,
+            "borderWidth": 0
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "border": 2,
+          "borderWidth": 0
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "borderWidth": 25
+          }
+        }
+      ]
+    },
+    "error": "0.fields.borderWidth: not an integer from 0 to 24"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "borderWidth": 1.5
+          }
+        }
+      ]
+    },
+    "error": "0.fields.borderWidth: not an integer from 0 to 24"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "textPx": 20
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "textPx": 20,
+          "textSize": 2
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "textPx": 24
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "textPx": 0,
+          "textSize": 3
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "textSize": 3,
+            "textPx": 0
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "textSize": 3,
+          "textPx": 0
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "textSize": 2
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "update",
+        "id": 1,
+        "fields": {
+          "textSize": 2,
+          "textPx": 0
+        }
+      }
+    ]
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "textPx": 7
+          }
+        }
+      ]
+    },
+    "error": "0.fields.textPx: not 0 nor an integer from 8 to 128"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "update",
+          "id": 1,
+          "fields": {
+            "textPx": 129
+          }
+        }
+      ]
+    },
+    "error": "0.fields.textPx: not an integer from 0 to 128"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "a",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 1,
+            "height": 60,
+            "fill": 0,
+            "border": 0,
+            "dashed": false,
+            "text": "",
+            "textSize": 0,
+            "shape": 6,
+            "points": "AQIAAAAA//8zAIAAAP///wBAmQ==",
+            "borderWidth": 4
+          }
+        }
+      ]
+    },
+    "error": "0.brick: a stroke has no fill and no border"
   },
   {
     "body": {

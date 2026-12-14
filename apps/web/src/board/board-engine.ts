@@ -1664,6 +1664,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           ]
         : property === 'fill' ||
             property === 'border' ||
+            property === 'borderWidth' ||
+            property === 'textPx' ||
             property === 'dashed' ||
             property === 'textSize' ||
             property === 'align' ||

@@ -28,8 +28,8 @@ use std::sync::Mutex;
 use applied_contracts::arrow::{ArrowFields, ROUTE_ELBOW, SIDE_E, SIDE_N, SIDE_S, SIDE_W};
 use applied_contracts::brick::{
     Brick, Bricks, INSIDE_ORIGIN, INSIDE_PAD, INSIDE_SIDE, Paints, SHAPE_DIAMOND, SHAPE_ELLIPSE,
-    SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES,
-    angle_of, angle_step, inside_at, inside_origin, turned_box,
+    SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, angle_of,
+    angle_step, inside_at, inside_origin, text_units, turned_box,
 };
 use applied_contracts::chunk::{CHUNK_SIZE, cell_of};
 use applied_contracts::look::{
@@ -688,7 +688,7 @@ fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bric
     );
     let mut statement = connection.prepare_cached(
         "SELECT id, x, y, width, height, fill, text, text_size, shape, color, points, angle,
-         (SELECT average FROM image WHERE image.hash = brick.image), inside, align, look, rich FROM brick
+         (SELECT average FROM image WHERE image.hash = brick.image), inside, align, look, rich, text_px FROM brick
          WHERE cell_y BETWEEN ?1 AND ?2 AND cell_x BETWEEN ?3 AND ?4 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![y0, y1, x0, x1])?;
@@ -714,6 +714,7 @@ fn region_bricks(connection: &Connection, inside: u32) -> Result<(Vec<i64>, Bric
             align: row.get(14)?,
             look: row.get(15)?,
             rich: row.get(16)?,
+            text_px: row.get(17)?,
             ..Brick::default()
         });
     }
@@ -858,8 +859,7 @@ fn paint_inside(
                             canvas.shape(bar, 0.0, SHAPE_FRAME, TEXT_BAR, None, None);
                         }
                     } else {
-                        let size =
-                            TEXT_SIZES[usize::from(bricks.text_size[i]).min(TEXT_SIZES.len() - 1)];
+                        let size = text_units(bricks.text_code(i));
                         let bar = (x, y, width, height.min(size * scale));
                         canvas.shape(bar, 0.0, SHAPE_TEXT, TEXT_BAR, None, None);
                     }
@@ -1246,7 +1246,7 @@ impl Canvas {
         angle: f64,
     ) -> bool {
         let text = bricks.text.get(i).map_or("", String::as_str);
-        let size = TEXT_SIZES[usize::from(bricks.text_size[i]).min(TEXT_SIZES.len() - 1)];
+        let size = text_units(bricks.text_code(i));
 
         // A turned text is left to the bar: its glyphs are painted upright
         if text.trim().is_empty() || angle != 0.0 || size * scale < TEXT_MIN_PX * SUPERSAMPLE as f64
@@ -1275,7 +1275,7 @@ impl Canvas {
         if is_rich(bricks, i) {
             let Some(layout) = layout_rich(
                 text,
-                bricks.text_size[i],
+                bricks.text_code(i),
                 width / scale,
                 height / scale,
                 bricks.shape[i],
@@ -1291,7 +1291,7 @@ impl Canvas {
 
         let Some(layout) = layout_text(
             text,
-            bricks.text_size[i],
+            bricks.text_code(i),
             width / scale,
             height / scale,
             bricks.shape[i],

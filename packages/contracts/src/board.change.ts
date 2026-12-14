@@ -6,6 +6,11 @@
 import {
   ALIGN_CENTER,
   BORDER_THICK,
+  borderOfWidth,
+  MAX_BORDER_HALVES,
+  MAX_TEXT_PX,
+  MIN_TEXT_PX,
+  textOfSize,
   MAX_PAINT,
   COLOR_INK,
   MAX_ALIGN,
@@ -126,6 +131,12 @@ export interface BrickFields {
   layout?: number;
   look?: number;
   rich?: boolean;
+  /** The border's own width in half units (docs/specs/free-values.md), absent or 0 for its
+   * preset's: a pair borderOfWidth gives. */
+  borderWidth?: number;
+  /** The text's own size in board units (docs/specs/free-values.md), absent or 0 for its
+   * preset's: a pair textOfSize gives. */
+  textPx?: number;
 }
 
 /**
@@ -501,6 +512,19 @@ const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => Br
 
     return value;
   },
+  borderWidth: (value, path) => integer(value, path, MAX_BORDER_HALVES),
+  textPx: (value, path) => {
+    const px = integer(value, path, MAX_TEXT_PX);
+
+    if (px !== 0 && px < MIN_TEXT_PX) {
+      throw new ChangeError(
+        path,
+        `not 0 nor an integer from ${String(MIN_TEXT_PX)} to ${String(MAX_TEXT_PX)}`,
+      );
+    }
+
+    return px;
+  },
 };
 
 /**
@@ -657,7 +681,8 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
 
       // Nor a look: today's look (shape-settings.md); nor the rich flag: a text drawn as typed
       // (rich-text.md)
-      if (name === 'look' || name === 'rich') {
+      // nor a border's own width nor a text's own size: their preset's (free-values.md)
+      if (name === 'look' || name === 'rich' || name === 'borderWidth' || name === 'textPx') {
         continue;
       }
 
@@ -673,6 +698,22 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
 
   if (Object.keys(fields).length === 0) {
     throw new ChangeError(path, 'no field');
+  }
+
+  // A width of its own sets the border with it, a preset's as that preset; a width of 0 keeps the
+  // border given, its preset's; a border alone clears the width (docs/specs/free-values.md)
+  if (typeof fields.borderWidth === 'number' && fields.borderWidth !== 0) {
+    Object.assign(fields, borderOfWidth(fields.borderWidth));
+  } else if (fields.borderWidth === undefined && fields.border !== undefined && !all) {
+    fields.borderWidth = 0;
+  }
+
+  // As the border: a text's own size sets its band with it, a preset's as that preset; a size of
+  // 0 keeps the size given; a size alone clears its own (docs/specs/free-values.md)
+  if (typeof fields.textPx === 'number' && fields.textPx !== 0) {
+    Object.assign(fields, textOfSize(fields.textPx));
+  } else if (fields.textPx === undefined && fields.textSize !== undefined && !all) {
+    fields.textPx = 0;
   }
 
   const rule = all ? brickRule(fields as BrickFields) : undefined;

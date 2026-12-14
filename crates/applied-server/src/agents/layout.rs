@@ -13,7 +13,7 @@
 use std::collections::BTreeSet;
 
 use applied_contracts::arrow::ArrowFields;
-use applied_contracts::brick::{BORDER_WIDTHS, MAX_BRICK_SIDE, SHAPE_FRAME, SHAPE_STROKE};
+use applied_contracts::brick::{MAX_BRICK_SIDE, SHAPE_FRAME, SHAPE_STROKE, border_halves};
 use applied_contracts::change::BrickFields;
 use applied_contracts::graph::{GraphLink, arrange_graph, graph_route};
 use applied_contracts::layout::{
@@ -306,10 +306,8 @@ fn place(
                 y: brick.y,
                 width: brick.width,
                 height: brick.height,
-                border: BORDER_WIDTHS
-                    .get(usize::from(brick.border))
-                    .copied()
-                    .unwrap_or(0.0),
+                // Its own width, or its preset's (docs/specs/free-values.md)
+                border: f64::from(border_halves(brick.border, brick.border_width)) / 2.0,
             })
             .collect();
         let placed = place_children(box_of(&frame), layout, &boxes);

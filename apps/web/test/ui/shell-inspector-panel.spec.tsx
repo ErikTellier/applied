@@ -23,8 +23,10 @@ const ONE: InspectorState = {
   name: 'Pay',
   fill: 2,
   border: BORDER_THIN,
+  borderWidth: 1.5,
   dashed: false,
   textSize: 1,
+  textPx: 14,
   align: 0,
   shape: 0,
   color: 0,
@@ -174,7 +176,7 @@ describe('InspectorPanel, a selection', () => {
     fireEvent.click(
       within(panel.getByRole('group', { name: 'Border' })).getByRole('button', { name: 'Thick' }),
     );
-    expect(calls.onEdit).toHaveBeenCalledWith('border', 2);
+    expect(calls.onEdit).toHaveBeenCalledWith('borderWidth', 3);
     within(panel.getByRole('group', { name: 'Opacity' })).getByRole('button', { name: '50' });
     within(panel.getByRole('group', { name: 'Outline' })).getByRole('group', {
       name: 'Corners',

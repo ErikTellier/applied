@@ -9,12 +9,13 @@ use crate::arrow::{
     HEAD_NONE, LABEL_MIDDLE, MAX_BENDS, ROUTE_ELBOW, ROUTES, SIDE_W,
 };
 use crate::brick::{
-    BORDER_THICK, INSIDE_END_X, INSIDE_END_Y, INSIDE_ORIGIN, MAX_ALIGN, MAX_BRICK_SIDE,
-    MAX_GROUP_DEPTH, MAX_GROUP_ID, MAX_INSIDE_ID, MAX_INSIDE_SCALE, MAX_LABEL_TEXT_SIZE, MAX_ORDER,
-    MAX_PAINT, MAX_SHAPE, MAX_TEXT_LENGTH, MIN_BRICK_SIDE, MIN_ICON_SIDE, MIN_INSIDE_SCALE,
-    MIN_STROKE_SIDE, MIN_TEXT_SIDE, SHAPE_CARD, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE,
-    SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of, angle_step, group_rule,
-    is_icon_name, is_image_hash,
+    BORDER_THICK, INSIDE_END_X, INSIDE_END_Y, INSIDE_ORIGIN, MAX_ALIGN, MAX_BORDER_HALVES,
+    MAX_BRICK_SIDE, MAX_GROUP_DEPTH, MAX_GROUP_ID, MAX_INSIDE_ID, MAX_INSIDE_SCALE,
+    MAX_LABEL_TEXT_SIZE, MAX_ORDER, MAX_PAINT, MAX_SHAPE, MAX_TEXT_LENGTH, MAX_TEXT_PX,
+    MIN_BRICK_SIDE, MIN_ICON_SIDE, MIN_INSIDE_SCALE, MIN_STROKE_SIDE, MIN_TEXT_PX, MIN_TEXT_SIDE,
+    SHAPE_CARD, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT,
+    TEXT_SIZES, angle_of, angle_step, border_of_width, group_rule, is_icon_name, is_image_hash,
+    text_of_size,
 };
 use crate::chunk::CHUNK_STEP;
 use crate::layout::{MAX_LAYOUT_VALUE, NO_LAYOUT, is_layout};
@@ -41,7 +42,8 @@ pub const MAX_BATCH: usize = 500;
 /// docs/specs/container-layout.md), None when the change leaves it out: none; its look, packed
 /// (look.rs, docs/specs/shape-settings.md), None when the change leaves it out: today's look;
 /// whether its text is rich (rich_text.rs, docs/specs/rich-text.md), None when the change leaves
-/// it out: a text drawn as typed. A place lies on the board (within
+/// it out: a text drawn as typed; its border's own width in half units, 0 for its preset's
+/// (docs/specs/free-values.md: a pair border_of_width gives). A place lies on the board (within
 /// BOARD_EXTENT of its origin) or in an inside's region, from INSIDE_ORIGIN to INSIDE_END_X and
 /// INSIDE_END_Y.
 #[derive(Clone, Debug, PartialEq)]
@@ -53,6 +55,9 @@ pub struct BrickFields {
     pub fill: u8,
     pub color: u8,
     pub border: u8,
+    pub border_width: u8,
+    /// The text's own size in board units, 0 for its preset's (a pair text_of_size gives).
+    pub text_px: u8,
     pub dashed: bool,
     pub text: String,
     pub text_size: u8,
@@ -254,6 +259,10 @@ pub struct BrickPatch {
     pub fill: Option<u8>,
     pub color: Option<u8>,
     pub border: Option<u8>,
+    /// Set with the border whenever either is given (border_of_width): a preset clears the width.
+    pub border_width: Option<u8>,
+    /// Set with the text size whenever either is given (text_of_size): a preset clears it.
+    pub text_px: Option<u8>,
     pub dashed: Option<bool>,
     pub text: Option<String>,
     pub text_size: Option<u8>,
@@ -417,7 +426,7 @@ fn parse_change(change: &Value, path: &str) -> Checked<BoardChange> {
     }
 }
 
-const BRICK_FIELDS: [&str; 24] = [
+const BRICK_FIELDS: [&str; 26] = [
     "x",
     "y",
     "width",
@@ -442,6 +451,8 @@ const BRICK_FIELDS: [&str; 24] = [
     "layout",
     "look",
     "rich",
+    "borderWidth",
+    "textPx",
 ];
 
 // The brick fields present, checked in their order, after the keys are checked; `all` when every
@@ -492,6 +503,8 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
                     "layout",
                     "look",
                     "rich",
+                    "borderWidth",
+                    "textPx",
                 ]
                 .contains(&name)
             {
@@ -529,12 +542,40 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             "layout" => patch.layout = Some(layout_value(field, &at)?),
             "look" => patch.look = Some(look_value(field, &at)?),
             "rich" => patch.rich = Some(boolean(field, &at)?),
+            "borderWidth" => {
+                patch.border_width = Some(integer(field, &at, MAX_BORDER_HALVES)?);
+            }
+            "textPx" => patch.text_px = Some(text_px_value(field, &at)?),
             _ => patch.groups = Some(groups_value(field, &at)?),
         }
     }
 
     if !any {
         return refuse(path, "no field");
+    }
+
+    // A width of its own sets the border with it, a preset's as that preset; a width of 0 keeps
+    // the border given, its preset's; a border alone clears the width (docs/specs/free-values.md)
+    match patch.border_width {
+        Some(halves) if halves != 0 => {
+            let (border, width) = border_of_width(halves);
+            patch.border = Some(border);
+            patch.border_width = Some(width);
+        }
+        None if patch.border.is_some() => patch.border_width = Some(0),
+        _ => {}
+    }
+
+    // As the border: a text's own size sets its band with it, a preset's as that preset; a size
+    // of 0 keeps the size given; a size alone clears its own (docs/specs/free-values.md)
+    match patch.text_px {
+        Some(px) if px != 0 => {
+            let (size, own) = text_of_size(px);
+            patch.text_size = Some(size);
+            patch.text_px = Some(own);
+        }
+        None if patch.text_size.is_some() => patch.text_px = Some(0),
+        _ => {}
     }
 
     Ok(patch)
@@ -550,6 +591,8 @@ fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
         fill: patch.fill.unwrap_or_default(),
         color: patch.color.unwrap_or_default(),
         border: patch.border.unwrap_or_default(),
+        border_width: patch.border_width.unwrap_or_default(),
+        text_px: patch.text_px.unwrap_or_default(),
         dashed: patch.dashed.unwrap_or_default(),
         text: patch.text.unwrap_or_default(),
         text_size: patch.text_size.unwrap_or_default(),
@@ -1106,6 +1149,17 @@ fn order_value(value: &Value, path: &str) -> Checked<u32> {
     match value.as_f64() {
         Some(n) if n.fract() == 0.0 && n >= 0.0 && n <= f64::from(MAX_ORDER) => Ok(n as u32),
         _ => refuse(path, &format!("not an integer from 0 to {MAX_ORDER}")),
+    }
+}
+
+// A text's own size: 0, or a whole size from MIN_TEXT_PX to MAX_TEXT_PX
+fn text_px_value(value: &Value, path: &str) -> Checked<u8> {
+    match integer(value, path, MAX_TEXT_PX) {
+        Ok(px) if px != 0 && px < MIN_TEXT_PX => refuse(
+            path,
+            &format!("not 0 nor an integer from {MIN_TEXT_PX} to {MAX_TEXT_PX}"),
+        ),
+        checked => checked,
     }
 }
 

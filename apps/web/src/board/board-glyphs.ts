@@ -81,11 +81,13 @@ void main() {
   vec2 corner = aGlyph.xy + aPosition * aGlyph.zw;
 
   if (aTurn.z < -0.5) {
-    // A frame's title: its size and its frame's width packed as -(1 + size + 8 × width)
+    // A frame's title: its size code and its frame's width packed as -(1 + code + 256 × width);
+    // a code past the presets is a size of its own, in units (docs/specs/free-values.md)
     float packed = -aTurn.z - 1.0;
-    float size = mod(packed, 8.0);
-    float frameWidth = (packed - size) / 8.0;
-    float shown = TEXT_SIZES[int(size + 0.5) & 7] * uZoom;
+    float code = mod(packed, 256.0);
+    float frameWidth = (packed - code) / 256.0;
+    int index = int(code + 0.5);
+    float shown = (index < 8 ? TEXT_SIZES[index & 7] : code) * uZoom;
     float growth = clamp(${TITLE_MIN_PX.toFixed(1)} / max(shown, 1e-6), 1.0, ${TITLE_MAX_GROWTH.toFixed(1)});
 
     // A glyph that would end past its frame's width once grown is not drawn

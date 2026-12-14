@@ -38,8 +38,10 @@ const VERTEX = /* glsl */ `#version 300 es
 in vec2 aPosition;
 in vec4 aRect;
 in vec4 aFill;
-// Each brick's angle, in turns, clockwise on the screen (docs/specs/rotation.md)
-in float aAngle;
+// Each brick's angle, a uint16 of 65536 a turn, clockwise on the screen (docs/specs/rotation.md),
+// then its sizes: its border's width in half units, and a byte kept for its text's size
+// (docs/specs/free-values.md), both normalised
+in vec2 aAngle;
 // Each brick's rank, its order (docs/specs/stacking-order.md)
 in float aRank;
 #define RANK aRank
@@ -286,7 +288,7 @@ void main() {
   // The quad's corner in the brick's own frame, then turned about its centre (y points down, so
   // a positive angle turns clockwise on the screen); an angle of 0 leaves it where it was
   vec2 offset = (aPosition - 0.5) * quad;
-  float turn = aAngle * 6.28318531;
+  float turn = aAngle.x * (65535.0 / 65536.0) * 6.28318531;
   float c = cos(turn);
   float s = sin(turn);
   vec2 corner = centre + vec2(offset.x * c - offset.y * s, offset.x * s + offset.y * c);
@@ -332,14 +334,13 @@ void main() {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   }
 
-  int border = style & 3;
   vLocal = offset;
   vHalf = aRect.zw * 0.5;
   vScale = scale;
   // The fill's and the colour's paints, the theme's or the board's own
   vFill = fillPaint.rgb;
   vInk = paintAt(COLOR_ROW, int(aFill.g * 255.0 + 0.5));
-  vBorder = border == 2 ? 3.0 : (border == 1 ? 1.5 : 0.0);
+  vBorder = float(int(aAngle.y * 65535.0 + 0.5) & 255) * 0.5;
   vDashed = float((style >> 2) & 1);
   vShape = float(shape);
   // The share of the pixel a tiny brick covers; -1 for a brick drawn with its shape
@@ -606,7 +607,7 @@ export function createChunkMesh(
       },
       aAngle: {
         buffer,
-        format: 'float32',
+        format: 'unorm16x2',
         stride: INSTANCE_BYTES,
         offset: ANGLE_OFFSET,
         instance: true,
@@ -668,7 +669,7 @@ export function createLiveMesh(
       aPosition: { buffer: kit.corners, format: 'float32x2' },
       aRect: instanced('float32x4', 0),
       aFill: instanced('unorm8x4', FILL_OFFSET),
-      aAngle: instanced('float32', ANGLE_OFFSET),
+      aAngle: instanced('unorm16x2', ANGLE_OFFSET),
       aLook: instanced('unorm16x2', LOOK_OFFSET),
       aRank: instanced('float32', INSTANCE_BYTES),
     },

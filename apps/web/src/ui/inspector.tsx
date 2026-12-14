@@ -39,9 +39,14 @@ import {
   ALIGN_CENTER,
   ALIGN_LEFT,
   ALIGN_RIGHT,
+  BORDER_HALVES,
   BORDER_NONE,
   BORDER_THICK,
   BORDER_THIN,
+  MAX_BORDER_HALVES,
+  MAX_TEXT_PX,
+  MIN_TEXT_PX,
+  TEXT_SIZES,
   BRICK_COLORS,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
@@ -872,6 +877,50 @@ export const BORDER_WIDTHS = [
   { label: 'Thick', value: BORDER_THICK },
 ];
 
+// A text's size (docs/specs/free-values.md): S to XL, then any size from 8 to 128 units; the
+// headings' sizes are presets of their own row
+function TextSize({ value, set }: { value: Common<number>; set: Setter }): ReactElement {
+  return (
+    <FreeNumber
+      label="Text size"
+      unit="units"
+      value={value}
+      min={MIN_TEXT_PX}
+      max={MAX_TEXT_PX}
+      presets={BODY_SIZES.map((label, index) => ({
+        label,
+        text: label,
+        value: TEXT_SIZES[index] ?? 0,
+      }))}
+      set={(size) => {
+        set('textPx', size)();
+      }}
+    />
+  );
+}
+
+// A border's width (docs/specs/free-values.md): the presets, then any half unit up to 12
+function BorderWidth({ value, set }: { value: Common<number>; set: Setter }): ReactElement {
+  return (
+    <FreeNumber
+      label="Border width"
+      unit="units"
+      value={value}
+      min={0}
+      max={MAX_BORDER_HALVES / 2}
+      step={0.5}
+      presets={BORDER_WIDTHS.map(({ label, value: preset }) => ({
+        label,
+        text: label,
+        value: (BORDER_HALVES[preset] ?? 0) / 2,
+      }))}
+      set={(width) => {
+        set('borderWidth', width)();
+      }}
+    />
+  );
+}
+
 // A line's style drawn as a short stroke of that style, its name in its tooltip
 const lineStyle = (style: 'solid' | 'dashed' | 'dotted'): ReactElement => (
   <span className={`inspector-stroke inspector-stroke-${style}`} />
@@ -940,13 +989,7 @@ function BrickPlaces({
           <>
             <Palette title="Fill" value={state.fill} set={set} />
             <Inline label="Border">
-              <Choices
-                label="Border width"
-                value={state.border}
-                property="border"
-                options={BORDER_WIDTHS}
-                set={set}
-              />
+              <BorderWidth value={state.borderWidth} set={set} />
             </Inline>
           </>
         ) : (
@@ -957,16 +1000,7 @@ function BrickPlaces({
       <Place place="text">
         {/* A frame's text is its title, always on the left (docs/specs/frames.md) */}
         <Inline label={state.frames ? 'Title' : 'Text'}>
-          <ButtonGroup
-            label={named('Text size', state.textSize)}
-            kind="segments"
-            buttons={BODY_SIZES.map((label, index) => ({
-              label,
-              text: label,
-              pressed: state.textSize === index,
-              press: set('textSize', index),
-            }))}
-          />
+          <TextSize value={state.textPx} set={set} />
           {!state.frames && (
             <ButtonGroup
               label={named('Text alignment', state.align)}
@@ -1397,13 +1431,7 @@ function ImagePlaces({
       </Place>
       <Place place="look">
         <Inline label="Border">
-          <Choices
-            label="Border width"
-            value={state.border}
-            property="border"
-            options={BORDER_WIDTHS}
-            set={set}
-          />
+          <BorderWidth value={state.borderWidth} set={set} />
         </Inline>
         {state.bordered && <Palette title="Colour" value={state.color} set={set} />}
       </Place>
@@ -1642,7 +1670,8 @@ const LOOK_OPACITIES = ['100', '75', '50', '25'];
  *
  * Usage:  one free value (docs/specs/free-values.md): its presets as buttons, then a slider and
  *         its number, typed or stepped with ↑ and ↓. The value applies when the slider is let go,
- *         the number entered or left, so a drag makes one step of the history.
+ *         the number entered or left, so a drag makes one step of the history. Values are held to
+ *         their range and to multiples of `step`.
  */
 function FreeNumber({
   label,
@@ -1650,6 +1679,7 @@ function FreeNumber({
   value,
   min,
   max,
+  step = 1,
   presets,
   set,
 }: {
@@ -1658,6 +1688,7 @@ function FreeNumber({
   value: Common<number>;
   min: number;
   max: number;
+  step?: number;
   presets: { label: string; text: string; value: number }[];
   set: (value: number) => void;
 }): ReactElement {
@@ -1669,7 +1700,7 @@ function FreeNumber({
     setTyped(undefined);
 
     if (Number.isFinite(next)) {
-      const held = Math.min(max, Math.max(min, Math.round(next)));
+      const held = Math.min(max, Math.max(min, Math.round(next / step) * step));
 
       if (held !== value) {
         set(held);
@@ -1698,7 +1729,7 @@ function FreeNumber({
           aria-label={`${label}, any value`}
           min={min}
           max={max}
-          step={1}
+          step={step}
           value={shown}
           onChange={(event) => {
             setDraft(Number(event.target.value));
@@ -1716,7 +1747,7 @@ function FreeNumber({
           aria-label={`${label}, in ${unit}`}
           min={min}
           max={max}
-          step={1}
+          step={step}
           value={typed ?? (value === 'mixed' && draft === undefined ? '' : String(shown))}
           placeholder={value === 'mixed' ? 'Mixed' : undefined}
           onChange={(event) => {
@@ -1727,7 +1758,7 @@ function FreeNumber({
               apply(Number(typed ?? shown));
             } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
               event.preventDefault();
-              apply(Number(typed ?? shown) + (event.key === 'ArrowUp' ? 1 : -1));
+              apply(Number(typed ?? shown) + (event.key === 'ArrowUp' ? step : -step));
             }
           }}
           onBlur={() => {

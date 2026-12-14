@@ -25,7 +25,7 @@ import {
 } from 'pixi.js';
 import type { ChunkIcons } from './chunk-load.js';
 import { depthRank, DEPTH_GLSL } from './depth.js';
-import { ANGLE_FLOAT, COLOR_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
+import { angleAt, COLOR_OFFSET, INSTANCE_BYTES } from './gpu-layout.js';
 import {
   ATLAS_SIDE,
   CELL_ICON_SHARE,
@@ -174,7 +174,10 @@ export class BoardIcons {
   private bottom = 0;
   private pixels = 1;
   // A chunk's instances as floats and bytes, made once a chunk
-  private readonly views = new WeakMap<ArrayBuffer, { floats: Float32Array; bytes: Uint8Array }>();
+  private readonly views = new WeakMap<
+    ArrayBuffer,
+    { floats: Float32Array; bytes: Uint8Array; shorts: Uint16Array }
+  >();
 
   constructor(
     private readonly requestFrame: () => void,
@@ -295,11 +298,15 @@ export class BoardIcons {
     let views = this.views.get(chunk.instances);
 
     if (!views) {
-      views = { floats: new Float32Array(chunk.instances), bytes: new Uint8Array(chunk.instances) };
+      views = {
+        floats: new Float32Array(chunk.instances),
+        bytes: new Uint8Array(chunk.instances),
+        shorts: new Uint16Array(chunk.instances),
+      };
       this.views.set(chunk.instances, views);
     }
 
-    const { floats, bytes } = views;
+    const { floats, bytes, shorts } = views;
     const chunkX = chunk.cx * CHUNK_SIZE - origin.x;
     const chunkY = chunk.cy * CHUNK_SIZE - origin.y;
 
@@ -318,7 +325,7 @@ export class BoardIcons {
         chunkY + (floats[at + 1] ?? 0),
         width,
         floats[at + 3] ?? 0,
-        floats[at + ANGLE_FLOAT] ?? 0,
+        angleAt(shorts, at / (INSTANCE_BYTES / 4)),
         depthRank(chunk.order[i] ?? 0, false),
         bytes[at * 4 + COLOR_OFFSET] ?? 0,
       );

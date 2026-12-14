@@ -7,7 +7,7 @@
 // within it; Escape giving the keyboard back. An icon's: its colour and Replace icon…
 // (docs/specs/icon-library.md).
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { BORDER_NONE, BORDER_THICK, BORDER_THIN } from '@applied/contracts/brick';
+import { BORDER_NONE, BORDER_THIN } from '@applied/contracts/brick';
 import { ARROW_THICK } from '@applied/contracts/arrow';
 import type { InspectorState, ShownInspector } from '../../src/board/inspector-state.js';
 import { Inspector } from '../../src/ui/inspector.js';
@@ -22,8 +22,10 @@ const ONE: InspectorState = {
   name: 'API passerelle',
   fill: 2,
   border: BORDER_THIN,
+  borderWidth: 1.5,
   dashed: false,
   textSize: 1,
+  textPx: 14,
   align: 0,
   shape: 0,
   color: 0,
@@ -227,15 +229,25 @@ describe('Inspector', () => {
       name: undefined,
       fill: 'mixed',
       border: 'mixed',
+      borderWidth: 'mixed',
       textSize: 'mixed',
+      textPx: 'mixed',
       color: 'mixed',
       shape: 'mixed',
     });
 
     expect(pressed(panel('Fill (mixed)'))).toEqual([]);
-    expect(pressed(inPanel('Border', 'Border width (mixed)'))).toEqual([]);
+    // A border's width is a free number: no preset pressed, its field empty (free-values.md)
+    expect(pressed(inPanel('Border', 'Border width'))).toEqual([]);
+    expect(
+      screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Border width, in units' }).value,
+    ).toBe('');
     expect(pressed(screen.getByRole('group', { name: 'Shape (mixed)' }))).toEqual([]);
-    expect(pressed(inPanel('Text', 'Text size (mixed)'))).toEqual([]);
+    // A text's size is a free number too: no preset pressed, its field empty
+    expect(pressed(inPanel('Text', 'Text size'))).toEqual([]);
+    expect(
+      screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Text size, in units' }).value,
+    ).toBe('');
     expect(pressed(within(textColour()).getByRole('group', { name: 'Colours' }))).toEqual([]);
     expect(screen.getAllByRole('button', { name: 'Text colour (mixed)' })).toHaveLength(1);
   });
@@ -254,9 +266,9 @@ describe('Inspector', () => {
     expect(calls.onEdit.mock.calls).toEqual([
       ['shape', 3],
       ['fill', 3],
-      ['border', BORDER_NONE],
-      ['border', BORDER_THICK],
-      ['textSize', 3],
+      ['borderWidth', 0],
+      ['borderWidth', 3],
+      ['textPx', 24],
       ['dashed', true],
       ['color', 6],
     ]);
@@ -414,6 +426,7 @@ describe('Inspector of icons (docs/specs/icon-library.md)', () => {
     name: 'database',
     fill: 0,
     border: BORDER_NONE,
+    borderWidth: 0,
     bordered: false,
     shape: 8,
     color: 2,

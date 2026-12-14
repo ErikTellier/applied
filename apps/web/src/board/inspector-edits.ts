@@ -15,6 +15,11 @@ import {
   type Layout,
 } from '@applied/contracts/layout';
 import {
+  borderHalves,
+  borderOfWidth,
+  textOfSize,
+  textSizeCode,
+  textUnits,
   ORDER_TOP,
   SHAPE_FRAME,
   SHAPE_ICON,
@@ -56,13 +61,17 @@ export interface Picked {
 }
 
 /** The bricks' properties the inspector sets ('color' sets the arrows selected with them too;
- * 'strokeWidth' and 'strokeKind' a stroke's width and kind, docs/specs/pencil.md). */
+ * 'strokeWidth' and 'strokeKind' a stroke's width and kind, docs/specs/pencil.md; 'borderWidth'
+ * the border's width in units, any half unit from 0 to 12, and 'textPx' the text's size in units,
+ * 8 to 128, docs/specs/free-values.md). */
 export type BrickProperty =
   | 'fill'
   | 'color'
   | 'border'
+  | 'borderWidth'
   | 'dashed'
   | 'textSize'
+  | 'textPx'
   | 'align'
   | 'shape'
   | 'strokeWidth'
@@ -71,10 +80,19 @@ export type BrickProperty =
   | 'turnBy';
 
 // The properties a free text does not have: it keeps them at none (docs/specs/free-text.md)
-const NOT_FOR_FREE_TEXT: readonly BrickProperty[] = ['fill', 'border', 'dashed', 'shape'];
+const NOT_FOR_FREE_TEXT: readonly BrickProperty[] = [
+  'fill',
+  'border',
+  'borderWidth',
+  'dashed',
+  'shape',
+];
 
 // The properties a stroke has, its colour aside (docs/specs/pencil.md)
 const FOR_STROKES: readonly BrickProperty[] = ['color', 'strokeWidth', 'strokeKind'];
+
+// A brick's text size code: its own size, or its preset's index (docs/specs/free-values.md)
+const codeOf = (fields: BrickFields): number => textSizeCode(fields.textSize, fields.textPx);
 
 /** The properties the inspector sets: the bricks', then the arrows' ('autoRoute' forgets the
  * bends of a route shaped by hand, docs/specs/arrow-shaping.md; 'route' turns an arrow Elbow,
@@ -149,13 +167,13 @@ export function lineEdits(
     }
 
     if (measure && fields.shape === SHAPE_TEXT) {
-      const box = fitFreeText(text, fields.textSize, fields.width, fields.handSized, measure, true);
+      const box = fitFreeText(text, codeOf(fields), fields.width, fields.handSized, measure, true);
       change.width = box.width;
       change.height = box.height;
     } else if (measure && !fields.handSized && fields.shape !== SHAPE_FRAME) {
       const box = fitBox(
         text,
-        fields.textSize,
+        codeOf(fields),
         fields.width,
         fields.height,
         measure,
@@ -502,13 +520,22 @@ export function inspectorEdits(
     }
 
     if (
-      fields[property] === value ||
+      (property === 'borderWidth'
+        ? borderHalves(fields.border, fields.borderWidth) === Math.round(Number(value) * 2)
+        : property === 'textPx'
+          ? textUnits(codeOf(fields)) === Math.round(Number(value))
+          : property === 'textSize'
+            ? codeOf(fields) === value
+            : fields[property] === value) ||
       (property === 'shape' && (fields.shape === SHAPE_NOTE || value === SHAPE_NOTE)) ||
       (property === 'shape' && (value === SHAPE_TEXT || value === SHAPE_FRAME || frame)) ||
       (property === 'align' && frame) ||
       (free && NOT_FOR_FREE_TEXT.includes(property)) ||
       // A picture takes its border, its colour and its angle alone (docs/specs/images.md)
-      (fields.shape === SHAPE_IMAGE && property !== 'border' && property !== 'color') ||
+      (fields.shape === SHAPE_IMAGE &&
+        property !== 'border' &&
+        property !== 'borderWidth' &&
+        property !== 'color') ||
       (property === 'shape' && value === SHAPE_IMAGE) ||
       // An icon takes its colour alone; no shape becomes one (docs/specs/icon-library.md)
       (fields.shape === SHAPE_ICON && property !== 'color') ||
@@ -517,7 +544,20 @@ export function inspectorEdits(
       continue;
     }
 
-    const change: Partial<BrickFields> = { [property]: value };
+    // A width in units, stored in half units with the preset nearest; a text size in units, with
+    // the preset of its band (docs/specs/free-values.md); a preset alone clears either
+    const change: Partial<BrickFields> =
+      property === 'borderWidth'
+        ? borderOfWidth(Number(value) * 2)
+        : property === 'textPx'
+          ? textOfSize(Number(value))
+          : { [property]: value };
+    // The text's size code before and after (textSizeCode)
+    const before = codeOf(fields);
+    const after =
+      property === 'textSize' || property === 'textPx'
+        ? textSizeCode(change.textSize ?? 0, change.textPx ?? 0)
+        : before;
 
     // A rectangle's outline goes when it becomes another shape, its opacity stays
     // (docs/specs/shape-settings.md)
@@ -535,10 +575,10 @@ export function inspectorEdits(
     }
 
     // A free text hugs its text at its new size, smaller as well as larger
-    if (free && property === 'textSize' && typeof value === 'number' && measure) {
+    if (free && after !== before && measure) {
       const box = fitFreeText(
         fields.text,
-        value,
+        after,
         fields.width,
         fields.handSized,
         measure,
@@ -550,15 +590,13 @@ export function inspectorEdits(
       continue;
     }
 
-    const grows =
-      (property === 'textSize' && typeof value === 'number' && value > fields.textSize) ||
-      property === 'shape';
+    const grows = textUnits(after) > textUnits(before) || property === 'shape';
 
     // A frame's box is its own: its title lies above it (docs/specs/frames.md)
     if (grows && typeof value === 'number' && !fields.handSized && measure && !frame) {
       const box = fitBox(
         fields.text,
-        property === 'textSize' ? value : fields.textSize,
+        after,
         fields.width,
         fields.height,
         measure,

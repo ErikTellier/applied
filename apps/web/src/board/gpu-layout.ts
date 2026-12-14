@@ -5,7 +5,9 @@
 // shader, which holds both palettes; their bits as the chunk's: the text's size, alignment and
 // free text, docs/specs/free-text.md, and frame, docs/specs/frames.md; border, dashed, shape,
 // hand-sized), then the angle (float32, in turns, docs/specs/rotation.md: x, y, width and height
-// stay the brick's unturned, turned about its centre), then the look (uint16, packed as
+// stay the brick's unturned, turned about its centre; a uint16 of ANGLE_STEPS a turn, as the
+// chunk holds it, then the border's width in half units, its preset's or its own, and a byte kept
+// for the text's size, docs/specs/free-values.md), then the look (uint16, packed as
 // board.look.ts holds it: a rectangle's corners, slant and points, a fill's opacity,
 // docs/specs/shape-settings.md), then the flags (uint8: bit 0 a locked brick, docs/specs/lock.md)
 // and a byte kept at 0. The fill and the colour take their whole bytes, 0 to 255
@@ -15,7 +17,9 @@
 // arrives.
 import {
   ANGLE_STEPS,
+  borderHalves,
   SHAPE_DIAMOND,
+  textSizeCode,
   SHAPE_ELLIPSE,
   SHAPE_RECTANGLE,
 } from '@applied/contracts/brick';
@@ -46,11 +50,56 @@ export const LETTERING_OFFSET = FILL_OFFSET + 2;
 /** Where an instance's style lies, the last of its four bytes. */
 export const STYLE_OFFSET = FILL_OFFSET + 3;
 
-/** Where an instance's angle lies, a float32 in turns (docs/specs/rotation.md). */
+/**
+ * Where an instance's angle lies (docs/specs/rotation.md): a uint16 of ANGLE_STEPS a turn, as the
+ * chunk holds it, so the two bytes after it hold the free sizes (docs/specs/free-values.md).
+ */
 export const ANGLE_OFFSET = FILL_OFFSET + 4;
 
-/** The float32 of an instance its angle is, counted from the instance's first. */
-export const ANGLE_FLOAT = ANGLE_OFFSET / 4;
+/** The uint16 of an instance its angle is, counted from the instance's first. */
+export const ANGLE_SHORT = ANGLE_OFFSET / 2;
+
+/**
+ * Where an instance's border width lies, in half units: its preset's or its own
+ * (docs/specs/free-values.md).
+ */
+export const BORDER_OFFSET = ANGLE_OFFSET + 2;
+
+/**
+ * Where an instance's own text size lies, in board units, 0 for its preset's
+ * (docs/specs/free-values.md): the byte after the border's width.
+ */
+export const TEXT_PX_OFFSET = ANGLE_OFFSET + 3;
+
+/**
+ * angleAt
+ *
+ * Args:    shorts: a chunk's instances, as uint16; i: a brick of it
+ * Returns: its angle, in turns (docs/specs/rotation.md)
+ */
+export function angleAt(shorts: Uint16Array, i: number): number {
+  return (shorts[i * (INSTANCE_BYTES / 2) + ANGLE_SHORT] ?? 0) / ANGLE_STEPS;
+}
+
+/**
+ * angleStep
+ *
+ * Args:    angle: an angle in turns
+ * Returns: its uint16 of ANGLE_STEPS a turn, as an instance holds it
+ */
+export function angleStep(angle: number): number {
+  return ((Math.round(angle * ANGLE_STEPS) % ANGLE_STEPS) + ANGLE_STEPS) % ANGLE_STEPS;
+}
+
+/**
+ * borderHalvesAt
+ *
+ * Args:    bytes: a chunk's instances, as bytes; i: a brick of it
+ * Returns: its border's width in half units (docs/specs/free-values.md)
+ */
+export function borderHalvesAt(bytes: Uint8Array, i: number): number {
+  return bytes[i * INSTANCE_BYTES + BORDER_OFFSET] ?? 0;
+}
 
 /**
  * Where an instance's look lies, a uint32 (docs/specs/shape-settings.md, free-values.md): its bit
@@ -95,20 +144,27 @@ export function frameAt(bytes: Uint8Array, i: number): boolean {
  * letteringAt
  *
  * Args:    bytes: a chunk's instances, as bytes; i: a brick of it
- * Returns: its text's size (an index in TEXT_SIZES) and alignment
+ * Returns: its text's size code (textSizeCode: its preset's index, or its own size,
+ *          docs/specs/free-values.md) and alignment
  */
 export function letteringAt(bytes: Uint8Array, i: number): { textSize: number; align: number } {
-  return letteringParts(bytes[i * INSTANCE_BYTES + LETTERING_OFFSET] ?? 0);
+  const { textSize, align } = letteringParts(bytes[i * INSTANCE_BYTES + LETTERING_OFFSET] ?? 0);
+
+  return {
+    textSize: textSizeCode(textSize, bytes[i * INSTANCE_BYTES + TEXT_PX_OFFSET] ?? 0),
+    align,
+  };
 }
 
 /**
- * textSizeAt
+ * textBandAt
  *
  * Args:    bytes: a chunk's instances, as bytes; i: a brick of it
- * Returns: its text's size, an index in TEXT_SIZES: letteringAt without an object, for a scan
- * of every brick of a chunk
+ * Returns: the preset its text is drawn with on the screen (textBand), an index in TEXT_SIZES:
+ *          the lettering's, which holds the band of a size of its own; for a scan of every brick
+ *          of a chunk
  */
-export function textSizeAt(bytes: Uint8Array, i: number): number {
+export function textBandAt(bytes: Uint8Array, i: number): number {
   return (bytes[i * INSTANCE_BYTES + LETTERING_OFFSET] ?? 0) & LETTERING_SIZE_MASK;
 }
 
@@ -235,6 +291,7 @@ export function toGpuLayout(chunk: Chunk): ArrayBuffer {
   const buffer = new ArrayBuffer(chunk.count * INSTANCE_BYTES);
   const floats = new Float32Array(buffer);
   const bytes = new Uint8Array(buffer);
+  const shorts = new Uint16Array(buffer);
 
   chunk.cell.forEach((cell, i) => {
     const at = i * FLOATS_PER_INSTANCE;
@@ -250,12 +307,23 @@ export function toGpuLayout(chunk: Chunk): ArrayBuffer {
     bytes[i * INSTANCE_BYTES + FLAGS_OFFSET] = paint.locked === 1 ? LOCKED_FLAG : 0;
     bytes[fill + 2] = value(chunk.lettering, i);
     bytes[fill + 3] = value(chunk.style, i);
-    // A step of ANGLE_STEPS is a power of two: the float holds it exactly
-    floats[at + ANGLE_FLOAT] = value(chunk.angle, i) / ANGLE_STEPS;
+    shorts[i * (INSTANCE_BYTES / 2) + ANGLE_SHORT] = value(chunk.angle, i);
+    // The border's preset width; a width of its own is set below (docs/specs/free-values.md)
+    bytes[i * INSTANCE_BYTES + BORDER_OFFSET] = borderHalves(value(chunk.style, i) & 3);
   });
 
+  // The borders of their own width and the texts of their own size, the few bricks that have one
+  // (docs/specs/free-values.md)
+  const { index: sized, pair: sizes } = chunk.sizes;
+
+  for (let n = 0; n < sized.length; n += 1) {
+    const at = value(sized, n) * INSTANCE_BYTES;
+    // A width of 0 is the preset's, already written; the text's own size, or 0
+    bytes[at + BORDER_OFFSET] = value(sizes, n * 2) || (bytes[at + BORDER_OFFSET] ?? 0);
+    bytes[at + TEXT_PX_OFFSET] = value(sizes, n * 2 + 1);
+  }
+
   // The looks, the few bricks that have one (docs/specs/shape-settings.md); the others stay 0
-  const shorts = new Uint16Array(buffer);
   const { index, look } = chunk.looks;
 
   for (let n = 0; n < index.length; n += 1) {

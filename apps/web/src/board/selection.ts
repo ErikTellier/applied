@@ -17,7 +17,13 @@
 import { minSideOf } from '@applied/contracts/look';
 import { LAYOUT_NONE, LAYOUT_ROW, unpackLayout } from '@applied/contracts/layout';
 import { LayoutOverflow } from './layouts.js';
-import { MIN_ICON_SIDE, SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE } from '@applied/contracts/brick';
+import {
+  MIN_ICON_SIDE,
+  SHAPE_ICON,
+  SHAPE_IMAGE,
+  SHAPE_STROKE,
+  textSizeCode,
+} from '@applied/contracts/brick';
 import {
   MAX_BRICK_SIDE,
   MAX_TEXT_LENGTH,
@@ -1413,7 +1419,7 @@ export class Selection {
     if (measure && fields.shape === SHAPE_TEXT) {
       const box = fitFreeText(
         kept,
-        fields.textSize,
+        textSizeCode(fields.textSize, fields.textPx),
         fields.width,
         fields.handSized,
         measure,
@@ -1430,7 +1436,7 @@ export class Selection {
     } else if (measure && !fields.handSized) {
       const box = fitBox(
         kept,
-        fields.textSize,
+        textSizeCode(fields.textSize, fields.textPx),
         fields.width,
         fields.height,
         measure,
@@ -2333,7 +2339,7 @@ export class Selection {
         width: next.width,
         height: textHeight(
           fields.text,
-          fields.textSize,
+          textSizeCode(fields.textSize, fields.textPx),
           next.width,
           measure,
           SHAPE_TEXT,
