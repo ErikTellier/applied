@@ -15,7 +15,8 @@
 //   the project menu's commands are disabled outside the desktop app;
 // - the page tree (docs/specs/page-tree.md): a page folded by its chevron is folded after a
 //   reload, a page hidden in it opened by Ctrl+K unfolds it, and the right-click's New subpage
-//   makes a whiteboard under a page.
+//   makes a whiteboard under a page; the top bar's path names the page above a subpage, and
+//   opens it.
 // Each test puts the notebook back as it found it: one folder, one page.
 import { INSIDE_ORIGIN, insideAt, insideOrigin } from '@applied/contracts/brick';
 import { DEFAULT_PAGE_TITLE, DEFAULT_SECTION_NAME } from '@applied/contracts/title';
@@ -266,7 +267,7 @@ test('goes Back to the page left, where its view was, and Forward again', async 
   await expect(zoom).toHaveAttribute('aria-label', zoomed ?? '');
 });
 
-test('folds a page, kept after a reload, unfolded by opening a page in it; New subpage from the right-click', async ({
+test('folds a page, kept after a reload, unfolded by opening a page in it; its path in the top bar; New subpage from the right-click', async ({
   page,
 }) => {
   const make = async (body: object): Promise<{ id: number }> =>
@@ -306,6 +307,13 @@ test('folds a page, kept after a reload, unfolded by opening a page in it; New s
   await expect(heading(page)).toHaveText('Seams');
   await expect(currentRow(page)).toHaveText('Seams');
   await expect.poll(folded).toBe(false);
+
+  // The top bar's path: the folder, the page above, then Seams; the page above opens from it
+  const path = page.getByRole('navigation', { name: 'Path' });
+  await expect(path).toHaveText(`${DEFAULT_SECTION_NAME}/Welds/Seams`);
+  await path.getByRole('button', { name: 'Welds' }).click();
+  await expect(heading(page)).toHaveText('Welds');
+  await expect(path).toHaveText(`${DEFAULT_SECTION_NAME}/Welds`);
 
   // The right-click's New subpage: a whiteboard under Welds, its title being typed
   await treeName(page, 'Welds').click({ button: 'right' });

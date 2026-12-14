@@ -336,6 +336,12 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Welds');
     expect(tree().getByRole('button', { name: 'Project Flux' })).toBeDefined();
     expect(document.title).toBe('Welds – Flux');
+
+    // A subpage's path names the page above it, which opens from its crumb
+    const path = screen.getByRole('navigation', { name: 'Path' });
+    expect(path.textContent).toBe('Notes/Geometry/Welds');
+    fireEvent.click(within(path).getByRole('button', { name: 'Geometry' }));
+    expect(engine.notebook.openPage).toHaveBeenCalledWith(1);
   });
 
   it('renames the project from its menu and the page from its header', async () => {
