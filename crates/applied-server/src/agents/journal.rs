@@ -313,6 +313,23 @@ pub fn brick_json(brick: &BrickFields) -> Value {
         if brick.rich == Some(true) {
             record.insert("rich".into(), json!(true));
         }
+
+        // The POCs' values only when they are not today's (docs/specs/figma-like-pocs.md)
+        for (name, given) in [
+            ("font", u32::from(brick.font)),
+            ("lineHeight", u32::from(brick.line_height)),
+            ("shadow", brick.shadow),
+            ("sizing", u32::from(brick.sizing)),
+            ("imageFit", u32::from(brick.image_fit)),
+        ] {
+            if given != 0 {
+                record.insert(name.into(), json!(given));
+            }
+        }
+
+        if brick.dotted {
+            record.insert("dotted".into(), json!(true));
+        }
     }
 
     value

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { encodeArrows, type ArrowFields } from '../src/board.arrow.js';
 import { allocateBricks, type Bricks } from '../src/board.brick.js';
 import { parseChanges } from '../src/board.change.js';
-import { decodeChunk, encodeChunk } from '../src/board.chunk.js';
+import { chunkBricks, decodeChunk, encodeChunk } from '../src/board.chunk.js';
 import { arrangeGraph, type GraphLink, type GraphPlaced } from '../src/board.graph.js';
 import {
   type LayoutBox,
@@ -60,6 +60,12 @@ type Row = Record<
   // Only in the case of looks (docs/specs/free-values.md)
   borderWidth?: number;
   textPx?: number;
+  // Only in the case of extras (docs/specs/figma-like-pocs.md)
+  font?: number;
+  lineHeight?: number;
+  shadow?: number;
+  sizing?: number;
+  imageFit?: number;
 };
 
 const read = <T>(name: string): T[] =>
@@ -119,6 +125,11 @@ describe('the shared fixtures', () => {
         bricks.rich[i] = row.rich ?? 0;
         bricks.borderWidth[i] = row.borderWidth ?? 0;
         bricks.textPx[i] = row.textPx ?? 0;
+        bricks.font[i] = row.font ?? 0;
+        bricks.lineHeight[i] = row.lineHeight ?? 0;
+        bricks.shadow[i] = row.shadow ?? 0;
+        bricks.sizing[i] = row.sizing ?? 0;
+        bricks.imageFit[i] = row.imageFit ?? 0;
         bricks.text[i] = row.text;
         bricks.points[i] = bytesOf(row.points);
         bricks.groups[i] = row.groups;
@@ -130,6 +141,23 @@ describe('the shared fixtures', () => {
       expect(Array.from(decodeChunk(bytes.buffer).order), fixture.name).toEqual(
         fixture.bricks.map((row) => row.order),
       );
+
+      // The values of the bricks read back as written, the POCs' too (docs/specs/figma-like-pocs.md)
+      const back = chunkBricks(decodeChunk(bytes.buffer));
+
+      for (const key of [
+        'dashed',
+        'font',
+        'lineHeight',
+        'shadow',
+        'sizing',
+        'imageFit',
+        'imageAverage',
+      ] as const) {
+        expect(Array.from(back[key]), `${fixture.name}: ${key}`).toEqual(Array.from(bricks[key]));
+      }
+
+      expect(back.image, fixture.name).toEqual(bricks.image);
     }
   });
 

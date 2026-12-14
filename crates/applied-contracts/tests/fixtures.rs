@@ -111,6 +111,12 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
                 layout: number(&row["layout"]) as u32,
                 look: row["look"].as_f64().unwrap_or_default() as u32,
                 rich: row["rich"].as_f64().unwrap_or_default() as u8,
+                // Only in the case of extras (docs/specs/figma-like-pocs.md)
+                font: row["font"].as_f64().unwrap_or_default() as u8,
+                line_height: row["lineHeight"].as_f64().unwrap_or_default() as u8,
+                shadow: row["shadow"].as_f64().unwrap_or_default() as u32,
+                sizing: row["sizing"].as_f64().unwrap_or_default() as u8,
+                image_fit: row["imageFit"].as_f64().unwrap_or_default() as u8,
             });
         }
 
@@ -144,6 +150,16 @@ fn encodes_each_chunk_to_the_bytes_recorded() {
             "{}",
             fixture["name"]
         );
+        // The POCs' values, the dots and the pictures filling boxes read back
+        // (docs/specs/figma-like-pocs.md)
+        let name = &fixture["name"];
+        assert_eq!(decoded.bricks.dashed, bricks.dashed, "{name}");
+        assert_eq!(decoded.bricks.font, bricks.font, "{name}");
+        assert_eq!(decoded.bricks.line_height, bricks.line_height, "{name}");
+        assert_eq!(decoded.bricks.shadow, bricks.shadow, "{name}");
+        assert_eq!(decoded.bricks.sizing, bricks.sizing, "{name}");
+        assert_eq!(decoded.bricks.image_fit, bricks.image_fit, "{name}");
+        assert_eq!(decoded.bricks.image, bricks.image, "{name}");
     }
 }
 
@@ -193,6 +209,11 @@ fn encodes_each_arrows_snapshot_to_the_bytes_recorded() {
                 color: small(&arrow["color"]),
                 groups: ids_of(&arrow["groups"]),
                 locked: arrow["locked"].as_bool().unwrap(),
+                // Left out for today's look (docs/specs/figma-like-pocs.md)
+                line_width: arrow["lineWidth"].as_f64().unwrap_or_default() as u8,
+                text_px: arrow["textPx"].as_f64().unwrap_or_default() as u8,
+                line_height: arrow["lineHeight"].as_f64().unwrap_or_default() as u8,
+                dotted: arrow["dotted"].as_bool().unwrap_or(false),
             })
             .collect();
 
@@ -280,6 +301,21 @@ fn change_json(change: &BoardChange) -> Value {
             if brick.text_px != 0 {
                 fields.insert("textPx".into(), json!(brick.text_px));
             }
+            // The POCs' values only when they are not today's (docs/specs/figma-like-pocs.md)
+            for (name, value) in [
+                ("font", u32::from(brick.font)),
+                ("lineHeight", u32::from(brick.line_height)),
+                ("shadow", brick.shadow),
+                ("sizing", u32::from(brick.sizing)),
+                ("imageFit", u32::from(brick.image_fit)),
+            ] {
+                if value != 0 {
+                    fields.insert(name.into(), json!(value));
+                }
+            }
+            if brick.dotted {
+                fields.insert("dotted".into(), json!(true));
+            }
             Value::Object(change)
         })
         .unwrap(),
@@ -322,6 +358,12 @@ fn change_json(change: &BoardChange) -> Value {
             put("rich", fields.rich.map(|v| json!(v)));
             put("borderWidth", fields.border_width.map(|v| json!(v)));
             put("textPx", fields.text_px.map(|v| json!(v)));
+            put("font", fields.font.map(|v| json!(v)));
+            put("lineHeight", fields.line_height.map(|v| json!(v)));
+            put("shadow", fields.shadow.map(|v| json!(v)));
+            put("sizing", fields.sizing.map(|v| json!(v)));
+            put("imageFit", fields.image_fit.map(|v| json!(v)));
+            put("dotted", fields.dotted.map(|v| json!(v)));
 
             json!({ "op": "update", "id": id, "fields": patch })
         }
@@ -339,7 +381,27 @@ fn change_json(change: &BoardChange) -> Value {
                 "groups": arrow.groups,
                 "locked": arrow.locked,
             },
-        }),
+        })
+        .as_object()
+        .cloned()
+        .map(|mut change| {
+            // The POCs' values only when they are not today's (docs/specs/figma-like-pocs.md)
+            let fields = change["arrow"].as_object_mut().unwrap();
+            for (name, value) in [
+                ("lineWidth", arrow.line_width),
+                ("textPx", arrow.text_px),
+                ("lineHeight", arrow.line_height),
+            ] {
+                if value != 0 {
+                    fields.insert(name.into(), json!(value));
+                }
+            }
+            if arrow.dotted {
+                fields.insert("dotted".into(), json!(true));
+            }
+            Value::Object(change)
+        })
+        .unwrap(),
         BoardChange::UpdateArrow { id, fields } => {
             let mut patch = Map::new();
             let mut put = |name: &str, value: Option<Value>| {
@@ -361,6 +423,10 @@ fn change_json(change: &BoardChange) -> Value {
             put("color", fields.color.map(|v| json!(v)));
             put("groups", fields.groups.as_ref().map(|v| json!(v)));
             put("locked", fields.locked.map(|v| json!(v)));
+            put("lineWidth", fields.line_width.map(|v| json!(v)));
+            put("textPx", fields.text_px.map(|v| json!(v)));
+            put("lineHeight", fields.line_height.map(|v| json!(v)));
+            put("dotted", fields.dotted.map(|v| json!(v)));
 
             json!({ "op": "update", "kind": "arrow", "id": id, "fields": patch })
         }

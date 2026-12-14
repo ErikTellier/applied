@@ -599,6 +599,7 @@ impl Sheet {
         bricks.rich.push(u8::from(look.rich));
         bricks.border_width.push(0);
         bricks.text_px.push(0);
+        bricks.push_extras(0, 0, 0, 0, 0);
         self.containers.push(container);
 
         bricks.len() - 1
@@ -962,6 +963,10 @@ impl Sheet {
             color: link.color,
             groups: Vec::new(),
             locked: false,
+            line_width: 0,
+            text_px: 0,
+            line_height: 0,
+            dotted: false,
         });
     }
 
@@ -2251,6 +2256,7 @@ fn sprint_board(sheet: &mut Sheet) {
         columns: 2,
         children: CHILDREN_FILL,
         direction: DIRECTION_DOWN,
+        free: false,
     };
     let mut tickets = Vec::new();
 

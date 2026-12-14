@@ -23,6 +23,11 @@
 // colours, one byte an arrow (0 to 254: the theme's 0 to 7, then the board's own), padded to a
 // multiple of 4; the style's bits 2–4 then hold the colour only when it is the theme's. Version 9
 // is read with its colour from the style.
+//
+// Version 11 (docs/specs/figma-like-pocs.md, the Storage) follows the colours with four u8
+// columns: the line's own width in half units (0 for Thin or Thick), the label's own size in board
+// units (0 for its preset's), the label's line height in percent (0 for the default) and the line's
+// kind (bit 0: dotted, its flags then dashed). Version 10 and before are read with every one 0.
 
 use crate::brick::{FIRST_BOARD_COLOR, group_rule};
 
@@ -69,7 +74,17 @@ pub const MAX_BENDS: usize = 16;
 
 /// The snapshot's magic, version and sizes.
 pub const ARROWS_MAGIC: &[u8; 4] = b"ARW1";
-pub const ARROWS_VERSION: u32 = 10;
+pub const ARROWS_VERSION: u32 = 11;
+
+/// The version before the POCs' values (docs/specs/figma-like-pocs.md): read with every one 0.
+pub const ARROWS_VERSION_BEFORE_POCS: u32 = 10;
+
+/// The bytes of an arrow's POCs' values (version 11): its line width, label size and line height,
+/// and its line's kind.
+pub const POC_ARROW_BYTES: usize = 4;
+
+// The line's kind's bit marking a dotted line (version 11)
+const DOTTED_LINE: u8 = 1;
 /// The version before the colours' column (docs/specs/free-values.md): version 10's layout without
 /// it, the colour read from the style's bits 2–4.
 pub const ARROWS_VERSION_BEFORE_PAINTS: u32 = 9;
@@ -146,6 +161,14 @@ pub struct ArrowFields<B = Option<u64>> {
     pub groups: Vec<u32>,
     /// Whether it is locked (docs/specs/lock.md): it keeps its ends and bends.
     pub locked: bool,
+    /// The POCs' values (docs/specs/figma-like-pocs.md, the Storage), each 0 (false) for today's
+    /// look: the line's own width in half units (1 to 24; Thin or Thick as `width` says when 0),
+    /// the label's own size in board units (8 to 128), its line height in percent (100 to 200),
+    /// and dots (a dashed line's: `dashed` is then true).
+    pub line_width: u8,
+    pub text_px: u8,
+    pub line_height: u8,
+    pub dotted: bool,
 }
 
 /// ArrowsError
@@ -194,7 +217,9 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
     let hosts_at = groups_at + (count + 1 + group_length) * 4;
     // The colours' column after the hosts, padded to a multiple of 4
     let paints_at = hosts_at + count * 8;
-    let mut out = vec![0u8; paints_at + count.div_ceil(4) * 4];
+    // The POCs' four columns after the colours (version 11)
+    let pocs_at = paints_at + count.div_ceil(4) * 4;
+    let mut out = vec![0u8; pocs_at + count * POC_ARROW_BYTES];
     out[0..4].copy_from_slice(ARROWS_MAGIC);
     out[4..8].copy_from_slice(&ARROWS_VERSION.to_le_bytes());
     out[8..12].copy_from_slice(&(count as u32).to_le_bytes());
@@ -262,6 +287,10 @@ pub fn encode_arrows(ids: &[u64], arrows: &[ArrowFields]) -> Result<Vec<u8>, Arr
         out[groups_at + (i + 1) * 4..groups_at + (i + 1) * 4 + 4]
             .copy_from_slice(&(group_at as u32).to_le_bytes());
         out[paints_at + i] = arrow.color;
+        out[pocs_at + i] = arrow.line_width;
+        out[pocs_at + count + i] = arrow.text_px;
+        out[pocs_at + count * 2 + i] = arrow.line_height;
+        out[pocs_at + count * 3 + i] = if arrow.dotted { DOTTED_LINE } else { 0 };
         out[sizes_at + i] = (arrow.text_size & 3)
             | if arrow.color < FIRST_BOARD_COLOR {
                 arrow.color << 2
@@ -331,6 +360,7 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
     let grouped = version >= ARROWS_VERSION_BEFORE_LOCKS;
     let hosted = version > ARROWS_VERSION_BEFORE_HOSTS;
     let painted = version > ARROWS_VERSION_BEFORE_PAINTS;
+    let pocked = version > ARROWS_VERSION_BEFORE_POCS;
     let count = u32_at(bytes, 8) as usize;
     let bend_count = u32_at(bytes, 12) as usize;
     let (arrow_bytes, bend_bytes) = if wide {
@@ -367,8 +397,11 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
         fixed + text_length
     };
     let paints_at = hosts_at + count * 8;
-    let length = if painted {
-        paints_at + count.div_ceil(4) * 4
+    let pocs_at = paints_at + count.div_ceil(4) * 4;
+    let length = if pocked {
+        pocs_at + count * POC_ARROW_BYTES
+    } else if painted {
+        pocs_at
     } else if hosted {
         paints_at
     } else {
@@ -432,6 +465,14 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
             None
         } else {
             Some(u64::from(value))
+        }
+    };
+    // The POCs' column k's value of arrow i; 0 before version 11
+    let poc = |k: usize, i: usize| {
+        if pocked {
+            bytes[pocs_at + k * count + i]
+        } else {
+            0
         }
     };
     // The host of the start (k 0) or the end (k 1); none before version 9
@@ -510,6 +551,10 @@ pub fn decode_arrows(bytes: &[u8]) -> Result<(Vec<u64>, Vec<ArrowFields>), Arrow
                 (bytes[sizes_at + i] >> 2) & 7
             },
             locked: bytes[sizes_at + i] & LOCKED_STYLE != 0,
+            line_width: poc(0, i),
+            text_px: poc(1, i),
+            line_height: poc(2, i),
+            dotted: poc(3, i) & DOTTED_LINE != 0,
             groups: if grouped {
                 let from = u32_at(bytes, groups_at + i * 4) as usize;
                 let to = u32_at(bytes, groups_at + (i + 1) * 4) as usize;
@@ -612,6 +657,10 @@ mod tests {
             color: 5,
             groups: vec![12, 7],
             locked: true,
+            line_width: 0,
+            text_px: 0,
+            line_height: 0,
+            dotted: false,
         }
     }
 
@@ -631,11 +680,12 @@ mod tests {
         let arrows = vec![arrow(vec![]), hosted];
         let bytes = encode_arrows(&[1, 7], &arrows).unwrap();
         // The groups on the next multiple of 4: three offsets, then two groups an arrow; then
-        // the hosts, two columns of two; then the colours, two bytes padded to 4
+        // the hosts, two columns of two; then the colours, two bytes padded to 4; then the POCs'
+        // four columns of a byte an arrow
         let texts_end = 16 + 2 * 64 + 4 + 2 * 16 + 2 * "Requête".len();
         assert_eq!(
             bytes.len(),
-            texts_end.div_ceil(4) * 4 + 3 * 4 + 4 * 4 + 2 * 8 + 4
+            texts_end.div_ceil(4) * 4 + 3 * 4 + 4 * 4 + 2 * 8 + 4 + 2 * POC_ARROW_BYTES
         );
         assert_eq!(decode_arrows(&bytes).unwrap(), (vec![1, 7], arrows));
     }
@@ -650,7 +700,7 @@ mod tests {
         // Version 9: no colours' column, the theme's colour in the style
         let themed = arrow(vec![]);
         let mut old = encode_arrows(&[1], std::slice::from_ref(&themed)).unwrap();
-        old.truncate(old.len() - 4);
+        old.truncate(old.len() - POC_ARROW_BYTES - 4);
         old[4..8].copy_from_slice(&9u32.to_le_bytes());
         assert_eq!(decode_arrows(&old).unwrap(), (vec![1], vec![themed]));
     }
@@ -659,7 +709,7 @@ mod tests {
     fn reads_a_version_8_snapshot_with_no_host_and_nothing_carried() {
         let arrows = vec![arrow(vec![])];
         let mut old = encode_arrows(&[1], &arrows).unwrap();
-        old.truncate(old.len() - 8 - 4);
+        old.truncate(old.len() - POC_ARROW_BYTES - 8 - 4);
         old[4..8].copy_from_slice(&8u32.to_le_bytes());
         assert_eq!(decode_arrows(&old).unwrap(), (vec![1], arrows));
     }

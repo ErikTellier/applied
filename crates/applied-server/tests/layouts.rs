@@ -46,6 +46,7 @@ fn keeps_a_frames_layout_sends_it_live_bakes_it_and_refuses_it_elsewhere() {
         columns: 12,
         children: 3,
         direction: 0,
+        free: false,
     });
 
     serve(&board, async |app| {

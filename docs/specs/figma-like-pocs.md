@@ -129,3 +129,49 @@ same files.
 - `pnpm check`, then `pnpm check:full` before each commit; `pnpm bench:quick` after the Storage
   (the instance grows) and after the shadow.
 - The gallery's POC panel, drawn by an agent through the MCP, looked at in the running app.
+
+## As built
+
+### The Storage (wave 1)
+
+- **Dotted is its own field.** `dashed` stays a boolean everywhere (the page's fields, the
+  inspector, the history): a dotted border or line is `dotted: true`, which sets `dashed` too, and
+  is stored as the `dashed` column at 2 (`DASH_DOTTED`). A change giving `dashed` alone clears the
+  dots; one giving `dotted` alone keeps the dashes. Until wave 2 draws dots, a dotted brick or
+  arrow is drawn dashed: the chunk's style byte says dashed, the extras' fit byte (bit 1) says
+  dotted. The inspector of wave 2 should send `dotted` with `dashed`, as the page applies a
+  patch as it is and would keep its dots until the next reload.
+- **An arrow's stroke width is `lineWidth`** (column `line_width`), since `width` already holds
+  Thin or Thick (1-2). An arrow's `textPx` takes any 0 or 8-128: no preset is folded into it, as a
+  brick's is.
+- **Free layouts:** `Layout.free` (optional in TypeScript, so literals of before compile), bit 31
+  of the packed value, the gap in bits 15-22 and the padding in bits 23-30, 0-255 units
+  (`MAX_FREE_SPACING`). `MAX_LAYOUT_VALUE` keeps the index form's 2^15 - 1, and `FREE_LAYOUT` is
+  the bit; `layoutGap` / `layoutPadding` (`layout_gap` / `layout_padding`) read either form, and
+  `placeChildren` and `arrangeGraph` use them.
+- **Rules:** an image fit other than cover only on a rectangle or an ellipse; a hash on a
+  rectangle or an ellipse (a picture filling it), still none on the other shapes. The chunk lists
+  an image index for any shape holding a hash.
+- **Chunk v21:** after the sizes, the extras: their count (u32), their indexes (u32), then four u8
+  columns (font, line height, sizing, fit: bit 0 the image's fit, bit 1 dotted), then the shadows
+  (u32): 12 bytes a listed brick, ending on a multiple of 4. A brick is listed when any of them is
+  not 0 or it is dotted. Version 20 is still read, every value 0.
+- **Arrows v11:** after the colours, four u8 columns of one byte an arrow (line width, label
+  size, line height, lines: bit 0 dotted). `ARROW_BYTES` keeps meaning the fixed part before the
+  texts; `POC_ARROW_BYTES` (4) is the new part's. The decoder sets the new optional fields only
+  when they are not 0, so an arrow of before reads equal to what it was.
+- **Migration** `20270114000000_pocs_storage.sql`: `brick` and `arrow` rebuilt (the dashed CHECK
+  widened to 0-2, the new columns with their CHECKs), their rows, ids and indexes kept;
+  `brick_change` and `arrow_change` get the new columns, NOT NULL DEFAULT 0.
+- **The page:** a GPU instance is 32 bytes, the shadow in bytes 28-31 from the chunk's extras or
+  the live brick (`SHADOW_OFFSET`, `shadowAt`), read by no shader yet. A loaded chunk keeps its
+  extras (`extraFieldsAt`), so a baked brick's fields carry its values into an edit, the history
+  undoes them as any field (bricks and arrows, their absent values 0), and the clipboard carries
+  them through `parseFields`. The agents' journal writes them back with a brick it recreates.
+- **Bench (`pnpm bench:quick`, 2026-12-15):** a first run, on a machine loaded by another
+  application, doubled every figure (the server's own times too) and was set aside. Run again
+  with that load lower: 26 passed, 2 failed. The live bake of a chunk took 722 ms against the
+  spec's 500 ms, as the baseline does (697 ms, within its tolerance): not this change. The
+  frame drag's p95 was 11.1 ms against 5.7 ms, and passed twice when run alone (`-g frames.md`),
+  its dropped share 0.002 against 0.004. Better than the baseline: a cold open's preview 124.7 ms
+  (147.2), a paste 19.8 ms (28.8), a layout's sibling 10 ms (19). The baseline is not updated.

@@ -45,6 +45,15 @@ import {
   NO_IMAGE,
   isImageHash,
   TEXT_SIZES,
+  hasImageFill,
+  isLineHeight,
+  isShadow,
+  isSizing,
+  MAX_BORDER_HALVES as MAX_LINE_HALVES,
+  MAX_FONT,
+  MAX_IMAGE_FIT,
+  MAX_LINE_HEIGHT,
+  MIN_LINE_HEIGHT,
 } from './board.brick.js';
 import { CHUNK_STEP } from './board.chunk.js';
 import { isLayout, NO_LAYOUT } from './board.layout.js';
@@ -137,6 +146,17 @@ export interface BrickFields {
   /** The text's own size in board units (docs/specs/free-values.md), absent or 0 for its
    * preset's: a pair textOfSize gives. */
   textPx?: number;
+  /** The values of the Figma-like POCs (docs/specs/figma-like-pocs.md, the Storage), each absent
+   * or 0 (false) for today's look: the text's font (fontOf), its line height in percent (100 to
+   * 200), the drop shadow, packed (packShadow), the sizing along each axis (sizingOf), how a
+   * picture fills the box (IMAGE_FIT_COVER or IMAGE_FIT_CONTAIN), and a dashed border's dots
+   * (`dashed` true and `dotted` true: the column's DASH_DOTTED). */
+  font?: number;
+  lineHeight?: number;
+  shadow?: number;
+  sizing?: number;
+  imageFit?: number;
+  dotted?: boolean;
 }
 
 /**
@@ -160,20 +180,27 @@ export interface BrickFields {
  * (docs/specs/container-layout.md); corners, a slant and points are a rectangle's, a
  * fill opacity a filled shape's, and a rectangle or an ellipse may be 8 a side
  * (docs/specs/shape-settings.md); a stroke, an image and an icon have no rich text
- * (docs/specs/rich-text.md).
- * The text, the points, the angle, the image, the inside, the layout, the look and the rich flag
- * are checked only when given (an update may leave them).
+ * (docs/specs/rich-text.md); a rectangle (its figures too) and an ellipse may hold a picture, as
+ * their fill, and its fit (docs/specs/figma-like-pocs.md).
+ * The text, the points, the angle, the image, the inside, the layout, the look, the rich flag and
+ * the image fit are checked only when given (an update may leave them).
  */
 export function brickRule(
   brick: Pick<BrickFields, 'width' | 'height' | 'fill' | 'border' | 'shape'> &
     Partial<
       Pick<
         BrickFields,
-        'text' | 'points' | 'angle' | 'image' | 'inside' | 'layout' | 'look' | 'rich'
+        'text' | 'points' | 'angle' | 'image' | 'inside' | 'layout' | 'look' | 'rich' | 'imageFit'
       >
     >,
   was?: number,
 ): string | undefined {
+  // A picture fills a rectangle or an ellipse too (docs/specs/figma-like-pocs.md): a box of
+  // those shapes may hold a hash, and an image fit
+  if (brick.imageFit !== undefined && brick.imageFit !== 0 && !hasImageFill(brick.shape)) {
+    return 'only a rectangle or an ellipse has an image fit';
+  }
+
   if (brick.inside !== undefined && brick.inside !== 0 && brick.shape !== SHAPE_CARD) {
     return 'only a card has an inside';
   }
@@ -226,8 +253,8 @@ export function brickRule(
       : undefined;
   }
 
-  if (brick.image !== undefined && brick.image !== NO_IMAGE) {
-    return 'only an image has a hash';
+  if (brick.image !== undefined && brick.image !== NO_IMAGE && !hasImageFill(brick.shape)) {
+    return 'only an image, a rectangle or an ellipse has a hash';
   }
 
   const icon = brick.shape === SHAPE_ICON;
@@ -525,7 +552,50 @@ const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => Br
 
     return px;
   },
+  font: (value, path) => integer(value, path, MAX_FONT),
+  lineHeight: (value, path) => lineHeightOf(value, path),
+  shadow: (value, path) => {
+    if (!isShadow(value)) {
+      throw new ChangeError(
+        path,
+        'not a shadow: x and y -64 to 63, a blur 0 to 64 and a paint 0 to 254, packed',
+      );
+    }
+
+    return value;
+  },
+  sizing: (value, path) => {
+    const sizing = integer(value, path, 255);
+
+    if (!isSizing(sizing)) {
+      throw new ChangeError(path, 'not a sizing: 0 to 2 a side, the width in bits 0-1');
+    }
+
+    return sizing;
+  },
+  imageFit: (value, path) => integer(value, path, MAX_IMAGE_FIT),
+  dotted: (value, path) => {
+    if (typeof value !== 'boolean') {
+      throw new ChangeError(path, 'not a boolean');
+    }
+
+    return value;
+  },
 };
+
+// A line height (docs/specs/figma-like-pocs.md): 0 for the default, else 100 to 200 percent
+function lineHeightOf(value: unknown, path: string): number {
+  const height = integer(value, path, MAX_LINE_HEIGHT);
+
+  if (!isLineHeight(height)) {
+    throw new ChangeError(
+      path,
+      `not 0 nor an integer from ${String(MIN_LINE_HEIGHT)} to ${String(MAX_LINE_HEIGHT)}`,
+    );
+  }
+
+  return height;
+}
 
 /**
  * groupsOf
@@ -686,6 +756,18 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
         continue;
       }
 
+      // Nor the POCs' values: today's look (figma-like-pocs.md)
+      if (
+        name === 'font' ||
+        name === 'lineHeight' ||
+        name === 'shadow' ||
+        name === 'sizing' ||
+        name === 'imageFit' ||
+        name === 'dotted'
+      ) {
+        continue;
+      }
+
       if (all) {
         throw new ChangeError(`${path}.${name}`, 'missing');
       }
@@ -714,6 +796,14 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
     Object.assign(fields, textOfSize(fields.textPx));
   } else if (fields.textPx === undefined && fields.textSize !== undefined && !all) {
     fields.textPx = 0;
+  }
+
+  // Dots are a dashed line's: dotted sets the dash; a dash given alone clears the dots
+  // (docs/specs/figma-like-pocs.md)
+  if (fields.dotted === true) {
+    fields.dashed = true;
+  } else if (fields.dotted === undefined && fields.dashed !== undefined && !all) {
+    fields.dotted = false;
   }
 
   const rule = all ? brickRule(fields as BrickFields) : undefined;
@@ -812,6 +902,10 @@ const ARROW_FIELDS = [
   'color',
   'groups',
   'locked',
+  'lineWidth',
+  'textPx',
+  'lineHeight',
+  'dotted',
 ] as const;
 
 /**
@@ -885,6 +979,11 @@ export function parseArrowFields(
         continue;
       }
 
+      // Nor the POCs' values: today's look, the fields absent (figma-like-pocs.md)
+      if (name === 'lineWidth' || name === 'textPx' || name === 'lineHeight' || name === 'dotted') {
+        continue;
+      }
+
       if (all) {
         throw new ChangeError(at, 'missing');
       }
@@ -939,6 +1038,21 @@ export function parseArrowFields(
 
         fields.dashed = received;
         break;
+      // The POCs' values (docs/specs/figma-like-pocs.md): the line's own width in half units (0
+      // keeps Thin or Thick), the label's own size (0, or 8 to 128 units) and line height, dots
+      case 'lineWidth':
+        fields.lineWidth = integer(received, at, MAX_LINE_HALVES);
+        break;
+      case 'textPx':
+        // Any whole size: a label's presets are its own, S to XL
+        fields.textPx = FIELDS.textPx(received, at) ?? 0;
+        break;
+      case 'lineHeight':
+        fields.lineHeight = lineHeightOf(received, at);
+        break;
+      case 'dotted':
+        fields.dotted = FIELDS.dotted(received, at) ?? false;
+        break;
       case 'heads': {
         // Bit 0 a head at the start, bit 1 at the end: Arrow heads, unless named apart
         const bits = integer(received, at, 3);
@@ -973,6 +1087,13 @@ export function parseArrowFields(
     fields.startHead ??= HEAD_NONE;
     fields.endHead ??= HEAD_NONE;
     fields.route ??= ROUTE_ELBOW;
+  }
+
+  // As a brick's border: dotted sets the dash, a dash given alone clears the dots
+  if (fields.dotted === true) {
+    fields.dashed = true;
+  } else if (fields.dotted === undefined && fields.dashed !== undefined && !all) {
+    fields.dotted = false;
   }
 
   // Both ends given: a carried end needs the other anchored (an update of one end alone is

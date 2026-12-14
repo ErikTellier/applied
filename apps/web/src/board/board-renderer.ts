@@ -1697,6 +1697,7 @@ export class BoardRenderer {
         icons: next.chunk.icons,
         insides: next.chunk.insides,
         layouts: next.chunk.layouts,
+        extras: next.chunk.extras,
       });
       // The arrows anchored to its bricks routed from them
       this.editor.arrows.bricksArrived(next.place.cx, next.place.cy, ids, instances);

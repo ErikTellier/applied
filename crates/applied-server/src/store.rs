@@ -7,7 +7,8 @@ use std::collections::HashMap;
 
 use applied_contracts::arrow::ArrowFields;
 use applied_contracts::brick::{
-    Bricks, MAX_GROUP_ID, ORDER_START, angle_of, groups_from_blob, groups_to_blob, in_inside,
+    Bricks, DASH_DOTTED, MAX_GROUP_ID, ORDER_START, angle_of, groups_from_blob, groups_to_blob,
+    in_inside,
 };
 use applied_contracts::chunk::cell_of;
 use applied_contracts::numbers::{f32_stored, f32_value, json_f32, json_number};
@@ -201,7 +202,8 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
              look, -- 0, today's look, for one before the looks
              rich, -- 0, a text drawn as typed, for one before the rich texts
              border_width, -- 0, its preset's, for one before the free widths
-             text_px -- 0, its preset's, for one before the free text sizes
+             text_px, -- 0, its preset's, for one before the free text sizes
+             font, line_height, shadow, sizing, image_fit -- 0, none, for one before the POCs
              FROM brick_change WHERE seq > ?1 GROUP BY brick_id ORDER BY brick_id",
         )?
         .query_map([baked], |row| {
@@ -273,6 +275,28 @@ pub fn read_board(connection: &mut Connection) -> Result<Option<KnownBoard>, DbE
                 && row.get::<_, i64>(29)? != 0
             {
                 fields.insert("textPx".into(), json!(row.get::<_, i64>(29)?));
+            }
+
+            // The POCs' values, each only when it is not today's; a dotted border is stored as
+            // dashed 2 (docs/specs/figma-like-pocs.md)
+            if let Some(fields) = brick.as_object_mut() {
+                for (k, name) in [
+                    (30, "font"),
+                    (31, "lineHeight"),
+                    (32, "shadow"),
+                    (33, "sizing"),
+                    (34, "imageFit"),
+                ] {
+                    let value = row.get::<_, i64>(k)?;
+
+                    if value != 0 {
+                        fields.insert(name.into(), json!(value));
+                    }
+                }
+
+                if row.get::<_, i64>(9)? == i64::from(DASH_DOTTED) {
+                    fields.insert("dotted".into(), json!(true));
+                }
             }
 
             // An image's average colour beside it, drawn while its picture loads
@@ -475,7 +499,7 @@ pub fn arrow_json(arrow: &ArrowFields) -> Value {
         value
     };
 
-    json!({
+    let mut value = json!({
         "start": end(&arrow.start),
         "end": end(&arrow.end),
         "width": arrow.width,
@@ -490,7 +514,27 @@ pub fn arrow_json(arrow: &ArrowFields) -> Value {
         "color": arrow.color,
         "groups": arrow.groups,
         "locked": arrow.locked,
-    })
+    });
+
+    // The POCs' values only when they are not today's, as the snapshot's decoder gives them
+    // (docs/specs/figma-like-pocs.md)
+    if let Some(fields) = value.as_object_mut() {
+        for (name, given) in [
+            ("lineWidth", arrow.line_width),
+            ("textPx", arrow.text_px),
+            ("lineHeight", arrow.line_height),
+        ] {
+            if given != 0 {
+                fields.insert(name.into(), json!(given));
+            }
+        }
+
+        if arrow.dotted {
+            fields.insert("dotted".into(), json!(true));
+        }
+    }
+
+    value
 }
 
 /// write_title
@@ -642,8 +686,8 @@ pub fn replace_bricks(
 
     {
         let mut insert = transaction.prepare(
-            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, cell_x, cell_y)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)",
+            "INSERT INTO brick (id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image, inside, inside_scale, layout, look, rich, border_width, text_px, font, line_height, shadow, sizing, image_fit, cell_x, cell_y)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34)",
         )?;
 
         for i in 0..bricks.len() {
@@ -677,6 +721,11 @@ pub fn replace_bricks(
                 bricks.rich[i],
                 bricks.border_width[i],
                 bricks.text_px[i],
+                bricks.font[i],
+                bricks.line_height[i],
+                bricks.shadow[i],
+                bricks.sizing[i],
+                bricks.image_fit[i],
                 cell_of(x),
                 cell_of(y),
             ])?;

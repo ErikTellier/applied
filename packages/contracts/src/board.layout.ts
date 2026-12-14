@@ -70,6 +70,9 @@ export const NO_LAYOUT = 0;
  *   - columns:  a grid's columns, MIN_LAYOUT_COLUMNS to MAX_LAYOUT_COLUMNS (kept for the others)
  *   - children: CHILDREN_FILL, CHILDREN_START, CHILDREN_MIDDLE or CHILDREN_END
  *   - direction: DIRECTION_DOWN or DIRECTION_RIGHT, for Tree and Layers (kept for the others)
+ *   - free:     true for free values (docs/specs/figma-like-pocs.md): the gap and the padding are
+ *               then in board units, 0 to MAX_FREE_SPACING, not indexes; absent or false for the
+ *               indexes, as every layout before
  */
 export interface Layout {
   readonly mode: number;
@@ -78,6 +81,7 @@ export interface Layout {
   readonly columns: number;
   readonly children: number;
   readonly direction: number;
+  readonly free?: boolean;
 }
 
 /** The layout a frame gets when one is set with nothing else said: a column, gap 0, padding 16. */
@@ -92,16 +96,25 @@ export const DEFAULT_LAYOUT: Layout = {
 
 // The bits of a packed layout: the mode's low bits (0–1), the gap (2–4), the padding (5–6), the
 // columns less MIN_LAYOUT_COLUMNS (7–10), the children (11–12), the mode's high bit (13) and the
-// direction (14)
+// direction (14). A layout of free values (docs/specs/figma-like-pocs.md) sets bit 31 and holds its
+// gap in bits 15–22 and its padding in 23–30, in board units, its bits 2–6 then 0
 const GAP_SHIFT = 2;
+const FREE_GAP_SHIFT = 15;
+const FREE_PADDING_SHIFT = 23;
 const PADDING_SHIFT = 5;
 const COLUMNS_SHIFT = 7;
 const CHILDREN_SHIFT = 11;
 const MODE_HIGH_SHIFT = 13;
 const DIRECTION_SHIFT = 14;
 
-/** The largest value a packed layout may have. */
+/** The largest value a packed layout of indexes may have (bit 31 clear). */
 export const MAX_LAYOUT_VALUE = (1 << 15) - 1;
+
+/** The bit marking a layout of free values: its gap and padding in board units. */
+export const FREE_LAYOUT = 0x8000_0000;
+
+/** The largest free gap or padding, in board units. */
+export const MAX_FREE_SPACING = 255;
 
 /**
  * packLayout
@@ -115,15 +128,24 @@ export function packLayout(layout: Layout): number {
     return NO_LAYOUT;
   }
 
-  return (
+  const shape =
     (layout.mode & 3) |
     ((layout.mode >>> 2) << MODE_HIGH_SHIFT) |
     (layout.direction << DIRECTION_SHIFT) |
-    (layout.gap << GAP_SHIFT) |
-    (layout.padding << PADDING_SHIFT) |
     ((layout.columns - MIN_LAYOUT_COLUMNS) << COLUMNS_SHIFT) |
-    (layout.children << CHILDREN_SHIFT)
-  );
+    (layout.children << CHILDREN_SHIFT);
+
+  if (layout.free === true) {
+    return (
+      (FREE_LAYOUT |
+        shape |
+        ((layout.gap & 0xff) << FREE_GAP_SHIFT) |
+        ((layout.padding & 0xff) << FREE_PADDING_SHIFT)) >>>
+      0
+    );
+  }
+
+  return shape | (layout.gap << GAP_SHIFT) | (layout.padding << PADDING_SHIFT);
 }
 
 /**
@@ -138,14 +160,48 @@ export function unpackLayout(value: number): Layout {
     return { ...DEFAULT_LAYOUT, mode: LAYOUT_NONE };
   }
 
-  return {
+  const shape = {
     mode: (value & 3) | (((value >>> MODE_HIGH_SHIFT) & 1) << 2),
-    gap: (value >>> GAP_SHIFT) & 7,
-    padding: (value >>> PADDING_SHIFT) & 3,
     columns: ((value >>> COLUMNS_SHIFT) & 15) + MIN_LAYOUT_COLUMNS,
     children: (value >>> CHILDREN_SHIFT) & 3,
     direction: (value >>> DIRECTION_SHIFT) & 1,
   };
+
+  if ((value & FREE_LAYOUT) !== 0) {
+    return {
+      ...shape,
+      gap: (value >>> FREE_GAP_SHIFT) & 0xff,
+      padding: (value >>> FREE_PADDING_SHIFT) & 0xff,
+      free: true,
+    };
+  }
+
+  return {
+    ...shape,
+    gap: (value >>> GAP_SHIFT) & 7,
+    padding: (value >>> PADDING_SHIFT) & 3,
+  };
+}
+
+/**
+ * layoutGap, layoutPadding
+ *
+ * Args:    layout: a frame's layout, unpacked
+ * Returns: its gap (a graph mode's from GRAPH_GAPS, another's from LAYOUT_GAPS) and its padding,
+ *          in board units: a free layout's as they are, a layout of indexes' from its lists
+ */
+export function layoutGap(layout: Layout): number {
+  if (layout.free === true) {
+    return layout.gap;
+  }
+
+  return isGraphMode(layout.mode)
+    ? (GRAPH_GAPS[layout.gap] ?? GRAPH_GAPS[0])
+    : (LAYOUT_GAPS[layout.gap] ?? 0);
+}
+
+export function layoutPadding(layout: Layout): number {
+  return layout.free === true ? layout.padding : (LAYOUT_PADDINGS[layout.padding] ?? 0);
 }
 
 /**
@@ -153,7 +209,8 @@ export function unpackLayout(value: number): Layout {
  *
  * Args:    value: anything
  * Returns: whether it is a packed layout: NO_LAYOUT, or an integer whose mode is one of the six
- *          and whose gap and columns are within their ranges
+ *          and whose gap and columns are within their ranges; of free values (bit 31), its bits
+ *          2–6 clear (docs/specs/figma-like-pocs.md)
  */
 export function isLayout(value: unknown): value is number {
   if (typeof value !== 'number' || !Number.isInteger(value)) {
@@ -164,7 +221,12 @@ export function isLayout(value: unknown): value is number {
     return true;
   }
 
-  if (value < 0 || value > MAX_LAYOUT_VALUE) {
+  const free = value >= FREE_LAYOUT && value <= 0xffff_ffff;
+
+  // A free layout's index bits (the gap's and the padding's, 2–6) stay clear
+  const indexBits = ((7 << GAP_SHIFT) | (3 << PADDING_SHIFT)) >>> 0;
+
+  if (free ? (value & indexBits) !== 0 : value < 0 || value > MAX_LAYOUT_VALUE) {
     return false;
   }
 
@@ -172,7 +234,7 @@ export function isLayout(value: unknown): value is number {
   return (
     layout.mode !== LAYOUT_NONE &&
     layout.mode <= LAYOUT_RADIAL &&
-    layout.gap < LAYOUT_GAPS.length &&
+    (free || layout.gap < LAYOUT_GAPS.length) &&
     layout.columns <= MAX_LAYOUT_COLUMNS
   );
 }
@@ -232,8 +294,8 @@ export function placeChildren(
     return { frame: roundBox(frame), children: children.map(roundBox) };
   }
 
-  const gap = LAYOUT_GAPS[layout.gap] ?? 0;
-  const padding = LAYOUT_PADDINGS[layout.padding] ?? 0;
+  const gap = layoutGap(layout);
+  const padding = layoutPadding(layout);
 
   if (layout.mode === LAYOUT_GRID) {
     return placeGrid(frame, layout, children, gap, padding);

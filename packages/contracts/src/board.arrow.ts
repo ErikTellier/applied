@@ -43,6 +43,12 @@
 // arrow (0 to 254: the theme's 0 to 7, then the board's own), padded to a multiple of 4; the
 // style's bits 2–4 then hold the colour only when it is the theme's. Version 9 and before are read
 // with their colour from the style.
+//
+// Version 11 (docs/specs/figma-like-pocs.md, the Storage) follows the colours with four uint8
+// columns: the line's own width in half units (0 for Thin or Thick, as the flags say), the label's
+// own size in board units (0 for its preset's), the label's line height in percent (0 for the
+// default) and the line's kind (bit 0: dotted, its flags then dashed). Version 10 and before are
+// read with every one 0.
 import { FIRST_BOARD_COLOR, MAX_GROUP_DEPTH, MAX_GROUP_ID, NO_GROUPS } from './board.brick.js';
 
 /** The sides of a brick an end may be anchored to, by value: top, right, bottom, left. */
@@ -98,13 +104,23 @@ export const MAX_BENDS = 16;
 export const ARROWS_MAGIC = 'ARW1';
 
 /** The version of the snapshot's format this codec writes (it reads versions 4 to 1 too). */
-export const ARROWS_VERSION = 10;
+export const ARROWS_VERSION = 11;
+
+/** The version before the POCs' values (docs/specs/figma-like-pocs.md): read with every one 0. */
+export const ARROWS_VERSION_BEFORE_POCS = 10;
 
 /** The size of a snapshot's header. */
 export const ARROWS_HEADER_BYTES = 16;
 
-/** The size of one arrow across the columns, its bends and its text apart. */
+/**
+ * The size of one arrow across the columns before its texts, its bends apart; the columns after
+ * them (groups, hosts, colours and, from version 11, POC_ARROW_BYTES) add theirs.
+ */
 export const ARROW_BYTES = 64;
+
+/** The bytes of an arrow's POCs' values (version 11): its line width, label size and line
+ * height, and its line's kind. */
+export const POC_ARROW_BYTES = 4;
 
 // Versions 5 to 7: an arrow's size (float32 places)
 const V7_ARROW_BYTES = 48;
@@ -179,6 +195,14 @@ export interface ArrowFields<B = number | null> {
   color: number;
   groups: number[];
   locked: boolean;
+  /** The values of the POCs (docs/specs/figma-like-pocs.md, the Storage), each absent or 0
+   * (false) for today's look: the line's own width in half units (1 to 24; Thin or Thick as
+   * `width` says when absent), the label's own size in board units (8 to 128), its line height
+   * in percent (100 to 200), and dots (a dashed line's: `dashed` is then true). */
+  lineWidth?: number;
+  textPx?: number;
+  lineHeight?: number;
+  dotted?: boolean;
 }
 
 /**
@@ -218,10 +242,13 @@ export function encodeArrows(ids: readonly number[], arrows: readonly ArrowField
   const hostsAt = groupsAt + (count + 1 + groupLength) * 4;
   // The colours' column after the hosts, padded to a multiple of 4
   const paintsAt = hostsAt + count * 8;
-  const buffer = new ArrayBuffer(paintsAt + Math.ceil(count / 4) * 4);
+  // The POCs' four columns after the colours (version 11)
+  const pocsAt = paintsAt + Math.ceil(count / 4) * 4;
+  const buffer = new ArrayBuffer(pocsAt + count * POC_ARROW_BYTES);
   const startArrow = new Uint32Array(buffer, hostsAt, count);
   const endArrow = new Uint32Array(buffer, hostsAt + count * 4, count);
   const colors = new Uint8Array(buffer, paintsAt, count);
+  const pocs = pocColumns(buffer, pocsAt, count);
   const header = new DataView(buffer);
 
   for (let i = 0; i < 4; i += 1) {
@@ -259,6 +286,10 @@ export function encodeArrows(ids: readonly number[], arrows: readonly ArrowField
     columns.at1[i] = arrow.end.at;
     columns.labelAt[i] = arrow.labelAt;
     colors[i] = arrow.color;
+    pocs.lineWidths[i] = arrow.lineWidth ?? 0;
+    pocs.textPxs[i] = arrow.textPx ?? 0;
+    pocs.lineHeights[i] = arrow.lineHeight ?? 0;
+    pocs.lines[i] = arrow.dotted === true ? DOTTED_LINE : 0;
     columns.styles[i] =
       arrowStyleOf(arrow.textSize, arrow.color < FIRST_BOARD_COLOR ? arrow.color : 0) |
       (arrow.locked ? LOCKED_STYLE : 0) |
@@ -360,6 +391,37 @@ export interface ArrowColumns {
   endArrow: Uint32Array;
   /** The arrows' colours, 0 to 254 (docs/specs/free-values.md) */
   colors: Uint8Array;
+  /** The POCs' values (docs/specs/figma-like-pocs.md): each arrow's line width in half units,
+   * label size in board units, label line height in percent (0 for none of its own), and line's
+   * kind (bit 0: dotted) */
+  lineWidths: Uint8Array;
+  textPxs: Uint8Array;
+  lineHeights: Uint8Array;
+  lines: Uint8Array;
+}
+
+// The line's kind's bit marking a dotted line (version 11)
+const DOTTED_LINE = 1;
+
+// The POCs' four columns of a snapshot of version 11, views on its buffer
+function pocColumns(
+  buffer: ArrayBuffer,
+  at: number,
+  count: number,
+): Pick<ArrowColumns, 'lineWidths' | 'textPxs' | 'lineHeights' | 'lines'> {
+  return {
+    lineWidths: new Uint8Array(buffer, at, count),
+    textPxs: new Uint8Array(buffer, at + count, count),
+    lineHeights: new Uint8Array(buffer, at + count * 2, count),
+    lines: new Uint8Array(buffer, at + count * 3, count),
+  };
+}
+
+// The POCs' columns of a snapshot before version 11: every value 0
+function noPocs(
+  count: number,
+): Pick<ArrowColumns, 'lineWidths' | 'textPxs' | 'lineHeights' | 'lines'> {
+  return pocColumns(new ArrayBuffer(count * POC_ARROW_BYTES), 0, count);
 }
 
 /**
@@ -400,6 +462,7 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
           ...noGroups(count),
           ...noHosts(count),
           colors: new Uint8Array(count),
+          ...noPocs(count),
         }),
       ),
     );
@@ -423,6 +486,7 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
             ...noGroups(count),
             ...noHosts(count),
             colors: new Uint8Array(count),
+            ...noPocs(count),
           }),
           bendCount,
         ),
@@ -462,15 +526,19 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
 
   const hosted = version >= 9;
   const painted = version >= 10;
+  const pocked = version > ARROWS_VERSION_BEFORE_POCS;
   const hostsAt = groupsAt + (count + 1 + groupLength) * 4;
   const paintsAt = hostsAt + count * 8;
-  const length = painted
-    ? paintsAt + Math.ceil(count / 4) * 4
-    : hosted
-      ? paintsAt
-      : grouped
-        ? hostsAt
-        : fixed + textLength;
+  const pocsAt = paintsAt + Math.ceil(count / 4) * 4;
+  const length = pocked
+    ? pocsAt + count * POC_ARROW_BYTES
+    : painted
+      ? pocsAt
+      : hosted
+        ? paintsAt
+        : grouped
+          ? hostsAt
+          : fixed + textLength;
 
   if (buffer.byteLength !== length) {
     throw new RangeError('An arrows snapshot of the wrong length');
@@ -484,14 +552,22 @@ export function decodeArrowColumns(bytes: Uint8Array): ArrowColumns {
       }
     : noHosts(count);
   const colors = painted ? new Uint8Array(buffer, paintsAt, count) : new Uint8Array(count);
+  const pocs = pocked ? pocColumns(buffer, pocsAt, count) : noPocs(count);
 
   const columns = wide
-    ? { ...wideColumnsOf(buffer, count, bendCount, textLength), ...groups, ...hosts, colors }
+    ? {
+        ...wideColumnsOf(buffer, count, bendCount, textLength),
+        ...groups,
+        ...hosts,
+        colors,
+        ...pocs,
+      }
     : widened({
         ...columnsOf(buffer, count, bendCount, textLength, version >= 5),
         ...groups,
         ...hosts,
         colors,
+        ...pocs,
       });
 
   for (let i = 0; i < count; i += 1) {
@@ -609,7 +685,38 @@ export function arrowAt(columns: ArrowColumns, i: number): ArrowFields {
     color: columns.colors[i] ?? 0,
     groups: groupsOf(columns, i),
     locked: ((columns.styles[i] ?? 0) & LOCKED_STYLE) !== 0,
+    ...pocsOf(columns, i),
   };
+}
+
+// An arrow's POCs' values, each set only when it is not 0, so an arrow of today's look reads as
+// it did before them
+function pocsOf(
+  columns: ArrowColumns,
+  i: number,
+): Pick<ArrowFields, 'lineWidth' | 'textPx' | 'lineHeight' | 'dotted'> {
+  const values: Pick<ArrowFields, 'lineWidth' | 'textPx' | 'lineHeight' | 'dotted'> = {};
+  const lineWidth = columns.lineWidths[i] ?? 0;
+  const textPx = columns.textPxs[i] ?? 0;
+  const lineHeight = columns.lineHeights[i] ?? 0;
+
+  if (lineWidth !== 0) {
+    values.lineWidth = lineWidth;
+  }
+
+  if (textPx !== 0) {
+    values.textPx = textPx;
+  }
+
+  if (lineHeight !== 0) {
+    values.lineHeight = lineHeight;
+  }
+
+  if (((columns.lines[i] ?? 0) & DOTTED_LINE) !== 0) {
+    values.dotted = true;
+  }
+
+  return values;
 }
 
 // An end with its host and its carrying set only when it has them, so an end of neither kind
@@ -749,6 +856,10 @@ type NarrowColumns = Omit<
   | 'startArrow'
   | 'endArrow'
   | 'colors'
+  | 'lineWidths'
+  | 'textPxs'
+  | 'lineHeights'
+  | 'lines'
   | 'x0'
   | 'y0'
   | 'x1'
@@ -769,7 +880,18 @@ function wideColumnsOf(
   count: number,
   bendCount: number,
   textLength: number,
-): Omit<ArrowColumns, 'groupOffsets' | 'groupIds' | 'startArrow' | 'endArrow' | 'colors'> {
+): Omit<
+  ArrowColumns,
+  | 'groupOffsets'
+  | 'groupIds'
+  | 'startArrow'
+  | 'endArrow'
+  | 'colors'
+  | 'lineWidths'
+  | 'textPxs'
+  | 'lineHeights'
+  | 'lines'
+> {
   let offset = ARROWS_HEADER_BYTES;
   const take = <T>(make: (at: number) => T, bytes: number): T => {
     const view = make(offset);

@@ -14,7 +14,7 @@ use std::f64::consts::PI;
 
 use crate::arrow::{MAX_BENDS, ROUTE_ELBOW, ROUTE_STRAIGHT, SIDE_E, SIDE_N, SIDE_S, SIDE_W};
 use crate::layout::{
-    DIRECTION_RIGHT, GRAPH_GAPS, LAYOUT_LAYERS, LAYOUT_PADDINGS, LAYOUT_RADIAL, Layout, LayoutBox,
+    DIRECTION_RIGHT, LAYOUT_LAYERS, LAYOUT_RADIAL, Layout, LayoutBox, layout_gap, layout_padding,
 };
 
 /// GraphLink
@@ -85,14 +85,8 @@ pub fn arrange_graph(
     links: &[GraphLink],
 ) -> GraphPlaced {
     let count = children.len();
-    let gap = GRAPH_GAPS
-        .get(layout.gap as usize)
-        .copied()
-        .unwrap_or(GRAPH_GAPS[0]);
-    let padding = LAYOUT_PADDINGS
-        .get(layout.padding as usize)
-        .copied()
-        .unwrap_or(0.0);
+    let gap = layout_gap(layout);
+    let padding = layout_padding(layout);
     let valid: Vec<GraphLink> = links
         .iter()
         .copied()

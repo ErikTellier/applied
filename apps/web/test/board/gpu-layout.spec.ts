@@ -4,6 +4,7 @@
 import {
   borderHalves,
   allocateBricks,
+  packShadow,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_RECTANGLE,
@@ -24,6 +25,7 @@ import {
   holds,
   INSTANCE_BYTES,
   lookAt,
+  shadowAt,
   toGpuLayout,
   angleAt,
   borderHalvesAt,
@@ -186,6 +188,20 @@ describe('toGpuLayout', () => {
     const shorts = new Uint16Array(toGpuLayout(decodeChunk(encode(0, 0, bricks))));
 
     expect([0, 1, 2].map((i) => lookAt(shorts, i))).toEqual([0, slanted, 0]);
+  });
+
+  it('carries each brick’s shadow in its last four bytes, 0 for none (docs/specs/figma-like-pocs.md)', () => {
+    const bricks = bricksOf([
+      [0, 0, 100, 60, 0, 0, 0, 0, 0],
+      [200, 0, 100, 60, 0, 0, 0, 0, 0],
+    ]);
+    const shadow = packShadow({ x: -4, y: 6, blur: 12, color: 200 });
+    bricks.shadow[1] = shadow;
+
+    const words = new Uint32Array(toGpuLayout(decodeChunk(encode(0, 0, bricks))));
+
+    expect([0, 1].map((i) => shadowAt(words, i))).toEqual([0, shadow]);
+    expect(INSTANCE_BYTES).toBe(32);
   });
 
   it('holds a point within a rectangle’s outline only, when its look sets one', () => {

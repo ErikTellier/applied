@@ -60,8 +60,17 @@ pub const MAX_LAYOUT_VALUE: u32 = (1 << 15) - 1;
 
 // The bits of a packed layout: the mode's low bits (0–1), the gap (2–4), the padding (5–6), the
 // columns less MIN_LAYOUT_COLUMNS (7–10), the children (11–12), the mode's high bit (13) and the
-// direction (14)
+// direction (14). A layout of free values (docs/specs/figma-like-pocs.md) sets bit 31 and holds its
+// gap in bits 15-22 and its padding in 23-30, in board units, its bits 2-6 then 0
 const GAP_SHIFT: u32 = 2;
+const FREE_GAP_SHIFT: u32 = 15;
+const FREE_PADDING_SHIFT: u32 = 23;
+
+/// The bit marking a layout of free values: its gap and padding in board units.
+pub const FREE_LAYOUT: u32 = 0x8000_0000;
+
+/// The largest free gap or padding, in board units.
+pub const MAX_FREE_SPACING: u32 = 255;
 const PADDING_SHIFT: u32 = 5;
 const COLUMNS_SHIFT: u32 = 7;
 const CHILDREN_SHIFT: u32 = 11;
@@ -75,7 +84,9 @@ const MIN_FRAME_SIDE: f64 = 40.0;
 ///
 /// Usage:  a frame's layout, unpacked: its mode, the index of its gap and of its padding, a grid's
 /// columns (kept for the others), how its children are sized, and the direction a Tree and Layers
-/// grow in (DIRECTION_DOWN or DIRECTION_RIGHT, kept for the others).
+/// grow in (DIRECTION_DOWN or DIRECTION_RIGHT, kept for the others); `free` for free values
+/// (docs/specs/figma-like-pocs.md), its gap and padding then in board units (0 to
+/// MAX_FREE_SPACING), not indexes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Layout {
     pub mode: u32,
@@ -84,6 +95,7 @@ pub struct Layout {
     pub columns: u32,
     pub children: u32,
     pub direction: u32,
+    pub free: bool,
 }
 
 /// The layout a frame gets when one is set with nothing else said: a column, gap 0, padding 16.
@@ -94,6 +106,7 @@ pub const DEFAULT_LAYOUT: Layout = Layout {
     columns: MIN_LAYOUT_COLUMNS,
     children: CHILDREN_FILL,
     direction: DIRECTION_DOWN,
+    free: false,
 };
 
 /// pack_layout
@@ -105,13 +118,20 @@ pub fn pack_layout(layout: Layout) -> u32 {
         return NO_LAYOUT;
     }
 
-    (layout.mode & 3)
+    let shape = (layout.mode & 3)
         | ((layout.mode >> 2) << MODE_HIGH_SHIFT)
         | (layout.direction << DIRECTION_SHIFT)
-        | (layout.gap << GAP_SHIFT)
-        | (layout.padding << PADDING_SHIFT)
         | ((layout.columns - MIN_LAYOUT_COLUMNS) << COLUMNS_SHIFT)
-        | (layout.children << CHILDREN_SHIFT)
+        | (layout.children << CHILDREN_SHIFT);
+
+    if layout.free {
+        return FREE_LAYOUT
+            | shape
+            | ((layout.gap & 0xff) << FREE_GAP_SHIFT)
+            | ((layout.padding & 0xff) << FREE_PADDING_SHIFT);
+    }
+
+    shape | (layout.gap << GAP_SHIFT) | (layout.padding << PADDING_SHIFT)
 }
 
 /// unpack_layout
@@ -126,34 +146,88 @@ pub fn unpack_layout(value: u32) -> Layout {
         };
     }
 
+    let free = value & FREE_LAYOUT != 0;
+
     Layout {
         mode: (value & 3) | (((value >> MODE_HIGH_SHIFT) & 1) << 2),
-        gap: (value >> GAP_SHIFT) & 7,
-        padding: (value >> PADDING_SHIFT) & 3,
+        gap: if free {
+            (value >> FREE_GAP_SHIFT) & 0xff
+        } else {
+            (value >> GAP_SHIFT) & 7
+        },
+        padding: if free {
+            (value >> FREE_PADDING_SHIFT) & 0xff
+        } else {
+            (value >> PADDING_SHIFT) & 3
+        },
         columns: ((value >> COLUMNS_SHIFT) & 15) + MIN_LAYOUT_COLUMNS,
         children: (value >> CHILDREN_SHIFT) & 3,
         direction: (value >> DIRECTION_SHIFT) & 1,
+        free,
     }
+}
+
+/// layout_gap
+///
+/// Args:    layout: a frame's layout, unpacked
+/// Returns: its gap in board units: a free layout's as it is, a graph mode's from GRAPH_GAPS,
+/// another's from LAYOUT_GAPS
+pub fn layout_gap(layout: Layout) -> f64 {
+    if layout.free {
+        return f64::from(layout.gap);
+    }
+
+    if is_graph_mode(layout.mode) {
+        GRAPH_GAPS
+            .get(layout.gap as usize)
+            .copied()
+            .unwrap_or(GRAPH_GAPS[0])
+    } else {
+        LAYOUT_GAPS.get(layout.gap as usize).copied().unwrap_or(0.0)
+    }
+}
+
+/// layout_padding
+///
+/// Args:    layout: a frame's layout, unpacked
+/// Returns: its padding in board units: a free layout's as it is, another's from LAYOUT_PADDINGS
+pub fn layout_padding(layout: Layout) -> f64 {
+    if layout.free {
+        return f64::from(layout.padding);
+    }
+
+    LAYOUT_PADDINGS
+        .get(layout.padding as usize)
+        .copied()
+        .unwrap_or(0.0)
 }
 
 /// is_layout
 ///
 /// Args:    value: a number
 /// Returns: whether it is a packed layout: NO_LAYOUT, or a value whose mode is one of the six and
-/// whose gap and columns are within their ranges
+/// whose gap and columns are within their ranges; of free values (bit 31), its bits 2-6 clear
+/// (docs/specs/figma-like-pocs.md)
 pub fn is_layout(value: u32) -> bool {
     if value == NO_LAYOUT {
         return true;
     }
 
-    if value > MAX_LAYOUT_VALUE {
+    let free = value & FREE_LAYOUT != 0;
+    let index_bits = (7 << GAP_SHIFT) | (3 << PADDING_SHIFT);
+
+    if if free {
+        value & index_bits != 0
+    } else {
+        value > MAX_LAYOUT_VALUE
+    } {
         return false;
     }
 
     let layout = unpack_layout(value);
     layout.mode != LAYOUT_NONE
         && layout.mode <= LAYOUT_RADIAL
-        && (layout.gap as usize) < LAYOUT_GAPS.len()
+        && (free || (layout.gap as usize) < LAYOUT_GAPS.len())
         && layout.columns <= MAX_LAYOUT_COLUMNS
 }
 
@@ -210,11 +284,8 @@ pub fn place_children(frame: LayoutBox, layout: Layout, children: &[LayoutChild]
         };
     }
 
-    let gap = LAYOUT_GAPS.get(layout.gap as usize).copied().unwrap_or(0.0);
-    let padding = LAYOUT_PADDINGS
-        .get(layout.padding as usize)
-        .copied()
-        .unwrap_or(0.0);
+    let gap = layout_gap(layout);
+    let padding = layout_padding(layout);
 
     if layout.mode == LAYOUT_GRID {
         return place_grid(frame, layout, children, gap, padding);
@@ -494,6 +565,7 @@ mod tests {
                                 columns,
                                 children,
                                 direction: children % 2,
+                                free: false,
                             };
                             let packed = pack_layout(layout);
                             assert!(packed > 0 && packed <= MAX_LAYOUT_VALUE);
@@ -554,6 +626,7 @@ mod tests {
             padding: 1,
             children: CHILDREN_FILL,
             direction: DIRECTION_DOWN,
+            free: false,
         };
         let frame = LayoutBox {
             x: 0.0,

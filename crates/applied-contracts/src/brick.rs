@@ -269,6 +269,141 @@ pub fn is_text_px(text_px: u8) -> bool {
             && !TEXT_SIZES.contains(&f64::from(text_px)))
 }
 
+/// The families a text may be set in (docs/specs/figma-like-pocs.md, the Storage), by value: a
+/// brick's `font` holds one in its bits 0-1. Inter, 0, is the face every text had before.
+pub const FONT_FAMILIES: [&str; 4] = ["Inter", "Source Serif 4", "JetBrains Mono", "Caveat"];
+
+/// The weights a text may have, by value: a brick's `font` holds one in its bits 2-3.
+pub const FONT_WEIGHTS: [u16; 4] = [400, 500, 600, 700];
+
+/// The highest `font`: its bits 4-7 are free, so they are 0.
+pub const MAX_FONT: u8 = 15;
+
+/// font_of
+///
+/// Args:    family, weight: indexes in FONT_FAMILIES and FONT_WEIGHTS
+/// Returns: a text's font packed in one byte
+pub fn font_of(family: u8, weight: u8) -> u8 {
+    (family & 3) | ((weight & 3) << 2)
+}
+
+/// The line heights a text may have of its own, in percent of its size: 0 is the default (20/14
+/// of the size), else MIN_LINE_HEIGHT to MAX_LINE_HEIGHT (docs/specs/figma-like-pocs.md).
+pub const MIN_LINE_HEIGHT: u8 = 100;
+pub const MAX_LINE_HEIGHT: u8 = 200;
+
+/// is_line_height
+///
+/// Args:    value: a brick's or an arrow's line height
+/// Returns: whether it may be stored: 0, or a percent from MIN_LINE_HEIGHT to MAX_LINE_HEIGHT
+pub fn is_line_height(value: u8) -> bool {
+    value == 0 || (MIN_LINE_HEIGHT..=MAX_LINE_HEIGHT).contains(&value)
+}
+
+/// A brick's drop shadow (docs/specs/figma-like-pocs.md), packed in 32 bits: its x offset (bits
+/// 0-7) and y offset (8-15) as i8 in board units, MIN_SHADOW_OFFSET to MAX_SHADOW_OFFSET, its
+/// blur (16-23) in board units, 0 to MAX_SHADOW_BLUR, and its colour (24-31), a paint id (0 to
+/// MAX_PAINT). 0 is none.
+pub const NO_SHADOW: u32 = 0;
+pub const MIN_SHADOW_OFFSET: i8 = -64;
+pub const MAX_SHADOW_OFFSET: i8 = 63;
+pub const MAX_SHADOW_BLUR: u8 = 64;
+
+/// Shadow
+///
+/// Usage:  a drop shadow, unpacked: its offsets and blur in board units, its colour a paint id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shadow {
+    pub x: i8,
+    pub y: i8,
+    pub blur: u8,
+    pub color: u8,
+}
+
+/// pack_shadow
+///
+/// Args:    shadow: its fields in their ranges
+/// Returns: the shadow packed in the brick's 32 bits
+pub fn pack_shadow(shadow: Shadow) -> u32 {
+    u32::from(shadow.x as u8)
+        | (u32::from(shadow.y as u8) << 8)
+        | (u32::from(shadow.blur) << 16)
+        | (u32::from(shadow.color) << 24)
+}
+
+/// unpack_shadow
+///
+/// Args:    value: a packed shadow
+/// Returns: its fields
+pub fn unpack_shadow(value: u32) -> Shadow {
+    Shadow {
+        x: value as u8 as i8,
+        y: (value >> 8) as u8 as i8,
+        blur: (value >> 16) as u8,
+        color: (value >> 24) as u8,
+    }
+}
+
+/// is_shadow
+///
+/// Args:    value: a packed shadow
+/// Returns: whether its offsets, blur and colour are in their ranges (0, none, is one)
+pub fn is_shadow(value: u32) -> bool {
+    let shadow = unpack_shadow(value);
+    (MIN_SHADOW_OFFSET..=MAX_SHADOW_OFFSET).contains(&shadow.x)
+        && (MIN_SHADOW_OFFSET..=MAX_SHADOW_OFFSET).contains(&shadow.y)
+        && shadow.blur <= MAX_SHADOW_BLUR
+        && shadow.color <= MAX_PAINT
+}
+
+/// How a brick is sized along an axis (docs/specs/figma-like-pocs.md): its own size (fixed), its
+/// content's (hug), or its frame's room (fill). A brick's `sizing` holds the width's in bits 0-1
+/// and the height's in bits 2-3; 0 is fixed both ways, as every brick before.
+pub const SIZING_FIXED: u8 = 0;
+pub const SIZING_HUG: u8 = 1;
+pub const SIZING_FILL: u8 = 2;
+
+/// The highest `sizing`: fill both ways.
+pub const MAX_SIZING: u8 = SIZING_FILL | (SIZING_FILL << 2);
+
+/// sizing_of
+///
+/// Args:    width, height: each SIZING_FIXED to SIZING_FILL
+/// Returns: a brick's sizing, packed
+pub fn sizing_of(width: u8, height: u8) -> u8 {
+    (width & 3) | ((height & 3) << 2)
+}
+
+/// is_sizing
+///
+/// Args:    value: a brick's sizing
+/// Returns: whether it may be stored: each axis SIZING_FIXED to SIZING_FILL, bits 4-7 clear
+pub fn is_sizing(value: u8) -> bool {
+    value <= MAX_SIZING && value & 3 <= SIZING_FILL && (value >> 2) & 3 <= SIZING_FILL
+}
+
+/// How a picture fills a box (docs/specs/figma-like-pocs.md): cropped to cover it (0, the
+/// default), or whole inside it (1).
+pub const IMAGE_FIT_COVER: u8 = 0;
+pub const IMAGE_FIT_CONTAIN: u8 = 1;
+pub const MAX_IMAGE_FIT: u8 = IMAGE_FIT_CONTAIN;
+
+/// The lines a border or an arrow may be drawn with, as the `dashed` column holds them: solid,
+/// dashed, dotted (docs/specs/figma-like-pocs.md). A change carries them as `dashed` and `dotted`,
+/// two booleans.
+pub const DASH_SOLID: u8 = 0;
+pub const DASH_DASHED: u8 = 1;
+pub const DASH_DOTTED: u8 = 2;
+
+/// has_image_fill
+///
+/// Args:    shape: a brick's
+/// Returns: whether a picture may fill it (docs/specs/figma-like-pocs.md): a rectangle, its
+///          figures included, or an ellipse
+pub fn has_image_fill(shape: u8) -> bool {
+    shape == SHAPE_RECTANGLE || shape == SHAPE_ELLIPSE
+}
+
 /// The largest size of an arrow's label: XL, as its two bits hold (docs/specs/free-text.md).
 pub const MAX_LABEL_TEXT_SIZE: u8 = 3;
 
@@ -601,6 +736,15 @@ pub struct Bricks {
     /// 1 for a brick whose text is read as rich text (rich_text.rs, docs/specs/rich-text.md), 0
     /// for a text drawn as typed.
     pub rich: Vec<u8>,
+    /// The POCs' values (docs/specs/figma-like-pocs.md, the Storage), each 0 for today's look:
+    /// the text's font (font_of), its line height in percent, the drop shadow (pack_shadow), the
+    /// sizing along each axis (sizing_of) and how a picture fills the box (IMAGE_FIT_COVER or
+    /// IMAGE_FIT_CONTAIN). `dashed` holds DASH_SOLID, DASH_DASHED or DASH_DOTTED.
+    pub font: Vec<u8>,
+    pub line_height: Vec<u8>,
+    pub shadow: Vec<u32>,
+    pub sizing: Vec<u8>,
+    pub image_fit: Vec<u8>,
 }
 
 impl Bricks {
@@ -649,7 +793,31 @@ impl Bricks {
             layout: Vec::with_capacity(count),
             look: Vec::with_capacity(count),
             rich: Vec::with_capacity(count),
+            font: Vec::with_capacity(count),
+            line_height: Vec::with_capacity(count),
+            shadow: Vec::with_capacity(count),
+            sizing: Vec::with_capacity(count),
+            image_fit: Vec::with_capacity(count),
         }
+    }
+
+    /// push_extras
+    ///
+    /// Args:    font, line_height, shadow, sizing, image_fit: one brick's POCs' values
+    /// Returns: nothing; the values of the brick pushed last on the other columns
+    pub fn push_extras(
+        &mut self,
+        font: u8,
+        line_height: u8,
+        shadow: u32,
+        sizing: u8,
+        image_fit: u8,
+    ) {
+        self.font.push(font);
+        self.line_height.push(line_height);
+        self.shadow.push(shadow);
+        self.sizing.push(sizing);
+        self.image_fit.push(image_fit);
     }
 
     /// len
@@ -698,6 +866,13 @@ impl Bricks {
         self.layout.push(brick.layout);
         self.look.push(brick.look);
         self.rich.push(brick.rich);
+        self.push_extras(
+            brick.font,
+            brick.line_height,
+            brick.shadow,
+            brick.sizing,
+            brick.image_fit,
+        );
     }
 
     /// subset_shapes
@@ -748,6 +923,13 @@ impl Bricks {
             picked.layout.push(self.layout[i]);
             picked.look.push(self.look[i]);
             picked.rich.push(self.rich[i]);
+            picked.push_extras(
+                self.font[i],
+                self.line_height[i],
+                self.shadow[i],
+                self.sizing[i],
+                self.image_fit[i],
+            );
         }
 
         picked
@@ -789,6 +971,13 @@ impl Bricks {
             picked.layout.push(self.layout[i]);
             picked.look.push(self.look[i]);
             picked.rich.push(self.rich[i]);
+            picked.push_extras(
+                self.font[i],
+                self.line_height[i],
+                self.shadow[i],
+                self.sizing[i],
+                self.image_fit[i],
+            );
         }
 
         picked
@@ -829,6 +1018,11 @@ pub struct Brick {
     pub layout: u32,
     pub look: u32,
     pub rich: u8,
+    pub font: u8,
+    pub line_height: u8,
+    pub shadow: u32,
+    pub sizing: u8,
+    pub image_fit: u8,
 }
 
 impl Default for Brick {
@@ -861,6 +1055,11 @@ impl Default for Brick {
             layout: 0,
             look: 0,
             rich: 0,
+            font: 0,
+            line_height: 0,
+            shadow: 0,
+            sizing: 0,
+            image_fit: 0,
         }
     }
 }
@@ -890,6 +1089,28 @@ mod tests {
         assert_eq!(paints.text(0), 0x1d21_28ff);
         assert_eq!(paints.text(8), 0x0b5f_ff80);
         assert_eq!(paints.fill(9), 0x0000_00ff);
+    }
+
+    #[test]
+    fn packs_a_shadow_a_sizing_and_a_font_as_the_page_does() {
+        let shadow = Shadow {
+            x: -64,
+            y: 63,
+            blur: 64,
+            color: 254,
+        };
+        assert_eq!(unpack_shadow(pack_shadow(shadow)), shadow);
+        assert!(is_shadow(pack_shadow(shadow)));
+        assert!(!is_shadow(pack_shadow(Shadow { blur: 65, ..shadow })));
+        assert!(!is_shadow(pack_shadow(Shadow { x: -65, ..shadow })));
+        assert!(!is_shadow(pack_shadow(Shadow {
+            color: 255,
+            ..shadow
+        })));
+        assert_eq!(sizing_of(SIZING_FILL, SIZING_HUG), 6);
+        assert!(is_sizing(MAX_SIZING) && !is_sizing(3) && !is_sizing(16));
+        assert_eq!(font_of(3, 2), 11);
+        assert!(is_line_height(0) && is_line_height(200) && !is_line_height(99));
     }
 
     #[test]

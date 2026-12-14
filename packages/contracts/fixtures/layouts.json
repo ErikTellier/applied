@@ -481,6 +481,189 @@
           }
         ]
       }
+    },
+    {
+      "name": "a free column, gap 12, padding 20",
+      "frame": {
+        "x": -12.3,
+        "y": 7.7,
+        "width": 260.5,
+        "height": 180
+      },
+      "layout": 2315649025,
+      "children": [
+        {
+          "x": 50,
+          "y": 400,
+          "width": 120,
+          "height": 34,
+          "border": 1.5
+        },
+        {
+          "x": 10,
+          "y": 100,
+          "width": 200,
+          "height": 34,
+          "border": 1.5
+        },
+        {
+          "x": 30,
+          "y": 250,
+          "width": 90,
+          "height": 60,
+          "border": 3
+        }
+      ],
+      "placed": {
+        "frame": {
+          "x": -12.3125,
+          "y": 7.6875,
+          "width": 260.5,
+          "height": 192
+        },
+        "children": [
+          {
+            "x": 7.6875,
+            "y": 27.6875,
+            "width": 220.5,
+            "height": 34
+          },
+          {
+            "x": 7.6875,
+            "y": 73.6875,
+            "width": 220.5,
+            "height": 34
+          },
+          {
+            "x": 7.6875,
+            "y": 119.6875,
+            "width": 220.5,
+            "height": 60
+          }
+        ]
+      }
+    },
+    {
+      "name": "a free row, gap 5, padding 0, start",
+      "frame": {
+        "x": -12.3,
+        "y": 7.7,
+        "width": 260.5,
+        "height": 180
+      },
+      "layout": 2147649538,
+      "children": [
+        {
+          "x": 50,
+          "y": 400,
+          "width": 120,
+          "height": 34,
+          "border": 1.5
+        },
+        {
+          "x": 10,
+          "y": 100,
+          "width": 200,
+          "height": 34,
+          "border": 1.5
+        },
+        {
+          "x": 30,
+          "y": 250,
+          "width": 90,
+          "height": 60,
+          "border": 3
+        }
+      ],
+      "placed": {
+        "frame": {
+          "x": -12.3125,
+          "y": 7.6875,
+          "width": 420,
+          "height": 180
+        },
+        "children": [
+          {
+            "x": -12.3125,
+            "y": 7.6875,
+            "width": 120,
+            "height": 34
+          },
+          {
+            "x": 112.6875,
+            "y": 7.6875,
+            "width": 200,
+            "height": 34
+          },
+          {
+            "x": 317.6875,
+            "y": 7.6875,
+            "width": 90,
+            "height": 60
+          }
+        ]
+      }
+    },
+    {
+      "name": "a free grid of 2, gap 255, padding 255",
+      "frame": {
+        "x": -12.3,
+        "y": 7.7,
+        "width": 260.5,
+        "height": 180
+      },
+      "layout": 4294938627,
+      "children": [
+        {
+          "x": 50,
+          "y": 400,
+          "width": 120,
+          "height": 34,
+          "border": 1.5
+        },
+        {
+          "x": 10,
+          "y": 100,
+          "width": 200,
+          "height": 34,
+          "border": 1.5
+        },
+        {
+          "x": 30,
+          "y": 250,
+          "width": 90,
+          "height": 60,
+          "border": 3
+        }
+      ],
+      "placed": {
+        "frame": {
+          "x": -12.3125,
+          "y": 7.6875,
+          "width": 260.5,
+          "height": 859
+        },
+        "children": [
+          {
+            "x": 56.5625,
+            "y": 262.6875,
+            "width": 120,
+            "height": 34
+          },
+          {
+            "x": 19.3125,
+            "y": 262.6875,
+            "width": 200,
+            "height": 34
+          },
+          {
+            "x": 71.5625,
+            "y": 551.6875,
+            "width": 90,
+            "height": 60
+          }
+        ]
+      }
     }
   ],
   "orders": [

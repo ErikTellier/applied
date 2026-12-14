@@ -13,6 +13,15 @@ import {
   SHAPE_TEXT,
   borderHalves,
   borderOfWidth,
+  DASH_DOTTED,
+  fontOf,
+  IMAGE_FIT_CONTAIN,
+  packShadow,
+  SHAPE_DIAMOND,
+  SIZING_FILL,
+  SIZING_HUG,
+  sizingOf,
+  unpackShadow,
 } from '../src/board.brick.js';
 import {
   CELL_SIZE,
@@ -22,6 +31,7 @@ import {
   CHUNK_SIZE,
   CHUNK_STEP,
   CHUNK_VERSION,
+  CHUNK_VERSION_BEFORE_EXTRAS,
   CHUNK_VERSION_BEFORE_LOOKS,
   CHUNK_VERSION_BEFORE_PAINTS,
   CHUNK_VERSION_BEFORE_SIZES,
@@ -53,30 +63,38 @@ const encode = (cx: number, cy: number, bricks: Bricks): ArrayBuffer =>
     Array.from(bricks.x, (_, i) => i + 1),
   );
 
-// A chunk of version 20 without a free size cut back to version 19: the count of no size taken off
+// A chunk of version 21 without extras cut back to version 20: the count of no extra taken off
+const beforeExtras = (buffer: ArrayBuffer): ArrayBuffer => {
+  const v20 = buffer.slice(0, buffer.byteLength - 4);
+  new DataView(v20).setUint32(4, CHUNK_VERSION_BEFORE_EXTRAS, true);
+  return v20;
+};
+
+// A chunk of version 21 without an extra nor a free size cut back to version 19: the counts of no
+// extra and no size taken off
 const beforeSizes = (buffer: ArrayBuffer): ArrayBuffer => {
-  const v19 = buffer.slice(0, buffer.byteLength - 4);
+  const v19 = buffer.slice(0, buffer.byteLength - 8);
   new DataView(v19).setUint32(4, CHUNK_VERSION_BEFORE_SIZES, true);
   return v19;
 };
 
-// A chunk of version 20 without a size nor a paint cut back to version 17: the counts of no size
-// and no paint taken off
-const beforePaints = (buffer: ArrayBuffer): ArrayBuffer => buffer.slice(0, buffer.byteLength - 8);
+// A chunk of version 21 without an extra, a size nor a paint cut back to version 17: the counts of
+// no extra, no size and no paint taken off
+const beforePaints = (buffer: ArrayBuffer): ArrayBuffer => buffer.slice(0, buffer.byteLength - 12);
 
-// A chunk of version 18 without a paint nor a look cut back to version 16: the counts of no paint
-// and no look taken off
-const beforeLooks = (buffer: ArrayBuffer): ArrayBuffer => buffer.slice(0, buffer.byteLength - 12);
+// A chunk of version 21 without an extra, a size, a paint nor a look cut back to version 16: the
+// counts of none taken off
+const beforeLooks = (buffer: ArrayBuffer): ArrayBuffer => buffer.slice(0, buffer.byteLength - 16);
 
-// A chunk of version 18 without a paint, a look nor a layout cut back to version 15: the counts of
-// no paint, no look and no layout taken off
-const beforeLayouts = (buffer: ArrayBuffer): ArrayBuffer => buffer.slice(0, buffer.byteLength - 16);
+// A chunk of version 21 without an extra, a size, a paint, a look nor a layout cut back to version
+// 15: the counts of none taken off
+const beforeLayouts = (buffer: ArrayBuffer): ArrayBuffer => buffer.slice(0, buffer.byteLength - 20);
 
-// A chunk of version 18 without a paint, a look, a layout nor an inside cut back to version 14: its
-// paints, looks and layouts, then its insides (the image indexes' padding to 4 bytes, the count of
-// none) taken off
+// A chunk of version 21 without an extra, a size, a paint, a look, a layout nor an inside cut back
+// to version 14: its counts of none, then its insides (the image indexes' padding to 4 bytes, the
+// count of none) taken off
 const beforeInsides = (buffer: ArrayBuffer, count: number): ArrayBuffer =>
-  buffer.slice(0, buffer.byteLength - 16 - (count % 2) * 2 - 4);
+  buffer.slice(0, buffer.byteLength - 20 - (count % 2) * 2 - 4);
 
 // A chunk of version 18 without an image, an inside, a layout nor a look cut back to version 13:
 // its looks, layouts, insides, then
@@ -227,10 +245,22 @@ describe('chunk codec', () => {
     // 'ab' is 2 bytes, 'été' 5; the offsets hold one more than the bricks; the points' offsets
     // start on the next multiple of 4, three of them for no point; then the two orders, the
     // groups' three offsets for no group, the two angles, then no image and the two indexes, then
-    // no inside, then no layout, then no look, then no paint, then no free size
+    // no inside, then no layout, then no look, then no paint, then no free size, then no extra
     const textsEnd = CHUNK_HEADER_BYTES + 2 * CHUNK_BRICK_BYTES + 4 + 7;
     expect(buffer.byteLength).toBe(
-      Math.ceil(textsEnd / 4) * 4 + 3 * 4 + 2 * 4 + 3 * 4 + 2 * 2 + 4 + 2 * 2 + 4 + 4 + 4 + 4 + 4,
+      Math.ceil(textsEnd / 4) * 4 +
+        3 * 4 +
+        2 * 4 +
+        3 * 4 +
+        2 * 2 +
+        4 +
+        2 * 2 +
+        4 +
+        4 +
+        4 +
+        4 +
+        4 +
+        4,
     );
     expect([chunk.cx, chunk.cy, chunk.count]).toEqual([4, -1, 2]);
     expect(Array.from(chunk.textOffsets)).toEqual([0, 2, 7]);
@@ -331,12 +361,16 @@ describe('chunk codec', () => {
       NO_IMAGE_INDEX,
     ]);
 
-    // An image without a hash, a hash without an image, a hash that is not one
+    // An image without a hash, a hash on a shape a picture cannot fill, a hash that is not one;
+    // a rectangle may hold one (docs/specs/figma-like-pocs.md)
     bricks.image[0] = '';
     expect(() => encode(0, 0, bricks)).toThrow(/no such image/);
     bricks.image[0] = first;
     bricks.image[1] = first;
+    expect(() => encode(0, 0, bricks)).not.toThrow();
+    bricks.shape[1] = SHAPE_FRAME;
     expect(() => encode(0, 0, bricks)).toThrow(/no such image/);
+    bricks.shape[1] = 0;
     bricks.image[1] = '';
     bricks.image[0] = 'AB'.repeat(32);
     expect(() => encode(0, 0, bricks)).toThrow(/no such image/);
@@ -363,7 +397,7 @@ describe('chunk codec', () => {
       [[0, 0, 40, 2048, 0, 0, 0, 0, ''], /side/],
       [[0, 0, 40, 40, 255, 0, 0, 0, ''], /fill/],
       [[0, 0, 40, 40, 0, 3, 0, 0, ''], /border/],
-      [[0, 0, 40, 40, 0, 0, 2, 0, ''], /dash/],
+      [[0, 0, 40, 40, 0, 0, 3, 0, ''], /dash/],
       [[0, 0, 40, 40, 0, 0, 0, 8, ''], /text size/],
       [[0, 0, 40, 40, 0, 0, 0, 0, 'é'.repeat(501)], /longer/],
     ];
@@ -599,6 +633,64 @@ describe('free looks', () => {
   });
 });
 
+describe('extras (docs/specs/figma-like-pocs.md)', () => {
+  it('keeps a font, a line height, a sizing, a fit, a shadow and dots in 12 bytes a brick, and reads version 20 with none', () => {
+    const plain = encode(0, 0, bricksOf([ONE, ONE, ONE]));
+    const bricks = bricksOf([ONE, ONE, ONE]);
+    const shadow = packShadow({ x: -4, y: 6, blur: 12, color: 200 });
+    bricks.font[0] = fontOf(2, 3);
+    bricks.lineHeight[0] = 150;
+    bricks.sizing[0] = sizingOf(SIZING_FILL, SIZING_HUG);
+    bricks.shadow[0] = shadow;
+    bricks.image[0] = 'ab'.repeat(32);
+    bricks.imageAverage[0] = 0x123456;
+    bricks.imageFit[0] = IMAGE_FIT_CONTAIN;
+    bricks.dashed[2] = DASH_DOTTED;
+    const extended = encode(0, 0, bricks);
+    // Two bricks of extras, and the picture's table entry (a hash, an average)
+    expect(extended.byteLength - plain.byteLength).toBe(2 * 12 + 32 + 4);
+    const back = chunkBricks(decodeChunk(extended));
+    expect(Array.from(back.font)).toEqual([fontOf(2, 3), 0, 0]);
+    expect(Array.from(back.lineHeight)).toEqual([150, 0, 0]);
+    expect(Array.from(back.sizing)).toEqual([sizingOf(SIZING_FILL, SIZING_HUG), 0, 0]);
+    expect(Array.from(back.shadow)).toEqual([shadow, 0, 0]);
+    expect(Array.from(back.imageFit)).toEqual([IMAGE_FIT_CONTAIN, 0, 0]);
+    expect(Array.from(back.dashed)).toEqual([0, 0, DASH_DOTTED]);
+    expect(back.image[0]).toBe('ab'.repeat(32));
+    expect(unpackShadow(shadow)).toEqual({ x: -4, y: 6, blur: 12, color: 200 });
+
+    const old = chunkBricks(decodeChunk(beforeExtras(plain)));
+    expect(Array.from(old.font)).toEqual([0, 0, 0]);
+    expect(Array.from(old.shadow)).toEqual([0, 0, 0]);
+  });
+
+  it('refuses an extra out of its range, a fit or a picture on a shape that holds none', () => {
+    const cases: [keyof Bricks, number][] = [
+      ['font', 16],
+      ['lineHeight', 99],
+      ['lineHeight', 201],
+      ['sizing', 3],
+      ['imageFit', 2],
+      ['shadow', packShadow({ x: 0, y: 0, blur: 65, color: 0 })],
+      ['shadow', packShadow({ x: 0, y: 0, blur: 0, color: 255 })],
+    ];
+
+    for (const [key, value] of cases) {
+      const bricks = bricksOf([ONE]);
+      (bricks[key] as Uint8Array | Uint32Array)[0] = value;
+      expect(() => encode(0, 0, bricks), `${key} ${String(value)}`).toThrow(RangeError);
+    }
+
+    const diamond = bricksOf([ONE]);
+    diamond.shape[0] = SHAPE_DIAMOND;
+    diamond.imageFit[0] = 1;
+    expect(() => encode(0, 0, diamond)).toThrow(RangeError);
+    diamond.imageFit[0] = 0;
+    diamond.image[0] = 'ab'.repeat(32);
+    expect(() => encode(0, 0, diamond)).toThrow(/no such image/);
+  });
+});
+
 describe('free sizes (docs/specs/free-values.md)', () => {
   it('keeps a border of its own width in 6 bytes and padding, and reads version 19 with none', () => {
     const plain = encode(0, 0, bricksOf([ONE, ONE]));
@@ -721,7 +813,7 @@ describe('lettering', () => {
     new DataView(buffer).setUint32(4, 7, true);
     const back = chunkBricks(decodeChunk(buffer));
 
-    expect(CHUNK_VERSION).toBe(20);
+    expect(CHUNK_VERSION).toBe(21);
     expect(Array.from(back.shape)).toEqual([SHAPE_TEXT]);
     expect(Array.from(back.textSize)).toEqual([6]);
     expect(Array.from(back.align)).toEqual([1]);
