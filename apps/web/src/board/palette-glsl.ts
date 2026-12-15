@@ -48,6 +48,8 @@ const THEMES = [BRICK_FILLS, BRICK_COLORS, BRICK_TEXT_COLORS] as const;
  */
 export class BoardPaints {
   private readonly own = new Map<number, number>();
+  // Those this page had numbered and no description has held yet
+  private readonly awaited = new Map<number, number>();
   private preview: number | undefined;
   private readonly texels = new Uint8Array(ROW * ROWS * 4);
   private texture: BufferImageSource | undefined;
@@ -90,10 +92,17 @@ export class BoardPaints {
   /**
    * setOwn
    *
-   * Args:    colours: the board's own colours, (id, 0xRRGGBBAA)
-   * Returns: nothing; the palette holds them, every other id painting black
+   * Args:    described: the board's own colours as its description gives them, (id, 0xRRGGBBAA)
+   * Returns: nothing; the palette holds them, every other id painting black. A colour this page
+   *          just had numbered is kept until a description holds it: one read before would take
+   *          it away, and what is painted with it would turn black
    */
-  setOwn(colours: readonly (readonly [number, number])[]): void {
+  setOwn(described: readonly (readonly [number, number])[]): void {
+    for (const [id] of described) {
+      this.awaited.delete(id);
+    }
+
+    const colours = this.awaited.size === 0 ? described : [...described, ...this.awaited];
     const same =
       colours.length === this.own.size && colours.every(([id, rgba]) => this.own.get(id) === rgba);
 
@@ -126,6 +135,7 @@ export class BoardPaints {
     }
 
     this.own.set(id, rgba);
+    this.awaited.set(id, rgba);
     this.write(id);
     this.changed();
   }

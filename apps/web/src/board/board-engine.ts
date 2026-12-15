@@ -1720,12 +1720,15 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     return id;
   };
 
-  // Keys' bricks as they are now, those gone meanwhile left out
+  // Keys' bricks as they are now, those gone meanwhile left out: a brick created here and baked
+  // since its key was read is known by another, its change would be lost
   const bricksOfKeys = (keys: readonly string[]): Picked[] =>
-    keys.flatMap((key) => {
-      const fields = editor.fieldsOf(key);
-      return fields ? [{ key, fields }] : [];
-    });
+    keys
+      .map((key) => history.resolve(key))
+      .flatMap((key) => {
+        const fields = editor.fieldsOf(key);
+        return fields ? [{ key, fields }] : [];
+      });
 
   // A press of the Shadow section (docs/specs/shadow-and-image-fill.md), one step: at once when it
   // needs no colour, else once the server numbered it
@@ -1753,7 +1756,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         const numbered = new Map(distinct.map((rgba, i) => [rgba, ids[i] ?? 0]));
         apply(
           bricksOfKeys(bricks.map(({ key }) => key)),
-          new Map([...colours].map(([key, rgba]) => [key, numbered.get(rgba) ?? 0])),
+          new Map(
+            [...colours].map(([key, rgba]) => [history.resolve(key), numbered.get(rgba) ?? 0]),
+          ),
         );
       },
       (error: unknown) => {

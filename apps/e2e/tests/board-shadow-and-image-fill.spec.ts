@@ -38,6 +38,11 @@ interface Row {
   image_fit: number;
 }
 
+// The part of the page's editing API the tests use
+interface Editing {
+  __board: { apply: (changes: object[]) => void; renamed: (key: string) => string | undefined };
+}
+
 const saved = async (id: number): Promise<Row | undefined> =>
   (await query<Row>('SELECT shadow, image, image_fit FROM brick WHERE id = ?1', [id]))[0];
 
@@ -69,6 +74,49 @@ function halves(page: Page): Promise<number[]> {
     [RED, BLUE],
   );
 }
+
+test('gives its shadow to a box baked while the server numbers the colour', async ({ page }) => {
+  const corner = await emptyCorner();
+  const text = 'Ombre attendue';
+
+  try {
+    const screen = await viewAt(page, corner.x, corner.y, { texts: false });
+    const centre = onScreen(screen, corner.x, corner.y);
+    // The colour answered once the box, created here, is baked: it is then known by another key
+    await page.route('**/v1/board/colours', async (route) => {
+      await page.waitForFunction(
+        () => (window as unknown as Editing).__board.renamed('late') !== undefined,
+      );
+      await route.continue();
+    });
+    await page.evaluate(
+      (fields) => {
+        (window as unknown as Editing).__board.apply([
+          { op: 'create', ref: 'late', brick: fields },
+        ]);
+      },
+      brick(corner.x - 80, corner.y - 40, 160, 80, text),
+    );
+    await page.mouse.click(centre.x, centre.y);
+    const shadow = inspectorOf(page).getByRole('region', { name: 'Shadow' });
+    const opacity = shadow.getByRole('textbox', { name: 'Shadow colour opacity' });
+    const add = shadow.getByRole('button', { name: 'Add a shadow' });
+    await add.click();
+    await expect(opacity).toBeVisible({ timeout: 15_000 });
+    // An opacity the board may not know yet, for the server to have a colour to number
+    const percent = String(21 + Math.floor(Math.random() * 78));
+    await opacity.fill(percent);
+    await opacity.press('Enter');
+    await expect(opacity).toHaveValue(`${percent} %`, { timeout: 15_000 });
+  } finally {
+    await page.unroute('**/v1/board/colours');
+    const rows = await query<{ id: number }>('SELECT id FROM brick WHERE text = ?1', [text]);
+    await remove(
+      page,
+      rows.map((row) => row.id),
+    );
+  }
+});
 
 test('gives a box a shadow, moves it, keeps it after a reload, takes it away and back', async ({
   page,
