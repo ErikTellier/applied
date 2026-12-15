@@ -204,6 +204,17 @@ vi.stubGlobal(
 // jsdom scrolls nothing: the palette keeps its current entry in sight
 Element.prototype.scrollIntoView = () => undefined;
 
+// The parts the page loads on first use, loaded before the tests: on a busy PC the first import of
+// one takes longer than the second a `findBy` waits for it to be shown
+beforeAll(async () => {
+  await Promise.all([
+    import('../../src/ui/shell/inspector-panel.js'),
+    import('../../src/ui/inspector/page-settings.js'),
+    import('../../src/ui/shell/command-palette.js'),
+    import('../../src/ui/shell/context-menu.js'),
+  ]);
+}, 60_000);
+
 afterEach(() => {
   cleanup();
   // The inspector's being shown is remembered: each test starts with it shown
