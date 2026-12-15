@@ -12,7 +12,14 @@ import { GlyphPages, PAGE_PX } from './glyph-pages.js';
 import { signedDistanceField } from './sdf.js';
 import { PAGE_STEP, type Glyph, type GlyphFont } from './text-glyphs.js';
 import type { Measure } from './text-layout.js';
-import { centredByMetrics, DRAWN_FACES, drawnFace, FACE_COUNT, faceFont } from './text-faces.js';
+import {
+  centredByMetrics,
+  DRAWN_FACES,
+  drawnFace,
+  FACE_COUNT,
+  faceFont,
+  thinningOf,
+} from './text-faces.js';
 
 // The size a character is drawn at, in pixels, the margin around it, and the field's reach:
 // the field holds SDF_RADIUS × (1 - SDF_CUTOFF) pixels outside the outline, within the margin
@@ -149,7 +156,9 @@ export async function installBrickFont(): Promise<BrickFont> {
       coverage[i] = pixels[i * 4 + 3] ?? 0;
     }
 
-    const field = signedDistanceField(coverage, cellWidth, cellHeight, SDF_RADIUS, SDF_CUTOFF);
+    // A thin face's outline a little inside its own, as dark as the browser's (text-faces.ts)
+    const cutoff = SDF_CUTOFF + thinningOf(face) / SDF_RADIUS;
+    const field = signedDistanceField(coverage, cellWidth, cellHeight, SDF_RADIUS, cutoff);
     const cell = pages.place(field, cellWidth, cellHeight);
 
     if (!cell) {

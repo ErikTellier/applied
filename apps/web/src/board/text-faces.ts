@@ -118,3 +118,23 @@ export function centredByMetrics(face: number): boolean {
 
   return family === SERIF || family === HAND;
 }
+
+/**
+ * thinningOf
+ *
+ * Args:    face: a face
+ * Returns: how far inside its outline its distance field draws it, in pixels of the atlas
+ * Purpose: the GPU draws a small text darker than the browser, the more so the thinner its strokes
+ *          (board-glyphs.ts widens them for thin stems to show). These bring the thin faces to the
+ *          gap Inter has, measured at the HTML switch (docs/specs/typography.md, As built); Inter and
+ *          JetBrains Mono, which older texts are drawn in, are left as they were
+ */
+export function thinningOf(face: number): number {
+  const family = fontFamily(face);
+
+  if (family === HAND) {
+    return 0.12;
+  }
+
+  return family === SERIF && fontWeight(drawnFace(face)) < SEMIBOLD ? 0.08 : 0;
+}

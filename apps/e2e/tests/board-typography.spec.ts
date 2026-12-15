@@ -83,10 +83,10 @@ async function inksAt(page: Page, cards: BrickFields[], mode: string): Promise<I
   });
 }
 
-// How much darker the GPU may draw a family at the switch. It keeps thin stems seen when small
-// (board-glyphs.ts), so it is darker the thinner the strokes: measured from 9 to 19 % for Inter, as
-// before the other families, 12 to 25 % for the serif, 11 to 17 % for the mono, 21 to 33 % for the hand
-const DARKER = [0.24, 0.3, 0.24, 0.4];
+// How much darker the GPU may draw a family at the switch: it keeps thin stems seen when small
+// (board-glyphs.ts). Measured from 7 to 24 px: up to 21 % for Inter and the mono, as before the other
+// families; up to 17 % for the serif and 21 % for the hand, whose fields are thinned (thinningOf)
+const DARKER = [0.24, 0.2, 0.24, 0.24];
 
 // The same text in both: its edges within 2 px, its height within 1, its ink within its family's
 function expectSame(cards: BrickFields[], html: Ink[], gpu: Ink[]): void {

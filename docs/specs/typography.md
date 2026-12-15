@@ -118,10 +118,28 @@ desktop app works offline) and measured the same on the front and on the server.
   diamonds) at 6 zooms, by the GPU and in HTML, against the front of the commit before: not one pixel
   differs. Frames' titles and arrows' labels were not among them; the tests cover those.
 - **The switch, measured** at 62 % over the 24 pairs of family and style: the edges are within 1 px,
-  the height within 0.8 px. The GPU's ink is darker than the browser's, as it already was: 9 to 19 %
-  for Inter, 12 to 25 % for Source Serif 4, 11 to 17 % for JetBrains Mono, 21 to 33 % for Caveat. It
-  follows the strokes' thinness (small glyphs are drawn a tenth of a pixel wider, for thin stems to
-  show). `TEXT_GAMMA` was left as it is, one value for all: another for Caveat would need the glyphs
-  to carry their family. `board-typography.spec.ts` holds each family to these figures.
+  the height within 0.8 px. The GPU's ink is darker than the browser's, as it already was, the more
+  so the thinner the strokes: small glyphs are drawn a tenth of a pixel wider, for thin stems to show.
+- **The thin faces' ink:** Caveat, and Source Serif 4 in 400, 500 and italic, were well past Inter's
+  gap. Their distance fields are made with the outline a little inside its own (`thinningOf`: 0.12
+  and 0.08 pixel of the atlas), so the shader, the instances and `TEXT_GAMMA` are unchanged. Inter and
+  JetBrains Mono are not touched: pixel for pixel the same. The GPU's ink over the browser's, for 4
+  sizes at 62, 80 and 100 % (7 to 24 px on the screen):
+
+  | Face                      | Before     | After      |
+  | ------------------------- | ---------- | ---------- |
+  | Inter 400, 700            | 4 to 21 %  | the same   |
+  | JetBrains Mono 400        | 9 to 21 %  | the same   |
+  | Source Serif 4 400        | 8 to 23 %  | 1 to 15 %  |
+  | Source Serif 4 500        | 8 to 23 %  | 2 to 17 %  |
+  | Source Serif 4 400 italic | 10 to 25 % | 1 to 17 %  |
+  | Source Serif 4 600, 700   | 4 to 16 %  | the same   |
+  | Caveat 400                | 14 to 32 % | -4 to 16 % |
+  | Caveat 700                | 10 to 24 % | -1 to 13 % |
+
+  Thinner still would draw them lighter than the browser from 24 px up.
+  These are one text's figures; another varies by a few points (the most seen for Caveat is 21 %, as
+  for Inter). `board-typography.spec.ts` holds Source Serif 4 within 20 %, the others within 24 %.
+
 - **Bench:** not run. To run: `pnpm bench -- -g text`, then the zoom and the opening scenarios (the
   faces are all loaded with the first text). Criterion 3 is open until then.

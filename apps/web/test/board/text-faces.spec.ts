@@ -11,6 +11,7 @@ import {
   faceFont,
   faceOf,
   faceWeight,
+  thinningOf,
 } from '../../src/board/text-faces.js';
 
 interface FaceRow {
@@ -55,6 +56,18 @@ describe('the faces', () => {
     expect(faceOf(false, true, false, semibold)).toBe(fontOf(1, 3) | FACE_ITALIC);
     expect(faceOf(false, true, false, fontOf(1, 1))).toBe(fontOf(1, 0) | FACE_ITALIC);
     expect(faceOf(false, true, false, fontOf(3, 0))).toBe(fontOf(3, 0));
+  });
+
+  it('thins the thin faces alone, never Inter nor JetBrains Mono, in which older texts are', () => {
+    const thinned = DRAWN_FACES.filter((face) => thinningOf(face) > 0);
+
+    expect(thinned).toEqual([
+      fontOf(1, 0),
+      fontOf(3, 0),
+      fontOf(1, 1),
+      fontOf(3, 3),
+      fontOf(1, 0) | FACE_ITALIC,
+    ]);
   });
 
   it('writes the CSS font, its line height when asked', () => {
