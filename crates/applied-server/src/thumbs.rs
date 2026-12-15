@@ -42,7 +42,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use crate::arrows::{ARROW_COLUMNS, fields_of};
 use crate::colours::board_paints;
 use crate::db::DbError;
-use crate::lettering::{layout_rich, layout_text, paint_rich, paint_text};
+use crate::lettering::{TextFont, layout_rich, layout_text, paint_rich, paint_text};
 use crate::palette::{PaletteImage, to_palette_image};
 use crate::png::{FAST, decode_png, encode_png};
 use crate::raster::{HIGHLIGHTER_TINT, ICON_TINT, TEXT_BAR, is_rich, rich_bars, tint, title_bar};
@@ -77,8 +77,8 @@ const TEXT_MIN_PX: f64 = 3.0;
 
 // The way thumbnails are painted: a change of it paints every inside again, as their sources
 // have not changed (2: the bricks' texts written; 3: the looks' outlines and opacities,
-// docs/specs/shape-settings.md)
-const PAINT_VERSION: u32 = 3;
+// docs/specs/shape-settings.md; 4: the texts' fonts and line heights, docs/specs/typography.md)
+const PAINT_VERSION: u32 = 4;
 
 /// Portal
 ///
@@ -1271,6 +1271,12 @@ impl Canvas {
             }
         };
 
+        // Its family, weight and line height (docs/specs/typography.md)
+        let font = TextFont {
+            font: bricks.font[i],
+            line_height: bricks.line_height[i],
+        };
+
         // A rich text a line at a time, each in its face and size (docs/specs/rich-text.md)
         if is_rich(bricks, i) {
             let Some(layout) = layout_rich(
@@ -1280,6 +1286,7 @@ impl Canvas {
                 height / scale,
                 bricks.shape[i],
                 bricks.align[i],
+                font,
             ) else {
                 return false;
             };
@@ -1296,6 +1303,7 @@ impl Canvas {
             height / scale,
             bricks.shape[i],
             bricks.align[i],
+            font,
         ) else {
             return false;
         };

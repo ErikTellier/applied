@@ -25,6 +25,7 @@ import { anchorOn, lookDistance, outline, packFreeLook, packLook } from '../dist
 import { parseLines, richPlain, writeLines } from '../dist/board.rich-text.js';
 import { encodeStroke } from '../dist/board.stroke.js';
 import { parseTitle } from '../dist/board.title.js';
+import { FACES } from './faces.mjs';
 
 const FIXTURES = new URL('../fixtures/', import.meta.url);
 const base64 = (bytes) => Buffer.from(bytes).toString('base64');
@@ -1302,6 +1303,7 @@ for (const [name, cases] of Object.entries({
   'graph-layouts': graphCases,
   looks: lookCases,
   'rich-text': [...richTexts, ...unstable],
+  faces: FACES,
 })) {
   writeFileSync(new URL(`${name}.json`, FIXTURES), `${JSON.stringify(cases, null, 2)}\n`);
 }

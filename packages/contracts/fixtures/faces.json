@@ -1,0 +1,644 @@
+{
+  "faces": [
+    {
+      "face": 0,
+      "drawn": 0,
+      "family": "Inter",
+      "weight": 400,
+      "italic": false,
+      "file": "Inter-Regular.ttf"
+    },
+    {
+      "face": 1,
+      "drawn": 1,
+      "family": "Source Serif 4",
+      "weight": 400,
+      "italic": false,
+      "file": "SourceSerif4-Regular.ttf"
+    },
+    {
+      "face": 2,
+      "drawn": 2,
+      "family": "JetBrains Mono",
+      "weight": 400,
+      "italic": false,
+      "file": "JetBrainsMono-Regular.ttf"
+    },
+    {
+      "face": 3,
+      "drawn": 3,
+      "family": "Caveat",
+      "weight": 400,
+      "italic": false,
+      "file": "Caveat-Regular.ttf"
+    },
+    {
+      "face": 4,
+      "drawn": 4,
+      "family": "Inter",
+      "weight": 500,
+      "italic": false,
+      "file": "Inter-Medium.ttf"
+    },
+    {
+      "face": 5,
+      "drawn": 5,
+      "family": "Source Serif 4",
+      "weight": 500,
+      "italic": false,
+      "file": "SourceSerif4-Medium.ttf"
+    },
+    {
+      "face": 6,
+      "drawn": 6,
+      "family": "JetBrains Mono",
+      "weight": 500,
+      "italic": false,
+      "file": "JetBrainsMono-Medium.ttf"
+    },
+    {
+      "face": 7,
+      "drawn": 3,
+      "family": "Caveat",
+      "weight": 400,
+      "italic": false,
+      "file": "Caveat-Regular.ttf"
+    },
+    {
+      "face": 8,
+      "drawn": 8,
+      "family": "Inter",
+      "weight": 600,
+      "italic": false,
+      "file": "Inter-SemiBold.ttf"
+    },
+    {
+      "face": 9,
+      "drawn": 9,
+      "family": "Source Serif 4",
+      "weight": 600,
+      "italic": false,
+      "file": "SourceSerif4-SemiBold.ttf"
+    },
+    {
+      "face": 10,
+      "drawn": 10,
+      "family": "JetBrains Mono",
+      "weight": 600,
+      "italic": false,
+      "file": "JetBrainsMono-SemiBold.ttf"
+    },
+    {
+      "face": 11,
+      "drawn": 15,
+      "family": "Caveat",
+      "weight": 700,
+      "italic": false,
+      "file": "Caveat-Bold.ttf"
+    },
+    {
+      "face": 12,
+      "drawn": 12,
+      "family": "Inter",
+      "weight": 700,
+      "italic": false,
+      "file": "Inter-Bold.ttf"
+    },
+    {
+      "face": 13,
+      "drawn": 13,
+      "family": "Source Serif 4",
+      "weight": 700,
+      "italic": false,
+      "file": "SourceSerif4-Bold.ttf"
+    },
+    {
+      "face": 14,
+      "drawn": 14,
+      "family": "JetBrains Mono",
+      "weight": 700,
+      "italic": false,
+      "file": "JetBrainsMono-Bold.ttf"
+    },
+    {
+      "face": 15,
+      "drawn": 15,
+      "family": "Caveat",
+      "weight": 700,
+      "italic": false,
+      "file": "Caveat-Bold.ttf"
+    },
+    {
+      "face": 16,
+      "drawn": 16,
+      "family": "Inter",
+      "weight": 400,
+      "italic": true,
+      "file": "Inter-Italic.ttf"
+    },
+    {
+      "face": 17,
+      "drawn": 17,
+      "family": "Source Serif 4",
+      "weight": 400,
+      "italic": true,
+      "file": "SourceSerif4-Italic.ttf"
+    },
+    {
+      "face": 18,
+      "drawn": 18,
+      "family": "JetBrains Mono",
+      "weight": 400,
+      "italic": true,
+      "file": "JetBrainsMono-Italic.ttf"
+    },
+    {
+      "face": 19,
+      "drawn": 3,
+      "family": "Caveat",
+      "weight": 400,
+      "italic": false,
+      "file": "Caveat-Regular.ttf"
+    },
+    {
+      "face": 20,
+      "drawn": 16,
+      "family": "Inter",
+      "weight": 400,
+      "italic": true,
+      "file": "Inter-Italic.ttf"
+    },
+    {
+      "face": 21,
+      "drawn": 17,
+      "family": "Source Serif 4",
+      "weight": 400,
+      "italic": true,
+      "file": "SourceSerif4-Italic.ttf"
+    },
+    {
+      "face": 22,
+      "drawn": 18,
+      "family": "JetBrains Mono",
+      "weight": 400,
+      "italic": true,
+      "file": "JetBrainsMono-Italic.ttf"
+    },
+    {
+      "face": 23,
+      "drawn": 3,
+      "family": "Caveat",
+      "weight": 400,
+      "italic": false,
+      "file": "Caveat-Regular.ttf"
+    },
+    {
+      "face": 24,
+      "drawn": 28,
+      "family": "Inter",
+      "weight": 700,
+      "italic": true,
+      "file": "Inter-BoldItalic.ttf"
+    },
+    {
+      "face": 25,
+      "drawn": 29,
+      "family": "Source Serif 4",
+      "weight": 700,
+      "italic": true,
+      "file": "SourceSerif4-BoldItalic.ttf"
+    },
+    {
+      "face": 26,
+      "drawn": 30,
+      "family": "JetBrains Mono",
+      "weight": 700,
+      "italic": true,
+      "file": "JetBrainsMono-BoldItalic.ttf"
+    },
+    {
+      "face": 27,
+      "drawn": 15,
+      "family": "Caveat",
+      "weight": 700,
+      "italic": false,
+      "file": "Caveat-Bold.ttf"
+    },
+    {
+      "face": 28,
+      "drawn": 28,
+      "family": "Inter",
+      "weight": 700,
+      "italic": true,
+      "file": "Inter-BoldItalic.ttf"
+    },
+    {
+      "face": 29,
+      "drawn": 29,
+      "family": "Source Serif 4",
+      "weight": 700,
+      "italic": true,
+      "file": "SourceSerif4-BoldItalic.ttf"
+    },
+    {
+      "face": 30,
+      "drawn": 30,
+      "family": "JetBrains Mono",
+      "weight": 700,
+      "italic": true,
+      "file": "JetBrainsMono-BoldItalic.ttf"
+    },
+    {
+      "face": 31,
+      "drawn": 15,
+      "family": "Caveat",
+      "weight": 700,
+      "italic": false,
+      "file": "Caveat-Bold.ttf"
+    }
+  ],
+  "centrings": [
+    {
+      "face": 0,
+      "centring": 0.7275390625
+    },
+    {
+      "face": 1,
+      "centring": 0.701
+    },
+    {
+      "face": 2,
+      "centring": 0.72
+    },
+    {
+      "face": 3,
+      "centring": 0.66
+    },
+    {
+      "face": 4,
+      "centring": 0.7275390625
+    },
+    {
+      "face": 5,
+      "centring": 0.701
+    },
+    {
+      "face": 6,
+      "centring": 0.72
+    },
+    {
+      "face": 8,
+      "centring": 0.7275390625
+    },
+    {
+      "face": 9,
+      "centring": 0.701
+    },
+    {
+      "face": 10,
+      "centring": 0.72
+    },
+    {
+      "face": 12,
+      "centring": 0.7275390625
+    },
+    {
+      "face": 13,
+      "centring": 0.701
+    },
+    {
+      "face": 14,
+      "centring": 0.72
+    },
+    {
+      "face": 15,
+      "centring": 0.66
+    },
+    {
+      "face": 16,
+      "centring": 0.7275390625
+    },
+    {
+      "face": 17,
+      "centring": 0.701
+    },
+    {
+      "face": 18,
+      "centring": 0.72
+    },
+    {
+      "face": 28,
+      "centring": 0.7275390625
+    },
+    {
+      "face": 29,
+      "centring": 0.701
+    },
+    {
+      "face": 30,
+      "centring": 0.72
+    }
+  ],
+  "widths": [
+    {
+      "face": 0,
+      "text": "Order service",
+      "width": 6.43994140625
+    },
+    {
+      "face": 0,
+      "text": "Réglé à 12:45, été 2026…",
+      "width": 12.01171875
+    },
+    {
+      "face": 0,
+      "text": "WAVE ijl (AV)  fin",
+      "width": 8.13037109375
+    },
+    {
+      "face": 1,
+      "text": "Order service",
+      "width": 6.449000000000001
+    },
+    {
+      "face": 1,
+      "text": "Réglé à 12:45, été 2026…",
+      "width": 11.218
+    },
+    {
+      "face": 1,
+      "text": "WAVE ijl (AV)  fin",
+      "width": 8.459
+    },
+    {
+      "face": 2,
+      "text": "Order service",
+      "width": 7.799999999999998
+    },
+    {
+      "face": 2,
+      "text": "Réglé à 12:45, été 2026…",
+      "width": 14.399999999999995
+    },
+    {
+      "face": 2,
+      "text": "WAVE ijl (AV)  fin",
+      "width": 10.799999999999997
+    },
+    {
+      "face": 3,
+      "text": "Order service",
+      "width": 4.4
+    },
+    {
+      "face": 3,
+      "text": "Réglé à 12:45, été 2026…",
+      "width": 8.687000000000001
+    },
+    {
+      "face": 3,
+      "text": "WAVE ijl (AV)  fin",
+      "width": 6.349000000000001
+    },
+    {
+      "face": 4,
+      "text": "Order service",
+      "width": 6.51611328125
+    },
+    {
+      "face": 4,
+      "text": "Réglé à 12:45, été 2026…",
+      "width": 12.15869140625
+    },
+    {
+      "face": 4,
+      "text": "WAVE ijl (AV)  fin",
+      "width": 8.234375
+    },
+    {
+      "face": 5,
+      "text": "Order service",
+      "width": 6.498999999999999
+    },
+    {
+      "face": 5,
+      "text": "Réglé à 12:45, été 2026…",
+      "width": 11.330000000000002
+    },
+    {
+      "face": 5,
+      "text": "WAVE ijl (AV)  fin",
+      "width": 8.485
+    },
+    {
+      "face": 6,
+      "text": "Order service",
+      "width": 7.799999999999998
+    },
+    {
+      "face": 6,
+      "text": "Réglé à 12:45, été 2026…",
+      "width": 14.399999999999995
+    },
+    {
+      "face": 6,
+      "text": "WAVE ijl (AV)  fin",
+      "width": 10.799999999999997
+    },
+    {
+      "face": 8,
+      "text": "Order service",
+      "width": 6.58984375
+    },
+    {
+      "face": 8,
+      "text": "Réglé à 12:45, été 2026…",
+      "width": 12.30322265625
+    },
+    {
+      "face": 8,
+      "text": "WAVE ijl (AV)  fin",
+      "width": 8.3369140625
+    },
+    {
+      "face": 9,
+      "text": "Order service",
+      "width": 6.557
+    },
+    {
+      "face": 9,
+      "text": "Réglé à 12:45, été 2026…",
+      "width": 11.454000000000002
+    },
+    {
+      "face": 9,
+      "text": "WAVE ijl (AV)  fin",
+      "width": 8.517999999999999
+    },
+    {
+      "face": 10,
+      "text": "Order service",
+      "width": 7.799999999999998
+    },
+    {
+      "face": 10,
+      "text": "Réglé à 12:45, été 2026…",
+      "width": 14.399999999999995
+    },
+    {
+      "face": 10,
+      "text": "WAVE ijl (AV)  fin",
+      "width": 10.799999999999997
+    },
+    {
+      "face": 12,
+      "text": "Order service",
+      "width": 6.66552734375
+    },
+    {
+      "face": 12,
+      "text": "Réglé à 12:45, été 2026…",
+      "width": 12.44921875
+    },
+    {
+      "face": 12,
+      "text": "WAVE ijl (AV)  fin",
+      "width": 8.43701171875
+    },
+    {
+      "face": 13,
+      "text": "Order service",
+      "width": 6.68
+    },
+    {
+      "face": 13,
+      "text": "Réglé à 12:45, été 2026…",
+      "width": 11.733999999999998
+    },
+    {
+      "face": 13,
+      "text": "WAVE ijl (AV)  fin",
+      "width": 8.589
+    },
+    {
+      "face": 14,
+      "text": "Order service",
+      "width": 7.799999999999998
+    },
+    {
+      "face": 14,
+      "text": "Réglé à 12:45, été 2026…",
+      "width": 14.399999999999995
+    },
+    {
+      "face": 14,
+      "text": "WAVE ijl (AV)  fin",
+      "width": 10.799999999999997
+    },
+    {
+      "face": 15,
+      "text": "Order service",
+      "width": 4.4719999999999995
+    },
+    {
+      "face": 15,
+      "text": "Réglé à 12:45, été 2026…",
+      "width": 8.717
+    },
+    {
+      "face": 15,
+      "text": "WAVE ijl (AV)  fin",
+      "width": 6.425999999999999
+    },
+    {
+      "face": 16,
+      "text": "Order service",
+      "width": 6.42041015625
+    },
+    {
+      "face": 16,
+      "text": "Réglé à 12:45, été 2026…",
+      "width": 12.0322265625
+    },
+    {
+      "face": 16,
+      "text": "WAVE ijl (AV)  fin",
+      "width": 8.134765625
+    },
+    {
+      "face": 17,
+      "text": "Order service",
+      "width": 5.710000000000001
+    },
+    {
+      "face": 17,
+      "text": "Réglé à 12:45, été 2026…",
+      "width": 10.755000000000004
+    },
+    {
+      "face": 17,
+      "text": "WAVE ijl (AV)  fin",
+      "width": 8.003
+    },
+    {
+      "face": 18,
+      "text": "Order service",
+      "width": 7.799999999999998
+    },
+    {
+      "face": 18,
+      "text": "Réglé à 12:45, été 2026…",
+      "width": 14.399999999999995
+    },
+    {
+      "face": 18,
+      "text": "WAVE ijl (AV)  fin",
+      "width": 10.799999999999997
+    },
+    {
+      "face": 28,
+      "text": "Order service",
+      "width": 6.6494140625
+    },
+    {
+      "face": 28,
+      "text": "Réglé à 12:45, été 2026…",
+      "width": 12.4765625
+    },
+    {
+      "face": 28,
+      "text": "WAVE ijl (AV)  fin",
+      "width": 8.45068359375
+    },
+    {
+      "face": 29,
+      "text": "Order service",
+      "width": 6.3260000000000005
+    },
+    {
+      "face": 29,
+      "text": "Réglé à 12:45, été 2026…",
+      "width": 11.598999999999997
+    },
+    {
+      "face": 29,
+      "text": "WAVE ijl (AV)  fin",
+      "width": 8.296000000000001
+    },
+    {
+      "face": 30,
+      "text": "Order service",
+      "width": 7.799999999999998
+    },
+    {
+      "face": 30,
+      "text": "Réglé à 12:45, été 2026…",
+      "width": 14.399999999999995
+    },
+    {
+      "face": 30,
+      "text": "WAVE ijl (AV)  fin",
+      "width": 10.799999999999997
+    }
+  ]
+}

@@ -3,6 +3,7 @@
 // margin; a text box minus the bricks over it; the bricks meeting a rectangle; the layer's
 // elements, one a text on the screen with the layout's lines, none for the text open, clipped
 // where a later brick covers them, the layer's transform the view's.
+import { fontOf } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { CHUNK_SIZE, letteringOf, styleOf } from '@applied/contracts/chunk';
 import { INSTANCE_BYTES, FILL_OFFSET } from '../../src/board/gpu-layout.js';
@@ -280,6 +281,39 @@ describe('HtmlTexts', () => {
     layer.put(keyOf(1), 1, fields(100, 100, 'Après'), 0);
     texts.update({ ...frame, version: '1' });
     expect(element(keyOf(1))?.textContent).toBe('Après');
+  });
+
+  // docs/specs/typography.md
+  it('writes a text in its font and line height, a baked brick’s from its chunk’s extras', () => {
+    const { layer, texts, frame, element } = setUp([]);
+    layer.addChunk({
+      ...chunk(0, 0, 0, [
+        [1, 100, 100, 200, 100, 'Inter'],
+        [2, 400, 100, 200, 100, 'Serif'],
+      ]),
+      extras: {
+        index: Uint32Array.of(1),
+        font: Uint8Array.of(fontOf(1, 2)),
+        lineHeight: Uint8Array.of(150),
+        sizing: Uint8Array.of(0),
+        fit: Uint8Array.of(0),
+        shadow: Uint32Array.of(0),
+      },
+    });
+    const styleOfKey = (id: number) => element(keyOf(id))?.style;
+
+    texts.update(frame);
+    expect(styleOfKey(1)?.fontFamily).toBe('');
+    expect(styleOfKey(1)?.lineHeight).toBe('20px');
+    expect(styleOfKey(2)?.fontFamily).toContain('Source Serif 4');
+    expect(styleOfKey(2)?.fontWeight).toBe('600');
+    expect(styleOfKey(2)?.lineHeight).toBe('21px');
+
+    // The font alone changed: written again; a live brick's from its fields
+    layer.put(keyOf(1), 1, { ...fields(100, 100, 'Inter'), font: fontOf(3, 1) }, 0);
+    texts.update({ ...frame, version: '1' });
+    expect(styleOfKey(1)?.fontFamily).toContain('Caveat');
+    expect(styleOfKey(1)?.fontWeight).toBe('400');
   });
 
   it('waits for the font, and is removed with the board', () => {

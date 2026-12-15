@@ -6,6 +6,7 @@ import {
   ALIGN_CENTER,
   ALIGN_LEFT,
   ALIGN_RIGHT,
+  fontOf,
   FRAME_TITLE_GAP,
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
@@ -20,6 +21,7 @@ import {
   FIT_MAX_WIDTH,
   fitBox,
   fitFreeText,
+  layoutLabel,
   FREE_TEXT_PADDING,
   layoutText,
   lineStart,
@@ -52,6 +54,7 @@ describe('layoutText', () => {
       align: ALIGN_CENTER,
       room: 140,
       offsetY: 0,
+      face: 0,
     });
   });
 
@@ -372,5 +375,90 @@ describe("a figure's text (docs/specs/more-shapes.md)", () => {
   it('grows a box that follows its text twice as tall for a triangle', () => {
     const plain = textHeight('Go', M, 200, measure);
     expect(textHeight('Go', M, 200, measure, 0, false, triangle)).toBeGreaterThan(plain);
+  });
+});
+
+// docs/specs/typography.md: the family and weight a text is measured in, and its line height
+describe('a font and a line height', () => {
+  // Inter's characters half the size wide, JetBrains Mono's 0.6, the hand's 0.4, bold 0.1 more
+  const faced = (text: string, face = 0): number =>
+    Array.from(text).length *
+    ((([0.5, 0.5, 0.6, 0.4][face & 3] ?? 0) * 10 + ((face >> 2) & 3 ? 1 : 0)) / 10);
+  const SERIF = fontOf(1, 0);
+  const MONO = fontOf(2, 0);
+  const HAND = fontOf(3, 0);
+
+  it('wraps a text at its font’s widths, and draws it in its face', () => {
+    const text = 'un deux trois quatre';
+    const lines = (font: number) =>
+      layoutText(text, M, width(20), height(4), faced, 0, 0, false, 0, font);
+
+    expect(lines(0).lines).toEqual([text]);
+    expect(lines(MONO).lines).toEqual(['un deux trois', 'quatre']);
+    expect(lines(MONO).face).toBe(MONO);
+    // Caveat has no 600: its 700 draws it
+    expect(lines(fontOf(3, 2)).face).toBe(fontOf(3, 3));
+  });
+
+  it('takes a line height in percent of the size, the default for 0', () => {
+    const lettered = (line: number) =>
+      layoutText('a b c d', M, width(1), 200, faced, 0, 0, false, 0, SERIF, line);
+
+    expect(lettered(0).lineHeight).toBe(20);
+    expect(lettered(150).lineHeight).toBe(21);
+    // 100 %: 14 units a line, so more of them in the same box
+    expect(
+      layoutText('a\nb\nc\nd', M, 100, height(2), faced, 0, 0, false, 0, 0, 100).lines,
+    ).toHaveLength(2);
+    expect(
+      layoutText('a\nb\nc\nd', M, 100, height(3), faced, 0, 0, false, 0, 0, 100).lines,
+    ).toHaveLength(4);
+  });
+
+  it('fits a box and a free text to both', () => {
+    expect(textHeight('a\nb\nc', M, 100, faced, 0, false, 0, 0, 200)).toBe(
+      3 * 28 + 2 * TEXT_PADDING,
+    );
+    expect(textHeight('a\nb\nc', M, 100, faced)).toBe(3 * 20 + 2 * TEXT_PADDING);
+    expect(fitBox('a'.repeat(20), M, 100, 40, faced, 0, false, 0, MONO).width).toBe(
+      Math.ceil(20 * 0.6 * 14 + 2 * TEXT_PADDING + 0.01),
+    );
+    expect(fitFreeText('a'.repeat(10), M, 10, false, faced, false, HAND, 100)).toEqual({
+      width: Math.ceil(10 * 0.4 * 14 + 2 * FREE_TEXT_PADDING + 0.01),
+      height: 14 + 2 * FREE_TEXT_PADDING,
+    });
+    expect(layoutLabel('a\nb', M, faced, 120).height).toBeCloseTo(2 * 14 * 1.2);
+  });
+
+  it('gives a rich text’s rows their height, its bold in 700 of its family', () => {
+    const layout = layoutText(
+      '# Titre\n**gras**\n`mono`\n---',
+      M,
+      300,
+      300,
+      faced,
+      0,
+      0,
+      true,
+      0,
+      fontOf(1, 2),
+      200,
+    );
+
+    expect(layout.rows?.map((row) => row.height)).toEqual([36, 28, 28, 14]);
+    expect(layout.rows?.map((row) => row.face)).toEqual([
+      fontOf(1, 3),
+      fontOf(1, 3),
+      fontOf(2, 2),
+      0,
+    ]);
+  });
+
+  it('gives a frame’s title its font, one line with no line height of its own', () => {
+    const title = layoutText('Titre', M, 300, 200, faced, SHAPE_FRAME, 0, false, 0, MONO, 200);
+
+    expect(title.face).toBe(MONO);
+    expect(title.lineHeight).toBe(20);
+    expect(title.offsetY).toBe(layoutText('Titre', M, 300, 200, faced, SHAPE_FRAME).offsetY);
   });
 });

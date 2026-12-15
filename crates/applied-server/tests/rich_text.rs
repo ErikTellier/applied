@@ -8,7 +8,7 @@ mod common;
 
 use applied_contracts::brick::{Brick, Bricks, SHAPE_CARD, SHAPE_TEXT, inside_origin};
 use applied_contracts::chunk::decode_chunk;
-use applied_server::lettering::layout_rich;
+use applied_server::lettering::{TextFont, layout_rich};
 use applied_server::png::decode_png;
 use axum::http::StatusCode;
 use common::{
@@ -234,6 +234,7 @@ fn draws_a_rich_texts_divider_as_a_rule_across_a_portals_thumbnail() {
         f64::from(class.height),
         0,
         0,
+        TextFont::default(),
     )
     .expect("the fonts are built in");
     let total: f64 = layout.rows.iter().map(|row| row.height).sum();

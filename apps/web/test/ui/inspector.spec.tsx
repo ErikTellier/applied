@@ -7,7 +7,13 @@
 // selection's Unlock, and Escape giving the keyboard back.
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { ARROW_THICK } from '@applied/contracts/arrow';
-import { BORDER_THIN, SHAPE_ELLIPSE, SHAPE_NOTE, SHAPE_RECTANGLE } from '@applied/contracts/brick';
+import {
+  BORDER_THIN,
+  SHAPE_ELLIPSE,
+  SHAPE_FRAME,
+  SHAPE_NOTE,
+  SHAPE_RECTANGLE,
+} from '@applied/contracts/brick';
 import { LAYOUT_COLUMN, packLayout, DEFAULT_LAYOUT } from '@applied/contracts/layout';
 import type {
   ArrowInspectorState,
@@ -30,6 +36,9 @@ const BOX: InspectorState = {
   dashed: false,
   textSize: 1,
   textPx: 14,
+  fontFamily: 0,
+  fontWeight: 0,
+  lineHeight: 0,
   align: 0,
   shape: SHAPE_RECTANGLE,
   color: 0,
@@ -479,5 +488,55 @@ describe('Inspector, icons for choices (criterion 3) and the other controls', ()
     expect(document.activeElement).toBe(right);
     fireEvent.keyDown(right, { key: 'Escape' });
     expect(calls.onDone).toHaveBeenCalled();
+  });
+
+  it('sets the family, the weight and the line height (docs/specs/typography.md)', () => {
+    const calls = shown();
+    const text = within(section('Text'));
+
+    fireEvent.click(text.getByRole('button', { name: 'Font: Inter' }));
+    const serif = screen.getByRole('menuitemradio', { name: 'Font Source Serif 4' });
+    expect(within(serif).getByText('Source Serif 4').style.fontFamily).toContain('Source Serif 4');
+    fireEvent.click(serif);
+    expect(calls.onEdit).toHaveBeenCalledWith('fontFamily', 1);
+
+    fireEvent.click(text.getByRole('button', { name: 'Weight: Regular' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Weight Semibold' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('fontWeight', 2);
+
+    // Auto, then a percent typed, within 100 to 200, or stepped from today's 143
+    const height = text.getByRole('textbox', { name: 'Line height' });
+    expect(height).toHaveProperty('value', 'Auto');
+    type(height, '120');
+    expect(calls.onEdit).toHaveBeenLastCalledWith('lineHeight', 120);
+    type(height, '300%');
+    expect(calls.onEdit).toHaveBeenLastCalledWith('lineHeight', 200);
+    fireEvent.keyDown(height, { key: 'ArrowUp' });
+    expect(calls.onEdit).toHaveBeenLastCalledWith('lineHeight', 144);
+  });
+
+  it('offers a hand’s two weights alone, and Auto back from a line height', () => {
+    const calls = shown({ ...BOX, fontFamily: 3, fontWeight: 1, lineHeight: 120 });
+    const text = within(section('Text'));
+
+    // Its 500 is drawn by its 400
+    fireEvent.click(text.getByRole('button', { name: 'Weight: Regular' }));
+    expect(
+      screen.getAllByRole('menuitemradio').map((entry) => entry.getAttribute('aria-label')),
+    ).toEqual(['Weight Regular', 'Weight Bold']);
+    fireEvent.click(text.getByRole('button', { name: 'Weight: Regular' }));
+
+    expect(text.getByRole('textbox', { name: 'Line height' })).toHaveProperty('value', '120 %');
+    fireEvent.click(text.getByRole('button', { name: 'Line height presets' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Line height Auto' }));
+    expect(calls.onEdit).toHaveBeenLastCalledWith('lineHeight', 0);
+  });
+
+  it('gives a frame’s title a font, no line height', () => {
+    shown({ ...BOX, frames: true, rectangles: false, shape: SHAPE_FRAME });
+    const title = within(section('Title'));
+
+    expect(title.getByRole('button', { name: 'Font: Inter' })).toBeTruthy();
+    expect(title.queryByRole('textbox', { name: 'Line height' })).toBeNull();
   });
 });

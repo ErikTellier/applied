@@ -1,42 +1,66 @@
-// The bricks' texts as the portals' thumbnails paint them (docs/specs/text-sharpness.md): Inter,
-// the board's font, read from the TTF built into the server (fonts/, under the SIL Open Font
-// Licence), laid out by the front's rules (apps/web/src/board/text-layout.ts) so a thumbnail
+// The bricks' texts as the portals' thumbnails paint them (docs/specs/text-sharpness.md): in the
+// board's faces (docs/specs/typography.md: Inter, Source Serif 4, JetBrains Mono and Caveat in their
+// weights, upright or italic), read from the TTFs built into the server (fonts/, under the SIL Open
+// Font Licence), laid out by the front's rules (apps/web/src/board/text-layout.ts) so a thumbnail
 // shows the words the board shows, wrapped and cut at the same places. A glyph's advance alone
 // spaces the characters, as the board's GPU texts are spaced; a character the font lacks is left
 // out, as there.
 //
-// A rich text (docs/specs/rich-text.md) is laid out a line at a time, each line in its face (Inter
-// regular, bold, italic or bold italic, or JetBrains Mono in the same four), at its size and line
-// height: a title one size up, bold and centred; a bullet a "•" and a hanging indent; a divider a
-// rule across the text box, half a line tall. The faces besides Inter Regular are fontsource
-// 5.3.1's latin subsets (@fontsource/inter, @fontsource/jetbrains-mono), turned from WOFF into TTF
-// by scripts/woff-to-ttf.mjs; Inter's licence is fonts/OFL.txt, JetBrains Mono's
-// fonts/OFL-JetBrainsMono.txt. A plain text takes the path it always took, in Inter Regular.
+// A rich text (docs/specs/rich-text.md) is laid out a line at a time, each line in its face (its
+// brick's font, in bold, in italic or in JetBrains Mono), at its size and line height: a title one size up, bold and centred; a bullet a "•" and a hanging indent; a divider a
+// rule across the text box, half a line tall. The faces besides Inter Regular are fontsource's
+// latin subsets (@fontsource/inter, source-serif-4, jetbrains-mono and caveat), turned from WOFF into
+// TTF by scripts/woff-to-ttf.mjs; Inter's licence is fonts/OFL.txt, the others' fonts/OFL-*.txt.
 
 use std::sync::OnceLock;
 
 use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont, point};
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, FRAME_TITLE_GAP, SHAPE_DIAMOND, SHAPE_ELLIPSE,
-    SHAPE_FRAME, SHAPE_TEXT, text_size_up, text_units,
+    SHAPE_FRAME, SHAPE_TEXT, font_of, text_size_up, text_units,
 };
 use applied_contracts::rich_text::{LINE_BULLET, LINE_DIVIDER, LINE_TITLE, RichLine, parse_lines};
 
-// The eight faces, by face_of's index: Inter regular, bold, italic, bold italic, then JetBrains
-// Mono in the same order (Inter Regular is the board's font, the others a rich text's)
-const FACES: [&[u8]; 8] = [
-    include_bytes!("../fonts/Inter-Regular.ttf"),
-    include_bytes!("../fonts/Inter-Bold.ttf"),
-    include_bytes!("../fonts/Inter-Italic.ttf"),
-    include_bytes!("../fonts/Inter-BoldItalic.ttf"),
-    include_bytes!("../fonts/JetBrainsMono-Regular.ttf"),
-    include_bytes!("../fonts/JetBrainsMono-Bold.ttf"),
-    include_bytes!("../fonts/JetBrainsMono-Italic.ttf"),
-    include_bytes!("../fonts/JetBrainsMono-BoldItalic.ttf"),
+// The twenty faces that have a font of their own, in their indexes' order (docs/specs/typography.md):
+// a face is five bits, a brick's font (its family in bits 0-1, its weight in bits 2-3, font_of) and
+// FACE_ITALIC; packages/contracts/fixtures/faces.json holds the same table, checked on both sides
+const FACES: [(usize, &[u8]); 20] = [
+    (0, include_bytes!("../fonts/Inter-Regular.ttf")),
+    (1, include_bytes!("../fonts/SourceSerif4-Regular.ttf")),
+    (2, include_bytes!("../fonts/JetBrainsMono-Regular.ttf")),
+    (3, include_bytes!("../fonts/Caveat-Regular.ttf")),
+    (4, include_bytes!("../fonts/Inter-Medium.ttf")),
+    (5, include_bytes!("../fonts/SourceSerif4-Medium.ttf")),
+    (6, include_bytes!("../fonts/JetBrainsMono-Medium.ttf")),
+    (8, include_bytes!("../fonts/Inter-SemiBold.ttf")),
+    (9, include_bytes!("../fonts/SourceSerif4-SemiBold.ttf")),
+    (10, include_bytes!("../fonts/JetBrainsMono-SemiBold.ttf")),
+    (12, include_bytes!("../fonts/Inter-Bold.ttf")),
+    (13, include_bytes!("../fonts/SourceSerif4-Bold.ttf")),
+    (14, include_bytes!("../fonts/JetBrainsMono-Bold.ttf")),
+    (15, include_bytes!("../fonts/Caveat-Bold.ttf")),
+    (16, include_bytes!("../fonts/Inter-Italic.ttf")),
+    (17, include_bytes!("../fonts/SourceSerif4-Italic.ttf")),
+    (18, include_bytes!("../fonts/JetBrainsMono-Italic.ttf")),
+    (28, include_bytes!("../fonts/Inter-BoldItalic.ttf")),
+    (29, include_bytes!("../fonts/SourceSerif4-BoldItalic.ttf")),
+    (30, include_bytes!("../fonts/JetBrainsMono-BoldItalic.ttf")),
 ];
 
-/// The face of a plain text: Inter Regular.
-pub const REGULAR: usize = 0;
+/// How many faces there are, those drawn by another included: 4 families, 4 weights, 2 slopes.
+pub const FACE_COUNT: usize = 32;
+
+/// A face's bit for italic, above its font's.
+pub const FACE_ITALIC: usize = 16;
+
+/// Inter Regular's index, a plain text's face.
+const REGULAR: usize = 0;
+
+// The families the rules below name, by their index in FONT_FAMILIES, and the bold weight's index
+const FAMILY_SERIF: usize = 1;
+const FAMILY_MONO: u8 = 2;
+const FAMILY_HAND: usize = 3;
+const WEIGHT_BOLD: u8 = 3;
 
 /// The bullet drawn before a bullet line's text, and the space after it.
 pub const BULLET: &str = "• ";
@@ -53,6 +77,18 @@ pub const FREE_TEXT_PADDING: f64 = 4.0;
 /// A line's height, as a share of the text's size.
 pub const LINE_HEIGHT_RATIO: f64 = 20.0 / 14.0;
 
+/// line_ratio
+///
+/// Args:    line_height: a brick's or an arrow's, in percent of its size, 0 for the default
+/// Returns: a line's height, as a share of the text's size (docs/specs/typography.md)
+pub fn line_ratio(line_height: u8) -> f64 {
+    if line_height == 0 {
+        LINE_HEIGHT_RATIO
+    } else {
+        f64::from(line_height) / 100.0
+    }
+}
+
 const ELLIPSIS: &str = "…";
 
 // A face, read once, and its measures at a size of 1
@@ -60,38 +96,70 @@ struct Lettering {
     font: FontRef<'static>,
     // Board units of height a unit of em takes in ab_glyph's scale (its ascent to descent)
     height_per_em: f32,
-    // The capitals' height, as a share of the em
-    cap_height: f64,
+    // How far below a line's middle its baseline lies, twice, as a share of the em: its capitals'
+    // height when they are centred (Inter, JetBrains Mono), its ascent less its descent for the
+    // serif and the hand, as the browser and the board centre them (text-faces.ts)
+    centring: f64,
 }
 
 // A face by its index, each read the first time it is asked for
 fn lettering(face: usize) -> Option<&'static Lettering> {
-    static LETTERINGS: [OnceLock<Option<Lettering>>; 8] = [const { OnceLock::new() }; 8];
+    static LETTERINGS: [OnceLock<Option<Lettering>>; FACE_COUNT] =
+        [const { OnceLock::new() }; FACE_COUNT];
+    let face = drawn_face(face);
 
     LETTERINGS
         .get(face)?
         .get_or_init(|| {
-            let font = FontRef::try_from_slice(FACES[face]).ok()?;
+            let (_, bytes) = FACES.iter().find(|(index, _)| *index == face)?;
+            let font = FontRef::try_from_slice(bytes).ok()?;
             let em = font.units_per_em()?;
-            let cap = font
-                .outline(font.glyph_id('H'))
-                .map_or(0.727, |outline| f64::from(outline.bounds.max.y / em));
+            let centring = if matches!(face & 3, FAMILY_SERIF | FAMILY_HAND) {
+                f64::from((font.ascent_unscaled() + font.descent_unscaled()) / em)
+            } else {
+                font.outline(font.glyph_id('H'))
+                    .map_or(0.727, |outline| f64::from(outline.bounds.max.y / em))
+            };
 
             Some(Lettering {
                 height_per_em: font.height_unscaled() / em,
-                cap_height: cap,
+                centring,
                 font,
             })
         })
         .as_ref()
 }
 
+/// drawn_face
+///
+/// Args:    face: a face
+/// Returns: the face that draws it: itself, or the nearest weight its family has (the italics are in
+///          400 and 700 alone, Caveat in 400 and 700 with no italic)
+pub fn drawn_face(face: usize) -> usize {
+    let hand = face & 3 == FAMILY_HAND;
+    let italic = if hand { 0 } else { face & FACE_ITALIC };
+
+    if italic == 0 && !hand {
+        return face & 15;
+    }
+
+    // The weights' indexes: 400 and 500 drawn by 400, 600 and 700 by 700
+    let weight = if (face >> 2) & 3 >= 2 { 3 << 2 } else { 0 };
+
+    (face & 3) | weight | italic
+}
+
 /// face_of
 ///
-/// Args:    bold, italic, mono: a line's faces
-/// Returns: the index of the face that draws it (REGULAR for none)
-pub fn face_of(bold: bool, italic: bool, mono: bool) -> usize {
-    usize::from(bold) | (usize::from(italic) << 1) | (usize::from(mono) << 2)
+/// Args:    font: a brick's (font_of); bold, italic, mono: a line's styles
+/// Returns: the index of the face that draws it: bold in 700 whatever the text's weight, mono in
+///          JetBrains Mono at that weight, italic in its family's italic
+pub fn face_of(font: u8, bold: bool, italic: bool, mono: bool) -> usize {
+    let family = if mono { FAMILY_MONO } else { font & 3 };
+    let weight = if bold { WEIGHT_BOLD } else { (font >> 2) & 3 };
+    let italic = if italic { FACE_ITALIC } else { 0 };
+
+    drawn_face(usize::from(font_of(family, weight)) | italic)
 }
 
 /// measure
@@ -122,12 +190,13 @@ pub fn measure_in(face: usize, text: &str) -> Option<f64> {
 
 /// TextLayout
 ///
-/// Usage:  a text ready to paint, in board units: its lines, font size and line height, its
+/// Usage:  a text ready to paint, in board units: its lines, their face, font size and line height, its
 /// alignment in the room's width, and how far below its box's centre the lines' centre lies
 /// (a frame's title lies above its frame).
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextLayout {
     pub lines: Vec<String>,
+    pub face: usize,
     pub font_size: f64,
     pub line_height: f64,
     pub align: u8,
@@ -135,10 +204,22 @@ pub struct TextLayout {
     pub offset_y: f64,
 }
 
+/// TextFont
+///
+/// Usage:  how a brick's text is lettered besides its size (docs/specs/typography.md): its font
+/// (font_of) and its line height in percent of its size, 0 for the default; the default is what
+/// every text had before, Inter 400.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextFont {
+    pub font: u8,
+    pub line_height: u8,
+}
+
 /// layout_text
 ///
 /// Args:    text, text_size: the brick's text and its size code (text_size_code: a preset's
-///          index, or a size of its own); width, height: its box; shape; align: its alignment
+///          index, or a size of its own); width, height: its box; shape; align: its alignment;
+///          font: its font and line height (a frame's title, one line, takes the font alone)
 /// Returns: its lines as the board lays them out (text-layout.ts, layoutText), or None when the
 ///          font cannot be read
 pub fn layout_text(
@@ -148,25 +229,29 @@ pub fn layout_text(
     height: f64,
     shape: u8,
     align: u8,
+    font: TextFont,
 ) -> Option<TextLayout> {
     // A size code: a preset's index or a size of its own (docs/specs/free-values.md)
     let font_size = text_units(text_size);
-    let line_height = font_size * LINE_HEIGHT_RATIO;
+    let line_height = font_size * line_ratio(font.line_height);
+    let face = face_of(font.font, false, false, false);
 
     if shape == SHAPE_FRAME {
+        let line_height = font_size * LINE_HEIGHT_RATIO;
         let line = text.split('\n').collect::<Vec<_>>().join(" ");
         let line = line.trim();
         let room = width / font_size;
         let lines = if line.is_empty() {
             Vec::new()
-        } else if measure(line)? <= room {
+        } else if measure_in(face, line)? <= room {
             vec![line.to_owned()]
         } else {
-            vec![fit(REGULAR, line, room)?]
+            vec![fit(face, line, room)?]
         };
 
         return Some(TextLayout {
             lines,
+            face,
             font_size,
             line_height,
             align: ALIGN_LEFT,
@@ -188,16 +273,17 @@ pub fn layout_text(
     let room_width = (width * share - 2.0 * padding).max(0.0);
     let room = room_width / font_size;
     let most = (((height * share - 2.0 * padding) / line_height + 0.001).floor() as usize).max(1);
-    let mut lines = wrap(REGULAR, text, room, most + 1)?;
+    let mut lines = wrap(face, text, room, most + 1)?;
 
     if lines.len() > most {
         lines.truncate(most);
         let last = lines.pop().unwrap_or_default();
-        lines.push(fit(REGULAR, &last, room)?);
+        lines.push(fit(face, &last, room)?);
     }
 
     Some(TextLayout {
         lines,
+        face,
         font_size,
         line_height,
         align,
@@ -286,7 +372,7 @@ pub fn paint_text(
     scale: f64,
     mut plot: impl FnMut(i64, i64, f32),
 ) {
-    let Some(lettering) = lettering(REGULAR) else {
+    let Some(lettering) = lettering(layout.face) else {
         return;
     };
     let size = layout.font_size * scale;
@@ -298,7 +384,7 @@ pub fn paint_text(
     let (centre_x, centre_y) = centre;
     let mut baseline = centre_y + layout.offset_y * scale
         - layout.lines.len() as f64 * line_height / 2.0
-        + (line_height + lettering.cap_height * size) / 2.0;
+        + (line_height + lettering.centring * size) / 2.0;
 
     for line in &layout.lines {
         let ids: Vec<GlyphId> = line.chars().map(|c| scaled.glyph_id(c)).collect();
@@ -362,35 +448,43 @@ pub struct RichLayout {
 
 /// rich_line_size
 ///
-/// Args:    kind: a line's (LINE_*); text_size: its brick's size code (text_size_code)
+/// Args:    kind: a line's (LINE_*); text_size: its brick's size code (text_size_code);
+///          line_height: its brick's, in percent of its size, 0 for the default
 /// Returns: the line's font size and the height of each of its rows, in board units: a title's
-///          size a size up (text_size_up), a row LINE_HEIGHT_RATIO
-///          of its size, as a plain text's; a divider half the brick's line height
-pub fn rich_line_size(kind: u8, text_size: u8) -> (f64, f64) {
+///          size a size up (text_size_up), a row line_ratio of its size, as a plain text's; a divider
+///          half the brick's line height
+pub fn rich_line_size(kind: u8, text_size: u8, line_height: u8) -> (f64, f64) {
     let size = text_units(text_size);
+    let ratio = line_ratio(line_height);
 
     match kind {
         LINE_TITLE => {
             let up = text_units(text_size_up(text_size));
-            (up, up * LINE_HEIGHT_RATIO)
+            (up, up * ratio)
         }
-        LINE_DIVIDER => (size, size * LINE_HEIGHT_RATIO / 2.0),
-        _ => (size, size * LINE_HEIGHT_RATIO),
+        LINE_DIVIDER => (size, size * ratio / 2.0),
+        _ => (size, size * ratio),
     }
 }
 
 /// line_face
 ///
-/// Args:    line: a rich text's
+/// Args:    line: a rich text's; font: its brick's
 /// Returns: the face that draws it: a title bold, whatever its own flag
-pub fn line_face(line: &RichLine) -> usize {
-    face_of(line.bold || line.kind == LINE_TITLE, line.italic, line.mono)
+pub fn line_face(line: &RichLine, font: u8) -> usize {
+    face_of(
+        font,
+        line.bold || line.kind == LINE_TITLE,
+        line.italic,
+        line.mono,
+    )
 }
 
 /// layout_rich
 ///
 /// Args:    text, text_size: a rich brick's text and its size code (text_size_code: a preset's
-///          index, or a size of its own); width, height: its box; shape; align: its alignment
+///          index, or a size of its own); width, height: its box; shape; align: its alignment;
+///          font: its font and line height (a frame's title, one line, takes the font alone)
 /// Returns: its rows (docs/specs/rich-text.md): each line in its face, at its size, wrapped at its
 ///          words in the room as a plain text is (a bullet's under its text, past the "• "); the
 ///          rows the box cannot hold cut, the last one kept ending in "…"; a frame's title one
@@ -402,10 +496,15 @@ pub fn layout_rich(
     height: f64,
     shape: u8,
     align: u8,
+    font: TextFont,
 ) -> Option<RichLayout> {
     let lines = parse_lines(text);
 
     if shape == SHAPE_FRAME {
+        let font = TextFont {
+            line_height: 0,
+            ..font
+        };
         let line = &lines[0];
         let mut rows = Vec::new();
 
@@ -413,7 +512,7 @@ pub fn layout_rich(
             // On the left, as a frame's title always is, a title too
             let mut row = RichRow {
                 align: ALIGN_LEFT,
-                ..rich_row(line, text_size, width, ALIGN_LEFT)?
+                ..rich_row(line, text_size, width, ALIGN_LEFT, font)?
             };
             let column = (width - row.indent) / row.font_size;
             let words = line.text.trim();
@@ -427,7 +526,7 @@ pub fn layout_rich(
 
         let line_height = rows
             .first()
-            .map_or(rich_line_size(line.kind, text_size).1, |row| row.height);
+            .map_or(rich_line_size(line.kind, text_size, 0).1, |row| row.height);
 
         return Some(RichLayout {
             rows,
@@ -462,7 +561,7 @@ pub fn layout_rich(
     let mut cut = false;
 
     'lines: for line in &lines {
-        let first = rich_row(line, text_size, room, align)?;
+        let first = rich_row(line, text_size, room, align, font)?;
         let column = ((room - first.indent) / first.font_size).max(0.0);
         let words = if line.kind == LINE_DIVIDER || line.text.trim().is_empty() {
             vec![String::new()]
@@ -503,9 +602,15 @@ pub fn layout_rich(
 
 // A line's first row, its words left out: its face, size, height, alignment (a title centred) and
 // a bullet's indent, the advance of "• " in its face
-fn rich_row(line: &RichLine, text_size: u8, room: f64, align: u8) -> Option<RichRow> {
-    let (font_size, height) = rich_line_size(line.kind, text_size);
-    let face = line_face(line);
+fn rich_row(
+    line: &RichLine,
+    text_size: u8,
+    room: f64,
+    align: u8,
+    font: TextFont,
+) -> Option<RichRow> {
+    let (font_size, height) = rich_line_size(line.kind, text_size, font.line_height);
+    let face = line_face(line, font.font);
     let bullet = line.kind == LINE_BULLET;
     let indent = if bullet {
         (measure_in(face, BULLET)? * font_size).min(room)
@@ -569,7 +674,7 @@ pub fn paint_rich(
             let scaled = lettering
                 .font
                 .as_scaled(PxScale::from(size as f32 * lettering.height_per_em));
-            let baseline = top + (height + lettering.cap_height * size) / 2.0;
+            let baseline = top + (height + lettering.centring * size) / 2.0;
             let indent = row.indent * scale;
             let column = room - indent;
             let ids: Vec<GlyphId> = row.text.chars().map(|c| scaled.glyph_id(c)).collect();
@@ -650,6 +755,7 @@ mod tests {
             200.0,
             SHAPE_RECTANGLE,
             0,
+            TextFont::default(),
         )
         .expect("Inter is built in");
         assert!(layout.lines.len() >= 2, "{:?}", layout.lines);
@@ -671,6 +777,7 @@ mod tests {
             44.0,
             SHAPE_RECTANGLE,
             0,
+            TextFont::default(),
         )
         .expect("Inter is built in");
         assert_eq!(layout.lines.len(), 1);
@@ -679,16 +786,32 @@ mod tests {
 
     #[test]
     fn a_frames_title_is_one_line_above_it() {
-        let layout = layout_text("Order\nservice", 1, 400.0, 300.0, SHAPE_FRAME, 0)
-            .expect("Inter is built in");
+        let layout = layout_text(
+            "Order\nservice",
+            1,
+            400.0,
+            300.0,
+            SHAPE_FRAME,
+            0,
+            TextFont::default(),
+        )
+        .expect("Inter is built in");
         assert_eq!(layout.lines, vec!["Order service".to_owned()]);
         assert!(layout.offset_y < -150.0);
     }
 
     #[test]
     fn a_text_is_painted_in_its_box() {
-        let layout =
-            layout_text("Hi", 3, 100.0, 60.0, SHAPE_RECTANGLE, 0).expect("Inter is built in");
+        let layout = layout_text(
+            "Hi",
+            3,
+            100.0,
+            60.0,
+            SHAPE_RECTANGLE,
+            0,
+            TextFont::default(),
+        )
+        .expect("Inter is built in");
         let mut covered = 0.0;
         let mut inside = true;
         paint_text(&layout, (50.0, 30.0), 1.0, |x, y, coverage| {
@@ -701,33 +824,41 @@ mod tests {
 
     #[test]
     fn every_face_loads_and_measures_its_characters() {
-        for face in 0..8 {
+        for face in 0..FACE_COUNT {
             let wide = measure_in(face, "Order").expect("the face is built in");
-            assert!(wide > 2.0 && wide < 5.0, "face {face}: {wide}");
+            assert!(wide > 1.5 && wide < 5.0, "face {face}: {wide}");
         }
 
         // Mono: every character as wide; bold wider than regular
-        let mono = face_of(false, false, true);
+        let mono = face_of(0, false, false, true);
         assert_eq!(measure_in(mono, "iiii"), measure_in(mono, "WWWW"));
-        assert!(measure_in(face_of(true, false, false), "Order") > measure("Order"));
+        assert!(measure_in(face_of(0, true, false, false), "Order") > measure("Order"));
     }
 
     #[test]
     fn a_rich_text_lays_each_line_out_in_its_face_size_and_height() {
         let text = "# Order\n---\n`id: UUID`\n- a bullet that wraps under its own text\n_pay()_";
-        let layout =
-            layout_rich(text, 1, 200.0, 400.0, SHAPE_RECTANGLE, ALIGN_LEFT).expect("built in");
+        let layout = layout_rich(
+            text,
+            1,
+            200.0,
+            400.0,
+            SHAPE_RECTANGLE,
+            ALIGN_LEFT,
+            TextFont::default(),
+        )
+        .expect("built in");
         let rows = &layout.rows;
 
         // A title one size up (M to L), bold and centred
-        assert_eq!((rows[0].font_size, rows[0].face), (18.0, 1));
+        assert_eq!((rows[0].font_size, rows[0].face), (18.0, 12));
         assert_eq!(rows[0].height, 18.0 * LINE_HEIGHT_RATIO);
         assert_eq!(rows[0].align, ALIGN_CENTER);
         // A divider half the brick's line, no words
         assert!(rows[1].divider && rows[1].text.is_empty());
         assert_eq!(rows[1].height, 14.0 * LINE_HEIGHT_RATIO / 2.0);
         // Mono, at the brick's size and alignment
-        assert_eq!(rows[2].face, face_of(false, false, true));
+        assert_eq!(rows[2].face, face_of(0, false, false, true));
         assert_eq!((rows[2].font_size, rows[2].align), (14.0, ALIGN_LEFT));
         // A bullet wrapped under its text: the "•" before its first row alone, each row indented
         let bullet: Vec<&RichRow> = rows.iter().filter(|row| row.indent > 0.0).collect();
@@ -739,14 +870,23 @@ mod tests {
         );
         // Italic last
         let last = rows.last().expect("rows");
-        assert_eq!((last.text.as_str(), last.face), ("pay()", 2));
+        assert_eq!((last.text.as_str(), last.face), ("pay()", FACE_ITALIC));
     }
 
     #[test]
     fn a_title_of_the_largest_size_stays_the_largest() {
-        let layout = layout_rich("# Big", 7, 2000.0, 400.0, SHAPE_RECTANGLE, 0).expect("built in");
+        let layout = layout_rich(
+            "# Big",
+            7,
+            2000.0,
+            400.0,
+            SHAPE_RECTANGLE,
+            0,
+            TextFont::default(),
+        )
+        .expect("built in");
         assert_eq!(layout.rows[0].font_size, 96.0);
-        assert_eq!(rich_line_size(LINE_TITLE, 7).0, 96.0);
+        assert_eq!(rich_line_size(LINE_TITLE, 7, 0).0, 96.0);
     }
 
     #[test]
@@ -758,6 +898,7 @@ mod tests {
             80.0,
             SHAPE_RECTANGLE,
             0,
+            TextFont::default(),
         )
         .expect("built in");
         // 80 less 24 of padding holds the title and one line
@@ -767,7 +908,16 @@ mod tests {
 
     #[test]
     fn a_rich_frames_title_is_one_row_above_it_in_its_face() {
-        let layout = layout_rich("# Services", 1, 400.0, 300.0, SHAPE_FRAME, 0).expect("built in");
+        let layout = layout_rich(
+            "# Services",
+            1,
+            400.0,
+            300.0,
+            SHAPE_FRAME,
+            0,
+            TextFont::default(),
+        )
+        .expect("built in");
         assert_eq!(layout.rows.len(), 1);
         assert_eq!(layout.rows[0].font_size, 18.0);
         assert_eq!(layout.rows[0].align, ALIGN_LEFT);
@@ -776,8 +926,16 @@ mod tests {
 
     #[test]
     fn a_divider_is_painted_as_a_rule_across_the_room() {
-        let layout =
-            layout_rich("a\n---\nb", 1, 200.0, 100.0, SHAPE_RECTANGLE, 0).expect("built in");
+        let layout = layout_rich(
+            "a\n---\nb",
+            1,
+            200.0,
+            100.0,
+            SHAPE_RECTANGLE,
+            0,
+            TextFont::default(),
+        )
+        .expect("built in");
         let mut rule = std::collections::HashSet::new();
         paint_rich(&layout, (100.0, 50.0), 1.0, |x, y, coverage| {
             if coverage > 0.0 && y == 50 {
@@ -786,5 +944,122 @@ mod tests {
         });
         // The middle row, from the room's left (12) to its right (188)
         assert_eq!(rule.len(), 176, "{}", rule.len());
+    }
+
+    // The fixture the front is checked against too (packages/contracts/scripts/faces.mjs)
+    fn fixture() -> serde_json::Value {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../packages/contracts/fixtures/faces.json"
+        );
+        let text = std::fs::read_to_string(path).expect("the fixture is committed");
+        serde_json::from_str(&text).expect("JSON")
+    }
+
+    #[test]
+    fn the_faces_are_the_fronts() {
+        let fixture = fixture();
+        let faces = fixture["faces"].as_array().expect("faces");
+        assert_eq!(faces.len(), FACE_COUNT);
+
+        for row in faces {
+            let face = row["face"].as_u64().expect("face") as usize;
+            let drawn = row["drawn"].as_u64().expect("drawn") as usize;
+            assert_eq!(drawn_face(face), drawn, "face {face}");
+            assert_eq!(
+                FACES.iter().any(|(index, _)| *index == face),
+                face == drawn,
+                "face {face}"
+            );
+            // Italic or bold asked of a brick's font
+            let font = (face & 15) as u8;
+            assert_eq!(face_of(font, false, face >= FACE_ITALIC, false), drawn);
+        }
+    }
+
+    #[test]
+    fn each_face_measures_as_the_fronts() {
+        let fixture = fixture();
+        let widths = fixture["widths"].as_array().expect("widths");
+        assert_eq!(widths.len(), FACES.len() * 3);
+
+        for row in widths {
+            let face = row["face"].as_u64().expect("face") as usize;
+            let text = row["text"].as_str().expect("text");
+            let width = row["width"].as_f64().expect("width");
+            let measured = measure_in(face, text).expect("built in");
+            assert!(
+                (measured - width).abs() < 1e-3,
+                "face {face}, {text}: {measured} for {width}"
+            );
+        }
+
+        // The serif's and the hand's lines about their ascent and descent
+        for row in fixture["centrings"].as_array().expect("centrings") {
+            let face = row["face"].as_u64().expect("face") as usize;
+
+            if matches!(face & 3, FAMILY_SERIF | FAMILY_HAND) {
+                let centring = row["centring"].as_f64().expect("centring");
+                let own = lettering(face).expect("built in").centring;
+                assert!((own - centring).abs() < 1e-3, "face {face}: {own}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_text_is_laid_out_in_its_font_and_line_height() {
+        // Caveat is narrower than Inter, JetBrains Mono wider; 120 % of 14 is 16.8
+        let lettered = |font: u8, line_height: u8| {
+            layout_text(
+                "Order service payment",
+                1,
+                160.0,
+                400.0,
+                SHAPE_RECTANGLE,
+                0,
+                TextFont { font, line_height },
+            )
+            .expect("built in")
+        };
+        assert_eq!(lettered(font_of(3, 0), 0).lines.len(), 1);
+        assert_eq!(lettered(font_of(2, 0), 0).lines.len(), 2);
+        assert_eq!(lettered(font_of(0, 2), 120).line_height, 14.0 * 1.2);
+        assert_eq!(lettered(font_of(0, 2), 120).face, 8);
+
+        // A rich text's bold is 700 in its family, its mono JetBrains Mono at its weight
+        let rows = layout_rich(
+            "**bold**\n`mono`\nplain",
+            1,
+            300.0,
+            400.0,
+            SHAPE_RECTANGLE,
+            0,
+            TextFont {
+                font: font_of(1, 2),
+                line_height: 150,
+            },
+        )
+        .expect("built in")
+        .rows;
+        let faces: Vec<usize> = rows.iter().map(|row| row.face).collect();
+        assert_eq!(faces, vec![13, 10, 9]);
+        assert!(rows.iter().all(|row| row.height == 21.0));
+
+        // A frame's title is one line: no line height of its own
+        let title = |line_height: u8| {
+            layout_text(
+                "Order",
+                1,
+                400.0,
+                300.0,
+                SHAPE_FRAME,
+                0,
+                TextFont {
+                    font: 0,
+                    line_height,
+                },
+            )
+        };
+        assert_eq!(title(200), title(0));
     }
 }

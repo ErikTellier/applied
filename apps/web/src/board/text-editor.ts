@@ -1,6 +1,6 @@
 // The field a brick's text is written in (docs/specs/text-editing.md, Front): one <textarea> over
-// the canvas while a text is open, on the brick's text box at the view's zoom, in Inter at the
-// brick's size, centred or aligned as the board places a text; the browser does the caret, the selection,
+// the canvas while a text is open, on the brick's text box at the view's zoom, in the brick's font
+// and line height (docs/specs/typography.md) at its size, centred or aligned as the board places a text; the browser does the caret, the selection,
 // the clipboard and the input methods. Each change of its text goes to the selection, which
 // applies it; Escape, Ctrl+Enter or leaving the field close it. It follows the brick and the view
 // at every frame, its styles written only when they change. On an arrow (docs/specs/arrow-text.md)
@@ -28,8 +28,10 @@ import {
 import { boardPaints, COLOR_ROW, TEXT_ROW } from './palette-glsl.js';
 import type { Selection, SelectionEditor } from './selection.js';
 
+import { faceFont, faceOf } from './text-faces.js';
 import {
   LINE_HEIGHT_RATIO,
+  lineRatio,
   paddingOf,
   textSharesOf,
   textSizeOf,
@@ -138,12 +140,15 @@ export class TextEditor {
     }
 
     const fontSize = textSizeOf(textSizeCode(fields.textSize, fields.textPx)) * view.scale;
-    const lineHeight = fontSize * LINE_HEIGHT_RATIO;
+    const face = faceOf(false, false, false, fields.font ?? 0);
+    const titled = fields.shape === SHAPE_FRAME;
+    // A frame's title, one line, takes no line height of its own
+    const lineHeight = fontSize * (titled ? LINE_HEIGHT_RATIO : lineRatio(fields.lineHeight ?? 0));
 
     if (fields.shape === SHAPE_CARD) {
       this.placeCardName(field, fields, view, viewport);
-    } else if (fields.shape === SHAPE_FRAME) {
-      this.placeTitle(field, fields, view, viewport, fontSize, lineHeight);
+    } else if (titled) {
+      this.placeTitle(field, fields, view, viewport, fontSize, lineHeight, face);
       return;
     }
 
@@ -164,9 +169,18 @@ export class TextEditor {
     };
     const align = CSS_ALIGN[fields.align] ?? 'center';
     const rich = fields.rich === true;
-    const state = [box.x, box.y, box.width, box.height, fontSize, align, rich, field.value].join(
-      ' ',
-    );
+    const state = [
+      box.x,
+      box.y,
+      box.width,
+      box.height,
+      fontSize,
+      lineHeight,
+      face,
+      align,
+      rich,
+      field.value,
+    ].join(' ');
 
     if (state === this.placed) {
       this.follow(field);
@@ -175,7 +189,7 @@ export class TextEditor {
 
     this.placed = state;
     field.style.textAlign = align;
-    field.style.font = `${String(fontSize)}px / ${String(lineHeight)}px Inter, sans-serif`;
+    field.style.font = `${faceFont(face, fontSize, lineHeight)}, sans-serif`;
     field.style.left = `${String(box.x)}px`;
     field.style.width = `${String(box.width)}px`;
     // Its lines' height, centred in the box as the board centres a text
@@ -413,6 +427,7 @@ export class TextEditor {
     viewport: Viewport,
     fontSize: number,
     lineHeight: number,
+    face: number,
   ): void {
     const title = titleBox(
       fields.x,
@@ -422,7 +437,7 @@ export class TextEditor {
     );
     const corner = boardToScreen(view, viewport, title);
     const width = title.width * view.scale;
-    const state = [corner.x, corner.y, width, fontSize, 'title', field.value].join(' ');
+    const state = [corner.x, corner.y, width, fontSize, face, 'title', field.value].join(' ');
 
     if (state === this.placed) {
       return;
@@ -431,7 +446,7 @@ export class TextEditor {
     this.placed = state;
     field.style.textAlign = 'left';
     field.style.whiteSpace = 'pre';
-    field.style.font = `${String(fontSize)}px / ${String(lineHeight)}px Inter, sans-serif`;
+    field.style.font = `${faceFont(face, fontSize, lineHeight)}, sans-serif`;
     field.style.left = `${String(corner.x)}px`;
     field.style.top = `${String(corner.y)}px`;
     field.style.width = `${String(width)}px`;

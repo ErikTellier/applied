@@ -1042,7 +1042,10 @@ export class BoardRenderer {
     );
     this.selection.drawnVersion = this.selection.version;
     this.textEditor?.update(main, viewport);
+    this.brickFont?.pages.nextFrame();
     const drawn = this.placePass(viewport);
+    // The glyphs the pass asked for, sent at once (docs/specs/typography.md)
+    this.brickFont?.atlas.flush();
     const more = drawn.more;
     const drawCalls = drawn.calls;
     this.gl.render({ container: this.stage, clear: true });
@@ -1678,7 +1681,7 @@ export class BoardRenderer {
         // Its instances, its ranks (float32, one a brick) and its strokes
         bytes: instances.byteLength + order.byteLength + strokeBytes,
       });
-      this.texts.add(next.place, instances, texts, order);
+      this.texts.add(next.place, instances, texts, order, next.chunk.extras);
       this.chunksVersion += 1;
       // The live bricks it holds hidden in it, before its first frame
       this.live.addChunk({

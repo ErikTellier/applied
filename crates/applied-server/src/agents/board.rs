@@ -41,7 +41,9 @@ use super::{
 };
 use crate::arrows::{ARROW_COLUMNS, fields_of};
 use crate::changes::{BRICK_COLUMNS, SavedBatch, apply_changes, brick_of_row, read_brick};
-use crate::lettering::{FREE_TEXT_PADDING, LINE_HEIGHT_RATIO, TEXT_PADDING, layout_text, measure};
+use crate::lettering::{
+    FREE_TEXT_PADDING, TEXT_PADDING, TextFont, face_of, layout_text, line_ratio, measure_in,
+};
 
 /// The most objects one call changes: a larger job takes several calls.
 pub const MAX_OBJECTS: usize = 2_000;
@@ -600,19 +602,27 @@ fn layout_view(layout: u32) -> Value {
 ///
 /// Args:    text, text_size: a box's text and its size (index in TEXT_SIZES); shape, look: its
 ///          shape and look (a pill, hexagon or parallelogram is wider by its ends); least: the
-///          size it keeps at least
+///          size it keeps at least; lettered: its font and line height
 /// Returns: the size that holds its text: as wide as its longest line (up to a few words more
 ///          than a short label), then as tall as its lines at that width, on 8 units
 /// Purpose: a box an agent adds fits its text, as one a person types in grows to it
-pub fn fit_box(text: &str, text_size: u8, shape: u8, look: u32, least: (f64, f64)) -> (f64, f64) {
+pub fn fit_box(
+    text: &str,
+    text_size: u8,
+    shape: u8,
+    look: u32,
+    least: (f64, f64),
+    lettered: TextFont,
+) -> (f64, f64) {
     // A size code: a preset's index or a size of its own (docs/specs/free-values.md)
     let font = text_units(text_size);
-    let line_height = font * LINE_HEIGHT_RATIO;
+    let line_height = font * line_ratio(lettered.line_height);
+    let face = face_of(lettered.font, false, false, false);
 
     if shape == SHAPE_TEXT {
         let longest = text
             .split('\n')
-            .map(|line| measure(line).unwrap_or(0.0) * font)
+            .map(|line| measure_in(face, line).unwrap_or(0.0) * font)
             .fold(0.0, f64::max);
         let lines = text.split('\n').count().max(1) as f64;
 
@@ -632,14 +642,22 @@ pub fn fit_box(text: &str, text_size: u8, shape: u8, look: u32, least: (f64, f64
         .split('\n')
         .map(|paragraph| {
             let words: Vec<&str> = paragraph.split_whitespace().collect();
-            measure(&words.join(" ")).unwrap_or(0.0) * font
+            measure_in(face, &words.join(" ")).unwrap_or(0.0) * font
         })
         .fold(0.0, f64::max);
     let wanted = ((longest + 2.0 * TEXT_PADDING) / share + 0.01).ceil();
     let widest = (BOX_MAX_WIDTH / share).max(least.0);
     let width = on_eight(wanted.clamp(least.0, widest)).min(MAX_BRICK_SIDE);
-    let lines = layout_text(text, text_size, width, MAX_BRICK_SIDE, shape, ALIGN_CENTER)
-        .map_or(1, |layout| layout.lines.len().max(1)) as f64;
+    let lines = layout_text(
+        text,
+        text_size,
+        width,
+        MAX_BRICK_SIDE,
+        shape,
+        ALIGN_CENTER,
+        lettered,
+    )
+    .map_or(1, |layout| layout.lines.len().max(1)) as f64;
     let height = ((lines * line_height + 2.0 * TEXT_PADDING + line_height / 2.0) / share).ceil();
     let height = on_eight(height.max(least.1)).min(MAX_BRICK_SIDE);
     // A pill's round ends, a hexagon's points and a parallelogram's slant take half the height
@@ -1414,6 +1432,7 @@ pub fn new_brick(
             shape,
             look,
             least,
+            TextFont::default(),
         )
     };
     let side = |value: Option<f64>, fitted: f64| -> f64 {
@@ -1565,6 +1584,10 @@ fn brick_update(
             shape,
             look,
             (brick.width, brick.height),
+            TextFont {
+                font: brick.font,
+                line_height: brick.line_height,
+            },
         );
         fields.insert("width".into(), json!(fit_width));
         fields.insert("height".into(), json!(fit_height));

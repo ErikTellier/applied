@@ -10,6 +10,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
@@ -257,6 +258,8 @@ export interface MenuEntry {
   chosen?: boolean;
   /** Shown on the right, muted: a value's number, a key. */
   note?: string | undefined;
+  /** How its words are written: a font's name in its own font (docs/specs/typography.md). */
+  style?: CSSProperties | undefined;
   choose: () => void;
 }
 
@@ -319,7 +322,7 @@ export function Menu({
             }}
           >
             {entry.icon}
-            <span>{entry.label}</span>
+            <span style={entry.style}>{entry.label}</span>
             {entry.note !== undefined && <span className="insp-menu-note">{entry.note}</span>}
           </button>
         ))}
@@ -408,6 +411,8 @@ export const ChevronDown = (): ReactElement => (
 export interface Preset {
   label: string;
   value: number;
+  /** What its entry shows on the right, its number when left out. */
+  note?: string | undefined;
 }
 
 // A number as the panel shows it: its thousands apart ("1 240"), at most two decimals
@@ -436,6 +441,8 @@ const typedNumber = (text: string): number =>
  *   - set:      called with a value within its range, on Enter, on leaving the field, at the end
  *               of a drag on its lead, or with a preset
  *   - shown:    what it reads in place of the number ("Auto"), the field then not typed
+ *   - auto:     what the value 0 reads, out of its range ("Auto"), and the value typing, stepping or
+ *               dragging starts from then
  *   - disabled: why it cannot be set
  *
  * Returns: the field: typed, stepped with ↑ and ↓, dragged on its lead; Escape gives the value back
@@ -451,6 +458,7 @@ export function NumberField({
   presets,
   set,
   shown,
+  auto,
   disabled,
   wide = false,
 }: {
@@ -464,11 +472,13 @@ export function NumberField({
   presets?: readonly Preset[] | undefined;
   set: (value: number) => void;
   shown?: string | undefined;
+  auto?: { label: string; from: number } | undefined;
   disabled?: string | undefined;
   /** Whether it takes the row's width left (a lone field) rather than a share of it. */
   wide?: boolean;
 }): ReactElement {
-  const text = value === 'mixed' ? '' : `${shownNumber(value)}${unit ?? ''}`;
+  const isAuto = auto !== undefined && value === 0;
+  const text = value === 'mixed' ? '' : isAuto ? auto.label : `${shownNumber(value)}${unit ?? ''}`;
   const [typed, setTyped] = useState<string | undefined>(undefined);
   const [draft, setDraft] = useState<number | undefined>(undefined);
   const [menu, setMenu] = useState(false);
@@ -491,7 +501,7 @@ export function NumberField({
     }
   };
   const off = disabled !== undefined || shown !== undefined;
-  const base = value === 'mixed' ? min : value;
+  const base = value === 'mixed' ? min : isAuto ? auto.from : value;
 
   // A drag on the lead: a step a pixel (Shift: ten), the value applied once let go, one step of
   // the history
@@ -614,7 +624,8 @@ export function NumberField({
             name: `${label} ${preset.label}`,
             chosen: value === preset.value,
             note:
-              preset.label === shownNumber(preset.value) ? undefined : shownNumber(preset.value),
+              preset.note ??
+              (preset.label === shownNumber(preset.value) ? undefined : shownNumber(preset.value)),
             // A preset is set as it is, even one out of the typed range (a free text's Auto)
             choose: () => {
               setTyped(undefined);
@@ -1135,6 +1146,11 @@ export const ICONS = {
   textSize: (): ReactElement => (
     <Glyph>
       <path d="M4 4h8M8 4v9" />
+    </Glyph>
+  ),
+  lineHeight: (): ReactElement => (
+    <Glyph>
+      <path d="M3 3h10M3 13h10M8 5.5v5M6.5 7 8 5.5 9.5 7M6.5 9 8 10.5 9.5 9" />
     </Glyph>
   ),
   opacity: (): ReactElement => (

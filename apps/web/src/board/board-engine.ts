@@ -90,8 +90,10 @@ import {
   duplicateArrows,
   duplicatePairs,
   boxShifts,
+  fontEdits,
   inspectorEdits,
   isBoxProperty,
+  isFontProperty,
   isLayoutProperty,
   formEdits,
   isLookProperty,
@@ -1668,6 +1670,19 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
 
       const changes = lineEdits(picked(), lineStyle, renderer.measure);
+
+      if (changes.length > 0) {
+        refusing(() => {
+          history.apply(changes);
+        });
+      }
+
+      return;
+    }
+
+    // A text's family, weight and line height (docs/specs/typography.md), its box following
+    if (isFontProperty(property)) {
+      const changes = fontEdits(picked(), property, Number(value), renderer.measure);
 
       if (changes.length > 0) {
         refusing(() => {
