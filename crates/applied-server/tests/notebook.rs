@@ -8,6 +8,7 @@
 mod common;
 
 use applied_contracts::brick::{Brick, Bricks, inside_origin};
+use applied_server::store::{BoardState, read_state};
 use axum::http::StatusCode;
 use common::{TempBoard, describe, reseed, send_json, serve};
 use serde_json::{Value, json};
@@ -29,6 +30,23 @@ fn titles(notebook: &Value) -> Vec<(String, i64)> {
             )
         })
         .collect()
+}
+
+// The description's state as the routes leave it, without what the baker writes on its own: its
+// bake at start paints the pages' thumbnails at any moment of a test, which rightly changes the
+// description and its ETag
+fn state_but_the_bakers(board: &TempBoard) -> BoardState {
+    let state = read_state(&board.connect())
+        .expect("the state")
+        .expect("a board");
+
+    BoardState {
+        baked: 0,
+        preview_rev: 0,
+        thumb_rev: 0,
+        tag: String::new(),
+        ..state
+    }
 }
 
 #[test]
@@ -158,10 +176,7 @@ fn adds_renames_arranges_and_deletes_sections_and_pages() {
         .await;
         assert_eq!(recoloured.json()["colour"], json!(3));
         assert_eq!(recoloured.json()["name"], json!("Frames"));
-        let tag = common::get(&app, "/v1/board", &[])
-            .await
-            .header("etag")
-            .map(str::to_owned);
+        let before = state_but_the_bakers(&board);
         let viewed = send_json(
             &app,
             "PATCH",
@@ -173,13 +188,7 @@ fn adds_renames_arranges_and_deletes_sections_and_pages() {
             viewed.json()["view"],
             json!({ "x": 10.5, "y": -3, "zoom": 2 })
         );
-        assert_eq!(
-            common::get(&app, "/v1/board", &[])
-                .await
-                .header("etag")
-                .map(str::to_owned),
-            tag
-        );
+        assert_eq!(state_but_the_bakers(&board), before);
         // Folded (docs/specs/page-tree.md): kept, and given back with the notebook, whose revision
         // it changes so that a reload reads it
         let folded = send_json(
