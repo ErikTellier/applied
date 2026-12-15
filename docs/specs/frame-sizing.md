@@ -1,6 +1,6 @@
 # Frame sizing: free gap and padding, hug and fill
 
-- **Status:** Approved (2026-12-14), with the proposed answers to the open questions.
+- **Status:** Built (2026-12-15), on `feature/frame-sizing`; the bench not run yet, see As built.
 - **Depends on:** container layout and auto layout (`docs/specs/container-layout.md`,
   `docs/specs/auto-layout.md`, done), the Storage of `docs/specs/figma-like-pocs.md` (layout's
   free gap and padding, the brick's `sizing`), the inspector's rework (`ui/inspector/frame.tsx`).
@@ -77,3 +77,53 @@ that hugs its content, keeps its size or fills the space left.
 
 - `pnpm check`, `pnpm check:full`, `pnpm bench:quick -- -g layout` if a scenario covers layouts.
 - The gallery's frames with layouts looked at, then a card and a button row built by hand.
+
+## As built
+
+- **How Fixed is told from "never set".** A `sizing` of 0 is every brick before and keeps the
+  layouts' defaults: a frame hugs along its direction and is Fixed across; a child keeps its size
+  along and takes the frame's Children setting across. Any other value says both sides as they are
+  stored (0 Fixed, 1 Hug, 2 Fill). That leaves Fixed both ways without a value, as it packs to 0:
+  it is stored as **Hug both ways (5) on a brick sized by hand** (`handSized`), which means nothing
+  else, as such a brick no longer follows its content. `sizesOf` / `storedSizes` (`sizes_of` /
+  `stored_sizes`) are the only places that know it. So whoever writes a `sizing` writes
+  `handSized` with it: false for Hug both ways, true for the rest (the MCP wave must).
+- **Setting one side sets both:** the other side is written as it was by default. A child given
+  Hug in height while its frame's Children are Stretch is then Fill in width for good, whatever the
+  Children setting becomes.
+- **Placement:** `placeChildren` takes the frame's sizes and each child's (`sizes`, `least`); in
+  Rust `place_sized` does, `place_children` being it with none, so `diagrams.rs` is unchanged. The
+  cases of before pass with their values unchanged; 15 cases were added to `layouts.json`, the
+  three use cases among them.
+- **Decisions the spec left open:**
+  - A frame Fixed along its direction is never shorter than what its children need: it grows to
+    hold them. A frame holds what lies inside it (nothing stores a parent), so a child that
+    overflowed would be lost to the layout. In the same way it is never narrower than the least
+    side of a child that fills it, nor than its free padding.
+  - A child that fills along a frame that hugs has no space to share: choosing Fill in the menu
+    sets that frame's side to Fixed in the same step, as Figma does. Stored so by other means, it
+    keeps its own length.
+  - A frame that hugs across is as wide as its widest child, those set to Fill left out unless all
+    are. Children merely stretched count with the width they have, so such a frame does not shrink
+    until one of them is sized.
+  - Least sides (8 for a rectangle or an ellipse, 16 for a free text, 40 for the others) are kept
+    when the space left is shared; the others share the rest.
+  - In a Grid, Fill is the cell's width and the row's height. In a graph a child may hug its text;
+    Fill is not offered.
+- **A child stays its frame's** while a change does not move it, even when the change leaves it
+  outside the frame's box: the frame typed narrower, the child typed or written wider. Before, it
+  dropped out of the layout. A stretched box still following its text then grows in height.
+- **Fixed on the way:** an icon in a Stretch layout was made wider than tall, which the server
+  refuses; it now keeps its square. The badge of a graph frame showed the wrong gap.
+- **Inspector:** the gap and the padding take 0 to 255, their old sizes behind the chevron; the
+  layout keeps its old bits while both are presets of its mode. W and H show the size with a muted
+  "Hug" or "Fill" after it (the canvas shows "Hug" alone), so it can be read and typed, and their
+  chevron opens Fixed, Hug contents, Fill container, those that apply. A free text's H stays Auto.
+  Past 100 bricks selected, the menus are not offered. Handles are left on the Fixed sides only.
+- **Server:** the agents' own layout pass (`agents/layout.rs`) places with the sizes too, or an
+  agent's edit would have undone what a person set. It does not measure texts: a child that hugs
+  keeps its size there until the page next changes its frame. `agents/board.rs` is unchanged: it
+  still snaps gaps and paddings, and its `width` and `height` set `handSized` without a `sizing`.
+- **Limits:** a child Fixed wider than its frame across, its frame not hugging, sticks out of it
+  as before, and is lost to the layout at the next change.
+- **Figures:** the bench has not been run yet.

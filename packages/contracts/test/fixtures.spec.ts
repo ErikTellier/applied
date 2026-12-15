@@ -13,6 +13,7 @@ import {
   type Placed,
   placeChildren,
   readingOrder,
+  sizesOf,
   slotAt,
   unpackLayout,
 } from '../src/board.layout.js';
@@ -182,15 +183,25 @@ describe('the shared fixtures', () => {
         name: string;
         frame: LayoutBox;
         layout: number;
-        children: LayoutChild[];
+        sizing?: number;
+        handSized?: boolean;
+        children: (LayoutChild & { sizing?: number; handSized?: boolean })[];
         placed: Placed;
       }[];
       orders: { mode: number; boxes: (LayoutBox & { id: number })[]; order: number[] }[];
       slots: { mode: number; x: number; y: number; children: LayoutBox[]; slot: number }[];
     };
 
-    for (const { name, frame, layout, children, placed } of layouts.places) {
-      expect(placeChildren(frame, unpackLayout(layout), children), name).toEqual(placed);
+    // A brick's sizes as it stores them, none for a case without (docs/specs/frame-sizing.md)
+    const sizesIn = (of: { sizing?: number; handSized?: boolean }) =>
+      sizesOf(of.sizing, of.handSized === true);
+
+    for (const one of layouts.places) {
+      const children = one.children.map((child) => ({ ...child, sizes: sizesIn(child) }));
+      expect(
+        placeChildren(one.frame, unpackLayout(one.layout), children, sizesIn(one)),
+        one.name,
+      ).toEqual(one.placed);
     }
 
     for (const { mode, boxes, order } of layouts.orders) {

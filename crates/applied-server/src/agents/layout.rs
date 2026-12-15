@@ -2,24 +2,31 @@
 // as the front's layouts.ts places them after a person's (docs/specs/container-layout.md,
 // docs/specs/auto-layout.md): the frames the change touches (a frame changed, a brick changed that
 // is or was inside one, a brick joining one, an arrow drawn or deleted between two children of a
-// graph), innermost first, each from the contracts' rules (place_children, arrange_graph) over its
+// graph), innermost first, each from the contracts' rules (place_sized, arrange_graph) over its
 // children in their reading order, its children's moves and its own fit written in the same
 // transaction, then the frames holding it, since it may have grown.
 //
 // The board itself is the state: each frame's moves are saved before the next frame is read, so
 // no copy of the bricks is kept. The links of a graph are read in the order of the front's arrow
 // keys ("a#<id>"), so that the front, arranging the same graph again, finds it as it is.
+//
+// A frame and its children sized per axis (docs/specs/frame-sizing.md) are placed so here too; a
+// child that hugs its text keeps the size it has, the front fitting it at its next change.
 
 use std::collections::BTreeSet;
 
 use applied_contracts::arrow::ArrowFields;
-use applied_contracts::brick::{MAX_BRICK_SIDE, SHAPE_FRAME, SHAPE_STROKE, border_halves};
+use applied_contracts::brick::{
+    MAX_BRICK_SIDE, MIN_BRICK_SIDE, MIN_TEXT_SIDE, SHAPE_FRAME, SHAPE_ICON, SHAPE_STROKE,
+    SHAPE_TEXT, SIZING_FILL, SIZING_FIXED, border_halves,
+};
 use applied_contracts::change::BrickFields;
 use applied_contracts::graph::{GraphLink, arrange_graph, graph_route};
 use applied_contracts::layout::{
     CHILDREN_FILL, LAYOUT_COLUMN, LAYOUT_NONE, LAYOUT_ROW, Layout, LayoutBox, LayoutChild,
-    is_graph_mode, place_children, read_order, unpack_layout,
+    SizedChild, Sizes, is_graph_mode, place_sized, read_order, sizes_of, unpack_layout,
 };
+use applied_contracts::look::min_side_of;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
@@ -224,15 +231,8 @@ fn place(
         return Ok(false);
     }
 
-    let children = children_of(connection, id, &frame, joining)?;
-    let order = read_order(
-        layout.mode,
-        &children
-            .iter()
-            .map(|(child, brick)| (box_of(brick), *child as u32))
-            .collect::<Vec<_>>(),
-    );
-    let ordered: Vec<&(i64, BrickFields)> = order.iter().filter_map(|&i| children.get(i)).collect();
+    let children = ordered_children(connection, id, &frame, layout, joining)?;
+    let ordered: Vec<&(i64, BrickFields)> = children.iter().collect();
     let mut changes: Vec<Value> = Vec::new();
 
     let frame_box = if is_graph_mode(layout.mode) {
@@ -299,22 +299,21 @@ fn place(
 
         placed.frame
     } else {
-        let boxes: Vec<LayoutChild> = ordered
-            .iter()
-            .map(|(_, brick)| LayoutChild {
-                x: brick.x,
-                y: brick.y,
-                width: brick.width,
-                height: brick.height,
-                // Its own width, or its preset's (docs/specs/free-values.md)
-                border: f64::from(border_halves(brick.border, brick.border_width)) / 2.0,
-            })
-            .collect();
-        let placed = place_children(box_of(&frame), layout, &boxes);
+        let boxes = sized_children(connection, &children)?;
+        let placed = place_sized(
+            box_of(&frame),
+            sizes_of(frame.sizing, frame.hand_sized),
+            layout,
+            &boxes,
+        );
         check_size(&placed.frame)?;
 
-        for ((child, brick), placed) in ordered.iter().zip(&placed.children) {
-            let kept = keep_across(*placed, brick, layout);
+        for (((child, brick), sized), placed) in ordered.iter().zip(&boxes).zip(&placed.children) {
+            let kept = if sized.sizes.is_some() {
+                *placed
+            } else {
+                keep_across(*placed, brick, layout)
+            };
             moved(connection, &mut changes, *child, brick, &kept, true)?;
         }
 
@@ -330,6 +329,118 @@ fn place(
     save_changes_json(connection, Some(recorder), changes)?;
 
     Ok(true)
+}
+
+// A layout frame's children in their reading order
+fn ordered_children(
+    connection: &Connection,
+    id: i64,
+    frame: &BrickFields,
+    layout: Layout,
+    joining: &[i64],
+) -> Result<Vec<(i64, BrickFields)>, ToolError> {
+    let children = children_of(connection, id, frame, joining)?;
+    let order = read_order(
+        layout.mode,
+        &children
+            .iter()
+            .map(|(child, brick)| (box_of(brick), *child as u32))
+            .collect::<Vec<_>>(),
+    );
+
+    Ok(order
+        .iter()
+        .filter_map(|&i| children.get(i).cloned())
+        .collect())
+}
+
+// The children as they are placed, with their sizes and the least side a Fill gives them
+// (layouts.ts, childOf)
+fn sized_children(
+    connection: &Connection,
+    children: &[(i64, BrickFields)],
+) -> Result<Vec<SizedChild>, ToolError> {
+    children
+        .iter()
+        .map(|(id, brick)| {
+            let sizes = child_sizes(brick);
+
+            Ok(SizedChild {
+                child: LayoutChild {
+                    x: brick.x,
+                    y: brick.y,
+                    width: brick.width,
+                    height: brick.height,
+                    // Its own width, or its preset's (docs/specs/free-values.md)
+                    border: f64::from(border_halves(brick.border, brick.border_width)) / 2.0,
+                },
+                sizes,
+                least: Some(least_filled(connection, *id, brick, sizes)?),
+            })
+        })
+        .collect()
+}
+
+// A child's sizes as set (layouts.ts, childSizes): an icon is square and a graph fits itself, so
+// neither is ever stretched. A child that hugs keeps its size, as one Fixed does
+fn child_sizes(brick: &BrickFields) -> Option<Sizes> {
+    let sizes = sizes_of(brick.sizing, brick.hand_sized);
+    let graph =
+        brick.shape == SHAPE_FRAME && is_graph_mode(unpack_layout(brick.layout.unwrap_or(0)).mode);
+
+    if brick.shape == SHAPE_ICON || (sizes.is_some() && graph) {
+        return Some(Sizes {
+            width: SIZING_FIXED,
+            height: SIZING_FIXED,
+        });
+    }
+
+    sizes
+}
+
+// The least sides a layout gives a child that fills: its shape's, and for a frame that fills along
+// its own layout what its children need (layouts.ts, leastFilled)
+fn least_filled(
+    connection: &Connection,
+    id: i64,
+    brick: &BrickFields,
+    sizes: Option<Sizes>,
+) -> Result<(f64, f64), ToolError> {
+    let side = min_side_of(brick.shape).unwrap_or(if brick.shape == SHAPE_TEXT {
+        MIN_TEXT_SIDE
+    } else {
+        MIN_BRICK_SIDE
+    });
+    let least = (side, side);
+    let layout = unpack_layout(brick.layout.unwrap_or(0));
+
+    if brick.shape != SHAPE_FRAME || layout.mode == LAYOUT_NONE || brick.inside.unwrap_or(0) != 0 {
+        return Ok(least);
+    }
+
+    let wide = layout.mode == LAYOUT_ROW;
+    let fills = sizes.is_some_and(|own| {
+        (if wide { own.width } else { own.height }) == SIZING_FILL && !is_graph_mode(layout.mode)
+    });
+
+    if !fills {
+        return Ok(least);
+    }
+
+    let children = ordered_children(connection, id, brick, layout, &[])?;
+    let own = box_of(brick);
+    let shut = if wide {
+        LayoutBox { width: 0.0, ..own }
+    } else {
+        LayoutBox { height: 0.0, ..own }
+    };
+    let needed = place_sized(shut, sizes, layout, &sized_children(connection, &children)?).frame;
+
+    Ok(if wide {
+        (side.max(needed.width), side)
+    } else {
+        (side, side.max(needed.height))
+    })
 }
 
 // A frame larger than a brick may be: the agent is told what to do instead

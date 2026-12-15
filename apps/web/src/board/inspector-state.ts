@@ -19,7 +19,11 @@ import {
   SHAPE_RECTANGLE,
   SHAPE_STROKE,
   SHAPE_TEXT,
+  SIZING_FILL,
+  SIZING_FIXED,
+  SIZING_HUG,
 } from '@applied/contracts/brick';
+import type { Sizes } from '@applied/contracts/layout';
 import { freeLookOf, NO_LOOK } from '@applied/contracts/look';
 import type { BrickFields } from '@applied/contracts/change';
 import { STROKE_MEDIUM, STROKE_PEN, strokeLook } from '@applied/contracts/stroke';
@@ -27,6 +31,7 @@ import { pointsOf } from './stroke-shape.js';
 import { linesOf, stylesOf, type LineStyle } from './rich-edits.js';
 import type { PageArrow } from './arrows.js';
 import { formOf } from './inspector-edits.js';
+import { inLayout, type LayoutParent, offersSize, shownSizes } from './layouts.js';
 
 /** What the Page row asks for (docs/specs/notebook.md, item 4): Move to new page, Open. */
 export type PortalAction = 'make' | 'open';
@@ -119,6 +124,10 @@ export interface InspectorState {
   y: Common<number>;
   width: Common<number>;
   height: Common<number>;
+  /** How the sides are sized (docs/specs/frame-sizing.md, items 2 and 3), for a layout's children
+   * and the frames with a layout: each side SIZING_FIXED to SIZING_FILL or 'mixed', and which of
+   * them every brick may take, a bit each (1 << sizing). Undefined when some brick is neither. */
+  sizing?: SizingState | undefined;
   /** Whether W and H keep their ratio by default: a picture's and an icon's do. */
   ratio: boolean;
   /** Whether the free texts' width follows their text (Auto) rather than being set by hand;
@@ -128,6 +137,61 @@ export interface InspectorState {
    * has it; undefined when some brick has no text to style. While a text is written, its lines
    * under the caret. */
   lineStyles?: Record<LineStyle, boolean> | undefined;
+}
+
+/** The W and H fields' menus, see InspectorState.sizing. */
+export interface SizingState {
+  width: Common<number>;
+  height: Common<number>;
+  widthOffers: number;
+  heightOffers: number;
+}
+
+// The most bricks whose layout frames are looked for at a selection: each is a search
+const MOST_SIZED = 100;
+
+/**
+ * sizingStateOf
+ *
+ * Args:    bricks: the bricks selected; parentOf: the layout frame a brick is a child of
+ * Returns: their sides' sizings and those they may all take; undefined when one is neither a
+ *          layout's child nor a frame with a layout, or past MOST_SIZED
+ */
+export function sizingStateOf(
+  bricks: readonly { key: string; fields: BrickFields }[],
+  parentOf: (key: string) => LayoutParent | undefined,
+): SizingState | undefined {
+  if (bricks.length === 0 || bricks.length > MOST_SIZED) {
+    return undefined;
+  }
+
+  const sizes: Sizes[] = [];
+  const offers = { width: 7, height: 7 };
+
+  for (const { key, fields } of bricks) {
+    const parent = fields.shape === SHAPE_STROKE ? undefined : parentOf(key);
+
+    if (!inLayout(fields, parent)) {
+      return undefined;
+    }
+
+    sizes.push(shownSizes(fields, parent));
+
+    for (const axis of ['width', 'height'] as const) {
+      for (const sizing of [SIZING_FIXED, SIZING_HUG, SIZING_FILL]) {
+        if (!offersSize(fields, parent, axis, sizing)) {
+          offers[axis] &= ~(1 << sizing);
+        }
+      }
+    }
+  }
+
+  return {
+    width: common(sizes.map((size) => size.width)),
+    height: common(sizes.map((size) => size.height)),
+    widthOffers: offers.width,
+    heightOffers: offers.height,
+  };
 }
 
 // The value every one has, or 'mixed'
@@ -414,7 +478,7 @@ export function sameInspectorState(
     return a === b;
   }
 
-  // Every state is flat but for the Lines row's record of booleans: the same keys with the same
+  // Every state is flat but for the Lines row's record of booleans and the sides' sizings: the same keys with the same
   // values show the same
   return sameRecord(
     a as unknown as Record<string, unknown>,

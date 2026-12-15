@@ -17,6 +17,7 @@ import {
   type PageArrow,
 } from './arrows.js';
 import { isArrowEdit, type ArrowEdit, type EditChange } from './board-editor.js';
+import type { LayoutParent } from './layouts.js';
 import { keyOf } from './live-layer.js';
 import type { Rect } from './rect.js';
 import type { SelectionEditor } from './selection.js';
@@ -287,7 +288,7 @@ export class History implements SelectionEditor {
     return this.editor.land?.() ?? [];
   }
 
-  layoutParentOf(key: string): { frame: string; mode: number; fill: boolean } | undefined {
+  layoutParentOf(key: string): LayoutParent | undefined {
     return this.editor.layoutParentOf?.(key);
   }
 

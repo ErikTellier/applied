@@ -8,6 +8,17 @@
 //
 // The graph modes (docs/specs/auto-layout.md): Tree, Layers and Radial place the children from the
 // arrows between them (board.graph.ts). They take the mode's high bit (13) and a direction (14).
+//
+// The frame and each child may be sized per axis (docs/specs/frame-sizing.md): Fixed, Hug or Fill,
+// read from a brick's `sizing` by sizesOf; without any, a layout places as it did before them.
+import {
+  SIZING_FILL,
+  SIZING_FIXED,
+  SIZING_HUG,
+  sizingHeight,
+  sizingOf,
+  sizingWidth,
+} from './board.brick.js';
 
 /** The layouts a frame may have: none (as every frame before), a column, a row or a grid. */
 export const LAYOUT_NONE = 0;
@@ -252,13 +263,60 @@ export interface LayoutBox {
 }
 
 /**
+ * Sizes
+ *
+ * Usage:  how a brick is sized along each axis, once someone set it (docs/specs/frame-sizing.md):
+ *         SIZING_FIXED, SIZING_HUG or SIZING_FILL.
+ */
+export interface Sizes {
+  readonly width: number;
+  readonly height: number;
+}
+
+// Hug both ways: what Fixed both ways is stored as too, on a brick sized by hand
+const HUG_BOTH = sizingOf(SIZING_HUG, SIZING_HUG);
+
+/**
+ * sizesOf, storedSizes
+ *
+ * Args:    sizing: a brick's, as stored; handSized: whether it was sized by hand;
+ *          (storedSizes) width, height: SIZING_FIXED to SIZING_FILL
+ * Returns: (sizesOf) how it is sized, or undefined for a sizing of 0: never set, so the layouts'
+ *          own defaults (a frame hugs along its direction, a child takes the frame's Children
+ *          setting across); (storedSizes) the two fields a brick stores for them
+ * Purpose: 0 is every brick before, which must lay out as it did, so Fixed both ways needs a value
+ *          of its own: Hug both ways on a brick sized by hand, which says nothing else, as such a
+ *          brick no longer follows its content
+ */
+export function sizesOf(sizing: number | undefined, handSized: boolean): Sizes | undefined {
+  if (sizing === undefined || sizing === 0) {
+    return undefined;
+  }
+
+  return sizing === HUG_BOTH && handSized
+    ? { width: SIZING_FIXED, height: SIZING_FIXED }
+    : { width: sizingWidth(sizing), height: sizingHeight(sizing) };
+}
+
+export function storedSizes({ width, height }: Sizes): { sizing: number; handSized: boolean } {
+  const fixed = width === SIZING_FIXED && height === SIZING_FIXED;
+  const hugs = width === SIZING_HUG && height === SIZING_HUG;
+
+  return { sizing: fixed ? HUG_BOTH : sizingOf(width, height), handSized: !hugs };
+}
+
+/**
  * LayoutChild
  *
  * Usage:  a child as the layout reads it: its box and its border's width in board units (0 for
- *         none), so neighbours at gap 0 share their border.
+ *         none), so neighbours at gap 0 share their border; its sizes once set (a child that hugs
+ *         comes with its content's size, measured by the caller), and the least side a Fill gives
+ *         it (none: 0).
  */
 export interface LayoutChild extends LayoutBox {
   readonly border: number;
+  readonly sizes?: Sizes | undefined;
+  readonly least?: { readonly width: number; readonly height: number } | undefined;
 }
 
 /**
@@ -278,17 +336,23 @@ const MIN_FRAME_SIDE = 40;
  * placeChildren
  *
  * Args:    frame: the frame's box; layout: its layout, not LAYOUT_NONE; children: its children in
- *          their order (readingOrder)
- * Returns: the frame's box, fitted to its children along the layout's direction (never under
- *          MIN_BRICK_SIDE; past MAX_BRICK_SIDE when they are too many, which the caller refuses), and
- *          each child's box. Every value is rounded to 1/32 unit, the chunks' step, half away from
- *          zero as in Rust. A frame with no child keeps its box.
- * Purpose: the one rule of the layouts (docs/specs/container-layout.md, items 1, 3 and 4)
+ *          their order (readingOrder); sizes: the frame's, once set (sizesOf)
+ * Returns: the frame's box, and each child's. Along the layout's direction the frame fits its
+ *          children (never under MIN_BRICK_SIDE; past MAX_BRICK_SIDE when they are too many, which
+ *          the caller refuses), or keeps its length when Fixed, never under what its children
+ *          need, the ones that fill sharing what the others leave equally; across, it keeps its
+ *          side (never under the least of a child that fills it), or is as wide as its widest child
+ *          when it hugs. Every value is rounded to 1/32
+ *          unit, the chunks' step, half away from zero as in Rust. A frame with no child keeps its
+ *          box.
+ * Purpose: the one rule of the layouts (docs/specs/container-layout.md, items 1, 3 and 4;
+ *          docs/specs/frame-sizing.md, items 2 and 3)
  */
 export function placeChildren(
   frame: LayoutBox,
   layout: Layout,
   children: readonly LayoutChild[],
+  sizes?: Sizes,
 ): Placed {
   if (children.length === 0 || layout.mode === LAYOUT_NONE) {
     return { frame: roundBox(frame), children: children.map(roundBox) };
@@ -298,14 +362,33 @@ export function placeChildren(
   const padding = layoutPadding(layout);
 
   if (layout.mode === LAYOUT_GRID) {
-    return placeGrid(frame, layout, children, gap, padding);
+    return placeGrid(frame, layout, children, gap, padding, sizes);
   }
 
   // Along: the axis children follow each other on; across: the other
   const column = layout.mode === LAYOUT_COLUMN;
-  const across = (column ? frame.width : frame.height) - padding * 2;
+  const alongAxis = column ? 'height' : 'width';
+  const acrossAxis = column ? 'width' : 'height';
+  const inner =
+    sizes?.[acrossAxis] === SIZING_HUG
+      ? Math.max(widest(children, acrossAxis), MIN_FRAME_SIDE - padding * 2)
+      : frame[acrossAxis] - padding * 2;
+  // Never under the least side of a child that fills it
+  const room = children.reduce(
+    (most, child) =>
+      fillsAcross(child, acrossAxis, layout)
+        ? Math.max(most, child.least?.[acrossAxis] ?? most)
+        : most,
+    inner,
+  );
   const startAlong = (column ? frame.y : frame.x) + padding;
   const startAcross = (column ? frame.x : frame.y) + padding;
+  // Undefined: the frame hugs its children, and one that fills keeps its own length, as there is
+  // no space left to share
+  const share =
+    sizes === undefined || sizes[alongAxis] === SIZING_HUG
+      ? undefined
+      : shareOf(children, alongAxis, frame[alongAxis] - padding * 2, gap);
   const placed: LayoutBox[] = [];
   let cursor = startAlong;
   let previous: LayoutChild | undefined;
@@ -315,39 +398,47 @@ export function placeChildren(
       cursor += gap - shared(previous, child, gap);
     }
 
-    const length = column ? child.height : child.width;
-    const size = layout.children === CHILDREN_FILL ? across : column ? child.width : child.height;
-    const offset = aligned(layout.children, across, size);
+    const shares = share !== undefined && child.sizes?.[alongAxis] === SIZING_FILL;
+    const length = shares ? Math.max(share, child.least?.[alongAxis] ?? 0) : child[alongAxis];
+    const size = fillsAcross(child, acrossAxis, layout) ? room : child[acrossAxis];
+    const offset = aligned(layout.children, room, size);
+    // A share's end is rounded rather than its length, so the shares never add up past the frame
+    const long = shares ? round32(cursor + length) - round32(cursor) : length;
     placed.push(
       roundBox(
         column
-          ? { x: startAcross + offset, y: cursor, width: size, height: length }
-          : { x: cursor, y: startAcross + offset, width: length, height: size },
+          ? { x: startAcross + offset, y: cursor, width: size, height: long }
+          : { x: cursor, y: startAcross + offset, width: long, height: size },
       ),
     );
     cursor += length;
     previous = child;
   }
 
-  const along = Math.max(MIN_FRAME_SIDE, cursor - startAlong + padding * 2);
+  const needed = Math.max(MIN_FRAME_SIDE, cursor - startAlong + padding * 2);
+  const along = share === undefined ? needed : heldOver(frame[alongAxis], needed);
+  const across =
+    sizes?.[acrossAxis] === SIZING_HUG || room > inner ? room + padding * 2 : frame[acrossAxis];
 
   return {
     frame: roundBox(
       column
-        ? { x: frame.x, y: frame.y, width: frame.width, height: along }
-        : { x: frame.x, y: frame.y, width: along, height: frame.height },
+        ? { x: frame.x, y: frame.y, width: across, height: along }
+        : { x: frame.x, y: frame.y, width: along, height: across },
     ),
     children: placed,
   };
 }
 
 // A grid: the frame's inside cut into `columns` cells a row, each row as tall as its tallest child
+// (one that fills its height aside, when another does not)
 function placeGrid(
   frame: LayoutBox,
   layout: Layout,
   children: readonly LayoutChild[],
   gap: number,
   padding: number,
+  sizes: Sizes | undefined,
 ): Placed {
   const columns = layout.columns;
   const inner = frame.width - padding * 2;
@@ -359,17 +450,22 @@ function placeGrid(
 
   for (let start = 0; start < children.length; start += columns) {
     const row = children.slice(start, start + columns);
-    const height = Math.max(...row.map((child) => child.height));
+    const height = widest(row, 'height');
 
     row.forEach((child, i) => {
-      const width = layout.children === CHILDREN_FILL ? cell : child.width;
+      const width = fillsAcross(child, 'width', layout)
+        ? Math.max(cell, child.least?.width ?? cell)
+        : child.width;
       const left = frame.x + padding + i * (cell + gap - overlap);
       placed.push(
         roundBox({
           x: left + aligned(layout.children, cell, width),
           y: top,
           width,
-          height: child.height,
+          height:
+            child.sizes?.height === SIZING_FILL
+              ? Math.max(height, child.least?.height ?? 0)
+              : child.height,
         }),
       );
     });
@@ -379,16 +475,82 @@ function placeGrid(
 
   // The last row added its gap: take it back
   const bottom = top - (gap - overlap);
+  const needed = Math.max(MIN_FRAME_SIDE, bottom - frame.y + padding);
 
   return {
     frame: roundBox({
       x: frame.x,
       y: frame.y,
       width: frame.width,
-      height: Math.max(MIN_FRAME_SIDE, bottom - frame.y + padding),
+      height:
+        sizes === undefined || sizes.height === SIZING_HUG
+          ? needed
+          : heldOver(frame.height, needed),
     }),
     children: placed,
   };
+}
+
+// The largest side of the children along an axis: those that fill it aside, whose side is the
+// frame's, unless every one fills
+function widest(children: readonly LayoutChild[], axis: 'width' | 'height'): number {
+  const own = children.filter((child) => child.sizes?.[axis] !== SIZING_FILL);
+  return Math.max(...(own.length > 0 ? own : children).map((child) => child[axis]));
+}
+
+// Whether a child is as large as the frame's room across: its own setting, else the frame's
+function fillsAcross(child: LayoutChild, axis: 'width' | 'height', layout: Layout): boolean {
+  return child.sizes ? child.sizes[axis] === SIZING_FILL : layout.children === CHILDREN_FILL;
+}
+
+// What each child that fills takes of a frame's inside along the layout: the space the others, the
+// gaps and the borders shared leave, in equal parts; the ones under their least side take it, and
+// the others share what that leaves
+function shareOf(
+  children: readonly LayoutChild[],
+  axis: 'width' | 'height',
+  inner: number,
+  gap: number,
+): number {
+  let left = inner;
+  let fills: number[] = [];
+  let previous: LayoutChild | undefined;
+
+  for (const child of children) {
+    if (previous) {
+      left -= gap - shared(previous, child, gap);
+    }
+
+    if (child.sizes?.[axis] === SIZING_FILL) {
+      fills.push(child.least?.[axis] ?? 0);
+    } else {
+      left -= child[axis];
+    }
+
+    previous = child;
+  }
+
+  for (;;) {
+    const share = fills.length === 0 ? 0 : Math.max(left, 0) / fills.length;
+    const held = fills.filter((least) => least <= share);
+
+    if (held.length === fills.length) {
+      return share;
+    }
+
+    for (const least of fills) {
+      left -= least > share ? least : 0;
+    }
+
+    fills = held;
+  }
+}
+
+// A fixed frame's length: its own, or what its children need when they need more, so that none
+// lies outside it (a brick outside a frame is none of its children). Less than a step over is the
+// sum's rounding
+function heldOver(own: number, needed: number): number {
+  return needed > own + 1 / 32 ? needed : own;
 }
 
 // How much two neighbours overlap at gap 0: the thinner of their borders, so the lines coincide

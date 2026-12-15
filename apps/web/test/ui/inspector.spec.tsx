@@ -161,11 +161,11 @@ describe('Inspector, each kind its sections (criterion 1)', () => {
       'true',
     );
 
-    // The gap in units, a value typed taking the nearest size
+    // The gap in units, any value typed taken as it is (docs/specs/frame-sizing.md)
     const gap = screen.getByRole('textbox', { name: 'Gap' });
     expect(gap).toHaveProperty('value', '16');
     type(gap, '23');
-    expect(calls.onEdit).toHaveBeenCalledWith('layoutGap', 3);
+    expect(calls.onEdit).toHaveBeenCalledWith('layoutGap', 23);
     screen.getByRole('group', { name: 'Children' });
   });
 
@@ -305,6 +305,34 @@ describe('Inspector, the Layout section (criterion 2)', () => {
       shiftKey: true,
     });
     expect(calls.onEdit).toHaveBeenCalledWith('height', 82);
+  });
+
+  it('says how the sides of a layout child are sized, and chooses it in their menus', () => {
+    const calls = shown({
+      ...BOX,
+      sizing: { width: 2, height: 0, widthOffers: 7, heightOffers: 5 },
+    });
+
+    expect(within(section('Layout')).getByText('Fill')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Width sizing' }));
+    expect(
+      screen
+        .getByRole('menuitemradio', { name: 'Width Fill container' })
+        .getAttribute('aria-checked'),
+    ).toBe('true');
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Width Hug contents' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('sizeWidth', 1);
+
+    // A picture's height: nothing to hug
+    fireEvent.click(screen.getByRole('button', { name: 'Height sizing' }));
+    expect(screen.queryByRole('menuitemradio', { name: 'Height Hug contents' })).toBeNull();
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Height Fill container' }));
+    expect(calls.onEdit).toHaveBeenCalledWith('sizeHeight', 2);
+  });
+
+  it('offers no sizing to a brick out of a layout', () => {
+    shown();
+    expect(screen.queryByRole('button', { name: 'Width sizing' })).toBeNull();
   });
 
   it('gives the value back on Escape, setting nothing', () => {

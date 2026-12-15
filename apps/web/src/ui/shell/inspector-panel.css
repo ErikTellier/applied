@@ -201,6 +201,12 @@
   color: #6b7280;
 }
 
+/* How a side is sized, after its value (docs/specs/frame-sizing.md) */
+.insp-field-tag {
+  flex: none;
+  color: #6b7280;
+}
+
 .insp-chevron-button {
   display: flex;
   flex: none;

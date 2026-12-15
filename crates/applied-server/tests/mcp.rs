@@ -770,3 +770,65 @@ fn draws_every_figure_by_its_name_and_reads_it_back() {
         }
     });
 }
+
+#[test]
+fn keeps_the_sizes_a_person_set_when_it_lays_a_frame_out_again() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        set_mode(&app, "write").await;
+        let drawn = ok(
+            &app,
+            "draw_diagram",
+            json!({
+                "page": 1,
+                "layout": "row",
+                "nodes": [{ "key": "cancel", "text": "No" }, { "key": "pay", "text": "Pay" }],
+            }),
+        )
+        .await;
+        let cancel = drawn["nodes"]["cancel"].as_i64().expect("an id");
+        let pay = drawn["nodes"]["pay"].as_i64().expect("an id");
+        let connection = board.connect();
+        let sides = |id: i64| -> (f64, f64) {
+            connection
+                .query_row("SELECT x, width FROM brick WHERE id = ?1", [id], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })
+                .expect("a brick")
+        };
+        let frame: i64 = connection
+            .query_row("SELECT id FROM brick WHERE shape = 5", [], |row| row.get(0))
+            .expect("the frame");
+        let version: i64 = connection
+            .query_row("SELECT version FROM board", [], |row| row.get(0))
+            .expect("a version");
+
+        // The person: the row 700 wide whatever it holds, Pay filling it
+        // (docs/specs/frame-sizing.md): Fixed both ways, then Fill and Fixed, as they are stored
+        let changed = common::post_changes(
+            &app,
+            &version.to_string(),
+            json!([
+                { "op": "update", "id": frame,
+                  "fields": { "width": 700, "sizing": 5, "handSized": true } },
+                { "op": "update", "id": pay, "fields": { "sizing": 2, "handSized": true } },
+            ]),
+        )
+        .await;
+        assert_eq!(changed.status, StatusCode::OK);
+        let padding = sides(cancel).0 - sides(frame).0;
+
+        // The agent makes Cancel wider: Pay gives it the room, the row stays 700 wide
+        ok(
+            &app,
+            "edit_whiteboard",
+            json!({ "page": 1, "changes": [{ "op": "update", "id": cancel, "width": 300 }] }),
+        )
+        .await;
+        assert_eq!(sides(cancel).1, 300.0);
+        assert_eq!(sides(frame).1, 700.0);
+        let (x, width) = sides(pay);
+        assert_eq!(x + width, sides(frame).0 + 700.0 - padding);
+    });
+}
