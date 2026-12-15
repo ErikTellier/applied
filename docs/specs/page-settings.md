@@ -114,6 +114,11 @@ and `ui/page-design.ts` gives the page's colours and styles to the pickers by a 
 - **The polls.** A description asked for before the API took a change of the notebook is no longer
   shown after it: it put a setting just chosen back until the next poll. Renames and moves in the
   lists, sent the same way, are held to it too; a page or a folder being made is not.
+- **The page's colours** come first, under its name, in every colour picker of the inspector, in
+  the note's quick colours, and in the tools' bar: shapes' fill, arrow's, line's and text's colour,
+  note, frame's background, pens and highlighters. Picked in the bar, one is numbered in the board's
+  colours as any free colour, and the tool keeps it for what it draws next. Left out: the folders'
+  colours (the project's, not a page's) and Ctrl+K's colour commands (named commands, not a picker).
 - **Undo:** each change in the panel is one step of the history of the page shown.
 - **Text styles** are applied to the texts of shapes, notes and free texts, not to a frame's title,
   and not to arrows' labels. The menu reads "None" when the text has no style of the page.
@@ -125,7 +130,6 @@ and `ui/page-design.ts` gives the page's colours and styles to the pickers by a 
   page, with or without these settings, and was left as it is.
 - Text colours do not follow the background: a free text in Ink on a dark page is dark until its
   colour is changed.
-- The tools' bar (a tool's colour before drawing) still offers the theme's colours alone.
 - No MCP tool sets these yet: `set_page_style` is `mcp-visual-settings.md`'s (wave 3), on the
   `PATCH /v1/pages/:id` built here. Until then a person sets them.
 

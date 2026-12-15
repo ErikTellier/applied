@@ -907,12 +907,14 @@ function Shell({
               )}
               {engine && shell && !hidden && (
                 <>
-                  <ToolBar
-                    tool={shell.tool}
-                    settings={toolSettings ?? engine.toolSettings.get()}
-                    onSetting={engine.setToolSetting}
-                    onDone={engine.focus}
-                  />
+                  <PageDesignContext value={design}>
+                    <ToolBar
+                      tool={shell.tool}
+                      settings={toolSettings ?? engine.toolSettings.get()}
+                      onSetting={engine.setToolSetting}
+                      onDone={engine.focus}
+                    />
+                  </PageDesignContext>
                   <Dock
                     tool={shell.tool}
                     shape={(toolSettings ?? engine.toolSettings.get()).shapes.shape}

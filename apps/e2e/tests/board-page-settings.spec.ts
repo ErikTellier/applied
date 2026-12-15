@@ -7,7 +7,8 @@
 // - a lines grid of 8 with the snap: a box drawn, then moved, lands on it, and Alt frees a move;
 // - a setting just chosen kept when a poll's answer read before it arrives after;
 // - the page's colours first in a colour's picker, under the page's name, and one picked stored on
-//   the brick; its H1 picked in a text's style menu, setting its font, size and line height at once.
+//   the brick; its H1 picked in a text's style menu, setting its font, size and line height at once;
+// - the page's colour picked in the bar of every tool, taken by what each then draws.
 // Each test deletes the page it made with its bricks, and gives the board's page its settings back.
 import { fontOf, INSIDE_ORIGIN, insideOrigin, textOfSize } from '@applied/contracts/brick';
 import { expect, test, type Page } from '@playwright/test';
@@ -383,4 +384,61 @@ test('offers the page’s colours first, and sets a text style’s four values a
   await page.keyboard.press('Control+z');
   await savedChanges(page);
   expect((await stored())[0]).toMatchObject({ font: 0, line_height: 0, rgba: 0x123456ff });
+});
+
+test('draws with the page’s colour picked in the bar of every tool', async ({ page }) => {
+  const { id, region } = await openOwn(page);
+  await api('PATCH', `/v1/pages/${String(id)}`, { colours: [{ name: 'Brand', rgba: 0x123456ff }] });
+  await open(page, id);
+  const frame = await boardFrame(page);
+  const { x } = insideOrigin(region);
+  const canvas = page.locator('canvas');
+
+  // Each tool by its key, its bar's colour, then a drag in a place of its own
+  const draw = async (key: string, colour: string, at: number): Promise<void> => {
+    await canvas.focus();
+    await page.keyboard.press(key);
+    await page.getByRole('toolbar').getByRole('button', { name: colour, exact: true }).click();
+    await page.mouse.move(frame.x + 60 + at * 130, frame.y + 160);
+    await page.mouse.down();
+    await page.mouse.move(frame.x + 150 + at * 130, frame.y + 240, { steps: 6 });
+    await page.mouse.up();
+  };
+  const close = async (): Promise<void> => {
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await savedChanges(page);
+  };
+  await draw('r', 'Brand fill', 0);
+  await close();
+  await draw('n', 'Brand note', 1);
+  await close();
+  await draw('f', 'Brand background', 2);
+  await close();
+  await draw('t', 'Brand colour', 3);
+  await page.keyboard.type('Total');
+  await close();
+  await draw('p', 'Brand pen', 4);
+  await close();
+  await draw('p', 'Brand highlighter', 5);
+  await close();
+  await draw('a', 'Brand colour', 6);
+  await close();
+
+  // Numbered once in the board's colours, whatever the tools that took it
+  const [brand] = await query<{ id: number }>(
+    'SELECT id FROM colour WHERE rgba = ?1',
+    [0x123456ff],
+  );
+  expect(brand).toBeDefined();
+  const bricks = await query<{ fill: number; color: number }>(
+    'SELECT fill, color FROM brick WHERE x >= ?1 ORDER BY x',
+    [x],
+  );
+  expect(bricks.map(({ fill, color }) => [fill, color].includes(brand?.id ?? -1))).toEqual(
+    Array.from({ length: 6 }, () => true),
+  );
+  expect(await query('SELECT color FROM arrow WHERE start_x >= ?1', [x])).toEqual([
+    { color: brand?.id },
+  ]);
 });

@@ -2,12 +2,15 @@
 // The dock and the tool's bar (docs/specs/whiteboard-shell.md, §3 and §4): the tools by their
 // names and keys, the one in use pressed; the Insert menu; the bar of the tool in use, its
 // choices sent as settings.
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { STROKE_HIGHLIGHTER } from '@applied/contracts/stroke';
+import { STROKE_HIGHLIGHTER, STROKE_PEN } from '@applied/contracts/stroke';
 import { DEFAULT_TOOL_SETTINGS } from '../../src/board/tool-settings.js';
 import { Dock } from '../../src/ui/shell/dock.js';
 import { ToolBar } from '../../src/ui/shell/tool-bar.js';
+import type { Tool } from '../../src/board/shell-store.js';
+import { boardPaints } from '../../src/board/palette-glsl.js';
+import { PageDesignContext } from '../../src/ui/page-design.js';
 
 afterEach(() => {
   cleanup();
@@ -108,5 +111,94 @@ describe('ToolBar', () => {
 
     expect(screen.queryByRole('toolbar', { name: 'Heads' })).toBeNull();
     expect(screen.getByRole('toolbar', { name: 'Path' })).toBeTruthy();
+  });
+
+  // The page's own colours (docs/specs/page-settings.md, item 4)
+  describe('on a page with its own colours', () => {
+    const BRAND = 0x123456ff;
+    const BRAND_ID = 40;
+
+    const bar = (tool: Tool, settings = DEFAULT_TOOL_SETTINGS) => {
+      const onSetting = vi.fn();
+      boardPaints.setOwn([[BRAND_ID, BRAND]]);
+      render(
+        <PageDesignContext
+          value={{
+            title: 'Checkout flow',
+            colours: [
+              { name: 'Brand', rgba: BRAND },
+              { name: 'Surface', rgba: 0xffffffff },
+            ],
+            textStyles: [],
+            applyTextStyle: vi.fn(),
+          }}
+        >
+          <ToolBar tool={tool} settings={settings} onSetting={onSetting} />
+        </PageDesignContext>,
+      );
+      return onSetting;
+    };
+
+    it.each<[Tool, string, string, unknown[][]]>([
+      ['rectangle', 'Fill', 'Brand fill', [['shapes', 'fill', BRAND_ID]]],
+      ['arrow', 'Colour', 'Brand colour', [['arrow', 'color', BRAND_ID]]],
+      ['line', 'Colour', 'Brand colour', [['arrow', 'color', BRAND_ID]]],
+      ['text', 'Colour', 'Brand colour', [['text', 'color', BRAND_ID]]],
+      ['note', 'Colour', 'Brand note', [['note', 'color', BRAND_ID]]],
+      ['frame', 'Background', 'Brand background', [['frame', 'background', BRAND_ID]]],
+      [
+        'pencil',
+        'Pens',
+        'Brand pen',
+        [
+          ['draw', 'kind', STROKE_PEN],
+          ['draw', 'color', BRAND_ID],
+        ],
+      ],
+      [
+        'pencil',
+        'Highlighters',
+        'Brand highlighter',
+        [
+          ['draw', 'kind', STROKE_HIGHLIGHTER],
+          ['draw', 'color', BRAND_ID],
+        ],
+      ],
+    ])('offers them first to the %s, under the page’s name (%s)', (tool, block, name, calls) => {
+      const onSetting = bar(tool);
+      const colours = screen.getByRole('toolbar', { name: block });
+      expect(colours.textContent.startsWith('Checkout flow')).toBe(true);
+      expect(within(colours).getAllByRole('button')[0]?.getAttribute('aria-label')).toBe(name);
+      fireEvent.click(within(colours).getByRole('button', { name }));
+      expect(onSetting.mock.calls).toEqual(calls);
+    });
+
+    it('presses the one held, a pen’s not shown as a highlighter’s', () => {
+      bar('pencil', {
+        ...DEFAULT_TOOL_SETTINGS,
+        draw: { ...DEFAULT_TOOL_SETTINGS.draw, color: BRAND_ID },
+      });
+      expect(pressed('Brand pen')).toBe('true');
+      expect(pressed('Brand highlighter')).toBe('false');
+      expect(pressed('Black pen')).toBe('false');
+    });
+
+    it('stores the theme’s own colour when it is one', () => {
+      const onSetting = bar('rectangle');
+      fireEvent.click(screen.getByRole('button', { name: 'Surface fill' }));
+      expect(onSetting.mock.calls).toEqual([['shapes', 'fill', 0]]);
+    });
+  });
+
+  it('draws nothing more on a page without colours', () => {
+    const { container } = render(
+      <ToolBar tool="rectangle" settings={DEFAULT_TOOL_SETTINGS} onSetting={vi.fn()} />,
+    );
+    expect(container.querySelector('.colours, .colour-page, .shell-tool-theme')).toBeNull();
+    expect(
+      [...container.querySelectorAll('.shell-tool-block')].every((block) =>
+        [...block.children].every((child) => child.tagName === 'BUTTON'),
+      ),
+    ).toBe(true);
   });
 });

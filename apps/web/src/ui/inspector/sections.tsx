@@ -65,6 +65,8 @@ import {
   type IconChoice,
   type PaletteEntry,
 } from './controls.js';
+import { FILL_ROW } from '../../board/palette-glsl.js';
+import { PageColours } from '../colour-picker.js';
 
 /**
  * InspectorActions
@@ -446,6 +448,16 @@ export function FillSection({
         ) : undefined
       }
     >
+      {dots && !gone && (
+        <PageColours
+          row={FILL_ROW}
+          field="fill"
+          value={state.fill}
+          onPick={(paint) => {
+            edit('fill', paint);
+          }}
+        />
+      )}
       {dots && !gone && (
         <div role="group" aria-label="Note colours" className="insp-dots">
           {FILLS.map((entry, index) => (

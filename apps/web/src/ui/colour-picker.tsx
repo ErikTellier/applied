@@ -121,7 +121,8 @@ function usePaint(
  * PageColours
  *
  * Args:    row: the palette's row the paint is drawn from; field: 'fill' or 'color'; value: the
- *          selection's paint, or 'mixed'; onPick: called with a paint once it is the board's
+ *          selection's paint, or 'mixed'; onPick: called with a paint once it is the board's;
+ *          nameOf: a button's name from its colour's, the field's before it by default
  * Returns: the page's own colours (docs/specs/page-settings.md, item 4) under the page's name;
  *          nothing on a page without any
  * Purpose: a colour picked is stored on the brick as any other, so that the page's list may change
@@ -132,11 +133,13 @@ export function PageColours({
   field,
   value,
   onPick,
+  nameOf = (name) => `${field === 'fill' ? 'Fill' : 'Colour'} ${name}`,
 }: {
   row: number;
   field: 'fill' | 'color';
   value: number | 'mixed';
   onPick: (paint: number) => void;
+  nameOf?: (name: string) => string;
 }): ReactElement | null {
   const { title, colours } = usePageDesign();
   const { apply, error } = usePaint(row, onPick);
@@ -158,7 +161,7 @@ export function PageColours({
             // Two of them may have the same name and value: their place tells them apart
             key={index}
             type="button"
-            aria-label={`${field === 'fill' ? 'Fill' : 'Colour'} ${name}`}
+            aria-label={nameOf(name)}
             aria-pressed={held === rgba}
             title={`${name} · ${hexOf(rgba).slice(1)}`}
             style={{ background: cssOf(rgba) }}
