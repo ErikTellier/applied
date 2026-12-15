@@ -79,3 +79,32 @@ describe('writeGlyphs', () => {
     expect(instances(out).map(([x]) => x)).toEqual([-6.5, 3.5]);
   });
 });
+
+// docs/specs/typography.md: a text's glyphs in its face, its lines about the face's own centring
+describe('a face', () => {
+  it('asks for its glyphs and centres its lines on its own measure', () => {
+    const asked = new Set<number | undefined>();
+    const out: number[] = [];
+    const faced: GlyphFont = {
+      ...font,
+      centringOf: (face) => (face === 1 ? 0.8 : 0.6),
+      glyphOf: (character, face) => {
+        asked.add(face);
+        return font.glyphOf(character);
+      },
+    };
+
+    writeGlyphs(
+      out,
+      { lines: ['a'], fontSize: 10, lineHeight: 20, align: 0, room: 0, offsetY: 0, face: 1 },
+      0,
+      0,
+      1,
+      faced,
+    );
+
+    expect([...asked]).toEqual([1]);
+    // The baseline: -10 + (20 + 8) / 2 = 4; the quad 8 above it
+    expect(out[1]).toBe(-4);
+  });
+});

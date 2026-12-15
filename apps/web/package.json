@@ -15,8 +15,10 @@
   "dependencies": {
     "@applied/contracts": "workspace:*",
     "@applied/icons": "workspace:*",
+    "@fontsource/caveat": "^5.3.1",
     "@fontsource/inter": "^5.3.1",
     "@fontsource/jetbrains-mono": "^5.3.1",
+    "@fontsource/source-serif-4": "^5.3.2",
     "pixi.js": "^8.23.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

@@ -48,6 +48,10 @@ export class ArrowLabels {
   private builtSizes = -1;
   private builtHidden: string | undefined;
   private built: Rect | undefined;
+  // The atlas pages the glyphs lie on, a bit a page, and how many pages had been emptied then
+  // (docs/specs/typography.md, glyph-pages.ts)
+  private pages = 0;
+  private emptied = 0;
   private origin = { x: 0, y: 0 };
   // The labels met, kept from one build to the next
   private readonly shown: ShownLabel[] = [];
@@ -112,12 +116,14 @@ export class ArrowLabels {
       !inside ||
       arrows.labelEdits !== this.builtEdits ||
       sizes !== this.builtSizes ||
-      hidden !== this.builtHidden
+      hidden !== this.builtHidden ||
+      font.pages.stale(this.pages, this.emptied)
     ) {
       this.builtHidden = hidden;
       this.build(arrows, rect, sizes, font);
     }
 
+    font.pages.touch(this.pages);
     this.layer.visible = this.drawn > 0;
     place(this.layer, this.origin.x, this.origin.y);
     return this.drawn;
@@ -155,6 +161,8 @@ export class ArrowLabels {
       arrows.labelsIn(around, this.shown);
     }
 
+    font.pages.met = 0;
+
     for (const { key, label, selected: chosen } of this.shown) {
       if ((sizes & (1 << label.textSize)) === 0 || key === this.builtHidden) {
         continue;
@@ -172,6 +180,8 @@ export class ArrowLabels {
       this.drawn += 1;
     }
 
+    this.pages = font.pages.met;
+    this.emptied = font.pages.emptied;
     this.ink = this.set(this.ink, this.inkKit, ink, font);
     this.selected = this.set(this.selected, this.selectedKit, selected, font);
   }

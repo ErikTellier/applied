@@ -44,6 +44,9 @@ export interface Glyph {
 export interface GlyphFont {
   glyphOf(character: string, face?: number): Glyph | undefined;
   capHeight: number;
+  /** How far below a line's middle a face's baseline lies, twice, at a font size of 1: its capitals'
+   * height when they are centred, as every face's are when left out (docs/specs/typography.md). */
+  centringOf?: ((face: number) => number) | undefined;
   /** A patch of the atlas that reads as inside everywhere: a divider's rule (rich-text.md). */
   solid?: { u0: number; v0: number; u1: number; v1: number } | undefined;
 }
@@ -61,6 +64,10 @@ export const GLYPH_RANK = 8;
 
 /** The step of the colour in a glyph's u0. */
 export const COLOR_STEP = 2;
+
+/** The step of the atlas's page in a glyph's v0 (docs/specs/typography.md): PAGE_STEP times its page
+ * above its coordinate on it, which lies from 0 to 1. */
+export const PAGE_STEP = 2;
 
 /** Where a glyph's u0 lies in its instance. */
 export const GLYPH_U0 = 4;
@@ -123,23 +130,25 @@ export function writeGlyphs(
   }
 
   const { lines, fontSize, lineHeight } = layout;
+  // A plain text's lines are in one face, its brick's font (docs/specs/typography.md)
+  const face = layout.face ?? 0;
   // The baseline of the first line: its capitals centred in its height (a frame's title moved
   // above its frame)
   let baseline =
     centreY +
     layout.offsetY -
     (lines.length * lineHeight) / 2 +
-    (lineHeight + font.capHeight * fontSize) / 2;
+    (lineHeight + centring(font, face) * fontSize) / 2;
   let written = 0;
 
   for (const line of lines) {
     const characters = Array.from(line);
     const width =
-      characters.reduce((sum, c) => sum + (font.glyphOf(c)?.advance ?? 0), 0) * fontSize;
+      characters.reduce((sum, c) => sum + (font.glyphOf(c, face)?.advance ?? 0), 0) * fontSize;
     let pen = lineStart(width, centreX, layout);
 
     for (const character of characters) {
-      const glyph = font.glyphOf(character);
+      const glyph = font.glyphOf(character, face);
 
       if (!glyph) {
         continue;
@@ -170,6 +179,11 @@ export function writeGlyphs(
   }
 
   return written;
+}
+
+// How far below a line's middle a face's baseline lies, twice, at a font size of 1
+function centring(font: GlyphFont, face: number): number {
+  return font.centringOf ? font.centringOf(face) : font.capHeight;
 }
 
 // A rich text's rows written: the block's middle on the brick's centre, each row's capitals
@@ -228,7 +242,7 @@ function writeRows(
     }
 
     const size = row.fontSize;
-    const baseline = top + row.top + (row.height + font.capHeight * size) / 2;
+    const baseline = top + row.top + (row.height + centring(font, row.face) * size) / 2;
     const start = rowStart(row, centreX, layout);
 
     const writeText = (text: string, from: number): void => {

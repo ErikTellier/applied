@@ -1425,6 +1425,8 @@ export class Selection {
         fields.handSized,
         measure,
         isRich,
+        fields.font ?? 0,
+        fields.lineHeight ?? 0,
       );
 
       if (box.width !== fields.width) {
@@ -1444,6 +1446,8 @@ export class Selection {
         fields.shape,
         isRich,
         fields.look ?? 0,
+        fields.font ?? 0,
+        fields.lineHeight ?? 0,
       );
 
       if (box.width > fields.width) {
@@ -2335,6 +2339,9 @@ export class Selection {
           measure,
           SHAPE_TEXT,
           fields.rich === true,
+          0,
+          fields.font ?? 0,
+          fields.lineHeight ?? 0,
         ),
       };
     }

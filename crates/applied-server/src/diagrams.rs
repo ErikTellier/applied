@@ -46,7 +46,7 @@ use applied_contracts::look::{
 use applied_contracts::stroke::{STROKE_FORMAT, STROKE_HIGHLIGHTER, STROKE_PEN};
 
 use crate::images::decode_picture;
-use crate::lettering::{TEXT_PADDING, layout_rich};
+use crate::lettering::{LINE_HEIGHT_RATIO, TEXT_PADDING, TextFont, layout_rich};
 
 // The fills, by their index in BRICK_FILLS
 const WHITE: u8 = 0;
@@ -101,7 +101,6 @@ pub const FIRST_PANEL_INSIDE: u32 = 11;
 // as high as its line, with the front's padding (text-layout.ts)
 const TITLE_CHAR_WIDTH: f64 = 0.62;
 const FREE_TEXT_PADDING: f64 = 4.0;
-const LINE_HEIGHT_RATIO: f64 = 20.0 / 14.0;
 
 /// Diagrams
 ///
@@ -219,6 +218,7 @@ fn rich_height(text: &str, look: Look, width: f64) -> f64 {
         MAX_BRICK_SIDE,
         look.shape,
         look.align,
+        TextFont::default(),
     )
     .expect("the fonts are built in");
     let share = match look.shape {
@@ -747,6 +747,10 @@ impl Sheet {
             height,
             self.bricks.shape[brick],
             self.bricks.align[brick],
+            TextFont {
+                font: self.bricks.font[brick],
+                line_height: self.bricks.line_height[brick],
+            },
         )
         .expect("the fonts are built in");
         let total: f64 = layout.rows.iter().map(|row| row.height).sum();
@@ -2920,6 +2924,7 @@ mod tests {
                     height,
                     bricks.shape[i],
                     bricks.align[i],
+                    TextFont::default(),
                 )
                 .expect("the fonts are built in")
             };

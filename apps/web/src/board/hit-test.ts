@@ -21,7 +21,7 @@ import {
 } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import type { BrickFields } from '@applied/contracts/change';
-import { textAt, type TextBlock } from './chunk-load.js';
+import { extraIndexAt, textAt, type TextBlock } from './chunk-load.js';
 import { depthRank } from './depth.js';
 import {
   angleAt,
@@ -36,6 +36,7 @@ import { keyOf, type BakedChunk } from './live-layer.js';
 import type { Rect } from './rect.js';
 import { turnedBox, unturned, type Box } from './rotation.js';
 import { pointsOf, strokeDistance } from './stroke-shape.js';
+import { faceOf } from './text-faces.js';
 import { TITLE_REACH, titleBox, titleGrowth, type Measure } from './text-layout.js';
 
 /** The most bricks a selection holds (docs/specs/selection.md, Open questions 1). */
@@ -122,6 +123,7 @@ function chunkPoints(points: TextBlock | undefined, i: number): Uint8Array {
  *   - left, top, width, height:   a frame's box
  *   - textSize, title:            its title's size and text
  *   - reach:                      the border's band and the font's widths
+ *   - font:                       its title's font (docs/specs/typography.md), Inter 400 when left out
  *
  * Returns: whether the point is within the band along the frame's border (either side of it), or
  * on its title's line, as wide as the title
@@ -136,6 +138,7 @@ export function frameHolds(
   textSize: number,
   title: string,
   reach: FrameReach,
+  font = 0,
 ): boolean {
   const band = reach.band;
   const near =
@@ -156,7 +159,10 @@ export function frameHolds(
   const growth = reach.scale === undefined ? 1 : titleGrowth(textSize, reach.scale);
   const box = titleBox(left, top, width, textSize, growth);
   const wide = reach.measure
-    ? Math.min(width, reach.measure(line) * textUnits(textSize) * growth)
+    ? Math.min(
+        width,
+        reach.measure(line, faceOf(false, false, false, font)) * textUnits(textSize) * growth,
+      )
     : width;
 
   return x >= box.x && x <= box.x + wide && y >= box.y && y <= box.y + box.height;
@@ -268,6 +274,7 @@ export function brickAt(
               textSizeCode(fields.textSize, fields.textPx),
               fields.text,
               reach,
+              fields.font ?? 0,
             )
           : bodyHolds(
               local.x,
@@ -574,6 +581,7 @@ function topInChunk(chunk: BakedChunk, x: number, y: number, reach: FrameReach):
           letteringAt(bytes, i).textSize,
           textAt(chunk.texts, i),
           reach,
+          chunk.extras?.font[extraIndexAt(chunk.extras, i)] ?? 0,
         )
       ) {
         frame = hit();

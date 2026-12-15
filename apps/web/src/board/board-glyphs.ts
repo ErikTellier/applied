@@ -8,7 +8,8 @@
 // glyph sits just in front of its brick in the depth buffer and is tested against it
 // (depth.ts): it shows where its brick is on top, and is hidden where a later brick covers it.
 // Each glyph carries its brick's or its arrow's colour (docs/specs/diamond-and-colours.md) in its
-// u0, whole steps of COLOR_STEP above the atlas's coordinate (text-glyphs.ts); a mesh draws it
+// u0, whole steps of COLOR_STEP above the atlas's coordinate (text-glyphs.ts), and its atlas page in
+// its v0, whole steps of PAGE_STEP (docs/specs/typography.md); a mesh draws it
 // from the texts' shades, from the lines' colours, or in one colour of its own. The arrows' labels
 // (docs/specs/arrow-text.md) are drawn by the same program in their lines' colours, over every
 // brick as their arrows are: not depth-tested. A glyph of a turned brick (docs/specs/rotation.md)
@@ -30,7 +31,7 @@ import {
 } from 'pixi.js';
 import { DEPTH_GLSL } from './depth.js';
 import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
-import { COLOR_STEP, GLYPH_FLOATS, GLYPH_RANK } from './text-glyphs.js';
+import { COLOR_STEP, GLYPH_FLOATS, GLYPH_RANK, PAGE_STEP } from './text-glyphs.js';
 import { TITLE_MAX_GROWTH, TITLE_MIN_PX } from './text-layout.js';
 
 // The quad's corners (a unit square) and its two triangles
@@ -67,11 +68,19 @@ ${PALETTES_GLSL}
 
 out vec2 vUv;
 flat out vec4 vInk;
+// The atlas's page the glyph lies on
+flat out float vPage;
 
 void main() {
   // The colour's index, whole steps above u0 (which lies within the atlas, from 0 to 1)
   float color = floor(aUv.x / ${COLOR_STEP.toFixed(1)});
-  vec4 uv = vec4(aUv.x - color * ${COLOR_STEP.toFixed(1)}, aUv.yzw);
+  // The page, whole steps above v0 (which lies within the page, from 0 to 1)
+  vPage = floor(aUv.y / ${PAGE_STEP.toFixed(1)});
+  vec4 uv = vec4(
+    aUv.x - color * ${COLOR_STEP.toFixed(1)},
+    aUv.y - vPage * ${PAGE_STEP.toFixed(1)},
+    aUv.zw
+  );
   // A text's colour or a line's, the theme's or the board's own (docs/specs/free-values.md)
   int index = int(color + 0.5);
   vInk = uInkRow < 0.5
@@ -118,8 +127,9 @@ precision highp float;
 
 in vec2 vUv;
 flat in vec4 vInk;
+flat in float vPage;
 
-uniform sampler2D uAtlas;
+uniform mediump sampler2DArray uAtlas;
 
 out vec4 finalColor;
 
@@ -132,7 +142,7 @@ const float TEXT_GAMMA = 1.55;
 
 // The coverage of the outline at a point of the atlas, at the edge given, smoothed over smoothing
 float coverageAt(vec2 uv, float edge, float smoothing) {
-  return smoothstep(edge - smoothing, edge + smoothing, texture(uAtlas, uv).r);
+  return smoothstep(edge - smoothing, edge + smoothing, texture(uAtlas, vec3(uv, vPage)).r);
 }
 
 void main() {
@@ -145,7 +155,7 @@ void main() {
   float coverage;
 
   if (texels <= 1.5) {
-    coverage = coverageAt(vUv, SDF_EDGE, max(fwidth(texture(uAtlas, vUv).r) * 0.5, 1e-4));
+    coverage = coverageAt(vUv, SDF_EDGE, max(fwidth(texture(uAtlas, vec3(vUv, vPage)).r) * 0.5, 1e-4));
   } else {
     // Small: the outline pushed out by a tenth of a pixel, so stems thinner than a
     // pixel still show; the pixel sampled at four points of a rotated grid, eight when tiny

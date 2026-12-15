@@ -5,6 +5,7 @@
 import {
   ALIGN_CENTER,
   ALIGN_LEFT,
+  fontOf,
   SHAPE_FRAME,
   SHAPE_STROKE,
   SHAPE_TEXT,
@@ -22,7 +23,7 @@ import {
   toggleAll,
   toggleCovered,
 } from '../../src/board/rich-edits.js';
-import { FACE_BOLD, FACE_ITALIC, FACE_MONO, faceFont, faceOf } from '../../src/board/text-faces.js';
+import { FACE_ITALIC, faceFont, faceOf } from '../../src/board/text-faces.js';
 import { GLYPH_FLOATS, writeGlyphs, type Glyph } from '../../src/board/text-glyphs.js';
 import { styleKey } from '../../src/board/text-editor.js';
 import {
@@ -37,21 +38,23 @@ import {
 
 // A monospaced font: every character half the font size wide, a bold one 0.6
 const measure = (text: string, face = 0): number =>
-  Array.from(text).length * ((face & FACE_BOLD) === 0 ? 0.5 : 0.6);
+  Array.from(text).length * ((face & 12) === 0 ? 0.5 : 0.6);
 
 // Size M (14 units): a line 20 units high; its title at L (18 units)
 const M = 1;
 const LINE = 20;
 const TITLE_SIZE = TEXT_SIZES[2];
 
+// Inter 700 and JetBrains Mono 400, as faces
+const BOLD = fontOf(0, 3);
+const MONO = fontOf(2, 0);
+
 describe('text faces', () => {
-  it('packs the styles into three bits and names the CSS font', () => {
+  it('packs the styles above the font and names the CSS font', () => {
     expect(faceOf(false, false, false)).toBe(0);
-    expect(faceOf(true, true, true)).toBe(FACE_BOLD | FACE_ITALIC | FACE_MONO);
+    expect(faceOf(true, true, true)).toBe(BOLD | FACE_ITALIC | MONO);
     expect(faceFont(0, 32)).toBe('400 32px Inter');
-    expect(faceFont(FACE_BOLD | FACE_ITALIC | FACE_MONO, 14)).toBe(
-      'italic 700 14px "JetBrains Mono"',
-    );
+    expect(faceFont(BOLD | FACE_ITALIC | MONO, 14)).toBe('italic 700 14px "JetBrains Mono"');
   });
 });
 
@@ -60,9 +63,9 @@ describe('layoutRows', () => {
     const rows = layoutRows('# Order\n**id**\n_note_', M, 300, Infinity, measure);
 
     expect(rows.map((row) => row.text)).toEqual(['Order', 'id', 'note']);
-    expect(rows[0]).toMatchObject({ fontSize: TITLE_SIZE, centred: true, face: FACE_BOLD });
+    expect(rows[0]).toMatchObject({ fontSize: TITLE_SIZE, centred: true, face: BOLD });
     expect(rows[0]?.height).toBeCloseTo(TITLE_SIZE * LINE_HEIGHT_RATIO);
-    expect(rows[1]).toMatchObject({ fontSize: 14, centred: false, face: FACE_BOLD });
+    expect(rows[1]).toMatchObject({ fontSize: 14, centred: false, face: BOLD });
     expect(rows[2]).toMatchObject({ face: FACE_ITALIC });
     expect(rows[1]?.top).toBeCloseTo(TITLE_SIZE * LINE_HEIGHT_RATIO);
     expect(rows[2]?.top).toBeCloseTo(TITLE_SIZE * LINE_HEIGHT_RATIO + LINE);
@@ -112,7 +115,7 @@ describe('layoutText of a rich text', () => {
     const layout = layoutText('**Plan**', M, 200, 100, measure, SHAPE_FRAME, ALIGN_CENTER, true);
 
     expect(layout.lines).toEqual(['Plan']);
-    expect(layout.rows?.[0]?.face).toBe(FACE_BOLD);
+    expect(layout.rows?.[0]?.face).toBe(BOLD);
     expect(layout.offsetY).toBeLessThan(0);
   });
 

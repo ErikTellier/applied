@@ -14,9 +14,15 @@ import {
   BORDER_THIN,
   BRICK_COLORS,
   BRICK_TEXT_COLORS,
+  FONT_FAMILIES,
+  FONT_WEIGHTS,
+  fontOf,
+  fontWeight,
   MAX_BORDER_HALVES,
   MAX_BRICK_SIDE,
+  MAX_LINE_HEIGHT,
   MAX_TEXT_PX,
+  MIN_LINE_HEIGHT,
   MIN_TEXT_PX,
   SIZING_FILL,
   SIZING_FIXED,
@@ -40,6 +46,7 @@ import type {
 } from '../../board/inspector-state.js';
 import type { LineStyle } from '../../board/rich-edits.js';
 import type { StackCommand } from '../../board/stacking.js';
+import { drawnFace, faceFamily } from '../../board/text-faces.js';
 import { BoldIcon, DeleteIcon, ItalicIcon, LockIcon, MoveToIcon, OrderIcon } from '../icons.js';
 import {
   AlignBottomsIcon,
@@ -144,6 +151,21 @@ export const TEXT_STYLES = [
   { label: 'H1', code: 6 },
   { label: 'Display', code: 7 },
 ] as const;
+
+// The weights' names, in FONT_WEIGHTS' order (docs/specs/typography.md)
+const WEIGHT_NAMES = ['Regular', 'Medium', 'Semibold', 'Bold'];
+
+// Today's line height, 20/14, as a whole percent: what Auto steps from
+const AUTO_LINE_HEIGHT = 143;
+
+// The line heights behind the field's chevron, in percent of the size; 0 is Auto
+const LINE_HEIGHTS = [
+  { label: 'Auto', value: 0, note: String(AUTO_LINE_HEIGHT) },
+  { label: '100', value: 100 },
+  { label: '120', value: 120 },
+  { label: '150', value: 150 },
+  { label: '200', value: 200 },
+];
 
 /** The alignments, by value, and their icons. */
 export const ALIGNS: readonly IconChoice<number>[] = [
@@ -663,12 +685,70 @@ function BorderWidth({ value, edit }: { value: Common<number>; edit: Edit }): Re
   );
 }
 
+// A text's family, each name written in it, and its weight, those its family has alone
+// (docs/specs/typography.md)
+function FontRow({ state, edit }: { state: InspectorState; edit: Edit }): ReactElement {
+  const { fontFamily: family, fontWeight: weight } = state;
+  const name = family === 'mixed' ? 'Mixed' : (FONT_FAMILIES[family] ?? 'Mixed');
+  const shown = family === 'mixed' ? 0 : family;
+  // The weight that draws it: Caveat's 500 is its 400 (text-faces.ts)
+  const drawn = weight === 'mixed' ? undefined : fontWeight(drawnFace(fontOf(shown, weight)));
+  const weightName = drawn === undefined ? 'Mixed' : (WEIGHT_NAMES[drawn] ?? 'Mixed');
+
+  return (
+    <Row>
+      <MenuField
+        label="Font"
+        value={name}
+        face={
+          <span style={family === 'mixed' ? undefined : { fontFamily: faceFamily(family) }}>
+            {name}
+          </span>
+        }
+        entries={FONT_FAMILIES.map((label, index) => ({
+          label,
+          name: `Font ${label}`,
+          chosen: family === index,
+          style: { fontFamily: faceFamily(index) },
+          choose: () => {
+            if (family !== index) {
+              edit('fontFamily', index);
+            }
+          },
+        }))}
+      />
+      <span className="insp-fixed">
+        <MenuField
+          label="Weight"
+          value={weightName}
+          face={<span>{weightName}</span>}
+          entries={WEIGHT_NAMES.map((label, index) => ({ label, index }))
+            .filter(({ index }) => fontWeight(drawnFace(fontOf(shown, index))) === index)
+            .map(({ label, index }) => ({
+              label,
+              name: `Weight ${label}`,
+              chosen: drawn === index,
+              note: String(FONT_WEIGHTS[index]),
+              style: { fontFamily: faceFamily(shown), fontWeight: FONT_WEIGHTS[index] },
+              choose: () => {
+                if (drawn !== index) {
+                  edit('fontWeight', index);
+                }
+              },
+            }))}
+        />
+      </span>
+    </Row>
+  );
+}
+
 /**
  * TextSection
  *
- * Args:    state, edit: the panel's; title: a frame's (its size and colour alone, on one row)
- * Returns: the style menu (Body and the headings), the size, the alignment and the lines' styles,
- *          then the text's colour
+ * Args:    state, edit: the panel's; title: a frame's (its font, its size and colour alone)
+ * Returns: the style menu (Body and the headings) and the size, the family and the weight
+ *          (docs/specs/typography.md), the alignment and the lines' styles, then the line height and
+ *          the text's colour
  */
 export function TextSection({
   state,
@@ -718,6 +798,7 @@ export function TextSection({
   if (title) {
     return (
       <Section title="Title">
+        <FontRow state={state} edit={edit} />
         <div className="insp-row insp-row-colour">
           {size}
           {colour}
@@ -747,6 +828,7 @@ export function TextSection({
         />
         {size}
       </Row>
+      <FontRow state={state} edit={edit} />
       <Row>
         <span className="insp-fixed">
           <IconChoices
@@ -773,7 +855,24 @@ export function TextSection({
           />
         )}
       </Row>
-      {colour}
+      <div className="insp-row insp-row-colour">
+        <span className="insp-fixed insp-fixed-small">
+          <NumberField
+            label="Line height"
+            lead={<ICONS.lineHeight />}
+            value={state.lineHeight}
+            unit=" %"
+            min={MIN_LINE_HEIGHT}
+            max={MAX_LINE_HEIGHT}
+            auto={{ label: 'Auto', from: AUTO_LINE_HEIGHT }}
+            presets={LINE_HEIGHTS}
+            set={(height) => {
+              edit('lineHeight', height);
+            }}
+          />
+        </span>
+        {colour}
+      </div>
     </Section>
   );
 }

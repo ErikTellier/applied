@@ -5,7 +5,13 @@
 // arrows selected alone (docs/specs/arrows.md, Key functionality 10): their common style, their
 // heads and widths set, their copies on the copies of their bricks. The alignment and the free
 // text (docs/specs/free-text.md): a free text's size fitting its box, its box's properties left.
-import { SHAPE_ICON, SHAPE_STROKE } from '@applied/contracts/brick';
+import {
+  fontOf,
+  SHAPE_FRAME,
+  SHAPE_ICON,
+  SHAPE_IMAGE,
+  SHAPE_STROKE,
+} from '@applied/contracts/brick';
 import { encodeStroke, toBase64, withLook } from '@applied/contracts/stroke';
 import {
   ARROW_THICK,
@@ -40,6 +46,7 @@ import {
   duplicateArrows,
   duplicates,
   DOT_FORM,
+  fontEdits,
   formEdits,
   boxShifts,
   formOf,
@@ -106,6 +113,9 @@ describe('inspectorStateOf', () => {
       dashed: false,
       textSize: 1,
       textPx: 14,
+      fontFamily: 0,
+      fontWeight: 0,
+      lineHeight: 0,
       align: 0,
       shape: 0,
       color: 0,
@@ -156,6 +166,9 @@ describe('inspectorStateOf', () => {
       dashed: false,
       textSize: 1,
       textPx: 14,
+      fontFamily: 0,
+      fontWeight: 0,
+      lineHeight: 0,
       align: 0,
       shape: 0,
       color: 0,
@@ -787,6 +800,84 @@ const fieldsOf = (changes: readonly BrickEdit[]): Partial<BrickFields> | undefin
   const [first] = changes;
   return first?.op === 'update' ? first.fields : undefined;
 };
+
+describe('the font (docs/specs/typography.md)', () => {
+  // JetBrains Mono's characters wider
+  const faced = (text: string, face = 0): number =>
+    Array.from(text).length * ((face & 3) === 2 ? 0.6 : 0.5);
+  const picked = (changes: Partial<BrickFields>) => [{ key: '#1', fields: brick(changes) }];
+
+  it('shows each common value, the defaults 0', () => {
+    expect(inspectorStateOf([brick({ font: fontOf(3, 2), lineHeight: 120 })])).toMatchObject({
+      fontFamily: 3,
+      fontWeight: 2,
+      lineHeight: 120,
+    });
+    expect(inspectorStateOf([brick(), brick({ font: fontOf(0, 2) })])).toMatchObject({
+      fontFamily: 0,
+      fontWeight: 'mixed',
+      lineHeight: 0,
+    });
+  });
+
+  it('sets the family and the weight apart, none where they are so already', () => {
+    const bricks = picked({ font: fontOf(1, 2), handSized: true });
+
+    expect(fontEdits(bricks, 'fontFamily', 3, faced)).toEqual([
+      { op: 'update', id: 1, fields: { font: fontOf(3, 2) } },
+    ]);
+    expect(fontEdits(bricks, 'fontWeight', 0, faced)).toEqual([
+      { op: 'update', id: 1, fields: { font: fontOf(1, 0) } },
+    ]);
+    expect(fontEdits(bricks, 'fontWeight', 2, faced)).toEqual([]);
+    expect(fontEdits(bricks, 'lineHeight', 99, faced)).toEqual([]);
+    expect(fontEdits(picked({ shape: SHAPE_IMAGE }), 'fontWeight', 3, faced)).toEqual([]);
+  });
+
+  it('grows and shrinks a box that follows its text with its line height', () => {
+    const text = 'a\nb\nc\nd\ne';
+    const at = (line: number): number => textHeight(text, 1, 176, faced, 0, false, 0, 0, line);
+    const box = { text, height: at(0) };
+
+    expect(fontEdits(picked(box), 'lineHeight', 200, faced)).toEqual([
+      { op: 'update', id: 1, fields: { lineHeight: 200, height: at(200) } },
+    ]);
+    expect(fontEdits(picked(box), 'lineHeight', 100, faced)).toEqual([
+      { op: 'update', id: 1, fields: { lineHeight: 100, height: at(100) } },
+    ]);
+    // Taller than its text needs, or sized by hand: not shrunk
+    expect(fontEdits(picked({ ...box, height: 300 }), 'lineHeight', 100, faced)).toEqual([
+      { op: 'update', id: 1, fields: { lineHeight: 100 } },
+    ]);
+    expect(fontEdits(picked({ ...box, handSized: true }), 'lineHeight', 200, faced)).toEqual([
+      { op: 'update', id: 1, fields: { lineHeight: 200 } },
+    ]);
+    // Not below a new box's height
+    expect(fontEdits(picked({ text: 'a\nb\nc', height: 84 }), 'lineHeight', 100, faced)).toEqual([
+      { op: 'update', id: 1, fields: { lineHeight: 100, height: 72 } },
+    ]);
+  });
+
+  it('fits a free text to its font again, and leaves a frame’s line height alone', () => {
+    const free = picked({ shape: SHAPE_TEXT, text: 'Titre', width: 43, height: 28 });
+
+    expect(fontEdits(free, 'fontFamily', 2, faced)).toEqual([
+      {
+        op: 'update',
+        id: 1,
+        fields: {
+          font: fontOf(2, 0),
+          ...fitFreeText('Titre', 1, 43, false, faced, false, fontOf(2, 0)),
+        },
+      },
+    ]);
+    const frame = picked({ shape: SHAPE_FRAME });
+    expect(fontEdits(frame, 'lineHeight', 120, faced)).toEqual([]);
+    expect(fontEdits(frame, 'fontWeight', 2, faced)).toEqual([
+      { op: 'update', id: 1, fields: { font: fontOf(0, 2) } },
+    ]);
+  });
+});
 
 describe('the Layout section (docs/specs/inspector-figma.md, item 2)', () => {
   it('sizes each brick exactly, by hand from then on, its top-left corner kept', () => {

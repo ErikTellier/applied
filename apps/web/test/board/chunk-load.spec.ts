@@ -4,9 +4,10 @@
 // with their names, which its texts leave out (docs/specs/icon-library.md).
 import type { Bricks } from '@applied/contracts/brick';
 import { allocateBricks, SHAPE_ICON } from '@applied/contracts/brick';
-import { encodeChunk } from '@applied/contracts/chunk';
+import { decodeChunk, encodeChunk } from '@applied/contracts/chunk';
 import {
   ChunkLoader,
+  extraIndexAt,
   hasText,
   iconNameAt,
   loadChunk,
@@ -219,5 +220,25 @@ describe('the icons of a chunk', () => {
     const chunk = await loadChunk('/c', answering(chunkBytes(2)));
     expect(chunk.icons).toBeUndefined();
     expect(textAt(chunk.texts, 1)).toBe('Brique 1');
+  });
+});
+
+describe('extraIndexAt', () => {
+  it('finds the bricks the extras list, each at its place, and no other', () => {
+    const bricks = allocateBricks(9);
+    bricks.width.fill(40);
+    bricks.height.fill(40);
+
+    for (const i of [1, 2, 5, 8]) {
+      bricks.font[i] = 4;
+      bricks.lineHeight[i] = 100 + i;
+    }
+
+    const { extras } = decodeChunk(encode(0, 0, bricks));
+    const found = Array.from({ length: 9 }, (_, i) => extraIndexAt(extras, i));
+
+    expect(found).toEqual([-1, 0, 1, -1, -1, 2, -1, -1, 3]);
+    expect(extras.lineHeight[found[5] ?? 0]).toBe(105);
+    expect(extraIndexAt(undefined, 0)).toBe(-1);
   });
 });

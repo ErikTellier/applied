@@ -213,7 +213,8 @@ pub(crate) fn is_rich(bricks: &Bricks, i: usize) -> bool {
 fn rich_title_bar(bricks: &Bricks, i: usize) -> Option<(f64, f64, f64, f64)> {
     let lines = parse_lines(bricks.text.get(i).map_or("", String::as_str));
     let line = &lines[0];
-    let (size, line_height) = rich_line_size(line.kind, bricks.text_code(i));
+    // One line, which takes no line height of its own (docs/specs/typography.md)
+    let (size, line_height) = rich_line_size(line.kind, bricks.text_code(i), 0);
     let frame = f64::from(bricks.width[i]);
 
     if line.kind == LINE_DIVIDER {
@@ -254,7 +255,8 @@ pub(crate) fn rich_bars(bricks: &Bricks, i: usize) -> Vec<(f64, f64, f64, f64)> 
     let mut top = 0.0;
 
     for line in &lines {
-        let (size, line_height) = rich_line_size(line.kind, bricks.text_code(i));
+        let (size, line_height) =
+            rich_line_size(line.kind, bricks.text_code(i), bricks.line_height[i]);
 
         if line.kind == LINE_DIVIDER {
             placed.push((

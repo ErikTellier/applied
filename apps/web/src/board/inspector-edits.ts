@@ -27,6 +27,10 @@ import {
 import {
   borderHalves,
   borderOfWidth,
+  fontFamily,
+  fontOf,
+  fontWeight,
+  isLineHeight,
   textOfSize,
   MAX_BRICK_SIDE,
   MIN_BRICK_SIDE,
@@ -35,6 +39,7 @@ import {
   textSizeCode,
   textUnits,
   ORDER_TOP,
+  SHAPE_CARD,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_FRAME,
@@ -88,6 +93,7 @@ import {
   DIAMOND_CLICK_WIDTH,
   ELLIPSE_CLICK_HEIGHT,
   ELLIPSE_CLICK_WIDTH,
+  NOTE_CLICK_SIDE,
 } from './creation.js';
 import { LINE_STYLES, linesOf, stylesOf, toggleAll, type LineStyle } from './rich-edits.js';
 
@@ -152,6 +158,7 @@ export type InspectorProperty =
   | 'arrowTextSize'
   | 'follows'
   | 'form'
+  | FontProperty
   | BoxProperty
   | SizeProperty
   | LineProperty;
@@ -210,7 +217,16 @@ export function lineEdits(
     }
 
     if (measure && fields.shape === SHAPE_TEXT) {
-      const box = fitFreeText(text, codeOf(fields), fields.width, fields.handSized, measure, true);
+      const box = fitFreeText(
+        text,
+        codeOf(fields),
+        fields.width,
+        fields.handSized,
+        measure,
+        true,
+        fields.font ?? 0,
+        fields.lineHeight ?? 0,
+      );
       change.width = box.width;
       change.height = box.height;
     } else if (measure && !fields.handSized && fields.shape !== SHAPE_FRAME) {
@@ -223,6 +239,8 @@ export function lineEdits(
         fields.shape,
         true,
         fields.look ?? 0,
+        fields.font ?? 0,
+        fields.lineHeight ?? 0,
       );
 
       if (box.width > fields.width) {
@@ -230,6 +248,111 @@ export function lineEdits(
       }
 
       if (box.height > fields.height) {
+        change.height = box.height;
+      }
+    }
+
+    changes.push({ op: 'update', id: target(key), fields: change });
+  }
+
+  return changes;
+}
+
+/** A text's font settings (docs/specs/typography.md): its family and its weight, indexes in
+ * FONT_FAMILIES and FONT_WEIGHTS, and its line height in percent of its size, 0 for Auto. */
+export type FontProperty = 'fontFamily' | 'fontWeight' | 'lineHeight';
+
+/**
+ * isFontProperty
+ *
+ * Args:    property: one the inspector sets
+ * Returns: whether it is one of a text's font settings
+ */
+export function isFontProperty(property: InspectorProperty): property is FontProperty {
+  return property === 'fontFamily' || property === 'fontWeight' || property === 'lineHeight';
+}
+
+/**
+ * fontEdits
+ *
+ * Args:    bricks: the bricks selected; property: a font setting; value: its value; measure: the font's
+ *          widths, once loaded
+ * Returns: one `update` per brick whose text takes it and changes (a frame's title, one line, takes no
+ *          line height): a free text hugs its text again; a box that follows its text grows to hold
+ *          it, and shrinks with it when it was as tall as its text needed, down to a new box's height
+ */
+export function fontEdits(
+  bricks: readonly Picked[],
+  property: FontProperty,
+  value: number,
+  measure: Measure | undefined,
+): BrickEdit[] {
+  const changes: BrickEdit[] = [];
+
+  for (const { key, fields } of bricks) {
+    const before = fields.font ?? 0;
+    const font =
+      property === 'fontFamily'
+        ? fontOf(value, fontWeight(before))
+        : property === 'fontWeight'
+          ? fontOf(fontFamily(before), value)
+          : before;
+    const line = property === 'lineHeight' ? value : (fields.lineHeight ?? 0);
+    const frame = fields.shape === SHAPE_FRAME;
+
+    if (
+      TEXTLESS.has(fields.shape) ||
+      fields.shape === SHAPE_CARD ||
+      fields.locked ||
+      !isLineHeight(line) ||
+      (font === before && line === (fields.lineHeight ?? 0)) ||
+      (frame && property === 'lineHeight')
+    ) {
+      continue;
+    }
+
+    const change: Partial<BrickFields> =
+      property === 'lineHeight' ? { lineHeight: line } : { font };
+    const code = codeOf(fields);
+    const rich = fields.rich === true;
+    const look = fields.look ?? 0;
+
+    if (measure && fields.shape === SHAPE_TEXT) {
+      const box = fitFreeText(
+        fields.text,
+        code,
+        fields.width,
+        fields.handSized,
+        measure,
+        rich,
+        font,
+        line,
+      );
+      change.width = box.width;
+      change.height = box.height;
+    } else if (measure && !fields.handSized && !frame) {
+      const { text, width, height, shape } = fields;
+      const needed = textHeight(
+        text,
+        code,
+        width,
+        measure,
+        shape,
+        rich,
+        look,
+        before,
+        fields.lineHeight ?? 0,
+      );
+      // As tall as its text needed: it may shrink with it, not below a new box's height
+      const made = shape === SHAPE_NOTE ? NOTE_CLICK_SIDE : (CLICK_SIZES[shape]?.height ?? height);
+      const least = height === needed ? Math.min(height, made) : height;
+      const box = fitBox(text, code, width, least, measure, shape, rich, look, font, line);
+
+      if (box.width > width) {
+        change.width = box.width;
+      }
+
+      if (box.height !== height) {
         change.height = box.height;
       }
     }
@@ -417,6 +540,8 @@ export function formEdits(
         form.shape,
         fields.rich === true,
         change.look ?? now,
+        fields.font ?? 0,
+        fields.lineHeight ?? 0,
       );
 
       if (box.width > fields.width) {
@@ -587,7 +712,16 @@ export function layoutBoxEdits(
 
     if (property === 'autoWidth') {
       if (free && fields.handSized && measure) {
-        const box = fitFreeText(fields.text, codeOf(fields), fields.width, false, measure, rich);
+        const box = fitFreeText(
+          fields.text,
+          codeOf(fields),
+          fields.width,
+          false,
+          measure,
+          rich,
+          fields.font ?? 0,
+          fields.lineHeight ?? 0,
+        );
         changes.push({
           op: 'update',
           id: target(key),
@@ -624,7 +758,17 @@ export function layoutBoxEdits(
     }
 
     if (free && measure) {
-      height = textHeight(fields.text, codeOf(fields), width, measure, SHAPE_TEXT, rich);
+      height = textHeight(
+        fields.text,
+        codeOf(fields),
+        width,
+        measure,
+        SHAPE_TEXT,
+        rich,
+        0,
+        fields.font ?? 0,
+        fields.lineHeight ?? 0,
+      );
     }
 
     if (width === fields.width && height === fields.height) {
@@ -1062,6 +1206,8 @@ export function inspectorEdits(
         fields.handSized,
         measure,
         fields.rich === true,
+        fields.font ?? 0,
+        fields.lineHeight ?? 0,
       );
       change.width = box.width;
       change.height = box.height;
@@ -1082,6 +1228,8 @@ export function inspectorEdits(
         property === 'shape' ? value : fields.shape,
         fields.rich === true,
         fields.look ?? 0,
+        fields.font ?? 0,
+        fields.lineHeight ?? 0,
       );
 
       if (box.width > fields.width) {

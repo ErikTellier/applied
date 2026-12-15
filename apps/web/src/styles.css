@@ -998,6 +998,15 @@ button.notebook-fold:hover {
   caret-color: #2563eb;
 }
 
+/* The field and its mirror letter as the board does, character by character: with Caveat's alternates
+   or a kerning its lines would wrap elsewhere (docs/specs/typography.md) */
+.brick-text-field,
+.brick-text-mirror {
+  font-kerning: none;
+  font-variant-ligatures: none;
+  font-feature-settings: 'calt' 0;
+}
+
 .brick-text-field::selection {
   background: #cfddfb;
 }

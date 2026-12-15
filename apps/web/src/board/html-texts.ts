@@ -1,7 +1,7 @@
 // The bricks' texts drawn by the browser while they can be read (docs/specs/html-texts.md): at a
 // zoom where size S stands HTML_TEXT_MIN_PX high on the screen, with MAX_HTML_TEXTS texts on the
 // screen at most, each text on the screen is an element with the lines the GPU would draw
-// (layoutText), in Inter at the brick's size; further out the GPU draws them (board-texts.ts).
+// (layoutText), in its font (docs/specs/typography.md) at the brick's size; further out the GPU draws them (board-texts.ts).
 // The elements lie in one layer placed in board units, from an origin near the view's centre:
 // a pan or a zoom writes the layer's transform alone, and the browser draws the texts again at
 // the new scale. A text a later brick covers is clipped to what the bricks over it leave. The
@@ -18,13 +18,13 @@ import { SHAPE_CARD, SHAPE_FRAME, SHAPE_ICON, TEXT_SIZES } from '@applied/contra
 import type { ArrowStore, ShownLabel } from './arrows.js';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { visibleRect, type View, type Viewport } from './camera.js';
-import { hasText, textAt } from './chunk-load.js';
+import { extraIndexAt, hasText, textAt } from './chunk-load.js';
 import { depthRank } from './depth.js';
 import { colorAt, letteringAt, lookAt, richAt } from './gpu-layout.js';
 import { bricksMeeting, type HitSource, type Met } from './hit-test.js';
 import type { Rect } from './rect.js';
 import { corners, turnedBox, unturned } from './rotation.js';
-import { faceFont } from './text-faces.js';
+import { faceFamily, faceFont, faceOf, faceWeight } from './text-faces.js';
 import { boardPaints, COLOR_ROW, TEXT_ROW } from './palette-glsl.js';
 import {
   BULLET,
@@ -367,7 +367,8 @@ export class HtmlTexts {
     const rich = richOfBrick(brick);
     const color = colorOfBrick(brick);
     const look = lookOfBrick(brick);
-    const content = `${rich ? 'r' : ''}${String(textSize)}|${String(align)}|${String(brick.shape)}|${String(look)}|${String(color)}|${String(brick.width)}|${String(brick.height)}|${text}`;
+    const { font, lineHeight } = fontOfBrick(brick);
+    const content = `${rich ? 'r' : ''}${String(textSize)}|${String(align)}|${String(brick.shape)}|${String(look)}|${String(color)}|${String(brick.width)}|${String(brick.height)}|${String(font)}|${String(lineHeight)}|${text}`;
     // The box the text lies in: its brick's, or a frame's title line above it
     const box = textRectOf(brick);
     // Turned about the box's centre, the element's transform origin (docs/specs/rotation.md)
@@ -405,7 +406,13 @@ export class HtmlTexts {
         align,
         rich,
         look,
+        font,
+        lineHeight,
       );
+      // Its font, the layer's own for Inter 400; a rich text's rows each set theirs
+      const face = layout.face ?? faceOf(false, false, false, font);
+      element.style.fontFamily = face === 0 ? '' : faceFamily(face);
+      element.style.fontWeight = face === 0 ? '' : String(faceWeight(face));
       element.style.width = `${String(box.maxX - box.minX)}px`;
       element.style.height = `${String(box.maxY - box.minY)}px`;
       // Its lines aligned in the room the layout gave, as the board aligns them
@@ -446,6 +453,9 @@ export class HtmlTexts {
     }
   }
 }
+
+// Inter 400 at the default line height: every brick the extras do not list
+const NO_FONT = { font: 0, lineHeight: 0 };
 
 // The CSS text-align of each alignment, ALIGN_CENTER to ALIGN_RIGHT
 const CSS_ALIGN = ['center', 'left', 'right'];
@@ -498,6 +508,21 @@ function richOfBrick(brick: Met): boolean {
   }
 
   return richAt(new Uint8Array(brick.chunk?.instances ?? new ArrayBuffer(0)), brick.index);
+}
+
+// A brick's font and line height (docs/specs/typography.md): from its chunk's extras, or its live
+// fields
+function fontOfBrick(brick: Met): { font: number; lineHeight: number } {
+  if (brick.fields) {
+    return { font: brick.fields.font ?? 0, lineHeight: brick.fields.lineHeight ?? 0 };
+  }
+
+  const extras = brick.chunk?.extras;
+  const at = extraIndexAt(extras, brick.index);
+
+  return at < 0
+    ? NO_FONT
+    : { font: extras?.font[at] ?? 0, lineHeight: extras?.lineHeight[at] ?? 0 };
 }
 
 // A rich text's row as an element (docs/specs/rich-text.md): its face, size and height; a bullet

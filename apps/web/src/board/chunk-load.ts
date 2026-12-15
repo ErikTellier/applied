@@ -281,6 +281,42 @@ export interface LoadedChunk {
 }
 
 /**
+ * extraIndexAt
+ *
+ * Args:    extras: a chunk's; i: a brick's index in it
+ * Returns: where the extras list the brick, -1 when they do not
+ * Purpose: a text's font and line height read as it is drawn (docs/specs/typography.md): a page of
+ *          texts in other families lists them all, so the list, in the chunk's order, is searched by
+ *          halves
+ */
+export function extraIndexAt(extras: ChunkExtras | undefined, i: number): number {
+  if (!extras) {
+    return -1;
+  }
+
+  const { index } = extras;
+  let low = 0;
+  let high = index.length - 1;
+
+  while (low <= high) {
+    const middle = (low + high) >>> 1;
+    const at = index[middle] ?? 0;
+
+    if (at === i) {
+      return middle;
+    }
+
+    if (at < i) {
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+
+  return -1;
+}
+
+/**
  * extraFieldsAt
  *
  * Args:    extras: a chunk's; i: a brick's index in it

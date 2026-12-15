@@ -14,6 +14,19 @@ import '@fontsource/jetbrains-mono/latin-400.css';
 import '@fontsource/jetbrains-mono/latin-400-italic.css';
 import '@fontsource/jetbrains-mono/latin-700.css';
 import '@fontsource/jetbrains-mono/latin-700-italic.css';
+// The texts' other families and weights (docs/specs/typography.md): Source Serif 4, JetBrains Mono's
+// 500 and 600, and Caveat, which has no italic; each font's licence, the OFL, is in
+// public/licenses/, so it goes with the built front
+import '@fontsource/jetbrains-mono/latin-500.css';
+import '@fontsource/jetbrains-mono/latin-600.css';
+import '@fontsource/source-serif-4/latin-400.css';
+import '@fontsource/source-serif-4/latin-400-italic.css';
+import '@fontsource/source-serif-4/latin-500.css';
+import '@fontsource/source-serif-4/latin-600.css';
+import '@fontsource/source-serif-4/latin-700.css';
+import '@fontsource/source-serif-4/latin-700-italic.css';
+import '@fontsource/caveat/latin-400.css';
+import '@fontsource/caveat/latin-700.css';
 import './styles.css';
 
 const root = document.getElementById('root');

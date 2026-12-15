@@ -11,7 +11,10 @@
 // the live layer's texts are laid out apart, a brick's glyphs kept while its text, size and
 // width do not change, so a brick dragged costs a copy of its glyphs a frame, not a layout
 // (docs/specs/live-layer.md). A frame's title is written in the frames' depth band (depth.ts),
-// above its frame (docs/specs/frames.md).
+// above its frame (docs/specs/frames.md). Each text is in its brick's font and line height
+// (docs/specs/typography.md); the glyphs of several families lie on several atlas pages
+// (glyph-pages.ts): a cell keeps the pages its glyphs lie on, says each frame that it draws them,
+// and is built again when one was emptied for other glyphs while it was out of view.
 import {
   FRAME_TITLE_GAP,
   SHAPE_CARD,
@@ -31,7 +34,8 @@ import {
 } from './board-glyphs.js';
 import type { BrickFont } from './brick-font.js';
 import { depthRank } from './depth.js';
-import { hasText, textAt, type TextBlock } from './chunk-load.js';
+import type { ChunkExtras } from '@applied/contracts/chunk';
+import { extraIndexAt, hasText, textAt, type TextBlock } from './chunk-load.js';
 import {
   angleAt,
   chunkKey,
@@ -68,6 +72,8 @@ interface ChunkTexts {
   instances: ArrayBuffer;
   texts: TextBlock;
   order: Uint32Array;
+  // Its bricks' fonts and line heights, for those that have one
+  extras: ChunkExtras | undefined;
   // Its texts by cell, a map a size, made once that size is first readable in view
   cells: (Map<number, number[]> | undefined)[];
   built: Map<number, BuiltCell>;
@@ -97,13 +103,24 @@ function readableUpTo(largest: number, scale: number): boolean {
   return largest !== NO_TEXT && readable(largest, scale);
 }
 
-// A cell met: a layer a size, whether it is built and how many texts it holds, its meshes, and
-// the frame it was last in view
+// A cell met: a layer a size, whether it is built and how many texts it holds, its meshes, the
+// frame it was last in view; the atlas pages its glyphs lie on, a bit a page, how many pages had
+// been emptied when the first was written, and whether some glyph found no room on them
 interface BuiltCell {
   container: Container;
   sizes: { layer: Container; built: boolean; count: number }[];
   meshes: Mesh<Geometry, Shader>[];
   seen: number;
+  pages: number;
+  emptied: number;
+  missed: boolean;
+}
+
+// A live brick's glyphs around its centre, the layer of its size, and the atlas pages they lie on
+interface LiveGlyphs {
+  size: number;
+  glyphs: Float32Array;
+  pages: number;
 }
 
 /**
@@ -141,8 +158,13 @@ export class BoardTexts {
     mesh: undefined as Mesh<Geometry, Shader> | undefined,
     count: 0,
   }));
-  private liveGlyphs = new Map<string, { size: number; glyphs: Float32Array }>();
+  private liveGlyphs = new Map<string, LiveGlyphs>();
   private liveBuilt = false;
+  // The atlas pages the live texts' glyphs lie on, and how many had been emptied when written
+  private livePages = 0;
+  private liveEmptied = 0;
+  // Whether some glyph of theirs found no room on the pages
+  private liveMissed = false;
 
   constructor() {
     this.live.addChild(...this.liveSizes.map(({ layer }) => layer));
@@ -163,10 +185,17 @@ export class BoardTexts {
    * add
    *
    * Args:    place: the chunk; instances: its bricks in the GPU layout; texts: their texts;
-   *          order: their orders, their ranks (docs/specs/stacking-order.md)
+   *          order: their orders, their ranks (docs/specs/stacking-order.md); extras: the fonts and
+   *          line heights of those that have one (docs/specs/typography.md)
    * Purpose: keeps the chunk's texts, to build when they come into view
    */
-  add(place: Place, instances: ArrayBuffer, texts: TextBlock, order: Uint32Array): void {
+  add(
+    place: Place,
+    instances: ArrayBuffer,
+    texts: TextBlock,
+    order: Uint32Array,
+    extras?: ChunkExtras,
+  ): void {
     this.remove(chunkKey(place.cx, place.cy));
     const container = new Container();
     container.visible = false;
@@ -176,6 +205,7 @@ export class BoardTexts {
       instances,
       texts,
       order,
+      extras,
       cells: SIZES.map(() => undefined),
       built: new Map(),
       largest: largestSize(instances, texts),
@@ -255,7 +285,14 @@ export class BoardTexts {
 
     place(this.live, layer.origin.x, layer.origin.y);
 
-    if (layer.textsDirty || !this.liveBuilt) {
+    font.pages.touch(this.livePages);
+
+    if (
+      layer.textsDirty ||
+      !this.liveBuilt ||
+      font.pages.stale(this.livePages, this.liveEmptied) ||
+      (this.liveMissed && font.pages.roomy)
+    ) {
       layer.textsDirty = false;
       this.liveBuilt = true;
       this.buildLive(layer, font, kit);
@@ -344,12 +381,25 @@ export class BoardTexts {
 
           let cell = chunk.built.get(index);
 
+          // Its glyphs' page emptied while it was out of view, or some that found no room where
+          // there may be some now: written again
+          if (
+            cell &&
+            cell.seen !== this.frame &&
+            (font.pages.stale(cell.pages, cell.emptied) || (cell.missed && font.pages.roomy))
+          ) {
+            this.freeCell(cell);
+            chunk.built.delete(index);
+            cell = undefined;
+          }
+
           if (!cell) {
-            cell = this.meetCell(chunk);
+            cell = this.meetCell(chunk, font);
             chunk.built.set(index, cell);
           }
 
           cell.seen = this.frame;
+          font.pages.touch(cell.pages);
           const layer = cell.sizes[size];
 
           if (!layer || layer.built) {
@@ -383,7 +433,7 @@ export class BoardTexts {
   }
 
   // A cell met in view: an empty layer a size, built when that size is readable
-  private meetCell(chunk: ChunkTexts): BuiltCell {
+  private meetCell(chunk: ChunkTexts, font: BrickFont): BuiltCell {
     const container = new Container();
     const sizes = SIZES.map(() => {
       const layer = new Container();
@@ -393,7 +443,15 @@ export class BoardTexts {
     chunk.container.addChild(container);
     this.builtCells += 1;
 
-    return { container, sizes, meshes: [], seen: this.frame };
+    return {
+      container,
+      sizes,
+      meshes: [],
+      seen: this.frame,
+      pages: 0,
+      emptied: font.pages.emptied,
+      missed: false,
+    };
   }
 
   // A cell's texts of one size, each laid out in its brick, its glyphs in that size's layer: one
@@ -410,7 +468,10 @@ export class BoardTexts {
     const shorts = new Uint16Array(chunk.instances);
     const bytes = new Uint8Array(chunk.instances);
     const out: number[] = [];
+    const { extras } = chunk;
+    const { missed } = font.pages;
     let count = 0;
+    font.pages.met = 0;
 
     for (const i of bricks) {
       const at = (i * INSTANCE_BYTES) / 4;
@@ -423,6 +484,7 @@ export class BoardTexts {
 
       // Its own size, or its preset's; its layer is its band's (docs/specs/free-values.md)
       const lettering = letteringAt(bytes, i);
+      const extra = extraIndexAt(extras, i);
       const layout = layoutText(
         textAt(chunk.texts, i),
         lettering.textSize,
@@ -433,6 +495,8 @@ export class BoardTexts {
         lettering.align,
         richAt(bytes, i),
         lookAt(shorts, i),
+        extras?.font[extra] ?? 0,
+        extras?.lineHeight[extra] ?? 0,
       );
 
       if (layout.lines.length === 0) {
@@ -474,6 +538,14 @@ export class BoardTexts {
     layer.built = true;
     layer.count = count;
 
+    // What it held before is as it was: it is all as fresh as this size
+    if (!font.pages.stale(cell.pages, cell.emptied)) {
+      cell.emptied = font.pages.emptied;
+    }
+
+    cell.pages |= font.pages.met;
+    cell.missed ||= font.pages.missed > missed;
+
     if (out.length > 0) {
       const mesh = createGlyphMesh(kit, font.atlas, Float32Array.from(out));
       cell.meshes.push(mesh);
@@ -498,7 +570,13 @@ export class BoardTexts {
   private buildLive(layer: LiveLayer, font: BrickFont, kit: GlyphsKit): void {
     const lists = SIZES.map((): number[] => []);
     const counts = SIZES.map(() => 0);
-    const kept = new Map<string, { size: number; glyphs: Float32Array }>();
+    const kept = new Map<string, LiveGlyphs>();
+    const { missed } = font.pages;
+    this.livePages = 0;
+
+    if (this.liveMissed) {
+      this.liveGlyphs.clear();
+    }
 
     for (const brick of layer.all) {
       const fields = brick.fields;
@@ -517,8 +595,13 @@ export class BoardTexts {
 
       // Its own size, or its preset's; its layer is its band's (docs/specs/free-values.md)
       const code = textSizeCode(fields.textSize, fields.textPx);
-      const key = `${String(fields.color)}|${String(code)}|${String(fields.align)}|${String(fields.shape)}|${String(fields.look ?? 0)}|${String(fields.width)}|${String(fields.height)}|${fields.rich === true ? 'r' : ''}|${fields.text}`;
-      let glyphs = this.liveGlyphs.get(key) ?? kept.get(key);
+      const key = `${String(fields.color)}|${String(code)}|${String(fields.align)}|${String(fields.shape)}|${String(fields.look ?? 0)}|${String(fields.width)}|${String(fields.height)}|${fields.rich === true ? 'r' : ''}|${String(fields.font ?? 0)}|${String(fields.lineHeight ?? 0)}|${fields.text}`;
+      let glyphs = kept.get(key) ?? this.liveGlyphs.get(key);
+
+      // Written before one of its pages was emptied: again
+      if (glyphs && font.pages.stale(glyphs.pages, this.liveEmptied)) {
+        glyphs = undefined;
+      }
 
       if (!glyphs) {
         const out: number[] = [];
@@ -532,10 +615,20 @@ export class BoardTexts {
           fields.align,
           fields.rich === true,
           fields.look ?? 0,
+          fields.font ?? 0,
+          fields.lineHeight ?? 0,
         );
+        font.pages.met = 0;
         writeGlyphs(out, layout, 0, 0, 0, font, fields.color);
-        glyphs = { size: textBand(code), glyphs: Float32Array.from(out) };
+        glyphs = {
+          size: textBand(code),
+          glyphs: Float32Array.from(out),
+          pages: font.pages.met,
+        };
       }
+
+      this.livePages |= glyphs.pages;
+      font.pages.touch(glyphs.pages);
 
       kept.set(key, glyphs);
       const list = lists[glyphs.size];
@@ -572,6 +665,8 @@ export class BoardTexts {
     }
 
     this.liveGlyphs = kept;
+    this.liveEmptied = font.pages.emptied;
+    this.liveMissed = font.pages.missed > missed;
     this.liveSizes.forEach((size, index) => {
       const list = lists[index] ?? [];
       size.count = counts[index] ?? 0;

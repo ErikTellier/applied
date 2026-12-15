@@ -7,6 +7,8 @@
 import { HEAD_NONE, ROUTE_CURVED, ROUTE_ELBOW } from '@applied/contracts/arrow';
 import {
   borderHalves,
+  fontFamily,
+  fontWeight,
   textSizeCode,
   textUnits,
   SHAPE_DIAMOND,
@@ -84,6 +86,11 @@ export interface InspectorState {
   textSize: Common<number>;
   /** The texts' common size, in units (docs/specs/free-values.md). */
   textPx: Common<number>;
+  /** The texts' common family and weight, indexes in FONT_FAMILIES and FONT_WEIGHTS, and their line
+   * height in percent of their size, 0 for Auto (docs/specs/typography.md). */
+  fontFamily: Common<number>;
+  fontWeight: Common<number>;
+  lineHeight: Common<number>;
   align: Common<number>;
   shape: Common<number>;
   notes: boolean;
@@ -228,6 +235,9 @@ export function inspectorStateOf(
     // size in units (docs/specs/free-values.md)
     textSize: common(bricks.map((brick) => textSizeCode(brick.textSize, brick.textPx))),
     textPx: common(bricks.map((brick) => textUnits(textSizeCode(brick.textSize, brick.textPx)))),
+    fontFamily: common(bricks.map((brick) => fontFamily(brick.font ?? 0))),
+    fontWeight: common(bricks.map((brick) => fontWeight(brick.font ?? 0))),
+    lineHeight: common(bricks.map((brick) => brick.lineHeight ?? 0)),
     align: common(bricks.map((brick) => brick.align)),
     shape: common(bricks.map((brick) => brick.shape)),
     form: common(bricks.map(formOf)),
