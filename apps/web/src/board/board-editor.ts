@@ -32,8 +32,9 @@ import { Obstacles } from './arrow-obstacles.js';
 import { ChangeQueue, type Send, type Timers } from './change-queue.js';
 import { bricksMeeting } from './hit-test.js';
 import type { LayoutBox } from '@applied/contracts/layout';
-import { Layouts, type LayoutWorld } from './layouts.js';
+import { type LayoutParent, Layouts, type LayoutWorld } from './layouts.js';
 import { keyOf, type LiveLayer } from './live-layer.js';
+import type { Measure } from './text-layout.js';
 import type { Rect } from './rect.js';
 
 /**
@@ -139,7 +140,11 @@ export class BoardEditor {
     arrowsOf: (brick) => this.brickKeys(brick).flatMap((one) => this.arrows.anchoredTo(one)),
     keysOf: (brick) => this.brickKeys(brick),
     arrowOf: (key) => this.arrowOf(key),
+    measure: () => this.measure(),
   };
+  /** The font's widths, once loaded: the engine's, for the bricks that hug their text in a layout
+   * (docs/specs/frame-sizing.md). */
+  measure: () => Measure | undefined = () => undefined;
   /**
    * The pictures' average colours known, 0xRRGGBB by hash (docs/specs/images.md): the chunks',
    * the live bricks', the uploads'; drawn while a picture loads.
@@ -560,7 +565,7 @@ export class BoardEditor {
    * Purpose: (adoptInLayout) the brick the next batch creates joins that frame wherever it is put,
    *          a sibling added by Ctrl+Arrow (docs/specs/container-layout.md, item 7)
    */
-  layoutParentOf(key: string): { frame: string; mode: number; fill: boolean } | undefined {
+  layoutParentOf(key: string): LayoutParent | undefined {
     return this.layouts.parentOf(key, this.layoutWorld);
   }
 

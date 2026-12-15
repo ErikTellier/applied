@@ -9,7 +9,8 @@ use applied_contracts::chunk::{decode_chunk, encode_chunk};
 use applied_contracts::fold::fold;
 use applied_contracts::graph::{GraphLink, arrange_graph};
 use applied_contracts::layout::{
-    LayoutBox, LayoutChild, place_children, read_order, slot_at, unpack_layout,
+    LayoutBox, LayoutChild, SizedChild, place_children, place_sized, read_order, sizes_of, slot_at,
+    unpack_layout,
 };
 use applied_contracts::look::{LookBox, LookPoint, anchor_on, look_distance, outline};
 use applied_contracts::numbers::json_number;
@@ -496,11 +497,33 @@ fn places_each_layout_reads_each_order_and_finds_each_slot_as_recorded() {
                 border: number(&child["border"]),
             })
             .collect();
-        let placed = place_children(
-            box_of(&case["frame"]),
-            unpack_layout(number(&case["layout"]) as u32),
-            &children,
-        );
+        // A brick's sizes as it stores them, none for a case without (docs/specs/frame-sizing.md)
+        let sizes = |of: &Value| {
+            sizes_of(
+                of["sizing"].as_u64().unwrap_or(0) as u8,
+                of["handSized"].as_bool().unwrap_or(false),
+            )
+        };
+        let sized: Vec<SizedChild> = case["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(&children)
+            .map(|(value, &child)| SizedChild {
+                child,
+                sizes: sizes(value),
+                least: value["least"]
+                    .as_object()
+                    .map(|least| (number(&least["width"]), number(&least["height"]))),
+            })
+            .collect();
+        let frame = box_of(&case["frame"]);
+        let layout = unpack_layout(number(&case["layout"]) as u32);
+        let placed = place_sized(frame, sizes(case), layout, &sized);
+
+        if sizes(case).is_none() && sized.iter().all(|one| one.sizes.is_none()) {
+            assert_eq!(place_children(frame, layout, &children), placed);
+        }
 
         assert_eq!(
             placed.frame,

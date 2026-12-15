@@ -2,8 +2,8 @@
 // (the seven modes as icons; with one, the gap and the padding as fields in units, their sizes
 // behind the chevron, then what the mode uses: a grid's columns, a tree's or layers' direction,
 // the children's alignment), its Layout (a frame does not turn), Fill, Stroke, its Title's size
-// and colour, then Arrange. The gap and the padding stay today's sizes: a value typed takes the
-// nearest (free values come with docs/specs/frame-sizing.md).
+// and colour, then Arrange. The gap and the padding take any value from 0 to 255 units; W and H
+// have a menu of how the frame is sized (docs/specs/frame-sizing.md).
 import type { ReactElement } from 'react';
 import {
   DIRECTION_DOWN,
@@ -19,6 +19,9 @@ import {
   LAYOUT_RADIAL,
   LAYOUT_ROW,
   LAYOUT_TREE,
+  layoutGap,
+  layoutPadding,
+  MAX_FREE_SPACING,
   MAX_LAYOUT_COLUMNS,
   MIN_LAYOUT_COLUMNS,
   unpackLayout,
@@ -41,7 +44,6 @@ import { IconChoices, ICONS, NumberField, Row, Section, Spacer } from './control
 import {
   FillSection,
   LayoutSection,
-  nearestIndex,
   StrokeSection,
   TextSection,
   type Edit,
@@ -109,26 +111,26 @@ export function AutoLayoutSection({
             <NumberField
               label="Gap"
               lead={<ICONS.gap />}
-              value={gaps[shown.gap] ?? 0}
-              min={gaps[0] ?? 0}
-              max={gaps[gaps.length - 1] ?? 0}
+              value={layoutGap(shown)}
+              min={0}
+              max={MAX_FREE_SPACING}
               presets={gaps.map((gap, index) => ({ label: gapNames[index] ?? '', value: gap }))}
               set={(gap) => {
-                edit('layoutGap', nearestIndex(gaps, gap));
+                edit('layoutGap', gap);
               }}
             />
             <NumberField
               label="Padding"
               lead={<ICONS.padding />}
-              value={LAYOUT_PADDINGS[shown.padding] ?? 0}
+              value={layoutPadding(shown)}
               min={0}
-              max={LAYOUT_PADDINGS[LAYOUT_PADDINGS.length - 1] ?? 0}
+              max={MAX_FREE_SPACING}
               presets={LAYOUT_PADDINGS.map((padding, index) => ({
                 label: PADDING_NAMES[index] ?? '',
                 value: padding,
               }))}
               set={(padding) => {
-                edit('layoutPadding', nearestIndex(LAYOUT_PADDINGS, padding));
+                edit('layoutPadding', padding);
               }}
             />
             <Spacer />

@@ -435,6 +435,8 @@ const typedNumber = (text: string): number =>
  *   - presets:  the values behind its chevron, none for no chevron
  *   - set:      called with a value within its range, on Enter, on leaving the field, at the end
  *               of a drag on its lead, or with a preset
+ *   - tag:      a word after the value, muted (how a side is sized: "Hug"), gone while it is typed
+ *   - choices:  its chevron's menu when it is not presets: `menu` its name
  *   - shown:    what it reads in place of the number ("Auto"), the field then not typed
  *   - disabled: why it cannot be set
  *
@@ -449,6 +451,8 @@ export function NumberField({
   max,
   step = 1,
   presets,
+  tag,
+  choices,
   set,
   shown,
   disabled,
@@ -462,6 +466,8 @@ export function NumberField({
   max: number;
   step?: number;
   presets?: readonly Preset[] | undefined;
+  tag?: string | undefined;
+  choices?: { menu: string; entries: readonly MenuEntry[] } | undefined;
   set: (value: number) => void;
   shown?: string | undefined;
   disabled?: string | undefined;
@@ -586,16 +592,21 @@ export function NumberField({
           }
         }}
       />
-      {presets !== undefined && presets.length > 0 && (
+      {tag !== undefined && typed === undefined && (
+        <span className="insp-field-tag" aria-hidden="true">
+          {tag}
+        </span>
+      )}
+      {(choices !== undefined || (presets !== undefined && presets.length > 0)) && (
         <button
           ref={setChevron}
           type="button"
           className="insp-chevron-button"
-          aria-label={`${label} presets`}
+          aria-label={choices?.menu ?? `${label} presets`}
           aria-haspopup="menu"
           aria-expanded={menu}
           aria-disabled={disabled === undefined ? undefined : true}
-          title={`${label} presets`}
+          title={choices?.menu ?? `${label} presets`}
           onClick={() => {
             if (disabled === undefined) {
               setMenu(!menu);
@@ -605,7 +616,17 @@ export function NumberField({
           <ChevronDown />
         </button>
       )}
-      {menu && presets && (
+      {menu && choices && (
+        <Menu
+          anchor={chevron}
+          label={choices.menu}
+          entries={choices.entries}
+          onClose={() => {
+            setMenu(false);
+          }}
+        />
+      )}
+      {menu && !choices && presets && (
         <Menu
           anchor={chevron}
           label={`${label} presets`}

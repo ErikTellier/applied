@@ -7,10 +7,20 @@
 // in drawing order, within the board's extent. Pure functions: the engine applies what they give.
 import {
   DEFAULT_LAYOUT,
+  GRAPH_GAPS,
+  isGraphMode,
   isLayout,
+  LAYOUT_GAPS,
+  LAYOUT_GRID,
   LAYOUT_NONE,
+  LAYOUT_PADDINGS,
+  layoutGap,
+  layoutPadding,
+  MAX_FREE_SPACING,
   NO_LAYOUT,
   packLayout,
+  type Sizes,
+  storedSizes,
   unpackLayout,
   type Layout,
 } from '@applied/contracts/layout';
@@ -34,6 +44,9 @@ import {
   SHAPE_RECTANGLE,
   SHAPE_STROKE,
   SHAPE_TEXT,
+  SIZING_FILL,
+  SIZING_FIXED,
+  SIZING_HUG,
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import {
@@ -63,6 +76,7 @@ import { toBase64, withLook } from '@applied/contracts/stroke';
 import { arrowCopies, copiedArrows, type PickedArrow } from './arrow-copies.js';
 import { arrowTarget, type PageArrow } from './arrows.js';
 import type { ArrowEdit, BrickEdit } from './board-editor.js';
+import { alongOf, inLayout, type LayoutParent, offersSize, shownSizes } from './layouts.js';
 import { normalAngle, turnedAbout, turnedBox } from './rotation.js';
 import { target } from './selection.js';
 import { pointsOf } from './stroke-shape.js';
@@ -139,6 +153,7 @@ export type InspectorProperty =
   | 'follows'
   | 'form'
   | BoxProperty
+  | SizeProperty
   | LineProperty;
 
 /** A line style the Lines row toggles (docs/specs/rich-text.md, item 5): 'line' and the style. */
@@ -533,6 +548,8 @@ export function boxShifts(
  *   - property: a Layout setting
  *   - value:    the value typed, in units
  *   - measure:  the font's widths, once loaded (a free text's height follows its width then)
+ *   - parentOf: the layout frame a brick is a child of: a side it hugs or fills becomes Fixed once
+ *               typed (docs/specs/frame-sizing.md, item 4)
  *
  * Returns: one `update` per brick it changes: 'x' and 'y' place each brick's top-left corner;
  *          'width' and 'height' its size, within the brick's least side and MAX_BRICK_SIDE, sized
@@ -546,6 +563,7 @@ export function layoutBoxEdits(
   property: BoxProperty,
   value: number,
   measure: Measure | undefined,
+  parentOf: (key: string) => LayoutParent | undefined = () => undefined,
 ): BrickEdit[] {
   const changes: BrickEdit[] = [];
 
@@ -616,15 +634,122 @@ export function layoutBoxEdits(
     changes.push({
       op: 'update',
       id: target(key),
-      fields: { width, height, handSized: true },
+      fields: {
+        width,
+        height,
+        handSized: true,
+        ...typedSizes(
+          fields,
+          parentOf(key),
+          width !== fields.width,
+          !free && height !== fields.height,
+        ),
+      },
     });
   }
 
   return changes;
 }
 
+// The sizing of a brick of a layout whose width or height is typed: that side Fixed, the other as
+// it was; nothing for one Fixed already, nor for a free text following its text, whose handSized
+// says it
+function typedSizes(
+  fields: BrickFields,
+  parent: LayoutParent | undefined,
+  wide: boolean,
+  tall: boolean,
+): Partial<BrickFields> {
+  const now = shownSizes(fields, parent);
+  const follows =
+    fields.shape === SHAPE_TEXT && (fields.sizing ?? 0) === 0 && now.width === SIZING_HUG;
+  const frees =
+    (wide && now.width !== SIZING_FIXED && !follows) || (tall && now.height !== SIZING_FIXED);
+
+  return frees && inLayout(fields, parent)
+    ? storedSizes({
+        width: wide ? SIZING_FIXED : now.width,
+        height: tall ? SIZING_FIXED : now.height,
+      })
+    : {};
+}
+
+/** The W and H fields' menus (docs/specs/frame-sizing.md, items 2 and 3): a layout frame's or its
+ * child's side Fixed, hugging its contents or filling its frame, SIZING_FIXED to SIZING_FILL. */
+export type SizeProperty = 'sizeWidth' | 'sizeHeight';
+
+/**
+ * isSizeProperty
+ *
+ * Args:    property: one the inspector sets
+ * Returns: whether it is how a side is sized
+ */
+export function isSizeProperty(property: InspectorProperty): property is SizeProperty {
+  return property === 'sizeWidth' || property === 'sizeHeight';
+}
+
+/**
+ * sizingEdits
+ *
+ * Args:    bricks: the bricks selected; property: a side's sizing; value: SIZING_FIXED to
+ *          SIZING_FILL; parentOf: the layout frame a brick is a child of
+ * Returns: one `update` per brick whose sizing changes, its other side set to what it was by
+ *          default; a child that fills along a frame that hugs sets that frame's side to Fixed
+ *          (it has no space to share otherwise), as Figma does. None for a brick that may not be
+ *          sized so (offersSize). The layouts place the rest in the same step
+ */
+export function sizingEdits(
+  bricks: readonly Picked[],
+  property: SizeProperty,
+  value: number,
+  parentOf: (key: string) => LayoutParent | undefined,
+): BrickEdit[] {
+  const axis = property === 'sizeWidth' ? 'width' : 'height';
+  const changes = new Map<string, BrickEdit>();
+  const set = (key: string, fields: BrickFields, sizes: Sizes): void => {
+    const { sizing, handSized } = storedSizes(sizes);
+
+    if (sizing !== (fields.sizing ?? 0) || handSized !== fields.handSized) {
+      changes.set(key, { op: 'update', id: target(key), fields: { sizing, handSized } });
+    }
+  };
+
+  for (const { key, fields } of bricks) {
+    const parent = parentOf(key);
+
+    if (
+      fields.shape === SHAPE_STROKE ||
+      fields.locked ||
+      !inLayout(fields, parent) ||
+      !offersSize(fields, parent, axis, value)
+    ) {
+      continue;
+    }
+
+    set(key, fields, { ...shownSizes(fields, parent), [axis]: value });
+
+    if (
+      value === SIZING_FILL &&
+      parent &&
+      parent.mode !== LAYOUT_GRID &&
+      alongOf(parent.mode) === axis &&
+      !parent.fields.locked &&
+      !changes.has(parent.frame)
+    ) {
+      const own = shownSizes(parent.fields, parentOf(parent.frame));
+
+      if (own[axis] === SIZING_HUG) {
+        set(parent.frame, parent.fields, { ...own, [axis]: SIZING_FIXED });
+      }
+    }
+  }
+
+  return [...changes.values()];
+}
+
 /** A frame's layout settings the inspector sets (docs/specs/container-layout.md, item 9): the
- * mode, and the indexes of the gap, the padding and the children's alignment; the columns, 2 to 12. */
+ * mode, the gap and the padding in units (0 to 255, docs/specs/frame-sizing.md), the children's
+ * alignment and the columns, 2 to 12. */
 export type LayoutProperty =
   | 'layoutMode'
   | 'layoutGap'
@@ -633,7 +758,7 @@ export type LayoutProperty =
   | 'layoutChildren'
   | 'layoutDirection';
 
-const LAYOUT_FIELDS: Record<LayoutProperty, keyof Layout> = {
+const LAYOUT_FIELDS: Record<LayoutProperty, Exclude<keyof Layout, 'free'>> = {
   layoutMode: 'mode',
   layoutGap: 'gap',
   layoutPadding: 'padding',
@@ -650,6 +775,23 @@ const LAYOUT_FIELDS: Record<LayoutProperty, keyof Layout> = {
  */
 export function isLayoutProperty(property: InspectorProperty): property is LayoutProperty {
   return property in LAYOUT_FIELDS;
+}
+
+// A layout with a gap or a padding in units: by their indexes when both are presets of its mode, so
+// a frame of today's sizes keeps its bits, else as free values
+function withSpacing(layout: Layout, property: 'gap' | 'padding', units: number): Layout {
+  const value = Math.min(MAX_FREE_SPACING, Math.max(0, Math.round(units)));
+  const gap = property === 'gap' ? value : layoutGap(layout);
+  const padding = property === 'padding' ? value : layoutPadding(layout);
+  const gaps: readonly number[] = isGraphMode(layout.mode) ? GRAPH_GAPS : LAYOUT_GAPS;
+  const presets = {
+    gap: gaps.indexOf(gap),
+    padding: LAYOUT_PADDINGS.findIndex((p) => p === padding),
+  };
+
+  return presets.gap >= 0 && presets.padding >= 0
+    ? { ...layout, ...presets, free: false }
+    : { ...layout, gap, padding, free: true };
 }
 
 /**
@@ -674,7 +816,11 @@ export function layoutEdits(
 
     const now = fields.layout ?? NO_LAYOUT;
     const from = now === NO_LAYOUT ? DEFAULT_LAYOUT : unpackLayout(now);
-    const next = { ...from, [LAYOUT_FIELDS[property]]: value };
+    const field = LAYOUT_FIELDS[property];
+    const next =
+      field === 'gap' || field === 'padding'
+        ? withSpacing(from, field, value)
+        : { ...from, [field]: value };
     const packed = packLayout(next);
 
     if (next.mode !== LAYOUT_NONE && !isLayout(packed)) {

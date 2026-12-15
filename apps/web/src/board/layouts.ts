@@ -14,21 +14,49 @@
 // them (the contracts' arrangeGraph): an arrow drawn, deleted or reversed between two children
 // lays their frame out again, and the links' sides and routes are set in the same batch.
 //
+// A frame and its children may be sized per axis (docs/specs/frame-sizing.md): a box or a text that
+// hugs is measured here, then placed by the contracts; a frame that hugs fits itself in its own
+// pass. A child stays its frame's while the batch does not move it, even where the batch leaves it
+// outside the frame's box (the frame made smaller, the child made wider).
+//
 // Pure but for what `LayoutWorld` reads, so it is unit tested without a page.
-import { borderHalves, MAX_BRICK_SIDE, SHAPE_FRAME, SHAPE_STROKE } from '@applied/contracts/brick';
+import {
+  borderHalves,
+  MAX_BRICK_SIDE,
+  MIN_BRICK_SIDE,
+  MIN_TEXT_SIDE,
+  SHAPE_DIAMOND,
+  SHAPE_ELLIPSE,
+  SHAPE_FRAME,
+  SHAPE_ICON,
+  SHAPE_NOTE,
+  SHAPE_RECTANGLE,
+  SHAPE_STROKE,
+  SHAPE_TEXT,
+  SIZING_FILL,
+  SIZING_FIXED,
+  SIZING_HUG,
+  textSizeCode,
+} from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { arrangeGraph, graphRoute, type GraphLink } from '@applied/contracts/graph';
+import { minSideOf } from '@applied/contracts/look';
 import {
   CHILDREN_FILL,
   isGraphMode,
   LAYOUT_COLUMN,
+  LAYOUT_GRID,
   LAYOUT_NONE,
   LAYOUT_ROW,
   type Layout,
   type LayoutBox,
   type LayoutChild,
+  layoutGap,
+  layoutPadding,
   placeChildren,
   readingOrder,
+  type Sizes,
+  sizesOf,
   slotAt,
   unpackLayout,
 } from '@applied/contracts/layout';
@@ -36,6 +64,7 @@ import { arrowKeyOf, type PageArrow } from './arrows.js';
 import type { ArrowEdit, EditChange } from './board-editor.js';
 import { keyOf } from './live-layer.js';
 import type { Rect } from './rect.js';
+import { fitBox, type Measure, textHeight } from './text-layout.js';
 
 /**
  * LayoutWorld
@@ -59,6 +88,27 @@ export interface LayoutWorld {
    * layer while the arrows and the chunks may name it by its id. None given: its key alone.
    */
   keysOf?: (brick: string) => readonly string[];
+  /** The font's widths, once loaded (docs/specs/frame-sizing.md: a child that hugs its text). */
+  measure?: () => Measure | undefined;
+}
+
+/**
+ * LayoutParent
+ *
+ * Usage:  the layout frame a brick is a child of: its key, its layout's mode, whether its children
+ *         fill it across (its Children setting), and its fields.
+ */
+export interface LayoutParent {
+  frame: string;
+  mode: number;
+  fill: boolean;
+  fields: BrickFields;
+}
+
+// The page as a batch reads it: with the bricks the batch itself moves or makes, which are the
+// children of the frame they end in, whatever frame they were in
+interface BatchWorld extends LayoutWorld {
+  placedByBatch?: ReadonlySet<string>;
 }
 
 /**
@@ -167,10 +217,7 @@ export class Layouts {
    * Returns: the layout frame it is a child of, that layout's mode and whether its children fill
    *          it across; none for a free brick
    */
-  parentOf(
-    key: string,
-    world: LayoutWorld,
-  ): { frame: string; mode: number; fill: boolean } | undefined {
+  parentOf(key: string, world: LayoutWorld): LayoutParent | undefined {
     const states: States = new Map();
     const fields = world.fieldsOf(key);
 
@@ -194,6 +241,7 @@ export class Layouts {
           frame: best.key,
           mode: unpackLayout(best.fields.layout ?? 0).mode,
           fill: unpackLayout(best.fields.layout ?? 0).children === CHILDREN_FILL,
+          fields: best.fields,
         }
       : undefined;
   }
@@ -244,6 +292,7 @@ export class Layouts {
       ...(world.arrowsOf ? { arrowsOf: world.arrowsOf } : {}),
       ...(world.arrowOf ? { arrowOf: world.arrowOf } : {}),
       ...(world.keysOf ? { keysOf: world.keysOf } : {}),
+      ...(world.measure ? { measure: world.measure } : {}),
     };
     const expanded = this.expandWith(changes, read);
     this.last = expanded;
@@ -251,12 +300,14 @@ export class Layouts {
   }
 
   // expand's work, the page read through a memo
-  private expandWith(changes: EditChange[], world: LayoutWorld): EditChange[] {
+  private expandWith(changes: EditChange[], page: LayoutWorld): EditChange[] {
     if (this.glides.size > 0) {
       this.glides = new Map();
     }
 
     const states: States = new Map();
+    const placedByBatch = new Set<string>();
+    const world: BatchWorld = { ...page, placedByBatch };
     const touched: string[] = [];
     const links: Links = { states: new Map(), updates: new Map() };
     // The bricks at the ends of the arrows the batch changes: their graph frames are laid out
@@ -300,9 +351,19 @@ export class Layouts {
         states.set(key, null);
       } else if (change.op === 'create') {
         states.set(key, change.brick);
+        placedByBatch.add(key);
       } else {
         const now = stateOf(states, world, key);
+        const { x, y } = change.fields;
         states.set(key, now ? { ...now, ...change.fields } : null);
+
+        if (
+          now &&
+          ((x !== undefined && Math.abs(x - now.x) >= SAME) ||
+            (y !== undefined && Math.abs(y - now.y) >= SAME))
+        ) {
+          placedByBatch.add(key);
+        }
       }
 
       touched.push(key);
@@ -391,6 +452,19 @@ export class Layouts {
 
         if (now) {
           containing(frames, states, world, key, now).forEach((frame) => affected.add(frame));
+        }
+
+        // Grown past the frame that holds it: that one is laid out again too
+        const was = now && !placedByBatch.has(key) ? world.fieldsOf(key) : undefined;
+
+        if (was) {
+          for (const frame of frames) {
+            const held = frame === key ? undefined : world.fieldsOf(frame);
+
+            if (held && within(held, was)) {
+              affected.add(frame);
+            }
+          }
         }
 
         if (frames.has(key)) {
@@ -497,7 +571,7 @@ export class Layouts {
   private frameUnder(
     frames: Set<string>,
     states: States,
-    world: LayoutWorld,
+    world: BatchWorld,
     floating: Floating,
   ): string | undefined {
     let best: { key: string; area: number } | undefined;
@@ -532,7 +606,7 @@ export class Layouts {
   private place(
     key: string,
     states: States,
-    world: LayoutWorld,
+    world: BatchWorld,
     floating: Floating | undefined,
     joining: readonly string[],
     open: boolean,
@@ -552,21 +626,16 @@ export class Layouts {
       return;
     }
 
+    const sizes = sizesOf(frame.sizing, frame.handSized);
+
     if (isGraphMode(layout.mode)) {
       this.arrange(key, frame, layout, states, world, floating, joining, remember, moved, links);
       return;
     }
 
-    const keys = childrenOf(key, frame, states, world, floating?.keys, joining);
-    const children = keys.flatMap((child) => {
-      const fields = stateOf(states, world, child);
-      return fields ? [{ key: child, fields, box: childOf(fields) }] : [];
-    });
-    const ordered = readingOrder(
-      layout.mode,
-      children.map(({ key: child, fields }) => ({ ...fields, id: idOf(child) })),
-    ).flatMap((i) => children.slice(i, i + 1));
+    const ordered = orderedChildren(key, frame, layout, states, world, floating?.keys, joining);
     const boxes = ordered.map((child) => child.box);
+    const room = roomyFrame(frame, layout, sizes);
 
     // The drag's slot: found among the children laid out without it, so it never flickers
     let slot = -1;
@@ -576,17 +645,28 @@ export class Layouts {
       const size = unionOf([...floating.keys].map((one) => world.fieldsOf(one)));
 
       if (size) {
-        const closed = placeChildren(frame, layout, boxes).children;
+        const closed = placeChildren(room, layout, boxes, sizes).children;
         slot = slotAt(layout.mode, closed, floating.x, floating.y);
         gap = { x: 0, y: 0, width: size.width, height: size.height, border: 0 };
         boxes.splice(slot, 0, gap);
       }
     }
 
-    const placed = placeChildren(frame, layout, boxes);
-    const long = layout.mode === LAYOUT_ROW ? placed.frame.width : placed.frame.height;
+    let placed = placeChildren(room, layout, boxes, sizes);
 
-    if (long > MAX_BRICK_SIDE) {
+    // A text that hugs its height is as tall as its lines wrapped in the width it was just given:
+    // placed again with it
+    if (fitHeights(ordered, placed.children, gap ? slot : -1, states, world)) {
+      const fitted = ordered.map((child) => child.box);
+
+      if (gap) {
+        fitted.splice(slot, 0, gap);
+      }
+
+      placed = placeChildren(room, layout, fitted, sizes);
+    }
+
+    if (placed.frame.width > MAX_BRICK_SIDE || placed.frame.height > MAX_BRICK_SIDE) {
       if (gap) {
         // No slot opens past the bound: the drag goes on as over the board
         return;
@@ -605,7 +685,7 @@ export class Layouts {
 
     ordered.forEach((child, i) => {
       const box = placed.children[i] ?? child.box;
-      const kept = keepAcross(box, child.fields, layout);
+      const kept = child.box.sizes ? box : keepAcross(box, child.fields, layout);
       this.write(child.key, child.fields, kept, states, world, remember, moved);
     });
 
@@ -619,7 +699,7 @@ export class Layouts {
     frame: BrickFields,
     layout: Layout,
     states: States,
-    world: LayoutWorld,
+    world: BatchWorld,
     floating: Floating | undefined,
     joining: readonly string[],
     remember: (key: string) => void,
@@ -627,9 +707,16 @@ export class Layouts {
     links: Links,
   ): void {
     const keys = childrenOf(key, frame, states, world, floating?.keys, joining);
+    // A child that hugs its text takes its size first; the graph then places every box as it is
     const children = keys.flatMap((child) => {
-      const fields = stateOf(states, world, child);
-      return fields ? [{ key: child, fields }] : [];
+      const own = stateOf(states, world, child);
+
+      if (!own) {
+        return [];
+      }
+
+      const { width, height } = huggedBox(own, childSizes(own), world.measure?.());
+      return [{ key: child, fields: own, box: { x: own.x, y: own.y, width, height } }];
     });
     const ordered = readingOrder(
       layout.mode,
@@ -671,7 +758,7 @@ export class Layouts {
     const placed = arrangeGraph(
       frame,
       layout,
-      ordered.map(({ fields }) => fields),
+      ordered.map(({ box }) => box),
       graphLinks.map(({ link }) => link),
     );
 
@@ -680,7 +767,7 @@ export class Layouts {
     }
 
     ordered.forEach((child, i) => {
-      const box = placed.children[i] ?? child.fields;
+      const box = placed.children[i] ?? child.box;
       const was = world.fieldsOf(child.key);
 
       // A brick that was on the page glides from where it was; a new one shows at its place
@@ -729,7 +816,7 @@ export class Layouts {
     fields: BrickFields,
     box: LayoutBox,
     states: States,
-    world: LayoutWorld,
+    world: BatchWorld,
     remember: (key: string) => void,
     moved: Set<string>,
     carry = true,
@@ -795,16 +882,338 @@ function idOf(key: string): number {
   return key.startsWith('#') ? Number(key.slice(1)) : Number.MAX_SAFE_INTEGER;
 }
 
-// A child as the layout reads it: its box and its border's width
-function childOf(fields: BrickFields): LayoutChild {
+// A child of a layout as it is placed
+interface Child {
+  key: string;
+  fields: BrickFields;
+  box: LayoutChild;
+}
+
+// The shapes that hug a text (docs/specs/frame-sizing.md, item 3)
+const HUGS_TEXT: ReadonlySet<number> = new Set([
+  SHAPE_RECTANGLE,
+  SHAPE_ELLIPSE,
+  SHAPE_DIAMOND,
+  SHAPE_NOTE,
+  SHAPE_TEXT,
+]);
+
+// A brick's own layout's mode, LAYOUT_NONE for anything but a frame with one
+function modeOf(fields: BrickFields): number {
+  return fields.shape === SHAPE_FRAME && (fields.inside ?? 0) === 0
+    ? unpackLayout(fields.layout ?? 0).mode
+    : LAYOUT_NONE;
+}
+
+/**
+ * canHug
+ *
+ * Args:    fields: a brick's; axis: 'width' or 'height'
+ * Returns: whether it has a content to hug along that axis: its text for a box, a note or a free
+ *          text, its children for a frame with a layout (not a Grid's width, which its columns
+ *          are cut from)
+ */
+export function canHug(fields: BrickFields, axis: 'width' | 'height'): boolean {
+  const mode = modeOf(fields);
+  return (
+    HUGS_TEXT.has(fields.shape) ||
+    (mode !== LAYOUT_NONE && !(mode === LAYOUT_GRID && axis === 'width'))
+  );
+}
+
+// A child's sizes as set, what it cannot do read as Fixed: an icon is square and a graph fits
+// itself, so neither is ever stretched; a picture, a page card or a frame without a layout has
+// nothing to hug. A free text's height is always its lines'. Undefined: never set
+function childSizes(fields: BrickFields): Sizes | undefined {
+  const sizes = sizesOf(fields.sizing, fields.handSized);
+
+  if (fields.shape === SHAPE_ICON || (sizes && isGraphMode(modeOf(fields)))) {
+    return { width: SIZING_FIXED, height: SIZING_FIXED };
+  }
+
+  if (!sizes) {
+    return undefined;
+  }
+
+  const held = (axis: 'width' | 'height'): number =>
+    sizes[axis] === SIZING_HUG && !canHug(fields, axis) ? SIZING_FIXED : sizes[axis];
+
+  return {
+    width: held('width'),
+    height: fields.shape === SHAPE_TEXT ? SIZING_HUG : held('height'),
+  };
+}
+
+/**
+ * shownSizes
+ *
+ * Args:    fields: a brick's; parent: the layout frame it is a child of, if any
+ * Returns: how it is sized along each axis, what was never set read from the layouts' defaults
+ *          (docs/specs/frame-sizing.md, items 2 and 3): a frame hugs along its direction and a
+ *          graph both ways; a child fills across a frame whose Children are Stretch; a free text
+ *          hugs unless its width was set by hand; the rest is Fixed. A Fill with nothing to fill
+ *          (no layout around it, or a graph) is Fixed too
+ * Purpose: what the inspector's W and H show, and which handles a layout leaves to the hand
+ */
+export function shownSizes(fields: BrickFields, parent: LayoutParent | undefined): Sizes {
+  const mode = modeOf(fields);
+
+  if (isGraphMode(mode)) {
+    return { width: SIZING_HUG, height: SIZING_HUG };
+  }
+
+  const set = childSizes(fields);
+
+  if (set) {
+    const fills = parent !== undefined && !isGraphMode(parent.mode);
+    const held = (sizing: number): number =>
+      sizing === SIZING_FILL && !fills ? SIZING_FIXED : sizing;
+    return { width: held(set.width), height: held(set.height) };
+  }
+
+  const stretched =
+    parent?.fill === true && !isGraphMode(parent.mode)
+      ? parent.mode === LAYOUT_ROW
+        ? 'height'
+        : 'width'
+      : undefined;
+  const of = (axis: 'width' | 'height'): number => {
+    if (mode !== LAYOUT_NONE && (axis === 'width') === (mode === LAYOUT_ROW)) {
+      return SIZING_HUG;
+    }
+
+    if (fields.shape === SHAPE_TEXT && axis === 'height') {
+      return SIZING_HUG;
+    }
+
+    if (stretched === axis) {
+      return SIZING_FILL;
+    }
+
+    return fields.shape === SHAPE_TEXT && !fields.handSized ? SIZING_HUG : SIZING_FIXED;
+  };
+
+  return { width: of('width'), height: of('height') };
+}
+
+/** The axis a layout's children follow each other on: a Row's width, the others' height. */
+export const alongOf = (mode: number): 'width' | 'height' =>
+  mode === LAYOUT_ROW ? 'width' : 'height';
+
+/**
+ * inLayout
+ *
+ * Args:    fields: a brick's; parent: the layout frame it is a child of, if any
+ * Returns: whether it is sized per axis: a layout's child, or a frame with a layout
+ */
+export function inLayout(fields: BrickFields, parent: LayoutParent | undefined): boolean {
+  return parent !== undefined || modeOf(fields) !== LAYOUT_NONE;
+}
+
+/**
+ * offersSize
+ *
+ * Args:    fields: a brick's; parent: its layout frame, if any; axis, sizing: one of its sides,
+ *          SIZING_FIXED to SIZING_FILL
+ * Returns: whether it may be sized so: Hug with a content to hug, Fill in a layout that is not a
+ *          graph; a graph frame hugs both ways and nothing else, a free text's height is its lines',
+ *          an icon is square, so always Fixed
+ */
+export function offersSize(
+  fields: BrickFields,
+  parent: LayoutParent | undefined,
+  axis: 'width' | 'height',
+  sizing: number,
+): boolean {
+  if (isGraphMode(modeOf(fields)) || (fields.shape === SHAPE_TEXT && axis === 'height')) {
+    return sizing === SIZING_HUG;
+  }
+
+  if (sizing === SIZING_HUG) {
+    return canHug(fields, axis);
+  }
+
+  return (
+    sizing === SIZING_FIXED ||
+    (parent !== undefined && !isGraphMode(parent.mode) && fields.shape !== SHAPE_ICON)
+  );
+}
+
+// The least sides a layout gives a brick that fills: those its shape may have
+function leastOf(fields: BrickFields): { width: number; height: number } {
+  const least =
+    minSideOf(fields.shape) ?? (fields.shape === SHAPE_TEXT ? MIN_TEXT_SIDE : MIN_BRICK_SIDE);
+  return { width: least, height: least };
+}
+
+// A brick's size, along the axes it hugs its text's (docs/specs/frame-sizing.md, item 3): as wide
+// as its longest line (up to the width a box typed in grows to), as tall as its lines wrapped in
+// `width`. Its own size along the others, for a frame (its own pass fits it) and before the font
+// is loaded
+function huggedBox(
+  fields: BrickFields,
+  sizes: Sizes | undefined,
+  measure: Measure | undefined,
+  width?: number,
+): { width: number; height: number } {
+  const own = { width: width ?? fields.width, height: fields.height };
+
+  if (!sizes || !measure || !HUGS_TEXT.has(fields.shape)) {
+    return own;
+  }
+
+  const { text, shape, look = 0 } = fields;
+  const size = textSizeCode(fields.textSize, fields.textPx);
+  const rich = fields.rich === true;
+
+  if (sizes.width === SIZING_HUG && width === undefined) {
+    own.width = Math.max(
+      fitBox(text, size, 0, 0, measure, shape, rich, look).width,
+      leastOf(fields).width,
+    );
+  }
+
+  if (sizes.height === SIZING_HUG) {
+    own.height = textHeight(text, size, own.width, measure, shape, rich, look);
+  }
+
+  return own;
+}
+
+// A child as the layout reads it: its box, its content's size along the axes it hugs, its border's
+// width, its sizes and the least side a Fill gives it
+function childOf(key: string, fields: BrickFields, states: States, world: BatchWorld): LayoutChild {
+  const sizes = childSizes(fields);
+
   return {
     x: fields.x,
     y: fields.y,
-    width: fields.width,
-    height: fields.height,
+    ...huggedBox(fields, sizes, world.measure?.()),
     // Its own width, or its preset's (docs/specs/free-values.md)
     border: borderHalves(fields.border, fields.borderWidth) / 2,
+    sizes,
+    least: sizes ? leastFilled(key, fields, sizes, states, world) : leastOf(fields),
   };
+}
+
+// The least sides of a child whose sizes are set: a frame that fills along its own layout is never
+// shorter than what it holds, or its frame and it would each undo the other's size
+function leastFilled(
+  key: string,
+  fields: BrickFields,
+  sizes: Sizes,
+  states: States,
+  world: BatchWorld,
+): { width: number; height: number } {
+  const least = leastOf(fields);
+  const mode = modeOf(fields);
+
+  if (mode === LAYOUT_NONE) {
+    return least;
+  }
+
+  const along = mode === LAYOUT_ROW ? 'width' : 'height';
+
+  if (sizes[along] !== SIZING_FILL) {
+    return least;
+  }
+
+  const layout = unpackLayout(fields.layout ?? 0);
+  const children = orderedChildren(key, fields, layout, states, world, undefined, []);
+  const needed = placeChildren(
+    { x: fields.x, y: fields.y, width: fields.width, height: fields.height, [along]: 0 },
+    layout,
+    children.map((child) => child.box),
+    sizes,
+  ).frame[along];
+
+  return { ...least, [along]: Math.max(least[along], needed) };
+}
+
+// A layout frame's children in their reading order, as they are placed
+function orderedChildren(
+  key: string,
+  frame: BrickFields,
+  layout: Layout,
+  states: States,
+  world: BatchWorld,
+  floating: ReadonlySet<string> | undefined,
+  joining: readonly string[],
+): Child[] {
+  const children = childrenOf(key, frame, states, world, floating, joining).flatMap((child) => {
+    const fields = stateOf(states, world, child);
+    return fields ? [{ key: child, fields, box: childOf(child, fields, states, world) }] : [];
+  });
+
+  return readingOrder(
+    layout.mode,
+    children.map(({ key: child, fields }) => ({ ...fields, id: idOf(child) })),
+  ).flatMap((i) => children.slice(i, i + 1));
+}
+
+// The heights of the children's texts in the widths a placement gave them: those that hug theirs,
+// and a box still following its text whose text the batch changed, taller when it needs it (its
+// width is its frame's). `slot` is where a drag's slot stands among the boxes, -1 for none. Whether
+// any changed
+function fitHeights(
+  ordered: Child[],
+  boxes: readonly LayoutBox[],
+  slot: number,
+  states: States,
+  world: BatchWorld,
+): boolean {
+  const measure = world.measure?.();
+  let changed = false;
+
+  if (!measure) {
+    return false;
+  }
+
+  ordered.forEach((child, i) => {
+    const { fields, box } = child;
+    const width = boxes[slot >= 0 && i >= slot ? i + 1 : i]?.width ?? box.width;
+    let height = box.height;
+
+    if (box.sizes) {
+      if (box.sizes.height === SIZING_HUG) {
+        height = huggedBox(fields, box.sizes, measure, width).height;
+      }
+    } else if (
+      width < fields.width &&
+      !fields.handSized &&
+      HUGS_TEXT.has(fields.shape) &&
+      states.has(child.key) &&
+      world.fieldsOf(child.key)?.text !== fields.text
+    ) {
+      const hugs = { width: SIZING_FIXED, height: SIZING_HUG };
+      height = Math.max(height, huggedBox(fields, hugs, measure, width).height);
+    }
+
+    if (Math.abs(height - box.height) >= SAME) {
+      child.box = { ...box, height };
+      changed = true;
+    }
+  });
+
+  return changed;
+}
+
+// The frame a layout places in: never so narrow that its padding puts its children outside it,
+// which free paddings can (up to 255 a side); a frame of before is left as it is
+function roomyFrame(frame: BrickFields, layout: Layout, sizes: Sizes | undefined): LayoutBox {
+  const { x, y, width, height } = frame;
+
+  if (layout.free !== true && !sizes) {
+    return { x, y, width, height };
+  }
+
+  const cells = layout.mode === LAYOUT_GRID ? layout.columns : 1;
+  const least =
+    layoutPadding(layout) * 2 + (cells - 1) * layoutGap(layout) + cells * MIN_BRICK_SIDE;
+
+  return layout.mode === LAYOUT_ROW
+    ? { x, y, width, height: Math.max(height, least) }
+    : { x, y, width: Math.max(width, least), height };
 }
 
 // The axis a layout frame fits itself along: its height in a column (and a grid), its width in a row
@@ -883,12 +1292,14 @@ function containing(
 
 // What lies inside a frame for the batch: the bricks meeting its box now and those the batch
 // changes, kept when wholly within it and drawn over it
-function contentsOf(key: string, frame: BrickFields, states: States, world: LayoutWorld): string[] {
+function contentsOf(key: string, frame: BrickFields, states: States, world: BatchWorld): string[] {
+  // Where it was before the batch too: what it held there, made smaller since, is still its
+  const was = world.placedByBatch && states.has(key) ? world.fieldsOf(key) : undefined;
   const rect = {
-    minX: frame.x,
-    minY: frame.y,
-    maxX: frame.x + frame.width,
-    maxY: frame.y + frame.height,
+    minX: Math.min(frame.x, was?.x ?? frame.x),
+    minY: Math.min(frame.y, was?.y ?? frame.y),
+    maxX: Math.max(frame.x + frame.width, was ? was.x + was.width : -Infinity),
+    maxY: Math.max(frame.y + frame.height, was ? was.y + was.height : -Infinity),
   };
   const keys = new Set([...world.meeting(rect).map((met) => met.key), ...states.keys()]);
   const inside: string[] = [];
@@ -896,12 +1307,24 @@ function contentsOf(key: string, frame: BrickFields, states: States, world: Layo
   for (const other of keys) {
     const fields = other === key ? undefined : stateOf(states, world, other);
 
-    if (fields && within(frame, fields)) {
+    if (fields && (within(frame, fields) || stayed(key, other, world))) {
       inside.push(other);
     }
   }
 
   return inside;
+}
+
+// Whether a brick was inside a frame before the batch, which did not move it: it stays its, though
+// the frame made smaller, or the brick larger, no longer holds it
+function stayed(frame: string, key: string, world: BatchWorld): boolean {
+  if (!world.placedByBatch || world.placedByBatch.has(key)) {
+    return false;
+  }
+
+  const was = world.fieldsOf(key);
+  const held = was && world.fieldsOf(frame);
+  return was !== undefined && held !== undefined && within(held, was);
 }
 
 // A layout frame's children: what lies inside it and the bricks joining it, not inside a smaller
@@ -911,7 +1334,7 @@ function childrenOf(
   key: string,
   frame: BrickFields,
   states: States,
-  world: LayoutWorld,
+  world: BatchWorld,
   floating: ReadonlySet<string> | undefined,
   joining: readonly string[],
 ): string[] {
@@ -941,7 +1364,9 @@ function childrenOf(
 
     return !frames.some((other) => {
       const frame = fields.get(other);
-      return other !== one && frame !== undefined && within(frame, own);
+      return (
+        other !== one && frame !== undefined && (within(frame, own) || stayed(other, one, world))
+      );
     });
   });
 }

@@ -93,6 +93,7 @@ import {
   inspectorEdits,
   isBoxProperty,
   isLayoutProperty,
+  isSizeProperty,
   formEdits,
   isLookProperty,
   lineEdits,
@@ -100,6 +101,7 @@ import {
   layoutBoxEdits,
   layoutEdits,
   lookEdits,
+  sizingEdits,
   type InspectorProperty,
   type Picked,
 } from './inspector-edits.js';
@@ -126,6 +128,7 @@ import {
   arrowInspectorStateOf,
   groupSummary,
   inspectorStateOf,
+  sizingStateOf,
   type Common,
   type GroupingState,
   type PortalAction,
@@ -562,10 +565,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         : arrowInspectorStateOf(pickedArrows().map((arrow) => arrow.fields));
     // While a text is written, the Lines row shows the lines under its caret
     const covered = renderer.textField?.covered();
+    // W and H's menus, for a layout's children and frames (docs/specs/frame-sizing.md)
+    const sizing = sizingStateOf(bricks, (key) => editor.layoutParentOf(key));
     inspector.set(
       shown && {
         ...shown,
         ...pagePlace(shown),
+        ...(sizing ? { sizing } : {}),
         ...(covered && 'lineStyles' in shown && shown.lineStyles ? { lineStyles: covered } : {}),
         ...grouping(bricks),
         ...(selection.locked ? { locked: true } : {}),
@@ -1632,7 +1638,25 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           ? selection.shiftChanges(
               boxShifts(picked(), property, Number(value) + pageOrigin()[property]),
             )
-          : layoutBoxEdits(picked(), property, Number(value), renderer.measure);
+          : layoutBoxEdits(picked(), property, Number(value), renderer.measure, (key) =>
+              editor.layoutParentOf(key),
+            );
+
+      if (changes.length > 0) {
+        refusing(() => {
+          history.apply(changes);
+        });
+      }
+
+      refreshInspector();
+      return;
+    }
+
+    // W and H's menus: Fixed, Hug or Fill (docs/specs/frame-sizing.md, items 2 and 3)
+    if (isSizeProperty(property)) {
+      const changes = sizingEdits(picked(), property, Number(value), (key) =>
+        editor.layoutParentOf(key),
+      );
 
       if (changes.length > 0) {
         refusing(() => {

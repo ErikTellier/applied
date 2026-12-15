@@ -15,13 +15,14 @@
 // functionality 3). The brick hovered or selected alone shows its quick-connect handles, a press
 // on one starting a quick connect that the engine carries out (docs/specs/quick-connect.md).
 import { minSideOf } from '@applied/contracts/look';
-import { LAYOUT_NONE, LAYOUT_ROW, unpackLayout } from '@applied/contracts/layout';
-import { LayoutOverflow } from './layouts.js';
+import { LayoutOverflow, type LayoutParent, shownSizes } from './layouts.js';
 import {
   MIN_ICON_SIDE,
   SHAPE_ICON,
   SHAPE_IMAGE,
   SHAPE_STROKE,
+  SIZING_FIXED,
+  SIZING_HUG,
   textSizeCode,
 } from '@applied/contracts/brick';
 import {
@@ -308,7 +309,7 @@ export interface SelectionEditor {
   float?: (keys: ReadonlySet<string>, x: number, y: number) => void;
   land?: () => EditChange[];
   /** The layout frame a brick is a child of, its mode and whether its children fill it. */
-  layoutParentOf?: (key: string) => { frame: string; mode: number; fill: boolean } | undefined;
+  layoutParentOf?: (key: string) => LayoutParent | undefined;
 }
 
 // The gesture under way, from its press (on the screen) on
@@ -1800,36 +1801,25 @@ export class Selection {
   }
 
   // The sides of a brick a layout leaves to the hand (docs/specs/container-layout.md, items 4 and
-  // 9): a layout frame's length along its direction is its children's, a child that fills its
-  // frame is as wide (or tall) as it; read again when the selection or the brick changed
+  // 9): not the ones it hugs or fills (docs/specs/frame-sizing.md), a layout frame's length along
+  // its direction being its children's and a stretched child's side its frame's; a free text out
+  // of any setting keeps its own; read again when the selection or the brick changed
   private freeAxes(key: string, fields: BrickFields): { x: boolean; y: boolean } {
     const at = `${key} ${String(this.version)} ${String(fields.x)} ${String(fields.y)} ${String(
       fields.width,
-    )} ${String(fields.height)} ${String(fields.layout ?? 0)}`;
+    )} ${String(fields.height)} ${String(fields.layout ?? 0)} ${String(fields.sizing ?? 0)} ${String(
+      fields.handSized,
+    )}`;
 
     if (this.axesAt !== at) {
       this.axesAt = at;
-      let x = true;
-      let y = true;
-      const own = fields.shape === SHAPE_FRAME ? unpackLayout(fields.layout ?? 0).mode : 0;
-
-      if (own === LAYOUT_ROW) {
-        x = false;
-      } else if (own !== LAYOUT_NONE) {
-        y = false;
-      }
-
       const parent = this.editor.layoutParentOf?.(key);
+      const sizes = shownSizes(fields, parent);
+      const set = (fields.sizing ?? 0) !== 0 && parent !== undefined;
+      const left = (sizing: number): boolean =>
+        sizing === SIZING_FIXED || (sizing === SIZING_HUG && fields.shape !== SHAPE_FRAME && !set);
 
-      if (parent?.fill) {
-        if (parent.mode === LAYOUT_ROW) {
-          y = false;
-        } else {
-          x = false;
-        }
-      }
-
-      this.axes = { x, y };
+      this.axes = { x: left(sizes.width), y: left(sizes.height) };
     }
 
     return this.axes;

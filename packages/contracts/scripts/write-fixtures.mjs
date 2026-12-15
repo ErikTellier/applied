@@ -20,7 +20,14 @@ import { parseChanges } from '../dist/board.change.js';
 import { encodeChunk } from '../dist/board.chunk.js';
 import { foldText } from '../dist/board.fold.js';
 import { arrangeGraph } from '../dist/board.graph.js';
-import { packLayout, placeChildren, readingOrder, slotAt } from '../dist/board.layout.js';
+import {
+  packLayout,
+  placeChildren,
+  readingOrder,
+  sizesOf,
+  slotAt,
+  storedSizes,
+} from '../dist/board.layout.js';
 import { anchorOn, lookDistance, outline, packFreeLook, packLook } from '../dist/board.look.js';
 import { parseLines, richPlain, writeLines } from '../dist/board.rich-text.js';
 import { encodeStroke } from '../dist/board.stroke.js';
@@ -978,6 +985,153 @@ for (const [name, layout] of [
     layout: packLayout(layout),
     children: rows,
     placed: placeChildren(frame, layout, rows),
+  });
+}
+
+// Frames and children sized per axis (docs/specs/frame-sizing.md): each case's frame and children
+// hold the sizing and the handSized a brick stores for their sizes, none for one never set
+const [FIXED, HUG, FILL] = [0, 1, 2];
+const sizedAs = (box, width, height, least) => ({
+  ...box,
+  ...storedSizes({ width, height }),
+  ...(least === undefined ? {} : { least: { width: least, height: least } }),
+});
+const column = (gap, padding, children) => ({
+  mode: 1,
+  gap,
+  padding,
+  columns: 2,
+  children,
+  free: true,
+});
+const row = (gap, padding, children) => ({ ...column(gap, padding, children), mode: 2 });
+const grid = (gap, padding, children) => ({ ...column(gap, padding, children), mode: 3 });
+const card = [child(0, 0, 120, 28, 0), child(0, 40, 200, 60, 0), child(0, 110, 90, 40, 1)];
+const buttons = [
+  sizedAs(child(10, 10, 84, 40, 1), HUG, HUG),
+  sizedAs(child(100, 10, 60, 40, 1), FILL, HUG),
+];
+for (const [name, frame, layout, children] of [
+  [
+    'use case 1: a card, Column, gap 12, padding 20, width Fixed, height Hug',
+    sizedAs({ x: 40, y: 60, width: 320, height: 100 }, FIXED, HUG),
+    column(12, 20, 0),
+    card.map((one) => sizedAs(one, FILL, HUG)),
+  ],
+  [
+    'use case 2: a button row, width Fixed, Cancel hugs and Pay fills',
+    sizedAs({ x: 0, y: 0, width: 320, height: 60 }, FIXED, HUG),
+    row(8, 10, 2),
+    buttons,
+  ],
+  [
+    'use case 3: a column, a divider fills the width, the texts hug theirs at the start',
+    sizedAs({ x: 0, y: 0, width: 300, height: 90 }, FIXED, HUG),
+    column(8, 16, 1),
+    [
+      sizedAs(child(0, 0, 70, 20, 0), HUG, HUG),
+      sizedAs(child(0, 30, 40, 8, 0), FILL, FIXED),
+      sizedAs(child(0, 60, 130, 20, 0), HUG, HUG),
+    ],
+  ],
+  [
+    'use case 3 in a frame never sized, the divider alone set',
+    { x: 0, y: 0, width: 300, height: 90 },
+    column(8, 16, 1),
+    [
+      child(0, 0, 70, 20, 0),
+      sizedAs(child(0, 30, 40, 8, 0), FILL, FIXED),
+      child(0, 60, 130, 20, 0),
+    ],
+  ],
+  [
+    'a row shared between three that fill, gap 0 and borders',
+    sizedAs({ x: 0.5, y: 0, width: 333.3, height: 80 }, FIXED, FIXED),
+    row(0, 0, 0),
+    [
+      sizedAs(child(0, 0, 50, 40), FILL, FILL),
+      sizedAs(child(50, 0, 60, 40), FILL, FIXED),
+      sizedAs(child(110, 0, 70, 40, 3), FILL, FILL),
+    ],
+  ],
+  [
+    'a column of a fixed height shared between two that fill and one fixed',
+    sizedAs({ x: 0, y: 0, width: 200, height: 400 }, FIXED, FIXED),
+    column(10, 12, 3),
+    [
+      sizedAs(child(0, 0, 90, 50), HUG, FILL),
+      sizedAs(child(0, 60, 80, 70), FIXED, FIXED),
+      sizedAs(child(0, 140, 60, 50), FILL, FILL),
+    ],
+  ],
+  [
+    'least sides: the one under its own takes it, the others share the rest',
+    sizedAs({ x: 0, y: 0, width: 260, height: 60 }, FIXED, FIXED),
+    row(10, 10, 0),
+    [
+      sizedAs(child(0, 0, 50, 40), FILL, FILL, 120),
+      sizedAs(child(60, 0, 50, 40), FILL, FILL, 8),
+      sizedAs(child(120, 0, 50, 40), FILL, FILL, 40),
+    ],
+  ],
+  [
+    'a fixed frame shorter than its children grows to hold them',
+    sizedAs({ x: 0, y: 0, width: 200, height: 60 }, FIXED, FIXED),
+    column(8, 8, 1),
+    card,
+  ],
+  [
+    'a fixed frame longer than its children keeps its length',
+    sizedAs({ x: 0, y: 0, width: 200, height: 500 }, FIXED, FIXED),
+    column(8, 8, 0),
+    card,
+  ],
+  [
+    'hug across: as wide as the widest, one that fills as wide as it',
+    sizedAs({ x: 0, y: 0, width: 700, height: 60 }, HUG, HUG),
+    column(8, 20, 2),
+    [card[0], sizedAs(card[1], FIXED, FIXED), sizedAs(child(0, 110, 600, 40, 1), FILL, FIXED)],
+  ],
+  [
+    'hug across, every child filling: the widest of them',
+    sizedAs({ x: 0, y: 0, width: 90, height: 60 }, HUG, HUG),
+    row(8, 20, 0),
+    card.map((one) => sizedAs(one, FIXED, FILL)),
+  ],
+  [
+    'a child that fills along a frame that hugs keeps its length',
+    { x: 0, y: 0, width: 300, height: 60 },
+    row(8, 8, 0),
+    [card[0], sizedAs(card[1], FILL, FILL)],
+  ],
+  [
+    'a padding larger than the frame, a child that fills at its least side',
+    sizedAs({ x: 0, y: 0, width: 100, height: 60 }, FIXED, HUG),
+    column(0, 255, 0),
+    [sizedAs(card[0], FILL, FIXED, 8)],
+  ],
+  [
+    'a grid: its width Fixed whatever is set, one child across its cell and one down its row',
+    sizedAs({ x: 0, y: 0, width: 320, height: 60 }, HUG, HUG),
+    grid(12, 16, 1),
+    [sizedAs(card[0], FILL, FILL), card[1], sizedAs(card[2], FIXED, FILL)],
+  ],
+  [
+    'a grid of a fixed height',
+    sizedAs({ x: 0, y: 0, width: 320, height: 400 }, FIXED, FIXED),
+    grid(12, 16, 0),
+    card,
+  ],
+]) {
+  const placed = children.map((one) => ({ ...one, sizes: sizesOf(one.sizing, one.handSized) }));
+  const { x, y, width, height, ...sizing } = frame;
+  layoutCases.push({
+    name,
+    frame: { x, y, width, height },
+    layout: packLayout(layout),
+    ...sizing,
+    children,
+    placed: placeChildren(frame, layout, placed, sizesOf(frame.sizing, frame.handSized)),
   });
 }
 const boxes = [

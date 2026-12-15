@@ -18,6 +18,9 @@ import {
   MAX_BRICK_SIDE,
   MAX_TEXT_PX,
   MIN_TEXT_PX,
+  SIZING_FILL,
+  SIZING_FIXED,
+  SIZING_HUG,
   TEXT_SIZES,
 } from '@applied/contracts/brick';
 import {
@@ -62,6 +65,7 @@ import {
   Section,
   Spacer,
   type IconChoice,
+  type MenuEntry,
   type PaletteEntry,
 } from './controls.js';
 
@@ -188,8 +192,8 @@ const percents = (values: readonly number[]): { label: string; value: number }[]
  * nearestIndex
  *
  * Args:    values: a preset's values, by index; value: one typed
- * Returns: the index of the value nearest it: the fields whose values are presets still (gaps,
- *          paddings, arrows' and strokes' widths) take the one nearest what is typed
+ * Returns: the index of the value nearest it: the fields whose values are presets still
+ *          (arrows' and strokes' widths) take the one nearest what is typed
  */
 export function nearestIndex(values: readonly number[], value: number): number {
   let best = 0;
@@ -203,6 +207,48 @@ export function nearestIndex(values: readonly number[], value: number): number {
   return best;
 }
 
+// How a side is sized, as its menu and its field say it (docs/specs/frame-sizing.md, item 3)
+const SIZINGS = [
+  { label: 'Fixed', value: SIZING_FIXED, tag: undefined },
+  { label: 'Hug contents', value: SIZING_HUG, tag: 'Hug' },
+  { label: 'Fill container', value: SIZING_FILL, tag: 'Fill' },
+];
+
+// What the sizing of a layout's child or frame adds to its W or H field: the word after the value,
+// and the menu of those it may take (none for one alone)
+function sizingOfField(
+  side: 'Width' | 'Height',
+  state: InspectorState,
+  edit: Edit,
+): { tag?: string | undefined; choices?: { menu: string; entries: MenuEntry[] } } {
+  if (!state.sizing) {
+    return {};
+  }
+
+  const wide = side === 'Width';
+  const value = wide ? state.sizing.width : state.sizing.height;
+  const offers = wide ? state.sizing.widthOffers : state.sizing.heightOffers;
+  const offered = SIZINGS.filter((one) => (offers & (1 << one.value)) !== 0);
+  const tag = SIZINGS.find((one) => one.value === value)?.tag;
+
+  return offered.length < 2
+    ? { tag }
+    : {
+        tag,
+        choices: {
+          menu: `${side} sizing`,
+          entries: offered.map((one) => ({
+            label: one.label,
+            name: `${side} ${one.label}`,
+            chosen: one.value === value,
+            choose: () => {
+              edit(wide ? 'sizeWidth' : 'sizeHeight', one.value);
+            },
+          })),
+        },
+      };
+}
+
 /**
  * LayoutSection
  *
@@ -214,8 +260,9 @@ export function nearestIndex(values: readonly number[], value: number): number {
  *   - corners:     whether a rectangle's corners, slant and points are offered here
  *
  * Returns: W and H (a free text's H reading Auto, its W Auto when it follows its text), the ratio
- *          lock, X and Y; the angle and a quarter turn; a rectangle's corners as a field and four
- *          icons, then its slant and points
+ *          lock, X and Y (a layout's child's and frame's W and H with how they are sized, and
+ *          its menu: docs/specs/frame-sizing.md); the angle and a quarter turn; a rectangle's
+ *          corners as a field and four icons, then its slant and points
  */
 export function LayoutSection({
   state,
@@ -235,7 +282,7 @@ export function LayoutSection({
   // The lock's own state, its default by kind (a picture and an icon keep their ratio)
   const [ratio, setRatio] = useState(state.ratio);
   const free = state.texts;
-  const auto = free && state.autoWidth === true;
+  const auto = free && state.autoWidth === true && !state.sizing;
   const degrees = state.angle === 'mixed' ? 'mixed' : Math.round(state.angle * 360) % 360;
   const form = typeof state.form === 'number' ? SHAPE_FORMS[state.form] : undefined;
   const figure = form?.figure ?? FIGURE_NONE;
@@ -253,7 +300,8 @@ export function LayoutSection({
           min={1}
           max={MAX_BRICK_SIDE}
           shown={auto ? 'Auto' : undefined}
-          presets={free ? [{ label: 'Auto', value: 0 }] : undefined}
+          presets={free && !state.sizing ? [{ label: 'Auto', value: 0 }] : undefined}
+          {...sizingOfField('Width', state, edit)}
           set={(value) => {
             if (free && value === 0) {
               edit('autoWidth', true);
@@ -270,6 +318,7 @@ export function LayoutSection({
           max={MAX_BRICK_SIDE}
           shown={free ? 'Auto' : undefined}
           disabled={free ? "A text's height follows its lines" : undefined}
+          {...(free ? {} : sizingOfField('Height', state, edit))}
           set={(value) => {
             edit(ratio && lock ? 'heightRatio' : 'height', value);
           }}
